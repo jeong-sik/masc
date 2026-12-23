@@ -1164,8 +1164,8 @@ let test_setup_never_writes_a_verifier_slot_that_cannot_judge () =
          lane.slot_ids)
 ;;
 
-(* [--setup-lanes] also runs against a copy of an operator's existing config
-   (Runtime_setup_batch), not only a fresh install. The live shape declares a
+(* [--setup-lanes] also runs against an operator's existing config, not only a
+   fresh install. The live shape declares a
    working Claude Code cli slot; selecting a Codex runtime must not delete it. *)
 let setup_config_with_declared_cli_slots =
   mixed_client_config

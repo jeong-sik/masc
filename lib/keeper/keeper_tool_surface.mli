@@ -54,13 +54,14 @@ type keeper_answer = {
   keeper_portrait : string -> Keeper_portrait_equipment.reading;
 }
 
-(** The row a detailed list gives the named Keeper, or [None] when the list
-    gives it no row. Never cached. [Error] carries why the Keeper census
-    could not be read. *)
-val observer_keeper :
+(** Lists the Keepers once and gives the reader of one Keeper's row: the row a
+    detailed list gives the name, or [None] when the list gives it no row. The
+    reader reads the row each time it is called; nothing is cached. [Error]
+    carries why the Keeper census could not be read. *)
+val observer_keepers :
   ?candle:Candle_observe.t Lazy.t ->
-  config:Workspace.config -> Keeper_id.Keeper_name.t ->
-  (keeper_answer option, string) result
+  config:Workspace.config -> unit ->
+  (Keeper_id.Keeper_name.t -> keeper_answer option, string) result
 
 (** The detailed page {!observer_list} answers for [detailed = true].
     [Error] carries why the Keeper census could not be read. *)

@@ -1641,6 +1641,41 @@ let test_retained_result_recovery_does_not_reopen_its_source () =
     check bool "recovery uses exactly the first retained result" true
       (result_of "recover-without-source" worker = first))
 
+(* A worker is replaced between the marker of a large result and the request for
+   its bytes, as a server restart does. [answer] is what the replacement gets. *)
+let rest_of_a_retained_result_after_replacement ~manifest answer =
+  with_installation ~manifest ~declaration:board_granted (fun clock config worker _ root ->
+    let directory = Filename.concat root ".masc/config/lane-addons" in
+    let live () = snapshot config |> member "instances" |> Yojson.Safe.Util.to_list
+      |> List.filter (fun item -> text "runtime_presence" item = "live")
+      |> List.map (text "instance_id") in
+    ignore (post ~body:(String.make 12000 'g') "giant");
+    worker.listing := [read "giant-page" "board"];
+    publish_lane_change ();
+    await clock (fun () -> delivered "giant-page" worker);
+    let marker = result_of "giant-page" worker in
+    check string "the page is larger than the frame" "result_exceeds_frame" (text "status" marker);
+    let first = match live () with [id] -> id | [] | _ :: _ :: _ -> fail "one worker" in
+    ignore (Runtime.dispatch ~access:Lane_addon_sources.Operator_configuration ~config
+      ~operation:Runtime.Restart (`Assoc ["instance_id", `String first])
+      |> Result.map_error Runtime.error_to_string |> unwrap);
+    await clock (fun () ->
+      ignore (Runtime.reconcile_configuration ~config ~directory |> unwrap);
+      match live () with [id] -> id <> first && cycles config >= 1 | [] | _ :: _ :: _ -> false);
+    worker.listing := [Lane_addon_host_request.to_json
+      (Read_result {request_id="rest"; original_request_id="giant-page"; source_id=Some "board";
+        sha256=text "retained_sha256" marker; offset=0})];
+    publish_lane_change ();
+    await clock (fun () -> delivered "rest" worker);
+    check string "the replacement's answer" answer (text "status" (result_of "rest" worker)))
+
+let test_a_replacement_worker_reads_the_rest_of_a_retained_result () =
+  rest_of_a_retained_result_after_replacement "result_chunk"
+    ~manifest:(manifest ^ "\n[world.state]\nmode=\"persistent\"\n")
+
+let test_a_worker_that_starts_empty_does_not_inherit_a_retained_result () =
+  rest_of_a_retained_result_after_replacement "not_allowed" ~manifest
+
 let test_a_repository_is_read_by_first_parent_commits () =
   with_installation ~declaration:repository_granted (fun clock _config worker _ root ->
     let first, _second, third = repository root in
@@ -2722,7 +2757,11 @@ let () =
         ; test_case "retention failure advertises no oversized result" `Quick
             test_retention_failure_never_advertises_an_oversized_result
         ; test_case "retained recovery does not reopen its unavailable source" `Quick
-            test_retained_result_recovery_does_not_reopen_its_source ] )
+            test_retained_result_recovery_does_not_reopen_its_source
+        ; test_case "a replacement worker reads the rest of a retained result" `Quick
+            test_a_replacement_worker_reads_the_rest_of_a_retained_result
+        ; test_case "a worker that starts empty inherits no retained result" `Quick
+            test_a_worker_that_starts_empty_does_not_inherit_a_retained_result ] )
     ; ( "wiki reads"
       , [ test_case "a wiki grant has no other key" `Quick test_a_wiki_grant_has_no_other_key
         ; test_case "a granted wiki is read by each page's latest log line" `Quick

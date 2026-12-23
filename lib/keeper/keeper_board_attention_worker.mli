@@ -50,7 +50,7 @@ type step =
       }
       (** masc could not record its own fact, and the root went [Blocked]
           for [reason]. The candidate keeps its status and nothing walks it
-          again. *)
+          again before the Keeper's worker next starts. *)
   | Partition_failed of
       { candidate_id : string
       ; detail : string

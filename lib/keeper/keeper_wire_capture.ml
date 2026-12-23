@@ -221,7 +221,7 @@ let capture_request ~base_path ~keeper_name ~turn_id ~agent_core_turn
          exhausts the 64MiB day-file budget after 7 records and skips every
          request after that). [history_messages_digest] is the same MD5 the
          [context_injected] runtime manifest records, so a capture row joins
-         to the manifest row and to the checkpoint that holds the text. *)
+         to the manifest row. *)
       let history_messages_digest =
         Keeper_context_digest.message_texts_as_joined history_messages
       in

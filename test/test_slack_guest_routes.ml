@@ -93,7 +93,7 @@ let patch_failures_do_not_issue_codes () =
       Alcotest.(check int) "no invitation was created" 0 (List.length (pending ())))
       [ G.Not_the_granter, 403, None
       ; G.Patches_refused, 409, Some "guest_path_patches_refused"
-      ; G.Patch_not_saved, 500, None ];
+      ; G.Patch_not_saved, 500, Some "guest_path_patch_not_saved" ];
     let open_path ~author _ =
       ignore (F.register_slack_owner t ~app_id:"A2" ~keeper:operator_keeper ~owner:author
         ~team:"T0TEAM1" ~user:"UADMIN");

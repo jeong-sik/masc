@@ -111,7 +111,7 @@ let login_declaration (row : Runtime_wizard_inventory.integration) =
   client, command
 
 let integration_of_config config ~integration_id =
-  let rows = Runtime_wizard_inventory.integrations ~include_credential_references:false config in
+  let rows = Runtime_wizard_inventory.integrations config in
   let named (row : Runtime_wizard_inventory.integration) = String.equal row.id integration_id in
   match List.filter named rows with
   | [row] -> Ok row
@@ -132,7 +132,7 @@ let client_row_of_config config (native : Runtime_setup_login_client.native) =
     row.host_login = Add_account
     && Option.bind row.choice Runtime_setup_login_client.of_choice = Some client
   in
-  Runtime_wizard_inventory.integrations ~include_credential_references:false config
+  Runtime_wizard_inventory.integrations config
   |> List.find_opt logs_in_to_a_new_home
   |> Option.map (fun (row : Runtime_wizard_inventory.integration) -> row.id)
 

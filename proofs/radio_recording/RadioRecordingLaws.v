@@ -1977,39 +1977,18 @@ Inductive planned :=
 | Planned (p : plan)
 | Refused (why : rejection_reason).
 
-(** The artist of YouTube's own channel for their releases: "IU - Topic". The
-    name ends in exactly these bytes. Other blanks may stand before them. *)
-Definition topic_artist (channel : text) : option text :=
+(** YouTube's own channel for an artist's releases: "IU - Topic". *)
+Definition topic_channel (channel : text) : bool :=
   match backwards channel with
-  | p :: b :: d :: c :: before =>
-      if String.eqb (p_raw p) "Topic" && String.eqb (p_raw b) " " && is_sign "-" d &&
-         match rev (list_ascii_of_string (p_raw c)) with
-         | last :: _ => Ascii.eqb last " "%char
-         | [] => false
-         end
-      then Some (trim (backwards before)) else None
-  | [] | [_] | [_; _] | [_; _; _] => None
-  end.
-
-(** The signs that part the artist from the song in an upload's title, in the
-    order in which they are tried: "IU - Palette". *)
-Definition partings : list string := ["-"; "–"; "—"; "|"]%string.
-
-Definition parts (s : string) (p : piece) (rest : text) : bool :=
-  match rest with
-  | d :: c :: _ => is_blank p && is_sign s d && is_blank c
-  | [] | [_] => false
-  end.
-
-(** What stands before and after the first such sign, if both say something. *)
-Definition two_sides (t : text) (s : string) : option (text * text) :=
-  match up_to (parts s) t with
-  | Some (before, _ :: _ :: after) =>
-      match trim before, trim after with
-      | p :: front, q :: back => Some (p :: front, q :: back)
-      | [], _ | _ :: _, [] => None
+  | p :: b :: d :: c :: _ =>
+      (* Match the literal " - Topic" suffix of the trimmed channel.
+         The blank run before the hyphen may include earlier whitespace. *)
+      String.eqb (p_raw p) "Topic" && String.eqb (p_raw b) " " && is_sign "-" d &&
+      match rev (list_ascii_of_string (p_raw c)) with
+      | last :: _ => Ascii.eqb last " "%char
+      | [] => false
       end
-  | Some (_, []) | Some (_, [_]) | None => None
+  | [] | [_] | [_; _] | [_; _; _] => false
   end.
 
 Definition first_some {A : Type} (a b : option A) : option A :=
@@ -2291,41 +2270,22 @@ Section Reading.
        pl_queries := searched;
        pl_storefront_query := storefront |}.
 
-  Definition channel_artist (channel : text) : text :=
-    let name := name_of channel in if names_no_artist name then [] else name.
-
-  (** When a title only says what the video is, the credit holds the song:
-      ["Mad World" (feat. Gary Jules) - Official Music Video]. Its artist is the
-      guest or the channel. *)
-  Definition mended (topic : bool) (channel_name credit title : text) : option (text * text) :=
-    match choose_pure_noise_repair true topic (only_labels title)
-            (nonempty (title_key credit)) (nonempty (guest credit)) (nonempty channel_name) with
-    | RC_none => None
-    | RC_use_feat => Some (guest credit, unquoted credit)
-    | RC_use_channel => Some (channel_name, unquoted credit)
-    end.
-
-  (** The artist and the song of an upload: [line] is its title. *)
-  Definition artist_and_song (line uploader : text) : text * text :=
-    let uploader := trim uploader in
-    let owner := match topic_artist uploader with Some a => a | None => uploader end in
-    match fold_right (fun s found => first_some (two_sides line s) found) None partings with
-    | None => (owner, trim line)
-    | Some (front, back) =>
-        match mended false (channel_artist owner) front back with
-        | Some said => said
-        | None => (front, back)
-        end
-    end.
-
   Definition youtube_plan (r : reference) : planned :=
     let channel := match r_channel r with Some c => trim c | None => [] end in
-    let topic := match topic_artist channel with Some _ => true | None => false end in
-    let channel_name := if topic then [] else channel_artist channel in
+    let topic := topic_channel channel in
+    let channel_name := if topic then [] else name_of channel in
+    let channel_name := if names_no_artist channel_name then [] else channel_name in
     let credit := if topic then name_of channel else r_artist r in
-    let mend := mended topic channel_name credit (r_title r) in
-    let (artist, title) := match mend with Some said => said | None => (credit, r_title r) end in
-    let repaired := option_map (fun said => editions (snd said)) mend in
+    let repaired_title := unquoted credit in
+    let repair :=
+      choose_pure_noise_repair true topic (only_labels (r_title r))
+        (nonempty (title_key credit)) (nonempty (guest credit)) (nonempty channel_name) in
+    let '(artist, title, repaired) :=
+      match repair with
+      | RC_none => (credit, r_title r, None)
+      | RC_use_feat => (guest credit, repaired_title, Some (editions repaired_title))
+      | RC_use_channel => (channel_name, repaired_title, Some (editions repaired_title))
+      end in
     if match repaired with Some e => is_derivative_only e | None => false end then
       Refused RR_derivative_only_reference
     else
@@ -2675,12 +2635,14 @@ Proof.
   - injection H as Hp. subst p. apply Hwith.
   - unfold youtube_plan in H. cbv zeta in H.
     match type of H with
-    | context [mended normal ?topic ?channel ?credit ?title] =>
-        destruct (mended normal topic channel credit title) as [[artist title']|]
-    end; cbn [option_map snd] in H.
-    + destruct (is_derivative_only (editions title')); [discriminate H|].
-      injection H as Hp. subst p. apply Hwith.
-    + injection H as Hp. subst p. apply Hwith.
+    | context [choose_pure_noise_repair ?a ?b ?c ?d ?e ?f] =>
+        destruct (choose_pure_noise_repair a b c d e f)
+    end;
+      cbv beta iota in H;
+      try (match type of H with
+           | (if is_derivative_only ?e then _ else _) = _ => destruct (is_derivative_only e)
+           end; [discriminate H|]);
+      injection H as Hp; subst p; apply Hwith.
 Qed.
 
 (** A video that is only a cover, a karaoke track or another speed is not
@@ -2902,221 +2864,4 @@ Proof.
     + right. destruct (pl_swapped p) as [[a t]|]; [|discriminate He].
       injection He as He. subst e.
       exists a, t. split; [reflexivity|]. repeat split; assumption.
-Qed.
-
-(** ---- An upload's title ---- *)
-
-Lemma in_backwards :
-  forall t p, In p (backwards t) <-> In p t.
-Proof.
-  intros t p. rewrite backwards_rev. symmetry. apply in_rev.
-Qed.
-
-Lemma in_skip_blank :
-  forall t p, In p (skip_blank t) -> In p t.
-Proof.
-  intros t p H. destruct (skip_blank_drops_the_front t) as [skipped Ht].
-  rewrite Ht. apply in_or_app. right. exact H.
-Qed.
-
-Lemma in_trim :
-  forall t p, In p (trim t) -> In p t.
-Proof.
-  intros t p H. unfold trim in H. rewrite in_backwards in H. apply in_skip_blank in H.
-  rewrite in_backwards in H. apply in_skip_blank in H. exact H.
-Qed.
-
-Lemma in_name_of :
-  forall t p, In p (name_of t) -> In p t.
-Proof.
-  intros t p H. destruct (a_name_starts_its_label t) as [dropped Ht].
-  apply in_trim. rewrite Ht. apply in_or_app. left. exact H.
-Qed.
-
-Lemma up_to_parts_the_text :
-  forall ends t before after,
-    up_to ends t = Some (before, after) -> exists q, t = before ++ q :: after.
-Proof.
-  intros ends t. induction t as [|p rest IH]; intros before after H; cbn [up_to] in H.
-  - discriminate H.
-  - destruct (ends p rest).
-    + injection H as Hb Ha. subst before after. exists p. reflexivity.
-    + destruct (up_to ends rest) as [[b a]|]; [|discriminate H].
-      injection H as Hb Ha. subst before after.
-      destruct (IH b a eq_refl) as [q Hrest]. exists q. rewrite Hrest. reflexivity.
-Qed.
-
-Lemma both_sides_are_of_the_line :
-  forall t s front back,
-    two_sides t s = Some (front, back) ->
-    front <> [] /\ back <> [] /\ forall p, In p front \/ In p back -> In p t.
-Proof.
-  intros t s front back H. unfold two_sides in H.
-  destruct (up_to (parts s) t) as [[before after]|] eqn:Hup; [|discriminate H].
-  destruct (up_to_parts_the_text _ _ _ _ Hup) as [q Ht].
-  destruct after as [|d [|c after]]; [discriminate H | discriminate H|].
-  destruct (trim before) as [|p l] eqn:Hl; [discriminate H|].
-  destruct (trim after) as [|p' r] eqn:Hr; [discriminate H|].
-  injection H as Hfront Hback. subst front back.
-  split; [discriminate|]. split; [discriminate|].
-  intros x Hx. rewrite Ht. apply in_or_app. destruct Hx as [Hx | Hx].
-  - left. apply in_trim. rewrite Hl. exact Hx.
-  - right. right. right. right. apply in_trim. rewrite Hr. exact Hx.
-Qed.
-
-Lemma some_parting :
-  forall t found,
-    fold_right (fun s best => first_some (two_sides t s) best) None partings = Some found ->
-    exists s, two_sides t s = Some found.
-Proof.
-  intros t found. generalize partings as signs.
-  induction signs as [|s signs IH]; cbn [fold_right]; intro H; [discriminate H|].
-  destruct (two_sides t s) as [pair|] eqn:Hs; cbn [first_some] in H.
-  - exists s. rewrite Hs. exact H.
-  - exact (IH H).
-Qed.
-
-Lemma in_guest :
-  forall credit p, In p (guest credit) -> In p credit.
-Proof.
-  induction credit as [|q rest IH]; intros p H; [exact H|].
-  cbn [guest] in H.
-  destruct (read (Both feat gap) (q :: rest) Some) as [named|] eqn:Hread.
-  - destruct (read_sound _ _ _ _ _ Hread) as [x [y [Ht [_ Hy]]]].
-    injection Hy as Hy. subst y. rewrite Ht. apply in_or_app. right.
-    apply in_name_of in H. revert H. clear. induction named as [|r named IH]; intro H; [exact H|].
-    cbn [take_while] in H. destruct (in_bracket r); [|contradiction].
-    destruct H as [H | H]; [left; exact H | right; exact (IH H)].
-  - right. exact (IH p H).
-Qed.
-
-Lemma in_unquoted :
-  forall t p, In p (unquoted t) -> In p t \/ p = space.
-Proof.
-  intros t p H. unfold unquoted in H. cbv zeta in H.
-  destruct (trim t) as [|q rest] eqn:Ht; [contradiction|].
-  assert (Hstay : In p (q :: rest) -> In p t \/ p = space)
-    by (intro Hin; left; apply in_trim; rewrite Ht; exact Hin).
-  destruct (partner quotes q) as [s|]; [|exact (Hstay H)].
-  destruct (up_to _ rest) as [[inside after]|] eqn:Hup; [|exact (Hstay H)].
-  destruct (up_to_parts_the_text _ _ _ _ Hup) as [c Hrest].
-  assert (Hin : In p inside \/ In p after -> In p t \/ p = space).
-  { intro Hx. apply Hstay. right. rewrite Hrest. apply in_or_app.
-    destruct Hx as [Hx | Hx]; [left; exact Hx | right; right; exact Hx]. }
-  destruct (trim inside) as [|n name] eqn:Hi; [exact (Hstay H)|].
-  destruct (trim after) as [|r tail] eqn:Ha.
-  - apply Hin. left. apply in_trim. rewrite Hi. exact H.
-  - apply in_app_or in H as [H | [H | H]].
-    + apply Hin. left. apply in_trim. rewrite Hi. exact H.
-    + right. symmetry. exact H.
-    + apply Hin. right. apply in_trim. rewrite Ha. exact H.
-Qed.
-
-(** The artist and the song are made of the upload's title and its channel. *)
-Theorem a_split_invents_nothing :
-  forall normal line uploader artist song p,
-    artist_and_song normal line uploader = (artist, song) ->
-    In p artist \/ In p song ->
-    In p line \/ In p uploader \/ p = space.
-Proof.
-  intros normal line uploader artist song p H Hp. unfold artist_and_song in H. cbv zeta in H.
-  set (owner := match topic_artist (trim uploader) with Some a => a | None => trim uploader end) in H.
-  assert (Howner : forall x, In x owner -> In x uploader).
-  { intros x Hx. subst owner. unfold topic_artist in Hx.
-    destruct (backwards (trim uploader)) as [|a [|b [|c [|d before]]]] eqn:Hback;
-      try (apply in_trim; exact Hx).
-    match type of Hx with
-    | context [if ?own then Some _ else None] => destruct own; [|apply in_trim; exact Hx]
-    end.
-    apply in_trim in Hx. rewrite in_backwards in Hx.
-    apply in_trim. rewrite <- in_backwards, Hback. right. right. right. right. exact Hx. }
-  destruct (fold_right _ None partings) as [[front back]|] eqn:Hfound.
-  - destruct (some_parting _ _ Hfound) as [s Hs].
-    destruct (both_sides_are_of_the_line _ _ _ _ Hs) as [_ [_ Hline]].
-    destruct (mended normal false (channel_artist normal owner) front back) as [pair|] eqn:Hmend.
-    + subst pair. unfold mended in Hmend.
-      assert (Hsong : In p (unquoted front) -> In p line \/ In p uploader \/ p = space).
-      { intro Hx. destruct (in_unquoted _ _ Hx) as [Hl | He].
-        - left. apply Hline. left. exact Hl.
-        - right. right. exact He. }
-      destruct (choose_pure_noise_repair _ _ _ _ _ _); [discriminate Hmend | |].
-      * injection Hmend as Ha Ht. subst artist song. destruct Hp as [Hp | Hp]; [|exact (Hsong Hp)].
-        left. apply Hline. left. exact (in_guest _ _ Hp).
-      * injection Hmend as Ha Ht. subst artist song. destruct Hp as [Hp | Hp]; [|exact (Hsong Hp)].
-        right. left. apply Howner. unfold channel_artist in Hp.
-        destruct (names_no_artist normal (name_of owner)); [contradiction|].
-        exact (in_name_of _ _ Hp).
-    + injection H as Ha Ht. subst artist song. left. apply Hline. exact Hp.
-  - injection H as Ha Ht. subst artist song. destruct Hp as [Hp | Hp].
-    + right. left. exact (Howner _ Hp).
-    + left. exact (in_trim _ _ Hp).
-Qed.
-
-Lemma skip_blank_says :
-  forall t, existsb not_blank (skip_blank t) = existsb not_blank t.
-Proof.
-  intro t. unfold skip_blank. induction t as [|p rest IH]; cbn [drop_while]; [reflexivity|].
-  destruct (is_blank p) eqn:Hp; [|reflexivity].
-  cbn [existsb]. unfold not_blank at 2. rewrite Hp. exact IH.
-Qed.
-
-Lemma backwards_says :
-  forall t, existsb not_blank (backwards t) = existsb not_blank t.
-Proof.
-  intro t. apply eq_true_iff_eq. rewrite !existsb_exists.
-  split; intros [p [Hin Hp]]; exists p; (split; [|exact Hp]); apply in_backwards; exact Hin.
-Qed.
-
-Lemma trim_says :
-  forall t, existsb not_blank (trim t) = existsb not_blank t.
-Proof.
-  intro t. unfold trim. rewrite backwards_says, skip_blank_says, backwards_says. apply skip_blank_says.
-Qed.
-
-Lemma trimmed_says_something :
-  forall t, trim t <> [] -> existsb not_blank t = true.
-Proof.
-  intros t H. rewrite <- skip_blank_says. unfold trim in H.
-  destruct (skip_blank t) as [|p rest] eqn:Hs; [exfalso; apply H; reflexivity|].
-  assert (Hp : is_blank p = false).
-  { revert Hs. unfold skip_blank. clear. induction t as [|q t IH]; cbn [drop_while]; intro Hs; [discriminate Hs|].
-    destruct (is_blank q) eqn:Hq; [exact (IH Hs)|]. injection Hs as He _. subst q. exact Hq. }
-  cbn [existsb]. unfold not_blank at 1. rewrite Hp. reflexivity.
-Qed.
-
-Lemma something_said_stays :
-  forall t, existsb not_blank t = true -> trim t <> [].
-Proof.
-  intros t H He. rewrite <- trim_says, He in H. discriminate H.
-Qed.
-
-Lemma unquoted_stays :
-  forall t, trim t <> [] -> unquoted t <> [].
-Proof.
-  intros t H. unfold unquoted. cbv zeta.
-  destruct (trim t) as [|p rest]; [exfalso; apply H; reflexivity|].
-  destruct (match partner quotes p with Some s => _ | None => _ end) as [[inside after]|]; [|discriminate].
-  destruct (trim inside) as [|q name]; [discriminate|].
-  destruct (trim after); discriminate.
-Qed.
-
-(** A title that says anything names a song. *)
-Theorem an_upload_has_a_song :
-  forall normal line uploader,
-    existsb not_blank line = true -> snd (artist_and_song normal line uploader) <> [].
-Proof.
-  intros normal line uploader Hline. unfold artist_and_song. cbv zeta.
-  set (owner := match topic_artist (trim uploader) with Some a => a | None => trim uploader end).
-  destruct (fold_right _ None partings) as [[front back]|] eqn:Hfound;
-    [|cbn [snd]; exact (something_said_stays _ Hline)].
-  destruct (some_parting _ _ Hfound) as [s Hs]. unfold two_sides in Hs.
-  destruct (up_to (parts s) line) as [[before [|d [|c after]]]|]; try discriminate Hs.
-  destruct (trim before) as [|p l] eqn:Hl; [discriminate Hs|].
-  destruct (trim after) as [|q r]; [discriminate Hs|].
-  injection Hs as Hfront Hback. subst front back.
-  assert (Hsong : unquoted (p :: l) <> []).
-  { apply unquoted_stays, something_said_stays. rewrite <- Hl, trim_says.
-    apply trimmed_says_something. rewrite Hl. discriminate. }
-  unfold mended. destruct (choose_pure_noise_repair _ _ _ _ _ _); cbn [snd];
-    [discriminate | exact Hsong | exact Hsong].
 Qed.

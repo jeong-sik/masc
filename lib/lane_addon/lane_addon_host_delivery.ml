@@ -1,5 +1,6 @@
 open Result.Syntax
-type owner = { instance_id : string; authority : Yojson.Safe.t }
+type holder = Installation of string | Instance of string
+type owner = { holder : holder; authority : Yojson.Safe.t }
 type error = Refused of string | Storage_failed of string
 type retained = {
   request : Lane_addon_host_request.t;
@@ -40,18 +41,30 @@ let snapshot_of_json = function
       Ok {Fs_compat.device; inode; owner_uid; permissions; file_size; modified_at; changed_at}
   | _ -> Error (Storage_failed "retained result has no valid source snapshot")
 
+let holder_to_json = function
+  | Installation id -> `List [`String "installation"; `String id]
+  | Instance id -> `List [`String "instance"; `String id]
+(* Where the links of [owner] live. An installation outlives its declaration's
+   edits, so its address names the authority too: a request listed again under
+   a changed declaration is read again instead of being refused for its old
+   link. *)
+let address owner = match owner.holder with
+  | Installation _ -> Yojson.Safe.to_string (`List [
+      `String "host-delivery"; holder_to_json owner.holder; owner.authority])
+  | Instance id -> id
+
 let load ~store ~(owner : owner) ~original_request_id =
-  let* saved = Lane_addon_store.load_host_result store ~instance_id:owner.instance_id
+  let* saved = Lane_addon_store.load_host_result store ~instance_id:(address owner)
       ~request_id:original_request_id |> storage in
   match saved with
   | None -> Ok None
   | Some (`Assoc fields) ->
     let get key = List.assoc_opt key fields in
     let keys = List.map fst fields |> List.sort String.compare in
-    let expected = ["instance_id"; "authority"; "request"; "reference"; "bytes"; "snapshot"]
+    let expected = ["holder"; "authority"; "request"; "reference"; "bytes"; "snapshot"]
       @ (if List.mem_assoc "next_cursor" fields then ["next_cursor"] else []) |> List.sort String.compare in
     if keys <> expected then Error (Storage_failed "retained result link has unexpected or duplicate fields")
-    else if get "instance_id" <> Some (`String owner.instance_id)
+    else if get "holder" <> Some (holder_to_json owner.holder)
        || get "authority" <> Some owner.authority then
       Error (Refused "retained result belongs to another installation or grant authority")
     else
@@ -79,12 +92,12 @@ let load ~store ~(owner : owner) ~original_request_id =
 
 let save ~store ~(owner : owner) retained =
   let link = `Assoc
-    (["instance_id", `String owner.instance_id; "authority", owner.authority;
+    (["holder", holder_to_json owner.holder; "authority", owner.authority;
       "request", Lane_addon_host_request.to_json retained.request;
       "reference", Lane_addon_types.evidence_to_json retained.reference;
       "bytes", `Int retained.bytes; "snapshot", snapshot_json retained.snapshot]
      @ match retained.next_cursor with None -> [] | Some cursor -> ["next_cursor", cursor]) in
-  Lane_addon_store.save_host_result store ~instance_id:owner.instance_id
+  Lane_addon_store.save_host_result store ~instance_id:(address owner)
     ~request_id:(Lane_addon_host_request.request_id retained.request) link |> storage
 
 let slice ~store ~owner retained ~offset ~max_bytes =

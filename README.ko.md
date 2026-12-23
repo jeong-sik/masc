@@ -349,7 +349,7 @@ Board 라우팅과는 별개입니다. Board의 직접 멘션은 `mention_target
 
 | `<base-path>/.masc/` 아래 위치 | 용도 |
 |---|---|
-| `config/runtime.toml` | 제공자, 모델 연결, 실행 레인과 TUI 설정 |
+| `config/runtime.toml` | 모델 계정, 부르는 순서, 내부 작업과 TUI 설정 |
 | `config/keepers/<name>.toml` | Keeper 지침, 선택 `group`, 활성화, 샌드박스와 도구 설정 |
 | `config/sandbox-image-builds.toml` | 이 호스트에서 사용할 샌드박스 빌드. `masc sandbox-image`로 관리 |
 | `config/repositories.toml` | **인프라 → 저장소·변경**에 표시할 저장소 |

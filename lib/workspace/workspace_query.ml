@@ -737,6 +737,18 @@ let select_recent_message_names ~since_seq ~limit names =
     in
     List.map snd top
 
+let message_scan_yield_total = Atomic.make 0
+
+(** Total yields performed by full message-directory scan meters
+    ([select_recent_message_entries_from_array] and
+    [build_sorted_message_entries]), exposed for tests only. *)
+let message_scan_yield_count_for_testing () = Atomic.get message_scan_yield_total
+
+let record_message_scan_yields meter =
+  ignore
+    (Atomic.fetch_and_add message_scan_yield_total
+       (Eio_guard.yield_count meter))
+
 let select_recent_message_entries_from_array ~since_seq ~limit (raw_names : string array) =
   if limit <= 0 then []
   else
@@ -764,6 +776,7 @@ let select_recent_message_entries_from_array ~since_seq ~limit (raw_names : stri
             select_recent_message_entries_insert
               ~limit kept_count min_kept_seq min_kept_name !acc (seq, name)
     done;
+    record_message_scan_yields yield_meter;
     !acc
 
 let build_sorted_message_entries (raw_names : string array) : (int * string) array =
@@ -783,6 +796,7 @@ let build_sorted_message_entries (raw_names : string array) : (int * string) arr
           acc := (seq, name) :: !acc
         | None -> ()
     done;
+    record_message_scan_yields yield_meter;
     let len = !count in
     if len = 0 then [||]
     else begin

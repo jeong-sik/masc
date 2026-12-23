@@ -731,7 +731,6 @@ let test_update_edits_a_skill_outside_the_selection () =
          Keeper_capability_surface.create_with_descriptors
            ~tool_descriptors:descriptors
            ~tool_deny:[]
-           ~sandbox_profile:Keeper_types_profile.Docker
            ~skill_names:(Some [ "guide" ])
            ~global_skill_catalog:catalog
            ~skill_inventory:(Keeper_skill_inventory.of_snapshot ~descriptors snapshot)

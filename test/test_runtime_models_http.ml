@@ -12,6 +12,7 @@ let () = Mirage_crypto_rng_unix.use_default ()
 
 let path = "/api/v1/runtime/models"
 let accounts = path ^ "/accounts"
+let removes_a_login = path ^ "/logins/remove"
 let asks = path ^ "/check"
 let listed = path ^ "/listed"
 
@@ -236,7 +237,7 @@ let test_who_may_change_them () =
          check int who status (fst (post ~headers (request ~on:file (changes (cap 300000)))));
          List.iter
            (fun path -> check int (who ^ " at " ^ path) status (fst (post ~path ~headers "{}")))
-           [ accounts; asks; listed ];
+           [ accounts; removes_a_login; asks; listed ];
          check string (who ^ " changes nothing") file (on_disk ()))
       [ "nobody", [], 401
       ; "a worker", Masc_test_rbac_fixture.worker_headers ~unsafe:true fx, 403
@@ -417,6 +418,12 @@ let test_a_key_makes_an_account () =
     check int "a key where a variable is named" 400 status;
     check bool "it is not said back" false
       (String_util.contains_substring (Yojson.Safe.to_string told) misplaced);
+    let status, told =
+      post ~path:accounts (Printf.sprintf {|{"service": "deepseek", "with": {"key": %s}}|} misplaced)
+    in
+    check int "a key without its quotes" 400 status;
+    check bool "it is not said back either" false
+      (String_util.contains_substring (Yojson.Safe.to_string told) misplaced);
     let status, gone = post (request ~on:(on_disk ()) (Json.member "undo" answer)) in
     check int ("the way back: " ^ Yojson.Safe.to_string gone) 200 status;
     check (list string) "the account is gone" [ "own"; "first" ] (accounts_of (on_disk ()));
@@ -465,27 +472,54 @@ let test_an_address_makes_an_account () =
     refused "an address of no server" ~code:"not_a_model_server" (at "ftp://127.0.0.1/"))
 ;;
 
-(* A login somebody made through masc and has not used: the folder its client
-   signed in on. *)
+(* An address can hold a password, and can be pasted where the name goes. *)
+let test_a_refused_server_is_not_named_in_the_audit () =
+  with_route (fun ({ base_path; serve; _ } as route) ->
+    let _, _, refused = connecting route in
+    let secret = "not-a-real-key-4" in
+    let address = serve (fun _ _ -> 200, "<html></html>") in
+    refused "a server called by its address" ~code:"not_a_model_server"
+      [ "with", `Assoc [ "address", `String address; "key", `Null ]
+      ; "label", `String ("http://me:" ^ secret ^ "@127.0.0.1/v1")
+      ];
+    check
+      (list (list string))
+      "the audit says that it was a server of their own"
+      [ [ "own-server" ] ]
+      (Audit_log.read_entries_matching
+         ~keep:(fun (row : Audit_log.audit_entry) -> row.action = Audit_log.RuntimeConfigWrite)
+         (Workspace.default_config base_path)
+       |> List.map (fun (row : Audit_log.audit_entry) -> texts "accounts" row.details));
+    check (list string) "and no file of the workspace holds what was typed" []
+      (holding secret base_path))
+;;
+
+(* A login somebody made through masc: the folder its client signed in on, and
+   the client itself. The name of a client is that of its folders too. *)
+let with_login { base_path; home; _ } ~client id use =
+  let bin = Filename.concat home "bin" in
+  Unix.mkdir bin 0o700;
+  let program = Filename.concat bin client in
+  Out_channel.with_open_bin program (fun out -> output_string out "#!/bin/sh\n");
+  Unix.chmod program 0o700;
+  let folder =
+    List.fold_left
+      (fun parent name ->
+         let folder = Filename.concat parent name in
+         Fs_compat.mkdir_p parent;
+         Unix.mkdir folder 0o700;
+         folder)
+      (Common.masc_dir_from_base_path ~base_path)
+      [ Runtime_account_home_layout.clients_dir; client; id ]
+  in
+  with_variable "PATH" (bin ^ ":" ^ Option.value (Sys.getenv_opt "PATH") ~default:"")
+  @@ fun () -> use folder
+;;
+
 let test_a_kept_login_makes_an_account () =
-  with_route (fun ({ on_disk; base_path; home; _ } as route) ->
-    let bin = Filename.concat home "bin" in
-    Unix.mkdir bin 0o700;
-    let client = Filename.concat bin "codex" in
-    Out_channel.with_open_bin client (fun out -> output_string out "#!/bin/sh\n");
-    Unix.chmod client 0o700;
-    let folder =
-      List.fold_left
-        (fun parent name ->
-           let folder = Filename.concat parent name in
-           Fs_compat.mkdir_p parent;
-           Unix.mkdir folder 0o700;
-           folder)
-        (Common.masc_dir_from_base_path ~base_path)
-        [ Runtime_account_home_layout.clients_dir; "codex"; "one" ]
-    in
-    with_variable "PATH" (bin ^ ":" ^ Option.value (Sys.getenv_opt "PATH") ~default:"")
-    @@ fun () ->
+  with_route (fun ({ on_disk; _ } as route) ->
+    with_login route ~client:"codex" "one"
+    @@ fun folder ->
     let _, connected, refused = connecting route in
     let kept id = gets_in ~service:"codex" [ "kept_login", id ] in
     refused "a login nobody made" ~code:"not_on_this_computer" (kept "two");
@@ -495,6 +529,73 @@ let test_a_kept_login_makes_an_account () =
     check bool "and runs on the folder" true
       (String_util.contains_substring (on_disk ()) (Unix.realpath folder));
     refused "the same login again" ~code:"already_connected" (kept "one"))
+;;
+
+let removing_a_login route ?(service = "claude-code") id =
+  let post, _, _ = connecting route in
+  post
+    ~path:removes_a_login
+    (Yojson.Safe.to_string (`Assoc [ "service", `String service; "kept_login", `String id ]))
+;;
+
+let test_a_login_nothing_uses_is_removed () =
+  with_route (fun ({ on_disk; base_path; _ } as route) ->
+    with_login route ~client:"claude" "one"
+    @@ fun folder ->
+    Out_channel.with_open_bin (Filename.concat folder ".claude.json") (fun out ->
+      output_string out {|{"oauthAccount":{"emailAddress":"ann@example.com"}}|});
+    let kept () =
+      match Runtime_toml.parse_string (on_disk ()) with
+      | Error _ -> fail "the file does not load"
+      | Ok config ->
+        let { Models_connect_view.found; services = _ } =
+          Models_connect_view.load ~base_path config
+        in
+        List.filter_map
+          (fun ({ source; _ } : Models_connect_view.found) ->
+             match source with
+             | Kept_login id -> Some id
+             | Own_login _ | Environment _ | Local_server _ -> None)
+          found
+    in
+    check (list string) "it is found on the computer" [ "one" ] (kept ());
+    let status, answer = removing_a_login route "one" in
+    check int (Yojson.Safe.to_string answer) 200 status;
+    check (list string) "it is found no more" [] (kept ());
+    check bool "its folder is gone" false (Sys.file_exists folder);
+    check
+      (list (pair string bool))
+      "the audit says which login went"
+      [ {|{"client":"claude","account_id":"one"}|}, true ]
+      (Audit_log.read_entries_matching
+         ~keep:(fun (row : Audit_log.audit_entry) ->
+           row.action = Audit_log.Custom "account_home_removed")
+         (Workspace.default_config base_path)
+       |> List.map (fun (row : Audit_log.audit_entry) ->
+         Yojson.Safe.to_string row.details, row.outcome = Audit_log.Success));
+    check string "the settings are as they were" file (on_disk ());
+    check int "nor can it go twice" 404 (fst (removing_a_login route "one")))
+;;
+
+let test_a_login_an_account_uses_stays () =
+  with_route (fun ({ on_disk; _ } as route) ->
+    with_login route ~client:"claude" "one"
+    @@ fun folder ->
+    let _, connected, _ = connecting route in
+    let (_ : Yojson.Safe.t) =
+      connected "the login" (gets_in ~service:"claude-code" [ "kept_login", "one" ])
+    in
+    let before = on_disk () in
+    let status, answer = removing_a_login route "one" in
+    let said = Yojson.Safe.to_string answer in
+    check int said 409 status;
+    check bool "the refusal does not say where it is kept" false
+      (String_util.contains_substring said folder);
+    check bool "its folder stays" true (Sys.file_exists folder);
+    check string "and so does the account" before (on_disk ());
+    let status, answer = removing_a_login route ~service:"deepseek" "one" in
+    check int "a service that has no logins here" 400 status;
+    check string "says so" "invalid_request" (code answer))
 ;;
 
 (* --- Asking a service itself --- *)
@@ -732,7 +833,15 @@ let () =
     ; ( "the accounts route"
       , [ test_case "a key makes an account" `Quick test_a_key_makes_an_account
         ; test_case "an address makes an account" `Quick test_an_address_makes_an_account
+        ; test_case
+            "a refused server is not named in the audit"
+            `Quick
+            test_a_refused_server_is_not_named_in_the_audit
         ; test_case "a kept login makes an account" `Quick test_a_kept_login_makes_an_account
+        ] )
+    ; ( "the logins route"
+      , [ test_case "a login nothing uses is removed" `Quick test_a_login_nothing_uses_is_removed
+        ; test_case "a login an account uses stays" `Quick test_a_login_an_account_uses_stays
         ] )
     ; ( "asking a service itself"
       , [ test_case

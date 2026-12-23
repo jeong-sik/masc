@@ -9,7 +9,8 @@ type searxng_container =
   | Searxng_restarting
   | Searxng_unusable of string
 type searxng_address = { host : Ipaddr.V4.t; port : int }
-type dependency = Sandbox of Sandbox_readiness.backend | Codex_cli | Claude_cli | Antigravity_cli | Vibe_cli | Kimi_cli
+type dependency = Sandbox of Sandbox_readiness.backend
+  | Official_cli of Runtime_official_cli_install.client
   | Pdf_tools | Presentation_tools of {base_path:string} | Whisper_cli
   | Ego_browser | Searxng of { config_dir : string; url : string option }
 type action_effect = Open_official_installer of { url : string; argv : string list }
@@ -52,8 +53,6 @@ let rosetta_source = "https://support.apple.com/en-us/102527"
 let container_restart = [["container";"system";"stop"];["container";"system";"start"]]
 let docker_mac_source = "https://docs.docker.com/desktop/setup/install/mac-install/"
 let docker_linux_source = "https://docs.docker.com/engine/install/"
-let codex_source = "https://developers.openai.com/codex/cli/"
-let claude_source = "https://code.claude.com/docs/en/setup"
 (* The program every Homebrew step runs, and where Homebrew itself comes from.
    One name so that a step that could not find it can be told apart by the
    value this catalog put in argv, not by reading anything a child printed. *)
@@ -323,27 +322,7 @@ let rec catalog ?model_dir ?(apple_builder=Builder_unchecked)
     ; whisper_model_step ()
     ; recorder
     ]
-  | Codex_cli, _ -> [install_cli Codex; open_ ~id:"codex_official_install" ~label:"Open official Codex installation"
-      ~detail:"Follow the official client installation. Return here to detect the client, sign in, and verify your selected model."
-      ~source_url:codex_source codex_source]
-  | Claude_cli, _ -> [install_cli Claude; open_ ~id:"claude_official_install" ~label:"Open official Claude Code installation"
-      ~detail:"Follow the official client installation. Return here to detect the client, sign in, and verify your selected model."
-      ~source_url:claude_source claude_source]
-  | Antigravity_cli, _ -> [install_cli Antigravity;
-      open_ ~id:"agy_official_install" ~label:"Open official Antigravity installation"
-        ~detail:"Follow the vendor instructions, then return to sign in and verify the selected model."
-        ~source_url:(Runtime_official_cli_install.source_url Antigravity)
-        (Runtime_official_cli_install.source_url Antigravity)]
-  | Vibe_cli, _ -> [install_cli Mistral_vibe;
-      open_ ~id:"vibe_official_install" ~label:"Open official Mistral Vibe installation"
-        ~detail:"Install Mistral Vibe (vibe-acp via uv or the vendor installer), run vibe --setup to sign in with OS keyring, then return to detect and verify the selected model."
-        ~source_url:(Runtime_official_cli_install.source_url Mistral_vibe)
-        (Runtime_official_cli_install.source_url Mistral_vibe)]
-  | Kimi_cli, _ -> [install_cli Kimi_code;
-      open_ ~id:"kimi_official_install" ~label:"Open official Kimi Code installation"
-        ~detail:"Install Kimi Code CLI (kimi acp), run kimi login to sign in, then return to detect and verify the selected model."
-        ~source_url:(Runtime_official_cli_install.source_url Kimi_code)
-        (Runtime_official_cli_install.source_url Kimi_code)]
+  | Official_cli client, _ -> [install_cli client]
   | (Presentation_tools { base_path }, (Macos _ | Linux (Sandbox_readiness.Arm64)))
   | (Presentation_tools { base_path }, Linux (Sandbox_readiness.X64)) ->
     let parser = commands ~kind:Presentation_parser_install ~id:"presentation_parser_install" ~label:"Install the presentation parser for this workspace"

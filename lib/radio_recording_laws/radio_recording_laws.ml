@@ -1247,9 +1247,9 @@ let rec somewhere here t = match t with
 
 (** val names_edition : string list -> string list -> text -> bool **)
 
-let names_edition words0 parts0 t =
+let names_edition words0 parts t =
   existsb (fun p ->
-    (||) (one_word words0 p) (existsb (fun w -> holds w p) parts0)) t
+    (||) (one_word words0 p) (existsb (fun w -> holds w p) parts)) t
 
 (** val backing_words : string list **)
 
@@ -1589,65 +1589,29 @@ type planned =
 | Planned of plan
 | Refused of rejection_reason
 
-(** val topic_artist : text -> text option **)
+(** val topic_channel : text -> bool **)
 
-let topic_artist channel =
+let topic_channel channel =
   match backwards channel with
-  | [] -> None
+  | [] -> false
   | p :: l ->
     (match l with
-     | [] -> None
+     | [] -> false
      | b :: l0 ->
        (match l0 with
-        | [] -> None
+        | [] -> false
         | d :: l1 ->
           (match l1 with
-           | [] -> None
-           | c :: before ->
-             if (&&)
-                  ((&&) ((&&) ((=) p.p_raw "Topic") ((=) b.p_raw " "))
-                    (is_sign "-" d))
-                  (match rev
-                           ((fun s -> List.init (String.length s) (fun i -> s.[i]))
-                             c.p_raw) with
-                   | [] -> false
-                   | last0 :: _ -> (=) last0 ' ')
-             then Some (trim (backwards before))
-             else None)))
-
-(** val partings : string list **)
-
-let partings =
-  "-" :: ("\226\128\147" :: ("\226\128\148" :: ("|" :: [])))
-
-(** val parts : string -> piece -> text -> bool **)
-
-let parts s p = function
-| [] -> false
-| d :: l ->
-  (match l with
-   | [] -> false
-   | c :: _ -> (&&) ((&&) (is_blank p) (is_sign s d)) (is_blank c))
-
-(** val two_sides : text -> string -> (text * text) option **)
-
-let two_sides t s =
-  match up_to (parts s) t with
-  | Some p ->
-    let (before, t0) = p in
-    (match t0 with
-     | [] -> None
-     | _ :: l ->
-       (match l with
-        | [] -> None
-        | _ :: after ->
-          (match trim before with
-           | [] -> None
-           | p0 :: front ->
-             (match trim after with
-              | [] -> None
-              | q :: back -> Some ((p0 :: front), (q :: back))))))
-  | None -> None
+           | [] -> false
+           | c :: _ ->
+             (&&)
+               ((&&) ((&&) ((=) p.p_raw "Topic") ((=) b.p_raw " "))
+                 (is_sign "-" d))
+               (match rev
+                        ((fun s -> List.init (String.length s) (fun i -> s.[i]))
+                          c.p_raw) with
+                | [] -> false
+                | last0 :: _ -> (=) last0 ' '))))
 
 (** val first_some : 'a1 option -> 'a1 option -> 'a1 option **)
 
@@ -2058,60 +2022,33 @@ let plan_with normal artist raw_title channel swapped repaired =
   pl_channel = channel; pl_swapped = swapped; pl_repaired = repaired;
   pl_queries = searched; pl_storefront_query = storefront }
 
-(** val channel_artist : (string -> text) -> text -> text **)
-
-let channel_artist normal channel =
-  let name = name_of channel in
-  if names_no_artist normal name then [] else name
-
-(** val mended :
-    (string -> text) -> bool -> text -> text -> text -> (text * text) option **)
-
-let mended normal topic channel_name credit title =
-  match choose_pure_noise_repair true topic (only_labels normal title)
-          (nonempty (title_key normal credit)) (nonempty (guest credit))
-          (nonempty channel_name) with
-  | RC_none -> None
-  | RC_use_feat -> Some ((guest credit), (unquoted credit))
-  | RC_use_channel -> Some (channel_name, (unquoted credit))
-
-(** val artist_and_song : (string -> text) -> text -> text -> text * text **)
-
-let artist_and_song normal line uploader =
-  let uploader0 = trim uploader in
-  let owner =
-    match topic_artist uploader0 with
-    | Some a -> a
-    | None -> uploader0
-  in
-  (match fold_right (fun s found -> first_some (two_sides line s) found) None
-           partings with
-   | Some p ->
-     let (front, back) = p in
-     (match mended normal false (channel_artist normal owner) front back with
-      | Some said -> said
-      | None -> (front, back))
-   | None -> (owner, (trim line)))
-
 (** val youtube_plan : (string -> text) -> reference -> planned **)
 
 let youtube_plan normal r =
   let channel = match r.r_channel with
                 | Some c -> trim c
                 | None -> [] in
-  let topic = match topic_artist channel with
-              | Some _ -> true
-              | None -> false
+  let topic = topic_channel channel in
+  let channel_name = if topic then [] else name_of channel in
+  let channel_name0 =
+    if names_no_artist normal channel_name then [] else channel_name
   in
-  let channel_name = if topic then [] else channel_artist normal channel in
   let credit = if topic then name_of channel else r.r_artist in
-  let mend = mended normal topic channel_name credit r.r_title in
-  let (artist, title) =
-    match mend with
-    | Some said -> said
-    | None -> (credit, r.r_title)
+  let repaired_title = unquoted credit in
+  let repair =
+    choose_pure_noise_repair true topic (only_labels normal r.r_title)
+      (nonempty (title_key normal credit)) (nonempty (guest credit))
+      (nonempty channel_name0)
   in
-  let repaired = option_map (fun said -> editions (snd said)) mend in
+  let (p, repaired) =
+    match repair with
+    | RC_none -> ((credit, r.r_title), None)
+    | RC_use_feat ->
+      (((guest credit), repaired_title), (Some (editions repaired_title)))
+    | RC_use_channel ->
+      ((channel_name0, repaired_title), (Some (editions repaired_title)))
+  in
+  let (artist, title) = p in
   if match repaired with
      | Some e -> is_derivative_only e
      | None -> false
@@ -2127,9 +2064,9 @@ let youtube_plan normal r =
          else None
        in
        let alias =
-         if (&&) (nonempty channel_name)
-              (other_script normal artist channel_name)
-         then Some channel_name
+         if (&&) (nonempty channel_name0)
+              (other_script normal artist channel_name0)
+         then Some channel_name0
          else None
        in
        Planned (plan_with normal artist title alias swapped repaired)

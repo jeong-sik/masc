@@ -277,6 +277,10 @@ type offering = {
           what happened. *)
 }
 
+val model_tool_name : provider:Keeper_oauth_provider.t -> remote_name:string -> string
+(** The name a turn offers a service's tool under, whichever account answers
+    the call. The tool-call ledger names the call by it. *)
+
 val agent_tools :
   provider:Keeper_oauth_provider.t -> account:Keeper_oauth_account.t -> catalog -> offering
 (** Project one account's written catalog onto data a Keeper's runtime can

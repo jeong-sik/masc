@@ -333,6 +333,15 @@ let resolve_provider (provider : Runtime_schema.provider) =
 let of_provider provider =
   Option.map (fun selected -> Result.bind selected read_source) (resolve_provider provider)
 
+let has_no_login_file provider =
+  match resolve_provider provider with
+  | Some (Ok (Codex_auth path | Claude_account path | Google_oauth path)) ->
+    (match Unix.stat path with
+     | (_ : Unix.stats) -> false
+     | exception Unix.Unix_error (Unix.ENOENT, _, _) -> true
+     | exception Unix.Unix_error _ -> false)
+  | Some (Error _) | None -> false
+
 (* A provider declaring [account_home] would read this source: a Codex home
    holds its auth.json, and Claude Code finds its account file there. A named
    home is given none of the server's CLI credentials

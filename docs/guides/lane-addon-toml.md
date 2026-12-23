@@ -565,7 +565,7 @@ host가 호출하지 않는다.
 - 한 주기는 목록을 받아 순서대로 처리한다. host 가 이미 최종 결과를 가진 요청은 모델을 부르지 않고 그 결과를 준다. 없으면 한 번 시도하고, 결과가 최종이면 준다. 최종이 아니면 다음 사건까지 기다린다. 목록의 요청이 모두 끝난 뒤, 결과를 준 목록이면 다시 목록을 받고 아무것도 주지 않은 목록이면 끝난다. 끝나면 관측을 한 번 한다.
 - `exact_output` 요청은 걷는 자리 옆에서 실행한다. 실행 중인 exact 요청이 설치 선언의 `max_exact_in_flight` 개면 하나가 끝날 때까지 다음 요청으로 가지 않는다. 1이면 요청마다 끝나기를 기다린다. 그 밖의 요청은 걷는 자리에서 처리한다.
 - 같은 주기에 이미 준 요청이 다시 나오면 주기를 끝내고 `relisted_delivered_request` 를 보인다.
-- 결과를 담은 전체 인자가 `max_reply_bytes` 보다 크면 원래 결과 JSON 바이트와 요청·instance·현재 grant 권한을 먼저 디스크에 저장한다. 성공한 뒤에만 `{"status": "result_exceeds_frame", "original_request_id", "source_id", "retained_sha256", "bytes", "encoding": "json-utf8", "complete": false}` 를 준다. 기록 페이지의 `next_cursor` 도 이 응답에 남는다. 저장 실패는 instance 의 `result_delivery_failed` 이며 참조를 보내지 않는다.
+- 결과를 담은 전체 인자가 `max_reply_bytes` 보다 크면 원래 결과 JSON 바이트와 요청·주인·현재 선언과 grant 권한을 먼저 디스크에 저장한다. 주인은 `[world.state] mode = "persistent"` 패키지면 설치이고, 그 밖의 패키지면 instance 다. 성공한 뒤에만 `{"status": "result_exceeds_frame", "original_request_id", "source_id", "retained_sha256", "bytes", "encoding": "json-utf8", "complete": false}` 를 준다. 기록 페이지의 `next_cursor` 도 이 응답에 남는다. 저장 실패는 instance 의 `result_delivery_failed` 이며 참조를 보내지 않는다.
 - 최종 결과의 `status` 는 `answered`(`output`, `slot`, 선택 `usage`), `invalid_output`, `input_refused`(`kind`), `outcome_unknown`, `not_allowed`, `request_id_reused` 다. 자세한 뜻은 [운영자 퀴즈 RFC](../rfc/RFC-operator-quiz-lane.md) §4.3–4.4 에 있다.
 - 요청 ID와 body의 동일성은 출력 허용 여부보다 먼저 확인한다. 새 거절도 최종 결과로
   보관하므로, 거절된 ID를 허용된 다른 body에 재사용하면 `request_id_reused`다.
@@ -576,7 +576,7 @@ host가 호출하지 않는다.
   이 취소는 worker 전체를 먼저 닫지 않으므로 브라우저 Retire와 자원 정리를 계속할 수 있다.
 - 마지막 주기는 Inspect 의 instance 마다 `host_requests` 로 보인다: 주기 수, 최종이 아니어서 기다리는 요청과 그 이유, 주기를 멈춘 이유.
 
-큰 결과는 다음 요청으로 이어 읽는다. `source_id` 는 원래 기록·파일 요청의 값이고 `exact_output`, `ask`, `withdraw_ask` 이면 `null` 이다. SHA만 아는 것으로 다른 instance 나 요청의 결과를 읽을 수 없다.
+큰 결과는 다음 요청으로 이어 읽는다. `source_id` 는 원래 기록·파일 요청의 값이고 `exact_output`, `ask`, `withdraw_ask` 이면 `null` 이다. SHA만 아는 것으로 다른 주인이나 요청의 결과를 읽을 수 없다. persistent 패키지는 서버 재시작 등으로 worker 가 바뀌어도 나머지를 이어 읽는다. 그래서 persistent 패키지는 worker 가 바뀐 뒤에도 이미 쓴 `request_id` 를 다른 요청에 다시 쓰지 않아야 한다.
 
 ```json
 {"kind": "read_result", "request_id": "r-17-part-0", "original_request_id": "r-17",

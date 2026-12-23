@@ -42,8 +42,6 @@ Print Assumptions a_plan_asks_little_and_never_twice.
 Print Assumptions a_derivative_video_plans_nothing.
 Print Assumptions accepted_by_code_or_by_names.
 Print Assumptions the_winner_is_the_track.
-Print Assumptions a_split_invents_nothing.
-Print Assumptions an_upload_has_a_song.
 
 From MascRadioRecording Require Import Composition.
 Print Assumptions verified_recording_clock_song_fits.

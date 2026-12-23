@@ -46,7 +46,7 @@ async function load(source: ReadSource, readers: ReadonlySet<string>, personal: 
     }
     case 'asks': {
       const asks = await readTimelineAsks(signal)
-      return decisionPage(asks.filter(ask => readers.has(ask.keeper)).map(askRow))
+      return decisionPage(asks.filter(ask => readers.has(ask.keeperName)).map(askRow))
     }
     case 'approvals': {
       const res = await readKeeperToolApprovals({ signal })

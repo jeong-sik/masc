@@ -90,8 +90,6 @@ let filter_fleet_for_caller ~state ~caller (fleet : Fleet_stream.fleet) =
   ; fs_running_names = filter fleet.fs_running_names
   ; fs_executable_names = filter fleet.fs_executable_names
   ; fs_turn_configuration_error_names = filter fleet.fs_turn_configuration_error_names
-  ; fs_official_client_recovery_required_names =
-      filter fleet.fs_official_client_recovery_required_names
   }
 ;;
 

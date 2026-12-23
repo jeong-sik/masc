@@ -19,7 +19,6 @@ type runtime_blocker_class =
   | Blocked_by_turn_failures
   | Blocked_by_runtime_exhaustion
   | Blocked_by_provider_runtime_error
-  | Blocked_by_official_client_recovery
   | Blocked_by_turn_configuration_error
   | Blocked_by_unresolved_fiber
   | Blocked_by_exception

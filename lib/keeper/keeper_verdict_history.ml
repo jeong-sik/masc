@@ -37,7 +37,7 @@ let verdict_post (source : Q.stimulus) =
   | Board_routing_pending _ | Board_signal _ | Board_attention _ | Bootstrap
   | Tool_result_ready _ | Schedule_due _ | Connector_attention _
   | Hitl_resolved _ | Ask_answered _ | Task_cancelled _ | Workspace_message _
-  | Delegate_completed _ | Composition_completed _ | Owned_job_completed _ | Check_run_finished _ | Fork_completed _
+  | Delegate_completed _ | Composition_completed _ | Check_run_finished _ | Fork_completed _
   | Patchbay_event _ -> None
 
 let belongs_to_owner ~keeper_name = function

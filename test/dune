@@ -2377,7 +2377,6 @@
  (modules
   test_exact_output_catalog_precedence
   test_exact_output_catalog_precedence_fixture)
- (deps ../config/runtime.toml)
  (libraries alcotest masc.board_handlers masc_server masc_test_deps eio_main unix))
 
 ; A refused request leaves a line naming the endpoint that produced it.
@@ -3092,6 +3091,7 @@
  (deps (alias runtest-test_keeper_checkpoint_smoke)))
 (include stanzas/test_keeper_checkpoint_read_once.inc)
 (include stanzas/test_keeper_checkpoint_tail_save.inc)
+(include stanzas/test_keeper_turn_start_tail.inc)
 
 (include stanzas/test_keeper_context_isolation.inc)
 
@@ -4283,6 +4283,8 @@
 (include stanzas/test_keeper_addon_subscriptions.inc)
 (include stanzas/test_keeper_oauth_identity.inc)
 (include stanzas/test_keeper_rest_surface.inc)
+(include stanzas/test_keeper_call_subject.inc)
+(include stanzas/test_connector_turns.inc)
 
 (include stanzas/test_keeper_oauth_pending_cross_context.inc)
 
@@ -4308,6 +4310,7 @@
 (include stanzas/test_runtime_model_services.inc)
 (include stanzas/test_runtime_models_edit.inc)
 (include stanzas/test_runtime_models_http.inc)
+(include stanzas/test_models_cli.inc)
 (include stanzas/test_runtime_toml_source_reading.inc)
 
 (include stanzas/test_runtime_media_readers.inc)
@@ -4991,8 +4994,9 @@
 
 (include stanzas/test_onboarding_status.inc)
 (include stanzas/test_onboarding_journey.inc)
+(include stanzas/test_setup_models.inc)
 (include stanzas/test_sandbox_readiness.inc)
-(include stanzas/test_runtime_model_discovery.inc)
+(include stanzas/test_runtime_serving_context.inc)
 
 (test
  (name test_runtime_setup_credentials)
@@ -5179,10 +5183,6 @@
  (modules test_runtime_setup_spec)
  (libraries alcotest otoml unix yojson masc.agent_core masc.agent_core.llm_provider masc.runtime masc.string_util)
  (deps fixtures/runtime-setup-specs.json))
-(test
- (name test_runtime_setup_batch)
- (modules test_runtime_setup_batch)
- (libraries masc.toml_line_editor alcotest yojson unix eio eio_main masc.agent_core masc.agent_core.llm_provider masc.runtime masc.masc_core masc.fs_compat masc.masc_process))
 (test
  (name test_server_runtime_setup_actions)
  (modules test_server_runtime_setup_actions)
@@ -5588,11 +5588,6 @@
  (libraries alcotest masc masc.secret_patterns re unix))
 
 (test
- (name test_keeper_owned_jobs)
- (modules test_keeper_owned_jobs)
- (libraries masc_test_deps masc.operator masc.server masc.skill_config masc.skill_reference masc.skill_snapshot_service mtime.clock.os keeper_owned_job_fixture_transport masc.tool_async_laws))
-
-(test
  (name test_h5_media_failover_continuity)
  (modules test_h5_media_failover_continuity)
  (libraries masc_test_deps))
@@ -5635,16 +5630,10 @@
 
 (include stanzas/test_utf8_prefix_parity.inc)
 
-; Shared synthetic CLI bytes; no Alcotest top-level is imported by the driver.
 (test
  (name test_keeper_prepared_edit)
  (modules test_keeper_prepared_edit)
  (libraries masc_test_deps eio_main masc.skill_snapshot))
-
-(library
- (name keeper_owned_job_fixture_transport)
- (wrapped false)
- (modules keeper_owned_job_fixture_transport))
 
 (test
  (name test_keeper_turn_transcript_http)

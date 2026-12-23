@@ -1,6 +1,6 @@
 /**
- * @generated SignedSource<<dc53b04e567cfcc873b073d954994a1f>>
- * @relayHash 02d28cfdd32872c3dcb4b4ddc533c557
+ * @generated SignedSource<<2669dce4b47261f263881102a973aa58>>
+ * @relayHash 70a108c3840d5fcb7496a4b5cd35d373
  * @lightSyntaxTransform
  */
 
@@ -8,7 +8,7 @@
 /* eslint-disable */
 // @ts-nocheck
 
-// @relayRequestID 7e750cedbf3e8efdb70d69820667184014bb5e6a905ed86910cd09f2e4798d98
+// @relayRequestID cfb40f402316325c73d89a1763d7c878fe209434675f3f92bfea74bde201f4fd
 
 import { ConcreteRequest } from 'relay-runtime';
 export type KeeperAskMode = "MULTI" | "SINGLE" | "%future added value";
@@ -22,7 +22,7 @@ export type ConnectorQuestionsQuery$data = {
       readonly askedAt: number;
       readonly context: string | null | undefined;
       readonly goalId: string | null | undefined;
-      readonly keeper: string;
+      readonly keeperName: string;
       readonly questions: ReadonlyArray<{
         readonly choices: ReadonlyArray<{
           readonly choiceId: string;
@@ -102,7 +102,7 @@ v4 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
-  "name": "keeper",
+  "name": "keeperName",
   "storageKey": null
 },
 v5 = {
@@ -411,16 +411,16 @@ return {
     ]
   },
   "params": {
-    "cacheID": "02d28cfdd32872c3dcb4b4ddc533c557",
-    "id": "7e750cedbf3e8efdb70d69820667184014bb5e6a905ed86910cd09f2e4798d98",
+    "cacheID": "70a108c3840d5fcb7496a4b5cd35d373",
+    "id": "cfb40f402316325c73d89a1763d7c878fe209434675f3f92bfea74bde201f4fd",
     "metadata": {},
     "name": "ConnectorQuestionsQuery",
     "operationKind": "query",
-    "text": "query ConnectorQuestionsQuery {\n  keeperAsks(includeResolved: true) {\n    __typename\n    ... on KeeperAsksList {\n      returned\n      asks {\n        askId\n        keeper\n        askedAt\n        taskId\n        goalId\n        context\n        returnsTo\n        questions {\n          questionId\n          header\n          prompt\n          mode\n          freeText {\n            allowed\n            hint\n          }\n          choices {\n            choiceId\n            label\n            description\n          }\n        }\n        resolution {\n          __typename\n          ... on KeeperAskOpen {\n            open\n          }\n          ... on KeeperAskAnswered {\n            answeredAt\n            answeredQuestionIds\n          }\n          ... on KeeperAskWithdrawn {\n            withdrawnAt\n            reason\n          }\n        }\n        id\n      }\n    }\n  }\n}\n"
+    "text": "query ConnectorQuestionsQuery {\n  keeperAsks(includeResolved: true) {\n    __typename\n    ... on KeeperAsksList {\n      returned\n      asks {\n        askId\n        keeperName\n        askedAt\n        taskId\n        goalId\n        context\n        returnsTo\n        questions {\n          questionId\n          header\n          prompt\n          mode\n          freeText {\n            allowed\n            hint\n          }\n          choices {\n            choiceId\n            label\n            description\n          }\n        }\n        resolution {\n          __typename\n          ... on KeeperAskOpen {\n            open\n          }\n          ... on KeeperAskAnswered {\n            answeredAt\n            answeredQuestionIds\n          }\n          ... on KeeperAskWithdrawn {\n            withdrawnAt\n            reason\n          }\n        }\n        id\n      }\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "2f0ea132f321816e2ba37863e0f15135";
+(node as any).hash = "f27833e19d6c4a0379c9bb64a6579fc7";
 
 export default node;

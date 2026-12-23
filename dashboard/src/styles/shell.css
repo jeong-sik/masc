@@ -1254,7 +1254,6 @@ body:has(.ap-shell[data-mobile="true"]) :where(
   .conn-oauth-link,
   .catalog-test,
   .ct-search,
-  .ct-work-search,
   .pb-wiz-search-wrap,
   .cc-files label,
   .cs-search,
@@ -1310,7 +1309,7 @@ body:has(.ap-shell[data-mobile="true"]) :where(.kn-reactions button, .wk-chips >
 
 /* A search drawn on its wrapper takes the floor there; the borderless input inside fills
    the wrapper and adds no second floor. */
-body:has(.ap-shell[data-mobile="true"]) :where(.ct-search, .ct-work-search, .pb-wiz-search-wrap, .cc-files label, .cs-search) input {
+body:has(.ap-shell[data-mobile="true"]) :where(.ct-search, .pb-wiz-search-wrap, .cc-files label, .cs-search) input {
   min-height: 0;
 }
 

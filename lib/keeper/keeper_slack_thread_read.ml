@@ -46,8 +46,7 @@ let reaction_json (reaction : Rest.message_reaction) : Yojson.Safe.t =
 let conversation_messages (page : Rest.conversations_replies_ok) =
   List.filter
     (fun ({ message; _ } : Rest.thread_message) ->
-      not (Slack_guest_codes.is_invitation message.text
-           || Slack_account.Link_codes.is_link_code message.text))
+      not (Slack_control_code.is_control message.text))
     page.Rest.messages
 ;;
 

@@ -3,7 +3,7 @@ import {
   type ChangeEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode,
 } from 'react'
 import {
-  BellRing, ChartColumn, Columns3, PanelsLeftBottom, PanelTopClose, PanelTopOpen, ListChecks, ArrowDownLeft, ArrowUpRight, ArrowDownWideNarrow, Cable, Check, ChevronDown, Clock3, FileCode2, Layers3, List, ListFilter, PanelsTopLeft, Search, Users, Webhook, Wrench, X,
+  BellRing, ChartColumn, Columns3, PanelTopClose, PanelTopOpen, ListChecks, ArrowDownLeft, ArrowUpRight, ArrowDownWideNarrow, Cable, Check, ChevronDown, Clock3, FileCode2, Layers3, List, ListFilter, PanelsTopLeft, Search, Users, Webhook, Wrench, X,
 } from 'lucide-react'
 import { html } from '../../lib/html'
 import { isDismissEscape, isEditableTarget, isImeComposing } from '../../lib/keyboard'
@@ -14,7 +14,6 @@ import { flows, outcomes } from './connector-timeline-labels'
 import { ServiceMark, TimelineEvent } from './connector-timeline-event'
 import { repeatedCalls, streamItems, type TurnGroup } from './connector-timeline-turns'
 import { ConversationRow, TurnRow } from './connector-timeline-turn'
-import { WorkTimeline, useConnectorWork } from './connector-work-view'
 import { ActivitySummaryPanel, periodLabel, type SummaryRange } from './activity-summary'
 import { TimelineColumns, type ColumnMode, type TimeScale, type TimelineAccounts } from './connector-timeline-columns'
 import { decisionStates } from './connector-decision-model'
@@ -51,8 +50,7 @@ interface TimelineProps {
   readonly accounts?: TimelineAccounts
   readonly changes?: ConnectorChanges
   readonly decisions?: DecisionControls
-  readonly scopeSwitch?: (work?: ConnectorTimelineTarget) => ReactNode
-  readonly onWorkTarget?: (work: ConnectorTimelineTarget) => void
+  readonly scopeSwitch?: ReactNode
   readonly target?: ConnectorTimelineTarget
   readonly preferences?: TimelinePreferences
   readonly directWebhook?: boolean
@@ -91,9 +89,11 @@ function timelineEntry(target?: ConnectorTimelineTarget): { filters: TimelineFil
   switch (target?.kind) {
     case 'service': return { filters: { services: [target.service], keepers: target.keeper ? [target.keeper] : [] } }
     case 'tools': return { filters: { flow: 'tool', keepers: [target.keeper] } }
+    case 'turn': return { filters: { flow: 'tool', keepers: [target.keeper], period: { from: target.from, until: target.until } } }
+    case 'task':
     case 'patch':
     case 'webhook': {
-      const scope = target.kind === 'patch' ? activityScope('patch', target.id) : webhookScope(target.installation, target.binding)
+      const scope = target.kind === 'webhook' ? webhookScope(target.installation, target.binding) : activityScope(target.kind, target.id)
       return { scope, filters: { scopes: [scope.key] } }
     }
     default: return { filters: empty }
@@ -120,15 +120,13 @@ function useExpandedRows() {
 }
 
 export function ConnectorTimeline(props: TimelineProps) {
-  // Following a Task or Goal changes the selected item inside the same
-  // view. Other links supply a new set of filters and start a fresh view.
+  // Each link supplies its own filters and starts a fresh view.
   const [compact, changeMode] = useState(() => props.preferences?.view.compact ?? false)
   const setCompact = (next: boolean) => {
     changeMode(next)
     props.preferences?.update({ compact: next })
   }
-  const key = props.target?.kind === 'task' || props.target?.kind === 'goal' ? 'work' : JSON.stringify(props.target)
-  return html`<${TimelineView} key=${key} ...${props}
+  return html`<${TimelineView} key=${JSON.stringify(props.target)} ...${props}
     compact=${compact} setCompact=${setCompact} />`
 }
 
@@ -139,15 +137,13 @@ interface TimelineViewProps extends TimelineProps {
 
 function TimelineView({ target, sources, rows: initialRows, renderResult, notice, busy, incomplete, moreReceipts, sourcesReady,
   actions, onKeeper, onService, onSelection, onFilter, onResetTarget, compact, setCompact,
-  preferences, directWebhook, personal, summaries, decisions, changes, scopeSwitch, onWorkTarget, accounts }: TimelineViewProps) {
+  preferences, directWebhook, personal, summaries, decisions, changes, scopeSwitch, accounts }: TimelineViewProps) {
   const [mode, setMode] = useState<ColumnMode | 'stream'>(() => {
     const saved = preferences?.view.columns
     return saved === 'runtime' && personal ? 'keeper' : saved ?? 'stream'
   })
   const [managerOpen, setManagerOpen] = useState(false)
   const linked = target?.kind === 'receipt'
-  const workLink = target?.kind === 'task' || target?.kind === 'goal'
-  const [byWork, setByWork] = useState(() => workLink || (!target && !!preferences?.view.work))
   const [scale, setScale] = useState<TimeScale>(() => preferences?.view.scale ?? 'minute')
   const [timeBasis, setTimeBasis] = useState(() => preferences?.view.clock ?? 'received')
   const { latest, remember } = useDeliverySummaries()
@@ -160,9 +156,9 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
     && r.receipt.delivery?.cloudEvent?.occurredAt != null)
   const received = useMemo(() => timeBasis === 'occurred' ? loaded.map(onEventClock) : loaded, [loaded, timeBasis])
   const [entry] = useState(() => timelineEntry(target))
-  // A patch or tools link shows its own records whatever the saved choice.
+  // A patch, tools or turn link shows its own records whatever the saved choice.
   const directPatch = target?.kind === 'patch'
-  const directTools = target?.kind === 'tools'
+  const directTools = target?.kind === 'tools' || target?.kind === 'turn'
   const hidePatches = preferences?.view.patches === 'hidden' && !directPatch
   const hideRawTools = !summaries && preferences?.view.rawTools === 'hidden' && !directTools
   const { rows, hidden, hiddenRawTools } = useMemo(() => {
@@ -252,7 +248,7 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
     // Removing the last chip returns to the saved view. Revealing hidden
     // patches must stay on the link even if the Keeper was its only filter.
     // Only the explicit reset button clears the saved filters.
-    if (target && !workLink && !stayOnLink && onResetTarget && !hasFilters(updated)) {
+    if (target && !stayOnLink && onResetTarget && !hasFilters(updated)) {
       onResetTarget()
       return
     }
@@ -263,10 +259,10 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
   const reset = () => {
     setBeforeWaiting(null)
     setFilters(empty)
-    if (!workLink) preferences?.update({ filters: empty })
+    preferences?.update({ filters: empty })
     returnToStart()
     close()
-    if (target && !workLink) onResetTarget?.()
+    if (target) onResetTarget?.()
   }
   const recent = (days: 1 | 7 | 30) => {
     patch(recentRange(days))
@@ -384,19 +380,15 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
     observer.observe(nav)
     return () => observer.disconnect()
   }, [filters.services, counts])
-  const work = useConnectorWork(byWork && !beforeWaiting, results, target, workLink ? onWorkTarget : undefined, busy)
-  const matching = work.rows
-  const selectionKey = work.active ? work.choice?.key : null
-  const shown = useMemo(() => matching.slice(0, limit), [matching, limit])
+  const shown = useMemo(() => results.slice(0, limit), [results, limit])
   // The one-column list shows a turn's calls behind one line; columns keep
   // every call in its own cell so a column stays a column.
   // A direct receipt link always keeps its target at the top level.
   const items = useMemo(() => mode === 'stream' ? streamItems(shown, !linked) : null, [mode, shown, linked])
-  const repeats = useMemo(() => repeatedCalls(matching), [matching])
+  const repeats = useMemo(() => repeatedCalls(results), [results])
   const folded = useMemo(() => new Set(items?.flatMap(item =>
     item.kind === 'turn' && !turnOpen(expanded, item) ? item.rows.map(row => row.id) : []) ?? []), [items, expanded])
-  useLayoutEffect(() => setLimit(batch), [selectionKey])
-  const remaining = matching.length - shown.length
+  const remaining = results.length - shown.length
   const navCount = mode === 'stream' ? (items?.length ?? 0) : shown.length
   useEffect(() => {
     if (cursorIndex < 0) return
@@ -491,18 +483,18 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
     const kept = [...openReceipts].filter(id => visible.has(id))
     if (kept.length !== openReceipts.size) setOpenReceipts(new Set(kept))
   }, [shown, openReceipts, setOpenReceipts])
-  const lastChoice = useRef<{ later: TimelineFilters; timeBasis: typeof timeBasis; group?: string | null; compact: boolean; expanded: ReadonlySet<string> } | null>(null)
+  const lastChoice = useRef<{ later: TimelineFilters; timeBasis: typeof timeBasis; compact: boolean; expanded: ReadonlySet<string> } | null>(null)
   useEffect(() => {
     const prior = lastChoice.current
-    if (!onFilter || (prior?.later === later && prior.timeBasis === timeBasis && prior.group === selectionKey && prior.compact === compact && prior.expanded === expanded)) return
+    if (!onFilter || (prior?.later === later && prior.timeBasis === timeBasis && prior.compact === compact && prior.expanded === expanded)) return
     // A route change remounts this list but keeps the result reader. Hand it
     // the first matching rows once, without cancelling on each arriving page.
     const visible = shown.filter((row): row is TimelineCall =>
       row.flow === 'tool' && !row.summary && !folded.has(row.id) && (!compact || expanded.has(row.id)))
     if (!prior && busy && !visible.length) return
-    lastChoice.current = { later, timeBasis, group: selectionKey, compact, expanded }
+    lastChoice.current = { later, timeBasis, compact, expanded }
     onFilter(visible)
-  }, [later, timeBasis, compact, expanded, shown, folded, onFilter, busy, selectionKey])
+  }, [later, timeBasis, compact, expanded, shown, folded, onFilter, busy])
   useEffect(() => {
     if (remaining <= 0 || !next.current || typeof IntersectionObserver !== 'function') return
     const observer = new IntersectionObserver(entries => {
@@ -510,7 +502,7 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
     }, { rootMargin: '360px 0px' })
     observer.observe(next.current)
     return () => observer.disconnect()
-  }, [remaining, limit, mode, selectionKey])
+  }, [remaining, limit, mode])
   const input = (e: ChangeEvent<HTMLInputElement | HTMLSelectElement>) => e.currentTarget.value
   const chip = (key: string, label: string, remove: () => void) => html`
     <button type="button" key=${key} aria-label=${label + ' 필터 해제'} onClick=${remove}>
@@ -598,7 +590,7 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
   }
   const reversedDates = filters.from && filters.to && filters.from > filters.to
   const active = hasFilters(filters)
-  const renderEvent = (row: TimelineRow, playing = false) => html`<${TimelineEvent} key=${row.id} row=${row} playing=${playing}
+  const renderEvent = (row: TimelineRow) => html`<${TimelineEvent} key=${row.id} row=${row}
     selected=${linked && (row.flow === 'in' || row.flow === 'out') && target.id === row.receipt.id}
     names=${accounts?.personal} services=${services} decisions=${decisions} personal=${personal} compact=${compact}
     state=${row.flow === 'tool' ? switches.get(row.entry.keeper)?.find(c => c.providerId === row.connection.providerId)?.state : undefined}
@@ -610,13 +602,13 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
     더 보기 · ${remaining}건 남음
   </button>`
   const feed = mode !== 'stream' && shown.length > 0 ? html`
-        <${TimelineColumns} rows=${shown} mode=${mode} scale=${scale} accounts=${accounts} workKey=${selectionKey}
-          selection=${columnSelection} all=${matching} revealThrough=${(index: number) => setLimit(n => Math.max(n, index + 1))}
+        <${TimelineColumns} rows=${shown} mode=${mode} scale=${scale} accounts=${accounts}
+          selection=${columnSelection} all=${results} revealThrough=${(index: number) => setLimit(n => Math.max(n, index + 1))}
           onKeeper=${(name: string) => patch({ keepers: [name] })}
           onProvider=${(id: string) => patch({ services: [id] })} render=${renderEvent} more=${more}
           mark=${(id: string, label: string) => html`<${ServiceMark} id=${id} label=${label} />`} />
       ` : html`
-        <div className=${work.active ? 'ct-work-stream' : 'ct-stream'}>
+        <div className="ct-stream">
         <div className="ct-list">
           ${(items ?? []).map((item, i) => {
             const lead = item.kind === 'row' ? item.row : item.rows[0]
@@ -645,23 +637,12 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
         </div>
       `
   return html`
-    <div className="ct-view" data-work=${work.active} data-focused=${focused} data-layout=${mode} data-more=${moreFilters} data-compact=${compact} ref=${start}>
+    <div className="ct-view" data-focused=${focused} data-layout=${mode} data-more=${moreFilters} data-compact=${compact} ref=${start}>
       <div className="ct-controls" ref=${bar}>
         <div className="ct-title">
           <h2><${Clock3} size=${20} aria-hidden="true" />${linked ? '수발신 기록' : '커넥터 타임라인'}</h2>
           <span className="ct-count" aria-live="polite">${results.length.toLocaleString()}건</span>
-          ${scopeSwitch?.(work.active ? work.link : workLink ? target : undefined)}
-          ${!linked && !beforeWaiting && html`<button type="button" className="ct-by-work" aria-pressed=${work.active}
-            title=${workLink ? '내 보기로' : '작업별 보기'}
-            onClick=${() => {
-              if (workLink && work.active) { onResetTarget?.(); return }
-              setByWork(!work.active)
-              if (!target) preferences?.update({ work: !work.active })
-              close()
-              returnToStart()
-            }}>
-            <${PanelsLeftBottom} size=${15} aria-hidden="true" />${workLink ? '내 보기로' : '작업별 보기'}
-          </button>`}
+          ${scopeSwitch}
           ${!linked && summaryKeepers.length > 0 && html`<button type="button" className="ct-summary" aria-pressed=${summaryOpen}
             title="기간 요약" onClick=${() => setSummaryOpen(!summaryOpen)}>
             <${ChartColumn} size=${15} aria-hidden="true" />요약
@@ -848,7 +829,7 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
             ${hasDates && chip('date', (filters.from || '처음') + ' – ' + (filters.to || '끝'), () => patch({ from: '', to: '' }))}
             ${filters.period && chip('period', periodLabel(filters.period), () => patch({ period: undefined }))}
             ${filters.outcome && chip('outcome', outcomes[filters.outcome], () => patch({ outcome: undefined }))}
-            ${target && !workLink && onResetTarget && html`<button type="button" onClick=${onResetTarget}>내 보기로</button>`}
+            ${target && onResetTarget && html`<button type="button" onClick=${onResetTarget}>내 보기로</button>`}
             <button type="button" className="ct-reset" onClick=${reset}>필터 초기화</button>
           </div>
         `}
@@ -969,8 +950,7 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
               : canPageReceipts ? '불러온 기록에 일치하는 활동이 없습니다. 이전 수발신 더 보기로 범위를 넓혀 보세요.'
                 : active ? '불러온 기록에 일치하는 활동이 없습니다.' : '조회한 기록에 외부 활동이 없습니다.'}
         </div>`}
-      ${work.active && results.length ? html`
-        <${WorkTimeline} work=${work} names=${accounts?.personal} personal=${personal}>${feed}<//>` : feed}
+      ${feed}
     </div>
   `
 }

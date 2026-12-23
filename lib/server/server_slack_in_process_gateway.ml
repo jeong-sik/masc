@@ -2070,7 +2070,7 @@ let submit_event ~(app : gateway_app) ?prior_join ?deliver ?team_id ?user_direct
             ~base_path:base_dir ~team_id:app.team_id ~bot_token:app.bot_token
             ~authorize ~directory:user_directory
             { keeper_name; grant_id; sender_team_id; user_id }
-        | Guest_by_code _, None | (Information _ | Linked_by_code _), _ -> ()
+        | Guest_by_code _, None | (Information _ | Linked_by_code _ | Owner_by_code _), _ -> ()
       in
       tell_sender ~ingress ~post_ephemeral:(ephemeral authorize) ~keeper_name ~channel_id
         ~thread_ts ~event_id ~user_id ~after_notice (Server_slack_sender_gate.notice_text notice)

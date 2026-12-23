@@ -98,6 +98,10 @@ val failure_code : failure -> string
 val failure_message : failure -> string
 val failure_detail : failure -> string option
 
+val usage_limit : failure -> bool
+(** A spent quota or a rate limit: the provider answered for the account and
+    declined for its usage. [masc setup] accepts such an account unmeasured. *)
+
 val failure_of_agent_core_error : ?on_a_key:bool -> Agent_core.Error.t -> failure
 (** The verification failure for a refused Agent Core run, read from the
     error's typed route ([Keeper_runtime_failure_route.route_of_error]), so a
@@ -142,15 +146,20 @@ val selected_model : provider:Runtime_schema.provider -> model:Runtime_schema.mo
     to use the client's default has a canonical name. Only the transport
     can provide the separately observed identity. *)
 
+val default_runtime_ids
+  : default_runtime_id:string
+  -> lanes:Runtime_lane.t list
+  -> string list
+(** What a call of the workspace default tries in turn: the targets of the
+    lane named [default_runtime_id], preferring declared lanes over bare
+    runtime IDs exactly as initial routing does, else [default_runtime_id]
+    itself. Pass materialized lanes. *)
+
 val initial_runtime_id
   : default_runtime_id:string
   -> lanes:Runtime_lane.t list
   -> string option
-(** The runtime the workspace default first routes to: the first target of the
-    lane named [default_runtime_id], preferring declared lanes over bare
-    runtime IDs exactly as initial routing does, else [default_runtime_id]
-    itself. This does not try fallbacks or claim an empty lane has a usable
-    target. Pass materialized lanes. *)
+(** The first of {!default_runtime_ids}. An empty lane has none. *)
 
 (** What ends a verification of an official-client Runtime of this model row
     before any client starts, or [None]: {!verify} asks the model to call a

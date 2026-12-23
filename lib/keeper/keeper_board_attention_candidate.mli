@@ -8,11 +8,12 @@
     Nothing moves a failed candidate back to [Pending]: the server never
     judges it again and no operator command requeues it. A walk whose every
     passed slot rested leaves it [Pending]; masc's own record failure leaves
-    it [Pending] under a [Blocked] partition. A judgment or a judgment
-    failure crosses the owner lane only when the owner durably applies and
-    consumes it; delivery failures retain the latest failure evidence and
-    never consume the candidate. Pending work has no wall-clock expiry: it
-    remains durable until judgment, or the failure, is delivered. *)
+    it [Pending] under a [Blocked] partition, which returns to [Ready] when
+    the Keeper's worker next starts. A judgment or a judgment failure crosses
+    the owner lane only when the owner durably applies and consumes it;
+    delivery failures retain the latest failure evidence and never consume
+    the candidate. Pending work has no wall-clock expiry: it remains durable
+    until judgment, or the failure, is delivered. *)
 
 module Partition_generation = Keeper_board_attention_partition_generation
 

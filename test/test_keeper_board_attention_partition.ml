@@ -1564,7 +1564,13 @@ let test_provider_neutral_blocked_reason_codec () =
        Alcotest.(check bool)
          (label ^ " current-schema roundtrip")
          true
-         (ok (label ^ " decode") (P.of_yojson (P.to_yojson blocked)) = blocked))
+         (ok (label ^ " decode") (P.of_yojson (P.to_yojson blocked)) = blocked);
+       Alcotest.(check int)
+         (label ^ " is released by a restart")
+         1
+         (ok
+            (label ^ " restart")
+            (P.recover_for_process_start ~now:12.0 ~base_path ~keeper_name:"alpha")))
     reasons;
   with_temp_base "board-attention-partition-blocked-invalid" @@ fun base_path ->
   let pending = candidate ~id:"candidate-empty-reason" ~recorded_at:1.0 () in
@@ -2037,8 +2043,8 @@ let test_progress_transition_table_names_every_pair () =
 
 (* Every pair of partition states, with the path that writes each legal one.
    [Failed] leaves only for [Settled], once its failure is delivered: a
-   failed walk is never walked again. [Blocked] and [Settled] have no exit:
-   masc's own record failure waits for an operator who only reads it. *)
+   failed walk is never walked again. [Blocked] leaves only for [Ready], when
+   the Keeper's worker starts. [Settled] has no exit. *)
 let test_state_transition_table_names_every_pair () =
   with_temp_base "board-attention-partition-state-table" @@ fun base_path ->
   let candidates =
@@ -2145,6 +2151,7 @@ let test_state_transition_table_names_every_pair () =
     ; "completed http a", "settled" (* settle *)
     ; "failed http a", "settled" (* settle_failed *)
     ; "failed none", "settled" (* settle_failed *)
+    ; "blocked", "ready" (* process-start recovery, which rewrites the ledger; nothing appends it *)
     ]
   in
   let base =
@@ -2321,9 +2328,10 @@ let test_a_failed_root_names_its_last_visit_and_holds_its_candidate () =
      = settled)
 ;;
 
-(* masc's own record failure stops the root for good. No settle, no new
-   root for its pending candidate, and a restart keeps it. *)
-let test_a_blocked_root_holds_its_candidate () =
+(* masc's own record failure stops the root until the Keeper's worker next
+   starts: no settle and no new root for its pending candidate before that.
+   The start returns the same root to [Ready] and it can be claimed again. *)
+let test_a_blocked_root_holds_its_candidate_until_a_restart () =
   with_temp_base "board-attention-partition-blocked-root" @@ fun base_path ->
   let pending = candidate ~id:"candidate-blocked-root" ~recorded_at:1.0 () in
   ignore (roots ~base_path [ pending ] : P.t list);
@@ -2346,14 +2354,28 @@ let test_a_blocked_root_holds_its_candidate () =
     (ok
        "ensure roots behind Blocked"
        (P.ensure_roots ~base_path ~keeper_name:"alpha" [ { pending with recorded_at = 9.0 } ]));
-  ignore
+  (match ok "load before the restart" (P.load ~base_path ~keeper_name:"alpha") with
+   | [ only ] when only = blocked -> ()
+   | _ -> Alcotest.fail "a settle or a replay moved the Blocked root");
+  Alcotest.(check int)
+    "a restart releases the Blocked root"
+    1
     (ok
        "restart over a Blocked root"
-       (P.recover_for_process_start ~now:5.0 ~base_path ~keeper_name:"alpha")
-     : int);
-  match ok "load after restart" (P.load ~base_path ~keeper_name:"alpha") with
-  | [ only ] when only = blocked -> ()
-  | _ -> Alcotest.fail "a restart or a replay moved the Blocked root"
+       (P.recover_for_process_start ~now:5.0 ~base_path ~keeper_name:"alpha"));
+  (match ok "load after restart" (P.load ~base_path ~keeper_name:"alpha") with
+   | [ { partition_id; generation; state = P.Ready; _ } ] ->
+     Alcotest.(check string) "the root is the same one" blocked.partition_id partition_id;
+     Alcotest.(check bool)
+       "at the next generation"
+       true
+       (P.Generation.is_direct_successor ~previous:blocked.generation generation)
+   | _ -> Alcotest.fail "a restart did not return the Blocked root to Ready");
+  let again = claim ~base_path ~worker_epoch:(P.Worker_epoch.generate ()) ~now:6.0 in
+  Alcotest.(check string)
+    "the released root is claimed for the same candidate"
+    blocked.candidate_id
+    again.candidate_id
 ;;
 
 let test_actual_partition_write_metadata_follows_the_original_append () =
@@ -2508,9 +2530,9 @@ let () =
             `Quick
             test_a_failed_root_names_its_last_visit_and_holds_its_candidate
         ; Alcotest.test_case
-            "a blocked root holds its candidate"
+            "a blocked root holds its candidate until a restart"
             `Quick
-            test_a_blocked_root_holds_its_candidate
+            test_a_blocked_root_holds_its_candidate_until_a_restart
         ] )
     ]
 ;;

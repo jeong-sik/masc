@@ -1,6 +1,5 @@
 """Exercise the installer's real shell wizard through a terminal and pipes."""
 import errno
-import http.server
 import json
 import os
 from pathlib import Path
@@ -15,17 +14,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = (ROOT / "scripts/install.sh").read_text()
 DEFINITIONS = SCRIPT.split('\nwhile [ $# -gt 0 ]; do', 1)[0]
-CATALOG = '''
-PROVIDER_IDS=(one two)
-PROVIDER_NAMES=(One Two)
-PROVIDER_KEYS=("" "")
-PROVIDER_ENDPOINTS=(https://one.invalid https://two.invalid)
-PROVIDER_PING_URLS=(https://one.invalid/health https://two.invalid/health)
-PROVIDER_DEFAULT_RUNTIME_IDS=(one.model two.model)
-PROVIDER_KINDS=(provider provider)
-PROVIDER_COMMANDS=("" "")
-load_provider_catalog() { :; }
-update_runtime_default() { printf 'selected=%s\\n' "$2"; }
+SETTINGS = '''
 DRY_RUN=1
 BASE_PATH=/fixture
 '''
@@ -69,7 +58,7 @@ def run_shell(body, terminal_input=None, timeout=DEFAULT_SHELL_TIMEOUT):
             os.write(master, terminal_input)
         try:
             result = subprocess.run(
-                ["bash", "-c", DEFINITIONS + CATALOG + body],
+                ["bash", "-c", DEFINITIONS + SETTINGS + body],
                 stdin=slave if slave is not None else subprocess.DEVNULL,
                 stdout=subprocess.PIPE,
                 stderr=slave if slave is not None else subprocess.PIPE,
@@ -150,10 +139,10 @@ Path(os.environ['COMMAND_RECEIPT']).write_text(json.dumps({
                         script = body + ('unset MASC_RUNTIME_EVENTS\n' if runtime_events is None
                                          else 'MASC_RUNTIME_EVENTS=0\n')
                         if mode == 'resume':
-                            script += ('DRY_RUN=0\nRUN_SETUP_JOURNEY=1\n'
-                                       'export SETUP_CANCEL=1\nfinish_setup_journey\n')
+                            script += ('MODEL_STEP=screens\n'
+                                       'export SETUP_CANCEL=1\nfinish_model_step\n')
                         else:
-                            script += ('RUN_SETUP_JOURNEY=' + ('1' if mode == 'reopen' else '0') +
+                            script += ('MODEL_STEP=' + ('screens' if mode == 'reopen' else 'none') +
                                        '\nprint_install_summary\n')
                         result, _ = run_shell(script)
                         self.assertEqual(result.returncode, 1 if mode == 'resume' else 0,
@@ -197,9 +186,9 @@ else:
             binary.chmod(0o755)
             variables = {'DEST': str(binary), 'DASHBOARD_ASSETS_DIR': str(root / 'assets'),
                          'BASE_PATH': base, 'VERSION': 'v9.9.9', 'MASC_PORT': '9876'}
-            body = ('\nDRY_RUN=0\nRUN_SETUP_JOURNEY=1\n'
+            body = ('\nMODEL_STEP=screens\n'
                     + ''.join(key + '=' + shlex.quote(value) + '\n' for key, value in variables.items()))
-            result, _ = run_shell(body + '\nfinish_setup_journey\nprint_install_summary\n', timeout=60)
+            result, _ = run_shell(body + '\nfinish_model_step\nprint_install_summary\n', timeout=60)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn('Open this workspace or continue setup', result.stdout)
             self.assertNotIn('setup did not finish', result.stderr)
@@ -210,53 +199,6 @@ else:
                                     capture_output=True, text=True, timeout=DEFAULT_SHELL_TIMEOUT)
             self.assertEqual(copied.returncode, 0, copied.stderr)
             self.assertEqual(json.loads(receipt.read_text()), ['--base-path', base, '--port', '9876'])
-
-    def test_authenticated_provider_probe_keeps_credentials_out_of_curl_argv(self):
-        key = 'synthetic-provider-probe-credential'
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            receipt = root / 'curl.json'
-            curl = root / 'curl'
-            curl.write_text('#!' + sys.executable + '\n' + '''
-import json, os, stat, sys
-from pathlib import Path
-arguments = sys.argv[1:]
-headers = []
-for index, argument in enumerate(arguments):
-    if argument in ('-H', '--header'):
-        value = arguments[index + 1]
-        if value.startswith('@'):
-            path = Path(value[1:])
-            headers.append({'value': path.read_text(),
-                            'pipe': stat.S_ISFIFO(path.stat().st_mode)})
-        else:
-            headers.append({'value': value, 'pipe': False})
-Path(os.environ['CURL_RECEIPT']).write_text(json.dumps({
-    'argv': arguments, 'headers': headers,
-}))
-print(os.environ['CURL_STATUS'], end='')
-''')
-            curl.chmod(0o755)
-            for status, exit_code in (('200', 0), ('401', 1)):
-                with self.subTest(status=status):
-                    body = (
-                        '\nPATH=' + shlex.quote(str(root)) + ':"$PATH"\n'
-                        'export CURL_RECEIPT=' + shlex.quote(str(receipt)) + '\n'
-                        'export CURL_STATUS=' + status + '\n'
-                        'PROVIDER_KEYS=(PROBE_API_KEY "")\n'
-                        'PROBE_API_KEY=' + shlex.quote(key) + '\n'
-                        'ping_provider 0 "$PROBE_API_KEY"\n'
-                    )
-                    result, _ = run_shell(body)
-                    self.assertEqual(result.returncode, exit_code, result.stderr)
-                    observed = json.loads(receipt.read_text())
-                    self.assertNotIn(key, '\0'.join(observed['argv']))
-                    self.assertEqual(observed['headers'], [{
-                        'value': 'Authorization: Bearer ' + key + '\n',
-                        'pipe': True,
-                    }])
-                    self.assertIn('https://one.invalid/health', observed['argv'])
-                    self.assertNotIn(key, result.stdout + result.stderr)
 
     def test_incompatible_workspace_selection_happens_before_installer_seed(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -285,11 +227,11 @@ print('init complete')
 ''')
             binary.chmod(0o755)
             helper = ROOT / 'scripts/install-runtime-setup.py'
-            before_wizard = SCRIPT.split('# Check persisted state before init',1)[1].split('# --- 4b. first-run wizard',1)[0]
+            before_models = SCRIPT.split('# Check persisted state before init',1)[1].split('# --- 4b. models',1)[0]
             body = ('\nDRY_RUN=0\nSEED_CONFIG=1\nexport TERM=dumb\nBASE_PATH=' + shlex.quote(str(base)) +
                     '\nDEST=' + shlex.quote(str(binary)) + '\nGUEST_SHIM=1\ninstall_guest_shim() { printf "shim=%s\\n" "$BASE_PATH"; }' +
                     '\nfetch_bundle_asset() { cp ' +
-                    shlex.quote(str(helper)) + ' "$2"; }\n# Check persisted state before init' + before_wizard +
+                    shlex.quote(str(helper)) + ' "$2"; }\n# Check persisted state before init' + before_models +
                     '\nprintf "chosen=%s\\n" "$BASE_PATH"\n')
             result, terminal = run_shell(body,b'\n')
             self.assertEqual(result.returncode,0,terminal)
@@ -311,35 +253,12 @@ print('init complete')
             binary.write_text('#!/bin/sh\n[ -t 0 ] && [ -t 1 ] && [ -t 2 ] || exit 7\nprintf "journey=%s\\n" "$*"\n')
             binary.chmod(0o755)
             body = ('\nDRY_RUN=0\nDEST=' + shlex.quote(str(binary)) + '\nMASC_PORT=9876\n'
-                    'run_wizard "$BASE_PATH"\n'
-                    '[ "$RUN_SETUP_JOURNEY" -eq 1 ] || exit 8\n'
-                    'finish_setup_journey\n')
+                    'plan_model_step\n'
+                    '[ "$MODEL_STEP" = screens ] || exit 8\n'
+                    'finish_model_step\n')
             result, terminal = run_shell(body, b'')
         self.assertEqual(result.returncode, 0, terminal)
         self.assertIn('journey=setup --base-path /fixture --port 9876', terminal)
-
-    def test_local_authentication_challenge_is_not_reported_as_stopped(self):
-        class AuthRequired(http.server.BaseHTTPRequestHandler):
-            def do_GET(self):
-                self.send_response(401)
-                self.send_header('Content-Length', '0')
-                self.end_headers()
-            def log_message(self, *args):
-                pass
-        with http.server.HTTPServer(('127.0.0.1', 0), AuthRequired) as server:
-            thread = threading.Thread(target=server.serve_forever)
-            thread.start()
-            try:
-                body = ('\nPROVIDER_KINDS=(provider)\n'
-                        f'PROVIDER_ENDPOINTS=(http://127.0.0.1:{server.server_port})\n'
-                        f'PROVIDER_PING_URLS=(http://127.0.0.1:{server.server_port}/models)\n'
-                        'provider_availability_label 0\n')
-                result, _ = run_shell(body)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(result.stdout.strip(), 'authentication required')
-            finally:
-                server.shutdown()
-                thread.join()
 
 
     def test_new_workspace_prompts_and_defaults_to_masc_under_home(self):
@@ -374,173 +293,74 @@ print('init complete')
         self.assertNotIn('Workspace directory', terminal)
         self.assertIn('workspace=/fixture', result.stdout)
 
-
-
-
-    def test_explicit_provider_applies_to_existing_config(self):
-        with tempfile.TemporaryDirectory() as directory:
-            config = Path(directory) / ".masc/config"
-            config.mkdir(parents=True)
-            (config / "runtime.toml").touch()
-            result, _ = run_shell('''
-CONFIG_PREEXISTING=1
-WIZARD_PROVIDER=two
-run_wizard() { printf 'wizard=%s\\n' "$WIZARD_PROVIDER"; }
-maybe_run_wizard "''' + directory + '"\n')
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertIn('wizard=two', result.stdout)
-
-    def test_explicit_provider_requires_runtime_config(self):
-        with tempfile.TemporaryDirectory() as directory:
-            result, _ = run_shell('WIZARD_PROVIDER=two\nmaybe_run_wizard "' + directory + '"\n')
-            self.assertNotEqual(result.returncode, 0)
-            self.assertIn('runtime.toml not found; cannot run wizard', result.stderr)
-
-    def test_noninteractive_ambiguous_sources_do_not_change_default(self):
-        result, _ = run_shell('run_wizard "$BASE_PATH"\n')
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn('skipping first-time setup wizard', result.stdout)
-        self.assertNotIn('selected=', result.stdout)
-
-    def test_an_explicit_provider_only_uses_its_post_selection_probe(self):
-        fixture = '''
-PROVIDER_ENDPOINTS=(http://127.0.0.1:11 http://127.0.0.1:12)
-exec 3>&1
-curl() { printf 'probe=%s\\n' "${!#}" >&3; printf 200; }
-docker() { printf 'docker=%s\\n' "$*" >&3; }
-WIZARD_PROVIDER=two
-'''
-        for dry_run, no_ping, expected in (
-            (1, 0, []), (0, 1, []), (0, 0, ['probe=https://two.invalid/health']),
-        ):
-            with self.subTest(dry_run=dry_run, no_ping=no_ping):
-                result, _ = run_shell(fixture + f'DRY_RUN={dry_run}\nMASC_INSTALL_NO_PING={no_ping}\n'
-                                      'run_wizard "$BASE_PATH"\n')
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertIn('selected=two.model', result.stdout)
-                self.assertEqual(
-                    [line for line in result.stdout.splitlines() if line.startswith(('probe=', 'docker='))],
-                    expected,
-                )
-
-    def test_automatic_selection_reuses_connectivity_already_observed(self):
-        fixture = '''
-exec 3>&1
-DRY_RUN=0
-MASC_INSTALL_NO_PING=0
-PROVIDER_KEYS=("" SETUP_TEST_UNSET_KEY)
-unset SETUP_TEST_UNSET_KEY
-DEST=masc
-masc() { printf 'probe=%s\\n' "$*" >&3; }
-curl() {
-  local mode=public arg
-  for arg in "$@"; do
-    if [ "$arg" = -H ]; then mode=authenticated; fi
-  done
-  printf 'probe=%s %s\\n' "$mode" "${!#}" >&3
-  printf 200
-}
-'''
-        local_endpoint = 'PROVIDER_ENDPOINTS=(http://127.0.0.1:11 https://two.invalid)\n'
-        public_probe = 'probe=public https://one.invalid/health'
-        for source, catalog, expected in (
-            ('local', local_endpoint, [public_probe]),
-            ('subscription', 'PROVIDER_KINDS=(subscription provider)\nPROVIDER_COMMANDS=(bash "")\n',
-             ['probe=runtime-probe --base-path /fixture one.model']),
-            ('authenticated', local_endpoint + 'PROVIDER_KEYS[0]=SETUP_TEST_KEY\nexport SETUP_TEST_KEY=fixture\n',
-             [public_probe, 'probe=authenticated https://one.invalid/health']),
-        ):
-            with self.subTest(source=source):
-                result, _ = run_shell(fixture + catalog + 'run_wizard "$BASE_PATH"\n')
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertIn('selected=one.model', result.stdout)
-                self.assertIn('provider connectivity: ok', result.stdout)
-                self.assertEqual([line for line in result.stdout.splitlines() if line.startswith('probe=')],
-                                 expected)
-
-    def test_subscription_cli_without_login_is_not_connectivity_success(self):
-        result, _ = run_shell('''
-PROVIDER_KINDS=(subscription subscription)
-PROVIDER_COMMANDS=(bash bash)
-DEST=false
-if ping_provider 0 ""; then echo false-success; else echo login-not-ready; fi
+    def test_without_a_terminal_only_what_needs_no_choice_is_connected(self):
+        login = {'service': 'claude-code', 'label': 'Claude Code', 'source': 'OWN_LOGIN',
+                 'account': 'claude-code', 'sameLoginAs': []}
+        other_login = dict(login, service='codex', label='Codex', account='codex')
+        key = {'service': 'deepseek', 'label': 'DeepSeek', 'source': 'ENVIRONMENT', 'account': None,
+               'sameLoginAs': []}
+        other_key = dict(key, service='openrouter', label='OpenRouter')
+        its_key = dict(key, service='claude', label='Claude API', sameLoginAs=['claude-code'])
+        server = {'service': 'ollama', 'label': 'Ollama', 'source': 'LOCAL_SERVER'}
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            receipt, binary = root / 'receipt.json', root / 'masc'
+            binary.write_text('#!' + sys.executable + '\n' + '''
+import json, os, sys
+from pathlib import Path
+if sys.argv[1:3] == ['models', 'found']:
+    # A new workspace calls these two already.
+    first = {'claude-code': 'Claude Code', 'codex': 'Codex'}
+    print(json.dumps({
+        'found': json.loads(os.environ['FOUND']),
+        'accounts': [{'name': name, 'label': label} for name, label in first.items()],
+        'default': {'calls': [{'accounts': [name]} for name in first]}}))
+else:
+    Path(os.environ['COMMAND_RECEIPT']).write_text(json.dumps(sys.argv[1:]))
+    sys.exit(int(os.environ['SETUP_STATUS']))
 ''')
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn('login-not-ready', result.stdout)
-        self.assertNotIn('false-success', result.stdout)
-
-    def test_unsupported_login_probe_is_neither_success_nor_failure(self):
-        result, _ = run_shell('''
-PROVIDER_KINDS=(subscription subscription)
-PROVIDER_COMMANDS=(bash bash)
-probe_unavailable() { return 3; }
-DEST=probe_unavailable
-WIZARD_PROVIDER=one
-DRY_RUN=0
-run_wizard "$BASE_PATH"
-''')
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn('login probe unavailable', result.stdout)
-        self.assertNotIn('provider connectivity: ok', result.stdout)
-        self.assertNotIn('check did not pass', result.stderr)
-
-    def test_missing_healthcheck_is_skipped(self):
-        result, _ = run_shell('''
-PROVIDER_PING_URLS=("" "")
-if provider_ping_possible 0 ""; then echo false-success; else echo check-unavailable; fi
-''')
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn('check-unavailable', result.stdout)
-
-    def test_healthcheck_checks_the_declared_url_once(self):
-        fixture = '''
-PROVIDER_ENDPOINTS=(http://127.0.0.1:1)
-PROVIDER_PING_URLS=(https://status.invalid/ready)
-curl() {
-  local arg literal=0
-  for arg in "$@"; do
-    if [ "$arg" = --globoff ]; then literal=1; fi
-  done
-  [ "$literal" -eq 1 ] && [ "${!#}" = https://status.invalid/ready ] || return 1
-  printf 200
-}
-'''
-        for command, expected in (
-            ('provider_availability_label 0', 'reachable'),
-            ('ping_provider 0 ""', ''),
-            ('PROVIDER_KEYS=(FIXTURE_KEY)\nping_provider 0 fixture', ''),
-        ):
-            with self.subTest(command=command):
-                result, _ = run_shell(fixture + command + '\n')
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(result.stdout.strip(), expected)
-
-    def test_healthcheck_failure_keeps_the_request_url_private(self):
-        fixture = '''
-PROVIDER_PING_URLS=('https://fixture:fixture-healthcheck-marker@status.invalid/ready?signature=fixture-healthcheck-marker#fixture-healthcheck-marker')
-exec 3>&1
-curl() {
-  [ "${!#}" = "${PROVIDER_PING_URLS[0]}" ] || return 1
-  printf 'probed declared URL\n' >&3
-  printf '%s' "$fixture_status"
-  [ "$fixture_status" != 000 ]
-}
-'''
-        for invocation in (
-            'ping_provider 0 ""',
-            'PROVIDER_KEYS=(FIXTURE_KEY)\nping_provider 0 fixture',
-        ):
-            for status, message in (
-                ('000', 'One: could not reach the healthcheck endpoint'),
-                ('418', 'One: healthcheck returned HTTP 418'),
+            binary.chmod(0o755)
+            for wizard, provider, found, status, connected, code in (
+                ('auto', '', [login, server], 0, 'claude-code', 0),
+                ('auto', '', [login, its_key], 0, 'claude-code', 0),
+                ('auto', '', [key, other_key], 0, None, 0),
+                ('1', '', [key, other_key], 0, None, 1),
+                # Several, and Keepers call one of them already.
+                ('1', '', [login, other_login], 0, 'check-default', 0),
+                ('1', '', [login, key], 0, 'check-default', 0),
+                ('1', '', [login, key], 1, 'check-default', 1),
+                ('auto', '', [server], 0, None, 0),
+                ('auto', '', [key], 1, 'deepseek', 0),
+                ('auto', 'codex', [login, key], 0, 'codex', 0),
+                ('auto', 'codex', [login], 1, 'codex', 1),
+                # Connected, and no model answered yet.
+                ('auto', 'codex', [login], 3, 'codex', 0),
             ):
-                with self.subTest(invocation=invocation, status=status):
-                    result, _ = run_shell(f'{fixture}\nfixture_status={status}\n{invocation}')
-                    self.assertEqual(result.returncode, 1, result.stderr)
-                    self.assertEqual(result.stdout, 'probed declared URL\n')
-                    self.assertIn(message, result.stderr)
-                    self.assertNotIn('fixture-healthcheck-marker', result.stderr)
-                    self.assertNotIn('status.invalid', result.stderr)
+                with self.subTest(wizard=wizard, provider=provider, found=found, status=status):
+                    receipt.unlink(missing_ok=True)
+                    values = {'DEST': str(binary), 'DRY_RUN': '0', 'WIZARD': wizard, 'WIZARD_PROVIDER': provider,
+                              'COMMAND_RECEIPT': str(receipt), 'FOUND': json.dumps(found), 'SETUP_STATUS': str(status)}
+                    result, _ = run_shell('\n' + ''.join(
+                        'export ' + name + '=' + shlex.quote(value) + '\n' for name, value in values.items())
+                        + 'plan_model_step\nfinish_model_step\n')
+                    self.assertEqual(result.returncode, code, result.stderr)
+                    called = json.loads(receipt.read_text())[:3] if receipt.exists() else None
+                    expected = (['models', 'check-default', '--base-path'] if connected == 'check-default'
+                                else connected and ['setup', '--connect', connected])
+                    self.assertEqual(called, expected)
+
+    def test_a_workspace_that_was_here_keeps_its_models_unless_the_run_asks(self):
+        for provider, seed, step, code in (('', 1, 'none', 0), ('codex', 1, 'connect', 0), ('codex', 0, None, 1)):
+            with self.subTest(provider=provider, seed=seed):
+                result, _ = run_shell(f'''
+CONFIG_PREEXISTING=1
+SEED_CONFIG={seed}
+WIZARD_PROVIDER={provider}
+plan_model_step
+printf 'step=%s\\n' "$MODEL_STEP"
+''')
+                self.assertEqual(result.returncode, code, result.stderr)
+                self.assertEqual('step=' + str(step) in result.stdout, code == 0)
 
     def test_conflicting_flags_fail_before_download(self):
         for args, message in [

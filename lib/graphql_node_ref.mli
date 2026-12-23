@@ -26,6 +26,7 @@ type node_type =
   | Repository_node
   | Published_artifact_node
   | Keeper_node
+  | Keeper_turn_node
 [@@deriving enumerate]
 
 val type_name : node_type -> string
@@ -67,6 +68,10 @@ type lane_addon_ask = { declaration_id : string; ask_id : string }
 (** One Lane Add-on object that implements [Node]. *)
 type lane_addon = Ask of lane_addon_ask
 
+(** One turn of a Keeper. [turn_ref] names it among that Keeper's turns, as the
+    Keeper's turn log does. *)
+type keeper_turn = { keeper_name : string; turn_ref : Ids.Turn_ref.t }
+
 (** One object that implements [Node]: its type and its domain id.
     [node(id:)] matches on this type, so a new constructor needs its refetch
     branch before it compiles. *)
@@ -88,6 +93,7 @@ type node_ref =
       (** An id {!Published_artifact.valid_id} accepts. *)
   | Keeper of Keeper_id.Keeper_name.t
       (** A Keeper is named by its name (RFC every-entity-is-a-node §3.5). *)
+  | Keeper_turn of keeper_turn
 
 val type_of_ref : node_ref -> node_type
 
@@ -101,7 +107,8 @@ val decode : string -> node_ref option
     The text decodes as Base64 to ["<TypeName>:<field>"]. [<TypeName>] is the
     text before the first [':'] and must be one {!type_name} gives. [<field>]
     is everything after that [':']: it may hold [':'] and ['/'], and nothing in
-    it is unescaped but the columns of a [KeeperAsk] or a [LaneAddonAsk]. An
+    it is unescaped but the columns of a [KeeperAsk], a [LaneAddonAsk] or a
+    [KeeperTurn]. An
     empty field is refused. A [KeeperGroup] field is
     ["ungrouped"] or ["named:<name>"] with a non-empty name; any other field
     is refused. The field of a Board object is an id the parser of its type
@@ -110,7 +117,9 @@ val decode : string -> node_ref option
     {!Attachment_store.parse_id} accepts. The field of a [Keeper] is a name
     {!Keeper_id.Keeper_name.of_string} accepts. The field of a [KeeperAsk] or a
     [LaneAddonAsk] is two columns that are not empty: the Keeper name or the
-    declaration id, then the question's id. An id {!encode} does not write is
+    declaration id, then the question's id. The field of a [KeeperTurn] is two
+    such columns: the Keeper name, then a reference {!Ids.Turn_ref.of_string}
+    accepts. An id {!encode} does not write is
     refused, such as one with unused Base64 padding bits set, or one that
     escapes a character a column holds as it is. *)
 

@@ -15,7 +15,7 @@ function invalid(): never { throw new Error('기록된 답변과 질문이 일�
 // must not turn into an unchecked list that looks like a user's answer.
 export function decodeSelections(ask: TimelineAsk, body: unknown) {
   const res = ask.resolution
-  if (res.__typename !== 'KeeperAskAnswered' || !isRecord(body) || body.keeper !== ask.keeper
+  if (res.__typename !== 'KeeperAskAnswered' || !isRecord(body) || body.keeper !== ask.keeperName
     || body.ask_id !== ask.askId || body.asked_at !== ask.askedAt || body.answered_at !== res.answeredAt
     || !Array.isArray(body.selections) || body.selections.length !== ask.questions.length
     || res.answeredQuestionIds.length !== body.selections.length
@@ -48,14 +48,14 @@ export function RecordedAnswers({ ask, personal }: { ask: TimelineAsk; personal:
     const controller = new AbortController()
     const { signal } = controller
     const path = personal ? '/api/v1/external-activity/mine/answer' : '/api/v1/external-activity/answer'
-    const query = new URLSearchParams({ keeper: ask.keeper, ask: ask.askId })
+    const query = new URLSearchParams({ keeper: ask.keeperName, ask: ask.askId })
     void apiGet<unknown>(path + '?' + query, { signal, cache: 'no-store' })
       .then(result => result.ok ? result.value : false, () => false)
       .then(value => {
         if (!signal.aborted && isEpochCurrent(epoch)) setBody(value ?? false)
       })
     return () => controller.abort()
-  }, [personal, ask.keeper, ask.askId, ask.askedAt, answeredAt, attempt])
+  }, [personal, ask.keeperName, ask.askId, ask.askedAt, answeredAt, attempt])
   let answers: Map<string, Selection> | null = null
   if (body !== null) {
     try { answers = decodeSelections(ask, body) } catch { /* Render only the original questions. */ }

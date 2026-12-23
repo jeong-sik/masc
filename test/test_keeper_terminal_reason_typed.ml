@@ -134,13 +134,6 @@ let corpus : (string * Tr.t) list =
   ; "non_executable_phase:paused", Tr.Phase_not_executable Keeper_state_machine.Paused
   ; "registry_phase_missing", Tr.Registry_phase_missing
     (* What [kind_of_masc_internal_error] emits, one per constructor. *)
-  ; ( "official_client_recovery_required"
-    , masc
-        (KIE.Official_client_recovery_required
-           { runtime_id = "claude_code"
-           ; recovery_id = "recovery-1"
-           ; reason = KIE.Bootstrap_floor_exceeded
-           }) )
   ; ( "runtime_exhausted"
     , masc (KIE.Runtime_exhausted { runtime_id = "lane"; reason = KIE.All_providers_failed })
     )
@@ -342,7 +335,6 @@ let () =
           | Tr.Config_invalid
           | Tr.Provider_runtime_failure _
           | Tr.Transcript_corruption
-          | Tr.Official_client_recovery_required
           | Tr.Official_client_session_refused _
           | Tr.Provider_attempt_effect_fenced
           | Tr.Tool_correction_lost
@@ -423,12 +415,6 @@ let frozen_operator_disposition (receipt : R.t)
   else if
     String.equal terminal_reason Keeper_internal_error.incomplete_tool_transcript_kind
   then R.Disp_operator_action_required, R.Reason_transcript_corruption
-  else if
-    String.equal
-      terminal_reason
-      Keeper_internal_error.official_client_recovery_required_kind
-  then
-    R.Disp_operator_action_required, R.Reason_official_client_recovery_required
   else if
     String.equal
       terminal_reason
@@ -685,7 +671,6 @@ let () =
     | Tr.Runtime_exhausted
     | Tr.Provider_runtime_failure _
     | Tr.Transcript_corruption
-    | Tr.Official_client_recovery_required
     | Tr.Official_client_session_refused _
     | Tr.Provider_attempt_effect_fenced
     | Tr.Tool_correction_lost
@@ -719,24 +704,6 @@ let () =
   check
     "transcript corruption emits operator broadcast"
     (R.needs_operator_broadcast (fst transcript_corruption));
-  let official_client_recovery =
-    disposition_of
-      ~runtime_outcome:R.Runtime_not_dispatched
-      Keeper_internal_error.official_client_recovery_required_kind
-  in
-  check
-    "official-client recovery requires operator action without a runtime claim"
-    (official_client_recovery
-     = ( R.Disp_operator_action_required
-       , R.Reason_official_client_recovery_required ));
-  check
-    "official-client recovery emits an operator broadcast"
-    (R.needs_operator_broadcast (fst official_client_recovery));
-  check
-    "official-client recovery reason keeps the producer's spelling"
-    (String.equal
-       (R.operator_disposition_reason_to_string (snd official_client_recovery))
-       Keeper_internal_error.official_client_recovery_required_kind);
   let fenced_json = Keeper_internal_error.masc_internal_error_to_json fenced_error in
   check
     "provider-attempt fence codec emits the canonical kind"
@@ -1143,7 +1110,6 @@ let () =
        | Tr.Authorization_refused
        | Tr.Provider_runtime_failure _
        | Tr.Transcript_corruption
-       | Tr.Official_client_recovery_required
        | Tr.Provider_attempt_effect_fenced
        | Tr.Tool_correction_lost
        | Tr.Accept_rejected
@@ -1231,7 +1197,6 @@ let class_label = function
   | Tr.Config_invalid -> "config invalid"
   | Tr.Authorization_refused -> "authorization refused"
   | Tr.Transcript_corruption -> "transcript corruption"
-  | Tr.Official_client_recovery_required -> "official-client recovery"
   | Tr.Official_client_session_refused _ -> "official-client session refused"
   | Tr.Provider_attempt_effect_fenced -> "effect fenced"
   | Tr.Tool_correction_lost -> "tool correction lost"
@@ -2463,97 +2428,19 @@ streaming = true
           | Some _ | None -> false);
        check "recovered presence clears the heartbeat failure"
          (Masc.Keeper_registry.clear_heartbeat_failure_exact entry_after_success);
-       (* A resolved native session can complete without a Keeper restart.
-          Exercise the real store transitions and Completed success owner;
-          the completed provider result is synthetic, not a provider call. *)
-       let module Session = Masc.Keeper_official_client_session_store in
-       let runtime_id = "synthetic-native-recovery" in
-       let started =
-         Session.claim ~base_path:config.base_path ~keeper_name ~expected:None
-           ~client_kind:Session.Codex ~runtime_id
-           ~owner_epoch:(Session.process_epoch ())
-           ~tool_surface_sha256:(Session.tool_surface_sha256
-             ~native_posture:Runtime_native_tools.Native_read []) ~updated_at:1.
-         |> Result.get_ok
-       in
-       let held =
-         Session.require_recovery ~base_path:config.base_path ~keeper_name
-           ~expected:started ~failure:(Session.Input_rejected Session.Effect_fenced)
-           ~detail:"synthetic observed tool activity" ~required_at:2.
-         |> Result.get_ok
-       in
-       let recovery_id =
-         match held.phase with
-         | Session.Recovery_required required -> required.recovery_id
-         | Session.Ready | Session.Start _ | Session.Active _
-         | Session.Turn_inflight _ | Session.Settled _ ->
-           failwith "held recovery did not enter Recovery_required phase"
-       in
-       check "next-turn same-runtime claim auto-supersedes Input_rejected"
-         (Result.is_ok
-            (Session.plan_claim ~expected:(Some held)
-               ~client_kind:Session.Codex ~runtime_id));
-       check "superseded_input_rejection preserves Effect_fenced"
-         (Session.superseded_input_rejection
-            ~expected:(Some held)
-            ~client_kind:Session.Codex
-            ~runtime_id
-          = Session.Superseding_effect_fenced);
-       let claim_error =
-         Session.Input_recovery_required
-           { runtime_id; recovery_id; reason = Session.Effect_fenced }
-       in
-       let core_error = Session.core_error_of_claim_error claim_error in
-       let raw_error = Agent_core.Error.to_string core_error in
-       let terminal = Masc.Keeper_turn_terminal.of_failure ~raw_error core_error in
-       let reason =
-         Masc.Keeper_unified_turn_types.registry_failure_reason_of_terminal_reason
-           ~core_error terminal ~raw_error ~terminal_error_origin:Masc.Keeper_unified_turn_types.Terminal_error_not_from_a_candidate
-       in
-       Masc.Keeper_registry.set_failure_reason ~base_path:config.base_path
-         keeper_name reason;
-       check "native refusal increments failure debt"
-         (Masc.Keeper_turn_failure_streak.increment
-            ~base_path:config.base_path ~keeper_name = 1);
-       let public_before_recovery =
-         Option.bind (registered_entry ()).last_failure_reason
-           (Masc.Keeper_status_bridge.runtime_blocker_surface_of_failure_reason
-               ~latest_receipt:(fun () -> Masc.Keeper_execution_receipt.No_receipt))
-         |> Option.map (fun surface ->
-                Masc.Keeper_status_bridge.runtime_blocker_class_to_string
-                  surface.Masc.Keeper_status_bridge.blocker_class)
-       in
-       check "native refusal appears on the public status before recovery"
-         (public_before_recovery = Some "official_client_recovery_required");
-       let reopened, application =
-         Session.resolve_recovery ~base_path:config.base_path ~keeper_name
-           ~expected:held ~recovery_id ~resolution:Session.Restart_fresh
-           ~resolved_by:"synthetic-operator" ~resolved_at:3.
-         |> Result.get_ok
-       in
-       check "synthetic recovery resolution applied" (application = Session.Applied);
-       check "resolved native session admits the next same-runtime claim"
-         (Result.is_ok (Session.plan_claim ~expected:(Some reopened)
-            ~client_kind:Session.Codex ~runtime_id));
-       UTS.reset_turn_failures_for_stop_reason ~config ~updated_meta:meta (run_result ());
-       let entry_after_recovery = registered_entry () in
-       check "completed turn after recovery clears current failure"
-         (entry_after_recovery.last_failure_reason = None);
-       check "completed turn after recovery clears failure count"
-         (entry_after_recovery.turn_failure_streak = None);
        Masc.Keeper_heartbeat_loop.refresh_failure_reason_after_turn
-         ~registry_entry:entry_after_recovery
+         ~registry_entry:(registered_entry ())
          ~turn_fail_count:
            (Masc.Keeper_registry.get_turn_failures
               ~base_path:config.base_path keeper_name);
-       check "post-turn heartbeat refresh keeps the successful recovery clear"
+       check "post-turn heartbeat refresh leaves no failure reason"
          ((registered_entry ()).last_failure_reason = None);
-       let public_after_recovery =
+       let public =
          Masc.Keeper_status_bridge.runtime_blocker_fields_json config meta
        in
-       check "public current blocker is absent after recovery and completion"
-         (List.assoc_opt "runtime_blocker_class" public_after_recovery = Some `Null
-          && List.assoc_opt "runtime_blocker_summary" public_after_recovery = Some `Null))
+       check "no public blocker after the turn completes"
+         (List.assoc_opt "runtime_blocker_class" public = Some `Null
+          && List.assoc_opt "runtime_blocker_summary" public = Some `Null))
 ;;
 
 let () =
@@ -3801,8 +3688,7 @@ let () =
           | Tr.Official_client_session_refused decoded -> decoded = refusal
           | Tr.Runtime_exhausted | Tr.Config_invalid | Tr.Authorization_refused
           | Tr.Provider_runtime_failure _ | Tr.Transcript_corruption
-          | Tr.Official_client_recovery_required | Tr.Provider_attempt_effect_fenced
-          | Tr.Tool_correction_lost | Tr.Accept_rejected | Tr.Terminal_effect_failed
+          | Tr.Provider_attempt_effect_fenced | Tr.Tool_correction_lost | Tr.Accept_rejected | Tr.Terminal_effect_failed
           | Tr.Internal_error | Tr.No_failure_policy -> false);
        let disposition =
          R.operator_disposition

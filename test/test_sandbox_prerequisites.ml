@@ -68,7 +68,10 @@ let test_official_clients_are_explicit_and_not_ready () =
       check bool "failed action stays failed" true (match outcome with P.Failed _ -> true | _ -> false);
       check bool "no invented reason text" false (String_util.contains_substring json "PRIVATE_FAILURE"))
       [mac 26; S.Linux S.X64])
-    [P.Codex_cli,"codex_native_install"; P.Claude_cli,"claude_native_install"; P.Antigravity_cli,"agy_native_install"; P.Vibe_cli,"vibe-acp_native_install"; P.Kimi_cli,"kimi_native_install"]
+    Runtime_official_cli_install.[P.Official_cli Codex,"codex_native_install"; P.Official_cli Claude,"claude_native_install";
+      P.Official_cli Antigravity,"agy_native_install"; P.Official_cli Mistral_vibe,"vibe-acp_native_install";
+      P.Official_cli Kimi_code,"kimi_native_install"; P.Official_cli Muse_code,"muse_native_install";
+      P.Official_cli Grok_build,"grok_native_install"]
 
 let test_pdf_tools_reuse_selected_package_managers () =
   List.iter (fun (host, distribution, expected) ->

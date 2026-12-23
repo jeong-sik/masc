@@ -597,10 +597,7 @@ let resolve_turn_walk_owner
      @param build_turn_prompt Callback: receives the base keeper system prompt
             and checkpoint message history, returns the final turn system prompt
      @param user_message The user's message to the keeper
-    @param runtime_id Runtime profile name for model selection
-    @param temperature Subsystem temperature fallback; a selected runtime model
-           declaration takes precedence. When omitted,
-           [Keeper_config.keeper_unified_temperature] is the fallback. *)
+    @param runtime_id Runtime profile name for model selection *)
 let run_turn
       ?event_scope
       ?preview
@@ -634,7 +631,6 @@ let run_turn
       ?(history_user_source = Keeper_types_support.Direct_user)
       ?(user_turn_record = Keeper_run_prompt.Record_user_turn)
       ?(history_assistant_source = Keeper_types_support.Direct_assistant)
-      ?temperature
       ?on_event
       ?on_tool_stream_observation
       ?on_tool_result_ready
@@ -829,9 +825,20 @@ let run_turn
   Eio_context.with_turn_switch turn_sw
   @@ fun () ->
   let runtime_id_string = runtime_id in
-  let direct_resume_checkpoint = match native_resume with
-    | Some resumed -> Some (Keeper_direct_native_continuation.checkpoint resumed)
-    | None -> Option.bind direct_resume direct_checkpoint in
+  let admitted = match native_resume with
+    | Some resumed ->
+      Some
+        { Keeper_turn_start.checkpoint = Keeper_direct_native_continuation.checkpoint resumed
+        ; recorded_system =
+            Some
+              { runtime_id = Keeper_direct_native_continuation.runtime_id resumed
+              ; text = Keeper_direct_native_continuation.system_prompt resumed
+              }
+        }
+    | None ->
+      Option.bind direct_resume direct_checkpoint
+      |> Option.map (fun checkpoint -> { Keeper_turn_start.checkpoint; recorded_system = None })
+  in
   (* Steps 0–4: inference params, session dir, checkpoint, base prompt,
      working context, checkpoint hygiene — all in Keeper_run_context. *)
   (* Not a [let*] bind. Result.bind put every later expression -- including the
@@ -853,13 +860,8 @@ let run_turn
       ~base_dir
       ~runtime_id
       ?model_choice
-      ?temperature
       ?shared_context
-      ?checkpoint:direct_resume_checkpoint
-      ?recorded_system:(Option.map (fun resumed ->
-          { Keeper_run_context.runtime_id = Keeper_direct_native_continuation.runtime_id resumed
-          ; text = Keeper_direct_native_continuation.system_prompt resumed
-          }) native_resume)
+      ?admitted
       ())
     |> Result.map_error (
       let checkpoint_path () =
@@ -896,9 +898,9 @@ let run_turn
   | Error e ->
     Keeper_agent_result.not_dispatched e
   | Ok ctx ->
-  let ctx = match direct_resume_checkpoint with
+  let ctx = match admitted with
     | None -> ctx
-    | Some checkpoint ->
+    | Some { Keeper_turn_start.checkpoint; recorded_system = _ } ->
       let history = Keeper_turn_history.Full checkpoint in
       { ctx with Keeper_run_context.ctx_work =
           Keeper_context_runtime.context_of_turn_history history
@@ -908,7 +910,7 @@ let run_turn
       ; start_turn_count = checkpoint.turn_count }
   in
   let meta = ctx.meta in
-  let temperature = ctx.temperature in
+  let temperature = Keeper_config.keeper_unified_temperature () in
   let context_injector = ctx.context_injector in
   let shared_context = ctx.shared_context in
   let session = ctx.session in
@@ -1100,7 +1102,7 @@ let run_turn
             | Keeper_world_observation.Ask_answered_row { answer_source_id; _ } -> answer_source_id
             | Board_post_created _ | Board_post_updated _ | Board_comment_added _
             | Board_reaction_changed _ | Board_vote_cast _
-            | Delegate_completed _ | Composition_completed | Owned_job_completed _ | Fork_completed _
+            | Delegate_completed _ | Composition_completed | Fork_completed _
             | Schedule_due _ | External_attention _ | Completion_authority_rejected _
             | Task_outcome _ | Task_cancelled _ | Work_event _ -> None)
             observation.Keeper_world_observation.pending_board_events)
@@ -1292,7 +1294,8 @@ let run_turn
            in
            Result.bind co_inputs (fun co_inputs ->
              Keeper_approval_input_checkpoint.admit ~co_inputs ~keeper_name:meta.name
-               ~session_dir:session.session_dir ~identity ~message checkpoint
+               ~session_dir:session.session_dir ~identity ~message
+               (Keeper_turn_history.with_checkpoint ctx.Keeper_run_context.history checkpoint)
              |> Result.map (fun checkpoint -> Some checkpoint)))
       | _ -> Ok None
     in
@@ -1319,13 +1322,18 @@ let run_turn
         (checkpoint_persistence_error ~keeper_name:meta.name ~detail)
     | Ok () ->
     let continue_from_checkpoint = Option.is_some admitted_checkpoint in
-    let ctx_work, history, history_messages, resume_agent_core_checkpoint, user_message, user_blocks =
+    let ctx_work, history, history_messages, argument_demotion_seed, resume_agent_core_checkpoint,
+        user_message, user_blocks =
       match admitted_checkpoint with
       | Some checkpoint ->
         let history = Keeper_turn_history.Full checkpoint in
         ( Keeper_context_runtime.context_of_turn_history history
         , history
         , checkpoint.Agent_core.Checkpoint.messages
+        (* The seed is bound to the history by position, and this one is
+           whole whatever part of it the turn read. *)
+        , Keeper_turn_history.from_message_zero ctx.Keeper_run_context.history
+            ~whole:checkpoint argument_demotion_seed
         , Some checkpoint
         (* Native continuation reads the persisted input without appending
            this goal. Official vendor sessions still require explicit current
@@ -1344,6 +1352,7 @@ let run_turn
         ( ctx_work
         , ctx.Keeper_run_context.history
         , history_messages
+        , argument_demotion_seed
         , resume_agent_core_checkpoint
         , user_message
         , user_blocks )
@@ -1776,7 +1785,11 @@ let run_turn
         ~raw_trace_run_ref
         ~request_observations:(List.rev !request_observations_rev)
         ~sampling:
-          { temperature = Some temperature
+          { temperature =
+              Some
+                (Runtime_inference.resolve_temperature
+                   ~runtime_id:runtime_profile
+                   ~fallback:(fun () -> temperature))
           ; top_p = Runtime.top_p_of_runtime_id runtime_profile
           ; max_tokens = None
           ; enable_thinking = tctx.thinking_enabled

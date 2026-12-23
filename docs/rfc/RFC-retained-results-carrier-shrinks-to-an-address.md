@@ -95,7 +95,7 @@ run(runtime 호출 하나. 한 후보에게 보내는 provider 시도 전부)은
 **3. receipt는 받아들여진 `Completed`만 지운다.**
 
 - `settle_after_turn`은 `Completed`일 때만 `acknowledge`한다(`keeper_client_tool_outbox.ml:376-391`).
-- `resolve_recovery`는 `session.json`만 쓴다. `restart_fresh` 뒤의 run은 같은 묶음을 다시 싣는다.
+- `restart_fresh`는 `session.json`만 쓴다. 그 뒤의 run은 같은 묶음을 다시 싣는다.
 - floor가 거절되면 `plan_claim`이 같은 runtime을 막는다(`keeper_official_client_session_store.ml:1493-1503`).
 
 셋이 겹치면, 창을 한 번 넘은 Keeper는 사람 없이 못 빠져나온다. bounded-restart RFC는 floor가 거절되면 운영자가 고정부를 줄이라고 한다(§8). 이 RFC 전에는 그 RFC의 floor 목록(§5)에 receipt 묶음이 없었다. 11-07에 운영자가 손으로 한 일이 그것이다.
@@ -206,7 +206,7 @@ blob은 하나다. 바이트는 `Inline` 글 그대로다.
 - Gate continuation Resume은 같은 run에서 다시 보내지 않는다. 그래서 hook이 불리지 않는다.
   - Claude Code: `keeper_claude_code_runtime.ml:1531-1539`
   - Codex: `keeper_codex_runtime.ml:2106-2114`
-- 묶음 때문에 넘치면 `Vendor_session_full`로 기록된다(두 runtime의 `recovery_failure_of_attempt`).
+- 묶음 때문에 넘치면 `Vendor_session_full`로 기록된다(두 runtime의 `session_failure_of_attempt`).
   - 실제로는 vendor 세션이 아니라 묶음이 넘친 것이다.
   - 다음 일반 턴이 fresh 세션을 열고, 그 run은 첫 요청 전에 꼴을 바꾼다(§5.5).
 - 같은 세션에서 다시 보내려면 실측이 먼저다. CLI가 거절된 resume prompt를 세션 기록에 남기지 않는지 봐야 한다. 이 RFC는 그 일을 하지 않는다.
@@ -331,7 +331,7 @@ hook은 typed 크기 거절에만 불린다. 거절 문장을 읽어 크기 거�
 - 효과 뒤의 넘침은 막지 않는다.
   - `Inline` 묶음이 첫 요청에는 들어가도, 턴 안에서 도구 결과가 쌓이면 다음 요청이 넘칠 수 있다.
   - 효과나 응답이 나온 뒤라 같은 run에서 다시 보내지 않는다(두 runtime이 `context_overflow_shrink_sequence`에 넘기는 `same_run_retry_authorized`). hook도 불리지 않는다.
-  - `Input_rejected Effect_fenced`로 기록된다(두 runtime의 `recovery_failure_of_client_error`). 다음 턴이 그 세션을 대신해 fresh 세션을 연다(`Session_store.plan_claim`).
+  - `Input_rejected Effect_fenced`로 기록된다(두 runtime의 `session_failure_of_client_error`). 다음 턴이 그 세션을 대신해 fresh 세션을 연다(`Session_store.plan_claim`).
   - 이 RFC 전에도 있던 경로다. 다만 `Inline` 묶음이 그 턴의 여유를 줄인다.
   - 대신하는 run은 첫 요청 전에 꼴을 바꾼다(§5.5). 그 전에는 `Inline`으로 시작해서 같은 넘침을 되풀이했다.
 - Resume이 `Inline`으로 넘치면 vendor 세션을 버린다(§5.3). receipt가 남아 있는 동안 Resume 턴마다 되풀이될 수 있다.
@@ -350,7 +350,7 @@ hook은 typed 크기 거절에만 불린다. 거절 문장을 읽어 크기 거�
 - hook이 꼴을 바꿀 때 blob 하나를 쓰고 파일과 부모 폴더를 fsync한다. 크기는 `Inline` 글과 같다. 11-07 첫 번째 사고라면 약 12 MB다. 비용은 재지 않았다.
 - 호출 하나를 찾으려면 blob을 앞에서부터 나눠 읽어야 한다. receipt마다 따로 읽는 꼴은 버렸다(§11의 9).
 - 이 RFC가 배포되기 전에는 #49698이 receipt 하나를 흉내 값 기준 약 36분의 1로 줄인다. 그 사이 다시 잠기면 11-07처럼 receipt를 옮긴다.
-  - 배포 뒤 floor 거절로 이미 잠긴 Keeper는 `restart_fresh` 한 번이면 풀린다. 다음 run의 첫 요청이 넘치면 hook이 꼴을 바꾼다. receipt를 옮길 필요가 없다.
+  - 배포 뒤 floor 거절로 이미 잠긴 Keeper는 다음 run이 새 세션으로 시작해 저절로 풀린다. 그 run의 첫 요청이 넘치면 hook이 꼴을 바꾼다. receipt를 옮길 필요가 없다.
 
 ## 10. Rocq 형식 모델과 추출 코드
 
@@ -461,7 +461,6 @@ PR A와 PR B는 이 PR 위에 `gh stack`으로 쌓는다.
 
 **5. 배포 뒤(운영자 승인)**
 
-- 이미 잠긴 Keeper에 `restart_fresh`를 한 번 보낸다.
 - 시험용 base path의 Keeper에 11-07 백업 receipt 248개를 넣고 한 턴을 돌린다. floor 거절 없이 끝나는지, outbox가 비는지 본다.
 
 **6. 마무리**

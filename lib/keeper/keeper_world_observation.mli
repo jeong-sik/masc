@@ -74,10 +74,7 @@ type pending_board_event_kind =
           ordinary durable user turn, independently of the display preview. *)
   | Composition_completed
   | Fork_completed of Keeper_event_queue.fork_completion
-  | Owned_job_completed of Keeper_event_queue.owned_job_completion
-      (** A turn this Keeper asked another Keeper to run has ended. The row
-          carries the answer itself, because the asker has nowhere else to read
-          it mid-cycle. *)
+      (** A fork this Keeper started has ended. The row carries the result itself. *)
   | Schedule_due of Keeper_event_queue.scheduled_wake
       (** The consumed wake, kept typed. The exact occurrence key is
           [(schedule_id, due_at, payload_digest)]; [schedule_id] alone can point
@@ -482,16 +479,9 @@ val pending_board_event_of_external_attention :
     [Bootstrap] returns [None] (no prompt injection). A Board primary-source
     failure remains [Error unavailable] for retention, distinct from a
     confirmed missing post or malformed identity. *)
-(** An original job result is admitted only with its exact canonical owner.
-    Source read failure is returned for retention, never consumed as Board absence. *)
 val pending_board_event_of_fork :
   keeper_name:string -> arrived_at:float -> Keeper_event_queue.fork_completion ->
   pocket:Yojson.Safe.t -> pending_board_event
-
-val pending_board_event_of_owned_job_completion :
-  base_path:string -> keeper_name:string -> arrived_at:float ->
-  Keeper_event_queue.owned_job_completion ->
-  (pending_board_event, Keeper_owned_job_store.error) result
 
 val webhook_received_max_bytes : int
 (** The longest webhook a work row carries whole. A longer one is not cut: the

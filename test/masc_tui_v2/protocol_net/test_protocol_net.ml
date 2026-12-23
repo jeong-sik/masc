@@ -1156,7 +1156,7 @@ let test_wire_work () =
          (parse_json
             {|{
               "data": { "keeperToolApprovals": [
-                { "keeper": "k1", "toolCallId": "tc-1", "approvalId": "ap-1", "tool": "bash", "args": "{}", "question": "ok?", "because": "shell", "askedAt": 1795252000.0, "timeoutSec": 60.0 }
+                { "keeperName": "k1", "toolCallId": "tc-1", "approvalId": "ap-1", "tool": "bash", "args": "{}", "question": "ok?", "because": "shell", "askedAt": 1795252000.0, "timeoutSec": 60.0 }
               ] }
             }|}))
   in
@@ -3353,7 +3353,7 @@ let test_live_round1_wire_payloads () =
                 "goalId": "g-count",
                 "lifecycle": {
                   "__typename": "TaskInProgress",
-                  "assignee": "visual-polish-1",
+                  "assigneeName": "visual-polish-1",
                   "startedAt": "2026-11-22T04:00:00Z"
                 },
                 "unansweredRejection": null

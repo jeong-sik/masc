@@ -146,6 +146,14 @@ type t =
   ; media : seat list  (** Every seat, but one that names a runtime id. *)
   }
 
+val job_lacks :
+  Runtime_schema.config ->
+  called:(string * string list) list ->
+  (Runtime_schema.exact_output_lane_decl * job_lack option) list
+(** Each of {!t.jobs} for the settings, with what it goes without
+    ({!job.lacks}) when it calls the runtimes [called] has by its
+    {!Runtime_schema.exact_lane_key}. *)
+
 val settings : unit -> (Runtime_schema.config, string) result
 (** What {!load} shows: the settings the server runs, or before it runs any,
     the ones on disk. [Error] says why neither can be read. *)

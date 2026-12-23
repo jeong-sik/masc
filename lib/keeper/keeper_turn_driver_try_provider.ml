@@ -3027,8 +3027,8 @@ let bounded_model_input_projection
     (* The images of turns that ended go as handles when the turn offers the
        reader they name and this request's runtime takes its images as pixels
        (RFC-tool-results-age-out-of-context, #48999). A runtime that does not
-       leaves them to the request's media projection, as before. Asked of the
-       whole history: the carried range needs no more media kinds than it. *)
+       leaves them to the request's media projection, as before. Asked of
+       every message the turn holds: the carried range is among them. *)
     let images =
       match ctx.image_reader, ctx.input_runtime with
       | Keeper_model_input_image_handle.Image_reader_offered, Some runtime ->
@@ -3322,10 +3322,7 @@ let bounded_model_input_projection
          (fun observe ->
             Option.iter
               (observe ~measurement:Turn_record.Wire_shape)
-              (Runtime_model_input_tail_window.observe
-                 ~witness_at:(Runtime_model_input_tail_window.opening_witness history_openings)
-                 ~history_atom_count
-                 composed.projection))
+              (Runtime_model_input_tail_window.observe history_openings composed.projection))
          ctx.on_model_input_window_observation
      | Error _ -> ());
     let result = match ctx.model_input_projection with
@@ -3947,22 +3944,19 @@ let run_try_provider_attempt ?continuation_checkpoint ~(state : attempt_state) (
                        ctx.on_response_observed_model_input
                    in
                    (* The record names the front by the message that opens
-                      it, as [Runtime_model_input_tail_window.observe] names
-                      a window's: the ledger's atom position counts from
-                      this history and the record outlives it. *)
+                      it: the ledger's atom position counts from this
+                      history and the record outlives it. *)
                    (match request.Keeper_model_input_ledger.ends with
                     | Keeper_model_input_ledger.Carried_atoms _ ->
                       (match
-                         Runtime_model_input_tail_window.opening_witness
+                         Runtime_model_input_tail_window.carried_front
                            openings
-                           request.first_atom
+                           ~first_atom:request.first_atom
                        with
-                       | Some witness ->
+                       | Some front ->
                          observe_response
                            ~transmitted_atoms:(request.atom_count - request.first_atom)
-                           (if request.first_atom = 0
-                            then Model_input_front.Stored.From_first_atom witness
-                            else Model_input_front.Stored.At_atom witness)
+                           front
                        | None ->
                          (* [ends] was read off the same openings, so a
                             carried front always has its opener; the line
@@ -4549,6 +4543,7 @@ let run_try_provider_attempt ?continuation_checkpoint ~(state : attempt_state) (
             | None, false -> Ok (config, checkpoint, input), None
             | None, true ->
               (match Keeper_request_execution.prepare
+                  ~first_message:(Keeper_turn_history.front_first_message ctx.history_front)
                   ?on_scope_ready:(Option.map (fun ready ~call_id ->
                     ready ~runtime_id:ctx.runtime_id ~execution:(Types_core.Native_execution {call_id})) ctx.on_request_execution_ready)
                   ~base_path:ctx.base_path
@@ -4556,7 +4551,7 @@ let run_try_provider_attempt ?continuation_checkpoint ~(state : attempt_state) (
                | Ok (execution, config) -> Ok (config, checkpoint, input), Some (Ok execution)
                | Error detail -> Error (Agent_core.Error.Internal detail), Some (Error detail))
             | Some binding, _ ->
-              (Native.prepare ~binding ~runtime_id:ctx.runtime_id ~config
+              (Native.prepare ~binding ~front:ctx.history_front ~runtime_id:ctx.runtime_id ~config
                 ~agent_core_checkpoint:checkpoint ~input ~agent_ref:attempt_agent_ref
                 ?retired_history_cut:ctx.native_retired_history_cut ()
               |> Result.map (fun prepared ->
@@ -5146,7 +5141,6 @@ let max_tokens_truncation_error error =
       | Keeper_internal_error.Internal_contract_rejected _
       | Keeper_internal_error.Incomplete_tool_transcript _
       | Keeper_internal_error.Terminal_effect_failed _
-      | Keeper_internal_error.Official_client_recovery_required _
       | Keeper_internal_error.Provider_attempt_effect_fenced _
       | Keeper_internal_error.Tool_correction_lost _
       | Keeper_internal_error.Host_stopped_turn _
@@ -5330,8 +5324,7 @@ let run_try_provider_with_truncation_recovery
     | None -> attempt ()
   in
   let thinking_can_be_disabled = retry_without_thinking_admitted candidate in
-  if not (native_retry_allowed ctx) then first_result, checkpoint_after, success_sample
-  else match
+  match
     truncation_recovery
       ~enable_thinking:ctx.enable_thinking
       ~thinking_can_be_disabled
@@ -5339,14 +5332,21 @@ let run_try_provider_with_truncation_recovery
       ~checkpoint:checkpoint_after
   with
   | Recovery_not_applicable -> first_result, checkpoint_after, success_sample
+  (* Asked last: the answer can take a read of the whole history. *)
+  | (Retry_without_thinking _ | Drop_rejected_response _) when not (native_retry_allowed ctx) ->
+    first_result, checkpoint_after, success_sample
   | Retry_without_thinking continuation_checkpoint ->
     let cut = match ctx.native_binding with
       | None -> Ok None
       | Some binding ->
         Keeper_direct_native_continuation.authorize_incomplete_response_cut
-          ~binding ~checkpoint:continuation_checkpoint () |> Result.map Option.some in
+          ~binding ~front:ctx.history_front ~checkpoint:continuation_checkpoint ()
+        |> Result.map Option.some in
     (match cut with
-     | Error detail -> Error (Agent_core.Error.Internal detail), checkpoint_after, success_sample
+     | Error detail ->
+       Log.Keeper.warn ~keeper_name:ctx.keeper_name
+         "the answer cut at max_tokens is not asked again without thinking: %s" detail;
+       first_result, checkpoint_after, success_sample
      | Ok native_retired_history_cut ->
     emit_runtime_manifest ctx
       ~status:"max_tokens_continuation"

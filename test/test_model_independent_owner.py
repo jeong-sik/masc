@@ -17,23 +17,23 @@ from urllib.error import HTTPError, URLError
 
 BINARY = None
 
+# The default is one model and no order, so the internal jobs have none to follow.
+WITHOUT_JOBS = '''[runtime]
+default = "claude-code.opus"
 
-def runtime_without_exact_output_lanes(text):
-    kept, skip, removed_lanes = [], False, 0
-    for line in text.splitlines(keepends=True):
-        if line.lstrip().startswith('['):
-            skip = line.lstrip().startswith('[runtime.exact_output_lanes')
-            if skip:
-                removed_lanes += 1
-        if not skip:
-            kept.append(line)
-    if removed_lanes == 0:
-        raise AssertionError(
-            'runtime fixture no longer declares an exact-output lane section; '
-            'update test/test_model_independent_owner.py together with '
-            'scripts/fixtures/release-evidence/runtime.toml.'
-        )
-    return ''.join(kept)
+[providers.claude-code]
+display-name = "Claude Code"
+protocol = "claude-code"
+command = "claude"
+
+[models.opus]
+api-name = "claude-opus-5-6"
+max-context = 200000
+tools-support = true
+streaming = true
+
+[claude-code.opus]
+'''
 
 
 def local_operator_login(port, base):
@@ -69,12 +69,11 @@ class OwnerWithoutModel(unittest.TestCase):
     def test_owner_auth_and_settings_survive_missing_or_invalid_runtime(self):
         invalid = '[runtime]\ndefault = "missing.model"\n'
         # The file at boot, what the server lacks with it, and what the save that
-        # corrects it answers of the internal jobs: the seed has them, and the seed
-        # without lanes has none.
+        # corrects it answers of the internal jobs.
         started = {'status': 'applied', 'requires_restart': False}
         no_jobs = {'status': 'unpublished', 'requires_restart': False, 'reason': None}
         for contents, reason, registry in [(None, 'config_missing', None), (invalid, 'config_invalid', started),
-                                           (invalid, 'config_invalid', no_jobs), ('seed_without_lanes', None, None)]:
+                                           (invalid, 'config_invalid', no_jobs), ('shipped', None, None)]:
             with self.subTest(reason=reason, registry=registry), tempfile.TemporaryDirectory(prefix='masc-owner-no-model-') as tmp:
                 root = Path(tmp).resolve()
                 base = root / 'workspace'
@@ -94,9 +93,8 @@ class OwnerWithoutModel(unittest.TestCase):
                     '[keeper]\nactivation_mode = "manual"\nsandbox_profile = "docker"\n'
                     'sandbox_image = "base"\ninstructions = "Answer the operator."\n')
                 runtime = base / '.masc/config/runtime.toml'
-                seed = runtime.read_text()
-                seed_without_lanes = runtime_without_exact_output_lanes(seed)
-                if contents == 'seed_without_lanes': contents = seed_without_lanes
+                shipped = runtime.read_text()
+                if contents == 'shipped': contents = shipped
                 if contents is None: runtime.unlink()
                 else: runtime.write_text(contents)
                 with socket.socket() as sock:
@@ -159,7 +157,7 @@ class OwnerWithoutModel(unittest.TestCase):
                             # The save that corrects the file starts what waited for
                             # a model, whether or not the file has internal jobs.
                             raw = get('/api/v1/runtime/config/raw', session_get)[1]
-                            body = {'source_text': seed if registry == started else seed_without_lanes,
+                            body = {'source_text': shipped if registry == started else WITHOUT_JOBS,
                                     'expected_source_revision': raw['source_revision'],
                                     'expected_source_path': raw['path']}
                             with urlopen(Request(url + '/api/v1/runtime/config/raw', data=json.dumps(body).encode(),
@@ -170,7 +168,7 @@ class OwnerWithoutModel(unittest.TestCase):
                                              {'status': 'available', 'reason': None, 'message': None})
                         # Model settings are saved by another process, exactly as the CLI
                         # wizard does. Resume must affect this same existing owner.
-                        runtime.write_text(seed_without_lanes)
+                        runtime.write_text(shipped)
                         resume_url = url + '/api/v1/runtime/setup/resume'
                         other_directory = root / 'other-config'
                         other_directory.mkdir()
@@ -207,7 +205,7 @@ class OwnerWithoutModel(unittest.TestCase):
                                 self.assertIs(resumed['config_directory_confirmed'], True)
                             else:
                                 self.assertNotIn('config_directory_confirmed', resumed)
-                            self.assertFalse(resumed['exact_output_authority_available'])
+                            self.assertTrue(resumed['exact_output_authority_available'])
                             self.assertEqual(resumed['model_setup']['status'], 'available')
                         self.assertIsNone(process.poll(), 'resume must preserve the running workspace owner')
                         self.assertEqual(get('/health', session_get)[1]['startup']['model_runtime']['status'], 'available')
@@ -232,8 +230,6 @@ class OwnerWithoutModel(unittest.TestCase):
                    'MASC_CONFIG_BOOTSTRAP': 'skip', 'MASC_KEEPER_AUTONOMOUS_ENABLED': 'false'}
             subprocess.run([BINARY, 'init', '--base-path', str(base)], env=env, check=True,
                            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=30)
-            runtime = base / '.masc/config/runtime.toml'
-            runtime.write_text(runtime_without_exact_output_lanes(runtime.read_text()))
             with socket.socket() as sock:
                 sock.bind(('127.0.0.1', 0)); port = sock.getsockname()[1]
 

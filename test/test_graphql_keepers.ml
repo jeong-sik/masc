@@ -104,9 +104,11 @@ let with_workspace f =
     (fun () -> f ~base_path ~config)
 
 let exec_ok ~config ?(caller = Masc_test_deps.operator_caller ())
-    ?reads_keeper ?authz_state ?observer_instance_id ?variables_json query =
+    ?reads_keeper ?keeper_turn_census ?authz_state ?observer_instance_id
+    ?variables_json query =
   let resp =
-    Graphql_api.handle_query ~config ~caller ?reads_keeper ?authz_state
+    Graphql_api.handle_query ~config ~caller ?reads_keeper ?keeper_turn_census
+      ?authz_state
       ?observer_instance_id ?variables_json ~allow_mutations:false ~query ()
   in
   (match resp.status with
@@ -909,6 +911,234 @@ let test_keeper_context_observation_measured_estimated_and_missing () =
   Alcotest.(check (option int)) "gamma absoluteTurn null" None
     (gamma |> member "absoluteTurn" |> to_int_option)
 
+(* --- Edges to a Keeper: Task holders and Goal.linkedKeepers ---------------- *)
+
+let keeper_global_id name =
+  match Keeper_id.Keeper_name.of_string name with
+  | Ok name -> Graphql_node_ref.encode (Graphql_node_ref.Keeper name)
+  | Error reason -> Alcotest.fail reason
+
+(* One Goal whose Tasks are held by two Keepers, a caller with a Keeper-shaped
+   name that is no Keeper, and a caller whose name no Keeper can have. *)
+let seed_held_tasks ~base_path ~config =
+  List.iter (seed_persisted_keeper ~base_path ~config) [ "alpha"; "beta"; "idle" ];
+  let measure =
+    Goal_measure.done_when
+      ~condition:(ok_or_fail "condition" (Goal_measure.make_label "Holders resolve"))
+  in
+  (match
+     Goal_store.upsert_goal_with_events config
+       ~actor:(Goal_event_row.Person "tester") ~id:"goal-held" ~title:"Held Goal"
+       ~measure ~procedure:"Hold tasks" ~priority:1 ()
+   with
+   | Ok _ -> ()
+   | Error error -> Alcotest.fail (Goal_store.write_error_to_string error));
+  let at = "2026-01-01T00:00:00Z" in
+  let task id task_status : Masc_domain.task =
+    { id
+    ; title = id
+    ; description = ""
+    ; task_status
+    ; priority = 2
+    ; files = []
+    ; created_at = at
+    ; created_by = None
+    ; predecessor_task_id = None
+    ; contract = None
+    ; execution_links = Masc_domain.no_execution_links
+    ; handoff_context = None
+    ; cycle_count = 0
+    ; flaw_rejections = []
+    }
+  in
+  let tasks =
+    [ task "claimed" (Masc_domain.Claimed { assignee = "alpha"; claimed_at = at })
+    ; task "in-progress"
+        (Masc_domain.InProgress { assignee = "alpha"; started_at = at })
+    ; task "awaiting"
+        (Masc_domain.AwaitingVerification
+           { assignee = "beta"
+           ; started_at = at
+           ; submitted_at = at
+           ; verification_id = "vr-held"
+           })
+    ; task "done"
+        (Masc_domain.Done { assignee = "visitor"; completed_at = at; notes = None })
+    ; task "odd-name"
+        (Masc_domain.Claimed { assignee = "Some Visitor"; claimed_at = at })
+    ]
+  in
+  let backlog = Workspace_backlog.read_backlog config in
+  Workspace_backlog.write_backlog config { backlog with tasks };
+  List.iter
+    (fun (task : Masc_domain.task) ->
+      ok_or_fail ("link " ^ task.id)
+        (Workspace_goal_index.link_task_to_goal_result config ~goal_id:"goal-held"
+           ~task_id:task.id))
+    tasks
+
+let held_tasks_query ~keeper_fields =
+  Printf.sprintf
+    {|{ goals { ... on GoalsSnapshot { goals {
+          linkedKeeperNames
+          linkedKeepers { %s }
+          tasks { taskId lifecycle {
+            ... on TaskClaimed { assignee { %s } assigneeName }
+            ... on TaskInProgress { assignee { %s } assigneeName }
+            ... on TaskAwaitingVerification { assignee { %s } assigneeName }
+            ... on TaskDone { assignee { %s } assigneeName }
+          } } } } } }|}
+    keeper_fields keeper_fields keeper_fields keeper_fields keeper_fields
+
+(* taskId, assigneeName and the assignee edge, by taskId. *)
+let holders goal =
+  let open Yojson.Safe.Util in
+  goal |> member "tasks" |> to_list
+  |> List.map (fun task ->
+       let lifecycle = member "lifecycle" task in
+       ( task |> member "taskId" |> to_string
+       , lifecycle |> member "assigneeName" |> to_string
+       , member "assignee" lifecycle ))
+  |> List.sort (fun (left, _, _) (right, _, _) -> String.compare left right)
+
+let the_goal json =
+  match
+    Yojson.Safe.Util.(
+      json |> member "data" |> member "goals" |> member "goals" |> to_list)
+  with
+  | [ goal ] -> goal
+  | goals -> Alcotest.failf "expected one Goal, got %d" (List.length goals)
+
+(* Every edge of one request goes through one reader, and its Keepers read the
+   turn census once, however many Tasks name a Keeper. *)
+let test_holder_edges_answer_keepers () =
+  with_workspace @@ fun ~base_path ~config ->
+  seed_held_tasks ~base_path ~config;
+  with_pending_confirm_read_result (Ok []) @@ fun () ->
+  let open Yojson.Safe.Util in
+  let readers = ref 0 in
+  let censuses = ref 0 in
+  let json =
+    Graphql_api.For_testing.with_memo_load_observer
+      (fun label -> if String.equal label "keeper_reader" then incr readers)
+      (fun () ->
+        exec_ok ~config ~reads_keeper:(fun _ -> true)
+          ~keeper_turn_census:(fun config ->
+            incr censuses;
+            Server_keeper_waiting_inventory.keeper_turns_by_name config)
+          (held_tasks_query ~keeper_fields:"id name activeTurn { __typename }"))
+  in
+  Alcotest.(check (list string)) "no errors" [] (error_messages json);
+  let goal = the_goal json in
+  let name_of keeper = keeper |> member "name" |> to_string_option in
+  Alcotest.(check (list (triple string string (option string))))
+    "a holder is its Keeper, and null when no Keeper has the name"
+    [ ("awaiting", "beta", Some "beta")
+    ; ("claimed", "alpha", Some "alpha")
+    ; ("done", "visitor", None)
+    ; ("in-progress", "alpha", Some "alpha")
+    ; ("odd-name", "Some Visitor", None)
+    ]
+    (List.map
+       (fun (task_id, holder, keeper) ->
+         (task_id, holder, if keeper = `Null then None else name_of keeper))
+       (holders goal));
+  let linked = goal |> member "linkedKeepers" |> to_list in
+  Alcotest.(check (list string)) "linkedKeepers are linkedKeeperNames, in order"
+    (goal |> member "linkedKeeperNames" |> to_list |> List.map to_string)
+    (List.map (fun keeper -> keeper |> member "name" |> to_string) linked);
+  Alcotest.(check (list string)) "an edge gives the id node(id:) reads"
+    [ keeper_global_id "alpha"; keeper_global_id "beta" ]
+    (List.map (fun keeper -> keeper |> member "id" |> to_string) linked);
+  Alcotest.(check int) "every edge shares one reader" 1 !readers;
+  Alcotest.(check int) "the turn census is read once" 1 !censuses
+
+let read_state_only_caller () =
+  { (Masc_test_deps.operator_caller ()) with
+    Auth_gate.role = Masc_domain.Worker
+  ; narrowing =
+      Auth.Narrowed_by
+        { permission_set_id =
+            id_or_fail "permission set"
+              (Authz_types.Permission_set_id.of_string "ps-holder-edges")
+        ; name = "read-state"
+        ; permissions =
+            Authz_permission_set_event.Permissions.of_list
+              [ Masc_domain.CanReadState ]
+        }
+  }
+
+let error_codes json =
+  Yojson.Safe.Util.(
+    json |> member "errors" |> to_list
+    |> List.map (fun error ->
+         error |> member "extensions" |> member "code" |> to_string)
+    |> List.sort_uniq String.compare)
+
+(* The edges ask what [Query.keepers] asks and fail as it fails. The Task and
+   the holder's name are still answered. *)
+let test_holder_edges_refuse_and_fail_as_the_roster_does () =
+  with_workspace @@ fun ~base_path ~config ->
+  seed_held_tasks ~base_path ~config;
+  let query =
+    {|{ goals { ... on GoalsSnapshot { goals { tasks { taskId lifecycle {
+          ... on TaskInProgress { assignee { name } assigneeName }
+        } } } } } }|}
+  in
+  let in_progress json =
+    let open Yojson.Safe.Util in
+    the_goal json |> member "tasks" |> to_list
+    |> List.find (fun task -> member "taskId" task = `String "in-progress")
+    |> member "lifecycle"
+  in
+  let check_named_without_keeper label code json =
+    Alcotest.(check (list string)) (label ^ ": error code") [ code ]
+      (error_codes json);
+    let lifecycle = in_progress json in
+    Alcotest.(check bool) (label ^ ": no Keeper") true
+      (Yojson.Safe.Util.member "assignee" lifecycle = `Null);
+    Alcotest.(check bool) (label ^ ": the name stays") true
+      (Yojson.Safe.Util.member "assigneeName" lifecycle = `String "alpha")
+  in
+  let linked_query =
+    {|{ tasks { __typename }
+        goals { ... on GoalsSnapshot { goals { id linkedKeeperNames linkedKeepers { name } } } } }|}
+  in
+  let check_no_linked_keepers label code names json =
+    let open Yojson.Safe.Util in
+    Alcotest.(check (list string)) (label ^ ": linkedKeepers error code") [ code ]
+      (error_codes json);
+    let goal = the_goal json in
+    Alcotest.(check string) (label ^ ": goal stays")
+      (Graphql_node_ref.encode (Graphql_node_ref.Goal "goal-held"))
+      (goal |> member "id" |> to_string);
+    Alcotest.(check (list string)) (label ^ ": names from the goal projection") names
+      (goal |> member "linkedKeeperNames" |> to_list |> List.map to_string);
+    Alcotest.(check bool) (label ^ ": only the edge is null") true
+      (member "linkedKeepers" goal = `Null);
+    Alcotest.(check string) (label ^ ": independent tasks query stays") "TasksSnapshot"
+      (json |> member "data" |> member "tasks" |> member "__typename" |> to_string)
+  in
+  let refused = read_state_only_caller () in
+  check_named_without_keeper "a caller the roster refuses" "FORBIDDEN"
+    (exec_ok ~config ~caller:refused query);
+  check_no_linked_keepers "a caller the roster refuses" "FORBIDDEN" [ "alpha"; "beta" ]
+    (exec_ok ~config ~caller:refused linked_query);
+  let path = Workspace.keepers_runtime_dir config in
+  let saved = path ^ ".fixture-retained" in
+  Unix.rename path saved;
+  Fun.protect
+    ~finally:(fun () ->
+      if Sys.file_exists path then Sys.remove path;
+      Unix.rename saved path)
+    (fun () ->
+      Out_channel.with_open_bin path (fun out ->
+        output_string out "not a directory");
+      check_named_without_keeper "an unreadable roster" "KEEPER_ROSTER_UNAVAILABLE"
+        (exec_ok ~config query);
+      check_no_linked_keepers "an unreadable roster" "KEEPER_ROSTER_UNAVAILABLE" []
+        (exec_ok ~config linked_query))
+
 let () =
   Alcotest.run "GraphQL keepers (B2d)"
     [ ( "keepers"
@@ -924,5 +1154,9 @@ let () =
             `Quick test_keeper_context_observation_measured_estimated_and_missing
         ; Alcotest.test_case "Query.keeperTurns reads_keeper filter and owner states"
             `Quick test_keeper_turns_filtering_and_owner_states
+        ; Alcotest.test_case "Task holders and Goal.linkedKeepers are Keepers"
+            `Quick test_holder_edges_answer_keepers
+        ; Alcotest.test_case "holder edges refuse and fail as the roster does"
+            `Quick test_holder_edges_refuse_and_fail_as_the_roster_does
         ] )
     ]

@@ -192,14 +192,16 @@ chmod 600 /<absolute path>/github-client-secret
   fields shown above. Use that app's OAuth **Client ID** in `client_id`.
   Each Keeper uses one app, including when several Keepers share a
   workspace. Two app entries with the same Client ID prevent startup.
-  Owner registration requires an entry for the verified app. If it is
-  missing, the server returns `slack_keeper_login_unavailable` before
-  starting OAuth. Add the entry and restart the account server.
+  Owner registration with a Slack sign-in requires an entry for the
+  verified app. If it is missing, the server returns
+  `slack_keeper_login_unavailable` before starting OAuth. Add the entry and
+  restart the account server, or register the owner with a one-time code.
 - The optional `slack` member serves personal OAuth links only. An app
   can also provide personal sign-in if you explicitly configure it here.
-  A manager starts owner registration in the Keeper's settings. DM codes
-  can link a personal account or grant guest access. Only Keeper OAuth can
-  register the owner.
+  A manager starts owner registration in the Keeper's settings, with the
+  sign-in of the Keeper's app or with a one-time owner code sent to that app
+  by DM. The code needs no Slack client. Account link codes and guest codes
+  cannot register an owner.
   Existing personal Slack links and person or channel grants remain readable.
   They give no ownership or invitation rights. Register each Keeper from its
   settings and invite its guests again. Only development builds wrote

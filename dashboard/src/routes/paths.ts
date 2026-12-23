@@ -187,18 +187,34 @@ export function keeperPath(name: string, tab: KeeperEntityTab): string {
 
 export const CONNECTOR_VIEW = 'connectors'
 
+/**
+ * What a link to the connector timeline opens. A link with none opens its
+ * first screen, the feed. Every other one opens the records: all of them, or
+ * the ones it names.
+ */
 export type ConnectorTimelineTarget =
+  | { kind: 'records' }
+  /** One turn's calls: what the Keeper called from `from` until `until`, in Unix seconds. */
+  | { kind: 'turn'; keeper: string; from: number; until: number }
   | { kind: 'service'; service: string; keeper?: string }
   | { kind: 'tools'; keeper: string }
   | { kind: 'webhook'; installation: string; binding?: string }
   | { kind: 'receipt'; id: string }
   | { kind: 'patch'; id: string }
-  | { kind: 'task' | 'goal'; id: string }
+  | { kind: 'task'; id: string }
 
 /** Only record identifiers travel between the settings and timeline routes. */
 export function connectorTimelinePath(target?: ConnectorTimelineTarget, personal = false): string {
   const params = new URLSearchParams({ view: CONNECTOR_VIEW })
   switch (target?.kind) {
+    case 'records':
+      params.set('mode', target.kind)
+      break
+    case 'turn':
+      params.set(target.kind, target.keeper)
+      params.set('from', String(target.from))
+      params.set('until', String(target.until))
+      break
     case 'service':
       params.set('service', target.service)
       if (target.keeper) params.set('keeper', target.keeper)
@@ -211,7 +227,6 @@ export function connectorTimelinePath(target?: ConnectorTimelineTarget, personal
       if (target.binding) params.set('binding', target.binding)
       break
     case 'task':
-    case 'goal':
     case 'patch':
     case 'receipt':
       params.set(target.kind, target.id)
@@ -230,9 +245,10 @@ export function connectorTimelineTarget(query: Readonly<Record<string, string>>)
   if (query.installation) return { kind: 'webhook', installation: query.installation, binding: query.binding }
   if (query.patch) return { kind: 'patch', id: query.patch }
   if (query.task) return { kind: 'task', id: query.task }
-  if (query.goal) return { kind: 'goal', id: query.goal }
   if (query.tools) return { kind: 'tools', keeper: query.tools }
   if (query.service) return { kind: 'service', service: query.service, keeper: query.keeper }
+  if (query.turn) return { kind: 'turn', keeper: query.turn, from: Number(query.from), until: Number(query.until) }
+  if (query.mode === 'records') return { kind: 'records' }
   return undefined
 }
 

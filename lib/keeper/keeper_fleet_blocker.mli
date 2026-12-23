@@ -12,8 +12,6 @@ type t =
   | Turn_configuration_error
       (** A keeper's turn configuration is invalid, and retrying will not
           change it. *)
-  | Official_client_recovery_required
-      (** An official-client keeper's session needs an explicit recovery. *)
   | Reaction_capacity_below_target
       (** Fewer keepers can react than the fleet is configured for. *)
   | Active_task_owner_without_executable_fiber

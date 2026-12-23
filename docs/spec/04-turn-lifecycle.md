@@ -93,9 +93,6 @@ The Keeper remains free to perform unrelated work while a request is pending.
 ## 5. Long-running work
 
 Long-running Tool, Connector, and Scheduler activity becomes a Job.
-Keepers also own isolated Docker jobs (`keeper_job_start`, `keeper_job_status`,
-`keeper_job_result`, `keeper_job_cancel`) journaled under
-`.masc/keeper_msg_requests/owned_jobs/<job_id>`.
 A group's members run the group's checks on the checker box a check names
 (`keeper_check_start`, `keeper_check_status`, `keeper_check_cancel`), recorded
 in `.masc/keeper-check-runs.jsonl`. One run of the same Task, definition and
@@ -109,8 +106,8 @@ patchbay jack of the group and of that Keeper (`out.check_passed`,
 end goes through is decided from the event alone, never from the record. A
 reason the end has is not in the event: a Keeper a cable tells of the end reads
 it in its queue row's `outcome`, and a deliberation reads the run in the record.
-Submitting a Job returns its durable handle, and owned-job waits yield back to
-the lane. Completion or failure appends a typed stimulus to the origin lane.
+Submitting a Job returns its durable handle. Completion or failure appends a
+typed stimulus to the origin lane.
 Polling is allowed when the external system has no callback, but polling state
 is Job-local and never holds the Keeper fiber or a fleet-wide slot.
 

@@ -79,7 +79,6 @@ let continuation_binding_of_source source =
      goes back where the human is waiting. *)
   | Keeper_event_queue.Ask_answered answered -> Routed answered.channel
   | Keeper_event_queue.Fork_completed c -> Routed c.fk_channel
-  | Keeper_event_queue.Owned_job_completed completion -> Routed completion.oj_channel
   | Keeper_event_queue.Check_run_finished finish -> Routed finish.cr_channel
   (* The conversation that asked for the run whose result this is. *)
   | Keeper_event_queue.Tool_result_ready ready -> Routed ready.tr_channel

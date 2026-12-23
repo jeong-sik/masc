@@ -20,4 +20,4 @@ Extraction "radio_recording_laws.ml"
   choose_pure_noise_repair cross_script_pair default_thresholds abs_diff
   decide_candidate tier_order pref_order channel_order has_isrc_order better_or_equal better_match select_winner
   settle_pair
-  isrc_of pieces artist_and_song plan_for choose_recording settle_services.
+  isrc_of pieces plan_for choose_recording settle_services.

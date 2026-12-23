@@ -1,0 +1,478 @@
+open Result.Syntax
+module Schema = Gql_field_error.Schema
+module Arg = Schema.Arg
+module Relay = Graphql_relay_connection
+module Turns = Keeper_connector_turns
+
+type authorized =
+  { config : Workspace.config
+  ; reads_keeper : (string -> bool) option
+  }
+
+type ('ctx, 'value) pointed =
+  { typ : ('ctx, 'value option) Schema.typ
+  ; read : 'ctx -> string -> ('value option, Gql_field_error.t) result
+  }
+
+type 'ctx bundle =
+  { turn_typ : ('ctx, Turns.turn option) Schema.typ
+  ; query_fields : ('ctx, unit) Schema.field list
+  }
+
+let read_judge_missing = Gql_field_error.Failed "Keeper read judge is not configured"
+
+let load_turn (auth : authorized) ({ keeper_name; turn_ref } : Graphql_node_ref.keeper_turn) =
+  match auth.reads_keeper with
+  | None -> Graphql_node_ref.Failed read_judge_missing
+  | Some _ when not (Keeper_config.validate_name keeper_name) -> Graphql_node_ref.Hidden
+  | Some reads_keeper when not (reads_keeper keeper_name) ->
+      Graphql_node_ref.Forbidden "caller is not authorized for this Keeper"
+  | Some _ -> (
+      match
+        Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+            Turns.find ~config:auth.config ~keeper_name ~turn_ref)
+      with
+      | Ok (Some turn) -> Graphql_node_ref.Found turn
+      | Ok None -> Graphql_node_ref.Hidden
+      | Error detail -> Graphql_node_ref.Failed (Gql_field_error.Failed detail))
+
+(* {1 The connection} *)
+
+(* The Keeper's name comes last, so whatever it holds is read back whole. *)
+let encode_position (position : Turns.position) =
+  Printf.sprintf "%s:%d:%s"
+    (Relay.encode_float_bits_hex position.closed_at)
+    position.opened position.keeper_name
+
+let decode_position raw =
+  let position =
+    match String.split_on_char ':' raw with
+    | stamp :: opened :: name -> (
+        match Relay.decode_float_bits_hex stamp, int_of_string_opt opened with
+        | Ok closed_at, Some opened ->
+            Some { Turns.closed_at; opened; keeper_name = String.concat ":" name }
+        | (Ok _ | Error _), (Some _ | None) -> None)
+    | [] | [ _ ] -> None
+  in
+  match position with
+  | Some position when String.equal (encode_position position) raw -> Ok position
+  | Some _ | None -> Error "not a place in connectorTurns"
+
+let position_codec : Turns.position Relay.key_codec =
+  { prefix = "ConnectorTurns"
+  ; encode_key = encode_position
+  ; decode_key = decode_position
+  ; equal_key = (fun a b -> Turns.compare_position a b = 0)
+  ; compare_key = Turns.compare_position
+  }
+
+let cursor_of position = Relay.encode_key_cursor position_codec position
+
+type connection =
+  { edges : Turns.turn Relay.edge list
+  ; page_info : Relay.page_info
+  ; looked_back_to : float option
+  ; unread : Turns.unread list
+  ; hidden_keepers : int
+  }
+
+let named_keepers (auth : authorized) = function
+  | None ->
+      Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+          Keeper_meta_store.persisted_keeper_names_read_only_result auth.config)
+      |> Result.map_error (fun detail -> Gql_field_error.Failed detail)
+  | Some names -> (
+      match List.find_opt (fun name -> not (Keeper_config.validate_name name)) names with
+      | Some invalid ->
+          Error (Gql_field_error.Failed (Keeper_config.invalid_name_error invalid))
+      | None -> Ok names)
+
+let read (auth : authorized) ~first ~after ~keepers =
+  let* reads_keeper = Option.to_result ~none:read_judge_missing auth.reads_keeper in
+  let* () =
+    if first >= 1 && first <= Turns.max_first then Ok ()
+    else
+      Error
+        (Gql_field_error.Failed
+           (Printf.sprintf "connectorTurns first must be from 1 to %d" Turns.max_first))
+  in
+  let* after =
+    match after with
+    | None -> Ok None
+    | Some cursor -> (
+        match Relay.decode_key_cursor position_codec cursor with
+        | Ok position -> Ok (Some position)
+        | Error _ ->
+            Error (Gql_field_error.Failed "connectorTurns after is not one of its cursors"))
+  in
+  let* names = named_keepers auth keepers in
+  let readable, hidden =
+    List.partition reads_keeper (List.sort_uniq String.compare names)
+  in
+  let* (page : Turns.page) =
+    Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+        Turns.read_page ~config:auth.config ~keepers:readable ~first ~after)
+    |> Result.map_error (fun detail -> Gql_field_error.Failed detail)
+  in
+  let edges =
+    List.map
+      (fun (turn : Turns.turn) -> { Relay.node = turn; cursor = cursor_of turn.position })
+      page.turns
+  in
+  (* The next page starts after the last turn that was looked at, which can be
+     older than the last one that is shown. *)
+  let page_info =
+    { (Relay.page_info ~has_next_page:page.has_more ~has_previous_page:false edges) with
+      end_cursor = Option.map cursor_of page.through
+    }
+  in
+  Ok
+    { edges
+    ; page_info
+    ; looked_back_to =
+        Option.map (fun (position : Turns.position) -> position.closed_at) page.through
+    ; unread = page.unread
+    ; hidden_keepers = List.length hidden
+    }
+
+(* {1 The types} *)
+
+let outcome_name = function
+  | Keeper_turn_log.Completed -> "COMPLETED"
+  | Keeper_turn_log.Errored -> "ERRORED"
+  | Keeper_turn_log.Cancelled -> "CANCELLED"
+  | Keeper_turn_log.Save_failed -> "SAVE_FAILED"
+  | Keeper_turn_log.Stale_save -> "STALE_SAVE"
+  | Keeper_turn_log.Close_missing -> "CLOSE_MISSING"
+  | Keeper_turn_log.Process_exited -> "PROCESS_EXITED"
+  | Keeper_turn_log.Rolled_over -> "ROLLED_OVER"
+
+let other_cause_name = function
+  | Turns.Keeper_answer -> "KEEPER_ANSWER"
+  | Turns.Workspace_message -> "WORKSPACE_MESSAGE"
+  | Turns.Room_message -> "ROOM_MESSAGE"
+  | Turns.Ask_answer -> "ASK_ANSWER"
+  | Turns.Approval -> "APPROVAL"
+  | Turns.Tool_result -> "TOOL_RESULT"
+  | Turns.Patchbay_event -> "PATCHBAY_EVENT"
+  | Turns.Check_run -> "CHECK_RUN"
+  | Turns.Bootstrap -> "BOOTSTRAP"
+  | Turns.Not_recorded -> "NOT_RECORDED"
+
+type absence =
+  | Nothing_written
+  | No_journal
+[@@deriving enumerate]
+
+let absence_name = function
+  | Nothing_written -> "NOTHING_WRITTEN"
+  | No_journal -> "NO_JOURNAL"
+
+let enum name ~name_of values =
+  Schema.enum name
+    ~values:(List.map (fun value -> Schema.enum_value (name_of value) ~value) values)
+
+let make_cause_typ ~task ~board_post =
+  let typ = Schema.union "KeeperTurnCause" in
+  let schedule =
+    Schema.add_type typ
+      (Schema.obj "KeeperTurnScheduleCause"
+         ~fields:
+           [ Schema.field "scheduleId"
+               ~typ:(Schema.non_null Schema.string)
+               ~args:Arg.[]
+               ~resolve:(fun _ (schedule_id, (_ : string option)) -> schedule_id)
+           ; Schema.field "title"
+               ~doc:
+                 "The title of the schedule's wake as it is now, its secrets replaced. \
+                  Null when it was given none, when the schedule is gone and when the \
+                  schedule store could not be read."
+               ~typ:Schema.string
+               ~args:Arg.[]
+               ~resolve:(fun _ ((_ : string), title) -> title)
+           ])
+  in
+  let held_task =
+    Schema.add_type typ
+      (Schema.obj "KeeperTurnTaskCause"
+         ~fields:
+           [ Schema.field "taskId"
+               ~typ:(Schema.non_null Schema.string)
+               ~args:Arg.[]
+               ~resolve:(fun _ task_id -> task_id)
+           ; Schema.io_field "task" ~typ:task.typ
+               ~args:Arg.[]
+               ~resolve:(fun info task_id -> task.read info.ctx task_id)
+           ])
+  in
+  let post =
+    Schema.add_type typ
+      (Schema.obj "KeeperTurnBoardCause"
+         ~fields:
+           [ Schema.field "postId"
+               ~typ:(Schema.non_null Schema.string)
+               ~args:Arg.[]
+               ~resolve:(fun _ post_id -> post_id)
+           ; Schema.io_field "post" ~typ:board_post.typ
+               ~args:Arg.[]
+               ~resolve:(fun info post_id -> board_post.read info.ctx post_id)
+           ])
+  in
+  let other =
+    Schema.add_type typ
+      (Schema.obj "KeeperTurnOtherCause"
+         ~fields:
+           [ Schema.field "kind"
+               ~typ:
+                 (Schema.non_null
+                    (enum "KeeperTurnOtherCauseKind" ~name_of:other_cause_name
+                       Turns.all_of_other_cause))
+               ~args:Arg.[]
+               ~resolve:(fun _ (kind, (_ : string option)) -> kind)
+           ; Schema.field "sender"
+               ~doc:"Who sent it, as the sender's side wrote the name."
+               ~typ:Schema.string
+               ~args:Arg.[]
+               ~resolve:(fun _ ((_ : Turns.other_cause), sender) -> sender)
+           ])
+  in
+  let wrap = function
+    | Turns.Schedule { schedule_id; title } -> schedule (schedule_id, title)
+    | Turns.Task { task_id } -> held_task task_id
+    | Turns.Board_post { post_id } -> post post_id
+    | Turns.Other { kind; from } -> other (kind, from)
+  in
+  typ, wrap
+
+let make_closing_typ () =
+  let typ = Schema.union "KeeperTurnClosing" in
+  let text =
+    Schema.add_type typ
+      (Schema.obj "KeeperTurnClosingText"
+         ~fields:
+           [ Schema.field "text"
+               ~doc:"Markdown as the Keeper wrote it, its secrets replaced."
+               ~typ:(Schema.non_null Schema.string)
+               ~args:Arg.[]
+               ~resolve:(fun _ text -> text)
+           ])
+  in
+  let absent =
+    Schema.add_type typ
+      (Schema.obj "KeeperTurnClosingAbsent"
+         ~fields:
+           [ Schema.field "reason"
+               ~typ:
+                 (Schema.non_null
+                    (enum "KeeperTurnClosingAbsence" ~name_of:absence_name all_of_absence))
+               ~args:Arg.[]
+               ~resolve:(fun _ reason -> reason)
+           ])
+  in
+  let unavailable =
+    Schema.add_type typ
+      (Schema.obj "KeeperTurnClosingUnavailable"
+         ~fields:
+           [ Schema.field "detail"
+               ~typ:(Schema.non_null Schema.string)
+               ~args:Arg.[]
+               ~resolve:(fun _ detail -> detail)
+           ])
+  in
+  let wrap = function
+    | Ok (Keeper_turn_closing.Text written) -> text written
+    | Ok Keeper_turn_closing.Nothing_written -> absent Nothing_written
+    | Ok Keeper_turn_closing.No_journal -> absent No_journal
+    | Error detail -> unavailable detail
+  in
+  typ, wrap
+
+let make_bundle ~page_info_typ ~authorize ~keeper ~task ~board_post =
+  let service_typ =
+    Schema.obj "KeeperTurnService"
+      ~fields:
+        [ Schema.field "providerId"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (use : Turns.service_use) -> use.provider_id)
+        ; Schema.field "label"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (use : Turns.service_use) -> use.label)
+        ; Schema.field "calls"
+            ~typ:(Schema.non_null Schema.int)
+            ~args:Arg.[]
+            ~resolve:(fun _ (use : Turns.service_use) -> use.calls)
+        ; Schema.field "failed"
+            ~doc:"The calls among them that ended in failure."
+            ~typ:(Schema.non_null Schema.int)
+            ~args:Arg.[]
+            ~resolve:(fun _ (use : Turns.service_use) -> use.failed)
+        ; Schema.field "held"
+            ~doc:
+              "The calls among them that were put to an approval, so the turn sent \
+               nothing. A call that an approval lets through later is not in any turn."
+            ~typ:(Schema.non_null Schema.int)
+            ~args:Arg.[]
+            ~resolve:(fun _ (use : Turns.service_use) -> use.held)
+        ]
+  in
+  let subject_typ =
+    Schema.obj "KeeperTurnSubject"
+      ~doc:
+        "Something of a service that the turn's calls worked on, such as a pull \
+         request. Two turns with the same providerId, label and reference worked \
+         on the same thing."
+      ~fields:
+        [ Schema.field "providerId"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (s : Turns.subject) -> s.provider_id)
+        ; Schema.field "label"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (s : Turns.subject) -> s.subject.label)
+        ; Schema.field "reference"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (s : Turns.subject) -> s.subject.id)
+        ; Schema.field "opaque"
+            ~doc:"The reference says nothing to a person: show the label alone."
+            ~typ:(Schema.non_null Schema.bool)
+            ~args:Arg.[]
+            ~resolve:(fun _ (s : Turns.subject) -> s.subject.opaque)
+        ; Schema.field "url" ~typ:Schema.string
+            ~args:Arg.[]
+            ~resolve:(fun _ (s : Turns.subject) -> s.subject.url)
+        ]
+  in
+  let cause_typ, wrap_cause = make_cause_typ ~task ~board_post in
+  let closing_typ, wrap_closing = make_closing_typ () in
+  let turn_typ =
+    Schema.obj "KeeperTurn"
+      ~doc:"One finished turn of a Keeper."
+      ~fields:
+        [ Schema.field "id" ~typ:(Schema.non_null Schema.guid)
+            ~args:Arg.[]
+            ~resolve:(fun _ (turn : Turns.turn) ->
+              Graphql_node_ref.encode
+                (Graphql_node_ref.Keeper_turn
+                   { keeper_name = turn.position.keeper_name; turn_ref = turn.turn_ref }))
+        ; Schema.field "keeperName"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (turn : Turns.turn) -> turn.position.keeper_name)
+        ; Schema.io_field "keeper" ~typ:keeper.typ
+            ~args:Arg.[]
+            ~resolve:(fun info (turn : Turns.turn) ->
+              keeper.read info.ctx turn.position.keeper_name)
+        ; Schema.field "turnRef"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (turn : Turns.turn) -> Ids.Turn_ref.to_string turn.turn_ref)
+        ; Schema.field "openedAt"
+            ~typ:(Schema.non_null Schema.float)
+            ~args:Arg.[]
+            ~resolve:(fun _ (turn : Turns.turn) -> turn.opened_at)
+        ; Schema.field "closedAt"
+            ~typ:(Schema.non_null Schema.float)
+            ~args:Arg.[]
+            ~resolve:(fun _ (turn : Turns.turn) -> turn.position.closed_at)
+        ; Schema.field "callsUntil"
+            ~doc:"Exclusive upper bound of this turn's tool-call window, starting at openedAt."
+            ~typ:(Schema.non_null Schema.float)
+            ~args:Arg.[]
+            ~resolve:(fun _ (turn : Turns.turn) -> turn.calls_until)
+        ; Schema.field "outcome"
+            ~typ:
+              (Schema.non_null
+                 (enum "KeeperTurnOutcome" ~name_of:outcome_name Keeper_turn_log.all_of_outcome))
+            ~args:Arg.[]
+            ~resolve:(fun _ (turn : Turns.turn) -> turn.outcome)
+        ; Schema.field "cause"
+            ~doc:"What woke the turn. Turns with the same schedule, Task or post are one thread."
+            ~typ:(Schema.non_null cause_typ)
+            ~args:Arg.[]
+            ~resolve:(fun _ (turn : Turns.turn) -> wrap_cause turn.cause)
+        ; Schema.field "services"
+            ~doc:"The connected services the turn called, in the order it first did."
+            ~typ:(Schema.non_null (Schema.list (Schema.non_null service_typ)))
+            ~args:Arg.[]
+            ~resolve:(fun _ (turn : Turns.turn) -> turn.services)
+        ; Schema.field "subjects"
+            ~typ:(Schema.non_null (Schema.list (Schema.non_null subject_typ)))
+            ~args:Arg.[]
+            ~resolve:(fun _ (turn : Turns.turn) -> turn.subjects)
+        ; Schema.field "closing"
+            ~doc:"What the turn wrote after its last tool call."
+            ~typ:(Schema.non_null closing_typ)
+            ~args:Arg.[]
+            ~resolve:(fun _ (turn : Turns.turn) -> wrap_closing turn.closing)
+        ]
+  in
+  let unread_typ =
+    Schema.obj "ConnectorTurnsUnread"
+      ~doc:
+        "A Keeper whose records do not all say what the page needs, and which record \
+         it is."
+      ~fields:
+        [ Schema.field "keeperName"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (u : Turns.unread) -> u.keeper_name)
+        ; Schema.field "detail"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (u : Turns.unread) -> u.detail)
+        ]
+  in
+  let connection_typ =
+    Schema.obj "ConnectorTurnsConnection"
+      ~fields:
+        (Graphql_relay_fields.page_fields
+           ~edge_typ:(Graphql_relay_fields.edge ~prefix:"ConnectorTurns" turn_typ)
+           ~page_info_typ
+           ~edges:(fun (c : connection) -> c.edges)
+           ~page_info:(fun (c : connection) -> c.page_info)
+         @ [ Schema.field "lookedBackTo"
+               ~doc:
+                 "When the oldest finished turn this page looked at closed, whether or \
+                  not it is one of the edges. pageInfo.endCursor stands there. Null when \
+                  there was none to look at."
+               ~typ:Schema.float
+               ~args:Arg.[]
+               ~resolve:(fun _ (c : connection) -> c.looked_back_to)
+           ; Schema.field "unread"
+               ~doc:
+                 "Keepers of whom a turn, or a subject of a turn, may be missing from \
+                  this page."
+               ~typ:(Schema.non_null (Schema.list (Schema.non_null unread_typ)))
+               ~args:Arg.[]
+               ~resolve:(fun _ (c : connection) -> c.unread)
+           ; Schema.field "hiddenKeepers"
+               ~doc:"How many of the Keepers asked for this reader may not read."
+               ~typ:(Schema.non_null Schema.int)
+               ~args:Arg.[]
+               ~resolve:(fun _ (c : connection) -> c.hidden_keepers)
+           ])
+  in
+  { turn_typ
+  ; query_fields =
+      [ Schema.io_field "connectorTurns"
+          ~doc:
+            "Finished turns in which a Keeper used a connected service, the latest to \
+             finish first. A page looks at a bounded number of turns, so it can hold \
+             fewer than first and still have a next page. The last page ends where the \
+             tool-call ledger does."
+          ~typ:(Schema.non_null connection_typ)
+          ~args:
+            Arg.
+              [ Arg.arg "first" ~typ:(Arg.non_null Arg.int)
+              ; Arg.arg "after" ~typ:Arg.string
+              ; Arg.arg "keepers" ~typ:(Arg.list (Arg.non_null Arg.string))
+              ]
+          ~resolve:(fun info () first after keepers ->
+            let* auth = authorize info.ctx ~parent:"Query" ~field:"connectorTurns" in
+            read auth ~first ~after ~keepers)
+      ]
+  }

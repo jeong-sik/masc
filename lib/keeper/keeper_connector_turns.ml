@@ -1,0 +1,691 @@
+module Turn_log = Keeper_turn_log
+module Store = Keeper_turn_log_store
+module Scan = Private_jsonl_scan
+module View = Keeper_tool_call_view
+module String_map = Map.Make (String)
+
+let ( let* ) = Result.bind
+
+type other_cause =
+  | Keeper_answer
+  | Workspace_message
+  | Room_message
+  | Ask_answer
+  | Approval
+  | Tool_result
+  | Patchbay_event
+  | Check_run
+  | Bootstrap
+  | Not_recorded
+[@@deriving enumerate]
+
+type cause =
+  | Schedule of
+      { schedule_id : string
+      ; title : string option
+      }
+  | Task of { task_id : string }
+  | Board_post of { post_id : string }
+  | Other of
+      { kind : other_cause
+      ; from : string option
+      }
+
+type service_use =
+  { provider_id : string
+  ; label : string
+  ; calls : int
+  ; failed : int
+  ; held : int
+  }
+
+type subject =
+  { provider_id : string
+  ; subject : Keeper_call_subject.t
+  }
+
+type position =
+  { closed_at : float
+  ; keeper_name : string
+  ; opened : int
+  }
+
+let compare_position (a : position) (b : position) =
+  match Float.compare b.closed_at a.closed_at with
+  | 0 ->
+    (match String.compare a.keeper_name b.keeper_name with
+     | 0 -> Int.compare b.opened a.opened
+     | by_name -> by_name)
+  | by_time -> by_time
+;;
+
+type turn =
+  { position : position
+  ; turn_ref : Ids.Turn_ref.t
+  ; opened_at : float
+  ; calls_until : float
+  ; outcome : Turn_log.outcome
+  ; cause : cause
+  ; services : service_use list
+  ; subjects : subject list
+  ; closing : (Keeper_turn_closing.t, string) result
+  }
+
+type unread =
+  { keeper_name : string
+  ; detail : string
+  }
+
+type page =
+  { turns : turn list
+  ; through : position option
+  ; has_more : bool
+  ; unread : unread list
+  }
+
+(* A record that could not be read. The reason can hold a path of this server,
+   so it goes to the log, and a person is told which record it was. *)
+let unreadable ?keeper_name record reason =
+  Log.Keeper.warn ?keeper_name "connector turns: %s: %s" record reason;
+  record ^ " could not be read"
+;;
+
+(* {1 What woke a turn} *)
+
+let cause_of_stimulus : Turn_log.stimulus -> cause = function
+  | Turn_log.Schedule { schedule; occurrence = _ } ->
+    Schedule { schedule_id = schedule; title = None }
+  | Turn_log.Completion_rejected { task; _ }
+  | Turn_log.Completion_approved { task; _ }
+  | Turn_log.Task_cancelled { task; _ } -> Task { task_id = task }
+  | Turn_log.Board { post; _ }
+  | Turn_log.Board_routing_pending { post; _ }
+  | Turn_log.Board_attention { item = { post; _ }; _ } -> Board_post { post_id = post }
+  | Turn_log.Delegate { keeper; _ } -> Other { kind = Keeper_answer; from = Some keeper }
+  | Turn_log.Workspace_message { from; _ } -> Other { kind = Workspace_message; from = Some from }
+  | Turn_log.Connector _ -> Other { kind = Room_message; from = None }
+  | Turn_log.Ask _ -> Other { kind = Ask_answer; from = None }
+  | Turn_log.Hitl _ -> Other { kind = Approval; from = None }
+  | Turn_log.Tool_result _ | Turn_log.Composition _ | Turn_log.Fork _ ->
+    Other { kind = Tool_result; from = None }
+  | Turn_log.Patchbay_event _ -> Other { kind = Patchbay_event; from = None }
+  | Turn_log.Check_run _ -> Other { kind = Check_run; from = None }
+  | Turn_log.Bootstrap -> Other { kind = Bootstrap; from = None }
+;;
+
+(* The schedule goes before a held Task: a Keeper that keeps a Task for days
+   wakes for its schedules all the while, and those turns are the schedule's. *)
+let cause_of ~(task : Turn_log.task_evidence) stimuli =
+  let causes = List.map cause_of_stimulus stimuli in
+  let held =
+    match task with
+    | Turn_log.Task { task; goals = _ } -> Some (Task { task_id = Keeper_id.Task_id.to_string task })
+    | Turn_log.No_task | Turn_log.Task_source_unavailable -> None
+  in
+  let schedule =
+    List.find_opt (function Schedule _ -> true | Task _ | Board_post _ | Other _ -> false) causes
+  in
+  let judged =
+    List.find_opt (function Task _ -> true | Schedule _ | Board_post _ | Other _ -> false) causes
+  in
+  let post =
+    List.find_opt (function Board_post _ -> true | Schedule _ | Task _ | Other _ -> false) causes
+  in
+  match List.find_map Fun.id [ schedule; judged; held; post ], causes with
+  | Some thread, _ -> thread
+  | None, first :: _ -> first
+  | None, [] -> Other { kind = Not_recorded; from = None }
+;;
+
+(* {1 Finished turns} *)
+
+type finished =
+  { at : position
+  ; finished_ref : Ids.Turn_ref.t
+  ; started_at : float
+  ; ended : Turn_log.outcome
+  ; woken_by : cause
+  }
+
+(* A [Closed] line read on the way back, until the [Opened] line it names. *)
+type closed =
+  { opened_line : int
+  ; ended_at : float
+  ; how : Turn_log.outcome
+  }
+
+let turn_log = "the turn log"
+
+let log_unread ~keeper_name : Store.read_error -> string = function
+  | Store.Read_failed { path = _; detail } -> unreadable ~keeper_name turn_log detail
+  | (Store.Row_undecodable _ | Store.Log_start_missing | Store.Moved_while_reading) as error ->
+    Store.read_error_to_string error
+;;
+
+(* The finished turns of one log, the last one first, and why the read ended
+   before [f] or the log did. A log holds one open turn at a time, so a
+   [Closed] line and the [Opened] line it names have no other turn between
+   them. A line that does not decode ends the read: a skipped [Closed] would
+   leave its turn out without a word. The turns after that line are kept. *)
+let fold_finished ~config ~keeper_name ~init ~f =
+  let path =
+    Store.path_for_keepers_dir
+      ~keepers_dir:(Workspace.keepers_runtime_dir config)
+      ~keeper_id:keeper_name
+  in
+  let line (closed, acc) (scanned : Store.scanned) =
+    match scanned.line with
+    | Error (Store.Not_json | Store.Malformed _) ->
+      Scan.Stop
+        (acc, Some (Printf.sprintf "%s line at byte %d does not decode" turn_log scanned.at))
+    | Ok (Turn_log.Closed { turn; at; outcome; _ }) ->
+      Scan.Continue (Some { opened_line = turn; ended_at = at; how = outcome }, acc)
+    | Ok (Turn_log.Log_started _ | Turn_log.Reset _) -> Scan.Continue (closed, acc)
+    | Ok (Turn_log.Opened { at; turn_ref; task; stimuli; _ }) ->
+      (match closed with
+       | Some { opened_line; ended_at; how } when Int.equal opened_line scanned.at ->
+         let finished =
+           { at = { closed_at = ended_at; keeper_name; opened = scanned.at }
+           ; finished_ref = turn_ref
+           ; started_at = at
+           ; ended = how
+           ; woken_by = cause_of ~task stimuli
+           }
+         in
+         (match f acc finished with
+          | Scan.Continue acc -> Scan.Continue (None, acc)
+          | Scan.Stop acc -> Scan.Stop (acc, None))
+       | Some _ | None -> Scan.Continue (None, acc))
+  in
+  match Store.read_for_scan path with
+  | Error error -> init, Some (log_unread ~keeper_name error)
+  | Ok None -> init, None
+  | Ok (Some log) ->
+    (match Store.scan_back log ~init:(None, init) ~f:line with
+     | Ok (Scan.Reached_end (_, acc)) -> acc, None
+     | Ok (Scan.Stopped ended) -> ended
+     | Error (Scan.Read_failed { path = _; detail }) ->
+       init, Some (unreadable ~keeper_name turn_log detail)
+     | Error Scan.Moved -> init, Some (turn_log ^ ": " ^ Scan.error_to_string Scan.Moved))
+;;
+
+let compare_finished a b = compare_position a.at b.at
+
+(* The newest [wanted] turns of one Keeper that come after [after], down to
+   [floor]: a turn past it is older than every turn already held. None of them
+   closed before [since]. *)
+let finished_of ~config ~keeper_name ~after ~since ~floor ~wanted =
+  let ((_ : int), own), problem =
+    fold_finished ~config ~keeper_name ~init:(0, []) ~f:(fun (count, own) (turn : finished) ->
+      let comes_after limit = compare_position turn.at limit > 0 in
+      let too_old =
+        Float.compare turn.at.closed_at since < 0
+        || Option.fold ~none:false ~some:comes_after floor
+      in
+      let wanted_here = Option.fold ~none:true ~some:comes_after after in
+      if too_old
+      then Scan.Stop (count, own)
+      else if not wanted_here
+      then Scan.Continue (count, own)
+      else (
+        let own = turn :: own in
+        if Int.equal (count + 1) wanted
+        then Scan.Stop (count + 1, own)
+        else Scan.Continue (count + 1, own)))
+  in
+  List.sort compare_finished own, problem
+;;
+
+(* The newest [wanted] turns over all the Keepers that closed at [since] or
+   later. Each log is read back only as far as the turns held so far leave
+   room for. *)
+let newest_finished ~config ~keepers ~after ~since ~wanted =
+  List.fold_left
+    (fun (held, unread) keeper_name ->
+      let floor =
+        if List.compare_length_with held wanted < 0
+        then None
+        else Option.map (fun turn -> turn.at) (List.nth_opt held (wanted - 1))
+      in
+      let own, problem = finished_of ~config ~keeper_name ~after ~since ~floor ~wanted in
+      ( List.take wanted (List.merge compare_finished held own)
+      , match problem with
+        | None -> unread
+        | Some detail -> { keeper_name; detail } :: unread ))
+    ([], [])
+    keepers
+;;
+
+(* {1 What a turn used} *)
+
+type service =
+  { id : string
+  ; name : string
+  ; works_on : Keeper_call_subject.declared list
+  }
+
+(* A Keeper's connected tools by the name its turns call them, and why a
+   service's could not be listed. *)
+type connected =
+  { tools : service String_map.t
+  ; problems : string list
+  }
+
+let connected_to ~base_path ~keeper_name provider_ids =
+  let of_account connected (provider : Keeper_oauth_provider.t) account =
+    match
+      Keeper_identity_tools.load ~base_path ~keeper_name ~provider_id:provider.id ~account
+    with
+    | Error problem ->
+      { connected with
+        problems =
+          unreadable ~keeper_name
+            (Printf.sprintf "the %s catalog of %s" provider.id
+               (Keeper_oauth_account.to_string account))
+            problem
+          :: connected.problems
+      }
+    | Ok None -> connected
+    | Ok (Some catalog) ->
+      let service = { id = provider.id; name = provider.label; works_on = provider.works_on } in
+      { connected with
+        tools =
+          List.fold_left
+            (fun tools (tool : Mcp_client.tool) ->
+              String_map.add
+                (Keeper_identity_tools.model_tool_name ~provider ~remote_name:tool.name)
+                service tools)
+            connected.tools catalog.tools
+      }
+  in
+  List.fold_left
+    (fun connected provider_id ->
+      match Keeper_oauth_declarations.find provider_id with
+      (* No declaration file names it any more, so nothing says what it is. *)
+      | None -> connected
+      | Some (Keeper_oauth_declarations.Unreadable { problem; _ }) ->
+        { connected with
+          problems =
+            unreadable ~keeper_name (Printf.sprintf "the %s declaration" provider_id) problem
+            :: connected.problems
+        }
+      | Some (Keeper_oauth_declarations.Declared provider) ->
+        (match Keeper_identity_tools.attached_accounts ~base_path ~keeper_name ~provider_id with
+         | Error problem ->
+           { connected with
+             problems = Printf.sprintf "%s catalogs: %s" provider_id problem :: connected.problems
+           }
+         | Ok accounts ->
+           List.fold_left (fun held account -> of_account held provider account) connected accounts))
+    { tools = String_map.empty; problems = [] }
+    provider_ids
+;;
+
+type used =
+  { services : service_use list
+  ; subjects : subject list
+  ; cut : string list
+        (* The tools whose arguments the ledger kept only the start of. *)
+  }
+
+let nothing_used = { services = []; subjects = []; cut = [] }
+
+(* A pull request is also an issue on GitHub, so one thing can come with two
+   addresses. The first call's stands. *)
+let same_subject (a : subject) (b : subject) =
+  String.equal a.provider_id b.provider_id
+  && String.equal a.subject.label b.subject.label
+  && String.equal a.subject.id b.subject.id
+;;
+
+let with_call service (row : View.row) used =
+  let failed, held =
+    match row.outcome with
+    | View.Failed -> 1, 0
+    | View.Deferred -> 0, 1
+    | View.Succeeded | View.Unsettled | View.Malformed -> 0, 0
+  in
+  let of_service (use : service_use) = String.equal use.provider_id service.id in
+  let services =
+    if List.exists of_service used.services
+    then
+      List.map
+        (fun (use : service_use) ->
+          if of_service use
+          then
+            { use with
+              calls = use.calls + 1
+            ; failed = use.failed + failed
+            ; held = use.held + held
+            }
+          else use)
+        used.services
+    else
+      used.services
+      @ [ ({ provider_id = service.id; label = service.name; calls = 1; failed; held }
+           : service_use)
+        ]
+  in
+  match service.works_on with
+  | [] -> { used with services }
+  | works_on ->
+    (match Yojson.Safe.from_string row.input_json with
+     (* Arguments past the ledger's limit are kept as the start of their text. *)
+     | `String _ -> { used with services; cut = row.tool :: used.cut }
+     | arguments ->
+       let subjects =
+         Keeper_call_subject.of_arguments works_on arguments
+         |> List.fold_left
+              (fun named subject ->
+                let subject = { provider_id = service.id; subject } in
+                if List.exists (same_subject subject) named then named else named @ [ subject ])
+              used.subjects
+       in
+       { used with services; subjects })
+;;
+
+let ledger_unread error = unreadable "the tool-call ledger" (View.error_message error)
+
+(* Both the feed and its records link read a half-open interval. The ledger
+   and the closing line can share a timestamp. A clock adjustment can also
+   put the closing line before the opening line. *)
+let calls_until (turn : finished) =
+  Float.succ (Float.max turn.started_at turn.at.closed_at)
+;;
+
+(* A single read covers the Keeper's turns. Keep each turn's bounds too:
+   including another turn on the page must not change which calls it shows. *)
+type call_windows =
+  { span : Keeper_tool_call_index.span
+  ; by_ref : Keeper_tool_call_index.span String_map.t
+  }
+
+let add_window windows (turn : finished) =
+  let keeper_name = turn.at.keeper_name in
+  let own = { Keeper_tool_call_index.keeper_name; from = turn.started_at; until = calls_until turn } in
+  let key = Ids.Turn_ref.to_string turn.finished_ref in
+  let add = function
+    | None -> Some { span = own; by_ref = String_map.singleton key own }
+    | Some { span; by_ref } ->
+      let from = Float.min own.from span.from in
+      let until = Float.max own.until span.until in
+      Some { span = { span with from; until }; by_ref = String_map.add key own by_ref }
+  in
+  String_map.update keeper_name add windows
+;;
+
+(* What the calls of [turns] were, by Keeper and then by turn, from one read of
+   the ledger. A Keeper one of whose rows does not decode has the reason
+   instead. *)
+let calls_of ~connected turns =
+  let windows = List.fold_left add_window String_map.empty turns in
+  let add ~tools ~windows by_turn (row : View.row) =
+    match row.record_kind, row.turn_ref, String_map.find_opt row.tool tools with
+    | Keeper_tool_call_log.Tool_call, Some turn_ref, Some service ->
+      let key = Ids.Turn_ref.to_string turn_ref in
+      (match String_map.find_opt key windows.by_ref with
+       | Some own when own.from <= row.ts && row.ts < own.until ->
+         String_map.update key
+           (fun used -> Some (with_call service row (Option.value ~default:nothing_used used)))
+           by_turn
+       | Some _ | None -> by_turn)
+    | ( ( Keeper_tool_call_log.Tool_call
+        | Keeper_tool_call_log.Composition_run
+        | Keeper_tool_call_log.Lifecycle_event )
+      , (Some _ | None)
+      , (Some _ | None) ) -> by_turn
+  in
+  View.fold_spans
+    ~spans:(List.map (fun (_, own) -> own.span) (String_map.bindings windows))
+    ~init:String_map.empty
+    ~f:(fun by_keeper ~keeper_name row ->
+      match String_map.find_opt keeper_name connected, String_map.find_opt keeper_name windows with
+      | None, _ | Some _, None -> by_keeper
+      | Some { tools; problems = _ }, Some windows ->
+        let own =
+          let* by_turn =
+            Option.value ~default:(Ok String_map.empty) (String_map.find_opt keeper_name by_keeper)
+          in
+          Result.map (add ~tools ~windows by_turn) (Result.map_error View.error_message row)
+        in
+        String_map.add keeper_name own by_keeper)
+  |> Result.map_error ledger_unread
+;;
+
+(* One Keeper's part of what [calls_of] answers. *)
+let own_calls ~keeper_name calls =
+  match String_map.find_opt keeper_name calls with
+  | None -> Ok String_map.empty
+  | Some own -> Result.map_error (unreadable ~keeper_name "a row of the tool-call ledger") own
+;;
+
+(* {1 A turn as the feed shows it} *)
+
+(* The title the schedule's wake was given. A wake without one has no name to
+   show: its message tells the Keeper what to do. *)
+let wake_title request =
+  let module Payload = Schedule_payload_projection in
+  match Payload.dispatch_view_detailed request with
+  | Ok (Payload.Keeper_wake, wake) -> Payload.body_optional_string wake "title"
+  | Ok (Payload.Lane_act, _) -> Ok None
+  | Error rejection -> Error (Payload.dispatch_rejection_message rejection)
+;;
+
+(* What the schedules among [causes] are called, from one read of the store. *)
+let schedule_titles ~config causes =
+  let names_schedule = function
+    | Schedule _ -> true
+    | Task _ | Board_post _ | Other _ -> false
+  in
+  if not (List.exists names_schedule causes)
+  then Fun.const None
+  else (
+    match Schedule_store.read_state_result config with
+    | Error error ->
+      Log.Keeper.warn "connector turns show schedules without a title: %s"
+        (Schedule_store.read_error_to_string error);
+      Fun.const None
+    | Ok state ->
+      fun schedule_id ->
+        Option.bind (Schedule_store.find_schedule state ~schedule_id) (fun request ->
+          match wake_title request with
+          | Ok title -> title
+          | Error reason ->
+            Log.Keeper.warn "connector turns show schedule %s without a title: %s" schedule_id
+              reason;
+            None))
+;;
+
+let titled ~schedule_title ~redact = function
+  | Schedule { schedule_id; title = _ } ->
+    Schedule { schedule_id; title = Option.map redact (schedule_title schedule_id) }
+  | (Task _ | Board_post _ | Other _) as cause -> cause
+;;
+
+let shown ~base_path ~schedule_title (finished : finished) used =
+  let keeper_name = finished.at.keeper_name in
+  let redact =
+    Keeper_secret_redaction.redact_text
+      (Keeper_secret_redaction.snapshot ~base_path ~keeper_name)
+  in
+  let holds_no_secret (subject : subject) =
+    String.equal (redact subject.subject.id) subject.subject.id
+  in
+  { position = finished.at
+  ; turn_ref = finished.finished_ref
+  ; opened_at = finished.started_at
+  ; calls_until = calls_until finished
+  ; outcome = finished.ended
+  ; cause = titled ~schedule_title ~redact finished.woken_by
+  ; services = used.services
+  ; subjects = List.filter holds_no_secret used.subjects
+  ; closing =
+      (match
+         Keeper_turn_closing.read ~base_path ~keeper_name ~turn_ref:finished.finished_ref
+       with
+       | Ok (Keeper_turn_closing.Text text) -> Ok (Keeper_turn_closing.Text (redact text))
+       | Ok (Keeper_turn_closing.Nothing_written | Keeper_turn_closing.No_journal) as closing ->
+         closing
+       | Error reason ->
+         Error
+           (unreadable ~keeper_name
+              (Printf.sprintf "the journal of turn %s"
+                 (Ids.Turn_ref.to_string finished.finished_ref))
+              reason))
+  }
+;;
+
+(* {1 Reading a page} *)
+
+let max_first = 50
+let turns_looked_at = 400
+
+(* A ledger read holds the ledger's one turn at reading, so a page reads the
+   calls of this many turns at a time and stops once it has enough. *)
+let turns_per_read = 100
+
+(* The Keepers with a connected service. A Keeper's catalogs are read when one
+   of its turns is looked at, and once. *)
+let attached_services ~base_path keepers =
+  List.fold_left
+    (fun (attached, unread) keeper_name ->
+      match Keeper_identity_tools.attached_provider_ids ~base_path ~keeper_name with
+      | Ok [] -> attached, unread
+      | Ok (_ :: _ as provider_ids) ->
+        let services = lazy (connected_to ~base_path ~keeper_name provider_ids) in
+        String_map.add keeper_name services attached, unread
+      | Error problem -> attached, { keeper_name; detail = "service catalogs: " ^ problem } :: unread)
+    (String_map.empty, [])
+    (List.sort_uniq String.compare keepers)
+;;
+
+(* The turns among [turns] that used a service, with what they used. *)
+let with_service_calls ~attached turns =
+  let connected =
+    String_map.filter_map
+      (fun keeper_name services ->
+        if List.exists (fun turn -> String.equal turn.at.keeper_name keeper_name) turns
+        then Some (Lazy.force services)
+        else None)
+      attached
+  in
+  let* calls = calls_of ~connected turns in
+  let read_calls, unread =
+    String_map.fold
+      (fun keeper_name { tools = _; problems } (read_calls, unread) ->
+        let unread = List.map (fun detail -> { keeper_name; detail }) problems @ unread in
+        match own_calls ~keeper_name calls with
+        | Ok by_turn -> String_map.add keeper_name by_turn read_calls, unread
+        | Error detail -> read_calls, { keeper_name; detail } :: unread)
+      connected
+      (String_map.empty, [])
+  in
+  let with_its_calls turn =
+    Option.bind
+      (String_map.find_opt turn.at.keeper_name read_calls)
+      (String_map.find_opt (Ids.Turn_ref.to_string turn.finished_ref))
+    |> Option.map (fun used -> turn, used)
+  in
+  Ok (List.filter_map with_its_calls turns, unread)
+;;
+
+let rec last = function
+  | [] -> None
+  | [ only ] -> Some only
+  | _ :: rest -> last rest
+;;
+
+let read_page ~(config : Workspace.config) ~keepers ~first ~after =
+  let base_path = config.base_path in
+  let attached, unlisted = attached_services ~base_path keepers in
+  (* The ledger drops its oldest days, and the turn log does not. What a turn
+     from before the oldest call used is no longer known. *)
+  let* oldest_call = Result.map_error ledger_unread (View.ledger_from ()) in
+  let turns, unread_logs =
+    match oldest_call with
+    | None -> [], []
+    | Some since ->
+      newest_finished ~config
+        ~keepers:(List.map fst (String_map.bindings attached))
+        ~after ~since ~wanted:(turns_looked_at + 1)
+  in
+  let looked_at = List.take turns_looked_at turns in
+  let enough found = List.compare_length_with found first >= 0 in
+  let rec collect found unread left =
+    if List.is_empty left || enough found
+    then Ok (found, unread)
+    else
+      let* more, problems = with_service_calls ~attached (List.take turns_per_read left) in
+      collect (found @ more) (problems @ unread) (List.drop turns_per_read left)
+  in
+  let* found, unread = collect [] (unread_logs @ unlisted) looked_at in
+  let posts = List.take first found in
+  let unnamed =
+    List.concat_map
+      (fun ((turn : finished), used) ->
+        List.map
+          (fun tool ->
+            { keeper_name = turn.at.keeper_name
+            ; detail =
+                Printf.sprintf
+                  "the ledger kept only the start of the arguments of %s, so what that call \
+                   worked on is not known"
+                  tool
+            })
+          used.cut)
+      posts
+  in
+  let through =
+    (if enough found then Option.map fst (last posts) else last looked_at)
+    |> Option.map (fun turn -> turn.at)
+  in
+  let schedule_title =
+    schedule_titles ~config (List.map (fun (turn, _) -> turn.woken_by) posts)
+  in
+  Ok
+    { turns = List.map (fun (turn, used) -> shown ~base_path ~schedule_title turn used) posts
+    ; through
+    ; has_more =
+        (match through, last turns with
+         | Some through, Some oldest -> compare_position oldest.at through > 0
+         | None, _ | _, None -> false)
+    ; unread = List.sort_uniq compare (unnamed @ unread)
+    }
+;;
+
+let find ~(config : Workspace.config) ~keeper_name ~turn_ref =
+  let base_path = config.base_path in
+  let trace = Ids.Turn_ref.trace_id turn_ref in
+  let number = Ids.Turn_ref.absolute_turn turn_ref in
+  let found, problem =
+    fold_finished ~config ~keeper_name ~init:None ~f:(fun none (turn : finished) ->
+      if Ids.Turn_ref.equal turn.finished_ref turn_ref
+      then Scan.Stop (Some turn)
+      else if
+        (* A trace numbers its turns upwards, so the log holds no such turn. *)
+        String.equal (Ids.Turn_ref.trace_id turn.finished_ref) trace
+        && Ids.Turn_ref.absolute_turn turn.finished_ref < number
+      then Scan.Stop none
+      else Scan.Continue none)
+  in
+  match found, problem with
+  | None, None -> Ok None
+  | None, Some detail -> Error detail
+  | Some turn, (Some _ | None) ->
+    let* provider_ids =
+      Keeper_identity_tools.attached_provider_ids ~base_path ~keeper_name
+      |> Result.map_error (fun problem -> "service catalogs: " ^ problem)
+    in
+    let connected = connected_to ~base_path ~keeper_name provider_ids in
+    (match connected.problems with
+     | _ :: _ as problems -> Error (String.concat "; " problems)
+     | [] ->
+       let* calls = calls_of ~connected:(String_map.singleton keeper_name connected) [ turn ] in
+       let* by_turn = own_calls ~keeper_name calls in
+       let used =
+         String_map.find_opt (Ids.Turn_ref.to_string turn_ref) by_turn
+         |> Option.value ~default:nothing_used
+       in
+       let schedule_title = schedule_titles ~config [ turn.woken_by ] in
+       Ok (Some (shown ~base_path ~schedule_title turn used)))
+;;

@@ -70,10 +70,6 @@ val fork : string -> t
 val check : string -> t
 (** [Tool_keeper_check_dispatch]: {!Tool_schemas_check_run.action}. *)
 
-val job : string -> t
-(** [Tool_keeper_job_dispatch]: {!Tool_schemas_owned_job.action}. A job runs
-    without a network, so its result is the workspace's. *)
-
 val wiki : string -> t
 (** [Tool_masc_wiki_dispatch]: {!Tool_schemas_wiki.operation}. *)
 

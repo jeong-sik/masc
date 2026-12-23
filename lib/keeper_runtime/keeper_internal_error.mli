@@ -22,30 +22,10 @@ val accept_rejected_kind : string
     returned no typed receipt for what it did. *)
 val terminal_effect_failed_kind : string
 
-(** Canonical wire kind for a durable official-client session that refuses a
-    local claim until its recovery is explicitly resolved. *)
-val official_client_recovery_required_kind : string
-
 (** Canonical wire kind when every candidate of a runtime walk is inside a
     provider-stated wait and the walk ended without calling any provider
     (RFC-provider-path-rest §6.1, K3). *)
 val provider_paths_waiting_kind : string
-
-(** Why the durable official-client session refuses a new local claim.
-    This is distinct from the effect disposition of a provider attempt. *)
-type official_client_input_rejection =
-  | Bootstrap_floor_exceeded
-  | Effect_fenced
-
-type official_client_recovery = {
-  runtime_id : string;
-  recovery_id : string;
-  reason : official_client_input_rejection;
-}
-
-val official_client_input_rejection_to_string : official_client_input_rejection -> string
-val official_client_input_rejection_of_string : string -> official_client_input_rejection option
-val official_client_recovery_summary : official_client_recovery -> string
 
 (** What a Gate continuation's session had done in the refused attempt before
     the vendor refused its resume as full. [Activity_observed] means a response
@@ -137,7 +117,6 @@ type fenced_cause =
   | Fenced_core of Keeper_request_failure_core.t
 
 and masc_internal_error =
-  | Official_client_recovery_required of official_client_recovery
   | Runtime_exhausted of {
       runtime_id : string;
       reason : runtime_exhaustion_reason;
@@ -216,7 +195,7 @@ and masc_internal_error =
           process exited, or its stdout reached EOF. [turn_accepted] is false
           when nothing was submitted upstream, which is what tells a lost
           connection from an ambiguous one. Kept apart from a failed spawn:
-          a spawn that never started the client is a different recovery
+          a spawn that never started the client is a different session failure
           ([Spawn_resources_busy] or [Spawn_refused_same_input] rather than [Transport_interrupted]) and
           the two shared one rendered sentence before this. *)
   | Receipt_persistence_failed of { detail : string }
@@ -251,7 +230,6 @@ val summary_of_masc_internal_error : masc_internal_error -> string option
     failure class ([Keeper_terminal_reason.failure_class]) matches this type,
     so a new constructor is a compile obligation there. *)
 type wire_kind =
-  | Wire_official_client_recovery_required
   | Wire_runtime_exhausted
   | Wire_resumable_cli_session
   | Wire_accept_rejected

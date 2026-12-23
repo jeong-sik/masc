@@ -436,8 +436,8 @@ module For_testing : sig
   val with_memo_load_observer : (string -> unit) -> (unit -> 'a) -> 'a
   (** Observe per-request memoization cache misses ([label] is one of
       ["goals"], ["tasks"], ["task_goal_map"], ["verification_runs"],
-      ["goal_verification_runs"], ["keeper_groups"]). Production never installs
-      an observer. *)
+      ["goal_verification_runs"], ["keeper_groups"], ["keeper_reader"]).
+      Production never installs an observer. *)
 
   val response_cache_hit_count : unit -> int
   (** Total number of generation-stamped response cache hits since process

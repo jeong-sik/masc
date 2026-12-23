@@ -31,8 +31,13 @@ from search import (
     RESOLUTION_OK_TTL,
     RESOLUTION_SINGLE_SOURCE_TTL,
     TrackSearcher,
-    Upload,
-    _read_upload,
+    _clean_artist_label,
+    _extract_feat_artist,
+    _extract_youtube_meta,
+    _is_pure_title_noise,
+    _split_artist_title,
+    _strip_title_noise,
+    _unwrap_leading_quoted_title,
 )
 from store import RadioStore
 from web import build_app
@@ -74,9 +79,6 @@ class ScriptedProgram:
     async def pair(self, _duration_s, _first, _second):
         return None if self.silent else self.stays
 
-    async def split(self, uploads):
-        return None if self.silent else [("Artist", title) for title, _uploader in uploads]
-
     async def close(self):
         pass
 
@@ -104,19 +106,25 @@ class MatchingHelpersTests(unittest.TestCase):
         self.assertIsNone(normalize_isrc("KRA38240000!"))
         self.assertIsNone(normalize_isrc(None))
 
-    def test_what_yt_dlp_says_of_a_video(self):
-        self.assertEqual(_read_upload({
-            "title": "IU - Palette (Official Audio)", "track": "Palette", "artist": "IU", "album": "Palette",
-            "release_year": 2017, "channel": "IU - Topic",
-        }), Upload("IU - Palette (Official Audio)", "IU - Topic", ("IU", "Palette"), "Palette", 2017))
-        self.assertEqual(_read_upload({
-            "title": "Ignored Title", "track": "Good Day", "artists": ["IU", "Guest"], "release_date": "20101209",
+    def test_extract_youtube_structured_metadata(self):
+        meta = _extract_youtube_meta({
+            "title": "IU - Palette (Official Audio)",
+            "track": "Palette",
+            "artist": "IU",
+            "album": "Palette",
+            "release_year": 2017,
+            "channel": "IU - Topic",
+        })
+        self.assertEqual(meta, ("IU", "Palette", "Palette", 2017, "IU - Topic"))
+
+        meta_artists = _extract_youtube_meta({
+            "title": "Ignored Title",
+            "track": "Good Day",
+            "artists": ["IU", "Guest"],
+            "release_date": "20101209",
             "uploader": "IU - Topic",
-        }), Upload("Ignored Title", "IU - Topic", ("IU, Guest", "Good Day"), "", 2010))
-        # Without both names, the title is still to be read.
-        self.assertEqual(_read_upload({"title": "IU - Palette", "track": "Palette", "channel": "Fan"}),
-                         Upload("IU - Palette", "Fan", None, "", None))
-        self.assertIsNone(_read_upload({"artist": "IU"}))
+        })
+        self.assertEqual(meta_artists, ("IU, Guest", "Good Day", "", 2010, "IU - Topic"))
 
 
 class SchemaAndStoreTests(unittest.TestCase):
@@ -688,6 +696,21 @@ class ProviderResolutionTests(unittest.IsolatedAsyncioTestCase):
 
     @needs_the_program
     async def test_catalog_normalization_v2_overnight_cases_and_guards(self):
+        # Pure helper checks (2A, 2B, 2C, 2E)
+        self.assertEqual(_clean_artist_label("Slowdive Official"), "Slowdive")
+        self.assertEqual(_clean_artist_label("IU - Topic"), "IU")
+        self.assertEqual(_clean_artist_label("Artist VEVO"), "Artist")
+        # Linear-time regression guards against adversarial artist noise strings.
+        for bad, expected in (
+            ("a" * 5000 + " " * 5000 + "x", "a" * 5000 + " " * 5000 + "x"),
+            ("A" + " " * 2000 + "Official" + " " * 2000 + "x", "A" + " " * 2000 + "Official" + " " * 2000 + "x"),
+            ("a" + " Official" * 2000, "a"),
+            ("[" * 5000 + "a", "[" * 5000 + "a"),
+        ):
+            t0 = time.perf_counter()
+            self.assertEqual(_clean_artist_label(bad), expected)
+            self.assertLess(time.perf_counter() - t0, 0.2)
+
         # 1. GAFwrXOsL68: Reversed <Title> - <Artist> YouTube fallback (321s vs 320.5s)
         self.store.upsert_track(
             track_id="GAFwrXOsL68", source=TrackSource.YOUTUBE,
@@ -877,7 +900,28 @@ class ProviderResolutionTests(unittest.IsolatedAsyncioTestCase):
 
     @needs_the_program
     async def test_catalog_normalization_v3_cases_and_guards(self):
-        # 1. (Single Version / Mono) / (Album Version / Stereo) noise (wdHYbyik-p4)
+        # 1. Portuguese/Spanish "oficial" artist noise (YacrKDzDJo4)
+        self.assertEqual(_clean_artist_label("Tom Jobim Oficial"), "Tom Jobim")
+        self.assertEqual(_clean_artist_label("Tom Jobim Oficial Music"), "Tom Jobim")
+        self.assertEqual(_clean_artist_label("Tom Jobim Oficial Channel"), "Tom Jobim")
+        self.assertEqual(_clean_artist_label("Tom Jobim Oficial YouTube"), "Tom Jobim")
+        self.assertEqual(_clean_artist_label("Tom Jobim Oficial Artist Channel"), "Tom Jobim")
+        self.assertEqual(_clean_artist_label("Oficial"), "")
+
+        # 2. (Single Version / Mono) / (Album Version / Stereo) noise (wdHYbyik-p4)
+        # Also guards against false-matching "Mr." or period-less "Mr" (sKmGWPb5N3I) as karaoke.
+        self.assertEqual(
+            _strip_title_noise("Please Mr. Postman (Remastered)"),
+            _strip_title_noise("Please Mr. Postman (Single Version / Mono)"),
+        )
+        self.assertEqual(
+            _strip_title_noise("Please Mr. Postman"),
+            _strip_title_noise("Please Mr. Postman (Album Version / Stereo)"),
+        )
+        self.assertEqual(
+            _strip_title_noise("Please Mr. Postman"),
+            _strip_title_noise("Please Mr. Postman - Radio Version / Mono"),
+        )
         self.store.upsert_track(
             track_id="wdHYbyik-p4", source=TrackSource.YOUTUBE,
             artist="The Marvelettes", title="Please Mr. Postman (Remastered)",
@@ -897,7 +941,47 @@ class ProviderResolutionTests(unittest.IsolatedAsyncioTestCase):
             res_postman = await self.search.resolve_track_bundle_async("wdHYbyik-p4", country="KR")
         self.assertIn("apple:300000001", [t["id"] for t in res_postman])
 
-        # 2. Pure-noise right-hand title recovery (etSbOs3aUqI) + negative guards
+        # 3. Iterative artist-part leading-prefix stripping + 『...』 quotes (U3e4AOd-DzE)
+        # Preservation guards
+
+        # 4. Pure-noise right-hand title recovery (etSbOs3aUqI) + negative guards
+        self.assertTrue(_is_pure_title_noise("Official Music Video"))
+        self.assertTrue(_is_pure_title_noise("Single Version / Mono"))
+        self.assertTrue(_is_pure_title_noise("Remastered"))
+        self.assertFalse(_is_pure_title_noise("My Song"))
+        self.assertFalse(_is_pure_title_noise("From Me to You"))
+        self.assertFalse(_is_pure_title_noise("From Yesterday"))
+        self.assertFalse(_is_pure_title_noise("Theme from New York"))
+        self.assertFalse(_is_pure_title_noise("feat. Gary Jules"))
+        self.assertFalse(_is_pure_title_noise("(From Yesterday)"))
+        self.assertEqual(_extract_feat_artist('"Mad World" (feat. Gary Jules)'), "Gary Jules")
+        self.assertEqual(_extract_feat_artist('"Mad World" ft. Gary Jules Official'), "Gary Jules")
+        self.assertEqual(_extract_feat_artist("Defeat. Enemy"), "")
+        self.assertEqual(
+            _unwrap_leading_quoted_title('"Mad World" (feat. Gary Jules)'),
+            "Mad World (feat. Gary Jules)",
+        )
+        self.assertEqual(
+            _split_artist_title('"Mad World" (feat. Gary Jules) - Official Music Video', "Gary Jules Official"),
+            ("Gary Jules", "Mad World (feat. Gary Jules)"),
+        )
+        self.assertEqual(
+            _split_artist_title('"Mad World" (feat. Gary Jules) - Official Music Video', ""),
+            ("Gary Jules", "Mad World (feat. Gary Jules)"),
+        )
+        # Negative guards: no channel and no feat -> leave untouched; "From ..." and Spotify sentinel stay intact
+        self.assertEqual(
+            _split_artist_title("Some Song - Official Music Video", ""),
+            ("Some Song", "Official Music Video"),
+        )
+        self.assertEqual(
+            _split_artist_title("The Beatles - From Me to You", "ClassicRock"),
+            ("The Beatles", "From Me to You"),
+        )
+        self.assertEqual(
+            _split_artist_title("Some Song - Remastered", "Spotify"),
+            ("Some Song", "Remastered"),
+        )
         self.store.upsert_track(
             track_id="etSbOs3aUqI", source=TrackSource.YOUTUBE,
             artist='"Mad World" (feat. Gary Jules)', title="Official Music Video",
@@ -917,6 +1001,10 @@ class ProviderResolutionTests(unittest.IsolatedAsyncioTestCase):
             res_mad = await self.search.resolve_track_bundle_async("etSbOs3aUqI", country="KR")
         self.assertIn("apple:208118932", [t["id"] for t in res_mad])
 
+        self.assertEqual(
+            _split_artist_title('"Mad World" (feat. Gary Jules) - Official Music Video', "Some Random Channel"),
+            ("Gary Jules", "Mad World (feat. Gary Jules)"),
+        )
         self.store.upsert_track(
             track_id="FEATPRIO001", source=TrackSource.YOUTUBE,
             artist='"Mad World" (feat. Gary Jules)', title="Official Music Video",
@@ -1124,6 +1212,21 @@ class ProviderResolutionTests(unittest.IsolatedAsyncioTestCase):
             res_us_only = await self.search.resolve_track_bundle_async("USONLY00001", country="KR")
         self.assertEqual([t["id"] for t in res_us_only], ["USONLY00001"])
         self.assertFalse(any("/v1/catalog/us/songs" in u for u in us_only_urls))
+
+        # Adversarial O(n) linear-time guards (< 50ms each)
+        adv_cases = [
+            ("clean_oficial", lambda: _clean_artist_label("a" + " Oficial" * 2000)),
+            ("pure_noise_spaces", lambda: _is_pure_title_noise("Single Version" + " " * 5000 + "x")),
+            ("feat_spaces", lambda: _extract_feat_artist(" " * 5000 + "feat. " + "(" * 5000)),
+            ("noise_bracket_spaces", lambda: _strip_title_noise("(Single Version" + " " * 5000 + "x")),
+            ("dash_qual_spaces", lambda: _strip_title_noise("Song - Single Version" + " " * 5000 + "/ mono")),
+            ("trailing_spaces_x", lambda: _strip_title_noise("a" + " " * 5000 + "x")),
+        ]
+        for label, fn in adv_cases:
+            t0 = time.perf_counter()
+            fn()
+            elapsed_ms = (time.perf_counter() - t0) * 1000.0
+            self.assertLess(elapsed_ms, 50.0, f"{label} took {elapsed_ms:.2f}ms")
 
     async def test_same_recording_arg_rejected_and_legacy_draft_revises_cleanly(self):
         self.store.upsert_track(
@@ -1618,50 +1721,6 @@ class ProviderResolutionTests(unittest.IsolatedAsyncioTestCase):
             (ISRC, [(SPOTIFY_TRACK, None, None)]),
             (ISRC, [(YT_ID, "IU - Topic", "IU - Palette (Official Audio)")]),
         ])
-
-    def video_search(self, program, printed: list[dict]) -> TrackSearcher:
-        """A search whose yt-dlp prints these descriptions of videos."""
-        yt_dlp = self.root / "yt-dlp"
-        yt_dlp.write_text("#!/bin/sh\ncat <<'EOF'\n" + "\n".join(map(json.dumps, printed)) + "\nEOF\n", encoding="utf-8")
-        yt_dlp.chmod(0o700)
-        return TrackSearcher(self.store, yt_dlp=str(yt_dlp), allow_youtube=True, allow_live_network=True,
-                             recording_decider=program)
-
-    async def test_a_video_that_nobody_named_is_not_a_finished_search(self):
-        self.store.upsert_track(track_id=APPLE_TRACK, source=TrackSource.APPLE_MUSIC, artist="IU", title="Palette", seconds=217)
-        program = ScriptedProgram({})
-        search = self.video_search(program, [
-            {"id": "namedByTube", "title": "Any title", "track": "Palette", "artist": "IU", "channel": "IU - Topic",
-             "duration": 217.4},
-            {"id": "readByOcaml", "title": "IU - Good Day", "channel": "Fan", "duration": 234},
-            {"id": "readByOcaml", "title": "The same video", "duration": 234},
-            {"id": "tenHours001", "title": "Rain", "duration": 36000},
-            {"id": "onAirNow001", "title": "Live", "duration": None},
-        ])
-        with patch.object(program, "split", AsyncMock(return_value=None)):
-            self.assertIsNone(await search._fetch_youtube_candidates("IU", 5))
-            self.assertEqual(await search.search("IU", source="youtube"), [])
-            await search.resolve_track_bundle_async(APPLE_TRACK, country="KR")
-            self.assertEqual(self.store.get_resolution(APPLE_TRACK)["status"], "error")
-        await search.resolve_track_bundle_async(APPLE_TRACK, country="KR", force=True)
-        self.assertEqual(self.store.get_resolution(APPLE_TRACK)["status"], "single_source")
-        found = await search.search("IU", source="youtube")
-        self.assertEqual([(t["id"], t["artist"], t["title"], t["seconds"]) for t in found],
-                         [("namedByTube", "IU", "Palette", 217), ("readByOcaml", "Artist", "IU - Good Day", 234)])
-
-    async def test_a_looked_up_video_takes_the_first_names_that_fit(self):
-        everyone = {"title": "Together", "track": "Together", "artists": [f"Singer {n}" for n in range(20)],
-                    "channel": "Label", "duration": 300}
-        search = self.video_search(ScriptedProgram({}), [everyone])
-        with patch("search.youtube_metadata", return_value={"title": "Everyone - Together", "author_name": "Label"}):
-            row, = await search._look_up_youtube(YT_ID, measure=True)
-            self.assertEqual((row["id"], row["artist"], row["title"], row["seconds"], row["duration_measured"]),
-                             (YT_ID, "Artist", "Everyone - Together", 300, True))
-            address = f"https://www.youtube.com/watch?v={YT_ID}"
-            with patch.object(search._recording_decider, "split", AsyncMock(return_value=None)):
-                self.assertEqual(await search.discover_public(address), [])
-            shown, = await search.discover_public(address)
-        self.assertEqual((shown["artist"], shown["title"]), ("Artist", "Everyone - Together"))
 
     @needs_the_program
     async def test_a_video_titled_like_a_cover_finds_the_song_its_code_names(self):

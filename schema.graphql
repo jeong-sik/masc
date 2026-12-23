@@ -738,6 +738,24 @@ enum ConfigValueState {
   WRITTEN_UNSHIPPED
 }
 
+type ConnectorTurnsConnection {
+  edges: [ConnectorTurnsEdge!]!
+  pageInfo: PageInfo!
+  lookedBackTo: Float
+  unread: [ConnectorTurnsUnread!]!
+  hiddenKeepers: Int!
+}
+
+type ConnectorTurnsEdge {
+  cursor: String!
+  node: KeeperTurn!
+}
+
+type ConnectorTurnsUnread {
+  keeperName: String!
+  detail: String!
+}
+
 type DashboardCacheComputingEntry {
   key: String!
   computingForMs: Int!
@@ -1791,6 +1809,7 @@ type Goal implements Node {
   linkedTaskSummary: GoalLinkedTaskSummary!
   pendingApprovalCount: Int!
   linkedKeeperNames: [String!]!
+  linkedKeepers: [Keeper!]
   activity: GoalActivity!
   tasks: [Task!]!
   tasksConnection(after: String, before: String, first: Int, last: Int): TaskConnection!
@@ -2736,6 +2755,7 @@ type KeeperAsk implements Node {
   id: ID!
   askId: String!
   keeper: String!
+  keeperName: String!
   askedAt: Float!
   sourceTurnRef: KeeperAskSourceTurnRef
   context: String
@@ -4165,6 +4185,7 @@ type KeeperToolApproval implements Node {
   id: ID!
   approvalId: String!
   keeper: String!
+  keeperName: String!
   toolCallId: String!
   tool: String!
   args: String!
@@ -4277,12 +4298,53 @@ type KeeperToolStats {
   timeline: [KeeperToolHourlyBucket!]!
 }
 
+type KeeperTurn implements Node {
+  id: ID!
+  keeperName: String!
+  keeper: Keeper
+  turnRef: String!
+  openedAt: Float!
+  closedAt: Float!
+  callsUntil: Float!
+  outcome: KeeperTurnOutcome!
+  cause: KeeperTurnCause!
+  services: [KeeperTurnService!]!
+  subjects: [KeeperTurnSubject!]!
+  closing: KeeperTurnClosing!
+}
+
 enum KeeperTurnActivity {
   PREPARING
   AWAITING_RESPONSE
   RECEIVING_RESPONSE
   TOOL_OBSERVED
   FAILED
+}
+
+type KeeperTurnBoardCause {
+  postId: String!
+  post: BoardPost
+}
+
+union KeeperTurnCause = KeeperTurnBoardCause | KeeperTurnOtherCause | KeeperTurnScheduleCause | KeeperTurnTaskCause
+
+union KeeperTurnClosing = KeeperTurnClosingAbsent | KeeperTurnClosingText | KeeperTurnClosingUnavailable
+
+enum KeeperTurnClosingAbsence {
+  NOTHING_WRITTEN
+  NO_JOURNAL
+}
+
+type KeeperTurnClosingAbsent {
+  reason: KeeperTurnClosingAbsence!
+}
+
+type KeeperTurnClosingText {
+  text: String!
+}
+
+type KeeperTurnClosingUnavailable {
+  detail: String!
 }
 
 union KeeperTurnEntry = KeeperTurnReady | KeeperTurnRefused | KeeperTurnUnavailable
@@ -4339,6 +4401,35 @@ type KeeperTurnOpenTool {
   sinceUnix: Float!
   cohort: KeeperTurnToolCohort
   reach: String
+}
+
+type KeeperTurnOtherCause {
+  kind: KeeperTurnOtherCauseKind!
+  sender: String
+}
+
+enum KeeperTurnOtherCauseKind {
+  KEEPER_ANSWER
+  WORKSPACE_MESSAGE
+  ROOM_MESSAGE
+  ASK_ANSWER
+  APPROVAL
+  TOOL_RESULT
+  PATCHBAY_EVENT
+  CHECK_RUN
+  BOOTSTRAP
+  NOT_RECORDED
+}
+
+enum KeeperTurnOutcome {
+  COMPLETED
+  ERRORED
+  CANCELLED
+  SAVE_FAILED
+  STALE_SAVE
+  CLOSE_MISSING
+  PROCESS_EXITED
+  ROLLED_OVER
 }
 
 type KeeperTurnPrefillProgress {
@@ -4432,9 +4523,35 @@ enum KeeperTurnResponseChannel {
   TEXT
 }
 
+type KeeperTurnScheduleCause {
+  scheduleId: String!
+  title: String
+}
+
+type KeeperTurnService {
+  providerId: String!
+  label: String!
+  calls: Int!
+  failed: Int!
+  held: Int!
+}
+
 type KeeperTurnSourcePosition {
   generation: Int!
   startByte: Int!
+}
+
+type KeeperTurnSubject {
+  providerId: String!
+  label: String!
+  reference: String!
+  opaque: Boolean!
+  url: String
+}
+
+type KeeperTurnTaskCause {
+  taskId: String!
+  task: Task
 }
 
 type KeeperTurnToolCohort {
@@ -5217,6 +5334,7 @@ type ModelAccount {
   enabled: Boolean!
   billing: ModelBilling!
   login: String
+  loginCommand: String
   sameLoginAs: [String!]!
   standing: RuntimeStanding
   accountFactNotedAt: Float
@@ -7038,6 +7156,7 @@ type Query {
   laneAddonActionStatus(instanceId: String!, requestId: String!): LaneAddonActionStatusResult!
   mergedActivityConnection(after: String, first: Int, keeper: String, search: String, sources: [MergedActivitySource!]): MergedActivityConnection!
   keeperForksFleet(keeper: String, limitPerKeeper: Int, view: KeeperForkView): KeeperForksFleetSnapshot!
+  connectorTurns(after: String, first: Int!, keepers: [String!]): ConnectorTurnsConnection!
   webPushKey: String!
   webPushSubscriptions: [WebPushSubscription!]!
 }
@@ -8714,7 +8833,8 @@ type Task implements Node {
 }
 
 type TaskAwaitingVerification {
-  assignee: String!
+  assignee: Keeper
+  assigneeName: String!
   startedAt: String!
   submittedAt: String!
   verificationId: String!
@@ -8737,7 +8857,8 @@ type TaskCancelled {
 }
 
 type TaskClaimed {
-  assignee: String!
+  assignee: Keeper
+  assigneeName: String!
   claimedAt: String!
 }
 
@@ -8760,7 +8881,8 @@ enum TaskDeletionCleanupState {
 }
 
 type TaskDone {
-  assignee: String!
+  assignee: Keeper
+  assigneeName: String!
   completedAt: String!
   notes: String
 }
@@ -8859,7 +8981,8 @@ type TaskHistoryUnavailable {
 }
 
 type TaskInProgress {
-  assignee: String!
+  assignee: Keeper
+  assigneeName: String!
   startedAt: String!
 }
 

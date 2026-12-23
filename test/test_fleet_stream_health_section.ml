@@ -24,7 +24,6 @@ let expected : F.fleet =
   ; fs_failing_count = 14
   ; fs_recovering_count = 15
   ; fs_turn_configuration_error_count = 16
-  ; fs_official_client_recovery_required_count = 17
   ; fs_paused_count = 18
   ; fs_target_reaction_capacity = 19
   ; fs_reaction_capacity_shortfall = 20
@@ -32,7 +31,6 @@ let expected : F.fleet =
   ; fs_running_names = names [ "alpha"; "beta" ]
   ; fs_executable_names = names [ "beta"; "gamma" ]
   ; fs_turn_configuration_error_names = names [ "delta" ]
-  ; fs_official_client_recovery_required_names = names [ "epsilon"; "zeta" ]
   ; fs_active_task_owner_without_fiber_count = 21
   ; fs_completion_authority_pending_count = 22
   ; fs_active_task_owner_scan_error_count = 23
@@ -55,7 +53,6 @@ let section_pairs : (string * Yojson.Safe.t) list =
   ; "failing_keeper_fiber_count", `Int 14
   ; "recovering_keeper_fiber_count", `Int 15
   ; "turn_configuration_error_keeper_count", `Int 16
-  ; "official_client_recovery_required_keeper_count", `Int 17
   ; "paused_keeper_count", `Int 18
   ; "target_reaction_capacity_count", `Int 19
   ; "reaction_capacity_shortfall_count", `Int 20
@@ -63,7 +60,6 @@ let section_pairs : (string * Yojson.Safe.t) list =
   ; "running_keeper_names", strings [ "alpha"; "beta" ]
   ; "executable_keeper_names", strings [ "beta"; "gamma" ]
   ; "turn_configuration_error_keeper_names", strings [ "delta" ]
-  ; "official_client_recovery_required_keeper_names", strings [ "epsilon"; "zeta" ]
   ; "active_task_owner_without_executable_fiber_count", `Int 21
   ; "completion_authority_pending_task_count", `Int 22
   ; "active_task_owner_scan_error_count", `Int 23

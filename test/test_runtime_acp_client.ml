@@ -1,6 +1,11 @@
 open Alcotest
 open Masc
 
+let session_failure_name : Keeper_official_client_session_store.failure -> string = function
+  | Transient failure -> Keeper_official_client_session_store.transient_failure_to_string failure
+  | Recovery failure -> Keeper_official_client_session_store.recovery_failure_to_string failure
+;;
+
 let test_driver_profiles () =
   check string "public driver diagnostic" "Runtime_acp_client.Antigravity"
     (Runtime_acp_client.show_driver Antigravity);
@@ -3097,21 +3102,20 @@ let test_acp_80_pct_rollover_marker_and_overflow_classification () =
    | other ->
      failf "expected Api ContextOverflow with limit=128000, got %s"
        (Agent_core.Error.to_string other));
-  (match Keeper_acp_runtime.For_testing.recovery_failure_of_acp_error overflow_err with
-   | Keeper_official_client_session_store.Input_rejected
-       Keeper_official_client_session_store.Bootstrap_floor_exceeded -> ()
+  (match Keeper_acp_runtime.For_testing.session_failure_of_acp_error overflow_err with
+   | Recovery (Input_rejected Bootstrap_floor_exceeded) -> ()
    | other ->
      failf "expected Input_rejected Bootstrap_floor_exceeded, got %s"
-       (Keeper_official_client_session_store.recovery_failure_to_string other));
+       (session_failure_name other));
   let plain_err =
     Runtime_acp_client.rpc_error
       ~method_name:"session/prompt" ~code:(-32602) ~message:"invalid params" ~data:None
   in
-  (match Keeper_acp_runtime.For_testing.recovery_failure_of_acp_error plain_err with
-   | Keeper_official_client_session_store.Provider_rejected -> ()
+  (match Keeper_acp_runtime.For_testing.session_failure_of_acp_error plain_err with
+   | Recovery Provider_rejected -> ()
    | other ->
      failf "expected Provider_rejected for ordinary RPC error, got %s"
-       (Keeper_official_client_session_store.recovery_failure_to_string other))
+       (session_failure_name other))
 ;;
 
 let test_vibe_310_config_options_and_permission_hardening () =
@@ -3955,7 +3959,8 @@ let test_acp_overflow_shrink_handoff_and_vibe_operator_login () =
     let anchor = Option.get stats.latest_anchor in
     let start ~prefer_handoff =
       Keeper_acp_start_list.load
-        ~keepers_dir ~keeper_id:"k-shrink" ~prefer_handoff ~initial:initial_messages
+        ~keepers_dir ~keeper_id:"k-shrink" ~prefer_handoff
+        ~history_front:Keeper_turn_history.starts_whole ~initial:initial_messages
         initial_messages
       |> Keeper_acp_start_list.messages
     in
@@ -4816,7 +4821,7 @@ let test_host_recorded_failure_is_a_provider_error () =
   check bool "an unclassified host failure evicts the persistent child" true
     (Rt.should_evict_persistent_child_on_error unclassified);
   check bool "a host failure is a provider rejection" true
-    (Rt.recovery_failure_of_acp_error rate_limited = Store.Provider_rejected);
+    (Rt.session_failure_of_acp_error rate_limited = Store.(Recovery Provider_rejected));
   let body = failed (Some (Llm_provider.Retry.Signal_request_body_too_large
                              {message="too large"})) in
   List.iter (fun activity_observed ->
@@ -4825,23 +4830,24 @@ let test_host_recorded_failure_is_a_provider_error () =
     check bool "body refusal is retryable only before activity" (not activity_observed)
       (Keeper_context_overflow.is_size_refusal core);
     check bool "activity fences the recorded failure" true
-      (failure = (if activity_observed then Store.Input_rejected Store.Effect_fenced
-                  else Store.Provider_rejected))) [false;true];
+      (failure = Store.Recovery (if activity_observed then Store.Input_rejected Store.Effect_fenced
+                                 else Store.Provider_rejected))) [false;true];
   let overflow =
     failed
       (Some
          (Llm_provider.Retry.Signal_context_overflow { message = "too long"; limit = None }))
   in
   (match Rt.classify_prompt_error ~is_gate_continuation:false ~activity_observed:true overflow with
-   | Store.Input_rejected Store.Effect_fenced, _ -> ()
+   | Store.Recovery (Store.Input_rejected Store.Effect_fenced), _ -> ()
    | failure, _ ->
      failf "an overflow after activity must fence effects, got %s"
-       (Store.recovery_failure_to_string failure));
+       (session_failure_name failure));
   match Rt.classify_prompt_error ~is_gate_continuation:false ~activity_observed:false overflow with
-  | Store.Input_rejected Store.Bootstrap_floor_exceeded, Agent_core.Error.Api _ -> ()
+  | Store.Recovery (Store.Input_rejected Store.Bootstrap_floor_exceeded), Agent_core.Error.Api _
+    -> ()
   | failure, err ->
     failf "an overflow before activity must reject the bootstrap floor, got %s / %s"
-      (Store.recovery_failure_to_string failure)
+      (session_failure_name failure)
       (Agent_core.Error.to_string err)
 ;;
 
@@ -5008,8 +5014,8 @@ let test_acp_rpc_error_classification_pool_preservation_and_scopes () =
          (Fusion_official_client.For_testing.acp_standing_of_error ~now:100.0 error
           |> Option.is_none);
        check bool "description does not change session recovery" true
-         (Keeper_acp_runtime.For_testing.recovery_failure_of_acp_error error
-          = Keeper_official_client_session_store.Provider_rejected))
+         (Keeper_acp_runtime.For_testing.session_failure_of_acp_error error
+          = Keeper_official_client_session_store.(Recovery Provider_rejected)))
     [ "invalid filter; the previous call returned context_length_exceeded"
     ; "HTTP 402 was a prior response; this request has an invalid filter"
     ; "reason=QUOTA_EXHAUSTED is an invalid filter value"
@@ -5342,8 +5348,8 @@ let test_a_message_agy_would_cut_is_refused_before_prompt () =
          { rotate = Keeper_runtime_failure_route.Admission });
   check bool "no hard quota" false (Keeper_runtime_failure_route.core_error_is_hard_quota core);
   check bool "the claim is released before dispatch" true
-    (Keeper_acp_runtime.For_testing.recovery_failure_of_acp_error err
-     = Keeper_official_client_session_store.Pre_dispatch_failed)
+    (Keeper_acp_runtime.For_testing.session_failure_of_acp_error err
+     = Keeper_official_client_session_store.(Transient Pre_dispatch_failed))
 ;;
 
 (* A fresh session's opening message under the host's message limit
@@ -7830,8 +7836,7 @@ let test_layer4_classify_prompt_error_usage_context_and_process_config_hash () =
        ~activity_observed:false
        overflow_err
    with
-   | ( Keeper_official_client_session_store.Vendor_session_full
-         Keeper_official_client_session_store.No_activity_observed
+   | ( Recovery (Vendor_session_full No_activity_observed)
      , Agent_core.Error.Provider (Llm_provider.Error.ProviderReportedError _) ) -> ()
    | _ -> fail "expected Gate continuation overflow without activity to map to Vendor_session_full(No_activity_observed)");
   (match
@@ -7840,8 +7845,7 @@ let test_layer4_classify_prompt_error_usage_context_and_process_config_hash () =
        ~activity_observed:true
        overflow_err
    with
-   | ( Keeper_official_client_session_store.Vendor_session_full
-         Keeper_official_client_session_store.Activity_observed
+   | ( Recovery (Vendor_session_full Activity_observed)
      , Agent_core.Error.Provider (Llm_provider.Error.ProviderReportedError _) ) -> ()
    | _ -> fail "expected Gate continuation overflow with activity to map to Vendor_session_full(Activity_observed)");
   (* 2. Post-activity non-gate overflow -> Effect_fenced + non-retryable ProviderReportedError *)
@@ -7851,8 +7855,7 @@ let test_layer4_classify_prompt_error_usage_context_and_process_config_hash () =
        ~activity_observed:true
        overflow_err
    with
-   | ( Keeper_official_client_session_store.Input_rejected
-         Keeper_official_client_session_store.Effect_fenced
+   | ( Recovery (Input_rejected Effect_fenced)
      , Agent_core.Error.Provider (Llm_provider.Error.ProviderReportedError _) ) -> ()
    | _ -> fail "expected post-activity overflow to map to Effect_fenced + ProviderReportedError");
   (* 3. Clean pre-activity non-gate overflow -> Bootstrap_floor_exceeded + ContextOverflow *)
@@ -7862,8 +7865,7 @@ let test_layer4_classify_prompt_error_usage_context_and_process_config_hash () =
        ~activity_observed:false
        overflow_err
    with
-   | ( Keeper_official_client_session_store.Input_rejected
-         Keeper_official_client_session_store.Bootstrap_floor_exceeded
+   | ( Recovery (Input_rejected Bootstrap_floor_exceeded)
      , Agent_core.Error.Api (Agent_core.Retry.ContextOverflow _) ) -> ()
    | _ -> fail "expected clean pre-activity overflow to enter shrink ladder with ContextOverflow");
   (* 4. usage_is_nonzero & effective_context_used *)

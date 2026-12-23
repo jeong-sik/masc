@@ -84,6 +84,8 @@ let message_count history =
   + List.length history.open_messages
 ;;
 
+let closed_message_count history = message_count history - List.length history.open_messages
+
 let head_objects head =
   [ head.header_objects.system_prompt; head.header_objects.tools ]
   @ (match head.history.segment with
@@ -468,6 +470,8 @@ let proof_encoding proof = proof.proof_encoding
 let proof_base proof = proof.proof_base
 
 let proof_message_count proof = proof.proof_base.base_messages + Weak.length proof.proof_messages
+
+let proof_closed_message_count proof = closed_message_count proof.proof_history
 
 type plan =
   { objects : (digest * string) list
@@ -1409,7 +1413,7 @@ type tail_turns =
    of messages the head and its segments name before the boundary; the
    bundles before the boundary are not read. *)
 let tail_turns ~read_object ~from (history : history) =
-  let closed = message_count history - List.length history.open_messages in
+  let closed = closed_message_count history in
   let around ~start ~before_segment ~older ~after =
     let before_turns = List.rev older in
     { base = { base_messages = start; base_chain = closed_chain before_segment before_turns }
@@ -1566,7 +1570,7 @@ let rec take_chain chain steps = function
 let chain_at ~read_object proof position =
   let history = proof.proof_history in
   let messages = message_count history in
-  let closed = messages - List.length history.open_messages in
+  let closed = closed_message_count history in
   if position < 0 || position > messages
   then Error (Position_outside { position; messages })
   else if position >= closed

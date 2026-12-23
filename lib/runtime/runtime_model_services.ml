@@ -25,6 +25,7 @@ type client_model =
   { id : string
   ; max_context : int option
   ; efforts : Effort.t list option
+  ; quota_pool : Runtime_schema.Antigravity_pool.t option
   }
 
 type t =
@@ -49,6 +50,7 @@ let variable_key = "key-variable"
 let page_key = "key-page"
 let first_step_key = "first-step"
 let models_key = "models"
+let quota_pool_key = "quota-pool"
 let account_key = "account"
 
 (* --- Fields --- *)
@@ -103,10 +105,22 @@ let first_step ~path fields =
     Ok (Some { model; effort })
 ;;
 
-let client_model ~path table =
+(* Antigravity alone counts its models in pools of usage. *)
+let counts_pools : Runtime_service.t -> bool = function
+  | Acp Antigravity -> true
+  | Acp (Kimi_code | Mistral_vibe | Muse_code | Grok_build) | Claude_code | Codex | Http _ -> false
+;;
+
+let client_model ~service ~path table =
   let max_context_key = Runtime_number_key.(name Max_context) in
   let* fields = table_fields ~path ~what:"a model" table in
-  let* () = only_keys ~path [ "id"; max_context_key; "efforts" ] fields in
+  let* () =
+    only_keys
+      ~path
+      ([ "id"; max_context_key; "efforts" ]
+       @ if counts_pools service then [ quota_pool_key ] else [])
+      fields
+  in
   let* id = text ~path table "id" in
   let* max_context =
     Runtime_toml_providers.positive_int_opt_field ~path ~key:max_context_key table
@@ -120,15 +134,24 @@ let client_model ~path table =
         Option.some
         (partition_results (List.map (effort ~path ~key:"efforts") raw))
   in
-  Ok { id; max_context; efforts }
+  let* raw = typed_find "a string" path table quota_pool_key Otoml.get_string in
+  let* quota_pool =
+    match raw with
+    | None -> Ok None
+    | Some raw ->
+      Runtime_toml_bindings.parse_antigravity_pool ~path ~key:quota_pool_key raw
+      |> Result.map Option.some
+  in
+  Ok { id; max_context; efforts; quota_pool }
 ;;
 
-let client_models ~path table =
+let client_models ~service ~path table =
   let* rows = typed_find "an array of tables" path table models_key (Otoml.get_array Fun.id) in
   let path = dotted [ path; models_key ] in
   partition_results
     (List.mapi
-       (fun index row -> client_model ~path:(dotted [ path; Int.to_string (index + 1) ]) row)
+       (fun index row ->
+          client_model ~service ~path:(dotted [ path; Int.to_string (index + 1) ]) row)
        (Option.value rows ~default:[]))
 ;;
 
@@ -160,7 +183,7 @@ let service (name, table) =
       Ok (label, way)
   in
   let* first_step = first_step ~path fields in
-  let* models = client_models ~path table in
+  let* models = client_models ~service ~path table in
   let* account = account ~path fields in
   Ok { service; label; way; first_step; models; account }
 ;;
@@ -217,4 +240,11 @@ let shipped () =
 
 let find service =
   List.find_opt (fun row -> Runtime_service.equal row.service service) (shipped ()).services
+;;
+
+let antigravity_pools () =
+  find (Acp Antigravity)
+  |> Option.fold ~none:[] ~some:(fun row -> row.models)
+  |> List.filter_map (fun { id; quota_pool; max_context = _; efforts = _ } ->
+    Option.map (fun pool -> id, pool) quota_pool)
 ;;

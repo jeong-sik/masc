@@ -265,6 +265,11 @@ val is_valid_filename : string -> bool
 (** Clear the in-process settled-stat message directory listing cache. *)
 val clear_message_dir_cache : unit -> unit
 
+(** Total yields performed by full message-directory scans so far, for
+    tests only. Lets a test count the yields a scan actually performs
+    instead of measuring a rival fiber's turns. *)
+val message_scan_yield_count_for_testing : unit -> int
+
 (** Return [(hits, misses, cached_dir_count)] for the settled-stat message
     directory listing cache. *)
 val message_dir_cache_stats : unit -> int * int * int

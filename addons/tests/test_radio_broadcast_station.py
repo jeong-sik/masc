@@ -1006,8 +1006,7 @@ class BroadcastStationCoreTests(unittest.IsolatedAsyncioTestCase):
              "channel_is_verified": True, "duration": 240},
             {"id": "topicYTube1", "title": "Last Train", "channel": "North Quartet - Topic", "duration": 184},
         ]
-        with patch("search.asyncio.create_subprocess_exec") as spawn, \
-                patch.object(search, "_credits", return_value=[("Verified", "Some other song"), ("North Quartet", "Last Train")]):
+        with patch("search.asyncio.create_subprocess_exec") as spawn:
             spawn.return_value.returncode = 0
             spawn.return_value.communicate.return_value = ("\n".join(map(json.dumps, uploads)).encode(), b"")
             hits = await search.search("North Quartet - Last Train", limit=1)
@@ -1024,8 +1023,7 @@ class BroadcastStationCoreTests(unittest.IsolatedAsyncioTestCase):
             {"id": "ytLabel0001", "title": "North Quartet - Last Train", "channel": "Acme Music", "duration": 183},
             {"id": "ytArtist001", "title": "Last Train", "channel": "North Quartet", "duration": 184},
         ]
-        with patch("search.asyncio.create_subprocess_exec") as spawn, \
-                patch.object(search, "_credits", return_value=[("North Quartet", "Last Train")] * 2):
+        with patch("search.asyncio.create_subprocess_exec") as spawn:
             spawn.return_value.returncode = 0
             spawn.return_value.communicate.return_value = ("\n".join(map(json.dumps, uploads)).encode(), b"")
             first, = await search.search("North Quartet - Last Train", channel="main", limit=1)
@@ -3610,8 +3608,7 @@ vm.runInNewContext(PLAYER_JS, sandbox);
             {"id": "firstSong01", "title": "Singer - Same Song", "channel": "Singer", "duration": 301},
             {"id": "otherSong02", "title": "Singer - Same Song", "channel": "Official Music", "duration": 240},
         ]
-        with patch("search.asyncio.create_subprocess_exec") as spawn, \
-                patch.object(search, "_credits", return_value=[("Singer", "Same Song")] * 2):
+        with patch("search.asyncio.create_subprocess_exec") as spawn:
             spawn.return_value.returncode = 0
             spawn.return_value.communicate.return_value = ("\n".join(map(json.dumps, uploads)).encode(), b"")
             hits = await search.search("Singer - Same Song", source="youtube", limit=2)

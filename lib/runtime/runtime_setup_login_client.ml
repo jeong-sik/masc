@@ -147,6 +147,18 @@ let login_arguments : Runtime_official_cli_install.client -> string list = funct
   | Kimi_code | Muse_code | Grok_build -> ["login"]
   | Antigravity -> []
 
+let terminal_command client =
+  String.concat " " (Runtime_official_cli_install.name client :: login_arguments client)
+
+let terminal_sign_in (provider : Runtime_schema.provider) =
+  let service = Runtime_schema.service_of_provider provider in
+  let left_to_a_terminal =
+    match Option.map (operator_account ~declared:(Some provider)) (of_service service) with
+    | None | Some (Error Inherited_home) -> true
+    | Some (Ok (New_home | Declared_home _ | Host_store) | Error Unsupported_connection) -> false
+  in
+  if left_to_a_terminal then Option.map terminal_command (official_client service) else None
+
 let argv ~cli_path t =
   let client = match t.login with
     | Native {client; _} -> installation (native_client client)

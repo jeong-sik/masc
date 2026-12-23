@@ -425,10 +425,13 @@ val retire_uncollected_turn
 
     A run appending a user message binds its exact history position and
     fingerprint to the execution locator. Restore the matching checkpoint
-    before resume. A missing or different message, a scope-only locator
-    supplied to a prompted run, or a different prompt yields
-    [Config (InvalidConfig _)] before opening the journal. A turn driver
-    supplying no prompt still verifies any binding on the locator.
+    before resume. [first_message] is how many messages of the history come
+    before the agent's first one, 0 when it holds the whole history. The
+    position counts from the history's start, so a run that began on the end
+    of its history can be resumed on all of it. A missing or different
+    message, a scope-only locator supplied to a prompted run, or a different
+    prompt yields [Config (InvalidConfig _)] before opening the journal. A turn
+    driver supplying no prompt still verifies any binding on the locator.
 
     [on_scope_ready], when supplied, must persist the opaque locator before
     provider or Tool effects begin. It is invoked for both fresh and resumed
@@ -470,6 +473,7 @@ val execution_store
   -> ?on_scope_ready:(execution_locator -> (unit, string) result)
   -> ?on_terminal_disposition:(execution_terminal_disposition -> (unit, string) result)
   -> ?host_stop:(exn -> bool)
+  -> ?first_message:int
   -> ?resume:execution_resume
   -> unit
   -> execution_store

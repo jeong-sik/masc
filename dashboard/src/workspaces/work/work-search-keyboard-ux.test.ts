@@ -39,7 +39,7 @@ function gqlTaskRow(id: string, title: string, assignee: string, goalId: string 
     createdAt: '',
     lastTransitionAt: '',
     goalId,
-    lifecycle: { __typename: 'TaskInProgress', assignee },
+    lifecycle: { __typename: 'TaskInProgress', assigneeName: assignee },
     unansweredRejection: null,
     flawRejections: [],
     handoff: null,
@@ -278,7 +278,7 @@ describe('work search and keyboard UX', () => {
             {
               approvalId: 'ta-1',
               toolCallId: 'tc-1',
-              keeper: 'alpha',
+              keeperName: 'alpha',
               tool: 'deploy_prod',
               question: 'Approve production deploy?',
               askedAt: 1_700_000_100,

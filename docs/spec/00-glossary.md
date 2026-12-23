@@ -898,11 +898,12 @@ status: reference
   - `Settled`: **판정이나 판정 실패의 전달이 원장에 기록된 끝 상태**. `Settled`를
     떠나는 전이는 없다. 판정 기록이나 소비된 실패 없이는 이 상태에 올 수 없다.
   - `Blocked`: masc가 자기 기록을 남기지 못해 멈춘 상태. 후보 상태는 그대로다.
-    `Blocked`를 떠나는 전이는 없고, 운영자가 다시 넣는 명령도 없다.
+    그 Keeper가 다시 시작할 때(서버 재시작 포함) `Ready`로만 떠난다. 운영자가 다시 넣는
+    명령은 없다.
     `Failed`와 `Blocked` 루트는 후보를 붙잡으므로 `ensure_roots`가 그 후보에 새 루트를
     만들지 않는다.
   - `Running`에서 `Ready`로 돌아가는 길은 둘이다. 재시작 복구는 진행 정도와 상관없이
-    끊긴 실행을 모두 돌려보낸다. 레인이 거친 모든 슬롯이 쓸 수 없는 상태 때문에 거절하면 워커가
+    끊긴 실행을 모두, `Blocked` 루트와 함께 돌려보낸다. 레인이 거친 모든 슬롯이 쓸 수 없는 상태 때문에 거절하면 워커가
     `defer`로 돌려보낸다. 판정은 읽기만 하는 모델 호출이라 다시 보내도 토큰만 더 쓴다.
   - 워커는 `Ready` 루트 가운데 모델 호출이 필요 없는 루트(이미 판정·소비·실패했거나
     원장에 없는 후보)를 먼저 처리한다. 그다음 가장 오래된 `Pending` 후보의 루트를 잡는다.
@@ -926,6 +927,8 @@ status: reference
     상태 그대로다. 원인은 `Candidate_membership_conflict`·`Durable_partition_invariant`·
     `Exact_flow_replayed`·`Exact_flow_bookkeeping_failed`·`Exact_completion_failed`·
     `Unexpected_worker_failure`·`Exact_execution_quarantined`(호출 단계 미기록)의 닫힌 값이다.
+    그 Keeper가 다시 시작하면 파티션이 `Ready`로 돌아간다. 후보가 `Pending`이면 한 번 더
+    판정하고, 후보가 원장에 없거나 맞지 않으면 판정 없이 다시 `Blocked`가 된다.
   - 어느 갈래도 운영자가 다시 넣는 명령은 없다.
   → [Keeper_board_attention_worker](../../lib/keeper/keeper_board_attention_worker.mli)
 
@@ -974,11 +977,10 @@ status: reference
 
 **Keeper Fleet Blocker (Keeper fleet 차단 사유)**
 : Keeper fleet가 설정된 만큼 돌지 못하는 첫 번째 까닭. fleet scan이 `blocker`로 보고한다.
-  `Keeper_fleet_blocker.t`가 닫힌 일곱 이름을 소유한다 — `Keeper_bootstrap_disabled`(Keeper
+  `Keeper_fleet_blocker.t`가 닫힌 여섯 이름을 소유한다 — `Keeper_bootstrap_disabled`(Keeper
   boot가 꺼져 아무 Keeper도 turn을 못 잡음), `No_executable_keeper_fibers`(turn을 돌릴
   Keeper fiber가 없음), `Turn_configuration_error`(Keeper의 turn 설정이 무효라 재시도해도
-  안 바뀜), `Official_client_recovery_required`(공식 클라이언트 Keeper 세션이 명시적 복구를
-  기다림), `Reaction_capacity_below_target`(fleet가 설정된 수보다 적은 Keeper가 반응함),
+  안 바뀜), `Reaction_capacity_below_target`(fleet가 설정된 수보다 적은 Keeper가 반응함),
   `Active_task_owner_without_executable_fiber`(활성 task를 쥔 Keeper에 그 task를 돌릴 fiber가
   없음), `Durable_paused_autoboot_enabled`(스스로 boot하도록 둔 Keeper가 durable pause에
   걸림). scan은 이 타입의 순서대로 검사해 처음 성립하는 하나만 이름 붙인다 — 여럿이 동시에
@@ -1393,23 +1395,20 @@ status: reference
   → [Runtime_candidate_standing.order](../../lib/runtime/runtime_candidate_standing.mli)
 
 **Official-client Session Recovery**
-: 공식 클라이언트 세션에 기록된 `Input_rejected` 때문에 같은 runtime의 새 실행
-  요청을 거절하는 상태. `bootstrap_floor_exceeded`는 줄일 수 있는 이력을 제거한
-  입력도 용량을 넘은 경우이고, `effect_fenced`는 앞선 응답이나 도구 실행이 관측되어
-  입력을 줄여 재실행할 수 없는 경우다. 현재 거절은 provider 호출 전에 일어나며, 앞선
-  시도가 남긴 효과와는 별개다. 상태 표시는 원인·runtime ID·recovery ID를
-  기존 session에서 전달하며, 복구 승인이나 fence 해제를 수행하지 않는다.
-  Fleet는 일시정지되지 않은 `Failing` Keeper의 이 원인을 `recovering`과 구분해
-  `official_client_recovery_required_keeper_count/names`로 표시한다. 이는 운영자
-  조치가 필요한 fleet health 저하 사유이며, 다른 차단 사유가 없으면 `degraded`로
-  표시한다. 실행 fiber의 생존·실행 가능 여부를 바꾸거나 세션 복구를 승인하지 않는다.
-  경계: `vendor_session_full_no_activity`·`vendor_session_full_after_activity`는 이
-  상태가 아니다. Gate 이어가기가 원래 세션을 resume 했는데 세션이 가득 찼다고 거절된
-  기록이고, 뒤쪽은 거절 전에 응답이나 도구 실행이 관측된 경우다. 그 Gate는 다른
-  세션에서 이어갈 수 없어서 operation이 `Gate_session_full` 원인으로 실패하고, 다음
-  일반 턴은 이 기록을 넘기고 새 세션을 연다. `Retry_previous`는 같은 세션에 다시
-  보내게 되므로 쓸 수 없다. Codex는 도구 실행 뒤 넘친 경우에만 이 기록을 쓴다.
-  도구 실행 전이면 같은 thread에서 줄여 다시 보내는 재시도가 아직 가능하다.
+: 공식 클라이언트 세션의 턴이 끝맺지 못했다는 기록(`Recovery_required`). 세션이 무엇을
+  쥐고 있는지 보증할 수 없거나 같은 요청이 또 실패하므로, 다음 실행은 그 세션을 이어받지
+  않고 새 세션을 연다. 사람이 할 일은 없다. 기록에는 실패 종류, recovery ID, 그 전에
+  정산된 턴이 남는다.
+  입력이 크기로 거절된 두 경우는 다음 실행이 시작 입력을 줄이는 근거가 된다.
+  `input_rejected_bootstrap_floor_exceeded`는 줄일 수 있는 이력을 모두 뺀 입력도 용량을
+  넘은 경우이고, `input_rejected_effect_fenced`는 응답이나 도구 실행이 먼저 관측되어
+  그 턴 안에서 줄여 다시 보낼 수 없던 경우다.
+  `vendor_session_full_no_activity`·`vendor_session_full_after_activity`는 Gate 이어가기가
+  원래 세션을 resume 했는데 세션이 가득 찼다고 거절된 기록이고, 뒤쪽은 거절 전에
+  응답이나 도구 실행이 관측된 경우다. 그 Gate는 다른 세션에서 이어갈 수 없어서
+  operation이 `Gate_session_full` 원인으로 실패하고, 다음 일반 턴은 이 기록을 넘기고
+  새 세션을 연다. Codex는 도구 실행 뒤 넘친 경우에만 이 기록을 쓴다. 도구 실행
+  전이면 같은 thread에서 줄여 다시 보내는 재시도가 아직 가능하다.
   Gate 이어가기가 다른 이유로 실패해도 다시 걸 수 없다. 실패한 실행은
   checkpoint를 남기지 않고, 세션도 `Settled`가 아니다. 그래서 operation은 그
   실패 원인 그대로 실패한다.
@@ -1424,8 +1423,7 @@ status: reference
   않은 `Failing` Keeper의 이 원인을 `turn_configuration_error_keeper_count/names`로
   표시하고, 다른 차단 사유가 없으면 `degraded`로 표시하며 `operator_action_required`를
   참으로 만든다. autoboot 대상만 세는 `configuration_blocked_*`와 달리 이 값은 autoboot
-  집합 밖의 수동 Keeper도 포함한다. `recovering`·`official_client_recovery_required`와
-  함께 `Failing` 수를 정확히 분할한다.
+  집합 밖의 수동 Keeper도 포함한다. `recovering`과 함께 `Failing` 수를 정확히 분할한다.
   → [Keeper_registry.failure_reason](../../lib/keeper/keeper_registry_types_failure.mli),
   [blocker](../../lib/keeper/keeper_status_bridge_blocker.ml)
 
@@ -3265,17 +3263,6 @@ status: reference
   본문을 읽었다는 사실은 그 절차를 실행했거나 성공했다는 증거가 아니다.
   선택적으로 제공되는 JEV 적용 가능성 의견도 권한·실행·성공의 증거가 아니다.
 
-**Isolated Job (격리 Job)**
-: `keeper_job_start`가 argv를 Docker 안에서 따로 돌리는 작업. 작업은 전용 작업 공간을 쓰고
-  네트워크·자격증명·Keeper 신원·호스트 작업 공간 마운트가 없다. 복사되는 것은 체크섬을
-  확인한 입력 artifact뿐이다. 시작하면 내구성 있는 `job_id`를 돌려주며, 이 핸들은 Keeper 턴과
-  서버 재시작을 넘어 남는다. 이후 도구는 그 정확한 `job_id`를 받는다 —
-  `keeper_job_status`(백엔드 상태를 대조하며 종결 증거를 저장할 수 있다)·`keeper_job_cancel`·
-  `keeper_job_result`(저장된 결과만 읽고 백엔드를 건드리지 않는다. 확정 전에는 `Deferred`).
-  시작이 확정되지 않았다고 같은 명령을 새로 시작하지 않는다 — 원래 핸들을 조회한다.
-  → [Keeper_owned_job_store](../../lib/keeper/keeper_owned_job_store.mli) ·
-  [도구 정의](../../lib/tool_schemas/tool_schemas_owned_job.mli)
-
 **Group Check (그룹 검사)**
 : 그룹 파일의 `[check.<이름>]` 이 정한 검사. 구성원 Keeper 가 `keeper_check_start` 에
   검사 이름, Task, `artifact:<경로>` 목록을 주면 masc 가 그 파일들을 `deliverable.tar` 로
@@ -3674,8 +3661,8 @@ status: reference
   Keeper turn은 이 목록 끝에 message를 덧붙인다. 목록 안에는 어느 message가 어느
   Keeper turn의 것인지 표시가 없다.
   `keeper_memory_search`가 여러 저장 위치의 사용자 본문을 합칠 때에는 추출한 본문
-  전체의 일치로 중복을 판정한다. 현재 Working Context, 현재 trace의 저장된 메시지
-  순서로 검색하며, 각 위치에서는 최신 메시지부터 읽는다.
+  전체의 일치로 중복을 판정한다. 현재 Working Context, 그 앞의 저장된 History, 현재
+  trace의 저장된 메시지 순서로 검색하며, 각 위치에서는 최신 메시지부터 읽는다.
   검색 결과 수는 검색어와 일치하고 중복되지 않는 본문에 적용한다. 그 전에 후보 메시지나
   원문 줄 수를 제한하지 않는다. 읽지 못한 파일·행은 `history_read_errors`로 알리며,
   불완전한 빈 검색 결과를 `no_match`로 표시하지 않는다.

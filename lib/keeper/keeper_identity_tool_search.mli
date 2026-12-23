@@ -76,9 +76,9 @@ val tool_name : string
 (** Returns the live history tail strictly after the most recent inline
     compaction anchor ({!Runtime_model_input_tail_window.is_compaction_anchor}),
     or [history] unchanged when no compaction anchor message is present.
-    Used by [History_carry] so non-Anthropic tool discovery stays append-only
-    within a compaction epoch while resetting cleanly across compaction
-    boundaries. *)
+    Used by [History_carry] so non-Anthropic tool discovery resets cleanly
+    across compaction boundaries. [history] is what the turn holds: a tool
+    called only before that is not carried. *)
 val live_tail_after_compaction_anchor
   :  Agent_core.Types.message list
   -> Agent_core.Types.message list
@@ -131,13 +131,15 @@ type placement =
             Checkpoint Context preserves these receipts even when successful
             result bodies are purged. The tool result's prose is not parsed.
 
-            Within a compaction span the carry only grows: a tool this
-            conversation called stays placed until the next compaction anchor.
-            The tool array is the head of the provider's cache prefix
-            (agent_core's Anthropic backend puts the [cache_control] breakpoint
-            on the last non-deferred tool), so a turn whose array differs from
-            the turn before forfeits the cached read of the whole prefix,
-            history included.
+            A called tool stays placed while a call to it is in the messages
+            the turn holds, after the latest compaction anchor. A turn holds
+            its history back to where its requests start
+            ({!Keeper_history_reach}), so a tool last called before that is
+            behind the listing again. The tool array is the head of the
+            provider's cache prefix (agent_core's Anthropic backend puts the
+            [cache_control] breakpoint on the last non-deferred tool), so a
+            turn whose array differs from the turn before forfeits the cached
+            read of the whole prefix, history included.
 
             The listing names every offered tool, placed or not, so it reads
             the same whichever tools are placed and a tool that is not placed

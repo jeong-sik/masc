@@ -163,23 +163,17 @@ let catalog_api_key_http_binding provider_id =
 
 let declared_provider_matches_catalog_http = Runtime_setup_catalog.matches_http
 
-let credential_detail_fields ~include_credential_references = function
+let credential_detail_fields = function
   | Some (Runtime_schema.Env name) -> [ "api_key_env", `String name ]
-  | Some (Runtime_schema.File path) ->
-    if include_credential_references then [ "credential_file", `String path ] else []
-  | Some (Runtime_schema.Inline _) | None -> []
+  | Some (Runtime_schema.File _ | Runtime_schema.Inline _) | None -> []
 
-let credential_fields ~include_credential_references credentials =
+let credential_fields credentials =
   ("credential_kind", `String (credential_kind_name (credential_kind_of credentials)))
-  :: credential_detail_fields ~include_credential_references credentials
+  :: credential_detail_fields credentials
 
-let account_fields ~include_credential_references account_home =
-  ["account_configured", `Bool (Option.is_some account_home)]
-  @ (match account_home with
-     | Some home when include_credential_references -> ["account_home", `String home]
-     | Some _ | None -> [])
+let account_fields account_home = [ "account_configured", `Bool (Option.is_some account_home) ]
 
-let integrations_from declarations ~include_credential_references (config : Runtime_schema.config) =
+let integrations_from declarations (config : Runtime_schema.config) =
   let bindings = bindings_by_provider config in
   let catalog = Catalog_binding.all_from_declarations declarations in
   let configured =
@@ -194,7 +188,7 @@ let integrations_from declarations ~include_credential_references (config : Runt
         | Runtime_schema.Http endpoint -> None, endpoint_fields endpoint
         | Cli command -> Some command, []
       in
-      let credential = credential_detail_fields ~include_credential_references provider.credentials in
+      let credential = credential_detail_fields provider.credentials in
       let http_catalog_models_available =
         match api_key_binding declarations provider.id with
         | Some binding -> declared_provider_matches_catalog_http provider binding
@@ -206,7 +200,7 @@ let integrations_from declarations ~include_credential_references (config : Runt
         ~api_key_writable:(Runtime_setup_credentials.accepts_api_key provider)
         ~http_catalog_models_available
         ~declared:provider
-        ?choice ?command (fields @ credential @ account_fields ~include_credential_references provider.account_home @ http_fields declarations provider)) config.providers
+        ?choice ?command (fields @ credential @ account_fields provider.account_home @ http_fields declarations provider)) config.providers
   in
   let occupied = Hashtbl.create (List.length configured + List.length catalog) in
   let reserve (row : integration) = Hashtbl.replace occupied row.id row in
@@ -282,8 +276,7 @@ let integrations_from declarations ~include_credential_references (config : Runt
   configured @ prototypes @ clients
 ;;
 
-let integrations ~include_credential_references config =
-  integrations_from (Llm_provider.Catalog_snapshot.current ()) ~include_credential_references config
+let integrations config = integrations_from (Llm_provider.Catalog_snapshot.current ()) config
 ;;
 
 (* Reuse the runtime's selected credential location, never a display name or
@@ -359,7 +352,7 @@ let account_groups_json (config : Runtime_schema.config) =
   `List (Index.first_per_scope ~scope:snd ~select:group memberships)
 ;;
 
-let to_json ?(include_credential_references=false) (config : Runtime_schema.config) =
+let to_json (config : Runtime_schema.config) =
   let declarations = Llm_provider.Catalog_snapshot.current () in
   let runtimes =
     Runtime_setup_bindings.filter_map config
@@ -376,7 +369,7 @@ let to_json ?(include_credential_references=false) (config : Runtime_schema.conf
                | None -> `Null | Some name -> `String name) ]
           else []
         in
-        let credential = credential_fields ~include_credential_references provider.credentials in
+        let credential = credential_fields provider.credentials in
         let official_login, _ = login_options ~declared:(Some provider) choice in
         Some
           (`Assoc
@@ -404,7 +397,7 @@ let to_json ?(include_credential_references=false) (config : Runtime_schema.conf
                ]
                @ wire
                @ transport
-               @ account_fields ~include_credential_references provider.account_home
+               @ account_fields provider.account_home
                @ http_fields declarations provider
                @ credential)))
   in
@@ -425,76 +418,7 @@ let to_json ?(include_credential_references=false) (config : Runtime_schema.conf
     ; "model_release_catalog", Model_release_evidence.default_catalog_json ()
     ; "runtimes", `List runtimes
     ; "integrations", `List (List.map integration_to_json
-        (integrations_from declarations ~include_credential_references config))
+        (integrations_from declarations config))
     ; "account_groups", account_groups_json config
     ]
 ;;
-
-
-let binding_for_provider (cfg : Runtime_schema.config)
-    (provider : Runtime_schema.provider) =
-  let bindings =
-    List.filter
-      (fun (binding : Runtime_schema.binding) ->
-         binding.enabled && String.equal binding.provider_id provider.id)
-      cfg.bindings
-  in
-  match bindings with
-  | [] -> Error (Printf.sprintf "provider %s has no concrete runtime binding" provider.id)
-  | _ ->
-      (match List.filter (fun (binding : Runtime_schema.binding) -> binding.wizard_default) bindings with
-       | [ binding ] -> Ok binding
-       (* One enabled binding is the default by arithmetic: there is nothing
-          else the wizard could install, so requiring the operator to say so
-          rejects a config the server boots from (#27991, live glm-coding).
-          Two or more without a flag stays an error -- that one is a real
-          choice and guessing it would install a model nobody picked. *)
-       | [] ->
-           (match bindings with
-            | [ binding ] ->
-                (* One binding is the default by arithmetic: there is nothing
-                   else the wizard could install, so requiring the operator to
-                   say so rejects a config the server boots from (#27991, live
-                   glm-coding). *)
-                Ok binding
-            | bindings ->
-                (* Prefer the binding the config already runs by default: that
-                   is the operator's own pick, not a guess, so a live config
-                   with several bindings and one [runtime].default no longer
-                   fails the wizard. Only when this provider does not own the
-                   default runtime is the choice genuinely ambiguous, and then
-                   it stays an error the caller skips rather than guessing a
-                   model nobody picked. *)
-                (match
-                   (match cfg.default_runtime_id with
-                    | None -> None
-                    | Some runtime_id ->
-                        List.find_opt
-                          (fun (binding : Runtime_schema.binding) ->
-                             String.equal
-                               (Runtime_schema.binding_key binding)
-                               runtime_id)
-                          bindings)
-                 with
-                 | Some binding -> Ok binding
-                 | None ->
-                     Error
-                       (Printf.sprintf
-                          "provider %s has %d enabled bindings and no install wizard default; set wizard-default = true on exactly one [%s.<model>] binding"
-                          provider.id (List.length bindings) provider.id)))
-       | defaults ->
-           Error
-             (Printf.sprintf
-                "provider %s has %d install wizard default bindings; set wizard-default = true on exactly one [%s.<model>] binding"
-                provider.id
-                (List.length defaults)
-                provider.id))
-;;
-
-let provider_model_rows ?defaults ?declarations provider_id =
-  Runtime_setup_catalog.rows ?defaults ?declarations provider_id
-  |> Result.map (fun rows -> `List (List.map Runtime_setup_catalog.to_json rows))
-;;
-
-let acp_model_rows = Runtime_setup_bindings.acp_model_rows
-let installed_acp_model_rows = Runtime_setup_bindings.installed_acp_model_rows

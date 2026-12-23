@@ -19,17 +19,16 @@ from recording_decider import (
     decode_pair_response,
     decode_plan_response,
     decode_select_response,
-    decode_split_response,
     names_line,
     same_names,
 )
 
 EXPECTED_NAMES_LINE = (
-    '{"names":{"op":["plan","select","pair","split"],'
+    '{"names":{"op":["plan","select","pair"],'
     '"reference":["source","artist","title","channel","duration_s","isrc"],'
     '"candidate":["id","artist","title","raw_title","channel","duration_s","isrc","playable"],'
-    '"upload":["title","uploader"],'
     '"source":["apple_music","spotify","youtube","soundcloud","local","vault"],'
+    '"edition":["live","unplugged","cover","karaoke","remix","acoustic","instrumental","tempo_shifted"],'
     '"tier":["tier_isrc","tier_1","tier_swapped","tier_2"],'
     '"artist_evidence":["primary_artist","cross_script_channel_alias","swapped_youtube_credit"],'
     '"title_evidence":["isrc_verified","exact_normalized","core_title","bilingual_inner",'
@@ -111,11 +110,6 @@ class RecordingContractTests(unittest.TestCase):
         self.assertIs(decode_pair_response('{"pair":"second"}'), Pair.SECOND)
         for line in ('{"pair":"neither"}', '{"pair":null}', '{"pair":"both","more":1}', '{"error":"no"}', "[]", ""):
             self.assertIsNone(decode_pair_response(line), line)
-        self.assertEqual(decode_split_response('{"splits":[{"artist":"IU","title":"Palette"},{"artist":"","title":""}]}'),
-                         [("IU", "Palette"), ("", "")])
-        for line in ('{"splits":[{"artist":"IU"}]}', '{"splits":[{"artist":null,"title":"Palette"}]}', '{"splits":{}}',
-                     '{"splits":["IU"]}', '{"splits":[],"more":1}', '{"error":"no"}', "[]", ""):
-            self.assertIsNone(decode_split_response(line), line)
         # Guard parse_constant=_invalid_number directly (would otherwise accept NaN/Infinity as float).
         self.assertIsNone(_parse_json_object('{"a":NaN}'))
         self.assertIsNone(_parse_json_object('{"a":Infinity}'))
@@ -158,9 +152,6 @@ for raw in sys.stdin:
     elif req["op"] == "pair":
         closer = min(("first", "second"), key=lambda name: abs(req[name]["duration_s"] - req["duration_s"]))
         print(json.dumps({"pair": closer}), flush=True)
-    elif req["op"] == "split":
-        named = [{"artist": item["uploader"], "title": item["title"]} for item in req["uploads"] if item["title"]]
-        print(json.dumps({"splits": named}), flush=True)
 """)
         decider = RecordingDecider(script)
         self.addAsyncCleanup(decider.close)
@@ -169,9 +160,6 @@ for raw in sys.stdin:
         sel = await decider.select(REF, [CAND], excluded_ids=[], preferred_isrc=None)
         self.assertEqual(sel["winner"]["id"], "1440857781")
         self.assertIs(await decider.pair(217, {**CAND, "duration_s": 230}, CAND), Pair.SECOND)
-        self.assertEqual(await decider.split([("Palette", "IU"), ("Good Day", "")]), [("IU", "Palette"), ("", "Good Day")])
-        # An answer for fewer uploads than asked is no answer.
-        self.assertIsNone(await decider.split([("Palette", "IU"), ("", "IU")]))
         await decider.close()
         self.assertIsNone(await decider.plan(REF))
 
@@ -252,18 +240,6 @@ class RecordingDeciderBinaryE2ETests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(seconds=seconds):
                 self.assertIs(await decider.pair(217, apple, {**spotify, "duration_s": seconds}), want)
         self.assertIs(await decider.pair(217, {**apple, "duration_s": 230}, spotify), Pair.SECOND)
-
-    async def test_an_uploads_title_is_split_into_artist_and_song(self):
-        decider = self.installed()
-        self.assertEqual(
-            await decider.split([
-                ("IU - Palette", "Fan Uploads"),
-                ("Palette", "IU - Topic"),
-                ('"Mad World" (feat. Gary Jules) - Official Music Video', "Some Channel"),
-                ("Palette", ""),
-            ]),
-            [("IU", "Palette"), ("IU", "Palette"), ("Gary Jules", "Mad World (feat. Gary Jules)"), ("", "Palette")])
-        self.assertEqual(await decider.split([]), [])
 
     async def test_live_binary_plan_derivative_and_transitive_editions(self):
         decider = self.installed()

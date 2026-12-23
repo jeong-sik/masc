@@ -80,7 +80,7 @@ let test_restart_discovers_and_deduplicates () =
      | Board_signal _ | Board_routing_pending _ | Board_attention _ | Bootstrap
      | Schedule_due _ | Connector_attention _ | Hitl_resolved _ | Ask_answered _
      | Completion_authority_rejected _ | Task_cancelled _ | Workspace_message _
-     | Delegate_completed _ | Composition_completed _ | Owned_job_completed _ | Check_run_finished _ | Fork_completed _
+     | Delegate_completed _ | Composition_completed _ | Check_run_finished _ | Fork_completed _
      | Task_outcome _ | Patchbay_event _ ->
        fail "recovery must enqueue a typed result pointer");
     let encoded = Keeper_event_queue.stimulus_to_yojson selection.source in
@@ -119,7 +119,7 @@ let test_wake_carries_the_receipt_origin () =
      | Board_signal _ | Board_routing_pending _ | Board_attention _ | Bootstrap
      | Schedule_due _ | Connector_attention _ | Hitl_resolved _ | Ask_answered _
      | Completion_authority_rejected _ | Task_cancelled _ | Workspace_message _
-     | Delegate_completed _ | Composition_completed _ | Owned_job_completed _ | Check_run_finished _ | Fork_completed _
+     | Delegate_completed _ | Composition_completed _ | Check_run_finished _ | Fork_completed _
      | Task_outcome _ | Patchbay_event _ -> fail "the wake must point at the receipt");
     (match Keeper_event_queue.continuation_channel_of_payload selection.source.payload with
      | Some continued ->
@@ -286,7 +286,7 @@ let test_route_change_preserves_unrelated_work_and_receipt ?(corrupt=false) () =
       | Board_signal _ | Board_routing_pending _ | Board_attention _ | Bootstrap
       | Schedule_due _ | Connector_attention _ | Hitl_resolved _ | Ask_answered _
       | Completion_authority_rejected _ | Task_cancelled _ | Workspace_message _
-      | Delegate_completed _ | Composition_completed _ | Owned_job_completed _ | Check_run_finished _ | Fork_completed _
+      | Delegate_completed _ | Composition_completed _ | Check_run_finished _ | Fork_completed _
       | Task_outcome _ | Patchbay_event _ -> fail "expected original result pointer" in
     let session_path = get (Keeper_official_client_session_store.path
       ~base_path:config.Workspace.base_path ~keeper_name) in

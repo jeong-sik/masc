@@ -28,6 +28,15 @@ val of_address :
 (** A server of the operator's own. No catalog row speaks for it, so it is a
     service of its own id. *)
 
+val own_server_name : string
+(** What the id of such an account begins with: [<name>], [<name>-2], … *)
+
+val address_of_service : Runtime_schema.config -> Runtime_service.t -> (string, string) result
+(** Where the first account of the service is reached, or where a new one would
+    be while it has none. For a tool that calls the service itself and no order.
+    An error for a client run on this computer, and for a service without an
+    account that masc does not list. *)
+
 val provider : t -> Runtime_schema.provider
 
 val connected_already : Runtime_schema.config -> t -> Runtime_schema.provider option

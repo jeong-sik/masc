@@ -84,6 +84,7 @@ val load_context_from_checkpoint_classified
   :  keeper_name:string
   -> trace_id:string
   -> base_dir:string
+  -> from:int
   -> session_context * checkpoint_load
 
 val apply_post_turn_lifecycle

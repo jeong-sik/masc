@@ -127,13 +127,13 @@ let load_agent_core_as : type a.
     Error (Read_failed { cause = Os_error errno; detail = Printexc.to_string exn })
   | exn -> Error (Read_failed { cause = Read_raised; detail = Printexc.to_string exn })
 
-type turn_history =
-  | Saved_history of Agent_core.Checkpoint.t
+type 'history turn_history =
+  | Saved_history of 'history
   | No_saved_history
   | Saved_history_superseded of { expected : int; got : int }
 
 let turn_history_of_load = function
-  | Ok checkpoint -> Ok (Saved_history checkpoint)
+  | Ok history -> Ok (Saved_history history)
   | Error Not_found -> Ok No_saved_history
   | Error (Superseded_version { expected; got }) ->
     Ok (Saved_history_superseded { expected; got })

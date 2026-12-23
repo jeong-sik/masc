@@ -403,6 +403,9 @@ let test_live_keeper_asks_roundtrip () =
   Alcotest.(check (list string)) "fleet open ask IDs"
     [ "ask-open"; "ask-beta" ]
     (List.map (fun (r : Wire_work.ask_row) -> r.ask_id) fleet_open);
+  Alcotest.(check (list string)) "each ask names the Keeper that asked"
+    [ "alpha"; "beta" ]
+    (List.map (fun (r : Wire_work.ask_row) -> r.keeper) fleet_open);
   let open_row = List.hd fleet_open in
   Alcotest.(check (option string)) "context" (Some "needs rollout choice")
     open_row.context;

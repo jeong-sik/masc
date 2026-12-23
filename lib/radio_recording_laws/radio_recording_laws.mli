@@ -471,13 +471,7 @@ type planned =
 | Planned of plan
 | Refused of rejection_reason
 
-val topic_artist : text -> text option
-
-val partings : string list
-
-val parts : string -> piece -> text -> bool
-
-val two_sides : text -> string -> (text * text) option
+val topic_channel : text -> bool
 
 val first_some : 'a1 option -> 'a1 option -> 'a1 option
 
@@ -557,13 +551,6 @@ val names_no_artist : (string -> text) -> text -> bool
 val plan_with :
   (string -> text) -> text -> text -> text option -> (text * text) option ->
   edition_flags option -> plan
-
-val channel_artist : (string -> text) -> text -> text
-
-val mended :
-  (string -> text) -> bool -> text -> text -> text -> (text * text) option
-
-val artist_and_song : (string -> text) -> text -> text -> text * text
 
 val youtube_plan : (string -> text) -> reference -> planned
 

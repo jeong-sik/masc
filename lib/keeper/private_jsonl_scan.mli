@@ -62,7 +62,7 @@ type ('acc, 'stop) step =
 type ('acc, 'stop) folded =
   | Reached_end of 'acc
       (** [f] had every row from the first one read on; for a scan that goes
-          back, every row back to the file's first. *)
+          back, every row back to where it was to end. *)
   | Stopped of 'stop
 
 type from_error =
@@ -95,14 +95,16 @@ val fold_from_decoded
   -> f:('acc -> 'row -> ('acc, 'stop) step)
   -> (('acc, 'stop) folded, from_error) result
 
-(** The rows before [row_end], the last one first, back to the file's first
-    row or until [f] stops. A reader whose answer lies near the end reads that
-    far and no more. [row_end] is where the complete rows ended at an earlier
+(** The rows before [row_end], the last one first, until [f] stops or back to
+    [from], the file's first row when it is left out: a row that ends at [from]
+    or before it is not read. A reader whose answer lies near the end reads
+    that far and no more. [row_end] is where the complete rows ended at an earlier
     read, so rows appended since are not seen. [prefix] is the start of the
     file at that read. Every read checks it, so a file put in this one's place
     is [Moved], and so is a file cut before a row that is still to be read. *)
 val fold_back_decoded
-  :  string
+  :  ?from:int
+  -> string
   -> prefix:string
   -> row_end:int
   -> rows_per_read:int
@@ -110,6 +112,16 @@ val fold_back_decoded
   -> init:'acc
   -> f:('acc -> 'row -> ('acc, 'stop) step)
   -> (('acc, 'stop) folded, error) result
+
+(** As {!fold_back_decoded}, from the last complete row the file has now.
+    [None] is no file. A file with no complete row is [Reached_end init]. *)
+val fold_back_from_end_decoded
+  :  string
+  -> rows_per_read:int
+  -> decode:(at:int -> string -> 'row)
+  -> init:'acc
+  -> f:('acc -> 'row -> ('acc, 'stop) step)
+  -> (('acc, 'stop) folded option, error) result
 
 (** Every row decoded, in order, in the same chunks, for a reader that has
     its rows already and reads them all. The [int] is the row's key: an

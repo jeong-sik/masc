@@ -148,14 +148,13 @@ Keeper 는 `Execute`(`run_in_background: true`)를 부르고 "끝나면 알려�
 - **[사실]** 깨우는 값 `Tool_result_ready` 는 결과 기록(receipt) id 만 든다. `continuation_channel_of_payload` 가 `None` 을 돌려주므로 깬 턴에는 `continuation_channel` 이 없다(`keeper_event_stimulus.ml`).
 - **[사실]** 깬 턴은 커넥터 메시지에서 시작한 턴이 아니라 어댑터가 붙지 않는다. 마지막 글은 채널로 가지 않는다. 채널에 닿는 길은 `keeper_surface_post` 뿐이다.
 - **[사실]** 깬 턴의 입력에는 "reactive turn (external stimulus)" 와 깬 이유만 있다. 맥락 안의 전달 규칙은 앞 커넥터 턴의 `[Reply delivery]` 하나라서, Keeper 는 이번 마지막 글도 채널로 간다고 믿었다. 최근 대화에는 그 요청과 약속이 들어 있었다.
-- **[사실]** 맡긴 작업(owned job)은 이미 이 길을 갖고 있다. 부를 때 그 턴의 채널을 `completion_channel` 로 저장하고, `Owned_job_completed { oj_channel }` 로 깨운다. 깬 턴의 `keeper_surface_post` 는 `channel_id` 가 없으면 그 채널에 올린다.
 - **[결정]** 깬 턴의 글을 서버가 채널에 자동으로 올리지 않는다. 어디에 알릴지는 Keeper 가 맥락을 보고 정한다(운영자, 12-05).
 - **[결정]** 휴리스틱과 하드코딩을 쓰지 않는다(운영자, 12-05). 경로는 타입이 정한 값으로만 나른다.
 
-설계는 owned job 의 길을 따른다.
+설계는 다음과 같다.
 
 1. 결과 기록은 그 결과를 만든 턴의 `Keeper_continuation_channel.t` 를 `origin` 으로 적는다. 채널이 없으면 이유를 단 `unrouted` 로 적는다. 필드가 필수라 결과를 쓰는 곳(백그라운드 `Execute`, Codex·official-client 가 받지 못한 결과, 예약 결과)이 모두 값을 정해야 컴파일된다.
-2. `Tool_result_ready` 는 receipt id 와 그 `origin` 을 같이 든다. 깬 턴은 owned job 과 같은 길로 `continuation_channel` 을 얻는다.
+2. `Tool_result_ready` 는 receipt id 와 그 `origin` 을 같이 든다. 깬 턴은 `origin` 에서 `continuation_channel` 을 얻는다.
 3. 깬 턴의 입력 메시지 끝에 `[Reply delivery]` 를 붙인다. 이 턴의 마지막 글이 운영자 화면에만 남는다는 사실과 일이 시작된 채널을 적는다. 커넥터 턴이 같은 이름의 안내를 메시지 옆에 두는 것과 같은 자리다. 채널이 있는지, 그 채널에 `keeper_surface_post` 가 닿는지를 빠짐없이 나눠 문장을 고르고, 문장은 `config/prompts/keeper.md` 에 둔다.
 
 12-06 실측으로 3번의 자리를 옮겼다. 첫 구현은 이 사실을 World State 의 `### Autonomous Trigger` 아래에 두었다. Discord 에서 같은 요청을 다시 하자 1·2번은 맞게 동작했다. 결과 기록의 `origin` 과 깬 턴의 채널이 그 Discord 채널이었다. 그런데 Keeper 는 도구를 부르지 않고 "끝났어 …" 라는 마지막 글만 썼다.

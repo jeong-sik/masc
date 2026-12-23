@@ -83,7 +83,6 @@ let producer_authorizes descriptor ~input =
   | Descriptor.Tool_receipt_wait
   | Descriptor.Tool_keeper_fork_dispatch
   | Descriptor.Tool_keeper_check_dispatch
-  | Descriptor.Tool_keeper_job_dispatch
   | Descriptor.Tool_masc_keeper_dispatch
   | Descriptor.Tool_masc_file_dispatch
   | Descriptor.Tool_masc_wiki_dispatch

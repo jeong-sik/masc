@@ -70,7 +70,7 @@ let test_inject_stream_param_array () =
   | Ok body -> Alcotest.failf "a JSON array was accepted as %S" body
 ;;
 
-(* The three injectors refuse the same inputs, so no caller can end up with a
+(* Both injectors refuse the same inputs, so no caller can end up with a
    body that one of them left unstreamed and another let through. *)
 let test_inject_stream_refusals_agree () =
   List.iter
@@ -80,43 +80,24 @@ let test_inject_stream_refusals_agree () =
        in
        Alcotest.(check bool) ("param refuses " ^ body) true
          (refused Stream_request_fields.inject_stream_param);
-       Alcotest.(check bool) ("options refuses " ^ body) true
-         (refused Stream_request_fields.inject_stream_options_include_usage);
        Alcotest.(check bool) ("combined refuses " ^ body) true
          (refused Stream_request_fields.inject_stream_and_options))
     [ "not json"; "[1,2,3]"; ""; "null"; "42"; {|"text"|}; "{not-json" ]
 ;;
 
-let test_inject_stream_and_options_parity () =
-  (* inject_stream_and_options must be byte-identical to the chained
-     inject_stream_param >> inject_stream_options_include_usage across all
-     body shapes — the OpenAI-compat streaming path (complete_stream)
-     switched to it, so any divergence changes the request body sent to the
-     provider. Covers Assoc without/with pre-existing stream/stream_options,
-     non-json, array, empty. *)
-  let bodies =
-    [ {|{"model":"glm-4"}|}
-    ; {|{"model":"gpt-4","stream":false}|}
-    ; {|{"messages":[],"stream_options":{"include_usage":false}}|}
-    ; {|{"a":1,"stream":true,"stream_options":{"x":1}}|}
-    ; "not json"
-    ; {|[1,2,3]|}
-    ; ""
-    ]
-  in
+let test_inject_stream_and_options_fields () =
   List.iter
-    (fun body ->
-       let combined = Stream_request_fields.inject_stream_and_options body in
-       let chained =
-         Result.bind
-           (Stream_request_fields.inject_stream_param body)
-           Stream_request_fields.inject_stream_options_include_usage
-       in
-       Alcotest.(check (result string string))
-         "parity with chained"
-         (Result.map_error Stream_request_fields.body_injection_error_to_string chained)
-         (Result.map_error Stream_request_fields.body_injection_error_to_string combined))
-    bodies
+    (fun (body, expected) ->
+       Alcotest.(check (result string string)) body (Ok expected)
+         (Stream_request_fields.inject_stream_and_options body
+          |> Result.map_error Stream_request_fields.body_injection_error_to_string))
+    [ ( {|{"model":"glm-4"}|}
+      , {|{"stream_options":{"include_usage":true},"stream":true,"model":"glm-4"}|} )
+    ; ( {|{"model":"gpt-4","stream":false}|}
+      , {|{"stream_options":{"include_usage":true},"stream":true,"model":"gpt-4"}|} )
+    ; ( {|{"a":1,"stream":true,"stream_options":{"x":1}}|}
+      , {|{"stream_options":{"include_usage":true},"stream":true,"a":1}|} )
+    ]
 ;;
 
 let test_read_sse_basic () =
@@ -1199,9 +1180,9 @@ let () =
             `Quick
             test_injection_error_text_does_not_quote_the_body
         ; Alcotest.test_case
-            "and_options parity with chained"
+            "and_options replaces both fields"
             `Quick
-            test_inject_stream_and_options_parity
+            test_inject_stream_and_options_fields
         ] )
     ; ( "read_sse"
       , [ Alcotest.test_case "basic events" `Quick test_read_sse_basic

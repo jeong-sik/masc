@@ -14,22 +14,12 @@ val body_injection_error_to_string : body_injection_error -> string
     A body that is not a JSON object is an [Error]. *)
 val inject_stream_param : string -> (string, body_injection_error) result
 
-(** Inject [{"stream_options": {"include_usage": true}}] into a JSON body
-    string. OpenAI-compatible providers omit token usage from streaming
-    responses unless this flag is set. Use only for OpenAI-compatible
-    kinds; native-usage providers (Anthropic, Ollama, Gemini) must not
-    receive it. Any caller-supplied [stream_options] is replaced to avoid
-    double-injection; a body that is not a JSON object is an [Error]. *)
-val inject_stream_options_include_usage : string -> (string, body_injection_error) result
 
 (** Inject both ["stream": true] and [{"stream_options": {"include_usage": true}}]
-    in a single parse/serialize pass. Gives the same result as
-    [Result.bind (inject_stream_param body) inject_stream_options_include_usage]
-    (proven by a parity test), but parses and serializes the body once instead
-    of twice.
-    For the OpenAI-compatible streaming path that needs both fields (GLM, Kimi,
-    OpenAI_compat) this removes one full Yojson parse and one full
-    [Yojson.Safe.to_string] of the request body per turn. Native-usage
-    providers (Anthropic, Ollama, Gemini) should keep using
-    [inject_stream_param] (stream only). *)
+    into a JSON body string, parsing and serializing it once. OpenAI-compatible
+    providers (GLM, Kimi, OpenAI_compat) omit token usage from streaming
+    responses without [stream_options]. Native-usage providers (Anthropic,
+    Ollama, Gemini) must not receive it and use {!inject_stream_param}. Any
+    caller-supplied [stream] and [stream_options] are replaced. A body that is
+    not a JSON object is an [Error]. *)
 val inject_stream_and_options : string -> (string, body_injection_error) result

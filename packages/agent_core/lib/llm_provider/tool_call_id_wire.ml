@@ -1,5 +1,3 @@
-module String_map = Map.Make (String)
-
 let openai_max_length = 40
 let anthropic_max_length = 64
 let digest_hex_length = 16
@@ -56,42 +54,6 @@ let wire_id_for_anthropic id =
   else remap_with_digest ~max_len:anthropic_max_length id
 ;;
 
-type correlation =
-  { map_fn : string -> string
-  ; to_wire_map : string String_map.t
-  ; to_canonical_map : string String_map.t
-  }
-
-let build_correlation map_fn canonical_ids =
-  let to_wire_map, to_canonical_map =
-    List.fold_left
-      (fun (wire_acc, canon_acc) canon ->
-         let wire = map_fn canon in
-         let wire_acc = String_map.add canon wire wire_acc in
-         let canon_acc =
-           if String_map.mem wire canon_acc
-           then canon_acc
-           else String_map.add wire canon canon_acc
-         in
-         wire_acc, canon_acc)
-      (String_map.empty, String_map.empty)
-      canonical_ids
-  in
-  { map_fn; to_wire_map; to_canonical_map }
-;;
-
-let to_wire correlation canon =
-  match String_map.find_opt canon correlation.to_wire_map with
-  | Some wire -> wire
-  | None -> correlation.map_fn canon
-;;
-
-let to_canonical correlation wire =
-  match String_map.find_opt wire correlation.to_canonical_map with
-  | Some canon -> canon
-  | None -> wire
-;;
-
 [@@@coverage off]
 
 let%test "wire_id_for_openai preserves short compliant ids and bounds long ones" =
@@ -118,13 +80,4 @@ let%test "wire_id_for_anthropic sanitizes disallowed characters and preserves di
   && String.for_all is_anthropic_safe_char mapped_colon
   && String.for_all is_anthropic_safe_char mapped_dot
   && not (String.equal mapped_colon mapped_dot)
-;;
-
-let%test "correlation round-trips mapped ids and leaves unknown ids verbatim" =
-  let long_id = "call_agent_core_0123456789abcdef0123456789abcdef_999_42" in
-  let corr = build_correlation wire_id_for_openai [ long_id; "short_1" ] in
-  let wire = to_wire corr long_id in
-  String.length wire <= openai_max_length
-  && String.equal (to_canonical corr wire) long_id
-  && String.equal (to_canonical corr "fresh_provider_id") "fresh_provider_id"
 ;;

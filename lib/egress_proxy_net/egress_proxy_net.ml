@@ -88,97 +88,11 @@ let address_failed_to_answer = function
   | _ -> false
 ;;
 
-let v4_shared_address_space = Ipaddr.V4.Prefix.of_string_exn "100.64.0.0/10"
-
-let v4_reserved =
-  List.map
-    Ipaddr.V4.Prefix.of_string_exn
-    [ "192.0.0.0/24"
-    ; "192.0.2.0/24"
-    ; "198.18.0.0/15"
-    ; "198.51.100.0/24"
-    ; "203.0.113.0/24"
-    ; "240.0.0.0/4"
-    ]
-;;
-
-let v6_nat64_well_known = Ipaddr.V6.Prefix.of_string_exn "64:ff9b::/96"
-let v6_link_local = Ipaddr.V6.Prefix.of_string_exn "fe80::/10"
-let v6_site_local = Ipaddr.V6.Prefix.of_string_exn "fec0::/10"
-let v6_global_unicast = Ipaddr.V6.Prefix.of_string_exn "2000::/3"
-
-let v6_reserved_global_unicast =
-  List.map
-    Ipaddr.V6.Prefix.of_string_exn
-    [ "2001::/23"
-    ; "2001:db8::/32"
-    ; "2002::/16"
-    ; "3fff::/20"
-    ]
-;;
-
-let v4_refusal v4 =
-  if Ipaddr.V4.Prefix.(mem v4 relative)
-  then Some "unspecified address"
-  else if Ipaddr.V4.Prefix.(mem v4 loopback)
-  then Some "loopback address"
-  else if Ipaddr.V4.Prefix.(mem v4 link)
-  then Some "link-local address"
-  else if List.exists (Ipaddr.V4.Prefix.mem v4) Ipaddr.V4.Prefix.private_blocks
-  then Some "private-network address"
-  else if Ipaddr.V4.Prefix.mem v4 v4_shared_address_space
-  then Some "shared address space"
-  else if Ipaddr.V4.Prefix.(mem v4 multicast)
-  then Some "multicast address"
-  else if List.exists (Ipaddr.V4.Prefix.mem v4) v4_reserved
-  then Some "reserved address"
-  else None
-;;
-
-let nat64_embedded_v4 v6 =
-  Ipaddr.V4.of_octets_exn ~off:12 (Ipaddr.V6.to_octets v6)
-;;
-
-let ip_refusal = function
-  | Ipaddr.V4 v4 -> v4_refusal v4
-  | Ipaddr.V6 v6 ->
-    (match Ipaddr.v4_of_v6 v6 with
-     | Some mapped -> v4_refusal mapped
-     | None ->
-       if Ipaddr.V6.compare v6 Ipaddr.V6.localhost = 0
-       then Some "loopback address"
-       else if Ipaddr.V6.compare v6 Ipaddr.V6.unspecified = 0
-       then Some "unspecified address"
-       else if Ipaddr.V6.Prefix.mem v6 v6_nat64_well_known
-       then v4_refusal (nat64_embedded_v4 v6)
-       else if Ipaddr.V6.Prefix.mem v6 v6_link_local
-       then Some "link-local address"
-       else if
-         Ipaddr.V6.Prefix.(mem v6 unique_local)
-         || Ipaddr.V6.Prefix.mem v6 v6_site_local
-       then Some "private-network address"
-       else if Ipaddr.V6.Prefix.(mem v6 multicast)
-       then Some "multicast address"
-       else if not (Ipaddr.V6.Prefix.mem v6 v6_global_unicast)
-       then Some "reserved address"
-       else if List.exists (Ipaddr.V6.Prefix.mem v6) v6_reserved_global_unicast
-       then Some "reserved address"
-       else None)
-;;
-
-let ipaddr_of_eio ip =
-  Eio.Net.Ipaddr.fold
-    ~v4:(fun v4 ->
-      Ipaddr.V4 (Ipaddr.V4.of_octets_exn (v4 : [ `V4 ] Eio.Net.Ipaddr.t :> string)))
-    ~v6:(fun v6 ->
-      Ipaddr.V6 (Ipaddr.V6.of_octets_exn (v6 : [ `V6 ] Eio.Net.Ipaddr.t :> string)))
-    ip
-;;
-
 let sockaddr_refusal (addr : Eio.Net.Sockaddr.stream) =
   match addr with
   | `Unix _ -> Some "non-IP socket address"
-  | `Tcp (ip, _) -> ip_refusal (ipaddr_of_eio ip)
+  | `Tcp (ip, _) ->
+    Option.map Public_address.refusal_to_string Public_address.(ip_refusal (of_eio ip))
 ;;
 
 (* Try them in order and report the last failure. Reporting the first would
@@ -478,7 +392,7 @@ module For_testing = struct
 
   let ip_refusal_of_string raw =
     match Ipaddr.of_string raw with
-    | Ok ip -> ip_refusal ip
+    | Ok ip -> Option.map Public_address.refusal_to_string (Public_address.ip_refusal ip)
     | Error (`Msg detail) -> invalid_arg detail
   ;;
 

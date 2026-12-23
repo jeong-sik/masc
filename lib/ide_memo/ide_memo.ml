@@ -11,9 +11,9 @@ type parsed =
 
 let head = "masc("
 
-(* The one table of kind words. The printer, the reader, the tool schema's
-   enum and the runtime's error message all derive from it, so a fifth kind
-   reaches every one of them by being added here. *)
+(* The kind words. The printer, the reader and the runtime's error message
+   read them here. The enum in config/tools/keeper_ide_annotate.toml is
+   written there, and test_agent_observation_bridge compares the two. *)
 let word_of_kind = function
   | Agent_observation.Comment -> "comment"
   | Agent_observation.Decision -> "decision"

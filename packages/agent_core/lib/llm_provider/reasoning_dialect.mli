@@ -208,16 +208,5 @@ val normalize_effort_value : t -> Reasoning_effort.t -> string option
 
 val sampling_params_ignored_when_thinking : t -> Capabilities.sampling_parameter list
 
-(** Whether an assistant reasoning side-channel should be replayed into a
-    subsequent request based on message shape. [assistant_had_tool_call] is
-    intentionally explicit: DeepSeek-style thinking requires replay after tool
-    calls but can drop reasoning between plain user turns. Position-sensitive
-    policies are finalized by {!Reasoning_history_projection} from the typed
-    {!replay_contract}; request-tools selection is resolved by
-    {!replay_capability_for_provider_config}. This function reports only shape
-    eligibility, not the final request decision. *)
-val should_replay_reasoning : t -> assistant_had_tool_call:bool -> bool
-
-val requires_reasoning_replay_on_tool_call : t -> bool
 val toggle_wire_to_string : toggle_wire -> string
 val replay_policy_to_string : replay_policy -> string

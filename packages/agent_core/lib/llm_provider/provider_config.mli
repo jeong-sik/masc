@@ -421,11 +421,6 @@ val provider_kind_of_string : string -> provider_kind option
 
 val pp_provider_kind : Format.formatter -> provider_kind -> unit
 val show_provider_kind : provider_kind -> string
-val provider_kind_to_yojson : provider_kind -> Yojson.Safe.t
-
-val provider_kind_of_yojson
-  :  Yojson.Safe.t
-  -> provider_kind Ppx_deriving_yojson_runtime.error_or
 
 (** OpenAI-compatible reasoning effort levels accepted on the wire.
     [reasoning_effort_to_string] is the only string serialization surface for

@@ -847,19 +847,6 @@ let sampling_params_ignored_when_thinking dialect =
     params
 ;;
 
-let should_replay_reasoning dialect ~assistant_had_tool_call =
-  match dialect.replay_policy with
-  | No_replay | Provider_opaque_state -> false
-  | All_assistant_messages -> true
-  | Tool_call_assistant_messages_all_history
-  | Tool_call_assistant_messages_latest_user_turn -> assistant_had_tool_call
-;;
-
-let requires_reasoning_replay_on_tool_call dialect =
-  should_replay_reasoning dialect ~assistant_had_tool_call:true
-  && not (should_replay_reasoning dialect ~assistant_had_tool_call:false)
-;;
-
 let toggle_wire_to_string = function
   | No_toggle -> "no_toggle"
   | Thinking_object { includes_reasoning_effort = true } -> "thinking_object"
@@ -896,8 +883,7 @@ let%test "reasoning_replay_override Force_preserve_always lifts base no_replay" 
   let dialect = of_capabilities caps in
   (* base Reasoning_effort yields No_replay; the override lifts it to All_assistant_messages
      so reasoning is replayed on both plain and tool turns. *)
-  should_replay_reasoning dialect ~assistant_had_tool_call:false
-  && should_replay_reasoning dialect ~assistant_had_tool_call:true
+  dialect.replay_policy = All_assistant_messages
 ;;
 
 let%test "reasoning_replay_override drop_without_tool replays only on tool turns" =
@@ -909,8 +895,7 @@ let%test "reasoning_replay_override drop_without_tool replays only on tool turns
     }
   in
   let dialect = of_capabilities caps in
-  (not (should_replay_reasoning dialect ~assistant_had_tool_call:false))
-  && should_replay_reasoning dialect ~assistant_had_tool_call:true
+  dialect.replay_policy = Tool_call_assistant_messages_all_history
 ;;
 
 let%test "reasoning_replay_override latest_user_turn stays structurally distinct" =
@@ -922,9 +907,7 @@ let%test "reasoning_replay_override latest_user_turn stays structurally distinct
     }
   in
   let dialect = of_capabilities caps in
-  replay_policy_to_string dialect.replay_policy = "latest_user_turn_tool_calls"
-  && should_replay_reasoning dialect ~assistant_had_tool_call:true
-  && not (should_replay_reasoning dialect ~assistant_had_tool_call:false)
+  dialect.replay_policy = Tool_call_assistant_messages_latest_user_turn
 ;;
 
 let%test
@@ -936,7 +919,7 @@ let%test
     ; thinking_control_format = Capabilities.Reasoning_effort
     }
   in
-  not (should_replay_reasoning (of_capabilities caps) ~assistant_had_tool_call:false)
+  (of_capabilities caps).replay_policy = No_replay
 ;;
 
 let%test
@@ -946,10 +929,8 @@ let%test
      Kimi requires reasoning replay (hard-required on tool turns, recommended
      always). The Kimi base profile carries both Always_preserved_thinking and
      Force_preserve_always so catalog inheritance keeps replay explicit. Revert
-     that override -> both arms go false. *)
-  let dialect = of_capabilities Capabilities.kimi_capabilities in
-  should_replay_reasoning dialect ~assistant_had_tool_call:false
-  && should_replay_reasoning dialect ~assistant_had_tool_call:true
+     that override and the policy is no longer All_assistant_messages. *)
+  (of_capabilities Capabilities.kimi_capabilities).replay_policy = All_assistant_messages
 ;;
 
 let%test "request_control_fields emits qwen chat_template kwargs" =

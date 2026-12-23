@@ -2959,9 +2959,10 @@ status: reference
   내부 작업 설정(칸, 켜짐, 출력 한도). `.masc/presets/<name>/` 아래에
   저장하며, managed prompt 파일은 담지 않는다. 부팅 때 managed prompt 파일은 바이너리에서 다시
   동기화된다. Config의 presets 패널과 채팅의 `/preset` 명령으로 저장·목록·복원·삭제한다. 복원은
-  현재 상태를 `_autosave` 프리셋 하나에 덮어써 보존한 뒤 표면별로 적용한다 — prompt overrides는 바로,
-  Keeper instructions는 각 Keeper의 다음 기상 때, assignments와 내부 작업은 모델 설정 저장 한 번으로
-  `runtime.toml`에 쓴다. 하나라도 거절되면 그 파일은 그대로다.
+  현재 상태를 `_autosave` 프리셋 하나에 덮어써 보존한 뒤, assignments와 내부 작업을 모델 설정 저장
+  한 번으로 `runtime.toml`에 먼저 쓴다. 하나라도 거절되면 복원은 거기서 끝난다. `runtime.toml`,
+  prompt overrides, instructions가 그대로이고, `_autosave`도 그 앞의 것으로 돌아간다. 저장되면 prompt
+  overrides는 바로, Keeper instructions는 각 Keeper의 다음 기상 때 적용된다.
   프리셋에 없는 MASC 작업은 설정을 지워 기본으로 돌아가고, Add-on 의 작업은 그대로 둔다.
   `_autosave`는 마지막 복원 직전 상태만 담는다. 이걸 복원하면 prompt overrides, Keeper
   assignments, MASC 작업은 마지막 복원 전으로 돌아간다. Keeper instructions와 Add-on 작업은

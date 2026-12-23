@@ -92,7 +92,10 @@ type prompts_presets_section =
 
 type preset_restore =
   | Restore_asked
+  | Restore_sent
   | Restore_failed of string
+  | Restore_unknown of string
+  | Restore_unread of string
   | Restore_done of Wire_runtime.preset_restore_report
 
 type tool_family_group = {
@@ -1215,6 +1218,16 @@ let preset_detail_for ~name t =
   match Observed.to_option t.preset_detail with
   | Some (n, d) when String.equal n name -> Some d
   | Some _ | None -> None
+
+let restore_out t =
+  match t.preset_restore with
+  | Some (name, Restore_sent) -> Some name
+  | Some
+      ( _
+      , ( Restore_asked | Restore_failed _ | Restore_unknown _ | Restore_unread _
+        | Restore_done _ ) )
+  | None ->
+      None
 
 let apply_runtime_params ~observed_at rp t =
   {

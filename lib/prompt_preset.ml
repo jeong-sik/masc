@@ -1248,17 +1248,16 @@ let restore_locked_with_config_commit ~commit ~base_path name =
          in
          runtime, current))
   in
-  (* The settings of runtime.toml pass as a whole or not at all, so they are what
-     can refuse a restore. They go in while the last autosave still has its name:
-     a refusal leaves that one too. The new one is on disk by then, and one rename
-     puts it there. *)
+  (* The way back is in its place before anything changes: a file system that
+     cannot swap two directories fails here, with everything as it was. The
+     settings of runtime.toml pass as a whole or not at all, so they are what can
+     refuse a restore, and a refusal puts the last autosave back. *)
   let* runtime_result =
     with_staged_preset ~base_path current (fun ~staged ~target:place ->
-      match restore_runtime ~commit runtime target with
-      | Error _ as refused -> Ok refused
-      | Ok _ as restored ->
-        put_in_place ~staged ~target:place;
-        Ok restored)
+      put_in_place ~staged ~target:place;
+      let restored = restore_runtime ~commit runtime target in
+      if Result.is_error restored then put_in_place ~staged:place ~target:staged;
+      Ok restored)
     |> Result.map_error create_error_to_string
     |> or_failed
     |> Result.join

@@ -35,6 +35,9 @@ it('blames no account while the server has not read a file that is fine', () => 
   expect(headlineOf({ changedRevision: 'r2' })).toContain(CANNOT)
 })
 
-it('does not count a Keeper that something outside the orders answers as one nobody does', () => {
-  expect(headlineOf({ keepers: [makeKeeper('planner', 'main', { outsideOrders: true })] })).not.toContain(CANNOT)
+it('neither promises nor denies an answer from outside the orders', () => {
+  const outside = headlineOf({ keepers: [makeKeeper('planner', 'main', { outsideOrders: true })] })
+  expect(outside).toContain('순서 밖의 모델')
+  expect(outside).not.toContain(CANNOT)
+  expect(outside).not.toContain('답할 수 있습니다')
 })

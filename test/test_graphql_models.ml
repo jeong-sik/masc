@@ -646,22 +646,34 @@ let test_a_keeper_on_no_order_says_nothing_of_who_answers () =
     (keeper_of settings "follower" |> member "outsideOrders")
 ;;
 
-let test_a_spare_that_is_no_order_answers_outside_them () =
+let test_a_spare_that_is_no_order_is_called_outside_them () =
   with_settings
     ~text:
       (with_part {|spare = "backup"|} {|spare = "old"|}
        ^ Printf.sprintf "\n[runtime.lanes.old]\ncandidates = [%S]\n" own)
   @@ fun ~config ~config_path:_ ->
+  let answers () =
+    let follower = keeper_of (settings config) "follower" in
+    List.map (fun field -> member field follower) [ "order"; "outsideOrders"; "next"; "nextAfter" ]
+  in
+  check
+    (list json)
+    "after its own accounts, one that these orders do not have"
+    [ `String "main"
+    ; `Bool true
+    ; place "main" "first" first
+    ; `List [ place "main" "second" second ]
+    ]
+    (answers ());
   let accounts = [ first; second ] in
   List.iter refuse_credential accounts;
   Fun.protect ~finally:(fun () -> List.iter forgive accounts)
   @@ fun () ->
-  let follower = keeper_of (settings config) "follower" in
   check
     (list json)
-    "somebody answers it, whom these orders do not have"
+    "with none of its own, that one alone"
     [ `String "main"; `Bool true; `Null; `List [] ]
-    (List.map (fun field -> member field follower) [ "order"; "outsideOrders"; "next"; "nextAfter" ])
+    (answers ())
 ;;
 
 let test_the_last_answer_names_the_model_while_the_settings_have_it () =
@@ -1447,9 +1459,9 @@ let () =
             `Quick
             test_a_keeper_on_no_order_says_nothing_of_who_answers
         ; test_case
-            "a spare that is no order answers outside them"
+            "a spare that is no order is called outside them"
             `Quick
-            test_a_spare_that_is_no_order_answers_outside_them
+            test_a_spare_that_is_no_order_is_called_outside_them
         ; test_case
             "the last answer names the model while the settings have it"
             `Quick

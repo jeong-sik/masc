@@ -121,14 +121,11 @@ export function haltOf({ running, refusal, orders, keepers }: ModelSettings): Ha
   return typeof refusal === 'string' ? { kind: 'refused', why: refusal } : { kind: 'unread' }
 }
 
-/** Whether a Keeper walks an order. Of one that still has a model or a list set the old way, the server says nothing. */
+/** Whether a Keeper walks an order. Of one that still has a model or a list set the old way, the server does not say who answers it. */
 export const walksAnOrder = (keeper: ModelKeeper): boolean => typeof keeper.order === 'string'
 
 /** Whether a Keeper has no model at all, neither from an order nor set the old way. */
 export const hasNoModel = (keeper: ModelKeeper): boolean => !walksAnOrder(keeper) && !keeper.outsideOrders
 
-/** Whether the server says who answers it. Where nobody of its order can, something that is no order may. */
-export const isToldOf = (keeper: ModelKeeper): boolean => walksAnOrder(keeper) && !keeper.outsideOrders
-
-/** Nobody answers its next turn. */
-export const isStuck = (keeper: ModelKeeper): boolean => isToldOf(keeper) && !keeper.next
+/** Nobody is called for its next turn, not even something that is no order. */
+export const isStuck = (keeper: ModelKeeper): boolean => walksAnOrder(keeper) && !keeper.next && !keeper.outsideOrders

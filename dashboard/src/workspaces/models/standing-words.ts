@@ -1,7 +1,7 @@
 /** What an account, and a step of accounts, can do right now, said in a sentence. The server decides it; this says it. */
 
 import type { BilingualCopy } from '../../lib/copy'
-import { accountsFor, everyStep, serviceNamed, type ModelAccount, type ModelCall, type ModelService, type ModelSettings, type ModelStanding, type ModelStep } from './model-types'
+import { accountsFor, everyStep, haltOf, serviceNamed, type ModelAccount, type ModelCall, type ModelService, type ModelSettings, type ModelStanding, type ModelStep } from './model-types'
 import { clockWords } from './words'
 
 /** `rest` is called again without anybody's help, `bad` waits for a person. */
@@ -140,7 +140,8 @@ export function standingWords(credential: Asked, standing: ModelStanding, now: n
 export function accountWords(settings: ModelSettings, service: ModelService, account: ModelAccount, now: number): BilingualCopy {
   if (!account.enabled) return { ko: '꺼 두었습니다', en: 'Turned off' }
   if (account.standing) return standingWords(credentialOf(service.kind, account.billing), account.standing, now)
-  return everyStep(settings).some((step) => !step.refusal && step.calls.some((call) => call.account === account.name))
+  // A lane or one runtime calls accounts too. The server judges those only while it runs the settings.
+  return haltOf(settings) !== null || everyStep(settings).some((step) => !step.refusal && step.calls.some((call) => call.account === account.name))
     ? UNKNOWN
     : { ko: '부르는 곳이 없습니다', en: 'Nothing calls it' }
 }

@@ -1214,6 +1214,9 @@ let test_undecodable_journal_is_not_storage_unavailable () =
   check_refusal "open" (Routes.open_draft ~config ~actor:"operator" ~body:open_body ());
   check_refusal "read"
     (Routes.read ~config ~artifact_id:artifact.id ~generation:None ~since:None);
+  check_refusal "export"
+    (Routes.export_draft ~config ~actor:"operator" ~artifact_id:artifact.id
+       ~body:(Yojson.Safe.to_string (`Assoc [ "format", `String "docx" ])) ());
   let save_body =
     Yojson.Safe.to_string
       (`Assoc

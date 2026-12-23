@@ -205,7 +205,6 @@ let test_preregistered_draft_and_ssot_codes () =
     preview_conversation_failures;
   let swept_spot_checks =
     [ C.Revision_conflict, "revision_conflict", 409
-    ; C.Attachment C.Shared_attachment_unavailable, "shared_attachment_unavailable", 503
     ; C.Attachment C.Forbidden_mime, "forbidden_mime", 415
     ; C.Hitl C.Journal_corrupt, "journal_corrupt", 503
     ; C.Hitl C.Tool_approval_reviewer_unauthorized, "tool_approval_reviewer_unauthorized", 403

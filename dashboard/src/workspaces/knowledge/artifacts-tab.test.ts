@@ -324,6 +324,7 @@ describe('ArtifactsTab check toggle and Markdown collaborative draft entrypoint'
     const blockA = '01950000-0000-7000-8000-0000000000a1'
     const genA = '01950000-0000-7000-8000-0000000000f1'
     let openDraftCalls = 0
+    const heldSave: { answer: (response: Response) => void } = { answer: () => undefined }
 
     const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
@@ -331,17 +332,6 @@ describe('ArtifactsTab check toggle and Markdown collaborative draft entrypoint'
       if (isPublishedArtifactsListGqlUrl(url)) {
         return Promise.resolve(jsonResponse(makePublishedArtifactsListingGqlEnvelope({
           artifacts: [
-            {
-              id: artA,
-              revision: 1,
-              title: 'Artifact A',
-              summary: 'First doc',
-              format: 'markdown',
-              author: 'architect',
-              created_at: '2026-12-01T00:00:00Z',
-              bytes: 32,
-              sha256: 'a'.repeat(64),
-            },
             {
               id: artB,
               revision: 1,
@@ -352,6 +342,17 @@ describe('ArtifactsTab check toggle and Markdown collaborative draft entrypoint'
               created_at: '2026-12-01T00:00:00Z',
               bytes: 32,
               sha256: 'b'.repeat(64),
+            },
+            {
+              id: artA,
+              revision: 1,
+              title: 'Artifact A',
+              summary: 'First doc',
+              format: 'markdown',
+              author: 'architect',
+              created_at: '2026-12-01T00:00:00Z',
+              bytes: 32,
+              sha256: 'a'.repeat(64),
             },
           ],
           diagnostics: [],
@@ -393,6 +394,9 @@ describe('ArtifactsTab check toggle and Markdown collaborative draft entrypoint'
           content: 'server text B',
           revisions: [{ revision: 1, title: 'Artifact B', created_at: '2026-12-01T00:00:00Z', sha256: 'b'.repeat(64) }],
         })))
+      }
+      if (method === 'POST' && url.endsWith(`/api/v1/artifact-drafts/${artA}/saves`)) {
+        return new Promise<Response>((resolve) => { heldSave.answer = resolve })
       }
       if (method === 'POST' && url.endsWith('/api/v1/artifact-drafts')) {
         openDraftCalls += 1
@@ -482,14 +486,15 @@ describe('ArtifactsTab check toggle and Markdown collaborative draft entrypoint'
       await act(async () => { viewportWidth.value = width })
     }
 
-    // Another screen unmounts this one. Coming back opens the draft with the edit still in it.
+    // Another screen unmounts this one. Coming back by the menu, whose address names no artifact,
+    // opens the draft with the edit still in it, though the list starts with another artifact.
     view.unmount()
     const leave = new Event('beforeunload', { cancelable: true })
     window.dispatchEvent(leave)
     expect(leave.defaultPrevented).toBe(true)
 
     const back = render(html`
-      <${RoutedScreen} screen=${ArtifactsTab} subroute="artifacts" entityId=${artA} onNavigate=${vi.fn()} onInspect=${vi.fn()} />
+      <${RoutedScreen} screen=${ArtifactsTab} subroute="artifacts" onNavigate=${vi.fn()} onInspect=${vi.fn()} />
     `)
     await waitFor(() => {
       expect((back.queryByTestId(`draft-block-input-${blockA}`) as HTMLTextAreaElement | null)?.value).toBe(
@@ -506,6 +511,38 @@ describe('ArtifactsTab check toggle and Markdown collaborative draft entrypoint'
     const leaveAgain = new Event('beforeunload', { cancelable: true })
     window.dispatchEvent(leaveAgain)
     expect(leaveAgain.defaultPrevented).toBe(false)
+
+    // Leaving while a save is on its way: once it is saved, it no longer waits as an unsaved edit.
+    fireEvent.click(back.getByTestId('artifact-open-draft-btn'))
+    await waitFor(() => { expect(back.queryByTestId(`draft-block-input-${blockA}`)).not.toBeNull() })
+    fireEvent.input(back.getByTestId(`draft-block-input-${blockA}`), { target: { value: 'saved while leaving' } })
+    fireEvent.click(back.getByTestId('artifact-draft-save-btn'))
+    await waitFor(() => {
+      expect(fetchMock.mock.calls.some(([input]) => String(input).endsWith('/saves'))).toBe(true)
+    })
+    back.unmount()
+    const leaveSaving = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(leaveSaving)
+    expect(leaveSaving.defaultPrevented).toBe(true)
+    heldSave.answer(jsonResponse({
+      status: 'saved',
+      rev: 1,
+      blocks: [{
+        id: blockA,
+        parent: null,
+        body: { kind: 'paragraph', text: [{ kind: 'text', text: 'saved while leaving' }] },
+        rev: 1,
+        edited_by: 'dashboard',
+        edited_at: '2026-12-01T00:00:01Z',
+      }],
+      merged: [],
+      next_request_id: '01950000-0000-7000-8000-0000000000e2',
+    }))
+    await waitFor(() => {
+      const leaveSaved = new Event('beforeunload', { cancelable: true })
+      window.dispatchEvent(leaveSaved)
+      expect(leaveSaved.defaultPrevented).toBe(false)
+    })
   })
 })
 

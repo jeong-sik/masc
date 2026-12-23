@@ -87,7 +87,7 @@ import { isMobileViewport, isPhoneOnItsSide, pushShellToast } from '../../shell/
 import { refreshIcon } from '../../components/common/list-head-buttons'
 import { ArtifactShareControl } from './artifact-share'
 import { DocumentTabs, UnsavedRowMark, reorderDocumentTabs, type DocumentTabItem } from './document-tabs'
-import { forgetArtifactEdits, keepArtifactEdits, unsavedArtifactEdits } from './artifact-unsaved-edits'
+import { forgetArtifactEdits, forgetSavedArtifactBlocks, keepArtifactEdits, unsavedArtifactEdits } from './artifact-unsaved-edits'
 import { ArtifactDraftEditor, type DraftDirtyBlockMap } from './unified-doc-editor'
 import {
   asNonEmptyString,
@@ -172,7 +172,12 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
   const [formatFilter, setFormatFilter] = useState<'all' | 'html' | 'markdown'>('all')
   const [query, setQuery] = useState('')
 
-  const [selectedId, setSelectedId] = useState<string | null>(props.entityId ?? null)
+  // An artifact with unsaved edits comes back as it was left: its tab open, in the draft editor.
+  // An address that names no artifact, as the menu's does, selects the one edited last.
+  const unsavedEdits = unsavedArtifactEdits()
+  const [selectedId, setSelectedId] = useState<string | null>(
+    () => props.entityId ?? [...unsavedEdits.keys()].at(-1) ?? null,
+  )
   const [selectedRevision, setSelectedRevision] = useState<string | null>(linkedRev)
   const [kbdCursorIndex, setKbdCursorIndex] = useState<number | null>(null)
   const kbdCursorRef = useRef<number | null>(null)
@@ -183,8 +188,6 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
   const artifactsMasterRef = useRef<HTMLDivElement>(null)
   const artifactsListRef = useRef<VirtualListHandle | null>(null)
   useShortcutSearchTarget(artifactsMasterRef)
-  const unsavedEdits = unsavedArtifactEdits()
-  // An artifact with unsaved edits comes back as it was left: its tab open, in the draft editor.
   const [openTabIds, setOpenTabIds] = useState<readonly string[]>(() => {
     const unsaved = [...unsavedEdits.keys()]
     return props.entityId && !unsavedEdits.has(props.entityId) ? [...unsaved, props.entityId] : unsaved
@@ -1080,6 +1083,7 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
             onInitialDraftConsumed=${handleInitialDraftConsumed}
             initialDirtyBlocks=${unsavedEdits.get(activeArtifact.id)}
             onDirtyBlocksChange=${handleEditorDirtyBlocksChange}
+            onSavedAfterLeaving=${forgetSavedArtifactBlocks}
             onPublished=${handleEditorPublished}
             onClose=${handleEditorClose}
             onNavigate=${props.onNavigate}

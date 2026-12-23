@@ -36,13 +36,25 @@ export function keepArtifactEdits(artifactId: string, blocks: DraftDirtyBlockMap
   const current = edits.peek()
   if (sameBlocks(current.get(artifactId) ?? {}, blocks)) return
   const next = new Map(current)
-  if (Object.keys(blocks).length === 0) next.delete(artifactId)
-  else next.set(artifactId, blocks)
+  // Taken out first, so that the artifact edited last is the last key.
+  next.delete(artifactId)
+  if (Object.keys(blocks).length > 0) next.set(artifactId, blocks)
   edits.value = next
 }
 
 export function forgetArtifactEdits(artifactId: string): void {
   keepArtifactEdits(artifactId, {})
+}
+
+/**
+ * A save that finished after its editor was gone. The blocks still holding the
+ * text it sent are saved, so they stop waiting here; the others stay.
+ */
+export function forgetSavedArtifactBlocks(artifactId: string, savedText: Readonly<Record<string, string>>): void {
+  const blocks = edits.peek().get(artifactId) ?? {}
+  keepArtifactEdits(artifactId, Object.fromEntries(
+    Object.entries(blocks).filter(([id, block]) => block.text !== savedText[id]),
+  ))
 }
 
 function warnOnUnsavedArtifactEdits(event: BeforeUnloadEvent): void {

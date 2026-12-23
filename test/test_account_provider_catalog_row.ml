@@ -17,6 +17,7 @@ let contains haystack needle =
 let lane_id = "librarian_exact"
 let key_a = "MASC_TEST_CLAUDE_A_KEY"
 let key_b = "MASC_TEST_CLAUDE_B_KEY"
+let key_c = "MASC_TEST_CLAUDE_C_KEY"
 let haiku = "claude-haiku-5-5"
 let runtime_id ?(model = haiku) name = name ^ "." ^ model
 let slot_a = runtime_id "claude_a"
@@ -29,25 +30,29 @@ let step ?(model = haiku) ~service name =
   Printf.sprintf "{ service = %S, model = %S, accounts = [%S] }" service model name
 ;;
 
+let api = "https://api.anthropic.com"
+
 (* An account answers for the catalog row it speaks as, or for a service of its
-   own name. *)
-let account ?speaks_as ?(extra = "") name key =
+   own name. Its key is in the environment under [key], or in [key_file]. *)
+let account ?speaks_as ?(extra = "") ?(endpoint = api) ?key_file name key =
   { tables =
       Printf.sprintf {|[providers.%s]
 protocol = "messages-http"
-endpoint = "https://api.anthropic.com"
+endpoint = %S
 exact-body-timeout-s = 1200.0
 %s
 %s
 [providers.%s.credentials]
-type = "env"
-key = "%s"
+%s
 |}
         name
+        endpoint
         (Option.fold ~none:"" ~some:(Printf.sprintf "catalog-provider = %S") speaks_as)
         extra
         name
-        key
+        (match key_file with
+         | None -> Printf.sprintf "type = \"env\"\nkey = %S" key
+         | Some path -> Printf.sprintf "type = \"file\"\npath = %S" path)
   ; step = step ~service:(Option.value speaks_as ~default:name) name
   }
 ;;
@@ -222,6 +227,122 @@ let test_a_spent_account_leaves_the_other_open () =
     (Runtime_quota_window.is_exhausted ~scope:(scope slot_a) ~now);
   check bool "the other account of the same row does not" false
     (Runtime_quota_window.is_exhausted ~scope:(scope slot_b) ~now)
+;;
+
+(* As the server comes up, past what it cannot use. *)
+let start ~path label text =
+  Fs_compat.save_file path text;
+  match Runtime.init_default_degraded_report ~config_path:path with
+  | Ok (Runtime.Initialized | Initialized_degraded _) ->
+    Server_runtime_bootstrap.publish_exact_output_registry ()
+  | Error error ->
+    failf "%s kept the server down: %s" label (Runtime.strict_init_error_to_string error)
+;;
+
+let save ~path text = Runtime.validate_config_text ~runtime_config_path:path text
+let no_such_key ~path = Filename.concat (Filename.dirname path) "no-such-key"
+
+(* A key file somebody moved, or an address an older build took, is no change of
+   the settings: the server that starts next finds it. The jobs and the chats go
+   on with the other accounts, and so does every save but the one that writes
+   the fault. *)
+let test_an_account_at_fault_costs_only_itself () =
+  with_fixture @@ fun ~path ->
+  Masc_test_deps.with_process_env key_c (Some "synthetic-no-network-c") @@ fun () ->
+  let slot_c = runtime_id "claude_c" in
+  let settings ?key_file ?endpoint () =
+    let seats count = Printf.sprintf "max-concurrent = %d" count in
+    runtime_toml
+      ~a:(account "claude_a" key_a ~speaks_as:"claude" ~extra:(seats 2) ?key_file)
+      ~b:(account "claude_b" key_b ~speaks_as:"claude" ~extra:(seats 3) ?key_file ?endpoint)
+      ~others:[ account "claude_c" key_c ~speaks_as:"claude" ]
+      ~lanes:[ lane_id, slots [ slot_a; slot_b; slot_c ] ]
+      ()
+  in
+  List.iter
+    (fun (label, at_fault, slots, named) ->
+       start ~path label at_fault;
+       let registry = Registry.current () |> require_ok "published registry" in
+       check (list string) (label ^ ": the job calls the others") slots
+         (selected_slots registry lane_id);
+       let config = Runtime_toml.parse_string at_fault |> require_ok "the settings parse" in
+       check (option (list string)) (label ^ ": setup says the same of the job") (Some slots)
+         (List.assoc_opt lane_id (Runtime.called_by_jobs config));
+       check (list string) (label ^ ": the server says which account") named
+         (List.map
+            (fun at_fault ->
+               (Runtime_config_error.error_of_account_fault
+                  (Runtime_account_admission.by_provider_id at_fault)).path)
+            (Runtime.accounts_passed_over ()));
+       (match save ~path (at_fault ^ "\n[runtime.assignments]\nmoved = \"main\"\n") with
+        | Ok () -> ()
+        | Error detail -> failf "%s kept a Keeper where it was: %s" label detail);
+       Fs_compat.save_file path (settings ());
+       match save ~path at_fault with
+       | Ok () -> failf "a save wrote %s" label
+       | Error detail ->
+         List.iter
+           (fun key -> check bool (label ^ ": the refusal names " ^ key) true (contains detail key))
+           named)
+    [ ( "two key files that are not there"
+      , settings ~key_file:(no_such_key ~path) ()
+      , [ slot_c ]
+      , [ "providers.claude_a.credentials"; "providers.claude_b.credentials" ] )
+    ; ( "an address with a query"
+      , settings ~endpoint:(api ^ "?region=x") ()
+      , [ slot_a; slot_c ]
+      , [ "providers.claude_b.endpoint" ] )
+    ]
+;;
+
+(* [old] is declared, and no order, job or seat calls it. Its key file is gone
+   and nobody says the window of its model. Neither costs anybody. *)
+let test_an_account_nobody_calls_stops_nobody () =
+  with_fixture @@ fun ~path ->
+  let old = account "old" key_c ~speaks_as:"claude" ~key_file:(no_such_key ~path) in
+  let text = runtime_toml () ^ old.tables ^ "\n[models.unused]\n\n[old.unused]\n" in
+  (match load ~path text with
+   | Ok _ -> ()
+   | Error failure ->
+     failf "a strict load refused it: %s"
+       (Runtime_config_error.to_diagnostic_text ~config_path:path failure));
+  start ~path "an account nobody calls" text;
+  check (list (pair string bool)) "the server says which account" [ "old", false ]
+    (List.map
+       (fun ({ provider; called; fault = _ } : Runtime_account_admission.at_fault) ->
+          provider.id, called)
+       (Runtime.accounts_passed_over ()));
+  check bool "and is not degraded for it" false
+    Yojson.Safe.Util.(Runtime.startup_report_to_yojson () |> member "degraded" |> to_bool)
+;;
+
+(* The file on disk has the account turned off, or in no order, so its key costs
+   nobody until a save calls it. *)
+let test_a_save_that_first_calls_an_account_at_fault_is_refused () =
+  with_fixture @@ fun ~path ->
+  let without_its_key ?extra name key =
+    account name key ~speaks_as:"claude" ~key_file:(no_such_key ~path) ?extra
+  in
+  let with_b extra = runtime_toml ~b:(without_its_key "claude_b" key_b ~extra) () in
+  let c = without_its_key "claude_c" key_c in
+  List.iter
+    (fun (label, on_disk, calls_it, key) ->
+       Fs_compat.save_file path on_disk;
+       (match save ~path on_disk with
+        | Ok () -> ()
+        | Error detail -> failf "%s kept a save out: %s" label detail);
+       match save ~path calls_it with
+       | Ok () -> failf "a save called %s" label
+       | Error detail -> check bool (label ^ ": the refusal names the key") true (contains detail key))
+    [ ( "an account that is off"
+      , with_b "enabled = false"
+      , with_b ""
+      , "providers.claude_b.credentials" )
+    ; ( "an account in no order"
+      , runtime_toml () ^ c.tables
+      , runtime_toml ~others:[ c ] ()
+      , "providers.claude_c.credentials" )
+    ]
 ;;
 
 let refused_binding ~path text =
@@ -522,6 +643,12 @@ let () =
             test_two_accounts_of_one_row_admit_apart
         ; test_case "a spent account leaves the other open" `Quick
             test_a_spent_account_leaves_the_other_open
+        ; test_case "an account at fault costs only itself" `Quick
+            test_an_account_at_fault_costs_only_itself
+        ; test_case "an account nobody calls stops nobody" `Quick
+            test_an_account_nobody_calls_stops_nobody
+        ; test_case "a save that first calls an account at fault is refused" `Quick
+            test_a_save_that_first_calls_an_account_at_fault_is_refused
         ] )
     ; ( "install check"
       , [ test_case "refuses a slot boot drops" `Quick test_install_check_refuses_a_slot_boot_drops

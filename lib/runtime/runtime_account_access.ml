@@ -10,9 +10,19 @@ type 'client person_sealed =
   ; account_home : string
   }
 
+type 'client unread_sealed =
+  { unread_client : 'client Runtime_official_account.client
+  ; provider_id : string
+  ; unread_home : string
+  ; home_is_declared : bool
+  ; unread_key_file : string option
+  ; why : Runtime_account_fault.unread
+  }
+
 type 'client sealed =
   | Captured of 'client Runtime_official_account.t
   | Person_account of 'client person_sealed
+  | Unread of 'client unread_sealed
 
 (* An unnamed call and a known person differ in a single-caller process.
    The host client only names a refusal. It cannot change this decision. *)
@@ -33,9 +43,26 @@ let seal_person ~client ~provider_account_id ~integration_id ~account_home =
   Person_account { person_client = client; provider_account_id; integration_id; account_home }
 ;;
 
+let seal_unread ~client ~provider_id ~home ~home_is_declared ~key_file why =
+  Unread
+    { unread_client = client
+    ; provider_id
+    ; unread_home = home
+    ; home_is_declared
+    ; unread_key_file = key_file
+    ; why
+    }
+;;
+
+let unread = function
+  | Unread { why; _ } -> Some why
+  | Captured _ | Person_account _ -> None
+;;
+
 let home = function
   | Captured sealed -> Runtime_official_account.home sealed
   | Person_account person -> person.account_home
+  | Unread unread -> unread.unread_home
 ;;
 
 (* Read only routing inputs frozen into the child environment. The same
@@ -54,6 +81,7 @@ let prompt_route_fingerprint (type c) (sealed : c sealed) =
         ; text (Authz_types.Integration_id.to_string p.integration_id)
         ; text p.account_home
         ]
+    | Unread u -> `List [ text "unread"; text u.provider_id; text u.unread_home ]
     | Captured account ->
       let source =
         match Account.source account with
@@ -110,7 +138,16 @@ let same left right =
     && Authz_types.Provider_account_id.equal a.provider_account_id b.provider_account_id
     && Authz_types.Integration_id.equal a.integration_id b.integration_id
     && String.equal a.account_home b.account_home
-  | Captured _, Person_account _ | Person_account _, Captured _ -> false
+  | Unread a, Unread b ->
+    same_client a.unread_client b.unread_client
+    && String.equal a.provider_id b.provider_id
+    && String.equal a.unread_home b.unread_home
+    && Bool.equal a.home_is_declared b.home_is_declared
+    && Option.equal String.equal a.unread_key_file b.unread_key_file
+    && a.why = b.why
+  | Captured _, (Person_account _ | Unread _)
+  | Person_account _, (Captured _ | Unread _)
+  | Unread _, (Captured _ | Person_account _) -> false
 ;;
 
 let account authorized = authorized.account
@@ -225,11 +262,13 @@ let claude_quota_scope (sealed : Runtime_official_account.claude_code sealed) =
       ~key_file:(Runtime_official_account.key_file account)
   | Person_account person ->
     Runtime_quota_window.scope_of_claude_code_home (Some person.account_home)
+  | Unread { unread_home; unread_key_file; _ } ->
+    claude_quota_scope_of_location ~home:unread_home ~key_file:unread_key_file
 ;;
 
 let person_provider_account_id = function
   | Person_account person -> Some person.provider_account_id
-  | Captured _ -> None
+  | Captured _ | Unread _ -> None
 ;;
 
 let publish_host_tool ~base_path ~config_dir =
@@ -298,6 +337,10 @@ type refusal =
       { provider_account_id : Authz_types.Provider_account_id.t
       ; reason : Authz_provider_account.unavailable
       }
+  | Account_unread of
+      { provider_id : string
+      ; why : Runtime_account_fault.unread
+      }
   | Host_account of host_client
 
 let refusal_to_string = function
@@ -362,6 +405,11 @@ let refusal_to_string = function
       "the account %s is not read: %s"
       (Authz_types.Provider_account_id.to_string provider_account_id)
       (Authz_provider_account.unavailable_to_string reason)
+  | Account_unread { provider_id; why } ->
+    Printf.sprintf
+      "nothing can call the account %S: %s"
+      provider_id
+      (Runtime_account_fault.unread_to_string why)
   | Host_account
       (( Api_provider
        | Files_api
@@ -827,6 +875,14 @@ let admit request =
     Error (Not_active user_id)
 ;;
 
+let unread_claim unread =
+  { client = layout_client unread.unread_client
+  ; declared_home = (if unread.home_is_declared then Some unread.unread_home else None)
+  ; key_file = unread.unread_key_file
+  ; asked_names = []
+  }
+;;
+
 let official_claim sealed =
   { client = layout_client (Runtime_official_account.client sealed)
   ; declared_home =
@@ -1020,6 +1076,13 @@ let authorize request = function
   | Person_account person ->
     authorize_person request person
     |> Result.map (fun account -> { account; caller = Personal })
+  | Unread unread ->
+    (* Who asks is judged first, as for every account: a caller it is not for
+       is not told what is wrong with it. *)
+    Result.bind
+      (judge request (unread_claim unread))
+      (fun () ->
+         Error (Account_unread { provider_id = unread.provider_id; why = unread.why }))
 ;;
 
 type host_refusal =
@@ -1243,9 +1306,22 @@ let api_binding_identity sealed =
     (raw_api_config sealed)
 ;;
 
+(* Admission knows the accounts of one service apart by their keys. The name of
+   an account stands for a key it has not got, or two such accounts would be one
+   that declares two numbers. Nothing is sent under it. *)
 let api_admission_allowances entries =
   Llm_provider.Provider_admission.allowances_of_configs
-    (List.map (fun (id, sealed) -> id, raw_api_config sealed) entries)
+    (List.map
+       (fun (id, sealed, without_its_key) ->
+          let config = raw_api_config sealed in
+          match without_its_key with
+          | None -> id, config
+          | Some account ->
+            ( id
+            , { config with
+                Llm_provider.Provider_config.api_key = Llm_provider.Secret.of_string account
+              } ))
+       entries)
 ;;
 
 let same_api_admission_endpoint left right =

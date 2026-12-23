@@ -222,7 +222,7 @@ let test_undated_and_provider_wait () =
     B.note_rate_limit_at ~candidate ~noted_at:10. ~retry_after:(Some seconds);
     B.note_rate_limit_at ~candidate ~noted_at:11. ~retry_after:None;
     let rest_sec ~retry_after = Option.value retry_after ~default:floor in
-    let reading = Runtime_standing.read_scope ~now:at ~key_missing:false ~scope in
+    let reading = Runtime_standing.read_scope ~now:at ~credential:Runtime_standing.Usable ~scope in
     let row, _ = Runtime_standing.runtime ~now:at ~rest_sec reading candidate in
     let wire (t, owner) = t, (match owner with L.By_provider -> "provider" | L.By_masc -> "masc") in
     let check_end = check (option (pair (float 0.) string)) in
@@ -256,7 +256,7 @@ let test_path_release_and_changes () =
   B.note_rate_limit_at ~noted_at:base ~candidate ~retry_after:None;
   Q.note_exhausted ~scope ~resets_at:ends ~source:Q.Provider_quota_refused;
   let release = Standing.path_release ~now:base ~scope ~candidate in
-  let reading = Runtime_standing.read_scope ~now:base ~key_missing:false ~scope in
+  let reading = Runtime_standing.read_scope ~now:base ~credential:Runtime_standing.Usable ~scope in
   let row, _ = Runtime_standing.runtime ~now:base ~rest_sec reading candidate in
   check bool "provider scope wins equal local floor" true (release = Some (ends, L.By_provider));
   check bool "Quotas agrees" true (release = row.st_until);
@@ -266,7 +266,7 @@ let test_path_release_and_changes () =
   Q.note_observed_exhausted_at ~scope ~now:base ~source:Q.Payment_refused;
   B.note_rate_limit_at ~noted_at:base ~candidate ~retry_after:(Some cap);
   let release = Standing.path_release ~now:base ~scope ~candidate in
-  let reading = Runtime_standing.read_scope ~now:base ~key_missing:false ~scope in
+  let reading = Runtime_standing.read_scope ~now:base ~credential:Runtime_standing.Usable ~scope in
   let row, _ = Runtime_standing.runtime ~now:base ~rest_sec reading candidate in
   check bool "local quota wins equal provider rate" true
     (release = Some (base +. cap, L.By_masc) && release = row.st_until);
@@ -306,32 +306,32 @@ let test_consistent_evidence () =
     Option.value retry_after ~default:10.
   in
   let read = Runtime_standing.reader ~now:13. ~rest_sec in
-  let prior = read ~scope ~key_missing:false candidate in
+  let prior = read ~scope ~credential:Runtime_standing.Usable candidate in
   check bool "the answer arrived during the read" false !answer;
   check bool "one row still has the original failure and no later answer" true
     (Option.is_some prior.failed_attempt && Option.is_none prior.last_answered);
   check bool "provider time and later floor come from that observation" true
     (prior.rate_limit = Some (B.Unknown_scope_rate_limit { noted_at = 10.; retry_after = Some 5. })
      && prior.standing.st_until = Some (21., L.By_masc));
-  let next = Runtime_standing.reader ~now:13. ~rest_sec ~scope ~key_missing:false candidate in
+  let next = Runtime_standing.reader ~now:13. ~rest_sec ~scope ~credential:Runtime_standing.Usable candidate in
   check bool "next response sees clearing and answer together" true
     (next.standing.st_state = L.Verified && next.failed_attempt = None && next.rate_limit = None
      && next.last_answered = Some { B.started_at = Some 12.; at = 13. });
   Q.note_observed_exhausted_at ~now:14. ~scope ~source:Q.Payment_refused;
   R.note_refused ~scope ~at:14. R.Credential_rejected;
   let read = Runtime_standing.reader ~now:15. ~rest_sec in
-  let first = read ~scope ~key_missing:false candidate in
+  let first = read ~scope ~credential:Runtime_standing.Usable candidate in
   Q.note_succeeded_at ~scope ~answered_at:15.;
   R.note_answered_at ~scope ~answered_at:15.;
   let sibling = B.create_candidate ~binding:B.Official_client_binding in
-  let second = read ~scope ~key_missing:true sibling in
+  let second = read ~scope ~credential:Runtime_standing.No_key sibling in
   check bool "shared quota evidence" true
     (Option.is_some first.quota_rest && first.quota_rest = second.quota_rest);
   check bool "per-runtime key state, and no call dates a missing key" true
     (first.standing.st_cause = Some L.Cause_credential && first.account_fact_noted_at = Some 14.
      && second.standing.st_cause = Some L.Cause_key_missing && second.account_fact_noted_at = None);
   R.note_refused ~scope ~at:16. R.Every_request_refused;
-  let current = Runtime_standing.reader ~now:16. ~rest_sec ~scope ~key_missing:false sibling in
+  let current = Runtime_standing.reader ~now:16. ~rest_sec ~scope ~credential:Runtime_standing.Usable sibling in
   check bool "a new response sees a refused request without claiming a credential failure" true
     (current.quota_rest = None && current.account_fact_noted_at = Some 16.
      && current.standing.st_cause = Some L.Cause_request)
@@ -351,7 +351,7 @@ let test_a_blocked_account_is_dated_by_the_cause_it_names () =
        Q.reset_for_testing ();
        R.note_answered ~scope;
        List.iter (fun note -> note ()) notes;
-       let reading = Runtime_standing.read_scope ~now:20. ~key_missing:false ~scope in
+       let reading = Runtime_standing.read_scope ~now:20. ~credential:Runtime_standing.Usable ~scope in
        let unseen = { L.st_state = L.Unverified; st_cause = None; st_until = None } in
        let standing = Runtime_standing.account ~now:20. reading [ unseen ] in
        check bool (label ^ ": cause") true
@@ -445,7 +445,7 @@ let test_publish_after_answer () =
   let peer = S.keeper_recorder ~keeper_name:"peer" in
   let other = B.create_candidate ~binding:(B.Http_binding_unavailable "standby") in
   let now = base +. 60. in
-  let reading = Runtime_standing.read_scope ~now ~key_missing:false ~scope in
+  let reading = Runtime_standing.read_scope ~now ~credential:Runtime_standing.Usable ~scope in
   let order candidate =
     Standing.order ~now ~policy:(Standing.Keeper_walk { start = Standing.Fresh_walk_by peer; rest_sec })
       ~quota_scope_of:(fun _ -> None)

@@ -132,6 +132,50 @@ let save ~config ~caller (patch : T.patch_doc) =
       (Store.storage_failure_reason ~via:"slack guest path" ~caller ~outcome:`Saved failure)
 ;;
 
+let refused_files (scan : T.scan_result) =
+  List.map
+    (fun ({ id_or_file; reason; detail = _ } : T.refused_patch) ->
+      { Routes.patch = Filename.basename id_or_file
+      ; reason = T.refused_reason_to_string reason
+      })
+    scan.T.refused_patches
+;;
+
+(* Read as a guest's message and its answer are: a refused file that may hold
+   either cable stops both. *)
+let path_state ~base_path engine_name =
+  let keeper_name = Authz_types.Engine_name.to_string engine_name in
+  let config_root = Store.config_root_of (Workspace.default_config base_path) in
+  let scan, read =
+    Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+      let reads side =
+        Result.is_ok
+          (Patchbay_connector_path.read
+             ~config_root
+             ~keeper_name
+             ~writer:Outside_text_laws.Guest
+             side)
+      in
+      T.scan_dir ~config_root, reads `Message && reads `Answer)
+  in
+  if not read
+  then Routes.Path_unreadable (refused_files scan)
+  else (
+    match Patchbay_runtime.connector_path_shut ~keeper_name scan.T.active_patches with
+    | None -> Routes.Path_open
+    | Some Patchbay_runtime.Connector_path_unread -> Path_unreadable (refused_files scan)
+    | Some Connector_path_not_wired ->
+      (* {!opened} saves no path while a file is refused. *)
+      (match refused_files scan with
+       | [] -> Path_not_wired
+       | files -> Path_unreadable files)
+    | Some (Connector_path_off { patch_id }) -> Path_off { patch_id }
+    | Some (Connector_path_not_vouched { patch_id; reason }) ->
+      if reason = Patchbay_passage.Writer_filtered
+      then Path_writer_filtered { patch_id }
+      else Path_not_vouched { patch_id })
+;;
+
 let opened ~base_path ~zone ~author engine_name =
   let keeper_name = Authz_types.Engine_name.to_string engine_name in
   let* caller = saver ~zone ~author engine_name in

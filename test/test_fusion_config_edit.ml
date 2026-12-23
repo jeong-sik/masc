@@ -572,6 +572,53 @@ let test_a_seat_already_broken_on_disk_does_not_block_other_saves () =
     check string "file untouched" before (read path))
 ;;
 
+(* The key file of [keyless] is gone and only a seat of Fusion calls the
+   account. The strict load of the fixture goes through, because no chat waits
+   for it. With Fusion off nobody calls the account and the table goes without
+   it, but the seat still names what the file declares, so the save that turns
+   Fusion off goes through too. *)
+let test_fusion_turns_off_with_a_seat_on_an_account_without_its_key () =
+  with_config
+    ~more:
+      {|
+[providers.keyless]
+protocol = "openai-compatible-http"
+endpoint = "http://127.0.0.1:9/v1"
+
+[providers.keyless.credentials]
+type = "file"
+path = "/nowhere/no-such-key"
+
+[models.gone]
+max-context = 200000
+
+[keyless.gone]
+
+[fusion.presets.solo]
+panel = ["stub"]
+judge = "keyless.gone"
+panel_system_prompt = "Answer."
+judge_system_prompt = "Judge."
+|}
+    (fun path ->
+       let called () =
+         List.map
+           (fun (at_fault : Runtime_account_admission.at_fault) ->
+              at_fault.provider.id, at_fault.called)
+           (Runtime.accounts_passed_over ())
+       in
+       check (list (pair string bool)) "a seat of Fusion calls it" [ "keyless", true ] (called ());
+       (match
+          apply path (Masc.Fusion_config_edit.Set_settings { Fusion_config_writer.enabled = false })
+        with
+        | Ok _ -> ()
+        | Error error ->
+          failf "turning Fusion off: %s" (Masc.Fusion_config_edit.error_message error));
+       check bool "Fusion is off in the file" true
+         (contains (read path) "[fusion]\nenabled = false\n");
+       check (list (pair string bool)) "nobody calls it any more" [ "keyless", false ] (called ()))
+;;
+
 (* A run trims a seat before it resolves it, so a padded seat names the route
    too: the rename rewrites it and the remove refuses on it. The refusal is
    the server's own sentence, pinned here word for word. *)
@@ -742,6 +789,8 @@ let () =
             test_a_raw_save_is_refused_while_a_seat_names_the_removed_order
         ; test_case "a seat already broken on disk does not block other saves" `Quick
             test_a_seat_already_broken_on_disk_does_not_block_other_saves
+        ; test_case "Fusion turns off with a seat on an account without its key" `Quick
+            test_fusion_turns_off_with_a_seat_on_an_account_without_its_key
         ; test_case "the Fusion and lane checks see the same seats" `Quick
             test_fusion_and_lane_checks_see_the_same_seats
         ] )

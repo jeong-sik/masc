@@ -1935,12 +1935,13 @@ status: reference
 : DOS Lane 기계의 시간을 움직일 수 있는 한 참가자의 차례. 참가자는 Keeper,
   운영자(`Admin`), 유효한 공유 DOS 플레이 초대(`Player`)의 이름으로 구분된다.
   쥔 참가자만 기계의 시간을 움직인다. 다른 참가자의 시간 이동 요청은 거절되지만
-  화면은 볼 수 있다.
+  화면은 볼 수 있다. 누가 움직일 수 있는지와 누가 떠났는지는 Rocq 로 증명한
+  [`machine_pad`](../../proofs/machine_pad/) 규칙이 정한다.
   `masc_dos_pass`로 Keeper에게 넘기면 보드 글이 그 Keeper를 @멘션해 깨운다.
   모든 요청이 자격증명을 실어야 하는 환경(인증 켜짐·토큰 필수)에서는 기계 앞에
   앉은 이름(`Play_seat.hand_to`가 돌려주는 Keeper·운영자·만료되지 않은 초대)에게만
   넘길 수 있고, 다른 이름은 아무 일도 일어나기 전에 거절된다. 그 목록을 읽지 못하면
-  `Seats_unknown`으로 거절한다. 이름을 스스로 적을 수 있는 환경에는 목록이 없어
+  `Not_known`으로 거절한다. 이름을 스스로 적을 수 있는 환경에는 목록이 없어
   넘김이 그대로 통과한다.
   - **단일 자격증명 트랜잭션 직렬화 (Credential Admission Serialization)**: 인계 대상
     적격성 확인(`Play_seat.hand_to`), 이탈한 조종자 해제(`Keeper_machine_controller_authority.holder_left`),
@@ -1963,6 +1964,7 @@ status: reference
   [Play_seat.participants](../../lib/play/play_seat.mli) ·
   [Play_seat.hand_to](../../lib/play/play_seat.mli) ·
   [Machine_addon_host.call](../../lib/machine_addon_host.mli) ·
+  [Machine_pad_laws](../../lib/machine_pad_laws/machine_pad_laws.mli) ·
   [Keeper_machine_controller_authority.holder_left](../../lib/keeper/keeper_machine_controller_authority.mli)
 
 **Shared DOS Play Invite (공유 DOS 플레이 초대)**
@@ -2429,6 +2431,15 @@ status: reference
     빈칸을 더하면 쓰기 전에 거절하고(`Exact_slot_body_deadlines_absent`), 파일에 이미 있던
     빈칸은 막지 않는다. CLI 슬롯에는 해당하지 않는다
     (#38849).
+  - **지나간 계정 (`accounts_passed_over`)**: 키 파일을 읽지 못하거나 Codex 홈의 `config.toml` 을
+    쓰지 못해 아무도 부를 수 없는 계정과, 주소가 내부 작업의 registry 가 받는 꼴이 아닌 계정.
+    부팅은 막지 않고 그 계정만 지나간다. 주소만 틀린 계정은 대화에는 답하고 내부 작업만
+    지나간다. 계정마다 WARN 한 줄을 남기고 startup report 에 설정 경로와 까닭을 올린다. 저장이
+    그런 계정을 새로 부르게 하면(새로 적거나, 켜거나, 순서에 넣으면) 거절하고
+    (`Accounts_unusable`), 파일이 이미 부르던 것은 다른 저장을 막지 않는다. 배포 전 검사는
+    파일이 부르는 계정 가운데 하나라도 그러면 거절한다. 순서, 배정, 기본, 미디어 자리, 내부
+    작업, Fusion 자리 어디서도 안 부르는 계정은 로그와 목록에만 남고(`called = false`) 저장도
+    배포도 막지 않는다.
   - **건너뛴 칸 (`steps_passed_over`)**: 순서, 내부 작업, 미디어 자리에 적힌 칸 가운데 이
     서버가 부를 수 없는 것. 창을 아무도 모르는 모델, 모델이 안 받는 추론 강도, 그 작업을
     못 하는 모델이 그렇다. 부팅은 막지 않고 그 칸만 지나가며, 칸마다 WARN 한 줄을 남기고

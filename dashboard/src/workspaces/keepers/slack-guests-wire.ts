@@ -20,8 +20,31 @@ export interface SlackInvitation {
   readonly expiresAtMs: number
 }
 
+/** Someone let in before the current owner registration. The app answers them only after a new invitation. */
+export interface SlackFormerGuest {
+  readonly grantId: string
+  readonly teamId: string
+  readonly slackUserId: string
+}
+
+export interface RefusedPatchFile {
+  readonly patch: string
+  readonly reason: string
+}
+
+/** Whether the patches let an invited guest's request reach the Keeper. */
+export type SlackGuestPath =
+  | { readonly state: 'open' | 'not_wired' }
+  | { readonly state: 'off' | 'writer_filtered' | 'not_vouched'; readonly patchId: string }
+  | { readonly state: 'unreadable'; readonly files: readonly RefusedPatchFile[] }
+
 export interface SlackGuests {
   readonly owner: SlackOwner
+  /** Read by the owner alone. */
+  readonly guestPath: SlackGuestPath | null
+  readonly formerGuests: readonly SlackFormerGuest[]
+  /** How many there are, which an unregistered owner reads too. */
+  readonly formerGuestCount: number
   readonly grants: readonly SlackGuestGrant[]
   readonly invitations: readonly SlackInvitation[]
 }
@@ -89,6 +112,44 @@ function decodeInvitation(row: Record<string, unknown>): SlackInvitation {
   return { invitationId, issuedAtMs, expiresAtMs }
 }
 
+function decodeGuestPath(raw: unknown): SlackGuestPath {
+  if (!isRecord(raw)) throw new Error('Invalid guest path')
+  switch (raw.state) {
+    case 'open':
+    case 'not_wired':
+      return { state: raw.state }
+    case 'off':
+    case 'writer_filtered':
+    case 'not_vouched': {
+      const patchId = nonEmptyString(raw.patch_id)
+      if (!patchId) throw new Error('Missing patch of the guest path')
+      return { state: raw.state, patchId }
+    }
+    case 'unreadable':
+      if (!Array.isArray(raw.files)) throw new Error('Missing refused patches')
+      return {
+        state: 'unreadable',
+        files: raw.files.map((file: unknown) => {
+          const patch = isRecord(file) ? nonEmptyString(file.patch) : null
+          const reason = isRecord(file) ? nonEmptyString(file.reason) : null
+          if (!patch || !reason) throw new Error('Invalid refused patch')
+          return { patch, reason }
+        }),
+      }
+    default:
+      throw new Error('Unknown guest path state')
+  }
+}
+
+function decodeFormerGuests(raw: unknown): readonly SlackFormerGuest[] {
+  if (!Array.isArray(raw)) throw new Error('Invalid former guests')
+  return raw.map((row: unknown) => {
+    const grantId = isRecord(row) ? nonEmptyString(row.grant_id) : null
+    if (!isRecord(row) || !grantId) throw new Error('Invalid former guest')
+    return { grantId, ...account(row) }
+  })
+}
+
 export function decodeSlackGuests(raw: unknown): SlackGuests {
   if (!isRecord(raw) || !Array.isArray(raw.grants)) throw new Error('Invalid Slack guests payload')
   const owner = decodeOwner(raw.owner)
@@ -116,7 +177,14 @@ export function decodeSlackGuests(raw: unknown): SlackGuests {
       : null
     return { grantId, ...account(row), displayName, revocationPending: row.revocation_pending }
   })
-  return { owner, grants, invitations }
+  // Another person's registration sends none of the three.
+  const formerGuests = raw.former_guests === undefined ? [] : decodeFormerGuests(raw.former_guests)
+  const formerGuestCount = raw.former_guest_count ?? 0
+  if (typeof formerGuestCount !== 'number' || !Number.isSafeInteger(formerGuestCount) || formerGuestCount < 0) {
+    throw new Error('Invalid former guest count')
+  }
+  const guestPath = raw.guest_path === undefined ? null : decodeGuestPath(raw.guest_path)
+  return { owner, guestPath, formerGuests, formerGuestCount, grants, invitations }
 }
 
 export function decodeSlackGuestCode(raw: unknown): SlackGuestCode {

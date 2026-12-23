@@ -22,3 +22,11 @@ val open_path
     Nothing is saved, and the reason is logged, when a patch was refused: it
     may be the one that wires the path, with a reviewer the template would
     pass by. *)
+
+val path_state
+  :  base_path:string
+  -> Authz_types.Engine_name.t
+  -> Slack_guest_routes.path_state
+(** How the Keeper's guest path stands by the patches on disk and the accounts
+    now. A file that was refused is named when it may hold the path, or when
+    it would keep {!open_path} from saving one. *)

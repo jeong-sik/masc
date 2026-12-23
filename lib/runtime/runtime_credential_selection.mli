@@ -20,11 +20,12 @@ type materialized = private
 
 val materialize :
   provider_id:string -> requires_api_key:bool option ->
-  credential:Runtime_schema.credential option -> (materialized, string) result
+  credential:Runtime_schema.credential option -> materialized
 (** [None] for [requires_api_key] means the selected provider has no catalog
-    declaration. Missing Env/Inline values remain representable for runtime
-    missing-auth projection; invalid File credentials fail materialization.
-    Env aliases are selected together with their value, once. *)
+    declaration. A credential that gives no value is an empty key here, so the
+    account stays in the runtime table and only its own calls are refused. Of a
+    file, {!unread} says why. Env aliases are selected together with their
+    value, once. *)
 
 val current_quota_scope :
   provider_id:string -> Runtime_schema.credential option -> Runtime_quota_window.scope
@@ -34,6 +35,10 @@ val current_quota_scope :
 val provider_id : admission -> string
 val requirement : admission -> requirement
 val quota_scope : admission -> Runtime_quota_window.scope
+
+val unread : admission -> Runtime_api_key_file.read_error option
+(** Why the declared key file gave no key. [None] for a file that did, and for
+    every other credential. *)
 
 (** Non-secret credential admission for a person-owned HTTP API key account.
     Reads no key file, environment variable, or operator declaration at

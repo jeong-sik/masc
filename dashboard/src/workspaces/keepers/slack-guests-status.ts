@@ -1,0 +1,70 @@
+import { refusedReasonLabel } from '../lanes/patchbay-refused-reason'
+import type { SlackGuestPath, SlackGuests } from './slack-guests-wire'
+
+export interface SlackGuestStatus {
+  readonly tone: 'ok' | 'warn'
+  /** Whom the app answers now. */
+  readonly now: string
+  /** The one thing to do next, or null when nothing is left to do. */
+  readonly next: string | null
+}
+
+const reinvite = (count: number) =>
+  count === 0 ? '' : ` 전에 허락한 ${count}명은 등록한 뒤 다시 초대해야 합니다.`
+
+/** What stops guests at the patches, and what opens them. Null when they pass. */
+function shutPath(path: SlackGuestPath | null): string | null {
+  if (path === null) return null
+  switch (path.state) {
+    case 'open':
+    // The active-owner branch handles missing paths with existing guests.
+    case 'not_wired':
+      return null
+    case 'off':
+      return `패치베이에서 패치 ${path.patchId}를 켜세요. 꺼져 있어서 손님 말이 Keeper에 닿지 않습니다.`
+    case 'writer_filtered':
+      return `패치베이에서 패치 ${path.patchId}의 받는 케이블과 답장 케이블을 확인하세요. 작성자 조건에 초대한 손님이 빠져 있습니다.`
+    case 'not_vouched':
+      return `패치베이에서 패치 ${path.patchId}의 주인과 게이트를 확인하세요. 지금은 이 Keeper의 손님 말을 통과시키지 않습니다.`
+    case 'unreadable': {
+      const files = path.files.map(file => `${file.patch}(${refusedReasonLabel(file.reason)})`).join(', ')
+      return files === ''
+        ? '패치를 읽지 못했습니다. 잠시 뒤에 새로 읽기를 누르세요.'
+        : `서버가 읽지 못한 패치가 있습니다: ${files}. 패치베이의 「설정 오류」를 보고 고치세요. 고칠 때까지 손님 말과 새 초대가 막힙니다.`
+    }
+  }
+}
+
+export function slackGuestStatus(guests: SlackGuests): SlackGuestStatus {
+  const { owner, formerGuestCount: former } = guests
+  const nobody = '아무에게도 답하지 않습니다.'
+  switch (owner.state) {
+    case 'unregistered':
+      return { tone: 'warn', now: nobody, next: `아래에서 주인을 등록하세요.${reinvite(former)}` }
+    case 'suspended':
+      return { tone: 'warn', now: nobody, next: `처음 등록한 Slack 계정으로 주인을 다시 등록하세요.${reinvite(former)}` }
+    case 'app_changed':
+      return { tone: 'warn', now: nobody, next: '바뀐 앱에 주인을 다시 등록하세요. 손님은 그 뒤에 다시 초대합니다.' }
+    case 'workspace_changed':
+      return { tone: 'warn', now: nobody, next: `주인을 등록한 워크스페이스(${owner.teamId})에 설치한 앱을 연결하세요. 기존 초대와 손님은 취소할 수 있습니다.` }
+    case 'disconnected':
+      return { tone: 'warn', now: nobody, next: 'Slack 앱 연결을 확인할 수 없습니다. 앱을 다시 연결하고 새로 읽기를 누르세요. 기존 초대와 손님은 취소할 수 있습니다.' }
+    case 'another':
+      return { tone: 'ok', now: '다른 사람이 Slack 주인으로 등록되어 있습니다. 그 주인과 초대한 손님에게만 답합니다.', next: null }
+    case 'active': {
+      const invited = guests.grants.filter(grant => !grant.revocationPending).length
+      if (guests.guestPath?.state === 'not_wired' && invited > 0) {
+        return {
+          tone: 'warn',
+          now: '주인에게만 답합니다.',
+          next: '패치베이에서 손님 배선을 복구하거나 손님 코드를 발급해 새 배선을 만드세요.',
+        }
+      }
+      const shut = shutPath(guests.guestPath)
+      if (shut !== null) return { tone: 'warn', now: '주인에게만 답합니다.', next: shut }
+      const now = invited === 0 ? '주인에게만 답합니다.' : `주인과 손님 ${invited}명에게 답합니다.`
+      if (former > 0) return { tone: 'warn', now, next: `전에 허락한 ${former}명에게 새 코드를 보내 다시 초대하세요.` }
+      return { tone: 'ok', now, next: invited === 0 ? '다른 사람도 쓰게 하려면 손님 코드를 만들어 보내세요.' : null }
+    }
+  }
+}

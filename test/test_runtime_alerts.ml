@@ -92,6 +92,7 @@ let cause_name = function
   | Server_runtime_alerts.Credential_rejected -> "credential_rejected"
   | Every_request_refused -> "every_request_refused"
   | Key_unreadable -> "key_unreadable"
+  | Home_unusable -> "home_unusable"
 ;;
 
 let current_alerts ~config =

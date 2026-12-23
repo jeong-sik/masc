@@ -569,6 +569,12 @@ val load_resolver_snapshot
   -> unit
   -> (resolver_snapshot, resolver_snapshot_error) result
 
+(** What [load_resolver_snapshot] refuses in the base URL and the request path
+    of a binding. One such target costs the caller the whole snapshot, so a
+    deployment asks this of a binding before it declares it. A model name that
+    makes no Gemini path is refused there too and not said here. *)
+val binding_address_error : Provider_config.t -> resolver_endpoint_error option
+
 val resolver_catalog_generation : resolver_snapshot -> catalog_generation
 val resolver_catalog_evidence : resolver_snapshot -> catalog_evidence
 val resolver_rejected_target_bindings

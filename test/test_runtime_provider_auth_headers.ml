@@ -1062,42 +1062,48 @@ let test_runtime_adapter_file_credentials () =
       ; egress_allowlists = []; lsp_servers = []
       }
     in
-    provider_config_for_binding cfg runpod_binding
+    match
+      Runtime_adapter.materialize_provider_binding
+        ~construction:(Runtime_adapter.create_construction ()) cfg runpod_binding
+    with
+    | Ok selected -> selected
+    | Error message -> failf "the binding did not materialize: %s" message
   in
   let reject path expected =
-    match materialize path with
-    | Ok _ -> fail "unavailable credential unexpectedly materialized"
-    | Error message -> check string "safe credential error" expected message
+    let selected = materialize path in
+    check bool "the binding has no key" true
+      (Llm_provider.Secret.is_empty selected.provider_config.api_key);
+    check (option string) "and says why" (Some expected)
+      (Runtime_credential_selection.unread selected.credential_admission
+       |> Option.map Runtime_api_key_file.read_error_to_string)
   in
   Fun.protect
     ~finally:(fun () ->
       List.iter (fun file -> if Sys.file_exists file then Sys.remove file) [ link; path ];
       Unix.rmdir directory)
     (fun () ->
-      reject path "API credential file is missing";
+      reject path "the API key file is missing";
       let write value =
         let channel = open_out_gen [ Open_wronly; Open_creat; Open_trunc ] 0o600 path in
         Fun.protect ~finally:(fun () -> close_out channel)
           (fun () -> output_string channel value)
       in
       write "  fixture-secret-token\n";
-      (match materialize path with
-       | Error message -> failf "file credential failed: %s" message
-       | Ok config ->
-         check string "file key reaches provider authentication" "fixture-secret-token"
-           (Llm_provider.Secret.header_value config.api_key);
-         check int "secret not duplicated in headers" 0
-           (normalized_header_count "Authorization" config.headers));
+      let config = (materialize path).provider_config in
+      check string "file key reaches provider authentication" "fixture-secret-token"
+        (Llm_provider.Secret.header_value config.api_key);
+      check int "secret not duplicated in headers" 0
+        (normalized_header_count "Authorization" config.headers);
       Unix.chmod path 0o644;
-      reject path "API credential file must be owned by the current user and private";
+      reject path "the API key file must be owned by the current user and private";
       Unix.chmod path 0o600;
       Unix.symlink path link;
-      reject link "API credential file could not be read as an owned regular file";
+      reject link "the API key file could not be read as an owned regular file";
       write {|{"access_token":"fixture-secret-token"}|};
-      reject path "API credential file must contain a raw API key, not a JSON credential document";
+      reject path "the API key file does not hold one raw API key";
       write " \n";
-      reject path "API credential file is empty";
-      reject "relative-secret-path" "API credential file must use an absolute path")
+      reject path "the API key file does not hold one raw API key";
+      reject "relative-secret-path" "the API key file must use an absolute path")
 
 let test_runtime_adapter_keeps_auth_out_of_headers () =
   let cfg =
@@ -4113,10 +4119,10 @@ let test_dispatch_auth_selected_file_is_not_reopened () =
       let selected_scope = Runtime_quota_window.scope_of_credential ~provider_id:provider.id provider.credentials in
       check bool "quota still belongs to the selected file reference" true
         (Runtime_quota_window.scope_equal selected_scope (Runtime_instance.quota_scope_of_runtime runtime));
-      match Runtime_adapter.materialize_credentials ~provider_id:provider.id
-          ~credential:provider.credentials with
-      | Error _ -> ()
-      | Ok _ -> fail "fresh selection cannot load the removed credential file")
+      let fresh = Runtime_adapter.materialize_credentials ~provider_id:provider.id
+          ~credential:provider.credentials in
+      check bool "a fresh selection finds no key in the removed credential file" true
+        (Option.is_some (Runtime_credential_selection.unread fresh.admission)))
 
 let check_selected_dashboard_probe ?declared_auth_kind ?hidden ?credential_required ?auth_present
     ~authorization runtime =
@@ -4184,10 +4190,10 @@ let test_dashboard_probe_does_not_reopen_selected_file () =
       Unix.unlink path;
       check_selected_dashboard_probe
         ~authorization:(Some "Bearer fixture-selected-probe-file-key") original;
-      match Runtime_adapter.materialize_credentials ~provider_id:provider.id
-          ~credential:provider.credentials with
-      | Error _ -> ()
-      | Ok _ -> fail "fresh credential selection must not load a deleted File")
+      let fresh = Runtime_adapter.materialize_credentials ~provider_id:provider.id
+          ~credential:provider.credentials in
+      check bool "a fresh selection finds no key in the deleted file" true
+        (Option.is_some (Runtime_credential_selection.unread fresh.admission)))
 
 let test_dashboard_probe_respects_selected_requirement () =
   with_snapshot_auth_catalog Snapshot_api_key (fun () ->

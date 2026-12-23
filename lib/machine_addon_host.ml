@@ -15,8 +15,8 @@ let pass_target arguments =
   Machine_controller_contract.pass_target arguments
     ~parse:(fun name -> Validation.Id_shape.parse name |> Result.map (fun _ -> name))
 
-(* The Play seat lock is held from the first fact read to the end of the call,
-   so nobody leaves or arrives in between. *)
+(* The Play seat lock is held from the first fact read until the worker has
+   answered, so a seat cannot leave in between. *)
 let mediation ~config ~principal ~participation ~arguments ~handoff ~release_controller:_ ~snapshot ~invoke =
   let caller = match principal with
     | Lane_addon_call_context.Operator | Anonymous -> None
@@ -26,7 +26,7 @@ let mediation ~config ~principal ~participation ~arguments ~handoff ~release_con
     | Ok holder -> Pad.Seen holder
     | Error detail -> Pad.Unseen detail in
   let admitted = Play_participation.with_lock ~base_path:config.Workspace.base_path (fun lock ->
-    match Pad.admit (Authority.eyes ~lock ~config) participation caller ask look with
+    match Pad.check (Authority.eyes ~lock ~config) participation caller ask look with
     | Pad.Refuse why -> Error (refusal why)
     | Pad.Send word -> invoke (Some (Lane_addon_call_context.Controller word))) in
   match admitted with

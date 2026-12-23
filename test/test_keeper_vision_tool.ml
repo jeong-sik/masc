@@ -476,6 +476,22 @@ supports-image-input = false
 supports-multimodal-inputs = false
 |}
 
+(* Only [p1] reads images, and no order and no seat names it. *)
+let unnamed_vision_runtime_toml =
+  no_image_runtime_toml ^ {|
+[providers.p1]
+protocol = "ollama-http"
+endpoint = "https://p1.example/v1"
+
+[models.vision-a]
+max-context = 4096
+
+[models.vision-a.capabilities]
+supports-image-input = true
+
+[p1.vision-a]
+|}
+
 let init_runtime_or_fail path =
   match Runtime.init_default ~config_path:path with
   | Ok () -> ()
@@ -1144,6 +1160,44 @@ key = "VISION_SHARED_TEST_KEY"
               (reset >= before +. seconds && reset <= after +. seconds)
           | None,Some _ | Some _,None -> Alcotest.fail "typed quota reset was invented or lost")
           [None;Some 180.0]))
+
+(* The image is not sent without the key of the account: the next account reads
+   it. When the seat names that account alone, or no order and no seat names it
+   and no other account reads images, the answer says why nobody does. *)
+let test_vision_goes_past_an_account_without_its_key () =
+  with_vision_standing (fun ~a:_ ~b:_ ~run ->
+    let path = match !runtime_config_stack with
+      | path::_ -> path | [] -> Alcotest.fail "missing fixture config" in
+    let called = ref [] in
+    let complete ~sw:_ ~net:_ ~clock:_ ~config ~messages:_ ?tools:_ () =
+      called := config.Llm_provider.Provider_config.model_id :: !called;
+      Ok (ok_response "the next account answered") in
+    let without_its_key = {|
+[providers.p1.credentials]
+type = "file"
+path = "/nowhere/no-such-key"
+|} in
+    let run_on settings =
+      write_file path settings;
+      (match Runtime.init_default_degraded_report ~config_path:path with
+       | Ok (Runtime.Initialized | Initialized_degraded _) -> ()
+       | Error error -> Alcotest.fail (Runtime.strict_init_error_to_string error));
+      run complete in
+    (match run_on (vision_failover_runtime_toml ^ without_its_key) with
+     | Vt.Vo_ok _ -> ()
+     | _ -> Alcotest.fail "the next account did not read the image");
+    List.iter (fun (settings, said) ->
+      match run_on settings with
+      | Vt.Vo_no_runtime why ->
+        Alcotest.(check bool) ("the answer says why: " ^ why) true
+          (String_util.contains_substring why said)
+      | _ -> Alcotest.fail "the account without its key was asked to read the image")
+      [ ( vision_failover_runtime_toml ^ without_its_key
+          ^ "[runtime.media]\nvision_reader = { service = \"p1\", model = \"vision-a\" }\n"
+        , "cannot: the API key file is missing" )
+      ; ( unnamed_vision_runtime_toml ^ without_its_key
+        , "nothing can call these accounts: p1: the API key file is missing" ) ];
+    Alcotest.(check (list string)) "nobody is asked without a key" ["vision-b"] !called)
 
 let test_vision_inflight_rate_stays_on_frozen_candidate () =
   with_vision_standing (fun ~a ~b:_ ~run ->
@@ -3064,6 +3118,7 @@ let run_candidate_standing () =
   test_vision_dispatch_reads_existing_candidate_rate ();
   test_vision_typed_quota_and_candidate_rate_have_distinct_scope ();
   test_vision_inflight_rate_stays_on_frozen_candidate ();
+  test_vision_goes_past_an_account_without_its_key ();
   test_vision_every_runtime_held_answers_held ();
   test_vision_held_runtime_is_not_called_by_any_path ()
 

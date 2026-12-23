@@ -130,6 +130,9 @@ type call_page =
   ; until : float
   ; entries : Yojson.Safe.t list
   ; truncated : bool
+  ; clock_reversed : bool
+        (** The log closed the turn before it opened. Its span may miss
+            calls even if every row in the span fits the page. *)
   }
 
 val read_calls :

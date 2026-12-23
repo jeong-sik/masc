@@ -53,6 +53,7 @@ let read ~config ~scope ~keeper_name ~limit selection =
     let* found = available (Keeper_connector_turns.read_calls ~config ~keeper_name ~turn_ref ~limit) in
     (match found with
      | None -> Error Missing_turn
-     | Some { from; until; entries; truncated } ->
-       Ok (bounded ~from ~until ~truncated entries [ "scope", `String "turn" ]))
+     | Some { from; until; entries; truncated; clock_reversed } ->
+       Ok (bounded ~from ~until ~truncated entries
+             [ "scope", `String "turn"; "clock_reversed", `Bool clock_reversed ]))
 ;;

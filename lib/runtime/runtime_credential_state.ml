@@ -52,11 +52,11 @@ let of_runtime (rt : Runtime_instance.t) : t =
     if Runtime_execution.is_person_execution rt.execution
     then Person_scoped
     else (
-      (* [Runtime_adapter.claude_code_execution] already validated and captured
-         [File] keys at load time via [Runtime_official_account.capture_on_key];
-         avoid re-statting the live file on every read. *)
+      (* [Runtime_adapter.claude_code_execution] read the [File] key at load
+         time and kept what it found, so the live file is not read again here. *)
       match rt.provider.credentials with
-      | Some (Runtime_schema.File _) -> Configured
+      | Some (Runtime_schema.File _) ->
+        if Option.is_none (Runtime_instance.unread rt) then Configured else Missing
       | Some (Runtime_schema.Env env_key) ->
         if Option.fold ~none:false ~some:(fun v -> String.trim v <> "") (Sys.getenv_opt env_key)
         then Configured
@@ -101,4 +101,24 @@ let key_missing = function
   | Not_required
   | Client_managed
   | Person_scoped -> false
+;;
+
+let home_unread (runtime : Runtime_instance.t) =
+  match Runtime_instance.unread runtime with
+  | Some (Runtime_account_fault.Home_config (_ : string)) -> true
+  | Some (Key_file (_ : Runtime_api_key_file.read_error)) | None -> false
+;;
+
+let for_standing state runtimes : Runtime_standing.declared_credential =
+  if key_missing state
+  then No_key
+  else if List.exists home_unread runtimes
+  then No_login
+  else Usable
+;;
+
+let why_not_callable (runtime : Runtime_instance.t) =
+  match Runtime_instance.unread runtime with
+  | Some unread -> Some (Runtime_account_fault.unread_to_string unread)
+  | None -> if key_missing (of_runtime runtime) then Some "its account has no key" else None
 ;;

@@ -13,7 +13,11 @@ type account_cause =
   | Every_request_refused
       (** the smallest request was refused too: a spend-limit 400 lands here,
           a single malformed request does not *)
-  | Key_unreadable  (** the account's configured key cannot be read *)
+  | Key_unreadable
+      (** there is no key for the account: the settings declare none, or the one
+          they declare cannot be read *)
+  | Home_unusable
+      (** MASC cannot use the [config.toml] of the account's Codex home *)
 
 type alert =
   | Account_needs_person of
@@ -55,18 +59,20 @@ val current : config:Workspace.config -> now:float -> (alert list, unread) resul
 (** The alerts that hold at [now]: account alerts by scope id, then
     assignment alerts by assignment id.
 
-    An account is configured when a runtime uses it. Its key counts as
-    unreadable when {!Runtime_credential_state.key_missing} says so; otherwise
-    {!Runtime_credential_refusal.held_for_person} names its cause. A missing
-    key is named first: a refusal held from before is about the key that is
-    gone, and it still clears only when a call is answered.
+    An account is configured when a runtime uses it. What the configuration
+    says of its credential
+    ({!Runtime_accounts_view.account.declared_credential}) is named first; for
+    a usable one {!Runtime_credential_refusal.held_for_person} names the cause.
+    A refusal held from before is about the key that is gone, and it still
+    clears only when a call is answered.
 
     An assignment is read for the operator Keepers the server is running
     ({!Keeper_registry.is_running}); a stopped Keeper does not dispatch. A
     Keeper's start, stop or restart wakes no reader: the list a reader reads
     then counts it, and the server's notice of the change waits for the next
-    rest, commit or stated release. A key file removed or restored with no
-    commit is read the same way. *)
+    rest, commit or stated release. A key file and a Codex home are read when
+    the runtime table is loaded, so one repaired with no commit counts from the
+    next load on. *)
 
 val equal : alert -> alert -> bool
 

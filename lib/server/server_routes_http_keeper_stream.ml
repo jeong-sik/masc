@@ -4263,6 +4263,7 @@ let caller_refusal_kind : Runtime_account_access.refusal -> Server_keeper_chat_p
   | Runtime_account_access.Account_key_unusable _
   | Runtime_account_access.Home_asks_for_environment _
   | Runtime_account_access.Account_unavailable _
+  | Runtime_account_access.Account_unread _
   | Runtime_account_access.Host_account _ ->
     Turn_not_allowed
 ;;

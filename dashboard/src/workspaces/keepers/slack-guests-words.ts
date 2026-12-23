@@ -27,8 +27,8 @@ export const SLACK_GUEST_WORDS = Object.freeze({
     '앱을 설치한 워크스페이스의 내 Slack 계정으로 이 Keeper의 앱에 DM을 엽니다.',
     '코드만 붙여 넣어 보냅니다. 앱이 등록됐다고 답하면 끝입니다.',
   ]),
-  ownerCodeUntil: (time: string) => `${time}까지 한 번 쓸 수 있습니다. 등록되면 이 카드가 바뀝니다. 바뀌지 않으면 새로 읽기를 누르세요.`,
-  ownerCodeWarning: '이 코드를 보낸 Slack 계정이 주인이 됩니다. 채널에 올리거나 다른 사람에게 전달하지 마세요. 로그아웃하면 쓸 수 없습니다.',
+  ownerCodeUntil: (time: string) => `${time}까지 한 번 쓸 수 있습니다. 등록되면 이 카드가 바뀝니다. 바뀌지 않으면 새로 읽기를 누르세요. 앱이 등록하지 못했다고 답했다면 이 코드는 끝났으니 새 코드를 만드세요.`,
+  ownerCodeWarning: '이 코드를 보낸 Slack 계정이 주인이 됩니다. 채널에 올리거나 다른 사람에게 전달하지 마세요. 다른 곳에 올렸다면 새 코드를 만들어 이 코드를 버리세요. 로그아웃하면 쓸 수 없습니다.',
   takeCode: '손님 코드 만들기',
   takeAnotherCode: '새 코드 만들기',
   takingCode: '코드를 만드는 중…',
@@ -52,6 +52,26 @@ export const SLACK_GUEST_WORDS = Object.freeze({
   revoking: '취소하는 중…',
   revoked: 'Slack 손님 허락을 취소했습니다.',
   close: '닫기',
+  nowTitle: '지금 답하는 사람',
+  nextTitle: '다음에 할 일',
+  formerGuests: '다시 초대할 사람',
+  formerHint: '주인을 등록하기 전에 허락한 사람입니다. 지금은 답을 받지 못합니다. 새 코드를 보내 다시 초대하세요.',
+  formerPill: '다시 초대 필요',
+  formerRemove: '목록에서 지우기',
+  copyInvitation: '초대 문구 복사',
+  invitationCopied: '초대 문구를 복사했습니다. 초대할 사람에게 붙여 넣어 보내세요.',
+  invitationLead: '초대 문구에는 코드와 쓰는 방법이 들어 있습니다. 앱 이름이 Keeper 이름과 다르면 붙여 넣은 뒤 고쳐 주세요.',
+  invitationText: (keeper: string, code: string, time: string) => [
+    `Slack에서 ${keeper} 앱과 대화할 수 있게 초대해요.`,
+    '',
+    `1. Slack 검색창에서 ${keeper} 앱을 찾아 DM을 열어 주세요.`,
+    '2. 아래 코드만 복사해서 그대로 보내 주세요.',
+    '',
+    code,
+    '',
+    '손님이 됐다는 답이 오면 끝이에요. 그다음부터는 DM이나 채널 멘션으로 말을 걸면 돼요.',
+    `코드는 ${time}까지 한 번만 쓸 수 있어요. 다른 사람에게 전달하지 말아 주세요.`,
+  ].join('\n'),
 })
 
 /** What the card was doing when a request failed. */
@@ -85,6 +105,10 @@ const PATCHES_REFUSED_CODE = 'guest_path_patches_refused'
 const PATCHES_REFUSED =
   '읽지 못한 패치에 이 Keeper의 손님 길이 있을 수 있습니다. 패치베이의 「설정 오류」에 나온 패치를 고친 뒤 다시 해 보세요.'
 
+/** The server's code for a removal that ended the named grant and not the
+ *  account's older ones. Naming the same grant again finds nothing. */
+const OLDER_GRANTS_LEFT_CODE = 'slack_guest_older_grants_left'
+
 /** The owner's next read depends on the receipt, never on the wording.
  * A fresh list can show the resulting state but cannot identify which
  * reference belongs to an issuance whose answer was lost. */
@@ -98,6 +122,9 @@ export function guestChangeFailure(act: Exclude<SlackGuestAct, 'read'>, error: A
       case 'guest_invitation_reference_failed':
         return { reload: false, message: '초대 관리 ID를 만들지 못해 코드를 발급하지 않았습니다. 다시 시도해도 같으면 서버 관리자에게 문의하세요.' }
     }
+  }
+  if (act === 'revoke' && error.code === OLDER_GRANTS_LEFT_CODE) {
+    return { reload: true, message: '고른 허락은 취소했지만 같은 사람의 예전 허락이 남았습니다. 손님 목록과 「다시 초대할 사람」을 확인하고, 남은 항목을 취소하거나 지우세요.' }
   }
   const message = slackGuestFailureWords(act, error)
   if (error.kind === 'forbidden' || error.kind === 'not_found'

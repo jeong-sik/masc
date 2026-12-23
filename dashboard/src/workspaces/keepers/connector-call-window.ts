@@ -20,9 +20,12 @@ export function readCallWindow(raw: unknown, period?: TimelinePeriod) {
     if (period) throw new Error('도구 호출 응답에 조회 범위가 없습니다.')
     return undefined
   }
-  if (period?.kind === 'turn'
-    && (raw.scope !== 'turn' || raw.from !== period.from || raw.until !== period.until)) {
-    throw new Error('도구 호출 응답의 턴 범위가 다릅니다.')
+  if (period?.kind === 'turn') {
+    if (raw.scope !== 'turn' || raw.from !== period.from || raw.until !== period.until) {
+      throw new Error('도구 호출 응답의 턴 범위가 다릅니다.')
+    }
+    if (typeof raw.clock_reversed !== 'boolean') throw new Error('턴의 시각을 확인할 수 없습니다.')
+    return { truncated: raw.truncated, clockReversed: raw.clock_reversed }
   }
   return { truncated: raw.truncated }
 }

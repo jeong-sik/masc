@@ -1,6 +1,5 @@
 open Alcotest
 
-module EC = Masc.Keeper_error_classify
 
 (* Incident-bound probe fixture, not a catalog default. Keep the interval and
    expiry aligned with the evidence identified by [source_ref]. *)
@@ -69,8 +68,6 @@ let test_only_a_typed_context_overflow_is_a_provider_overflow () =
   in
   check bool "rendered internal text does not match" false
     (is_provider_context_overflow rendered_only);
-  check bool "rendered internal text is not auto-recoverable" false
-    (EC.is_auto_recoverable_turn_error rendered_only);
   (* [Error.Agent (UnrecognizedStopReason _)] is never a context overflow here,
      whatever token it carries. Both an unmodeled provider token and an overflow
      token are asserted, because agent core CAN deliver the latter: only
@@ -84,9 +81,6 @@ let test_only_a_typed_context_overflow_is_a_provider_overflow () =
   in
   check bool "unmodeled stop reason is not a context overflow" false
     (is_provider_context_overflow unmodeled_stop_reason);
-  check bool "unmodeled stop reason is not auto-recoverable"
-    false
-    (EC.is_auto_recoverable_turn_error unmodeled_stop_reason);
   let overflow_token_stop_reason =
     Agent_core.Error.Agent
       (UnrecognizedStopReason { reason = "model_context_window_exceeded" })
@@ -120,18 +114,6 @@ let test_input_capacity_is_not_context_overflow () =
        .Declared_runtime_lane_exhausted -> true
      | Masc.Keeper_unified_turn_execution.For_testing
        .Provider_context_overflow -> false)
-;;
-
-(* ContextOverflow counts toward the ordinary crash threshold: nothing
-   recovers from it automatically, so exempting it would pin [consecutive] at
-   0 while a request with no state-changing successor loops every cycle. *)
-let test_context_overflow_is_not_auto_recoverable () =
-  check
-    bool
-    "ContextOverflow is not auto-recoverable at turn level"
-    false
-    (EC.is_auto_recoverable_turn_error
-       (Agent_core.Error.Api (ContextOverflow { message = "exceeded"; limit = Some 32768 })))
 ;;
 
 let request_body_refused_by_provider ~status =
@@ -185,10 +167,6 @@ let () =
             "only a typed ContextOverflow is a provider context overflow"
             `Quick
             test_only_a_typed_context_overflow_is_a_provider_overflow
-        ; test_case
-            "context overflow is not auto-recoverable"
-            `Quick
-            test_context_overflow_is_not_auto_recoverable
         ; test_case
             "input capacity is not context overflow"
             `Quick

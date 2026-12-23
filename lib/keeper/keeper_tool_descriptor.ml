@@ -1450,6 +1450,13 @@ let task_descriptor ?ordinary_execution_mode ~capability_identity id name ~reado
     ()
 ;;
 
+(* Whether a masc_* tool only reads is in its catalog row. *)
+let catalogued_readonly name =
+  match (Tool_catalog.metadata name).Tool_catalog.readonly with
+  | Some readonly -> readonly
+  | None -> invalid_arg ("the tool catalog does not say whether it only reads: " ^ name)
+;;
+
 (* Additional masc_* cluster descriptor helpers (task /
    plan / run / agent / workspace). The masc_board_descriptor lives above
    (registry-driven); these helpers follow the same projection pattern
@@ -1462,7 +1469,6 @@ let masc_task_descriptor
     ?ordinary_execution_mode
     id
     name
-    ~readonly
   =
   cluster_descriptor
     ?ordinary_execution_mode
@@ -1471,11 +1477,11 @@ let masc_task_descriptor
     ~id:("masc.task." ^ id)
     ~name
     ~handler:Tool_masc_task_dispatch
-    ~readonly
+    ~readonly:(catalogued_readonly name)
     ()
 ;;
 
-let masc_task_transport_descriptor ?ordinary_execution_mode id name ~readonly =
+let masc_task_transport_descriptor ?ordinary_execution_mode id name =
   cluster_descriptor
     ?ordinary_execution_mode
     ~capability_identity:Internal_name_identity
@@ -1484,7 +1490,7 @@ let masc_task_transport_descriptor ?ordinary_execution_mode id name ~readonly =
     ~id:("masc.task." ^ id)
     ~name
     ~handler:Tool_masc_task_dispatch
-    ~readonly
+    ~readonly:(catalogued_readonly name)
     ()
 ;;
 
@@ -1493,7 +1499,6 @@ let masc_plan_descriptor
     ?ordinary_execution_mode
     id
     name
-    ~readonly
   =
   cluster_descriptor
     ?ordinary_execution_mode
@@ -1502,11 +1507,11 @@ let masc_plan_descriptor
     ~id:("masc.plan." ^ id)
     ~name
     ~handler:Tool_masc_plan_dispatch
-    ~readonly
+    ~readonly:(catalogued_readonly name)
     ()
 ;;
 
-let masc_run_descriptor ?ordinary_execution_mode name ~readonly =
+let masc_run_descriptor ?ordinary_execution_mode name =
   cluster_descriptor
     ?ordinary_execution_mode
     ~capability_identity:Internal_name_identity
@@ -1515,7 +1520,7 @@ let masc_run_descriptor ?ordinary_execution_mode name ~readonly =
          (String.length name - String.length "masc_run_"))
     ~name
     ~handler:Tool_masc_run_dispatch
-    ~readonly
+    ~readonly:(catalogued_readonly name)
     ()
 ;;
 
@@ -1524,7 +1529,6 @@ let masc_agent_descriptor
     ?ordinary_execution_mode
     id
     name
-    ~readonly
   =
   cluster_descriptor
     ?ordinary_execution_mode
@@ -1533,7 +1537,7 @@ let masc_agent_descriptor
     ~id:("masc.agent." ^ id)
     ~name
     ~handler:Tool_masc_agent_dispatch
-    ~readonly
+    ~readonly:(catalogued_readonly name)
     ()
 ;;
 
@@ -1542,7 +1546,6 @@ let masc_workspace_descriptor
     ?ordinary_execution_mode
     id
     name
-    ~readonly
   =
   cluster_descriptor
     ?ordinary_execution_mode
@@ -1551,7 +1554,7 @@ let masc_workspace_descriptor
     ~id:("masc.workspace." ^ id)
     ~name
     ~handler:Tool_masc_workspace_dispatch
-    ~readonly
+    ~readonly:(catalogued_readonly name)
     ()
 ;;
 
@@ -1561,7 +1564,6 @@ let masc_misc_descriptor
     ?ordinary_execution_mode
     id
     name
-    ~readonly
   =
   cluster_descriptor
     ?ordinary_execution_mode
@@ -1570,7 +1572,7 @@ let masc_misc_descriptor
     ~id:("masc.misc." ^ id)
     ~name
     ~handler:Tool_masc_misc_dispatch
-    ~readonly
+    ~readonly:(catalogued_readonly name)
     ()
 ;;
 
@@ -1578,7 +1580,6 @@ let masc_agent_timeline_descriptor
     ?(keeper_model_projection = Internal_name)
     ?ordinary_execution_mode
     name
-    ~readonly
   =
   cluster_descriptor
     ?ordinary_execution_mode
@@ -1587,7 +1588,7 @@ let masc_agent_timeline_descriptor
     ~id:"masc.agent_timeline"
     ~name
     ~handler:Tool_masc_agent_timeline_dispatch
-    ~readonly
+    ~readonly:(catalogued_readonly name)
     ()
 ;;
 
@@ -1702,8 +1703,7 @@ let masc_keeper_descriptor
     ?ordinary_execution_mode
     ~keeper_model_projection
     id
-    name
-    ~readonly =
+    name =
   let schema =
     match
       List.find_opt
@@ -1723,7 +1723,7 @@ let masc_keeper_descriptor
     ~name
     ~description:schema.description
     ~handler:Tool_masc_keeper_dispatch
-    ~readonly
+    ~readonly:(catalogued_readonly name)
     ()
 ;;
 
@@ -2307,59 +2307,40 @@ let internal_descriptors : t list =
   ; masc_task_descriptor
        ~keeper_model_projection:(Transport_alias { projected_by = "keeper_task_create" })
        "add" "masc_add_task"
-       ~readonly:false
   ; masc_task_descriptor
        ~keeper_model_projection:(Transport_alias { projected_by = "keeper_task_create" })
        "batch_add" "masc_batch_add_tasks"
-       ~readonly:false
   ; masc_task_descriptor ~ordinary_execution_mode:Concurrent
        "task_history" "masc_task_history"
-       ~readonly:true
   ; masc_task_transport_descriptor ~ordinary_execution_mode:Concurrent
        "tasks" "masc_tasks"
-       ~readonly:true
   ; masc_task_descriptor
        ~keeper_model_projection:(Transport_alias { projected_by = "keeper_task_claim" })
        "transition" "masc_transition"
-       ~readonly:false
   ; masc_task_descriptor
        ~keeper_model_projection:(Transport_alias { projected_by = "keeper_task_claim" })
        "update_priority" "masc_update_priority"
-       ~readonly:false
   ; masc_task_descriptor "set_goal" "masc_task_set_goal"
-       ~readonly:false
   (* ── masc_plan_* current-task trio (3 entries): the
      session pointer to the Keeper's current task. ── *)
   ; masc_plan_descriptor ~keeper_model_projection:Operator_only
        "set_task" "masc_plan_set_task"
-       ~readonly:false
   ; masc_plan_descriptor ~ordinary_execution_mode:Concurrent
        "get_task" "masc_plan_get_task"
-       ~readonly:true
   ; masc_plan_descriptor "clear_task" "masc_plan_clear_task"
-       ~readonly:false
   (* ── masc_run_* cluster (4 entries) ──────────────────────────── *)
   ; masc_run_descriptor "masc_run_init"
-       ~readonly:false
   ; (masc_run_descriptor ~ordinary_execution_mode:Concurrent
-       "masc_run_list"
-       ~readonly:true)
+       "masc_run_list")
   ; masc_run_descriptor "masc_run_get"
-      ~readonly:false
-  (* readonly:false: Run_eio.update_plan writes run.json and the plan
-     mirror. It was declared readonly:true; the write would have been
-     admittable to Concurrent batches and Async admission on that hint. *)
   ; masc_run_descriptor "masc_run_plan"
-       ~readonly:false
   (* ── masc_agent_* cluster (2 entries) ────────────────────────── *)
   ; (masc_agent_descriptor ~keeper_model_projection:Operator_only
         ~ordinary_execution_mode:Concurrent
         "card" "masc_agent_card"
-        ~readonly:true
      |> with_eval_tags [ "agent_profile_lookup" ])
   ; (masc_agent_descriptor ~ordinary_execution_mode:Concurrent
-       "get_metrics" "masc_get_metrics"
-       ~readonly:true)
+       "get_metrics" "masc_get_metrics")
   (* ── masc_workspace_* cluster (8 entries) ────────────────────────── *)
   (* Operator-only: [masc_status] answers with the operator's status *screen*.
      Workspace_status renders it for a terminal — emoji, a box-drawing rule, a
@@ -2384,43 +2365,35 @@ let internal_descriptors : t list =
       (* Concurrent: backlog reads under the file lock plus pure rendering. *)
       "status"
       "masc_status"
-       ~readonly:true
   ; masc_workspace_descriptor ~keeper_model_projection:Operator_only
       "heartbeat"
       "masc_heartbeat"
-       ~readonly:false
   ; masc_workspace_descriptor ~ordinary_execution_mode:Concurrent
       ~keeper_model_projection:Operator_only
       (* Concurrent: backlog reads plus assertion evaluation; nothing written. *)
       "check" "masc_check"
-       ~readonly:true
   ; (masc_workspace_descriptor ~ordinary_execution_mode:Concurrent
-       "goal_list" "masc_goal_list"
-       ~readonly:true)
+       "goal_list" "masc_goal_list")
   ; masc_workspace_descriptor "goal_upsert" "masc_goal_upsert"
-       ~readonly:false
   ; masc_workspace_descriptor "goal_measure" "masc_goal_measure"
-       ~readonly:false
   ; masc_workspace_descriptor "goal_transition" "masc_goal_transition"
-       ~readonly:false
   (* ── masc_misc_* cluster ─────────────────────────── *)
   ; masc_misc_descriptor ~ordinary_execution_mode:Concurrent
        "config" "masc_config"
-       ~readonly:true
   (* Optional layers contribute observations; their replies do not gate
      existing Keeper work or replace the machine/browser owners. *)
-  ; masc_misc_descriptor "lane_act" "masc_lane_act" ~readonly:false
-  ; masc_misc_descriptor ~ordinary_execution_mode:Concurrent "lane_action_status" "masc_lane_action_status" ~readonly:true
-  ; masc_misc_descriptor "lane_attach" "masc_lane_attach" ~readonly:false
-  ; masc_misc_descriptor ~ordinary_execution_mode:Concurrent "lane_declaration_read" "masc_lane_declaration_read" ~readonly:true
-  ; masc_misc_descriptor "lane_declaration_save" "masc_lane_declaration_save" ~readonly:false
-  ; masc_misc_descriptor "lane_updates" "masc_lane_updates" ~readonly:false
-  ; masc_misc_descriptor "play_room" "masc_play_room" ~readonly:false
-  ; masc_misc_descriptor ~ordinary_execution_mode:Concurrent "lane_inspect" "masc_lane_inspect" ~readonly:true
-  ; masc_misc_descriptor "lane_observe" "masc_lane_observe" ~readonly:false
-  ; masc_misc_descriptor ~ordinary_execution_mode:Concurrent "lane_slice" "masc_lane_slice" ~readonly:true
-  ; masc_misc_descriptor "lane_detach" "masc_lane_detach" ~readonly:false
-  ; (let descriptor = masc_misc_descriptor "lane_evidence" "masc_lane_evidence" ~readonly:false in
+  ; masc_misc_descriptor "lane_act" "masc_lane_act"
+  ; masc_misc_descriptor ~ordinary_execution_mode:Concurrent "lane_action_status" "masc_lane_action_status"
+  ; masc_misc_descriptor "lane_attach" "masc_lane_attach"
+  ; masc_misc_descriptor ~ordinary_execution_mode:Concurrent "lane_declaration_read" "masc_lane_declaration_read"
+  ; masc_misc_descriptor "lane_declaration_save" "masc_lane_declaration_save"
+  ; masc_misc_descriptor "lane_updates" "masc_lane_updates"
+  ; masc_misc_descriptor "play_room" "masc_play_room"
+  ; masc_misc_descriptor ~ordinary_execution_mode:Concurrent "lane_inspect" "masc_lane_inspect"
+  ; masc_misc_descriptor "lane_observe" "masc_lane_observe"
+  ; masc_misc_descriptor ~ordinary_execution_mode:Concurrent "lane_slice" "masc_lane_slice"
+  ; masc_misc_descriptor "lane_detach" "masc_lane_detach"
+  ; (let descriptor = masc_misc_descriptor "lane_evidence" "masc_lane_evidence" in
      let readonly_of_input = function
        | `Assoc fields ->
            let non_null = List.filter (fun (_, v) -> v <> `Null) fields in
@@ -2430,21 +2403,19 @@ let internal_descriptors : t list =
        | _ -> Some false
      in
      { descriptor with policy = { descriptor.policy with readonly_of_input } })
-  ; masc_misc_descriptor "candle_balance" "keeper_candle_balance" ~readonly:false
-  ; masc_misc_descriptor ~ordinary_execution_mode:Concurrent "candle_catalog" "keeper_candle_catalog" ~readonly:true
-  ; masc_misc_descriptor "candle_purchase" "keeper_candle_purchase" ~readonly:false
-  ; masc_misc_descriptor "candle_equip" "keeper_candle_equip" ~readonly:false
-  ; masc_misc_descriptor "candle_gift" "keeper_candle_gift" ~readonly:false
+  ; masc_misc_descriptor "candle_balance" "keeper_candle_balance"
+  ; masc_misc_descriptor ~ordinary_execution_mode:Concurrent "candle_catalog" "keeper_candle_catalog"
+  ; masc_misc_descriptor "candle_purchase" "keeper_candle_purchase"
+  ; masc_misc_descriptor "candle_equip" "keeper_candle_equip"
+  ; masc_misc_descriptor "candle_gift" "keeper_candle_gift"
   (* Concurrent: one Atomic.get of the published snapshot, then pure row
      selection; nothing is written and GitHub is not called. *)
   ; masc_misc_descriptor ~ordinary_execution_mode:Concurrent
        "pull_requests_list" "keeper_pull_requests_list"
-       ~readonly:true
   ; masc_misc_descriptor ~ordinary_execution_mode:Concurrent "dashboard"
        "masc_dashboard"
        (* Concurrent: config reads plus pure text generation; the dashboard
           module holds no shared mutable state. *)
-       ~readonly:true
   ; cluster_descriptor
       ~capability_identity:Internal_name_identity
       ~keeper_model_projection:Operator_only
@@ -2454,22 +2425,19 @@ let internal_descriptors : t list =
       (* Concurrent: approval-queue reads are Atomics over immutable maps;
          the only tables built are function-local. *)
       ~ordinary_execution_mode:Concurrent
-      ~readonly:true
+      ~readonly:(catalogued_readonly "masc_keeper_waiting_inventory")
       ()
   ; masc_misc_descriptor ~keeper_model_projection:Operator_only
        ~ordinary_execution_mode:Concurrent
        "tool_help" "masc_tool_help"
-       ~readonly:true
   (* Tool_catalog keeps masc_gc at CanAdmin and the keeper lane has no other
      permission check, so a model-visible name let any Keeper sweep the
      workspace (a 09-20 call removed 3,462 messages). *)
   ; masc_misc_descriptor ~keeper_model_projection:Operator_only "gc" "masc_gc"
-      ~readonly:false
   (* Same tier as masc_gc: Tool_catalog holds it at CanAdmin, and the
      operator reads the report before any execute deletes volumes. *)
   ; masc_misc_descriptor ~keeper_model_projection:Operator_only
        "sandbox_volume_gc" "masc_sandbox_volume_gc"
-       ~readonly:false
   (* The ask chain — store, operator surfaces, answer→wake — was reachable
      only from the MCP lane: nothing in this registry named the tools, so the
      agent-core lane never advertised them and could not dispatch a call.
@@ -2478,14 +2446,11 @@ let internal_descriptors : t list =
      [meta.name] as the asking identity, so the store's unregistered-keeper
      refusal still applies. *)
   ; masc_misc_descriptor "ask" "masc_ask"
-      ~readonly:false
   ; masc_misc_descriptor ~ordinary_execution_mode:Concurrent "ask_status"
       "masc_ask_status"
       (* Concurrent: ask-store file reads behind a mutex-guarded version
          cache; pure row filtering after that. *)
-      ~readonly:true
   ; masc_misc_descriptor "ask_withdraw" "masc_ask_withdraw"
-      ~readonly:false
   (* [masc_web_search] / [masc_web_fetch] are already owned by the
      MASC-owned web descriptors above. Do not add
      duplicate internal descriptors here; that would make runtime receipt
@@ -2493,8 +2458,7 @@ let internal_descriptors : t list =
   (* ── masc_agent_timeline singleton (1 entry) ── *)
   ; (masc_agent_timeline_descriptor ~keeper_model_projection:Operator_only
        ~ordinary_execution_mode:Concurrent
-       "masc_agent_timeline"
-       ~readonly:true)
+       "masc_agent_timeline")
   (* ── Scheduled internal automation ─────── *)
   ]
   @ List.map masc_schedule_descriptor Tool_schemas_schedule.definitions
@@ -2509,53 +2473,37 @@ let internal_descriptors : t list =
       ~ordinary_execution_mode:Concurrent "list" Keeper_tool_name.(to_string Keeper_list)
       (* Read-only roster discovery lets a Keeper choose a delegation target.
          Registry reads are concurrent; the cache is immutable with CAS install. *)
-      ~readonly:true
   ; masc_keeper_descriptor ~keeper_model_projection:Internal_name
       ~ordinary_execution_mode:Concurrent "delegate_status" Keeper_tool_name.(to_string Keeper_delegate_status)
       (* Concurrent: owner-registry reads behind its Eio.Mutex; pure render. *)
-      ~readonly:true
   ; masc_keeper_descriptor ~keeper_model_projection:Internal_name
       ~ordinary_execution_mode:Concurrent "delegate_status_many" Keeper_tool_name.(to_string Keeper_delegate_status_many)
       (* Concurrent: the same owner-registry reads as delegate_status, one per element. *)
-      ~readonly:true
   ; masc_keeper_descriptor ~keeper_model_projection:Internal_name "delegate_cancel" Keeper_tool_name.(to_string Keeper_delegate_cancel)
-      ~readonly:false
   ; masc_keeper_descriptor ~keeper_model_projection:Internal_name
       ~ordinary_execution_mode:Concurrent "delegate_targets" Keeper_tool_name.(to_string Keeper_delegate_targets)
       (* Concurrent: the owner's operation inventory is an immutable lock-free
          projection and the registry read is a map lookup; pure render. *)
-      ~readonly:true
   ; masc_keeper_descriptor ~keeper_model_projection:Operator_only "clear" Keeper_tool_name.(to_string Keeper_clear)
-      ~readonly:false
   ; masc_keeper_descriptor ~keeper_model_projection:Operator_only "sandbox_start" Keeper_tool_name.(to_string Keeper_sandbox_start)
-      ~readonly:false
   ; masc_keeper_descriptor ~keeper_model_projection:Operator_only "sandbox_stop" Keeper_tool_name.(to_string Keeper_sandbox_stop)
-      ~readonly:false
   ; masc_keeper_descriptor ~keeper_model_projection:Operator_only "reset" Keeper_tool_name.(to_string Keeper_reset)
-      ~readonly:false
   ; masc_keeper_descriptor ~keeper_model_projection:Operator_only
       ~ordinary_execution_mode:Concurrent "audit" Keeper_tool_name.(to_string Keeper_audit)
       (* Concurrent: keeper file reads plus pure check evaluation; no shared
          mutable state on the path. *)
-      ~readonly:true
   ; masc_keeper_descriptor ~keeper_model_projection:Operator_only
       ~ordinary_execution_mode:Concurrent "status" Keeper_tool_name.(to_string Keeper_status)
       (* Concurrent: keeper meta and roster reads; no shared mutable state
          on the path. *)
-      ~readonly:true
   ; masc_keeper_descriptor ~keeper_model_projection:Operator_only "down" Keeper_tool_name.(to_string Keeper_down)
-      ~readonly:false
   ; masc_keeper_descriptor ~keeper_model_projection:Internal_name "delegate" Keeper_tool_name.(to_string Keeper_delegate)
-      ~readonly:false
   ; masc_keeper_descriptor ~keeper_model_projection:Operator_only "up" Keeper_tool_name.(to_string Keeper_up)
-      ~readonly:false
   ; masc_keeper_descriptor
       ~keeper_model_projection:Operator_only
       "runtime_assign"
       Keeper_tool_name.(to_string Keeper_runtime_assign)
-      ~readonly:false
   ; masc_keeper_descriptor ~keeper_model_projection:Operator_only "msg" Keeper_tool_name.(to_string Keeper_msg)
-      ~readonly:false
   ]
   @ masc_board_descriptors
   @ masc_wiki_descriptors

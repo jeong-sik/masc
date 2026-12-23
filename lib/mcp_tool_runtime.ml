@@ -82,31 +82,14 @@ let dispatch (ctx : context) ~(name : string) ~broadcast_sender_origin : Tool_re
      them to Tool_spec.register requires authoring new input schemas
      and deciding visibility semantics for MCP exposure. *)
 
-let runtime_tool_policy = function
-  | Tool_schemas_misc.Start
-  | Tool_schemas_misc.Broadcast
-  | Tool_schemas_misc.Ask
-  (* Taking a question back writes to the same durable log. *)
-  | Tool_schemas_misc.Ask_withdraw ->
-    (* Recording a question writes; the operator surface reads it back. *)
-    false, true
-  | Tool_schemas_misc.Messages | Tool_schemas_misc.Ask_status ->
-    (* Reading back what was asked changes nothing. *)
-    true, true
-;;
-
 let () =
   Tool_schemas_misc.mcp_runtime_operations
   |> List.iter (fun operation ->
     let schema = Tool_schemas_misc.mcp_runtime_schema operation in
-    let is_read_only, mcp_context_required = runtime_tool_policy operation in
     Tool_spec.register
-      (Tool_spec.create
+      (Tool_spec.of_catalog
          ~name:schema.name
          ~description:schema.description
          ~module_tag:Tool_dispatch.Mod_inline
          ~input_schema:schema.input_schema
-         ~handler_binding:Tag_dispatch
-         ~is_read_only
-         ~mcp_context_required
-         ()))
+         ~handler_binding:Tag_dispatch))

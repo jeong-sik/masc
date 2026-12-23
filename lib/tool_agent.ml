@@ -149,10 +149,6 @@ let dispatch ctx ~name ~args : Tool_result.result option =
 (* Tool_spec registration                                           *)
 (* ================================================================ *)
 
-let is_read_only = function
-  | Tool_schemas_agent.Agent_card -> true
-  | Tool_schemas_agent.Get_metrics -> false
-
 (* Registration walks the same list [dispatch] matches, so this surface cannot
    advertise a name it does not route. *)
 let () =
@@ -160,11 +156,9 @@ let () =
   |> List.iter (fun operation ->
        let schema = Tool_schemas_agent.schema operation in
        Tool_spec.register
-         (Tool_spec.create
+         (Tool_spec.of_catalog
             ~name:(Tool_schemas_agent.tool_name operation)
             ~description:schema.description
             ~module_tag:Tool_dispatch.Mod_agent
             ~input_schema:schema.input_schema
-            ~handler_binding:Tag_dispatch
-            ~is_read_only:(is_read_only operation)
-            ()))
+            ~handler_binding:Tag_dispatch))

@@ -554,18 +554,6 @@ let dispatch_for_keeper ctx ~name ~args =
 (* Tool_spec registration                                           *)
 (* ================================================================ *)
 
-let core_is_read_only = function
-  | Tool_schemas_workspace_core.Status | Tool_schemas_workspace_core.Check -> true
-  | Tool_schemas_workspace_core.Heartbeat -> false
-;;
-
-let goal_is_read_only = function
-  | Tool_name.Goal_name.Goal_list -> true
-  | Tool_name.Goal_name.Goal_measure
-  | Tool_name.Goal_name.Goal_transition
-  | Tool_name.Goal_name.Goal_upsert -> false
-;;
-
 let goal_schema goal =
   let name = Tool_name.Goal_name.to_string goal in
   match
@@ -579,33 +567,27 @@ let goal_schema goal =
 
 (* Registration walks the same two closed types the dispatch entries match
    ([dispatch_with_task_list_projection]), so the
-   advertised set and the routed set are the same set by construction.
-   read_only used to come from a membership list over three name
-   strings; it is a match on each type now. *)
+   advertised set and the routed set are the same set by construction. *)
 let () =
-  let register ~name ~(schema : Masc_domain.tool_schema) ~is_read_only =
+  let register ~name ~(schema : Masc_domain.tool_schema) =
     Tool_spec.register
-      (Tool_spec.create
+      (Tool_spec.of_catalog
          ~name
          ~description:schema.description
          ~module_tag:Tool_dispatch.Mod_state
          ~input_schema:schema.input_schema
-         ~handler_binding:Tag_dispatch
-         ~is_read_only
-         ())
+         ~handler_binding:Tag_dispatch)
   in
   List.iter
     (fun operation ->
        register
          ~name:(Tool_schemas_workspace_core.tool_name operation)
-         ~schema:(Tool_schemas_workspace_core.schema operation)
-         ~is_read_only:(core_is_read_only operation))
+         ~schema:(Tool_schemas_workspace_core.schema operation))
     Tool_schemas_workspace_core.operations;
   List.iter
     (fun goal ->
        register
          ~name:(Tool_name.Goal_name.to_string goal)
-         ~schema:(goal_schema goal)
-         ~is_read_only:(goal_is_read_only goal))
+         ~schema:(goal_schema goal))
     Tool_name.Goal_name.all
 ;;

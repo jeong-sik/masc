@@ -51,21 +51,15 @@ let thinking_fault ~takes ~made (step : order_step) : Refusal.step_fault option 
          | Not_taken reason -> reason ^ "; leave it out of the step"))
 ;;
 
-(* The levels that every account the step calls takes. One that nobody answers
-   is asked of the accounts of its service. *)
 let levels_taken ~snapshot config ~made (step : order_step) =
-  let accounts =
-    match made with
-    | [] -> None
-    | _ :: _ -> Some (List.map (fun (runtime : Runtime_instance.t) -> runtime.provider) made)
-  in
   match reasoning_of_step step with
   | None, (Some _ | None) -> None
   | Some (_ : Effort.t), (Some _ | None) ->
-    let { Runtime_model_thinking.efforts; switch = _ } =
-      Runtime_model_thinking.at_service ?accounts snapshot config step.service ~model:step.model
-    in
-    efforts
+    Runtime_model_thinking.levels_of_step
+      snapshot
+      config
+      step
+      ~answered_by:(List.map (fun (runtime : Runtime_instance.t) -> runtime.provider) made)
 ;;
 
 let step_faults ~snapshot ~knows ~described ~takes ~made (step : order_step)

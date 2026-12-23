@@ -157,6 +157,12 @@ provider_name = "own"
 base = "openai_chat"
 max_context_tokens = 32768
 supports_image_input = true
+
+[[models]]
+model_id = "unranked"
+provider_name = "own"
+base = "openai_chat_extended"
+max_context_tokens = 131072
 |}
 ;;
 
@@ -1780,13 +1786,81 @@ let test_a_model_is_given_its_levels () =
     check bool "the table is as it was" true (settings (read ()) = settings before))
 ;;
 
+(* What the screen saves where nobody says which levels a model takes: all of
+   them, and the step that asks for one. *)
+let every_level_and_a_step service model : Edit.change list =
+  [ Describe_model
+      { service = Runtime_service.of_name service
+      ; model
+      ; max_context = Some 200000
+      ; tools_support = Some true
+      ; efforts = Some (Some Llm_provider.Reasoning_effort.all)
+      ; images_support = None
+      }
+  ; ask_for_high service model
+  ]
+;;
+
+(* The word in the body of a request that a turn on this runtime sends. *)
+let said_in_a_request ~runtime field =
+  match Runtime.get_runtime_by_id runtime with
+  | None -> failf "there is no runtime %s" runtime
+  | Some { execution = Codex_app_server _ | Claude_code _ | Acp _; _ } ->
+    failf "%s is not called over an API" runtime
+  | Some { execution = Agent_core sealed; model; _ } ->
+    let config =
+      Runtime_thinking_seed.(apply (of_model model)) (Runtime_account_access.api_declaration sealed)
+    in
+    (match
+       Llm_provider.Complete_common.serialize_http_request_body
+         ~stream:false
+         ~config
+         ~messages:[]
+         ~tools:[]
+     with
+     | Error (_ : Llm_provider.Http_client.http_error) -> failf "%s has no request" runtime
+     | Ok body ->
+       Yojson.Safe.from_string body
+       |> Yojson.Safe.Util.path field
+       |> Fun.flip Option.bind Yojson.Safe.Util.to_string_option)
+;;
+
+(* The catalog has a row for the model and leaves its levels out. A level is
+   refused until the table lists it. *)
+let test_a_model_of_the_catalog_is_given_its_levels () =
+  Eio_main.run
+  @@ fun _ ->
+  with_file file (fun ~path ~write:_ ~read ->
+    check levels "nobody says which levels it takes" None (levels_of file own ~model:"unranked");
+    let beside_another : Edit.change =
+      Set_order
+        { id = "main"
+        ; steps = [ step "own" "unranked" ~effort:High; step "own" "small" ]
+        ; max_context = None
+        }
+    in
+    (match save ~path ~on:file [ beside_another ] with
+     | Error (Models_refused [ Step_at_fault (Step_refused { fault = Request_refused _; _ }) ]) ->
+       ()
+     | Error error -> failf "the level was refused otherwise: %s" (failure error)
+     | Ok _ -> fail "a level nobody lists was saved");
+    let (_ : Runtime.models_edit) =
+      saved ~path ~read "every level" (every_level_and_a_step "own" "unranked")
+    in
+    check
+      (option string)
+      "the request asks for the level"
+      (Some "high")
+      (said_in_a_request ~runtime:"own.unranked-high" [ "reasoning_effort" ]))
+;;
+
 (* Claude's API takes a level in a field of its own, as soon as the table lists
-   it. A table that said the model thinks would have every request refused. *)
+   it. A table that says a model nobody describes thinks has a step with a level
+   refused, so the save takes that out. *)
 let test_a_level_goes_out_to_claude's_api () =
   Eio_main.run
   @@ fun _ ->
   let module Effort = Llm_provider.Reasoning_effort in
-  let api = Runtime_service.Http "claude" in
   let model = "claude-unheard-of" in
   let text =
     file
@@ -1796,44 +1870,37 @@ protocol = "messages-http"
 endpoint = "https://api.anthropic.com"
 |}
   in
-  with_file text (fun ~path ~write:_ ~read ->
-    let (_ : Runtime.models_edit) =
-      saved
-        ~path
-        ~read
-        "every level, and a step that asks for one"
-        [ Describe_model
-            { service = api
-            ; model
-            ; max_context = Some 200000
-            ; tools_support = Some true
-            ; efforts = Some (Some Effort.all)
-            ; images_support = None
-            }
-        ; ask_for_high "claude" model
-        ]
-    in
-    let but_off = List.filter (fun level -> not (Effort.equal level None_)) Effort.all in
-    check levels "every level but the one that turns thinking off"
-      (Some (List.map Effort.to_string but_off))
-      (levels_of (read ()) api ~model);
-    match Runtime.get_runtime_by_id (Printf.sprintf "claude.%s-high" model) with
-    | None -> fail "the step has no runtime"
-    | Some runtime ->
-      (match runtime.execution with
-       | Codex_app_server _ | Claude_code _ | Acp _ -> fail "the step is answered over HTTP"
-       | Agent_core sealed ->
-         let config =
-           Runtime_thinking_seed.(apply (of_model runtime.model))
-             (Runtime_account_access.api_declaration sealed)
+  let but_off = List.filter (fun level -> not (Effort.equal level None_)) Effort.all in
+  List.iter
+    (fun (label, table) ->
+       with_file (text ^ table) (fun ~path ~write:_ ~read ->
+         let offered () = levels_of (read ()) (Http "claude") ~model in
+         check levels (label ^ ": nobody says which levels it takes") None (offered ());
+         let (_ : Runtime.models_edit) =
+           saved ~path ~read label (every_level_and_a_step "claude" model)
          in
-         let asked =
-           Llm_provider.Backend_anthropic.build_request ~config ~messages:[] ()
-           |> Yojson.Safe.from_string
-           |> Yojson.Safe.Util.path [ "output_config"; "effort" ]
-           |> Fun.flip Option.bind Yojson.Safe.Util.to_string_option
-         in
-         check (option string) "the request asks for the level" (Some "high") asked))
+         check
+           levels
+           (label ^ ": every level but the one that turns thinking off")
+           (Some (List.map Effort.to_string but_off))
+           (offered ());
+         check
+           (option string)
+           (label ^ ": the request asks for the level")
+           (Some "high")
+           (said_in_a_request
+              ~runtime:(Printf.sprintf "claude.%s-high" model)
+              [ "output_config"; "effort" ])))
+    [ "a model without a table", ""
+    ; ( "a model whose table says that it thinks"
+      , {|
+[runtime.services.claude.models.claude-unheard-of]
+max-context = 200000
+tools-support = true
+thinking-support = true
+|}
+      )
+    ]
 ;;
 
 let test_levels_nothing_carries_are_refused () =
@@ -1944,6 +2011,10 @@ let () =
             `Quick
             test_an_undo_no_save_takes_is_not_offered
         ; test_case "a model is given its levels" `Quick test_a_model_is_given_its_levels
+        ; test_case
+            "a model of the catalog is given its levels"
+            `Quick
+            (with_catalog test_a_model_of_the_catalog_is_given_its_levels)
         ; test_case
             "a level goes out to Claude's API"
             `Quick

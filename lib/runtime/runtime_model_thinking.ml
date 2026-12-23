@@ -10,8 +10,13 @@ type t =
   ; switch : bool
   }
 
+type support =
+  | Needed
+  | Allowed
+  | Refused
+
 type beside_levels =
-  { support : bool
+  { support : support
   ; control : bool
   }
 
@@ -33,17 +38,20 @@ let account_to_make config service =
     |> Option.map Runtime_new_account.provider)
 ;;
 
-(* The accounts that are on, or where none is, the ones that are off. *)
+(* On or off, and where there is none, the one to make. *)
 let accounts_of (config : Schema.config) service =
-  let own =
-    List.filter
-      (fun account -> Runtime_service.equal (Schema.service_of_provider account) service)
-      config.providers
-  in
-  match List.filter (fun (account : Schema.provider) -> account.enabled) own, own with
-  | (_ :: _ as on), _ -> on
-  | [], (_ :: _ as off) -> off
-  | [], [] -> Option.to_list (account_to_make config service)
+  let is_own account = Runtime_service.equal (Schema.service_of_provider account) service in
+  match List.filter is_own config.providers with
+  | _ :: _ as own -> own
+  | [] -> Option.to_list (account_to_make config service)
+;;
+
+(* The accounts that are on, or where none is, all of them. *)
+let accounts_to_ask config service =
+  let own = accounts_of config service in
+  match List.filter (fun (account : Schema.provider) -> account.enabled) own with
+  | _ :: _ as on -> on
+  | [] -> own
 ;;
 
 (* The model as a step asks for it at one account, with the request that comes
@@ -79,22 +87,54 @@ let states_control (capabilities : Capabilities.capabilities) =
   capabilities.thinking_control_format <> Capabilities.No_thinking_control
 ;;
 
-(* Claude's API and Gemini's have a field of their own for a level, which goes
-   out once the levels are listed. They turn thinking on and off by what the
-   catalog says of the model, so a table that says a model nobody describes
-   thinks has every request of it refused.
+(* A wire like OpenAI's has one field for a level, [reasoning_effort], and these
+   are the thinking controls that write it. *)
+let sends_levels (capabilities : Capabilities.capabilities) =
+  match capabilities.thinking_control_format with
+  | Reasoning_effort | Reasoning_effort_default_on | Thinking_object -> true
+  | No_thinking_control
+  | Thinking_object_adaptive
+  | Thinking_object_only
+  | Chat_template_kwargs
+  | Chat_template_token (_ : string)
+  | Ollama_think
+  | Reasoning_enabled -> false
+;;
 
-   A wire like OpenAI's has [reasoning_effort], and sends it when a thinking
-   control is stated for the model.
+(* Claude's API and Gemini's have a field of their own for a level, which goes
+   out once the levels are listed. How Claude's is told to think is the
+   catalog's to say of each model. Where it does not, a step that asks for a
+   level is refused as long as the table says that the model thinks.
 
    Kimi's API has no field for a level. Ollama's own takes a few of them in the
    place of its switch and fails on the others. *)
 let needed_beside_levels (request : Runtime_adapter.http_request) =
   match request.config.kind with
-  | Anthropic | Gemini -> Some { support = false; control = false }
+  | Anthropic ->
+    let support =
+      match Provider.anthropic_thinking_control request.config with
+      | Some (_ : Capabilities.anthropic_thinking_control) -> Allowed
+      | None -> Refused
+    in
+    Some { support; control = false }
+  | Gemini -> Some { support = Allowed; control = false }
   | OpenAI_compat | Glm ->
-    Some { support = true; control = not (states_control (capabilities_of request)) }
+    Some { support = Needed; control = not (sends_levels (capabilities_of request)) }
   | Kimi | Ollama -> None
+;;
+
+(* Nobody says which levels the model takes, and a request of it has a field for
+   one. A row of the catalog does say so of a model that does not think, and of
+   one whose thinking control sends no level. *)
+let is_unsaid (spec : Schema.model_spec) (request : Runtime_adapter.http_request) =
+  match spec.thinking_support, needed_beside_levels request with
+  | Some false, (Some _ | None) | (Some true | None), None -> false
+  | (Some true | None), Some { control; support = _ } ->
+    let capabilities = capabilities_of request in
+    (not request.has_catalog_model_row)
+    || (capabilities.supports_reasoning
+        && Option.is_none capabilities.accepted_reasoning_efforts
+        && not control)
 ;;
 
 (* --- What an account takes --- *)
@@ -115,13 +155,7 @@ let taken_by request_of =
        (* A model that does not think takes both words, and neither is sent. *)
        let thinks = capabilities.supports_reasoning || states_control capabilities in
        let switch = thinks && turns true && turns false in
-       let has_no_levels =
-         switch
-         || request.has_catalog_model_row
-         || Option.equal Bool.equal spec.thinking_support (Some false)
-         || Option.is_none (needed_beside_levels request)
-       in
-       { efforts = (if has_no_levels then Some [] else None); switch })
+       { efforts = (if (not switch) && is_unsaid spec request then None else Some []); switch })
 ;;
 
 (* A step that names no account may come to either. *)
@@ -133,6 +167,27 @@ let taken_by_both left right =
        | Some (_ :: _), None | None, (Some (_ :: _) | None) -> None)
   ; switch = left.switch && right.switch
   }
+;;
+
+let taken_by_either left right =
+  { efforts =
+      (match left.efforts, right.efforts with
+       | Some left, Some right ->
+         Some (List.filter (fun level -> is_among left level || is_among right level) Effort.all)
+       | Some (_ : Effort.t list), None | None, (Some _ | None) -> None)
+  ; switch = left.switch || right.switch
+  }
+;;
+
+let taken_by_accounts together snapshot (config : Schema.config) service accounts ~model =
+  let taken account = taken_by (request_at snapshot config.orders service ~model account) in
+  match accounts with
+  | [] -> { efforts = None; switch = false }
+  | first :: rest ->
+    List.fold_left
+      (fun so_far account -> together so_far (taken account))
+      (taken first)
+      rest
 ;;
 
 (* --- What a service takes --- *)
@@ -174,17 +229,37 @@ let at_service ?accounts snapshot (config : Schema.config) (service : Runtime_se
     let accounts =
       match accounts with
       | Some accounts -> accounts
-      | None -> accounts_of config service
+      | None -> accounts_to_ask config service
     in
-    fun ~model ->
-      let taken account = taken_by (request_at snapshot config.orders service ~model account) in
-      (match accounts with
-       | [] -> { efforts = None; switch = false }
-       | first :: rest ->
-         List.fold_left
-           (fun so_far account -> taken_by_both so_far (taken account))
-           (taken first)
-           rest)
+    taken_by_accounts taken_by_both snapshot config service accounts
+;;
+
+let levels_of_step snapshot config (step : Schema.order_step) ~answered_by =
+  let { efforts; switch = _ } =
+    match step.service, answered_by with
+    | Http _, [] ->
+      taken_by_accounts
+        taken_by_either
+        snapshot
+        config
+        step.service
+        (accounts_of config step.service)
+        ~model:step.model
+    | Http _, _ :: _ | (Claude_code | Codex | Acp _), ([] | _ :: _) ->
+      at_service ~accounts:answered_by snapshot config step.service ~model:step.model
+  in
+  efforts
+;;
+
+(* The table of a model speaks to every account of its service. *)
+let needed_by_both left right =
+  { support =
+      (match left.support, right.support with
+       | Refused, (Refused | Needed | Allowed) | (Needed | Allowed), Refused -> Refused
+       | Needed, (Needed | Allowed) | Allowed, Needed -> Needed
+       | Allowed, Allowed -> Allowed)
+  ; control = left.control || right.control
+  }
 ;;
 
 let beside_levels snapshot (config : Schema.config) (service : Runtime_service.t) ~model =
@@ -197,18 +272,15 @@ let beside_levels snapshot (config : Schema.config) (service : Runtime_service.t
         (request_at snapshot untold service ~model account ~effort:None ~thinking:None)
         (fun ((_ : Schema.model_spec), request) -> needed_beside_levels request)
     in
-    (match List.map needed (accounts_of config service) with
+    (match List.map needed (accounts_to_ask config service) with
      | [] -> None
      | first :: rest ->
        List.fold_left
-         (fun left right ->
-            match left, right with
-            | Some left, Some right ->
-              Some
-                { support = left.support && right.support
-                ; control = left.control || right.control
-                }
-            | Some _, None | None, (Some _ | None) -> None)
+         (fun so_far needed ->
+            let open Option.Syntax in
+            let* so_far = so_far in
+            let+ needed = needed in
+            needed_by_both so_far needed)
          first
          rest)
 ;;

@@ -52,6 +52,12 @@ supports_reasoning = true
 max_context_tokens = 1050000
 accepted_reasoning_efforts = ["low", "high"]
 
+[[models]]
+model_id = "unranked"
+provider_name = "wire"
+base = "openai_chat_extended"
+max_context_tokens = 131072
+
 # One provider on two wires, each with a preset of its own.
 [[providers]]
 id = "cloud"
@@ -66,6 +72,13 @@ capabilities_base = "ollama_cloud"
 [[models]]
 model_id = "hosted"
 provider_name = "cloud"
+max_context_tokens = 131072
+
+[[models]]
+model_id = "unthinking"
+provider_name = "cloud"
+supports_reasoning = false
+thinking_control_format = "none"
 max_context_tokens = 131072
 
 [[providers]]
@@ -860,6 +873,41 @@ tools-support = true
       (config [ gone; short ]))
 ;;
 
+let account ?(lines = "") id protocol endpoint =
+  Printf.sprintf "[providers.%s]\nprotocol = %S\nendpoint = %S\n%s\n" id protocol endpoint lines
+;;
+
+(* Two accounts of one provider. Only the first is called on a wire that has a
+   field for a level. *)
+let shared = account "cloud" "openai-compatible-http" "https://cloud.invalid/v1"
+
+let native =
+  account
+    "cloud-two"
+    "ollama-http"
+    "https://cloud.invalid"
+    ~lines:"catalog-provider = \"cloud\"\n"
+;;
+
+let test_a_step_waits_for_the_account_that_takes_its_level () =
+  with_file (fun ~path ~write ->
+    let high = {|service = "cloud", model = "hosted", effort = "high", accounts = ["cloud"]|} in
+    let with_first first = config [ high; local ] ^ first ^ native in
+    write (with_first shared);
+    match
+      Runtime.validate_config_text
+        ~runtime_config_path:path
+        (with_first
+           (account
+              "cloud"
+              "openai-compatible-http"
+              "https://cloud.invalid/v1"
+              ~lines:"enabled = false\n"))
+    with
+    | Ok () -> ()
+    | Error detail -> failf "its account could not be turned off: %s" detail)
+;;
+
 (* What answered goes on answering, or the save says so. A step beside it that
    nobody answered yet does not take the blame. *)
 let test_a_save_stops_nobody_who_answered () =
@@ -981,17 +1029,6 @@ let test_a_model_takes_what_its_account_sends () =
     let capabilities = Llm_provider.Capability_profile.capabilities_of_preset preset in
     names capabilities.accepted_reasoning_efforts
   in
-  let account ?(lines = "") id protocol endpoint =
-    Printf.sprintf "[providers.%s]\nprotocol = %S\nendpoint = %S\n%s\n" id protocol endpoint lines
-  in
-  let shared = account "cloud" "openai-compatible-http" "https://cloud.invalid/v1" in
-  let native =
-    account
-      "cloud-two"
-      "ollama-http"
-      "https://cloud.invalid"
-      ~lines:"catalog-provider = \"cloud\"\n"
-  in
   let router = account "router" "openai-compatible-http" "https://router.invalid/v1" in
   let plan = account "plan" "openai-compatible-http" "https://plan.invalid/v4" in
   let own facts =
@@ -1021,6 +1058,12 @@ let test_a_model_takes_what_its_account_sends () =
       , (of_preset Openrouter, false) )
     ; "a row that turns on and off", plan, "plan", "switched", (Some [], true)
     ; "a row that always thinks", plan, "plan", "always-on", (Some [], false)
+    ; "a row that thinks and lists no level", accounts, "wire", "unranked", (None, false)
+    ; ( "a row that does not think, on a wire with levels for all of them"
+      , shared
+      , "cloud"
+      , "unthinking"
+      , (Some [], false) )
     ; "a server of one's own", accounts, "own", "local", (None, false)
     ; "a model that is said not to think", own "thinking-support = false\n", "own", "stated", (Some [], false)
     ; ( "a model that is said to turn on and off"
@@ -1031,6 +1074,57 @@ let test_a_model_takes_what_its_account_sends () =
       , "stated"
       , (Some [], true) )
     ]
+;;
+
+let rec says word : Yojson.Safe.t -> bool = function
+  | `String said -> String.equal said word
+  | `Assoc fields -> List.exists (fun (_, value) -> says word value) fields
+  | `List values -> List.exists (says word) values
+  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ -> false
+;;
+
+(* What the row of a model and the bodies of its requests come to: the levels
+   listed that go out. [None] where the model thinks and lists none, and all of
+   them would go out if it did. *)
+let levels_that_go_out (request : Llm_provider.Provider_config.t) =
+  let module Effort = Llm_provider.Reasoning_effort in
+  let capabilities, (_ : Llm_provider.Provider_config.capability_source) =
+    Llm_provider.Provider_config.resolve_request_capabilities request
+  in
+  let goes_out level =
+    let enable_thinking, reasoning_effort =
+      if Effort.equal level None_ then (Some false, None) else (None, Some level)
+    in
+    let config =
+      { request with
+        Llm_provider.Provider_config.enable_thinking
+      ; reasoning_effort
+      ; model_capabilities_override =
+          Some { capabilities with accepted_reasoning_efforts = Some Effort.all }
+      }
+    in
+    match
+      Llm_provider.Complete_common.serialize_http_request_body
+        ~stream:false
+        ~config
+        ~messages:[]
+        ~tools:[]
+    with
+    | Ok body -> says (Effort.to_string level) (Yojson.Safe.from_string body)
+    | Error (_ : Llm_provider.Http_client.http_error) -> false
+  in
+  let is_none level = Effort.equal level None_ in
+  match capabilities.supports_reasoning, capabilities.accepted_reasoning_efforts with
+  | false, (Some _ | None) -> Some []
+  | true, Some listed ->
+    Some
+      (List.filter
+         (fun level -> List.exists (Effort.equal level) listed && goes_out level)
+         Effort.all)
+  | true, None ->
+    if List.for_all (fun level -> is_none level || goes_out level) Effort.all
+    then None
+    else Some []
 ;;
 
 (* The shipped catalog again, and an account of every service that can be
@@ -1049,15 +1143,29 @@ let test_a_model_takes_the_levels_it_is_offered_with () =
     | Ok account -> Runtime_new_account.table account
     | Error detail -> failf "no account of %s: %s" row.label detail
   in
+  let request_of service account model =
+    match load (config [ Printf.sprintf "service = %S, model = %S" service model ] ^ account) with
+    | Ok [ { execution = Runtime_execution.Agent_core sealed; _ } ] ->
+      Runtime_account_access.api_declaration sealed
+    | Ok _ -> failf "%s at %s is not one runtime that is called over its API" model service
+    | Error failure -> failf "%s at %s: %s" model service (describe failure)
+  in
   let agree service account ({ model; efforts; thinking_switch; _ } : Runtime_model_offers.t) =
-    let says = Printf.sprintf "service = %S, model = %S, %s" service model in
+    let going_out = levels_that_go_out (request_of service account model) in
+    let names = Option.map (List.map Effort.to_string) in
+    check
+      (option (list string))
+      (Printf.sprintf "%s at %s is offered with what goes out" model service)
+      (names going_out)
+      (names efforts);
+    let step = Printf.sprintf "service = %S, model = %S, %s" service model in
     let levels =
-      List.map (fun level -> says (Printf.sprintf "effort = %S" (Effort.to_string level))) Effort.all
+      List.map (fun level -> step (Printf.sprintf "effort = %S" (Effort.to_string level))) Effort.all
     in
-    let switches = List.map says [ "thinking = true"; "thinking = false" ] in
+    let switches = List.map step [ "thinking = true"; "thinking = false" ] in
     let faults = faults (config (levels @ switches) ^ account) in
     let is_taken key index = not (List.mem (step_path (index + 1) key) faults) in
-    let offered = Option.value efforts ~default:Effort.all in
+    let offered = Option.value going_out ~default:[] in
     List.iteri
       (fun index level ->
          let is_offered = List.exists (Effort.equal level) offered in
@@ -1121,6 +1229,9 @@ let () =
         ; case "a server comes up past a refused step" test_a_server_comes_up_past_a_refused_step
         ; case "a server comes up without a job" test_a_server_comes_up_without_a_job
         ; case "a save answers for the faults it adds" test_a_save_answers_for_the_faults_it_adds
+        ; case
+            "a step waits for the account that takes its level"
+            test_a_step_waits_for_the_account_that_takes_its_level
         ; case
             "a step that did not run keeps no change out"
             test_a_step_that_did_not_run_keeps_no_change_out

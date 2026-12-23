@@ -25,11 +25,26 @@ val at_service :
     connection would make where there is none. Without [model] it has looked the
     accounts up, once for many models. *)
 
+val levels_of_step :
+  Llm_provider.Catalog_snapshot.t ->
+  Runtime_schema.config ->
+  Runtime_schema.order_step ->
+  answered_by:Runtime_schema.provider list ->
+  Llm_provider.Reasoning_effort.t list option
+(** The levels the step may state: those that every account in [answered_by]
+    takes. While nobody answers it, those that any account of its service does,
+    on or off, so that turning an account off leaves its steps as they were. *)
+
+type support =
+  | Needed
+  | Allowed
+  | Refused  (** With it there, a step that asks for a level is refused. *)
+
 type beside_levels =
-  { support : bool  (** [thinking-support = true]. *)
+  { support : support  (** [thinking-support = true]. *)
   ; control : bool
-    (** [thinking-control-format = "reasoning-effort"]. [false] where the
-        catalog says how a request of the model speaks of thinking. *)
+    (** [thinking-control-format = "reasoning-effort"]. [false] where a level
+        goes out without it. *)
   }
 (** What the table of a model has to say beside its levels for a request to
     carry one. *)

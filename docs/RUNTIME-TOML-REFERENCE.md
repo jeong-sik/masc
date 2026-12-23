@@ -720,8 +720,10 @@ the model takes: this table, its catalog row, or the catalog's word for its
 provider. `accepted-reasoning-efforts` in the capabilities says it here. A
 server that speaks like OpenAI also needs `thinking-support = true` and
 `thinking-control-format = "reasoning-effort"`. Claude's API and Gemini's have a
-field of their own for a level, so the list is enough. Kimi's API and Ollama's
-own have none.
+field of their own for a level, so the list is enough. Leave
+`thinking-support = true` out for a model at Claude's API that the catalog does
+not know: with it, a step that states an `effort` is refused. Kimi's API and
+Ollama's own have no field for a level.
 
 ### `[runtime.media]` — optional media overrides
 

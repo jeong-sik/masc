@@ -739,16 +739,16 @@ let redescribed ~path ~beside ~max_context ~tools_support ~efforts ~images_suppo
     Error
       (invalid
          path
-         "no account of this service calls an API that carries every level of thinking, so its \
-          levels cannot be stated")
+         "its levels can be stated only where every account of this service calls an API that has \
+          a field for each of them")
   | Some (Some (_ :: _ as levels)), Some { Thinking.support; control } ->
     let is_unsaid = Option.is_none now.control || is_control No_thinking_control in
     Ok
       { now with
         thinks =
           (match support, now.thinks with
-           | true, (Some _ | None) | false, Some true -> Some true
-           | false, (Some false | None) -> None)
+           | Needed, (Some _ | None) | Allowed, Some true -> Some true
+           | Allowed, (Some false | None) | Refused, (Some _ | None) -> None)
       ; control = (if control && is_unsaid then Some Reasoning_effort else now.control)
       ; levels = Some levels
       }

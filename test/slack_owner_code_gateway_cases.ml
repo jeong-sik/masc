@@ -142,6 +142,7 @@ let an_unlinked_owner_withdraws_the_notice () =
 let the_same_account_cannot_answer_an_earlier_tool_prompt () =
   with_ownerless @@ fun rig ->
   let module Approval = Slack_tool_approval in
+  let module Registry = Masc.Keeper_tool_approval_registry in
   let keeper_name = Rig.other_keeper and person = rig.fixture.admin_user_id in
   let zone = rig.fixture.zone and team_id = Some Rig.host_team in
   let register ts =
@@ -154,15 +155,10 @@ let the_same_account_cannot_answer_an_earlier_tool_prompt () =
   in
   let registration = register "1710000000.000450" in
   let approval_id = "ap-before-relink" and channel_id = "D0OWNERCODE" in
+  let tool_call_id = "tc-before-relink" and tool_name = "keeper_shell" in
   let message_ts = "1710000000.000451" in
   let now () = Eio.Time.now rig.clock in
-  Approval.register_prompt ~registration ~approval_id ~keeper_name ~channel_id ~message_ts
-    ~tool_call_id:"tc-before-relink" ~tool_call_name:"keeper_shell" ~now:(now ()) ();
   Fun.protect ~finally:(fun () -> Approval.remove_prompt ~approval_id) @@ fun () ->
-  Result.get_ok (Authz_slack_link.unlink zone ~person (sender_link zone));
-  check owned_by "link ended" None (owner rig);
-  let current = register "1710000000.000452" in
-  check bool "a new registration for the same app" false (String.equal registration current);
   let prompt () = Option.get (Approval.find_prompt ~approval_id ~now:(now ())) in
   let refuse decision =
     let before = prompt () in
@@ -175,8 +171,27 @@ let the_same_account_cannot_answer_an_earlier_tool_prompt () =
     check bool "the current owner can receive the explanation" true (Rig.notice_check rig ());
     check bool "the click did not settle the prompt" true (prompt () = before)
   in
-  refuse Approval.Approve;
-  ignore (Approval.mark_timed_out ~approval_id ~now:(now ()) ~ttl_sec:Masc.Keeper_late_approval.ttl_sec);
+  (* The timer starts only after publication. The first click therefore
+     reaches a gateway with a live waiter, the second one a timed-out prompt. *)
+  let on_registered () =
+    Approval.register_prompt ~registration ~approval_id ~keeper_name ~channel_id ~message_ts
+      ~tool_call_id ~tool_call_name:tool_name ~now:(now ()) ();
+    Result.get_ok (Authz_slack_link.unlink zone ~person (sender_link zone));
+    check owned_by "link ended" None (owner rig);
+    let current = register "1710000000.000452" in
+    check bool "a new registration for the same app" false (String.equal registration current);
+    refuse Approval.Approve
+  in
+  let on_timed_out () =
+    ignore (Approval.mark_timed_out ~approval_id ~now:(now ()) ~ttl_sec:Masc.Keeper_late_approval.ttl_sec)
+  in
+  let outcome =
+    Registry.await_reviewed ~base_path:(Env_config_core.base_path ()) rig.other_approvals
+      ~clock:rig.clock ~on_registered ~on_timed_out ~timeout_sec:0.
+      ~check_reviewer:(fun _ -> fail "the previous button must stop before checking the reviewer")
+      ~keeper_name ~tool_call_id ~approval_id ~tool_name ~args:"{}" ~question:"Allow?" ~because:"policy"
+  in
+  check bool "no decision recorded" true (outcome = (Registry.Timed_out, None));
   (match (prompt ()).settlement with
    | Approval.Timed_out_pending_late _ -> ()
    | Open | Settled_via_slack _ -> fail "expected a prompt waiting for a late answer");

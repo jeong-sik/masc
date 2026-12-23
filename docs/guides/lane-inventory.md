@@ -23,7 +23,7 @@ maintained list.
 
 | Selection kind | Identity fields | Existing management destination |
 | --- | --- | --- |
-| `exact` | `lane_id` | Standalone lane detail, slot editor and retained runs |
+| `exact` | `lane_id` | That job of MASC, its models and retained runs |
 | `browser` | `lane` (`live`) | That Browser backend |
 | `machine` | `machine` (`msx`, `dos`) | That shared machine |
 | `declaration` | `source_path` | The actual installation file, including invalid TOML |
@@ -35,7 +35,7 @@ Clients use `selection` for navigation, not heuristics over labels or IDs.
 
 | State kind | Fields and meaning |
 | --- | --- |
-| `exact` | `configuration`: `configured` with `declared_slots`, `dropped_slots`, nullable `admission_error`; `off` with `declared_slots`; or `unconfigured`/`unavailable` with `detail`. `declared_slots` lists the lane's one `slots` list in written order, each entry `{ id, kind, admitted }` with `kind` `http` or `cli` |
+| `exact` | `configuration`: `configured` with `declared_slots`, `dropped_slots`, nullable `admission_error`; `off` with `declared_slots`; or `unconfigured`/`unavailable` with `detail`. `declared_slots` lists what the `steps` of the job call, in order, each entry `{ id, kind, admitted }` with `kind` `http` or `cli` |
 | `browser_clients` | `addon`: `observed` with `connected_clients`, the clients the browser Add-on's last published observation holds; `absent` (no browser Add-on declared), `off` (declared and switched off) or `not_running` (declared on, no installation running); or `unavailable` with `detail`. `absent` and `off` need every declaration read: with one unread, the reading is `unavailable` |
 | `machine` | `publication`: `no_screen`, `stable` or `running`, from the owner's Atomic publication only |
 | `package` | Nullable `declaration` plus `instances`; null is a manual attachment, not a failed declaration read |
@@ -47,7 +47,7 @@ send nothing to a browser; they read the browser Add-on's
 cached observation, not the server process's browser tables, which only the
 Add-on worker fills.
 
-Exact `off` refuses new acquisitions while retaining its declared candidates.
+Exact `off` refuses new acquisitions while retaining its declared `steps`.
 The embedded standalone snapshot has `configuration_state: "off"`, `status:
 "off"`, and `configured: true`. Admitted/dropped lists are empty in this
 readout; retained run counts remain independent and can show accepted work still
@@ -132,7 +132,7 @@ authority before reading its inventory. Late replies from another workspace are
 ignored.
 
 Detail links preserve the workspace and selected target. Exact configuration
-opens and focuses that Lane's candidate controls; diagnostics focuses its matrix
+opens and focuses the models of that job; diagnostics focuses its matrix
 row and filters the retained run list. Browser and machine configuration selects
 the corresponding TOML node in the existing raw draft. A missing node is reported
 without inserting configuration. Selecting another diagnostic filter releases the

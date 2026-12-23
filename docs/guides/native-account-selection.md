@@ -1,11 +1,11 @@
 # Native account selection
 
-Claude Code and Codex bindings select their permitted process environment when
-the runtime is materialized. The selected context owns the configuration
+A Claude Code or Codex account selects its permitted process environment when
+the settings are loaded. The selected context owns the configuration
 directory, how it was selected, and the allowed credential environment. Quota
 scope, Keeper execution, continuation fingerprints, Fusion, usage reads,
 Dashboard probes and verification use that context. Later changes to the server
-process environment do not move an admitted binding to another account home.
+process environment do not move a loaded account to another home.
 Reloading the configuration selects a new context; a changed context invalidates
 the previous dispatch observation even when the TOML text is unchanged.
 
@@ -19,8 +19,8 @@ user. A declared account that authenticated through a profile in
 the profile directory under the inherited `XDG_CONFIG_HOME` or `HOME`. Codex omits account overrides unless
 the selected home's provider configuration explicitly names their environment
 variables. Setup, login and account display still select the current environment
-at the time of their operation. They do not change an already materialized
-binding's context.
+at the time of their operation. They do not change the context of an account
+that is already loaded.
 
 Claude's inherited user-HOME mode remains distinct from an explicit or inherited
 `CLAUDE_CONFIG_DIR`. Its ordinary account file is `HOME/.claude.json`; directory
@@ -34,9 +34,9 @@ symbolic links to the source's `auth.json` and `auth.lock`, so a login Codex
 refreshes there is written to the source's file. Its process environment derives
 from the captured context and is filtered again using the private configuration's
 declared credential names. The private process store does not replace the
-binding's original quota or continuation scope.
+account's original quota or continuation scope.
 
-MASC does not pass Codex `--profile`. Put the connection intended for a binding
+MASC does not pass Codex `--profile`. Put the connection intended for an account
 in its selected home's root `config.toml`. Codex 0.134.0 and later use separate
 profile files selected by that flag; inline `profile` and `profiles` settings
 are retired. MASC rejects those fields rather than interpreting them as an

@@ -3,7 +3,7 @@ rfc: "macos-app-hosts-server"
 title: "macOS 앱은 서버를 찾거나 띄우고, 그 판단은 masc CLI 가 한다"
 status: Draft
 created: 2026-12-03
-updated: 2026-12-03
+updated: 2026-12-23
 author: claude
 related: ["native-keeper-chat-clients", "masc-restart-replaces-the-workspace-server", "server-exit-status-is-recorded-by-its-parent", "restart-resumes-running-chat-operations", "host-and-shim-share-one-build-identity"]
 ---
@@ -63,7 +63,7 @@ related: ["native-keeper-chat-clients", "masc-restart-replaces-the-workspace-ser
 - **[사실]** `masc restart` 는 lease 주인이 없고 port 가 비어 있으면 서버를 새로 띄운다(`bin/masc_cli_restart.ml:157-161`, `:384-388`). 모델이나 sandbox 는 묻지 않는다. 띄우는 실행 파일은 `restart` 를 부른 실행 파일 자신이다(`:410-412`). 준비 확인에 기한이 없다(RFC-server-exit-status-is-recorded-by-its-parent §1.1).
 - **[사실]** 측정: `masc init --config-only` 만 한 workspace 에서, 모델과 셸 환경 변수 없이 `masc restart` 가 exit 0 으로 끝났다. 21.1초 뒤 ready 였고 `/health/ready` 는 200 이었다. `setup-server` 답은 `free` 에서 `same_workspace`(`server_version` 포함)로 바뀌었다.
 - **[사실]** 두 명령 모두 서버에 자기 환경을 그대로 넘긴다(`bin/masc_cli_setup.ml:263-266`, `bin/masc_cli_restart.ml:424`). 모델 자격 증명이 환경 변수 방식이면, 없을 때 "Set this variable in the shell that starts MASC" 로 끝난다(`bin/main_eio.ml:3569-3571`). 자격 증명은 환경 변수(`Env`)나 파일(`File`)로 적는다(`lib/runtime/runtime_schema.mli:38-39`).
-- **[사실]** 서버는 `runtime.toml` 을 고치는 관리자 route 를 연다(`lib/server/server_routes_http_routes_runtime_config.ml:487-640`). 모델 설정을 이어 가는 `POST /api/v1/runtime/setup/resume` 도 있다(`:630`). dashboard 가 이 route 를 부른다(`dashboard/src/api/dashboard-runtime.ts`).
+- **[사실]** 서버는 `runtime.toml` 을 고치는 관리자 route 를 연다(`lib/server/server_routes_http_routes_runtime_config.ml:487-640`). 계정과 모델 순서는 `POST /api/v1/runtime/models` 가 고친다(`lib/server/server_routes_http_routes_runtime_models.ml`). dashboard 와 TUI 가 이 route 를 부른다.
 - **[사실]** `/health` 는 인증 없이 열린다(`lib/server/server_routes_http_routes_frontend.ml:38`). 누가 전체 본문을 읽는지는 `board_access_for_request` 판정 하나로 정한다. 익명이면 `version`, `live`, `ready`, `phase` 만 담은 공개 본문이다(`lib/server/server_routes_http_runtime.ml:2147-2171`, `lib/server/server_health_public.ml:3-7`). 측정: 127.0.0.1 에서 토큰 없이 물었을 때는 전체 본문이 왔고, 위 네 key 는 맨 위에 없었다.
 - **[사실]** `/health/live` 와 `/health/ready` 는 본문 대신 HTTP 코드로 답한다. `/health/ready` 는 준비 전이면 503 이다(`lib/server/server_routes_http_runtime.mli:378-380`).
 - **[사실]** 기존 빌드(`b1c54de7` 측정)의 `masc login` 은 로컬에서 bearer token 을 만들어 `<base>/.masc/auth/<agent>.token` 에 쓴다(`bin/main_eio.ml:1656-1662`). `--client-env` 는 꼭 줘야 한다(`:285-296`). 인증이 꺼진 workspace 에서 관리자가 아닌 로그인을 먼저 하면, 인증이 켜지고 첫 관리자는 생기지 않는다(`lib/auth/auth_credential_token.ml:545-559`).

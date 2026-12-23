@@ -289,14 +289,14 @@ let should_evict_persistent_child_on_error = function
   | Acp.Message_over_client_limit _ -> false
 ;;
 
-let recovery_failure_of_acp_error = function
-  | Acp.Invalid_config _ | Acp.Login_missing -> Session_store.Pre_dispatch_failed
-  | Acp.Spawn_refused refusal -> Session_store.recovery_failure_of_spawn_refusal refusal
-  | Acp.Protocol_error _ -> Session_store.Protocol_failed
+let session_failure_of_acp_error : _ -> Session_store.failure = function
+  | Acp.Invalid_config _ | Acp.Login_missing -> Transient Pre_dispatch_failed
+  | Acp.Spawn_refused refusal -> Session_store.failure_of_spawn_refusal refusal
+  | Acp.Protocol_error _ -> Recovery Protocol_failed
   | Acp.Rpc_error { refusal = Some (Llm_provider.Retry.Signal_context_overflow _); _ }
   | Acp.Host_turn_failed
       { refusal = Some (Llm_provider.Retry.Signal_context_overflow _); _ } ->
-    Session_store.Input_rejected Session_store.Bootstrap_floor_exceeded
+    Recovery (Input_rejected Bootstrap_floor_exceeded)
   | Acp.Host_turn_failed
       { refusal =
           ( None
@@ -320,11 +320,9 @@ let recovery_failure_of_acp_error = function
               | Llm_provider.Retry.Signal_authorization_error _
               | Llm_provider.Retry.Signal_provider_unavailable _ ) )
       ; _
-      } -> Session_store.Provider_rejected
-  | Acp.Timeout _ -> Session_store.Transport_interrupted
-  | Acp.Process_exited _ -> Session_store.Transport_interrupted
-  | Acp.Client_closed -> Session_store.Transport_interrupted
-  | Acp.Message_over_client_limit _ -> Session_store.Pre_dispatch_failed
+      } -> Recovery Provider_rejected
+  | Acp.Timeout _ | Acp.Process_exited _ | Acp.Client_closed -> Recovery Transport_interrupted
+  | Acp.Message_over_client_limit _ -> Transient Pre_dispatch_failed
 ;;
 
 (* A context overflow is judged by when it came: in a Gate continuation the
@@ -337,6 +335,7 @@ let classify_context_overflow
       ~session_full_detail
       ~after_activity_detail
       ~before_activity_error
+  : Session_store.failure * Agent_core.Error.t
   =
   let reported detail =
     Agent_core.Error.Provider
@@ -345,24 +344,25 @@ let classify_context_overflow
   in
   if is_gate_continuation
   then
-    ( Session_store.Vendor_session_full
-        (if activity_observed
-         then Session_store.Activity_observed
-         else Session_store.No_activity_observed)
+    ( Recovery
+        (Vendor_session_full
+           (if activity_observed then Activity_observed else No_activity_observed))
     , reported session_full_detail )
   else if activity_observed
-  then Session_store.Input_rejected Session_store.Effect_fenced, reported after_activity_detail
-  else Session_store.Input_rejected Session_store.Bootstrap_floor_exceeded, before_activity_error
+  then Recovery (Input_rejected Effect_fenced), reported after_activity_detail
+  else Recovery (Input_rejected Bootstrap_floor_exceeded), before_activity_error
 ;;
 
-let classify_prompt_error ~is_gate_continuation ~activity_observed = function
+let classify_prompt_error ~is_gate_continuation ~activity_observed
+  : _ -> Session_store.failure * Agent_core.Error.t
+  = function
   | ( Acp.Rpc_error {refusal=Some (Llm_provider.Retry.Signal_request_body_too_large _); _}
     | Acp.Host_turn_failed {refusal=Some (Llm_provider.Retry.Signal_request_body_too_large _); _}
     ) as err ->
     (match Keeper_fork_laws.body_decision Provider_413 activity_observed with
-     | Refused_body -> recovery_failure_of_acp_error err, acp_error_to_core_error err
+     | Refused_body -> session_failure_of_acp_error err, acp_error_to_core_error err
      | Fence_response | Fit_locally ->
-       Session_store.Input_rejected Session_store.Effect_fenced,
+       Recovery (Input_rejected Effect_fenced),
        Agent_core.Error.Provider
          (Llm_provider.Error.ProviderReportedError
             { provider="acp"; error_type=Some "body_refused_after_activity"
@@ -440,7 +440,7 @@ let classify_prompt_error ~is_gate_continuation ~activity_observed = function
     | Acp.Process_exited _
     | Acp.Client_closed
     | Acp.Message_over_client_limit _ ) as err ->
-    recovery_failure_of_acp_error err, acp_error_to_core_error err
+    session_failure_of_acp_error err, acp_error_to_core_error err
 ;;
 
 let should_evict_on_session_setup_error = function
@@ -3160,7 +3160,7 @@ let run_without_lifecycle
     | Error (Keeper_acp_start_fit.Failed error) -> Error error
     | Error (Keeper_acp_start_fit.Over over) ->
       let err = Acp.Message_over_client_limit over in
-      Claim.fails_as claim (recovery_failure_of_acp_error err);
+      Claim.fails_as claim (session_failure_of_acp_error err);
       Error (acp_error_to_core_error err)
   in
   let build_fallback_start_prompt ~prefer_handoff ~use_meta_append () =
@@ -3179,7 +3179,7 @@ let run_without_lifecycle
     let setup_failure err =
       Response.record response_clock (Time_compat.now ());
       if should_evict_on_session_setup_error err then evict_or_close ();
-      Claim.fails_as claim (recovery_failure_of_acp_error err);
+      Claim.fails_as claim (session_failure_of_acp_error err);
       acp_error_to_core_error err
     in
     let close_session_best_effort sid =
@@ -3204,7 +3204,7 @@ let run_without_lifecycle
       let* () =
         if goal_images <> [] && not (Acp.capabilities entry.client).image_prompt
         then (
-          Claim.fails_as claim Session_store.Pre_dispatch_failed;
+          Claim.fails_as claim (Transient Pre_dispatch_failed);
           Error
             (Agent_core.Error.Provider
                (Llm_provider.Error.ProviderReportedError
@@ -3372,7 +3372,7 @@ let run_without_lifecycle
              | `Unsupported ->
                if is_gate_continuation
                then (
-                 Claim.fails_as claim Session_store.Pre_dispatch_failed;
+                 Claim.fails_as claim (Transient Pre_dispatch_failed);
                  Error
                    (Keeper_official_client_session_refusal.core_error
                       Keeper_official_client_session_refusal.Gate_continuation_unresumable))
@@ -3391,7 +3391,7 @@ let run_without_lifecycle
                then (
                  (* Gate continuation MUST bind strictly to its settled session;
                     never fall back to a fresh session and run effects there. *)
-                 Claim.fails_as claim Session_store.Pre_dispatch_failed;
+                 Claim.fails_as claim (Transient Pre_dispatch_failed);
                  Error
                    (Keeper_official_client_session_refusal.core_error
                       Keeper_official_client_session_refusal.Gate_continuation_unresumable))
@@ -3400,7 +3400,7 @@ let run_without_lifecycle
                  (* A resume failure followed by a fresh start is no
                     longer the turn's result. Adopt only the returned one. *)
                  Response.record response_clock returned_at;
-                 Claim.fails_as claim (recovery_failure_of_acp_error err);
+                 Claim.fails_as claim (session_failure_of_acp_error err);
                  Error (acp_error_to_core_error err))
                else (
                  (* Child restarted or prior session gone: open a clean session with
@@ -3441,7 +3441,7 @@ let run_without_lifecycle
         |> Result.map_error (fun over ->
           ignore (reduce_previous () : bool);
           let err = Acp.Message_over_client_limit over in
-          Claim.fails_as claim (recovery_failure_of_acp_error err);
+          Claim.fails_as claim (session_failure_of_acp_error err);
           acp_error_to_core_error err)
       in
       let position =
@@ -3487,7 +3487,7 @@ let run_without_lifecycle
         | Ok () -> Ok ()
         | Error error ->
           if not !input_started then on_input_never_sent ();
-          Claim.fails_as claim Session_store.Pre_dispatch_failed;
+          Claim.fails_as claim (Transient Pre_dispatch_failed);
           Error error
       in
       let record_input () =
@@ -3762,7 +3762,7 @@ let run_without_lifecycle
       (match Atomic.get initialization with
        | Some (observed, at) when observed == err -> Response.record response_clock at
        | Some _ | None -> ());
-      Claim.fails_as claim (recovery_failure_of_acp_error err);
+      Claim.fails_as claim (session_failure_of_acp_error err);
       acp_error_to_core_error err
     in
     match Eio_context.get_root_switch_opt () with
@@ -3794,7 +3794,7 @@ let run_without_lifecycle
              Acp.create_isolated_workspace ~sw ~prefix:("keeper-" ^ keeper_name) ()
            | Keeper_acp_pool.Keeper_folder dir -> Ok dir)
           |> Result.map_error (fun err ->
-            Claim.fails_as claim (recovery_failure_of_acp_error err);
+            Claim.fails_as claim (session_failure_of_acp_error err);
             acp_error_to_core_error err)
         in
         let turn_slot = ref None in
@@ -3909,7 +3909,7 @@ let run_without_lifecycle
           Claim.mark_turn_started claim ~session_id ~turn_id
           |> Result.map_error internal_error
         in
-        Claim.fails_as claim Session_store.Host_hook_failed;
+        Claim.fails_as claim (Recovery Host_hook_failed);
         let latency_ms =
           Int.of_float (Float.max 0.0 ((Time_compat.now () -. started_at) *. 1000.0))
         in
@@ -3974,7 +3974,7 @@ let run_without_lifecycle
           Claim.mark_turn_started claim ~session_id ~turn_id
           |> Result.map_error internal_error
         in
-        Claim.fails_as claim Session_store.Host_hook_failed;
+        Claim.fails_as claim (Recovery Host_hook_failed);
         let* () =
           match !terminal_error with
           | None -> Ok ()
@@ -4460,7 +4460,7 @@ module For_testing = struct
   let should_evict_persistent_child_on_error = should_evict_persistent_child_on_error
   let native_cwd_of_posture = native_cwd_of_posture
   let declared_skills_dirs = declared_skills_dirs
-  let recovery_failure_of_acp_error = recovery_failure_of_acp_error
+  let session_failure_of_acp_error = session_failure_of_acp_error
   let classify_prompt_error = classify_prompt_error
   let api_usage_of_acp_usage = api_usage_of_acp_usage
   let usage_is_nonzero = usage_is_nonzero

@@ -28,24 +28,31 @@ type vendor_session_activity = Keeper_internal_error.vendor_session_activity =
   | No_activity_observed
   | Activity_observed
 
-type recovery_failure =
+(** The session is as the claim found it, and the same turn can succeed later.
+    {!release_transient} gives the claim back to the previous settlement. *)
+type transient_failure =
   | Pre_dispatch_failed
-      (** Local preparation or pre-admission client startup failed before
-          session admission or turn input dispatch; the claim can be released
-          without an ambiguous effect recovery fence. *)
+      (** Local preparation or the client's startup failed before the session
+          was asked for or the turn's input was sent. *)
   | Spawn_resources_busy
       (** The child could not start for a shortage that passes (descriptors,
-          memory, process slots, a full spawn gate). Transient. *)
+          memory, process slots, a full spawn gate). *)
+  | Owner_stopped_turn
+      (** The owner stopped the turn itself and knows why, so there is nothing
+          to find out about what the turn left behind (#28012). *)
+
+(** Nothing says what the session holds now, or the same request fails again.
+    {!require_recovery} records it, and the next claim opens a fresh session. *)
+type recovery_failure =
   | Spawn_refused_same_input
       (** The child could not start and the same request fails again until
-          someone changes it. Fatal. *)
+          someone changes it (#28072). *)
   | Spawn_failed_cause_unknown
       (** The forked child could not finish its setup (fchdir, dup2, execve)
           and reported the errno only as text, so whether the same request
-          fails again is not known. Ambiguous: recorded for an operator,
-          never released as transient. *)
-  | Owner_stopped_turn
-  | Retryable_turn_failed
+          fails again is not known. A release would repeat the turn as if a
+          retry were known to be safe: on 2026-08-10 one E2BIG execve ran 237
+          times (#28072). The record keeps the child's text as its detail. *)
   | Transport_interrupted
   | Protocol_failed
   | Provider_rejected
@@ -61,17 +68,15 @@ type recovery_failure =
           {!validate_continuation} refuses it, and the next claim opens a
           fresh session, as after every other failure here. *)
 
-type failure_disposition =
-  | Transient
-  | Ambiguous
-  | Fatal
+type failure =
+  | Transient of transient_failure
+  | Recovery of recovery_failure
 
-val failure_disposition : recovery_failure -> failure_disposition
+val failure_of_spawn_refusal : Process_eio.spawn_refusal -> failure
 
-val recovery_failure_of_spawn_refusal : Process_eio.spawn_refusal -> recovery_failure
+(** The words the records store. *)
 
-(** Wire label of a failure; the inverse of the decoder used by [of_yojson].
-    Projections (dashboard) reuse this instead of restating labels. *)
+val transient_failure_to_string : transient_failure -> string
 val recovery_failure_to_string : recovery_failure -> string
 
 type recovery_required =
@@ -116,7 +121,7 @@ type recovery_resolution_record =
   }
 
 type transient_release_record =
-  { failure : recovery_failure
+  { failure : transient_failure
   ; owner_epoch : string
   ; released_at : float
   }
@@ -554,14 +559,11 @@ val release_transient :
   base_path:string ->
   keeper_name:string ->
   expected:t ->
-  failure:recovery_failure ->
+  failure:transient_failure ->
   released_at:float ->
   (t, string) result
-(** Release one exact incomplete claim only when [failure] is classified
-    [Transient]. The previous settlement, if any, is restored atomically.
-    [Retryable_turn_failed] instead retains the acknowledged failed terminal's
-    session and ordinal, with failure evidence in [last_transient_release].
-    It refuses a claim without an acknowledged turn identity. *)
+(** Release one exact incomplete claim and restore the previous settlement, if
+    any, in the same write. [last_transient_release] keeps the failure. *)
 
 val revert_claim :
   base_path:string ->

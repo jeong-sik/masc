@@ -1912,8 +1912,8 @@ let test_prompt_transmission_boundary ?(worker_pool = false) () =
     (match run_fixture ~prompt:(String.make 1_100_000 'x') ~on_prompt_sent:report path with
      | Error (Runtime_codex_app_server.Turn_input_write_failed _ as error) ->
        check bool "write interruption retains transport recovery phase" true
-         (Keeper_codex_runtime.For_testing.recovery_failure_of_client_error error
-          = Keeper_official_client_session_store.Transport_interrupted)
+         (Keeper_codex_runtime.For_testing.session_failure_of_client_error error
+          = Keeper_official_client_session_store.(Recovery Transport_interrupted))
      | Error error -> fail (Runtime_codex_app_server.error_to_string error)
      | Ok _ -> fail "incomplete turn input completed");
     check int "incomplete write emits no input" 0 !sent);
@@ -1989,8 +1989,8 @@ let test_stalled_turn_write_is_not_a_pre_turn_timeout () =
         match result with
         | Error (Runtime_codex_app_server.Turn_input_write_failed _ as error) ->
           check bool "stalled write keeps the transport-uncertain phase" true
-            (Keeper_codex_runtime.For_testing.recovery_failure_of_client_error error
-             = Keeper_official_client_session_store.Transport_interrupted)
+            (Keeper_codex_runtime.For_testing.session_failure_of_client_error error
+             = Keeper_official_client_session_store.(Recovery Transport_interrupted))
         | Error (Runtime_codex_app_server.Timeout { seconds; _ } as error) ->
           fail (Printf.sprintf "stalled write surfaced as a %.3fs timeout: %s" seconds
                   (Runtime_codex_app_server.error_to_string error))
@@ -2247,8 +2247,8 @@ let test_reasoning_metadata_refusal_precedes_input () =
             ~on_prompt_sent:(fun () -> observed := true) path with
           | Error (Runtime_codex_app_server.Reasoning_effort_admission_failed _ as error) ->
             check bool "refusal is retryable before dispatch" true
-              (Keeper_codex_runtime.For_testing.recovery_failure_of_client_error error
-               = Keeper_official_client_session_store.Pre_dispatch_failed)
+              (Keeper_codex_runtime.For_testing.session_failure_of_client_error error
+               = Keeper_official_client_session_store.(Transient Pre_dispatch_failed))
           | Error error -> fail (Runtime_codex_app_server.error_to_string error)
           | Ok _ -> fail "unsupported effort was sent");
       check bool "no admission or prompt observation" false !observed;

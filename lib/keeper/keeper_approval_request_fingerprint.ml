@@ -65,13 +65,13 @@ type exact_request =
 
 let exact_schema = "keeper.approval-exact-request.v2"
 
-let identity label value =
+let nonblank_text label value =
   if String.trim value = "" || String.contains value '\000'
   then Error (label ^ " must be nonblank text without NUL") else Ok ()
 
 let optional_identity label = function
   | None -> Ok ()
-  | Some value -> identity label value
+  | Some value -> nonblank_text label value
 
 let exact_nested ~encode decode json =
   let* value = decode json in
@@ -80,13 +80,13 @@ let exact_nested ~encode decode json =
   else Error "exact request has a noncanonical nested value"
 
 let exact_request ~base_path ~keeper_name ~operation ~input ~origin ~task_id ~goal_id ~continuation_channel =
-  let* () = identity "base_path" base_path in
+  let* () = nonblank_text "base_path" base_path in
   let* () = if Filename.is_relative base_path then Error "base_path must be absolute" else Ok () in
   let* base_path = Config_dir_resolver.canonical_base_path base_path
     |> Result.map_error Config_dir_resolver.canonical_base_path_error_to_string in
   let* keeper = Keeper_id.Keeper_name.of_string keeper_name in
   let keeper_name = Keeper_id.Keeper_name.to_string keeper in
-  let* () = identity "operation" operation in
+  let* () = nonblank_text "operation" operation in
   let* () = optional_identity "task_id" task_id in
   let* () = optional_identity "goal_id" goal_id in
   let* origin_json = Lane_addon_json.canonical (Keeper_approval_origin.to_yojson origin) in
@@ -120,7 +120,7 @@ let continuation_channel (request : exact_request) = request.continuation_channe
 let exact_request_to_json (request : exact_request) = request.json
 let equal_exact_request left right = Yojson.Safe.equal left.json right.json
 
-let fields label keys = function
+let exact_fields label keys = function
   | `Assoc values ->
     let* () = Json_util.reject_unknown_fields ~surface:label ~allowed:keys values in
     if List.length keys = List.length values then Ok values
@@ -128,29 +128,29 @@ let fields label keys = function
   | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
     Error (label ^ " must be an object")
 
-let text values key =
-  let* value = Json_util.require_field_string ~surface:exact_schema key values in
-  let* () = identity key value in
+let text ~surface values key =
+  let* value = Json_util.require_field_string ~surface key values in
+  let* () = nonblank_text key value in
   Ok value
 
 let nullable_text values key =
   match List.assoc key values with
   | `Null -> Ok None
-  | `String value -> let* () = identity key value in Ok (Some value)
+  | `String value -> let* () = nonblank_text key value in Ok (Some value)
   | `Bool _ | `Int _ | `Intlit _ | `Float _ | `Assoc _ | `List _ ->
     Error (key ^ " must be null or text")
 
 let exact_request_of_json json =
   let* json = Lane_addon_json.canonical json in
-  let* values = fields exact_schema
+  let* values = exact_fields exact_schema
     ["schema"; "base_path"; "keeper_name"; "operation"; "input_json"; "input_hash";
      "origin"; "task_id"; "goal_id"; "continuation_channel"] json in
-  let* schema = text values "schema" in
+  let* schema = text ~surface:exact_schema values "schema" in
   let* () = if String.equal schema exact_schema then Ok () else Error "unknown exact request schema" in
-  let* base_path = text values "base_path" in
-  let* keeper_name = text values "keeper_name" in
-  let* operation = text values "operation" in
-  let* recorded_hash = text values "input_hash" in
+  let* base_path = text ~surface:exact_schema values "base_path" in
+  let* keeper_name = text ~surface:exact_schema values "keeper_name" in
+  let* operation = text ~surface:exact_schema values "operation" in
+  let* recorded_hash = text ~surface:exact_schema values "input_hash" in
   let* () = if String_util.is_lowercase_sha256_hex recorded_hash then Ok ()
     else Error "exact request input_hash must be a lowercase SHA-256" in
   let* origin = exact_nested ~encode:Keeper_approval_origin.to_yojson Keeper_approval_origin.of_yojson

@@ -82,16 +82,12 @@ let schema = {|CREATE TABLE IF NOT EXISTS versions (
                CREATE TABLE IF NOT EXISTS selection (
                  memory TEXT PRIMARY KEY NOT NULL, version TEXT NOT NULL,
                  FOREIGN KEY (memory, version) REFERENCES versions(memory, version));
-               |}
-
-let reservation_schema =
-  {|CREATE TABLE IF NOT EXISTS generation_reservations (
-      memory TEXT NOT NULL, version TEXT NOT NULL, attempt TEXT NOT NULL,
-      PRIMARY KEY (memory, version));
-    PRAGMA user_version = 2;|}
+               CREATE TABLE IF NOT EXISTS generation_reservations (
+                 memory TEXT NOT NULL, version TEXT NOT NULL, attempt TEXT NOT NULL,
+                 PRIMARY KEY (memory, version));
+               PRAGMA user_version = 2;|}
 
 type access = Read | Generate | Mutate
-type schema_version = Legacy | With_reservations
 
 (* The private directory also contains SQLite's rollback journal. No file in
    it is published by the attachment service. Keep SQLite's data fd entirely
@@ -145,15 +141,10 @@ let with_db scope access ~absent f =
             let* version = Sql.scalar ~error ~on_cleanup:report db "PRAGMA user_version" in
             let* result =
               match Sqlite3.Data.to_int64 version, access with
-              | Some 2L, (Read | Generate | Mutate) -> f With_reservations db
-              | Some 1L, Generate ->
-                let* () = exec db reservation_schema in
-                f With_reservations db
-              | Some 1L, (Read | Mutate) -> f Legacy db
+              | Some 2L, (Read | Generate | Mutate) -> f db
               | Some 0L, Generate ->
                 let* () = exec db schema in
-                let* () = exec db reservation_schema in
-                f With_reservations db
+                f db
               | Some 0L, (Read | Mutate) -> absent
               | (None | Some _), (Read | Generate | Mutate) -> Error Store_failure
             in
@@ -164,7 +155,7 @@ let with_db scope access ~absent f =
     | Sys_error detail | Sqlite3.Error detail | Sqlite3.SqliteError detail -> Error (error ~operation:"open" ~detail)
     | Unix.Unix_error (code, op, _) -> Error (error ~operation:op ~detail:(Unix.error_message code)))
 
-let list scope = with_db scope Read ~absent:(Ok empty) (fun _ db -> rows scope db)
+let list scope = with_db scope Read ~absent:(Ok empty) (fun db -> rows scope db)
 
 let version_values scope version_id = Sqlite3.Data.[TEXT scope.memory_id; TEXT version_id]
 
@@ -175,22 +166,19 @@ let exists db sql values =
     | Done -> Error Store_failure
     | Failed rc -> Error (Sql.failure ~error db ~operation:"inspect postcard generation" rc))
 
-let generation scope ~version_id schema_version db =
+let generation scope ~version_id db =
   let values = version_values scope version_id in
   let* completed =
     exists db "SELECT EXISTS (SELECT 1 FROM versions WHERE memory=? AND version=?)" values
   in
   if completed then Result.map (fun gallery -> Completed gallery) (rows scope db)
   else
-    match schema_version with
-    | Legacy -> Ok (Available ())
-    | With_reservations ->
-      let* reserved =
-        exists db
-          "SELECT EXISTS (SELECT 1 FROM generation_reservations WHERE memory=? AND version=?)"
-          values
-      in
-      Ok (if reserved then Outcome_unknown else Available ())
+    let* reserved =
+      exists db
+        "SELECT EXISTS (SELECT 1 FROM generation_reservations WHERE memory=? AND version=?)"
+        values
+    in
+    Ok (if reserved then Outcome_unknown else Available ())
 
 let generation_status scope ~version_id =
   if not (is_version_id version_id) then Error Invalid_id
@@ -199,8 +187,8 @@ let generation_status scope ~version_id =
 let reserve scope ~version_id =
   if not (is_version_id version_id) then Error Invalid_id
   else
-    with_db scope Generate ~absent:(Error Store_failure) (fun schema_version db ->
-      match generation scope ~version_id schema_version db with
+    with_db scope Generate ~absent:(Error Store_failure) (fun db ->
+      match generation scope ~version_id db with
       | Error reason -> Error reason
       | Ok (Completed gallery) -> Ok (Completed gallery)
       | Ok Outcome_unknown -> Ok Outcome_unknown
@@ -220,12 +208,9 @@ let retire db { scope; version_id; attempt_id } =
   if Sqlite3.changes db = 1 then Ok () else Error Store_failure
 
 let with_reservation ({ scope; _ } as reservation) work =
-  with_db scope Mutate ~absent:(Error Store_failure) (fun schema_version db ->
-    match schema_version with
-    | Legacy -> Error Store_failure
-    | With_reservations ->
-      let* () = retire db reservation in
-      work db)
+  with_db scope Mutate ~absent:(Error Store_failure) (fun db ->
+    let* () = retire db reservation in
+    work db)
 
 let release_before_dispatch reservation = with_reservation reservation (fun _ -> Ok ())
 
@@ -254,7 +239,7 @@ let complete ({ scope; version_id; _ } as reservation) ~mime_type ~bytes =
 
 let select scope ~version_id =
   if not (is_version_id version_id) then Error Invalid_id else
-    with_db scope Mutate ~absent:(Error Missing_version) (fun _ db ->
+    with_db scope Mutate ~absent:(Error Missing_version) (fun db ->
       let* () = write db
           {|INSERT INTO selection(memory,version)
             SELECT memory,version FROM versions WHERE memory=? AND version=?
@@ -264,7 +249,7 @@ let select scope ~version_id =
 
 let image scope ~version_id =
   if not (is_version_id version_id) then Error Invalid_id else
-    with_db scope Read ~absent:(Error Missing_version) (fun _ db ->
+    with_db scope Read ~absent:(Error Missing_version) (fun db ->
       statement db "SELECT mime,image FROM versions WHERE memory=? AND version=?"
         Sqlite3.Data.[TEXT scope.memory_id; TEXT version_id] (fun stmt ->
           match Sql.step stmt with

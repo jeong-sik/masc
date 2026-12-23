@@ -1914,25 +1914,25 @@ let render_chat_tab ?history_rows grid ~(rect : Rect.t) ~(theme : Theme.t)
 (* --- Tab 2: Memory (Rich Explorer + 24-bin Age Ladder + Braille Trend + Librarian) --- *)
 
 let writer_state_badge = function
-  | Wire_knowledge.Writer_open ->
+  | Wire_world_memory.Writer_open ->
       (Glyph.Live_healthy, Theme.Status_ok, Say.make ~ko:"기록 가능" ~en:"Open")
-  | Wire_knowledge.Writer_idle ->
+  | Wire_world_memory.Writer_idle ->
       (Glyph.Live_idle, Theme.Status_ok, Say.make ~ko:"유휴" ~en:"Idle")
-  | Wire_knowledge.Writer_asking ->
+  | Wire_world_memory.Writer_asking ->
       (Glyph.Action_required, Theme.Status_attention, Say.make ~ko:"질문 중" ~en:"Asking")
-  | Wire_knowledge.Writer_resting ->
+  | Wire_world_memory.Writer_resting ->
       (Glyph.Live_paused, Theme.Status_historical, Say.make ~ko:"휴식 중" ~en:"Resting")
-  | Wire_knowledge.Writer_refused_at_bottom ->
+  | Wire_world_memory.Writer_refused_at_bottom ->
       (Glyph.Warning_triangle, Theme.Status_attention, Say.make ~ko:"바닥 거절" ~en:"Refused")
-  | Wire_knowledge.Writer_booting ->
+  | Wire_world_memory.Writer_booting ->
       (Glyph.Live_working, Theme.Status_active, Say.make ~ko:"기동 중" ~en:"Booting")
-  | Wire_knowledge.Writer_retired ->
+  | Wire_world_memory.Writer_retired ->
       (Glyph.Live_paused, Theme.Status_historical, Say.make ~ko:"은퇴" ~en:"Retired")
-  | Wire_knowledge.Writer_stopped reason ->
+  | Wire_world_memory.Writer_stopped reason ->
       ( Glyph.Live_failing
       , Theme.Status_critical
       , Say.make ~ko:("중지: " ^ reason) ~en:("Stopped: " ^ reason) )
-  | Wire_knowledge.Writer_no_writer ->
+  | Wire_world_memory.Writer_no_writer ->
       (Glyph.Missing_absent, Theme.Status_historical, Say.make ~ko:"라이터 없음" ~en:"No Writer")
 
 let render_memory_tab grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t)
@@ -2066,7 +2066,7 @@ let render_memory_tab grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t
     in
     let content = Card.pad_inner ~pad_x body_rect in
     let writer_c = Card.pad_inner ~pad_x writer_rect in
-    let draw_librarian_footer (ws_opt : Wire_knowledge.keeper_writer_status option) =
+    let draw_librarian_footer (ws_opt : Wire_memory_diff.keeper_writer_status option) =
       if footer_h >= 2 && not (Rect.is_empty writer_c) then begin
         Card.draw_hairline ~pad_x:0 ~bg
           ~label:
@@ -2075,18 +2075,18 @@ let render_memory_tab grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t
           grid ~rect:writer_c ~y:writer_c.y ~theme;
         let py = writer_c.y + 1 in
         let format_snap = function
-          | Some (Wire_knowledge.Snapshot_file_present { sha; _ }) ->
+          | Some (Wire_world_memory.Snapshot_file_present { sha; _ }) ->
               let short =
                 if String.length sha > 8 then String.sub sha 0 8 else sha
               in
               " · snap:" ^ short
-          | Some (Wire_knowledge.Snapshot_file_fault f) -> " · snap:" ^ f
+          | Some (Wire_world_memory.Snapshot_file_fault f) -> " · snap:" ^ f
           | None -> ""
         in
         let status_line, tone =
           match ws_opt with
           | Some
-              (Wire_knowledge.Keeper_writer_active
+              (Wire_memory_diff.Keeper_writer_active
                  { state; available_act_tokens; snapshot_file }) ->
               let g, t, lbl = writer_state_badge state in
               let snap = format_snap snapshot_file in
@@ -2099,11 +2099,11 @@ let render_memory_tab grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t
                       (List.map (fun tok -> "[" ^ tok ^ "]") available_act_tokens)
               in
               (Glyph.to_utf8 g ^ " " ^ Say.resolve model.lang lbl ^ snap ^ acts, t)
-          | Some Wire_knowledge.Keeper_writer_none ->
+          | Some Wire_memory_diff.Keeper_writer_none ->
               ( Glyph.to_utf8 Glyph.Missing_absent ^ " "
                 ^ Ops_common.say model ~ko:"활성 라이터 없음" ~en:"No active writer"
               , Theme.Status_historical )
-          | Some Wire_knowledge.Keeper_writer_none_in_process ->
+          | Some Wire_memory_diff.Keeper_writer_none_in_process ->
               ( Glyph.to_utf8 Glyph.Live_paused ^ " "
                 ^ Ops_common.say model ~ko:"프로세스 내 라이터 비활성"
                     ~en:"No in-process writer"
@@ -2112,10 +2112,10 @@ let render_memory_tab grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t
               match Observed.to_option model.knowledge.world_memory with
               | Some wm -> (
                   match wm.librarian_writers with
-                  | Wire_knowledge.Writers_running { keepers; _ } -> (
+                  | Wire_world_memory.Writers_running { keepers; _ } -> (
                       match
                         List.find_opt
-                          (fun (r : Wire_knowledge.librarian_writer_row) ->
+                          (fun (r : Wire_world_memory.librarian_writer_row) ->
                             String.equal r.keeper name)
                           keepers
                       with
@@ -2137,7 +2137,7 @@ let render_memory_tab grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t
                           ( Glyph.to_utf8 Glyph.Live_idle ^ " "
                             ^ Ops_common.say model ~ko:"대기 중" ~en:"Standing by"
                           , Theme.Status_historical ))
-                  | Wire_knowledge.Writers_none_in_process ->
+                  | Wire_world_memory.Writers_none_in_process ->
                       ( Glyph.to_utf8 Glyph.Missing_absent ^ " "
                         ^ Ops_common.say model ~ko:"라이터 없음" ~en:"No writer"
                       , Theme.Status_historical ))
@@ -2151,14 +2151,14 @@ let render_memory_tab grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t
           match model.knowledge.last_memory_act_answer with
           | Some (k, ans) when String.equal k name -> (
               match ans with
-              | Wire_knowledge.Memory_act_done st ->
+              | Wire_world_memory.Memory_act_done st ->
                   let _, _, lbl = writer_state_badge st in
                   " · " ^ Ops_common.say model ~ko:"최근 결과: " ~en:"Last: "
                   ^ Say.resolve model.lang lbl
-              | Wire_knowledge.Memory_act_refused { code; _ } ->
+              | Wire_world_memory.Memory_act_refused { code; _ } ->
                   " · " ^ Ops_common.say model ~ko:"거절: " ~en:"Refused: " ^ code
-              | Wire_knowledge.Memory_act_invalid msg -> " · " ^ msg
-              | Wire_knowledge.Memory_act_no_writer ->
+              | Wire_world_memory.Memory_act_invalid msg -> " · " ^ msg
+              | Wire_world_memory.Memory_act_no_writer ->
                   " · " ^ Ops_common.say model ~ko:"라이터 없음" ~en:"No writer")
           | Some _ | None -> ""
         in
@@ -2177,16 +2177,16 @@ let render_memory_tab grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t
       with
       | Some
           {
-            scope = Wire_knowledge.Scope_keeper kp;
-            body = Wire_knowledge.Keeper_diff { writer_status; _ };
+            scope = Wire_memory_diff.Scope_keeper kp;
+            body = Wire_memory_diff.Keeper_diff { writer_status; _ };
             _;
           }
         when String.equal kp name ->
           writer_status
       | Some
           {
-            scope = Wire_knowledge.Scope_world | Wire_knowledge.Scope_keeper _;
-            body = Wire_knowledge.Keeper_diff _ | Wire_knowledge.World_diff _;
+            scope = Wire_memory_diff.Scope_world | Wire_memory_diff.Scope_keeper _;
+            body = Wire_memory_diff.Keeper_diff _ | Wire_memory_diff.World_diff _;
             _;
           }
       | None ->
@@ -2371,7 +2371,7 @@ let render_work_sandbox_tab grid ~(rect : Rect.t) ~(theme : Theme.t)
     in
     let keeper_posts =
       List.filter
-        (fun (p : Wire_knowledge.board_post) -> String.equal p.author name)
+        (fun (p : Wire_board.board_post) -> String.equal p.author name)
         (Knowledge_store.filtered_posts model.knowledge)
     in
     let rows_acc = ref [] in
@@ -2638,7 +2638,7 @@ let render_work_sandbox_tab grid ~(rect : Rect.t) ~(theme : Theme.t)
            ~en:"No recent board posts")
     else
       List.iter
-        (fun (p : Wire_knowledge.board_post) ->
+        (fun (p : Wire_board.board_post) ->
           let hearth =
             match p.hearth with Some h -> "#" ^ h | None -> "#all"
           in

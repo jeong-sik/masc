@@ -448,7 +448,7 @@ let test_wire_chat_journal_media_events () =
             mime_type
       | _ -> fail "expected Audio_block")
 
-(* --- 4. Wire_knowledge: Board attachments decode & create payload --- *)
+(* --- 4. Board attachments decode & create payload --- *)
 
 let test_wire_knowledge_board_attachments () =
   let json =
@@ -534,7 +534,7 @@ let test_wire_knowledge_board_attachments () =
          }|}
          sample_att_id sample_att_id sample_att_id sample_att_id)
   in
-  (match Wire_knowledge.decode_board_thread ~observed_at:t0 json with
+  (match Wire_board.decode_board_thread ~observed_at:t0 json with
   | Error err -> fail ("decode_board_thread failed: " ^ err)
   | Ok (post, comments) ->
       check int "post has 1 attachment" 1 (List.length post.attachments);
@@ -545,7 +545,7 @@ let test_wire_knowledge_board_attachments () =
       check string "comment attachment mime" "application/pdf"
         (List.hd (List.hd comments).attachments).mime_type);
   let create_json =
-    Wire_knowledge.encode_board_create ~title:"T" ~body:"B"
+    Wire_board.encode_board_create ~title:"T" ~body:"B"
       ~attachment_ids:[ sample_att_id ] ()
   in
   let open Yojson.Safe.Util in
@@ -1103,7 +1103,7 @@ let test_board_attachment_image_placement () =
   in
 
   (* Board preview renders raster attachment image placement *)
-  let post : Wire_knowledge.board_post =
+  let post : Wire_board.board_post =
     {
       id = "p-att";
       title = "Visual Report";
@@ -1134,7 +1134,7 @@ let test_board_attachment_image_placement () =
         |> Knowledge_store.set_tab Nav.Knowledge_board
         |> Knowledge_store.apply_board ~observed_at:t0
              {
-               Wire_knowledge.posts = [ post ];
+               Wire_board.posts = [ post ];
                count = 1;
                sort_by = "recent";
                signal_only = false;
@@ -2859,7 +2859,7 @@ let test_html_artifact_workspace_images_and_graphics () =
         </body></html>|}
       att_path hex_b hex_a
   in
-  let art_entry : Wire_knowledge.artifact_entry =
+  let art_entry : Wire_artifacts.artifact_entry =
     {
       id = "artifact-0123456789abcdef0123456789abcdef";
       revision = 2;
@@ -2875,7 +2875,7 @@ let test_html_artifact_workspace_images_and_graphics () =
         };
     }
   in
-  let rev_summary : Wire_knowledge.artifact_revision_summary =
+  let rev_summary : Wire_artifacts.artifact_revision_summary =
     {
       revision = 2;
       title = "Telemetry Report";
@@ -2891,7 +2891,7 @@ let test_html_artifact_workspace_images_and_graphics () =
       goal_id = None;
     }
   in
-  let detail : Wire_knowledge.published_artifact_detail =
+  let detail : Wire_artifacts.published_artifact_detail =
     {
       artifact = art_entry;
       content = html_body;
@@ -3112,7 +3112,7 @@ let () =
             test_wire_fleet_bidirectional_media;
           test_case "Wire_chat_journal preserves all 4 media events" `Quick
             test_wire_chat_journal_media_events;
-          test_case "Wire_knowledge board post & comment attachments" `Quick
+          test_case "Board post & comment attachments" `Quick
             test_wire_knowledge_board_attachments;
           test_case "Wire_runtime derived caps & media_failover purge" `Quick
             test_runtime_caps_and_media_failover_purge;

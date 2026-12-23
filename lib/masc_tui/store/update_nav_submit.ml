@@ -539,17 +539,17 @@ let submit_inline_modal ~now (m : Model.t) =
               let arg = Model.modal_field_value ~key:"memory_arg" modal in
               let parsed_act =
                 match act_raw with
-                | "resume" -> Ok Wire_knowledge.Act_resume
+                | "resume" -> Ok Wire_world_memory.Act_resume
                 | "adopt" ->
                     if String.equal arg "" then
                       Error "Observed value is required for adopt"
-                    else Ok (Wire_knowledge.Act_adopt { observed = arg })
+                    else Ok (Wire_world_memory.Act_adopt { observed = arg })
                 | "restart_reading" ->
                     if String.equal arg "" then
                       Error "Observed value is required for restart_reading"
                     else
                       Ok
-                        (Wire_knowledge.Act_restart_reading { observed = arg })
+                        (Wire_world_memory.Act_restart_reading { observed = arg })
                 | "skip_item" -> (
                     match String.rindex_opt arg ':' with
                     | None ->
@@ -564,14 +564,14 @@ let submit_inline_modal ~now (m : Model.t) =
                         match int_of_string_opt line_s with
                         | Some line
                           when line >= 1 && not (String.equal turn_log "") ->
-                            Ok (Wire_knowledge.Act_skip_item { turn_log; line })
+                            Ok (Wire_world_memory.Act_skip_item { turn_log; line })
                         | Some _ | None ->
                             Error
                               "skip_item requires <turn_log>:<positive_line>"))
                 | "skip_line" -> (
                     match int_of_string_opt arg with
                     | Some offset when offset >= 0 ->
-                        Ok (Wire_knowledge.Act_skip_line { offset })
+                        Ok (Wire_world_memory.Act_skip_line { offset })
                     | Some _ | None ->
                         Error "skip_line requires a non-negative byte offset")
                 | _ ->
@@ -617,9 +617,9 @@ let submit_inline_modal ~now (m : Model.t) =
                     , base.source
                     , base.tags )
                 | Some _ | None ->
-                    (None, None, Wire_knowledge.Source_observation, [])
+                    (None, None, Wire_wiki.Source_observation, [])
               in
-              let request : Wire_knowledge.wiki_put_request =
+              let request : Wire_wiki.wiki_put_request =
                 {
                   expected_revision;
                   expected_sha256;

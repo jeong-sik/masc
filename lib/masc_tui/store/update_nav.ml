@@ -2327,7 +2327,7 @@ let palette_entries_with_overflow (m : Model.t) :
     if not (Rbac.is_allowed m.auth_session Rbac.Member_read) then []
     else
     Knowledge_store.filtered_posts { m.knowledge with filter_query = "" }
-    |> List.filter_map (fun (p : Wire_knowledge.board_post) ->
+    |> List.filter_map (fun (p : Wire_board.board_post) ->
            match fuzzy_opt (p.title ^ " " ^ p.author) with
            | None -> None
            | Some _ ->
@@ -2348,7 +2348,7 @@ let palette_entries_with_overflow (m : Model.t) :
     | None -> []
     | Some wi ->
         wi.pages
-        |> List.filter_map (fun (p : Wire_knowledge.wiki_page_summary) ->
+        |> List.filter_map (fun (p : Wire_wiki.wiki_page_summary) ->
                match fuzzy_opt (p.slug ^ " " ^ p.title) with
                | None -> None
                | Some _ ->
@@ -3097,21 +3097,21 @@ let dive_attention_entry (m : Model.t) (entry : Attention.entry) =
   | Attention.Payload_gate g ->
       jump_to_keeper ~tab:Nav.Keeper_chat m g.keeper
 
-let keeper_facts_categories (facts : Wire_knowledge.keeper_memory_facts) :
-    (string * Wire_knowledge.keeper_ordinary_fact list) list =
+let keeper_facts_categories (facts : Wire_keeper_memory.keeper_memory_facts) :
+    (string * Wire_keeper_memory.keeper_ordinary_fact list) list =
   let ordinary_facts =
     match facts.ordinary with
-    | Wire_knowledge.Memory_store_present om -> om.facts
-    | Wire_knowledge.Memory_store_absent
-    | Wire_knowledge.Memory_store_read_error _ ->
+    | Wire_keeper_memory.Memory_store_present om -> om.facts
+    | Wire_keeper_memory.Memory_store_absent
+    | Wire_keeper_memory.Memory_store_read_error _ ->
         []
   in
-  let tbl : (string, Wire_knowledge.keeper_ordinary_fact list) Hashtbl.t =
+  let tbl : (string, Wire_keeper_memory.keeper_ordinary_fact list) Hashtbl.t =
     Hashtbl.create 8
   in
   List.iter
-    (fun (f : Wire_knowledge.keeper_ordinary_fact) ->
-      let raw_cat = Wire_knowledge.memory_fact_category_to_string f.category in
+    (fun (f : Wire_keeper_memory.keeper_ordinary_fact) ->
+      let raw_cat = Wire_keeper_memory.memory_fact_category_to_string f.category in
       let cat =
         if String.equal (String.trim raw_cat) "" then "general" else raw_cat
       in
@@ -3123,25 +3123,25 @@ let keeper_facts_categories (facts : Wire_knowledge.keeper_memory_facts) :
 
 type diagram_launch_target =
   | Launch_event of {
-      activity : Wire_knowledge.keeper_memory_activity;
-      selected : Wire_knowledge.memory_activity_event;
+      activity : Wire_keeper_memory.keeper_memory_activity;
+      selected : Wire_keeper_memory.memory_activity_event;
     }
   | Launch_category_graph of {
-      facts : Wire_knowledge.keeper_memory_facts;
-      internals : Wire_knowledge.memory_os_internals option;
+      facts : Wire_keeper_memory.keeper_memory_facts;
+      internals : Wire_keeper_memory_journal.memory_os_internals option;
       focus_id : string option;
     }
   | Launch_merge_pipeline of {
-      activity : Wire_knowledge.keeper_memory_activity;
-      facts : Wire_knowledge.keeper_memory_facts option;
+      activity : Wire_keeper_memory.keeper_memory_activity;
+      facts : Wire_keeper_memory.keeper_memory_facts option;
       selected_event_id : string option;
     }
   | Launch_merge_metrics of {
       chart_kind : Masc_tui_ui.Memory_lineage.merge_chart_kind;
-      facts : Wire_knowledge.keeper_memory_facts option;
-      activity : Wire_knowledge.keeper_memory_activity option;
+      facts : Wire_keeper_memory.keeper_memory_facts option;
+      activity : Wire_keeper_memory.keeper_memory_activity option;
     }
-  | Launch_world_graph of Wire_knowledge.world_memory
+  | Launch_world_graph of Wire_world_memory.world_memory
 
 let effective_activity_for ~keeper (k : Knowledge_store.t) =
   Observed.to_option (Knowledge_store.keeper_memory_activity_for ~keeper k)
@@ -3154,17 +3154,17 @@ let effective_internals_for ~keeper (k : Knowledge_store.t) =
 
 let ordinary_fact_by_id ~keeper ~memory_id (k : Knowledge_store.t) =
   match effective_facts_for ~keeper k with
-  | Some ({ ordinary = Wire_knowledge.Memory_store_present om; _ } as facts) ->
+  | Some ({ ordinary = Wire_keeper_memory.Memory_store_present om; _ } as facts) ->
       List.find_opt
-        (fun (f : Wire_knowledge.keeper_ordinary_fact) ->
+        (fun (f : Wire_keeper_memory.keeper_ordinary_fact) ->
           String.equal f.memory_id memory_id)
         om.facts
       |> Option.map (fun f -> (facts, f))
   | Some
       {
         ordinary =
-          Wire_knowledge.Memory_store_absent
-          | Wire_knowledge.Memory_store_read_error _;
+          Wire_keeper_memory.Memory_store_absent
+          | Wire_keeper_memory.Memory_store_read_error _;
         _;
       }
   | None ->
@@ -3172,13 +3172,13 @@ let ordinary_fact_by_id ~keeper ~memory_id (k : Knowledge_store.t) =
 
 let present_ordinary_facts_for ~keeper (k : Knowledge_store.t) =
   match effective_facts_for ~keeper k with
-  | Some ({ ordinary = Wire_knowledge.Memory_store_present om; _ } as facts) ->
+  | Some ({ ordinary = Wire_keeper_memory.Memory_store_present om; _ } as facts) ->
       if om.facts = [] then None else Some (facts, om)
   | Some
       {
         ordinary =
-          Wire_knowledge.Memory_store_absent
-          | Wire_knowledge.Memory_store_read_error _;
+          Wire_keeper_memory.Memory_store_absent
+          | Wire_keeper_memory.Memory_store_read_error _;
         _;
       }
   | None ->
@@ -3192,7 +3192,7 @@ let selected_facts_tree_category_graph ~keeper (k : Knowledge_store.t) =
         match
           List.nth_opt cats (clamp_index (List.length cats) k.facts_selected_index)
         with
-        | Some (_, (f : Wire_knowledge.keeper_ordinary_fact) :: _) ->
+        | Some (_, (f : Wire_keeper_memory.keeper_ordinary_fact) :: _) ->
             Some f.memory_id
         | Some (_, []) | None -> None
       in
@@ -3206,7 +3206,7 @@ let selected_facts_tree_category_graph ~keeper (k : Knowledge_store.t) =
   | None -> None
 
 let target_for_ordinary_fact ~keeper ~k ~act_opt ~facts
-    (fact : Wire_knowledge.keeper_ordinary_fact) =
+    (fact : Wire_keeper_memory.keeper_ordinary_fact) =
   match
     Option.bind act_opt (fun act ->
         Memory_diagram.find_latest_event_for_fact ~memory_id:fact.memory_id act
@@ -3221,7 +3221,7 @@ let target_for_ordinary_fact ~keeper ~k ~act_opt ~facts
           focus_id = Some fact.memory_id;
         }
 
-let selected_event_of_activity ~keeper (act : Wire_knowledge.keeper_memory_activity)
+let selected_event_of_activity ~keeper (act : Wire_keeper_memory.keeper_memory_activity)
     (k : Knowledge_store.t) =
   match Knowledge_store.selected_activity_event_for ~keeper k with
   | Some ev -> Some ev
@@ -3245,9 +3245,9 @@ let equal_merge_chart_kind a b =
     Masc_tui_ui.Memory_lineage.Chart_categories ->
       false
 
-let max_activity_revision (act : Wire_knowledge.keeper_memory_activity) =
+let max_activity_revision (act : Wire_keeper_memory.keeper_memory_activity) =
   List.fold_left
-    (fun acc (ev : Wire_knowledge.memory_activity_event) ->
+    (fun acc (ev : Wire_keeper_memory.memory_activity_event) ->
       Int.max acc ev.revision)
     0 act.events
 
@@ -3414,13 +3414,13 @@ let launch_memory_diagram_target ~now ~keeper ~(content_rect : Rect.t) ~kind
           in
           let revision =
             match facts with
-            | Some { ordinary = Wire_knowledge.Memory_store_present om; _ } ->
+            | Some { ordinary = Wire_keeper_memory.Memory_store_present om; _ } ->
                 om.revision
             | Some
                 {
                   ordinary =
-                    Wire_knowledge.Memory_store_absent
-                    | Wire_knowledge.Memory_store_read_error _;
+                    Wire_keeper_memory.Memory_store_absent
+                    | Wire_keeper_memory.Memory_store_read_error _;
                   _;
                 }
             | None -> (
@@ -3467,7 +3467,7 @@ let resolve_source_target ~keeper_opt ~source (m : Model.t) =
       let act_opt = effective_activity_for ~keeper m.knowledge in
       Option.bind act_opt (fun activity ->
           List.find_opt
-            (fun (ev : Wire_knowledge.memory_activity_event) ->
+            (fun (ev : Wire_keeper_memory.memory_activity_event) ->
               String.equal ev.identity ev_id)
             activity.events
           |> Option.map (fun selected -> Launch_event { activity; selected }))
@@ -3647,7 +3647,7 @@ let open_memory_diagram ~now ~kind (m : Model.t) =
                 | None ->
                     ordinary_fact_by_id ~keeper ~memory_id m.knowledge
                     |> Option.map
-                         (fun (facts, (fact : Wire_knowledge.keeper_ordinary_fact)) ->
+                         (fun (facts, (fact : Wire_keeper_memory.keeper_ordinary_fact)) ->
                            Launch_category_graph
                              {
                                facts;
@@ -3821,7 +3821,7 @@ let cycle_memory_diagram_kind ~now (m : Model.t) =
         | Knowledge_store.Diagram_source_merge_pipeline (Some ev_id), Some activity -> (
             match
               List.find_opt
-                (fun (ev : Wire_knowledge.memory_activity_event) ->
+                (fun (ev : Wire_keeper_memory.memory_activity_event) ->
                   String.equal ev.identity ev_id)
                 activity.events
             with
@@ -3888,7 +3888,7 @@ let cycle_memory_diagram_kind ~now (m : Model.t) =
         | Some activity when activity.events <> [] ->
             let selected_event_id =
               Option.map
-                (fun (_, (ev : Wire_knowledge.memory_activity_event)) ->
+                (fun (_, (ev : Wire_keeper_memory.memory_activity_event)) ->
                   ev.identity)
                 selected_ev_opt
             in
@@ -4611,18 +4611,18 @@ let enter_plan (m : Model.t) : enter_plan =
                       | None, Some _
                       | None, None -> (
                           match diff.body with
-                          | Wire_knowledge.Keeper_diff { revisions = first :: rest; _ } ->
+                          | Wire_memory_diff.Keeper_diff { revisions = first :: rest; _ } ->
                               let last =
                                 List.fold_left (fun _ r -> r) first rest
                               in
                               Some (min first.rev last.rev, max first.rev last.rev)
-                          | Wire_knowledge.World_diff { revisions = first :: rest; _ } ->
+                          | Wire_memory_diff.World_diff { revisions = first :: rest; _ } ->
                               let last =
                                 List.fold_left (fun _ r -> r) first rest
                               in
                               Some (min first.rev last.rev, max first.rev last.rev)
-                          | Wire_knowledge.Keeper_diff { revisions = []; _ }
-                          | Wire_knowledge.World_diff { revisions = []; _ } ->
+                          | Wire_memory_diff.Keeper_diff { revisions = []; _ }
+                          | Wire_memory_diff.World_diff { revisions = []; _ } ->
                               None))
                 in
                 match rev_bounds with
@@ -5146,7 +5146,7 @@ let enter_hint (m : Model.t) =
           | None -> false
           | Some feed ->
               List.exists
-                (fun (p : Wire_knowledge.board_post) -> p.is_signal)
+                (fun (p : Wire_board.board_post) -> p.is_signal)
                 feed.posts)
     in
     if has_target then Enter_hint_dive else Enter_hint_hidden
@@ -5174,7 +5174,7 @@ let enter_hint (m : Model.t) =
           then feed.posts <> []
           else
             List.exists
-              (fun (p : Wire_knowledge.board_post) ->
+              (fun (p : Wire_board.board_post) ->
                 (not k.board_signal_only || p.is_signal)
                 && (match k.board_hearth with
                     | None -> true
@@ -5695,8 +5695,8 @@ let knowledge_memory_subview_lines ~width (k : Knowledge_store.t) :
     List.iter (fun s -> push ~tone s) xs
   in
   let alert_tone = function
-    | Wire_knowledge.Alert_error -> Line_error
-    | Wire_knowledge.Alert_warn -> Line_warn
+    | Wire_keeper_memory_health.Alert_error -> Line_error
+    | Wire_keeper_memory_health.Alert_warn -> Line_warn
   in
   match k.memory_subview with
   | Knowledge_store.Mem_diff_flow -> []
@@ -5706,7 +5706,7 @@ let knowledge_memory_subview_lines ~width (k : Knowledge_store.t) :
       | None -> push "  (loading /api/v1/dashboard/keeper-memory-health...)"
       | Some fl ->
           let total_facts, total_invalidations, total_alerts, warn_alerts, error_alerts =
-            Wire_knowledge.memory_health_fleet_totals fl
+            Wire_keeper_memory_health.memory_health_fleet_totals fl
           in
           push
             (Printf.sprintf
@@ -5714,7 +5714,7 @@ let knowledge_memory_subview_lines ~width (k : Knowledge_store.t) :
                total_facts total_invalidations total_alerts warn_alerts
                error_alerts);
           List.iter
-            (fun (row : Wire_knowledge.keeper_memory_health_row) ->
+            (fun (row : Wire_keeper_memory_health.keeper_memory_health_row) ->
               push
                 (Printf.sprintf
                    "  %s r%d · facts=%d (obs=%d der=%d src=%d) inv=%d \
@@ -5723,11 +5723,11 @@ let knowledge_memory_subview_lines ~width (k : Knowledge_store.t) :
                    row.derived_facts row.source_facts row.support_invalidations
                    (List.length row.alerts));
               List.iter
-                (fun (al : Wire_knowledge.memory_health_alert) ->
+                (fun (al : Wire_keeper_memory_health.memory_health_alert) ->
                   push_all ~tone:(alert_tone al.severity)
                     (wrap_lines ~width:w
                        (Printf.sprintf "    [%s/%s] %s"
-                          (Wire_knowledge.memory_health_alert_severity_to_string
+                          (Wire_keeper_memory_health.memory_health_alert_severity_to_string
                              al.severity)
                           al.code al.message)))
                 row.alerts)
@@ -5760,7 +5760,7 @@ let knowledge_memory_subview_lines ~width (k : Knowledge_store.t) :
                    (Printf.sprintf "  [conflict %s] %s" cid desc)))
             led.conflicts;
           List.iter
-            (fun (f : Wire_knowledge.workspace_ledger_fact) ->
+            (fun (f : Wire_workspace_memory.workspace_ledger_fact) ->
               let txt = Option.value ~default:"-" f.claim_text in
               push_all
                 (wrap_lines ~width:w
@@ -5781,24 +5781,24 @@ let knowledge_memory_subview_lines ~width (k : Knowledge_store.t) :
           push "  (loading workspace memory context...)"
       | Observed.Value { data = ctx; _ } ->
           let obs_str = function
-            | Wire_knowledge.Ctx_missing -> "missing"
-            | Wire_knowledge.Ctx_unavailable r -> "unavailable(" ^ r ^ ")"
-            | Wire_knowledge.Ctx_available { revision; fact_count } ->
+            | Wire_workspace_memory.Ctx_missing -> "missing"
+            | Wire_workspace_memory.Ctx_unavailable r -> "unavailable(" ^ r ^ ")"
+            | Wire_workspace_memory.Ctx_available { revision; fact_count } ->
                 Printf.sprintf "r%d %d facts" revision fact_count
           in
           (match ctx.discovery with
-          | Wire_knowledge.Discovery_available keepers ->
+          | Wire_workspace_memory.Discovery_available keepers ->
               push
                 (Printf.sprintf "  Discovery: available (%d keepers)"
                    (List.length keepers));
               List.iter
-                (fun (kp : Wire_knowledge.workspace_context_keeper) ->
+                (fun (kp : Wire_workspace_memory.workspace_context_keeper) ->
                   push
                     (Printf.sprintf "  %-20s ordinary: %-18s source: %s"
                        kp.keeper_id (obs_str kp.ordinary)
                        (obs_str kp.source_bound)))
                 keepers
-          | Wire_knowledge.Discovery_unavailable detail ->
+          | Wire_workspace_memory.Discovery_unavailable detail ->
               push "  Discovery: unavailable (0 keepers)";
               push ("  Detail: " ^ detail)));
       List.rev !lines
@@ -5812,8 +5812,8 @@ let keeper_memory_subview_lines ~width ~name (k : Knowledge_store.t) :
     List.iter (fun s -> push ~tone s) xs
   in
   let alert_tone = function
-    | Wire_knowledge.Alert_error -> Line_error
-    | Wire_knowledge.Alert_warn -> Line_warn
+    | Wire_keeper_memory_health.Alert_error -> Line_error
+    | Wire_keeper_memory_health.Alert_warn -> Line_warn
   in
   match k.keeper_memory_subview with
   | Knowledge_store.Kmem_diff_flow -> []
@@ -5847,11 +5847,11 @@ let keeper_memory_subview_lines ~width ~name (k : Knowledge_store.t) :
           else (
             push (Printf.sprintf "  Alerts (%d):" (List.length row.alerts));
             List.iter
-              (fun (al : Wire_knowledge.memory_health_alert) ->
+              (fun (al : Wire_keeper_memory_health.memory_health_alert) ->
                 push_all ~tone:(alert_tone al.severity)
                   (wrap_lines ~width:w
                      (Printf.sprintf "    [%s/%s] %s: %s"
-                        (Wire_knowledge.memory_health_alert_severity_to_string
+                        (Wire_keeper_memory_health.memory_health_alert_severity_to_string
                            al.severity)
                         al.code al.label al.message)))
               row.alerts));
@@ -5925,20 +5925,20 @@ let keeper_memory_subview_lines ~width ~name (k : Knowledge_store.t) :
       | Some facts ->
           let ord_rev, ord_facts, ord_invs, ord_err =
             match facts.ordinary with
-            | Wire_knowledge.Memory_store_present om ->
+            | Wire_keeper_memory.Memory_store_present om ->
                 ( Some om.revision
                 , om.facts
                 , List.length om.support_invalidations
                 , None )
-            | Wire_knowledge.Memory_store_absent -> (None, [], 0, None)
-            | Wire_knowledge.Memory_store_read_error e -> (None, [], 0, Some e)
+            | Wire_keeper_memory.Memory_store_absent -> (None, [], 0, None)
+            | Wire_keeper_memory.Memory_store_read_error e -> (None, [], 0, Some e)
           in
           let src_facts, src_invs, src_err =
             match facts.source_bound with
-            | Wire_knowledge.Memory_store_present sm ->
+            | Wire_keeper_memory.Memory_store_present sm ->
                 (sm.facts, List.length sm.invalidations, None)
-            | Wire_knowledge.Memory_store_absent -> ([], 0, None)
-            | Wire_knowledge.Memory_store_read_error e -> ([], 0, Some e)
+            | Wire_keeper_memory.Memory_store_absent -> ([], 0, None)
+            | Wire_keeper_memory.Memory_store_read_error e -> ([], 0, Some e)
           in
           let rev_s =
             match ord_rev with Some r -> Printf.sprintf "r%d" r | None -> "-"
@@ -5966,11 +5966,11 @@ let keeper_memory_subview_lines ~width ~name (k : Knowledge_store.t) :
                    (List.length items));
               if not collapsed then
                 List.iter
-                  (fun (f : Wire_knowledge.keeper_ordinary_fact) ->
+                  (fun (f : Wire_keeper_memory.keeper_ordinary_fact) ->
                     push_all
                       (wrap_lines ~width:w
                          (Printf.sprintf "    · [%s] %s"
-                            (Wire_knowledge.memory_fact_origin_to_string f.origin)
+                            (Wire_keeper_memory.memory_fact_origin_to_string f.origin)
                             f.claim)))
                   items)
             cats;
@@ -5979,7 +5979,7 @@ let keeper_memory_subview_lines ~width ~name (k : Knowledge_store.t) :
               (Printf.sprintf "Source-Bound Facts (%d)"
                  (List.length src_facts));
             List.iter
-              (fun (sf : Wire_knowledge.keeper_source_fact) ->
+              (fun (sf : Wire_keeper_memory.keeper_source_fact) ->
                 push_all
                   (wrap_lines ~width:w
                      (Printf.sprintf "  · %s (%s)" sf.claim sf.path)))
@@ -6007,7 +6007,7 @@ let keeper_memory_subview_lines ~width ~name (k : Knowledge_store.t) :
                (List.length j.entries) (List.length j.activity_events)
                j.undecodable_lines);
           List.iter
-            (fun (e : Wire_knowledge.memory_journal_entry) ->
+            (fun (e : Wire_keeper_memory_journal.memory_journal_entry) ->
               let rev_s =
                 match e.revision with Some r -> Printf.sprintf "r%d" r | None -> "-"
               in
@@ -6022,7 +6022,7 @@ let keeper_memory_subview_lines ~width ~name (k : Knowledge_store.t) :
           if j.activity_events <> [] then (
             push ~tone:Line_section "Activity Stream";
             List.iter
-              (fun (ev : Wire_knowledge.journal_activity_event) ->
+              (fun (ev : Wire_keeper_memory_journal.journal_activity_event) ->
                 push
                   (Printf.sprintf "  r%d [%s] %s (before=%d after=%d)"
                      ev.revision ev.kind ev.identity
@@ -7416,7 +7416,7 @@ let knowledge_detail_max_scroll (m : Model.t) =
           let raw_body =
             match detail_opt with Some d -> d.content | None -> ""
           in
-          let fmt = Wire_knowledge.artifact_format_of_entry a in
+          let fmt = Wire_artifacts.artifact_format_of_entry a in
           let body_rows =
             if String.equal (String.trim raw_body) "" then 0
             else
@@ -7497,7 +7497,7 @@ let step_wiki_link ~now ~delta (m : Model.t) =
       (wiki_page_markdown_rect ~bp:(ui_bp m) (wiki_preview_frame m))
   in
   match (page, size) with
-  | Some (slug, (detail : Wire_knowledge.wiki_page_detail)), Some (width, height)
+  | Some (slug, (detail : Wire_wiki.wiki_page_detail)), Some (width, height)
     ->
       let theme = Theme.of_preset m.theme_preset in
       let lines =
@@ -9504,14 +9504,14 @@ let pin_memory_diff_range (m : Model.t) =
         | None, Some _
         | None, None -> (
             match diff.body with
-            | Wire_knowledge.Keeper_diff { revisions = first :: rest; _ } ->
+            | Wire_memory_diff.Keeper_diff { revisions = first :: rest; _ } ->
                 let last = List.fold_left (fun _ r -> r) first rest in
                 Some (min first.rev last.rev, max first.rev last.rev)
-            | Wire_knowledge.World_diff { revisions = first :: rest; _ } ->
+            | Wire_memory_diff.World_diff { revisions = first :: rest; _ } ->
                 let last = List.fold_left (fun _ r -> r) first rest in
                 Some (min first.rev last.rev, max first.rev last.rev)
-            | Wire_knowledge.Keeper_diff { revisions = []; _ }
-            | Wire_knowledge.World_diff { revisions = []; _ } ->
+            | Wire_memory_diff.Keeper_diff { revisions = []; _ }
+            | Wire_memory_diff.World_diff { revisions = []; _ } ->
                 None))
   in
   match rev_bounds with
@@ -9928,7 +9928,7 @@ let finish_knowledge_doc_tab_change ~(prev : Model.t)
     | Nav.Knowledge_artifacts -> (
         let prev_art_id =
           Option.map
-            (fun (a : Wire_knowledge.artifact_entry) -> a.id)
+            (fun (a : Wire_artifacts.artifact_entry) -> a.id)
             (Knowledge_store.selected_artifact prev.knowledge)
         in
         match Knowledge_store.selected_artifact next.knowledge with

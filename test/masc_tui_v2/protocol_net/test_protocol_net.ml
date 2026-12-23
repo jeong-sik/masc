@@ -1335,7 +1335,7 @@ let test_wire_work () =
    | Wire_work.Candle_ledger_ready _ ->
        Alcotest.fail "expected Candle_ledger_unavailable")
 
-(* 4. Wire_knowledge: Board, Wiki (all 5 endpoints), World Memory, Keeper+World Memory Diff, Act_skip_line *)
+(* 4. Board, Wiki (all 5 endpoints), World Memory, Keeper+World Memory Diff, Act_skip_line *)
 let test_wire_knowledge () =
   let board_json =
     parse_json
@@ -1358,16 +1358,16 @@ let test_wire_knowledge () =
         }
       }|}
   in
-  let feed = expect_ok "board feed" (Wire_knowledge.decode_board_feed ~observed_at:t0 board_json) in
+  let feed = expect_ok "board feed" (Wire_board.decode_board_feed ~observed_at:t0 board_json) in
   let p = List.hd feed.posts in
   Alcotest.(check bool) "board_list_path uses GET /graphql" true
-    (String.starts_with ~prefix:"/graphql?query=" (Wire_knowledge.board_list_path ()));
+    (String.starts_with ~prefix:"/graphql?query=" (Wire_board.board_list_path ()));
   Alcotest.(check bool) "board_post_path uses GET /graphql" true
-    (String.starts_with ~prefix:"/graphql?query=" (Wire_knowledge.board_post_path ~post_id:"p-2" ()));
+    (String.starts_with ~prefix:"/graphql?query=" (Wire_board.board_post_path ~post_id:"p-2" ()));
   Alcotest.(check bool) "HUMAN postKind -> Human_post" true
-    (p.post_kind = Some Wire_knowledge.Human_post);
+    (p.post_kind = Some Wire_board.Human_post);
   Alcotest.(check bool) "PUBLIC visibility -> Vis_public" true
-    (p.visibility = Some Wire_knowledge.Vis_public);
+    (p.visibility = Some Wire_board.Vis_public);
   Alcotest.(check int) "replyCount -> comment_count" 3 p.comment_count;
   Alcotest.(check (option int)) "chain_depth" (Some 3) p.chain_depth;
   (* The index as the GraphQL field answers: a count row for every lint kind *)
@@ -1406,22 +1406,22 @@ let test_wire_knowledge () =
          } } }|}
          pages_total counts)
   in
-  let wi = expect_ok "wiki index" (Wire_knowledge.decode_wiki_index (wiki_index_json ())) in
+  let wi = expect_ok "wiki index" (Wire_wiki.decode_wiki_index (wiki_index_json ())) in
   Alcotest.(check string) "wiki slug" "ops-runbook" (List.hd wi.pages).slug;
   Alcotest.(check bool) "the source reads as its constructor" true
-    ((List.hd wi.pages).source = Wire_knowledge.Source_direct_experience);
+    ((List.hd wi.pages).source = Wire_wiki.Source_direct_experience);
   Alcotest.(check int) "unreadable finding count" 1 wi.lint.counts.unreadable_page;
   Alcotest.(check int) "zero row stays zero" 0 wi.lint.counts.broken_link;
   Alcotest.(check (list string)) "orphans" [ "lonely" ] wi.lint.orphans;
   Alcotest.(check bool) "a negative page total is refused" true
     (Result.is_error
-       (Wire_knowledge.decode_wiki_index (wiki_index_json ~pages_total:(-1) ())));
+       (Wire_wiki.decode_wiki_index (wiki_index_json ~pages_total:(-1) ())));
   Alcotest.(check bool) "a lint kind the TUI does not know is refused" true
     (Result.is_error
-       (Wire_knowledge.decode_wiki_index
+       (Wire_wiki.decode_wiki_index
           (wiki_index_json ~first_kind:"KIND_FROM_A_NEWER_SERVER" ())));
   Alcotest.(check bool) "index read is a GET of /graphql" true
-    (String.starts_with ~prefix:"/graphql?query=" Wire_knowledge.wiki_index_path);
+    (String.starts_with ~prefix:"/graphql?query=" Wire_wiki.wiki_index_path);
   (* Wiki page detail as the GraphQL field answers it: an external link and an
      unchecked embed carry a null [exists] *)
   let wiki_page_json ?(link_kind = "EXTERNAL") ?(link_exists = "null")
@@ -1455,71 +1455,71 @@ let test_wire_knowledge () =
   in
   let wp =
     expect_ok "wiki page"
-      (Wire_knowledge.decode_wiki_page_detail (wiki_page_json ()))
+      (Wire_wiki.decode_wiki_page_detail (wiki_page_json ()))
   in
   Alcotest.(check string) "the page name is the slug" "ops-runbook" wp.page;
   Alcotest.(check (list string)) "backlinks" [ "home" ] wp.backlinks;
   (match wp.lint_findings with
   | [ f ] ->
       Alcotest.(check bool) "a finding's kind reads as its constructor" true
-        (f.kind = Wire_knowledge.Broken_link)
+        (f.kind = Wire_wiki.Broken_link)
   | findings -> Alcotest.failf "expected 1 finding, got %d" (List.length findings));
-  (match List.map (fun (e : Wire_knowledge.wiki_embed) -> e.target) wp.embeds with
+  (match List.map (fun (e : Wire_wiki.wiki_embed) -> e.target) wp.embeds with
   | [ artifact; unsupported; media ] ->
       (match artifact with
-      | Wire_knowledge.Embed_artifact { exists; _ } ->
+      | Wire_wiki.Embed_artifact { exists; _ } ->
           Alcotest.(check (option bool))
             "an artifact embed the server could not check keeps exists unknown" None exists
-      | Wire_knowledge.Embed_media _ | Wire_knowledge.Embed_wiki _
-      | Wire_knowledge.Embed_invalid | Wire_knowledge.Embed_unsupported ->
+      | Wire_wiki.Embed_media _ | Wire_wiki.Embed_wiki _
+      | Wire_wiki.Embed_invalid | Wire_wiki.Embed_unsupported ->
           Alcotest.fail "the first embed decodes as an artifact");
       (match unsupported with
-      | Wire_knowledge.Embed_unsupported -> ()
-      | Wire_knowledge.Embed_media _ | Wire_knowledge.Embed_wiki _
-      | Wire_knowledge.Embed_artifact _ | Wire_knowledge.Embed_invalid ->
+      | Wire_wiki.Embed_unsupported -> ()
+      | Wire_wiki.Embed_media _ | Wire_wiki.Embed_wiki _
+      | Wire_wiki.Embed_artifact _ | Wire_wiki.Embed_invalid ->
           Alcotest.fail "an unknown scheme decodes as unsupported");
       (match media with
-      | Wire_knowledge.Embed_media { media = Media_unavailable; _ } -> ()
-      | Wire_knowledge.Embed_media _ ->
+      | Wire_wiki.Embed_media { media = Media_unavailable; _ } -> ()
+      | Wire_wiki.Embed_media _ ->
           Alcotest.fail "an unchecked media embed stays unavailable"
-      | Wire_knowledge.Embed_wiki _ | Wire_knowledge.Embed_artifact _
-      | Wire_knowledge.Embed_invalid | Wire_knowledge.Embed_unsupported ->
+      | Wire_wiki.Embed_wiki _ | Wire_wiki.Embed_artifact _
+      | Wire_wiki.Embed_invalid | Wire_wiki.Embed_unsupported ->
           Alcotest.fail "the third embed decodes as media")
   | targets -> Alcotest.failf "expected 3 embeds, got %d" (List.length targets));
   (match (List.hd wp.outgoing_links).target with
-  | Wire_knowledge.Link_external url ->
+  | Wire_wiki.Link_external url ->
       Alcotest.(check string) "external link keeps its url" "https://example.com" url
-  | Wire_knowledge.Link_page _ | Wire_knowledge.Link_own_file _
-  | Wire_knowledge.Link_invalid_name _ | Wire_knowledge.Link_unsupported _ ->
+  | Wire_wiki.Link_page _ | Wire_wiki.Link_own_file _
+  | Wire_wiki.Link_invalid_name _ | Wire_wiki.Link_unsupported _ ->
       Alcotest.fail "an external link decodes as Link_external");
   Alcotest.(check bool) "a page link with no [exists] is refused" true
     (Result.is_error
-       (Wire_knowledge.decode_wiki_page_detail (wiki_page_json ~link_kind:"PAGE" ())));
+       (Wire_wiki.decode_wiki_page_detail (wiki_page_json ~link_kind:"PAGE" ())));
   Alcotest.(check bool) "an unsupported link of an unknown shape is refused" true
     (Result.is_error
-       (Wire_knowledge.decode_wiki_page_detail
+       (Wire_wiki.decode_wiki_page_detail
           (wiki_page_json ~link_kind:"UNSUPPORTED" ~link_shape:{|"banana"|} ())));
   (match
-     Wire_knowledge.decode_wiki_page_detail
+     Wire_wiki.decode_wiki_page_detail
        (wiki_page_json ~link_kind:"UNSUPPORTED" ~link_shape:{|"anchor"|} ())
    with
   | Ok page ->
       (match (List.hd page.outgoing_links).target with
-      | Wire_knowledge.Link_unsupported Wire_knowledge.Unsupported_anchor -> ()
-      | Wire_knowledge.Link_unsupported _ | Wire_knowledge.Link_page _
-      | Wire_knowledge.Link_own_file _ | Wire_knowledge.Link_external _
-      | Wire_knowledge.Link_invalid_name _ ->
+      | Wire_wiki.Link_unsupported Wire_wiki.Unsupported_anchor -> ()
+      | Wire_wiki.Link_unsupported _ | Wire_wiki.Link_page _
+      | Wire_wiki.Link_own_file _ | Wire_wiki.Link_external _
+      | Wire_wiki.Link_invalid_name _ ->
           Alcotest.fail "the anchor shape reads as Unsupported_anchor")
   | Error e -> Alcotest.fail ("an unsupported anchor link was refused: " ^ e));
   Alcotest.(check bool) "page read is a GET of /graphql" true
     (String.starts_with ~prefix:"/graphql?query="
-       (Wire_knowledge.wiki_page_path ~page:"ops-runbook"));
+       (Wire_wiki.wiki_page_path ~page:"ops-runbook"));
   Alcotest.(check string) "the write stays on the REST route"
-    "/api/v1/wiki/ops-runbook" (Wire_knowledge.wiki_put_path ~page:"ops-runbook");
+    "/api/v1/wiki/ops-runbook" (Wire_wiki.wiki_put_path ~page:"ops-runbook");
   (* Wiki log, search, put *)
   let wl =
     expect_ok "wiki log"
-      (Wire_knowledge.decode_wiki_log
+      (Wire_wiki.decode_wiki_log
          (parse_json
             {|{ "data": { "wikiLog": {
               "totalLines": 1, "unknownAction": 0, "unreadableLine": 0, "limit": 50,
@@ -1532,7 +1532,7 @@ let test_wire_knowledge () =
     (List.hd wl.entries).written_at_unix;
   Alcotest.(check bool) "log with a negative revision is refused" true
     (Result.is_error
-       (Wire_knowledge.decode_wiki_log
+       (Wire_wiki.decode_wiki_log
           (parse_json
              {|{ "data": { "wikiLog": {
                "totalLines": 1, "unknownAction": 0, "unreadableLine": 0, "limit": 50,
@@ -1540,10 +1540,10 @@ let test_wire_knowledge () =
              } } }|})));
   Alcotest.(check bool) "wiki log read names its limit as a variable" true
     (String.ends_with ~suffix:"&variables=%7B%22limit%22%3A30%7D"
-       (Wire_knowledge.wiki_log_path ~limit:30));
+       (Wire_wiki.wiki_log_path ~limit:30));
   let ws =
     expect_ok "wiki search"
-      (Wire_knowledge.decode_wiki_search
+      (Wire_wiki.decode_wiki_search
          (parse_json
             {|{ "data": { "wikiSearch": {
               "query": "ops", "limit": 30,
@@ -1561,12 +1561,12 @@ let test_wire_knowledge () =
   Alcotest.(check bool) "search source and tier are read from the enums" true
     (match ws.results with
      | [ r ] ->
-         r.source = Wire_knowledge.Source_direct_experience
-         && r.match_tier = Wire_knowledge.Tier_whole_query
+         r.source = Wire_wiki.Source_direct_experience
+         && r.match_tier = Wire_wiki.Tier_whole_query
      | _ -> false);
   Alcotest.(check bool) "search refuses a negative revision" true
     (Result.is_error
-       (Wire_knowledge.decode_wiki_search
+       (Wire_wiki.decode_wiki_search
           (parse_json
              {|{ "data": { "wikiSearch": {
                "query": "ops", "limit": 30,
@@ -1580,18 +1580,18 @@ let test_wire_knowledge () =
                }]
              } } }|})));
   Alcotest.(check bool) "search path asks for the query and the limit" true
-    (let path = Wire_knowledge.wiki_search_path ~query:"ops runbook" ~limit:30 in
+    (let path = Wire_wiki.wiki_search_path ~query:"ops runbook" ~limit:30 in
      String.length path > 9
      && String.sub path 0 9 = "/graphql?"
      && String.ends_with ~suffix:"%7B%22limit%22%3A30%2C%22query%22%3A%22ops%20runbook%22%7D" path);
   let put_create =
-    Wire_knowledge.encode_wiki_put_request
+    Wire_wiki.encode_wiki_put_request
       {
         expected_revision = None;
         expected_sha256 = None;
         title = "New";
         summary = "S";
-        source = Wire_knowledge.Source_research;
+        source = Wire_wiki.Source_research;
         tags = [];
         body = "hello";
         note = "create";
@@ -1612,7 +1612,7 @@ let test_wire_knowledge () =
   in
   let world_mem =
     expect_ok "world memory"
-      (Wire_knowledge.decode_world_memory
+      (Wire_world_memory.decode_world_memory
          (parse_json
             (Printf.sprintf
                {|{ "data": { "worldMemory": {
@@ -1639,7 +1639,7 @@ let test_wire_knowledge () =
   Alcotest.(check int) "claims_count" 2 world_mem.claims_count;
   Alcotest.(check int) "no edges" 0 (List.length world_mem.edges);
   Alcotest.(check bool) "no digest is a missing briefing" true
-    (world_mem.briefing.status = Wire_knowledge.Briefing_missing
+    (world_mem.briefing.status = Wire_world_memory.Briefing_missing
      && world_mem.ledger_sha256 = None);
   (match world_mem.active_conflicts with
   | [ { conflict_id = "c1:c2"; description = "Port conflict"; member_count = 2;
@@ -1651,7 +1651,7 @@ let test_wire_knowledge () =
   (* World Memory with a digest, edges and a stopped writer *)
   let world_mem_mvcc =
     expect_ok "world memory mvcc edges"
-      (Wire_knowledge.decode_world_memory
+      (Wire_world_memory.decode_world_memory
          (parse_json
             (Printf.sprintf
                {|{ "data": { "worldMemory": {
@@ -1678,27 +1678,27 @@ let test_wire_knowledge () =
     (List.hd world_mem_mvcc.claims).scope;
   Alcotest.(check int) "decoded 2 world edges" 2 (List.length world_mem_mvcc.edges);
   Alcotest.(check bool) "edge0 kind contradicts" true
-    (Wire_knowledge.equal_world_edge_kind
+    (Wire_world_memory.equal_world_edge_kind
        (List.hd world_mem_mvcc.edges).kind
-       Wire_knowledge.World_edge_contradicts);
+       Wire_world_memory.World_edge_contradicts);
   Alcotest.(check bool) "a digest is the current briefing" true
     (world_mem_mvcc.briefing
-     = { status = Wire_knowledge.Briefing_current; text = Some "ok";
+     = { status = Wire_world_memory.Briefing_current; text = Some "ok";
          source_ids_count = 2 }
      && world_mem_mvcc.ledger_sha256 = Some "dead");
   (match world_mem_mvcc.librarian_writers with
-  | Wire_knowledge.Writers_running
+  | Wire_world_memory.Writers_running
       { error_count = 1; keepers =
-          [ { keeper = "k5"; state = Wire_knowledge.Writer_stopped "log diverged";
+          [ { keeper = "k5"; state = Wire_world_memory.Writer_stopped "log diverged";
               available_act_tokens = [ "resume"; "adopt" ];
               snapshot_file =
-                Some (Wire_knowledge.Snapshot_file_present { sha = "abc"; bytes = 12 }) } ];
+                Some (Wire_world_memory.Snapshot_file_present { sha = "abc"; bytes = 12 }) } ];
         _ } -> ()
-  | Wire_knowledge.Writers_none_in_process | Wire_knowledge.Writers_running _ ->
+  | Wire_world_memory.Writers_none_in_process | Wire_world_memory.Writers_running _ ->
       Alcotest.fail "expected one stopped writer with its acts and snapshot file");
   ignore
     (expect_err "reject unknown world edge kind"
-       (Wire_knowledge.decode_world_memory
+       (Wire_world_memory.decode_world_memory
           (parse_json
              {|{ "data": { "worldMemory": {
                "state": "AVAILABLE", "digest": null, "claims": [],
@@ -1707,7 +1707,7 @@ let test_wire_knowledge () =
              } } }|})));
   ignore
     (expect_err "reject a stopped writer without its reason"
-       (Wire_knowledge.decode_world_memory
+       (Wire_world_memory.decode_world_memory
           (parse_json
              {|{ "data": { "worldMemory": {
                "state": "AVAILABLE", "digest": null, "claims": [], "edges": [],
@@ -1717,19 +1717,19 @@ let test_wire_knowledge () =
                  "availableActs": [], "snapshotFile": null }] }
              } } }|})));
   (match world_mem.librarian_writers with
-  | Wire_knowledge.Writers_running
+  | Wire_world_memory.Writers_running
       {
         keepers =
           [
-            { state = Wire_knowledge.Writer_idle; _ };
-            { state = Wire_knowledge.Writer_asking; _ };
-            { state = Wire_knowledge.Writer_resting; _ };
-            { state = Wire_knowledge.Writer_refused_at_bottom; _ };
+            { state = Wire_world_memory.Writer_idle; _ };
+            { state = Wire_world_memory.Writer_asking; _ };
+            { state = Wire_world_memory.Writer_resting; _ };
+            { state = Wire_world_memory.Writer_refused_at_bottom; _ };
           ];
         _;
       } ->
       ()
-  | Wire_knowledge.Writers_none_in_process | Wire_knowledge.Writers_running _ ->
+  | Wire_world_memory.Writers_none_in_process | Wire_world_memory.Writers_running _ ->
       Alcotest.fail "expected live idle/asking/resting/refused_at_bottom writer states");
   (* Real Keeper Memory Diff: nullable range, updated/retracted, retrieval_count, relation=revision, writer_status object *)
   let keeper_diff_fixture = parse_json
@@ -1752,7 +1752,7 @@ let test_wire_knowledge () =
                 "writer_status": { "kind": "writer", "row": { "state": "resting" } }
               }
             }|} in
-  let decode body = expect_ok "keeper memory diff" (Wire_knowledge.decode_memory_diff body) in
+  let decode body = expect_ok "keeper memory diff" (Wire_memory_diff.decode_memory_diff body) in
   let kdiff = decode keeper_diff_fixture in
   let covered coverage =
     match keeper_diff_fixture with
@@ -1763,7 +1763,7 @@ let test_wire_knowledge () =
   let folded = `Assoc ["through_seq", `Int 3; "min_revision", `Int 1; "max_revision", `Int 2;
                        "min_at", `Float 1.; "max_at", `Float 3.] in
   (match covered (`Assoc ["status", `String "complete"; "folded_detail", folded]) with
-   | Wire_knowledge.Keeper_diff { counts = { history_coverage = Some (Complete_with_retention f); _ }; _ } ->
+   | Wire_memory_diff.Keeper_diff { counts = { history_coverage = Some (Complete_with_retention f); _ }; _ } ->
      Alcotest.(check int) "recent complete response retains its historical boundary" 3 f.through_seq
    | _ -> Alcotest.fail "missing retention boundary");
   let partial = `Assoc ["status", `String "partial"; "folded_detail", folded; "retention_applies", `Bool true;
@@ -1772,7 +1772,7 @@ let test_wire_knowledge () =
     "missing_sequences", `List []; "unsequenced_in_window", `Int 0; "unplaced_in_revision_range", `Int 0;
     "unreadable_lines", `Int 1; "unresolved_successors", `Int 0; "snapshot_ahead", `Bool false; "snapshot_behind", `Bool false] in
   (match covered partial with
-   | Wire_knowledge.Keeper_diff { counts = { history_coverage = Some (Partial_history p); _ }; _ } ->
+   | Wire_memory_diff.Keeper_diff { counts = { history_coverage = Some (Partial_history p); _ }; _ } ->
      Alcotest.(check bool) "range, cause and damaged versus conflicting records remain distinguishable" true
        (p.retention_applies && p.limit_causes = [Archive_bytes; Result_rows] && p.missing_sequences = []
         && p.unreadable_lines = 1 && p.conflicting_sequences = 2)
@@ -1798,27 +1798,27 @@ let test_wire_knowledge () =
        body = Keeper_diff { added = [{ retrieval = None; _ }]; _ }; _ } -> ()
    | _ -> Alcotest.fail "the diff keeps the fact and leaves retrieval unobserved");
   (match kdiff.body with
-  | Wire_knowledge.Keeper_diff
+  | Wire_memory_diff.Keeper_diff
       {
         writer_status =
-          Some (Wire_knowledge.Keeper_writer_active { state = Wire_knowledge.Writer_resting; _ });
+          Some (Wire_memory_diff.Keeper_writer_active { state = Wire_world_memory.Writer_resting; _ });
         _;
       } ->
       ()
-  | Wire_knowledge.Keeper_diff _ | Wire_knowledge.World_diff _ ->
+  | Wire_memory_diff.Keeper_diff _ | Wire_memory_diff.World_diff _ ->
       Alcotest.fail "expected Keeper_writer_active Writer_resting");
   (* POST /memory/act still decodes "store": "open" *)
   let act_ans =
     expect_ok "memory act open"
-      (Wire_knowledge.decode_memory_act_answer ~status_code:200
+      (Wire_world_memory.decode_memory_act_answer ~status_code:200
          (parse_json {|{ "store": "open" }|}))
   in
   Alcotest.(check bool) "memory act done open" true
-    (act_ans = Wire_knowledge.Memory_act_done Wire_knowledge.Writer_open);
+    (act_ans = Wire_world_memory.Memory_act_done Wire_world_memory.Writer_open);
   (* World scope diff *)
   let wdiff =
     expect_ok "world memory diff"
-      (Wire_knowledge.decode_memory_diff
+      (Wire_memory_diff.decode_memory_diff
          (parse_json
             {|{
               "scope": { "kind": "world" },
@@ -1837,17 +1837,17 @@ let test_wire_knowledge () =
             }|}))
   in
   (match wdiff.body with
-  | Wire_knowledge.World_diff
+  | Wire_memory_diff.World_diff
       { counts = { total_claims_now = 3; added = 1; _ }
       ; history = Some { edge_changes = 2; index_updates = 3; digest_commits = 4; missing_evidence = 5; retained_from_seq = Some 2 }
       ; added = [{ claim_text = Some "Original claim"; _ }]
       ; updated = [{ before_text = Some "Original claim"; claim_text = Some "Current claim"; _ }]
       ; _
       } -> ()
-  | Wire_knowledge.Keeper_diff _ | Wire_knowledge.World_diff _ ->
+  | Wire_memory_diff.Keeper_diff _ | Wire_memory_diff.World_diff _ ->
       Alcotest.fail "expected World_diff");
   (* Act_skip_line sends integer offset, NOT target *)
-  let skip_req = Wire_knowledge.encode_memory_act_request (Wire_knowledge.Act_skip_line { offset = 128 }) in
+  let skip_req = Wire_world_memory.encode_memory_act_request (Wire_world_memory.Act_skip_line { offset = 128 }) in
   Alcotest.(check (list string)) "skip_line keys" [ "action"; "offset" ] (assoc_keys skip_req);
   Alcotest.(check int) "skip_line offset" 128
     (match json_field "offset" skip_req with
@@ -1895,12 +1895,12 @@ let test_wiki_lint_embed_kinds_and_tally () =
   in
   let lint =
     expect_ok "wiki lint report"
-      (Wire_knowledge.decode_wiki_lint (lint_of (counts, kinds_json)))
+      (Wire_wiki.decode_wiki_lint (lint_of (counts, kinds_json)))
   in
-  let kinds = List.map (fun (f : Wire_knowledge.wiki_lint_finding) -> f.kind) lint.findings in
+  let kinds = List.map (fun (f : Wire_wiki.wiki_lint_finding) -> f.kind) lint.findings in
   Alcotest.(check bool) "every embed kind decodes to its own constructor" true
     (kinds
-     = Wire_knowledge.
+     = Wire_wiki.
          [
            Broken_media_embed;
            Broken_wiki_embed;
@@ -1912,16 +1912,16 @@ let test_wiki_lint_embed_kinds_and_tally () =
   Alcotest.(check int) "a kind the list omits counts 0" 0 lint.counts.unsupported_embed;
   Alcotest.(check int) "duplicate count is the candidate list's length" 1
     lint.counts.duplicate_title_candidates;
-  let tally = Wire_knowledge.wiki_lint_tally lint.counts in
+  let tally = Wire_wiki.wiki_lint_tally lint.counts in
   Alcotest.(check (list int)) "duplicates, orphans, broken, other, informational"
     [ 1; 1; 5; 1; 109 ]
     [ tally.duplicates; tally.orphans; tally.broken; tally.other; tally.informational ];
   Alcotest.(check bool) "unsupported links are informational" true
-    (Wire_knowledge.wiki_lint_kind_is_informational Wire_knowledge.Unsupported_link);
+    (Wire_wiki.wiki_lint_kind_is_informational Wire_wiki.Unsupported_link);
   Alcotest.(check bool) "unconfirmed orphans are informational" true
-    (Wire_knowledge.wiki_lint_kind_is_informational Wire_knowledge.Orphan_unconfirmed);
+    (Wire_wiki.wiki_lint_kind_is_informational Wire_wiki.Orphan_unconfirmed);
   Alcotest.(check bool) "broken links are warnings" false
-    (Wire_knowledge.wiki_lint_kind_is_informational Wire_knowledge.Broken_link);
+    (Wire_wiki.wiki_lint_kind_is_informational Wire_wiki.Broken_link);
   (* The shape the server sends: a row for every kind, and findings that carry
      the optional fields of a gap, a hole and an unreadable page. *)
   let all_kinds =
@@ -1955,7 +1955,7 @@ let test_wiki_lint_embed_kinds_and_tally () =
   in
   let full =
     expect_ok "wiki lint report with a row for every kind"
-      (Wire_knowledge.decode_wiki_lint (lint_of (full_counts, full_findings)))
+      (Wire_wiki.decode_wiki_lint (lint_of (full_counts, full_findings)))
   in
   Alcotest.(check int) "log gap count" 3 full.counts.revision_log_gap;
   Alcotest.(check int) "zero rows stay zero" 0 full.counts.broken_link;
@@ -1972,7 +1972,7 @@ let test_wiki_lint_embed_kinds_and_tally () =
        Alcotest.(check (option string)) "a blank form is absent" None unreadable.form
    | _ -> Alcotest.fail "expected three findings");
   let refused label body =
-    ignore (expect_err label (Wire_knowledge.decode_wiki_lint (lint_of body)))
+    ignore (expect_err label (Wire_wiki.decode_wiki_lint (lint_of body)))
   in
   refused "a blank subject"
     (counts, {|[ { "kind": "ORPHAN", "subject": " ", "page": null, "file": null, "line": null,
@@ -1983,7 +1983,7 @@ let test_wiki_lint_embed_kinds_and_tally () =
     ({|[ { "kind": "ORPHAN", "count": 1 }, { "kind": "ORPHAN", "count": 2 } ]|}, "[]");
   refused "a negative count" ({|[ { "kind": "ORPHAN", "count": -1 } ]|}, "[]");
   Alcotest.(check bool) "lint read is a GET of /graphql" true
-    (String.starts_with ~prefix:"/graphql?query=" Wire_knowledge.wiki_lint_path)
+    (String.starts_with ~prefix:"/graphql?query=" Wire_wiki.wiki_lint_path)
 
 (* 5. Wire_runtime: $0 Sub/$0 Exhausted/? Unreported, real paths, nested probe, browser-lane, clients *)
 let test_wire_runtime () =
@@ -3230,12 +3230,12 @@ let test_live_round1_wire_payloads () =
   in
   let feed =
     expect_ok "live board with postKind=HUMAN"
-      (Wire_knowledge.decode_board_feed ~observed_at:t0 live_board_json)
+      (Wire_board.decode_board_feed ~observed_at:t0 live_board_json)
   in
   Alcotest.(check int) "2 board posts decoded" 2 (List.length feed.posts);
   (match (List.hd feed.posts).post_kind with
-  | Some Wire_knowledge.Human_post -> ()
-  | Some (Wire_knowledge.Automation_post | Wire_knowledge.System_post) | None ->
+  | Some Wire_board.Human_post -> ()
+  | Some (Wire_board.Automation_post | Wire_board.System_post) | None ->
       Alcotest.fail "expected postKind=HUMAN -> Human_post");
 
   (* P1-2: Live GraphQL Query.planning with criterionReview.state,
@@ -4331,7 +4331,7 @@ let test_v25_data_pipeline_decoders () =
           (parse_json {|{ "data": null, "errors": [ { "message": "boom" } ] }|}))
       : string);
   Alcotest.(check bool) "board_list_path sends excludeSystem=true via GraphQL variables" true
-    (let p = Wire_knowledge.board_list_path ~signal_only:true () in
+    (let p = Wire_board.board_list_path ~signal_only:true () in
      let needle = "%22excludeSystem%22%3Atrue" in
      let plen = String.length p in
      let nlen = String.length needle in
@@ -4343,7 +4343,7 @@ let test_v25_data_pipeline_decoders () =
      String.starts_with ~prefix:"/graphql?query=" p && find 0);
   let verify_feed =
     expect_ok "decode Verify: post with isSignal=false"
-      (Wire_knowledge.decode_board_feed ~observed_at:t0
+      (Wire_board.decode_board_feed ~observed_at:t0
          (parse_json
             {|{
               "data": {
@@ -4640,22 +4640,22 @@ let test_tui_memory_os_and_runtime_setup_codecs () =
       }|}
   in
   let decoded_diff = expect_ok "memory diff with canonical stop & snapshot_file"
-      (Wire_knowledge.decode_memory_diff diff_json) in
+      (Wire_memory_diff.decode_memory_diff diff_json) in
   (match decoded_diff.body with
-  | Wire_knowledge.Keeper_diff
+  | Wire_memory_diff.Keeper_diff
       {
         writer_status =
           Some
-            (Wire_knowledge.Keeper_writer_active
+            (Wire_memory_diff.Keeper_writer_active
                { state; available_act_tokens; snapshot_file });
         _;
       } ->
       Alcotest.(check bool) "state decodes canonical stop field" true
-        (state = Wire_knowledge.Writer_stopped "store_stopped_log_unreadable");
+        (state = Wire_world_memory.Writer_stopped "store_stopped_log_unreadable");
       Alcotest.(check (list string)) "available_acts decoded"
         [ "adopt"; "restart_reading" ] available_act_tokens;
       Alcotest.(check bool) "snapshot_file present decoded" true
-        (snapshot_file = Some (Wire_knowledge.Snapshot_file_present { sha = "abcdef0123456789"; bytes = 512 }))
+        (snapshot_file = Some (Wire_world_memory.Snapshot_file_present { sha = "abcdef0123456789"; bytes = 512 }))
   | _ -> Alcotest.fail "expected Keeper_diff with Keeper_writer_active");
   (* 2. decode_memory_os_internals *)
   let internals_json =
@@ -4687,7 +4687,7 @@ let test_tui_memory_os_and_runtime_setup_codecs () =
       }|}
   in
   let mi = expect_ok "memory_os_internals"
-      (Wire_knowledge.decode_memory_os_internals internals_json) in
+      (Wire_keeper_memory_journal.decode_memory_os_internals internals_json) in
   Alcotest.(check string) "internals keeper" "alpha" mi.keeper;
   Alcotest.(check int) "compaction epochs" 2 mi.compaction.epoch_count;
   Alcotest.(check (option int)) "typed observation count" (Some 9) mi.compaction.observations_count;
@@ -5818,16 +5818,16 @@ let test_keeper_memory_facts_activity_and_health_decoders () =
   (* 1. Endpoint builders *)
   Alcotest.(check string) "memory-facts path"
     "/api/v1/keepers/e-masc-leader/memory-facts"
-    (Wire_knowledge.keeper_memory_facts_path ~keeper:"e-masc-leader");
+    (Wire_keeper_memory.keeper_memory_facts_path ~keeper:"e-masc-leader");
   Alcotest.(check string) "memory-activity path"
     "/api/v1/keepers/e-masc-leader/memory-journal?activity=1&limit=50"
-    (Wire_knowledge.keeper_memory_activity_path ~keeper:"e-masc-leader" ());
+    (Wire_keeper_memory.keeper_memory_activity_path ~keeper:"e-masc-leader" ());
   Alcotest.(check string) "memory-health fleet path"
     "/api/v1/dashboard/keeper-memory-health"
-    (Wire_knowledge.keeper_memory_health_path ());
+    (Wire_keeper_memory_health.keeper_memory_health_path ());
   Alcotest.(check string) "memory-health scoped path"
     "/api/v1/dashboard/keeper-memory-health?keeper=alpha%201"
-    (Wire_knowledge.keeper_memory_health_path ~keeper:"alpha 1" ());
+    (Wire_keeper_memory_health.keeper_memory_health_path ~keeper:"alpha 1" ());
 
   (* 2. decode_keeper_memory_facts: present + observed/board/derived + retrieval + source_bound *)
   let facts_json =
@@ -5899,42 +5899,42 @@ let test_keeper_memory_facts_activity_and_health_decoders () =
         "events_read_error": null
       }|}
   in
-  let mf = expect_ok "memory facts present" (Wire_knowledge.decode_keeper_memory_facts facts_json) in
+  let mf = expect_ok "memory facts present" (Wire_keeper_memory.decode_keeper_memory_facts facts_json) in
   Alcotest.(check string) "facts keeper" "alpha" mf.keeper;
   (match mf.ordinary with
-  | Wire_knowledge.Memory_store_present ord ->
+  | Wire_keeper_memory.Memory_store_present ord ->
       Alcotest.(check int) "ordinary rev" 12 ord.revision;
       Alcotest.(check int) "2 ordinary facts" 2 (List.length ord.facts);
       Alcotest.(check int) "1 support invalidation" 1 (List.length ord.support_invalidations);
       let f0 = List.nth ord.facts 0 in
       let f1 = List.nth ord.facts 1 in
       Alcotest.(check string) "cat0" "lesson"
-        (Wire_knowledge.memory_fact_category_to_string f0.category);
+        (Wire_keeper_memory.memory_fact_category_to_string f0.category);
       Alcotest.(check string) "cat1 custom" "custom_topic"
-        (Wire_knowledge.memory_fact_category_to_string f1.category);
+        (Wire_keeper_memory.memory_fact_category_to_string f1.category);
       Alcotest.(check (list string)) "f0 merged_from decoded"
         [ "m-raw-1"; "m-raw-2" ] f0.merged_from;
       Alcotest.(check (list string)) "f1 absent merged_from defaults empty"
         [] f1.merged_from;
       (match f0.events.retrieval with
-      | Wire_knowledge.Retrieved { count = 5; distinct_days = 2; _ } -> ()
-      | Wire_knowledge.Retrieved _ | Wire_knowledge.Never_retrieved ->
+      | Wire_keeper_memory.Retrieved { count = 5; distinct_days = 2; _ } -> ()
+      | Wire_keeper_memory.Retrieved _ | Wire_keeper_memory.Never_retrieved ->
           Alcotest.fail "expected Retrieved 5/2");
       (match f1.events.retrieval with
-      | Wire_knowledge.Never_retrieved -> ()
-      | Wire_knowledge.Retrieved _ -> Alcotest.fail "expected Never_retrieved")
-  | Wire_knowledge.Memory_store_absent | Wire_knowledge.Memory_store_read_error _ ->
+      | Wire_keeper_memory.Never_retrieved -> ()
+      | Wire_keeper_memory.Retrieved _ -> Alcotest.fail "expected Never_retrieved")
+  | Wire_keeper_memory.Memory_store_absent | Wire_keeper_memory.Memory_store_read_error _ ->
       Alcotest.fail "expected present ordinary memory");
   (match mf.source_bound with
-  | Wire_knowledge.Memory_store_present sb ->
+  | Wire_keeper_memory.Memory_store_present sb ->
       Alcotest.(check int) "1 source fact" 1 (List.length sb.facts);
       Alcotest.(check int) "1 source invalidation" 1 (List.length sb.invalidations)
-  | Wire_knowledge.Memory_store_absent | Wire_knowledge.Memory_store_read_error _ ->
+  | Wire_keeper_memory.Memory_store_absent | Wire_keeper_memory.Memory_store_read_error _ ->
       Alcotest.fail "expected present source_bound memory");
   (* Absent & read_error states *)
   let mf_states =
     expect_ok "absent + read_error"
-      (Wire_knowledge.decode_keeper_memory_facts
+      (Wire_keeper_memory.decode_keeper_memory_facts
          (parse_json
             {|{
               "keeper": "beta",
@@ -5945,12 +5945,12 @@ let test_keeper_memory_facts_activity_and_health_decoders () =
             }|}))
   in
   (match mf_states.ordinary, mf_states.source_bound with
-  | Wire_knowledge.Memory_store_absent, Wire_knowledge.Memory_store_read_error "disk corrupt" -> ()
+  | Wire_keeper_memory.Memory_store_absent, Wire_keeper_memory.Memory_store_read_error "disk corrupt" -> ()
   | _ -> Alcotest.fail "expected absent ordinary + read_error source_bound");
   (* Strict rejections on memory-facts *)
   ignore
     (expect_err "reject blank merged_from entry"
-       (Wire_knowledge.decode_keeper_memory_facts
+       (Wire_keeper_memory.decode_keeper_memory_facts
           (parse_json
              {|{
                "keeper": "alpha",
@@ -5971,7 +5971,7 @@ let test_keeper_memory_facts_activity_and_health_decoders () =
              }|})));
   ignore
     (expect_err "reject forbidden category 'all'"
-       (Wire_knowledge.decode_keeper_memory_facts
+       (Wire_keeper_memory.decode_keeper_memory_facts
           (parse_json
              {|{
                "keeper": "alpha",
@@ -5991,7 +5991,7 @@ let test_keeper_memory_facts_activity_and_health_decoders () =
       : string);
   ignore
     (expect_err "reject inconsistent retrieval count=0 with timestamp"
-       (Wire_knowledge.decode_keeper_memory_facts
+       (Wire_keeper_memory.decode_keeper_memory_facts
           (parse_json
              {|{
                "keeper": "alpha",
@@ -6035,79 +6035,79 @@ let test_keeper_memory_facts_activity_and_health_decoders () =
         }
       }|}
   in
-  let act = expect_ok "memory activity 8 kinds" (Wire_knowledge.decode_keeper_memory_activity act_json) in
+  let act = expect_ok "memory activity 8 kinds" (Wire_keeper_memory.decode_keeper_memory_activity act_json) in
   Alcotest.(check int) "8 events decoded" 8 (List.length act.events);
   Alcotest.(check int) "undecodable_lines" 1 act.undecodable_lines;
   Alcotest.(check bool) "kind 0 created" true
-    (Wire_knowledge.equal_memory_activity_kind (List.nth act.events 0).kind
-       Wire_knowledge.Activity_created);
+    (Wire_keeper_memory.equal_memory_activity_kind (List.nth act.events 0).kind
+       Wire_keeper_memory.Activity_created);
   Alcotest.(check bool) "kind 7 relation_unavailable" true
-    (Wire_knowledge.equal_memory_activity_kind (List.nth act.events 7).kind
-       Wire_knowledge.Activity_relation_unavailable);
+    (Wire_keeper_memory.equal_memory_activity_kind (List.nth act.events 7).kind
+       Wire_keeper_memory.Activity_relation_unavailable);
   ignore
     (expect_err "reject unknown activity kind"
-       (Wire_knowledge.decode_keeper_memory_activity
+       (Wire_keeper_memory.decode_keeper_memory_activity
           (parse_json
              {|{"keeper":"alpha","undecodable_lines":0,"activity":{"limit":10,"journal_lines":1,"notes":[],"events":[{"identity":"x","recorded_at":1.0,"revision":1,"kind":"teleported","before":[],"after":[{"memory_id":"f1","claim":"c1"}],"reason":null}]}}|}))
       : string);
   ignore
     (expect_err "reject created with non-empty before"
-       (Wire_knowledge.decode_keeper_memory_activity
+       (Wire_keeper_memory.decode_keeper_memory_activity
           (parse_json
              {|{"keeper":"alpha","undecodable_lines":0,"activity":{"limit":10,"journal_lines":1,"notes":[],"events":[{"identity":"x","recorded_at":1.0,"revision":1,"kind":"created","before":[{"memory_id":"f0","claim":"old"}],"after":[{"memory_id":"f1","claim":"c1"}],"reason":null}]}}|}))
       : string);
   ignore
     (expect_err "reject removed with null claim"
-       (Wire_knowledge.decode_keeper_memory_activity
+       (Wire_keeper_memory.decode_keeper_memory_activity
           (parse_json
              {|{"keeper":"alpha","undecodable_lines":0,"activity":{"limit":10,"journal_lines":1,"notes":[],"events":[{"identity":"x","recorded_at":1.0,"revision":1,"kind":"removed","before":[{"memory_id":"f0","claim":null}],"after":[],"reason":null}]}}|}))
       : string);
   ignore
     (expect_err "reject relation_unavailable with empty before"
-       (Wire_knowledge.decode_keeper_memory_activity
+       (Wire_keeper_memory.decode_keeper_memory_activity
           (parse_json
              {|{"keeper":"alpha","undecodable_lines":0,"activity":{"limit":10,"journal_lines":1,"notes":[],"events":[{"identity":"x","recorded_at":1.0,"revision":1,"kind":"relation_unavailable","before":[],"after":[{"memory_id":"f1","claim":"c1"}],"reason":"missing link"}]}}|}))
       : string);
   ignore
     (expect_err "reject activity event missing reason field"
-       (Wire_knowledge.decode_keeper_memory_activity
+       (Wire_keeper_memory.decode_keeper_memory_activity
           (parse_json
              {|{"keeper":"alpha","undecodable_lines":0,"activity":{"limit":10,"journal_lines":1,"notes":[],"events":[{"identity":"x","recorded_at":1.0,"revision":1,"kind":"created","before":[],"after":[{"memory_id":"f1","claim":"c1"}]}]}}|}))
       : string);
   ignore
     (expect_err "reject activity event with negative recorded_at"
-       (Wire_knowledge.decode_keeper_memory_activity
+       (Wire_keeper_memory.decode_keeper_memory_activity
           (parse_json
              {|{"keeper":"alpha","undecodable_lines":0,"activity":{"limit":10,"journal_lines":1,"notes":[],"events":[{"identity":"x","recorded_at":-5.0,"revision":1,"kind":"created","before":[],"after":[{"memory_id":"f1","claim":"c1"}],"reason":null}]}}|}))
       : string);
   ignore
     (expect_err "reject duplicate activity identities"
-       (Wire_knowledge.decode_keeper_memory_activity
+       (Wire_keeper_memory.decode_keeper_memory_activity
           (parse_json
              {|{"keeper":"alpha","undecodable_lines":0,"activity":{"limit":10,"journal_lines":2,"notes":[],"events":[{"identity":"dup","recorded_at":1.0,"revision":1,"kind":"created","before":[],"after":[{"memory_id":"f1","claim":"c1"}],"reason":null},{"identity":"dup","recorded_at":2.0,"revision":2,"kind":"created","before":[],"after":[{"memory_id":"f2","claim":"c2"}],"reason":null}]}}|}))
       : string);
   (* Additional strict memory-facts rejections: bad custom category, empty premise_ids, missing support_invalidations *)
   ignore
     (expect_err "reject consecutive underscore category a__b"
-       (Wire_knowledge.decode_keeper_memory_facts
+       (Wire_keeper_memory.decode_keeper_memory_facts
           (parse_json
              {|{"keeper":"alpha","ordinary":{"present":true,"revision":1,"snapshot_sha256":"aa","updated_at":1.0,"facts":[{"memory_id":"m1","claim":"x","category":"a__b","origin":"authored","first_seen":1.0,"last_seen":2.0,"basis":{"kind":"observed"},"events":{"retrieved_count":0,"retrieved_distinct_days":0,"last_retrieved_at":null,"retracted_count":0,"revised_from":[]}}],"support_invalidations":[]},"source_bound":{"present":false},"events_unreadable_lines":0,"events_read_error":null}|}))
       : string);
   ignore
     (expect_err "reject trailing underscore category a_"
-       (Wire_knowledge.decode_keeper_memory_facts
+       (Wire_keeper_memory.decode_keeper_memory_facts
           (parse_json
              {|{"keeper":"alpha","ordinary":{"present":true,"revision":1,"snapshot_sha256":"aa","updated_at":1.0,"facts":[{"memory_id":"m1","claim":"x","category":"a_","origin":"authored","first_seen":1.0,"last_seen":2.0,"basis":{"kind":"observed"},"events":{"retrieved_count":0,"retrieved_distinct_days":0,"last_retrieved_at":null,"retracted_count":0,"revised_from":[]}}],"support_invalidations":[]},"source_bound":{"present":false},"events_unreadable_lines":0,"events_read_error":null}|}))
       : string);
   ignore
     (expect_err "reject derived fact with empty premise_ids"
-       (Wire_knowledge.decode_keeper_memory_facts
+       (Wire_keeper_memory.decode_keeper_memory_facts
           (parse_json
              {|{"keeper":"alpha","ordinary":{"present":true,"revision":1,"snapshot_sha256":"aa","updated_at":1.0,"facts":[{"memory_id":"m1","claim":"x","category":"fact","origin":"authored","first_seen":1.0,"last_seen":2.0,"basis":{"kind":"derived","derivations":[{"rule_id":"r1","premise_ids":[]}]},"events":{"retrieved_count":0,"retrieved_distinct_days":0,"last_retrieved_at":null,"retracted_count":0,"revised_from":[]}}],"support_invalidations":[]},"source_bound":{"present":false},"events_unreadable_lines":0,"events_read_error":null}|}))
       : string);
   ignore
     (expect_err "reject ordinary present missing support_invalidations"
-       (Wire_knowledge.decode_keeper_memory_facts
+       (Wire_keeper_memory.decode_keeper_memory_facts
           (parse_json
              {|{"keeper":"alpha","ordinary":{"present":true,"revision":1,"snapshot_sha256":"aa","updated_at":1.0,"facts":[]},"source_bound":{"present":false},"events_unreadable_lines":0,"events_read_error":null}|}))
       : string);
@@ -6182,7 +6182,7 @@ let test_keeper_memory_facts_activity_and_health_decoders () =
          }|}
          bins_24_str)
   in
-  let fleet = expect_ok "memory health v19" (Wire_knowledge.decode_keeper_memory_health_fleet health_json) in
+  let fleet = expect_ok "memory health v19" (Wire_keeper_memory_health.decode_keeper_memory_health_fleet health_json) in
   Alcotest.(check int) "2 health rows" 2 (List.length fleet.keepers);
   let h0 = List.nth fleet.keepers 0 in
   let h1 = List.nth fleet.keepers 1 in
@@ -6197,12 +6197,12 @@ let test_keeper_memory_facts_activity_and_health_decoders () =
   Alcotest.(check bool) "beta absent age_bins is None" true (Option.is_none h1.age_bins);
   ignore
     (expect_err "reject wrong health schema"
-       (Wire_knowledge.decode_keeper_memory_health_fleet
+       (Wire_keeper_memory_health.decode_keeper_memory_health_fleet
           (parse_json {|{"schema":"keeper.memory_os.current_health.v18","generated_at":1.0,"keepers":[]}|}))
       : string);
   ignore
     (expect_err "reject missing v19 source_* fields on health row"
-       (Wire_knowledge.decode_keeper_memory_health_fleet
+       (Wire_keeper_memory_health.decode_keeper_memory_health_fleet
           (parse_json
              (Printf.sprintf
                 {|{"schema":"keeper.memory_os.current_health.v19","generated_at":1.0,"keepers":[{"keeper_id":"a","revision":1,"updated_at":1.0,"facts":1,"observed_facts":1,"derived_facts":0,"support_invalidations":0,"snapshot_bytes":10,"added":0,"removed":0,"snapshot_present":true,"age_bins":%s,"facts_by_hour":[],"librarian_failures":0,"vision_ingest_errors":0,"read_error":null,"alerts":[]}]}|}
@@ -6210,7 +6210,7 @@ let test_keeper_memory_facts_activity_and_health_decoders () =
       : string);
   ignore
     (expect_err "reject blank source_read_error on health row"
-       (Wire_knowledge.decode_keeper_memory_health_fleet
+       (Wire_keeper_memory_health.decode_keeper_memory_health_fleet
           (parse_json
              (Printf.sprintf
                 {|{"schema":"keeper.memory_os.current_health.v19","generated_at":1.0,"keepers":[{"keeper_id":"a","revision":1,"updated_at":1.0,"facts":1,"observed_facts":1,"derived_facts":0,"support_invalidations":0,"snapshot_bytes":10,"added":0,"removed":0,"snapshot_present":true,"age_bins":%s,"facts_by_hour":[],"librarian_failures":0,"vision_ingest_errors":0,"read_error":null,"source_revision":0,"source_facts":0,"source_invalidations":0,"source_snapshot_bytes":0,"source_snapshot_present":false,"source_read_error":"   ","alerts":[]}]}|}
@@ -6218,7 +6218,7 @@ let test_keeper_memory_facts_activity_and_health_decoders () =
       : string);
   ignore
     (expect_err "reject 23-element age_bins"
-       (Wire_knowledge.decode_keeper_memory_health_fleet
+       (Wire_keeper_memory_health.decode_keeper_memory_health_fleet
           (parse_json
              {|{"schema":"keeper.memory_os.current_health.v19","generated_at":1.0,"keepers":[{"keeper_id":"a","revision":1,"updated_at":1.0,"facts":1,"observed_facts":1,"derived_facts":0,"support_invalidations":0,"snapshot_bytes":10,"added":0,"removed":0,"snapshot_present":true,"age_bins":[0,0,0],"facts_by_hour":[],"librarian_failures":0,"vision_ingest_errors":0,"read_error":null,"source_revision":0,"source_facts":0,"source_invalidations":0,"source_snapshot_bytes":0,"source_snapshot_present":false,"source_read_error":null,"alerts":[]}]}|}))
       : string)
@@ -6868,7 +6868,7 @@ let test_feature_wave1_wire_decoders () =
   (* 1. Live GraphQL Query.publishedArtifacts & Query.publishedArtifact *)
   let live_artifacts =
     expect_ok "live publishedArtifacts GraphQL"
-      (Wire_knowledge.decode_artifacts_list
+      (Wire_artifacts.decode_artifacts_list
          (parse_json
             {|{
               "data": {
@@ -6916,20 +6916,20 @@ let test_feature_wave1_wire_decoders () =
   Alcotest.(check string) "live id" "artifact-0123456789abcdef0123456789abcdef" a0.id;
   Alcotest.(check int) "live revision" 3 a0.revision;
   Alcotest.(check bool) "live format = Html" true
-    (Wire_knowledge.artifact_format_of_entry a0 = `Html);
+    (Wire_artifacts.artifact_format_of_entry a0 = `Html);
   Alcotest.(check string) "live body sha256" "abc123def456" a0.body.sha256;
   Alcotest.(check int) "live body bytes" 2048 a0.body.bytes;
   Alcotest.(check string) "live body mime" "text/html" a0.body.mime;
   Alcotest.(check string) "second artifact sha" "direct777" a1.body.sha256;
   Alcotest.(check bool) "second artifact format = Markdown" true
-    (Wire_knowledge.artifact_format_of_entry a1 = `Markdown);
+    (Wire_artifacts.artifact_format_of_entry a1 = `Markdown);
   Alcotest.(check string) "detail path with revision uses GraphQL GET"
     (Masc_tui_protocol.Published_artifact_graphql_query.get_path
        ~artifact_id:"art-weekly-01" ~revision:(Some 3))
-    (Wire_knowledge.published_artifact_detail_path ~id:"art-weekly-01" ~revision:3 ());
+    (Wire_artifacts.published_artifact_detail_path ~id:"art-weekly-01" ~revision:3 ());
   let detail =
     expect_ok "published artifact detail GraphQL"
-      (Wire_knowledge.decode_published_artifact_detail
+      (Wire_artifacts.decode_published_artifact_detail
          (parse_json
             {|{
               "data": {
@@ -6973,7 +6973,7 @@ let test_feature_wave1_wire_decoders () =
     (List.hd detail.revisions).sha256;
   Alcotest.(check (option (pair bool int))) "detail sharing includes its version"
     (Some (true, 2))
-    (Option.map (fun (s : Wire_knowledge.artifact_sharing) -> (s.shared, s.version))
+    (Option.map (fun (s : Wire_artifacts.artifact_sharing) -> (s.shared, s.version))
        detail.sharing);
 
   (* 2. Rich Browser Lane clients + inventoryIssues + per-tab read *)
@@ -7791,47 +7791,47 @@ let test_wave3_live_wire_codecs () =
   (* Surface 4: Memory Health, Ledger, Context, Facts Tree, Journal *)
   let mhf =
     expect_ok "decode_keeper_memory_health_fleet"
-      (Wire_knowledge.decode_keeper_memory_health_fleet
+      (Wire_keeper_memory_health.decode_keeper_memory_health_fleet
          (parse_json {|{ "schema": "keeper.memory_os.current_health.v19", "generated_at": 1795254000.0, "keepers": [{ "keeper_id": "alpha", "revision": 5, "updated_at": 1795254000.0, "facts": 30, "observed_facts": 20, "derived_facts": 10, "support_invalidations": 1, "snapshot_bytes": 4096, "added": 2, "removed": 0, "snapshot_present": true, "age_bins": null, "facts_by_hour": [], "librarian_failures": 0, "vision_ingest_errors": 0, "read_error": null, "source_revision": 1, "source_facts": 3, "source_invalidations": 0, "source_snapshot_bytes": 512, "source_snapshot_present": true, "source_read_error": null, "alerts": [{ "severity": "warn", "code": "stale_digest", "target": "alpha", "label": "Stale", "message": "digest lag" }] }] }|}))
   in
   let total_facts, _, total_alerts, warn_alerts, _ =
-    Wire_knowledge.memory_health_fleet_totals mhf
+    Wire_keeper_memory_health.memory_health_fleet_totals mhf
   in
   Alcotest.(check int) "fleet memory total_facts" 30 total_facts;
   Alcotest.(check int) "fleet memory total_alerts" 1 total_alerts;
   Alcotest.(check int) "fleet memory warn_alerts" 1 warn_alerts;
   let wml =
     expect_ok "decode_workspace_memory_ledger"
-      (Wire_knowledge.decode_workspace_memory_ledger
+      (Wire_workspace_memory.decode_workspace_memory_ledger
          (parse_json {|{ "data": { "workspaceMemoryLedger": { "status": "AVAILABLE", "ledgerSha256": "deadbeef", "claims": [{ "id": "c-1", "text": "main is squash-only" }], "conflicts": [], "facts": [{ "currentClaim": "ci passes", "sourceState": "PRESENT", "disposition": { "kind": "CLAIM", "detail": "c-1" } }] } } }|}))
   in
   Alcotest.(check int) "1 workspace ledger claim" 1 (List.length wml.claims);
   let wmc =
     expect_ok "decode_workspace_memory_context"
-      (Wire_knowledge.decode_workspace_memory_context
+      (Wire_workspace_memory.decode_workspace_memory_context
          (parse_json {|{ "data": { "workspaceMemoryContext": { "generatedAt": 1795254000.0, "discovery": { "__typename": "WorkspaceMemoryContextDiscovered", "keepers": [{ "keeperId": "alpha", "ordinary": { "__typename": "WorkspaceMemoryContextStoreAvailable", "revision": 5, "factCount": 2 }, "sourceBound": { "__typename": "WorkspaceMemoryContextStoreMissing", "missing": true } }] } } } }|}))
   in
   let context_keepers =
     match wmc.discovery with
-    | Wire_knowledge.Discovery_available keepers -> keepers
-    | Wire_knowledge.Discovery_unavailable detail -> Alcotest.fail detail
+    | Wire_workspace_memory.Discovery_available keepers -> keepers
+    | Wire_workspace_memory.Discovery_unavailable detail -> Alcotest.fail detail
   in
   Alcotest.(check int) "1 workspace context keeper" 1 (List.length context_keepers);
   let kmf =
     expect_ok "decode_keeper_memory_facts"
-      (Wire_knowledge.decode_keeper_memory_facts
+      (Wire_keeper_memory.decode_keeper_memory_facts
          (parse_json {|{ "keeper": "alpha", "ordinary": { "present": true, "revision": 5, "snapshot_sha256": "deadbeef", "updated_at": 1795254000.0, "facts": [{ "memory_id": "m-1", "claim": "use result types", "category": "fact", "origin": "authored", "first_seen": 1795250000.0, "last_seen": 1795254000.0, "basis": { "kind": "observed" }, "events": { "retrieved_count": 0, "retrieved_distinct_days": 0, "last_retrieved_at": null, "retracted_count": 0, "revised_from": [] } }], "support_invalidations": [] }, "source_bound": { "present": true, "revision": 1, "updated_at": 1795254000.0, "facts": [{ "claim": "docs contract", "path": "AGENTS.md", "first_seen": 1795250000.0, "sha256": "abc" }], "invalidations": [] }, "events_unreadable_lines": 0, "events_read_error": null }|}))
   in
   let ordinary_count =
     match kmf.ordinary with
-    | Wire_knowledge.Memory_store_present om -> List.length om.facts
-    | Wire_knowledge.Memory_store_absent
-    | Wire_knowledge.Memory_store_read_error _ -> 0
+    | Wire_keeper_memory.Memory_store_present om -> List.length om.facts
+    | Wire_keeper_memory.Memory_store_absent
+    | Wire_keeper_memory.Memory_store_read_error _ -> 0
   in
   Alcotest.(check int) "1 ordinary fact" 1 ordinary_count;
   let kmj =
     expect_ok "decode_keeper_memory_journal (live List change fields)"
-      (Wire_knowledge.decode_keeper_memory_journal
+      (Wire_keeper_memory_journal.decode_keeper_memory_journal
          (parse_json {|{ "keeper": "alpha", "returned": 1, "undecodable_lines": 0, "entries": [{ "structural_id": "j-1", "ok": true, "outcome": "committed", "recorded_at": 1795253900.0, "revision": 5, "source": { "kind": "explicit_write", "trace_id": "tr-1" }, "change": { "added": [{ "memory_id": "m-1", "claim": "c1" }, { "memory_id": "m-2", "claim": "c2" }], "removed": [], "retained": 10, "invalidated": [{ "fact": { "memory_id": "m-0" }, "missing_premise_ids": ["p-1"] }] } }], "activity": { "events": [{ "identity": "ev-1", "recorded_at": 1795253900.0, "revision": 5, "kind": "fact_added", "before": [], "after": [{ "claim": "use result types" }] }], "notes": ["clean run"] } }|}))
   in
   Alcotest.(check int) "1 journal entry" 1 (List.length kmj.entries);
@@ -11109,7 +11109,7 @@ let test_layer3_repos_pulls_observation_and_board_meta () =
   in
   let fm =
     expect_ok "decode_board_feed_meta"
-      (Wire_knowledge.decode_board_feed_meta feed_json)
+      (Wire_board.decode_board_feed_meta feed_json)
   in
   Alcotest.(check bool) "feed has_more" true fm.has_more;
   Alcotest.(check int) "feed filtered_out_count" 7 fm.filtered_out_count;
@@ -11176,7 +11176,7 @@ let test_layer3_repos_pulls_observation_and_board_meta () =
   in
   let tm =
     expect_ok "decode_board_thread_meta"
-      (Wire_knowledge.decode_board_thread_meta thread_json)
+      (Wire_board.decode_board_thread_meta thread_json)
   in
   Alcotest.(check bool) "comment_page 40/95 next=40" true
     (match tm.comment_page with
@@ -11560,20 +11560,20 @@ let test_r2_pr7_closed_sum_decoders () =
   Alcotest.(check bool) "raw secret in shipped_value fails decode" true
     (Result.is_error (Wire_config.decode_config_schema bad_shipped_secret));
 
-  (* 4. Wire_knowledge board_sort SSOT & full cycle *)
+  (* 4. Board sort cycle *)
   let cycled =
     let rec go n cur acc =
       if n <= 0 then List.rev acc
       else
-        let nxt = Wire_knowledge.next_board_sort cur in
-        go (n - 1) nxt (Wire_knowledge.board_sort_to_string nxt :: acc)
+        let nxt = Wire_board.next_board_sort cur in
+        go (n - 1) nxt (Wire_board.board_sort_to_string nxt :: acc)
     in
-    go 5 Wire_knowledge.Sort_recent []
+    go 5 Wire_board.Sort_recent []
   in
   Alcotest.(check (list string)) "board_sort cycles all 5 canonical values"
     [ "hot"; "trending"; "updated"; "discussed"; "recent" ] cycled;
   Alcotest.(check bool) "board_sort rejects unknown string" true
-    (Option.is_none (Wire_knowledge.board_sort_of_string "bogus"));
+    (Option.is_none (Wire_board.board_sort_of_string "bogus"));
 
   (* 5. Wire_runtime closed classifiers *)
   (match Wire_runtime.classify_window_provider_label "Weekly" with
@@ -12014,7 +12014,7 @@ let () =
           Alcotest.test_case "wire_work" `Quick test_wire_work;
           Alcotest.test_case "verification outcomes and evidence reads" `Quick
             test_verification_outcome_and_evidence;
-          Alcotest.test_case "wire_knowledge" `Quick test_wire_knowledge;
+          Alcotest.test_case "board, wiki and memory wires" `Quick test_wire_knowledge;
           Alcotest.test_case "wiki lint embed kinds and tally" `Quick
             test_wiki_lint_embed_kinds_and_tally;
           Alcotest.test_case "wire_runtime" `Quick test_wire_runtime;

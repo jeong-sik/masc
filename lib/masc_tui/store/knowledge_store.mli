@@ -32,9 +32,9 @@ type memory_facts_sort =
   | Sort_retrieved
 
 type memory_left_row =
-  | Left_conflict of Wire_knowledge.memory_conflict
+  | Left_conflict of Wire_world_memory.memory_conflict
   | Left_world_scope
-  | Left_writer of Wire_knowledge.librarian_writer_row
+  | Left_writer of Wire_world_memory.librarian_writer_row
 
 type memory_turn_read =
   | Turn_loading | Turn_absent | Turn_failed of string
@@ -44,25 +44,25 @@ type memory_fact_row =
   | Fact_ordinary of {
       turns : Memory_turns.t list;
       revision : int;
-      fact : Wire_knowledge.keeper_ordinary_fact;
+      fact : Wire_keeper_memory.keeper_ordinary_fact;
     }
-  | Fact_source of Wire_knowledge.keeper_source_fact
-  | Fact_source_invalidation of Wire_knowledge.keeper_source_invalidation
+  | Fact_source of Wire_keeper_memory.keeper_source_fact
+  | Fact_source_invalidation of Wire_keeper_memory.keeper_source_invalidation
 
 type memory_diff_item =
-  | Keeper_added of Wire_knowledge.memory_fact_entry
-  | Keeper_updated of Wire_knowledge.memory_updated_fact
-  | Keeper_retracted of Wire_knowledge.memory_retracted_fact
-  | Keeper_invalidated of Wire_knowledge.memory_invalidated_fact
-  | World_current of Wire_knowledge.world_claim
-  | World_added of Wire_knowledge.world_change_entry
-  | World_updated of Wire_knowledge.world_updated_entry
-  | World_retracted of Wire_knowledge.world_change_entry
+  | Keeper_added of Wire_memory_diff.memory_fact_entry
+  | Keeper_updated of Wire_memory_diff.memory_updated_fact
+  | Keeper_retracted of Wire_memory_diff.memory_retracted_fact
+  | Keeper_invalidated of Wire_memory_diff.memory_invalidated_fact
+  | World_current of Wire_world_memory.world_claim
+  | World_added of Wire_memory_diff.world_change_entry
+  | World_updated of Wire_memory_diff.world_updated_entry
+  | World_retracted of Wire_memory_diff.world_change_entry
 
 type world_memory_order = World_recent | World_changes | World_contributors
 
 type world_story = {
-  current_claim : Wire_knowledge.world_claim option;
+  current_claim : Wire_world_memory.world_claim option;
   latest : memory_diff_item;
   seq : int option;
   claim : string;
@@ -74,7 +74,7 @@ type world_story = {
 type memory_reading_entry =
   | Reading_activity of {
       keeper : string;
-      event : Wire_knowledge.memory_activity_event;
+      event : Wire_keeper_memory.memory_activity_event;
       notes : string list;
     }
   | Reading_ordinary_fact of {
@@ -83,15 +83,15 @@ type memory_reading_entry =
       transcript : memory_turn_read;
       keeper : string;
       revision : int;
-      fact : Wire_knowledge.keeper_ordinary_fact;
+      fact : Wire_keeper_memory.keeper_ordinary_fact;
     }
   | Reading_source_fact of {
       keeper : string;
-      fact : Wire_knowledge.keeper_source_fact;
+      fact : Wire_keeper_memory.keeper_source_fact;
     }
   | Reading_source_invalidation of {
       keeper : string;
-      invalidation : Wire_knowledge.keeper_source_invalidation;
+      invalidation : Wire_keeper_memory.keeper_source_invalidation;
     }
   | Reading_diff_item of {
       keeper : string option;
@@ -168,7 +168,7 @@ type wiki_edit_base = {
   slug : string;
   revision : int;
   sha256 : string;
-  source : Wire_knowledge.wiki_source;
+  source : Wire_wiki.wiki_source;
   tags : string list;
 }
 
@@ -194,7 +194,7 @@ type vote_target =
   | Vote_comment of { post_id : string; comment_id : string }
 
 type threaded_comment = {
-  comment : Wire_knowledge.board_comment;
+  comment : Wire_board.board_comment;
   depth : int;
   is_reply : bool;
 }
@@ -227,27 +227,27 @@ type doc_tabs = {
 
 type t = {
   active_tab : Nav.knowledge_tab;
-  board : Wire_knowledge.board_feed Observed.t;
-  board_feed_meta : Wire_knowledge.board_feed_meta option;
-  board_thread_meta : Wire_knowledge.board_thread_meta option;
-  board_hearths : Wire_knowledge.board_hearth_entry list Observed.t;
+  board : Wire_board.board_feed Observed.t;
+  board_feed_meta : Wire_board.board_feed_meta option;
+  board_thread_meta : Wire_board.board_thread_meta option;
+  board_hearths : Wire_board.board_hearth_entry list Observed.t;
   board_signal_only : bool;
-  board_sort_by : Wire_knowledge.board_sort;
+  board_sort_by : Wire_board.board_sort;
   board_hearth : string option;
   expanded_succession_chains : String_set.t;
   active_thread :
-    (Wire_knowledge.board_post * Wire_knowledge.board_comment list) Observed.t;
+    (Wire_board.board_post * Wire_board.board_comment list) Observed.t;
   active_thread_target : string option;
   thread_view : thread_view;
   thread_selected_comment : string option;
   thread_comment_scroll : int;
   armed_vote : (vote_target * [ `Up | `Down ]) option;
-  wiki_index : Wire_knowledge.wiki_index Observed.t;
-  wiki_pages : Wire_knowledge.wiki_page_detail Observed.t String_map.t;
+  wiki_index : Wire_wiki.wiki_index Observed.t;
+  wiki_pages : Wire_wiki.wiki_page_detail Observed.t String_map.t;
       (** One slot per page slug. *)
-  wiki_log : Wire_knowledge.wiki_log_response Observed.t;
-  wiki_search : Wire_knowledge.wiki_search_response Observed.t;
-  wiki_lint : Wire_knowledge.wiki_lint_report Observed.t;
+  wiki_log : Wire_wiki.wiki_log_response Observed.t;
+  wiki_search : Wire_wiki.wiki_search_response Observed.t;
+  wiki_lint : Wire_wiki.wiki_lint_report Observed.t;
   wiki_edit_base : wiki_edit_base option;
   pending_wiki_edit_slug : string option;
       (** Wiki slug whose edit modal should open automatically once its fresh
@@ -259,42 +259,42 @@ type t = {
       (** Applies only while [reading_page] is the selected wiki page.
           Selecting a page by slug or moving the list selection forgets it;
           following a link or returning sets it. *)
-  artifacts : Wire_knowledge.artifact_entry list Observed.t;
+  artifacts : Wire_artifacts.artifact_entry list Observed.t;
   artifact_list_generation : int;
-  active_artifact_detail : Wire_knowledge.published_artifact_detail Observed.t;
+  active_artifact_detail : Wire_artifacts.published_artifact_detail Observed.t;
   active_artifact_detail_target : string option;
   pending_artifact_revision : (string * int option) option;
   artifact_view_mode : [ `Document | `Raw_source ];
-  artifact_checks : Wire_knowledge.artifact_check list Observed.t;
+  artifact_checks : Wire_artifacts.artifact_check list Observed.t;
   artifact_search_query : string;
   artifact_search_match_idx : int;
   wiki_doc_tabs : doc_tabs;
   artifact_doc_tabs : doc_tabs;
-  world_memory : Wire_knowledge.world_memory Observed.t;
-  memory_diffs : Wire_knowledge.memory_diff Observed.t Memory_diff_map.t;
+  world_memory : Wire_world_memory.world_memory Observed.t;
+  memory_diffs : Wire_memory_diff.memory_diff Observed.t Memory_diff_map.t;
   memory_os_internals :
-    Wire_knowledge.memory_os_internals Observed.t String_map.t;
+    Wire_keeper_memory_journal.memory_os_internals Observed.t String_map.t;
       (** One slot per keeper. *)
   keeper_memory_facts :
-    Wire_knowledge.keeper_memory_facts Observed.t String_map.t;
+    Wire_keeper_memory.keeper_memory_facts Observed.t String_map.t;
       (** One slot per keeper. *)
   keeper_memory_activity :
-    Wire_knowledge.keeper_memory_activity Observed.t String_map.t;
+    Wire_keeper_memory.keeper_memory_activity Observed.t String_map.t;
       (** One slot per keeper. *)
-  keeper_memory_health : Wire_knowledge.keeper_memory_health_fleet Observed.t;
+  keeper_memory_health : Wire_keeper_memory_health.keeper_memory_health_fleet Observed.t;
   memory_subview : memory_subview;
   keeper_memory_subview : keeper_memory_subview;
   memory_health_keeper :
-    (string * Wire_knowledge.keeper_memory_health_row option) Observed.t;
-  workspace_memory_ledger : Wire_knowledge.workspace_memory_ledger Observed.t;
+    (string * Wire_keeper_memory_health.keeper_memory_health_row option) Observed.t;
+  workspace_memory_ledger : Wire_workspace_memory.workspace_memory_ledger Observed.t;
   workspace_memory_ledger_auth_denied : bool;
-  workspace_memory_context : Wire_knowledge.workspace_memory_context Observed.t;
+  workspace_memory_context : Wire_workspace_memory.workspace_memory_context Observed.t;
   workspace_memory_context_auth_denied : bool;
   keeper_memory_facts_auth_denied : String_set.t;
   collapsed_fact_categories : String_set.t;
   facts_selected_index : int;
   keeper_memory_journal :
-    (string * Wire_knowledge.keeper_memory_journal) Observed.t;
+    (string * Wire_keeper_memory_journal.keeper_memory_journal) Observed.t;
   keeper_memory_journal_auth_denied : String_set.t;
   memory_subview_scroll : int;
   memory_diff_window : memory_diff_window;
@@ -315,7 +315,7 @@ type t = {
   memory_diagram : memory_diagram_state option;
   memory_diagram_seq : int;
   memory_flow_mode : Masc_tui_ui.Memory_flow.chart_mode;
-  last_memory_act_answer : (string * Wire_knowledge.memory_act_answer) option;
+  last_memory_act_answer : (string * Wire_world_memory.memory_act_answer) option;
   selected_index : int;
   scroll_offset : int;
   diff_scroll_offset : int;
@@ -327,48 +327,48 @@ type t = {
 val empty : t
 
 val wiki_page_for :
-  slug:string -> t -> Wire_knowledge.wiki_page_detail Observed.t
+  slug:string -> t -> Wire_wiki.wiki_page_detail Observed.t
 (** [slug]'s slot. [Unreported] until the page route answers for [slug]. *)
 val set_wiki_page :
-  slug:string -> Wire_knowledge.wiki_page_detail Observed.t -> t -> t
+  slug:string -> Wire_wiki.wiki_page_detail Observed.t -> t -> t
 
 val memory_diff_for :
   keeper:string option ->
   window:memory_diff_window ->
   t ->
-  Wire_knowledge.memory_diff Observed.t
+  Wire_memory_diff.memory_diff Observed.t
 (** The diff of [keeper]'s memory ([None]: world memory) over [window].
     [Unreported] until the diff route answers for that pair. *)
 val set_memory_diff :
   keeper:string option ->
   window:memory_diff_window ->
-  Wire_knowledge.memory_diff Observed.t ->
+  Wire_memory_diff.memory_diff Observed.t ->
   t ->
   t
-val current_memory_diff : t -> Wire_knowledge.memory_diff Observed.t
+val current_memory_diff : t -> Wire_memory_diff.memory_diff Observed.t
 (** The Knowledge Memory tab's diff: [memory_diff_keeper] over
     [memory_diff_window]. *)
 
 val memory_os_internals_for :
-  keeper:string -> t -> Wire_knowledge.memory_os_internals Observed.t
+  keeper:string -> t -> Wire_keeper_memory_journal.memory_os_internals Observed.t
 (** [keeper]'s slot. [Unreported] until the internals route answers for
     [keeper]. *)
 val set_memory_os_internals :
-  keeper:string -> Wire_knowledge.memory_os_internals Observed.t -> t -> t
+  keeper:string -> Wire_keeper_memory_journal.memory_os_internals Observed.t -> t -> t
 
 val keeper_memory_facts_for :
-  keeper:string -> t -> Wire_knowledge.keeper_memory_facts Observed.t
+  keeper:string -> t -> Wire_keeper_memory.keeper_memory_facts Observed.t
 (** [keeper]'s slot. [Unreported] until the facts route answers for
     [keeper]. *)
 val set_keeper_memory_facts :
-  keeper:string -> Wire_knowledge.keeper_memory_facts Observed.t -> t -> t
+  keeper:string -> Wire_keeper_memory.keeper_memory_facts Observed.t -> t -> t
 
 val keeper_memory_activity_for :
-  keeper:string -> t -> Wire_knowledge.keeper_memory_activity Observed.t
+  keeper:string -> t -> Wire_keeper_memory.keeper_memory_activity Observed.t
 (** [keeper]'s slot. [Unreported] until the activity route answers for
     [keeper]. *)
 val set_keeper_memory_activity :
-  keeper:string -> Wire_knowledge.keeper_memory_activity Observed.t -> t -> t
+  keeper:string -> Wire_keeper_memory.keeper_memory_activity Observed.t -> t -> t
 
 val memory_diff_window_query : memory_diff_window -> string option
 val equal_memory_diff_window : memory_diff_window -> memory_diff_window -> bool
@@ -426,14 +426,14 @@ val clear_artifact_doc_tabs : t -> t
     catalog or detail read access is revoked). *)
 
 val toggle_signal_only : t -> t
-val set_board_sort : Wire_knowledge.board_sort -> t -> t
+val set_board_sort : Wire_board.board_sort -> t -> t
 val cycle_board_sort : t -> t
 val cycle_board_hearth : t -> t
 val toggle_succession_chain : root_id:string -> t -> t
 val is_succession_chain_expanded : root_id:string -> t -> bool
 
 val order_comments_threaded :
-  Wire_knowledge.board_comment list -> threaded_comment list
+  Wire_board.board_comment list -> threaded_comment list
 (** Thread comments by [parent_id] up to depth 4, chronologically per parent,
     promoting orphans and breaking cycles safely. *)
 
@@ -467,19 +467,19 @@ val clear_armed_vote : t -> t
 
 val toggle_artifact_view_mode : t -> t
 val apply_artifact_checks :
-  observed_at:Clock.Mono.t -> Wire_knowledge.artifact_check list -> t -> t
+  observed_at:Clock.Mono.t -> Wire_artifacts.artifact_check list -> t -> t
 val apply_artifact_check_update :
-  observed_at:Clock.Mono.t -> Wire_knowledge.artifact_check -> t -> t
+  observed_at:Clock.Mono.t -> Wire_artifacts.artifact_check -> t -> t
 val artifact_check_for :
-  id:string -> ?revision:int -> t -> Wire_knowledge.artifact_check option
+  id:string -> ?revision:int -> t -> Wire_artifacts.artifact_check option
 val set_pending_artifact_revision :
   (string * int option) option -> t -> t
 val clear_pending_artifact_revision : t -> t
-val is_json_artifact : Wire_knowledge.artifact_entry -> bool
+val is_json_artifact : Wire_artifacts.artifact_entry -> bool
 val matches_pending_artifact_revision :
   id:string -> revision:int -> t -> bool
 val apply_artifact_share_result :
-  observed_at:Clock.Mono.t -> Wire_knowledge.artifact_share_result -> t -> t
+  observed_at:Clock.Mono.t -> Wire_artifacts.artifact_share_result -> t -> t
 val set_artifact_search : string -> t -> t
 val step_artifact_search_match : delta:int -> match_count:int -> t -> t
 val artifact_revision_step : delta:int -> t -> (string * int) option
@@ -572,12 +572,12 @@ val pin_memory_diff_revs :
 val unpin_memory_diff_revs : t -> t
 
 val apply_board :
-  observed_at:Clock.Mono.t -> Wire_knowledge.board_feed -> t -> t
+  observed_at:Clock.Mono.t -> Wire_board.board_feed -> t -> t
 val apply_board_hearths :
-  observed_at:Clock.Mono.t -> Wire_knowledge.board_hearth_entry list -> t -> t
+  observed_at:Clock.Mono.t -> Wire_board.board_hearth_entry list -> t -> t
 val apply_thread :
   observed_at:Clock.Mono.t ->
-  Wire_knowledge.board_post * Wire_knowledge.board_comment list ->
+  Wire_board.board_post * Wire_board.board_comment list ->
   t ->
   t
 val mark_thread_loading :
@@ -594,21 +594,21 @@ val mark_thread_failed :
   t ->
   t
 val apply_wiki_index :
-  observed_at:Clock.Mono.t -> Wire_knowledge.wiki_index -> t -> t
+  observed_at:Clock.Mono.t -> Wire_wiki.wiki_index -> t -> t
 val apply_wiki_log :
-  observed_at:Clock.Mono.t -> Wire_knowledge.wiki_log_response -> t -> t
+  observed_at:Clock.Mono.t -> Wire_wiki.wiki_log_response -> t -> t
 val apply_wiki_search :
-  observed_at:Clock.Mono.t -> Wire_knowledge.wiki_search_response -> t -> t
+  observed_at:Clock.Mono.t -> Wire_wiki.wiki_search_response -> t -> t
 val apply_wiki_lint :
-  observed_at:Clock.Mono.t -> Wire_knowledge.wiki_lint_report -> t -> t
+  observed_at:Clock.Mono.t -> Wire_wiki.wiki_lint_report -> t -> t
 val invalidate_artifacts : t -> t
 (** Reads admitted before this change can only provide a prior observation. *)
 
 val apply_artifacts :
-  ?freshness:Observed.freshness -> observed_at:Clock.Mono.t -> Wire_knowledge.artifact_entry list -> t -> t
+  ?freshness:Observed.freshness -> observed_at:Clock.Mono.t -> Wire_artifacts.artifact_entry list -> t -> t
 val apply_artifact_detail :
   observed_at:Clock.Mono.t ->
-  Wire_knowledge.published_artifact_detail ->
+  Wire_artifacts.published_artifact_detail ->
   t ->
   t
 val mark_artifact_detail_failed :
@@ -619,19 +619,19 @@ val mark_artifact_detail_failed :
   t ->
   t
 val apply_world_memory :
-  observed_at:Clock.Mono.t -> Wire_knowledge.world_memory -> t -> t
+  observed_at:Clock.Mono.t -> Wire_world_memory.world_memory -> t -> t
 val apply_keeper_memory_facts :
   observed_at:Clock.Mono.t ->
   ?keeper:string ->
-  Wire_knowledge.keeper_memory_facts ->
+  Wire_keeper_memory.keeper_memory_facts ->
   t ->
   t
 val apply_keeper_memory_health :
-  observed_at:Clock.Mono.t -> Wire_knowledge.keeper_memory_health_fleet -> t -> t
+  observed_at:Clock.Mono.t -> Wire_keeper_memory_health.keeper_memory_health_fleet -> t -> t
 val fail_keeper_memory_health :
   reason:string -> retryable:bool -> at:Clock.Mono.t -> t -> t
 val record_memory_act_answer :
-  keeper:string -> Wire_knowledge.memory_act_answer -> t -> t
+  keeper:string -> Wire_world_memory.memory_act_answer -> t -> t
 
 val request_wiki_edit : slug:string -> t -> t
 (** Remember that the operator pressed [e] on [slug] while its page body was
@@ -640,7 +640,7 @@ val request_wiki_edit : slug:string -> t -> t
 val clear_pending_wiki_edit : t -> t
 (** Forget any pending auto-open wiki edit request. *)
 
-val begin_wiki_edit : Wire_knowledge.wiki_page_detail -> t -> t
+val begin_wiki_edit : Wire_wiki.wiki_page_detail -> t -> t
 (** Remember [page] as the base of the edit form that opens on it. *)
 
 val end_wiki_edit : t -> t
@@ -648,51 +648,51 @@ val end_wiki_edit : t -> t
 
 type succession_group = {
   chain_root_id : string option;
-  lead : Wire_knowledge.board_post;
-  members : Wire_knowledge.board_post list;
+  lead : Wire_board.board_post;
+  members : Wire_board.board_post list;
   chain_count : int;
   unique_keepers : int;
 }
 
-val filtered_posts : t -> Wire_knowledge.board_post list
+val filtered_posts : t -> Wire_board.board_post list
 val group_succession_chains :
-  Wire_knowledge.board_post list -> succession_group list
+  Wire_board.board_post list -> succession_group list
 (** Canonical SSOT succession-chain grouping for Board posts. *)
 
-val board_display_posts : t -> Wire_knowledge.board_post list
+val board_display_posts : t -> Wire_board.board_post list
 (** Visual display order of selectable Board posts: collapsed/singleton chains
     yield [[grp.lead]], expanded multi-member chains yield [grp.members]. *)
 
 val wiki_search_matching_query :
-  t -> Wire_knowledge.wiki_search_response option
+  t -> Wire_wiki.wiki_search_response option
 (** Returns the observed wiki search response when [t.filter_query] is
     non-blank and matches [resp.query] case-insensitively after trimming. *)
 
-val wiki_pages_filtered : t -> Wire_knowledge.wiki_page_summary list
+val wiki_pages_filtered : t -> Wire_wiki.wiki_page_summary list
 val cluster_wiki_pages :
-  Wire_knowledge.wiki_page_summary list ->
-  (string option * Wire_knowledge.wiki_page_summary list) list
+  Wire_wiki.wiki_page_summary list ->
+  (string option * Wire_wiki.wiki_page_summary list) list
 (** Language-neutral topic clustering of Wiki pages ([None] represents
     untagged General pages). *)
 
-val wiki_display_pages : t -> Wire_knowledge.wiki_page_summary list
+val wiki_display_pages : t -> Wire_wiki.wiki_page_summary list
 (** Flattened visual display order matching {!cluster_wiki_pages}. *)
 
-val filtered_memory_conflicts : t -> Wire_knowledge.memory_conflict list
-val filtered_librarian_writers : t -> Wire_knowledge.librarian_writer_row list
+val filtered_memory_conflicts : t -> Wire_world_memory.memory_conflict list
+val filtered_librarian_writers : t -> Wire_world_memory.librarian_writer_row list
 val selected_memory_left_row : t -> memory_left_row option
 val memory_change_time : rev:int option -> at:float option -> string
 
 val health_row_for_keeper :
-  keeper:string -> t -> Wire_knowledge.keeper_memory_health_row option
+  keeper:string -> t -> Wire_keeper_memory_health.keeper_memory_health_row option
 
 val filtered_memory_activity_events :
-  keeper:string -> t -> Wire_knowledge.memory_activity_event list
+  keeper:string -> t -> Wire_keeper_memory.memory_activity_event list
 
 val selected_activity_event_for :
-  keeper:string -> t -> Wire_knowledge.memory_activity_event option
+  keeper:string -> t -> Wire_keeper_memory.memory_activity_event option
 
-val selected_activity_event : t -> Wire_knowledge.memory_activity_event option
+val selected_activity_event : t -> Wire_keeper_memory.memory_activity_event option
 (** Selected memory activity event in the current memory explorer scope.
     Clean hook for PR 2 Pele Card ([.]) and Formation Tree ([Ctrl+O]). *)
 
@@ -732,10 +732,10 @@ val keeper_memory_diff_line_count : name:string -> t -> int
 (** Exact rendered line count of [name]'s diff over [memory_diff_window] in
     the [Keeper_memory] tab. *)
 
-val hottest_signal_threads : t -> Wire_knowledge.board_post list
-val selected_pulse_thread : t -> Wire_knowledge.board_post option
+val hottest_signal_threads : t -> Wire_board.board_post list
+val selected_pulse_thread : t -> Wire_board.board_post option
 val move_pulse_thread : ?viewport_rows:int -> delta:int -> t -> t
-val selected_post : t -> Wire_knowledge.board_post option
+val selected_post : t -> Wire_board.board_post option
 
 val board_detail_post_id : t -> string option
 (** The post the Board detail shows: an [active_thread_target] the feed does
@@ -744,7 +744,7 @@ val board_detail_post_id : t -> string option
     its row), otherwise the list selection. Feed and thread replies, the
     detail scroll bound, comment stepping, votes and Board CRUD all read it. *)
 
-val board_detail_post : t -> Wire_knowledge.board_post option
+val board_detail_post : t -> Wire_board.board_post option
 (** The post of {!board_detail_post_id}. For an uncached jump target it is the
     loaded thread's post, and [None] while that thread is not loaded. *)
 
@@ -759,27 +759,27 @@ type board_space_effect =
 val selected_post_expandable_chain_root : t -> string option
 val board_space_effect : t -> board_space_effect
 
-val selected_wiki_page : t -> Wire_knowledge.wiki_page_summary option
+val selected_wiki_page : t -> Wire_wiki.wiki_page_summary option
 
 (** The selected detail target, including a jump the current index has yet
     to list. [selected_wiki_page] only returns an actual index summary. *)
 val selected_wiki_slug : t -> string option
 
-val artifacts_filtered : t -> Wire_knowledge.artifact_entry list
+val artifacts_filtered : t -> Wire_artifacts.artifact_entry list
 (** The Artifacts list rows: every artifact whose title, id or body SHA-256
     contains the filter text. *)
 
-val selected_artifact : t -> Wire_knowledge.artifact_entry option
+val selected_artifact : t -> Wire_artifacts.artifact_entry option
 val artifact_detail_for_entry :
-  Wire_knowledge.artifact_entry ->
+  Wire_artifacts.artifact_entry ->
   t ->
-  Wire_knowledge.published_artifact_detail option
+  Wire_artifacts.published_artifact_detail option
 (** Look up the observed detail for the same publication ID. Revisions of
     that publication may share content with other publications. *)
 val artifact_detail_failure_for_entry :
-  Wire_knowledge.artifact_entry -> t -> string option
+  Wire_artifacts.artifact_entry -> t -> string option
 val memory_flow_input_of_diff :
-  Wire_knowledge.memory_diff ->
+  Wire_memory_diff.memory_diff ->
   memory_diff_window ->
   Masc_tui_ui.Memory_flow.input
 
@@ -791,18 +791,18 @@ val select_post_by_id :
 val select_wiki_slug : slug:string -> t -> t
 (** Select [slug] on [Knowledge_wiki], clearing [filter_query] if hidden. *)
 
-val wiki_page_links : Wire_knowledge.wiki_page_detail -> (string * string) list
+val wiki_page_links : Wire_wiki.wiki_page_detail -> (string * string) list
 (** Existing page links from the detail response, as (target as written,
     page slug). A page embed counts as the link {!wiki_markdown_embeds}
     draws for it. *)
 
-val wiki_page_names_artifacts_by_title : Wire_knowledge.wiki_page_detail -> bool
+val wiki_page_names_artifacts_by_title : Wire_wiki.wiki_page_detail -> bool
 (** The page embeds an artifact without its own label that the store did not
     report missing. {!wiki_markdown_embeds} names it by its title, which only
     the artifact list carries. *)
 
 val wiki_markdown_embeds :
-  lang:Say.lang -> t -> Wire_knowledge.wiki_page_detail -> Masc_tui_ui.Markdown.embed list
+  lang:Say.lang -> t -> Wire_wiki.wiki_page_detail -> Masc_tui_ui.Markdown.embed list
 (** How the page body shows the embeds the server found. An existing page
     embed is a link. An image is a retained image when the terminal draws
     graphics, and its label otherwise; other embeds are muted notes. An
@@ -848,7 +848,7 @@ val set_keeper_memory_subview : keeper_memory_subview -> t -> t
 val apply_memory_health_keeper :
   observed_at:Clock.Mono.t ->
   keeper:string ->
-  Wire_knowledge.keeper_memory_health_row option ->
+  Wire_keeper_memory_health.keeper_memory_health_row option ->
   t ->
   t
 val mark_memory_health_keeper_failed :
@@ -860,11 +860,11 @@ val mark_memory_health_keeper_failed :
   t ->
   t
 val apply_workspace_memory_ledger :
-  observed_at:Clock.Mono.t -> Wire_knowledge.workspace_memory_ledger -> t -> t
+  observed_at:Clock.Mono.t -> Wire_workspace_memory.workspace_memory_ledger -> t -> t
 val mark_workspace_memory_ledger_failed :
   at:Clock.Mono.t -> reason:string -> retryable:bool -> auth_denied:bool -> t -> t
 val apply_workspace_memory_context :
-  observed_at:Clock.Mono.t -> Wire_knowledge.workspace_memory_context -> t -> t
+  observed_at:Clock.Mono.t -> Wire_workspace_memory.workspace_memory_context -> t -> t
 val mark_workspace_memory_context_failed :
   at:Clock.Mono.t -> reason:string -> retryable:bool -> auth_denied:bool -> t -> t
 val mark_keeper_memory_facts_failed :
@@ -879,7 +879,7 @@ val mark_keeper_memory_facts_failed :
 val apply_keeper_memory_journal :
   observed_at:Clock.Mono.t ->
   keeper:string ->
-  Wire_knowledge.keeper_memory_journal ->
+  Wire_keeper_memory_journal.keeper_memory_journal ->
   t ->
   t
 val mark_keeper_memory_journal_failed :
@@ -892,22 +892,22 @@ val mark_keeper_memory_journal_failed :
   t ->
   t
 val memory_health_for_keeper :
-  keeper:string -> t -> Wire_knowledge.keeper_memory_health_row option
+  keeper:string -> t -> Wire_keeper_memory_health.keeper_memory_health_row option
 val memory_facts_for_keeper :
-  keeper:string -> t -> Wire_knowledge.keeper_memory_facts option
+  keeper:string -> t -> Wire_keeper_memory.keeper_memory_facts option
 val memory_journal_for_keeper :
-  keeper:string -> t -> Wire_knowledge.keeper_memory_journal option
+  keeper:string -> t -> Wire_keeper_memory_journal.keeper_memory_journal option
 val toggle_fact_category : string -> t -> t
 val move_memory_subview_scroll : ?max_scroll:int -> delta:int -> t -> t
 val move_facts_selection : count:int -> delta:int -> t -> t
 
-val apply_board_feed_meta : Wire_knowledge.board_feed_meta -> t -> t
-val apply_board_thread_meta : Wire_knowledge.board_thread_meta -> t -> t
-val post_extras_for : post_id:string -> t -> Wire_knowledge.board_post_extras option
+val apply_board_feed_meta : Wire_board.board_feed_meta -> t -> t
+val apply_board_thread_meta : Wire_board.board_thread_meta -> t -> t
+val post_extras_for : post_id:string -> t -> Wire_board.board_post_extras option
 val comment_audience_for :
   post_id:string -> comment_id:string -> t -> string option
 val active_comment_page_for :
-  post_id:string -> t -> Wire_knowledge.board_comment_page option
+  post_id:string -> t -> Wire_board.board_comment_page option
 val wrapped_comment_lines_count :
   theme:Theme.t ->
   width:int ->

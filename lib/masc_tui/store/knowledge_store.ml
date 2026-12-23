@@ -46,9 +46,9 @@ type memory_facts_sort =
   | Sort_retrieved
 
 type memory_left_row =
-  | Left_conflict of Wire_knowledge.memory_conflict
+  | Left_conflict of Wire_world_memory.memory_conflict
   | Left_world_scope
-  | Left_writer of Wire_knowledge.librarian_writer_row
+  | Left_writer of Wire_world_memory.librarian_writer_row
 
 type memory_turn_read =
   | Turn_loading | Turn_absent | Turn_failed of string
@@ -58,25 +58,25 @@ type memory_fact_row =
   | Fact_ordinary of {
       turns : Memory_turns.t list;
       revision : int;
-      fact : Wire_knowledge.keeper_ordinary_fact;
+      fact : Wire_keeper_memory.keeper_ordinary_fact;
     }
-  | Fact_source of Wire_knowledge.keeper_source_fact
-  | Fact_source_invalidation of Wire_knowledge.keeper_source_invalidation
+  | Fact_source of Wire_keeper_memory.keeper_source_fact
+  | Fact_source_invalidation of Wire_keeper_memory.keeper_source_invalidation
 
 type memory_diff_item =
-  | Keeper_added of Wire_knowledge.memory_fact_entry
-  | Keeper_updated of Wire_knowledge.memory_updated_fact
-  | Keeper_retracted of Wire_knowledge.memory_retracted_fact
-  | Keeper_invalidated of Wire_knowledge.memory_invalidated_fact
-  | World_current of Wire_knowledge.world_claim
-  | World_added of Wire_knowledge.world_change_entry
-  | World_updated of Wire_knowledge.world_updated_entry
-  | World_retracted of Wire_knowledge.world_change_entry
+  | Keeper_added of Wire_memory_diff.memory_fact_entry
+  | Keeper_updated of Wire_memory_diff.memory_updated_fact
+  | Keeper_retracted of Wire_memory_diff.memory_retracted_fact
+  | Keeper_invalidated of Wire_memory_diff.memory_invalidated_fact
+  | World_current of Wire_world_memory.world_claim
+  | World_added of Wire_memory_diff.world_change_entry
+  | World_updated of Wire_memory_diff.world_updated_entry
+  | World_retracted of Wire_memory_diff.world_change_entry
 
 type world_memory_order = World_recent | World_changes | World_contributors
 
 type world_story = {
-  current_claim : Wire_knowledge.world_claim option;
+  current_claim : Wire_world_memory.world_claim option;
   latest : memory_diff_item;
   seq : int option;
   claim : string;
@@ -88,7 +88,7 @@ type world_story = {
 type memory_reading_entry =
   | Reading_activity of {
       keeper : string;
-      event : Wire_knowledge.memory_activity_event;
+      event : Wire_keeper_memory.memory_activity_event;
       notes : string list;
     }
   | Reading_ordinary_fact of {
@@ -97,15 +97,15 @@ type memory_reading_entry =
       transcript : memory_turn_read;
       keeper : string;
       revision : int;
-      fact : Wire_knowledge.keeper_ordinary_fact;
+      fact : Wire_keeper_memory.keeper_ordinary_fact;
     }
   | Reading_source_fact of {
       keeper : string;
-      fact : Wire_knowledge.keeper_source_fact;
+      fact : Wire_keeper_memory.keeper_source_fact;
     }
   | Reading_source_invalidation of {
       keeper : string;
-      invalidation : Wire_knowledge.keeper_source_invalidation;
+      invalidation : Wire_keeper_memory.keeper_source_invalidation;
     }
   | Reading_diff_item of {
       keeper : string option;
@@ -176,7 +176,7 @@ type wiki_edit_base = {
   slug : string;
   revision : int;
   sha256 : string;
-  source : Wire_knowledge.wiki_source;
+  source : Wire_wiki.wiki_source;
   tags : string list;
 }
 
@@ -197,7 +197,7 @@ type vote_target =
   | Vote_comment of { post_id : string; comment_id : string }
 
 type threaded_comment = {
-  comment : Wire_knowledge.board_comment;
+  comment : Wire_board.board_comment;
   depth : int;
   is_reply : bool;
 }
@@ -226,63 +226,63 @@ type doc_tabs = {
 
 type t = {
   active_tab : Nav.knowledge_tab;
-  board : Wire_knowledge.board_feed Observed.t;
-  board_feed_meta : Wire_knowledge.board_feed_meta option;
-  board_thread_meta : Wire_knowledge.board_thread_meta option;
-  board_hearths : Wire_knowledge.board_hearth_entry list Observed.t;
+  board : Wire_board.board_feed Observed.t;
+  board_feed_meta : Wire_board.board_feed_meta option;
+  board_thread_meta : Wire_board.board_thread_meta option;
+  board_hearths : Wire_board.board_hearth_entry list Observed.t;
   board_signal_only : bool;
-  board_sort_by : Wire_knowledge.board_sort;
+  board_sort_by : Wire_board.board_sort;
   board_hearth : string option;
   expanded_succession_chains : String_set.t;
   active_thread :
-    (Wire_knowledge.board_post * Wire_knowledge.board_comment list) Observed.t;
+    (Wire_board.board_post * Wire_board.board_comment list) Observed.t;
   active_thread_target : string option;
   thread_view : thread_view;
   thread_selected_comment : string option;
   thread_comment_scroll : int;
   armed_vote : (vote_target * [ `Up | `Down ]) option;
-  wiki_index : Wire_knowledge.wiki_index Observed.t;
-  wiki_pages : Wire_knowledge.wiki_page_detail Observed.t String_map.t;
-  wiki_log : Wire_knowledge.wiki_log_response Observed.t;
-  wiki_search : Wire_knowledge.wiki_search_response Observed.t;
-  wiki_lint : Wire_knowledge.wiki_lint_report Observed.t;
+  wiki_index : Wire_wiki.wiki_index Observed.t;
+  wiki_pages : Wire_wiki.wiki_page_detail Observed.t String_map.t;
+  wiki_log : Wire_wiki.wiki_log_response Observed.t;
+  wiki_search : Wire_wiki.wiki_search_response Observed.t;
+  wiki_lint : Wire_wiki.wiki_lint_report Observed.t;
   wiki_edit_base : wiki_edit_base option;
   pending_wiki_edit_slug : string option;
   pending_wiki_jump_slug : string option;
   wiki_reading : wiki_reading option;
-  artifacts : Wire_knowledge.artifact_entry list Observed.t;
+  artifacts : Wire_artifacts.artifact_entry list Observed.t;
   artifact_list_generation : int;
-  active_artifact_detail : Wire_knowledge.published_artifact_detail Observed.t;
+  active_artifact_detail : Wire_artifacts.published_artifact_detail Observed.t;
   active_artifact_detail_target : string option;
   pending_artifact_revision : (string * int option) option;
   artifact_view_mode : [ `Document | `Raw_source ];
-  artifact_checks : Wire_knowledge.artifact_check list Observed.t;
+  artifact_checks : Wire_artifacts.artifact_check list Observed.t;
   artifact_search_query : string;
   artifact_search_match_idx : int;
   wiki_doc_tabs : doc_tabs;
   artifact_doc_tabs : doc_tabs;
-  world_memory : Wire_knowledge.world_memory Observed.t;
-  memory_diffs : Wire_knowledge.memory_diff Observed.t Memory_diff_map.t;
+  world_memory : Wire_world_memory.world_memory Observed.t;
+  memory_diffs : Wire_memory_diff.memory_diff Observed.t Memory_diff_map.t;
   memory_os_internals :
-    Wire_knowledge.memory_os_internals Observed.t String_map.t;
+    Wire_keeper_memory_journal.memory_os_internals Observed.t String_map.t;
   keeper_memory_facts :
-    Wire_knowledge.keeper_memory_facts Observed.t String_map.t;
+    Wire_keeper_memory.keeper_memory_facts Observed.t String_map.t;
   keeper_memory_activity :
-    Wire_knowledge.keeper_memory_activity Observed.t String_map.t;
-  keeper_memory_health : Wire_knowledge.keeper_memory_health_fleet Observed.t;
+    Wire_keeper_memory.keeper_memory_activity Observed.t String_map.t;
+  keeper_memory_health : Wire_keeper_memory_health.keeper_memory_health_fleet Observed.t;
   memory_subview : memory_subview;
   keeper_memory_subview : keeper_memory_subview;
   memory_health_keeper :
-    (string * Wire_knowledge.keeper_memory_health_row option) Observed.t;
-  workspace_memory_ledger : Wire_knowledge.workspace_memory_ledger Observed.t;
+    (string * Wire_keeper_memory_health.keeper_memory_health_row option) Observed.t;
+  workspace_memory_ledger : Wire_workspace_memory.workspace_memory_ledger Observed.t;
   workspace_memory_ledger_auth_denied : bool;
-  workspace_memory_context : Wire_knowledge.workspace_memory_context Observed.t;
+  workspace_memory_context : Wire_workspace_memory.workspace_memory_context Observed.t;
   workspace_memory_context_auth_denied : bool;
   keeper_memory_facts_auth_denied : String_set.t;
   collapsed_fact_categories : String_set.t;
   facts_selected_index : int;
   keeper_memory_journal :
-    (string * Wire_knowledge.keeper_memory_journal) Observed.t;
+    (string * Wire_keeper_memory_journal.keeper_memory_journal) Observed.t;
   keeper_memory_journal_auth_denied : String_set.t;
   memory_subview_scroll : int;
   memory_diff_window : memory_diff_window;
@@ -303,7 +303,7 @@ type t = {
   memory_diagram : memory_diagram_state option;
   memory_diagram_seq : int;
   memory_flow_mode : Masc_tui_ui.Memory_flow.chart_mode;
-  last_memory_act_answer : (string * Wire_knowledge.memory_act_answer) option;
+  last_memory_act_answer : (string * Wire_world_memory.memory_act_answer) option;
   selected_index : int;
   scroll_offset : int;
   diff_scroll_offset : int;
@@ -377,7 +377,7 @@ let doc_exists_in_backing_list t = function
       | None -> true
       | Some idx ->
           List.exists
-            (fun (p : Wire_knowledge.wiki_page_summary) ->
+            (fun (p : Wire_wiki.wiki_page_summary) ->
               String.equal p.slug slug)
             idx.pages)
   | Tab_artifact id -> (
@@ -385,7 +385,7 @@ let doc_exists_in_backing_list t = function
       | None -> true
       | Some items ->
           List.exists
-            (fun (a : Wire_knowledge.artifact_entry) -> String.equal a.id id)
+            (fun (a : Wire_artifacts.artifact_entry) -> String.equal a.id id)
             items)
 
 let prune_doc_tabs ~exists (tabs : doc_tabs) : doc_tabs =
@@ -440,7 +440,7 @@ let empty =
     board_thread_meta = None;
     board_hearths = Observed.unreported;
     board_signal_only = true;
-    board_sort_by = Wire_knowledge.Sort_recent;
+    board_sort_by = Wire_board.Sort_recent;
     board_hearth = None;
     expanded_succession_chains = String_set.empty;
     active_thread = Observed.absent;
@@ -641,8 +641,8 @@ let clamp_index = Store_scroll.clamp_index
 
 type succession_group = {
   chain_root_id : string option;
-  lead : Wire_knowledge.board_post;
-  members : Wire_knowledge.board_post list;
+  lead : Wire_board.board_post;
+  members : Wire_board.board_post list;
   chain_count : int;
   unique_keepers : int;
 }
@@ -658,14 +658,14 @@ let unique_strings xs =
       end)
     xs
 
-let group_succession_chains (posts : Wire_knowledge.board_post list) :
+let group_succession_chains (posts : Wire_board.board_post list) :
     succession_group list =
   let order = ref [] in
-  let tbl : (string, Wire_knowledge.board_post list) Hashtbl.t =
+  let tbl : (string, Wire_board.board_post list) Hashtbl.t =
     Hashtbl.create (Int.max 16 (List.length posts))
   in
   List.iter
-    (fun (p : Wire_knowledge.board_post) ->
+    (fun (p : Wire_board.board_post) ->
       let key =
         match p.succession_chain_root_id with
         | Some root when not (String.equal (String.trim root) "") ->
@@ -701,8 +701,8 @@ let group_succession_chains (posts : Wire_knowledge.board_post list) :
              let first = List.hd members in
              let lead =
                List.fold_left
-                 (fun (best : Wire_knowledge.board_post)
-                      (cur : Wire_knowledge.board_post) ->
+                 (fun (best : Wire_board.board_post)
+                      (cur : Wire_board.board_post) ->
                    let best_d =
                      match best.chain_depth with Some d -> d | None -> 0
                    in
@@ -719,14 +719,14 @@ let group_succession_chains (posts : Wire_knowledge.board_post list) :
              in
              let declared_depth =
                List.fold_left
-                 (fun acc (p : Wire_knowledge.board_post) ->
+                 (fun acc (p : Wire_board.board_post) ->
                    match p.chain_depth with Some d -> Int.max acc d | None -> acc)
                  1 members
              in
              let chain_count = Int.max (List.length members) declared_depth in
              let unique_keepers =
                members
-               |> List.map (fun (p : Wire_knowledge.board_post) -> p.author)
+               |> List.map (fun (p : Wire_board.board_post) -> p.author)
                |> unique_strings |> List.length
              in
              Some
@@ -738,14 +738,14 @@ let group_succession_chains (posts : Wire_knowledge.board_post list) :
                  unique_keepers;
                })
 
-let cluster_wiki_pages (pages : Wire_knowledge.wiki_page_summary list) :
-    (string option * Wire_knowledge.wiki_page_summary list) list =
+let cluster_wiki_pages (pages : Wire_wiki.wiki_page_summary list) :
+    (string option * Wire_wiki.wiki_page_summary list) list =
   let order = ref [] in
-  let tbl : (string option, Wire_knowledge.wiki_page_summary list) Hashtbl.t =
+  let tbl : (string option, Wire_wiki.wiki_page_summary list) Hashtbl.t =
     Hashtbl.create 16
   in
   List.iter
-    (fun (p : Wire_knowledge.wiki_page_summary) ->
+    (fun (p : Wire_wiki.wiki_page_summary) ->
       let topic =
         match p.tags with
         | tag :: _ when not (String.equal (String.trim tag) "") ->
@@ -773,14 +773,14 @@ let filtered_posts t =
   in
   let signal_filtered =
     if t.board_signal_only then
-      List.filter (fun (p : Wire_knowledge.board_post) -> p.is_signal) posts
+      List.filter (fun (p : Wire_board.board_post) -> p.is_signal) posts
     else posts
   in
   let q = String.trim t.filter_query in
   if String.equal q "" then signal_filtered
   else
     List.filter
-      (fun (p : Wire_knowledge.board_post) ->
+      (fun (p : Wire_board.board_post) ->
         contains_ci ~needle:q p.title
         || contains_ci ~needle:q p.author
         || contains_ci ~needle:q p.body)
@@ -822,17 +822,17 @@ let wiki_pages_filtered t =
     | Some resp ->
         let by_slug =
           List.fold_left
-            (fun acc (p : Wire_knowledge.wiki_page_summary) ->
+            (fun acc (p : Wire_wiki.wiki_page_summary) ->
               String_map.add p.slug p acc)
             String_map.empty pages
         in
         List.map
-          (fun (r : Wire_knowledge.wiki_search_result) ->
+          (fun (r : Wire_wiki.wiki_search_result) ->
             match String_map.find_opt r.slug by_slug with
             | Some p -> p
             | None ->
                 {
-                  Wire_knowledge.slug = r.slug;
+                  Wire_wiki.slug = r.slug;
                   file = r.slug ^ ".md";
                   title = r.title;
                   summary = r.summary;
@@ -851,7 +851,7 @@ let wiki_pages_filtered t =
           resp.results
     | None ->
         List.filter
-          (fun (p : Wire_knowledge.wiki_page_summary) ->
+          (fun (p : Wire_wiki.wiki_page_summary) ->
             contains_ci ~needle:q p.title
             || contains_ci ~needle:q p.slug
             || contains_ci ~needle:q p.summary)
@@ -908,7 +908,7 @@ let uncached_thread_target t =
   | Some post_id ->
       if
         List.exists
-          (fun (p : Wire_knowledge.board_post) -> String.equal p.id post_id)
+          (fun (p : Wire_board.board_post) -> String.equal p.id post_id)
           (board_display_posts t)
       then None
       else Some post_id
@@ -918,13 +918,13 @@ let board_detail_post_id t =
   match uncached_thread_target t with
   | Some post_id -> Some post_id
   | None ->
-      Option.map (fun (p : Wire_knowledge.board_post) -> p.id) (selected_post t)
+      Option.map (fun (p : Wire_board.board_post) -> p.id) (selected_post t)
 
 let board_detail_post t =
   match uncached_thread_target t with
   | Some post_id -> (
       match Observed.to_option t.active_thread with
-      | Some (tp, _) when String.equal tp.Wire_knowledge.id post_id -> Some tp
+      | Some (tp, _) when String.equal tp.Wire_board.id post_id -> Some tp
       | Some _ | None -> None)
   | None -> selected_post t
 
@@ -934,7 +934,7 @@ type board_space_effect =
 
 let selected_post_expandable_chain_root t =
   match selected_post t with
-  | Some { Wire_knowledge.succession_chain_root_id = Some root_id; _ } ->
+  | Some { Wire_board.succession_chain_root_id = Some root_id; _ } ->
       let has_multi =
         List.exists
           (fun (grp : succession_group) ->
@@ -943,7 +943,7 @@ let selected_post_expandable_chain_root t =
           (group_succession_chains (filtered_posts t))
       in
       if has_multi then Some root_id else None
-  | Some { Wire_knowledge.succession_chain_root_id = None; _ } | None -> None
+  | Some { Wire_board.succession_chain_root_id = None; _ } | None -> None
 
 let board_space_effect t =
   match selected_post_expandable_chain_root t with
@@ -961,31 +961,31 @@ let selected_wiki_slug t =
   | Some _ as target -> target
   | None ->
       Option.map
-        (fun (page : Wire_knowledge.wiki_page_summary) -> page.slug)
+        (fun (page : Wire_wiki.wiki_page_summary) -> page.slug)
         (selected_wiki_page t)
 
-let index_of_post_id id (posts : Wire_knowledge.board_post list) =
+let index_of_post_id id (posts : Wire_board.board_post list) =
   let rec find i = function
     | [] -> None
-    | (p : Wire_knowledge.board_post) :: rest ->
+    | (p : Wire_board.board_post) :: rest ->
         if String.equal p.id id then Some i else find (i + 1) rest
   in
   find 0 posts
 
-let index_of_chain_root root_id (posts : Wire_knowledge.board_post list) =
+let index_of_chain_root root_id (posts : Wire_board.board_post list) =
   let rec find i = function
     | [] -> None
-    | (p : Wire_knowledge.board_post) :: rest -> (
+    | (p : Wire_board.board_post) :: rest -> (
         match p.succession_chain_root_id with
         | Some r when String.equal r root_id -> Some i
         | Some _ | None -> find (i + 1) rest)
   in
   find 0 posts
 
-let index_of_wiki_slug slug (pages : Wire_knowledge.wiki_page_summary list) =
+let index_of_wiki_slug slug (pages : Wire_wiki.wiki_page_summary list) =
   let rec find i = function
     | [] -> None
-    | (p : Wire_knowledge.wiki_page_summary) :: rest ->
+    | (p : Wire_wiki.wiki_page_summary) :: rest ->
         if String.equal p.slug slug then Some i else find (i + 1) rest
   in
   find 0 pages
@@ -996,7 +996,7 @@ let sync_wiki_selection_to_slug ~allow_clear_filter slug t =
     let already_selected =
       Option.equal String.equal
         (Option.map
-           (fun (p : Wire_knowledge.wiki_page_summary) -> p.slug)
+           (fun (p : Wire_wiki.wiki_page_summary) -> p.slug)
            (selected_wiki_page t))
         (Some slug)
     in
@@ -1100,7 +1100,7 @@ let set_board_sort board_sort_by t =
   }
 
 let cycle_board_sort t =
-  set_board_sort (Wire_knowledge.next_board_sort t.board_sort_by) t
+  set_board_sort (Wire_board.next_board_sort t.board_sort_by) t
 
 let set_board_hearth board_hearth t =
   {
@@ -1116,12 +1116,12 @@ let cycle_board_hearth t =
   let names =
     match Observed.to_option t.board_hearths with
     | Some hs when hs <> [] ->
-        List.map (fun (h : Wire_knowledge.board_hearth_entry) -> h.name) hs
+        List.map (fun (h : Wire_board.board_hearth_entry) -> h.name) hs
     | Some _ | None -> (
         match Observed.to_option t.board with
         | Some f ->
             f.posts
-            |> List.filter_map (fun (p : Wire_knowledge.board_post) -> p.hearth)
+            |> List.filter_map (fun (p : Wire_board.board_post) -> p.hearth)
             |> List.filter (fun s -> not (String.equal (String.trim s) ""))
             |> unique_strings
         | None -> [])
@@ -1138,25 +1138,25 @@ let cycle_board_hearth t =
 
 let max_comment_depth = 4
 
-let order_comments_threaded (comments : Wire_knowledge.board_comment list) :
+let order_comments_threaded (comments : Wire_board.board_comment list) :
     threaded_comment list =
-  let by_id : (string, Wire_knowledge.board_comment) Hashtbl.t =
+  let by_id : (string, Wire_board.board_comment) Hashtbl.t =
     Hashtbl.create (max 8 (List.length comments))
   in
   List.iter
-    (fun (c : Wire_knowledge.board_comment) -> Hashtbl.replace by_id c.id c)
+    (fun (c : Wire_board.board_comment) -> Hashtbl.replace by_id c.id c)
     comments;
-  let cmp_comment (a : Wire_knowledge.board_comment)
-      (b : Wire_knowledge.board_comment) =
+  let cmp_comment (a : Wire_board.board_comment)
+      (b : Wire_board.board_comment) =
     let tc = Float.compare a.created_at_unix b.created_at_unix in
     if tc <> 0 then tc else String.compare a.id b.id
   in
-  let children_tbl : (string, Wire_knowledge.board_comment list) Hashtbl.t =
+  let children_tbl : (string, Wire_board.board_comment list) Hashtbl.t =
     Hashtbl.create (max 8 (List.length comments))
   in
   let roots = ref [] in
   List.iter
-    (fun (c : Wire_knowledge.board_comment) ->
+    (fun (c : Wire_board.board_comment) ->
       match c.parent_id with
       | Some pid when Hashtbl.mem by_id pid && not (String.equal pid c.id) ->
           let prev =
@@ -1169,7 +1169,7 @@ let order_comments_threaded (comments : Wire_knowledge.board_comment list) :
     comments;
   let visited = Hashtbl.create (max 8 (List.length comments)) in
   let out = ref [] in
-  let rec emit ~depth (c : Wire_knowledge.board_comment) =
+  let rec emit ~depth (c : Wire_board.board_comment) =
     if not (Hashtbl.mem visited c.id) then begin
       Hashtbl.add visited c.id ();
       let d = min max_comment_depth depth in
@@ -1185,7 +1185,7 @@ let order_comments_threaded (comments : Wire_knowledge.board_comment list) :
   List.iter (emit ~depth:0) (List.sort cmp_comment !roots);
   (* Any remaining comments belonged to a parent_id cycle: promote safely. *)
   List.iter
-    (fun (c : Wire_knowledge.board_comment) ->
+    (fun (c : Wire_board.board_comment) ->
       if not (Hashtbl.mem visited c.id) then emit ~depth:0 c)
     (List.sort cmp_comment comments);
   List.rev !out
@@ -1320,13 +1320,13 @@ let apply_artifact_checks ~observed_at checks t =
   }
 
 let apply_artifact_check_update ~observed_at
-    (chk : Wire_knowledge.artifact_check) t =
+    (chk : Wire_artifacts.artifact_check) t =
   let prev =
     match Observed.to_option t.artifact_checks with Some xs -> xs | None -> []
   in
   let without =
     List.filter
-      (fun (c : Wire_knowledge.artifact_check) ->
+      (fun (c : Wire_artifacts.artifact_check) ->
         not (String.equal c.id chk.id && Int.equal c.revision chk.revision))
       prev
   in
@@ -1343,12 +1343,12 @@ let artifact_check_for ~id ?revision t =
       match revision with
       | Some rev ->
           List.find_opt
-            (fun (c : Wire_knowledge.artifact_check) ->
+            (fun (c : Wire_artifacts.artifact_check) ->
               String.equal c.id id && Int.equal c.revision rev)
             xs
       | None ->
           List.find_opt
-            (fun (c : Wire_knowledge.artifact_check) -> String.equal c.id id)
+            (fun (c : Wire_artifacts.artifact_check) -> String.equal c.id id)
             xs)
 
 let set_pending_artifact_revision pending_artifact_revision t =
@@ -1357,7 +1357,7 @@ let set_pending_artifact_revision pending_artifact_revision t =
 let clear_pending_artifact_revision t =
   { t with pending_artifact_revision = None }
 
-let is_json_artifact (a : Wire_knowledge.artifact_entry) =
+let is_json_artifact (a : Wire_artifacts.artifact_entry) =
   String.starts_with ~prefix:"application/json"
     (String.lowercase_ascii (String.trim a.body.mime))
   || Filename.check_suffix (String.lowercase_ascii (String.trim a.title)) ".json"
@@ -1373,7 +1373,7 @@ let matches_pending_artifact_revision ~id ~revision t =
       | Some req_rev -> Int.equal req_rev revision)
 
 let apply_artifact_share_result ~observed_at
-    (res : Wire_knowledge.artifact_share_result) t =
+    (res : Wire_artifacts.artifact_share_result) t =
   let active_artifact_detail =
     match Observed.to_option t.active_artifact_detail with
     | Some d when String.equal d.artifact.id res.id ->
@@ -1401,7 +1401,7 @@ let artifact_revision_step ~delta t =
   | Some d ->
       let revs =
         d.revisions
-        |> List.map (fun (r : Wire_knowledge.artifact_revision_summary) -> r.revision)
+        |> List.map (fun (r : Wire_artifacts.artifact_revision_summary) -> r.revision)
         |> List.sort_uniq Int.compare
       in
       let rec index_of i = function
@@ -1837,7 +1837,7 @@ let memory_change_time ~rev ~at =
   | None, None -> ""
 
 let memory_successor_source ~lang = function
-  | Some Wire_knowledge.Current_snapshot ->
+  | Some Wire_memory_diff.Current_snapshot ->
     Some (reading_say lang ~ko:"현재 스냅샷에서 찾은 후속 사실" ~en:"Successor body from the current snapshot")
   | Some Archived_fact ->
     Some (reading_say lang ~ko:"보관 이력에서 찾은 후속 사실" ~en:"Successor body from the archive")
@@ -1846,37 +1846,37 @@ let memory_successor_source ~lang = function
 let reading_format_age = Memory_instant.age
 
 let reading_activity_kind_spec ~lang = function
-  | Wire_knowledge.Activity_created ->
+  | Wire_keeper_memory.Activity_created ->
       ("+", reading_say lang ~ko:"생성" ~en:"Created", Theme.Status_ok)
-  | Wire_knowledge.Activity_reobserved ->
+  | Wire_keeper_memory.Activity_reobserved ->
       ("↻", reading_say lang ~ko:"재관측" ~en:"Reobserved", Theme.Status_active)
-  | Wire_knowledge.Activity_revised ->
+  | Wire_keeper_memory.Activity_revised ->
       ("~", reading_say lang ~ko:"수정" ~en:"Revised", Theme.Status_active)
-  | Wire_knowledge.Activity_absorbed ->
+  | Wire_keeper_memory.Activity_absorbed ->
       ("⊕", reading_say lang ~ko:"흡수" ~en:"Absorbed", Theme.Status_ai)
-  | Wire_knowledge.Activity_retracted ->
+  | Wire_keeper_memory.Activity_retracted ->
       ("-", reading_say lang ~ko:"철회" ~en:"Retracted", Theme.Status_critical)
-  | Wire_knowledge.Activity_removed ->
+  | Wire_keeper_memory.Activity_removed ->
       ("✕", reading_say lang ~ko:"삭제" ~en:"Removed", Theme.Status_critical)
-  | Wire_knowledge.Activity_invalidated ->
+  | Wire_keeper_memory.Activity_invalidated ->
       ("!", reading_say lang ~ko:"무효화" ~en:"Invalidated", Theme.Status_attention)
-  | Wire_knowledge.Activity_relation_unavailable ->
+  | Wire_keeper_memory.Activity_relation_unavailable ->
       ( "?"
       , reading_say lang ~ko:"관계 미확인" ~en:"Relation N/A"
       , Theme.Status_attention )
 
 let reading_relation_label ~lang = function
-  | Wire_knowledge.Revision -> reading_say lang ~ko:"개정" ~en:"rev"
-  | Wire_knowledge.Program_revision ->
+  | Wire_memory_diff.Revision -> reading_say lang ~ko:"개정" ~en:"rev"
+  | Wire_memory_diff.Program_revision ->
       reading_say lang ~ko:"규칙 개정" ~en:"prog-rev"
-  | Wire_knowledge.Program_absorption ->
+  | Wire_memory_diff.Program_absorption ->
       reading_say lang ~ko:"흡수" ~en:"absorb"
 
 let reading_heat_label = function
-  | Wire_knowledge.Heat_hot -> "HOT"
-  | Wire_knowledge.Heat_warm -> "WARM"
-  | Wire_knowledge.Heat_cold -> "COLD"
-  | Wire_knowledge.Heat_never_retrieved -> "0x"
+  | Wire_memory_diff.Heat_hot -> "HOT"
+  | Wire_memory_diff.Heat_warm -> "WARM"
+  | Wire_memory_diff.Heat_cold -> "COLD"
+  | Wire_memory_diff.Heat_never_retrieved -> "0x"
 
 let reading_json_kv_summary = function
   | `Assoc fields ->
@@ -1892,9 +1892,9 @@ let reading_json_kv_summary = function
   | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> []
 
 let reading_format_basis_lines ~lang = function
-  | Wire_knowledge.Basis_observed ->
+  | Wire_keeper_memory.Basis_observed ->
       [ reading_say lang ~ko:"관측 (Observed)" ~en:"Observed" ]
-  | Wire_knowledge.Basis_observed_board { post_id; comment_id } ->
+  | Wire_keeper_memory.Basis_observed_board { post_id; comment_id } ->
       let c_part =
         match comment_id with Some c -> " / comment:" ^ c | None -> ""
       in
@@ -1903,9 +1903,9 @@ let reading_format_basis_lines ~lang = function
           (reading_say lang ~ko:"관측 · 보드" ~en:"Observed · Board")
           post_id c_part;
       ]
-  | Wire_knowledge.Basis_derived derivs ->
+  | Wire_keeper_memory.Basis_derived derivs ->
       List.map
-        (fun (d : Wire_knowledge.memory_derivation_ref) ->
+        (fun (d : Wire_keeper_memory.memory_derivation_ref) ->
           Printf.sprintf "%s %s ← [%s]"
             (reading_say lang ~ko:"유도 규칙" ~en:"Derived rule")
             d.rule_id
@@ -1959,7 +1959,7 @@ let project_memory_reading_lines ~theme ~width ~lang ~now_unix entry =
           (reading_say lang ~ko:"(없음 — 신규 생성)" ~en:"(none — newly created)")
       else
         List.iteri
-          (fun idx (f : Wire_knowledge.memory_activity_fact) ->
+          (fun idx (f : Wire_keeper_memory.memory_activity_fact) ->
             push_wrapped ~rail:Theme.Status_critical
               ~tone:(Reading_whisper { italic = false })
               (Printf.sprintf "#%d  %s" (idx + 1) f.memory_id);
@@ -1981,7 +1981,7 @@ let project_memory_reading_lines ~theme ~width ~lang ~now_unix entry =
              ~en:"(none — retracted/removed/invalidated)")
       else
         List.iteri
-          (fun idx (f : Wire_knowledge.memory_activity_fact) ->
+          (fun idx (f : Wire_keeper_memory.memory_activity_fact) ->
             push_wrapped ~rail:Theme.Status_ok
               ~tone:(Reading_whisper { italic = false })
               (Printf.sprintf "#%d  %s" (idx + 1) f.memory_id);
@@ -2001,8 +2001,8 @@ let project_memory_reading_lines ~theme ~width ~lang ~now_unix entry =
           notes
       end
   | Reading_ordinary_fact ({ keeper; revision; fact; turns; turn_index; transcript } as row) ->
-      let cat_s = Wire_knowledge.memory_fact_category_to_string fact.category in
-      let orig_s = Wire_knowledge.memory_fact_origin_to_string fact.origin in
+      let cat_s = Wire_keeper_memory.memory_fact_category_to_string fact.category in
+      let orig_s = Wire_keeper_memory.memory_fact_origin_to_string fact.origin in
       push_wrapped ~rail:Theme.Status_active ~tone:Reading_anchor
         (Printf.sprintf "@%s  ·  [%s]  ·  %s  ·  r%d" keeper cat_s orig_s
            revision);
@@ -2051,9 +2051,9 @@ let project_memory_reading_lines ~theme ~width ~lang ~now_unix entry =
            (reading_format_age ~now_unix fact.last_seen_unix));
       let ret_str =
         match fact.events.retrieval with
-        | Wire_knowledge.Never_retrieved ->
+        | Wire_keeper_memory.Never_retrieved ->
             reading_say lang ~ko:"미조회 (0회)" ~en:"Never retrieved (0x)"
-        | Wire_knowledge.Retrieved { count; distinct_days; last_at_unix } ->
+        | Wire_keeper_memory.Retrieved { count; distinct_days; last_at_unix } ->
             Printf.sprintf "%dx · %dd · %s (%s)" count distinct_days
               (memory_date last_at_unix)
               (reading_format_age ~now_unix last_at_unix)
@@ -2105,7 +2105,7 @@ let project_memory_reading_lines ~theme ~width ~lang ~now_unix entry =
         invalidation.source_path;
       push_kv
         (reading_say lang ~ko:"사유" ~en:"Reason")
-        (Wire_knowledge.source_invalidation_reason_to_string invalidation.reason);
+        (Wire_keeper_memory.source_invalidation_reason_to_string invalidation.reason);
       push_kv
         (reading_say lang ~ko:"무효화 시각" ~en:"Invalidated at")
         (memory_date invalidation.invalidated_at_unix)
@@ -2234,7 +2234,7 @@ let apply_board ~observed_at feed t =
       List.filter_map Fun.id
         [
           uncached_thread_target t;
-          Option.map (fun (p : Wire_knowledge.board_post) -> p.id) (selected_post t);
+          Option.map (fun (p : Wire_board.board_post) -> p.id) (selected_post t);
         ]
     else []
   in
@@ -2263,16 +2263,16 @@ let apply_board_hearths ~observed_at hearths t =
       Observed.settle (Observed.answer ~observed_at hearths) t.board_hearths;
   }
 
-let apply_thread ~observed_at (((p : Wire_knowledge.board_post), _) as thread) t =
+let apply_thread ~observed_at (((p : Wire_board.board_post), _) as thread) t =
   let board_thread_meta =
     match t.board_thread_meta with
-    | Some tm when String.equal tm.post_id p.Wire_knowledge.id -> Some tm
+    | Some tm when String.equal tm.post_id p.Wire_board.id -> Some tm
     | Some _ | None -> None
   in
   {
     t with
     active_thread = Observed.settle (Observed.answer ~observed_at thread) t.active_thread;
-    active_thread_target = Some p.Wire_knowledge.id;
+    active_thread_target = Some p.Wire_board.id;
     board_thread_meta;
     thread_selected_comment = None;
     armed_vote = None;
@@ -2443,14 +2443,14 @@ let apply_world_memory ~observed_at mem t =
   }
 
 let apply_keeper_memory_facts ~observed_at ?keeper
-    (facts : Wire_knowledge.keeper_memory_facts) t =
+    (facts : Wire_keeper_memory.keeper_memory_facts) t =
   let keeper_key = Option.value ~default:facts.keeper keeper in
   set_keeper_memory_facts ~keeper:keeper_key
     (Observed.settle (Observed.answer ~observed_at facts)
        (keeper_memory_facts_for ~keeper:keeper_key t))
     t
 let apply_keeper_memory_health ~observed_at
-    (fleet : Wire_knowledge.keeper_memory_health_fleet) t =
+    (fleet : Wire_keeper_memory_health.keeper_memory_health_fleet) t =
   {
     t with
     keeper_memory_health =
@@ -2474,7 +2474,7 @@ let request_wiki_edit ~slug t = { t with pending_wiki_edit_slug = Some slug }
 
 let clear_pending_wiki_edit t = { t with pending_wiki_edit_slug = None }
 
-let begin_wiki_edit (page : Wire_knowledge.wiki_page_detail) t =
+let begin_wiki_edit (page : Wire_wiki.wiki_page_detail) t =
   {
     t with
     pending_wiki_edit_slug = None;
@@ -2500,7 +2500,7 @@ let artifacts_filtered t =
   if String.equal q "" then items
   else
     List.filter
-      (fun (a : Wire_knowledge.artifact_entry) ->
+      (fun (a : Wire_artifacts.artifact_entry) ->
         contains_ci ~needle:q a.title
         || contains_ci ~needle:q a.id
         || contains_ci ~needle:q a.body.sha256
@@ -2512,10 +2512,10 @@ let selected_artifact t =
   let items = artifacts_filtered t in
   List.nth_opt items (clamp_index (List.length items) t.selected_index)
 
-let index_of_artifact_id id (items : Wire_knowledge.artifact_entry list) =
+let index_of_artifact_id id (items : Wire_artifacts.artifact_entry list) =
   let rec loop i = function
     | [] -> None
-    | (a : Wire_knowledge.artifact_entry) :: rest ->
+    | (a : Wire_artifacts.artifact_entry) :: rest ->
         if String.equal a.id id then Some i else loop (i + 1) rest
   in
   loop 0 items
@@ -2526,7 +2526,7 @@ let sync_artifact_selection_to_id ~allow_clear_filter id t =
     let already_selected =
       Option.equal String.equal
         (Option.map
-           (fun (a : Wire_knowledge.artifact_entry) -> a.id)
+           (fun (a : Wire_artifacts.artifact_entry) -> a.id)
            (selected_artifact t))
         (Some id)
     in
@@ -2571,7 +2571,7 @@ let apply_artifacts ?(freshness = Observed.Fresh) ~observed_at artifacts t =
   let prev_art_id =
     if on_artifacts then
       Option.map
-        (fun (a : Wire_knowledge.artifact_entry) -> a.id)
+        (fun (a : Wire_artifacts.artifact_entry) -> a.id)
         (selected_artifact t)
     else None
   in
@@ -2603,7 +2603,7 @@ let apply_artifacts ?(freshness = Observed.Fresh) ~observed_at artifacts t =
     in
     let next_art_id =
       Option.map
-        (fun (a : Wire_knowledge.artifact_entry) -> a.id)
+        (fun (a : Wire_artifacts.artifact_entry) -> a.id)
         (List.nth_opt visible selected_index)
     in
     let detail_scroll_offset =
@@ -2631,7 +2631,7 @@ let select_post_by_id ~read ~post_id t =
     | Some feed -> (
         match
           List.find_opt
-            (fun (p : Wire_knowledge.board_post) -> String.equal p.id post_id)
+            (fun (p : Wire_board.board_post) -> String.equal p.id post_id)
             feed.posts
         with
         | Some p -> (
@@ -2765,29 +2765,29 @@ let select_wiki_slug ~slug t =
    is, so picking, following and the subtitle treat both alike. *)
 let wiki_embed_uri slug = slug ^ ".md"
 
-let wiki_page_links (detail : Wire_knowledge.wiki_page_detail) =
+let wiki_page_links (detail : Wire_wiki.wiki_page_detail) =
   List.filter_map
-    (fun (link : Wire_knowledge.wiki_outgoing_link) ->
+    (fun (link : Wire_wiki.wiki_outgoing_link) ->
       match link.target with
-      | Wire_knowledge.Link_page { slug; exists = true } ->
+      | Wire_wiki.Link_page { slug; exists = true } ->
           Some (link.raw, slug)
-      | Wire_knowledge.Link_page { exists = false; _ }
-      | Wire_knowledge.Link_own_file _
-      | Wire_knowledge.Link_external _
-      | Wire_knowledge.Link_invalid_name _
-      | Wire_knowledge.Link_unsupported _ ->
+      | Wire_wiki.Link_page { exists = false; _ }
+      | Wire_wiki.Link_own_file _
+      | Wire_wiki.Link_external _
+      | Wire_wiki.Link_invalid_name _
+      | Wire_wiki.Link_unsupported _ ->
           None)
     detail.outgoing_links
   @ List.filter_map
-      (fun (embed : Wire_knowledge.wiki_embed) ->
+      (fun (embed : Wire_wiki.wiki_embed) ->
         match embed.target with
-        | Wire_knowledge.Embed_wiki { slug; exists = true } ->
+        | Wire_wiki.Embed_wiki { slug; exists = true } ->
             Some (wiki_embed_uri slug, slug)
-        | Wire_knowledge.Embed_wiki _
-        | Wire_knowledge.Embed_media _
-        | Wire_knowledge.Embed_artifact _
-        | Wire_knowledge.Embed_invalid
-        | Wire_knowledge.Embed_unsupported ->
+        | Wire_wiki.Embed_wiki _
+        | Wire_wiki.Embed_media _
+        | Wire_wiki.Embed_artifact _
+        | Wire_wiki.Embed_invalid
+        | Wire_wiki.Embed_unsupported ->
             None)
       detail.embeds
 
@@ -2798,34 +2798,34 @@ let artifact_by_id t id =
   match Observed.to_option t.artifacts with
   | Some items ->
       List.find_opt
-        (fun (a : Wire_knowledge.artifact_entry) -> String.equal a.id id)
+        (fun (a : Wire_artifacts.artifact_entry) -> String.equal a.id id)
         items
   | None -> None
 
 (* An embed without its own label is named by the artifact's title. A missing
    artifact is not in the list, so its title cannot be read there. *)
-let wiki_page_names_artifacts_by_title (detail : Wire_knowledge.wiki_page_detail) =
+let wiki_page_names_artifacts_by_title (detail : Wire_wiki.wiki_page_detail) =
   List.exists
-    (fun (embed : Wire_knowledge.wiki_embed) ->
+    (fun (embed : Wire_wiki.wiki_embed) ->
       match (embed.target, embed.label) with
-      | Wire_knowledge.Embed_artifact { exists = Some true | None; _ }, None -> true
-      | Wire_knowledge.Embed_artifact { exists = Some false; _ }, None
-      | Wire_knowledge.Embed_artifact _, Some _
-      | ( ( Wire_knowledge.Embed_wiki _
-          | Wire_knowledge.Embed_media _
-          | Wire_knowledge.Embed_invalid
-          | Wire_knowledge.Embed_unsupported ),
+      | Wire_wiki.Embed_artifact { exists = Some true | None; _ }, None -> true
+      | Wire_wiki.Embed_artifact { exists = Some false; _ }, None
+      | Wire_wiki.Embed_artifact _, Some _
+      | ( ( Wire_wiki.Embed_wiki _
+          | Wire_wiki.Embed_media _
+          | Wire_wiki.Embed_invalid
+          | Wire_wiki.Embed_unsupported ),
           (Some _ | None) ) ->
           false)
     detail.embeds
 
-let wiki_markdown_embeds ~lang t (detail : Wire_knowledge.wiki_page_detail) =
+let wiki_markdown_embeds ~lang t (detail : Wire_wiki.wiki_page_detail) =
   let say ~ko ~en = Say.resolve lang (Say.make ~ko ~en) in
   let named ~ko ~en name = Printf.sprintf "%s: %s" (say ~ko ~en) name in
   let title_of slug =
-    Option.bind (Observed.to_option t.wiki_index) (fun (idx : Wire_knowledge.wiki_index) ->
+    Option.bind (Observed.to_option t.wiki_index) (fun (idx : Wire_wiki.wiki_index) ->
         List.find_map
-          (fun (p : Wire_knowledge.wiki_page_summary) ->
+          (fun (p : Wire_wiki.wiki_page_summary) ->
             if String.equal p.slug slug then Some p.title else None)
           idx.pages)
   in
@@ -2835,27 +2835,27 @@ let wiki_markdown_embeds ~lang t (detail : Wire_knowledge.wiki_page_detail) =
     | Some (Masc_tui_term.Probe.Graphics_refused _) | None -> false
   in
   List.filter_map
-    (fun (embed : Wire_knowledge.wiki_embed) ->
+    (fun (embed : Wire_wiki.wiki_embed) ->
       let shown : Masc_tui_ui.Markdown.embed_shown option =
         match embed.target with
-        | Wire_knowledge.Embed_wiki { slug; exists = true } ->
+        | Wire_wiki.Embed_wiki { slug; exists = true } ->
             let label =
               match embed.label with
               | Some label -> label
               | None -> Option.value (title_of slug) ~default:slug
             in
             Some (Embed_link { label; uri = wiki_embed_uri slug })
-        | Wire_knowledge.Embed_wiki { slug; _ } ->
+        | Wire_wiki.Embed_wiki { slug; _ } ->
             Some
               (Embed_note
                  (named ~ko:"없는 쪽" ~en:"Missing page" (Option.value embed.label ~default:slug)))
-        | Wire_knowledge.Embed_artifact { id; exists } ->
+        | Wire_wiki.Embed_artifact { id; exists } ->
             let name =
               match embed.label with
               | Some label -> label
               | None ->
                   Option.fold (artifact_by_id t id) ~none:id
-                    ~some:(fun (entry : Wire_knowledge.artifact_entry) -> entry.title)
+                    ~some:(fun (entry : Wire_artifacts.artifact_entry) -> entry.title)
             in
             Some
               (Embed_note
@@ -2863,7 +2863,7 @@ let wiki_markdown_embeds ~lang t (detail : Wire_knowledge.wiki_page_detail) =
                  | Some true -> named ~ko:"아티팩트" ~en:"Artifact" name
                  | Some false -> named ~ko:"없는 아티팩트" ~en:"Missing artifact" name
                  | None -> named ~ko:"확인하지 못한 아티팩트" ~en:"Unchecked artifact" name))
-        | Wire_knowledge.Embed_media { sha256; media = Media_ready { path } } ->
+        | Wire_wiki.Embed_media { sha256; media = Media_ready { path } } ->
             Some
               (Embed_image
                  {
@@ -2876,16 +2876,16 @@ let wiki_markdown_embeds ~lang t (detail : Wire_knowledge.wiki_page_detail) =
                      say ~ko:"그림을 불러오는 중이에요."
                        ~en:"Loading the image.";
                  })
-        | Wire_knowledge.Embed_media { sha256; media = Media_missing } ->
+        | Wire_wiki.Embed_media { sha256; media = Media_missing } ->
             Some
               (Embed_note
                  (named ~ko:"없는 그림" ~en:"Missing image" (Option.value embed.label ~default:sha256)))
-        | Wire_knowledge.Embed_media { sha256; media = Media_unavailable } ->
+        | Wire_wiki.Embed_media { sha256; media = Media_unavailable } ->
             Some
               (Embed_note
                  (named ~ko:"확인하지 못한 그림" ~en:"Unchecked image"
                     (Option.value embed.label ~default:sha256)))
-        | Wire_knowledge.Embed_invalid | Wire_knowledge.Embed_unsupported -> None
+        | Wire_wiki.Embed_invalid | Wire_wiki.Embed_unsupported -> None
       in
       Option.map (fun shown -> { Masc_tui_ui.Markdown.raw = embed.raw; shown }) shown)
     detail.embeds
@@ -2948,7 +2948,7 @@ let select_artifact_by_id ~id_or_sha t =
   let find_idx items =
     let rec loop i = function
       | [] -> None
-      | (a : Wire_knowledge.artifact_entry) :: rest ->
+      | (a : Wire_artifacts.artifact_entry) :: rest ->
           if String.equal a.id id_or_sha || String.equal a.body.sha256 id_or_sha
           then Some i
           else loop (i + 1) rest
@@ -2981,7 +2981,7 @@ let select_artifact_by_id ~id_or_sha t =
   in
   match
     List.find_opt
-      (fun (a : Wire_knowledge.artifact_entry) ->
+      (fun (a : Wire_artifacts.artifact_entry) ->
         String.equal a.id id_or_sha || String.equal a.body.sha256 id_or_sha)
       (artifacts_filtered base1)
   with
@@ -2996,9 +2996,9 @@ let doc_tab_label t = function
   | Tab_wiki slug -> (
       let title_opt =
         Option.bind (Observed.to_option t.wiki_index)
-          (fun (idx : Wire_knowledge.wiki_index) ->
+          (fun (idx : Wire_wiki.wiki_index) ->
             List.find_map
-              (fun (p : Wire_knowledge.wiki_page_summary) ->
+              (fun (p : Wire_wiki.wiki_page_summary) ->
                 if String.equal p.slug slug then Some p.title else None)
               idx.pages)
       in
@@ -3132,12 +3132,12 @@ let close_active_doc_tab t =
       | None -> t)
   | Nav.Knowledge_board | Nav.Knowledge_memory | Nav.Knowledge_studio -> t
 
-let artifact_detail_for_entry (a : Wire_knowledge.artifact_entry) t =
+let artifact_detail_for_entry (a : Wire_artifacts.artifact_entry) t =
   match Observed.to_option t.active_artifact_detail with
   | Some detail when String.equal detail.artifact.id a.id -> Some detail
   | Some _ | None -> None
 
-let artifact_detail_failure_for_entry (a : Wire_knowledge.artifact_entry) t =
+let artifact_detail_failure_for_entry (a : Wire_artifacts.artifact_entry) t =
   match t.active_artifact_detail with
   | Observed.Failed { reason; _ }
     when Option.equal String.equal t.active_artifact_detail_target (Some a.id) ->
@@ -3188,7 +3188,7 @@ let mark_artifact_detail_failed ~target ~at ~reason ~retryable t =
     pending_artifact_revision = None;
   }
 
-let verified_window window (range : Wire_knowledge.memory_diff_range) =
+let verified_window window (range : Wire_memory_diff.memory_diff_range) =
   match window with
   | Window_revs {from_rev; to_rev} ->
     Option.is_none range.window && range.from_rev = Some from_rev && range.to_rev = Some to_rev
@@ -3198,7 +3198,7 @@ let verified_window window (range : Wire_knowledge.memory_diff_range) =
      | Some lo, Some hi -> Float.is_finite lo && Float.is_finite hi && lo < hi
      | None, _ | Some _, None -> false)
 
-let memory_flow_input_of_diff (diff : Wire_knowledge.memory_diff)
+let memory_flow_input_of_diff (diff : Wire_memory_diff.memory_diff)
     (window : memory_diff_window) : Masc_tui_ui.Memory_flow.input =
   let win_kind =
     match window with
@@ -3212,10 +3212,10 @@ let memory_flow_input_of_diff (diff : Wire_knowledge.memory_diff)
     if complete && verified_window window diff.range then diff.range.end_total else None
   in
   match diff.body with
-  | Wire_knowledge.Keeper_diff { counts; revisions; _ } ->
+  | Wire_memory_diff.Keeper_diff { counts; revisions; _ } ->
       let revs =
         List.map
-          (fun (r : Wire_knowledge.memory_revision_tick) ->
+          (fun (r : Wire_memory_diff.memory_revision_tick) ->
             {
               Masc_tui_ui.Memory_flow.rev = r.rev;
               at_unix = r.at_unix;
@@ -3237,26 +3237,26 @@ let memory_flow_input_of_diff (diff : Wire_knowledge.memory_diff)
         is_world = false;
         window = win_kind;
       }
-  | Wire_knowledge.World_diff { counts; history; unparseable_timestamps; revisions; _ } ->
-      let recognized (row : Wire_knowledge.world_revision_tick) =
-        match Wire_knowledge.classify_world_revision_op row.op with
+  | Wire_memory_diff.World_diff { counts; history; unparseable_timestamps; revisions; _ } ->
+      let recognized (row : Wire_memory_diff.world_revision_tick) =
+        match Wire_memory_diff.classify_world_revision_op row.op with
         | World_op_added | World_op_retracted
         | World_op_other ("updated" | "edge_added" | "index_upserted" | "digest_committed") -> true
         | World_op_other _ -> false
       in
       let revs =
         List.map
-          (fun (r : Wire_knowledge.world_revision_tick) ->
+          (fun (r : Wire_memory_diff.world_revision_tick) ->
             (* Keep the delta when a legacy server has an unreadable date.
                Flow can still use other rows. Total needs every change. *)
             let at_unix =
               Result.value ~default:0. (Wire_common.parse_rfc3339_unix r.recorded_at)
             in
             let added, removed =
-              match Wire_knowledge.classify_world_revision_op r.op with
-              | Wire_knowledge.World_op_added -> (1, 0)
-              | Wire_knowledge.World_op_retracted -> (0, 1)
-              | Wire_knowledge.World_op_other _ -> (0, 0)
+              match Wire_memory_diff.classify_world_revision_op r.op with
+              | Wire_memory_diff.World_op_added -> (1, 0)
+              | Wire_memory_diff.World_op_retracted -> (0, 1)
+              | Wire_memory_diff.World_op_other _ -> (0, 0)
             in
             { Masc_tui_ui.Memory_flow.rev = r.rev; at_unix; added; removed })
           revisions
@@ -3268,7 +3268,7 @@ let memory_flow_input_of_diff (diff : Wire_knowledge.memory_diff)
         end_total = endpoint
           (counts.incomplete_batches = 0 && counts.aborted_batches = 0
            && unparseable_timestamps = 0 && List.for_all recognized revisions
-           && Option.exists (fun (h : Wire_knowledge.world_change_history) ->
+           && Option.exists (fun (h : Wire_memory_diff.world_change_history) ->
                 h.missing_evidence = 0) history);
         is_world = true;
         window = win_kind;
@@ -3288,11 +3288,11 @@ let filtered_memory_conflicts t =
   if String.equal q "" then all
   else
     List.filter
-      (fun (c : Wire_knowledge.memory_conflict) ->
+      (fun (c : Wire_world_memory.memory_conflict) ->
         contains_ci ~needle:q c.conflict_id
         || contains_ci ~needle:q c.description
         || List.exists
-             (fun (cl : Wire_knowledge.competing_claim) ->
+             (fun (cl : Wire_world_memory.competing_claim) ->
                contains_ci ~needle:q cl.keeper_id
                || contains_ci ~needle:q cl.claim)
              c.competing_claims)
@@ -3303,15 +3303,15 @@ let filtered_librarian_writers t =
     match Observed.to_option t.world_memory with
     | Some w -> (
         match w.librarian_writers with
-        | Wire_knowledge.Writers_running { keepers; _ } -> keepers
-        | Wire_knowledge.Writers_none_in_process -> [])
+        | Wire_world_memory.Writers_running { keepers; _ } -> keepers
+        | Wire_world_memory.Writers_none_in_process -> [])
     | None -> []
   in
   let q = String.trim t.filter_query in
   if String.equal q "" then all
   else
     List.filter
-      (fun (w : Wire_knowledge.librarian_writer_row) ->
+      (fun (w : Wire_world_memory.librarian_writer_row) ->
         contains_ci ~needle:q w.keeper)
       all
 
@@ -3332,7 +3332,7 @@ let health_row_for_keeper ~keeper t =
   | None -> None
   | Some fleet ->
       List.find_opt
-        (fun (row : Wire_knowledge.keeper_memory_health_row) ->
+        (fun (row : Wire_keeper_memory_health.keeper_memory_health_row) ->
           String.equal row.keeper_id keeper)
         fleet.keepers
 
@@ -3343,15 +3343,15 @@ let filtered_memory_activity_events ~keeper t =
       if String.equal q "" then act.events
       else
         List.filter
-          (fun (ev : Wire_knowledge.memory_activity_event) ->
+          (fun (ev : Wire_keeper_memory.memory_activity_event) ->
             contains_ci ~needle:q ev.identity
             || contains_ci ~needle:q
-                 (Wire_knowledge.memory_activity_kind_to_string ev.kind)
+                 (Wire_keeper_memory.memory_activity_kind_to_string ev.kind)
             || (match ev.reason with
                | Some r -> contains_ci ~needle:q r
                | None -> false)
             || List.exists
-                 (fun (f : Wire_knowledge.memory_activity_fact) ->
+                 (fun (f : Wire_keeper_memory.memory_activity_fact) ->
                    contains_ci ~needle:q f.memory_id
                    ||
                    match f.claim with
@@ -3359,7 +3359,7 @@ let filtered_memory_activity_events ~keeper t =
                    | None -> false)
                  ev.before
             || List.exists
-                 (fun (f : Wire_knowledge.memory_activity_fact) ->
+                 (fun (f : Wire_keeper_memory.memory_activity_fact) ->
                    contains_ci ~needle:q f.memory_id
                    ||
                    match f.claim with
@@ -3378,10 +3378,10 @@ let selected_activity_event t =
   | Some kp -> selected_activity_event_for ~keeper:kp t
   | None -> None
 
-let fact_retrieval_sort_key (f : Wire_knowledge.keeper_ordinary_fact) =
+let fact_retrieval_sort_key (f : Wire_keeper_memory.keeper_ordinary_fact) =
   match f.events.retrieval with
-  | Wire_knowledge.Never_retrieved -> (0, 0, f.last_seen_unix)
-  | Wire_knowledge.Retrieved { count; distinct_days; last_at_unix } ->
+  | Wire_keeper_memory.Never_retrieved -> (0, 0, f.last_seen_unix)
+  | Wire_keeper_memory.Retrieved { count; distinct_days; last_at_unix } ->
       (count, distinct_days, last_at_unix)
 
 let filtered_memory_fact_rows ?captures ~keeper t =
@@ -3391,22 +3391,22 @@ let filtered_memory_fact_rows ?captures ~keeper t =
       let matches_text s = String.equal q "" || contains_ci ~needle:q s in
       let ord_rows =
         match mf.ordinary with
-        | Wire_knowledge.Memory_store_present ord ->
+        | Wire_keeper_memory.Memory_store_present ord ->
             let filtered =
               List.filter
-                (fun (f : Wire_knowledge.keeper_ordinary_fact) ->
+                (fun (f : Wire_keeper_memory.keeper_ordinary_fact) ->
                   matches_text f.claim || matches_text f.memory_id
                   || matches_text
-                       (Wire_knowledge.memory_fact_category_to_string f.category)
+                       (Wire_keeper_memory.memory_fact_category_to_string f.category)
                   || matches_text
-                       (Wire_knowledge.memory_fact_origin_to_string f.origin))
+                       (Wire_keeper_memory.memory_fact_origin_to_string f.origin))
                 ord.facts
             in
             let index = Memory_turns.index ~keeper t.memory_turn_window captures in
             let scoped_counts = Option.fold ~none:false
               ~some:(fun (page : Wire_keeper_context.prompt_capture_index) -> String.equal page.pci_keeper keeper && page.pci_entries <> []) captures
               && Memory_turns.measured_searches mf.search_history in
-            let rank (fact : Wire_knowledge.keeper_ordinary_fact) =
+            let rank (fact : Wire_keeper_memory.keeper_ordinary_fact) =
               let turns = Memory_turns.of_fact index fact in
               let last_seen = Memory_instant.observed fact.last_seen_unix in
               let recent ~search =
@@ -3432,16 +3432,16 @@ let filtered_memory_fact_rows ?captures ~keeper t =
             List.map rank filtered
             |> List.stable_sort (fun (a, _) (b, _) -> compare b a)
             |> List.map snd
-        | Wire_knowledge.Memory_store_absent
-        | Wire_knowledge.Memory_store_read_error _ ->
+        | Wire_keeper_memory.Memory_store_absent
+        | Wire_keeper_memory.Memory_store_read_error _ ->
             []
       in
       let src_rows =
         match mf.source_bound with
-        | Wire_knowledge.Memory_store_present src ->
+        | Wire_keeper_memory.Memory_store_present src ->
             let fs =
               List.filter_map
-                (fun (sf : Wire_knowledge.keeper_source_fact) ->
+                (fun (sf : Wire_keeper_memory.keeper_source_fact) ->
                   if matches_text sf.claim || matches_text sf.path then
                     Some (Fact_source sf)
                   else None)
@@ -3449,19 +3449,19 @@ let filtered_memory_fact_rows ?captures ~keeper t =
             in
             let invs =
               List.filter_map
-                (fun (inv : Wire_knowledge.keeper_source_invalidation) ->
+                (fun (inv : Wire_keeper_memory.keeper_source_invalidation) ->
                   if
                     matches_text inv.source_path
                     || matches_text
-                         (Wire_knowledge.source_invalidation_reason_to_string
+                         (Wire_keeper_memory.source_invalidation_reason_to_string
                             inv.reason)
                   then Some (Fact_source_invalidation inv)
                   else None)
                 src.invalidations
             in
             fs @ invs
-        | Wire_knowledge.Memory_store_absent
-        | Wire_knowledge.Memory_store_read_error _ ->
+        | Wire_keeper_memory.Memory_store_absent
+        | Wire_keeper_memory.Memory_store_read_error _ ->
             []
       in
       ord_rows @ src_rows
@@ -3515,9 +3515,9 @@ let hottest_signal_threads t =
   | None -> []
   | Some feed ->
       feed.posts
-      |> List.filter (fun (p : Wire_knowledge.board_post) -> p.is_signal)
+      |> List.filter (fun (p : Wire_board.board_post) -> p.is_signal)
       |> List.sort
-           (fun (a : Wire_knowledge.board_post) (b : Wire_knowledge.board_post)
+           (fun (a : Wire_board.board_post) (b : Wire_board.board_post)
             ->
              let sa = (a.comment_count * 3) + a.score in
              let sb = (b.comment_count * 3) + b.score in
@@ -3546,7 +3546,7 @@ let world_stories t =
           Option.map (fun s -> {s with changes; authors}) prev
       | None | Some _ ->
           Some {current_claim = None; latest = item; seq = Some seq; claim; recorded_at = Some recorded_at; changes; authors}) map in
-  let change to_item map (e : Wire_knowledge.world_change_entry) =
+  let change to_item map (e : Wire_memory_diff.world_change_entry) =
     let item = to_item e in
     let unsupported_addition = match t.world_order with
       | World_recent | World_contributors -> false
@@ -3561,19 +3561,19 @@ let world_stories t =
     | None -> String_map.empty
     | Some {scope; body; _} ->
         (match scope, body with
-         | Wire_knowledge.Scope_world, Wire_knowledge.World_diff {added; updated; retracted; _} ->
+         | Wire_memory_diff.Scope_world, Wire_memory_diff.World_diff {added; updated; retracted; _} ->
              let map = List.fold_left (change (fun e -> World_added e)) String_map.empty added in
-             let map = List.fold_left (fun map (e : Wire_knowledge.world_updated_entry) ->
+             let map = List.fold_left (fun map (e : Wire_memory_diff.world_updated_entry) ->
                record map (World_updated e) e.claim_id e.fact_id e.seq e.recorded_at e.claim_text e.summary e.author_keeper)
                map updated in
              List.fold_left (change (fun e -> World_retracted e)) map retracted
-         | Wire_knowledge.Scope_world, Wire_knowledge.Keeper_diff _
-         | Wire_knowledge.Scope_keeper _, (Wire_knowledge.World_diff _ | Wire_knowledge.Keeper_diff _) ->
+         | Wire_memory_diff.Scope_world, Wire_memory_diff.Keeper_diff _
+         | Wire_memory_diff.Scope_keeper _, (Wire_memory_diff.World_diff _ | Wire_memory_diff.Keeper_diff _) ->
              String_map.empty) in
   let map = match Observed.to_option t.world_memory with
     | None -> changes
     | Some world ->
-        List.fold_left (fun map (c : Wire_knowledge.world_claim) ->
+        List.fold_left (fun map (c : Wire_world_memory.world_claim) ->
           let c = {c with supporting_keepers = List.sort_uniq String.compare c.supporting_keepers} in
           String_map.update c.claim_id (function
             | Some story -> Some {story with current_claim = Some c}
@@ -3581,7 +3581,7 @@ let world_stories t =
                             recorded_at = None; changes = 0; authors = String_set.empty}) map)
           changes world.claims in
   let participants story =
-    Option.fold ~none:[] ~some:(fun (c : Wire_knowledge.world_claim) ->
+    Option.fold ~none:[] ~some:(fun (c : Wire_world_memory.world_claim) ->
       c.supporting_keepers) story.current_claim in
   String_map.bindings map |> List.filter_map (fun (id, story) ->
     let shown = match t.world_order, story.current_claim with
@@ -3612,16 +3612,16 @@ let filtered_memory_diff_items_for ~keeper_opt t =
   | ( Some kp
     , Some
         {
-          scope = Wire_knowledge.Scope_keeper k;
+          scope = Wire_memory_diff.Scope_keeper k;
           body =
-            Wire_knowledge.Keeper_diff
+            Wire_memory_diff.Keeper_diff
               { added; updated; retracted; invalidated; _ };
           _;
         } )
     when String.equal kp k ->
       let a =
         List.filter_map
-          (fun (f : Wire_knowledge.memory_fact_entry) ->
+          (fun (f : Wire_memory_diff.memory_fact_entry) ->
             if
               memory_diff_matches_filter t
                 (f.category ^ " " ^ f.origin ^ " " ^ f.text)
@@ -3631,7 +3631,7 @@ let filtered_memory_diff_items_for ~keeper_opt t =
       in
       let u =
         List.filter_map
-          (fun (uf : Wire_knowledge.memory_updated_fact) ->
+          (fun (uf : Wire_memory_diff.memory_updated_fact) ->
             if
               memory_diff_matches_filter t
                 (uf.after.category ^ " " ^ uf.before.text ^ " " ^ uf.after.text)
@@ -3641,7 +3641,7 @@ let filtered_memory_diff_items_for ~keeper_opt t =
       in
       let r =
         List.filter_map
-          (fun (rf : Wire_knowledge.memory_retracted_fact) ->
+          (fun (rf : Wire_memory_diff.memory_retracted_fact) ->
             if
               memory_diff_matches_filter t
                 (rf.category ^ " " ^ Option.value ~default:"" rf.removed_by ^ " " ^ rf.text)
@@ -3651,7 +3651,7 @@ let filtered_memory_diff_items_for ~keeper_opt t =
       in
       let inv =
         List.filter_map
-          (fun (iv : Wire_knowledge.memory_invalidated_fact) ->
+          (fun (iv : Wire_memory_diff.memory_invalidated_fact) ->
             if
               memory_diff_matches_filter t
                 (iv.text ^ " " ^ String.concat " " iv.missing_premise_ids)
@@ -3660,7 +3660,7 @@ let filtered_memory_diff_items_for ~keeper_opt t =
           invalidated
       in
       let order = function
-        | Keeper_added x -> x.Wire_knowledge.event_order
+        | Keeper_added x -> x.Wire_memory_diff.event_order
         | Keeper_updated x -> x.event_order | Keeper_retracted x -> x.event_order
         | Keeper_invalidated x -> x.event_order
         | World_current _ | World_added _ | World_updated _ | World_retracted _ -> None in
@@ -3668,13 +3668,13 @@ let filtered_memory_diff_items_for ~keeper_opt t =
   | ( None
     , Some
         {
-          scope = Wire_knowledge.Scope_world;
-          body = Wire_knowledge.World_diff { added; updated; retracted; _ };
+          scope = Wire_memory_diff.Scope_world;
+          body = Wire_memory_diff.World_diff { added; updated; retracted; _ };
           _;
         } ) ->
       let a =
         List.filter_map
-          (fun (e : Wire_knowledge.world_change_entry) ->
+          (fun (e : Wire_memory_diff.world_change_entry) ->
             if memory_diff_matches_filter t (e.fact_id ^ " " ^ e.summary) then
               Some (World_added e)
             else None)
@@ -3682,7 +3682,7 @@ let filtered_memory_diff_items_for ~keeper_opt t =
       in
       let u =
         List.filter_map
-          (fun (ue : Wire_knowledge.world_updated_entry) ->
+          (fun (ue : Wire_memory_diff.world_updated_entry) ->
             if memory_diff_matches_filter t (ue.fact_id ^ " " ^ ue.summary) then
               Some (World_updated ue)
             else None)
@@ -3690,7 +3690,7 @@ let filtered_memory_diff_items_for ~keeper_opt t =
       in
       let r =
         List.filter_map
-          (fun (e : Wire_knowledge.world_change_entry) ->
+          (fun (e : Wire_memory_diff.world_change_entry) ->
             if memory_diff_matches_filter t (e.fact_id ^ " " ^ e.summary) then
               Some (World_retracted e)
             else None)
@@ -3700,8 +3700,8 @@ let filtered_memory_diff_items_for ~keeper_opt t =
   | ( (Some _ | None)
     , Some
         {
-          scope = Wire_knowledge.Scope_world | Wire_knowledge.Scope_keeper _;
-          body = Wire_knowledge.Keeper_diff _ | Wire_knowledge.World_diff _;
+          scope = Wire_memory_diff.Scope_world | Wire_memory_diff.Scope_keeper _;
+          body = Wire_memory_diff.Keeper_diff _ | Wire_memory_diff.World_diff _;
           _;
         } ) ->
       []
@@ -3772,9 +3772,9 @@ let keeper_memory_diff_line_count ~name t =
   with
   | Some
       {
-        scope = Wire_knowledge.Scope_keeper k;
+        scope = Wire_memory_diff.Scope_keeper k;
         body =
-          Wire_knowledge.Keeper_diff
+          Wire_memory_diff.Keeper_diff
             { added; updated; retracted; invalidated; _ };
         _;
       }
@@ -3788,8 +3788,8 @@ let keeper_memory_diff_line_count ~name t =
       if total = 0 then 1 else total
   | Some
       {
-        scope = Wire_knowledge.Scope_world | Wire_knowledge.Scope_keeper _;
-        body = Wire_knowledge.Keeper_diff _ | Wire_knowledge.World_diff _;
+        scope = Wire_memory_diff.Scope_world | Wire_memory_diff.Scope_keeper _;
+        body = Wire_memory_diff.Keeper_diff _ | Wire_memory_diff.World_diff _;
         _;
       }
   | None ->
@@ -3829,7 +3829,7 @@ let move_selection ?(pane_index = 0) ?viewport_rows ?max_detail_scroll ~delta t 
                     Option.bind (selected_wiki_slug t)
                       (fun slug ->
                         Option.map
-                          (fun (p : Wire_knowledge.wiki_page_detail) ->
+                          (fun (p : Wire_wiki.wiki_page_detail) ->
                             p.body_markdown)
                           (Observed.to_option (wiki_page_for ~slug t)))
                   in
@@ -4220,7 +4220,7 @@ let memory_health_for_keeper ~keeper t =
       match Observed.to_option t.keeper_memory_health with
       | Some fl ->
           List.find_opt
-            (fun (r : Wire_knowledge.keeper_memory_health_row) ->
+            (fun (r : Wire_keeper_memory_health.keeper_memory_health_row) ->
               String.equal r.keeper_id keeper)
             fl.keepers
       | None -> None)

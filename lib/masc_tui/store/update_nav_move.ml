@@ -231,7 +231,7 @@ let keeper_tab_max_scroll ~embedded (m : Model.t) ~name ~tab =
               | Some
                   {
                     retrieval_heat = heat;
-                    body = Wire_knowledge.Keeper_diff _;
+                    body = Wire_memory_diff.Keeper_diff _;
                     _;
                   } ->
                   let has_os =
@@ -260,7 +260,7 @@ let keeper_tab_max_scroll ~embedded (m : Model.t) ~name ~tab =
                     else 0
                   in
                   y_after_heat + flow_rows
-              | Some { body = Wire_knowledge.World_diff _; _ } | None -> 0
+              | Some { body = Wire_memory_diff.World_diff _; _ } | None -> 0
             in
             let vis_h = max 1 (inner_h - hdr_rows) in
             let total =
@@ -351,7 +351,7 @@ let keeper_tab_max_scroll ~embedded (m : Model.t) ~name ~tab =
         let n_posts =
           List.length
             (List.filter
-               (fun (p : Wire_knowledge.board_post) -> String.equal p.author name)
+               (fun (p : Wire_board.board_post) -> String.equal p.author name)
                (Knowledge_store.filtered_posts m.knowledge))
         in
         (* Fixed rows besides the cadence block: three section hairlines
@@ -1045,7 +1045,7 @@ let apply_move (m : Model.t) dir =
                           let theme = Theme.of_preset m.theme_preset in
                           match
                             ( m.knowledge.artifact_view_mode
-                            , Wire_knowledge.artifact_format_of_entry art )
+                            , Wire_artifacts.artifact_format_of_entry art )
                           with
                           | `Document, `Html ->
                               List.length

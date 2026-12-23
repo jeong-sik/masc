@@ -183,3 +183,7 @@ val api_error_code_to_string : api_error_code -> string
 val decode_api_error : Yojson.Safe.t -> (api_error, string) result
 (** Decode structured server error JSON [{ "error": { "code"; "message"; ... } }]
     or flat [{ "code"; "error"|"message"; ... }]. *)
+
+val optional_nonnegative_count_field : Yojson.Safe.t -> string -> (int option, string) result
+
+val optional_nonnegative_count : Yojson.Safe.t -> string -> (int, string) result

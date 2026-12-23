@@ -245,7 +245,7 @@ let make_rich_model ~lang ~cols ~rows =
       m0.work
   in
   (* Knowledge fixtures *)
-  let p1 : Wire_knowledge.board_post =
+  let p1 : Wire_board.board_post =
     {
       id = "p-chain-22";
       title = "WKBL 조정 타래 (22) — 11월 외부 방문 캠페인";
@@ -253,8 +253,8 @@ let make_rich_model ~lang ~cols ~rows =
         "## 핵심 진행\n\n- **#54344** `W2 경보` MERGED 확인\n- [Wiki RFC](masc://wiki/wkbl-campaign) 갱신 완료";
       author = "wkbl-web-leader";
       hearth = Some "wkbl";
-      post_kind = Some Wire_knowledge.Human_post;
-      visibility = Some Wire_knowledge.Vis_internal;
+      post_kind = Some Wire_board.Human_post;
+      visibility = Some Wire_board.Vis_internal;
       created_at_unix = now_unix -. 840.0;
       updated_at_unix = Some (now_unix -. 120.0);
       score = 3;
@@ -268,7 +268,7 @@ let make_rich_model ~lang ~cols ~rows =
       attachments = [];
     }
   in
-  let p2 : Wire_knowledge.board_post =
+  let p2 : Wire_board.board_post =
     {
       p1 with
       id = "p-chain-21";
@@ -278,15 +278,15 @@ let make_rich_model ~lang ~cols ~rows =
       chain_depth = Some 21;
     }
   in
-  let p3 : Wire_knowledge.board_post =
+  let p3 : Wire_board.board_post =
     {
       id = "p-direct-1";
       title = "3-Stack Native Overhaul 착수 보고";
       body = "Clockwork, ACP, Living Memory 착수.";
       author = "e-masc-the-leader";
       hearth = Some "ops";
-      post_kind = Some Wire_knowledge.Automation_post;
-      visibility = Some Wire_knowledge.Vis_direct;
+      post_kind = Some Wire_board.Automation_post;
+      visibility = Some Wire_board.Vis_direct;
       created_at_unix = now_unix -. 900.0;
       updated_at_unix = None;
       score = 5;
@@ -300,15 +300,15 @@ let make_rich_model ~lang ~cols ~rows =
       attachments = [];
     }
   in
-  let p_noise : Wire_knowledge.board_post =
+  let p_noise : Wire_board.board_post =
     {
       id = "p-verify-noise";
       title = "Verify: automated heartbeat check #991";
       body = "automated verify output";
       author = "verifier-bot";
       hearth = Some "sandbox";
-      post_kind = Some Wire_knowledge.System_post;
-      visibility = Some Wire_knowledge.Vis_internal;
+      post_kind = Some Wire_board.System_post;
+      visibility = Some Wire_board.Vis_internal;
       created_at_unix = now_unix -. 60.0;
       updated_at_unix = None;
       score = 0;
@@ -322,7 +322,7 @@ let make_rich_model ~lang ~cols ~rows =
       attachments = [];
     }
   in
-  let comments : Wire_knowledge.board_comment list =
+  let comments : Wire_board.board_comment list =
     [
       {
         id = "c-1";
@@ -336,7 +336,7 @@ let make_rich_model ~lang ~cols ~rows =
       };
     ]
   in
-  let lint_counts : Wire_knowledge.wiki_lint_counts =
+  let lint_counts : Wire_wiki.wiki_lint_counts =
     {
       broken_link = 1;
       unsupported_link = 0;
@@ -355,7 +355,7 @@ let make_rich_model ~lang ~cols ~rows =
       duplicate_title_candidates = 1;
     }
   in
-  let dup_cand : Wire_knowledge.wiki_duplicate_candidate =
+  let dup_cand : Wire_wiki.wiki_duplicate_candidate =
     {
       page_a = "release-runbook";
       title_a = "Release Runbook";
@@ -364,13 +364,13 @@ let make_rich_model ~lang ~cols ~rows =
       reason = "normalized_title_match";
     }
   in
-  let wiki_page_1 : Wire_knowledge.wiki_page_summary =
+  let wiki_page_1 : Wire_wiki.wiki_page_summary =
     {
       slug = "release-runbook";
       file = "release-runbook.md";
       title = "릴리스 런북 (Release Runbook)";
       summary = "Native Stack 병합 및 릴리스 검증 절차";
-      source = Wire_knowledge.Source_direct_experience;
+      source = Wire_wiki.Source_direct_experience;
       author = "e-masc-the-leader";
       created = "2026-10-01";
       updated = "2026-11-21";
@@ -383,7 +383,7 @@ let make_rich_model ~lang ~cols ~rows =
       sha256 = "abc1234567890def";
     }
   in
-  let wiki_page_2 : Wire_knowledge.wiki_page_summary =
+  let wiki_page_2 : Wire_wiki.wiki_page_summary =
     {
       wiki_page_1 with
       slug = "orphan-notes";
@@ -394,7 +394,7 @@ let make_rich_model ~lang ~cols ~rows =
       revision = 2;
     }
   in
-  let wiki_index : Wire_knowledge.wiki_index =
+  let wiki_index : Wire_wiki.wiki_index =
     {
       pages_total = 2;
       pages = [ wiki_page_1; wiki_page_2 ];
@@ -406,7 +406,7 @@ let make_rich_model ~lang ~cols ~rows =
         };
     }
   in
-  let wiki_detail : Wire_knowledge.wiki_page_detail =
+  let wiki_detail : Wire_wiki.wiki_page_detail =
     {
       page = "release-runbook";
       slug = "release-runbook";
@@ -415,7 +415,7 @@ let make_rich_model ~lang ~cols ~rows =
         {
           title = "릴리스 런북 (Release Runbook)";
           summary = "Native Stack 병합 및 릴리스 검증 절차";
-          source = Wire_knowledge.Source_direct_experience;
+          source = Wire_wiki.Source_direct_experience;
           author = "e-masc-the-leader";
           created = "2026-10-01";
           updated = "2026-11-21";
@@ -430,13 +430,13 @@ let make_rich_model ~lang ~cols ~rows =
           {
             text = "Stack Guide";
             target =
-              Wire_knowledge.Link_page { slug = "stack-guide"; exists = true };
+              Wire_wiki.Link_page { slug = "stack-guide"; exists = true };
             raw = "stack-guide.md";
             line = 3;
           };
           {
             text = "Missing Page";
-            target = Wire_knowledge.Link_page { slug = "missing"; exists = false };
+            target = Wire_wiki.Link_page { slug = "missing"; exists = false };
             raw = "missing.md";
             line = 5;
           };
@@ -446,7 +446,7 @@ let make_rich_model ~lang ~cols ~rows =
       lint_findings =
         [
           {
-            kind = Wire_knowledge.Broken_link;
+            kind = Wire_wiki.Broken_link;
             subject = "missing";
             page = Some "release-runbook";
             file = None;
@@ -461,7 +461,7 @@ let make_rich_model ~lang ~cols ~rows =
         ];
     }
   in
-  let wiki_log : Wire_knowledge.wiki_log_response =
+  let wiki_log : Wire_wiki.wiki_log_response =
     {
       total_lines = 1;
       entries =
@@ -481,7 +481,7 @@ let make_rich_model ~lang ~cols ~rows =
       limit = 20;
     }
   in
-  let artifact_1 : Wire_knowledge.artifact_entry =
+  let artifact_1 : Wire_artifacts.artifact_entry =
     {
       id = "artifact-e3b0c44298fc1c149afbf4c8996fb924";
       revision = 3;
@@ -498,9 +498,9 @@ let make_rich_model ~lang ~cols ~rows =
         };
     }
   in
-  let world_memory : Wire_knowledge.world_memory =
+  let world_memory : Wire_world_memory.world_memory =
     {
-      ledger_state = Wire_knowledge.World_ledger_available;
+      ledger_state = Wire_world_memory.World_ledger_available;
       ledger_sha256 = Some "9f86d081884c";
       claims_count = 1025;
       facts_count = 1134;
@@ -543,12 +543,12 @@ let make_rich_model ~lang ~cols ~rows =
         ];
       briefing =
         {
-          status = Wire_knowledge.Briefing_current;
+          status = Wire_world_memory.Briefing_current;
           text = Some "3-Stack Overhaul active; 2 live conflicts pending";
           source_ids_count = 18;
         };
       librarian_writers =
-        Wire_knowledge.Writers_running
+        Wire_world_memory.Writers_running
           {
             error_count = 0;
             warn_count = 1;
@@ -556,13 +556,13 @@ let make_rich_model ~lang ~cols ~rows =
               [
                 {
                   keeper = "e-masc-the-leader";
-                  state = Wire_knowledge.Writer_idle;
+                  state = Wire_world_memory.Writer_idle;
                   available_act_tokens = [ "resume"; "adopt" ];
                   snapshot_file = None;
                 };
                 {
                   keeper = "wkbl-growth";
-                  state = Wire_knowledge.Writer_resting;
+                  state = Wire_world_memory.Writer_resting;
                   available_act_tokens =
                     [ "resume"; "restart_reading"; "skip_item"; "skip_line" ];
                   snapshot_file = None;
@@ -571,7 +571,7 @@ let make_rich_model ~lang ~cols ~rows =
           };
     }
   in
-  let fact_added : Wire_knowledge.memory_fact_entry =
+  let fact_added : Wire_memory_diff.memory_fact_entry =
     {
       event_order = None;
       added_at_rev = Some 3828;
@@ -581,10 +581,10 @@ let make_rich_model ~lang ~cols ~rows =
       text = "Check full stack approval before ready transition";
       first_seen_unix = now_unix -. 7200.0;
       last_seen_unix = Some (now_unix -. 600.0);
-      retrieval = Some { retrieval_count = 12; last_retrieved_at_unix = Some (now_unix -. 120.0); heat = Wire_knowledge.Heat_hot };
+      retrieval = Some { retrieval_count = 12; last_retrieved_at_unix = Some (now_unix -. 120.0); heat = Wire_memory_diff.Heat_hot };
     }
   in
-  let fact_before : Wire_knowledge.memory_fact_entry =
+  let fact_before : Wire_memory_diff.memory_fact_entry =
     {
       fact_added with
       memory_id = "mem-102";
@@ -592,18 +592,18 @@ let make_rich_model ~lang ~cols ~rows =
       text = "Run full dune build before push";
       retrieval = Some { retrieval_count = 4;
                          last_retrieved_at_unix = Some (now_unix -. 120.0);
-                         heat = Wire_knowledge.Heat_warm };
+                         heat = Wire_memory_diff.Heat_warm };
     }
   in
-  let fact_after : Wire_knowledge.memory_fact_entry =
+  let fact_after : Wire_memory_diff.memory_fact_entry =
     {
       fact_before with
       text = "Use targeted minimal check; skip full local sweep";
     }
   in
-  let keeper_diff : Wire_knowledge.memory_diff =
+  let keeper_diff : Wire_memory_diff.memory_diff =
     {
-      scope = Wire_knowledge.Scope_keeper "e-masc-the-leader";
+      scope = Wire_memory_diff.Scope_keeper "e-masc-the-leader";
       range =
         {
           window = Some "24h";
@@ -623,7 +623,7 @@ let make_rich_model ~lang ~cols ~rows =
           unreadable_event_lines = 0;
         };
       body =
-        Wire_knowledge.Keeper_diff
+        Wire_memory_diff.Keeper_diff
           {
             counts =
               {
@@ -652,7 +652,7 @@ let make_rich_model ~lang ~cols ~rows =
             updated =
               [
                 {
-                  relation = Wire_knowledge.Revision;
+                  relation = Wire_memory_diff.Revision;
                   after_source = None;
                   event_order = None;
                   at_rev = Some 3827;
@@ -687,9 +687,9 @@ let make_rich_model ~lang ~cols ~rows =
               ];
             writer_status =
               Some
-                (Wire_knowledge.Keeper_writer_active
+                (Wire_memory_diff.Keeper_writer_active
                    {
-                     state = Wire_knowledge.Writer_idle;
+                     state = Wire_world_memory.Writer_idle;
                      available_act_tokens = [ "resume"; "adopt" ];
                      snapshot_file = None;
                    });
@@ -718,7 +718,7 @@ let make_rich_model ~lang ~cols ~rows =
          ~window:Knowledge_store.Window_24h
          (Observed.known ~observed_at:now_mono keeper_diff)
     |> Knowledge_store.record_memory_act_answer ~keeper:"wkbl-growth"
-         (Wire_knowledge.Memory_act_done Wire_knowledge.Writer_idle)
+         (Wire_world_memory.Memory_act_done Wire_world_memory.Writer_idle)
   in
   (* Runtime fixtures *)
   let acct_sub_active : Wire_runtime.account_usage =
@@ -1528,9 +1528,9 @@ let test_knowledge_all_tabs_and_dives () =
                    assert_grid_invariants ~label:(lbl ^ "/Artifacts") grid
                | Nav.Knowledge_memory ->
                    (* Also test World_diff variant *)
-                   let world_diff : Wire_knowledge.memory_diff =
+                   let world_diff : Wire_memory_diff.memory_diff =
                      {
-                       scope = Wire_knowledge.Scope_world;
+                       scope = Wire_memory_diff.Scope_world;
                        range =
                          {
                            window = Some "7d";
@@ -1550,7 +1550,7 @@ let test_knowledge_all_tabs_and_dives () =
                            unreadable_event_lines = 0;
                          };
                        body =
-                         Wire_knowledge.World_diff
+                         Wire_memory_diff.World_diff
                            {
                              counts =
                                {
@@ -1851,7 +1851,7 @@ let test_p1_p2_verifier_regressions () =
   Alcotest.(check bool) "P1-4 filtered Wiki hides non-matching release-runbook"
     false
     (contains_sub ~needle:"릴리스 런북" ~haystack:txt_wf);
-  let art_a : Wire_knowledge.artifact_entry =
+  let art_a : Wire_artifacts.artifact_entry =
     {
       id = "artifact-aaaa111122223333aaaa111122223333";
       revision = 1;
@@ -1862,7 +1862,7 @@ let test_p1_p2_verifier_regressions () =
       body = { sha256 = "aaaa111122223333"; bytes = 1024; mime = "text/html" };
     }
   in
-  let art_b : Wire_knowledge.artifact_entry =
+  let art_b : Wire_artifacts.artifact_entry =
     {
       id = "artifact-bbbb444455556666bbbb444455556666";
       revision = 1;
@@ -1964,14 +1964,14 @@ let test_p1_p2_verifier_regressions () =
   in
   assert_grid_invariants ~label:"Reg/P2-2-EffSelection" g_eff_last;
   (* P2-3: wiki_lint report extracts Orphan_page findings *)
-  let lint_rep : Wire_knowledge.wiki_lint_report =
+  let lint_rep : Wire_wiki.wiki_lint_report =
     {
       pages_total = 2;
       pages_unreadable = 0;
       findings =
         [
           {
-            kind = Wire_knowledge.Orphan_page;
+            kind = Wire_wiki.Orphan_page;
             subject = "stray-orphan-slug";
             page = Some "stray-orphan-slug";
             file = None;
@@ -2657,7 +2657,7 @@ let test_wave2_tools_artifacts_board_renders () =
 
   (* 2. Rich HTML Artifact rendering: strips <script>, toggles [v] Raw *)
   let sel_art = Option.get (Knowledge_store.selected_artifact m_base.knowledge) in
-  let html_detail : Wire_knowledge.published_artifact_detail =
+  let html_detail : Wire_artifacts.published_artifact_detail =
     {
       artifact = sel_art;
       content =
@@ -2683,7 +2683,7 @@ let test_wave2_tools_artifacts_board_renders () =
       sharing = Some { shared = true; version = 1 };
     }
   in
-  let chk : Wire_knowledge.artifact_check =
+  let chk : Wire_artifacts.artifact_check =
     {
       id = sel_art.id;
       revision = sel_art.revision;
@@ -2731,7 +2731,7 @@ let test_wave2_tools_artifacts_board_renders () =
 
   (* 3. Board thread view and nested comment selection. *)
   let p_root = Option.get (Knowledge_store.selected_post m_base.knowledge) in
-  let c1 : Wire_knowledge.board_comment =
+  let c1 : Wire_board.board_comment =
     {
       id = "c-1";
       post_id = p_root.id;
@@ -2743,7 +2743,7 @@ let test_wave2_tools_artifacts_board_renders () =
       attachments = [];
     }
   in
-  let c2 : Wire_knowledge.board_comment =
+  let c2 : Wire_board.board_comment =
     {
       id = "c-2";
       post_id = p_root.id;
@@ -2980,7 +2980,7 @@ let test_wiki_card_scroll_matches_the_drawn_card () =
     String.concat " " (List.init 40 (fun j -> Printf.sprintf "w%d-%d" i j))
   in
   let long_text = String.concat "\n\n" (List.init 40 paragraph) in
-  let page_a : Wire_knowledge.wiki_page_detail =
+  let page_a : Wire_wiki.wiki_page_detail =
     {
       page = "page-a";
       slug = "page-a";
@@ -2989,7 +2989,7 @@ let test_wiki_card_scroll_matches_the_drawn_card () =
         {
           title = "page-a";
           summary = "";
-          source = Wire_knowledge.Source_observation;
+          source = Wire_wiki.Source_observation;
           author = "alpha";
           created = "2026-11-20";
           updated = "2026-11-22";
@@ -3002,7 +3002,7 @@ let test_wiki_card_scroll_matches_the_drawn_card () =
         [
           {
             text = "B";
-            target = Wire_knowledge.Link_page { slug = "page-b"; exists = true };
+            target = Wire_wiki.Link_page { slug = "page-b"; exists = true };
             raw = "page-b.md";
             line = 1;
           };
@@ -3012,13 +3012,13 @@ let test_wiki_card_scroll_matches_the_drawn_card () =
       lint_findings = [];
     }
   in
-  let summary slug text : Wire_knowledge.wiki_page_summary =
+  let summary slug text : Wire_wiki.wiki_page_summary =
     {
       slug;
       file = slug ^ ".md";
       title = slug;
       summary = text;
-      source = Wire_knowledge.Source_observation;
+      source = Wire_wiki.Source_observation;
       author = "alpha";
       created = "2026-11-20";
       updated = "2026-11-22";
@@ -3031,7 +3031,7 @@ let test_wiki_card_scroll_matches_the_drawn_card () =
       sha256 = "sha-" ^ slug;
     }
   in
-  let idx : Wire_knowledge.wiki_index =
+  let idx : Wire_wiki.wiki_index =
     {
       pages_total = 2;
       pages = [ summary "page-a" long_text; summary "page-b" "About page-b" ];

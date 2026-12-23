@@ -496,7 +496,7 @@ let render_system_gate grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
         let fmt_tok, ext_tok =
           match sel_art with
           | Some a -> (
-              match Wire_knowledge.artifact_format_of_entry a with
+              match Wire_artifacts.artifact_format_of_entry a with
               | `Html -> ("HTML", ".html")
               | `Markdown -> ("MD", ".md"))
           | None -> ("MD", ".md")
@@ -565,7 +565,7 @@ let render_system_gate grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
               let json_pretty_lines =
                 match
                   ( model.knowledge.artifact_view_mode
-                  , Wire_knowledge.artifact_format_of_entry art )
+                  , Wire_artifacts.artifact_format_of_entry art )
                 with
                 | `Document, `Markdown
                   when is_json_art && not (String.equal (String.trim raw_body) "") ->
@@ -583,7 +583,7 @@ let render_system_gate grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                 else
                   match
                     ( model.knowledge.artifact_view_mode
-                    , Wire_knowledge.artifact_format_of_entry art )
+                    , Wire_artifacts.artifact_format_of_entry art )
                   with
                   | `Document, `Html ->
                       List.length
@@ -664,7 +664,7 @@ let render_system_gate grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                   let scroll = Int.max 0 model.knowledge.detail_scroll_offset in
                   match
                     ( model.knowledge.artifact_view_mode
-                    , Wire_knowledge.artifact_format_of_entry art )
+                    , Wire_artifacts.artifact_format_of_entry art )
                   with
                   | `Document, `Html ->
                       ignore

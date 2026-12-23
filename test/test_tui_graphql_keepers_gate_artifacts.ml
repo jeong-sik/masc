@@ -4,8 +4,8 @@
 
     Exercises the exact percent-encoded [GET /graphql?query=...] URLs built by
     [Wire_fleet.keepers_turns_path], [Wire_work.gate_path],
-    [Wire_knowledge.published_artifacts_path], and
-    [Wire_knowledge.published_artifact_detail_path] against live
+    [Wire_artifacts.published_artifacts_path], and
+    [Wire_artifacts.published_artifact_detail_path] against live
     [Masc.Graphql_api.handle_query] and decodes the server's JSON responses
     through the TUI ATD decoders. *)
 
@@ -16,7 +16,7 @@ module A = Published_artifact
 module S = Published_artifact_store
 module Wire_fleet = Masc_tui_protocol.Wire_fleet
 module Wire_work = Masc_tui_protocol.Wire_work
-module Wire_knowledge = Masc_tui_protocol.Wire_knowledge
+module Wire_artifacts = Masc_tui_protocol.Wire_artifacts
 module Turns_query = Masc_tui_protocol.Keeper_turns_graphql_query
 module Gate_query = Masc_tui_protocol.Dashboard_gate_graphql_query
 module Artifacts_query = Masc_tui_protocol.Published_artifacts_graphql_query
@@ -149,13 +149,13 @@ let test_generated_queries_and_get_paths () =
     ; ("publishedArtifact", Artifact_query.query)
     ];
   let detail_latest =
-    Wire_knowledge.published_artifact_detail_path ~id:"art-1" ()
+    Wire_artifacts.published_artifact_detail_path ~id:"art-1" ()
   in
   let detail_nonpos =
-    Wire_knowledge.published_artifact_detail_path ~id:"art-1" ~revision:0 ()
+    Wire_artifacts.published_artifact_detail_path ~id:"art-1" ~revision:0 ()
   in
   let detail_rev2 =
-    Wire_knowledge.published_artifact_detail_path ~id:"art-1" ~revision:2 ()
+    Wire_artifacts.published_artifact_detail_path ~id:"art-1" ~revision:2 ()
   in
   Alcotest.(check string) "non-positive revision omits revision variable"
     detail_latest detail_nonpos;
@@ -169,7 +169,7 @@ let test_generated_queries_and_get_paths () =
         (String.length path <= 7500))
     [ ("keepers_turns_path", Wire_fleet.keepers_turns_path)
     ; ("gate_path", Wire_work.gate_path)
-    ; ("published_artifacts_path", Wire_knowledge.published_artifacts_path)
+    ; ("published_artifacts_path", Wire_artifacts.published_artifacts_path)
     ; ("published_artifact_detail_path (latest)", detail_latest)
     ; ("published_artifact_detail_path (rev 2)", detail_rev2)
     ]
@@ -359,10 +359,10 @@ let test_published_artifacts_roundtrip () =
    | Ok false -> Alcotest.fail "expected set_shared true"
    | Error err -> Alcotest.fail (S.error_message err));
   (* 1. List read via Query.publishedArtifacts *)
-  let list_json = exec_get_path ~config Wire_knowledge.published_artifacts_path in
+  let list_json = exec_get_path ~config Wire_artifacts.published_artifacts_path in
   let entries =
     ok_or_fail "decode_artifacts_list"
-      (Wire_knowledge.decode_artifacts_list list_json)
+      (Wire_artifacts.decode_artifacts_list list_json)
   in
   Alcotest.(check int) "1 listed artifact" 1 (List.length entries);
   let e0 = List.hd entries in
@@ -374,53 +374,53 @@ let test_published_artifacts_roundtrip () =
   Alcotest.(check string) "listed mime" "text/markdown" e0.body.mime;
   (* 2. Latest detail read via Query.publishedArtifact *)
   let detail_json =
-    exec_get_path ~config (Wire_knowledge.published_artifact_detail_path ~id ())
+    exec_get_path ~config (Wire_artifacts.published_artifact_detail_path ~id ())
   in
   let detail =
     ok_or_fail "decode_published_artifact_detail latest"
-      (Wire_knowledge.decode_published_artifact_detail detail_json)
+      (Wire_artifacts.decode_published_artifact_detail detail_json)
   in
   Alcotest.(check string) "latest content" "# Sprint v2\n" detail.content;
   Alcotest.(check int) "2 revisions" 2 (List.length detail.revisions);
   Alcotest.(check (option (pair bool int))) "sharing true"
     (Some (true, 1))
-    (Option.map (fun (s : Wire_knowledge.artifact_sharing) -> (s.shared, s.version))
+    (Option.map (fun (s : Wire_artifacts.artifact_sharing) -> (s.shared, s.version))
        detail.sharing);
   (* 3. Pinned revision 1 read via Query.publishedArtifact(revision: 1) *)
   let rev1_json =
     exec_get_path ~config
-      (Wire_knowledge.published_artifact_detail_path ~id ~revision:1 ())
+      (Wire_artifacts.published_artifact_detail_path ~id ~revision:1 ())
   in
   let rev1 =
     ok_or_fail "decode_published_artifact_detail rev 1"
-      (Wire_knowledge.decode_published_artifact_detail rev1_json)
+      (Wire_artifacts.decode_published_artifact_detail rev1_json)
   in
   Alcotest.(check int) "pinned revision = 1" 1 rev1.artifact.revision;
   Alcotest.(check string) "rev 1 content" "# Sprint v1\n" rev1.content;
   (* 4. Missing artifact union arm fails closed *)
   let missing_json =
     exec_get_path ~config
-      (Wire_knowledge.published_artifact_detail_path
+      (Wire_artifacts.published_artifact_detail_path
          ~id:"artifact-00000000000000000000000000000000" ())
   in
   ignore
     (expect_err "missing artifact decodes as Error"
-       (Wire_knowledge.decode_published_artifact_detail missing_json));
+       (Wire_artifacts.decode_published_artifact_detail missing_json));
   (* 5. Player caller denied on both list and detail *)
   let denied_list =
     exec_get_path ~config ~caller:(player_caller ())
-      Wire_knowledge.published_artifacts_path
+      Wire_artifacts.published_artifacts_path
   in
   ignore
     (expect_err "player denied publishedArtifacts"
-       (Wire_knowledge.decode_artifacts_list denied_list));
+       (Wire_artifacts.decode_artifacts_list denied_list));
   let denied_detail =
     exec_get_path ~config ~caller:(player_caller ())
-      (Wire_knowledge.published_artifact_detail_path ~id ())
+      (Wire_artifacts.published_artifact_detail_path ~id ())
   in
   ignore
     (expect_err "player denied publishedArtifact"
-       (Wire_knowledge.decode_published_artifact_detail denied_detail))
+       (Wire_artifacts.decode_published_artifact_detail denied_detail))
 
 let () =
   Alcotest.run "tui_graphql_keepers_gate_artifacts"

@@ -282,9 +282,9 @@ let apply_staged_tui_pref_if_needed ~now ~key (m : Model.t)
                 ] )
           | Wire_config.Set_scalar { value; _ }
             when String.equal key "tui.board_sort" -> (
-              match Wire_knowledge.board_sort_of_string value with
+              match Wire_board.board_sort_of_string value with
               | Some sort ->
-                  let norm = Wire_knowledge.board_sort_to_string sort in
+                  let norm = Wire_board.board_sort_to_string sort in
                   ( {
                       m1 with
                       knowledge =
@@ -643,7 +643,7 @@ let dismiss_keeper_chat_errors ~now ~keeper (m : Model.t) =
     , [] )
   else (m, [])
 
-let artifact_search_match_lines (m : Model.t) (a : Wire_knowledge.artifact_entry) =
+let artifact_search_match_lines (m : Model.t) (a : Wire_artifacts.artifact_entry) =
   let q = String.trim m.knowledge.artifact_search_query in
   if String.equal q "" then []
   else
@@ -692,7 +692,7 @@ let artifact_search_match_lines (m : Model.t) (a : Wire_knowledge.artifact_entry
         let width = max 1 (inner_w - (2 * pad_x)) in
         let is_json = Knowledge_store.is_json_artifact a in
         match
-          (m.knowledge.artifact_view_mode, Wire_knowledge.artifact_format_of_entry a)
+          (m.knowledge.artifact_view_mode, Wire_artifacts.artifact_format_of_entry a)
         with
         | `Document, `Html ->
             Masc_tui_ui.Html_doc.search_match_lines ~theme ~width ~lang:m.lang

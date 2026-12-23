@@ -1000,8 +1000,8 @@ let fetch_and_decode_get ~timeout_sec t ~path ~decode =
    and as an Unavailable result on GraphQL. Preserve its retry policy. *)
 let artifact_read_result = function
   | Error err -> Error err
-  | Ok (Wire_knowledge.Artifact_loaded value) -> Ok value
-  | Ok (Wire_knowledge.Artifact_store_unavailable body) ->
+  | Ok (Wire_artifacts.Artifact_loaded value) -> Ok value
+  | Ok (Wire_artifacts.Artifact_store_unavailable body) ->
       Error (Msg.Http_error { status = 503; body; api_error = None })
 
 let candle_ledger_read_result = function
@@ -1872,11 +1872,11 @@ let rec execute_get t ~epoch req =
         | Cmd.Get_board_feed _ ->
             let feed_res =
               fetch_and_decode_get t ~path ~decode:(fun json ->
-                  match Wire_knowledge.decode_board_feed ~observed_at json with
+                  match Wire_board.decode_board_feed ~observed_at json with
                   | Error _ as err -> err
                   | Ok feed ->
                       let meta =
-                        match Wire_knowledge.decode_board_feed_meta json with
+                        match Wire_board.decode_board_feed_meta json with
                         | Ok m -> Some m
                         | Error _ -> None
                       in
@@ -1900,17 +1900,17 @@ let rec execute_get t ~epoch req =
             let reply =
               Msg.Reply_board_hearths
                 (fetch_and_decode_get t ~path
-                   ~decode:Wire_knowledge.decode_board_hearths)
+                   ~decode:Wire_board.decode_board_hearths)
             in
             Msg.Http_reply { epoch; reply }
         | Cmd.Get_board_thread { post_id; _ } ->
             let thread_res =
               fetch_and_decode_get t ~path ~decode:(fun json ->
-                  match Wire_knowledge.decode_board_thread ~observed_at json with
+                  match Wire_board.decode_board_thread ~observed_at json with
                   | Error _ as err -> err
                   | Ok thread ->
                       let meta =
-                        match Wire_knowledge.decode_board_thread_meta json with
+                        match Wire_board.decode_board_thread_meta json with
                         | Ok m -> Some m
                         | Error _ -> None
                       in
@@ -1935,13 +1935,13 @@ let rec execute_get t ~epoch req =
             let reply =
               Msg.Reply_wiki_index
                 (fetch_and_decode_get t ~path
-                   ~decode:Wire_knowledge.decode_wiki_index)
+                   ~decode:Wire_wiki.decode_wiki_index)
             in
             Msg.Http_reply { epoch; reply }
         | Cmd.Get_wiki_page { page } ->
             let result =
               fetch_and_decode_get t ~path
-                ~decode:Wire_knowledge.decode_wiki_page_detail
+                ~decode:Wire_wiki.decode_wiki_page_detail
             in
             Msg.Http_reply
               { epoch; reply = Msg.Reply_wiki_page { page; result } }
@@ -1949,26 +1949,26 @@ let rec execute_get t ~epoch req =
             let reply =
               Msg.Reply_wiki_log
                 (fetch_and_decode_get t ~path
-                   ~decode:Wire_knowledge.decode_wiki_log)
+                   ~decode:Wire_wiki.decode_wiki_log)
             in
             Msg.Http_reply { epoch; reply }
         | Cmd.Get_wiki_search _ ->
             let reply =
               Msg.Reply_wiki_search
                 (fetch_and_decode_get t ~path
-                   ~decode:Wire_knowledge.decode_wiki_search)
+                   ~decode:Wire_wiki.decode_wiki_search)
             in
             Msg.Http_reply { epoch; reply }
         | Cmd.Get_wiki_lint ->
             let reply =
               Msg.Reply_wiki_lint
                 (fetch_and_decode_get t ~path
-                   ~decode:Wire_knowledge.decode_wiki_lint)
+                   ~decode:Wire_wiki.decode_wiki_lint)
             in
             Msg.Http_reply { epoch; reply }
         | Cmd.Get_artifacts { generation } ->
             let result =
-              fetch_and_decode_get t ~path ~decode:Wire_knowledge.decode_artifacts_list_read
+              fetch_and_decode_get t ~path ~decode:Wire_artifacts.decode_artifacts_list_read
               |> artifact_read_result
             in
             let reply = Msg.Reply_artifacts { generation; result } in
@@ -1980,7 +1980,7 @@ let rec execute_get t ~epoch req =
                   id;
                   result =
                     fetch_and_decode_get t ~path
-                      ~decode:Wire_knowledge.decode_published_artifact_detail_read
+                      ~decode:Wire_artifacts.decode_published_artifact_detail_read
                       |> artifact_read_result;
                 }
             in
@@ -1989,14 +1989,14 @@ let rec execute_get t ~epoch req =
             let reply =
               Msg.Reply_artifact_checks
                 (fetch_and_decode_get t ~path
-                   ~decode:Wire_knowledge.decode_artifact_checks)
+                   ~decode:Wire_artifacts.decode_artifact_checks)
             in
             Msg.Http_reply { epoch; reply }
         | Cmd.Get_world_memory ->
             let reply =
               Msg.Reply_world_memory
                 (fetch_and_decode_get t ~path
-                   ~decode:Wire_knowledge.decode_world_memory)
+                   ~decode:Wire_world_memory.decode_world_memory)
             in
             Msg.Http_reply { epoch; reply }
         | Cmd.Get_memory_diff { keeper; window } ->
@@ -2007,7 +2007,7 @@ let rec execute_get t ~epoch req =
                   window;
                   result =
                     fetch_and_decode_get t ~path
-                      ~decode:Wire_knowledge.decode_memory_diff;
+                      ~decode:Wire_memory_diff.decode_memory_diff;
                 }
             in
             Msg.Http_reply { epoch; reply }
@@ -2018,7 +2018,7 @@ let rec execute_get t ~epoch req =
                   keeper;
                   result =
                     fetch_and_decode_get t ~path
-                      ~decode:Wire_knowledge.decode_memory_os_internals;
+                      ~decode:Wire_keeper_memory_journal.decode_memory_os_internals;
                 }
             in
             Msg.Http_reply { epoch; reply }
@@ -2029,7 +2029,7 @@ let rec execute_get t ~epoch req =
                   keeper;
                   result =
                     fetch_and_decode_get t ~path
-                      ~decode:Wire_knowledge.decode_keeper_memory_facts;
+                      ~decode:Wire_keeper_memory.decode_keeper_memory_facts;
                 }
             in
             Msg.Http_reply { epoch; reply }
@@ -2040,7 +2040,7 @@ let rec execute_get t ~epoch req =
                   keeper;
                   result =
                     fetch_and_decode_get t ~path
-                      ~decode:Wire_knowledge.decode_keeper_memory_activity;
+                      ~decode:Wire_keeper_memory.decode_keeper_memory_activity;
                 }
             in
             Msg.Http_reply { epoch; reply }
@@ -2048,7 +2048,7 @@ let rec execute_get t ~epoch req =
             let reply =
               Msg.Reply_keeper_memory_health
                 (fetch_and_decode_get t ~path
-                   ~decode:Wire_knowledge.decode_keeper_memory_health_fleet)
+                   ~decode:Wire_keeper_memory_health.decode_keeper_memory_health_fleet)
             in
             Msg.Http_reply { epoch; reply }
         | Cmd.Get_keeper_context_turn_records { keeper; _ } ->
@@ -2630,7 +2630,7 @@ let rec execute_get t ~epoch req =
                   keeper;
                   result =
                     fetch_and_decode_get t ~path
-                      ~decode:Wire_knowledge.decode_keeper_memory_health_single;
+                      ~decode:Wire_keeper_memory_health.decode_keeper_memory_health_single;
                 }
             in
             Msg.Http_reply { epoch; reply }
@@ -2638,14 +2638,14 @@ let rec execute_get t ~epoch req =
             let reply =
               Msg.Reply_workspace_memory_ledger
                 (fetch_and_decode_get t ~path
-                   ~decode:Wire_knowledge.decode_workspace_memory_ledger)
+                   ~decode:Wire_workspace_memory.decode_workspace_memory_ledger)
             in
             Msg.Http_reply { epoch; reply }
         | Cmd.Get_workspace_memory_context ->
             let reply =
               Msg.Reply_workspace_memory_context
                 (fetch_and_decode_get t ~path
-                   ~decode:Wire_knowledge.decode_workspace_memory_context)
+                   ~decode:Wire_workspace_memory.decode_workspace_memory_context)
             in
             Msg.Http_reply { epoch; reply }
         | Cmd.Get_keeper_memory_journal { keeper; _ } ->
@@ -2655,7 +2655,7 @@ let rec execute_get t ~epoch req =
                   keeper;
                   result =
                     fetch_and_decode_get t ~path
-                      ~decode:Wire_knowledge.decode_keeper_memory_journal;
+                      ~decode:Wire_keeper_memory_journal.decode_keeper_memory_journal;
                 }
             in
             Msg.Http_reply { epoch; reply }
@@ -3266,14 +3266,14 @@ let execute_post t ~epoch req =
               | Ok raw ->
                   decode_raw_json t
                     ~decode:
-                      (Wire_knowledge.decode_memory_act_answer ~status_code:200)
+                      (Wire_world_memory.decode_memory_act_answer ~status_code:200)
                     raw
               | Error (Http_client.Http_error { status; body = err_body; _ } as err)
                 -> (
                   match
                     decode_raw_json t
                       ~decode:
-                        (Wire_knowledge.decode_memory_act_answer
+                        (Wire_world_memory.decode_memory_act_answer
                            ~status_code:status)
                       err_body
                   with
@@ -3473,7 +3473,7 @@ let execute_post t ~epoch req =
         | Cmd.Post_artifact_check { id; _ } ->
             let result =
               post_and_decode t ~path ~body
-                ~decode:Wire_knowledge.decode_artifact_check_reply
+                ~decode:Wire_artifacts.decode_artifact_check_reply
             in
             Some (Msg.Reply_artifact_check { id; result })
         | Cmd.Post_artifact_share { id; _ } ->
@@ -3483,13 +3483,13 @@ let execute_post t ~epoch req =
               match post_raw_for ~wait t ~body:body_str ep ~path with
               | Ok raw ->
                   decode_raw_json t
-                    ~decode:Wire_knowledge.decode_artifact_share_response raw
+                    ~decode:Wire_artifacts.decode_artifact_share_response raw
               | Error
                   (Http_client.Http_error { status = 409; body = err_body; _ } as
                    err) -> (
                   match
                     decode_raw_json t
-                      ~decode:Wire_knowledge.decode_artifact_share_response
+                      ~decode:Wire_artifacts.decode_artifact_share_response
                       err_body
                   with
                   | Ok ans -> Ok ans
@@ -4168,7 +4168,7 @@ let execute_put t ~epoch req =
               with
               | Error err -> Error (msg_error_of_http err)
               | Ok raw ->
-                  decode_raw_json t ~decode:Wire_knowledge.decode_wiki_put_result
+                  decode_raw_json t ~decode:Wire_wiki.decode_wiki_put_result
                     raw
             with
             | r -> r
@@ -5020,7 +5020,7 @@ let execute_editor_escape_hatch t target =
       else
         let my_gen = Atomic.fetch_and_add t.wiki_editor_gen 1 + 1 in
         ignore (Atomic.exchange t.pending_editor None : pending_editor option);
-        let path = Wire_knowledge.wiki_page_path ~page in
+        let path = Wire_wiki.wiki_page_path ~page in
         let is_still_current () =
           (not (Atomic.get t.closed))
           && (not (Atomic.get t.editor_active))
@@ -5031,7 +5031,7 @@ let execute_editor_escape_hatch t target =
             match
               fetch_and_decode_get
                 ~timeout_sec:(Cmd.timeout_sec_for_get (Cmd.Get_wiki_page { page }))
-                t ~path ~decode:Wire_knowledge.decode_wiki_page_detail
+                t ~path ~decode:Wire_wiki.decode_wiki_page_detail
             with
             | Error err ->
                 if is_still_current () then
@@ -5061,7 +5061,7 @@ let execute_editor_escape_hatch t target =
                                    ~en:"No changes made")
                               (Ok ())
                           else
-                            let put_req : Wire_knowledge.wiki_put_request =
+                            let put_req : Wire_wiki.wiki_put_request =
                               {
                                 expected_revision =
                                   Some detail.frontmatter.revision;
@@ -5590,10 +5590,10 @@ let rec execute t = function
   | Cmd.Cancel_memory_diagram -> cancel_active_memory_diagram t
   | Cmd.Fetch_artifact_and_copy { epoch; id; revision } ->
       fork_safe t (fun () ->
-          let path = Wire_knowledge.published_artifact_detail_path ~id ?revision () in
+          let path = Wire_artifacts.published_artifact_detail_path ~id ?revision () in
           match
             fetch_and_decode_get ~timeout_sec:Cmd.heavy_timeout_sec t ~path
-              ~decode:Wire_knowledge.decode_published_artifact_detail_read
+              ~decode:Wire_artifacts.decode_published_artifact_detail_read
               |> artifact_read_result
           with
           | Ok detail ->
@@ -5635,11 +5635,11 @@ let rec execute t = function
             | Some body -> Ok body
             | None -> (
                 let path =
-                  Wire_knowledge.published_artifact_detail_path ~id ?revision ()
+                  Wire_artifacts.published_artifact_detail_path ~id ?revision ()
                 in
                 match
                   fetch_and_decode_get ~timeout_sec:Cmd.heavy_timeout_sec t ~path
-                    ~decode:Wire_knowledge.decode_published_artifact_detail_read
+                    ~decode:Wire_artifacts.decode_published_artifact_detail_read
                     |> artifact_read_result
                 with
                 | Ok detail ->

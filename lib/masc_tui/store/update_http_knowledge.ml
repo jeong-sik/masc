@@ -4,7 +4,7 @@ open Masc_tui_protocol
 let on_knowledge f (m : Model.t) = { m with knowledge = f m.knowledge }
 
 let board_feed ~now
-    (result : (Wire_knowledge.board_feed, Msg.http_error) result)
+    (result : (Wire_board.board_feed, Msg.http_error) result)
     (m : Model.t) =
   match result with
   | Ok feed ->
@@ -62,7 +62,7 @@ let board_feed ~now
         ~source:Health.Source_client_http ~ko:"보드 피드 조회"
         ~en:"Board feed fetch" err m
 
-let board_feed_meta (meta : Wire_knowledge.board_feed_meta) (m : Model.t) =
+let board_feed_meta (meta : Wire_board.board_feed_meta) (m : Model.t) =
   ( {
       m with
       knowledge = Knowledge_store.apply_board_feed_meta meta m.knowledge;
@@ -71,7 +71,7 @@ let board_feed_meta (meta : Wire_knowledge.board_feed_meta) (m : Model.t) =
 
 let board_thread ~now
     ~(post_id : string)
-    (result : ( Wire_knowledge.board_post * Wire_knowledge.board_comment list , Msg.http_error ) result)
+    (result : ( Wire_board.board_post * Wire_board.board_comment list , Msg.http_error ) result)
     (m : Model.t) =
   match result with
   | Ok ((tp, _) as thread) ->
@@ -118,7 +118,7 @@ let board_thread ~now
           ~source:Health.Source_client_http ~ko:"보드 스레드 조회"
           ~en:"Board thread fetch" err m
 
-let board_thread_meta (meta : Wire_knowledge.board_thread_meta) (m : Model.t) =
+let board_thread_meta (meta : Wire_board.board_thread_meta) (m : Model.t) =
   let matches_active =
     match Model.active_inspector m with
     | Some _ -> false
@@ -136,7 +136,7 @@ let board_thread_meta (meta : Wire_knowledge.board_thread_meta) (m : Model.t) =
     , [] )
 
 let board_hearths ~now
-    (result : (Wire_knowledge.board_hearth_entry list, Msg.http_error) result)
+    (result : (Wire_board.board_hearth_entry list, Msg.http_error) result)
     (m : Model.t) =
   match result with
   | Ok hs ->
@@ -164,7 +164,7 @@ let board_hearths ~now
             ~en:"Board hearths fetch" err m)
 
 let wiki_index ~now
-    (result : (Wire_knowledge.wiki_index, Msg.http_error) result)
+    (result : (Wire_wiki.wiki_index, Msg.http_error) result)
     (m : Model.t) =
   match result with
   | Ok idx ->
@@ -194,7 +194,7 @@ let wiki_index ~now
 
 let wiki_page ~now
     ~(page : string)
-    (result : (Wire_knowledge.wiki_page_detail, Msg.http_error) result)
+    (result : (Wire_wiki.wiki_page_detail, Msg.http_error) result)
     (m : Model.t) =
   match result with
   | Ok detail ->
@@ -244,7 +244,7 @@ let wiki_page ~now
         ~en:"Wiki page fetch" err m
 
 let wiki_log ~now
-    (result : (Wire_knowledge.wiki_log_response, Msg.http_error) result)
+    (result : (Wire_wiki.wiki_log_response, Msg.http_error) result)
     (m : Model.t) =
   match result with
   | Ok log ->
@@ -264,7 +264,7 @@ let wiki_log ~now
         ~en:"Wiki log fetch" err m
 
 let wiki_search ~now
-    (result : (Wire_knowledge.wiki_search_response, Msg.http_error) result)
+    (result : (Wire_wiki.wiki_search_response, Msg.http_error) result)
     (m : Model.t) =
   let cur_q = String.lowercase_ascii (String.trim m.knowledge.filter_query) in
   match result with
@@ -298,7 +298,7 @@ let wiki_search ~now
           ~en:"Wiki search" err m
 
 let wiki_lint ~now
-    (result : (Wire_knowledge.wiki_lint_report, Msg.http_error) result)
+    (result : (Wire_wiki.wiki_lint_report, Msg.http_error) result)
     (m : Model.t) =
   match result with
   | Ok lint ->
@@ -319,7 +319,7 @@ let wiki_lint ~now
 
 let wiki_put ~now
     ~(page : string)
-    (result : (Wire_knowledge.wiki_put_result, Msg.http_error) result)
+    (result : (Wire_wiki.wiki_put_result, Msg.http_error) result)
     (m : Model.t) =
   match result with
   | Ok saved ->
@@ -334,8 +334,8 @@ let wiki_put ~now
       in
       let done_ko, done_en =
         match saved.action with
-        | Wire_knowledge.Wiki_page_created -> ("위키 생성 완료", "Created wiki")
-        | Wire_knowledge.Wiki_page_updated -> ("위키 저장 완료", "Saved wiki")
+        | Wire_wiki.Wiki_page_created -> ("위키 생성 완료", "Created wiki")
+        | Wire_wiki.Wiki_page_updated -> ("위키 저장 완료", "Saved wiki")
       in
       let level, warning_note =
         match saved.warnings with
@@ -364,7 +364,7 @@ let wiki_put ~now
 
 let artifacts ~now
     ~(generation : int)
-    (result : (Wire_knowledge.artifact_entry list, Msg.http_error) result)
+    (result : (Wire_artifacts.artifact_entry list, Msg.http_error) result)
     (m : Model.t) =
   match result with
   | Ok items
@@ -438,7 +438,7 @@ let artifacts ~now
 
 let artifact_detail ~now
     ~(id : string)
-    (result : (Wire_knowledge.published_artifact_detail, Msg.http_error) result)
+    (result : (Wire_artifacts.published_artifact_detail, Msg.http_error) result)
     (m : Model.t) =
   match result with
   | Ok detail ->
@@ -485,7 +485,7 @@ let artifact_detail ~now
           err { m with knowledge }
 
 let artifact_checks ~now
-    (result : (Wire_knowledge.artifact_check list, Msg.http_error) result)
+    (result : (Wire_artifacts.artifact_check list, Msg.http_error) result)
     (m : Model.t) =
   match result with
   | Ok checks ->
@@ -514,7 +514,7 @@ let artifact_checks ~now
             ~en:"Artifact checks fetch" err m)
 
 let artifact_check ~now
-    (result : (Wire_knowledge.artifact_check, Msg.http_error) result)
+    (result : (Wire_artifacts.artifact_check, Msg.http_error) result)
     (m : Model.t) =
   match result with
   | Ok chk ->
@@ -541,7 +541,7 @@ let artifact_check ~now
 
 let artifact_share ~now
     ~(id : string)
-    (result : (Wire_knowledge.artifact_share_result, Msg.http_error) result)
+    (result : (Wire_artifacts.artifact_share_result, Msg.http_error) result)
     (m : Model.t) =
   match result with
   | Ok res ->
@@ -585,7 +585,7 @@ let artifact_share ~now
       , cmds )
 
 let world_memory ~now
-    (result : (Wire_knowledge.world_memory, Msg.http_error) result)
+    (result : (Wire_world_memory.world_memory, Msg.http_error) result)
     (m : Model.t) =
   match result with
   | Ok wm ->
@@ -607,7 +607,7 @@ let world_memory ~now
 let memory_diff ~now
     ~(keeper : string option)
     ~(window : Knowledge_store.memory_diff_window)
-    (result : (Wire_knowledge.memory_diff, Msg.http_error) result)
+    (result : (Wire_memory_diff.memory_diff, Msg.http_error) result)
     (m : Model.t) =
   match result with
   | Ok diff ->
@@ -615,10 +615,10 @@ let memory_diff ~now
          differs from the request is not stored. *)
       let scope_ok =
         match keeper, diff.scope with
-        | None, Wire_knowledge.Scope_world -> true
-        | Some kp, Wire_knowledge.Scope_keeper dk -> String.equal kp dk
-        | None, Wire_knowledge.Scope_keeper _
-        | Some _, Wire_knowledge.Scope_world ->
+        | None, Wire_memory_diff.Scope_world -> true
+        | Some kp, Wire_memory_diff.Scope_keeper dk -> String.equal kp dk
+        | None, Wire_memory_diff.Scope_keeper _
+        | Some _, Wire_memory_diff.Scope_world ->
             false
       in
       if scope_ok then
@@ -647,7 +647,7 @@ let memory_diff ~now
 
 let keeper_memory_os_internals ~now
     ~(keeper : string)
-    (result : (Wire_knowledge.memory_os_internals, Msg.http_error) result)
+    (result : (Wire_keeper_memory_journal.memory_os_internals, Msg.http_error) result)
     (m : Model.t) =
   match result with
   | Ok internals ->
@@ -692,7 +692,7 @@ let keeper_memory_os_internals ~now
 
 let keeper_memory_facts ~now
     ~(keeper : string)
-    (result : (Wire_knowledge.keeper_memory_facts, Msg.http_error) result)
+    (result : (Wire_keeper_memory.keeper_memory_facts, Msg.http_error) result)
     (m : Model.t) =
   match result with
   | Ok facts ->
@@ -742,7 +742,7 @@ let keeper_memory_facts ~now
 
 let keeper_memory_activity ~now
     ~(keeper : string)
-    (result : (Wire_knowledge.keeper_memory_activity, Msg.http_error) result)
+    (result : (Wire_keeper_memory.keeper_memory_activity, Msg.http_error) result)
     (m : Model.t) =
   match result with
   | Ok activity ->
@@ -786,7 +786,7 @@ let keeper_memory_activity ~now
             err m)
 
 let keeper_memory_health ~now
-    (result : (Wire_knowledge.keeper_memory_health_fleet, Msg.http_error) result)
+    (result : (Wire_keeper_memory_health.keeper_memory_health_fleet, Msg.http_error) result)
     (m : Model.t) =
   match result with
   | Ok fleet ->
@@ -832,7 +832,7 @@ let keeper_memory_health ~now
 
 let memory_act ~now
     ~(keeper : string)
-    (result : (Wire_knowledge.memory_act_answer, Msg.http_error) result)
+    (result : (Wire_world_memory.memory_act_answer, Msg.http_error) result)
     (m : Model.t) =
   match result with
   | Ok ans ->
@@ -841,22 +841,22 @@ let memory_act ~now
       in
       let level, msg =
         match ans with
-        | Wire_knowledge.Memory_act_done _ ->
+        | Wire_world_memory.Memory_act_done _ ->
             ( Model.Toast_success
             , Say.make
                 ~ko:("사서 복구 실행 완료: " ^ keeper)
                 ~en:("Memory recovery applied: " ^ keeper) )
-        | Wire_knowledge.Memory_act_refused { code; _ } ->
+        | Wire_world_memory.Memory_act_refused { code; _ } ->
             ( Model.Toast_warning
             , Say.make
                 ~ko:("사서 복구 거절: " ^ code)
                 ~en:("Memory recovery refused: " ^ code) )
-        | Wire_knowledge.Memory_act_invalid detail ->
+        | Wire_world_memory.Memory_act_invalid detail ->
             ( Model.Toast_error
             , Say.make
                 ~ko:("잘못된 사서 복구 요청: " ^ detail)
                 ~en:("Invalid memory act: " ^ detail) )
-        | Wire_knowledge.Memory_act_no_writer ->
+        | Wire_world_memory.Memory_act_no_writer ->
             ( Model.Toast_info
             , Say.make ~ko:"실행 중인 기억 기록기 없음"
                 ~en:"No active memory writer" )

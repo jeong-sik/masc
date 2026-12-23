@@ -365,8 +365,8 @@ val selected_identity_entry : Model.t -> name:string -> keeper_identity_entry op
 
 val acting_keepers : Model.t -> string list
 val keeper_facts_categories :
-  Wire_knowledge.keeper_memory_facts ->
-  (string * Wire_knowledge.keeper_ordinary_fact list) list
+  Wire_keeper_memory.keeper_memory_facts ->
+  (string * Wire_keeper_memory.keeper_ordinary_fact list) list
 val code_fuzzy_matches : query:string -> Model.t -> string list
 val keeper_identity_entries : Model.t -> name:string -> keeper_identity_entry list
 

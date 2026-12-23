@@ -1,4 +1,4 @@
-(** Pure adapter from {!Masc_tui_protocol.Wire_knowledge} memory activity and
+(** Pure adapter from {!Masc_tui_protocol.Wire_keeper_memory} memory activity and
     facts into {!Masc_tui_ui.Memory_lineage.chart}, PNG IHDR dimension parser,
     pure Mermaid/Tree fallback renderers, and exact diagram layout geometry
     shared by store scroll bounds, [Memory_explorer], and [App] graphics
@@ -19,16 +19,16 @@ val min_graphic_rows : int
     pixel graphics ([4]). Shorter viewports fall back cleanly to text. *)
 
 val lineage_kind_of_wire :
-  Wire_knowledge.memory_activity_kind -> Memory_lineage.event_kind
+  Wire_keeper_memory.memory_activity_kind -> Memory_lineage.event_kind
 (** Exhaustive mapping of all 8 wire activity kinds into {!Memory_lineage}.
     [Activity_relation_unavailable] always stays [Relation_unavailable] and is
     never promoted. *)
 
 val chart_of_activity :
   keeper:string ->
-  activity:Wire_knowledge.keeper_memory_activity ->
-  facts:Wire_knowledge.keeper_memory_facts option ->
-  selected:Wire_knowledge.memory_activity_event ->
+  activity:Wire_keeper_memory.keeper_memory_activity ->
+  facts:Wire_keeper_memory.keeper_memory_facts option ->
+  selected:Wire_keeper_memory.memory_activity_event ->
   Memory_lineage.chart option
 (** Convert a Keeper's wire activity log, optional ordinary memory facts
     snapshot (used strictly to resolve unreported claim text when [facts.keeper]
@@ -38,8 +38,8 @@ val chart_of_activity :
 
 val category_graph_of_facts :
   keeper:string ->
-  facts:Wire_knowledge.keeper_memory_facts ->
-  ?internals:Wire_knowledge.memory_os_internals ->
+  facts:Wire_keeper_memory.keeper_memory_facts ->
+  ?internals:Wire_keeper_memory_journal.memory_os_internals ->
   ?focus_id:string ->
   unit ->
   Memory_lineage.category_graph option
@@ -50,8 +50,8 @@ val category_graph_of_facts :
 
 val merge_pipeline_of_activity :
   keeper:string ->
-  activity:Wire_knowledge.keeper_memory_activity ->
-  ?facts:Wire_knowledge.keeper_memory_facts ->
+  activity:Wire_keeper_memory.keeper_memory_activity ->
+  ?facts:Wire_keeper_memory.keeper_memory_facts ->
   ?selected_event_id:string ->
   unit ->
   Memory_lineage.merge_graph option
@@ -63,35 +63,35 @@ val merge_pipeline_of_activity :
 val merge_metrics_of_keeper :
   keeper:string ->
   kind:Memory_lineage.merge_chart_kind ->
-  facts:Wire_knowledge.keeper_memory_facts option ->
-  activity:Wire_knowledge.keeper_memory_activity option ->
+  facts:Wire_keeper_memory.keeper_memory_facts option ->
+  activity:Wire_keeper_memory.keeper_memory_activity option ->
   Memory_lineage.merge_metrics_chart option
 (** Aggregate category counts and per-revision consolidation velocity for Pele
     [Chart] rendering. Returns [None] when neither ordinary facts nor activity
     events exist for [keeper]. *)
 
 val world_graph_of_world_memory :
-  Wire_knowledge.world_memory -> Memory_lineage.world_graph option
-(** Convert a workspace {!Wire_knowledge.world_memory} snapshot into a
+  Wire_world_memory.world_memory -> Memory_lineage.world_graph option
+(** Convert a workspace {!Wire_world_memory.world_memory} snapshot into a
     multi-node {!Memory_lineage.world_graph} with typed MVCC edges. Returns
     [None] when [world_memory.claims] is empty. *)
 
 val category_buckets_of_facts :
   keeper:string ->
-  facts:Wire_knowledge.keeper_memory_facts ->
-  ?internals:Wire_knowledge.memory_os_internals ->
+  facts:Wire_keeper_memory.keeper_memory_facts ->
+  ?internals:Wire_keeper_memory_journal.memory_os_internals ->
   unit ->
   Memory_charts.category_bucket list
 (** Aggregate observed/derived counts and pending-molt flags per category for
     {!Memory_charts.draw_category_distribution}. *)
 
 val merge_counts_of_activity :
-  Wire_knowledge.keeper_memory_activity -> Memory_charts.merge_activity_counts
+  Wire_keeper_memory.keeper_memory_activity -> Memory_charts.merge_activity_counts
 (** Fold all 8 activity event kinds into {!Memory_charts.merge_activity_counts}
     for {!Memory_charts.draw_merge_breakdown}. *)
 
 val merge_velocity_of_activity :
-  Wire_knowledge.keeper_memory_activity ->
+  Wire_keeper_memory.keeper_memory_activity ->
   Memory_flow.merge_velocity_input
 (** Group observed Librarian merge/revision vs retraction/invalidation events
     with valid positive timestamps by revision for
@@ -101,8 +101,8 @@ val merge_velocity_of_activity :
 
 val find_latest_event_for_fact :
   memory_id:string ->
-  Wire_knowledge.keeper_memory_activity ->
-  Wire_knowledge.memory_activity_event option
+  Wire_keeper_memory.keeper_memory_activity ->
+  Wire_keeper_memory.memory_activity_event option
 (** Find the latest event in [activity.events] whose [before] or [after]
     endpoints reference [memory_id], ordered by [(recorded_at_unix, revision)]. *)
 

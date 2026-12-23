@@ -566,7 +566,7 @@ let cycle_sort_or_speak ~now (m : Model.t) =
                  Nav.Knowledge_board ->
             let knowledge = Knowledge_store.cycle_board_sort m.knowledge in
             let sort_s =
-              Wire_knowledge.board_sort_to_string knowledge.board_sort_by
+              Wire_board.board_sort_to_string knowledge.board_sort_by
             in
             let next =
               { m with knowledge }

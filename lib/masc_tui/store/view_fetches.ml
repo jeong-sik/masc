@@ -44,8 +44,8 @@ let refresh_memory_reading ~keeper ~(previous : Model.t) (m : Model.t) =
      | None -> m, []
      | Some facts ->
       let current = match facts.ordinary with
-        | Wire_knowledge.Memory_store_present store ->
-            List.find_map (fun (fact : Wire_knowledge.keeper_ordinary_fact) ->
+        | Wire_keeper_memory.Memory_store_present store ->
+            List.find_map (fun (fact : Wire_keeper_memory.keeper_ordinary_fact) ->
               if String.equal row.fact.memory_id fact.memory_id then Some (store.revision, fact) else None)
               store.facts
         | Memory_store_absent | Memory_store_read_error _ -> None in
@@ -1105,7 +1105,7 @@ let fetches_for_workspace ~force (m : Model.t) =
            (Cmd.Get_board_feed
               {
                 sort_by =
-                  Wire_knowledge.board_sort_to_string m.knowledge.board_sort_by;
+                  Wire_board.board_sort_to_string m.knowledge.board_sort_by;
                 hearth = m.knowledge.board_hearth;
                 signal_only = m.knowledge.board_signal_only;
                 limit = Some 30;
@@ -1240,7 +1240,7 @@ let fetches_for_workspace ~force (m : Model.t) =
                (Cmd.Get_board_feed
                   {
                     sort_by =
-                  Wire_knowledge.board_sort_to_string m.knowledge.board_sort_by;
+                  Wire_board.board_sort_to_string m.knowledge.board_sort_by;
                     hearth = m.knowledge.board_hearth;
                     signal_only = m.knowledge.board_signal_only;
                     limit = Some 50;

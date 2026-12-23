@@ -14,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "radio"))
 
 from recording_decider import (
     RecordingDecider,
+    _parse_json_object,
     decode_plan_response,
     decode_select_response,
     names_line,
@@ -104,7 +105,6 @@ class RecordingContractTests(unittest.TestCase):
                                                '"us_bridge_query":null}}'))
         self.assertIsNone(decode_select_response('{"winner":null,"evaluations":[{"id":"x","accepted":NaN}]}'))
         # Guard parse_constant=_invalid_number directly (would otherwise accept NaN/Infinity as float).
-        from radio.recording_decider import _parse_json_object
         self.assertIsNone(_parse_json_object('{"a":NaN}'))
         self.assertIsNone(_parse_json_object('{"a":Infinity}'))
         self.assertIsNone(_parse_json_object('{"a":-Infinity}'))

@@ -1,9 +1,10 @@
-# The packages the radio add-on's web tests need beyond the standard library,
-# at the versions the production radio venv holds (aiohttp for the HTTP tests,
-# cryptography for the voice buffer). The `changes` job of
-# .github/workflows/pr-type-check.yml installs exactly these wheels, with
-# --no-deps and --require-hashes, into a venv on ubuntu-24.04 (CPython 3.12,
-# x86_64). Only the wheel hashes that runner can install are listed.
+# The packages the radio add-on's web and recording tests need beyond the
+# standard library, at the versions the production radio venv holds (aiohttp for
+# the HTTP tests, cryptography for the voice buffer). The `changes` and
+# `type-check` jobs of .github/workflows/pr-type-check.yml install exactly these
+# wheels, with --no-deps and --require-hashes, into a venv on ubuntu-24.04
+# (CPython 3.12, x86_64). Only the wheel hashes that runner can install are
+# listed.
 #
 # To move a version: change it in the production radio venv first, then list
 # that venv's `pip freeze` here with the matching wheel hashes from PyPI.

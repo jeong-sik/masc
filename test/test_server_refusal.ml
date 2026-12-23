@@ -234,10 +234,6 @@ let test_preregistered_draft_and_ssot_codes () =
     ; C.Keeper_read C.Turn_log_line_undecodable, "turn_log_line_undecodable", 500
     ; C.Observer C.Observer_instance_required, "observer_instance_required", 400
     ; C.Observer C.Observer_instance_changed, "observer_instance_changed", 409
-    ; C.Runtime_config C.Runtime_assignment_revision_conflict
-    , "runtime_assignment_revision_conflict"
-    , 409
-    ; C.Runtime_config C.Runtime_config_not_written, "runtime_config_not_written", 503
     ; C.Runtime_config C.Model_settings_refused, "model_settings_refused", 400
     ; C.Diagnostics C.Invalid_memprof_query, "invalid_memprof_query", 400
     ; C.Diagnostics C.Memprof_unknown_site, "memprof_unknown_site", 404

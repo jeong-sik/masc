@@ -27,10 +27,10 @@ val materialize :
     file, {!unread} says why. Env aliases are selected together with their
     value, once. *)
 
-val current_quota_scope :
-  provider_id:string -> Runtime_schema.credential option -> Runtime_quota_window.scope
-(** Resolve the current credential location with the same alias rules as
-    [materialize], without requiring an existing key file to be readable. *)
+val account_scope : Runtime_schema.provider -> Runtime_quota_window.scope option
+(** A declared CLI account's quota owner, using its credential reference,
+    home or host store. Compare its opaque id to detect a changed selection.
+    This identity does not grant permission to sign in. *)
 
 val provider_id : admission -> string
 val requirement : admission -> requirement

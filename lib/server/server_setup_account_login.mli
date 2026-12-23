@@ -16,10 +16,9 @@ type owner =
       (** Single-user: the caller passed [CanAdmin], and [actor] is its agent
           name. A login through a provider runtime.toml declares signs in to
           the [account-home] that provider declares; one that declares none is
-          refused. A login through a client row of the setup inventory, which
-          no provider declares, makes a new home under the workspace's
-          official-clients directory. A confirmed login publishes the account
-          to the setup registry. *)
+          refused. A login of a new account makes a new home under the
+          workspace's official-clients directory. A confirmed login publishes
+          the account to the setup registry. *)
   | Person of person
       (** Multi-account: the caller passed [Manage_own_provider] as [user_id]
           (plan D1-4). The home goes under [accounts/<namespace>] of the
@@ -184,7 +183,8 @@ val key_account_home_kind_at
 (** Whom a login signs in. *)
 type subject =
   | Row of { integration_id : string; expected_scope_id : string option }
-    (** The account a row of the setup inventory stands for. *)
+    (** The account runtime.toml declares under this id. A person's login
+        makes an account of their own that runs as this one does. *)
   | New_account of Runtime_service.t
     (** An account of a model service that no provider declares yet, whatever
         the names the declared ones have. Its receipt has the name of the

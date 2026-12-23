@@ -16,7 +16,6 @@ type subscription = private
   }
 
 val authentication_to_string : authentication -> string
-val api_provider_to_string : api_provider -> string
 
 type account = Runtime_official_account.claude_code Runtime_official_account.selection
 

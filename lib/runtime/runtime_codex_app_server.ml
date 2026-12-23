@@ -10,10 +10,6 @@ type subscription =
   | Provider_managed
   | Amazon_bedrock
 
-let authentication_to_string = function
-  | Chatgpt _ -> "chatgpt" | Api_key -> "api_key"
-  | Provider_managed -> "provider_managed" | Amazon_bedrock -> "amazon_bedrock"
-
 type probe_result =
   { subscription : subscription
   ; user_agent : string option

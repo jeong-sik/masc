@@ -108,8 +108,8 @@ type capabilities =
 [@@deriving show, eq]
 
 (** [providers.<id>] — connection + behavior. Only declared provider fields
-    are accepted. [healthcheck] is provider-owned metadata for the dashboard
-    and installer probes; runtime startup does not use it for admission.
+    are accepted. [healthcheck] is provider-owned metadata for the dashboard's
+    probe; runtime startup does not use it for admission.
     [headers] is retained for per-provider HTTP header injection. *)
 let connect_timeout_s_key = Runtime_number_key.(name Connect_timeout_s)
 let exact_body_timeout_s_key = Runtime_number_key.(name Exact_body_timeout_s)

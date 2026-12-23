@@ -1061,7 +1061,7 @@ one it cannot read, comes up without Keepers and says why (`Model setup required
 the owner can still change the settings. The first save that is accepted starts the
 Keepers at once: one on the Models screen, one with `masc models connect`, or one of the
 whole file. When the file was corrected in an editor instead, choose **Read it now** on
-the Models screen, run `masc setup` or `masc runtime-resume` once, or restart the server.
+the Models screen, run `masc setup` once, or restart the server.
 
 **By every read of the file**
 

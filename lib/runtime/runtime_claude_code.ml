@@ -12,10 +12,6 @@ let authentication_to_string = function
   | Claude_ai -> "claude.ai" | Api_key -> "api_key"
   | OAuth_token -> "oauth_token" | Third_party -> "third_party"
 
-let api_provider_to_string = function
-  | First_party -> "firstParty" | Bedrock -> "bedrock" | Vertex -> "vertex"
-  | Foundry -> "foundry" | Mantle -> "mantle"
-
 type account = Runtime_official_account.claude_code Runtime_official_account.selection
 type authorized_account = Runtime_official_account.claude_code Runtime_account_access.authorized
 

@@ -1,9 +1,6 @@
 (** The catalog models an official client is offered with: the rows the
     catalog suggests for Codex or Claude Code. A row is a suggestion, not proof
-    that an account may use the model; nothing here asks the client.
-
-    The list of a service on the models screens and the setup routes that
-    declare an account read the rule from here. *)
+    that an account may use the model; nothing here asks the client. *)
 
 type client =
   | Claude_code
@@ -18,9 +15,6 @@ type model =
       (** An explicit catalog declaration, or the base preset's. [None] when
           the rows disagree or none declares it. *)
   }
-
-val model_fields : model -> (string * Yojson.Safe.t) list
-(** The client model metadata shared by setup commands and account routes. *)
 
 val context_in_snapshot :
   ?client:client -> ?provider:string -> Llm_provider.Catalog_snapshot.t -> string -> int option

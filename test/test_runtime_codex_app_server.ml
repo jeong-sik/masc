@@ -2753,12 +2753,11 @@ let test_supported_account_modes () =
       (fun path -> match run_fixture path with
         | Error error -> fail (Runtime_codex_app_server.error_to_string error)
         | Ok turn ->
-          check string "authentication" expected
-            (Runtime_codex_app_server.authentication_to_string turn.subscription);
+          check bool "authentication" true (turn.subscription = expected);
           check string "actual turn completed" "MASC_SUBSCRIPTION_OK" turn.text))
-    [ `Assoc [ "type", `String "apiKey" ], true, "api_key"
-    ; `Null, false, "provider_managed"
-    ; `Assoc [ "type", `String "amazonBedrock" ], true, "amazon_bedrock" ]
+    [ `Assoc [ "type", `String "apiKey" ], true, Runtime_codex_app_server.Api_key
+    ; `Null, false, Provider_managed
+    ; `Assoc [ "type", `String "amazonBedrock" ], true, Amazon_bedrock ]
 ;;
 
 let test_malformed_json_fails_closed () =

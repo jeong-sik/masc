@@ -1,32 +1,14 @@
-(** Server_runtime_config_editor — what the Setup routes and the runtime
-    config routes share when they write runtime.toml. *)
+(** Server_runtime_config_editor — what the routes that write runtime.toml
+    share. *)
 
 (** What one runtime.toml write was. The audit row records it and the commit
     answer names it. *)
 type runtime_config_write_operation =
   | Runtime_config_raw_save
-  | Runtime_config_api_concurrency of string * int
-  | Runtime_config_spare of string option
-  | Runtime_config_routing of
-      Server_dashboard_runtime_request.runtime_route_lane * string option
-  | Runtime_config_routing_list of
-      Server_dashboard_runtime_request.runtime_route_lane * string list
-  | Runtime_config_lane_created of string * string list
-  | Runtime_config_lane_removed of string
-  | Runtime_config_lane_renamed of string * string
-  | Runtime_config_exact_slot_appended of Runtime.exact_lane * string
-  | Runtime_config_exact_slot_dropped of Runtime.exact_lane * string
-  | Runtime_config_exact_slot_replaced of Runtime.exact_lane * string * string
-  | Runtime_config_exact_slot_moved of
-      Runtime.exact_lane * string * Runtime.exact_slot_move
-  | Runtime_config_assignment of string * string option
-  | Runtime_config_fusion of string
   | Runtime_config_models of
       { accounts : string list  (** Connected in the same write. *)
       ; changes : Runtime_models_edit.change list
       }
-  | Runtime_config_account_removal of string
-  | Runtime_config_account_added of string
   | Runtime_config_tui_preference of Tui_preference.change
 
 val runtime_config_raw_json :

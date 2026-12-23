@@ -79,9 +79,6 @@ type allowance_disagreement =
 (** One agreed allowance per endpoint identity, ready to publish. *)
 type published_allowances
 
-val same_endpoint : Provider_config.t -> Provider_config.t -> bool
-(** Whether both configurations use the same admission scheduler identity. *)
-
 val allowances_of_configs
   :  (string * Provider_config.t) list
   -> (published_allowances, allowance_disagreement list) result

@@ -244,8 +244,8 @@ val to_diagnostic_text : config_path:string -> load_failure -> string
 
 val to_operator_text : config_path:string -> load_failure -> string
 (** The same account with the parser's own text withheld: {!Toml_unparsable}
-    renders as a count and a pointer at [masc runtime-probe], every other case
-    identically to {!to_diagnostic_text}. *)
+    renders as a count and where that text goes, every other case identically to
+    {!to_diagnostic_text}. *)
 
 
 val dangling_reference_reason : drop_reason -> string option

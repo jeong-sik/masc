@@ -95,7 +95,7 @@ and its port. It comes up without Keepers and logs why, and `/health` says
 in and change the settings. The first save the server accepts starts the Keepers at
 once: a change on the Models screen or with `masc models connect`, a connected account,
 or the whole file from the dashboard. When the file was corrected in an editor, choose
-**Read it now** on the Models screen, run `masc setup` or `masc runtime-resume` once, or
+**Read it now** on the Models screen, run `masc setup` once, or
 restart the server. What each table takes is in the
 [runtime.toml reference](../RUNTIME-TOML-REFERENCE.md).
 
@@ -103,8 +103,8 @@ restart the server. What each table takes is in the
 
 `masc setup-server` and `masc setup-stop-previous-owner`, the read and the
 stop the setup journey runs, find the server the same way and refuse the
-same owners. So do `masc setup`, `masc runtime-resume` and the commands
-that save runtime.toml through the running server (`masc config set`,
+same owners. So do `masc setup` and the commands that
+save runtime.toml through the running server (`masc config set`,
 `masc models connect`). All of these but `masc setup-server` send the local
 operator's credential. It goes only to the process the kernel names as
 lease owner and announcer of the port, which these commands take as a
@@ -118,7 +118,7 @@ its place. The sentence for each owner is
 did not do; restart words the account server itself, because it is the
 command that replaces one. These reads compare pids and take no handle on
 the lease owner, so a Linux host without `pidfd_open` still runs `masc
-setup-server`, `masc setup`, `masc runtime-resume` and the runtime.toml
+setup-server`, `masc setup` and the runtime.toml
 commands. Only a stop takes a handle, to send its SIGTERM: `masc restart`,
 `masc stop` and `masc setup-stop-previous-owner`.
 

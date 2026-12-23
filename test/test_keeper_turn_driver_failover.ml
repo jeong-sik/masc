@@ -1181,8 +1181,7 @@ let test_a_gate_retry_cannot_restore_a_removed_spare () =
     Alcotest.(check (list string)) "the saved spare leads while admitted"
       [ "spare_c.wide_model"; "own_b.wide_model"; "own_a.wide_model" ]
       (Driver.resumed_walk_ids (resume ()));
-    Runtime_config_text.update_runtime_scalar_text runtime_toml_spare_lane
-      ~key:"spare" ~runtime_id:None |> Result.get_ok |> reload_runtime_config;
+    reload_runtime_config (spare_lane_toml ~spare:"");
     Alcotest.(check bool) "only the spare setting changed" true
       (Option.is_some (Runtime.get_runtime_by_id "spare_c.wide_model"));
     let resumed = resume () in
@@ -12286,7 +12285,7 @@ recommended_temperature = 1.0
     Alcotest.(check bool) "same provider and quota scope" true
       (Driver.For_testing.model_retry_same_account primary next);
     let distinct_quota =
-      { next with quota_scope = Runtime_quota_window.scope_of_provider_row ~provider_id:"other" }
+      { next with quota_scope = Runtime_quota_window.scope_of_credential ~provider_id:"other" None }
     in
     Alcotest.(check bool) "same provider with a different quota scope" false
       (Driver.For_testing.model_retry_same_account primary distinct_quota);

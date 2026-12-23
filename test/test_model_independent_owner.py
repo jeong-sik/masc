@@ -60,7 +60,7 @@ def local_operator_login(port, base):
                     break
         if not cookie_val:
             raise AssertionError('local-login did not return __Host-masc_session')
-        return key, cookie_val, json.loads(body)['csrf_token']
+        return cookie_val, json.loads(body)['csrf_token']
     finally:
         connection.close()
 
@@ -122,7 +122,7 @@ class OwnerWithoutModel(unittest.TestCase):
                             self.assertLess(time.monotonic(), deadline, 'owner readiness deadline exceeded')
                             time.sleep(.1)
                         self.assertEqual(get('/health?full=1')[0], 401)
-                        key, cookie_val, csrf = local_operator_login(port, base)
+                        cookie_val, csrf = local_operator_login(port, base)
                         session_get = {'Cookie': f'__Host-masc_session={cookie_val}', 'Origin': url}
                         session_post = {
                             'Cookie': f'__Host-masc_session={cookie_val}',
@@ -150,9 +150,6 @@ class OwnerWithoutModel(unittest.TestCase):
                             self.assertIn('setup required', rejected.exception.read().decode())
                         self.assertFalse((base / '.masc/keepers/first.json').exists())
                         self.assertEqual(runtime.read_text() if runtime.exists() else None, contents)
-                        with self.assertRaises(HTTPError) as rejected:
-                            urlopen(Request(url + '/api/v1/runtime/setup/resume', data=b'{}'), timeout=5)
-                        self.assertIn(rejected.exception.code, (401, 403))
                         if registry:
                             # The save that corrects the file starts what waited for
                             # a model, whether or not the file has internal jobs.
@@ -166,49 +163,32 @@ class OwnerWithoutModel(unittest.TestCase):
                             self.assertEqual(saved['application']['exact_output_registry'], registry)
                             self.assertEqual(get('/health', session_get)[1]['startup']['model_runtime'],
                                              {'status': 'available', 'reason': None, 'message': None})
-                        # Model settings are saved by another process, exactly as the CLI
-                        # wizard does. Resume must affect this same existing owner.
+                        # Another process corrects the file, as the CLI wizard does.
+                        # A save with no change loads it into this same owner, and
+                        # what waited for a model starts with it.
                         runtime.write_text(shipped)
-                        resume_url = url + '/api/v1/runtime/setup/resume'
-                        other_directory = root / 'other-config'
-                        other_directory.mkdir()
-                        before = get('/health', session_get)[1]['startup']['model_runtime']['status']
-                        request = Request(resume_url,
-                                          data=json.dumps({'expected_config_directory': str(other_directory)}).encode(),
-                                          headers=session_post)
-                        with self.assertRaises(HTTPError) as rejected:
-                            urlopen(request, timeout=5)
-                        self.assertEqual(rejected.exception.code, 409)
-                        detail = rejected.exception.read().decode()
-                        self.assertIn('a different configuration directory', detail)
-                        self.assertNotIn(str(other_directory), detail)
-                        self.assertEqual(get('/health', session_get)[1]['startup']['model_runtime']['status'], before)
-                        config_directory = (base / '.masc/config').resolve()
-                        attested_body = json.dumps({'expected_config_directory': str(config_directory)}).encode()
-                        # Missing CSRF token on session POST must be refused 403.
-                        no_csrf_headers = {'Cookie': f'__Host-masc_session={cookie_val}', 'Origin': url,
-                                           'Content-Type': 'application/json'}
-                        with self.assertRaises(HTTPError) as rejected:
-                            urlopen(Request(resume_url, data=attested_body, headers=no_csrf_headers), timeout=5)
-                        self.assertEqual(rejected.exception.code, 403)
-                        for attempt, body in enumerate((b'{}', b'', attested_body)):
-                            if attempt == 0:
-                                result = subprocess.run([BINARY, 'runtime-resume', '--base-path', str(base),
-                                                         '--port', str(port)], env=env,
-                                                        capture_output=True, text=True, timeout=30)
-                                self.assertEqual(result.returncode, 0, result.stderr)
-                                self.assertNotIn(key, result.stdout + result.stderr)
-                                self.assertNotIn(cookie_val, result.stdout + result.stderr)
-                            with urlopen(Request(resume_url, data=body, headers=session_post), timeout=10) as response:
-                                resumed = json.load(response)
-                            if body == attested_body:
-                                self.assertIs(resumed['config_directory_confirmed'], True)
-                            else:
-                                self.assertNotIn('config_directory_confirmed', resumed)
-                            self.assertTrue(resumed['exact_output_authority_available'])
-                            self.assertEqual(resumed['model_setup']['status'], 'available')
-                        self.assertIsNone(process.poll(), 'resume must preserve the running workspace owner')
-                        self.assertEqual(get('/health', session_get)[1]['startup']['model_runtime']['status'], 'available')
+                        revision = get('/api/v1/runtime/config/raw', session_get)[1]['source_revision']
+                        def save(headers):
+                            body = json.dumps({'expected_revision': revision, 'changes': []}).encode()
+                            return urlopen(Request(url + '/api/v1/runtime/models', data=body, headers=headers),
+                                           timeout=10)
+                        without_csrf = {name: value for name, value in session_post.items()
+                                        if name != 'X-Masc-Csrf-Token'}
+                        for headers in ({}, without_csrf):
+                            with self.assertRaises(HTTPError) as rejected:
+                                save(headers)
+                            self.assertIn(rejected.exception.code, (401, 403))
+                        def model_status():
+                            return get('/health', session_get)[1]['startup']['model_runtime']['status']
+                        self.assertEqual(model_status(), 'available' if registry else observation['status'])
+                        with save(session_post) as response:
+                            saved = json.load(response)
+                        # The jobs inside the server call models too: a warning
+                        # here would say that they do not.
+                        self.assertEqual((saved['ok'], saved['revision'], saved['warnings']), (True, revision, []))
+                        self.assertEqual(runtime.read_text(), shipped)
+                        self.assertIsNone(process.poll(), 'the save must preserve the running workspace owner')
+                        self.assertEqual(model_status(), 'available')
                     finally:
                         if process.poll() is None:
                             os.killpg(process.pid, signal.SIGTERM)

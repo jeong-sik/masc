@@ -1324,11 +1324,6 @@ let api_admission_allowances entries =
        entries)
 ;;
 
-let same_api_admission_endpoint left right =
-  Llm_provider.Provider_admission.same_endpoint
-    (raw_api_config left) (raw_api_config right)
-;;
-
 let api_admission_snapshot = function
   | Host_api config -> Llm_provider.Provider_admission.snapshot_for ~config
   | Person_api _ -> None (* The authorized key determines this caller's pool. *)

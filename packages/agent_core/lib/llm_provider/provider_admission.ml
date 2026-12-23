@@ -26,10 +26,6 @@ let key_of_config (config : Provider_config.t) =
   | None -> endpoint_key config
 ;;
 
-let same_endpoint left right =
-  State.key_equal (key_of_config left) (key_of_config right)
-;;
-
 let allowance_to_string (allowance : State.allowance) =
   match allowance.priority_run_limit with
   | None -> Printf.sprintf "max_concurrent_requests=%d" allowance.max

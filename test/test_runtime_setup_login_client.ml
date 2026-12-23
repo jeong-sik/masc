@@ -198,52 +198,6 @@ let native_authentication_observation () = fixture (fun root env ->
    | Login.Authenticated -> ()
    | Login.Login_completed -> fail "native authentication lost"))
 
-(* An unused home's check tells a client that answered "no account" from one
-   that gave no answer: only the second is an error. *)
-let a_homes_answer_tells_no_account_from_no_answer () = fixture (fun root env ->
-  let script name body =
-    let path = Filename.concat root name in
-    Auth.save_private_text_file path ("#!/bin/sh\nset -eu\n" ^ body);
-    Unix.chmod path 0o700;
-    path in
-  let emit body = "printf '%s\\n' " ^ Filename.quote body ^ "\n" in
-  let ask client native id cli_path =
-    let login = at_this_machine ~runtime_root:root ~account_id:id ~client ~account:Login.New_home |> ok in
-    match
-      Login.observe_home ~mgr:(Eio.Stdenv.process_mgr env) ~clock:(Eio.Stdenv.clock env)
-        ~cwd:Eio.Path.(Eio.Stdenv.fs env / root) ~cli_path ~account_request:operator native
-        ~account_home:(Login.home_dir login)
-    with
-    | Ok Login.Signed_in -> "signed in"
-    | Ok (Login.Not_signed_in (_ : string)) -> "not signed in"
-    | Error (_ : string) -> "no answer" in
-  let codex name account = script name
-      ("[ \"$1\" = app-server ]\nIFS= read -r request\n"
-       ^ emit {|{"id":1,"result":{"userAgent":"fixture"}}|}
-       ^ "IFS= read -r notification\nIFS= read -r request\n" ^ emit account) in
-  let claude name status = script name
-      ("[ \"$2\" = auth ]\n[ \"$3\" = status ]\n" ^ emit status) in
-  check string "a Codex with no account" "not signed in"
-    (ask Login.Codex Login.Codex_home "codex-none"
-       (codex "codex-none" {|{"id":2,"result":{"account":null,"requiresOpenaiAuth":true}}|}));
-  check string "a provider-managed Codex" "not signed in"
-    (ask Login.Codex Login.Codex_home "codex-managed"
-       (codex "codex-managed" {|{"id":2,"result":{"account":null,"requiresOpenaiAuth":false}}|}));
-  check string "a Codex with an account" "signed in"
-    (ask Login.Codex Login.Codex_home "codex-pro"
-       (codex "codex-pro"
-          {|{"id":2,"result":{"account":{"type":"chatgpt","planType":"pro"},"requiresOpenaiAuth":true}}|}));
-  check string "a Codex on Amazon Bedrock" "not signed in"
-    (ask Login.Codex Login.Codex_home "codex-bedrock"
-       (codex "codex-bedrock"
-          {|{"id":2,"result":{"account":{"type":"amazonBedrock"},"requiresOpenaiAuth":true}}|}));
-  check string "a Codex that exits without answering" "no answer"
-    (ask Login.Codex Login.Codex_home "codex-gone" (script "codex-gone" "exit 3\n"));
-  check string "a Claude signed out" "not signed in"
-    (ask Login.Claude Login.Claude_home "claude-out" (claude "claude-out" {|{"loggedIn":false}|}));
-  check string "a Claude that answers what no client writes" "no answer"
-    (ask Login.Claude Login.Claude_home "claude-garbled" (claude "claude-garbled" "not json")))
-
 (* Plan D1-6a: the home a new login made is found again by its id, and an id
    with no home, or an ACP keyring login, finds none. *)
 let a_new_logins_home_is_found_again () = fixture (fun root _ ->
@@ -264,6 +218,4 @@ let () = run "official login adapters" ["selected accounts", [
   test_case "a login's email reaches the provider saved from it" `Quick login_email_reaches_the_saved_provider;
   test_case "native authentication without model calls" `Quick native_authentication_observation;
   test_case "Claude reauthentication identity" `Quick claude_reference_spelling;
-  test_case "a new login's home is found again" `Quick a_new_logins_home_is_found_again;
-  test_case "a home's answer tells no account from no answer" `Quick
-    a_homes_answer_tells_no_account_from_no_answer]]
+  test_case "a new login's home is found again" `Quick a_new_logins_home_is_found_again]]

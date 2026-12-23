@@ -1510,13 +1510,6 @@
   masc_test_deps
   masc.embedded_config))
 
-; Focused CI gate for runtime TOML validity.
-
-(test
- (name test_runtime_config_models)
- (modules test_runtime_config_models)
- (libraries alcotest masc.runtime yojson masc.agent_core.llm_provider))
-
 ; The parser and the settings screen read a provider, model or binding number
 ; from one declaration (Runtime_number_key).
 
@@ -1525,10 +1518,7 @@
  (modules test_runtime_number_key)
  (libraries alcotest masc.runtime masc.shared_types))
 
-(test
- (name test_server_runtime_config_source)
- (modules test_server_runtime_config_source)
- (libraries masc_test_deps otoml))
+; Focused CI gate for runtime TOML validity.
 
 (test
  (name test_runtime_config_validity)
@@ -1628,13 +1618,12 @@
 ; Panel routing for official-client runtimes. Needs the full masc library
 ; (not just fusion_core) because the predicate reads Runtime/Runtime_execution.
 
-; Typed fusion settings write: one operation
-; reaches runtime.toml through the config lock, or is refused untouched.
+; A Fusion seat follows the order it names, on every road that saves the file.
 
 (test
- (name test_fusion_config_edit)
- (modules test_fusion_config_edit)
- (libraries masc_test_deps masc masc.runtime masc.fusion_core))
+ (name test_fusion_seats_follow_orders)
+ (modules test_fusion_seats_follow_orders)
+ (libraries masc_test_deps masc masc.runtime masc.fusion_core masc.keeper_registry))
 
 (test
  (name test_fusion_preset_deadline)
@@ -3334,11 +3323,6 @@
 (include stanzas/test_workspace_lease_acquisition.inc)
 (include stanzas/test_task_version_conflict_response.inc)
 
-(include stanzas/test_runtime_account_addition.inc)
-(include stanzas/test_runtime_http_provider_addition.inc)
-(include stanzas/test_runtime_account_declaration.inc)
-(include stanzas/test_runtime_account_removal.inc)
-(include stanzas/test_runtime_account_removal_setup.inc)
 (include stanzas/test_runtime_unused_account_homes.inc)
 (include stanzas/test_server_setup_unused_accounts.inc)
 (include stanzas/test_runtime_agent_core_eio_context_classify.inc)
@@ -3405,7 +3389,6 @@
 (include stanzas/test_runtime_official_client_mcp_http.inc)
 (include stanzas/test_runtime_claude_code_config.inc)
 (include stanzas/test_keeper_claude_code_runtime.inc)
-(include stanzas/test_server_dashboard_official_client_probe.inc)
 (include stanzas/test_official_client_session_store.inc)
 (include stanzas/test_official_client_claim.inc)
 (include stanzas/test_keeper_turn_bridge_turn_log.inc)
@@ -4623,7 +4606,7 @@
 
 (rule
  (alias runtest-test_install_runtime_setup)
- (deps test_install_runtime_setup.py setup_cli_fixtures.py
+ (deps test_install_runtime_setup.py
        ../scripts/install-runtime-setup.py
        ../bin/main_eio.exe (source_tree ../scripts/fixtures/release-evidence)
        ../config/runtime.toml)
@@ -4723,7 +4706,7 @@
 
 (rule
  (alias runtest-test_setup_cli)
- (deps test_setup_cli.py setup_cli_fixtures.py ../bin/main_eio.exe
+ (deps test_setup_cli.py ../bin/main_eio.exe
        hold_workspace_announcement.exe
        (source_tree ../scripts/fixtures/release-evidence))
  (action
@@ -5033,11 +5016,6 @@
   (run python3 %{dep:test_model_independent_owner.py} --binary %{dep:../bin/main_eio.exe})))
 
 (test
- (name test_model_setup_resume)
- (modules test_model_setup_resume)
- (libraries alcotest masc.runtime masc.server masc.agent_core eio eio_main))
-
-(test
  (name test_keeper_declared_roster)
  (modules test_keeper_declared_roster)
  (libraries masc_test_deps))
@@ -5139,10 +5117,6 @@
  (libraries masc.lane_addon_call_context masc masc.masc_log masc_random_id mcp_protocol alcotest eio eio_main yojson unix  masc.agent_core.digest masc.fs_compat base64))
 
 (test
- (name test_model_release_evidence)
- (modules test_model_release_evidence)
- (libraries masc.runtime alcotest yojson))
-(test
  (name test_lane_addon)
  (modules test_lane_addon)
  (libraries masc.masc_log machine_worker_fixture lane_addon_fake_engine mcp_protocol masc.machine_configuration masc_test_deps masc.patchbay masc.server masc.msx_lane masc.browser_lane eio eio_main yojson unix))
@@ -5179,11 +5153,6 @@
  (libraries masc_test_deps masc.http_client masc.sse_wire))
 
 (test
- (name test_runtime_setup_spec)
- (modules test_runtime_setup_spec)
- (libraries alcotest otoml unix yojson masc.agent_core masc.agent_core.llm_provider masc.runtime masc.string_util)
- (deps fixtures/runtime-setup-specs.json))
-(test
  (name test_server_runtime_setup_actions)
  (modules test_server_runtime_setup_actions)
  (libraries masc_test_host_access masc.toml_line_editor alcotest yojson unix eio eio_main masc.agent_core.llm_provider masc masc.auth masc.server masc.runtime masc.masc_core masc.masc_log masc.fs_compat masc.masc_process))
@@ -5197,11 +5166,6 @@
  (name test_model_catalog_thinking_control)
  (modules test_model_catalog_thinking_control)
  (libraries alcotest masc.agent_core.llm_provider))
-
-(test
- (name test_dashboard_routing_body)
- (modules test_dashboard_routing_body)
- (libraries masc_test_deps unix masc.server))
 
 (include stanzas/test_server_json_object_body.inc)
 

@@ -5,8 +5,6 @@ module Setup_actions = Server_runtime_setup_actions
 
 open Result.Syntax
 
-(* --- Removing a login --- *)
-
 let runtime_root ~base_path = Common.masc_dir_from_base_path ~base_path
 
 (* The account homes are read and removed on a system thread, as their
@@ -24,10 +22,9 @@ let refused refusal =
    | Homes.Not_a_home | Homes.Declared -> ());
   refusal_status refusal, Homes.refusal_message refusal
 
-(* The home's login key is held by a login on it, or by a check or removal
-   of it, which hold the key the same way. *)
+(* The home's login key is held by a login on it, or by a removal of it. *)
 let home_busy =
-  `Conflict, "A login, a check or a removal is running on this account home. Try again when it ends."
+  `Conflict, "A login or a removal is running on this account home. Try again when it ends."
 
 (* What the home's key is, as a login of the home binds it: the real path. A
    home that is not there has none, and is no unused home. *)
@@ -114,209 +111,39 @@ let remove_login state ~actor client ~account_id =
        | Error ((_ : Httpun.Status.t), message) -> Audit_log.Failure message));
   outcome
 
-(* --- The routes of the setup screen --- *)
-
-let respond ~status ~request reqd message =
-  Http.Response.json_value ~status ~request ~extra_headers:[ "cache-control", "no-store" ]
-    (Server_refusal.json message) reqd
-
-let answer ~request reqd json =
-  Http.Response.json_value ~request ~extra_headers:[ "cache-control", "no-store" ] json reqd
-
-let entry_json ~row_of (entry : Homes.entry) =
+let entry_json (entry : Homes.entry) =
+  let account =
+    match Runtime_account_email.read_home entry.client ~account_home:entry.home with
+    | Ok { email; plan = _; login = _ } ->
+      [ "state", `String "read"; "email", `String (Runtime_account_email.to_string email) ]
+    | Error (_ : Runtime_account_email.missing) -> [ "state", `String "not_read" ]
+  in
   `Assoc
     [ "client", `String (Homes.client_to_string entry.client)
     ; "account_id", `String entry.account_id
     ; "modified_at", `String (Time_codec.rfc3339_of_unix entry.modified)
-    ; ( "integration_id"
-      , match row_of entry.client with
-        | Some id -> `String id
-        | None -> `Null )
-    ; ( "account"
-      , Runtime_account_email.account_json
-          (Runtime_account_email.read_home entry.client ~account_home:entry.home) )
+    ; "account", `Assoc account
     ]
 
-(* The client row of each client, read from the inventory once a list. *)
-let rows_of config =
-  let codex = lazy (Setup_actions.client_row_of_config config Runtime_account_home_layout.Codex_home) in
-  let claude = lazy (Setup_actions.client_row_of_config config Runtime_account_home_layout.Claude_home) in
-  function
-  | Runtime_account_home_layout.Codex_home -> Lazy.force codex
-  | Runtime_account_home_layout.Claude_home -> Lazy.force claude
+let listed ~base_path =
+  let* config =
+    Setup_actions.config ~base_path
+    |> Result.map_error (fun error -> `Service_unavailable, Setup_actions.error_message error)
+  in
+  on_system_thread (fun () ->
+    Homes.list ~runtime_root:(runtime_root ~base_path) ~declared:(Homes.declared config))
+  |> Result.map (fun entries -> `Assoc [ "accounts", `List (List.map entry_json entries) ])
+  |> Result.map_error (fun detail -> refused (Homes.Unreadable detail))
 
 let list ~base_path request reqd =
-  let listed =
-    let* config = Setup_actions.config ~base_path
-      |> Result.map_error Server_setup_account_addition.setup_error in
-    on_system_thread (fun () ->
-      Homes.list ~runtime_root:(runtime_root ~base_path) ~declared:(Homes.declared config))
-    |> Result.map (fun entries -> config, entries)
-    |> Result.map_error (fun detail -> refused (Homes.Unreadable detail))
+  let status, json =
+    match listed ~base_path with
+    | Ok json -> `OK, json
+    | Error (status, message) -> status, Server_refusal.json message
   in
-  match listed with
-  | Ok (config, entries) ->
-    let row_of = rows_of config in
-    answer ~request reqd (`Assoc [ "accounts", `List (List.map (entry_json ~row_of) entries) ])
-  | Error (status, message) -> respond ~status ~request reqd message
-
-let parse_home body =
-  let expected = "Expected exactly client (codex or claude) and account_id." in
-  match Yojson.Safe.from_string body with
-  | exception Yojson.Json_error _ -> Error expected
-  | `Assoc fields
-    when List.sort String.compare (List.map fst fields) = [ "account_id"; "client" ] ->
-    (match List.assoc_opt "client" fields, List.assoc_opt "account_id" fields with
-     | Some (`String client), Some (`String account_id) ->
-       Option.to_result ~none:expected (Homes.client_of_string client)
-       |> Result.map (fun client -> client, account_id)
-     | _ -> Error expected)
-  | _ -> Error expected
-
-let remove state ~actor ~body request reqd =
-  let removed =
-    let* client, account_id =
-      parse_home body |> Result.map_error (fun message -> `Bad_request, message) in
-    remove_login state ~actor client ~account_id
-  in
-  match removed with
-  | Ok () -> answer ~request reqd (`Assoc [ "ok", `Bool true ])
-  | Error (status, message) -> respond ~status ~request reqd message
-
-let no_client_row =
-  `Conflict, "The setup inventory of this server has no row of this client to sign in through."
-
-let models_client : Runtime_account_home_layout.client -> Runtime_client_models.client = function
-  | Runtime_account_home_layout.Codex_home -> Runtime_client_models.Codex
-  | Runtime_account_home_layout.Claude_home -> Runtime_client_models.Claude_code
-
-let unused_home ~base_path config client ~account_id =
-  on_system_thread (fun () ->
-    Homes.unused_home ~runtime_root:(runtime_root ~base_path) ~declared:(Homes.declared config) client
-      ~account_id)
-  |> Result.map_error refused
-
-(* Whether the official client of [client] reports an account signed in on
-   [home]: [Ok false] when it answered that none is, an error when it gave no
-   answer. *)
-type ask =
-  Runtime_schema.config ->
-  Runtime_account_home_layout.client ->
-  home:string ->
-  (bool, Httpun.Status.t * string) result
-
-(* The server asks the client of the inventory row, started in the server
-   process environment. Why a client gave no answer is the operator's to
-   read in the log, as a login's is: the detail can name a path of the server
-   or hold what the client wrote to stderr. *)
-let ask_client : ask =
-  fun config client ~home ->
-  let* integration_id =
-    Option.to_result ~none:no_client_row (Setup_actions.client_row_of_config config client)
-  in
-  let* target =
-    Setup_actions.login_target_of_config config ~integration_id
-    |> Result.map_error Server_setup_account_addition.setup_error
-  in
-  let* env =
-    Option.to_result
-      ~none:(`Service_unavailable, "Checking an account needs the server process environment.")
-      (Eio_context.get_env_opt ())
-  in
-  let clock = Eio.Stdenv.clock env in
-  let mgr =
-    Posix_spawn_process_mgr.foreground_mgr ~clock ~grace_seconds:Process_eio.child_exit_grace_seconds
-  in
-  match
-    Runtime_setup_login_client.observe_home ~mgr ~clock
-      ~cwd:Eio.Path.(Eio.Stdenv.fs env / home) ~cli_path:target.spawn_path
-      ~account_request:Runtime_account_access.Operator_call client ~account_home:home
-  with
-  | Ok Runtime_setup_login_client.Signed_in -> Ok true
-  | Ok (Runtime_setup_login_client.Not_signed_in (_ : string)) -> Ok false
-  | Error detail ->
-    Log.Server.warn "The official client did not answer about the unused account home %s: %s" home
-      detail;
-    Error
-      ( `Service_unavailable
-      , "The official client gave no answer about this home. The reason is in the server log." )
-
-(* Asks, holding the home's login key, so no removal or login runs on the
-   home meanwhile. *)
-let signed_in ~ask ~base_path ~actor config client ~account_id ~home =
-  let* account_key = home_key ~runtime_root:(runtime_root ~base_path) client ~account_id in
-  match
-    Session.with_session ~workspace:base_path ~actor:(Session.Agent actor) ~account_key
-      (fun (_ : Session.t) -> Ok (ask config client ~home))
-  with
-  | Ok answer -> answer
-  | Error (_ : Session.error) -> Error home_busy
-
-let check state ~actor ~body request reqd =
-  let base_path = (Mcp_server.workspace_config state).Workspace.base_path in
-  let checked =
-    let* client, account_id =
-      parse_home body |> Result.map_error (fun message -> `Bad_request, message) in
-    let* config = Setup_actions.config ~base_path
-      |> Result.map_error Server_setup_account_addition.setup_error in
-    let* home = unused_home ~base_path config client ~account_id in
-    signed_in ~ask:ask_client ~base_path ~actor config client ~account_id ~home
-  in
-  match checked with
-  | Ok confirmed -> answer ~request reqd (`Assoc [ "authenticated", `Bool confirmed ])
-  | Error (status, message) -> respond ~status ~request reqd message
-
-let parse_addition body =
-  let expected =
-    "Expected exactly client (codex or claude), account_id and models, a list of model ids." in
-  match Yojson.Safe.from_string body with
-  | exception Yojson.Json_error _ -> Error expected
-  | `Assoc fields
-    when List.sort String.compare (List.map fst fields) = [ "account_id"; "client"; "models" ] ->
-    (match List.assoc_opt "client" fields, List.assoc_opt "account_id" fields,
-           List.assoc_opt "models" fields with
-     | Some (`String client), Some (`String account_id), Some (`List models) ->
-       let* client = Option.to_result ~none:expected (Homes.client_of_string client) in
-       let* models =
-         List.fold_right (fun model acc ->
-             let* ids = acc in
-             match model with
-             | `String id -> Ok (id :: ids)
-             | _ -> Error expected)
-           models (Ok [])
-       in
-       Ok (client, account_id, models)
-     | _ -> Error expected)
-  | _ -> Error expected
-
-let not_signed_in =
-  `Conflict, "The official client did not confirm an account signed in on this home."
-
-(* The home and its addition, when the client confirms an account signed in
-   there. The models are checked first, so a wrong list is refused before the
-   client is started. *)
-let prepare_addition ~ask ~base_path ~actor body =
-  let* client, account_id, models =
-    parse_addition body |> Result.map_error (fun message -> `Bad_request, message) in
-  let* config = Setup_actions.config ~base_path
-    |> Result.map_error Server_setup_account_addition.setup_error in
-  let* home = unused_home ~base_path config client ~account_id in
-  let* addition = Server_setup_account_addition.prepare (models_client client) ~account_home:home models in
-  let* confirmed = signed_in ~ask ~base_path ~actor config client ~account_id ~home in
-  let* () = if confirmed then Ok () else Error not_signed_in in
-  Ok (home, addition)
-
-let add state ~actor ~body request reqd =
-  let base_path = (Mcp_server.workspace_config state).Workspace.base_path in
-  match prepare_addition ~ask:ask_client ~base_path ~actor body with
-  | Error (status, message) -> Server_setup_account_addition.refuse ~status ~request reqd message
-  | Ok (account_home, addition) ->
-    Server_setup_account_addition.commit state ~actor ~body ~account_home addition request reqd
+  Http.Response.json_value ~status ~request ~extra_headers:[ "cache-control", "no-store" ] json reqd
 
 module For_testing = struct
   let remove_home = remove_home
-
-  let prepare_addition ~ask ~base_path ~actor body =
-    prepare_addition ~ask:(fun (_ : Runtime_schema.config) client ~home -> ask client ~home) ~base_path
-      ~actor body
+  let listed = listed
 end

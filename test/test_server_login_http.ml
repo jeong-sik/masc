@@ -7179,11 +7179,11 @@ let play_events_sse_binding_revocation_and_expiry () =
           (Play_events.multi_account_binding_active ~binding:(Masc.Auth_gate.Session admin_sid))))))
 ;;
 
-let local_operator_setup_resume_config_directory_authorization () =
+let local_operator_session_is_told_apart_and_issues_an_mcp_pat () =
   (* The process has one Board store, and [create_state_eio] binds it to the
      first BasePath it opens. A second root in the same process is refused
-     (#47388). Each check below opens its own root and deletes it on the way
-     out, so each one starts and ends with no Board store bound. *)
+     (#47388). The check that opens a root of its own deletes it on the way
+     out, so it starts and ends with no Board store bound. *)
   let with_unbound_board f =
     Fun.protect ~finally:Masc.Board.reset_global_for_test
     @@ fun () ->
@@ -7195,65 +7195,28 @@ let local_operator_setup_resume_config_directory_authorization () =
   in
   let check_oauth_admin_refused () =
     with_installation (fun t ->
-      with_unbound_board @@ fun () ->
-      Eio.Switch.run (fun sw ->
-        let clock = Eio.Stdenv.clock t.env in
-        let mono_clock = Eio.Stdenv.mono_clock t.env in
-        let net = Eio.Stdenv.net t.env in
-        Eio_context.with_test_env ~net ~clock ~mono_clock ~sw (fun () ->
-          let state =
-            Masc.Mcp_server_eio.create_state_eio
-              ~sw
-              ~proc_mgr:(Eio.Stdenv.process_mgr t.env)
-              ~fs:(Eio.Stdenv.fs t.env)
-              ~clock
-              ~mono_clock
-              ~net
-              ~base_path:t.base
-          in
-          ignore (Masc.Workspace.init (Masc.Mcp_server.workspace_config state) ~agent_name:None);
-          with_unified_router ~t ~sw ~state (fun router ->
-            let admin = fresh_browser () in
-            Alcotest.(check int)
-              "OAuth Admin signs in"
-              200
-              (sign_in ~fields:[ "invite", admin_token ] t admin ~user_id:901).status;
-            let admin_csrf = csrf_of t admin in
-            let admin_uid = user_of t admin in
-            let trusted_snap =
-              match Z.read t.routes.R.zone with
-              | Ok trusted -> (trusted :> Z.snapshot).Z.state
-              | Error err -> Alcotest.fail (Z.uncertain_to_string err)
-            in
-            let oauth_caller =
-              { Masc.Auth_gate.principal = Principal.Human admin_uid
-              ; binding = Masc.Auth_gate.Session (get_ok (Session_id.of_string "oauth-admin-sess"))
-              ; pat_binding = Pat_binding.Not_pat
-              ; role = Masc_domain.Admin
-              ; narrowing = Auth.Unnarrowed
-              }
-            in
-            Alcotest.(check bool)
-              "GitHub OAuth Admin is not the local operator session"
-              false
-              (Server_auth_context.is_local_operator_session ~state:trusted_snap oauth_caller);
-            let reply =
-              send
-                admin
-                router
-                ~meth:"POST"
-                ~path:"/api/v1/runtime/setup/resume"
-                ~headers:(("Content-Type", "application/json") :: changing ~csrf:admin_csrf ())
-                ~body:{|{"expected_config_directory":"/tmp/nonexistent-config-dir"}|}
-            in
-            Alcotest.(check int)
-              ("OAuth Admin cannot confirm the configuration directory: " ^ reply.body)
-              403
-              reply.status;
-            Alcotest.(check bool)
-              "403 names local Setup operator"
-              true
-              (contains ~sub:"Only the local Setup operator" reply.body)))))
+      let admin = fresh_browser () in
+      Alcotest.(check int)
+        "OAuth Admin signs in"
+        200
+        (sign_in ~fields:[ "invite", admin_token ] t admin ~user_id:901).status;
+      let trusted_snap =
+        match Z.read t.routes.R.zone with
+        | Ok trusted -> (trusted :> Z.snapshot).Z.state
+        | Error err -> Alcotest.fail (Z.uncertain_to_string err)
+      in
+      let oauth_caller =
+        { Masc.Auth_gate.principal = Principal.Human (user_of t admin)
+        ; binding = Masc.Auth_gate.Session (get_ok (Session_id.of_string "oauth-admin-sess"))
+        ; pat_binding = Pat_binding.Not_pat
+        ; role = Masc_domain.Admin
+        ; narrowing = Auth.Unnarrowed
+        }
+      in
+      Alcotest.(check bool)
+        "GitHub OAuth Admin is not the local operator session"
+        false
+        (Server_auth_context.is_local_operator_session ~state:trusted_snap oauth_caller))
   in
   let check_local_operator_allowed () =
     Eio_main.run (fun env ->
@@ -7401,24 +7364,6 @@ let local_operator_setup_resume_config_directory_authorization () =
                   { cookies = [ Q.session_cookie, Authz_browser_session.Cookie.to_value local_cookie ] }
                 in
                 let local_csrf = Authz_browser_session.csrf_token local_cookie in
-                let mismatch =
-                  send
-                    local_browser
-                    router
-                    ~meth:"POST"
-                    ~path:"/api/v1/runtime/setup/resume"
-                    ~headers:(("Content-Type", "application/json") :: changing ~csrf:local_csrf ())
-                    ~body:{|{"expected_config_directory":"/tmp/nonexistent-config-dir"}|}
-                in
-                Alcotest.(check int)
-                  ("Local_operator session passes auth check and gets 409 on a mismatched configuration directory: "
-                   ^ mismatch.body)
-                  409
-                  mismatch.status;
-                Alcotest.(check bool)
-                  "409 reports different configuration directory"
-                  true
-                  (contains ~sub:"a different configuration directory" mismatch.body);
                 let pat_reply =
                   send
                     local_browser
@@ -7918,9 +7863,9 @@ let () =
             `Quick
             play_events_sse_binding_revocation_and_expiry
         ; Alcotest.test_case
-            "local-operator setup resume configuration directory authorization and MCP PAT issuance"
+            "the local operator's session is told apart and issues an MCP PAT"
             `Quick
-            local_operator_setup_resume_config_directory_authorization
+            local_operator_session_is_told_apart_and_issues_an_mcp_pat
         ; Alcotest.test_case
             "hub Keeper events reach only the people who may read that Keeper"
             `Quick

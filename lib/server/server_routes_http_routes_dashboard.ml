@@ -11,7 +11,6 @@ open Server_routes_http_keeper_stream
 
 include Server_routes_http_routes_dashboard_setup
 
-module Official_client_probe = Server_dashboard_official_client_probe
 module Keeper_api_types = Server_dashboard_http_keeper_api_types
 
 let config_cache_ttl_s = Server_dashboard_http_core_cache.config_cache_ttl_s
@@ -30,27 +29,6 @@ let respond_dashboard_ok ?request reqd =
   Http.Response.json_value ?request ~compress:true
     (`Assoc [ ("ok", `Bool true) ])
     reqd
-
-let respond_official_client_probe_result request reqd = function
-  | Ok json -> Http.Response.json_value ~compress:true ~request json reqd
-  | Error
-      ({ Official_client_probe.kind; code; message } : Official_client_probe.error) ->
-    let status =
-      match kind with
-      | Bad_request -> `Bad_request
-      | Not_found -> `Not_found
-      | Service_unavailable -> `Service_unavailable
-    in
-    Http.Response.json_value
-      ~status
-      ~request
-      (`Assoc
-        [ "schema", `String "masc.dashboard.official-client-probe.error.v1"
-        ; "ok", `Bool false
-        ; "error_code", `String code
-        ; "error", `String message
-        ])
-      reqd
 
 let execute_output_keeper ~prefix path =
   match Server_utils.extract_path_param ~prefix path with
@@ -381,8 +359,7 @@ let add_routes ~sw ~clock router =
   (* Single resolved-runtime document (bugs #14/#15/#36): effective
      max-context + source per runtime, configured lanes, and the full
      keeper fleet joined against [runtime.assignments] with the
-     [runtime].default rider made explicit. Read-only projection, same
-     public-read posture as Query.runtimeDefaults. *)
+     [runtime].default rider made explicit. Read-only projection. *)
   |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/runtime/resolved" (fun state req reqd ->
          let json =
            Server_dashboard_runtime_resolved_json.build
@@ -432,13 +409,6 @@ let add_routes ~sw ~clock router =
            Http.Response.json_value ~status ~request:req
              (`Assoc [ Server_refusal.code_field code; "error", `String "observer generation unavailable" ])
              reqd)
-  |> Server_route.post (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/runtime/official-client/probe" (fun state _agent_name req reqd ->
-           Http.Request.read_body_async reqd (fun body ->
-             let base_path = (Mcp_server.workspace_config state).base_path in
-             respond_official_client_probe_result
-               req
-               reqd
-               (Official_client_probe.probe_body ~base_path ~body)))
   |> Server_routes_http_routes_skills.add_routes
   |> Server_route.get (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/async-requests" (fun state _agent_name req reqd ->
            Http.Response.json_value

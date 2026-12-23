@@ -76,16 +76,26 @@ let official_client : Runtime_service.t -> Runtime_official_cli_install.client o
 
 type operator_refusal = Inherited_home | Unsupported_connection
 
+(* A client writes a sign-in where it keeps its own login. An account given a
+   credential of its own runs on something else, unless that is the very file
+   agy keeps its login in. *)
+let runs_on_its_clients_login (provider : Runtime_schema.provider) client =
+  match provider.credentials, client with
+  | None, (Codex | Claude | Mistral_vibe | Kimi_code | Antigravity_acp) -> true
+  | Some (File path), Antigravity_acp ->
+    (match Sys.getenv_opt "HOME" with
+     | None -> false
+     | Some home -> String.equal path (Runtime_acp_profile.antigravity_host_credential ~home))
+  | Some (File _), (Codex | Claude | Mistral_vibe | Kimi_code)
+  | Some (Env _ | Inline _), (Codex | Claude | Mistral_vibe | Kimi_code | Antigravity_acp) -> false
+
 let operator_account ~declared client =
-  let allowed (provider : Runtime_schema.provider) =
-    match Runtime_setup_spec.choice_of_provider provider with
-    | Some choice ->
-      of_choice choice = Some client
-      && Runtime_setup_spec.supports_official_login ~credentials:provider.credentials choice
-    | None -> false
+  let signs_in_there (provider : Runtime_schema.provider) =
+    of_service (Runtime_schema.service_of_provider provider) = Some client
+    && runs_on_its_clients_login provider client
   in
   match declared, client with
-  | Some provider, _ when not (allowed provider) -> Error Unsupported_connection
+  | Some provider, _ when not (signs_in_there provider) -> Error Unsupported_connection
   | Some { Runtime_schema.account_home = Some home; _ }, (Claude | Codex) ->
     Ok (Declared_home home)
   | Some { Runtime_schema.account_home = None; _ }, (Claude | Codex) ->
@@ -239,58 +249,32 @@ let authorize ~account_request ~client ~account_home =
   Runtime_account_access.authorize account_request (Runtime_account_access.seal captured)
   |> Result.map_error Runtime_account_access.refusal_to_string
 
-type home_account =
-  | Signed_in
-  | Not_signed_in of string
-
-(* Subscription_required is the client's own answer that no account is
-   signed in; every other error means the answer never came. *)
-let codex_account : (Runtime_codex_app_server.probe_result, Runtime_codex_app_server.error) result -> _ =
-  function
-  | Ok { subscription = Runtime_codex_app_server.Chatgpt _ | Api_key; user_agent = _ } -> Ok Signed_in
+(* A login is complete only on an account the client signs in to. *)
+let codex_signed_in :
+    (Runtime_codex_app_server.probe_result, Runtime_codex_app_server.error) result ->
+    (observation, string) result = function
+  | Ok { subscription = Chatgpt _ | Api_key; user_agent = _ } -> Ok Authenticated
   | Ok { subscription = Provider_managed | Amazon_bedrock; user_agent = _ } ->
-    Ok (Not_signed_in "Codex did not report authentication for this selected login account.")
-  | Error (Runtime_codex_app_server.Subscription_required _ as error) ->
-    Ok (Not_signed_in (Runtime_codex_app_server.error_to_string error))
-  | Error
-      (( Invalid_config _ | Spawn_refused _ | Reasoning_effort_admission_failed _
-       | Thread_not_isolated | Turn_input_write_failed _ | Protocol_error _ | Rpc_error _
-       | Account_read_failed _ | Unsupported_server_request _ | Context_window_exceeded _
-       | Turn_failed _ | Stopped_by_host _ | Turn_interrupted | Runtime_shutting_down
-       | Process_exited _ | Timeout _ ) as error) ->
-    Error (Runtime_codex_app_server.error_to_string error)
+    Error "Codex did not report authentication for this selected login account."
+  | Error error -> Error (Runtime_codex_app_server.error_to_string error)
 
-let claude_account : (Runtime_claude_code.subscription, Runtime_claude_code.error) result -> _ =
-  function
-  | Ok { Runtime_claude_code.authentication = Claude_ai | Api_key | OAuth_token; _ } -> Ok Signed_in
-  | Ok { Runtime_claude_code.authentication = Third_party; _ } ->
-    Ok (Not_signed_in "Claude did not report authentication for this selected login account.")
-  | Error (Runtime_claude_code.Subscription_required _ as error) ->
-    Ok (Not_signed_in (Runtime_claude_code.error_to_string error))
-  | Error
-      (( Invalid_config _ | Spawn_refused _ | Protocol_error _ | Unsupported_control_request _
-       | Turn_transport_interrupted _ | Context_window_exceeded _ | Turn_failed _
-       | Turn_failed_with_observation _ | Startup_refused _ | Stopped_by_host _ | Quota_blocked _
-       | Process_exited _ | Unhandled_exception _ | Timeout _ ) as error) ->
-    Error (Runtime_claude_code.error_to_string error)
-
-let observe_home ~mgr ~clock ~cwd ~cli_path ~account_request client ~account_home =
-  match client with
-  | Codex_home ->
-    let* account = authorize ~account_request ~client:Codex ~account_home in
-    let config = { (Runtime_codex_app_server.default_config ()) with cli_path } in
-    codex_account (Runtime_codex_app_server.probe_subscription ~mgr ~clock ~cwd ~account config)
-  | Claude_home ->
-    let* account = authorize ~account_request ~client:Claude_code ~account_home in
-    let config = { (Runtime_claude_code.default_config ~cwd:account_home) with cli_path } in
-    claude_account (Runtime_claude_code.probe_subscription ~mgr ~clock ~cwd ~account config)
+let claude_signed_in :
+    (Runtime_claude_code.subscription, Runtime_claude_code.error) result ->
+    (observation, string) result = function
+  | Ok { authentication = Claude_ai | Api_key | OAuth_token; _ } -> Ok Authenticated
+  | Ok { authentication = Third_party; _ } ->
+    Error "Claude did not report authentication for this selected login account."
+  | Error error -> Error (Runtime_claude_code.error_to_string error)
 
 let observe ~mgr ~clock ~cwd ~cli_path ~account_request t = match t.login with
-  | Native {client; account_home} ->
-    (* A login is complete only on an account the client signs in to. *)
-    (match observe_home ~mgr ~clock ~cwd ~cli_path ~account_request client ~account_home with
-     | Ok Signed_in -> Ok Authenticated
-     | Ok (Not_signed_in detail) | Error detail -> Error detail)
+  | Native { client = Codex_home; account_home } ->
+    let* account = authorize ~account_request ~client:Codex ~account_home in
+    let config = { (Runtime_codex_app_server.default_config ()) with cli_path } in
+    codex_signed_in (Runtime_codex_app_server.probe_subscription ~mgr ~clock ~cwd ~account config)
+  | Native { client = Claude_home; account_home } ->
+    let* account = authorize ~account_request ~client:Claude_code ~account_home in
+    let config = { (Runtime_claude_code.default_config ~cwd:account_home) with cli_path } in
+    claude_signed_in (Runtime_claude_code.probe_subscription ~mgr ~clock ~cwd ~account config)
   | Acp_keyring { driver; host = _ } ->
     let install_client = Runtime_acp_client.install_client_of_driver driver in
     let* spawn_path =

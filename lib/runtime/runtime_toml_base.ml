@@ -167,7 +167,6 @@ type editor_protocol = Runtime_protocol.editor_protocol =
   }
 
 let editor_protocols = Runtime_protocol.editor_protocols
-let api_format_of_protocol = Runtime_protocol.api_format_of_protocol
 
 (* --- Transport extraction --- *)
 

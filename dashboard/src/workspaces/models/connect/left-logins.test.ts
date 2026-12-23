@@ -14,7 +14,7 @@ import type { Connections, Found } from './connections-read'
 import { LeftLogins } from './left-logins'
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
-const folder = (client: string, id: string, account: object) => ({ client, account_id: id, modified_at: '2026-12-01T03:00:00Z', integration_id: null, account })
+const folder = (client: string, id: string, account: object) => ({ client, account_id: id, modified_at: '2026-12-01T03:00:00Z', account })
 const UNREAD = { state: 'not_read', cause: 'source_unavailable' }
 const offered: Found = { service: 'codex', label: 'Codex', way: { kind: 'kept_login', id: 'k1' }, login: 'ada@example.test', sameLoginAs: [] }
 

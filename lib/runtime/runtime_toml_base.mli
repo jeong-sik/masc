@@ -85,9 +85,6 @@ type editor_protocol = Runtime_protocol.editor_protocol =
 
 val editor_protocols : editor_protocol list
 
-val api_format_of_protocol :
-  string -> (Runtime_schema.api_format, string) result
-
 val transport_of_provider :
   path:string ->
   Otoml.t -> string -> (Runtime_schema.transport, parse_error list) result

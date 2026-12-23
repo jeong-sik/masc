@@ -135,27 +135,6 @@ let test_parsed_input_does_not_overwrite_duplicate_keys () =
     | Ok _ -> fail "duplicate parsed key silently overwrote a declaration")
     [Otoml.TomlTable ["media_readers",Otoml.TomlArray [duplicate_row]];duplicate_top]
 
-let test_original_source_and_captured_rows_survive_new_reading () =
-  let first_text = row () ^ runtime_source ^ "\n[keeper]\ninstructions = 'original instruction'\n" in
-  let first = Server_runtime_config_source.prepare first_text in
-  let captured = (config first.runtime).Runtime_schema.media_readers in
-  let second_text = row ~replace:["command","\"different-command\"";"revision","\"r2\""] () ^ runtime_source in
-  let second = Server_runtime_config_source.prepare second_text in
-  let current = (config second.runtime).Runtime_schema.media_readers in
-  check string "original source remains exact" first_text first.source_text;
-  check bool "old immutable declaration list is unchanged" true
-    (captured = declarations first_text);
-  check bool "changed source cannot reuse the previous declaration list" false (current=captured);
-  (match first.keeper with
-   | Ok document -> check (option string) "Keeper projection remains independent"
-       (Some "original instruction") (Keeper_toml_loader.toml_string_opt document "keeper.instructions")
-   | Error detail -> fail detail);
-  let malformed = row ~replace:["adapter","\"unknown\""] () ^ runtime_source in
-  let failed = Server_runtime_config_source.prepare malformed in
-  check bool "Runtime error is not an empty successful config" true (Result.is_error failed.runtime);
-  check string "invalid source remains available for repair" malformed failed.source_text;
-  check bool "failed reading does not mutate old capture" true (captured=declarations first_text)
-
 let () = run "runtime media reader declarations"
   ["declaration input",[
     test_case "absent, empty and overlapping declarations" `Quick test_absent_empty_and_overlapping_rows;
@@ -163,5 +142,4 @@ let () = run "runtime media reader declarations"
     test_case "strict field validation" `Quick test_invalid_fields_are_rejected;
     test_case "section shape and provider namespace" `Quick test_section_shape_and_namespace_are_owned;
     test_case "duplicate parsed keys cannot overwrite" `Quick test_parsed_input_does_not_overwrite_duplicate_keys;
-    test_case "source observations retain immutable rows" `Quick test_original_source_and_captured_rows_survive_new_reading;
   ]]

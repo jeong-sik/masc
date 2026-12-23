@@ -10,8 +10,6 @@ type subscription =
   | Provider_managed
   | Amazon_bedrock
 
-val authentication_to_string : subscription -> string
-
 type probe_result =
   { subscription : subscription
   ; user_agent : string option

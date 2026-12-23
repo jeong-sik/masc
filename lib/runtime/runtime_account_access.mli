@@ -88,7 +88,7 @@ val claude_quota_scope :
 
 val claude_quota_scope_of_location :
   home:string -> key_file:string option -> Runtime_quota_window.scope
-(** Project a Claude Code declaration for Setup without reading its key.
+(** Project a Claude Code declaration without reading its key.
     Homes in the reserved person namespace retain their private home scope. *)
 
 (** Whether two sealed accounts represent the same capture or person account
@@ -604,9 +604,6 @@ val api_admission_allowances
   -> ( Llm_provider.Provider_admission.published_allowances
      , Llm_provider.Provider_admission.allowance_disagreement list )
      result
-
-val same_api_admission_endpoint : api_sealed -> api_sealed -> bool
-(** Whether the HTTP bindings share the provider admission scheduler. *)
 
 (** The host binding's admission snapshot. A person template has no authorized key to query. *)
 val api_admission_snapshot : api_sealed -> Llm_provider.Slot_scheduler.snapshot option

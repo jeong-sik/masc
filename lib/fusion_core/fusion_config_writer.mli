@@ -35,8 +35,6 @@
     preset 으로 읽는다. *)
 
 type error =
-  | Preset_absent of string
-  | Preset_exists of string
   | Unaddressable_preset of string
       (** preset 이 자기 표 머리 없이 (점 키나 인라인 표로) 적혔거나, 그 preset 의 키나
           하위 표가 구역 밖에 있거나, 본문에 [panels]/[judges] 가 인라인 배열로
@@ -44,8 +42,7 @@ type error =
           않거나, 구역 안에 panels/judges 가 아닌 하위 표가 있다. 줄 편집으로는
           안전하게 고칠 수 없다. *)
   | Unaddressable_settings
-      (** [fusion] 이 [\[fusion\]] 표 머리 없이 (루트의 점 키, 인라인 표, 스칼라로)
-          적혀 있다. *)
+      (** [fusion] 이 표가 아니라 인라인 표나 스칼라로 적혀 있다. *)
   | Unreadable of string
       (** 파일이 TOML 로 읽히지 않는다. payload 는 파서의 문장이다. *)
 
@@ -59,18 +56,3 @@ val upsert_preset
     가운데 마지막 구역 뒤에 새로 만든다. [fusion] 표가 하나도 없으면 파일 끝에
     만든다. 검증된 preset 만 받는다. 항목을 알아보는 라벨·경로가 겹치지 않는다는 것을
     검증이 보장한다. *)
-
-val delete_preset : string -> name:string -> (string, error) result
-(** preset 구역과, 그 머리 바로 위에 빈 줄 없이 붙은 주석을 지운다. 그 주석은 이
-    preset 에 대한 설명이라 preset 없이 남으면 틀린 문장이 된다. *)
-
-val rename_preset : string -> from:string -> target:string -> (string, error) result
-(** preset 표와 하위 항목의 머리를 [target] 으로 바꾼다. 본문, 주석, 머리 끝 주석은
-    그대로다. *)
-
-type settings = { enabled : bool }
-
-val set_settings : string -> settings -> (string, error) result
-(** [\[fusion\]] 표의 [enabled] 를 preset 과 같은 규칙으로 쓴다. 값이 그대로면 줄이
-    그대로고, 없던 키는 표의 마지막 키 뒤에 붙는다. [\[fusion\]] 표가 없으면 첫
-    [fusion] 하위 표 앞에, 그것도 없으면 파일 끝에 만든다. *)

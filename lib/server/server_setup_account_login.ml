@@ -23,7 +23,7 @@ let parse_terminal_size = function
 (* Whom a login signs in. *)
 type subject =
   | Row of { integration_id : string; expected_scope_id : string option }
-    (** The account a row of the setup inventory stands for. *)
+    (** The account runtime.toml declares under this id. *)
   | New_account of Runtime_service.t
     (** An account of a model service that no provider declares yet, whatever
         the names the declared ones have. *)
@@ -122,7 +122,7 @@ let person_runtime_root person ~base_path = runtime_root_of ~base_path (Person p
 let ambient_home_refused =
   "This connection declares no account-home, so it uses the sign-in of the user \
    who runs the server. That user signs in with the client at a terminal of this \
-   machine. To add an account, log in through the client's own row."
+   machine. To add an account, connect a new one."
 
 (* The host store of an ACP client holds one login, so a login of a new account
    would sign the one that is connected in as somebody else. *)
@@ -142,29 +142,26 @@ let one_login_refused (holder : Runtime_schema.provider) =
    runtime.toml declares is the account of that provider: the home it
    declares, or the host store of an ACP client. A provider that declares no
    home uses the sign-in of the server's user, which this login does not
-   change. A login through a client row of the inventory, which no provider
-   declares, makes a new account. A person always makes a new account. *)
+   change. A person always makes a new account. *)
 let account_of owner (config : Runtime_schema.config) subject client =
-  match owner with
-  | Operator _ ->
-    let declared = match subject with
-      | Row { integration_id; expected_scope_id = _ } ->
-        Runtime_schema.provider_of_id config integration_id
-      | New_account _ -> None in
-    let* account =
-      Client.operator_account ~declared client
-      |> Result.map_error (function
-        | Client.Inherited_home -> ambient_home_refused
-        | Client.Unsupported_connection ->
-          Server_runtime_setup_actions.error_message Unsupported_connection) in
-    (match declared, account with
-     | None, Client.Host_store ->
-       (match account_on_the_one_login config client with
-        | Some holder -> Error (one_login_refused holder)
-        | None -> Ok account)
-     | None, (New_home | Declared_home _)
-     | Some _, (New_home | Declared_home _ | Host_store) -> Ok account)
-  | Person _ ->
+  let operator_account declared =
+    Client.operator_account ~declared client
+    |> Result.map_error (function
+      | Client.Inherited_home -> ambient_home_refused
+      | Client.Unsupported_connection ->
+        Server_runtime_setup_actions.error_message Unsupported_connection)
+  in
+  match owner, subject with
+  | Operator _, Row { integration_id; expected_scope_id = _ } ->
+    (match Runtime_schema.provider_of_id config integration_id with
+     | None -> Error (Server_runtime_setup_actions.error_message Invalid_request)
+     | Some _ as declared -> operator_account declared)
+  | Operator _, New_account _ ->
+    let* account = operator_account None in
+    (match account, account_on_the_one_login config client with
+     | Client.Host_store, Some holder -> Error (one_login_refused holder)
+     | Client.Host_store, None | (New_home | Declared_home _), (None | Some _) -> Ok account)
+  | Person _, (Row _ | New_account _) ->
     match client with
     | Client.Codex | Client.Claude -> Ok Client.New_home
     | Client.Mistral_vibe | Client.Kimi_code | Client.Antigravity_acp -> Ok Client.Host_store
@@ -227,17 +224,16 @@ let auth_hint_sender request ~login_id ~send =
       send event payload)
   | Some _ | None -> None
 
-(* The account of a row, as the runtimes on it name it. A client row, which
-   no provider declares, has none. *)
+(* The account of a row, as the runtimes on it name it. *)
 let account_of_row (config : Runtime_schema.config) ~integration_id =
   Option.bind (Runtime_schema.provider_of_id config integration_id)
-    Runtime_wizard_inventory.account_scope
+    Runtime_credential_selection.account_scope
 
 (* An operator's login through a provider's row replaces the credential in the
    home that row names. Once the client reports the account signed in, a
    refusal of the replaced credential no longer blocks it. Signing in says
    nothing about credits or a usage window, so those refusals wait for an
-   answered call. A person's login and a login through a client row make a new
+   answered call. A person's login and a login of a new account make a new
    home, and an ACP client reports no account. *)
 let note_signed_in owner config subject ~asked_at (observed : Client.observation) =
   match owner, subject, observed with

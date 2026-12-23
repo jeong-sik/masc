@@ -1,17 +1,4 @@
-open Result.Syntax
-module Catalog = Llm_provider.Model_catalog
-module Snapshot = Llm_provider.Catalog_snapshot
-module Capabilities = Llm_provider.Capabilities
 module Catalog_binding = Agent_core.Provider_runtime_binding
-
-type row =
-  { id : string
-  ; max_context : int option
-  ; supports_tools : bool
-  ; supports_image_input : bool option
-  ; supports_image_output : bool
-  ; supports_streaming : bool
-  }
 
 let choice_of_catalog_kind :
     Llm_provider.Provider_config.provider_kind -> Runtime_setup_spec.choice = function
@@ -67,47 +54,4 @@ let matches_http (provider : Runtime_schema.provider)
           ~request_path:binding.request_path
       in
       configured_kind = binding.kind && String.equal configured_path expected_path)
-;;
-
-let project (provider : Catalog_binding.t) =
-  let snapshot = provider.declarations in
-  let reference = Catalog.Declared_provider provider.id in
-  let* catalog =
-    match Snapshot.model_catalog_for_provider snapshot reference with
-    | Some catalog -> Ok catalog
-    | None -> Error (Printf.sprintf "No model catalog was admitted for %S." provider.id)
-  in
-  let project (entry : Catalog.model_entry) =
-    let id = Llm_provider.Model_identifiers.Model_id.to_string entry.model_id in
-    let row (caps : Capabilities.capabilities) =
-      match caps.task with
-      | Some (_ : Capabilities.task) -> None
-      | None ->
-        Some
-          { id
-          ; max_context =
-              (match entry.max_context_tokens with
-               | Some window when window > 0 -> Some window
-               | Some _ | None -> None)
-          ; supports_tools = caps.supports_tools
-          ; supports_image_input = Capabilities.declared_image_input_for_provider_model
-              ~catalog ~wire:(Some provider.kind) ~provider:reference ~model_id:entry.model_id
-          ; supports_image_output = Capabilities.supports_image_output caps
-          ; supports_streaming = caps.supports_native_streaming }
-    in
-    Capabilities.resolve_snapshot_request_policy
-      ~snapshot ~wire:provider.kind ~provider_id:provider.id ~model_id:id
-    |> Capabilities.request_policy_capabilities
-    |> Fun.flip Option.bind row
-  in
-  Ok (List.filter_map project (Catalog.model_entries_for_provider catalog ~provider:reference))
-;;
-
-let rows_for provider = project provider
-
-let rows ~declarations provider_id =
-  Catalog_binding.all_from_declarations declarations
-  |> List.find_opt (fun (provider : Catalog_binding.t) -> String.equal provider.id provider_id)
-  |> Option.to_result ~none:(Printf.sprintf "the catalog lists no provider %S" provider_id)
-  |> Fun.flip Result.bind project
 ;;

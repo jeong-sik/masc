@@ -40,10 +40,12 @@ type t =
 type file =
   { services : t list
   ; own_server : Otoml.t
+  ; names : (string * string) list
   }
 
 let services_key = "services"
 let own_server_key = "own-server"
+let names_key = "names"
 let label_key = "label"
 let billing_key = "billing"
 let variable_key = "key-variable"
@@ -188,9 +190,21 @@ let service (name, table) =
   Ok { service; label; way; first_step; models; account }
 ;;
 
+let names fields =
+  match List.assoc_opt names_key fields with
+  | None -> Ok []
+  | Some table ->
+    let* rows = table_fields ~path:names_key ~what:"the names" table in
+    partition_results
+      (List.map
+         (fun (service, (_ : Otoml.t)) ->
+            Result.map (fun label -> service, label) (text ~path:names_key table service))
+         rows)
+;;
+
 let file toml =
   let* fields = table_fields ~path:"" ~what:"the file" toml in
-  let* () = only_keys ~path:"" [ services_key; own_server_key ] fields in
+  let* () = only_keys ~path:"" [ services_key; own_server_key; names_key ] fields in
   let table key =
     List.assoc_opt key fields
     |> Option.to_result ~none:(error key "is missing")
@@ -201,7 +215,8 @@ let file toml =
   let* own = table own_server_key in
   let* () = only_keys ~path:own_server_key [ account_key ] own in
   let* own_server = account ~path:own_server_key own in
-  Ok { services; own_server }
+  let* names = names fields in
+  Ok { services; own_server; names }
 ;;
 
 let of_string content =
@@ -238,6 +253,15 @@ let shipped () =
 
 let find service =
   List.find_opt (fun row -> Runtime_service.equal row.service service) (shipped ()).services
+;;
+
+let label service =
+  match find service, Runtime_service.label service with
+  | Some row, (Some _ | None) -> row.label
+  | None, Some label -> label
+  | None, None ->
+    let name = Runtime_service.name service in
+    Option.value (List.assoc_opt name (shipped ()).names) ~default:name
 ;;
 
 let antigravity_pools () =

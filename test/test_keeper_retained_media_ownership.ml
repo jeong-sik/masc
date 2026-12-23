@@ -212,7 +212,7 @@ let test_only_a_result_that_names_a_file_leaves_a_copy () = with_fixture (fun fi
     | names -> Array.length names
     | exception Sys_error _ -> 0
   in
-  let deliver invocation_index ~content =
+  let deliver ?(arguments = `Assoc []) invocation_index ~content =
     let response =
       require
         (Outbox.host_response producer ~min_result_bytes:Tool_blob_store.max_served_bytes
@@ -221,7 +221,7 @@ let test_only_a_result_that_names_a_file_leaves_a_copy () = with_fixture (fun fi
     require
       (Outbox.retain_host_result producer ~invocation_index
          ~call_id:(Printf.sprintf "text-%d" invocation_index) ~tool_name:"Read"
-         ~arguments:(Outbox.Known (`Assoc [])) ~response);
+         ~arguments:(Outbox.Known arguments) ~response);
     require
       (Outbox.acknowledge
          (require (Outbox.load ~base_path ~keeper_name ~viewer:Outbox.Unowned_only)))
@@ -232,11 +232,16 @@ let test_only_a_result_that_names_a_file_leaves_a_copy () = with_fixture (fun fi
   check int "a result of text alone" 1 (copies ());
   deliver 2 ~content:("saved as /api/v1/attachments/att_" ^ String.make 64 'a');
   check int "a result that names an attachment" 2 (copies ());
+  deliver 3 ~content:"seen"
+    ~arguments:(`Assoc [ "image", `String ("att_" ^ String.make 64 'b') ]);
+  check int "a call that names one in its arguments" 3 (copies ());
+  deliver 4 ~content:"[masc:blob sha256=cut";
+  check int "a result with a marker cut short" 4 (copies ());
   let report =
     Blob.put_durable_reuse (Blob.create ~base_path) ~bytes:"a long report" ~mime:"text/plain"
   in
-  deliver 3 ~content:(Tool_output.encode_for_agent_core (Tool_output.Stored report));
-  check int "a result that is a blob marker" 3 (copies ());
+  deliver 5 ~content:(Tool_output.encode_for_agent_core (Tool_output.Stored report));
+  check int "a result that is a blob marker" 5 (copies ());
   check (list string) "nothing is pending" []
     (Outbox.receipt_ids
        (require (Outbox.load ~base_path ~keeper_name ~viewer:Outbox.Unowned_only))))

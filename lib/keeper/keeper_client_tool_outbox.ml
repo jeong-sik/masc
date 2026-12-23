@@ -879,8 +879,7 @@ let publish_consumed (snapshot : snapshot) entry =
   | Some json when json = entry.json -> validate path json
   | None | Some _ -> Error "consumed tool outbox receipt readback differs from the original"
 
-(* Only the blob and attachment sweeps read a consumed receipt, for what it
-   names. What the tool said is in the tool call log. *)
+(* Only cleanup reads a consumed receipt back, for the files it names. *)
 let with_stored_bytes_named snapshot entries =
   Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
     List.map (fun entry ->

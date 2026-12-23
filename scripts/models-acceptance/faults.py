@@ -42,8 +42,8 @@ def no_such_service(hand: Hand) -> Verdict:
 
 
 def no_account(hand: Hand) -> Verdict:
-    marked = said(hand, "steps")
-    return Verdict(len(marked) == 1 and "켜진 계정이 없습니다" in marked[0], f"marks {marked}; note {said(hand, 'notes')}")
+    notes = said(hand, "notes")
+    return Verdict(len(notes) == 1 and "moonshotai/kimi-k3: 켜진 계정이 없습니다" in notes[0], f"says {notes}")
 
 
 def no_window(hand: Hand) -> Verdict:

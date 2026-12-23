@@ -150,10 +150,8 @@ async function connected(row) {
   return { answer: (await read(row)).join(' ') }
 }
 
-const refused = async () => ({
-  steps: await read(page.locator('[data-testid="models-step"][data-tone="refused"]')),
-  notes: await read(page.getByTestId('models-entry-note')),
-})
+/** What the form says right above the button that saves. */
+const refused = async () => ({ notes: await read(editor.getByTestId('models-note')) })
 
 // --- The tasks ---------------------------------------------------------------------------------------------------
 

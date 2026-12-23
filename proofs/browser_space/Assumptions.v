@@ -5,6 +5,8 @@ From MascBrowserSpace Require Import BrowserSpaceLaws.
 
 Print Assumptions only_a_named_space_is_claimed.
 Print Assumptions an_operators_space_is_never_opened.
+Print Assumptions every_operators_space_is_told.
+Print Assumptions a_named_space_can_be_claimed.
 Print Assumptions a_name_the_operator_took_is_not_opened.
 Print Assumptions nothing_is_opened_blindly.
 Print Assumptions a_space_is_made_only_where_there_is_none.

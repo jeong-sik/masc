@@ -1,5 +1,6 @@
+[@@@warning "-9-26-27-32-33-34-35-37-39-40-41-42-69-70"]
 open Alcotest
-module Peer = Masc.Browser_ego_peer
+module Peer = Pair_peer
 module Live = Masc.Browser_live_peer
 module Lane = Browser_lane
 let obj xs = `Assoc xs
@@ -4861,6 +4862,127 @@ let test_loading_recovery_preserves_original_input_hold () =
       ["expectedUrl",str "https://example.test/";"method",str "DOM.setFileInputFiles";
        "params",obj ["files",`List [str "/host/private"]]])
 
+
+(* ---- scratch: every shape of an answer, on fresh peers ---- *)
+module A = Lane.Action
+let raw json = Ok (Peer.result_marker ^ Yojson.Safe.to_string json ^ "\n")
+let failures = [
+  raw (obj ["ok",`Bool false;"before",`Bool true;"error",str "stopped at the guard"]);
+  raw (obj ["ok",`Bool false;"error",str "threw"]);
+  raw (obj ["ok",`Bool false;"spaceOpen",str "failed";"error",str "no Space"]);
+  raw (obj ["ok",`Bool false]); raw (obj ["ok",`Bool true]); raw (str "x"); Ok ""; Ok "words\n"; Ok (Peer.result_marker ^ "{");
+  Ok (Peer.result_marker ^ "1\n" ^ Peer.result_marker ^ "2\n");
+  Error (Peer.Exited {code=3;output="last words"}); Error (Peer.Signaled Sys.sigkill); Error Peer.Timed_out;
+  Error Peer.Output_exceeded; Error (Peer.Unobserved "pipe"); Error (Peer.Unstarted "no program")]
+let moves = List.concat_map (fun error -> List.concat_map (fun tab -> List.map (fun downloads ->
+    List.filter_map (fun (k,v) -> Option.map (fun v -> k,v) v) ["error",error;"tab",tab;"downloads",downloads])
+    [Some (`List []);Some (`List [obj ["id",str "0b0e9a3e-6f0f-4b6e-9d3e-5b1f6c0a1d2e";"suggestedFilename",str "a.pdf"]]);
+     Some (`List [obj ["id",str "0b0e9a3e-6f0f-4b6e-9d3e-5b1f6c0a1d2e";"suggestedFilename",str "a.pdf"];
+                  obj ["id",str "1b0e9a3e-6f0f-4b6e-9d3e-5b1f6c0a1d2e";"suggestedFilename",str "b.pdf"]]);
+     Some (`List [obj ["id",str "7"]]);Some (`Int 3);Some `Null;None])
+    [Some (obj ["url",str "https://x.test/";"title",str "X";"active",`Bool true]);Some (obj []);Some `Null;Some (`Int 3);None])
+    [Some `Null;Some (str "did not load");Some (str "");Some (`Int 3);Some (`Bool true);None]
+let edits = List.concat_map (fun message -> List.map (fun started ->
+    dom_answer (obj ["interactionFailure",obj (List.filter_map (fun (k,v) -> Option.map (fun v -> k,v) v)
+      ["message",message;"effectStarted",started])]))
+    [Some (`Bool true);Some (`Bool false);Some `Null;Some (`Int 0);Some (str "false");None])
+    [Some (str "element_not_found");Some (`Int 3);None]
+let on_tab ?(tab_id=1) interaction = Live.Page_act,act_args (A.On_tab {tab_id;interaction})
+let does action = Live.Page_interact,interact_args action
+let steps_of names = `List (List.map (function
+  | "fill" -> obj ["method",str "fill";"selector",str "#e";"text",str "t"]
+  | "click" -> obj ["method",str "click";"selector",str "#s"]
+  | "url" -> obj ["method",str "url"]
+  | "keyboard.type" -> obj ["method",str "keyboard.type";"text",str "a"]
+  | "clickAndWaitForPopup" -> obj ["method",str "clickAndWaitForPopup";"selector",str "#s"]
+  | other -> failwith other) names)
+let flow names = Live.Page_native_workflow,obj ["tabId",`Int 1;"expectedUrl",str observed_url;"maxChars",`Int 1000;"steps",steps_of names]
+let ended keep = Live.Page_act,act_args (A.Control (A.Finish_space keep))
+let commands = [
+  Live.Page_act,act_args (A.Open_tab "https://x.test/");
+  Live.Page_goto,obj ["tabId",`Int 1;"url",str "https://x.test/"];
+  on_tab A.Back; on_tab A.Forward; on_tab A.Reload; on_tab A.Stop_loading; on_tab A.Close_tab; on_tab A.Dismiss_dialog;
+  on_tab (A.Accept_dialog (Some "t")); on_tab A.Clear_emulation; on_tab (A.Delete_cookie "c"); on_tab (A.Block_requests ["x.test"]);
+  on_tab A.Unblock_requests;
+  on_tab ~tab_id:2 A.Reload; on_tab ~tab_id:9 A.Reload;
+  does (Lane.Click "#s"); does (Lane.Click_target (Lane.Target_ref 12)); does (Lane.Click_node {document_id="d1";node_id="send"});
+  does (Lane.Click_at {point={Lane.Pointer.x=0.5;y=0.25};viewport;button=Lane.Pointer.Primary}); does (Lane.Type_text {document_id="d1";text="a"});
+  does (Lane.Drag_to {source="#a";destination="#b"}); does (Lane.Set_viewport (Lane.Fit {width=800;height=600}));
+  flow ["fill";"click"]; flow ["url"]; flow ["keyboard.type";"fill"]; flow ["clickAndWaitForPopup";"fill"];
+  ended (A.Keep_labels []); ended A.Keep_all; ended (A.Keep_labels ["p1"]);
+  Live.Page_act,act_args (A.Control A.Space_status); Live.Page_act,act_args (A.Control A.Hand_off);
+  Live.Page_act,act_args (A.Control A.Take_over); Live.Page_act,act_args (A.Control A.List_spaces);
+  Live.Page_act,act_args (A.Control (A.Release_tab 1)); Live.Page_act,act_args (A.Control (A.Adopt_tab {tab_id=2;label=None}));
+  Live.Page_read,obj ["tabId",`Int 1]; Live.Page_snapshot,obj ["tabId",`Int 1]; Live.Browser_info,obj []]
+let receipt ~closed keep = obj ["spaceId",`Int 51;"closedSpace",`Bool closed;"keptManagedLabels",`List (List.map str keep);
+  "closedManagedLabels",`List [];"preservedUnmanagedCount",`Int 0]
+let fair (sent : sent) = match sent.step with
+  | "tabs.list" -> answered tabs
+  | "space.status" -> answered (`List [obj ["spaceId",`Int 51;"name",str "SDK Space";"ownership",str "agent"]])
+  | "space.finish" -> answered (receipt ~closed:true [])
+  | "page.target" -> answered resolved
+  | "page.pointer" -> input_answer ()
+  | "page.target_input" -> answered (obj ["urlBefore",str observed_url;"receipt",obj [];"error",`Null;
+      "tab",obj ["url",str observed_url;"title",str "Slack"]])
+  | _ -> answered (obj ["error",`Null;"tab",obj ["url",str "https://x.test/";"title",str "X"];"downloads",`List []])
+(* What the caller may do after the failure. *)
+let afterwards = [Live.Page_act,act_args (A.Control A.Space_status); does (Lane.Click "#s"); Live.Tabs_list,obj [];
+  on_tab A.Reload; ended A.Keep_all; ended (A.Keep_labels []); ended (A.Keep_labels []); on_tab A.Reload;
+  Live.Page_act,obj ["action",str "nonsense"]; Live.Browser_info,obj []; Live.Page_act,act_args (A.Control A.Space_status)]
+let tried = ref 0
+let shared = capture_directory ()
+let try_with ?(before=[]) ~after (verb,args) answer =
+  incr tried;
+  let reply = ref fair in
+  let peer = opened ~capture_directory:shared (fun sent -> !reply sent) in
+  ignore (dispatch peer Live.Tabs_list (obj []));
+  List.iter (fun (verb,args) -> ignore (dispatch peer verb args)) before;
+  reply := answer;
+  ignore (dispatch peer verb args);
+  reply := fair;
+  List.iter (fun (verb,args) -> ignore (dispatch peer verb args)) after;
+  if after <> [] then ignore (Peer.retirement_settlement peer)
+let test_failed_runs () =
+  let first_only failure = let used = ref false in fun (sent : sent) -> if !used then fair sent else (used := true; failure) in
+  let late failure = fun (sent : sent) -> match sent.step with "page.target" | "space.status" -> fair sent | _ -> failure in
+  List.iter (fun command -> List.iter (fun failure ->
+    try_with ~after:afterwards command (fun _ -> failure);
+    try_with ~after:afterwards command (first_only failure);
+    try_with ~after:afterwards command (late failure);
+    try_with ~before:[does (Lane.Click "#s")] ~after:afterwards command (late failure)) failures) commands;
+  Printf.printf "RESULT tried: %d\n" !tried
+let test_moves () =
+  List.iter (fun fields ->
+    List.iter (fun label -> try_with ~after:[Live.Tabs_list,obj []] (Live.Page_act,act_args (A.Open_tab "https://x.test/"))
+      (fun _ -> answered (obj (label @ fields)))) [["label",str "p4"];["label",`Int 3];[]];
+    List.iter (fun command -> try_with ~after:[Live.Tabs_list,obj []] command (fun _ -> answered (obj fields)))
+      [Live.Page_goto,obj ["tabId",`Int 1;"url",str "https://x.test/"]; on_tab A.Reload; on_tab A.Back; on_tab A.Forward]) moves
+let test_edits () =
+  List.iter (fun reply -> List.iter (fun command ->
+    try_with ~after:[] command (fun sent -> match sent.step with "page.input" -> reply | _ -> fair sent))
+    [does (Lane.Scroll {x=0;y=10}); does (Lane.Click_node {document_id="d1";node_id="send"});
+     does (Lane.Follow_link {document_id="d1";node_id="send"})]) edits
+(* A stopped workflow, with every pair of flags and every piece a step can leave. *)
+let test_stopped_workflows () =
+  let source = obj ["spaceId",`Int 51;"label",str "p1";"targetId",str "T1";"openedBy",str "agent"] in
+  let pages = ["pages",obj ["source",source;"current",source;"transitions",`List []]] in
+  let timeout = ["nativeError",obj ["code",str "EGO_NAVIGATION_TIMEOUT";"timeoutMs",`Int 5000;"committed",`Bool true;
+    "waitUntil",str "load";"url",str observed_url;"readyState",str "interactive"]] in
+  let thrown = ["thrown",obj ["name",str "ElementResolutionError";"kind",str "permanent"]] in
+  let released = obj [] in
+  let stops = [["fill";"click"]; ["url";"click"]; ["click";"fill"]; ["clickAndWaitForPopup";"fill"]; ["url";"fill"]] in
+  let methods = ["fill";"click";"url";"clickAndWaitForPopup";"initialUrl";"pageIdentity";"popupPreflight";"observation";"snapshot"] in
+  List.iter (fun names -> List.iter (fun ended -> List.iter (fun method_ -> List.iter (fun started ->
+    List.iter (fun completed -> List.iter (fun let_go -> List.iter (fun extra -> List.iter (fun pages ->
+      let rows = List.filteri (fun i _ -> i < ended) names |> List.mapi (fun index name ->
+        obj ["index",`Int index;"method",str name;"receipt",if name = "url" then str observed_url else released]) in
+      let command = flow names in
+      try_with ~after:[] command (fun _ -> answered (obj (["completed",`List rows;"effectStarted",`Bool started;
+        "completedEffect",`Bool completed;"inputReleased",`Bool let_go;
+        "failure",obj (["index",`Int ended;"method",str method_;"message",str "stopped"] @ extra)] @ pages))))
+      [[];pages]) [[];timeout;thrown;timeout @ thrown]) [true;false]) [true;false]) [true;false])
+      methods) [0;1]) stops
+
 let () =
   run "browser_ego_peer" [
     "ego", [
@@ -4943,4 +5065,8 @@ let () =
       test_case "the upload script runs against a stand-in in node" `Quick test_the_upload_script_runs_in_node;
       test_case "an upload through a file chooser answers what it handed" `Quick test_an_upload_through_a_file_chooser_answers_what_it_handed;
       test_case "the chooser script runs against a stand-in in node" `Quick test_the_chooser_script_runs_in_node;
-      test_case "the peer serves what the lane table says" `Quick test_the_peer_serves_what_the_lane_table_says ] ]
+      test_case "the peer serves what the lane table says" `Quick test_the_peer_serves_what_the_lane_table_says;
+      test_case "scratch: failed runs" `Quick test_failed_runs;
+      test_case "scratch: moves" `Quick test_moves;
+      test_case "scratch: edits" `Quick test_edits;
+      test_case "scratch: stopped workflows" `Quick test_stopped_workflows ] ]

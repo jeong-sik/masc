@@ -1,7 +1,9 @@
 (test
  (name test_browser_ego_peer)
- (modules test_browser_ego_peer)
- (libraries masc masc.browser_lane masc.browser_configuration masc.string_util alcotest yojson base64 unix)
+ (modules test_browser_ego_peer pair_peer old_browser_ego_peer)
+ (libraries masc masc.browser_lane masc.browser_configuration masc.browser_space_laws masc.string_util masc.fs_compat masc.masc_compression
+  masc.config masc.masc_process alcotest yojson base64 unix uri uuidm)
+ (preprocess (pps ppx_enumerate))
  (deps test_browser_ego_raw_type.cjs browser_ego_page_events_source.cjs ../lib/browser_ego_page_events.ml))
 
 (test

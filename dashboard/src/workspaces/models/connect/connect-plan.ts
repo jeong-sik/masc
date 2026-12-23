@@ -28,7 +28,13 @@ export type CallPlan =
 /** The plans that put a model somewhere. */
 export type PlacePlan = Extract<CallPlan, { readonly first: FirstModel }>
 /** How a model of an account was put into an order here. `null` when it was not. */
-export type Put = PlacePlan | null
+export type Put = (PlacePlan & {
+  /** The other accounts its service had then. No order called them, and the step that was put in does. */
+  readonly beside: readonly string[]
+}) | null
+/** `account` is the one it is put in for, where the settings have that already. */
+export const putFor = (settings: ModelSettings, service: string, plan: PlacePlan, account: string | null = null): NonNullable<Put> =>
+  ({ ...plan, beside: (serviceNamed(settings, service)?.accounts ?? []).flatMap(({ name }) => (name === account ? [] : name)) })
 /** Whether a step has the model that was put in. */
 export const isPut = (step: ModelStep, { first }: PlacePlan): boolean => step.model === first.model && (step.effort ?? null) === first.effort
 
@@ -88,13 +94,13 @@ export function toSend(settings: ModelSettings, connecting: Connecting, plan: Ca
     case 'join': {
       if (callersOf(settings, service).length > 0) return alone
       const { model, effort } = plan.first
-      return { connecting: { ...connecting, call: { order: plan.order, model, ...(effort !== null && { effort }) } }, changes: [], put: plan }
+      return { connecting: { ...connecting, call: { order: plan.order, model, ...(effort !== null && { effort }) } }, changes: [], put: putFor(settings, service, plan) }
     }
     case 'begin': {
       if (settings.orders.length > 0 || keepsOldWays(settings)) return alone
       const edit = placing(settings, service, plan)
       const drawn = edit.draw(settings)
-      return drawn ? { connecting, changes: edit.changes(drawn, settings), put: plan } : alone
+      return drawn ? { connecting, changes: edit.changes(drawn, settings), put: putFor(settings, service, plan) } : alone
     }
     case 'called':
     case 'untouched':

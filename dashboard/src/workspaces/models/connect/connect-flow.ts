@@ -13,7 +13,7 @@ import type { LineServer } from '../save'
 import type { SaveLine, UndrawnAnswer } from '../save-line'
 import type { checkSteps, StepAnswer } from './check-steps'
 import { newSince, type connectAccount, type Connected, type Connecting } from './connect-account'
-import { placing, toSend, type Callers, type PlacePlan, type Put } from './connect-plan'
+import { placing, putFor, toSend, type Callers, type PlacePlan, type Put } from './connect-plan'
 import { isOfTheLogin, type ConnectRefusal } from './connect-refusals'
 import { afterEvent, STARTING, type LoginView } from './login-view'
 import type { replaceKey } from './replace-key'
@@ -186,7 +186,7 @@ export function createConnectFlow(server: FlowServer, { onChanged, onFailed, onM
   }
 
   async function disconnect(settings: ModelSettings, { name, put }: RowAccount, agreed: Callers): Promise<UndrawnAnswer<readonly string[], Refusal>> {
-    const answer = await server.save(settings.revision, [takingOut(settings, name, put, agreed)])
+    const answer = await server.save(settings.revision, takingOut(settings, name, put, agreed))
     switch (answer.kind) {
       case 'saved':
         return { kind: 'done', value: answer.warnings }
@@ -266,7 +266,7 @@ export function createConnectFlow(server: FlowServer, { onChanged, onFailed, onM
         // Once the window is closed, the line has said so on the card of the order.
         return isClosed ? undefined : fail(row, attempt, 'place', outcome.kind === 'gone' ? { kind: 'gone', says: edit.gone ?? null } : outcome)
       }
-      await ask(attempt, { ...account, put: plan, first: plan.first })
+      await ask(attempt, { ...account, put: putFor(settings, service.name, plan, account.name), first: plan.first })
     },
     async takeBack(row, agreed) {
       const { account } = stateOf(row)

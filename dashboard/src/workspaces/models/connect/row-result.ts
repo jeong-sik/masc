@@ -164,7 +164,7 @@ export function RowResult({ flow, row, state, account, label, connectable }: Row
           ${back?.kind === 'login' && html`<${Press} look=${backLook} isWaiting=${isWaiting} onPress=${() => { void flow.signInAgain(row, name) }}>${say('다시 로그인', 'Sign in again')}<//>`}
           ${back?.kind === 'key' && !isReplacing && html`<${Press} look=${backLook} isWaiting=${isWaiting} onPress=${() => setKeyFor(check)}>${say('키 바꾸기', 'Replace the key')}<//>`}
           ${verdict && check.kind !== 'asking' && verdict.tone !== 'ok' && html`<${Press} isWaiting=${isWaiting} onPress=${() => { void flow.ask(row, name) }}>${say('다시 불러 보기', 'Ask again')}<//>`}
-          ${connected && kept && canTakeOut(stored, name) && html`<${Press}
+          ${connected && kept && canTakeOut(stored, name, account.put) && html`<${Press}
             saves=${true} isWaiting=${isWaiting} takesFocus=${removal === 'kept'} onPress=${losesNothing(loses) ? takeBack : () => setRemoval('asks')}
           >${say('연결 되돌리기', 'Take it back')}<//>`}
         </div>

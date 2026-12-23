@@ -247,3 +247,23 @@ it('takes the step out with the account only when it was put in here', async () 
     [{ change: 'disconnect_account', account: 'glm-2', with_steps: true }],
   ])
 })
+
+it.each(['connect', 'place'] as const)('takes the step out that %s put in, where an account that was idle would go on being called by it', async (way) => {
+  const codex = makeStep('codex', 'sol', { calls: [{ account: 'codex-1', enabled: true, standing: null }] })
+  const joined = having('r3', ['glm-1', 'glm-2'], [codex, glm('glm-1', 'glm-2')])
+  const join = { kind: 'join', order: 'main', first: FIRST } as const
+  const { settings, flow } = start(having('r1', ['glm-1'], [codex]), [connects(() => settings, way === 'connect' ? joined : having('r2', ['glm-1', 'glm-2'], [codex]))])
+
+  await flow.connect(ROW, { ...BY_KEY, plan: way === 'connect' ? join : { kind: 'left_out' } })
+  if (way === 'place') {
+    settings.saves(joined)
+    await flow.place(ROW, join)
+  }
+  settings.saves(having('r4', ['glm-1'], [codex]))
+  await flow.takeBack(ROW, NOTHING)
+
+  expect(settings.sent.at(-1)?.changes).toEqual([
+    { change: 'set_order', order: 'main', steps: [{ service: 'codex', model: 'sol' }], max_context: null },
+    { change: 'disconnect_account', account: 'glm-2', with_steps: false },
+  ])
+})

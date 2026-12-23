@@ -475,6 +475,15 @@ let with_stimulus_admission ~base_path name f =
     Admission_storage_error (durable_intake_error_to_string error)
 ;;
 
+let enqueue_tool_results ~intake_token ~base_path name results =
+  with_durable_intake ~intake_token ~base_path ~keeper_name:name (fun () ->
+    Keeper_event_queue_persistence.enqueue_tool_results
+      ~after_commit:(publish_pending ~base_path name)
+      ~base_path ~keeper_name:name results)
+  |> Result.map_error durable_intake_error_to_string
+  |> Result.join
+;;
+
 type 'a delivery = Ordinary of enqueue_stimulus_durable_result | Claimed of 'a
 
 let earlier_delivery ~not_before ~base_path name stimulus () =

@@ -1788,6 +1788,14 @@ let enqueue_stimulus_if_absent_result
         next, Enqueued)
 ;;
 
+let enqueue_tool_results ~after_commit ~base_path ~keeper_name results =
+  let open Result.Syntax in
+  let arrived_at = Time_compat.now () in
+  let* owner = resolve_owner ~base_path ~keeper_name in
+  commit_transform_for_owner ~strict_snapshot_durability:true owner ~after_commit (fun state ->
+    State.admit_tool_results ~arrived_at ~admitted_at:(Unix.gettimeofday ()) results state)
+;;
+
 module Admission = Keeper_event_queue_transition_laws.Admission
 
 (* Both group routing and intake consult the same pending entries,

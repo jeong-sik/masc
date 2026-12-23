@@ -304,6 +304,14 @@ type 'a stimulus_admission_result =
       (** The owner did not resolve, or the lock or [f] raised. A stimulus [f]
           admitted before a raise stays committed. *)
 
+val enqueue_tool_results :
+  intake_token:Keeper_shutdown_intake_fence.intake_token ->
+  base_path:string -> string -> Keeper_event_queue.tool_result_ready list ->
+  (Keeper_event_queue_state.result_wakes, string) result
+(** Commit and publish one discovered batch in the caller's intake. The
+    caller read the batch in that same intake, so a purge cannot fall between
+    the two. No input can be a scheduled occurrence or a fork result. *)
+
 val with_stimulus_admission :
   base_path:string ->
   string ->

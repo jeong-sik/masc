@@ -101,16 +101,6 @@ let automatic_wakes ~base_path ~keeper_name =
   read_wakes ~base_path ~keeper_name ~prune:false
 ;;
 
-let result_wake ~arrived_at ~receipt_id snapshot =
-  let* tr_channel = Outbox.receipt_origin snapshot ~receipt_id in
-  Ok
-    { Keeper_event_queue.post_id = "keeper-tool-result:" ^ receipt_id
-    ; urgency = Immediate
-    ; arrived_at
-    ; payload = Tool_result_ready { tr_receipt_id = receipt_id; tr_channel }
-    }
-;;
-
 (* A closing tool reaches a Terminal_effect case only for a post-effect
    or unknown outcome. A proven pre-effect refusal is Contract_violation.
    An unavailable attempt observation alone does not prove dispatch. *)
@@ -164,28 +154,22 @@ let after_failure ~(entry : Keeper_registry.registry_entry) ~route ~selections =
         Atomic.set held (List.fold_left (fun acc id -> Ids.add id acc) (Atomic.get held) ids))
 ;;
 
-(* Whether an eligible receipt has a queue row, including a duplicate. The
-   caller sends its live hint again for either. *)
+(* Every eligible receipt is committed in one queue transaction. *)
 let enqueue_unowned ~intake_token ~base_path ~keeper_name =
-  let* view = read_wakes ~base_path ~keeper_name ~prune:true |> failed in
+  let* view = read_wakes ~base_path ~keeper_name ~prune:true in
   let snapshot = view.unowned in
-  let receipt_ids = Outbox.receipt_ids snapshot in
-  let receipt_ids =
-    if Ids.is_empty view.held then receipt_ids
-    else List.filter (fun id -> not (Ids.mem id view.held)) receipt_ids
+  let rec collect acc = function
+    | [] -> Ok (List.rev acc)
+    | id :: rest when Ids.mem id view.held -> collect acc rest
+    | receipt_id :: rest ->
+      let* tr_channel = Outbox.receipt_origin snapshot ~receipt_id in
+      collect ({ Keeper_event_queue.tr_receipt_id = receipt_id; tr_channel } :: acc) rest
   in
-  let* () = List.fold_left (fun acc receipt_id ->
-      let* () = acc in
-      let* stimulus = result_wake ~arrived_at:(Time_compat.now ()) ~receipt_id snapshot |> failed in
-      match Keeper_registry_event_queue.enqueue_stimulus_durable_result
-          ~intake_token ~base_path keeper_name stimulus with
-      | Keeper_registry_event_queue.Stimulus_enqueued | Stimulus_already_present -> Ok ()
-      (* The receipt stays in the outbox until its client ACKs it, so the
-         first pass after the shutdown releases the intake notifies it. *)
-      | Stimulus_shutdown_reserved operation_id -> Error (Intake_shutdown_reserved operation_id)
-      | Stimulus_storage_error detail -> Error (Notify_failed detail))
-        (Ok ()) receipt_ids in
-  Ok (not (List.is_empty receipt_ids))
+  let* results = collect [] (Outbox.receipt_ids snapshot) in
+  match results with
+  | [] -> Ok { Keeper_event_queue_state.wake_pending = false; deferred = false }
+  | _ :: _ ->
+    Keeper_registry_event_queue.enqueue_tool_results ~intake_token ~base_path keeper_name results
 ;;
 
 (* The shutdown waits for admitted intake. Read the stored name, take the
@@ -204,7 +188,7 @@ let discover ~base_path ~keeper_name intake_token =
       with_wake_lock ~owner:(Base.of_input_exn base_path) ~keeper_name (fun () ->
         enqueue_unowned ~intake_token ~base_path ~keeper_name)
     in
-    Ok (`Ready (Result.join (failed queued)))
+    Ok (`Ready (Result.join queued))
 ;;
 
 let notify ~base_path ~keeper_name =
@@ -215,18 +199,24 @@ let notify ~base_path ~keeper_name =
   | Intake_committed (Ok `No_route) -> Ok ()
   | Intake_committed (Ok (`Ready queued)) ->
     (* The live hint and Owner command run after intake is released. *)
-    (match queued with
-     | Ok true -> wake_hint ~base_path ~keeper_name
-     | Ok false | Error _ -> ());
+    let queued =
+      match queued with
+      | Error _ as error -> error
+      | Ok { Keeper_event_queue_state.wake_pending; deferred } ->
+        (* The signal can be lost after commit. Every replay repairs it
+           for matching pending rows, even when no new row fits. *)
+        if wake_pending then wake_hint ~base_path ~keeper_name;
+        if deferred then Error Keeper_event_queue_state.capacity_error else Ok ()
+    in
     (* A receipt an execution owns is not offered to any run, so it gets no
        stimulus. The Owner is told instead, and it starts the execution's
        claim. A failure to queue the other receipts does not decide whether
        that execution may resume its wait. *)
     match queued, Keeper_receipt_wait_resolution.arrived ~base_path ~keeper_name with
-    | Ok _, informed -> failed informed
-    | Error error, Ok () -> Error error
-    | Error error, Error other ->
-      Error (Notify_failed (notify_error_to_string error ^ "; owner notice: " ^ other))
+    | Ok (), informed -> failed informed
+    | Error detail, Ok () -> Error (Notify_failed detail)
+    | Error detail, Error other ->
+      Error (Notify_failed (detail ^ "; owner notice: " ^ other))
 ;;
 
 type settle_lost_waits = base_path:string -> keeper_name:string -> (unit, string) result

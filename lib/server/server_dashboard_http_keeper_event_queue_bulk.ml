@@ -59,21 +59,6 @@ let string_field name fields =
   | _ -> Error (name ^ " must be a string")
 ;;
 
-let object_fields = function
-  | `Assoc fields ->
-    let keys = List.map fst fields in
-    if List.length keys = List.length (List.sort_uniq String.compare keys)
-    then Ok fields
-    else Error "object contains duplicate fields"
-  | _ -> Error "expected an object"
-;;
-
-let exact_fields expected fields =
-  if List.sort String.compare (List.map fst fields) = List.sort String.compare expected
-  then Ok ()
-  else Error ("fields must be exactly [" ^ String.concat ", " expected ^ "]")
-;;
-
 let optional_strings name fields =
   match List.assoc_opt name fields with
   | None -> Ok None
@@ -90,11 +75,12 @@ let optional_strings name fields =
 ;;
 
 let parse_filter value =
-  let* fields = object_fields value in
-  let* () =
-    if List.for_all (fun (key, _) -> List.mem key [ "keepers"; "sources" ]) fields
-    then Ok ()
-    else Error "filter only accepts keepers and sources"
+  let* fields =
+    Json_decode_fields.object_fields
+      ~context:"filter"
+      ~required:[]
+      ~optional:[ "keepers"; "sources" ]
+      value
   in
   let* keepers = optional_strings "keepers" fields in
   let* sources = optional_strings "sources" fields in
@@ -102,8 +88,12 @@ let parse_filter value =
 ;;
 
 let parse_selection value : (selection, string) result =
-  let* fields = object_fields value in
-  let* () = exact_fields [ "keeper_name"; "source_ref"; "source_incarnation" ] fields in
+  let* fields =
+    Json_decode_fields.object_fields
+      ~context:"selection"
+      ~required:[ "keeper_name"; "source_ref"; "source_incarnation" ]
+      value
+  in
   let* keeper_name = string_field "keeper_name" fields in
   let* source_ref = string_field "source_ref" fields in
   let* incarnation = string_field "source_incarnation" fields in
@@ -152,7 +142,11 @@ let parse body =
     try Ok (Yojson.Safe.from_string body)
     with Yojson.Json_error detail -> Error ("invalid JSON: " ^ detail)
   in
-  let* fields = object_fields value in
+  let* fields =
+    match value with
+    | `Assoc fields -> Ok fields
+    | _ -> Error "expected an object"
+  in
   let* request_schema = string_field "schema" fields in
   if not (String.equal request_schema schema)
   then Error ("unsupported schema: " ^ request_schema)
@@ -162,10 +156,20 @@ let parse body =
     let* filter = parse_filter filter_value in
     match action with
     | "preview" ->
-      let* () = exact_fields [ "schema"; "action"; "filter" ] fields in
+      let* () =
+        Json_decode_fields.object_members
+          ~context:"request"
+          ~required:[ "schema"; "action"; "filter" ]
+          fields
+      in
       Ok (Preview filter)
     | "cancel" ->
-      let* () = exact_fields [ "schema"; "action"; "filter"; "reason"; "selections" ] fields in
+      let* () =
+        Json_decode_fields.object_members
+          ~context:"request"
+          ~required:[ "schema"; "action"; "filter"; "reason"; "selections" ]
+          fields
+      in
       let* reason = string_field "reason" fields in
       if reason = "" || not (String.equal reason (String.trim reason))
       then Error "reason must be non-empty and trimmed"

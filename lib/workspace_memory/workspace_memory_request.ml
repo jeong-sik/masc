@@ -208,9 +208,7 @@ let batch_to_json (batch : batch) =
     "index_stats", `Assoc ["index_builds", `Int stats.index_builds;
       "indexed_rows", `Int stats.indexed_rows; "queries_executed", `Int stats.queries_executed]]
 
-let snapshot_fields names = function
-  | `Assoc fields when List.sort String.compare (List.map fst fields) = List.sort String.compare names -> Ok fields
-  | _ -> Error "batch snapshot has unknown, missing or repeated fields"
+let snapshot_fields required = Json_decode_fields.object_fields ~context:"batch snapshot" ~required
 let snapshot_text = function
   | `String value when String.trim value <> "" -> Ok value
   | _ -> Error "batch snapshot expects nonblank text"

@@ -81,21 +81,6 @@ let as_assoc ~context (json : Yojson.Safe.t) =
   | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ ->
     Error (Printf.sprintf "%s: expected JSON object" context)
 
-let check_allowed_keys ~context ~allowed_keys fields =
-  let rec loop = function
-    | [] -> Ok ()
-    | (k, _) :: rest ->
-      if List.mem k allowed_keys
-      then loop rest
-      else Error (Printf.sprintf "%s: unexpected JSON key %S" context k)
-  in
-  loop fields
-
-let decode_closed_object ~context ~allowed_keys json =
-  let* fields = as_assoc ~context json in
-  let* () = check_allowed_keys ~context ~allowed_keys fields in
-  Ok fields
-
 let req_field ~context fields key =
   match List.assoc_opt key fields with
   | Some v -> Ok v
@@ -173,9 +158,9 @@ let payload_ref_to_yojson (r : FC.payload_ref) =
 let payload_ref_of_yojson json =
   let context = "payload_ref" in
   let* fields =
-    decode_closed_object
+    Json_decode_fields.object_fields
       ~context
-      ~allowed_keys:[ "kind"; "id"; "revision_digest" ]
+      ~required:[ "kind"; "id"; "revision_digest" ]
       json
   in
   let* kind_s = req_string ~context fields "kind" in
@@ -357,9 +342,9 @@ let decode_lane_action_receipt ~expected_instance_id ~expected_request_id json =
   let* _hex = hex_digest_of_request_id expected_request_id in
   let context = "lane_action_receipt" in
   let* fields =
-    decode_closed_object
+    Json_decode_fields.object_fields
       ~context
-      ~allowed_keys:
+      ~required:
         [ "instance_id"
         ; "incarnation"
         ; "request_id"
@@ -479,9 +464,9 @@ let terminal_outcome_of_yojson json =
   match kind with
   | "confirmed" ->
     let* () =
-      check_allowed_keys
+      Json_decode_fields.object_members
         ~context
-        ~allowed_keys:[ "kind"; "result_revision_digest" ]
+        ~required:[ "kind"; "result_revision_digest" ]
         fields
     in
     let* result_revision_digest =
@@ -490,7 +475,7 @@ let terminal_outcome_of_yojson json =
     Ok (Action_confirmed { result_revision_digest })
   | "aborted" ->
     let* () =
-      check_allowed_keys ~context ~allowed_keys:[ "kind"; "reason" ] fields
+      Json_decode_fields.object_members ~context ~required:[ "kind"; "reason" ] fields
     in
     let* reason = req_non_blank_string ~context fields "reason" in
     Ok (Action_aborted { reason })
@@ -543,7 +528,7 @@ let chain_phase_of_yojson json =
   let* fields = as_assoc ~context json in
   let* state = req_string ~context fields "state" in
   let bare phase =
-    let* () = check_allowed_keys ~context ~allowed_keys:[ "state" ] fields in
+    let* () = Json_decode_fields.object_members ~context ~required:[ "state" ] fields in
     Ok phase
   in
   let outcome () =
@@ -555,9 +540,9 @@ let chain_phase_of_yojson json =
   | "dispatched_to_worker" -> bare Dispatched_to_worker
   | "settled_pending_emit" ->
     let* () =
-      check_allowed_keys
+      Json_decode_fields.object_members
         ~context
-        ~allowed_keys:[ "state"; "outcome"; "settled_at" ]
+        ~required:[ "state"; "outcome"; "settled_at" ]
         fields
     in
     let* outcome = outcome () in
@@ -565,7 +550,7 @@ let chain_phase_of_yojson json =
     Ok (Settled_pending_emit { outcome; settled_at })
   | "emitted" ->
     let* () =
-      check_allowed_keys ~context ~allowed_keys:[ "state"; "outcome" ] fields
+      Json_decode_fields.object_members ~context ~required:[ "state"; "outcome" ] fields
     in
     let* outcome = outcome () in
     Ok (Emitted outcome)
@@ -652,9 +637,9 @@ let chain_receipt_to_yojson (r : chain_receipt) =
 let chain_receipt_of_yojson json =
   let context = "addon_chain_receipt" in
   let* fields =
-    decode_closed_object
+    Json_decode_fields.object_fields
       ~context
-      ~allowed_keys:
+      ~required:
         [ "schema_version"
         ; "request_id"
         ; "patch_id"

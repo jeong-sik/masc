@@ -60,14 +60,17 @@ type decode_error =
       ; repeated : string list
       ; missing : string list
       }
-      (** Every name that is wrong, of all three kinds; at least one list is
-          not empty. *)
+      (** Every name that is wrong; at least one list is not empty. [unknown]
+          holds each name the decoder does not state, as often as it occurs.
+          [repeated] and [missing] hold only names the decoder states. *)
   | Field_type_mismatch of { field : string; expected : string; actual : string }
   | Invalid_field_value of { field : string; reason : string }
   | Element_error of { context : string; index : int; cause : decode_error }
 
 val decode_error_to_string : decode_error -> string
-(** Render a {!decode_error} into a human-readable diagnostic string. *)
+(** One sentence for a person. The field names of an {!Object_mismatch} come
+    from the refused text: control characters are escaped, each name is cut at
+    80 bytes and each group at eight names. *)
 
 (** Typed JSON field decoders returning {!decode_error} instead of erased
     strings so callers can dispatch on the failure kind without string matching. *)

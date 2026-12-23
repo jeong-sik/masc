@@ -591,17 +591,6 @@ let attachments_of_body = function
 
 (* JSON codecs *)
 
-let expect_fields allowed = function
-  | `Assoc fields ->
-    let names = List.map fst fields in
-    if
-      List.length names <> List.length (List.sort_uniq String.compare names)
-      || List.exists (fun name -> not (List.mem name allowed)) names
-    then Error "duplicate or unknown block field"
-    else Ok fields
-  | _ -> Error "expected JSON object"
-;;
-
 let field_opt name fields = List.assoc_opt name fields
 
 let req_string name fields =
@@ -646,15 +635,24 @@ let span_to_json = function
 ;;
 
 let span_of_json json =
-  let* fields = expect_fields [ "kind"; "text"; "keeper" ] json in
+  let* fields =
+    Json_decode_fields.object_fields ~context:"span"
+      ~required:[ "kind" ]
+      ~optional:[ "text"; "keeper" ]
+      json
+  in
   let* kind = req_string "kind" fields in
   match kind with
   | "text" ->
-    let* fields = expect_fields [ "kind"; "text" ] json in
+    let* () =
+      Json_decode_fields.object_members ~context:"span" ~required:[ "kind"; "text" ] fields
+    in
     let* text = req_string "text" fields in
     Ok (Text text)
   | "mention" ->
-    let* fields = expect_fields [ "kind"; "keeper" ] json in
+    let* () =
+      Json_decode_fields.object_members ~context:"span" ~required:[ "kind"; "keeper" ] fields
+    in
     let* raw = req_string "keeper" fields in
     let* keeper = Keeper_id.Keeper_name.of_string raw in
     Ok (Mention keeper)
@@ -781,9 +779,12 @@ let decode_body ~decode_inline json =
     | _ -> Error "expected block body object"
   in
   let* kind = req_string "kind" kind_fields in
+  let block ?optional names =
+    Json_decode_fields.object_fields ~context:"block" ~required:("kind" :: names) ?optional json
+  in
   match kind with
   | "heading" ->
-    let* fields = expect_fields [ "kind"; "level"; "text" ] json in
+    let* fields = block [ "level"; "text" ] in
     let* level_s = req_string "level" fields in
     let* level = heading_level_of_string level_s in
     let* text =
@@ -793,7 +794,7 @@ let decode_body ~decode_inline json =
     in
     heading ~level ~text |> map_body_err
   | "paragraph" ->
-    let* fields = expect_fields [ "kind"; "text" ] json in
+    let* fields = block [ "text" ] in
     let* text =
       match field_opt "text" fields with
       | Some j -> decode_inline j
@@ -801,7 +802,7 @@ let decode_body ~decode_inline json =
     in
     paragraph text |> map_body_err
   | "bullets" ->
-    let* fields = expect_fields [ "kind"; "items" ] json in
+    let* fields = block [ "items" ] in
     let* items =
       match field_opt "items" fields with
       | Some j -> decode_inline_list decode_inline j
@@ -809,7 +810,7 @@ let decode_body ~decode_inline json =
     in
     bullets items |> map_body_err
   | "numbered" ->
-    let* fields = expect_fields [ "kind"; "items" ] json in
+    let* fields = block [ "items" ] in
     let* items =
       match field_opt "items" fields with
       | Some j -> decode_inline_list decode_inline j
@@ -817,7 +818,7 @@ let decode_body ~decode_inline json =
     in
     numbered items |> map_body_err
   | "checklist" ->
-    let* fields = expect_fields [ "kind"; "items" ] json in
+    let* fields = block [ "items" ] in
     let* raw_items =
       match field_opt "items" fields with
       | Some (`List xs) -> Ok xs
@@ -826,7 +827,10 @@ let decode_body ~decode_inline json =
     let rec loop acc = function
       | [] -> Ok (List.rev acc)
       | item_json :: rest ->
-        let* item_fields = expect_fields [ "checked"; "text" ] item_json in
+        let* item_fields =
+          Json_decode_fields.object_fields ~context:"checklist item"
+            ~required:[ "checked"; "text" ] item_json
+        in
         let* checked =
           match field_opt "checked" item_fields with
           | Some (`Bool b) -> Ok b
@@ -842,7 +846,7 @@ let decode_body ~decode_inline json =
     let* items = loop [] raw_items in
     checklist items |> map_body_err
   | "table" ->
-    let* fields = expect_fields [ "kind"; "header"; "rows" ] json in
+    let* fields = block [ "header"; "rows" ] in
     let* header =
       match field_opt "header" fields with
       | Some j -> decode_inline_list decode_inline j
@@ -862,7 +866,7 @@ let decode_body ~decode_inline json =
     in
     table ~header ~rows |> map_body_err
   | "code" ->
-    let* fields = expect_fields [ "kind"; "language"; "text" ] json in
+    let* fields = block ~optional:[ "language" ] [ "text" ] in
     let* language =
       match field_opt "language" fields with
       | None | Some `Null -> Ok None
@@ -872,7 +876,7 @@ let decode_body ~decode_inline json =
     let* text = req_string "text" fields in
     code ?language text |> map_body_err
   | "quote" ->
-    let* fields = expect_fields [ "kind"; "text" ] json in
+    let* fields = block [ "text" ] in
     let* text =
       match field_opt "text" fields with
       | Some j -> decode_inline j
@@ -880,7 +884,7 @@ let decode_body ~decode_inline json =
     in
     quote text |> map_body_err
   | "callout" ->
-    let* fields = expect_fields [ "kind"; "tone"; "text" ] json in
+    let* fields = block [ "tone"; "text" ] in
     let* tone_s = req_string "tone" fields in
     let* tone = callout_tone_of_string tone_s in
     let* text =
@@ -890,7 +894,7 @@ let decode_body ~decode_inline json =
     in
     callout ~tone ~text |> map_body_err
   | "toggle" ->
-    let* fields = expect_fields [ "kind"; "summary" ] json in
+    let* fields = block [ "summary" ] in
     let* summary =
       match field_opt "summary" fields with
       | Some j -> decode_inline j
@@ -898,7 +902,7 @@ let decode_body ~decode_inline json =
     in
     toggle ~summary |> map_body_err
   | "media" ->
-    let* fields = expect_fields [ "kind"; "attachment"; "caption" ] json in
+    let* fields = block ~optional:[ "caption" ] [ "attachment" ] in
     let* raw_att = req_string "attachment" fields in
     let* attachment = Attachment_id.of_string raw_att in
     let* caption =
@@ -908,7 +912,7 @@ let decode_body ~decode_inline json =
     in
     media ~attachment ~caption |> map_body_err
   | "youtube" ->
-    let* fields = expect_fields [ "kind"; "id"; "start_sec" ] json in
+    let* fields = block ~optional:[ "start_sec" ] [ "id" ] in
     let* raw_id = req_string "id" fields in
     let* id = Youtube_id.of_string raw_id in
     let* start_sec =
@@ -920,11 +924,11 @@ let decode_body ~decode_inline json =
     let* embed = youtube_embed ?start_sec id in
     Ok (youtube embed)
   | "math" ->
-    let* fields = expect_fields [ "kind"; "text" ] json in
+    let* fields = block [ "text" ] in
     let* text = req_string "text" fields in
     math text |> map_body_err
   | "divider" ->
-    let* _ = expect_fields [ "kind" ] json in
+    let* _ = block [] in
     Ok divider
   | _ -> Error ("unknown block body kind: " ^ kind)
 ;;

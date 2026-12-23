@@ -43,7 +43,21 @@ let test_typed_json_parse_and_object_fields () =
      check string "sentence"
        "payload fields mismatch (missing=[a], unknown=[extra], repeated=[b])"
        (Jdf.decode_error_to_string err)
-   | Ok _ | Error _ -> fail "expected every wrong name in one refusal")
+   | Ok _ | Error _ -> fail "expected every wrong name in one refusal");
+  (* The refused text cannot break the line, drive a terminal, or fill the row. *)
+  let sentence unknown =
+    Jdf.decode_error_to_string
+      (Jdf.Object_mismatch { context = "payload"; unknown; repeated = []; missing = [] })
+  in
+  check string "control characters are escaped, other text is kept"
+    {|payload fields mismatch (unknown=[a\nb, \027[2J, 이름])|}
+    (sentence [ "a\nb"; "\027[2J"; "이름" ]);
+  check string "a long name is cut"
+    ("payload fields mismatch (unknown=[" ^ String.make 80 'x' ^ "...])")
+    (sentence [ String.make 200 'x' ]);
+  check string "a long list is counted"
+    "payload fields mismatch (unknown=[k, k, k, k, k, k, k, k and 2 more])"
+    (sentence (List.init 10 (fun _ -> "k")))
 ;;
 
 let test_typed_json_field_readers () =

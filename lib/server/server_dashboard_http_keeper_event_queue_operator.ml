@@ -83,18 +83,6 @@ let operator_operation_id fields =
   else Ok operation_id
 ;;
 
-let require_exact_fields expected fields =
-  let expected = List.sort String.compare expected in
-  let observed = List.map fst fields |> List.sort String.compare in
-  if observed = expected
-  then Ok ()
-  else
-    Error
-      (Printf.sprintf
-         "request fields must be exactly [%s]"
-         (String.concat ", " expected))
-;;
-
 let parse body =
   let* fields =
     match Yojson.Safe.from_string body with
@@ -106,69 +94,72 @@ let parse body =
            (Json_util.kind_name value))
     | exception Yojson.Json_error detail -> Error ("invalid JSON: " ^ detail)
   in
-  let keys = List.map fst fields in
-  if List.length keys <> List.length (List.sort_uniq String.compare keys)
-  then Error "request contains duplicate fields"
+  let* request_schema = string_field "schema" fields in
+  if not (String.equal request_schema schema)
+  then Error ("unsupported schema: " ^ request_schema)
   else
-    let* request_schema = string_field "schema" fields in
-    if not (String.equal request_schema schema)
-    then Error ("unsupported schema: " ^ request_schema)
-    else
-      let* action = string_field "action" fields in
-      let* source_ref = source_ref fields in
-      let* source_incarnation = source_incarnation fields in
-      let common =
-        [ "action"
-        ; "schema"
-        ; "source_incarnation"
-        ; "source_ref"
-        ]
+    let* action = string_field "action" fields in
+    let* source_ref = source_ref fields in
+    let* source_incarnation = source_incarnation fields in
+    let common =
+      [ "action"
+      ; "schema"
+      ; "source_incarnation"
+      ; "source_ref"
+      ]
+    in
+    match action with
+    | "cancel" ->
+      let* () =
+        Json_decode_fields.object_members
+          ~context:"request"
+          ~required:("operator_operation_id" :: "reason" :: common)
+          fields
       in
-      match action with
-      | "cancel" ->
-        let* () =
-          require_exact_fields
-            ("operator_operation_id" :: "reason" :: common)
-            fields
-        in
-        let* operator_operation_id = operator_operation_id fields in
-        let* reason = string_field "reason" fields in
-        if reason = "" || not (String.equal reason (String.trim reason))
-        then Error "reason must be non-empty and trimmed"
-        else
-          Ok
-            (Cancel
-               { source_ref
-               ; source_incarnation
-               ; operator_operation_id
-               ; reason
-               })
-      | "transfer" ->
-        let* () =
-          require_exact_fields
-            ("operator_operation_id" :: "target_keeper" :: common)
-            fields
-        in
-        let* operator_operation_id = operator_operation_id fields in
-        let* target_keeper = string_field "target_keeper" fields in
-        if not (Keeper_config.validate_name target_keeper)
-        then Error "target_keeper is invalid"
-        else
-          Ok
-            (Transfer
-               { source_ref
-               ; source_incarnation
-               ; operator_operation_id
-               ; target_keeper
-               })
-      | "reprioritize" ->
-        let* () = require_exact_fields ("urgency" :: common) fields in
-        let* urgency_value = string_field "urgency" fields in
-        let* urgency = Keeper_event_queue.urgency_of_string urgency_value in
+      let* operator_operation_id = operator_operation_id fields in
+      let* reason = string_field "reason" fields in
+      if reason = "" || not (String.equal reason (String.trim reason))
+      then Error "reason must be non-empty and trimmed"
+      else
         Ok
-          (Reprioritize
-             { source_ref; source_incarnation; urgency })
-      | value -> Error ("unknown event queue operator action: " ^ value)
+          (Cancel
+             { source_ref
+             ; source_incarnation
+             ; operator_operation_id
+             ; reason
+             })
+    | "transfer" ->
+      let* () =
+        Json_decode_fields.object_members
+          ~context:"request"
+          ~required:("operator_operation_id" :: "target_keeper" :: common)
+          fields
+      in
+      let* operator_operation_id = operator_operation_id fields in
+      let* target_keeper = string_field "target_keeper" fields in
+      if not (Keeper_config.validate_name target_keeper)
+      then Error "target_keeper is invalid"
+      else
+        Ok
+          (Transfer
+             { source_ref
+             ; source_incarnation
+             ; operator_operation_id
+             ; target_keeper
+             })
+    | "reprioritize" ->
+      let* () =
+        Json_decode_fields.object_members
+          ~context:"request"
+          ~required:("urgency" :: common)
+          fields
+      in
+      let* urgency_value = string_field "urgency" fields in
+      let* urgency = Keeper_event_queue.urgency_of_string urgency_value in
+      Ok
+        (Reprioritize
+           { source_ref; source_incarnation; urgency })
+    | value -> Error ("unknown event queue operator action: " ^ value)
 ;;
 
 let record_audit record =

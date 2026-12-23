@@ -120,32 +120,34 @@ let availability_to_yojson = function
 let availability_of_yojson json =
   let ( let* ) = Result.bind in
   let module Json = Run_registry_core.Json in
-  let* fields = Json.object_fields json in
-  let* state = Json.string_field "state" fields in
+  let* state = Json_decode_fields.required_string_field json "state" in
+  let exactly required =
+    Json_decode_fields.object_fields ~context:"payload availability" ~required json
+  in
   let state_only availability =
-    let* () = Json.exact_fields ~required:[ "state" ] fields in
+    let* _ = exactly [ "state" ] in
     Ok availability
   in
   match state with
   | "available" -> state_only Available
   | "not_loaded" -> state_only Not_loaded
   | "unavailable" ->
-    let* () = Json.exact_fields ~required:[ "state"; "error" ] fields in
-    let* error = List.assoc_opt "error" fields |> Option.to_result ~none:"missing error" in
-    let* fields = Json.object_fields error in
+    let* fields = exactly [ "state"; "error" ] in
+    let* fields =
+      Json_decode_fields.object_fields
+        ~context:"payload error"
+        ~required:[ "code"; "message" ]
+        (List.assoc "error" fields)
+    in
     let* code = Json.string_field "code" fields in
     let* message = Json.string_field "message" fields in
-    let message_only error =
-      let* () = Json.exact_fields ~required:[ "code"; "message" ] fields in
-      Ok error
-    in
     let* error =
       match code with
-      | "source_unavailable" -> message_only (Source_unavailable message)
-      | "missing_registration" -> message_only Missing_registration
-      | "missing_completion" -> message_only Missing_completion
-      | "invalid_payload" -> message_only (Invalid_payload message)
-      | "snapshot_changed" -> message_only Snapshot_changed
+      | "source_unavailable" -> Ok (Source_unavailable message)
+      | "missing_registration" -> Ok Missing_registration
+      | "missing_completion" -> Ok Missing_completion
+      | "invalid_payload" -> Ok (Invalid_payload message)
+      | "snapshot_changed" -> Ok Snapshot_changed
       | _ -> Error (Printf.sprintf "unknown payload error code %S" code)
     in
     Ok (Unavailable error)
@@ -244,17 +246,19 @@ let payload_source_to_yojson ~value source =
 let payload_source_of_yojson json =
   let ( let* ) = Result.bind in
   let module Json = Run_registry_core.Json in
-  let* fields = Json.object_fields json in
-  let* kind = Json.string_field "kind" fields in
+  let* kind = Json_decode_fields.required_string_field json "kind" in
+  let exactly required =
+    Json_decode_fields.object_fields ~context:"payload source" ~required json
+  in
   match kind with
   | "file" ->
-    let* () = Json.exact_fields ~required:[ "kind"; "bytes"; "sha256" ] fields in
+    let* fields = exactly [ "kind"; "bytes"; "sha256" ] in
     let* sha256 = Json.string_field "sha256" fields in
     (match List.assoc_opt "bytes" fields with
      | Some (`Int bytes) when bytes >= 0 -> Ok (In_file { bytes; sha256 }, `Null)
      | Some _ | None -> Error "payload bytes must be a non-negative integer")
   | "row" ->
-    let* () = Json.exact_fields ~required:[ "kind"; "value" ] fields in
+    let* fields = exactly [ "kind"; "value" ] in
     let* value = List.assoc_opt "value" fields |> Option.to_result ~none:"missing field value" in
     Ok (In_row, value)
   | value -> Error (Printf.sprintf "unknown payload source kind %S" value)
@@ -364,11 +368,11 @@ module Payload = struct
 
   let registration_of_yojson json =
     let ( let* ) = Result.bind in
-    let* fields = Run_registry_core.Json.object_fields json in
-    let* () =
-      Run_registry_core.Json.exact_fields
+    let* fields =
+      Json_decode_fields.object_fields
+        ~context:"registration"
         ~required:[ "lane"; "actor"; "input" ]
-        fields
+        json
     in
     let* lane_key = Run_registry_core.Json.string_field "lane" fields in
     let* lane = lane_of_key lane_key in
@@ -383,11 +387,11 @@ module Payload = struct
 
   let retired_registration_of_yojson json =
     let ( let* ) = Result.bind in
-    let* fields = Run_registry_core.Json.object_fields json in
-    let* () =
-      Run_registry_core.Json.exact_fields
+    let* fields =
+      Json_decode_fields.object_fields
+        ~context:"registration"
         ~required:[ "lane"; "actor"; "input" ]
-        fields
+        json
     in
     let* lane_key = Run_registry_core.Json.string_field "lane" fields in
     let* _actor = Run_registry_core.Json.string_field "actor" fields in
@@ -438,8 +442,7 @@ module Payload = struct
 
   let completion_of_yojson json =
     let ( let* ) = Result.bind in
-    let* fields = Run_registry_core.Json.object_fields json in
-    let* label = Run_registry_core.Json.string_field "outcome" fields in
+    let* label = Json_decode_fields.required_string_field json "outcome" in
     let detail_fields =
       match label with
       | "succeeded" | "cancelled" -> Ok []
@@ -447,11 +450,12 @@ module Payload = struct
       | value -> Error (Printf.sprintf "unknown exact lane outcome %S" value)
     in
     let* detail_fields = detail_fields in
-    let* () =
-      Run_registry_core.Json.exact_fields
+    let* fields =
+      Json_decode_fields.object_fields
+        ~context:"completion"
         ~required:([ "outcome"; "origin"; "elapsed_s"; "output"; "selected_slot"; "usage" ] @ detail_fields)
         ~optional:["slot_observations"]
-        fields
+        json
     in
     let* origin = match List.assoc_opt "origin" fields with
       | Some (`String "producer") -> Ok Producer

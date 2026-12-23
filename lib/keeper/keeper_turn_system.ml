@@ -241,16 +241,6 @@ let held_to_json { issued; by_runtime } =
     ]
 ;;
 
-(* Exactly [names], each once: equal counts and every name present leave no
-   room for an extra or a repeated field. *)
-let exact_fields ~at names = function
-  | `Assoc fields
-    when List.compare_lengths fields names = 0
-         && List.for_all (fun name -> List.mem_assoc name fields) names -> Ok fields
-  | `Assoc _ -> Error (Printf.sprintf "%s: the fields are exactly %s" at (String.concat ", " names))
-  | _ -> Error (at ^ ": expected an object")
-;;
-
 let field ~at name fields =
   match List.assoc_opt name fields with
   | Some value -> Ok value
@@ -282,10 +272,17 @@ let stored_names = [ field_ledger_end; field_ledger_digest; field_system_digest 
 
 let held_of_json json =
   let at = context_key in
-  let* fields = exact_fields ~at [ field_issued; field_by_runtime ] json in
+  let* fields =
+    Json_decode_fields.object_fields
+      ~context:at
+      ~required:[ field_issued; field_by_runtime ]
+      json
+  in
   let* issued_json = field ~at field_issued fields in
   let issued_at = at ^ "." ^ field_issued in
-  let* issued_fields = exact_fields ~at:issued_at stored_names issued_json in
+  let* issued_fields =
+    Json_decode_fields.object_fields ~context:issued_at ~required:stored_names issued_json
+  in
   let* issued = stored_of_fields ~at:issued_at issued_fields in
   let* items =
     let* value = field ~at field_by_runtime fields in
@@ -298,7 +295,12 @@ let held_of_json json =
       (fun acc (index, item) ->
          let* map = acc in
          let item_at = Printf.sprintf "%s.%s[%d]" at field_by_runtime index in
-         let* item_fields = exact_fields ~at:item_at (field_runtime_id :: stored_names) item in
+         let* item_fields =
+           Json_decode_fields.object_fields
+             ~context:item_at
+             ~required:(field_runtime_id :: stored_names)
+             item
+         in
          let* runtime_id = string_field ~at:item_at field_runtime_id item_fields in
          let* stored = stored_of_fields ~at:item_at item_fields in
          if Runtime_map.mem runtime_id map

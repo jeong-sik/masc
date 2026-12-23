@@ -540,20 +540,6 @@ module Context_key = struct
   let equal = ( = )
 end
 
-let exact_fields ~context expected fields =
-  let actual = List.map fst fields in
-  if List.length actual = List.length expected
-     && List.for_all (fun key -> List.mem key actual) expected
-  then Ok ()
-  else
-    Error
-      (Printf.sprintf
-         "%s fields must be exactly [%s], got [%s]"
-         context
-         (String.concat "," expected)
-         (String.concat "," actual))
-;;
-
 let assoc ~context = function
   | `Assoc fields -> Ok fields
   | _ -> Error (context ^ " must be an object")
@@ -741,9 +727,9 @@ let parse_reaction json =
   let context = "candidate.signal.reaction" in
   let* fields = assoc ~context json in
   let* () =
-    exact_fields
+    Json_decode_fields.object_members
       ~context
-      [ "target_type"; "target_id"; "user_id"; "emoji"; "reacted" ]
+      ~required:[ "target_type"; "target_id"; "user_id"; "emoji"; "reacted" ]
       fields
   in
   let* target_type_json = field ~context "target_type" fields in
@@ -774,9 +760,9 @@ let parse_vote json =
   let context = "candidate.signal.vote" in
   let* fields = assoc ~context json in
   let* () =
-    exact_fields
+    Json_decode_fields.object_members
       ~context
-      [ "target_kind"; "target_id"; "target_author"; "voter"; "direction" ]
+      ~required:[ "target_kind"; "target_id"; "target_author"; "voter"; "direction" ]
       fields
   in
   let* target_kind_json = field ~context "target_kind" fields in
@@ -841,7 +827,7 @@ let signal_of_yojson json =
     | "post_created" | "comment_added" | "reaction_changed" -> Ok signal_base_fields
     | value -> Error (Printf.sprintf "unknown Board signal kind %S" value)
   in
-  let* () = exact_fields ~context expected_fields fields in
+  let* () = Json_decode_fields.object_members ~context ~required:expected_fields fields in
   let* reaction_json = field ~context "reaction" fields in
   let* post_id_json = field ~context "post_id" fields in
   let* post_id = string_json ~context:(context ^ ".post_id") post_id_json in
@@ -925,7 +911,7 @@ let signal_of_yojson json =
 let delivery_failure_of_yojson json =
   let context = "candidate.status.last_delivery_failure" in
   let* fields = assoc ~context json in
-  let* () = exact_fields ~context [ "kind"; "detail"; "failed_at" ] fields in
+  let* () = Json_decode_fields.object_members ~context ~required:[ "kind"; "detail"; "failed_at" ] fields in
   let* kind_json = field ~context "kind" fields in
   let* kind_raw = string_json ~context:(context ^ ".kind") kind_json in
   let* kind =
@@ -949,9 +935,9 @@ let judgment_source_of_yojson ~context json =
   match kind with
   | "exact_attempt" ->
     let* () =
-      exact_fields
+      Json_decode_fields.object_members
         ~context
-        [ "kind"; "call_id"; "plan_fingerprint"; "request_body_sha256" ]
+        ~required:[ "kind"; "call_id"; "plan_fingerprint"; "request_body_sha256" ]
         fields
     in
     let* call_id_json = field ~context "call_id" fields in
@@ -968,13 +954,13 @@ let judgment_source_of_yojson ~context json =
     in
     Ok (Exact_attempt { call_id; plan_fingerprint; request_body_sha256 })
   | "cli_lane_slot" ->
-    let* () = exact_fields ~context [ "kind" ] fields in
+    let* () = Json_decode_fields.object_members ~context ~required:[ "kind" ] fields in
     Ok Cli_lane_slot
   | "vendor_system_one" ->
     let* () =
-      exact_fields
+      Json_decode_fields.object_members
         ~context
-        [ "kind"; "endpoint"; "model"; "request_body_sha256" ]
+        ~required:[ "kind"; "endpoint"; "model"; "request_body_sha256" ]
         fields
     in
     let* destination_json = field ~context "endpoint" fields in
@@ -999,7 +985,7 @@ let judgment_of_yojson json =
   let context = "candidate.status.judgment" in
   let* fields = assoc ~context json in
   let* () =
-    exact_fields ~context [ "verdict"; "slot_id"; "source"; "judged_at" ] fields
+    Json_decode_fields.object_members ~context ~required:[ "verdict"; "slot_id"; "source"; "judged_at" ] fields
   in
   let* verdict_json = field ~context "verdict" fields in
   let* verdict = Keeper_board_attention_judgment.of_yojson verdict_json in
@@ -1032,9 +1018,9 @@ let visit_of_yojson json =
   match kind with
   | "http" ->
     let* () =
-      exact_fields
+      Json_decode_fields.object_members
         ~context
-        [ "kind"; "slot_id"; "call_id"; "plan_fingerprint"; "request_body_sha256" ]
+        ~required:[ "kind"; "slot_id"; "call_id"; "plan_fingerprint"; "request_body_sha256" ]
         fields
     in
     let* slot_json = field ~context "slot_id" fields in
@@ -1052,7 +1038,7 @@ let visit_of_yojson json =
     Ok (Http_visit { slot_id; call_id; plan_fingerprint; request_body_sha256 })
   | "cli" ->
     let* () =
-      exact_fields ~context [ "kind"; "runtime_id"; "call_id"; "prompt_sha256" ] fields
+      Json_decode_fields.object_members ~context ~required:[ "kind"; "runtime_id"; "call_id"; "prompt_sha256" ] fields
     in
     let* runtime_json = field ~context "runtime_id" fields in
     let* runtime_id = visit_string_json ~context:(context ^ ".runtime_id") runtime_json in
@@ -1093,7 +1079,7 @@ let resolution_of_yojson json =
   let* kind = string_json ~context:(context ^ ".kind") kind_json in
   match kind with
   | "judged" ->
-    let* () = exact_fields ~context [ "kind"; "judgment"; "delivery" ] fields in
+    let* () = Json_decode_fields.object_members ~context ~required:[ "kind"; "judgment"; "delivery" ] fields in
     let* judgment_json = field ~context "judgment" fields in
     let* judgment = judgment_of_yojson judgment_json in
     let* delivery_json = field ~context "delivery" fields in
@@ -1103,7 +1089,10 @@ let resolution_of_yojson json =
      | None -> Error (Printf.sprintf "unknown Board attention delivery %S" delivery_raw))
   | "failed" ->
     let* () =
-      exact_fields ~context (("kind" :: judgment_failure_keys) @ [ "delivery" ]) fields
+      Json_decode_fields.object_members
+        ~context
+        ~required:(("kind" :: judgment_failure_keys) @ [ "delivery" ])
+        fields
     in
     let* failure = judgment_failure_of_fields ~context fields in
     let* delivery_json = field ~context "delivery" fields in
@@ -1123,7 +1112,7 @@ let status_of_yojson json =
   let* kind = string_json ~context:(context ^ ".kind") kind_json in
   match kind with
   | "pending" ->
-    let* () = exact_fields ~context [ "kind"; "last_delivery_failure" ] fields in
+    let* () = Json_decode_fields.object_members ~context ~required:[ "kind"; "last_delivery_failure" ] fields in
     let* failure_json = field ~context "last_delivery_failure" fields in
     let* last_delivery_failure =
       optional_json delivery_failure_of_yojson failure_json
@@ -1131,9 +1120,9 @@ let status_of_yojson json =
     Ok (Pending { last_delivery_failure })
   | "judged" ->
     let* () =
-      exact_fields
+      Json_decode_fields.object_members
         ~context
-        [ "kind"; "judgment"; "last_delivery_failure" ]
+        ~required:[ "kind"; "judgment"; "last_delivery_failure" ]
         fields
     in
     let* judgment_json = field ~context "judgment" fields in
@@ -1145,9 +1134,9 @@ let status_of_yojson json =
     Ok (Judged { judgment; last_delivery_failure })
   | "judgment_failed" ->
     let* () =
-      exact_fields
+      Json_decode_fields.object_members
         ~context
-        (("kind" :: judgment_failure_keys) @ [ "last_delivery_failure" ])
+        ~required:(("kind" :: judgment_failure_keys) @ [ "last_delivery_failure" ])
         fields
     in
     let* failure = judgment_failure_of_fields ~context fields in
@@ -1157,7 +1146,7 @@ let status_of_yojson json =
     in
     Ok (Judgment_failed { failure; last_delivery_failure })
   | "consumed" ->
-    let* () = exact_fields ~context [ "kind"; "resolution"; "consumed_at" ] fields in
+    let* () = Json_decode_fields.object_members ~context ~required:[ "kind"; "resolution"; "consumed_at" ] fields in
     let* resolution_json = field ~context "resolution" fields in
     let* resolution = resolution_of_yojson resolution_json in
     let* consumed_at_json = field ~context "consumed_at" fields in
@@ -1188,9 +1177,9 @@ let validate_keeper_context ~keeper_name json =
   let context = "candidate.keeper_context" in
   let* fields = assoc ~context json in
   let* () =
-    exact_fields
+    Json_decode_fields.object_members
       ~context
-      keeper_context_current_fields
+      ~required:keeper_context_current_fields
       fields
   in
   let* lane_keeper_name_json = field ~context "lane_keeper_name" fields in
@@ -1307,9 +1296,9 @@ let candidate_of_json json =
   let context = "board attention candidate" in
   let* fields = assoc ~context json in
   let* () =
-    exact_fields
+    Json_decode_fields.object_members
       ~context
-      [ "schema_version"
+      ~required:[ "schema_version"
       ; "candidate_id"
       ; "keeper_name"
       ; "signal"

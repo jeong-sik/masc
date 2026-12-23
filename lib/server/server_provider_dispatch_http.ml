@@ -23,8 +23,13 @@ type action =
   | Outstanding of Store.id * Account.t
   | Settle of Store.id * Store.id * Store.settlement_key * Digest.t
 
-let claim fields =
-  let* () = Json.exact_fields ~required:["authority_id"; "call_id"; "account"; "request_sha256"; "key_sha256"] fields in
+let claim json =
+  let* fields =
+    Json_decode_fields.object_fields
+      ~context:"claim"
+      ~required:["authority_id"; "call_id"; "account"; "request_sha256"; "key_sha256"]
+      json
+  in
   let* authority = id_field "authority_id" fields in
   let* call_id = id_field "call_id" fields in
   let* account = account_field fields in
@@ -32,16 +37,26 @@ let claim fields =
   let* key_sha256 = digest_field "key_sha256" fields in
   Ok (Claim (authority, { call_id; account; request_sha256; key_sha256 }))
 
-let settle fields =
-  let* () = Json.exact_fields ~required:["authority_id"; "call_id"; "settlement_key"; "terminal_sha256"] fields in
+let settle json =
+  let* fields =
+    Json_decode_fields.object_fields
+      ~context:"settlement"
+      ~required:["authority_id"; "call_id"; "settlement_key"; "terminal_sha256"]
+      json
+  in
   let* authority = id_field "authority_id" fields in
   let* call_id = id_field "call_id" fields in
   let* key = Result.bind (Json.string_field "settlement_key" fields) Store.settlement_key_of_string in
   let* terminal = digest_field "terminal_sha256" fields in
   Ok (Settle (authority, call_id, key, terminal))
 
-let delegate fields =
-  let* () = Json.exact_fields ~required:["authority_id"; "account"; "service_id"; "permitted"] fields in
+let delegate json =
+  let* fields =
+    Json_decode_fields.object_fields
+      ~context:"delegation"
+      ~required:["authority_id"; "account"; "service_id"; "permitted"]
+      json
+  in
   let* authority = id_field "authority_id" fields in
   let* account = account_field fields in
   let* raw = Json.string_field "service_id" fields in
@@ -174,7 +189,7 @@ let handle state reqd decoded =
 let post decode state _actor _req reqd =
   Http.Request.read_body_async reqd (fun body ->
     let decoded =
-      try Result.bind (Json.object_fields (Yojson.Safe.from_string body)) decode
+      try decode (Yojson.Safe.from_string body)
       with Yojson.Json_error _ -> Error "Invalid JSON" in
     handle state reqd decoded)
 
@@ -183,7 +198,9 @@ let add_routes router =
   let member = Server_route.Token_permission Masc_domain.CanReadState in
   router
   |> Server_route.post admin (prefix ^ "authority")
-       (post (fun fields -> Result.map (fun () -> Provision) (Json.exact_fields ~required:[] fields)))
+       (post (fun json ->
+          Json_decode_fields.object_fields ~context:"authority" ~required:[] json
+          |> Result.map (fun _ -> Provision)))
   |> Server_route.post admin (prefix ^ "delegations") (post delegate)
   |> Server_route.post member (prefix ^ "claims") (post claim)
   |> Server_route.get member (prefix ^ "receipt")

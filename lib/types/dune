@@ -43,6 +43,7 @@
   masc.time_codec
   masc.patchbay_task_input
   masc.shared_types
+  masc.json_field
   masc.failure_progress_laws
   masc_core
   masc_string_util

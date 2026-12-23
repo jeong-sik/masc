@@ -288,6 +288,52 @@ Proof.
     + intros _ one P. apply in_or_app. left. apply Held. exact P.
 Qed.
 
+(** ---- How much of the list one answer carries ---- *)
+
+(** Whether these requests fit together in the frame of one answer. *)
+Variable together : list request -> bool.
+
+Inductive listing := Sends (these : list request) | Blocked.
+
+Fixpoint as_far_as_fits (before rest : list request) : list request :=
+  match rest with
+  | [] => before
+  | one :: more => if together (before ++ [one]) then as_far_as_fits (before ++ [one]) more else before
+  end.
+
+Definition sent (requests : list request) : listing :=
+  match requests with
+  | [] => Sends []
+  | first :: rest => if together [first] then Sends (as_far_as_fits [first] rest) else Blocked
+  end.
+
+Lemma as_far_as_fits_is_the_front : forall rest before, exists later,
+  before ++ rest = as_far_as_fits before rest ++ later /\
+  (forall next more, later = next :: more -> together (as_far_as_fits before rest ++ [next]) = false).
+Proof.
+  induction rest as [| one more IH]; intros before.
+  - exists []. split; [reflexivity | intros next more E; discriminate E].
+  - cbn [as_far_as_fits]. destruct (together (before ++ [one])) eqn:T.
+    + destruct (IH (before ++ [one])) as [later [E N]]. exists later. split; [| exact N].
+      rewrite <- E, <- app_assoc. reflexivity.
+    + exists (one :: more). split; [reflexivity |]. intros next others E. injection E as E F. subst next. exact T.
+Qed.
+
+(** A request that does not fit now is never overtaken by one behind it. When
+    even the first one does not fit alone, the host hears of that. *)
+Theorem no_request_overtakes_another : forall requests,
+  match sent requests with
+  | Sends these => exists later, requests = these ++ later /\
+      (forall next more, later = next :: more -> together (these ++ [next]) = false)
+  | Blocked => exists first rest, requests = first :: rest /\ together [first] = false
+  end.
+Proof.
+  intros [| first rest]; cbn [sent].
+  - exists []. split; [reflexivity | intros next more E; discriminate E].
+  - destruct (together [first]) eqn:T; [| exists first, rest; split; [reflexivity | exact T]].
+    exact (as_far_as_fits_is_the_front rest [first]).
+Qed.
+
 End Requests.
 
 (** ---- How much of the story a request tells ---- *)

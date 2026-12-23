@@ -18,6 +18,7 @@ Extraction "trpg_scene_laws.ml"
   design_read
   note_flaw
   opens_from
+  waits_for_a_design
   no_pictures
   ask_picture
   picture_came.

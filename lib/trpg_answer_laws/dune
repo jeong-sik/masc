@@ -1,0 +1,10 @@
+(include_subdirs no)
+
+;; Pure Rocq-extracted rules for what a TRPG table does with an answer of the
+;; host: what is written for it, what the host is asked next, and how many
+;; earlier rounds a request tells (proofs/trpg_answers/TrpgAnswerLaws.v).
+
+(library
+ (name masc_trpg_answer_laws)
+ (public_name masc.trpg_answer_laws)
+ (wrapped false))

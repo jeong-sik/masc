@@ -397,6 +397,35 @@ Proof.
   apply same_proposal_is_equal in S. subst found. apply Nat.eqb_eq in C. repeat split; assumption.
 Qed.
 
+(** Whether the campaign that opens next still waits for its designer.
+    [designed]: it opens from a proposal. [noted]: the proposal that the last
+    note for it is on. *)
+Definition waits_for_a_design (designed : bool) (said : list proposal) (opening : nat) (noted : option proposal)
+    : bool :=
+  if designed then
+    match latest_for said opening with
+    | None => true
+    | Some latest => match noted with Some one => same_proposal latest one | None => false end
+    end
+  else false.
+
+(** When the designer is not waited for, the game master has a proposal that
+    it can open from and that it did not answer yet. *)
+Theorem the_designer_or_the_game_master_can_go_on : forall said opening noted,
+  waits_for_a_design true said opening noted = false ->
+  exists one, latest_for said opening = Some one /\ noted <> Some one /    opens_from said opening one true true = None /\ note_flaw said opening one true = None.
+Proof.
+  intros said opening noted W. unfold waits_for_a_design in W.
+  destruct (latest_for said opening) as [one |] eqn:L; [| discriminate W]. exists one.
+  assert (Same : same_proposal one one = true) by (apply same_proposal_is_equal; reflexivity).
+  pose proof L as F. unfold latest_for in F. apply find_some in F. destruct F as [I C].
+  assert (X : existsb (same_proposal one) said = true) by (apply existsb_exists; exists one; split; assumption).
+  split; [reflexivity |]. split; [| split].
+  - intros N. subst noted. change (same_proposal one one = false) in W. rewrite Same in W. discriminate W.
+  - unfold opens_from. rewrite X, C. reflexivity.
+  - unfold note_flaw. rewrite X, C, L. cbn iota beta. rewrite Same. reflexivity.
+Qed.
+
 (** ---- The pictures of the scenes ---- *)
 
 Record asked (request : Type) := Asked { by_name : request; of_round : nat }.

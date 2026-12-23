@@ -1,0 +1,9 @@
+(include_subdirs no)
+
+;; Pure Rocq-extracted rules for what a page that shows a TRPG table is told
+;; while it is open (proofs/trpg_screen/TrpgScreenLaws.v).
+
+(library
+ (name masc_trpg_screen_laws)
+ (public_name masc.trpg_screen_laws)
+ (wrapped false))

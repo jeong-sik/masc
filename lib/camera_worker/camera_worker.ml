@@ -141,7 +141,7 @@ let run options (env : Eio_unix.Stdenv.base) =
     let signal = Camera_changes.signal () in
     let preview =
       Camera_preview.create ~port
-        ~monotonic:(fun () -> Int64.to_float (Mtime.to_uint64_ns (Eio.Time.Mono.now mono)) /. 1e9)
+        ~monotonic_ms:(fun () -> Int64.to_int (Int64.div (Mtime.to_uint64_ns (Eio.Time.Mono.now mono)) 1_000_000L))
         ~wall:(fun () -> Eio.Time.now clock) ~token ~on_change:(fun () -> Camera_changes.notify signal) in
     let publish () =
       match options.changes with

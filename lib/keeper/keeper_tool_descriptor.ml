@@ -1480,7 +1480,7 @@ let masc_task_transport_descriptor ?ordinary_execution_mode id name ~readonly =
     ?ordinary_execution_mode
     ~capability_identity:Internal_name_identity
     ~keeper_model_projection:
-      (Transport_alias { projected_by = "keeper_tasks_list" })
+      (Transport_alias { projected_by = Keeper_tooling.Name.(to_string Tasks_list) })
     ~id:("masc.task." ^ id)
     ~name
     ~handler:Tool_masc_task_dispatch
@@ -2252,33 +2252,33 @@ let internal_descriptors : t list =
        ~ordinary_execution_mode:Concurrent
        ~capability_identity:(Named_capability "masc_tasks")
        "list"
-       "keeper_tasks_list"
+       Keeper_tooling.Name.(to_string Tasks_list)
        ~readonly:true)
   ; task_descriptor
       ~ordinary_execution_mode:Concurrent
       ~capability_identity:Internal_name_identity
       "audit"
-      "keeper_tasks_audit"
+      Keeper_tooling.Name.(to_string Tasks_audit)
       ~readonly:true
   ; task_descriptor
       ~capability_identity:(Named_capability "masc_broadcast")
       "broadcast"
-      "keeper_broadcast"
+      Keeper_tooling.Name.(to_string Broadcast)
       ~readonly:false
   ; task_descriptor
       ~capability_identity:Internal_name_identity
       "claim"
-      "keeper_task_claim"
+      Keeper_tooling.Name.(to_string Task_claim)
       ~readonly:false
   ; task_descriptor
       ~capability_identity:Internal_name_identity
       "create"
-      "keeper_task_create"
+      Keeper_tooling.Name.(to_string Task_create)
       ~readonly:false
   ; task_descriptor
       ~capability_identity:Internal_name_identity
       "done"
-      "keeper_task_done"
+      Keeper_tooling.Name.(to_string Task_done)
       (* The name says done; the handler issues submit_for_verification
          (keeper_tool_task_runtime.ml:910). The description that says so now
          lives once, on the canonical schema this descriptor reads. *)
@@ -2286,7 +2286,7 @@ let internal_descriptors : t list =
   ; task_descriptor
       ~capability_identity:Internal_name_identity
       "cancel"
-      "keeper_task_cancel"
+      Keeper_tooling.Name.(to_string Task_cancel)
       (* The handler issues the cancel action, which ends a task the keeper
          holds. A keeper that finds the premise gone stops it here; one that
          simply cannot finish uses release beside it. *)
@@ -2294,7 +2294,7 @@ let internal_descriptors : t list =
   ; task_descriptor
       ~capability_identity:Internal_name_identity
       "release"
-      "keeper_task_release"
+      Keeper_tooling.Name.(to_string Task_release)
       (* The other half of the claim refusal: a keeper holding work it cannot
          finish is also barred from claiming anything else, and until this
          existed the only way back was shutting the keeper down. *)
@@ -2305,11 +2305,11 @@ let internal_descriptors : t list =
      masc_* twins stay on the transport surface only. Transport_alias names
      the keeper tool that already covers the capability. *)
   ; masc_task_descriptor
-       ~keeper_model_projection:(Transport_alias { projected_by = "keeper_task_create" })
+       ~keeper_model_projection:(Transport_alias { projected_by = Keeper_tooling.Name.(to_string Task_create) })
        "add" "masc_add_task"
        ~readonly:false
   ; masc_task_descriptor
-       ~keeper_model_projection:(Transport_alias { projected_by = "keeper_task_create" })
+       ~keeper_model_projection:(Transport_alias { projected_by = Keeper_tooling.Name.(to_string Task_create) })
        "batch_add" "masc_batch_add_tasks"
        ~readonly:false
   ; masc_task_descriptor ~ordinary_execution_mode:Concurrent
@@ -2319,11 +2319,11 @@ let internal_descriptors : t list =
        "tasks" "masc_tasks"
        ~readonly:true
   ; masc_task_descriptor
-       ~keeper_model_projection:(Transport_alias { projected_by = "keeper_task_claim" })
+       ~keeper_model_projection:(Transport_alias { projected_by = Keeper_tooling.Name.(to_string Task_claim) })
        "transition" "masc_transition"
        ~readonly:false
   ; masc_task_descriptor
-       ~keeper_model_projection:(Transport_alias { projected_by = "keeper_task_claim" })
+       ~keeper_model_projection:(Transport_alias { projected_by = Keeper_tooling.Name.(to_string Task_claim) })
        "update_priority" "masc_update_priority"
        ~readonly:false
   ; masc_task_descriptor "set_goal" "masc_task_set_goal"

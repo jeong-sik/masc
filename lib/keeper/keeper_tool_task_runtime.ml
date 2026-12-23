@@ -896,7 +896,7 @@ let handle_keeper_task_tool_with_outcome
       in
       let transition_result =
         Task.Tool.handle_transition
-          ~tool_name:"keeper_task_release"
+          ~tool_name:Keeper_tooling.Name.(to_string Task_release)
           ~start_time:(Tool_timing.start ())
           { Task.Tool.config
           ; agent_name = keeper_agent_sender ~meta
@@ -945,7 +945,7 @@ let handle_keeper_task_tool_with_outcome
       in
       let transition_result =
         Task.Tool.handle_transition
-          ~tool_name:"keeper_task_cancel"
+          ~tool_name:Keeper_tooling.Name.(to_string Task_cancel)
           ~start_time:(Tool_timing.start ())
           { Task.Tool.config
           ; agent_name = keeper_agent_sender ~meta
@@ -1047,7 +1047,7 @@ let handle_keeper_task_tool_with_outcome
       in
       let transition_result =
         Task.Tool.handle_transition
-          ~tool_name:"keeper_task_done"
+          ~tool_name:Keeper_tooling.Name.(to_string Task_done)
           ~start_time:(Tool_timing.start ())
           {
             Task.Tool.config;

@@ -116,7 +116,7 @@ the product.
 | [`keeper_working_context`](keeper_working_context/) | `lib/keeper/keeper_librarian_context_readership.ml` and `lib/keeper/keeper_working_context_pass.ml` |
 | [`compact_cancellation`](compact_cancellation/) | `lib/keeper_runtime/keeper_event_queue_state_core.ml`, `lib/keeper_runtime/keeper_event_queue_cancellation_replay.ml` via `lib/server/server_dashboard_http_keeper_event_queue_operator_execute.ml` |
 | [`queue_operation`](queue_operation/) | `lib/keeper_runtime/keeper_event_queue.ml`, `lib/keeper_runtime/keeper_event_queue_time.ml`, `lib/keeper_runtime/keeper_event_queue_operation_id.ml`, `lib/keeper_runtime/keeper_event_queue_operation_owner.ml`, `lib/keeper_runtime/keeper_queue_receipt_store.ml`, `lib/keeper_runtime/keeper_event_queue_persistence.ml`, `lib/keeper/keeper_paused_work_source_terminal_transaction.ml`, `lib/keeper/keeper_paused_work_disposition_receipt.ml` and `lib/keeper/keeper_reaction_ledger.ml` |
-| [`patch_walk`](patch_walk/) | `lib/patchbay/patchbay_walks.ml` checks the walks that a patch declares; `lib/patchbay/patchbay_loop.ml` and `lib/patchbay/patchbay_engine.ml` scope walk outputs by patch; `lib/keeper/keeper_patch_walk_run.ml` gives the outcome of a run; `lib/patch_walk_store/patch_walk_receipt_io.ml` and `lib/patch_walk_store/patch_walk_restart.ml` move a receipt; `lib/patch_walk_store/patch_walk_receipt.ml` decides which cables of a receipt get the result; `lib/runtime/runtime_execution.ml` asks which runtime client may take a run whose tools are all MASC's |
+| [`patch_walk`](patch_walk/) | `lib/patchbay/patchbay_walks.ml` checks the walks that a patch declares; `lib/patchbay/patchbay_loop.ml` and `lib/patchbay/patchbay_engine.ml` scope walk outputs by patch; `lib/keeper/keeper_patch_walk_run.ml` gives the outcome of a run; `lib/patch_walk_store/patch_walk_receipt_io.ml` and `lib/patch_walk_store/patch_walk_restart.ml` move a receipt; `lib/patch_walk_store/patch_walk_receipt.ml` decides which cables of a receipt get the result |
 | [`failure_progress`](failure_progress/) | `lib/keeper/keeper_check_chain.ml` for a group check's failures, `lib/types/flaw_rejection_chain.ml` for a Task's flaw rejections ([Failure progress](#failure-progress)) |
 | [`radio_clock`](radio_clock/) | With a decider configured, `addons/radio/worker.py` installs `ClockShadow` to compare Python choices with `masc-radio-decide` through `lib/radio_clock_wire/radio_clock_wire.ml`. The Python clock controls audio. |
 | [`shadow_comparison`](shadow_comparison/) | `Radio_clock_wire.assess_with_material` replays a recorded candidate before considering the observed choice or its explanations. A timed match also needs the material due in that occurrence. `addons/radio/clock-material.toml` classifies starts for the worker and report. |
@@ -125,7 +125,8 @@ the product.
 | [`group_membership`](group_membership/) | `lib/keeper/keeper_turn_up_config_persistence.ml` picks the group keeper_up and the Keeper declaration commit check under the group config lock |
 | [`outside_text`](outside_text/) | `lib/outside_text_writer.ml` judges where a writer stands in relation to the turn's principal. `Keeper_tool_approval_registry` uses the same suite to decide whether to claim an answer, wait for verification or look for a timeout. [Composition.v](outside_text/Composition.v) connects the admitted sandbox network to Execute writers and their retention across compaction in the same session. Layers 1 to 5 of the [outside text RFC](../docs/rfc/RFC-a-turn-that-read-others-text-asks-before-acting-outward.md#6-순서) call it |
 | [`quiz_questions`](quiz_questions/) | Which questions of the author the operator quiz asks. A question with choices can be answered right and can be answered wrong, a question in words says what its answer must state, nothing shown is blank, and every quote stands in a record that this session read, or was shown with the item that is asked again. Extracted to `lib/quiz_question_laws/quiz_question_laws.{ml,mli}`; [`lib/operator_quiz/operator_quiz_draft.ml`](../lib/operator_quiz/operator_quiz_draft.ml) reads the author's answer and looks for the quotes. |
-| [`camera_preview`](camera_preview/) | Who opens this computer's camera, and what is said about it. A request from the rack only asks. A click on the page that showed the present state opens the camera once, and only that page is believed about it. A page that stops answering leaves the camera unconfirmed, never stopped. Another site can lead the operator to the page, and nothing more. Extracted to `lib/camera_worker/camera_preview_laws.{ml,mli}`; [`camera_preview.ml`](../lib/camera_worker/camera_preview.ml) reads the clock and keeps the answer, and [`camera_controls.ml`](../lib/camera_worker/camera_controls.ml) reads the headers. |
+| [`camera_preview`](camera_preview/) | Who opens this computer's camera, and what is said about it. A request from the rack only asks. A click on the page that showed the present state opens the camera once, and only that page is believed about it. A page that stops answering leaves the camera unconfirmed, never stopped. Extracted to `lib/camera_worker/camera_preview_laws.{ml,mli}`; [`camera_preview.ml`](../lib/camera_worker/camera_preview.ml) reads the clock and keeps the answer. |
+| [`page_access`](page_access/) | Whose requests a page that a worker serves on this computer answers. A name that leads here from outside gets no answer, only the page itself reports something, and another site can lead the operator to the page and nothing more. Extracted to `lib/page_access_laws/page_access_laws.{ml,mli}`; [`camera_controls.ml`](../lib/camera_worker/camera_controls.ml) reads the headers. |
 | [`machine_pad`](machine_pad/) | Who may move the shared DOS machine. Whoever moves a machine that nobody holds takes the pad, and nobody else's call takes it from a player who can still play. A fact that the host cannot read never frees a pad. Extracted to `lib/machine_pad_laws/machine_pad_laws.{ml,mli}`; [`machine_addon_host.ml`](../lib/machine_addon_host.ml) asks `check` with the facts that [`keeper_machine_controller_authority.ml`](../lib/keeper/keeper_machine_controller_authority.ml) reads, [`dos_addon_worker.ml`](../lib/dos_worker/dos_addon_worker.ml) asks `recheck` before the machine moves, [`dos_lane.ml`](../lib/dos_lane/dos_lane.ml) keeps the pad, and the play page ([`server_routes_http_routes_play_page.ml`](../lib/server/server_routes_http_routes_play_page.ml)) offers a key when `screen_for` says that it would work. |
 | [`machine_saves`](machine_saves/) | The saves of the DOS and the MSX machine. Nothing is deleted or restored without its name, and a call with a word that nobody knows does nothing. A new save stays under the limit, and deleting as many as the refusal says makes room for one. Reading the list to its last page shows every save once, when none is written in between. Extracted to `lib/machine_saves_laws/machine_saves_laws.{ml,mli}`; [`lib/machine_checkpoint/machine_checkpoint.ml`](../lib/machine_checkpoint/machine_checkpoint.ml) reads the call and the directory, and writes and removes the files. |
 | [`dos_saves`](dos_saves/) | What the shared DOS machine may write over, and what a restart brings back. A save leaves both autosave files only when the game that wrote it goes on, or when the caller who started another game agreed. This holds when any write fails and when the server goes down in the middle. A game that somebody ejected does not come back. Extracted to `lib/dos_save_laws/dos_save_laws.{ml,mli}`; [`dos_lane.ml`](../lib/dos_lane/dos_lane.ml) reads the files, carries out each plan and says how each deed went, and [`dos_machine_tools.ml`](../lib/dos_tools/dos_machine_tools.ml) asks which slots a caller may write. |
@@ -139,7 +140,7 @@ the product.
 | [`trpg_campaigns`](trpg_campaigns/) | [TRPG campaigns](#trpg-campaigns) compares the Python campaign engine with both the rule and campaign extractions. |
 | [`trpg_turns`](trpg_turns/) | Whose turn it is at a TRPG table. A seat that is told it is its turn can declare, nobody waits for a character that is down, and a campaign that goes on always waits for somebody. What a call writes is read back, a round is counted once, and a campaign ends only as it was decided. Extracted to `lib/trpg_turn_laws/trpg_turn_laws.{ml,mli}`; no worker calls it yet. |
 | [`trpg_answers`](trpg_answers/) | What a TRPG table does with an answer of the host. An answer is always kept: as it came, or as what stands for it, or as the end of the campaign, because every write leaves room for the end. Nothing that the host does by itself waits behind a question to the operator, and a request leaves out only the rounds that do not fit. Extracted to `lib/trpg_answer_laws/trpg_answer_laws.{ml,mli}`; no worker calls it yet. |
-| [`trpg_screen`](trpg_screen/) | What an open page of a TRPG table is told. A frame is of the log that the page heard the name of last, no frame is skipped while a page follows, and the newest one always comes. A log that cannot be read is said once, and taken back when it can. Extracted to `lib/trpg_screen_laws/trpg_screen_laws.{ml,mli}`; no worker calls it yet. |
+| [`trpg_screen`](trpg_screen/) | What an open page of a TRPG table is told. A frame is of the log that the page heard the name of last, and the newest one always comes. A page that follows a log is sent every line of it in order; when more come at once than one read brings, or when it connects again, it is sent the newest and reads the rest by itself. A log that cannot be read is said once, and taken back when it can. Extracted to `lib/trpg_screen_laws/trpg_screen_laws.{ml,mli}`; no worker calls it yet. |
 | [`record_reading`](record_reading/) | Which record an add-on reads next. Reading ends when every granted source was read to its end with every file its commits name. Each file is asked for once. A new session starts where the latest one that asked its questions stopped, unless the host refused that place. Extracted to `lib/record_reading_laws/record_reading_laws.{ml,mli}`; [`lib/addon_records/addon_records_read.ml`](../lib/addon_records/addon_records_read.ml) opens the earlier sessions one by one and writes the request. |
 | [`keeper_fork_effects`](keeper_fork_effects/) | The [branch tools proposal](../docs/rfc/RFC-a-keeper-branch-uses-tools-and-joins-back.md#27-층) describes future consumers. The [single-reply comparison](keeper_fork_effects/Composition.v) uses the existing send transition. The new journal has no OCaml caller yet. |
 | [`slack_turn_admission`](slack_turn_admission/) | RFC `connector-requests-and-human-approval` §3.4: whether a direct chat turn runs, and as whom, judged per Keeper kind from the writer the access judgment reads when the turn starts, extracted to `lib/keeper/slack_turn_admission_laws.{ml,mli}`. The suite also writes down the tables it replaces and proves which cells change. |
@@ -1250,47 +1251,6 @@ that declare a walk of one name. `test_only_waiting_cables_are_sent_again`
 runs the host through a receipt that settles late and then through an edit.
 `test_a_patch_saved_while_a_result_goes_out` runs the host with `walk_exits`
 and saves the patch after the host has read it and before the result goes out.
-
-### Which runtime client runs a walk
-
-The Runtime part of `PatchWalkLaws.v` is for
-`docs/rfc/RFC-a-walk-runs-on-a-runtime-that-asks-first.md`. `walk_hook` and
-`admits_walk` are extracted, and what a client does with a call is a
-proof-only model. `Runtime_execution.own_tools_closed` calls `admits_walk`.
-No OCaml code calls `walk_hook` yet. A tool that a runtime client brings
-itself is in one of four states for a run: off, asked, session or unasked.
-A call is of a tool MASC supplies or of a tool of the client's own.
-`walk_hook` allows a supplied
-tool the stage holds and refuses every other call, a tool of the client's
-own without reading its name
-(`the_walk_hook_allows_exactly_what_the_stage_holds`). `admits_walk` admits
-a client that has no unasked tool.
-
-A client may ask its hook before a supplied tool too. On such a client a
-held tool runs while the hook answers
-(`a_held_tool_runs_while_the_hook_answers`), and with the hook down only
-session tools run
-(`with_the_hook_down_a_client_that_asks_runs_only_session_tools`).
-`an_admitted_client_runs_only_held_and_session_calls` holds with the hook
-up or down. `an_admitted_run_reaches_out_only_through_held_calls` restricts
-it to the calls that can reach outside the session. `admission_is_exact`
-gives the converse.
-
-Each bug model breaks one of those laws: a client that runs the call when
-its hook gives no answer, an admission that counts an unasked tool as
-closed, a hook that refuses every call, a hook that allows every supplied
-tool, and a hook that refuses by a list of names.
-
-The model takes each tool's state as given and speaks of calls only. These
-are outside the proof: reading the states from the client that runs, that
-the hook can tell a supplied tool's call from a call of the client's own,
-that a session tool stays inside its session, and what a client keeps or
-starts outside the calls of a run. `Runtime_execution` does not list a
-client's tools: it hands `admits_walk` one entry that stands for every
-tool of the client's own but its session tools, asked when it reads each
-of them as off or asked and unasked otherwise. The answer is the client's
-only when that reading is right. Which lane candidate runs a walk is
-decided in OCaml and is not modelled here.
 
 ### Failure progress
 

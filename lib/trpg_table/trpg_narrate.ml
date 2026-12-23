@@ -136,7 +136,7 @@ type written =
   | Scene of { narration : string; situation : string; choices : Event.choice list }
   | Epilogue of { narration : string; epilogue : string }
 
-let words value label = Result.map String.trim (Trpg_json.words value label)
+let words value label = Result.map Addon_records.Json.stripped (Trpg_json.words value label)
 
 let choice label value =
   let* fields = Trpg_json.obj value label in

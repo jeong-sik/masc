@@ -43,25 +43,6 @@ type mcp_identifier_syntax = Runtime_acp_driver.(mcp_identifier_syntax) =
   | Grok_use_tool_wrapper
 [@@deriving show]
 
-(* Read from the environment [start] gives each host. Kimi Code reads
-   [KIMI_CODE_HOME] or [HOME] ({!Runtime_kimi_session_log.root_of_environment})
-   and Mistral Vibe [VIBE_HOME] or [HOME], both from the server's environment.
-   Grok Build gets a [HOME] made for the host; Antigravity a [--gemini-dir]
-   made for the host, which keeps its [antigravity-cli] sessions apart from
-   the operator's ([prepare_antigravity_gemini_dir]); both are removed with
-   the host. Muse Code gets the HOME a caller passes, else one made for the
-   host. *)
-type session_home =
-  | Server_home
-  | Home_of_the_host
-  | Home_from_the_caller
-
-let session_home = function
-  | Kimi_code | Mistral_vibe -> Server_home
-  | Antigravity | Grok_build -> Home_of_the_host
-  | Muse_code -> Home_from_the_caller
-;;
-
 let resolve_mode_for_posture ~driver ~(posture : Runtime_native_tools.posture) ~configured_mode =
   let profile = profile_of_driver driver in
   let desired_opt =
@@ -2571,10 +2552,9 @@ let remove_host_folders_at_release paths =
 
 let create_isolated_workspace ~sw ?(prefix = "acp") () =
   let safe = sanitize_temp_prefix prefix in
-  let tag = Printf.sprintf "masc-acp-iso-%s-%d-" safe (Unix.getpid ()) in
   let* dir =
     try
-      let raw_dir = Filename.temp_dir ~perms:0o700 tag "" in
+      let raw_dir = Runtime_process_folder.create ~purpose:safe in
       try Ok (Unix.realpath raw_dir) with
       | Unix.Unix_error (err, fn, arg) ->
         (try Fs_compat.remove_tree raw_dir with Sys_error _ | Unix.Unix_error _ -> ());
@@ -2611,9 +2591,7 @@ let prepare_antigravity_gemini_dir ~oauth_source ~mcp_server ~cwd ~native_postur
      match Antigravity's own canonicalized paths in settings and locations. *)
   let* dir =
     try
-      let raw_dir =
-        Filename.temp_dir ~perms:0o700 (Printf.sprintf "masc-agy-acp-%d-" (Unix.getpid ())) ""
-      in
+      let raw_dir = Runtime_process_folder.create ~purpose:"agy-acp" in
       try Ok (Unix.realpath raw_dir) with
       | Unix.Unix_error (err, fn, arg) ->
         (try Fs_compat.remove_tree raw_dir with Sys_error _ | Unix.Unix_error _ -> ());
@@ -3809,7 +3787,7 @@ let read_ndjson_line ~max_bytes reader =
 ;;
 
 let start ?(on_initialize_error = ignore) ~sw ~proc_mgr ~clock ?fs ~(config : config) ?mcp_server ?native_posture ?grok_host_use
-    ?muse_home ?(remove_with_host = []) ?(on_host_event = ignore) () =
+    ?muse_home ?(keeps_session = false) ?(remove_with_host = []) ?(on_host_event = ignore) () =
   let profile = profile_of_driver config.driver in
   if String.trim config.cli_path = ""
   then Error (Invalid_config "cli_path must be non-empty")
@@ -3863,7 +3841,21 @@ let start ?(on_initialize_error = ignore) ~sw ~proc_mgr ~clock ?fs ~(config : co
         ?mcp_server
         native_posture
     in
-    (* [made_home]: a HOME made for this host alone, removed with it. *)
+    let own_home client =
+      if keeps_session
+      then Ok (env, None, None, None)
+      else
+        let* home = create_isolated_workspace ~sw ~prefix:"client-home" () in
+        match
+          Eio_guard.run_in_systhread ~label:"acp-client-home" @@ fun () ->
+          Runtime_acp_home.prepare_private ~env ~home client
+        with
+        | Ok env -> Ok (env, None, None, Some home)
+        | Error detail ->
+          cleanup_gemini_dir ();
+          Error (Invalid_config detail)
+    in
+    (* [made_home]: a home made for this host alone, removed with it. *)
     let* env, grok_agent_profile, host_saved_media_root, made_home =
       match config.driver with
       | Grok_build ->
@@ -3928,7 +3920,9 @@ let start ?(on_initialize_error = ignore) ~sw ~proc_mgr ~clock ?fs ~(config : co
          | Error detail ->
            cleanup_gemini_dir ();
            Error (Invalid_config detail))
-      | Antigravity | Kimi_code | Mistral_vibe -> Ok (env, None, None, None)
+      | Kimi_code -> own_home Runtime_acp_home.Kimi_code
+      | Mistral_vibe -> own_home Runtime_acp_home.Mistral_vibe
+      | Antigravity -> Ok (env, None, None, None)
     in
     let* host_args =
       match grok_agent_profile with

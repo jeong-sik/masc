@@ -83,14 +83,13 @@ let recovered_work_for_base_path ~base_path =
     let entries = List.map reclaim_orphaned_start_reservation entries in
     let owners =
       match mode with
-      | Keeper_gate_mode.Auto_judge ->
+      | Keeper_gate_mode.Auto_judge | Keeper_gate_mode.Always_allow ->
         List.fold_left
           (fun owners (entry : Keeper_approval_queue_rules_types.pending_approval) ->
              Auto_judge_owner_set.add (auto_judge_owner entry) owners)
           Auto_judge_owner_set.empty
           entries
-      | Keeper_gate_mode.Manual | Keeper_gate_mode.Always_allow ->
-        Auto_judge_owner_set.empty
+      | Keeper_gate_mode.Manual -> Auto_judge_owner_set.empty
     in
     let takes = judge_takes ~base_path in
     let judge_work_for_entry
@@ -230,11 +229,11 @@ and retry_blocked_auto_judge_typed
      | Ok None -> Error (Retry_row_missing approval_id)
      | Ok (Some entry) ->
        (match workspace_mode with
-        | Keeper_gate_mode.Manual | Keeper_gate_mode.Always_allow ->
+        | Keeper_gate_mode.Manual -> Error (Retry_not_auto_judge entry.keeper_name)
+        | (Keeper_gate_mode.Auto_judge | Keeper_gate_mode.Always_allow)
+          when not (judge_takes ~base_path entry) ->
           Error (Retry_not_auto_judge entry.keeper_name)
-        | Keeper_gate_mode.Auto_judge when not (judge_takes ~base_path entry) ->
-          Error (Retry_not_auto_judge entry.keeper_name)
-        | Keeper_gate_mode.Auto_judge ->
+        | Keeper_gate_mode.Auto_judge | Keeper_gate_mode.Always_allow ->
        (match
           retry_auto_judge_entry
             ~requested_by
@@ -428,12 +427,21 @@ type operator_recovery_report =
 let request_operator_auto_judge_recovery ~base_path =
   let* base_path = canonical_base_path base_path in
   (* The workspace read is the loud unreadable-store check; a workspace
-     that is not in auto_judge drains zero entries, and the report says
-     so. *)
+     whose mode gives the judge nothing drains zero entries, and the report
+     says so. *)
   match Keeper_gate_mode.read ~base_path with
   | Error detail -> Error detail
-  | Ok _workspace_mode ->
-    (match Hitl_summary_worker.snapshot_topology_readiness () with
+  | Ok mode ->
+    let readiness =
+      match mode with
+      (* Always Allow needs a judge only for outside-text reviews, so a
+         workspace without one is not a failure. A review whose judge cannot
+         start is left to a person by the drain. *)
+      | Keeper_gate_mode.Always_allow -> Ok ()
+      | Keeper_gate_mode.Auto_judge | Keeper_gate_mode.Manual ->
+        Hitl_summary_worker.snapshot_topology_readiness ()
+    in
+    (match readiness with
      | Error detail -> Error detail
      | Ok () ->
        (match drain_auto_judges ~base_path with

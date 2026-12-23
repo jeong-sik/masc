@@ -57,7 +57,8 @@ val remove_config_folders :
 val release_review_folders :
   config_dir:string option -> keeper_name:string -> canonical_base:string ->
   (unit, cleanup_failure) result
-(** For a completion review's temporary root. Closes every ACP host started
+(** For a completion review's root, kept for a later attempt or not: no later
+    run resumes the client's session. Closes every ACP host started
     under [keeper_name], then removes the folder
     {!Keeper_native_cwd.base_folder} names for [canonical_base] under
     [config_dir]: every official-client workspace and HOME made for that

@@ -148,7 +148,7 @@ val handler : walk_tool -> walk_tool_handler (* masc_web_search 의 처리기 *)
 
 - `Keeper_turn_driver.run_named` 로 돈다. walk owner 는 새 갈래 `Patch_walk { patch_id; walk_id; host }` 다. `host` 는 풀어 둔 운영 호스트다. 개인 호스트와 운영 호스트를 가르는 판정과 계정 판정을 그대로 탄다(`keeper_turn_driver.ml:258-271, 313-336`).
 - 요청 출처는 `Sessionless Patch_walk` 를 새로 둔다. 일회용 Keeper 이름으로 돈다. ACP pool 의 Keeper 호스트를 가져가거나 내쫓지 않는다.
-- 런타임 자체 도구는 끈다(`Native_none`). 세션을 서버 HOME 에 두는 클라이언트(Kimi Code, Mistral Vibe)와 `Native_none` 을 거절하는 Codex 는 그 후보를 건너뛰고 레인의 다음 후보가 돈다(`keeper_turn_driver.ml:894-911, 921-930`, `runtime_acp_client.ml:46-61`).
+- 런타임 자체 도구는 끈다(`Native_none`). Codex 는 MASC 도구만 받는 격리 스레드로 돈다(`RFC-a-walk-runs-on-a-runtime-that-asks-first` §4). Kimi Code 와 Mistral Vibe 는 세션을 저장하는 폴더를 그 실행만의 것으로 받는다(같은 RFC §4).
 - 조회 도구를 선언한 walk 는 그 도구를 받지 못하는 후보도 건너뛴다. 선언한 검색이 빠진 채 답하지 않는다.
 - 후보가 다 거절하면 `out.failed`(`runtime_refused`)다. 후보 하나라도 바쁘거나, 한도에 걸렸거나, 끊겼거나, 제공자가 말한 시각을 기다리는 중이면 `walk_error` 다. 그 walk 는 나중에는 돌 수 있었다. 마지막 후보의 오류만 보고 정하지 않는다(`Keeper_patch_walk_ending.of_failure`).
   - 예외: 계정 거절은 레인을 그 자리에서 멈춘다. 뒤에 남은 후보는 부르지 않고, 기다리던 후보도 결과에 남지 않는다. 이때는 `runtime_refused` 다.

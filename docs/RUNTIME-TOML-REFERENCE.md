@@ -382,7 +382,7 @@ operator's X subscription. Measured on grok 1.0.92 (2026-11-30):
   permission request to MASC. The `GROK_CLAUDE_*_ENABLED` and
   `GROK_CURSOR_*_ENABLED` switches left the plugins, the hook and the write
   in place. MASC therefore starts the host with `HOME` set to an empty
-  temporary folder (`masc-acp-iso-grok-home-<pid>-*`, removed with the
+  temporary folder (`masc-process-<pid>-grok-home-*`, removed with the
   host). The sign-in held, no hook ran, only the host's own commands
   loaded, and every write and MCP call sent a permission request.
 - The operator's Grok home holds Grok's own configuration: `config.toml`

@@ -55,6 +55,7 @@
   masc.machine_checkpoint
   masc.keeper_tool_name
   masc.owner_process_identity
+  masc.mac_login_session
   masc.tcp_keepalive_net
   masc
   masc.fs_compat

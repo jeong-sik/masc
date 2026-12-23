@@ -1417,6 +1417,58 @@ let test_claude_verification_tells_a_spent_window_from_a_throttle () =
     failures
 ;;
 
+(* What stands at the places a private Codex home shares with its account's
+   home: the link's target, or nothing. *)
+let shared_login_places home =
+  List.map
+    (fun file ->
+       let name = Runtime_verification_codex_home.shared_login_file_name file in
+       let path = Filename.concat home name in
+       ( name
+       , match Unix.lstat path with
+         | exception Unix.Unix_error (Unix.ENOENT, _, _) -> None
+         | { Unix.st_kind = Unix.S_LNK; _ } -> Some (Unix.readlink path)
+         | { Unix.st_kind =
+               Unix.S_REG | Unix.S_DIR | Unix.S_CHR | Unix.S_BLK | Unix.S_FIFO | Unix.S_SOCK
+           ; _
+           } -> fail (path ^ " is not a link") ))
+    Runtime_verification_codex_home.shared_login_files
+;;
+
+(* The readiness home holds no copy of the login. Each shared file is a link
+   to the account home's, the lock's too though no lock file is there yet, so
+   a login Codex refreshes is written to the account home. An account without
+   a file-backed login gives a home without a link. *)
+let test_codex_readiness_home_links_to_the_account_login () =
+  let home_for ~login =
+    let directory = Filename.temp_dir "masc-codex-readiness-home-" "" in
+    Fun.protect ~finally:(fun () -> Fs_compat.remove_tree directory) (fun () ->
+      let source_home = Filename.concat directory "account" in
+      Unix.mkdir source_home 0o700;
+      if login
+      then
+        Out_channel.with_open_bin
+          (Runtime_verification_codex_home.auth_path ~codex_home:source_home)
+          (fun output -> output_string output "a made-up login");
+      match Runtime_verification_codex_home.prepare ~source_home ~directory () with
+      | Error detail -> fail detail
+      | Ok home -> source_home, shared_login_places home)
+  in
+  let places = list (pair string (option string)) in
+  let names =
+    List.map Runtime_verification_codex_home.shared_login_file_name
+      Runtime_verification_codex_home.shared_login_files
+  in
+  let source_home, linked = home_for ~login:true in
+  check places "each shared file is a link to the account home's"
+    (List.map (fun name -> name, Some (Filename.concat source_home name)) names)
+    linked;
+  let (_ : string), bare = home_for ~login:false in
+  check places "nothing stands there without a login"
+    (List.map (fun name -> name, None) names)
+    bare
+;;
+
 let test_codex_readiness_excludes_inherited_tools () =
   List.iter (fun body -> check bool "retired inline profiles are an explicit failure" true
     (Result.is_error (Runtime_verification_codex_home.project_config body)))
@@ -1686,6 +1738,8 @@ let () =
         ; test_case "Google ADC refresh boundary" `Quick test_google_adc_refresh_boundary
         ; test_case "Google ADC TTL cache, invalidation, and single-flight" `Quick
             test_google_adc_cache_ttl_invalidation_and_single_flight
+        ; test_case "the Codex readiness home links to the account's login" `Quick
+            test_codex_readiness_home_links_to_the_account_login
         ; test_case "Codex readiness excludes inherited tools" `Quick test_codex_readiness_excludes_inherited_tools
         ; test_case "official probes preserve selected effort on the wire" `Quick
             test_official_probes_preserve_selected_effort

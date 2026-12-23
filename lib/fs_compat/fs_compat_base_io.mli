@@ -91,6 +91,8 @@ val on_systhread : label:string -> (unit -> 'a) -> 'a
 val load_file : string -> string
 
 val load_file_locked : string -> string
+
+val lstat_between_appends : string -> Unix.stats
 val load_lines_rev_locked : string -> string list
 (** Plain reads whose descriptor lifetime is protected by the canonical append
     path mutex. The contents reader retains [load_file]'s text opener and

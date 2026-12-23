@@ -999,34 +999,12 @@ max-context = 400000
             | Ok _ -> Alcotest.failf "%s %s retained an HTTP slot" protocol lane_id
             | Error error -> Alcotest.failf "CLI bootstrap lane failed: %s"
                 (Registry.lane_resolution_error_to_string error))
-         [ "hitl_auto_judge"; "board_attention_exact"; "librarian_exact" ];
-       (* verifier_exact dispatches each slot as a judge. Codex cannot, and
-          this fixture declares no verifier_exact lane for setup to keep, so
-          the lane stays unwritten rather than carrying a slot that would
-          refuse every review (#37179). *)
-       (match protocol, Registry.resolve_lane registry ~lane_id:"verifier_exact" with
-        | "codex-app-server", Error (Registry.Exact_lane_unconfigured _) -> ()
-        | "codex-app-server", Ok _ ->
-          Alcotest.fail "setup provisioned a verifier lane Codex can never judge on"
-        | "codex-app-server", Error error ->
-          Alcotest.failf "unexpected verifier lane failure: %s"
-            (Registry.lane_resolution_error_to_string error)
-        | _, Ok ({ slots = [ Registry.Cli _ ] } as resolved) ->
-          Alcotest.(check (list string)) (protocol ^ " verifier_exact")
-            [ runtime_id ] (Registry.slot_ids resolved)
-        | _, Ok _ -> Alcotest.failf "%s verifier_exact retained an HTTP slot" protocol
-        | _, Error error -> Alcotest.failf "CLI bootstrap lane failed: %s"
-            (Registry.lane_resolution_error_to_string error));
-       (match protocol, Runtime.verifier_exact_lane_slots () with
-        | "codex-app-server", Error detail ->
-          Alcotest.(check string) "an unwritten verifier lane reads as unconfigured"
-            (Registry.lane_resolution_error_to_string
-               (Registry.Exact_lane_unconfigured { lane_id = "verifier_exact" }))
-            detail
-        | "codex-app-server", Ok _ -> Alcotest.fail "unsafe Codex verifier was admitted"
-        | _, Error detail -> Alcotest.fail detail
-        | _, Ok slots -> Alcotest.(check (list string))
-            "configured Claude direct binding supplies completion authority" [runtime_id] (List.map fst slots)))
+         [ "hitl_auto_judge"; "board_attention_exact"; "librarian_exact"; "verifier_exact" ];
+       (match Runtime.verifier_exact_lane_slots () with
+        | Error detail -> Alcotest.fail detail
+        | Ok slots -> Alcotest.(check (list string))
+            (protocol ^ " direct binding supplies completion authority") [ runtime_id ]
+            (List.map fst slots)))
     [ "codex-app-server", "codex", "codex"; "claude-code", "claude-code", "claude" ]
 ;;
 

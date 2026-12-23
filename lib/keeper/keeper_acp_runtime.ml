@@ -1044,6 +1044,7 @@ let spawn_persistent_entry
       ~agent_compaction
       ~git_author_environment
       ~muse_home
+      ~keeps_session
       ~(config : Runtime_execution.acp_client)
   : (pool_entry, Acp.error) result
   =
@@ -1109,6 +1110,7 @@ let spawn_persistent_entry
                    ~mcp_server
                    ~native_posture
                    ?muse_home
+                   ~keeps_session
                    ~remove_with_host:(folders_made_for_host key.cwd acp_cwd)
                    ~on_host_event:(observe_host ~keeper_name:key.keeper_name)
                    ())
@@ -1175,6 +1177,7 @@ let acquire_persistent_entry
       ~agent_compaction
       ~git_author_environment
       ~muse_home
+      ~keeps_session
       ~(config : Runtime_execution.acp_client)
   : (pool_entry, Acp.error) result
   =
@@ -1204,6 +1207,7 @@ let acquire_persistent_entry
         ~agent_compaction
         ~git_author_environment
         ~muse_home
+        ~keeps_session
         ~config
     in
     let winner =
@@ -2757,7 +2761,16 @@ let run_without_lifecycle
     | ( (Runtime_native_tools.Native_none | Runtime_native_tools.Native_full)
       , (Keeper_acp_pool.Keeper_folder _ | Keeper_acp_pool.Isolated_per_spawn) ) -> Ok []
   in
-  let* muse_home = muse_home_of_driver ~base_path ~keeper_name config.driver in
+  (* As on Claude Code and Codex, a sessionless input starts a session of its
+     own whatever the store holds, and settles none. Its host saves in a
+     folder that goes with it, so no later host could load the session. *)
+  let* claim_session, keeps_session, muse_home =
+    match input_source with
+    | Keeper_request_source.Sessionless _ -> Ok (Claim.Unsaved, false, None)
+    | Keeper_request_source.Keeper_history _ ->
+      let* muse_home = muse_home_of_driver ~base_path ~keeper_name config.driver in
+      Ok (Claim.Saved, true, muse_home)
+  in
   let* posture_notes =
     native_posture_note ~driver:config.driver native_posture
     |> Result.map_error
@@ -2888,7 +2901,11 @@ let run_without_lifecycle
       force_fresh_retry
       || rollover_marker_matches ~base_path ~keeper_id:keeper_name ~runtime_id ~session_id
   in
-  let is_resume = Option.is_some claim_plan.previous_settlement && not planned_fresh_rollover in
+  let is_resume =
+    keeps_session
+    && Option.is_some claim_plan.previous_settlement
+    && not planned_fresh_rollover
+  in
   let raw_prepared_messages = prepared.messages in
   (* Only history enters the range projection. Each cut reserves the
      results in the form that the same run will append afterwards. *)
@@ -3130,7 +3147,7 @@ let run_without_lifecycle
     }
   in
   let* claim =
-    Claim.take found ~session:Claim.Saved ~tool_surface_sha256 ~context_frontier ~raw_trace_run
+    Claim.take found ~session:claim_session ~tool_surface_sha256 ~context_frontier ~raw_trace_run
   in
   let started_at = Time_compat.now () in
   (* The point at which the host compacts during a turn, against the same limit
@@ -3811,6 +3828,7 @@ let run_without_lifecycle
           ~pinned_tool_specs
           ~git_author_environment
           ~muse_home
+          ~keeps_session
           ~config
         |> Result.map_error start_failure
       in
@@ -3866,6 +3884,7 @@ let run_without_lifecycle
             ~mcp_server
             ~native_posture
             ?muse_home
+            ~keeps_session
             ~remove_with_host:(folders_made_for_host key.cwd acp_cwd)
             ~on_host_event:(observe_host ~keeper_name)
             ()

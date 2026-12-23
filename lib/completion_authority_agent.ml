@@ -1331,6 +1331,17 @@ let process_task_once ?(registry=Verification_run_registry.global ())
               | Some (Keeper_provider_refusal.Account_busy _ | Keeper_provider_refusal.Spawn_refused _) ->
                 false
               | None ->
+              match Keeper_required_tools.of_core_error error with
+              (* The slot's model or installed client cannot run any review
+                 until a person changes it. *)
+              | Some
+                  { runtime_id = _
+                  ; reason =
+                      ( Installed_client_keeps_native_tools _ | Native_tools_cannot_be_disabled
+                      | Model_tools_disabled | Binding_tools_unsupported )
+                  } -> true
+              | Some { runtime_id = _; reason = No_tools_supplied } -> false
+              | None ->
                 (match error with
                  | Agent_core.Error.Config cfg ->
                    (match cfg with

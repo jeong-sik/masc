@@ -8,7 +8,6 @@
 import { formatTimestampKo } from '../../lib/format-time'
 import { html } from '../../lib/html'
 import { Fragment, useRef, useState, type RefObject, type SyntheticEvent } from 'react'
-import { actionGuide, choiceLabel, fieldGuide } from './addon-action-guide'
 import type { LaneAddonInstanceRow, LaneAddonReadingSpec } from './types'
 
 const ROWS_PER_LANE = 5
@@ -196,11 +195,50 @@ export function actionVariants(schema: Json): readonly Json[] | null {
   return isRecord(schema.properties) ? [schema] : null
 }
 
-/** Fixed choices of one member, or null when the operator types the value. */
-function choicesOf(property: Json): readonly unknown[] | null {
-  if ('const' in property) return [property.const]
-  if (Array.isArray(property.enum)) return property.enum
-  return property.type === 'boolean' ? [true, false] : null
+interface Choice {
+  readonly value: unknown
+  readonly label: string
+}
+
+/** Fixed choices of one member, or null when the operator types the value. A `oneOf` of constants names each one. */
+function choicesOf(property: Json): readonly Choice[] | null {
+  if ('const' in property) return [{ value: property.const, label: String(property.const) }]
+  if (Array.isArray(property.enum)) return property.enum.map((value: unknown) => ({ value, label: String(value) }))
+  if (Array.isArray(property.oneOf) && property.oneOf.every((choice) => isRecord(choice) && 'const' in choice)) {
+    return property.oneOf.map((choice: Json) => ({ value: choice.const, label: words(choice.title) || String(choice.const) }))
+  }
+  return property.type === 'boolean' ? [{ value: true, label: '예' }, { value: false, label: '아니오' }] : null
+}
+
+function words(value: unknown): string {
+  return typeof value === 'string' ? value.trim() : ''
+}
+
+/** The member that tells one alternative from the others, when the schema allows it a single value. */
+function commandOf(variant: Json): { readonly name: string; readonly value: string } | null {
+  for (const name of ['kind', 'action_id']) {
+    const property = (variant.properties as Json)[name]
+    const choices = isRecord(property) ? choicesOf(property) : null
+    if (choices?.length === 1 && typeof choices[0]!.value === 'string') return { name, value: choices[0]!.value }
+  }
+  return null
+}
+
+/** What an alternative is called: the package's words, else its command. */
+export function actionTitle(variant: Json): string | null {
+  return words(variant.title) || (commandOf(variant)?.value ?? null)
+}
+
+export function memberTitle(name: string, property: Json): string {
+  return words(property.title) || name
+}
+
+function formatOf(property: Json): string {
+  const shape = property.type === 'array' ? 'JSON 배열' : property.type === 'object' ? 'JSON 객체'
+    : property.type === 'integer' ? '정수' : property.type === 'number' ? '숫자' : ''
+  return [shape, typeof property.minimum === 'number' && `${property.minimum} 이상`,
+    typeof property.maximum === 'number' && `${property.maximum} 이하`,
+    typeof property.maxLength === 'number' && `최대 ${property.maxLength}자`].filter(Boolean).join(' · ')
 }
 
 function requiredNames(variant: Json): readonly string[] {
@@ -219,10 +257,10 @@ export function buildAction(variant: Json, draft: Readonly<Record<string, string
     const choices = choicesOf(property)
     const text = draft[name] ?? ''
     if (choices) {
-      if (text !== '') action.push([name, choices[Number(text)]])
+      if (text !== '') action.push([name, choices[Number(text)]!.value])
       else if (required.includes(name)) {
         if (choices.length !== 1) throw new Error(`${name}: 값을 골라야 합니다.`)
-        action.push([name, choices[0]])
+        action.push([name, choices[0]!.value])
       }
       continue
     }
@@ -274,10 +312,8 @@ function withoutLocked(variant: Json, locked: Json): Json {
 }
 
 /** Mount with a key per worker incarnation so a draft never crosses instances. */
-export function LaneAddonActionForm({ schema, addon = '', workshop = false, unavailable, row, onSubmit, onInvalid }: {
+export function LaneAddonActionForm({ schema, unavailable, row, onSubmit, onInvalid }: {
   readonly schema: Json
-  readonly addon?: string
-  readonly workshop?: boolean
   readonly unavailable?: string | null
   readonly row?: RowForm
   readonly onSubmit: (action: Json) => void | Promise<void>
@@ -292,9 +328,9 @@ export function LaneAddonActionForm({ schema, addon = '', workshop = false, unav
   const [busy, setBusy] = useState(false)
   const variant = variants?.[variantIndex] ?? variants?.[0] ?? null
   const showRaw = rawMode || variant === null
-  const guides = variants?.map((v, index) => actionGuide(addon, v, index, workshop)) ?? []
-  const guide = guides[variantIndex] ?? guides[0]
-  const translated = guide?.translated ?? false
+  const command = variant && commandOf(variant)
+  const title = variant && actionTitle(variant)
+  const about = variant && words(variant.description)
   /** The alternative the operator fills. */
   const open = variant && row ? withoutLocked(variant, row.locked) : variant
 
@@ -324,16 +360,17 @@ export function LaneAddonActionForm({ schema, addon = '', workshop = false, unav
     }
     const required = requiredNames(open!).includes(name)
     const ref = index === 0 ? row?.firstField : undefined
-    const { label, hint, format } = fieldGuide(name, property, translated)
-    // buildAction inserts required singletons. An optional singleton must remain a choice.
-    if (translated && required && choices?.length === 1 && guide?.fixed?.key === name) return null
+    const hint = words(property.description)
+    const format = formatOf(property)
+    // The title says the command, and buildAction inserts it. An optional singleton must remain a choice.
+    if (required && command?.name === name) return null
     const control = choices
       ? required && choices.length === 1
-        ? html`<input ref=${ref} name=${name} className="mono" readOnly value=${String(choices[0])} style=${inputStyle} />`
+        ? html`<input ref=${ref} name=${name} className="mono" readOnly value=${choices[0]!.label} style=${inputStyle} />`
         : html`
             <select ref=${ref} className="ap-select" name=${name} value=${value} onChange=${onInput}>
               <option value="">${required ? '선택…' : '(보내지 않음)'}</option>
-              ${choices.map((choice, i) => html`<option key=${i} value=${String(i)}>${choiceLabel(name, choice, translated)}</option>`)}
+              ${choices.map((choice, i) => html`<option key=${i} value=${String(i)}>${choice.label}</option>`)}
             </select>
           `
       : property.type === 'string' || property.type === 'integer' || property.type === 'number'
@@ -341,7 +378,7 @@ export function LaneAddonActionForm({ schema, addon = '', workshop = false, unav
         : html`<textarea ref=${ref} name=${name} rows=${2} className="mono" placeholder="JSON" value=${value} onInput=${onInput} style=${inputStyle} />`
     return html`
       <label key=${`${variantIndex}-${name}`}>
-        <span>${label} <small>${required ? choices?.length === 1 ? '자동' : '필수' : '선택'}${format && ` · ${format}`}</small></span>
+        <span>${memberTitle(name, property)} <small>${required ? choices?.length === 1 ? '자동' : '필수' : '선택'}${format && ` · ${format}`}</small></span>
         ${control}
         ${hint && html`<small>${hint}</small>`}
       </label>
@@ -355,15 +392,15 @@ export function LaneAddonActionForm({ schema, addon = '', workshop = false, unav
           <span>할 일</span>
           <select className="ap-select" data-testid="addon-action-variant" value=${String(variantIndex)}
             onChange=${(e: SyntheticEvent) => { setVariantIndex(Number((e.target as HTMLSelectElement).value)); setDraft({}) }}>
-            ${guides.map((item, i) => html`<option key=${i} value=${String(i)}>
-              ${item.title}${item.fixed && !item.translated && item.fixed.fixed !== item.title && ` · ${item.fixed.fixed}`}
+            ${variants!.map((item, i) => html`<option key=${i} value=${String(i)}>
+              ${actionTitle(item) ?? `작업 ${i + 1}`}
             </option>`)}
           </select>
         </label>
       `}
-      ${!showRaw && guide && html`
-        ${!row && variants!.length === 1 && html`<strong>${guide.title}</strong>`}
-        ${guide.hint && html`<p>${guide.hint}</p>`}
+      ${!showRaw && html`
+        ${!row && variants!.length === 1 && title && html`<strong>${title}</strong>`}
+        ${about && html`<p>${about}</p>`}
       `}
       ${showRaw
         ? html`
@@ -378,7 +415,7 @@ export function LaneAddonActionForm({ schema, addon = '', workshop = false, unav
       ${unavailable && html`<p role="status">${unavailable}</p>`}
       <div className="la-toolbar">
         <button type="button" className="btn-primary" disabled=${!!unavailable || busy} onClick=${submit}>
-          ${busy ? '요청 중…' : row ? row.title : showRaw || !translated ? '액션 실행' : guide?.title}
+          ${busy ? '요청 중…' : row ? row.title : showRaw || !title ? '액션 실행' : title}
         </button>
         ${row && html`<button type="button" className="btn-ghost" disabled=${busy} onClick=${row.onCancel}>취소</button>`}
         ${rawMode && variant !== null && html`

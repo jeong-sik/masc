@@ -15,8 +15,6 @@ type verdict = Quiz_grade_laws.verdict = Correct | Incorrect | Skipped | Awaitin
 val verdict_name : verdict -> string
 (** ["correct"], ["incorrect"], ["skipped"], ["awaiting_judgment"], ["void"]. *)
 
-val equal_verdict : verdict -> verdict -> bool
-
 val is_miss : verdict -> bool
 (** [Incorrect] and [Skipped]. *)
 

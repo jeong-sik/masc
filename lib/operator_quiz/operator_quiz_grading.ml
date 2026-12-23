@@ -13,13 +13,6 @@ let verdict_name = function
   | Awaiting_judgment -> "awaiting_judgment"
   | Void -> "void"
 
-let equal_verdict left right =
-  match left, right with
-  | Correct, Correct | Incorrect, Incorrect | Skipped, Skipped | Awaiting_judgment, Awaiting_judgment | Void, Void ->
-    true
-  | ( (Correct | Incorrect | Skipped | Awaiting_judgment | Void),
-      (Correct | Incorrect | Skipped | Awaiting_judgment | Void) ) -> false
-
 let is_miss = Laws.missed
 let is_graded = Laws.graded
 

@@ -1449,6 +1449,139 @@ let test_current_actions_in_same_lane () =
   check_action review
 ;;
 
+let publish_effect_decision config name ~trace ~turn ~code =
+  let terminal =
+    Masc.Keeper_turn_terminal.of_disposition
+      (Masc.Keeper_turn_disposition.Effect_review_required { reason = Tool_correction_lost; code })
+  in
+  Masc.Keeper_types_support.append_decision_record config name
+    (`Assoc [ "event", `String "turn"; "ts_unix", `Float 2_000_000_000.
+            ; "trace_id", `String trace; "turn_id", `Int turn
+            ; "terminal_reason", Masc.Keeper_turn_terminal.to_json terminal ])
+;;
+
+let test_decision_moves_a_warm_read ~compact () =
+  let name = "decision-after-pass" in
+  with_turn_sources name @@ fun config trace _ _ ->
+  let meta = make_meta name in
+  let read () =
+    if compact then
+      (Operator_control_snapshot_trust.keeper_runtime_trust_observation
+         ~read_policy:Reuse ~config ~meta).json
+    else K.snapshot_json ~config ~meta
+  in
+  let open Yojson.Safe.Util in
+  write_completed_decision config name ~trace 7 ~ts:1_900_000_000.;
+  let first = read () in
+  Alcotest.(check string) "start healthy" "Pass" (member "disposition" first |> to_string);
+  let key = K.cache_identity ~config ~meta in
+  publish_effect_decision config name ~trace ~turn:8 ~code:"new-effect";
+  let current = read () in
+  Alcotest.(check (option string)) "decision alone changes the proposed action"
+    (Some "review_effect_before_retry") (member "next_human_action" current |> to_string_option);
+  Alcotest.(check bool) "a cache lookup cannot skip the new decision" false
+    (String.equal key (K.cache_identity ~config ~meta))
+;;
+
+let test_receipt_body_moves_a_warm_read () =
+  let name = "same-disposition" in
+  with_turn_sources name @@ fun config trace append _ ->
+  let meta = make_meta name in
+  let record code =
+    append (effect_receipt ~trace ~turn:7 ~ended_at:"2026-06-01T00:00:07Z"
+              ~reason:"terminal_effect_failed" ~code)
+  in
+  let open Yojson.Safe.Util in
+  let shown () = K.snapshot_json ~config ~meta |> member "latest_terminal_reason"
+      |> member "code" |> to_string in
+  record "operation-1";
+  Alcotest.(check string) "the original reference" "operation-1" (shown ());
+  let key = K.cache_identity ~config ~meta in
+  record "operation-2";
+  Alcotest.(check string) "same verdict and turn, new diagnostic" "operation-2" (shown ());
+  Alcotest.(check bool) "the new receipt has a distinct version" false
+    (String.equal key (K.cache_identity ~config ~meta))
+;;
+
+let test_decision_after_report ~failure () =
+  let name = "decision-after-report" in
+  with_failure_turn ~failure name @@ fun config trace get _ finish repeat ->
+  publish_effect_decision config name ~trace ~turn:7 ~code:"decision-only";
+  let check () =
+    let entry = get () in
+    let state = K.observe_status ~config ~meta:entry.meta in
+    let open Yojson.Safe.Util in
+    List.iter (fun json ->
+      Alcotest.(check (option string)) "an older report cannot hide the decision"
+        (Some "review_effect_before_retry") (member "next_human_action" json |> to_string_option))
+      [ state.trust; state.runtime; K.summary_json ~config ~meta:entry.meta ];
+    Alcotest.(check bool) "the original failure stays in the registry" true
+      (entry.last_failure_reason = Some failure);
+    let row = observed_roster config entry in
+    Alcotest.(check bool) "the roster and composite use the decision" true
+      (row.actions.report = Decision_review && not row.actions.receipt_current)
+  in
+  check ();
+  finish ();
+  check ();
+  repeat ();
+  let entry = get () in
+  let current = observed_roster config entry in
+  Alcotest.(check bool) "do not replace a failure observed after the same turn" false
+    (current.actions.report = Decision_review);
+  let composite = Server_dashboard_http_composite_enrich.dashboard_keeper_composite_json ~config entry in
+  let open Yojson.Safe.Util in
+  Alcotest.(check bool) "composite cannot restore the older action" false
+    (member "runtime_attention" composite |> member "source" = `String "turn_decision")
+;;
+
+let test_decision_conflicts_with_setup_after_failure () =
+  let name = "conflicting-setup" in
+  with_failure_turn name @@ fun config trace get append finish repeat ->
+  Alcotest.(check bool) "an independent heartbeat failure" true
+    (Masc.Keeper_registry.record_heartbeat_failure_exact (get ()) ~consecutive:1);
+  append (composite_failure ~trace ~turn:7 ~at:"2026-01-01T00:00:00Z"
+    ~code:"config_error" config_action);
+  let meta = (get ()).meta in
+  let compact () = Operator_control_snapshot_trust.keeper_runtime_trust_observation
+      ~read_policy:Reuse ~config ~meta in
+  let open Yojson.Safe.Util in
+  ignore (compact ());
+  ignore (K.snapshot_json ~config ~meta);
+  publish_effect_decision config name ~trace ~turn:7 ~code:"unknown-effect";
+  let state = K.observe_status ~config ~meta in
+  let check json =
+    Alcotest.(check (option string)) "a receipt cannot reassert the rejected setup action"
+      (Some "review_effect_before_retry") (member "next_human_action" json |> to_string_option)
+  in
+  check state.trust;
+  check state.runtime;
+  let row = compact () in
+  Alcotest.(check bool) "a diagnosed conflict is a complete read" true
+    (row.completeness = Complete);
+  List.iter (fun json ->
+    check json;
+    Alcotest.(check (option string)) "show one diagnosable conflict"
+      (Some "conflicting_effect_review") (member "turn_issue" json |> to_string_option))
+    [row.json; K.snapshot_json ~config ~meta];
+  let roster = observed_roster config (get ()) in
+  Alcotest.(check (option string)) "the heartbeat remains available separately"
+    (Some "heartbeat") (Option.map (fun (f : Masc.Keeper_roster_row.last_failure) -> f.cause) roster.last_failure);
+  Alcotest.check receipt_disposition "preserve the receipt" (Some (Disp_operator_action_required,
+    Reason_config_invalid)) roster.actions.recorded;
+  Alcotest.check receipt_disposition "the selected turn owns the action"
+    (Some (Receipt.intervention_disposition (Review_effect Tool_correction_lost)))
+    roster.actions.effective;
+  finish ();
+  let composite = Server_dashboard_http_composite_enrich.dashboard_keeper_composite_json ~config (get ()) in
+  Alcotest.(check (option string)) "the decision supplied this action" (Some "turn_decision")
+    (member "runtime_attention" composite |> member "source" |> to_string_option);
+  repeat ();
+  let latest = observed_roster config (get ()) in
+  Alcotest.(check bool) "a new registry report still wins" true
+    (latest.actions.report = Active_report Repair_configuration)
+;;
+
 let test_fleet_observes_once () =
   let name = "fleet-shared-reading" in
   with_turn_sources name @@ fun config _ _ _ ->
@@ -3388,6 +3521,19 @@ let () =
         ; Alcotest.test_case "old finish cannot restore a failure" `Quick test_failure_order_at_finish
         ; Alcotest.test_case "effect review follows an earlier streak" `Quick test_effect_after_failure_streak
         ; Alcotest.test_case "all current setup decisions retain a blocker" `Quick test_receipt_setup_attention
+        ; Alcotest.test_case "new decision invalidates warm detail" `Quick
+            (test_decision_moves_a_warm_read ~compact:false)
+        ; Alcotest.test_case "new decision invalidates warm fleet" `Quick
+            (test_decision_moves_a_warm_read ~compact:true)
+        ; Alcotest.test_case "same disposition changes the diagnostic" `Quick
+            test_receipt_body_moves_a_warm_read
+        ; Alcotest.test_case "a decision alone follows an older streak" `Quick
+            (test_decision_after_report ~failure:(Turn_consecutive_failures 1))
+        ; Alcotest.test_case "a decision alone follows an earlier setup failure" `Quick
+            (test_decision_after_report ~failure:(Turn_configuration_error
+               { code = "setup"; field = None; detail = "fixture" }))
+        ; Alcotest.test_case "setup receipt conflicts with the decision after an earlier report" `Quick
+            test_decision_conflicts_with_setup_after_failure
         ; Alcotest.test_case "one observation for detail and runtime" `Quick test_detail_keeps_one_observation
         ; Alcotest.test_case "a later receipt preserves independent heartbeat failure" `Quick test_receipt_keeps_heartbeat
         ; Alcotest.test_case "rest cannot clear runtime exhaustion" `Quick

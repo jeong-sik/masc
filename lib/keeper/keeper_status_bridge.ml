@@ -263,15 +263,19 @@ let visible_entry (actions : Receipt.operator_actions) registry_entry =
   if actions.reference = Some Receipt.Other_trace then None
   else match actions.report with
   | Active_report _ | Unreported -> registry_entry
-  | Superseded_by_receipt ->
+  | Superseded_by_receipt | Decision_review ->
     Option.map (fun entry -> Keeper_registry_error_tracking.with_failure_reason entry None)
       registry_entry
 ;;
 
-let blocker_with_actions config meta ~registry_entry ~latest_receipt (actions : Receipt.operator_actions) =
-  let from_receipt =
+let blocker_with_actions config meta ~registry_entry ~latest_receipt ~terminal
+    (actions : Receipt.operator_actions) =
+  let selected_blocker =
     match actions.report with
     | Active_report _ | Unreported -> None
+    | Decision_review ->
+      let code = Option.map Keeper_turn_terminal.code terminal in
+      Option.bind actions.effective (operator_blocker_with_code ~code)
     | Superseded_by_receipt ->
       let code =
         match latest_receipt () with
@@ -280,7 +284,7 @@ let blocker_with_actions config meta ~registry_entry ~latest_receipt (actions : 
       in
       Option.bind actions.effective (operator_blocker_with_code ~code)
   in
-  match from_receipt with
+  match selected_blocker with
   | Some surface -> Some { surface; failed_at_unix = None }
   | None -> blocker_of_entry config meta ~registry_entry ~latest_receipt
 ;;
@@ -335,6 +339,8 @@ type runtime_reading =
   ; keepalive_running : bool
   ; receipt : Keeper_execution_receipt.latest_observation
   ; actions : Keeper_execution_receipt.operator_actions
+  ; latest_decision : Yojson.Safe.t option
+  ; turn : Keeper_runtime_trust_turn.t
   }
 
 let trace_changed (reading : runtime_reading) =
@@ -368,30 +374,46 @@ let fault_and_keepalive ~registry_entry ~latest_receipt surface =
   fault, Keeper_status_runtime.keepalive_running_of_phase phase
 ;;
 
-let read_runtime ?receipt (config : Workspace_utils.config) (meta : keeper_meta) ~registry_entry =
+let read_runtime ?decision ?receipt (config : Workspace_utils.config) (meta : keeper_meta) ~registry_entry =
+  let module Turn = Keeper_runtime_trust_turn in
+  let latest_decision = match decision with
+    | Some row -> row
+    | None -> Turn.latest_decision_json ~config ~keeper_name:meta.name
+  in
   let receipt = match receipt with
     | None -> Receipt.observe_latest config meta.name
     | Some observation -> observation
   in
   let trace_id = trace_of meta in
-  let actions = operator_actions ~trace_id ~registry_entry receipt in
+  let proposed = operator_actions ~trace_id ~registry_entry receipt in
+  let turn = Turn.select ~trace_id ~actions:proposed ~decision:latest_decision ~receipt:receipt.row in
+  let failure =
+    match registry_entry with
+    | None | Some { last_failure_reason = None; _ } -> Receipt.No_live_failure
+    | Some { failure_precedes_turn = Some inherited; _ } -> Receipt.Inherited_by inherited
+    | Some { failure_precedes_turn = None; _ } -> Receipt.Current_failure
+  in
+  let actions = Turn.select_actions ~failure turn proposed in
   let latest_receipt () =
     Receipt.diagnosis_for_trace ?turn:actions.reference ~trace_id receipt
   in
+  (* Project only the report displaced by the selected evidence.
+     Independent heartbeat failures remain on the observed entry. *)
   let registry_entry = visible_entry actions registry_entry in
   let blocker =
     if actions.reference = Some Receipt.Other_trace then None
-    else blocker_with_actions config meta ~registry_entry ~latest_receipt actions
+    else blocker_with_actions config meta ~registry_entry ~latest_receipt ~terminal:turn.terminal actions
   in
   let surface = Option.map (fun observation -> observation.surface) blocker in
   let fault, keepalive_running = fault_and_keepalive ~registry_entry ~latest_receipt surface in
-  { registry_entry; blocker; fault; keepalive_running; receipt; actions }
+  { registry_entry; blocker; fault; keepalive_running; receipt; actions; latest_decision; turn }
 ;;
 
 let observe_runtime config (meta : keeper_meta) =
+  let decision = Keeper_runtime_trust_turn.latest_decision_json ~config ~keeper_name:meta.name in
   let receipt = Receipt.observe_latest config meta.name in
   let registry_entry = runtime_registry_entry config meta.name in
-  read_runtime ~receipt config meta ~registry_entry
+  read_runtime ~decision ~receipt config meta ~registry_entry
 ;;
 
 let runtime_blocker_observation_opt (config : Workspace_utils.config) (meta : keeper_meta) =

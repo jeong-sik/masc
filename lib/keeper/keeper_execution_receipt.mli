@@ -387,6 +387,7 @@ type intervention_state =
   | Unreported
   | Active_report of intervention
   | Superseded_by_receipt
+  | Decision_review
 
 type operator_actions = private
   { recorded : operator_disposition option
@@ -404,6 +405,21 @@ val operator_actions :
     an intervention inherited at turn start. An effect review survives
     until a new effect review or the registry commits a reset. A missing
     or null turn number may use timing, but never to replace a report. *)
+
+type failure_standing =
+  | No_live_failure
+  | Current_failure
+  | Inherited_by of (Keeper_id.Trace_id.t * int)
+
+val select_turn_actions :
+  operator_actions ->
+  failure:failure_standing ->
+  receipt_selected:bool ->
+  decision_review:(Yojson.Safe.t * Keeper_terminal_reason.effect_review_reason) option ->
+  operator_actions
+(** Retain the recorded wire pair for inspection. An effect decision can
+    replace an inherited failure only on an exact trace and turn match.
+    A subsequent live failure keeps priority. *)
 
 val recorded_at : Yojson.Safe.t -> float option
 

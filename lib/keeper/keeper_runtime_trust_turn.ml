@@ -2,6 +2,79 @@ open Keeper_runtime_trust_timeline
 module Receipt = Keeper_execution_receipt
 module Terminal = Keeper_turn_terminal
 
+let decision_log_persistence_surface = "keeper_runtime_trust_decision_log"
+
+let report_decision_log_read_drop ~reason ~path ~detail =
+
+  let reason_wire = Read_drop_reason.to_wire reason in
+  Safe_ops.report_persistence_read_drop
+    ~on_drop:(fun () ->
+      Otel_metric_store.inc_counter Otel_metric_store.metric_persistence_read_drops
+        ~labels:[("surface", decision_log_persistence_surface); ("reason", reason_wire)]
+        ())
+    ~surface:decision_log_persistence_surface
+    ~reason
+    ~path
+    ~detail
+
+let latest_record_result ~(config : Workspace.config) ~(keeper_name : string) =
+  let path = Keeper_types_support.keeper_decision_log_path config keeper_name in
+  match
+    Keeper_memory_recall.read_tail_of_file
+      path
+      ~max_bytes:Keeper_row_facts.decision_window_bytes
+      ~max_lines:Keeper_row_facts.decision_window_lines
+  with
+  | Error exn_class -> Error exn_class
+  | Ok Keeper_memory_recall.No_file -> Ok Keeper_row_facts.empty
+  | Ok (Keeper_memory_recall.Tail { lines; completion; from_file_start = _ }) ->
+    let on_invalid ~last = function
+      | Some detail ->
+        (* Only an unterminated final line can be an in-flight append. *)
+        let reason =
+          if last && completion = Keeper_memory_recall.Partial_last_line
+          then Read_drop_reason.Tail_partial_write
+          else Read_drop_reason.Entry_load_error
+        in
+        report_decision_log_read_drop ~reason ~path ~detail
+      | None ->
+        report_decision_log_read_drop
+          ~reason:Read_drop_reason.Invalid_payload ~path
+          ~detail:"decision log row is not a JSON object"
+    in
+    Ok (Keeper_row_facts.observe_lines ~on_invalid lines)
+;;
+
+let latest_decision_result ~config ~keeper_name =
+  Result.map (fun observed -> observed.Keeper_row_facts.turn)
+    (latest_record_result ~config ~keeper_name)
+;;
+
+let observe_record ~config ~keeper_name =
+  let path = Keeper_types_support.keeper_decision_log_path config keeper_name in
+  match
+    Keeper_row_facts.newest_decision ~path ~read:(fun () ->
+      latest_record_result ~config ~keeper_name)
+  with
+  | Fact_cell.Held row | Fact_cell.Read_and_kept row | Fact_cell.Read_not_kept row -> Ok row
+  | Fact_cell.Read_failed exn_class ->
+    Keeper_memory_recall.record_memory_recall_read_error
+      ~site:"keeper_runtime_trust_decisions" path exn_class;
+    Error exn_class
+;;
+
+let latest_decision_json ~config ~keeper_name =
+  match observe_record ~config ~keeper_name with
+  | Ok row -> row.turn
+  | Error _ -> None
+;;
+
+let latest_activity ~config ~keeper_name =
+  match observe_record ~config ~keeper_name with
+  | Ok row -> row.activity
+  | Error _ -> None
+;;
+
 type issue =
   | Invalid_receipt_disposition
   | Invalid_decision_terminal
@@ -229,4 +302,14 @@ let select ~trace_id ~(actions : Receipt.operator_actions) ~decision ~receipt =
   ; next_action
   ; terminal_event = Option.bind source (fun (json, stamp, reason) -> terminal_event json stamp reason)
   }
+;;
+
+let select_actions ~failure (turn : t) actions =
+  let decision_review =
+    match turn.decision, turn.disposition with
+    | Some row, None ->
+      Option.map (fun reason -> row, reason) (Option.bind turn.terminal effect_review)
+    | Some _, Some _ | None, _ -> None
+  in
+  Receipt.select_turn_actions actions ~failure ~receipt_selected:(Option.is_some turn.receipt) ~decision_review
 ;;

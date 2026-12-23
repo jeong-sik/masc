@@ -3,36 +3,26 @@
 
 open Result.Syntax
 
-let json_kind : Yojson.Safe.t -> string = function
-  | `Null -> "null"
-  | `Bool _ -> "bool"
-  | `Int _ -> "int"
-  | `Intlit _ -> "intlit"
-  | `Float _ -> "float"
-  | `String _ -> "string"
-  | `Assoc _ -> "object"
-  | `List _ -> "array"
-
 let expect_json_assoc ~ctx :
     Yojson.Safe.t -> ((string * Yojson.Safe.t) list, string) result = function
   | `Assoc fields -> Ok fields
   | (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _) as v
     ->
-      Error (Printf.sprintf "%s: expected object, got %s" ctx (json_kind v))
+      Error (Printf.sprintf "%s: expected object, got %s" ctx (Shared_types.Json_kind.name v))
 
 let expect_json_list ~ctx : Yojson.Safe.t -> (Yojson.Safe.t list, string) result
     = function
   | `List items -> Ok items
   | (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `Assoc _) as
     v ->
-      Error (Printf.sprintf "%s: expected array, got %s" ctx (json_kind v))
+      Error (Printf.sprintf "%s: expected array, got %s" ctx (Shared_types.Json_kind.name v))
 
 let expect_json_string ~ctx : Yojson.Safe.t -> (string, string) result =
   function
   | `String s -> Ok s
   | (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `Assoc _ | `List _) as v
     ->
-      Error (Printf.sprintf "%s: expected string, got %s" ctx (json_kind v))
+      Error (Printf.sprintf "%s: expected string, got %s" ctx (Shared_types.Json_kind.name v))
 
 let expect_json_string_opt ~ctx :
     Yojson.Safe.t -> (string option, string) result = function
@@ -40,13 +30,13 @@ let expect_json_string_opt ~ctx :
   | `String s -> Ok (Some s)
   | (`Bool _ | `Int _ | `Intlit _ | `Float _ | `Assoc _ | `List _) as v ->
       Error
-        (Printf.sprintf "%s: expected string or null, got %s" ctx (json_kind v))
+        (Printf.sprintf "%s: expected string or null, got %s" ctx (Shared_types.Json_kind.name v))
 
 let expect_json_int ~ctx : Yojson.Safe.t -> (int, string) result = function
   | `Int n -> Ok n
   | (`Null | `Bool _ | `Intlit _ | `Float _ | `String _ | `Assoc _ | `List _) as
     v ->
-      Error (Printf.sprintf "%s: expected int, got %s" ctx (json_kind v))
+      Error (Printf.sprintf "%s: expected int, got %s" ctx (Shared_types.Json_kind.name v))
 
 let expect_json_float_opt ~ctx :
     Yojson.Safe.t -> (float option, string) result = function
@@ -59,7 +49,7 @@ let expect_json_float_opt ~ctx :
   | `Int n -> Ok (Some (float_of_int n))
   | (`Bool _ | `Intlit _ | `String _ | `Assoc _ | `List _) as v ->
       Error
-        (Printf.sprintf "%s: expected number or null, got %s" ctx (json_kind v))
+        (Printf.sprintf "%s: expected number or null, got %s" ctx (Shared_types.Json_kind.name v))
 
 let check_allowed_fields ~ctx ~allowed fields =
   let rec loop seen = function

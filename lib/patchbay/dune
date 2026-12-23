@@ -53,5 +53,8 @@
   ; Writes that store a group hold the group config lock from check to write.
   masc.config_dir_resolver
   masc.masc_process
+  ; A group file and a patch file are parsed once per version of the file.
+  masc.masc_core
+  masc.shared_types
   unix
   fs_compat))

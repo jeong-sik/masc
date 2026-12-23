@@ -128,14 +128,6 @@ let validate_patch_slug raw =
 let validate_patch_id raw =
   Result.map Patchbay_first_class.slug_to_string (validate_patch_slug raw)
 
-let split_once ch s =
-  match String.index_opt s ch with
-  | None -> None
-  | Some idx ->
-      let left = String.sub s 0 idx in
-      let right = String.sub s (idx + 1) (String.length s - idx - 1) in
-      Some (left, right)
-
 let has_prefix ~prefix s =
   let plen = String.length prefix in
   String.length s >= plen && String.equal (String.sub s 0 plen) prefix
@@ -162,7 +154,7 @@ let parse_filter raw =
   if String.equal trimmed "any" then
     Ok Patchbay_signal.Filter_any
   else
-    match split_once ':' trimmed with
+    match String.split_first ~sep:":" trimmed with
     | None -> Error (Printf.sprintf "unknown filter '%s'" raw)
     | Some ("writer", raw) ->
         let rec parse seen = function
@@ -241,7 +233,7 @@ let parse_gate_leaf text =
         match strip_prefix ~prefix:"goal_phase:" text with
         | None -> Error (Printf.sprintf "unknown gate condition '%s'" text)
         | Some rest -> (
-            match split_once '=' rest with
+            match String.split_first ~sep:"=" rest with
             | None ->
                 Error
                   (Printf.sprintf
@@ -374,20 +366,6 @@ let parse_error_to_string = function
       ^ (errs |> List.map Patchbay_signal.validation_error_to_string
        |> String.concat "; ")
 
-let toml_value_kind = function
-  | Otoml.TomlString _ -> "string"
-  | Otoml.TomlInteger _ -> "integer"
-  | Otoml.TomlFloat _ -> "float"
-  | Otoml.TomlBoolean _ -> "boolean"
-  | Otoml.TomlOffsetDateTime _ -> "offset datetime"
-  | Otoml.TomlLocalDateTime _ -> "local datetime"
-  | Otoml.TomlLocalDate _ -> "local date"
-  | Otoml.TomlLocalTime _ -> "local time"
-  | Otoml.TomlArray _ -> "array"
-  | Otoml.TomlTable _ -> "table"
-  | Otoml.TomlInlineTable _ -> "inline table"
-  | Otoml.TomlTableArray _ -> "array of tables"
-
 let expect_string ~ctx = function
   | Otoml.TomlString s -> Ok s
   | ( Otoml.TomlInteger _
@@ -404,7 +382,7 @@ let expect_string ~ctx = function
       Error
         (Invalid_schema
            (Printf.sprintf "%s must be a string, got %s" ctx
-              (toml_value_kind other)))
+              (Otoml_value_kind.name other)))
 
 let expect_bool ~ctx = function
   | Otoml.TomlBoolean b -> Ok b
@@ -422,7 +400,7 @@ let expect_bool ~ctx = function
       Error
         (Invalid_schema
            (Printf.sprintf "%s must be a boolean, got %s" ctx
-              (toml_value_kind other)))
+              (Otoml_value_kind.name other)))
 
 let expect_string_array ~ctx = function
   | Otoml.TomlArray items ->
@@ -448,7 +426,7 @@ let expect_string_array ~ctx = function
       Error
         (Invalid_schema
            (Printf.sprintf "%s must be an array of strings, got %s" ctx
-              (toml_value_kind other)))
+              (Otoml_value_kind.name other)))
 
 let expect_table_array ?(allow_empty_array = false) ~ctx = function
   | Otoml.TomlArray [] when allow_empty_array -> Ok []
@@ -472,7 +450,7 @@ let expect_table_array ?(allow_empty_array = false) ~ctx = function
                 Error
                   (Invalid_schema
                      (Printf.sprintf "%s[%d] must be a table, got %s" ctx idx
-                        (toml_value_kind other))))
+                        (Otoml_value_kind.name other))))
       in
       loop 0 [] tables
   | ( Otoml.TomlString _
@@ -489,7 +467,7 @@ let expect_table_array ?(allow_empty_array = false) ~ctx = function
       Error
         (Invalid_schema
            (Printf.sprintf "%s must be an array of tables ([[...]]), got %s" ctx
-              (toml_value_kind other)))
+              (Otoml_value_kind.name other)))
 
 let map_schema_err ~ctx = function
   | Ok v -> Ok v
@@ -612,7 +590,7 @@ let parse_header entries =
   walk None None None None None None None None entries
 
 let parse_switch_branch ~ctx raw =
-  match split_once '=' raw with
+  match String.split_first ~sep:"=" raw with
   | None ->
       Error
         (Invalid_schema
@@ -1262,7 +1240,7 @@ let parse_submission ~id content =
                             (Invalid_schema
                                (Printf.sprintf
                                   "[patch] must be a table, got %s"
-                                  (toml_value_kind other))))
+                                  (Otoml_value_kind.name other))))
                 | "utilities" ->
                     if Option.is_some utilities then
                       Error (Invalid_schema "duplicate [[utilities]] section")
@@ -1323,60 +1301,37 @@ let parse_submission ~id content =
           Error
             (Invalid_schema
                (Printf.sprintf "TOML root must be a table, got %s"
-                  (toml_value_kind other))))
+                  (Otoml_value_kind.name other))))
 
 let parse_toml ~id content = Result.map fst (parse_submission ~id content)
 
-let quote_toml_string s =
-  let buf = Buffer.create (String.length s + 2) in
-  Buffer.add_char buf '"';
-  String.iter
-    (fun ch ->
-      match ch with
-      | '\\' -> Buffer.add_string buf "\\\\"
-      | '"' -> Buffer.add_string buf "\\\""
-      | '\b' -> Buffer.add_string buf "\\b"
-      | '\t' -> Buffer.add_string buf "\\t"
-      | '\n' -> Buffer.add_string buf "\\n"
-      | '\012' -> Buffer.add_string buf "\\f"
-      | '\r' -> Buffer.add_string buf "\\r"
-      | c ->
-          let code = Char.code c in
-          if code < 0x20 || code = 0x7f then
-            Buffer.add_string buf (Printf.sprintf "\\u%04x" code)
-          else
-            Buffer.add_char buf c)
-    s;
-  Buffer.add_char buf '"';
-  Buffer.contents buf
-
 let render_string_array items =
-  "[" ^ (items |> List.map quote_toml_string |> String.concat ", ") ^ "]"
+  "[" ^ (items |> List.map Otoml_strings.quote |> String.concat ", ") ^ "]"
 
 let to_toml_string (doc : patch_doc) =
   let buf = Buffer.create 512 in
   Buffer.add_string buf
     (Printf.sprintf
        "[patch]\nname = %s\ndescription = %s\nenabled = %b\noperator_authority = %b\n"
-       (quote_toml_string doc.name)
-       (quote_toml_string doc.description)
+       (Otoml_strings.quote doc.name)
+       (Otoml_strings.quote doc.description)
        doc.enabled (has_operator_authority doc));
   (match doc.authority with
   | Owned person ->
       Buffer.add_string buf
-        (Printf.sprintf "owner = %s\n" (quote_toml_string (Owner.to_string person)))
+        (Printf.sprintf "owner = %s\n" (Otoml_strings.quote (Owner.to_string person)))
   | Operator_authority | Shared -> ());
   (match doc.archetype with
   | None -> ()
   | Some arch ->
       Buffer.add_string buf
         (Printf.sprintf "archetype = %s\n"
-           (quote_toml_string (lane_archetype_to_string arch))));
+           (Otoml_strings.quote (lane_archetype_to_string arch))));
   (match doc.cover with
   | None -> ()
   | Some cov ->
       Buffer.add_string buf
-        (Printf.sprintf "cover = %s\n" (quote_toml_string cov)));
+        (Printf.sprintf "cover = %s\n" (Otoml_strings.quote cov)));
   (match doc.mounted with
   | [] -> ()
   | _ :: _ as mounted ->
@@ -1393,18 +1348,18 @@ let to_toml_string (doc : patch_doc) =
     (fun (uid, spec) ->
       Buffer.add_string buf
         (Printf.sprintf "\n[[utilities]]\nid = %s\n"
-           (quote_toml_string (Patchbay_first_class.slug_to_string uid)));
+           (Otoml_strings.quote (Patchbay_first_class.slug_to_string uid)));
       match spec with
       | `Fusion_seat (seat : Patchbay_signal.fusion_seat) ->
           let kind, member = Patchbay_signal.fusion_seat_fields seat.role in
           Buffer.add_string buf (Printf.sprintf "kind = %s\npreset = %s\n"
-            (quote_toml_string kind) (quote_toml_string (Patchbay_first_class.slug_to_string seat.preset)));
+            (Otoml_strings.quote kind) (Otoml_strings.quote (Patchbay_first_class.slug_to_string seat.preset)));
           Option.iter (fun who -> Buffer.add_string buf
-            (Printf.sprintf "seat = %s\n" (quote_toml_string who))) member
+            (Printf.sprintf "seat = %s\n" (Otoml_strings.quote who))) member
       | `Gate cond ->
           Buffer.add_string buf
             (Printf.sprintf "kind = \"gate\"\ngate = %s\n"
-               (quote_toml_string (gate_to_string cond)))
+               (Otoml_strings.quote (gate_to_string cond)))
       | `Switch branches ->
           let rendered =
             List.map
@@ -1417,13 +1372,13 @@ let to_toml_string (doc : patch_doc) =
     doc.utilities;
   List.iter
     (fun walk ->
-      Buffer.add_string buf (Patchbay_walks.to_toml ~quote:quote_toml_string walk))
+      Buffer.add_string buf (Patchbay_walks.to_toml ~quote:Otoml_strings.quote walk))
     doc.walks;
   List.iter
     (fun (rule : string Outside_text_laws.rule) ->
       Buffer.add_string buf
         (Printf.sprintf "\n[[outside_text]]\nkeeper = %s\nwriters = %s\nask = %s\n"
-           (quote_toml_string rule.rule_keeper)
+           (Otoml_strings.quote rule.rule_keeper)
            (render_string_array (List.map Outside_text_vocabulary.standing rule.rule_writers))
            (render_string_array (List.map Outside_text_vocabulary.effect_name rule.rule_ask))))
     doc.outside_text;
@@ -1432,11 +1387,11 @@ let to_toml_string (doc : patch_doc) =
       Buffer.add_string buf
         (Printf.sprintf
            "\n[[cables]]\nid = %s\nfrom = %s\nto = %s\nwake = %s\nwhen = %s\nexclude_actor = %b\n"
-           (quote_toml_string cable.id)
-           (quote_toml_string (Patchbay_first_class.out_jack_to_string cable.from_jack))
-           (quote_toml_string (Patchbay_first_class.in_jack_to_string cable.to_jack))
-           (quote_toml_string (Patchbay_first_class.wake_mode_to_string cable.wake))
-           (quote_toml_string (filter_to_string cable.filter))
+           (Otoml_strings.quote cable.id)
+           (Otoml_strings.quote (Patchbay_first_class.out_jack_to_string cable.from_jack))
+           (Otoml_strings.quote (Patchbay_first_class.in_jack_to_string cable.to_jack))
+           (Otoml_strings.quote (Patchbay_first_class.wake_mode_to_string cable.wake))
+           (Otoml_strings.quote (filter_to_string cable.filter))
            cable.exclude_actor);
       (match
          Patchbay_first_class.connector_source_of_port cable.from_jack.port
@@ -1444,7 +1399,7 @@ let to_toml_string (doc : patch_doc) =
       | Some (Patchbay_first_class.Connector_answer_source review) ->
           Buffer.add_string buf
             (Printf.sprintf "review = %s\n"
-               (quote_toml_string
+               (Otoml_strings.quote
                   (Option.fold ~none:""
                      ~some:Patchbay_first_class.slug_to_string review)))
       | Some Patchbay_first_class.Connector_message_source | None -> ());
@@ -1453,7 +1408,7 @@ let to_toml_string (doc : patch_doc) =
       | Some cond ->
           Buffer.add_string buf
             (Printf.sprintf "gate = %s\n"
-               (quote_toml_string (gate_to_string cond))))
+               (Otoml_strings.quote (gate_to_string cond))))
     doc.cables;
   Buffer.contents buf
 
@@ -1747,76 +1702,8 @@ let strip_toml_suffix filename =
   else
     None
 
-type patch_file_version = {
-  dev : int;
-  ino : int;
-  size : int;
-  mtime : float;
-  ctime : float;
-  perm : int;
-  uid : int;
-  gid : int;
-}
-
-let lstat_patch_regular path =
-  match Unix.lstat path with
-  | { Unix.st_kind = Unix.S_REG; _ } as st ->
-      Some
-        {
-          dev = st.Unix.st_dev;
-          ino = st.Unix.st_ino;
-          size = st.Unix.st_size;
-          mtime = st.Unix.st_mtime;
-          ctime = st.Unix.st_ctime;
-          perm = st.Unix.st_perm;
-          uid = st.Unix.st_uid;
-          gid = st.Unix.st_gid;
-        }
-  | { Unix.st_kind = Unix.(S_DIR | S_CHR | S_BLK | S_LNK | S_FIFO | S_SOCK); _ }
-    ->
-      None
-  | exception Unix.Unix_error _ -> None
-
-let same_patch_file_version a b =
-  a.dev = b.dev
-  && a.ino = b.ino
-  && a.size = b.size
-  && Float.equal a.mtime b.mtime
-  && Float.equal a.ctime b.ctime
-  && a.perm = b.perm
-  && a.uid = b.uid
-  && a.gid = b.gid
-
-type cached_patch_doc = {
-  version : patch_file_version;
-  doc : patch_doc;
-}
-
-let patch_doc_cache_max_entries = 256
-let patch_doc_cache_mu = Stdlib.Mutex.create ()
-let patch_doc_cache : (string, cached_patch_doc) Hashtbl.t = Hashtbl.create 16
-let patch_doc_cache_gen = Atomic.make 0
-
-let forget_cached_patch path =
-  Stdlib.Mutex.protect patch_doc_cache_mu (fun () ->
-      Atomic.incr patch_doc_cache_gen;
-      Hashtbl.remove patch_doc_cache path)
-
-let drop_cached_patch path =
-  Stdlib.Mutex.protect patch_doc_cache_mu (fun () ->
-      Hashtbl.remove patch_doc_cache path)
-
-let find_cached_patch ~path ~id =
-  match lstat_patch_regular path with
-  | None -> None
-  | Some current ->
-      Stdlib.Mutex.protect patch_doc_cache_mu (fun () ->
-          match Hashtbl.find_opt patch_doc_cache path with
-          | Some entry
-            when same_patch_file_version entry.version current
-                 && String.equal entry.doc.id id ->
-              Some entry.doc
-          | Some _ | None -> None)
+let patch_doc_cache : patch_doc File_version_cache.Strict.t =
+  File_version_cache.Strict.create ()
 
 (* Every [<id>.toml] in the patches directory read and parsed, before the
    cross-patch cycle check. [Error] is a directory that cannot be read. *)
@@ -1862,68 +1749,33 @@ let read_patch_dir_with ~config_root ~rejected : (patch_dir_read, refused_patch)
                     :: !invalid_files
               | Ok id -> (
                   let path = patch_file_path ~config_root ~id in
-                  match find_cached_patch ~path ~id with
-                  | Some doc -> docs := doc :: !docs
-                  | None -> (
-                      let gen_before = Atomic.get patch_doc_cache_gen in
-                      let before = lstat_patch_regular path in
-                      match read_regular_file path with
-                      | File_absent -> drop_cached_patch path
-                      | File_not_regular detail ->
-                          drop_cached_patch path;
-                          refused_ids :=
-                            {
-                              id_or_file = id;
-                              reason = Refused_not_regular_file;
-                              detail;
-                            }
-                            :: !refused_ids
-                      | File_error detail ->
-                          drop_cached_patch path;
-                          refused_ids :=
-                            { id_or_file = id; reason = Refused_io_error; detail }
-                            :: !refused_ids
-                      | File_contents content -> (
-                          match parse_stored ~id content with
-                          | Ok doc ->
-                              (match before with
-                              | Some v_before
-                                when Int.equal
-                                       (Atomic.get patch_doc_cache_gen)
-                                       gen_before -> (
-                                  match lstat_patch_regular path with
-                                  | Some v_after
-                                    when same_patch_file_version v_before v_after
-                                    ->
-                                      Stdlib.Mutex.protect patch_doc_cache_mu
-                                        (fun () ->
-                                          if
-                                            Int.equal
-                                              (Atomic.get patch_doc_cache_gen)
-                                              gen_before
-                                          then (
-                                            if
-                                              (not
-                                                 (Hashtbl.mem patch_doc_cache
-                                                    path))
-                                              && Hashtbl.length patch_doc_cache
-                                                 >= patch_doc_cache_max_entries
-                                            then Hashtbl.clear patch_doc_cache;
-                                            Hashtbl.replace patch_doc_cache path
-                                              { version = v_after; doc }))
-                                  | Some _ | None -> drop_cached_patch path)
-                              | Some _ | None -> drop_cached_patch path);
-                              docs := doc :: !docs
-                          | Error err ->
-                              drop_cached_patch path;
-                              rejected content;
-                              refused_ids :=
-                                {
-                                  id_or_file = id;
-                                  reason = refused_reason_of_parse_error err;
-                                  detail = parse_error_to_string err;
-                                }
-                                :: !refused_ids)))))
+                  let refused reason detail =
+                    Error (Some { id_or_file = id; reason; detail })
+                  in
+                  (* [Error None] is a file that went away after the listing. *)
+                  let decode () =
+                    match read_regular_file path with
+                    | File_absent -> Error None
+                    | File_not_regular detail ->
+                        refused Refused_not_regular_file detail
+                    | File_error detail -> refused Refused_io_error detail
+                    | File_contents content -> (
+                        match parse_stored ~id content with
+                        | Ok doc -> Ok doc
+                        | Error err ->
+                            rejected content;
+                            refused
+                              (refused_reason_of_parse_error err)
+                              (parse_error_to_string err))
+                  in
+                  match
+                    File_version_cache.Strict.load_lstat_regular
+                      patch_doc_cache path ~decode
+                  with
+                  | Ok doc -> docs := doc :: !docs
+                  | Error None -> ()
+                  | Error (Some refusal) ->
+                      refused_ids := refusal :: !refused_ids)))
         entries;
       Ok
         {
@@ -2376,9 +2228,9 @@ let save_atomic ~config_root ~caller ~existing ~group_members ~is_operator_keepe
           Error (Save_storage_failed { step = Make_patches_dir; detail = msg })
       | () ->
           let path = patch_file_path ~config_root ~id:valid_id in
-          forget_cached_patch path;
+          File_version_cache.Strict.forget patch_doc_cache path;
           Fun.protect
-            ~finally:(fun () -> forget_cached_patch path)
+            ~finally:(fun () -> File_version_cache.Strict.forget patch_doc_cache path)
             (fun () ->
               Result.map_error
                 (fun detail ->

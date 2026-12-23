@@ -39,20 +39,6 @@ let resolve_membership ~groups ~raw_group =
           | Some (Ok group) -> Member group
           | Some (Error err) -> Unreadable_group (id, err)))
 
-let toml_value_kind = function
-  | Otoml.TomlString _ -> "string"
-  | Otoml.TomlInteger _ -> "integer"
-  | Otoml.TomlFloat _ -> "float"
-  | Otoml.TomlBoolean _ -> "boolean"
-  | Otoml.TomlOffsetDateTime _ -> "offset datetime"
-  | Otoml.TomlLocalDateTime _ -> "local datetime"
-  | Otoml.TomlLocalDate _ -> "local date"
-  | Otoml.TomlLocalTime _ -> "local time"
-  | Otoml.TomlArray _ -> "array"
-  | Otoml.TomlTable _ -> "table"
-  | Otoml.TomlInlineTable _ -> "inline table"
-  | Otoml.TomlTableArray _ -> "array of tables"
-
 let expect_string ~field = function
   | Otoml.TomlString value -> Ok value
   | ( Otoml.TomlInteger _
@@ -69,7 +55,7 @@ let expect_string ~field = function
       Error
         (Invalid_schema
            (Printf.sprintf "%s must be a string, got %s" field
-              (toml_value_kind other)))
+              (Otoml_value_kind.name other)))
 
 let expect_integer ~field = function
   | Otoml.TomlInteger value -> Ok value
@@ -87,7 +73,7 @@ let expect_integer ~field = function
       Error
         (Invalid_schema
            (Printf.sprintf "%s must be an integer, got %s" field
-              (toml_value_kind other)))
+              (Otoml_value_kind.name other)))
 
 (* One list of ids, such as [[group].goals]: each entry trimmed, non-blank and
    named once. [field] is the key as a message names it, [noun] one entry. *)
@@ -138,7 +124,7 @@ let expect_id_list ~field ~validate = function
                 Error
                   (Invalid_schema
                      (Printf.sprintf "%s[%d] must be a string, got %s" field
-                        idx (toml_value_kind other))))
+                        idx (Otoml_value_kind.name other))))
       in
       collect 0 [] items
   | ( Otoml.TomlString _
@@ -155,7 +141,7 @@ let expect_id_list ~field ~validate = function
       Error
         (Invalid_schema
            (Printf.sprintf "%s must be an array of strings, got %s" field
-              (toml_value_kind other)))
+              (Otoml_value_kind.name other)))
 
 let expect_table ~what = function
   | Otoml.TomlTable entries -> Ok entries
@@ -173,7 +159,7 @@ let expect_table ~what = function
       Error
         (Invalid_schema
            (Printf.sprintf "%s must be a table, got %s" what
-              (toml_value_kind other)))
+              (Otoml_value_kind.name other)))
 
 (* RFC production-template D2: [[requires]] names what a member should be
    connected to. It holds [identity] only; an empty table, or no table, asks
@@ -421,32 +407,9 @@ let parse_toml ~id content =
       Error
         (Invalid_schema
            (Printf.sprintf "TOML root must be a table, got %s"
-              (toml_value_kind other)))
+              (Otoml_value_kind.name other)))
 
-let quote_toml_string s =
-  let buf = Buffer.create (String.length s + 2) in
-  Buffer.add_char buf '"';
-  String.iter
-    (fun ch ->
-      match ch with
-      | '\\' -> Buffer.add_string buf "\\\\"
-      | '"' -> Buffer.add_string buf "\\\""
-      | '\b' -> Buffer.add_string buf "\\b"
-      | '\t' -> Buffer.add_string buf "\\t"
-      | '\n' -> Buffer.add_string buf "\\n"
-      | '\012' -> Buffer.add_string buf "\\f"
-      | '\r' -> Buffer.add_string buf "\\r"
-      | c ->
-          let code = Char.code c in
-          if code < 0x20 || code = 0x7f then
-            Buffer.add_string buf (Printf.sprintf "\\u%04x" code)
-          else
-            Buffer.add_char buf c)
-    s;
-  Buffer.add_char buf '"';
-  Buffer.contents buf
-
-let render_id_list ids = ids |> List.map quote_toml_string |> String.concat ", "
+let render_id_list ids = ids |> List.map Otoml_strings.quote |> String.concat ", "
 
 (* A definition with no runner or harness has no line for it, so it reads
    back as one with none. The name is quoted: a name may be shaped like
@@ -455,7 +418,7 @@ let render_id_list ids = ids |> List.map quote_toml_string |> String.concat ", "
 let render_check (check : Keeper_group_check.t) =
   let optional key = function
     | None -> ""
-    | Some value -> Printf.sprintf "%s = %s\n" key (quote_toml_string value)
+    | Some value -> Printf.sprintf "%s = %s\n" key (Otoml_strings.quote value)
   in
   let timeout =
     match check.timeout_sec with
@@ -463,7 +426,7 @@ let render_check (check : Keeper_group_check.t) =
     | Some seconds -> Printf.sprintf "timeout_sec = %d\n" seconds
   in
   Printf.sprintf "\n[check.%s]\n%s%s%sargv = [%s]\nsteps = [%s]\n"
-    (quote_toml_string (FC.slug_to_string check.name))
+    (Otoml_strings.quote (FC.slug_to_string check.name))
     (optional "runner" check.runner)
     (optional "harness_sha256" check.harness_sha256)
     timeout
@@ -481,9 +444,9 @@ let to_toml_string (group : t) =
   in
   Printf.sprintf
     "[group]\nname = %s\ndescription = %s\ninstructions = %s\ngoals = [%s]\n%s%s"
-    (quote_toml_string group.name)
-    (quote_toml_string group.description)
-    (quote_toml_string group.instructions)
+    (Otoml_strings.quote group.name)
+    (Otoml_strings.quote group.description)
+    (Otoml_strings.quote group.instructions)
     (render_id_list group.goals)
     requires_rendered
     (String.concat "" (List.map render_check group.checks))
@@ -532,115 +495,21 @@ let read_one ~config_root ~id =
             | _ -> Error (Io_error msg))
         | content -> Ok (Some content))
 
-type group_file_version = {
-  dev : int;
-  ino : int;
-  size : int;
-  mtime : float;
-  ctime : float;
-  perm : int;
-  uid : int;
-  gid : int;
-}
-
-let lstat_group_regular path =
-  match Unix.lstat path with
-  | { Unix.st_kind = Unix.S_REG; _ } as st ->
-      Some
-        {
-          dev = st.Unix.st_dev;
-          ino = st.Unix.st_ino;
-          size = st.Unix.st_size;
-          mtime = st.Unix.st_mtime;
-          ctime = st.Unix.st_ctime;
-          perm = st.Unix.st_perm;
-          uid = st.Unix.st_uid;
-          gid = st.Unix.st_gid;
-        }
-  | { Unix.st_kind = Unix.(S_DIR | S_CHR | S_BLK | S_LNK | S_FIFO | S_SOCK); _ }
-    ->
-      None
-  | exception Unix.Unix_error _ -> None
-
-let same_group_file_version a b =
-  a.dev = b.dev
-  && a.ino = b.ino
-  && a.size = b.size
-  && Float.equal a.mtime b.mtime
-  && Float.equal a.ctime b.ctime
-  && a.perm = b.perm
-  && a.uid = b.uid
-  && a.gid = b.gid
-
-type cached_group = {
-  version : group_file_version;
-  group : t;
-}
-
-let group_cache_max_entries = 256
-let group_cache_mu = Stdlib.Mutex.create ()
-let group_cache : (string, cached_group) Hashtbl.t = Hashtbl.create 16
-let group_cache_gen = Atomic.make 0
-
-let forget_cached_group path =
-  Stdlib.Mutex.protect group_cache_mu (fun () ->
-      Atomic.incr group_cache_gen;
-      Hashtbl.remove group_cache path)
-
-let drop_cached_group path =
-  Stdlib.Mutex.protect group_cache_mu (fun () -> Hashtbl.remove group_cache path)
+let group_cache : t File_version_cache.Strict.t = File_version_cache.Strict.create ()
 
 let load_one ~config_root ~id =
   let path = group_file_path ~config_root ~id in
-  let cached =
-    match lstat_group_regular path with
-    | None -> None
-    | Some current ->
-        Stdlib.Mutex.protect group_cache_mu (fun () ->
-            match Hashtbl.find_opt group_cache path with
-            | Some entry
-              when same_group_file_version entry.version current
-                   && FC.compare_slug entry.group.id id = 0 ->
-                Some entry.group
-            | Some _ | None -> None)
+  (* [Error None] is a path with nothing at it. *)
+  let decode () =
+    match read_one ~config_root ~id with
+    | Ok None -> Error None
+    | Ok (Some content) -> Result.map_error Option.some (parse_toml ~id content)
+    | Error err -> Error (Some err)
   in
-  match cached with
-  | Some group -> Ok (Some group)
-  | None -> (
-      let gen_before = Atomic.get group_cache_gen in
-      let before = lstat_group_regular path in
-      match read_one ~config_root ~id with
-      | Ok None ->
-          drop_cached_group path;
-          Ok None
-      | Ok (Some content) -> (
-          match parse_toml ~id content with
-          | Ok group ->
-              (match before with
-              | Some v_before
-                when Int.equal (Atomic.get group_cache_gen) gen_before -> (
-                  match lstat_group_regular path with
-                  | Some v_after when same_group_file_version v_before v_after
-                    ->
-                      Stdlib.Mutex.protect group_cache_mu (fun () ->
-                          if Int.equal (Atomic.get group_cache_gen) gen_before
-                          then (
-                            if
-                              (not (Hashtbl.mem group_cache path))
-                              && Hashtbl.length group_cache
-                                 >= group_cache_max_entries
-                            then Hashtbl.clear group_cache;
-                            Hashtbl.replace group_cache path
-                              { version = v_after; group }))
-                  | Some _ | None -> drop_cached_group path)
-              | Some _ | None -> drop_cached_group path);
-              Ok (Some group)
-          | Error _ as err ->
-              drop_cached_group path;
-              err)
-      | Error _ as err ->
-          drop_cached_group path;
-          err)
+  match File_version_cache.Strict.load_lstat_regular group_cache path ~decode with
+  | Ok group -> Ok (Some group)
+  | Error None -> Ok None
+  | Error (Some err) -> Error err
 
 (* [resolve_membership] stays the one judge of the five states. This reads
    the one file the reference can name into the table that judge takes: a
@@ -816,9 +685,9 @@ let save_atomic ~config_root group =
   match prepare_group_file ~config_root group with
   | Error _ as err -> err
   | Ok (path, contents) ->
-      forget_cached_group path;
+      File_version_cache.Strict.forget group_cache path;
       Fun.protect
-        ~finally:(fun () -> forget_cached_group path)
+        ~finally:(fun () -> File_version_cache.Strict.forget group_cache path)
         (fun () -> Fs_compat.save_file_atomic path contents)
 
 type create_error =
@@ -829,9 +698,9 @@ let create_atomic ~config_root group =
   match prepare_group_file ~config_root group with
   | Error reason -> Error (Write_refused reason)
   | Ok (path, contents) ->
-      forget_cached_group path;
+      File_version_cache.Strict.forget group_cache path;
       Fun.protect
-        ~finally:(fun () -> forget_cached_group path)
+        ~finally:(fun () -> File_version_cache.Strict.forget group_cache path)
         (fun () ->
           match Fs_compat.create_file_atomic_staged path contents with
           | Ok () -> Ok ()
@@ -876,9 +745,9 @@ let delete_group ~config_root ~referenced_by ~id =
            { id; members = List.sort_uniq String.compare referenced_by })
   | [] -> (
       let path = group_file_path ~config_root ~id in
-      forget_cached_group path;
+      File_version_cache.Strict.forget group_cache path;
       Fun.protect
-        ~finally:(fun () -> forget_cached_group path)
+        ~finally:(fun () -> File_version_cache.Strict.forget group_cache path)
         (fun () ->
           match Unix.unlink path with
           | () -> Ok ()

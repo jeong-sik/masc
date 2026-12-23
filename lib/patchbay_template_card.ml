@@ -38,25 +38,11 @@ let output_binding_key = "output_binding"
 let card_keys =
   [ order_key; category_key; short_label_key; summary_key; output_binding_key ]
 
-let value_kind = function
-  | Otoml.TomlString _ -> "string"
-  | Otoml.TomlInteger _ -> "integer"
-  | Otoml.TomlFloat _ -> "float"
-  | Otoml.TomlBoolean _ -> "boolean"
-  | Otoml.TomlOffsetDateTime _ -> "offset datetime"
-  | Otoml.TomlLocalDateTime _ -> "local datetime"
-  | Otoml.TomlLocalDate _ -> "local date"
-  | Otoml.TomlLocalTime _ -> "local time"
-  | Otoml.TomlArray _ -> "array"
-  | Otoml.TomlTable _ -> "table"
-  | Otoml.TomlInlineTable _ -> "inline table"
-  | Otoml.TomlTableArray _ -> "array of tables"
-
 let schema fmt = Printf.ksprintf (fun msg -> Error (Invalid_schema msg)) fmt
 open Result.Syntax
 
 let wrong_type key expected value =
-  schema "[card].%s must be %s, got %s" key expected (value_kind value)
+  schema "[card].%s must be %s, got %s" key expected (Otoml_value_kind.name value)
 
 let expect_string key = function
   | Otoml.TomlString raw -> Ok raw
@@ -134,7 +120,7 @@ let card_of_value = function
     | Otoml.TomlLocalDateTime _ | Otoml.TomlLocalDate _ | Otoml.TomlLocalTime _
     | Otoml.TomlArray _ | Otoml.TomlInlineTable _ | Otoml.TomlTableArray _ ) as
     other ->
-      schema "[card] must be a table, got %s" (value_kind other)
+      schema "[card] must be a table, got %s" (Otoml_value_kind.name other)
 
 let parse_toml content =
   match Otoml_strings.parse content with
@@ -156,4 +142,4 @@ let parse_toml content =
        | Otoml.TomlLocalDateTime _ | Otoml.TomlLocalDate _
        | Otoml.TomlLocalTime _ | Otoml.TomlArray _ | Otoml.TomlInlineTable _
        | Otoml.TomlTableArray _ ) as other) ->
-      schema "TOML root must be a table, got %s" (value_kind other)
+      schema "TOML root must be a table, got %s" (Otoml_value_kind.name other)

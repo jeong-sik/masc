@@ -21,3 +21,7 @@ val normalize_source : string -> string
 val normalize_editor_source : string -> (string, string) result
 (** As {!normalize_source}, rejecting physical line breaks in single-line
     strings so a source editor cannot delete the following lines. *)
+
+val quote : string -> string
+(** [quote value] is [value] as a TOML basic string, quotes included. A quote, a backslash and
+    every control character are escaped. *)

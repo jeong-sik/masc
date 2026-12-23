@@ -133,3 +133,27 @@ let normalize_editor_source content =
     Error "A single-line TOML string cannot contain a physical newline; use triple quotes for multiline text"
   else Ok normalized
 ;;
+
+let quote s =
+  let buf = Buffer.create (String.length s + 2) in
+  Buffer.add_char buf '"';
+  String.iter
+    (fun ch ->
+      match ch with
+      | '\\' -> Buffer.add_string buf "\\\\"
+      | '"' -> Buffer.add_string buf "\\\""
+      | '\b' -> Buffer.add_string buf "\\b"
+      | '\t' -> Buffer.add_string buf "\\t"
+      | '\n' -> Buffer.add_string buf "\\n"
+      | '\012' -> Buffer.add_string buf "\\f"
+      | '\r' -> Buffer.add_string buf "\\r"
+      | c ->
+          let code = Char.code c in
+          if code < 0x20 || code = 0x7f then
+            Buffer.add_string buf (Printf.sprintf "\\u%04x" code)
+          else
+            Buffer.add_char buf c)
+    s;
+  Buffer.add_char buf '"';
+  Buffer.contents buf
+;;

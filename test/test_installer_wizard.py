@@ -294,8 +294,11 @@ print('init complete')
         self.assertIn('workspace=/fixture', result.stdout)
 
     def test_without_a_terminal_only_what_needs_no_choice_is_connected(self):
-        login = {'service': 'claude-code', 'label': 'Claude Code', 'source': 'OWN_LOGIN'}
-        key = {'service': 'deepseek', 'label': 'DeepSeek', 'source': 'ENVIRONMENT'}
+        login = {'service': 'claude-code', 'label': 'Claude Code', 'source': 'OWN_LOGIN',
+                 'account': 'claude-code', 'sameLoginAs': []}
+        key = {'service': 'deepseek', 'label': 'DeepSeek', 'source': 'ENVIRONMENT', 'account': None,
+               'sameLoginAs': []}
+        its_key = dict(key, service='claude', label='Claude API', sameLoginAs=['claude-code'])
         server = {'service': 'ollama', 'label': 'Ollama', 'source': 'LOCAL_SERVER'}
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -312,6 +315,7 @@ else:
             binary.chmod(0o755)
             for wizard, provider, found, status, connected, code in (
                 ('auto', '', [login, server], 0, 'claude-code', 0),
+                ('auto', '', [login, its_key], 0, 'claude-code', 0),
                 ('auto', '', [login, key], 0, None, 0),
                 ('1', '', [login, key], 0, None, 1),
                 ('auto', '', [server], 0, None, 0),

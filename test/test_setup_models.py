@@ -456,7 +456,7 @@ class RealExecutable(unittest.TestCase):
 
     def test_enter_keeps_a_client_that_runs_on_a_key(self):
         signed_in_client(self.root / 'bin/claude', self.home)
-        os.environ['CLAUDE_CODE_OAUTH_TOKEN'] = 'not-a-real-token'
+        os.environ['ANTHROPIC_API_KEY'] = KEY
         self.assertEqual(self.connect(''), [CLAUDE])
 
     def test_an_account_somebody_kept_stays_after_it_signs_out(self):

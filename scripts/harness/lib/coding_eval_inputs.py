@@ -173,11 +173,12 @@ def way_in(found, service):
     for row in found["found"]:
         if row["service"] != service:
             continue
+        # A client that runs on a key names its variable, and still gets in by itself.
+        if row["source"] == "OWN_LOGIN":
+            return {"own_login": True}
         if row["variable"]:
             return {"variable": row["variable"]}
-        if row["keptLogin"]:
-            return {"kept_login": row["keptLogin"]}
-        return {"own_login": True} if row["source"] == "OWN_LOGIN" else {}
+        return {"kept_login": row["keptLogin"]} if row["keptLogin"] else {}
     raise ValueError(f"masc finds no login, key or server of {service} on this computer")
 
 

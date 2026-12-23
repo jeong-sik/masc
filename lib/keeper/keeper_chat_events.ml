@@ -12,6 +12,15 @@ type text_response = Ag_ui.text_response =
   | Server_text
   | Observed_response of response_identity
 
+let same_text_response a b =
+  match a, b with
+  | Observed_response a, Observed_response b ->
+    Int.equal a.response_generation b.response_generation
+    && Int.equal a.response_scope b.response_scope
+  | Server_text, Server_text -> true
+  | Observed_response _, Server_text | Server_text, Observed_response _ -> false
+;;
+
 type role = User | Assistant
 
 type attachment_role =

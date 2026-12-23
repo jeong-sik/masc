@@ -1,11 +1,11 @@
 /** The orders that come to read less at once with a change, said before it is saved. An order keeps to what the smallest of its models takes. */
 
-import type { BilingualCopy } from '../../lib/copy'
+import { resolveCopy, type BilingualCopy } from '../../lib/copy'
 import { html } from '../../lib/html'
 import type { Edit } from './edit'
 import { accountsFor, offerOf, orderNamed, type ModelOrder, type ModelSettings, type ModelStep } from './model-types'
 import { useModels } from './models-view'
-import { chainWords, say, tokenWords, toTokens } from './words'
+import { chainWords, tokenWords, toTokens } from './words'
 
 /** The Keepers that move to a new order, against the orders they leave. */
 interface Movers {
@@ -87,49 +87,57 @@ export function contextDrops(before: ModelSettings, edit: Edit | null): readonly
 /** Whose context it is. */
 function whoWords({ order, keepers }: ContextDrop, isHere: boolean): BilingualCopy {
   if (keepers === null) {
-    // On the card of the order its name is there already.
-    if (isHere) return { ko: '순서 전체', en: 'The whole order drops' }
-    const { ko, en } = chainWords({ kind: 'order', name: order })
-    return { ko, en: `${en} drops` }
+    // On the card of the order, and after what was done to it, its name is there already.
+    return isHere ? { ko: '순서 전체', en: 'The whole order' } : chainWords({ kind: 'order', name: order })
   }
   const { only, count, losing } = keepers
-  if (only !== null) return { ko: `${only} Keeper`, en: `${only} drops` }
+  if (only !== null) return { ko: `${only} Keeper`, en: only }
   return losing === count
-    ? { ko: `Keeper ${count}명`, en: `${count} Keepers drop` }
-    : { ko: `Keeper ${count}명 가운데 ${losing}명`, en: `${losing} of ${count} Keepers ${losing === 1 ? 'drops' : 'drop'}` }
+    ? { ko: `Keeper ${count}명`, en: `${count} Keepers` }
+    : { ko: `Keeper ${count}명 가운데 ${losing}명`, en: `${losing} of ${count} Keepers` }
 }
 
-function dropWords(drop: ContextDrop, isHere: boolean): string {
-  const { ko, en } = whoWords(drop, isHere)
-  const { from, to } = drop
+/** What it does to it: before the save, and once it is saved. */
+const fallWords = (isSaved: boolean, isMany: boolean): BilingualCopy =>
+  (isSaved ? { ko: '줄었습니다', en: 'dropped' } : { ko: '줄어듭니다', en: isMany ? 'drop' : 'drops' })
+
+function dropWords(drop: ContextDrop, isHere: boolean, isSaved: boolean): BilingualCopy {
+  const { from, to, keepers } = drop
+  const who = whoWords(drop, isHere)
+  const fall = fallWords(isSaved, keepers !== null && keepers.losing > 1)
   return from === null
-    ? say(`${ko}의 컨텍스트가 ${toTokens(to)} 줄어듭니다.`, `${en} to ${tokenWords(to)} of context.`)
-    : say(`${ko}의 컨텍스트가 ${tokenWords(from)}에서 ${toTokens(to)} 줄어듭니다.`, `${en} from ${tokenWords(from)} to ${tokenWords(to)} of context.`)
+    ? { ko: `${who.ko}의 컨텍스트가 ${toTokens(to)} ${fall.ko}.`, en: `${who.en} ${fall.en} to ${tokenWords(to)} of context.` }
+    : { ko: `${who.ko}의 컨텍스트가 ${tokenWords(from)}에서 ${toTokens(to)} ${fall.ko}.`, en: `${who.en} ${fall.en} from ${tokenWords(from)} to ${tokenWords(to)} of context.` }
 }
 
-function manyWords(drops: readonly ContextDrop[]): string {
+function manyWords(drops: readonly ContextDrop[], isSaved: boolean): BilingualCopy {
+  const fall = fallWords(isSaved, true)
   const each = drops.map(({ order, from, to }) => (from === null
     ? { ko: `「${order}」 ${toTokens(to)}`, en: `“${order}” to ${tokenWords(to)}` }
     : { ko: `「${order}」 ${tokenWords(from)}에서 ${toTokens(to)}`, en: `“${order}” from ${tokenWords(from)} to ${tokenWords(to)}` }))
-  return say(
-    `순서 ${drops.length}개의 컨텍스트가 줄어듭니다: ${each.map(({ ko }) => ko).join(', ')}.`,
-    `${drops.length} orders drop in context: ${each.map(({ en }) => en).join(', ')}.`,
-  )
+  return {
+    ko: `순서 ${drops.length}개의 컨텍스트가 ${fall.ko}: ${each.map(({ ko }) => ko).join(', ')}.`,
+    en: `${drops.length} orders ${fall.en} in context: ${each.map(({ en }) => en).join(', ')}.`,
+  }
 }
 
-const lineOf = (line: string) => html`<p key=${line} className="mdl-reach mdl-drop" data-tone="rest" data-testid="models-context-drop">${line}</p>`
+/** What a change to these settings takes, in sentences: before it is saved, and once it is. */
+export function dropsSaid(before: ModelSettings, edit: Edit | null, isSaved: boolean): readonly BilingualCopy[] {
+  const drops = contextDrops(before, edit)
+  const isHere = ({ order }: ContextDrop) => edit?.target.kind === 'order' && edit.target.order === order
+  const others = drops.filter((drop) => !isHere(drop))
+  return [
+    ...drops.filter(isHere).map((drop) => dropWords(drop, true, isSaved)),
+    ...(others.length > 1 ? [manyWords(others, isSaved)] : others.map((drop) => dropWords(drop, false, isSaved))),
+  ]
+}
+
+const lineOf = (words: BilingualCopy) => html`<p key=${words.en} className="mdl-reach mdl-drop" data-tone="rest" data-testid="models-context-drop">${resolveCopy(words)}</p>`
 
 /** One drop, with the name of its order. */
-export const ContextDropLine = ({ drop }: { readonly drop: ContextDrop }) => lineOf(dropWords(drop, false))
+export const ContextDropLine = ({ drop }: { readonly drop: ContextDrop }) => lineOf(dropWords(drop, false, false))
 
 export function ContextDrops({ edit }: { readonly edit: Edit | null }) {
   const { stored } = useModels()
-  const drops = contextDrops(stored, edit)
-  const isHere = ({ order }: ContextDrop) => edit?.target.kind === 'order' && edit.target.order === order
-  const others = drops.filter((drop) => !isHere(drop))
-  const lines = [
-    ...drops.filter(isHere).map((drop) => dropWords(drop, true)),
-    ...(others.length > 1 ? [manyWords(others)] : others.map((drop) => dropWords(drop, false))),
-  ]
-  return lines.map(lineOf)
+  return dropsSaid(stored, edit, false).map(lineOf)
 }

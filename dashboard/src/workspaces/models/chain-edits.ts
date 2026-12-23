@@ -194,6 +194,12 @@ function modelsWords(steps: readonly Parameters<typeof modelWords>[0][]): Biling
     : { ko: `모델 ${steps.length}개를`, en: `${steps.length} models` }
 }
 
+function addingWords(chain: ChainRef, added: readonly Parameters<typeof modelWords>[0][]): BilingualCopy {
+  const where = chainWords(chain)
+  const what = modelsWords(added)
+  return { ko: `${where.ko}에 ${what.ko} 더한 것`, en: `adding ${what.en} to ${where.en}` }
+}
+
 export function addSteps(chain: ChainRef, drafts: readonly StepDraft[]): Edit {
   const where = chainWords(chain)
   const what = modelsWords(drafts)
@@ -201,7 +207,7 @@ export function addSteps(chain: ChainRef, drafts: readonly StepDraft[]): Edit {
     chain,
     {
       says: { ko: `${where.ko}에 ${what.ko} 더했습니다.`, en: `Added ${what.en} to ${where.en}.` },
-      deed: { ko: `${where.ko}에 ${what.ko} 더한 것`, en: `adding ${what.en} to ${where.en}` },
+      deed: addingWords(chain, drafts),
     },
     (steps, settings) => [...steps, ...drafts.map((draft) => drawStep(settings, draft))],
     drafts,
@@ -254,6 +260,13 @@ export function withoutWrong({ edit, why }: Unsaved, stored: ModelSettings): { r
   const where = chainWords(chain)
   const what = modelsWords(out.map(({ step }) => step))
   const says = { ko: `${where.ko}에서 ${what.ko} 빼고 저장했습니다.`, en: `Saved ${where.en} without ${what.en}.` }
-  const deed = { ko: `${where.ko}에서 ${what.ko} 빼고 저장한 것`, en: `saving ${where.en} without ${what.en}` }
+  const were = new Set(stepKeys(stepsOf(stored, chain) ?? []))
+  const newIn = (list: Steps) => stepKeys(list).flatMap((key, index) => (were.has(key) ? [] : [index]))
+  const leftSteps = stepsOf(left, chain) ?? []
+  const added = newIn(leftSteps).flatMap((index) => leftSteps[index] ?? [])
+  // Of what the person did, all is done when only steps that were there before are out.
+  const deed = !newIn(steps).some((index) => wrong.has(index)) ? edit.deed
+    : added.length > 0 ? addingWords(chain, added)
+    : { ko: `${where.ko}에서 ${what.ko} 빼고 저장한 것`, en: `saving ${where.en} without ${what.en}` }
   return { count: out.length, edit: { ...edit, says, deed, draw } }
 }

@@ -42,10 +42,14 @@ it('neither promises nor denies an answer from outside the orders', () => {
 })
 
 it('names the one account that waits for a person, as another service can have one of the same name', () => {
-  const refused = { state: 'BLOCKED_ACCOUNT', cause: 'CREDENTIAL', until: null } as const
-  const said = (...waiting: readonly string[]) => headlineOf({
-    services: ['Codex', 'Muse'].map((label) => makeService(label, [makeAccount(label, 0, { label: '팀 A', standing: waiting.includes(label) ? refused : null })], { label })),
+  const said = (cause: 'CREDENTIAL' | 'KEY_MISSING', ...waiting: readonly string[]) => headlineOf({
+    services: ['Codex', 'Muse'].map((label) => makeService(label, [
+      makeAccount(label, 0, { label: '팀 A', billing: 'API_KEY', standing: waiting.includes(label) ? { state: 'BLOCKED_ACCOUNT', cause, until: null } : null }),
+    ], { label })),
   })
-  expect(said('Muse')).toContain('Muse 「팀 A」')
-  expect(said('Muse', 'Codex')).not.toContain('팀 A')
+  expect(said('CREDENTIAL', 'Muse')).toContain('Muse 「팀 A」')
+  expect(said('CREDENTIAL', 'Muse', 'Codex')).not.toContain('팀 A')
+  // What a program goes by can be a token or the switch to a cloud: refused, it is not told as a key that is not there.
+  expect(said('CREDENTIAL', 'Muse')).not.toContain('키')
+  expect(said('KEY_MISSING', 'Muse')).toContain('키')
 })

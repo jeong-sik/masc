@@ -2001,7 +2001,7 @@ describe('Proposal A+ Shell components', () => {
     expect(container.querySelectorAll('[data-testid="account-l2-bar"] [role="radio"]')).toHaveLength(5)
   })
 
-  it('renders single visible desktop Keeper L2 bar in TopBar, translates Connector Timeline, and hides rail kbd from SR', async () => {
+  it('leaves the Keeper L2 bar to the Keeper header on a wide screen, translates Connector Timeline, and hides rail kbd from SR', async () => {
     const { setUiLang } = await import('../lib/copy')
     authSession.value = makeSignedInSession({ role: 'admin', authMethods: AUTH_METHODS })
     viewportWidth.value = 1280
@@ -2012,14 +2012,7 @@ describe('Proposal A+ Shell components', () => {
       render(h('div', {}, h(NavRail, {}), h(TopBar, {})), { container })
     })
 
-    const l2Bar = container.querySelector('[data-testid="keeper-l2-bar"]')!
-    expect(l2Bar).not.toBeNull()
-    expect(l2Bar.textContent).toContain('런타임 설정')
-    expect(l2Bar.textContent).toContain('프롬프트')
-    expect(l2Bar.textContent).toContain('외부 연결 · 시크릿')
-
-    fireEvent.click(container.querySelector('[data-testid="keeper-l2-prompt"]')!)
-    expect(currentRoute.value.path).toBe('/keepers/alpha/prompt')
+    expect(container.querySelector('[data-testid="keeper-l2-bar"]')).toBeNull()
 
     // NavRail shortcut keycap badges are hidden from screen readers.
     expect(container.querySelector('.ap-rail-kbd')?.getAttribute('aria-hidden')).toBe('true')

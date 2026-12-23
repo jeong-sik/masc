@@ -264,6 +264,8 @@ describe('Keeper identity connections', () => {
       ['github', 'on'],
       ['slack', 'unreadable'],
     ])
+    const link = view.getByRole('link', { name: /^외부 연결 설정 열기/ })
+    expect(link.getAttribute('href')).toBe('#/keepers/alpha/config?section=oauth')
   })
 
   it('says so on the roster when the read failed', async () => {

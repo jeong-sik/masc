@@ -1031,10 +1031,17 @@
   padding-inline: var(--sp-2);
 }
 
-/* Named routes already provide this navigation in the shell. */
-[data-keeper-pane="detail"] .kp-detail-nav,
+/* On a named route the shell has the first row of this navigation, and on a phone the second row too. */
+[data-keeper-pane="detail"] .kp-detail-nav > :is(.kp-tabs, select),
+[data-keeper-pane="detail"] .kp-detail-nav:not(:has(> .kp-l2-bar)),
+.ap-shell[data-mobile="true"] [data-keeper-pane="detail"] .kp-detail-nav,
 .kp-detail-nav > select {
   display: none;
+}
+
+/* The header has its own padding. */
+.kp-detail-nav > .kp-l2-bar {
+  padding: 0;
 }
 
 @container keeper-heading (max-width: 33rem) {

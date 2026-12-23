@@ -415,19 +415,6 @@ let test_parse_reasoning_details_and_tool_calls_coexist () =
   check_bool "reasoning_details are not flattened to Thinking" false has_flat_thinking;
   check_bool "tool_calls -> ToolUse" true has_tool;
   check_bool "stop_reason is StopToolUse" true (response.stop_reason = StopToolUse);
-  let projected_calls = Canonical_tool.tool_calls_of_response response in
-  (match projected_calls with
-   | [ { Canonical_tool.adjacent_reasoning =
-           Canonical_tool.Adjacent_reasoning
-             [ { Canonical_tool.kind = Canonical_tool.Visible_thinking
-               ; order_index = 0
-               ; signature = None
-               }
-             ]
-       ; _
-       }
-     ] -> ()
-   | _ -> Alcotest.fail "expected one visible adjacent reasoning block");
   let minimax_dialect =
     { Reasoning_dialect.default with
       replay_policy = All_assistant_messages

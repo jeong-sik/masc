@@ -9,7 +9,6 @@
 open Keeper_types
 
 module Message_json = Keeper_context_core_message_json
-module Canonical_tool = Agent_core.Canonical_tool
 
 (* ================================================================ *)
 (* Working Context Types (re-exported from Keeper_types)             *)

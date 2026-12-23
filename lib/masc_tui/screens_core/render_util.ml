@@ -126,13 +126,13 @@ let composer_state_of_model (m : Model.t) : Composer.state =
     | None -> Say.resolve m.lang (Say.make ~ko:"미선택" ~en:"none")
   in
   let draft = Drafts.current_draft m.drafts in
-  let phase = Chat_transcript.live_chat_phase ~model:m ~keeper:lookup_keeper in
+  let phase = Chat_live_phase.live_chat_phase ~model:m ~keeper:lookup_keeper in
   {
     Composer.target_keeper;
     draft = draft.text;
     cursor = draft.cursor;
     focused = Drafts.is_focused m.drafts;
-    pending_tx = Chat_transcript.composer_pending_tx_of_phase phase;
+    pending_tx = Chat_live_phase.composer_pending_tx_of_phase phase;
     voice = voice_state_of_drafts m.drafts;
     popup = popup_of_draft m draft;
     draft_count_other_keepers = Drafts.other_keepers_draft_count m.drafts;
@@ -330,7 +330,7 @@ let draw_pill ?clip grid ~x ~y ~fg ~bg ?(bold = false) text =
 
 let extract_embedded_json = Update_nav.extract_embedded_json
 
-let redact_plain_text_secrets = Chat_transcript.scrub_secrets_in_text
+let redact_plain_text_secrets = Chat_secrets.scrub_secrets_in_text
 
 let string_of_transport_error ~lang = function
   | Health.Connect_refused ->

@@ -164,7 +164,7 @@ let play ~now (m : Model.t) (arg_opt : string option) =
     with
     | None -> []
     | Some keeper ->
-        List.rev (Chat_transcript.collect_chat_playable_media ~model:m ~keeper)
+        List.rev (Chat_media.collect_chat_playable_media ~model:m ~keeper)
   in
   match arg_opt with
   | None -> (
@@ -265,7 +265,7 @@ let page ~now (m : Model.t) ~(page : int) ~(target : string option) =
     with
     | None -> []
     | Some keeper ->
-        List.rev (Chat_transcript.collect_chat_documents ~model:m ~keeper)
+        List.rev (Chat_media.collect_chat_documents ~model:m ~keeper)
   in
   let label_of (doc : Wire_fleet.retained_image) =
     match doc.filename with

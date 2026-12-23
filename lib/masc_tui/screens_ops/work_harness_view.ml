@@ -30,7 +30,7 @@ let render_harness ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
             Clock.Mono.seconds_since model.freshness.last_mono ~since:since_ns
             |> Float.max 0. |> Format_val.format_duration_s
           in
-          badge (Chat_transcript.progress_glyph model) Theme.Status_active
+          badge (Chat_live_phase.progress_glyph model) Theme.Status_active
             (Ops_common.say model ~ko:("조회 중 · " ^ elapsed)
                ~en:("Reading · " ^ elapsed))
       | Observed.Failed failure, previous ->

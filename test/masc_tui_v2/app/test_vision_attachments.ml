@@ -1036,7 +1036,7 @@ let test_compose_paste_and_inspector_flow () =
                };
          })
   in
-  let collected = Chat_transcript.collect_chat_images ~model:m_sse ~keeper in
+  let collected = Chat_media.collect_chat_images ~model:m_sse ~keeper in
   check int "collect_chat_images finds live streamed attachment" 1
     (List.length collected);
   let m_insp, insp_cmds =
@@ -1993,7 +1993,7 @@ let test_rich_media_pele_alphatex_and_playback () =
     }
   in
   let vid_rows =
-    Chat_transcript.retained_image_rows ~theme:Theme.default ~lang:Say.Lang_en
+    Chat_media.retained_image_rows ~theme:Theme.default ~lang:Say.Lang_en
       ~width:80 ~height:6 [ vid_img ]
   in
   let has_poster_path =
@@ -2073,7 +2073,7 @@ let test_rich_media_pele_alphatex_and_playback () =
       }
       ("/keeper " ^ keeper)
   in
-  let playable = Chat_transcript.collect_chat_playable_media ~model:m_chat ~keeper in
+  let playable = Chat_media.collect_chat_playable_media ~model:m_chat ~keeper in
   check int "collect_chat_playable_media finds all 3 media items" 3
     (List.length playable);
   let _, play_cmds = submit_line m_chat "/play" in
@@ -2644,7 +2644,7 @@ let test_9format_document_preview_and_slash_page () =
   in
   (* Default page 1 preview slots for DOCX attachment. *)
   let rows_p1 =
-    Chat_transcript.retained_image_rows ~theme:Theme.default ~lang:Say.Lang_en
+    Chat_media.retained_image_rows ~theme:Theme.default ~lang:Say.Lang_en
       ~width:80 ~height:6 [ docx_img ]
   in
   let p1_paths = page_paths_of_rows rows_p1 in
@@ -2658,7 +2658,7 @@ let test_9format_document_preview_and_slash_page () =
   check int "Fleet_store.document_page_for returns 3" 3
     (Fleet_store.document_page_for ~url:docx_url fleet_p3);
   let rows_p3 =
-    Chat_transcript.retained_image_rows ~theme:Theme.default ~lang:Say.Lang_en
+    Chat_media.retained_image_rows ~theme:Theme.default ~lang:Say.Lang_en
       ~width:80 ~height:6 ~document_pages:fleet_p3.document_pages [ docx_img ]
   in
   let p3_paths = page_paths_of_rows rows_p3 in
@@ -2668,7 +2668,7 @@ let test_9format_document_preview_and_slash_page () =
   (* Standalone Markdown embed deduplicates against retained_image_rows. *)
   let md_content = "Review:\n\n![spec.docx](" ^ docx_url ^ ")" in
   let embeds, remaining =
-    Chat_transcript.document_embeds_for_message ~lang:Say.Lang_en ~height:6
+    Chat_media.document_embeds_for_message ~lang:Say.Lang_en ~height:6
       ~document_pages:fleet_p3.document_pages ~content:md_content
       [ docx_img; hwpx_img ]
   in
@@ -2680,7 +2680,7 @@ let test_9format_document_preview_and_slash_page () =
   List.iter
     (fun (label, content, imgs, height) ->
       let e, r =
-        Chat_transcript.document_embeds_for_message ~lang:Say.Lang_en ~height
+        Chat_media.document_embeds_for_message ~lang:Say.Lang_en ~height
           ~document_pages:fleet_p3.document_pages ~content imgs
       in
       check int (label ^ ": 0 embeds") 0 (List.length e);
@@ -2717,7 +2717,7 @@ let test_9format_document_preview_and_slash_page () =
     }
   in
   let media_rows =
-    Chat_transcript.retained_image_rows ~theme:Theme.default ~lang:Say.Lang_en
+    Chat_media.retained_image_rows ~theme:Theme.default ~lang:Say.Lang_en
       ~width:80 ~height:6 [ media_pdf_img ]
   in
   check int "/api/v1/media/<tok> PDF stays a single chip row" 1
@@ -2725,7 +2725,7 @@ let test_9format_document_preview_and_slash_page () =
   check int "/api/v1/media/<tok> PDF attaches 0 page image_parts" 0
     (List.length (page_paths_of_rows media_rows));
   let media_embeds, media_rem =
-    Chat_transcript.document_embeds_for_message ~lang:Say.Lang_en ~height:6
+    Chat_media.document_embeds_for_message ~lang:Say.Lang_en ~height:6
       ~document_pages:Fleet_store.String_map.empty
       ~content:"![legacy.pdf](/api/v1/media/tok_flat_pdf_123)" [ media_pdf_img ]
   in
@@ -2782,7 +2782,7 @@ let test_9format_document_preview_and_slash_page () =
       }
       ("/keeper " ^ keeper)
   in
-  let docs = Chat_transcript.collect_chat_documents ~model:m_chat ~keeper in
+  let docs = Chat_media.collect_chat_documents ~model:m_chat ~keeper in
   check int "collect_chat_documents finds both documents" 2 (List.length docs);
   (* /page 3 targets latest document (docx_img). *)
   let m2, cmds2 = submit_line m_chat "/page 3" in
@@ -2827,7 +2827,7 @@ let test_9format_document_preview_and_slash_page () =
   let m_tool_empty = make_tool_model [] in
   let m_tool_doc = make_tool_model [ docx_img ] in
   let expected_doc_h =
-    Chat_transcript.retained_image_height ~model:m_tool_doc ~keeper ~width:80
+    Chat_media.retained_image_height ~model:m_tool_doc ~keeper ~width:80
   in
   let rows_empty =
     Chat_transcript.count_transcript_rows ~model:m_tool_empty ~keeper ~width:80

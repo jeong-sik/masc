@@ -57,7 +57,7 @@ let check_styled_max_width ~label ~width (lines : Update_nav.styled_line list) =
 
 let test_prefixed_payload_strips_controls_and_bidi () =
   let wrap width prefix payload =
-    Chat_transcript.wrap_prefixed_lines ~width ~prefix payload
+    Chat_tool_output.wrap_prefixed_lines ~width ~prefix payload
   in
   Alcotest.(check (list string)) "retain prefix spacing and remove controls"
     [ "    key: value  with spaces" ]

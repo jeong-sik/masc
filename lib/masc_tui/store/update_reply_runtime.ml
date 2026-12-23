@@ -63,7 +63,7 @@ let form_error form detail (m : Model.t) =
   | Some _ | None -> m
 
 let fail ~now ~source ~context form err m =
-  let detail = Chat_transcript.scrub_secrets_in_text (Msg.http_error_detail err) in
+  let detail = Chat_secrets.scrub_secrets_in_text (Msg.http_error_detail err) in
   let next, cmds =
     Update_incident.record_http_incident ~now ~source ~context err (form_error form detail m)
   in
@@ -283,7 +283,7 @@ let browser ~now ~label result (m : Model.t) =
         if recp.ok then close Browser m, Model.Toast_success, label
         else
           let clean =
-            Chat_transcript.scrub_secrets_in_text
+            Chat_secrets.scrub_secrets_in_text
               (Option.value ~default:recp.summary recp.error)
           in
           ( form_error Browser clean m

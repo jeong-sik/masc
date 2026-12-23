@@ -1921,7 +1921,7 @@ let submit_inline_modal ~now (m : Model.t) =
               | exception Yojson.Json_error msg ->
                   set_modal_error
                     ("Invalid action JSON: "
-                    ^ Chat_transcript.scrub_secrets_in_text msg))
+                    ^ Chat_secrets.scrub_secrets_in_text msg))
           | Nav.Browser_interact_form { client_id; tab_id; expected_url } ->
               let action =
                 String.lowercase_ascii (Model.modal_field_value ~key:"action" modal)

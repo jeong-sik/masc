@@ -4107,7 +4107,7 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                               let imgs =
                                 match Update_nav.resolve_target_keeper m with
                                 | Some keeper ->
-                                    Chat_transcript.collect_chat_images ~model:m
+                                    Chat_media.collect_chat_images ~model:m
                                       ~keeper
                                 | None -> []
                               in

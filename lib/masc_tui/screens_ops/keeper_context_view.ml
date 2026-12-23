@@ -1544,7 +1544,7 @@ let draw_response_subtab grid ~(rect : Rect.t) ~(theme : Theme.t)
                   let safe = Ops_common.scrub_secrets_in_text l.content in
                   List.iter
                     (fun ln -> push (Typography.structure ~bg theme) ("  " ^ ln))
-                    (Chat_transcript.wrap_plain_lines
+                    (Chat_tool_output.wrap_plain_lines
                        ~width:(Int.max 12 (content.w - 4))
                        safe))
                 tr.user
@@ -1557,7 +1557,7 @@ let draw_response_subtab grid ~(rect : Rect.t) ~(theme : Theme.t)
                   let safe = Ops_common.scrub_secrets_in_text l.content in
                   List.iter
                     (fun ln -> push (Typography.primary ~bg theme) ("  " ^ ln))
-                    (Chat_transcript.wrap_plain_lines
+                    (Chat_tool_output.wrap_plain_lines
                        ~width:(Int.max 12 (content.w - 4))
                        safe))
                 tr.assistant
@@ -2086,7 +2086,7 @@ let draw_tool_calls_tab grid ~(rect : Rect.t) ~(theme : Theme.t)
                             (Keeper_context_store.Page_continuation_failed
                                { reason; _ }) ->
                             let clean =
-                              Chat_transcript.scrub_secrets_in_text reason
+                              Chat_secrets.scrub_secrets_in_text reason
                             in
                             let detail =
                               if String.equal (String.trim clean) "" then ""
@@ -2163,7 +2163,7 @@ let draw_tool_calls_tab grid ~(rect : Rect.t) ~(theme : Theme.t)
                              ~en:"No stored result · [Enter/Space] Retry")
                     | false, Observed.Failed { reason; _ } ->
                         let clean =
-                          Chat_transcript.scrub_secrets_in_text reason
+                          Chat_secrets.scrub_secrets_in_text reason
                         in
                         Some
                           (Ops_common.say model
@@ -2269,7 +2269,7 @@ let draw_tool_calls_tab grid ~(rect : Rect.t) ~(theme : Theme.t)
                       ~endpoint:"/tool-result"
                   else
                     let lines =
-                      Chat_transcript.flattened_tool_call_lines st call
+                      Chat_tool_output.flattened_tool_call_lines st call
                     in
                     ignore
                       (Json_tree.draw grid ~rect:tree_r ~theme

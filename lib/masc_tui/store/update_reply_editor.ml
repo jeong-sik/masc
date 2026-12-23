@@ -26,7 +26,7 @@ let fail ~now ~owned ~context err (m : Model.t) =
   let m =
     match m.inline_modal with
     | Some modal when owned ->
-        let detail = Chat_transcript.scrub_secrets_in_text (Msg.http_error_detail err) in
+        let detail = Chat_secrets.scrub_secrets_in_text (Msg.http_error_detail err) in
         { m with inline_modal = Some { modal with submitting = false; error = Some detail } }
     | Some _ | None -> m
   in
@@ -97,7 +97,7 @@ let skill_feedback ~action ~reference (outcome : Wire_runtime.skill_editor_outco
   let reason_suffix =
     match outcome.reason with
     | Some r when not (String.equal (String.trim r) "") ->
-        " — " ^ Chat_transcript.scrub_secrets_in_text (String.trim r)
+        " — " ^ Chat_secrets.scrub_secrets_in_text (String.trim r)
     | Some _ | None -> ""
   in
   let toast =

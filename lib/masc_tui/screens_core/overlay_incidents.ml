@@ -114,7 +114,7 @@ let draw_incident_related_logs ~tz_offset_sec ~scroll ~grid ~(rect : Rect.t)
               let raw_msg =
                 Printf.sprintf "%s: %s" e.module_name
                   (Text_util.sanitize_single_line
-                     (Chat_transcript.scrub_secrets_in_text e.message))
+                     (Chat_secrets.scrub_secrets_in_text e.message))
               in
               ignore
                 (Cell_grid.put_text ~clip:row_r grid ~x:msg_x ~y:!y

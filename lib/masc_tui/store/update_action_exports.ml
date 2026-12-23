@@ -94,10 +94,10 @@ let copy_selected ~now (m : Model.t) =
         match m.drafts.btw with
         | Drafts.Btw_answered { reply; _ }
           when not (String.equal (String.trim reply) "") ->
-            Some (Chat_transcript.scrub_secrets_in_text reply)
+            Some (Chat_secrets.scrub_secrets_in_text reply)
         | Drafts.Btw_streaming { buffer; _ }
           when not (String.equal (String.trim buffer) "") ->
-            Some (Chat_transcript.scrub_secrets_in_text buffer)
+            Some (Chat_secrets.scrub_secrets_in_text buffer)
         | Drafts.Btw_answered _
         | Drafts.Btw_streaming _
         | Drafts.Btw_idle

@@ -103,9 +103,9 @@ let extract_http_error_reason ~body ~(api_error : Wire_common.api_error option)
     : string option =
   let sanitize s =
     let s =
-      Chat_transcript.scrub_secrets_in_text s
+      Chat_secrets.scrub_secrets_in_text s
       |> Text_util.sanitize_single_line
-      |> Chat_transcript.scrub_secrets_in_text
+      |> Chat_secrets.scrub_secrets_in_text
     in
     if String.equal s "" then None
     else if Masc_tui_term.Grapheme.display_width s > 140 then
@@ -195,23 +195,23 @@ let is_authorization_zone_uncertain = function
   | Http_error _ | Transport _ | Workspace_mismatch _ | Decode_error _ -> false
 
 let http_error_detail = function
-  | Transport te -> Chat_transcript.scrub_secrets_in_text (transport_error_detail te)
+  | Transport te -> Chat_secrets.scrub_secrets_in_text (transport_error_detail te)
   | Workspace_mismatch { expected_instance; observed_instance; message; _ } ->
       let exp = match expected_instance with Some s -> s | None -> "?" in
       let obs = match observed_instance with Some s -> s | None -> "?" in
       Printf.sprintf "workspace_mismatch (expected=%s observed=%s): %s" exp obs
-        (Chat_transcript.scrub_secrets_in_text message)
+        (Chat_secrets.scrub_secrets_in_text message)
   | Http_error { status; body; api_error } -> (
       match api_error with
       | Some err ->
           Printf.sprintf "HTTP %d [%s]: %s" status
             (Wire_common.api_error_code_to_string err.code)
-            (Chat_transcript.scrub_secrets_in_text err.message)
+            (Chat_secrets.scrub_secrets_in_text err.message)
       | None ->
           let scrubbed =
-            Chat_transcript.scrub_secrets_in_text body
+            Chat_secrets.scrub_secrets_in_text body
             |> Text_util.sanitize_single_line
-            |> Chat_transcript.scrub_secrets_in_text
+            |> Chat_secrets.scrub_secrets_in_text
           in
           let snippet =
             Masc_tui_term.Grapheme.truncate_to_width ~max_width:200
@@ -219,7 +219,7 @@ let http_error_detail = function
           in
           Printf.sprintf "HTTP %d: %s" status snippet)
   | Decode_error detail ->
-      "decode error: " ^ Chat_transcript.scrub_secrets_in_text detail
+      "decode error: " ^ Chat_secrets.scrub_secrets_in_text detail
 
 let http_error_retryable = function
   | Transport _ -> true
@@ -227,7 +227,7 @@ let http_error_retryable = function
   | Workspace_mismatch _ | Decode_error _ -> false
 
 let read_failure ~request ~at err =
-  let detail = Chat_transcript.scrub_secrets_in_text (http_error_detail err) in
+  let detail = Chat_secrets.scrub_secrets_in_text (http_error_detail err) in
   let retryable = http_error_retryable err in
   let refusal =
     match err with

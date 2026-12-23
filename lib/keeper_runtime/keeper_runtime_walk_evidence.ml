@@ -185,7 +185,7 @@ let held_list_of_json = function
   | `Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `Null | `String _ ->
     Error "runtime walk held must be a list"
 
-let terminal_of_json ~summaries json =
+let terminal_of_json json =
   let* fields=object_fields json in
   let* kind=string_field "kind" fields in
   match kind with
@@ -193,7 +193,6 @@ let terminal_of_json ~summaries json =
     let* ()=exact_members ~required:["kind"] fields in Ok Terminal_not_observed
   | "candidate" ->
     let keys = ["kind";"runtime_id";"attempt";"failure";"held"] in
-    let keys = if summaries then "summary" :: keys else keys in
     let checked = List.assoc_opt "checked_waits" fields in
     let* () = exact_members ~required:(if Option.is_some checked then "checked_waits" :: keys else keys) fields in
     let* runtime_id=string_field "runtime_id" fields in
@@ -204,44 +203,18 @@ let terminal_of_json ~summaries json =
       | None -> Ok []
       | Some values -> held_list_of_json values
     in
-    let* () =
-      if summaries then
-        let* summary = string_field "summary" fields in
-        if String.equal summary (Keeper_request_failure.summary failure) then Ok ()
-        else Error "runtime walk terminal summary disagrees with the source failure"
-      else Ok ()
-    in
     Ok (Candidate_terminal {runtime_id;attempt;failure;held;checked_waits})
   | _ -> Error "unknown runtime walk terminal kind"
 
-let decode_with ~failure_decoder ~terminal_decoder json =
+let of_yojson json =
   let* fields=exact_object ~required:["failures";"terminal"] json in
   let* failures=match List.assoc "failures" fields with
     | `List values ->
       let rec read acc = function
         | [] -> Ok (List.rev acc)
-        | value::rest -> let* value=failure_decoder value in read (value::acc) rest in
+        | value::rest -> let* value=failure_of_json value in read (value::acc) rest in
       read [] values
     | `Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `Null | `String _ ->
       Error "runtime walk failures must be a list" in
-  let* terminal=terminal_decoder (List.assoc "terminal" fields) in
+  let* terminal=terminal_of_json (List.assoc "terminal" fields) in
   Ok {failures;terminal}
-
-let of_yojson = decode_with ~failure_decoder:failure_of_json ~terminal_decoder:(terminal_of_json ~summaries:false)
-
-let with_summary ~fields:expected ~decode ~summary json =
-  let* fields=exact_object ~required:("summary"::expected) json in
-  let* observed_summary=string_field "summary" fields in
-  let* value=decode (`Assoc (List.remove_assoc "summary" fields)) in
-  if String.equal observed_summary (summary value) then Ok value
-  else Error "runtime walk summary disagrees with the source failure"
-
-let observation_failure_of_json =
-  with_summary
-    ~fields:["attempt";"runtime_id";"dispatch";"failure";"api_candidate_fault"]
-    ~decode:failure_of_json
-    ~summary:(fun (value : failure) -> Keeper_request_failure.summary value.failure)
-
-let of_observation_yojson =
-  decode_with ~failure_decoder:observation_failure_of_json
-    ~terminal_decoder:(terminal_of_json ~summaries:true)

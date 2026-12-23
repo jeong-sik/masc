@@ -1277,6 +1277,33 @@ let test_the_intent_comes_from_the_archive_when_a_batch_has_none () =
   check string "the archive answers with the person's request" "ask v#1" next.active_intent
 ;;
 
+(* The operator cleared the history, so the next summary tells of the next
+   conversation only. Its number still goes on: the turn store compares it with
+   the one it keeps beside its own reset. *)
+let test_a_clear_ends_the_summary () =
+  with_pool
+  @@ fun () ->
+  with_keepers_dir
+  @@ fun keepers_dir ->
+  let keeper_id = "cleared-summary" in
+  let clear () = ok_compaction (C.clear_summary ~keepers_dir ~keeper_id) in
+  check int "a Keeper without a summary has none to end" 0 (clear ());
+  let before = agent_core_turn ~turn:"c#1" ~prompt:"ask before" ~answer:"answer before" () in
+  let first = committed (compact ~keepers_dir ~keeper_id ~prefix:2 before) in
+  let cleared = clear () in
+  check bool "a later number than the summary's" true (cleared > first.epoch_id);
+  check bool "the running conversation has no summary" true
+    (Option.is_none (ok_compaction (C.latest_anchor ~keepers_dir ~keeper_id)));
+  check int "clearing again writes nothing" cleared (clear ());
+  let after = wake_turn ~turn:"c#2" ~prompt:"autonomous wake" ~answer:"answer after" in
+  let next = committed (compact ~keepers_dir ~keeper_id ~prefix:2 after) in
+  check bool "the numbers go on" true (next.epoch_id > cleared);
+  check string "the earlier request is not taken up" "" next.active_intent;
+  let told = Agent_core.Types.text_of_message (C.anchor_to_message next) in
+  check bool "the new turn is told of" true (contains ~needle:"answer after" told);
+  check bool "the ended conversation is not" false (contains ~needle:"before" told)
+;;
+
 (* A message whose speaker is unknown is not taken for a person. *)
 let test_an_unattributed_input_does_not_become_the_intent () =
   with_pool
@@ -2746,6 +2773,7 @@ let () =
             test_a_guest_request_becomes_the_intent
         ; test_case "the intent comes from the archive when a batch has none" `Quick
             test_the_intent_comes_from_the_archive_when_a_batch_has_none
+        ; test_case "a clear ends the summary" `Quick test_a_clear_ends_the_summary
         ; test_case "an unattributed input does not become the intent" `Quick
             test_an_unattributed_input_does_not_become_the_intent
         ; test_case "a canonical row keeps its input speaker" `Quick

@@ -154,20 +154,36 @@ val db_path : keepers_dir:string -> keeper_id:string -> string
     not scan. *)
 val decode_live_blob_references_json : string -> (Yojson.Safe.t option, string) result
 
-(** Read the latest committed compaction anchor for [keeper_id], or [Ok None]
-    when no epoch has been committed yet. Non-blocking SQLite WAL read executed
-    off-domain via {!Domain_pool_ref.submit_io_or_inline}. *)
+(** The summary of [keeper_id]'s running conversation: the latest committed
+    compaction anchor, or [Ok None] when no epoch has been committed yet or
+    the last thing committed is a clear ({!clear_summary}). Non-blocking
+    SQLite WAL read executed off-domain via
+    {!Domain_pool_ref.submit_io_or_inline}. *)
 val latest_anchor
   :  keepers_dir:string
   -> keeper_id:string
   -> (compaction_anchor option, store_error) result
+
+(** The conversation the summary told of is over. {!latest_anchor} is [None]
+    from here on, and the next summary folds onto none, names no person
+    request archived before this, and starts over a list with nothing
+    archived. The archived messages stay in the store as evidence.
+
+    It commits an epoch that covers nothing over each kind of list, and
+    returns the last epoch's number, which {!Keeper_canonical_turn_store}
+    keeps beside its own reset; epochs committed later have a greater one. It
+    writes nothing and returns that number when the last epoch is a clear
+    already, and [0] when the Keeper has no summary. Only for a Keeper with no
+    turn running, since a turn holds the summary it started with. No observer
+    is told. *)
+val clear_summary : keepers_dir:string -> keeper_id:string -> (int, store_error) result
 
 (** Read-only summary of [<keepers_dir>/<keeper_id>.compaction.db] for
     dashboard/TUI Memory OS internals observability. Never creates a missing
     database file. *)
 type stats =
   { present : bool
-  ; epoch_count : int
+  ; epoch_count : int  (** Every committed epoch, those of a clear included. *)
   ; latest_anchor : compaction_anchor option
   ; archived_atom_count : int
   ; anchor_bytes : int

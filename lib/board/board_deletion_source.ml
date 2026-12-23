@@ -30,10 +30,7 @@ let reserved diagnostics = List.find_map (function
     Board_posts_source.reserved_exception (exception_, backtrace)) diagnostics
 
 let finish_diagnostics diagnostics result =
-  Option.iter (fun (exception_, backtrace) ->
-    Board_posts_source.defer_reserved ~result:(Result.map (fun _ -> ()) result) exception_ backtrace)
-    (reserved diagnostics);
-  result
+  Board_posts_source.settle_reserved (reserved diagnostics) result
 
 let finish outcome result =
   let diagnostics = match outcome with
@@ -115,23 +112,6 @@ let decode bytes =
     | [text; ""] -> row text
     | [] | [_] | _ :: _ :: _ -> invalid ()
 
-let observe_workspace store =
-  try Board_paths.observe_workspace store with exception_ ->
-    Error (Board_workspace_binding.Raised { exception_; backtrace = Printexc.get_raw_backtrace () })
-
-let finish_workspace store before =
-  if Board_workspace_binding.workspace_directory_missing before then
-    let* after = observe_workspace store in
-    if Board_workspace_binding.workspace_directory_missing after then
-      Error (Board_workspace_binding.Workspace_directory_changed (Board_paths.workspace_masc_dir store))
-    else Ok after
-  else Result.map (fun () -> before)
-    (Board_workspace_binding.revalidate store.workspace_binding before)
-
-let read_file store = match store.deletion_source_io with
-  | None -> Fs_compat.read_private_jsonl_durable_locked_result (path store) ~after:None
-  | Some io -> Fs_compat.read_private_jsonl_durable_locked_with_io_for_testing ~io (path store) ~after:None
-
 let read_marker store ~previous =
   let diagnostics = ref [] and observed = ref previous in
   let read_entries = ref Source_file.Unread in
@@ -141,11 +121,11 @@ let read_marker store ~previous =
     finish_diagnostics !diagnostics (Error (unavailable ())) in
   let read () =
     read_entries := Source_file.Read_at (Board_source_file.inspect ~path:(path store));
-    match observe_workspace store with
+    match Board_source_workspace.observe store with
     | Error rejection -> diagnostics := [Deletion_workspace_diagnostic rejection];
       refuse (Deletion_workspace_refused rejection)
     | Ok before ->
-      match Fs_compat.private_jsonl_read_success_receipt (read_file store) with
+      match Fs_compat.private_jsonl_read_success_receipt (Board_source_io.read store.deletion_source_io (path store)) with
       | Error error -> diagnostics := [Deletion_file_diagnostic error];
         refuse (Deletion_transaction_failed error)
       | Ok receipt ->
@@ -153,7 +133,7 @@ let read_marker store ~previous =
         match reserved !diagnostics with
         | Some (exception_, backtrace) -> refuse (Deletion_raised { exception_; backtrace })
         | None ->
-          match finish_workspace store before with
+          match Board_source_workspace.finish store before with
           | Error rejection -> diagnostics := !diagnostics @ [Deletion_workspace_diagnostic rejection];
             refuse (Deletion_workspace_refused rejection)
           | Ok decision_workspace ->
@@ -215,12 +195,8 @@ let require_empty store = match store.deletion_state with
     let* plan = load store in
     match plan with None -> Ok () | Some _ -> Error (unavailable ())
 
-let rewrite_with_io io before bytes = match io with
-  | None -> Fs_compat.rewrite_private_jsonl_durable_locked_at_snapshot_result
-      before.decision_path ~expected:before.decision_snapshot bytes
-  | Some io -> Fs_compat.rewrite_private_jsonl_durable_locked_at_snapshot_with_io_for_testing
-      ~io ~before_sync_rewrite_parent:io.Fs_compat.before_sync_parent
-      before.decision_path ~expected:before.decision_snapshot bytes
+let rewrite_with_io io before bytes =
+  Board_source_io.rewrite io before.decision_path ~expected:before.decision_snapshot bytes
 
 let rewrite store before bytes = rewrite_with_io store.deletion_source_io before bytes
 
@@ -324,14 +300,10 @@ let perform store ~before ~attempt ~content operation =
     let backtrace = Printexc.get_raw_backtrace () in
     fail ~unknown:true (Deletion_raised { exception_; backtrace }) [Deletion_raised_diagnostic { exception_; backtrace }]
 
-let guard_with_io io path ~expected ~f = match io with
-  | None -> Fs_compat.with_private_jsonl_snapshot_guard_result path ~expected ~f
-  | Some io -> Fs_compat.with_private_jsonl_snapshot_guard_with_io_for_testing ~io path ~expected ~f
-
 let rec guard_readset scopes record = match scopes with
   | [] -> Readset_executed { result = record (); cleanup_failures = [] }
   | (scope : scope) :: remaining ->
-    match guard_with_io scope.io scope.source_path ~expected:scope.snapshot
+    match Board_source_io.guard scope.io scope.source_path ~expected:scope.snapshot
         ~f:(fun () -> guard_readset remaining record) with
     | Fs_compat.Guard_refused failure ->
       Readset_refused { dependency = scope.dependency; failure; cleanup_failures = [] }
@@ -378,15 +350,13 @@ let record store ~readset plan = match store.deletion_state with
      | None -> Not_written []
      | Some scopes ->
        let workspace =
-         try
+         Board_source_workspace.protected (fun () ->
            let rec revalidate = function
              | [] -> Ok ()
              | (scope : scope) :: remaining ->
                let* () = Board_workspace_binding.revalidate store.workspace_binding scope.workspace in
                revalidate remaining in
-           revalidate scopes
-         with exception_ -> Error (Board_workspace_binding.Raised {
-           exception_; backtrace = Printexc.get_raw_backtrace () }) in
+           revalidate scopes) in
        match workspace with
        | Error rejection ->
          let diagnostics = [Deletion_workspace_diagnostic rejection] in

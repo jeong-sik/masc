@@ -14,6 +14,9 @@
   board_deletion_source
   board_votes_source
   board_sub_boards_source
+  board_source_io
+  board_source_read
+  board_source_workspace
   board_content_json
   board_content_diagnostics
   board_posts_rows
@@ -39,6 +42,9 @@
   board_deletion_source
   board_votes_source
   board_sub_boards_source
+  board_source_io
+  board_source_read
+  board_source_workspace
   board
   board_access
   board_audience

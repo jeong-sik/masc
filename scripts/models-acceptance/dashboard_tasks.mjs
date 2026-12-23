@@ -276,6 +276,30 @@ const tasks = {
     await click(option(model))
     await save(() => click(button('저장', editor)))
   },
+  disconnect: async ({ account: id }) => {
+    await menu()
+    await click(account(id).getByRole('button', { name: /계정 고치기/ }))
+    await click(page.getByRole('menuitem', { name: /^연결 끊기/ }))
+    const form = page.getByTestId('models-account-removal')
+    await form.waitFor()
+    const lost = async () => (await read(form.getByTestId('models-account-lost'))).join(' ')
+    const press = () => save(() => click(button('연결 끊기', form)))
+    const shown = [await lost()]
+    await press()
+    // The server names the steps that were not shown, and a person reads those before the next press.
+    if (saves.at(-1).status === 400) {
+      shown.push(await lost())
+      await press()
+    }
+    return { shown }
+  },
+  undo: async (want) => {
+    await tasks['first-model'](want)
+    const line = page.getByTestId('models-undo')
+    const changed = (await read(line)).join(' ')
+    await save(() => click(button('되돌리기', line)))
+    return { changed, back: (await read(line)).join(' ') }
+  },
   window: async ({ order: name }) => {
     await menu()
     const trigger = order(name).getByRole('button', { name: /^컨텍스트/ }).or(order(name).locator('.mdl-card-head .mdl-quiet')).first()

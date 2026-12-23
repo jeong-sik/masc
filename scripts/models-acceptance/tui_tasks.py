@@ -27,6 +27,8 @@ EFFORT = "추론 강도"
 NOT_SAVED = "아직 저장하지 않았습니다"
 # The end of a row that asks an account for more models. It stands there whatever is typed, and offers none.
 MORE = "계정에서 더 찾기"
+# A step that goes with an account, on the list in the window that asks about it.
+LOST = re.compile(r"^ [ ▎]\s+「[^」]+」 (순서|작업) \d+번$")
 CONNECTED = "계정을 연결했습니다"
 ANSWERED = "답했습니다"
 # The letters somebody types to find a thing on a list: the part of its name that tells it from the ones around it.
@@ -221,6 +223,28 @@ def job(at: Models, want: Want) -> None:
     at.pick(want["model"])
 
 
+def disconnect(at: Models, want: Want) -> Mapping[str, object]:
+    label = at.world.labels[want["account"]]
+
+    def lost() -> str:
+        return " ".join(row.strip(" ▎") for row in at.rows() if LOST.match(row))
+
+    at.person.press("tab")
+    # A service of one account can have its name, and the mark tells the two lines apart.
+    at.person.go(label, line(rf"{re.escape(label)}\s+[○●✕]"))
+    at.person.press("d")
+    shown = [lost()]
+    if at.save(lambda: at.person.press("enter")).status == 400:
+        shown.append(lost())
+        at.save(lambda: at.person.press("enter"))
+    return {"shown": shown}
+
+
+def undo(at: Models, want: Want) -> None:
+    first_model(at, want)
+    at.save(lambda: at.person.press("u"))
+
+
 def window(at: Models, want: Want) -> Mapping[str, object]:
     order = at.order(want["order"])
     at.person.go(f"the order {want['order']}", order)
@@ -333,7 +357,7 @@ TASKS: Mapping[str, Callable[[Models, Want], Mapping[str, object] | None]] = {
     "sized-order": sized_order, "described-model": described_model,
     "everybody": everybody, "move-keeper": move_keeper, "why": why, "resting": resting, "replace": replace,
     "first-model": first_model, "listed-model": listed_model, "effort": effort, "account-order": account_order, "job": job,
-    "window": window,
+    "disconnect": disconnect, "undo": undo, "window": window,
     "fault-service": fault_service, "fault-account": fault_account, "fault-window": fault_window, "fault-effort": fault_effort,
 }
 

@@ -138,7 +138,7 @@ def named_as_shown(running: Running, want: Want) -> Want:
 
 
 def do(tools: Tools, screen: str, at: int, task: Task, perform: screens.Do) -> Row:
-    with fresh(tools, f"{screen}-{at:02d}-{task.id}") as running:
+    with fresh(tools, f"{screen}-{at:02d}-{task.id}", task.adds) as running:
         if task.asked_first:
             meet_the_accounts(running)
         if "code" in task.want:

@@ -15,7 +15,7 @@ import re
 import shutil
 import time
 import tomllib
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -23,6 +23,9 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from provider import Key, Provider
+
+# What one task needs in the settings file besides the workspace all start from, by its folder and the provider's port.
+type Adds = Callable[[Path, int], str]
 
 HERE = Path(__file__).resolve().parent
 CLAUDE_RESTS_FOR_S = 2 * 3600 + 600
@@ -45,12 +48,13 @@ code-reviewer = "review"
 novelist = "review"
 discord-host = "quick"
 
-[runtime.orders.main]
+# Most Keepers are on this one.
+[runtime.orders.main] # looked over on Mondays
 steps = [
   { service = "claude-code", model = "claude-opus-5-5", effort = "high" },
   { service = "glm-coding", model = "glm-5.4" },
   { service = "codex", model = "gpt-6.2-sol", effort = "medium" },
-]
+] # the last one answers at night
 
 [runtime.orders.review]
 steps = [
@@ -240,6 +244,45 @@ path = "{keys / "studio-box"}"
 """
 
 
+def kept_aside(root: Path, port: int) -> str:
+    """A second server of our own that is kept aside, with a step in two orders.
+
+    Only the step of `drafts` names it. Nobody answers the one of `attic`, and the settings do not say that it goes
+    with the account all the same: its service is not in the catalog, and is gone with its last account.
+    """
+    return f"""
+[runtime.orders.attic]
+steps = [
+  {{ service = "codex", model = "gpt-6.2-sol", effort = "low" }},
+  {{ service = "attic-box", model = "Inkling-2-Base" }},
+]
+
+[runtime.orders.drafts]
+steps = [
+  {{ service = "attic-box", model = "Inkling-2-Base", accounts = ["attic-box"] }},
+  {{ service = "codex", model = "gpt-6.2-sol", effort = "low" }},
+]
+
+[runtime.services.attic-box]
+accounts = []
+
+[runtime.services.attic-box.models."Inkling-2-Base"]
+max-context = 1000000
+tools-support = true
+thinking-support = false
+
+[providers.attic-box]
+display-name = "Attic box"
+protocol = "openai-compatible-http"
+endpoint = "http://127.0.0.1:{port}/attic-box/v1"
+exact-body-timeout-s = 120.0
+
+[providers.attic-box.credentials]
+type = "file"
+path = "{root / "keys" / "studio-box"}"
+"""
+
+
 def before_the_models(seed: str) -> str:
     """The seeded settings without their models: all that stands before the first account or order."""
     head = re.search(r"(?m)^\[(runtime|providers\.[^\]]+)\]\s*$", seed)
@@ -272,7 +315,7 @@ def keeper_meta(repo: Path, name: str) -> str:
     return json.dumps(meta) + "\n"
 
 
-def make(root: Path, repo: Path, provider: Provider) -> World:
+def make(root: Path, repo: Path, provider: Provider, adds: Adds | None = None) -> World:
     """The files that do not need the server binary. `run.py` seeds the rest first."""
     base, state, home = root / "workspace", root / "state", root / "home"
     for folder in (state, home, root / "keys", root / "homes"):
@@ -298,7 +341,8 @@ def make(root: Path, repo: Path, provider: Provider) -> World:
     config = base / ".masc/config"
     settings = config / "runtime.toml"
     settings.write_text(before_the_models(settings.read_text()) + ORDERS
-                        + accounts(root, provider.port))
+                        + accounts(root, provider.port)
+                        + (adds(root, provider.port) if adds else ""))
     labels = {name: str(account.get("display-name", name))
               for name, account in tomllib.loads(settings.read_text())["providers"].items()}
     (config / "sandbox-image-builds.toml").write_text(

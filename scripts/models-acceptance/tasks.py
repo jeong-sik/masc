@@ -8,6 +8,7 @@ is held against what the stand-ins did, not against the server's own answer.
 
 from __future__ import annotations
 
+import difflib
 import json
 import time
 import tomllib
@@ -17,7 +18,7 @@ from typing import Any
 
 from hands import Hand
 from rig import Running, say, settings, standing
-from world import KEEPERS, clock
+from world import KEEPERS, Adds, clock, kept_aside
 
 type Want = Mapping[str, Any]
 TURN_TIMEOUT_S = 120
@@ -43,6 +44,7 @@ class Task:
     asked_first: bool = False
     writes: bool = True
     screens: tuple[str, ...] = BOTH
+    adds: Adds | None = None
 
 
 # --- What is on the disk ------------------------------------------------------------------------------------------
@@ -305,6 +307,40 @@ def window(running: Running, want: Want, hand: Hand) -> Verdict:
     return Verdict(all(part in said for part in want["says"]), f"it said: {said}")
 
 
+def disconnected(running: Running, want: Want, hand: Hand) -> Verdict:
+    """The account and the steps nobody else answers are out of the file, and nothing else of it has changed."""
+    left = tomllib.loads(running.untouched.decode())
+    del left["providers"][want["account"]]
+    left["runtime"]["services"].pop(want["service"], None)
+    for order, number in want["lost"].items():
+        del left["runtime"]["orders"][order]["steps"][number - 1]
+    stored = file(running)
+    in_file = Verdict(stored == left, "; ".join(f"{order}: {listed(steps(stored, order))}" for order in want["lost"])
+                      + ("" if stored == left else f"; the file differs:\n{difference(running)}"))
+    shown = hand.said.get("shown")
+    last = str(shown[-1]) if isinstance(shown, list) and shown else ""
+    unsaid = [place for order, number in want["lost"].items() if (place := f"「{order}」 순서 {number}번") not in last]
+    answers = [save.status for save in hand.saves]
+    agreed = Verdict(not unsaid and answers in want["saves"],
+                     f"not said before the last press: {', '.join(unsaid) or 'nothing'}; it said: {shown}; saves: {answers}")
+    return both(in_file, agreed)
+
+
+def taken_back(running: Running, want: Want, hand: Hand) -> Verdict:
+    """Two saves were taken, and the file is the one it was, to the last comment."""
+    del want
+    same = running.world.settings.read_bytes() == running.untouched
+    answers = [save.status for save in hand.saves]
+    return Verdict(same and answers == [200, 200],
+                   f"the file is {'the same' if same else 'another:'}{'' if same else chr(10) + difference(running)}; "
+                   f"saves: {answers}; it said: {dict(hand.said)}")
+
+
+def difference(running: Running) -> str:
+    before, now = running.untouched.decode().splitlines(), running.world.settings.read_text().splitlines()
+    return "\n".join(difflib.unified_diff(before, now, "before", "now", n=1, lineterm=""))
+
+
 # --- The tasks ----------------------------------------------------------------------------------------------------
 
 TASKS: tuple[Task, ...] = (
@@ -349,6 +385,13 @@ TASKS: tuple[Task, ...] = (
     Task("paste-code", None, "다른 컴퓨터의 브라우저에서 로그인하고 받은 코드 붙여 넣기",
          {"service": "Claude Code", "name": "claude-code", "code": "stand-in-code#stand-in-state",
           "answers": "claude-new@example.com"}, connected),
+    # The dashboard counts the step before the press. The terminal asks the server, whose refusal names it.
+    Task("disconnect", None, "계정 연결 끊기 (그 계정만 답하던 칸 하나)",
+         {"account": "router-a", "service": "openrouter", "lost": {"quick": 1}, "saves": [[200], [400, 200]]}, disconnected),
+    Task("disconnect", None, "계정 연결 끊기 (설정만 봐서는 모르는 칸이 하나 더)",
+         {"account": "attic-box", "service": "attic-box", "lost": {"attic": 2, "drafts": 1}, "saves": [[400, 200]]},
+         disconnected, adds=kept_aside),
+    Task("undo", None, "기본 순서의 1번 모델을 바꾸고 되돌리기", {"order": "main", "model": "gpt-6.3-astra"}, taken_back),
     Task("window", None, "상한이 모델보다 넓은 순서의 실제 창 크기와 그것을 정한 모델",
          {"order": "quick", "says": ["131k", "4번 Inkling-2-Mini"]}, window, writes=False),
 )

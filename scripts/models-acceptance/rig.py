@@ -36,6 +36,8 @@ class Running:
     server: Server
     # What the server complained of when it started on the untouched files.
     at_first: frozenset[str] = frozenset()
+    # The settings file as the first hand finds it.
+    untouched: bytes = b""
 
 
 def say(text: str = "") -> None:
@@ -64,7 +66,7 @@ def run_program(tools: Tools, world_env: Mapping[str, str], *args: str) -> str:
 
 
 @contextmanager
-def fresh(tools: Tools, name: str) -> Iterator[Running]:
+def fresh(tools: Tools, name: str, adds: worlds.Adds | None = None) -> Iterator[Running]:
     """A new workspace with a signed-in server on it."""
     root = tools.out / name
     base = root / "workspace"
@@ -72,14 +74,14 @@ def fresh(tools: Tools, name: str) -> Iterator[Running]:
     seed_env = {"PATH": "/usr/bin:/bin", "HOME": str(root / "home"),
                 "XDG_CONFIG_HOME": str(root / "xdg")}
     run_program(tools, seed_env, "init", "--base-path", str(base))
-    made = worlds.make(root, REPO, tools.provider)
+    made = worlds.make(root, REPO, tools.provider, adds)
     server = Server(binary=tools.server, base=base, log=root / "server.log",
                     env=worlds.server_environment(made, tools.assets.parent))
     try:
         seconds = server.start()
         account = server.sign_in()
         say(f"[{name}] ready in {seconds:.1f} s, signed in (admin={account.get('role')})")
-        yield Running(made, server, frozenset(complaints(server)))
+        yield Running(made, server, frozenset(complaints(server)), made.settings.read_bytes())
     except BaseException:
         say(f"--- last lines of the server log ({name})")
         for line in server.log_lines()[-60:] if server.log.exists() else []:

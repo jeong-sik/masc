@@ -408,7 +408,7 @@ Theorem a_wait_ends_at_the_change :
   forall now later p,
     now <= later ->
     match remaining now p with
-    | Some left => (later < now + left -> settle later p = p) /\ (now + left <= later -> settle later p <> p)
+    | Some span => (later < now + span -> settle later p = p) /\ (now + span <= later -> settle later p <> p)
     | None => settle later p = p
     end.
 Proof.

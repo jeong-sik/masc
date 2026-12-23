@@ -2,8 +2,10 @@
 
     Aggregates items requiring an operator decision right now
     ({!Health.attention_kind}): held tool approvals, pending keeper asks, and
-    verified goals awaiting completion confirmation. Sorted strictly by operational urgency, powering both the
-    persistent fast-path Approval Strip ([Y]/[N]) and rapid 1-key Ask triage. *)
+    verified goals awaiting completion confirmation, approvals first. It powers both the
+    persistent fast-path Approval Strip ([Y]/[N]) and rapid 1-key Ask triage. The dashboard's
+    Inbox is another queue: it orders all kinds by waiting time and also holds failed
+    schedule dispatches. *)
 
 open Masc_tui_core
 open Masc_tui_protocol

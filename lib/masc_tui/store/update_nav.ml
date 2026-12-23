@@ -6894,6 +6894,55 @@ let file_peek_display_lines ~width ~wrapped (content : string) :
       raw_lines;
     List.rev !acc
 
+let preset_restored_lines (rep : Wire_runtime.preset_restore_report) =
+  let runtime, comments =
+    match rep.runtime_outcome with
+    | Wire_runtime.Preset_runtime_unchanged ->
+        (Say.make ~ko:"그대로" ~en:"unchanged", [])
+    | Wire_runtime.Preset_runtime_committed { comments_lost } ->
+        ( Say.make ~ko:"바뀜" ~en:"changed"
+        , if comments_lost then
+            [
+              ( Line_warn
+              , Say.make
+                  ~ko:
+                    "다시 쓴 설정 안의 주석은 파일에서 사라졌습니다. 되돌려도 \
+                     돌아오지 않습니다."
+                  ~en:
+                    "Comments inside the settings that were rewritten are gone \
+                     from the file. Taking the restore back does not bring them \
+                     back." );
+            ]
+          else [] )
+  in
+  let applied =
+    Say.make
+      ~ko:
+        (Printf.sprintf "복원했습니다: 오버라이드 %d · 지침 %d · runtime.toml %s · 백업 %s"
+           rep.overrides_applied_count rep.instructions_applied_count
+           runtime.Say.ko rep.autosave)
+      ~en:
+        (Printf.sprintf
+           "Restored: %d overrides · %d instructions · runtime.toml %s · backup \
+            %s"
+           rep.overrides_applied_count rep.instructions_applied_count
+           runtime.Say.en rep.autosave)
+  in
+  let skipped =
+    match rep.skipped with
+    | [] -> []
+    | _ :: _ as skipped ->
+        (Line_warn, Say.make ~ko:"건너뛴 것:" ~en:"Skipped:")
+        :: List.map
+             (fun (key, reason) ->
+               ( Line_warn
+               , Say.literal
+                   (Printf.sprintf "  %s: %s" key
+                      (Chat_transcript.scrub_secrets_in_text reason)) ))
+             skipped
+  in
+  ((Line_ok, applied) :: comments) @ skipped
+
 let runtime_pp_detail_lines ~width (m : Model.t) : styled_line list =
   let w = max 1 width in
   let rt = m.runtime in
@@ -6981,7 +7030,32 @@ let runtime_pp_detail_lines ~width (m : Model.t) : styled_line list =
                   "Overrides: %d · Keepers: %d · Assignments: %d · Lanes: %d"
                   pm.override_count (List.length pm.keepers) pm.assignment_count
                   pm.lane_count));
-          match Runtime_store.preset_detail_for ~name:pm.name rt with
+          let detail = Runtime_store.preset_detail_for ~name:pm.name rt in
+          (match rt.preset_restore with
+          | Some (name, restore) when String.equal name pm.name ->
+              List.iter
+                (fun (tone, say) ->
+                  push_all ~tone (wrap_lines ~width:w (Say.resolve lang say)))
+                (match restore with
+                | Runtime_store.Restore_asked when Option.is_none detail -> []
+                | Runtime_store.Restore_asked ->
+                    [
+                      ( Line_warn
+                      , Say.make
+                          ~ko:"[a] 를 한 번 더 누르면 복원합니다 · [Esc] 취소"
+                          ~en:"Press [a] again to restore · [Esc] to cancel" );
+                    ]
+                | Runtime_store.Restore_failed reason ->
+                    [
+                      ( Line_error
+                      , Say.make
+                          ~ko:("복원하지 못했습니다: " ^ reason)
+                          ~en:("The restore failed: " ^ reason) );
+                    ]
+                | Runtime_store.Restore_done report ->
+                    preset_restored_lines report)
+          | Some _ | None -> ());
+          match detail with
           | None -> (
               push "";
               match rt.preset_detail with

@@ -1747,7 +1747,8 @@ type preset_restore_report = {
   runtime_outcome : preset_runtime_outcome;
   overrides_applied_count : int;
   instructions_applied_count : int;
-  skipped_count : int;
+  skipped : (string * string) list;
+    (** Each prompt or Keeper the restore left as it was, with the reason. *)
 }
 
 val encode_preset_save : name:string -> description:string -> Yojson.Safe.t

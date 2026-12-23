@@ -723,10 +723,7 @@ let create_server_state ~sw ~base_path ?input_base_path ~clock ~mono_clock ~net
   Server_gate_connector_broadcast.install ~sw;
   External_activity_capture.install ~sw;
   Keeper_lifecycle_reservation.install_reopen_observer Keeper_fork_workspace.owner_changed;
-  Keeper_registry.install_state_change_observer (fun ~base_path change ->
-    match change with
-    | Membership_changed | Lifecycle_phase_changed -> Keeper_fork_workspace.owner_changed ~base_path
-    | Failure_reason_changed -> ());
+  Keeper_registry.install_state_change_observer Keeper_fork_workspace.owner_changed;
   Keeper_registry_broadcast.install_before_composite_changed
     Server_dashboard_http_keeper_api_types.invalidate_keeper_composite_cache;
   Keeper_gate_broadcast.install_before_gate_changed

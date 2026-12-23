@@ -2350,7 +2350,8 @@ describe('workspaces/work', () => {
                 gqlDashboardGateResolvedItem({
                   approvalId: row.id,
                   keeperName: 'fixture-keeper',
-                  toolName: `tool-of-${row.id}`,
+                  toolName: row.id === 'res-mid' ? 'outside_text_auto' : `tool-of-${row.id}`,
+                  heldTool: row.id === 'res-mid' ? 'held-tool' : null,
                   decisionKind: 'APPROVE',
                   decisionSource: 'HUMAN_OPERATOR',
                   decisionReason: null,
@@ -2389,6 +2390,9 @@ describe('workspaces/work', () => {
       .map((row) => row.querySelector('td')?.textContent?.trim())
     expect(shownTimes()).toEqual(['3분 전', '12분 전', '2시간 전'])
     expect(timeHeader().getAttribute('aria-sort')).toBe('descending')
+    // An outside-text review shows the tool it held, not its own operation.
+    expect(container.querySelector('tbody')?.textContent).toContain('held-tool')
+    expect(container.querySelector('tbody')?.textContent).not.toContain('outside_text_auto')
 
     timeHeader().querySelector<HTMLButtonElement>('button')!.click()
     await flushUi()

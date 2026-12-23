@@ -196,6 +196,17 @@ let record_summary_updated ~now (entry : pending_approval) =
       exn
 ;;
 
+(* An outside-text review is queued under the Gate operation that asks it. Its
+   input names the tool it holds, and the decision history shows that name. *)
+let held_tool_field (entry : pending_approval) =
+  if Keeper_gate_types.is_scoped_review entry.tool_name
+  then (
+    match Json_util.assoc_string_opt "tool" entry.input with
+    | Some tool -> [ "held_tool", `String tool ]
+    | None -> [])
+  else []
+;;
+
 (* The decision's [Resolved] row, without any broadcast. [attempt] says
    whether an earlier attempt may already have written it (#38541). *)
 let record_resolution_row
@@ -211,7 +222,7 @@ let record_resolution_row
     ~base_path
     ~attempt
     ~resolved_at
-    ~extra_fields:(audit_origin entry)
+    ~extra_fields:(audit_origin entry @ held_tool_field entry)
     ~id:entry.id
     ~keeper_name:entry.keeper_name
     ~tool_name:entry.tool_name

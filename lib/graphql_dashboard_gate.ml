@@ -147,6 +147,7 @@ type resolved_approval =
   ; event : string
   ; keeper_name : string
   ; tool_name : string
+  ; held_tool : string option
   ; decision : string
   ; decision_kind : Audit.decision_kind
   ; decision_reason : string option
@@ -435,6 +436,7 @@ let decode_resolved_row (json : Yojson.Safe.t) : (resolved_approval, string) res
     let* event = required_string_field fields "event" in
     let* keeper_name = required_string_field fields "keeper_name" in
     let* tool_name = required_string_field fields "tool_name" in
+    let* held_tool = optional_string_field fields "held_tool" in
     let* decision = required_string_field fields "decision" in
     let* decision_kind_raw = required_string_field fields "decision_kind" in
     let* decision_kind =
@@ -463,6 +465,7 @@ let decode_resolved_row (json : Yojson.Safe.t) : (resolved_approval, string) res
       ; event
       ; keeper_name
       ; tool_name
+      ; held_tool
       ; decision
       ; decision_kind
       ; decision_reason
@@ -1735,6 +1738,10 @@ let make_fields (type ctx)
             ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]
             ~resolve:(fun _ (r : resolved_approval) -> r.tool_name)
+        ; Schema.field "heldTool"
+            ~typ:Schema.string
+            ~args:Arg.[]
+            ~resolve:(fun _ (r : resolved_approval) -> r.held_tool)
         ; Schema.field "decision"
             ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]

@@ -312,7 +312,7 @@ class RecordingDecider(StdioLineProcess[str]):
         program: str,
         *,
         greeting_timeout: float = 2.0,
-        call_timeout: float = 5.0,
+        call_timeout: float = 5.0,  # A busy computer can be late. Every caller waits seconds for the web too.
     ) -> None:
         super().__init__(
             program,

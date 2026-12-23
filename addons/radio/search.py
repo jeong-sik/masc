@@ -507,7 +507,7 @@ class TrackSearcher:
             self._recording_decider = RecordingDecider(bin_path) if bin_path else None
             if bin_path is None and self.allow_live_network:
                 LOG.error("masc-radio-recording is not installed, so no recording is linked with another service "
-                          "and no YouTube upload is found.")
+                          "and no YouTube title is read.")
 
     def _prune_cache(self, cache: dict[str, tuple[float, _Cached]], ttl: float, now: float):
         expired = [k for k, (ts, _) in cache.items() if now - ts > ttl]
@@ -718,12 +718,14 @@ class TrackSearcher:
         read = _read_upload(item)
         return [described] if read is None else [read, described], _playable_seconds(item.get("duration"))
 
-    async def _look_up_youtube(self, vid: str, *, measure: bool) -> dict | None:
-        """The song row of one video. None if it cannot be shown or nobody read its title."""
+    async def _look_up_youtube(self, vid: str, *, measure: bool) -> list[dict] | None:
+        """The song row of one video, if it can be shown. None means that nobody read its title."""
         uploads, seconds = await asyncio.to_thread(self._youtube_uploads_sync, vid, measure=measure)
-        credits = await self._credits(uploads) or []
+        credits = await self._credits(uploads)
+        if credits is None:
+            return None
         rows = [_youtube_row(vid, upload, credit, seconds) for upload, credit in zip(uploads, credits)]
-        return next((row for row in rows if row is not None), None)
+        return [row for row in rows if row is not None][:1]
 
     def _spotify_stamp(self) -> tuple[int, ...] | None:
         if self.spotify_toml is None:
@@ -1890,10 +1892,9 @@ class TrackSearcher:
             if existing:
                 return annotate([existing])
             if allow_live_youtube and self.allow_youtube:
-                meta = await self._look_up_youtube(direct_vid, measure=True)
-                if meta:
-                    committed = self._commit_youtube_candidates([meta], actor)
-                    return annotate(committed)
+                found = await self._look_up_youtube(direct_vid, measure=True)
+                if found:
+                    return annotate(self._commit_youtube_candidates(found, actor))
             if is_explicit_yt_url:
                 return []
 
@@ -2272,8 +2273,9 @@ class TrackSearcher:
                 if is_explicit_yt_url:
                     return []
             else:
-                meta = await self._look_up_youtube(direct_vid, measure=False)
-                if meta:
+                found = await self._look_up_youtube(direct_vid, measure=False)
+                if found:
+                    meta, = found
                     proj = public_track({
                         "id": meta["id"],
                         "video": meta["id"],
@@ -2292,7 +2294,8 @@ class TrackSearcher:
                     if out_v or is_explicit_yt_url:
                         return out_v
                 else:
-                    self._discover_cache[vid_key] = (now, [])
+                    if found is not None:
+                        self._discover_cache[vid_key] = (now, [])
                     if is_explicit_yt_url:
                         return []
 

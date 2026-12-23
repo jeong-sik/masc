@@ -446,6 +446,26 @@ let test_strip_leading_artist () =
       ("Okdal", "Okdal-ish Song", "Okdal-ish Song");
       ("Foo Bar", "Foo Bar - ...", "Foo Bar - ...") ]
 
+let test_topic_suffix_preserves_selection () =
+  List.iter
+    (fun (channel, expected) ->
+      let reference = yt ~channel ~artist:"IU" ~title:"Palette" 218 in
+      let candidates =
+        [ cand ~id:"apple:1" ~artist:"IU" ~title:"Palette" ~raw_title:"IU - Palette"
+            ~channel ~isrc:(isrc_exn "USRC12345678") 218
+        ; cand ~id:"spotify:1" ~artist:"Other" ~title:"Palette"
+            ~channel ~isrc:(isrc_exn "KRA381700002") 219
+        ]
+      in
+      let result = R.select_best reference ~excluded_ids:[] ~preferred_isrc:None candidates in
+      Alcotest.(check (option string)) (Printf.sprintf "winner for %S" channel)
+        (Some expected) (Option.map (fun (winner : R.match_record) -> winner.candidate_id) result.winner))
+    [ "Other - Topic", "spotify:1"
+    ; "Other  - Topic", "spotify:1"
+    ; "Other\194\160- Topic", "apple:1"
+    ; "Other  -  Topic", "apple:1"
+    ]
+
 (* The artist and the song in a YouTube upload's title and channel. *)
 let test_split_upload () =
   let mad = "\"Mad World\" (feat. Gary Jules) - Official Music Video" in
@@ -457,6 +477,10 @@ let test_split_upload () =
       ("IU | Palette", "Fan Uploads", ("IU", "Palette"));
       ("Palette", "IU - Topic", ("IU", "Palette"));
       ("Palette", "IU Official", ("IU Official", "Palette"));
+      ("Palette", "IU\194\160- Topic", ("IU\194\160- Topic", "Palette"));
+      (* Any blank parts, and two labels in a row are only labels. *)
+      ("IU\194\160- Palette", "Fan Uploads", ("IU", "Palette"));
+      ("Beach \226\128\148 2011 Remaster [M/V]", "Some Band VEVO", ("Some Band", "Beach"));
       ("IU-Palette -", "", ("", "IU-Palette -"));
       ("The Beatles - From Me to You", "ClassicRock", ("The Beatles", "From Me to You"));
       (* The title only says what the video is: the song stands before it. *)
@@ -473,6 +497,7 @@ let () =
       ( "authority",
         [
           Alcotest.test_case "smart constructors" `Quick test_smart_constructors;
+          Alcotest.test_case "Topic suffix preserves selection" `Quick test_topic_suffix_preserves_selection;
           Alcotest.test_case "eight real radio24 tracks" `Quick test_eight_radio24_tracks;
           Alcotest.test_case "P1-1 cross-script and ranking" `Quick test_p1_1_cross_script_and_ranking;
           Alcotest.test_case "P1-2 repair and guards" `Quick test_p1_2_repair_and_guards;

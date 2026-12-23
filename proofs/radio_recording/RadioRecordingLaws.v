@@ -1977,11 +1977,16 @@ Inductive planned :=
 | Planned (p : plan)
 | Refused (why : rejection_reason).
 
-(** The artist of YouTube's own channel for their releases: "IU - Topic". *)
+(** The artist of YouTube's own channel for their releases: "IU - Topic". The
+    name ends in exactly these bytes. Other blanks may stand before them. *)
 Definition topic_artist (channel : text) : option text :=
   match backwards channel with
   | p :: b :: d :: c :: before =>
-      if String.eqb (p_raw p) "Topic" && is_blank b && is_sign "-" d && is_blank c
+      if String.eqb (p_raw p) "Topic" && String.eqb (p_raw b) " " && is_sign "-" d &&
+         match rev (list_ascii_of_string (p_raw c)) with
+         | last :: _ => Ascii.eqb last " "%char
+         | [] => false
+         end
       then Some (trim (backwards before)) else None
   | [] | [_] | [_; _] | [_; _; _] => None
   end.
@@ -3020,8 +3025,9 @@ Proof.
   { intros x Hx. subst owner. unfold topic_artist in Hx.
     destruct (backwards (trim uploader)) as [|a [|b [|c [|d before]]]] eqn:Hback;
       try (apply in_trim; exact Hx).
-    destruct (String.eqb (p_raw a) "Topic" && is_blank b && is_sign "-" c && is_blank d);
-      [|apply in_trim; exact Hx].
+    match type of Hx with
+    | context [if ?own then Some _ else None] => destruct own; [|apply in_trim; exact Hx]
+    end.
     apply in_trim in Hx. rewrite in_backwards in Hx.
     apply in_trim. rewrite <- in_backwards, Hback. right. right. right. right. exact Hx. }
   destruct (fold_right _ None partings) as [[front back]|] eqn:Hfound.

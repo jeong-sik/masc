@@ -1654,9 +1654,14 @@ class ProviderResolutionTests(unittest.IsolatedAsyncioTestCase):
                     "channel": "Label", "duration": 300}
         search = self.video_search(ScriptedProgram({}), [everyone])
         with patch("search.youtube_metadata", return_value={"title": "Everyone - Together", "author_name": "Label"}):
-            row = await search._look_up_youtube(YT_ID, measure=True)
-        self.assertEqual((row["id"], row["artist"], row["title"], row["seconds"], row["duration_measured"]),
-                         (YT_ID, "Artist", "Everyone - Together", 300, True))
+            row, = await search._look_up_youtube(YT_ID, measure=True)
+            self.assertEqual((row["id"], row["artist"], row["title"], row["seconds"], row["duration_measured"]),
+                             (YT_ID, "Artist", "Everyone - Together", 300, True))
+            address = f"https://www.youtube.com/watch?v={YT_ID}"
+            with patch.object(search._recording_decider, "split", AsyncMock(return_value=None)):
+                self.assertEqual(await search.discover_public(address), [])
+            shown, = await search.discover_public(address)
+        self.assertEqual((shown["artist"], shown["title"]), ("Artist", "Everyone - Together"))
 
     @needs_the_program
     async def test_a_video_titled_like_a_cover_finds_the_song_its_code_names(self):

@@ -4760,30 +4760,35 @@ let apply_http_reply ~now (m : Model.t) reply =
           prompts_catalog = Observed.invalidate m.runtime.prompts_catalog;
           presets_listing = Observed.invalidate m.runtime.presets_listing;
           preset_detail = Observed.absent;
+          preset_restore = Some (name, Runtime_store.Restore_done rep);
           runtime_resolved = Observed.invalidate m.runtime.runtime_resolved;
         }
       in
-      let level, runtime_ko, runtime_en =
+      let comments =
         match rep.runtime_outcome with
-        | Wire_runtime.Preset_runtime_unchanged ->
-            (Model.Toast_success, "그대로", "unchanged")
-        | Wire_runtime.Preset_runtime_committed { comments_lost = false } ->
-            (Model.Toast_success, "바뀜", "changed")
         | Wire_runtime.Preset_runtime_committed { comments_lost = true } ->
-            ( Model.Toast_warning
-            , "바뀜, 다시 쓴 설정 안의 주석은 사라짐"
-            , "changed, comments inside what was rewritten are gone" )
+            [ Say.make ~ko:"주석 사라짐" ~en:"comments gone" ]
+        | Wire_runtime.Preset_runtime_committed { comments_lost = false }
+        | Wire_runtime.Preset_runtime_unchanged ->
+            []
       in
+      let notes =
+        match List.length rep.skipped with
+        | 0 -> comments
+        | skipped ->
+            Say.make
+              ~ko:(Printf.sprintf "건너뜀 %d" skipped)
+              ~en:(Printf.sprintf "%d skipped" skipped)
+            :: comments
+      in
+      let level =
+        if notes = [] then Model.Toast_success else Model.Toast_warning
+      in
+      (* The end of a long toast is cut. The detail of the preset says it all. *)
       let toast =
-        Say.make
-          ~ko:
-            (Printf.sprintf "프리셋 복원: %s (백업=%s, 오버라이드=%d, 지침=%d, 런타임=%s)"
-               name rep.autosave rep.overrides_applied_count
-               rep.instructions_applied_count runtime_ko)
-          ~en:
-            (Printf.sprintf "Preset restored: %s (autosave=%s, overrides=%d, instructions=%d, runtime=%s)"
-               name rep.autosave rep.overrides_applied_count
-               rep.instructions_applied_count runtime_en)
+        Say.concat ~sep:" · "
+          (notes
+          @ [ Say.make ~ko:("프리셋 복원: " ^ name) ~en:("Preset restored: " ^ name) ])
       in
       ( { m with runtime } |> Model.with_toast ~now ~level toast
       , [
@@ -4797,8 +4802,18 @@ let apply_http_reply ~now (m : Model.t) reply =
             (Say.make ~ko:("프리셋 복원: " ^ name) ~en:("Preset restore: " ^ name))
           err m
       in
+      let runtime =
+        {
+          next.runtime with
+          preset_restore =
+            Some (name, Runtime_store.Restore_failed (Msg.http_error_detail err));
+        }
+      in
       ( Model.with_toast ~now ~level:Model.Toast_error
-          (Msg.http_error_summary err) next
+          (Say.make
+             ~ko:("복원 실패: " ^ name ^ " · 까닭은 프리셋 상세에 있습니다")
+             ~en:("Restore failed: " ^ name ^ " · its detail says why"))
+          { next with runtime }
       , cmds )
   | Msg.Reply_preset_mutation { label; result } ->
       Update_reply_runtime.preset ~now ~label result m

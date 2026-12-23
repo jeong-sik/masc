@@ -348,20 +348,27 @@ masc stop --base-path "$BASE"
 ```sh
 # [고치기-링크]
 real_copy() {
-  new="$M/masc-link-copy"
+  new="$1.masc-copy"
+  old="$1.masc-link"
+  if [ -L "$old" ]; then
+    if [ -e "$1" ]; then rm "$old" && echo "$1"; else mv "$old" "$1"; fi
+  fi
+  [ -L "$1" ] || return 0
   rm -rf "$new"
   if [ -d "$1" ]; then mkdir "$new" && cp -Rp "$1/." "$new/"; else cp -p "$1" "$new"; fi &&
-  rm "$1" && mv "$new" "$1" && echo "$1"
+  mv "$1" "$old" && mv "$new" "$1" && rm "$old" && echo "$1"
 }
-if [ -L "$M/keepers" ]; then real_copy "$M/keepers"; fi
+real_copy "$M/keepers"
 find "$M/keepers" -mindepth 1 -maxdepth 1 -type l |
-  while IFS= read -r p; do real_copy "$p"; done
+  while IFS= read -r p; do real_copy "${p%.masc-link}"; done
 echo '== 남은 링크'
 find "$M/keepers" -maxdepth 1 -type l
 ```
 
-「남은 링크」 아래에 아무것도 나오지 않아야 합니다. 남으면 위의 `cp` 오류를 풀고 다시
-실행합니다. 복사에 실패한 링크는 그대로 남아 있습니다.
+「남은 링크」 아래에 아무것도 나오지 않아야 합니다. 링크나 오류가 나오거나 중간에
+끊겼으면, 오류를 풀고 이 블록을 **다시 실행합니다.** 복사에 실패한 링크는 그대로 남아
+있고, 바꾸다가 끊긴 링크는 이름 끝에 `.masc-link`가 붙어 있습니다. 다시 실행하면 이어서
+끝냅니다.
 
 백업은 두 부분입니다. 먼저 `.masc`의 안을 담습니다. `.masc`가 다른 디스크로 가는
 링크여도 그 안을 담습니다.
@@ -381,8 +388,8 @@ done
 Keeper마다 두 숫자가 같아야 합니다. 디스크 여유가 모자라면 `BACKUP`을 다른 디스크로
 바꿉니다.
 
-`tar`는 링크만 담고 링크가 가리키는 내용은 담지 않습니다. `.masc` 밖을 가리키는 링크가
-있는지 찾습니다.
+`tar`는 링크만 담고 링크가 가리키는 내용은 담지 않습니다. `.masc` 밖을 가리키는 링크와
+끊어진 링크가 있는지 찾습니다.
 
 ```sh
 # [백업-2]
@@ -405,7 +412,7 @@ while todo:
         for name in dirs + files:
             link = os.path.join(here, name)
             target = os.path.realpath(link)
-            if not os.path.islink(link) or inside(target, root):
+            if not os.path.islink(link) or (inside(target, root) and os.path.exists(target)):
                 continue
             said = f"{link} -> {target}"
             if inside(root, target) or not (os.path.isdir(target) or os.path.isfile(target)):
@@ -427,6 +434,8 @@ cat "$LINKED"
 - `->`가 있는 줄은 찾은 링크와 그것이 가리키는 곳입니다.
 - `담지 않음`은 끊어진 링크이거나 이 작업 공간을 담은 폴더를 가리키는 링크입니다. 그 안에
   기록이 있어야 한다면 먼저 고치고 [백업-1]부터 다시 합니다.
+- [고치기-링크]로 옮긴 폴더 안의 **상대 링크**는 옮기면서 끊어질 수 있습니다. 원래
+  폴더에서 그 링크가 가리키던 곳을 찾아 `ln -sfn <절대 경로> <링크>`로 다시 만듭니다.
 - 마지막에 나온 경로가 백업할 목록입니다. masc의 기록이나 설정이 아닌 것은 `$LINKED`
   파일에서 줄을 지웁니다. 되돌릴 때 그 내용이 통째로 옛것으로 바뀝니다.
 - Keeper의 작업 폴더인 `playground` 안의 링크는 보지 않습니다.
@@ -941,32 +950,48 @@ curl -fsS -X POST "$SERVER/api/v1/keepers/$KEEPER/memory/act" \
    BACKUP="$BASE/masc-0.88.0-backup.tar"
    (
      set -e
-     aside() {
-       if [ -e "$1.masc-0.89.0" ]; then echo "이미 있습니다: $1.masc-0.89.0" >&2; return 1; fi
-       mv "$1" "$1.masc-0.89.0"
-     }
-     R="$(cd "$M" && pwd -P)"
      LINKED="${BACKUP%.tar}-linked.txt"
+     DOING="${BACKUP%.tar}-restoring.txt"
      tar -tf "$BACKUP" > /dev/null
      test -e "$LINKED"
      if [ -s "$LINKED" ]; then tar -tf "${BACKUP%.tar}-linked.tar" > /dev/null; fi
+     if [ ! -e "$DOING" ]; then
+       R="$(cd "$M" && pwd -P)"
+       { echo "$R"; cat "$LINKED"; echo "$BASE/masc-0.88.0-aside"; } |
+         while IFS= read -r p; do
+           if [ -e "$p.masc-0.89.0" ]; then echo "이미 있습니다: $p.masc-0.89.0" >&2; exit 1; fi
+         done
+       echo "$R" > "$DOING.new"
+       mv "$DOING.new" "$DOING"
+     fi
+     IFS= read -r R < "$DOING"
+     aside() {
+       if [ -e "$1.masc-0.89.0" ]; then rm -rf "$1"
+       elif [ -e "$1" ]; then mv "$1" "$1.masc-0.89.0"; fi
+     }
      aside "$R"
      mkdir "$R"
      tar -C "$R" -xpf "$BACKUP"
-     while IFS= read -r p; do
-       if [ -e "$p" ]; then aside "$p"; fi
-     done < "$LINKED"
+     while IFS= read -r p; do aside "$p"; done < "$LINKED"
      if [ -s "$LINKED" ]; then tar -C / -xpf "${BACKUP%.tar}-linked.tar"; fi
-     if [ -e "$BASE/masc-0.88.0-aside" ]; then aside "$BASE/masc-0.88.0-aside"; fi
+     aside "$BASE/masc-0.88.0-aside"
+     rm "$DOING"
      echo "되돌렸습니다: $R"
    )
    ```
 
    마지막에 `되돌렸습니다`가 나와야 합니다. `.masc` 안의 기록과 링크, 링크가 가리키던
    곳의 내용이 모두 백업한 때로 돌아옵니다. `.masc`가 링크였다면 링크는 그대로이고
-   실제 폴더의 내용이 돌아옵니다. 중간에 멈췄으면 오류를 풀고, `.masc-0.89.0`이
-   붙은 것을 원래 이름으로 옮긴 뒤 다시 실행합니다. 마운트 지점은 이름을 바꿀 수 없어
-   `mv`에서 멈춥니다. 그때는 그 안의 내용을 다른 폴더로 옮기고 같은 `tar` 명령으로 풉니다.
+   실제 폴더의 내용이 돌아옵니다.
+
+   **중간에 멈췄으면 서버를 켜지 말고, 오류를 푼 뒤 이 블록을 그대로 다시 실행합니다.**
+   이름을 손으로 바꾸지 않습니다. 반쯤 푼 폴더는 지우고 백업에서 다시 풉니다.
+   `.masc-0.89.0`이 붙은 지금 기록은 지우지 않습니다. 「이미 있습니다」가 나오면
+   되돌리기는 전에 끝난 것이고, 이번에는 아무것도 바꾸지 않았습니다.
+
+   마운트 지점은 이름을 바꿀 수 없어 `mv`에서 멈춥니다. 그때는 그 안의 내용을 다른
+   폴더로 옮기고 같은 `tar` 명령으로 풉니다. 손으로 다 풀었으면
+   `$BASE/masc-0.88.0-backup-restoring.txt`를 지웁니다.
 2. 계정 서버를 쓴다면 외부 저장소 파일도 같은 시점의 것으로 되돌립니다. 하나만 되돌리면
    계정 서버가 시작하지 않습니다.
 3. 0.89.0을 설치했다면 0.88.0을 다시 설치합니다. 처음 설치할 때와 같은 `--prefix`를

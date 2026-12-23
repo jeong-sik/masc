@@ -157,18 +157,13 @@ let in_catalog (service : Runtime_service.t) =
   | Http name -> Option.is_some (Agent_core.Provider_runtime_binding.find name)
 ;;
 
-(* The services file leaves out some of the services the catalog knows. A server
-   connected by its address is in neither, and is called what its account is
-   called. *)
-let label_of known (service : Runtime_service.t) accounts =
-  match known, accounts with
-  | Some (row : Known.t), _ -> row.label
-  | None, (account : account) :: _ when not (in_catalog service) -> account.label
-  | None, ([] | _ :: _) ->
-    (match Runtime_service.label service with
-     | Some label -> label
-     | None ->
-       Runtime_http_provider_addition.display_name_of_catalog_id (Runtime_service.name service))
+(* A server connected by its address is neither in the services file nor in the
+   catalog, and is called what its account is called. *)
+let label_of known service accounts =
+  match accounts with
+  | (account : account) :: _ when Option.is_none known && not (in_catalog service) ->
+    account.label
+  | [] | _ :: _ -> Known.label service
 ;;
 
 type logins = (string * (Email.account, Email.missing) result) list
@@ -226,7 +221,7 @@ let load ~now (config : Runtime_schema.config) =
         (* As [Server_setup_account_login] works it out from the file. *)
         Option.map
           Runtime_quota_window.scope_id
-          (Runtime_wizard_inventory.account_scope provider)
+          (Runtime_credential_selection.account_scope provider)
     ; standing =
         Option.bind read (fun (account : Runtime_accounts_view.account) -> account.standing)
     ; account_fact_noted_at =

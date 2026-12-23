@@ -1,5 +1,8 @@
+module Capabilities = Llm_provider.Capabilities
 module Catalog = Runtime_service_catalog
 module Client = Runtime_client_models
+module Models = Llm_provider.Model_catalog
+module Snapshot = Llm_provider.Catalog_snapshot
 module Thinking = Runtime_model_thinking
 
 type t =
@@ -57,7 +60,7 @@ let of_acp_client snapshot (service : Runtime_service.t) =
        ; takes_tools = true
        ; takes_images =
            Option.map
-             (fun (row : Llm_provider.Capabilities.capabilities) -> row.supports_image_input)
+             (fun (row : Capabilities.capabilities) -> row.supports_image_input)
              (Catalog.client_row service ~model)
        ; makes_images = None
        ; described = false
@@ -65,28 +68,50 @@ let of_acp_client snapshot (service : Runtime_service.t) =
     (Catalog.client_models service)
 ;;
 
+(* What the catalog says of its provider's models, before any account is asked.
+   A model made only for speech, transcription, images or video takes no turn. *)
 let of_provider snapshot ~thinking (service : Runtime_service.t) name =
-  if not (Catalog.knows snapshot service)
-  then []
-  else (
-    match Runtime_setup_catalog.rows ~declarations:snapshot name with
-    | Error detail ->
-      Log.Runtime.warn "no model to offer for %s: %s" name detail;
-      []
-    | Ok rows ->
-      List.map
-        (fun (row : Runtime_setup_catalog.row) ->
-           let { Thinking.efforts; switch } = thinking ~model:row.id in
-           { model = row.id
-           ; window = row.max_context
-           ; efforts
-           ; thinking_switch = switch
-           ; takes_tools = row.supports_tools
-           ; takes_images = row.supports_image_input
-           ; makes_images = Some row.supports_image_output
-           ; described = false
-           })
-        rows)
+  let provider = Models.Declared_provider name in
+  match Snapshot.find snapshot name, Snapshot.model_catalog_for_provider snapshot provider with
+  | Some { kind; _ }, Some catalog when Catalog.knows snapshot service ->
+    List.filter_map
+      (fun (row : Models.model_entry) ->
+         let model = Llm_provider.Model_identifiers.Model_id.to_string row.model_id in
+         let takes =
+           Capabilities.resolve_snapshot_request_policy
+             ~snapshot
+             ~wire:kind
+             ~provider_id:name
+             ~model_id:model
+           |> Capabilities.request_policy_capabilities
+         in
+         match takes with
+         | Some ({ task = None; _ } as takes : Capabilities.capabilities) ->
+           let { Thinking.efforts; switch } = thinking ~model in
+           Some
+             { model
+             ; window =
+                 (match row.max_context_tokens with
+                  | Some window when window > 0 -> Some window
+                  | Some _ | None -> None)
+             ; efforts
+             ; thinking_switch = switch
+             ; takes_tools = takes.supports_tools
+             ; takes_images =
+                 Capabilities.declared_image_input_for_provider_model
+                   ~catalog
+                   ~wire:(Some kind)
+                   ~provider
+                   ~model_id:row.model_id
+             ; makes_images = Some (Capabilities.supports_image_output takes)
+             ; described = false
+             }
+         | Some { task = Some (_ : Capabilities.task); _ } | None -> None)
+      (Models.model_entries_for_provider catalog ~provider)
+  | (Some _ | None), Some _ -> []
+  | (Some _ | None), None ->
+    Log.Runtime.warn "no model to offer for %s: the server admitted no model catalog" name;
+    []
 ;;
 
 let describe

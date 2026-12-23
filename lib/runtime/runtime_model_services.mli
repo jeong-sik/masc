@@ -50,6 +50,8 @@ type file =
   { services : t list  (** In the order a screen lists them. *)
   ; own_server : Otoml.t
     (** The table of a server connected by its address, without the address. *)
+  ; names : (string * string) list
+    (** What a service of the catalog that is not among [services] is called. *)
   }
 
 val shipped : unit -> file
@@ -58,6 +60,9 @@ val shipped : unit -> file
 
 val find : Runtime_service.t -> t option
 (** The row of a service in {!shipped}. *)
+
+val label : Runtime_service.t -> string
+(** What a service is called. One nobody named is called by its own name. *)
 
 val antigravity_pools : unit -> (string * Runtime_schema.Antigravity_pool.t) list
 (** The pool of each Antigravity model that states one in {!shipped}, by the

@@ -30,7 +30,7 @@ The key distinction is:
 | `<base_path>/.masc/config/runtime.toml` | startup env seeding for `MASC_KEEPER_*` and WebSearch knobs | server bootstrap before env-backed consumers initialize | none | `boot_static` | values are recorded in a process-local boot override store; edits require restart |
 | `<resolved-config-root>/keepers/*.toml` | declarative keeper profile defaults | keeper create/up, explicit keeper operations, supervisor reconcile | next supervisor sweep or next keeper create/up | `sweep_dynamic` | running keepers re-sync declarative fields; no standalone file watcher |
 | `<resolved-config-root>/lane-addons/*.toml` | declarative observer installations | independent Lane configuration Pulse | startup, existing maintenance cadence, and owned worker cleanup | `maintenance_dynamic` | malformed declarations preserve their applied installations; complete removal detaches the owned worker and preserves history |
-| `<resolved-config-root>/runtime.toml` | accounts, services, orders and jobs: which model answers, with which account | server bootstrap (`Runtime.init_default_*`); a committed write (CanAdmin): `POST /api/v1/runtime/models`, `POST /api/v1/runtime/models/accounts`, `POST /api/v1/runtime/config/raw`; `POST /api/v1/runtime/setup/resume` (CanAdmin) | process restart, a committed write, **Read again** on the Models screen, or the setup resume request | `boot_static` | a hand edit is not read by a running server until one of these (2026-11-06, #49298); **Read again** is a write of the current file with no changes; a committed write publishes the text it wrote; a text that does not load is not saved |
+| `<resolved-config-root>/runtime.toml` | accounts, services, orders and jobs: which model answers, with which account | server bootstrap (`Runtime.init_default_*`); a committed write (CanAdmin): `POST /api/v1/runtime/models`, `POST /api/v1/runtime/models/accounts`, `POST /api/v1/runtime/config/raw` | process restart, a committed write, or **Read again** on the Models screen | `boot_static` | a hand edit is not read by a running server until a restart or **Read again**, which is a write of the current file with no changes; a committed write publishes the text it wrote; a text that does not load is not saved |
 | `<resolved-config-root>/runtime.toml` `[fusion]` | fusion policy | `Patchbay_fusion_host` when a cable starts a deliberation (`Fusion_config_loader.load`) | next deliberation | `request_dynamic` | invalid TOML blocks the fusion policy load |
 | `<resolved-config-root>/runtime.toml` `[keeper_readers]` | who reads an Operator Keeper besides an Admin session | each judgement of a read (`Runtime.operator_keeper_readers`) | next read after a committed write through the settings screen or the runtime.toml editor | `request_dynamic` | a value other than `"admins"` or `"everyone"` refuses the save |
 | `<resolved-config-root>/candle.toml` | explicit Candle payout policy and portrait accessory prices | each Candle request (`Candle_config.load`) | next request | `request_dynamic` | no file means off; enabling requires the complete [payout policy](guides/candle-payout-policy.md), including nonempty grade amounts and matching criteria, explicit sharing/tie/deduction rounding policies and half_life; item prices in `shop.prices_milli` override explicit slot prices in `shop.slot_prices_milli`; items with neither price stay Unpriced; empty, incomplete, unreadable, malformed, unknown-key or overflowing policies disable Candle with a reason without stopping the server |
@@ -102,10 +102,8 @@ Operational meaning:
   `Runtime.save_config_text_if_current`, comparing `expected_source_path` and
   `expected_source_revision` under the config write lock before validating and committing.
   **Read again** on the Models screen sends the revision of the file on disk and no
-  changes, which commits that file as it is. The setup resume request
-  (`POST /api/v1/runtime/setup/resume`, sent by `masc setup` and `masc runtime-resume`)
-  loads the file on disk too. A hand edit takes effect at one of these or at the next
-  restart.
+  changes, which commits that file as it is. A hand edit takes effect there or at the
+  next restart.
 - `[[media_readers]]` follows that same publication path. Captured declaration
   lists remain unchanged after reload, and rejected writes do not publish a
   partial list. Loading these rows does not select or start an external reader;
@@ -126,12 +124,12 @@ Operational meaning:
   closed instead of falling back to stale JSON.
 - Path selection is still tied to cached config-root resolution.
 - Changes to accounts, services, orders and jobs apply through a committed
-  write, at **Read again**, at the setup resume request, or at restart; a plain
-  file edit does not reach the next turn.
+  write, at **Read again**, or at restart; a plain file edit does not reach the
+  next turn.
 - A server that came up without the file, or on one it refuses, runs no Keepers.
   The first committed write starts them, on the Models screen or with
   `masc models connect` too. After a hand edit, choose **Read it now** on the Models
-  screen, run `masc setup` or `masc runtime-resume` once, or restart the server.
+  screen, run `masc setup` once, or restart the server.
 - `[fusion]` is also read from this file by `Fusion_config_loader.load` when a
   Patchbay cable starts a deliberation. Fusion edits therefore take effect on
   the next deliberation, and invalid `[fusion]` config fails that deliberation

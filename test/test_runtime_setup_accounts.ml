@@ -169,7 +169,7 @@ let one_login_in_two_homes () = fixture (fun directory _ ->
     (same person (claude "claude-two" {|"organizationUuid":"w","accountUuid":"u"|}));
   check bool "ids of two clients are never one login" false (same work person))
 
-let inventory_config ~account_home ~oauth_file =
+let accounts_config ~account_home ~oauth_file =
   match Runtime_toml.parse_string (Printf.sprintf {|
 [runtime]
 default = "main"
@@ -220,14 +220,16 @@ max-context = 128000
   | Error errors ->
     fail (String.concat "; " (List.map (fun (e : Runtime_toml.parse_error) -> e.path ^ ": " ^ e.message) errors))
 
-let inventory_rows config =
-  match Email.inventory_json config with
-  | `List rows -> List.map (fun row -> match row with
-      | `Assoc fields -> (match List.assoc_opt "integration_id" fields with
-        | Some (`String id) -> id, Yojson.Safe.to_string row
-        | _ -> fail "row without integration_id")
-      | _ -> fail "row is not an object") rows |> List.sort compare
-  | _ -> fail "account emails are not a list"
+(* What each account says of itself: its email and plan labels, or why it has
+   none. *)
+let account_rows (config : Runtime_schema.config) =
+  Email.observe_providers ~read:Email.read_account config.providers
+  |> List.map (fun (row : _ Email.observation) ->
+    ( row.integration_id
+    , match row.email with
+      | Ok (account : Email.account) -> Email.to_string account.email :: account.plan
+      | Error missing -> [ Email.missing_to_string missing ] ))
+  |> List.sort compare
 
 let with_env bindings f =
   let set name = function Some value -> Unix.putenv name value | None -> Unix.unsetenv name in
@@ -235,9 +237,9 @@ let with_env bindings f =
   Fun.protect ~finally:(fun () -> List.iter (fun (name, value) -> set name value) previous)
     (fun () -> List.iter (fun (name, value) -> set name value) bindings; f ())
 
-(* Each account's email is read from its client's login file when the
-   inventory is built, inherited homes included, so a sign-in made after setup
-   shows at once. Synthetic values only. A test executable may not write under
+(* Each account's email is read from its client's login file when the accounts
+   are listed, inherited homes included, so a sign-in made after setup shows at
+   once. Synthetic values only. A test executable may not write under
    HOME, so every file is written while the real HOME is set, and the fixture
    HOME is set only around the reads. *)
 let live_login_emails () = fixture (fun directory _ ->
@@ -246,7 +248,7 @@ let live_login_emails () = fixture (fun directory _ ->
   let elsewhere = Filename.concat directory "elsewhere" in
   List.iter (fun path -> Unix.mkdir path 0o700) [home; account_home; elsewhere];
   let oauth_file = Filename.concat directory "agy-oauth.json" in
-  let config = inventory_config ~account_home ~oauth_file in
+  let config = accounts_config ~account_home ~oauth_file in
   let inherited id api_format = match Runtime_schema.provider_of_id config "claude-inherited" with
     | Some provider -> { provider with Runtime_schema.id; api_format }
     | None -> fail "claude-inherited is declared" in
@@ -259,11 +261,10 @@ let live_login_emails () = fixture (fun directory _ ->
   let claude address = Printf.sprintf {|{"oauthAccount":{"emailAddress":%S}}|} address in
   let codex address = Printf.sprintf {|{"auth_mode":"chatgpt","tokens":{"id_token":%S}}|}
       (id_token (Printf.sprintf {|{"sub":"s","email":%S}|} address)) in
-  let row id state = id, Printf.sprintf {|{"integration_id":%S,%s}|} id state in
-  (* A read row carries the plan labels beside the email. No login file here
-     names a plan, so every read row carries an empty list. *)
-  let read id address = row id (Printf.sprintf {|"state":"read","email":%S,"plan":[]|} address) in
-  let unavailable id = row id {|"state":"not_read","cause":"source_unavailable"|} in
+  let row = list string in
+  (* No login file here names a plan, so a row is the email alone. *)
+  let read id address = id, [ address ] in
+  let unavailable id = id, [ Email.missing_to_string Source_unavailable ] in
   (* The environment around every read holds none of the credentials Claude
      Code uses before its /login account, unless a check names one. *)
   let rows_under env =
@@ -271,9 +272,9 @@ let live_login_emails () = fixture (fun directory _ ->
       List.filter_map
         (fun name -> if List.mem_assoc name env then None else Some (name, None))
         Runtime_claude_code.environment_credential_names in
-    with_env (env @ unset) (fun () -> inventory_rows config) in
+    with_env (env @ unset) (fun () -> account_rows config) in
   let inherited_env = ["HOME", Some home; "CODEX_HOME", None; "CLAUDE_CONFIG_DIR", None] in
-  check (list (pair string string)) "a missing login file says so for every account, HTTP providers have none"
+  check (list (pair string row)) "a missing login file says so for every account, HTTP providers have none"
     [ unavailable "agy"; unavailable "claude-inherited"; unavailable "claude-selected";
       unavailable "codex-inherited" ]
     (rows_under inherited_env);
@@ -286,22 +287,22 @@ let live_login_emails () = fixture (fun directory _ ->
   write_in home [".claude.json"] (claude "inherited@example.com");
   write_in home [".claude"; ".claude.json"] (claude "config-dir@example.com");
   write_in home [".codex"; "auth.json"] (codex "codex-default@example.com");
-  check (list (pair string string)) "each account's own login file names it"
+  check (list (pair string row)) "each account's own login file names it"
     [ read "agy" "google@example.com"; read "claude-inherited" "inherited@example.com";
       read "claude-selected" "selected@example.com"; read "codex-inherited" "codex-default@example.com" ]
     (rows_under inherited_env);
   write_in account_home [".claude.json"] (claude "relogin@example.com");
-  check (option string) "a sign-in made outside setup shows at once"
+  check (option row) "a sign-in made outside setup shows at once"
     (Some (snd (read "claude-selected" "relogin@example.com")))
     (List.assoc_opt "claude-selected" (rows_under inherited_env));
-  let environment_credential = snd (row "claude-inherited" {|"state":"not_read","cause":"environment_credential"|}) in
-  check (list (option string)) "an inherited API key is not the login file's account; a selected home never gets it"
+  let environment_credential = [ Email.missing_to_string Environment_credential ] in
+  check (list (option row)) "an inherited API key is not the login file's account; a selected home never gets it"
     [ Some environment_credential; Some (snd (read "claude-selected" "relogin@example.com")) ]
     (let rows = rows_under (inherited_env @ ["ANTHROPIC_API_KEY", Some "fixture-key"]) in
      [ List.assoc_opt "claude-inherited" rows; List.assoc_opt "claude-selected" rows ]);
   (* Claude Code reads a provider switch as on only for 1, true, yes or on. *)
   List.iter (fun (name, extra, expected) ->
-    check (option string) name (Some expected)
+    check (option row) name (Some expected)
       (List.assoc_opt "claude-inherited" (rows_under (inherited_env @ extra))))
     [ "a switch set to 0 is off", ["CLAUDE_CODE_USE_BEDROCK", Some "0"], snd (read "claude-inherited" "inherited@example.com");
       "a switch set to True is on", ["CLAUDE_CODE_USE_VERTEX", Some " True "], environment_credential;
@@ -311,32 +312,32 @@ let live_login_emails () = fixture (fun directory _ ->
   let selected_file = Filename.concat account_home ".claude.json" in
   Unix.unlink selected_file;
   Unix.mkfifo selected_file 0o600;
-  check (option string) "a login file that is not a regular file is unavailable"
+  check (option row) "a login file that is not a regular file is unavailable"
     (Some (snd (unavailable "claude-selected")))
     (List.assoc_opt "claude-selected" (rows_under inherited_env));
   Unix.unlink selected_file;
   write_in elsewhere [".claude.json"] (claude "claude-dir@example.com");
   write_in elsewhere ["auth.json"] (codex "codex-dir@example.com");
   let rows = rows_under ["HOME", Some home; "CODEX_HOME", Some elsewhere; "CLAUDE_CONFIG_DIR", Some elsewhere] in
-  check (list (option string)) "an inherited CLAUDE_CONFIG_DIR or CODEX_HOME is where the client looks"
+  check (list (option row)) "an inherited CLAUDE_CONFIG_DIR or CODEX_HOME is where the client looks"
     [ Some (snd (read "claude-inherited" "claude-dir@example.com"));
       Some (snd (read "codex-inherited" "codex-dir@example.com")) ]
     [ List.assoc_opt "claude-inherited" rows; List.assoc_opt "codex-inherited" rows ];
   (* Claude Code reads the legacy .config.json in its config directory while it
      exists. *)
   write_in elsewhere [".config.json"] (claude "legacy@example.com");
-  check (option string) "a legacy config file comes first"
+  check (option row) "a legacy config file comes first"
     (Some (snd (read "claude-inherited" "legacy@example.com")))
     (List.assoc_opt "claude-inherited"
        (rows_under ["HOME", Some home; "CODEX_HOME", None; "CLAUDE_CONFIG_DIR", Some elsewhere]));
   let rows = rows_under ["HOME", Some home; "CODEX_HOME", None; "CLAUDE_CONFIG_DIR", Some "";
                          "XDG_CONFIG_HOME", None] in
-  check (list (option string)) "an empty CLAUDE_CONFIG_DIR is unset"
+  check (list (option row)) "an empty CLAUDE_CONFIG_DIR is unset"
     [ Some (snd (read "claude-inherited" "inherited@example.com")) ]
     [ List.assoc_opt "claude-inherited" rows ])
 
 let email_batch_provider ~home id =
-  let config = inventory_config ~account_home:home ~oauth_file:(Filename.concat home "oauth.json") in
+  let config = accounts_config ~account_home:home ~oauth_file:(Filename.concat home "oauth.json") in
   match Runtime_schema.provider_of_id config "claude-selected" with
   | Some provider -> {provider with Runtime_schema.id}
   | None -> fail "selected account missing"
@@ -357,16 +358,12 @@ let plan_labels_ride_with_the_email () = fixture (fun directory _ ->
   write_codex_claims {|{"email":"codex@example.com","https://api.openai.com/auth":{"chatgpt_plan_type":"team"}}|};
   let claude = email_batch_provider ~home:claude_home "claude" in
   let codex = {(email_batch_provider ~home:codex_home "codex") with Runtime_schema.api_format=Codex_app_server_runtime} in
-  let account_of = function
-    | `Assoc fields ->
-      (match List.assoc_opt "state" fields, List.assoc_opt "email" fields, List.assoc_opt "plan" fields with
-       | Some (`String "read"), Some (`String email), Some (`List labels) ->
-         email, List.map (function `String label -> label | _ -> fail "plan label is not text") labels
-       | _ -> fail "expected a read account with an email and plan list")
-    | _ -> fail "row is not an object" in
+  let account_of (row : _ Email.observation) = match row.email with
+    | Ok (account : Email.account) -> Email.to_string account.email, account.plan
+    | Error missing -> fail (Email.missing_to_string missing) in
   let check_accounts claude_plan codex_plan =
-    match Email.providers_json [claude;codex] with
-    | `List [claude_row;codex_row] ->
+    match Email.observe_providers ~read:Email.read_account [claude;codex] with
+    | [claude_row;codex_row] ->
       check (pair string (list string)) "Claude account"
         ("claude@example.com", claude_plan) (account_of claude_row);
       check (pair string (list string)) "Codex account"
@@ -398,10 +395,7 @@ let shared_login_observation_and_rotation () = fixture (fun directory _ ->
   let observations = Email.observe_providers ~read providers in
   check int "next response rereads the selected source" 2 !calls;
   check (list (pair string string)) "rotation is visible on the next observation"
-    ["first","after@example.com";"second","after@example.com"] (email_batch_addresses observations);
-  match Email.providers_json providers with
-  | `List rows -> check int "public inventory keeps both integration rows" 2 (List.length rows)
-  | _ -> fail "public inventory is not a row list")
+    ["first","after@example.com";"second","after@example.com"] (email_batch_addresses observations))
 
 let failed_login_sharing_and_independent_sources () = fixture (fun directory _ ->
   let home = Filename.concat directory "malformed-login" in
@@ -480,7 +474,7 @@ let cancelled_login_observation_never_retries () = fixture (fun directory _ ->
   let exception Observation_cancelled in
   (match Email.observe_providers ~read:(fun _ -> incr calls;
       raise (Eio.Cancel.Cancelled Observation_cancelled)) [provider;alias] with
-   | _ -> fail "cancelled source became inventory rows"
+   | _ -> fail "cancelled source became rows"
    | exception Eio.Cancel.Cancelled Observation_cancelled -> ());
   check int "cancellation cannot retry the reader for an alias" 1 !calls)
 
@@ -541,6 +535,6 @@ let () = run "setup account references" ["private account",[
   test_case "native home scoped reference" `Quick native_home_scope;
   test_case "client login files report the account email" `Quick client_login_files;
   test_case "two homes of one login are told apart from two logins" `Quick one_login_in_two_homes;
-  test_case "setup inventory reads every account's login file" `Quick live_login_emails;
+  test_case "every account's login file is read" `Quick live_login_emails;
   test_case "settled login file cache hits and invalidates on rotation or error" `Quick
     settled_login_cache_hit_and_invalidation]]

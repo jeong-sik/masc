@@ -70,8 +70,10 @@ type operator_refusal = Inherited_home | Unsupported_connection
 
 val operator_account :
   declared:Runtime_schema.provider option -> client -> (account, operator_refusal) result
-(** Decide where an operator login may write. The setup inventory projects
-    this decision without exposing the selected account's directory. *)
+(** Where an operator's login writes: the account of a provider runtime.toml
+    declares, or without one a new account of the client. [Inherited_home] is a
+    provider that declares no home of its own, and [Unsupported_connection] one
+    that does not run on the login its client keeps. *)
 
 val terminal_sign_in : Runtime_schema.provider -> string option
 (** The {!terminal_command} of an account masc opens no login window for:
@@ -111,21 +113,6 @@ val environment : t -> (string array, string) result
     link whose approval returns to a port of that machine, so an approval
     there signs the approver's account in to the home of the login. *)
 val is_pty : t -> bool
-type home_account =
-  | Signed_in
-  | Not_signed_in of string
-(** What a native client answered about the account on a home: one it runs
-    on, or none, with what the client reported instead. *)
-
-val observe_home : mgr:_ Eio.Process.mgr -> clock:_ Eio.Time.clock ->
-  cwd:Eio.Fs.dir_ty Eio.Path.t -> cli_path:string ->
-  account_request:Runtime_account_access.request -> native -> account_home:string ->
-  (home_account, string) result
-(** What {!observe} asks a native client, on an account home with no login
-    running. A client that reports no account, or only an account it does not
-    sign in to on the home (a provider-managed Codex, a third-party Claude),
-    answers [Not_signed_in]. [Error] is a client that could not be asked:
-    access refused, not started, or no answer the server reads. *)
 val observe : mgr:_ Eio.Process.mgr -> clock:_ Eio.Time.clock ->
   cwd:Eio.Fs.dir_ty Eio.Path.t -> cli_path:string ->
   account_request:Runtime_account_access.request -> t -> (observation, string) result

@@ -1,9 +1,8 @@
 (* Asking a provider for its own usage windows without a model turn. See the
    [.mli]. *)
 
-(* The same bound [masc runtime-probe] gives an account admission: the Codex
-   read is initialize, account/read and one request, with no model work. An
-   HTTP read is one GET under the same bound. *)
+(* The Codex read is initialize, account/read and one request, with no model
+   work. An HTTP read is one GET under the same bound. *)
 let read_timeout_s = 20.0
 
 let codex_config (exec : Runtime_execution.codex_app_server) =

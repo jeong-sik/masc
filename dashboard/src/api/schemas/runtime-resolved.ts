@@ -1,10 +1,9 @@
 // Resolved runtime schema — schema-at-boundary for `GET /api/v1/runtime/resolved`.
 //
 // Bugs #14/#15/#36: the dashboard previously derived "what runtime/model is
-// applied" from divergent projections (a raw runtime.toml re-parse, the
-// assignments-only Query.runtimeDefaults listing, and a
-// hand-rolled fallback that faked runtime-provider catalog fields from that
-// listing). This is the single resolved document instead: effective
+// applied" from divergent projections (a raw runtime.toml re-parse, an
+// assignments-only listing, and a hand-rolled fallback that faked
+// runtime-provider catalog fields from that listing). This is the single resolved document instead: effective
 // max-context plus the declaration scope or capability provenance that
 // produced it (see lib/runtime/runtime.mli `resolve_max_context_of_runtime`),
 // every configured lane, and the full keeper fleet joined against

@@ -79,10 +79,9 @@ type dataset =
           agent record's row ({!Workspace_agent_record}) or a purge. Keeper
           registry rows change with [keeper_row_changed] instead. *)
   | Account_emails
-      (** The account emails a server-run login's rewritten credentials hold,
-          read by the setup account-emails route the Metrics and Config
-          models panes draw. A login run in a terminal has no writer here
-          and is not announced. *)
+      (** The account emails a server-run login's rewritten credentials hold.
+          A login run in a terminal has no writer here and is not
+          announced. *)
   | Provider_usage
       (** A provider usage report was recorded: the windows of
           [GET /api/v1/runtime/accounts] and the points of

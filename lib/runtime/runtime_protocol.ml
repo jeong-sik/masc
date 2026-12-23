@@ -121,6 +121,3 @@ let resolve protocol =
   | Some declaration -> Ok (declaration.protocol, declaration.api_format)
   | None -> Error (unknown_protocol_error protocol)
 ;;
-
-let api_format_of_protocol protocol = Result.map snd (resolve protocol)
-;;

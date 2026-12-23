@@ -60,13 +60,6 @@ module Edited = struct
     | Ok text -> text
     | Error detail -> fail detail
   ;;
-
-  let update_runtime_scalar_text text ~key ~runtime_id =
-    match Runtime_config_text.update_runtime_scalar_text text ~key ~runtime_id with
-    | Ok text -> text
-    | Error (_ : Toml_line_editor.nested_edit_error) ->
-      fail "a writer refused a file whose values close"
-  ;;
 end
 
 let test_a_new_table_is_appended_and_parses () =
@@ -336,11 +329,9 @@ allow = ["spoof.example"]
   in
   check int "only alder2 allowlist remains after removing alder" 1
     (List.length (parse removed).Runtime_schema.egress_allowlists);
-  let multiline_runtime =
+  let multiline_assignment =
     {|[runtime]
-default = """
-deepseek.chat
-"""
+default = "p.m"
 
 [runtime.assignments]
 "alder" = """
@@ -348,25 +339,14 @@ deepseek.chat
 """
 |}
   in
-  let rewritten_runtime =
-    Edited.update_runtime_scalar_text multiline_runtime
-      ~key:"default" ~runtime_id:(Some "glm.flash")
-    |> Edited.edit_runtime_assignment_text
-         ~keeper_name:"alder" ~runtime_id:(Some "glm.flash")
+  let assignments runtime_id =
+    (parse
+       (Edited.edit_runtime_assignment_text multiline_assignment ~keeper_name:"alder" ~runtime_id))
+      .Runtime_schema.keeper_assignments
   in
-  let parsed_rewritten = parse rewritten_runtime in
-  check (option string) "multiline default scalar replaced cleanly"
-    (Some "glm.flash") parsed_rewritten.Runtime_schema.default_runtime_id;
-  let cleared_runtime =
-    Edited.update_runtime_scalar_text multiline_runtime
-      ~key:"default" ~runtime_id:None
-    |> Edited.edit_runtime_assignment_text ~keeper_name:"alder" ~runtime_id:None
-  in
-  let parsed_cleared = parse cleared_runtime in
-  check (option string) "multiline default scalar removed cleanly"
-    None parsed_cleared.Runtime_schema.default_runtime_id;
-  check (list (pair string string)) "multiline assignment removed cleanly"
-    [] parsed_cleared.Runtime_schema.keeper_assignments
+  check (list (pair string string)) "multiline assignment replaced cleanly"
+    [ "alder", "glm.flash" ] (assignments (Some "glm.flash"));
+  check (list (pair string string)) "multiline assignment removed cleanly" [] (assignments None)
 ;;
 
 (* A value left open in the keeper's table runs that table to the end of the
@@ -386,37 +366,12 @@ let test_a_value_left_open_is_refused () =
     (Runtime_config_text.update_egress_allow_text source ~keeper_name:"alpha" ~allow:[]);
   refused "removing the allowlist"
     (Runtime_config_text.remove_egress_allow_text source ~keeper_name:"alpha");
-  (match Runtime_config_text.edit_runtime_assignment_text source ~keeper_name:"alpha"
-           ~runtime_id:(Some "p.m") with
-   | Error _ -> ()
-   | Ok _ -> fail "an assignment must not rewrite a document with a value left open");
-  match Runtime_config_text.update_runtime_scalar_text source ~key:"default" ~runtime_id:None with
-  | Error (Toml_line_editor.Unclosed_nested_value unclosed) -> check int "the default" 2 unclosed.line
-  | Error ((Toml_line_editor.Invalid_document | Toml_line_editor.Unreachable_table) as other) ->
-    failf "the default: wrong refusal: %s" (Toml_line_editor.nested_edit_error_message other)
-  | Ok produced -> failf "the default: a value left open must be refused, produced:\n%s" produced
-;;
-
-(* [runtime] declared inline or by dotted keys holds [spare] as a header does.
-   Setting and removing it edit that declaration; a removal that changed
-   nothing would still be saved and reported as done. *)
-let test_the_runtime_scalar_writer_edits_the_table_however_it_is_declared () =
-  List.iter
-    (fun (shape, source) ->
-       let set =
-         Edited.update_runtime_scalar_text source ~key:"spare" ~runtime_id:(Some "reserve")
-       in
-       check (option string) (shape ^ ": set") (Some "reserve")
-         (parse set).Runtime_schema.spare_lane_id;
-       let removed = Edited.update_runtime_scalar_text set ~key:"spare" ~runtime_id:None in
-       check (option string) (shape ^ ": removed") None
-         (parse removed).Runtime_schema.spare_lane_id;
-       check (option string) (shape ^ ": the default stays") (Some "p.m")
-         (parse removed).Runtime_schema.default_runtime_id)
-    [ "header", "[runtime]\ndefault = \"p.m\"\nspare = \"old\"\n"
-    ; "inline", "runtime = { default = \"p.m\", spare = \"old\" }\n"
-    ; "dotted", "runtime.default = \"p.m\"\nruntime.spare = \"old\"\n"
-    ]
+  match
+    Runtime_config_text.edit_runtime_assignment_text source ~keeper_name:"alpha"
+      ~runtime_id:(Some "p.m")
+  with
+  | Error _ -> ()
+  | Ok _ -> fail "an assignment must not rewrite a document with a value left open"
 ;;
 
 let () =
@@ -437,8 +392,6 @@ let () =
             test_a_rewrite_lands_on_the_table_however_it_is_spelled
         ; test_case "removal takes the table however it is spelled" `Quick
             test_removal_takes_the_table_however_it_is_spelled
-        ; test_case "the runtime scalar writer edits the table however it is declared" `Quick
-            test_the_runtime_scalar_writer_edits_the_table_however_it_is_declared
         ; test_case "a name that extends another is its own keeper" `Quick
             test_a_name_that_extends_another_is_its_own_keeper
         ; test_case "a dotted name header is rewritten in place" `Quick

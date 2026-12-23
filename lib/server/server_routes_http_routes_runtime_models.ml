@@ -161,6 +161,7 @@ let check ~sw ~clock state request reqd body =
         | Written | Closed | Stalled -> ()))
 ;;
 
+let models_path = "/api/v1/runtime/models"
 let accounts_path = "/api/v1/runtime/models/accounts"
 let listed_path = "/api/v1/runtime/models/listed"
 let check_path = "/api/v1/runtime/models/check"
@@ -175,7 +176,7 @@ let add_routes ~sw ~clock router =
            respond request reqd (answer state agent_name body)))
   in
   router
-  |> post "/api/v1/runtime/models" save
+  |> post models_path save
   |> post accounts_path connect
   |> post "/api/v1/runtime/models/logins/remove" remove_login
   |> post listed_path models_listed

@@ -2,15 +2,11 @@ type config_unread = Unreadable of string | Unparsable of Runtime_toml.parse_err
 type error = Invalid_request | Configuration_unavailable of config_unread | Unsupported_connection
   | Executable_path_unavailable of Runtime_official_cli_install.path_error
 let error_message = function
-  | Invalid_request -> "Choose one integration of the setup inventory."
+  | Invalid_request -> "runtime.toml declares no account of this id."
   | Configuration_unavailable (Unreadable _ | Unparsable _) -> "The workspace configuration could not be read."
   | Unsupported_connection -> "This integration does not use this kind of account."
   | Executable_path_unavailable error -> Runtime_official_cli_install.path_error_message error
 open Result.Syntax
-let text = function
-  | Some value when value<>"" && String.trim value=value
-    && not (String.exists (function '\000'..'\031'|'\127' -> true | _ -> false) value) -> Ok value
-  | _ -> Error Invalid_request
 let config_path ~base_path =
   Filename.concat (Filename.concat (Common.masc_dir_from_base_path ~base_path) "config") Config_dir_resolver.runtime_toml_filename
 (* The person routes answer only error_message, and two callers keep only
@@ -100,41 +96,24 @@ type login_target = {
   spawn_path : string;
 }
 
-let login_declaration (row : Runtime_wizard_inventory.integration) =
-  let* _protocol = text row.protocol in
-  let* client =
-    match Option.bind row.choice Runtime_setup_login_client.of_choice with
-    | None -> Error Unsupported_connection
-    | Some client -> Ok client
-  in
-  let+ command = text row.command in
-  client, command
+let declared_provider config ~integration_id =
+  Runtime_schema.provider_of_id config integration_id
+  |> Option.to_result ~none:Invalid_request
 
-let integration_of_config config ~integration_id =
-  let rows = Runtime_wizard_inventory.integrations config in
-  let named (row : Runtime_wizard_inventory.integration) = String.equal row.id integration_id in
-  match List.filter named rows with
-  | [row] -> Ok row
-  | [] | _ :: _ :: _ -> Error Invalid_request
+(* The client that signs in to a declared account, under the command the
+   account runs. *)
+let client_of_provider (provider : Runtime_schema.provider) =
+  match
+    ( Runtime_setup_login_client.of_service (Runtime_schema.service_of_provider provider)
+    , provider.transport )
+  with
+  | Some client, Cli command -> Ok (client, command)
+  | Some _, Http _ | None, (Cli _ | Http _) -> Error Unsupported_connection
 
 (* A person binds their own account to a provider template. The client's
    identity survives even when operator sign-in cannot update that file. *)
 let login_declaration_of_config config ~integration_id =
-  let* row = integration_of_config config ~integration_id in
-  login_declaration row
-
-(* The inventory row a login makes a new account of [native] through: a
-   Codex or Claude Code row no provider of runtime.toml declares, first in
-   the inventory's order. *)
-let client_row_of_config config (native : Runtime_setup_login_client.native) =
-  let client = Runtime_setup_login_client.native_client native in
-  let logs_in_to_a_new_home (row : Runtime_wizard_inventory.integration) =
-    row.host_login = Add_account
-    && Option.bind row.choice Runtime_setup_login_client.of_choice = Some client
-  in
-  Runtime_wizard_inventory.integrations config
-  |> List.find_opt logs_in_to_a_new_home
-  |> Option.map (fun (row : Runtime_wizard_inventory.integration) -> row.id)
+  Result.bind (declared_provider config ~integration_id) client_of_provider
 
 let resolve_login_target client ~command =
   let install_client = Runtime_setup_login_client.installation client in
@@ -152,8 +131,10 @@ let login_target_of_service service =
     resolve_login_target client ~command:(Runtime_official_cli_install.name installed)
 
 let login_target_of_config config ~integration_id =
-  let* row = integration_of_config config ~integration_id in
-  if not row.official_login then Error Unsupported_connection
-  else
-    let* client, command = login_declaration row in
-    resolve_login_target client ~command
+  let* provider = declared_provider config ~integration_id in
+  let* client, command = client_of_provider provider in
+  match Runtime_setup_login_client.operator_account ~declared:(Some provider) client with
+  | Error Runtime_setup_login_client.Unsupported_connection -> Error Unsupported_connection
+  (* The caller says why an account that states no home cannot be signed in to. *)
+  | Error Runtime_setup_login_client.Inherited_home
+  | Ok (New_home | Declared_home _ | Host_store) -> resolve_login_target client ~command

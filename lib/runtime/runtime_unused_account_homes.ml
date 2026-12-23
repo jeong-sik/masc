@@ -14,10 +14,6 @@ type entry =
 let clients = [ Layout.Codex_home; Layout.Claude_home ]
 let client_to_string = Layout.client_dir
 
-let client_of_string name =
-  List.find_opt (fun client -> String.equal (Layout.client_dir client) name) clients
-;;
-
 (* An account that names no home runs on the one its client inherits from the
    environment of this server. *)
 let declared (config : Runtime_schema.config) =

@@ -49,14 +49,36 @@ let select_env key =
     candidates
   |> Option.value ~default:(key, "")
 
-let current_quota_scope ~provider_id credential =
-  let reference =
-    match credential with
-    | Some (Runtime_schema.Env key) ->
-      Some (Runtime_schema.Env (fst (select_env key)))
-    | Some (Runtime_schema.File _ | Runtime_schema.Inline _) | None -> credential
-  in
-  Runtime_quota_window.scope_of_credential ~provider_id reference
+let account_scope (provider : Runtime_schema.provider) =
+  let native home scope = Option.bind home (fun home ->
+    match Runtime_account_home.of_string home with
+    | Ok home -> Some (scope home) | Error _ -> None) in
+  match provider.api_format with
+  | Codex_app_server_runtime ->
+      native (Runtime_official_account.resolve_home ~client:Codex ~declaration:provider.account_home
+        |> Result.to_option)
+        (fun home -> Runtime_quota_window.scope_of_codex_home (Some home))
+  | Claude_code_runtime ->
+      let key_file =
+        match provider.credentials with
+        | Some (Runtime_schema.File path) -> Some path
+        | None | Some (Runtime_schema.Env _ | Runtime_schema.Inline _) -> None
+      in
+      native (Runtime_official_account.resolve_home ~client:Claude_code ~declaration:provider.account_home
+        |> Result.to_option)
+        (fun home -> Runtime_account_access.claude_quota_scope_of_location ~home ~key_file)
+  | Acp_runtime ->
+      (match provider.credentials with
+       | Some (Runtime_schema.File _) ->
+           Some (Runtime_quota_window.scope_of_credential ~provider_id:provider.id provider.credentials)
+       | Some (Env _ | Inline _) | None ->
+           Some
+             (match provider.acp with
+              | Some opts ->
+                Runtime_quota_window.scope_of_acp_client ~driver:opts.driver ~strip_env:opts.strip_env
+              | None ->
+                Runtime_quota_window.scope_of_provider_row ~provider_id:provider.id))
+  | Chat_completions_api | Messages_api | Ollama_api | Gemini_api | Vertex_gemini_api -> None
 
 let materialize ~provider_id ~requires_api_key ~credential =
   let complete ?unread api_key requirement reference =

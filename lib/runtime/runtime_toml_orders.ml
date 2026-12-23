@@ -609,17 +609,6 @@ let call_or_refuse ~providers place steps =
        ~none:(error (place_path place) (nobody_answers (List.map service_of steps)))
 ;;
 
-let unanswered_jobs (config : Schema.config) =
-  let unanswered job =
-    match Schema.models_of_job job with
-    | Steps steps -> Option.is_none (first_call ~providers:config.providers steps)
-    | Runtime_ids _ | No_model -> false
-  in
-  List.filter
-    (fun (job : Schema.exact_output_lane_decl) -> job.enabled && unanswered job)
-    config.exact_output_lane_decls
-;;
-
 let expand_order ~providers ~expand_steps made { id; steps; max_context } =
   let* made, steps = expand_steps ~window:max_context made steps in
   let* (_ : Schema.step_call) = call_or_refuse ~providers (Order id) steps in

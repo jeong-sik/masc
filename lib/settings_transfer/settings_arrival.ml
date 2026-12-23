@@ -1,0 +1,235 @@
+module Editor = Toml_line_editor
+module Table = Runtime_toml_namespace
+
+type change =
+  | Patch_enabled of bool
+  | Activation_mode of Keeper_activation_mode.t option
+  | Goals_dropped of string list
+  | Tables_of_this_server of string list
+
+type t =
+  { text : string
+  ; changes : change list
+  }
+
+let ( let* ) = Result.bind
+
+(* Every table is named, so a new one has to be put on a side here. The tuning
+   tables of a connector travel: they say how long to wait, not whom to be. *)
+let namespace_stays = function
+  | Table.Transport
+  | Table.Otel
+  | Table.Graphql_hive
+  | Table.Slack
+  | Table.Discord
+  | Table.Telegram
+  | Table.Imessage -> true
+  | Table.Providers
+  | Table.Models
+  | Table.Media_readers
+  | Table.Model_sets
+  | Table.Runtime
+  | Table.Exec
+  | Table.Egress
+  | Table.Lsp
+  | Table.Typesafeai
+  | Table.Skills
+  | Table.Fusion
+  | Table.Keeper_readers
+  | Table.Voice
+  | Table.Tui
+  | Table.Repositories
+  | Table.Browser
+  | Table.Machines
+  | Table.Memory_os
+  | Table.Keeper_settings
+  | Table.Bootstrap
+  | Table.Reactive
+  | Table.Autonomous
+  | Table.Heartbeat
+  | Table.Wire_capture
+  | Table.Debug
+  | Table.Turn
+  | Table.Supervisor
+  | Table.Metrics
+  | Table.Wiki_contents
+  | Table.Vision
+  | Table.Generated_media
+  | Table.Peer_artifact
+  | Table.Result_filter
+  | Table.Attachments
+  | Table.Maintenance
+  | Table.Operator
+  | Table.Host_pressure
+  | Table.Sandbox
+  | Table.Web_search
+  | Table.Dashboard
+  | Table.Lane_addons
+  | Table.Session
+  | Table.Shutdown
+  | Table.Voice_bridge
+  | Table.Board
+  | Table.Process_memory_log
+  | Table.Official_clients
+  | Table.Slack_socket
+  | Table.Discord_files
+  | Table.Slack_files
+  | Table.Slack_events
+  | Table.Slack_caches
+  | Table.Patch_walks -> false
+;;
+
+(* [one_password] is read by its own leaf and is not a namespace table. *)
+let is_one_password name =
+  String.starts_with ~prefix:(name ^ ".") Env_config_secret_refs.op_toml_key
+;;
+
+let table_stays name =
+  is_one_password name
+  ||
+  match Table.of_key name with
+  | Some table -> namespace_stays table
+  | None -> false
+;;
+
+type section =
+  { table : string option  (** The top-level table; [None] above the first header. *)
+  ; lines : string list
+  }
+
+let sections content =
+  let* lines, (_ : bool) =
+    Editor.readable_lines content |> Result.map_error Editor.refusal_message
+  in
+  let close { table; lines } = { table; lines = List.rev lines } in
+  let current, closed =
+    List.fold_left2
+      (fun (current, closed) line structural ->
+        let continued = { current with lines = line :: current.lines }, closed in
+        match if structural then Editor.header_of_line line else None with
+        | Some (Editor.Table (table :: _) | Editor.Table_array (table :: _)) ->
+          { table = Some table; lines = [ line ] }, close current :: closed
+        | Some (Editor.Table [] | Editor.Table_array []) | None -> continued)
+      ({ table = None; lines = [] }, [])
+      lines
+      (Editor.structural_lines lines)
+  in
+  Ok (List.rev (close current :: closed))
+;;
+
+let section_stays section = Option.fold ~none:false ~some:table_stays section.table
+
+let top_level content =
+  let* document = Otoml_strings.parse content in
+  match document with
+  | Otoml.TomlTable entries -> Ok entries
+  | Otoml.TomlInlineTable _
+  | Otoml.TomlTableArray _
+  | Otoml.TomlArray _
+  | Otoml.TomlString _
+  | Otoml.TomlInteger _
+  | Otoml.TomlFloat _
+  | Otoml.TomlBoolean _
+  | Otoml.TomlOffsetDateTime _
+  | Otoml.TomlLocalDateTime _
+  | Otoml.TomlLocalDate _
+  | Otoml.TomlLocalTime _ -> Error "the document is not a TOML table"
+;;
+
+let by_key entries = List.sort (fun (left, _) (right, _) -> String.compare left right) entries
+
+let runtime ~here incoming =
+  let here = Option.value here ~default:"" in
+  let* incoming_sections = sections incoming in
+  let* here_sections = sections here in
+  let travels = List.filter (fun section -> not (section_stays section)) incoming_sections in
+  let stays = List.filter section_stays here_sections in
+  let text =
+    Editor.join_lines
+      (List.concat_map (fun section -> section.lines) (travels @ stays))
+      ~trailing_newline:true
+  in
+  let* incoming_values = top_level incoming in
+  let* here_values = top_level here in
+  let* written = top_level text in
+  let entry_stays (name, _) = table_stays name in
+  let own_incoming, travelling = List.partition entry_stays incoming_values in
+  let own_here = List.filter entry_stays here_values in
+  (* The sections were chosen by their headers. A table also written as a
+     dotted key or an inline value shows up here as a difference. *)
+  if by_key written <> by_key (travelling @ own_here)
+  then
+    Error
+      "a table that belongs to each server is written outside a [section] of its own, so it \
+       cannot be told apart"
+  else (
+    let replaced = by_key own_incoming <> by_key own_here in
+    let names = List.sort_uniq String.compare (List.map fst (own_incoming @ own_here)) in
+    Ok { text; changes = (if replaced then [ Tables_of_this_server names ] else []) })
+;;
+
+let activation_mode_key = "activation_mode"
+
+let keeper ~here ~registered ~name incoming =
+  let* declared =
+    Keeper_types_profile.materialization_defaults_of_content ~path:name incoming
+    |> Result.map_error Keeper_types_profile.keeper_toml_load_error_to_string
+  in
+  let* () =
+    if Person_keeper_declaration.written_for_a_person incoming
+    then Error "it was written for a person's Keeper"
+    else Ok ()
+  in
+  let declared = declared.activation_mode in
+  let mode =
+    match here with
+    | Some mode -> mode
+    | None -> if registered then Some Keeper_activation_mode.Manual else declared
+  in
+  if mode = declared
+  then Ok { text = incoming; changes = [] }
+  else (
+    let edit =
+      match mode with
+      | None -> Keeper_toml_loader.Remove
+      | Some mode ->
+        Keeper_toml_loader.Set
+          (Keeper_toml_loader.Toml_string (Keeper_activation_mode.to_string mode))
+    in
+    let* text =
+      Keeper_toml_loader.edit_keeper_fields_in_content incoming [ activation_mode_key, edit ]
+    in
+    Ok { text; changes = [ Activation_mode mode ] })
+;;
+
+let patch ~here ~id incoming =
+  let* patch =
+    Patchbay_toml.parse_stored ~id incoming
+    |> Result.map_error Patchbay_toml.parse_error_to_string
+  in
+  let* () =
+    match patch.authority with
+    | Patchbay_toml.Owned (_ : Patchbay_toml.Owner.t) -> Error "it is a person's patch"
+    | Patchbay_toml.Operator_authority | Patchbay_toml.Shared -> Ok ()
+  in
+  let enabled = Option.value here ~default:false in
+  Ok
+    { text = Patchbay_toml.to_toml_string { patch with enabled }
+    ; changes = (if enabled = patch.enabled then [] else [ Patch_enabled enabled ])
+    }
+;;
+
+let group ~known_goal ~id incoming =
+  let* group =
+    Keeper_group_config.parse_toml ~id incoming
+    |> Result.map_error Keeper_group_config.read_error_to_string
+  in
+  let goals, dropped = List.partition known_goal group.goals in
+  Ok
+    { text = Keeper_group_config.to_toml_string { group with goals }
+    ; changes =
+        (match dropped with
+         | [] -> []
+         | _ :: _ -> [ Goals_dropped dropped ])
+    }
+;;

@@ -121,8 +121,13 @@
  (libraries masc_test_deps))
 
 (test
- (name test_server_settings_capture)
- (modules test_server_settings_capture)
+ (name test_settings_arrival)
+ (modules test_settings_arrival)
+ (libraries masc_test_deps masc.patchbay masc.patchbay_stage))
+
+(test
+ (name test_server_settings_transfer)
+ (modules test_server_settings_transfer)
  (libraries masc_test_deps))
 
 (test

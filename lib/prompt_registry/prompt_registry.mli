@@ -192,6 +192,10 @@ val render_resolved_prompt_template
 
 (** {1 Override lifecycle} *)
 
+val saved_override_text : string -> string -> (string, string) result
+(** The text {!set_override_persisted} would keep for this key and value, or
+    why it would refuse them. Writes nothing. *)
+
 val set_override : string -> string -> (unit, string) result
 (** Validates and installs an override.  Rejects invalid
     keys, empty values, and

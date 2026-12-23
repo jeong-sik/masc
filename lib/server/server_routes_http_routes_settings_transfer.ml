@@ -1,6 +1,7 @@
 module Http = Http_server_eio
 module Item = Settings_item
 module Capture = Server_settings_capture
+module Plan = Server_settings_plan
 
 let ( let* ) = Result.bind
 
@@ -78,6 +79,70 @@ let requested_items body =
   | _ -> Error "expected one field, items, with at least one item"
 ;;
 
+let change_to_yojson = function
+  | Settings_arrival.Patch_enabled enabled ->
+    `Assoc [ "kind", `String "patch_enabled"; "enabled", `Bool enabled ]
+  | Settings_arrival.Activation_mode mode ->
+    `Assoc
+      [ "kind", `String "activation_mode"
+      ; "mode", Option.fold ~none:`Null ~some:Keeper_activation_mode.to_yojson mode
+      ]
+  | Settings_arrival.Goals_dropped goals ->
+    `Assoc
+      [ "kind", `String "goals_dropped"
+      ; "goals", `List (List.map (fun goal -> `String goal) goals)
+      ]
+  | Settings_arrival.Tables_of_this_server tables ->
+    `Assoc
+      [ "kind", `String "tables_of_this_server"
+      ; "tables", `List (List.map (fun table -> `String table) tables)
+      ]
+;;
+
+let note_to_yojson = function
+  | Plan.Needs_group group ->
+    `Assoc [ "kind", `String "needs_group"; "group", `String group ]
+  | Plan.Needs_services services ->
+    `Assoc
+      [ "kind", `String "needs_services"
+      ; "services", `List (List.map (fun service -> `String service) services)
+      ]
+  | Plan.Allows_every_tool -> `Assoc [ "kind", `String "allows_every_tool" ]
+  | Plan.Everyone_reads_transcripts -> `Assoc [ "kind", `String "everyone_reads_transcripts" ]
+  | Plan.Approval_rules_off -> `Assoc [ "kind", `String "approval_rules_off" ]
+;;
+
+let standing_to_yojson = function
+  | Plan.Add -> `Assoc [ "kind", `String "add" ]
+  | Plan.Same -> `Assoc [ "kind", `String "same" ]
+  | Plan.Change { diff } -> `Assoc [ "kind", `String "change"; "diff", `String diff ]
+  | Plan.Refused reason -> `Assoc [ "kind", `String "refused"; "reason", `String reason ]
+  | Plan.Not_importable_yet -> `Assoc [ "kind", `String "not_importable_yet" ]
+;;
+
+let plan_row_to_yojson (row : Plan.row) =
+  `Assoc
+    [ "item", `String (Item.to_string row.item)
+    ; "name", `String (Settings_bundle.Document_name.to_string row.name)
+    ; "standing", standing_to_yojson row.standing
+    ; "seen", Option.fold ~none:`Null ~some:(fun digest -> `String digest) row.seen
+    ; "changes", `List (List.map change_to_yojson row.changes)
+    ; "notes", `List (List.map note_to_yojson row.notes)
+    ]
+;;
+
+let plan_to_yojson rows =
+  `Assoc [ "ok", `Bool true; "rows", `List (List.map plan_row_to_yojson rows) ]
+;;
+
+let requested_bundle body =
+  match Yojson.Safe.from_string body with
+  | exception Yojson.Json_error _ -> Error "expected a JSON object"
+  | `Assoc [ ("bundle", json) ] ->
+    Settings_bundle.of_yojson json |> Result.map_error Settings_bundle.error_to_string
+  | _ -> Error "expected one field, bundle"
+;;
+
 (* The files are read on the I/O pool and the document is written out on the
    CPU pool, so neither holds up the other requests. *)
 let respond reqd read =
@@ -128,4 +193,15 @@ let add_routes router =
              |> Result.map (fun receipt -> receipt_to_yojson, receipt)
              |> Result.map_error (fun error ->
                error_status error, Capture.error_to_string error))))
+  |> Server_route.post
+       (Server_route.Token_permission Masc_domain.CanAdmin)
+       "/api/v1/settings/transfer/preview"
+       (fun state _agent _request reqd ->
+         let config = Mcp_server.workspace_config state in
+         Http.Request.read_body_async reqd (fun body ->
+           respond reqd (fun () ->
+             requested_bundle body
+             |> Result.map (fun bundle ->
+               plan_to_yojson, Plan.plan ~config ~bundled_skills:(bundled_skills ()) bundle)
+             |> Result.map_error (fun message -> `Bad_request, message))))
 ;;

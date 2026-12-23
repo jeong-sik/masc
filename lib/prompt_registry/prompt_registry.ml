@@ -905,6 +905,10 @@ let validated_override key value =
           template_variables = sorted_variables meta.template_variables;
         })
 
+let saved_override_text key value =
+  validated_override key value
+  |> Result.map (fun (entry : Prompt_override_persistence.entry) -> entry.value)
+
 (* An override the operator saved earlier, coming back from disk or from a
    preset. It is admitted when it still renders under the prompt's current
    contract, and its binding is kept as written: those fields record what

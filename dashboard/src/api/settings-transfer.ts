@@ -1,8 +1,9 @@
 /**
  * Moving settings between servers
  * (RFC a-servers-settings-move-in-one-file-and-arrive-switched-off):
- * what can go into the settings file (GET /api/v1/settings/transfer/items) and
- * the file itself (POST /api/v1/settings/transfer/export).
+ * what can go into the settings file (GET /api/v1/settings/transfer/items),
+ * the file itself (POST /api/v1/settings/transfer/export), and what a file
+ * would do on this server (POST /api/v1/settings/transfer/preview).
  */
 
 import { apiReadOnce } from '../core/transport'
@@ -62,6 +63,37 @@ export interface SettingsExport {
   readonly lockWarnings: readonly string[]
 }
 
+/** What an import would do with one document of the file. */
+export type Standing =
+  | { readonly kind: 'add' }
+  | { readonly kind: 'same' }
+  | { readonly kind: 'change'; readonly diff: string }
+  | { readonly kind: 'refused'; readonly reason: string }
+  | { readonly kind: 'not_importable_yet' }
+
+/** How the written document would differ from the one in the file. */
+export type ArrivalChange =
+  | { readonly kind: 'patch_enabled'; readonly enabled: boolean }
+  | { readonly kind: 'activation_mode'; readonly mode: string | null }
+  | { readonly kind: 'goals_dropped'; readonly goals: readonly string[] }
+  | { readonly kind: 'tables_of_this_server'; readonly tables: readonly string[] }
+
+/** What the operator should look at before taking the document. */
+export type PlanNote =
+  | { readonly kind: 'needs_group'; readonly group: string }
+  | { readonly kind: 'needs_services'; readonly services: readonly string[] }
+  | { readonly kind: 'allows_every_tool' }
+  | { readonly kind: 'everyone_reads_transcripts' }
+  | { readonly kind: 'approval_rules_off' }
+
+export interface PlanRow {
+  readonly item: SettingsItem
+  readonly name: string
+  readonly standing: Standing
+  readonly changes: readonly ArrivalChange[]
+  readonly notes: readonly PlanNote[]
+}
+
 function decodeText(raw: unknown, what: string): string {
   const text = asString(raw)
   if (text === undefined) throw new Error(`Expected ${what}`)
@@ -85,12 +117,16 @@ function decodeRound(raw: unknown): boolean {
   throw new Error('Expected the round of the item')
 }
 
+function decodeItemName(raw: unknown): SettingsItem {
+  const item = SETTINGS_ITEMS.find((known) => known === raw)
+  if (item === undefined) throw new Error('Expected a settings item this dashboard knows')
+  return item
+}
+
 function decodeItem(row: unknown): TransferItem {
   if (!isRecord(row) || typeof row.selected_by_default !== 'boolean') throw new Error('Expected a settings item')
-  const item = SETTINGS_ITEMS.find((known) => known === row.item)
-  if (item === undefined) throw new Error('Expected a settings item this dashboard knows')
   return {
-    item,
+    item: decodeItemName(row.item),
     selectedByDefault: row.selected_by_default,
     afterKeepersStart: decodeRound(row.round),
     holding: decodeHolding(row),
@@ -133,6 +169,73 @@ function decodeExport(raw: unknown): SettingsExport {
   }
 }
 
+const decodeTexts = (raw: unknown, what: string) => decodeList(raw, what, (row) => decodeText(row, what))
+
+function decodeStanding(raw: unknown): Standing {
+  if (!isRecord(raw)) throw new Error('Expected what an import would do')
+  switch (raw.kind) {
+    case 'add':
+    case 'same':
+    case 'not_importable_yet':
+      return { kind: raw.kind }
+    case 'change':
+      return { kind: raw.kind, diff: decodeText(raw.diff, 'a diff') }
+    case 'refused':
+      return { kind: raw.kind, reason: decodeText(raw.reason, 'why it is refused') }
+    default:
+      throw new Error('Expected a known answer for a document')
+  }
+}
+
+function decodeChange(raw: unknown): ArrivalChange {
+  if (!isRecord(raw)) throw new Error('Expected how the document changes')
+  switch (raw.kind) {
+    case 'patch_enabled':
+      if (typeof raw.enabled !== 'boolean') throw new Error('Expected whether the patch is on')
+      return { kind: raw.kind, enabled: raw.enabled }
+    case 'activation_mode':
+      return { kind: raw.kind, mode: raw.mode === null ? null : decodeText(raw.mode, 'a mode') }
+    case 'goals_dropped':
+      return { kind: raw.kind, goals: decodeTexts(raw.goals, 'Goal ids') }
+    case 'tables_of_this_server':
+      return { kind: raw.kind, tables: decodeTexts(raw.tables, 'table names') }
+    default:
+      throw new Error('Expected a known change of a document')
+  }
+}
+
+function decodeNote(raw: unknown): PlanNote {
+  if (!isRecord(raw)) throw new Error('Expected what to look at')
+  switch (raw.kind) {
+    case 'needs_group':
+      return { kind: raw.kind, group: decodeText(raw.group, 'a group') }
+    case 'needs_services':
+      return { kind: raw.kind, services: decodeTexts(raw.services, 'services') }
+    case 'allows_every_tool':
+    case 'everyone_reads_transcripts':
+    case 'approval_rules_off':
+      return { kind: raw.kind }
+    default:
+      throw new Error('Expected a known point to look at')
+  }
+}
+
+function decodePlanRow(row: unknown): PlanRow {
+  if (!isRecord(row)) throw new Error('Expected a row of the preview')
+  return {
+    item: decodeItemName(row.item),
+    name: decodeText(row.name, 'a document name'),
+    standing: decodeStanding(row.standing),
+    changes: decodeList(row.changes, 'the changes', decodeChange),
+    notes: decodeList(row.notes, 'the points to look at', decodeNote),
+  }
+}
+
+function decodePlan(raw: unknown): readonly PlanRow[] {
+  if (!isRecord(raw)) throw new Error('Expected the preview')
+  return decodeList(raw.rows, 'the rows of the preview', decodePlanRow)
+}
+
 export function loadTransferItems(signal?: AbortSignal) {
   return apiReadOnce<readonly TransferItem[]>(
     { method: 'GET', path: '/api/v1/settings/transfer/items', cache: 'no-store' },
@@ -144,5 +247,13 @@ export function exportSettings(items: readonly SettingsItem[], signal?: AbortSig
   return apiReadOnce<SettingsExport>(
     { method: 'POST', path: '/api/v1/settings/transfer/export', body: { items }, cache: 'no-store' },
     { decode: decodeExport, signal },
+  )
+}
+
+/** `bundle` is the settings file as it was read. The server judges it. */
+export function previewSettings(bundle: unknown, signal?: AbortSignal) {
+  return apiReadOnce<readonly PlanRow[]>(
+    { method: 'POST', path: '/api/v1/settings/transfer/preview', body: { bundle }, cache: 'no-store' },
+    { decode: decodePlan, signal },
   )
 }

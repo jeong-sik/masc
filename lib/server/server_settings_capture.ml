@@ -807,13 +807,30 @@ let capture ~config ~masc_version ~bundled_skills items =
     }
 ;;
 
+type here =
+  { documents : (string * string) list
+  ; persons_own : string list
+  }
+
+let read_here ~config ~bundled_skills item =
+  let* place = place ~config ~bundled_skills in
+  let* ({ documents; left_out; secret_places = _ } : reading) = read_item place item in
+  let persons_own =
+    List.filter_map
+      (fun ({ path; reason } : Bundle.left_out) ->
+        match reason with
+        | Bundle.Persons_own -> Some (Filename.basename path)
+        | Bundle.Not_recognized -> None)
+      left_out
+  in
+  Ok { documents; persons_own }
+;;
+
 let survey ~config ~bundled_skills =
-  let place = place ~config ~bundled_skills in
   List.map
     (fun item ->
       ( item
-      , let* place = place in
-        let* reading = read_item place item in
-        Ok (List.length reading.documents) ))
+      , read_here ~config ~bundled_skills item
+        |> Result.map (fun here -> List.length here.documents) ))
     Item.all
 ;;

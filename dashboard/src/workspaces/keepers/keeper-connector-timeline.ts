@@ -199,7 +199,13 @@ function timelineBody(props: ConnectedProps, target: ConnectorTimelineTarget | u
     case 'receipt':
       return isActivityId(target.id) ? html`<${ReceiptHistory} ...${props} key=${target.id} target=${target} />` : malformed('수발신 기록')
     case 'turn':
-      return target.from < target.until ? html`<${TimelineFeed} ...${props} requested=${target} />` : malformed('턴 기록')
+      if (!target.turnRef || !Number.isFinite(target.from) || !Number.isFinite(target.until)
+        || target.from < 0 || target.from >= target.until) return malformed('턴 기록')
+      if (personal && !props.readers.includes(target.keeper)) return html`<div className="kp-empty" role="alert">
+        현재 계정에서 이 Keeper의 턴을 확인할 수 없습니다.
+        <a href=${'#' + connectorTimelinePath(RECORDS, personal)}>내 타임라인으로</a>
+      </div>`
+      return html`<${TimelineFeed} key=${JSON.stringify(target)} ...${props} requested=${target} />`
     default:
       return html`<${TimelineFeed} ...${props} requested=${target} />`
   }
@@ -312,7 +318,10 @@ function TimelineFeed(props: ConnectedProps & { requested: ConnectorTimelineTarg
   const receipts = useMemo(() => external.entries
     .filter(entry => entry.keeper === null ? !personal : readers.has(entry.keeper))
     .map(receiptRow), [readers, personal, external.entries])
-  const [read, setRead] = useState<Request>(() => ({ scope: props.toolScope, sources: props.sources, limit: 50 }))
+  const [read, setRead] = useState<Request>(() => ({
+    scope: props.toolScope, sources: props.sources, limit: 50,
+    period: target?.kind === 'turn' ? target : undefined,
+  }))
   const [history, setHistory] = useState<HistoryRead | null>(null)
   // Discard detached results before rendering. An attachment change replaces
   // just the tool reader. A switch or turn update keeps the current window.
@@ -320,7 +329,10 @@ function TimelineFeed(props: ConnectedProps & { requested: ConnectorTimelineTarg
     setRead({ scope: props.toolScope, sources: props.sources, limit: read.limit, period: read.period })
     setHistory(null)
   }
-  const sources = read.sources
+  const sources = useMemo(() => {
+    const period = read.period
+    return period?.kind === 'turn' ? read.sources.filter(source => source.name === period.keeper) : read.sources
+  }, [read.sources, read.period])
   const current = history?.request === read ? history : null
   const pages = current?.pages
   const pageReader = current?.reader

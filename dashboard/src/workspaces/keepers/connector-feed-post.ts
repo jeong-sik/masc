@@ -23,6 +23,7 @@ import { ServiceMark } from './connector-timeline-event'
 const postFragment = graphql`
   fragment ConnectorFeedPost_turn on KeeperTurn {
     keeperName
+    turnRef
     openedAt
     closedAt
     callsUntil
@@ -105,7 +106,7 @@ export function FeedPost({ turn, now, personal, nameOf, onKeeper, lead, fresh, c
   /** What the post leads to, below its words. */
   readonly children?: ReactNode
 }) {
-  const { keeperName, openedAt, closedAt, callsUntil, outcome, services, closing } = useFragment(postFragment, turn)
+  const { keeperName, turnRef, openedAt, closedAt, callsUntil, outcome, services, closing } = useFragment(postFragment, turn)
   const name = nameOf(keeperName)
   const ending = endingOf(outcome)
   return html`
@@ -128,7 +129,7 @@ export function FeedPost({ turn, now, personal, nameOf, onKeeper, lead, fresh, c
               ${failed > 0 && html`<span className="cf-failed">실패 ${failed}번</span>`}
               ${held > 0 && html`<span>승인 요청 ${held}번</span>`}
             </span>`)}
-          <a href=${'#' + connectorTimelinePath({ kind: 'turn', keeper: keeperName, from: openedAt, until: callsUntil }, personal)}>기록</a>
+          <a href=${'#' + connectorTimelinePath({ kind: 'turn', keeper: keeperName, turnRef, from: openedAt, until: callsUntil }, personal)}>기록</a>
         </div>
       </div>
     </article>

@@ -1,4 +1,5 @@
 import { computed } from '@preact/signals-react'
+import { callWindowParams, readCallWindow, type TimelinePeriod } from './connector-call-window'
 import { graphql } from 'relay-runtime'
 import type {
   KeepersApiLinkedTasksQuery,
@@ -3957,11 +3958,11 @@ function decodeToolSource(raw: Record<string, unknown>): KeeperToolSource {
 
 export function fetchKeeperToolCallsApi(
   keeper: string, limit = 50, signal?: AbortSignal, scope: 'single' | 'workspace' = 'single',
-  period?: { readonly from: number; readonly until: number },
+  period?: TimelinePeriod,
 ): Promise<Result<KeeperToolCallsData, ApiError>> {
-  const bounds = period ? `&from=${period.from}&until=${period.until}` : ''
+  const query = new URLSearchParams({ limit: String(limit), ...callWindowParams(keeper, period) })
   return apiGet<KeeperToolCallsData>(
-    `/api/v1/keepers/${encodeURIComponent(keeper)}/tool-calls?limit=${limit}${bounds}`,
+    `/api/v1/keepers/${encodeURIComponent(keeper)}/tool-calls?${query}`,
     {
       signal,
       timeoutMs: DEFAULT_GET_TIMEOUT_MS,
@@ -4010,11 +4011,7 @@ export function fetchKeeperToolCallsApi(
             output: item.output,
           })
         }
-        // A server that does not read periods answers its recent list without
-        // a window. Those rows are not the period's.
-        const window = isRecord(rec.window) && typeof rec.window.truncated === 'boolean'
-          ? { truncated: rec.window.truncated } : undefined
-        if (period && !window) throw new Error('도구 호출 응답이 기간을 읽지 않았습니다.')
+        const window = readCallWindow(rec.window, period)
         return {
           keeper: asStr(rec.keeper) ?? keeper,
           count: asNum(rec.count) ?? entries.length,

@@ -114,7 +114,12 @@ let keeper_attention_fields ~read_approval_queue config (meta : Keeper_meta_cont
    here, so the two go by one meta within a snapshot. *)
 let stored_meta config name =
   Keeper_stored_meta.read config name ~read_file:(fun () ->
-    Keeper_meta_store.read_meta config name)
+    match Keeper_meta_store.read_meta_presence config name with
+    | Ok (Meta_present meta) -> Ok (Some meta)
+    | Ok Meta_absent -> Ok None
+    (* A file this binary does not decode is a Keeper it cannot show, not a
+       Keeper that was removed. *)
+    | Ok (Meta_not_current detail) | Error detail -> Error detail)
 ;;
 
 let effective_meta_with_profile_snapshot profile_snapshot (meta : Keeper_meta_contract.keeper_meta) =
@@ -475,15 +480,16 @@ let compute_snapshot ~actor ~view ~include_messages ~include_keepers (config : W
     else Ok []
   in
   let keeper_names = Result.value keeper_names_listing ~default:[] in
-  let profile_snapshot, (persistent_keeper_names, persistent_unread) =
+  let profile_snapshot, persistent_keeper_names =
     if initialized && include_keepers
     then (
-      let snapshot, persistent =
+      (* The [keepers] section names the Keepers whose metadata did not read. *)
+      let snapshot, (persistent, (_ : Keeper_snapshot_unread.t list)) =
         Keeper_meta_store.persistent_agent_names_with_profiles
           config ~read_meta:(stored_meta config)
       in
       Some snapshot, persistent)
-    else None, ([], [])
+    else None, []
   in
   (* The Board-attention status reads per named Keeper. With no list it has
    no name to read; the listing failure is reported once, in the [keepers]

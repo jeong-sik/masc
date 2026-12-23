@@ -2203,9 +2203,11 @@ describe('Proposal A+ Shell components', () => {
       authMethods: AUTH_METHODS,
     })
     const seenUrls: string[] = []
+    let digest: Record<string, unknown> = {}
     const fetchSpy = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       seenUrls.push(url)
+      if (url === '/api/v1/operator/digest') return hitlJson(digest)
       if (url.startsWith('/graphql?') && url.includes('runtimeDefaults')) {
         return hitlJson({
           data: {
@@ -2271,6 +2273,10 @@ describe('Proposal A+ Shell components', () => {
     expect(Boolean(adminDigestCmd.locked)).toBe(false)
     await adminDigestCmd.run()
     expect(seenUrls.filter((u) => u === '/api/v1/operator/digest')).toHaveLength(1)
+    // A digest that left something out is not a green answer.
+    digest = { health: 'ok', read_errors: ['Keeper roster', 'approval queue'] }
+    await adminDigestCmd.run()
+    expect(shellToasts.value.some((t) => t.tone === 'warning' && t.message.includes('읽지 못한 항목 2건'))).toBe(true)
 
     // Player cannot access operator/digest, PATs, runtime-defaults, or refreshPendingHitl
     seenUrls.length = 0

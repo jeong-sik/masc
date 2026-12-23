@@ -1076,10 +1076,17 @@ let test_an_unread_metadata_file_keeps_the_other_rows () =
     declare "readable-declaration";
     declare "unread-metadata";
     let broken = Keeper_types_profile.keeper_meta_path config "unread-metadata" in
-    (match Fs_compat.save_file_atomic broken "{" with
-     | Ok () -> ()
-     | Error detail -> Alcotest.fail detail);
-    let partial = current_keepers config in
+    let with_metadata content =
+      (match Fs_compat.save_file_atomic broken content with
+       | Ok () -> ()
+       | Error detail -> Alcotest.fail detail);
+      current_keepers config
+    in
+    Alcotest.(check (list (pair string string)))
+      "a file of another format is unread, not gone"
+      [ "unread-metadata", "meta_read_failed" ]
+      (unread_keepers (with_metadata "{}"));
+    let partial = with_metadata "{" in
     Alcotest.(check (list (pair string string)))
       "the unread Keeper is named" [ "unread-metadata", "meta_read_failed" ]
       (unread_keepers partial);

@@ -22,7 +22,7 @@ import type { LoginInput } from './sign-in'
 import { serviceOfAccount } from './step-to-ask'
 import { canTakeOut, losesWith, staysBehind } from './take-out'
 import { losesNothing, TakeOutAsk } from './take-out-ask'
-import { SeeOrders } from './to-orders'
+import { orderToSee, SeeOrders } from './to-orders'
 import { wayBackIn } from './way-back-in'
 
 /** `null` while there is no model to ask it for, or the account is gone. */
@@ -122,6 +122,7 @@ export function RowResult({ flow, row, state, account, label, connectable }: Row
     : null
   const plan = placeable && planFor(stored, placeable, picked)
   const loses = losesWith(stored, name, account.put)
+  const toSee = connected && kept ? orderToSee(stored, name, account.put) : null
   const staying = connected && kept ? staysBehind(stored, name, account.put) : null
   const isAskingBack = removal === 'asks' && !losesNothing(loses)
   const takeBack = () => { void flow.takeBack(row, loses) }
@@ -166,7 +167,7 @@ export function RowResult({ flow, row, state, account, label, connectable }: Row
             plan.kind === 'begin' ? say('첫 순서 만들기', 'Make the first order') : say('순서에 넣기', 'Put it into the order')
           }<//>`}
           ${account.put?.kind === 'begin' && verdict?.tone === 'ok' && html`<${NextStep} />`}
-          ${account.put?.kind === 'begin' && html`<${SeeOrders} />`}
+          ${toSee !== null && html`<${SeeOrders} order=${toSee} />`}
           ${back?.kind === 'login' && html`<${Press} look=${backLook} isWaiting=${isWaiting} onPress=${() => { void flow.signInAgain(row, name) }}>${say('다시 로그인', 'Sign in again')}<//>`}
           ${back?.kind === 'key' && !isReplacing && html`<${Press} look=${backLook} isWaiting=${isWaiting} onPress=${() => setKeyFor(check)}>${say('키 바꾸기', 'Replace the key')}<//>`}
           ${verdict && check.kind !== 'asking' && verdict.tone !== 'ok' && html`<${Press} isWaiting=${isWaiting} onPress=${() => { void flow.ask(row, name) }}>${say('다시 불러 보기', 'Ask again')}<//>`}

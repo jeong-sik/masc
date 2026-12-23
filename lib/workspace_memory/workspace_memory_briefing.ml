@@ -170,12 +170,13 @@ let contract ~template =
   Agent_core_sha256.(digest_string
     (Yojson.Safe.to_string (`List [`String template; output_schema])) |> to_hex)
 
-let exact_fields what names = function
-  | `Assoc fields when List.sort String.compare (List.map fst fields) = List.sort String.compare names -> Ok fields
-  | _ -> Error (what ^ " has unknown, missing, or repeated fields")
 let string = function `String text when nonblank text -> Ok text | _ -> Error "briefing expects nonblank text"
 let decode_output json =
-  let* fields = exact_fields "briefing output" ["briefing"] json in
+  let* fields =
+    Json_decode_fields.object_fields
+      ~context:"briefing output"
+      ~required:["briefing"]
+      json in
   string (List.assoc "briefing" fields)
 
 let accept batch ~text =
@@ -209,7 +210,11 @@ let array decode = function
   | _ -> Error "briefing state expects an array"
 let option decode = function `Null -> Ok None | json -> Result.map Option.some (decode json)
 let decode_source json =
-  let* fields = exact_fields "briefing source" ["id"; "kind"; "text"] json in
+  let* fields =
+    Json_decode_fields.object_fields
+      ~context:"briefing source"
+      ~required:["id"; "kind"; "text"]
+      json in
   let* id = string (List.assoc "id" fields) in
   let* text = string (List.assoc "text" fields) in
   let* kind = match List.assoc "kind" fields with
@@ -218,7 +223,11 @@ let decode_source json =
   Ok { id; kind; text }
 let decode_keys json =
   let* keys = array (fun json ->
-    let* fields = exact_fields "briefing source identity" ["id"; "sha256"] json in
+    let* fields =
+      Json_decode_fields.object_fields
+        ~context:"briefing source identity"
+        ~required:["id"; "sha256"]
+        json in
     let* id = string (List.assoc "id" fields) in
     let* digest = string (List.assoc "sha256" fields) in
     if String.length digest <> 64 || not (String.for_all (function '0'..'9' | 'a'..'f' -> true | _ -> false) digest)
@@ -229,14 +238,22 @@ let decode_keys json =
   then Error "briefing state repeats a source id"
   else Ok (List.sort compare_source_key keys)
 let decode_publication json =
-  let* fields = exact_fields "briefing publication" ["sources"; "text"; "contract"] json in
+  let* fields =
+    Json_decode_fields.object_fields
+      ~context:"briefing publication"
+      ~required:["sources"; "text"; "contract"]
+      json in
   let* keys = decode_keys (List.assoc "sources" fields) in
   let* text = string (List.assoc "text" fields) in
   let* contract = string (List.assoc "contract" fields) in
   if keys = [] then Error "nonempty briefing publication has no sources"
   else Ok { keys; text; contract }
 let decode_building json =
-  let* fields = exact_fields "briefing pass" ["target"; "remaining"; "text"; "contract"] json in
+  let* fields =
+    Json_decode_fields.object_fields
+      ~context:"briefing pass"
+      ~required:["target"; "remaining"; "text"; "contract"]
+      json in
   let* target = decode_keys (List.assoc "target" fields) in
   let* remaining = array decode_source (List.assoc "remaining" fields) in
   let* () = validate_sources remaining in
@@ -249,7 +266,11 @@ let decode_building json =
   then Error "briefing pass summary does not match its consumed source boundary"
   else Ok { target; remaining; text; contract }
 let of_json json =
-  let* fields = exact_fields "briefing state" ["schema"; "published"; "building"] json in
+  let* fields =
+    Json_decode_fields.object_fields
+      ~context:"briefing state"
+      ~required:["schema"; "published"; "building"]
+      json in
   match List.assoc "schema" fields with
   | `String "workspace.memory.briefing.v1" ->
     let* published = option decode_publication (List.assoc "published" fields) in
@@ -267,7 +288,11 @@ let batch_to_json batch = `Assoc
    "selected_count", `Int (List.length batch.selected)]
 
 let batch_of_json ~render json =
-  let* fields = exact_fields "briefing batch" ["schema"; "state"; "selected_count"] json in
+  let* fields =
+    Json_decode_fields.object_fields
+      ~context:"briefing batch"
+      ~required:["schema"; "state"; "selected_count"]
+      json in
   let* () = match List.assoc "schema" fields with
     | `String schema when String.equal schema batch_schema -> Ok ()
     | _ -> Error "unknown workspace briefing batch schema" in

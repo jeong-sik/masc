@@ -206,22 +206,22 @@ let validation_diagnostics () =
     | Error message -> check string label expected message
     | Ok _ -> fail (label ^ ": invalid input was accepted") in
   rejected "an unknown key names the later step and its method"
-    "native workflow step[2] (method \"fill\"): unknown fields: \"ref\""
+    "native workflow step[2] (method \"fill\"): step fields mismatch (unknown=[ref])"
     (obj (base [step "url" [];click;step "fill" ["ref",str "@4";"text",str "hello"]]));
   rejected "a field accepted by another method stays disallowed on fill"
-    "native workflow step[1] (method \"fill\"): unknown fields: \"html\""
+    "native workflow step[1] (method \"fill\"): step fields mismatch (unknown=[html])"
     (obj (base [step "title" [];step "fill" ["selector",str "#editor";"text",str "hello";"html",str "<b>hello</b>"]]));
   rejected "duplicate argument names do not choose a value"
-    "native workflow step[1] (method \"fill\"): duplicate fields: \"selector\""
+    "native workflow step[1] (method \"fill\"): step fields mismatch (repeated=[selector])"
     (obj (base [step "title" [];step "fill" ["selector",str "#first";"selector",str "#second";"text",str "hello"]]));
   rejected "duplicate method names do not choose a diagnostic method"
-    "native workflow step[0]: duplicate fields: \"method\""
+    "native workflow step[0]: step fields mismatch (repeated=[method])"
     (obj (base [step "url" ["method",str "title"]]));
   rejected "workflow keys are distinguished from step keys and both problems are retained"
-    "native workflow: unknown fields: \"ref\"; duplicate fields: \"maxChars\""
+    "native workflow: request fields mismatch (unknown=[ref], repeated=[maxChars])"
     (obj (("ref",str "@4")::("maxChars",`Int 20)::base []));
   rejected "native option key errors retain their step and method"
-    "native workflow step[1] (method \"fill\"): unknown fields: \"delay\""
+    "native workflow step[1] (method \"fill\"): options fields mismatch (unknown=[delay])"
     (obj (base [step "title" [];step "fill" ["selector",str "#editor";"text",str "hello";
       "options",obj ["delay",`Int 0]] ]));
   let valid=request [step "url" [];step "fill" ["selector",str "@4";"text",str "hello";

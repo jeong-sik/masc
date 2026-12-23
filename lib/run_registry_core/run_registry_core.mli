@@ -1,16 +1,6 @@
 (** Shared current-state engine for bounded, append-only observation registries. *)
 
 module Json : sig
-  val object_fields
-    :  Yojson.Safe.t
-    -> ((string * Yojson.Safe.t) list, string) result
-
-  val exact_fields
-    :  required:string list
-    -> ?optional:string list
-    -> (string * Yojson.Safe.t) list
-    -> (unit, string) result
-
   val string_field
     :  string
     -> (string * Yojson.Safe.t) list

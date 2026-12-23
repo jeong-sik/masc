@@ -160,21 +160,14 @@ let applied_to_yojson rows =
     ]
 ;;
 
-(* The object's fields, exactly those of [names]. *)
-let exact_fields names = function
-  | `Assoc fields
-    when List.equal
-           String.equal
-           (List.sort String.compare names)
-           (List.sort String.compare (List.map fst fields)) ->
-    Ok (fun name -> List.assoc name fields)
-  | _ -> Error ("expected an object with exactly: " ^ String.concat ", " names)
-;;
-
 let requested_object names body =
   match Yojson.Safe.from_string body with
   | exception Yojson.Json_error _ -> Error "expected a JSON object"
-  | json -> exact_fields names json
+  | json ->
+    let* fields =
+      Json_decode_fields.object_fields ~context:"request" ~required:names json
+    in
+    Ok (fun name -> List.assoc name fields)
 ;;
 
 let bundle_of_yojson json =
@@ -187,7 +180,13 @@ let requested_bundle body =
 ;;
 
 let chosen_of_yojson json : (Apply.chosen, string) result =
-  let* field = exact_fields [ "item"; "name"; "seen" ] json in
+  let* fields =
+    Json_decode_fields.object_fields
+      ~context:"selected document"
+      ~required:[ "item"; "name"; "seen" ]
+      json
+  in
+  let field name = List.assoc name fields in
   let* item = item_of_yojson (field "item") in
   match field "name", field "seen" with
   | `String name, `Null -> Ok { Apply.item; name; seen = None }

@@ -1,31 +1,4 @@
 module Json = struct
-  let object_fields = function
-    | `Assoc fields -> Ok fields
-    | json ->
-      Error
-        (Printf.sprintf
-           "expected object, got %s"
-           (Yojson.Safe.to_string json))
-  ;;
-
-  let exact_fields ~required ?(optional = []) fields =
-    let expected = List.sort_uniq String.compare (required @ optional) in
-    let actual = List.map fst fields in
-    let unique_actual = List.sort_uniq String.compare actual in
-    let missing = List.filter (fun key -> not (List.mem key unique_actual)) required in
-    let unknown = List.filter (fun key -> not (List.mem key expected)) unique_actual in
-    let duplicate_count = List.length actual - List.length unique_actual in
-    match missing, unknown, duplicate_count with
-    | [], [], 0 -> Ok ()
-    | _ ->
-      Error
-        (Printf.sprintf
-           "object fields mismatch (missing=[%s], unknown=[%s], duplicates=%d)"
-           (String.concat "," missing)
-           (String.concat "," unknown)
-           duplicate_count)
-  ;;
-
   let field name fields =
     match List.assoc_opt name fields with
     | Some json -> Ok json
@@ -498,14 +471,14 @@ module Make (Payload : Payload) = struct
   ;;
 
   let event_of_yojson json =
-    let* fields = Json.object_fields json in
-    let* event = Json.string_field "event" fields in
+    let* event = Json_decode_fields.required_string_field json "event" in
     match event with
     | "register" ->
-      let* () =
-        Json.exact_fields
+      let* fields =
+        Json_decode_fields.object_fields
+          ~context:"register event"
           ~required:[ "event"; "id"; "started_at"; "registration" ]
-          fields
+          json
       in
       let* id = Json.string_field "id" fields in
       let* started_at = Json.float_field "started_at" fields in
@@ -517,8 +490,11 @@ module Make (Payload : Payload) = struct
       let* registration = Payload.registration_of_yojson registration_json in
       Ok (Register { id; started_at; registration })
     | "complete" ->
-      let* () =
-        Json.exact_fields ~required:[ "event"; "id"; "completion" ] fields
+      let* fields =
+        Json_decode_fields.object_fields
+          ~context:"complete event"
+          ~required:[ "event"; "id"; "completion" ]
+          json
       in
       let* id = Json.string_field "id" fields in
       let* completion_json =
@@ -532,14 +508,14 @@ module Make (Payload : Payload) = struct
   ;;
 
   let parsed_event_of_yojson json =
-    let* fields = Json.object_fields json in
-    let* event = Json.string_field "event" fields in
+    let* event = Json_decode_fields.required_string_field json "event" in
     match event with
     | "register" ->
-      let* () =
-        Json.exact_fields
+      let* fields =
+        Json_decode_fields.object_fields
+          ~context:"register event"
           ~required:[ "event"; "id"; "started_at"; "registration" ]
-          fields
+          json
       in
       let* id = Json.string_field "id" fields in
       let* started_at = Json.float_field "started_at" fields in
@@ -555,8 +531,11 @@ module Make (Payload : Payload) = struct
          let* registration = Payload.registration_of_yojson registration_json in
          Ok (Live (Register { id; started_at; registration })))
     | "complete" ->
-      let* () =
-        Json.exact_fields ~required:[ "event"; "id"; "completion" ] fields
+      let* fields =
+        Json_decode_fields.object_fields
+          ~context:"complete event"
+          ~required:[ "event"; "id"; "completion" ]
+          json
       in
       let* id = Json.string_field "id" fields in
       let* completion_json =

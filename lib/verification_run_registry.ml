@@ -89,9 +89,9 @@ let tool_observation_to_yojson tool =
 
 let tool_observation_of_yojson json =
   let open Result.Syntax in
-  let* fields = Run_registry_core.Json.object_fields json in
-  let* () =
-    Run_registry_core.Json.exact_fields
+  let* fields =
+    Json_decode_fields.object_fields
+      ~context:"tool observation"
       ~required:
         [ "tool_name"
         ; "input"
@@ -101,7 +101,7 @@ let tool_observation_of_yojson json =
         ; "duration_ms"
         ; "finished_at"
         ]
-      fields
+      json
   in
   let* tool_name = Run_registry_core.Json.string_field "tool_name" fields in
   let* input =
@@ -200,9 +200,11 @@ module Payload = struct
 
   let registration_of_yojson json =
     let open Result.Syntax in
-    let* fields = Run_registry_core.Json.object_fields json in
-    let* () =
-      Run_registry_core.Json.exact_fields ~required:registration_fields fields
+    let* fields =
+      Json_decode_fields.object_fields
+        ~context:"registration"
+        ~required:registration_fields
+        json
     in
     let* task_id = Run_registry_core.Json.string_field "task_id" fields in
     let* producer = Run_registry_core.Json.string_field "producer" fields in
@@ -250,8 +252,7 @@ module Payload = struct
 
   let completion_of_yojson json =
     let open Result.Syntax in
-    let* fields = Run_registry_core.Json.object_fields json in
-    let* label = Run_registry_core.Json.string_field "outcome" fields in
+    let* label = Json_decode_fields.required_string_field json "outcome" in
     let required_detail_fields =
       match label with
       (* [reason] is optional here, not required: rows written before an
@@ -270,11 +271,12 @@ module Payload = struct
       | "approved" -> [ "reason" ]
       | _ -> []
     in
-    let* () =
-      Run_registry_core.Json.exact_fields
+    let* fields =
+      Json_decode_fields.object_fields
+        ~context:"completion"
         ~required:([ "outcome"; "elapsed_s"; "tools" ] @ required_detail_fields)
         ~optional:("evaluator_runtime" :: optional_detail_fields)
-        fields
+        json
     in
     let* elapsed_s = Run_registry_core.Json.float_field "elapsed_s" fields in
     let* evaluator_runtime =
@@ -609,11 +611,16 @@ let run_to_yojson run =
 
 let completed_run_of_yojson json =
   let open Result.Syntax in
-  let* fields = Run_registry_core.Json.object_fields json in
+  let* fields =
+    match json with
+    | `Assoc fields -> Ok fields
+    | _ -> Error "completed run must be an object"
+  in
   (* Check envelope uniqueness before splitting. Unknown fields stay with the
      completion and are rejected by its canonical outcome-specific codec. *)
   let* () =
-    Run_registry_core.Json.exact_fields
+    Json_decode_fields.object_members
+      ~context:"completed run"
       ~required:[ "verification_id"; "started_at"; "status" ]
       ~optional:(List.map fst fields)
       fields

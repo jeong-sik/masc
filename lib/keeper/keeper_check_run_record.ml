@@ -124,8 +124,12 @@ let place_to_yojson (place : Keeper_check_box_run.place) =
 
 let place_of_yojson json : (Keeper_check_box_run.place, string) result =
   let open Result.Syntax in
-  let* fields = Json.object_fields json in
-  let* () = Json.exact_fields ~required:[ "host"; "user"; "port"; "run_root" ] fields in
+  let* fields =
+    Json_decode_fields.object_fields
+      ~context:"check run place"
+      ~required:[ "host"; "user"; "port"; "run_root" ]
+      json
+  in
   let* host = Json.string_field "host" fields in
   let* user = Json.string_field "user" fields in
   let* port = int_field "port" fields in
@@ -169,8 +173,12 @@ let registration_to_yojson (r : registration) =
    SHA-256. *)
 let registration_of_yojson json =
   let open Result.Syntax in
-  let* fields = Json.object_fields json in
-  let* () = Json.exact_fields ~required:registration_fields fields in
+  let* fields =
+    Json_decode_fields.object_fields
+      ~context:"check run registration"
+      ~required:registration_fields
+      json
+  in
   let* keeper = Json.string_field "keeper" fields in
   let* group = slug_field "group" fields in
   let* check = slug_field "check" fields in
@@ -256,46 +264,50 @@ let outcome_to_yojson = function
 
 let outcome_of_yojson json =
   let open Result.Syntax in
-  let* fields = Json.object_fields json in
-  let* kind = Json.string_field kind_field fields in
-  let exactly names = Json.exact_fields ~required:(kind_field :: names) fields in
+  let* kind = Json_decode_fields.required_string_field json kind_field in
+  let exactly names =
+    Json_decode_fields.object_fields
+      ~context:"check run outcome"
+      ~required:(kind_field :: names)
+      json
+  in
   match kind with
   | "judged" ->
-    let* () = exactly [ "verdict"; "status" ] in
+    let* fields = exactly [ "verdict"; "status" ] in
     let* verdict =
       Result.bind (field "verdict" fields) Keeper_check_ending.verdict_of_yojson
     in
     let* status = Result.bind (field "status" fields) status_of_yojson in
     Ok (Judged { verdict; status })
   | "not_judged" ->
-    let* () = exactly [ "reason"; "status" ] in
+    let* fields = exactly [ "reason"; "status" ] in
     let* reason = Json.string_field "reason" fields in
     let* status = Result.bind (field "status" fields) status_of_yojson in
     Ok (Not_judged { reason; status })
   | "timed_out" ->
-    let* () = exactly [] in
+    let* _ = exactly [] in
     Ok Timed_out
   | "box_failed" ->
-    let* () = exactly [ "step"; "reason" ] in
+    let* fields = exactly [ "step"; "reason" ] in
     let* step = Result.bind (Json.string_field "step" fields) step_of_string in
     let* reason = Json.string_field "reason" fields in
     Ok (Box_failed { step; reason })
   | "command_unreached" ->
-    let* () = exactly [ "reason" ] in
+    let* fields = exactly [ "reason" ] in
     let* reason = Json.string_field "reason" fields in
     Ok (Command_unreached reason)
   | "cancelled" ->
-    let* () = exactly [ "by" ] in
+    let* fields = exactly [ "by" ] in
     (match Json.string_field "by" fields with
      | Ok "keeper" -> Ok (Cancelled By_keeper)
      | Ok "operator" -> Ok (Cancelled By_operator)
      | Ok other -> Error (Printf.sprintf "unknown canceller %S" other)
      | Error _ as error -> error)
   | "interrupted" ->
-    let* () = exactly [] in
+    let* _ = exactly [] in
     Ok Interrupted
   | "run_raised" ->
-    let* () = exactly [ "reason" ] in
+    let* fields = exactly [ "reason" ] in
     let* reason = Json.string_field "reason" fields in
     Ok (Run_raised reason)
   | other -> Error (Printf.sprintf "unknown check run outcome %S" other)
@@ -310,22 +322,26 @@ let cleanup_to_yojson = function
 
 let cleanup_of_yojson json =
   let open Result.Syntax in
-  let* fields = Json.object_fields json in
-  let* kind = Json.string_field kind_field fields in
-  let exactly names = Json.exact_fields ~required:(kind_field :: names) fields in
+  let* kind = Json_decode_fields.required_string_field json kind_field in
+  let exactly names =
+    Json_decode_fields.object_fields
+      ~context:"check run cleanup"
+      ~required:(kind_field :: names)
+      json
+  in
   match kind with
   | "removed" ->
-    let* () = exactly [] in
+    let* _ = exactly [] in
     Ok Removed
   | "nothing_made" ->
-    let* () = exactly [] in
+    let* _ = exactly [] in
     Ok Nothing_made
   | "left" ->
-    let* () = exactly [ "reason" ] in
+    let* fields = exactly [ "reason" ] in
     let* reason = Json.string_field "reason" fields in
     Ok (Left reason)
   | "awaiting_sweep" ->
-    let* () = exactly [] in
+    let* _ = exactly [] in
     Ok Awaiting_sweep
   | other -> Error (Printf.sprintf "unknown check run cleanup %S" other)
 ;;
@@ -366,8 +382,12 @@ let completion_to_yojson completion =
 
 let completion_of_yojson json =
   let open Result.Syntax in
-  let* fields = Json.object_fields json in
-  let* () = Json.exact_fields ~required:completion_fields fields in
+  let* fields =
+    Json_decode_fields.object_fields
+      ~context:"check run completion"
+      ~required:completion_fields
+      json
+  in
   let* ended_at = Json.float_field "ended_at" fields in
   let* () =
     if Float.is_finite ended_at && ended_at >= 0.

@@ -16,11 +16,6 @@ let path_for ~keepers_dir ~keeper_name =
   Filename.concat (Filename.concat keepers_dir keeper_name) filename
 ;;
 
-let exact_fields expected fields =
-  let sort = List.sort String.compare in
-  sort expected = sort (List.map fst fields)
-;;
-
 open Result.Syntax
 
 let failure_to_json failure =
@@ -40,8 +35,11 @@ let failure_to_json failure =
 let failure_of_json = function
   | `Assoc [ "kind", `String "opaque" ] ->
     Ok (Agent_core.Error.Internal "durably restored deferred runtime failure")
-  | `Assoc fields
-    when exact_fields [ "kind"; "value" ] fields ->
+  | `Assoc fields ->
+    let* () =
+      Json_decode_fields.object_members ~context:"failure" ~required:[ "kind"; "value" ] fields
+      |> Result.map_error (fun detail -> Malformed detail)
+    in
     (match List.assoc_opt "kind" fields, List.assoc_opt "value" fields with
      | Some (`String "masc_internal"), Some value ->
        (match Keeper_internal_error.parse_masc_internal_error_json value with
@@ -49,7 +47,6 @@ let failure_of_json = function
           Ok (Keeper_internal_error.core_error_of_masc_internal_error internal)
         | None -> Error (Malformed "failure.value is not a current MASC internal error"))
      | _ -> Error (Malformed "failure has an unknown current kind"))
-  | `Assoc _ -> Error (Malformed "failure has unexpected fields")
   | _ -> Error (Malformed "failure is not an object")
 ;;
 
@@ -86,16 +83,21 @@ let member field fields =
 ;;
 
 let of_json = function
-  | `Assoc fields
-    when exact_fields
-           [ "schema"
-           ; "assignment_id"
-           ; "failed_runtime_id"
-           ; "next_runtime_id"
-           ; "later_runtime_ids"
-           ; "failure"
-           ]
-           fields ->
+  | `Assoc fields ->
+    let* () =
+      Json_decode_fields.object_members
+        ~context:"deferred runtime lane"
+        ~required:
+          [ "schema"
+          ; "assignment_id"
+          ; "failed_runtime_id"
+          ; "next_runtime_id"
+          ; "later_runtime_ids"
+          ; "failure"
+          ]
+        fields
+      |> Result.map_error (fun detail -> Malformed detail)
+    in
     let* () =
       match member "schema" fields with
       | `String value when String.equal value schema -> Ok ()
@@ -120,7 +122,6 @@ let of_json = function
          ~next_runtime_id
          ~later_runtime_ids
          ~failure)
-  | `Assoc _ -> Error (Malformed "top-level object has unexpected fields")
   | _ -> Error (Malformed "top-level value is not an object")
 ;;
 

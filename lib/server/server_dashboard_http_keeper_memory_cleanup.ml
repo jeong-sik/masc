@@ -45,32 +45,6 @@ type working_context_request =
   ; source_references : string list
   }
 
-let exact_fields expected fields =
-  let expected = List.sort String.compare expected in
-  let observed = List.map fst fields |> List.sort String.compare in
-  if observed = expected
-  then Ok ()
-  else
-    Error
-      (Printf.sprintf
-         "request fields must be exactly [%s]"
-         (String.concat ", " expected))
-;;
-
-let object_fields what = function
-  | `Assoc fields ->
-    let names = List.map fst fields in
-    if List.length names = List.length (List.sort_uniq String.compare names)
-    then Ok fields
-    else Error (what ^ " contains duplicate fields")
-  | json ->
-    Error
-      (Printf.sprintf
-         "%s must be an object, received %s"
-         what
-         (Json_util.kind_name json))
-;;
-
 let field name fields =
   match List.assoc_opt name fields with
   | Some value -> Ok value
@@ -117,8 +91,12 @@ let parse_json body =
 
 let parse_current_memory_request body =
   let* json = parse_json body in
-  let* fields = object_fields "request" json in
-  let* () = exact_fields [ "plan_id"; "retractions" ] fields in
+  let* fields =
+    Json_decode_fields.object_fields
+      ~context:"request"
+      ~required:[ "plan_id"; "retractions" ]
+      json
+  in
   let* plan_id = nonempty_trimmed_string "plan_id" fields in
   let* rows = list_field "retractions" fields in
   if rows = []
@@ -127,8 +105,12 @@ let parse_current_memory_request body =
     let rec decode index seen = function
       | [] -> Ok []
       | json :: rest ->
-        let* row = object_fields (Printf.sprintf "retractions[%d]" index) json in
-        let* () = exact_fields [ "memory_id"; "reason" ] row in
+        let* row =
+          Json_decode_fields.object_fields
+            ~context:(Printf.sprintf "retractions[%d]" index)
+            ~required:[ "memory_id"; "reason" ]
+            json
+        in
         let* memory_id = nonempty_trimmed_string "memory_id" row in
         let* reason = nonempty_trimmed_string "reason" row in
         if not (Keeper_memory_os_types.is_memory_id memory_id)
@@ -150,16 +132,17 @@ let parse_current_memory_request body =
 
 let parse_working_context_request body =
   let* json = parse_json body in
-  let* fields = object_fields "request" json in
-  let* () =
-    exact_fields
-      [ "expected_generation"
-      ; "expected_revision"
-      ; "expected_snapshot_sha256"
-      ; "plan_id"
-      ; "source_references"
-      ]
-      fields
+  let* fields =
+    Json_decode_fields.object_fields
+      ~context:"request"
+      ~required:
+        [ "expected_generation"
+        ; "expected_revision"
+        ; "expected_snapshot_sha256"
+        ; "plan_id"
+        ; "source_references"
+        ]
+      json
   in
   let* plan_id = nonempty_trimmed_string "plan_id" fields in
   let* expected_generation = nonempty_trimmed_string "expected_generation" fields in

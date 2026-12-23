@@ -8,6 +8,7 @@
  (libraries
   masc
   masc.keeper_tool_name
+  masc.json_field
   masc.dashboard
   masc.masc_tool_surface
   masc.auth

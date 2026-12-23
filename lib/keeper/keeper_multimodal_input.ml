@@ -45,22 +45,16 @@ let attachments_to_yojson attachments =
 
 open Result.Syntax
 
-let exact_object_fields ~field ~allowed = function
-  | `Assoc fields ->
-    let keys = List.map fst fields in
-    if List.length keys <> List.length (List.sort_uniq String.compare keys)
-    then Error (field ^ " must contain unique fields")
-    else
-      (match List.find_opt (fun key -> not (List.mem key allowed)) keys with
-       | Some key ->
-         Error
-           (Printf.sprintf
-              "%s.%s is undeclared; accepted fields: %s"
-              field
-              key
-              (String.concat ", " allowed))
-       | None -> Ok fields)
-  | _ -> Error (field ^ " must be a JSON object")
+(* The caller of these blocks is a model that retries, so a refusal lists the
+   accepted names beside the wrong ones. Each mandatory name is refused by the
+   read that needs it. *)
+let declared_object_fields ~field ~allowed json =
+  Json_decode_fields.object_fields
+    ~context:
+      (Printf.sprintf "%s (accepted fields: %s)" field (String.concat ", " allowed))
+    ~required:[]
+    ~optional:allowed
+    json
 ;;
 
 let required_string ~field key fields =
@@ -95,7 +89,7 @@ let optional_nonneg_int ~field key fields =
 let parse_attachment ~index json =
   let field = Printf.sprintf "attachments[%d]" index in
   let* fields =
-    exact_object_fields
+    declared_object_fields
       ~field
       ~allowed:
         [ "id"
@@ -314,7 +308,7 @@ let parse_user_media_block ~(kind : string) fields =
    unreachable and no wildcard can silently misclassify a new kind. *)
 let parse_media_input_block json ~kind make =
   let* fields =
-    exact_object_fields
+    declared_object_fields
       ~field:("user_blocks " ^ kind ^ " block")
       ~allowed:media_block_allowed_fields
       json
@@ -345,7 +339,7 @@ let parse_user_image_reference ~(kind : string) ~value_key fields =
    than one is a request error — the type above cannot hold either. *)
 let parse_user_image_block json =
   let* base_fields =
-    exact_object_fields
+    declared_object_fields
       ~field:"user_blocks image block"
       ~allowed:("file_id" :: media_block_allowed_fields)
       json
@@ -371,7 +365,7 @@ let parse_user_image_block json =
     parse_media_input_block json ~kind:"image" (fun media -> User_image (Attached media))
   | [ "url" ] ->
     let* fields =
-      exact_object_fields
+      declared_object_fields
         ~field:"user_blocks image url block"
         ~allowed:[ "type"; "url"; "mime_type" ]
         json
@@ -395,7 +389,7 @@ let parse_user_image_block json =
               reference.value))
   | [ "file_id" ] ->
     let* fields =
-      exact_object_fields
+      declared_object_fields
         ~field:"user_blocks image file_id block"
         ~allowed:[ "type"; "file_id"; "mime_type" ]
         json
@@ -411,7 +405,7 @@ let parse_user_image_block json =
 
 let parse_user_input_block json =
   let* base_fields =
-    exact_object_fields
+    declared_object_fields
       ~field:"user_blocks entry"
       ~allowed:("text" :: "file_id" :: media_block_allowed_fields)
       json
@@ -421,7 +415,7 @@ let parse_user_input_block json =
   match block_type with
   | "text" ->
     let* fields =
-      exact_object_fields ~field:"user_blocks text block" ~allowed:[ "type"; "text" ] json
+      declared_object_fields ~field:"user_blocks text block" ~allowed:[ "type"; "text" ] json
     in
     let* text = required_string ~field:"user_blocks text block" "text" fields in
     if String.trim text = "" then Error "user_blocks text block requires non-empty text"

@@ -52,6 +52,7 @@
   otoml
   unix
   masc.fs_compat
+  masc.json_field
   masc.masc_core
   masc.masc_log
   masc.board_handlers

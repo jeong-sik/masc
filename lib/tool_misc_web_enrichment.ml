@@ -14,24 +14,10 @@ let assoc_replace key value fields =
   in
   loop [] fields
 
-let json_field_string key = function
-  | `Assoc fields ->
-      (match List.assoc_opt key fields with
-       | Some (`String value) -> Some value
-       | _ -> None)
-  | _ -> None
-
 let json_field_int key = function
   | `Assoc fields ->
       (match List.assoc_opt key fields with
        | Some (`Int value) -> Some value
-       | _ -> None)
-  | _ -> None
-
-let json_field_bool key = function
-  | `Assoc fields ->
-      (match List.assoc_opt key fields with
-       | Some (`Bool value) -> Some value
        | _ -> None)
   | _ -> None
 
@@ -188,7 +174,7 @@ let fetch_page_content_for_search_hit ?base_path ~content_max_chars ~content_tim
   in
   if Tool_result.is_success fetch_result then (
     let data = Tool_result.data fetch_result in
-    match json_field_string "text" data with
+    match Json_util.get_string data "text" with
     | None -> Error "WebFetch success payload missing text field"
     | Some text ->
         let fields =
@@ -198,7 +184,7 @@ let fetch_page_content_for_search_hit ?base_path ~content_max_chars ~content_tim
           ]
         in
         let fields =
-          match json_field_string "final_url" data with
+          match Json_util.get_string data "final_url" with
           | Some value -> ("page_content_final_url", `String value) :: fields
           | None -> fields
         in
@@ -213,12 +199,12 @@ let fetch_page_content_for_search_hit ?base_path ~content_max_chars ~content_tim
           | None -> fields
         in
         let fields =
-          match json_field_bool "truncated" data with
+          match Json_util.get_bool data "truncated" with
           | Some value -> ("page_content_truncated", `Bool value) :: fields
           | None -> fields
         in
         let fields =
-          match json_field_string "title" data with
+          match Json_util.get_string data "title" with
           | Some value -> ("page_content_title", `String value) :: fields
           | None -> fields
         in

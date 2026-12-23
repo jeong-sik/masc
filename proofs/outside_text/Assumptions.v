@@ -36,17 +36,10 @@ Print Assumptions target_matches_exactly.
 Print Assumptions grant_holds_only_for_what_it_saw.
 Print Assumptions no_grant_without_a_record.
 Print Assumptions grant_holds_for_the_session_it_saw.
-Print Assumptions same_as_person_is_counted.
-Print Assumptions the_principal_answers.
-Print Assumptions a_writer_cannot_answer.
-Print Assumptions a_recorded_writer_cannot_answer.
-Print Assumptions a_teamless_writer_cannot_answer.
-Print Assumptions the_same_person_cannot_answer.
-Print Assumptions a_thread_writer_cannot_answer_from_the_dashboard.
-Print Assumptions unread_links_refuse_the_answer.
-Print Assumptions an_unread_account_refuses_the_answer.
-Print Assumptions a_clean_operator_answers.
-Print Assumptions an_accepted_answer_is_the_principal_or_a_clean_operator.
+Print Assumptions only_a_manager_answers.
+Print Assumptions an_account_whose_words_ask_cannot_answer.
+Print Assumptions a_manager_answers_beside_their_own_words.
+Print Assumptions nobody_answers_without_a_record.
 Print Assumptions a_parked_keeper_keeps_its_rule.
 Print Assumptions a_saved_row_is_enforceable.
 Print Assumptions a_saved_row_is_enforced.
@@ -69,11 +62,9 @@ Print Assumptions bug_rows_of_one_patch_only.
 Print Assumptions bug_unresolved_as_within.
 Print Assumptions bug_grant_without_record.
 Print Assumptions bug_any_linked_account_answers.
-Print Assumptions bug_refusing_the_principal.
+Print Assumptions bug_refusing_a_manager_who_wrote.
 Print Assumptions bug_ask_runs_without_chat.
 Print Assumptions bug_networked_command_as_workspace.
-Print Assumptions bug_teamless_writer_answers.
-Print Assumptions bug_thread_writer_answers_from_the_dashboard.
 
 Print Assumptions Composition.workspace_command_exact.
 Print Assumptions Composition.default_command_exact.

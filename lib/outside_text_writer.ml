@@ -185,7 +185,7 @@ let slack_review_authority facts ~keeper reviewer =
 
 type review_authority = Keeper_manager | Registered_slack_owner
 
-let review_status facts ~keeper ~authority ~principal ~record reviewer =
+let review_status facts ~keeper ~authority ~record reviewer =
   match authority, facts with
   | Registered_slack_owner, _ ->
     (match slack_review_authority facts ~keeper reviewer with
@@ -194,37 +194,11 @@ let review_status facts ~keeper ~authority ~principal ~record reviewer =
      | Slack_app_verifying -> Laws.Verification_pending Slack_verification
      | Authority_unavailable -> Laws.Verification_pending Authority_snapshot)
   | Keeper_manager, Uncertain _ -> Laws.Verification_pending Authority_snapshot
-  | Keeper_manager, Unread -> Laws.Unauthorized
-  | Keeper_manager, Snapshot { trusted; _ } ->
-    let state = state_of trusted in
-    let manages = manages state ~keeper in
-    let linked_users person =
-      Some
-        (Authz_state.slack_links_of state person
-         |> List.map (fun (_, (link : Authz_slack_link_state.link)) ->
-           Authz_types.Slack_user_id.to_string link.slack_user_id))
-    in
-    let person =
-      match reviewer with
-      | Laws.Masc_person person -> Some person
-      | Laws.Slack_account (Some team, user) ->
-        (match account_fact facts ~team ~user with
-         | Laws.Linked (person, true) -> Some person
-         | Laws.Linked (_, false) | Laws.Admitted_guest | Laws.No_grant | Laws.Not_read -> None)
-      | Laws.Slack_account (None, _) | Laws.Discord_account _ | Laws.Operator_console
-      | Laws.Bot_app _ | Laws.Web_domain _ | Laws.Addon_output _ | Laws.Workspace
-      | Laws.Unknown_writer -> None
-    in
-    (* Comparing an authenticated manager to old Slack authors needs their
-       personal links even without an open bot. *)
-    let authorship team user = account_fact_for trusted ~keeper:None ~team ~user in
-    match person with
-    | Some person when manages person ->
-      if Laws.answer_accepted Authz_types.User_id.equal String.equal manages authorship linked_users
-           principal record reviewer
-      then Laws.Authorized
-      else Laws.Unauthorized
-    | None | Some _ -> Laws.Unauthorized
+  | Keeper_manager, (Unread | Snapshot _) ->
+    let fact team user = account_fact facts ~team ~user in
+    if Laws.answer_accepted (manages_keeper facts) fact record reviewer
+    then Laws.Authorized
+    else Laws.Unauthorized
 ;;
 
 let writer_label = function

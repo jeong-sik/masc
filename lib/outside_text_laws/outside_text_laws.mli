@@ -233,34 +233,9 @@ val grant_applies :
   ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> bool) -> ('a1, 'a2) grant -> ('a1,
   'a2) record_state -> 'a1 principal -> bool
 
-val persons_of :
-  ('a2 -> 'a2 -> 'a1 account_fact) -> ('a1, 'a2) identity -> 'a1 list
-
-val team_may_match : ('a1 -> 'a1 -> bool) -> 'a1 option -> 'a1 option -> bool
-
-val same_account :
-  ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> bool) -> ('a1, 'a2) identity ->
-  ('a1, 'a2) identity -> bool
-
-val person_wrote :
-  ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> bool) -> ('a2 -> 'a2 -> 'a1
-  account_fact) -> ('a1 -> 'a2 list option) -> 'a1 -> ('a1, 'a2) identity ->
-  bool
-
-val same_person :
-  ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> bool) -> ('a2 -> 'a2 -> 'a1
-  account_fact) -> ('a1 -> 'a2 list option) -> ('a1, 'a2) identity -> ('a1,
-  'a2) identity -> bool
-
-val wrote_in :
-  ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> bool) -> ('a2 -> 'a2 -> 'a1
-  account_fact) -> ('a1 -> 'a2 list option) -> ('a1, 'a2) identity list ->
-  ('a1, 'a2) identity -> bool
-
 val answer_accepted :
-  ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> bool) -> ('a1 -> bool) -> ('a2 ->
-  'a2 -> 'a1 account_fact) -> ('a1 -> 'a2 list option) -> 'a1 principal ->
-  ('a1, 'a2) record_state -> ('a1, 'a2) identity -> bool
+  ('a1 -> bool) -> ('a2 -> 'a2 -> 'a1 account_fact) -> ('a1, 'a2)
+  record_state -> ('a1, 'a2) identity -> bool
 
 val save_check : bool -> posture -> 'a1 rule -> save_result
 

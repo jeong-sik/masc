@@ -90,13 +90,15 @@ val slack_review_authority : facts -> keeper:string -> identity -> slack_review_
 type review_authority = Keeper_manager | Registered_slack_owner
 
 val review_status :
-  facts -> keeper:string -> authority:review_authority -> principal:principal ->
+  facts -> keeper:string -> authority:review_authority ->
   record:(person, string) Outside_text_laws.record_state -> identity ->
   Outside_text_laws.reviewer_status
-(** Check an authenticated human's current authority over this Keeper and
-    the session's writers on one snapshot. A pending verification keeps the
-    original decision intact. The identity comes from the authenticated
-    transport, never from a name inside a tool argument. *)
+(** Check an authenticated human's current authority over this Keeper on one
+    snapshot. [Keeper_manager] accepts whoever {!manages_keeper} names, their
+    own words in the session included, and nobody while the session's record
+    cannot be read. A pending verification keeps the original decision
+    intact. The identity comes from the authenticated transport, never from a
+    name inside a tool argument. *)
 
 val writer_label : writer -> string
 (** [principal], [manager], or the standing in snake case: [linked_person], [guest],

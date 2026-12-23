@@ -820,122 +820,24 @@ let grant_applies p_eqb s_eqb g now pr =
       (forallb (mem_identity p_eqb s_eqb g.granted_record) ids)
   | Unrecorded -> false
 
-(** val persons_of :
-    ('a2 -> 'a2 -> 'a1 account_fact) -> ('a1, 'a2) identity -> 'a1 list **)
-
-let persons_of fact = function
-| Slack_account (team, u) ->
-  (match team with
-   | Some t ->
-     (match fact t u with
-      | Linked (q, _) -> q :: []
-      | Admitted_guest -> []
-      | No_grant -> []
-      | Not_read -> [])
-   | None -> [])
-| Discord_account _ -> []
-| Masc_person q -> q :: []
-| Operator_console -> []
-| Bot_app _ -> []
-| Web_domain _ -> []
-| Addon_output (_, _) -> []
-| Workspace -> []
-| Unknown_writer -> []
-
-(** val team_may_match :
-    ('a1 -> 'a1 -> bool) -> 'a1 option -> 'a1 option -> bool **)
-
-let team_may_match s_eqb t t' =
-  match t with
-  | Some x -> (match t' with
-               | Some y -> s_eqb x y
-               | None -> true)
-  | None -> true
-
-(** val same_account :
-    ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> bool) -> ('a1, 'a2) identity ->
-    ('a1, 'a2) identity -> bool **)
-
-let same_account p_eqb s_eqb a i =
-  match a with
-  | Slack_account (t, u) ->
-    (match i with
-     | Slack_account (t', u') -> (&&) (s_eqb u u') (team_may_match s_eqb t t')
-     | Discord_account _ -> false
-     | Masc_person _ -> false
-     | Operator_console -> false
-     | Bot_app _ -> false
-     | Web_domain _ -> false
-     | Addon_output (_, _) -> false
-     | Workspace -> false
-     | Unknown_writer -> false)
-  | Discord_account _ -> identity_eqb p_eqb s_eqb a i
-  | Masc_person _ -> identity_eqb p_eqb s_eqb a i
-  | Operator_console -> identity_eqb p_eqb s_eqb a i
-  | Bot_app _ -> identity_eqb p_eqb s_eqb a i
-  | Web_domain _ -> identity_eqb p_eqb s_eqb a i
-  | Addon_output (_, _) -> identity_eqb p_eqb s_eqb a i
-  | Workspace -> identity_eqb p_eqb s_eqb a i
-  | Unknown_writer -> identity_eqb p_eqb s_eqb a i
-
-(** val person_wrote :
-    ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> bool) -> ('a2 -> 'a2 -> 'a1
-    account_fact) -> ('a1 -> 'a2 list option) -> 'a1 -> ('a1, 'a2) identity
-    -> bool **)
-
-let person_wrote p_eqb s_eqb fact linked_users q = function
-| Slack_account (team, u) ->
-  (match team with
-   | Some t ->
-     (match fact t u with
-      | Linked (q', _) -> p_eqb q q'
-      | Admitted_guest -> false
-      | No_grant -> false
-      | Not_read -> true)
-   | None ->
-     (match linked_users q with
-      | Some us -> existsb (s_eqb u) us
-      | None -> true))
-| Discord_account _ -> false
-| Masc_person q' -> p_eqb q q'
-| Operator_console -> false
-| Bot_app _ -> false
-| Web_domain _ -> false
-| Addon_output (_, _) -> false
-| Workspace -> false
-| Unknown_writer -> false
-
-(** val same_person :
-    ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> bool) -> ('a2 -> 'a2 -> 'a1
-    account_fact) -> ('a1 -> 'a2 list option) -> ('a1, 'a2) identity -> ('a1,
-    'a2) identity -> bool **)
-
-let same_person p_eqb s_eqb fact linked_users a i =
-  existsb (fun q -> person_wrote p_eqb s_eqb fact linked_users q i)
-    (persons_of fact a)
-
-(** val wrote_in :
-    ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> bool) -> ('a2 -> 'a2 -> 'a1
-    account_fact) -> ('a1 -> 'a2 list option) -> ('a1, 'a2) identity list ->
-    ('a1, 'a2) identity -> bool **)
-
-let wrote_in p_eqb s_eqb fact linked_users ids a =
-  existsb (fun i ->
-    (||) (same_account p_eqb s_eqb a i)
-      (same_person p_eqb s_eqb fact linked_users a i))
-    ids
-
 (** val answer_accepted :
-    ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> bool) -> ('a1 -> bool) -> ('a2 ->
-    'a2 -> 'a1 account_fact) -> ('a1 -> 'a2 list option) -> 'a1 principal ->
-    ('a1, 'a2) record_state -> ('a1, 'a2) identity -> bool **)
+    ('a1 -> bool) -> ('a2 -> 'a2 -> 'a1 account_fact) -> ('a1, 'a2)
+    record_state -> ('a1, 'a2) identity -> bool **)
 
-let answer_accepted p_eqb s_eqb is_operator fact linked_users pr record a =
-  (||) (same_as p_eqb fact pr a)
-    ((&&) (operator_identity is_operator fact a)
-      (match record with
-       | Recorded ids -> negb (wrote_in p_eqb s_eqb fact linked_users ids a)
-       | Unrecorded -> false))
+let answer_accepted manages fact record a =
+  match record with
+  | Recorded _ ->
+    (match a with
+     | Slack_account (_, _) -> operator_identity manages fact a
+     | Discord_account _ -> operator_identity manages fact a
+     | Masc_person _ -> operator_identity manages fact a
+     | Operator_console -> false
+     | Bot_app _ -> operator_identity manages fact a
+     | Web_domain _ -> operator_identity manages fact a
+     | Addon_output (_, _) -> operator_identity manages fact a
+     | Workspace -> operator_identity manages fact a
+     | Unknown_writer -> operator_identity manages fact a)
+  | Unrecorded -> false
 
 (** val save_check : bool -> posture -> 'a1 rule -> save_result **)
 

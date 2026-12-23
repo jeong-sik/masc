@@ -36,7 +36,7 @@ Module Guest.
         on resumption. Only a person who may order the Keeper goes without a
         standing, and that is read from the records, not from this turn. *)
     Theorem resumed_writer_visible
-      (p_eqb : P -> P -> bool) (manages : P -> bool) (fact : S -> S -> T.account_fact P)
+      (p_eqb : P -> P -> bool) (manages : T.managers P) (fact : S -> S -> T.account_fact P)
       (writer : T.identity P S) :
       T.standing_of p_eqb manages fact
         (T.principal_of (T.Resumed (T.principal_of sp))) writer = None
@@ -47,25 +47,28 @@ Module Guest.
     Qed.
 
     (** A reusable approval must have been made for Nobody and cover every
-        current writer. A person's approval and an operator's approval both
+        current writer whose words can ask. A person's approval and an operator's approval both
         fail the first condition, even for an identical record. *)
     Theorem approval_bound
       (p_eqb : P -> P -> bool) (s_eqb : S -> S -> bool)
       (peq : forall a b, p_eqb a b = true <-> a = b)
       (seq : forall a b, s_eqb a b = true <-> a = b)
+      (manages : T.managers P) (fact : S -> S -> T.account_fact P)
       (g : T.grant P S) (now : T.record_state P S) :
-      T.grant_applies p_eqb s_eqb g now (T.principal_of sp) = true ->
+      T.grant_applies p_eqb s_eqb manages fact g now (T.principal_of sp) = true ->
       T.granted_principal g = T.Nobody /\
-      exists ids, now = T.Recorded ids /\ incl ids (T.granted_record g).
+      exists ids, now = T.Recorded ids /\
+        forall i s, In i ids -> T.standing_of p_eqb manages fact T.Nobody i = Some s ->
+          In i (T.granted_record g).
     Proof.
-      rewrite opening. apply (@T.grant_holds_only_for_what_it_saw P S p_eqb peq s_eqb seq).
+      rewrite opening. apply (@T.grant_holds_only_for_what_it_saw P S p_eqb peq s_eqb seq manages).
     Qed.
 
     Section Effects.
       Context {K : Type}.
       Variable p_eqb : P -> P -> bool.
       Variable k_eqb : K -> K -> bool.
-      Variable manages : P -> bool.
+      Variable manages : T.managers P.
       Variable fact : S -> S -> T.account_fact P.
       Let resumed := T.principal_of (T.Resumed (T.principal_of sp)).
 
@@ -118,34 +121,30 @@ Module Guest.
         rewrite guest. reflexivity.
       Qed.
 
-      (** The host chooses one check. The Slack identity check uses the
-          registered owner and a Keeper-specific lookup. The manager
-          check uses the turn principal and a separate authorship lookup.
-          Compare them on the same reviewer, even when the original
-          writer was recorded without a team. *)
-      Theorem recorded_writer_checks
-        (s_eqb : S -> S -> bool)
+      (** The host chooses one check. For a Slack request it is the
+          registered owner's identity, read with a Keeper-specific lookup.
+          Any other request takes a manager's answer. *)
+      Theorem registered_owner_check
         (peq : forall a b, p_eqb a b = true <-> a = b)
-        (seq : forall a b, s_eqb a b = true <-> a = b)
-        is_operator linked_users ids team user :
-        In (T.Slack_account (Some team) user) ids \/
-        In (T.Slack_account None user) ids ->
-        let reviewer := T.Slack_account (Some team) user in
-        (forall owner (owner_fact : S -> S -> T.account_fact P),
-          T.same_as p_eqb owner_fact (T.Person owner) reviewer = true <->
-          owner_fact team user = T.Linked owner true) /\
-        T.answer_accepted p_eqb s_eqb is_operator fact linked_users resumed
-          (T.Recorded ids) reviewer = false.
+        (owner_fact : S -> S -> T.account_fact P) owner team user :
+        T.same_as p_eqb owner_fact (T.Person owner)
+          (T.Slack_account (Some team) user) = true <->
+        owner_fact team user = T.Linked owner true.
       Proof.
-        intro recorded. cbv zeta. split.
-        { intros owner owner_fact. cbn [T.same_as].
-          destruct (owner_fact team user) as [person [|]| | |]; try (split; discriminate).
-          rewrite peq. split; congruence. }
-        destruct recorded as [recorded|recorded].
-        - apply (@T.a_recorded_writer_cannot_answer P S p_eqb peq s_eqb seq);
-            [exact recorded | unfold resumed; rewrite opening; apply T.nobody_owns_no_text].
-        - apply (@T.a_teamless_writer_cannot_answer P S p_eqb s_eqb seq);
-            [exact recorded | unfold resumed; rewrite opening; apply T.nobody_owns_no_text].
+        cbn [T.same_as].
+        destruct (owner_fact team user) as [person [|]| | |]; try (split; discriminate).
+        rewrite peq. split; congruence.
+      Qed.
+
+      (** An account the lookup reads as a guest's cannot approve. An
+          invitation never makes its account one that may order the
+          Keeper. *)
+      Theorem guest_cannot_approve (record : T.record_state P S) team user :
+        fact team user = T.Admitted_guest ->
+        T.answer_accepted manages fact record (T.Slack_account (Some team) user) = false.
+      Proof.
+        intro guest. destruct record as [ids|]; [|reflexivity].
+        unfold T.answer_accepted, T.operator_identity. rewrite guest. reflexivity.
       Qed.
     End Effects.
   End Turn.

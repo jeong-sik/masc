@@ -1348,221 +1348,55 @@ Section Model.
 
   (** ** Who may answer *)
 
-  (** The person whose link names an identity: a masc person, or the owner of
-      a live Slack link, usable or not. Counting an unusable link only refuses
-      more answers. *)
-  Definition persons_of (fact : S -> S -> account_fact P) (i : identity P S) : list P :=
-    match i with
-    | Masc_person q => [q]
-    | Slack_account (Some t) u =>
-        match fact t u with
-        | Linked q _ => [q]
-        | Admitted_guest | No_grant | Not_read => []
+  (** The answerer may order this Keeper. The same judgment leaves their words
+      without a standing, so what they wrote in the session is no reason to
+      refuse them. The console names no account to check. While the record
+      cannot be read the question cannot say whose words it is about, and
+      nobody answers it. *)
+  Definition answer_accepted (fact : S -> S -> account_fact P) (record : record_state P S)
+      (a : identity P S) : bool :=
+    match record with
+    | Unrecorded => false
+    | Recorded _ =>
+        match a with
+        | Operator_console => false
+        | Slack_account _ _ | Discord_account _ | Masc_person _ | Bot_app _ | Web_domain _
+        | Addon_output _ _ | Workspace | Unknown_writer => operator_identity manages fact a
         end
-    | Slack_account None _ | Discord_account _ | Operator_console | Bot_app _ | Web_domain _
-    | Addon_output _ _ | Workspace | Unknown_writer => []
     end.
-
-  (** The principal is counted among the persons of their own identity. *)
-  Theorem same_as_person_is_counted :
-    forall fact p a, same_as fact (Person p) a = true -> In p (persons_of fact a).
-  Proof.
-    intros fact p [[t|] u|u|q| |b|d|pk o| |] H; simpl in H |- *; try discriminate H.
-    - destruct (fact t u) as [q usable| | |]; try discriminate H.
-      destruct usable; [|discriminate H].
-      left. symmetry. apply p_eqb_eq. exact H.
-    - left. symmetry. apply p_eqb_eq. exact H.
-  Qed.
-
-  (** Two teams may be one unless both are known and differ: a thread
-      message carries no team, a button press does. *)
-  Definition team_may_match (t t' : option S) : bool :=
-    match t with
-    | Some x => match t' with Some y => s_eqb x y | None => true end
-    | None => true
-    end.
-
-  Definition same_account (a i : identity P S) : bool :=
-    match a with
-    | Slack_account t u =>
-        match i with
-        | Slack_account t' u' => s_eqb u u' && team_may_match t t'
-        | Discord_account _ | Masc_person _ | Operator_console | Bot_app _ | Web_domain _
-        | Addon_output _ _ | Workspace | Unknown_writer => false
-        end
-    | Discord_account _ | Masc_person _ | Operator_console | Bot_app _ | Web_domain _
-    | Addon_output _ _ | Workspace | Unknown_writer => identity_eqb a i
-    end.
-
-  Lemma same_account_refl : forall a, same_account a a = true.
-  Proof.
-    intros [[t|] u|u|p| |a|d|pk o| |]; simpl;
-      rewrite ?s_eqb_refl, ?p_eqb_refl; reflexivity.
-  Qed.
-
-  (** Person [q] wrote [i]: [i] names [q], or [i] is a Slack account recorded
-      without a team whose user id is one of [q]'s live links in any
-      workspace. An account fact or a list of links that could not be read
-      counts as written by [q]: that only refuses more answers. *)
-  Definition person_wrote (fact : S -> S -> account_fact P)
-      (linked_users : P -> option (list S)) (q : P) (i : identity P S) : bool :=
-    match i with
-    | Masc_person q' => p_eqb q q'
-    | Slack_account (Some t) u =>
-        match fact t u with
-        | Linked q' _ => p_eqb q q'
-        | Not_read => true
-        | Admitted_guest | No_grant => false
-        end
-    | Slack_account None u =>
-        match linked_users q with
-        | Some us => existsb (s_eqb u) us
-        | None => true
-        end
-    | Discord_account _ | Operator_console | Bot_app _ | Web_domain _ | Addon_output _ _
-    | Workspace | Unknown_writer => false
-    end.
-
-  Definition same_person (fact : S -> S -> account_fact P) (linked_users : P -> option (list S))
-      (a i : identity P S) : bool :=
-    existsb (fun q => person_wrote fact linked_users q i) (persons_of fact a).
-
-  (** The answerer wrote in the session: the same account, or another
-      identity of the same person. *)
-  Definition wrote_in (fact : S -> S -> account_fact P) (linked_users : P -> option (list S))
-      (ids : list (identity P S)) (a : identity P S) : bool :=
-    existsb (fun i => same_account a i || same_person fact linked_users a i) ids.
-
-  (** The principal always answers. The operator answers when they did not
-      write in this session; with no record, only the principal answers. *)
-  Definition answer_accepted (is_operator : P -> bool) (fact : S -> S -> account_fact P)
-      (linked_users : P -> option (list S)) (pr : principal P) (record : record_state P S) (a : identity P S) : bool :=
-    same_as fact pr a ||
-    (operator_identity is_operator fact a &&
-     match record with
-     | Recorded ids => negb (wrote_in fact linked_users ids a)
-     | Unrecorded => false
-     end).
 
   (** L13. *)
-  Theorem the_principal_answers :
-    forall is_operator fact linked_users pr record a,
-      same_as fact pr a = true -> answer_accepted is_operator fact linked_users pr record a = true.
-  Proof. intros is_operator fact linked_users pr record a H. unfold answer_accepted. rewrite H. reflexivity. Qed.
-
-  Theorem a_writer_cannot_answer :
-    forall is_operator fact linked_users pr ids a i,
-      In i ids -> (same_account a i = true \/ same_person fact linked_users a i = true) ->
-      same_as fact pr a = false ->
-      answer_accepted is_operator fact linked_users pr (Recorded ids) a = false.
+  Theorem only_a_manager_answers :
+    forall fact record a,
+      answer_accepted fact record a = true ->
+      operator_identity manages fact a = true /\ exists ids, record = Recorded ids.
   Proof.
-    intros is_operator fact linked_users pr ids a i Hin Hw Hs. unfold answer_accepted.
-    rewrite Hs.
-    assert (wrote_in fact linked_users ids a = true) as ->.
-    { unfold wrote_in. apply existsb_exists. exists i. split; [exact Hin|].
-      apply orb_true_iff. exact Hw. }
-    simpl. destruct (operator_identity is_operator fact a); reflexivity.
+    intros fact [ids|] a H; [|discriminate H]. split; [|exists ids; reflexivity].
+    destruct a; first [exact H | discriminate H].
   Qed.
 
-  Theorem a_recorded_writer_cannot_answer :
-    forall is_operator fact linked_users pr ids a,
-      In a ids -> same_as fact pr a = false ->
-      answer_accepted is_operator fact linked_users pr (Recorded ids) a = false.
+  (** L13. An account whose words can ask cannot answer, whoever opened the
+      turn. *)
+  Theorem an_account_whose_words_ask_cannot_answer :
+    forall fact record pr a s,
+      standing_of fact pr a = Some s -> answer_accepted fact record a = false.
   Proof.
-    intros is_operator fact linked_users pr ids a Hin Hs.
-    apply (a_writer_cannot_answer is_operator fact linked_users pr ids a a Hin); [|exact Hs].
-    left. apply same_account_refl.
+    intros fact record pr a s Hs.
+    destruct (answer_accepted fact record a) eqn:Ha; [|reflexivity].
+    apply only_a_manager_answers in Ha. destruct Ha as [Ho _].
+    rewrite (a_managers_words_have_no_standing fact pr a Ho) in Hs. discriminate Hs.
   Qed.
 
-  (** A thread message recorded without a team binds the same user's button
-      press, which carries one. *)
-  Theorem a_teamless_writer_cannot_answer :
-    forall is_operator fact linked_users pr ids t u,
-      In (Slack_account None u) ids ->
-      same_as fact pr (Slack_account (Some t) u) = false ->
-      answer_accepted is_operator fact linked_users pr (Recorded ids) (Slack_account (Some t) u) = false.
-  Proof.
-    intros is_operator fact linked_users pr ids t u Hin Hs.
-    apply (a_writer_cannot_answer is_operator fact linked_users pr ids _ (Slack_account None u) Hin);
-      [|exact Hs].
-    left. simpl. rewrite s_eqb_refl. reflexivity.
-  Qed.
+  (** L13. A person who may order the Keeper answers, whatever the session
+      holds, their own words included. *)
+  Theorem a_manager_answers_beside_their_own_words :
+    forall fact ids p, manages p = true -> answer_accepted fact (Recorded ids) (Masc_person p) = true.
+  Proof. intros fact ids p H. exact H. Qed.
 
-  (** Another identity of a person who wrote in the session cannot answer. *)
-  Theorem the_same_person_cannot_answer :
-    forall is_operator fact linked_users pr ids a i q,
-      In i ids -> In q (persons_of fact a) -> person_wrote fact linked_users q i = true ->
-      same_as fact pr a = false ->
-      answer_accepted is_operator fact linked_users pr (Recorded ids) a = false.
-  Proof.
-    intros is_operator fact linked_users pr ids a i q Hin Hq Hw Hs.
-    apply (a_writer_cannot_answer is_operator fact linked_users pr ids a i Hin); [|exact Hs].
-    right. unfold same_person. apply existsb_exists. exists q. split; [exact Hq | exact Hw].
-  Qed.
-
-  (** A person whose Slack account wrote a thread message, recorded without a
-      team, cannot answer from the dashboard. *)
-  Theorem a_thread_writer_cannot_answer_from_the_dashboard :
-    forall is_operator fact linked_users pr ids q u us,
-      In (Slack_account None u) ids -> linked_users q = Some us -> In u us ->
-      same_as fact pr (Masc_person q) = false ->
-      answer_accepted is_operator fact linked_users pr (Recorded ids) (Masc_person q) = false.
-  Proof.
-    intros is_operator fact linked_users pr ids q u us Hin Hq Hu Hs.
-    apply (the_same_person_cannot_answer is_operator fact linked_users pr ids
-             (Masc_person q) (Slack_account None u) q Hin); [left; reflexivity | | exact Hs].
-    simpl. rewrite Hq. apply existsb_exists. exists u. split; [exact Hu | apply s_eqb_refl].
-  Qed.
-
-  (** Links that could not be read refuse a person's answer from another
-      identity while a thread message without a team is in the record. *)
-  Theorem unread_links_refuse_the_answer :
-    forall is_operator fact linked_users pr ids a q u,
-      In (Slack_account None u) ids -> In q (persons_of fact a) -> linked_users q = None ->
-      same_as fact pr a = false ->
-      answer_accepted is_operator fact linked_users pr (Recorded ids) a = false.
-  Proof.
-    intros is_operator fact linked_users pr ids a q u Hin Hq Hn Hs.
-    apply (the_same_person_cannot_answer is_operator fact linked_users pr ids a
-             (Slack_account None u) q Hin Hq); [|exact Hs].
-    simpl. rewrite Hn. reflexivity.
-  Qed.
-
-  (** An account fact that could not be read refuses the answer the same way. *)
-  Theorem an_unread_account_refuses_the_answer :
-    forall is_operator fact linked_users pr ids a q t u,
-      In (Slack_account (Some t) u) ids -> In q (persons_of fact a) -> fact t u = Not_read ->
-      same_as fact pr a = false ->
-      answer_accepted is_operator fact linked_users pr (Recorded ids) a = false.
-  Proof.
-    intros is_operator fact linked_users pr ids a q t u Hin Hq Hn Hs.
-    apply (the_same_person_cannot_answer is_operator fact linked_users pr ids a
-             (Slack_account (Some t) u) q Hin Hq); [|exact Hs].
-    simpl. rewrite Hn. reflexivity.
-  Qed.
-
-  Theorem a_clean_operator_answers :
-    forall is_operator fact linked_users pr ids a,
-      operator_identity is_operator fact a = true -> wrote_in fact linked_users ids a = false ->
-      answer_accepted is_operator fact linked_users pr (Recorded ids) a = true.
-  Proof.
-    intros is_operator fact linked_users pr ids a Ho Hw. unfold answer_accepted.
-    rewrite Ho, Hw. simpl. apply orb_true_r.
-  Qed.
-
-  Theorem an_accepted_answer_is_the_principal_or_a_clean_operator :
-    forall is_operator fact linked_users pr record a,
-      answer_accepted is_operator fact linked_users pr record a = true ->
-      same_as fact pr a = true \/
-      (operator_identity is_operator fact a = true /\
-       exists ids, record = Recorded ids /\ wrote_in fact linked_users ids a = false).
-  Proof.
-    intros is_operator fact linked_users pr record a H. unfold answer_accepted in H.
-    destruct (same_as fact pr a) eqn:Hs; [left; reflexivity|]. right.
-    simpl in H. apply andb_prop in H. destruct H as [Ho Hr]. split; [exact Ho|].
-    destruct record as [ids|]; [|discriminate Hr].
-    exists ids. split; [reflexivity|]. apply negb_true_iff. exact Hr.
-  Qed.
+  (** L13. *)
+  Theorem nobody_answers_without_a_record :
+    forall fact a, answer_accepted fact Unrecorded a = false.
+  Proof. reflexivity. Qed.
 
   (** ** Saving a row *)
 
@@ -1986,18 +1820,19 @@ Definition answer_any_linked (fact : nat -> nat -> account_fact nat) (pr : princ
   | Web_domain _ | Addon_output _ _ | Workspace | Unknown_writer => false
   end.
 Theorem bug_any_linked_account_answers :
-  answer_accepted Nat.eqb Nat.eqb (fun _ => false) colleague_fact (fun _ => Some []) me
+  answer_accepted no_manager colleague_fact
     (Recorded stranger_session) (Slack_account (Some 1) 2) = false /\
   answer_any_linked colleague_fact me (Slack_account (Some 1) 2) = true.
 Proof. split; reflexivity. Qed.
 
-(** B11. Every identity in the record is refused, the principal too. *)
+(** B11. Everyone who wrote in the session is refused, the manager too. A
+    Keeper with one manager then has nobody to answer for it. *)
 Definition answer_refusing_the_record (ids : list (identity nat nat)) (a : identity nat nat) : bool :=
   negb (mem_identity Nat.eqb Nat.eqb ids a).
-Theorem bug_refusing_the_principal :
-  answer_accepted Nat.eqb Nat.eqb (fun _ => false) no_grant (fun _ => Some []) me
-    (Recorded [Masc_person 0]) (Masc_person 0) = true /\
-  answer_refusing_the_record [Masc_person 0] (Masc_person 0) = false.
+Theorem bug_refusing_a_manager_who_wrote :
+  answer_accepted (Nat.eqb 0) no_grant (Recorded (Masc_person 0 :: stranger_session))
+    (Masc_person 0) = true /\
+  answer_refusing_the_record (Masc_person 0 :: stranger_session) (Masc_person 0) = false.
 Proof. split; reflexivity. Qed.
 
 (** B12. An ask in a turn without chat approval runs. *)
@@ -2019,35 +1854,6 @@ Theorem bug_networked_command_as_workspace :
     (Recorded (command_writers false)) no_grant me Hands_off = Ask /\
   nat_decide 0 (Rules_read [workspace_guard]) (Recorded [Workspace]) no_grant me Hands_off = Run.
 Proof. split; reflexivity. Qed.
-
-(** B14. The answerer is compared with the record by identity: a thread
-    message recorded without a team does not bind the same user's button
-    press. *)
-Definition operator_link : nat -> nat -> account_fact nat :=
-  fun _ u => if Nat.eqb u 5 then Linked 9 true else No_grant.
-Definition operator_users : nat -> option (list nat) :=
-  fun q => if Nat.eqb q 9 then Some [5] else Some [].
-Definition answer_by_identity (ids : list (identity nat nat)) (a : identity nat nat) : bool :=
-  same_as Nat.eqb operator_link me a ||
-  (operator_identity (Nat.eqb 9) operator_link a && negb (mem_identity Nat.eqb Nat.eqb ids a)).
-Theorem bug_teamless_writer_answers :
-  answer_accepted Nat.eqb Nat.eqb (Nat.eqb 9) operator_link operator_users me
-    (Recorded [Slack_account None 5]) (Slack_account (Some 1) 5) = false /\
-  answer_by_identity [Slack_account None 5] (Slack_account (Some 1) 5) = true.
-Proof. split; reflexivity. Qed.
-
-(** B15. The answerer's other identities are found only through links whose
-    team is known, or links that could not be read are taken as none: the
-    operator's thread message, recorded without a team, does not bind their
-    answer from the dashboard. *)
-Theorem bug_thread_writer_answers_from_the_dashboard :
-  answer_accepted Nat.eqb Nat.eqb (Nat.eqb 9) operator_link operator_users me
-    (Recorded [Slack_account None 5]) (Masc_person 9) = false /\
-  answer_accepted Nat.eqb Nat.eqb (Nat.eqb 9) operator_link (fun _ => Some []) me
-    (Recorded [Slack_account None 5]) (Masc_person 9) = true /\
-  answer_accepted Nat.eqb Nat.eqb (Nat.eqb 9) operator_link (fun _ => None) me
-    (Recorded [Slack_account None 5]) (Masc_person 9) = false.
-Proof. repeat split; reflexivity. Qed.
 
 (** Connector jacks carry a channel turn for the original writer. Only an
     independently admitted turn can use the ordinary route. A selected

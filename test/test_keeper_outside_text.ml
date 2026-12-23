@@ -657,15 +657,19 @@ let test_mixed_user () =
   let team = "T0TEAM1" and user = "U0PRIOR" in
   ignore (F.register_slack_owner installation ~keeper:keeper_name
     ~owner:installation.admin_user_id ~team ~user ~app_id:"A0LUNA");
-  grant_admin installation;
-  ok (Record.enter place [L.Slack_account (Some team, user); L.Bot_app "B1"]);
+  ok (Record.enter place
+    [ L.Slack_account (Some team, user); L.Masc_person installation.admin_user_id
+    ; L.Masc_person installation.worker_user_id; L.Bot_app "B1" ]);
   match Outside.check turn ~identity_tool_index ~tool_name ~input with
   | Ask review ->
-    check bool "a linked writer is still a writer without an installed app" false
+    check bool "the manager who talked in the session can decide" true
       (Outside.accepts review (L.Masc_person installation.admin_user_id));
     check bool "a disconnected Slack account cannot decide" false
       (Outside.accepts review (L.Slack_account (Some team, user)));
-    check bool "an independent manager can decide" true
+    check bool "a colleague who wrote in the session cannot decide" false
+      (Outside.accepts review (L.Masc_person installation.worker_user_id));
+    grant_admin installation;
+    check bool "the colleague can once the records let them order the Keeper" true
       (Outside.accepts review (L.Masc_person installation.worker_user_id))
   | Run | Reject _ -> fail "the bot's text requires review"
 ;;
@@ -883,7 +887,7 @@ let () =
                     (test_auto_owner ~rechecking:true)
                 ; test_case "Slack grant ended or replaced" `Quick test_slack_sender
                 ; test_case "Discord uses its own admission" `Quick test_discord_sender
-                ; test_case "a past Slack writer still needs another manager" `Quick test_mixed_user ]
+                ; test_case "a manager who wrote in the session answers" `Quick test_mixed_user ]
     ; "host", [ test_case "Yolo still waits" `Quick test_chat
               ; test_case "writer joins a pending review" `Quick (test_changed_review `Pending)
               ; test_case "writer joins a remembered review" `Quick (test_changed_review `Remembered)

@@ -315,7 +315,7 @@ let check_reviewer review reviewer =
       ~authority:(match turn.sender with
         | Other_channel -> Keeper_manager
         | Refused | Unverified _ | Guest _ | Manager _ | Observation -> Registered_slack_owner)
-      ~principal:turn.principal ~record reviewer)
+      ~record reviewer)
 ;;
 
 (* The judge's answer holds only while the judge may still give it: a guest

@@ -2404,7 +2404,11 @@ let asks_to_restore_preset m =
         (fun (preset : Wire_runtime.preset_manifest) ->
           String.equal preset.name asked)
         (preset_detail_takes_keys m)
-  | Some (_, (Runtime_store.Restore_failed _ | Runtime_store.Restore_done _))
+  | Some
+      ( _
+      , ( Runtime_store.Restore_sent | Runtime_store.Restore_failed _
+        | Runtime_store.Restore_unknown _ | Runtime_store.Restore_unread _
+        | Runtime_store.Restore_done _ ) )
   | None ->
       false
 

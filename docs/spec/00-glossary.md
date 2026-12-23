@@ -555,9 +555,9 @@ status: reference
   실행 중 요청을 선점하지 않는다.
   masc에서는 runtime.toml provider 표의 `admission-priority-run-limit`이 이 값이다.
   계급 배정은 `Standalone_lane`이 단일 출처이며(`Standalone_lane.admission_class`·
-  `admission_class_of_caller`), `Priority`는 대화형 Keeper 턴(`Interactive_chat`)
-  전용으로 예약돼 있고(현재 Keeper HTTP binding은 `Provider_config.make` 기본값인
-  `Standard`를 상속하며, 단독 판정 레인은 `Priority`를 쓰지 않는다),
+  `admission_class_of_caller`), `Priority`는 사람의 채팅이 연 Keeper 턴(`Interactive_chat`)만
+  쓴다. Keeper가 스스로 연 턴과 다른 Keeper·에이전트 세션이 연 턴은 `Standard`다.
+  단독 판정 레인도 `Priority`를 쓰지 않는다.
   `Verifier`·`Hitl_auto_judge`·`Board_attention`·`Candle_appraiser`와 비배경 lane
   addon·일반 요청은 `Standard`, `Librarian`·`Librarian_memory`·`Workspace_memory_curator`와
   Librarian 인가 lane addon은 `Background`다. `admission-priority-run-limit`은 그 provider에서 `max-concurrent`를

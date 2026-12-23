@@ -58,6 +58,7 @@ endpoint = %S
 [providers.good]
 protocol = "openai-compatible-http"
 endpoint = %S
+max-concurrent = 1
 [runtime.orders.required_tools_fixture]
 steps = [
   { service = "binding", model = "tool-fixture" },
@@ -258,6 +259,53 @@ let test_required_candidate_delivery () =
    | [] ->
      fail "the wrapper dropped tool_requirement: a tools-disabled runtime was admitted");
   check int "neither wrapper call reached the binding" 1 (Exact_output_fixture.post_count unsupported)
+
+(* The account's only permit is held until the turn's request has queued, so
+   the wait the request reports names the queue it joined. *)
+let test_a_persons_chat_waits_ahead_of_keeper_work () =
+  with_candidates @@ fun { env; sw; root; _ } ->
+  let module Admission = Llm_provider.Provider_admission in
+  let queue_joined caller_lane =
+    let observed = ref [] in
+    let remove = Admission.install_wait_observer (fun wait -> observed := wait :: !observed) in
+    let hold_the_permit config =
+      let held, holding = Eio.Promise.create () in
+      Eio.Fiber.fork_daemon ~sw (fun () ->
+        Admission.with_admission ~config (fun () ->
+          Eio.Promise.resolve holding ();
+          let rec until_queued () =
+            match Admission.snapshot_for ~config with
+            | Some state when state.Llm_provider.Slot_scheduler.queue_length > 0 -> ()
+            | Some _ | None ->
+              Eio.Fiber.yield ();
+              until_queued ()
+          in
+          until_queued ());
+        `Stop_daemon);
+      Eio.Promise.await held;
+      Ok config
+    in
+    Fun.protect ~finally:remove (fun () ->
+      match
+        Keeper_turn_driver.run_named
+          ~input_source:(Keeper_request_source.Keeper_history { trace_id = "chat-queue" })
+          ~raw_trace:None ~walk_owner:Keeper_turn_driver.One_shot_walk ~runtime_id:good
+          ~keeper_name:"chat-queue" ~base_path:root
+          ~media_store:(Tool_blob_media_store.of_base_path ~base_path:root)
+          ~system_prompt:"Permit queue fixture." ~goal:"Answer the request." ~agent_core_tools:[]
+          ~provider_config_transform:hold_the_permit ~caller_lane ~sw ~net:env#net ()
+      with
+      | Ok _ -> ()
+      | Error error -> fail (Agent_core.Error.to_string error));
+    List.map
+      (fun (wait : Admission.wait) ->
+         Llm_provider.Admission_class.to_string wait.admission_class)
+      !observed
+  in
+  check (list string) "a person's chat" [ "priority" ]
+    (queue_joined Standalone_lane.Interactive_chat);
+  check (list string) "a Keeper's own work" [ "standard" ]
+    (queue_joined Standalone_lane.Keeper_work)
 
 let test_frozen_runtime_media_survives_registry_replacement () =
   List.iter (fun (label,initial,replacement,present) ->
@@ -745,5 +793,6 @@ let () = Alcotest.run "Required tool delivery across runtime candidates"
   ["actual-dispatch",[
     test_case "skip unsupported bindings before dispatch" `Quick test_required_candidate_delivery;
     test_case "skip a client whose model takes no tools" `Quick test_a_client_whose_model_takes_no_tools_is_passed_over;
+    test_case "a person's chat waits ahead of a Keeper's own work" `Quick test_a_persons_chat_waits_ahead_of_keeper_work;
     test_case "selected media and tool policy survives registry replacement" `Quick test_frozen_runtime_media_survives_registry_replacement;
     test_case "skip unclosed native candidate when accounts exist" `Quick test_unclosed_native_candidate_skipped_when_accounts_present]]

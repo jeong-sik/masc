@@ -301,11 +301,11 @@ type provider =
   ; shared_dispatch : Runtime_generation_dispatch.config option
   ; admission_priority_run_limit : int option
     (** [admission-priority-run-limit]: how many admission permits in a row
-        this provider account may hand to [Priority] requests (the judgment
-        lanes) while a [Standard] request waits for one. The same limit bounds
+        this provider account may hand to [Priority] requests (a person's
+        chat) while a [Standard] request waits for one. The same limit bounds
         combined [Priority]/[Standard] grants while [Background] memory work
         waits, so neither Keeper calls nor maintenance can starve. [None]
-        keeps one arrival-order queue. Declared on the provider because the
+        sets no limit: a waiting [Priority] request always goes first. Declared on the provider because the
         permits are counted per account. It reaches only the bindings that declare
         [max-concurrent]; a provider where no binding can use it, or an
         official-client provider, is refused at load. *)

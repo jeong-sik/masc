@@ -331,6 +331,14 @@ let live_stream_consumer_for_turn ~(turn_kind : Turn_record.turn_kind) ~on_event
   | Turn_record.Autonomous -> false
 ;;
 
+(* A person reads the reply as it comes. A message another Keeper or an agent
+   session sent is Keeper work like any other. *)
+let caller_lane_of_speaker : Keeper_input_speaker.t -> Standalone_lane.caller_lane = function
+  | Person (Owner | External _ | Guest _) -> Interactive_chat
+  | Person (Keeper _ | Agent_session _)
+  | Host_prompt (Autonomous_wake _ | Official_client_resume) -> Keeper_work
+;;
+
 (* A terminal tool that fails inside the provider loop ends the run with Agent
    Core's error, whose detail is the tool result's text and whose class is
    none of MASC's. The bundle recorded the same failure typed, so the run's
@@ -2010,6 +2018,8 @@ let run_turn
                       ~temperature
                       ~accept:Keeper_tooling.Response.accepts_response
                       ~live_stream_consumer
+                      ~caller_lane:
+                        (caller_lane_of_speaker (Option.value resumes ~default:input_speaker))
                       ?on_event
                       ~on_yield
                       ~on_resume

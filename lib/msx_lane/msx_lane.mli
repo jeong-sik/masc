@@ -382,7 +382,7 @@ val capture_with_identity : unit -> (identified_capture, error) result
 
 (** {b Spectating} — one read a watcher can repeat cheaply. *)
 
-type change_mark = {
+type change_mark = Machine_live_publication.change_mark = {
   count : int;
       (** The machine change counter. It rises once after a call runs frames,
           including a call that raises after partial progress, and right

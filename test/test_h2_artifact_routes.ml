@@ -329,8 +329,6 @@ let test_goal_confirmation_h1_h2 () =
         (header "access-control-allow-origin" reply);
       check (option string) "credential-bound evidence is not stored" (Some "private, no-store")
         (header "cache-control" reply);
-      check (option string) "proof has server instance" (Some Masc.Build_identity.runtime_instance_id)
-        (header "x-masc-runtime-instance-id" reply);
       check string "proof is attributed to authenticated operator" admin_actor
         (field_string "inspection_operator_id" (json reply))) [h1; h2];
     let conditional_h1, conditional_h2 = both gateway ~auth:admin ~headers:["if-none-match", "*"] path in

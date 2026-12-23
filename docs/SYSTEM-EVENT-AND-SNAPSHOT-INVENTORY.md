@@ -227,26 +227,7 @@ Meaning:
 - emitted only when heartbeat snapshot write actually happened
 - lightweight envelope, not the full heartbeat snapshot JSONL row
 
-### 3. Server-push snapshot: `operator_digest`
-
-```json
-{
-  "type": "operator_digest",
-  "payload": {
-    "health": "ok",
-    "generated_at": "2026-04-16T12:34:56Z"
-  },
-  "ts_unix": 1710000000.123
-}
-```
-
-Meaning:
-
-- server cache projection
-- changed-only SSE fanout
-- payload body is large and surface-specific; example above is intentionally minimal
-
-### 4. agent core-relayed SSE: `agent_core:masc:keeper:lifecycle`
+### 3. agent core-relayed SSE: `agent_core:masc:keeper:lifecycle`
 
 ```json
 {
@@ -299,4 +280,3 @@ Meaning:
 - Heartbeat snapshot writer: `lib/keeper/keeper_keepalive.ml`
 - MASC domain event publisher: `lib/keeper/keeper_event_publisher.ml`
 - Agent Core bridge + durable replay: `lib/keeper/keeper_event_bridge.ml`
-- Server-push snapshot loops: `lib/server/server_dashboard_http_core.ml`, `lib/server/server_dashboard_http_execution_surfaces.ml`, `lib/server/server_dashboard_http_namespace_truth.ml`

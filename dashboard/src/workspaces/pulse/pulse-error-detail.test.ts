@@ -228,9 +228,6 @@ describe('Pulse keeper error detail — typed decode and surfaces', () => {
         const url = String(input)
         const json = (data: unknown) =>
           new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } })
-        if (url.includes('/api/v1/dashboard/shell')) {
-          return json({ counts: { keepers: 1, configured_keepers: 1 }, groups: [] })
-        }
         if (isKeepersRosterGqlUrl(url)) {
           return json(makeKeepersRosterGqlEnvelope({
             keepers: [

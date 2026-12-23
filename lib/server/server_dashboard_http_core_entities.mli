@@ -1,5 +1,4 @@
 val dashboard_shell_status_json : Workspace.config -> Yojson.Safe.t
-val dashboard_tasks_safe : Workspace.config -> Masc_domain.task list
 val dashboard_agents_safe : Workspace.config -> Masc_domain.agent list
 
 val dashboard_general_agent_count_light : Workspace.config -> int

@@ -1097,6 +1097,34 @@ let test_an_unread_metadata_file_keeps_the_other_rows () =
       "nothing is unread after the repair" [] (unread_keepers (current_keepers config)))
 ;;
 
+(* #38120: a Keeper directory that does not list leaves no row and no unread
+   name, so [items] and [unread] are empty either way. [listing] in the
+   snapshot and [read_errors] in the digest tell it from an empty fleet. *)
+let test_an_unlisted_keeper_directory_is_not_an_empty_fleet () =
+  Eio_main.run @@ fun env ->
+  ensure_fs env;
+  let dir = temp_dir () in
+  Fun.protect ~finally:(fun () -> cleanup_dir dir) (fun () ->
+    let config = Workspace.default_config dir in
+    ignore (Workspace.init config ~agent_name:None);
+    let keepers_dir = Workspace.keepers_runtime_dir config in
+    Fs_compat.mkdir_p keepers_dir;
+    let open Yojson.Safe.Util in
+    let listing () =
+      current_keepers config |> member Keeper_snapshot_unread.listing_field |> member "state"
+      |> to_string in
+    let unread_by_the_digest () =
+      match Operator_control.digest_json config with
+      | Ok digest -> digest |> member "read_errors" |> to_list |> List.length
+      | Error detail -> Alcotest.fail detail in
+    Alcotest.(check string) "an empty fleet is listed" "listed" (listing ());
+    Alcotest.(check int) "an empty fleet leaves nothing unread" 0 (unread_by_the_digest ());
+    Unix.rename keepers_dir (keepers_dir ^ ".retained");
+    Out_channel.with_open_bin keepers_dir (fun out -> output_string out "not a directory");
+    Alcotest.(check string) "an unlisted fleet says so" "unreadable" (listing ());
+    Alcotest.(check bool) "the digest says so too" true (unread_by_the_digest () > 0))
+;;
+
 let () =
   Alcotest.run
     "operator_control_snapshot"
@@ -1108,6 +1136,8 @@ let () =
             test_a_keeper_whose_row_raises_is_reported_unread
         ; Alcotest.test_case "an unread metadata file keeps the other rows" `Quick
             test_an_unread_metadata_file_keeps_the_other_rows
+        ; Alcotest.test_case "an unlisted Keeper directory is not an empty fleet" `Quick
+            test_an_unlisted_keeper_directory_is_not_an_empty_fleet
         ] );
       ( "keeper declaration overlay"
       , [ Alcotest.test_case "snapshot overlays TOML declaration defaults onto stored meta" `Quick

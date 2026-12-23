@@ -254,5 +254,6 @@ export function withoutWrong({ edit, why }: Unsaved, stored: ModelSettings): { r
   const where = chainWords(chain)
   const what = modelsWords(out.map(({ step }) => step))
   const says = { ko: `${where.ko}에서 ${what.ko} 빼고 저장했습니다.`, en: `Saved ${where.en} without ${what.en}.` }
-  return { count: out.length, edit: { ...edit, says, draw } }
+  const deed = { ko: `${where.ko}에서 ${what.ko} 빼고 저장한 것`, en: `saving ${where.en} without ${what.en}` }
+  return { count: out.length, edit: { ...edit, says, deed, draw } }
 }

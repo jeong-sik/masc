@@ -43,6 +43,9 @@
 .mdl-reach { color: var(--fg-2); font-size: var(--fs-12); line-height: 1.5; }
 .mdl-reach[data-tone="rest"] { color: var(--warn-fg); }
 
+/* What is written so far is no size yet: the 2 of 200k. The place is kept, so that the button does not move when a press on it ends the writing. */
+form:has(.mdl-tokens:focus) .mdl-drop { visibility: hidden; }
+
 .mdl-new-name { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-3); padding-block-end: var(--sp-3); }
 .mdl-new-name label:not(.mdl-label) { font-size: var(--fs-14); font-weight: 650; }
 .mdl-new-name .ap-input { flex: 0 1 260px; }

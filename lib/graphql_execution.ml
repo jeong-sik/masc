@@ -7,6 +7,7 @@ type 'ctx t = {
   full : 'ctx Schema.schema;
   query_name : string;
   queries : ('ctx, unit) Schema.field Fields.t;
+  pool_queries : Names.t;
 }
 
 type 'ctx plan =
@@ -15,6 +16,7 @@ type 'ctx plan =
       name : string;
       fields : ('ctx, unit) Schema.field list;
       cache_fields : string list;
+      on_pool : bool;
     }
 
 (* The library keeps fields abstract. Asking a singleton schema for its
@@ -31,7 +33,7 @@ let field_name ~introspection ~query_name doc field =
        | [] | _ :: _ :: _ -> invalid_arg "Expected one GraphQL query field")
   | Ok (`Stream _) | Error _ -> invalid_arg "Cannot read GraphQL query field name"
 
-let create ~introspection ~query_name ~mutation_name ~mutations fields =
+let create ~introspection ~query_name ~mutation_name ~mutations ~pool_fields fields =
   let full = Schema.schema ~query_name ~mutation_name ~mutations fields in
   let doc =
     match P.parse "{ __schema { queryType { fields { name } } } }" with
@@ -45,7 +47,12 @@ let create ~introspection ~query_name ~mutation_name ~mutations fields =
       Fields.add name field index)
       Fields.empty fields
   in
-  { full; query_name; queries }
+  let pool_queries =
+    List.map (field_name ~introspection ~query_name doc) pool_fields |> Names.of_list
+  in
+  if not (Names.for_all (fun name -> Fields.mem name queries) pool_queries) then
+    invalid_arg "A GraphQL pool field is not a query field";
+  { full; query_name; queries; pool_queries }
 
 let full_schema t = t.full
 
@@ -94,10 +101,15 @@ let prepare t ~find_fragment ~cacheable (op : P.operation) =
       | None -> Full t.full
       | Some (fields, eligible) ->
           let bindings = Fields.bindings fields in
+          let names = List.map fst bindings in
           Query { name = t.query_name; fields = List.map snd bindings;
-                  cache_fields = if eligible then List.map fst bindings else [] }
+                  cache_fields = (if eligible then names else []);
+                  on_pool =
+                    names <> [] && List.for_all (fun name -> Names.mem name t.pool_queries) names }
 
 let response_cache_fields = function Full _ -> [] | Query q -> q.cache_fields
+
+let runs_on_pool = function Full _ -> false | Query q -> q.on_pool
 
 let schema_for_execution = function
   | Full schema -> schema

@@ -2394,6 +2394,11 @@ let make_roster_page_typ ~node_typ () =
   let turn_entry_union, inject_turn_entry, turns_snapshot_typ = make_turn_types () in
   make_roster_types ~node_typ ~turn_entry_union ~inject_turn_entry ~turns_snapshot_typ ()
 
+(* Both fields execute on a pool domain ([Graphql_execution.create]'s
+   [pool_fields]). Their roots read files and the owners' published state, as
+   they already did there, and every field below them takes its value from what
+   the root read. A field added below a Keeper or a turn that reaches state of
+   the main domain breaks that. *)
 let make_fields ~roster_page_typ ~authorize =
   [ Schema.io_field "keepers"
       ~typ:(Schema.non_null roster_page_typ.page_typ)

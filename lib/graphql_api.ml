@@ -15909,6 +15909,7 @@ let execution =
     ~mutations:
       (patchbay_mutation_fields @ storage_mutation_fields @ wiki_bundle.mutation_fields
       @ web_push_mutation_fields)
+    ~pool_fields:keepers_query_fields
     ([ Schema.io_field "node"
         ~typ:node_typ
         ~args:Arg.[ Arg.arg "id" ~typ:(Arg.non_null Arg.guid) ]
@@ -18334,13 +18335,19 @@ let handle_query_http ~config ~caller ?read_cache_stats ?keeper_costs ?runtime_p
                          ?models_metrics ?reads_keeper ?keeper_turn_census ?board_reader
                          ?reads_attachment ?authz_state ?observer_instance_id ()
                      in
-                     let schema = Graphql_execution.schema_for_execution plan in
-                     let result =
+                     let execute () =
+                       let schema = Graphql_execution.schema_for_execution plan in
                        match variables with
                        | [] -> Schema.execute schema ctx ?operation_name doc
                        | vars ->
                            Schema.execute schema ctx ~variables:vars
                              ?operation_name doc
+                     in
+                     let result =
+                       if Graphql_execution.runs_on_pool plan then
+                         Domain_pool_ref.submit_io_or_inline
+                           ~name:"Graphql_api.execute" execute
+                       else execute ()
                      in
                      (match result with
                       | Ok (`Response json) ->

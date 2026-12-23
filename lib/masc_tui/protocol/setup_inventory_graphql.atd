@@ -10,47 +10,13 @@
    [{"__typename":"T", ...}] into atdgen's native [["T", {...}]] form before
    decoding (RFC §3.4). *)
 
-type setup_support = [
-  | EXISTING_BINDING <json name="EXISTING_BINDING">
-  | NEW_CONNECTION <json name="NEW_CONNECTION">
-  | UNSUPPORTED <json name="UNSUPPORTED">
-] <ocaml repr="classic">
-
-type setup_integration_origin = [
-  | RUNTIME_CONFIG <json name="RUNTIME_CONFIG">
-  | AGENT_CORE_CATALOG <json name="AGENT_CORE_CATALOG">
-  | MASC_INTEGRATION <json name="MASC_INTEGRATION">
-] <ocaml repr="classic">
-
-type setup_credential_kind = [
-  | ENV <json name="ENV">
-  | FILE <json name="FILE">
-  | INLINE <json name="INLINE">
-  | NONE <json name="NONE">
-] <ocaml repr="classic">
-
-type setup_host_login = [
-  | ADD_ACCOUNT <json name="ADD_ACCOUNT">
-  | SIGN_IN <json name="SIGN_IN">
-  | UNAVAILABLE <json name="UNAVAILABLE">
-] <ocaml repr="classic">
-
 type setup_integration = {
   id : string;
-  display_name <json name="displayName"> : string;
-  protocol : string nullable;
-  origin : setup_integration_origin;
-  setup_support <json name="setupSupport"> : setup_support;
-  enabled : bool nullable;
-  credential_kind <json name="credentialKind"> : setup_credential_kind nullable;
-  host_login <json name="hostLogin"> : setup_host_login;
-  api_key_writable <json name="apiKeyWritable"> : bool;
   configured_runtime_ids <json name="configuredRuntimeIds"> : string list;
 }
 
 type setup_account_read = {
   email : string;
-  plan : string list;
 }
 
 type setup_account_unread_cause = [
@@ -76,7 +42,6 @@ type setup_account_email = {
 }
 
 type setup_inventory = {
-  default_runtime_id <json name="defaultRuntimeId"> : string nullable;
   integrations : setup_integration list;
   account_emails <json name="accountEmails"> : setup_account_email list;
 }

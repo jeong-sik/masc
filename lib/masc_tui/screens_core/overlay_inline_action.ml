@@ -22,12 +22,6 @@ let inline_action_title ~lang (kind : Nav.inline_action_kind) =
         (Say.make ~ko:"사서 기억 복구 (/memory/act)" ~en:"Memory Recovery Act")
   | Nav.Wiki_edit_form ->
       Say.resolve lang (Say.make ~ko:"위키 문서 편집" ~en:"Edit Wiki Page")
-  | Nav.Setup_account_key_form ->
-      Say.resolve lang
-        (Say.make ~ko:"프로바이더 API 키 등록" ~en:"Register Provider API Key")
-  | Nav.Setup_login_start_form ->
-      Say.resolve lang
-        (Say.make ~ko:"공식 CLI 계정 로그인" ~en:"Start Official CLI Login")
   | Nav.Ma_provider_login_form ->
       Say.resolve lang
         (Say.make ~ko:"다중 계정 CLI 로그인" ~en:"Multi-Account CLI Login")
@@ -424,8 +418,6 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
     | Nav.Goal_confirmation_proof
     | Nav.Memory_act_form
     | Nav.Wiki_edit_form
-    | Nav.Setup_account_key_form
-    | Nav.Setup_login_start_form
     | Nav.Ma_provider_login_form
     | Nav.Ma_provider_key_add_form
     | Nav.Ma_provider_key_replace_form _
@@ -536,8 +528,6 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
       | Nav.Goal_confirmation_proof
       | Nav.Memory_act_form
       | Nav.Wiki_edit_form
-      | Nav.Setup_account_key_form
-      | Nav.Setup_login_start_form
       | Nav.Ma_provider_login_form
       | Nav.Ma_provider_key_add_form
       | Nav.Ma_provider_key_replace_form _
@@ -731,8 +721,6 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
       | Nav.Goal_confirmation_proof
       | Nav.Memory_act_form
       | Nav.Wiki_edit_form
-      | Nav.Setup_account_key_form
-      | Nav.Setup_login_start_form
       | Nav.Ma_provider_login_form
       | Nav.Ma_provider_key_add_form
       | Nav.Ma_provider_key_replace_form _
@@ -801,8 +789,6 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
             | Nav.Goal_confirmation_proof
             | Nav.Memory_act_form
             | Nav.Wiki_edit_form
-            | Nav.Setup_account_key_form
-            | Nav.Setup_login_start_form
             | Nav.Btw_query
                 | Nav.Gate_reject _
                 | Nav.Verification_reject _
@@ -1071,8 +1057,6 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
             | Nav.Goal_confirmation_proof
             | Nav.Memory_act_form
             | Nav.Wiki_edit_form
-            | Nav.Setup_account_key_form
-            | Nav.Setup_login_start_form
             | Nav.Btw_query
                 | Nav.Gate_reject _
                 | Nav.Verification_reject _

@@ -661,7 +661,10 @@ let attached_services ~base_path keepers =
     (List.sort_uniq String.compare keepers)
 ;;
 
-(* The turns among [turns] that used a service, with what they used. *)
+(* The turns among [turns] that used a service, with what they used. Then the
+   Keepers some of whose posts are left out because a record did not read, and
+   apart from those the turns whose clock went back: reading again tells no more
+   about these. *)
 let with_service_calls ~attached ~calls turns =
   let connected =
     String_map.filter
@@ -694,7 +697,7 @@ let with_service_calls ~attached ~calls turns =
       :: unread
     else unread
   in
-  List.filter_map with_its_calls turns, List.fold_left report_clock unread turns
+  List.filter_map with_its_calls turns, unread, List.fold_left report_clock [] turns
 ;;
 
 let rec last = function
@@ -776,8 +779,8 @@ let read_page ~(config : Workspace.config) ~now ~keepers ~first ~after =
       List.take turns_looked_at turns, candidates)
   in
   let looked_at = List.take turns_looked_at turns in
-  let found, unread = with_service_calls ~attached ~calls looked_at in
-  let unread = unread @ unread_logs @ unlisted in
+  let found, left_out, reversed = with_service_calls ~attached ~calls looked_at in
+  let unread = left_out @ reversed @ unread_logs @ unlisted in
   let posts = List.take first found in
   let through =
     (if List.compare_length_with found first >= 0
@@ -832,11 +835,11 @@ let read_newer ~(config : Workspace.config) ~now ~keepers ~last ~before =
   if List.compare_length_with turns turns_looked_at > 0 || not (List.for_all reached windows)
   then Ok { newer = []; start = None; all = false; newer_unread = [] }
   else
-    let* found, unread =
+    let* found, left_out, reversed =
       match turns with
       (* Any Keeper's turn makes a reader look, also one without a service. The
          other readers of the ledger do not wait for that. *)
-      | [] -> Ok ([], [])
+      | [] -> Ok ([], [], [])
       | _ :: _ ->
         let* (), calls =
           calls_of ~connected:attached ~choose:(fun ~ledger_from ->
@@ -853,18 +856,31 @@ let read_newer ~(config : Workspace.config) ~now ~keepers ~last ~before =
           | Error detail -> Some { keeper_name = window.log_keeper; detail })
         windows
     in
+    (* A log that was read down to the place hides no turn above it. Without
+       this, an old line that never decodes would hold the place for good. *)
+    let hides_newer window =
+      Result.is_error window.beyond && List.for_all is_newer window.candidates
+    in
+    let may_miss_posts =
+      not (List.is_empty left_out && List.is_empty unlisted)
+      || List.exists hides_newer windows
+    in
     let above = List.length found - last in
     let posts = List.drop (max 0 above) found in
     let start =
-      if above <= 0 then settled_start ~now turns
-      else Option.map (fun ((turn : finished), _) -> turn.at) (List.nth_opt posts 0)
+      if above > 0
+      then Option.map (fun ((turn : finished), _) -> turn.at) (List.nth_opt posts 0)
+      else if may_miss_posts
+      then None
+      else settled_start ~now turns
     in
     let newer, unnamed = shown_posts ~config posts in
     Ok
       { newer
       ; start
       ; all = above <= 0
-      ; newer_unread = List.sort_uniq compare (unnamed @ unread @ unread_logs @ unlisted)
+      ; newer_unread =
+          List.sort_uniq compare (unnamed @ left_out @ reversed @ unread_logs @ unlisted)
       }
 ;;
 

@@ -951,6 +951,23 @@ let spoil_line ws keeper ~at =
   write_file path (String.mapi (fun i c -> if i >= at && i < line_end then 'x' else c) text)
 ;;
 
+(* A row of the ledger that does not decode. *)
+let log_bad_row ws keeper tool =
+  match Ledger.current_log_path () with
+  | None -> Alcotest.fail "no tool-call ledger"
+  | Some ledger ->
+    append_text ledger
+      (Yojson.Safe.to_string
+         (`Assoc
+             [ "keeper", `String keeper
+             ; "execution_id", `String ("bad-" ^ keeper)
+             ; "ts", `Float ws.now
+             ; "tool", `String tool
+             ; "record_kind", `String "mystery"
+             ])
+       ^ "\n")
+;;
+
 let test_what_does_not_read_of_one_keeper_hides_no_other () =
   with_workspace
   @@ fun ws ->
@@ -964,27 +981,62 @@ let test_what_does_not_read_of_one_keeper_hides_no_other () =
   check_names "both posts before the log changes" [ "beta 2"; "beta 1" ] (read ws [ "beta" ]);
   spoil_line ws "beta" ~at:opened;
   finished ws "gamma" ~closes:4 1;
-  let bad_row ledger keeper tool =
-    append_text ledger
-      (Yojson.Safe.to_string
-         (`Assoc
-             [ "keeper", `String keeper
-             ; "execution_id", `String ("bad-" ^ keeper)
-             ; "ts", `Float ws.now
-             ; "tool", `String tool
-             ; "record_kind", `String "mystery"
-             ])
-       ^ "\n")
-  in
-  (match Ledger.current_log_path () with
-   | None -> Alcotest.fail "no tool-call ledger"
-   | Some ledger ->
-     bad_row ledger "gamma" "tracker_get_ticket";
-     (* A tool of no service is not the feed's to read. *)
-     bad_row ledger "alpha" "read_file");
+  log_bad_row ws "gamma" "tracker_get_ticket";
+  (* A tool of no service is not the feed's to read. *)
+  log_bad_row ws "alpha" "read_file";
   let page = read ws keepers in
   check_names "every turn that reads, up to the bad line of its log" [ "beta 2"; "alpha 1" ] page;
   check_unread "and whose records did not" [ "beta"; "gamma" ] page
+;;
+
+(* A post that a record hid must still come once the record reads. *)
+let test_a_record_that_does_not_read_holds_the_place () =
+  with_workspace
+  @@ fun ws ->
+  let keepers = [ "alpha"; "beta" ] in
+  List.iter (attach ws) keepers;
+  let post keeper number ~closes =
+    let opened = open_turn ws keeper number in
+    log_calls keeper number [ ticket "T-1" ];
+    close_turn ws keeper ~opened ~closes ();
+    opened
+  in
+  let check_held what (page : Turns.newer) =
+    check_newer what ~all:true [ "beta 1" ] page;
+    Alcotest.(check (list string)) (what ^ ": it says whose") [ "alpha" ]
+      (List.map (fun (u : Turns.unread) -> u.keeper_name) page.newer_unread);
+    Alcotest.(check bool) (what ^ ": the place stays") true (Option.is_none page.start)
+  in
+  let first = post "alpha" 1 ~closes:1 in
+  let top = Option.get (read ws keepers).start in
+  let hidden = post "alpha" 2 ~closes:2 in
+  ignore (post "beta" 1 ~closes:3 : int);
+  write_file
+    (Keeper_identity_tools.catalog_path ~base_path:ws.config.Workspace.base_path
+       ~keeper_name:"alpha" ~provider_id:service ~account:Keeper_oauth_account.default)
+    "not a catalog";
+  check_held "a catalog that does not read" (newer ws ~before:top keepers);
+  write_catalog ws "alpha" [ "get_ticket" ];
+  let log = log_path ws "alpha" in
+  let whole = In_channel.with_open_bin log In_channel.input_all in
+  spoil_line ws "alpha" ~at:hidden;
+  check_held "a log that does not read down to the place" (newer ws ~before:top keepers);
+  write_file log whole;
+  let recovered = newer ws ~before:top keepers in
+  check_newer "the hidden post comes when they read again" ~all:true [ "beta 1"; "alpha 2" ] recovered;
+  let place = Option.get recovered.start in
+  spoil_line ws "alpha" ~at:first;
+  ignore (post "beta" 2 ~closes:4 : int);
+  let past = newer ws ~before:place keepers in
+  check_newer "a bad line below the place hides nothing above it" ~all:true [ "beta 2" ] past;
+  let place = Option.get past.start in
+  write_file log whole;
+  ignore (post "alpha" 3 ~closes:5 : int);
+  ignore (post "beta" 3 ~closes:6 : int);
+  log_bad_row ws "alpha" "tracker_get_ticket";
+  let unread_row = newer ws ~before:place keepers in
+  check_newer "a row of the ledger that does not decode" ~all:true [ "beta 3" ] unread_row;
+  Alcotest.(check bool) "it holds the place too" true (Option.is_none unread_row.start)
 ;;
 
 (* {1 GraphQL} *)
@@ -1323,6 +1375,8 @@ let () =
             test_a_turn_whose_calls_come_late_is_not_passed_over
         ; case "what does not read of one Keeper hides no other"
             test_what_does_not_read_of_one_keeper_hides_no_other
+        ; case "a record that does not read holds the place"
+            test_a_record_that_does_not_read_holds_the_place
         ] )
     ; ( "GraphQL"
       , [ case "the page and the node answer one turn" test_the_page_and_the_node_answer_one_turn

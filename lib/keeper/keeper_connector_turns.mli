@@ -177,7 +177,10 @@ type newer =
   { newer : turn list  (** Newest first. *)
   ; start : position option
         (** Where the next read goes on from, as in {!page}. [None] when that
-            is still [before]. *)
+            is still [before]: also when a record that did not read may hide a
+            post above the place, so that a later read can bring it. The turns
+            above the place are then read again each time, until the record
+            reads or there are too many of them ([all] is false). *)
   ; all : bool
         (** Every finished turn above the place was looked at and [newer] holds
             all the posts among them. When there are more posts than were asked

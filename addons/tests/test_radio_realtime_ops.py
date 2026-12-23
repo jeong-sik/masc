@@ -247,6 +247,27 @@ class RadioRealtimeOpsTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(any("On the air again on main" in line for line in back.output))
         self.assertEqual(self._channels_quiet(), 1)
 
+    async def test_a_quiet_channel_leaves_the_count_when_it_is_closed_or_removed(self):
+        opened = await self._operator("radio_configure", {
+            "action": "open_channel", "channel_id": "popup", "name": "Popup",
+            "host": "guest-c", "start_hour": 0, "end_hour": 24,
+        })
+        self.assertFalse(opened.get("isError"), opened)
+        for _ in range(2):
+            await self.air.tick()
+            self.clock.advance(61)
+        self.assertEqual(self._channels_quiet(), 3)
+
+        closed = await self._operator("radio_configure", {"action": "close_channel", "channel_id": "popup"})
+        self.assertFalse(closed.get("isError"), closed)
+        await self.air.tick()
+        self.assertEqual(self._channels_quiet(), 2)
+
+        self._write_station(STATION_TOML[:STATION_TOML.index('[[channels]]\nid = "lounge"')])
+        self.config.reload_strict()
+        await self.air.tick()
+        self.assertEqual(self._channels_quiet(), 1)
+
     async def test_a_channel_with_no_programme_is_not_reported(self):
         self.clock.now = datetime(2026, 12, 13, 3, 0, tzinfo=ZoneInfo("Asia/Seoul")).timestamp()
         with self.assertNoLogs("radio.air", "WARNING"):

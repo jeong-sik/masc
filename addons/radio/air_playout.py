@@ -81,6 +81,7 @@ class AirPlayoutMixin(StationTiming):
         for retired in self._active_slot_state.keys() - enabled_ids:
             self._reset_host_wait(retired)
             self._active_slot_state.pop(retired)
+        self.quiet.keep(enabled_ids)
         # Sweep expired standby offers across ALL channels (including disabled/removed ones)
         self.store.expire_all_stale_standby_offers(ts)
         # Cancel lingering open standby offers / panel asks on disabled or removed channels
@@ -107,7 +108,6 @@ class AirPlayoutMixin(StationTiming):
         for ch in st.channels:
             if not ch.enabled:
                 self._clear_channel_wakes(ch.id)
-                self.quiet.forget(ch.id)
                 continue
             with self.shadow.observing(self, ch.id, ts) if self.shadow is not None else nullcontext():
                 ch_action = await self._tick_channel(ch, st, ts)

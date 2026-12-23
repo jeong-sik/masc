@@ -36,6 +36,11 @@ class QuietAir:
         self._since.pop(channel, None)
         self._reported.discard(channel)
 
+    def keep(self, channels: set[str]) -> None:
+        """Forget every channel outside `channels`: one that was closed or removed."""
+        for channel in self._since.keys() - channels:
+            self.forget(channel)
+
     def clear(self) -> None:
         self._since.clear()
         self._reported.clear()

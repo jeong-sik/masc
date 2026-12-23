@@ -8,6 +8,19 @@
     own: when [sw] is released this process only stops waiting for it, and
     once this process has exited the child is reaped by whoever adopts it. *)
 
+external posix_spawn
+  :  string
+  -> string array
+  -> string array
+  -> (string option * bool)
+  -> (int * Unix.file_descr) list
+  -> int
+  = "masc_posix_spawn"
+(** [posix_spawn executable argv env (cwd, own_group) descriptors] is the pid
+    of a child whose descriptor [n] is the one paired with it. [own_group]
+    makes the child the leader of a process group of its own. Raises
+    [Unix.Unix_error]. *)
+
 type t = {
   pid : int;  (** Also the child's process group. *)
   started : string option;

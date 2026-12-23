@@ -674,6 +674,7 @@ const pulseDataKeeperCostsQuery = graphql`
     keeperCosts(windowMinutes: $windowMinutes) {
       keepers {
         keeperName
+        recordsRead
         totalCostUsd
         totalTokens
         sampleCount
@@ -713,6 +714,7 @@ async function fetchPulseKeeperCosts(
     const costSamples = isRecord(item.costSamples) ? item.costSamples : null
     out.push({
       keeper_name: name,
+      records_missing: item.recordsRead !== 'COMPLETE',
       total_cost_usd: asNum(item.totalCostUsd),
       cost_reported_samples: asNum(costSamples?.reported) ?? 0,
       cost_unreported_samples: asNum(costSamples?.unreported) ?? 0,

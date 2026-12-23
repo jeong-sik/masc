@@ -233,7 +233,7 @@ describe('Pulse Workspace — Model & Formatters', () => {
       }),
       keepers: observedValue([makeKeeper(), makeKeeper({ name: 'e-masc-the-leader', health: 'failing' })]),
       costs: observedValue([
-        { keeper_name: 'code-reviewer-sister', total_cost_usd: null, cost_reported_samples: 0, cost_unreported_samples: 5, total_tokens: 63_200_000, sample_count: 5 },
+        { keeper_name: 'code-reviewer-sister', records_missing: false, total_cost_usd: null, cost_reported_samples: 0, cost_unreported_samples: 5, total_tokens: 63_200_000, sample_count: 5 },
       ]),
     })
 
@@ -386,7 +386,7 @@ describe('Pulse Workspace — Model & Formatters', () => {
       groups: [],
     })
     const rows = [
-      { keeper_name: 'k1', total_cost_usd: 14.25, cost_reported_samples: 10, cost_unreported_samples: 0, total_tokens: 400_000, sample_count: 10 },
+      { keeper_name: 'k1', records_missing: false, total_cost_usd: 14.25, cost_reported_samples: 10, cost_unreported_samples: 0, total_tokens: 400_000, sample_count: 10 },
     ]
     const refreshError = {
       kind: 'server' as const,
@@ -404,6 +404,12 @@ describe('Pulse Workspace — Model & Formatters', () => {
     const fresh = build(observedValue(rows))
     expect(fresh.turns.secondary).toContain('tokens')
     expect(fresh.turns.secondary).not.toContain('갱신 실패')
+
+    const unread = build(observedValue([
+      ...rows,
+      { ...rows[0]!, keeper_name: 'k2', records_missing: true, total_tokens: null, sample_count: 0 },
+    ]))
+    expect(unread.turns.secondary).toBe(`${fresh.turns.secondary} (못 읽은 기록이 있는 Keeper 1개)`)
 
     const retained = build({ kind: 'value', data: rows, stale: true, updatedAt: 0, refreshError })
     // The turn count does not come from the costs answer. Each build stamps its
@@ -690,6 +696,7 @@ describe('PulseWorkspace DOM Integration', () => {
             keeperCosts: {
               keepers: [{
                 keeperName: 'code-reviewer-sister',
+                recordsRead: 'COMPLETE',
                 totalCostUsd: null,
                 totalTokens: 400_000,
                 sampleCount: 8,
@@ -1102,6 +1109,7 @@ describe('PulseWorkspace DOM Integration', () => {
                 keeperCosts: {
                   keepers: [{
                     keeperName: 'k1',
+                    recordsRead: 'COMPLETE',
                     totalCostUsd: 3.5,
                     totalTokens: 1000,
                     sampleCount: 4,

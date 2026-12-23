@@ -14173,6 +14173,26 @@ let keeper_cost_sample_counts_typ =
           ~resolve:(fun _ (c : Keeper_cost_view.sample_counts) -> c.unread)
       ]
 
+type keeper_cost_records_read =
+  | Records_complete
+  | Records_partial
+  | Records_failed
+
+(* Why the store could not be read names a server path, so it goes to the
+   server log and the answer says only that it happened. *)
+let keeper_cost_records_read : Keeper_cost_view.metrics_read -> _ = function
+  | Read { malformed_rows = 0; unread_turn_rows = 0 } -> Records_complete
+  | Read { malformed_rows = _; unread_turn_rows = _ } -> Records_partial
+  | Failed { reason = _ } -> Records_failed
+
+let keeper_cost_records_read_typ =
+  Schema.enum "KeeperCostRecordsRead"
+    ~values:
+      [ Schema.enum_value "COMPLETE" ~value:Records_complete
+      ; Schema.enum_value "PARTIAL" ~value:Records_partial
+      ; Schema.enum_value "FAILED" ~value:Records_failed
+      ]
+
 let keeper_cost_row_typ =
   Schema.obj "KeeperCostRow"
     ~fields:
@@ -14180,6 +14200,11 @@ let keeper_cost_row_typ =
           ~typ:(Schema.non_null Schema.string)
           ~args:Arg.[]
           ~resolve:(fun _ (r : Keeper_cost_view.keeper_row) -> r.keeper_name)
+      ; Schema.field "recordsRead"
+          ~typ:(Schema.non_null keeper_cost_records_read_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Keeper_cost_view.keeper_row) ->
+            keeper_cost_records_read r.metrics_read)
       ; Schema.field "sampleCount"
           ~typ:(Schema.non_null Schema.int)
           ~args:Arg.[]

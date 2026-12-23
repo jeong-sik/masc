@@ -1216,6 +1216,7 @@ describe('workspaces/runtime', () => {
               windowMinutes: 1440,
               keepers: [{
                 keeperName: 'code-reviewer-sister',
+                recordsRead: 'PARTIAL',
                 totalCostUsd: null,
                 costSamples: { reported: 0, unreported: 5 },
                 totalInputTokens: 5000,
@@ -1225,6 +1226,18 @@ describe('workspaces/runtime', () => {
                 p50LatencyMs: 400,
                 p95LatencyMs: 900,
                 sampleCount: 5,
+              }, {
+                keeperName: 'unread-keeper',
+                recordsRead: 'FAILED',
+                totalCostUsd: null,
+                costSamples: { reported: 0, unreported: 0 },
+                totalInputTokens: null,
+                totalOutputTokens: null,
+                totalTokens: null,
+                tokensSamples: { reported: 0 },
+                p50LatencyMs: null,
+                p95LatencyMs: null,
+                sampleCount: 0,
               }],
             },
           },
@@ -1270,6 +1283,14 @@ describe('workspaces/runtime', () => {
     expect(container.querySelector('.uplot-grid-2x2')).not.toBeNull()
     expect(container.textContent).toContain('code-reviewer-sister')
     expect(container.textContent).toContain('미보고')
+    // Sums that leave out records say so beside the Keeper's name.
+    const noted = [...container.querySelectorAll('tbody tr')].filter((tr) => tr.textContent?.includes('일부 기록 못 읽음'))
+    expect(noted.map((tr) => tr.textContent?.includes('code-reviewer-sister'))).toEqual([true])
+    // A Keeper whose turn records could not be read is not one that spent nothing.
+    const unreadRow = [...container.querySelectorAll('tbody tr')].find((tr) => tr.textContent?.includes('unread-keeper'))
+    const unreadCells = [...(unreadRow?.querySelectorAll('td') ?? [])].filter((td) => td.textContent === '오류')
+    expect(unreadCells).toHaveLength(3)
+    expect(unreadCells[0]!.getAttribute('title')).toContain('턴 기록을 읽지 못했습니다')
     expect(container.querySelector('[data-testid="efficiency-cache-coverage"]')?.textContent).toContain('샘플 23/23')
 
     // Switch to 7d -> MUST release view-scoped SSE stream, stay snapshot-only, and NEVER request keeper-costs > 1440
@@ -5795,6 +5816,7 @@ describe('workspaces/runtime', () => {
               windowMinutes: 1440,
               keepers: [{
                 keeperName: 'cost-keeper-a',
+                recordsRead: 'COMPLETE',
                 totalCostUsd: 2.5,
                 costSamples: { reported: 3, unreported: 0 },
                 totalInputTokens: 3000,

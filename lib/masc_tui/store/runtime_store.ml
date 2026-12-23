@@ -1983,12 +1983,23 @@ let spend_24h_breakdown t =
       (Spend_keeper_turns_24h, keeper_attributed_usd)
     else (Spend_unreported, Observed.unreported)
   in
+  (* A Keeper's unread records are missing from its sum, so the difference would
+     be that Keeper's spend and not the system's. *)
+  let every_record_read =
+    match Observed.to_option t.keeper_costs with
+    | Some costs ->
+        List.for_all
+          (fun (row : Wire_runtime.keeper_cost_row) -> not row.rows_unread)
+          costs.rows
+    | None -> false
+  in
   let system_unattributed_usd =
     match
       (Observed.to_option provider_usd, Observed.to_option keeper_attributed_usd)
     with
-    | Some p, Some k when Float.is_finite p && Float.is_finite k && p > k +. 0.005
-      ->
+    | Some p, Some k
+      when every_record_read && Float.is_finite p && Float.is_finite k
+           && p > k +. 0.005 ->
         Some (p -. k)
     | _ -> None
   in
@@ -2220,7 +2231,8 @@ let keeper_spend_rows t : keeper_spend_row list =
                   cost_usd;
                   cost_complete =
                     Option.is_some (Observed.to_option r.total_cost_usd)
-                    && r.cost_missing_samples = 0;
+                    && r.cost_missing_samples = 0
+                    && not r.rows_unread;
                   cost_per_turn_usd =
                     (if r.sample_count > 0 then
                        Some (cost_usd /. Float.of_int r.sample_count)

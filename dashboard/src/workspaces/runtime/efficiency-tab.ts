@@ -639,6 +639,7 @@ const efficiencyTabKeeperCostsQuery = graphql`
       generatedAt
       keepers {
         keeperName
+        recordsRead
         sampleCount
         totalTokens
         totalCostUsd
@@ -675,6 +676,7 @@ function mapEfficiencyKeeperCosts(
     generated_at: data.generatedAt,
     keepers: data.keepers.map((k) => ({
       keeper_name: k.keeperName,
+      records_read: k.recordsRead,
       sample_count: k.sampleCount,
       total_tokens: k.totalTokens ?? null,
       total_cost_usd: k.totalCostUsd ?? null,
@@ -711,8 +713,18 @@ const SPEND_SERIES: readonly UPlotSeriesSpec[] = [
   { label: '요청 수', colorToken: '--info-fg', width: 2 },
 ]
 
+const COST_RECORDS_UNREAD: ApiError = {
+  kind: 'server',
+  status: 200,
+  code: 'keeper_cost_records_unread',
+  message: '이 Keeper 의 턴 기록을 읽지 못했습니다. 이유는 서버 로그에 있습니다.',
+  retryable: true,
+}
+
 interface JoinedKeeperSpendRow {
   readonly keeper: string
+  /** The 24h sums leave out records that could not be read. */
+  readonly partlyRead: boolean
   readonly turns: Observed<number>
   readonly totalTokens: Observed<number>
   readonly cacheHitPct: Observed<number>
@@ -935,17 +947,19 @@ export function EfficiencyTab(props: WorkspaceViewProps) {
     if (costsObs.kind === 'value') {
       for (const c of costsObs.data.keepers ?? []) {
         const eff = effByName.get(c.keeper_name)
+        const recordsUnread = c.records_read === 'FAILED' ? observedFailed<number>(COST_RECORDS_UNREAD) : null
         map.set(c.keeper_name, {
           keeper: c.keeper_name,
+          partlyRead: c.records_read === 'PARTIAL',
           turns: eff ? observedValue(eff.turns) : observedUnreported(),
-          totalTokens: c.tokens_reported_samples > 0 && c.total_tokens !== null
+          totalTokens: recordsUnread ?? (c.tokens_reported_samples > 0 && c.total_tokens !== null
             ? observedValue(c.total_tokens)
-            : observedUnreported(),
+            : observedUnreported()),
           cacheHitPct: cacheHitPct(eff),
-          spendUsd: c.cost_reported_samples > 0 && c.total_cost_usd !== null
+          spendUsd: recordsUnread ?? (c.cost_reported_samples > 0 && c.total_cost_usd !== null
             ? observedValue(c.total_cost_usd)
-            : observedUnreported(),
-          p95LatencyMs: toObservedNumber(c.p95_latency_ms, true),
+            : observedUnreported()),
+          p95LatencyMs: recordsUnread ?? toObservedNumber(c.p95_latency_ms, true),
         })
       }
     }
@@ -957,6 +971,7 @@ export function EfficiencyTab(props: WorkspaceViewProps) {
         // instead of mixing MTD totals or fabricating $0.00 for unreported subscription spend.
         map.set(eff.keeper, {
           keeper: eff.keeper,
+          partlyRead: false,
           turns: observedValue(eff.turns),
           totalTokens: observedUnreported(),
           cacheHitPct: cacheHitPct(eff),
@@ -1058,7 +1073,8 @@ export function EfficiencyTab(props: WorkspaceViewProps) {
       width: '20.5rem',
       sortable: true,
       sortValue: (r) => r.keeper,
-      cell: (r) => html`<${KeeperBadge} id=${r.keeper} />`,
+      cell: (r) => html`<${KeeperBadge} id=${r.keeper} />${r.partlyRead
+        && html` <span className="ap-muted">일부 기록 못 읽음</span>`}`,
     },
     {
       id: 'spend',

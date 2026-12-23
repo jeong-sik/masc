@@ -3007,8 +3007,15 @@ enum KeeperContextProvenance {
   UNAVAILABLE
 }
 
+enum KeeperCostRecordsRead {
+  COMPLETE
+  PARTIAL
+  FAILED
+}
+
 type KeeperCostRow {
   keeperName: String!
+  recordsRead: KeeperCostRecordsRead!
   sampleCount: Int!
   totalTokens: Int
   totalCostUsd: Float

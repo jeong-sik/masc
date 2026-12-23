@@ -11,7 +11,11 @@
 
    A sum is null when no sample in the window reported it. The three counts
    say how many samples reported the value, gave null, or could not be read,
-   so a sum of null never reads as 0. *)
+   so a sum of null never reads as 0.
+
+   [records_read] says whether the rows behind the sums were read: with
+   [Partial] some rows could not be read and the sums are a floor, with
+   [Failed] none could and the sums say nothing. *)
 
 type sample_counts = {
   reported : int;
@@ -19,8 +23,15 @@ type sample_counts = {
   unread : int;
 }
 
+type records_read = [
+  | Complete <json name="COMPLETE">
+  | Partial <json name="PARTIAL">
+  | Failed <json name="FAILED">
+]
+
 type row = {
   keeper_name <json name="keeperName"> : string;
+  records_read <json name="recordsRead"> : records_read;
   sample_count <json name="sampleCount"> : int;
   total_tokens <json name="totalTokens"> : int nullable;
   total_cost_usd <json name="totalCostUsd"> : float nullable;

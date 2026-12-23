@@ -111,6 +111,9 @@ export interface PulseShellSnapshot {
 
 export interface PulseKeeperCostRow {
   readonly keeper_name: string
+  /** Some or all of the Keeper's turn records could not be read, so the sums
+   *  leave them out. */
+  readonly records_missing: boolean
   readonly total_cost_usd: number | null
   readonly cost_reported_samples: number
   readonly cost_unreported_samples: number

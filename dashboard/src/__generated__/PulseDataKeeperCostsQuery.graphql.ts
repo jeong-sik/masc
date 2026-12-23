@@ -1,6 +1,6 @@
 /**
- * @generated SignedSource<<3beee84b2a0b32ff070463bdcf8d1871>>
- * @relayHash 15bf846191551c86e47166a8d1d9a55f
+ * @generated SignedSource<<78fdf4f46a409c59d09c81516f5ff144>>
+ * @relayHash c88ef11980b83450390af07aa8a95a94
  * @lightSyntaxTransform
  */
 
@@ -8,9 +8,10 @@
 /* eslint-disable */
 // @ts-nocheck
 
-// @relayRequestID 4e69b2650a007c033727f5ca31a07ae13d3555b47efbae183951d277994f0145
+// @relayRequestID 4b0614965254f9d0c4eccb28cc2f9098b8e26dec8afc74b0d7e5e622e5762f46
 
 import { ConcreteRequest } from 'relay-runtime';
+export type KeeperCostRecordsRead = "COMPLETE" | "FAILED" | "PARTIAL" | "%future added value";
 export type PulseDataKeeperCostsQuery$variables = {
   windowMinutes: number;
 };
@@ -22,6 +23,7 @@ export type PulseDataKeeperCostsQuery$data = {
         readonly unreported: number;
       };
       readonly keeperName: string;
+      readonly recordsRead: KeeperCostRecordsRead;
       readonly sampleCount: number;
       readonly totalCostUsd: number | null | undefined;
       readonly totalTokens: number | null | undefined;
@@ -69,6 +71,13 @@ v1 = [
             "args": null,
             "kind": "ScalarField",
             "name": "keeperName",
+            "storageKey": null
+          },
+          {
+            "alias": null,
+            "args": null,
+            "kind": "ScalarField",
+            "name": "recordsRead",
             "storageKey": null
           },
           {
@@ -142,16 +151,16 @@ return {
     "selections": (v1/*:: as any*/)
   },
   "params": {
-    "cacheID": "15bf846191551c86e47166a8d1d9a55f",
-    "id": "4e69b2650a007c033727f5ca31a07ae13d3555b47efbae183951d277994f0145",
+    "cacheID": "c88ef11980b83450390af07aa8a95a94",
+    "id": "4b0614965254f9d0c4eccb28cc2f9098b8e26dec8afc74b0d7e5e622e5762f46",
     "metadata": {},
     "name": "PulseDataKeeperCostsQuery",
     "operationKind": "query",
-    "text": "query PulseDataKeeperCostsQuery(\n  $windowMinutes: Int!\n) {\n  keeperCosts(windowMinutes: $windowMinutes) {\n    keepers {\n      keeperName\n      totalCostUsd\n      totalTokens\n      sampleCount\n      costSamples {\n        reported\n        unreported\n      }\n    }\n  }\n}\n"
+    "text": "query PulseDataKeeperCostsQuery(\n  $windowMinutes: Int!\n) {\n  keeperCosts(windowMinutes: $windowMinutes) {\n    keepers {\n      keeperName\n      recordsRead\n      totalCostUsd\n      totalTokens\n      sampleCount\n      costSamples {\n        reported\n        unreported\n      }\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "9d98e41fa586f25150a4d31eb2a816a4";
+(node as any).hash = "56a497d739ecd7654503c1ecb0caaf9f";
 
 export default node;

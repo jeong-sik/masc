@@ -117,6 +117,7 @@ function resolveCellTooltip<T>(col: DataTableColumn<T>, row: T): string | undefi
   }
   if (col.observed) {
     const obs = col.observed(row)
+    if (obs.kind === 'failed') return obs.error.message
     if (obs.kind !== 'value') return undefined
     const text = formatObserved(obs, col.formatValue)
     return text.length > 24 ? text : undefined

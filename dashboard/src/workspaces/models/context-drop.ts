@@ -24,6 +24,15 @@ function newSizes(before: ModelSettings, drawn: ModelSettings, was: ModelOrder |
   })
 }
 
+/** Told apart by what a person reads: two sizes in the same words are no drop. */
+const isLess = (to: number, from: number): boolean => to < from && tokenWords(to) !== tokenWords(from)
+
+/** What an order there is loses once it calls models of these sizes too. How large it is now, the server has said: every limit is in that. */
+export function dropWith({ contextCap }: ModelSettings, { name, window, contextLimit }: ModelOrder, sizes: readonly number[]): ContextDrop | null {
+  const to = Math.min(contextLimit ?? contextCap ?? Infinity, ...sizes)
+  return sizes.length > 0 && typeof window === 'number' && isLess(to, window) ? { order: name, keeper: null, from: window, to } : null
+}
+
 /** The Keeper a new order is for, by itself. */
 function onlyKeeper(before: ModelSettings, drawn: ModelSettings, { name }: ModelOrder): { readonly name: string; readonly window: number | null } | null {
   const [keeper, ...more] = drawn.keepers.filter(({ order, followsDefault }) => order === name && !followsDefault)
@@ -33,23 +42,26 @@ function onlyKeeper(before: ModelSettings, drawn: ModelSettings, { name }: Model
 }
 
 /**
- * How large the context of an order is now, the server has said: every limit is in that. A new order is compared with
- * the one its Keeper leaves, or else with the first model a person put in it, as far as its limit lets that one read.
+ * A new order is compared with the one its Keeper leaves, or else with the first model a person put in it, as far as
+ * its limit lets that one read.
  */
 export function contextDrops(before: ModelSettings, edit: Edit | null): readonly ContextDrop[] {
   const drawn = edit?.draw(before)
   if (!drawn) return []
   return drawn.orders.flatMap((order): readonly ContextDrop[] => {
     const was = orderNamed(before, order.name)
+    const sizes = newSizes(before, drawn, was, order)
+    if (was) {
+      const drop = dropWith(drawn, { ...order, window: was.window }, sizes)
+      return drop ? [drop] : []
+    }
     const limit = order.contextLimit ?? drawn.contextCap ?? Infinity
-    const [first, ...rest] = newSizes(before, drawn, was, order).map((size) => Math.min(size, limit))
+    const [first, ...rest] = sizes.map((size) => Math.min(size, limit))
     if (first === undefined) return []
-    const keeper = was ? null : onlyKeeper(before, drawn, order)
-    const from = was ? was.window : keeper?.window ?? first
+    const keeper = onlyKeeper(before, drawn, order)
+    const from = keeper?.window ?? first
     const to = Math.min(first, ...rest)
-    return typeof from === 'number' && to < from && tokenWords(to) !== tokenWords(from)
-      ? [{ order: order.name, keeper: typeof keeper?.window === 'number' ? keeper.name : null, from, to }]
-      : []
+    return isLess(to, from) ? [{ order: order.name, keeper: typeof keeper?.window === 'number' ? keeper.name : null, from, to }] : []
   })
 }
 
@@ -67,6 +79,10 @@ const manyWords = (drops: readonly ContextDrop[]): string => say(
   `${drops.length} orders drop in context: ${drops.map(({ order, from, to }) => `“${order}” from ${tokenWords(from)} to ${tokenWords(to)}`).join(', ')}.`,
 )
 
+const lineOf = (line: string) => html`<p key=${line} className="mdl-reach" data-tone="rest" data-testid="models-context-drop">${line}</p>`
+
+export const ContextDropLine = ({ drop }: { readonly drop: ContextDrop }) => lineOf(dropWords(drop, false))
+
 export function ContextDrops({ edit }: { readonly edit: Edit | null }) {
   const { stored } = useModels()
   const drops = contextDrops(stored, edit)
@@ -76,5 +92,5 @@ export function ContextDrops({ edit }: { readonly edit: Edit | null }) {
     ...drops.filter(isHere).map((drop) => dropWords(drop, true)),
     ...(others.length > 1 ? [manyWords(others)] : others.map((drop) => dropWords(drop, false))),
   ]
-  return lines.map((line) => html`<p key=${line} className="mdl-reach" data-tone="rest" data-testid="models-context-drop">${line}</p>`)
+  return lines.map(lineOf)
 }

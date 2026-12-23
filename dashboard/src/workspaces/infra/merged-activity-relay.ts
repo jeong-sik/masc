@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useFragment, usePreloadedQuery, useQueryLoader, useRelayEnvironment, type PreloadedQuery } from 'react-relay'
 import { graphql } from 'relay-runtime'
-import type { ApiError } from '../../core/transport'
+import { accessLost, type ApiError } from '../../core/transport'
 import { isJsonRecord } from '../../lib/wire-decode'
 import { fetchRelayQuery } from '../../core/relay-environment'
 import type { MergedActivityRelayQuery } from '../../__generated__/MergedActivityRelayQuery.graphql'
@@ -115,10 +115,6 @@ export function useActivityOpening({ source, keeper, search }: ActivityFilter): 
   if (typeof result === 'object') return { kind: 'failed', error: result }
   if (result === 'loading' || !queryRef) return { kind: 'loading' }
   return { kind: 'ready', queryRef }
-}
-
-export function accessLost(error: ApiError | null): boolean {
-  return error?.kind === 'unauthorized' || error?.kind === 'forbidden' || error?.kind === 'epoch_stale'
 }
 
 function nullableString(value: unknown): boolean {

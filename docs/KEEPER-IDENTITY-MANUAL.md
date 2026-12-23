@@ -343,8 +343,30 @@ sidebar. Look for the clock icon when the sidebar is collapsed. On mobile, open
 **More → 커넥터 타임라인**. You can also press **⌘K** or **Ctrl+K** and search
 for `connector timeline`, or bookmark `#/keepers?view=connectors`.
 
+**피드** opens first. It shows what Keepers did in connected services as posts.
+A post is one finished turn: the Keeper's last words, the services it used, and
+what it worked on, such as a pull request, a Jira issue, a Confluence page or a
+mail conversation. Turns woken by the same schedule, Task or board post make one
+thread. The list shows each thread once, with its latest post.
+
+- **타래 보기** opens a thread where you stopped reading, or at its last post.
+- **이어지는 일** lists the pull requests and issues that two or more loaded posts
+  worked on. Select one to read those posts across threads and Keepers. Pages and
+  mail conversations are only counted there, since a call holds no title for them.
+  Open one from a post.
+- **승인 요청** beside a service counts the calls that went to an approval, not to
+  the service. A call sent after the approval does not appear in the feed.
+- Select a face above the posts to read one Keeper.
+- **여기까지 봤습니다** marks where your last visit ended. The browser remembers the
+  place. **모두 본 것으로** moves it to the newest post.
+- **기록** on a post opens the calls of that turn.
+
+The feed holds no Slack or Discord conversation. Those are under **기록**
+(`#/keepers?view=connectors&mode=records`), which lists every call, message,
+question and decision one by one. The rest of this section describes that list.
+
 Use **내 계정** for your own Keepers’ calls, messages, questions and decisions.
-Bookmark `#/keepers?view=connectors&scope=personal` for this view. Members
+Bookmark `#/keepers?view=connectors&mode=records&scope=personal` for this view. Members
 see call summaries. Admins can switch to **서버 전체** for operator Keepers,
 their own Keepers and shared server events. Other users’ private Keepers stay
 outside this view.

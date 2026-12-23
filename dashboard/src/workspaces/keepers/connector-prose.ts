@@ -76,7 +76,7 @@ export function codeElement(element: Element, key: number) {
   return html`<${ConnectorCode} key=${key} source=${text} language=${lang} />`
 }
 
-function prose(source: string, base: string | null, format: 'markdown' | 'html') {
+function prose(source: string, base: string | null, format: 'markdown' | 'html', outline: boolean) {
   const markup = format === 'markdown' ? parser.parse(source, { async: false }) : source
   const fragment = document.createElement('template')
   fragment.innerHTML = sanitizeHtml(markup, {
@@ -118,20 +118,23 @@ function prose(source: string, base: string | null, format: 'markdown' | 'html')
       const style = align === 'left' || align === 'right' || align === 'center' ? { textAlign: align } : undefined
       return createElement(tag, { key, style, colSpan: cell.colSpan, rowSpan: cell.rowSpan }, children)
     }
+    if (!outline && element instanceof HTMLHeadingElement) return createElement('p', { key, className: 'cp-heading' }, children)
     return createElement(tag, { key }, children)
   }
   return Array.from(fragment.content.childNodes, build)
 }
 
-export function ConnectorProse({ source, base = null, format = 'markdown', fallback }: {
+export function ConnectorProse({ source, base = null, format = 'markdown', outline = true, fallback }: {
   readonly source: string
   readonly base?: string | null
   readonly format?: 'markdown' | 'html'
+  /** Whether its headings are headings of the page. In a list of short texts they are lines of text. */
+  readonly outline?: boolean
   readonly fallback?: string
 }) {
   const content = useMemo(() => {
-    try { return prose(source, base, format) } catch { return null }
-  }, [source, base, format])
+    try { return prose(source, base, format, outline) } catch { return null }
+  }, [source, base, format, outline])
   const plain = format === 'markdown' ? source : fallback
   return html`<div className="cp-prose" dir="auto">
     ${content ?? (plain ? html`<p className="cp-plain">${plain}</p>` : html`<small>본문은 결과 원문에서 확인하세요.</small>`)}

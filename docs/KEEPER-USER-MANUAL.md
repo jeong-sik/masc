@@ -1306,7 +1306,7 @@ before redemption or revoke the grant afterward. On Discord, check the
 | Answer one supported question from an operator Keeper | The registered owner uses a button or dropdown. Confirm multiple choices with **답 보내기**. | The person who made the request uses buttons, an overflow menu, a select or a text modal. |
 | Approve an operation | Only an operator Keeper can ask in its registered owner's DM. The Dashboard and TUI also handle approval. | Review on the Dashboard or TUI. |
 | Compare values | Ask for a table and chart. Slack can display native tables and plots. | The reply can contain aligned rows, a chart image with text values, or a text file for large tables. |
-| Inspect a long thread | Open the connector timeline and select **원문 전체 보기** on a message. | Use the same control. A missing record is left unavailable. |
+| Inspect a long thread | Open **기록** in the connector timeline and select **원문 전체 보기** on a message. | Use the same control. A missing record is left unavailable. |
 
 Ordinary channel members may see questions, choices and answers. Keep
 private decisions in a private conversation. Check the original message

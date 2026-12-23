@@ -466,6 +466,18 @@ class RealExecutable(unittest.TestCase):
         (self.home / '.codex/auth.json').unlink()
         self.assertEqual(self.connect(''), [CLAUDE, CODEX])
 
+    def test_a_step_that_somebody_gave_to_another_account_stays(self):
+        # As the Models screen leaves it: the Codex this workspace came with is off, and a second one is on.
+        signed_in_client(self.root / 'bin/claude', self.home)
+        settings = self.base / '.masc/config/runtime.toml'
+        came = settings.read_text()
+        start = came.index('[providers.codex]\n')
+        table = came[start:came.index('\n\n', start)]
+        second = table.replace('providers.codex', 'providers.codex-2').replace('"Codex"', '"Codex 2"')
+        settings.write_text(came.replace(
+            table, f'{table}\nenabled = false\n\n{second}\naccount-home = "{self.root / "second"}"'))
+        self.assertEqual(self.connect(''), [CLAUDE, CODEX])
+
     def test_a_server_of_ones_own_answers_keepers(self):
         server = ModelServer()
         self.addCleanup(server.close)

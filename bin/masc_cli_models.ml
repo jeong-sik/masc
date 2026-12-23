@@ -134,34 +134,6 @@ let steps_of (order : Schema.order) =
   List.map (fun (answered : Schema.answered_step) -> answered.step) order.steps
 ;;
 
-(* The accounts the settings came with, while nobody has decided on them.
-   Somebody who changed the order or made another has, and so has somebody who
-   said who answers for the service of one of them: setup says that of those it
-   keeps. *)
-let first_accounts ~(first : Schema.config) (config : Schema.config) (order : Schema.order) =
-  let is_said (account : Schema.provider) =
-    List.exists
-      (fun ({ name; accounts; start = _; models = _ } : Schema.service) ->
-         Runtime_service.equal name (Schema.service_of_provider account)
-         &&
-         match accounts with
-         | In_order _ -> true
-         | Only _ | Nobody | Undecided _ -> false)
-      config.orders.services
-  in
-  match Option.bind first.default_runtime_id (order_called first), config.orders.declared with
-  | Some came, [ _ ] when List.equal Schema.equal_order_step (steps_of came) (steps_of order) ->
-    let accounts =
-      List.filter
-        (fun account -> List.exists (Schema.equal_provider account) first.providers)
-        config.providers
-    in
-    if List.exists is_said accounts
-    then []
-    else List.map (fun (account : Schema.provider) -> account.id) accounts
-  | (Some _ | None), ([] | _ :: _) -> []
-;;
-
 (* The calls of the order in turn: the account, and the step to ask it by. *)
 let calls_of (config : Schema.config) (order : Schema.order) =
   let is_on account =
@@ -177,6 +149,37 @@ let calls_of (config : Schema.config) (order : Schema.order) =
             else None)
          calls)
     order.steps
+;;
+
+(* The accounts the settings came with, while nobody has decided on them.
+   Somebody who changed the order or made another has, and so has somebody
+   whose own account answers a step, or who said who answers for the service of
+   one of them: setup says that of those it keeps. *)
+let first_accounts ~(first : Schema.config) (config : Schema.config) (order : Schema.order) =
+  let is_said (account : Schema.provider) =
+    List.exists
+      (fun ({ name; accounts; start = _; models = _ } : Schema.service) ->
+         Runtime_service.equal name (Schema.service_of_provider account)
+         &&
+         match accounts with
+         | In_order _ -> true
+         | Only _ | Nobody | Undecided _ -> false)
+      config.orders.services
+  in
+  match Option.bind first.default_runtime_id (order_called first), config.orders.declared with
+  | Some came, [ _ ] when List.equal Schema.equal_order_step (steps_of came) (steps_of order) ->
+    let accounts, others =
+      List.partition
+        (fun account -> List.exists (Schema.equal_provider account) first.providers)
+        config.providers
+    in
+    let answers (account : Schema.provider) =
+      List.exists (fun (called, _) -> String.equal called account.id) (calls_of config order)
+    in
+    if List.exists is_said accounts || List.exists answers others
+    then []
+    else List.map (fun (account : Schema.provider) -> account.id) accounts
+  | (Some _ | None), ([] | _ :: _) -> []
 ;;
 
 let default_json ~first config (order : Schema.order) : Yojson.Safe.t =

@@ -8,6 +8,8 @@ const RATE: f32 = 29761.;
 /// Two rounds of the tank go to and fro for this long, in frames of the paper.
 const LONGEST: usize = 672 + 4453 + 1800 + 3720 + 908 + 4217 + 2656 + 3163;
 
+/// Seconds until the first of it is heard.
+const BEFORE: f32 = 0.004;
 /// How much stays in the tank from one half to the other.
 const DECAY: f32 = 0.59;
 /// How much of the last value stays in the low-pass filter of a half.
@@ -112,6 +114,8 @@ impl Taps {
 }
 
 pub struct Reverb {
+    before: Line,
+    before_length: usize,
     input: [Diffuser; 4],
     left: Half,
     right: Half,
@@ -122,11 +126,15 @@ pub struct Reverb {
 
 impl Reverb {
     pub fn new(rate: f32) -> Self {
-        let frames = |n: usize| (n as f32 * rate / RATE).round() as usize;
+        let frames = |n: usize| ((n as f32 * rate / RATE).round() as usize).max(1);
+        // FluidSynth hears it a frame before that.
+        let before = ((BEFORE * rate) as usize).saturating_sub(1).max(1);
         // FluidSynth counts the taps from the far end of a line.
         let tap = |length: usize, n: usize| frames(length) - frames(n) + 1;
         let input = |n, amount| Diffuser::new(frames(n), amount);
         Reverb {
+            before: Line::new(before),
+            before_length: before,
             input: [
                 input(142, 0.75),
                 input(107, 0.75),
@@ -152,7 +160,7 @@ impl Reverb {
                 own_second: tap(2656, 335),
                 own_last: tap(3163, 121),
             },
-            rest: Rest::new(frames(LONGEST)),
+            rest: Rest::new(before + frames(LONGEST)),
         }
     }
 
@@ -163,7 +171,9 @@ impl Reverb {
             return;
         }
         for (&x, frame) in sound.iter().zip(out.chunks_exact_mut(2)) {
-            let x = self.input.iter_mut().fold(x, |x, stage| stage.pass(x));
+            let late = self.before.back(self.before_length);
+            self.before.put(x);
+            let x = (self.input.iter_mut()).fold(late, |x, stage| stage.pass(x));
             let (from_left, from_right) = (self.left.end(), self.right.end());
             self.left.pass(x + DECAY * from_right);
             self.right.pass(x + DECAY * from_left);
@@ -179,6 +189,7 @@ impl Reverb {
     }
 
     fn clear(&mut self) {
+        self.before.clear();
         for stage in &mut self.input {
             stage.line.clear();
         }

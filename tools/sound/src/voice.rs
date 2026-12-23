@@ -52,8 +52,8 @@ pub struct Voice {
     vibrato: Wave,
     set: Settings,
     amplitude: f32,
-    /// The same for the left and the right side.
-    sides: [f32; 2],
+    /// How much of it goes where, at the end of the last block.
+    places: Places,
     filter: Filter,
 }
 
@@ -66,12 +66,12 @@ struct Settings {
     cutoff: f32,
     resonance: f32,
     loudness: f32,
-    left: f32,
-    right: f32,
-    /// How much of the sound goes to the effects.
-    to_reverb: f32,
-    to_chorus: f32,
+    places: Places,
 }
+
+/// How much of a note goes to the left, the right, the reverb and the chorus.
+/// The effects hear it without its place between left and right.
+type Places = [f32; 4];
 
 /// What is the same for every note.
 pub struct World<'a> {
@@ -136,7 +136,7 @@ impl Voice {
             vibrato: Wave::new(s[VIBRATO_DELAY], s[VIBRATO_FREQUENCY], rate),
             set: Settings::default(),
             amplitude: 0.,
-            sides: [0.; 2],
+            places: Places::default(),
             filter: Filter::default(),
         };
         voice.follow(recording, line);
@@ -165,6 +165,7 @@ impl Voice {
         // 3 dB less than the format says: a filter of this kind has a peak of
         // 3 dB where the format means none.
         let decibels = (g[RESONANCE] + moved[RESONANCE]).clamp(0., 960.) / 10. - 3.01;
+        let sent = |effect: usize| ((g[effect] + moved[effect]) / 1000.).clamp(0., 1.);
         self.set = Settings {
             pitch: g[SCALE_TUNING] * (key - recording.root)
                 + 100. * (g[COARSE_TUNE] + moved[COARSE_TUNE])
@@ -177,10 +178,7 @@ impl Voice {
             cutoff: g[CUTOFF] + moved[CUTOFF],
             resonance: 10f32.powf(decibels / 20.),
             loudness: quieter(attenuation.min(1440.)),
-            left: angle.cos(),
-            right: angle.sin(),
-            to_reverb: ((g[TO_REVERB] + moved[TO_REVERB]) / 1000.).clamp(0., 1.),
-            to_chorus: ((g[TO_CHORUS] + moved[TO_CHORUS]) / 1000.).clamp(0., 1.),
+            places: [angle.cos(), angle.sin(), sent(TO_REVERB), sent(TO_CHORUS)],
         };
     }
 
@@ -242,41 +240,50 @@ impl Voice {
             step: (cents.clamp(-FARTHEST, FARTHEST) / 1200.).exp2() as f64
                 * (recording.rate / rate) as f64,
         };
-        let part = |from: f32, to: f32| (to - from) / frames as f32;
-        let [mut left, mut right] = self.sides;
-        let sides = [amplitude * self.set.left, amplitude * self.set.right];
-        let (left_step, right_step) = (part(left, sides[0]), part(right, sides[1]));
         let mut played = [0.; BLOCK];
         let count;
         (self.at, count) = reader.read(self.at, &mut played[..frames]);
         let cutoff = self.set.cutoff
             + self.lfo.value() * g[LFO_TO_CUTOFF]
             + self.tone.reach() * g[ENVELOPE_TO_CUTOFF];
+        if amplitude == 0. {
+            // While a note waits, its sample and its waves go on and nothing
+            // listens. The filter stays where the note began.
+            self.filter.begin(cutoff, self.set.resonance);
+            self.silent = self.is_silent(recording);
+            return;
+        }
         let sound = &mut played[..frames];
         (self.filter).pass(world.cutoffs, cutoff, self.set.resonance, sound);
-        let played = &played[..count];
-        for (x, frame) in played.iter().zip(block.out.chunks_exact_mut(2)) {
-            frame[0] += x * left;
-            frame[1] += x * right;
-            left += left_step;
-            right += right_step;
+        let played = &mut played[..count];
+        let part = |from: f32, to: f32| (to - from) / frames as f32;
+        let (mut loud, step) = (self.amplitude, part(self.amplitude, amplitude));
+        for x in played.iter_mut() {
+            *x *= loud;
+            loud += step;
         }
-        // The effects hear the note without its place between left and right.
-        for (amount, effect) in [
-            (self.set.to_reverb, &mut *block.to_reverb),
-            (self.set.to_chorus, &mut *block.to_chorus),
+        let places = self.set.places;
+        let [mut left, mut right, to_reverb, to_chorus] =
+            std::array::from_fn(|i| (self.places[i], part(self.places[i], places[i])));
+        for (x, frame) in played.iter().zip(block.out.chunks_exact_mut(2)) {
+            frame[0] += x * left.0;
+            frame[1] += x * right.0;
+            left.0 += left.1;
+            right.0 += right.1;
+        }
+        for ((mut amount, step), effect) in [
+            (to_reverb, &mut *block.to_reverb),
+            (to_chorus, &mut *block.to_chorus),
         ] {
-            if amount > 0. {
-                let mut loud = amount * self.amplitude;
-                let step = part(loud, amount * amplitude);
+            if amount > 0. || step > 0. {
                 for (x, value) in played.iter().zip(effect) {
-                    *value += x * loud;
-                    loud += step;
+                    *value += x * amount;
+                    amount += step;
                 }
             }
         }
         self.amplitude = amplitude;
-        self.sides = sides;
+        self.places = places;
         self.silent = self.is_silent(recording);
     }
 }

@@ -46,7 +46,7 @@ impl Chorus {
                 last: 0.,
             }; 3],
             now: 0,
-            round: (ROUND * rate) as usize,
+            round: ((ROUND * rate) as usize).max(1),
             half,
             rest: Rest::new(length),
         }

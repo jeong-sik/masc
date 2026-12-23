@@ -63,12 +63,17 @@ pub struct Filter {
 }
 
 impl Filter {
+    /// Puts it at its first cutoff.
+    pub fn begin(&mut self, cutoff: f32, resonance: f32) {
+        (self.place).get_or_insert((cutoff.min(OPEN), Shape::new(resonance)));
+    }
+
     /// Filters a block, or a part of one. The sharper the peak, the more blocks
     /// the cutoff takes to get to `goal`.
     pub fn pass(&mut self, cutoffs: &Cutoffs, goal: f32, resonance: f32, sound: &mut [f32]) {
         let goal = goal.min(OPEN);
         let shape = Shape::new(resonance);
-        let (from, was) = self.place.unwrap_or((goal, shape));
+        let (from, was) = *self.place.get_or_insert((goal, shape));
         let blocks = resonance.clamp(1., SLOWEST);
         let to = from + (goal - from) * (sound.len() as f32 / BLOCK as f32 / blocks).min(1.);
         let moves = to != from || shape != was;

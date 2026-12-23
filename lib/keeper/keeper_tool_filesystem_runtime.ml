@@ -116,7 +116,7 @@ let handle_file_write_content_with_outcome
            ; class_ = Tool_result.Dependency_unavailable
            })
     in
-    if confined_write_is_keeper_playground ~config ~meta confined
+    if Keeper_tool_filesystem_remote_write.confined_is_keeper_playground ~config ~meta confined
     then (
       match
         Keeper_gate.start_exempt

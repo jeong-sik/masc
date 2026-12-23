@@ -1,6 +1,6 @@
 (** What the Models screen says of the line a person is on: what the line itself
-    has no room for, the most useful first. The dashboard's Models screen says
-    the same. *)
+    has no room for, the most useful first, after the name of what stands there. The
+    dashboard's Models screen says the same. *)
 
 open Masc_tui_core
 open Masc_tui_protocol

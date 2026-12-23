@@ -178,6 +178,12 @@ let place_about settings ({ model; _ } as placing : placing) =
   in
   Option.map says (place settings placing)
 
+let place_narrows settings connections placing =
+  match place settings placing with
+  | None | Some No_order -> []
+  | Some (Order order) ->
+      Models_beyond.narrows_by_adding settings ~order ~size:(size_of connections placing)
+
 (* {1 A server of one's own} *)
 
 let field = function
@@ -211,11 +217,12 @@ let about_address own : Models_sentence.t option =
 let joining_title label =
   Say.make ~ko:(label ^ " 계정 연결") ~en:(Printf.sprintf "Connect %s" label)
 
-(* {1 Taking an account out} *)
+(* {1 Disconnecting an account} *)
 
 let disconnect_title settings ~account =
   let account = Models_words.account_of settings account in
-  Say.make ~ko:(account.ko ^ " 계정을 뺄까요?") ~en:(Printf.sprintf "Take out %s?" account.en)
+  Say.make ~ko:(account.ko ^ " 계정의 연결을 끊을까요?")
+    ~en:(Printf.sprintf "Disconnect %s?" account.en)
 
 (* Every list with a step that calls the account, each once. *)
 let called_from settings account =
@@ -242,7 +249,7 @@ let for_good settings account =
           "This cannot be undone. The login stays on this computer, so you can connect it \
            again under “Connect an account”."
   | Some (New_key | Its_environment) | None ->
-      Models_sentence.calm ~ko:"되돌릴 수 없습니다. 다시 쓰려면 새로 연결해야 합니다."
+      Models_sentence.calm ~ko:"되돌릴 수 없습니다. 다시 쓰려면 새로 연결하세요."
         ~en:"This cannot be undone. To use it again, connect it again."
 
 let left_empty steps =
@@ -292,7 +299,7 @@ let disconnect_about settings ~account : Models_panel.cost -> Models_sentence.t 
       [
         for_good settings account;
         Models_sentence.urgent
-          ~ko:(Printf.sprintf "이 계정만 부르는 칸도 같이 뺍니다. 모두 %d개입니다." count)
+          ~ko:(Printf.sprintf "이 계정만 부르는 칸도 지웁니다. 모두 %d개입니다." count)
           ~en:
             (Printf.sprintf "The steps only it answers go with it: %d in all." count);
       ]

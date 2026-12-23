@@ -31,26 +31,83 @@ let title settings (check : Models_check.t) =
 
 (* {1 What stands above the answers} *)
 
+let step_added (settings : Wire_models.t) account ~(put : Models_save.put) orders =
+  match put, orders with
+  | At_the_end_of name, [ _ ] ->
+      let calls (step : step) =
+        List.exists (fun (c : call) -> String.equal c.account account) step.calls
+      in
+      let steps =
+        List.concat_map
+          (fun (o : order) -> if String.equal o.name name then o.steps else [])
+          settings.orders
+      in
+      let numbers = List.mapi (fun index step -> (index + 1, calls step)) steps in
+      List.fold_left
+        (fun last (number, is_it) -> if is_it && number > 1 then Some number else last)
+        None numbers
+  | (Began | At_the_end_of _ | Nowhere), _ -> None
+
+(* When it is called among the accounts of its service. *)
+let rank settings name =
+  match Models_words.account_named settings name with
+  | None | Some (_, { place = None; _ }) -> []
+  | Some (service, { place = Some place; _ }) -> (
+      let is_before (a : account) =
+        a.enabled
+        &&
+        match a.place, service.start with
+        | None, (First | By_keeper) -> false
+        | Some other, First -> other < place
+        | Some other, By_keeper -> other <> place
+      in
+      let says ~ko ~en = [ Models_sentence.calm ~ko ~en ] in
+      match service.start with
+      | (First | By_keeper) when not (List.exists is_before service.accounts) -> []
+      | By_keeper ->
+          [ { Models_sentence.urgent = false; says = Models_words.spread_over_accounts } ]
+      | First when place = 1 ->
+          says
+            ~ko:(service.label ^ "의 2번 계정입니다. 1번 계정이 안 되면 씁니다.")
+            ~en:
+              (Printf.sprintf
+                 "This is account 2 of %s, used when account 1 cannot answer." service.label)
+      | First ->
+          says
+            ~ko:
+              (Printf.sprintf "%s의 %d번 계정입니다. 앞의 계정이 모두 안 되면 씁니다."
+                 service.label (place + 1))
+            ~en:
+              (Printf.sprintf
+                 "This is account %d of %s, used when none of those before it can answer."
+                 (place + 1) service.label))
+
 (* Whatever calls the new account now. *)
-let called_by ~began ({ orders; jobs; seats } : Wire_models_answer.places) =
+let called_by settings account ~put ({ orders; jobs; seats } : Wire_models_answer.places) =
   let orders =
-    match orders with
-    | [] -> []
-    | _ :: _ when began ->
+    match orders, (put : Models_save.put) with
+    | [], _ -> []
+    | _ :: _, Began ->
         [
           Models_sentence.calm
             ~ko:"첫 순서를 만들었습니다. 모든 Keeper가 이 순서를 씁니다."
             ~en:"Made the first order with it. Every Keeper goes by that one.";
         ]
-    | _ :: _ ->
-        let names = Models_words.joined orders in
-        [
-          Models_sentence.calm
-            ~ko:(names ^ " 순서가 이 계정도 씁니다.")
-            ~en:
-              (Printf.sprintf "Now called too by %s."
-                 (String.concat ", " (List.map (Printf.sprintf "“%s”") orders)));
-        ]
+    | (_ :: _ as orders), (At_the_end_of _ | Nowhere) ->
+        let ko = Models_words.joined orders
+        and en = String.concat ", " (List.map (Printf.sprintf "“%s”") orders) in
+        (match step_added settings account ~put orders with
+         | None ->
+             Models_sentence.calm ~ko:(ko ^ " 순서가 이 계정도 씁니다.")
+               ~en:(Printf.sprintf "Now called too by %s." en)
+         | Some number ->
+             Models_sentence.calm
+               ~ko:(Printf.sprintf "%s 순서의 %d번입니다. 앞의 모델이 안 되면 부릅니다." ko number)
+               ~en:
+                 (Printf.sprintf
+                    "It is number %d in %s, called when the ones before it cannot answer."
+                    number en))
+        :: rank settings account
   in
   let others =
     Wire_models_answer.owners { orders = []; jobs; seats } |> List.map Models_words.owner
@@ -101,8 +158,13 @@ let about settings (check : Models_check.t) =
   let uses =
     match check.since, check.lines with
     | Connected _, [] -> [ choose_its_model ]
-    | Connected { places; began; _ }, _ :: _ ->
-        called_by ~began places @ not_called settings check
+    | Connected { places; put; _ }, _ :: _ ->
+        let called =
+          match check.about with
+          | Account account -> called_by settings account ~put places
+          | Order _ | Step _ -> []
+        in
+        called @ not_called settings check
     | (Asked_for | Got_into), [] ->
         [
           Models_sentence.calm ~ko:"불러 볼 모델이 아직 없습니다."

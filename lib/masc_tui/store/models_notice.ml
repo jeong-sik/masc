@@ -199,8 +199,13 @@ let of_store ~clock (store : Models_store.t) : Models_sentence.t list =
   | Some settings -> (
       match store.told, store.save.progress with
       | Some told, _ -> [ { urgent = true; says = told } ]
-      | None, Stopped { action; why } ->
-          stopped store settings action (left_to_say settings store action why)
+      | None, Stopped { action; why } -> (
+          let stopped =
+            stopped store settings action (left_to_say settings store action why)
+          in
+          match action with
+          | Read_file -> stopped @ List.concat_map saved (Option.to_list store.save.said)
+          | Change _ | Connect _ | Take_back -> stopped)
       | None, (Sending { action; _ } | Rereading { action; _ } | Settling { action; _ }) ->
           [ on_its_way action ]
       | None, Quiet -> (

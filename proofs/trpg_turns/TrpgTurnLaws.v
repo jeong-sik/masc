@@ -1046,8 +1046,7 @@ Proof.
   assert (Y : next t <> Nothing_asked) by (rewrite P; discriminate).
   pose proof (still_open t H) as O. pose proof (no_question t H Y) as Q. pose proof (end_untold t H) as E.
   destruct (decided t) as [e |] eqn:D; injection W as W; subst lines.
-  - cbn [read_all event_of]. unfold read at 1. rewrite O, D, E, Nat.eqb_refl.
-    set (u := Table (round t) (choices t) (party t) (whole t) (declared t) (closed t) (counted t) Nothing_asked
+  - set (u := Table (round t) (choices t) (party t) (whole t) (declared t) (closed t) (counted t) Nothing_asked
       (question t) (Some e) true false).
     destruct (ending_goes_well d u eq_refl) as [final [R1 R2]]. unfold leaves. cbn [read_all event_of]. unfold read at 1.
     rewrite O, D, E, Nat.eqb_refl. fold u. cbn [event_of] in R1. rewrite R1.
@@ -1139,7 +1138,8 @@ Proof.
     - apply leaves_sound. eapply a_keeper_declares_well; [exact H | exact F | exact W | | |]; reflexivity.
     - apply leaves_sound. destruct (operator_declaring t) as [[s found] |] eqn:E; [| discriminate W].
       injection W as W. subst found.
-      apply (the_operator_answers_well t s lines _ H F E); cbn [details_of declarer choice_taken].
+      apply (the_operator_answers_well t s lines
+        (details_of stand_in t (The_operator_answers says picked) comes) H F E); cbn [details_of declarer choice_taken].
       + rewrite E. reflexivity.
       + apply an_offered_choice.
     - apply leaves_sound. exact (the_game_master_closes_well t named lines _ H F W).
@@ -1253,7 +1253,8 @@ Theorem a_round_is_counted_once : forall t target fallen comes_to after,
 Proof.
   intros t target fallen comes_to after R. unfold read in R. destruct (ended t); [discriminate R |].
   injection R as R. subst after. destruct (counts t target) eqn:C.
-  - unfold counts. cbn. rewrite Nat.ltb_irrefl. apply andb_false_r.
+  - unfold counts. change ((1 <=? round t) && (target =? S (round t)) && (round t <? round t) = false).
+    rewrite Nat.ltb_irrefl. apply andb_false_r.
   - exact C.
 Qed.
 
@@ -1297,12 +1298,13 @@ Inductive reached : table seat decision -> Prop :=
 
 Lemma opening_is_ready : forall sitting_down, seated_well sitting_down -> ready (opened sitting_down).
 Proof.
-  intros sitting_down H. destruct H as [D O U]. constructor; cbn; auto.
-  - intros W E. rewrite E in W. discriminate W.
-  - intros _ W. destruct sitting_down as [| m rest]; [discriminate W |]. exists m.
-    split; [left; reflexivity | apply U; left; reflexivity].
-  - intros s [].
-  - intros N. exfalso. apply N. reflexivity.
+  intros sitting_down H. destruct H as [D O U].
+  assert (Stands : (match sitting_down with [] => false | _ :: _ => true end) = true ->
+    exists m, In m sitting_down /\ down m = false).
+  { intros W. destruct sitting_down as [| m rest]; [discriminate W |]. exists m.
+    split; [left; reflexivity | apply U; left; reflexivity]. }
+  constructor; cbn; auto; try (intros W E; rewrite E in W; discriminate W);
+    try (intros N; exfalso; apply N; reflexivity).
 Qed.
 
 (** From the open to the end, every table stays one that goes on. *)

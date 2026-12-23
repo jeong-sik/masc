@@ -6,19 +6,11 @@ let get () = Atomic.get pool
 
 let set p = Atomic.set pool (Some p)
 
-(* See [Executor_pool_ref.selected]. *)
 let read_pool : Domain_pool.t option Atomic.t = Atomic.make None
 
 let set_read p = Atomic.set read_pool (Some p)
 
-let selected () =
-  match Pool_lane.current () with
-  | Pool_lane.Background -> Atomic.get pool
-  | Pool_lane.Read ->
-    (match Atomic.get read_pool with
-     | Some _ as read -> read
-     | None -> Atomic.get pool)
-;;
+let selected () = Pool_lane.pool ~shared:pool ~read:read_pool
 
 let clear_for_tests () =
   Atomic.set pool None;

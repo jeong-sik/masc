@@ -19,6 +19,9 @@ jobs:
         run: |
           brew install fluid-synth >/dev/null
           node record.mjs out
+          RATE=48000 node record.mjs out/48000
+          RATE=22050 node record.mjs out/22050
+          RATE=96000 node record.mjs out/96000
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: sounds

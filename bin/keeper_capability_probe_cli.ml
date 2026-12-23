@@ -252,9 +252,10 @@ let run_invocation_pass ~sw ~net ~clock ~mgr ~fs ~base_path ~cfg
                 runtime_id
                 tool
                 attempt
-                (match outcome with
-                 | Ok invocation -> Probe.invocation_to_string invocation
-                 | Error err -> Probe.invocation_error_to_string err)
+                (Masc.Tui_terminal_text.sanitize_terminal_text
+                   (match outcome with
+                    | Ok invocation -> Probe.invocation_to_string invocation
+                    | Error err -> Probe.invocation_error_to_string err))
             done
           | Probe.Not_a_descriptor
           | Probe.Operator_only

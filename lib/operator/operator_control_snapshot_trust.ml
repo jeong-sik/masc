@@ -51,7 +51,8 @@ let load_compact read_policy (source : Trust.summary_source) =
   let read () = compact_observation (source.read_summary ()) in
   match read_policy with
   | Dashboard_projection_read.Current -> Ok (read ())
-  | Reuse when Keeper_status_bridge.trace_changed (source.read_runtime ()) -> Ok (read ())
+  | Reuse when Keeper_status_bridge.read_completeness (source.read_runtime ()) <> Complete ->
+    Ok (read ())
   | Reuse ->
     (* Even on a hit, pair the lookup key with the registration this very
        row observed. A name lookup before forcing the runtime can race it. *)

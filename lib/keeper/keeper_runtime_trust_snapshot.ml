@@ -75,11 +75,12 @@ let identity ~(config : Workspace.config) ~(meta : keeper_meta)
   (* Different diagnostics, models and decisions can share a verdict.
      Fingerprint exactly the immutable rows used by this observation,
      including order and duplicate fields. Never put the bodies in a key. *)
-  Printf.sprintf "%S:%S:%S:%S:%S:%b:%d:%Lx:%s:%s:%b:%s:%b:%s:%s:%s:%s:%s"
+  Printf.sprintf "%S:%S:%S:%S:%S:%b:%d:%Lx:%s:%s:%b:%s:%b:%s:%s:%s:%s:%s:%s"
     config.base_path meta.name lane observed_trace (Keeper_id.Trace_id.to_string meta.runtime.trace_id)
     meta.paused meta.runtime.last_turn_id (Int64.bits_of_float meta.runtime.usage.last_turn_ts)
     phase reported reading.keepalive_running blocker actions.receipt_current
     (action actions.recorded) (action actions.effective) reference
+    (Option.fold ~none:"" ~some:Turn.issue_to_wire reading.turn.issue)
     (Row_versions.of_row reading.latest_decision)
     (Row_versions.of_row (Option.map (fun (r : Receipt.observed_row) -> r.json) reading.receipt.row))
 ;;
@@ -603,12 +604,12 @@ let collect_raw_observations ~read_runtime ~read_pending ~read_approval_audit
    original rows for inspection, but never fill a field of one completed
    turn from a different one. Both public views use this projection. *)
 let project_turn ~meta (raw : _ raw_observations) =
-  (* A decision's own blocker supplies status and roster attention.
-     Use the original terminal here, with its code and timeline provenance. *)
+  (* Blockers projected from a selected row are for status and roster
+     attention. They cannot supply a missing or ambiguous terminal code. *)
   let runtime_blocker =
     match raw.reading.actions.report with
-    | Decision_review -> None
-    | Unreported | Active_report _ | Superseded_by_receipt -> blocker_surface raw.reading.blocker
+    | Decision_review | Superseded_by_receipt -> None
+    | Unreported | Active_report _ -> blocker_surface raw.reading.blocker
   in
   let terminal, next_action, receipt_operator_disposition =
     match runtime_blocker with
@@ -755,16 +756,10 @@ let summary_observation_inner ~read_runtime ~read_pending ~read_approval_audit ~
   let pending = match raw.pending_approval_projection.error with
     | None -> Dashboard_projection_read.Complete
     | Some error -> Partial (Keeper_approval_queue_result.storage_error_to_string error) in
-  (* A recorded issue is a property of this row. Only failed reads
-     require a fleet retry. Keep the issue and disposition in the JSON. *)
   let completeness =
-    Dashboard_projection_read.combine_completeness calls pending
-  in
-  let completeness =
-    if Keeper_status_bridge.trace_changed raw.reading then
-      Dashboard_projection_read.combine_completeness
-        (Partial Keeper_status_bridge.trace_changed_reason) completeness
-    else completeness
+    Dashboard_projection_read.combine_completeness
+      (Keeper_status_bridge.read_completeness raw.reading)
+      (Dashboard_projection_read.combine_completeness calls pending)
   in
   { Dashboard_projection_read.json =
       (summary_json_of_raw ~latest_tool_call ~recent_tool_calls_unavailable ~meta raw
@@ -1027,7 +1022,7 @@ let observe_status ~config ~meta =
 let read_snapshot ~read_pending ~(config : Workspace.config) ~(meta : keeper_meta) =
   let raw, trust = collect_snapshot ~read_pending ~config ~meta in
   let complete =
-    not (Keeper_status_bridge.trace_changed raw.observations.reading)
+    Keeper_status_bridge.read_completeness raw.observations.reading = Complete
     && Option.is_none raw.calls.unavailable
     && Option.is_none raw.observations.pending_approval_projection.error
   in

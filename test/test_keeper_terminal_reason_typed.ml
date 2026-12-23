@@ -637,7 +637,7 @@ let () =
     let trace = Result.get_ok (Keeper_id.Trace_id.of_string trace_id) in
     let observation : R.latest_observation =
       { row = Some (R.observe_row (R.to_json receipt))
-      ; diagnosis = lazy (failwith "action selection does not need a second read") }
+      ; diagnosis = Ok (lazy (failwith "action selection does not need a second read")) }
     in
     let result = R.operator_actions ~trace_id
         ~turn:(During { number = 1; started_at = 0. })

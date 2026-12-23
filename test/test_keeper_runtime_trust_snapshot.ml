@@ -293,8 +293,9 @@ let test_composite_refuses_malformed () =
 
 (* Use the same observer and action builder as the composite endpoint.
    Keep the sample clock deterministic, including the idle-age field. *)
-let with_advice name test =
-  with_turn_sources name @@ fun config _ _ _ ->
+let with_advice ?(prepare = fun _ _ _ -> ()) name test =
+  with_turn_sources name @@ fun config trace append _ ->
+  prepare config trace append;
   let module Claims = Server_dashboard_http_composite_claims in
   let module Observer = Masc.Keeper_composite_observer in
   let module Queue = Keeper_event_queue in
@@ -635,17 +636,20 @@ let test_detail_keeps_one_observation () =
   check refresh Blocked_by_turn_configuration_error
 ;;
 
+let passing_receipt trace =
+  [ "trace_id", `String trace; "turn_count", `Int 7
+  ; "ended_at", `String "2026-01-01T00:00:00Z"
+  ; "outcome", `String (Receipt.outcome_kind_to_receipt_tag `Ok)
+  ; "terminal_reason_code", `String "success"
+  ; "operator_disposition", `String "pass"
+  ; "operator_disposition_reason", `String "healthy" ]
+;;
+
 let test_receipt_keeps_heartbeat () =
   with_failure_turn "also-heartbeat" @@ fun config trace get append _ _ ->
   Alcotest.(check bool) "heartbeat failure recorded" true
     (Masc.Keeper_registry.record_heartbeat_failure_exact (get ()) ~consecutive:1);
-  append
-    [ "trace_id", `String trace; "turn_count", `Int 7
-    ; "ended_at", `String "2026-01-01T00:00:00Z"
-    ; "outcome", `String (Receipt.outcome_kind_to_receipt_tag `Ok)
-    ; "terminal_reason_code", `String "success"
-    ; "operator_disposition", `String "pass"
-    ; "operator_disposition_reason", `String "healthy" ];
+  append (passing_receipt trace);
   let prior = observed_roster config (get ()) in
   Alcotest.(check bool) "receipt precedes reset of the turn failure" true
     (prior.actions.report = Active_report Repair_configuration);
@@ -1172,6 +1176,10 @@ let test_ambiguous_receipt_code ~first ~second () =
     Alcotest.(check bool) "no arbitrary code on a valid review" true
       (member "latest_terminal_reason" json = `Null))
     [summary; full];
+  let composite = Server_dashboard_http_composite_claims.composite_execution_receipt_json
+      ~config ~keeper_name:name in
+  Alcotest.(check bool) "the composite diagnostic is also ambiguous" true
+    (member "terminal_reason_code" composite = `Null);
   Alcotest.(check int) "keep the original evidence" 2
     (member "latest_receipt" full |> to_assoc
      |> List.filter (fun (k, _) -> String.equal k "terminal_reason_code") |> List.length);
@@ -1690,6 +1698,154 @@ let test_replace_during_compact ~warm ~replace_again () =
     Alcotest.(check bool) "replaced setup blocker is gone" true
       (Option.is_none reading.blocker);
     Alcotest.(check string) "summary follows the same lane" (reason current.json) (reason result.json))
+;;
+
+let test_turn_store_failure ~source ~surface () =
+  let name = "turn-store-read" in
+  with_turn_sources name @@ fun config _ _ _ ->
+  let open Yojson.Safe.Util in
+  let module Storage = Masc.Keeper_types_support in
+  let meta = make_meta name in
+  let decision = Storage.keeper_decision_log_path config name in
+  let store = Storage.keeper_execution_receipt_store config name in
+  let foreign = Filename.concat (Dated_jsonl.base_dir store) "notes.txt" in
+  let read () =
+    match surface with
+    | `Full ->
+      let json = K.snapshot_json ~config ~meta in
+      let diagnostics = member "projection_diagnostics" json in
+      json, (diagnostics <> `Null && member "read_completeness" diagnostics = `String "partial")
+    | `Summary | `Compact ->
+      let row =
+        if surface = `Summary then K.summary_observation ~config ~meta
+        else Operator_control_snapshot_trust.keeper_runtime_trust_observation
+               ~read_policy:Reuse ~config ~meta
+      in
+      row.json, (match row.completeness with Partial _ -> true | Complete -> false)
+  in
+  let check_empty () =
+    let json, incomplete = read () in
+    Alcotest.(check bool) "a missing store is readable" false incomplete;
+    Alcotest.(check bool) "no diagnostics when neither store has a row" true
+      (member "turn_issue" json = `Null)
+  in
+  check_empty ();
+  let before = K.cache_identity ~config ~meta in
+  if source <> `Receipt then mkdir_p decision;
+  if source <> `Decision then write_file foreign "a strict reader refuses this file";
+  let issue = match source with
+    | `Receipt -> "receipt_store_unreadable"
+    | `Decision -> "decision_store_unreadable"
+    | `Both -> "turn_stores_unreadable"
+  in
+  let json, incomplete = read () in
+  Alcotest.(check bool) "a failed read cannot reuse a complete empty row" true incomplete;
+  Alcotest.(check string) "do not infer health from an unreadable store" "Degraded"
+    (member "disposition" json |> to_string);
+  Alcotest.(check (option string)) "which store failed" (Some issue)
+    (member "turn_issue" json |> to_string_option);
+  Alcotest.(check bool) "different evidence cannot share an identity" false
+    (String.equal before (K.cache_identity ~config ~meta));
+  let status = K.observe_status ~config ~meta in
+  let _, completeness = Masc.Keeper_status_bridge.attention_of_reading meta status.reading
+      (Approval_queue_ready 0) in
+  Alcotest.(check bool) "attention cannot claim a complete read" true
+    (match completeness with Partial _ -> true | Complete -> false);
+  if source <> `Decision then Sys.remove foreign;
+  if source <> `Receipt then Unix.rmdir decision;
+  check_empty ()
+;;
+
+let test_strict_receipt_history () =
+  let name = "unconfirmed-history" in
+  with_turn_sources name @@ fun config trace append _ ->
+  let open Yojson.Safe.Util in
+  let meta = make_meta name in
+  let store = Masc.Keeper_types_support.keeper_execution_receipt_store config name in
+  append (effect_receipt ~trace ~turn:8 ~ended_at:"2026-06-01T00:00:08Z"
+            ~reason:"terminal_effect_failed" ~code:"last-visible");
+  let foreign = Filename.concat (Dated_jsonl.base_dir store) "notes.txt" in
+  write_file foreign "a strict reader refuses this file";
+  let status = K.observe_status ~config ~meta in
+  Alcotest.(check string) "retain the fallback for inspection" "last-visible"
+    (member "latest_receipt" status.trust |> member "terminal_reason_code" |> to_string);
+  Alcotest.(check bool) "an unverified row cannot supply the current action" false
+    status.reading.actions.receipt_current;
+  Alcotest.(check bool) "no action from the fallback alone" true
+    (member "operator_disposition" status.trust = `Null);
+  Alcotest.(check bool) "keep the independent historical disposition" true
+    (Option.is_some status.reading.actions.recorded);
+  Sys.remove foreign;
+  Alcotest.(check string) "repair makes the same evidence actionable"
+    "effect_review_required" (member "operator_disposition" (K.snapshot_json ~config ~meta) |> to_string)
+;;
+
+let test_unconfirmed_roster ~has_review () =
+  let name = "action-on-partial-read" in
+  with_turn_sources name @@ fun config trace append _ ->
+  let get () = Option.get (Masc.Keeper_registry.get ~base_path:config.base_path name) in
+  let path = Masc.Keeper_types_support.keeper_decision_log_path config name in
+  if has_review then
+    append (effect_receipt ~trace ~turn:7 ~ended_at:"2026-01-01T00:00:00Z"
+              ~reason:"terminal_effect_failed" ~code:"observed")
+  else append (passing_receipt trace);
+  let known = (observed_roster config (get ())).actions in
+  mkdir_p path;
+  let row = observed_roster config (get ()) in
+  Alcotest.check receipt_disposition "history remains readable" known.recorded row.actions.recorded;
+  Alcotest.check receipt_disposition "only verified interventions remain actionable"
+    (if has_review then known.effective else None) row.actions.effective;
+  Alcotest.(check bool) "a read failure cannot be shown as clear" true
+    (match row.attention with
+     | Attention_blocked message -> String.trim (Lazy.force message) <> ""
+     | Attention_retrying | Attention_clear -> false);
+  Unix.rmdir path;
+  Alcotest.check receipt_disposition "a repaired store restores the verified action"
+    known.effective (observed_roster config (get ())).actions.effective
+;;
+
+let test_recovery_needs_readable_evidence ~receipt ~crashed () =
+  let name = "unverified-recovery" in
+  let prepare config trace append =
+    append (passing_receipt trace);
+    if receipt then (
+      let store = Masc.Keeper_types_support.keeper_execution_receipt_store config name in
+      write_file (Filename.concat (Dated_jsonl.base_dir store) "notes.txt") "not a month")
+    else mkdir_p (Masc.Keeper_types_support.keeper_decision_log_path config name)
+  in
+  with_advice ~prepare name @@ fun _ _ read ->
+  let open Keeper_state_machine in
+  let _, attention, actions = read {default_conditions with fiber_alive = not crashed} in
+  Alcotest.(check (list string)) "no unverified recovery"
+    [Masc.Operator_action_catalog.to_string Keeper_probe] actions;
+  let open Yojson.Safe.Util in
+  Alcotest.(check string) "identify the missing evidence"
+    (if receipt then "receipt_store_unreadable" else "decision_store_unreadable")
+    (member "reason" attention |> to_string);
+  Alcotest.(check string) "blocked by turn evidence" "turn_read_failure"
+    (member "source" attention |> to_string)
+;;
+
+let test_superseding_code ~duplicate_code () =
+  with_failure_turn "superseding-code" @@ fun config trace get append _ _ ->
+  let extra =
+    if duplicate_code then "terminal_reason_code", `String "conflict"
+    else "outcome", `String "conflict"
+  in
+  append (extra :: effect_receipt ~trace ~turn:7 ~ended_at:"2026-01-01T00:00:00Z"
+           ~reason:"terminal_effect_failed" ~code:"original");
+  let open Yojson.Safe.Util in
+  let meta = (get ()).meta in
+  List.iter (fun json ->
+    let code = match member "latest_terminal_reason" json with
+      | `Null -> None
+      | reason -> member "code" reason |> to_string_option
+    in
+    Alcotest.(check (option string)) "no code can come from a blocker label"
+      (if duplicate_code then None else Some "original") code;
+    Alcotest.(check string) "the verified action survives" "review_effect_before_retry"
+      (member "next_human_action" json |> to_string))
+    [K.summary_json ~config ~meta; K.snapshot_json ~config ~meta]
 ;;
 
 let test_status_after_trace_change () =
@@ -3478,6 +3634,42 @@ let () =
             (test_legacy_review ~same_code:true ~same_turn:false ~duplicate:`Null_first)
         ; Alcotest.test_case "a trailing null cannot hide a duplicate review action" `Quick
             (test_legacy_review ~same_code:true ~same_turn:false ~duplicate:`Null_last)
+        ; Alcotest.test_case "Decision store failure on Summary" `Quick
+            (test_turn_store_failure ~source:`Decision ~surface:`Summary)
+        ; Alcotest.test_case "Decision store failure on Full" `Quick
+            (test_turn_store_failure ~source:`Decision ~surface:`Full)
+        ; Alcotest.test_case "Decision store failure on Compact" `Quick
+            (test_turn_store_failure ~source:`Decision ~surface:`Compact)
+        ; Alcotest.test_case "Receipt store failure on Summary" `Quick
+            (test_turn_store_failure ~source:`Receipt ~surface:`Summary)
+        ; Alcotest.test_case "Receipt store failure on Full" `Quick
+            (test_turn_store_failure ~source:`Receipt ~surface:`Full)
+        ; Alcotest.test_case "Receipt store failure on Compact" `Quick
+            (test_turn_store_failure ~source:`Receipt ~surface:`Compact)
+        ; Alcotest.test_case "Both store failure on Summary" `Quick
+            (test_turn_store_failure ~source:`Both ~surface:`Summary)
+        ; Alcotest.test_case "Both store failure on Full" `Quick
+            (test_turn_store_failure ~source:`Both ~surface:`Full)
+        ; Alcotest.test_case "Both store failure on Compact" `Quick
+            (test_turn_store_failure ~source:`Both ~surface:`Compact)
+        ; Alcotest.test_case "a lenient receipt is history until verified" `Quick
+            test_strict_receipt_history
+        ; Alcotest.test_case "unreadable receipts block recovery on live" `Quick
+            (test_recovery_needs_readable_evidence ~receipt:true ~crashed:false)
+        ; Alcotest.test_case "unreadable receipts block recovery on crash" `Quick
+            (test_recovery_needs_readable_evidence ~receipt:true ~crashed:true)
+        ; Alcotest.test_case "unreadable decisions block recovery on live" `Quick
+            (test_recovery_needs_readable_evidence ~receipt:false ~crashed:false)
+        ; Alcotest.test_case "unreadable decisions block recovery on crash" `Quick
+            (test_recovery_needs_readable_evidence ~receipt:false ~crashed:true)
+        ; Alcotest.test_case "an unreadable decision blocks an all clear" `Quick
+            (test_unconfirmed_roster ~has_review:false)
+        ; Alcotest.test_case "a confirmed effect survives an unreadable decision" `Quick
+            (test_unconfirmed_roster ~has_review:true)
+        ; Alcotest.test_case "a blocker cannot invent a superseding code" `Quick
+            (test_superseding_code ~duplicate_code:true)
+        ; Alcotest.test_case "a repeated outcome cannot mask a unique code" `Quick
+            (test_superseding_code ~duplicate_code:false)
         ; Alcotest.test_case "invalid fields stay visible on a complete read" `Quick test_current_unreadable_turn
         ; Alcotest.test_case "the decision alone carries the review" `Quick test_decision_review_without_receipt
         ; Alcotest.test_case "clock precision on legacy rows" `Quick test_precision_of_legacy_clock

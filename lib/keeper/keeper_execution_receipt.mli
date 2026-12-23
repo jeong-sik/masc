@@ -375,7 +375,7 @@ val observe_row : Yojson.Safe.t -> observed_row
 
 type latest_observation =
   { row : observed_row option
-  ; diagnosis : latest_receipt_reading Lazy.t
+  ; diagnosis : (latest_receipt_reading Lazy.t, Dated_jsonl.read_error) result
   }
 
 type reference_turn = Keeper_row_facts.reference_turn =
@@ -423,6 +423,9 @@ val select_turn_actions :
 
 val recorded_at : Yojson.Safe.t -> float option
 
+val diagnosis : latest_observation -> latest_receipt_reading
+(** Preserve a failed strict read even when history contains a lenient row. *)
+
 val diagnosis_for_trace :
   ?turn:reference_turn -> trace_id:string -> latest_observation -> latest_receipt_reading
 (** Ignore retired receipts when explaining a live failure. Report strict
@@ -430,8 +433,8 @@ val diagnosis_for_trace :
 
 (** Capture the store once. [row] has the same lenient fallback as
     {!latest_json}. [diagnosis] preserves a strict read failure, even if
-    the fallback found a row. Both delayed projections are pure and share
-    the same lane decode. *)
+    the fallback found a row. Only strict reads can establish a current
+    operator action. Checking the result does not force the lane decoder. *)
 val observe_latest : Workspace.config -> string -> latest_observation
 
 (** Newest parsed receipt row of [keeper_name]. Malformed JSON rows are

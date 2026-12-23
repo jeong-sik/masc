@@ -41,6 +41,7 @@ type blocker_source =
   | Registry_failure
   | Execution_receipt
   | Turn_decision
+  | Turn_read_failure of string
   | Runtime_fault of Keeper_status_bridge.runtime_blocker_class
 
 type pending_window = private {

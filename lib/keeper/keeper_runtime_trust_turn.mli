@@ -19,6 +19,12 @@ val latest_decision_result :
     read. A row passed over (not JSON, or not an object) is reported as a
     read drop. Other event kinds do not represent completed turns and are skipped. *)
 
+type decision_read = (Yojson.Safe.t option, Keeper_memory_recall_exn_class.t) result
+
+val observe_decision : config:Workspace.config -> keeper_name:string -> decision_read
+(** Kept read for the live projection. A failed read is distinct from an
+    empty store and is never kept. *)
+
 val latest_decision_json :
   config:Workspace.config -> keeper_name:string -> Yojson.Safe.t option
 (** The decision row the trust snapshot shows: {!latest_decision_result}
@@ -32,6 +38,7 @@ type issue =
   | Invalid_receipt_disposition
   | Invalid_decision_terminal
   | Conflicting_effect_review
+  | Store_unreadable of [ `Decision | `Receipt | `Both ]
 
 val issue_to_wire : issue -> string
 
@@ -61,9 +68,15 @@ type t = private
 val select :
   trace_id:string ->
   actions:Keeper_execution_receipt.operator_actions ->
-  decision:Yojson.Safe.t option ->
-  receipt:Keeper_execution_receipt.observed_row option ->
+  decision:decision_read ->
+  receipt:Keeper_execution_receipt.latest_observation ->
   t
+
+val supported_disposition :
+  issue option ->
+  Keeper_execution_receipt.operator_disposition option ->
+  Keeper_execution_receipt.operator_disposition option
+(** Retain independently verified interventions on an incomplete turn. *)
 
 val select_actions :
   failure:Keeper_execution_receipt.failure_standing ->

@@ -45,9 +45,12 @@ let latest_record_result ~(config : Workspace.config) ~(keeper_name : string) =
     Ok (Keeper_row_facts.observe_lines ~on_invalid lines)
 ;;
 
-let latest_decision_result ~config ~keeper_name =
-  Result.map (fun observed -> observed.Keeper_row_facts.turn)
-    (latest_record_result ~config ~keeper_name)
+type decision_read = (Yojson.Safe.t option, Keeper_memory_recall_exn_class.t) result
+
+let turn_of_record = Result.map (fun observed -> observed.Keeper_row_facts.turn)
+
+let latest_decision_result ~config ~keeper_name : decision_read =
+  turn_of_record (latest_record_result ~config ~keeper_name)
 ;;
 
 let observe_record ~config ~keeper_name =
@@ -63,10 +66,12 @@ let observe_record ~config ~keeper_name =
     Error exn_class
 ;;
 
+let observe_decision ~config ~keeper_name : decision_read =
+  turn_of_record (observe_record ~config ~keeper_name)
+;;
+
 let latest_decision_json ~config ~keeper_name =
-  match observe_record ~config ~keeper_name with
-  | Ok row -> row.turn
-  | Error _ -> None
+  observe_decision ~config ~keeper_name |> Result.value ~default:None
 ;;
 
 let latest_activity ~config ~keeper_name =
@@ -79,11 +84,15 @@ type issue =
   | Invalid_receipt_disposition
   | Invalid_decision_terminal
   | Conflicting_effect_review
+  | Store_unreadable of [ `Decision | `Receipt | `Both ]
 
 let issue_to_wire = function
   | Invalid_receipt_disposition -> "invalid_receipt_disposition"
   | Invalid_decision_terminal -> "invalid_decision_terminal"
   | Conflicting_effect_review -> "conflicting_effect_review"
+  | Store_unreadable `Decision -> "decision_store_unreadable"
+  | Store_unreadable `Receipt -> "receipt_store_unreadable"
+  | Store_unreadable `Both -> "turn_stores_unreadable"
 ;;
 
 let effect_review (terminal : Terminal.t) =
@@ -209,8 +218,16 @@ let terminal_event json stamp (reason : Terminal.t) =
     stamp.at
 ;;
 
-let select ~trace_id ~(actions : Receipt.operator_actions) ~decision ~receipt =
-  let decision = Option.bind decision (fun json ->
+let select ~trace_id ~(actions : Receipt.operator_actions) ~(decision : decision_read)
+    ~(receipt : Receipt.latest_observation) =
+  let store_issue =
+    match decision, receipt.diagnosis with
+    | Ok _, Ok _ -> None
+    | Error _, Ok _ -> Some (Store_unreadable `Decision)
+    | Ok _, Error _ -> Some (Store_unreadable `Receipt)
+    | Error _, Error _ -> Some (Store_unreadable `Both)
+  in
+  let decision = Option.bind (Result.value ~default:None decision) (fun json ->
     if Keeper_row_facts.belongs_to_turn ~trace_id ~reference:actions.reference
          ~number_key:"turn_id" ~observed_at:decision_time json
     then Some (json, decision_stamp json)
@@ -218,7 +235,7 @@ let select ~trace_id ~(actions : Receipt.operator_actions) ~decision ~receipt =
   in
   let receipt =
     if actions.receipt_current then
-      Option.map (fun (row : Receipt.observed_row) -> row, receipt_stamp row.json) receipt
+      Option.map (fun (row : Receipt.observed_row) -> row, receipt_stamp row.json) receipt.row
     else None
   in
   let disposition = if actions.receipt_current then actions.recorded else None in
@@ -297,19 +314,33 @@ let select ~trace_id ~(actions : Receipt.operator_actions) ~decision ~receipt =
   ; disposition
   ; turn_id
   ; selected_model
-  ; issue
+  ; issue = (match store_issue with Some _ -> store_issue | None -> issue)
   ; terminal
   ; next_action
   ; terminal_event = Option.bind source (fun (json, stamp, reason) -> terminal_event json stamp reason)
   }
 ;;
 
-let select_actions ~failure (turn : t) actions =
+(* A broken or unreadable row cannot support an all-clear. Independent
+   evidence that a person needs to act still stands. *)
+let supported_disposition issue = function
+  | Some (kind, _) when Option.is_some issue && not (Receipt.needs_operator_broadcast kind) -> None
+  | decision -> decision
+;;
+
+let select_actions ~failure (turn : t) (actions : Receipt.operator_actions) =
   let decision_review =
     match turn.decision, turn.disposition with
     | Some row, None ->
       Option.map (fun reason -> row, reason) (Option.bind turn.terminal effect_review)
     | Some _, Some _ | None, _ -> None
   in
-  Receipt.select_turn_actions actions ~failure ~receipt_selected:(Option.is_some turn.receipt) ~decision_review
+  (* Unverified history stays in [recorded]. It cannot verify the current
+     turn, even when the last readable receipt would otherwise say pass. *)
+  let receipt_selected =
+    Option.is_some turn.receipt
+    && (Option.is_none actions.recorded
+        || Option.is_some (supported_disposition turn.issue actions.recorded))
+  in
+  Receipt.select_turn_actions actions ~failure ~receipt_selected ~decision_review
 ;;

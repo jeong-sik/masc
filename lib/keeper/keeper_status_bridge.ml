@@ -224,13 +224,10 @@ let operator_blocker_with_code ~code ((kind, reason) as decision : Receipt.opera
     match reason with
     | Reason_provider_attempt_effect_fenced | Reason_tool_correction_lost
     | Reason_terminal_effect_failed ->
-      Option.map
-        (fun cause ->
-           let code =
-             Option.value code ~default:(Receipt.operator_disposition_reason_to_string reason)
-           in
-           effect_review_blocker ~reason:cause ~code ~detail:None ~runtime_id:None)
-        (Receipt.effect_review_of_disposition decision)
+      Option.bind (Receipt.effect_review_of_disposition decision) (fun cause ->
+        match code with
+        | Some code -> Some (effect_review_blocker ~reason:cause ~code ~detail:None ~runtime_id:None)
+        | None -> surface Blocked_by_effect_review (lazy (Keeper_turn_disposition.effect_review_summary cause)))
     | Reason_authorization_refused ->
       surface Blocked_by_turn_configuration_error
         (lazy "The runtime refused authorization. Check the account and its permissions.")
@@ -273,15 +270,8 @@ let blocker_with_actions config meta ~registry_entry ~latest_receipt ~terminal
   let selected_blocker =
     match actions.report with
     | Active_report _ | Unreported -> None
-    | Decision_review ->
+    | Decision_review | Superseded_by_receipt ->
       let code = Option.map Keeper_turn_terminal.code terminal in
-      Option.bind actions.effective (operator_blocker_with_code ~code)
-    | Superseded_by_receipt ->
-      let code =
-        match latest_receipt () with
-        | Receipt.Latest_receipt row -> Some row.latest_terminal_reason_code
-        | No_receipt | Latest_receipt_undecodable _ | Receipt_store_unreadable _ -> None
-      in
       Option.bind actions.effective (operator_blocker_with_code ~code)
   in
   match selected_blocker with
@@ -361,11 +351,35 @@ let keepalive_json reading =
   if trace_changed reading then `Null else `Bool reading.keepalive_running
 ;;
 
-let with_read_diagnostics reading json =
-  if not (trace_changed reading) then json
+let read_completeness reading =
+  if trace_changed reading then Dashboard_projection_read.Partial trace_changed_reason
   else
+    match reading.turn.issue with
+    | Some (Store_unreadable _ as issue) -> Partial (Keeper_runtime_trust_turn.issue_to_wire issue)
+    | Some (Invalid_receipt_disposition | Invalid_decision_terminal | Conflicting_effect_review)
+    | None -> Complete
+;;
+
+let runtime_attention ~(meta : keeper_meta) reading =
+  let attention = attention_of_blocker ~disposition:reading.actions.effective
+      ~wakes_on_its_own:(reading.keepalive_running && not meta.paused) reading.fault in
+  match attention, read_completeness reading with
+  | Attention_blocked _, _ | _, Complete -> attention, None
+  | (Attention_clear | Attention_retrying), Partial reason ->
+    let message = lazy (
+      match Option.bind reading.actions.effective operator_blocker with
+      | Some blocker -> Lazy.force blocker.summary
+      | None -> "Cannot verify the latest turn (" ^ reason ^ "). Refresh the Keeper before retrying.")
+    in
+    Attention_blocked message, Some reason
+;;
+
+let with_read_diagnostics reading json =
+  match read_completeness reading with
+  | Complete -> json
+  | Partial _ as completeness ->
     Dashboard_projection_read.json_with_read_diagnostics
-      { json; completeness = Partial trace_changed_reason; next_deadline_unix = None }
+      { json; completeness; next_deadline_unix = None }
 ;;
 
 let fault_and_keepalive ~registry_entry ~latest_receipt surface =
@@ -376,9 +390,9 @@ let fault_and_keepalive ~registry_entry ~latest_receipt surface =
 
 let read_runtime ?decision ?receipt (config : Workspace_utils.config) (meta : keeper_meta) ~registry_entry =
   let module Turn = Keeper_runtime_trust_turn in
-  let latest_decision = match decision with
-    | Some row -> row
-    | None -> Turn.latest_decision_json ~config ~keeper_name:meta.name
+  let decision = match decision with
+    | Some result -> result
+    | None -> Turn.observe_decision ~config ~keeper_name:meta.name
   in
   let receipt = match receipt with
     | None -> Receipt.observe_latest config meta.name
@@ -386,7 +400,8 @@ let read_runtime ?decision ?receipt (config : Workspace_utils.config) (meta : ke
   in
   let trace_id = trace_of meta in
   let proposed = operator_actions ~trace_id ~registry_entry receipt in
-  let turn = Turn.select ~trace_id ~actions:proposed ~decision:latest_decision ~receipt:receipt.row in
+  let turn = Turn.select ~trace_id ~actions:proposed ~decision ~receipt in
+  let latest_decision = Result.value ~default:None decision in
   let failure =
     match registry_entry with
     | None | Some { last_failure_reason = None; _ } -> Receipt.No_live_failure
@@ -410,7 +425,7 @@ let read_runtime ?decision ?receipt (config : Workspace_utils.config) (meta : ke
 ;;
 
 let observe_runtime config (meta : keeper_meta) =
-  let decision = Keeper_runtime_trust_turn.latest_decision_json ~config ~keeper_name:meta.name in
+  let decision = Keeper_runtime_trust_turn.observe_decision ~config ~keeper_name:meta.name in
   let receipt = Receipt.observe_latest config meta.name in
   let registry_entry = runtime_registry_entry config meta.name in
   read_runtime ~decision ~receipt config meta ~registry_entry
@@ -534,7 +549,7 @@ let attention_of_reading meta reading approval_queue =
       attention_of_surface_reading ~meta ~disposition:reading.actions.effective
         ~keepalive_running:reading.keepalive_running reading.fault approval_queue
     in
-    attention, completeness
+    attention, Dashboard_projection_read.combine_completeness (read_completeness reading) completeness
 ;;
 
 let attention_fields_json_of

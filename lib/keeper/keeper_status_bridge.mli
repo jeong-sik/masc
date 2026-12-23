@@ -173,12 +173,21 @@ val registration_matches : Workspace_utils.config -> keeper_meta -> runtime_read
 val keepalive_json : runtime_reading -> Yojson.Safe.t
 (** A trace change leaves the running flag unknown. *)
 
+val read_completeness : runtime_reading -> Dashboard_projection_read.completeness
+(** Retry a changed registration or a failed store read. A diagnosed row
+    with invalid content is still a complete read. *)
+
+val runtime_attention :
+  meta:keeper_meta -> runtime_reading -> Keeper_status_bridge_blocker.attention * string option
+(** Roster and composite attention. A read error is returned when it supplies
+    the blocker, after checking for an independent runtime fault. *)
+
 val with_read_diagnostics : runtime_reading -> Yojson.Safe.t -> Yojson.Safe.t
 
 (** The registry entry supplies phase, blocker and streak. The reading
     captures both rows and their selected turn before deriving any action. *)
 val read_runtime :
-  ?decision:Yojson.Safe.t option ->
+  ?decision:Keeper_runtime_trust_turn.decision_read ->
   ?receipt:Keeper_execution_receipt.latest_observation ->
   Workspace_utils.config ->
   keeper_meta ->

@@ -120,11 +120,10 @@ let receipt_disposition kind reason =
    blocker follows a fenced turn and a soft failure the Keeper retries. Any
    kind picked here would be a guess, so the fallback reports none. *)
 let effective_disposition raw ~fallback_disposition ~fallback_reason =
-  match raw.approval_queue, raw.receipt_operator_disposition with
-  | Approval_queue_available 0, Some (kind, _)
-    when Option.is_some raw.turn_issue
-         && not (Keeper_execution_receipt.needs_operator_broadcast kind) ->
-    fallback_disposition, fallback_reason, None
+  let supported =
+    Keeper_runtime_trust_turn.supported_disposition raw.turn_issue raw.receipt_operator_disposition
+  in
+  match raw.approval_queue, supported with
   | ( Approval_queue_available 0
     , (Some (operator_disposition, operator_reason) as receipt_operator_disposition) )
     ->

@@ -875,7 +875,7 @@ type observed_row =
 
 type latest_observation =
   { row : observed_row option
-  ; diagnosis : latest_receipt_reading Lazy.t
+  ; diagnosis : (latest_receipt_reading Lazy.t, Dated_jsonl.read_error) result
   }
 
 type reference_turn = Keeper_row_facts.reference_turn =
@@ -904,7 +904,8 @@ let recorded_at row =
 ;;
 
 let applies_to_turn ~trace_id ~reference observation =
-  Option.exists (fun row ->
+  Result.is_ok observation.diagnosis
+  && Option.exists (fun row ->
     Keeper_row_facts.belongs_to_turn ~trace_id ~reference ~number_key:"turn_count"
       ~observed_at:recorded_at row.json) observation.row
 ;;
@@ -974,8 +975,14 @@ let select_turn_actions actions ~failure ~receipt_selected ~decision_review =
   { actions with receipt_current; report; effective }
 ;;
 
+let diagnosis observation =
+  match observation.diagnosis with
+  | Ok reading -> Lazy.force reading
+  | Error error -> Receipt_store_unreadable error
+;;
+
 let diagnosis_for_trace ?turn ~trace_id observation =
-  match Lazy.force observation.diagnosis with
+  match diagnosis observation with
   | (Receipt_store_unreadable _ | No_receipt) as result -> result
   | (Latest_receipt _ | Latest_receipt_undecodable _) as result ->
     if applies_to_turn ~trace_id ~reference:turn observation then result else No_receipt
@@ -1030,7 +1037,12 @@ let read_latest_receipt config keeper_name =
 let observe_latest config keeper_name =
   let source = newest_receipt_row config keeper_name in
   let row = Option.map observe_row (json_of_latest source) in
-  { row; diagnosis = lazy (strict_reading (Result.map (fun _ -> row) source)) }
+  let diagnosis =
+    match source with
+    | Ok _ -> Ok (lazy (strict_reading (Ok row)))
+    | Error (_, error) -> Error error
+  in
+  { row; diagnosis }
 ;;
 
 let latest_json_by_keeper (config : Workspace.config) keeper_names =

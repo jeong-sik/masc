@@ -61,6 +61,8 @@ type execution =
   ; fields : (string * Yojson.Safe.t) list
   }
 
+let terminal_code = Keeper_row_facts.unique_string "terminal_reason_code"
+
 let observe_execution ~(config : Workspace.config) ~keeper_name =
   let config_drift = composite_config_drift_json ~config ~keeper_name in
   let observation = Receipt.observe_latest config keeper_name in
@@ -95,10 +97,10 @@ let observe_execution ~(config : Workspace.config) ~keeper_name =
       ; ( "runtime_lane_observation"
         , Lazy.force row.lane
           |> Keeper_execution_receipt.runtime_lane_observation_to_yojson )
-      ; "recorded_at", Json_util.string_opt_to_json (json_string "recorded_at" receipt)
-      ; "outcome", Json_util.string_opt_to_json (json_string "outcome" receipt)
+      ; "recorded_at", Json_util.string_opt_to_json (Keeper_row_facts.unique_string "recorded_at" receipt)
+      ; "outcome", Json_util.string_opt_to_json (Keeper_row_facts.unique_string "outcome" receipt)
       ; ( "terminal_reason_code"
-        , Json_util.string_opt_to_json (json_string "terminal_reason_code" receipt) )
+        , Json_util.string_opt_to_json (terminal_code receipt) )
       ; "operator_disposition", kind
       ; "operator_disposition_reason", reason
       ; "model_used", `Null
@@ -133,7 +135,7 @@ let requires_attention disposition receipt =
        inspection, but it cannot name a specific intervention. *)
     Option.exists (fun code ->
       Keeper_turn_disposition.requires_attention (Keeper_turn_disposition.of_wire code))
-      (Json_util.get_string_nonempty receipt "terminal_reason_code")
+      (terminal_code receipt)
     || Option.is_some (Json_util.get_string_nonempty (json_member "error" receipt) "kind")
 ;;
 
@@ -191,6 +193,7 @@ type blocker_source =
   | Registry_failure
   | Execution_receipt
   | Turn_decision
+  | Turn_read_failure of string
   | Runtime_fault of Keeper_status_bridge.runtime_blocker_class
 
 type pending_window = {
@@ -256,15 +259,11 @@ let observed_work ~(snapshot : Observer.snapshot) ~registered_at ~receipt =
     Advice.Waiting_queued overdue, window
 ;;
 
-let blocking_fault ~(meta : Keeper_meta_contract.keeper_meta) (reading : Keeper_status_bridge.runtime_reading) =
-  let attention = Keeper_status_bridge_blocker.attention_of_blocker
-      ~disposition:reading.actions.effective
-      ~wakes_on_its_own:(reading.keepalive_running && not meta.paused)
-      reading.fault
-  in
-  match attention with
-  | Attention_clear | Attention_retrying -> None
-  | Attention_blocked _ ->
+let blocking_fault ~meta (reading : Keeper_status_bridge.runtime_reading) =
+  match Keeper_status_bridge.runtime_attention ~meta reading with
+  | _, Some reason -> Some (Turn_read_failure reason)
+  | (Attention_clear | Attention_retrying), None -> None
+  | Attention_blocked _, None ->
     Option.map (fun fault -> Runtime_fault fault.Keeper_status_bridge.blocker_class) reading.fault
 ;;
 
@@ -304,12 +303,13 @@ let composite_runtime_attention ~config ~(entry : Keeper_registry.registry_entry
     match response with
     | Inspect_effect | Inspect_setup | Inspect_operator_action ->
       let reason = match blocker_source, disposition with
+        | Some (Turn_read_failure reason), _ -> reason
         | Some (Runtime_fault fault), _ ->
           Keeper_status_bridge.runtime_blocker_class_to_string fault
         | (Some (Registry_failure | Execution_receipt | Turn_decision) | None), Some (_, reason) ->
           Receipt.operator_disposition_reason_to_string reason
         | (Some (Registry_failure | Execution_receipt | Turn_decision) | None), None ->
-          Option.bind current_receipt (fun row -> Json_util.get_string_nonempty row "terminal_reason_code")
+          Option.bind current_receipt terminal_code
           |> Option.value ~default:"runtime_blocked"
       in
       Attention_blocked, Some reason
@@ -365,6 +365,7 @@ let composite_runtime_attention_json attention ~snapshot =
            | Some Registry_failure -> "registry_failure"
            | Some Execution_receipt -> "execution_receipt"
            | Some Turn_decision -> "turn_decision"
+           | Some (Turn_read_failure _) -> "turn_read_failure"
            | Some (Runtime_fault _) -> "runtime_blocker"
            | None when attention.cra_fiber_stop_requested -> "registry_fiber_stop"
            | None when attention.cra_stale_execution_receipt && attention.cra_is_live -> "live_turn"

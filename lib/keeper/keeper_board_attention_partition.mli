@@ -127,9 +127,10 @@ type state =
       { reason : blocked_reason
       ; blocked_at : float
       }
-      (** masc stopped on its own record. The candidate keeps its status, and
-          no transition leaves [Blocked]: nothing walks the candidate again
-          and no operator command requeues it. *)
+      (** masc stopped on its own record. The candidate keeps its status.
+          Only {!recover_for_process_start} leaves [Blocked], back to
+          [Ready]: nothing walks the candidate again before the Keeper's
+          worker next starts, and no operator command requeues it. *)
 
 type t = private
   { partition_id : string
@@ -182,7 +183,8 @@ val ensure_roots :
     [Judged] candidate. A failed or consumed candidate gets no root. A
     candidate whose root is not [Settled] keeps that root: a [Failed] root
     holds its candidate until the failure is delivered, and a [Blocked] root
-    holds it for good. Existing live membership must remain one-to-one. *)
+    holds it until the Keeper's worker next starts. Existing live membership
+    must remain one-to-one. *)
 
 (** What a root restoration that rereads its candidates found. *)
 type root_restoration =
@@ -206,11 +208,14 @@ val ensure_current_roots :
 
 val recover_for_process_start :
   now:float -> base_path:string -> keeper_name:string -> (int, string) result
-(** Canonically compact the append ledger. Every [Running] root returns to
-    [Ready] at the next generation, whatever its progress: the judgment lane
-    is a read-only model call and each claim starts a fresh walk,
-    so a run a restart cut is dispatched again and spends tokens and nothing
-    else. The return value is the number of Running roots released.
+(** Canonically compact the append ledger. The Keeper's worker calls it each
+    time it starts: at a server start, and when the Keeper's lane restarts in
+    the same process. Every [Running] root, whatever its progress, and every
+    [Blocked] root, whatever its reason, returns to [Ready] at the next
+    generation: the judgment lane is a read-only model call and each claim
+    starts a fresh walk, so a run a restart cut, or one whose record masc
+    could not write, is dispatched again and spends tokens and nothing else.
+    The return value is the number of roots released.
     Old schema rows and non-tail malformed JSON are rejected without migration.
     A torn final append is truncated under the ledger lock. *)
 

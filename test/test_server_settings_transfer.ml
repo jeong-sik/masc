@@ -631,6 +631,50 @@ let test_a_preset_with_a_persons_words () =
           (List.sort String.compare (left_out receipt Bundle.Persons_own))))
 ;;
 
+(* An import writes declarations and starts no Keeper. What counts at once waits
+   until the operator has started the one it names. *)
+let test_a_declared_keeper_is_not_a_started_one () =
+  let module Tools = Masc.Keeper_tool_approval_mode in
+  let declare place =
+    put place.config_root "keepers/alpha.toml" keeper;
+    put place.config_root "keepers/beta.toml" keeper
+  in
+  let bundle =
+    with_place (fun first ->
+      declare first;
+      let registry = Tools.create () in
+      List.iter
+        (fun keeper_name ->
+          let (_ : Tools.set_outcome) =
+            ok
+              "approval mode"
+              (Tools.set registry ~base_path:first.base ~actor:"operator" ~keeper_name Tools.Yolo)
+          in
+          ())
+        [ "alpha"; "beta" ];
+      (captured first [ Item.Approval_modes ]).bundle)
+  in
+  with_place (fun second ->
+    declare second;
+    Masc_test_rbac_fixture.with_fixture
+      ~base_path:second.base
+      ~operator_keepers:[ "alpha" ]
+      (fun (_ : Masc_test_rbac_fixture.t) ->
+        let config = Masc.Workspace.default_config second.base in
+        let mode keeper = Capture.approval_name (Capture.Keeper_tools keeper) in
+        let rows = Plan.plan ~config ~bundled_skills:[] bundle in
+        let standing keeper =
+          List.find_map
+            (fun (row : Plan.row) ->
+              if String.equal (Bundle.Document_name.to_string row.name) (mode keeper)
+              then Some (standing_word row)
+              else None)
+            rows
+        in
+        Alcotest.(check (option string)) "the started one" (Some "change") (standing "alpha");
+        Alcotest.(check (option string)) "the declared one" (Some "refused") (standing "beta")))
+;;
+
 (* Most Keepers have no row: the preview compares with the default they are on,
    and the save has to take that for what was judged. *)
 let test_an_approval_mode_over_the_default () =
@@ -1159,7 +1203,7 @@ let test_references_require_one_password () =
      | [ { standing = Refused reason; _ } ] ->
        Alcotest.(check string)
          "missing configuration"
-         "configure [one_password] on this server before importing references"
+         "set [one_password] in this server's runtime.toml and restart it before importing references"
          reason
      | _ -> Alcotest.fail "expected an unconfigured reference to be refused");
     (match Moved_secrets.apply ~config ~agent:"operator" secrets [ name ] with
@@ -1169,7 +1213,28 @@ let test_references_require_one_password () =
       ok "the Keeper can still read its environment"
         (Secret_store.env_entries_for_keeper ~base_path:place.base ~keeper_name:"alpha")
     in
-    Alcotest.check named "no reference was installed" [] entries)
+    Alcotest.check named "no reference was installed" [] entries;
+    let settings =
+      Env_config_secret_refs.[ op_store_name, "/fixture/op"; token_file_store_name, "/fixture/token" ]
+    in
+    List.iter
+      (fun (name, value) ->
+        Config_boot_overrides.set_typed name (Config_boot_overrides.String value))
+      settings;
+    Fun.protect
+      ~finally:(fun () -> List.iter (fun (name, _) -> Config_boot_overrides.clear name) settings)
+      (fun () ->
+        (match Moved_secrets.apply ~config ~agent:"operator" secrets [ name ] with
+         | [ { outcome = Apply.Written; _ } ] -> ()
+         | _ -> Alcotest.fail "expected the reference to be written");
+        (match Moved_secrets.plan ~config secrets with
+         | [ { standing = Same; _ } ] -> ()
+         | _ -> Alcotest.fail "expected the written reference to be here");
+        Alcotest.(check bool)
+          "and its Keepers wait for the restart the preview names"
+          true
+          (Result.is_error
+             (Secret_store.env_entries_for_keeper ~base_path:place.base ~keeper_name:"alpha"))))
 ;;
 
 let test_secrets () =
@@ -1375,6 +1440,10 @@ let () =
             "an edit during the apply is left alone"
             `Quick
             test_an_edit_during_the_apply
+        ; Alcotest.test_case
+            "a declared Keeper is not a started one"
+            `Quick
+            test_a_declared_keeper_is_not_a_started_one
         ; Alcotest.test_case
             "an approval mode over the default"
             `Quick

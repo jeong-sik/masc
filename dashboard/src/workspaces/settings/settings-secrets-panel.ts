@@ -96,7 +96,7 @@ export function SettingsSecretsExport() {
   return html`
     <section className="set-export-made" data-testid="settings-secrets-export">
       <h3>비밀값 파일</h3>
-      <p>설정 파일에는 비밀값의 이름만 있습니다. 값은 암호로 묶은 파일에 따로 담습니다.</p>
+      <p>따로 저장한 비밀값은 설정 파일에 이름만 있습니다. 값은 암호로 묶은 파일에 따로 담습니다.</p>
       <ul className="set-export-items">
         ${SECRET_GROUPS.map((group) => html`
           <li key=${group}>
@@ -243,6 +243,12 @@ export function SettingsSecretsImport() {
       .map((row) => row.name)))
   }
 
+  // What the file was opened with is what the save sends.
+  const typePassphrase = (value: string) => {
+    setPassphrase(value)
+    setReading((before) => before.kind === 'open' || before.kind === 'failed' ? { kind: 'closed' } : before)
+  }
+
   const apply = async (file: unknown, rows: readonly SecretRow[]) => {
     const signal = started()
     setReading({ kind: 'applying', rows })
@@ -267,7 +273,7 @@ export function SettingsSecretsImport() {
       ${picked.kind === 'unreadable' && html`<div role="alert" className="ap-error">${picked.name}: JSON 파일이 아닙니다.</div>`}
       ${picked.kind === 'read' && html`
         <p className="mono">${picked.name}</p>
-        <${PassphraseField} label="암호" value=${passphrase} disabled=${busy} onInput=${setPassphrase}
+        <${PassphraseField} label="암호" value=${passphrase} disabled=${busy} onInput=${typePassphrase}
           testId="settings-secrets-open-passphrase" />
         <button type="button" className="btn-primary" data-testid="settings-secrets-open"
           disabled=${busy || passphrase.length < SHORTEST_PASSPHRASE} onClick=${() => void open(picked.file)}>

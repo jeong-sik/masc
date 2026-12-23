@@ -66,7 +66,7 @@ describe('Settings: the secrets of a move', () => {
   })
 
   it('writes what is new here and leaves a connector token for the operator to tick', async () => {
-    answers.preview = jsonResponse({
+    const preview = () => jsonResponse({
       ok: true,
       rows: [
         { group: 'keeper_values', name: 'alpha: TOKEN', standing: { kind: 'add' } },
@@ -75,6 +75,7 @@ describe('Settings: the secrets of a move', () => {
         { group: 'keeper_values', name: 'alpha: refs.toml', standing: { kind: 'add' }, restart_required: true },
       ],
     })
+    answers.preview = preview()
     answers.apply = jsonResponse({ ok: true, rows: [{ name: 'alpha: TOKEN', outcome: { kind: 'written' } }] })
     render(html`<${SettingsSecretsImport} />`, { container })
     const input = find<HTMLInputElement>('settings-secrets-file')!
@@ -94,6 +95,14 @@ describe('Settings: the secrets of a move', () => {
     expect(box('discord')?.checked).toBe(false)
     expect(box('alpha: refs.toml')?.checked).toBe(false)
     expect(container.textContent).toContain('서버를 다시 시작할 때까지')
+    // The save sends the passphrase that is typed, so another one drops the preview.
+    type('settings-secrets-open-passphrase', `${PASSPHRASE}!`)
+    await vi.waitFor(() => expect(find('settings-secrets-apply')).toBeNull())
+    answers.preview = preview()
+    type('settings-secrets-open-passphrase', PASSPHRASE)
+    await vi.waitFor(() => expect(find<HTMLInputElement>('settings-secrets-open-passphrase')?.value).toBe(PASSPHRASE))
+    find<HTMLButtonElement>('settings-secrets-open')!.click()
+    await vi.waitFor(() => expect(find('settings-secrets-apply')).not.toBeNull())
     find<HTMLButtonElement>('settings-secrets-apply')!.click()
     await vi.waitFor(() => expect(container.querySelector('[data-outcome="written"]')).not.toBeNull())
     expect(sent.at(-1)).toEqual({ path: 'apply', body: { file: FILE, passphrase: PASSPHRASE, selected: ['alpha: TOKEN'] } })

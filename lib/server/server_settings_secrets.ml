@@ -346,6 +346,11 @@ let judge_slack_app ~(config : Workspace.config) ~keeper ~app_id (tokens : Slack
             | None -> Ok Add))))
 ;;
 
+(* The settings are the ones this server read when it started. *)
+let one_password_first =
+  "set [one_password] in this server's runtime.toml and restart it before importing references"
+;;
+
 let judge ~(config : Workspace.config) ~contents secret =
   let base_path = config.base_path in
   let judge_in_scope = judge_in_scope ~config ~contents in
@@ -400,7 +405,7 @@ let judge ~(config : Workspace.config) ~contents secret =
         in
         (match Env_config_secret_refs.op_path (), Env_config_secret_refs.token_file () with
          | Some op, Some _ when not (Filename.is_relative op) -> Ok Add
-         | _ -> Error "configure [one_password] on this server before importing references"))
+         | _ -> Error one_password_first))
   | Secrets.Provider_key { provider; key } -> judge_provider_key ~config ~provider ~key
   | Secrets.Discord_token token ->
     judge_bot_token

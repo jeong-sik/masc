@@ -313,9 +313,13 @@ let export_secrets ~config body =
   in
   let names = List.map Settings_secrets.name secrets in
   let* () =
-    if List.compare_lengths names (List.sort_uniq String.compare names) = 0
-    then Ok ()
-    else bad (Error "two secret entries have the same transfer name")
+    match
+      List.find_opt
+        (fun name -> List.compare_length_with (List.filter (String.equal name) names) 1 > 0)
+        names
+    with
+    | None -> Ok ()
+    | Some name -> bad (Error (Printf.sprintf "two secrets have the name %s" name))
   in
   let file = on_cpu __FUNCTION__ (fun () -> Settings_secrets.seal passphrase secrets) in
   let left_out_row ({ name; reason } : Secrets.left_out) =

@@ -550,9 +550,8 @@ let test_a_malformed_settling_listing_does_not_prove_reclamation () =
   Alcotest.(check int) "verdict, confirmation, and settling inventories were read" 3 !listings
 ;;
 
-(* The tool answer and its reader share Keeper_volume_gc_answer. A reader
-   branches on [outcome_kind], so the kind has to come back as written, and
-   the sentence stays only for display. *)
+(* A reader of the tool answer branches on [outcome_kind], and the sentence
+   stays only for display. *)
 module Answer = Masc.Keeper_volume_gc_answer
 
 let answer_after ~execute =
@@ -573,103 +572,49 @@ let answer_after ~execute =
   Answer.of_report ~executed:execute ~image_given:true report
 ;;
 
-let kind_name = function
-  | Answer.Kept -> "kept"
-  | Answer.Reclaim_candidate -> "reclaim_candidate"
-  | Answer.Reclaimed -> "reclaimed"
-  | Answer.Reclaim_failed -> "reclaim_failed"
-;;
+let strings json = Yojson.Safe.Util.(json |> to_list |> List.map to_string)
 
-let kinds (answer : Answer.t) =
-  List.map
-    (fun (verdict : Answer.verdict) -> verdict.Answer.keeper_name, kind_name verdict.Answer.kind)
-    answer.Answer.keepers
-  |> List.sort compare
-;;
-
-let summary_counts (summary : Answer.summary) =
-  [ summary.Answer.kept; summary.reclaim_candidates; summary.reclaimed; summary.reclaim_failed ]
-;;
-
-let test_the_answer_reads_back_what_the_tool_writes () =
+let test_the_answer_the_tool_writes () =
   List.iter
     (fun (execute, retired_kind, counts, unlisted) ->
-       let written = answer_after ~execute in
-       let json = Answer.to_json written in
-       let read = ok_exn (Answer.of_json json) in
-       Alcotest.(check bool) "executed comes back" execute read.Answer.executed;
-       Alcotest.(check bool) "image_given comes back" true read.Answer.image_given;
-       Alcotest.(check (list string)) "a foreign volume comes back"
-         [ "unrelated-volume" ] read.Answer.foreign_volumes;
-       Alcotest.(check (list string)) "the unlisted names come back"
-         unlisted read.Answer.unlisted_keepers;
-       Alcotest.(check (list (pair string string))) "every keeper comes back with its kind"
+       let open Yojson.Safe.Util in
+       let json = Answer.to_json (answer_after ~execute) in
+       Alcotest.(check bool) "executed" execute (json |> member "executed" |> to_bool);
+       Alcotest.(check bool) "image_given" true (json |> member "image_given" |> to_bool);
+       Alcotest.(check (list string)) "a foreign volume is named" [ "unrelated-volume" ]
+         (json |> member "foreign_volumes" |> strings);
+       Alcotest.(check (list string)) "the unlisted names" unlisted
+         (json |> member "unlisted_keepers" |> strings);
+       let keepers = json |> member "keepers" |> to_list in
+       let text key keeper = keeper |> member key |> to_string in
+       Alcotest.(check (list (pair string string))) "every keeper carries its kind"
          [ "registered", "kept"; "retired", retired_kind ]
-         (kinds read);
-       Alcotest.(check (list int)) "the summary counts the kinds" counts
-         (summary_counts (Answer.summary read));
+         (List.map (fun keeper -> text "keeper_name" keeper, text "outcome_kind" keeper) keepers
+          |> List.sort compare);
+       Alcotest.(check (list (pair string int))) "the summary counts the kinds" counts
+         (json |> member "summary" |> to_assoc
+          |> List.map (fun (kind, count) -> kind, to_int count));
        let retired =
-         List.find (fun (v : Answer.verdict) -> String.equal v.Answer.keeper_name "retired")
-           read.Answer.keepers
+         List.find (fun keeper -> String.equal (text "keeper_name" keeper) "retired") keepers
        in
-       Alcotest.(check (option string)) "the build volume comes back"
-         (Some "masc-keeper-build-retired") retired.Answer.build_volume;
-       Alcotest.(check (option string)) "an absent work volume is null"
-         None retired.Answer.work_volume)
-    [ false, "reclaim_candidate", [ 1; 1; 0; 0 ], []
-    ; true, "reclaimed", [ 1; 0; 1; 0 ], [ "vanished" ] ]
+       Alcotest.(check (option string)) "the build volume is named"
+         (Some "masc-keeper-build-retired")
+         (retired |> member "build_volume" |> to_string_option);
+       Alcotest.(check bool) "an absent work volume is null" true
+         (Yojson.Safe.equal `Null (retired |> member "work_volume")))
+    [ ( false
+      , "reclaim_candidate"
+      , [ "kept", 1; "reclaim_candidates", 1; "reclaimed", 0; "reclaim_failed", 0 ]
+      , [] )
+    ; ( true
+      , "reclaimed"
+      , [ "kept", 1; "reclaim_candidates", 0; "reclaimed", 1; "reclaim_failed", 0 ]
+      , [ "vanished" ] )
+    ]
 ;;
 
-let map_object f = function
-  | `Assoc fields -> `Assoc (f fields)
-  | _ -> Alcotest.fail "the answer is an object"
-;;
-
-let replace name value fields =
-  List.map (fun (key, old) -> key, if String.equal key name then value else old) fields
-;;
-
-let map_first_keeper f =
-  map_object (fun fields ->
-    List.map
-      (fun (key, value) ->
-         if String.equal key "keepers"
-         then (
-           match value with
-           | `List (first :: rest) -> key, `List (map_object f first :: rest)
-           | _ -> Alcotest.fail "the answer has a keeper")
-         else key, value)
-      fields)
-;;
-
-let test_the_answer_reader_refuses_what_it_cannot_trust () =
-  let json = Answer.to_json (answer_after ~execute:false) in
-  let refused label broken =
-    match Answer.of_json broken with
-    | Error _ -> ()
-    | Ok _ -> Alcotest.failf "%s is refused" label
-  in
-  refused "an unknown field" (map_object (fun fields -> fields @ [ "extra", `Bool true ]) json);
-  refused "a missing summary"
-    (map_object (List.filter (fun (key, _) -> not (String.equal key "summary"))) json);
-  refused "a summary that disagrees with the keepers"
-    (map_object
-       (replace "summary"
-          (`Assoc
-              [ "kept", `Int 0; "reclaim_candidates", `Int 2; "reclaimed", `Int 0
-              ; "reclaim_failed", `Int 0 ]))
-       json);
-  refused "an unknown outcome kind"
-    (map_first_keeper (replace "outcome_kind" (`String "deleted")) json);
-  refused "a blank keeper name" (map_first_keeper (replace "keeper_name" (`String " ")) json);
-  refused "a blank volume name" (map_first_keeper (replace "build_volume" (`String "")) json);
-  refused "an unlisted name on an answer that did not execute"
-    (map_object (replace "unlisted_keepers" (`List [ `String "vanished" ])) json)
-;;
-
-(* The server's periodic pass and the TUI that reads it share
-   Keeper_volume_gc_periodic. A pass asks only for a report, and the first
-   step that fails ends it before the later steps run. *)
+(* The server's periodic pass asks only for a report, and the first step that
+   fails ends it before the later steps run. *)
 module Periodic = Masc.Keeper_volume_gc_periodic
 
 let observed_at = 1_700_000_000.0
@@ -736,40 +681,20 @@ let test_a_periodic_pass_only_reports_and_stops_at_the_first_failed_step () =
        ~judge:never_judged)
 ;;
 
-let test_the_periodic_report_reads_back_what_the_server_writes () =
-  let reported =
-    { Periodic.observed_at; outcome = Periodic.Reported (answer_after ~execute:false) }
-  in
+let test_the_periodic_report_the_server_writes () =
+  let answer = answer_after ~execute:false in
   List.iter
-    (fun (pass : Periodic.t) ->
-       let read = ok_exn (Periodic.of_json (Periodic.to_json pass)) in
-       Alcotest.(check string) "the outcome comes back" (outcome_name pass) (outcome_name read);
-       Alcotest.(check (float 0.0)) "the time comes back"
-         pass.Periodic.observed_at read.Periodic.observed_at)
-    [ reported
-    ; { observed_at; outcome = Periodic.Skipped "no Apple Container" }
-    ; { observed_at; outcome = Periodic.Failed "volume listing failed" }
-    ];
-  (match (ok_exn (Periodic.of_json (Periodic.to_json reported))).Periodic.outcome with
-   | Periodic.Reported answer ->
-     Alcotest.(check (list string)) "the candidates come back" [ "retired" ]
-       (Answer.reclaim_candidates answer)
-   | Periodic.Skipped _ | Periodic.Failed _ -> Alcotest.fail "a report comes back as a report");
-  let refused label json =
-    match Periodic.of_json json with
-    | Error _ -> ()
-    | Ok _ -> Alcotest.failf "%s is refused" label
-  in
-  let pass outcome = `Assoc (("observed_at", `Float observed_at) :: outcome) in
-  let report_answer = Answer.to_json (answer_after ~execute:false) in
-  refused "an answer that executed"
-    (pass [ "outcome", `String "reported"; "answer", Answer.to_json (answer_after ~execute:true) ]);
-  refused "an unknown outcome" (pass [ "outcome", `String "deleted"; "reason", `String "gone" ]);
-  refused "a reason on a report"
-    (pass [ "outcome", `String "reported"; "answer", report_answer; "reason", `String "gone" ]);
-  refused "a report without its answer" (pass [ "outcome", `String "reported" ]);
-  refused "a blank reason" (pass [ "outcome", `String "skipped"; "reason", `String " " ]);
-  refused "a pass without its time" (`Assoc [ "outcome", `String "failed"; "reason", `String "gone" ])
+    (fun (outcome, written) ->
+       Alcotest.(check string) "the pass as written"
+         (Yojson.Safe.to_string (`Assoc (("observed_at", `Float observed_at) :: written)))
+         (Yojson.Safe.to_string (Periodic.to_json { Periodic.observed_at; outcome })))
+    [ ( Periodic.Reported answer
+      , [ "outcome", `String "reported"; "answer", Answer.to_json answer ] )
+    ; ( Periodic.Skipped "no Apple Container"
+      , [ "outcome", `String "skipped"; "reason", `String "no Apple Container" ] )
+    ; ( Periodic.Failed "volume listing failed"
+      , [ "outcome", `String "failed"; "reason", `String "volume listing failed" ] )
+    ]
 ;;
 
 let test_workspace_scoped_volumes_reclaim_owned_retired_and_protect_other_workspaces () =
@@ -1031,16 +956,14 @@ let () =
             test_a_malformed_settling_listing_does_not_prove_reclamation
         ] )
     ; ( "answer"
-      , [ Alcotest.test_case "the answer reads back what the tool writes" `Quick
-            test_the_answer_reads_back_what_the_tool_writes
-        ; Alcotest.test_case "the answer reader refuses what it cannot trust" `Quick
-            test_the_answer_reader_refuses_what_it_cannot_trust
+      , [ Alcotest.test_case "the answer the tool writes" `Quick
+            test_the_answer_the_tool_writes
         ] )
     ; ( "periodic report"
       , [ Alcotest.test_case "a pass only reports and stops at the first failed step" `Quick
             test_a_periodic_pass_only_reports_and_stops_at_the_first_failed_step
-        ; Alcotest.test_case "the report reads back what the server writes" `Quick
-            test_the_periodic_report_reads_back_what_the_server_writes
+        ; Alcotest.test_case "the report the server writes" `Quick
+            test_the_periodic_report_the_server_writes
         ] )
     ]
 ;;

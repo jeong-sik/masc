@@ -114,10 +114,6 @@ val load_history_media :
     [Ok None] when the store holds no such blob. The filesystem I/O is
     offloaded from the Eio domain like {!load_artifact}. *)
 
-val frames_dir : ?base_path:string -> keeper_name:string -> unit -> string
-(** Per-keeper subdirectory for ephemeral screen captures (MSX, DOS, browser)
-    subject to bounded retention/rotation. *)
-
 type stored =
   { handle : Multimodal.Vision_artifact_store.handle
   ; attachment : Attachment_store.meta

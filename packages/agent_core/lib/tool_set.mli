@@ -1,8 +1,8 @@
 (** Tool Set: composable, deduplicated tool collections.
 
     A monoid over tool collections with last-writer-wins semantics on
-    name conflicts.  Enables safe composition of agent, MCP, and
-    handoff tool lists.
+    name conflicts.  Enables safe composition of agent and MCP
+    tool lists.
 
     Laws (verified by QCheck):
     - [merge (merge a b) c = merge a (merge b c)]  (associativity)

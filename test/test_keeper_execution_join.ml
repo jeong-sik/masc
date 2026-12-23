@@ -978,7 +978,7 @@ let run_real_tool_bridge ~durable inspect =
   let completed (event:Core.Event_bus.event)=match event.payload with
     | ToolCompleted _->true |ToolCalled _->false
     | AgentStarted _ | AgentCompleted _ | AgentYielded _ | AgentInputRequired _ | AgentFailed _ | AgentCancelled _
-    | TurnStarted _ | TurnReady _ | TurnCompleted _ | HandoffRequested _ | HandoffCompleted _
+    | TurnStarted _ | TurnReady _ | TurnCompleted _
     | ElicitationCompleted _ | ToolApprovalCompleted _ | InferenceTelemetry _ | Custom _->false in
   let early=List.exists completed !during_hook in
   let delivered= !during_hook @ Core.Event_bus.drain subscription in

@@ -101,18 +101,6 @@ type turn_ready_payload = {
   tool_names: string list;
 }
 
-type handoff_requested_payload = {
-  from_agent: string;
-  to_agent: string;
-  reason: string;
-}
-
-type handoff_completed_payload = {
-  from_agent: string;
-  to_agent: string;
-  elapsed_s: float;
-}
-
 type content_replacement_replaced_payload = {
   tool_use_id: string;
   preview: string;

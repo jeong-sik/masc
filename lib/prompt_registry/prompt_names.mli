@@ -507,8 +507,6 @@ val agent_core_unknown_tool_closest_registered : string
 val agent_core_unknown_tool_extra_characters : string
 val agent_core_unknown_tool_not_bare_with_closest : string
 val agent_core_unknown_tool_not_bare : string
-val agent_core_handoff_description : string
-val agent_core_handoff_prompt_param_description : string
 val keeper_context_memory_os_recall_digest_header : string
 val keeper_context_memory_os_recall_digest_more : string
 val keeper_context_memory_os_recall_still_current : string

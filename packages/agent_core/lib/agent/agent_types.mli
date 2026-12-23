@@ -266,10 +266,7 @@ type lifecycle_snapshot = Agent_lifecycle.lifecycle_snapshot =
 
 (* A fresh token for one run. The worker ID becomes available only after
    the trace sink has accepted its start. *)
-type invocation =
-  { worker_run : string option Atomic.t
-  ; handoffs : Tool_set.t Atomic.t
-  }
+type invocation = { worker_run : string option Atomic.t }
 
 type fork_state =
   Types.agent_state * Agent_input_request.pending option * Tool_set.t * Tool_set.t

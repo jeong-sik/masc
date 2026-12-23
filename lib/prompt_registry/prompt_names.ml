@@ -775,11 +775,6 @@ let agent_core_unknown_tool_not_bare_with_closest =
 ;;
 
 let agent_core_unknown_tool_not_bare = "agent_core.unknown_tool.not_bare"
-let agent_core_handoff_description = "agent_core.handoff.description"
-
-let agent_core_handoff_prompt_param_description =
-  "agent_core.handoff.prompt_param_description"
-;;
 let keeper_context_memory_os_recall_digest_header = "keeper.context.memory_os_recall.digest_header"
 let keeper_context_memory_os_recall_digest_more = "keeper.context.memory_os_recall.digest_more"
 let keeper_context_memory_os_recall_still_current = "keeper.context.memory_os_recall.still_current"

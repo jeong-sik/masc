@@ -299,12 +299,8 @@ let test_clone_in_input_sink ~other_fiber () =
     (Agent.pending_input later = None && (Agent.state later).messages = (Agent.state agent).messages)
 ;;
 
-let target name : Handoff.handoff_target =
-  { name; description="delegate"; config=Types.default_config ~model:"input-only"; tools=[] }
-;;
-
-let test_handoff_rejection () =
-  let path = Filename.temp_file "handoff-rejected" ".jsonl" in
+let test_refused_input () =
+  let path = Filename.temp_file "input-refused" ".jsonl" in
   Fun.protect ~finally:(fun () -> Sys.remove path) @@ fun () ->
   Eio_main.run @@ fun env -> Eio.Switch.run @@ fun sw ->
   let trace = Raw_trace.create ~path () |> Result.get_ok in
@@ -312,11 +308,11 @@ let test_handoff_rejection () =
   check_pause (Agent.run ~sw agent "first");
   let prior = Option.get (Agent.last_raw_trace_run agent) in
   let pending = Agent.pending_input agent and state = Agent.state agent in
-  let duplicate = target "duplicate" in
-  (match Agent.run_with_handoffs ~sw agent ~targets:[duplicate;duplicate] "invalid" with
-   | Error (Error.Config (Error.InvalidConfig _)) -> ()
-   | _ -> Alcotest.fail "duplicate handoff name accepted");
-  Alcotest.(check bool) "invalid handoff owns no old trace" true
+  let internal = Types.ToolUse {id="call-1";name="x";input=`Null} in
+  (match Agent.run_blocks ~sw agent [internal] with
+   | Error (Error.Config (Error.InvalidConfig {field="user_blocks";_})) -> ()
+   | _ -> Alcotest.fail "an internal block was accepted as user input");
+  Alcotest.(check bool) "a refused call owns no old trace" true
     (Agent.last_raw_trace_run agent = None && Agent.lifecycle agent = None);
   Alcotest.(check bool) "preserves the paused conversation" true
     (Agent.pending_input agent = pending && Agent.state agent = state);
@@ -326,48 +322,17 @@ let test_handoff_rejection () =
      | None -> false)
 ;;
 
-let test_handoff_reserved_names () =
-  Eio_main.run @@ fun env -> Eio.Switch.run @@ fun sw ->
-  let tool name = Tool.create ~name ~description:"existing" ~parameters:[]
-      (fun _ -> Ok {Types.content="ok";content_blocks=None;_meta=None}) in
-  let options = {Agent.default_options with deferred_tools=[tool "lazy"]} in
-  let agent = Agent.create ~net:env#net ~media_store:(History.Memory_store.create ())
-      ~config:(Types.default_config ~model:"input-only") ~options ~tools:[tool "eager"] () in
-  List.iter (fun name ->
-    match Agent.run_with_handoffs ~sw agent ~targets:[target "new"; target name] "invalid" with
-    | Error (Error.Config (Error.InvalidConfig {field="handoff targets";_})) -> ()
-    | _ -> Alcotest.fail "expected target validation") [""; "eager"; "lazy"];
-  Alcotest.(check (list string)) "no partial registration" ["eager"]
-    (Tool_set.names (Agent.tools agent));
-  Alcotest.(check int) "no user input accepted" 0 (List.length (Agent.state agent).messages)
-;;
-
-let test_handoff_pause () =
+let test_consecutive_waits () =
   Eio_main.run @@ fun env -> Eio.Switch.run @@ fun sw ->
   let on_pause = ref ignore in
   let agent = pausing_agent env ~on_pause:(fun () -> !on_pause ()) () in
-  let seen = ref false and leaked = ref false and saved = ref None in
   let tool = Tool.create ~name:"added" ~description:"permanent" ~parameters:[]
       (fun _ -> Ok {Types.content="ok";content_blocks=None;_meta=None}) in
-  on_pause := (fun () ->
-    saved := Tool_set.find "delegate" (Agent.tools agent);
-    seen := Option.is_some !saved
-            && Tool_set.mem "delegate" (Agent.eager_tools agent);
-    Agent.extend_tools agent [tool];
-    let clone = Agent.clone agent in
-    leaked := Tool_set.mem "delegate" (Agent.tools clone)
-              || Tool_set.mem "delegate" (Agent.eager_tools clone));
-  check_pause (Agent.run_with_handoffs_blocks ~sw agent ~targets:[target "delegate"]
-                 [Types.Text "input"]);
-  Alcotest.(check bool) "the caller owns the handoff wait" true
+  on_pause := (fun () -> Agent.extend_tools agent [tool]);
+  check_pause (Agent.run ~sw agent "input");
+  Alcotest.(check bool) "the caller owns the wait" true
     (Option.is_some (Agent.pending_input agent));
-  Alcotest.(check bool) "handoff active in request" true !seen;
-  Alcotest.(check bool) "clone never owns the delegate" false !leaked;
-  Alcotest.(check bool) "a retained delegate is closed" true
-    (match Tool.execute (Option.get !saved) (`Assoc ["prompt", `String "expired"]) with
-     | Error {recoverable=false;error_class=Some Deterministic;_} -> true
-     | _ -> false);
-  Alcotest.(check (list string)) "extension survives, delegate leaves"
+  Alcotest.(check (list string)) "a tool added during the call survives it"
     ["added"] (Tool_set.names (Agent.tools agent));
   let current = Option.get (Agent.pending_input agent) in
   Alcotest.(check bool) "settle through the original agent" true
@@ -377,19 +342,16 @@ let test_handoff_pause () =
   let visible = ref [] in
   on_pause := (fun () -> visible := Tool_set.names (Agent.tools agent));
   check_pause (Agent.run_turn_stream ~sw ~on_event:ignore agent);
-  Alcotest.(check (list string)) "continuation has only persistent tools" ["added"] !visible;
+  Alcotest.(check (list string)) "the continuation still has the added tool" ["added"] !visible;
   let pending = Option.get (Agent.pending_input agent) in
   let messages = (Agent.state agent).messages in
-  Alcotest.(check bool) "the handoff answer cannot satisfy the next wait" true
+  Alcotest.(check bool) "the first answer cannot satisfy the next wait" true
     (Agent.provide_input agent current Hooks.Declined =
      Error (Agent.Input_not_current Agent_input_request.Request_not_current));
   Alcotest.(check bool) "stale answer preserves the continuation" true
     (Agent.pending_input agent = Some pending && (Agent.state agent).messages = messages);
   Alcotest.(check bool) "the continuation owns its new wait" true
-    (Agent.provide_input agent pending Hooks.Declined = Ok ());
-  check_pause (Agent.run_with_handoffs ~sw agent ~targets:[target "next"] "follow-up");
-  Alcotest.(check (list string)) "next input gets only the requested delegate"
-    ["added";"next"] (List.sort String.compare !visible)
+    (Agent.provide_input agent pending Hooks.Declined = Ok ())
 ;;
 
 let test_release_after_callback_cancellation () =
@@ -473,13 +435,10 @@ let () =
         ; Alcotest.test_case "copy from a sibling during input save" `Quick
             (test_clone_in_input_sink ~other_fiber:true)
         ] )
-    ; ( "handoff"
-      , [ Alcotest.test_case "validation retires the old trace" `Quick test_handoff_rejection
-        ; Alcotest.test_case "reserved target names" `Quick test_handoff_reserved_names
-        ; Alcotest.test_case "the caller owns the new wait" `Quick test_handoff_pause
-        ] )
     ; ( "invocation"
-      , [ Alcotest.test_case "same-agent reentry" `Quick (test_owner_reentry ~nested:false)
+      , [ Alcotest.test_case "refused input retires the old trace" `Quick test_refused_input
+        ; Alcotest.test_case "each answer settles its own wait" `Quick test_consecutive_waits
+        ; Alcotest.test_case "same-agent reentry" `Quick (test_owner_reentry ~nested:false)
         ; Alcotest.test_case "reentry via a second agent" `Quick (test_owner_reentry ~nested:true)
         ; Alcotest.test_case "release after a callback cancellation" `Quick
             test_release_after_callback_cancellation

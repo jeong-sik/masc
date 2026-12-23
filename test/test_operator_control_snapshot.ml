@@ -926,12 +926,22 @@ let test_current_nested_reads_observe_actual_commits_inside_the_request_ttl () =
           Alcotest.failf "runtime trust unexpectedly timed out: %s" detail
       in
       let initial_trust = trust Reuse in
-      Keeper_registry.set_failure_reason ~base_path:dir meta.name (Some (Keeper_registry.Exception "actual registry failure"));
-      Alcotest.(check bool) "ordinary compact trust read still holds its prior observation" true
+      let cause json =
+        Yojson.Safe.Util.(json |> member "latest_causal_event" |> member "kind" |> to_string)
+      in
+      (* An audit append does not change the lane's registration. Only a
+         Current read bypasses this still-valid compact cache entry. *)
+      ignore (Keeper_approval.Audit.record ~base_path:dir ~event_type:Pending
+                ~id:"live-audit" ~keeper_name:meta.name ~tool_name:"review"
+                ~task_id:"observed-task" ());
+      Alcotest.(check bool) "Reuse still holds the prior audit observation" true
         (trust Reuse = initial_trust);
-      let current = trust Current in
-      Alcotest.(check string) "Current observes the exact registry failure cause" "runtime_blocker"
-        Yojson.Safe.Util.(current |> member "latest_causal_event" |> member "kind" |> to_string)))
+      Alcotest.(check string) "Current observes the new audit" "approval_requested"
+        (cause (trust Current));
+      Keeper_registry.set_failure_reason ~base_path:dir meta.name (Some (Keeper_registry.Exception "actual registry failure"));
+      List.iter (fun policy ->
+        Alcotest.(check string) "registration changes are visible under either policy"
+          "runtime_blocker" (cause (trust policy))) [Reuse; Current]))
 ;;
 
 let tool_audit_row_field read field =

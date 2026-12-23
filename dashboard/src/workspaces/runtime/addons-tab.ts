@@ -110,9 +110,8 @@ import {
   type LaneSubscription,
   type SubscriptionConfig,
 } from './addon-subscriptions'
-import { actionSchemaOf, actionVariants, LaneAddonActionForm, LaneAddonReadings } from './addon-instance-detail'
+import { actionSchemaOf, actionTitle, actionVariants, LaneAddonActionForm, LaneAddonReadings } from './addon-instance-detail'
 import { AddonRowActions } from './addon-row-actions'
-import { actionGuide } from './addon-action-guide'
 import { AddonWorkshop } from './addon-workshop'
 import { AddonOverview, AddonSection, purposeOf } from './addon-overview'
 import { AddonSetup } from './addon-setup'
@@ -1553,14 +1552,13 @@ export function AddonsTab(props: WorkspaceViewProps) {
     panel.scrollIntoView?.({ block: 'nearest' })
   }
   const examples = advancedSchema && selectedInstance && actionVariants(advancedSchema)
-    ?.map((item, i) => actionGuide(selectedInstance.addon_id, item, i, !!offer))
-    .filter(item => item.translated).slice(0, 3).map(item => item.title)
+    ?.map(actionTitle).filter(title => title !== null).slice(0, 3)
   const commands = !rackError && workshopTarget && selectedInstance && advancedSchema && html`
     <${AddonSection} key=${`commands:${selectedInstance.instance_id}`} title=${offer ? '제작 관리 명령' : '작업 실행'}
       hint=${offer ? '기존 작업의 배정과 검수를 관리하거나 세부 조건으로 의뢰합니다.'
         : examples?.length ? examples.join(' · ') : '플러그인에 보낼 요청을 작성합니다.'}>
       <${LaneAddonActionForm} key=${JSON.stringify([epoch, selectedInstance.instance_id, selectedInstance.incarnation])}
-        schema=${advancedSchema} addon=${selectedInstance.addon_id} workshop=${!!offer} unavailable=${commandUnavailable}
+        schema=${advancedSchema} unavailable=${commandUnavailable}
         onSubmit=${(action: Record<string, unknown>) => handleInvokeAction(selectedInstance, action)}
         onInvalid=${(message: string) => setBanner({ kind: 'err', text: `입력값을 확인하세요. ${message}` })} />
     <//>

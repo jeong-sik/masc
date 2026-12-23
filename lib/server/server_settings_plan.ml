@@ -238,7 +238,12 @@ let live_parameter ~name content =
       (fun (key, _, _, _, (_ : Runtime_params.param_meta option)) -> String.equal key name)
       (Runtime_params.registry ())
   in
-  if known then Ok (unchanged content) else Error "this release has no such parameter"
+  if not known
+  then Error "this release has no such parameter"
+  else (
+    match Yojson.Safe.from_string content with
+    | (_ : Yojson.Safe.t) -> Ok (unchanged content)
+    | exception Yojson.Json_error _ -> Error "the value is not JSON")
 ;;
 
 type writer =
@@ -316,7 +321,13 @@ let standing item ~name ~here_text text =
 
 let digest text = Agent_core_sha256.(digest_string text |> to_hex)
 
-let plan_document item (here : Capture.here) write (document : Bundle.document) =
+type judged =
+  { row : row
+  ; here : string option
+  ; to_write : string option
+  }
+
+let judge_document item (here : Capture.here) write (document : Bundle.document) =
   let name = Bundle.Document_name.to_string document.name in
   let here_text = List.assoc_opt name here.documents in
   let row standing changes notes =
@@ -329,27 +340,36 @@ let plan_document item (here : Capture.here) write (document : Bundle.document) 
     }
   in
   let judged =
-    let* { arrival; notes } = write ~here_text ~name document.content in
-    let* standing = standing item ~name ~here_text arrival.text in
-    Ok (standing, arrival.changes, notes)
+    let* arriving = write ~here_text ~name document.content in
+    let* standing = standing item ~name ~here_text arriving.arrival.text in
+    Ok (standing, arriving)
   in
-  match judged with
-  | Error reason -> row (Refused reason) [] []
-  | Ok (Same, _, _) -> row Same [] []
-  | Ok (((Add | Change _ | Refused _ | Not_importable_yet) as standing), changes, notes) ->
-    row standing changes notes
+  let row, to_write =
+    match judged with
+    | Error reason -> row (Refused reason) [] [], None
+    | Ok (Same, (_ : arriving)) -> row Same [] [], None
+    | Ok (((Add | Change _) as standing), { arrival; notes }) ->
+      row standing arrival.changes notes, Some arrival.text
+    | Ok (((Refused _ | Not_importable_yet) as standing), (_ : arriving)) ->
+      row standing [] [], None
+  in
+  { row; here = here_text; to_write }
 ;;
 
-let plan_section context ~bundled_skills (section : Bundle.section) =
+let judge_section context ~bundled_skills (section : Bundle.section) =
   let every standing =
     List.map
       (fun (document : Bundle.document) ->
-        { item = section.item
-        ; name = document.name
-        ; standing
-        ; seen = None
-        ; changes = []
-        ; notes = []
+        { row =
+            { item = section.item
+            ; name = document.name
+            ; standing
+            ; seen = None
+            ; changes = []
+            ; notes = []
+            }
+        ; here = None
+        ; to_write = None
         })
       section.documents
   in
@@ -358,10 +378,10 @@ let plan_section context ~bundled_skills (section : Bundle.section) =
   | Ok here ->
     (match writer context here section.item with
      | No_writer_yet -> every Not_importable_yet
-     | Writer write -> List.map (plan_document section.item here write) section.documents)
+     | Writer write -> List.map (judge_document section.item here write) section.documents)
 ;;
 
-let plan ~(config : Workspace.config) ~bundled_skills (bundle : Bundle.t) =
+let context ~(config : Workspace.config) ~bundled_skills bundle =
   let groups_here =
     lazy
       (Capture.read_here ~config ~bundled_skills Item.Groups
@@ -371,6 +391,17 @@ let plan ~(config : Workspace.config) ~bundled_skills (bundle : Bundle.t) =
   let runtime_config_path =
     Config_dir_resolver.runtime_toml_path_for_base_path ~base_path:config.base_path
   in
-  let context = { config; runtime_config_path; bundle; groups_here } in
-  List.concat_map (plan_section context ~bundled_skills) bundle.sections
+  { config; runtime_config_path; bundle; groups_here }
+;;
+
+let judge ~config ~bundled_skills bundle item =
+  match Bundle.find_section bundle item with
+  | None -> []
+  | Some section -> judge_section (context ~config ~bundled_skills bundle) ~bundled_skills section
+;;
+
+let plan ~config ~bundled_skills (bundle : Bundle.t) =
+  let context = context ~config ~bundled_skills bundle in
+  List.concat_map (judge_section context ~bundled_skills) bundle.sections
+  |> List.map (fun judged -> judged.row)
 ;;

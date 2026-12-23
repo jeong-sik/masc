@@ -198,6 +198,12 @@ let persist ~base_path =
   with Eio.Cancel.Cancelled _ as e -> raise e | exn ->
     Log.Config.error "Runtime_params.persist: %s" (Printexc.to_string exn)
 
+let saved ~base_path key =
+  match Yojson.Safe.from_string (Fs_compat.load_file (params_file base_path)) with
+  | `Assoc overrides -> Ok (List.assoc_opt key overrides)
+  | _ -> Error "the parameter file is not a JSON object"
+  | exception (Sys_error detail | Yojson.Json_error detail) -> Error detail
+
 let restore ~base_path =
   let path = params_file base_path in
   if Sys.file_exists path then (

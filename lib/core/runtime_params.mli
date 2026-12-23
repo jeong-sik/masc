@@ -127,6 +127,10 @@ val registry : unit -> (string * Yojson.Safe.t * Yojson.Safe.t * bool * param_me
     Called after each successful [set] or [set_by_key]. *)
 val persist : base_path:string -> unit
 
+val saved : base_path:string -> string -> (Yojson.Safe.t option, string) result
+(** The override of this key in [.masc/runtime_params.json]. {!persist} only
+    logs a failed write, so a caller that has to know reads it back here. *)
+
 (** Restore overrides from [.masc/runtime_params.json].
     Call once during server startup. Readers do not wait for it, so a [get]
     from another Domain can see some restored keys and not others. *)

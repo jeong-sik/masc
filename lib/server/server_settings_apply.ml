@@ -1,0 +1,341 @@
+module Item = Settings_item
+module Bundle = Settings_bundle
+module Plan = Server_settings_plan
+module Persistence = Keeper_turn_up_config_persistence
+module Patch_store = Patchbay_patch_store
+
+type outcome =
+  | Written
+  | Unchanged
+  | Refused of string
+  | Conflict
+  | Unconfirmed of string
+
+type chosen =
+  { item : Item.t
+  ; name : string
+  ; seen : string option
+  }
+
+type applied =
+  { chosen : chosen
+  ; outcome : outcome
+  }
+
+let ( let* ) = Result.bind
+
+type place =
+  { config : Workspace.config
+  ; agent : string
+  ; config_root : string
+  }
+
+(* One document to write: [here] is the text its judgement was made against. *)
+type document =
+  { name : string
+  ; here : string option
+  ; text : string
+  }
+
+(* The two ends of a [result] whose either side is already the answer. *)
+let settled = function
+  | Ok outcome | Error outcome -> outcome
+;;
+
+let refuse result = Result.map_error (fun reason -> Refused reason) result
+let stem name = Filename.remove_extension name
+
+(* For the two items no other screen writes. Both are read again from disk by
+   whoever uses them, so a written file is in force. *)
+let write_file path { text; name = _; here = _ } =
+  Fs_compat.mkdir_p (Filename.dirname path);
+  match Fs_compat.save_file_atomic_staged path text with
+  | Ok () -> Written
+  | Error ({ stage = Fs_compat.Before_rename; _ } as failure) ->
+    Refused (Fs_compat.atomic_replace_failure_to_string failure)
+  | Error ({ stage = Fs_compat.After_rename; _ } as failure) ->
+    Unconfirmed (Fs_compat.atomic_replace_failure_to_string failure)
+;;
+
+let write_group { config; config_root; agent = _ } { name; here; text } =
+  let store () =
+    let* id = Patchbay_first_class.validate_slug (stem name) |> refuse in
+    let* group =
+      Keeper_group_config.parse_toml ~id text
+      |> Result.map_error (fun error -> Refused (Keeper_group_config.read_error_to_string error))
+    in
+    match here with
+    | None ->
+      (match Keeper_group_config.create_atomic ~config_root group with
+       | Ok () -> Ok Written
+       | Error (Keeper_group_config.Write_refused reason) -> Error (Refused reason)
+       | Error (Keeper_group_config.Created_sync_failed reason) -> Error (Unconfirmed reason))
+    | Some judged ->
+      let path = Filename.concat (Keeper_group_config.groups_dir ~config_root) name in
+      let* now = Safe_ops.read_file_safe path |> refuse in
+      if String.equal now judged
+      then
+        Keeper_group_config.save_atomic ~config_root group
+        |> refuse
+        |> Result.map (fun () -> Written)
+      else Error Conflict
+  in
+  match Keeper_group_config.with_group_config_lock ~base_path:config.base_path store with
+  | Error reason -> Refused reason
+  | Ok { Keeper_group_config.value; release_error } ->
+    Option.iter (Log.Server.warn "settings import: group lock release: %s") release_error;
+    settled value
+;;
+
+(* The preview's own check has already asked [Keeper_runtime_config], as the
+   raw save does before this call. *)
+let write_runtime { config; agent = _; config_root = _ } { here; text; name = _ } =
+  let base_path = config.base_path in
+  let path = Config_dir_resolver.runtime_toml_path_for_base_path ~base_path in
+  match here with
+  | None -> Refused "this server has no runtime.toml to replace"
+  | Some judged ->
+    (match
+       Runtime.save_config_text_if_current
+         ~runtime_config_path:path
+         ~expected_source_path:path
+         ~expected_source_revision:(Plan.digest judged)
+         text
+     with
+     | Error (Runtime.Config_source_conflict (_ : Runtime.config_observation)) -> Conflict
+     | Error (Runtime.Config_edit_failed reason) -> Refused reason
+     | Ok receipt ->
+       (match Server_skill_snapshot_runtime.apply_commit ~base_path receipt with
+        | Ok (_ : Server_skill_snapshot_runtime.commit_application) -> ()
+        | Error (_ : Server_skill_snapshot_runtime.error) ->
+          Log.Server.warn "settings import: the Skill list did not follow runtime.toml");
+       (match receipt.durability with
+        | Runtime.Durable -> Written
+        | Runtime.Durability_unconfirmed { detail } -> Unconfirmed detail))
+;;
+
+let write_prompt_override { config; agent = _; config_root = _ } { name; text; here = _ } =
+  match Prompt_registry.set_override_persisted ~base_path:config.base_path name text with
+  | Ok () -> Written
+  | Error (Prompt_registry.Validation_error reason | Prompt_registry.Persistence_error reason) ->
+    Refused reason
+;;
+
+(* A commit compares the declaration and the whole of runtime.toml. The import
+   may have written the second a moment ago, so that half is read now and only
+   the declaration is held to what was judged. *)
+let write_keeper { config; agent = _; config_root = _ } { name; here; text } =
+  let keeper_name = stem name in
+  let judged =
+    match here with
+    | None -> Persistence.Missing
+    | Some text -> Persistence.Sha256 (Plan.digest text)
+  in
+  match Persistence.current_config_revision ~config ~keeper_name with
+  | Error reason -> Refused reason
+  | Ok current when current.manifest <> judged -> Conflict
+  | Ok current ->
+    (match
+       Persistence.commit_declaration
+         ~expected_revision:current
+         ~config
+         ~keeper_name
+         ~content:text
+         ~publish:(fun (_ : Persistence.outcome) (_ : Persistence.config_revision) -> ())
+         ()
+     with
+     | Ok { Persistence.value = (); warnings } ->
+       List.iter
+         (fun warning ->
+           Log.Server.warn
+             "settings import: %s: %s"
+             name
+             (Yojson.Safe.to_string (Persistence.warning_to_yojson warning)))
+         warnings;
+       Written
+     | Error (Persistence.Configuration_error (Persistence.Revision_conflict _)) -> Conflict
+     | Error
+         (( Persistence.Invalid_keeper_name _
+          | Persistence.Invalid_declaration _
+          | Persistence.Configuration_error
+              (Persistence.Io_error _ | Persistence.Group_refused _) ) as error) ->
+       Refused (Persistence.declaration_error_to_string error)
+     | Error
+         (Persistence.Configuration_error
+            ( Persistence.Reconciliation_required _
+            | Persistence.Composite_reconciliation_required _
+            | Persistence.Publication_exception _ ) as error) ->
+       Unconfirmed (Persistence.declaration_error_to_string error))
+;;
+
+let patch_revision ~id text =
+  Patchbay_toml.parse_stored ~id text
+  |> Result.map Patch_store.revision
+  |> Result.map_error (fun error -> Refused (Patchbay_toml.parse_error_to_string error))
+;;
+
+let write_patch { config; agent; config_root = _ } { name; here; text } =
+  let id = stem name in
+  let caller = Patchbay_toml.Operator (Patchbay_toml.Owner.of_string agent) in
+  let store () =
+    let* replaces =
+      match here with
+      | None -> Ok Patch_store.Nothing
+      | Some judged ->
+        patch_revision ~id judged |> Result.map (fun revision -> Patch_store.Revision revision)
+    in
+    match Patch_store.save ~config ~caller ~replaces ~id ~toml:text with
+    | Patch_store.Saved (_ : Patchbay_toml.patch_doc) -> Ok Written
+    | Patch_store.Save_already_exists _ | Patch_store.Save_revision_conflict _ -> Error Conflict
+    | Patch_store.Save_validation_failure reason
+    | Patch_store.Save_jack_refused reason
+    | Patch_store.Save_authority_denied reason -> Error (Refused reason)
+    | Patch_store.Save_walk_law_failure refusals ->
+      Error (Refused (String.concat "; " (List.map Patchbay_walks.refusal_to_string refusals)))
+    | Patch_store.Save_storage_failure failure ->
+      let reason =
+        Patch_store.storage_failure_reason ~via:"settings import" ~caller ~outcome:`Saved failure
+      in
+      (match failure.step with
+       | Patch_store.Save_step Patchbay_toml.Write_patch_file -> Error (Unconfirmed reason)
+       | Patch_store.Save_step (Patchbay_toml.Read_patches_dir | Patchbay_toml.Make_patches_dir)
+       | Patch_store.Make_config_dir
+       | Patch_store.Check_config_root
+       | Patch_store.Take_patches_lock
+       | Patch_store.Read_patch_file
+       | Patch_store.Remove_patch_file -> Error (Refused reason))
+  in
+  settled (store ())
+;;
+
+let write_parameter { config; agent; config_root = _ } { name; text; here = _ } =
+  let base_path = config.base_path in
+  match
+    Runtime_params.set_by_key_with_change
+      ~base_path
+      ~actor:agent
+      name
+      (Yojson.Safe.from_string text)
+  with
+  | Error reason -> Refused reason
+  | Ok { new_value; old_value = _ } ->
+    (match Runtime_params.saved ~base_path name with
+     | Ok (Some saved) when Yojson.Safe.equal saved new_value -> Written
+     | Ok (Some _ | None) ->
+       Unconfirmed "the value is in force and the parameter file does not hold it"
+     | Error reason -> Unconfirmed reason)
+;;
+
+(* An item [Server_settings_plan] gives no text for never gets here. *)
+let write place item document =
+  match item with
+  | Item.Identity_overrides ->
+    let directory = Filename.concat place.config_root Common.identity_overrides_dirname in
+    write_file (Filename.concat directory document.name) document
+  | Item.Groups -> write_group place document
+  | Item.Runtime -> write_runtime place document
+  | Item.Prompt_overrides -> write_prompt_override place document
+  | Item.Keepers -> write_keeper place document
+  | Item.Patches -> write_patch place document
+  | Item.Candle_policy ->
+    write_file
+      (Config_dir_resolver.candle_toml_path_for_base_path ~base_path:place.config.base_path)
+      document
+  | Item.Live_parameters -> write_parameter place document
+  | Item.Skills
+  | Item.Lane_addons
+  | Item.Repositories
+  | Item.Presets
+  | Item.Approval_modes
+  | Item.Lane_subscriptions
+  | Item.Channel_bindings
+  | Item.Schedules -> Refused "this release cannot import this item yet"
+;;
+
+let decide place ({ item; name; seen } : chosen) (judged : Plan.judged option) =
+  match judged with
+  | None -> Refused "the file has no such document"
+  | Some { row; here; to_write } ->
+    if not (Option.equal String.equal seen row.seen)
+    then Conflict
+    else (
+      match row.standing, to_write with
+      | Plan.Refused reason, _ -> Refused reason
+      | Plan.Same, _ -> Unchanged
+      | Plan.Not_importable_yet, _ | (Plan.Add | Plan.Change _), None ->
+        Refused "this release cannot import this item yet"
+      | (Plan.Add | Plan.Change _), Some text -> write place item { name; here; text })
+;;
+
+let outcome_label = function
+  | Written -> "written"
+  | Unchanged -> "unchanged"
+  | Refused _ -> "refused"
+  | Conflict -> "conflict"
+  | Unconfirmed _ -> "unconfirmed"
+;;
+
+(* A reason can quote the document, so the log gets the label alone. *)
+let record { config; agent; config_root = _ } ({ item; name; seen = _ } : chosen) outcome =
+  let label = outcome_label outcome in
+  match
+    Audit_log.log_action
+      config
+      ~agent_id:agent
+      ~action:(Audit_log.Custom "settings_import")
+      ~details:
+        (`Assoc
+            [ "item", `String (Item.to_string item)
+            ; "name", `String name
+            ; "outcome", `String label
+            ])
+      ~outcome:
+        (match outcome with
+         | Written | Unchanged -> Audit_log.Success
+         | Refused _ | Conflict | Unconfirmed _ -> Audit_log.Failure label)
+      ()
+  with
+  | () -> ()
+  | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
+  | exception exn ->
+    Log.Server.warn "settings import: no audit record of %s: %s" name (Printexc.to_string exn)
+;;
+
+(* A request that goes away does not stop a document halfway, or leave one
+   written and unrecorded. A save that raises is this document's answer: the
+   answers of the ones before it must still reach the operator. *)
+let apply_document place (judged : Plan.judged list) (chosen : chosen) =
+  Eio.Cancel.protect (fun () ->
+    let of_this_name (judged : Plan.judged) =
+      String.equal (Bundle.Document_name.to_string judged.row.name) chosen.name
+    in
+    let outcome =
+      match decide place chosen (List.find_opt of_this_name judged) with
+      | outcome -> outcome
+      | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
+      | exception exn -> Unconfirmed (Printexc.to_string exn)
+    in
+    record place chosen outcome;
+    { chosen; outcome })
+;;
+
+let apply ~(config : Workspace.config) ~agent ~bundled_skills bundle chosen =
+  let place =
+    { config
+    ; agent
+    ; config_root =
+        Config_dir_resolver.config_root_path_for_base_path ~base_path:config.base_path
+    }
+  in
+  List.concat_map
+    (fun item ->
+      match List.filter (fun (chosen : chosen) -> chosen.item = item) chosen with
+      | [] -> []
+      | chosen ->
+        let judged =
+          Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+            Plan.judge ~config ~bundled_skills bundle item)
+        in
+        List.map (apply_document place judged) chosen)
+    Item.all
+;;

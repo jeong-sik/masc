@@ -2,6 +2,7 @@ module Http = Http_server_eio
 module Item = Settings_item
 module Capture = Server_settings_capture
 module Plan = Server_settings_plan
+module Apply = Server_settings_apply
 
 let ( let* ) = Result.bind
 
@@ -62,7 +63,7 @@ let receipt_to_yojson (receipt : Capture.receipt) =
 let item_of_yojson = function
   | `String text ->
     Option.to_result ~none:("unknown settings item: " ^ text) (Item.of_string text)
-  | _ -> Error "items: expected strings"
+  | _ -> Error "an item is named by a text"
 ;;
 
 let requested_items body =
@@ -135,18 +136,90 @@ let plan_to_yojson rows =
   `Assoc [ "ok", `Bool true; "rows", `List (List.map plan_row_to_yojson rows) ]
 ;;
 
-let requested_bundle body =
-  match Yojson.Safe.from_string body with
-  | exception Yojson.Json_error _ -> Error "expected a JSON object"
-  | `Assoc [ ("bundle", json) ] ->
-    Settings_bundle.of_yojson json |> Result.map_error Settings_bundle.error_to_string
-  | _ -> Error "expected one field, bundle"
+let outcome_to_yojson = function
+  | Apply.Written -> `Assoc [ "kind", `String "written" ]
+  | Apply.Unchanged -> `Assoc [ "kind", `String "unchanged" ]
+  | Apply.Refused reason -> `Assoc [ "kind", `String "refused"; "reason", `String reason ]
+  | Apply.Conflict -> `Assoc [ "kind", `String "conflict" ]
+  | Apply.Unconfirmed reason ->
+    `Assoc [ "kind", `String "unconfirmed"; "reason", `String reason ]
 ;;
 
-(* The files are read on the I/O pool and the document is written out on the
-   CPU pool, so neither holds up the other requests. *)
-let respond reqd read =
-  let result = Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ read in
+let applied_to_yojson rows =
+  `Assoc
+    [ "ok", `Bool true
+    ; ( "rows"
+      , `List
+          (List.map
+             (fun ({ chosen; outcome } : Apply.applied) ->
+               `Assoc
+                 [ "item", `String (Item.to_string chosen.item)
+                 ; "name", `String chosen.name
+                 ; "outcome", outcome_to_yojson outcome
+                 ])
+             rows) )
+    ]
+;;
+
+(* The object's fields, exactly those of [names]. *)
+let exact_fields names = function
+  | `Assoc fields
+    when List.equal
+           String.equal
+           (List.sort String.compare names)
+           (List.sort String.compare (List.map fst fields)) ->
+    Ok (fun name -> List.assoc name fields)
+  | _ -> Error ("expected an object with exactly: " ^ String.concat ", " names)
+;;
+
+let requested_object names body =
+  match Yojson.Safe.from_string body with
+  | exception Yojson.Json_error _ -> Error "expected a JSON object"
+  | json -> exact_fields names json
+;;
+
+let bundle_of_yojson json =
+  Settings_bundle.of_yojson json |> Result.map_error Settings_bundle.error_to_string
+;;
+
+let requested_bundle body =
+  let* field = requested_object [ "bundle" ] body in
+  bundle_of_yojson (field "bundle")
+;;
+
+let chosen_of_yojson json : (Apply.chosen, string) result =
+  let* field = exact_fields [ "item"; "name"; "seen" ] json in
+  let* item = item_of_yojson (field "item") in
+  match field "name", field "seen" with
+  | `String name, `Null -> Ok { Apply.item; name; seen = None }
+  | `String name, `String digest -> Ok { Apply.item; name; seen = Some digest }
+  | _ -> Error "name is a text, and seen is a text or null"
+;;
+
+let requested_apply body =
+  let* field = requested_object [ "bundle"; "selected" ] body in
+  let* bundle = bundle_of_yojson (field "bundle") in
+  let* chosen =
+    match field "selected" with
+    | `List (_ :: _ as rows) ->
+      List.fold_right
+        (fun row rest ->
+          let* rest = rest in
+          let* chosen = chosen_of_yojson row in
+          let same (other : Apply.chosen) =
+            other.item = chosen.item && String.equal other.name chosen.name
+          in
+          if List.exists same rest
+          then Error ("chosen twice: " ^ chosen.name)
+          else Ok (chosen :: rest))
+        rows
+        (Ok [])
+    | _ -> Error "selected must be a list of at least one document"
+  in
+  Ok (bundle, chosen)
+;;
+
+let answer reqd result =
   let status, body =
     Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
       match result with
@@ -157,6 +230,12 @@ let respond reqd read =
     (("cache-control", "no-store") :: Http.Response.scoped_headers ())
     (fun () ->
       Http.Response.bytes ~status ~content_type:Http.Response.json_content_type body reqd)
+;;
+
+(* The files are read on the I/O pool and the document is written out on the
+   CPU pool, so neither holds up the other requests. *)
+let respond reqd read =
+  answer reqd (Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ read)
 ;;
 
 let survey_to_yojson rows =
@@ -204,4 +283,17 @@ let add_routes router =
              |> Result.map (fun bundle ->
                plan_to_yojson, Plan.plan ~config ~bundled_skills:(bundled_skills ()) bundle)
              |> Result.map_error (fun message -> `Bad_request, message))))
+  |> Server_route.post
+       (Server_route.Token_permission Masc_domain.CanAdmin)
+       "/api/v1/settings/transfer/apply"
+       (fun state agent _request reqd ->
+         let config = Mcp_server.workspace_config state in
+         Http.Request.read_body_async reqd (fun body ->
+           (* The saves run on this fiber, as they do for their own screens. *)
+           Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () -> requested_apply body)
+           |> Result.map (fun (bundle, chosen) ->
+             ( applied_to_yojson
+             , Apply.apply ~config ~agent ~bundled_skills:(bundled_skills ()) bundle chosen ))
+           |> Result.map_error (fun message -> `Bad_request, message)
+           |> answer reqd))
 ;;

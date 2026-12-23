@@ -1,3 +1,4 @@
+module Apply = Server_settings_apply
 module Bundle = Masc.Settings_bundle
 module Capture = Server_settings_capture
 module Item = Masc.Settings_item
@@ -364,6 +365,79 @@ let test_plan () =
       (Sys.file_exists (Filename.concat second.config_root "groups/lab.toml")))
 ;;
 
+let outcome_word (applied : Apply.applied) =
+  match applied.outcome with
+  | Apply.Written -> "written"
+  | Apply.Unchanged -> "unchanged"
+  | Apply.Refused _ -> "refused"
+  | Apply.Conflict -> "conflict"
+  | Apply.Unconfirmed reason -> "unconfirmed: " ^ reason
+;;
+
+let read root relative =
+  In_channel.with_open_bin (Filename.concat root relative) In_channel.input_all
+;;
+
+let test_apply () =
+  let member = "[keeper]\ninstructions = \"Work.\"\ngroup = \"lab\"\n" in
+  let bundle =
+    with_place (fun first ->
+      put first.config_root "groups/lab.toml" group;
+      put first.config_root "keepers/alpha.toml" member;
+      put first.config_root "patches/line.toml" (patch ());
+      (captured first [ Item.Groups; Item.Keepers; Item.Patches ]).bundle)
+  in
+  with_place (fun second ->
+    let config = Masc.Workspace.default_config second.base in
+    let preview () =
+      Plan.plan ~config ~bundled_skills:[] bundle
+      |> List.map (fun (row : Plan.row) ->
+        { Apply.item = row.item
+        ; name = Bundle.Document_name.to_string row.name
+        ; seen = row.seen
+        })
+    in
+    let apply chosen =
+      Apply.apply ~config ~agent:"operator" ~bundled_skills:[] bundle chosen
+      |> List.map (fun (applied : Apply.applied) -> applied.chosen.name, outcome_word applied)
+    in
+    let empty = preview () in
+    Alcotest.check
+      named
+      "a Keeper does not go in without its group"
+      [ "alpha.toml", "refused" ]
+      (apply (List.filter (fun (chosen : Apply.chosen) -> chosen.item = Item.Keepers) empty));
+    Alcotest.check
+      named
+      "chosen in any order, the group goes first"
+      [ "lab.toml", "written"; "alpha.toml", "written"; "line.toml", "written" ]
+      (apply (List.rev empty));
+    Alcotest.(check string)
+      "the declaration arrives whole"
+      member
+      (read second.config_root "keepers/alpha.toml");
+    (match Patchbay_toml.parse_stored ~id:"line" (read second.config_root "patches/line.toml") with
+     | Ok patch -> Alcotest.(check bool) "the patch arrives off" false patch.enabled
+     | Error error -> Alcotest.fail (Patchbay_toml.parse_error_to_string error));
+    Alcotest.check
+      named
+      "the same file again has nothing left to write"
+      [ "lab.toml", "unchanged"; "alpha.toml", "unchanged"; "line.toml", "unchanged" ]
+      (apply (preview ()));
+    let edited = "[group]\nname = \"Renamed here\"\n" in
+    let seen_before = preview () in
+    put second.config_root "groups/lab.toml" edited;
+    Alcotest.check
+      named
+      "a document edited after the preview is left alone"
+      [ "lab.toml", "conflict"; "alpha.toml", "unchanged"; "line.toml", "unchanged" ]
+      (apply seen_before);
+    Alcotest.(check string)
+      "with the edit in it"
+      edited
+      (read second.config_root "groups/lab.toml"))
+;;
+
 let () =
   Alcotest.run
     "Server_settings_transfer"
@@ -387,7 +461,11 @@ let () =
         ] )
     ; ( "import"
       , [ Alcotest.test_case "what the preview says" `Quick test_plan
-        ; Alcotest.test_case "missing runtime.toml is refused" `Quick test_missing_runtime_is_refused
+        ; Alcotest.test_case
+            "a missing runtime.toml is refused"
+            `Quick
+            test_missing_runtime_is_refused
+        ; Alcotest.test_case "what an apply writes" `Quick test_apply
         ] )
     ]
 ;;

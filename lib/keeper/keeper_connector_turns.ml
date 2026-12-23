@@ -211,15 +211,21 @@ let fold_finished ~config ~keeper_name ~init ~f =
 
 let compare_finished a b = compare_position a.at b.at
 
+(* The ledger and the closing line can share a timestamp. A clock adjustment
+   can put the closing line before the opening line. *)
+let calls_until (turn : finished) =
+  Float.succ (Float.max turn.started_at turn.at.closed_at)
+;;
+
 (* The newest [wanted] turns of one Keeper that come after [after], down to
    [floor]: a turn past it is older than every turn already held. None of them
-   closed before [since]. *)
+   have a call window entirely before [since]. *)
 let finished_of ~config ~keeper_name ~after ~since ~floor ~wanted =
   let ((_ : int), own), problem =
     fold_finished ~config ~keeper_name ~init:(0, []) ~f:(fun (count, own) (turn : finished) ->
       let comes_after limit = compare_position turn.at limit > 0 in
       let too_old =
-        Float.compare turn.at.closed_at since < 0
+        Float.compare (calls_until turn) since <= 0
         || Option.fold ~none:false ~some:comes_after floor
       in
       let wanted_here = Option.fold ~none:true ~some:comes_after after in
@@ -236,8 +242,8 @@ let finished_of ~config ~keeper_name ~after ~since ~floor ~wanted =
   List.sort compare_finished own, problem
 ;;
 
-(* The newest [wanted] turns over all the Keepers that closed at [since] or
-   later. Each log is read back only as far as the turns held so far leave
+(* The newest [wanted] turns over all the Keepers in reach of the ledger.
+   Each log is read back only as far as the turns held so far leave
    room for. *)
 let newest_finished ~config ~keepers ~after ~since ~wanted =
   List.fold_left
@@ -386,11 +392,11 @@ let with_call service (row : View.row) used =
 
 let ledger_unread error = unreadable "the tool-call ledger" (View.error_message error)
 
-(* Both the feed and its records link read a half-open interval. The ledger
-   and the closing line can share a timestamp. A clock adjustment can also
-   put the closing line before the opening line. *)
-let calls_until (turn : finished) =
-  Float.succ (Float.max turn.started_at turn.at.closed_at)
+let call_span (turn : finished) =
+  { Keeper_tool_call_index.keeper_name = turn.at.keeper_name
+  ; from = turn.started_at
+  ; until = calls_until turn
+  }
 ;;
 
 (* A single read covers the Keeper's turns. Keep each turn's bounds too:
@@ -402,7 +408,7 @@ type call_windows =
 
 let add_window windows (turn : finished) =
   let keeper_name = turn.at.keeper_name in
-  let own = { Keeper_tool_call_index.keeper_name; from = turn.started_at; until = calls_until turn } in
+  let own = call_span turn in
   let key = Ids.Turn_ref.to_string turn.finished_ref in
   let add = function
     | None -> Some { span = own; by_ref = String_map.singleton key own }
@@ -586,7 +592,16 @@ let with_service_calls ~attached turns =
       (String_map.find_opt (Ids.Turn_ref.to_string turn.finished_ref))
     |> Option.map (fun used -> turn, used)
   in
-  Ok (List.filter_map with_its_calls turns, unread)
+  let report_clock unread (turn : finished) =
+    if turn.at.closed_at < turn.started_at
+    then
+      { keeper_name = turn.at.keeper_name
+      ; detail = "a turn closed before it opened, so some tool calls may be missing"
+      }
+      :: unread
+    else unread
+  in
+  Ok (List.filter_map with_its_calls turns, List.fold_left report_clock unread turns)
 ;;
 
 let rec last = function
@@ -653,8 +668,7 @@ let read_page ~(config : Workspace.config) ~keepers ~first ~after =
     }
 ;;
 
-let find ~(config : Workspace.config) ~keeper_name ~turn_ref =
-  let base_path = config.base_path in
+let find_finished ~config ~keeper_name ~turn_ref =
   let trace = Ids.Turn_ref.trace_id turn_ref in
   let number = Ids.Turn_ref.absolute_turn turn_ref in
   let found, problem =
@@ -671,7 +685,59 @@ let find ~(config : Workspace.config) ~keeper_name ~turn_ref =
   match found, problem with
   | None, None -> Ok None
   | None, Some detail -> Error detail
-  | Some turn, (Some _ | None) ->
+  | Some turn, (Some _ | None) -> Ok (Some turn)
+;;
+
+type call_page =
+  { from : float
+  ; until : float
+  ; entries : Yojson.Safe.t list
+  ; truncated : bool
+  }
+
+(* The same Keeper can log calls of distinct turns at the same instant.
+   A caller supplies no scan bounds. Only the span of a closed turn in
+   this Keeper's log is read. Never retain the whole span's payloads. *)
+let read_calls ~config ~keeper_name ~turn_ref ~limit =
+  let* found = find_finished ~config ~keeper_name ~turn_ref in
+  match found with
+  | None -> Ok None
+  | Some _ when limit <= 0 -> Error "the call limit must be positive"
+  | Some turn ->
+    let span = call_span turn in
+    let store =
+      Dated_jsonl.open_store
+        (Dated_jsonl.Store.at (Workspace.dated_store_root config) Dated_jsonl.Store.Root.Tool_calls)
+    in
+    (* The index can restart this fold from its initial value. Keep a pure
+       FIFO, reversing the pending rows only when the front is exhausted. *)
+    let keep state ~keeper_name:_ json =
+      let* (n, front, back) = state in
+      let* row = View.row_of_json json in
+      match row.record_kind, row.turn_ref with
+      | Keeper_tool_call_log.Tool_call, Some key when Ids.Turn_ref.equal key turn_ref ->
+        let back = json :: back in
+        if n < limit then Ok (n + 1, front, back)
+        else
+          (match front with
+           | _ :: rest -> Ok (n + 1, rest, back)
+           | [] -> Ok (n + 1, List.drop 1 (List.rev back), []))
+      | (Keeper_tool_call_log.Tool_call | Composition_run | Lifecycle_event), _ -> state
+    in
+    let* result =
+      Keeper_tool_call_index.fold_spans ~store ~spans:[ span ] ~init:(Ok (0, [], [])) ~f:keep
+    in
+    let* (n, front, back) = result in
+    let entries = front @ List.rev back in
+    Ok (Some { from = span.from; until = span.until; entries; truncated = n > limit })
+;;
+
+let find ~(config : Workspace.config) ~keeper_name ~turn_ref =
+  let base_path = config.base_path in
+  let* found = find_finished ~config ~keeper_name ~turn_ref in
+  match found with
+  | None -> Ok None
+  | Some turn ->
     let* provider_ids =
       Keeper_identity_tools.attached_provider_ids ~base_path ~keeper_name
       |> Result.map_error (fun problem -> "service catalogs: " ^ problem)

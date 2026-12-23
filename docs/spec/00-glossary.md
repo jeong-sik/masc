@@ -3976,7 +3976,8 @@ status: reference
   첫 unit의 앞에서 몇 item(`Items`) 가운데 하나다. lane이 거절한 범위는 writer가 크기와
   남은 양을 함께 기억하고(`refused`), 다음 물음은 가장 안쪽 범위보다 넓지 않다. 아직
   통째인 범위는 반으로 줄여 묻고, 일부가 커밋된 범위는 남은 만큼 묻는다. 기억한 범위가
-  없으면 `All`이다(`next`). 이 기억은 writer의 메모리에만 있고 디스크에는 없다. boot,
+  없으면 `All`이다(`next`). 실제로 묻는 폭은 여기에 `[memory_os] read_max_turns`를
+  씌운 것이라(`within`), 물음 하나는 그 수보다 많은 턴을 싣지 않는다. 이 기억은 writer의 메모리에만 있고 디스크에는 없다. boot,
   다른 lane 값 선언, 읽기 재시작, adoption은 빈 기억에서 시작한다.
   → [librarian_width](../../lib/librarian/librarian_width.mli)
 

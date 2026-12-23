@@ -90,6 +90,7 @@ let file_owned_keys =
   ; "metrics.telemetry_max_bytes"
   ; "memory_os.recall"
   ; "memory_os.facts_max_bytes"
+  ; "memory_os.read_max_turns"
   ; "wiki_contents.enabled"
   ; "memory_os.librarian"
   ; "vision.max_image_bytes"

@@ -26,7 +26,7 @@ proofs/writer_observation	MascWriterObservation	WriterObservationLaws.v	libraria
 proofs/row_facts	MascRowFacts	RowFactsLaws.v	fact_cell_laws	lib/core	69
 proofs/curator_narrowing	MascCuratorNarrowing	CuratorNarrowingLaws.v	workspace_memory_narrowing_laws	lib/workspace_memory	77
 proofs/turn_reader	MascTurnReader	TurnReaderLaws.v	librarian_reader_laws	lib/librarian	56
-proofs/librarian_width	MascLibrarianWidth	LibrarianWidthLaws.v	librarian_width_laws	lib/librarian	52
+proofs/librarian_width	MascLibrarianWidth	LibrarianWidthLaws.v	librarian_width_laws	lib/librarian	56
 proofs/turn_delivery	MascTurnDelivery	TurnDeliveryLaws.v	librarian_delivery_laws	lib/librarian	135
 proofs/writer_recovery	MascWriterRecovery	WriterRecoveryLaws.v	librarian_recovery_laws	lib/librarian	126
 proofs/writer_progress	MascWriterProgress	WriterProgressLaws.v	librarian_progress_laws	lib/librarian	164

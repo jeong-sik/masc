@@ -21,6 +21,7 @@
     unit_ranges, item_ranges             t
     Range size remaining                 one refused range
     next, limit                          next
+    within                               within
     offer                                offered.units, offered.head_items
     bill, passed_count                   passed
     sub, committed                       committed
@@ -91,3 +92,10 @@ val committed : t -> passed -> t
     first. A range still whole is asked by half, rounded down; one partly
     committed is asked for what is left. With no range it is [All]. *)
 val next : t -> width
+
+(** [within ~most width] is [width] carrying at most [most] units, a positive
+    count. [All] becomes the first [most] units, and a width of items stays
+    as it is. A question asked at it still fits [width], so what holds of
+    {!next} holds of it, and the units left are asked right after its
+    commit. *)
+val within : most:int -> width -> width

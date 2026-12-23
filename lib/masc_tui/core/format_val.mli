@@ -36,6 +36,11 @@ val format_credit_amount : currency:string -> float -> string
     (["$25.00"], ["CNY 50.00"], ["2500.75 cr"], ["$<0.01"]). Non-finite values
     format as ["?"]. *)
 
+val format_credit_balance :
+  currency:string -> total:float option -> remaining:float -> string
+(** Format a credit balance with its total cap when reported
+    (["$74.75 / $100.00"]), or the remaining balance alone when [total = None]. *)
+
 val format_milli_candles : int -> string
 (** A Candle amount in exact thousandths, including the currency suffix. *)
 val format_value : unit_kind -> float -> string

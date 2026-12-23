@@ -124,6 +124,9 @@ let cycle_focus_pane ~now (m : Model.t) (dir : Keymap.cycle_dir) =
                 | Nav.Goal_confirmation_proof
                 | Nav.Memory_act_form
                 | Nav.Wiki_edit_form
+                | Nav.Runtime_assign_form
+                | Nav.Setup_account_key_form
+                | Nav.Setup_login_start_form
                 | Nav.Ma_provider_login_form
                 | Nav.Ma_provider_key_add_form
                 | Nav.Ma_provider_key_replace_form _
@@ -147,9 +150,14 @@ let cycle_focus_pane ~now (m : Model.t) (dir : Keymap.cycle_dir) =
                 | Nav.Prompt_override_form _
                 | Nav.Preset_create_form
                 | Nav.Runtime_param_set_form _
+                | Nav.Default_route_edit
+                | Nav.Lane_rename_form _
                 | Nav.Addon_decl_form _
                 | Nav.Addon_act_form _
                 | Nav.Browser_interact_form _
+                | Nav.Runtime_lane_create
+                | Nav.Runtime_lane_edit _
+                | Nav.Runtime_lane_delete _
                 | Nav.Task_create_form
                 | Nav.Task_transition_form _
                 | Nav.Task_link_goal _
@@ -303,7 +311,6 @@ let focus_filter (m : Model.t) =
           | None -> (
               match m.nav.workspace with
               | Nav.Pulse -> focus_composer_for_slash m
-              | Nav.Runtime when Model.models_in_front m -> focus_composer_for_slash m
               | Nav.Keepers
                 when Model.is_in_keeper_chat m
                      || (Model.is_zoomed_active m) ->

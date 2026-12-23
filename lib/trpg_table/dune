@@ -9,6 +9,7 @@
  (name trpg_table)
  (public_name masc.trpg_table)
  (libraries
+  digestif
   masc.addon_records
   masc.result_list
   masc.trpg_answer_laws

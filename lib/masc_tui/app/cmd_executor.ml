@@ -434,8 +434,6 @@ type t = {
   stream_epoch : Epoch.t Atomic.t;
   owned_server : Masc_server_lifecycle.owned_server option Atomic.t;
   active_memory_diagram_cancel : bool Atomic.t option Atomic.t;
-  models_stream_stop : unit Eio.Promise.u option Atomic.t;
-      (** Hangs up on the stream the Models screen follows. *)
   mcp_tools_list_in_flight : bool Atomic.t;
   skill_reads : Skill_reads.t;
   sse_hub : Sse_hub.t;
@@ -702,7 +700,6 @@ let create ~sw ~io ~worker ~clock ~cli ~bus ?credential ?bearer_token
   let stream_epoch = Atomic.make Epoch.initial in
   let owned_server = Atomic.make None in
   let active_memory_diagram_cancel = Atomic.make None in
-  let models_stream_stop = Atomic.make None in
   let pending_editor = Atomic.make None in
   let pending_runtime_editor = Atomic.make None in
   let wiki_editor_gen = Atomic.make 0 in
@@ -761,7 +758,6 @@ let create ~sw ~io ~worker ~clock ~cli ~bus ?credential ?bearer_token
     stream_epoch;
     owned_server;
     active_memory_diagram_cancel;
-    models_stream_stop;
     mcp_tools_list_in_flight;
     skill_reads;
     sse_hub;
@@ -1237,20 +1233,6 @@ let post_and_decode ~wait t ~path ~body ~decode =
   | Error err -> Error (msg_error_of_http err)
   | Ok raw -> decode_raw_json ~is_graphql:(is_graphql_path path) t ~decode raw
 
-(* A refusal is an answer: its body says what was wrong. *)
-let post_with_refusals ~wait t ~path ~body ~decode ~decode_declined =
-  let ep = Atomic.get t.endpoint in
-  match post_raw_for ~wait t ~body:(Yojson.Safe.to_string body) ep ~path with
-  | Ok raw -> decode_raw_json t ~decode raw
-  | Error (Http_client.Http_error { body = declined; _ } as err) -> (
-      match decode_raw_json t ~decode:decode_declined declined with
-      | Ok answer -> Ok answer
-      | Error _ -> Error (msg_error_of_http err))
-  | Error
-      (( Http_client.Transport _ | Http_client.Workspace_mismatch _
-       | Http_client.Decode_error _ ) as err) ->
-      Error (msg_error_of_http err)
-
 let post_mcp_and_decode ~wait t ~method_ ~tool_name ~path ~body ~decode =
   let ep = Atomic.get t.endpoint in
   let body_str = Yojson.Safe.to_string body in
@@ -1509,12 +1491,11 @@ let get_request_keys ~epoch ~path ~requested_at (req : Cmd.get_request) =
   | Cmd.Get_models_metrics _
   | Cmd.Get_runtime_metrics
   | Cmd.Get_runtime_resolved
-  | Cmd.Get_model_settings
-  | Cmd.Get_model_connections
-  | Cmd.Get_model_login _
   | Cmd.Get_runtime_accounts
+  | Cmd.Get_runtime_config_raw
   | Cmd.Get_setup_inventory
   | Cmd.Get_setup_login_status _
+  | Cmd.Get_runtime_probe _
   | Cmd.Get_exact_lane_runs _
   | Cmd.Get_tools_catalog _
   | Cmd.Get_skills
@@ -1571,6 +1552,8 @@ let get_request_keys ~epoch ~path ~requested_at (req : Cmd.get_request) =
   | Cmd.Get_preset_show _
   | Cmd.Get_runtime_params
   | Cmd.Get_exact_lane_run_detail _
+  | Cmd.Get_verification_runs
+  | Cmd.Get_goal_verification_runs
   | Cmd.Get_goal_confirmation _
   | Cmd.Get_lane_addon_declaration _
   | Cmd.Get_lane_addon_action_status _
@@ -2247,24 +2230,6 @@ let rec execute_get t ~epoch req =
                    ~decode:(Wire_runtime.decode_runtime_metrics ~observed_at))
             in
             Msg.Http_reply { epoch; reply }
-        | Cmd.Get_model_settings ->
-            let reply =
-              Msg.Reply_model_settings
-                (fetch_and_decode_get t ~path ~decode:Wire_models_read.decode)
-            in
-            Msg.Http_reply { epoch; reply }
-        | Cmd.Get_model_connections ->
-            let reply =
-              Msg.Reply_model_connections
-                (fetch_and_decode_get t ~path ~decode:Wire_model_connections.decode)
-            in
-            Msg.Http_reply { epoch; reply }
-        | Cmd.Get_model_login { attempt; login } ->
-            let result =
-              fetch_and_decode_get t ~path ~decode:Wire_model_login.decode_state
-            in
-            Msg.Http_reply
-              { epoch; reply = Msg.Reply_model_login_state { attempt; login; result } }
         | Cmd.Get_runtime_accounts ->
             let reply =
               Msg.Reply_runtime_accounts
@@ -2275,10 +2240,26 @@ let rec execute_get t ~epoch req =
             in
             Msg.Http_reply { epoch; reply }
         | Cmd.Get_runtime_resolved ->
+            let resolved_res =
+              fetch_and_decode_get t ~path
+                ~decode:Wire_runtime.decode_runtime_resolved
+            in
             let reply =
-              Msg.Reply_runtime_resolved
+              match resolved_res with
+              | Ok (snap, standings) ->
+                  Ui_bus.publish_snapshot t.bus
+                    ~key:(Key_get (epoch, path ^ "#standings"))
+                    (Msg.Http_reply
+                       { epoch; reply = Msg.Reply_runtime_standings standings });
+                  Msg.Reply_runtime_resolved (Ok snap)
+              | Error _ as err -> Msg.Reply_runtime_resolved err
+            in
+            Msg.Http_reply { epoch; reply }
+        | Cmd.Get_runtime_config_raw ->
+            let reply =
+              Msg.Reply_runtime_config_raw
                 (fetch_and_decode_get t ~path
-                   ~decode:Wire_runtime.decode_runtime_resolved)
+                   ~decode:Wire_runtime.decode_runtime_config_raw_meta)
             in
             Msg.Http_reply { epoch; reply }
         | Cmd.Get_setup_inventory ->
@@ -2288,15 +2269,23 @@ let rec execute_get t ~epoch req =
                    ~decode:Wire_runtime.decode_setup_inventory)
             in
             Msg.Http_reply { epoch; reply }
-        | Cmd.Get_setup_login_status { login_id } ->
+        | Cmd.Get_setup_login_status { owner; login_id } ->
             let reply =
               Msg.Reply_setup_login_receipt
                 {
+                  owner;
                   origin = Msg.Login_status { login_id };
                   result =
                     fetch_and_decode_get t ~path
                       ~decode:Wire_runtime.decode_setup_login_receipt;
                 }
+            in
+            Msg.Http_reply { epoch; reply }
+        | Cmd.Get_runtime_probe _ ->
+            let reply =
+              Msg.Reply_runtime_probe
+                (fetch_and_decode_get t ~path
+                   ~decode:Wire_runtime.decode_runtime_probe)
             in
             Msg.Http_reply { epoch; reply }
         | Cmd.Get_exact_lane_runs _ ->
@@ -2905,6 +2894,20 @@ let rec execute_get t ~epoch req =
                 }
             in
             Msg.Http_reply { epoch; reply }
+        | Cmd.Get_verification_runs ->
+            let reply =
+              Msg.Reply_verification_runs
+                (fetch_and_decode_get t ~path
+                   ~decode:Wire_runtime.decode_verification_runs)
+            in
+            Msg.Http_reply { epoch; reply }
+        | Cmd.Get_goal_verification_runs ->
+            let reply =
+              Msg.Reply_goal_verification_runs
+                (fetch_and_decode_get t ~path
+                   ~decode:Wire_runtime.decode_goal_verification_runs)
+            in
+            Msg.Http_reply { epoch; reply }
         | Cmd.Get_goal_confirmation { goal_id } ->
             let reply =
               Msg.Reply_goal_confirmation
@@ -3283,28 +3286,40 @@ let execute_post t ~epoch req =
                   Error (msg_error_of_http err)
             in
             Some (Msg.Reply_memory_act { keeper; result })
-        | Cmd.Post_models { changes; _ } ->
+        | Cmd.Post_runtime_assignment { keeper_name; runtime_id; _ } ->
+            let result = post_ack t ~path ~body in
+            Some
+              (Msg.Reply_runtime_assignment { keeper_name; runtime_id; result })
+        | Cmd.Post_runtime_default_route { runtime_id } ->
+            let result = post_ack t ~path ~body in
+            Some (Msg.Reply_runtime_routing { runtime_id; result })
+        | Cmd.Post_runtime_lane_create { lane_id; _ } ->
+            let result = post_ack t ~path ~body in
+            Some
+              (Msg.Reply_runtime_lane_mutation
+                 { lane_id; operation = `Create; result })
+        | Cmd.Post_runtime_lane_update { lane_id; _ } ->
+            let result = post_ack t ~path ~body in
+            Some
+              (Msg.Reply_runtime_lane_mutation
+                 { lane_id; operation = `Update; result })
+        | Cmd.Post_runtime_lane_delete { lane_id; _ } ->
+            let result = post_ack t ~path ~body in
+            Some
+              (Msg.Reply_runtime_lane_mutation
+                 { lane_id; operation = `Delete; result })
+        | Cmd.Post_setup_account_key { integration_id; _ } ->
+            let result = post_ack t ~path ~body in
+            Some (Msg.Reply_setup_account_key { integration_id; result })
+        | Cmd.Post_setup_account_removal_preview { request_id; scope_id; _ } ->
             let result =
-              post_with_refusals ~wait t ~path ~body
-                ~decode:(Wire_models_answer.decode_saved changes)
-                ~decode_declined:Wire_models_answer.decode_declined
+              post_and_decode t ~path ~body
+                ~decode:Wire_runtime.decode_account_removal_preview
             in
-            Some (Msg.Reply_models result)
-        | Cmd.Post_model_listing { account } ->
-            let result =
-              post_with_refusals ~wait t ~path ~body ~decode:Wire_model_listing.decode
-                ~decode_declined:Wire_model_listing.decode_declined
-            in
-            Some (Msg.Reply_model_listing { account; result })
-        | Cmd.Post_model_account_key { attempt; _ } ->
+            Some (Msg.Reply_setup_account_removal_preview { request_id; scope_id; result })
+        | Cmd.Post_setup_account_remove { request_id; scope_id; _ } ->
             let result = post_ack t ~path ~body in
-            Some (Msg.Reply_model_account_key { attempt; result })
-        | Cmd.Post_model_login { attempt; request; _ } ->
-            let result = post_ack t ~path ~body in
-            Some (Msg.Reply_model_login { attempt; request; result })
-        | Cmd.Post_model_login_removal { attempt; service; login = _ } ->
-            let result = post_ack t ~path ~body in
-            Some (Msg.Reply_model_login_removal { attempt; service; result })
+            Some (Msg.Reply_setup_account_remove { request_id; scope_id; result })
         | Cmd.Post_ma_setup_account_key { integration_id; _ } ->
             let result =
               post_and_decode t ~path ~body
@@ -3320,9 +3335,9 @@ let execute_post t ~epoch req =
             in
             Some
               (Msg.Reply_setup_account_verify { request; result })
-        | Cmd.Post_setup_login_cancel { login_id } ->
+        | Cmd.Post_setup_login_cancel { owner; login_id } ->
             let result = post_ack t ~path ~body in
-            Some (Msg.Reply_setup_login_cancel { login_id; result })
+            Some (Msg.Reply_setup_login_cancel { owner; login_id; result })
         | Cmd.Post_auth_keeper_create { keeper_id } ->
             let result =
               post_and_decode t ~path ~body
@@ -3358,7 +3373,7 @@ let execute_post t ~epoch req =
                      ~expected_keeper_id:keeper_id)
             in
             Some (Msg.Reply_auth_keeper_turn { keeper_id; message; result })
-        | Cmd.Post_setup_login_start { attempt; _ } ->
+        | Cmd.Post_setup_login_start { owner; attempt; _ } ->
             let ep = Atomic.get t.endpoint in
             let body_str = Yojson.Safe.to_string body in
             let publish result =
@@ -3368,7 +3383,7 @@ let execute_post t ~epoch req =
                      epoch;
                      reply =
                        Msg.Reply_setup_login_receipt
-                         { origin = Msg.Login_stream { attempt }; result };
+                         { owner; origin = Msg.Login_stream { attempt }; result };
                    })
             in
             let on_output ~text ~auth_url ~device_code =
@@ -4004,6 +4019,36 @@ let execute_post t ~epoch req =
             Some
               (Msg.Reply_runtime_param_mutation
                  { modal_submission_id = None; param_key; cleared = true; result })
+        | Cmd.Post_runtime_routing_action { label; action } ->
+            (match action with
+              | Wire_runtime.Route_api_concurrency _ ->
+                  let decode = function
+                    | `Assoc fields
+                      when List.assoc_opt "state" fields = Some (`String "committed")
+                           && List.assoc_opt "ok" fields = Some (`Bool true) ->
+                        (match List.assoc_opt "commit" fields with
+                        | Some (`Assoc receipt) ->
+                            (match List.assoc_opt "durability" receipt with
+                            | Some (`String "durable") -> Ok ()
+                            | Some (`String "unconfirmed") ->
+                                Error "Concurrency was saved, but disk durability is unconfirmed"
+                            | _ -> Error "Invalid runtime configuration commit receipt")
+                        | _ -> Error "Missing runtime configuration commit receipt")
+                    | _ -> Error "Concurrency save outcome is unconfirmed"
+                  in
+                  let result = post_and_decode t ~path ~body ~decode in
+                  Some (Msg.Reply_runtime_api_concurrency { label; result })
+              | Wire_runtime.(Route_create _ | Route_rename _ | Route_set_default _
+                | Route_set_named _ | Route_exact_append _ | Route_exact_drop _
+                | Route_exact_move _ | Route_exact_replace _) ->
+                  let result = post_ack t ~path ~body in
+                  Some (Msg.Reply_runtime_routing_action { label; result }))
+        | Cmd.Post_runtime_config_raw_preview _ ->
+            let result =
+              post_and_decode t ~path ~body
+                ~decode:Wire_runtime.decode_runtime_raw_preview
+            in
+            Some (Msg.Reply_runtime_config_raw_preview result)
         | Cmd.Post_lane_addon_declaration_save { file_name; _ } ->
             let result =
               post_and_decode t ~path ~body
@@ -4369,57 +4414,6 @@ let run_github_login_stream ~publish_chunk ~publish_done ~stream =
   in
   publish_done ~observation:!final_obs ~error
 
-(* Reads the named events of a posted stream until it ends. One that cannot be
-   read ends it. *)
-let follow_events t ~path ~body ~decode ~told =
-  let exception Unreadable of string in
-  let decoder = Sse_wire.create_decoder () in
-  let read (event, (frame : Sse_wire.frame)) =
-    let event = Option.to_result ~none:"an event without a name" event in
-    Result.bind event (fun event ->
-        match Yojson.Safe.from_string frame.data with
-        | json -> decode ~event json
-        | exception Yojson.Json_error problem -> Error problem)
-  in
-  let on_chunk raw =
-    List.iter
-      (fun frame ->
-        match read frame with
-        | Ok news -> told news
-        | Error problem -> raise (Unreadable problem))
-      (Sse_wire.feed_named decoder raw)
-  in
-  match
-    Http_client.post_stream ~io:t.io ~clock:t.clock ~content_type:"application/json"
-      ~body:(Yojson.Safe.to_string body)
-      ~on_response:(fun ~status:_ ~headers:_ -> ())
-      ~on_chunk (Atomic.get t.endpoint) ~path
-  with
-  | result -> Result.map_error msg_error_of_http result
-  | exception Unreadable problem -> Error (Msg.Decode_error problem)
-
-let hang_up_models t =
-  Option.iter
-    (fun stop -> Eio.Promise.resolve stop ())
-    (Atomic.exchange t.models_stream_stop None)
-
-(* The Models screen follows one stream at a time. *)
-let follow_for_models t ~epoch ~attempt ~path ~body ~decode ~told ~ended =
-  hang_up_models t;
-  let stopped, stop = Eio.Promise.create () in
-  Atomic.set t.models_stream_stop (Some stop);
-  let publish news =
-    Ui_bus.publish_stream_receipt t.bus (Msg.Models_told { epoch; attempt; news })
-  in
-  fork_safe t (fun () ->
-      Eio.Fiber.first
-        (fun () ->
-          publish
-            (ended
-               (follow_events t ~path ~body ~decode ~told:(fun news ->
-                    publish (told news)))))
-        (fun () -> Eio.Promise.await stopped))
-
 let execute_post_stream t ~epoch req =
   match req with
   | Cmd.Stream_keeper_chat { request; is_btw } ->
@@ -4595,16 +4589,6 @@ let execute_post_stream t ~epoch req =
                 ~content_type:"application/json" ~body:"{}" ~on_response
                 ~on_chunk ep ~path
               |> Result.map_error msg_error_of_http))
-  | Cmd.Stream_model_login { attempt; start } ->
-      follow_for_models t ~epoch ~attempt ~path:Wire_model_login.start_path
-        ~body:(Wire_model_login.start_body start) ~decode:Wire_model_login.decode
-        ~told:(fun told -> Msg.Login_told told)
-        ~ended:(fun result -> Msg.Login_ended result)
-  | Cmd.Stream_model_check { attempt; steps } ->
-      follow_for_models t ~epoch ~attempt ~path:Wire_model_check.path
-        ~body:(Wire_model_check.body steps) ~decode:Wire_model_check.decode
-        ~told:(fun event -> Msg.Check_told event)
-        ~ended:(fun result -> Msg.Check_ended result)
 
 let voice_cmd_of_store = function
   | Cmd.Start_ptt { device } -> Voice_runner.Start_ptt { device }
@@ -5545,7 +5529,6 @@ let rec execute t = function
             t.planning_graphql_cache <- None);
         ignore (Atomic.fetch_and_add t.wiki_editor_gen 1 : int);
         ignore (Atomic.exchange t.pending_editor None : pending_editor option);
-        hang_up_models t;
         ignore
           (Sse_hub.sync_streams t.sse_hub ~on_event [] : (Sse_hub.sync_diff, string) result)
       end;
@@ -5605,7 +5588,6 @@ let rec execute t = function
         ~kind ~mode ~theme_preset ~ko ~tz_offset_sec ~now_unix ~max_width
         ~pele_timeout_s ~chart
   | Cmd.Cancel_memory_diagram -> cancel_active_memory_diagram t
-  | Cmd.Hang_up_models -> hang_up_models t
   | Cmd.Fetch_artifact_and_copy { epoch; id; revision } ->
       fork_safe t (fun () ->
           let path = Wire_knowledge.published_artifact_detail_path ~id ?revision () in

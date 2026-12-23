@@ -36,6 +36,7 @@ type command_id =
   | Cmd_skill
   | Cmd_prompt
   | Cmd_preset
+  | Cmd_lane
   | Cmd_addon
   | Cmd_browser
   | Cmd_tools
@@ -99,6 +100,27 @@ type preset_action =
   | Preset_restore of string
   | Preset_delete of string
 
+type lane_action =
+  | Lane_create of { lane : string; runtime_ids : string list }
+  | Lane_remove of string
+  | Lane_rename of { lane : string; to_lane : string }
+  | Lane_set of { lane : string; runtime_ids : string list }
+  | Lane_exact_append of { lane_id : string; runtime_id : string }
+  | Lane_exact_drop of { lane_id : string; runtime_id : string }
+  | Lane_exact_move of {
+      lane_id : string;
+      runtime_id : string;
+      direction : [ `Up | `Down | `First ];
+    }
+  | Lane_exact_replace of {
+      lane_id : string;
+      runtime_id : string;
+      replacement : string;
+    }
+  | Lane_run_inspect of string
+  | Lane_raw_preview
+  | Lane_api_concurrency of { runtime_id : string; max_concurrent : int }
+
 type addon_action =
   | Addon_attach of {
       manifest_path : string;
@@ -155,7 +177,7 @@ type parsed =
   | Runtime
   | Infra
   | Keeper of string option
-  | Model
+  | Model of string option
   | Config of string option
   | Incidents
   | Jump
@@ -181,6 +203,7 @@ type parsed =
   | Skill of skill_action
   | Prompt of prompt_action
   | Preset of preset_action
+  | Lane of lane_action
   | Addon of addon_action
   | Browser of browser_action
   | Tools of tools_mode option
@@ -235,6 +258,7 @@ let command_id_rank = function
   | Cmd_skill -> 23
   | Cmd_prompt -> 24
   | Cmd_preset -> 25
+  | Cmd_lane -> 26
   | Cmd_addon -> 27
   | Cmd_browser -> 28
   | Cmd_tools -> 29
@@ -388,6 +412,72 @@ let equal_preset_action a b =
       _ ->
         false
 
+let lane_action_rank = function
+  | Lane_create _ -> 0
+  | Lane_remove _ -> 1
+  | Lane_rename _ -> 2
+  | Lane_set _ -> 3
+  | Lane_exact_append _ -> 4
+  | Lane_exact_drop _ -> 5
+  | Lane_exact_move _ -> 6
+  | Lane_exact_replace _ -> 7
+  | Lane_run_inspect _ -> 8
+  | Lane_raw_preview -> 9
+  | Lane_api_concurrency _ -> 10
+
+let equal_move_dir a b =
+  match (a, b) with
+  | `Up, `Up | `Down, `Down | `First, `First -> true
+  | `Up, (`Down | `First) | `Down, (`Up | `First) | `First, (`Up | `Down) ->
+      false
+
+let equal_lane_action a b =
+  if not (Int.equal (lane_action_rank a) (lane_action_rank b)) then false
+  else
+    match (a, b) with
+    | Lane_create x, Lane_create y ->
+        String.equal x.lane y.lane
+        && List.equal String.equal x.runtime_ids y.runtime_ids
+    | Lane_set x, Lane_set y ->
+        String.equal x.lane y.lane
+        && List.equal String.equal x.runtime_ids y.runtime_ids
+    | Lane_remove x, Lane_remove y
+    | Lane_run_inspect x, Lane_run_inspect y ->
+        String.equal x y
+    | Lane_rename x, Lane_rename y ->
+        String.equal x.lane y.lane && String.equal x.to_lane y.to_lane
+    | Lane_exact_append x, Lane_exact_append y ->
+        String.equal x.lane_id y.lane_id
+        && String.equal x.runtime_id y.runtime_id
+    | Lane_exact_drop x, Lane_exact_drop y ->
+        String.equal x.lane_id y.lane_id
+        && String.equal x.runtime_id y.runtime_id
+    | Lane_exact_move x, Lane_exact_move y ->
+        String.equal x.lane_id y.lane_id
+        && String.equal x.runtime_id y.runtime_id
+        && equal_move_dir x.direction y.direction
+    | Lane_exact_replace x, Lane_exact_replace y ->
+        String.equal x.lane_id y.lane_id
+        && String.equal x.runtime_id y.runtime_id
+        && String.equal x.replacement y.replacement
+    | Lane_raw_preview, Lane_raw_preview -> true
+    | Lane_api_concurrency x, Lane_api_concurrency y ->
+        String.equal x.runtime_id y.runtime_id
+        && Int.equal x.max_concurrent y.max_concurrent
+    | ( Lane_create _
+      | Lane_remove _
+      | Lane_rename _
+      | Lane_set _
+      | Lane_exact_append _
+      | Lane_exact_drop _
+      | Lane_exact_move _
+      | Lane_exact_replace _
+      | Lane_run_inspect _
+      | Lane_raw_preview
+      | Lane_api_concurrency _ ),
+      _ ->
+        false
+
 let addon_action_rank = function
   | Addon_attach _ -> 0
   | Addon_detach _ -> 1
@@ -503,7 +593,7 @@ let parsed_tag = function
   | Runtime -> 4
   | Infra -> 5
   | Keeper _ -> 6
-  | Model -> 7
+  | Model _ -> 7
   | Config _ -> 8
   | Incidents -> 9
   | Jump -> 10
@@ -522,6 +612,7 @@ let parsed_tag = function
   | Skill _ -> 23
   | Prompt _ -> 24
   | Preset _ -> 25
+  | Lane _ -> 26
   | Addon _ -> 27
   | Browser _ -> 28
   | Tools _ -> 29
@@ -553,6 +644,7 @@ let equal_parsed a b =
   else
     match (a, b) with
     | Keeper x, Keeper y -> Option.equal String.equal x y
+    | Model x, Model y -> Option.equal String.equal x y
     | Config x, Config y -> Option.equal String.equal x y
     | Attach x, Attach y -> String.equal x y
     | Detach x, Detach y -> equal_detach_target x y
@@ -575,6 +667,7 @@ let equal_parsed a b =
     | Skill x, Skill y -> equal_skill_action x y
     | Prompt x, Prompt y -> equal_prompt_action x y
     | Preset x, Preset y -> equal_preset_action x y
+    | Lane x, Lane y -> equal_lane_action x y
     | Addon x, Addon y -> equal_addon_action x y
     | Browser x, Browser y -> equal_browser_action x y
     | Tools x, Tools y -> Option.equal equal_tools_mode x y
@@ -588,7 +681,6 @@ let equal_parsed a b =
     | Keepers, Keepers
     | Runtime, Runtime
     | Infra, Infra
-    | Model, Model
     | Incidents, Incidents
     | Jump, Jump
     | Voice, Voice
@@ -610,7 +702,7 @@ let equal_parsed a b =
       | Runtime
       | Infra
       | Keeper _
-      | Model
+      | Model _
       | Config _
       | Incidents
       | Jump
@@ -636,6 +728,7 @@ let equal_parsed a b =
       | Skill _
       | Prompt _
       | Preset _
+      | Lane _
       | Addon _
       | Browser _
       | Tools _
@@ -668,7 +761,7 @@ let all : spec list =
       ~en:"Jump to Knowledge workspace" ();
     mk Cmd_keepers "/keepers" ~ko:"키퍼 플릿 및 라이브 채팅 열기"
       ~en:"Jump to Keepers workspace" ();
-    mk Cmd_runtime "/runtime" ~ko:"런타임(모델·비용·도구·애드온) 열기"
+    mk Cmd_runtime "/runtime" ~ko:"런타임(한도·효율·페일오버·도구) 열기"
       ~en:"Jump to Runtime workspace" ();
     mk Cmd_infra "/infra" ~ko:"인프라(샌드박스·리포·로그) 열기"
       ~en:"Jump to Infra workspace" ();
@@ -677,12 +770,13 @@ let all : spec list =
       ~ko:"키퍼 전환기 열기 또는 지정 키퍼로 바로 진입"
       ~en:"Open Keeper switcher or jump to named keeper" ();
     mk Cmd_model "/model"
-      ~ko:"모델 화면 열기 (Keeper를 보고 있으면 그 Keeper의 모델)"
-      ~en:"Open Models (of the Keeper on screen, when there is one)" ();
+      ~arg_hint:(Say.make ~ko:"[레인]" ~en:"[lane]")
+      ~ko:"런타임/모델 전환기 열기"
+      ~en:"Open Model/Runtime switcher" ();
     mk Cmd_config "/config"
       ~arg_hint:(Say.make ~ko:"[검색어]" ~en:"[query]")
-      ~ko:"설정 열기"
-      ~en:"Open Settings" ();
+      ~ko:"7-탭 설정 오버레이 열기"
+      ~en:"Open 7-tab Settings overlay" ();
     mk Cmd_incidents "/incidents" ~ko:"과거 장애·진단 이력 서랍 열기"
       ~en:"Open Historical Incidents drawer" ();
     mk Cmd_jump "/jump" ~ko:"가장 긴급한 대기/차단 항목으로 점프"
@@ -783,6 +877,13 @@ let all : spec list =
            ~en:"<list|show|save|create|restore|delete> [name]")
       ~ko:"프롬프트 프리셋 조회 · 저장 · 생성 · 복원 · 삭제"
       ~en:"List, inspect, save, create, restore, or delete prompt presets" ();
+    mk Cmd_lane "/lane"
+      ~arg_hint:
+        (Say.make
+           ~ko:"<create|remove|rename|set|exact-append|exact-drop|exact-move|exact-replace|run|raw-preview|concurrency> ..."
+           ~en:"<create|remove|rename|set|exact-append|exact-drop|exact-move|exact-replace|run|raw-preview|concurrency> ...")
+      ~ko:"런타임 페일오버·Exact 레인 CRUD/재정렬, 실행 드릴다운"
+      ~en:"Failover/Exact lane CRUD & reorder, run drill-down" ();
     mk Cmd_addon "/addon"
       ~arg_hint:
         (Say.make
@@ -965,7 +1066,7 @@ let parse raw =
     | "/runtime" -> no_arg cmd Runtime arg
     | "/infra" -> no_arg cmd Infra arg
     | "/keeper" -> Ok (Keeper arg)
-    | "/model" -> no_arg cmd Model arg
+    | "/model" -> Ok (Model arg)
     | "/config" -> Ok (Config arg)
     | "/incidents" -> no_arg cmd Incidents arg
     | "/jump" -> no_arg cmd Jump arg
@@ -1278,6 +1379,222 @@ let parse raw =
             | other, _ ->
                 invalid
                   ~expected:(Say.literal "list|show|save|create|restore|delete")
+                  other))
+    | "/lane" -> (
+        let invalid ~expected got =
+          Error (Invalid_argument { command = cmd; expected; got })
+        in
+        let split_csv s =
+          String.split_on_char ',' s
+          |> List.map String.trim
+          |> List.filter (fun x -> not (String.equal x ""))
+        in
+        match arg with
+        | None ->
+            invalid
+              ~expected:
+                (Say.literal
+                   "create|remove|rename|set|exact-append|exact-drop|exact-move|exact-replace|run|raw-preview|concurrency")
+              ""
+        | Some raw_arg -> (
+            let sub_raw, rest = split_command_and_arg raw_arg in
+            let sub = String.lowercase_ascii sub_raw in
+            match (sub, rest) with
+            | "concurrency", args ->
+                let expected = Say.literal "concurrency <runtime-id> <positive-integer>" in
+                (match args with
+                | None -> invalid ~expected ""
+                | Some a ->
+                    let runtime_id, value = split_first_token a in
+                    match Option.bind value int_of_string_opt with
+                    | Some max_concurrent when max_concurrent > 0 ->
+                        Ok (Lane (Lane_api_concurrency { runtime_id; max_concurrent }))
+                    | Some _ | None -> invalid ~expected a)
+            | "create", Some a -> (
+                let lane, rids_opt = split_first_token a in
+                match rids_opt with
+                | Some rids_s ->
+                    let runtime_ids = split_csv rids_s in
+                    if runtime_ids = [] then
+                      invalid ~expected:(Say.literal "<lane> <r1,r2,...>") a
+                    else Ok (Lane (Lane_create { lane; runtime_ids }))
+                | None -> invalid ~expected:(Say.literal "<lane> <r1,r2,...>") a)
+            | "create", None ->
+                invalid ~expected:(Say.literal "<lane> <r1,r2,...>") ""
+            | "remove", Some a -> (
+                let lane, extra = split_first_token a in
+                match extra with
+                | None -> Ok (Lane (Lane_remove lane))
+                | Some tok ->
+                    Error
+                      (Unexpected_argument
+                         { command = "/lane remove"; arg = tok }))
+            | "remove", None -> invalid ~expected:(Say.literal "<lane>") ""
+            | "rename", Some a -> (
+                let lane, to_opt = split_first_token a in
+                match to_opt with
+                | Some to_raw -> (
+                    let to_lane, extra = split_first_token to_raw in
+                    match extra with
+                    | None -> Ok (Lane (Lane_rename { lane; to_lane }))
+                    | Some tok ->
+                        Error
+                          (Unexpected_argument
+                             { command = "/lane rename"; arg = tok }))
+                | None -> invalid ~expected:(Say.literal "<lane> <new_name>") a)
+            | "rename", None ->
+                invalid ~expected:(Say.literal "<lane> <new_name>") ""
+            | "set", Some a -> (
+                let lane, rids_opt = split_first_token a in
+                match rids_opt with
+                | Some rids_s ->
+                    let runtime_ids = split_csv rids_s in
+                    if runtime_ids = [] then
+                      invalid ~expected:(Say.literal "<lane> <r1,r2,...>") a
+                    else Ok (Lane (Lane_set { lane; runtime_ids }))
+                | None -> invalid ~expected:(Say.literal "<lane> <r1,r2,...>") a)
+            | "set", None ->
+                invalid ~expected:(Say.literal "<lane> <r1,r2,...>") ""
+            | "exact-append", Some a -> (
+                let lane_id, rid_opt = split_first_token a in
+                match rid_opt with
+                | Some rid_raw -> (
+                    let runtime_id, extra = split_first_token rid_raw in
+                    match extra with
+                    | None ->
+                        Ok (Lane (Lane_exact_append { lane_id; runtime_id }))
+                    | Some tok ->
+                        Error
+                          (Unexpected_argument
+                             { command = "/lane exact-append"; arg = tok }))
+                | None ->
+                    invalid ~expected:(Say.literal "<lane_id> <runtime_id>") a)
+            | "exact-append", None ->
+                invalid ~expected:(Say.literal "<lane_id> <runtime_id>") ""
+            | "exact-drop", Some a -> (
+                let lane_id, rid_opt = split_first_token a in
+                match rid_opt with
+                | Some rid_raw -> (
+                    let runtime_id, extra = split_first_token rid_raw in
+                    match extra with
+                    | None ->
+                        Ok (Lane (Lane_exact_drop { lane_id; runtime_id }))
+                    | Some tok ->
+                        Error
+                          (Unexpected_argument
+                             { command = "/lane exact-drop"; arg = tok }))
+                | None ->
+                    invalid ~expected:(Say.literal "<lane_id> <runtime_id>") a)
+            | "exact-drop", None ->
+                invalid ~expected:(Say.literal "<lane_id> <runtime_id>") ""
+            | "exact-move", Some a -> (
+                let lane_id, r1 = split_first_token a in
+                match r1 with
+                | Some s1 -> (
+                    let runtime_id, r2 = split_first_token s1 in
+                    match r2 with
+                    | Some s2 -> (
+                        let dir_raw, extra = split_first_token s2 in
+                        match extra with
+                        | Some tok ->
+                            Error
+                              (Unexpected_argument
+                                 { command = "/lane exact-move"; arg = tok })
+                        | None -> (
+                            match String.lowercase_ascii dir_raw with
+                            | "up" ->
+                                Ok
+                                  (Lane
+                                     (Lane_exact_move
+                                        { lane_id; runtime_id; direction = `Up }))
+                            | "down" ->
+                                Ok
+                                  (Lane
+                                     (Lane_exact_move
+                                        {
+                                          lane_id;
+                                          runtime_id;
+                                          direction = `Down;
+                                        }))
+                            | "first" ->
+                                Ok
+                                  (Lane
+                                     (Lane_exact_move
+                                        {
+                                          lane_id;
+                                          runtime_id;
+                                          direction = `First;
+                                        }))
+                            | other ->
+                                invalid ~expected:(Say.literal "up|down|first")
+                                  other))
+                    | None ->
+                        invalid
+                          ~expected:
+                            (Say.literal "<lane_id> <runtime_id> <up|down|first>")
+                          a)
+                | None ->
+                    invalid
+                      ~expected:
+                        (Say.literal "<lane_id> <runtime_id> <up|down|first>")
+                      a)
+            | "exact-move", None ->
+                invalid
+                  ~expected:
+                    (Say.literal "<lane_id> <runtime_id> <up|down|first>")
+                  ""
+            | "exact-replace", Some a -> (
+                let lane_id, r1 = split_first_token a in
+                match r1 with
+                | Some s1 -> (
+                    let runtime_id, r2 = split_first_token s1 in
+                    match r2 with
+                    | Some s2 -> (
+                        let replacement, extra = split_first_token s2 in
+                        match extra with
+                        | None ->
+                            Ok
+                              (Lane
+                                 (Lane_exact_replace
+                                    { lane_id; runtime_id; replacement }))
+                        | Some tok ->
+                            Error
+                              (Unexpected_argument
+                                 { command = "/lane exact-replace"; arg = tok }))
+                    | None ->
+                        invalid
+                          ~expected:
+                            (Say.literal
+                               "<lane_id> <runtime_id> <replacement_id>")
+                          a)
+                | None ->
+                    invalid
+                      ~expected:
+                        (Say.literal "<lane_id> <runtime_id> <replacement_id>")
+                      a)
+            | "exact-replace", None ->
+                invalid
+                  ~expected:
+                    (Say.literal "<lane_id> <runtime_id> <replacement_id>")
+                  ""
+            | "run", Some a -> (
+                let run_id, extra = split_first_token a in
+                match extra with
+                | None -> Ok (Lane (Lane_run_inspect run_id))
+                | Some tok ->
+                    Error
+                      (Unexpected_argument { command = "/lane run"; arg = tok }))
+            | "run", None -> invalid ~expected:(Say.literal "<run_id>") ""
+            | "raw-preview", None -> Ok (Lane Lane_raw_preview)
+            | "raw-preview", Some extra ->
+                Error
+                  (Unexpected_argument
+                     { command = "/lane raw-preview"; arg = extra })
+            | other, _ ->
+                invalid
+                  ~expected:
+                    (Say.literal
+                       "create|remove|rename|set|exact-append|exact-drop|exact-move|exact-replace|run|raw-preview|concurrency")
                   other))
     | "/addon" -> (
         let invalid ~expected got =
@@ -1940,6 +2257,21 @@ let complete ~prefix =
     | "/preset" ->
         complete_args ~cmd ~arg_prefix
           [ "list"; "show"; "save"; "create"; "restore"; "delete" ]
+    | "/lane" ->
+        complete_args ~cmd ~arg_prefix
+          [
+            "create";
+            "remove";
+            "rename";
+            "set";
+            "exact-append";
+            "exact-drop";
+            "exact-move";
+            "exact-replace";
+            "run";
+            "raw-preview";
+            "concurrency";
+          ]
     | "/addon" ->
         complete_args ~cmd ~arg_prefix
           [

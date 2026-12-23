@@ -232,6 +232,23 @@ let toggle_expand ~now (m : Model.t) =
                   (m, []))
           | Nav.Runtime -> (
               match m.runtime.active_tab with
+              | Nav.Runtime_failover_lanes ->
+                  if Model.detail_pane_focused ~detail_index:1 m then
+                    ( {
+                        m with
+                        infra = Infra_store.toggle_raw_json m.infra;
+                        runtime =
+                          { m.runtime with detail_scroll_offset = 0 };
+                        nav = { m.nav with json_scroll_offset = 0 };
+                      }
+                    , [] )
+                  else
+                    ( {
+                        m with
+                        runtime =
+                          Runtime_store.toggle_outside_lane_probes m.runtime;
+                      }
+                    , [] )
               | Nav.Runtime_addons_browser ->
                   if m.nav.pane_index = 1 && not m.runtime.addon_catalog_mode
                   then
@@ -255,8 +272,7 @@ let toggle_expand ~now (m : Model.t) =
                     |> Update_nav.clamp_for_pane
                   in
                   (next, [])
-              | Nav.Runtime_models
-              | Nav.Runtime_job_runs
+              | Nav.Runtime_quotas_credits
               | Nav.Runtime_efficiency_spend
               | Nav.Runtime_tools_usage
               | Nav.Runtime_connectors ->
@@ -1117,7 +1133,7 @@ let step_context_item ~now (m : Model.t) (dir : Keymap.cycle_dir) =
             | Nav.Runtime | Nav.Infra ->
                 (m, [])))
 
-let upvote_on_board ~now (m : Model.t) =
+let toggle_unreported ~now (m : Model.t) =
   if Option.is_some m.nav.overlay then (m, [])
   else
     match Model.active_inspector m with
@@ -1128,6 +1144,16 @@ let upvote_on_board ~now (m : Model.t) =
           when Nav.equal_knowledge_tab m.knowledge.active_tab
                  Nav.Knowledge_board ->
             upvote_board_target ~now m
+        | Nav.Runtime
+          when Nav.equal_runtime_tab m.runtime.active_tab
+                 Nav.Runtime_quotas_credits ->
+            ( {
+                m with
+                runtime =
+                  Runtime_store.toggle_unreported_accounts
+                    ~now_unix:m.freshness.last_wall_unix m.runtime;
+              }
+            , [] )
         | Nav.Pulse | Nav.Work | Nav.Knowledge | Nav.Keepers | Nav.Runtime
         | Nav.Infra ->
             (m, []))

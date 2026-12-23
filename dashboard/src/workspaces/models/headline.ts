@@ -1,9 +1,8 @@
 /** Whether everybody can answer, in a sentence or two, and what a person has to do about it. */
 
-import type { BilingualCopy } from '../../lib/copy'
 import { html } from '../../lib/html'
 import { openConnect } from './connect/opening'
-import { callAt, haltOf, hasNoModel, isAwaited, isInUse, isStuck, ownSteps, walksAnOrder, type ModelSettings } from './model-types'
+import { callAt, haltOf, hasNoModel, isAwaited, isInUse, isStuck, ownSteps, walksAnOrder, type ModelAccount, type ModelService, type ModelSettings } from './model-types'
 import { useModels } from './models-view'
 import { askedOf, outlookOf, renewalOf, type Renewal } from './standing-words'
 import { outlookOfTurn } from './walk'
@@ -27,31 +26,43 @@ function showMisfit() {
 interface WaitingAccount {
   readonly service: string
   readonly account: string
-  readonly renewal: Renewal
+  readonly wait: Wait
 }
 
-const RENEWALS: readonly Renewal[] = ['login', 'key', 'elsewhere']
+/** What it waits for. A program that goes by a key can have none, or have one, or a token, that was refused. */
+type Wait = Exclude<Renewal, 'elsewhere'> | 'keyless' | 'refused'
+
+const WAITS: readonly Wait[] = ['login', 'key', 'keyless', 'refused']
+
+function waitOf(kind: ModelService['kind'], account: ModelAccount): Wait | null {
+  if (askedOf(kind, account) === null) return null
+  const renewal = renewalOf(kind, account.billing)
+  if (renewal !== 'elsewhere') return renewal
+  return account.standing?.cause === 'KEY_MISSING' ? 'keyless' : 'refused'
+}
 
 /** The accounts that do not answer before a person has done something for them. */
 const waitingAccounts = ({ services }: ModelSettings): readonly WaitingAccount[] =>
-  services.flatMap(({ name: service, kind, accounts }) => accounts.flatMap((account) =>
-    (askedOf(kind, account) === null ? [] : [{ service, account: account.name, renewal: renewalOf(kind, account.billing) }])))
+  services.flatMap(({ name: service, kind, accounts }) => accounts.flatMap((account) => {
+    const wait = waitOf(kind, account)
+    return wait === null ? [] : [{ service, account: account.name, wait }]
+  }))
 
-/** The one account there is to name. */
-function oneAccount(settings: ModelSettings, account: string): BilingualCopy {
-  const { ko, en } = accountName(settings, account)
-  return { ko: `${ko} 계정`, en }
-}
-
-/** `who` are the accounts: one by its name, more by their number. */
-function waitingWords(renewal: Renewal, { ko, en }: BilingualCopy): string {
-  switch (renewal) {
+/** One account is called by its name, more by their number. */
+function waitingWords(settings: ModelSettings, wait: Wait, those: readonly WaitingAccount[]): string {
+  const [only] = those.length === 1 ? those : []
+  const name = only && accountName(settings, only.account)
+  const ko = name ? `${name.ko} 계정` : `계정 ${those.length}개`
+  const en = name ? name.en : `${those.length} accounts`
+  switch (wait) {
     case 'login':
       return say(`${ko}에 로그인이 필요합니다.`, `You need to sign in to ${en}.`)
     case 'key':
       return say(`${ko}에 맞는 키를 넣으세요.`, `Give ${en} a key that works.`)
-    case 'elsewhere':
+    case 'keyless':
       return say(`${ko}에는 맞는 키가 없습니다.`, `No key that works: ${en}.`)
+    case 'refused':
+      return name ? say(`${ko}이 거절됐습니다.`, `${en} was refused.`) : say(`${ko}가 거절됐습니다.`, `${en} were refused.`)
   }
 }
 
@@ -114,12 +125,10 @@ export function Headline() {
         `순서 ${passedOn}개는 앞 모델이 답하지 못해 다음 모델이 답합니다.`,
         `In ${counted(passedOn, 'order')} the first model cannot answer, so a later one does.`,
       )}</span>`}
-      ${RENEWALS.map((renewal) => {
-        const those = waiting.filter((entry) => entry.renewal === renewal)
+      ${WAITS.map((wait) => {
+        const those = waiting.filter((entry) => entry.wait === wait)
         const [first] = those
-        return first && html`<button key=${renewal} type="button" className="mdl-link" disabled=${!mayChange} onClick=${() => openConnect(first.service, first.account)}>${waitingWords(
-          renewal, those.length === 1 ? oneAccount(stored, first.account) : { ko: `계정 ${those.length}개`, en: `${those.length} accounts` },
-        )}</button>`
+        return first && html`<button key=${wait} type="button" className="mdl-link" disabled=${!mayChange} onClick=${() => openConnect(first.service, first.account)}>${waitingWords(stored, wait, those)}</button>`
       })}
       ${misfits > 0 && html`<button type="button" className="mdl-link" onClick=${showMisfit}>${say(
         `모델 ${misfits}개는 설정이 맞지 않습니다.${mayChange ? ' 바꾸세요.' : ''}`,

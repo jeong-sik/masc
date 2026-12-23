@@ -92,7 +92,6 @@ export const NAV_TRUNK_SHORT_COPY = Object.freeze({
   keepers: { ko: '키퍼', en: 'Keepers' },
   knowledge: { ko: '지식', en: 'Knowledge' },
   observability: { ko: '관측', en: 'Obs' },
-  models: { ko: '모델', en: 'Models' },
   settings: { ko: '설정', en: 'Set' },
   account: { ko: '계정', en: 'Acct' },
 } as const satisfies Record<string, BilingualCopy>)

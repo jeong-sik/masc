@@ -777,7 +777,6 @@ let preset ~now (m : Model.t) (act : Slash.preset_action) =
             | Cmd.Copy_clipboard _
             | Cmd.Render_memory_diagram _
             | Cmd.Cancel_memory_diagram
-            | Cmd.Hang_up_models
             | Cmd.Fetch_artifact_and_copy _
             | Cmd.Export_artifact _
             | Cmd.Upload_attachment_file _
@@ -831,7 +830,15 @@ let preset ~now (m : Model.t) (act : Slash.preset_action) =
               req = Cmd.Post_preset_create { name; description };
             };
         ] )
-  | Slash.Preset_restore name -> Update_action_steps.restore_preset ~now ~name m
+  | Slash.Preset_restore name ->
+      ( Model.with_toast ~now ~level:Model.Toast_info
+          (Say.make ~ko:("프리셋 복원 중: " ^ name)
+             ~en:("Restoring preset: " ^ name))
+          m
+      , [
+          Cmd.Http_post
+            { epoch = m.epoch; req = Cmd.Post_preset_restore { name } };
+        ] )
   | Slash.Preset_delete name ->
       ( Model.with_toast ~now ~level:Model.Toast_info
           (Say.make ~ko:("프리셋 삭제 중: " ^ name)

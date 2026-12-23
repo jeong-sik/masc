@@ -21,16 +21,6 @@
   alcotest))
 
 (test
- (name test_wire_models)
- (modules test_wire_models)
- (libraries masc_tui_protocol yojson astring alcotest))
-
-(test
- (name test_wire_model_connections)
- (modules test_wire_model_connections)
- (libraries masc_tui_protocol yojson astring alcotest))
-
-(test
  (name test_server_config_roundtrip)
  (modules test_server_config_roundtrip)
  (libraries

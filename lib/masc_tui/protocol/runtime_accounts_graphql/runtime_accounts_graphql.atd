@@ -7,7 +7,8 @@
 
    The operator's accounts for the Runtime and Pulse screens: where each
    credential lives, the runtimes on it, the usage windows its provider
-   reported and its standing. Each sum with a payload is a union, so an
+   reported, its standing and when the account last said the cause that
+   blocks it. Each sum with a payload is a union, so an
    account with no report says since when, and a window says what it limits
    by a variant, never by a string. An enum value or a union member this
    client does not know fails the whole read. *)
@@ -214,6 +215,7 @@ type account = {
   providers : provider_ref list;
   usage : usage;
   standing : standing nullable;
+  account_fact_noted_at <json name="accountFactNotedAt"> : float nullable;
 }
 
 type query_root = {

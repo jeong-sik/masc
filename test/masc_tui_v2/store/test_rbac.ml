@@ -717,7 +717,7 @@ let test_unified_bootstrap_and_demotion_cleanup () =
   let m_with_admin_state =
     {
       m2 with
-      nav = { m2.nav with overlay = Some (Nav.Settings Nav.Settings_keepers_companies) };
+      nav = { m2.nav with overlay = Some (Nav.Settings Nav.Settings_providers_models) };
       infra = { m2.infra with logs_loaded = true };
       runtime =
         m2.runtime
@@ -1062,8 +1062,170 @@ let test_dual_mode_keepers_and_account_flows () =
     (Option.is_some m_403.account.own_provider_forbidden)
 
 (* -------------------------------------------------------------------------- *)
-(* 6. The person's own accounts and sign-ins in the account overlay           *)
+(* 6. Operator accounts in the account overlay (RFC                           *)
+(*    operator-quota-under-accounts §4.3)                                     *)
 (* -------------------------------------------------------------------------- *)
+
+let operator_account ~scope_id ~runtime_ids : Wire_runtime.account_usage =
+  {
+    scope = "credential";
+    scope_id;
+    credential_source = Wire_runtime.Source_env "OPERATOR_TEST_KEY";
+    runtime_ids;
+    credential_state = Some Wire_runtime.Credential_configured;
+    providers = [ { id = "kimi"; display_name = "Kimi" } ];
+    state = Wire_runtime.Account_not_reported_since_start;
+    cost_state = Format_val.Unreported;
+    standing = Some { Wire_runtime_standing.state = Wire_runtime_standing.Verified; cause = None; until = None };
+    account_fact_noted_at = None;
+  }
+
+let roster_keeper ~name ~runtime_id : Wire_fleet.keeper_summary =
+  {
+    name;
+    group = None;
+    company = "core";
+    health = Wire_fleet.Keeper_healthy;
+    paused = false;
+    keepalive_running = true;
+    activation_mode = Wire_fleet.Activation_autonomous;
+    runtime_id;
+    model_id = None;
+    current_task_id = None;
+    context = Observed.unreported;
+    total_turns = Observed.unreported;
+    last_turn_at_unix = None;
+    active_turn = None;
+  }
+
+let setup_integration ~id ~configured_runtime_ids :
+    Wire_runtime.setup_integration =
+  {
+    id;
+    display_name = id;
+    protocol = None;
+    origin = "builtin";
+    setup_support = "supported";
+    enabled = true;
+    credential_kind = None;
+    host_login = SIGN_IN;
+    api_key_writable = false;
+    configured_runtime_ids;
+  }
+
+let test_operator_accounts_in_account_overlay () =
+  let enter = key_of Keymap.Input.Enter in
+  let esc = key_of Keymap.Input.Escape in
+  let overlay_open (m : Model.t) =
+    Option.equal Nav.equal_overlay m.nav.overlay (Some Nav.Account)
+  in
+  (* A worker neither asks for nor lists the operator accounts. *)
+  let m_worker, cmds_worker =
+    Update.step ~now:t0
+      (Model.initial ~auth_session:Rbac.worker_session ())
+      (Msg.Key_event (char_key "@"))
+  in
+  Alcotest.(check bool) "worker account overlay does not ask for operator accounts"
+    false
+    (has_get_req (function Cmd.Get_runtime_accounts -> true | _ -> false) cmds_worker);
+  Alcotest.(check bool) "worker cannot read operator accounts" false
+    (Operator_accounts.readable m_worker);
+  (* An admin's overlay asks for the accounts and what the detail joins. *)
+  let m_admin, cmds_admin =
+    Update.step ~now:t0
+      (Model.initial ~auth_session:Rbac.admin_session ())
+      (Msg.Key_event (char_key "@"))
+  in
+  Alcotest.(check bool) "admin [@] opens the account overlay" true (overlay_open m_admin);
+  Alcotest.(check bool) "admin overlay asks for accounts, lanes and setup inventory" true
+    (has_get_req (function Cmd.Get_runtime_accounts -> true | _ -> false) cmds_admin
+    && has_get_req (function Cmd.Get_runtime_resolved -> true | _ -> false) cmds_admin
+    && has_get_req (function Cmd.Get_setup_inventory -> true | _ -> false) cmds_admin);
+  let first = operator_account ~scope_id:"env:FIRST" ~runtime_ids:[ "rt-a" ] in
+  let second = operator_account ~scope_id:"env:SECOND" ~runtime_ids:[ "rt-b" ] in
+  let m =
+    {
+      m_admin with
+      runtime =
+        Runtime_store.apply_usage_windows ~observed_at:t0
+          { accounts = [ first; second ] }
+          m_admin.runtime;
+    }
+  in
+  let rows = Operator_accounts.visible_rows m in
+  Alcotest.(check int) "both operator accounts are rows" 2 (List.length rows);
+  let selected (m : Model.t) =
+    Account_store.selected_row ~rows:(Operator_accounts.visible_rows m) m.account
+  in
+  let is_row expected = function
+    | Some row -> Account_store.equal_account_row row expected
+    | None -> false
+  in
+  Alcotest.(check bool) "cursor starts on the first operator account" true
+    (is_row (Account_store.Operator_account "env:FIRST") (selected m));
+  let m_j, _ = Update.step ~now:t0 m (Msg.Key_event (char_key "j")) in
+  Alcotest.(check bool) "[j] moves to the second operator account" true
+    (is_row (Account_store.Operator_account "env:SECOND") (selected m_j));
+  Alcotest.(check bool) "no own provider account is selected on an operator row" true
+    (Option.is_none
+       (Account_store.selected_provider_account
+          ~rows:(Operator_accounts.visible_rows m_j) m_j.account));
+  let m_detail, _ = Update.step ~now:t0 m_j (Msg.Key_event enter) in
+  Alcotest.(check (option string)) "[Enter] opens the selected account's detail"
+    (Some "env:SECOND")
+    (Account_store.operator_detail
+       ~rows:(Operator_accounts.visible_rows m_detail) m_detail.account);
+  let m_back, _ = Update.step ~now:t0 m_detail (Msg.Key_event esc) in
+  Alcotest.(check (option string)) "[Esc] closes the detail" None
+    (Account_store.operator_detail
+       ~rows:(Operator_accounts.visible_rows m_back) m_back.account);
+  Alcotest.(check bool) "[Esc] on the detail keeps the overlay and the row" true
+    (overlay_open m_back
+    && is_row (Account_store.Operator_account "env:SECOND") (selected m_back));
+  let m_closed, _ = Update.step ~now:t0 m_back (Msg.Key_event esc) in
+  Alcotest.(check bool) "[Esc] on the list closes the overlay" false (overlay_open m_closed);
+  (* Keepers reach an account through its runtime or a lane that lists it. *)
+  let keepers =
+    [
+      roster_keeper ~name:"direct" ~runtime_id:"rt-a";
+      roster_keeper ~name:"through-lane" ~runtime_id:"lane-b";
+      roster_keeper ~name:"elsewhere" ~runtime_id:"rt-x";
+    ]
+  in
+  let lanes : Wire_runtime.failover_lane list =
+    [ { id = "lane-b"; declared = true; runtime_ids = [ "rt-x"; "rt-b" ] } ]
+  in
+  Alcotest.(check (list string)) "a Keeper on the account's runtime" [ "direct" ]
+    (Operator_accounts.keepers_of ~keepers ~lanes first);
+  Alcotest.(check (list string)) "a Keeper on a lane that lists the runtime"
+    [ "through-lane" ]
+    (Operator_accounts.keepers_of ~keepers ~lanes second);
+  (* The login email comes from the integration that configures the runtime. *)
+  let inventory : Wire_runtime.setup_inventory =
+    {
+      default_runtime_id = None;
+      integrations =
+        [
+          setup_integration ~id:"claude" ~configured_runtime_ids:[ "rt-a" ];
+          setup_integration ~id:"codex" ~configured_runtime_ids:[ "rt-c" ];
+        ];
+      account_emails =
+        [
+          {
+            integration_id = "claude";
+            account = Wire_runtime.Account_read { email = "op@example.invalid"; plan = [ "max" ] };
+          };
+          {
+            integration_id = "codex";
+            account = Wire_runtime.Account_not_read { cause = "no login" };
+          };
+        ];
+    }
+  in
+  Alcotest.(check int) "one login for the account's integration" 1
+    (List.length (Operator_accounts.logins_of ~inventory first));
+  Alcotest.(check int) "no login for an account no integration configures" 0
+    (List.length (Operator_accounts.logins_of ~inventory second))
 
 let person_model ?(efforts = Some []) ?(thinking_switch = false) model :
     Wire_account.person_model =
@@ -1074,50 +1236,81 @@ let offering ~integration_id models : Wire_account.person_integrations_snapshot 
       [ { integration_id; display_name = "Provider"; connect = [ Connect_key ]; models
         ; calls = Calls_allowed } ] }
 
-let test_account_dropped_by_a_refresh () =
-  (* #56813: a refresh can drop the account under the cursor. The overlay then
-     highlights the first account, and [v] acts on that one. *)
+let test_operator_account_dropped_by_a_refresh () =
+  (* #56813: a refresh that drops the operator account under the cursor makes
+     the overlay highlight the first own account. [v] used to read the dropped
+     operator cursor and refuse; it now verifies the highlighted account. *)
   let m_admin, _ =
     Update.step ~now:t0
       (Model.initial ~auth_session:Rbac.admin_session ())
       (Msg.Key_event (char_key "@"))
   in
-  let own provider_account_id : Wire_account.provider_account =
+  let own : Wire_account.provider_account =
     {
-      provider_account_id;
+      provider_account_id = "own-a";
       integration_id = "claude";
       kind = Wire_account.Provider_login;
       blocked = None;
     }
   in
-  let read provider_accounts (m : Model.t) =
+  let first = operator_account ~scope_id:"env:FIRST" ~runtime_ids:[ "rt-a" ] in
+  let second = operator_account ~scope_id:"env:SECOND" ~runtime_ids:[ "rt-b" ] in
+  let with_operators accounts (m : Model.t) =
     {
       m with
-      account =
-        Account_store.apply_provider_accounts ~observed_at:t0
-          { provider_accounts; runtimes = [] } m.account
-        |> Account_store.apply_integrations ~observed_at:t0
-             (offering ~integration_id:"claude" [ person_model "model" ]);
+      runtime =
+        Runtime_store.apply_usage_windows ~observed_at:t0
+          { accounts } m.runtime;
     }
   in
-  let press key m = fst (Update.step ~now:t0 m (Msg.Key_event key)) in
-  let selected (m : Model.t) =
-    Option.map
-      (fun (acc : Wire_account.provider_account) -> acc.provider_account_id)
-      (Account_store.selected_provider_account m.account)
+  let m =
+    with_operators [ first; second ]
+      {
+        m_admin with
+        account =
+          Account_store.apply_provider_accounts ~observed_at:t0
+            { provider_accounts = [ own ]; runtimes = [] } m_admin.account
+          |> Account_store.apply_integrations ~observed_at:t0
+               (offering ~integration_id:"claude" [ person_model "model" ]);
+      }
   in
-  let on_second = press (char_key "j") (read [ own "first"; own "second" ] m_admin) in
-  Alcotest.(check (option string)) "[j] moves to the second account" (Some "second")
-    (selected on_second);
-  let dropped = read [ own "first" ] on_second in
-  Alcotest.(check (option string)) "the overlay highlights the first account"
-    (Some "first") (selected dropped);
+  let press key m = fst (Update.step ~now:t0 m (Msg.Key_event key)) in
+  let rows (m : Model.t) = Operator_accounts.visible_rows m in
+  let selected (m : Model.t) = Account_store.selected_row ~rows:(rows m) m.account in
+  let is_row expected m =
+    Option.equal Account_store.equal_account_row (Some expected) (selected m)
+  in
+  let on_second = press (char_key "j") (press (char_key "j") m) in
+  Alcotest.(check bool) "[j][j] reaches the second operator account" true
+    (is_row (Account_store.Operator_account "env:SECOND") on_second);
+  let dropped = with_operators [ first ] on_second in
+  Alcotest.(check bool) "the overlay highlights the first own account" true
+    (is_row (Account_store.Own_account "own-a") dropped);
+  Alcotest.(check (option string)) "keys act on the highlighted own account"
+    (Some "own-a")
+    (Option.map
+       (fun (acc : Wire_account.provider_account) -> acc.provider_account_id)
+       (Account_store.selected_provider_account ~rows:(rows dropped) dropped.account));
   let verifying = press (char_key "v") dropped in
   Alcotest.(check bool) "[v] opens the verify form for the highlighted account" true
     (match verifying.inline_modal with
      | Some { Model.kind = Nav.Ma_provider_verify_form { provider_account_id; _ }; _ } ->
-         String.equal provider_account_id "first"
-     | Some _ | None -> false)
+         String.equal provider_account_id "own-a"
+     | Some _ | None -> false);
+  (* The overlay draws the list once a refresh drops the open detail's
+     account, so [Esc] closes the overlay instead of a hidden detail. *)
+  let detail = press (key_of Keymap.Input.Enter) on_second in
+  Alcotest.(check (option string)) "[Enter] opens the second account's detail"
+    (Some "env:SECOND")
+    (Account_store.operator_detail ~rows:(rows detail) detail.account);
+  let detail_dropped = with_operators [ first ] detail in
+  Alcotest.(check bool) "the dropped account's detail is not drawn" false
+    (Operator_accounts.detail_open detail_dropped);
+  Alcotest.(check (option string)) "no detail is open once its account is dropped" None
+    (Account_store.operator_detail ~rows:(rows detail_dropped) detail_dropped.account);
+  let escaped = press (key_of Keymap.Input.Escape) detail_dropped in
+  Alcotest.(check bool) "[Esc] closes the overlay" false
+    (Option.equal Nav.equal_overlay escaped.nav.overlay (Some Nav.Account))
 
 (* The check asks for what the arrow keys chose, and only of what the model takes. *)
 let test_a_check_asks_for_what_was_chosen () =
@@ -1297,108 +1490,465 @@ let test_provider_verification_lifetime () =
   ignored refused (success again)
 ;;
 
-let own_login ~login_id status : Wire_runtime.setup_login_receipt =
-  {
-    login_id;
-    integration_id = "claude";
-    status;
-    account = None;
-    account_ref = None;
-    authentication = None;
-  }
-
-let test_own_login_in_account_overlay () =
-  let page = "https://fixture.invalid/login" in
-  let opened, _ =
+let test_operator_account_key_in_account_overlay () =
+  let enter = key_of Keymap.Input.Enter in
+  let form_open (m : Model.t) =
+    Option.equal Nav.equal_overlay m.nav.overlay
+      (Some (Nav.Inline_action Nav.Setup_account_key_form))
+  in
+  let overlay_open (m : Model.t) =
+    Option.equal Nav.equal_overlay m.nav.overlay (Some Nav.Account)
+  in
+  let field (m : Model.t) key =
+    Option.map (fun modal -> Model.modal_field_value ~key modal) m.inline_modal
+  in
+  let m_admin, _ =
+    Update.step ~now:t0
+      (Model.initial ~auth_session:Rbac.admin_session ())
+      (Msg.Key_event (char_key "@"))
+  in
+  let keyed = operator_account ~scope_id:"env:FIRST" ~runtime_ids:[ "rt-a" ] in
+  let login =
+    {
+      (operator_account ~scope_id:"client:claude" ~runtime_ids:[ "rt-c" ]) with
+      credential_source =
+        Wire_runtime.Source_official_client_home
+          { client = "claude"; home = "/operator/claude" };
+      credential_state = Some Wire_runtime.Credential_client_managed;
+    }
+  in
+  let m =
+    {
+      m_admin with
+      runtime =
+        Runtime_store.apply_usage_windows ~observed_at:t0
+          { accounts = [ keyed; login ] }
+          m_admin.runtime;
+    }
+  in
+  let m, _ =
+    Update.step ~now:t0 m
+      (Msg.Http_reply
+         {
+           epoch = m.epoch;
+           reply =
+             Msg.Reply_runtime_config_raw
+               (Ok
+                  {
+                    Wire_runtime.source_revision = "rev-operator-1";
+                    source_text = None;
+                    assignments = [];
+                  });
+         })
+  in
+  let pending, _ = Update.step ~now:t0 m (Msg.Key_event (char_key "u")) in
+  Alcotest.(check bool) "wait for the inventory before offering key replacement" false
+    (form_open pending);
+  let key_row =
+    { (setup_integration ~id:"kimi" ~configured_runtime_ids:[ "rt-a" ]) with
+      host_login = UNAVAILABLE; api_key_writable = true }
+  in
+  let inventory : Wire_runtime.setup_inventory =
+    { default_runtime_id = None; integrations = [key_row]; account_emails = [] } in
+  let m = { m with runtime =
+      Runtime_store.apply_setup_inventory ~observed_at:t0 inventory m.runtime } in
+  (* [u] on a keyed account opens the admin key form for its provider. *)
+  let m_form, form_cmds = Update.step ~now:t0 m (Msg.Key_event (char_key "u")) in
+  Alcotest.(check bool) "[u] on an operator account opens the setup key form" true
+    (form_open m_form);
+  Alcotest.(check (option string)) "the form names the account's provider"
+    (Some "kimi") (field m_form "setup_key_integration");
+  Alcotest.(check bool) "the form returns to the account overlay" true
+    (Option.equal Nav.equal_overlay m_form.nav.return_overlay (Some Nav.Account));
+  Alcotest.(check bool) "opening the form sends no key" false
+    (has_cmd
+       (function Cmd.Http_post { req = Cmd.Post_setup_account_key _; _ } -> true | _ -> false)
+       form_cmds);
+  let m_filled =
+    match m_form.inline_modal with
+    | None -> Alcotest.fail "setup key form missing"
+    | Some modal ->
+        let fields =
+          List.map
+            (fun (f : Model.modal_form_field) ->
+              if String.equal f.key "setup_key_secret" then
+                { f with value = "test-operator-key" }
+              else f)
+            modal.fields
+        in
+        { m_form with inline_modal = Some { modal with fields } }
+  in
+  let m_filled, _ =
+    Update.step ~now:t0 m_filled
+      (Msg.Http_reply
+         { epoch = m_filled.epoch;
+           reply = Msg.Reply_runtime_config_raw
+               (Ok { Wire_runtime.source_revision = "rev-operator-2";
+                     source_text = None; assignments = [] }) })
+  in
+  let m_sent, sent_cmds = Update.step ~now:t0 m_filled (Msg.Key_event enter) in
+  Alcotest.(check bool) "submitting retains the selected account when the revision refreshes"
+    true
+    (has_cmd
+       (function
+         | Cmd.Http_post
+             {
+               req =
+                 Cmd.Post_setup_account_key
+                   {
+                     integration_id = "kimi";
+                     key = "test-operator-key";
+                     source_revision = "rev-operator-2";
+                     expected_scope_id = Some "env:FIRST";
+                   };
+               _;
+             } ->
+             true
+         | _ -> false)
+       sent_cmds);
+  let posted_body =
+    Cmd.flatten sent_cmds
+    |> List.find_map (function
+         | Cmd.Http_post { req = (Cmd.Post_setup_account_key _ as req); _ } ->
+           Some (Cmd.post_request_body req)
+         | _ -> None)
+  in
+  Alcotest.(check (option string)) "wire carries the selected scope"
+    (Some "env:FIRST")
+    (Option.map
+       (fun body ->
+          Yojson.Safe.Util.member "expected_scope_id" body |> Yojson.Safe.Util.to_string)
+       posted_body);
+  Alcotest.(check bool) "submitting returns to the account overlay" true
+    (overlay_open m_sent);
+  (* A saved key rereads the operator accounts. *)
+  let _, saved_cmds =
+    Update.step ~now:t0 m_sent
+      (Msg.Http_reply
+         {
+           epoch = m_sent.epoch;
+           reply =
+             Msg.Reply_setup_account_key
+               { integration_id = "kimi"; result = Ok () };
+         })
+  in
+  Alcotest.(check bool) "a saved key rereads the operator accounts" true
+    (has_get_req (function Cmd.Get_runtime_accounts -> true | _ -> false) saved_cmds);
+  (* A login account has no key to put. *)
+  let m_login, _ = Update.step ~now:t0 m (Msg.Key_event (char_key "j")) in
+  let m_login_u, login_cmds =
+    Update.step ~now:t0 m_login (Msg.Key_event (char_key "u"))
+  in
+  Alcotest.(check bool) "[u] on a login account opens no form" true
+    (overlay_open m_login_u && Option.is_none m_login_u.inline_modal);
+  Alcotest.(check bool) "[u] on a login account sends no key" false
+    (has_cmd
+       (function Cmd.Http_post { req = Cmd.Post_setup_account_key _; _ } -> true | _ -> false)
+       login_cmds);
+  (* A worker has no operator row, so [u] stays on its own accounts. *)
+  let m_worker, _ =
     Update.step ~now:t0
       (Model.initial ~auth_session:Rbac.worker_session ())
       (Msg.Key_event (char_key "@"))
   in
-  let running =
+  let m_worker_u, _ =
+    Update.step ~now:t0 m_worker (Msg.Key_event (char_key "u"))
+  in
+  Alcotest.(check bool) "a worker's [u] opens no setup key form" false
+    (form_open m_worker_u)
+
+let test_operator_account_login_in_account_overlay () =
+  let operator = Wire_runtime.Setup_login_operator in
+  let m_admin, _ =
+    Update.step ~now:t0
+      (Model.initial ~auth_session:Rbac.admin_session ())
+      (Msg.Key_event (char_key "@"))
+  in
+  let login =
     {
-      opened with
-      runtime =
-        opened.runtime
-        |> Runtime_store.apply_setup_login_receipt (own_login ~login_id:"own-1" "running")
-        |> Runtime_store.apply_setup_login_output ~text:"fixture output"
-             ~auth_url:(Some page) ~device_code:(Some "fixture-code")
-        |> Runtime_store.mark_setup_login_input_ready true;
+      (operator_account ~scope_id:"client:claude" ~runtime_ids:[ "rt-c" ]) with
+      credential_source =
+        Wire_runtime.Source_official_client_home
+          { client = "claude"; home = "/operator/claude" };
+      credential_state = Some Wire_runtime.Credential_client_managed;
     }
   in
-  let press key = snd (Update.step ~now:t0 running (Msg.Key_event (char_key key))) in
-  let routes cmds =
+  let keyed = operator_account ~scope_id:"env:FIRST" ~runtime_ids:[ "rt-a" ] in
+  let inventory : Wire_runtime.setup_inventory =
+    {
+      default_runtime_id = None;
+      integrations =
+        [
+          setup_integration ~id:"codex" ~configured_runtime_ids:[ "rt-x" ];
+          setup_integration ~id:"claude" ~configured_runtime_ids:[ "rt-c" ];
+        ];
+      account_emails = [];
+    }
+  in
+  let m =
+    {
+      m_admin with
+      runtime =
+        m_admin.runtime
+        |> Runtime_store.apply_usage_windows ~observed_at:t0
+             { accounts = [ login; keyed ] }
+        |> Runtime_store.apply_setup_inventory ~observed_at:t0 inventory;
+    }
+  in
+  let is_operator = Wire_runtime.equal_setup_login_owner operator in
+  (* [o] on a login account starts the operator's login for the integration
+     that configures its runtime, through the admin host route. *)
+  let started model =
+    let _, commands = Update.step ~now:t0 model (Msg.Key_event (char_key "o")) in
     List.filter_map
       (function
-        | Cmd.Http_get { req = (Cmd.Get_setup_login_status _ as req); _ } ->
-            Some (Cmd.get_request_path req)
-        | Cmd.Http_post { req = (Cmd.Post_setup_login_cancel _ as req); _ } ->
-            Some (Cmd.post_request_path req)
+        | Cmd.Http_post { req = (Cmd.Post_setup_login_start { owner; integration_id; _ } as req); _ }
+          when is_operator owner ->
+            Some (integration_id, Cmd.post_request_path req)
         | _ -> None)
-      (Cmd.flatten cmds)
+      (Cmd.flatten commands)
   in
-  Alcotest.(check (list string)) "[L] reads where the login is"
-    [ "/api/v1/setup/accounts/login/own-1" ]
-    (routes (press "L"));
-  Alcotest.(check (list string)) "[x] cancels the login"
-    [ "/api/v1/setup/accounts/login/own-1/cancel" ]
-    (routes (press "x"));
-  Alcotest.(check bool) "[o] opens the login page again" true
-    (has_cmd
-       (function Cmd.Open_external_url url -> String.equal url page | _ -> false)
-       (press "o"));
-  let cancel_reply ~login_id result =
-    Update.step ~now:t0 running
+  Alcotest.(check (list (pair string string)))
+    "[o] starts the operator login for the configuring integration"
+    [ ("claude", "/api/v1/setup/host-accounts/login?auth_hints=1") ]
+    (started m);
+  let from_file =
+    { login with credential_source = Wire_runtime.Source_file "/fixture/cli/credential";
+                 providers = [ { id = "claude"; display_name = "client" } ] }
+  in
+  let file_model =
+    let runtime = Runtime_store.apply_usage_windows ~observed_at:t0
+        { accounts = [ from_file; keyed ] } m.runtime in
+    { m with runtime }
+  in
+  Alcotest.(check (list (pair string string)))
+    "an explicit host file still signs in through the official client"
+    [ ("claude", "/api/v1/setup/host-accounts/login?auth_hints=1") ] (started file_model);
+  let sent, commands = Update.step ~now:t0 file_model (Msg.Key_event (char_key "o")) in
+  let scopes = Cmd.flatten commands |> List.filter_map (function
+    | Cmd.Http_post {req = (Cmd.Post_setup_login_start _ as req); _} ->
+        let open Yojson.Safe.Util in
+        Cmd.post_request_body req |> member "expected_scope_id" |> to_string_option
+    | _ -> None)
+  in
+  Alcotest.(check (list string)) "the request carries the selected account scope"
+    [ from_file.scope_id ] scopes;
+  let _, refresh = Update.step ~now:t0 sent (Msg.Http_reply {
+    epoch = sent.epoch;
+    reply = Msg.Reply_setup_login_receipt {
+      owner = operator; origin = Msg.Login_stream { attempt = sent.runtime.setup_login_attempt };
+      result = Error (Msg.Http_error { status = 409; body = "changed"; api_error = None })
+    } })
+  in
+  Alcotest.(check bool) "a conflicting selection refreshes both reads without starting a login" true
+    (has_get_req (function Cmd.Get_runtime_accounts -> true | _ -> false) refresh
+     && has_get_req (function Cmd.Get_setup_inventory -> true | _ -> false) refresh
+     && not (has_cmd (function Cmd.Http_post _ -> true | _ -> false) refresh));
+  let key_modal model =
+    let after, _ = Update.step ~now:t0 model (Msg.Key_event (char_key "u")) in
+    Option.is_some after.inline_modal
+  in
+  Alcotest.(check bool) "the client file cannot take an API key" false (key_modal file_model);
+  List.iter (fun host_login ->
+    let integrations = List.map (fun (row : Wire_runtime.setup_integration) ->
+        { row with host_login }) inventory.integrations in
+    let runtime = Runtime_store.apply_setup_inventory ~observed_at:t0
+        { inventory with integrations } m.runtime in
+    Alcotest.(check (list (pair string string)))
+      "an unrelated store or new-account action cannot reauthenticate this account"
+      [] (started { m with runtime });
+    let runtime = Runtime_store.apply_setup_inventory ~observed_at:t0
+        { inventory with integrations } file_model.runtime in
+    let private_file = { file_model with runtime } in
+    Alcotest.(check bool) "a private client file has neither action" true
+      (started private_file = [] && not (key_modal private_file)))
+    [ Setup_inventory_graphql_t.UNAVAILABLE; ADD_ACCOUNT ];
+  (* The receipt keeps its owner, so the poll and the cancel use its route. *)
+  let receipt status : Wire_runtime.setup_login_receipt =
+    {
+      login_id = "op-1";
+      integration_id = "claude";
+      status;
+      account = None;
+      account_ref = None;
+      authentication = None;
+    }
+  in
+  let m_running, _ =
+    Update.step ~now:t0 m
       (Msg.Http_reply
-         { epoch = running.epoch; reply = Msg.Reply_setup_login_cancel { login_id; result } })
+         {
+           epoch = m.epoch;
+           reply =
+             Msg.Reply_setup_login_receipt
+               {
+                 owner = operator;
+                 origin = Msg.Login_stream { attempt = m.runtime.setup_login_attempt };
+                 result = Ok (receipt "running");
+               };
+         })
   in
-  let refused, _ =
-    cancel_reply ~login_id:"own-1"
-      (Error (Msg.Http_error { status = 403; body = "cancel refused"; api_error = None }))
+  Alcotest.(check bool) "the live login is the operator's" true
+    (match Runtime_store.active_setup_login m_running.runtime with
+    | Some (owner, "op-1") -> is_operator owner
+    | Some _ | None -> false);
+  let _, poll_cmds =
+    Update.step ~now:t0 m_running (Msg.Key_event (char_key "L"))
   in
-  Alcotest.(check bool) "a refused cancel says the person may not manage accounts" true
-    (Option.is_some refused.account.own_provider_forbidden);
-  let _, acknowledged = cancel_reply ~login_id:"own-1" (Ok ()) in
-  Alcotest.(check (list string)) "an accepted cancel reads the login again"
-    [ "/api/v1/setup/accounts/login/own-1" ]
-    (routes acknowledged);
-  let stale, stale_cmds = cancel_reply ~login_id:"own-0" (Ok ()) in
-  Alcotest.(check bool) "the cancel of an earlier login does not settle this one" true
-    (stale.runtime.setup_login_input_ready && Cmd.flatten stale_cmds = []);
+  Alcotest.(check (list string)) "[L] polls the operator login's route"
+    [ "/api/v1/setup/host-accounts/login/op-1" ]
+    (List.filter_map
+       (function
+         | Cmd.Http_get { req = (Cmd.Get_setup_login_status { owner; _ } as req); _ }
+           when is_operator owner ->
+             Some (Cmd.get_request_path req)
+         | _ -> None)
+       (Cmd.flatten poll_cmds));
+  let _, cancel_cmds =
+    Update.step ~now:t0 m_running (Msg.Key_event (char_key "x"))
+  in
+  Alcotest.(check (list string)) "[x] cancels on the operator login's route"
+    [ "/api/v1/setup/host-accounts/login/op-1/cancel" ]
+    (List.filter_map
+       (function
+         | Cmd.Http_post { req = (Cmd.Post_setup_login_cancel { owner; _ } as req); _ }
+           when is_operator owner ->
+             Some (Cmd.post_request_path req)
+         | _ -> None)
+       (Cmd.flatten cancel_cmds));
+  let cancel_reply (m : Model.t) owner result =
+    Update.step ~now:t0 m
+      (Msg.Http_reply
+         { epoch = m.epoch;
+           reply = Msg.Reply_setup_login_cancel { owner; login_id = "op-1"; result } })
+  in
+  let refused =
+    Error (Msg.Http_error { status = 403; body = "cancel refused"; api_error = None })
+  in
+  let after_operator_refusal, _ = cancel_reply m_running operator refused in
+  Alcotest.(check (option string)) "operator cancel leaves personal provider access intact"
+    None after_operator_refusal.account.own_provider_forbidden;
+  let after_person_refusal, _ =
+    cancel_reply m_running Wire_runtime.Setup_login_person refused
+  in
+  Alcotest.(check bool) "a personal cancellation refusal can still mark personal access"
+    true (Option.is_some after_person_refusal.account.own_provider_forbidden);
+  let _, acknowledged = cancel_reply m_running operator (Ok ()) in
+  Alcotest.(check bool) "operator cancellation polls the same owner"
+    true
+    (has_get_req
+       (function
+         | Cmd.Get_setup_login_status { owner; login_id = "op-1" } -> is_operator owner
+         | _ -> false)
+       acknowledged);
   let input, _ =
-    Update_nav.open_inline_modal running (Nav.Setup_login_input_form { login_id = "own-1" })
+    Update_nav.open_inline_modal m_running (Nav.Setup_login_input_form { login_id = "op-1" })
   in
-  let may_not_sign_in =
-    Update_http.purge_disallowed_state ~session:Rbac.service_worker input
+  let runtime =
+    input.runtime
+    |> Runtime_store.apply_setup_login_output
+         ~text:"operator output" ~auth_url:(Some "https://fixture.invalid/login")
+         ~device_code:(Some "fixture-code")
+    |> Runtime_store.mark_setup_login_input_ready true
   in
-  Alcotest.(check bool) "a session that may not sign in drops the login and its form" true
-    (Option.is_none may_not_sign_in.runtime.setup_login
-     && Option.is_none may_not_sign_in.runtime.setup_login_auth_url
-     && Option.is_none may_not_sign_in.runtime.setup_login_device_code
-     && not may_not_sign_in.runtime.setup_login_input_ready
-     && may_not_sign_in.runtime.setup_login_output_lines = []
-     && Option.is_none may_not_sign_in.inline_modal);
-  let may_sign_in = Update_http.purge_disallowed_state ~session:Rbac.worker_session input in
-  Alcotest.(check bool) "a session that may keeps both" true
-    (Option.is_some may_sign_in.runtime.setup_login
-     && may_sign_in.runtime.setup_login_input_ready
-     && Option.is_some may_sign_in.inline_modal)
+  let downgraded =
+    Update_http.purge_disallowed_state ~session:Rbac.worker_session { input with runtime }
+  in
+  Alcotest.(check bool) "downgrade clears the operator receipt, hints, output and form" true
+    (Option.is_none downgraded.runtime.setup_login
+     && Option.is_none downgraded.runtime.setup_login_auth_url
+     && Option.is_none downgraded.runtime.setup_login_device_code
+     && not downgraded.runtime.setup_login_input_ready
+     && downgraded.runtime.setup_login_output_lines = []
+     && Option.is_none downgraded.inline_modal);
+  let personal_runtime =
+    Runtime_store.apply_setup_login_receipt
+      ~owner:Wire_runtime.Setup_login_person (receipt "running") m.runtime
+    |> Runtime_store.mark_setup_login_input_ready true
+  in
+  let personal = { input with runtime = personal_runtime } in
+  let personal_worker =
+    Update_http.purge_disallowed_state ~session:Rbac.worker_session personal
+  in
+  Alcotest.(check bool) "the worker still has the personal login and input form" true
+    (Option.is_some personal_worker.runtime.setup_login
+     && personal_worker.runtime.setup_login_input_ready
+     && Option.is_some personal_worker.inline_modal);
+  let after_stale, stale_cmds = cancel_reply personal operator (Ok ()) in
+  Alcotest.(check bool) "a stale operator cancel does not settle a personal login" true
+    (after_stale.runtime.setup_login_input_ready
+     && Option.is_some after_stale.inline_modal
+     && Cmd.flatten stale_cmds = []);
+  (* A finished operator login rereads the operator accounts. *)
+  let _, done_cmds =
+    Update.step ~now:t0 m_running
+      (Msg.Http_reply
+         {
+           epoch = m_running.epoch;
+           reply =
+             Msg.Reply_setup_login_receipt
+               {
+                 owner = operator;
+                 origin = Msg.Login_status { login_id = "op-1" };
+                 result = Ok (receipt "complete");
+               };
+         })
+  in
+  Alcotest.(check bool) "a finished operator login rereads the accounts" true
+    (has_get_req (function Cmd.Get_runtime_accounts -> true | _ -> false) done_cmds);
+  (* An API key account has no login. *)
+  let m_keyed, _ = Update.step ~now:t0 m (Msg.Key_event (char_key "j")) in
+  let _, keyed_cmds = Update.step ~now:t0 m_keyed (Msg.Key_event (char_key "o")) in
+  Alcotest.(check bool) "[o] on a key account starts no login" false
+    (has_cmd
+       (function Cmd.Http_post { req = Cmd.Post_setup_login_start _; _ } -> true | _ -> false)
+       keyed_cmds);
+  (* Only an admin may start the operator's login. *)
+  let operator_start =
+    Cmd.Post_setup_login_start
+      {
+        owner = operator;
+        attempt = 1;
+        integration_id = "claude";
+        expected_scope_id = Some login.scope_id;
+        terminal_size = None;
+      }
+  in
+  Alcotest.(check bool) "a worker may not start an operator login" false
+    (Rbac_policy.can_post Rbac.worker_session operator_start);
+  Alcotest.(check bool) "an admin may start an operator login" true
+    (Rbac_policy.can_post Rbac.admin_session operator_start)
 
 let test_setup_login_reply_for_a_left_login_is_ignored () =
   (* #56871: a login can change within one epoch. A status reply or a stream
      message for a login the user has since left used to replace the login
      now shown. *)
-  let reply (m : Model.t) origin result =
+  let operator = Wire_runtime.Setup_login_operator in
+  let person = Wire_runtime.Setup_login_person in
+  let receipt ~login_id status : Wire_runtime.setup_login_receipt =
+    {
+      login_id;
+      integration_id = "claude";
+      status;
+      account = None;
+      account_ref = None;
+      authentication = None;
+    }
+  in
+  let reply (m : Model.t) owner origin result =
     fst
       (Update.step ~now:t0 m
          (Msg.Http_reply
-            { epoch = m.epoch; reply = Msg.Reply_setup_login_receipt { origin; result } }))
+            { epoch = m.epoch; reply = Msg.Reply_setup_login_receipt { owner; origin; result } }))
   in
   let start (m : Model.t) =
     let attempt, runtime = Runtime_store.begin_setup_login m.runtime in
     (attempt, { m with runtime })
   in
-  let is_current login_id (m : Model.t) =
-    Option.equal String.equal (Runtime_store.active_setup_login_id m.runtime) (Some login_id)
+  let is_current owner login_id (m : Model.t) =
+    match Runtime_store.active_setup_login m.runtime with
+    | Some (o, id) -> Wire_runtime.equal_setup_login_owner o owner && String.equal id login_id
+    | None -> false
   in
   (* A reply that is ignored leaves the login state, the toast and the
      incidents as they were. *)
@@ -1407,32 +1957,33 @@ let test_setup_login_reply_for_a_left_login_is_ignored () =
     && after.incidents == before.incidents
   in
   let m0 = Model.initial ~auth_session:Rbac.admin_session () in
-  let earlier, m0 = start m0 in
+  let operator_attempt, m0 = start m0 in
   let m1 =
-    reply m0 (Msg.Login_stream { attempt = earlier })
-      (Ok (own_login ~login_id:"own-1" "running"))
+    reply m0 operator (Msg.Login_stream { attempt = operator_attempt })
+      (Ok (receipt ~login_id:"op-1" "running"))
   in
-  Alcotest.(check bool) "the stream installs its login" true (is_current "own-1" m1);
-  let later, m1 = start m1 in
+  Alcotest.(check bool) "the operator's stream installs its login" true
+    (is_current operator "op-1" m1);
+  let person_attempt, m1 = start m1 in
   let m2 =
-    reply m1 (Msg.Login_stream { attempt = later })
-      (Ok (own_login ~login_id:"own-2" "running"))
+    reply m1 person (Msg.Login_stream { attempt = person_attempt })
+      (Ok (receipt ~login_id:"pa-1" "running"))
   in
-  Alcotest.(check bool) "the later start replaces it" true (is_current "own-2" m2);
+  Alcotest.(check bool) "the person's later start replaces it" true (is_current person "pa-1" m2);
   let late_poll =
-    reply m2 (Msg.Login_status { login_id = "own-1" })
-      (Ok (own_login ~login_id:"own-1" "running"))
+    reply m2 operator (Msg.Login_status { login_id = "op-1" })
+      (Ok (receipt ~login_id:"op-1" "running"))
   in
-  Alcotest.(check bool) "the earlier login's status reply changes nothing" true
+  Alcotest.(check bool) "an old owner's status reply after the new receipt changes nothing" true
     (untouched ~before:m2 late_poll);
   let late_stream =
-    reply m2 (Msg.Login_stream { attempt = earlier })
-      (Ok (own_login ~login_id:"own-1" "complete"))
+    reply m2 operator (Msg.Login_stream { attempt = operator_attempt })
+      (Ok (receipt ~login_id:"op-1" "complete"))
   in
   Alcotest.(check bool) "the earlier start's stream receipt changes nothing" true
     (untouched ~before:m2 late_stream);
   let late_error =
-    reply m2 (Msg.Login_stream { attempt = earlier })
+    reply m2 operator (Msg.Login_stream { attempt = operator_attempt })
       (Error (Msg.Decode_error "fixture stream closed"))
   in
   Alcotest.(check bool) "the earlier start's stream error changes nothing" true
@@ -1442,9 +1993,9 @@ let test_setup_login_reply_for_a_left_login_is_ignored () =
       (Msg.Setup_login_output
          {
            epoch = m2.epoch;
-           attempt = earlier;
-           text = "earlier output";
-           auth_url = Some "https://fixture.invalid/earlier";
+           attempt = operator_attempt;
+           text = "operator output";
+           auth_url = Some "https://fixture.invalid/operator";
            device_code = Some "fixture-code";
          })
   in
@@ -1452,7 +2003,7 @@ let test_setup_login_reply_for_a_left_login_is_ignored () =
   let late_ready, _ =
     Update.step ~now:t0 m2
       (Msg.Setup_login_input_ready
-         { epoch = m2.epoch; attempt = earlier; login_id = Some "own-1" })
+         { epoch = m2.epoch; attempt = operator_attempt; login_id = Some "op-1" })
   in
   Alcotest.(check bool) "the earlier start's input ack is not taken" true (untouched ~before:m2 late_ready);
   let late_break, _ =
@@ -1463,21 +2014,208 @@ let test_setup_login_reply_for_a_left_login_is_ignored () =
            reply =
              Msg.Reply_setup_login_interrupted
                {
-                 attempt = earlier;
-                 login_id = "own-1";
+                 attempt = operator_attempt;
+                 login_id = "op-1";
                  error = Msg.Transport Health.Stream_eof;
                };
          })
   in
   Alcotest.(check bool) "the earlier start's interruption changes nothing" true (untouched ~before:m2 late_break);
   let own_poll =
-    reply m2 (Msg.Login_status { login_id = "own-2" })
-      (Ok (own_login ~login_id:"own-2" "complete"))
+    reply m2 person (Msg.Login_status { login_id = "pa-1" })
+      (Ok (receipt ~login_id:"pa-1" "complete"))
   in
   Alcotest.(check (option string)) "the current login's status reply applies" (Some "complete")
     (Option.map
        (fun (r : Wire_runtime.setup_login_receipt) -> r.status)
-       own_poll.runtime.setup_login)
+       (Runtime_store.setup_login_receipt own_poll.runtime));
+  (* The reverse order: the operator signs in again after the person. *)
+  let operator_again, m2 = start m2 in
+  let m3 =
+    reply m2 operator (Msg.Login_stream { attempt = operator_again })
+      (Ok (receipt ~login_id:"op-2" "running"))
+  in
+  let late_person_poll =
+    reply m3 person (Msg.Login_status { login_id = "pa-1" })
+      (Ok (receipt ~login_id:"pa-1" "running"))
+  in
+  Alcotest.(check bool) "a person's status reply after the operator's new receipt changes nothing"
+    true
+    (untouched ~before:m3 late_person_poll && is_current operator "op-2" m3)
+
+let test_operator_account_removal_in_account_overlay () =
+  let esc = key_of Keymap.Input.Escape in
+  let d = Msg.Key_event (char_key "d") in
+  let scope_id = "client:claude-2" in
+  let m_admin, _ =
+    Update.step ~now:t0
+      (Model.initial ~auth_session:Rbac.admin_session ())
+      (Msg.Key_event (char_key "@"))
+  in
+  let login =
+    {
+      (operator_account ~scope_id ~runtime_ids:[ "rt-c2" ]) with
+      credential_source =
+        Wire_runtime.Source_official_client_home
+          { client = "claude"; home = "/operator/claude-2" };
+      credential_state = Some Wire_runtime.Credential_client_managed;
+      providers = [ { id = "claude-2"; display_name = "Claude 2" } ];
+    }
+  in
+  let keyed = operator_account ~scope_id:"env:FIRST" ~runtime_ids:[ "rt-a" ] in
+  let m =
+    {
+      m_admin with
+      runtime =
+        Runtime_store.apply_usage_windows ~observed_at:t0
+          { accounts = [ login; keyed ] }
+          m_admin.runtime;
+    }
+  in
+  let posts cmds =
+    List.filter_map
+      (function
+        | Cmd.Http_post { req; _ } ->
+            Some (Cmd.post_request_path req, Yojson.Safe.to_string (Cmd.post_request_body req))
+        | _ -> None)
+      (Cmd.flatten cmds)
+  in
+  let phase (m : Model.t) =
+    match m.account.operator_removal with
+    | None -> "none"
+    | Some { removal_phase = Account_store.Removal_reading; _ } -> "reading"
+    | Some { removal_phase = Account_store.Removal_read _; _ } -> "read"
+    | Some { removal_phase = Account_store.Removal_removing _; _ } -> "removing"
+  in
+  let reply (m : Model.t) reply = Update.step ~now:t0 m (Msg.Http_reply { epoch = m.epoch; reply }) in
+  let preview removal_state : Wire_runtime.account_removal_preview =
+    { removal_integration_id = "claude-2"; removal_revision = "rev-1"; removal_state }
+  in
+  let removable =
+    Wire_runtime.Removal_removable
+      {
+        changes =
+          [
+            Wire_runtime.Removal_table "providers.claude-2";
+            Wire_runtime.Removal_assignment { keeper = "nick"; runtime = "rt-c2" };
+          ];
+        login_store = Some "/operator/claude-2";
+      }
+  in
+  (* [d] on the sign-in's row opens its detail and asks what removing it
+     changes. *)
+  let m_reading, reading_cmds = Update.step ~now:t0 m d in
+  let request_id = m_reading.account.operator_removal_sequence in
+  Alcotest.(check (list (pair string string))) "[d] reads the removal preview"
+    [ ("/api/v1/setup/accounts/removal", {|{"integration_id":"claude-2"}|}) ]
+    (posts reading_cmds);
+  Alcotest.(check bool) "[d] opens the account's detail" true
+    (Operator_accounts.detail_open m_reading);
+  Alcotest.(check string) "the preview is asked for" "reading" (phase m_reading);
+  (* Esc closes the preview first and keeps the detail. *)
+  let m_esc, _ = Update.step ~now:t0 m_reading (Msg.Key_event esc) in
+  Alcotest.(check string) "Esc drops the preview" "none" (phase m_esc);
+  Alcotest.(check bool) "Esc keeps the detail" true (Operator_accounts.detail_open m_esc);
+  let m_late, _ =
+    reply m_esc
+      (Msg.Reply_setup_account_removal_preview { request_id; scope_id; result = Ok (preview removable) })
+  in
+  Alcotest.(check string) "a preview nobody waits for is dropped" "none" (phase m_late);
+  let m_reopened, _ = Update.step ~now:t0 m_esc d in
+  let reopened_id = m_reopened.account.operator_removal_sequence in
+  Alcotest.(check bool) "reopening the same account assigns a new occurrence" true
+    (reopened_id > request_id);
+  let old_success = Msg.Reply_setup_account_removal_preview
+      { request_id; scope_id; result = Ok (preview removable) }
+  in
+  let old_error = Msg.Reply_setup_account_removal_preview
+      { request_id; scope_id;
+        result = Error (Msg.Http_error { status = 409; body = "old"; api_error = None }) }
+  in
+  let m_after_old_success, _ = reply m_reopened old_success in
+  let m_after_old_error, stale_error_cmds = reply m_after_old_success old_error in
+  Alcotest.(check string) "both stale replies leave the reopened preview pending"
+    "reading" (phase m_after_old_error);
+  Alcotest.(check int) "stale preview errors schedule no work" 0 (List.length stale_error_cmds);
+  let fresh_preview = { (preview removable) with removal_revision = "rev-2" } in
+  let m_fresh, _ =
+    reply m_after_old_error
+      (Msg.Reply_setup_account_removal_preview
+         { request_id = reopened_id; scope_id; result = Ok fresh_preview })
+  in
+  let _, fresh_remove_cmds = Update.step ~now:t0 m_fresh d in
+  Alcotest.(check (list (pair string string))) "the reopened flow submits only its own revision"
+    [ ("/api/v1/setup/accounts/remove", {|{"integration_id":"claude-2","revision":"rev-2"}|}) ]
+    (posts fresh_remove_cmds);
+  (* The preview answers; [d] again removes it at the preview's revision. *)
+  let m_read, _ =
+    reply m_reading
+      (Msg.Reply_setup_account_removal_preview { request_id; scope_id; result = Ok (preview removable) })
+  in
+  Alcotest.(check string) "the preview is shown" "read" (phase m_read);
+  let m_removing, remove_cmds = Update.step ~now:t0 m_read d in
+  Alcotest.(check (list (pair string string))) "[d] again removes at the preview's revision"
+    [ ("/api/v1/setup/accounts/remove", {|{"integration_id":"claude-2","revision":"rev-1"}|}) ]
+    (posts remove_cmds);
+  Alcotest.(check string) "the removal is sent" "removing" (phase m_removing);
+  let _, again_cmds = Update.step ~now:t0 m_removing d in
+  Alcotest.(check (list (pair string string))) "[d] while removing sends nothing" []
+    (posts again_cmds);
+  let m_esc_removing, _ = Update.step ~now:t0 m_removing (Msg.Key_event esc) in
+  Alcotest.(check string) "Esc keeps an already-sent removal pending"
+    "removing" (phase m_esc_removing);
+  let _, send_after_esc = Update.step ~now:t0 m_esc_removing d in
+  Alcotest.(check (list (pair string string))) "no duplicate submission after Esc"
+    [] (posts send_after_esc);
+  (* A removal that succeeds closes the detail and rereads the accounts. *)
+  let m_removed, removed_cmds =
+    reply m_removing (Msg.Reply_setup_account_remove { request_id; scope_id; result = Ok () })
+  in
+  Alcotest.(check string) "the removal is over" "none" (phase m_removed);
+  Alcotest.(check bool) "the removed account's detail closes" false
+    (Operator_accounts.detail_open m_removed);
+  Alcotest.(check bool) "the accounts are read again" true
+    (has_get_req (function Cmd.Get_runtime_accounts -> true | _ -> false) removed_cmds);
+  (* A refused removal, say a file changed since the preview, keeps the
+     detail; [d] reads a fresh preview. *)
+  let m_failed, _ =
+    reply m_removing
+      (Msg.Reply_setup_account_remove
+         {
+           request_id;
+           scope_id;
+           result = Error (Msg.Http_error { status = 409; body = "changed"; api_error = None });
+         })
+  in
+  Alcotest.(check string) "a refused removal drops the preview" "none" (phase m_failed);
+  Alcotest.(check bool) "a refused removal keeps the detail" true
+    (Operator_accounts.detail_open m_failed);
+  (* The server can refuse in the preview: [d] then sends nothing. *)
+  let m_refused, _ =
+    reply m_reading
+      (Msg.Reply_setup_account_removal_preview
+         {
+           request_id;
+           scope_id;
+           result = Ok (preview (Wire_runtime.Removal_refused "runtime.default is rt-c2"));
+         })
+  in
+  let _, refused_cmds = Update.step ~now:t0 m_refused d in
+  Alcotest.(check (list (pair string string))) "[d] on a refused preview sends nothing" []
+    (posts refused_cmds);
+  (* An API key account is not removed through that route. *)
+  let m_keyed, _ = Update.step ~now:t0 m (Msg.Key_event (char_key "j")) in
+  let _, keyed_cmds = Update.step ~now:t0 m_keyed d in
+  Alcotest.(check (list (pair string string))) "[d] on a key account sends nothing" []
+    (posts keyed_cmds);
+  (* Only an admin may read or commit the removal, as on the server. *)
+  let preview_req =
+    Cmd.Post_setup_account_removal_preview { request_id; scope_id; integration_id = "claude-2" }
+  in
+  Alcotest.(check bool) "a worker may not read the removal" false
+    (Rbac_policy.can_post Rbac.worker_session preview_req);
+  Alcotest.(check bool) "an admin may read the removal" true
+    (Rbac_policy.can_post Rbac.admin_session preview_req)
 
 let test_slash_addon_status_rbac () =
   let parsed =
@@ -1529,15 +2267,21 @@ let () =
       , [
           Alcotest.test_case "dual-mode Keepers (Fleet + Fleet_personal) & account flows"
             `Quick test_dual_mode_keepers_and_account_flows;
-          Alcotest.test_case "account dropped by a refresh" `Quick
-            test_account_dropped_by_a_refresh;
+          Alcotest.test_case "operator accounts in the account overlay" `Quick
+            test_operator_accounts_in_account_overlay;
+          Alcotest.test_case "operator account dropped by a refresh" `Quick
+            test_operator_account_dropped_by_a_refresh;
           Alcotest.test_case "a check asks for the model and the effort that were chosen" `Quick
             test_a_check_asks_for_what_was_chosen;
           Alcotest.test_case "account verification follows current requests and key changes" `Quick
             test_provider_verification_lifetime;
-          Alcotest.test_case "own login in the account overlay" `Quick
-            test_own_login_in_account_overlay;
+          Alcotest.test_case "operator account key from the account overlay" `Quick
+            test_operator_account_key_in_account_overlay;
+          Alcotest.test_case "operator account login from the account overlay" `Quick
+            test_operator_account_login_in_account_overlay;
           Alcotest.test_case "setup login reply for a left login is ignored" `Quick
             test_setup_login_reply_for_a_left_login_is_ignored;
+          Alcotest.test_case "operator account removal from the account overlay" `Quick
+            test_operator_account_removal_in_account_overlay;
         ] );
     ]

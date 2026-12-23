@@ -753,6 +753,7 @@ let make_rich_model ~lang ~cols ~rows =
           ];
       cost_state = Format_val.Subscription_zero;
       standing = verified_standing;
+      account_fact_noted_at = None;
     }
   in
   let acct_sub_cooldown : Wire_runtime.account_usage =
@@ -778,6 +779,7 @@ let make_rich_model ~lang ~cols ~rows =
           ];
       cost_state = Format_val.Subscription_zero;
       standing = window_deferral ~until:(now_unix +. 1800.0);
+      account_fact_noted_at = None;
     }
   in
   let acct_api_openrouter : Wire_runtime.account_usage =
@@ -805,6 +807,7 @@ let make_rich_model ~lang ~cols ~rows =
           ];
       cost_state = Format_val.Amount 39.05;
       standing = verified_standing;
+      account_fact_noted_at = None;
     }
   in
   let acct_api_exhausted : Wire_runtime.account_usage =
@@ -832,6 +835,7 @@ let make_rich_model ~lang ~cols ~rows =
           ];
       cost_state = Format_val.Exhausted_zero;
       standing = payment_block;
+      account_fact_noted_at = None;
     }
   in
   let acct_unreported : Wire_runtime.account_usage =
@@ -845,6 +849,7 @@ let make_rich_model ~lang ~cols ~rows =
       state = Wire_runtime.Account_not_reported_since_start;
       cost_state = Format_val.Unreported;
       standing = None;
+      account_fact_noted_at = None;
     }
   in
   let velocity =
@@ -919,10 +924,15 @@ let make_rich_model ~lang ~cols ~rows =
   in
   let resolved : Wire_runtime.runtime_resolved_snapshot =
     {
+      generated_at_iso = "2026-11-21T20:00:00Z";
+      provider_admission = [];
+      config_path = Some ".masc/runtime.toml";
+      default_route = Some "sonnet-then-glm";
       lanes =
         [
           {
             id = "sonnet-then-glm";
+            declared = true;
             runtime_ids = [ "claude-sonnet-5"; "glm-5-3" ];
           };
         ];
@@ -934,7 +944,9 @@ let make_rich_model ~lang ~cols ~rows =
             provider = "anthropic";
             model = Some "claude-sonnet-5";
             declared_reasoning_effort = None;
+            transport = Some "http";
             is_local = false;
+            is_default = true;
             credential_state = None;
             supports_image_input = None;
             supports_image_output = None;
@@ -945,12 +957,78 @@ let make_rich_model ~lang ~cols ~rows =
             provider = "zhipu";
             model = Some "glm-5.3-flash";
             declared_reasoning_effort = None;
+            transport = Some "http";
             is_local = false;
+            is_default = false;
             credential_state = None;
             supports_image_input = None;
             supports_image_output = None;
           };
         ];
+      media = None;
+    }
+  in
+  let probe : Wire_runtime.runtime_probe_snapshot =
+    {
+      generated_at = "2026-11-21T20:00:00Z";
+      cache_ttl_sec = 300.0;
+      cache_age_sec = Some 12.0;
+      cache_hit = true;
+      refresh_state = Wire_runtime.Probe_fresh;
+      status = Wire_runtime.Probe_degraded;
+      default_runtime_id = Some "claude-sonnet-5";
+      runtimes_count = 4;
+      probed_count = 4;
+      reachable_count = 2;
+      failed_count = 2;
+      skipped_count = 0;
+      providers =
+        [
+          {
+            runtime_id = "claude-sonnet-5";
+            transport = `Http;
+            status = "ok";
+            reachable = Some true;
+            http_status = Some 200;
+            latency_ms = Some 142.0;
+            error = None;
+            checked_at = "2026-11-21T20:00:00Z";
+          };
+          {
+            runtime_id = "glm-5-3";
+            transport = `Http;
+            status = "ok";
+            reachable = Some true;
+            http_status = Some 200;
+            latency_ms = Some 210.0;
+            error = None;
+            checked_at = "2026-11-21T20:00:00Z";
+          };
+          (* Outside-lane failures — MUST be isolated from active SSOT header *)
+          {
+            runtime_id = "external-unused-1";
+            transport = `Http;
+            status = "error";
+            reachable = Some false;
+            http_status = Some 429;
+            latency_ms = None;
+            error = Some "rate_limited";
+            checked_at = "2026-11-21T20:00:00Z";
+          };
+          {
+            runtime_id = "external-unused-2";
+            transport = `Http;
+            status = "error";
+            reachable = Some false;
+            http_status = Some 402;
+            latency_ms = None;
+            error = Some "quota_exceeded";
+            checked_at = "2026-11-21T20:00:00Z";
+          };
+        ];
+      errors = [];
+      observations = [];
+      limitations = [];
     }
   in
   let tool_series : Wire_tool_series.series =
@@ -988,6 +1066,7 @@ let make_rich_model ~lang ~cols ~rows =
                 acct_unreported;
               ];
           })
+    |> Runtime_store.apply_runtime_probe ~observed_at:now_mono probe
     |> Runtime_store.apply_efficiency ~observed_at:now_mono efficiency
     |> Runtime_store.apply_exact_lane_runs ~observed_at:now_mono
          [
@@ -1832,6 +1911,45 @@ let test_p1_p2_verifier_regressions () =
   Alcotest.(check bool) "P1-5 zoomed Wiki does not leak release-runbook backlinks"
     false
     (contains_sub ~needle:"ops-checklist" ~haystack:txt_wdive);
+  (* P1-7: Failover Cascade Trees scrolls to lower selected lane at 90x28 *)
+  let many_lanes =
+    List.init 12 (fun i ->
+        {
+          Wire_runtime.id = Printf.sprintf "lane-%02d-cascade" i;
+          declared = true;
+          runtime_ids = [ "claude-sonnet-5"; "glm-5-3" ];
+        })
+  in
+  let resolved_many =
+    match Observed.to_option m_base.runtime.runtime_resolved with
+    | Some snap -> { snap with lanes = many_lanes }
+    | None ->
+        {
+          Wire_runtime.generated_at_iso = "2026-11-21T20:00:00Z";
+          provider_admission = [];
+          config_path = None;
+          default_route = None;
+          lanes = many_lanes;
+          runtimes = [];
+          media = None;
+        }
+  in
+  let rt_scroll =
+    m_base.runtime
+    |> Runtime_store.set_tab Nav.Runtime_failover_lanes
+    |> Runtime_store.apply_runtime_resolved ~observed_at:now_mono resolved_many
+    |> Runtime_store.move_selection ~delta:11
+  in
+  let m_scroll = { m_base with runtime = rt_scroll } in
+  let g_scroll =
+    render_into ~cols:90 ~rows:28 (fun ~cache ~rect g ->
+        Screen_runtime.render ~model:m_scroll ~cache ~rect g)
+  in
+  assert_grid_invariants ~label:"Reg/P1-7-FailoverScroll" g_scroll;
+  let txt_scroll = grid_all_text g_scroll in
+  Alcotest.(check bool)
+    "P1-7 lower selected lane-11-cascade scrolled into view at 90x28" true
+    (contains_sub ~needle:"lane-11-cascade" ~haystack:txt_scroll);
   (* P2-2: Efficiency table can select the last keeper cleanly *)
   let rt_eff_last =
     m_base.runtime
@@ -1905,8 +2023,10 @@ let test_p1_p2_verifier_regressions () =
   in
   Alcotest.(check bool) "P2-3 wiki_lint displays extracted orphan slug" true
     (contains_sub ~needle:"stray-orphan-slug" ~haystack:(grid_all_text g_lint));
-  (* R2-P1-2: Uninitialized now_unix=0.0 never formats a bogus 'now' age *)
+  (* R2-P1-2: Uninitialized now_unix=0.0 never formats bogus 20779d countdowns or 'now' ages *)
   let missing_glyph = Glyph.to_utf8 Glyph.Missing_absent in
+  Alcotest.(check string) "format_countdown guards now_unix=0.0" missing_glyph
+    (Domain_helpers.format_countdown ~now_unix:0.0 1_795_252_092.0);
   Alcotest.(check string) "format_age guards now_unix=0.0" missing_glyph
     (Domain_helpers.format_age ~now_unix:0.0 1_795_252_092.0);
   let redacted_dom_cookie =
@@ -2766,6 +2886,86 @@ let test_layer3_repos_prs_git_drift () =
   Alcotest.(check int) "an undisplayed pull leaves the final diff line reachable"
     (diff_end compact) (diff_end two_pulls)
 
+let test_pr2_runtime_p3_invariants () =
+  let now_unix = 1795658400.0 in
+  let now_mono = Clock.Mono.of_ns 1_000_000_000L in
+  (* #54848 P3 #2: UTF-8 safe provider_disambiguator *)
+  let mk_rt ~id ~provider ~model : Wire_runtime.runtime_option =
+    {
+      id;
+      provider_id = provider;
+      provider;
+      model = Some model;
+      declared_reasoning_effort = None;
+      transport = Some "cli";
+      is_local = false;
+      is_default = false;
+      credential_state = None;
+      supports_image_input = None;
+      supports_image_output = None;
+    }
+  in
+  let resolved : Wire_runtime.runtime_resolved_snapshot =
+    {
+      generated_at_iso = "2026-11-26T02:00:00Z";
+      provider_admission = [];
+      config_path = Some ".masc/runtime.toml";
+      default_route = Some "default";
+      lanes = [];
+      runtimes =
+        [
+          mk_rt ~id:"claude_팀프로덕션갑:opus" ~provider:"claude_팀프로덕션갑" ~model:"opus";
+          mk_rt ~id:"claude_팀프로덕션을:sonnet" ~provider:"claude_팀프로덕션을" ~model:"sonnet";
+          mk_rt ~id:"gemini:pro" ~provider:"gemini" ~model:"gemini-pro";
+        ];
+      media = None;
+    }
+  in
+  let standings : (string * Wire_runtime_standing.t) list =
+    [
+      ( "claude_팀프로덕션갑:opus"
+      , {
+          Wire_runtime_standing.state = Wire_runtime_standing.Deferred;
+          cause = Some Wire_runtime_standing.Cause_window;
+          until =
+            Some (now_unix +. 3600.0, Wire_runtime_standing.Until_by_provider);
+        } );
+      ( "claude_팀프로덕션을:sonnet"
+      , {
+          Wire_runtime_standing.state = Wire_runtime_standing.Deferred;
+          cause = Some Wire_runtime_standing.Cause_rate;
+          until = Some (now_unix +. 120.0, Wire_runtime_standing.Until_by_masc);
+        } );
+    ]
+  in
+  List.iter
+    (fun lang ->
+      let m_rt0 = Model.initial ~auth_session:Rbac.admin_session ~lang ~cols:140 ~rows:40 () in
+      let rt =
+        m_rt0.runtime
+        |> Runtime_store.set_tab Nav.Runtime_quotas_credits
+        |> Runtime_store.apply_runtime_resolved ~observed_at:now_mono resolved
+        |> Runtime_store.apply_usage_windows ~observed_at:now_mono
+             ({ accounts = [] })
+        |> Runtime_store.apply_runtime_standings standings
+      in
+      let m_rt =
+        {
+          m_rt0 with
+          nav = { m_rt0.nav with workspace = Nav.Runtime };
+          freshness = { m_rt0.freshness with last_wall_unix = now_unix };
+          runtime = rt;
+        }
+      in
+      let g_rt =
+        render_into ~cols:140 ~rows:40 (fun ~cache ~rect gr ->
+            Screen_runtime.render ~model:m_rt ~cache ~rect gr)
+      in
+      let txt = grid_all_text g_rt in
+      Alcotest.(check bool) "UTF-8 provider_disambiguator emits valid UTF-8" true
+        (String.is_valid_utf_8 txt))
+    [ Say.Lang_ko; Say.Lang_en ]
+
 (* [Update_nav] measures the Wiki card with the layout [Screen_knowledge]
    draws. Checked zoomed (stacked body), split on a wide screen (TOC rail),
    and with only the index summary loaded:
@@ -3371,6 +3571,9 @@ let () =
         ] );
       ( "runtime"
       , [
+          Alcotest.test_case
+            "PR 2: #54848 P3 UTF-8 disambiguator"
+            `Quick test_pr2_runtime_p3_invariants;
           Alcotest.test_case
             "Runtime Connectors Slack config_state distinguishes off and invalid"
             `Quick test_runtime_connectors_slack_config_state;

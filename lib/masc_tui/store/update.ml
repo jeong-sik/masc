@@ -24,7 +24,6 @@ let has_explicit_sync_streams cmds =
       | Cmd.Copy_clipboard _
       | Cmd.Render_memory_diagram _
       | Cmd.Cancel_memory_diagram
-      | Cmd.Hang_up_models
       | Cmd.Fetch_artifact_and_copy _
       | Cmd.Export_artifact _
       | Cmd.Upload_attachment_file _
@@ -281,7 +280,6 @@ let apply_server_health ~now (m : Model.t)
           nav = { m.nav with overlay };
         }
         |> Update_session.mark_starting_check_in_flight
-        |> Option.fold ~none:Fun.id ~some:Update_models.in_workspace workspace
       in
       let guard_cmd =
         Cmd.Update_workspace_guard { instance_id; workspace_sha256 }
@@ -377,7 +375,6 @@ let apply_voice_event ~now (m : Model.t) = function
         && (not (Model.sidebar_has_focus m))
         && (not (Model.is_keeper_config_active m && Config_store.is_editing_field m.config))
         && (not (Model.personal_memory_confirming m))
-        && (not (Model.models_types_text m))
         && (not (Model.is_too_small_viewport m.viewport))
         && not (Model.equal_breakpoint m.breakpoint Model.Micro)
       in
@@ -534,9 +531,8 @@ let step_raw ~now (m : Model.t) = function
       let next1, starting_cmds =
         Update_session.retry_server_starting ~now { next0 with keeper_context }
       in
-      let next1, models_cmds = Update_models.wake next1 in
       ( next1,
-        starting_cmds @ models_cmds
+        starting_cmds
         @ Rbac_policy.filter_cmds next0.auth_session
           (List.map
              (fun (keeper, provider, attempt_id) ->
@@ -725,9 +721,6 @@ let step_raw ~now (m : Model.t) = function
           Runtime_store.mark_setup_login_input_ready true m.runtime
         in
         ({ m with runtime }, [])
-  | Msg.Models_told { epoch; attempt; news } ->
-      if not (Epoch.is_current ~current:m.epoch ~reply:epoch) then (m, [])
-      else Update_models.told ~now ~attempt news m
   | Msg.Attachment_uploaded { epoch; target; filename; result } ->
       if not (Epoch.is_current ~current:m.epoch ~reply:epoch) then (m, [])
       else
@@ -880,8 +873,6 @@ let leave_old_epoch ~now ~(before : Model.t) (after : Model.t) =
         mcp_call_form = None;
         mcp_call_result;
         pending_addon_decl_path = None;
-        (* The next server may hold another preset of that name. *)
-        preset_restore = None;
       }
     in
     let knowledge =
@@ -945,7 +936,6 @@ let leave_old_epoch ~now ~(before : Model.t) (after : Model.t) =
         unbind_armed = None;
       }
       |> Model.disarm_keeper_stop
-      |> Update_models.lost
     in
     if outcome_unknown then
       Model.with_toast ~now ~level:Model.Toast_warning
@@ -1223,9 +1213,6 @@ let reserve_first_reads ~now (m : Model.t) flat_cmds =
                Runtime_store.map_tool_usage (Tool_usage.reserve ~read query) m.runtime
              in
              { m with runtime }
-         | Cmd.Get_model_settings ->
-             { m with
-               runtime = Runtime_store.map_models (Models_store.reserve read) m.runtime }
          | Cmd.Get_keeper_sandbox { keeper } ->
              (* Refresh can invalidate the selection before this pass.
                 The authorized command still owns the response. *)
@@ -1342,22 +1329,6 @@ let step_unguarded ~now (m : Model.t) msg =
                    (Some armed_name)) ->
         Model.disarm_keeper_stop next0
     | Some _ | None -> next0
-  in
-  let next0 =
-    match next0.runtime.preset_restore with
-    | Some (_, Runtime_store.Restore_asked)
-      when not (Model.asks_to_restore_preset next0) ->
-        { next0 with runtime = { next0.runtime with preset_restore = None } }
-    | Some
-        ( _
-        , ( Runtime_store.Restore_asked
-          | Runtime_store.Restore_sent
-          | Runtime_store.Restore_failed _
-          | Runtime_store.Restore_unknown _
-          | Runtime_store.Restore_unread _
-          | Runtime_store.Restore_done _ ) )
-    | None ->
-        next0
   in
   let next0 =
     if next0.account.clear_token_armed then
@@ -1486,7 +1457,6 @@ let arrival_of_msg : Msg.t -> Typing_guard.arrival = function
   | Msg.Github_login_done _
   | Msg.Setup_login_output _
   | Msg.Setup_login_input_ready _
-  | Msg.Models_told _
   | Msg.Attachment_uploaded _
   | Msg.Inspector_image_fetched _ ->
       Typing_guard.Machine

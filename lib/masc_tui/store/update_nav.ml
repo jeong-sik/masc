@@ -1583,10 +1583,16 @@ let open_inline_modal (m : Model.t) kind =
     | Nav.Goal_confirmation_proof
     | Nav.Memory_act_form
     | Nav.Wiki_edit_form
+    | Nav.Runtime_assign_form
+    | Nav.Setup_account_key_form
+    | Nav.Setup_login_start_form
     | Nav.Board_comment _
     | Nav.Github_token_form _
     | Nav.Code_finder_form
     | Nav.Code_search_form
+    | Nav.Runtime_lane_create
+    | Nav.Runtime_lane_edit _
+    | Nav.Runtime_lane_delete _
     | Nav.Task_create_form
     | Nav.Task_transition_form _
     | Nav.Task_link_goal _
@@ -1606,6 +1612,8 @@ let open_inline_modal (m : Model.t) kind =
     | Nav.Prompt_override_form _
     | Nav.Preset_create_form
     | Nav.Runtime_param_set_form _
+    | Nav.Default_route_edit
+    | Nav.Lane_rename_form _
     | Nav.Addon_decl_form _
     | Nav.Addon_act_form _
     | Nav.Browser_interact_form _ ->
@@ -1698,7 +1706,33 @@ let open_palette (m : Model.t) mode =
   let next =
     { m with nav; drafts; config; palette; inline_modal = None; ask_modal }
   in
-  (next, [])
+  let extra_cmds =
+    match mode with
+    | Model.Palette_models ->
+        let resolved_cmd =
+          match m.runtime.runtime_resolved with
+          | Observed.Value { freshness = Observed.Fresh; _ } -> []
+          | Observed.Loading _
+          | Observed.Value { freshness = Observed.Stale; _ }
+          | Observed.Absent
+          | Observed.Unreported
+          | Observed.Failed _ ->
+              [ Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_runtime_resolved } ]
+        in
+        let raw_cmd =
+          match m.runtime.runtime_config_raw with
+          | Observed.Value { freshness = Observed.Fresh; _ } -> []
+          | Observed.Loading _
+          | Observed.Value { freshness = Observed.Stale; _ }
+          | Observed.Absent
+          | Observed.Unreported
+          | Observed.Failed _ ->
+              [ Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_runtime_config_raw } ]
+        in
+        resolved_cmd @ raw_cmd
+    | Model.Palette_commands | Model.Palette_keepers | Model.Palette_discord_replies _ -> []
+  in
+  (next, extra_cmds)
 
 let cycle_sub_tab (m : Model.t) dir =
   match m.nav.overlay with
@@ -2035,6 +2069,19 @@ let palette_filtered_keepers (m : Model.t) =
     List.filter
       (fun (k : Wire_fleet.keeper_summary) ->
         contains_ci ~needle:q k.name || contains_ci ~needle:q k.company)
+      all
+
+let palette_filtered_models (m : Model.t) =
+  let q = String.trim m.palette.query in
+  let all = Runtime_store.runtime_options m.runtime in
+  if String.equal q "" then all
+  else
+    List.filter
+      (fun (r : Wire_runtime.runtime_option) ->
+        contains_ci ~needle:q r.id
+        || contains_ci ~needle:q r.provider
+        ||
+        match r.model with Some mdl -> contains_ci ~needle:q mdl | None -> false)
       all
 
 let palette_entries_with_overflow (m : Model.t) :
@@ -2482,6 +2529,7 @@ let palette_discord_sources (m : Model.t) =
         sources
   | Model.Palette_commands
   | Model.Palette_keepers
+  | Model.Palette_models
   | Model.Palette_discord_replies _ ->
       []
 
@@ -2489,6 +2537,7 @@ let palette_len (m : Model.t) =
   match m.palette.mode with
   | Model.Palette_commands -> List.length (palette_entries m)
   | Model.Palette_keepers -> List.length (palette_filtered_keepers m)
+  | Model.Palette_models -> List.length (palette_filtered_models m)
   | Model.Palette_discord_replies _ -> List.length (palette_discord_sources m)
 
 let resolve_target_keeper (m : Model.t) =
@@ -4174,6 +4223,7 @@ type enter_plan =
     }
   | Enter_open_inspector of Nav.inspector
   | Enter_attention of Attention.entry
+  | Enter_toggle_unreported_accounts
   | Enter_fetch_memory_diff
   | Enter_open_memory_reading of Knowledge_store.memory_reading_entry
   | Enter_scope_memory of string option
@@ -4345,6 +4395,7 @@ let keeper_enter_action ~name ~tab (m : Model.t) =
   | Enter_open_machine_stream _
   | Enter_open_inspector _
   | Enter_attention _
+  | Enter_toggle_unreported_accounts
   | Enter_fetch_memory_diff
   | Enter_open_memory_reading _
   | Enter_scope_memory _
@@ -4600,10 +4651,16 @@ let enter_plan (m : Model.t) : enter_plan =
                 | Some (Knowledge_store.Left_conflict _) | None -> diff_plan ()))
       | Nav.Runtime -> (
           match m.runtime.active_tab with
-          | Nav.Runtime_models -> Enter_noop
-          | Nav.Runtime_job_runs -> (
-              match Runtime_store.selected_job_run m.runtime with
-              | Some run -> Enter_open_inspector (Nav.Exact_run_inspector run.run_id)
+          | Nav.Runtime_quotas_credits ->
+              if
+                m.nav.pane_index = 1
+                && Runtime_store.is_unreported_toggle_row_selected
+                     ~now_unix:m.freshness.last_wall_unix m.runtime
+              then Enter_toggle_unreported_accounts
+              else Enter_noop
+          | Nav.Runtime_failover_lanes -> (
+              match Runtime_store.selected_lane m.runtime with
+              | Some _ -> Enter_toggle_zoom
               | None -> Enter_noop)
           | Nav.Runtime_efficiency_spend -> (
               match Runtime_store.selected_keeper_spend_row m.runtime with
@@ -4949,6 +5006,14 @@ let dive_selected (m : Model.t) =
       ({ m with runtime = Runtime_store.open_machine_view ~instance_id source m.runtime }, [])
   | Enter_open_inspector insp -> open_inspector m insp
   | Enter_attention entry -> dive_attention_entry m entry
+  | Enter_toggle_unreported_accounts ->
+      ( {
+          m with
+          runtime =
+            Runtime_store.toggle_unreported_accounts
+              ~now_unix:m.freshness.last_wall_unix m.runtime;
+        }
+      , [] )
   | Enter_fetch_memory_diff ->
       ( m
       , [
@@ -5138,7 +5203,7 @@ let enter_hint (m : Model.t) =
     | Enter_pin_memory_diff _
     | Enter_expand_company _
     | Enter_keeper_action _ | Enter_fetch_tool_result _ | Enter_dispatch _
-    | Enter_open_inspector _ | Enter_attention _
+    | Enter_open_inspector _ | Enter_attention _ | Enter_toggle_unreported_accounts
     | Enter_fetch_memory_diff
     | Enter_scope_memory _ | Enter_toggle_fact_category _
     | Enter_code_toggle_dir _ | Enter_code_open_file _
@@ -5232,7 +5297,7 @@ let estimated_viewport_rows (m : Model.t) =
           | Nav.Runtime_connectors
           | Nav.Runtime_addons_browser ->
               max 4 (rows - 14)
-          | Nav.Runtime_models | Nav.Runtime_job_runs ->
+          | Nav.Runtime_quotas_credits | Nav.Runtime_failover_lanes ->
               max 4 (rows - 11))
       | Nav.Infra -> max 4 (rows - 12))
 
@@ -6829,55 +6894,6 @@ let file_peek_display_lines ~width ~wrapped (content : string) :
       raw_lines;
     List.rev !acc
 
-let preset_restored_lines (rep : Wire_runtime.preset_restore_report) =
-  let runtime, comments =
-    match rep.runtime_outcome with
-    | Wire_runtime.Preset_runtime_unchanged ->
-        (Say.make ~ko:"그대로" ~en:"unchanged", [])
-    | Wire_runtime.Preset_runtime_committed { comments_lost } ->
-        ( Say.make ~ko:"바뀜" ~en:"changed"
-        , if comments_lost then
-            [
-              ( Line_warn
-              , Say.make
-                  ~ko:
-                    "다시 쓴 설정 안의 주석은 파일에서 사라졌습니다. 되돌려도 \
-                     돌아오지 않습니다."
-                  ~en:
-                    "Comments inside the settings that were rewritten are gone \
-                     from the file. Taking the restore back does not bring them \
-                     back." );
-            ]
-          else [] )
-  in
-  let applied =
-    Say.make
-      ~ko:
-        (Printf.sprintf "복원했습니다: 오버라이드 %d · 지침 %d · runtime.toml %s · 백업 %s"
-           rep.overrides_applied_count rep.instructions_applied_count
-           runtime.Say.ko rep.autosave)
-      ~en:
-        (Printf.sprintf
-           "Restored: %d overrides · %d instructions · runtime.toml %s · backup \
-            %s"
-           rep.overrides_applied_count rep.instructions_applied_count
-           runtime.Say.en rep.autosave)
-  in
-  let skipped =
-    match rep.skipped with
-    | [] -> []
-    | _ :: _ as skipped ->
-        (Line_warn, Say.make ~ko:"건너뛴 것:" ~en:"Skipped:")
-        :: List.map
-             (fun (key, reason) ->
-               ( Line_warn
-               , Say.literal
-                   (Printf.sprintf "  %s: %s" key
-                      (Chat_transcript.scrub_secrets_in_text reason)) ))
-             skipped
-  in
-  ((Line_ok, applied) :: comments) @ skipped
-
 let runtime_pp_detail_lines ~width (m : Model.t) : styled_line list =
   let w = max 1 width in
   let rt = m.runtime in
@@ -6965,76 +6981,7 @@ let runtime_pp_detail_lines ~width (m : Model.t) : styled_line list =
                   "Overrides: %d · Keepers: %d · Assignments: %d · Lanes: %d"
                   pm.override_count (List.length pm.keepers) pm.assignment_count
                   pm.lane_count));
-          let detail = Runtime_store.preset_detail_for ~name:pm.name rt in
-          (match rt.preset_restore with
-          | Some (name, restore) when String.equal name pm.name ->
-              List.iter
-                (fun (tone, say) ->
-                  push_all ~tone (wrap_lines ~width:w (Say.resolve lang say)))
-                (match restore with
-                | Runtime_store.Restore_asked when Option.is_none detail -> []
-                | Runtime_store.Restore_asked ->
-                    [
-                      ( Line_warn
-                      , Say.make
-                          ~ko:"[a] 를 한 번 더 누르면 복원합니다 · [Esc] 취소"
-                          ~en:"Press [a] again to restore · [Esc] to cancel" );
-                    ]
-                | Runtime_store.Restore_sent ->
-                    [
-                      ( Line_plain
-                      , Say.make
-                          ~ko:"복원하는 중입니다. 서버의 답을 기다립니다"
-                          ~en:"Restoring. Waiting for the server to answer" );
-                    ]
-                | Runtime_store.Restore_failed reason ->
-                    [
-                      ( Line_error
-                      , Say.make
-                          ~ko:("복원하지 못했습니다: " ^ reason)
-                          ~en:("The restore failed: " ^ reason) );
-                    ]
-                | Runtime_store.Restore_unknown reason ->
-                    [
-                      ( Line_warn
-                      , Say.make
-                          ~ko:("복원됐는지 알 수 없습니다: " ^ reason)
-                          ~en:("Whether it was restored is not known: " ^ reason) );
-                      ( Line_plain
-                      , Say.make
-                          ~ko:
-                            ("서버가 아직 복원하는 중일 수 있습니다. [r] 로 다시 \
-                              읽으세요. 아래 saved_settings 가 matches 면 \
-                              복원됐습니다. differs 여도 복원됐을 수 있습니다. \
-                              목록의 _autosave 가 「state before restoring "
-                            ^ pm.name
-                            ^ "」이고 방금 만들어졌으면 복원은 이미 시작됐습니다. \
-                               그때 또 복원하면 복원 전 상태가 없어집니다")
-                          ~en:
-                            ("The server may still be at work. Press [r] to read \
-                              again. It is restored when saved_settings below \
-                              says matches, and may be when it says differs. If \
-                              _autosave in the list was made just now and is the \
-                              state before restoring "
-                            ^ pm.name
-                            ^ ", the restore has begun, and another one would \
-                               leave nothing of the state from before") );
-                    ]
-                | Runtime_store.Restore_unread reason ->
-                    [
-                      ( Line_warn
-                      , Say.make
-                          ~ko:
-                            ("복원했습니다. 답을 읽지 못해서 무엇을 건너뛰었는지는 \
-                              알 수 없습니다: " ^ reason)
-                          ~en:
-                            ("Restored. What it skipped is not known, since the \
-                              answer could not be read: " ^ reason) );
-                    ]
-                | Runtime_store.Restore_done report ->
-                    preset_restored_lines report)
-          | Some _ | None -> ());
-          match detail with
+          match Runtime_store.preset_detail_for ~name:pm.name rt with
           | None -> (
               push "";
               match rt.preset_detail with
@@ -7086,63 +7033,6 @@ let runtime_pp_detail_lines ~width (m : Model.t) : styled_line list =
                 (wrap_lines ~width:w
                    (if d.lane_ids = [] then "  none"
                     else "  " ^ String.concat ", " d.lane_ids));
-              (match d.jobs_back_to_default with
-              | Some [] -> ()
-              | Some (_ :: _ as jobs) ->
-                  push_all
-                    (wrap_lines ~width:w
-                       (Say.resolve lang
-                          (Say.make
-                             ~ko:"  복원하면 이 프리셋에 없는 작업의 설정을 지웁니다:"
-                             ~en:"  a restore takes out the settings of the jobs the preset does not hold:")));
-                  List.iter
-                    (fun ({ job; on_now; lacks } :
-                           Wire_runtime.preset_job_back_to_default) ->
-                      let tone, words =
-                        match (lacks, on_now) with
-                        | None, true ->
-                            ( Line_plain
-                            , Say.make ~ko:"기본 순서를 따릅니다"
-                                ~en:"follows the default order" )
-                        | None, false ->
-                            ( Line_warn
-                            , Say.make
-                                ~ko:"지금 꺼져 있고, 복원하면 다시 켜집니다"
-                                ~en:"is off now and runs again" )
-                        | Some Wire_runtime.Lacks_output_limit, (true | false) ->
-                            ( Line_warn
-                            , Say.make
-                                ~ko:"답 길이 한도가 없어 돌지 않습니다"
-                                ~en:"has no output limit then, so it does not run" )
-                        | Some Wire_runtime.Lacks_model, (true | false) ->
-                            ( Line_warn
-                            , Say.make
-                                ~ko:"따를 기본 순서가 없어 돌지 않습니다"
-                                ~en:
-                                  "has no default order to follow, so it does \
-                                   not run" )
-                        | Some Wire_runtime.Lacks_able_account, (true | false) ->
-                            ( Line_warn
-                            , Say.make
-                                ~ko:
-                                  "기본 순서에 이 일을 할 수 있는 계정이 없어 돌지 \
-                                   않습니다"
-                                ~en:
-                                  "does not run, since no account of the \
-                                   default order can do it" )
-                      in
-                      push_all ~tone
-                        (wrap_lines ~width:w
-                           (Printf.sprintf "    %s: %s" job
-                              (Say.resolve lang words))))
-                    jobs
-              | None ->
-                  push_all
-                    (wrap_lines ~width:w
-                       (Say.resolve lang
-                          (Say.make
-                             ~ko:"  지금 runtime.toml 로는, 복원하면 기본으로 돌아갈 작업을 알 수 없습니다"
-                             ~en:"  the jobs a restore sends back to the default cannot be told from runtime.toml as it is"))));
               List.iter
                 (fun (k, r) ->
                   push_kv ~prefix:"  assign " (Printf.sprintf "@%s -> %s" k r))
@@ -8343,6 +8233,12 @@ let runtime_tools_quality_pane0_max_scroll (m : Model.t) =
         in
         max 0 (total_lines - lc.h)
 
+let runtime_preview_warning_lines ~width runtime =
+  Runtime_store.raw_preview_warnings runtime
+  |> List.concat_map (fun warning ->
+       Chat_transcript.scrub_secrets_in_text warning
+       |> Chat_transcript.wrap_plain_lines ~width:(max 1 width))
+
 let runtime_detail_max_scroll (m : Model.t) =
   let bp = ui_bp m in
   let br = ui_body_rect m in
@@ -8366,7 +8262,79 @@ let runtime_detail_max_scroll (m : Model.t) =
            ~left_ratio:eff_ratio ~top_ratio bp r)
   in
   match m.runtime.active_tab with
-  | Nav.Runtime_models | Nav.Runtime_job_runs -> 0
+  | Nav.Runtime_quotas_credits ->
+      let left_rect, _ =
+        let left_ratio =
+          Model.effective_split_ratio_for_width ~total_w:body_rect.w ~base:0.46 m
+        in
+        Masc_tui_ui.Layout.adaptive_split_2 ~stack_on_compact:true
+          ~left_ratio ~top_ratio:0.48 bp body_rect
+      in
+      let total =
+        Runtime_store.subscription_window_count m.runtime
+      in
+      let top_sub_h =
+        Masc_tui_ui.Layout.adaptive_list_height ~items:total ~overhead:4
+          ~min_h:5
+          ~max_h:(max 5 (left_rect.h * 52 / 100))
+          ()
+      in
+      let sub_rect =
+        if left_rect.h >= 11 then
+          match
+            Masc_tui_ui.Layout.split_v_bp bp left_rect
+              [ Masc_tui_ui.Layout.Fixed top_sub_h; Masc_tui_ui.Layout.Flex 1 ]
+          with
+          | [ a; _ ] -> a
+          | _ -> left_rect
+        else left_rect
+      in
+      let content = ui_card_inner sub_rect |> ui_pad_content ~bp in
+      if Rect.is_empty content then 0
+      else
+        let vis = content.h in
+        let truncated = total > vis && vis >= 2 in
+        let visible_limit = if truncated then vis - 1 else vis in
+        max 0 (total - visible_limit)
+  | Nav.Runtime_failover_lanes ->
+      let right_rect =
+        detail_rect_for ~left_ratio:0.56 ~top_ratio:0.54 body_rect
+      in
+      let insp_rect =
+        match
+          Masc_tui_ui.Layout.split_v_bp bp right_rect
+            [ Masc_tui_ui.Layout.Ratio 0.52; Masc_tui_ui.Layout.Flex 1 ]
+        with
+        | [ a; _ ] -> a
+        | _ -> right_rect
+      in
+      let insp_inner = ui_card_inner insp_rect in
+      let content = ui_pad_content ~bp insp_inner in
+      if Rect.is_empty insp_inner then 0
+      else if Runtime_store.raw_preview_warnings m.runtime <> [] then
+        if Rect.is_empty content then 0
+        else
+          let lines = runtime_preview_warning_lines ~width:content.w m.runtime in
+          max 0 (List.length lines - content.h)
+      else
+        (match Runtime_store.selected_lane m.runtime with
+         | None -> 0
+         | Some lane when m.infra.show_raw_json ->
+             if Rect.is_empty content then 0
+             else max 0 (4 + List.length lane.runtime_ids - max 1 content.h)
+         | Some lane ->
+             let band_h = if insp_inner.h >= 6 then 2 else 1 in
+             let body_area =
+               Rect.make ~x:insp_inner.x ~y:(insp_inner.y + band_h)
+                 ~w:insp_inner.w ~h:(max 0 (insp_inner.h - band_h))
+               |> ui_pad_content ~bp
+             in
+             if Rect.is_empty body_area then 0
+             else
+               (* gauge (1) + optional spacer (0|1) + divider (1) before slot probes *)
+               let spacer = if body_area.h >= 6 then 1 else 0 in
+               let avail_slot_rows = max 1 (body_area.h - 2 - spacer) in
+               max 0 (List.length lane.runtime_ids - avail_slot_rows))
   | Nav.Runtime_tools_usage -> (
       match m.runtime.tools_subview with
       | Runtime_store.Tools_keeper_skills -> (
@@ -8743,9 +8711,9 @@ let runtime_pane_max_scroll ~pane_index (m : Model.t) =
         | Runtime_store.Tools_catalog_tree
         | Runtime_store.Tools_prompts_presets ->
             runtime_detail_max_scroll m)
-    | Nav.Runtime_models
+    | Nav.Runtime_quotas_credits
     | Nav.Runtime_efficiency_spend
-    | Nav.Runtime_job_runs
+    | Nav.Runtime_failover_lanes
     | Nav.Runtime_connectors
     | Nav.Runtime_addons_browser ->
         runtime_detail_max_scroll m
@@ -8805,7 +8773,8 @@ let clamp_for_pane (m : Model.t) =
               {
                 m with
                 runtime =
-                  Runtime_store.move_selection ~pane_index:eff_pane
+                  Runtime_store.move_selection
+                    ~now_unix:m.freshness.last_wall_unix ~pane_index:eff_pane
                     ~viewport_rows ~max_detail_scroll ~delta:0 rt;
               }
           | Nav.Knowledge ->

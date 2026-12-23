@@ -45,7 +45,7 @@ proofs/keeper_fork	MascKeeperFork	KeeperForkLaws.v	keeper_fork_laws	lib/keeper_s
 proofs/failure_progress	MascFailureProgress	FailureProgressLaws.v	failure_progress_laws	lib/failure_progress_laws	42
 proofs/radio_clock	MascRadioClock	RadioClockLaws.v	radio_clock_laws	lib/radio_clock_laws	35
 proofs/group_membership	MascGroupMembership	GroupMembershipLaws.v	group_membership_laws	lib/group_membership_laws	17
-proofs/outside_text	MascOutsideText	OutsideTextLaws.v	outside_text_laws	lib/outside_text_laws	87
+proofs/outside_text	MascOutsideText	OutsideTextLaws.v	outside_text_laws	lib/outside_text_laws	86
 proofs/quiz_questions	MascQuizQuestions	QuizQuestionLaws.v	quiz_question_laws	lib/quiz_question_laws	4
 proofs/lane_action	MascLaneAction	LaneActionLaws.v	lane_action_laws	lib/lane_action_laws	12
 proofs/lane_host_progress	MascLaneHostProgress	LaneHostProgressLaws.v	lane_host_progress_laws	lib/lane_host_progress_laws	18
@@ -62,7 +62,7 @@ proofs/shadow_comparison	MascShadowComparison	ShadowComparisonLaws.v	shadow_comp
 proofs/record_reading	MascRecordReading	RecordReadingLaws.v	record_reading_laws	lib/record_reading_laws	4
 proofs/radio_recording	MascRadioRecording	RadioRecordingLaws.v	radio_recording_laws	lib/radio_recording_laws	47
 proofs/quiz_course	MascQuizCourse	QuizCourseLaws.v	quiz_course_laws	lib/quiz_course_laws	16
-proofs/slack_turn_admission	MascSlackTurnAdmission	SlackTurnAdmissionLaws.v	slack_turn_admission_laws	lib/keeper	12
+proofs/slack_turn_admission	MascSlackTurnAdmission	SlackTurnAdmissionLaws.v	slack_turn_admission_laws	lib/keeper	13
 proofs/runtime_context	MascRuntimeContext	RuntimeContextLaws.v	runtime_context_laws	lib/runtime	23
 proofs/browser_input	MascBrowserInput	BrowserInputLaws.v	browser_input_laws	lib/browser_input_laws	8
 proofs/browser_opening	MascBrowserOpening	BrowserOpeningLaws.v	browser_opening_laws	lib/browser_opening_laws	6
@@ -76,3 +76,4 @@ proofs/machine_pad	MascMachinePad	MachinePadLaws.v	machine_pad_laws	lib/machine_
 proofs/machine_saves	MascMachineSaves	MachineSavesLaws.v	machine_saves_laws	lib/machine_saves_laws	8
 proofs/dos_saves	MascDosSaves	DosSaveLaws.v	dos_save_laws	lib/dos_save_laws	10
 proofs/msx_play	MascMsxPlay	MsxPlayLaws.v	msx_play_laws	lib/msx_play_laws	7
+proofs/music_timeline	MascMusicTimeline	MusicTimelineLaws.v	music_timeline_laws	lib/music_timeline_laws	15

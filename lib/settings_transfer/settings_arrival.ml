@@ -129,19 +129,19 @@ let section_stays section = Option.fold ~none:false ~some:table_stays section.ta
 let with_tables_of_this_server ~here incoming =
   let stays = List.filter section_stays here in
   let of_table table (section : section) = Option.equal String.equal section.table table in
-  let placed, kept =
-    List.fold_left_map
-      (fun placed (section : section) ->
-        if not (section_stays section)
-        then placed, [ section ]
-        else if List.mem section.table placed
-        then placed, []
-        else section.table :: placed, List.filter (of_table section.table) stays)
-      []
-      incoming
+  let place placed (section : section) =
+    if not (section_stays section)
+    then placed, [ section ]
+    else if List.mem section.table placed
+    then placed, []
+    else section.table :: placed, List.filter (of_table section.table) stays
   in
-  List.concat kept
-  @ List.filter (fun (section : section) -> not (List.mem section.table placed)) stays
+  if List.filter section_stays incoming = stays
+  then incoming
+  else (
+    let placed, kept = List.fold_left_map place [] incoming in
+    List.concat kept
+    @ List.filter (fun (section : section) -> not (List.mem section.table placed)) stays)
 ;;
 
 let top_level content =

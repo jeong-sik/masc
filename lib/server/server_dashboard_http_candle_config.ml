@@ -748,128 +748,44 @@ let redact_toml_lines (lines : string list) : string array =
   Array.of_list redacted
 ;;
 
-(* Deterministic LCS-based line-level unified diff with 3-line context and structural secret redaction *)
+(* Lines are compared as they are written and shown with their secrets masked. *)
 let compute_unified_diff ~before_label ~after_label ~before ~after =
-  let a_lines = fst (Toml_line_editor.split_lines before) in
-  let b_lines = fst (Toml_line_editor.split_lines after) in
-  let a = Array.of_list a_lines in
-  let b = Array.of_list b_lines in
-  let a_red = redact_toml_lines a_lines in
-  let b_red = redact_toml_lines b_lines in
-  let m = Array.length a in
-  let n = Array.length b in
-  (* Trim common prefix and suffix to keep DP table tiny even on 4000-line runtime.toml *)
-  let p = ref 0 in
-  while !p < m && !p < n && String.equal a.(!p) b.(!p) do
-    incr p
-  done;
-  let s = ref 0 in
-  while
-    !s < m - !p
-    && !s < n - !p
-    && String.equal a.(m - 1 - !s) b.(n - 1 - !s)
-  do
-    incr s
-  done;
-  let mm = m - !p - !s in
-  let nn = n - !p - !s in
-  let mid_ops =
-    if mm = 0 && nn = 0
-    then []
-    else if mm * nn > 400_000
-    then
-      (* Fallback for huge unrelated rewrites: delete old mid, insert new mid *)
-      List.init mm (fun k -> `Del (!p + k))
-      @ List.init nn (fun k -> `Add (!p + k))
-    else (
-      let dp = Array.make_matrix (mm + 1) (nn + 1) 0 in
-      for i = mm - 1 downto 0 do
-        for j = nn - 1 downto 0 do
-          if String.equal a.(!p + i) b.(!p + j)
-          then dp.(i).(j) <- dp.(i + 1).(j + 1) + 1
-          else dp.(i).(j) <- Int.max dp.(i + 1).(j) dp.(i).(j + 1)
-        done
-      done;
-      let rec backtrack i j acc =
-        if i = mm && j = nn
-        then List.rev acc
-        else if i < mm && j < nn && String.equal a.(!p + i) b.(!p + j)
-        then backtrack (i + 1) (j + 1) (`Eq (!p + i) :: acc)
-        else if i < mm && (j = nn || dp.(i + 1).(j) >= dp.(i).(j + 1))
-        then backtrack (i + 1) j (`Del (!p + i) :: acc)
-        else backtrack i (j + 1) (`Add (!p + j) :: acc)
-      in
-      backtrack 0 0 [])
-  in
-  let has_changes =
-    List.exists
-      (function
-        | `Add _ | `Del _ -> true
-        | `Eq _ -> false)
-      mid_ops
-  in
-  if not has_changes
-  then "", []
-  else (
-    let ctx = 3 in
-    let ctx_before_start = Int.max 0 (!p - ctx) in
-    let ctx_before =
-      List.init (!p - ctx_before_start) (fun k -> `Eq (ctx_before_start + k))
+  let before = fst (Toml_line_editor.split_lines before) in
+  let after = fst (Toml_line_editor.split_lines after) in
+  match Line_diff.hunks ~before:(Array.of_list before) ~after:(Array.of_list after) with
+  | [], (_ : int), (_ : int) -> "", []
+  | (_ :: _ as hunks), (_ : int), (_ : int) ->
+    let before = redact_toml_lines before in
+    let after = redact_toml_lines after in
+    let shown = function
+      | Line_diff.Context { old_line; new_line = (_ : int); text = (_ : string) } ->
+        " " ^ before.(old_line - 1)
+      | Line_diff.Removed { old_line; text = (_ : string) } -> "-" ^ before.(old_line - 1)
+      | Line_diff.Added { new_line; text = (_ : string) } -> "+" ^ after.(new_line - 1)
     in
-    let ctx_after_len = Int.min ctx !s in
-    let ctx_after =
-      List.init ctx_after_len (fun k -> `Eq (m - !s + k))
-    in
-    let hunk_ops = ctx_before @ mid_ops @ ctx_after in
-    let old_start = ctx_before_start + 1 in
-    let new_start = ctx_before_start + 1 in
-    let old_count =
-      List.fold_left
-        (fun acc op ->
-           match op with
-           | `Eq _ | `Del _ -> acc + 1
-           | `Add _ -> acc)
-        0
-        hunk_ops
-    in
-    let new_count =
-      List.fold_left
-        (fun acc op ->
-           match op with
-           | `Eq _ | `Add _ -> acc + 1
-           | `Del _ -> acc)
-        0
-        hunk_ops
-    in
-    let rendered_lines =
+    let rendered =
       List.map
-        (function
-          | `Eq idx -> " " ^ a_red.(idx)
-          | `Del idx -> "-" ^ a_red.(idx)
-          | `Add idx -> "+" ^ b_red.(idx))
-        hunk_ops
+        (fun ({ old_start; old_count; new_start; new_count; lines } : Line_diff.hunk) ->
+           let header =
+             Printf.sprintf "@@ -%d,%d +%d,%d @@" old_start old_count new_start new_count
+           in
+           let lines = List.map shown lines in
+           ( header :: lines
+           , `Assoc
+               [ "old_start", `Int old_start
+               ; "old_count", `Int old_count
+               ; "new_start", `Int new_start
+               ; "new_count", `Int new_count
+               ; "header", `String header
+               ; "lines", `List (List.map (fun line -> `String line) lines)
+               ] ))
+        hunks
     in
-    let header =
-      Printf.sprintf "@@ -%d,%d +%d,%d @@" old_start old_count new_start new_count
-    in
-    let full_text =
-      String.concat
+    ( String.concat
         "\n"
-        ([ "--- " ^ before_label; "+++ " ^ after_label; header ] @ rendered_lines)
-    in
-    let hunk_json =
-      `Assoc
-        [ "old_start", `Int old_start
-        ; "old_count", `Int old_count
-        ; "new_start", `Int new_start
-        ; "new_count", `Int new_count
-        ; "header", `String header
-        ; "lines", `List (List.map (fun l -> `String l) rendered_lines)
-        ]
-    in
-    full_text, [ hunk_json ])
+        (("--- " ^ before_label) :: ("+++ " ^ after_label) :: List.concat_map fst rendered)
+    , List.map snd rendered )
 ;;
-
 
 let projection_error_result = function
   | Config_schema_projection.Refused msg -> error_result Env.Unauthorized msg

@@ -29,7 +29,9 @@ val check :
     setup, match the saved route to the writer admitted at turn start.
     Capture that concrete sender before calculating the review scope.
     [approval_requested] captures a Slack review when ordinary policy has
-    already asked for a decision even if no Patchbay rule selected it. *)
+    already asked for a decision even if no Patchbay rule selected it.
+    A call that must ask while the accounts cannot be read is [Reject]:
+    whose words the question is about cannot be told. *)
 
 val answerer : review -> Outside_text_laws.answerer
 (** Who may answer. [Asks_judge] when the Gate mode lets the Auto Judge
@@ -48,7 +50,8 @@ val check_reviewer :
 
 val accepts : review -> Outside_text_writer.identity -> bool
 (** Read authority and the writer record again. A changed target, an
-    unrecorded session or any newly arrived writer requires a new decision. *)
+    unrecorded session or a newly arrived writer whose words can ask requires
+    a new decision. A manager who spoke since does not. *)
 
 val gate :
   review ->

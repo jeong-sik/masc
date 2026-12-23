@@ -347,12 +347,21 @@ let lane_addon context ~here_text ~name content =
   in
   let* arrival = Arrival.lane_addon ~here content in
   let base_path = context.config.base_path in
+  let directory = Lane_addon_runtime.configuration_directory context.config in
+  (* The loader tells a Keeper only that a path is not in its workspace. An
+     import is an Admin's, who has to know which package to install. *)
+  let* manifest = Lane_addon_config.source_manifest ~directory arrival.text in
+  let* () =
+    match manifest with
+    | Some path when not (Sys.file_exists path) ->
+      Error ("its package is not on this server: " ^ path)
+    | Some (_ : string) | None -> Ok ()
+  in
   let* (_ : Lane_addon_config.declaration) =
     Lane_addon_config.load_source
       ~packages:(Config_dir_resolver.packages_dir ~base_path)
       ~manifest_scope:(Lane_addon_config.Declared_authority base_path)
-      ~source_path:
-        (Filename.concat (Lane_addon_runtime.configuration_directory context.config) name)
+      ~source_path:(Filename.concat directory name)
       ~source_text:arrival.text
   in
   Ok { arrival; notes = [] }
@@ -696,6 +705,15 @@ let preset context ~name files =
   let* snapshot = Prompt_preset.snapshot_of_files ~name files in
   let* here =
     Capture.preset_here ~config:context.config name |> Result.map_error Capture.error_to_string
+  in
+  let* anothers =
+    Option.fold ~none:(Ok false) ~some:Capture.preset_holds_a_persons_words here
+    |> Result.map_error Capture.error_to_string
+  in
+  let* () =
+    if anothers
+    then Error "the preset of this name here holds the instructions of a person's Keeper"
+    else Ok ()
   in
   let standing =
     match Option.map (Prompt_preset.snapshot_of_files ~name) here with

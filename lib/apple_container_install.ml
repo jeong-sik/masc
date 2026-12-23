@@ -36,30 +36,13 @@ let release_of_json = function
         | _ -> Error Invalid_release)
      | _ -> Error Invalid_release)
   | _ -> Error Invalid_release
-let same_file a b =
-  a.Unix.st_dev = b.Unix.st_dev && a.st_ino = b.st_ino && a.st_kind = b.st_kind
-  && a.st_uid = b.st_uid && a.st_perm = b.st_perm && a.st_size = b.st_size
-  && a.st_mtime = b.st_mtime && a.st_ctime = b.st_ctime
-let file_digest path =
-  try
-    let stat = Unix.lstat path in
-    if stat.Unix.st_kind <> Unix.S_REG || stat.st_uid <> Unix.geteuid () || stat.st_perm land 0o077 <> 0
-    then Error Invalid_file
-    else In_channel.with_open_bin path (fun input ->
-      let opened = Unix.fstat (Unix.descr_of_in_channel input) in
-      if not (same_file opened stat) then Error Invalid_file else
-      let buffer = Bytes.create 65536 in
-      let rec read digest = match In_channel.input input buffer 0 (Bytes.length buffer) with
-        | 0 ->
-          if not (same_file (Unix.fstat (Unix.descr_of_in_channel input)) opened)
-             || not (same_file (Unix.lstat path) opened) then Error Invalid_file
-          else Ok (Agent_core_sha256.(to_hex (get digest)), opened.st_size)
-        | count -> read (Agent_core_sha256.feed_string digest (Bytes.sub_string buffer 0 count)) in
-      read Agent_core_sha256.empty)
-  with Sys_error _ | Unix.Unix_error _ -> Error Invalid_file
+let verify_digest ~path ~sha256 ~size =
+  Installer_file.verify ~path ~sha256 ~size
+  |> Result.map_error (function
+       | Installer_file.Unreadable -> Invalid_file
+       | Installer_file.Other_bytes -> Digest_mismatch)
 let verify_file ~run ~sha256 ~size ~path =
-  let* digest,actual_size = file_digest path in
-  if digest <> sha256 || actual_size <> size then Error Digest_mismatch else
+  let* () = verify_digest ~path ~sha256 ~size in
   (* Absolute system tools are intentional: a PATH shim must not attest its own
      package. Locale is fixed because pkgutil exposes certificate text, not JSON. *)
   let* signature = run ["/usr/bin/env";"LC_ALL=C";"/usr/sbin/pkgutil";"--check-signature";path]
@@ -109,27 +92,20 @@ let install_staged ~temp_dir ~run ~source ~sha256 ~size =
     || not (String.for_all (function '0'..'9'|'a'..'f' -> true | _ -> false) sha256)
   then Error Invalid_release
   else try
-    (* macOS's root-owned sticky system directory is intentional. Inherited
-       TMPDIR can be owned by the invoking user and must not contain this copy. *)
     let path, output = Filename.open_temp_file ~temp_dir ~perms:0o600
       "masc-root-apple-container-" ".pkg" in
     Fun.protect ~finally:(fun () -> close_out_noerr output;
       try Sys.remove path with Sys_error _ -> ()) (fun () ->
-      In_channel.with_open_bin source (fun input ->
-        let buffer = Bytes.create 65536 in
-        let rec copy remaining =
-          let count = In_channel.input input buffer 0 (min (Bytes.length buffer) remaining) in
-          if count = 0 then () else (output_bytes output (Bytes.sub buffer 0 count); copy (remaining-count)) in
-        copy size;
-        if In_channel.input_char input <> None then raise (Sys_error "package exceeds declared size"));
+      Installer_file.copy ~source output ~size;
       close_out output;
       let* () = verify_file ~run ~sha256 ~size ~path in
       run ["/usr/sbin/installer";"-pkg";path;"-target";"/"]
       |> Result.map (fun _ -> ()) |> Result.map_error (fun () -> Installer_failed))
   with Sys_error _ | Unix.Unix_error _ -> Error Invalid_file
 let install_privileged ~run ~source ~sha256 ~size =
-  if Unix.geteuid () <> 0 then Error Installer_failed
-  else install_staged ~temp_dir:"/private/tmp" ~run ~source ~sha256 ~size
+  match Installer_file.root_staging_directory () with
+  | None -> Error Installer_failed
+  | Some temp_dir -> install_staged ~temp_dir ~run ~source ~sha256 ~size
 module For_testing = struct
   let install_staged = install_staged
 end

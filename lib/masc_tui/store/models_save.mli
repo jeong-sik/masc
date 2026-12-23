@@ -11,14 +11,35 @@
     - A change that was not saved stays with its reason until the person sends
       it again, lets it go or does something else. What was asked for after it
       is saved then. A job that leaves the default order does so without the
-      models that cannot do its work, and that is said once it is saved. *)
+      models that cannot do its work, and that is said once it is saved.
+    - An account writes over nothing, so nobody is asked before it is sent
+      again: a file that changed is read first. When it is not connected the
+      caller puts it down at once, because its window has all that was
+      written, and a key with it. *)
 
 open Masc_tui_core
 open Masc_tui_protocol
 open Wire_models_answer
 
+type joining = {
+  connection : Wire_models_write.connection;
+  label : string;  (** Of what is connected, as the window called it. *)
+  suggested : Wire_model_connections.suggestion option;
+      (** What to call on it. It makes {!Models_edit.begun_with} in the same
+          save. *)
+}
+(** An account to connect. *)
+
+type joined = {
+  account : string;
+  places : places;
+  began : bool;  (** The first order was made with it. *)
+}
+(** An account that was connected, and what calls it. *)
+
 type action =
   | Change of Models_edit.t
+  | Connect of joining
   | Take_back  (** The last save. *)
   | Read_file  (** Has the server read the file that changed outside MASC. *)
 
@@ -57,8 +78,12 @@ type progress =
   | Quiet
   | Sending of sent
   | Rereading of sent  (** The server said the settings moved on. *)
-  | Settling of { action : action; on : string; saved_as : string }
-      (** Saved. The settings that have it are being read. *)
+  | Settling of {
+      action : action;
+      on : string;
+      saved_as : string;
+      joined : joined option;  (** The account a [Connect] made. *)
+    }  (** Saved. The settings that have it are being read. *)
   | Stopped of { action : action; why : why }
 
 type undo = {
@@ -106,12 +131,21 @@ val read_failed : t -> t
 val lost : reason:Say.t -> t -> t
 (** The connection the last request went out on is gone. *)
 
+val put_down : t -> t
+(** Gives up what stopped. What waits goes on when the settings are read. *)
+
+val resume : Wire_models.t -> t -> t * request list
+(** Goes on with what waits, unless something is on its way or stopped. *)
+
 val go_on : Wire_models.t -> t -> t * request list
 (** Sends what stopped once more, where that can help, or reads the settings to see
     whether it was saved. *)
 
 val let_go : Wire_models.t -> t -> t * request list
 (** Gives up what stopped, and goes on with what waits. *)
+
+val afresh : action -> action
+(** As the person asked for it: a change is {!Models_edit.afresh}. *)
 
 val unsaved : t -> action list
 (** What can still be refused: the change that is out or stopped, and what

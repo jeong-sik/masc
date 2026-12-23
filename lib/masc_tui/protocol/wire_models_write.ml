@@ -10,6 +10,11 @@ type replacement = {
   drops_request : bool;
 }
 
+type lone_step =
+  | In_an_order of { order : string; step : int }
+  | In_a_job of { job : string; step : int }
+  | In_a_seat of media_seat
+
 type setting =
   | Rename_order of { order : string; name : string }
   | Set_default of { order : string }
@@ -20,11 +25,14 @@ type setting =
       model : string;
       max_context : int;
       tools_support : bool option;
+      efforts : effort list option;
+      images_support : bool option;
     }
   | Forget_model of { service : string; model : string }
   | Enable_account of { account : string; enabled : bool }
   | Label_account of { account : string; label : string }
   | Limit_account of { account : string; max_concurrent : int option }
+  | Disconnect_account of { account : string; with_steps : lone_step list }
   | Enable_job of { job : string; enabled : bool }
   | Limit_job of { job : string; max_output_tokens : int option }
 
@@ -48,9 +56,30 @@ type change =
 
 type owner = In_order of string | In_job of string | In_seat of media_seat
 type undo = Yojson.Safe.t list
-type changes = Edit of change list | Undo of undo
 
-let path = "/api/v1/runtime/models"
+type way_in =
+  | Own_login
+  | Kept_login of string
+  | Finished_login of string
+  | Variable of string
+  | Pasted_key of string
+  | Nothing_asked
+
+type target =
+  | Of_service of { service : string; way_in : way_in }
+  | At_address of { address : string; key : string option; label : string }
+
+type first_call = { order : string; model : string; effort : effort option }
+type connection = { target : target; call : first_call option }
+
+type changes =
+  | Edit of change list
+  | Undo of undo
+  | Connect of { account : connection; along : change list }
+
+let path = function
+  | Edit _ | Undo _ -> "/api/v1/runtime/models"
+  | Connect _ -> "/api/v1/runtime/models/accounts"
 
 let text value : Yojson.Safe.t = `String value
 let texts values : Yojson.Safe.t = `List (List.map text values)
@@ -107,7 +136,13 @@ let seat_of_token token =
 let named name entries = fields (always "change" (text name) :: entries)
 let int value : Yojson.Safe.t = `Int value
 let bool value : Yojson.Safe.t = `Bool value
-let steps specs : Yojson.Safe.t = `List (List.map spec_json specs)
+let steps_json specs : Yojson.Safe.t = `List (List.map spec_json specs)
+
+let lone_step_json = function
+  | In_an_order { order; step } ->
+      fields [ always "order" (text order); always "step" (int step) ]
+  | In_a_job { job; step } -> fields [ always "job" (text job); always "step" (int step) ]
+  | In_a_seat seat -> fields [ always "seat" (text (seat_token seat)) ]
 
 let setting_json = function
   | Rename_order { order; name } ->
@@ -116,13 +151,16 @@ let setting_json = function
   | Set_spare { order } -> named "set_spare" [ always "order" (or_null text order) ]
   | Set_context_cap { tokens } ->
       named "set_context_cap" [ always "tokens" (or_null int tokens) ]
-  | Describe_model { service; model; max_context; tools_support } ->
+  | Describe_model
+      { service; model; max_context; tools_support; efforts; images_support } ->
       named "describe_model"
         [
           always "service" (text service);
           always "model" (text model);
           always "max_context" (int max_context);
           given "tools_support" bool tools_support;
+          given "efforts" (fun efforts -> `List (List.map effort_json efforts)) efforts;
+          given "images_support" bool images_support;
         ]
   | Forget_model { service; model } ->
       named "forget_model"
@@ -139,6 +177,12 @@ let setting_json = function
           always "account" (text account);
           always "max_concurrent" (or_null int max_concurrent);
         ]
+  | Disconnect_account { account; with_steps } ->
+      named "disconnect_account"
+        [
+          always "account" (text account);
+          always "with_steps" (`List (List.map lone_step_json with_steps));
+        ]
   | Enable_job { job; enabled } ->
       named "set_job" [ always "job" (text job); always "enabled" (bool enabled) ]
   | Limit_job { job; max_output_tokens } ->
@@ -150,11 +194,11 @@ let setting_json = function
 
 let change_json = function
   | Setting setting -> setting_json setting
-  | Set_order { order; steps = specs; max_context } ->
+  | Set_order { order; steps; max_context } ->
       named "set_order"
         [
           always "order" (text order);
-          always "steps" (steps specs);
+          always "steps" (steps_json steps);
           always "max_context" (or_null int max_context);
         ]
   | Remove_order { order } -> named "remove_order" [ always "order" (text order) ]
@@ -175,8 +219,9 @@ let change_json = function
           always "accounts" (texts accounts);
           always "start" (text (start_token start));
         ]
-  | Set_job_steps { job; steps = specs } ->
-      named "set_job" [ always "job" (text job); always "steps" (or_null steps specs) ]
+  | Set_job_steps { job; steps } ->
+      named "set_job"
+        [ always "job" (text job); always "steps" (or_null steps_json steps) ]
   | Set_media { seat; step } ->
       named "set_media"
         [
@@ -187,11 +232,47 @@ let change_json = function
 let undo_of_answer changes = changes
 let takes_nothing_back undo = undo = []
 
-let body ~expected_revision changes : Yojson.Safe.t =
-  let changes =
+let way_in_json way_in =
+  fields
+    [
+      (match way_in with
+       | Own_login -> always "own_login" (bool true)
+       | Kept_login id -> always "kept_login" (text id)
+       | Finished_login id -> always "login" (text id)
+       | Variable name -> always "variable" (text name)
+       | Pasted_key key -> always "key" (text key)
+       | Nothing_asked -> None);
+    ]
+
+let target_fields = function
+  | Of_service { service; way_in } ->
+      [ always "service" (text service); always "with" (way_in_json way_in) ]
+  | At_address { address; key; label } ->
+      [
+        always "with"
+          (fields [ always "address" (text address); always "key" (or_null text key) ]);
+        always "label" (text label);
+      ]
+
+let first_call_json ({ order; model; effort } : first_call) =
+  fields
+    [
+      always "order" (text order);
+      always "model" (text model);
+      given "effort" effort_json effort;
+    ]
+
+let connection_fields { target; call } =
+  target_fields target @ [ given "call" first_call_json call ]
+
+let body ~expected_revision changes =
+  let changed changes = always "changes" (`List (List.map change_json changes)) in
+  let what =
     match changes with
-    | Edit changes -> List.map change_json changes
-    | Undo undo -> undo
+    | Edit changes -> [ changed changes ]
+    | Undo undo -> [ always "changes" (`List undo) ]
+    | Connect { account; along = [] } -> connection_fields account
+    | Connect { account; along = _ :: _ as along } ->
+        [ always "accounts" (`List [ fields (connection_fields account) ]); changed along ]
   in
-  `Assoc
-    [ ("expected_revision", text expected_revision); ("changes", `List changes) ]
+  fields (always "expected_revision" (text expected_revision) :: what)

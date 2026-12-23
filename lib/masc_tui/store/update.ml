@@ -24,6 +24,7 @@ let has_explicit_sync_streams cmds =
       | Cmd.Copy_clipboard _
       | Cmd.Render_memory_diagram _
       | Cmd.Cancel_memory_diagram
+      | Cmd.Hang_up_models
       | Cmd.Fetch_artifact_and_copy _
       | Cmd.Export_artifact _
       | Cmd.Upload_attachment_file _
@@ -724,6 +725,9 @@ let step_raw ~now (m : Model.t) = function
           Runtime_store.mark_setup_login_input_ready true m.runtime
         in
         ({ m with runtime }, [])
+  | Msg.Models_told { epoch; attempt; news } ->
+      if not (Epoch.is_current ~current:m.epoch ~reply:epoch) then (m, [])
+      else Update_models.told ~now ~attempt news m
   | Msg.Attachment_uploaded { epoch; target; filename; result } ->
       if not (Epoch.is_current ~current:m.epoch ~reply:epoch) then (m, [])
       else
@@ -1464,6 +1468,7 @@ let arrival_of_msg : Msg.t -> Typing_guard.arrival = function
   | Msg.Github_login_done _
   | Msg.Setup_login_output _
   | Msg.Setup_login_input_ready _
+  | Msg.Models_told _
   | Msg.Attachment_uploaded _
   | Msg.Inspector_image_fetched _ ->
       Typing_guard.Machine

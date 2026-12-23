@@ -1,4 +1,4 @@
-(** Agent: structured concurrency agent with hooks, tools, and handoffs.
+(** Agent: structured concurrency agent with hooks and tools.
 
     {b type t is abstract.}  Use accessor functions below to inspect
     agent state.  Direct record field access is restricted to
@@ -417,7 +417,7 @@ val retire_uncollected_turn
     OnStop again. A mismatched terminal checkpoint or a persisted tool invocation
     refuses that terminal recovery.
 
-    The same optional value is accepted by regular, streaming, handoff,
+    The same optional value is accepted by regular, streaming,
     single-turn, and [Advanced] run entry points; no parallel durable run
     surface is introduced. One store and directory must be used for exactly one
     API call. A cooperative [Yielded] return is a successful terminal boundary
@@ -792,33 +792,6 @@ type input_response_error = Agent_types.input_response_error =
 val provide_input
   : t -> Agent_input_request.pending -> Hooks.elicitation_response
   -> (unit, input_response_error) result
-
-(** {1 Handoff} *)
-
-(** Run on the caller's continuation. Handoff targets are available only
-    to this invocation. They cannot replace an eager or deferred tool.
-    Input waits, execution history and lifecycle remain on the caller.
-    After [InputRequired], answer on this agent with {!provide_input}.
-    Continuing with {!run_turn_stream} does not restore the targets.
-    To offer handoffs on a new input, pass the targets again to
-    [run_with_handoffs] or [run_with_handoffs_blocks]. *)
-val run_with_handoffs
-  :  sw:Eio.Switch.t
-  -> ?clock:_ Eio.Time.clock
-  -> ?execution_store:execution_store
-  -> t
-  -> targets:Handoff.handoff_target list
-  -> string
-  -> (Types.api_response, Error.t) result
-
-val run_with_handoffs_blocks
-  :  sw:Eio.Switch.t
-  -> ?clock:_ Eio.Time.clock
-  -> ?execution_store:execution_store
-  -> t
-  -> targets:Handoff.handoff_target list
-  -> Types.content_block list
-  -> (Types.api_response, Error.t) result
 
 (** {1 Checkpoint / Resume} *)
 

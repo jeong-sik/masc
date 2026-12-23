@@ -1,6 +1,4 @@
 
-val existsb : ('a1 -> bool) -> 'a1 list -> bool
-
 val filter : ('a1 -> bool) -> 'a1 list -> 'a1 list
 
 type status =
@@ -97,22 +95,6 @@ module Slot :
     ('a1 -> 'a1 -> bool) -> 'a1 option -> 'a1 command -> 'a1 option * bool
  end
 
-module Handoff :
- sig
-  type 'name decision =
-  | Available
-  | Empty
-  | Duplicate of 'name
-  | Conflict of 'name
-
-  val check :
-    ('a1 -> 'a1 -> bool) -> 'a1 -> ('a1 -> bool) -> 'a1 list -> 'a1 list ->
-    'a1 decision
-
-  val validate :
-    ('a1 -> 'a1 -> bool) -> 'a1 -> ('a1 -> bool) -> 'a1 list -> 'a1 decision
- end
-
 module Fork :
  sig
   val evidence :
@@ -127,7 +109,6 @@ module Authority :
   type use =
   | Pipeline
   | Reply
-  | Delegate
 
   val permitted :
     ('a1 -> 'a1 -> bool) -> use -> 'a1 option -> 'a1 option -> bool

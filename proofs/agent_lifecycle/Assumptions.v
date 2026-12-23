@@ -67,11 +67,6 @@ Print Assumptions Slot.leave_iff.
 Print Assumptions Slot.exact_release.
 Print Assumptions Slot.held_until_release.
 Print Assumptions Slot.next_call_after_release.
-Print Assumptions Handoff.seen_iff.
-Print Assumptions Handoff.admissible_cons.
-Print Assumptions Handoff.check_iff.
-Print Assumptions Handoff.available_iff.
-Print Assumptions Handoff.reserved_excluded.
 Print Assumptions Fork.fresh.
 Print Assumptions Fork.evidence_iff.
 Print Assumptions Fork.during_save.

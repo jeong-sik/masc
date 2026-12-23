@@ -142,8 +142,6 @@ let emit_native_event_log (evt : Agent_core.Event_bus.event) (json : Yojson.Safe
      enumerated explicitly so adding a new [Agent_core.Event_bus.payload]
      variant fails the build instead of silently dropping the log line. *)
   | Agent_core.Event_bus.AgentFailed _
-  | Agent_core.Event_bus.HandoffRequested _
-  | Agent_core.Event_bus.HandoffCompleted _
   | Agent_core.Event_bus.ElicitationCompleted _
   | Agent_core.Event_bus.InferenceTelemetry _
   | Agent_core.Event_bus.Custom _ -> ()
@@ -430,24 +428,6 @@ let native_event_to_json (evt : Agent_core.Event_bus.event) : Yojson.Safe.t opti
         ]
     in
     Some (wrap ~event_type:"turn_ready" ~payload ~agent_name ~turn ())
-  | Agent_core.Event_bus.HandoffRequested { from_agent; to_agent; reason } ->
-    let payload =
-      `Assoc
-        [ "from_agent", `String from_agent
-        ; "to_agent", `String to_agent
-        ; "reason", `String reason
-        ]
-    in
-    Some (wrap ~event_type:"handoff_requested" ~payload ~agent_name:from_agent ())
-  | Agent_core.Event_bus.HandoffCompleted { from_agent; to_agent; elapsed } ->
-    let payload =
-      `Assoc
-        [ "from_agent", `String from_agent
-        ; "to_agent", `String to_agent
-        ; "elapsed_s", `Float elapsed
-        ]
-    in
-    Some (wrap ~event_type:"handoff_completed" ~payload ~agent_name:from_agent ())
   | Agent_core.Event_bus.ElicitationCompleted _ -> None (* Internal; no SSE relay needed *)
   | Agent_core.Event_bus.Custom (name, payload) ->
     let event_type = public_custom_event_type name in
@@ -625,8 +605,6 @@ let event_agent_name (evt : Agent_core.Event_bus.event) =
   | Agent_core.Event_bus.TurnStarted { agent_name; _ }
   | Agent_core.Event_bus.TurnCompleted { agent_name; _ }
   | Agent_core.Event_bus.TurnReady { agent_name; _ } -> Some agent_name
-  | Agent_core.Event_bus.HandoffRequested { from_agent; _ }
-  | Agent_core.Event_bus.HandoffCompleted { from_agent; _ } -> Some from_agent
   | Agent_core.Event_bus.Custom (_, payload) -> payload_agent_name payload
   | Agent_core.Event_bus.ElicitationCompleted _
   | Agent_core.Event_bus.InferenceTelemetry _ -> None
@@ -946,8 +924,7 @@ let start_impl ~before_prepare ~interval_s ~sw ~clock ~(config : Workspace.confi
              | Agent_core.Event_bus.AgentFailed _ | Agent_core.Event_bus.AgentCancelled _
              | Agent_core.Event_bus.ToolCalled _
              | Agent_core.Event_bus.TurnStarted _ | Agent_core.Event_bus.TurnReady _
-             | Agent_core.Event_bus.TurnCompleted _ | Agent_core.Event_bus.HandoffRequested _
-             | Agent_core.Event_bus.HandoffCompleted _ | Agent_core.Event_bus.ElicitationCompleted _
+             | Agent_core.Event_bus.TurnCompleted _ | Agent_core.Event_bus.ElicitationCompleted _
              | Agent_core.Event_bus.ToolApprovalCompleted _
              | Agent_core.Event_bus.InferenceTelemetry _ | Agent_core.Event_bus.Custom (_, _) -> None) events |> List.sort_uniq compare_activity in
            List.iter (fun activity -> Lane_addon_runtime.notify_activity ~config ~activity) activities;

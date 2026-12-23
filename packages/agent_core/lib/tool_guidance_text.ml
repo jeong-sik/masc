@@ -3,8 +3,7 @@
     agent_core is config-free by layering: it cannot read
     [config/prompts/agent_core.md] itself. The host (MASC prompt init)
     installs render callbacks here during startup; {!current} returns the last
-    installed callbacks. Tool constructors snapshot descriptions into their
-    schemas, so later overrides affect newly constructed tools.
+    installed callbacks.
 
     The defaults are the last-resort copy of the same sentences so that
     agent_core's own tests and standalone consumers behave identically
@@ -18,8 +17,6 @@ type t =
   ; unknown_tool_extra_characters : prefix:string -> string
   ; unknown_tool_not_bare_with_closest : name:string -> string
   ; unknown_tool_not_bare : unit -> string
-  ; handoff_description : name:string -> description:string -> string
-  ; handoff_prompt_param_description : unit -> string
   }
 
 let defaults =
@@ -46,9 +43,6 @@ let defaults =
       (fun () ->
         "The name is not a bare identifier; send the registered tool name alone and put \
          arguments in the input object.")
-  ; handoff_description =
-      (fun ~name ~description -> Printf.sprintf "Hand off to %s: %s" name description)
-  ; handoff_prompt_param_description = (fun () -> "Instructions for the sub-agent")
   }
 ;;
 

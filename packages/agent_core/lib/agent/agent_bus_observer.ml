@@ -21,7 +21,6 @@ let create ~publish scope =
         (Tool_contract.Invocation.occurrence invocation)
     | ToolCalled _ | TurnStarted _ | TurnReady _ | TurnCompleted _ | InferenceTelemetry _ -> true
     | AgentStarted _ | AgentCompleted _ | AgentYielded _ | AgentInputRequired _ | AgentFailed _ | AgentCancelled _
-    | HandoffRequested _ | HandoffCompleted _
     | ElicitationCompleted _ | ToolApprovalCompleted _ | Custom _ -> false in
   (* One start cursor for this live subscription, never reset by child entry.
      Explicit durable catch-up belongs to the public projection reader. *)

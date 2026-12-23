@@ -43,7 +43,7 @@ let with_workspace f =
       let ledger = Dated_jsonl.Store.dir location in
       let store = Dated_jsonl.open_store location in
       Eio.Switch.on_release sw (fun () ->
-        Dated_jsonl.prepare_for_directory_removal store;
+        Dated_jsonl.close store;
         Keeper_tool_call_index.forget_for_ledger ~ledger_dir:ledger;
         remove_tree base);
       f env sw state config store))

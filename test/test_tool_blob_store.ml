@@ -1937,7 +1937,7 @@ let test_maintenance_skips_open_tool_call_read_index_and_wal_sidecars () =
         ~finally:(fun () ->
           (match Masc.Keeper_tool_call_log.store () with
            | Some ledger_store ->
-             Dated_jsonl.prepare_for_directory_removal ledger_store
+             Dated_jsonl.close ledger_store
            | None -> ());
           Masc.Keeper_tool_call_log.reset_for_testing ();
           Keeper_tool_call_index.forget_for_ledger ~ledger_dir)

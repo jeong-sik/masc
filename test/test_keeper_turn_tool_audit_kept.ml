@@ -71,7 +71,7 @@ let remove_day_files config =
     | Ok paths -> paths
     | Error error -> fail (Dated_jsonl.read_error_to_string error)
   in
-  Dated_jsonl.prepare_for_directory_removal store;
+  Dated_jsonl.close store;
   List.iter
     (fun month ->
        List.iter Sys.remove (listed (Dated_jsonl.day_file_paths_newest_first_result month)))

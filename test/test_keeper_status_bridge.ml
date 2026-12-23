@@ -371,10 +371,11 @@ let test_tool_audit_observes_same_count_rotation_and_pruning () =
         | Error error -> Alcotest.fail (Dated_jsonl.read_error_to_string error) in
       Keeper_metrics_storage.append storage (row "old");
       Keeper_metrics_storage.append storage (row "mid");
-      Alcotest.(check int) "two rows before pruning" 2 (Dated_jsonl.count_entries store);
+      let kept_rows () = List.length (Dated_jsonl.read_recent store 10) in
+      Alcotest.(check int) "two rows before pruning" 2 (kept_rows ());
       Alcotest.(check (list string)) "initial latest Turn" ["mid"] (latest ());
       Keeper_metrics_storage.append storage (row "new");
-      Alcotest.(check int) "rotation and pruning keep two rows" 2 (Dated_jsonl.count_entries store);
+      Alcotest.(check int) "rotation and pruning keep two rows" 2 (kept_rows ());
       Alcotest.(check (list string)) "the latest retained Turn changed despite equal count"
         ["new"] (latest ());
       Dated_jsonl.close store)
@@ -424,7 +425,7 @@ let test_a_recreated_keeper_is_read_from_its_own_files () =
         "initial Keeper audit"
         [ "old_tool" ]
         (latest_tool_names ());
-      Dated_jsonl.prepare_for_directory_removal store;
+      Dated_jsonl.close store;
       Fs_compat.remove_tree
         (Keeper_types_support.keeper_metrics_dir config keeper_name);
       Dated_jsonl.directories_removed ();

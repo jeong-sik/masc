@@ -22,25 +22,6 @@ val jsonl_append_only_successor : Unix.stats -> Unix.stats -> bool
 
 val jsonl_appended_since : string -> prior:Unix.stats -> Unix.stats -> bool
 
-type 'a appended_read =
-  | Append_missing
-  | Append_changed
-  | Append_read of
-      { stats : Unix.stats
-      ; from : int
-      ; boundary : int
-      ; value : 'a
-      }
-
-val fold_appended_lines_observed
-  :  path:string
-  -> from:int
-  -> init:'acc
-  -> f:('acc -> string -> 'acc)
-  -> 'acc appended_read
-
-val count_complete_lines_snapshot : string -> int * int
-
 val fold_jsonl_lines :
   init:'a -> f:('a -> line_no:int -> Yojson.Safe.t -> 'a) -> string -> 'a
 

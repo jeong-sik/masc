@@ -490,7 +490,7 @@ let test_the_newest_answered_front_is_read_past =
     }
   in
   let records = Keeper_types_support.keeper_turn_record_store world.config keeper_name in
-  Eio.Switch.on_release world.sw (fun () -> Dated_jsonl.prepare_for_directory_removal records);
+  Eio.Switch.on_release world.sw (fun () -> Dated_jsonl.close records);
   Dated_jsonl.append records (Turn_record.to_json answered);
   (match Reach.read ~config:world.config ~keeper_name ~trace_id with
    | Reach.Back_to { message; place = Reach.Answered_front } ->

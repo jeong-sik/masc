@@ -1055,7 +1055,7 @@ let purge_keeper_artifacts config ~keeper_name ~remove_configuration context =
          | Some path ->
            (match artifact with
             | Keeper_metrics_store_artifact ->
-              Dated_jsonl.prepare_for_directory_removal
+              Dated_jsonl.close
                 (Keeper_types_support.keeper_metrics_store
                    config
                    keeper_name)

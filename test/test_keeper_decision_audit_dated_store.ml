@@ -100,7 +100,8 @@ let test_flushed_records_are_store_readable () =
   done;
   Audit.flush_if_needed ~base_path ~keeper_name;
   let store = Dated_jsonl.open_store (audit_location ~base_path ~keeper_name) in
-  check int "every buffered record is readable back" 12 (Dated_jsonl.count_entries store)
+  check int "every buffered record is readable back" 12
+    (List.length (Dated_jsonl.read_recent store 100))
 ;;
 
 (* Appends that land while a flush batch is yielding through

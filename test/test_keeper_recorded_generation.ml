@@ -261,7 +261,7 @@ let write ~sw config ~keeper_name events =
           (Keeper_turn_log_recorder.not_recorded_to_string
              (Keeper_turn_log_recorder.Not_appended error))));
   let records = Keeper_types_support.keeper_turn_record_store config keeper_name in
-  Eio.Switch.on_release sw (fun () -> Dated_jsonl.prepare_for_directory_removal records);
+  Eio.Switch.on_release sw (fun () -> Dated_jsonl.close records);
   List.iter
     (function
       | Turn ({ record = Some observed; _ } as turn) ->

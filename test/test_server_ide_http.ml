@@ -562,7 +562,7 @@ let test_repository_activity_covers_all_writers () =
     let store = match Masc.Keeper_tool_call_log.store () with
       | Some store -> store | None -> fail "tool-call store was not initialized" in
     Fun.protect ~finally:(fun () ->
-      Dated_jsonl.prepare_for_directory_removal store;
+      Dated_jsonl.close store;
       Masc.Keeper_tool_call_log.reset_for_testing ()) (fun () ->
     let append ~keeper ~repo ~input = Dated_jsonl.append store
       (`Assoc ["ts", `Float (Unix.gettimeofday ()); "keeper", `String keeper;
@@ -616,7 +616,7 @@ let test_repository_activity_reads_the_recorded_attribution () =
     let store = match Masc.Keeper_tool_call_log.store () with
       | Some store -> store | None -> fail "tool-call store was not initialized" in
     Fun.protect ~finally:(fun () ->
-      Dated_jsonl.prepare_for_directory_removal store;
+      Dated_jsonl.close store;
       Masc.Keeper_tool_call_log.reset_for_testing ()) (fun () ->
     let append ~keeper ~target_path ~codebase =
       Dated_jsonl.append store
@@ -657,7 +657,7 @@ let test_repository_activity_needs_no_canonical_remote () =
     let store = match Masc.Keeper_tool_call_log.store () with
       | Some store -> store | None -> fail "tool-call store was not initialized" in
     Fun.protect ~finally:(fun () ->
-      Dated_jsonl.prepare_for_directory_removal store;
+      Dated_jsonl.close store;
       Masc.Keeper_tool_call_log.reset_for_testing ()) (fun () ->
     Dated_jsonl.append store
       (`Assoc ["ts", `Float (Unix.gettimeofday ()); "keeper", `String "writer";

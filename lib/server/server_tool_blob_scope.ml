@@ -246,10 +246,11 @@ let workspace =
          selections. Its Task ID is not a blob reference. *)
     ; no_reference "current_task"
     ; no_reference Task.Planning_eio.trash_dirname
-    ; no_reference Dated_jsonl.count_cache_filename
       (* Nothing writes this cache any more; a workspace from before still
          holds the file. *)
     ; no_reference "trajectory-summary-cache.json"
+      (* Nor the line counts of the dated stores. *)
+    ; no_reference "dated-jsonl-count-cache.json"
       (* Nor these copies of the tool-call rows. *)
     ; no_reference "tool_usage"
     ; no_reference Server_mcp_transport_http_session.sessions_filename

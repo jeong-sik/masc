@@ -135,15 +135,18 @@ let environment_credential_names = provider_switches @ credentials_before_login
 let switch_on value =
   List.mem (String.lowercase_ascii (String.trim value)) [ "1"; "true"; "yes"; "on" ]
 
-let runs_on_environment_credential account =
+let environment_credential account =
   match selected_account account with
-  | Error _ -> false
+  | Error _ -> None
   | Ok selected ->
     let set test name = match Runtime_official_account.environment_value selected name with
       | Some value -> test value | None -> false in
-    List.exists (set switch_on) provider_switches
-    || List.exists (set (fun value -> value <> "")) credentials_before_login
+    (match List.find_opt (set switch_on) provider_switches with
+     | Some _ as switch -> switch
+     | None -> List.find_opt (set (fun value -> value <> "")) credentials_before_login)
 ;;
+
+let runs_on_environment_credential account = Option.is_some (environment_credential account)
 
 (* HTTP 401 is the provider not taking the credential of a request. A child
    of an account that runs on a key of a file has that key as its one

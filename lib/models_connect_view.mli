@@ -3,7 +3,9 @@
     computer already has, and every service an account can be connected to. *)
 
 type source =
-  | Own_login  (** The login the client keeps for whoever runs the server. *)
+  | Own_login of string option
+    (** The login the client keeps for whoever runs the server, or the variable
+        of its environment whose credential it uses before that login. *)
   | Kept_login of string
     (** One made through masc that no account uses, by its account id. *)
   | Environment of string  (** The variable the key is in. *)
@@ -19,6 +21,7 @@ type found =
     (** The account of the file that gets in this way. Without one, one press
         connects it. *)
   ; login : Runtime_account_email.t option
+    (** A client that runs on a key says nobody's name. *)
   ; same_login_as : string list
     (** The other accounts of the file signed in as the same person. *)
   }

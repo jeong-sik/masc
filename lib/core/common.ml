@@ -103,6 +103,12 @@ let seeds_into_fresh_config_root rel =
 let masc_dir_from_base_path ~base_path =
   Filename.concat base_path masc_dirname
 
+let rec base_path_of_masc_subdir dir =
+  let parent = Filename.dirname dir in
+  if String.equal (Filename.basename dir) masc_dirname then Some parent
+  else if String.equal parent dir then None
+  else base_path_of_masc_subdir parent
+
 (* Keeper OUTPUT dir for callers holding only [base_path]. Low-level on
    purpose: [Workspace.keepers_runtime_dir] cannot be called from
    workspace-internal or accountability modules without a dependency cycle,

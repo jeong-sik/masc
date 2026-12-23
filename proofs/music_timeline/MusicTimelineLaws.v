@@ -229,6 +229,10 @@ Definition place_ok {lane} (p : plan lane) (s : place lane) : Prop :=
 
 (** ---- Finding is right ---- *)
 
+Local Arguments full_speed : simpl never.
+Local Arguments Nat.div : simpl never.
+Local Arguments Nat.modulo : simpl never.
+
 Lemma splits_same : forall t n w r r',
   splits t n w r -> splits t n w r' -> r = r'.
 Proof.
@@ -318,10 +322,6 @@ Proof.
   split; [| split; [exact Hrest | apply first_from_splits; exact Hp]].
   destruct Hp as (_ & Hon & _). exact (Hon _ _ _ E).
 Qed.
-
-Lemma splits_next : forall t n w r,
-  splits t n (S w) r -> splits t n (if true then S w else w) r.
-Proof. intros t n w r H. exact H. Qed.
 
 Theorem move_keeps_the_place : forall lane (p : plan lane) s s',
   plan_ok p -> place_ok p s -> move p s (due p s) = Some s' -> place_ok p s'.
@@ -426,9 +426,9 @@ Proof.
   intros lane p s j there Hn (_ & Hj) Hw. unfold due. rewrite Hn.
   destruct (waiting s); [| reflexivity].
   destruct (count p (on s) - j) as [| left] eqn:E; [reflexivity |].
-  simpl. destruct (Nat.ltb_spec (time p (on s) j) (S (whole s))) as [H | H];
-    [| reflexivity].
-  specialize (Hj ltac:(lia)). lia.
+  cbn [scan]. specialize (Hj ltac:(lia)).
+  destruct (Nat.ltb_spec (time p (on s) j) (S (whole s))) as [H | H];
+    [lia | reflexivity].
 Qed.
 
 Lemma push_nothing : forall lane o (s : place lane) j pieces,
@@ -436,6 +436,18 @@ Lemma push_nothing : forall lane o (s : place lane) j pieces,
 Proof.
   intros lane o s j pieces H. unfold push. rewrite H, Nat.ltb_irrefl.
   reflexivity.
+Qed.
+
+Lemma under : forall a b f, a * f < b * f -> a < b.
+Proof.
+  intros a b f H. destruct (Nat.lt_ge_cases a b) as [| Hge]; [assumption |].
+  pose proof (Nat.mul_le_mono_r b a f Hge). lia.
+Qed.
+
+Lemma one_more : forall k x, 0 < k -> k * x = (k - 1) * x + x.
+Proof.
+  intros k x H. destruct k as [| k]; [lia |].
+  replace (S k - 1) with k by lia. lia.
 Qed.
 
 Lemma frames_glide : forall lane (p : plan lane) s there n o pieces,
@@ -450,48 +462,49 @@ Proof.
   assert (Hz : full_speed <> 0) by (unfold full_speed; lia).
   destruct n as [| n]; [lia |]. clear Hn.
   revert Hreach. induction n as [| n IH]; intros Hreach.
-  - simpl. unfold move, glided.
-    replace (part s + 1 * speed p) with (part s + speed p) in * by lia.
+  - cbn [frames]. unfold move, glided.
+    assert (Hone : part s + 1 * speed p = part s + speed p) by lia.
+    rewrite Hone in *.
     pose proof (hundredths (part s) (speed p) Hpace) as [Hsame Hover].
-    rewrite (Nat.div_small (part s) full_speed Hpart) in *.
-    rewrite (Nat.mod_small (part s) full_speed Hpart) in *.
+    rewrite (Nat.div_small (part s) full_speed Hpart) in Hsame, Hover.
+    rewrite (Nat.mod_small (part s) full_speed Hpart) in Hsame, Hover.
     destruct (Nat.ltb_spec (part s + speed p) full_speed) as [H | H].
     + destruct (Hsame H) as [-> ->]. rewrite Nat.add_0_r.
       destruct (Nat.ltb_spec (part s + speed p) (speed p)); [lia | reflexivity].
     + destruct (Hover H) as [-> ->].
-      assert (Hin : S (whole s) < there) by nia.
+      assert (Hin : 1 < there - whole s) by (apply (under _ _ full_speed); lia).
       destruct Hclear as [Hgoal _].
       destruct (Nat.ltb_spec (S (whole s)) (goal p (on s))); [| lia].
       destruct (Nat.ltb_spec (part s + speed p - full_speed) (speed p)); [| lia].
       rewrite Nat.add_1_r. reflexivity.
   - replace (S (S n)) with (S n + 1) by lia. rewrite frames_more.
-    rewrite IH by nia.
+    rewrite IH by lia. cbn beta iota.
     set (total := part s + S n * speed p).
     assert (Htotal : part s + (S n + 1) * speed p = total + speed p)
+      by (unfold total; lia).
+    assert (Hreach' : total + speed p < (there - whole s) * full_speed)
       by (unfold total; lia).
     pose proof (hundredths total (speed p) Hpace) as [Hsame Hover].
     pose proof (Nat.div_mod total full_speed Hz) as Hd.
     pose proof (Nat.mod_upper_bound total full_speed Hz) as Hm.
-    assert (Hreach' : total + speed p < (there - whole s) * full_speed)
-      by (unfold total; lia).
-    assert (Hin : whole s + total / full_speed < there) by nia.
-    simpl frames.
+    assert (Hin : total / full_speed < there - whole s)
+      by (apply (under _ _ full_speed); lia).
+    cbn [frames].
     rewrite (due_clear _ p (glided p s (due p s) (S n)) (due p s) there);
-      [| reflexivity | exact Hclear | exact Hin].
+      [| reflexivity | exact Hclear | unfold glided; cbn [whole]; fold total; lia].
     rewrite push_nothing by reflexivity.
-    unfold move. unfold glided at 1 2 3 4 5 6 7. cbn [on whole part waiting next].
-    fold total.
+    unfold move, glided. cbn [on whole part waiting next]. fold total.
+    rewrite Htotal.
     destruct (Nat.ltb_spec (total mod full_speed + speed p) full_speed) as [H | H].
-    + destruct (Hsame H) as [Hq Hr]. unfold glided. rewrite Htotal, Hq, Hr.
-      destruct (Nat.ltb_spec (total mod full_speed + speed p) (speed p)) as [Hl | Hl].
-      * assert (total mod full_speed = 0 -> False) by lia. lia.
-      * reflexivity.
-    + destruct (Hover H) as [Hq Hr].
-      assert (Hnext : S (whole s + total / full_speed) < there) by nia.
+    + destruct (Hsame H) as [-> ->].
+      destruct (Nat.ltb_spec (total mod full_speed + speed p) (speed p));
+        [lia | reflexivity].
+    + destruct (Hover H) as [-> ->].
+      assert (Hnext : S (total / full_speed) < there - whole s)
+        by (apply (under _ _ full_speed); lia).
       destruct Hclear as [Hgoal _].
       destruct (Nat.ltb_spec (S (whole s + total / full_speed)) (goal p (on s)));
         [| lia].
-      unfold glided. rewrite Htotal, Hq, Hr.
       destruct (Nat.ltb_spec (total mod full_speed + speed p - full_speed) (speed p));
         [| lia].
       rewrite Nat.add_succ_r. reflexivity.
@@ -522,35 +535,40 @@ Proof.
   replace (S k - 1) with k in Hbefore by lia.
   destruct k as [| k].
   - (* The first frame gets there. *)
-    simpl. unfold move, reached.
-    replace (part s + 1 * speed p) with (part s + speed p) in * by lia.
-    assert (Hone : there = S (whole s)) by nia. subst there.
+    assert (Hgap : there - whole s < 2) by (apply (under _ _ full_speed); lia).
+    assert (Hone : there = S (whole s)) by lia. subst there.
     replace (S (whole s) - whole s) with 1 in * by lia.
-    rewrite Nat.mul_1_l in *.
+    cbn [frames]. unfold move, reached.
+    replace (part s + 1 * speed p - 1 * full_speed)
+      with (part s + speed p - full_speed) by lia.
     destruct (Nat.ltb_spec (part s + speed p) full_speed); [lia |].
     destruct (S (whole s) <? goal p (on s)); [reflexivity |].
     destruct (arrive p (on s) (part s + speed p - full_speed)); reflexivity.
-  - replace (S (S k)) with (S k + 1) by lia. rewrite frames_more.
+  - set (total := part s + S k * speed p) in *.
+    assert (Htotal : part s + S (S k) * speed p = total + speed p)
+      by (unfold total; lia).
+    rewrite Htotal in *.
+    replace (S (S k)) with (S k + 1) by lia. rewrite frames_more.
     rewrite (frames_glide _ p s there) by (assumption || lia).
-    set (total := part s + S k * speed p) in *.
-    assert (Htotal : part s + (S k + 1) * speed p = total + speed p)
-      by (unfold total; lia).
-    replace (part s + S (S k) * speed p) with (total + speed p) in Hafter
-      by (unfold total; lia).
+    cbn beta iota.
     pose proof (Nat.div_mod total full_speed Hz) as Hd.
     pose proof (Nat.mod_upper_bound total full_speed Hz) as Hm.
-    assert (Hq : S (whole s + total / full_speed) = there) by nia.
-    assert (Hover : full_speed <= total mod full_speed + speed p) by nia.
-    simpl frames.
+    assert (Hlow : total / full_speed < there - whole s)
+      by (apply (under _ _ full_speed); lia).
+    assert (Hhigh : there - whole s < S (S (total / full_speed)))
+      by (apply (under _ _ full_speed); lia).
+    assert (Hgap : there - whole s = S (total / full_speed)) by lia.
+    rewrite Hgap in *.
+    assert (Hq : S (whole s + total / full_speed) = there) by lia.
+    cbn [frames].
     rewrite (due_clear _ p (glided p s (due p s) (S k)) (due p s) there);
-      [| reflexivity | exact Hclear | simpl; fold total; lia].
+      [| reflexivity | exact Hclear | unfold glided; cbn [whole]; fold total; lia].
     rewrite push_nothing by reflexivity.
-    unfold move. unfold glided. cbn [on whole part waiting next].
-    fold total.
+    unfold move, glided. cbn [on whole part waiting next]. fold total.
     destruct (Nat.ltb_spec (total mod full_speed + speed p) full_speed); [lia |].
-    rewrite Hq, Htotal. unfold reached.
-    replace (total + speed p - (there - whole s) * full_speed)
-      with (total mod full_speed + speed p - full_speed) by nia.
+    rewrite Hq. unfold reached.
+    replace (total + speed p - S (total / full_speed) * full_speed)
+      with (total mod full_speed + speed p - full_speed) by lia.
     destruct (there <? goal p (on s)); [reflexivity |].
     destruct (arrive p (on s) (total mod full_speed + speed p - full_speed));
       reflexivity.
@@ -558,21 +576,19 @@ Qed.
 
 Lemma frames_to_reaches : forall gap rest pace,
   0 < pace -> 0 < gap -> rest < full_speed ->
-  let k := frames_to gap rest pace in
-  0 < k /\ rest + (k - 1) * pace < gap * full_speed /\
-  gap * full_speed <= rest + k * pace.
+  0 < frames_to gap rest pace /\
+  rest + (frames_to gap rest pace - 1) * pace < gap * full_speed /\
+  gap * full_speed <= rest + frames_to gap rest pace * pace.
 Proof.
-  intros gap rest pace Hpace Hgap Hrest k.
-  set (need := gap * full_speed - rest).
-  assert (Hneed : 0 < need) by (unfold need; nia).
-  assert (Hback : gap * full_speed = need + rest) by (unfold need; nia).
-  assert (Hk : k = (need + (pace - 1)) / pace) by reflexivity.
-  pose proof (Nat.div_mod (need + (pace - 1)) pace ltac:(lia)) as Hd.
-  pose proof (Nat.mod_upper_bound (need + (pace - 1)) pace ltac:(lia)) as Hm.
-  rewrite <- Hk in Hd.
-  assert (0 < k) by (destruct k; [nia | lia]).
-  split; [assumption |]. rewrite Hback. split; [| nia].
-  destruct k as [| k']; [lia |]. replace (S k' - 1) with k' by lia. nia.
+  intros gap rest pace Hpace Hgap Hrest. unfold frames_to.
+  pose proof (Nat.mul_le_mono_r 1 gap full_speed Hgap) as Hfull.
+  set (all := gap * full_speed) in *.
+  assert (Hz : pace <> 0) by lia.
+  pose proof (Nat.div_mod (all - rest + (pace - 1)) pace Hz) as Hd.
+  pose proof (Nat.mod_upper_bound (all - rest + (pace - 1)) pace Hz) as Hm.
+  set (k := (all - rest + (pace - 1)) / pace) in *. clearbody k all.
+  destruct k as [| k]; [lia |].
+  replace (S k - 1) with k by lia. split; [lia | split; lia].
 Qed.
 
 Theorem advance_is_frame_by_frame : forall lane (p : plan lane) fuel left o s pieces,
@@ -582,29 +598,39 @@ Proof.
   intros lane p fuel. induction fuel as [| fuel IH];
     intros left o s pieces Hp Hs Hfuel.
   - replace left with 0 by lia. reflexivity.
-  - simpl. destruct (Nat.eqb_spec left 0) as [-> | Hleft]; [reflexivity |].
+  - cbn [advance].
+    destruct (Nat.eqb_spec left 0) as [-> | Hleft]; [reflexivity |].
     pose proof (stop_ahead _ p s Hp Hs) as Hahead.
     pose proof (stop_clear _ p (on s) (due p s)) as Hclear.
     pose proof (due_splits _ p s Hp Hs) as Hdue.
     pose proof Hs as (Hw & Hpart & _).
     pose proof Hp as (Hpace & _ & _).
-    set (there := stop p (on s) (due p s)) in *.
-    destruct (Nat.ltb_spec left (there - whole s)) as [Hfar | Hnear].
-    { symmetry. apply (frames_glide _ p s there); try assumption; [lia |]. nia. }
+    set (there := stop p (on s) (due p s)) in *. clearbody there.
     destruct (frames_to_reaches (there - whole s) (part s) (speed p)
                 ltac:(lia) ltac:(lia) Hpart) as (Hk & Hbefore & Hafter).
-    set (k := frames_to (there - whole s) (part s) (speed p)) in *.
+    set (k := frames_to (there - whole s) (part s) (speed p)) in *. clearbody k.
+    destruct (Nat.ltb_spec left (there - whole s)) as [Hfar | Hnear].
+    { symmetry. apply (frames_glide _ p s there); try assumption; [lia |].
+      pose proof (Nat.mul_le_mono_l (speed p) full_speed left ltac:(lia)).
+      pose proof (Nat.mul_le_mono_r (S left) (there - whole s) full_speed Hfar).
+      lia. }
     destruct (Nat.ltb_spec left k) as [Hshort | Hlong].
-    { symmetry. apply (frames_glide _ p s there); try assumption; [lia |]. nia. }
-    replace left with (k + (left - k)) at 2 by lia.
-    rewrite frames_more.
+    { symmetry. apply (frames_glide _ p s there); try assumption; [lia |].
+      pose proof (Nat.mul_le_mono_r left (k - 1) (speed p) ltac:(lia)). lia. }
+    assert (E : frames p left o s pieces = frames p (k + (left - k)) o s pieces)
+      by (f_equal; lia).
+    rewrite E, frames_more. clear E.
     rewrite (frames_reach _ p s there k o pieces) by assumption.
+    cbn beta iota.
+    pose proof (one_more k (speed p) Hk) as Hlast.
+    assert (Hrest : part s + k * speed p - (there - whole s) * full_speed < full_speed)
+      by lia.
     set (rest := part s + k * speed p - (there - whole s) * full_speed) in *.
-    assert (Hrest : rest < full_speed) by (unfold rest; nia).
-    unfold reached.
+    clearbody rest. unfold reached.
     destruct (Nat.ltb_spec there (goal p (on s))) as [Hin | Hend].
-    + apply IH; try assumption; [| lia].
-      unfold place_ok. simpl. split; [exact Hin | split; [exact Hrest |]].
+    + apply IH; [exact Hp | | lia].
+      unfold place_ok. cbn [on whole part waiting next].
+      split; [exact Hin | split; [exact Hrest |]].
       destruct Hdue as (Hn & Hb & _). destruct Hclear as [_ Hj].
       split; [exact Hn | split].
       * intros i Hi. specialize (Hb i Hi). lia.
@@ -612,8 +638,7 @@ Proof.
         specialize (Hmono (on s) (due p s) i ltac:(lia) ltac:(lia)).
         specialize (Hj ltac:(lia)). lia.
     + destruct (arrive p (on s) rest) as [s' |] eqn:E; [| reflexivity].
-      apply IH; try assumption; [| lia].
-      exact (arrive_ok _ p _ _ _ Hp Hrest E).
+      apply IH; [exact Hp | exact (arrive_ok _ p _ _ _ Hp Hrest E) | lia].
 Qed.
 
 (** ---- What is promised ---- *)
@@ -651,19 +676,10 @@ Theorem an_event_sounds_on_its_frame : forall lane (p : plan lane) s i,
   time p (on s) i = whole s.
 Proof.
   intros lane p s i Hp Hs Hi.
-  pose proof (due_splits _ p s Hp Hs) as (_ & Hb & _).
+  pose proof (due_splits _ p s Hp Hs) as (Hn & Hb & _).
   destruct Hs as (_ & _ & (_ & _ & Ha)).
-  specialize (Hb i ltac:(lia)).
-  unfold due in Hi. destruct (waiting s); [| lia].
-  pose proof (due_splits _ p s Hp) as _.
-  destruct (Nat.lt_ge_cases i (count p (on s))) as [Hc | Hc].
-  - specialize (Ha i ltac:(lia)). lia.
-  - exfalso. pose proof (scan_splits (time p (on s)) (count p (on s)) (S (whole s))
-      (count p (on s) - next s) (next s)) as H.
-    destruct Hp as (_ & _ & Hmono).
-    destruct H as (H & _); try lia.
-    + intros a b. apply Hmono.
-    + intros a Ha'. destruct (Nat.lt_ge_cases (next s) (count p (on s))); lia.
+  specialize (Hb i ltac:(lia)). specialize (Ha i ltac:(lia)).
+  destruct (waiting s); lia.
 Qed.
 
 (** The numbers of the events that the pieces name, in the order in which they
@@ -680,98 +696,103 @@ Proof.
   - replace (j - next s) with 0 by lia. simpl. rewrite app_nil_r. reflexivity.
 Qed.
 
-(** One pass through a lane, from a place to the end, takes [k] frames. Every
+Lemma a_pass : forall lane (p : plan lane) k o s pieces,
+  plan_ok p -> place_ok p s ->
+  part s + k * speed p < (goal p (on s) - whole s) * full_speed ->
+  (goal p (on s) - whole s) * full_speed <= part s + S k * speed p ->
+  exists pieces' upto,
+    frames p (S k) o s pieces =
+      (pieces', arrive p (on s)
+         (part s + S k * speed p - (goal p (on s) - whole s) * full_speed)) /\
+    splits (time p (on s)) (count p (on s)) (goal p (on s)) upto /\
+    next s <= upto /\
+    numbers pieces' = numbers pieces ++ seq (next s) (upto - next s).
+Proof.
+  intros lane p k. induction k as [| k IH];
+    intros o s pieces Hp Hs Hbefore Hafter;
+    pose proof Hs as (Hw & Hpart & _);
+    pose proof Hp as (Hpace & _ & _);
+    pose proof (due_from _ p s) as Hfrom;
+    pose proof (due_splits _ p s Hp Hs) as Hdue;
+    assert (Hgap : goal p (on s) - whole s = S (goal p (on s) - S (whole s))) by lia.
+  - (* One frame is left. *)
+    assert (Hlast : goal p (on s) - whole s < 2)
+      by (apply (under _ _ full_speed); lia).
+    assert (Hgoal : goal p (on s) = S (whole s)) by lia.
+    exists (push o s (due p s) pieces), (due p s).
+    rewrite Hgoal in *. replace (S (whole s) - whole s) with 1 in * by lia.
+    split; [| split; [exact Hdue | split; [exact Hfrom |]]].
+    + cbn [frames]. unfold move. rewrite Hgoal, Nat.ltb_irrefl.
+      destruct (Nat.ltb_spec (part s + speed p) full_speed); [lia |].
+      replace (part s + 1 * speed p - 1 * full_speed)
+        with (part s + speed p - full_speed) by lia.
+      destruct (arrive p (on s) (part s + speed p - full_speed)); reflexivity.
+    + apply numbers_push. exact Hfrom.
+  - assert (Hnumbers : forall upto pieces',
+        due p s <= upto ->
+        numbers pieces' = numbers (push o s (due p s) pieces) ++
+                          seq (due p s) (upto - due p s) ->
+        numbers pieces' = numbers pieces ++ seq (next s) (upto - next s)).
+    { intros upto pieces' Hle ->. rewrite numbers_push by exact Hfrom.
+      rewrite <- app_assoc. f_equal.
+      replace (upto - next s) with ((due p s - next s) + (upto - due p s)) by lia.
+      rewrite seq_app. f_equal. f_equal. lia. }
+    remember (S k) as k1 eqn:Hk1. cbn [frames]. unfold move.
+    destruct (Nat.ltb_spec (part s + speed p) full_speed) as [Ht | Ht].
+    + (* Still on the same frame of the song. *)
+      set (s1 := {| on := on s; whole := whole s; part := part s + speed p;
+                    waiting := false; next := due p s |}).
+      assert (Hs1 : place_ok p s1).
+      { split; [exact Hw | split; [exact Ht | exact Hdue]]. }
+      subst k1.
+      destruct (IH (S o) s1 (push o s (due p s) pieces) Hp Hs1)
+        as (pieces' & upto & Hf & Hsplit & Hle & Hnum).
+      * unfold s1. cbn [on whole part]. lia.
+      * unfold s1. cbn [on whole part]. lia.
+      * exists pieces', upto. split; [| split; [exact Hsplit | split]].
+        -- rewrite Hf. unfold s1. cbn [on whole part]. f_equal. f_equal. lia.
+        -- unfold s1 in Hle. cbn [next] in Hle. lia.
+        -- exact (Hnumbers upto pieces' Hle Hnum).
+    + destruct (Nat.ltb_spec (S (whole s)) (goal p (on s))) as [Hg | Hg].
+      * set (s1 := {| on := on s; whole := S (whole s);
+                      part := part s + speed p - full_speed;
+                      waiting := true; next := due p s |}).
+        assert (Hs1 : place_ok p s1).
+        { split; [exact Hg | split; [cbn [part s1]; lia | exact Hdue]]. }
+        subst k1. rewrite Hgap in Hbefore, Hafter.
+        destruct (IH (S o) s1 (push o s (due p s) pieces) Hp Hs1)
+          as (pieces' & upto & Hf & Hsplit & Hle & Hnum).
+        -- unfold s1. cbn [on whole part]. lia.
+        -- unfold s1. cbn [on whole part]. lia.
+        -- exists pieces', upto. split; [| split; [exact Hsplit | split]].
+           ++ rewrite Hf, Hgap. unfold s1. cbn [on whole part].
+              f_equal. f_equal. lia.
+           ++ unfold s1 in Hle. cbn [next] in Hle. lia.
+           ++ exact (Hnumbers upto pieces' Hle Hnum).
+      * exfalso. replace (goal p (on s) - whole s) with 1 in Hbefore by lia.
+        subst k1. lia.
+Qed.
+
+(** One pass through a lane, from a place to the end, takes [S k] frames. Every
     event from that place on sounds once and in order, and none from beyond the
     end. What is left of the last frame goes into the next pass. *)
 Theorem a_pass_plays_every_event_once : forall lane (p : plan lane) k o s,
   plan_ok p -> place_ok p s ->
-  part s + (k - 1) * speed p < (goal p (on s) - whole s) * full_speed ->
-  (goal p (on s) - whole s) * full_speed <= part s + k * speed p ->
+  part s + k * speed p < (goal p (on s) - whole s) * full_speed ->
+  (goal p (on s) - whole s) * full_speed <= part s + S k * speed p ->
   exists pieces,
-    frames p k o s [] =
+    frames p (S k) o s [] =
       (pieces, arrive p (on s)
-                 (part s + k * speed p - (goal p (on s) - whole s) * full_speed)) /\
+         (part s + S k * speed p - (goal p (on s) - whole s) * full_speed)) /\
     exists upto,
       splits (time p (on s)) (count p (on s)) (goal p (on s)) upto /\
       numbers pieces = seq (next s) (upto - next s).
 Proof.
-  intros lane p k o s Hp Hs.
-  assert (G : forall k o s pieces,
-    place_ok p s ->
-    part s + (k - 1) * speed p < (goal p (on s) - whole s) * full_speed ->
-    (goal p (on s) - whole s) * full_speed <= part s + k * speed p ->
-    exists pieces' upto,
-      frames p k o s pieces =
-        (pieces', arrive p (on s)
-           (part s + k * speed p - (goal p (on s) - whole s) * full_speed)) /\
-      splits (time p (on s)) (count p (on s)) (goal p (on s)) upto /\
-      next s <= upto /\
-      numbers pieces' = numbers pieces ++ seq (next s) (upto - next s)).
-  { clear k o s Hs. intros k. induction k as [| k IH];
-      intros o s pieces Hs Hbefore Hafter.
-    - destruct Hs as (Hw & Hpart & _). nia.
-    - pose proof Hs as (Hw & Hpart & _).
-      pose proof Hp as (Hpace & _ & _).
-      pose proof (due_from _ p s) as Hfrom.
-      pose proof (due_splits _ p s Hp Hs) as Hdue.
-      simpl frames. unfold move.
-      replace (S k - 1) with k in Hbefore by lia.
-      destruct (Nat.ltb_spec (part s + speed p) full_speed) as [Ht | Ht].
-      + (* Still on the same frame of the song. *)
-        set (s1 := {| on := on s; whole := whole s; part := part s + speed p;
-                      waiting := false; next := due p s |}).
-        assert (Hs1 : place_ok p s1).
-        { unfold place_ok, s1. simpl. split; [exact Hw | split; [exact Ht |]].
-          exact Hdue. }
-        destruct k as [| k]; [nia |].
-        destruct (IH (S o) s1 (push o s (due p s) pieces) Hs1)
-          as (pieces' & upto & Hf & Hsplit & Hle & Hnum).
-        * unfold s1. simpl on. simpl whole. simpl part. nia.
-        * unfold s1. simpl on. simpl whole. simpl part. nia.
-        * exists pieces', upto. split.
-          { rewrite Hf. unfold s1. simpl on. simpl whole. simpl part.
-            f_equal. f_equal. nia. }
-          unfold s1 in Hsplit, Hle, Hnum. simpl in Hsplit, Hle, Hnum.
-          split; [exact Hsplit | split; [lia |]].
-          rewrite Hnum, numbers_push by exact Hfrom.
-          rewrite <- app_assoc. f_equal.
-          replace (upto - next s) with ((due p s - next s) + (upto - due p s)) by lia.
-          rewrite seq_app. f_equal. f_equal; lia.
-      + destruct (Nat.ltb_spec (S (whole s)) (goal p (on s))) as [Hg | Hg].
-        * set (s1 := {| on := on s; whole := S (whole s);
-                        part := part s + speed p - full_speed;
-                        waiting := true; next := due p s |}).
-          assert (Hs1 : place_ok p s1).
-          { unfold place_ok, s1. simpl. split; [exact Hg | split; [lia |]].
-            exact Hdue. }
-          destruct k as [| k]; [nia |].
-          destruct (IH (S o) s1 (push o s (due p s) pieces) Hs1)
-            as (pieces' & upto & Hf & Hsplit & Hle & Hnum).
-          -- unfold s1. simpl on. simpl whole. simpl part. nia.
-          -- unfold s1. simpl on. simpl whole. simpl part. nia.
-          -- exists pieces', upto. split.
-             { rewrite Hf. unfold s1. simpl on. simpl whole. simpl part.
-               f_equal. f_equal. nia. }
-             unfold s1 in Hsplit, Hle, Hnum. simpl in Hsplit, Hle, Hnum.
-             split; [exact Hsplit | split; [lia |]].
-             rewrite Hnum, numbers_push by exact Hfrom.
-             rewrite <- app_assoc. f_equal.
-             replace (upto - next s) with ((due p s - next s) + (upto - due p s))
-               by lia.
-             rewrite seq_app. f_equal. f_equal; lia.
-        * (* The end. *)
-          assert (Hk : k = 0) by nia. subst k.
-          exists (push o s (due p s) pieces), (due p s).
-          assert (Hgoal : goal p (on s) = S (whole s)) by lia.
-          rewrite Hgoal. split; [| split; [exact Hdue | split; [exact Hfrom |]]].
-          { replace (part s + 1 * speed p - (S (whole s) - whole s) * full_speed)
-              with (part s + speed p - full_speed) by lia.
-            destruct (arrive p (on s) (part s + speed p - full_speed)); reflexivity. }
-          apply numbers_push. exact Hfrom. }
-  intros Hbefore Hafter.
-  destruct (G k o s [] Hs Hbefore Hafter)
+  intros lane p k o s Hp Hs Hbefore Hafter.
+  destruct (a_pass _ p k o s [] Hp Hs Hbefore Hafter)
     as (pieces & upto & Hf & Hsplit & _ & Hnum).
-  exists pieces. split; [exact Hf |]. exists upto. split; [exact Hsplit | exact Hnum].
+  exists pieces. split; [exact Hf |].
+  exists upto. split; [exact Hsplit | exact Hnum].
 Qed.
 
 (** Another plan with the same events takes the place up as it is: a change of
@@ -821,18 +842,18 @@ Inductive lane :=
 (** Events by number, how many, and where they end. *)
 Record line := { line_time : nat -> nat; line_count : nat; line_end : nat }.
 
-(** [repeat] is where the repeated part begins and ends. *)
+(** [loop] is where the repeated part begins and ends. *)
 Record request := {
   song : line;
   count_in : line;
-  repeat : option (nat * nat);
+  loop : option (nat * nat);
   asked_speed : nat
 }.
 
 (** A start outside the repeated part, or at the end of the song, is a start at
     the beginning. *)
 Definition start_of (r : request) (w : nat) : nat :=
-  match repeat r with
+  match loop r with
   | Some (from, upto) => if (from <=? w) && (w <? upto) then w else from
   | None => if w <? line_end (song r) then w else 0
   end.
@@ -849,14 +870,14 @@ Definition plan_of (r : request) (w : nat) : plan lane :=
                        end;
      goal := fun l => match l with
                       | Count_in => line_end (count_in r)
-                      | Song => match repeat r with
+                      | Song => match loop r with
                                 | Some (_, upto) => upto
                                 | None => line_end (song r)
                                 end
                       end;
      onward := fun l => match l with
                         | Count_in => Some (Song, start_of r w)
-                        | Song => match repeat r with
+                        | Song => match loop r with
                                   | Some (from, _) => Some (Song, from)
                                   | None => None
                                   end
@@ -881,13 +902,13 @@ Definition line_ok (most : nat) (n : line) : bool :=
 Definition request_ok (most : nat) (r : request) : bool :=
   (0 <? asked_speed r) && (asked_speed r <=? full_speed) &&
   (0 <? line_end (song r)) && line_ok most (song r) && line_ok most (count_in r) &&
-  match repeat r with
+  match loop r with
   | Some (from, upto) => (from <? upto) && (upto <=? line_end (song r))
   | None => true
   end.
 
 (** Where the music begins: with the counted bar if there is one. *)
-Definition begin (r : request) (w : nat) : place lane :=
+Definition opening (r : request) (w : nat) : place lane :=
   let p := plan_of r w in
   if 0 <? line_end (count_in r) then start_at p Count_in 0
   else start_at p Song (start_of r w).
@@ -918,50 +939,59 @@ Proof.
   apply (in_order_right _ _ _ Ho); lia.
 Qed.
 
+Lemma request_ok_right : forall most r,
+  request_ok most r = true ->
+  0 < asked_speed r <= full_speed /\ 0 < line_end (song r) /\
+  line_ok most (song r) = true /\ line_ok most (count_in r) = true /\
+  forall from upto, loop r = Some (from, upto) ->
+    from < upto <= line_end (song r).
+Proof.
+  intros most r H. unfold request_ok in H.
+  rewrite !andb_true_iff in H.
+  destruct H as (((((Hslow & Hfast) & Hend) & Hsong) & Hcount) & Hloop).
+  apply Nat.ltb_lt in Hslow. apply Nat.leb_le in Hfast. apply Nat.ltb_lt in Hend.
+  split; [lia | split; [exact Hend | split; [exact Hsong | split; [exact Hcount |]]]].
+  intros from upto E. rewrite E, andb_true_iff in Hloop.
+  destruct Hloop as [Hfrom Hupto].
+  apply Nat.ltb_lt in Hfrom. apply Nat.leb_le in Hupto. lia.
+Qed.
+
 Lemma start_of_inside : forall most r w,
   request_ok most r = true -> start_of r w < goal (plan_of r w) Song.
 Proof.
-  intros most r w H. unfold request_ok in H.
-  repeat (apply andb_prop in H as [H ?]).
-  unfold start_of, plan_of. simpl.
-  destruct (repeat r) as [[from upto] |].
-  - match goal with K : (from <? upto) && _ = true |- _ =>
-      apply andb_prop in K as [K _]; apply Nat.ltb_lt in K end.
-    destruct (from <=? w); simpl; [| assumption].
-    destruct (Nat.ltb_spec w upto); assumption.
-  - match goal with K : (0 <? line_end (song r)) = true |- _ =>
-      apply Nat.ltb_lt in K end.
-    destruct (Nat.ltb_spec w (line_end (song r))); assumption.
+  intros most r w H.
+  destruct (request_ok_right most r H) as (_ & Hend & _ & _ & Hloop).
+  unfold start_of, plan_of. cbn [goal].
+  destruct (loop r) as [[from upto] |].
+  - specialize (Hloop from upto eq_refl).
+    destruct (Nat.leb_spec from w); cbn [andb]; [| lia].
+    destruct (Nat.ltb_spec w upto); lia.
+  - destruct (Nat.ltb_spec w (line_end (song r))); lia.
 Qed.
 
 Theorem a_request_that_is_taken_is_a_plan : forall most r w,
   request_ok most r = true -> plan_ok (plan_of r w).
 Proof.
   intros most r w H. pose proof (start_of_inside most r w H) as Hstart.
-  unfold request_ok in H. repeat (apply andb_prop in H as [H ?]).
-  split; [| split].
-  - simpl. match goal with K : (asked_speed r <=? _) = true |- _ =>
-      apply Nat.leb_le in K end.
-    apply Nat.ltb_lt in H. lia.
-  - intros l l' w' Hon. destruct l; simpl in Hon.
+  destruct (request_ok_right most r H) as (Hspeed & _ & Hsong & Hcount & Hloop).
+  split; [exact Hspeed | split].
+  - intros l l' w' Hon. destruct l; cbn [onward plan_of] in Hon.
     + injection Hon as <- <-. exact Hstart.
-    + simpl. destruct (repeat r) as [[from upto] |]; [| discriminate].
-      injection Hon as <- <-. simpl.
-      match goal with K : (_ <? _) && _ = true |- _ =>
-        apply andb_prop in K as [K _]; apply Nat.ltb_lt in K; exact K end.
-  - intros l a b Hab Hb. destruct l; simpl in *.
-    + match goal with K : line_ok most (count_in r) = true |- _ =>
-        apply line_ok_right in K as [_ K]; exact (K a b Hab Hb) end.
-    + match goal with K : line_ok most (song r) = true |- _ =>
-        apply line_ok_right in K as [_ K]; exact (K a b Hab Hb) end.
+    + destruct (loop r) as [[from upto] |] eqn:E; [| discriminate].
+      injection Hon as <- <-. cbn [goal plan_of]. rewrite E.
+      exact (proj1 (Hloop from upto eq_refl)).
+  - intros l a b Hab Hb. destruct l.
+    + exact (proj2 (line_ok_right most _ Hcount) a b Hab Hb).
+    + exact (proj2 (line_ok_right most _ Hsong) a b Hab Hb).
 Qed.
 
 Theorem the_beginning_is_a_place : forall most r w,
-  request_ok most r = true -> place_ok (plan_of r w) (begin r w).
+  request_ok most r = true -> place_ok (plan_of r w) (opening r w).
 Proof.
   intros most r w H.
   pose proof (a_request_that_is_taken_is_a_plan most r w H) as Hp.
-  unfold begin. destruct (Nat.ltb_spec 0 (line_end (count_in r))) as [Hc | Hc].
+  unfold opening. cbv zeta.
+  destruct (Nat.ltb_spec 0 (line_end (count_in r))) as [Hc | Hc].
   - apply start_is_a_place; [exact Hp | exact Hc].
   - apply start_is_a_place; [exact Hp | exact (start_of_inside most r w H)].
 Qed.
@@ -969,33 +999,34 @@ Qed.
 (** What sounds in one pass of the repeated part: the events in it, and only
     those. *)
 Theorem a_repeat_plays_its_part : forall most r w k o from upto i,
-  request_ok most r = true -> repeat r = Some (from, upto) ->
-  let p := plan_of r w in
-  let s := start_at p Song from in
-  (k - 1) * asked_speed r < (upto - from) * full_speed ->
-  (upto - from) * full_speed <= k * asked_speed r ->
-  In i (numbers (fst (frames p k o s []))) <->
+  request_ok most r = true -> loop r = Some (from, upto) ->
+  k * asked_speed r < (upto - from) * full_speed ->
+  (upto - from) * full_speed <= S k * asked_speed r ->
+  In i (numbers (fst (frames (plan_of r w) (S k) o
+                        (start_at (plan_of r w) Song from) []))) <->
   i < line_count (song r) /\ from <= line_time (song r) i < upto.
 Proof.
-  intros most r w k o from upto i H Hrepeat p s Hbefore Hafter.
-  pose proof (a_request_that_is_taken_is_a_plan most r w H) as Hp. fold p in Hp.
-  assert (Hgoal : goal p Song = upto).
-  { unfold p, plan_of. simpl. rewrite Hrepeat. reflexivity. }
-  assert (Hin : from < goal p Song).
-  { destruct Hp as (_ & Hon & _). apply (Hon Song Song from).
-    unfold p, plan_of. simpl. rewrite Hrepeat. reflexivity. }
-  assert (Hs : place_ok p s) by (apply start_is_a_place; assumption).
-  destruct (a_pass_plays_every_event_once _ p k o s Hp Hs)
-    as (pieces & Hf & upto' & (Hle & Hb & Ha) & Hnum).
-  - unfold s. simpl on. simpl whole. simpl part. rewrite Hgoal. simpl speed. lia.
-  - unfold s. simpl on. simpl whole. simpl part. rewrite Hgoal. simpl speed. lia.
-  - rewrite Hf. simpl fst. rewrite Hnum, in_seq.
-    destruct Hs as (_ & _ & (Hle' & Hb' & Ha')).
-    unfold s in *. simpl on in *. simpl whole in *. simpl waiting in *.
-    rewrite Hgoal in *.
-    change (count p Song) with (line_count (song r)) in *.
-    change (time p Song) with (line_time (song r)) in *.
-    set (n := next (start_at p Song from)) in *.
+  intros most r w k o from upto i H Hrepeat Hbefore Hafter.
+  pose proof (a_request_that_is_taken_is_a_plan most r w H) as Hp.
+  destruct (request_ok_right most r H) as (_ & _ & _ & _ & Hloop).
+  specialize (Hloop from upto Hrepeat).
+  assert (Hgoal : goal (plan_of r w) Song = upto).
+  { cbn [goal plan_of]. rewrite Hrepeat. reflexivity. }
+  assert (Hs : place_ok (plan_of r w) (start_at (plan_of r w) Song from)).
+  { apply start_is_a_place; [exact Hp | rewrite Hgoal; lia]. }
+  destruct (a_pass_plays_every_event_once _ (plan_of r w) k o _ Hp Hs)
+    as (pieces & Hf & upto' & Hsplit & Hnum).
+  - cbn [on whole part start_at]. rewrite Hgoal. cbn [speed plan_of]. lia.
+  - cbn [on whole part start_at]. rewrite Hgoal. cbn [speed plan_of]. lia.
+  - rewrite Hf. cbn [fst]. rewrite Hnum, in_seq.
+    change (splits (line_time (song r)) (line_count (song r))
+              (goal (plan_of r w) Song) upto') in Hsplit.
+    rewrite Hgoal in Hsplit. destruct Hsplit as (Hle & Hb & Ha).
+    destruct Hs as (_ & _ & Hsplit).
+    change (splits (line_time (song r)) (line_count (song r)) from
+              (next (start_at (plan_of r w) Song from))) in Hsplit.
+    set (n := next (start_at (plan_of r w) Song from)) in *. clearbody n.
+    destruct Hsplit as (Hle' & Hb' & Ha').
     assert (Hn : n <= upto').
     { destruct (Nat.le_gt_cases n upto') as [| Hgt]; [assumption |].
       specialize (Hb' upto' Hgt). specialize (Ha upto' ltac:(lia)). lia. }

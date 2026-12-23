@@ -36,7 +36,7 @@ let request o =
   {
     Rules.song = line o "song";
     count_in = line o "countIn";
-    repeat;
+    loop = repeat;
     asked_speed = whole "speed" (field o "speed");
   }
 
@@ -86,7 +86,7 @@ let start asked from =
     let r = request asked in
     let from = whole "start" from in
     if Rules.request_ok longest r then
-      Some { plan = Rules.plan_of r from; at = Some (Rules.begin0 r from) }
+      Some { plan = Rules.plan_of r from; at = Some (Rules.opening r from) }
     else None
   with
   | Some playing -> handle playing

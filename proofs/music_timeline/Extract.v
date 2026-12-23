@@ -1,5 +1,5 @@
 (** A page or the server makes a [request] and asks [request_ok] whether it is
-    taken. [begin] is where the music starts, [play] gives the next frames, and
+    taken. [opening] is where the music starts, [play] gives the next frames, and
     [resume] takes a place up under another plan. Frames and event numbers are
     whole numbers under the bound that [request_ok] is given, so [nat] becomes
     [int]. The proofs stay out of the extracted module. *)
@@ -14,7 +14,7 @@ Extraction "music_timeline_laws.ml"
   full_speed
   request_ok
   plan_of
-  begin
+  opening
   start_at
   start_of
   play

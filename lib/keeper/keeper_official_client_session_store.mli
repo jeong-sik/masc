@@ -391,9 +391,8 @@ val plan_claim :
   (claim_plan, claim_error) result
 (** Pure claim planning shared by every official-client adapter. The plan is
     the SSOT for fresh versus resumed execution, the next turn ordinal, and
-    whether the prepared tool surface must match a settled session. A prior
-    same-identity [Input_rejected] recovery auto-supersedes on the next turn
-    into a fresh session (see {!superseded_input_rejection}). *)
+    whether the prepared tool surface must match a settled session. After any
+    recovery the plan is a fresh session. *)
 
 val reconcile_tool_surface : claim_plan -> tool_surface_sha256:string -> claim_plan
 (** Fold a moved tool surface into the plan. A settled session whose stored

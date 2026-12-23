@@ -196,7 +196,40 @@ function original(source) {
   }
   return parse(fromBase64(source.original))
 }
-function materialize(source) {
+const struckKey = ({ kind, bytes }) => kind === 'channel' && [0x80, 0x90].includes(bytes[0] & 0xf0)
+  ? (bytes[0] & 15) * 128 + bytes[1] : undefined
+const strikes = ([status, , velocity]) => (status & 0xf0) === 0x90 && velocity > 0
+
+const isPort = event => event.kind === 'meta' && event.type === 0x21
+
+// An edit can end a note on the tick its key is struck again. A release written
+// after that attack ends the new note too, in most synthesizers. Where an edit
+// touched one of them, the releases of the notes that sound go before the attack.
+// They keep their order, and so every note its release.
+function releaseFirst(track, edited) {
+  const sounding = new Map()
+  let port = 0
+  for (let index = 0; index < track.length; index++) {
+    const event = track[index], key = struckKey(event)
+    if (isPort(event)) port = event.data[0]
+    if (key === undefined) continue
+    const lane = port + ' ' + key, held = sounding.get(lane) ?? 0
+    if (held && strikes(event.bytes)) {
+      const releases = []
+      let next = index + 1
+      for (; releases.length < held && track[next]?.tick === event.tick && !isPort(track[next]); next++) {
+        if (struckKey(track[next]) === key && !strikes(track[next].bytes)) releases.push(track[next])
+      }
+      if (releases.length && [event, ...releases].some(edited)) {
+        const others = track.slice(index, next).filter(other => !releases.includes(other))
+        for (const [place, moved] of [...releases, ...others].entries()) track[index + place] = moved
+      }
+    }
+    sounding.set(lane, strikes(track[index].bytes) ? held + 1 : Math.max(0, held - 1))
+  }
+}
+// `asStored` leaves the events of a tick in the order a document stores.
+function materialize(source, { asStored = false } = {}) {
   const parsed = original(source)
   const orders = source.orders === undefined ? [] : source.orders
   if (!Array.isArray(orders)) throw new Error('Invalid MIDI event orders')
@@ -266,6 +299,7 @@ function materialize(source) {
       } else for (const event of group) ordered.push(event)
       start = finish
     }
+    if (!asStored && (changed.size || source.insertions.length)) releaseFirst(ordered, event => changed.has(event.id) || !byID.has(event.id))
     tracks[trackIndex] = ordered
     let port = 0
     for (const event of ordered) {
@@ -455,7 +489,7 @@ export function editMidiSourceNotes(source, edits, { pattern } = {}) {
   const performance = midiSourcePattern(source, { pattern }), info = midiSourceInfo(source)
   const notes = new Map(performance.notes.map(note => [note.id, note]))
   const { next, insert, place, finish } = sourcePatch(source)
-  const events = new Map(performance.events.map(event => [event.id, event]))
+  const events = new Map(performance.events.map(event => [event.id, event])), ports = performance.events.filter(isPort)
   const targets = new Map()
   for (const edit of edits) {
     const { id, kind = 'change', pitch, velocity, start, duration } = edit
@@ -475,8 +509,7 @@ export function editMidiSourceNotes(source, edits, { pattern } = {}) {
       const on = insert(track, at, [0x90 | channel, key, vel], id), off = insert(track, end, releaseBytes)
       // Insertions follow existing same-tick metadata, so the active port at
       // their start is the source route they must retain through their note-off.
-      const port = performance.events.filter(event => event.track === track && event.tick <= at
-        && event.kind === 'meta' && event.type === 0x21).at(-1)?.data[0] ?? 0
+      const port = ports.findLast(event => event.track === track && event.tick <= at)?.data[0] ?? 0
       targets.set(on, { off, port }); continue
     }
     const note = notes.get(id)
@@ -565,7 +598,7 @@ function sourcePatch(source) {
     if (!next.orders) return
     // Retimed/inserted notes and metadata retain their natural mutual order.
     // Expressions keep the explicit slots in the reconciled permutation.
-    const natural = materialize({ ...next, orders: undefined })
+    const natural = materialize({ ...next, orders: undefined }, { asStored: true })
     for (const order of next.orders) {
       const group = natural.tracks[order.track].filter(event => event.tick === order.tick && !(event.kind === 'meta' && event.type === 0x2f))
       const byID = new Map(group.map(event => [event.id, event]))
@@ -621,13 +654,16 @@ export function editMidiSourceMeters(source, edits, { pattern } = {}) {
 export function orderMidiSourceExpression(source, { id, before }, { pattern } = {}) {
   const performance = midiSourcePattern(source, { pattern }), selected = performance.events.find(event => event.id === id)
   if (!expressionEvent(selected)) throw new Error('Select an expression event in this MIDI pattern')
-  const group = performance.events.filter(event => event.track === selected.track && event.tick === selected.tick && !(event.kind === 'meta' && event.type === 0x2f))
+  const beside = event => event.track === selected.track && event.tick === selected.tick && !(event.kind === 'meta' && event.type === 0x2f)
+  const group = performance.events.filter(beside)
   const next = structuredClone(source), remaining = (next.orders ?? []).filter(order => order.track !== selected.track || order.tick !== selected.tick)
   if (before !== null) {
     const target = group.find(event => event.id === before)
     if (!target || target.id === id) throw new Error('Choose another non-end event at the same track and tick')
-    const events = group.filter(event => event.id !== id).map(event => event.id)
-    events.splice(events.indexOf(before), 0, id)
+    // A release that plays before the attack of its key can be stored after it.
+    const after = new Set(group.slice(group.indexOf(target)).map(event => event.id))
+    const events = materialize(source, { asStored: true }).tracks[selected.track].filter(event => beside(event) && event.id !== id).map(event => event.id)
+    events.splice(events.findIndex(event => after.has(event)), 0, id)
     remaining.push({ track: selected.track, tick: selected.tick, events })
   }
   if (remaining.length) next.orders = remaining

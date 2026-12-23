@@ -49,7 +49,7 @@ async function editor(song: Song = source, recordDiagnostic?: (event: string, ou
   Object.defineProperty(roll, 'setPointerCapture', { value() {} })
   const clickNote = (x: number) =>
     roll.dispatchEvent(new PointerEvent('pointerdown', { button: 0, pointerId: 1, clientX: x, clientY: 150 }))
-  const key = (value: string) => roll.dispatchEvent(new KeyboardEvent('keydown', { key: value, bubbles: true }))
+  const key = (value: string, init: KeyboardEventInit = {}) => roll.dispatchEvent(new KeyboardEvent('keydown', { key: value, bubbles: true, ...init }))
   return { command, select, field, clickNote, key, roll }
 }
 
@@ -120,10 +120,11 @@ it('uses the final insertion port when a draft note is moved across a port chang
     ports: [{ tick: 0, port: 0 }, { tick: 320, port: 3 }],
     notes: [{ ...source.tracks[0]!.notes[1]!, tick: 480 }],
   }] }
-  const { clickNote, field, select, key, command } = await editor(song)
+  const { clickNote, field, select, key, command, roll } = await editor(song)
   select('snap', '8')
   select('feel', 'triplet')
   clickNote(68)
+  pointer(roll, 'pointerup', 68, 150)
   field('tick').value = String(320 / 480)
   field('apply').click()
   expect(field('tie').disabled).toBe(false)
@@ -204,6 +205,16 @@ it('enters the same pitch at the same tick on different MIDI ports', async () =>
   expect(command.mock.calls.map(([r]) => r).find(r => r.op === 'save')).toMatchObject({
     edits: [{ kind: 'insert', tick: 0, pitch: 60 }],
   })
+})
+
+it('enters a note on the key of a part that has an instrument, and so a channel, of its own', async () => {
+  const track = { ...source.tracks[0]!, notes: [], ports: [] }
+  const part = { id: 'overlay', name: 'Overlay', channel: track.channel, program: 33, notes: [{ ...source.tracks[0]!.notes[0]!, port: 0 }] }
+  const { field, key, command } = await editor({ ...source, tracks: [track], parts: [part] })
+  key('Enter')
+  expect(field('message').textContent).toBe('')
+  field('save').click()
+  expect(savedBy(command)).toMatchObject({ edits: [{ kind: 'insert', tick: 0, pitch: 60 }] })
 })
 
 it('refuses a dotted length, inspector change or nudge into an adjacent note on an authored part', async () => {
@@ -292,6 +303,206 @@ it('reports completed note drags once, preserving keyboard input and refusing ov
     { op: 'record-diagnostic', event: 'note_drag', outcome: 'error', reason: 'invalid_edit' },
     { op: 'record-diagnostic', event: 'note_drag', outcome: 'ok', reason: 'draft_changed' },
     { op: 'record-diagnostic', event: 'project_save', outcome: 'ok', reason: 'saved' },
+  ])
+})
+
+function drag(target: EventTarget, from: [number, number], to: [number, number]) {
+  pointer(target, 'pointerdown', ...from)
+  pointer(target, 'pointermove', ...to)
+  pointer(target, 'pointerup', ...to)
+}
+const savedBy = (command: ReturnType<typeof vi.fn>) => command.mock.calls.map(([r]) => r).filter(r => r.op === 'save').at(-1)
+
+it('moves, stretches and strengthens the notes inside a drawn frame as one edit', async () => {
+  const { roll, field, key, command, select } = await editor()
+  select('snap', '16')
+  drag(roll, [66, 130], [300, 170])
+  expect(field('noteName').textContent).toBe('2개 음')
+  key('ArrowUp')
+  // The end of the second note, then its velocity handle.
+  drag(roll, [260, 140], [210, 140])
+  expect(field('message').textContent).toBe('')
+  drag(roll, [197, 301], [197, 291])
+  field('save').click()
+  expect(savedBy(command)).toMatchObject({ edits: [
+    { id: 'a', tick: 0, pitch: 61, duration: 120, velocity: 127 }, { id: 'b', tick: 320, pitch: 61, duration: 120, velocity: 107 },
+  ] })
+})
+
+const chord = [50, 100, 80].map((velocity, index) => ({ ...source.tracks[0]!.notes[0]!, id: 'chord-' + index, pitch: 60 + index * 4, velocity }))
+const velocities = (command: ReturnType<typeof vi.fn>) =>
+  Object.fromEntries(savedBy(command).edits.map(({ id, velocity }: { id: string; velocity: number }) => [id, velocity]))
+// The height of a bar of the velocity lane.
+const barAt = (velocity: number) => 328 - velocity / 127 * 44
+
+it('changes a chord by as much as the bar that is dragged, and one note where a bar is clicked', async () => {
+  const { roll, field, key, command } = await editor({ ...source, tracks: [{ ...source.tracks[0]!, notes: chord }] })
+  key('a', { metaKey: true })
+  drag(roll, [64, barAt(80)], [64, barAt(80)])
+  expect([field('noteName').textContent, field('velocity').value]).toEqual(['G♯4', '80'])
+  expect(field('save').disabled).toBe(true)
+  key('a', { metaKey: true })
+  drag(roll, [64, barAt(100)], [64, barAt(120)])
+  field('save').click()
+  expect(velocities(command)).toEqual({ 'chord-0': 70, 'chord-1': 120, 'chord-2': 100 })
+})
+
+it('takes the velocity handle of a chord that is pointed at, and beside the handles sets the picked note', async () => {
+  const { roll, field, command } = await editor({ ...source, tracks: [{ ...source.tracks[0]!, notes: chord }] })
+  drag(roll, [64, barAt(50)], [64, barAt(60)])
+  drag(roll, [64, barAt(80)], [64, barAt(90)])
+  drag(roll, [64, barAt(20)], [64, barAt(20)])
+  field('save').click()
+  expect(velocities(command)).toEqual({ 'chord-0': 60, 'chord-2': 20 })
+})
+
+const shiftClickOn = (roll: Element) => (x: number, y: number) =>
+  roll.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerId: 1, clientX: x, clientY: y, shiftKey: true }))
+
+it('lets go of a chord note by note where all its handles are in one place', async () => {
+  const { roll, field, key } = await editor({ ...source, tracks: [{ ...source.tracks[0]!, notes: chord.map(note => ({ ...note, velocity: 80 })) }] })
+  key('a', { metaKey: true })
+  for (const left of ['2개 음', 'G♯4', 'Note']) {
+    shiftClickOn(roll)(65, barAt(80))
+    expect(field('noteName').textContent).toBe(left)
+  }
+})
+
+it('takes a picked note where the handles of a played chord lie over each other', async () => {
+  // Four fingers a few ticks apart, three of them about as strong as each other.
+  const played = [64, 70, 67, 83].map((velocity, index) => ({ ...chord[0]!, id: 'chord-' + index, tick: index * 3, pitch: 60 + index * 4, velocity }))
+  const { roll, clickNote, field, command } = await editor({ ...source, tracks: [{ ...source.tracks[0]!, notes: played }] })
+  const shiftClick = shiftClickOn(roll)
+  clickNote(90)
+  pointer(roll, 'pointerup', 90, 150)
+  // The second note's key is four rows of 10px higher.
+  shiftClick(90, 110)
+  // The third note's handle, under the second's, adds that note and lets go of it.
+  shiftClick(67, barAt(67))
+  expect(field('noteName').textContent).toBe('3개 음')
+  shiftClick(67, barAt(67))
+  expect(field('noteName').textContent).toBe('2개 음')
+  drag(roll, [65, barAt(64)], [65, barAt(80)])
+  // Where the fourth note has its handle, the second's now lies over it.
+  drag(roll, [69, barAt(83)], [69, barAt(103)])
+  field('save').click()
+  expect(velocities(command)).toEqual({ 'chord-0': 97, 'chord-1': 103 })
+})
+
+it('leaves a note alone whose velocity bar is on the page before', async () => {
+  const notes = [1914, 1920].map((tick, index) => ({ ...chord[0]!, id: 'note-' + index, tick, pitch: 60 + index * 4, velocity: 66 - index * 2 }))
+  const { roll, field, command } = await editor({ ...source, ticks: 3840, tracks: [{ ...source.tracks[0]!, notes }] })
+  field('next').click()
+  drag(roll, [63, barAt(64)], [63, barAt(84)])
+  field('save').click()
+  expect(velocities(command)).toEqual({ 'note-1': 84 })
+})
+
+it('keeps the kit of a drum part whose notes would fall on those of the file', async () => {
+  const kick = { ...source.tracks[0]!.notes[0]!, channel: 9, port: 0, pitch: 36 }
+  const kit = { id: 'kit', name: 'Kit', channel: 9, program: 8, notes: [{ ...kick, id: 'own' }] }
+  const { field, select } = await editor({ ...source, tracks: [{ ...source.tracks[0]!, channel: 9, ports: [], notes: [kick] }], parts: [kit] })
+  const rows = [...document.querySelectorAll<HTMLButtonElement>('.ms-track-info button')]
+  rows.find(({ textContent }) => textContent === 'Kit')!.click()
+  select('program', '')
+  expect(field('message').textContent).toContain('악기를 바꾸지 않았습니다')
+  expect([field('program').value, field('save').disabled]).toEqual(['8', true])
+})
+
+it('takes a velocity typed for notes that differ in it, and leaves their lengths', async () => {
+  const { field, key, command } = await editor({ ...source, tracks: [{ ...source.tracks[0]!, notes: chord }] })
+  key('a', { metaKey: true })
+  expect([field('velocity').value, field('duration').value]).toEqual(['', String(160 / 480)])
+  field('velocity').value = '80'
+  field('apply').click()
+  field('save').click()
+  expect(velocities(command)).toEqual({ 'chord-0': 80, 'chord-1': 80 })
+  expect(field('velocity').value).toBe('80')
+})
+
+it('leaves picked notes alone when a click on one wavers across the edge of its key', async () => {
+  const { roll, field, key } = await editor()
+  key('a', { metaKey: true })
+  drag(roll, [68, 146], [68, 144])
+  expect(field('noteName').textContent).toBe('C4')
+  expect(field('save').disabled).toBe(true)
+})
+
+it('lets go of several notes with a click beside them, and one undo takes back their move', async () => {
+  const { roll, field, key, select } = await editor()
+  select('snap', '16')
+  key('a', { metaKey: true })
+  key('ArrowRight')
+  expect(field('tick').value).toBe(String((320 + 120) / 480))
+  field('undo').click()
+  expect(field('save').disabled).toBe(true)
+  expect(field('noteName').textContent).toBe('2개 음')
+  drag(roll, [400, 60], [400, 60])
+  expect(field('noteName').textContent).toBe('Note')
+  expect(field('save').disabled).toBe(true)
+  drag(roll, [400, 60], [400, 60])
+  expect(field('save').disabled).toBe(false)
+})
+
+it('leaves notes outside the shown frame alone when the pointer ends beyond the notes', async () => {
+  const track = source.tracks[0]!
+  // The keys on view are 48 to 72, over 16 beats.
+  const { roll, field } = await editor({ ...source, tracks: [{ ...track,
+    notes: [track.notes[0]!, { ...track.notes[1]!, tick: 480, pitch: 48 }, { ...track.notes[1]!, id: 'low', tick: 960, pitch: 46 }, { ...track.notes[1]!, id: 'late', tick: 16 * 480 }],
+  }] })
+  drag(roll, [66, 130], [900, 320])
+  expect(field('noteName').textContent).toBe('2개 음')
+})
+
+it('says why a note of a read-only score stays', async () => {
+  const { field, key } = await editor({ ...source, kind: 'gp' })
+  key('a', { metaKey: true })
+  key('Delete')
+  expect(field('message').textContent).toContain('원본 악보 트랙')
+  expect(field('noteName').textContent).toBe('2개 음')
+})
+
+it('copies a phrase of a read-only score into a part, from beat to beat, and repeats it', async () => {
+  const track = source.tracks[0]!
+  const { select, field, key, command } = await editor({ ...source, kind: 'gp', tracks: [{ ...track,
+    notes: [{ ...track.notes[0]!, tick: 60 }, { ...track.notes[1]!, tick: 500, duration: 200 }],
+  }] })
+  key('a', { ctrlKey: true })
+  key('c', { ctrlKey: true })
+  select('instrument', 'bass')
+  field('addTrack').click()
+  field('seek').value = '900'
+  field('seek').dispatchEvent(new Event('input'))
+  key('v', { ctrlKey: true })
+  key('d', { ctrlKey: true })
+  expect(field('message').textContent).toBe('')
+  key('v', { ctrlKey: true })
+  expect(field('message').textContent).toContain('이미 있습니다')
+  field('save').click()
+  expect(savedBy(command).parts[0].notes).toMatchObject([
+    { tick: 1020, duration: 160, pitch: 60, velocity: 85 }, { tick: 1460, duration: 200, pitch: 60, velocity: 63 },
+    { tick: 1980, duration: 160 }, { tick: 2420, duration: 200 },
+  ])
+})
+
+it('puts played notes on the grid without joining two strikes of one key', async () => {
+  const track = source.tracks[0]!, at = (id: string, tick: number, duration: number, pitch = 60) => ({ ...track.notes[0]!, id, tick, duration, pitch })
+  // On key 65 nothing moves, and its first note, of another track, rings into the third.
+  const { key, field, command, select } = await editor({ ...source, tracks: [{ ...track,
+    notes: [at('early', 110, 140), at('late', 245, 100), at('flam', 262, 60, 62), at('hit', 270, 60, 62),
+      at('double', 480, 125, 64), at('again', 480, 130, 64), at('next', 605, 60, 64), at('second', 1080, 400, 65), at('third', 1440, 120, 65)],
+  }, { ...track, id: 'other', index: 1, name: 'Other', notes: [at('first', 960, 500, 65)] }] })
+  select('snap', '16')
+  key('a', { metaKey: true })
+  // The physical key, with a Korean input source on.
+  key('ㅂ', { code: 'KeyQ' })
+  expect(field('message').textContent).toContain('1개 음')
+  field('save').click()
+  expect(savedBy(command).edits).toEqual([
+    expect.objectContaining({ id: 'early', tick: 120, duration: 120 }), expect.objectContaining({ id: 'late', tick: 240, duration: 100 }),
+    expect.objectContaining({ id: 'flam', tick: 240, duration: 30 }),
+    expect.objectContaining({ id: 'double', tick: 480, duration: 120 }), expect.objectContaining({ id: 'again', tick: 480, duration: 120 }),
+    expect.objectContaining({ id: 'next', tick: 600, duration: 60 }),
   ])
 })
 

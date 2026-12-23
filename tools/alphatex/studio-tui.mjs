@@ -8,7 +8,8 @@ import { studioCommand } from './studio-command.mjs'
 import { saveStudioFromTui } from './studio-tui-commands.mjs'
 import { projectClock, playStudio, studioWorker } from './studio-tui-playback.mjs'
 import { StudioNoteAudition } from './studio-tui-audition.mjs'
-import { rhythmTicks, tieTarget, stepOccupancy, editOverlaps } from './studio-web/piano-roll.mjs'
+import { rhythmTicks } from './studio-web/piano-roll.mjs'
+import { editOverlaps, stepOccupancy, tieTarget } from './studio-web/note-edits.mjs'
 import { StatusReader } from './status-reader.mjs'
 import { TerminalScreen } from './terminal-screen.mjs'
 import { studioViewport, pitchName, noteLength, musicTime, trackList, pianoRows, studioFrame } from './studio-tui-layout.mjs'
@@ -137,7 +138,7 @@ export async function viewStudio(project, options) {
     requireEditableTrack()
     const value = action === 'insert' ? { tick, pitch, duration: length, velocity } : { ...selected, ...fields }
     if (action !== 'remove' && (value.tick < 0 || value.pitch < 0 || value.pitch > 127 || value.duration < 1 || value.velocity < 1 || value.velocity > 127)) return
-    if (action === 'change' && editOverlaps(tracks(), selected, value, track().channel)) throw new Error('The edit overlaps another note on this MIDI key')
+    if (action === 'change' && editOverlaps(current, track(), [[selected, value]])) throw new Error('The edit overlaps another note on this MIDI key')
     if (trackIsPart()) {
       const parts = draft.parts.map(part => {
         if (part.id !== trackId) return part
@@ -167,7 +168,7 @@ export async function viewStudio(project, options) {
   }
   function entrySpace(t) {
     const port = t.ports?.findLast(p => p.tick <= tick)?.port ?? 0
-    const space = stepOccupancy(tracks(), { tick, pitch, duration: length }, t.channel, port)
+    const space = stepOccupancy(current, t, { tick, pitch, duration: length, port, channel: t.channel })
     if (space.kind === 'overlap') throw new Error('A later attack lies inside this step')
     return space
   }
@@ -195,7 +196,7 @@ export async function viewStudio(project, options) {
     requireEditableTrack()
     const first = note()
     const t = track()
-    const next = first && tieTarget(t.notes, first, t.channel, tracks())
+    const next = first && tieTarget(current, t, first)
     if (!next) throw new Error('Tie requires adjacent notes of the same pitch, channel and port')
     const duration = first.duration + next.duration
     if (trackIsPart()) {

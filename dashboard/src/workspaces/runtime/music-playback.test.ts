@@ -82,25 +82,47 @@ async function studio(song: { id: string }, firstTrack: string) {
   return { host, field, heard, files, previews, command, players, moveTo: (currentTick: number) => moved({ currentTick }) }
 }
 
-it('plays, mutes and edits an opened song without asking the host again', async () => {
-  const midi = midiSourceFromTracks([track(0, 'Bass', 60), track(1, 'Keys', 72)], { ppq: 480 })
-  const { host, field, heard, command } = await studio({ id: 'song', title: 'Song', revision: 'r1', kind: 'midi', source: null, parts: [], midi,
-    ...describePerformance({ kind: 'midi' }, midi) }, 'Bass')
+/** The notes of the page over four beats of 200px; C4 sits twelve rows of 10px below the top. */
+function notesOf(field: (id: string) => HTMLInputElement) {
   field('zoom').value = '4'
   field('zoom').dispatchEvent(new Event('change'))
   const roll = field('roll').querySelector('canvas')!
   vi.spyOn(roll, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 862, 333))
   vi.spyOn(roll, 'getContext').mockReturnValue(null)
   Object.defineProperty(roll, 'setPointerCapture', { value() {} })
+  return { roll, pointer: (type: string, clientX: number, clientY: number) =>
+    roll.dispatchEvent(new PointerEvent(type, { button: 0, pointerId: 1, clientX, clientY })) }
+}
 
+it('plays, mutes and edits an opened song without asking the host again', async () => {
+  const midi = midiSourceFromTracks([track(0, 'Bass', 60), track(1, 'Keys', 72)], { ppq: 480 })
+  const { host, field, heard, command } = await studio({ id: 'song', title: 'Song', revision: 'r1', kind: 'midi', source: null, parts: [], midi,
+    ...describePerformance({ kind: 'midi' }, midi) }, 'Bass')
+  const { roll, pointer } = notesOf(field)
   field('play').click()
   await vi.waitFor(() => expect(heard).toEqual([[60, 72]]))
   host.querySelector<HTMLButtonElement>('[aria-label="Keys 음소거"]')!.click()
   await vi.waitFor(() => expect(heard.at(-1)).toEqual([60]))
-  roll.dispatchEvent(new PointerEvent('pointerdown', { button: 0, pointerId: 1, clientX: 68, clientY: 150 }))
+  pointer('pointerdown', 68, 150)
   roll.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }))
   await vi.waitFor(() => expect(heard.at(-1)).toEqual([61]))
   expect(new Set(command.mock.calls.map(([request]) => request.op))).toEqual(new Set(['list', 'open']))
+})
+
+it('turns the page of a playing song only after a drag, which would carry the notes along', async () => {
+  const midi = midiSourceFromTracks([track(0, 'Bass', 60)], { ppq: 480 })
+  const { field, heard, command, moveTo } = await studio({ id: 'song', title: 'Song', revision: 'r1', kind: 'midi', source: null, parts: [], midi,
+    ...describePerformance({ kind: 'midi' }, midi) }, 'Bass')
+  const { pointer } = notesOf(field)
+  field('play').click()
+  await vi.waitFor(() => expect(heard).toEqual([[60]]))
+  pointer('pointerdown', 68, 150)
+  pointer('pointermove', 68, 130)
+  moveTo(4 * 480)
+  pointer('pointerup', 68, 130)
+  await vi.waitFor(() => expect(heard.at(-1)).toEqual([62]))
+  field('save').click()
+  await vi.waitFor(() => expect(command).toHaveBeenCalledWith(expect.objectContaining({ op: 'save', edits: [expect.objectContaining({ tick: 0, pitch: 62 })] })))
 })
 
 it('plays a track with the instrument and volume chosen for it, and saves them', async () => {

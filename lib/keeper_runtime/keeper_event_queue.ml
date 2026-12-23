@@ -16,6 +16,10 @@ let to_list = Fifo.view
 let peek = Fifo.peek
 let dequeue = Fifo.dequeue
 
+let find_by_post_id queue post_id =
+  Fifo.find_first (fun (source : stimulus) -> String.equal source.post_id post_id) queue
+;;
+
 (* Scans both halves of the queue directly instead of rebuilding it through
    repeated [dequeue], so membership stays allocation-free. *)
 let contains (queue : t) (stimulus : stimulus) : bool =

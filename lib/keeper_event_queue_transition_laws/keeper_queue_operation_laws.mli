@@ -7,6 +7,8 @@ val hd_error : 'a1 list -> 'a1 option
 
 val existsb : ('a1 -> bool) -> 'a1 list -> bool
 
+
+
 type issuer =
 | Operator
 | Scheduled
@@ -70,6 +72,10 @@ module Fifo :
   val enqueue : 'a1 t -> 'a1 -> 'a1 t
 
   val peek : 'a1 t -> 'a1 option
+
+  val find_back : ('a1 -> bool) -> 'a1 list -> 'a1 option -> 'a1 option
+
+  val find_first : ('a1 -> bool) -> 'a1 t -> 'a1 option
 
   val dequeue : 'a1 t -> ('a1 * 'a1 t) option
  end

@@ -151,15 +151,6 @@ let enqueue_if_missing queue stimulus =
   else Keeper_event_queue.enqueue queue stimulus
 ;;
 
-let rec stimulus_with_post_id queue post_id =
-  match Keeper_event_queue.dequeue queue with
-  | None -> None
-  | Some (stimulus, rest) ->
-    if String.equal stimulus.post_id post_id
-    then Some stimulus
-    else stimulus_with_post_id rest post_id
-;;
-
 let enqueue_external_decision queue stimulus =
   (* A retry can meet a verdict written before verdict producers adopted their
      wake policy. Compare that policy while retaining the committed source and
@@ -167,7 +158,7 @@ let enqueue_external_decision queue stimulus =
   let delivery_source source =
     { source with Keeper_event_queue.urgency = Keeper_stimulus_wake_policy.effective_urgency source }
   in
-  match stimulus_with_post_id queue stimulus.Keeper_event_queue.post_id with
+  match Keeper_event_queue.find_by_post_id queue stimulus.Keeper_event_queue.post_id with
   | None -> Ok (Keeper_event_queue.enqueue queue stimulus)
   | Some committed
     when Keeper_event_queue.stimulus_identity_equal

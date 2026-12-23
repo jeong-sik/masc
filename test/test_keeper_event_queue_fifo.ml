@@ -51,9 +51,34 @@ let priority () =
   check_view q [a; b; c]
 ;;
 
+let first_post () =
+  let lead = stimulus 1 Q.Immediate in
+  let a = stimulus 2 Q.Normal in
+  let b = stimulus 2 Q.Low in
+  let last = stimulus 3 Q.Immediate in
+  let original = Q.of_list [lead] in
+  let split = List.fold_left Q.enqueue original [a; b; last] in
+  let check q expected =
+    check_view q expected;
+    List.iter
+      (fun id ->
+        let first = List.find_opt (fun (s : Q.stimulus) -> String.equal s.post_id id) expected in
+        Alcotest.(check (option item)) id first (Q.find_by_post_id q id))
+      ["1"; "2"; "3"; "missing"];
+    check_view q expected
+  in
+  check Q.empty [];
+  check split [lead; a; b; last];
+  check (restore split) [lead; a; b; last];
+  check (Q.enqueue (Q.of_list [lead; b]) a) [lead; b; a];
+  check (snd (Option.get (Q.dequeue split))) [a; b; last];
+  check original [lead]
+;;
+
 let () =
   Alcotest.run "Keeper pending FIFO"
     [ "observations",
       [ Alcotest.test_case "fork, rotate, restore" `Quick (fun () -> exercise 10 Q.empty [])
       ; Alcotest.test_case "FIFO inspection and urgency selection" `Quick priority
+      ; Alcotest.test_case "first post across the split and rotation" `Quick first_post
       ] ]

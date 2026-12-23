@@ -377,6 +377,20 @@ Definition enqueue (q : t) item :=
 
 Definition peek (q : t) := hd_error (front q).
 
+(** The most recent match while traversing the reversed back is the
+    earliest arrival there. A miss never needs to materialize [view]. *)
+Fixpoint find_back (accept : A -> bool) (xs : list A) (found : option A) :=
+  match xs with
+  | [] => found
+  | x :: rest => find_back accept rest (if accept x then Some x else found)
+  end.
+
+Definition find_first (accept : A -> bool) (q : t) :=
+  match find accept (front q) with
+  | Some x => Some x
+  | None => find_back accept (back_rev q) None
+  end.
+
 Definition dequeue (q : t) :=
   match front q with
   | [] => None
@@ -393,6 +407,36 @@ Proof.
   unfold view. destruct (back_rev q) as [|y ys].
   - simpl. now rewrite app_nil_r.
   - now rewrite rev_append_rev, app_nil_r.
+Qed.
+
+Lemma find_parts (accept : A -> bool) (xs ys : list A) :
+  find accept (xs ++ ys) =
+  match find accept xs with
+  | Some x => Some x
+  | None => find accept ys
+  end.
+Proof.
+  induction xs as [|x xs IH]; simpl; [reflexivity|].
+  destruct (accept x); auto.
+Qed.
+
+Lemma find_back_spec accept xs found :
+  find_back accept xs found =
+  match find accept (rev xs) with
+  | Some x => Some x
+  | None => found
+  end.
+Proof.
+  revert found. induction xs as [|x xs IH]; intro found; simpl; [reflexivity|].
+  rewrite IH, find_parts. destruct (find accept (rev xs)); [reflexivity|].
+  simpl. now destruct (accept x).
+Qed.
+
+Theorem find_first_spec accept q :
+  find_first accept q = find accept (view q).
+Proof.
+  unfold find_first. rewrite view_parts, find_parts, find_back_spec.
+  now destruct (find accept (rev (back_rev q))).
 Qed.
 
 Lemma normalize_view xs back n :

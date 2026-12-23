@@ -25,21 +25,21 @@ let snapshot_json (snapshot : Fs_compat.owned_regular_file_snapshot) = `Assoc [
   "owner_uid", `Int snapshot.owner_uid; "permissions", `Int snapshot.permissions;
   "file_size", `Int snapshot.file_size; "modified_at", `Float snapshot.modified_at;
   "changed_at", `Float snapshot.changed_at]
-let snapshot_of_json = function
-  | `Assoc fields when List.sort String.compare (List.map fst fields) =
-      ["changed_at"; "device"; "file_size"; "inode"; "modified_at"; "owner_uid"; "permissions"] ->
-      let integer key = match List.assoc_opt key fields with
-        | Some (`Int value) when value >= 0 -> Ok value
-        | Some _ | None -> Error (Storage_failed ("invalid retained result snapshot " ^ key)) in
-      let time key = match List.assoc_opt key fields with
-        | Some (`Float value) when Float.is_finite value -> Ok value
-        | Some _ | None -> Error (Storage_failed ("invalid retained result snapshot " ^ key)) in
-      let* device = integer "device" in let* inode = integer "inode" in
-      let* owner_uid = integer "owner_uid" in let* permissions = integer "permissions" in
-      let* file_size = integer "file_size" in let* modified_at = time "modified_at" in
-      let* changed_at = time "changed_at" in
-      Ok {Fs_compat.device; inode; owner_uid; permissions; file_size; modified_at; changed_at}
-  | _ -> Error (Storage_failed "retained result has no valid source snapshot")
+let snapshot_of_json json =
+  let* fields = Json_decode_fields.object_fields ~context:"retained result snapshot"
+    ~required:["device"; "inode"; "owner_uid"; "permissions"; "file_size"; "modified_at"; "changed_at"] json
+    |> storage in
+  let integer key = match List.assoc_opt key fields with
+    | Some (`Int value) when value >= 0 -> Ok value
+    | Some _ | None -> Error (Storage_failed ("invalid retained result snapshot " ^ key)) in
+  let time key = match List.assoc_opt key fields with
+    | Some (`Float value) when Float.is_finite value -> Ok value
+    | Some _ | None -> Error (Storage_failed ("invalid retained result snapshot " ^ key)) in
+  let* device = integer "device" in let* inode = integer "inode" in
+  let* owner_uid = integer "owner_uid" in let* permissions = integer "permissions" in
+  let* file_size = integer "file_size" in let* modified_at = time "modified_at" in
+  let* changed_at = time "changed_at" in
+  Ok {Fs_compat.device; inode; owner_uid; permissions; file_size; modified_at; changed_at}
 
 let holder_to_json = function
   | Installation id -> `List [`String "installation"; `String id]
@@ -58,13 +58,12 @@ let load ~store ~(owner : owner) ~original_request_id =
       ~request_id:original_request_id |> storage in
   match saved with
   | None -> Ok None
-  | Some (`Assoc fields) ->
+  | Some link ->
+    let* fields = Json_decode_fields.object_fields ~context:"retained result link"
+      ~required:["holder"; "authority"; "request"; "reference"; "bytes"; "snapshot"]
+      ~optional:["next_cursor"] link |> storage in
     let get key = List.assoc_opt key fields in
-    let keys = List.map fst fields |> List.sort String.compare in
-    let expected = ["holder"; "authority"; "request"; "reference"; "bytes"; "snapshot"]
-      @ (if List.mem_assoc "next_cursor" fields then ["next_cursor"] else []) |> List.sort String.compare in
-    if keys <> expected then Error (Storage_failed "retained result link has unexpected or duplicate fields")
-    else if get "holder" <> Some (holder_to_json owner.holder)
+    if get "holder" <> Some (holder_to_json owner.holder)
        || get "authority" <> Some owner.authority then
       Error (Refused "retained result belongs to another installation or grant authority")
     else
@@ -88,7 +87,6 @@ let load ~store ~(owner : owner) ~original_request_id =
         | Some value -> snapshot_of_json value
         | None -> Error (Storage_failed "retained result has no source snapshot") in
       Ok (Some {request; reference; bytes; snapshot; next_cursor=get "next_cursor"})
-  | Some _ -> Error (Storage_failed "retained result link is not an object")
 
 let save ~store ~(owner : owner) retained =
   let link = `Assoc

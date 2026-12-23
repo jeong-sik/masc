@@ -54,11 +54,9 @@ let with_request (r : Record.t) request : retained =
   {scope=r.scope; request_id=r.request_id; installation_id=r.installation_id; package_id=r.package_id;
    tool=r.tool; request_digest=r.request_digest; summary=r.summary; request; progress=r.progress}
 let decode_record ~scope ~request_id json =
-  let* fields = match json with
-    | `Assoc fields when List.sort String.compare (List.map fst fields) =
-        List.sort String.compare ["schema"; "scope"; "request_id";
-          "installation_id"; "package_id"; "tool"; "request_digest"; "summary"; "progress"] -> Ok fields
-    | _ -> Error "invalid original request record fields" in
+  let* fields = Json_decode_fields.object_fields ~context:"original request record"
+    ~required:["schema"; "scope"; "request_id"; "installation_id"; "package_id"; "tool";
+      "request_digest"; "summary"; "progress"] json in
   let text key = match List.assoc key fields with
     | `String value when String.trim value <> "" -> Ok value
     | _ -> Error ("invalid original request " ^ key) in

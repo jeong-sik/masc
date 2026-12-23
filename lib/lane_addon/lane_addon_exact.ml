@@ -5,42 +5,35 @@ type message =
   | User of { text : string; images : image list }
   | Assistant of string
 
-let request_keys = [ "kind"; "request_id"; "output"; "system"; "messages"; "schema"; "route_guard"; "unconfigured" ]
+let image_of_json json =
+  let* fields = Json_decode_fields.object_fields ~context:"image" ~required:[ "media_type"; "data" ] json in
+  match List.assoc "data" fields, List.assoc "media_type" fields with
+  | `String data, `String media_type ->
+    (match Base64.decode data with
+     | Ok bytes when String.equal (Base64.encode_string bytes) data ->
+       (match Attachment_store.sniff_mime bytes with
+        | Some mime when Attachment_store.media_kind_of_mime mime = Attachment_store.Image
+                         && String.equal (Attachment_store.mime_to_string mime) media_type
+                         && Option.is_some (Attachment_store.detect_image_dimensions bytes) ->
+          Ok { media_type; data }
+        | Some _ | None -> Error "image header and media_type must identify the same supported image")
+     | Ok _ | Error _ -> Error "image data must be canonical Base64")
+  | _ -> Error "an image requires data and media_type strings"
 
-let ordered_fields fields =
-  List.sort (fun (a, _) (b, _) -> String.compare a b) fields
-
-let image_of_json = function
-  | `Assoc fields ->
-    (match ordered_fields fields with
-     | [ "data", `String data; "media_type", `String media_type ] ->
-       (match Base64.decode data with
-        | Ok bytes when String.equal (Base64.encode_string bytes) data ->
-          (match Attachment_store.sniff_mime bytes with
-           | Some mime when Attachment_store.media_kind_of_mime mime = Attachment_store.Image
-                            && String.equal (Attachment_store.mime_to_string mime) media_type
-                            && Option.is_some (Attachment_store.detect_image_dimensions bytes) ->
-             Ok { media_type; data }
-           | Some _ | None -> Error "image header and media_type must identify the same supported image")
-        | Ok _ | Error _ -> Error "image data must be canonical Base64")
-     | _ -> Error "an image requires exactly data and media_type strings")
-  | _ -> Error "an image must be an object"
-
-let message_of_json = function
-  | `Assoc fields ->
-    (match ordered_fields fields with
-     | [ "role", `String "assistant"; "text", `String text ] -> Ok (Assistant text)
-     | [ "role", `String "user"; "text", `String text ] -> Ok (User { text; images = [] })
-     | [ "images", `List (_ :: _ as values); "role", `String "user"; "text", `String text ] ->
-       let rec read acc = function
-         | [] -> Ok (User { text; images = List.rev acc })
-         | value :: rest ->
-           let* image = image_of_json value in
-           read (image :: acc) rest
-       in
-       read [] values
-     | _ -> Error "expected user or assistant text, with optional nonempty images on user turns only")
-  | _ -> Error "a message must be an object"
+let message_of_json json =
+  let* fields = Json_decode_fields.object_fields ~context:"message" ~required:[ "role"; "text" ] ~optional:[ "images" ] json in
+  match List.assoc "role" fields, List.assoc "text" fields, List.assoc_opt "images" fields with
+  | `String "assistant", `String text, None -> Ok (Assistant text)
+  | `String "user", `String text, None -> Ok (User { text; images = [] })
+  | `String "user", `String text, Some (`List (_ :: _ as values)) ->
+    let rec read acc = function
+      | [] -> Ok (User { text; images = List.rev acc })
+      | value :: rest ->
+        let* image = image_of_json value in
+        read (image :: acc) rest
+    in
+    read [] values
+  | _ -> Error "expected user or assistant text, with optional nonempty images on user turns only"
 
 let message_to_json = function
   | Assistant text -> `Assoc [ "role", `String "assistant"; "text", `String text ]
@@ -58,20 +51,19 @@ type route_guard =
   ; slots : string list
   }
 
-let route_guard_of_json = function
-  | `Assoc fields ->
-    (match ordered_fields fields with
-     | [ "model", `String model; "slots", `List (_ :: _ as slots) ] when String.trim model <> "" ->
-       let module Ids = Set.Make (String) in
-       let rec read seen acc = function
-         | [] -> Ok { model; slots = List.rev acc }
-         | `String slot :: rest when String.trim slot <> "" && not (Ids.mem slot seen) ->
-           read (Ids.add slot seen) (slot :: acc) rest
-         | _ :: _ -> Error "route_guard requires distinct nonempty slot ids"
-       in
-       read Ids.empty [] slots
-     | _ -> Error "route_guard requires a model and a nonempty list of slots")
-  | _ -> Error "route_guard must be an object"
+let route_guard_of_json json =
+  let* fields = Json_decode_fields.object_fields ~context:"route_guard" ~required:[ "model"; "slots" ] json in
+  match List.assoc "model" fields, List.assoc "slots" fields with
+  | `String model, `List (_ :: _ as slots) when String.trim model <> "" ->
+    let module Ids = Set.Make (String) in
+    let rec read seen acc = function
+      | [] -> Ok { model; slots = List.rev acc }
+      | `String slot :: rest when String.trim slot <> "" && not (Ids.mem slot seen) ->
+        read (Ids.add slot seen) (slot :: acc) rest
+      | _ :: _ -> Error "route_guard requires distinct nonempty slot ids"
+    in
+    read Ids.empty [] slots
+  | _ -> Error "route_guard requires a model and a nonempty list of slots"
 
 type unconfigured_policy =
   | Wait_when_unconfigured
@@ -103,65 +95,56 @@ end = struct
     ; unconfigured : unconfigured_policy
     }
 
-  let of_json = function
-    | `Assoc fields ->
-      let text key =
-        match List.assoc_opt key fields with
-        | Some (`String value) when String.trim value <> "" -> Ok value
-        | Some _ | None -> Error (key ^ " requires a non-blank string")
-      in
-      let* () =
-        let keys = List.map fst fields in
-        if List.length keys = List.length (List.sort_uniq String.compare keys) then Ok ()
-        else Error "an exact_output request has duplicate keys"
-      in
-      let* () =
-        match List.find_opt (fun (key, _) -> not (List.mem key request_keys)) fields with
-        | Some (key, _) -> Error ("an exact_output request has no key " ^ key)
-        | None -> Ok ()
-      in
-      let* () =
-        match List.assoc_opt "kind" fields with
-        | Some (`String "exact_output") -> Ok ()
-        | Some _ | None -> Error "kind must be exact_output"
-      in
-      let* request_id = text "request_id" in
-      let* output = text "output" in
-      let* system =
-        match List.assoc_opt "system" fields with
-        | None | Some `Null -> Ok None
-        | Some (`String value) -> Ok (Some value)
-        | Some _ -> Error "system must be a string"
-      in
-      let* messages =
-        match List.assoc_opt "messages" fields with
-        | Some (`List (_ :: _ as values)) ->
-          let rec loop acc = function
-            | [] -> Ok (List.rev acc)
-            | value :: rest ->
-              let* message = message_of_json value in
-              loop (message :: acc) rest
-          in
-          loop [] values
-        | Some _ | None -> Error "messages requires at least one conversation message"
-      in
-      let* schema = match List.assoc_opt "schema" fields with
-        | None -> Ok None
-        | Some (`Assoc _ as schema) -> Lane_addon_action.canonical schema |> Result.map Option.some
-        | Some _ -> Error "request schema must be a JSON object" in
-      let* unconfigured =
-        match List.assoc_opt "unconfigured" fields with
-        | None | Some `Null | Some (`String "wait") -> Ok Wait_when_unconfigured
-        | Some (`String "refuse") -> Ok Refuse_when_unconfigured
-        | Some _ -> Error "unconfigured must be wait or refuse"
-      in
-      let* route_guard =
-        match List.assoc_opt "route_guard" fields with
-        | None -> Ok None
-        | Some value -> Result.map Option.some (route_guard_of_json value)
-      in
-      Ok { request_id; output; system; messages; schema; route_guard; unconfigured }
-    | _ -> Error "an exact_output request must be an object"
+  let of_json json =
+    let* fields = Json_decode_fields.object_fields ~context:"exact_output request"
+      ~required:[ "kind"; "request_id"; "output"; "messages" ]
+      ~optional:[ "system"; "schema"; "route_guard"; "unconfigured" ] json in
+    let text key =
+      match List.assoc_opt key fields with
+      | Some (`String value) when String.trim value <> "" -> Ok value
+      | Some _ | None -> Error (key ^ " requires a non-blank string")
+    in
+    let* () =
+      match List.assoc_opt "kind" fields with
+      | Some (`String "exact_output") -> Ok ()
+      | Some _ | None -> Error "kind must be exact_output"
+    in
+    let* request_id = text "request_id" in
+    let* output = text "output" in
+    let* system =
+      match List.assoc_opt "system" fields with
+      | None | Some `Null -> Ok None
+      | Some (`String value) -> Ok (Some value)
+      | Some _ -> Error "system must be a string"
+    in
+    let* messages =
+      match List.assoc_opt "messages" fields with
+      | Some (`List (_ :: _ as values)) ->
+        let rec loop acc = function
+          | [] -> Ok (List.rev acc)
+          | value :: rest ->
+            let* message = message_of_json value in
+            loop (message :: acc) rest
+        in
+        loop [] values
+      | Some _ | None -> Error "messages requires at least one conversation message"
+    in
+    let* schema = match List.assoc_opt "schema" fields with
+      | None -> Ok None
+      | Some (`Assoc _ as schema) -> Lane_addon_action.canonical schema |> Result.map Option.some
+      | Some _ -> Error "request schema must be a JSON object" in
+    let* unconfigured =
+      match List.assoc_opt "unconfigured" fields with
+      | None | Some `Null | Some (`String "wait") -> Ok Wait_when_unconfigured
+      | Some (`String "refuse") -> Ok Refuse_when_unconfigured
+      | Some _ -> Error "unconfigured must be wait or refuse"
+    in
+    let* route_guard =
+      match List.assoc_opt "route_guard" fields with
+      | None -> Ok None
+      | Some value -> Result.map Option.some (route_guard_of_json value)
+    in
+    Ok { request_id; output; system; messages; schema; route_guard; unconfigured }
 end
 
 type request = Request.t = private
@@ -454,18 +437,22 @@ let not_final_to_json not_final =
 
 let not_final_of_json json =
   let fields = match json with `Assoc fields -> fields | _ -> [] in
-  let detail () = match List.assoc_opt "detail" fields with
+  let exact required = Json_decode_fields.object_members ~context:"not-final reason" ~required fields in
+  let detail () =
+    let* () = exact ["reason"; "detail"] in
+    match List.assoc_opt "detail" fields with
     | Some (`String detail) -> Ok detail
     | Some _ | None -> Error "a not-final reason with a detail needs it as a string" in
-  let only keys = List.sort String.compare (List.map fst fields) = List.sort String.compare keys in
+  let bare not_final = let+ () = exact ["reason"] in not_final in
   match List.assoc_opt "reason" fields with
-  | Some (`String "lane_unconfigured") when only ["reason"] -> Ok (Lane_unavailable Lane_unconfigured)
-  | Some (`String "lane_off") when only ["reason"] -> Ok (Lane_unavailable Lane_off)
-  | Some (`String "no_admitted_slots") when only ["reason"] -> Ok (Lane_unavailable No_admitted_slots)
-  | Some (`String "attempt_in_progress") when only ["reason"] -> Ok Attempt_in_progress
-  | Some (`String "lane_registry_unavailable") when only ["reason"; "detail"] ->
+  | Some (`String "lane_unconfigured") -> bare (Lane_unavailable Lane_unconfigured)
+  | Some (`String "lane_off") -> bare (Lane_unavailable Lane_off)
+  | Some (`String "no_admitted_slots") -> bare (Lane_unavailable No_admitted_slots)
+  | Some (`String "attempt_in_progress") -> bare Attempt_in_progress
+  | Some (`String "lane_registry_unavailable") ->
     let* detail = detail () in Ok (Lane_unavailable (Lane_registry_unavailable { detail }))
-  | Some (`String "every_slot_held") when only ["reason"; "until"] ->
+  | Some (`String "every_slot_held") ->
+    let* () = exact ["reason"; "until"] in
     (* The store writes a whole number as an integer
        (Lane_addon_action.canonical), and a reset a provider states in whole
        seconds, as Claude Code does, is one. *)
@@ -478,11 +465,11 @@ let not_final_of_json json =
      | Some until when Float.is_finite until && Float.compare until 0.0 > 0 ->
        Ok (Lane_unavailable (Every_slot_held { until }))
      | Some _ | None -> Error "every_slot_held needs until as a positive finite number of seconds")
-  | Some (`String "provider_unavailable") when only ["reason"; "detail"] ->
+  | Some (`String "provider_unavailable") ->
     let* detail = detail () in Ok (Provider_refused (Provider_unavailable { detail }))
-  | Some (`String "provider_auth_refused") when only ["reason"; "detail"] ->
+  | Some (`String "provider_auth_refused") ->
     let* detail = detail () in Ok (Provider_refused (Provider_auth_refused { detail }))
-  | Some (`String "provider_configuration_refused") when only ["reason"; "detail"] ->
+  | Some (`String "provider_configuration_refused") ->
     let* detail = detail () in Ok (Provider_refused (Provider_configuration_refused { detail }))
   | Some (`String reason) -> Error ("not a not-final reason of this host: " ^ reason)
   | Some _ | None -> Error "a not-final reason is an object with a string reason"

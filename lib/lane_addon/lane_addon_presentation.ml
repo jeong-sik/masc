@@ -19,10 +19,6 @@ let text = function
   | `String value when String.trim value <> ""
       && not (String.exists (fun c -> Char.code c < 32 || Char.code c = 127) value) -> Ok value
   | _ -> Error "presentation text must be non-blank and single-line"
-let object_ allowed = function
-  | `Assoc fields when List.length fields=List.length (List.sort_uniq String.compare (List.map fst fields))
-      && List.for_all (fun (key,_) -> List.mem key allowed) fields -> Ok fields
-  | _ -> Error "unknown or duplicate presentation field"
 let get fields key parse = match List.assoc_opt key fields with
   | Some value -> parse value | None -> Error ("missing presentation " ^ key)
 let optional fields key = match List.assoc_opt key fields with
@@ -36,7 +32,8 @@ let path value =
   let* path = array text value in
   if path=[] then Error "presentation path must not be empty" else Ok path
 let reading value =
-  let* fields = object_ ["lane_id";"path";"label";"unit";"format"] value in
+  let* fields = Json_decode_fields.object_fields ~context:"presentation reading" ~required:["lane_id";"path";"label";"format"]
+    ~optional:["unit"] value in
   let* lane_id = get fields "lane_id" text in
   let* path = get fields "path" path in
   let* label = get fields "label" text in
@@ -58,7 +55,7 @@ let members parse = function
       read [] fields
   | _ -> Error "presentation action members require an object without duplicate names"
 let row_action value =
-  let* fields = object_ ["lane_id";"label";"fixed";"from_row"] value in
+  let* fields = Json_decode_fields.object_fields ~context:"presentation action" ~required:["lane_id";"label";"fixed";"from_row"] value in
   let* lane_id = get fields "lane_id" text in
   let* label = get fields "label" text in
   let* fixed = get fields "fixed" (members Lane_addon_json.canonical) in
@@ -71,7 +68,7 @@ let row_action value =
 let has_duplicates compare values =
   List.length values <> List.length (List.sort_uniq compare values)
 let of_json value =
-  let* fields = object_ ["description";"readings";"actions"] value in
+  let* fields = Json_decode_fields.object_fields ~context:"presentation" ~required:[] ~optional:["description";"readings";"actions"] value in
   let* description = optional fields "description" in
   let* readings = match List.assoc_opt "readings" fields with
     | None -> Ok [] | Some value -> array reading value in

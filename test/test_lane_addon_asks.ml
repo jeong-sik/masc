@@ -95,6 +95,18 @@ let test_a_damaged_history_is_an_error_but_a_cut_last_line_is_not () =
     append "{\"kind\":\"withdrawn\",\"ask_id\":\"quiz-1\",\"reason\":\"r\",\"withdrawn_at\":2.0}\n";
     check bool "a damaged line before the last is an error" true (Result.is_error (Asks.rows store ~declaration_id:"quiz")))
 
+let test_a_row_with_a_repeated_field_is_an_error () =
+  with_store (fun store ->
+    ignore (require (Asks.record store (asked ())));
+    let path = Filename.concat (Filename.concat (Store.root store) "asks") (Agent_core_sha256.hex "quiz" ^ ".jsonl") in
+    let withdrawn reasons = "{\"kind\":\"withdrawn\",\"ask_id\":\"quiz-1\"," ^ reasons ^ ",\"withdrawn_at\":2.0}\n" in
+    Out_channel.with_open_gen [ Open_append; Open_binary ] 0o600 path (fun channel ->
+      output_string channel (withdrawn "\"reason\":\"one\",\"reason\":\"two\"");
+      output_string channel (withdrawn "\"reason\":\"one\""));
+    match Asks.rows store ~declaration_id:"quiz" with
+    | Ok _ -> fail "a row that names its reason twice must be refused"
+    | Error detail -> check bool "the refusal names line 2" true (String_util.contains_substring detail "line 2"))
+
 let () =
   run "lane add-on installation questions"
     [ ( "asks"
@@ -103,4 +115,5 @@ let () =
         ; test_case "an answer naming no offered choice is rejected" `Quick test_an_answer_naming_no_offered_choice_is_rejected
         ; test_case "only an open question is withdrawn" `Quick test_only_an_open_question_is_withdrawn
         ; test_case "a damaged history is an error but a cut last line is not" `Quick
-            test_a_damaged_history_is_an_error_but_a_cut_last_line_is_not ] ) ]
+            test_a_damaged_history_is_an_error_but_a_cut_last_line_is_not
+        ; test_case "a row with a repeated field is an error" `Quick test_a_row_with_a_repeated_field_is_an_error ] ) ]

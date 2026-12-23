@@ -35,11 +35,6 @@ type row = string * (ask * Keeper_ask.resolution)
 
 let field key fields = List.assoc_opt key fields
 
-let exact keys fields =
-  match List.find_opt (fun (key, _) -> not (List.mem key keys)) fields with
-  | Some (key, _) -> Error ("an installation question event has no key " ^ key)
-  | None -> Ok ()
-
 let text key fields =
   match field key fields with Some (`String value) -> Ok value | _ -> Error (key ^ " requires a string")
 
@@ -81,9 +76,10 @@ let event_to_json : event -> Yojson.Safe.t = function
 let event_of_json : Yojson.Safe.t -> (event, string) result = function
   | `Assoc fields ->
     let* kind = text "kind" fields in
+    let exact required = Json_decode_fields.object_members ~context:"installation question event" ~required fields in
     (match kind with
      | "asked" ->
-       let* () = exact [ "kind"; "ask_id"; "declaration_id"; "title"; "questions"; "context"; "asked_at" ] fields in
+       let* () = exact [ "kind"; "ask_id"; "declaration_id"; "title"; "questions"; "context"; "asked_at" ] in
        let* ask_id = text "ask_id" fields in
        let* declaration_id = text "declaration_id" fields in
        let* title = text "title" fields in
@@ -98,7 +94,7 @@ let event_of_json : Yojson.Safe.t -> (event, string) result = function
        let* a = ask ~ask_id ~declaration_id ~title ~questions ?context ~asked_at () in
        Ok (Keeper_ask.Asked a)
      | "answered" ->
-       let* () = exact [ "kind"; "ask_id"; "answers"; "responder"; "answered_at" ] fields in
+       let* () = exact [ "kind"; "ask_id"; "answers"; "responder"; "answered_at" ] in
        let* ask_id = text "ask_id" fields in
        let* answers = list "answers" Keeper_ask.answer_of_json fields in
        let* responder =
@@ -109,7 +105,7 @@ let event_of_json : Yojson.Safe.t -> (event, string) result = function
        let* answered_at = number "answered_at" fields in
        Ok (Keeper_ask.Answered { ask_id; answers; responder; answered_at })
      | "withdrawn" ->
-       let* () = exact [ "kind"; "ask_id"; "reason"; "withdrawn_at" ] fields in
+       let* () = exact [ "kind"; "ask_id"; "reason"; "withdrawn_at" ] in
        let* ask_id = text "ask_id" fields in
        let* reason = text "reason" fields in
        let* withdrawn_at = number "withdrawn_at" fields in

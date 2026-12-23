@@ -1,9 +1,5 @@
 open Result.Syntax
 type receipt = { observed_at:float; payload:Yojson.Safe.t; digest:string }
-let fields names = function
-  | `Assoc fields when List.sort String.compare (List.map fst fields) =
-      List.sort String.compare names -> Ok fields
-  | _ -> Error "invalid original observer receipt fields"
 let content observed_at payload = `Assoc ["observed_at",`Float observed_at;"payload",payload]
 let make ~observed_at ~payload =
   let* () = if Float.is_finite observed_at && observed_at >= 0. then Ok ()
@@ -18,7 +14,7 @@ let to_json receipt = `Assoc ["observed_at",`Float receipt.observed_at;
   "payload",receipt.payload;"digest",`String receipt.digest]
 let of_json json =
   let* json = Lane_addon_action.canonical json in
-  let* fields = fields ["observed_at";"payload";"digest"] json in
+  let* fields = Json_decode_fields.object_fields ~context:"original observer receipt" ~required:["observed_at";"payload";"digest"] json in
   let* observed_at = match List.assoc "observed_at" fields with
     | `Float value -> Ok value | `Int value -> Ok (float_of_int value)
     | `Intlit value -> (try Ok (float_of_string value)
@@ -46,10 +42,10 @@ let event_of_json json =
         | Some (`String value) -> Ok value | _ -> Error "missing observer event")
     | _ -> Error "observer event must be an object" in
   let intended stage =
-    let* fields = fields ["event";"receipt"] json in
+    let* fields = Json_decode_fields.object_fields ~context:"observer event" ~required:["event";"receipt"] json in
     let* receipt = of_json (List.assoc "receipt" fields) in Ok (Intended (stage,receipt)) in
   let recorded stage =
-    let* fields = fields ["event";"digest"] json in
+    let* fields = Json_decode_fields.object_fields ~context:"observer event" ~required:["event";"digest"] json in
     match List.assoc "digest" fields with
     | `String digest when String.trim digest<>"" -> Ok (Recorded (stage,digest))
     | _ -> Error "observer acknowledgement requires its original digest" in

@@ -153,15 +153,6 @@ export const dashboardExactLaneRunDetailQuery = graphql`
   }
 `
 
-export const EXACT_LANE_IDS = [
-  'librarian_exact',
-  'workspace_curator_exact',
-  'candle_appraiser',
-  'hitl_auto_judge',
-  'board_attention_exact',
-] as const
-export type ExactLane = typeof EXACT_LANE_IDS[number]
-
 export type ExactLaneRunStatus =
   | 'running'
   | 'succeeded'
@@ -196,7 +187,8 @@ export type ExactLaneCompletionOrigin = 'producer' | 'restart_replay'
 export interface ExactLaneRunSummary {
   runId: string
   runKind: 'exact_output'
-  lane: ExactLane
+  /** The id the server gives (`Lane_run_identity.to_id`); a lane this build has no words for is shown by it. */
+  lane: string
   subjectId: string | null
   actor: string
   startedAt: number
@@ -444,7 +436,6 @@ function parseExactRun(
   const status = string(raw.status, `${context}.status`)
   if (!STATUSES.includes(status)) fail(`${context}.status has unknown value ${JSON.stringify(status)}`)
   const lane = string(raw.lane, `${context}.lane`)
-  if (!EXACT_LANE_IDS.some(candidate => candidate === lane)) fail(`${context}.lane has unknown value ${JSON.stringify(lane)}`)
   const base = ['run_id', 'run_kind', 'lane', 'subject_id', 'actor', 'started_at', 'status']
     .concat(withPayloads ? ['input', 'payload_availability', 'skill_evidence'] : [])
   // `output` rides with the payloads; a summary never carries it.
@@ -509,7 +500,7 @@ function parseExactRun(
   return {
     runId: string(raw.run_id, `${context}.run_id`),
     runKind: 'exact_output',
-    lane: lane as ExactLane,
+    lane,
     subjectId: raw.subject_id === null
       ? null
       : string(raw.subject_id, `${context}.subject_id`),
@@ -665,7 +656,7 @@ export function parseExactLaneRunResponse(raw: unknown): ExactLaneRunRecord {
 
 export interface LaneRunsQuery {
   runKind?: LaneRunKind
-  lane?: ExactLane
+  lane?: string
   /** The server knows `running` alone: the runs registered and not yet
    *  finished. */
   status?: 'running'
@@ -860,9 +851,6 @@ function mapGqlRunSummary(raw: GqlLaneRunNode, context: string): LaneRunSummary 
 
   if (runKind === 'exact_output') {
     const lane = string(raw.lane, `${context}.lane`)
-    if (!EXACT_LANE_IDS.some((candidate) => candidate === lane)) {
-      fail(`${context}.lane has unknown value ${JSON.stringify(lane)}`)
-    }
     const status = mapGqlExactStatus(raw.status, context)
     const persistenceFailure =
       status === 'completion_persistence_failed' || status === 'completion_durability_unknown'
@@ -914,7 +902,7 @@ function mapGqlRunSummary(raw: GqlLaneRunNode, context: string): LaneRunSummary 
     return {
       runId,
       runKind: 'exact_output',
-      lane: lane as ExactLane,
+      lane,
       subjectId: raw.subjectId == null ? null : string(raw.subjectId, `${context}.subjectId`),
       actor,
       startedAt,
@@ -1173,7 +1161,7 @@ export async function fetchLaneRunDetailGql(
 }
 
 export async function fetchExactLaneRuns(
-  opts?: AbortableRequestOptions & { limit?: number; before?: ExactLaneRunCursor; lane?: ExactLane },
+  opts?: AbortableRequestOptions & { limit?: number; before?: ExactLaneRunCursor; lane?: string },
 ): Promise<DashboardExactLaneRunsResponse> {
   // This consumer reads native exact-output rows; Task and Goal verification
   // have their own monitor sources. Keep the filter on every cursor request.

@@ -1,8 +1,7 @@
 (** Fusion — 심의 계산과 durable terminal 투영을 분리한 오케스트레이터.
 
     {b 비차단은 호출자 책임}: 본 함수는 동기적이다(패널 N + 심판 1 완성을 기다림,
-    ~7× 지연). [Fusion_tool]은 이를 [Keeper_msg_async] worker에서 실행하고 키퍼
-    턴에는 canonical request id만 즉시 반환한다. *)
+    ~7× 지연). *)
 
 (** 오케스트레이션 결과 (닫힌 합). *)
 type compute_outcome =

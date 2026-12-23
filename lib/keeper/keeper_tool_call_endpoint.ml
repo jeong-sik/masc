@@ -253,9 +253,6 @@ let handler_settles_endpoint = function
   | Descriptor.Tool_analyze_image
   | Descriptor.Tool_generate_image
   | Descriptor.Tool_masc_file_dispatch
-  | Descriptor.Tool_masc_fusion_decision
-  | Descriptor.Tool_masc_fusion_dispatch
-  | Descriptor.Tool_masc_fusion_status
   | Descriptor.Tool_masc_keeper_dispatch
   | Descriptor.Tool_masc_wiki_dispatch
   | Descriptor.Tool_music_render

@@ -176,12 +176,12 @@ describe('a roster row', () => {
   it('keeps the end of a tool name apart from the front that gives way', () => {
     const seen = rows([
       keeper('a-qualified', { active_turn: turn([tool('mcp__masc__masc_board_search', 'executing')]) }),
-      keeper('b-short', { active_turn: turn([tool('masc_fusion', 'executing')]) }),
+      keeper('b-short', { active_turn: turn([tool('masc_decide', 'executing')]) }),
       keeper('c-twelve', { active_turn: turn([tool('abcdefghijkl', 'executing')]) }),
       keeper('d-thirteen', { active_turn: turn([tool('abcdefghijklm', 'executing')]) }),
     ])
     expect(seen.get('a-qualified')).toMatchObject({ line: 'mcp__masc__masc_board_search', name: ['mcp__masc__masc_', 'board_search'] })
-    expect(seen.get('b-short')?.name).toEqual(['masc_fusion'])
+    expect(seen.get('b-short')?.name).toEqual(['masc_decide'])
     expect(seen.get('c-twelve')?.name).toEqual(['abcdefghijkl'])
     expect(seen.get('d-thirteen')?.name).toEqual(['a', 'bcdefghijklm'])
   })

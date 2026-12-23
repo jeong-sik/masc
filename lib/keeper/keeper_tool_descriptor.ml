@@ -129,9 +129,6 @@ type runtime_handler =
   | Tool_keeper_code_query_dispatch
   | Tool_receipt_wait
   | Tool_masc_keeper_dispatch
-  | Tool_masc_fusion_dispatch
-  | Tool_masc_fusion_status
-  | Tool_masc_fusion_decision
   | Tool_masc_file_dispatch
   | Tool_masc_wiki_dispatch
   | Tool_analyze_image
@@ -270,9 +267,6 @@ let runtime_handler_to_string = function
   | Tool_keeper_code_query_dispatch -> "tool_keeper_code_query_dispatch"
   | Tool_receipt_wait -> "tool_receipt_wait"
   | Tool_masc_keeper_dispatch -> "tool_masc_keeper_dispatch"
-  | Tool_masc_fusion_dispatch -> "tool_masc_fusion_dispatch"
-  | Tool_masc_fusion_status -> "tool_masc_fusion_status"
-  | Tool_masc_fusion_decision -> "tool_masc_fusion_decision"
   | Tool_masc_file_dispatch -> "tool_masc_file_dispatch"
   | Tool_masc_wiki_dispatch -> "tool_masc_wiki_dispatch"
   | Tool_analyze_image -> "tool_analyze_image"
@@ -342,9 +336,6 @@ let lane_addon_export = function
   | Tool_keeper_code_query_dispatch
   | Tool_receipt_wait
   | Tool_masc_keeper_dispatch
-  | Tool_masc_fusion_dispatch
-  | Tool_masc_fusion_status
-  | Tool_masc_fusion_decision
   | Tool_masc_file_dispatch
   | Tool_masc_wiki_dispatch
   | Tool_analyze_image
@@ -390,9 +381,7 @@ let reach_of_handler : runtime_handler -> Keeper_tool_reach.t option = function
   | Tool_task_dispatch | Tool_board_dispatch | Tool_masc_task_dispatch
   | Tool_masc_plan_dispatch | Tool_masc_run_dispatch | Tool_masc_agent_dispatch
   | Tool_masc_workspace_dispatch | Tool_masc_agent_timeline_dispatch
-  | Tool_masc_schedule_dispatch
-  | Tool_receipt_wait | Tool_masc_fusion_status | Tool_masc_fusion_decision
-  | Tool_masc_wiki_dispatch ->
+  | Tool_masc_schedule_dispatch | Tool_receipt_wait | Tool_masc_wiki_dispatch ->
       Some Keeper_tool_reach.Masc_state
   (* Web search runs curl through Tool_local_runtime_http; fetch and the
      browser leave the host, and so does a read of an attached service's
@@ -404,8 +393,8 @@ let reach_of_handler : runtime_handler -> Keeper_tool_reach.t option = function
   (* The listing comes from the provider's Files API
      (Llm_provider.Provider_files): storage, not a model call. *)
   | Tool_masc_file_dispatch -> Some Keeper_tool_reach.Network
-  (* A fusion panel, vision model, and image generator. *)
-  | Tool_masc_fusion_dispatch | Tool_analyze_image | Tool_generate_image -> Some Keeper_tool_reach.Model_provider
+  (* A vision model and an image generator. *)
+  | Tool_analyze_image | Tool_generate_image -> Some Keeper_tool_reach.Model_provider
   (* The target is in the input: a surface is the local chat store, or
      Discord, Slack or a webhook. *)
   | Tool_surface_read | Tool_surface_post -> None
@@ -687,9 +676,6 @@ let descriptor
       | Tool_keeper_check_dispatch
       | Tool_keeper_job_dispatch
       | Tool_masc_keeper_dispatch
-      | Tool_masc_fusion_dispatch
-      | Tool_masc_fusion_status
-      | Tool_masc_fusion_decision
       | Tool_masc_file_dispatch
       | Tool_masc_wiki_dispatch
       | Tool_analyze_image | Tool_read_image | Tool_generate_image | Tool_music_render ) ->
@@ -2192,47 +2178,6 @@ let internal_descriptors : t list =
       ~sandbox:Backend_selected
       ~runtime_handler:Tool_ide_annotate
       ~input_translation:(Identity Validate_once_after_translation)
-      ()
-    (* ── fusion deliberation ──────────────────────────────────── *)
-  ; in_process_descriptor_with_schema_source
-      ~capability_identity:Internal_name_identity
-      ~keeper_model_projection:Internal_name
-      ~input_schema_source:Canonical_registry
-      ~id:"masc.fusion.deliberate"
-      ~name:Keeper_runtime_schemas_toml.fusion.name
-      ~description:Keeper_runtime_schemas_toml.fusion.description
-      ~input_schema:Keeper_runtime_schemas_toml.fusion.input_schema
-      (* The explicit [Internal_name] projection makes Fusion available. *)
-      ~policy:(write_in_process_policy ())
-      ~handler:Tool_masc_fusion_dispatch
-      ()
-  ; in_process_descriptor_with_schema_source
-      ~capability_identity:Internal_name_identity
-      ~keeper_model_projection:Internal_name
-      ~input_schema_source:Canonical_registry
-      ~id:"masc.fusion.decision"
-      ~name:Keeper_runtime_schemas_toml.fusion_decision.name
-      ~description:Keeper_runtime_schemas_toml.fusion_decision.description
-      ~input_schema:Keeper_runtime_schemas_toml.fusion_decision.input_schema
-      ~policy:(write_in_process_policy ())
-      ~handler:Tool_masc_fusion_decision
-      ()
-    (* ── fusion status ────────────────────────────────────────── *)
-  ; in_process_descriptor_with_schema_source
-      ~capability_identity:Internal_name_identity
-      ~keeper_model_projection:Internal_name
-      ~input_schema_source:Canonical_registry
-      ~id:"masc.fusion.status"
-      ~name:Keeper_runtime_schemas_toml.fusion_status.name
-      ~description:Keeper_runtime_schemas_toml.fusion_status.description
-      ~input_schema:Keeper_runtime_schemas_toml.fusion_status.input_schema
-      (* [Internal_name] is the model exposure authority. *)
-      (* Concurrent: projects an [Atomic.get] snapshot of the fusion run
-         registry (Run_registry_core); mutation goes through its own
-         cross-context mutex on the write side. *)
-      ~ordinary_execution_mode:Concurrent
-      ~policy:(read_only_in_process_policy ())
-      ~handler:Tool_masc_fusion_status
       ()
     (* ── provider Files tool ──────────────────────────────────── *)
   ; in_process_descriptor_with_schema_source

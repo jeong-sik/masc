@@ -22,7 +22,6 @@
   keeper_message_wire_value
   keeper_checkpoint_read_observation
   keeper_turn_checkpoint
-  fusion_decision_event
   hitl_summary_flow_outcome
   hitl_summary_flow_prepare
   hitl_summary_exact_queue

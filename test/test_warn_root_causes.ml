@@ -93,44 +93,6 @@ let test_web_tools_are_bundle_visible () =
             (List.length names)
             (List.length (List.sort_uniq String.compare names))))
 
-let test_fusion_default_descriptor_is_bundle_visible () =
-  ignore (init_registry ());
-  let dir =
-    Filename.concat
-      (Filename.get_temp_dir_name ())
-      (Printf.sprintf "masc_test_fusion_bundle_%d" (Random.int 1_000_000))
-  in
-  (try Unix.mkdir dir 0o755 with Unix.Unix_error (Unix.EEXIST, _, _) -> ());
-  Fun.protect
-    ~finally:(fun () -> try Unix.rmdir dir with _ -> ())
-    (fun () ->
-      let config = Workspace.default_config dir in
-      let meta = make_meta ~name:"test-fusion-default-descriptor" () in
-      let ctx_snapshot =
-        Keeper_context_runtime.create ~eio:false ~system_prompt:"test"
-      in
-      with_publication_recovery_registry ~registry_root:dir
-      @@ fun publication_recovery_registry ->
-      let publication_recovery =
-        publication_recovery_turn_context
-          ~registry:publication_recovery_registry
-          ~keeper_name:meta.name
-      in
-      let bundle =
-        Keeper_tools_agent_core_bundle.For_testing.make_tool_bundle
-          ~capability_surface:(Masc_test_deps.keeper_capability_surface ())
-          ~config ~meta ~publication_recovery ~ctx_snapshot ()
-      in
-      Fun.protect
-        ~finally:bundle.cleanup
-        (fun () ->
-          let names =
-            bundle.tools
-            |> List.map (fun (tool : Agent_core.Tool.t) -> tool.schema.name)
-          in
-          check bool "masc_fusion is in the executable Agent Core tool bundle" true
-            (List.mem "masc_fusion" names)))
-
 let test_bundle_exactly_matches_model_visible_descriptors () =
   ignore (init_registry ());
   let dir =
@@ -749,8 +711,6 @@ let () =
         [
           test_case "web tools are bundle visible" `Quick
             test_web_tools_are_bundle_visible;
-          test_case "fusion default descriptor reaches Agent Core bundle" `Quick
-            test_fusion_default_descriptor_is_bundle_visible;
           test_case "bundle exactly matches model-visible descriptors" `Quick
             test_bundle_exactly_matches_model_visible_descriptors;
           test_case "explicit concurrent tools enter one Agent Core batch" `Quick

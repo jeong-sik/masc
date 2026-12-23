@@ -434,7 +434,7 @@ let capabilities = `Assoc [ "tools", `Assoc [ "listChanged", `Bool true ] ]
 
 let initialize ~id params =
   match P.initialize_protocol_version params with
-  | Error message -> A.error ~id Mcp_error_code.Invalid_params message
+  | Error message -> Mcp_error_code.response ~id Mcp_error_code.Invalid_params message
   | Ok requested ->
     P.make_response
       ~id
@@ -466,7 +466,7 @@ let list_tools ~id params =
   in
   match cursor with
   | Some (_ : Yojson.Safe.t) ->
-    A.error ~id Mcp_error_code.Invalid_params "Invalid params: this endpoint issued no cursor"
+    Mcp_error_code.response ~id Mcp_error_code.Invalid_params "Invalid params: this endpoint issued no cursor"
   | None ->
     (* Not a catalogue fixed by the binary: the engine's list replaces it once
        the engine is ready, so a cache holds it no longer than the engine's
@@ -480,7 +480,7 @@ let list_tools ~id params =
 
 let call_tool installation caller ~id params =
   match call_of_params params with
-  | Error message -> A.error ~id Mcp_error_code.Invalid_params message
+  | Error message -> Mcp_error_code.response ~id Mcp_error_code.Invalid_params message
   | Ok call_ -> P.make_response ~id (call installation caller call_)
 ;;
 
@@ -498,7 +498,7 @@ let result installation caller ~id (request : P.jsonrpc_request) =
   | method_ ->
     (* [method_allowed] let it through, and no arm above takes it: a
        notification method sent with an id. *)
-    A.error ~id Mcp_error_code.Method_not_found ("Method not found: " ^ method_)
+    Mcp_error_code.response ~id Mcp_error_code.Method_not_found ("Method not found: " ^ method_)
 ;;
 
 (* ---- the answer ---- *)
@@ -552,7 +552,7 @@ let listen request ~body ~id ~protocol params =
          ~headers:(version_headers protocol)
          request
          ~body
-         (A.error ~id Mcp_error_code.Invalid_params message))
+         (Mcp_error_code.response ~id Mcp_error_code.Invalid_params message))
   | Ok filter ->
     Listen
       { subscription_id = id

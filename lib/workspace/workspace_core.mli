@@ -24,19 +24,3 @@ include module type of struct include Workspace_gc end
 (** Initialize MASC workspace with optional session binding.
     Wraps [Workspace_init.init] and calls [bind_session] when [agent_name] is provided. *)
 val init : config -> agent_name:string option -> string
-
-(** {1 Test hooks} *)
-
-module For_testing : sig
-  val warn_telemetry_drop :
-    event:Workspace_telemetry_drop_event.t -> exn -> unit
-  (** Emit the same observable drop marker used when audit/telemetry hooks
-      cannot run. Exposed so tests do not depend on backend-specific
-      [Effect.Unhandled] behavior.
-
-      The previous
-      [~event_family:string -> ~event_kind:string] surface was replaced
-      by the typed {!Workspace_telemetry_drop_event.t} sum. The Otel_metric_store
-      label wire format is unchanged ([family_to_wire] / [kind_to_wire]
-      are byte-for-byte compatible with the prior free-string values). *)
-end

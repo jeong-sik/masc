@@ -291,10 +291,6 @@ let cache_desync_cleared_fn
      module_name:string -> task_id:string -> status:string -> unit) Atomic.t
   = Atomic.make (fun _config ~module_name:_ ~task_id:_ ~status:_ -> ())
 
-let workspace_telemetry_drop_fn
-  : (Workspace_telemetry_drop_event.t -> unit) Atomic.t
-  = Atomic.make (fun _ -> ())
-
 let active_agents_change_fn
   : ([ `Inc | `Dec ] -> unit) Atomic.t
   = Atomic.make (fun _ -> ())

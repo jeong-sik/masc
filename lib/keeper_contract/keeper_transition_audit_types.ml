@@ -104,15 +104,6 @@ let completed_turn_outcome_to_string = function
 
 let completed_turn_outcome_to_json outcome = `String (completed_turn_outcome_to_string outcome)
 
-let completed_turn_outcome_of_json = function
-  | `String "substantive" -> Some Turn_substantive
-  | `String "deferred" -> Some Turn_deferred
-  | `String "rested" -> Some Turn_rested
-  | `String "failed" -> Some Turn_failed
-  | `String "cancelled" -> Some Turn_cancelled
-  | _ -> None
-;;
-
 let completed_turn_to_json (r : completed_turn_record) : Yojson.Safe.t =
   let wake_fields =
     match r.wake with
@@ -205,50 +196,6 @@ let turn_fsm_transition_of_json = function
       (Printf.sprintf
          "turn_fsm_transition must be an object, got %s"
          (Json_util.kind_name json))
-;;
-
-let turn_wake_of_json = function
-  | `Assoc fields as json ->
-    (match List.assoc_opt "kind" fields, Json_util.json_string_list_member_strict "stimulus_kinds" json with
-     | Some (`String "proactive_tick"), Some [] -> Some Proactive_tick
-     | Some (`String "woken"), Some stimuli -> Some (Woken stimuli)
-     | Some (`String "chat_request"), Some [] -> Some Chat_request
-     | _ -> None)
-  | _ -> None
-;;
-
-let completed_turn_of_json = function
-  | `Assoc fields ->
-    let wake = Option.bind (List.assoc_opt "wake" fields) turn_wake_of_json in
-    (match
-       ( List.assoc_opt "turn_id" fields
-       , List.assoc_opt "started_at" fields
-       , List.assoc_opt "ended_at" fields
-       , List.assoc_opt "outcome" fields )
-     with
-     | ( Some (`Int turn_id)
-       , Some (`Float started_at)
-       , Some (`Float ended_at)
-       , Some outcome_json ) ->
-       (match completed_turn_outcome_of_json outcome_json with
-        | Some outcome -> Some { turn_id; started_at; ended_at; outcome; wake }
-        | None -> None)
-     | ( Some (`Int turn_id)
-       , Some (`Int started_at)
-       , Some (`Int ended_at)
-       , Some outcome_json ) ->
-       (match completed_turn_outcome_of_json outcome_json with
-        | Some outcome ->
-          Some
-            { turn_id
-            ; started_at = float_of_int started_at
-            ; ended_at = float_of_int ended_at
-            ; outcome
-            ; wake
-            }
-        | None -> None)
-     | _ -> None)
-  | _ -> None
 ;;
 
 (* ================================================================ *)

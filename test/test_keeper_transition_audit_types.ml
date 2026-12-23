@@ -25,46 +25,36 @@ let test_transition_json_preserves_observed_facts () =
     (match json with `Assoc fields -> List.length fields | _ -> 0)
 ;;
 
-let test_completed_turn_json_round_trip () =
+let test_completed_turn_json_fields () =
   let record : T.completed_turn_record =
     { turn_id = 42
     ; started_at = 10.0
     ; ended_at = 12.5
     ; outcome = T.Turn_failed
-    ; wake = Some (T.Woken [ "schedule_due"; "tool_result_ready" ])
+    ; wake = None
     }
   in
-  check (option int) "turn id" (Some 42)
-    (Option.map (fun (r : T.completed_turn_record) -> r.turn_id)
-       (T.completed_turn_of_json (T.completed_turn_to_json record)));
-  check (option bool) "outcome"
-    (Some true)
-    (Option.map
-       (fun (r : T.completed_turn_record) -> r.outcome = T.Turn_failed)
-       (T.completed_turn_of_json (T.completed_turn_to_json record)));
-  List.iter
-    (fun wake ->
-       let original = { record with wake } in
-       let decoded = T.completed_turn_of_json (T.completed_turn_to_json original) in
-       check bool "wake survives round trip" true (decoded = Some original))
-    [ None; Some T.Proactive_tick; Some T.Chat_request; Some (T.Woken []); record.wake ];
-  let deferred = { record with outcome = T.Turn_deferred; wake = Some T.Chat_request } in
-  check bool "deferred survives round trip" true
-    (T.completed_turn_of_json (T.completed_turn_to_json deferred) = Some deferred);
-  let rested = { record with outcome = T.Turn_rested; wake = Some T.Proactive_tick } in
-  check bool "rested survives round trip"
-    true (T.completed_turn_of_json (T.completed_turn_to_json rested) = Some rested);
-  let cancelled = { record with outcome = T.Turn_cancelled; wake = Some T.Chat_request } in
-  check bool "cancelled survives round trip"
-    true (T.completed_turn_of_json (T.completed_turn_to_json cancelled) = Some cancelled);
-  let invalid_optional_wake =
-    Yojson.Safe.from_string
-      {|{"turn_id":42,"started_at":10,"ended_at":12,"outcome":"failed",
-         "wake":{"kind":"proactive_tick","stimulus_kinds":["tool_result_ready"]}}|}
+  let written ?wake outcome =
+    Yojson.Safe.to_string (T.completed_turn_to_json { record with outcome; wake })
   in
-  check bool "malformed wake preserves the terminal record" true
-    (T.completed_turn_of_json invalid_optional_wake
-     = Some { record with ended_at = 12.0; wake = None })
+  let row ?wake outcome =
+    Printf.sprintf {|{"turn_id":42,"started_at":10.0,"ended_at":12.5,"outcome":"%s"%s}|}
+      outcome
+      (match wake with
+       | None -> ""
+       | Some (kind, stimuli) ->
+         Printf.sprintf {|,"wake":{"kind":"%s","stimulus_kinds":%s}|} kind stimuli)
+  in
+  check string "a turn without a wake" (row "failed") (written T.Turn_failed);
+  check string "the stimuli that woke it"
+    (row ~wake:("woken", {|["schedule_due","tool_result_ready"]|}) "substantive")
+    (written ~wake:(T.Woken [ "schedule_due"; "tool_result_ready" ]) T.Turn_substantive);
+  check string "a deferred chat turn" (row ~wake:("chat_request", "[]") "deferred")
+    (written ~wake:T.Chat_request T.Turn_deferred);
+  check string "a rested proactive turn" (row ~wake:("proactive_tick", "[]") "rested")
+    (written ~wake:T.Proactive_tick T.Turn_rested);
+  check string "a cancelled chat turn" (row ~wake:("chat_request", "[]") "cancelled")
+    (written ~wake:T.Chat_request T.Turn_cancelled)
 ;;
 
 let () =
@@ -77,7 +67,7 @@ let () =
             test_transition_json_preserves_observed_facts
         ] )
     ; ( "completed_turn"
-      , [ test_case "json round-trip preserves fields" `Quick test_completed_turn_json_round_trip
+      , [ test_case "JSON names the outcome and the wake" `Quick test_completed_turn_json_fields
         ] )
     ]
 ;;

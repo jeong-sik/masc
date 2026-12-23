@@ -181,7 +181,7 @@ let test_list_fails_without_a_keeper_judge () =
 let node_query id =
   Printf.sprintf
     "{ node(id: %S) { __typename ... on KeeperToolApproval { approvalId \
-     keeper } } }"
+     keeperName } } }"
     id
 
 let test_node_refetch_follows_the_same_right () =

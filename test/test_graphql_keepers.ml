@@ -1246,7 +1246,7 @@ let seed_client ~config name =
 
 (* A pending approval that continues at the same Keeper, a decided approval and
    an always-allowed rule. *)
-let seed_gate ~base_path name =
+let seed_gate ~base_path ~resolution_sequence name =
   let operation_id =
     ok_or_fail "operation" (Keeper_operation_id.of_string ("op-" ^ name))
   in
@@ -1273,7 +1273,7 @@ let seed_gate ~base_path name =
        ~tool_name:"deploy"
        ~input:(`Assoc [ ("target", `String name) ])
        ~created_by:"operator" ~source_approval_id:("ap-" ^ name)
-       ~resolution_sequence:1 ~expires_at:None ()
+       ~resolution_sequence ~expires_at:None ()
    with
    | Ok _ -> ()
    | Error error -> Alcotest.fail (Gate_rules_types.rule_store_error_to_string error));
@@ -1337,11 +1337,11 @@ let test_named_keeper_edges () =
    | Ok _ -> ()
    | Error error ->
        Alcotest.fail (Keeper_approval_queue_result.install_error_to_string error));
-  List.iter
-    (fun name ->
+  List.iteri
+    (fun index name ->
       seed_question ~base_path name;
       seed_client ~config name;
-      seed_gate ~base_path name)
+      seed_gate ~base_path ~resolution_sequence:(index + 1) name)
     edge_names;
   with_open_tool_approvals ~clock ~base_path:config.Workspace.base_path @@ fun () ->
   let check label expected json =

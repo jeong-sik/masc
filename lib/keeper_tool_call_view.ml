@@ -358,18 +358,11 @@ let read_between ~keeper_name ~from ~until ~limit =
       Ok { entries; truncated; ledger_from }
 ;;
 
-let ledger_from () =
-  (* An empty window reads no row. *)
-  match Keeper_tool_call_log.read_between ~from:0. ~until:0. ~limit:1 () with
-  | Error (Keeper_tool_call_log.Index_unavailable detail) -> Error (Store_unavailable detail)
-  | Ok { Keeper_tool_call_index.ledger_from; entries = _; truncated = _ } -> Ok ledger_from
-;;
-
-let fold_spans ~spans ~wants ~init ~f =
+let fold_spans ~start ~wants ~f =
   let step acc ~keeper_name json =
     f acc ~keeper_name (Result.map_error (row_refusal json) (row_of_json json))
   in
-  Keeper_tool_call_log.fold_spans ~spans ~wants ~init ~f:step
+  Keeper_tool_call_log.fold_spans ~start ~wants ~f:step
   |> Result.map_error (fun (Keeper_tool_call_log.Index_unavailable detail) ->
     Store_unavailable detail)
 ;;

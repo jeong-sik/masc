@@ -481,6 +481,9 @@ type session_info =
   ; reported_model_id : string option
       (** A model identified by the session itself. An acknowledgement
           without an updated identity cannot supply this field. *)
+  ; reported_effort : string option
+      (** Last explicit effort in this selection. A model-only update does
+          not retract it. A new selection starts without a reported level. *)
   ; available_models : string list
   ; config_options : config_option list
   ; antigravity_tier : string option
@@ -1064,6 +1067,14 @@ val stderr_tail : t -> string
     With [require_model], a requested explicit model must already be active
     or the driver must accept the selection. Readiness checks use this
     before sending their challenge. CLI defaults need no selection.
+    Supplying [on_model_unavailable] for a required selection pins the
+    active model across option updates. It observes an unavailable model
+    or conflicting choice, including a retained choice after a menu change.
+    A guarded session also watches for contradictory option updates
+    between the session reply and its first prompt. Submitting that prompt
+    checks the watch before writing any input. A strength encoded in the
+    model ID cannot be silently lowered to match the advertised menu.
+    Transport failures and rejected RPCs do not establish this condition.
 
     [effort] is what the session is to run at. An {!Effort_in_session} driver
     sets it on the session. An {!Effort_at_start} host runs every session at
@@ -1080,6 +1091,7 @@ val new_session
   -> ?mode:string
   -> ?model:model_selection
   -> ?require_model:bool
+  -> ?on_model_unavailable:(unit -> unit)
   -> ?effort:Llm_provider.Reasoning_effort.t
   -> unit
   -> (session_info, error) result
@@ -1152,6 +1164,11 @@ val session_after_event : driver:driver -> session_info -> stream_event -> sessi
 (** Apply an attributed mode or options update to the current session.
     An options notification replaces the selectable options. A model field
     updates both identities, including an explicitly cleared value. *)
+
+val keeps_named_model : driver:driver -> model:model_selection -> session_info -> bool
+(** Check a selected model against a session snapshot and its latest report.
+    A short Antigravity model name can identify an advertised full protocol
+    ID when its reported effort agrees. Clearing the model loses the pin. *)
 
 val prompt
   :  t

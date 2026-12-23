@@ -1289,12 +1289,16 @@ let dashboard_directives =
 ;;
 (* The page itself also lets in the sheets that carry the nonce of its
    answer: those of an artifact preview, a srcdoc under the page's policy. *)
-let dashboard_page_directives =
+let dashboard_page_directives port =
+  let frame =
+    Printf.sprintf "frame-src http://127.0.0.1:%d/dashboard/workshop-preview-frame" port
+  in
   List.map
     (function
       | "style-src 'self'" -> "style-src 'self' 'nonce-N'"
       | directive -> directive)
-    dashboard_directives
+    (frame :: dashboard_directives)
+  |> List.sort String.compare
 ;;
 
 let operator_head = "<!doctype html><head><title>the operator dashboard of the case</title>"
@@ -1612,8 +1616,22 @@ let test_serves_its_table_alone () =
             body;
           Alcotest.(check (list string))
             "the strict zero-inline-script CSP of the dashboard, with a style nonce"
-            dashboard_page_directives
+            (dashboard_page_directives port)
             (directives policy);
+          (let route = "/dashboard/workshop-preview-frame" in
+           let status, headers, document = exchange ~net ~port ~meth:"GET" route in
+           Alcotest.(check int) "isolated workshop frame" 200 status;
+           let policy = Option.value ~default:"" (header "content-security-policy" headers) in
+           Alcotest.(check (list string)) "only this document runs isolated inline content"
+             (List.sort String.compare
+                [ "sandbox allow-scripts"; "default-src 'none'"; "frame-ancestors 'self'"
+                ; "base-uri 'none'"; "form-action 'none'"; "connect-src 'none'"; "frame-src 'none'"
+                ; "script-src 'unsafe-inline'"; "style-src 'unsafe-inline'"; "img-src data:"; "font-src data:" ])
+             (directives policy);
+           Alcotest.(check (option string)) "frame is never stored"
+             (Some "no-store") (header "cache-control" headers);
+           let _, with_query = request ~net ~port ~meth:"GET" (route ^ "?page=private") in
+           Alcotest.(check string) "preview frame never embeds request data" document with_query);
           (let (_ : int), headers_again, (_ : string) =
              exchange ~net ~port ~meth:"GET" Server_account_console.dashboard_path
            in
@@ -1640,7 +1658,7 @@ let test_serves_its_table_alone () =
              body;
            Alcotest.(check (list string))
              "deep link carries the same strict CSP"
-             dashboard_page_directives
+             (dashboard_page_directives port)
              (directives policy));
           (let status, headers, body =
              exchange ~net ~port ~meth:"GET" (Server_account_console.dashboard_path ^ "/assets/operator.js")

@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<fc548e405be3cf463aa3980b93fde5ba>>
+ * @generated SignedSource<<9ac3c99449b744d8d2686b4c82688cb5>>
  * @lightSyntaxTransform
  */
 
@@ -30,8 +30,11 @@ export type RuntimeResolvedRuntime_runtime$data = {
       readonly queueLength: number;
     } | null | undefined;
   } | null | undefined;
+  readonly bindingTableKey: string | null | undefined;
   readonly credentialState: RuntimeCredentialState;
+  readonly declaredReasoningEffort: string | null | undefined;
   readonly effectiveMaxContext: number;
+  readonly exactBodyDeadlineMissing: boolean;
   readonly exactSlotKind: ExactSlotKind;
   readonly failedAttempt: {
     readonly failure: RuntimeAttemptFailure;
@@ -75,6 +78,6 @@ const node: ReaderInlineDataFragment = {
   "name": "RuntimeResolvedRuntime_runtime"
 };
 
-(node as any).hash = "18e48148dd90bffa3164f64fa7925312";
+(node as any).hash = "036d6bb8681511618f762cda0d69a9ad";
 
 export default node;

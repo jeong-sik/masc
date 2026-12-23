@@ -221,6 +221,7 @@ type session_info =
   ; available_modes : string list
   ; current_model_id : string option
   ; reported_model_id : string option
+  ; reported_effort : string option
   ; available_models : string list
   ; config_options : config_option list
   ; antigravity_tier : string option
@@ -2149,6 +2150,7 @@ let session_fields ~session_id json =
   ; available_modes
   ; current_model_id
   ; reported_model_id = trim_nonempty_opt current_model_id
+  ; reported_effort = None
   ; available_models
   ; config_options = parse_config_options json
   ; antigravity_tier = parse_antigravity_tier json
@@ -2818,6 +2820,20 @@ type rpc_response =
   | Rpc_err of int * string * Yojson.Safe.t option
   | Rpc_closed of string
 
+(* A refresh received with session/new contributes to the initial menu.
+   Once the caller takes it, selection RPCs handle deliberate changes.
+   Between them an unexpected switch must prevent a prompt. *)
+type selection_phase =
+  | Initial_menu of session_info * (string * string option) option
+  | Awaiting_prompt
+  | Selection_changed
+
+type selection_watch =
+  { advance : selection_phase -> config_option list -> selection_phase
+  ; mutable phase : selection_phase
+  ; refuse : unit -> unit
+  }
+
 (* Where a host that reports no token counts over ACP writes them, resolved
    once from the environment the host was started with. *)
 type usage_journal =
@@ -2879,7 +2895,8 @@ type t =
   ; outbound_queued : int Atomic.t
   ; state_mutex : Stdlib.Mutex.t
   ; mutable next_id : int
-  ; pending : (int, rpc_response Eio.Promise.u) Hashtbl.t
+  ; pending : (int, rpc_response Eio.Promise.u * (Yojson.Safe.t -> unit) option) Hashtbl.t
+  ; selection_watches : (string, selection_watch) Hashtbl.t
   ; mutable active_turn : active_turn_hooks option
   ; session_observers : (string, stream_event -> unit) Hashtbl.t
   ; session_context : (string, session_context) Hashtbl.t
@@ -3098,7 +3115,7 @@ let send_json ?before_send ?request_method t json =
 let end_all_pending t response =
   let waiters =
     with_state_lock t (fun () ->
-      let list = Hashtbl.fold (fun _ u acc -> u :: acc) t.pending [] in
+      let list = Hashtbl.fold (fun _ (u, _) acc -> u :: acc) t.pending [] in
       Hashtbl.clear t.pending;
       list)
   in
@@ -3281,12 +3298,19 @@ let dispatch_incoming_message t msg =
     in
     (match resolver with
      | None -> ()
-     | Some u ->
+     | Some (u, on_result) ->
        (match json_field "error" msg with
         | Some err_obj -> Eio.Promise.resolve u (rpc_err_of_object err_obj)
         | None ->
           let result = Option.value (json_field "result" msg) ~default:`Null in
-          Eio.Promise.resolve u (Rpc_ok result)))
+          (* The next line can already be buffered. Record protocol state
+             in wire order before letting the caller or reader continue. *)
+          (match Option.iter (fun record -> record result) on_result with
+           | () -> Eio.Promise.resolve u (Rpc_ok result)
+           | exception exn ->
+             let bt = Printexc.get_raw_backtrace () in
+             Eio.Promise.resolve u (Rpc_closed "could not record session state");
+             Printexc.raise_with_backtrace exn bt)))
   (* JSON-RPC 2.0 section 5: the id is null when the host could not read the
      request it refuses. The answer does not say which one that was, and that
      one would wait for good, so every request that waits ends with it. *)
@@ -3361,9 +3385,13 @@ let dispatch_incoming_message t msg =
        | None )
      , (Some _ | None) -> ());
     (match event_opt with
-     | Some (Config_options_updated opts)
-       when matches_observer || matches_active ->
-       with_state_lock t (fun () -> t.cached_config_options <- opts)
+     | Some (Config_options_updated opts) ->
+       with_state_lock t (fun () ->
+         if matches_observer || matches_active then t.cached_config_options <- opts
+         else
+           match Option.bind req_session_id (Hashtbl.find_opt t.selection_watches) with
+           | Some watch -> watch.phase <- watch.advance watch.phase opts
+           | None -> ())
      | Some
          ( Text_delta _
          | Thought_delta _
@@ -3371,8 +3399,7 @@ let dispatch_incoming_message t msg =
          | Tool_call_started _
          | Tool_call_updated _
          | Usage_updated _
-         | Mode_updated _
-         | Config_options_updated _ )
+         | Mode_updated _ )
      | None -> ());
     (match session_observer, event_opt with
      | Some obs_fn, Some event ->
@@ -3420,6 +3447,7 @@ let rpc_call_with_wait
       (type a)
       ?before_send
       ?on_sent
+      ?on_result
       t
       ~(method_name : string)
       ~(params : Yojson.Safe.t)
@@ -3435,7 +3463,7 @@ let rpc_call_with_wait
       with_state_lock t (fun () ->
         let id = t.next_id in
         t.next_id <- id + 1;
-        Hashtbl.replace t.pending id resolver;
+        Hashtbl.replace t.pending id (resolver, on_result);
         id)
     in
     let request =
@@ -3489,13 +3517,14 @@ let rpc_call_with_wait
 let rpc_call_decoded
       (type a)
       ?before_send
+      ?on_result
       t
       ~(method_name : string)
       ~(params : Yojson.Safe.t)
       ~(decoder : a json_decoder)
   : (a, error) result
   =
-  rpc_call_with_wait ?before_send t ~method_name ~params ~decoder ~wait:(fun promise ->
+  rpc_call_with_wait ?before_send ?on_result t ~method_name ~params ~decoder ~wait:(fun promise ->
     Ok (Eio.Promise.await promise))
 ;;
 
@@ -4080,6 +4109,7 @@ let start ?(on_initialize_error = ignore) ~sw ~proc_mgr ~clock ?fs ~(config : co
                   ; pending = Hashtbl.create 16
                   ; active_turn = None
                   ; session_observers = Hashtbl.create 4
+                  ; selection_watches = Hashtbl.create 1
                   ; session_context = Hashtbl.create 4
                   ; cached_available_modes = []
                   ; cached_available_models = []
@@ -4249,7 +4279,7 @@ let set_model t ~session_id ~model_id =
     ~decoder:{ decode = (fun _ -> Ok ()) }
 ;;
 
-let send_config_option t ~session_id ~config_id ~value =
+let send_config_option ?on_result t ~session_id ~config_id ~value =
   let params =
     `Assoc
       [ "sessionId", `String session_id
@@ -4258,6 +4288,7 @@ let send_config_option t ~session_id ~config_id ~value =
       ]
   in
   rpc_call_decoded
+    ?on_result
     t
     ~method_name:"session/set_config_option"
     ~params
@@ -4272,7 +4303,9 @@ let set_config_option t ~session_id ~config_id ~value =
 (* A close is best effort on a session the caller is leaving, so the caller
    bounds how long it waits for the agent to confirm. *)
 let close_session ~timeout_s t ~session_id =
-  with_state_lock t (fun () -> Hashtbl.remove t.session_context session_id);
+  with_state_lock t (fun () ->
+    Hashtbl.remove t.selection_watches session_id;
+    Hashtbl.remove t.session_context session_id);
   let method_name = "session/close" in
   let params = `Assoc [ "sessionId", `String session_id ] in
   rpc_call_with_wait
@@ -4465,6 +4498,12 @@ let find_option options id =
   List.find_opt (fun (opt : config_option) -> String.equal opt.id id) options
 ;;
 
+let find_effort_option options config_id =
+  match find_option options config_id with
+  | Some _ as found -> found
+  | None -> List.find_opt (fun (opt : config_option) -> is_effort_category opt.category) options
+;;
+
 let find_model_option ~driver options =
   match find_option options (profile_of_driver driver).model_config_id with
   | Some _ as found -> found
@@ -4483,15 +4522,63 @@ let model_report ~driver options =
   Option.map option_model (find_model_option ~driver options)
 ;;
 
+(* A partial refresh can retire a model option without withdrawing the
+   selection. Retain only the observed ID and value, never its old menu. *)
+let model_choice ~driver ?previous options =
+  match find_model_option ~driver options with
+  | Some option -> Some (option.id, option_model option)
+  | None -> previous
+;;
+
+(* An ACP host can report the family and the effort separately, in either
+   order. Track the value without restoring expired options to the menu. *)
+let effort_report ~driver options =
+  match (profile_of_driver driver).effort_channel with
+  | Effort_at_start -> None
+  | Effort_in_session { config_id } ->
+    Option.map (fun (opt : config_option) -> String.trim opt.current_value)
+      (find_effort_option options config_id)
+;;
+
 let session_after_event ~driver (info : session_info) = function
   | Mode_updated id -> { info with current_mode_id = Some id }
   | Config_options_updated config_options ->
+    let reported_effort = match effort_report ~driver config_options with
+      | Some _ as value -> value
+      | None -> info.reported_effort
+    in
+    let info = { info with config_options; reported_effort } in
     (match model_report ~driver config_options with
-     | None -> { info with config_options }
+     | None -> info
      | Some model ->
-       { info with config_options; current_model_id = model; reported_model_id = model })
+       { info with current_model_id = model; reported_model_id = model })
   | Text_delta _ | Thought_delta _ | Media_output _ | Tool_call_started _
   | Tool_call_updated _ | Usage_updated _ -> info
+;;
+
+(* Antigravity exposes a full ID in models and can use a base name and
+   separate thought level in configOptions. A different explicit
+   level must never count for the requested one. *)
+let model_components ~driver expected =
+  match driver, String.rindex_opt expected '-' with
+  | Antigravity, Some i when String.starts_with ~prefix:"gemini-" expected ->
+    let suffix = String.sub expected (i + 1) (String.length expected - i - 1) in
+    Option.map (fun level -> String.sub expected 0 i, level)
+      (effort_of_driver_string ~driver suffix)
+  | (Antigravity | Kimi_code | Mistral_vibe | Muse_code | Grok_build), _ -> None
+;;
+
+let names_model ~driver ~available_models expected value =
+  String.equal expected value ||
+  Option.fold ~none:false ~some:(fun (short, _) ->
+    String.equal short value && List.mem expected available_models)
+    (model_components ~driver expected)
+;;
+
+let agrees_with_model_effort ~driver expected value =
+  match model_components ~driver expected with
+  | None -> true
+  | Some (_, level) -> effort_of_driver_string ~driver value = Some level
 ;;
 
 let initial_session ~driver ?replayed_model (info : session_info) =
@@ -4499,14 +4586,70 @@ let initial_session ~driver ?replayed_model (info : session_info) =
     | Some _ -> info.reported_model_id
     | None ->
       Option.value (model_report ~driver info.config_options) ~default:replayed_model in
-  { info with current_model_id = model; reported_model_id = model }
+  { info with current_model_id = model; reported_model_id = model
+            ; reported_effort = effort_report ~driver info.config_options }
+;;
+
+let watch_until_prompt t ~expected ~refuse result =
+  match parse_session_info result with
+  | Error _ -> () (* The RPC decoder reports the malformed response. *)
+  | Ok info ->
+    let driver = t.driver in
+    let available_models = info.available_models in
+    let accepts options =
+      let model_ok = match model_report ~driver options with
+        | None -> true
+        | Some None -> false
+        | Some (Some id) -> names_model ~driver ~available_models expected id
+      in
+      model_ok && Option.fold ~none:true ~some:(agrees_with_model_effort ~driver expected)
+        (effort_report ~driver options)
+    in
+    let advance phase options =
+      match phase with
+      | Initial_menu (state, previous) ->
+        let state = session_after_event ~driver state (Config_options_updated options) in
+        Initial_menu (state, model_choice ~driver ?previous options)
+      | Awaiting_prompt -> if accepts options then Awaiting_prompt else Selection_changed
+      | Selection_changed -> Selection_changed
+    in
+    let phase = Initial_menu (initial_session ~driver info, model_choice ~driver info.config_options) in
+    with_state_lock t (fun () ->
+      Hashtbl.replace t.selection_watches info.session_id { advance; phase; refuse })
+;;
+
+let keeps_named_model ~driver ~model (info : session_info) =
+  match model with
+  | Keep_cli_default -> false
+  | Explicit_model expected ->
+    let matches = names_model ~driver ~available_models:info.available_models expected in
+    (* session/new can report both currentModelId and a model config
+       option. They must agree. After a set_model acknowledgement without
+       a report the old menu is retained with its values cleared. *)
+    let menu_matches = match model_report ~driver info.config_options with
+      | None -> true
+      | Some (Some value) -> matches value
+      | Some None -> Option.is_none info.reported_model_id
+    in
+    let effort_matches =
+      match model_components ~driver expected, (profile_of_driver driver).effort_channel with
+      | Some _, Effort_in_session { config_id } ->
+        let agrees = agrees_with_model_effort ~driver expected in
+        let current = Option.bind (find_effort_option info.config_options config_id) option_model in
+        Option.fold ~none:true ~some:agrees current
+        && Option.fold ~none:true ~some:agrees info.reported_effort
+      | None, (Effort_at_start | Effort_in_session _) | Some _, Effort_at_start -> true
+    in
+    Option.fold ~none:false ~some:matches info.current_model_id &&
+    Option.fold ~none:true ~some:matches info.reported_model_id &&
+    menu_matches && effort_matches
 ;;
 
 (* Keep the latest option list for the next request, and independently
    track the last actual report of the model. Some drivers follow a model
    notification with only the effort options. An explicitly blank model
    clears the observation. The reply, if present, follows the notifications. *)
-let observe_options_during ?required_choice t (info : session_info) f =
+let observe_options_during ?required_choice ?(on_model_unavailable = Fun.id) t (info : session_info) f =
   (* An option can disappear between mode selection and the effort reply.
      Preserve its last explicit setting separately from the current menu.
      When checking a named option, only that ID can resolve the choice. *)
@@ -4525,18 +4668,18 @@ let observe_options_during ?required_choice t (info : session_info) f =
     in
     Atomic.set observed (Some next, choice)
   in
-  let* reply =
+  let* () =
     with_session_observer t ~session_id:info.session_id
       ~on_event:(function
         | Config_options_updated options -> update options
         | Text_delta _ | Thought_delta _ | Media_output _ | Tool_call_started _
         | Tool_call_updated _ | Usage_updated _ | Mode_updated _ -> ())
-      f
+      (fun () -> f update)
   in
-  Option.iter update reply;
   let latest, choice = Atomic.get observed in
   match required_choice, choice with
   | Some (_, expected), Some (_, actual) when actual <> Some expected ->
+    on_model_unavailable ();
     Error (Protocol_error
       { stage = "session/set_config_option"
       ; detail = "the session did not keep the requested model option" })
@@ -4545,24 +4688,25 @@ let observe_options_during ?required_choice t (info : session_info) f =
 
 let apply_session_options
       ?(require_model = false)
+      ?on_model_unavailable
+      ?opening_choice
       t
       (info : session_info)
       ~mode
       ~(model : model_selection option)
       ~(effort : (string * Llm_provider.Reasoning_effort.t) option)
   =
-  let initial_choice =
-    Option.map (fun (option : config_option) -> option.id, option_model option)
-      (find_model_option ~driver:t.driver info.config_options) in
+  let guarded = require_model && Option.is_some on_model_unavailable in
+  let on_model_unavailable = Option.value on_model_unavailable ~default:Fun.id in
+  let initial_choice = model_choice ~driver:t.driver ?previous:opening_choice info.config_options in
   let* info, active_choice =
     match Option.map String.trim mode with
     | None | Some "" -> Ok (info, initial_choice)
     | Some desired when info.current_mode_id = Some desired -> Ok (info, initial_choice)
     | Some desired when info.available_modes = [] || List.mem desired info.available_modes ->
       let* updated, choice =
-        observe_options_during t info (fun () ->
-          let* () = set_mode t ~session_id:info.session_id ~mode_id:desired in
-          Ok None) in
+        observe_options_during t info (fun _ ->
+          set_mode t ~session_id:info.session_id ~mode_id:desired) in
       let info = Option.value updated ~default:info in
       let active = match choice with Some _ -> choice | None -> initial_choice in
       Ok ({ info with current_mode_id = Some desired }, active)
@@ -4575,17 +4719,23 @@ let apply_session_options
                desired (driver_to_string t.driver) (String.concat ", " info.available_modes)
            })
   in
-  let send_option ~config_id ~value () =
-    send_config_option t ~session_id:info.session_id ~config_id ~value
+  let send_option ~config_id ~value update =
+    (* A refresh after the acknowledgement supersedes the reply, including
+       when both arrived in the same read from stdout. *)
+    let on_result json = Option.iter update (config_snapshot json) in
+    let* _ = send_config_option ~on_result t ~session_id:info.session_id ~config_id ~value in
+    Ok ()
   in
   let require_choice id value =
     if require_model then Some (id, value) else None in
   let select_model ?option_id id send =
     (* The requested protocol ID may include effort while the host reports
        a shorter alias. Only a new snapshot can attest to the new identity. *)
-    let selected = { info with current_model_id = Some id; reported_model_id = None } in
+    let selected =
+      { info with current_model_id = Some id; reported_model_id = None; reported_effort = None }
+    in
     let required_choice = Option.bind option_id (fun key -> require_choice key id) in
-    let* update, _ = observe_options_during ?required_choice t selected send in
+    let* update, _ = observe_options_during ?required_choice ~on_model_unavailable t selected send in
     let next = match update, option_id with
       | None, _ -> { selected with config_options = option_menu info.config_options }
       | Some state, Some _ -> state
@@ -4599,12 +4749,13 @@ let apply_session_options
   let* selected, required_choice =
     let unchanged = Ok (info, None) in
     let unavailable requested =
-      if require_model then
+      if require_model then (
+        on_model_unavailable ();
         Error
           (Protocol_error
              { stage = "session/set_model"
              ; detail = Printf.sprintf "cannot select requested ACP model %S for %s"
-                 requested (driver_to_string t.driver) })
+                 requested (driver_to_string t.driver) }))
       else unchanged
     in
     match model with
@@ -4612,11 +4763,15 @@ let apply_session_options
     | Some (Explicit_model m) when info.current_model_id = Some m ->
       (match active_choice with
        | Some (id, Some value) when String.equal m value -> Ok (info, require_choice id m)
+       (* A mode switch may send only effort settings. The model entry
+          from session/new still describes the active choice. *)
+       | Some (_, value) when guarded &&
+           not (Option.fold ~none:false
+             ~some:(names_model ~driver:t.driver ~available_models:info.available_models m) value) ->
+         unavailable m
        | Some _ | None -> unchanged)
     | Some (Explicit_model m) when List.mem m info.available_models ->
-      select_model m (fun () ->
-        let* () = set_model t ~session_id:info.session_id ~model_id:m in
-        Ok None)
+      select_model m (fun _ -> set_model t ~session_id:info.session_id ~model_id:m)
     | Some (Explicit_model m as requested) ->
       (match active_choice with
        | Some (id, Some value) when String.equal m value ->
@@ -4642,19 +4797,25 @@ let apply_session_options
     | None -> Ok selected
     | Some (config_id, requested) ->
       let options = selected.config_options in
-      let option =
-        match find_option options config_id with
-        | Some _ as found -> found
-        | None -> List.find_opt (fun (opt : config_option) -> is_effort_category opt.category) options
-      in
+      let option = find_effort_option options config_id in
       (match option with
        | None -> Ok selected
        | Some option ->
          (match resolve_effort_option_value ~driver:t.driver ~requested ~option with
           | None -> Ok selected
+          | Some value when guarded && (match model with
+              | Some (Explicit_model expected) ->
+                not (agrees_with_model_effort ~driver:t.driver expected value)
+              | Some Keep_cli_default | None -> false) ->
+            (* A host may acknowledge the selection without reporting its
+               value. Do not ask it to lower a pinned effort in the first place. *)
+            on_model_unavailable ();
+            Error (Protocol_error { stage = "session/set_config_option"
+                                  ; detail = "the offered effort differs from the named model" })
           | Some value ->
             let* update, _ =
-              observe_options_during ?required_choice t selected
+              observe_options_during ?required_choice ~on_model_unavailable t
+                { selected with reported_effort = None }
                 (send_option ~config_id:option.id ~value)
             in
             match update with
@@ -4663,7 +4824,7 @@ let apply_session_options
               let config_options = List.map (fun (item : config_option) ->
                   if String.equal item.id option.id then { item with current_value = value }
                   else item) options in
-              Ok { selected with config_options }))
+              Ok { selected with config_options; reported_effort = None }))
   in
   with_state_lock t (fun () -> t.cached_config_options <- session.config_options);
   Ok session
@@ -4726,6 +4887,7 @@ let new_session
       ?mode
       ?model
       ?(require_model = false)
+      ?on_model_unavailable
       ?effort
       ()
   =
@@ -4753,16 +4915,35 @@ let new_session
        @ extra_dir_fields
        @ meta_fields)
   in
+  let on_result = match require_model, model, on_model_unavailable with
+    | true, Some (Explicit_model expected), Some refuse ->
+      Some (watch_until_prompt t ~expected ~refuse)
+    | false, _, _ | true, (None | Some Keep_cli_default), _
+    | true, Some (Explicit_model _), None -> None
+  in
   let* info =
     rpc_call_decoded
       ?before_send
+      ?on_result
       t
       ~method_name:"session/new"
       ~params
         ~decoder:{ decode = parse_session_info }
   in
-  let merged = session_catalog t (initial_session ~driver:t.driver info) in
-  apply_session_options ~require_model t merged ~mode ~model ~effort
+  let opened, opening_choice = with_state_lock t (fun () ->
+    match Hashtbl.find_opt t.selection_watches info.session_id with
+    | Some ({ phase = Initial_menu (state, choice); _ } as watch) ->
+      watch.phase <- Awaiting_prompt;
+      state, choice
+    | None | Some { phase = Awaiting_prompt | Selection_changed; _ } ->
+      initial_session ~driver:t.driver info, None) in
+  let merged = session_catalog t opened in
+  match apply_session_options ~require_model ?on_model_unavailable ?opening_choice
+          t merged ~mode ~model ~effort with
+  | Ok _ as ok -> ok
+  | Error _ as error ->
+    with_state_lock t (fun () -> Hashtbl.remove t.selection_watches info.session_id);
+    error
 ;;
 
 (* What a Muse session holds after a model request, as the provider counted
@@ -5193,15 +5374,30 @@ let prompt
      a prompt cancelled there leaves no turn behind. *)
   let journal_mark = mark_usage_journal t ~session_id in
   let compaction_mark = mark_compaction_journal t ~session_id ~blocks in
-  with_state_lock t (fun () ->
-    t.active_turn <-
-      Some
-        { session_id
-        ; permission_policy
-        ; mcp_server_name = turn_mcp_server_name
-        ; tool_calls_by_id = Hashtbl.create 16
-        ; on_event = handle_event
-        });
+  (* Transfer the same session from its selection watch to its active
+     observer under one lock. No prompt has been sent when a watch refuses. *)
+  let refusal = with_state_lock t (fun () ->
+    let watch = Hashtbl.find_opt t.selection_watches session_id in
+    Hashtbl.remove t.selection_watches session_id;
+    match watch with
+    | Some { phase = Selection_changed | Initial_menu _; refuse; _ } -> Some refuse
+    | Some { phase = Awaiting_prompt; _ } | None ->
+      t.active_turn <-
+        Some
+          { session_id
+          ; permission_policy
+          ; mcp_server_name = turn_mcp_server_name
+          ; tool_calls_by_id = Hashtbl.create 16
+          ; on_event = handle_event
+          };
+      None) in
+  let* () = match refusal with
+    | None -> Ok ()
+    | Some refuse ->
+      refuse ();
+      Error (Protocol_error { stage = "session/model"
+                            ; detail = "the session changed its selection before the prompt" })
+  in
   let clear_active_turn () =
     with_state_lock t (fun () -> t.active_turn <- None)
   in

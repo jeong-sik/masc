@@ -54,6 +54,10 @@ val grading_of : t -> string -> Event.grading list
 val judgments_of : t -> string -> Event.Judged.t list
 val disputes_of : t -> string -> Event.Disputed.t list
 
+val unheard_dispute : t -> string -> Event.Disputed.t option
+(** The last objection to the grade of a question, while no judgment has
+    answered it. *)
+
 val lines_of : t -> string -> string Quiz_grade_laws.line list
 (** The grading events of one question as the proved rules read them,
     newest first. *)

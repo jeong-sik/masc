@@ -29,6 +29,19 @@ let grades_due sessions =
     | Session.Writing | Session.Asked | Session.Failed _ | Session.Superseded _ -> Ok [] in
   Result.map List.concat (Masc_result_list.map for_session sessions)
 
+let objection store sessions session (posed : Event.Posed.t) response ~note =
+  let* prior = Grading.verdict session posed response in
+  let* records = Store.record_texts store sessions posed.sources in
+  Ok { Bodies.note; prior; records }
+
+(* A request takes along the objection that no judgment has answered yet. *)
+let request_due store sessions { session; posed; answer } =
+  let* dispute = match Session.unheard_dispute session posed.question_id with
+    | None -> Ok None
+    | Some disputed ->
+      Result.map Option.some (objection store sessions session posed answer ~note:disputed.note) in
+  Store.request_grade store session posed answer ~dispute
+
 (* The fold into sessions removes intervening actions. Read adjacent
    lines in the log when checking which action wrote a grade request. *)
 type line =
@@ -112,11 +125,15 @@ let compose store ~action_request_id ~questions ~grants ~language ~opened_at =
     verify_opening store sessions ~action_request_id ~session_id ~questions events
   end else
     let* due = grades_due sessions in
-    let* again = Masc_result_list.map (fun { session; posed; answer } ->
-      Store.request_grade store session posed answer ~dispute:None) due in
+    let* again = Masc_result_list.map (request_due store sessions) due in
     let opened = Event.Session_opened { session_id; action_request_id; questions; grants; language; opened_at } in
     let* () = Store.append store (opened :: List.concat again) in
     Ok session_id
+
+type written =
+  | With_its_request of Event.Grade_requested.t
+  | Without_its_request  (* the worker stopped between the two lines *)
+  | Another_dispute
 
 let written_with ~action_request_id ~ask_id ~question_id ~note =
   let rec find = function
@@ -124,25 +141,51 @@ let written_with ~action_request_id ~ask_id ~question_id ~note =
     | event :: rest ->
       match line event with
       | Dispute disputed when String.equal disputed.action_request_id action_request_id ->
-        Some (match following_grade rest with
-          | Some requested
-            when String.equal disputed.ask_id ask_id && String.equal disputed.question_id question_id
-                 && String.equal disputed.note note && String.equal requested.ask_id ask_id
-                 && String.equal requested.question_id question_id -> Ok requested
-          | None | Some _ ->
-            Error (`Log_error (Printf.sprintf "dispute %s has no matching grade request" action_request_id)))
+        let agrees = String.equal disputed.ask_id ask_id && String.equal disputed.question_id question_id
+                     && String.equal disputed.note note in
+        Some (match agrees, following_grade rest with
+          | false, (Some _ | None) -> Another_dispute
+          | true, Some requested when String.equal requested.ask_id ask_id
+                                      && String.equal requested.question_id question_id -> With_its_request requested
+          | true, (Some _ | None) -> Without_its_request)
       | Opening _ | Grade _ | Failure _ | Dispute _ | Other -> find rest
   in
   find
 
+(* Writes the request that the worker did not get to. When a quiz has asked
+   since, that request took the objection along. *)
+let finish_dispute store sessions ~action_request_id ~ask_id ~question_id =
+  let unmatched = Error (`Log_error (Printf.sprintf "dispute %s has no matching grade request" action_request_id)) in
+  match List.find_opt (fun session -> Session.ask_id session = Some ask_id) sessions with
+  | None -> unmatched
+  | Some session ->
+    match Session.unheard_dispute session question_id, Session.outstanding_grade session question_id,
+          Session.dispute_standing session question_id with
+    | Some disputed, Some waiting, (Session.Disputable _ | Session.Not_answered | Session.Grade_waiting _)
+      when String.equal disputed.action_request_id action_request_id ->
+      Ok waiting.request_id
+    | Some disputed, None, Session.Disputable { posed; answer }
+      when String.equal disputed.action_request_id action_request_id ->
+      let* answer = response answer question_id in
+      let* requested = request_due store sessions { session; posed; answer } in
+      let* () = Store.append store requested in
+      Ok (Bodies.grade_request_id session posed)
+    | (Some _ | None), (Some _ | None), (Session.Disputable _ | Session.Not_answered | Session.Grade_waiting _) ->
+      unmatched
+
 let dispute store ~action_request_id ~ask_id ~question_id ~note =
   let* events, sessions = Store.snapshot store in
   match written_with ~action_request_id ~ask_id ~question_id ~note events with
-  | Some answer ->
+  | Some (With_its_request request) ->
     let* () = Store.confirm store in
-    let* request = answer in
     let* () = check_grade store sessions request in
     Ok request.request_id
+  | Some Without_its_request ->
+    let* () = Store.confirm store in
+    finish_dispute store sessions ~action_request_id ~ask_id ~question_id
+  | Some Another_dispute ->
+    let* () = Store.confirm store in
+    Error (`Log_error (Printf.sprintf "dispute %s has no matching grade request" action_request_id))
   | None ->
     let refused text = Error (`Dispute_refused text) in
     let not_answered = Printf.sprintf "%s/%s is not an answered question of this package" ask_id question_id in
@@ -157,10 +200,8 @@ let dispute store ~action_request_id ~ask_id ~question_id ~note =
          | Session.Grade_waiting _ -> refused (Printf.sprintf "a grade request for %s/%s is still waiting" ask_id question_id)
          | Session.Disputable { posed; answer } ->
            let* response = response answer question_id in
-           let* prior = Grading.verdict session posed response in
-           let* records = Store.record_texts store sessions posed.sources in
+           let* objection = objection store sessions session posed response ~note in
            let disputed = Event.Grading (Event.Disputed { ask_id; question_id; note; action_request_id }) in
-           let* requested = Store.request_grade store session posed response
-               ~dispute:(Some { Bodies.note; prior; records }) in
+           let* requested = Store.request_grade store session posed response ~dispute:(Some objection) in
            let* () = Store.append store (disputed :: requested) in
            Ok (Bodies.grade_request_id session posed))

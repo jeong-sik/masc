@@ -25,6 +25,9 @@ type runtime =
         (** The [[models.<id>]] table this runtime's model comes from,
             before [efforts] expand it. A settings screen puts the runtime
             under that model by this. *)
+  ; binding_table_key : string option
+        (** The editable binding under this provider, before effort expansion.
+            Order and model-set bindings have no individual table. *)
   ; declared_reasoning_effort : string option
   ; transport : transport
   ; exact_slot_kind : exact_slot_kind

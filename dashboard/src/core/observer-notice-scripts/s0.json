@@ -162,10 +162,10 @@
       "reads": {}
     },
     {
-      "id": "s0.shell_same_body",
+      "id": "s0.agent_signal",
       "at_ms": 54000,
       "change": null,
-      "note": "The Shell is rebuilt and its body is unchanged.",
+      "note": "An agent record is written again with a later last signal. The MCP client list shows it, and no count on the Shell moves.",
       "inputs": [{"kind": "input", "input": {"tag": "Workspace_agent_signal", "agent": "a1"}}],
       "frames": [
         {"kind": "notice", "topic": "ide_presence"}

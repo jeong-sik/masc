@@ -1660,10 +1660,7 @@ let runtime_inventory_json () =
     ]
 ;;
 
-module Fleet = Server_routes_http_runtime_health_fleet
-type shell_fleet = Fleet.shell_fleet
-
-let runtime_resolution_json_with_fleet_fields fleet_fields (config : Workspace.config) =
+let tools_runtime_resolution_json (config : Workspace.config) =
   let build = Build_identity.current () in
   let runtime_commit = build.binary_commit in
   let runtime_commit_known = Option.is_some runtime_commit in
@@ -1883,7 +1880,6 @@ let runtime_resolution_json_with_fleet_fields fleet_fields (config : Workspace.c
     |> List.rev
   in
   let status = if warnings = [] then "ready" else "warn" in
-  let fields, observation = fleet_fields () in
   `Assoc
     ( [ "status", `String status
       ; "warnings", `List (List.map (fun warning -> `String warning) warnings)
@@ -1919,117 +1915,7 @@ let runtime_resolution_json_with_fleet_fields fleet_fields (config : Workspace.c
             ~upstream_status ~source_mismatch )
       ; "gate_hitl", gate_hitl_json ()
       ]
-      @ fields ), observation
-;;
-
-let shell_runtime_resolution config =
-  runtime_resolution_json_with_fleet_fields Fleet.shell_fleet_fields config
-;;
-
-let runtime_resolution_json config = fst (shell_runtime_resolution config)
-
-let tools_runtime_resolution_json config =
-  let fields () = Server_routes_http_runtime.keeper_fleet_runtime_resolution_tools_fields (), None in
-  fst (runtime_resolution_json_with_fleet_fields fields config)
-;;
-
-let render_light_runtime ~fleet_fields (config : Workspace.config) =
-  let build = Build_identity.current () in
-  let base_path_input =
-    Env_config_core.base_path_source_opt ()
-    |> Option.map snd
-    |> Option.value ~default:config.workspace_path
-  in
-  let prompt_markdown_dir =
-    Prompt_registry.get_markdown_dir ()
-    |> Option.value
-         ~default:
-           (Config_dir_resolver.prompts_dir_for_base_path
-              ~base_path:config.base_path)
-  in
-  let server_repo_path = Build_identity.repo_root () in
-  let server_workspace_mismatch =
-    match Option.bind server_repo_path normalized_path_opt with
-    | Some server_repo_path -> server_workspace_mismatch ~server_repo_path config
-    | None -> false
-  in
-  let fleet_fields = fleet_fields () in
-  let fleet_safety =
-    match List.assoc_opt "keeper_fleet_safety" fleet_fields with
-    | Some ((`Assoc _) as json) -> Some json
-    | _ -> None
-  in
-  let fleet_warning =
-    match fleet_safety with
-    | Some (`Assoc fields) ->
-      (* A grade that is not the scan's own [ok] -- degraded, blocked, a
-         word this build does not know, or none -- is a warning. *)
-      let graded_ok =
-        match List.assoc_opt "status" fields with
-        | Some (`String word) -> (
-            match Keeper_fleet_grade.of_wire_name word with
-            | Some Keeper_fleet_grade.Fleet_ok -> true
-            | Some (Keeper_fleet_grade.Fleet_degraded | Keeper_fleet_grade.Fleet_blocked)
-            | None ->
-                false)
-        | Some _ | None -> false
-      in
-      let operator_action_required =
-        match List.assoc_opt "operator_action_required" fields with
-        | Some (`Bool value) -> value
-        | _ -> false
-      in
-      (not graded_ok) || operator_action_required
-    | _ -> false
-  in
-  let warnings =
-    []
-    |> (fun acc ->
-         if server_workspace_mismatch
-         then
-           "Server binary checkout differs from dashboard workspace/base path."
-           :: acc
-         else acc)
-    |> (fun acc ->
-         if fleet_warning
-         then "Keeper fleet safety is degraded; inspect keeper_fleet_safety." :: acc
-         else acc)
-    |> List.rev
-  in
-  let status = if warnings = [] then "ready" else "warn" in
-  `Assoc
-    ( [ "status", `String status
-      ; "warnings", `List (List.map (fun warning -> `String warning) warnings)
-      ; "base_path", path_item_json ~source:"input" base_path_input
-      ; "workspace_path", path_item_json ~source:"workspace" config.workspace_path
-      ; "resolved_base_path", path_item_json ~source:"resolved_base" config.base_path
-      ; "data_root", path_item_json ~source:"runtime_data" (Workspace.masc_dir config)
-      ; "prompt_markdown_dir", path_item_json ~source:"prompt_registry" prompt_markdown_dir
-      ; ( "server_repo_path"
-        , match server_repo_path with
-          | Some path -> path_item_json ~source:"server_binary" path
-          | None ->
-            `Assoc
-              [ "path", `Null; "exists", `Bool false; "source", `String "server_binary" ] )
-      ; "source_mismatch", `Bool false
-      ; "server_workspace_mismatch", `Bool server_workspace_mismatch
-      ; "diagnostics", `List []
-      ; ("keeper_runtime", Keeper_runtime_resolved.(current () |> to_yojson))
-      ; "build", Build_identity.to_yojson build
-      ]
-      @ fleet_fields )
-;;
-
-let light_runtime_resolution_json ?profile_snapshot config =
-  let fleet_fields () =
-    Server_routes_http_runtime.keeper_fleet_runtime_resolution_light_fields ?profile_snapshot ()
-  in
-  render_light_runtime ~fleet_fields config
-;;
-
-let shell_light_runtime_resolution ~profiles ~fleet config =
-  let fleet_fields () = Fleet.paired_light_fields ~config ~profiles ~fleet in
-  render_light_runtime ~fleet_fields config
+      @ Server_routes_http_runtime.keeper_fleet_runtime_resolution_tools_fields () )
 ;;
 
 (* A source change invalidates this cache

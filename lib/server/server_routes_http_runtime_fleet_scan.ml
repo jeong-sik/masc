@@ -121,7 +121,7 @@ let read_keeper_metas ?profile_snapshot config =
     declared_metas;
     owner_metas }
 
-(* Full runtime and Tools need the boot path's per-filename lookup.
+(* Tools needs the boot path's per-filename lookup.
    A directory snapshot can reject a name claimed by a second file.
    Keep both successes and failures for this projection alone, and
    retain the existing lookup for persisted-only or owner-only names. *)
@@ -140,40 +140,6 @@ let read_boot_fleet config =
     | None -> load name
   in
   { reading with profile_for }
-;;
-
-(* Match Dashboard_http_keeper.running_keeper_count. The registry may
-   also have owners that have no readable persisted metadata. Those
-   count as fibers in the light view, but not as persisted runtimes. *)
-let running_persisted_count reading =
-  match reading.persisted_names with
-  | Error detail ->
-    Log.Keeper.warn "running_keeper_count: keeper names unread: %s" detail;
-    0
-  | Ok names ->
-    let persisted = String_set.of_list names in
-    List.fold_left
-      (fun count { meta_name; meta_read } ->
-         match meta_read with
-         | Ok (Some meta)
-           when String_set.mem meta_name persisted
-                && Keeper_status_bridge.runtime_keepalive_running reading.scope meta ->
-           count + 1
-         | Ok (Some _ | None) | Error _ -> count)
-      0
-      reading.catalog_metas
-;;
-
-let with_matching_profiles reading profile_snapshot =
-  let declared =
-    (Keeper_types_profile.snapshot_configured_keeper_names profile_snapshot :> string list)
-    |> sorted_unique_strings
-  in
-  if List.equal String.equal reading.declared_names declared
-  then (
-    let profile_for = Keeper_types_profile.snapshot_profile_defaults profile_snapshot in
-    Some { reading with profile_for })
-  else None
 ;;
 
 (* The effective view of one shared read: the same overlay

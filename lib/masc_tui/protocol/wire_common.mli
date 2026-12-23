@@ -50,24 +50,6 @@ val decode_optional_enum :
   Yojson.Safe.t ->
   ('a option, string) result
 
-(** {1 Observed.t Field Decoders}
-
-    Absence of the key on the wire yields [Observed.Unreported]; an explicit
-    [null] yields [Observed.Absent]; a valid typed value yields
-    [Observed.Value]; a malformed JSON shape returns [Error]. *)
-
-val observed_float :
-  observed_at:Clock.Mono.t ->
-  Yojson.Safe.t ->
-  string ->
-  (float Observed.t, string) result
-
-val observed_int :
-  observed_at:Clock.Mono.t ->
-  Yojson.Safe.t ->
-  string ->
-  (int Observed.t, string) result
-
 (** {1 RFC3339 & Unix Timestamp Helpers} *)
 
 val parse_rfc3339_unix : string -> (float, string) result

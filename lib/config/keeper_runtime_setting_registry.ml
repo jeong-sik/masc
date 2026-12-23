@@ -2227,18 +2227,6 @@ let all =
       ~consumers:[ "Server_dashboard_http_keeper_activity_summary.handle_get" ]
       ~category:Dashboard
       "How many tool-call rows one activity summary reads for one Keeper"
-  ; shipped_file_setting
-      ~range:(float_range ~min:1.0 ())
-      ~effective:
-        (Reader
-           (fun () ->
-              display_file_float (Env_config_runtime.Dashboard.shell_timeout_sec ())))
-      ~env_name:Env_config_runtime.Dashboard.shell_timeout_env
-      ~toml_key:Env_config_runtime.Dashboard.shell_timeout_toml_key
-      ~value_kind:(Float Number_unit.Seconds)
-      ~consumers:[ "Server_dashboard_snapshot_sources" ]
-      ~category:Dashboard
-      "Seconds one full shell render may take"
   ]
 ;;
 

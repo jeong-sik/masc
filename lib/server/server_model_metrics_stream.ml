@@ -210,84 +210,6 @@ let read_snapshot ~base_path ~(request : request) ~now kept =
   next, res
 ;;
 
-module Path_map = Map.Make (String)
-
-type cached_cost_24h_entry =
-  { kept_cost_usd : float option
-  ; cost_access_seq : int
-  ; cost_updated_at : float
-  }
-
-type cost_24h_cache_state =
-  { entries : cached_cost_24h_entry Path_map.t
-  ; next_seq : int
-  }
-
-(* Cached 24h provider cost observations for zero-I/O peeks. Kept separate from
-   the shared cursor LRU in {!Model_inference_metrics_kept} so a transient read
-   failure neither wipes the last good cost nor extends its staleness TTL. *)
-let cost_24h_cache_state : cost_24h_cache_state Atomic.t =
-  Atomic.make { entries = Path_map.empty; next_seq = 0 }
-
-let rec update_cost_24h_cache_state f =
-  let current = Atomic.get cost_24h_cache_state in
-  let next, output = f current in
-  if Atomic.compare_and_set cost_24h_cache_state current next
-  then output
-  else update_cost_24h_cache_state f
-;;
-
-let cost_entry_is_fresh ~now entry =
-  now < entry.cost_updated_at
-  || now -. entry.cost_updated_at <= max_cached_staleness_s
-;;
-
-let prune_stale_cost_24h ~now entries =
-  Path_map.filter (fun _key entry -> cost_entry_is_fresh ~now entry) entries
-;;
-
-let oldest_cost_24h_key entries =
-  Path_map.fold
-    (fun key entry oldest ->
-       match oldest with
-       | None -> Some (key, entry.cost_access_seq)
-       | Some (_oldest_key, oldest_seq) ->
-         if entry.cost_access_seq < oldest_seq
-         then Some (key, entry.cost_access_seq)
-         else oldest)
-    entries
-    None
-  |> Option.map fst
-;;
-
-let rec evict_excess_cost_24h entries =
-  if Path_map.cardinal entries > max_cached_windows
-  then (
-    match oldest_cost_24h_key entries with
-    | None -> entries
-    | Some oldest_key ->
-      evict_excess_cost_24h (Path_map.remove oldest_key entries))
-  else entries
-;;
-
-let store_cached_cost_24h ~base_path ~now cost_usd =
-  update_cost_24h_cache_state (fun state ->
-    let entries = prune_stale_cost_24h ~now state.entries in
-    match Path_map.find_opt base_path entries with
-    | Some existing when existing.cost_updated_at > now ->
-      { state with entries }, ()
-    | Some _ | None ->
-      let cost_access_seq = state.next_seq + 1 in
-      let entries =
-        Path_map.add
-          base_path
-          { kept_cost_usd = cost_usd; cost_access_seq; cost_updated_at = now }
-          entries
-        |> evict_excess_cost_24h
-      in
-      { entries; next_seq = cost_access_seq }, ())
-;;
-
 let snapshot_read_succeeded = function
   | Ok { retry_read = false; _ } -> true
   | Ok { retry_read = true; _ } | Error _ -> false
@@ -295,7 +217,7 @@ let snapshot_read_succeeded = function
 
 let maybe_store_cost_24h ~base_path ~window_minutes ~now ~cost_usd result =
   if window_minutes = cost_24h_window_minutes && snapshot_read_succeeded result
-  then store_cached_cost_24h ~base_path ~now cost_usd
+  then Cost_24h_cache.store ~base_path ~now cost_usd
 ;;
 
 let read_cached_snapshot ~base_path ~(request : request) ~now =
@@ -355,7 +277,7 @@ let models_metrics_view ~base_path ~window_minutes ~bucket_minutes =
       | Ok (_, _, true, _) | Error _ -> false
     in
     if request.window_minutes = cost_24h_window_minutes && succeeded
-    then store_cached_cost_24h ~base_path ~now:observed_at cost_usd;
+    then Cost_24h_cache.store ~base_path ~now:observed_at cost_usd;
     Result.map (fun (aggregate, _, _, _) -> aggregate) result
 ;;
 
@@ -408,13 +330,6 @@ type cost_24h_observation =
   ; cache_was_absent : bool
   }
 
-let peek_cached_cost_24h_usd ~base_path ~now =
-  let state = Atomic.get cost_24h_cache_state in
-  match Path_map.find_opt base_path state.entries with
-  | Some entry when cost_entry_is_fresh ~now entry -> entry.kept_cost_usd
-  | Some _ | None -> None
-;;
-
 let finish_cost_24h_observation ~base_path ~cache_was_absent shared =
   let request = { window_minutes = cost_24h_window_minutes; bucket_minutes = 0 } in
   let observed_at = shared.Model_inference_metrics_kept.observed_at in
@@ -429,13 +344,13 @@ let finish_cost_24h_observation ~base_path ~cache_was_absent shared =
     | Ok snap -> snap.retry_read, snap.next_change_at
   in
   if not read_failed
-  then store_cached_cost_24h ~base_path ~now:observed_at cost_usd;
+  then Cost_24h_cache.store ~base_path ~now:observed_at cost_usd;
   observed_at, { cost_usd; read_failed; next_change_at; cache_was_absent }
 ;;
 
 let observe_cost_24h_usd ~base_path ~now =
   let cache_was_absent =
-    Option.is_none (peek_cached_cost_24h_usd ~base_path ~now)
+    Option.is_none (Cost_24h_cache.peek ~base_path ~now)
   in
   let shared =
     Model_inference_metrics_kept.refresh_shared
@@ -447,7 +362,7 @@ let observe_cost_24h_usd ~base_path ~now =
 let observe_cost_24h_usd_now ?(name = __FUNCTION__) ~base_path () =
   let cache_was_absent =
     Option.is_none
-      (peek_cached_cost_24h_usd ~base_path ~now:(Time_compat.now ()))
+      (Cost_24h_cache.peek ~base_path ~now:(Time_compat.now ()))
   in
   let shared =
     Model_inference_metrics_kept.refresh_shared_now

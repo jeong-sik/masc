@@ -311,14 +311,7 @@ describe('mapRelayPulseShell', () => {
     const res = mapRelayPulseShell({
       generatedAt: '2026-12-07T00:00:00Z',
       status: { project: 'masc', version: '0.12.0' },
-      counts: {
-        agents: 1,
-        tasks: 12,
-        tasksDone24h: 4,
-        keepers: 3,
-        configuredKeepers: 5,
-        totalRuntimes: 4,
-      },
+      counts: { configuredKeepers: 5 },
       scorecard24h: {
         tasksDone24h: 4,
         tasksAwaitingVerification: 2,
@@ -328,7 +321,6 @@ describe('mapRelayPulseShell', () => {
         turns24h: 320,
         verificationsPassed24h: 7,
         verificationsRejected24h: 2,
-        goalsCompleted24h: 1,
       },
       groups: [
         { group: 'Core', keeperCount: 2, keepers: ['alpha', 'beta'] },
@@ -341,14 +333,7 @@ describe('mapRelayPulseShell', () => {
         generated_at: '2026-12-07T00:00:00Z',
         project: 'masc',
         version: '0.12.0',
-        counts: {
-          agents: 1,
-          tasks: 12,
-          tasks_done_24h: 4,
-          keepers: 3,
-          configured_keepers: 5,
-          total_runtimes: 4,
-        },
+        configured_keepers: 5,
         scorecard: {
           tasks_done_24h: 4,
           tasks_awaiting_verification: 2,
@@ -358,7 +343,6 @@ describe('mapRelayPulseShell', () => {
           turns_24h: 320,
           verifications_passed_24h: 7,
           verifications_rejected_24h: 2,
-          goals_completed_24h: 1,
         },
         groups: [
           { group: 'Core', keeper_count: 2, keepers: ['alpha', 'beta'] },
@@ -368,26 +352,36 @@ describe('mapRelayPulseShell', () => {
     })
   })
 
-  it('keeps all scorecard fields null when scorecard24h is null and fails closed on invalid groups or null shell', () => {
-    const noScorecard = mapRelayPulseShell({
+  it('keeps a number the server could not count null and fails closed on invalid groups or null shell', () => {
+    const uncounted = {
+      tasksDone24h: null,
+      tasksAwaitingVerification: null,
+      tasksInProgress: null,
+      unansweredRejections: null,
+      oldestUnansweredRejectionAt: null,
+      turns24h: null,
+      verificationsPassed24h: null,
+      verificationsRejected24h: null,
+    }
+    const notCounted = mapRelayPulseShell({
       generatedAt: '2026-12-07T00:00:00Z',
       status: { project: 'masc', version: null },
-      counts: { agents: 0, tasks: 0, tasksDone24h: 0, keepers: 0, configuredKeepers: 0, totalRuntimes: 0 },
-      scorecard24h: null,
+      counts: { configuredKeepers: 0 },
+      scorecard24h: uncounted,
       groups: [],
     })
-    expect(noScorecard.ok).toBe(true)
-    if (noScorecard.ok) {
-      expect(noScorecard.value.scorecard.unanswered_rejections).toBeNull()
-      expect(noScorecard.value.scorecard.oldest_unanswered_rejection_at).toBeNull()
-      expect(noScorecard.value.scorecard.turns_24h).toBeNull()
+    expect(notCounted.ok).toBe(true)
+    if (notCounted.ok) {
+      expect(notCounted.value.scorecard.unanswered_rejections).toBeNull()
+      expect(notCounted.value.scorecard.oldest_unanswered_rejection_at).toBeNull()
+      expect(notCounted.value.scorecard.turns_24h).toBeNull()
     }
 
     const mismatchedGroup = mapRelayPulseShell({
       generatedAt: '2026-12-07T00:00:00Z',
       status: { project: 'masc', version: null },
-      counts: { agents: 0, tasks: 0, tasksDone24h: 0, keepers: 0, configuredKeepers: 0, totalRuntimes: 0 },
-      scorecard24h: null,
+      counts: { configuredKeepers: 0 },
+      scorecard24h: uncounted,
       groups: [{ group: 'Core', keeperCount: 2, keepers: ['alpha'] }],
     })
     expect(mismatchedGroup.ok).toBe(false)
@@ -396,8 +390,8 @@ describe('mapRelayPulseShell', () => {
     const blankGroupName = mapRelayPulseShell({
       generatedAt: '2026-12-07T00:00:00Z',
       status: { project: 'masc', version: null },
-      counts: { agents: 0, tasks: 0, tasksDone24h: 0, keepers: 0, configuredKeepers: 0, totalRuntimes: 0 },
-      scorecard24h: null,
+      counts: { configuredKeepers: 0 },
+      scorecard24h: uncounted,
       groups: [{ group: '   ', keeperCount: 1, keepers: ['alpha'] }],
     })
     expect(blankGroupName.ok).toBe(false)

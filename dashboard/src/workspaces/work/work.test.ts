@@ -5440,7 +5440,7 @@ describe('workspaces/work', () => {
       return jsonResponse({ error: 'unexpected route' }, 404)
     }) as typeof fetch
 
-    // 1. Worker readWorkspacePrecondition reads Query.dashboardShell(light: true) (CanReadState), never /health
+    // 1. Worker readWorkspacePrecondition reads Query.dashboardShell (CanReadState), never /health
     authSession.value = makeSignedInSession({ role: 'worker', csrfToken: 'csrf-worker-mcp' })
     const workerPre = await readWorkspacePrecondition()
     expect(workerPre.ok).toBe(true)

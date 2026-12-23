@@ -2105,11 +2105,6 @@ let config_patch_json ?(now = Time_compat.now ()) ~config ~actor ~caller ~body_s
                                     ~snaps_dir
                                     ~keep:max_retained_config_snapshots
                                   : int);
-                               (match target with
-                                | Target_keeper _ | Target_keeper_create when file_changed ->
-                                  Keeper_row_broadcast.roster_changed ()
-                                | Target_runtime | Target_keeper _ | Target_keeper_create
-                                | Target_group _ -> ());
                                Audit_log.log_action
                                  config
                                  ~agent_id:

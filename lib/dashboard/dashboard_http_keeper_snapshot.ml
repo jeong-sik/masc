@@ -1,6 +1,5 @@
-(* Dashboard_http_keeper_snapshot — per-keeper snapshot and config rendering.
-   Extracted from dashboard_http_keeper.ml during godfile decomposition.
-   Contains: full config JSON rendering and K2 feed delegations. *)
+(* Dashboard_http_keeper_snapshot — per-keeper config rendering and K2 feed
+   delegations. *)
 
 open Dashboard_http_keeper_types
 open Keeper_status_bridge

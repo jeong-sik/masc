@@ -29,7 +29,7 @@ export type ServerRead =
   | 'schedules'
   /** The Keeper rows Pulse lists. */
   | 'pulse_keepers'
-  /** The two Shell views, `Query.dashboardShell`. */
+  /** The Shell, `Query.dashboardShell`. */
   | 'shell'
   /** The runtime document, `Query.runtimeResolved`: runtime.toml, the quota cells in memory and the Keeper names. */
   | 'runtime_resolved'
@@ -102,7 +102,8 @@ export const TOPIC_READS: ReadsByName = {
   // The disk observer measured a change; `hostDisk` measures the disk again on each read.
   host_disk: ['host_disk'],
   provider_accounts: ['provider_accounts'],
-  // The Shell worker published a Shell that says something new.
+  // Something the Shell counts changed: the running Keepers, a turn, the Tasks, the agents, the Keeper
+  // groups, the Runtimes or the 24-hour cost.
   shell: ['shell'],
 }
 

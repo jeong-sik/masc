@@ -65,18 +65,13 @@ let test_wire_common () =
         "schema_version": 1,
         "instance_id": "srv-abc123",
         "generated_at_unix": 1795252092.5,
-        "data": { "x": 42, "y": null }
+        "data": { "x": 42 }
       }|}
   in
   let meta, data = expect_ok "envelope" (Wire_common.unwrap_v2_envelope env_json) in
   Alcotest.(check int) "schema_version" 1 meta.schema_version;
   Alcotest.(check string) "instance_id" "srv-abc123" meta.instance_id;
-  let ox = expect_ok "obs x" (Wire_common.observed_int ~observed_at:t0 data "x") in
-  let oy = expect_ok "obs y" (Wire_common.observed_int ~observed_at:t0 data "y") in
-  let oz = expect_ok "obs z" (Wire_common.observed_int ~observed_at:t0 data "z") in
-  Alcotest.(check bool) "present -> Value" true (Observed.is_value ox);
-  Alcotest.(check bool) "null -> Absent" true (Observed.equal Int.equal oy Observed.absent);
-  Alcotest.(check bool) "missing -> Unreported" true (Observed.equal Int.equal oz Observed.unreported);
+  Alcotest.(check string) "data" {|{"x":42}|} (Yojson.Safe.to_string data);
   (* RFC3339 roundtrip *)
   let ts = expect_ok "rfc3339" (Wire_common.parse_rfc3339_unix "2026-11-21T18:04:28Z") in
   Alcotest.(check string) "rfc3339 format" "2026-11-21T18:04:28Z"
@@ -252,36 +247,6 @@ let test_wire_common () =
       ("whoami empty principal id", {|{"principal":{"kind":"human","id":""},"role":"admin","binding":{"kind":"session","id":"s1"}}|});
       ("whoami non-object", {|["oops"]|});
     ];
-  (* The dashboard shell display has an independent GraphQL decoder. *)
-  let shell_json =
-    parse_json
-      {|{
-        "data": {
-          "dashboardShell": {
-            "generatedAt": "2026-11-26T12:00:00Z",
-            "status": { "project": "masc-mcp", "version": null },
-            "counts": {
-              "agents": 1,
-              "tasks": 2,
-              "tasksDone24h": 0,
-              "keepers": 3,
-              "persistedKeepers": null,
-              "configuredKeepers": 3,
-              "totalRuntimes": 4
-            },
-            "scorecard24h": null,
-            "groups": []
-          }
-        }
-      }|}
-  in
-  let shell_w =
-    expect_ok "dashboard shell without legacy auth"
-      (Wire_fleet.decode_dashboard_shell ~observed_at:t0 shell_json)
-  in
-  Alcotest.(check int) "shell counts.agents" 1 shell_w.counts.agents;
-  Alcotest.(check int) "shell counts.keepers" 3 shell_w.counts.keepers;
-  Alcotest.(check int) "shell counts.total_runtimes" 4 shell_w.counts.total_runtimes;
   (* api_error with observed_workspace_sha256 *)
   let err_json =
     parse_json
@@ -307,15 +272,6 @@ let test_wire_fleet () =
           "dashboardShell": {
             "generatedAt": "2026-11-21T18:04:28Z",
             "status": { "project": "masc-mcp", "version": "0.78.0" },
-            "counts": {
-              "agents": 2,
-              "tasks": 18,
-              "tasksDone24h": 14,
-              "keepers": 4,
-              "persistedKeepers": 4,
-              "configuredKeepers": 5,
-              "totalRuntimes": 6
-            },
             "scorecard24h": {
               "tasksDone24h": 14,
               "tasksDoneTotal": 120,
@@ -324,7 +280,6 @@ let test_wire_fleet () =
               "tasksAwaitingVerification": 2,
               "tasksTodo": 5,
               "tasksCancelled": 0,
-              "goalsCompleted24h": null,
               "verificationsPassed24h": null,
               "verificationsRejected24h": null,
               "boardPosts24h": null,
@@ -341,7 +296,6 @@ let test_wire_fleet () =
       }|}
   in
   let shell = expect_ok "dashboard shell" (Wire_fleet.decode_dashboard_shell ~observed_at:t0 shell_json) in
-  Alcotest.(check int) "shell counts.keepers" 4 shell.counts.keepers;
   Alcotest.(check (option int)) "scorecard tasks_done_24h" (Some 14)
     (Observed.to_option shell.scorecard_24h.tasks_done_24h);
   Alcotest.(check (list (option string))) "shell group identities"
@@ -4106,9 +4060,9 @@ let test_v25_data_pipeline_decoders () =
     (alone ^ " · OPENAI_KEY_TEAM_A") (lbl_located a_env);
   Alcotest.(check string) "colliding file account names its key file"
     (alone ^ " · team-b.key") (lbl_located a_file);
-  (* 5. GraphQL dashboardShell with null scorecard24h + sparklines + 5 companies *)
-  let live_shell =
-    expect_ok "GraphQL shell with null scorecard24h and 0 tasksDone24h"
+  (* 5. A Shell whose numbers were not counted + sparklines + 5 companies *)
+  let uncounted_shell =
+    expect_ok "a Shell whose numbers were not counted"
       (Wire_fleet.decode_dashboard_shell ~observed_at:t0
          (parse_json
             {|{
@@ -4116,49 +4070,29 @@ let test_v25_data_pipeline_decoders () =
                 "dashboardShell": {
                   "generatedAt": "2026-11-26T12:00:00Z",
                   "status": { "project": "masc-mcp", "version": null },
-                  "counts": {
-                    "agents": 4,
-                    "tasks": 12,
-                    "tasksDone24h": 0,
-                    "keepers": 32,
-                    "persistedKeepers": null,
-                    "configuredKeepers": 32,
-                    "totalRuntimes": 10
+                  "scorecard24h": {
+                    "tasksDone24h": null,
+                    "tasksDoneTotal": null,
+                    "tasksInProgress": null,
+                    "tasksClaimed": null,
+                    "tasksAwaitingVerification": null,
+                    "tasksTodo": null,
+                    "tasksCancelled": null,
+                    "verificationsPassed24h": null,
+                    "verificationsRejected24h": null,
+                    "boardPosts24h": null,
+                    "turns24h": 3,
+                    "cost24hUsd": null
                   },
-                  "scorecard24h": null,
                   "groups": []
                 }
               }
             }|}))
   in
-  Alcotest.(check int) "shell.counts.tasks_done_24h is 0" 0
-    live_shell.counts.tasks_done_24h;
-  Alcotest.(check (option int)) "scorecard tasks_done_24h unreported" None
-    (Observed.to_option live_shell.scorecard_24h.tasks_done_24h);
-  ignore
-    (expect_err "negative counts.tasksDone24h rejected"
-       (Wire_fleet.decode_dashboard_shell ~observed_at:t0
-          (parse_json
-             {|{
-               "data": {
-                 "dashboardShell": {
-                   "generatedAt": "2026-11-26T12:00:00Z",
-                   "status": { "project": "masc-mcp", "version": null },
-                   "counts": {
-                     "agents": 1,
-                     "tasks": 1,
-                     "tasksDone24h": -2,
-                     "keepers": 1,
-                     "persistedKeepers": null,
-                     "configuredKeepers": 1,
-                     "totalRuntimes": 1
-                   },
-                   "scorecard24h": null,
-                   "groups": []
-                 }
-               }
-             }|}))
-      : string);
+  Alcotest.(check (option int)) "Tasks nobody counted are not zero Tasks" None
+    (Observed.to_option uncounted_shell.scorecard_24h.tasks_done_24h);
+  Alcotest.(check (option int)) "the turns beside them still show" (Some 3)
+    (Observed.to_option uncounted_shell.scorecard_24h.turns_24h);
   let live_keeper_json =
     parse_json
       {|{

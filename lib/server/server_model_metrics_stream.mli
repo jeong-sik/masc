@@ -86,12 +86,6 @@ type cost_24h_observation =
   ; cache_was_absent : bool
   }
 
-val peek_cached_cost_24h_usd :
-  base_path:string -> now:float -> float option
-(** Zero-I/O peek of the most recently computed 24h provider total cost in USD
-    for [base_path] from the shared retained-row LRU. Returns [None] when no
-    fresh 24h observation is cached or when no model reported cost. *)
-
 val observe_cost_24h_usd :
   base_path:string -> now:float -> cost_24h_observation
 (** Refresh the 24h provider total cost in USD for [base_path] using the shared

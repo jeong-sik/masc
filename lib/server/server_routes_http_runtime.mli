@@ -216,38 +216,10 @@ val make_health_response_body :
     [section_timings]. These monotonic wall durations include suspension/rescheduling, and exclude work before the helper,
     compression, validators, and response writing. *)
 
-val keeper_fleet_runtime_resolution_fields : unit -> (string * Yojson.Safe.t) list
-(** [keeper_fleet_runtime_resolution_fields ()] returns the health/fleet
-    safety subset projected into the dashboard shell's
-    [runtime_resolution].  It intentionally flattens
-    [paused_keepers] to a count for the dashboard shell health chip while
-    [/health] keeps the richer paused keeper object.  The
-    [keeper_reaction_ledger] field keeps the same summary object as
-    [/health] so the dashboard can render pending durable stimuli without a
-    second endpoint.  [keeper_owner] mirrors the [/health] single-owner
-    scheduling and durable operation component without polling a second
-    endpoint.  [keeper_board_event_collection] mirrors the [/health] board
-    scanner failure component so the shell can show a reactive-board ingestion
-    fault without scraping logs or metrics.  [fd_accountant] is also projected here so the dashboard shell
-    can show the same backpressure source as [/health] without scraping
-    Otel_metric_store. *)
-
 val keeper_fleet_runtime_resolution_tools_fields : unit -> (string * Yojson.Safe.t) list
-(** The same full fleet observation as {!keeper_fleet_runtime_resolution_fields},
-    including full paused details and the boot path's bootable set, except
-    [keeper_reaction_ledger] is omitted for [/api/v1/dashboard/tools], whose
-    consumers do not use it. No ledger read is performed. Full shell and full
-    health retain that summary and its strict error/quarantine authority. *)
-
-val keeper_fleet_runtime_resolution_light_fields :
-  ?profile_snapshot:Keeper_types_profile.keeper_profile_snapshot ->
-  unit -> (string * Yojson.Safe.t) list
-(** Like {!keeper_fleet_runtime_resolution_fields}, but omits the
-    reaction-ledger JSONL scan for the light dashboard shell's
-    header hot path.  It keeps [keeper_owner] because the projection is
-    in-memory and cheap to read, and keeps
-    [keeper_board_event_collection] because the failure snapshot is in-memory
-    and cheap to read. *)
+(** The fleet safety, paused Keepers, owner, Board scanner and file descriptor
+    facts [/health?full=1] reports, for [/api/v1/dashboard/tools]. It flattens
+    [paused_keepers] to a count and reads no reaction ledger. *)
 
 val full_health_requested : Httpun.Request.t -> bool
 

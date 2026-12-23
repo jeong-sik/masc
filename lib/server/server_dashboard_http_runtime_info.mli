@@ -5,19 +5,13 @@
     [Server_dashboard_http] does
     [include Server_dashboard_http_runtime_info], so
     everything reached unqualified through the facade
-    must be exposed here.  Pre-flight runtime grep
-    (cycle 218 lesson) confirms only
-    {!runtime_resolution_json} escapes to the runtime
-    chain unqualified; the remaining surface is reached
-    via [Server_dashboard_http.X] qualified calls or via
-    a [module Runtime = ...] alias inside
-    [test/test_dashboard_cache].
+    must be exposed here. Callers use
+    [Server_dashboard_http.X] or a [module Runtime = ...]
+    alias inside [test/test_dashboard_cache].
 
     External surface:
     - {b runtime resolution + HTTP routes}
-      ({!runtime_resolution_json},
-      {!light_runtime_resolution_json},
-      {!dashboard_runtime_probe_http_json},
+      ({!dashboard_runtime_probe_http_json},
       {!dashboard_runtime_probe_payload_json_of_runtimes},
       {!runtime_inventory_json},
       {!dashboard_tools_http_json}).
@@ -46,40 +40,11 @@
 
 (** {1 Runtime resolution} *)
 
-val runtime_resolution_json : Workspace.config -> Yojson.Safe.t
-(** Renders the runtime resolution envelope: build
-    identity + workspace / base-path commit shas (via
-    {!git_rev_parse_short}) + server/workspace path
-    mismatch visibility + base-path resolution inputs.
-    Reached unqualified through the
-    [Server_dashboard_http_core] runtime consumer. *)
-
-type shell_fleet = Server_routes_http_runtime_health_fleet.shell_fleet
-
-val shell_runtime_resolution : Workspace.config -> Yojson.Safe.t * shell_fleet option
-(** Full runtime projection and the observation for its paired light view.
-    The observation belongs to this publication only. *)
-
-val light_runtime_resolution_json :
-  ?profile_snapshot:Keeper_types_profile.keeper_profile_snapshot ->
-  Workspace.config -> Yojson.Safe.t
-(** Renders the cheap runtime/fleet subset used by
-    the light dashboard shell.  This keeps the shell health strip
-    aligned with [/health] fleet safety without running git probes or other
-    heavy runtime-resolution checks on the header hot path. *)
-
-val shell_light_runtime_resolution :
-  profiles:Server_routes_http_runtime_health_fleet.shell_profiles ->
-  fleet:shell_fleet option ->
-  Workspace.config -> Yojson.Safe.t
-(** Complete the shell pair, reading independently when the full section
-    could not supply a matching observation. *)
-
 val server_workspace_mismatch_for_tests :
   server_repo_path:string -> Workspace.config -> bool
-(** Test-only pure seam for the server-checkout/base-path relation used by
-    {!runtime_resolution_json} and {!light_runtime_resolution_json}. It mirrors
-    production normalization without touching fleet or runtime-health state. *)
+(** Test-only pure seam for the server-checkout/base-path relation in the
+    Tools payload's [runtime_resolution]. It mirrors production normalization
+    without touching fleet or runtime-health state. *)
 
 (** {1 Dashboard HTTP routes} *)
 
@@ -146,7 +111,7 @@ val dashboard_runtime_probe_payload_json_of_runtimes :
 
 val gate_hitl_json : unit -> Yojson.Safe.t
 (** Returns the always-available, nonblocking human-decision handler state
-    surfaced inside {!runtime_resolution_json}. *)
+    surfaced inside the [runtime_resolution] of {!dashboard_tools_http_json}. *)
 
 val admission_json : Runtime_admission.t -> Yojson.Safe.t
 (** Serialize a captured endpoint and credential admission observation. *)

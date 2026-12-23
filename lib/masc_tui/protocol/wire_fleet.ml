@@ -608,22 +608,11 @@ type daily_scorecard = {
   tasks_awaiting_verification : int Observed.t;
   tasks_todo : int Observed.t;
   tasks_cancelled : int Observed.t;
-  goals_completed_24h : int Observed.t;
   verifications_passed_24h : int Observed.t;
   verifications_rejected_24h : int Observed.t;
   board_posts_24h : int Observed.t;
   turns_24h : int Observed.t;
   cost_24h_usd : float Observed.t;
-}
-
-type shell_counts = {
-  agents : int;
-  tasks : int;
-  tasks_done_24h : int;
-  keepers : int;
-  persisted_keepers : int Observed.t;
-  configured_keepers : int Observed.t;
-  total_runtimes : int;
 }
 
 type shell_group = {
@@ -636,7 +625,6 @@ type dashboard_shell = {
   generated_at_unix : float option;
   project : string option;
   version : string option;
-  counts : shell_counts;
   scorecard_24h : daily_scorecard;
   groups : shell_group list;
 }
@@ -2235,62 +2223,6 @@ let turn_record_context_fill (r : turn_record_row) =
       Some (Float.of_int tokens /. Float.of_int maximum)
   | Some _, (Some _ | None) | None, (Some _ | None) -> None
 
-let empty_scorecard =
-  {
-    tasks_done_24h = Observed.unreported;
-    tasks_done_total = Observed.unreported;
-    tasks_in_progress = Observed.unreported;
-    tasks_claimed = Observed.unreported;
-    tasks_awaiting_verification = Observed.unreported;
-    tasks_todo = Observed.unreported;
-    tasks_cancelled = Observed.unreported;
-    goals_completed_24h = Observed.unreported;
-    verifications_passed_24h = Observed.unreported;
-    verifications_rejected_24h = Observed.unreported;
-    board_posts_24h = Observed.unreported;
-    turns_24h = Observed.unreported;
-    cost_24h_usd = Observed.unreported;
-  }
-
-let decode_daily_scorecard ~observed_at json =
-  let* tasks_done_24h = observed_int ~observed_at json "tasks_done_24h" in
-  let* tasks_done_total = observed_int ~observed_at json "tasks_done_total" in
-  let* tasks_in_progress = observed_int ~observed_at json "tasks_in_progress" in
-  let* tasks_claimed = observed_int ~observed_at json "tasks_claimed" in
-  let* tasks_awaiting_verification =
-    observed_int ~observed_at json "tasks_awaiting_verification"
-  in
-  let* tasks_todo = observed_int ~observed_at json "tasks_todo" in
-  let* tasks_cancelled = observed_int ~observed_at json "tasks_cancelled" in
-  let* goals_completed_24h =
-    observed_int ~observed_at json "goals_completed_24h"
-  in
-  let* verifications_passed_24h =
-    observed_int ~observed_at json "verifications_passed_24h"
-  in
-  let* verifications_rejected_24h =
-    observed_int ~observed_at json "verifications_rejected_24h"
-  in
-  let* board_posts_24h = observed_int ~observed_at json "board_posts_24h" in
-  let* turns_24h = observed_int ~observed_at json "turns_24h" in
-  let* cost_24h_usd = observed_float ~observed_at json "cost_24h_usd" in
-  Ok
-    {
-      tasks_done_24h;
-      tasks_done_total;
-      tasks_in_progress;
-      tasks_claimed;
-      tasks_awaiting_verification;
-      tasks_todo;
-      tasks_cancelled;
-      goals_completed_24h;
-      verifications_passed_24h;
-      verifications_rejected_24h;
-      board_posts_24h;
-      turns_24h;
-      cost_24h_usd;
-    }
-
 let shell_nonneg_int ~field value =
   if value < 0 then
     Error (Printf.sprintf "field %S must be >= 0, got %d" field value)
@@ -2319,16 +2251,14 @@ let decode_dashboard_shell_scorecard ~observed_at
   in
   Ok
     {
-      tasks_done_24h = Observed.known ~observed_at sc.tasks_done_24h;
-      tasks_done_total = Observed.known ~observed_at sc.tasks_done_total;
-      tasks_in_progress = Observed.known ~observed_at sc.tasks_in_progress;
-      tasks_claimed = Observed.known ~observed_at sc.tasks_claimed;
+      tasks_done_24h = shell_opt_observed_int ~observed_at sc.tasks_done_24h;
+      tasks_done_total = shell_opt_observed_int ~observed_at sc.tasks_done_total;
+      tasks_in_progress = shell_opt_observed_int ~observed_at sc.tasks_in_progress;
+      tasks_claimed = shell_opt_observed_int ~observed_at sc.tasks_claimed;
       tasks_awaiting_verification =
-        Observed.known ~observed_at sc.tasks_awaiting_verification;
-      tasks_todo = Observed.known ~observed_at sc.tasks_todo;
-      tasks_cancelled = Observed.known ~observed_at sc.tasks_cancelled;
-      goals_completed_24h =
-        shell_opt_observed_int ~observed_at sc.goals_completed_24h;
+        shell_opt_observed_int ~observed_at sc.tasks_awaiting_verification;
+      tasks_todo = shell_opt_observed_int ~observed_at sc.tasks_todo;
+      tasks_cancelled = shell_opt_observed_int ~observed_at sc.tasks_cancelled;
       verifications_passed_24h =
         shell_opt_observed_int ~observed_at sc.verifications_passed_24h;
       verifications_rejected_24h =
@@ -2371,34 +2301,8 @@ let decode_dashboard_shell ~observed_at json =
   let* generated_at_ts = parse_rfc3339_unix shell.generated_at in
   let project = shell_opt_nonblank (Some shell.status.project) in
   let version = shell_opt_nonblank shell.status.version in
-  let counts = shell.counts in
-  let* agents =
-    shell_nonneg_int ~field:"dashboardShell.counts.agents" counts.agents
-  in
-  let* tasks =
-    shell_nonneg_int ~field:"dashboardShell.counts.tasks" counts.tasks
-  in
-  let* tasks_done_24h =
-    shell_nonneg_int ~field:"dashboardShell.counts.tasksDone24h"
-      counts.tasks_done_24h
-  in
-  let* keepers =
-    shell_nonneg_int ~field:"dashboardShell.counts.keepers" counts.keepers
-  in
-  let* total_runtimes =
-    shell_nonneg_int ~field:"dashboardShell.counts.totalRuntimes"
-      counts.total_runtimes
-  in
-  let persisted_keepers =
-    shell_opt_observed_int ~observed_at counts.persisted_keepers
-  in
-  let configured_keepers =
-    Observed.known ~observed_at counts.configured_keepers
-  in
   let* scorecard_24h =
-    match shell.scorecard_24h with
-    | None -> Ok empty_scorecard
-    | Some sc -> decode_dashboard_shell_scorecard ~observed_at sc
+    decode_dashboard_shell_scorecard ~observed_at shell.scorecard_24h
   in
   let* groups =
     decode_list "dashboardShell.groups" decode_dashboard_shell_group shell.groups
@@ -2408,16 +2312,6 @@ let decode_dashboard_shell ~observed_at json =
       generated_at_unix = Some generated_at_ts;
       project;
       version;
-      counts =
-        {
-          agents;
-          tasks;
-          tasks_done_24h;
-          keepers;
-          persisted_keepers;
-          configured_keepers;
-          total_runtimes;
-        };
       scorecard_24h;
       groups;
     }

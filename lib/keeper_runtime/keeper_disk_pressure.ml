@@ -93,20 +93,33 @@ let operator_action_required_of_health = function
   | Critical_space | Exhausted_enospc -> true
 ;;
 
+type status_reason =
+  | Low_disk_space
+  | Critical_disk_space
+  | Disk_probe_unavailable
+  | Storage_space_exhausted_enospc
+
+let status_reason_to_string = function
+  | Low_disk_space -> "low_disk_space"
+  | Critical_disk_space -> "critical_disk_space"
+  | Disk_probe_unavailable -> "disk_probe_unavailable"
+  | Storage_space_exhausted_enospc -> "storage_space_exhausted_enospc"
+;;
+
 let status_reasons_of snapshot health =
   let snapshot_reason =
     match snapshot with
-    | Probe_error _ -> [ "disk_probe_unavailable" ]
+    | Probe_error _ -> [ Disk_probe_unavailable ]
     | Snapshot s ->
       (match space_level s with
-       | Critical -> [ "critical_disk_space" ]
-       | Low -> [ "low_disk_space" ]
+       | Critical -> [ Critical_disk_space ]
+       | Low -> [ Low_disk_space ]
        | Roomy -> [])
   in
   match health with
   | Healthy -> []
   | Low_space | Critical_space | Probe_unavailable -> snapshot_reason
-  | Exhausted_enospc -> "storage_space_exhausted_enospc" :: snapshot_reason
+  | Exhausted_enospc -> Storage_space_exhausted_enospc :: snapshot_reason
 ;;
 
 type cache_entry =
@@ -252,15 +265,20 @@ let snapshot_result_to_json = function
   | Probe_error detail -> `Assoc [ "error", `String detail ]
 ;;
 
-let observation_fields () =
+let enospc_fields ~total ~last_ts =
   [ "mode", `String "observation_only"
-  ; ( "storage_space_exhaustion_observations_total"
-    , `Int (Atomic.get storage_space_exhaustion_total) )
+  ; "storage_space_exhaustion_observations_total", `Int total
   ; ( "last_storage_space_exhaustion_ts"
-    , match Atomic.get last_storage_space_exhaustion_ts with
+    , match last_ts with
       | Some value -> `Float value
       | None -> `Null )
   ]
+;;
+
+let observation_fields () =
+  enospc_fields
+    ~total:(Atomic.get storage_space_exhaustion_total)
+    ~last_ts:(Atomic.get last_storage_space_exhaustion_ts)
 ;;
 
 type reading =
@@ -296,31 +314,54 @@ let reading ?now ~masc_root () =
    the equality readers would notice. *)
 let equal_reading (a : reading) (b : reading) = a = b
 
-let observation_json ~now ~masc_root snapshot =
-  let enospc_observations = Atomic.get storage_space_exhaustion_total in
+type observation =
+  { masc_root : string
+  ; health : health_status
+  ; status_reasons : status_reason list
+  ; enospc_total : int
+  ; last_enospc_ts : float option
+  ; filesystem : snapshot_result
+  }
+
+let observe ~now ~masc_root filesystem =
+  let enospc_total = Atomic.get storage_space_exhaustion_total in
   let last_enospc_ts = Atomic.get last_storage_space_exhaustion_ts in
   let health =
-    classify_health ~now ~enospc_observations ~last_enospc_ts snapshot
+    classify_health ~now ~enospc_observations:enospc_total ~last_enospc_ts filesystem
   in
-  let reasons = status_reasons_of snapshot health in
+  { masc_root
+  ; health
+  ; status_reasons = status_reasons_of filesystem health
+  ; enospc_total
+  ; last_enospc_ts
+  ; filesystem
+  }
+;;
+
+let measure ~masc_root () =
+  let filesystem = probe_directory (nearest_existing_path masc_root) in
+  observe ~now:(Time_compat.now ()) ~masc_root filesystem
+;;
+
+let observation_to_json observation =
   `Assoc
-    ([ "masc_root", `String masc_root
+    ([ "masc_root", `String observation.masc_root
      ; "snapshot_ttl_sec", `Float snapshot_ttl_sec
-     ; "status", `String (rollup_status_of_health health)
-     ; "health_status", `String (health_status_to_string health)
-     ; "status_reasons", `List (List.map (fun reason -> `String reason) reasons)
-     ; "operator_action_required", `Bool (operator_action_required_of_health health)
-     ; "filesystem", snapshot_result_to_json snapshot
+     ; "status", `String (rollup_status_of_health observation.health)
+     ; "health_status", `String (health_status_to_string observation.health)
+     ; ( "status_reasons"
+       , `List
+           (List.map
+              (fun reason -> `String (status_reason_to_string reason))
+              observation.status_reasons) )
+     ; ( "operator_action_required"
+       , `Bool (operator_action_required_of_health observation.health) )
+     ; "filesystem", snapshot_result_to_json observation.filesystem
      ]
-     @ observation_fields ())
+     @ enospc_fields ~total:observation.enospc_total ~last_ts:observation.last_enospc_ts)
 ;;
 
 let snapshot_json ?now ~masc_root () =
   let now = Option.value ~default:(Time_compat.now ()) now in
-  observation_json ~now ~masc_root (probe_masc_root ~now ~masc_root ())
-;;
-
-let measured_json ~masc_root () =
-  let snapshot = probe_directory (nearest_existing_path masc_root) in
-  observation_json ~now:(Time_compat.now ()) ~masc_root snapshot
+  observe ~now ~masc_root (probe_masc_root ~now ~masc_root ()) |> observation_to_json
 ;;

@@ -751,8 +751,8 @@ Goal 등)은 정리할 때까지 비어 있거나 오류를 반환합니다.
 - `[bootstrap]`: `listener_retry_interval_sec`
 - `[operator]`: `refresh_interval_sec`
 - `[dashboard]`: `execution_timeout_sec`, `execution_trust_timeout_sec`,
-  `shell_light_timeout_sec`, `shell_prewarm_inner_timeout_sec`,
-  `shell_prewarm_outer_timeout_sec`
+  `shell_timeout_sec`, `shell_light_timeout_sec`,
+  `shell_prewarm_inner_timeout_sec`, `shell_prewarm_outer_timeout_sec`
 
 실행 중인 서버는 설치만으로 교체되지 않습니다. 진행 중인 작업을 정리한 뒤 서버를
 재시작하고 `masc --version`, `/health?full=1`, 대시보드를 다시 확인합니다.

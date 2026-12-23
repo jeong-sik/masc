@@ -1425,46 +1425,22 @@ let test_fleet_projections_read_each_keeper_meta_once () =
           value, undecodable_meta_reads () -. before
         in
         let open Yojson.Safe.Util in
-        let light, light_reads =
-          reads_during (fun () ->
-            `Assoc
-              (Server_routes_http_runtime.keeper_fleet_runtime_resolution_light_fields ()))
-        in
-        Alcotest.(check int) "the declared Keeper is an autoboot target"
-          1
-          (light |> member "keeper_fleet_safety"
-           |> member "autoboot_enabled_keeper_count" |> to_int);
-        Alcotest.(check (float 0.0))
-          "one read of the Keeper's metadata per light projection"
-          1.0
-          light_reads;
-        let full, full_reads =
-          reads_during (fun () ->
-            `Assoc (Server_routes_http_runtime.keeper_fleet_runtime_resolution_fields ()))
-        in
-        Alcotest.(check int) "the full projection sees the same autoboot target"
-          1
-          (full |> member "keeper_fleet_safety"
-           |> member "autoboot_enabled_keeper_count" |> to_int);
-        Alcotest.(check (float 0.0))
-          "one read of the Keeper's metadata per full projection"
-          1.0
-          full_reads;
         let tools, tools_reads =
           reads_during (fun () ->
             `Assoc (Server_routes_http_runtime.keeper_fleet_runtime_resolution_tools_fields ()))
         in
+        Alcotest.(check int) "the declared Keeper is an autoboot target"
+          1
+          (tools |> member "keeper_fleet_safety"
+           |> member "autoboot_enabled_keeper_count" |> to_int);
         Alcotest.(check (float 0.0))
           "one read of the Keeper's metadata per Tools projection" 1.0 tools_reads;
-        Alcotest.(check bool) "Tools omits the unconsumed reaction ledger" true
-          (not (List.mem_assoc "keeper_reaction_ledger" (to_assoc tools)));
+        Alcotest.(check bool) "Tools omits the unconsumed reaction ledger" false
+          (List.mem_assoc "keeper_reaction_ledger" (to_assoc tools));
         (* The disk is read from Query.hostDisk. A projection that carried it
-           would change at every probe, with nothing a Shell reader draws. *)
-        List.iter
-          (fun (name, projection) ->
-            Alcotest.(check bool) (name ^ " carries no disk reading") false
-              (List.mem_assoc "disk_observation" (to_assoc projection)))
-          [ "light", light; "full", full; "Tools", tools ];
+           would change at every probe, with nothing a Tools reader draws. *)
+        Alcotest.(check bool) "Tools carries no disk reading" false
+          (List.mem_assoc "disk_observation" (to_assoc tools));
         let (_ : Yojson.Safe.t), health_reads =
           reads_during (fun () ->
             Server_routes_http_runtime.make_health_json
@@ -1474,119 +1450,6 @@ let test_fleet_projections_read_each_keeper_meta_once () =
           "one read of the Keeper's metadata per health response"
           1.0
           health_reads))
-
-let test_shell_fleet_observation () =
-  with_temp_dir "shell-fleet-observation" (fun dir ->
-    let config_root = make_base_path_config_root dir in
-    Adopted_workspace.with_adopted (Some dir) @@ fun () ->
-    let previous = Server_auth.For_testing.snapshot_server_state () in
-    Config_dir_resolver.reset ();
-    Fun.protect
-      ~finally:(fun () ->
-        Server_auth.For_testing.restore_server_state previous;
-        Config_dir_resolver.reset ())
-      (fun () ->
-        Eio_main.run (fun env ->
-          Eio.Switch.run @@ fun sw ->
-          let pool = Domain_pool.create ~sw ~domain_count:1 (Eio.Stdenv.domain_mgr env) in
-          let state = Mcp_server.For_testing.create_state ~base_path:dir in
-          Server_auth.For_testing.restore_server_state (Some state);
-          let config = Mcp_server.workspace_config state in
-          let keeper_name = "example" in
-          let path = Keeper_types_profile.keeper_meta_path config keeper_name in
-          mkdir_p (Filename.dirname path);
-          write_file path "{}";
-          let reads () =
-            Otel_metric_store.metric_value_or_zero
-              Keeper_metrics.(to_string MetaReadFailures)
-              ~labels:[ "keeper", "aggregate"; "site", "meta_parse" ] ()
-          in
-          let during label expected f =
-            let before = reads () in
-            let result = f () in
-            Alcotest.(check (float 0.)) label expected (reads () -. before);
-            result
-          in
-          let open Yojson.Safe.Util in
-          let runtime = member "runtime_resolution" in
-          let views () =
-            Domain_pool.submit_cpu ~name:__FUNCTION__ pool (fun () ->
-              Server_dashboard_http_core.dashboard_shell_payloads config)
-          in
-          let paired = during "one shared read for the running count and both views" 1. views in
-          let has_ledger json = List.mem_assoc "keeper_reaction_ledger" (to_assoc (runtime json)) in
-          Alcotest.(check bool) "full reads the ledger" true (has_ledger paired.shell);
-          Alcotest.(check bool) "light omits the ledger" false (has_ledger paired.shell_light);
-          let turns json = List.assoc_opt "turns_24h" (to_assoc (member "scorecard_24h" json)) in
-          Alcotest.(check bool) "an unseeded pulse is absent" true (turns paired.shell = None);
-          let observed outcome count =
-            Keeper_turn_pulse.record ~base_path:config.base_path ~keeper_name
-              ~at:(Unix.gettimeofday ()) outcome;
-            let pair = during "the next publication reads again" 1. views in
-            List.iter
-              (fun json ->
-                 Alcotest.(check bool) "both views observe the new pulse" true
-                   (turns json = Some (`Int count)))
-              [ pair.shell; pair.shell_light ]
-          in
-          observed Turn_rested 0;
-          observed Turn_ok 1;
-          let sample = make_keeper_meta ~name:keeper_name ~trace_id:"trace-example" () in
-          let keepers json = json |> member "counts" |> member "keepers" |> to_int in
-          with_running_keeper_metas ~owner_inventory:false config [ sample ] (fun () ->
-            let bad = during "registered but undecodable" 1. views in
-            Alcotest.(check int) "full counts only persisted readable Keepers" 0 (keepers bad.shell);
-            Alcotest.(check int) "light counts the registered fiber" 1 (keepers bad.shell_light));
-          let module Info = Server_dashboard_http_runtime_info in
-          let _, fleet = Info.shell_runtime_resolution config in
-          let fleet = Option.get fleet in
-          let count = Server_routes_http_runtime_health_fleet.paired_running_count in
-          Alcotest.(check (option int)) "no readable persisted Keeper" (Some 0)
-            (count ~config fleet);
-          let other = Workspace.default_config (Filename.concat dir "other") in
-          Alcotest.(check (option int)) "count does not cross workspace boundaries" None
-            (count ~config:other fleet);
-          let profiles () = Server_routes_http_runtime_health_fleet.read_shell_profiles config in
-          let light profiles () =
-            Info.shell_light_runtime_resolution ~profiles ~fleet:(Some fleet) config
-          in
-          let captured = profiles () in
-          ignore (during "same membership and epoch" 0. (light captured) : Yojson.Safe.t);
-          write_config_root_keeper_toml config_root "another";
-          ignore (during "different declared set" 1. (light (profiles ())) : Yojson.Safe.t);
-          let before_switch = profiles () in
-          write_config_root_keeper_toml ~autoboot_enabled:false config_root "another";
-          (match Mcp_server.set_workspace_config state config with
-           | Error error -> Alcotest.fail (Mcp_server.workspace_switch_error_to_string error)
-           | Ok () -> ());
-          Alcotest.(check (option int)) "count expires on same-path replacement" None
-            (count ~config fleet);
-          let _, replacement = Info.shell_runtime_resolution config in
-          let has_another runtime =
-            runtime |> member "keeper_fleet_safety" |> member "autoboot_enabled_keeper_names"
-            |> to_list |> List.map to_string |> List.mem "another"
-          in
-          let check_scope label fleet =
-            let runtime = Info.shell_light_runtime_resolution
-                ~profiles:before_switch ~fleet config in
-            Alcotest.(check bool) label false (has_another runtime)
-          in
-          check_scope "a missing full result ignores the old profile" None;
-          check_scope "a new full result cannot validate an older profile" replacement;
-          write_config_root_keeper_toml config_root "another";
-          let fresh = during "a new epoch at identical paths" 1. (light captured) in
-          let targets = fresh |> member "keeper_fleet_safety"
-            |> member "autoboot_enabled_keeper_names" |> to_list |> List.map to_string in
-          Alcotest.(check bool) "the replacement sees its own declarations" true
-            (List.mem "another" targets);
-          write_keeper_meta_exn config sample;
-          with_running_keeper_metas ~owner_inventory:false config [ sample ] (fun () ->
-            let current = views () in
-            Alcotest.(check int) "the next pair counts the newly readable Keeper"
-              1 (keepers current.shell);
-            Alcotest.(check int) "a standalone full request agrees"
-              1 (keepers (Server_dashboard_http_core.dashboard_shell_payload_json config))))))
-;;
 
 (* The full runtime resolution answers bootable with the boot path's rule.
    [boot_path_bootable_names] must name the set
@@ -1640,33 +1503,24 @@ let test_full_runtime_resolution_bootable_follows_the_boot_path () =
              (Server_routes_http_runtime_fleet_scan.keeper_fleet_meta_scan reading)
                .bootable_names);
         let open Yojson.Safe.Util in
-        let full = `Assoc (Server_routes_http_runtime.keeper_fleet_runtime_resolution_fields ()) in
         let tools = `Assoc (Server_routes_http_runtime.keeper_fleet_runtime_resolution_tools_fields ()) in
-        List.iter (fun projection -> Alcotest.(check (list string))
-          "the full projection reports the boot path's bootable set"
+        Alcotest.(check (list string))
+          "the projection reports the boot path's bootable set"
           boot_path
-          (projection
+          (tools
            |> member "keeper_fleet_safety"
            |> member "bootable_keeper_names" |> to_list |> List.map to_string
-           |> List.sort compare)) [full; tools];
-        let static_paused_health projection =
-          let health = projection |> member "paused_keepers_health" in
-          let details = health |> member "details" |> to_list in
-          Alcotest.(check bool) "full paused details remain populated" true (details <> []);
-          let static_details = List.map (fun detail ->
+           |> List.sort compare);
+        let paused_details =
+          tools |> member "paused_keepers_health" |> member "details" |> to_list
+        in
+        Alcotest.(check bool) "the paused details are populated" true (paused_details <> []);
+        List.iter
+          (fun detail ->
             let elapsed = detail |> member "paused_elapsed_sec" |> to_float in
             Alcotest.(check bool) "pause elapsed is finite and nonnegative" true
-              (Float.is_finite elapsed && elapsed >= 0.0);
-            `Assoc (List.remove_assoc "paused_elapsed_sec" (to_assoc detail))) details in
-          `Assoc (List.map (fun (key, value) ->
-            key, if String.equal key "details" then `List static_details else value)
-            (to_assoc health))
-        in
-        Alcotest.(check string) "Tools retains all static full paused fields and details"
-          (static_paused_health full |> Yojson.Safe.to_string)
-          (static_paused_health tools |> Yojson.Safe.to_string);
-        Alcotest.(check bool) "full projection retains the reaction ledger" true
-          (full |> member "keeper_reaction_ledger" <> `Null);
+              (Float.is_finite elapsed && elapsed >= 0.0))
+          paused_details;
         let module Scan = Server_routes_http_runtime_fleet_scan in
         let captured = Scan.read_boot_fleet config in
         declare "unreadable" autonomous;
@@ -1742,7 +1596,7 @@ let test_health_json_observes_owner_turn () =
             (owner |> member "operator_action_required" |> to_bool);
           let runtime_resolution =
             `Assoc
-              (Server_routes_http_runtime.keeper_fleet_runtime_resolution_fields ())
+              (Server_routes_http_runtime.keeper_fleet_runtime_resolution_tools_fields ())
           in
           let runtime_owner =
             runtime_resolution |> member "keeper_owner"
@@ -1751,17 +1605,6 @@ let test_health_json_observes_owner_turn () =
             "runtime resolution exposes Owner"
             true
             (runtime_owner |> member "schema" |> to_string = "masc.keeper_owner.v1");
-          let light_runtime_resolution =
-            `Assoc
-              (Server_routes_http_runtime.keeper_fleet_runtime_resolution_light_fields ())
-          in
-          let light_runtime_owner =
-            light_runtime_resolution |> member "keeper_owner"
-          in
-          Alcotest.(check bool)
-            "light runtime resolution exposes Owner"
-            true
-            (light_runtime_owner |> member "schema" |> to_string = "masc.keeper_owner.v1");
           Eio.Promise.resolve set_release ())))
 
 let test_health_json_surfaces_board_event_collection_failure () =
@@ -1809,7 +1652,7 @@ let test_health_json_surfaces_board_event_collection_failure () =
                    "keeper_board_event_collection:board_event_collection_failure"));
         let runtime_resolution =
           `Assoc
-            (Server_routes_http_runtime.keeper_fleet_runtime_resolution_fields ())
+            (Server_routes_http_runtime.keeper_fleet_runtime_resolution_tools_fields ())
         in
         let runtime_collection =
           runtime_resolution |> member "keeper_board_event_collection"
@@ -1817,18 +1660,7 @@ let test_health_json_surfaces_board_event_collection_failure () =
         Alcotest.(check int)
           "runtime resolution exposes board collection failure count"
           1
-          (runtime_collection |> member "failure_count" |> to_int);
-        let light_runtime_resolution =
-          `Assoc
-            (Server_routes_http_runtime.keeper_fleet_runtime_resolution_light_fields ())
-        in
-        let light_runtime_collection =
-          light_runtime_resolution |> member "keeper_board_event_collection"
-        in
-        Alcotest.(check int)
-          "light runtime resolution exposes board collection failure count"
-          1
-          (light_runtime_collection |> member "failure_count" |> to_int)))
+          (runtime_collection |> member "failure_count" |> to_int)))
 
 (* #39269: the full builder carries the skill_catalog section, and a rejected
    [skills] table reaches the top-level operator reasons through it. *)
@@ -6041,8 +5873,6 @@ let () =
           Alcotest.test_case
             "fleet projections read each Keeper meta once"
             `Quick test_fleet_projections_read_each_keeper_meta_once;
-          Alcotest.test_case "the shell shares a fleet observation within one workspace epoch"
-            `Quick test_shell_fleet_observation;
           Alcotest.test_case
             "full runtime resolution bootable follows the boot path"
             `Quick test_full_runtime_resolution_bootable_follows_the_boot_path;

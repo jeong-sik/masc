@@ -143,7 +143,6 @@ let populated_model ~cols ~rows ~lang =
       tasks_awaiting_verification = obs 5;
       tasks_todo = obs 522;
       tasks_cancelled = obs 4;
-      goals_completed_24h = obs 3;
       verifications_passed_24h = obs 31;
       verifications_rejected_24h = obs 3;
       board_posts_24h = obs 19;
@@ -156,16 +155,6 @@ let populated_model ~cols ~rows ~lang =
       generated_at_unix = Some now_unix;
       project = Some "masc";
       version = Some "0.77.1";
-      counts =
-        {
-          agents = 8;
-          tasks = 1547;
-          tasks_done_24h = 34;
-          keepers = 8;
-          persisted_keepers = obs 8;
-          configured_keepers = obs 8;
-          total_runtimes = 177;
-        };
       scorecard_24h = scorecard;
       groups = [];
     }

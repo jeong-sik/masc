@@ -101,7 +101,7 @@ function extractRuntimeInstanceId(health: Record<string, unknown>): string | nul
  * - Admin (`canAccessAdmin`): reads `GET /health`, whose `build` names the
  *   `runtime_instance_id` that `Confirm_completion` needs.
  * - Worker (`canAccessMemberWorkspace` without Admin): reads the workspace paths from
- *   `Query.dashboardShell(light: true)`.
+ *   `Query.dashboardShell`.
  *   Fails closed if `requireRuntimeInstanceId` is requested by a non-Admin session.
  */
 export async function readWorkspacePrecondition(

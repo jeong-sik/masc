@@ -819,8 +819,8 @@ and logs a warning for each. Delete the lines to stop the warnings.
 - `[bootstrap]`: `listener_retry_interval_sec`
 - `[operator]`: `refresh_interval_sec`
 - `[dashboard]`: `execution_timeout_sec`, `execution_trust_timeout_sec`,
-  `shell_light_timeout_sec`, `shell_prewarm_inner_timeout_sec`,
-  `shell_prewarm_outer_timeout_sec`
+  `shell_timeout_sec`, `shell_light_timeout_sec`,
+  `shell_prewarm_inner_timeout_sec`, `shell_prewarm_outer_timeout_sec`
 
 A running server is not replaced by the install alone. Wind down the work in
 progress, restart the server, and check `masc --version`, `/health?full=1`,

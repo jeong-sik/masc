@@ -796,7 +796,7 @@ let apply_observation_changed ~now (m : Model.t)
   let e = m.epoch in
   match payload.topic with
   | `Logs | `Runtime_probe -> (m, [])
-  (* The server published a Shell that says something new. *)
+  (* A source the Shell reads changed. *)
   | `Shell -> (m, [ get_cmd e Cmd.Get_dashboard_shell ])
   | `Runtime_resolved -> refresh_scene (reread_runtime_resolved m)
   | `Model_metrics ->

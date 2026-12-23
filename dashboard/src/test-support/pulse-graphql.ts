@@ -79,7 +79,7 @@ export function quietPulseResponse(input: RequestInfo | URL, init?: RequestInit)
         dashboardShell: {
           generatedAt: '2026-12-07T00:00:00Z',
           status: { project: 'masc', version: null },
-          counts: { agents: 0, tasks: 0, tasksDone24h: 0, keepers: 0, configuredKeepers: 0, totalRuntimes: 0 },
+          counts: { configuredKeepers: 0 },
           scorecard24h: null,
           groups: [],
         },

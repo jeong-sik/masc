@@ -1932,8 +1932,8 @@ let test_projection_profile_snapshot_fleet_wiring () =
       (Server_routes_http_runtime_fleet_scan.read_keeper_metas ~profile_snapshot:next config) in
   check (list string) "next fleet projection sees removal" [] refreshed.bootable_names
 
-(* The light dashboard shell captures a profile snapshot on every 2-second
-   tick (#44549). Exact bytes preserve parse reuse while allowing edits and
+(* Every read of the Shell's groups and every reading of the fleet stream
+   captures a profile snapshot. Exact bytes preserve parse reuse while allowing edits and
    permission changes with identical metadata. Set mtimes explicitly so these
    cases do not depend on the file system's clock resolution. *)
 let set_mtime path seconds = Unix.utimes path seconds seconds

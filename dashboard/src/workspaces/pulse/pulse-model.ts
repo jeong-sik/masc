@@ -170,7 +170,7 @@ export function buildPulseKpis(params: {
         active += 1
       }
     }
-    const configured = shell.kind === 'value' ? shell.data.counts.configured_keepers : null
+    const configured = shell.kind === 'value' ? shell.data.configured_keepers : null
     const denom = configured !== null && configured > total ? configured : total
     const subParts: string[] = []
     if (failing > 0) subParts.push(`${failing} 주의 필요`)
@@ -211,7 +211,7 @@ export function buildPulseKpis(params: {
   // 2. Tasks Done/24h & Awaiting Verify
   let tasksKpi: PulseKpiCard
   if (shell.kind === 'value') {
-    const done = shell.data.scorecard.tasks_done_24h ?? shell.data.counts.tasks_done_24h
+    const done = shell.data.scorecard.tasks_done_24h
     const awaiting = shell.data.scorecard.tasks_awaiting_verification
     if (done === null && awaiting === null) {
       tasksKpi = {

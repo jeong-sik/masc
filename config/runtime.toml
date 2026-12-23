@@ -582,8 +582,6 @@ control_command_timeout_sec = 5.0
 # composite view advises a diagnostic probe, measured since the latest of the
 # first queued source, this registration and the last turn progress. At least 0.
 keeper_action_stale_sec = 3600.0
-# Seconds one build of the Shell snapshot may take, at least 1.
-shell_timeout_sec = 16.0
 # How many of the newest access changes (who changed whose access: invites,
 # Admin grants, disabling, deleting, permission sets) the server keeps in
 # memory for the Account activity tab, at least 1. Older changes stay in the

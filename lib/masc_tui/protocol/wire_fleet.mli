@@ -482,22 +482,11 @@ type daily_scorecard = {
   tasks_awaiting_verification : int Observed.t;
   tasks_todo : int Observed.t;
   tasks_cancelled : int Observed.t;
-  goals_completed_24h : int Observed.t;
   verifications_passed_24h : int Observed.t;
   verifications_rejected_24h : int Observed.t;
   board_posts_24h : int Observed.t;
   turns_24h : int Observed.t;
   cost_24h_usd : float Observed.t;
-}
-
-type shell_counts = {
-  agents : int;
-  tasks : int;
-  tasks_done_24h : int;
-  keepers : int;
-  persisted_keepers : int Observed.t;
-  configured_keepers : int Observed.t;
-  total_runtimes : int;
 }
 
 type shell_group = {
@@ -510,7 +499,6 @@ type dashboard_shell = {
   generated_at_unix : float option;
   project : string option;
   version : string option;
-  counts : shell_counts;
   scorecard_24h : daily_scorecard;
   groups : shell_group list;
 }
@@ -635,14 +623,12 @@ val keeper_turns_observer_instance_id : Yojson.Safe.t -> string option
 (** Workspace observer instance ID from a GraphQL [Query.keeperTurns] response.
     [None] when the response is malformed or the field is blank. *)
 
-val decode_daily_scorecard :
-  observed_at:Clock.Mono.t -> Yojson.Safe.t -> (daily_scorecard, string) result
-
 val decode_dashboard_shell :
   observed_at:Clock.Mono.t -> Yojson.Safe.t -> (dashboard_shell, string) result
-(** Decode a GraphQL [Query.dashboardShell] response ([counts], [scorecard24h],
-    [groups], [status]) via {!Planning_graphql_normalize} and
-    {!Dashboard_shell_graphql_j}. *)
+(** Decode a GraphQL [Query.dashboardShell] response ([status],
+    [scorecard24h], [groups]) via {!Planning_graphql_normalize} and
+    {!Dashboard_shell_graphql_j}. A number the server could not count is
+    unreported. *)
 
 (** {1 Fleet SSE Stream Events ([/api/v1/stream/fleet])} *)
 

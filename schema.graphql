@@ -1267,50 +1267,18 @@ enum DashboardLogsSource {
 
 type DashboardShell {
   generatedAt: String!
-  light: Boolean!
-  source: DashboardShellSource!
   status: DashboardShellStatus!
   paths: DashboardShellPaths!
   counts: DashboardShellCounts!
-  scorecard24h: DashboardShellScorecard
+  scorecard24h: DashboardShellScorecard!
   groups: [DashboardShellGroup!]!
-  capabilities: [String!]!
-  configResolution: DashboardShellConfigResolution
-}
-
-type DashboardShellConfigPathItem {
-  path: String!
-  exists: Boolean!
-  source: DashboardShellConfigSource!
-}
-
-type DashboardShellConfigResolution {
-  status: DashboardShellConfigStatus!
-  warnings: [String!]!
-  configRoot: DashboardShellConfigPathItem!
-  prompts: DashboardShellConfigPathItem!
-  keepers: DashboardShellConfigPathItem!
-}
-
-enum DashboardShellConfigSource {
-  LOCAL_MASC
-  MISSING
-}
-
-enum DashboardShellConfigStatus {
-  READY
-  WARN
-  MISSING
 }
 
 type DashboardShellCounts {
   agents: Int!
-  tasks: Int!
-  tasksDone24h: Int!
+  tasks: Int
   keepers: Int!
-  persistedKeepers: Int
   configuredKeepers: Int!
-  totalRuntimes: Int!
 }
 
 union DashboardShellDiskFilesystem = DashboardShellDiskFilesystemMeasured | DashboardShellDiskFilesystemProbeError
@@ -1388,26 +1356,20 @@ type DashboardShellPaths {
 }
 
 type DashboardShellScorecard {
-  tasksDone24h: Int!
-  tasksDoneTotal: Int!
-  tasksInProgress: Int!
-  tasksClaimed: Int!
-  tasksAwaitingVerification: Int!
-  tasksTodo: Int!
-  tasksCancelled: Int!
-  unansweredRejections: Int!
+  tasksDone24h: Int
+  tasksDoneTotal: Int
+  tasksInProgress: Int
+  tasksClaimed: Int
+  tasksAwaitingVerification: Int
+  tasksTodo: Int
+  tasksCancelled: Int
+  unansweredRejections: Int
   oldestUnansweredRejectionAt: String
   turns24h: Int
   verificationsPassed24h: Int
   verificationsRejected24h: Int
   boardPosts24h: Int
   cost24hUsd: Float
-  goalsCompleted24h: Int
-}
-
-enum DashboardShellSource {
-  SNAPSHOT
-  LIVE_FALLBACK
 }
 
 type DashboardShellStatus {
@@ -7166,7 +7128,7 @@ type Query {
   patchbayCablePassages(cableId: String!, fromJack: String!, limit: Int!, patchId: String!, toJack: String!): PatchbayCablePassageLinesResult!
   keeperIdentityConnections(keepers: [String!]!): [KeeperIdentityConnections!]!
   keeperAddonSubscriptions: [KeeperAddonSubscription!]!
-  dashboardShell(light: Boolean): DashboardShell!
+  dashboardShell: DashboardShell!
   hostDisk: DashboardShellDiskObservation
   sharedStorage: [SharedStorageFolder!]!
   sharedStorageCandidates: [SharedStorageCandidate!]!

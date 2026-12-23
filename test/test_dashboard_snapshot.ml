@@ -1,57 +1,8 @@
-(** Immutable component publication and workspace/epoch ownership. *)
+(** Publication of the Tools projection, and workspace/epoch ownership. *)
 
 open Masc
 
 let config = Workspace.default_config "/tmp/dashboard-snapshot-test"
-
-let test_current_starts_empty () =
-  Dashboard_snapshot.reset_for_test ();
-  Alcotest.(check bool) "no live snapshot before publish"
-    true (Option.is_none (Dashboard_snapshot.current ()))
-;;
-
-let test_publish_then_current () =
-  Dashboard_snapshot.reset_for_test ();
-  let snap =
-    Dashboard_snapshot.make_for_test ~config
-      ~shell:(`String "shell-value")
-      ~tools:(`String "tools-value")
-      ()
-  in
-  Dashboard_snapshot.publish_for_test snap;
-  match Dashboard_snapshot.current () with
-  | None -> Alcotest.fail "expected Some after publish"
-  | Some t ->
-    Alcotest.(check string) "shell roundtrip"
-      "shell-value" (Yojson.Safe.Util.to_string t.shell);
-    Alcotest.(check string) "tools roundtrip"
-      "tools-value" (Yojson.Safe.Util.to_string t.tools.json)
-;;
-
-let test_reset_clears_slot () =
-  let snap =
-    Dashboard_snapshot.make_for_test ~config
-      ~shell:`Null ~tools:`Null ()
-  in
-  Dashboard_snapshot.publish_for_test snap;
-  Alcotest.(check bool) "populated before reset"
-    true (Option.is_some (Dashboard_snapshot.current ()));
-  Dashboard_snapshot.reset_for_test ();
-  Alcotest.(check bool) "empty after reset"
-    true (Option.is_none (Dashboard_snapshot.current ()))
-;;
-
-let test_generated_at_recent () =
-  let before = Unix.gettimeofday () in
-  let s =
-    Dashboard_snapshot.make_for_test ~config ~shell:`Null ~tools:`Null ()
-  in
-  let after = Unix.gettimeofday () in
-  Alcotest.(check bool) "generated_at >= before"
-    true (s.generated_at >= before);
-  Alcotest.(check bool) "generated_at <= after"
-    true (s.generated_at <= after)
-;;
 
 let test_activity_events_cache_retains_last_good () =
   let now_value = ref 100.0 in
@@ -165,14 +116,13 @@ let test_activity_events_revalidate_public_parents () =
 
 let ready_publisher ?(is_current = fun () -> true) config tools =
   let publisher = Dashboard_snapshot.activate ~config ~is_current in
-  Dashboard_snapshot.publish_shell publisher ~shell:(`String "full") ~shell_light:(`String "light");
   Dashboard_snapshot.publish_tools (Dashboard_snapshot.prepare_tools publisher tools);
   publisher
 ;;
 
-let require_snapshot config = match Dashboard_snapshot.current_for_config config with
-  | Some snapshot -> snapshot
-  | None -> Alcotest.fail "successful components were not published"
+let require_tools config = match Dashboard_snapshot.tools_for_config config with
+  | Some tools -> tools
+  | None -> Alcotest.fail "the Tools projection was not published"
 ;;
 
 let test_tools_component_reuses_complete_representations () =
@@ -182,7 +132,7 @@ let test_tools_component_reuses_complete_representations () =
     "keeper_waiting_inventory", `Assoc ["waiting", `List [`String "keeper-a"]];
     "effective_keeper_surface", `Null] in
   let publisher = ready_publisher config (json 1) in
-  let first = (require_snapshot config).tools in
+  let first = require_tools config in
   let raw = Yojson.Safe.to_string (json 1) in
   Alcotest.(check string) "final decorated AST and encoded identity agree" raw first.encoded.identity;
   Alcotest.(check string) "ETag describes final decorated bytes"
@@ -195,14 +145,14 @@ let test_tools_component_reuses_complete_representations () =
     if encoding = Some "zstd" then (match Compression_codec.decompress ~orig_size:(String.length raw) body with
       | Ok decoded -> Alcotest.(check string) "compressed projection roundtrip" raw decoded
       | Error detail -> Alcotest.fail detail);
-    let retained = (require_snapshot config).tools in
+    let retained = require_tools config in
     let again, _ = Http_response_payload.select_prepared ~accept_encoding retained.encoded in
     Alcotest.(check bool) "idle reads retain the exact component" true (first == retained);
     Alcotest.(check bool) "idle reads retain prepared bytes" true (body == again))
     [None, None; Some "gzip", Some "gzip"; Some "zstd,gzip", Some "zstd";
      Some "gzip;q=0,zstd;q=0", None];
   Dashboard_snapshot.publish_tools (Dashboard_snapshot.prepare_tools publisher (json 2));
-  let second = (require_snapshot config).tools in
+  let second = require_tools config in
   Alcotest.(check bool) "actual component publication replaces ETag" true (first.etag <> second.etag);
   Alcotest.(check string) "retained immutable snapshot remains readable" raw first.encoded.identity;
   Alcotest.(check string) "new encoded bytes match new AST" (Yojson.Safe.to_string (json 2)) second.encoded.identity;
@@ -211,50 +161,36 @@ let test_tools_component_reuses_complete_representations () =
 
 let test_workspace_epoch_retires_its_own_publisher () =
   Dashboard_snapshot.reset_for_test ();
+  let nothing label config =
+    Alcotest.(check bool) label true
+      (Option.is_none (Dashboard_snapshot.tools_for_config config)) in
+  nothing "nothing is published before the first projection" config;
   let old_current = ref true in
   let old = ready_publisher ~is_current:(fun () -> !old_current) config (`String "old") in
-  let retained = require_snapshot config in
-  let foreign = Workspace.default_config "/tmp/dashboard-snapshot-other" in
-  Alcotest.(check bool) "foreign workspace cannot read the active components" true
-    (Option.is_none (Dashboard_snapshot.current_for_config foreign));
+  let retained = require_tools config in
+  nothing "a foreign workspace cannot read the projection"
+    (Workspace.default_config "/tmp/dashboard-snapshot-other");
   old_current := false;
-  Alcotest.(check bool) "scope replacement withdraws Shell before a successor is activated" true
-    (Option.is_none (Dashboard_snapshot.shell_for_config config));
-  Alcotest.(check bool) "scope replacement withdraws Tools before a successor is activated" true
-    (Option.is_none (Dashboard_snapshot.tools_for_config config));
+  nothing "scope replacement withdraws Tools before a successor is activated" config;
   let successor = Dashboard_snapshot.activate ~config ~is_current:(fun () -> true) in
   Dashboard_snapshot.publish_tools (Dashboard_snapshot.prepare_tools old (`String "late old answer"));
   Dashboard_snapshot.retire old;
-  Alcotest.(check bool) "a same-path successor starts without the prior epoch's data" true
-    (Option.is_none (Dashboard_snapshot.current ()));
-  Dashboard_snapshot.publish_shell successor ~shell:(`String "new full") ~shell_light:(`String "new light");
-  Alcotest.(check bool) "Shell success is readable while Tools is still pending" true
-    (Option.is_some (Dashboard_snapshot.shell_for_config config));
-  Alcotest.(check bool) "partial initialization stays distinguishable from a complete observation" true
-    (Option.is_none (Dashboard_snapshot.current ()));
+  nothing "a same-path successor starts without the prior epoch's data" config;
   Dashboard_snapshot.publish_tools (Dashboard_snapshot.prepare_tools successor (`String "new tools"));
-  Dashboard_snapshot.publish_shell old ~shell:(`String "late full") ~shell_light:(`String "late light");
+  Dashboard_snapshot.publish_tools (Dashboard_snapshot.prepare_tools old (`String "later old answer"));
   Dashboard_snapshot.retire old;
-  let current = require_snapshot config in
-  Alcotest.(check string) "retired work cannot replace successor shell" "new full"
-    (Yojson.Safe.Util.to_string current.shell);
-  Alcotest.(check string) "retired work cannot replace successor tools" "new tools"
-    (Yojson.Safe.Util.to_string current.tools.json);
-  Alcotest.(check string) "previous retained observation is immutable" "old"
-    (Yojson.Safe.Util.to_string retained.tools.json);
+  Alcotest.(check string) "retired work cannot replace the successor's Tools" "new tools"
+    (Yojson.Safe.Util.to_string (require_tools config).json);
+  Alcotest.(check string) "the projection a reader kept is immutable" "old"
+    (Yojson.Safe.Util.to_string retained.json);
   Dashboard_snapshot.retire successor;
-  Alcotest.(check bool) "the active owner releases its own snapshot" true
-    (Option.is_none (Dashboard_snapshot.current ()))
+  nothing "the active owner releases its own projection" config
 ;;
 
 let () = Alcotest.run "Dashboard_snapshot" [
   "storage", [
-    Alcotest.test_case "empty before publish" `Quick test_current_starts_empty;
-    Alcotest.test_case "publish and retain values" `Quick test_publish_then_current;
-    Alcotest.test_case "reset owned slot" `Quick test_reset_clears_slot;
     Alcotest.test_case "same-path epoch replacement and foreign workspace" `Quick test_workspace_epoch_retires_its_own_publisher];
   "representations", [
-    Alcotest.test_case "captured publication time" `Quick test_generated_at_recent;
     Alcotest.test_case "prepared Tools representations" `Quick test_tools_component_reuses_complete_representations];
   "public activity", [
     Alcotest.test_case "last-good requires valid authority" `Quick test_activity_events_cache_retains_last_good;

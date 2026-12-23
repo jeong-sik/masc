@@ -1,4 +1,3 @@
-import { decodeDashboardShellGroups } from '../../api/dashboard-shell-groups'
 /**
  * Pulse Workspace — Epoch-fenced, ResourceCache-backed data loaders.
  *
@@ -112,40 +111,6 @@ function decodeTurnFailureStreak(raw: unknown): PulseTurnFailureStreak | null {
   return since === null ? null : { count, since }
 }
 
-export function decodeShell(raw: unknown): PulseShellSnapshot {
-  const rec = isRecord(raw) ? raw : {}
-  const counts = isRecord(rec.counts) ? rec.counts : {}
-  const scorecard = isRecord(rec.scorecard_24h) ? rec.scorecard_24h : {}
-  const status = isRecord(rec.status) ? rec.status : {}
-  const groups = rec.groups === undefined ? [] : decodeDashboardShellGroups(rec.groups)
-
-  return {
-    generated_at: asStr(rec.generated_at),
-    project: asStr(status.project) ?? asStr(rec.project),
-    version: asStr(status.version) ?? asStr(rec.version),
-    counts: {
-      agents: asNum(counts.agents),
-      tasks: asNum(counts.tasks),
-      tasks_done_24h: asNum(counts.tasks_done_24h),
-      keepers: asNum(counts.keepers),
-      configured_keepers: asNum(rec.configured_keepers) ?? asNum(counts.configured_keepers),
-      total_runtimes: asNum(counts.total_runtimes),
-    },
-    scorecard: {
-      tasks_done_24h: asNum(scorecard.tasks_done_24h),
-      tasks_awaiting_verification: asNum(scorecard.tasks_awaiting_verification),
-      tasks_in_progress: asNum(scorecard.tasks_in_progress),
-      unanswered_rejections: asNum(scorecard.unanswered_rejections),
-      oldest_unanswered_rejection_at: asStr(scorecard.oldest_unanswered_rejection_at),
-      turns_24h: asNum(scorecard.turns_24h),
-      verifications_passed_24h: asNum(scorecard.verifications_passed_24h),
-      verifications_rejected_24h: asNum(scorecard.verifications_rejected_24h),
-      goals_completed_24h: asNum(scorecard.goals_completed_24h),
-    },
-    groups,
-  }
-}
-
 const pulseDataShellQuery = graphql`
   query PulseDataShellQuery {
     dashboardShell {
@@ -155,12 +120,7 @@ const pulseDataShellQuery = graphql`
         version
       }
       counts {
-        agents
-        tasks
-        tasksDone24h
-        keepers
         configuredKeepers
-        totalRuntimes
       }
       scorecard24h {
         tasksDone24h
@@ -171,7 +131,6 @@ const pulseDataShellQuery = graphql`
         turns24h
         verificationsPassed24h
         verificationsRejected24h
-        goalsCompleted24h
       }
       groups {
         group
@@ -185,7 +144,10 @@ const pulseDataShellQuery = graphql`
 export function mapRelayPulseShell(
   shell: PulseDataShellQuery$data['dashboardShell'] | null | undefined,
 ): Result<PulseShellSnapshot, ApiError> {
-  if (!shell || !isRecord(shell.status) || !isRecord(shell.counts) || !Array.isArray(shell.groups as unknown)) {
+  if (
+    !shell || !isRecord(shell.status) || !isRecord(shell.counts) || !isRecord(shell.scorecard24h)
+    || !Array.isArray(shell.groups as unknown)
+  ) {
     return err({
       kind: 'decode',
       status: 200,
@@ -218,29 +180,21 @@ export function mapRelayPulseShell(
       keepers: row.keepers,
     })
   }
-  const scorecard = isRecord(shell.scorecard24h) ? shell.scorecard24h : null
+  const scorecard = shell.scorecard24h
   return ok({
     generated_at: asStr(shell.generatedAt),
     project: asStr(shell.status.project),
     version: asStr(shell.status.version),
-    counts: {
-      agents: asNum(shell.counts.agents),
-      tasks: asNum(shell.counts.tasks),
-      tasks_done_24h: asNum(shell.counts.tasksDone24h),
-      keepers: asNum(shell.counts.keepers),
-      configured_keepers: asNum(shell.counts.configuredKeepers),
-      total_runtimes: asNum(shell.counts.totalRuntimes),
-    },
+    configured_keepers: asNum(shell.counts.configuredKeepers),
     scorecard: {
-      tasks_done_24h: asNum(scorecard?.tasksDone24h),
-      tasks_awaiting_verification: asNum(scorecard?.tasksAwaitingVerification),
-      tasks_in_progress: asNum(scorecard?.tasksInProgress),
-      unanswered_rejections: asNum(scorecard?.unansweredRejections),
-      oldest_unanswered_rejection_at: asStr(scorecard?.oldestUnansweredRejectionAt),
-      turns_24h: asNum(scorecard?.turns24h),
-      verifications_passed_24h: asNum(scorecard?.verificationsPassed24h),
-      verifications_rejected_24h: asNum(scorecard?.verificationsRejected24h),
-      goals_completed_24h: asNum(scorecard?.goalsCompleted24h),
+      tasks_done_24h: asNum(scorecard.tasksDone24h),
+      tasks_awaiting_verification: asNum(scorecard.tasksAwaitingVerification),
+      tasks_in_progress: asNum(scorecard.tasksInProgress),
+      unanswered_rejections: asNum(scorecard.unansweredRejections),
+      oldest_unanswered_rejection_at: asStr(scorecard.oldestUnansweredRejectionAt),
+      turns_24h: asNum(scorecard.turns24h),
+      verifications_passed_24h: asNum(scorecard.verificationsPassed24h),
+      verifications_rejected_24h: asNum(scorecard.verificationsRejected24h),
     },
     groups,
   })

@@ -96,8 +96,29 @@ val snapshot_json : ?now:float -> masc_root:string -> unit -> Yojson.Safe.t
     younger than {!snapshot_ttl_sec}. The cache keeps the probe that ended
     last, so a probe that started first and ended last replaces a newer
     value. A reader that must see a value measured after a given moment uses
-    {!measured_json}. *)
+    {!measure}. *)
 
-val measured_json : masc_root:string -> unit -> Yojson.Safe.t
-(** {!snapshot_json} from a new probe of [masc_root]. It neither reads nor
-    fills the probe cache, so the answer is measured during the call. *)
+(** Why {!observation.health} is not {!Healthy}. *)
+type status_reason =
+  | Low_disk_space
+  | Critical_disk_space
+  | Disk_probe_unavailable
+  | Storage_space_exhausted_enospc
+
+type observation =
+  { masc_root : string
+  ; health : health_status
+  ; status_reasons : status_reason list
+  ; enospc_total : int  (** [ENOSPC] failures since the process started. *)
+  ; last_enospc_ts : float option
+  ; filesystem : snapshot_result
+  }
+
+val operator_action_required_of_health : health_status -> bool
+
+val measure : masc_root:string -> unit -> observation
+(** Probe [masc_root], or its nearest existing parent, now. It neither reads
+    nor fills the probe cache, so the answer is measured during the call. *)
+
+val observation_to_json : observation -> Yojson.Safe.t
+(** The JSON {!snapshot_json} answers. *)

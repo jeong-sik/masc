@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'vitest'
-import { decodeShell } from './pulse-data'
 import { orderAttentionRows } from './pulse-model'
 import { buildUnansweredRejectionRows, unansweredRejectionCount } from './pulse-unanswered-rejections'
 
@@ -48,19 +47,6 @@ describe('workspaces/pulse unanswered rejections', () => {
     expect(rows[0]?.sinceSec).toBeNull()
     const untimed = buildUnansweredRejectionRows({ unanswered_rejections: 3, oldest_unanswered_rejection_at: null })
     expect(untimed[0]?.sinceSec).toBeNull()
-  })
-
-  it('reads both fields from the shell scorecard, and a scorecard that carries neither as not saying', () => {
-    const shell = decodeShell({
-      scorecard_24h: { unanswered_rejections: 8, oldest_unanswered_rejection_at: OLDEST },
-    })
-    expect(shell.scorecard.unanswered_rejections).toBe(8)
-    expect(shell.scorecard.oldest_unanswered_rejection_at).toBe(OLDEST)
-    expect(buildUnansweredRejectionRows(shell.scorecard)).toHaveLength(1)
-    const silent = decodeShell({ scorecard_24h: {} })
-    expect(unansweredRejectionCount(silent.scorecard)).toBeNull()
-    expect(silent.scorecard.oldest_unanswered_rejection_at).toBeNull()
-    expect(buildUnansweredRejectionRows(silent.scorecard)).toEqual([])
   })
 
   it('takes its place in the queue by the oldest rejection', () => {

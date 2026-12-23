@@ -216,10 +216,6 @@ let test_enum_exhaustiveness () =
       , [ "MANUAL"; "AUTO_JUDGE"; "ALWAYS_ALLOW" ] )
     ; ( "DashboardGatePreWorkerUnavailableCode"
       , [ "AUTO_JUDGE_UNAVAILABLE"; "MODE_STATE_INVALID"; "START_RESERVED" ] )
-    ; ( "DashboardShellConfigSource"
-      , [ "LOCAL_MASC"; "MISSING" ] )
-    ; ( "DashboardShellConfigStatus"
-      , [ "READY"; "WARN"; "MISSING" ] )
     ; ( "DashboardShellDiskHealthStatus"
       , [ "HEALTHY"; "LOW_SPACE"; "CRITICAL_SPACE"; "EXHAUSTED_ENOSPC"
         ; "PROBE_UNAVAILABLE" ] )
@@ -228,8 +224,6 @@ let test_enum_exhaustiveness () =
     ; ( "DashboardShellDiskStatusReason"
       , [ "LOW_DISK_SPACE"; "CRITICAL_DISK_SPACE"; "DISK_PROBE_UNAVAILABLE"
         ; "STORAGE_SPACE_EXHAUSTED_ENOSPC" ] )
-    ; ( "DashboardShellSource"
-      , [ "SNAPSHOT"; "LIVE_FALLBACK" ] )
     ; ( "GoalActivitySource"
       , [ "TASK"; "APPROVAL"; "RUNTIME"; "GOAL_METADATA"; "MULTIPLE" ] )
     ; ( "GoalEvaluatedVerdictDecision"
@@ -800,7 +794,7 @@ let test_permission_set_narrowing_denies_reads () =
       , "{ verificationRequests(view: ALL) { truncated } }" )
     ; ("goalVerificationRuns", "{ goalVerificationRuns { generatedAt } }")
     ; ("runtimeObservables", "{ runtimeObservables { lastWriteUnixtime } }")
-    ; ("dashboardShell", "{ dashboardShell { source } }")
+    ; ("dashboardShell", "{ dashboardShell { generatedAt } }")
     ; ("tuiPreferences", "{ tuiPreferences { theme } }")
     ; ("wikiIndex", "{ wikiIndex { pagesTotal } }")
     ; ("wikiLog", "{ wikiLog { totalLines } }")
@@ -2218,7 +2212,7 @@ let test_runtime_observables_query_and_coverage () =
           , "{ verificationRequests(view: ALL) { truncated } }" )
         ; ("goalVerificationRuns", "{ goalVerificationRuns { generatedAt } }")
         ; ("runtimeObservables", "{ runtimeObservables { lastWriteUnixtime } }")
-        ; ("dashboardShell", "{ dashboardShell { source } }")
+        ; ("dashboardShell", "{ dashboardShell { generatedAt } }")
         ])
 
 (* 12. mcpClients sorts by name, preserves timestamp provenance (Agent_record vs

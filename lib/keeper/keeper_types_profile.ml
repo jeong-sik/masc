@@ -759,6 +759,7 @@ let install_snapshots_invalidated_observer observer =
 let invalidate_keeper_profile_snapshots () =
   Stdlib.Mutex.protect profile_snapshot_mu (fun () ->
     Hashtbl.reset profile_snapshot_cache);
+  Keeper_row_broadcast.roster_changed ();
   Atomic.get snapshots_invalidated_observer ()
 
 let keeper_profile_defaults_materializable_for_name ~base_path name =

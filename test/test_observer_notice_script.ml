@@ -8,9 +8,9 @@
     reaches the reader. Its raw and dataset frames are the raw events the
     Dashboard's stream lets through ({!Server_account_dashboard_bridge}).
 
-    A notice marked [via] comes from a worker that recomputes a read model and
-    publishes only when its answer changed (the Shell, the tool list). A dataset frame marked [via] comes from a watcher that
-    announces the patchbay when a group lamp or a Keeper's cable rows changed.
+    A notice marked [via] comes from the worker that recomputes the tool list.
+    A dataset frame marked [via] comes from a watcher that announces the
+    patchbay when a group lamp or a Keeper's cable rows changed.
     The script declares both; they are not derived here. A step inside a
     replay gap reaches no reader, so only its inputs are checked.
 
@@ -54,15 +54,15 @@ let notice_reaches_reader (notice : Sse_event.Types.dashboard_observation_change
   | `Keeper keeper | `Operation { Sse_event.Types.keeper_name = keeper; _ } -> reads_keeper keeper
   | `Workspace | `Artifact _ -> true
 
-(* The workers that recompute a read model and announce it themselves. *)
-let via_workers = [ "shell"; "tools" ]
+(* The worker that recomputes a read model and announces it itself. *)
+let via_worker = "tools"
 
 (* A declared notice still has to be one the server can send, from a worker
    that sends notices. *)
 let check_via ~step frame =
   match Json.member "via" frame with
   | `Null -> ()
-  | `String worker when List.exists (String.equal worker) via_workers ->
+  | `String worker when String.equal worker via_worker ->
       ignore (script_notice ~step frame : string)
   | other -> failf "%s: no worker %s announces notices" step (Yojson.Safe.to_string other)
 

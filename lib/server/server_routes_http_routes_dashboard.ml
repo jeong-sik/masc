@@ -716,9 +716,8 @@ let add_routes ~sw ~clock router =
            in
            let run () =
              let timing = Server_timing.create () in
-             (* wait-free read via
-                [Dashboard_snapshot.current ()] for the global catalog. An exact
-                Keeper selector computes the effective surface beside it. *)
+             (* A wait-free read of the published global catalog. An exact Keeper
+                selector computes the effective surface beside it. *)
              let response =
                Server_dashboard_snapshot_select.select_tools_response
                  ~timing

@@ -65,16 +65,6 @@ let sample_shell () : Wire_fleet.dashboard_shell =
     generated_at_unix = Some 1795250000.0;
     project = Some "masc";
     version = Some "0.99.0";
-    counts =
-      {
-        agents = 1;
-        tasks = 2;
-        tasks_done_24h = 1;
-        keepers = 1;
-        persisted_keepers = Observed.known ~observed_at:t0 1;
-        configured_keepers = Observed.known ~observed_at:t0 1;
-        total_runtimes = 1;
-      };
     scorecard_24h =
       {
         tasks_done_24h = Observed.unreported;
@@ -84,7 +74,6 @@ let sample_shell () : Wire_fleet.dashboard_shell =
         tasks_awaiting_verification = Observed.unreported;
         tasks_todo = Observed.unreported;
         tasks_cancelled = Observed.unreported;
-        goals_completed_24h = Observed.unreported;
         verifications_passed_24h = Observed.unreported;
         verifications_rejected_24h = Observed.unreported;
         board_posts_24h = Observed.unreported;

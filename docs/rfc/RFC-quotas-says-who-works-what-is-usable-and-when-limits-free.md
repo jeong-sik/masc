@@ -3,7 +3,7 @@ rfc: "quotas-says-who-works-what-is-usable-and-when-limits-free"
 title: "Quotas 는 누가 일하는지, 무엇을 쓸 수 있는지, 한도가 언제 풀리는지를 탭 셋으로 나눠 보인다"
 status: Draft
 created: 2026-12-09
-updated: 2026-12-10
+updated: 2026-12-23
 author: claude
 related: ["runtime-and-infra-screens-lead-with-counts-and-spend", "operator-quota-under-accounts", "provider-path-rest"]
 ---
@@ -237,7 +237,7 @@ Keeper       확인된 계정 없음 e
 | 5 | 미확인 | 부류가 `Not_demoted` 이고 이 서버 프로세스가 본 성공이 없다 | 「성공 기록 없음」 |
 
 - 화면은 미룸을 「뒤로 밀림」, 미확인을 「성공 기록 없음」으로 적는다(12-10, 운영자가 「미룸」을 어색한 번역이라 했다). 이 글의 미룸·미확인은 상태 이름이다.
-- 설정의 런타임 선택(필드 종류 `runtime_target`)은 확인됨 → 미확인 → 미룸 → 막힘 순으로 묶는다. lane 은 후보 가운데 가장 앞선 상태를 따른다. 확인됨·미확인 후보가 하나라도 있으면 걸음이 그것을 먼저 부르기 때문이다. 뒤로 밀림과 막힘 사이는 걸음의 순서(막힘을 먼저 부른다)가 아니라 막힘을 맨 아래에 보고 싶다는 운영자 요청을 따른다. 막힘도 목록에 남긴다.
+- 설정의 모델 순서 선택(필드 종류 `runtime_target`)은 확인됨 → 미확인 → 미룸 → 막힘 순으로 묶는다. 순서는 칸 가운데 가장 앞선 상태를 따른다. 확인됨·미확인 칸이 하나라도 있으면 걸음이 그것을 먼저 부르기 때문이다. 뒤로 밀림과 막힘 사이는 걸음의 순서(막힘을 먼저 부른다)가 아니라 막힘을 맨 아래에 보고 싶다는 운영자 요청을 따른다. 막힘도 목록에 남긴다.
 - 실패 표시와 429 쉼은 그것이 끝난 뒤 시작한 시도가 답하면 지워진다. 이미 있는 관측 칸의 규칙이다(`runtime_candidate_backpressure_state.ml:55-68`, `note_candidate_success`). 그래서 응답 하나 안에서 미룸 증거와 「확인됨」이 어긋나지 않는다.
 - 상태 3·4·5 가 아닌 실패는 줄 끝에 덧붙이는 말로만 보인다. 「지난 429 HH:MM」, 「요청 거절 HH:MM」. 상태를 바꾸지 않는다.
 - 미룸의 원인은 `until` 을 정한 쉼의 원인이다. scope 의 쉼이면 `quota_rest.cause`, 런타임의 429 쉼이면 `rate` 다. 날짜 없는 429 뒤 usage-read 가 창 소진을 밝히면 원인은 사용 창이다.
@@ -475,7 +475,7 @@ Exact lane   확인된 계정 없음 x
 ### D12 Exact lane 도 lane 으로 센다
 
 - 코드 좌표는 `origin/main` `de99c4eea22` 에서 읽었다.
-- Librarian·Verifier·큐레이터는 Keeper lane 이 아니라 Exact lane(`[runtime.exact_output_lanes.*]`, Lane Add-on 의 `[runtime.addon_exact_lanes.*]`)으로 부른다.
+- Librarian·Verifier·큐레이터는 Keeper 의 순서가 아니라 Exact lane(`[runtime.exact_output_lanes.*]`, Lane Add-on 의 `[runtime.addon_exact_lanes.*]`)으로 부른다.
 - 서버는 Exact lane 의 호출도 Keeper 와 같은 칸에 적는다.
   - CLI slot 의 답과 429 는 `exact_lane_slots.ml` 이 적는다.
   - HTTP slot 의 답은 `runtime_exact_lane_backpressure.ml` 이 적는다.
@@ -486,7 +486,7 @@ Exact lane   확인된 계정 없음 x
 - 서버는 resolved 문서에 `exact_lanes` 를 더한다.
   - 값은 둘 중 하나다. `{ "state": "read", "lanes": [...] }` 이거나 `{ "state": "unavailable", "reason": "..." }` 이다.
   - `lanes` 의 한 줄은 Exact 출력 레지스트리가 지금 받아들인 lane 하나다. built-in 과 Lane Add-on 을 모두 싣는다. 줄은 `{ "id", "runtime_ids" }` 다.
-  - `runtime_ids` 는 lane 이 걷는 순서다. 받아들인 HTTP slot 다음에 CLI slot 이 온다.
+  - `runtime_ids` 는 lane 이 걷는 순서다. 작업의 `steps` 를 칸마다 답하는 계정까지 펼친 것이다.
   - slot id 는 런타임 id 와 같다(`runtime.ml` `exact_output_targets` 의 `target_ref = rt.id`). target 은 런타임 binding 에서 만든다.
   - 꺼진 lane(`enabled = false`)과 표가 없는 lane 은 싣지 않는다. 새 일을 받지 않기 때문이다. 받아들인 slot 이 하나도 없는 lane 은 빈 `runtime_ids` 로 싣는다.
   - 레지스트리를 읽지 못하면 `unavailable` 이다. 화면은 이것을 빈 목록으로 읽지 않는다. 「Exact lane 을 읽지 못했어요」와 이유를 적는다.

@@ -146,7 +146,7 @@ object sweep 도 이 값을 읽지 않는다. 쓰는 쪽이 생기기 전에 돌
 
 - **쓰는 쪽(writer)이 Keeper 마다 하나다.** Librarian 의 답, Keeper 의 쓰기, 운영자의 수정이 모두 여기를 지난다. 쓰는 쪽은 모델을 기다리는 동안 Keeper 경로가 쓰는 것을 쥐지 않는다.
 - **질문은 Keeper 마다 한 번에 하나다.** 질문에는 Memory 전체, 하던 일, 안 읽은 단위(unit)가 들어간다. 단위는 끝난 턴 하나가 남긴 내용이다.
-- **Librarian 은 같이 도는 질문 수를 정하지 않는다.** Keeper 마다 하나라서 Keeper 수를 넘지 않는다. provider 로 나가는 요청 수는 binding 이 선언한 자리(seat)가 묶는다. 자리를 잡는 방법은 「Exact 요청은 자리만 기다린다」 RFC(#52986)의 §3.1 을 따른다.
+- **Librarian 은 같이 도는 질문 수를 정하지 않는다.** Keeper 마다 하나라서 Keeper 수를 넘지 않는다. provider 로 나가는 요청 수는 계정이 선언한 자리(seat)가 묶는다. 자리를 잡는 방법은 「Exact 요청은 자리만 기다린다」 RFC(#52986)의 §3.1 을 따른다.
 - **모델 호출은 서버 프로세스 안에서 한다.** `Agent_core.Exact_output.execute_flow_once` 를 직접 부른다. Librarian 은 Lane Add-on 틀에서 나온다. worker, 원본, 4 MiB 중계가 이 경로에서 없어진다.
 - **Librarian 은 자기 lane 선언을 읽는다.** built-in lane 하나를 더한다(표 이름 제안: `[runtime.exact_output_lanes.librarian_memory]`). working-context pass 가 쓰는 `librarian_exact` 표와 나누지 않는다. 두 소비자는 질문도 출력 크기도 다르고, 운영자는 지금도 둘을 다른 slot 목록으로 선언한다.
 - **반영(commit)은 fsync 한 한 줄이다.** 그 줄에 Memory 변화, 읽은 자리, 하던 일, 출처가 들어간다. `memory-current.json` 은 그 줄에서 다시 쓴다.
@@ -1275,7 +1275,7 @@ and ended =
 **선언 변경.** lane 값은 질문 쪽(프롬프트, 답 schema, 출력 몫, thinking)과 slot 목록이다. slot 은 풀린 창까지 값에 든다. slot 목록은 HTTP slot 과 CLI slot 을 가리지 않는 목록 하나이고, 순서가 다르면 다른 값이다(`RFC-exact-lane-walks-one-slot-list` §3.11).
 HTTP slot 의 창은 registry 가 게시할 때 target 옆에 고정한 값이다. CLI slot 의 창은 물을 때의 runtime 표에서 읽는다. CLI 호출도 그 표를 읽는다.
 lane 값이 없는 때가 있다. 표가 없다, 꺼져 있다, 받아들인 slot 이 없다, R 을 적지 않았다, 창을 모르는 slot 이 있다(`Window_unknown {slot}`). 모두 선언이 없는 것과 같이 다룬다(W1).
-`slots` 의 id 가 runtime 을 가리키지 않으면 로드가 거절한다. 그 뒤에 창을 모르는 slot 은 둘뿐이다. registry 가 창 없이 고정한 HTTP target 과, 지금 runtime 표에 없는 CLI id 다.
+slot 은 표의 `steps` 를 칸마다 답하는 계정까지 펼친 것이라 늘 runtime 을 가리킨다. 창을 모르는 slot 은 둘뿐이다. registry 가 창 없이 고정한 HTTP target 과, 지금 runtime 표에 없는 CLI id 다.
 
 - 지금 가진 값과 같은 `Declaration_changed` 는 표에 닿지 않는다. runtime 표나 registry 가 다시 게시될 때마다 이 사건이 온다. 상태는 그대로이고 같이 온 풀이만 갈아 둔다. 풀이는 registry 가 고정한 target(credential, 본문 시한)과 provider 가 쥔 slot 이다. credential 이나 본문 시한은 lane 값에 들지 않으니, 그것만 바뀐 게시는 같은 값으로 온다. 다음 묻기와 쉼의 확인은 새 풀이를 읽는다. 나가 있는 묻기는 자기 풀이로 끝난다.
 - 질문 쪽이 바뀌거나 lane 이 켜지고 꺼지면 가던 묻기를 취소한다. 옛 질문으로 만든 것은 반영되지 않는다.
@@ -1895,7 +1895,7 @@ Librarian 은 같이 도는 묻기 수를 정하지 않는다(운영자 결정 2
 ### 15.1 무엇이 묻기 수를 묶나
 
 - Keeper 는 안 읽은 단위가 있고 가는 묻기가 없으면 묻는다. Keeper 마다 하나라서 같이 도는 묻기는 Keeper 수를 넘지 않는다.
-- provider 로 나가는 요청은 binding 이 선언한 자리가 묶는다. 자리가 없으면 묻기는 자리를 기다리고, 기다리는 동안 닫힌 턴은 다음 질문에 `read_max_turns` 까지 같이 들어간다(§7.6).
+- provider 로 나가는 요청은 계정이 선언한 자리가 묶는다. 자리가 없으면 묻기는 자리를 기다리고, 기다리는 동안 닫힌 턴은 다음 질문에 `read_max_turns` 까지 같이 들어간다(§7.6).
 - 그래서 Keeper 하나는 한 번에 최대 20턴씩 따라간다. 답이 도착보다 느리면 새 턴이 뒤에 남는다. 지금까지 가장 바빴던 하루는 한 Keeper 가 1,067턴을 닫은 날이고, 27분에 한 번 답하면 따라간다. 자리가 하루에 몇 번밖에 나지 않으면 따라가지 못한다.
 - 지금은 한 시간에 약 4.9개를 반영하고 턴은 98.3개 닫힌다(§1.1). 지금 구조는 도착을 따라가지 못한다.
 

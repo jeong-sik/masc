@@ -153,7 +153,7 @@ Quotas 줄 이름은 `account:1`~`account:31` 이다(`server_dashboard_runtime_r
 
 결정(12-03): 운영자 계정 사용량은 admin 만 본다. 새 admin route 로 옮긴다.
 
-- `GET /api/v1/runtime/accounts` 를 새로 둔다. 권한은 `Token_permission CanAdmin` 이다. `/api/v1/runtime/config/raw`, `/api/v1/setup/inventory` 와 같다.
+- `GET /api/v1/runtime/accounts` 를 새로 둔다. 권한은 `Token_permission CanAdmin` 이다. `/api/v1/runtime/config/raw` 와 같다.
 - 지금 `provider_usage_windows` 줄에 있는 필드는 그대로 준다. 두 필드를 더한다.
   - `credential_source`: 계정이 어디서 왔는지. 종류(`env`·`file`·`official_client_home`·`provider_row`)와 env 이름이나 파일 경로를 준다. credential 값은 보내지 않는다.
   - `runtime_ids`: 이 계정을 쓰는 runtime id. 같은 snapshot 에서 계산한다. 그래서 TUI 와 대시보드는 응답마다 번호가 바뀌는 `account:N` 으로 잇지 않는다.
@@ -164,7 +164,7 @@ Quotas 줄 이름은 `account:1`~`account:31` 이다(`server_dashboard_runtime_r
 - runtime 이 쉬는 이유와 풀리는 시각은 공개 문서에 남긴다(12-03 결정). `/api/v1/runtime/resolved` 의 `quota_rest` 와 Keeper roster 의 `release_at` 이다.
   - 멤버도 자기 Keeper 가 그 runtime 을 언제 다시 쓰는지 알아야 한다.
   - 사용률과 credential 출처는 여기에 보이지 않는다.
-- provider 로그인 email 과 plan 은 이미 `/api/v1/setup/inventory` 의 `account_emails` 에 있다. 새 route 에 다시 넣지 않는다. 화면이 `providers` 로 둘을 잇는다.
+- provider 로그인 email 과 plan 은 이미 GraphQL `setupInventory` 의 `accountEmails` 에 있다. 새 route 에 다시 넣지 않는다. 화면이 `providers` 로 둘을 잇는다.
 
 고르지 않은 안: 공개 문서 안에서 role 마다 다르게 투영한다. Public_read handler 는 호출자를 받지 않아서 route 배선부터 바꿔야 한다. 공개 문서는 누가 읽든 같고, 사적인 내용은 권한이 있는 route 에만 두는 쪽이 단순하다.
 

@@ -38,27 +38,7 @@ type route_reference =
 val route_reference_to_string : route_reference -> string
 (** The operator's name for the place, e.g. [\[fusion.presets.trio\].judge]. *)
 
-val route_references :
-  Runtime_schema.config ->
-  (string * Fusion_policy.seat_kind * string) list ->
-  (route_reference * string) list
-(** Every place the config can name a lane, with the route it names. Keeper
-    assignments, then the default, then the Fusion seats as given, which are
-    {!Fusion_config.seat_routes_of_toml}'s (preset, seat, route). Seat routes
-    are trimmed, as a Fusion run trims them before it resolves them. The lane
-    rename and remove writers read references from here. *)
-
 val contains_newline : string -> bool
-val update_runtime_scalar_text :
-  string -> key:string -> runtime_id:string option ->
-  (string, Toml_line_editor.nested_edit_error) result
-(** Set [[runtime]].[key] to [runtime_id], or remove it for [None], in the
-    declaration the file has: a [\[runtime\]] header, an inline
-    [runtime = {...}] or dotted [runtime.key] keys. The result is read back;
-    an edit the loader would read differently is refused. Removing a key the
-    file does not hold returns the text unchanged. *)
-val table_path_under : string -> string -> string
-val lane_table_path : string -> string
 
 (** Why an endpoint stayed in the registry when its Keeper was removed. *)
 type own_endpoint_kept =
@@ -91,12 +71,7 @@ val remove_own_exec_ssh_endpoint_text :
     another Keeper's declaration names the endpoint is the caller's to know:
     the registry does not hold it. Pure. *)
 
-val validated_lane_id : string -> (string, string) result
-val validated_lane_candidates : string list -> (string list, string) result
 val lane_is_declared : Runtime_schema.config -> string -> bool
-val write_lane_candidates :
-  content:string -> lane_id:string -> runtime_ids:string list ->
-  (string, Toml_line_editor.refusal) result
 val lane_references :
   Runtime_schema.config -> (string * Fusion_policy.seat_kind * string) list ->
   lane_id:string -> route_reference list

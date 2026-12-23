@@ -14,4 +14,9 @@ val last_check : base_path:string -> port:int -> int
     call, in turn, until one can work, by the rule of [masc models check]. It
     prints what came of each and returns the exit status. *)
 
+val load_saved : config_root:string -> base_path:string -> port:int -> int
+(** The last step of [masc setup]: the server that runs the workspace loads the
+    file of [config_root], which setup checked. It prints what came of it and
+    returns the exit status. A server that reads another folder is refused. *)
+
 val cmd : base_path:string Cmdliner.Term.t -> port:int Cmdliner.Term.t -> int Cmdliner.Cmd.t

@@ -1145,7 +1145,7 @@ let test_partial_result_usage_does_not_fail_the_turn () =
 ;;
 
 let test_supported_authentication_modes () =
-  List.iter (fun (method_name, provider) ->
+  List.iter (fun (method_name, provider, api_provider) ->
     let auth_json = Yojson.Safe.to_string (`Assoc
       [ "loggedIn", `Bool true; "authMethod", `String method_name
       ; "subscriptionType", `Null; "apiProvider", `String provider ]) in
@@ -1156,12 +1156,15 @@ let test_supported_authentication_modes () =
         check string "actual turn completed" "MASC_CLAUDE_OK" turn.text;
         check string "authentication" method_name
           (Runtime_claude_code.authentication_to_string turn.subscription.authentication);
-        check string "provider" provider
-          (Runtime_claude_code.api_provider_to_string turn.subscription.api_provider);
+        check bool "provider" true (turn.subscription.api_provider = api_provider);
         check (option string) "optional plan" None turn.subscription.subscription_type))
-    [ "claude.ai", "firstParty"; "api_key", "firstParty"
-    ; "oauth_token", "firstParty"; "third_party", "bedrock"
-    ; "third_party", "vertex"; "third_party", "foundry"; "third_party", "mantle" ];
+    [ "claude.ai", "firstParty", Runtime_claude_code.First_party
+    ; "api_key", "firstParty", First_party
+    ; "oauth_token", "firstParty", First_party
+    ; "third_party", "bedrock", Bedrock
+    ; "third_party", "vertex", Vertex
+    ; "third_party", "foundry", Foundry
+    ; "third_party", "mantle", Mantle ];
   with_fixture ~auth_json:{|{"loggedIn":true,"authMethod":"unknown","apiProvider":"firstParty"}|} []
     (fun path -> match run_fixture path with
       | Error (Runtime_claude_code.Protocol_error _) -> ()

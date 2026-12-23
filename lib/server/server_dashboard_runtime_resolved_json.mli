@@ -4,9 +4,7 @@
     the model's optional image declaration, every configured lane in its
     declared candidate order, and the
     full keeper fleet joined against [\[runtime.assignments\]] with the
-    [\[runtime\].default] rider made explicit. This is the sole document the
-    Settings surface consumes; it replaces the dashboard's divergent
-    [Query.runtimeDefaults] projections. *)
+    [\[runtime\].default] rider made explicit. *)
 
 val of_view : generated_at_iso:string -> Runtime_resolved_view.t -> Yojson.Safe.t
 (** Serialize a captured view. Publishing a new answer or reloading the

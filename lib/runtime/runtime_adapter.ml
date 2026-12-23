@@ -357,17 +357,6 @@ let normalize_http_request_path ~kind ~base_url ~request_path =
   | Llm_provider.Provider_kind.Gemini
   | Llm_provider.Provider_kind.Glm -> request_path
 
-let default_http_request_path ~kind ~base_url =
-  let request_path = match kind with
-    | Llm_provider.Provider_config.OpenAI_compat -> chat_completions_path_under_versioned_base
-    | Llm_provider.Provider_kind.Anthropic
-    | Llm_provider.Provider_kind.Kimi
-    | Llm_provider.Provider_kind.Ollama
-    | Llm_provider.Provider_kind.Gemini
-    | Llm_provider.Provider_kind.Glm ->
-      Llm_provider.Provider_kind.request_path_default kind in
-  normalize_http_request_path ~kind ~base_url ~request_path
-
 let request_path_for_http_provider ~(provider : Runtime_schema.provider) ~declaration ~kind
     ~base_url =
   (* The admitted declaration carries its request_path. A provider whose row names a

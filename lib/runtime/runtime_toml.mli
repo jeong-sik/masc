@@ -104,9 +104,3 @@ val ignored_legacy_keys : string -> string list
     without a value. Empty when the text parses without them or does not
     parse at all. A save names them in its warning rather than refusing the
     edit (#45985). *)
-
-(** {1 Internal: protocol resolution} *)
-
-val api_format_of_protocol : string -> (Runtime_schema.api_format, string) result
-(** Map a declared TOML protocol to its API format. The parser and structured
-    editor share {!Runtime_protocol}; unknown labels are rejected. *)

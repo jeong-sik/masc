@@ -151,15 +151,6 @@ let remove_egress_allow_text content ~keeper_name =
   Ok (Toml_line_editor.join_lines updated_lines ~trailing_newline:true)
 ;;
 
-(* The table may be a [[runtime]] header, an inline [runtime = {...}] or
-   dotted [runtime.key] keys; the nested editor writes the one the file has and
-   reads the result back, so an edit the loader would read differently is
-   refused rather than reported as saved. *)
-let update_runtime_scalar_text content ~key ~runtime_id =
-  Toml_line_editor.edit_nested_scalar content ~path:[ runtime_table ] ~key
-    ~value:(Option.map (fun id -> Toml_line_editor.String id) runtime_id)
-;;
-
 (* A place in runtime.toml that names a lane. [resolve_assignment] reads a lane
    before a runtime of the same id, and each of these is resolved that way: a
    keeper's route is its assignment or, without one, the default, an operator
@@ -184,14 +175,10 @@ let route_reference_to_string = function
     Printf.sprintf "[%s.%s].%s" fusion_presets_table preset (Fusion_policy.seat_kind_key seat)
 ;;
 
-(* [\[runtime.lanes."<id>"\]] is written by table path: the candidates live in
-   their own table, one per lane.
-
-   The id is quoted exactly when TOML requires it: a bare key is
-   [A-Za-z0-9_-] and every runtime id carries a dot, so in practice this
-   quotes. Either spelling names the same table to [Toml_line_editor.is_table],
-   which compares the key path the grammar reads, so the choice is only what
-   the operator sees in the file. *)
+(* The id is quoted exactly when TOML requires it: a bare key is
+   [A-Za-z0-9_-]. Either spelling names the same table to
+   [Toml_line_editor.is_table], which compares the key path the grammar reads,
+   so the choice is only what the operator sees in the file. *)
 let table_path_under prefix id =
   let bare =
     String.for_all
@@ -204,8 +191,6 @@ let table_path_under prefix id =
     (* [escape_string] escapes the contents; the quotes are the caller's. *)
     Printf.sprintf "%s.\"%s\"" prefix (Toml_line_editor.escape_string id)
 ;;
-
-let lane_table_path lane_id = table_path_under (runtime_table ^ ".lanes") lane_id
 
 let exec_ssh_endpoints_table = Runtime_toml_namespace.(path Exec) "ssh.endpoints"
 
@@ -261,41 +246,10 @@ let remove_own_exec_ssh_endpoint_text content (config : Runtime_schema.config) ~
         | Toml_line_editor.Table_removal_refused refusal -> Error refusal))
 ;;
 
-let validated_lane_id lane_id =
-  let lane_id = String.trim lane_id in
-  if String.equal lane_id ""
-  then Error "lane id must not be empty"
-  else if contains_newline lane_id
-  then Error "lane id must not contain newlines"
-  else Ok lane_id
-;;
-
-let validated_lane_candidates runtime_ids =
-  let runtime_ids = List.map String.trim runtime_ids in
-  if runtime_ids = []
-  then
-    (* An empty list is not "no failover", it is a lane that resolves to
-       nothing. Removing a lane is a different edit than emptying it. *)
-    Error "a lane needs at least one candidate"
-  else if List.exists (String.equal "") runtime_ids
-  then Error "runtime_ids must not contain empty entries"
-  else if List.exists contains_newline runtime_ids
-  then Error "runtime_ids must not contain newlines"
-  else Ok runtime_ids
-;;
-
 let lane_is_declared (config : Runtime_schema.config) lane_id =
   List.exists
     (fun (decl : Runtime_schema.lane_decl) -> String.equal decl.id lane_id)
     config.lane_decls
-;;
-
-let write_lane_candidates ~content ~lane_id ~runtime_ids =
-  Toml_line_editor.edit_table_multiline_array
-    content
-    ~path:(lane_table_path lane_id)
-    ~key:"candidates"
-    ~values:runtime_ids
 ;;
 
 (* Every place the config names a lane, with the route it names. The Fusion
@@ -376,7 +330,7 @@ let rename_fusion_seats text toml references ~lane_id ~new_lane_id =
       Fusion_config.of_toml toml
       |> Result.map_error (fun errors ->
         Printf.sprintf
-          "renaming lane %S rewrites Fusion seats that name it, and [fusion] does not \
+          "renaming order %S rewrites Fusion seats that name it, and [fusion] does not \
            load (%s). Fix [fusion] first"
           lane_id
           (String.concat "; " (List.map Fusion_config.config_error_message errors)))
@@ -400,7 +354,7 @@ let rename_fusion_seats text toml references ~lane_id ~new_lane_id =
            in
            Fusion_config_writer.upsert_preset text renamed
            |> Result.map_error (fun error ->
-             Printf.sprintf "renaming lane %S rewrites a seat of preset %s, and %s"
+             Printf.sprintf "renaming order %S rewrites a seat of preset %s, and %s"
                lane_id preset.name (Fusion_config_writer.error_message error))))
       (Ok text)
       fusion.presets

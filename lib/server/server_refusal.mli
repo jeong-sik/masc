@@ -286,11 +286,6 @@ module Code : sig
     | Observer_instance_changed
 
   type runtime_config =
-    | Runtime_assignment_revision_conflict
-    | Runtime_config_not_written
-        (** The route refused before it replaced runtime.toml, whatever the
-            status: a client that reads a 5xx as an unknown outcome knows
-            nothing was written. *)
     | Model_settings_refused
         (** A change of the model settings cannot stand. [refusals] lists each
             place at fault, and nothing was written. *)

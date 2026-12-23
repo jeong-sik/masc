@@ -158,8 +158,8 @@ type usage_read =
 val credential_url_scheme : string
 (** The only scheme a URL that receives the provider's key may use. *)
 
-(** [providers.<id>.healthcheck] — where the dashboard and the installer send
-    their reachability GET, with the provider's own [credentials]. Private, so
+(** [providers.<id>.healthcheck] — where the dashboard's probe sends its
+    reachability GET, with the provider's own [credentials]. Private, so
     every path is absolute and every url is a {!credential_url_scheme} URL
     with a host. *)
 type healthcheck = private

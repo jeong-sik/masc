@@ -112,7 +112,7 @@ let test_wired_order_follows_demotion_classes () =
   let failed_by_b = mk () in
   let rate_limited = mk () in
   let quota_limited = mk () in
-  let quota_scope = Runtime_quota_window.scope_of_provider_row ~provider_id:"standing-laws-quota" in
+  let quota_scope = Runtime_quota_window.scope_of_credential ~provider_id:"standing-laws-quota" None in
   let keeper_a = S.keeper_recorder ~keeper_name:"a" in
   let keeper_b = S.keeper_recorder ~keeper_name:"b" in
   Runtime_quota_window.reset_for_testing ();
@@ -216,7 +216,7 @@ let test_wait_projection_after_publication () =
       samples) samples) samples
 
 let test_undated_and_provider_wait () =
-  let scope = Runtime_quota_window.scope_of_provider_row ~provider_id:"mixed" in
+  let scope = Runtime_quota_window.scope_of_credential ~provider_id:"mixed" None in
   let check_case seconds floor at expected =
     let candidate = B.create_candidate ~binding:(B.Http_binding_unavailable "mixed") in
     B.note_rate_limit_at ~candidate ~noted_at:10. ~retry_after:(Some seconds);
@@ -249,7 +249,7 @@ let test_path_release_and_changes () =
   let rest_sec = Standing.rate_limit_rest_sec in
   let floor = rest_sec ~retry_after:None in
   let make id =
-    Q.scope_of_provider_row ~provider_id:id, B.create_candidate ~binding:B.Official_client_binding
+    Q.scope_of_credential ~provider_id:id None, B.create_candidate ~binding:B.Official_client_binding
   in
   let scope, candidate = make "scope-tie" in
   let ends = base +. floor in
@@ -291,7 +291,7 @@ let test_path_release_and_changes () =
 let test_consistent_evidence () =
   let module Q = Runtime_quota_window in
   let module R = Runtime_credential_refusal in
-  let scope = Q.scope_of_provider_row ~provider_id:"one-observation" in
+  let scope = Q.scope_of_credential ~provider_id:"one-observation" None in
   let candidate = B.create_candidate ~binding:B.Official_client_binding in
   let recorded_by = B.keeper_recorder ~keeper_name:"one-observation" in
   B.note_rate_limit_at ~candidate ~noted_at:10. ~retry_after:(Some 5.);
@@ -342,7 +342,7 @@ let test_consistent_evidence () =
 let test_a_blocked_account_is_dated_by_the_cause_it_names () =
   let module Q = Runtime_quota_window in
   let module R = Runtime_credential_refusal in
-  let scope = Q.scope_of_provider_row ~provider_id:"dated-fact" in
+  let scope = Q.scope_of_credential ~provider_id:"dated-fact" None in
   let refuse source now () = Q.note_observed_exhausted_at ~now ~scope ~source in
   let read_spent now () = Q.note_read_without_reset_at ~now ~scope in
   let refused refusal at () = R.note_refused ~scope ~at refusal in
@@ -440,7 +440,7 @@ let test_bad_stamp_cannot_block () =
     [Float.infinity; Float.neg_infinity; Float.nan]
 
 let test_publish_after_answer () =
-  let scope = Runtime_quota_window.scope_of_provider_row ~provider_id:"race" in
+  let scope = Runtime_quota_window.scope_of_credential ~provider_id:"race" None in
   let keeper = S.keeper_recorder ~keeper_name:"owner" in
   let peer = S.keeper_recorder ~keeper_name:"peer" in
   let other = B.create_candidate ~binding:(B.Http_binding_unavailable "standby") in
@@ -483,7 +483,7 @@ let test_result_clock_across_publications () =
   let module Q = Runtime_quota_window in
   let module R = Runtime_credential_refusal in
   let candidate = B.create_candidate ~binding:(B.Http_binding_unavailable "result") in
-  let scope = Q.scope_of_provider_row ~provider_id:"result" in
+  let scope = Q.scope_of_credential ~provider_id:"result" None in
   let publish now = Standing.observe_at ~now ~candidate:(Some candidate) ~quota_scope:(Some scope) in
   let last () =
     let _, answered = B.standing_evidence ~candidate ~now:35. in
@@ -502,7 +502,7 @@ let test_result_clock_across_publications () =
   publish 35. (Standing.Answered { started_at = None });
   check bool "new answer retires an observed rest" true (Option.is_none (Q.rest ~scope ~now:35.));
   check bool "new answer retires an older refusal" true (Option.is_none (R.refused_at ~scope));
-  let sibling = Q.scope_of_provider_row ~provider_id:"result" in
+  let sibling = Q.scope_of_credential ~provider_id:"result" None in
   publish 32. (Standing.Answered { started_at = Some 31. });
   R.note_refused ~scope:sibling ~at:34. R.Credential_rejected;
   Q.note_observed_exhausted_at ~scope:sibling ~now:34. ~source:Q.Payment_refused;

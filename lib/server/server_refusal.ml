@@ -290,8 +290,6 @@ module Code = struct
   [@@deriving enumerate]
 
   type runtime_config =
-    | Runtime_assignment_revision_conflict
-    | Runtime_config_not_written
     | Model_settings_refused
     | Runtime_account_changed
   [@@deriving enumerate]
@@ -630,8 +628,6 @@ module Code = struct
     | Observer_instance_changed -> "observer_instance_changed"
 
   let runtime_config_to_string = function
-    | Runtime_assignment_revision_conflict -> "runtime_assignment_revision_conflict"
-    | Runtime_config_not_written -> "runtime_config_not_written"
     | Model_settings_refused -> "model_settings_refused"
     | Runtime_account_changed -> "runtime_account_changed"
 
@@ -943,8 +939,7 @@ module Code = struct
     | Observer_instance_changed -> `Conflict
 
   let runtime_config_default_status : runtime_config -> Httpun.Status.t = function
-    | Runtime_assignment_revision_conflict | Runtime_account_changed -> `Conflict
-    | Runtime_config_not_written -> `Service_unavailable
+    | Runtime_account_changed -> `Conflict
     | Model_settings_refused -> `Bad_request
 
   let diagnostics_default_status : diagnostics -> Httpun.Status.t = function

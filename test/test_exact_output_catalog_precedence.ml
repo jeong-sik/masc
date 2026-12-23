@@ -962,50 +962,7 @@ require_lane_slots
     "explicit HITL lane preserves configured slot order"
     ~lane_id:"hitl_auto_judge"
     ~expected:[ secondary_binding_slot; binding_slot ]
-    (current_registry "explicit HITL lane bootstrap");
-  (* Exercise the first-install writer and actual server admission. Each CLI
-     account declares a seat so setup can select it for exact-output lanes.
-     Authentication is a separate setup check. *)
-  List.iter
-    (fun (protocol, service, command) ->
-       write_file runtime_path
-         (runtime_toml ~default:binding_slot (slots [ binding_slot ])
-          ^ Printf.sprintf
-              {|
-[providers.first_cli]
-protocol = %S
-command = %S
-max-concurrent = 1
-[runtime.orders.first_cli]
-steps = [{ service = %S, model = "verifier-fixture" }]
-[runtime.services.%s.models.verifier-fixture]
-max-context = 400000
-|}
-              protocol command service service);
-       create_server_state ();
-       let runtime_id = "first_cli.verifier-fixture" in
-       (match Runtime.set_first_run_runtime ~runtime_config_path:runtime_path
-                ~runtime_id () with
-        | Ok _ -> ()
-        | Error detail -> Alcotest.failf "first-run CLI selection failed: %s" detail);
-       create_server_state ();
-       let registry = current_registry "CLI-only server bootstrap" in
-       List.iter
-         (fun lane_id ->
-            match Registry.resolve_lane registry ~lane_id with
-            | Ok ({ slots = [ Registry.Cli _ ] } as resolved) ->
-              Alcotest.(check (list string)) (protocol ^ " " ^ lane_id)
-                [ runtime_id ] (Registry.slot_ids resolved)
-            | Ok _ -> Alcotest.failf "%s %s retained an HTTP slot" protocol lane_id
-            | Error error -> Alcotest.failf "CLI bootstrap lane failed: %s"
-                (Registry.lane_resolution_error_to_string error))
-         [ "hitl_auto_judge"; "board_attention_exact"; "librarian_exact"; "verifier_exact" ];
-       (match Runtime.verifier_exact_lane_slots () with
-        | Error detail -> Alcotest.fail detail
-        | Ok slots -> Alcotest.(check (list string))
-            (protocol ^ " direct binding supplies completion authority") [ runtime_id ]
-            (List.map fst slots)))
-    [ "codex-app-server", "codex", "codex"; "claude-code", "claude-code", "claude" ]
+    (current_registry "explicit HITL lane bootstrap")
 ;;
 
 let test_published_registry_value_is_generation_stable () =
@@ -1070,74 +1027,6 @@ let test_catalog_absent_assignments_names_only_retired_targets () =
          [ ("keeper-live", deployment_target)
          ; ("keeper-ghost", "ghost_provider.retired-model")
          ])
-;;
-
-(* The Lanes view lists only the slots the registry admitted. An append reads
-   the slots the file declares, so a slot the registry dropped is still
-   declared after it, and the replaced registry still drops it rather than
-   losing it from the file. *)
-let test_an_append_keeps_a_slot_the_registry_dropped () =
-  with_temp_dir "exact-append-dropped" @@ fun root ->
-  with_openai_key @@ fun () ->
-  let saved = Runtime.For_testing.snapshot () in
-  Fun.protect
-    ~finally:(fun () ->
-      Runtime.For_testing.restore saved;
-      ignore (Registry.unpublish ()))
-  @@ fun () ->
-  let path = Filename.concat root "runtime.toml" in
-  let dropped = unlisted_slot in
-  write_file path
-    (runtime_toml ~include_board_attention:false binding_step
-     ^ lane_table "board_attention_exact" (slots [ dropped; binding_slot ]));
-  (match Runtime.init_default ~config_path:path with
-   | Ok () -> ()
-   | Error detail -> Alcotest.failf "runtime initialization failed: %s" detail);
-  let declared () =
-    match Runtime_toml.parse_string (Fs_compat.load_file path) with
-    | Error _ -> Alcotest.fail "the written runtime.toml does not parse"
-    | Ok config -> config.Runtime_schema.exact_output_lane_decls
-  in
-  let snapshot = load_binding_snapshot (declared ()) in
-  let dropped_on_board registry =
-    Registry.rejected_slots registry
-    |> List.filter_map (fun (slot : Registry.rejected_slot) ->
-      if String.equal slot.lane_id "board_attention_exact" then Some slot.slot_id else None)
-  in
-  (match Runtime.publish_exact_output_registry ~cli_runtime_ids:Registry.cli_runtime_ids ~lanes:(declared ()) snapshot with
-   | Ok registry ->
-     Alcotest.(check (list string)) "the registry drops the unknown slot" [ dropped ]
-       (dropped_on_board registry)
-   | Error detail -> Alcotest.failf "publication failed: %s" detail);
-  (match
-     Runtime.append_exact_output_lane_slot ~runtime_config_path:path
-       ~lane:Runtime.Board_attention ~slot:secondary_binding_slot ()
-   with
-   | Ok _ -> ()
-   | Error detail -> Alcotest.failf "append failed: %s" detail);
-  (match
-     List.find_opt
-       (fun (lane : Runtime_schema.exact_output_lane_decl) ->
-          String.equal (Runtime_schema.exact_lane_key lane.owner) "board_attention_exact")
-       (declared ())
-   with
-   | Some lane ->
-     Alcotest.(check (list string)) "the dropped slot is still declared, in front"
-       [ dropped; binding_slot; secondary_binding_slot ] lane.slot_ids
-   | None -> Alcotest.fail "the append lost the lane");
-  match Registry.current () with
-  | Error error -> Alcotest.failf "no registry after the append: %s"
-                     (Registry.publication_error_to_string error)
-  | Ok registry ->
-    Alcotest.(check (list string)) "the replaced registry still drops it" [ dropped ]
-      (dropped_on_board registry);
-    (match Registry.resolve_lane registry ~lane_id:"board_attention_exact" with
-     | Ok resolved ->
-       Alcotest.(check (list string)) "the appended slot is admitted after the kept one"
-         [ binding_slot; secondary_binding_slot ]
-         (Registry.slot_ids resolved)
-     | Error error -> Alcotest.failf "the lane does not resolve: %s"
-                        (Registry.lane_resolution_error_to_string error))
 ;;
 
 (* A lane's declared output budget is set on its own admitted targets. A lane
@@ -1253,10 +1142,6 @@ let () =
             test_cli_slots_survive_resolution_and_keep_a_lane_alive
         ; Alcotest.test_case "activity publication preserves acquired work" `Quick
             test_lane_activity_publication_preserves_acquired_work
-        ; Alcotest.test_case
-            "an append keeps a slot the registry dropped"
-            `Quick
-            test_an_append_keeps_a_slot_the_registry_dropped
         ; Alcotest.test_case
             "a lane budget is optional and never the catalog ceiling"
             `Quick

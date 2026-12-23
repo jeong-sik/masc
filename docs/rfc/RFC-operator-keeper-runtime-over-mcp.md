@@ -27,7 +27,6 @@ related: ["keeper-events-reach-their-readers"]
 1. 배정은 runtime.toml `[runtime.assignments]` 의 `<keeper> = "<순서 이름>"` 줄이다. 런타임 id 도 받는다. 둘 중 무엇도 아닌 값은 설정 검증에서 거절된다(`Runtime.load_list`, `lib/runtime/runtime.mli:388`).
 2. 배정을 쓰는 길은 모두 CanAdmin 이다.
    - `POST /api/v1/runtime/models`: 「모델」 화면이 부른다(`lib/server/server_routes_http_routes_runtime_models.ml`).
-   - `POST /api/v1/runtime/config/assignment`: Keeper 하나의 배정을 쓴다. 부르는 화면은 없다(`lib/server/server_routes_http_routes_runtime_config.ml`).
    - `POST /api/v1/runtime/config/raw`: 원문 저장(`lib/server/server_routes_http_routes_runtime_config.ml`).
    - `masc_keeper_up` 의 `runtime_id` 인자: Keeper 설정 transaction 안에서 `Runtime.commit_keeper_assignment` 로 쓴다(`lib/keeper/keeper_turn_up_config_persistence.ml:808`).
    - 대시보드 Keeper 설정 저장의 `Field_runtime_id`(`lib/server/server_dashboard_http_keeper_api_post.ml:783`): 위와 같은 길이다.

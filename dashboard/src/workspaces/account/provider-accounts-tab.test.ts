@@ -284,8 +284,7 @@ describe('Account → 모델 계정 (ProviderAccountsTab)', () => {
     render(html`<${ProviderAccountsTab} />`, { container })
     await vi.waitFor(() => expect(buttonNamed(container, '다시 로그인')).toBeDefined())
 
-    // A worker never hits admin-only setup/inventory or runtime/config/raw
-    expect(seenUrls.some((u) => u.includes('/api/v1/setup/inventory'))).toBe(false)
+    // A worker never hits the admin-only runtime/config/raw
     expect(seenUrls.some((u) => u.includes('/api/v1/runtime/config/raw'))).toBe(false)
 
     // A worker CAN start own-provider OAuth via Manage_own_provider (server_login_http.ml:592)
@@ -707,7 +706,6 @@ describe('Account → 모델 계정 (ProviderAccountsTab)', () => {
     })
     // The personal tab reads no shared account: those are on the Models screen.
     expect(container.querySelector('[data-testid="personal-provider-scope-badge"]')).not.toBeNull()
-    expect(seenUrls.some((u) => u.includes('/api/v1/setup/inventory'))).toBe(false)
   })
 
   it('decodes every ProviderAccountKind, ProviderAccountBlocked, PersonConnectMethod, and PersonIntegrationCalls variant and fails closed on unknown enums/unions', () => {

@@ -375,7 +375,7 @@ function OwnerPanel({ keeperName }: SlackGuestsCardProps): ReactElement {
   `
 
   return html`
-    <section className="kp-card sg-card" data-testid="keeper-slack-guests-card">
+    <section className="kp-card sg-guests" data-testid="keeper-slack-guests-card">
       <div className="kp-card-head">
         <h3>${grants ? `${words.title} (${grants.length})` : words.title}</h3>
         <button type="button" className="btn-ghost btn-sm" data-action="reload" disabled=${busy !== null} onClick=${() => { void reload() }}>

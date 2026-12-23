@@ -29,14 +29,14 @@
 .sg-team { color: var(--color-fg-muted); }
 
 /* The flex gaps of the card space its text, and its notes read as sentences, not as identifiers. */
-.sg-card :is(p, h4, ol) { margin: 0; }
+.sg-guests :is(p, h4, ol) { margin: 0; }
 
-.sg-card .kp-roster-sub {
+.sg-guests .kp-roster-sub {
   font-family: inherit;
   font-size: var(--fs-12);
   line-height: var(--lh-body);
 }
 
-.sg-card .ap-advanced { margin-top: 0; }
+.sg-guests .ap-advanced { margin-top: 0; }
 
-.sg-card .ap-advanced[open] > * + * { margin-top: var(--sp-2); }
+.sg-guests .ap-advanced[open] > * + * { margin-top: var(--sp-2); }

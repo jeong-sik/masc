@@ -1,88 +1,83 @@
-/** Asks before an account is taken away, and again when steps that only it answers would go with it. */
+/** Asks once before an account is taken away, and says which steps go with it. */
 
 import { useState, type MouseEvent } from 'react'
 import { html } from '../../lib/html'
 import { resolveCopy } from '../../lib/copy'
-import { disconnectAccount } from './account-edits'
+import { disconnectAccount, type Lost } from './account-edits'
 import { callersIn } from './connect/connect-plan'
 import { useOpener } from './inline-field'
-import { ownSteps, seatName, type Caller, type ModelAccount, type ModelSettings, type ModelStep } from './model-types'
+import { ownSteps, type Caller, type ModelAccount, type ModelSettings, type ModelStep } from './model-types'
 import { useModels } from './models-view'
-import type { Refusal, RefusedPlace } from './refusals'
+import { placesOnlyOf } from './only-steps'
+import { everyPlace, type ModelPlace, type PlaceIn } from './parts'
+import type { RefusedPlace } from './refusals'
 import type { NotSaved } from './save-line'
 import { FormNote } from './save-note'
 import { SaveButton, useSaving } from './saving'
-import { callerWords, chainWords, listWords, modelWords, say, seatWords } from './words'
+import { useWhatStays } from './what-stays'
+import { callerWords, listWords, modelWords, placeWords, say } from './words'
 
-/** What the server says would be lost with the account. */
-interface Lost {
-  /** The revision of the settings it was read off. */
-  readonly on: string
-  readonly steps: readonly { readonly place: RefusedPlace; readonly step: ModelStep | undefined }[]
-  /** The orders that would be left without a step. No order can be. */
-  readonly emptied: readonly string[]
-  /** An internal job would be left without a step of its own. */
-  readonly emptiesJob: boolean
-}
+const isAt = (at: PlaceIn, place: RefusedPlace): boolean => (at.kind === 'seat'
+  ? place.kind === 'seat' && place.seat === at.seat
+  : place.kind === at.kind && place.name === at.name && place.step === at.step)
 
-const isNobody = (refusal: Refusal): refusal is Extract<Refusal, { readonly code: 'nobody_answers' }> => refusal.code === 'nobody_answers'
-
-function stepOf({ orders, jobs, media }: ModelSettings, place: RefusedPlace): ModelStep | undefined {
-  switch (place.kind) {
-    case 'order':
-      return orders.find(({ name }) => name === place.name)?.steps[place.step ?? -1]
-    case 'job':
-      return jobs.filter(({ name }) => name === place.name).flatMap(ownSteps)[place.step ?? -1]
-    case 'seat':
-      return media.find(({ seat }) => seatName(seat) === place.seat)?.step ?? undefined
+/**
+ * The steps the server names where the screen did not know of them. `null` when it was turned down for anything that
+ * agreeing to lose steps does not settle, such as a job whose other steps cannot be called either.
+ */
+function namedBy(why: NotSaved | undefined): Lost | null {
+  if (why?.kind !== 'refused' || !why.sent) return null
+  const all = everyPlace(why.sent)
+  const places: ModelPlace[] = []
+  for (const refusal of why.refusals) {
+    if (refusal.code !== 'nobody_answers') return null
+    const { place } = refusal
+    // An order that would be empty is named besides its steps.
+    if (place.kind === 'order' && place.step === null) continue
+    const named = all.find(({ in: at }) => isAt(at, place))
+    if (!named) return null
+    places.push(named)
   }
+  return places.length > 0 ? { on: why.sent.revision, places } : null
 }
 
-/** `null` when it was turned down for anything that agreeing to lose the steps does not settle. */
-function lostWith(why: NotSaved | undefined): Lost | null {
-  if (why?.kind !== 'refused' || !why.sent || !why.refusals.every(isNobody)) return null
-  const { sent } = why
-  const places = why.refusals.filter(isNobody).map(({ place }) => place)
-  // No step to name: the ones a job keeps cannot be called either. Taking more out does not help, so the refusal says which job.
-  if (places.some((place) => place.kind === 'job' && place.step === null)) return null
-  const steps = places.filter((place) => place.kind === 'seat' || place.step !== null)
-  return {
-    on: sent.revision,
-    steps: steps.map((place) => ({ place, step: stepOf(sent, place) })),
-    emptied: places.flatMap((place) => (place.kind === 'order' && place.step === null ? [place.name] : [])),
-    emptiesJob: sent.jobs.some((job) => {
-      const own = ownSteps(job).length
-      return own > 0 && steps.filter((place) => place.kind === 'job' && place.name === job.name).length === own
-    }),
-  }
+/** The names of the orders, or of the jobs, that would lose every step they have. */
+function emptied(kind: 'order' | 'job', lists: readonly { readonly name: string; readonly steps: readonly ModelStep[] }[], { places }: Lost): readonly string[] {
+  return lists.flatMap(({ name, steps }) => {
+    const lost = places.filter(({ in: at }) => at.kind === kind && at.name === name)
+    return lost.length > 0 && lost.length === steps.length ? [name] : []
+  })
 }
 
-function placeWords(place: RefusedPlace): string {
-  if (place.kind === 'seat') return resolveCopy(seatWords(place.seat).name)
-  const chain = resolveCopy(chainWords(place))
-  return place.step === null ? chain : `${chain} ${say(`${place.step + 1}번`, `number ${place.step + 1}`)}`
-}
-
-function LostSteps({ lost: { steps, emptied, emptiesJob } }: { readonly lost: Lost }) {
+function LostSteps({ lost, bare }: { readonly lost: Lost; readonly bare: readonly string[] }) {
+  const { stored } = useModels()
+  const [first, ...more] = lost.places
+  if (!first) return null
+  const [place, model] = [placeWords(first.in), modelWords(first.step)]
+  const emptiesJob = emptied('job', stored.jobs.map((job) => ({ name: job.name, steps: ownSteps(job) })), lost).length > 0
   return html`
     <div className="mdl-note-more" role="alert" data-testid="models-account-lost">
-      ${emptied.length > 0
-        ? emptied.map((order) => html`<p key=${order}>${say(
+      ${bare.length > 0
+        ? bare.map((order) => html`<p key=${order}>${say(
             `「${order}」 순서에 부를 모델이 하나도 안 남습니다. 다른 모델을 먼저 넣으세요.`,
             `This would leave “${order}” without a model that can be called. Add another one first.`,
           )}</p>`)
         : html`
-          <p>${say(
-            `이 계정만 부르는 칸도 같이 뺍니다. 모두 ${steps.length}개입니다.`,
-            `The steps only it answers go with it: ${steps.length} in all.`,
-          )}</p>
-          <ul className="mdl-places">
-            ${steps.map(({ place, step }) => html`
-              <li key=${JSON.stringify(place)}><span>${placeWords(place)}</span>${step && html`<span className="mdl-step-manner">${resolveCopy(modelWords(step))}</span>`}</li>
-            `)}
-          </ul>
+          ${more.length === 0
+            ? html`<p>${say(
+                `${place.ko} ${model.ko}도 같이 빠집니다. 이 계정만 부르는 칸입니다.`,
+                `${model.en}, ${place.en}, goes with it. Only this account answers it.`,
+              )}</p>`
+            : html`
+              <p>${say(`이 계정만 부르는 칸 ${lost.places.length}개도 같이 빠집니다.`, `The ${lost.places.length} steps that only this account answers go with it.`)}</p>
+              <ul className="mdl-places">
+                ${lost.places.map(({ in: at, step }) => html`
+                  <li key=${JSON.stringify(at)}><span>${resolveCopy(placeWords(at))}</span><span className="mdl-step-manner">${resolveCopy(modelWords(step))}</span></li>
+                `)}
+              </ul>
+            `}
           ${emptiesJob && html`<p>${say('칸이 다 없어진 작업은 기본 순서를 따릅니다.', 'A job without steps goes by the default order.')}</p>`}
-          ${steps.some(({ place }) => place.kind === 'seat') && html`<p>${say('비게 된 그림 자리는 MASC가 고릅니다.', 'MASC picks a model for an empty image seat.')}</p>`}
+          ${lost.places.some(({ in: at }) => at.kind === 'seat') && html`<p>${say('비게 된 그림 자리는 MASC가 고릅니다.', 'MASC picks a model for an empty image seat.')}</p>`}
         `}
     </div>
   `
@@ -107,35 +102,33 @@ export function AccountRemoval({ account, onClose }: { readonly account: ModelAc
   const { stored } = useModels()
   const saving = useSaving()
   const giveBack = useOpener()
-  const told = lostWith(saving.unsaved?.why)
-  // While the second answer is on its way, what the person agreed to stays in sight.
+  const stays = useWhatStays(account)
+  const named = namedBy(saving.unsaved?.why)
+  // While the answer is on its way, what the person agreed to stays in sight.
   const [agreed, setAgreed] = useState<Lost | null>(null)
-  const lost = told ?? (saving.isOut ? agreed : null)
+  const lost = named ?? (saving.isOut && agreed ? agreed : { on: stored.revision, places: placesOnlyOf(stored, account.name) })
+  const bare = emptied('order', stored.orders, lost)
   const title = say(`「${account.label}」 계정의 연결을 끊을까요?`, `Disconnect “${account.label}”?`)
-  const send = (agrees: Lost | null) => {
-    setAgreed(agrees)
-    saving.save(disconnectAccount(account, agrees?.on ?? null), onClose)
-  }
   return html`
     <div className="mdl-note" role="group" aria-label=${title} data-testid="models-account-removal">
       <div className="mdl-note-text">
         <p>${title}</p>
-        ${lost ? html`<${LostSteps} lost=${lost} />` : html`<p className="mdl-hint">${calledBy(stored, account.name)}</p>`}
+        ${lost.places.length > 0 ? html`<${LostSteps} lost=${lost} bare=${bare} />` : html`<p className="mdl-hint">${calledBy(stored, account.name)}</p>`}
         <p className="mdl-hint">${say('되돌릴 수 없습니다. 다시 쓰려면 새로 연결하세요.', 'This cannot be undone. To use it again, connect it again.')}</p>
       </div>
       <div className="mdl-note-acts">
-        ${lost
-          ? lost.emptied.length === 0 && html`<${SaveButton} key="with" saving=${saving} isSmall=${true} canSave=${true} label=${say('칸도 같이 빼기', 'Take the steps out too')} onPress=${(event: MouseEvent) => {
-              // It stands where the first button was. The second press of two is not an answer to what the person has not read.
-              if (event.detail <= 1) send(lost)
-            }} />`
-          : html`<${SaveButton} key="alone" saving=${saving} isSmall=${true} canSave=${true} label=${say('연결 끊기', 'Disconnect')} onPress=${() => send(null)} />`}
+        ${bare.length === 0 && html`<${SaveButton} saving=${saving} isSmall=${true} canSave=${true} label=${say('연결 끊기', 'Disconnect')} onPress=${(event: MouseEvent) => {
+          // The second press of two is no answer to steps that the server has named in between.
+          if (event.detail > 1) return
+          setAgreed(lost)
+          saving.save(disconnectAccount(account, lost, stays), onClose)
+        }} />`}
         <button type="button" className="btn-ghost btn-sm" autoFocus data-focus-home onClick=${() => {
           onClose()
           giveBack()
         }}>${say('그대로 두기', 'Keep it')}</button>
       </div>
     </div>
-    ${!lost && html`<${FormNote} saving=${saving} />`}
+    ${!named && html`<${FormNote} saving=${saving} />`}
   `
 }

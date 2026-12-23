@@ -10,6 +10,12 @@ const OTHER = { model: 'glm-air', effort: null }
 
 const called = (service: string, ...accounts: string[]): ModelStep =>
   makeStep(service, `${service}-model`, { calls: accounts.map((account) => ({ account, enabled: true, standing: null })) })
+/** Settings with these orders, and with every account that their steps call. */
+const inOrders = (...orders: ReturnType<typeof makeOrder>[]) => {
+  const steps = orders.flatMap((order) => order.steps)
+  const accountsOf = (service: string) => [...new Set(steps.flatMap((step) => (step.service === service ? step.calls.map(({ account }) => account) : [])))]
+  return makeSettings({ orders, services: [...new Set(steps.map(({ service }) => service))].map((service) => makeService(service, accountsOf(service).map((name, place) => makeAccount(name, place)))) })
+}
 
 it('makes the first order only while no Keeper has a model from the old way', () => {
   const waiting = makeKeeper('writer', null, { followsDefault: true })
@@ -55,7 +61,7 @@ it('finds the step that was put in with the account where the order has it now',
 it('takes out the step that was put in with the account, and tells of every other that would go with it', () => {
   const put = { kind: 'join', order: 'main', first: { model: 'glm-model', effort: null }, beside: [] } as const
   const codex = called('codex', 'c')
-  const alone = makeSettings({ orders: [makeOrder('main', [codex, called('glm', 'g')])] })
+  const alone = inOrders(makeOrder('main', [codex, called('glm', 'g')]))
   const shared = makeSettings({ ...alone, jobs: [makeJob('librarian_exact', [called('glm', 'g')])] })
   const nothing: Callers = { orders: [], jobs: [], seats: [] }
   const withSteps = (settings: typeof alone, agreed = nothing) => takingOut(settings, 'g', put, agreed)
@@ -67,20 +73,20 @@ it('takes out the step that was put in with the account, and tells of every othe
   expect(withSteps(shared, losesWith(shared, 'g', put))).toMatchObject([{ with_steps: true }])
   // A step the order had before the account came is not the one that was put in.
   expect(losesWith(alone, 'g', null)).toEqual({ ...nothing, orders: ['main'] })
-  expect(losesWith(makeSettings({ orders: [makeOrder('main', [called('codex', 'c', 'g')])] }), 'g', null)).toEqual(nothing)
+  expect(losesWith(inOrders(makeOrder('main', [called('codex', 'c', 'g')])), 'g', null)).toEqual(nothing)
 })
 
 it('leaves no order without a step', () => {
-  const settings = makeSettings({ orders: [makeOrder('main', [called('codex', 'c'), called('glm', 'g')]), makeOrder('deep', [called('codex', 'c', 'd')])] })
+  const settings = inOrders(makeOrder('main', [called('codex', 'c'), called('glm', 'g')]), makeOrder('deep', [called('codex', 'c', 'd')]))
 
   expect(['g', 'c'].map((account) => canTakeOut(settings, account, null))).toEqual([true, true])
-  expect(canTakeOut(makeSettings({ orders: [makeOrder('main', [called('glm', 'g')])] }), 'g', null)).toBe(false)
+  expect(canTakeOut(inOrders(makeOrder('main', [called('glm', 'g')])), 'g', null)).toBe(false)
 })
 
 it('takes the step out as well when an account that no order called before answers it too', () => {
   const put = { kind: 'join', order: 'main', first: { model: 'glm-model', effort: null }, beside: ['idle'] } as const
   const [codex, glm] = [called('codex', 'c'), called('glm', 'idle', 'g')]
-  const out = (steps: ModelStep[], how: Put = put) => takingOut(makeSettings({ orders: [makeOrder('main', steps)] }), 'g', how, { orders: [], jobs: [], seats: [] })
+  const out = (steps: ModelStep[], how: Put = put) => takingOut(inOrders(makeOrder('main', steps)), 'g', how, { orders: [], jobs: [], seats: [] })
   const accountOnly = { change: 'disconnect_account', account: 'g', with_steps: false }
 
   expect(out([codex, glm])).toEqual([
@@ -94,14 +100,14 @@ it('takes the step out as well when an account that no order called before answe
 
 it('does not offer to take back what the only step of an order came with, whoever else answers it', () => {
   const put = { kind: 'begin', first: { model: 'glm-model', effort: null }, beside: ['idle'] } as const
-  const can = (...steps: ModelStep[]) => canTakeOut(makeSettings({ orders: [makeOrder('main', steps)] }), 'g', put)
+  const can = (...steps: ModelStep[]) => canTakeOut(inOrders(makeOrder('main', steps)), 'g', put)
 
   expect([can(called('glm', 'idle', 'g')), can(called('glm', 'idle', 'g'), called('codex', 'c'))]).toEqual([false, true])
 })
 
 it('names the order that stays with the only step it came with, and none where the step goes or the account cannot', () => {
   const put = { kind: 'begin', first: { model: 'glm-model', effort: null }, beside: ['idle'] } as const
-  const stays = (...steps: ModelStep[]) => staysBehind(makeSettings({ orders: [makeOrder('main', steps)] }), 'g', put)
+  const stays = (...steps: ModelStep[]) => staysBehind(inOrders(makeOrder('main', steps)), 'g', put)
   const mine = called('glm', 'idle', 'g')
 
   // The second can be taken out again, and nobody else answers the third.

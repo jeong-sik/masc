@@ -160,8 +160,8 @@ export interface ModelPlace {
   readonly step: ModelStep
 }
 
-/** Every step that calls one model, in the order the screen shows them. */
-export function placesOfModel(settings: ModelSettings, service: string, model: string): readonly ModelPlace[] {
+/** Every step there is, in the order the screen shows them. */
+export function everyPlace(settings: ModelSettings): readonly ModelPlace[] {
   const inChain = (kind: 'order' | 'job', name: string, steps: readonly ModelStep[]) =>
     steps.map((step, index): ModelPlace => ({ in: { kind, name, step: index }, step }))
   return [
@@ -171,8 +171,12 @@ export function placesOfModel(settings: ModelSettings, service: string, model: s
       const seat = seatName(at)
       return seat !== null && step ? [{ in: { kind: 'seat', seat }, step }] : []
     }),
-  ].filter(({ step }) => step.service === service && step.model === model)
+  ]
 }
+
+/** Those that call one model. */
+export const placesOfModel = (settings: ModelSettings, service: string, model: string): readonly ModelPlace[] =>
+  everyPlace(settings).filter(({ step }) => step.service === service && step.model === model)
 
 export const callerSpot = (caller: Caller): Spot => (caller.kind === 'seat' ? `seat ${caller.seat}` : `${caller.kind} ${caller.name}`)
 

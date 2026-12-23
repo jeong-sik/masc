@@ -37,10 +37,10 @@ type exact_output_registry_application =
   | Exact_output_registry_replaced
       (** A registry built from the committed text was published with the
           write. *)
-  | Exact_output_registry_unpublished
-      (** None is published: the process has no internal job to serve, or the
-          server could not build one from the committed text either
-          ({!install_first_registry_publisher}). *)
+  | Exact_output_registry_unpublished of { reason : string option }
+      (** None is published. [reason] is why the server cannot build one from
+          the committed text, now or at its next boot. [None] leaves nothing to
+          say: the text has no internal job, or this process runs none. *)
   | Exact_output_registry_kept of
       { reason : Runtime_exact_output_registry.publication_error }
       (** The committed text does not rebuild the registry and neither did
@@ -1052,9 +1052,13 @@ val save_config_text :
     are synchronously converged even when parent-directory fsync fails; that
     durability-uncertain case returns an [Ok] receipt carrying
     [Durability_unconfirmed], because the replacement is already visible. A
-    fully durable replacement returns an [Ok] receipt carrying [Durable]. Before exact-output registry bootstrap,
-    the same write-stage rules apply to the runtime cache while the registry
-    remains unpublished.
+    fully durable replacement returns an [Ok] receipt carrying [Durable]. While
+    no registry is published, the same write-stage rules apply to the runtime
+    cache, and a server then builds its first registry from the committed text
+    ({!install_first_registry}).
+
+    The first text that loads ends the wait of a server whose boot had none it
+    could use ({!enter_setup_required}).
 
     Refused when the text leaves a Fusion preset seat, enabled or not, naming
     a route a run cannot resolve in the text, unless that seat (same preset,
@@ -1156,12 +1160,25 @@ val set_api_concurrency_if_revision :
     runtime's admission endpoint. The configuration revision is checked at
     commit before replacing the file and publishing the scheduler allowance. *)
 
-val install_first_registry_publisher : (unit -> bool) -> unit
-(** What a commit runs once its text is loaded, while no exact-output registry
-    is published: a server whose boot had no file it could use publishes one
-    from that text, and lets what waits for a model start. It runs under the
-    config write lock and answers whether a registry is published now. A
-    process that installs none leaves the registry unpublished. *)
+(** How a server makes the exact-output registry while none is published, as
+    after a boot with a file it could build none from. Each says in [Error] why
+    there can be none. *)
+type first_registry =
+  { left_out :
+      runtimes:t list
+      -> turned_off_ids:string list
+      -> lanes:Runtime_schema.exact_output_lane_decl list
+      -> (string list, string) result
+    (** The slots a registry built from these would go without, in words. It
+        publishes nothing: {!preview_config_text} asks it. *)
+  ; publish : unit -> (unit, string) result
+    (** Build one from the loaded text and publish it. A commit runs it under
+        the config write lock, once its text is loaded. *)
+  }
+
+val install_first_registry : first_registry -> unit
+(** A process that installs none runs no internal job, and its commits leave the
+    registry unpublished. *)
 
 val install_config_commit_observer : (runtime_config_path:string -> unit) -> unit
 (** Install the process-wide observer every {!commit_config_text_locked}
@@ -1239,8 +1256,9 @@ val validate_config_text :
 val preview_config_text :
   ?runtime_config_path:string -> string -> (string list, string) result
 (** Run the same save precondition as {!validate_config_text}. On success,
-    report exact-output slot omissions or an unapplied registry plan as
-    operator-facing warnings. The preview never writes or publishes. *)
+    say in words which exact-output slots the save would leave out, or why the
+    internal jobs would not follow the text. The preview never writes or
+    publishes. *)
 
 val set_runtime_id_for_keeper :
   ?runtime_config_path:string ->

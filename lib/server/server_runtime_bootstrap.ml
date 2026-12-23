@@ -100,20 +100,18 @@ let require_explicit_mandatory_exact_output_lanes lanes =
              |> String.concat "; ")))
 ;;
 
-(* The lanes of the loaded runtime.toml, refused when a mandatory one is
-   unusable, and the catalog the loaded runtimes give them. Boot publishes from
-   these; the deployment preflight only asks whether it could. *)
-let exact_output_lanes_and_catalog () =
-  let lanes = Runtime.jobs () in
+(* The catalog the runtimes of a runtime.toml give its lanes, refused when a
+   mandatory lane is unusable. Boot publishes from it; the deployment preflight
+   and the preview of a save only ask whether it could. *)
+let exact_output_catalog ~runtimes ~turned_off_ids lanes =
   require_explicit_mandatory_exact_output_lanes lanes;
-  let runtimes = Runtime.get_runtimes () in
   match
     Runtime.exact_output_resolver_catalog
-      ~turned_off_ids:(Runtime.turned_off_ids ())
+      ~turned_off_ids
       ~exact_output_lane_decls:lanes
       runtimes
   with
-  | Ok catalog -> lanes, catalog, runtimes
+  | Ok catalog -> catalog
   | Error refusal ->
     raise
       (Env_config_core.Config_error
@@ -146,7 +144,11 @@ let exact_output_registry_refused detail =
 ;;
 
 let publish_exact_output_registry () =
-  let lanes, catalog, runtimes = exact_output_lanes_and_catalog () in
+  let lanes = Runtime.jobs () in
+  let runtimes = Runtime.get_runtimes () in
+  let catalog =
+    exact_output_catalog ~runtimes ~turned_off_ids:(Runtime.turned_off_ids ()) lanes
+  in
   (* Logged before the registry is published, so it is said even when
      publication fails. *)
   Runtime.warn_exact_slot_degradation catalog.Runtime.catalog_exact_slots;
@@ -173,29 +175,20 @@ let publish_exact_output_registry () =
 ;;
 
 (* Without it the Keepers still talk, and the internal jobs do not run. *)
-let exact_output_registry_published () =
+let publish_exact_output_registry_or_warn () =
   match publish_exact_output_registry () with
-  | () -> true
+  | () -> Ok ()
   | exception Env_config_core.Config_error reason ->
     Log.Server.warn
       "Exact-output authority unavailable: %s. Conversational runtime remains available. Configure internal lanes to enable affected features."
       reason;
-    false
+    Error reason
 ;;
 
-(* What boot left waiting for a file it could use. The commit that loaded one
-   runs this, so the save that corrected the settings starts the Keepers. *)
-let start_on_saved_models () =
-  let published = exact_output_registry_published () in
-  if Runtime_startup_state.requires_setup ()
-  then (
-    Runtime_startup_state.set Available;
-    Server_routes_http_runtime.invalidate_full_health_snapshot ());
-  published
-;;
-
-let check_exact_output_registry () =
-  let lanes, catalog, runtimes = exact_output_lanes_and_catalog () in
+(* The slots a registry published from these would go without, in words. Raises
+   what publishing it would. *)
+let exact_slots_left_out ~runtimes ~turned_off_ids ~lanes =
+  let catalog = exact_output_catalog ~runtimes ~turned_off_ids lanes in
   let resolver_snapshot = exact_output_resolver_snapshot catalog in
   match
     Runtime_exact_output_registry.check_publication
@@ -210,20 +203,37 @@ let check_exact_output_registry () =
       (exact_output_registry_refused
          (Runtime_exact_output_registry.publication_error_to_string error))
   | Ok rejected ->
-    (* Boot publishes without these slots and keeps serving, so a running
-       server is not stopped by one line of config. An install is refused
-       instead: the lane would be shorter than runtime.toml says. A slot the
-       file turns off is shorter on purpose and has no refusal. *)
-    (match
-       Runtime.rejected_exact_slot_refusals
-         ~runtimes
-         ~turned_off_ids:catalog.Runtime.catalog_turned_off_ids
-         ~gaps:catalog.Runtime.catalog_exact_slots.Runtime_config_error.gaps
-         resolver_snapshot
-         rejected
-     with
-     | [] -> ()
-     | refusals -> raise (exact_output_registry_refused (String.concat "; " refusals)))
+    Runtime.rejected_exact_slot_refusals
+      ~runtimes
+      ~turned_off_ids:catalog.Runtime.catalog_turned_off_ids
+      ~gaps:catalog.Runtime.catalog_exact_slots.Runtime_config_error.gaps
+      resolver_snapshot
+      rejected
+;;
+
+(* Boot publishes without these slots and keeps serving, so a running server is
+   not stopped by one line of config. An install is refused instead: the lane
+   would be shorter than runtime.toml says. A slot the file turns off is shorter
+   on purpose and has no refusal. *)
+let check_exact_output_registry () =
+  match
+    exact_slots_left_out
+      ~runtimes:(Runtime.get_runtimes ())
+      ~turned_off_ids:(Runtime.turned_off_ids ())
+      ~lanes:(Runtime.jobs ())
+  with
+  | [] -> ()
+  | refusals -> raise (exact_output_registry_refused (String.concat "; " refusals))
+;;
+
+let first_registry : Runtime.first_registry =
+  { left_out =
+      (fun ~runtimes ~turned_off_ids ~lanes ->
+        match exact_slots_left_out ~runtimes ~turned_off_ids ~lanes with
+        | slots -> Ok slots
+        | exception Env_config_core.Config_error reason -> Error reason)
+  ; publish = publish_exact_output_registry_or_warn
+  }
 ;;
 
 let install_domain_pool_references ?read domain_pool =
@@ -1258,9 +1268,9 @@ let initialize_owner_state_blocking
           ~source_text:runtime_config_observation.Runtime.source_text)));
   (match runtime_initialization, runtime_config_path with
    | Ok _, Some _ ->
-     ignore (exact_output_registry_published () : bool)
+     ignore (publish_exact_output_registry_or_warn () : (unit, string) result)
    | Error _, _ | Ok _, None -> ());
-  Runtime.install_first_registry_publisher start_on_saved_models;
+  Runtime.install_first_registry first_registry;
   let t1 = Eio.Time.now clock in
   Log.Server.info "State created (runtime state) in %.1fs" (t1 -. t0);
   bootstrap_server_state_blocking state;

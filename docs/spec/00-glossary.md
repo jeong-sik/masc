@@ -2415,9 +2415,11 @@ status: reference
     (`Runtime_exact_output_registry`). target은 이 파일의 HTTP 바인딩에서 만들고, 슬롯의
     전체 기한은 그 provider의 `exact-body-timeout-s`다.
     registry는 부팅 때 만들고, 서버를 거친 설정 저장마다 같은 커밋에서 다시 만든다
-    (#38850). 저장 응답의 `application.exact_output_registry`는 셋 가운데 하나다 —
-    `applied`(`Exact_output_registry_replaced`), `unpublished`(돌고 있는 registry가 없고 저장은 첫 registry를
-    만들지 않는다. 재시작이 필요하다), `kept`(저장한 글도, 그 글이 대신한 파일도 registry를
+    (#38850). 부팅 때 만들지 못한 registry도 저장이 만든다. 저장 응답의
+    `application.exact_output_registry`는 셋 가운데 하나다 —
+    `applied`(`Exact_output_registry_replaced`), `unpublished`(돌고 있는 registry가 없고 저장한 글로도
+    만들지 못한다. 까닭은 `reason`에 있고, 다시 시작해도 같다. 내부 작업이 하나도 없는 글이면
+    `reason`은 `null`이다), `kept`(저장한 글도, 그 글이 대신한 파일도 registry를
     만들지 못한다. 옛 registry가 계속 쓰이지만 파일과 맞지 않고, 다음 부팅은 registry를
     만들지 않는다. startup report에 `exact_output_registry_stale`로 남는다). 저장한 글이
     registry를 만들지 못하면 쓰기 전에 거절하되, 디스크의 파일도 못 만드는 경우는 통과시킨다

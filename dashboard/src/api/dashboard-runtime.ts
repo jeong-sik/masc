@@ -1294,14 +1294,16 @@ export interface CommittedRuntimeConfigKeeperOverlayApplication
 
 // What the commit did to the exact-output registry.
 // - `applied`: rebuilt from the committed text.
-// - `unpublished`: none was published, so exact lanes wait for a restart.
+// - `unpublished`: none is published. `reason` says why the committed text
+//   builds none, now or at the next boot; it is null for a text with no
+//   internal job.
 // - `kept`: neither the committed text nor the file it replaced rebuilds the
 //   registry, so the published one stays; `reason` says why, and
 //   `next_boot_publishes: false` says the file on disk publishes none at the
 //   next boot.
 export type CommittedRuntimeExactOutputRegistryApplication =
   | { status: 'applied'; requires_restart: false }
-  | { status: 'unpublished'; requires_restart: true }
+  | { status: 'unpublished'; requires_restart: false; reason: string | null }
   | { status: 'kept'; requires_restart: false; next_boot_publishes: false; reason: string }
 
 export interface CommittedRuntimeConfigApplication extends RuntimeConfigApplication {
@@ -2239,11 +2241,14 @@ export function decodeCommittedRuntimeExactOutputRegistry(
     return { status: 'applied', requires_restart: false }
   }
   if (
-    hasExactKeys(raw, ['status', 'requires_restart'])
+    hasExactKeys(raw, ['status', 'requires_restart', 'reason'])
     && raw.status === 'unpublished'
-    && raw.requires_restart === true
+    && raw.requires_restart === false
   ) {
-    return { status: 'unpublished', requires_restart: true }
+    const reason = raw.reason === null ? null : asString(raw.reason)
+    return reason === null || reason
+      ? { status: 'unpublished', requires_restart: false, reason }
+      : undefined
   }
   if (
     hasExactKeys(raw, ['status', 'requires_restart', 'next_boot_publishes', 'reason'])

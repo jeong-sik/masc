@@ -67,8 +67,15 @@ def local_operator_login(port, base):
 
 class OwnerWithoutModel(unittest.TestCase):
     def test_owner_auth_and_settings_survive_missing_or_invalid_runtime(self):
-        for contents, reason in [(None, 'config_missing'), ('[runtime]\ndefault = "missing.model"\n', 'config_invalid'), ('seed_without_lanes', None)]:
-            with self.subTest(reason=reason), tempfile.TemporaryDirectory(prefix='masc-owner-no-model-') as tmp:
+        invalid = '[runtime]\ndefault = "missing.model"\n'
+        # The file at boot, what the server lacks with it, and what the save that
+        # corrects it answers of the internal jobs: the seed has them, and the seed
+        # without lanes has none.
+        started = {'status': 'applied', 'requires_restart': False}
+        no_jobs = {'status': 'unpublished', 'requires_restart': False, 'reason': None}
+        for contents, reason, registry in [(None, 'config_missing', None), (invalid, 'config_invalid', started),
+                                           (invalid, 'config_invalid', no_jobs), ('seed_without_lanes', None, None)]:
+            with self.subTest(reason=reason, registry=registry), tempfile.TemporaryDirectory(prefix='masc-owner-no-model-') as tmp:
                 root = Path(tmp).resolve()
                 base = root / 'workspace'
                 home = root / 'home'
@@ -148,18 +155,19 @@ class OwnerWithoutModel(unittest.TestCase):
                         with self.assertRaises(HTTPError) as rejected:
                             urlopen(Request(url + '/api/v1/runtime/setup/resume', data=b'{}'), timeout=5)
                         self.assertIn(rejected.exception.code, (401, 403))
-                        if reason == 'config_invalid':
+                        if registry:
                             # The save that corrects the file starts what waited for
-                            # a model, the internal jobs included.
+                            # a model, whether or not the file has internal jobs.
                             raw = get('/api/v1/runtime/config/raw', session_get)[1]
-                            body = {'source_text': seed, 'expected_source_revision': raw['source_revision'],
+                            body = {'source_text': seed if registry == started else seed_without_lanes,
+                                    'expected_source_revision': raw['source_revision'],
                                     'expected_source_path': raw['path']}
                             with urlopen(Request(url + '/api/v1/runtime/config/raw', data=json.dumps(body).encode(),
                                                  headers=session_post), timeout=10) as response:
                                 saved = json.load(response)
-                            self.assertEqual(saved['application']['exact_output_registry']['status'], 'applied')
-                            started = get('/health', session_get)[1]['startup']['model_runtime']
-                            self.assertEqual(started, {'status': 'available', 'reason': None, 'message': None})
+                            self.assertEqual(saved['application']['exact_output_registry'], registry)
+                            self.assertEqual(get('/health', session_get)[1]['startup']['model_runtime'],
+                                             {'status': 'available', 'reason': None, 'message': None})
                         # Model settings are saved by another process, exactly as the CLI
                         # wizard does. Resume must affect this same existing owner.
                         runtime.write_text(seed_without_lanes)

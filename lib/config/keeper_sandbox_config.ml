@@ -66,10 +66,7 @@ let declared_profile ~path =
 
 let host_root_rel_of_profile profile name =
   match profile with
-  | Docker ->
-      Printf.sprintf "%s/docker/%s/"
-        Playground_paths.all_playgrounds_prefix
-        (Playground_paths.sanitize_keeper_name name)
+  | Docker -> Playground_paths.docker_bundle_root name
   (* Host-side bookkeeping bundle (telemetry, workspace views) for both
      profiles whose tree lives on the endpoint: an OpenSSH host, or an Apple
      [container] guest's work volume. The keeper's working files

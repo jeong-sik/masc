@@ -3904,10 +3904,10 @@ let edit_config_text_if_changed ?runtime_config_path edit =
   | `Committed receipt -> Ok (Config_text_committed (attach_lock_warnings locked.warnings receipt))
 ;;
 
-let prepare_config_text ?runtime_config_path ?order_names content =
+let prepare_config_text ?runtime_config_path ?called ?order_names content =
   let* path = runtime_config_path_result ?runtime_config_path () in
   let* (loaded : materialized_config), exact_output_lanes, _ =
-    validate_save_text ~config_path:path ?order_names content
+    validate_save_text ~config_path:path ?called ?order_names content
   in
   let* plan =
     plan_exact_output_commit
@@ -3919,8 +3919,8 @@ let prepare_config_text ?runtime_config_path ?order_names content =
   Ok (loaded, exact_output_lanes, plan)
 ;;
 
-let validate_config_text ?runtime_config_path content =
-  prepare_config_text ?runtime_config_path content |> Result.map (fun _ -> ())
+let validate_config_text ?runtime_config_path ?called content =
+  prepare_config_text ?runtime_config_path ?called content |> Result.map (fun _ -> ())
 ;;
 
 (* What the file says and the running registry does not follow. *)

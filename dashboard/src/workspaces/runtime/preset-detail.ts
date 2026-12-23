@@ -469,7 +469,7 @@ export function PresetDetail({ name, catalog, promptDrafts, canEdit, busy, onRes
               프롬프트 override 와 Runtime 배정은 이 프리셋대로 맞추고, Keeper instructions 는 각 Keeper 를 다시 올릴 때 적용됩니다.
               ${isAutosave && html`<br />Keeper instructions 와 lane 은 이 프리셋에 있는 것만 다시 씁니다. 마지막 복원이 새로 준 instructions 와 새로 더한 lane 은 남습니다.`}
               ${promptDrafts.length > 0 && html`
-                <br /><span data-testid="preset-restore-drafts">「프롬프트」 화면에서 저장하지 않은 초안 ${promptDrafts.length}개는 그대로 남습니다(<span className="mono">${promptDrafts.join(', ')}</span>). 복원한 뒤 그 초안을 저장하면 복원한 override 를 덮어씁니다.</span>
+                <br /><span data-testid="preset-restore-drafts">「공유 프롬프트」 화면에서 저장하지 않은 초안 ${promptDrafts.length}개는 그대로 남습니다(<span className="mono">${promptDrafts.join(', ')}</span>). 복원한 뒤 그 초안을 저장하면 복원한 override 를 덮어씁니다.</span>
               `}
             </span>
             <div style=${{ display: 'flex', gap: 'var(--sp-1)' }}>

@@ -18,6 +18,7 @@ import type {
   MemoryTabWorldMemoryQuery$data,
 } from '../../__generated__/MemoryTabWorldMemoryQuery.graphql'
 import { html } from '../../lib/html'
+import { NAV_SUBTAB_COPY, resolveCopy } from '../../lib/copy'
 import { useShortcutSearchTarget } from '../../lib/shortcut-search'
 import { isDismissEscape } from '../../lib/keyboard'
 import { err, ok, type Result } from '../../lib/result'
@@ -1451,6 +1452,7 @@ export function MemoryTab(props: WorkspaceViewProps) {
 
   return html`
     <div ref=${memoryRootRef} className="kn-scroll-body">
+      <h1 className="sr-only">${resolveCopy(NAV_SUBTAB_COPY.memory)}</h1>
       <div className="kn-toolbar wm-provenance">
         <div className="kn-chips">
           ${world?.ledgerSha256 && html`

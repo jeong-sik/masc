@@ -11,6 +11,7 @@
 import { DEFAULT_GET_TIMEOUT_MS } from '../../config/constants'
 import { extractObserverTopics, subscribeObserverFrames, subscribeObserverReconnect, subscribeObserverResync } from '../../core/observer'
 import { html } from '../../lib/html'
+import { NAV_L2_SEGMENT_COPY, resolveCopy } from '../../lib/copy'
 import { isImeComposing } from '../../lib/keyboard'
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type SyntheticEvent } from 'react'
 import { fetchSandboxFleet } from '../../api/sandboxes-relay'
@@ -453,7 +454,7 @@ export function SandboxesTab(props: WorkspaceViewProps) {
     <div className="ov" data-testid="infra-sandboxes-tab">
       <header className="ov-head">
         <div>
-          <h1>샌드박스와 스토리지</h1>
+          <h1>${resolveCopy(NAV_L2_SEGMENT_COPY.sandboxes)}</h1>
           ${fleet && html`<p className="ov-sub">마지막 측정 ${formatUnixTs(fleet.probe.measuredAt)}</p>`}
         </div>
         <div className="sbx-head-actions">

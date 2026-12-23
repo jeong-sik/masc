@@ -14,6 +14,7 @@ import { keeperGroupLabel } from '../../lib/keeper-group'
  */
 
 import { html } from '../../lib/html'
+import { NAV_SUBTAB_COPY, resolveCopy } from '../../lib/copy'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { goalPhaseSemanticTone, parseCanonicalGoalPhase } from '../../lib/goal-phase-tone'
 import { formatRelativeTime, formatTimestampKo, unixSecondsToDate } from '../../lib/format-time'
@@ -702,7 +703,7 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
   return html`
     <div className="pulse-root" data-workspace="pulse">
       <header className="pulse-header">
-        <h1>Fleet Pulse</h1>
+        <h1>${resolveCopy(NAV_SUBTAB_COPY.pulse)}</h1>
         <div className="pulse-header-meta">
           <${OperatorBroadcast} />
           <${RefreshButton} onRefresh=${refreshAll} />

@@ -4,6 +4,7 @@
  * L1 subroutes: `goals | tasks | schedules | inbox | candle`.
  */
 
+import { NAV_SUBTAB_COPY, resolveCopy } from '../../lib/copy'
 import { html } from '../../lib/html'
 import { Suspense, useLayoutEffect, useMemo } from 'react'
 import { RelayEnvironmentProvider } from 'react-relay'
@@ -39,11 +40,14 @@ function unansweredReadDetail(read: UnansweredRead): string | null {
   }
 }
 
+const GoalsTitle = () => html`<h1 className="wk-pane-title">${resolveCopy(NAV_SUBTAB_COPY.goals)}</h1>`
+
 /** The first Goal list read did not answer, so there is no list to show. */
 function GoalsUnreadable(props: { readonly read: UnansweredRead }) {
   const detail = unansweredReadDetail(props.read)
   return html`
     <div className="wk-detail-pad">
+      <${GoalsTitle} />
       <div className="wk-notice wk-notice--err" role="alert">
         목표 목록 조회 불가${detail === null ? '' : ` · ${detail}`}
       </div>
@@ -76,6 +80,7 @@ export function GoalsTab(props: WorkspaceViewProps) {
     case 'not_permitted':
       return html`
         <div className="wk-detail-pad">
+          <${GoalsTitle} />
           <div className="wk-notice wk-notice--err" role="alert">이 계정은 목표 목록을 읽을 수 없습니다.</div>
         </div>
       `

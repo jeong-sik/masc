@@ -15,8 +15,10 @@ Print Assumptions bug_rrc_ignore_carrier_and_shrink_first_violate_safety.
 Print Assumptions bug_rrc_switch_back_and_inline_after_close_violate_properties.
 Print Assumptions hitl_deferred_safety_invariant.
 Print Assumptions hitl_deferred_progress_and_restart_persistence.
-Print Assumptions bug_hitl_blocking_and_wake_and_consume_violate_safety.
+Print Assumptions bug_hitl_blocking_and_consume_violate_safety.
 Print Assumptions bug_hitl_early_signal_and_restart_forget_violate_invariants.
+Print Assumptions Decision_line.a_decision_has_one_taker.
+Print Assumptions Decision_line.no_decision_is_lost.
 Print Assumptions kbp_rows_from_calls_and_turns_follow_outside_causes.
 Print Assumptions bug_kbp_direct_yield_to_schedule_violates_turn_bound.
 Print Assumptions bug_kbp_successor_yield_violates_turn_bound.
@@ -36,3 +38,4 @@ Print Assumptions Composition.Handoff.answered_turn.
 Print Assumptions Composition.Handoff.rechecked.
 Print Assumptions Permit.during_iff.
 Print Assumptions Composition.Handoff.revoked.
+Print Assumptions Composition.Decision.an_answer_waits_for_its_request.

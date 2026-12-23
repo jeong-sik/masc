@@ -521,32 +521,75 @@ let available_selections ~base_path ~keeper_name =
         ~source:(fun (s : Keeper_event_queue_state.pending_selection) -> s.source))
 ;;
 
-let stimulus_ready_for_intake ~base_path (stimulus : Keeper_event_queue.stimulus) =
-  (* Check before opening a HITL batch or promoting a scheduled wake.
-     Damaged historical rows remain in the queue for inspection. *)
-  Keeper_event_queue_time.finite stimulus
-  && match stimulus.payload with
+module Decision_line = Keeper_scheduling_laws.Decision_line
+
+(* A person calls a request off by taking it out of the queue or by stopping
+   its turn. A turn that a server stop cut is [Interrupted_by_restart]. *)
+let request_stage : Keeper_chat_operation.state -> Decision_line.stage = function
+  | Keeper_chat_operation.Queued -> Decision_line.Stands
+  | Keeper_chat_operation.Running _ -> Decision_line.Runs
+  | Keeper_chat_operation.Cancelled _
+  | Keeper_chat_operation.Failed
+      { failure = { kind = Keeper_chat_operation.Turn_cancelled; _ }; _ } ->
+    Decision_line.Called_off
+  | Keeper_chat_operation.Succeeded _
+  | Keeper_chat_operation.Failed
+      { failure =
+          { kind =
+              ( Keeper_chat_operation.Interrupted_by_restart
+              | Keeper_chat_operation.Turn_exception
+              | Keeper_chat_operation.Store_unavailable
+              | Keeper_chat_operation.No_queued_operation
+              | Keeper_chat_operation.Invalid_input
+              | Keeper_chat_operation.Turn_invariant
+              | Keeper_chat_operation.Delivery_failed )
+          ; _
+          }
+      ; _
+      } -> Decision_line.Ended
+;;
+
+(* Who a queued row is for. Only a decision can belong to a chat request: the
+   approval names the request that asked, and the stored run of that request
+   names the approvals it stopped for. An approval that is still pending is
+   [Not_yet] for anybody. *)
+let row_owner ~base_path (stimulus : Keeper_event_queue.stimulus) =
+  match stimulus.payload with
   (* Nothing else has to settle first: the answer is already durable when the
      wake is enqueued. *)
-  | Keeper_event_queue.Ask_answered _ -> true
-  | Keeper_event_queue.Hitl_resolved resolution ->
-    (match
-       Keeper_approval_queue.get_pending_entry_for_workspace
-         ~base_path
-         ~id:resolution.approval_id
-     with
-     | Ok None -> true
-     | Ok (Some _) -> false
-     | Error detail ->
-       (* Not ready, as with an entry still pending, but said aloud: a
-          broken approval store would otherwise hold every HITL resolution
-          out of intake with the same silence as one not yet resolved. *)
-       Log.Keeper.warn
-         "turn entry: HITL resolution held back because the approval store \
-          could not be read approval=%s: %s"
-         resolution.approval_id
-         (Keeper_approval_queue_result.storage_error_to_string detail);
-       false)
+  | Keeper_event_queue.Ask_answered _ -> Ok Decision_line.A_turn
+  | Keeper_event_queue.Hitl_resolved { approval_id; decision = _; channel = _ } ->
+    let open Result.Syntax in
+    let* observed =
+      Keeper_approval_queue.observe_waiting_request ~base_path ~id:approval_id
+      |> Result.map_error Keeper_approval_queue_result.storage_error_to_string
+    in
+    (match observed with
+     | None -> Ok (Decision_line.whose None)
+     | Some { Keeper_approval_queue.waiting_decision = None; _ } -> Ok Decision_line.Not_yet
+     | Some { Keeper_approval_queue.waiting_request; waiting_decision = Some _ } ->
+       (match waiting_request.origin.source with
+        | Keeper_approval_origin.Admitted_sources _
+        | Keeper_approval_origin.No_admitted_source -> Ok (Decision_line.whose None)
+        | Keeper_approval_origin.Direct_operation operation_id ->
+          let path =
+            Keeper_chat_operation_store.path_for_keeper
+              ~keepers_runtime_dir:(Common.keepers_runtime_dir_of_base ~base_path)
+              ~keeper_name:waiting_request.keeper_name
+          in
+          let* request =
+            Eio_guard.run_in_systhread ~label:"approval-request" (fun () ->
+              Keeper_chat_operation_inspection.inspect_request_approvals ~path ~operation_id)
+            |> Result.map_error Keeper_chat_operation_store.error_to_string
+          in
+          Ok
+            (Decision_line.whose
+               (Option.map
+                  (fun (request : Keeper_chat_operation_inspection.request_approvals) ->
+                     { Decision_line.at_stage = request_stage request.request_state
+                     ; names = List.mem approval_id request.approval_ids
+                     })
+                  request))))
   | Keeper_event_queue.Board_routing_pending _ | Keeper_event_queue.Board_signal _
   | Keeper_event_queue.Board_attention _
   | Keeper_event_queue.Bootstrap
@@ -561,7 +604,26 @@ let stimulus_ready_for_intake ~base_path (stimulus : Keeper_event_queue.stimulus
   | Keeper_event_queue.Fork_completed _
   | Keeper_event_queue.Task_outcome _
   | Keeper_event_queue.Patchbay_event _ ->
-    true
+    Ok Decision_line.A_turn
+;;
+
+(* Check before opening a HITL batch or promoting a scheduled wake.
+   Damaged historical rows remain in the queue for inspection. *)
+let row_owner_or_hold ~base_path (stimulus : Keeper_event_queue.stimulus) =
+  if not (Keeper_event_queue_time.finite stimulus) then Decision_line.Not_yet
+  else (
+    match row_owner ~base_path stimulus with
+    | Ok owner -> owner
+    | Error detail ->
+      (* Held, as with an approval still pending, but said aloud: a broken
+         store would otherwise hold every HITL resolution out of intake with
+         the same silence as one not yet resolved. *)
+      Log.Keeper.warn
+        "turn entry: HITL resolution held back because its approval or the \
+         request that asked could not be read post=%s: %s"
+        stimulus.post_id
+        detail;
+      Decision_line.Not_yet)
 ;;
 
 (* A queued approved resolution whose durable record is gone is retired by
@@ -613,7 +675,8 @@ let continuation_settled
    After the projected replay spends the grant and the receiving turn settles
    the continuation, [reconcile_spent_selection] retires the still-queued
    entry without costing a turn; until then the resolution is projected
-   again, because the model has not seen its outcome yet. *)
+   again, because the model has not seen its outcome yet. A decision that a
+   chat request can still take from the approval store is never lent. *)
 let ready_hitl_resolution_peek ~base_path ~keeper_name =
   match Keeper_registry_event_queue.snapshot_result ~base_path keeper_name with
   | Error _ -> None
@@ -623,12 +686,12 @@ let ready_hitl_resolution_peek ~base_path ~keeper_name =
       (fun (stimulus : Keeper_event_queue.stimulus) ->
          match stimulus.payload with
          | Keeper_event_queue.Hitl_resolved resolution ->
-           if
-             stimulus_ready_for_intake ~base_path stimulus
-             && resolution_has_durable_record ~base_path resolution
-             && not (continuation_settled ~base_path ~keeper_name resolution)
-           then Some resolution
-           else None
+           (match row_owner_or_hold ~base_path stimulus with
+            | Decision_line.A_turn
+              when resolution_has_durable_record ~base_path resolution
+                   && not (continuation_settled ~base_path ~keeper_name resolution) ->
+              Some resolution
+            | Decision_line.A_turn | Decision_line.Nobody | Decision_line.Not_yet -> None)
          | Keeper_event_queue.Board_routing_pending _ | Keeper_event_queue.Board_signal _
          | Keeper_event_queue.Board_attention _
          | Keeper_event_queue.Bootstrap
@@ -930,6 +993,33 @@ let reconcile_spent_source
     Ok Selection_actionable
 ;;
 
+(* The request that asked is read before the slot, because it settles the slot
+   first and stops naming the approval after that. *)
+let reconcile_unspent_row ~config ~keeper_name
+      (selection : Keeper_event_queue_state.pending_selection) =
+  let open Result.Syntax in
+  let base_path = config.Workspace_utils.base_path in
+  let* owner =
+    row_owner ~base_path selection.source
+    |> Result.map_error (fun detail -> "approval owner read failed: " ^ detail)
+  in
+  let* reconciled =
+    reconcile_spent_source ~config ~keeper_name selection
+  in
+  match owner, reconciled with
+  | Decision_line.Nobody, Selection_actionable ->
+    Keeper_registry_event_queue.ack_pending_result ~base_path keeper_name ~selection
+    |> Result.map (fun () -> Spent_grant_replay_acknowledged)
+    |> Result.map_error (fun detail -> "chat request approval ack failed: " ^ detail)
+  | Decision_line.Not_yet, Selection_actionable ->
+    Error "the approval is pending, or the chat request that asked can still take the decision"
+  | Decision_line.A_turn, Selection_actionable
+  | ( (Decision_line.Nobody | Decision_line.A_turn | Decision_line.Not_yet)
+    , ( Spent_grant_replay_acknowledged | Tool_result_hint_retired
+      | Absent_grant_retired _ ) ) ->
+    Ok reconciled
+;;
+
 let reconcile_spent_selection_with ~tool_result_outbox ~config ~keeper_name ~behind selection =
   let open Result.Syntax in
   let* spent =
@@ -939,7 +1029,7 @@ let reconcile_spent_selection_with ~tool_result_outbox ~config ~keeper_name ~beh
   in
   match spent selection with
   | None ->
-    let+ reconciled = reconcile_spent_source ~config ~keeper_name selection in
+    let+ reconciled = reconcile_unspent_row ~config ~keeper_name selection in
     reconciled, behind
   | Some first ->
     let retired, behind =
@@ -1117,17 +1207,27 @@ let intake
     let admitted =
       List.filter
         (fun (selection : Keeper_event_queue_state.pending_selection) ->
-           eligible selection.source
            (* In the batch, a row that opens no turn would have the turn of
               every other row refused. *)
-           && opens_a_turn selection.source
-           && stimulus_ready_for_intake ~base_path selection.source
+           let joins_a_turn = opens_a_turn selection.source in
+           eligible selection.source
            &&
+           match row_owner_or_hold ~base_path selection.source with
+           | Decision_line.Not_yet -> false
+           (* Retired when the queue reaches it, as is a decision that somebody
+              has received. It joins no turn, so it fences no decision that is
+              for one, and it leaves the queue of a person's Keeper too. *)
+           | Decision_line.Nobody -> true
+           | Decision_line.A_turn ->
            match selection.source.payload with
+           | Keeper_event_queue.Hitl_resolved resolution
+             when continuation_settled ~base_path ~keeper_name resolution -> true
            | Keeper_event_queue.Hitl_resolved resolution ->
              (* An incompatible ready input fences the remaining HITL suffix.
                 Independent source families keep their existing admission;
                 an unready input never reaches this compatibility decision. *)
+             joins_a_turn
+             &&
              (match !hitl_batch with
               | Error _ -> false
               | Ok batch ->
@@ -1154,7 +1254,7 @@ let intake
            | Keeper_event_queue.Fork_completed _
            | Keeper_event_queue.Task_outcome _
            | Keeper_event_queue.Patchbay_event _ ->
-             true)
+             joins_a_turn)
         selections
     in
     (* A fork occupies the turn alone. With both reactions and spontaneous
@@ -1290,7 +1390,7 @@ let intake
            , Some (selection, Pending_selection_failed message) )
          | Ok (Spent_grant_replay_acknowledged, rest) ->
            Log.Keeper.info
-             "turn entry: acknowledged spent Gate grant replay without a turn \
+             "turn entry: acknowledged a Gate resolution that needs no turn \
               keeper=%s"
              keeper_name;
            loop remaining observations_rev selections_rev first_withdrawn rest

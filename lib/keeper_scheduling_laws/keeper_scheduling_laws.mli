@@ -54,6 +54,28 @@ val all_carrier_switch_decisions : carrier_switch_decision list
 val decide_carrier_switch :
   carrier_form -> bool -> bool -> carrier_switch_decision
 
+module Decision_line :
+ sig
+  type stage =
+  | Stands
+  | Runs
+  | Ended
+  | Called_off
+
+  type run = { at_stage : stage; names : bool }
+
+  val at_stage : run -> stage
+
+  val names : run -> bool
+
+  type owner =
+  | A_turn
+  | Nobody
+  | Not_yet
+
+  val whose : run option -> owner
+ end
+
 module Permit :
  sig
   type 'token holder =

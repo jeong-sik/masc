@@ -26,7 +26,7 @@ open Keeper_approval_queue_result
     fails is listed in [ledger_retry_failures] and keeps the delivery.
     A spent delivery is removed from the store; the count is
     [retired_deliveries]. Only a delivery whose [Resolved] row is confirmed on
-    the audit ledger can be spent. Such a delivery is spent when its wake was delivered and
+    the audit ledger can be spent. Such a delivery is spent when its wake was received and
     is no longer in its Keeper's event queue, no unsettled execution of that
     Keeper names the approval, and an approval's grant is consumed; or when its
     Keeper's meta file is gone: deleting a Keeper drops its approvals and

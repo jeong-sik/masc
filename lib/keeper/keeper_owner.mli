@@ -558,6 +558,9 @@ val direct_gate_state : t -> operation_id:Chat_operation.Operation_id.t ->
 val direct_gate_obligations : t -> operation_id:Chat_operation.Operation_id.t ->
   (Keeper_semantic_execution.gate_obligation list, Keeper_owner_error.error) result
 
+val direct_gate_resumed : t -> operation_id:Chat_operation.Operation_id.t ->
+  (Keeper_semantic_execution.gate_resolution option, Keeper_owner_error.error) result
+
 val defer_direct_gate : t -> operation_id:Chat_operation.Operation_id.t -> execution_digest:string ->
   waiting:Keeper_semantic_execution.gate_wait -> (Chat_operation.t, Keeper_owner_error.error) result
 

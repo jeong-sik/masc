@@ -29,9 +29,6 @@ type t =
   | Claim_held_by_this_process
       (** The stored session holds an incomplete claim owned by this same
           process epoch: another turn of this process has it open. *)
-  | Task_reference_unsupported
-      (** The client cannot carry a historical task reference without
-          replaying it as user input (Antigravity). Another candidate can. *)
   | Task_reference_unbound
       (** The historical task reference is not bound to the operation's
           original vendor session. The check compares the continuation

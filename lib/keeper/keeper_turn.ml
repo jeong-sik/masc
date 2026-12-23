@@ -196,9 +196,10 @@ let resolve_direct_turn_runtime_id ~meta ~resume_lane ~gate_resume =
     | Some lane -> Ok (Keeper_turn_driver.resumed_head lane)
 
 (* A failed official-client Gate continuation cannot be suspended again: its
-   lane returns no checkpoint and its session is no longer settled. It ends
+   lane returns no checkpoint and its session is no longer settled. Nor can an
+   Agent Core one that failed before its request had the decision. It ends
    the operation with the cause the Gate layer names, or with the detail of
-   the session record the Gate layer could not read. Both endings carry the
+   the record the Gate layer could not read. Both endings carry the
    run's own error: the run failed either way, so its turn failure is
    recorded either way. *)
 type gate_ending =
@@ -545,7 +546,12 @@ let run_keeper_invocation_turn_admitted_inner
         let* admission = Keeper_direct_native_continuation.load ~binding in
         match admission with
         | Keeper_direct_native_continuation.Resume resumed ->
-          Ok (binding, Some resumed, None, source, operation)
+          let* admission = Keeper_direct_gate_continuation.reload
+              ~config:ctx.config ~keeper_name:meta.name ~operation_id
+              ~checkpoint:(Keeper_direct_native_continuation.checkpoint resumed) in
+          let direct_resume = Option.map
+              (fun admission -> Keeper_agent_run.Gate_continuation admission) admission in
+          Ok (binding, Some resumed, direct_resume, source, operation)
         | Keeper_direct_native_continuation.Terminal_pending _ ->
           Error "native execution is terminal and awaiting Owner settlement; it cannot be dispatched again"
         | Keeper_direct_native_continuation.No_pending ->
@@ -1078,8 +1084,8 @@ let run_keeper_invocation_turn_admitted_inner
                   gate_ending
                     ~failed_run_end:(fun ~run_error admission ->
                       Keeper_direct_gate_continuation.failed_run_end ~config:ctx.config
-                        ~keeper_name:meta.name ~run_failure:(run_failure_cause run_error)
-                        admission)
+                        ~keeper_name:meta.name ~operation_id
+                        ~run_failure:(run_failure_cause run_error) admission)
                     ~gate_resume ~run_result in
                 match gate_ending with
                 | Gate_ended { run_error; ending } ->
@@ -1118,11 +1124,14 @@ let run_keeper_invocation_turn_admitted_inner
                      | Error error -> Error (Keeper_repetition_snapshot.error_to_string error))
                   | Ok {Keeper_agent_run.history=None; official_client_settlement=None; _} ->
                     Error "official-client producer omitted its settled continuation receipt"
-                  | Error _ ->
+                  | Error run_error ->
                     (match !produced_checkpoint with
                      | Some (_runtime_id,_attempt,Ok snapshot) -> Ok (Keeper_direct_gate_continuation.Captured_agent_core snapshot)
                      | Some (_runtime_id,_attempt,Error detail) -> Error detail
-                     | None -> Error "failed Gate producer has no attempt-owned checkpoint receipt") in
+                     | None ->
+                       Error ("the run failed before it kept a checkpoint to wait at: "
+                         ^ Keeper_request_failure.summary
+                             { Keeper_request_failure.cause = run_failure_cause run_error })) in
                 let gate_wait = Keeper_direct_gate_continuation.suspend
                       ~source
                       ?runtime_lane:!deferred_lane

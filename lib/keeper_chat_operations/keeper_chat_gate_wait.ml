@@ -44,6 +44,18 @@ let direct_gate_obligations store ~operation_id =
   let* execution = Keeper_chat_execution_record.direct_execution_with_db store.Keeper_chat_operation_store.db operation in
   Ok (Option.fold ~none:[] ~some:(fun (execution : Semantic.t) -> execution.gate_obligations) execution)
 
+let direct_gate_resumed store ~operation_id =
+  let* () = Keeper_chat_operation_store.ensure_open store in
+  let* operation = Keeper_chat_operation_store.operation_or_unknown store.Keeper_chat_operation_store.db operation_id in
+  let* execution = Keeper_chat_execution_record.direct_execution_with_db store.Keeper_chat_operation_store.db operation in
+  match execution with
+  | Some {Semantic.phase=Semantic.Resuming_gate (_, selected); gate_obligations; _} ->
+    Ok (if List.mem selected.Semantic.obligation gate_obligations then Some selected else None)
+  | Some {Semantic.phase=(Semantic.Preparing | Semantic.Ready | Semantic.Running | Semantic.Preparing_checkpoint _
+      | Semantic.Resuming_runtime_retry _ | Semantic.Preparation_wait _ | Semantic.Recovering _
+      | Semantic.Suspended _ | Semantic.Settled _); _}
+  | None -> Ok None
+
 let direct_gate_binding store ~operation_id =
   let* () = Keeper_chat_operation_store.ensure_open store in
   let* operation = Keeper_chat_operation_store.operation_or_unknown store.Keeper_chat_operation_store.db operation_id in

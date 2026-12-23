@@ -45,3 +45,7 @@ Print Assumptions Composition.Answer.moves_iff.
 Print Assumptions Composition.Answer.appends_once.
 Print Assumptions Composition.Answer.release_and_queue.
 Print Assumptions Composition.Answer.controls.
+Print Assumptions Composition.Waits.the_queue_takes_the_same_request.
+Print Assumptions Composition.Waits.every_wait_has_exactly_one_outcome.
+Print Assumptions Composition.Waits.a_request_goes_on_only_where_it_stopped.
+Print Assumptions Composition.Waits.under_the_old_rule_it_waits_for_ever.

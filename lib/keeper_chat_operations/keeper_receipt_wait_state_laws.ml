@@ -405,3 +405,97 @@ module Admission =
      | None -> prior)
   | None -> Discard
  end
+
+module Approvals =
+ struct
+  type 'kept reading =
+  | Undecided
+  | Decided of 'kept
+  | Lost of 'kept
+
+  (** val first_decided : 'a1 reading list -> 'a1 option **)
+
+  let first_decided readings =
+    let rec first_decided0 = function
+    | [] -> None
+    | r :: rest ->
+      (match r with
+       | Undecided -> first_decided0 rest
+       | Decided its -> Some its
+       | Lost _ -> first_decided0 rest)
+    in first_decided0 readings
+
+  (** val first_lost : 'a1 reading list -> 'a1 option **)
+
+  let first_lost readings =
+    let rec first_lost0 = function
+    | [] -> None
+    | r :: rest ->
+      (match r with
+       | Undecided -> first_lost0 rest
+       | Decided _ -> first_lost0 rest
+       | Lost its -> Some its)
+    in first_lost0 readings
+
+  (** val still_undecided : 'a1 reading list -> bool **)
+
+  let still_undecided readings =
+    let rec still_undecided0 = function
+    | [] -> false
+    | r :: rest ->
+      (match r with
+       | Undecided -> true
+       | Decided _ -> still_undecided0 rest
+       | Lost _ -> still_undecided0 rest)
+    in still_undecided0 readings
+
+  (** val answer : 'a1 reading list -> 'a1 option **)
+
+  let answer readings =
+    match first_decided readings with
+    | Some its -> Some its
+    | None -> if still_undecided readings then None else first_lost readings
+ end
+
+module Place =
+ struct
+  type 'turn conversation =
+  | No_conversation
+  | Not_settled
+  | Another_conversation
+  | Its_conversation of bool * 'turn
+
+  type rule =
+  | At_its_own_turn
+  | At_the_latest_turn
+
+  type ending =
+  | Conversation_gone
+  | Conversation_not_settled
+  | Conversation_replaced
+  | Conversation_moved_on
+  | Tools_changed
+
+  type 'turn verdict =
+  | Goes_on of 'turn
+  | Ends of ending
+
+  (** val still_there : ('a1 -> 'a1 -> bool) -> rule -> 'a1 -> 'a1 -> bool **)
+
+  let still_there same where_to own latest =
+    match where_to with
+    | At_its_own_turn -> same latest own
+    | At_the_latest_turn -> true
+
+  (** val resume :
+      ('a1 -> 'a1 -> bool) -> rule -> 'a1 -> 'a1 conversation -> 'a1 verdict **)
+
+  let resume same where_to own = function
+  | No_conversation -> Ends Conversation_gone
+  | Not_settled -> Ends Conversation_not_settled
+  | Another_conversation -> Ends Conversation_replaced
+  | Its_conversation (same_tools, latest) ->
+    if still_there same where_to own latest
+    then if same_tools then Goes_on latest else Ends Tools_changed
+    else Ends Conversation_moved_on
+ end

@@ -87,7 +87,12 @@ type gate_preparation =
 val preparation_checkpoint : gate_preparation -> gate_checkpoint
 type gate_binding = private { approval_ids:string list; obligations:gate_obligation list; runtime_suffix:runtime_suffix option; unconfirmed_wait:gate_wait option; preparation:gate_preparation }
 val gate_binding : preparation:gate_preparation -> approval_ids:string list -> obligations:gate_obligation list -> runtime_suffix:runtime_suffix option -> (gate_binding, string) result
-type gate_decision = Gate_approved | Gate_denied of string
+type gate_decision =
+  | Gate_approved
+  | Gate_denied of string
+  | Gate_record_lost
+      (** No stored approval answers the request any more, so nobody can decide
+          it. *)
 type gate_resolution = { obligation : gate_obligation; decision : gate_decision }
 type gate_wait_state = { waiting : gate_wait; resolution : gate_resolution option }
 val equal_gate_wait : gate_wait -> gate_wait -> bool
@@ -179,6 +184,10 @@ type t = private
   ; input : Yojson.Safe.t option
   ; input_sha256 : string
   ; gate_obligations : gate_obligation list
+      (** The approvals this execution stopped for and has not handed on.
+          [Discharge_gate] removes one. [Settle] keeps the rest, so an
+          execution that failed or was cancelled still says which decisions it
+          never received. A completed one has none. *)
   ; receipt_obligations : receipt_obligation list
       (** The requests whose receipts only this execution may read. A request
           is owned by one execution at a time. [Settle] empties the list in the
@@ -294,10 +303,10 @@ val continuation_checkpoints : t -> Keeper_checkpoint_ref.t list
     for cleanup. *)
 
 val gate_approval_ids : t -> string list
-(** Approval ids this execution may still read from the Gate store: the
-    obligations of a Gate wait or of the wait it is resuming, and the approval
-    ids and obligations of a Gate binding, plus the obligations not yet
-    discharged. *)
+(** Approval ids this execution names: the obligations of a Gate wait or of the
+    wait it is resuming, and the approval ids and obligations of a Gate binding,
+    plus the obligations not yet discharged. An unsettled execution may still
+    read them from the Gate store. *)
 
 val scope : t -> Keeper_execution_scope_id.t
 val create : id:Keeper_execution_scope_id.t -> input:Yojson.Safe.t -> sources:source_member list -> now:float -> (t, error) result

@@ -351,13 +351,16 @@ let run_without_lifecycle
           Keeper_official_client_session_refusal.core_error
             Keeper_official_client_session_refusal.Gate_continuation_unresumable)
   in
-  let* () =
+  (* What the person asked, for a turn that continues their request. A resume
+     sends it in front of the prompt ([Host.is_carried_on_resume]). It is not a
+     message of the history, which a compaction reads. *)
+  let* historical_task_message =
     match official_task_reference with
-    | None -> Ok ()
-    | Some _ ->
-      Error
-        (Keeper_official_client_session_refusal.core_error
-           Keeper_official_client_session_refusal.Task_reference_unsupported)
+    | None -> Ok None
+    | Some reference ->
+      Keeper_official_task_reference.message ~current:official_client_continuation reference
+      |> Result.map Option.some
+      |> Result.map_error Keeper_official_client_session_refusal.core_error
   in
   (* Run hooks once at the planned ordinal. The prepared surface, like the
      canonical context, can still require a fresh vendor session. *)
@@ -390,7 +393,7 @@ let run_without_lifecycle
       ~turn_count:hook_turn_count
       ~system_prompt
       ~tools
-      ~initial_messages
+      ~initial_messages:(Option.to_list historical_task_message @ initial_messages)
       ~model_input_projection:None
       ~hooks:(Some hooks)
   in
@@ -596,6 +599,11 @@ let run_without_lifecycle
       project_start_messages ~prefer_handoff raw_prepared_messages)
   in
   let prepared = { prepared with Host.messages } in
+  let* () =
+    Keeper_official_task_reference.require_preserved
+      ~reference:historical_task_message prepared.messages
+    |> Result.map_error internal_error
+  in
   let composed_context = prepared.composed_context in
   let goal_with_handoff =
     if not is_resume

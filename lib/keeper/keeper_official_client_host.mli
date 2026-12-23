@@ -449,9 +449,7 @@ val resume_prompt :
     acknowledged settlement reads [[]]
     ({!Keeper_official_client_session_store.held_context_for_resume}), and a
     lane that saw the client compact settles holding nothing, so after either
-    every section goes out again. Antigravity passes [[]] and so
-    sends every carried context; it refuses a task reference before it
-    composes, so on that lane the selection is the composed context alone. *)
+    every section goes out again. *)
 
 val unchanged_sections_notice :
   Keeper_context_layers.source list -> (string, string) result

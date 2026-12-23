@@ -18,9 +18,10 @@
     [remember_rule_for_entry] upserts the always-allow rule of an entry,
     records the audit receipt of a created or renewed rule, and counts and
     logs a failure that is not a cancellation. [approval_decision_equal]
-    compares two decisions. [delivery_wake_was_observed] asks the reaction
-    ledger whether the wake of a delivery was delivered, and answers [false]
-    when it cannot read the ledger.
+    compares two decisions. [delivery_wake_was_observed] asks the approval's
+    continuation slot whether the decision was received, and the reaction
+    ledger whether a turn took its wake. It answers [false] when it cannot read
+    them.
     [Keeper_approval_queue] includes this module. *)
 open Keeper_approval_queue_result
 open Keeper_approval_queue_codec

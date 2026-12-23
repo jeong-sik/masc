@@ -24,6 +24,12 @@ tool log/ready callback. It also checks the recovered repetition observation and
 the final Owner receipt and acknowledgement. A wrong operation digest must be
 rejected without changing the retained execution authority.
 
+The approved scenario stops the operation for a person's review first. The
+review is granted, and the child exits after the approved call was made. The
+fixture asks for the review and uses it through `Keeper_gate`, where the
+outward tool does the same. The restarted run must give its answer, settle the
+approval and ask nobody again.
+
 The terminal scenario exits after the Keeper turn returns but before the Owner
 accepts the returned outcome. Startup must retain the terminal evidence and
 report interrupted delivery without dispatching the operation again.

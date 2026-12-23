@@ -1,11 +1,14 @@
 (** A conversation that ended its turn on a background receipt resumes when
-    the receipt arrives, or when its run is gone.
+    the receipt arrives, or when its run is gone. One that stopped for an
+    approval goes on or ends once the approval has its answer.
 
     Each case runs the Owner of a Keeper with a real chat operation store: the
-    first claim ends with [keeper_receipt_wait]'s wait recorded, the second
-    claim is the resumed run. What the cases drive is what production drives:
-    [Keeper_client_tool_outbox_wake.notify] for an arrived receipt and
-    [Keeper_receipt_wait_sweep] for a receipt that will not come. *)
+    first claim ends with the wait recorded, the second claim is the resumed
+    run. What the cases drive is what production drives:
+    [Keeper_client_tool_outbox_wake.notify] for an arrived receipt,
+    [Keeper_receipt_wait_sweep] for a receipt that will not come,
+    [Keeper_direct_gate_continuation.reconcile] for an approval and
+    [Keeper_heartbeat_stimulus_intake] for the row of its decision. *)
 
 open Alcotest
 open Masc
@@ -835,6 +838,366 @@ let test_a_schedule_that_has_not_ended_is_left_waiting () =
       (outbox_has config ~viewer:Outbox.Every_receipt receipt_key))
 ;;
 
+module Session = Keeper_official_client_session_store
+
+(* One turn that a client started in its own conversation. *)
+let start_client_turn config ~owner_epoch ~client_kind ~runtime_id ~session_id ~turn_id
+    ~tools ~at =
+  let base_path = config.Workspace.base_path in
+  let expected =
+    Session.load_reconciled_for_runtime ~base_path ~keeper_name ~client_kind ~runtime_id
+      ~current_owner_epoch:(Session.process_epoch ()) ~required_at:at
+    |> Result.map_error Agent_core.Error.to_string
+    |> get
+  in
+  let claimed =
+    get
+      (Session.claim ~base_path ~keeper_name ~expected ~client_kind ~owner_epoch ~runtime_id
+         ~tool_surface_sha256:tools ~updated_at:at)
+  in
+  let active =
+    get
+      (Session.mark_active ~base_path ~keeper_name ~expected:claimed ~session_id
+         ~updated_at:at)
+  in
+  let starting =
+    get
+      (Session.mark_turn_starting ~base_path ~keeper_name ~expected:active ~session_id
+         ~updated_at:at)
+  in
+  get
+    (Session.mark_turn_started ~base_path ~keeper_name ~expected:starting ~session_id
+       ~turn_id ~turn_count:starting.turn_count ~updated_at:at)
+;;
+
+let settle_client_turn config ~client_kind ~runtime_id ~session_id ~turn_id ~tools ~at =
+  let started =
+    start_client_turn config ~owner_epoch:(Session.process_epoch ()) ~client_kind
+      ~runtime_id ~session_id ~turn_id ~tools ~at
+  in
+  ignore
+    (get
+       (Session.settle ~base_path:config.Workspace.base_path ~keeper_name ~expected:started
+          ~session_id ~turn_id ~updated_at:at)
+     : Session.t)
+;;
+
+(* An earlier process started the turn and stopped before its end. *)
+let cut_client_turn config ~client_kind ~runtime_id ~session_id ~turn_id ~tools ~at =
+  ignore
+    (start_client_turn config ~owner_epoch:"11111111-1111-4111-8111-111111111111"
+       ~client_kind ~runtime_id ~session_id ~turn_id ~tools ~at
+     : Session.t)
+;;
+
+(* A turn on another client takes the primary place in the session store,
+   whether it settled or a server stop cut it. The conversation that waits is
+   still kept for its own runtime. *)
+let test_a_turn_on_another_client_does_not_end_the_wait () =
+  with_workspace (fun ~sw ~clock config ->
+    ignore
+      (start_waiting_task ~sw ~clock config ~request_ids:[ "kmsg-other-client" ]
+       : waiting_task);
+    settle_client_turn config ~client_kind:Keeper_semantic_execution.Codex
+      ~runtime_id:"codex.resume" ~session_id:"resume-session" ~turn_id:"resume-turn"
+      ~tools:(Keeper_checkpoint_ref.sha256_of_canonical_bytes "resume tools") ~at:1.;
+    let goes_on_after turn =
+      let admission =
+        get
+          (Keeper_direct_checkpoint_continuation.load
+             ~base_path:config.Workspace.base_path
+             ~keeper_name
+             ~operation_id:(operation_id "kmsg-receipt-resume")
+             ~session_dir:""
+             ~session_id:"")
+      in
+      check (option string) ("the request goes on in its own conversation after " ^ turn)
+        (Some "resume-session")
+        (Option.bind admission Keeper_direct_checkpoint_continuation.official_client
+         |> Option.map (fun (checkpoint : Keeper_semantic_execution.official_client_checkpoint) ->
+           checkpoint.session_id))
+    in
+    let other_client_turn write ~turn_id ~at =
+      write config ~client_kind:Keeper_semantic_execution.Claude_code
+        ~runtime_id:"claude.other" ~session_id:"other-session" ~turn_id
+        ~tools:(Keeper_checkpoint_ref.sha256_of_canonical_bytes "other tools") ~at
+    in
+    other_client_turn settle_client_turn ~turn_id:"settled-turn" ~at:2.;
+    goes_on_after "a turn that settled";
+    other_client_turn cut_client_turn ~turn_id:"cut-turn" ~at:3.;
+    goes_on_after "a turn that a server stop cut")
+;;
+
+(* Three requests wait for one approval each. No record answers the first, the
+   conversation of the second went on with another turn, and the conversation
+   of the third stands where it was left. The server stopped in a later turn on
+   a client that none of them uses. One pass answers all of them: the first two
+   end and the third goes on. The second ended before it received its decision,
+   so a turn takes that one. The third also asked for something that it does not
+   stop for, and a turn takes that decision once the request has stopped. The
+   answers come before the third has stopped, when nobody can tell yet which of
+   its two it stops for. *)
+let test_every_approval_wait_gets_its_answer () =
+  with_workspace (fun ~sw ~clock config ->
+    let base_path = config.Workspace.base_path in
+    let module Approval = Keeper_approval_queue in
+    let module Semantic = Keeper_semantic_execution in
+    ignore
+      (get
+         (Approval.install_persistence ~base_path
+          |> Result.map_error Keeper_approval_queue_result.install_error_to_string)
+       : Keeper_approval_queue_result.install_report);
+    let meta =
+      match get (Keeper_meta_store.read_effective_meta config keeper_name) with
+      | Some meta -> meta
+      | None -> fail "missing fixture Keeper"
+    in
+    let tools = Keeper_checkpoint_ref.sha256_of_canonical_bytes "approval tools" in
+    let storage result =
+      get (Result.map_error Keeper_approval_queue_result.storage_error_to_string result)
+    in
+    let ask ?command name =
+      let submitted =
+        storage
+          (Approval.submit_pending
+             ~keeper_name
+             ~tool_name:"tool_execute"
+             ~input:(`Assoc [ "command", `String (Option.value command ~default:name) ])
+             ~call_summary:None
+             ~base_path
+             ~origin:
+               (Keeper_approval_origin.direct_operation
+                  ~operation_id:(operation_id name)
+                  ~turn_ref:(Ids.Turn_ref.make ~trace_id:"trace-waits" ~absolute_turn:1))
+             ())
+      in
+      let stored =
+        storage (Approval.observe_waiting_request ~base_path ~id:submitted.approval_id)
+        |> Option.get
+      in
+      submitted.approval_id, stored.waiting_request.input_hash
+    in
+    let approve approval_id =
+      ignore
+        (get
+           (Approval.resolve_with_policy
+              ~base_path
+              ~id:approval_id
+              ~decision:Keeper_approval_queue_rules_types.Decision.Approve
+              ~source:Keeper_approval_queue_rules_types.Auto_judge
+              ()
+            |> Result.map_error Approval.resolve_error_to_string)
+         : Keeper_approval_queue_result.resolution_result)
+    in
+    let request name ~client_kind ~runtime_id (approval_id, input_hash) =
+      let id = operation_id name in
+      let frame =
+        Keeper_repetition_snapshot.admit
+          Keeper_repetition_snapshot.empty
+          (Keeper_repetition_snapshot.Fresh (Keeper_execution_scope_id.direct_operation id))
+        |> Result.get_ok
+      in
+      let obligation =
+        get (Semantic.gate_obligation ~approval_id ~tool_name:"tool_execute" ~input_hash)
+      in
+      let waiting =
+        get
+          (Semantic.official_client_gate_wait
+             ~checkpoint:
+               { client_kind
+               ; runtime_id
+               ; session_id = runtime_id
+               ; turn_id = "asked"
+               ; tool_surface_sha256 = tools
+               ; frame
+               }
+             ~obligations:[ obligation ])
+      in
+      id, (obligation, waiting)
+    in
+    let settle ~client_kind ~runtime_id ~turn_id ~at =
+      settle_client_turn config ~client_kind ~runtime_id ~session_id:runtime_id ~turn_id
+        ~tools ~at
+    in
+    settle ~client_kind:Semantic.Codex ~runtime_id:"codex.moved" ~turn_id:"asked" ~at:1.;
+    settle ~client_kind:Semantic.Codex ~runtime_id:"codex.moved" ~turn_id:"later" ~at:2.;
+    settle ~client_kind:Semantic.Claude_code ~runtime_id:"claude.stands" ~turn_id:"asked"
+      ~at:3.;
+    cut_client_turn config ~client_kind:Semantic.Codex ~runtime_id:"codex.cut"
+      ~session_id:"codex.cut" ~turn_id:"cut" ~tools ~at:4.;
+    let moved = ask "kmsg-moved" in
+    let stands = ask "kmsg-stands" in
+    let post = ask ~command:"post a question" "kmsg-stands" in
+    let module Intake = Keeper_heartbeat_stimulus_intake in
+    let lent () =
+      Intake.ready_hitl_resolution_peek ~base_path ~keeper_name
+      |> Option.map (fun (resolution : Keeper_event_queue.hitl_resolution) ->
+        resolution.approval_id)
+    in
+    let lent_before_it_stopped = ref (Some "not looked") in
+    let opens_a_turn (approval_id, (_ : string)) =
+      let selection =
+        List.find
+          (fun (selection : Keeper_event_queue_state.pending_selection) ->
+             match selection.source.payload with
+             | Keeper_event_queue.Hitl_resolved resolution ->
+               String.equal resolution.approval_id approval_id
+             | _ -> false)
+          (get (Keeper_registry_event_queue.pending_selections_result ~base_path keeper_name))
+      in
+      match get (Intake.reconcile_spent_selection ~config ~keeper_name selection) with
+      | Intake.Selection_actionable -> true
+      | Intake.Spent_grant_replay_acknowledged -> false
+      | Intake.Tool_result_hint_retired | Intake.Absent_grant_retired _ ->
+        fail "an answered approval was retired as something else"
+    in
+    let requests =
+      [ request "kmsg-lost" ~client_kind:Semantic.Codex ~runtime_id:"codex.moved"
+          ("approval-without-a-record", String.make 64 'a')
+      ; request "kmsg-moved" ~client_kind:Semantic.Codex ~runtime_id:"codex.moved" moved
+      ; request "kmsg-stands" ~client_kind:Semantic.Claude_code ~runtime_id:"claude.stands"
+          stands
+      ]
+    in
+    let every_one count (resolver : unit Eio.Promise.u) =
+      incr count;
+      if !count = List.length requests then Eio.Promise.resolve resolver ()
+    in
+    let deferred = ref 0 in
+    let ended = ref 0 in
+    let all_wait, resolve_all_wait = Eio.Promise.create () in
+    let all_ended, resolve_all_ended = Eio.Promise.create () in
+    let execute ~sw:_ ~keeper_name:_ ~claim =
+      let operation : Chat_operation.t = claim () |> owner_ok |> Option.get in
+      let id = operation.operation_id in
+      let _, (obligation, waiting) =
+        List.find (fun (known, _) -> Chat_operation.Operation_id.equal known id) requests
+      in
+      match
+        command_ok (Registry.direct_gate_state ~base_path ~keeper_name ~operation_id:id)
+      with
+      | None ->
+        if Chat_operation.Operation_id.equal id (operation_id "kmsg-stands")
+        then (
+          List.iter (fun (approval_id, _) -> approve approval_id) [ moved; stands; post ];
+          lent_before_it_stopped := lent ());
+        ignore
+          (command_ok
+             (Registry.defer_direct_gate
+                ~base_path
+                ~keeper_name
+                ~operation_id:id
+                ~execution_digest:operation.execution_digest
+                ~waiting)
+           : Chat_operation.t);
+        Owner.Operation_deferred
+      | Some _ ->
+        (match
+           Keeper_direct_gate_continuation.load ~config ~meta ~operation_id:id ~session_dir:""
+         with
+         | Ok (Some admission) ->
+           (* The end of a client turn, as [complete_native] writes it. *)
+           (match
+              get
+                (Approval.record_native_continuation_delivery
+                   ~base_path
+                   ~keeper_name
+                   ~resolution:(Keeper_direct_gate_continuation.resolution admission))
+            with
+            | Approval.Continuation_projection_recorded -> ()
+            | Approval.Continuation_projection_not_ready -> fail "the slot stayed open");
+           command_ok
+             (Registry.discharge_direct_gate ~base_path ~keeper_name ~operation_id:id
+                ~obligation);
+           Owner.Operation_succeeded { outcome_ref = "went on with its answer" }
+         | Ok None -> fail "a claimed request has no wait"
+         | Error detail ->
+           Owner.Operation_failed
+             { kind = Chat_operation.Turn_invariant; detail; outcome_ref = None; issue = None })
+    in
+    let runner =
+      Owner.
+        { ready = (fun ~keeper_name:_ -> true)
+        ; execute
+        ; on_execution_settled =
+            (fun ~keeper_name:_ ~claimed_operation_id:_ ~operations:_ ~execution ->
+               match execution with
+               | Operation_deferred -> every_one deferred resolve_all_wait
+               | Operation_succeeded _ | Operation_failed _ ->
+                 every_one ended resolve_all_ended)
+        ; on_interrupted_by_restart = (fun ~keeper_name:_ ~operations:_ -> ())
+        ; on_queued_operation_cancelled = (fun ~keeper_name:_ ~operations:_ -> ())
+        }
+    in
+    get
+      (Registry.install_from_store ~sw ~operation_runner:(Some runner) config
+       |> Result.map_error Registry.install_error_to_string)
+    |> ignore;
+    List.iter
+      (fun (id, _) ->
+         ignore
+           (command_ok
+              (Registry.submit_operation ~base_path ~keeper_name ~operation_id:id
+                 ~source:(`Assoc [ "kind", `String "dashboard" ])
+                 ~input:(`Assoc [ "message", `String "Ask before the command" ]))
+            : Owner.operation_acceptance))
+      requests;
+    await ~clock all_wait;
+    check (option string) "no turn borrows what a request may still stop for" None
+      !lent_before_it_stopped;
+    check (option string) "a turn borrows what no request stopped for"
+      (Some (fst post)) (lent ());
+    get (Keeper_direct_gate_continuation.reconcile ~config ~meta);
+    await ~clock all_ended;
+    let outcome (id, _) =
+      match command_ok (Registry.exact_operation ~base_path ~keeper_name id) with
+      | Some { Chat_operation.state = Chat_operation.Succeeded _; _ } -> "went on"
+      | Some { Chat_operation.state = Chat_operation.Failed _; _ } -> "ended"
+      | Some
+          { Chat_operation.state =
+              Chat_operation.(Queued | Running _ | Cancelled _)
+          ; _
+          }
+      | None -> "no outcome"
+    in
+    check (list string) "lost, moved on, still there" [ "ended"; "ended"; "went on" ]
+      (List.map outcome requests);
+    let told name =
+      match
+        command_ok
+          (Registry.exact_operation ~base_path ~keeper_name (operation_id name))
+      with
+      | Some
+          { Chat_operation.state =
+              Chat_operation.Failed { failure = { detail; _ }; _ }
+          ; _
+          } -> detail
+      | Some _ | None -> fail (name ^ " did not end with a reason")
+    in
+    check bool "nobody can decide the first, so its sender asks again" true
+      (String.ends_with ~suffix:"Send the request again." (told "kmsg-lost"));
+    check bool "the second says that a turn goes on with its decision" true
+      (String.ends_with ~suffix:"there is no need to send the request again."
+         (told "kmsg-moved"));
+    check (list bool) "what no request received opens a turn"
+      [ true; false; true ]
+      (List.map opens_a_turn [ moved; stands; post ]);
+    check (option string) "a turn borrows what the ended request left"
+      (Some (fst moved)) (lent ());
+    (* A start sends the decisions again that nobody is known to have
+       received. *)
+    Approval.For_testing.reset_runtime_state ();
+    let restarted =
+      get
+        (Approval.install_persistence ~base_path
+         |> Result.map_error Keeper_approval_queue_result.install_error_to_string)
+    in
+    check int "a received decision is not sent again" 2
+      restarted.Keeper_approval_queue_result.replayed_deliveries;
+    check bool "what the ended request left opens a turn after a start" true
+      (opens_a_turn moved))
+;;
+
 let () =
   run
     "keeper receipt wait resume"
@@ -846,6 +1209,12 @@ let () =
         ; test_case "a repeated notice changes nothing" `Quick test_arrived_is_safe_to_repeat
         ; test_case "a task waits for every request it named" `Quick
             test_a_task_waits_for_every_request
+        ; test_case "a turn on another client does not end the wait" `Quick
+            test_a_turn_on_another_client_does_not_end_the_wait
+        ] )
+    ; ( "approval"
+      , [ test_case "every waiting request gets its own answer" `Quick
+            test_every_approval_wait_gets_its_answer
         ] )
     ; ( "recipient"
       , [ test_case "a worker finishes after replacement" `Quick test_worker_after_replacement

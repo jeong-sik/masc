@@ -63,7 +63,7 @@ implementation_prs: []
 
 - **[사실]** 작업마다 실행 기록이 하나예요. `phase` 는 `Preparing | Ready | Running | Preparing_checkpoint | Preparation_wait | Resuming_runtime_retry | Resuming_gate | Recovering | Suspended | Settled` 이고, `Recovering` 은 `recovery_origin` 아홉 가지를 가져요(`keeper_semantic_execution.mli:117-142`). 저장소 표의 `phase` 열은 여섯 값만 허용해요(`keeper_chat_operation_store.ml:93-109`).
 - **[사실]** `Input_wait` 는 막힌 원래 continuation 이에요. 재개할 수 있는 체크포인트가 아니고, 시간이 지나면 끝나는 기록도 아니라고 문서가 적어요(`keeper_semantic_execution.mli:249-274`).
-- **[사실]** `gate_obligations` 는 phase 와 따로 있는 필드예요. `Settle Completed` 는 이 필드가 비어 있을 때만 받고(`keeper_semantic_execution.ml:836`), `Settle Cancelled | Failed` 는 `Settled` 가 아닌 아무 phase 에서나 받고(`:838-841`) 필드를 비워요(`:885`). 같은 동작을 같은 액션으로 두 번 하면 revision 을 쓰지 않고 같은 기록을 돌려주는 선례도 있어요(`.mli:249-274`의 `Require_reconciliation` 설명).
+- **[사실]** `gate_obligations` 는 phase 와 따로 있는 필드예요. `Settle Completed` 는 이 필드가 비어 있을 때만 받고(`keeper_semantic_execution.ml:836`), `Settle Cancelled | Failed` 는 `Settled` 가 아닌 아무 phase 에서나 받고(`:838-841`) 필드는 그대로 둬요. 끝난 요청이 어떤 승인 때문에 멈췄는지 남아야, 사람이 취소한 요청의 결정을 혼자 도는 턴이 대신 받지 않아요. 다른 까닭으로 끝난 요청이 받지 못한 결정은 다음 턴이 받아요. 같은 동작을 같은 액션으로 두 번 하면 revision 을 쓰지 않고 같은 기록을 돌려주는 선례도 있어요(`.mli:249-274`의 `Require_reconciliation` 설명).
 - **[사실]** 기록 형식은 `masc.keeper_semantic_execution.v2` 예요. 읽을 때 필드 목록과 `schema` 문자열이 모두 맞아야 해요(`keeper_semantic_execution.ml:1022`, `:1362-1367`).
 
 ### 2.4 claim 못 하는 이유
@@ -215,7 +215,7 @@ implementation_prs: []
 
 | 안 | 어디에 | 장점 | 대가 |
 |---|---|---|---|
-| (i) **[제안·추천]** | 실행 기록의 새 필드 `receipt_obligations`. 이어받는 길은 지금 있는 checkpoint continuation 이에요(origin 변경 없음) | `Settle` 이 필드를 비워서 cancel, fail, succeed, 재시작 settle 이 한 전이로 풀어요. `gate_obligations` 가 같은 모양이에요(2.3). 표 DDL 은 그대로예요(`phase` 열 여섯 값, 2.3) | 기록 형식 `v3`(7절). request 하나에 소유자 하나인지는 DB 가 아니라 Owner 가 한 transaction 에서 확인해요. Owner 는 Keeper 마다 하나이고 명령을 하나씩 처리해요(`keeper_owner.ml:2740-2748` 처럼 명령마다 `loop state`) |
+| (i) **[제안·추천]** | 실행 기록의 새 필드 `receipt_obligations`. 이어받는 길은 지금 있는 checkpoint continuation 이에요(origin 변경 없음) | `Settle` 이 필드를 비워서 cancel, fail, succeed, 재시작 settle 이 한 전이로 풀어요. `gate_obligations` 도 실행 기록의 필드예요(2.3). 표 DDL 은 그대로예요(`phase` 열 여섯 값, 2.3) | 기록 형식 `v3`(7절). request 하나에 소유자 하나인지는 DB 가 아니라 Owner 가 한 transaction 에서 확인해요. Owner 는 Keeper 마다 하나이고 명령을 하나씩 처리해요(`keeper_owner.ml:2740-2748` 처럼 명령마다 `loop state`) |
 | (ii) | `recovery_origin` 의 새 variant `Receipt_wait` | 상태가 phase 에 드러나요 | `Input_wait` 가 든 줄이 lib/ 에서 7개 파일 51줄이에요(`rg -c Input_wait lib` 합). 같은 크기의 갱신이 `Receipt_wait` 에 필요해요. `Input_wait` 는 체크포인트 재개가 아니라고 문서가 말하는데(2.3), 여기서는 체크포인트로 재개해야 해요 |
 | (iii) | 새 표 `receipt_waits(request_id PRIMARY KEY, operation_id)` | DB 가 `OneOwner` 를 막아요 | 표가 늘어서 DB 스키마가 `v4` 예요. 끝나는 길마다(`persist_terminal`, 재시작 settle, 취소) 지우기를 따로 넣어야 해요. 한 곳을 빠뜨리면 `OwnerIsLive` 가 깨져요 |
 | (iv) | outbox 영수증 파일에 `owner` 필드 | 읽는 쪽이 파일만 보면 돼요 | 파일 이름이 내용에서 나오고(`keeper_client_tool_outbox.ml:61-63`) 지울 때 내용이 같은지 비교해요(`:592-601`). 소유를 적으면 이름과 비교가 깨져요. 쓰지 않아요 |
@@ -308,9 +308,9 @@ type viewer =
 | 4. claim 못 함 | `blocked_queued_scopes`(`:1731-1753`) | 여섯째 이유: `Pending` 항목이 있다 |
 | 5. 영수증 도착 | `notify`, `pulse`(`keeper_client_tool_outbox_wake.ml:36-100`) | 소유된 영수증은 `Receipt_arrived` 로 Owner 에 알려요. `Pending` 이 `Arrived` 가 돼요(4.4) |
 | 6. claim 과 재개 | `claim_next`(`:1881-1947`), `resume_direct_checkpoint`(`:2672-2704`), `Keeper_direct_checkpoint_continuation.load` 와 consume(`:43-83`) | 없음. 재개한 run 의 carrier 만 `Owner_and_unowned` 로 영수증을 읽어요(4.3) |
-| 7. 끝 | `settle_after_turn` 이 `Completed` 일 때만 지워요(`keeper_client_tool_outbox.ml:603-607`). `Settle` | `Settle` 이 `receipt_obligations` 를 비워요(`keeper_semantic_execution.ml:885` 의 `gate_obligations` 와 같은 자리) |
+| 7. 끝 | `settle_after_turn` 이 `Completed` 일 때만 지워요(`keeper_client_tool_outbox.ml:603-607`). `Settle` | `Settle` 이 `receipt_obligations` 를 비워요. `gate_obligations` 는 그대로 둬요(2.3) |
 
-- **[사실]** 공식 클라이언트는 `defer_official` 이 이미 있어요. 긴 기다림 뒤에 벤더 세션을 Resume 할 수 있는지는 읽지 않았어요(10절).
+- **[사실]** 공식 클라이언트는 `defer_official` 이 이미 있어요. 기다린 작업은 그 클라이언트의 세션이 그대로이고 도구가 같으면 세션의 마지막 턴 뒤에서 이어 가요. 그 사이 다른 턴이 그 세션에서 돌았어도 이어 가요. 세션이 없어졌거나 다른 세션으로 바뀌었거나 도구가 달라졌으면 그 까닭을 적고 끝나요(`Keeper_receipt_wait_state_laws.Place.resume`). ACP 클라이언트가 옛 세션을 다시 열지 못해도 까닭을 적고 끝나요.
 - **[사실]** 재개 뒤 첫 요청의 입력은 체크포인트와 영수증 carrier 예요. 도는 중 입력은 바뀌지 않아요(부모 RFC 4.2).
 
 ## 7. hard cut
@@ -430,7 +430,7 @@ type viewer =
 ## 10. 확인하지 못한 것
 
 **읽지 않은 코드.**
-- 공식 클라이언트에서 긴 기다림 뒤 벤더 세션 Resume 이 되는지. Muse 와 Antigravity 의 resume 은 읽지 않았어요(6절).
+- 긴 기다림 뒤에 벤더가 옛 세션을 아직 갖고 있는지. 클라이언트마다 재 보지 않았어요(6절).
 - `finish_operation_child` 와 `start_next_turn` 이 `blocked_queued_scopes` 를 읽는 비용. drain 마다 실행 기록 전체를 읽어요(`keeper_chat_operation_store.ml:1731-1753`). 이 설계는 항목 하나를 더할 뿐이라고 보지만 재지 않았어요.
 - #51302 RFC 가 직접 작업을 열어 두는지(9절 6).
 - `rg -c Input_wait` 의 51줄은 줄 수예요. 고쳐야 할 match 갈래의 수가 아니에요.

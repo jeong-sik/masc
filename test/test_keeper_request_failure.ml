@@ -202,6 +202,33 @@ let test_carried_masc_error_stays_a_masc_value () =
     (Krf.of_core_error (Kie.core_error_of_masc_internal_error masc_error)).Krf.cause
 ;;
 
+(* A request that waited ends with the same typed reason whether its stored
+   conversation is refused before the run or by the client. *)
+let test_a_refused_continuation_did_not_load () =
+  let module Refusal = Keeper_official_client_session_refusal in
+  List.iter
+    (fun refusal ->
+       let error = Refusal.core_error refusal in
+       let expected =
+         match refusal with
+         | Refusal.Gate_continuation_unresumable
+         | Refusal.Gate_context_frontier_missing
+         | Refusal.Gate_canonical_context_changed
+         | Refusal.Task_reference_unbound
+         | Refusal.Continuation_on_other_runtime ->
+           Krf.Turn_continuation_unpersisted
+             { stage = Krf.Continuation_load; detail = Refusal.to_string refusal }
+         | Refusal.Claim_held_by_this_process ->
+           Krf.Core (Keeper_request_failure_core.of_core_error error)
+       in
+       Alcotest.check
+         cause_testable
+         (Refusal.code refusal)
+         expected
+         (Krf.of_core_error error).Krf.cause)
+    Refusal.all
+;;
+
 let test_unnamed_agent_core_failure_stays_core () =
   match (Krf.of_core_error (Agent_core.Error.Internal "boom")).Krf.cause with
   | Krf.Core core ->
@@ -630,6 +657,10 @@ let () =
             "a carried MASC error"
             `Quick
             test_carried_masc_error_stays_a_masc_value
+        ; Alcotest.test_case
+            "a client that refuses a waiting request's conversation"
+            `Quick
+            test_a_refused_continuation_did_not_load
         ; Alcotest.test_case
             "an agent-core failure with no arm of its own"
             `Quick

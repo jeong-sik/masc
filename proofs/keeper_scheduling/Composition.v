@@ -5,6 +5,7 @@
     This path assumes a confirmed claim, an injective live token allocator,
     serialized mailbox transitions and the batch freeze contract of Claim. *)
 From Stdlib Require Import List Bool.
+From MascReceiptWaitState Require ReceiptWaitStateLaws.
 From MascChatOperationReducer Require ChatOperationReducerLaws Composition.
 From MascKeeperScheduling Require KeeperSchedulingLaws.
 Import ListNotations.
@@ -177,3 +178,57 @@ Proof.
 Qed.
 End Mapping.
 End Handoff.
+
+(** The intake of an autonomous turn reads the row of a decision, and a waiting
+    chat request reads the same decision from the store. Both ask for the
+    approvals that the request's stored run names. *)
+Module Decision.
+Module W := MascReceiptWaitState.ReceiptWaitStateLaws.Approvals.
+Module L := S.Decision_line.
+Section Reads.
+Context {name kept : Type}.
+Variable same : name -> name -> bool.
+Hypothesis exact : forall a b, same a b = true <-> a = b.
+(** [store]: what the approval store says of one approval. [of_approval]: the
+    approval that an answer belongs to. *)
+Variable store : name -> W.reading kept.
+Variable of_approval : kept -> name.
+Hypothesis own : forall one its,
+  store one = W.Decided its \/ store one = W.Lost its -> of_approval its = one.
+
+Definition shown_run at_stage owed which :=
+  Some (L.asked at_stage (existsb (same which) owed)).
+
+(** What releases a waiting request opens no turn while the request stands in
+    the queue or runs. Once the request is over a turn takes it, unless a person
+    called the request off. *)
+Theorem an_answer_waits_for_its_request at_stage owed its :
+  W.answer (map store owed) = Some its ->
+  L.whose (shown_run at_stage owed (of_approval its)) =
+  match at_stage with
+  | L.Stands | L.Runs => L.Not_yet
+  | L.Ended => L.A_turn
+  | L.Called_off => L.Nobody
+  end.
+Proof.
+  intro Taken.
+  assert (Named : In (of_approval its) owed).
+  { destruct (W.a_lost_approval_answers_last _ _ Taken) as [Read|[Read _]];
+      apply in_map_iff in Read; destruct Read as (one & Says & Owed);
+      rewrite (own one its); auto. }
+  unfold shown_run, L.whose. cbn [L.names L.at_stage].
+  rewrite (proj2 (existsb_exists _ _)); [now destruct at_stage|].
+  exists (of_approval its). split; [exact Named | now apply exact].
+Qed.
+End Reads.
+
+(** The request stopped for the approvals 0 and 1, and 1 is approved. A question
+    that it posted elsewhere is the approval 2, which holds nobody. *)
+Example the_request_and_a_turn_each_get_their_own :
+  let store := fun one => match one with 1 => W.Decided (1, true) | _ => W.Undecided end in
+  W.answer (map store [0; 1]) = Some (1, true) /\
+  L.whose (shown_run Nat.eqb L.Stands [0; 1] 1) = L.Not_yet /\
+  L.whose (shown_run Nat.eqb L.Stands [0; 1] 2) = L.A_turn /\
+  L.whose (shown_run Nat.eqb L.Ended [0; 1] 1) = L.A_turn.
+Proof. repeat split. Qed.
+End Decision.

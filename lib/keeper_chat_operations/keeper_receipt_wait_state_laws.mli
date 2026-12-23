@@ -133,3 +133,48 @@ module Admission :
   val witness :
     ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 option -> 'a1 option -> choice
  end
+
+module Approvals :
+ sig
+  type 'kept reading =
+  | Undecided
+  | Decided of 'kept
+  | Lost of 'kept
+
+  val first_decided : 'a1 reading list -> 'a1 option
+
+  val first_lost : 'a1 reading list -> 'a1 option
+
+  val still_undecided : 'a1 reading list -> bool
+
+  val answer : 'a1 reading list -> 'a1 option
+ end
+
+module Place :
+ sig
+  type 'turn conversation =
+  | No_conversation
+  | Not_settled
+  | Another_conversation
+  | Its_conversation of bool * 'turn
+
+  type rule =
+  | At_its_own_turn
+  | At_the_latest_turn
+
+  type ending =
+  | Conversation_gone
+  | Conversation_not_settled
+  | Conversation_replaced
+  | Conversation_moved_on
+  | Tools_changed
+
+  type 'turn verdict =
+  | Goes_on of 'turn
+  | Ends of ending
+
+  val still_there : ('a1 -> 'a1 -> bool) -> rule -> 'a1 -> 'a1 -> bool
+
+  val resume :
+    ('a1 -> 'a1 -> bool) -> rule -> 'a1 -> 'a1 conversation -> 'a1 verdict
+ end

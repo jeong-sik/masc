@@ -3,6 +3,7 @@ module Semantic = Keeper_semantic_execution
 module Owner = Keeper_owner_registry
 module Checkpoint = Keeper_checkpoint_store
 module Snapshot = Keeper_repetition_snapshot
+module Approvals = Keeper_receipt_wait_state_laws.Approvals
 
 module Native = Keeper_official_client_session_store
 type yield_source =
@@ -10,32 +11,33 @@ type yield_source =
   | Returned_agent_core of Keeper_turn_history.t
   | Returned_official_client of { settled_session : Native.t; frame : Snapshot.t }
 type authority =
-  | Agent_core of {checkpoint:Agent_core.Checkpoint.t; source_reference:Keeper_checkpoint_ref.t}
+  | Agent_core of Agent_core.Checkpoint.t
   | Official_client of Semantic.official_client_checkpoint
 type admission =
   { authority : authority
-  ; mutable transmitted_input : string option
-  ; selected : Semantic.gate_resolution
+  ; mutable transmitted : bool
+  ; obligation : Semantic.gate_obligation
   ; runtime_lane : Keeper_turn_driver.deferred_runtime_lane option
   ; resolution : Keeper_event_queue.hitl_resolution
   }
-let checkpoint value = match value.authority with Agent_core value -> Some value.checkpoint | Official_client _ -> None
+let checkpoint value = match value.authority with Agent_core checkpoint -> Some checkpoint | Official_client _ -> None
 let official_client value = match value.authority with Official_client value -> Some value | Agent_core _ -> None
 let runtime_lane value = value.runtime_lane
 let resolution value = value.resolution
-let source_reference value = match value.authority with Agent_core value -> Some value.source_reference | Official_client _ -> None
 let owner result = Result.map_error Owner.command_error_to_string result
 
+(* [Ok None]: no stored approval answers this request, so nobody can decide
+   it. *)
 let observe ~base_path ~keeper_name (obligation : Semantic.gate_obligation) =
   let* observed = Keeper_approval_queue.observe_waiting_request ~base_path ~id:obligation.approval_id
     |> Result.map_error Keeper_approval_queue_result.storage_error_to_string in
   match observed with
-  | None -> Error "Gate obligation has no durable authority"
+  | None -> Ok None
   | Some observed ->
     let request = observed.waiting_request in
     if request.keeper_name <> keeper_name || request.tool_name <> obligation.tool_name
-       || request.input_hash <> obligation.input_hash then Error "Gate obligation identity changed"
-    else Ok observed
+       || request.input_hash <> obligation.input_hash then Ok None
+    else Ok (Some observed)
 
 let bind ~base_path ~keeper_name approval_id =
   let* observed = Keeper_approval_queue.observe_waiting_request ~base_path ~id:approval_id
@@ -75,7 +77,7 @@ let current_with_original ~config ~operation_id ~session_dir ~session_id (waitin
   let original_checkpoint = Checkpoint.exact_snapshot_checkpoint original in
   let current_checkpoint = Checkpoint.exact_snapshot_checkpoint current in
   if not (List_util.is_prefix ~equal:( = ) original_checkpoint.messages current_checkpoint.messages) then
-    Error "current history no longer retains the exact original Gate input; reconciliation is required"
+    Error "the Keeper's history no longer begins with the messages this request stopped at"
   else
     let* source = Keeper_repetition_scope.load original_checkpoint.context |> Result.map_error Snapshot.error_to_string in
     let* target = Keeper_repetition_scope.load current_checkpoint.context |> Result.map_error Snapshot.error_to_string in
@@ -91,14 +93,18 @@ let resolution_of_observation obligation = function
   | Keeper_approval_queue_rules_types.Decision.Reject detail ->
     {Semantic.obligation; decision=Semantic.Gate_denied detail}
 
+(* A turn that a server stop cut on another client still holds the store's
+   first place. It is closed before the request's own conversation is read. *)
 let validate_native ~base_path ~keeper_name checkpoint =
   let* expected =
-    Native.load_for_runtime
+    Native.load_reconciled_for_runtime
       ~base_path
       ~keeper_name
       ~client_kind:checkpoint.Semantic.client_kind
       ~runtime_id:checkpoint.runtime_id
-    |> Result.map_error Native.read_error_to_string
+      ~current_owner_epoch:(Native.process_epoch ())
+      ~required_at:(Time_compat.now ())
+    |> Result.map_error Agent_core.Error.to_string
   in
   Native.validate_continuation ~checkpoint ~expected ~client_kind:checkpoint.Semantic.client_kind
     ~runtime_id:checkpoint.runtime_id ~tool_surface_sha256:checkpoint.tool_surface_sha256
@@ -152,10 +158,15 @@ let capture_preparation ~source ~config ~operation_id ~session_dir ~session_id (
 
 let prepare_binding ~config ~keeper_name (binding : Semantic.gate_binding) =
   let base_path = config.Workspace.base_path in
+  (* An approval that the request owes already is named by its obligation. Its
+     record is read by the wait, which ends the request when it is lost. *)
   let* obligations = List.fold_left (fun result approval_id ->
     let* obligations = result in
-    let* obligation = bind ~base_path ~keeper_name approval_id in
-    if List.mem obligation obligations then Ok obligations else Ok (obligations @ [obligation]))
+    if List.exists (fun (owed : Semantic.gate_obligation) -> String.equal owed.approval_id approval_id) obligations
+    then Ok obligations
+    else
+      let* obligation = bind ~base_path ~keeper_name approval_id in
+      Ok (obligations @ [obligation]))
     (Ok binding.obligations) binding.approval_ids in
   match Semantic.preparation_checkpoint binding.preparation with
   | Semantic.Official_client checkpoint ->
@@ -215,6 +226,31 @@ let suspend ~source ?runtime_lane ~config ~keeper_name ~operation_id ~session_di
        | Ok _ as confirmed -> confirmed
        | Error diagnostic -> retain_for_reconciliation binding diagnostic)
 
+(* One waiting request. It keeps the answer that [Approvals.answer] takes from
+   its approvals. Whether it can still go on is not asked here: [load] asks, and
+   ends it with a reason when it cannot. *)
+let settle_wait ~base_path ~keeper_name (operation_id, (state : Semantic.gate_wait_state)) =
+  match state.resolution with
+  | Some _ -> []
+  | None ->
+    let read obligation (readings, failures) =
+      match observe ~base_path ~keeper_name obligation with
+      | Error detail -> Approvals.Undecided :: readings, detail :: failures
+      | Ok None ->
+        Approvals.Lost {Semantic.obligation; decision=Semantic.Gate_record_lost} :: readings, failures
+      | Ok (Some observed) ->
+        (match observed.waiting_decision with
+         | None -> Approvals.Undecided :: readings, failures
+         | Some decision ->
+           Approvals.Decided (resolution_of_observation obligation decision) :: readings, failures) in
+    let readings, failures = List.fold_right read state.waiting.obligations ([], []) in
+    match Approvals.answer readings with
+    | None -> failures
+    | Some resolution ->
+      (match Owner.resolve_direct_gate ~base_path ~keeper_name ~operation_id ~resolution with
+       | Ok (_ : Keeper_chat_operation.t) -> failures
+       | Error error -> Owner.command_error_to_string error :: failures)
+
 let reconcile ~config ~(meta : Keeper_meta_contract.keeper_meta) =
   let base_path = config.Workspace.base_path and keeper_name = meta.name in
   let* bindings = Owner.direct_gate_bindings ~base_path ~keeper_name |> owner in
@@ -228,7 +264,7 @@ let reconcile ~config ~(meta : Keeper_meta_contract.keeper_meta) =
     | Ok waiting ->
       let confirm () =
         let* () = match waiting.Semantic.checkpoint with
-          | Semantic.Official_client checkpoint -> validate_native ~base_path ~keeper_name checkpoint
+          | Semantic.Official_client _ -> Ok ()
           | Semantic.Agent_core reference ->
             let session_dir = Keeper_fs.keeper_session_dir config (Keeper_id.Trace_id.to_string reference.trace_id) in
             let* bytes = match binding.preparation with
@@ -252,40 +288,39 @@ let reconcile ~config ~(meta : Keeper_meta_contract.keeper_meta) =
          Log.Keeper.warn "Gate source reconciliation remains pending: %s" detail;
          Ok ())) (Ok ()) bindings in
   let* waits = Owner.direct_gate_waits ~base_path ~keeper_name |> owner in
-  let session_id = Keeper_id.Trace_id.to_string meta.runtime.trace_id in
-  List.fold_left (fun result (operation_id, state) ->
-    let* () = result in
-    match state.Semantic.resolution with
-    | Some _ -> Ok ()
-    | None ->
-      let session_dir = Keeper_fs.keeper_session_dir config session_id in
-      let rec first_resolved = function
-        | [] -> Ok ()
-        | obligation :: remaining ->
-          let* observed = observe ~base_path ~keeper_name obligation in
-          match observed.waiting_decision with
-          | None -> first_resolved remaining
-          | Some decision ->
-            let* () = match state.waiting.checkpoint with
-              | Semantic.Agent_core _ -> current_with_original ~config ~operation_id ~session_dir ~session_id state.waiting |> Result.map (fun _ -> ())
-              | Semantic.Official_client checkpoint -> validate_native ~base_path ~keeper_name checkpoint in
-            Owner.resolve_direct_gate ~base_path ~keeper_name ~operation_id
-              ~resolution:(resolution_of_observation obligation decision) |> owner |> Result.map (fun _ -> ()) in
-      first_resolved state.waiting.obligations) (Ok ()) waits
+  match List.concat_map (settle_wait ~base_path ~keeper_name) waits with
+  | [] -> Ok ()
+  | (_ :: _) as failures -> Error (String.concat "; " failures)
 
-let denial_input (selected : Semantic.gate_resolution) =
-  match selected.decision with
-  | Semantic.Gate_approved -> Error "approval requires durable replay evidence"
-  | Semantic.Gate_denied detail ->
-    let encoded = Yojson.Safe.to_string (`Assoc ["approval_id", `String selected.obligation.approval_id;
-      "tool_name", `String selected.obligation.tool_name; "input_hash", `String selected.obligation.input_hash;
-      "denied", `String detail]) in
-    let evidence_fingerprint = Agent_core_sha256.(digest_string encoded |> to_hex) in
-    let* identity = Keeper_approval_input_admission.identity
-      ~approval_id:selected.obligation.approval_id ~evidence_fingerprint
-      |> Result.map_error Keeper_approval_input_admission.error_to_string in
-    Ok (identity, Agent_core.Types.make_message ~origin:Recovery_instruction ~role:User
-      [Text ("Gate request " ^ selected.obligation.approval_id ^ " was denied: " ^ detail)])
+let decision_input ~(obligation : Semantic.gate_obligation) ~decided content =
+  let encoded = Yojson.Safe.to_string (`Assoc ["approval_id", `String obligation.approval_id;
+    "tool_name", `String obligation.tool_name; "input_hash", `String obligation.input_hash;
+    decided]) in
+  let evidence_fingerprint = Agent_core_sha256.(digest_string encoded |> to_hex) in
+  let* identity = Keeper_approval_input_admission.identity
+    ~approval_id:obligation.approval_id ~evidence_fingerprint
+    |> Result.map_error Keeper_approval_input_admission.error_to_string in
+  Ok (identity, Agent_core.Types.make_message ~origin:Recovery_instruction ~role:User content)
+
+(* What the checkpoint of an Agent Core run keeps for the model when the host
+   has no outcome to put there: a denial, and the approval of a call that the
+   host does not make, so that the model makes it again. *)
+let told_input ~base_path ~(obligation : Semantic.gate_obligation)
+    (resolution : Keeper_event_queue.hitl_resolution) =
+  match resolution.decision, Keeper_gate.replayable_operation obligation.tool_name with
+  | Keeper_event_queue.Hitl_approved, Some _ -> Ok None
+  | Keeper_event_queue.Hitl_approved, None ->
+    let told = Keeper_gate_replay.user_message_with_hitl_resolution ~base_path ~user_message:"" (Some resolution) in
+    (match told.instruction_resolutions with
+     | [ _ ] ->
+       decision_input ~obligation ~decided:("approved", `Bool true) told.resolution_blocks
+       |> Result.map Option.some
+     | [] | _ :: _ :: _ ->
+       Error "the approval this request waited for can no longer be used")
+  | Keeper_event_queue.Hitl_rejected detail, (Some _ | None) ->
+    decision_input ~obligation ~decided:("denied", `String detail)
+      [Agent_core.Types.Text ("Gate request " ^ obligation.approval_id ^ " was denied: " ^ detail)]
+    |> Result.map Option.some
 
 (* A Gate can wait across an assignment change, including removal of its
    old lane. Resolve the Keeper's current route before installing a checkpoint
@@ -319,62 +354,142 @@ module For_testing = struct
   let resume_runtime_lane = resume_runtime_lane
 end
 
-let load_ready ~config ~(meta : Keeper_meta_contract.keeper_meta) ~operation_id ~session_dir =
+(* The stored approval behind the decision that the request goes on with. An
+   error ends the request, and the person who sent it reads why. *)
+let decided ~base_path ~keeper_name (selected : Semantic.gate_resolution) =
+  let obligation = selected.obligation in
+  let* observed = observe ~base_path ~keeper_name obligation in
+  match observed with
+  | None ->
+    Error "the approval this request waited for is no longer stored, so nobody can decide it"
+  | Some observed ->
+    match observed.waiting_decision with
+    | Some decision when resolution_of_observation obligation decision = selected ->
+      Ok {Keeper_event_queue.approval_id=obligation.approval_id;
+          decision=Keeper_approval_queue_delivery.hitl_resolution_decision_of_approval_decision decision;
+          channel=observed.waiting_request.continuation_channel}
+    | Some _ | None ->
+      Error "the stored approval no longer says what this request was released with"
+
+(* Why a request does not go on, and who does. A decision that can still be
+   used is left on its queue row, and the Keeper's next turn takes it from
+   there ([Keeper_heartbeat_stimulus_intake.row_owner]). *)
+type not_resumed =
+  | Decision_unusable of string
+  | Request_ended of string
+
+let not_resumed_to_string = function
+  | Decision_unusable why -> why ^ ". Send the request again."
+  | Request_ended why ->
+    why ^ ". The Keeper goes on with the decision in its next turn, so there is no need to \
+           send the request again."
+
+let resume ~config ~(meta : Keeper_meta_contract.keeper_meta) ~operation_id ~session_dir
+    ~(waiting : Semantic.gate_wait) (selected : Semantic.gate_resolution) =
   let base_path = config.Workspace.base_path and keeper_name = meta.name in
-  let* state = Owner.direct_gate_state ~base_path ~keeper_name ~operation_id |> owner in
+  let obligation = selected.obligation in
+  let unusable result = Result.map_error (fun why -> Decision_unusable why) result
+  and ended result = Result.map_error (fun why -> Request_ended why) result in
+  let* resolution = decided ~base_path ~keeper_name selected |> unusable in
+  let session_id = Keeper_id.Trace_id.to_string meta.runtime.trace_id in
+  let* authority, runtime_lane = match waiting.checkpoint with
+    | Semantic.Official_client checkpoint ->
+      let* () = validate_native ~base_path ~keeper_name checkpoint |> ended in
+      Ok (Official_client checkpoint, None)
+    | Semantic.Agent_core _ ->
+      let* source, checkpoint =
+        current_with_original ~config ~operation_id ~session_dir ~session_id waiting |> ended in
+      let* runtime_lane = match waiting.runtime_retry with
+        | None -> Ok None
+        | Some retry -> resume_runtime_lane ~keeper_name retry |> Result.map Option.some |> ended in
+      let* () = Checkpoint.save_agent_core_if_source ~keeper_name ~session_dir
+          ~expected_source_ref:(Checkpoint.exact_snapshot_reference source)
+          ~boundary:Agent_core.Checkpoint_objects.Turn_continues checkpoint
+        |> Checkpoint.require_confirmed_installation
+        |> Result.map ignore
+        |> Result.map_error (fun _ ->
+             Request_ended "current-history Gate admission is not durably confirmed") in
+      let* told = told_input ~base_path ~obligation resolution |> unusable in
+      let* checkpoint = match told with
+        | None -> Ok checkpoint
+        | Some (identity, message) ->
+          Keeper_approval_input_checkpoint.admit ~keeper_name ~session_dir ~identity ~message
+            (Keeper_turn_history.Full checkpoint) |> ended in
+      Ok (Agent_core checkpoint, runtime_lane) in
+  let* () = Owner.resume_direct_gate ~base_path ~keeper_name ~operation_id ~waiting ~resolution:selected
+    |> owner |> ended in
+  Ok {authority; transmitted=false; obligation; resolution; runtime_lane}
+
+let load ~config ~(meta : Keeper_meta_contract.keeper_meta) ~operation_id ~session_dir =
+  let* state = Owner.direct_gate_state ~base_path:config.Workspace.base_path ~keeper_name:meta.name
+      ~operation_id |> owner in
   match state with
   | None -> Ok None
   | Some {resolution=None; _} -> Error "unresolved Gate operation was claimed"
   | Some {waiting; resolution=Some selected} ->
-    let* observed = observe ~base_path ~keeper_name selected.obligation in
-    let* () = match observed.waiting_decision with
-      | Some decision when resolution_of_observation selected.obligation decision = selected -> Ok ()
-      | Some _ | None -> Error "durable Gate resolution changed before resume" in
-    let session_id = Keeper_id.Trace_id.to_string meta.runtime.trace_id in
-    let* authority, runtime_lane = match waiting.checkpoint with
-    | Semantic.Official_client checkpoint ->
-      let* () = validate_native ~base_path ~keeper_name checkpoint in
-      Ok (Official_client checkpoint, None)
-    | Semantic.Agent_core reference ->
-    let* source, checkpoint = current_with_original ~config ~operation_id ~session_dir ~session_id waiting in
-    let* runtime_lane = match waiting.runtime_retry with
-      | None -> Ok None
-      | Some retry -> resume_runtime_lane ~keeper_name retry |> Result.map Option.some in
-    let* () = Checkpoint.save_agent_core_if_source ~keeper_name ~session_dir
-        ~expected_source_ref:(Checkpoint.exact_snapshot_reference source)
-        ~boundary:Agent_core.Checkpoint_objects.Turn_continues checkpoint
-      |> Checkpoint.require_confirmed_installation
-      |> Result.map ignore
-      |> Result.map_error (fun _ -> "current-history Gate admission is not durably confirmed") in
-    let* checkpoint = match selected.decision with
-      | Semantic.Gate_approved -> Ok checkpoint
-      | Semantic.Gate_denied _ ->
-        let* identity, message = denial_input selected in
-        Keeper_approval_input_checkpoint.admit ~keeper_name ~session_dir ~identity ~message
-          (Keeper_turn_history.Full checkpoint) in
-    Ok (Agent_core {checkpoint; source_reference=reference}, runtime_lane) in
-    let* () = Owner.resume_direct_gate ~base_path ~keeper_name ~operation_id ~waiting ~resolution:selected |> owner in
-    let resolution =
-      {Keeper_event_queue.approval_id=selected.obligation.approval_id;
-       decision=(match selected.decision with Semantic.Gate_approved -> Keeper_event_queue.Hitl_approved
-         | Semantic.Gate_denied detail -> Keeper_event_queue.Hitl_rejected detail);
-       channel=observed.waiting_request.continuation_channel} in
-    Ok (Some {authority; transmitted_input=None; selected; resolution; runtime_lane})
+    resume ~config ~meta ~operation_id ~session_dir ~waiting selected
+    |> Result.map Option.some
+    |> Result.map_error not_resumed_to_string
+
+(* Only the approval of a call that the model makes itself is still owed while
+   the run goes on. That call may be made already, so an error here does not
+   tell the person to send the request again. *)
+let reload ~config ~keeper_name ~operation_id ~checkpoint =
+  let base_path = config.Workspace.base_path in
+  let* resumed = Owner.direct_gate_resumed ~base_path ~keeper_name ~operation_id |> owner in
+  match resumed with
+  | None -> Ok None
+  | Some selected ->
+    let* resolution = decided ~base_path ~keeper_name selected
+      |> Result.map_error (fun why ->
+        why ^ ". The server stopped while the request was running. Check what it did before you send it again.") in
+    Ok (Some {authority=Agent_core checkpoint; transmitted=true; obligation=selected.obligation;
+              resolution; runtime_lane=None})
+
+(* The request has its decision. The intake of a turn reads that from the
+   approval's continuation slot, so the slot is settled before the request
+   stops naming the approval: one of the two says at every moment whose
+   decision it is. *)
+let received ~config ~keeper_name ~operation_id admission =
+  let base_path = config.Workspace.base_path and resolution = admission.resolution in
+  let* slot =
+    (* The model read the decision itself, so no outcome of the host is asked
+       for. *)
+    if admission.transmitted
+    then Keeper_approval_queue.record_native_continuation_delivery ~base_path ~keeper_name ~resolution
+    else Keeper_approval_queue.ensure_settled_continuation_chat_projection ~base_path ~keeper_name ~resolution in
+  match slot with
+  | Keeper_approval_queue.Continuation_projection_not_ready ->
+    Error "the approved call has no recorded outcome, so this request cannot say that it received one"
+  | Keeper_approval_queue.Continuation_projection_recorded ->
+    Owner.discharge_direct_gate ~base_path ~keeper_name ~operation_id
+      ~obligation:admission.obligation |> owner
 
 let discharge ~config ~keeper_name ~operation_id ~user_message ~checkpoint admission =
-  let* identity, message = match admission.selected.decision with
-    | Semantic.Gate_denied _ -> denial_input admission.selected
-    | Semantic.Gate_approved ->
+  if admission.transmitted then Ok ()
+  else
+  let base_path = config.Workspace.base_path and resolution = admission.resolution in
+  let* told = told_input ~base_path ~obligation:admission.obligation resolution in
+  let* identity, message = match told with
+    | Some input -> Ok input
+    | None ->
       let model_message = Keeper_gate_replay.user_message_with_hitl_resolution
-        ~base_path:config.Workspace.base_path ~user_message (Some admission.resolution) in
+        ~base_path ~user_message (Some resolution) in
       (match model_message.replay_evidence with
        | [ evidence ] -> Keeper_gate_replay.approval_input evidence
            |> Result.map_error Keeper_approval_input_admission.error_to_string
        | [] | _ :: _ :: _ -> Error "direct Gate replay requires its own exact evidence") in
   if not (Keeper_approval_input_admission.contains ~identity ~message checkpoint.Agent_core.Checkpoint.messages)
   then Error "Gate evidence is not present in the admitted checkpoint"
-  else Owner.discharge_direct_gate ~base_path:config.Workspace.base_path ~keeper_name ~operation_id
-    ~obligation:admission.selected.obligation |> owner
+  else match resolution.decision, told with
+    | Keeper_event_queue.Hitl_approved, Some _ ->
+      (* The model still has to make the call, and settling the slot would
+         close the approval that lets it. [complete_native] settles it. *)
+      admission.transmitted <- true;
+      Ok ()
+    | Keeper_event_queue.Hitl_approved, None
+    | Keeper_event_queue.Hitl_rejected _, (Some _ | None) ->
+      received ~config ~keeper_name ~operation_id admission
 
 let observe_native_input ?blocks ~(prepared : Keeper_gate_replay.model_message) ~config ~user_message admission ~transmitted =
   match admission.authority with
@@ -388,19 +503,19 @@ let observe_native_input ?blocks ~(prepared : Keeper_gate_replay.model_message) 
       then Ok ()
       else Error "native Gate input must contain only its admitted resolution"
     in
-    let* () = match admission.selected.decision, prepared.replay_evidence, expected.replay_evidence with
-      | Semantic.Gate_approved, [ prepared ], [ durable ] ->
+    let* () = match admission.resolution.decision, prepared.replay_evidence, expected.replay_evidence with
+      | Keeper_event_queue.Hitl_approved, [ prepared ], [ durable ] ->
         let input_identity evidence = Keeper_gate_replay.approval_input evidence
           |> Result.map fst |> Result.map_error Keeper_approval_input_admission.error_to_string in
         let* prepared_identity = input_identity prepared in
         let* durable_identity = input_identity durable in
         if prepared_identity <> durable_identity then Error "native Gate input does not identify the durable replay receipt"
         else Ok ()
-      | (Semantic.Gate_denied _ | Semantic.Gate_approved), [], [] ->
+      | (Keeper_event_queue.Hitl_rejected _ | Keeper_event_queue.Hitl_approved), [], [] ->
         if prepared.instruction_resolutions = [ admission.resolution ]
            && expected.instruction_resolutions = [ admission.resolution ] then Ok ()
         else Error "native Gate input does not identify the admitted resolution instruction"
-      | (Semantic.Gate_approved | Semantic.Gate_denied _), _, _ ->
+      | (Keeper_event_queue.Hitl_approved | Keeper_event_queue.Hitl_rejected _), _, _ ->
         Error "native Gate input has no matching durable resolution evidence" in
     (* Structured input already holds the original, so it must end with
        exactly the prepared resolution blocks rather than the whole text. *)
@@ -411,37 +526,17 @@ let observe_native_input ?blocks ~(prepared : Keeper_gate_replay.model_message) 
         extra >= 0
         && List.filteri (fun index _ -> index >= extra) blocks = prepared.resolution_blocks in
     if not evidence_present then Error "native Gate transmitted input differs from its replay evidence"
-    else (admission.transmitted_input <- Some transmitted; Ok ())
+    else (admission.transmitted <- true; Ok ())
 
 let complete_native ~config ~keeper_name ~operation_id admission =
-  match admission.authority with
-  | Agent_core _ -> Ok ()
-  | Official_client checkpoint ->
-    let* () = match admission.transmitted_input with
-      | Some _ -> Ok ()
-      | None -> Error "native Gate continuation has no transmitted-input receipt" in
+  match admission.authority, admission.transmitted with
+  | Agent_core _, false -> Ok ()
+  | Agent_core _, true -> received ~config ~keeper_name ~operation_id admission
+  | Official_client _, false -> Error "native Gate continuation has no transmitted-input receipt"
+  | Official_client checkpoint, true ->
     let* expected = Native.load ~base_path:config.Workspace.base_path ~keeper_name |> Result.map_error Native.read_error_to_string in
     let* () = Native.validate_completed_continuation ~checkpoint ~expected in
-    Owner.discharge_direct_gate ~base_path:config.Workspace.base_path ~keeper_name ~operation_id
-      ~obligation:admission.selected.obligation |> owner
-
-let load ~config ~meta ~operation_id ~session_dir =
-  match load_ready ~config ~meta ~operation_id ~session_dir with
-  | Ok _ as ready -> ready
-  | Error detail ->
-    let base_path = config.Workspace.base_path in
-    let keeper_name = meta.Keeper_meta_contract.name in
-    let* state = Owner.direct_gate_state ~base_path ~keeper_name ~operation_id |> owner in
-    (match state with
-     | None -> Error detail
-     | Some state ->
-       let* operation = Owner.exact_operation ~base_path ~keeper_name operation_id |> owner in
-       match operation with
-       | None -> Error "Gate operation disappeared during admission"
-       | Some operation ->
-         let* _ = Owner.defer_direct_gate ~base_path ~keeper_name ~operation_id
-           ~execution_digest:operation.execution_digest ~waiting:state.waiting |> owner in
-         Error detail)
+    received ~config ~keeper_name ~operation_id admission
 
 type pending = Bound_checkpoint of Keeper_checkpoint_ref.t | Bound_official_client of Semantic.official_client_checkpoint | Checkpoint_reconciliation
   | Input_wait of Semantic.input_wait
@@ -479,18 +574,6 @@ let pending ~base_path ~keeper_name ~operation_id =
         | Some {Keeper_chat_operation.state=(Keeper_chat_operation.Running _ | Keeper_chat_operation.Succeeded _
             | Keeper_chat_operation.Failed _ | Keeper_chat_operation.Cancelled _); _}
         | None -> Ok None
-
-let record_completed ~config ~keeper_name admission =
-  match admission.authority, admission.transmitted_input with
-  | Official_client checkpoint, Some _ ->
-    let* expected = Native.load ~base_path:config.Workspace.base_path ~keeper_name |> Result.map_error Native.read_error_to_string in
-    let* () = Native.validate_completed_continuation ~checkpoint ~expected in
-    Keeper_approval_queue.record_native_continuation_delivery
-      ~base_path:config.Workspace.base_path ~keeper_name ~resolution:admission.resolution
-  | Official_client _, None -> Ok Keeper_approval_queue.Continuation_projection_not_ready
-  | Agent_core _, _ ->
-    Keeper_approval_queue.ensure_settled_continuation_chat_projection
-      ~base_path:config.Workspace.base_path ~keeper_name ~resolution:admission.resolution
 
 (* The durable session is the evidence: the adapter records
    [Vendor_session_full] only for the continuation's own resume, and only the
@@ -552,33 +635,27 @@ let session_full_cause ~(checkpoint : Semantic.official_client_checkpoint) ~appr
    and the failed Resume left that session unsettled, which
    [Native.validate_continuation] refuses. So the operation ends here, and it
    ends with what happened: the full session when the record says this Gate's
-   own resume found it full, and otherwise the run's own failure. *)
-let failed_run_end ~config ~keeper_name ~run_failure admission =
+   own resume found it full, and otherwise the run's own failure.
+
+   An Agent Core run that failed while the request still names its decided
+   approval ends the operation too. A wait for that approval is over at once,
+   so it would only bring the operation back here. *)
+let failed_run_end ~config ~keeper_name ~operation_id ~run_failure admission =
   match admission.authority with
-  | Agent_core _ -> Ok None
+  | Agent_core _ ->
+    let* owed = Owner.direct_gate_obligations ~base_path:config.Workspace.base_path ~keeper_name ~operation_id |> owner in
+    Ok (if List.mem admission.obligation owed then Some run_failure else None)
   | Official_client checkpoint ->
     let* expected = Native.load ~base_path:config.Workspace.base_path ~keeper_name |> Result.map_error Native.read_error_to_string in
     match session_full_cause ~checkpoint
-        ~approval_id:admission.selected.obligation.approval_id expected with
+        ~approval_id:admission.obligation.approval_id expected with
     | Some full -> Ok (Some full)
     | None -> Ok (Some run_failure)
 
 let finish_run ~config ~keeper_name ~operation_id admission run_result =
-  match admission.authority, run_result with
-  | Agent_core _, Error _ -> run_result
-  | ((Agent_core _ | Official_client _), Ok _) | (Official_client _, Error _) ->
-    match complete_native ~config ~keeper_name ~operation_id admission with
-    | Error detail ->
-      (match run_result with
-       | Ok _ -> Error (Agent_core.Error.Internal detail)
-       | Error _ ->
-         Log.Keeper.warn "direct Gate input remains unsettled after runtime failure: %s" detail;
-         run_result)
-    | Ok () ->
-      (match record_completed ~config ~keeper_name admission with
-       | Ok Keeper_approval_queue.Continuation_projection_recorded -> ()
-       | Ok Keeper_approval_queue.Continuation_projection_not_ready ->
-         Log.Keeper.warn "settled direct Gate input has no completed resolution projection"
-       | Error detail ->
-         Log.Keeper.warn "direct Gate continuation settlement remains pending: %s" detail);
-      run_result
+  match complete_native ~config ~keeper_name ~operation_id admission, run_result with
+  | Ok (), (Ok _ | Error _) -> run_result
+  | Error detail, Ok _ -> Error (Agent_core.Error.Internal detail)
+  | Error detail, Error _ ->
+    Log.Keeper.warn "direct Gate input remains unsettled after runtime failure: %s" detail;
+    run_result

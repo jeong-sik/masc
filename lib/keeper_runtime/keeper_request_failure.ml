@@ -174,6 +174,8 @@ type t = { cause : cause }
 (* Projection from agent-core                                          *)
 (* ------------------------------------------------------------------ *)
 
+module Session_refusal = Keeper_official_client_session_refusal
+
 (* Every agent-core error [cause_of_core_error] has no named arm for. A MASC
    error travels agent-core's carrier, so it is lifted back to the value it
    is before the residual projection sees it. *)
@@ -202,7 +204,19 @@ let unnamed_core_cause error =
         | None ->
           (match Keeper_internal_error.classify_masc_internal_error error with
            | Some masc_error -> Masc masc_error
-           | None -> Core (Keeper_request_failure_core.of_core_error error))))
+           | None ->
+             (match Session_refusal.of_core_error error with
+              (* The request waited, and its conversation cannot go on. *)
+              | Some
+                  (( Session_refusal.Gate_continuation_unresumable
+                   | Session_refusal.Gate_context_frontier_missing
+                   | Session_refusal.Gate_canonical_context_changed
+                   | Session_refusal.Task_reference_unbound
+                   | Session_refusal.Continuation_on_other_runtime ) as refusal) ->
+                Turn_continuation_unpersisted
+                  { stage = Continuation_load; detail = Session_refusal.to_string refusal }
+              | Some Session_refusal.Claim_held_by_this_process
+              | None -> Core (Keeper_request_failure_core.of_core_error error)))))
 ;;
 
 let cause_of_core_error (error : Agent_core.Error.t) =

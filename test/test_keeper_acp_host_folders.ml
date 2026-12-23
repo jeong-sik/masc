@@ -99,16 +99,17 @@ for line in sys.stdin:
         break
     if scenario == "fork" and method in ("initialize", "session/new", "session/prompt"):
         stamp(method)
-    if scenario == "recover":
+    if scenario in ("recover", "resume"):
         if method in ("initialize", "session/resume", "session/load", "session/new", "session/prompt"):
             stamp(method)
+    if scenario == "recover":
         if method in ("session/resume", "session/load"):
             recovering = True
             send({"jsonrpc": "2.0", "id": req_id,
                   "error": {"code": 429, "message": "rate limit exceeded"}})
             continue
     if method == "initialize":
-        caps = {"loadSession": True, "sessionCapabilities": {"resume": {}}} if scenario == "recover" else {}
+        caps = {"loadSession": True, "sessionCapabilities": {"resume": {}}} if scenario in ("recover", "resume") else {}
         send({"jsonrpc": "2.0", "id": req_id, "result": {
             "protocolVersion": 1, "agentCapabilities": caps}})
     elif method == "session/new":
@@ -125,6 +126,9 @@ for line in sys.stdin:
             muse_journal(session).close()
         send({"jsonrpc": "2.0", "id": req_id, "result": {
             "sessionId": session, "configOptions": []}})
+    elif method == "session/resume":
+        session = msg["params"]["sessionId"]
+        send({"jsonrpc": "2.0", "id": req_id, "result": {"configOptions": []}})
     elif method == "session/prompt":
         with open(cwd_marker + ".prompts", "a") as prompts:
             prompts.write(json.dumps(msg["params"]["prompt"]) + "\n")
@@ -257,6 +261,7 @@ let run_turn ?(driver = Runtime_acp_client.Antigravity) ?effort
       ?input_source ?on_guidance_prepared ?hooks ?on_memory_capacity_refusal ?fork_history
       ?(on_transmitted_model_input=ignore)
       ?(tools = []) ?on_official_client_tool_boundary
+      ?official_client_continuation ?official_task_reference
       ?(initial_messages = []) ?librarian_front ?on_carried_front ?on_model_input_window_observation
       ~env ~base_path ~keeper_name ~script ~cwd_marker ~lock ?posture host_switch =
   let config : Runtime_execution.acp_client =
@@ -295,6 +300,7 @@ let run_turn ?(driver = Runtime_acp_client.Antigravity) ?effort
         ~input_source:(Option.value input_source
            ~default:(Keeper_request_source.Keeper_history { trace_id = keeper_name }))
         ?on_guidance_prepared ?on_memory_capacity_refusal ?fork_history
+        ?official_client_continuation ?official_task_reference
         ~media_store:(Tool_blob_media_store.of_base_path ~base_path)
         ~turn_start:(Keeper_carried_front.Turn_boundary { end_atom = 0 })
         ~history_front:Keeper_turn_history.starts_whole
@@ -1033,6 +1039,67 @@ let test_a_sessionless_run_continues_no_session host_switch () =
         (List.mem "session/resume" (calls expect_answer))))
 ;;
 
+(* A chat request that waited goes on in the session that holds its
+   conversation. The turn's own prompt is a host cue, so the agent gets what
+   the person asked in front of it. *)
+let test_a_continuation_carries_its_request host_switch () =
+  let keeper_name = "continue-" ^ host_switch_name host_switch in
+  let require = function Ok value -> value | Error detail -> fail detail in
+  let asked = "Compare the two reports." in
+  with_keeper keeper_name (fun ~config_dir:_ ~base_path ~script ~cwd_marker ->
+    Eio_main.run (fun env ->
+      let run ?official_client_continuation ?official_task_reference check_attempt =
+        let closed =
+          run_turn ~env ~base_path ~keeper_name ~script ~cwd_marker ~lock:false
+            ~posture:Runtime_native_tools.Native_none ~scenario:"resume"
+            ?official_client_continuation ?official_task_reference ~check_attempt host_switch
+        in
+        check string "evicted between turns" "closed" (outcome_label closed)
+      in
+      let settled : Keeper_official_client_session_store.t option ref = ref None in
+      run (fun outcome ->
+        expect_answer outcome;
+        settled := outcome.settled_session);
+      let operation_id =
+        Keeper_chat_operation.Operation_id.of_string "acp-continuation" |> require in
+      let frame =
+        match
+          Keeper_semantic_execution.create
+            ~id:(Keeper_execution_scope_id.direct_operation operation_id)
+            ~input:(`String asked) ~sources:[] ~now:1.
+        with
+        | Ok execution -> execution.frame
+        | Error error -> fail (Keeper_semantic_execution.error_to_string error)
+      in
+      let original_turn : Keeper_semantic_execution.official_client_checkpoint =
+        match !settled with
+        | Some
+            { phase = Settled { session_id; turn_id }
+            ; client_kind
+            ; runtime_id
+            ; tool_surface_sha256
+            ; _
+            } -> { client_kind; runtime_id; session_id; turn_id; tool_surface_sha256; frame }
+        | Some _ | None -> fail "the first turn settled no session"
+      in
+      Unix.unlink (cwd_marker ^ ".events");
+      run ~official_client_continuation:original_turn
+        ~official_task_reference:
+          (Keeper_official_task_reference.create ~operation_id ~message:asked ~original_turn)
+        (fun outcome ->
+           expect_answer outcome;
+           check (option bool) "the request went on in its session" (Some true)
+             (Result.get_ok outcome.result).session_resumed);
+      check (list string) "no new session was opened"
+        [ "initialize"; "session/resume"; "session/prompt" ]
+        (List.map fst (events cwd_marker));
+      match In_channel.with_open_bin (cwd_marker ^ ".prompts") In_channel.input_lines with
+      | [ (_ : string); continued ] ->
+        check bool "the agent was given what the person asked" true
+          (String_util.contains_substring continued asked)
+      | prompts -> failf "expected two prompts, got %d" (List.length prompts)))
+;;
+
 (* A deferred tool stops the host. The agent settles its prompt with a
    429 only when it sees the cancel notification. The selected result
    and its timestamp must both belong to the stop. *)
@@ -1284,6 +1351,8 @@ let () =
                 (test_host_recheck host_switch ~before_first:false)
             ; test_case "fresh prompt replaces resume and load errors" `Quick
                 (test_recovered_session host_switch)
+            ; test_case "a continuation carries what the person asked" `Quick
+                (test_a_continuation_carries_its_request host_switch)
             ] ))
        [ Root_switch; Turn_switch ]
      @ [ "declared folders"

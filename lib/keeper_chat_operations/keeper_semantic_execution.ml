@@ -158,7 +158,7 @@ let gate_binding ~(preparation : gate_preparation) ~approval_ids ~obligations ~r
      || not (List.for_all (fun (row : gate_obligation) -> List.mem row.approval_id approval_ids) obligations)
   then Error "invalid unresolved Gate identities"
   else Ok {approval_ids; obligations; runtime_suffix; unconfirmed_wait=None; preparation}
-type gate_decision = Gate_approved | Gate_denied of string
+type gate_decision = Gate_approved | Gate_denied of string | Gate_record_lost
 type gate_resolution = { obligation : gate_obligation; decision : gate_decision }
 type gate_wait_state = { waiting : gate_wait; resolution : gate_resolution option }
 let equal_gate_wait (left : gate_wait) (right : gate_wait) = equal_gate_checkpoint left.checkpoint right.checkpoint
@@ -400,10 +400,11 @@ let gate_preparation_heads execution = match execution.phase with
      | Gate_binding {preparation = Prepared_agent_core {reference; canonical_checkpoint_bytes}; _} ->
        [reference, canonical_checkpoint_bytes]
      | Gate_binding {preparation = Prepared_official_client _; _} -> [])
-(* Approval ids an unsettled execution may still read from the Gate store: a
-   wait observes its obligations, a binding observes its approval ids, and a
-   resuming wait still carries the obligation it resumed with, and an
-   obligation stays on the execution until its evidence is discharged. *)
+(* Approval ids an execution names. An unsettled one may still read them from
+   the Gate store: a wait observes its obligations, a binding observes its
+   approval ids, and a resuming wait still carries the obligation it resumed
+   with. An obligation stays on the execution until its evidence is discharged,
+   so one that failed or was cancelled before that keeps it. *)
 let gate_approval_ids execution =
   let of_obligations = List.map (fun (obligation : gate_obligation) -> obligation.approval_id) in
   let of_wait (waiting : gate_wait) = of_obligations waiting.obligations in
@@ -860,15 +861,13 @@ let apply ~now action current =
                 && List.for_all (fun prior -> List.mem prior waiting.obligations) current.gate_obligations
              then unchanged (Recovering {origin=Gate_wait {waiting; resolution=None}; diagnostic="waiting for durable Gate resolution"})
              else reject ()
-           | Recovering {origin=Gate_wait state; _} when equal_gate_wait state.waiting waiting ->
-             unchanged (Recovering {origin=Gate_wait {waiting; resolution=None}; diagnostic="Gate admission requires reconciliation"})
            | Recovering {origin=(Gate_binding _ | Input_wait _ | Gate_wait _ | Runtime_retry _ | Checkpointed _ | Official_checkpointed _ | Unconfirmed_sources
                | Confirmed_undispatched | Input_restart _ | Interrupted_execution); _}
            | Preparing | Ready | Preparation_wait _ | Suspended _ | Settled _ -> reject ())
       | Resolve_gate resolution ->
           (match current.phase with
            | Recovering {origin=Gate_wait state; _} ->
-             let valid_decision = match resolution.decision with Gate_approved -> true
+             let valid_decision = match resolution.decision with Gate_approved | Gate_record_lost -> true
                | Gate_denied detail -> String.trim detail <> "" in
              if not valid_decision || not (List.mem resolution.obligation state.waiting.obligations) then reject ()
              else (match state.resolution with
@@ -961,7 +960,7 @@ let apply ~now action current =
       | Suspend_gate_reconciliation (binding, _) -> binding.obligations
       | Suspend_gate waiting | Reconcile_gate_binding (_, waiting) -> waiting.obligations
       | Discharge_gate obligation -> List.filter (fun current -> current <> obligation) current.gate_obligations
-      | Settle _ -> []
+      | Settle _
       | Enter_official_checkpoint | Wait_preparation _ | Retry_preparation _ | Confirm_sources | Begin_execution | Resume_checkpoint _
       | Resume_official_checkpoint _ | Suspend_official_checkpoint _
       | Require_reconciliation _ | Suspend _ | Suspend_input _ | Prepare_input_response _ | Resolve_input _ | Advance_input_branch _ | Suspend_runtime_retry _
@@ -1083,7 +1082,8 @@ let gate_binding_json binding = `Assoc ([
   (match binding.unconfirmed_wait with None -> [] | Some waiting -> ["unconfirmed_wait", gate_wait_json waiting]))
 let gate_resolution_json value = `Assoc ["obligation", gate_obligation_json value.obligation;
   "decision", (match value.decision with Gate_approved -> `Assoc ["kind", `String "approved"]
-    | Gate_denied detail -> `Assoc ["kind", `String "denied"; "detail", `String detail])]
+    | Gate_denied detail -> `Assoc ["kind", `String "denied"; "detail", `String detail]
+    | Gate_record_lost -> `Assoc ["kind", `String "record_lost"])]
 let recovery_origin_json = function
   | Official_checkpointed checkpoint -> `Assoc ["kind", `String "official_checkpointed";
       "official_client", official_client_checkpoint_json checkpoint]
@@ -1307,6 +1307,7 @@ let gate_resolution_of_json json =
   let* obligation = gate_obligation_of_json (field "obligation" fields) in
   let* decision = match field "decision" fields with
     | `Assoc [("kind", `String "approved")] -> Ok Gate_approved
+    | `Assoc [("kind", `String "record_lost")] -> Ok Gate_record_lost
     | (`Assoc fields as json) ->
       let* _ = exact ["kind";"detail"] json in
       let* kind = string "kind" fields in

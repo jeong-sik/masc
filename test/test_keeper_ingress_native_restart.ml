@@ -1,7 +1,9 @@
 (* Real Owner -> Keeper_turn -> Keeper_agent_run. The HTTP peer is a provider
    fixture, not the server ingress. The in-process constitution tool performs
    the durable effect; no guest sandbox is acquired. The empty-terminal case
-   additionally follows the same message through durable Owner settlement. *)
+   additionally follows the same message through durable Owner settlement. In
+   the approved case the message stops for a person's review first, and the
+   server stops after the call that the review allowed. *)
 open Alcotest
 open Masc
 module Native = Keeper_direct_native_continuation
@@ -88,10 +90,10 @@ let executable_sha256 () =
       | size -> loop (Agent_core_sha256.feed_bytes context ~off:0 ~len:size buffer) in
     loop Agent_core_sha256.empty)
 
-let emit_evidence ~root ~cut ~executable_sha256 ~article_rows ~target_tool_log_rows =
+let emit_evidence ~root ~case ~executable_sha256 ~article_rows ~target_tool_log_rows =
   let json = `Assoc [
     "evidence", `String "keeper-ingress-native-restart";
-    "case", `String (cut_name cut);
+    "case", `String case;
     "candidate_sha", (match Sys.getenv_opt "GITHUB_SHA" with
       | None -> `Null | Some sha -> `String sha);
     "executable_sha256", `String executable_sha256;
@@ -115,8 +117,9 @@ let response message finish_reason =
 let tool_response id name args = response (`Assoc ["role", `String "assistant"; "content", `Null;
   "tool_calls", `List [`Assoc ["id", `String id; "type", `String "function";
     "function", `Assoc ["name", `String name; "arguments", `String (Yojson.Safe.to_string args)]]]]) "tool_calls"
+let final_text = "The original norm is saved."
 let final_response = response (`Assoc ["role", `String "assistant";
-  "content", `String "The original norm is saved."]) "stop"
+  "content", `String final_text]) "stop"
 
 let target_result = function
   | Agent_core.Types.ToolResult {tool_use_id; _} -> String.equal tool_use_id target_id
@@ -259,7 +262,63 @@ let check_resume_authority ~env ~root binding =
     |> Result.get_ok in
   {original_call=call; canonical_result}
 
-let run_phase ?(empty_terminal = false) ~child ~cut root =
+(* The call that needs a person. The host makes no such call itself, so the
+   model that gets the approval makes it. *)
+let reviewed_call root : Keeper_gate.request =
+  {keeper_name; operation=Keeper_gate.(scoped_review_operation Person_only); call_summary=None;
+   input=`Assoc ["message", `String article_text]; base_path=root; sandbox_profile=None;
+   causal_context=None; task_id=None; continuation_channel=None}
+let authorize ~answer:_ ~approved:_ = Keeper_gate.Eligible
+let approval_path root = Filename.concat root "approval-id"
+
+(* A run that asked for the review ends here: its message is in the history and
+   the operation waits. *)
+let stop_for_review ~config ~session_dir root =
+  let approval_id = match Keeper_gate.decide_review ~authorize (reviewed_call root) with
+    | Ok (Keeper_gate.Deferred {approval_id; _}) -> approval_id
+    | Ok (Keeper_gate.Allow _ | Keeper_gate.Unavailable _) | Error _ -> fail "the call asked for no review" in
+  let saved = Checkpoint.load_agent_core_exact_snapshot ~session_dir ~session_id
+    |> require "saved history" |> Checkpoint.exact_snapshot_checkpoint in
+  let frame = Keeper_repetition_snapshot.admit Keeper_repetition_snapshot.empty
+      (Keeper_repetition_snapshot.Fresh (Keeper_execution_scope_id.direct_operation operation_id))
+    |> require "scope of the operation" in
+  let context = Agent_core.Context.copy saved.Agent_core.Checkpoint.context ~eio:true in
+  Keeper_repetition_scope.save context frame;
+  let stopped = {saved with Agent_core.Checkpoint.context; turn_count=saved.turn_count + 1;
+    messages=saved.messages @
+      [Agent_core.Types.make_message ~metadata:(Keeper_input_speaker.metadata speaker)
+         ~role:Agent_core.Types.User [Agent_core.Types.Text goal];
+       Agent_core.Types.assistant_msg "This call waits for a person."]} in
+  (match Checkpoint.save_agent_core_classified ~session_dir ~history_retained:0
+      ~boundary:Agent_core.Checkpoint_objects.Turn_closes stopped with
+   | Ok (Checkpoint.Saved _) -> ()
+   | Ok (Checkpoint.Stale_noop _) | Error _ -> fail "the history of the stopped run was not saved");
+  check bool "the operation waits for the review" true
+    (Keeper_direct_gate_continuation.suspend
+       ~source:(Ok (Keeper_direct_gate_continuation.Returned_agent_core (Keeper_turn_history.Full stopped)))
+       ~config ~keeper_name ~operation_id ~session_dir ~session_id ~approval_ids:[approval_id] ()
+     |> require "wait for the review");
+  write (approval_path root) approval_id
+
+let approve_review ~config ~meta root =
+  let reviewer ~keeper =
+    check string "the review names the Keeper that asked" keeper_name keeper;
+    Some (Authz_types.User_id.of_string "reviewer" |> require "reviewer") in
+  Keeper_approval_queue.resolve_as_reviewer ~base_path:root ~id:(read (approval_path root))
+      ~decision:Keeper_approval_queue_rules_types.Decision.Approve ~reviewer ()
+    |> require "approve the call" |> ignore;
+  Keeper_direct_gate_continuation.reconcile ~config ~meta |> require "answer the operation"
+
+let make_reviewed_call root =
+  let resolution : Keeper_event_queue.hitl_resolution =
+    {approval_id=read (approval_path root); decision=Keeper_event_queue.Hitl_approved;
+     channel=Keeper_continuation_channel.keeper ~keeper_name |> require "own channel"} in
+  let cycle_grant = Keeper_gate.cycle_grant_of_resolution resolution |> Option.get in
+  match Keeper_gate.decide_review ~cycle_grant ~authorize (reviewed_call root) with
+  | Ok (Keeper_gate.Allow _) -> ()
+  | Ok (Keeper_gate.Deferred _ | Keeper_gate.Unavailable _) | Error _ -> fail "the approved call was refused"
+
+let run_phase ?(empty_terminal = false) ?(approved = false) ~child ~cut root =
   let fresh = child || empty_terminal in
   Eio_main.run @@ fun env -> Eio.Switch.run @@ fun sw ->
   Masc_test_deps.init_eio_clock ~sw env;
@@ -368,11 +427,13 @@ streaming = false
   let meta = Keeper_meta_store.read_meta config keeper_name |> require "load meta" |> Option.get in
   ignore (Keeper_registry.For_testing.register ~base_path:root keeper_name meta);
   Eio.Switch.on_release sw (fun () -> Keeper_registry.For_testing.unregister ~base_path:root keeper_name);
+  if approved then
+    Keeper_approval_queue.install_persistence ~base_path:root |> require "approval store" |> ignore;
   let session_dir = Keeper_fs.keeper_session_dir config session_id in
   Masc_test_deps.with_publication_recovery_registry ~sw ~fs:env#fs ~registry_root:root
   @@ fun publication_registry ->
   let publication_recovery_provider = Masc_test_deps.publication_recovery_provider publication_registry in
-  let completed, resolve_completed = Eio.Promise.create () in
+  let settled = Eio.Stream.create 1 in
   let execute ~sw:turn_sw ~keeper_name:_ ~claim =
     record root "ingress";
     if not fresh && cut = Returned_turn then fail "Owner redispatched a terminal native operation";
@@ -400,6 +461,10 @@ streaming = false
       (match run with
        | Server_keeper_operation_transcript.Reopened (_ : Keeper_native_call.t) -> true
        | First_run | Resumed _ | Restarted _ -> false);
+    if approved && child && not (Sys.file_exists (approval_path root)) then (
+      stop_for_review ~config ~session_dir root;
+      Owner.Operation_deferred)
+    else
     let gate = Keeper_tool_approval_gate.create ~origin:Keeper_tool_approval_gate.Non_slack
         ~registry:(Keeper_tool_approval_registry.create ())
         ~late_approvals:(Keeper_late_approval.create ()) ~publish:(fun _ -> ())
@@ -417,6 +482,7 @@ streaming = false
     let on_tool_result_ready ~tool_call_id ~turn:_ ~planned_index:_ ~execution_id:_ ~is_error:_ =
       if String.equal tool_call_id target_id then (
         record root "ready";
+        if approved then make_reviewed_call root;
         if child && cut = Settled_result then Unix._exit (exit_code cut)) in
     let ctx : _ Keeper_types_profile.context = {config;agent_name="original-owner";sw=turn_sw;
       clock=env#clock;proc_mgr=Some env#process_mgr;net=Some env#net;publication_recovery_provider} in
@@ -440,7 +506,16 @@ streaming = false
     (match dispatched with
      | Keeper_turn.Turn_failed {failure; _} -> fail (Keeper_request_failure.summary failure)
      | Keeper_turn.Turn_settled { result; _ } ->
-       if not (Tool_result.is_success result) then fail (Tool_result.message result));
+       if not (Tool_result.is_success result) then fail (Tool_result.message result);
+       if approved then (
+         check string "the answer of the approved run is kept" final_text
+           Yojson.Safe.Util.(Tool_result.data result |> member "reply" |> to_string);
+         check bool "the operation owes no approval any more" true
+           ((Registry.direct_gate_obligations ~base_path:root ~keeper_name ~operation_id
+             |> require "owed approvals") = []);
+         check bool "the decision is received, so no turn takes it" true
+           (Keeper_approval_queue.continuation_settled_chat_projection_present ~base_path:root ~keeper_name
+              ~approval_id:(read (approval_path root)))));
     check bool "a turn without a writer record starts one midway" true
       (match Keeper_session_record.read_lines writer_record with
        | Ok ((_, Ok Keeper_session_record.Started_midway) :: _) -> true
@@ -496,7 +571,7 @@ streaming = false
   in
   let runner : Keeper_operation_runner.operation_runner = {ready=(fun ~keeper_name:_ -> true);execute;
     on_execution_settled=(fun ~keeper_name:_ ~claimed_operation_id:_ ~operations:_ ~execution ->
-      Eio.Promise.resolve resolve_completed execution); on_interrupted_by_restart = (fun ~keeper_name:_ ~operations:_ -> ()); on_queued_operation_cancelled = (fun ~keeper_name:_ ~operations:_ -> ())} in
+      Eio.Stream.add settled execution); on_interrupted_by_restart = (fun ~keeper_name:_ ~operations:_ -> ()); on_queued_operation_cancelled = (fun ~keeper_name:_ ~operations:_ -> ())} in
   Registry.install_from_store ~sw ~operation_runner:(Some runner) config
     |> require "install real Owner" |> ignore;
   Keeper_direct_native_continuation.complete_restart_settlements
@@ -504,9 +579,16 @@ streaming = false
     |> require "complete startup native journal settlement" |> ignore;
   if fresh then Registry.submit_operation ~base_path:root ~keeper_name ~operation_id ~source ~input:(original_input ())
     |> require "submit original operation" |> ignore;
+  let next_settled () = Eio.Time.with_timeout_exn env#clock Exact_output_fixture.fixture_wait_seconds
+      (fun () -> Eio.Stream.take settled) in
+  if approved && child then (
+    (match next_settled () with
+     | Owner.Operation_deferred -> ()
+     | Operation_succeeded _ -> fail "the operation did not stop for its review"
+     | Operation_failed {detail;_} -> fail detail);
+    approve_review ~config ~meta root);
   if child || cut = Settled_result then (
-    (match Eio.Time.with_timeout_exn env#clock Exact_output_fixture.fixture_wait_seconds
-        (fun () -> Eio.Promise.await completed) with
+    (match next_settled () with
      | Keeper_operation_runner.Operation_succeeded _ -> ()
      | Operation_failed {detail;_} -> fail detail
      | Operation_deferred -> fail "fixture unexpectedly deferred");
@@ -547,23 +629,25 @@ streaming = false
   check_effect_counts root;
   effect_counts root
 
-let test_restart cut () =
+let test_restart ?(approved = false) cut () =
   let root = Filename.temp_dir "keeper-ingress-restart-" "" in
   let executable_before = executable_sha256 () in
   Fun.protect ~finally:(fun () ->
     Eio_main.run (fun env -> Eio.Path.rmtree ~missing_ok:true Eio.Path.(env#fs / root))) (fun () ->
     Eio_main.run (fun env -> Eio.Switch.run (fun sw ->
+      let child = if approved then "--ingress-approved-child" else "--ingress-native-child" in
       let process = Eio.Process.spawn ~sw env#process_mgr
-          [Sys.executable_name; "--ingress-native-child"; cut_name cut; root] in
+          [Sys.executable_name; child; cut_name cut; root] in
       match Eio.Time.with_timeout_exn env#clock Exact_output_fixture.fixture_wait_seconds
           (fun () -> Eio.Process.await process) with
       | `Exited code -> check int "hard process cut at the requested boundary" (exit_code cut) code
       | `Signaled signal -> failf "child died from signal %d" signal));
-    let article_rows, target_tool_log_rows = run_phase ~child:false ~cut root in
+    let article_rows, target_tool_log_rows = run_phase ~approved ~child:false ~cut root in
     check int "only two original requests and one final response" 3 (count root "provider");
     let executable_after = executable_sha256 () in
     check string "the child and parent used an unchanged executable" executable_before executable_after;
-    emit_evidence ~root ~cut ~executable_sha256:executable_after ~article_rows ~target_tool_log_rows)
+    let case = if approved then "approved" else cut_name cut in
+    emit_evidence ~root ~case ~executable_sha256:executable_after ~article_rows ~target_tool_log_rows)
 
 let read_completed_history_in_new_process root =
   Eio_main.run @@ fun env -> Eio.Switch.run @@ fun sw ->
@@ -627,8 +711,12 @@ let () = match Array.to_list Sys.argv with
   | [_; "--read-completed-native-history"; root] -> read_completed_history_in_new_process root
   | [_; "--ingress-native-child"; "settled"; root] -> ignore (run_phase ~child:true ~cut:Settled_result root)
   | [_; "--ingress-native-child"; "terminal"; root] -> ignore (run_phase ~child:true ~cut:Returned_turn root)
+  | [_; "--ingress-approved-child"; "settled"; root] ->
+    ignore (run_phase ~approved:true ~child:true ~cut:Settled_result root)
   | _ -> run "Keeper direct ingress native restart" ["real ingress", [
       test_case "settled result resumes through the original Keeper turn" `Quick (test_restart Settled_result);
+      test_case "an approved call made before the stop keeps its answer" `Quick
+        (test_restart ~approved:true Settled_result);
       test_case "unacknowledged terminal does not reexecute ingress" `Quick (test_restart Returned_turn);
       test_case "empty terminal completes the original message without tool replay" `Quick
         test_empty_terminal_completes_message_without_replay]]

@@ -25,4 +25,6 @@ Extraction "keeper_receipt_wait_state_laws.ml"
   Admission.place
   Admission.move
   Admission.witness
+  Approvals.answer
+  Place.resume
   step.

@@ -3,7 +3,6 @@ type t =
   | Gate_context_frontier_missing
   | Gate_canonical_context_changed
   | Claim_held_by_this_process
-  | Task_reference_unsupported
   | Task_reference_unbound
   | Continuation_on_other_runtime
 
@@ -14,7 +13,6 @@ let all =
   ; Gate_context_frontier_missing
   ; Gate_canonical_context_changed
   ; Claim_held_by_this_process
-  ; Task_reference_unsupported
   ; Task_reference_unbound
   ; Continuation_on_other_runtime
   ]
@@ -25,31 +23,35 @@ let code = function
   | Gate_context_frontier_missing -> "official_client_gate_context_frontier_missing"
   | Gate_canonical_context_changed -> "official_client_gate_canonical_context_changed"
   | Claim_held_by_this_process -> "official_client_session_claim_held"
-  | Task_reference_unsupported -> "official_client_task_reference_unsupported"
   | Task_reference_unbound -> "official_client_task_reference_unbound"
   | Continuation_on_other_runtime -> "official_client_continuation_on_other_runtime"
 ;;
 
+(* The host makes an approved call before it asks the client to go on, so a
+   refused request can have done more than the person who approved it saw. *)
+let then_check = ". Check what the request already did before you send it again."
+
 let to_string = function
   | Gate_continuation_unresumable ->
-    "original official-client Gate session is not resumable with this runtime and tool \
-     surface"
+    "the client cannot go on with the conversation this request stopped in, because its \
+     tools changed while the request waited or the conversation did not open again"
+    ^ then_check
   | Gate_context_frontier_missing ->
-    "retained vendor conversation has no canonical context provenance; unchanged history \
-     cannot be verified, so the Gate continuation cannot resume it"
+    "nothing shows that the client's conversation still matches the Keeper's history, so \
+     this request cannot go on in it"
+    ^ then_check
   | Gate_canonical_context_changed ->
-    "retained vendor conversation cannot replace its canonical history or core \
-     instructions; the Gate continuation stops and the original session and effects \
-     remain preserved"
+    "the Keeper's history or instructions changed while this request waited, so it cannot \
+     go on in the client's conversation"
+    ^ then_check
   | Claim_held_by_this_process ->
     "official-client session claim is still owned by the current process epoch"
-  | Task_reference_unsupported ->
-    "this client cannot replace task-reference context without replaying it as user input"
   | Task_reference_unbound ->
-    "historical task reference is not bound to this operation's original vendor session"
+    "the client's conversation is not the one this request stopped in" ^ then_check
   | Continuation_on_other_runtime ->
-    "official-client continuation is bound to another lane candidate's runtime; this \
-     candidate cannot resume it"
+    "the runtime that holds the conversation of this request is no longer one of the \
+     Keeper's runtimes, and no other one can go on with it"
+    ^ then_check
 ;;
 
 type lane_step =
@@ -57,7 +59,7 @@ type lane_step =
   | Stop_lane
 
 let lane_step = function
-  | Task_reference_unsupported | Continuation_on_other_runtime -> Next_candidate
+  | Continuation_on_other_runtime -> Next_candidate
   | Gate_continuation_unresumable
   | Gate_context_frontier_missing
   | Gate_canonical_context_changed

@@ -8009,12 +8009,12 @@ let test_direct_gate_current_history_resume ?(through_cycle=false) ?(failed_prod
          input=`Assoc ["message", `String "Exact one-shot input"];
          base_path; sandbox_profile=None; causal_context=None; task_id=None;
          continuation_channel=None} in
-      let request_review () =
+      let request_review ?cycle_grant () =
         let authorize ~answer ~(approved : Keeper_approval_queue_rules_types.pending_approval) =
           if answer = Masc.Keeper_approval_queue_grant.Answered_by_person "reviewer"
              && Yojson.Safe.equal approved.input one_shot_request.input
           then Masc.Keeper_gate.Eligible else Masc.Keeper_gate.Ineligible in
-        Masc.Keeper_gate.decide_review ~authorize one_shot_request |> require "request human review" in
+        Masc.Keeper_gate.decide_review ?cycle_grant ~authorize one_shot_request |> require "request human review" in
       let deferred = if one_shot then (
         let decision = if human_review then request_review ()
           else Masc.Keeper_gate.decide ~keeper_always_allow:false one_shot_request in
@@ -8145,8 +8145,6 @@ let test_direct_gate_current_history_resume ?(through_cycle=false) ?(failed_prod
               (match Checkpoint.find_exact_snapshot_for_retention ~session_dir ~reference with Error _ -> true | Ok _ -> false))));
       if advance_native then (
         let module Native = Masc.Keeper_official_client_session_store in
-        let binding = Registry.direct_gate_binding ~base_path ~keeper_name ~operation_id |> require "original exact binding" |> Option.get in
-        let original_source = Keeper_semantic_execution.preparation_checkpoint binding.preparation in
         let expected = Native.load ~base_path ~keeper_name |> require "original native owner" |> Option.get in
         let claimed = Native.claim ~base_path ~keeper_name ~expected:(Some expected)
           ~client_kind:expected.client_kind ~runtime_id:expected.runtime_id
@@ -8161,12 +8159,16 @@ let test_direct_gate_current_history_resume ?(through_cycle=false) ?(failed_prod
           ~turn_count:(expected.turn_count + 1) ~updated_at:102. |> require "independent native turn" in
         Native.settle ~base_path ~keeper_name ~expected:started ~session_id:"independent-native-session"
           ~turn_id:"independent-native-turn" ~updated_at:103. |> require "independent native settlement" |> ignore;
-        Gate.reconcile ~config ~meta |> require "reject substituted native source";
-        check bool "later native turn cannot make original request claimable" true
-          ((Masc.Keeper_owner.claim_next_operation owner |> require "no substituted retry") = None);
-        let retained = Registry.direct_gate_binding ~base_path ~keeper_name ~operation_id |> require "retained original source" |> Option.get in
-        check bool "failed reconciliation preserves exact original native session and turn" true
-          (Keeper_semantic_execution.preparation_checkpoint retained.preparation = original_source));
+        Gate.reconcile ~config ~meta |> require "reconcile after the replacement";
+        check bool "the decision releases the request although its conversation is replaced" true
+          (Option.is_some (Masc.Keeper_owner.claim_next_operation owner |> require "claim the decided request"));
+        (match Gate.load ~config ~meta ~operation_id ~session_dir with
+         | Error _ -> ()
+         | Ok _ -> fail "a later native session took the place of the original one");
+        check bool "the refused request keeps its answer, so the failed run ends it" true
+          (match Registry.direct_gate_state ~base_path ~keeper_name ~operation_id |> require "refused wait" with
+           | Some {Keeper_semantic_execution.resolution=Some _; _} -> true
+           | Some {Keeper_semantic_execution.resolution=None; _} | None -> false));
       if recover_binding then (
         Gate.reconcile ~config ~meta |> require "recover original preparation after authority repair";
         check bool "repaired preparation leaves unresolved binding state" true
@@ -8357,6 +8359,10 @@ tools-support = false
               (model.replay_evidence = []);
             check bool "one-shot instruction retains typed approval" true
               (model.instruction_resolutions = [ resolution ]);
+            if not native then
+              check bool "the history tells the model to make its approved call" true
+                (List.exists (fun (message : Agent_core.Types.message) ->
+                   message.content = model.resolution_blocks) checkpoint.messages);
             checkpoint)
           else
             let evidence = match model.replay_evidence with
@@ -8517,7 +8523,7 @@ tools-support = false
                 {failure=Masc.Keeper_official_client_session_store.Protocol_failed; _}; _} -> ()
             | Some _ | None -> fail "refused resume did not leave a Protocol_failed session record");
            let run_failure = (Keeper_request_failure.of_core_error failure).cause in
-           match Gate.failed_run_end ~config ~keeper_name ~run_failure admission
+           match Gate.failed_run_end ~config ~keeper_name ~operation_id ~run_failure admission
                  |> require "refused continuation end" with
            | Some (Keeper_request_failure.Core {category=Agent_core.Error.Api_category; _} as cause) ->
              check bool "operation ends with the refusal itself" true (cause = run_failure)
@@ -8563,16 +8569,47 @@ tools-support = false
             fragments <> [] && List.for_all (fun block ->
               occurrences (Agent_core.Types.text_of_content [block]) = 1) fragments))
        | None ->
+      let run_failure = Keeper_request_failure.Operator_cancelled in
+      let end_of_a_failed_run () =
+        Gate.failed_run_end ~config ~keeper_name ~operation_id ~run_failure admission
+        |> require "end of a failed run" in
+      check bool "a run that failed before it had the decision ends the request" true
+        (end_of_a_failed_run () = Some run_failure);
       Gate.discharge ~config ~keeper_name ~operation_id ~user_message:"Finish the original research"
         ~checkpoint admission |> require "discharge only admitted evidence";
       Gate.discharge ~config ~keeper_name ~operation_id ~user_message:"Finish the original research"
-        ~checkpoint admission |> require "same admitted evidence survives a same-operation runtime setup retry");
+        ~checkpoint admission |> require "same admitted evidence survives a same-operation runtime setup retry";
+      if one_shot then (
+        let delivery = Masc.Keeper_approval_queue.approved_resolution_delivery ~base_path ~id:approval_id
+          |> require "approval during the run" in
+        check bool "the run can still use the approval" true
+          (delivery.state = Masc.Keeper_approval_queue_result.Resolution_unconsumed));
+      (* A server stop cuts the run, and the request alone says what the run
+         that goes on still owes. *)
+      let cut = Gate.reload ~config ~keeper_name ~operation_id ~checkpoint
+        |> require "the approval of the cut run" in
+      check bool "only a call that the model makes itself is still owed" one_shot (Option.is_some cut);
+      let admission = Option.value cut ~default:admission in
+      if human_review then (
+        let cycle_grant = Masc.Keeper_gate.cycle_grant_of_resolution (Gate.resolution admission)
+          |> Option.get in
+        match request_review ~cycle_grant () with
+        | Masc.Keeper_gate.Allow _ -> ()
+        | Masc.Keeper_gate.Deferred _ | Masc.Keeper_gate.Unavailable _ ->
+          fail "the cut run lost the approval of its call");
+      if one_shot then
+        Gate.discharge ~config ~keeper_name ~operation_id ~user_message:"Finish the original research"
+          ~checkpoint admission |> require "the cut run has its decision already";
+      Gate.finish_run ~config ~keeper_name ~operation_id admission (Ok ())
+        |> require "the ended run settles its approval";
+      check bool "a request that has its decision may wait for the next one" true
+        (end_of_a_failed_run () = None));
       if not native_resume_refused then (
       check bool "all Gate obligations accounted" true
         ((Registry.direct_gate_obligations ~base_path ~keeper_name ~operation_id |> require "obligations") = []);
-      (match Gate.record_completed ~config ~keeper_name admission |> require "completed direct continuation receipt" with
-       | Masc.Keeper_approval_queue.Continuation_projection_recorded -> ()
-       | Masc.Keeper_approval_queue.Continuation_projection_not_ready -> fail "successful direct continuation remained unresolved");
+      check bool "the approval's continuation slot is settled" true
+        (Masc.Keeper_approval_queue.continuation_settled_chat_projection_present
+           ~base_path ~keeper_name ~approval_id);
       let selections = Masc.Keeper_registry_event_queue.pending_selections_result ~base_path keeper_name |> require "remaining approval wake" in
       let approval_selection = List.find_opt (fun (selection : Keeper_event_queue_state.pending_selection) ->
         match selection.source.payload with
@@ -9059,6 +9096,10 @@ let () =
     ("direct_gate_resume", [
       test_case "retention IO repair recovers exact original history before replay" `Quick
         (test_direct_gate_current_history_resume ~checkpoint_failure:true ~recover_retention:true Keeper_approval_queue_rules_types.Decision.Approve);
+      test_case "an Agent Core request makes its approved call itself" `Quick
+        (test_direct_gate_current_history_resume ~one_shot:`Ordinary Keeper_approval_queue_rules_types.Decision.Approve);
+      test_case "an Agent Core request keeps its human review until its run ends" `Quick
+        (test_direct_gate_current_history_resume ~one_shot:`Human_review Keeper_approval_queue_rules_types.Decision.Approve);
       test_case "native one-shot approval delivers input and preserves exact grant" `Quick
         (test_direct_gate_current_history_resume ~native:true ~one_shot:`Ordinary Keeper_approval_queue_rules_types.Decision.Approve);
       test_case "native Gate expires an unused human review only when the resumed turn settles" `Quick

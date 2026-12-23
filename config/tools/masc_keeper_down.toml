@@ -23,6 +23,6 @@ permanent removal."""
 name = "remove_session"
 type = "boolean"
 description = """
-Delete the Keeper's conversation (default: false): the \
-.masc/traces/<trace_id>/ directory, and the turns, summaries and \
-official-client sessions stored under its name."""
+Delete the .masc/traces/<trace_id>/ directory (default: false). \
+Turns, summaries and official-client sessions stay under the \
+Keeper's name."""

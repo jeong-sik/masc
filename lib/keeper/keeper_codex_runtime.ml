@@ -1204,8 +1204,8 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
        record before the turn runs (RFC a-turn-that-read-others-text-asks-before-acting-outward §3.5).
        The home turns Codex's own MCP servers off, so no declared server runs. *)
     let* () =
-      Keeper_tool_entry.record_native_reads ~base_path ~input_source ~declared_servers:false
-        native_posture
+      Keeper_tool_entry.record_native_reads ~base_path ~keeper_name ~input_source
+        ~declared_servers:false native_posture
     in
     let* posture_notes =
       native_posture_note native_posture

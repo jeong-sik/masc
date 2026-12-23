@@ -836,25 +836,6 @@ let sqlite_companions_absent path =
     ]
 ;;
 
-let delete_store ~keepers_dir ~keeper_id =
-  let path = db_path ~keepers_dir ~keeper_id in
-  Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-    List.fold_left
-      (fun deleted suffix ->
-         let* () = deleted in
-         match Unix.unlink (path ^ suffix) with
-         | () -> Ok ()
-         | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok ()
-         | exception Unix.Unix_error (code, fn, arg) ->
-           Error
-             (Sqlite_error
-                { operation = "delete_store"
-                ; detail = Printf.sprintf "%s(%s): %s" fn arg (Unix.error_message code)
-                }))
-      (Ok ())
-      [ ""; Common.sqlite_wal_suffix; Common.sqlite_shm_suffix; Common.sqlite_journal_suffix ])
-;;
-
 let ensure_dir_result dir =
   try
     Fs_compat.mkdir_p dir;

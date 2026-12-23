@@ -1,11 +1,7 @@
 (* A stop that deletes the session writes the Keeper's turn log line first
    (RFC librarian-call-only-proposes §5.2): every time, without reading the
    head, from the last mark to nothing in the stores the directory holds. A
-   line that is not written keeps the session and fails the step.
-
-   The writer record goes with the directory, so what the Keeper's name still
-   finds of the conversation goes before it (RFC
-   a-turn-that-read-others-text-asks-before-acting-outward §3.3). *)
+   line that is not written keeps the session and fails the step. *)
 
 open Alcotest
 open Masc
@@ -171,73 +167,6 @@ let log_text config =
   |> String.concat "\n"
 ;;
 
-let ok show = function
-  | Ok value -> value
-  | Error error -> fail (show error)
-;;
-
-let keepers_dir config =
-  Config_dir_resolver.keepers_dir_for_base_path ~base_path:config.Workspace.base_path
-;;
-
-let guest = [ Outside_text_laws.Slack_account (Some "T", "U") ]
-
-(* A session whose record names a guest, with the conversation in each store
-   that finds it by the Keeper's name. *)
-let session_a_guest_spoke_in config =
-  session_with_a_log config;
-  List.iter
-    (fun line -> Keeper_session_record.append ~session_dir:(session_dir config) line |> ok Fun.id)
-    [ Keeper_session_record.Started; Entered guest ];
-  let keepers_dir = keepers_dir config in
-  let asks = "a guest asks" in
-  ignore
-    (Keeper_canonical_turn_store.commit_turn ~keepers_dir ~keeper_id:keeper_name
-       ~turn_id:(Ids.Turn_id.of_string "guest#2") ~input_speaker:None
-       ~runtime_kind:Keeper_canonical_turn_store.Agent_core_http ~runtime_id:"test-runtime"
-       ~user_input:asks ~tool_calls_json:(`List []) ~assistant_output:"answers"
-       ~usage_json:(`Assoc []) ~created_at:1.0 ()
-     |> ok Keeper_canonical_turn_store.store_error_to_string);
-  let summarized =
-    { (message User asks) with
-      metadata =
-        (Keeper_turn_ref_metadata.canonical_key, `String "guest#1")
-        :: Keeper_input_speaker.(metadata (Person Owner))
-    }
-  in
-  ignore
-    (Keeper_compaction.compact_evicted_messages ~keepers_dir ~keeper_id:keeper_name
-       ~trigger:(Explicit_hard_limit { capacity_bytes = 64_000; observed_bytes = 70_000 })
-       ~frame:Message_history
-       ~messages:[ summarized; message Assistant "answers" ]
-       ~eviction:{ prefix = 2; later = [] }
-       ()
-     |> ok Keeper_compaction.store_error_to_string);
-  let module Client = Keeper_official_client_session_store in
-  ignore
-    (Client.claim ~base_path:config.Workspace.base_path ~keeper_name ~expected:None
-       ~client_kind:Codex ~owner_epoch:(Client.process_epoch ()) ~runtime_id:"codex.default"
-       ~tool_surface_sha256:
-         (Client.tool_surface_sha256 ~native_posture:Runtime_native_tools.Native_none [])
-       ~updated_at:1.0
-     |> ok Fun.id)
-;;
-
-let found_by_name config =
-  let stored =
-    Keeper_canonical_turn_store.load_handoff_context ~keepers_dir:(keepers_dir config)
-      ~keeper_id:keeper_name
-    |> ok Keeper_canonical_turn_store.store_error_to_string
-  in
-  let clients =
-    Keeper_official_client_session_store.retained_bindings
-      ~base_path:config.Workspace.base_path ~keeper_name
-    |> ok Keeper_official_client_session_store.read_error_to_string
-  in
-  Printf.sprintf "summary %b, turns %d, client sessions %d" (Option.is_some stored.anchor)
-    (List.length stored.turns_after_anchor) (List.length clients)
-;;
-
 let remove config ~remove_session =
   Keeper_shutdown_finalize.For_testing.remove_session_dir ~config (operation ~remove_session)
 ;;
@@ -254,6 +183,30 @@ let test_the_line_goes_before_the_session =
     (Printf.sprintf "started at %s:2/history 11\ndropped %s:2/history 11 -> %s:0/history 0" trace
        trace trace)
     (log_text config)
+;;
+
+(* The conversation goes on under the Keeper's name after its session is
+   removed, so the next session still answers for who wrote it. *)
+let test_a_removed_session_keeps_its_writers =
+  with_workspace
+  @@ fun ~config ->
+  session_with_a_log config;
+  let ok = function
+    | Ok value -> value
+    | Error detail -> fail detail
+  in
+  let record =
+    Keeper_session_record.place ~base_path:config.Workspace.base_path ~keeper_name
+  in
+  let guest = [ Outside_text_laws.Slack_account (Some "T1", "U1") ] in
+  ok (Keeper_session_record.append record Started);
+  ok (Keeper_session_record.enter record guest);
+  ok (remove config ~remove_session:true);
+  check bool "the session is gone" false (Sys.file_exists (session_dir config));
+  let next = ok (Keeper_id.Trace_id.of_string "trace-after-removal") in
+  ok (Keeper_session_record.enter_turn record ~trace_id:next []);
+  check bool "the next session holds the same writers" true
+    (Keeper_session_record.record record = Outside_text_laws.Recorded guest)
 ;;
 
 let test_a_line_that_fails_keeps_the_session =
@@ -283,67 +236,16 @@ let test_a_stop_that_keeps_the_session_writes_nothing =
   check string "no line" before (Fs_compat.load_file (log_path config))
 ;;
 
-let test_the_conversation_goes_with_the_session =
-  with_workspace
-  @@ fun ~config ->
-  session_a_guest_spoke_in config;
-  let kept = "summary true, turns 1, client sessions 1" in
-  check string "what the name finds" kept (found_by_name config);
-  remove config ~remove_session:false |> ok Fun.id;
-  check string "a stop that keeps the session keeps it" kept (found_by_name config);
-  remove config ~remove_session:true |> ok Fun.id;
-  check bool "the session and its record are gone" false (Sys.file_exists (session_dir config));
-  check string "no word of it is found by name" "summary false, turns 0, client sessions 0"
-    (found_by_name config)
-;;
-
-let test_unreadable_stores_go_too =
-  with_workspace
-  @@ fun ~config ->
-  session_with_a_log config;
-  let keepers_dir = keepers_dir config in
-  let stores =
-    [ Keeper_canonical_turn_store.db_path ~keepers_dir ~keeper_id:keeper_name
-    ; Keeper_compaction.db_path ~keepers_dir ~keeper_id:keeper_name
-    ]
-  in
-  Fs_compat.mkdir_p keepers_dir;
-  List.iter (fun path -> Fs_compat.save_file path "not a database") stores;
-  remove config ~remove_session:true |> ok Fun.id;
-  check (list bool) "neither store is left" [ false; false ] (List.map Sys.file_exists stores)
-;;
-
-let test_a_store_that_stays_keeps_the_record =
-  with_workspace
-  @@ fun ~config ->
-  session_a_guest_spoke_in config;
-  let summaries =
-    Keeper_compaction.db_path ~keepers_dir:(keepers_dir config) ~keeper_id:keeper_name
-  in
-  (* [unlink] refuses a directory. *)
-  Unix.unlink summaries;
-  Unix.mkdir summaries 0o755;
-  (match remove config ~remove_session:true with
-   | Ok () -> fail "the session was deleted while its summaries stayed"
-   | Error (_ : string) -> ());
-  check bool "the record still names the guest" true
-    (Keeper_session_record.record ~session_dir:(session_dir config)
-     = Outside_text_laws.Recorded guest)
-;;
-
 let () =
   run "keeper_shutdown_session_turn_log"
     [ ( "session removal"
       , [ test_case "the line goes before the session" `Quick test_the_line_goes_before_the_session
+        ; test_case "a removed session keeps its writers" `Quick
+            test_a_removed_session_keeps_its_writers
         ; test_case "a line that fails keeps the session" `Quick
             test_a_line_that_fails_keeps_the_session
         ; test_case "a stop that keeps the session writes nothing" `Quick
             test_a_stop_that_keeps_the_session_writes_nothing
-        ; test_case "the conversation goes with the session" `Quick
-            test_the_conversation_goes_with_the_session
-        ; test_case "stores that do not read go too" `Quick test_unreadable_stores_go_too
-        ; test_case "a store that stays keeps the session and its record" `Quick
-            test_a_store_that_stays_keeps_the_record
         ] )
     ]
 ;;

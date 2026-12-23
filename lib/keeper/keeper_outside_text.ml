@@ -25,7 +25,6 @@ type t =
   ; principal : Writer.principal
   ; sender : sender
   ; chat_writer : Keeper_chat_writer.t Lazy.t
-  ; session_dir : string
   }
 
 type review =
@@ -94,7 +93,6 @@ let create ~config ~config_root ~(meta : Keeper_meta_contract.keeper_meta)
   let keeper = meta.name in
   let sender = identify ~keeper ~continuation ~chat_writer (lazy (read_facts ~keeper)) in
   { config; config_root; meta; continuation; principal; sender; chat_writer
-  ; session_dir = Keeper_tool_entry.session_dir ~config ~meta
   }
 ;;
 
@@ -122,7 +120,9 @@ let sender_status turn facts =
       (Manager _ | Guest _ | Other_channel | Observation | Refused) -> Changed
 ;;
 
-let record turn = Keeper_session_record.record ~session_dir:turn.session_dir
+let record turn =
+  Keeper_session_record.record (Keeper_tool_entry.place ~config:turn.config ~meta:turn.meta)
+;;
 
 let classify turn ~identity_tool_index ~tool_name ~input () =
   let module D = Keeper_tool_descriptor_resolution in
@@ -193,7 +193,7 @@ let check ?before_review ?(approval_requested = false) turn ~identity_tool_index
             (match writers with
              | Law.Unrecorded ->
                Log.Keeper.warn ~keeper_name:keeper
-                 "Outside action held. Restore this trace's matching writer record from backup \
+                 "Outside action held. Restore this Keeper's writer record from backup \
                   or start an empty session under a new Keeper name. Existing history was preserved.";
                Reject "The session record is unavailable. The tool did not run."
              | Recorded writers -> Ask { turn; tool_name; input; resolve; target; writers; facts; policy })

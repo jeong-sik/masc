@@ -3640,8 +3640,9 @@ let test_a_first_cycle_starts_a_clean_writer_record () =
         | Ok _ -> fail "the refused cycle did not rest"
         | Error failure ->
           fail (Agent_core.Error.to_string failure.Keeper_unified_turn.error));
-       let { Keeper_types.session_dir; _ } = session ~base_path ~keeper_name in
-       match Keeper_session_record.read_lines ~session_dir with
+       match
+         Keeper_session_record.read_lines (Keeper_session_record.place ~base_path ~keeper_name)
+       with
        | Ok ((_, Ok Keeper_session_record.Started) :: _) -> ()
        | Ok _ -> fail "the first cycle did not start a clean writer record"
        | Error detail -> fail detail)

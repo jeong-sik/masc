@@ -5,8 +5,23 @@ type line =
   | Started_midway
   | Entered of Outside_text_writer.identity list
 
+type place =
+  { base_path : string
+  ; keeper_name : string
+  }
+
+let place ~base_path ~keeper_name = { base_path; keeper_name }
+
+let directory { base_path; keeper_name } =
+  Filename.concat (Common.keepers_runtime_dir_of_base ~base_path) keeper_name
+;;
+
 let file_name = "session-record.jsonl"
-let path ~session_dir = Filename.concat session_dir file_name
+let path place = Filename.concat (directory place) file_name
+
+(* Held over a read and the append that follows it. The append takes
+   [<file_name>.lock] itself, so this one needs a name of its own. *)
+let entry_lock_name = "session-record.lock"
 
 let line_to_json = function
   | Entered writers ->
@@ -89,21 +104,26 @@ let append_unlocked ~path line =
   append_settled ~path (Fs_compat.append_private_jsonl_durable_locked_result path (row line))
 ;;
 
-(* The file is named by the configured session path, as the readers name it:
-   Fs_compat keys its in-process file mutex by that spelling. *)
 (* Directory creation and the descriptor body can raise; a caller gets the
    failure as a value, since a line not written is its answer to act on. *)
-let under_session_lock ~session_dir f =
-  let path = path ~session_dir in
-  match Keeper_checkpoint_store.with_session_lock ~session_dir (fun (_ : string) -> f path) with
-  | Error detail | Ok (Error detail) -> Error (not_written ~path detail)
+let under_record_lock place f =
+  let path = path place in
+  match
+    let directory = Keeper_fs.ensure_dir (directory place) in
+    File_lock_eio.with_durable_lock
+      ~lock_path:(Filename.concat directory entry_lock_name)
+      (fun () -> f path)
+  with
+  | Error error ->
+    Error (not_written ~path (File_lock_eio.durable_lock_error_to_string error))
+  | Ok (Error detail) -> Error (not_written ~path detail)
   | Ok (Ok ()) -> Ok ()
   | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
   | exception exn -> Error (not_written ~path (Printexc.to_string exn))
 ;;
 
-let append ~session_dir line =
-  under_session_lock ~session_dir (fun path -> append_unlocked ~path line)
+let append place line =
+  under_record_lock place (fun path -> append_unlocked ~path line)
 ;;
 
 (* Bytes past the last newline are an append that never returned: its text
@@ -115,8 +135,8 @@ let numbered rows =
     List.mapi (fun index text -> index + 1, decode text) (List.rev reversed)
 ;;
 
-let read_optional_lines ~session_dir =
-  let path = path ~session_dir in
+let read_optional_lines place =
+  let path = path place in
   let of_rows = function
     | Fs_compat.Private_jsonl_rows.Rows_missing -> Ok None
     | Fs_compat.Private_jsonl_rows.Rows_present
@@ -147,8 +167,8 @@ let read_optional_lines ~session_dir =
     unreadable error
 ;;
 
-let read_lines ~session_dir =
-  Result.map (Option.value ~default:[]) (read_optional_lines ~session_dir)
+let read_lines place =
+  Result.map (Option.value ~default:[]) (read_optional_lines place)
 ;;
 
 (* A conversation older than its record holds text nobody named, which is what
@@ -177,8 +197,8 @@ let record_of_lines lines =
     Laws.Unrecorded
 ;;
 
-let record ~session_dir =
-  match read_lines ~session_dir with
+let record place =
+  match read_lines place with
   | Error (_ : string) -> Laws.Unrecorded
   | Ok lines -> record_of_lines lines
 ;;
@@ -191,10 +211,10 @@ let holds held writer = Laws.mem_identity Authz_types.User_id.equal String.equal
    so it refuses. Only lines that read and cannot start a record (no start
    line first, a line that does not decode) leave it unrecorded for good.
    [start] gives the first line of a record that is not there yet. *)
-let enter_checked ~session_dir ~start writers =
-  under_session_lock ~session_dir (fun path ->
+let enter_checked place ~start writers =
+  under_record_lock place (fun path ->
     let open Result.Syntax in
-    let* recorded = read_optional_lines ~session_dir in
+    let* recorded = read_optional_lines place in
     let* lines =
       match recorded, start with
       | Some lines, (Some (_ : unit -> line) | None) -> Ok lines
@@ -221,17 +241,27 @@ let enter_checked ~session_dir ~start writers =
          append_unlocked ~path (Entered missing)))
 ;;
 
-(* A tool call starts no record. The append makes the folder it writes into,
-   so a call that ends after its session was removed would bring it back. *)
-let enter ~session_dir writers = enter_checked ~session_dir ~start:None writers
+(* A tool call starts no record. The lock makes the folder it lives in, so a
+   call that ends after its Keeper was deleted looks first and leaves it
+   deleted. *)
+let enter place writers =
+  match read_optional_lines place with
+  | Ok None -> Ok ()
+  | Ok (Some (_ : (int * (line, string) result) list)) ->
+    enter_checked place ~start:None writers
+  | Error detail -> Error (not_written ~path:(path place) detail)
+;;
 
 (* The trace checkpoint alone is insufficient. An earlier Keeper with
    this name can still supply canonical turns, a compaction anchor or
    an official client's conversation, including a parked runtime.
    Check the cheap count first so missing records on long-lived sessions
    do not load their whole checkpoint at every turn. *)
-let empty_history ~base_path ~keeper_name ~session_dir ~session_id =
+let empty_history { base_path; keeper_name } ~session_id =
   let module Checkpoint = Keeper_checkpoint_store in
+  let session_dir =
+    Filename.concat (Keeper_fs.session_store_path_for_base_path base_path) session_id
+  in
   let empty_checkpoint =
     match Checkpoint.canonical_message_count ~session_dir ~session_id with
     | Ok (Some 0) ->
@@ -254,20 +284,19 @@ let empty_history ~base_path ~keeper_name ~session_dir ~session_id =
 
 (* Only the initial checkpoint producer and the Owner before an original
    input may say that nothing was read before. *)
-let enter_turn ~base_path ~keeper_name ~trace_id writers =
+let enter_turn place ~trace_id writers =
   let session_id = Keeper_id.Trace_id.to_string trace_id in
-  let session_dir = Filename.concat (Keeper_fs.session_store_path_for_base_path base_path) session_id in
   let start () =
     if
       Eio_guard.run_in_systhread ~label:"keeper-session-initial-history" (fun () ->
-        empty_history ~base_path ~keeper_name ~session_dir ~session_id)
+        empty_history place ~session_id)
     then Started
     else Started_midway
   in
-  enter_checked ~session_dir ~start:(Some start) writers
+  enter_checked place ~start:(Some start) writers
 ;;
 
 (* A continuation cannot prove what its turn already read. *)
-let enter_continuation ~session_dir writers =
-  enter_checked ~session_dir ~start:(Some (Fun.const Started_midway)) writers
+let enter_continuation place writers =
+  enter_checked place ~start:(Some (Fun.const Started_midway)) writers
 ;;

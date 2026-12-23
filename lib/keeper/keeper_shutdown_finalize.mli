@@ -100,10 +100,7 @@ module For_testing : sig
     config:Workspace.config -> Keeper_shutdown_types.t -> (unit, string) result
   (** The finalization step that deletes the session when the operation asks
       for it. The Keeper's turn log gets its drop line first; a line that is
-      not written keeps the session and fails the step. Then the
-      official-client sessions, the turns and the summaries stored under the
-      Keeper's name go, and the directory with its writer record last: a store
-      that cannot be deleted keeps both and fails the step. *)
+      not written keeps the session and fails the step. *)
 
   val remove_pending_confirms_by_target :
     config:Workspace.config ->

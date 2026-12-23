@@ -242,6 +242,10 @@ let session_dir_of config (meta : Keeper_meta_contract.keeper_meta) =
     (Keeper_id.Trace_id.to_string meta.runtime.trace_id)
 ;;
 
+let writer_record (config : Workspace.config) (meta : Keeper_meta_contract.keeper_meta) =
+  Keeper_session_record.place ~base_path:config.base_path ~keeper_name:meta.name
+;;
+
 let is_absent path =
   match Unix.lstat path with
   | _ -> false
@@ -261,8 +265,8 @@ let as_newer_version path =
 
 (* A checkpoint no turn can decode fails every turn, so the operator's clear
    deletes it: the canonical is gone, nothing else in the session directory
-   changes (the history window included) except the session record the
-   clear starts, and the next turn starts from no checkpoint. *)
+   changes (the history window included), the Keeper's session record starts,
+   and the next turn starts from no checkpoint. *)
 let test_undecodable_checkpoint_is_removed () =
   with_keeper ~paused:false ~install_owner:true
   @@ fun ~config ~meta ~saved:_ ~save:_ ~load:_ ~clear ~official_session ~restart:_ ->
@@ -286,14 +290,11 @@ let test_undecodable_checkpoint_is_removed () =
   check bool "result carries the decode error" true
     (String.length Yojson.Safe.Util.(member "decode_error" removed |> to_string) > 0);
   check bool "the canonical checkpoint is gone" true (is_absent path);
-  (* The clear kept no message, so it starts the session record (#60723):
-     that file is the one new entry, and it holds only the [Started] line. *)
-  check (list string) "only the session record was added to the session directory"
-    (List.sort String.compare
-       (Filename.basename (Keeper_session_record.path ~session_dir) :: others_before))
+  check (list string) "nothing else changed in the session directory" others_before
     (session_entries session_dir);
+  (* The clear kept no message, so it starts the session record (#60723). *)
   check bool "the session record starts with Started and holds nothing else" true
-    (match Keeper_session_record.read_lines ~session_dir with
+    (match Keeper_session_record.read_lines (writer_record config meta) with
      | Ok [ (1, Ok Keeper_session_record.Started) ] -> true
      | _ -> false);
   check bool "the answer says the record started" true
@@ -541,12 +542,12 @@ let test_a_damaged_writer_record_is_not_called_started () =
   with_keeper ~paused:false ~install_owner:true
   @@ fun ~config ~meta ~saved:_ ~save:_ ~load:_ ~clear ~official_session:_ ~restart:_ ->
   Unix.unlink (checkpoint_path config meta);
-  let session_dir = session_dir_of config meta in
-  Keeper_session_record.append ~session_dir Keeper_session_record.Started |> require_ok;
+  let place = writer_record config meta in
+  Keeper_session_record.append place Keeper_session_record.Started |> require_ok;
   Out_channel.with_open_gen
     [ Open_append; Open_binary ]
     0o600
-    (Keeper_session_record.path ~session_dir)
+    (Keeper_session_record.path place)
     (fun channel -> Out_channel.output_string channel "not a record line\n");
   let result = clear () in
   check bool (Tool_result.message result) true (Tool_result.is_success result);

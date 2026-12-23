@@ -28,8 +28,8 @@ let with_session ?(source = fun _ -> None) ?(persist = false)
   let meta = ok (Masc_test_deps.meta_of_json_fixture
     (`Assoc ["name", `String keeper_name; "trace_id", `String "review-trace"])) in
   if persist then ok (Keeper_meta_store.replace_snapshot config meta);
-  let session_dir = Keeper_tool_entry.session_dir ~config ~meta in
-  ok (Record.append ~session_dir Started);
+  let place = Keeper_tool_entry.place ~config ~meta in
+  ok (Record.append place Started);
   let config_root = (Config_dir_resolver.resolve_for_base_path ~base_path).config_root.path in
   let path = Patchbay_toml.patch_file_path ~config_root ~id:"ask" in
   Fs_compat.mkdir_p (Filename.dirname path);
@@ -54,7 +54,7 @@ ask = ["runs_code"]
     Option.iter (fun f -> f (Lazy.force chat_writer)) before_create;
     Outside.create ~config ~config_root ~meta ~continuation ~chat_writer ~principal:L.Nobody
   in
-  run ~clock:(Eio.Stdenv.clock env) ~installation ~turn:(restart ()) ~restart ~session_dir ~write
+  run ~clock:(Eio.Stdenv.clock env) ~installation ~turn:(restart ()) ~restart ~place ~write
 ;;
 
 let invocation () =
@@ -65,12 +65,12 @@ let invocation () =
 ;;
 
 let test_policy () =
-  with_session @@ fun ~clock:_ ~(installation : F.t) ~turn ~restart:_ ~session_dir ~write ->
+  with_session @@ fun ~clock:_ ~(installation : F.t) ~turn ~restart:_ ~place ~write ->
   let check_call () = Outside.check turn ~identity_tool_index ~tool_name ~input in
   check bool "no outside writer" true (check_call () = Outside.Run);
-  ok (Record.enter ~session_dir [L.Workspace]);
+  ok (Record.enter place [L.Workspace]);
   check bool "not selected" true (check_call () = Outside.Run);
-  ok (Record.enter ~session_dir [L.Web_domain "docs.example.org"]);
+  ok (Record.enter place [L.Web_domain "docs.example.org"]);
   let review = match check_call () with
     | Ask review -> review
     | Reject detail -> fail detail
@@ -87,7 +87,7 @@ let test_policy () =
   check bool "reading is unaffected" true
     (Outside.check turn ~identity_tool_index ~tool_name:"Read"
        ~input:(`Assoc ["file_path", `String "a.ml"]) = Outside.Run);
-  ok (Record.enter ~session_dir [L.Bot_app "another"]);
+  ok (Record.enter place [L.Bot_app "another"]);
   check bool "an arriving writer invalidates a live approval" false (Outside.accepts review admin);
   (match check_call () with
    | Ask changed -> check bool "new writers have a different binding" false
@@ -96,7 +96,7 @@ let test_policy () =
   write ~enabled:false;
   check bool "no lingering policy" true (check_call () = Outside.Run);
   write ~enabled:true;
-  Sys.remove (Record.path ~session_dir);
+  Sys.remove (Record.path place);
   match check_call () with
   | Ask _ -> fail "a missing session has no possible reviewer"
   | Reject _ -> ()
@@ -107,22 +107,22 @@ let test_policy () =
    says whether text of unknown writers asks; a missing file never refuses
    the work of a Keeper for good. *)
 let test_conversation_older_than_its_record () =
-  let older ~turn ~session_dir =
-    Sys.remove (Record.path ~session_dir);
-    ok (Record.enter_continuation ~session_dir []);
+  let older ~turn ~place =
+    Sys.remove (Record.path place);
+    ok (Record.enter_continuation place []);
     Outside.check turn ~identity_tool_index ~tool_name ~input
   in
-  (with_session @@ fun ~clock:_ ~installation:_ ~turn ~restart:_ ~session_dir ~write:_ ->
+  (with_session @@ fun ~clock:_ ~installation:_ ~turn ~restart:_ ~place ~write:_ ->
    check bool "a row that does not name unknown lets the Keeper work" true
-     (older ~turn ~session_dir = Outside.Run);
-   ok (Record.enter ~session_dir [L.Web_domain "docs.example.org"]);
+     (older ~turn ~place = Outside.Run);
+   ok (Record.enter place [L.Web_domain "docs.example.org"]);
    match Outside.check turn ~identity_tool_index ~tool_name ~input with
    | Ask _ -> ()
    | Reject detail -> fail detail
    | Run -> fail "a named writer who arrives later must ask");
   with_session ~writers:{|"unknown"|}
-  @@ fun ~clock:_ ~installation:_ ~turn ~restart:_ ~session_dir ~write:_ ->
-  match older ~turn ~session_dir with
+  @@ fun ~clock:_ ~installation:_ ~turn ~restart:_ ~place ~write:_ ->
+  match older ~turn ~place with
   | Ask _ -> ()
   | Reject detail -> fail detail
   | Run -> fail "a row that names unknown must ask"
@@ -213,11 +213,11 @@ let test_slack_observation () =
       Some (ok (Keeper_continuation_channel.with_slack_registration route reference))
     | _ -> fail "expected an owner registration"
   in
-  with_session ~source @@ fun ~clock:_ ~(installation : F.t) ~turn ~restart:_ ~session_dir ~write:_ ->
+  with_session ~source @@ fun ~clock:_ ~(installation : F.t) ~turn ~restart:_ ~place ~write:_ ->
   let call () = Outside.check turn ~identity_tool_index ~tool_name ~input in
-  ok (Record.enter ~session_dir [L.Workspace]);
+  ok (Record.enter place [L.Workspace]);
   check bool "unmatched observation" true (call () = Outside.Run);
-  ok (Record.enter ~session_dir [L.Web_domain "docs.example.org"]);
+  ok (Record.enter place [L.Web_domain "docs.example.org"]);
   let review = match call () with
     | Ask review -> review
     | Reject detail -> fail detail
@@ -324,9 +324,9 @@ let test_auto_owner ~rechecking () =
     grant_admin installation;
     Some (route installation)
   in
-  with_session ~source @@ fun ~clock ~installation ~turn ~restart ~session_dir ~write ->
+  with_session ~source @@ fun ~clock ~installation ~turn ~restart ~place ~write ->
   write ~enabled:false;
-  ok (Record.enter ~session_dir [L.Slack_account (Some team, owner)]);
+  ok (Record.enter place [L.Slack_account (Some team, owner)]);
   let turn =
     if not rechecking then turn
     else (
@@ -377,14 +377,14 @@ let test_slack_sender () =
     grant_admin installation;
     Some (route installation (grant installation original))
   in
-  with_session ~source @@ fun ~clock ~(installation : F.t) ~turn ~restart ~session_dir ~write:_ ->
+  with_session ~source @@ fun ~clock ~(installation : F.t) ~turn ~restart ~place ~write:_ ->
   let first = Result.get_ok (Authz_types.Slack_guest_grant_id.of_string original) in
   let channel = route installation first in
   let environment = Runtime_account_access.Multi_account_zone installation.zone in
   check bool "the guest never receives the approval buttons" false
     (Slack_sender_access.may_post_approval environment ~keeper:keeper_name
        ~app_workspace:(Some team) channel);
-  ok (Record.enter ~session_dir [L.Slack_account (Some team, owner); L.Slack_account (Some team, user)]);
+  ok (Record.enter place [L.Slack_account (Some team, owner); L.Slack_account (Some team, user)]);
   let call () = Outside.check turn ~identity_tool_index ~tool_name ~input in
   let review = match call () with
     | Ask review -> review
@@ -551,10 +551,10 @@ let test_discord_sender () =
   let source _ =
     Some (ok (Keeper_continuation_channel.discord ~guild_id:None ~channel_id:"42"
       ~parent_channel_id:None ~thread_id:None ~user_id:"99" ())) in
-  with_session ~source @@ fun ~clock ~(installation : F.t) ~turn ~restart:_ ~session_dir ~write:_ ->
+  with_session ~source @@ fun ~clock ~(installation : F.t) ~turn ~restart:_ ~place ~write:_ ->
   grant_admin installation;
   check_auto ~origin:Gate.Non_slack ~clock ~installation ~turn ~other_task:turn;
-  ok (Record.enter ~session_dir
+  ok (Record.enter place
     [L.Bot_app "B1"; L.Slack_account (Some "T0TEAM1", "U0PREVIOUS")]);
   match Outside.check turn ~identity_tool_index ~tool_name ~input with
   | Ask review ->
@@ -565,18 +565,18 @@ let test_discord_sender () =
 ;;
 
 let test_chat () =
-  with_session @@ fun ~clock ~(installation : F.t) ~turn ~restart:_ ~session_dir ~write:_ ->
-  ok (Record.enter ~session_dir [L.Bot_app "B1"]);
+  with_session @@ fun ~clock ~(installation : F.t) ~turn ~restart:_ ~place ~write:_ ->
+  ok (Record.enter place [L.Bot_app "B1"]);
   check_chat_question ~origin:Gate.Non_slack ~clock ~installation ~turn ()
 ;;
 
 let test_mixed_user () =
-  with_session @@ fun ~clock:_ ~(installation : F.t) ~turn ~restart:_ ~session_dir ~write:_ ->
+  with_session @@ fun ~clock:_ ~(installation : F.t) ~turn ~restart:_ ~place ~write:_ ->
   let team = "T0TEAM1" and user = "U0PRIOR" in
   ignore (F.register_slack_owner installation ~keeper:keeper_name
     ~owner:installation.admin_user_id ~team ~user ~app_id:"A0LUNA");
   grant_admin installation;
-  ok (Record.enter ~session_dir [L.Slack_account (Some team, user); L.Bot_app "B1"]);
+  ok (Record.enter place [L.Slack_account (Some team, user); L.Bot_app "B1"]);
   match Outside.check turn ~identity_tool_index ~tool_name ~input with
   | Ask review ->
     check bool "a linked writer is still a writer without an installed app" false
@@ -589,12 +589,12 @@ let test_mixed_user () =
 ;;
 
 let test_changed_review timing () =
-  with_session @@ fun ~clock ~(installation : F.t) ~turn ~restart:_ ~session_dir ~write:_ ->
+  with_session @@ fun ~clock ~(installation : F.t) ~turn ~restart:_ ~place ~write:_ ->
   let module Late = Keeper_late_approval in
   let base_path = installation.base_path and registry = Registry.create () in
   let reviewer = L.Masc_person installation.admin_user_id in
   let late_approvals = Late.create () in
-  ok (Record.enter ~session_dir [L.Bot_app "B1"]);
+  ok (Record.enter place [L.Bot_app "B1"]);
   let review = match Outside.check turn ~identity_tool_index ~tool_name ~input with
     | Ask review -> review
     | Run | Reject _ -> fail "expected human review" in
@@ -616,12 +616,12 @@ let test_changed_review timing () =
       if !fresh || timing = `Settlement then
         check bool "the current question can be answered" true (answer ())
       else (
-        ok (Record.enter ~session_dir [L.Web_domain "changed.example.org"]);
+        ok (Record.enter place [L.Web_domain "changed.example.org"]);
         if timing = `Pending then (
           check bool "an obsolete approval was not accepted" false (answer ());
           check int "obsolete wait removed" 0 (List.length (Registry.pending registry))))
     | Keeper_chat_events.Tool_approval_settled _ when timing = `Settlement && not !fresh ->
-      ok (Record.enter ~session_dir [L.Web_domain "changed.example.org"])
+      ok (Record.enter place [L.Web_domain "changed.example.org"])
     | _ -> ()
   in
   let base = Gate.create ~origin:Gate.Non_slack ~registry ~base_path ~keeper_name ~clock ~timeout_sec:None
@@ -642,7 +642,7 @@ let test_changed_review timing () =
 ;;
 
 let test_approved_review_waits_for_accounts ~resuming () =
-  with_session ~persist:true @@ fun ~clock:_ ~(installation : F.t) ~turn ~restart:_ ~session_dir ~write:_ ->
+  with_session ~persist:true @@ fun ~clock:_ ~(installation : F.t) ~turn ~restart:_ ~place ~write:_ ->
   let module Queue = Keeper_approval_queue in
   let module Result_row = Keeper_approval_queue_result in
   let base_path = installation.base_path in
@@ -653,7 +653,7 @@ let test_approved_review_waits_for_accounts ~resuming () =
   in
   Fun.protect ~finally:Queue.For_testing.reset_runtime_state @@ fun () ->
   install ();
-  ok (Record.enter ~session_dir [L.Web_domain "news.example.org"]);
+  ok (Record.enter place [L.Web_domain "news.example.org"]);
   let ids = ref [] in
   let run ?cycle_grant () =
     match Outside.check turn ~identity_tool_index ~tool_name ~input with
@@ -701,13 +701,13 @@ let test_approved_review_waits_for_accounts ~resuming () =
 ;;
 
 let test_no_chat () =
-  with_session @@ fun ~clock:_ ~(installation : F.t) ~turn ~restart:_ ~session_dir ~write:_ ->
+  with_session @@ fun ~clock:_ ~(installation : F.t) ~turn ~restart:_ ~place ~write:_ ->
   let base_path = installation.base_path in
   let module Queue = Keeper_approval_queue in
   Fun.protect ~finally:Queue.For_testing.reset_runtime_state @@ fun () ->
   ignore (Queue.install_persistence ~base_path
           |> Result.map_error Keeper_approval_queue_result.install_error_to_string |> ok);
-  ok (Record.enter ~session_dir [L.Web_domain "news.example.org"]);
+  ok (Record.enter place [L.Web_domain "news.example.org"]);
   let ids = ref [] in
   let on_review review =
     Outside.gate review ~causal_context:None

@@ -243,3 +243,21 @@ let answer_each load items =
          | Failed error -> Error error)
   in
   keep [] items
+
+type ('ctx, 'value) pointed =
+  { typ : ('ctx, 'value option) Gql_field_error.Schema.typ
+  ; read : 'ctx -> string -> ('value option, Gql_field_error.t) result
+  }
+
+let keeper_field keeper name_of =
+  let module Schema = Gql_field_error.Schema in
+  Schema.io_field "keeper"
+    ~doc:
+      "The Keeper that keeperName names. Null when there is no name, or the \
+       roster lists no Keeper of that name."
+    ~typ:keeper.typ
+    ~args:Schema.Arg.[]
+    ~resolve:(fun info source ->
+      match name_of source with
+      | None -> Ok None
+      | Some name -> keeper.read info.Schema.ctx name)

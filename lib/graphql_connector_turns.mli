@@ -11,14 +11,6 @@ type authorized =
   ; reads_keeper : (string -> bool) option
   }
 
-(** An object of another Node type that a turn points at: its GraphQL type,
-    and how the object of one id is read for this request. [Ok None] is an
-    object that is gone or that this reader may not see. *)
-type ('ctx, 'value) pointed =
-  { typ : ('ctx, 'value option) Gql_field_error.Schema.typ
-  ; read : 'ctx -> string -> ('value option, Gql_field_error.t) result
-  }
-
 type 'ctx bundle =
   { turn_typ : ('ctx, Keeper_connector_turns.turn option) Gql_field_error.Schema.typ
   ; query_fields : ('ctx, unit) Gql_field_error.Schema.field list
@@ -38,9 +30,10 @@ val make_bundle :
   page_info_typ:
     ('ctx, Graphql_relay_connection.page_info option) Gql_field_error.Schema.typ ->
   authorize:('ctx -> parent:string -> field:string -> (authorized, Gql_field_error.t) result) ->
-  keeper:('ctx, 'keeper) pointed ->
-  task:('ctx, 'task) pointed ->
-  board_post:('ctx, 'board_post) pointed ->
+  keeper:('ctx, 'keeper) Graphql_node_ref.pointed ->
+  task:('ctx, 'task) Graphql_node_ref.pointed ->
+  board_post:('ctx, 'board_post) Graphql_node_ref.pointed ->
   'ctx bundle
-(** Makes the types and the root field. The GraphQL library keeps one type per
+(** Makes the types and the root field. What a turn points at is null, and not
+    an error, when it is gone or this reader may not see it. The GraphQL library keeps one type per
     name, so a schema calls this once. *)

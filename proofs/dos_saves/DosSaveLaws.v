@@ -424,22 +424,38 @@ Definition careful (w : world) : Prop :=
   end
   /\ (mark w = true -> autosave_file w <> None /\ autosave_file w = last_save w).
 
-Ltac work_out :=
+(** Runs a call. What is said about its result stays folded: unfolding it first
+    would copy the whole result into every place that speaks of it. *)
+Ltac run_out :=
   cbv beta iota zeta delta
     [after fold_left follow landed moved noted put replaced nobody may_discard notes_now
-     last_save is_there is_running is_saved careful at_start after_run write_autosave
-     before_restore leave drop_mark unmarked first_notes restore_objection restore_would_lose
-     would_lose autosave_file previous_file mark playing last_played now_at own agreed has kept
-     marked previous current fst snd] in *.
+     is_there is_running at_start after_run write_autosave before_restore leave drop_mark
+     unmarked first_notes restore_objection restore_would_lose would_lose autosave_file
+     previous_file mark playing last_played now_at own agreed has kept marked previous current
+     fst snd].
 
 Ltac split_cases :=
-  repeat (work_out;
+  repeat (run_out;
     match goal with
     | |- context [match ?x with _ => _ end] => is_var x; destruct x
     end);
-  work_out.
+  run_out.
 
-Ltac settle := work_out; intuition congruence.
+Ltac work_out :=
+  cbv beta iota zeta delta
+    [careful is_saved last_save after fold_left follow landed moved noted put replaced nobody
+     may_discard notes_now is_there is_running at_start after_run write_autosave before_restore
+     leave drop_mark unmarked first_notes restore_objection restore_would_lose would_lose
+     autosave_file previous_file mark playing last_played now_at own agreed has kept marked
+     previous current fst snd] in *.
+
+Ltac settle :=
+  repeat (work_out;
+    match goal with
+    | |- context [match ?x with _ => _ end] => is_var x; destruct x
+    | _ : context [match ?x with _ => _ end] |- _ => is_var x; destruct x
+    end);
+  work_out; intuition congruence.
 
 Lemma careful_after : forall w c, careful w -> careful (after w c).
 Proof.
@@ -474,7 +490,7 @@ Theorem a_save_goes_only_with_its_own_game_or_with_consent :
     exists g, playing w = Some g /\ (own g = Some x \/ agreed g = Some x).
 Proof.
   intros calls a p c x w. pose proof (careful_history calls a p) as H. fold w in H. clearbody w.
-  destruct w as [a' p' m [[at0 own0 agreed0 [k mk]]|] last]; unfold is_saved.
+  destruct w as [a' p' m [[at0 own0 agreed0 [k mk]]|] last].
   - intros Hin Hout.
     exists {| now_at := at0; own := own0; agreed := agreed0; has := {| kept := k; marked := mk |} |}.
     split; [reflexivity|]. revert H Hin Hout.
@@ -503,7 +519,7 @@ Proof.
   split; [apply careful_after; exact H|].
   destruct w as [a p m pl last]. cbn in Hg. subst pl.
   destruct g as [at0 own0 agreed0 [k mk]]. cbn in Hown, Hagreed. subst agreed0.
-  revert H Hin Hown Hnow. unfold is_saved.
+  revert H Hin Hown Hnow.
   split_cases; intros H Hin Hown Hnow;
     (split; [settle | eexists; split; [reflexivity | settle]]).
 Qed.

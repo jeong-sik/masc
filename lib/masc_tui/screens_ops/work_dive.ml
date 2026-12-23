@@ -52,7 +52,7 @@ let render_verification_dive ~req_id ~(model : Model.t) ~cache ~(rect : Rect.t)
   in
   let main_card_rect, json_card_rect =
     match v_opt with
-    | Some _ -> Work_views.split_dive_with_json ~model rect
+    | Some _ -> Work_json_card.split_dive_with_json ~model rect
     | None -> (rect, Rect.empty)
   in
   if not (Rect.is_empty main_card_rect) then begin
@@ -278,7 +278,7 @@ let render_verification_dive ~req_id ~(model : Model.t) ~cache ~(rect : Rect.t)
                   Rect.make ~x:diff_r.x ~y:(diff_r.y + 1) ~w:diff_r.w
                     ~h:(Int.max 0 (diff_r.h - 1))
                 in
-                let diff_rows = Work_views.build_rejection_diff_rows ~model v in
+                let diff_rows = Work_verification_parts.build_rejection_diff_rows ~model v in
                 let total_d = List.length diff_rows in
                 let d_pos =
                   if total_d > dr.h && dr.h > 0 then
@@ -328,7 +328,7 @@ let render_verification_dive ~req_id ~(model : Model.t) ~cache ~(rect : Rect.t)
   end;
   match v_opt with
   | Some v when not (Rect.is_empty json_card_rect) ->
-      Work_views.render_opt_in_json_tree grid ~rect:json_card_rect ~theme ~model
+      Work_json_card.render_opt_in_json_tree grid ~rect:json_card_rect ~theme ~model
         ~cache (json_of_verification v)
   | Some _ | None -> ()
 

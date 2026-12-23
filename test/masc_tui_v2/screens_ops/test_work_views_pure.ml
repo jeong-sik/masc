@@ -1,7 +1,7 @@
 (* Pure deterministic tests for the [2] Work tab's Goals·Verdicts layer in
-   {!Work_views}: the goal pipeline stepper, the rejection diff, the dive
-   JSON split, the evidence-to-required matcher and the goal/task JSON
-   projections. No session state and no I/O — the same inputs always
+   {!Work_goal_zoomed_view}, {!Work_verification_parts} and {!Work_json_card}:
+   the goal pipeline stepper, the rejection diff, the dive JSON split, the
+   evidence-to-required matcher and the goal/task JSON projections. No session state and no I/O — the same inputs always
    produce the same rows. *)
 
 open Masc_tui_core
@@ -86,7 +86,7 @@ let stepper_run ~w ~h phase =
   let theme = theme_of model in
   let grid = Cell_grid.create ~cols:80 ~rows:8 in
   let rect = Rect.make ~x:0 ~y:0 ~w ~h in
-  (Work_views.draw_goal_pipeline_stepper grid ~rect ~theme ~model phase, grid)
+  (Work_goal_zoomed_view.draw_goal_pipeline_stepper grid ~rect ~theme ~model phase, grid)
 
 (* --- Goal pipeline stepper --- *)
 
@@ -131,7 +131,7 @@ let goal_pipeline_cases =
 (* --- Rejection diff rows --- *)
 
 let rejection_cases =
-  let rows_of ~model req = Work_views.build_rejection_diff_rows ~model req in
+  let rows_of ~model req = Work_verification_parts.build_rejection_diff_rows ~model req in
   let has_row rows row =
     List.exists (fun (r : Diff.numbered) -> Diff.equal_numbered r row) rows
   in
@@ -220,14 +220,14 @@ let dive_split_cases =
   let raw_json_off_keeps_the_whole_dive () =
     let model = with_raw_json false model_en in
     let rect = Rect.make ~x:3 ~y:2 ~w:100 ~h:10 in
-    let main, json_pane = Work_views.split_dive_with_json ~model rect in
+    let main, json_pane = Work_json_card.split_dive_with_json ~model rect in
     Alcotest.(check int) "the main pane keeps the dive width" 100 main.w;
     Alcotest.(check bool) "the json pane is closed" true (Rect.is_empty json_pane)
   in
   let wide_dive_splits_into_two_panes () =
     let model = with_raw_json true model_en in
     let rect = Rect.make ~x:3 ~y:2 ~w:100 ~h:10 in
-    let main, json_pane = Work_views.split_dive_with_json ~model rect in
+    let main, json_pane = Work_json_card.split_dive_with_json ~model rect in
     Alcotest.(check bool) "the main pane is the wider one" true (main.w > json_pane.w);
     Alcotest.(check bool) "the json pane is open" false (Rect.is_empty json_pane);
     Alcotest.(check int) "the panes share the height" main.h json_pane.h;
@@ -237,11 +237,11 @@ let dive_split_cases =
   let eighty_eight_columns_decide_the_split () =
     let model = with_raw_json true model_en in
     let l88, r88 =
-      Work_views.split_dive_with_json ~model (Rect.make ~x:0 ~y:0 ~w:88 ~h:4) in
+      Work_json_card.split_dive_with_json ~model (Rect.make ~x:0 ~y:0 ~w:88 ~h:4) in
     Alcotest.(check bool) "88 columns still split" false (Rect.is_empty r88);
     Alcotest.(check bool) "88 columns keep a main pane" true (l88.w > 0);
     let l87, r87 =
-      Work_views.split_dive_with_json ~model (Rect.make ~x:0 ~y:0 ~w:87 ~h:4) in
+      Work_json_card.split_dive_with_json ~model (Rect.make ~x:0 ~y:0 ~w:87 ~h:4) in
     Alcotest.(check int) "87 columns collapse the main pane" 0 l87.w;
     Alcotest.(check int) "the json pane takes the whole narrow dive" 87 r87.w
   in
@@ -293,7 +293,7 @@ let json_cases =
           (Printf.sprintf "field %s is not a string: %s" k (Yojson.Safe.to_string other))
   in
   let goal_json_projects_the_layer_fields () =
-    let json = Work_views.json_of_goal (goal ()) in
+    let json = Work_json_card.json_of_goal (goal ()) in
     Alcotest.(check string) "the phase string" "executing" (str_field json "phase");
     Alcotest.(check string) "the measure" "6 stacked PRs" (str_field json "measure");
     Alcotest.(check string) "the criterion revision" "d29e0181"
@@ -304,7 +304,7 @@ let json_cases =
      | `Null -> ()
      | other -> Alcotest.fail ("due_date should be null: " ^ Yojson.Safe.to_string other));
     let invalid =
-      Work_views.json_of_goal (goal ~verdict:(Wire_goals.Criterion_invalid "rev-broke") ())
+      Work_json_card.json_of_goal (goal ~verdict:(Wire_goals.Criterion_invalid "rev-broke") ())
     in
     (match member "criterion_verdict" invalid with
      | `Assoc [ ("invalid", `String r) ] ->
@@ -312,7 +312,7 @@ let json_cases =
      | other ->
          Alcotest.fail ("unexpected invalid criterion json: " ^ Yojson.Safe.to_string other));
     let unavailable =
-      Work_views.json_of_goal
+      Work_json_card.json_of_goal
         (goal ~verdict:(Wire_goals.Criterion_unavailable "no artifact") ())
     in
     (match member "criterion_verdict" unavailable with
@@ -336,12 +336,12 @@ let json_cases =
     in
     List.iter
       (fun (status, name) ->
-        let json = Work_views.json_of_task (task ~status ()) in
+        let json = Work_json_card.json_of_task (task ~status ()) in
         Alcotest.(check string) ("state: " ^ name) name
           (str_field (member "status" json) "state"))
       statuses;
     let linked =
-      Work_views.json_of_task
+      Work_json_card.json_of_task
         (task
            ~status:
              (Wire_tasks.Done
@@ -356,7 +356,7 @@ let json_cases =
          Alcotest.fail ("goal_id should be a string: " ^ Yojson.Safe.to_string other));
     Alcotest.(check string) "the completion notes are projected" "12 tests"
       (str_field (member "status" linked) "notes");
-    let unlinked = Work_views.json_of_task (task ()) in
+    let unlinked = Work_json_card.json_of_task (task ()) in
     (match member "goal_id" unlinked with
      | `Null -> ()
      | other ->

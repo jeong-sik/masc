@@ -87,7 +87,7 @@ let draw_inbox_queue_status ~(model : Model.t) ~banner_rect
   (* Narrower than this, the banner keeps its whole width for the left text. *)
   let summary_min_banner_w = 72 in
   let verify_summary =
-    if show_verifications && Option.is_none (Work_views.verification_notice model)
+    if show_verifications && Option.is_none (Work_verification_parts.verification_notice model)
        && banner_rect.w >= summary_min_banner_w then
       let two =
         Printf.sprintf "%s %d  ·  %s %d"
@@ -1449,7 +1449,7 @@ let render_inbox ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
                          ])
               | Attention.Payload_goal_confirmation g ->
                   let step_h =
-                    Work_views.draw_goal_pipeline_stepper grid
+                    Work_goal_zoomed_view.draw_goal_pipeline_stepper grid
                       ~rect:
                         (Rect.make ~x:content.x ~y:!y ~w:content.w
                            ~h:(Int.min 2 (Int.max 0 (bot - !y))))

@@ -52,27 +52,6 @@ type measurement_receipt_snapshot_decode_error =
   | Measurement_receipt_snapshot_invalid_field of string
   | Measurement_receipt_snapshot_integrity_mismatch
 
-type measurement_receipt_transition_conflict =
-  | Measurement_operation_mismatch
-  | Measurement_operation_binding_mismatch
-  | Measurement_invalid_commit_phase of measurement_receipt_phase
-  | Measurement_invalid_previous_boundary of
-      { phase : measurement_receipt_phase
-      ; dispatch : measurement_dispatch_fact
-      ; outcome : measurement_outcome option
-      }
-  | Measurement_phase_regression of
-      { previous_phase : measurement_receipt_phase
-      ; incoming_phase : measurement_receipt_phase
-      }
-  | Measurement_evidence_conflict
-
-type measurement_receipt_transition =
-  | Measurement_dispatch_intent
-  | Measurement_terminal_advance
-  | Measurement_idempotent_replay
-  | Measurement_transition_conflict of measurement_receipt_transition_conflict
-
 open Result.Syntax
 let flow_id_to_string (Flow_id value) = value
 let flow_visit_ordinal_to_int (Flow_visit_ordinal value) = value
@@ -372,94 +351,8 @@ let measurement_receipt_snapshot_decode_error_to_string = function
     "measurement receipt integrity mismatch"
 ;;
 
-let same_snapshot left right =
-  String.equal
-    (measurement_operation_id_to_string left.operation_id)
-    (measurement_operation_id_to_string right.operation_id)
-  && String.equal (flow_id_to_string left.flow_id) (flow_id_to_string right.flow_id)
-  && flow_visit_ordinal_to_int left.visit_ordinal
-     = flow_visit_ordinal_to_int right.visit_ordinal
-  && String.equal left.candidate_id right.candidate_id
-  && String.equal left.candidate_binding_sha256 right.candidate_binding_sha256
-  && String.equal left.catalog_generation_fingerprint right.catalog_generation_fingerprint
-  && String.equal left.catalog_evidence_sha256 right.catalog_evidence_sha256
-  && String.equal left.request_body_sha256 right.request_body_sha256
-  && left.phase = right.phase
-  && left.dispatch = right.dispatch
-  && left.outcome = right.outcome
-;;
-
 let measurement_receipt_same_operation left right =
   String.equal
     (measurement_operation_id_to_string left.operation_id)
     (measurement_operation_id_to_string right.operation_id)
-;;
-
-let same_binding left right =
-  String.equal (flow_id_to_string left.flow_id) (flow_id_to_string right.flow_id)
-  && flow_visit_ordinal_to_int left.visit_ordinal
-     = flow_visit_ordinal_to_int right.visit_ordinal
-  && String.equal left.candidate_id right.candidate_id
-  && String.equal left.candidate_binding_sha256 right.candidate_binding_sha256
-  && String.equal left.catalog_generation_fingerprint right.catalog_generation_fingerprint
-  && String.equal left.catalog_evidence_sha256 right.catalog_evidence_sha256
-  && String.equal left.request_body_sha256 right.request_body_sha256
-;;
-
-let is_dispatch_intent snapshot =
-  snapshot.phase = Measurement_fence_committed
-  && snapshot.dispatch = Measurement_dispatch_unknown
-  && Option.is_none snapshot.outcome
-;;
-
-let phase_rank = function
-  | Measurement_fence_committed -> 0
-  | Measurement_wire_started -> 1
-  | Measurement_terminal -> 2
-;;
-
-let is_terminal_boundary snapshot =
-  snapshot.phase = Measurement_terminal && Option.is_some snapshot.outcome
-;;
-
-let is_durable_boundary snapshot =
-  is_dispatch_intent snapshot || is_terminal_boundary snapshot
-;;
-
-let classify_measurement_receipt_transition ~previous ~incoming =
-  match previous with
-  | None ->
-    if is_dispatch_intent incoming
-    then Measurement_dispatch_intent
-    else if incoming.phase <> Measurement_fence_committed
-    then Measurement_transition_conflict (Measurement_invalid_commit_phase incoming.phase)
-    else Measurement_transition_conflict Measurement_evidence_conflict
-  | Some previous ->
-    if not (is_durable_boundary previous)
-    then
-      Measurement_transition_conflict
-        (Measurement_invalid_previous_boundary
-           { phase = previous.phase
-           ; dispatch = previous.dispatch
-           ; outcome = previous.outcome
-           })
-    else if not (measurement_receipt_same_operation previous incoming)
-    then Measurement_transition_conflict Measurement_operation_mismatch
-    else if not (same_binding previous incoming)
-    then Measurement_transition_conflict Measurement_operation_binding_mismatch
-    else if same_snapshot previous incoming
-    then Measurement_idempotent_replay
-    else if phase_rank incoming.phase < phase_rank previous.phase
-    then
-      Measurement_transition_conflict
-        (Measurement_phase_regression
-           { previous_phase = previous.phase; incoming_phase = incoming.phase })
-    else if
-      is_dispatch_intent previous
-      && incoming.phase = Measurement_terminal
-      && Option.is_some incoming.outcome
-    then Measurement_terminal_advance
-    else if incoming.phase = Measurement_wire_started
-    then Measurement_transition_conflict (Measurement_invalid_commit_phase incoming.phase)
-    else Measurement_transition_conflict Measurement_evidence_conflict
 ;;

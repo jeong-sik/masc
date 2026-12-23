@@ -260,35 +260,25 @@ let finished_of ~config ~keeper_name ~after ~since =
     | Some _ -> decode ()
   in
   let retained turn = calls_until turn > since in
+  let boundary (turn : finished) =
+    if retained turn && not (before_cursor turn) then Some turn.at else None
+  in
   match window with
-  | Error (own, detail) -> List.filter retained own, Some detail
-  | Ok (own, next) ->
-    let own = List.filter retained own in
-    let problem =
-      if
-        Option.exists
-          (fun turn ->
-            retained turn
-            && not (before_cursor turn)
-            && (List.compare_length_with own candidates_per_log < 0
-                || List.exists (fun candidate -> compare_finished turn candidate < 0) own))
-          next
-      then Some "a retained turn outside the scan window may be skipped"
-      else None
-    in
-    own, problem
+  | Error (own, detail) -> List.filter retained own, Error detail
+  | Ok (own, next) -> List.filter retained own, Ok (Option.bind next boundary)
 ;;
 
 (* Rank the bounded candidates across Keepers by closing time. *)
 let newest_finished ~config ~keepers ~after ~since =
   List.fold_left
-    (fun (held, unread) keeper_name ->
-      let own, problem = finished_of ~config ~keeper_name ~after ~since in
-      ( List.take candidates_per_log (List.merge compare_finished held own)
-      , match problem with
-        | None -> unread
-        | Some detail -> { keeper_name; detail } :: unread ))
-    ([], [])
+    (fun (held, boundaries, unread) keeper_name ->
+      let own, boundary = finished_of ~config ~keeper_name ~after ~since in
+      let held = List.take candidates_per_log (List.merge compare_finished held own) in
+      match boundary with
+      | Ok None -> held, boundaries, unread
+      | Ok (Some at) -> held, at :: boundaries, unread
+      | Error detail -> held, boundaries, { keeper_name; detail } :: unread)
+    ([], [], [])
     keepers
 ;;
 
@@ -645,9 +635,9 @@ let read_page ~(config : Workspace.config) ~keepers ~first ~after =
   (* The ledger drops its oldest days, and the turn log does not. What a turn
      from before the oldest call used is no longer known. *)
   let* oldest_call = Result.map_error ledger_unread (View.ledger_from ()) in
-  let turns, unread_logs =
+  let turns, boundaries, unread_logs =
     match oldest_call with
-    | None -> [], []
+    | None -> [], [], []
     | Some since ->
       newest_finished ~config
         ~keepers:(List.map fst (String_map.bindings attached))
@@ -683,16 +673,31 @@ let read_page ~(config : Workspace.config) ~keepers ~first ~after =
     (if enough found then Option.map fst (last posts) else last looked_at)
     |> Option.map (fun turn -> turn.at)
   in
+  let has_more =
+    match through, last turns with
+    | Some through, Some oldest -> compare_position oldest.at through > 0
+    | None, _ | _, None -> false
+  in
+  (* A turn can outrank the lookahead and still belong on the next page.
+     Only the actual page cursor tells us which turns it will exclude. *)
+  let unread =
+    List.fold_left
+      (fun unread at ->
+        match through with
+        | Some cursor when has_more && compare_position at cursor > 0 -> unread
+        | Some _ | None ->
+          { keeper_name = at.keeper_name
+          ; detail = "a retained turn outside the scan window may be skipped"
+          } :: unread)
+      unread boundaries
+  in
   let schedule_title =
     schedule_titles ~config (List.map (fun (turn, _) -> turn.woken_by) posts)
   in
   Ok
     { turns = List.map (fun (turn, used) -> shown ~base_path ~schedule_title turn used) posts
     ; through
-    ; has_more =
-        (match through, last turns with
-         | Some through, Some oldest -> compare_position oldest.at through > 0
-         | None, _ | _, None -> false)
+    ; has_more
     ; unread = List.sort_uniq compare (unnamed @ unread)
     }
 ;;
@@ -702,7 +707,7 @@ let find_finished ~config ~keeper_name ~turn_ref =
   let trace = Ids.Turn_ref.trace_id turn_ref in
   let number = Ids.Turn_ref.absolute_turn turn_ref in
   let found, problem =
-    fold_finished ~path ~keeper_name ~init:None ~f:(fun none ~earlier_rows:_ (turn : finished) ->
+    fold_finished ~path ~keeper_name ~init:None ~f:(fun none (turn : finished) ->
       if Ids.Turn_ref.equal turn.finished_ref turn_ref
       then Scan.Stop (Some turn)
       else if

@@ -761,8 +761,13 @@ let test_scan_boundary_checks_finished_turn () =
   @@ fun ws ->
   attach ws "alpha";
   append_page ws "alpha" (fun write ->
+    let reset =
+      Turn_log.Reset
+        { at = ws.now -. 60.; cause = Unannounced; before = mark; after = mark; closed_before = [] }
+    in
+    ignore (write reset : int);
     for number = 1 to Turns.turns_looked_at + 1 do
-      let at = ws.now -. float_of_int (Turns.turns_looked_at + 3 - number) in
+      let at = ws.now -. 60. +. (float_of_int number /. float_of_int (Turns.turns_looked_at + 1)) in
       let opened = open_turn ws "alpha" ~write ~at number in
       close_turn_at ws "alpha" ~write ~opened at
     done);
@@ -771,6 +776,9 @@ let test_scan_boundary_checks_finished_turn () =
   let page = read ws [ "alpha" ] in
   check_names "only the retained post" [ Printf.sprintf "alpha %d" newest ] page;
   check_unread "an ordered log can cross retention at the limit" [] page;
+  let older = read ws ?after:page.through [ "alpha" ] in
+  check_names "nothing retained after the cursor" [] older;
+  check_unread "a reset before the window is not a missed turn" [] older;
   attach ws "beta";
   let first = open_turn ws "beta" ~at:(ws.now +. 1000.) 1 in
   close_turn_at ws "beta" ~opened:first (ws.now +. 1000.);
@@ -782,6 +790,27 @@ let test_scan_boundary_checks_finished_turn () =
     done);
   let page = read ws [ "beta" ] in
   check_unread "a retained turn outside the full window ranks before the cursor" [ "beta" ] page
+;;
+
+let test_the_next_page_can_still_reach_the_turn () =
+  with_workspace
+  @@ fun ws ->
+  attach ws "alpha";
+  (* The oldest turn in file order ranks just ahead of the lookahead
+     turn but after the last turn consumed by the first page. *)
+  recorded_at_opening ws "alpha" 1 ~closed_at:(ws.now +. 1.5) [ ticket "T-1" ];
+  append_page ws "alpha" (fun write ->
+    for i = 1 to Turns.turns_looked_at + 1 do
+      let at = ws.now +. float_of_int i in
+      let opened = open_turn ws "alpha" ~write ~at (i + 1) in
+      close_turn_at ws "alpha" ~write ~opened at
+    done);
+  let page = read ws [ "alpha" ] in
+  check_unread "the next turn can still appear below the cursor" [] page;
+  Alcotest.(check bool) "next page available" true page.has_more;
+  let next = read ws ?after:page.through [ "alpha" ] in
+  check_names "only the next page includes it" [ "alpha 1" ] next;
+  check_unread "no clock or coverage problem" [] next
 ;;
 
 (* Makes the line that starts at [at] undecodable and moves no other line. *)
@@ -1102,6 +1131,7 @@ let () =
         ; case "they end where the ledger does" test_the_pages_end_where_the_ledger_does
         ; case "an idle turn after a clock change" test_an_idle_turn_after_a_clock_change
         ; case "the scan boundary checks a finished turn" test_scan_boundary_checks_finished_turn
+        ; case "the next page can still reach the turn" test_the_next_page_can_still_reach_the_turn
         ; case "what does not read of one Keeper hides no other"
             test_what_does_not_read_of_one_keeper_hides_no_other
         ] )

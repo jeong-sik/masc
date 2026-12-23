@@ -152,7 +152,8 @@ val read_calls :
 val turns_looked_at : int
 (** The most finished turns whose calls a page looks up. Each Keeper's log
     contributes at most that many candidates after the cursor and one for
-    lookahead. Windows before the retained ledger still use that scan budget. *)
+    lookahead. Windows before the retained ledger still use that scan budget.
+    The next finished turn is checked only for a possible omission. *)
 
 val read_page :
   config:Workspace.config ->

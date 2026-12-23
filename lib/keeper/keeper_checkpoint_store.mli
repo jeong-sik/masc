@@ -265,12 +265,12 @@ type checkpoint_load_error =
           outside the owned directory chain, so nothing was read. Elsewhere it
           also carries OS read failures: the canonical read under a save or a
           retained-reference lookup, an exception in
-          {!load_agent_core_history_file}, and {!classify_core_error} of an
+          {!summarize_agent_core_history_file}, and {!classify_core_error} of an
           agent-core [FileOpFailed]. Only from {!load_agent_core} does it mean
           the path, not the read, is at fault. *)
   | Read_failed of { cause : checkpoint_read_failure; detail : string }
       (** The owned-file read behind {!load_agent_core} and
-          {!load_agent_core_history_file} failed itself; the same bytes may
+          {!summarize_agent_core_history_file} failed itself; the same bytes may
           read fine next time. The other readers report this as [Io_error]. *)
   | Agent_core_error of string
   | Objects_invalid of Agent_core.Checkpoint_objects.load_error
@@ -288,15 +288,6 @@ val checkpoint_load_error_to_string : checkpoint_load_error -> string
     I/O / parse / agent-core fault and routes accordingly. *)
 val classify_core_error :
   Agent_core.Error.t -> checkpoint_load_error
-
-(** Load a single AGENT_CORE history archive entry. Returns [Not_found]
-    when the file does not exist or [snapshot_id] is not one real path
-    segment (such an id can never name a history entry); classifies Agent Core
-    errors via [classify_core_error]. *)
-val load_agent_core_history_file :
-  session_dir:string ->
-  snapshot_id:string ->
-  (Agent_core.Checkpoint.t, checkpoint_load_error) result
 
 (** What a turn starts from, read from the store. A trace with no checkpoint
     and one whose checkpoint an earlier [checkpoint_version] wrote both start
@@ -395,8 +386,9 @@ val summarize_canonical :
   latest:(Agent_core.Types.message -> 'a option) ->
   ('a checkpoint_summary, checkpoint_load_error) result
 
-(** A history archive entry's {!checkpoint_summary}, as
-    {!load_agent_core_history_file} names and refuses entries. *)
+(** A history archive entry's {!checkpoint_summary}. Returns [Not_found] when
+    [snapshot_id] is not one real path segment (such an id can never name a
+    history entry). *)
 val summarize_agent_core_history_file :
   session_dir:string ->
   snapshot_id:string ->

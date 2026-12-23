@@ -1984,13 +1984,14 @@ let test_resolution_is_durable_and_origin_scoped () =
         | Keeper_event_queue.Hitl_approved -> ()
         | Keeper_event_queue.Hitl_rejected _ ->
           Alcotest.fail "expected approved resolution");
-       (match AQ.approved_resolution_request ~base_path ~id with
-        | Ok (Some request) ->
+       (match AQ.approved_resolution_delivery ~base_path ~id with
+        | Ok { state = Masc.Keeper_approval_queue_result.Resolution_unconsumed; request; _ } ->
           Alcotest.(check string) "journal keeper" keeper_name request.keeper_name;
           Alcotest.(check string) "journal operation" "external-effect" request.tool_name;
           Alcotest.(check bool) "journal complete input" true
             (Yojson.Safe.equal input request.input)
-        | Ok None -> Alcotest.fail "approved journal was consumed before Gate use"
+        | Ok { state = Masc.Keeper_approval_queue_result.Resolution_consumed; _ } ->
+          Alcotest.fail "approved journal was consumed before Gate use"
         | Error error -> Alcotest.fail (Masc.Keeper_approval_queue_result.grant_error_to_string error));
        Alcotest.(check bool) "unrelated Keeper receives no resolution" true
          (Option.is_none

@@ -92,20 +92,6 @@ let approved_delivery_unlocked ~base_path ~id =
         | None -> Error (Grant_resolution_missing id)))
 ;;
 
-let approved_resolution_request ~base_path ~id =
-  with_pending_store_lock (fun () ->
-    match approved_delivery_unlocked ~base_path ~id with
-    | Error _ as error -> error
-    | Ok (Approved_delivery_consumed _) -> Ok None
-    | Ok (Approved_delivery_unconsumed delivery) ->
-      Ok
-        (Some
-           { keeper_name = delivery.entry.keeper_name
-           ; tool_name = delivery.entry.tool_name
-           ; input = delivery.entry.input
-           }))
-;;
-
 (* The same keeper and exact continuation own both the opportunity to
    act and the receipt ending that opportunity. Only settlement may read
    an already spent review. *)

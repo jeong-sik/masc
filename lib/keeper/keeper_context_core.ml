@@ -142,7 +142,7 @@ let classified_load
     ~(load :
        session_dir:string ->
        session_id:string ->
-       (Agent_core.Checkpoint.t, Keeper_checkpoint_store.checkpoint_load_error) result)
+       (Keeper_turn_history.t, Keeper_checkpoint_store.checkpoint_load_error) result)
     ~trace_id
     ~base_dir
   =
@@ -206,8 +206,7 @@ let classified_load
    | Ok _ -> ());
   let unread error = session, Checkpoint_unread error in
   match Keeper_checkpoint_store.turn_history_of_load agent_core_result with
-  | Ok (Saved_history checkpoint) ->
-    session, Checkpoint_loaded (Keeper_turn_history.Full checkpoint)
+  | Ok (Saved_history history) -> session, Checkpoint_loaded history
   | Ok No_saved_history -> session, Checkpoint_absent
   | Ok (Saved_history_superseded { expected; got }) ->
     unread (Superseded_version { expected; got })
@@ -227,34 +226,37 @@ let checkpoint_load_error_label : Keeper_checkpoint_store.checkpoint_load_error 
 ;;
 
 (* The turn saves this checkpoint next, so its load keeps the proof of the
-   head it read. Each load logs one [checkpoint_load] line with its wall time
-   and the messages it decoded, the turn-start cost RFC
-   keeper-checkpoint-cost-follows-what-a-turn-touches weighs before a turn
-   reads only the tail. The time includes any wait for the CPU pool. *)
-let load_context_from_checkpoint_classified ~keeper_name ~trace_id ~base_dir =
+   head it read. Each load logs one [checkpoint_load] line with its wall time,
+   the message asked for, the message the read started at and the messages it
+   decoded: the turn-start cost RFC
+   keeper-checkpoint-cost-follows-what-a-turn-touches weighs. The time
+   includes any wait for the CPU pool. *)
+let load_context_from_checkpoint_classified ~keeper_name ~trace_id ~base_dir ~from =
   let load ~session_dir ~session_id =
     let started = Mtime_clock.now () in
-    let result =
-      Keeper_checkpoint_store.load_agent_core_for_save ~keeper_name ~session_dir ~session_id
-    in
+    let result = Keeper_turn_history.load ~keeper_name ~session_dir ~session_id ~from in
     let duration_ms = Mtime.Span.to_float_ns (Mtime.span started (Mtime_clock.now ())) /. 1_000_000. in
     let fields =
       match result with
-      | Ok (checkpoint : Agent_core.Checkpoint.t) ->
-        Printf.sprintf "messages=%d turn_count=%d outcome=loaded"
+      | Ok history ->
+        let checkpoint = Keeper_turn_history.checkpoint history in
+        Printf.sprintf "base=%d messages=%d turn_count=%d outcome=loaded"
+          (Keeper_turn_history.first_message history)
           (List.length checkpoint.messages) checkpoint.turn_count
       | Error error -> "outcome=" ^ checkpoint_load_error_label error
     in
-    Log.Keeper.info ~keeper_name "checkpoint_load trace_id=%s duration_ms=%.3f %s"
-      session_id duration_ms fields;
+    Log.Keeper.info ~keeper_name "checkpoint_load trace_id=%s duration_ms=%.3f from=%d %s"
+      session_id duration_ms from fields;
     result
   in
   classified_load ~load ~trace_id ~base_dir
 
 let load_context_from_checkpoint ~trace_id ~base_dir =
-  let session, load =
-    classified_load ~load:Keeper_checkpoint_store.load_agent_core ~trace_id ~base_dir
+  let load ~session_dir ~session_id =
+    Keeper_checkpoint_store.load_agent_core ~session_dir ~session_id
+    |> Result.map (fun checkpoint -> Keeper_turn_history.Full checkpoint)
   in
+  let session, load = classified_load ~load ~trace_id ~base_dir in
   match load with
   | Checkpoint_loaded history -> session, Some (context_of_turn_history history)
   | Checkpoint_absent | Checkpoint_unread _ -> session, None

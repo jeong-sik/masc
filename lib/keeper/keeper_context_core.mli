@@ -159,14 +159,15 @@ type checkpoint_load =
           store, I/O or agent-core error. The saved history was not seen and
           may still hold what it held. *)
 
-(** Load the canonical AGENT_CORE checkpoint of [trace_id] and say which of the
-    three it was. Every failure is logged and counted here. Turn execution
-    loads this way: the turn saves this checkpoint next, so the load is
-    {!Keeper_checkpoint_store.load_agent_core_for_save}. *)
+(** Load the canonical AGENT_CORE checkpoint of [trace_id] back to message
+    [from] and say which of the three it was. Every failure is logged and
+    counted here. Turn execution loads this way: the turn saves this
+    checkpoint next, so the load is {!Keeper_turn_history.load}. *)
 val load_context_from_checkpoint_classified :
   keeper_name:string ->
   trace_id:string ->
   base_dir:string ->
+  from:int ->
   session_context * checkpoint_load
 
 (** Optional projection for callers acting only on a loaded context. [None]

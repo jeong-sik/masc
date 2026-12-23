@@ -160,9 +160,9 @@ let bind_input (locator : scope_locator) ~index message =
   { locator with prompt = Some prompt }
 ;;
 
-let verify_input (locator : scope_locator) ~messages ~supplied =
+let verify_input (locator : scope_locator) ~first_message ~messages ~supplied =
   Execution_prompt.verify ~run_id:(Event.Run_id.to_string locator.run_id)
-    ~messages ~supplied locator.prompt
+    ~first_message ~messages ~supplied locator.prompt
 ;;
 
 let scope_locator_to_yojson (locator : scope_locator) =

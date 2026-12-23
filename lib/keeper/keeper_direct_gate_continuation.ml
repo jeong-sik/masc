@@ -350,7 +350,8 @@ let load_ready ~config ~(meta : Keeper_meta_contract.keeper_meta) ~operation_id 
       | Semantic.Gate_approved -> Ok checkpoint
       | Semantic.Gate_denied _ ->
         let* identity, message = denial_input selected in
-        Keeper_approval_input_checkpoint.admit ~keeper_name ~session_dir ~identity ~message checkpoint in
+        Keeper_approval_input_checkpoint.admit ~keeper_name ~session_dir ~identity ~message
+          (Keeper_turn_history.Full checkpoint) in
     Ok (Agent_core {checkpoint; source_reference=reference}, runtime_lane) in
     let* () = Owner.resume_direct_gate ~base_path ~keeper_name ~operation_id ~waiting ~resolution:selected |> owner in
     let resolution =

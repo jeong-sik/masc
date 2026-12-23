@@ -8355,7 +8355,8 @@ tools-support = false
               | [] | _ :: _ :: _ -> fail "replay evidence is not singular" in
             let identity, message = Masc.Keeper_gate_replay.approval_input evidence |> require "evidence identity" in
             if native then checkpoint else
-            Masc.Keeper_approval_input_checkpoint.admit ~keeper_name:meta.name ~session_dir ~identity ~message checkpoint |> require "durable model evidence" in
+            Masc.Keeper_approval_input_checkpoint.admit ~keeper_name:meta.name ~session_dir ~identity ~message
+              (Masc.Keeper_turn_history.Full checkpoint) |> require "durable model evidence" in
       (match native_fixture with
        | Some (run, capture, executions) ->
          let check_runtime_selection () =

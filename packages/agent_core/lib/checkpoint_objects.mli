@@ -89,6 +89,9 @@ type head = private
 val turns_per_segment : int
 val message_count : history -> int
 
+(** The messages of the closed turns: all but the open turn's. *)
+val closed_message_count : history -> int
+
 (** The objects [head] names itself: the header objects, the last segment,
     the turns' bundles, then the open messages. A segment names the rest
     ({!segment_objects}). *)
@@ -164,6 +167,9 @@ type proof
 (** The number of messages the proven head holds, those before the base
     included. *)
 val proof_message_count : proof -> int
+
+(** How many of them end in a closed turn; the rest are the open turn's. *)
+val proof_closed_message_count : proof -> int
 
 (** The messages before the proof's first: none and {!chain_start} for a
     proof of a whole history. The checkpoints a proof is used with begin

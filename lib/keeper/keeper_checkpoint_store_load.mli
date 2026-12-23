@@ -13,17 +13,14 @@
 
 open Keeper_checkpoint_store_decode
 
-type turn_history =
-  | Saved_history of Agent_core.Checkpoint.t
+type 'history turn_history =
+  | Saved_history of 'history
   | No_saved_history
   | Saved_history_superseded of { expected : int; got : int }
 
 val turn_history_of_load :
-  (Agent_core.Checkpoint.t,
-   checkpoint_load_error)
-  result ->
-  (turn_history, checkpoint_load_error)
-  result
+  ('history, checkpoint_load_error) result ->
+  ('history turn_history, checkpoint_load_error) result
 
 val load_agent_core :
   session_dir:string ->

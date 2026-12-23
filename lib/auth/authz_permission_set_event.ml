@@ -194,15 +194,6 @@ let permission_set_id_of text =
     (Permission_set_id.of_string text)
 ;;
 
-let is_object = function
-  | Authz_body.Object _ -> true
-  | Authz_body.Null
-  | Authz_body.Bool _
-  | Authz_body.Int _
-  | Authz_body.String _
-  | Authz_body.List _ -> false
-;;
-
 let permission_labels = function
   | Authz_body.List items ->
     List.fold_right
@@ -267,7 +258,7 @@ let read_definition members =
        ( Authz_body.string_value permission_set_id
        , Authz_body.string_value name
        , permission_labels permissions
-       , is_object scope )
+       , Authz_body.is_object scope )
      with
      | Some permission_set_id, Some name, Some labels, true ->
        let* permission_set_id = permission_set_id_of permission_set_id in

@@ -13,6 +13,8 @@ const DAY = 1_766_000_000
 
 interface TurnFixture {
   readonly at: number
+  readonly openedAt?: number
+  readonly callsUntil?: number
   readonly keeper?: string
   readonly text?: string
   readonly cause?: Record<string, unknown>
@@ -27,11 +29,11 @@ interface TurnFixture {
 const schedule = (id: string) => ({ __typename: 'KeeperTurnScheduleCause', scheduleId: id, title: `${id} check` })
 const direct = { __typename: 'KeeperTurnOtherCause', kind: 'NOT_RECORDED', sender: null }
 
-function edge({ at, keeper = 'alpha', text = `post ${at}`, cause = direct, outcome = 'COMPLETED', subjects = [], mails = [], held = 0 }: TurnFixture) {
+function edge({ at, openedAt = DAY + at - 60, callsUntil = DAY + at + 1, keeper = 'alpha', text = `post ${at}`, cause = direct, outcome = 'COMPLETED', subjects = [], mails = [], held = 0 }: TurnFixture) {
   return {
     cursor: `cursor-${at}`,
     node: {
-      __typename: 'KeeperTurn', id: `turn-${keeper}-${at}`, keeperName: keeper, openedAt: DAY + at - 60, closedAt: DAY + at,
+      __typename: 'KeeperTurn', id: `turn-${keeper}-${at}`, keeperName: keeper, openedAt, closedAt: DAY + at, callsUntil,
       outcome, cause,
       services: [{ providerId: 'tracker', label: 'Tracker', calls: 2, failed: 0, held }],
       subjects: [
@@ -118,6 +120,18 @@ describe('connector feed', () => {
     cleanup()
     vi.unstubAllGlobals()
     vi.restoreAllMocks()
+  })
+
+  it.each([100, 160])('keeps a call stamped at closing in the records link for a turn opened at %i', async opened => {
+    const openedAt = DAY + opened
+    // The server reads [openedAt, callsUntil), including a call at closedAt.
+    const callsUntil = 1_766_000_160.0000002
+    serve(() => ({ turns: [{ at: 160, openedAt, callsUntil }] }))
+    const view = feed()
+    await view.findByText('post 160')
+    const link = list(view).getByRole('link', { name: '기록' })
+    const target = connectorTimelineTarget(resolveRoute(link.getAttribute('href')!.slice(1)).query)
+    expect(target).toEqual({ kind: 'turn', keeper: 'alpha', from: openedAt, until: callsUntil })
   })
 
   it('has one card for a thread, with its last post, and opens the whole thread oldest first', async () => {

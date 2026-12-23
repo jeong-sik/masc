@@ -63,6 +63,7 @@ type turn =
   { position : position
   ; turn_ref : Ids.Turn_ref.t
   ; opened_at : float
+  ; calls_until : float
   ; outcome : Turn_log.outcome
   ; cause : cause
   ; services : service_use list
@@ -385,16 +386,21 @@ let with_call service (row : View.row) used =
 
 let ledger_unread error = unreadable "the tool-call ledger" (View.error_message error)
 
+(* Both the feed and its records link read a half-open interval. The ledger
+   and the closing line can share a timestamp. A clock adjustment can also
+   put the closing line before the opening line. *)
+let calls_until (turn : finished) =
+  Float.succ (Float.max turn.started_at turn.at.closed_at)
+;;
+
 (* What the calls of [turns] were, by Keeper and then by turn, from one read of
    the ledger. A Keeper one of whose rows does not decode has the reason
-   instead. A row names its turn, so a window only bounds the read. The ledger
-   stamps a call when it ends, which is before its turn closes. A clock set
-   back can close a turn before it opened. *)
+   instead. A row names its turn, so a window only bounds the read. *)
 let calls_of ~connected turns =
   let windows =
     List.fold_left
       (fun windows (turn : finished) ->
-        let until = Float.succ (Float.max turn.started_at turn.at.closed_at) in
+        let until = calls_until turn in
         String_map.update turn.at.keeper_name
           (function
             | None -> Some (turn.started_at, until)
@@ -496,6 +502,7 @@ let shown ~base_path ~schedule_title (finished : finished) used =
   { position = finished.at
   ; turn_ref = finished.finished_ref
   ; opened_at = finished.started_at
+  ; calls_until = calls_until finished
   ; outcome = finished.ended
   ; cause = titled ~schedule_title ~redact finished.woken_by
   ; services = used.services

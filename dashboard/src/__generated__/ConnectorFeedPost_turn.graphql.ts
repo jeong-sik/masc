@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<a36a972d1a03785b499d7a1dbb7ade42>>
+ * @generated SignedSource<<2d3ca1ce4e7d89f80f9494b842792f0b>>
  * @lightSyntaxTransform
  */
 
@@ -12,6 +12,7 @@ export type KeeperTurnClosingAbsence = "NOTHING_WRITTEN" | "NO_JOURNAL" | "%futu
 export type KeeperTurnOutcome = "CANCELLED" | "CLOSE_MISSING" | "COMPLETED" | "ERRORED" | "PROCESS_EXITED" | "ROLLED_OVER" | "SAVE_FAILED" | "STALE_SAVE" | "%future added value";
 import { FragmentRefs } from "relay-runtime";
 export type ConnectorFeedPost_turn$data = {
+  readonly callsUntil: number;
   readonly closedAt: number;
   readonly closing: {
     readonly __typename: "KeeperTurnClosingAbsent";
@@ -69,6 +70,13 @@ const node: ReaderFragment = {
       "args": null,
       "kind": "ScalarField",
       "name": "closedAt",
+      "storageKey": null
+    },
+    {
+      "alias": null,
+      "args": null,
+      "kind": "ScalarField",
+      "name": "callsUntil",
       "storageKey": null
     },
     {
@@ -189,6 +197,6 @@ const node: ReaderFragment = {
   "abstractKey": null
 };
 
-(node as any).hash = "bf767c4a1a14043542df98f8819584d3";
+(node as any).hash = "2eb503cce35e2de6d83689a551f703ae";
 
 export default node;

@@ -84,6 +84,10 @@ type turn =
   { position : position
   ; turn_ref : Ids.Turn_ref.t
   ; opened_at : float
+  ; calls_until : float
+        (** Exclusive end of the tool-call read that starts at [opened_at].
+            It includes a call with the same timestamp as the closing line.
+            Use [position.closed_at] for display and ordering. *)
   ; outcome : Keeper_turn_log.outcome
   ; cause : cause
   ; services : service_use list  (** In the order the turn first called them. *)

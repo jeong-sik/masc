@@ -378,6 +378,11 @@ let make_bundle ~page_info_typ ~authorize ~keeper ~task ~board_post =
             ~typ:(Schema.non_null Schema.float)
             ~args:Arg.[]
             ~resolve:(fun _ (turn : Turns.turn) -> turn.position.closed_at)
+        ; Schema.field "callsUntil"
+            ~doc:"Exclusive upper bound of this turn's tool-call window, starting at openedAt."
+            ~typ:(Schema.non_null Schema.float)
+            ~args:Arg.[]
+            ~resolve:(fun _ (turn : Turns.turn) -> turn.calls_until)
         ; Schema.field "outcome"
             ~typ:
               (Schema.non_null

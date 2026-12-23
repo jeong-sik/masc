@@ -4303,6 +4303,7 @@ type KeeperTurn implements Node {
   turnRef: String!
   openedAt: Float!
   closedAt: Float!
+  callsUntil: Float!
   outcome: KeeperTurnOutcome!
   cause: KeeperTurnCause!
   services: [KeeperTurnService!]!

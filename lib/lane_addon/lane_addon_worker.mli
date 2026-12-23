@@ -12,6 +12,7 @@ type error =
   | Invalid_package of string
   | Docker_failed of { operation : string; detail : string }
   | Engine_failed of { runtime : Lane_addon_types.runtime; operation : string; detail : string }
+  | Control_timed_out of { runtime : Lane_addon_types.runtime; operation : string; timeout_sec : float }
   | Engine_fault of { runtime : Lane_addon_types.runtime; fault : Lane_addon_lifecycle.engine_fault }
   | Lifecycle of Lane_addon_lifecycle.failure
   | Protocol_failed of string

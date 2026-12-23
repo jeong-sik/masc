@@ -282,8 +282,17 @@ let log_entry_fields (entry : Operator_pending_confirm.pending_confirm) =
   Ok (action_type, target_type)
 ;;
 
+type confirm_error =
+  | Policy_rejected of string
+  | Request_rejected of string
+
+let confirm_error_to_string = function
+  | Policy_rejected message | Request_rejected message -> message
+;;
+
 let confirm_json ?actor ?keeper_caller (ctx : _ context) args :
-    (Yojson.Safe.t, string) result =
+    (Yojson.Safe.t, confirm_error) result =
+  let req result = Result.map_error (fun message -> Request_rejected message) result in
   let actor, actor_source = resolved_actor ?actor ctx in
   let* decision =
     match get_string_opt args "decision" with
@@ -295,21 +304,22 @@ let confirm_json ?actor ?keeper_caller (ctx : _ context) args :
         | "deny" -> Ok Deny
         | _ ->
             Error
-              (Printf.sprintf
-                 "decision must be \"confirm\" or \"deny\" (got: %S)" raw))
+              (Request_rejected
+                 (Printf.sprintf
+                    "decision must be \"confirm\" or \"deny\" (got: %S)" raw)))
   in
   match get_string_opt args "confirm_token" with
-  | None -> Error "confirm_token is required"
+  | None -> Error (Request_rejected "confirm_token is required")
   | Some confirm_token -> (
       match
         raw_pending_confirms ctx.config
         |> List.find_opt (fun entry ->
                String.equal entry.confirm_token confirm_token)
       with
-      | None -> Error "pending confirmation not found"
+      | None -> Error (Request_rejected "pending confirmation not found")
       | Some entry when pending_confirm_expired entry ->
-          let* action_type, target_type = log_entry_fields entry in
-          let* () = remove_pending_confirm ctx.config confirm_token in
+          let* action_type, target_type = log_entry_fields entry |> req in
+          let* () = remove_pending_confirm ctx.config confirm_token |> req in
           let () = invalidate_snapshot_cache () in
           append_action_log ctx.config
             {
@@ -330,9 +340,9 @@ let confirm_json ?actor ?keeper_caller (ctx : _ context) args :
             ~agent_id:actor ~trace_id:entry.trace_id
             ~decision:Audit_log.Gate_expired ~action_type:entry.action_type
             ~confirmation_state:(confirmation_state_to_string Expired) ();
-          Error "pending confirmation expired"
+          Error (Request_rejected "pending confirmation expired")
       | Some entry when not (String.equal actor entry.actor) ->
-          let* action_type, target_type = log_entry_fields entry in
+          let* action_type, target_type = log_entry_fields entry |> req in
           append_action_log ctx.config
             {
               trace_id = entry.trace_id;
@@ -352,12 +362,12 @@ let confirm_json ?actor ?keeper_caller (ctx : _ context) args :
             ~agent_id:actor ~trace_id:entry.trace_id
             ~decision:Audit_log.Gate_unauthorized ~action_type:entry.action_type
             ~confirmation_state:(confirmation_state_to_string Denied) ();
-          Error "actor is not allowed to confirm this action"
+          Error (Request_rejected "actor is not allowed to confirm this action")
       | Some entry -> (
           match decision with
           | Deny -> (
-            let* action_type, target_type = log_entry_fields entry in
-            let* () = remove_pending_confirm ctx.config confirm_token in
+            let* action_type, target_type = log_entry_fields entry |> req in
+            let* () = remove_pending_confirm ctx.config confirm_token |> req in
             let () = invalidate_snapshot_cache () in
             append_action_log ctx.config
               {
@@ -387,9 +397,9 @@ let confirm_json ?actor ?keeper_caller (ctx : _ context) args :
                  ; "executed_action", pending_confirm_to_yojson entry
                  ]))
           | Confirm ->
-            let* action_type, target_type = log_entry_fields entry in
+            let* action_type, target_type = log_entry_fields entry |> req in
             let started_at = Unix.gettimeofday () in
-            let* request = action_request_of_pending_confirm entry in
+            let* request = action_request_of_pending_confirm entry |> req in
             let* () =
               let scope_opt =
                 match request.action with
@@ -405,11 +415,12 @@ let confirm_json ?actor ?keeper_caller (ctx : _ context) args :
               match scope_opt with
               | None -> Ok ()
               | Some scope ->
-                let* target_id = require_target_id request in
+                let* target_id = require_target_id request |> req in
                 let* keeper_name =
                   Keeper_id.Keeper_name.of_string target_id
                   |> Result.map_error (fun detail ->
-                    Printf.sprintf "invalid keeper name %S: %s" target_id detail)
+                    Request_rejected
+                      (Printf.sprintf "invalid keeper name %S: %s" target_id detail))
                 in
                 let effective_caller =
                   Keeper_access.default_in_process_caller keeper_caller
@@ -423,12 +434,13 @@ let confirm_json ?actor ?keeper_caller (ctx : _ context) args :
                  with
                  | Keeper_access.Allowed -> Ok ()
                  | Keeper_access.Denied_access ->
-                   Error "caller is not authorized for this Keeper"
+                   Error (Policy_rejected "caller is not authorized for this Keeper")
                  | Keeper_access.Denied_pat_lacks_own_keeper ->
                    Error
-                     (Auth_gate.reason_to_string Auth_gate.Pat_scope_lacks_own_keeper))
+                     (Policy_rejected
+                        (Auth_gate.reason_to_string Auth_gate.Pat_scope_lacks_own_keeper)))
             in
-            let* () = remove_pending_confirm ctx.config confirm_token in
+            let* () = remove_pending_confirm ctx.config confirm_token |> req in
             let () = invalidate_snapshot_cache () in
             let sender_origin =
               match entry.actor_source, actor_source with
@@ -438,7 +450,7 @@ let confirm_json ?actor ?keeper_caller (ctx : _ context) args :
               | Workspace_hooks.Browser_admin, Workspace_hooks.Other_actor ->
                 Masc_domain.External_request
             in
-            let* executed, result_status = execute_action ctx ~sender_origin request in
+            let* executed, result_status = execute_action ctx ~sender_origin request |> req in
             let () = invalidate_snapshot_cache () in
             let latency_ms = int_of_float ((Unix.gettimeofday () -. started_at) *. 1000.0) in
             append_action_log ctx.config

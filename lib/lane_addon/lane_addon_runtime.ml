@@ -2563,7 +2563,7 @@ let backend ~store ~artifact_store () = match !override with
               Lane_addon_worker.call_exported_tool ~on_result ~on_dispatch ?authorize ~principal worker ~name ~arguments
               |> Result.map_error (function
                 | Lane_addon_worker.Host_refusal refusal -> Lane_addon_call_context.Host_refusal refusal
-                | (Lane_addon_worker.Stopped | Invalid_package _ | Docker_failed _ | Engine_failed _ | Engine_fault _ | Lifecycle _ | Protocol_failed _ | Invalid_observation _) as error ->
+                | (Lane_addon_worker.Stopped | Invalid_package _ | Docker_failed _ | Engine_failed _ | Control_timed_out _ | Engine_fault _ | Lifecycle _ | Protocol_failed _ | Invalid_observation _) as error ->
                     Lane_addon_call_context.Transport_error (Lane_addon_worker.error_to_string error)));
             action_schema=(fun () -> Lane_addon_worker.action_schema worker);
             act=(fun ~arguments -> Lane_addon_worker.act worker ~arguments |> Result.map_error Lane_addon_worker.error_to_string);

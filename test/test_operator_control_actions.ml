@@ -135,7 +135,7 @@ let test_task_inject_executes_after_confirmation () =
       let confirm_json =
         match confirm_json with
         | Ok json -> json
-        | Error err -> Alcotest.fail err
+        | Error err -> Alcotest.fail (Operator_control.confirm_error_to_string err)
       in
       Alcotest.(check string) "confirmation decision" "confirm"
         Yojson.Safe.Util.(confirm_json |> member "decision" |> to_string);
@@ -910,6 +910,10 @@ let () =
             "a confirmed keeper message delegates by Keeper name"
             `Quick
             Test_operator_control_confirm.test_confirmed_keeper_message_delegates_by_keeper_name
+        ; Alcotest.test_case
+            "unauthorized keeper confirm returns typed Policy_rejected"
+            `Quick
+            Test_operator_control_confirm.test_confirm_keeper_policy_rejection_is_typed
         ] )
     ]
 ;;

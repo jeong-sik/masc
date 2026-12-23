@@ -6,6 +6,7 @@ type error =
   | Invalid_package of string
   | Docker_failed of { operation : string; detail : string }
   | Engine_failed of { runtime : runtime; operation : string; detail : string }
+  | Control_timed_out of { runtime : runtime; operation : string; timeout_sec : float }
   | Engine_fault of { runtime : runtime; fault : Lane_addon_lifecycle.engine_fault }
   | Lifecycle of Lane_addon_lifecycle.failure
   | Protocol_failed of string
@@ -29,6 +30,11 @@ let error_to_string = function
       Printf.sprintf "Add-on Docker %s failed: %s" operation detail
   | Engine_failed { runtime; operation; detail } ->
       Printf.sprintf "Add-on %s %s failed: %s" (runtime_to_string runtime) operation detail
+  | Control_timed_out { runtime = Docker; operation; timeout_sec } ->
+      Printf.sprintf "Add-on Docker %s failed: timed out after %.3g seconds" operation timeout_sec
+  | Control_timed_out { runtime = Apple_container; operation; timeout_sec } ->
+      Printf.sprintf "Add-on %s %s failed: timed out after %.3g seconds"
+        (runtime_to_string Apple_container) operation timeout_sec
   | Engine_fault { runtime; fault = Lane_addon_lifecycle.Unreachable detail } ->
       Printf.sprintf "Add-on %s engine is unreachable: %s" (runtime_to_string runtime) detail
   | Engine_fault { runtime; fault = Lane_addon_lifecycle.Identity_unreadable detail } ->
@@ -46,7 +52,7 @@ let start_failure = function
   | Lifecycle failure -> failure
   | Engine_fault { fault = Lane_addon_lifecycle.Unreachable detail; _ } ->
       Lane_addon_lifecycle.Engine_unreachable detail
-  | (Invalid_package _ | Docker_failed _ | Engine_failed _
+  | (Invalid_package _ | Docker_failed _ | Engine_failed _ | Control_timed_out _
     | Engine_fault { fault = Lane_addon_lifecycle.Identity_unreadable _; _ }
     | Protocol_failed _ | Host_refusal _ | Invalid_observation _ | Stopped) as error ->
       Lane_addon_lifecycle.Worker_failed (error_to_string error)
@@ -55,7 +61,7 @@ let cleanup_failure = function
   | Lifecycle failure -> failure
   | Engine_fault { fault = Lane_addon_lifecycle.Unreachable detail; _ } ->
       Lane_addon_lifecycle.Engine_unreachable detail
-  | (Invalid_package _ | Docker_failed _ | Engine_failed _
+  | (Invalid_package _ | Docker_failed _ | Engine_failed _ | Control_timed_out _
     | Engine_fault { fault = Lane_addon_lifecycle.Identity_unreadable _; _ }
     | Protocol_failed _ | Host_refusal _ | Invalid_observation _ | Stopped) as error ->
       Lane_addon_lifecycle.Cleanup_unconfirmed (error_to_string error)
@@ -135,7 +141,7 @@ let run_control ~clock ~timeout_sec ~mgr ~runtime ~command ~operation args =
   match Eio.Time.with_timeout clock timeout_sec (fun () -> Ok (run ())) with
   | Ok result -> result
   | Error `Timeout ->
-      error (Printf.sprintf "timed out after %.3g seconds" timeout_sec)
+      Error (Control_timed_out { runtime; operation; timeout_sec })
 
 (* The engine answers [info] or it does not. The exit status decides, so a
    daemon that is down is [Unreachable] without reading its error text. *)

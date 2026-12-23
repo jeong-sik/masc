@@ -182,7 +182,7 @@ val operator_confirm_http_json :
   authorized_actor:string ->
   Httpun.Request.t ->
   args:Yojson.Safe.t ->
-  (Yojson.Safe.t, string) result
+  (Yojson.Safe.t, Operator_control.confirm_error) result
 
 val operator_confirm_for_caller_http_json :
   state:Mcp_server.server_state ->
@@ -190,7 +190,7 @@ val operator_confirm_for_caller_http_json :
   clock:float Eio.Time.clock_ty Eio.Resource.t ->
   caller:Auth_gate.authenticated ->
   args:Yojson.Safe.t ->
-  (Yojson.Safe.t, string) result
+  (Yojson.Safe.t, Operator_control.confirm_error) result
 (** Confirms with the caller admitted by {!Auth_gate}. *)
 
 val operator_error_json : string -> Yojson.Safe.t

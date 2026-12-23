@@ -169,9 +169,12 @@ let parse_preset (name, tbl) : (Fusion_policy.Validated_preset.t, config_error) 
   | Some (_ :: _ as gs), false -> finish_preset name tbl (List.map parse_group gs)
   | None, _ -> finish_preset name tbl [ parse_group tbl ]
 
+let is_enabled (toml : Otoml.t) =
+  Otoml.find_or ~default:false toml Otoml.get_boolean [ fusion_table; "enabled" ]
+
 (* [fusion] 존재 확정 후의 본 파싱. Otoml.Type_error는 of_toml이 감싼다. *)
 let parse_enabled (toml : Otoml.t) : (Fusion_policy.t, config_error list) result =
-  let enabled = Otoml.find_or ~default:false toml Otoml.get_boolean [ fusion_table; "enabled" ] in
+  let enabled = is_enabled toml in
   let preset_entries =
     match Otoml.find_opt toml Otoml.get_table [ fusion_table; "presets" ] with
     | Some entries -> entries
@@ -228,3 +231,8 @@ let seat_routes_of_toml (toml : Otoml.t) =
   with
   | seats -> Ok seats
   | exception Otoml.Type_error msg -> Error (Toml_type_error msg)
+
+let seats_a_run_calls (toml : Otoml.t) =
+  match if is_enabled toml then seat_routes_of_toml toml else Ok [] with
+  | Ok seats -> seats
+  | Error (_ : config_error) | exception Otoml.Type_error (_ : string) -> []

@@ -347,7 +347,7 @@ val startup_degradation_to_yojson :
   exact_slots:exact_slot_degradation ->
   exact_registry_stale:exact_output_registry_stale option ->
   passed_over:Runtime_config_error.order_refusal list ->
-  accounts:(string * Runtime_account_fault.t) list ->
+  accounts:Runtime_account_admission.at_fault list ->
   startup_degradation option ->
   Yojson.Safe.t
 (** The one startup report health, the runtime inventory and the dashboard
@@ -355,7 +355,9 @@ val startup_degradation_to_yojson :
     accounts and the steps the server goes past and the service tables nobody
     reads each make it [degraded]; the gaps, the lanes they empty, the accounts,
     the steps and the tables are listed in every shape, and
-    [status_reasons]/[operator_action_reasons] name every cause present. *)
+    [status_reasons]/[operator_action_reasons] name every cause present. An
+    account at fault that nobody calls is listed with [called = false] and is no
+    cause. *)
 
 val load_list :
   config_path:string
@@ -634,10 +636,10 @@ val steps_passed_over : unit -> Runtime_config_error.order_refusal list
     the steps its catalog says cannot run, and the tables of services nobody
     knows. The steps of a job that is off are not here. *)
 
-val accounts_passed_over : unit -> (string * Runtime_account_fault.t) list
-(** The accounts of the loaded file something is wrong with, by provider id.
-    Their runtimes are in {!get_runtimes}. A turn goes past one that nothing can
-    call, and the jobs go past every one. *)
+val accounts_passed_over : unit -> Runtime_account_admission.at_fault list
+(** The accounts of the loaded file something is wrong with. A turn goes past one
+    that nothing can call, and the jobs go past every one. The runtimes of one
+    that is called are in {!get_runtimes}. *)
 
 val startup_report_to_yojson : unit -> Yojson.Safe.t
 (** {!startup_degradation_to_yojson} of the file this server runs on. *)

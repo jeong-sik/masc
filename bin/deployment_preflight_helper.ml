@@ -1252,11 +1252,17 @@ let judge_runtime_config ~base_path path =
         | _ :: _ -> Error (exact_slot_degradation_to_string degradation)
       in
       let* () =
-        match Runtime.accounts_passed_over () with
+        match
+          List.filter
+            (fun (at_fault : Runtime_account_admission.at_fault) -> at_fault.called)
+            (Runtime.accounts_passed_over ())
+        with
         | [] -> Ok ()
         | _ :: _ as faults ->
           Error
-            (Runtime_config_error.to_diagnostic_text ~config_path:path (Accounts_unusable faults))
+            (Runtime_config_error.to_diagnostic_text
+               ~config_path:path
+               (Accounts_unusable (List.map Runtime_account_admission.by_provider_id faults)))
       in
       let* () =
         match Runtime.steps_passed_over () with

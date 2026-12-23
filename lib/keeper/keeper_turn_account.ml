@@ -79,12 +79,16 @@ let account_refused refusal =
     refused (Keeper_account_refusal.Key_unusable (key_unusable_reason_of_read_error reason))
   | Runtime_account_access.Account_unavailable _ ->
     refused Keeper_account_refusal.Provider_account_unavailable
-  | Runtime_account_access.Account_unread { provider_id; why = _ } ->
+  | Runtime_account_access.Account_unread { provider_id; why } ->
     (* A fact about this account and not about who asks, so the walk goes to
        the next account, as past an API account whose key this host lacks. *)
-    Runtime_instance.dispatch_credential_error_to_core_error
-      (Runtime_instance.Declared_credential_unavailable
-         { provider_id; carrier = Agent_core.Error.FileCredential })
+    (match why with
+     | Runtime_account_fault.Key_file (_ : Runtime_api_key_file.read_error) ->
+       Runtime_instance.dispatch_credential_error_to_core_error
+         (Runtime_instance.Declared_credential_unavailable
+            { provider_id; carrier = Agent_core.Error.FileCredential })
+     | Runtime_account_fault.Home_config (_ : string) ->
+       refused Keeper_account_refusal.Account_home_unusable)
   | Runtime_account_access.Host_account _ ->
     refused Keeper_account_refusal.Host_account_refused
 ;;

@@ -245,6 +245,7 @@ let account_refusal_kind = function
   | Keeper_account_refusal.Client_needs_native_tools
   | Keeper_account_refusal.Native_posture_not_permitted
   | Keeper_account_refusal.Account_home_invalid
+  | Keeper_account_refusal.Account_home_unusable
   | Keeper_account_refusal.Key_unusable _
   | Keeper_account_refusal.Runtime_reassigned
   | Keeper_account_refusal.Unknown_keeper

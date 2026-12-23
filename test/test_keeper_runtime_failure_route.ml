@@ -334,7 +334,9 @@ let test_native_admission_route_and_walk () =
   List.iter (fun refusal ->
     let label = Account.to_wire refusal in
     let error = Account.core_error refusal in
-    let candidate = Account.equal refusal Account.Client_needs_native_tools in
+    let candidate =
+      List.exists (Account.equal refusal)
+        [ Account.Client_needs_native_tools; Account.Account_home_unusable ] in
     let expected =
       if candidate then KFR.Rotate_now { rotate = KFR.Admission }
       else KFR.Exhausted_visible_alive { terminal = KFR.Config_mismatch }

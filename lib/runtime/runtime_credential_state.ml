@@ -116,3 +116,9 @@ let for_standing state runtimes : Runtime_standing.declared_credential =
   then No_login
   else Usable
 ;;
+
+let why_not_callable (runtime : Runtime_instance.t) =
+  match Runtime_instance.unread runtime with
+  | Some unread -> Some (Runtime_account_fault.unread_to_string unread)
+  | None -> if key_missing (of_runtime runtime) then Some "its account has no key" else None
+;;

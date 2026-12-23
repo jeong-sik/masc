@@ -94,6 +94,9 @@ image_generator = { service = "openai", model = "gpt-image-2" }
 [providers.openai]
 protocol = "openai-compatible-http"
 endpoint = "https://api.openai.com/v1"
+[providers.openai.credentials]
+type = "inline"
+value = "fixture-openai-key"
 
 [providers.claude]
 protocol = "claude-code"

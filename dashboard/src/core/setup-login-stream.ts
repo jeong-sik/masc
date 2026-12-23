@@ -2,12 +2,9 @@
  * Mode-aware, epoch-fenced SSE client for Provider Subscription CLI OAuth Login
  * (`POST /api/v1/setup/accounts/login`, `/input`, `/cancel`).
  *
- * Authoritative wire contract: `lib/server/server_setup_account_login.ml:251-414`
- * & `lib/runtime/runtime_setup_login_session.ml:34-47`.
- * - Reads `text/event-stream` (`started`, `output`, `screen`, `auth_url`,
- *   `device_code`, `input_ready`, `complete`, `error`).
- * - Relies on server-emitted structured `auth_url` & `device_code` SSE events
- *   rather than client-side regex extraction over raw CLI output.
+ * Reads the events `Server_setup_account_login` sends (`started`, `output`, `screen`, `auth_url`,
+ * `device_code`, `input_ready`, `complete`, `error`). The page and the code are the ones the server
+ * names in `auth_url` and `device_code`; `output` and `screen` are only shown.
  */
 
 import {
@@ -103,8 +100,7 @@ export function setupLoginBasePath(scope: SetupLoginScope = 'personal'): string 
 
 /**
  * Streams `POST /api/v1/setup/accounts/login`, the login of a person's own account, as SSE
- * (`text/event-stream`) with epoch-fenced cancellation and server-emitted `auth_url` & `device_code`
- * events.
+ * (`text/event-stream`) with epoch-fenced cancellation.
  */
 export async function streamSetupAccountLogin(params: {
   readonly integrationId: string
@@ -154,16 +150,12 @@ export async function streamSetupAccountLogin(params: {
     if (eventName === 'output' && isRecord(parsed)) {
       const stream = parsed.stream === 'stderr' ? 'stderr' : 'stdout'
       const text = typeof parsed.text === 'string' ? stripAnsi(parsed.text) : ''
-      if (text) {
-        params.callbacks.onOutput?.(stream, text)
-      }
+      if (text) params.callbacks.onOutput?.(stream, text)
       return
     }
     if (eventName === 'screen' && isRecord(parsed)) {
       const text = typeof parsed.text === 'string' ? stripAnsi(parsed.text) : ''
-      if (text) {
-        params.callbacks.onScreen?.(text)
-      }
+      if (text) params.callbacks.onScreen?.(text)
       return
     }
     if (eventName === 'auth_url' && isRecord(parsed)) {
@@ -175,13 +167,8 @@ export async function streamSetupAccountLogin(params: {
       return
     }
     if (eventName === 'device_code' && isRecord(parsed)) {
-      const code = asNonEmptyStr(parsed.code ?? parsed.user_code)
-      const rawUri = typeof parsed.verification_uri === 'string'
-        ? parsed.verification_uri
-        : typeof parsed.url === 'string'
-          ? parsed.url
-          : null
-      const url = rawUri ? parseHttpsUrl(rawUri) : announcedUrl
+      const code = asNonEmptyStr(parsed.code)
+      const url = parseHttpsUrl(parsed.verification_uri) ?? announcedUrl
       if (url && url !== announcedUrl) {
         announcedUrl = url
         params.callbacks.onAuthUrl?.(url)

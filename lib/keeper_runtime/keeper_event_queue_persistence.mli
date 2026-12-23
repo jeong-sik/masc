@@ -574,9 +574,10 @@ val validate_existing_state_read_only_classified_result :
     [read_only_failure_to_string] of this one.
 
     The caller may be another process than the server that writes the queue. A
-    read that fails while the snapshot or the WAL is replaced or extended is
-    repeated, so a returned failure is about files that did not change during
-    the read. *)
+    read that fails while that server replaces the snapshot or changes the WAL
+    is repeated until it succeeds or fails over files that stayed as they
+    were. A failure that carries a descriptor cleanup failure is returned at
+    once. *)
 
 type moved_aside =
   { path : string  (** The rejected file, as the read under the lock found it. *)

@@ -1026,9 +1026,10 @@ let read_state_read_only_unlocked ~require_existing owner =
    and the deployment preflight read the queue of a server that still writes
    it, and that server can replace the snapshot, or extend and retire the WAL,
    between the reads below. A failure over files that moved meanwhile compares
-   two states and is a verdict on neither, so the files are read again. Every
-   further read follows a write that server finished, and the failure of files
-   that stayed as they were is returned from the first read. *)
+   two states and is a verdict on neither, so the files are read again. Each
+   further read needs another write by that server; a failure over files that
+   stayed as they were is returned. So is a descriptor cleanup failure, which
+   a later successful read would drop. *)
 let rec read_existing_settled_unlocked ?after_read ~before_reread owner =
   let sample () =
     regular_file_identity (snapshot_path_of_owner owner),
@@ -1043,7 +1044,8 @@ let rec read_existing_settled_unlocked ?after_read ~before_reread owner =
   let snapshot_before, wal_before = sample () in
   match read_state_read_only_classified_unlocked ?after_read ~require_existing:true owner with
   | Ok _ as read -> read
-  | Error _ as failed ->
+  | Error (File_rejected { cleanup_failure = Some _; _ }) as failed -> failed
+  | Error (State_missing _ | File_rejected { cleanup_failure = None; _ }) as failed ->
     let snapshot_after, wal_after = sample () in
     if same_file snapshot_before snapshot_after && same_file wal_before wal_after
     then failed

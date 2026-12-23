@@ -1677,7 +1677,10 @@ let test_a_check_beside_a_live_writer_reads_again () =
       let rereads = ref 0 in
       let validate ~after_read ~before_reread =
         Persistence.For_testing.validate_existing_state_with_interleave ~base_path ~keeper_name
-          ~after_read ~before_reread:(fun () -> incr rereads; before_reread ())
+          ~after_read ~before_reread:(fun () ->
+            incr rereads;
+            if !rereads > 1 then failwith "the queue was read again without another write";
+            before_reread ())
       in
       let classified () =
         Persistence.validate_existing_state_read_only_classified_result ~base_path ~keeper_name

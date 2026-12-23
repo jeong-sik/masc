@@ -72,9 +72,15 @@ module Ids = Set_util.StringSet
    A new turn, including an Owner's turn, still carries the original bytes. *)
 type automatic_wakes = { unowned : Outbox.snapshot; held : Ids.t }
 
-let eligible view ~receipt_id =
-  not (Ids.mem receipt_id view.held)
-  && Outbox.contains_receipt view.unowned ~receipt_id
+type eligibility =
+  | Can_wake
+  | Held
+  | Not_waiting
+
+let eligibility view ~receipt_id =
+  if not (Outbox.contains_receipt view.unowned ~receipt_id) then Not_waiting
+  else if Ids.mem receipt_id view.held then Held
+  else Can_wake
 ;;
 
 let read_wakes ~base_path ~keeper_name ~prune =
@@ -149,9 +155,17 @@ let after_failure ~(entry : Keeper_registry.registry_entry) ~route ~selections =
     match List.filter_map selected_result selections with
     | [] -> Ok ()
     | ids ->
-      with_wake_lock ~owner:(Base.of_entry entry) ~keeper_name:entry.name (fun () ->
-        let held = entry.held_result_wakes in
-        Atomic.set held (List.fold_left (fun acc id -> Ids.add id acc) (Atomic.get held) ids))
+      let* () =
+        with_wake_lock ~owner:(Base.of_entry entry) ~keeper_name:entry.name (fun () ->
+          let held = entry.held_result_wakes in
+          Atomic.set held (List.fold_left (fun acc id -> Ids.add id acc) (Atomic.get held) ids))
+      in
+      Log.Keeper.info ~keeper_name:entry.name
+        "turn failure: held tool result wakes keeper=%s failure=%s receipts=%s"
+        entry.name
+        (Keeper_runtime_failure_route.route_class_label route)
+        (String.concat "," ids);
+      Ok ()
 ;;
 
 (* Every eligible receipt is committed in one queue transaction. *)

@@ -694,21 +694,25 @@ let reconcile_spent_selection_with
   | Tool_result_ready { tr_receipt_id = receipt_id; tr_channel = _ } ->
     let open Result.Syntax in
     let base_path = config.Workspace_utils.base_path in
-    let retire_hint () =
+    let retire_hint reason =
       let* () = Keeper_registry_event_queue.ack_pending_result ~base_path keeper_name ~selection in
+      Log.Keeper.info ~keeper_name
+        "turn entry: retired inactive tool result hint keeper=%s receipt=%s reason=%s"
+        keeper_name receipt_id reason;
       Ok Tool_result_hint_retired
     in
     let* view = tool_result_outbox () in
     (match view with
      | Unowned_receipts snapshot ->
-       if Keeper_client_tool_outbox_wake.eligible snapshot ~receipt_id then
-         Ok Selection_actionable
-       else retire_hint ()
+       (match Keeper_client_tool_outbox_wake.eligibility snapshot ~receipt_id with
+        | Can_wake -> Ok Selection_actionable
+        | Held -> retire_hint "held_after_failure"
+        | Not_waiting -> retire_hint "read_or_owned")
      | Route_cannot_consume ->
        (* Route retirement must not depend on a store that this client cannot
           consume. Even unreadable evidence stays untouched while unrelated
           work proceeds; Codex re-entry resumes authoritative receipt reads. *)
-       retire_hint ())
+       retire_hint "route_cannot_read")
   | Schedule_due _ -> Ok Selection_actionable
   | Hitl_resolved {approval_id; decision=Keeper_event_queue.Hitl_approved; _}
     when Keeper_approval_queue.continuation_settled_chat_projection_present
@@ -1235,7 +1239,6 @@ let intake
              keeper_name;
            loop remaining observations_rev selections_rev first_withdrawn rest
          | Ok Tool_result_hint_retired ->
-           Log.Keeper.info "turn entry: retired inactive tool result hint keeper=%s" keeper_name;
            loop remaining observations_rev selections_rev first_withdrawn rest
          | Ok (Absent_grant_retired { approval_id; absence }) ->
            Log.Keeper.warn

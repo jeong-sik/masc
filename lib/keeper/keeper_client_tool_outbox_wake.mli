@@ -8,7 +8,13 @@ val automatic_wakes :
   base_path:string -> keeper_name:string -> (automatic_wakes, string) result
 (** One intake view of unowned results and their wake eligibility. *)
 
-val eligible : automatic_wakes -> receipt_id:string -> bool
+type eligibility =
+  | Can_wake
+  | Held  (** A failed turn stopped it. It stays unread for the next turn. *)
+  | Not_waiting  (** It was read, or an unsettled execution owns it. *)
+
+val eligibility : automatic_wakes -> receipt_id:string -> eligibility
+(** Whether a result may still open a turn by itself. *)
 
 val selected_result : Keeper_event_queue_state.pending_selection -> string option
 (** The result ID of a tool-result hint, if this selection is one. *)
@@ -20,7 +26,8 @@ val after_failure :
   (unit, string) result
 (** For an attempted effect, stop only this lane's selected tool results
     from opening another turn by themselves. The delivery authority stays
-    with the outbox. New input and a fresh lane can still read it. *)
+    with the outbox. New input and a fresh lane can still read it. The log
+    names the stopped results and the failure. *)
 
 (** Why [notify] did not finish. *)
 type notify_error =

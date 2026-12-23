@@ -817,6 +817,38 @@ let test_concurrent_holds_leave_the_next_source_ready () =
     check int "the original client results are still pending" 2
       (List.length (Keeper_client_tool_outbox.receipt_ids (snapshot config))))
 
+(* A launch or a purge can keep the intake while it waits for this lane. The
+   lane's failed turn records its hold first, even when a discovery is already
+   waiting for the same intake. *)
+let test_a_hold_does_not_wait_for_the_intake () =
+  with_workspace (fun config _ env ->
+    let module Wake = Keeper_client_tool_outbox_wake in
+    let base_path = config.Workspace.base_path in
+    retain config (receipt "failed");
+    notify config;
+    let selection = only_selection config in
+    let recorded =
+      Eio.Switch.run (fun sw ->
+        let opened, open_intake = Eio.Promise.create () in
+        Eio.Fiber.fork ~sw (fun () ->
+          ignore
+            (Keeper_shutdown_intake_fence.run_durable_intake_observing ~base_path ~keeper_name
+               (fun _ -> Eio.Promise.await opened)));
+        Eio.Fiber.fork ~sw (fun () -> notify config);
+        let recorded =
+          Eio.Time.with_timeout (Eio.Stdenv.clock env) 2.0 (fun () ->
+            Ok (get (Wake.after_failure ~entry:(registered ~base_path) ~selections:[selection]
+              ~route:(Exhausted_visible_alive
+                { terminal = Provider_attempt_effect_fenced Fenced_effect_attempted }))))
+        in
+        Eio.Promise.resolve open_intake ();
+        recorded)
+    in
+    check bool "the failed turn did not wait for the intake" true (Result.is_ok recorded);
+    check bool "the discovery that waited leaves the hold in place" true
+      (get (Keeper_heartbeat_stimulus_intake.reconcile_spent_selection
+              ~config ~keeper_name selection) = Tool_result_hint_retired))
+
 (* A result started by a turn with no channel replies nowhere, like scheduled
    work that has no result delivery: one turn reads both. Until this held, a
    Keeper with such a result pending skipped its scheduled wakes turn after
@@ -892,6 +924,8 @@ let () =
         test_new_registration_recovers_the_same_unread_result;
       test_case "concurrent holds let scheduled work advance" `Quick
         test_concurrent_holds_leave_the_next_source_ready;
+      test_case "a failed turn records its hold while the intake is busy" `Quick
+        test_a_hold_does_not_wait_for_the_intake;
       test_case "a result without a channel shares the turn with scheduled work" `Quick
         test_result_without_a_channel_shares_the_turn_with_scheduled_work;
       test_case "a conversation's result leaves scheduled work for its own turn" `Quick

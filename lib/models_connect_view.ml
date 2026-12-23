@@ -244,7 +244,7 @@ let connectable (config : Runtime_schema.config) snapshot (row : Services.t) =
   ; by =
       (match row.way, client with
        | Login, Some client when Option.is_none (Client.of_service row.service) ->
-         Terminal (String.concat " " (Install.name client :: Client.login_arguments client))
+         Terminal (Client.terminal_command client)
        | Login, (Some _ | None) -> Login
        | Key _, (Some _ | None) -> Key
        | Open, (Some _ | None) -> Nothing)

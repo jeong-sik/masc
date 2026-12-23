@@ -5217,6 +5217,7 @@ type ModelAccount {
   enabled: Boolean!
   billing: ModelBilling!
   login: String
+  loginCommand: String
   sameLoginAs: [String!]!
   standing: RuntimeStanding
   accountFactNotedAt: Float

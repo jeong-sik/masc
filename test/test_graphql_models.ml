@@ -179,7 +179,7 @@ let query =
             failedAttempt { failure recordedBy } } }
         answersNow { step account runtimeId } }
       services { name label kind start undecided
-        accounts { name label place enabled billing login sameLoginAs maxConcurrent listsModels
+        accounts { name label place enabled billing login loginCommand sameLoginAs maxConcurrent listsModels
           standing { state } accountFactNotedAt usage { window minutes label usedFraction resetsAt observedAt } }
         offers { model window efforts thinkingSwitch takesTools takesImages makesImages described } }
       keepers { name order followsDefault resumesAt
@@ -644,6 +644,57 @@ let test_what_the_file_says_of_accounts_and_models () =
     (assigned |> member "followsDefault" |> to_bool);
   check string "and starts in it" own
     (assigned |> member "next" |> member "runtimeId" |> to_string)
+;;
+
+let test_an_account_says_how_to_sign_in_again () =
+  let set = Masc_test_deps.with_process_env in
+  set "HOME" (Some (temp_dir ()))
+  @@ fun () ->
+  set "CLAUDE_CONFIG_DIR" None
+  @@ fun () ->
+  with_settings
+    ~text:
+      (settings_text
+       ^ {|
+[providers.here]
+display-name = "The login of this computer"
+protocol = "claude-code"
+command = "/usr/bin/true"
+
+[providers.keyed]
+display-name = "On a key"
+protocol = "claude-code"
+command = "/usr/bin/true"
+credentials = { type = "file", path = "/nowhere/key" }
+
+[providers.muse]
+protocol = "acp"
+driver = "muse_code"
+command = "/usr/bin/true"
+|})
+  @@ fun ~config ~config_path:_ ->
+  let commands () =
+    let accounts =
+      settings config
+      |> member "services"
+      |> to_list
+      |> List.concat_map (fun service -> service |> member "accounts" |> to_list)
+    in
+    List.map
+      (fun name -> name, `List accounts |> named name |> member "loginCommand" |> to_string_option)
+      [ "here"; "first"; "muse"; "keyed"; "own" ]
+  in
+  let expected here =
+    [ "here", here; "first", None; "muse", Some "muse login"; "keyed", None; "own", None ]
+  in
+  let rows = list (pair string (option string)) in
+  check rows "an account whose login window cannot be opened here names a command"
+    (expected (Some "claude auth login"))
+    (commands ());
+  set "ANTHROPIC_API_KEY" (Some "not-a-real-key")
+  @@ fun () ->
+  check rows "a key of the server is used before the login of this computer" (expected None)
+    (commands ())
 ;;
 
 (* The catalog of a new build can refuse a step the file has. *)
@@ -1187,6 +1238,10 @@ let () =
             "what the file says of accounts and models"
             `Quick
             test_what_the_file_says_of_accounts_and_models
+        ; test_case
+            "an account says how to sign in again"
+            `Quick
+            test_an_account_says_how_to_sign_in_again
         ; test_case
             "a step the server goes past says why"
             `Quick

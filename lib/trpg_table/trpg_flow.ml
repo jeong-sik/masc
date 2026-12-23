@@ -191,7 +191,7 @@ and words =
   | Said of { premise : string; goal : string; ruleset : string }
   | From of Design.name
 
-let opens flow (call : opening) ~at =
+let opens flow (call : opening) ~seed ~at =
   let* shown = shown flow in
   let* () = match Rules.step shown.current.state Rules.Open with
     | Some _ -> Ok ()
@@ -211,7 +211,7 @@ let opens flow (call : opening) ~at =
       (* The campaign names the proposal, which has to be on disk first. *)
       let* () = Design.Log.confirm flow.designs in
       Ok (proposed.premise, proposed.goal, ruleset, Some name) in
-  let* events = words (Play.opens flow.host ~number {
+  let* events = words (Play.opens flow.host ~number ~seed {
       Play.asked_as = call.asked_as; premise; goal; ruleset; design; follows = call.follows; language = call.language;
       theme = call.theme; party = call.party; pictures = call.pictures } ~at) in
   ready_to flow shown events Plays

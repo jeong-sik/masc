@@ -23,3 +23,6 @@ module Dice = Trpg_dice
 module Write = Trpg_write
 module Play = Trpg_play
 module Flow = Trpg_flow
+module View = Trpg_view
+module Rows = Trpg_rows
+module Screen = Trpg_screen

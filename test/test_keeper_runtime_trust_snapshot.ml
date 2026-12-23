@@ -127,7 +127,8 @@ let test_trust_blocker_uses_structured_state () =
       ; runtime_blocker_class = blocker
       ; receipt_operator_disposition = None
       ; status_attention = None
-      ; terminal_next_human_action = None
+      ; terminal = None
+      ; turn_issue = None
       }
   in
   let healthy = decide None in
@@ -193,7 +194,8 @@ let test_trust_relays_only_a_shown_receipt_operator_disposition () =
       ; runtime_blocker_class = None
       ; receipt_operator_disposition = Some fenced_receipt
       ; status_attention = None
-      ; terminal_next_human_action = None
+      ; terminal = None
+      ; turn_issue = None
       }
   in
   let shown = decide (Core.Approval_queue_available 0) in
@@ -441,6 +443,216 @@ let test_decision_review_without_receipt () =
     Alcotest.(check bool) "actionable" true (json |> member "needs_attention" |> to_bool))
     [summary; full];
   check_effect_turn ~turn:8 ~code:"current" (summary, full)
+;;
+
+let test_conflicting_review () =
+  let name = "conflicting-review" in
+  with_turn_sources name @@ fun config trace append observe ->
+  let terminal =
+    Masc.Keeper_turn_terminal.of_disposition
+      (Masc.Keeper_turn_disposition.Effect_review_required
+         { reason = Tool_correction_lost; code = "tool_correction_lost" })
+  in
+  Masc.Keeper_types_support.append_decision_record config name
+    (`Assoc [ "event", `String "turn"; "ts_unix", `Float 1_900_000_000.
+            ; "trace_id", `String trace; "turn_id", `Int 8
+            ; "terminal_reason", Masc.Keeper_turn_terminal.to_json terminal ]);
+  append [ "trace_id", `String trace; "turn_count", `Int 8
+         ; "terminal_reason_code", `String "config_error"
+         ; "outcome", `String (Receipt.outcome_kind_to_receipt_tag `Error)
+         ; "ended_at", `String "2026-06-01T00:00:08Z"
+         ; "operator_disposition", `String "operator_action_required"
+         ; "operator_disposition_reason", `String "config_invalid" ];
+  let summary, full = observe () in
+  let compact = Operator_control_snapshot_trust.keeper_runtime_trust_observation
+      ~read_policy:Current ~config ~meta:(make_meta name) in
+  Alcotest.(check bool) "a stored conflict is a complete read" true
+    (compact.completeness = Complete);
+  let open Yojson.Safe.Util in
+  List.iter (fun json ->
+    let field key = member key json |> to_string in
+    Alcotest.(check string) "show the conflict" "conflicting_effect_review" (field "turn_issue");
+    Alcotest.(check string) "keep the effect review" "effect_review_required"
+      (field "disposition_reason");
+    Alcotest.(check string) "same review action" "review_effect_before_retry" (field "next_human_action");
+    Alcotest.(check bool) "the unrelated setup verdict is not displayed" true
+      (member "operator_disposition" json = `Null))
+    [ summary; full; compact.json ];
+  Alcotest.(check string) "the receipt remains inspectable" "config_invalid"
+    (member "latest_receipt" full |> member "operator_disposition_reason" |> to_string)
+;;
+
+let test_legacy_review_diagnostic () =
+  let module Terminal = Masc.Keeper_turn_terminal in
+  let check label expected fields =
+    let row = `Assoc (("next_action", `String "review_effect_before_retry") :: fields) in
+    let receipt_review = Keeper_terminal_reason.Terminal_effect_failed, "held" in
+    Alcotest.(check bool) label expected (Option.is_some (Terminal.of_json ~receipt_review row))
+  in
+  let code = "code", `String "held" in
+  check "the receipt can explain the original diagnostic" true [ code ];
+  check "a disposition alone cannot stand in for the diagnostic" false [ "disposition", `String "held" ];
+  check "duplicate originals" false [ code; code ];
+  check "the redundant disposition must still agree" false [ code; "disposition", `String "success" ];
+  check "the receipt and original must agree" false [ "code", `String "different" ]
+;;
+
+let test_legacy_review ~same_code ~same_turn ~duplicate () =
+  let name = "legacy-review" in
+  with_turn_sources name @@ fun config trace append observe ->
+  let open Yojson.Safe.Util in
+  let code = "legacy:opaque" in
+  let decision =
+    Masc.Keeper_turn_terminal.of_disposition
+      (Masc.Keeper_turn_disposition.Effect_review_required
+         { reason = Terminal_effect_failed; code })
+    |> Masc.Keeper_turn_terminal.to_json |> to_assoc |> List.remove_assoc "effect_review_reason"
+  in
+  let decision =
+    match duplicate with
+    | `None -> decision
+    | `Repeat -> ("next_action", `String "review_effect_before_retry") :: decision
+    | `Null_first -> ("next_action", `Null) :: decision
+    | `Null_last -> decision @ [ "next_action", `Null ]
+  in
+  Masc.Keeper_types_support.append_decision_record config name
+    (`Assoc [ "event", `String "turn"; "ts_unix", `Float 1_900_000_000.
+            ; "trace_id", `String trace; "turn_id", `Int 8
+            ; "terminal_reason", `Assoc decision ]);
+  append (effect_receipt ~trace ~turn:(if same_turn then 8 else 7)
+            ~ended_at:"2026-06-01T00:00:08Z" ~reason:"terminal_effect_failed"
+            ~code:(if same_code then code else "other"));
+  let summary, full = observe () in
+  let compact = Operator_control_snapshot_trust.keeper_runtime_trust_observation
+      ~read_policy:Reuse ~config ~meta:(make_meta name) in
+  Alcotest.(check bool) "a legacy decision is readable" true (compact.completeness = Complete);
+  let supported = same_turn && same_code && duplicate = `None in
+  List.iter (fun json ->
+    Alcotest.(check (option string)) "only a matching review can explain the old action"
+      (if supported then None else Some "invalid_decision_terminal")
+      (member "turn_issue" json |> to_string_option);
+    if not same_turn then
+      Alcotest.(check string) "the unsupported decision is degraded" "Degraded"
+        (member "disposition" json |> to_string);
+    Alcotest.(check (option string)) "the independent receipt must belong to this exact turn"
+      (if same_turn then Some "review_effect_before_retry" else None)
+      (member "next_human_action" json |> to_string_option))
+    [ summary; full; compact.json ];
+  if supported then check_effect_turn ~turn:8 ~code (summary, full)
+;;
+
+let test_ambiguous_receipt_code ~first ~second () =
+  let name = "ambiguous-receipt-code" in
+  with_turn_sources name @@ fun config trace append observe ->
+  let open Yojson.Safe.Util in
+  append (("terminal_reason_code", `String first) ::
+          effect_receipt ~trace ~turn:8 ~ended_at:"2026-06-01T00:00:08Z"
+            ~reason:"terminal_effect_failed" ~code:second);
+  let summary, full = observe () in
+  List.iter (fun json ->
+    Alcotest.(check (option string)) "the recorded effect review still stands"
+      (Some "review_effect_before_retry") (member "next_human_action" json |> to_string_option);
+    Alcotest.(check bool) "no arbitrary code on a valid review" true
+      (member "latest_terminal_reason" json = `Null))
+    [summary; full];
+  Alcotest.(check int) "keep the original evidence" 2
+    (member "latest_receipt" full |> to_assoc
+     |> List.filter (fun (k, _) -> String.equal k "terminal_reason_code") |> List.length);
+  Alcotest.(check bool) "the receipt diagnostic also rejects a repeated code" true
+    (match Receipt.read_latest_receipt config name with
+     | Latest_receipt_undecodable { field = "terminal_reason_code" } -> true
+     | _ -> false)
+;;
+
+let test_retired_receipt_is_local () =
+  let name = "retired-receipt" in
+  with_turn_sources name @@ fun config trace append observe ->
+  append [ "trace_id", `String trace; "turn_count", `Int 7
+         ; "terminal_reason_code", `String "official_client_recovery_required"
+         ; "outcome", `String (Receipt.outcome_kind_to_receipt_tag `Error)
+         ; "ended_at", `String "2026-06-01T00:00:07Z"
+         ; "operator_disposition", `String "operator_action_required"
+         ; "operator_disposition_reason", `String "official_client_recovery_required" ];
+  let open Yojson.Safe.Util in
+  let summary, full = observe () in
+  let compact = Operator_control_snapshot_trust.keeper_runtime_trust_observation
+      ~read_policy:Reuse ~config ~meta:(make_meta name) in
+  Alcotest.(check bool) "the retired action does not demand a fleet retry" true
+    (compact.completeness = Complete);
+  List.iter (fun json ->
+    Alcotest.(check string) "the row remains degraded" "Degraded" (member "disposition" json |> to_string);
+    Alcotest.(check string) "unsupported disposition stays visible" "invalid_receipt_disposition"
+      (member "turn_issue" json |> to_string);
+    Alcotest.(check bool) "no obsolete action" true (member "next_human_action" json = `Null))
+    [summary; full; compact.json];
+  Alcotest.(check string) "the historical wire fact is intact" "official_client_recovery_required"
+    (full |> member "latest_receipt" |> member "operator_disposition_reason" |> to_string)
+;;
+
+let test_current_unreadable_turn () =
+  let name = "unreadable-current-action" in
+  with_turn_sources name @@ fun config trace append observe ->
+  let open Yojson.Safe.Util in
+  let check_invalid issue =
+    let summary, full = observe () in
+    List.iter (fun json ->
+      let field key = member key json |> to_string in
+      Alcotest.(check string) "degraded" "Degraded" (field "disposition");
+      Alcotest.(check string) "which verdict failed" issue (field "disposition_reason");
+      Alcotest.(check bool) "not healthy" true (member "needs_attention" json |> to_bool);
+      List.iter (fun key ->
+        Alcotest.(check bool) (key ^ " is unavailable") true (member key json = `Null))
+        [ "operator_disposition"; "operator_disposition_reason"; "next_human_action" ])
+      [summary; full];
+    let compact = Operator_control_snapshot_trust.keeper_runtime_trust_observation
+        ~read_policy:Current ~config ~meta:(make_meta name)
+    in
+    Alcotest.(check bool) "a damaged field is local to this Keeper" true
+      (compact.completeness = Complete);
+    Alcotest.(check string) "the compact row retains the issue" issue
+      (member "turn_issue" compact.json |> to_string)
+  in
+  let write turn terminal =
+    Masc.Keeper_types_support.append_decision_record config name
+      (`Assoc [ "event", `String "turn"; "ts_unix", `Float (float_of_int turn)
+              ; "trace_id", `String trace; "turn_id", `Int turn
+              ; "terminal_reason", `Assoc terminal ])
+  in
+  write 2 [ "code", `String "success"; "disposition", `String "success"
+          ; "next_action", `String "review_effect_before_retry" ];
+  check_invalid "invalid_decision_terminal";
+  let cause = "effect_review_reason", `String "tool_correction_lost" in
+  write 3 [ "code", `String "tool_correction_lost"; "disposition", `String "tool_correction_lost"
+          ; cause; cause ];
+  check_invalid "invalid_decision_terminal";
+  let kind = "operator_disposition", `String "pass" in
+  let reason = "operator_disposition_reason", `String "healthy" in
+  List.iteri (fun i pair ->
+    append ([ "trace_id", `String trace; "turn_count", `Int (4 + i)
+            ; "terminal_reason_code", `String "opaque"; "outcome", `String "error"
+            ; "ended_at", `String "2026-06-01T00:00:07Z" ] @ pair);
+    check_invalid "invalid_receipt_disposition")
+    [ [ kind; "operator_disposition_reason", `String "config_invalid" ]
+    ; [ kind; reason; reason ]
+    ; [ "operator_disposition", `String "operator_action_required"
+      ; "operator_disposition_reason", `String "official_client_recovery_required" ] ];
+  write 7 [ "code", `String "held"; "next_action", `String "review_effect_before_retry" ];
+  append (effect_receipt ~trace ~turn:7 ~ended_at:"2026-06-01T00:00:08Z"
+            ~reason:"terminal_effect_failed" ~code:"held");
+  let legacy = Operator_control_snapshot_trust.keeper_runtime_trust_observation
+      ~read_policy:Current ~config ~meta:(make_meta name) in
+  Alcotest.(check bool) "legacy action plus typed receipt is complete" true
+    (legacy.completeness = Complete);
+  Alcotest.(check bool) "typed receipt settles the legacy action" true
+    (member "turn_issue" legacy.json = `Null);
+  Alcotest.(check string) "the receipt's review stays visible" "review_effect_before_retry"
+    (member "next_human_action" legacy.json |> to_string);
+  write 8 [ "code", `String "success" ];
+  let recovered = Operator_control_snapshot_trust.keeper_runtime_trust_observation
+      ~read_policy:Current ~config ~meta:(make_meta name) in
+  Alcotest.(check bool) "the next verified turn recovers" true (recovered.completeness = Complete);
+  Alcotest.(check string) "legacy code still works" "Pass"
+    (member "disposition" recovered.json |> to_string)
 ;;
 
 let test_precision_of_legacy_clock () =
@@ -1588,8 +1800,8 @@ let test_a_damaged_receipt_disposition_relays_nothing () =
        let disposition, reason = relayed () in
        Alcotest.(check bool) "an unknown kind is not relayed" true (disposition = `Null);
        Alcotest.(check string)
-         "the snapshot shows its own verdict"
-         "healthy"
+         "the unreadable pair is not evidence of health"
+         "invalid_receipt_disposition"
          (Yojson.Safe.Util.to_string reason);
        append
          ~ended_at:"2026-06-01T00:01:00Z"
@@ -2199,6 +2411,26 @@ let () =
         ; Alcotest.test_case "a receipt without its terminal code" `Quick test_missing_review_code
         ; Alcotest.test_case "legacy rows use recorded time" `Quick test_older_legacy_decision
         ; Alcotest.test_case "side events do not close a turn" `Quick test_side_events_do_not_close_turns
+        ; Alcotest.test_case "conflicting setup and effect evidence" `Quick test_conflicting_review
+        ; Alcotest.test_case "retired receipt is a local issue" `Quick test_retired_receipt_is_local
+        ; Alcotest.test_case "legacy review has one matching diagnostic" `Quick test_legacy_review_diagnostic
+        ; Alcotest.test_case "legacy review meets matching receipt" `Quick
+            (test_legacy_review ~same_code:true ~same_turn:true ~duplicate:`None)
+        ; Alcotest.test_case "legacy review and another code" `Quick
+            (test_legacy_review ~same_code:false ~same_turn:true ~duplicate:`None)
+        ; Alcotest.test_case "legacy review and an earlier turn" `Quick
+            (test_legacy_review ~same_code:true ~same_turn:false ~duplicate:`None)
+        ; Alcotest.test_case "duplicate legacy action is ambiguous" `Quick
+            (test_legacy_review ~same_code:true ~same_turn:true ~duplicate:`Repeat)
+        ; Alcotest.test_case "no first-wins diagnostic on a receipt" `Quick
+            (test_ambiguous_receipt_code ~first:"one" ~second:"two")
+        ; Alcotest.test_case "no last-wins diagnostic on a receipt" `Quick
+            (test_ambiguous_receipt_code ~first:"two" ~second:"one")
+        ; Alcotest.test_case "a leading null cannot hide a duplicate review action" `Quick
+            (test_legacy_review ~same_code:true ~same_turn:false ~duplicate:`Null_first)
+        ; Alcotest.test_case "a trailing null cannot hide a duplicate review action" `Quick
+            (test_legacy_review ~same_code:true ~same_turn:false ~duplicate:`Null_last)
+        ; Alcotest.test_case "invalid fields stay visible on a complete read" `Quick test_current_unreadable_turn
         ; Alcotest.test_case "the decision alone carries the review" `Quick test_decision_review_without_receipt
         ; Alcotest.test_case "clock precision on legacy rows" `Quick test_precision_of_legacy_clock
         ; Alcotest.test_case "no decision from duplicate identity" `Quick test_ambiguous_receipt_turn

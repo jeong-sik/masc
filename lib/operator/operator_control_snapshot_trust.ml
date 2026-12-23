@@ -33,6 +33,7 @@ let project_compact_runtime_trust runtime_trust =
     ; "latest_next_action", member "latest_next_action"
     ; "latest_causal_event", member "latest_causal_event"
     ; "recent_tool_calls_unavailable", member "recent_tool_calls_unavailable"
+    ; "turn_issue", member "turn_issue"
     ]
 ;;
 
@@ -44,10 +45,9 @@ let compact_observation (observation : Dashboard_projection_read.observation) =
   {observation with json = project_compact_runtime_trust observation.json}
 ;;
 
-(* The shared cache stores complete JSON only. Fail the fill on partial
-   reads, carrying the typed observation back to this caller. No rendered
-   message or missing field has to reconstruct completeness on a hit. *)
-exception Partial_observation of Dashboard_projection_read.observation
+(* Compact keys currently track metadata, so even a completely read
+   invalid verdict needs revalidation on the next request. *)
+exception Uncached_observation of Dashboard_projection_read.observation
 
 let read_compact ~read_policy ~config ~meta observe =
   let read () = compact_observation (observe ~meta) in
@@ -56,16 +56,16 @@ let read_compact ~read_policy ~config ~meta observe =
   | Reuse ->
     let fill () =
       let observation = read () in
-      match observation.completeness with
-      | Complete -> observation.json
-      | Partial _ -> raise_notrace (Partial_observation observation)
+      match observation.completeness, Json_util.assoc_member_opt "turn_issue" observation.json with
+      | Complete, (None | Some `Null) -> observation.json
+      | Complete, Some _ | Partial _, _ -> raise_notrace (Uncached_observation observation)
     in
     match Dashboard_cache.get_or_compute_fresh (compact_runtime_trust_cache_key ~config ~meta)
             ~ttl:compact_runtime_trust_cache_ttl_sec
             (Pool_work.cpu
                ~name:"Operator_control_snapshot_trust.read_compact_keeper_runtime_trust" fill)
     with
-    | exception Partial_observation observation -> Ok observation
+    | exception Uncached_observation observation -> Ok observation
     | json when Dashboard_cache.is_timeout_envelope json ->
       let detail =
         match Json_util.assoc_member_opt "message" json with

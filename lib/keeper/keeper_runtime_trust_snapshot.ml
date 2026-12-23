@@ -625,7 +625,8 @@ let project_turn ~meta (raw : _ raw_observations) =
           Option.map (fun blocker -> blocker.Keeper_status_bridge.blocker_class) runtime_blocker
       ; receipt_operator_disposition
       ; status_attention = raw.attention
-      ; terminal_next_human_action = next_action
+      ; terminal
+      ; turn_issue = raw.turn.issue
       }
   in
   let approval =
@@ -638,6 +639,7 @@ let project_turn ~meta (raw : _ raw_observations) =
     @ [ "approval_queue_state", raw.pending_approval_projection.state
       ; "approval", approval
       ; "execution", execution_summary_json ~meta ~turn:raw.turn ~receipt_row:raw.receipt_row
+      ; "turn_issue", Json_util.string_opt_to_json (Option.map Turn.issue_to_wire raw.turn.issue)
       ; "latest_terminal_reason", Option.fold ~none:`Null ~some:Keeper_turn_terminal.to_json terminal
       ; "latest_next_action", Json_util.string_opt_to_json next_action
       ]
@@ -754,6 +756,8 @@ let summary_observation_inner ~read_pending ~read_approval_audit ~read_call ~pro
   let pending = match raw.pending_approval_projection.error with
     | None -> Dashboard_projection_read.Complete
     | Some error -> Partial (Keeper_approval_queue_result.storage_error_to_string error) in
+  (* A recorded issue is a property of this row. Only failed reads
+     require a fleet retry. Keep the issue and disposition in the JSON. *)
   { Dashboard_projection_read.json =
       summary_json_of_raw ~latest_tool_call ~recent_tool_calls_unavailable ~meta raw
   ; next_deadline_unix = None
@@ -951,6 +955,7 @@ let read_snapshot ~read_pending ~(config : Workspace.config) ~(meta : keeper_met
   let raw = collect_raw_snapshot_with_pending_reader ~read_pending ~config ~meta in
   let complete =
     Option.is_none raw.calls.unavailable
+    && Option.is_none raw.observations.turn.issue
     && Option.is_none raw.observations.pending_approval_projection.error
   in
   snapshot_json_of_raw ~meta raw, complete

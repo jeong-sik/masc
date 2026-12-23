@@ -2,6 +2,30 @@ open Keeper_runtime_trust_timeline
 module Receipt = Keeper_execution_receipt
 module Terminal = Keeper_turn_terminal
 
+type issue =
+  | Invalid_receipt_disposition
+  | Invalid_decision_terminal
+  | Conflicting_effect_review
+
+let issue_to_wire = function
+  | Invalid_receipt_disposition -> "invalid_receipt_disposition"
+  | Invalid_decision_terminal -> "invalid_decision_terminal"
+  | Conflicting_effect_review -> "conflicting_effect_review"
+;;
+
+let effect_review (terminal : Terminal.t) =
+  match terminal.disposition with
+  | Effect_review_required { reason; _ } -> Some reason
+  | Success | Checkpoint | External_cancel | Input_required | Runtime_attempts_exhausted
+  | Provider_error _ | Unknown _ -> None
+;;
+
+let next_action ~disposition ~(terminal : Terminal.t option) =
+  match Option.bind disposition Receipt.effect_review_of_disposition with
+  | Some _ -> Some Keeper_turn_disposition.effect_review_action
+  | None -> Option.bind terminal (fun reason -> reason.next_action)
+;;
+
 type t =
   { decision : Yojson.Safe.t option
   ; receipt : Keeper_execution_receipt.observed_row option
@@ -10,6 +34,7 @@ type t =
        * Keeper_execution_receipt.operator_disposition_reason) option
   ; turn_id : int option
   ; selected_model : string option
+  ; issue : issue option
   ; terminal : Keeper_turn_terminal.t option
   ; next_action : string option
   ; terminal_event : Yojson.Safe.t option
@@ -56,8 +81,28 @@ let compare_rows decision receipt =
   | _ -> by_time ()
 ;;
 
-let from_decision json =
-  Terminal.of_json (json_member "terminal_reason" json)
+(* A legacy row may omit a verdict. Invalid fields, including duplicates,
+   describe that row. They do not imply a transient storage failure. *)
+let from_decision ~receipt_review json =
+  let key = "terminal_reason" in
+  match Keeper_row_facts.unique_member key json with
+  | Some `Null -> Ok None
+  | Some value ->
+    (match Terminal.of_json ?receipt_review value with
+     | Some terminal -> Ok (Some terminal)
+     | None -> Error Invalid_decision_terminal)
+  | None ->
+    match json with
+    | `Assoc fields when List.mem_assoc key fields -> Error Invalid_decision_terminal
+    | _ -> Ok None
+;;
+
+let receipt_issue (row : Receipt.observed_row) =
+  match row.json with
+  | `Assoc fields when List.mem_assoc "operator_disposition" fields
+                       || List.mem_assoc "operator_disposition_reason" fields ->
+    Some Invalid_receipt_disposition
+  | _ -> None
 ;;
 
 let from_receipt ~review json =
@@ -69,7 +114,7 @@ let from_receipt ~review json =
          Terminal.of_disposition ~source
            (Keeper_turn_disposition.Effect_review_required { reason; code })
        | None -> Terminal.of_code ~source code)
-    (json_string_opt_member "terminal_reason_code" json)
+    (Keeper_row_facts.unique_string "terminal_reason_code" json)
 ;;
 
 let decision_model json =
@@ -128,20 +173,46 @@ let select ~trace_id ~decision ~receipt =
     Option.bind receipt (fun (row, stamp) ->
       Option.map (fun reason -> row.json, stamp, reason) (from_receipt ~review row.json))
   in
+  let from_log, log_issue =
+    match decision with
+    | None -> None, None
+    | Some (json, stamp) ->
+      (* The comparison above keeps both observations only for an
+         explicit, equal trace and Keeper turn. No wall clock can join them. *)
+      let receipt_review =
+        match review, receipt with
+        | Some reason, Some (row, _) ->
+          Option.map (fun code -> reason, code)
+            (Keeper_row_facts.unique_string "terminal_reason_code" row.json)
+        | _ -> None
+      in
+      match from_decision ~receipt_review json with
+      | Error issue -> None, Some issue
+      | Ok reason -> Option.map (fun reason -> json, stamp, reason) reason, None
+  in
+  let issue =
+    match receipt, disposition with
+    | Some (row, _), None ->
+      (match receipt_issue row with Some _ as issue -> issue | None -> log_issue)
+    | _ -> log_issue
+  in
+  (* A setup or retry verdict cannot explain an effect identified by
+     this same turn. Keep the original row for inspection. A receipt
+     identifying its own effect still supplies both cause and action. *)
+  let disposition, issue =
+    let logged_review = Option.bind from_log (fun (_, _, t) -> effect_review t) in
+    match logged_review, disposition with
+    | Some reason, Some _ when review <> Some reason ->
+      (if Option.is_some review then disposition else None), Some Conflicting_effect_review
+    | _ -> disposition, issue
+  in
   let source =
-    match review, decision with
-    | None, Some (json, stamp) ->
-      (match from_decision json with
-       | Some reason -> Some (json, stamp, reason)
-       | None -> receipt_terminal ())
+    match review, from_log with
+    | None, Some _ -> from_log
     | Some _, _ | None, None -> receipt_terminal ()
   in
   let terminal = Option.map (fun (_, _, reason) -> reason) source in
-  let next_action =
-    match review with
-    | Some _ -> Some Keeper_turn_disposition.effect_review_action
-    | None -> Option.bind terminal (fun reason -> reason.next_action)
-  in
+  let next_action = next_action ~disposition ~terminal in
   let turn_id =
     match decision, receipt with
     | Some (_, stamp), _ | None, Some (_, stamp) -> stamp.number
@@ -158,6 +229,7 @@ let select ~trace_id ~decision ~receipt =
   ; disposition
   ; turn_id
   ; selected_model
+  ; issue
   ; terminal
   ; next_action
   ; terminal_event = Option.bind source (fun (json, stamp, reason) -> terminal_event json stamp reason)

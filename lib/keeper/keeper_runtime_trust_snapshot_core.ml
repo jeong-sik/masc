@@ -10,13 +10,15 @@ type raw =
       * Keeper_execution_receipt.operator_disposition_reason)
         option
   ; status_attention : Keeper_attention_reason.t option
-  ; terminal_next_human_action : string option
+  ; terminal : Keeper_turn_terminal.t option
+  ; turn_issue : Keeper_runtime_trust_turn.issue option
   }
 
 type disposition_reason =
   | Healthy
   | Approval_queue_unreadable
   | Pending_operator_decision
+  | Invalid_turn of Keeper_runtime_trust_turn.issue
   | Decision_effect_review
   | Runtime_blocker of Keeper_status_bridge_blocker.runtime_blocker_class
   | Keeper_dashboard_worker_exception
@@ -46,6 +48,7 @@ let disposition_reason_to_wire = function
   | Healthy -> "healthy"
   | Approval_queue_unreadable -> "approval_queue_unavailable"
   | Pending_operator_decision -> "pending_operator_decision"
+  | Invalid_turn issue -> Keeper_runtime_trust_turn.issue_to_wire issue
   | Decision_effect_review -> Keeper_turn_disposition.effect_review_kind
   | Runtime_blocker blocker_class -> runtime_blocker_reason_to_wire blocker_class
   | Keeper_dashboard_worker_exception -> "keeper_dashboard_worker_exception"
@@ -83,10 +86,12 @@ let fallback_disposition raw =
   | Approval_queue_available _ ->
     (match raw.runtime_blocker_class with
      | Some blocker_class -> Keeper_trust_disposition.Alert, Runtime_blocker blocker_class
-     | None when Option.exists (String.equal Keeper_turn_disposition.effect_review_action)
-                   raw.terminal_next_human_action ->
-       Keeper_trust_disposition.Alert, Decision_effect_review
-     | None -> Keeper_trust_disposition.Pass, Healthy)
+     | None ->
+       match Option.bind raw.terminal Keeper_runtime_trust_turn.effect_review, raw.turn_issue with
+       | Some _, _ ->
+         Keeper_trust_disposition.Alert, Decision_effect_review
+       | None, Some issue -> Keeper_trust_disposition.Degraded, Invalid_turn issue
+       | None, None -> Keeper_trust_disposition.Pass, Healthy)
 ;;
 
 (* The verdict a shown receipt stands for. A passing receipt reads as healthy
@@ -114,6 +119,10 @@ let receipt_disposition kind reason =
    kind picked here would be a guess, so the fallback reports none. *)
 let effective_disposition raw ~fallback_disposition ~fallback_reason =
   match raw.approval_queue, raw.receipt_operator_disposition with
+  | Approval_queue_available 0, Some (kind, _)
+    when Option.is_some raw.turn_issue
+         && not (Keeper_execution_receipt.needs_operator_broadcast kind) ->
+    fallback_disposition, fallback_reason, None
   | ( Approval_queue_available 0
     , (Some (operator_disposition, operator_reason) as receipt_operator_disposition) )
     ->
@@ -143,7 +152,14 @@ let decide raw =
   let next_human_action =
     match raw.status_attention with
     | Some reason -> Some (Keeper_attention_reason.next_human_action reason)
-    | None when needs_attention -> raw.terminal_next_human_action
+    | None when needs_attention ->
+      (match disposition_reason with
+       | Invalid_turn _ -> None
+       | Healthy | Approval_queue_unreadable | Pending_operator_decision
+       | Decision_effect_review | Runtime_blocker _ | Keeper_dashboard_worker_exception
+       | Receipt_reason _ ->
+         Keeper_runtime_trust_turn.next_action ~disposition:receipt_operator_disposition
+           ~terminal:raw.terminal)
     | None -> None
   in
   { disposition

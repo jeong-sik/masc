@@ -60,10 +60,9 @@ export interface WorkspaceNavDef {
   readonly labelCopy?: BilingualCopy
   readonly shortLabel: string
   readonly shortLabelCopy?: BilingualCopy
-  readonly trunkKey?: '1' | '2' | '3' | '4' | '5'
+  readonly trunkKey?: '1' | '2' | '3' | '4' | '5' | '6'
   readonly shortcut?: string
-  /** `null` for a workspace that only its address opens: it is in no menu. */
-  readonly section: 'trunk' | 'footer' | null
+  readonly section: 'trunk' | 'footer'
   readonly defaultPath: string
   readonly access: RouteAccess
   readonly supportsTimeWindow?: boolean
@@ -219,7 +218,7 @@ export function resolveSubtabTargetPath(
 
 /**
  * Navigation Manifest:
- * 5 L0 Trunks (`1 Lanes`, `2 Work`, `3 Keepers`, `4 Knowledge`, `5 Observability`)
+ * 6 L0 Trunks (`1 Lanes`, `2 Work`, `3 Keepers`, `4 Knowledge`, `5 Observability`, `6 Models`)
  * + 2 Rail Footer Anchors (`Settings`, `Account`), each with grouped L1 sub-tabs.
  */
 export const WORKSPACE_NAV: readonly WorkspaceNavDef[] = Object.freeze([
@@ -318,7 +317,10 @@ export const WORKSPACE_NAV: readonly WorkspaceNavDef[] = Object.freeze([
     label: 'Models',
     labelCopy: NAV_TRUNK_COPY.models,
     shortLabel: 'Models',
-    section: null,
+    shortLabelCopy: NAV_TRUNK_SHORT_COPY.models,
+    trunkKey: '6',
+    shortcut: '6',
+    section: 'trunk',
     defaultPath: ROUTE.models,
     access: 'admin',
     defaultProvenance: 'SYNCED',
@@ -392,6 +394,7 @@ export const ROUTE_MANIFEST: readonly APlusRouteEntry[] = Object.freeze([
   { id: 'obs-sandboxes', workspace: 'observability', subroute: 'sandboxes', path: ROUTE.infraSandboxes, label: 'Sandboxes', keywords: ['sandbox', 'microvm', 'ssh', 'docker', '샌드박스'], access: 'admin', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
   { id: 'obs-repos', workspace: 'observability', subroute: 'repos', path: ROUTE.infraRepos, label: 'Repos', keywords: ['repo', 'git', 'diff', '저장소', 'repositories', '24h'], access: 'member', supportsTimeWindow: false, defaultProvenance: 'SNAPSHOT' },
   { id: 'obs-logs', workspace: 'observability', subroute: 'logs', path: ROUTE.infraLogs, label: 'Logs', keywords: ['log', 'logs', 'stream', '로그', 'live', 'sse'], access: 'admin', supportsTimeWindow: false, defaultProvenance: 'LIVE SSE' },
+  { id: 'models', workspace: 'models', subroute: 'models', path: ROUTE.models, label: '모델 · 계정과 순서', keywords: ['model', 'models', 'account', 'order', 'login', 'subscription', 'api key', 'quota', '모델', '계정', '순서', '구독', '로그인', '한도', '추론 강도', 'claude', 'codex'], access: 'admin', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
   { id: 'settings', workspace: 'settings', subroute: 'runtime', path: ROUTE.settings, label: '워크스페이스 설정', keywords: ['setting', 'config', 'toml', 'schema', '설정', 'diff', 'runtime.toml', 'patch'], access: 'admin', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
   SETTINGS_CONNECTORS,
   { id: 'shared-storage', workspace: 'settings', subroute: 'storage', path: ROUTE.sharedStorage, label: '공유 폴더', keywords: ['storage', 'shared folders', 'dropbox', 'google drive', 'icloud', '공유', '폴더', '드라이브', '저장소'], access: 'admin', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },

@@ -15,9 +15,9 @@ Import ListNotations.
 
 (** ---- What is played ---- *)
 
-(** A speed is a number out of this. At [full_speed] a frame that is heard is a
-    frame of the song. *)
-Definition full_speed : nat := 100.
+(** A speed is a number out of a hundred. At [full_speed] a frame that is heard
+    is a frame of the song. *)
+Definition full_speed : nat := 10 * 10.
 
 (** A lane is a line of events with an end: the song, or the bar that is counted
     before it. [onward] says where to go on when the end is reached, and nothing
@@ -139,6 +139,18 @@ Fixpoint frames {lane} (p : plan lane) (n o : nat) (s : place lane)
 
 (** ---- Many frames at once ---- *)
 
+(** [a / b] and [a mod b] in as many steps as [b] has to be doubled to pass [a].
+    The library's own division counts one by one, and so would its extraction. *)
+Fixpoint divide (fuel a b : nat) : nat * nat :=
+  match fuel with
+  | 0 => (0, a)
+  | S fuel' =>
+      if a <? b then (0, a)
+      else
+        let (q, r) := divide fuel' a (b + b) in
+        if r <? b then (q + q, r) else (S (q + q), r - b)
+  end.
+
 (** The place [n] frames on, when nothing lies between. *)
 Definition glided {lane} (p : plan lane) (s : place lane) (j n : nat)
     : place lane :=
@@ -149,14 +161,24 @@ Definition glided {lane} (p : plan lane) (s : place lane) (j n : nat)
      waiting := total mod full_speed <? speed p;
      next := j |}.
 
+(** The same by [divide]. *)
+Definition glide {lane} (p : plan lane) (s : place lane) (j n : nat)
+    : place lane :=
+  let total := part s + n * speed p in
+  let (q, r) := divide total total full_speed in
+  {| on := on s; whole := whole s + q; part := r; waiting := r <? speed p;
+     next := j |}.
+
 (** Where something happens next: an event, or the end of the lane. *)
 Definition stop {lane} (p : plan lane) (l : lane) (j : nat) : nat :=
-  if j <? count p l then Nat.min (time p l j) (goal p l) else goal p l.
+  if j <? count p l then
+    let t := time p l j in if t <? goal p l then t else goal p l
+  else goal p l.
 
 (** The frames that are heard until the place has gone on by [gap] frames of the
     song. *)
 Definition frames_to (gap rest pace : nat) : nat :=
-  (gap * full_speed - rest + (pace - 1)) / pace.
+  let a := gap * full_speed - rest + (pace - 1) in fst (divide a a pace).
 
 (** What the sound thread calls. It goes from one event to the next. *)
 Fixpoint advance {lane} (p : plan lane) (fuel left o : nat) (s : place lane)
@@ -172,10 +194,10 @@ Fixpoint advance {lane} (p : plan lane) (fuel left o : nat) (s : place lane)
         let gap := there - whole s in
         (* One frame goes on by one at most. This also keeps the numbers of
            [frames_to] small. *)
-        if left <? gap then (sounded, Some (glided p s j left))
+        if left <? gap then (sounded, Some (glide p s j left))
         else
           let k := frames_to gap (part s) (speed p) in
-          if left <? k then (sounded, Some (glided p s j left))
+          if left <? k then (sounded, Some (glide p s j left))
           else
             let rest := part s + k * speed p - gap * full_speed in
             if there <? goal p (on s)
@@ -192,7 +214,7 @@ Fixpoint advance {lane} (p : plan lane) (fuel left o : nat) (s : place lane)
 (** The next [n] frames, the earliest piece first. *)
 Definition play {lane} (p : plan lane) (n : nat) (s : place lane)
     : list (piece lane) * option (place lane) :=
-  let (pieces, s') := advance p n n 0 s [] in (rev pieces, s').
+  let (pieces, s') := advance p n n 0 s [] in (rev_append pieces [], s').
 
 (** ---- Starting, and changing the plan ---- *)
 
@@ -309,6 +331,37 @@ Proof.
   intros lane p s. unfold due. destruct (waiting s); [apply scan_from | lia].
 Qed.
 
+(** ---- Dividing is right ---- *)
+
+Lemma divide_right : forall fuel a b,
+  0 < b -> a < b + fuel ->
+  a = b * fst (divide fuel a b) + snd (divide fuel a b) /\
+  snd (divide fuel a b) < b.
+Proof.
+  intros fuel. induction fuel as [| fuel IH]; intros a b Hb Ha.
+  - cbn [divide fst snd]. lia.
+  - cbn [divide]. destruct (Nat.ltb_spec a b) as [Hlt | Hge].
+    + cbn [fst snd]. lia.
+    + destruct (IH a (b + b) ltac:(lia) ltac:(lia)) as [Hsum Hrest].
+      destruct (divide fuel a (b + b)) as [q r]. cbn [fst snd] in Hsum, Hrest.
+      destruct (Nat.ltb_spec r b) as [Hr | Hr]; cbn [fst snd]; lia.
+Qed.
+
+Lemma divide_is : forall a b,
+  0 < b -> divide a a b = (a / b, a mod b).
+Proof.
+  intros a b Hb. destruct (divide_right a a b Hb ltac:(lia)) as [Hsum Hrest].
+  destruct (divide a a b) as [q r]. cbn [fst snd] in Hsum, Hrest. f_equal.
+  - exact (Nat.div_unique a b q r Hrest Hsum).
+  - exact (Nat.mod_unique a b q r Hrest Hsum).
+Qed.
+
+Lemma glide_is : forall lane (p : plan lane) s j n, glide p s j n = glided p s j n.
+Proof.
+  intros lane p s j n. unfold glide, glided. cbv zeta.
+  rewrite divide_is by (unfold full_speed; lia). reflexivity.
+Qed.
+
 (** ---- A place stays a place ---- *)
 
 Lemma arrive_ok : forall lane (p : plan lane) l rest s,
@@ -405,17 +458,19 @@ Definition clear {lane} (p : plan lane) (l : lane) (j there : nat) : Prop :=
 
 Lemma stop_clear : forall lane (p : plan lane) l j, clear p l j (stop p l j).
 Proof.
-  intros lane p l j. unfold clear, stop.
-  destruct (Nat.ltb_spec j (count p l)); split; lia.
+  intros lane p l j. unfold clear, stop. cbv zeta.
+  destruct (Nat.ltb_spec j (count p l));
+    [destruct (Nat.ltb_spec (time p l j) (goal p l)) |]; split; lia.
 Qed.
 
 Lemma stop_ahead : forall lane (p : plan lane) s,
   plan_ok p -> place_ok p s -> whole s < stop p (on s) (due p s).
 Proof.
   intros lane p s Hp Hs. pose proof (due_splits _ p s Hp Hs) as (_ & _ & Ha).
-  destruct Hs as (Hw & _). unfold stop.
+  destruct Hs as (Hw & _). unfold stop. cbv zeta.
   destruct (Nat.ltb_spec (due p s) (count p (on s))) as [H | H]; [| exact Hw].
-  specialize (Ha (due p s) ltac:(lia)). lia.
+  specialize (Ha (due p s) ltac:(lia)).
+  destruct (Nat.ltb_spec (time p (on s) (due p s)) (goal p (on s))); lia.
 Qed.
 
 Lemma due_clear : forall lane (p : plan lane) s j there,
@@ -578,7 +633,8 @@ Lemma frames_to_reaches : forall gap rest pace,
   rest + (frames_to gap rest pace - 1) * pace < gap * full_speed /\
   gap * full_speed <= rest + frames_to gap rest pace * pace.
 Proof.
-  intros gap rest pace Hpace Hgap Hrest. unfold frames_to.
+  intros gap rest pace Hpace Hgap Hrest. unfold frames_to. cbv zeta.
+  rewrite divide_is by exact Hpace. cbn [fst].
   pose proof (Nat.mul_le_mono_r 1 gap full_speed Hgap) as Hfull.
   set (all := gap * full_speed) in *.
   assert (Hz : pace <> 0) by lia.
@@ -608,12 +664,12 @@ Proof.
                 ltac:(lia) ltac:(lia) Hpart) as (Hk & Hbefore & Hafter).
     set (k := frames_to (there - whole s) (part s) (speed p)) in *. clearbody k.
     destruct (Nat.ltb_spec left (there - whole s)) as [Hfar | Hnear].
-    { symmetry. apply (frames_glide _ p s there); try assumption; [lia |].
+    { rewrite glide_is. symmetry. apply (frames_glide _ p s there); try assumption; [lia |].
       pose proof (Nat.mul_le_mono_l (speed p) full_speed left ltac:(lia)).
       pose proof (Nat.mul_le_mono_r (S left) (there - whole s) full_speed Hfar).
       lia. }
     destruct (Nat.ltb_spec left k) as [Hshort | Hlong].
-    { symmetry. apply (frames_glide _ p s there); try assumption; [lia |].
+    { rewrite glide_is. symmetry. apply (frames_glide _ p s there); try assumption; [lia |].
       pose proof (Nat.mul_le_mono_r left (k - 1) (speed p) ltac:(lia)). lia. }
     assert (E : frames p left o s pieces = frames p (k + (left - k)) o s pieces)
       by (f_equal; lia).
@@ -649,6 +705,17 @@ Proof.
   - simpl in H. injection H as _ <-. exact Hs.
   - simpl in H. destruct (move p s (due p s)) as [s1 |] eqn:E; [| discriminate].
     exact (IH _ _ _ _ _ Hp (move_keeps_the_place _ p s s1 Hp Hs E) H).
+Qed.
+
+(** What the sound thread gets is what sounds frame after frame. *)
+Theorem play_is_frame_by_frame : forall lane (p : plan lane) n s,
+  plan_ok p -> place_ok p s ->
+  play p n s = (rev (fst (frames p n 0 s [])), snd (frames p n 0 s [])).
+Proof.
+  intros lane p n s Hp Hs. unfold play.
+  rewrite advance_is_frame_by_frame by (assumption || lia).
+  destruct (frames p n 0 s []) as [pieces s']. cbn [fst snd].
+  rewrite rev_append_rev, app_nil_r. reflexivity.
 Qed.
 
 (** Asking for some frames and then for more is asking for all of them. *)
@@ -812,13 +879,14 @@ Qed.
 
 (** The numbers that the calls work with stay under what the caller allows:
     the place under the end of its lane, and the products of [frames_to] and
-    [glided] under a hundred times the frames that were asked for. *)
+    [glide] under a hundred times the frames that were asked for. [divide]
+    doubles a number only while it is not above the one that is divided. *)
 Theorem numbers_stay_small : forall lane (p : plan lane) s j left most,
   plan_ok p -> place_ok p s -> goal p (on s) <= most ->
   whole s < most /\ part s < full_speed /\
   part s + left * speed p <= (left + 1) * full_speed /\
   (forall gap, gap <= left -> gap * full_speed <= left * full_speed) /\
-  whole (glided p s j left) <= most + left + 1.
+  whole (glide p s j left) <= most + left + 1.
 Proof.
   intros lane p s j left most Hp (Hw & Hpart & _) Hmost.
   destruct Hp as ((_ & Hfast) & _ & _).
@@ -827,7 +895,7 @@ Proof.
   { pose proof (Nat.mul_le_mono_l _ _ left Hfast). lia. }
   split; [lia | split; [exact Hpart | split; [exact Hsum | split]]].
   - intros gap Hgap. apply Nat.mul_le_mono_r. exact Hgap.
-  - unfold glided. simpl whole.
+  - rewrite glide_is. unfold glided. simpl whole.
     pose proof (Nat.Div0.div_le_mono _ _ full_speed Hsum) as Hd.
     rewrite Nat.div_mul in Hd by exact Hz. lia.
 Qed.

@@ -1590,8 +1590,6 @@ let shipped_webhook_package_and_catalog () = with_directory (fun root packages d
   | [Lane_addon_catalog.Package {metadata;image;_}] ->
       check string "installed folder is discoverable" "webhook" metadata.id;
       check bool "its row names the carried package" true (metadata.carried = Some Lane_addon_carried.Webhook);
-      check bool "and keeps the name on the wire" true
-        (Lane_addon_catalog.(of_json (to_json catalog)) = Ok catalog);
       check bool "host process needs no image receipt" true (image=None)
   | _ -> fail "installed webhook manifest must be the one catalog package")
 

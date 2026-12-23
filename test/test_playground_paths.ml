@@ -143,49 +143,14 @@ let test_strip_no_traversal () =
    neither spelling may be re-decided at a call site. *)
 let test_bundle_repos_dirname_names_the_anchor () =
   check string "anchor segment" "repos" PP.bundle_repos_dirname;
-  let roundtrip repo_id rel =
-    check (option (pair string string))
-      ("build then parse: " ^ repo_id ^ "/" ^ rel)
-      (Some (repo_id, rel))
-      (PP.parse_bundle_relative_repo_path
-         (PP.bundle_relative_repo_path ~repo_id rel))
+  let parses path expected =
+    check (option (pair string string)) ("parse: " ^ path) (Some expected)
+      (PP.parse_bundle_relative_repo_path path)
   in
-  roundtrip "masc" "lib/foo.ml";
+  parses "repos/masc/lib/foo.ml" ("masc", "lib/foo.ml");
   (* A repository whose id is the anchor segment itself: the parser must take
      the id from position, never from scanning for the segment. *)
-  roundtrip "repos" "verify-468.sh"
-
-let test_parse_playground_file_path () =
-  let base_path = "/tmp/masc-base" in
-  let parse rel =
-    PP.parse_playground_file_path
-      ~base_path
-      ~abs_path:(Filename.concat base_path rel)
-  in
-  let parsed keeper_name relative_path =
-    Some PP.{ keeper_name; relative_path }
-  in
-  check bool "local playground artifact"
-    true
-    (parse ".masc/playground/omega/artifact.txt"
-     = parsed "omega" "artifact.txt");
-  check bool "docker playground artifact"
-    true
-    (parse ".masc/playground/docker/omega/artifact.txt"
-     = parsed "omega" "artifact.txt");
-  check bool "nested artifact"
-    true
-    (parse ".masc/playground/docker/omega/scratch/report.txt"
-     = parsed "omega" "scratch/report.txt");
-  check bool "outside playground rejected"
-    true
-    (parse "workspace/report.txt" = None);
-  check bool "dot-dot segment rejected"
-    true
-    (parse ".masc/playground/omega/../other/secret.txt" = None);
-  check bool "bundle root alone rejected"
-    true
-    (parse ".masc/playground/omega" = None)
+  parses "repos/repos/verify-468.sh" ("repos", "verify-468.sh")
 
 let () =
   run "Playground_paths"
@@ -214,7 +179,6 @@ let () =
         test_case "strip does not create traversal" `Quick test_strip_no_traversal;
       ]);
       ("parse", [
-        test_case "parse playground file path" `Quick test_parse_playground_file_path;
         test_case "bundle repos dirname names the anchor" `Quick
           test_bundle_repos_dirname_names_the_anchor;
       ]);

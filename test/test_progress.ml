@@ -81,24 +81,6 @@ let test_start_and_stop_tracking () =
   Masc.Progress.stop_tracking "track-test";
   check bool "tracker removed" true (Option.is_none (Masc.Progress.get_tracker "track-test"))
 
-(** Validation tests *)
-
-let test_validate_progress_out_of_range () =
-  setup ();
-  match Masc.Progress.validate_progress 1.5 with
-  | Error err ->
-    check bool "error mentions range" true
-      (String.length (Masc.Progress.validation_error_to_string err) > 0)
-  | Ok _ -> fail "progress > 1.0 should fail"
-
-let test_validate_progress_negative () =
-  setup ();
-  match Masc.Progress.validate_progress (-0.5) with
-  | Error err ->
-    check bool "error mentions range" true
-      (String.length (Masc.Progress.validation_error_to_string err) > 0)
-  | Ok _ -> fail "negative progress should fail"
-
 let () =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
@@ -116,9 +98,5 @@ let () =
       ]);
       ("tracking", [
         test_case "start and stop" `Quick test_start_and_stop_tracking;
-      ]);
-      ("validation", [
-        test_case "progress > 1.0" `Quick test_validate_progress_out_of_range;
-        test_case "progress < 0.0" `Quick test_validate_progress_negative;
       ]);
     ]

@@ -1,8 +1,7 @@
 (** Official Relay GraphQL Cursor Connections Specification
     ({https://relay.dev/graphql/connections.htm}).
 
-    Provides both opaque Base64 offset cursors ([Base64("<prefix>:<index>")])
-    and ordered keyset/identity-anchored cursors
+    Provides ordered keyset/identity-anchored cursors
     ([Base64("<prefix>:<encoded-key>")]), with spec-compliant forward
     ([first]/[after]) and backward ([last]/[before]) slicing plus exact
     [PageInfo] and windowed [totalCount] calculation. *)
@@ -28,7 +27,7 @@ type 'a connection = {
   page_info : page_info;
   total_count : int;
       (** Number of elements in the backing snapshot/windowed list passed to
-          {!slice} or {!slice_by_key} before cursor/window slicing (not
+          {!slice_by_key} before cursor/window slicing (not
           necessarily an unbounded historical or full-store total). *)
 }
 
@@ -53,16 +52,6 @@ val decode_float_bits_hex : string -> (float, string) result
 (** Fixed-width, lowercase IEEE-754 bits. Zero has one representation.
     Only finite cursor timestamps are accepted. *)
 
-val encode_cursor : prefix:string -> int -> string
-(** [encode_cursor ~prefix index] returns [Base64("<prefix>:<index>")].
-    @raise Invalid_argument if [index < 0], [prefix = ""], or [prefix] contains
-    [':']. *)
-
-val decode_cursor : prefix:string -> string -> (int, string) result
-(** [decode_cursor ~prefix cursor] strictly decodes [cursor], verifying canonical
-    Base64, exact ["<prefix>:"] prefix, and a canonical non-negative ASCII
-    integer (["0"] or [[1-9][0-9]*]). *)
-
 val encode_key_cursor : 'k key_codec -> 'k -> string
 (** [encode_key_cursor codec key] returns
     [Base64("<codec.prefix>:<codec.encode_key key>")].
@@ -73,35 +62,6 @@ val decode_key_cursor : 'k key_codec -> string -> ('k, string) result
 (** [decode_key_cursor codec cursor] strictly decodes [cursor], verifying
     canonical Base64, exact ["<codec.prefix>:"] prefix, and
     [codec.decode_key]. *)
-
-val slice :
-  prefix:string ->
-  ?first:int ->
-  ?after:string ->
-  ?last:int ->
-  ?before:string ->
-  'a list ->
-  ('a connection, string) result
-(** Slice [items] by positional offset cursors per Relay Cursor Connections
-    Specification §4:
-    - Rejects negative [first] or [last] and malformed [after] or [before]
-      cursors.
-    - [ApplyCursorsToEdges]: filters to indices strictly greater than the
-      decoded [after] index and strictly less than the decoded [before] index.
-    - [EdgesToReturn]: applies [first] (taking from the front) and then [last]
-      (taking from the back).
-    - [HasPreviousPage]: [true] when [last] is set and more than [last] edges
-      remain after cursor filtering; otherwise [true] when [after] is set and
-      elements exist prior to the returned window ([total_count > 0]);
-      otherwise [false].
-    - [HasNextPage]: [true] when [first] is set and more than [first] edges
-      remain after cursor filtering; otherwise [true] when [before] is set and
-      elements exist at or after the [before] index ([before_idx < total_count]);
-      otherwise [false].
-    - [start_cursor] and [end_cursor] are [None] when [edges = []], and the
-      first/last returned edge cursors otherwise.
-    - [total_count] is always [List.length items], i.e. the length of the
-      backing snapshot/windowed list before cursor/window slicing. *)
 
 type 'k keyset
 

@@ -104,47 +104,6 @@ let test_task_id_path_traversal () =
     | Ok _ -> Alcotest.fail (Printf.sprintf "Expected error for path traversal '%s'" s)
   ) cases
 
-(* ===== Safe_path Tests ===== *)
-
-let test_safe_path_valid () =
-  let cases = ["file.txt"; "dir/file.txt"; "a/b/c.ml"] in
-  List.iter (fun s ->
-    match Validation.Safe_path.validate_relative s with
-    | Ok _ -> ()
-    | Error e -> Alcotest.fail (Printf.sprintf "Expected valid path '%s': %s" s e)
-  ) cases
-
-let test_safe_path_absolute () =
-  List.iter (fun s ->
-    match Validation.Safe_path.validate_relative s with
-    | Error _ -> ()
-    | Ok _ -> Alcotest.fail (Printf.sprintf "Expected error for absolute path '%s'" s)
-  ) ["/etc/passwd"; "\\etc\\passwd"]
-
-let test_safe_path_traversal () =
-  let cases = [
-    "../secret";
-    "foo/../../../etc/passwd";
-    "..";
-    "foo/..";
-    "a/b/..";
-    "a\\..\\b";
-    "foo\000bar";
-  ] in
-  List.iter (fun s ->
-    match Validation.Safe_path.validate_relative s with
-    | Error _ -> ()
-    | Ok _ -> Alcotest.fail (Printf.sprintf "Expected error for path traversal '%s'" s)
-  ) cases
-
-let test_sanitize_filename () =
-  Alcotest.(check string) "removes slashes"
-    "etc_passwd" (Validation.Safe_path.sanitize_filename "etc/passwd");
-  Alcotest.(check string) "removes backslashes"
-    "etc_passwd" (Validation.Safe_path.sanitize_filename "etc\\passwd");
-  Alcotest.(check string) "removes dotdot"
-    "__secret" (Validation.Safe_path.sanitize_filename "../secret")
-
 (* ===== Safe_float Tests ===== *)
 
 let test_safe_float_normal () =
@@ -158,14 +117,6 @@ let test_safe_float_nan () =
 let test_safe_float_infinity () =
   let f = Validation.Safe_float.validate Float.infinity ~name:"inf_test" in
   Alcotest.(check (float 0.001)) "infinity becomes 0" 0.0 f
-
-let test_safe_float_clamp () =
-  Alcotest.(check (float 0.001)) "clamp low" 0.0
-    (Validation.Safe_float.clamp (-1.0) ~min:0.0 ~max:1.0);
-  Alcotest.(check (float 0.001)) "clamp high" 1.0
-    (Validation.Safe_float.clamp 2.0 ~min:0.0 ~max:1.0);
-  Alcotest.(check (float 0.001)) "clamp middle" 0.5
-    (Validation.Safe_float.clamp 0.5 ~min:0.0 ~max:1.0)
 
 (* ===== Rejection Stats Tests ===== *)
 
@@ -198,16 +149,10 @@ let tests = [
   Alcotest.test_case "task_id valid" `Quick test_task_id_valid;
   Alcotest.test_case "task_id empty" `Quick test_task_id_empty;
   Alcotest.test_case "task_id path traversal" `Quick test_task_id_path_traversal;
-  (* Safe_path *)
-  Alcotest.test_case "safe_path valid" `Quick test_safe_path_valid;
-  Alcotest.test_case "safe_path absolute" `Quick test_safe_path_absolute;
-  Alcotest.test_case "safe_path traversal" `Quick test_safe_path_traversal;
-  Alcotest.test_case "sanitize_filename" `Quick test_sanitize_filename;
   (* Safe_float *)
   Alcotest.test_case "safe_float normal" `Quick test_safe_float_normal;
   Alcotest.test_case "safe_float nan" `Quick test_safe_float_nan;
   Alcotest.test_case "safe_float infinity" `Quick test_safe_float_infinity;
-  Alcotest.test_case "safe_float clamp" `Quick test_safe_float_clamp;
   Alcotest.test_case "agent_id allows dots" `Quick test_agent_id_allows_dots;
   Alcotest.test_case "agent_id still refuses dot traversal" `Quick
     test_agent_id_dot_traversal_still_refused;

@@ -61,83 +61,16 @@ let docker_bundle_root name =
   Printf.sprintf "%s/%s/%s/" all_playgrounds_prefix docker_dirname
     (sanitize_keeper_name name)
 
-type playground_file_path =
-  { keeper_name : string
-  ; relative_path : string
-  }
-
-let parse_playground_file_path ~base_path ~abs_path =
-  if Filename.is_relative abs_path then None
-  else
-    let base =
-      let n = String.length base_path in
-      if n > 1 && base_path.[n - 1] = '/'
-      then String.sub base_path 0 (n - 1)
-      else base_path
-    in
-    let base_with_slash = if String.equal base "/" then base else base ^ "/" in
-    if not (String.starts_with ~prefix:base_with_slash abs_path) then None
-    else
-      let rel =
-        String.sub abs_path (String.length base_with_slash)
-          (String.length abs_path - String.length base_with_slash)
-      in
-      let safe_relative keeper_name segments =
-        if
-          String.equal keeper_name ""
-          || String.equal keeper_name "."
-          || String.equal keeper_name ".."
-          || segments = []
-          || List.exists
-               (fun segment ->
-                  String.equal segment ""
-                  || String.equal segment "."
-                  || String.equal segment "..")
-               segments
-        then None
-        else
-          Some
-            { keeper_name
-            ; relative_path = String.concat "/" segments
-            }
-      in
-      match String.split_on_char '/' rel with
-      (* Pattern position cannot call a function, so the segment is bound and
-         compared against the SSOT in a guard rather than written inline. *)
-      | dir :: playground :: docker :: keeper_name :: segments
-        when String.equal dir Common.masc_dirname
-             && String.equal playground dirname
-             && String.equal docker docker_dirname ->
-        safe_relative keeper_name segments
-      | dir :: playground :: keeper_name :: segments
-        when String.equal dir Common.masc_dirname && String.equal playground dirname ->
-        safe_relative keeper_name segments
-      | _ -> None
-;;
-
 (* The [repos/<repo_id>/<rel>] anchor inside one keeper's bundle.
 
-   Split out because two callers reach it from different starting points: the
-   absolute parser below arrives after stripping the playground prefix, and a
-   producer that already knows whose bundle it is holds the bundle-relative
-   form directly -- an action_radius target_path is written that way, and the
+   A producer that knows whose bundle it is holds the bundle-relative form
+   directly -- an action_radius target_path is written that way, and the
    sandbox flavour changes where the bundle lives on disk, not what the path
-   inside it looks like. Reconstructing an absolute path just to strip it
-   again would make the caller assert a layout it does not know. *)
-let parse_bundle_relative_repo_path_segments = function
+   inside it looks like. Taking an absolute path here would make the caller
+   assert a layout it does not know. *)
+let parse_bundle_relative_repo_path bundle_relative =
+  match String.split_on_char '/' bundle_relative with
   | "repos" :: repo :: rest when repo <> "" && rest <> [] ->
     Some (repo, String.concat "/" rest)
   | _ -> None
-;;
-
-let parse_bundle_relative_repo_path bundle_relative =
-  parse_bundle_relative_repo_path_segments (String.split_on_char '/' bundle_relative)
-;;
-
-(* The inverse. Written here so the [repos] segment has one spelling: a caller
-   that built the path itself would be a second place that decides what the
-   anchor looks like, and the parser above would stop being the authority the
-   moment they disagreed. *)
-let bundle_relative_repo_path ~repo_id relative_path =
-  String.concat "/" [ bundle_repos_dirname; repo_id; relative_path ]
 ;;

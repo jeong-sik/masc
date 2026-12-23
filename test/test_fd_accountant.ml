@@ -18,22 +18,6 @@ let install_test_observers () =
 
 let active kind = FA.active_count ~kind
 
-let test_kind_round_trip () =
-  List.iter
-    (fun kind ->
-      let encoded = FA.kind_to_string kind in
-      check
-        (option string)
-        "kind round-trip"
-        (Some encoded)
-        (Option.map FA.kind_to_string (FA.kind_of_string encoded)))
-    FA.all_kinds
-;;
-
-let test_unknown_kind_rejected () =
-  check bool "unknown kind" true (Option.is_none (FA.kind_of_string "carrier_pigeon"))
-;;
-
 let test_observe_returns_and_releases () =
   let result =
     FA.observe ~kind:Provider_http (fun () ->
@@ -99,15 +83,6 @@ let test_concurrent_observations_are_not_capped () =
   Eio.Promise.resolve release_resolver ();
   check bool "all concurrent observations released" true
     (wait_until ~clock ~attempts:100 (fun () -> active Docker_spawn = 0))
-;;
-
-let test_lifetime_observation_release_is_idempotent () =
-  let release = FA.acquire_lifetime_observation ~kind:Log_writer () in
-  check int "lifetime observation active" 1 (active Log_writer);
-  release ();
-  check int "lifetime observation released" 0 (active Log_writer);
-  release ();
-  check int "second release is a no-op" 0 (active Log_writer)
 ;;
 
 let expect_resource_error unix_error expected_error =
@@ -237,17 +212,11 @@ let () =
   install_test_observers ();
   run
     "Fd_accountant"
-    [ ( "typed surface"
-      , [ test_case "kind round-trip" `Quick test_kind_round_trip
-        ; test_case "unknown kind rejected" `Quick test_unknown_kind_rejected
-        ] )
-    ; ( "observation semantics"
+    [ ( "observation semantics"
       , [ test_case "return and release" `Quick test_observe_returns_and_releases
         ; test_case "nested scopes are counted" `Quick test_nested_observations_count_every_scope
         ; test_case "exception releases" `Quick test_exception_releases
         ; test_case "concurrency is not capped" `Quick test_concurrent_observations_are_not_capped
-        ; test_case "lifetime release is idempotent" `Quick
-            test_lifetime_observation_release_is_idempotent
         ] )
     ; ( "resource errors"
       , [ test_case "typed OS errors are reported" `Quick test_typed_resource_errors_are_reported

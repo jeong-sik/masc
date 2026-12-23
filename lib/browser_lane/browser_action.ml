@@ -51,12 +51,6 @@ let key_name = function
   | Enter -> "Enter" | Tab -> "Tab" | Escape -> "Escape" | Backspace -> "Backspace"
   | Delete -> "Delete" | ArrowUp -> "ArrowUp" | ArrowDown -> "ArrowDown"
   | ArrowLeft -> "ArrowLeft" | ArrowRight -> "ArrowRight" | Home -> "Home" | End -> "End"
-let webdriver_key = function
-  | Enter -> "\xee\x80\x87" | Tab -> "\xee\x80\x84" | Escape -> "\xee\x80\x8c"
-  | Backspace -> "\xee\x80\x83" | Delete -> "\xee\x80\x97"
-  | ArrowUp -> "\xee\x80\x93" | ArrowDown -> "\xee\x80\x95"
-  | ArrowLeft -> "\xee\x80\x92" | ArrowRight -> "\xee\x80\x94"
-  | Home -> "\xee\x80\x91" | End -> "\xee\x80\x90"
 let string_list label = function
   | `List values ->
     let rec collect acc = function

@@ -6,13 +6,6 @@ type t =
 
 let dashboard_label = "dashboard"
 let discord_label = "discord"
-let slack_label = "slack"
-
-let label = function
-  | Dashboard -> dashboard_label
-  | Discord _ -> discord_label
-  | Slack_app _ -> slack_label
-  | Gate { channel; _ } -> channel
 
 type surface_presence = { surface : t; alive : bool }
 

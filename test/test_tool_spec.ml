@@ -138,7 +138,8 @@ let () =
             register_test_metadata "__test_spec_ro";
             Tool_spec.register spec;
             check bool "is_read_only" true
-              (Tool_capability.has Tool_capability.Read_only "__test_spec_ro"));
+              (Tool_capability.allows (Tool_catalog.metadata "__test_spec_ro")
+                 Tool_capability.Read_only));
           test_case "register non-read_only stays mutable" `Quick (fun () ->
             let spec =
               Tool_spec.create
@@ -152,7 +153,8 @@ let () =
             register_test_metadata "__test_spec_rw";
             Tool_spec.register spec;
             check bool "not read_only" false
-              (Tool_capability.has Tool_capability.Read_only "__test_spec_rw"));
+              (Tool_capability.allows (Tool_catalog.metadata "__test_spec_rw")
+                 Tool_capability.Read_only));
           test_case "register sets mcp context required" `Quick (fun () ->
             let spec =
               Tool_spec.create
@@ -166,9 +168,9 @@ let () =
             in
             register_test_metadata "__test_spec_mcp_context";
             Tool_spec.register spec;
-            check bool "is_mcp_context_required" true
-              (Tool_capability.has Tool_capability.Mcp_context_required "__test_spec_mcp_context");
             let meta = Tool_catalog.metadata "__test_spec_mcp_context" in
+            check bool "is_mcp_context_required" true
+              (Tool_capability.allows meta Tool_capability.Mcp_context_required);
             check bool "catalog mcp_context_required" true
               (meta.mcp_context_required = Some true));
           test_case "register sets catalog metadata" `Quick (fun () ->

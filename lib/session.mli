@@ -83,10 +83,6 @@ val check_rate_limit_ex :
   category:rate_limit_category -> role:agent_role ->
   bool * int
 
-(** Return rate-limit status as JSON for an agent. *)
-val get_rate_limit_status :
-  registry -> agent_name:string -> role:agent_role -> Yojson.Safe.t
-
 (** {1 Message Queue} *)
 
 (** Max notification queue size per session. *)
@@ -196,12 +192,6 @@ module McpSessionStore : sig
       and fills an unbound [agent_name] when present. *)
   val sync_transport_session :
     id:string -> ?agent_name:string -> last_activity:float -> unit -> mcp_session
-
-  (** Serialize an MCP session to JSON. *)
-  val to_json : mcp_session -> Yojson.Safe.t
-
-  (** List all active MCP sessions. *)
-  val list_all : unit -> mcp_session list
 
   (** Remove an MCP session by ID.  Returns [true] if found. *)
   val remove : string -> bool

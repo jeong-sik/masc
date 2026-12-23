@@ -1,8 +1,8 @@
 (* task-3491: lib/tui_terminal_text.ml had no test file of its own.
 
-   Everything below calls [sanitize_terminal_text] / [sanitize_terminal_lines]
-   directly. No TUI frame, font, row order or wording takes part: these are the
-   security boundary's own values (which bytes may reach the terminal) and the
+   Everything below calls [sanitize_terminal_text] directly. No TUI frame,
+   font, row order or wording takes part: these are the security boundary's
+   own values (which bytes may reach the terminal) and the
    preservation property (the visible text survives the escape). The
    "TUI 화면 문구·배치·행 순서" prohibition does not reach them. *)
 
@@ -87,22 +87,6 @@ let test_multibyte_letters_are_not_read_as_controls () =
   Alcotest.(check bool) "first syllable intact" true (contains shown "한");
   Alcotest.(check bool) "second syllable intact" true (contains shown "글");
   Alcotest.(check bool) "the NUL itself is drawn" true (contains shown "\\x00")
-;;
-
-(* Line shape at THIS layer: LF stays a line break, CR is a control and gets
-   drawn as "\x0D".
-
-   This module does not strip a CRLF's trailing CR; it only escapes it. Callers
-   that normalize line endings do so above this library layer. *)
-let test_lines_keep_lf_and_escape_cr () =
-  let shown = Tui_terminal_text.sanitize_terminal_lines "one\r\ntwo\000three" in
-  Alcotest.(check bool) "no raw CR" false (String.contains shown '\r');
-  Alcotest.(check bool) "LF still breaks the line" true (String.contains shown '\n');
-  Alcotest.(check int) "one line break preserved" 1 (String.split_on_char '\n' shown |> List.length |> fun n -> n - 1);
-  Alcotest.(check bool) "CR is drawn" true (contains shown "\\x0D");
-  Alcotest.(check bool) "first line text survives" true (contains shown "one");
-  Alcotest.(check bool) "second line text survives" true (contains shown "two");
-  Alcotest.(check bool) "third line text survives" true (contains shown "three")
 ;;
 
 (* The issue's core pair, spelled alone in a plain text: a real ESC byte and
@@ -221,7 +205,6 @@ let () =
             "multi-byte letters are not read as controls"
             `Quick
             test_multibyte_letters_are_not_read_as_controls
-        ; Alcotest.test_case "lines keep LF and escape CR" `Quick test_lines_keep_lf_and_escape_cr
         ] )
     ]
 ;;

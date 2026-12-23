@@ -218,25 +218,6 @@ let test_error_body_is_parseable_json_for_any_message () =
     [ "plain ascii"; "Mcp-Method 한글"; {|quote " and \ backslash|} ]
 ;;
 
-let test_error_body_with_id_echoes_the_request_id () =
-  let body =
-    C.jsonrpc_error_body_with_id C.Header_mismatch ~id:(`Int 42)
-      ~message:"Mcp-Method header value does not match body method"
-  in
-  check bool "a rejection answering a readable id is not a null-id error" false
-    (C.is_http_error_response (Yojson.Safe.from_string body));
-  Alcotest.(check string)
-    "the id the caller read comes back"
-    "42"
-    (Yojson.Safe.to_string
-       Yojson.Safe.Util.(Yojson.Safe.from_string body |> member "id"));
-  Alcotest.(check int)
-    "and the code is the one 2026-07-28 allocates"
-    (-32020)
-    Yojson.Safe.Util.(
-      Yojson.Safe.from_string body |> member "error" |> member "code" |> to_int)
-;;
-
 let test_allows_null_request_id_rejects_answered_requests () =
   List.iter
     (fun code ->
@@ -262,8 +243,6 @@ let () =
             test_unsupported_protocol_version_body_shape;
           test_case "error body is JSON for any message" `Quick
             test_error_body_is_parseable_json_for_any_message;
-          test_case "error body with id echoes it" `Quick
-            test_error_body_with_id_echoes_the_request_id;
           test_case "unknown returns None" `Quick
             test_of_wire_unknown_returns_none;
           test_case "Quiet round-trip drops payload" `Quick

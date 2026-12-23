@@ -19,40 +19,6 @@ let node_to_yojson = function
       `Assoc (["kind",`String "judge"; "role",`String (T.judge_role_kind_label (T.judge_role_kind role))] @ fields)
 
 let node_to_string node = Yojson.Safe.to_string (node_to_yojson node)
-let ordered = List.sort (fun (a,_) (b,_) -> String.compare a b)
-let node_of_yojson = function
-  | `Assoc raw ->
-      (match ordered raw with
-       | ["kind",`String "input"] -> Ok Input
-       | ["kind",`String "output"] -> Ok Output
-       | ["id",`String id; "kind",`String "panel"] when String.trim id<>"" -> Ok (Seat (T.Panel_seat id))
-       | ["id",`String id; "kind",`String "judge"; "role",`String "first"] when String.trim id<>"" ->
-           Ok (Seat (T.Judge_seat (T.First id)))
-       | ["kind",`String "judge"; "role",`String name] ->
-           let* kind = T.judge_role_kind_of_label name in
-           (match kind with
-            | Judge_single -> Ok (Seat (T.Judge_seat Single))
-            | Judge_first -> Error "Fusion judge node lacks its identity")
-       | _ -> Error "invalid or ambiguous Fusion seat node")
-  | _ -> Error "Fusion seat node must be an object"
-
-let to_yojson graph =
-  `Assoc ["cables", `List (List.map (fun c -> `Assoc ["source",node_to_yojson c.source; "target",node_to_yojson c.target]) graph)]
-let of_yojson = function
-  | `Assoc ["cables",`List raw] ->
-      let cable = function
-        | `Assoc fields ->
-            (match ordered fields with
-             | ["source",source; "target",target] ->
-                 let* source = node_of_yojson source in
-                 let* target = node_of_yojson target in Ok {source;target}
-             | _ -> Error "Fusion seat cable requires exactly one source and target")
-        | _ -> Error "Fusion seat cable must be an object" in
-      let rec read acc = function
-        | [] -> Ok (List.rev acc)
-        | row :: rest -> let* value = cable row in read (value::acc) rest in
-      read [] raw
-  | _ -> Error "Fusion seat graph requires exactly one cables array"
 
 let judge_catalog (p:P.preset) =
   let main : P.judge_spec =

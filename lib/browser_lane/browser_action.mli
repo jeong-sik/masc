@@ -105,4 +105,3 @@ val reply_timeout_sec : t -> float
 val parse : Yojson.Safe.t -> (t, string) result
 val to_json : t -> Yojson.Safe.t
 val key_name : key -> string
-val webdriver_key : key -> string

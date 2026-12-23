@@ -22,7 +22,6 @@ type decision =
     strings ["accept"; "decline"; "cancel"] never steer branching directly;
     they decode to this type first. *)
 
-val decision_to_string : decision -> string
 val decision_of_string : string -> (decision, string) result
 
 type owner

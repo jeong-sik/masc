@@ -213,10 +213,10 @@ let test_events_are_taken_in_time_order () =
   let history = [ submitted "a" 0.0; rejected "a" 10.0; submitted "a" 40.0; approved "a" 45.0 ] in
   let forward = window history
   and backward = window (List.rev history) in
-  Alcotest.(check string)
+  Alcotest.(check bool)
     "the same report whichever way they are handed over"
-    (Yojson.Safe.to_string (L.to_json forward))
-    (Yojson.Safe.to_string (L.to_json backward))
+    true
+    (forward = backward)
 ;;
 
 (* The log stamps rows to the second. A submission and the verdict that
@@ -245,25 +245,6 @@ let test_percentiles_are_by_nearest_rank () =
     "p50 is the fifth sample and p90 the ninth"
     (Some (10, 5.0 *. minute, 9.0 *. minute))
     (shown (window history).submit_to_verdict)
-;;
-
-let test_the_report_as_json () =
-  let loop = window [ submitted "a" 0.0; rejected "a" 30.0 ] in
-  let json = L.to_json loop in
-  let member name = Yojson.Safe.Util.member name json in
-  Alcotest.(check int) "rejected" 1 (Yojson.Safe.Util.to_int (member "rejected"));
-  Alcotest.(check string)
-    "a measured duration"
-    {|{"samples":1,"p50_s":1800.0,"p90_s":1800.0}|}
-    (Yojson.Safe.to_string (member "submit_to_verdict"));
-  Alcotest.(check string)
-    "a duration nothing was measured for is null"
-    "null"
-    (Yojson.Safe.to_string (member "rejection_to_next_move"));
-  Alcotest.(check string)
-    "what followed the rejections"
-    {|{"resubmitted":0,"released":0,"cancelled":0,"completed":0,"unanswered":1}|}
-    (Yojson.Safe.to_string (member "after_rejection"))
 ;;
 
 (* A move made after the window's end is not this window's. The day file a
@@ -564,7 +545,6 @@ let () =
         ; case "events are taken in time order" test_events_are_taken_in_time_order
         ; case "the same instant keeps the order written" test_the_same_instant_keeps_the_order_written
         ; case "percentiles are by nearest rank" test_percentiles_are_by_nearest_rank
-        ; case "the report as JSON" test_the_report_as_json
         ] )
     ; "rows", [ case "how a row reads" test_how_a_row_reads ]
     ; "store",

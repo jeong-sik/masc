@@ -153,52 +153,9 @@ end = struct
   let to_string t = t
 end
 
-(** File path validation (for user-provided paths) *)
-module Safe_path : sig
-  val validate_relative : string -> (string, string) result
-  val sanitize_filename : string -> string
-end = struct
-  (* Static patterns hoisted to module load.  [Safe_path] is on every
-     MCP tool argument-validation path, so the prior per-call form
-     paid 4 [Re.compile] for every parameter check. *)
-  let path_separator_re = Re.Pcre.re {|[/\\]|} |> Re.compile
-
-  let dotdot_re = Re.Pcre.re {|\.\.|} |> Re.compile
-
-  let unsafe_char_re = Re.Pcre.re {|[^a-zA-Z0-9_.\-]|} |> Re.compile
-
-  let has_parent_segment path =
-    String.split_on_char '/' path
-    |> List.concat_map (String.split_on_char '\\')
-    |> List.exists (fun seg -> String.equal seg "..")
-
-  let validate_relative path =
-    let reject reason =
-      log_rejection ~validator:"Safe_path" ~input:path ~reason;
-      Error reason
-    in
-    if String.length path = 0 then
-      reject "path cannot be empty"
-    else if String.contains path '\000' then
-      reject "path cannot contain NUL byte"
-    else if path.[0] = '/' || path.[0] = '\\' then
-      reject "absolute paths not allowed"
-    else if has_parent_segment path then
-      reject "path traversal not allowed"
-    else
-      Ok path
-
-  let sanitize_filename name =
-    name
-    |> Re.replace_string path_separator_re ~by:"_"
-    |> Re.replace_string dotdot_re ~by:"_"
-    |> Re.replace_string unsafe_char_re ~by:"_"
-end
-
 (** Numeric validation *)
 module Safe_float : sig
   val validate : float -> name:string -> float
-  val clamp : float -> min:float -> max:float -> float
 end = struct
   let validate f ~name =
     if Float.is_nan f then begin
@@ -209,9 +166,4 @@ end = struct
       0.0
     end else
       f
-
-  let clamp f ~min ~max =
-    if f < min then min
-    else if f > max then max
-    else f
 end

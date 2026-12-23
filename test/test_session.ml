@@ -63,24 +63,6 @@ let test_mcp_session_remove_not_found () =
   let result = Session.McpSessionStore.remove "nonexistent-id" in
   check bool "remove returned false" false result
 
-let test_mcp_session_list_all () =
-  let _s1 = Session.McpSessionStore.create ~agent_name:"agent1" () in
-  let _s2 = Session.McpSessionStore.create ~agent_name:"agent2" () in
-  let all = Session.McpSessionStore.list_all () in
-  check bool "has sessions" true (List.length all >= 2)
-
-(** JSON serialization *)
-let test_session_to_json () =
-  let session = Session.McpSessionStore.create ~agent_name:"json-agent" () in
-  let json = Session.McpSessionStore.to_json session in
-  match json with
-  | `Assoc fields ->
-    check bool "has id" true (List.mem_assoc "id" fields);
-    check bool "has agent_name" true (List.mem_assoc "agent_name" fields);
-    check bool "has created_at" true (List.mem_assoc "created_at" fields);
-    check bool "has request_count" true (List.mem_assoc "request_count" fields)
-  | _ -> fail "Expected Assoc"
-
 (** Test suites *)
 let store_tests = [
   "create", `Quick, test_mcp_session_create;
@@ -91,15 +73,9 @@ let store_tests = [
   "get increments request", `Quick, test_mcp_session_get_increments_request;
   "remove", `Quick, test_mcp_session_remove;
   "remove not found", `Quick, test_mcp_session_remove_not_found;
-  "list all", `Quick, test_mcp_session_list_all;
-]
-
-let json_tests = [
-  "session_to_json", `Quick, test_session_to_json;
 ]
 
 let () =
   run "Session" [
     "store", store_tests;
-    "json", json_tests;
   ]

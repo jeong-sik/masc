@@ -9,10 +9,8 @@
     any such conversion there, and [offload_checkpoint_save_cpu] a save's
     validation and plan.
     [classify_core_error] and [classify_objects_error] map the decoders'
-    errors onto [checkpoint_load_error]. [load_agent_core_history_file] loads
-    one history snapshot by name and answers a name that is not a single
-    directory entry as [Not_found]. [Keeper_checkpoint_store] includes this
-    module. *)
+    errors onto [checkpoint_load_error]. [Keeper_checkpoint_store] includes
+    this module. *)
 
 val offload_checkpoint_cpu : (unit -> 'a) -> 'a
 
@@ -93,7 +91,3 @@ val classify_owned_read_error :
 val read_checkpoint_bytes :
   session_dir:string -> string -> (string, checkpoint_load_error) result
 
-val load_agent_core_history_file :
-  session_dir:string ->
-  snapshot_id:string ->
-  (Agent_core.Checkpoint.t, checkpoint_load_error) result

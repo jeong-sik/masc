@@ -113,12 +113,6 @@ val admit
     [Error] names every store boot refuses to move;
     the files stay where they are. *)
 
-val admit_after_recovery :
-  recovery_refusals:refusal list -> accept_quarantine:bool -> examination ->
-  (examination, refusal list) result
-(** Preserve recovery failures as mandatory refusals even if a later read sees
-    a readable snapshot or a receipt disappeared after an uncertain unlink. *)
-
 val accept_quarantine_flag : string
 (** The name of the flag by which an operator accepts quarantine, without its
     dashes, as [masc start] and [masc restart] declare it. *)

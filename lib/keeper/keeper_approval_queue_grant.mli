@@ -5,11 +5,9 @@
     of the workspace is unavailable, when the id belongs to another workspace
     ([grant_workspace_mismatch]), when the delivery rejected the request, when
     the entry is still pending, and when no entry has the id.
-    [approved_resolution_request] returns the keeper, tool and input of an
-    unconsumed grant and [None] for a consumed one,
-    [approved_resolution_state] says which of the two it is, and
-    [approved_resolution_delivery] returns both with the replay outcome. All
-    three read under the store lock.
+    [approved_resolution_state] says whether a grant is consumed, and
+    [approved_resolution_delivery] returns that state with the request and the
+    replay outcome. Both read under the store lock.
     [record_consumed_resolution_replay] writes the replay outcome of a
     consumed grant to the replay results file and to the delivery that holds
     the grant. It reports an outcome equal to the stored one
@@ -59,11 +57,6 @@ val consume_review : review -> (grant_consumption, grant_error) result
 val close_review :
   base_path:string -> id:string -> keeper_name:string ->
   channel:Keeper_continuation_channel.t -> (grant_consumption, grant_error) result
-
-val approved_resolution_request :
-  base_path:string ->
-  id:string ->
-  (approved_resolution_request option, grant_error) result
 
 val approved_resolution_state :
   base_path:string -> id:string -> (approved_resolution_state, grant_error) result

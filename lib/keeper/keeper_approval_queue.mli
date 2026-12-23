@@ -44,13 +44,6 @@ open Keeper_approval_queue_result
 val install_persistence :
   base_path:string -> (install_report, install_error) result
 
-(** Read the exact approved request from the durable resolution journal. [None]
-    means that its one-shot authorization has already been consumed. *)
-val approved_resolution_request :
-  base_path:string ->
-  id:string ->
-  (approved_resolution_request option, grant_error) result
-
 (** Observe whether an approved resolution remains durably unconsumed. *)
 val approved_resolution_state :
   base_path:string -> id:string -> (approved_resolution_state, grant_error) result
@@ -62,9 +55,9 @@ val consumed_resolution_origin :
   base_path:string -> id:string -> keeper_name:string -> tool_name:string -> input:Yojson.Safe.t ->
   (Keeper_continuation_channel.t * string option) option
 
-(** Read the approved request together with its consumption state and any
-    durable host replay result. Unlike [approved_resolution_request], this
-    remains available after one-shot consumption so a retried or restarted
+(** Read the exact approved request from the durable resolution journal together
+    with its consumption state and any durable host replay result. This remains
+    available after one-shot consumption so a retried or restarted
     Keeper turn cannot forget an already-applied external effect. *)
 val approved_resolution_delivery :
   base_path:string ->

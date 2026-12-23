@@ -64,3 +64,6 @@ val digest_json :
   ?include_workers:bool ->
   'a Operator_pending_confirm.context ->
   (Yojson.Safe.t, string) result
+(** {!observe} as the answer of the route and the tool.
+    [projection_diagnostics.read_completeness] is ["partial"] when a Keeper
+    could not be read: the rows and [health] are then those of the others. *)

@@ -244,6 +244,31 @@ let test_digest_defaults_to_workspace_target () =
         Operator_action_constants.workspace_target_type
         Yojson.Safe.Util.(digest_json |> member "target_type" |> to_string))
 
+(* A Keeper whose metadata does not read has no attention row, so [health]
+   alone would say the workspace is ok. *)
+let test_digest_says_a_keeper_could_not_be_read () =
+  Eio_main.run @@ fun env ->
+  ensure_fs env;
+  Eio.Switch.run @@ fun sw ->
+  let base_dir = temp_dir () in
+  Fun.protect
+    ~finally:(fun () -> cleanup_dir base_dir)
+    (fun () ->
+      let config = Workspace.default_config base_dir in
+      ignore (Workspace.init config ~agent_name:(Some "operator"));
+      let ctx = operator_ctx env sw config "operator" in
+      let read_completeness () =
+        match Operator_control.digest_json ctx with
+        | Ok json ->
+          Yojson.Safe.Util.(
+            json |> member "projection_diagnostics" |> member "read_completeness" |> to_string)
+        | Error err -> Alcotest.fail err
+      in
+      Alcotest.(check string) "nothing to read" "complete" (read_completeness ());
+      Workspace_utils.mkdir_p (Workspace.keepers_runtime_dir config);
+      write_text (Keeper_types_profile.keeper_meta_path config "unread") "{";
+      Alcotest.(check string) "a file that is not JSON" "partial" (read_completeness ()))
+
 let test_operator_action_rejects_legacy_action_aliases () =
   let retired_actions =
     [
@@ -851,6 +876,10 @@ let () =
             "digest defaults to workspace target"
             `Quick
             test_digest_defaults_to_workspace_target
+        ; Alcotest.test_case
+            "digest says a Keeper could not be read"
+            `Quick
+            test_digest_says_a_keeper_could_not_be_read
         ; Alcotest.test_case
             "legacy action aliases are rejected"
             `Quick

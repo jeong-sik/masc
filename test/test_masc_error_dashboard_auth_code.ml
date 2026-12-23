@@ -1,14 +1,10 @@
 (** Pin the typed-error -> dashboard auth-error-code mapping.
 
-    [Masc_error.dashboard_auth_error_code] is the SSOT consumed by both
-    the dashboard shell summary JSON and the HTTP 401/403 error body
-    ([Server_auth.auth_error_json]). The dashboard keeper stream retry
-    gate dispatches on these codes (TS enum in
-    dashboard/src/types/dashboard-execution.ts) instead of
-    substring-matching the error message. This suite locks the
-    per-variant mapping so a drift between the two server surfaces, or a
-    code rename, fails a test rather than silently breaking the client
-    gate. *)
+    [Masc_error.dashboard_auth_error_code] writes the code in the HTTP 401/403
+    error body ([Server_auth.auth_error_json]). The dashboard's request layer
+    acts on these codes (dashboard/src/api/core.ts, [authErrorCode]) instead of
+    matching the error message. This suite pins the code of each variant, so a
+    rename fails a test rather than silently breaking the client. *)
 
 module E = Masc_error
 

@@ -304,4 +304,4 @@ let observe ?actor ?target_type ?target_id:_target_id ?include_workers:_include_
 
 let digest_json ?actor ?target_type ?target_id ?include_workers ctx =
   observe ?actor ?target_type ?target_id ?include_workers ctx
-  |> Result.map (fun observation -> observation.Dashboard_projection_read.json)
+  |> Result.map Dashboard_projection_read.json_with_read_diagnostics

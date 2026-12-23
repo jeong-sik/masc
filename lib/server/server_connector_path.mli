@@ -41,10 +41,9 @@ val release_draft :
   operation_id:string ->
   message:string ->
   route:Keeper_continuation_channel.t ->
-  tell:(string -> unit) ->
   (draft:string -> (unit, string) result) option
 (** Hold a Discord draft before the first channel-visible effect. The
-    adapter owns the draft and revalidates its binding after the review. *)
+    adapter owns the draft, revalidates its binding and reports a refusal. *)
 
 val release_answer :
   ground:(unit -> (Patchbay_walk_host.ground, string) result) ->

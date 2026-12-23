@@ -5307,7 +5307,7 @@ let run_to_release ?upload_failure ?(review = ignore) ~base_path ~release events
     ~send_blocks:(fun ~content ~blocks ->
       sent := blocks @ !sent;
       noted ("sent: " ^ content))
-    ~release_reply:(fun ({ text; blocks; files } as reply : Masc.Keeper_chat_slack.outgoing_reply) ->
+    ~release_reply:(fun ({ text; blocks; files; stage = _ } as reply : Masc.Keeper_chat_slack.outgoing_reply) ->
       review reply;
       note
         (Printf.sprintf "asked: %s + %d blocks + files [%s]" text (List.length blocks)
@@ -5554,6 +5554,10 @@ let test_guest_upload_uses_the_reviewed_snapshot () =
    the answer. *)
 let test_a_waiting_turn_shows_no_status_before_release () =
   with_made_picture @@ fun ~base_path picture ->
+  let stages = ref [] in
+  let review (draft : Masc.Keeper_chat_slack.outgoing_reply) =
+    stages := draft.stage :: !stages
+  in
   let waits =
     [ reply_details ~turn_outcome:Masc.Keeper_turn_outcome.Continuation_checkpoint ""
     ; Masc.Keeper_chat_events.Status_block
@@ -5575,7 +5579,7 @@ let test_a_waiting_turn_shows_no_status_before_release () =
   List.iter
     (fun (made, shown, asked) ->
       let calls, outcomes, (_ : string) =
-        run_to_release ~base_path ~release:(Error "kept by the test") (shown @ waits)
+        run_to_release ~base_path ~review ~release:(Error "kept by the test") (shown @ waits)
       in
       check (list string) (made ^ ": none of it goes when it is not released") [ asked ] calls;
       check bool (made ^ ": the run settles with why") true
@@ -5583,7 +5587,14 @@ let test_a_waiting_turn_shows_no_status_before_release () =
     [ "a file and a link", [ picture; link_block ], "asked:  + 1 blocks + files [made.png]"
     ; "a file alone", [ picture ], "asked:  + 0 blocks + files [made.png]"
     ; "a link alone", [ link_block ], "asked:  + 1 blocks + files []"
-    ]
+    ];
+  let (_ : string list), _, _ =
+    run_to_release ~base_path ~review ~release:(Error "kept by the test")
+      [ picture; reply_details ~turn_outcome:Masc.Keeper_turn_outcome.No_visible_reply ""; run_finished ]
+  in
+  let open Masc.Keeper_chat_run_signal in
+  check bool "a file alone can be intermediate or final" true
+    (!stages = [ Final_answer; Intermediate; Intermediate; Intermediate ])
 
 let test_guest_delivery_never_adds_unreviewed_controls_or_file_notices () =
   with_made_picture @@ fun ~base_path picture ->

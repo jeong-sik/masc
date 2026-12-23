@@ -636,7 +636,7 @@ let judged_by ?(meanwhile = fun () -> ()) ?(read = ref []) keeper judgement () =
 let nobody_judges () = fail "no walk is named for this answer"
 
 let answer : Keeper_chat_slack.outgoing_reply =
-  { text = "Tomorrow at three."; blocks = []; files = [] }
+  { stage = Final_answer; text = "Tomorrow at three."; blocks = []; files = [] }
 ;;
 
 (* What the adapter is told of [reply], and what the guest is told meanwhile. *)
@@ -754,7 +754,7 @@ let unreadable_wiring_never_selects_the_ordinary_route () =
     closed (discord ()) Not_slack;
     let draft route chat_writer =
       Path.release_draft ~ground:nobody_judges ~config ~keeper_name ~route ~chat_writer
-        ~operation_id:"held" ~message:"question" ~tell:ignore
+        ~operation_id:"held" ~message:"question"
     in
     let drafts = [ draft room linked; draft (discord ()) Not_slack ] in
     save_patch keeper ~name:"channel" ();
@@ -771,7 +771,7 @@ let discord_review_rechecks_the_selected_writer_gate_and_walk () =
     let wire = save_patch keeper ~name:"channel" ~reviewed:true in
     let request ~ground =
       Path.release_draft ~ground ~config:keeper.config ~keeper_name ~chat_writer:Not_slack
-        ~operation_id:"discord-1" ~message:"When do we meet?" ~route:(discord ()) ~tell:ignore
+        ~operation_id:"discord-1" ~message:"When do we meet?" ~route:(discord ())
     in
     wire ~answer_when:"writer:guest,linked_person" ();
     check bool "an unselected Discord author streams normally" true
@@ -856,7 +856,7 @@ let the_reviewer_reads_all_the_guest_would_be_shown () =
     check outcome "with a link and a file" ("goes", [])
       (asked ~ground ~reply:{ answer with blocks = [ block "the link" ]; files = [ file ] } keeper);
     check outcome "files alone" ("goes", [])
-      (asked ~ground ~reply:{ text = ""; blocks = []; files = [ file ] } keeper);
+      (asked ~ground ~reply:{ answer with text = ""; files = [ file ] } keeper);
     match List.rev !read with
     | [ (event, whole); ((_ : string), alone) ] ->
       check string "it judges the answer to what the guest wrote" "When do we meet?" event;
@@ -888,7 +888,8 @@ let the_reviewer_never_receives_channel_resources () =
       }
     in
     let reply : Keeper_chat_slack.outgoing_reply =
-      { text = "See <https://example.org/result?sig=secret-query|the result>"
+      { stage = Final_answer
+      ; text = "See <https://example.org/result?sig=secret-query|the result>"
       ; blocks =
           [ Image { destination = Keeper_chat_review.destination "attachment://private-source"
                   ; caption = Some "Coverage /api/v1/media/private-image" }
@@ -982,13 +983,29 @@ let a_late_notice_belongs_to_the_original_invitation () =
     (* Only a matching head may report the shared outcome. *)
     settle [ failed old (Some (Explain Timeout)); claimed ];
     tell current "boundary";
+    (* A checkpoint and the final turn have the same operation id. A
+       refusal of its media does not settle the later attempt. *)
+    let checkpoint =
+      { answer with stage = Intermediate; text = ""
+      ; blocks = [ Link { destination = Keeper_chat_review.destination "https://example.org/plan"
+                        ; title = "Private draft"; description = None } ] }
+    in
+    (match Path.release_answer ~ground:nobody_judges ~config:fresh.config ~keeper_name
+       ~route:fresh.route ~chat_writer:Guest ~operation_id:(Op.Operation_id.to_string current.operation_id)
+       ~message:"hello" ~tell:(tell current) with
+     | None -> fail "a guest checkpoint requires a path"
+     | Some release ->
+       check bool "held before posting" true (Result.is_error (release checkpoint)));
+    let intermediate = Keeper_chat_run_signal.withheld_notice Intermediate in
+    check bool "an intermediate refusal does not announce final failure" false
+      (String.equal intermediate Path.answer_not_sent_notice);
     settle [ claimed; claimed ];
     tell current "failed";
     tell current "current";
     Eio.Promise.resolve release ();
     await drained;
     check (list string) "only the current settled turn without effects is explained"
-      [ "first"; "boundary"; Path.answer_not_sent_notice; "current" ] (List.rev !posted);
+      [ "first"; "boundary"; intermediate; Path.answer_not_sent_notice; "current" ] (List.rev !posted);
     check (pair (float 0.) (float 0.)) "the two withdrawn notices and one failed send"
       (denied +. 2., failed_posts +. 1.) (notice_failures ()))
 ;;

@@ -4296,6 +4296,20 @@ let test_antigravity_model_identity () =
     (carbon ~short:"gemini-4-carbon-high" ~advertised:false ~level:"low" ());
   check bool "accept the category under another option ID for effort checks" false
     (carbon ~short:"gemini-4-carbon-high" ~level_id:"reasoning_effort" ~level:"low" ());
+  let opus = keeps ~driver:A.Antigravity ~selected:"claude-opus-5-5-high" in
+  check bool "Claude Opus high is reported separately on Antigravity" true
+    (opus ~short:"claude-opus-5-5" ~level:"high" ~menu:"claude-opus-5-5" ());
+  check bool "Claude Opus rejects mismatched effort on Antigravity" false
+    (opus ~short:"claude-opus-5-5" ~level:"low" ());
+  check bool "Claude Opus rejects mismatched effort without advertised models" false
+    (opus ~short:"claude-opus-5-5-high" ~advertised:false ~level:"low" ());
+  check bool "Claude Opus rejects a different model at the same effort" false
+    (opus ~short:"claude-sonnet-5-5" ~level:"high" ());
+  let sonnet = keeps ~driver:A.Antigravity ~selected:"claude-sonnet-5-5-high" in
+  check bool "Claude Sonnet high is reported separately on Antigravity" true
+    (sonnet ~short:"claude-sonnet-5-5" ~level:"high" ~menu:"claude-sonnet-5-5" ());
+  check bool "Claude Sonnet rejects mismatched effort on Antigravity" false
+    (sonnet ~short:"claude-sonnet-5-5" ~level:"low" ());
   check bool "no short IDs from other drivers" false
     (keeps ~driver:A.Kimi_code ~selected:"gemini-4-carbon-high" ~short:"gemini-4-carbon" ~level:"high" ())
 ;;

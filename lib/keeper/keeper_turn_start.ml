@@ -188,9 +188,10 @@ let read ~config ~(meta : keeper_meta) ~base_dir ~runtime_id ~model_choice =
     in
     { session; saved; unsaved; system_source = Rendered_on lane }
   in
-  (* A tail that does not tell gives way to the whole history. From message 0
-     the load gives no tail ({!Keeper_turn_history.load}), so this reads twice
-     at most. *)
+  let reach = Keeper_history_reach.read ~config ~keeper_name ~trace_id in
+  (* A tail that starts too late for the grids is read from further back, once.
+     A tail that does not tell gives way to the whole history: from message 0
+     the load gives no tail ({!Keeper_turn_history.load}). *)
   let rec read_from from =
     let session, load =
       Keeper_context_runtime.load_context_from_checkpoint_classified ~keeper_name ~trace_id
@@ -200,12 +201,18 @@ let read ~config ~(meta : keeper_meta) ~base_dir ~runtime_id ~model_choice =
     | Keeper_context_runtime.Checkpoint_loaded (Keeper_turn_history.Full checkpoint as history) ->
       Ok (on_whole session (Loaded history) checkpoint.messages)
     | Keeper_context_runtime.Checkpoint_loaded (Keeper_turn_history.Tail tail as history) ->
-      (match on_tail session (Loaded history) tail with
-       | Ok start -> Ok start
-       | Error reason ->
-         Log.Keeper.info ~keeper_name "the turn reads its whole history: %s"
-           (whole_history_required_to_string reason);
-         read_from 0)
+      (match
+         Keeper_history_reach.further_back reach ~first_message:tail.base.base_messages
+           tail.checkpoint.messages
+       with
+       | Some earlier -> read_from earlier
+       | None ->
+         (match on_tail session (Loaded history) tail with
+          | Ok start -> Ok start
+          | Error reason ->
+            Log.Keeper.info ~keeper_name "the turn reads its whole history: %s"
+              (whole_history_required_to_string reason);
+            read_from 0))
     | Keeper_context_runtime.Checkpoint_absent -> Ok (on_whole session Absent [])
     | Keeper_context_runtime.Checkpoint_unread (Store.Superseded_version _) ->
       Ok (on_whole session Superseded [])
@@ -215,7 +222,6 @@ let read ~config ~(meta : keeper_meta) ~base_dir ~runtime_id ~model_choice =
          | Store.Objects_invalid _ ) as error) ->
       Error error
   in
-  let reach = Keeper_history_reach.read ~config ~keeper_name ~trace_id in
   (match reach with
    | Keeper_history_reach.Whole_history _ ->
      Log.Keeper.info ~keeper_name "the turn reads its %s" (Keeper_history_reach.to_string reach)

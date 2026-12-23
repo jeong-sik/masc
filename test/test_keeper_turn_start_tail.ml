@@ -13,6 +13,7 @@ module History = Keeper_turn_history
 module Reach = Keeper_history_reach
 module Start = Keeper_turn_start
 module Ledger = Keeper_model_input_ledger
+module Host = Keeper_official_client_host
 module Front = Model_input_front.Stored
 
 let () = Server_startup_state.mark_state_ready () |> Result.get_ok
@@ -35,7 +36,11 @@ let message ?turn role content : T.message =
 
 let asks ?turn text = message ?turn T.User [ T.Text text ]
 let says text = message T.Assistant [ T.Text text ]
-let calls id = message T.Assistant [ T.ToolUse { id; name = "masc_probe"; input = `Assoc [] } ]
+
+let calls ids =
+  message T.Assistant
+    (List.map (fun id -> T.ToolUse { id; name = "masc_probe"; input = `Assoc [] }) ids)
+;;
 
 let answers id =
   { (message
@@ -54,11 +59,15 @@ let answers id =
 ;;
 
 let body (message : T.message) =
-  match message.content with
-  | [ T.Text text ] -> text
-  | [ T.ToolUse { id; _ } ] -> "calls " ^ id
-  | [ T.ToolResult { tool_use_id; _ } ] -> "answers " ^ tool_use_id
-  | _ -> fail "a fixture message holds one block"
+  List.map
+    (function
+      | T.Text text -> text
+      | T.ToolUse { id; _ } -> "calls " ^ id
+      | T.ToolResult { tool_use_id; _ } -> "answers " ^ tool_use_id
+      | T.Thinking _ | T.RedactedThinking _ | T.ReasoningDetails _ | T.ToolReference _ | T.Image _
+      | T.Document _ | T.Audio _ -> fail "a fixture message holds text, a call or a result")
+    message.content
+  |> String.concat ", "
 ;;
 
 let bodies = List.map body
@@ -147,7 +156,7 @@ let read_backs =
     }
   ; { label = "a first message that joins the atom before it is passed"
     ; messages =
-        [ asks ~turn:1 "question 1"; says "answer 1"; asks ~turn:2 "question 2"; calls "c"
+        [ asks ~turn:1 "question 1"; says "answer 1"; asks ~turn:2 "question 2"; calls [ "c" ]
         ; answers "c"; says "answer 2"; asks ~turn:3 "question 3"; says "answer 3"
         ]
     ; ends = every_two
@@ -156,7 +165,7 @@ let read_backs =
     }
   ; { label = "a result whose call is before the tail is passed"
     ; messages =
-        [ asks ~turn:1 "question 1"; says "answer 1"; asks ~turn:2 "question 2"; calls "c"
+        [ asks ~turn:1 "question 1"; says "answer 1"; asks ~turn:2 "question 2"; calls [ "c" ]
         ; asks ~turn:3 "question 3"; answers "c"; says "answer 3"; asks ~turn:4 "question 4"
         ; says "answer 4"
         ]
@@ -243,7 +252,8 @@ let write_file path contents =
 (* A Keeper with [history] saved, and a turn log whose turns closed where the
    saves did. [log_trace] is the trace the turn log names; [None] writes no
    turn log. *)
-let with_world ?own_grid ?(log_trace = Some trace_id) f () =
+let with_world ?own_grid ?(log_trace = Some trace_id) ?(history = history)
+      ?(turn_ends = turn_ends) f () =
   with_files
   @@ fun ~sw ~base_path ->
   let runtime_snapshot = Runtime.For_testing.snapshot () in
@@ -500,6 +510,59 @@ let test_every_runtimes_grid_line_is_read_past =
   check int "the turn reads back past the line before both" 100 (first_message_read tail)
 ;;
 
+(* What an official client is sent of the history [start] read and the messages
+   [adds] after it, with room for [capacity_bytes]. *)
+let sent_to_a_client world (start : Start.t) ~adds ~capacity_bytes =
+  let first_message = first_message_read start in
+  let messages = (History.checkpoint (saved_history start)).messages @ start.unsaved @ adds in
+  let { Keeper_turn_driver_try_provider.boundary = turn_start; _ } =
+    Keeper_turn_driver_try_provider.turn_starts ~config:world.config ~keeper_name ~trace_id
+      ~openings:(Window.openings_from ~first_message messages)
+  in
+  match
+    Host.start_range_projection
+      ~input_source:(Keeper_request_source.Keeper_history { trace_id })
+      ~capacity_bytes ~unbounded_capacity_bytes:max_int ~reserved_bytes:0 ~turn_start
+      ~first_message ~base_path:world.config.Workspace.base_path ~keeper_name ~runtime_id ~finish:Result.ok
+      messages
+  with
+  | Ok sent ->
+    bodies (List.filter (fun message -> not (Window.is_synthetic_preamble message)) sent)
+  | Error error -> fail (Agent_core.Error.to_string error)
+;;
+
+(* Turn 3 calls two tools at message 239 and ends at 241, before the second
+   result. The line before its end, 240, is inside the call's atom. A history
+   read from there has no atom on that line, so its capacity cut lands past the
+   call, where the whole history's lands at 120 and leaves the call in. *)
+let test_a_turn_that_ends_inside_an_atom_starts_at_its_call =
+  let turn_ends = [ 100; 236; 241 ] in
+  let history =
+    List.take 236 history
+    @ [ asks ~turn:3 "question 3"; says "turn 3 step 1"; says "turn 3 step 2"; calls [ "c"; "d" ]
+      ; answers "c"
+      ]
+  in
+  with_world ~history ~turn_ends
+  @@ fun world _ ->
+  check int "the line before the turn's end is inside the atom" 240
+    (Reach.from (Reach.read ~config:world.config ~keeper_name ~trace_id));
+  let tail = check_same_as_whole world in
+  check int "the turn reads back past the line before the call" 100 (first_message_read tail);
+  (* Room for the history from the line at 120, and not for the whole. *)
+  let capacity_bytes =
+    List.drop 60 history
+    |> List.fold_left (fun total message -> total + Host.measure_message_bytes message) 0
+  in
+  let sent start =
+    sent_to_a_client world start ~adds:[ answers "d"; asks "go on" ] ~capacity_bytes
+  in
+  let from_the_call = [ "calls c, calls d"; "answers c"; "answers d"; "go on" ] in
+  check (list string) "the whole history's request starts at the call" from_the_call
+    (sent (start world));
+  check (list string) "and so does the tail's" from_the_call (sent tail)
+;;
+
 let commit_stored_turn world turn ~asks ~says =
   let keepers_dir =
     Config_dir_resolver.keepers_dir_for_base_path ~base_path:world.config.Workspace.base_path
@@ -581,6 +644,8 @@ let () =
             test_the_newest_answered_front_is_read_past
         ; test_case "every runtime's grid line is read past" `Quick
             test_every_runtimes_grid_line_is_read_past
+        ; test_case "a turn that ends inside an atom starts at its call" `Quick
+            test_a_turn_that_ends_inside_an_atom_starts_at_its_call
         ] )
     ; ( "what a turn takes from the tail"
       , [ test_case "a stored turn goes after the tail" `Quick test_a_stored_turn_goes_after_the_tail

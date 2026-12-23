@@ -30,7 +30,9 @@ type state =
   | Still_runs
   | Somebody_got_in
   | Nobody_got_in
-  | Nobody_knows  (** The server itself stopped while it ran. *)
+  | Nobody_knows
+      (** It was stopped, or the server itself was. The client can have kept a login
+          before that. *)
 (** What the server knows of a login whose end was not told. *)
 
 val state_path : login:string -> string

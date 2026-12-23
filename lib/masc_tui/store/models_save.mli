@@ -15,7 +15,9 @@
     - An account writes over nothing, so nobody is asked before it is sent
       again: a file that changed is read first. When it is not connected the
       caller puts it down at once, because its window has all that was
-      written, and a key with it. *)
+      written, and a key with it.
+    - An order that reads less with a change is said with it, once the settings
+      that have it are read. *)
 
 open Masc_tui_core
 open Masc_tui_protocol
@@ -30,10 +32,15 @@ type joining = {
 }
 (** An account to connect. *)
 
+type put =
+  | Began  (** The first order was made with it. *)
+  | At_the_end_of of string  (** A step for it was added to this order. *)
+  | Nowhere  (** It calls for no step of its own. *)
+
 type joined = {
   account : string;
   places : places;
-  began : bool;  (** The first order was made with it. *)
+  put : put;
 }
 (** An account that was connected, and what calls it. *)
 
@@ -46,8 +53,10 @@ type action =
 type sent = {
   action : action;
   changes : Wire_models_write.changes;
-  on : string;  (** The revision of the settings it was made on. *)
+  on : string;  (** The revision it was sent for. *)
+  before : Wire_models.t;  (** The settings it was made on. *)
   says : Say.t;  (** What is said once it is saved. *)
+  did : Say.t;  (** What is said of it once it is taken back. *)
 }
 
 (** What the settings say of a change that nobody answered. *)
@@ -81,6 +90,7 @@ type progress =
   | Settling of {
       action : action;
       on : string;
+      before : Wire_models.t;
       saved_as : string;
       joined : joined option;  (** The account a [Connect] made. *)
     }  (** Saved. The settings that have it are being read. *)
@@ -92,6 +102,7 @@ type undo = {
   left : string;
       (** The revision the last save left. The changes go back on that one. When
           somebody saved after it the person decides. *)
+  did : Say.t;  (** What goes back. *)
 }
 
 type said = {

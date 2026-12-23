@@ -108,9 +108,43 @@ let test_undo_goes_back_as_it_came () =
   let store, _ = Models_store.answered (saved ~undo:None "r3") store in
   Alcotest.(check bool) "a save that cannot be taken back offers nothing" true
     (store.save.undo = None);
+  let deed =
+    Models_deed.of_edit Fixture.settings
+      (Move_step { at = at Fixture.settings "main" 0; by = Later })
+  in
+  Alcotest.(check bool) "what went back is named" true
+    (match store.save.said with
+     | Some { what; warnings = _ } -> String.ends_with ~suffix:(deed.en ^ ".") what.en
+     | None -> false);
   let store, _ = read ~from:store { settings with revision = "r3" } in
   let _, sent = Models_store.ask Take_back store in
   Alcotest.check requests "and sends nothing" [] sent
+
+(* A size can be typed and saved in one go, before anybody reads what it does. *)
+let test_what_a_change_took_is_said_once_it_is_saved () =
+  let settings = Fixture.settings in
+  let edit = Models_edit.Move_step { at = at settings "main" 0; by = Later } in
+  let with_main window =
+    let sized (o : order) =
+      if String.equal o.name "main" then { o with window = Some window } else o
+    in
+    { settings with revision = "r2"; orders = List.map sized settings.orders }
+  in
+  let said_with after =
+    let store, _ = Models_store.ask (Change edit) (opened settings) in
+    let store, _ = Models_store.answered (saved "r2") store in
+    let store, _ = read ~from:store after in
+    Option.map (fun ({ what; warnings = _ } : Models_save.said) -> what) store.save.said
+  in
+  let changed = Models_says.saved settings edit in
+  Alcotest.(check bool) "an order that reads as much as before is no news" true
+    (said_with (with_main 400_000) = Some changed);
+  let shorter = with_main 100_000 in
+  match Models_beyond.has_narrowed edit ~before:settings shorter with
+  | [ took ] ->
+      Alcotest.(check bool) "one that reads less is said with the change" true
+        (said_with shorter = Some (Say.concat ~sep:" " [ changed; took ]))
+  | [] | _ :: _ :: _ -> Alcotest.fail "one order reads less"
 
 let test_undo_asks_before_it_writes_over_a_later_change () =
   let settings = Fixture.settings in
@@ -586,6 +620,8 @@ let () =
       ( "one change",
         [
           Alcotest.test_case "undo" `Quick test_undo_goes_back_as_it_came;
+          Alcotest.test_case "what it took" `Quick
+            test_what_a_change_took_is_said_once_it_is_saved;
           Alcotest.test_case "undo after somebody else's change" `Quick
             test_undo_asks_before_it_writes_over_a_later_change;
           Alcotest.test_case "a conflict elsewhere" `Quick

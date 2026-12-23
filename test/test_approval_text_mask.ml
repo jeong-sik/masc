@@ -40,6 +40,12 @@ let test_a_mask_ends_with_the_value () =
       , "echo '-----BEGIN PRIVATE KEY-----\n[REDACTED]'; run" )
     ]
 
+(* A key block with a line that is no key, and what runs behind it. *)
+let short_key =
+  "cat > k <<'E'\n-----BEGIN PRIVATE KEY-----\nDEK-Info: x\n\nabc=\n-----END PRIVATE KEY-----\nE\n"
+
+let long_path = "/opt/my-release/current/tools/deploy/bin/startserver --all"
+
 let test_what_may_run_is_shown () =
   List.iter
     (fun command -> check string command command (Mask.redact ~redact_text command))
@@ -58,8 +64,10 @@ let test_what_may_run_is_shown () =
     ; "/srv/buildartifacts/releases/tools/bin/deploytool; grep -r -- '-----BEGIN PRIVATE KEY-----' ."
     ; "curl https://u:$(run)@h/x"
     ; "curl http://h:80;run;echo@x"
+    ; "curl http://u:x;run$IFS@h"
     ; "echo -----BEGIN PRIVATE KEY-----; ./run.sh"
     ; "-----BEGIN PRIVATE KEY-----\nrun\n-----END PRIVATE KEY-----"
+    ; short_key ^ long_path
     ; "echo -----BEGIN PRIVATE KEY-----\nrun\necho -----END PRIVATE KEY-----"
     ]
 
@@ -81,6 +89,12 @@ let test_every_place_shows_the_next_line () =
     {|{"command":"echo Cookie:\nmake\nls"}|}
     (Mask.redact_arguments ~redact_text
        (Yojson.Safe.to_string (`Assoc [ "command", `String "echo Cookie:\nmake\nls" ])));
+  let args command = Yojson.Safe.to_string (`Assoc [ "command", `String command ]) in
+  let shows what command =
+    check string what (args command) (Mask.redact_arguments ~redact_text (args command))
+  in
+  shows "a long path behind a key block" (short_key ^ long_path);
+  shows "a long path behind an open one" "echo -----BEGIN PRIVATE KEY-----\n/opt/release/current/tools/deploy/bin/startserver";
   check string "the question" "Run Execute on curl -H 'Cookie: [REDACTED]' h; ./run.sh?"
     (Masc.Keeper_tool_approval_policy.question_for ~redact_text:(Mask.redact ~redact_text)
        ~tool_name:"Execute"

@@ -11,8 +11,8 @@
     space, a line end, a quote sign or a shell sign, except one over a whole key
     block. Where the end of a value is in doubt the text is shown, so these stay
     in view: a value that holds [$], the path in a [; name=/path], what follows a
-    [;] behind a header with no quote around it, a URL's password with [$(] or two
-    of [;] and [&] in it, a key block's lines of less than 40 characters when it
+    [;] behind a header with no quote around it, a URL's password with [$(], two of
+    [;] and [&], or one of them and a [$] in it, a key block's lines of less than 40 characters when it
     holds anything else, and the header in [A=Cookie: x] and [> Cookie: x], where
     [x] is what runs.
 
@@ -23,8 +23,8 @@ val redact : redact_text:(string -> string) -> string -> string
 (** [redact_text] is {!Secret_patterns.redact_text}, or one that also masks a
     Keeper's own values. The text is cut before it, so a value of the Keeper that
     crosses a cut is not found: mask those first
-    ({!Keeper_secret_redaction.redact_approval_text}). A second pass changes
-    nothing. *)
+    ({!Keeper_secret_redaction.redact_approval_text}). A second pass hides
+    no command, but it can mask one more [name=value] behind a value. *)
 
 val redact_json : redact_text:(string -> string) -> Yojson.Safe.t -> Yojson.Safe.t
 (** {!redact} on each string of the arguments, before they are printed as one

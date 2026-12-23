@@ -258,6 +258,7 @@ let is_base64_char = function
 let key_line = 40
 
 let key_begin = Re.compile (Secret_patterns.pem_header_or_footer "BEGIN ")
+let key_end = Re.compile (Secret_patterns.pem_header_or_footer "END ")
 let key_end_here = Re.compile (Re.seq [ Re.start; Secret_patterns.pem_header_or_footer "END " ])
 
 (* The block that starts with the header ending at [from] is a key and nothing
@@ -284,26 +285,47 @@ let key_line_re =
   compile (repn (alt [ rg 'a' 'z'; rg 'A' 'Z'; rg '0' '9'; set "+/=" ]) key_line None)
 ;;
 
-(* The lines of a key behind the header of a block. A long path looks like one,
-   and it can be what runs. *)
+(* Where the characters of a run start. In printed JSON the first ones can belong
+   to an escape: the [n] of [\\n] and the [u001b] of [\\u001b]. *)
+let behind_escape text first =
+  if not (starts_at text (first - 1) "\\") then first
+  else if starts_at text first "u" then first + 5
+  else first + 1
+;;
+
+(* The lines of a key: behind the header of a block and before its footer. A long
+   path looks like one, and it can be what runs. *)
 let key_lines text =
-  let block =
-    match Re.exec_opt key_begin text with
-    | Some found -> Re.Group.stop found 0
-    | None -> String.length text
+  let borders =
+    List.map (fun (_, past) -> past, true) (offsets key_begin text)
+    @ List.map (fun (first, _) -> first, false) (offsets key_end text)
+    |> List.sort compare
   in
-  List.filter
-    (fun (first, past) ->
-       first >= block
-       &&
-       let slashes =
-         String.fold_left
-           (fun n c -> if Char.equal c '/' then n + 1 else n)
-           0
-           (String.sub text first (past - first))
-       in
-       not (starts_at text first "/" && slashes >= 3))
-    (offsets key_line_re text)
+  let rec cross borders ~in_block first =
+    match borders with
+    | (border, opens) :: rest when border <= first -> cross rest ~in_block:opens first
+    | _ -> borders, in_block
+  in
+  let is_path first past =
+    let slashes =
+      String.fold_left
+        (fun n c -> if Char.equal c '/' then n + 1 else n)
+        0
+        (String.sub text first (past - first))
+    in
+    starts_at text first "/" && slashes >= 3
+  in
+  let _, _, lines =
+    List.fold_left
+      (fun (borders, in_block, lines) (first, past) ->
+         let borders, in_block = cross borders ~in_block first in
+         let first = behind_escape text first in
+         let is_line = in_block && past - first >= key_line && not (is_path first past) in
+         borders, in_block, if is_line then (first, past) :: lines else lines)
+      (borders, false, [])
+      (offsets key_line_re text)
+  in
+  List.rev lines
 ;;
 
 (* A user and a password without a sign a shell reads. *)
@@ -332,8 +354,8 @@ let cover text spans =
   Buffer.contents out
 ;;
 
-(* [https://u:$(run)@h] and [https://a:b;run;c@d]. One [&] or [;] alone is a sign
-   in a password: what is behind it goes on to the host. *)
+(* [https://u:$(run)@h], [https://a:b;run;c@d] and [https://a:b;run$IFS@h]. One [&] or [;]
+   alone is a sign in a password: what is behind it goes on to the host. *)
 let substitution = Re.compile (Re.str "$(")
 
 let holds_a_command credential =
@@ -343,7 +365,9 @@ let holds_a_command credential =
       0
       credential
   in
-  dividers >= 2 || Re.execp substitution credential
+  dividers >= 2
+  || (dividers = 1 && String.contains credential '$')
+  || Re.execp substitution credential
 ;;
 
 (* Where [redact_text] would mask on into the command: it takes a header to the

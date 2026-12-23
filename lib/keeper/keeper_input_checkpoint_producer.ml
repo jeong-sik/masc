@@ -7,18 +7,14 @@ type t =
   ; trace_id : Keeper_id.Trace_id.t; writer : Keeper_owner.input_checkpoint_writer
   ; allow_turn_reset : bool }
 
-type whole_history_required =
-  | Retained_prefix_not_shown of { retained_messages : int; first_message : int }
-  | Retained_prefix_unread of Store.prefix_error
-
 type error =
   | Owner_failed of Registry.command_error
   | Source_missing
   | Source_changed
   | Source_read_failed of Store.checkpoint_cas_error
+  | Earlier_history_unread of Store.before_base_error
   | Snapshot_failed of Keeper_turn_history.snapshot_error
   | Retention_unconfirmed of Store.checkpoint_installation
-  | Whole_history_required of whole_history_required
 
 let error_to_string = function
   | Owner_failed error -> Registry.command_error_to_string error
@@ -31,30 +27,30 @@ let error_to_string = function
       | Store.Candidate_content_mismatch _ | Store.Candidate_not_after_base _
       | Store.Objects_not_installed _ | Store.Commit_not_installed _) ->
     "retained input checkpoint is unavailable"
+  | Earlier_history_unread error ->
+    "the messages before the turn's history were not read: " ^ Store.before_base_error_to_string error
   | Snapshot_failed error -> Keeper_turn_history.snapshot_error_to_string error
   | Retention_unconfirmed (Store.Installed _) -> "input checkpoint installed but its durability is unknown"
   | Retention_unconfirmed (Store.Not_installed _) -> "input checkpoint was not installed"
-  | Whole_history_required (Retained_prefix_not_shown { retained_messages; first_message }) ->
-    Printf.sprintf
-      "the tail from message %d does not show the retained input checkpoint's %d messages by \
-       its stored chain"
-      first_message retained_messages
-  | Whole_history_required (Retained_prefix_unread error) ->
-    Printf.sprintf "the tail's stored chain over the retained input checkpoint is unread: %s"
-      (Store.prefix_error_to_string error)
 
 let same_pending = Option.equal Keeper_semantic_execution.equal_pending_input
 
-(* The retained messages decoded and compared with the whole history's,
-   when the stored chain does not show the prefix. *)
-let values_continue ~session_dir ~reference (source : Agent_core.Checkpoint.t) =
+(* The retained messages decoded and compared with the whole history's, when
+   the stored chain does not show the prefix. A tail holds none of the
+   messages before its base, so they are read for this alone: the owner has
+   already admitted this producer, and the turn cannot load its history
+   again. *)
+let values_continue ~session_dir ~reference history =
   let* snapshot = Store.load_retained_snapshot ~session_dir ~reference
     |> Result.map_error (fun error -> Source_read_failed error) in
   match snapshot with
-  | Store.Retained_current snapshot ->
-    Ok (List_util.is_prefix ~equal:( = ) (Store.exact_snapshot_checkpoint snapshot).messages
-          source.messages)
   | Store.Retained_superseded _ -> Ok false
+  | Store.Retained_current snapshot ->
+    let+ whole =
+      Keeper_turn_history.whole (Keeper_turn_history.front ~session_dir history)
+        (Keeper_turn_history.checkpoint history).messages
+      |> Result.map_error (fun error -> Earlier_history_unread error) in
+    List_util.is_prefix ~equal:( = ) (Store.exact_snapshot_checkpoint snapshot).messages whole
 
 let prepare ~base_path ~keeper_name ~session_dir ~trace_id ~source =
   let* writer = Registry.begin_input_checkpoint ~base_path ~keeper_name ~trace_id
@@ -64,9 +60,8 @@ let prepare ~base_path ~keeper_name ~session_dir ~trace_id ~source =
     | Some reference ->
       (* The retained head alone is read first: equal stored chains are the
          same stored bytes. Otherwise the retained messages are compared as
-         values, as bytes another build wrote need not be this build's. For a
-         whole history the value compare decides even when the stored chain
-         cannot be read. *)
+         values, as bytes another build wrote need not be this build's. The
+         value compare decides even when the stored chain cannot be read. *)
       let* retained = Store.load_retained_head ~session_dir ~reference
         |> Result.map_error (fun error -> Source_read_failed error) in
       match retained with
@@ -77,24 +72,14 @@ let prepare ~base_path ~keeper_name ~session_dir ~trace_id ~source =
            let source = Keeper_turn_history.checkpoint history in
            if source.Agent_core.Checkpoint.session_id = Keeper_id.Trace_id.to_string trace_id
                && same_pending retained.retained_pending_input source.pending_input then
-             (* A tail holds none of the messages before its base, so only its
-                chain can show the prefix; the whole history can compare
-                values. *)
              let* continues =
                match
                  Keeper_turn_history.shows_prefix ~session_dir history
-                   ~messages:retained.retained_messages ~chain:retained.retained_chain,
-                 history
+                   ~messages:retained.retained_messages ~chain:retained.retained_chain
                with
-               | Ok true, (Keeper_turn_history.Full _ | Keeper_turn_history.Tail _) -> Ok true
-               | (Ok false | Error _), Keeper_turn_history.Full source ->
-                 values_continue ~session_dir ~reference source
-               | Ok false, Keeper_turn_history.Tail (_ : Store.tail) ->
-                 Error (Whole_history_required (Retained_prefix_not_shown
-                   { retained_messages = retained.retained_messages
-                   ; first_message = Keeper_turn_history.first_message history }))
-               | Error error, Keeper_turn_history.Tail (_ : Store.tail) ->
-                 Error (Whole_history_required (Retained_prefix_unread error)) in
+               | Ok true -> Ok true
+               | Ok false | Error (_ : Store.prefix_error) ->
+                 values_continue ~session_dir ~reference history in
              if continues then Ok false else Error Source_changed
            else Error Source_changed)
       | Store.Retained_superseded { pending_input = Some _; _ } ->
@@ -140,8 +125,8 @@ let publish_autonomous t history =
     |> Result.map_error (fun error -> Owner_failed error) in
   Ok {t with writer;allow_turn_reset=false}
 
-let publish_direct t ~operation_id ~execution_digest ~call_id ~observed checkpoint =
-  let* checkpoint = retain t (Keeper_turn_history.Full checkpoint) in
+let publish_direct t ~operation_id ~execution_digest ~call_id ~observed history =
+  let* checkpoint = retain t history in
   let* writer = Registry.advance_direct_input_checkpoint ~allow_turn_reset:t.allow_turn_reset
     ~base_path:t.base_path ~keeper_name:t.keeper_name ~writer:t.writer
     ~operation_id ~execution_digest ~call_id ~observed ~checkpoint

@@ -792,7 +792,7 @@ describe('Proposal A+ Shell components', () => {
         return Promise.resolve(json({
           data: keeperToolApprovalsData([{
             approvalId: 'apr-fast-1',
-            keeper: 'sangsu',
+            keeperName: 'sangsu',
             toolCallId: 'tc-1',
             tool: 'git_push',
             args: '{}',
@@ -806,7 +806,7 @@ describe('Proposal A+ Shell components', () => {
           data: gqlKeeperAsksListData([
             gqlKeeperAsk({
               askId: 'ask-fast-1',
-              keeper: 'sangsu',
+              keeperName: 'sangsu',
               questions: [
                 {
                   questionId: 'q1',
@@ -1070,7 +1070,7 @@ describe('Proposal A+ Shell components', () => {
         return json({
           data: keeperToolApprovalsData([{
             approvalId: 'apr-worker-view',
-            keeper: 'sangsu',
+            keeperName: 'sangsu',
             toolCallId: 'tc-w1',
             tool: 'git_push',
             args: '{}',
@@ -2437,7 +2437,7 @@ describe('Proposal A+ Shell components', () => {
           init?.signal?.addEventListener('abort', onAbort, { once: true })
           void firstApprovalsGate.then(() => {
             resolve(okJson({
-              data: keeperToolApprovalsData([{ approvalId: 'apr-inflight', keeper: 'k1', toolCallId: 'tc-1', tool: 'bash' }]),
+              data: keeperToolApprovalsData([{ approvalId: 'apr-inflight', keeperName: 'k1', toolCallId: 'tc-1', tool: 'bash' }]),
             }))
           })
         })
@@ -2504,13 +2504,13 @@ describe('Proposal A+ Shell components', () => {
             init?.signal?.addEventListener('abort', onAbort, { once: true })
             void firstApprovalsGate.then(() => {
               resolve(okJson({
-                data: keeperToolApprovalsData([{ approvalId: 'apr-first', keeper: 'k1', toolCallId: 'tc-1', tool: 'bash' }]),
+                data: keeperToolApprovalsData([{ approvalId: 'apr-first', keeperName: 'k1', toolCallId: 'tc-1', tool: 'bash' }]),
               }))
             })
           })
         }
         return okJson({
-          data: keeperToolApprovalsData([{ approvalId: 'apr-trailing', keeper: 'k1', toolCallId: 'tc-2', tool: 'bash' }]),
+          data: keeperToolApprovalsData([{ approvalId: 'apr-trailing', keeperName: 'k1', toolCallId: 'tc-2', tool: 'bash' }]),
         })
       }
       return okJson({ ok: true })
@@ -2536,7 +2536,7 @@ describe('Proposal A+ Shell components', () => {
 
   it.each([false, true])('does not bring a decided approval back after an older read (shared with Inbox: %s)', async shared => {
     authSession.value = makeSignedInSession({ role: 'admin', authMethods: AUTH_METHODS })
-    const undecided = [{ approvalId: 'apr-1', keeper: 'k1', toolCallId: 'tc-1', tool: 'bash' }]
+    const undecided = [{ approvalId: 'apr-1', keeperName: 'k1', toolCallId: 'tc-1', tool: 'bash' }]
     let decided = false
     let approvalsCalls = 0
     let releaseOlderRead: () => void = () => {}
@@ -2648,7 +2648,7 @@ describe('Proposal A+ Shell components', () => {
           })
         }
         return okJson({
-          data: keeperToolApprovalsData([{ approvalId: 'apr-retried', keeper: 'k1', toolCallId: 'tc-9', tool: 'bash' }]),
+          data: keeperToolApprovalsData([{ approvalId: 'apr-retried', keeperName: 'k1', toolCallId: 'tc-9', tool: 'bash' }]),
         })
       }
       if (isKeeperAsksOpenRead(url)) return okJson({ data: gqlKeeperAsksListData() })

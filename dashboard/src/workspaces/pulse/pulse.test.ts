@@ -1821,12 +1821,12 @@ describe('PulseWorkspace DOM Integration', () => {
     })
     const fetchMock = queueFetch({
       pending: [{
-        approvalId: 'ap-1', keeper: 'sample-keeper', toolCallId: 'tc-1', tool: 'bash',
+        approvalId: 'ap-1', keeperName: 'sample-keeper', toolCallId: 'tc-1', tool: 'bash',
         question: 'Run the step?', askedAt: nowSec - 20, timeoutSec: 300,
       }],
       asks: [{
         askId: 'ask-1',
-        keeper: 'sample-keeper',
+        keeperName: 'sample-keeper',
         askedAt: nowSec - 60,
         context: null,
         returnsTo: 'KEEPER',

@@ -79,7 +79,13 @@ let handoff_of = function
 ;;
 
 let start ?(initial = history) ~keepers_dir messages =
-  Start_list.load ~keepers_dir ~keeper_id ~prefer_handoff:true ~initial messages
+  Start_list.load
+    ~keepers_dir
+    ~keeper_id
+    ~prefer_handoff:true
+    ~history_front:Keeper_turn_history.starts_whole
+    ~initial
+    messages
 ;;
 
 let read_end_at ?(history = history) handoff end_atom =
@@ -149,7 +155,51 @@ let test_other_starts_send_the_turns_list () =
     sends_the_turns_list "an empty store" (start ~keepers_dir history));
   with_rows turns (fun keepers_dir ->
     sends_the_turns_list "no rollover or refusal before the start"
-      (Start_list.load ~keepers_dir ~keeper_id ~prefer_handoff:false ~initial:history history))
+      (Start_list.load
+         ~keepers_dir
+         ~keeper_id
+         ~prefer_handoff:false
+         ~history_front:Keeper_turn_history.starts_whole
+         ~initial:history
+         history))
+;;
+
+(* The turn holds only its history's last turn, and none of the stored turns:
+   the history has the first of them, the second ran after its last save.
+   Only the whole history tells the two apart. *)
+let test_a_tail_takes_the_stored_turns_the_whole_history_lacks () =
+  Eio_main.run
+  @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  Fun.protect ~finally:Fs_compat.clear_fs
+  @@ fun () ->
+  with_rows [ "t#1"; "t#5" ]
+  @@ fun keepers_dir ->
+  let session_id = "acp-start-list-trace" in
+  let session_dir = Filename.concat keepers_dir session_id in
+  Closed_turns_fixture.save ~keeper_name:keeper_id ~session_dir ~session_id history
+    [ 4; 8; 12; 16 ];
+  match
+    Keeper_checkpoint_store.load_agent_core_tail_for_save ~keeper_name:keeper_id ~session_dir
+      ~session_id ~from:12
+  with
+  | Error error -> fail (Keeper_checkpoint_store.checkpoint_load_error_to_string error)
+  | Ok tail ->
+    let turn_history = Keeper_turn_history.Tail tail in
+    let messages = (Keeper_turn_history.checkpoint turn_history).messages in
+    check (list string) "the turn's list" [ "ask t#4"; "answer t#4" ] (texts messages);
+    let start =
+      Start_list.load
+        ~keepers_dir
+        ~keeper_id
+        ~prefer_handoff:false
+        ~history_front:(Keeper_turn_history.front ~session_dir turn_history)
+        ~initial:messages
+        messages
+    in
+    check (list string) "the start adds the stored turn no message of the history holds"
+      [ "ask t#4"; "answer t#4"; "ask t#5"; "answer t#5" ]
+      (texts (Start_list.messages start))
 ;;
 
 let () =
@@ -162,6 +212,8 @@ let () =
             test_the_list_keeps_system_context_and_nudges
         ; test_case "other starts send the turn's list" `Quick
             test_other_starts_send_the_turns_list
+        ; test_case "a tail takes the stored turns the whole history lacks" `Quick
+            test_a_tail_takes_the_stored_turns_the_whole_history_lacks
         ] )
     ]
 ;;

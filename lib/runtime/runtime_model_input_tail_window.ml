@@ -44,28 +44,8 @@ let is_working_state (message : Agent_core.Types.message) =
 let compaction_anchor_marker_key = Llm_provider.Prompt_cache_boundary.compaction_anchor_marker_key
 let compaction_anchor_metadata = [ (compaction_anchor_marker_key, `Bool true) ]
 
-let is_untyped_compaction_anchor (msg : Agent_core.Types.message) =
-  (msg.origin = Agent_core.Types.Agent_instruction || msg.origin = Historical_system_context)
-  && List.assoc_opt "masc.compaction_anchor.v1" msg.metadata = Some (`Bool true)
-;;
-
 let is_compaction_anchor (msg : Agent_core.Types.message) =
   Llm_provider.Prompt_cache_boundary.is_compaction_anchor msg
-  || is_untyped_compaction_anchor msg
-;;
-
-let for_compaction_replay messages =
-  if List.exists is_untyped_compaction_anchor messages then
-    List.map
-      (fun (msg : Agent_core.Types.message) ->
-         if is_untyped_compaction_anchor msg then
-           ({ origin = Outside_context; role = User; name = None; tool_call_id = None
-            ; metadata = compaction_anchor_metadata
-            ; content = [ Text "Earlier turns are available in the Keeper compaction archive." ]
-            } : Agent_core.Types.message)
-         else msg)
-      messages
-  else messages
 ;;
 
 type budget_error =
@@ -89,30 +69,6 @@ type window_observation =
   { transmitted_atoms : int
   ; model_input_front : Model_input_front.Stored.t
   }
-
-(* Empty carriage records the end of the offered history. It must replace
-   the preceding projection even when an overflow retry carries no atom. *)
-let observe ~witness_at ~history_atom_count (projection : projection) =
-  let transmitted_atoms = projection.atom_count - projection.dropped_atoms in
-  let front =
-    if transmitted_atoms > 0
-    then (
-      let first_atom = history_atom_count - transmitted_atoms in
-      Option.map
-        (fun witness ->
-           if first_atom = 0
-           then Model_input_front.Stored.From_first_atom witness
-           else Model_input_front.Stored.At_atom witness)
-        (witness_at first_atom))
-    else if history_atom_count = 0
-    then Some Model_input_front.Stored.Empty_history
-    else
-      Option.map
-        (fun witness -> Model_input_front.Stored.After_history witness)
-        (witness_at (history_atom_count - 1))
-  in
-  Option.map (fun model_input_front -> { transmitted_atoms; model_input_front }) front
-;;
 
 let budget_error_to_string = function
   | Reservation_exceeds_capacity
@@ -176,47 +132,62 @@ let is_pinned msg =
   || is_compaction_anchor msg
 ;;
 
+(* What a message is among the atoms, read from the message alone. [User] and
+   [Assistant] open a new atom; [Tool] joins the atom of the assistant that
+   issued the call, so both sides of a tool exchange always share one label.
+   A historical context row, whatever role it was stored with, joins the atom
+   it follows: it was sent right after that user or tool span, so a cut keeps
+   both or neither and never leaves the row heading the window. *)
+type standing =
+  | Stands_apart
+  | Joins_the_atom_before
+  | Opens_an_atom
+
+let standing (msg : Agent_core.Types.message) =
+  if is_pinned msg
+  then Stands_apart
+  else (
+    match msg.role, msg.origin with
+    | Agent_core.Types.Tool, _
+    | (User | Assistant | System), Llm_provider.Types.Historical_system_context ->
+      Joins_the_atom_before
+    | System, (System_context | Conversation | Recovery_instruction
+              | Tool_result_followup | Agent_instruction | Outside_context) -> Stands_apart
+    | (User | Assistant), (System_context | Conversation | Recovery_instruction
+                          | Tool_result_followup | Agent_instruction | Outside_context) ->
+      Opens_an_atom)
+;;
+
+let opens_atom message =
+  match standing message with
+  | Opens_an_atom -> true
+  | Stands_apart | Joins_the_atom_before -> false
+;;
+
 type label =
   | Pinned
   | Atom of int
 
-(* Label every message with its atom index, in order. [User] and [Assistant]
-   open a new atom; [Tool] joins the atom of the assistant that issued the
-   call, so both sides of a tool exchange always share one label. A
-   historical context row, whatever role it was stored with, joins the atom
-   it follows: it was sent right after that user or tool span, so a cut keeps
-   both or neither and never leaves the row heading the window. A leading
-   orphan run (possible only on a history that was already cut upstream of
-   AGENT_CORE) becomes atom 0 so it is dropped with the first cut rather than
-   transmitted headless. *)
+(* Label every message with its atom index, in order. A leading orphan run
+   (possible only on a history that was already cut upstream of AGENT_CORE)
+   becomes atom 0 so it is dropped with the first cut rather than transmitted
+   headless. *)
 let annotate_by message_of values =
   let labelled_rev, atom_count =
     List.fold_left
       (fun (acc, count) value ->
-         let msg = message_of value in
-         if is_pinned msg
-         then ((value, Pinned) :: acc, count)
-         else (
-           match msg.role, msg.origin with
-           | Agent_core.Types.Tool, _
-           | (User | Assistant | System), Llm_provider.Types.Historical_system_context ->
-             if count = 0
-             then ((value, Atom 0) :: acc, 1)
-             else ((value, Atom (count - 1)) :: acc, count)
-           | System, (System_context | Conversation | Recovery_instruction
-                     | Tool_result_followup | Agent_instruction | Outside_context) ->
-             ((value, Pinned) :: acc, count)
-           | (User | Assistant), (System_context | Conversation | Recovery_instruction
-                                 | Tool_result_followup | Agent_instruction
-                                 | Outside_context) ->
-             ((value, Atom count) :: acc, count + 1)))
+         match standing (message_of value) with
+         | Stands_apart -> (value, Pinned) :: acc, count
+         | Joins_the_atom_before when count = 0 -> (value, Atom 0) :: acc, 1
+         | Joins_the_atom_before -> (value, Atom (count - 1)) :: acc, count
+         | Opens_an_atom -> (value, Atom count) :: acc, count + 1)
       ([], 0)
       values
   in
   (List.rev labelled_rev, atom_count)
 ;;
 
-let annotate messages = annotate_by Fun.id (for_compaction_replay messages)
+let annotate messages = annotate_by Fun.id messages
 
 (* The atom's position is its index plus the message that opens it: the
    first message [annotate] labels with that index, a [User] or [Assistant]
@@ -292,6 +263,34 @@ let opening_witness openings atom =
        let position, (_ : Agent_core.Types.message) = openings.openers.(atom) in
        { Model_input_front.Stored.message = openings.first_message + position; digest })
     (opening_digest openings atom)
+;;
+
+(* Atom 0 of a tail is not the history's first atom: a request that carries
+   the tail from there left out the messages before it. *)
+let carried_front openings ~first_atom =
+  Option.map
+    (fun witness ->
+       if first_atom = 0 && openings.first_message = 0
+       then Model_input_front.Stored.From_first_atom witness
+       else Model_input_front.Stored.At_atom witness)
+    (opening_witness openings first_atom)
+;;
+
+(* Empty carriage records the end of the offered history. It must replace
+   the preceding projection even when an overflow retry carries no atom. *)
+let observe openings (projection : projection) =
+  let transmitted_atoms = projection.atom_count - projection.dropped_atoms in
+  let front =
+    if transmitted_atoms > 0
+    then carried_front openings ~first_atom:(openings.atom_count - transmitted_atoms)
+    else if openings.atom_count = 0
+    then Some Model_input_front.Stored.Empty_history
+    else
+      Option.map
+        (fun witness -> Model_input_front.Stored.After_history witness)
+        (opening_witness openings (openings.atom_count - 1))
+  in
+  Option.map (fun model_input_front -> { transmitted_atoms; model_input_front }) front
 ;;
 
 (* The openers stand in ascending message order, one per atom. *)
@@ -446,7 +445,6 @@ type measured_history =
       }
 
 let measure_history ~measure_message_bytes messages =
-  let messages = for_compaction_replay messages in
   let rejected_bytes, measured_rev =
     List.fold_left
       (fun (total, measured) message ->
@@ -566,6 +564,8 @@ let grid_cuts ~first_message ~quantum labelled =
   walk ((first_message + quantum - 1) / quantum * quantum) 0 0 [] labelled
 ;;
 
+let grid_line_at_or_below ~quantum message = message / quantum * quantum
+
 (* The first grid cut whose remaining suffix fits [available_bytes].
    Quantizing keeps the transmitted prefix byte-identical while the
    conversation grows inside one window, which is what preserves provider
@@ -597,11 +597,10 @@ let exact_drop ~available_bytes ~atom_count suffix =
    messages before it are left out as the atoms below [drop] are, so a
    range from the tail's first atom opens mid-conversation too and takes
    the preamble by the same rule as any cut. The whole history decides the
-   same only while every message before the tail is an atom: a pinned
-   message there, which the whole history keeps, may be a compaction anchor
-   that turns the preamble off. A turn reads a tail only after stored pinned
-   messages are refused (RFC keeper-checkpoint-cost-follows-what-a-turn-touches,
-   S3e). *)
+   same, because no pinned message is stored: a working state and a
+   compaction anchor, which turns the preamble off, are made for one request
+   and never saved
+   (RFC keeper-checkpoint-cost-follows-what-a-turn-touches, S3e). *)
 let assemble_with_preamble
       ?(history_already_announced = false) ~first_message ~allow_empty_history ~atom_count ~drop
       ~messages labelled =
@@ -652,7 +651,6 @@ let project_with_drop_from
     (messages : Agent_core.Types.message list)
   : (projection, budget_error) result
   =
-  let messages = for_compaction_replay messages in
   let labelled, atom_count = annotate_by Fun.id messages in
   (* Everything the cut cannot remove is charged before any atom is
      considered. Pinned messages are re-assembled fresh each turn by the
@@ -773,7 +771,6 @@ let kept_atom_bytes ~measure_message_bytes ~drop labelled =
 
 let project_from_atom ?(allow_empty_history = false)
     ?(history_already_announced = false) ~first_message ~measure_message_bytes ~first_atom messages =
-  let messages = for_compaction_replay messages in
   let labelled, atom_count = annotate_by Fun.id messages in
   let pinned_bytes = pinned_bytes_of ~measure_message_bytes labelled in
   if atom_count = 0 && first_message = 0

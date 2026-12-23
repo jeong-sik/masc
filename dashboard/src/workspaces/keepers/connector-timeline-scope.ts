@@ -108,7 +108,7 @@ function googleChatSpace(raw: unknown): string | null {
 
 // Work IDs have their own contracts (Validation.Task_id and Goal_id_rule).
 // A Goal keeps its exact spelling, including interior spaces and punctuation.
-export function workGoalId(raw: unknown): string | null {
+function workGoalId(raw: unknown): string | null {
   return typeof raw === 'string' && raw !== '' && !/^[ \t\n\r\f]|[ \t\n\r\f]$/.test(raw)
     && !isSecretJsonValue(raw) ? raw : null
 }

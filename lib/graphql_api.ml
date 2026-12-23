@@ -230,6 +230,7 @@ let field_permissions : (string * string * field_gate) list =
   ; ("Query", "laneAddonSlice", Holds Masc_domain.CanReadState)
   ; ("Query", "laneAddonActionStatus", Holds Masc_domain.CanReadState)
   ; ("Query", "mergedActivityConnection", Holds Masc_domain.CanReadState)
+  ; ("Query", "connectorTurns", Holds Masc_domain.CanReadState)
   ; ("Query", "keeperForksFleet", Holds Masc_domain.CanReadState)
   ; ("Query", "personIntegrations", Owns_provider)
   ; ("Query", "personalKeepers", Owns_keeper)
@@ -676,6 +677,9 @@ type goal_links_entry = {
 
 type goal_links_table = {
   keeper_metas : Keeper_meta_contract.keeper_meta list;
+  (* Why the Keeper names could not be read. Every [linked_keeper_names] is
+     empty then. *)
+  keeper_names_unread : string option;
   entries : goal_links_entry StringMap.t;
 }
 
@@ -886,6 +890,7 @@ type live_ctx = {
   goal_verification_runs_cache : memoized_goal_verification_runs option ref;
   lane_runs_cache : memoized_lane_runs option ref;
   keeper_groups_cache : memoized_keeper_groups option ref;
+  keeper_reader_cache : Graphql_keepers.keeper_reader option ref;
   entity_edge_resolutions : int ref;
   response_cache_stamps : backing_cache_stamp list ref;
   response_cache_taint : bool ref;
@@ -1260,12 +1265,15 @@ let project_goal_links config pending_approvals_lookup load_tasks =
                           acc linked_tasks)
                       tasks_by_goal_id StringSet.empty
                   in
+                  let keeper_names, keeper_names_unread =
+                    match Keeper_meta_store.keeper_names_result config with
+                    | Ok names -> (names, None)
+                    | Error detail ->
+                        Log.Keeper.warn "graphql goals: keeper names unread: %s" detail;
+                        ([], Some detail)
+                  in
                   let keeper_metas =
-                    (match Keeper_meta_store.keeper_names_result config with
-                     | Ok names -> names
-                     | Error detail ->
-                         Log.Keeper.warn "graphql goals: keeper names unread: %s" detail;
-                         [])
+                    keeper_names
                     |> List.filter (fun keeper_name -> StringSet.mem keeper_name assignees)
                     |> List.filter_map (fun keeper_name ->
                            match Keeper_meta_store.read_meta config keeper_name with
@@ -1335,7 +1343,7 @@ let project_goal_links config pending_approvals_lookup load_tasks =
                           acc)
                       all_goal_ids StringMap.empty
                   in
-                  Ok { keeper_metas; entries }))
+                  Ok { keeper_metas; keeper_names_unread; entries }))
 
 let read_keeper_runtime_trust_safe ~config
     ~(meta : Keeper_meta_contract.keeper_meta) =
@@ -1589,6 +1597,7 @@ let make_live_ctx ~(config : Workspace_utils.config) ~caller ?read_cache_stats
       goal_verification_runs_cache = ref None;
       lane_runs_cache = ref None;
       keeper_groups_cache = ref None;
+      keeper_reader_cache = ref None;
       entity_edge_resolutions = ref 0;
       response_cache_stamps = ref [];
       response_cache_taint = ref false;
@@ -1820,6 +1829,7 @@ let node_root_field = function
   | Graphql_node_ref.Keeper_ask_node -> "keeperAsks"
   | Graphql_node_ref.Lane_addon_ask_node -> "laneAddonAsks"
   | Graphql_node_ref.Keeper_node -> "keepers"
+  | Graphql_node_ref.Keeper_turn_node -> "connectorTurns"
 
 (* The type check of a Node type whose read context is the request itself:
    the permission row of its root field. *)
@@ -1860,6 +1870,14 @@ let load_goal_node live goal_id =
   | Error unavailable ->
       Graphql_node_ref.Failed
         (Gql_field_error.Failed (Goal_store.unavailable_to_string unavailable))
+
+(* [node(id:)] and every edge of the request share one reader, so the roster's
+   names are listed once. The response cache never holds a Keeper: the fields
+   it admits ([prepare_operation]) reach none. *)
+let load_keeper_node (live : live_ctx) keeper_name =
+  (memoize "keeper_reader" live.keeper_reader_cache (fun () ->
+       Graphql_keepers.keeper_reader ~auth:(keepers_reader live)))
+    keeper_name
 
 let load_mcp_client_node (live : live_ctx) name =
   let rows, read_failures =
@@ -3481,61 +3499,6 @@ let task_todo_typ =
           ~resolve:(fun _ () -> true)
       ]
 
-let task_claimed_typ =
-  Schema.obj "TaskClaimed"
-    ~fields:
-      [ Schema.field "assignee"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (v : task_claimed_view) -> v.tc_assignee)
-      ; Schema.field "assigneeName"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (v : task_claimed_view) -> v.tc_assignee)
-      ; Schema.field "claimedAt"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (v : task_claimed_view) -> v.tc_claimed_at)
-      ]
-
-let task_in_progress_typ =
-  Schema.obj "TaskInProgress"
-    ~fields:
-      [ Schema.field "assignee"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (v : task_in_progress_view) -> v.tip_assignee)
-      ; Schema.field "assigneeName"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (v : task_in_progress_view) -> v.tip_assignee)
-      ; Schema.field "startedAt"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (v : task_in_progress_view) -> v.tip_started_at)
-      ]
-
-let task_done_typ =
-  Schema.obj "TaskDone"
-    ~fields:
-      [ Schema.field "assignee"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (v : task_done_view) -> v.td_assignee)
-      ; Schema.field "assigneeName"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (v : task_done_view) -> v.td_assignee)
-      ; Schema.field "completedAt"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (v : task_done_view) -> v.td_completed_at)
-      ; Schema.field "notes"
-          ~typ:Schema.string
-          ~args:Arg.[]
-          ~resolve:(fun _ (v : task_done_view) -> v.td_notes)
-      ]
-
 let task_cancelled_typ =
   Schema.obj "TaskCancelled"
     ~fields:
@@ -3557,12 +3520,6 @@ let task_lifecycle_typ : (ctx, [ `TaskLifecycle ]) Schema.abstract_typ =
   Schema.union "TaskLifecycle"
 
 let lifecycle_as_todo = Schema.add_type task_lifecycle_typ task_todo_typ
-let lifecycle_as_claimed = Schema.add_type task_lifecycle_typ task_claimed_typ
-
-let lifecycle_as_in_progress =
-  Schema.add_type task_lifecycle_typ task_in_progress_typ
-
-let lifecycle_as_done = Schema.add_type task_lifecycle_typ task_done_typ
 
 let lifecycle_as_cancelled =
   Schema.add_type task_lifecycle_typ task_cancelled_typ
@@ -3643,11 +3600,36 @@ type entity_graph_types = {
     (ctx, [ `VerificationRunResult ]) Schema.abstract_value;
   eg_keeper_roster_page_typ : ctx Graphql_keepers.roster_page_typ;
   eg_keeper :
-    ( Graphql_keepers.authorized,
-      Keeper_id.Keeper_name.t,
-      Graphql_keepers.keeper )
-    node_entry;
+    (live_ctx, Keeper_id.Keeper_name.t, Graphql_keepers.keeper) node_entry;
 }
+
+(* The two fields that name who holds a Task. A holder can be a caller that is
+   no Keeper, and a Keeper can be deleted: the edge is null then, and
+   [assigneeName] still gives the name. *)
+let task_assignee_fields
+    (eg_keeper :
+      (live_ctx, Keeper_id.Keeper_name.t, Graphql_keepers.keeper) node_entry)
+    assignee_of =
+  [ Schema.io_field "assignee"
+      ~doc:
+        "The Keeper that holds the Task. Null when the roster lists no Keeper \
+         named assigneeName."
+      ~typ:eg_keeper.typ
+      ~args:Arg.[]
+      ~resolve:(fun info view ->
+        match eg_keeper.authorize info.ctx with
+        | Error error -> Error error
+        | Ok live ->
+            (match Keeper_id.Keeper_name.of_string (assignee_of view) with
+             | Error (_ : string) -> Ok None
+             | Ok name ->
+                 Result.bind (consume_entity_edge_budget live 1) (fun () ->
+                     Graphql_node_ref.answer_one (eg_keeper.load live name))))
+  ; Schema.field "assigneeName"
+      ~typ:(Schema.non_null Schema.string)
+      ~args:Arg.[]
+      ~resolve:(fun _ view -> assignee_of view)
+  ]
 
 type task_rejection_delivery =
   | Task_rejection_awaiting_delivery
@@ -3843,19 +3825,50 @@ let wrap_task_handoff = function
    types and the completion states that hold them are built here too. *)
 let entity_graph : entity_graph_types =
   Schema.fix (fun recurse ->
+      let task_claimed_typ =
+        recurse.obj "TaskClaimed" ~fields:(fun self ->
+            task_assignee_fields self.eg_keeper
+              (fun (v : task_claimed_view) -> v.tc_assignee)
+            @
+            [ Schema.field "claimedAt"
+                ~typ:(Schema.non_null Schema.string)
+                ~args:Arg.[]
+                ~resolve:(fun _ (v : task_claimed_view) -> v.tc_claimed_at)
+            ])
+      in
+      let task_in_progress_typ =
+        recurse.obj "TaskInProgress" ~fields:(fun self ->
+            task_assignee_fields self.eg_keeper
+              (fun (v : task_in_progress_view) -> v.tip_assignee)
+            @
+            [ Schema.field "startedAt"
+                ~typ:(Schema.non_null Schema.string)
+                ~args:Arg.[]
+                ~resolve:(fun _ (v : task_in_progress_view) ->
+                  v.tip_started_at)
+            ])
+      in
+      let task_done_typ =
+        recurse.obj "TaskDone" ~fields:(fun self ->
+            task_assignee_fields self.eg_keeper
+              (fun (v : task_done_view) -> v.td_assignee)
+            @
+            [ Schema.field "completedAt"
+                ~typ:(Schema.non_null Schema.string)
+                ~args:Arg.[]
+                ~resolve:(fun _ (v : task_done_view) -> v.td_completed_at)
+            ; Schema.field "notes"
+                ~typ:Schema.string
+                ~args:Arg.[]
+                ~resolve:(fun _ (v : task_done_view) -> v.td_notes)
+            ])
+      in
       let task_awaiting_verification_typ =
         recurse.obj "TaskAwaitingVerification" ~fields:(fun self ->
-            [ Schema.field "assignee"
-                ~typ:(Schema.non_null Schema.string)
-                ~args:Arg.[]
-                ~resolve:(fun _ (v : task_awaiting_verification_view) ->
-                  v.tav_assignee)
-            ; Schema.field "assigneeName"
-                ~typ:(Schema.non_null Schema.string)
-                ~args:Arg.[]
-                ~resolve:(fun _ (v : task_awaiting_verification_view) ->
-                  v.tav_assignee)
-            ; Schema.field "startedAt"
+            task_assignee_fields self.eg_keeper
+              (fun (v : task_awaiting_verification_view) -> v.tav_assignee)
+            @
+            [ Schema.field "startedAt"
                 ~typ:(Schema.non_null Schema.string)
                 ~args:Arg.[]
                 ~resolve:(fun _ (v : task_awaiting_verification_view) ->
@@ -3887,6 +3900,15 @@ let entity_graph : entity_graph_types =
                                 (self.eg_verification_run.load live
                                    v.tav_verification_id))))
             ])
+      in
+      let lifecycle_as_claimed =
+        Schema.add_type task_lifecycle_typ task_claimed_typ
+      in
+      let lifecycle_as_in_progress =
+        Schema.add_type task_lifecycle_typ task_in_progress_typ
+      in
+      let lifecycle_as_done =
+        Schema.add_type task_lifecycle_typ task_done_typ
       in
       let lifecycle_as_awaiting_verification =
         Schema.add_type task_lifecycle_typ task_awaiting_verification_typ
@@ -4513,6 +4535,35 @@ let entity_graph : entity_graph_types =
                   |> Result.map (fun table ->
                          (links_for_goal table g.id).linked_keeper_names)
                   |> Result.map_error Gql_field_error.failed)
+            ; Schema.io_field "linkedKeepers"
+                ~doc:
+                  "The Keepers of linkedKeeperNames, in that order. A name the \
+                   roster no longer lists is left out. Null when the edge cannot be read."
+                ~typ:(Schema.list (Schema.non_null self.eg_keeper.typ))
+                ~args:Arg.[]
+                ~resolve:(fun info (g : Goal_store.goal) ->
+                  match self.eg_keeper.authorize info.ctx with
+                  | Error error -> Error error
+                  | Ok live ->
+                      (match Lazy.force live.goal_links_lookup with
+                       | Error detail -> Error (Gql_field_error.Failed detail)
+                       | Ok { keeper_names_unread = Some detail; _ } ->
+                           Error (Gql_field_error.Keeper_roster_unavailable detail)
+                       | Ok ({ keeper_names_unread = None; _ } as table) ->
+                           let names =
+                             List.filter_map
+                               (fun name ->
+                                 Result.to_option
+                                   (Keeper_id.Keeper_name.of_string name))
+                               (links_for_goal table g.id).linked_keeper_names
+                           in
+                           Result.bind
+                             (consume_entity_edge_budget live
+                                (List.length names))
+                             (fun () ->
+                               Graphql_node_ref.answer_each
+                                 (self.eg_keeper.load live) names
+                               |> Result.map Option.some)))
             ; Schema.io_field "activity"
                 ~typ:(Schema.non_null goal_activity_typ)
                 ~args:Arg.[]
@@ -4747,10 +4798,8 @@ let entity_graph : entity_graph_types =
           typ = Graphql_keepers.keeper_typ eg_keeper_roster_page_typ;
           as_node = Graphql_keepers.keeper_as_node eg_keeper_roster_page_typ;
           authorize =
-            (fun ctx ->
-              Result.map keepers_reader
-                (authorize_node_type ctx Graphql_node_ref.Keeper_node));
-          load = (fun auth name -> Graphql_keepers.read_keeper ~auth name);
+            (fun ctx -> authorize_node_type ctx Graphql_node_ref.Keeper_node);
+          load = load_keeper_node;
         }
       in
       {
@@ -7230,6 +7279,11 @@ let keeper_tool_approval_typ =
           ~resolve:(fun _ (p : Keeper_tool_approval_registry.pending) ->
             p.approval_id)
       ; Schema.field "keeper"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (p : Keeper_tool_approval_registry.pending) ->
+            p.keeper_name)
+      ; Schema.field "keeperName"
           ~typ:(Schema.non_null Schema.string)
           ~args:Arg.[]
           ~resolve:(fun _ (p : Keeper_tool_approval_registry.pending) ->
@@ -15887,6 +15941,60 @@ let merged_activity_query_fields =
           ; authz_state = live.authz_state
           })
 
+let authorize_connector_turns ctx ~parent ~field =
+  Result.map
+    (fun (live : live_ctx) ->
+      { Graphql_connector_turns.config = live.workspace_config
+      ; reads_keeper = live.reads_keeper
+      })
+    (authorize_entry ctx ~parent ~field)
+
+(* What a turn points at, read through the record of that object's own type. A
+   refusal of the object is null here and not an error: the reader may read the
+   turn, and its page must not fail because one of its turns is about a post
+   this reader may not see. A store that could not be read stays an error. *)
+let pointed_from_turn (entry : (_, _, _) node_entry) ~id_of :
+    (ctx, _) Graphql_connector_turns.pointed =
+  let visible = function
+    | Ok _ as value -> value
+    | Error (Gql_field_error.Forbidden _) -> Ok None
+    | Error (Gql_field_error.Keeper_roster_unavailable _ | Gql_field_error.Failed _) as
+      failure ->
+        failure
+  in
+  let read ctx raw_id =
+    match id_of raw_id with
+    | None -> Ok None
+    | Some id ->
+        visible
+          (Result.bind (entry.authorize ctx) (fun reader ->
+               Result.bind (consume_entity_edge_budget (require_live ctx) 1) (fun () ->
+                   Graphql_node_ref.answer_one (entry.load reader id))))
+  in
+  { typ = entry.typ; read }
+
+let connector_turns_bundle =
+  Graphql_connector_turns.make_bundle ~page_info_typ
+    ~authorize:authorize_connector_turns
+    ~keeper:
+      (pointed_from_turn entity_graph.eg_keeper ~id_of:(fun name ->
+           Result.to_option (Keeper_id.Keeper_name.of_string name)))
+    ~task:(pointed_from_turn entity_graph.eg_task ~id_of:Option.some)
+    ~board_post:
+      (pointed_from_turn board_post_node ~id_of:(fun post_id ->
+           Result.to_option (Board_types.Post_id.of_string post_id)))
+
+let keeper_turn_node =
+  {
+    typ = connector_turns_bundle.turn_typ;
+    as_node = Schema.add_type node_typ connector_turns_bundle.turn_typ;
+    authorize =
+      (fun ctx ->
+        authorize_connector_turns ctx ~parent:"Query"
+          ~field:(node_root_field Graphql_node_ref.Keeper_turn_node));
+    load = Graphql_connector_turns.load_turn;
+  }
+
 let with_lane_cover_generator_for_test ~is_available ~generate f =
   Graphql_patchbay.with_lane_cover_generator_for_test
     { is_available; generate } f
@@ -15976,6 +16084,7 @@ let refetch_node ctx = function
   | Graphql_node_ref.Published_artifact id ->
       answer_node ctx published_artifact_node id
   | Graphql_node_ref.Keeper name -> answer_node ctx entity_graph.eg_keeper name
+  | Graphql_node_ref.Keeper_turn turn -> answer_node ctx keeper_turn_node turn
 
 let execution =
   Graphql_execution.create ~introspection:Introspection_only
@@ -17584,6 +17693,7 @@ let execution =
     @ ops_core_query_fields
     @ lane_addons_bundle.query_fields
     @ merged_activity_query_fields
+    @ connector_turns_bundle.query_fields
     @ web_push_query_fields)
 
 (* ------------------------------------------------------------------------- *)

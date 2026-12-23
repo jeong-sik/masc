@@ -1884,10 +1884,9 @@ let observe_direct_keeper_msg ~(config : Workspace.config) ~(meta : keeper_meta)
   ; own_recent_board_posts = collect_own_recent_board_posts ~meta
     (* No fleet layer here. This path answers a direct keeper message and
        empties the reactive lanes because the triggering message is the point,
-       and collecting fleet rows would mean a full transcript read
-       ([Keeper_chat_store.load_all], 1.8 MB in production) on a path that
-       performs no transcript I/O at all. The keeper sees fleet context on its
-       next [observe] turn, where the same load already happens. *)
+       and collecting fleet rows would mean reading the transcript on a path
+       that performs no transcript I/O at all. The keeper sees fleet context on
+       its next [observe] turn, which reads the transcript anyway. *)
   ; fleet_messages = []
   ; own_recent_actions = Ok []
   }

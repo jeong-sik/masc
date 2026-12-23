@@ -4,4 +4,4 @@
 (test
  (name test_keeper_acp_start_list)
  (modules test_keeper_acp_start_list)
- (libraries masc_test_deps))
+ (libraries closed_turns_fixture masc_test_deps))

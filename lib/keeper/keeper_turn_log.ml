@@ -44,6 +44,7 @@ type outcome =
   | Close_missing
   | Process_exited
   | Rolled_over
+[@@deriving enumerate]
 
 type announced =
   | Cleared

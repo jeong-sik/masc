@@ -4,6 +4,7 @@ import { subscribeObserverFrames, subscribeObserverReconnect, subscribeObserverR
 import { apiGet } from '../../core/transport'
 import { isRecord } from '../../lib/type-guards'
 import { workScopes } from './connector-timeline-scope'
+import { callWindowParams, readCallWindow } from './connector-call-window'
 import { connectorTemplate } from './connector-results'
 import { matchedService, calendarDay, normalizeActivity, type TimelinePeriod, type TimelineSource, type TimelineCallSummary } from './connector-timeline-model'
 import type { KeeperCalls } from './connector-timeline-read'
@@ -57,8 +58,7 @@ export async function readPersonalCalls(
   source: TimelineSource, limit: number, signal: AbortSignal, period?: TimelinePeriod,
 ): Promise<KeeperCalls> {
   const { name } = source
-  const params = new URLSearchParams({ keeper: name, limit: String(limit),
-    ...(period && { from: String(period.from), until: String(period.until) }) })
+  const params = new URLSearchParams({ keeper: name, limit: String(limit), ...callWindowParams(name, period) })
   const response = await apiGet<unknown>('/api/v1/external-activity/mine/calls?' + params, { signal })
   if (!response.ok) return { name, rows: [], failed: true }
   const body = response.value
@@ -93,9 +93,6 @@ export async function readPersonalCalls(
       search: normalizeActivity([name, tool, operation, connection.providerLabel, ...scopes.map(scope => scope.label)].join(' ')),
     })
   }
-  // A server that does not read periods answers its newest calls without a
-  // window. Those rows are not the period's.
-  const window = isRecord(body.window) && typeof body.window.truncated === 'boolean' ? body.window : null
-  if (period && !window) return invalid()
-  return { name, rows, warning, full: window ? window.truncated === true : body.scanned === limit }
+  const window = readCallWindow(body.window, period)
+  return { name, rows, warning, full: window ? window.truncated : body.scanned === limit, clockReversed: window?.clockReversed }
 }

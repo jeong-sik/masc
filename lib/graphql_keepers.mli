@@ -32,16 +32,21 @@ val make_roster_page_typ :
   node_typ:('ctx, [ `Node ]) Gql_field_error.Schema.abstract_typ -> unit -> 'ctx roster_page_typ
 (** Builds the roster types and adds [Keeper] to [node_typ]. The entity
     graph's [Schema.fix] calls it once (RFC every-entity-is-a-node §3.1
-    point 3). It takes no [recurse] yet: the first Keeper edge gives it one. *)
+    point 3). It takes no [recurse]: other types point at a Keeper, and no
+    field of a Keeper points back into the entity graph. *)
 
 val keeper_typ : 'ctx roster_page_typ -> ('ctx, keeper option) Gql_field_error.Schema.typ
 val keeper_as_node :
   'ctx roster_page_typ -> keeper -> ('ctx, [ `Node ]) Gql_field_error.Schema.abstract_value
 
-val read_keeper : auth:authorized -> Keeper_id.Keeper_name.t -> keeper Graphql_node_ref.loaded
-(** The Keeper the roster lists under this name: [Hidden] when the roster
-    gives the name no row, [Failed] when the Keeper census cannot be read.
-    Its [activeTurn] reads the turn census at most once, as a page does. *)
+type keeper_reader = Keeper_id.Keeper_name.t -> keeper Graphql_node_ref.loaded
+
+val keeper_reader : auth:authorized -> keeper_reader
+(** Lists the roster's names once, when it is called, and gives the reader of
+    the Keeper listed under a name: [Hidden] when the roster gives the name no
+    row, [Failed] when the Keeper census cannot be read. The reader reads each
+    name's row once, and its Keepers share one [activeTurn] census, as a page's
+    do. One request keeps one reader; it is not for two fibers at once. *)
 
 val make_fields :
   roster_page_typ:'ctx roster_page_typ ->
@@ -62,4 +67,4 @@ val make_fields :
       [Query.keeperTurns] gives it when [reads_keeper] admits the Keeper,
       [KeeperTurnRefused] when it does not, and a field error when
       [reads_keeper] is [None] or the census fails. The census is read at
-      most once per page or node read, only when [activeTurn] is selected. *)
+      most once per page or {!keeper_reader}, only when [activeTurn] is selected. *)

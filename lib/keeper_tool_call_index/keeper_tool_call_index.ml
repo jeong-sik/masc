@@ -1542,6 +1542,43 @@ let rows_between ~store ?keeper_name ~from ~until ~limit () =
         Ok { entries; truncated; ledger_from })
 ;;
 
+type span =
+  { keeper_name : string
+  ; from : float
+  ; until : float
+  }
+
+(* SQLite reads a negative LIMIT as no limit. *)
+let no_row_limit = -1
+
+let fold_spans ~store ~spans ~init ~f =
+  let refused { from; until; keeper_name = _ } =
+    if not (Float.is_finite from && Float.is_finite until) then
+      Some "fold_spans: the window bounds must be finite"
+    else if until < from then Some "fold_spans: the window ends before it starts"
+    else None
+  in
+  match List.find_map refused spans with
+  | Some refusal -> Error refusal
+  | None ->
+    with_index ~store ~read:(fun ~files index ->
+      List.fold_left
+        (fun folded { keeper_name; from; until } ->
+          let* folded = folded in
+          let* locations =
+            select_locations_between index ~keeper_name:(Some keeper_name) ~from ~until
+              ~n:no_row_limit
+          in
+          let accumulated = ref folded in
+          let* (_ : unit list) =
+            map_locations ~files locations ~f:(fun _ row ->
+              accumulated := f !accumulated ~keeper_name row;
+              None)
+          in
+          Ok !accumulated)
+        (Ok init) spans)
+;;
+
 let by_execution_ids ~store ~keeper_name ~execution_ids =
   match execution_ids with
   | [] -> Ok []

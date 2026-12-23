@@ -84,7 +84,7 @@
   order: 20;
 }
 
-:where(.ap-shell:not([data-mobile="true"])) .ct-view[data-focused="true"] .ct-controls :is(.ct-advanced, .ct-more-filters, .ct-by-work, .ct-summary, .ct-scope-switch) {
+:where(.ap-shell:not([data-mobile="true"])) .ct-view[data-focused="true"] .ct-controls :is(.ct-advanced, .ct-more-filters, .ct-summary, .ct-scope-switch) {
   display: none;
 }
 
@@ -141,9 +141,4 @@
 
 :where(:root:has(.ap-shell[data-mobile="true"])) .ct-focus-key {
   display: none;
-}
-
-:where(:root:has(.ap-shell[data-mobile="true"])) .ct-view[data-focused="true"] .ct-title button.ct-by-work {
-  font-size: var(--fs-12);
-  gap: var(--sp-1);
 }

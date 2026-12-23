@@ -86,7 +86,7 @@ val settled_fallback_text :
 
 (** {1 Authorization guard} *)
 
-(** Only the active OAuth owner of an Operator Keeper may settle a
+(** Only the registered owner of an Operator Keeper may settle a
     request. Trigger policies never confer approval authority. *)
 type refusal =
   | Not_an_operator_keeper

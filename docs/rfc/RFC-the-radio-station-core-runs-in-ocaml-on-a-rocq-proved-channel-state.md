@@ -280,7 +280,7 @@ L12 의 「마지막으로 나간 회차」는 지금도 DB 에 있다. `station
 
 `standby` 는 2층에서 지운다. `panel_mix` 는 대기열을 읽고 끼어들 말을 고르므로 핵심이 맡고, 소리 섞기만 자식에게 맡긴다.
 
-`search` 는 찾기만 한다. 같은 녹음인지, 어느 유튜브 영상인지, 제목이 라이브인지 반주인지는 `radio_recording` 묶음에서 뽑은 함수가 정한다. 그 함수가 답하지 않으면 고르지 않고 나중에 다시 묻는다.
+`search` 는 찾기만 한다. 같은 녹음인지, 어느 유튜브 영상인지, 제목이 라이브인지 반주인지, 영상 제목에서 누가 가수이고 무엇이 곡인지는 `radio_recording` 묶음에서 뽑은 함수가 정한다. 그 함수가 답하지 않으면 고르지 않고 나중에 다시 묻는다.
 
 지금은 자식 쪽 27개 가운데 19개가 핵심 쪽 모듈을 import 한다(대부분 `models`·`inputs`, 그 밖에 `store`·`editorial`·`station_breaks` 등). 수신기는 `web`·`models`·`station_breaks` 를, 설치기는 `models`·`patchbay_signal` 을 import 한다. 3층에서 이 연결을 끊는다.
 

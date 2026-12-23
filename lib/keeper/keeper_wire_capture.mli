@@ -25,7 +25,8 @@
     9.8MB per record, exhausting the 64MiB day-file budget after 7 records and
     skipping every request after that). The digest is the same MD5 the
     [context_injected] runtime manifest records, so a capture row joins to
-    the manifest row and to the checkpoint that holds the text.
+    the manifest row. Both the count and the digest are of the messages the
+    turn holds, which can be the end of the checkpoint's.
 
     Writes are best-effort and dated under
     [<masc_root>/wire-capture/YYYY-MM/DD.jsonl] (same [Dated_jsonl] per-day

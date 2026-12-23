@@ -3,7 +3,7 @@ rfc: "board-attention-failure-reaches-the-keeper"
 title: "판단에 실패한 Board 글은 운영자를 기다리지 않고 그 Keeper 에게 사실로 간다"
 status: Draft
 created: 2026-12-07
-updated: 2026-12-07
+updated: 2026-12-23
 author: claude
 supersedes: []
 superseded_by: null
@@ -23,7 +23,7 @@ related: ["exact-request-waits-only-for-a-seat", "one-slot-fault-judgment-for-ev
 - 이 RFC 는 실패를 이미 있는 typed 값으로 세 갈래로 나눈다(R1).
   - lane 사정이면 지금처럼 `Ready` 에서 기다린다. Keeper 에게는 아무것도 가지 않는다.
   - 입력 탓일 수 있으면 판단 실패다. 그 사실이 그 Keeper 에게 한 번 간다. 그 글을 읽을지는 Keeper 가 정한다.
-  - masc 기록이 고장 났으면 파티션이 `Blocked` 로 남는다. 운영자가 읽기 전용 보기로 본다.
+  - masc 기록이 고장 났으면 파티션이 `Blocked` 로 남는다. 운영자가 읽기 전용 보기로 본다. 그 Keeper 가 다시 시작하면 `Ready` 로 돌아가 한 번 더 판단한다(R7).
 - 운영자가 다시 넣는 명령은 지운다. 서버는 실패한 후보를 다시 판단하지 않는다. 숫자 상한이나 cooldown 없이 상태로 멈춘다.
 - 이 RFC 는 #57726 과 main 에 병합된 #57728 위에 선다(§1.4). 두 변경이 자리가 찬 slot 을 lane 사정으로 다룬다.
 - Board 판단 lane 을 공용 walker(`Exact_lane_walk`)로 옮기는 일을 이 RFC 의 구현과 같은 stack 에서 한다. 세 저장 모양 변경은 hard cut 한 번으로 한다(D4, §5).
@@ -211,6 +211,11 @@ related: ["exact-request-waits-only-for-a-seat", "one-slot-fault-judgment-for-ev
   - 파티션은 후보가 `Consumed` 가 된 뒤 `Failed` 에서 `Settled` 로 간다. 성공 길의 `Completed` → `Settled` 와 같다.
 - **R5. Keeper context 에는 typed 표지 하나만 싣는다.** 사건과 Board Activity 행이 「판단 실패」를 닫힌 합으로 가진다. 원인과 출처는 원장에만 둔다(D2).
 - **R6. 운영자는 읽기만 한다.** 다시 넣는 길을 지운다. 명령 모듈, 운영자 도구, HTTP POST, TUI 명령, `Partition.requeue_blocked`, `Restored_candidate_quarantine` 다. 격리 목록 대신 세 갈래의 수와 시각을 읽기 전용으로 보인다(D6).
+- **R7. 재시작 복구가 `Blocked` 파티션을 `Ready` 로 돌린다.** (2026-12-23 에 더했다.) `recover_for_process_start` 가 `Running` 을 돌리는 자리에서 같이 한다. 이 복구는 Keeper 의 판단 작업자가 뜰 때마다 돈다. 서버가 뜨면서 그 Keeper 를 시작할 때와, 같은 서버에서 그 Keeper 의 lane 이 다시 시작할 때다. 멈춰 둔 Keeper 의 글은 그 Keeper 가 시작할 때까지 `Blocked` 다.
+  - 판단은 읽기만 하는 모델 호출이고, 새로 잡을 때마다 걸음을 처음부터 걷는다. 재시작이 끊은 걸음을 다시 걷는 까닭과 같다.
+  - 전에는 원장이 계속 안 써지면 `Blocked` 도 못 써서 `Running` 으로 남았다가 재시작 때 돌아왔다. 한 번만 안 써진 글은 `Blocked` 로 적혀 영영 남았다. 12-22~23 에 원장 잠금이 한 번씩 겹쳐 13건이 그렇게 남았다.
+  - reason 은 가르지 않는다. 두 원장이 아직 어긋나 있으면 다음에 잡을 때 모델을 부르지 않고 다시 `Blocked` 가 된다.
+  - 비용: 걸음 중의 기록 고장이 그대로면 작업자가 뜰 때마다 그 글을 한 번 더 판단한다. 끊긴 `Running` 도 전부터 그렇다. 재시작 뒤에는 D6 의 기록 고장 수가 준다. 언제 왜 멈췄는지는 로그에 남는다. 멈출 때 `board_attention_partition_blocked`, 풀릴 때 `board_attention_partition_released` 줄이다.
 
 ## 4. 정할 것
 
@@ -219,7 +224,7 @@ related: ["exact-request-waits-only-for-a-seat", "one-slot-fault-judgment-for-ev
 **권하는 답: (가) 후보 하나는 상태로 멈춘다. 사건 사이의 고리는 Keeper 가 쓴 사건에서 끊는다.**
 
 - 후보 하나는 Board 사건 하나다(`candidate_id_of_signal`). 같은 사건을 다시 기록하면 `Duplicate` 다.
-- 후보는 판단(`Judged`), 기다림(`Ready`), 실패(`Judgment_failed`) 중 하나로 걸음을 끝낸다. 기록 고장이면 파티션이 `Blocked` 로 멈추고 다시 걷지 않는다.
+- 후보는 판단(`Judged`), 기다림(`Ready`), 실패(`Judgment_failed`) 중 하나로 걸음을 끝낸다. 기록 고장이면 파티션이 `Blocked` 로 멈추고, 작업자가 다시 뜨기 전에는 걷지 않는다(R7).
 - 실패 뒤에는 돌아가는 전이가 없다. 실패 사실이 한 번 가면 그 후보는 끝난다.
 - 같은 글에 새 댓글이나 수정이 오면 새 사건이라 새 후보다. 그 후보도 한 번 걷는다. 서버가 세는 값은 없다.
 - 사건 사이의 고리는 이렇게 생긴다.
@@ -390,7 +395,8 @@ type state =
 +        <invariant>판단 또는 판단 실패 사실이 owner lane 을 넘는 것은 owner 가 그것을
 +                   durable 하게 적용하고 소비했을 때뿐이다.</invariant>
 +        <invariant>masc 기록이 맞지 않아 멈춘 파티션은 Blocked 로 남고 후보는 Pending 이다.
-+                   Keeper 에게 넘기지 않는다. 운영자는 읽기 전용 보기로 보고, 다시 넣는 명령은 없다.</invariant>
++                   Keeper 에게 넘기지 않는다. 그 Keeper 가 다시 시작하면(서버 재시작 포함) Ready 로 돌아가 다시 판단한다.
++                   운영자는 읽기 전용 보기로 보고, 다시 넣는 명령은 없다.</invariant>
          <invariant>전달 실패는 최신 실패 증거를 남기고 후보를 소비하지 않는다.</invariant>
          <invariant>Pending 에는 wall-clock 만료가 없다.</invariant>
 -        <invariant>계정 한도로 판정 레인이 쉬는 후보, 또는 요청이 나가기 전에 네트워크가 실패한 후보는
@@ -520,7 +526,7 @@ type keeper_status =
 - 판단 실패: `Judgment_failed` 와 `Consumed(Failed_and_delivered _)` 후보의 수와 가장 최근 시각이다.
   - 입력 갈래 안을 더 나누지 않는다. walker 뒤에는 걸음 하나에 slot 마다 다른 실패가 섞인다. slot 마다의 결과는 lane 관찰이 보인다(§2.4).
   - `Consumed` 줄은 cursor 뒤에서 지워진다. 원장에 남은 줄만 센다.
-- 기록 고장: `Blocked` 파티션의 reason 별 수와 가장 최근 시각이다. 보관하고 지울 때까지 남는다.
+- 기록 고장: `Blocked` 파티션의 reason 별 수와 가장 최근 시각이다. 작업자가 다시 뜰 때까지 남는다(R7).
 - 원인 문장(`detail`)은 싣지 않는다. 원장과 lane 관찰(§2.4)에 있다.
 - 보이는 곳은 지금 격리 목록이 있던 곳이다.
   - 운영자 snapshot 의 `board_attention_quarantines` 칸을 `board_attention_status` 로 바꾼다.
@@ -573,7 +579,7 @@ type keeper_status =
     - 걷기가 `Exhausted { standing = Every_slot_resting }` 로 끝나면 파티션은 `Ready`, 후보는 `Pending` 이다. Keeper 큐는 비어 있다. 지나친 slot 이 쉼과 `Seats_full` 뿐인 걸음도 같다.
     - 쉬지 않는 slot 이 `Invalid_request` 로 거절한 걸음은 후보가 `Judgment_failed` 를 거쳐 `Consumed(Failed_and_delivered Failure_enqueued_to_keeper_lane)` 다. 파티션은 `Failed` 를 거쳐 `Settled` 다. 큐에 `admission = Judgment_failed` 사건이 후보 id 로 하나 있다.
     - 모든 slot 의 답이 도메인 검증에서 거절된 걸음도 같다.
-    - `Stopped` 와 걷기 밖의 기록 고장 넷 각각: 파티션은 `Blocked`, 후보는 `Pending`, 큐는 비어 있다. 다음 drain 은 그 후보를 다시 걷지 않는다.
+    - `Stopped` 와 걷기 밖의 기록 고장 넷 각각: 파티션은 `Blocked`, 후보는 `Pending`, 큐는 비어 있다. 다음 drain 은 그 후보를 다시 걷지 않는다. 재시작 복구 뒤의 drain 은 한 번 더 걷는다. 멤버십 충돌이면 걷지 않고 다시 `Blocked` 다.
   - 답글 사슬:
     - Keeper N명(관심사 있음), 사람이 쓴 댓글 M개, 모든 걸음이 쉰다. 그 뒤 Keeper 마다 Keeper 이름으로 댓글을 하나씩 더 단다. 모든 Keeper 큐의 `Board_attention` 사건은 0개이고 파티션은 모두 `Ready` 다.
     - 같은 구성에서 모든 걸음이 `Invalid_request` 로 끝난다. 사람이 쓴 댓글 하나의 실패 사실은 관심 있는 Keeper 마다 하나다. Keeper 들이 단 댓글의 후보는 모두 `Keeper_authored_not_forwarded` 로 끝나고 사건이 늘지 않는다. 사건 수는 N 이지 N × (1 + N) 이 아니다.
@@ -590,7 +596,7 @@ type keeper_status =
 - `test_keeper_board_attention_partition`
   - 진행 기록 전이 표의 모든 쌍을 적는다. `_ -> false` 가 없다(2층).
   - `Failed → Settled` 는 그 후보가 `Consumed` 일 때만 된다.
-  - `Blocked` 에서 나가는 전이는 없다.
+  - `Blocked` 는 재시작 복구로 `Ready` 로만 나간다.
   - schema 7 줄은 rejected row 다.
 - `test_keeper_board_attention_status` (새로 만든다)
   - 세 갈래의 수와 시각이 두 원장과 맞는다. `Consumed` 줄이 지워지면 판단 실패 수도 준다.

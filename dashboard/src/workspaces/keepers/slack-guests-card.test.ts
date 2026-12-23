@@ -11,7 +11,7 @@ import { makeSignedInSession } from '../../test-support/auth-session'
 import { RoutedScreen } from '../../test-support/routed-screen'
 import { KeeperConfigTab } from './keeper-config-tab'
 import { SlackGuestsCard } from './slack-guests-card'
-import { decodeSlackGuestCode, decodeSlackGuests, SLACK_GUEST_CODES_PATH, SLACK_GUESTS_PATH } from './slack-guests-wire'
+import { decodeSlackGuestCode, decodeSlackGuests, listSlackGuests, SLACK_GUEST_CODES_PATH, SLACK_GUESTS_PATH } from './slack-guests-wire'
 
 const CSRF = 'csrf-slack-guest-1'
 const future = Date.now() + 60 * 60 * 1000
@@ -42,6 +42,7 @@ function guestServer(options: {
   withdraw?: (url: string) => Response
   code?: () => Response | Promise<Response>
   register?: () => Response
+  ownerCode?: () => Response
 } = {}) {
   const grants = options.grants ?? []
   const owner = options.owner ?? OWNER
@@ -57,8 +58,9 @@ function guestServer(options: {
       return jsonResp({ grants, owner, invitations: options.invitations ?? [] })
     }
     if (url === '/auth/slack/link/start' && method === 'POST' && options.register) return options.register()
+    if (url === '/auth/slack/link/owner-code' && method === 'POST' && options.ownerCode) return options.ownerCode()
     if (url === SLACK_GUEST_CODES_PATH && method === 'POST') {
-      return options.code ? options.code() : jsonResp({ code: 'c0de-guest', expires_at_ms: future })
+      return options.code ? options.code() : jsonResp({ ...pending, code: 'c0de-guest' })
     }
     if (url.startsWith(`${SLACK_GUEST_CODES_PATH}/`) && method === 'DELETE' && options.withdraw) {
       return options.withdraw(url)
@@ -182,7 +184,7 @@ describe('Keeper Config → Slack 손님 (SlackGuestsCard)', () => {
 
   it.each([
     { code: 'slack_keeper_app_unavailable', error: '이 Keeper의 Slack 앱 연결을 확인해 주세요.' },
-    { code: 'slack_keeper_login_unavailable', error: '서버 관리자에게 이 Keeper의 Slack 앱 로그인 설정을 요청해 주세요.' },
+    { code: 'slack_keeper_login_unavailable', error: '이 Keeper의 앱에는 Slack 로그인이 설정되어 있지 않아요.' },
   ])('shows the remedy for $code and keeps owner authentication available', async ({ code, error }) => {
     guestServer({ owner: { state: 'unregistered' }, register: () => jsonResp({ code, error }, 503) })
     const view = render(html`<${SlackGuestsCard} keeperName="sangsu" />`)
@@ -200,6 +202,36 @@ describe('Keeper Config → Slack 손님 (SlackGuestsCard)', () => {
     fireEvent.click(button(view.container, 'register-owner')!)
     expect(await view.findByText(/잠시 뒤에 다시 해 보세요/)).toBeTruthy()
     expect(button(view.container, 'take-code')).toBeNull()
+  })
+
+  it.each([OWNER, { state: 'another' }])('retires a registration error when a second tab completes registration as $state', async registered => {
+    const events = watchChanges()
+    const owner = { state: 'unregistered' }
+    guestServer({ owner, register: () => jsonResp({ code: 'slack_keeper_login_unavailable', error: '설정 확인' }, 503) })
+    const view = render(html`<${SlackGuestsCard} keeperName="sangsu" />`)
+    await waitFor(() => expect(button(view.container, 'register-owner')).toBeTruthy())
+    fireEvent.click(button(view.container, 'register-owner')!)
+    await view.findByTestId('slack-guest-banner')
+    await act(async () => { events.changed() })
+    expect(view.getByTestId('slack-guest-banner')).toBeTruthy()
+    Object.assign(owner, registered)
+    await act(async () => { events.changed() })
+    expect(view.queryByTestId('slack-guest-banner')).toBeNull()
+    expect(button(view.container, 'register-owner')).toBeNull()
+    expect(Boolean(button(view.container, 'take-code'))).toBe(registered.state === 'active')
+  })
+
+  it('retires a failed owner code when another tab completes registration', async () => {
+    const events = watchChanges()
+    const owner = { state: 'unregistered' }
+    guestServer({ owner, ownerCode: () => jsonResp({ code: 'slack_keeper_app_unavailable', error: '설정 확인' }, 503) })
+    const view = render(html`<${SlackGuestsCard} keeperName="sangsu" />`)
+    await waitFor(() => expect(button(view.container, 'take-owner-code')).toBeTruthy())
+    fireEvent.click(button(view.container, 'take-owner-code')!)
+    await view.findByTestId('slack-guest-banner')
+    Object.assign(owner, OWNER)
+    await act(async () => { events.changed() })
+    expect(view.queryByTestId('slack-guest-banner')).toBeNull()
   })
 
   it('can retry the first registration after a refusal if the manager still has access', async () => {
@@ -233,12 +265,52 @@ describe('Keeper Config → Slack 손님 (SlackGuestsCard)', () => {
     expect(view.queryByTestId('slack-guest-banner')).toBeNull()
   })
 
+  it('registers the owner with a code for the named Keeper', async () => {
+    const copy = vi.spyOn(clipboard, 'copyToClipboard').mockResolvedValue(true)
+    const { sent } = guestServer({
+      owner: { state: 'unregistered' },
+      ownerCode: () => jsonResp({ code: 'c0de-owner', expires_at_ms: future }),
+    })
+    const view = render(html`<${SlackGuestsCard} keeperName="sangsu" />`)
+    await waitFor(() => expect(button(view.container, 'take-owner-code')).toBeTruthy())
+    fireEvent.click(button(view.container, 'take-owner-code')!)
+    const panel = await view.findByTestId('slack-owner-code')
+    expect(panel.querySelector('code')?.textContent).toBe('c0de-owner')
+    expect(panel.textContent).toContain(`${new Date(future).toLocaleString()}까지 한 번 쓸 수 있습니다.`)
+    expect(sent.filter(r => r.method === 'POST')).toEqual([{
+      url: '/auth/slack/link/owner-code', method: 'POST', csrf: CSRF, rawBody: '{"keeper":"sangsu"}',
+    }])
+    fireEvent.click(button(panel, 'copy-code')!)
+    expect(copy).toHaveBeenCalledWith('c0de-owner')
+    await waitFor(() => expect(shellToasts.value.at(-1)?.message).toBe('코드를 복사했습니다.'))
+    fireEvent.click(button(view.container, 'reload')!)
+    await waitFor(() => expect(button(view.container, 'take-owner-code')).toBeTruthy())
+    expect(view.queryByTestId('slack-owner-code')).toBeNull()
+  })
+
+  it.each([
+    { status: 403, body: { error: 'forbidden' }, told: '이 Keeper를 관리할 권한을 확인해 주세요.' },
+    {
+      status: 503,
+      body: { code: 'slack_keeper_app_unavailable', error: '이 Keeper의 Slack 앱 연결을 확인해 주세요.' },
+      told: '이 Keeper의 Slack 앱 연결을 확인해 주세요.',
+    },
+  ])('says why no owner code was made ($status)', async ({ status, body, told }) => {
+    guestServer({ owner: { state: 'suspended' }, ownerCode: () => jsonResp(body, status) })
+    const view = render(html`<${SlackGuestsCard} keeperName="sangsu" />`)
+    await waitFor(() => expect(button(view.container, 'take-owner-code')).toBeTruthy())
+    fireEvent.click(button(view.container, 'take-owner-code')!)
+    await waitFor(() => expect(view.getByTestId('slack-guest-banner').textContent).toBe(told))
+    expect(view.queryByTestId('slack-owner-code')).toBeNull()
+  })
+
   it('does not offer ownership or guest management to a second manager', async () => {
     guestServer({ owner: { state: 'another' } })
     const view = render(html`<${SlackGuestsCard} keeperName="sangsu" />`)
     await waitFor(() => expect(view.getByText(/다른 사람이 Slack 주인/)).toBeTruthy())
     expect(button(view.container, 'take-code')).toBeNull()
     expect(button(view.container, 'register-owner')).toBeNull()
+    expect(button(view.container, 'take-owner-code')).toBeNull()
   })
 
   it('marks a held invitation so it can still be revoked', async () => {
@@ -325,7 +397,7 @@ describe('Keeper Config → Slack 손님 (SlackGuestsCard)', () => {
     expect(copy).not.toHaveBeenCalled()
     fireEvent.click(button(view.container, 'copy-code')!)
     expect(copy).toHaveBeenCalledWith(issued.code)
-    await waitFor(() => expect(shellToasts.value.at(-1)?.message).toBe('초대 코드를 복사했습니다.'))
+    await waitFor(() => expect(shellToasts.value.at(-1)?.message).toBe('코드를 복사했습니다.'))
     fireEvent.click(button(view.container, 'hide-code')!)
     expect(view.queryByTestId('slack-guest-code')).toBeNull()
     expect(button(view.container, 'withdraw')).toBeTruthy()
@@ -405,6 +477,107 @@ describe('Keeper Config → Slack 손님 (SlackGuestsCard)', () => {
     expect(view.queryByTestId('slack-invitation')).toBeNull()
     expect(view.getByTestId('slack-guest-banner').textContent).toContain('이미 사용')
     expect(shellToasts.value).toHaveLength(0)
+  })
+
+  it.each([
+    ['guest_path_patch_not_saved', '서버 로그'],
+    ['guest_invitation_reference_failed', '초대 관리 ID'],
+  ])('shows the reason when %s confirms that issuance stopped', async (code, reason) => {
+    const { sent } = guestServer({ code: () => jsonResp({ code, error: 'issuance refused' }, 500) })
+    const view = render(html`<${SlackGuestsCard} keeperName="sangsu" />`)
+    await view.findByTestId('slack-guest-empty')
+    fireEvent.click(button(view.container, 'take-code')!)
+    expect((await view.findByTestId('slack-guest-banner')).textContent).toContain(reason)
+    expect(button(view.container, 'take-code')?.disabled).toBe(false)
+    expect(button(view.container, 'copy-code')).toBeNull()
+    expect(view.queryByTestId('slack-invitation')).toBeNull()
+    expect(sent.map(r => r.method)).toEqual(['GET', 'POST'])
+  })
+
+  it.each(['lost', 'partial', 'unclassified 500'] as const)('reads the saved reference after a %s issue response without issuing again', async failure => {
+    const invitations: typeof pending[] = []
+    const { sent } = guestServer({ invitations, code: () => {
+      invitations.push(pending)
+      if (failure === 'lost') throw new TypeError('connection closed')
+      if (failure === 'unclassified 500') return jsonResp({ error: 'upstream response lost' }, 500)
+      return jsonResp({ code: issued.code, expires_at_ms: future })
+    } })
+    const view = render(html`<${SlackGuestsCard} keeperName="sangsu" />`)
+    await view.findByTestId('slack-guest-empty')
+    await act(async () => { fireEvent.click(button(view.container, 'take-code')!) })
+    expect(view.getByTestId('slack-invitation').textContent).toContain(pending.invitation_id)
+    expect(button(view.container, 'copy-code')).toBeNull()
+    expect(view.container.textContent).not.toContain(issued.code)
+    expect(view.getByTestId('slack-guest-banner').textContent).toContain('확인')
+    expect(sent.map(r => r.method)).toEqual(['GET', 'POST', 'GET'])
+  })
+
+  it('drops the code after a lost withdrawal, even with another reader still waiting for the old list', async () => {
+    let resolve!: (response: Response) => void
+    const old = new Promise<Response>(done => { resolve = done })
+    const list = vi.fn((): Response | Promise<Response> => jsonResp({ owner: OWNER, grants: [], invitations: [] }))
+      .mockImplementationOnce(() => jsonResp({ owner: OWNER, grants: [], invitations: [] }))
+      .mockImplementationOnce(() => old)
+    const { sent } = guestServer({
+      list, code: () => jsonResp(issued), withdraw: () => { throw new TypeError('response lost') },
+    })
+    const view = render(html`<${SlackGuestsCard} keeperName="sangsu" />`)
+    await view.findByTestId('slack-guest-empty')
+    fireEvent.click(button(view.container, 'take-code')!)
+    await view.findByTestId('slack-guest-code')
+    const before = listSlackGuests('sangsu')
+    fireEvent.click(button(view.container, 'withdraw')!)
+    await act(async () => { fireEvent.click(button(view.container, 'confirm-withdraw')!) })
+    resolve(jsonResp({ owner: OWNER, grants: [], invitations: [pending] }))
+    await act(async () => {
+      expect(await before).toMatchObject({ ok: true, value: { invitations: [{ invitationId: pending.invitation_id }] } })
+    })
+    expect(button(view.container, 'copy-code')).toBeNull()
+    expect(view.queryByTestId('slack-invitation')).toBeNull()
+    expect(view.getByTestId('slack-guest-empty')).toBeTruthy()
+    expect(sent.map(r => r.method)).toEqual(['GET', 'POST', 'GET', 'DELETE', 'GET'])
+    expect(shellToasts.value).toHaveLength(0)
+  })
+
+  it.each([503, 202])('shows a pending revocation after HTTP %i without claiming success or repeating it', async status => {
+    const guest = { ...PERSON }
+    const { sent } = guestServer({ grants: [guest], revoke: () => {
+      guest.revocation_pending = true
+      return jsonResp({}, status)
+    } })
+    const view = render(html`<${SlackGuestsCard} keeperName="sangsu" />`)
+    await view.findByText(PERSON.slack_user_id)
+    fireEvent.click(button(view.container, 'revoke')!)
+    await act(async () => { fireEvent.click(button(view.container, 'confirm-revoke')!) })
+    expect(view.getByTestId('slack-guest-pending')).toBeTruthy()
+    expect(view.getByTestId('slack-guest-banner').textContent).toContain('확인')
+    expect(shellToasts.value).toHaveLength(0)
+    expect(sent.map(r => r.method)).toEqual(['GET', 'DELETE', 'GET'])
+  })
+
+  it('leaves only a manual read when withdrawal and its fresh list both lose their responses', async () => {
+    let online = true
+    const { sent } = guestServer({
+      list: () => {
+        if (!online) throw new TypeError('offline')
+        return jsonResp({ owner: OWNER, grants: [], invitations: [] })
+      },
+      code: () => jsonResp(issued),
+      withdraw: () => { online = false; throw new TypeError('offline') },
+    })
+    const view = render(html`<${SlackGuestsCard} keeperName="sangsu" />`)
+    await view.findByTestId('slack-guest-empty')
+    fireEvent.click(button(view.container, 'take-code')!)
+    await view.findByTestId('slack-guest-code')
+    fireEvent.click(button(view.container, 'withdraw')!)
+    await act(async () => { fireEvent.click(button(view.container, 'confirm-withdraw')!) })
+    expect(view.getByTestId('slack-guest-read-failed')).toBeTruthy()
+    expect(view.queryByTestId('slack-guest-code-panel')).toBeNull()
+    expect(button(view.container, 'withdraw')).toBeNull()
+    online = true
+    fireEvent.click(button(view.container, 'reload')!)
+    await view.findByTestId('slack-guest-empty')
+    expect(sent.map(r => r.method)).toEqual(['GET', 'POST', 'DELETE', 'GET', 'GET'])
   })
 
   it('clears a revealed code on an account change even on the same Keeper', async () => {
@@ -499,7 +672,7 @@ describe('Keeper Config → Slack 손님 (SlackGuestsCard)', () => {
     let finish!: (response: Response) => void
     const slow = new Promise<Response>(resolve => { finish = resolve })
     const old = () => jsonResp({ owner: OWNER, grants: [], invitations: [pending] })
-    const list = vi.fn((): Response | Promise<Response> => jsonResp({ owner: OWNER, grants: [PERSON] }))
+    const list = vi.fn((): Response | Promise<Response> => jsonResp({ owner: OWNER, grants: [PERSON], invitations: [] }))
       .mockImplementationOnce(old).mockImplementationOnce(() => slow)
     guestServer({ list })
     const view = render(html`<${SlackGuestsCard} keeperName="sangsu" />`)
@@ -535,7 +708,7 @@ describe('Keeper Config → Slack 손님 (SlackGuestsCard)', () => {
     let finish!: (response: Response) => void
     const older = new Promise<Response>(resolve => { finish = resolve })
     const owner = { ...OWNER }
-    const beforeIssue = () => jsonResp({ owner: OWNER, grants: [] })
+    const beforeIssue = () => jsonResp({ owner: OWNER, grants: [], invitations: [] })
     const list = vi.fn((): Response | Promise<Response> => jsonResp({ owner, grants: [], invitations: [pending] }))
       .mockImplementationOnce(beforeIssue).mockImplementationOnce(() => older)
     guestServer({ list, code: () => jsonResp(issued) })
@@ -607,11 +780,13 @@ describe('who sees the Slack 손님 card in Keeper Config', () => {
 })
 
 describe('decodeSlackGuestCode', () => {
-  it('refuses an answer without a code or a whole expires_at_ms', () => {
-    expect(() => decodeSlackGuestCode({ expires_at_ms: 1 })).toThrow()
-    expect(() => decodeSlackGuestCode({ code: '', expires_at_ms: 1 })).toThrow()
-    expect(() => decodeSlackGuestCode({ code: 'c', expires_at_ms: 1.5 })).toThrow()
-    expect(decodeSlackGuestCode({ code: 'c', expires_at_ms: 2 })).toEqual({ code: 'c', expiresAtMs: 2 })
+  it('requires the code, its management reference and whole timestamps together', () => {
+    expect(() => decodeSlackGuestCode(pending)).toThrow()
+    expect(() => decodeSlackGuestCode({ ...issued, code: '' })).toThrow()
+    expect(() => decodeSlackGuestCode({ ...issued, expires_at_ms: future + 0.5 })).toThrow()
+    expect(() => decodeSlackGuestCode({ ...issued, issued_at_ms: pending.issued_at_ms + 0.5 })).toThrow()
+    expect(() => decodeSlackGuestCode({ code: issued.code, expires_at_ms: future })).toThrow()
+    expect(decodeSlackGuestCode(issued).invitation.invitationId).toBe(pending.invitation_id)
   })
 })
 
@@ -623,13 +798,13 @@ describe('decodeSlackGuests', () => {
     expect(() => decode([{ ...pending, expires_at_ms: pending.issued_at_ms }])).toThrow()
     expect(() => decode([pending], { state: 'another' })).toThrow()
     expect(() => decodeSlackGuestCode({ ...issued, code: issued.invitation_id })).toThrow()
-    expect(decodeSlackGuests({ owner: OWNER, grants: [] }).invitations).toEqual([])
+    expect(() => decodeSlackGuests({ owner: OWNER, grants: [] })).toThrow()
   })
 
   it('refuses unknown owners, duplicate grants and grants without an active owner', () => {
-    expect(() => decodeSlackGuests({ owner: { state: 'unexpected' }, grants: [] })).toThrow()
-    expect(() => decodeSlackGuests({ owner: OWNER, grants: [PERSON, PERSON] })).toThrow()
-    expect(() => decodeSlackGuests({ owner: { state: 'another' }, grants: [PERSON] })).toThrow()
-    expect(() => decodeSlackGuests({ owner: OWNER, grants: [{ ...PERSON, slack_user_id: '' }] })).toThrow()
+    expect(() => decodeSlackGuests({ invitations: [], owner: { state: 'unexpected' }, grants: [] })).toThrow()
+    expect(() => decodeSlackGuests({ invitations: [], owner: OWNER, grants: [PERSON, PERSON] })).toThrow()
+    expect(() => decodeSlackGuests({ invitations: [], owner: { state: 'another' }, grants: [PERSON] })).toThrow()
+    expect(() => decodeSlackGuests({ invitations: [], owner: OWNER, grants: [{ ...PERSON, slack_user_id: '' }] })).toThrow()
   })
 })

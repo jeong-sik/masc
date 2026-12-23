@@ -331,7 +331,9 @@ own sign-in and does not update the binary. Below muse 1.4.25 it sends no
 answer's current window and weekly window become the account's usage rows,
 each at the `usedPercent` the CLI states, 100 or more included. A window at
 100 percent or more rests every Muse runtime of the account until that
-window's reset, the way a spent `usage-read` window rests its provider.
+window's reset, the way a spent `usage-read` window rests its provider. A
+prompt the host refuses over a spent subscription rests them too, until the
+reset the refusal states.
 
 `mistral_vibe` takes the Keeper's native tool posture as its own tool
 allowlist (vibe-acp 3.1.0 and 3.1.5, measured offline 2026-11-26). The host
@@ -745,7 +747,7 @@ images are made by the next model MASC finds.
 | Key | Type | Meaning |
 | --- | --- | --- |
 | `vision_reader` | runtime binding id | optional explicit vision fallback binding for text-only runtimes (`keeper_analyze_image` and text-only attempt projection). When explicitly set, delegated vision fallback is **strictly pinned** to this binding so calls never spill over to unchosen paid providers. When omitted, MASC auto-discovers configured healthy vision-capable runtimes. |
-| `image_generator` | runtime binding id | optional preferred image-generation binding for `keeper_generate_image`. When omitted, MASC resolves from the active runtime, other configured image-output bindings, and sibling image models: for a credentialed HTTP binding, each `packages/agent_core/models.toml` provider row on the same HTTPS origin that the binding's wire kind reaches (`kind` or `identity_kinds`) and whose `default_model` is an image-generation model. A Vertex Gemini binding matches no catalog row; declare an image-output binding and name it here. |
+| `image_generator` | runtime binding id | optional preferred image-generation binding for `keeper_generate_image`. When omitted, MASC resolves from the active runtime, other configured image-output bindings, and sibling image models: for a credentialed HTTP binding, each `packages/agent_core/models.toml` provider row on the same HTTPS origin that the binding's wire kind reaches (`kind` or `identity_kinds`) and whose `default_model` is an image-generation model. A Vertex Gemini binding matches no catalog row; declare an image-output binding and name it here. The tool is offered while the file declares any of these, also when nothing can call the account: its answer then names the account and why. |
 
 ## 6. `[runtime.lanes.<name>]` — keeper lanes
 

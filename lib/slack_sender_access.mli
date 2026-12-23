@@ -2,7 +2,7 @@
    make that Keeper answer. A wrong answer runs a turn with the authority of
    a Keeper for someone masc does not know. *)
 
-(** Owner turns require the first Keeper-specific OAuth registration and a
+(** Owner turns require the first registration of that Keeper and a
     Slack account a live link names ({!Authz_slack_link.owner}), whose masc
     person may send the Keeper a turn as on the dashboard: the person holds
     the permission the dashboard's turn route needs
@@ -74,7 +74,9 @@ type decision =
       (** The process published no access to judge with. *)
   | Wrong_installation
       (** The receiving workspace is unknown or differs from the one
-          reserved by the Keeper's first registration. No code is spent. *)
+          reserved by the Keeper's first registration. Of the codes only an
+          owner code is read: with one the owner registers the app that
+          replaced theirs. *)
 
 (** Project the trusted decision to the role accepted by the extracted
     connector policy. All refusal and unknown states have no authority. *)

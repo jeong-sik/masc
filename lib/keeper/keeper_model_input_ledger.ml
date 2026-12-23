@@ -707,17 +707,22 @@ let in_list ~openings (stored : stored) : t option =
     stored
 ;;
 
-(* Whether a stored ledger names an atom before message [first_message]. A
-   list that starts there does not hold that atom; a list that starts earlier
-   may. A demotion boundary and a turn boundary name no atom of the ledger's
-   own, and [in_list] reads them on any list. *)
-let names_before ~first_message (stored : stored) =
-  Option.is_none
-    (map_positions
-       ~identity:(fun message -> if message < first_message then None else Some message)
-       ~lower_bound:Option.some
-       ~boundary:(fun message -> Some (Some message))
-       stored)
+(* The first message a stored ledger names an atom by. A list that starts
+   past it does not hold the ledger; a list that starts earlier may. A
+   demotion boundary and a turn boundary name no atom of the ledger's own,
+   and [in_list] reads them on any list. *)
+let first_named_message (stored : stored) =
+  let first = ref stored.last.first_atom in
+  let (_ : stored option) =
+    map_positions
+      ~identity:(fun message ->
+        first := Int.min !first message;
+        Some message)
+      ~lower_bound:Option.some
+      ~boundary:(fun message -> Some (Some message))
+      stored
+  in
+  !first
 ;;
 
 (* [observe] over a stored ledger, on the list the request was composed from.
@@ -740,7 +745,28 @@ let observe_on_list ?opens_turn ~openings (previous : stored option) (request : 
 ;;
 
 module Table = struct
-  module M = Map.Make (String)
+  (* One ledger per history: the session names the checkpoint the atoms
+     are positions in, so a recovery worker's turn on the same keeper and
+     runtime, or a new session, never reads or writes another's front. The
+     ledgers of one history stand next to each other. *)
+  module Key = struct
+    type t =
+      { keeper_name : string
+      ; session_id : string
+      ; runtime_id : string
+      }
+
+    let compare left right =
+      match String.compare left.keeper_name right.keeper_name with
+      | 0 ->
+        (match String.compare left.session_id right.session_id with
+         | 0 -> String.compare left.runtime_id right.runtime_id
+         | order -> order)
+      | order -> order
+    ;;
+  end
+
+  module M = Map.Make (Key)
 
   let max_entries = 512
 
@@ -756,12 +782,6 @@ module Table = struct
     }
 
   let global = { ledgers = M.empty; clock = 0; mutex = Eio.Mutex.create () }
-  (* One ledger per history: the session names the checkpoint the atoms
-     are positions in, so a recovery worker's turn on the same keeper and
-     runtime, or a new session, never reads or writes another's front. *)
-  let key ~keeper_name ~runtime_id ~session_id =
-    keeper_name ^ "\000" ^ runtime_id ^ "\000" ^ session_id
-  ;;
 
   let evict_if_full ~incoming_key ledgers =
     if (not (M.mem incoming_key ledgers)) && M.cardinal ledgers >= max_entries
@@ -783,7 +803,7 @@ module Table = struct
   ;;
 
   let observe_internal ~opens_turn ~keeper_name ~runtime_id ~session_id ~openings ~request ~usage =
-    let key = key ~keeper_name ~runtime_id ~session_id in
+    let key = { Key.keeper_name; session_id; runtime_id } in
     let rec commit_loop () =
       let prev =
         Eio.Mutex.use_ro global.mutex (fun () ->
@@ -859,7 +879,19 @@ module Table = struct
     Eio.Mutex.use_ro global.mutex (fun () ->
       Option.map
         (fun (e : entry) -> e.ledger)
-        (M.find_opt (key ~keeper_name ~runtime_id ~session_id) global.ledgers))
+        (M.find_opt { Key.keeper_name; session_id; runtime_id } global.ledgers))
+  ;;
+
+  let names_from ~keeper_name ~session_id =
+    let ledgers = Eio.Mutex.use_ro global.mutex (fun () -> global.ledgers) in
+    M.to_seq_from { Key.keeper_name; session_id; runtime_id = "" } ledgers
+    |> Seq.take_while (fun ((key : Key.t), (_ : entry)) ->
+      String.equal key.keeper_name keeper_name && String.equal key.session_id session_id)
+    |> Seq.fold_left
+         (fun first ((_ : Key.t), (entry : entry)) ->
+            let named = first_named_message entry.ledger in
+            Some (Option.fold ~none:named ~some:(Int.min named) first))
+         None
   ;;
 
   type on_list =
@@ -874,7 +906,7 @@ module Table = struct
       (match in_list ~openings stored with
        | Some t -> On_list t
        | None ->
-         if names_before ~first_message:(Window.openings_first_message openings) stored
+         if first_named_message stored < Window.openings_first_message openings
          then Names_before_list
          else Not_on_list)
   ;;
@@ -900,7 +932,7 @@ module Table = struct
       (match in_list ~openings stored with
        | Some t when holds ~digest_at:(Window.opening_digest openings) t -> Holds t
        | Some (_ : t) | None ->
-         let key = key ~keeper_name ~runtime_id ~session_id in
+         let key = { Key.keeper_name; session_id; runtime_id } in
          Eio.Mutex.use_rw ~protect:true global.mutex (fun () ->
            match M.find_opt key global.ledgers with
            | Some current when current.ledger == stored ->

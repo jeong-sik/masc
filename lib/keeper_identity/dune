@@ -14,7 +14,7 @@
  (modules keeper_oauth_account keeper_oauth_provider keeper_oauth_flow keeper_oauth_pending
   keeper_oauth_discovery keeper_oauth_registration keeper_oauth_session
   keeper_oauth_client_store keeper_oauth_declarations keeper_identity_attach_answer
-  keeper_rest_surface)
+  keeper_rest_surface keeper_call_subject)
  (wrapped false)
  (flags
   (:standard -w +4 -w +33 -w +37))

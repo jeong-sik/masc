@@ -851,8 +851,11 @@ let pending_matches entry =
   | Some json when json = entry.json -> Ok ()
   | Some _ -> Error "tool outbox receipt changed before acknowledgement"
 
+let consumed_path (snapshot : snapshot) entry =
+  Filename.concat snapshot.consumed_directory (Filename.basename entry.path)
+
 let publish_consumed (snapshot : snapshot) entry =
-  let path = Filename.concat snapshot.consumed_directory (Filename.basename entry.path) in
+  let path = consumed_path snapshot entry in
   let* () = validate path entry.json in
   let* existing = read path in
   let* () = match existing with
@@ -876,21 +879,32 @@ let publish_consumed (snapshot : snapshot) entry =
   | Some json when json = entry.json -> validate path json
   | None | Some _ -> Error "consumed tool outbox receipt readback differs from the original"
 
+(* Only cleanup reads a consumed receipt back, for the files it names. *)
+let with_stored_bytes_named snapshot entries =
+  Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+    List.map (fun entry ->
+      ( entry
+      , Tool_blob_sweep.names_stored_bytes ~base_path:snapshot.ownership_root
+          ~path:(consumed_path snapshot entry) entry.json )) entries)
+
 let retire_entries snapshot entries =
-  List.fold_left (fun acc entry ->
+  List.fold_left (fun acc (entry, names_stored_bytes) ->
     let* () = acc in
     let* () = pending_matches entry in
-    let* () = publish_consumed snapshot entry in
-    (* Publication yields. Re-read the pending identity before unlinking it.
-       A concurrent ACK may already have removed it; the strict writer above
-       still confirmed its original owner, and the idempotent unlink fsyncs
-       the pending directory even after a prior removal failed its fsync. *)
-    let* () = pending_matches entry in
+    let* () =
+      if not names_stored_bytes then Ok ()
+      else
+        let* () = publish_consumed snapshot entry in
+        (* Publication yields. Re-read the pending identity before unlinking it.
+           A concurrent ACK may already have removed it; the strict writer above
+           still confirmed its original owner, and the idempotent unlink fsyncs
+           the pending directory even after a prior removal failed its fsync. *)
+        pending_matches entry in
     Keeper_fs.remove_file_durable ~ownership_root:snapshot.directory entry.path
     |> Result.map_error (fun (error : Keeper_fs.durable_remove_error) ->
       Printf.sprintf "tool outbox pending retirement failed: removed=%b %s"
         error.removed (Keeper_fs.durable_remove_error_to_string error)))
-    (Ok ()) entries
+    (Ok ()) (with_stored_bytes_named snapshot entries)
 
 let acknowledge snapshot =
   match snapshot.authority, snapshot.entries with

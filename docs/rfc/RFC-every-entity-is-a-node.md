@@ -302,7 +302,7 @@ type KeeperRosterPage {
 - 문자열 필드가 이미 다른 이름이면(`McpClient.keeperName`, `Goal.linkedKeeperNames`) 간선을 더하기만 한다. PR 하나다.
 - 문자열 필드가 간선의 이름을 차지하고 있으면 §3.6 의 세 단계다. 1 에서 같은 값의 `keeperName` 을 더하고, 2 에서 읽는 곳을 옮기고, 3 에서 `keeper` 를 간선으로 뒤집는다. 12-09 RFC 의 「먼저 `keeperName` 으로」를 모든 필드에 넓힌 것이다.
   - 예: `KeeperToolApproval.keeper`(`schema.graphql:3977`), `KeeperAsk.keeper`(`:2548`), `PatchbayCheckRun.keeper`, `PatchbayWalk.keeper`, `PresetAssignment.keeper`, `WorldMemoryWriter.keeper`, Task 상태 넷의 `assignee`(문자열은 `assigneeName`). 전체 목록은 아래 층 2 의 표다.
-  - 복수형도 같다. `KeeperGroup.keepers: [String!]!` 같은 필드는 `keeperNames` 를 더한 뒤 `keepers: [Keeper!]!` 로 뒤집는다.
+  - 복수형도 같다. `KeeperGroup.keepers: [String!]!` 같은 필드는 `keeperNames` 를 더한 뒤 `keepers: [Keeper!]` 로 뒤집는다.
   - `KeeperMemoryHealth.keeper` 와 `KeeperMemoryHealth.keepers` 는 이미 Keeper 가 아닌 객체(`KeeperMemoryHealthRow`, `schema.graphql:3336-3337`)다. 층 2 의 표가 이 둘을 다른 이름으로 옮길지 정한다.
 
 층 2 의 첫 PR 이 115개를 이 두 갈래와 「빼는 필드」로 나눈 표를 PR 본문에 적는다. 표에는 이름을 비워야 하는 필드인지도 적는다. 간선은 Dashboard 가 읽는 것부터 묶어서 단다.
@@ -312,7 +312,7 @@ type KeeperRosterPage {
 3. 승인과 질문: `KeeperToolApproval.keeper`, `KeeperAsk.keeper`, `McpClient.keeperName`, DashboardGate 넷
 4. 그 밖: Patchbay, Schedule, Candle, WorldMemory, Sandbox, Gate 커넥터, 저장소
 
-하나를 가리키는 간선은 nullable 이다. 이름이 Keeper 가 아닐 수 있고(`assignee`), Keeper 가 지워졌을 수 있다. 목록 간선(`[Keeper!]!`)은 그런 이름을 뺀다. 이름 전부는 `keeperNames` 에 남는다.
+하나를 가리키는 간선은 nullable 이다. 이름이 Keeper 가 아닐 수 있고(`assignee`), Keeper 가 지워졌을 수 있다. 목록 간선(`[Keeper!]`)은 그런 이름을 뺀다. 이름 전부는 `keeperNames` 에 남는다. 목록 간선도 nullable 이다. 읽을 권한이 없거나, Keeper 목록이나 그 안의 Keeper 하나를 읽지 못하거나, 한 요청의 간선 한도를 넘으면 그 간선만 `null` 이 되고, 그 객체와 같은 요청의 다른 필드는 남는다(#62020).
 
 ### 3.6 스키마를 바꾸는 순서
 

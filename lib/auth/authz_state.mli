@@ -156,7 +156,7 @@ val provider_account_status
     An inactive or held manager cannot claim or exercise ownership. *)
 val slack_manager : t -> Authz_types.User_id.t -> Authz_types.Engine_name.t -> bool
 
-(** The active OAuth registration, including the exact live link. *)
+(** The active registration, including the exact live link. *)
 val slack_owner
   :  t
   -> Authz_types.Engine_name.t

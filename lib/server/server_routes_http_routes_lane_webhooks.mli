@@ -20,4 +20,6 @@ val add_routes : Http_server_eio.Router.t -> Http_server_eio.Router.t
     without free text or responder identity. A missing, open or withdrawn
     question has no recorded answer and returns 404.
     [external-activity/mine/calls] returns tool names, times, durations,
-    outcomes and Task IDs for an owned Keeper. *)
+    outcomes and Task IDs for an owned Keeper. A [turn_ref] in place of a
+    period selects the calls before applying the limit. The response still
+    omits trace IDs and execution references. *)

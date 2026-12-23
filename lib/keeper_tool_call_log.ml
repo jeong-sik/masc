@@ -1598,6 +1598,13 @@ let read_between ?keeper_name ~from ~until ~limit () =
     Keeper_tool_call_index.rows_between ~store ?keeper_name ~from ~until ~limit ()
     |> Result.map_error (fun detail -> Index_unavailable detail)
 
+let fold_spans ~spans ~init ~f =
+  match store () with
+  | None -> Ok init
+  | Some store ->
+    Keeper_tool_call_index.fold_spans ~store ~spans ~init ~f
+    |> Result.map_error (fun detail -> Index_unavailable detail)
+
 
 let ts_of_entry (json : Yojson.Safe.t) : float option =
   match json with

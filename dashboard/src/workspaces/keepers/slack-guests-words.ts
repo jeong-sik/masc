@@ -18,16 +18,27 @@ export const SLACK_GUEST_WORDS = Object.freeze({
   codeLead: '초대받은 사람이 이 앱에 DM으로 코드만 보내면 손님이 됩니다. 이 Keeper의 대화와 기억은 다른 대화에도 쓰일 수 있습니다.',
   reviewTools: '패치베이 열기 (새 탭)',
   personalRules: '개인 Keeper는 초대만으로 승인 규칙이 생기지 않습니다. 승인이 필요하면 운영자에게 패치베이에서 대상 작업을 고르고 패치를 켜서 저장해 달라고 요청하세요.',
+  ownerCodeLead: '코드로 등록하면 서버 설정이 필요 없습니다. Slack으로 인증하려면 서버 관리자가 이 앱의 로그인 설정을 먼저 넣어야 합니다.',
+  takeOwnerCode: '코드로 주인 등록',
+  takingOwnerCode: '코드를 만드는 중…',
+  ownerCode: '주인 등록 코드',
+  ownerCodeSteps: Object.freeze([
+    '코드를 복사합니다.',
+    '앱을 설치한 워크스페이스의 내 Slack 계정으로 이 Keeper의 앱에 DM을 엽니다.',
+    '코드만 붙여 넣어 보냅니다. 앱이 등록됐다고 답하면 끝입니다.',
+  ]),
+  ownerCodeUntil: (time: string) => `${time}까지 한 번 쓸 수 있습니다. 등록되면 이 카드가 바뀝니다. 바뀌지 않으면 새로 읽기를 누르세요.`,
+  ownerCodeWarning: '이 코드를 보낸 Slack 계정이 주인이 됩니다. 채널에 올리거나 다른 사람에게 전달하지 마세요. 로그아웃하면 쓸 수 없습니다.',
   takeCode: '손님 코드 만들기',
   takeAnotherCode: '새 코드 만들기',
   takingCode: '코드를 만드는 중…',
   codeUntil: (time: string) => `${time}까지 한 번 쓸 수 있습니다. 손님이 보낸 뒤 새로 읽기를 누르면 목록에 나옵니다.`,
   copy: '코드 복사',
-  copied: '초대 코드를 복사했습니다.',
+  copied: '코드를 복사했습니다.',
   copyFailed: '코드를 선택해 직접 복사하세요.',
   hide: '코드 가리기',
   activeGuests: '등록된 손님',
-  codeWarning: '이 코드는 지금만 표시됩니다. 초대할 사람에게만 전달하세요. 새 코드를 만들어도 기존 초대는 유지됩니다.',
+  codeWarning: '코드는 지금만 보입니다. 초대할 사람에게만 전달하세요. 새 코드를 만들어도 기존 초대는 유지됩니다. 서버를 재시작하면 미사용 코드는 모두 사라집니다.',
   workspace: '워크스페이스 ID',
   slackUser: 'Slack 사용자 ID',
   reload: '새로 읽기',
@@ -44,11 +55,12 @@ export const SLACK_GUEST_WORDS = Object.freeze({
 })
 
 /** What the card was doing when a request failed. */
-export type SlackGuestAct = 'read' | 'register' | 'revoke' | 'withdraw' | 'code'
+export type SlackGuestAct = 'read' | 'register' | 'owner-code' | 'revoke' | 'withdraw' | 'code'
 
 const ACT_WORDS: Readonly<Record<SlackGuestAct, string>> = Object.freeze({
   read: '허락한 손님을 읽지 못했습니다',
   register: '주인 인증을 시작하지 못했습니다',
+  'owner-code': '주인 등록 코드를 만들지 못했습니다',
   revoke: '손님 허락을 취소하지 못했습니다',
   withdraw: '초대 코드를 폐기하지 못했습니다',
   code: '손님 코드를 만들지 못했습니다',
@@ -59,6 +71,7 @@ const FORBIDDEN = '현재 이 Keeper에 등록된 Slack 주인만 손님을 관�
 const NOT_FOUND_WORDS: Readonly<Record<SlackGuestAct, string>> = Object.freeze({
   read: '이 Keeper를 찾지 못했습니다.',
   register: '이 Keeper의 Slack 주인 인증 설정을 확인해 주세요.',
+  'owner-code': '이 서버에서는 코드로 주인을 등록할 수 없습니다.',
   revoke: '이 허락은 이미 없습니다. 목록을 다시 읽습니다.',
   withdraw: '이미 사용했거나 만료·폐기된 코드입니다. 손님 목록을 다시 읽습니다.',
   code: '이 Keeper를 찾지 못했습니다.',
@@ -72,6 +85,43 @@ const PATCHES_REFUSED_CODE = 'guest_path_patches_refused'
 const PATCHES_REFUSED =
   '읽지 못한 패치에 이 Keeper의 손님 길이 있을 수 있습니다. 패치베이의 「설정 오류」에 나온 패치를 고친 뒤 다시 해 보세요.'
 
+/** The owner's next read depends on the receipt, never on the wording.
+ * A fresh list can show the resulting state but cannot identify which
+ * reference belongs to an issuance whose answer was lost. */
+export function guestChangeFailure(act: Exclude<SlackGuestAct, 'read'>, error: ApiError) {
+  // Only the issuer can confirm that it stopped before creating the invitation.
+  // A proxy error or an interrupted revocation can follow a committed change.
+  if (act === 'code' && error.kind === 'server' && error.status === 500) {
+    switch (error.code) {
+      case 'guest_path_patch_not_saved':
+        return { reload: false, message: '손님 요청 경로를 준비하지 못해 코드를 발급하지 않았습니다. 서버 관리자에게 패치베이 설정과 서버 로그 확인을 요청하세요.' }
+      case 'guest_invitation_reference_failed':
+        return { reload: false, message: '초대 관리 ID를 만들지 못해 코드를 발급하지 않았습니다. 다시 시도해도 같으면 서버 관리자에게 문의하세요.' }
+    }
+  }
+  const message = slackGuestFailureWords(act, error)
+  if (error.kind === 'forbidden' || error.kind === 'not_found'
+    || error.code === 'slack_owner_installation_changed') {
+    return { message, reload: true }
+  }
+  if (error.code !== SERVER_BOOTING_CODE && error.code !== PATCHES_REFUSED_CODE
+    && (error.kind === 'network' || error.kind === 'timeout' || error.kind === 'decode' || error.kind === 'server')) {
+    switch (act) {
+      case 'code':
+        return { reload: true, message: '코드 발급 결과를 확인하지 못했습니다. 새 코드를 만들기 전에 미사용 초대 목록을 확인하세요. 발급된 코드 원문은 다시 볼 수 없습니다.' }
+      case 'withdraw':
+        return { reload: true, message: '코드 폐기 결과를 확인하지 못했습니다. 미사용 초대와 등록된 손님 목록을 확인하세요.' }
+      case 'revoke':
+        return { reload: true, message: '허락 취소 결과를 확인하지 못했습니다. 손님 목록에서 취소 보류 여부를 확인하세요.' }
+      case 'register':
+      // Taking the owner code again ends the lost one, so there is nothing to look up first.
+      case 'owner-code':
+        break
+    }
+  }
+  return { message, reload: false }
+}
+
 /** One sentence for a failed request of the card, by what the server answered. */
 export function slackGuestFailureWords(act: SlackGuestAct, error: ApiError): string {
   const lead = ACT_WORDS[act]
@@ -80,7 +130,7 @@ export function slackGuestFailureWords(act: SlackGuestAct, error: ApiError): str
     case 'unauthorized':
       return SIGNED_OUT
     case 'forbidden':
-      return act === 'read' || act === 'register'
+      return act === 'read' || act === 'register' || act === 'owner-code'
         ? '이 Keeper를 관리할 권한을 확인해 주세요.'
         : FORBIDDEN
     case 'not_found':
@@ -89,8 +139,8 @@ export function slackGuestFailureWords(act: SlackGuestAct, error: ApiError): str
       return `${lead}: ${error.message}`
     case 'server':
       if (error.code === SERVER_BOOTING_CODE) return error.message
-      if (act === 'register' && (error.code === 'slack_keeper_app_unavailable'
-        || error.code === 'slack_keeper_login_unavailable')) return error.message
+      if ((act === 'register' || act === 'owner-code') && error.code === 'slack_keeper_app_unavailable') return error.message
+      if (act === 'register' && error.code === 'slack_keeper_login_unavailable') return error.message
       if (act === 'code' && error.code === 'slack_owner_installation_changed') return error.message
       if (error.status === 503) return UNAVAILABLE
       return `${lead}: ${error.message}`

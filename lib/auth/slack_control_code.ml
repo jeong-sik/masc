@@ -1,7 +1,8 @@
-type kind = Link | Guest
+type kind = Link | Owner | Guest
 
 let prefix = function
   | Link -> "masc-link-"
+  | Owner -> "masc-owner-"
   | Guest -> "masc-guest-"
 ;;
 
@@ -14,18 +15,23 @@ let is_lower_hex = function
   | _ -> false
 ;;
 
-let contains kind text =
+let all kind text =
   let prefix = prefix kind in
-  let rec search pos =
+  let rec search found pos =
     match String_util.find_substring ~pos text prefix with
-    | None -> false
+    | None -> List.rev found
     | Some start ->
       let first = start + String.length prefix in
-      first <= String.length text - hex_length
-      && (String.for_all is_lower_hex (String.sub text first hex_length) || search first)
+      if first > String.length text - hex_length
+      then List.rev found
+      else if String.for_all is_lower_hex (String.sub text first hex_length)
+      then search (String.sub text start (String.length prefix + hex_length) :: found) (first + hex_length)
+      else search found first
   in
-  search 0
+  search [] 0
 ;;
+
+let contains kind text = not (List.is_empty (all kind text))
 
 type presentation = Alone of kind | Embedded of kind
 
@@ -36,5 +42,7 @@ let presentation text =
     then Some (Alone kind)
     else Some (Embedded kind)
   in
-  match inspect Link with Some _ as code -> code | None -> inspect Guest
+  List.find_map inspect [ Link; Owner; Guest ]
 ;;
+
+let is_control text = List.exists (fun kind -> contains kind text) [ Link; Owner; Guest ]

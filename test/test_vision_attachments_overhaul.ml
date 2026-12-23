@@ -1543,8 +1543,8 @@ let test_image_siblings_come_from_the_catalog () =
     List.exists (String.starts_with ~prefix:(runtime ^ ".")) labels
   in
   check bool "an account without its key makes no image" false (from_runtime "openai_keyless");
-  (* The yes or no question stops at the first target. For a runtime alone, and
-     for one that only the turn runs on, it answers what the list does. *)
+  (* A configured target still makes its diagnostic available when the
+     corresponding account cannot be called. *)
   List.iter
     (fun (runtime : Runtime_instance.t) ->
        let has_target =
@@ -1555,11 +1555,52 @@ let test_image_siblings_come_from_the_catalog () =
          |> List.is_empty
          |> not
        in
-       check bool (runtime.id ^ " alone") has_target
+       let offers_image_generation =
+         has_target || String.equal runtime.id "openai_keyless.gpt-4o"
+       in
+       check bool (runtime.id ^ " alone") offers_image_generation
          (Runtime_agent.has_image_generator_of ~runtimes:[ runtime ] ());
-       check bool (runtime.id ^ " as the active runtime") has_target
+       check bool (runtime.id ^ " as the active runtime") offers_image_generation
          (Runtime_agent.has_image_generator_of ~runtimes:[] ~active_runtime:runtime ()))
     runtimes;
+  with_temp_dir "unavailable-image-generator-" (fun root ->
+    let previous = Runtime.For_testing.snapshot () in
+    let startup = Runtime_startup_state.get () in
+    Fun.protect ~finally:(fun () ->
+      Runtime.For_testing.restore previous;
+      Runtime_startup_state.set startup) @@ fun () ->
+    let config_path = Filename.concat root "runtime.toml" in
+    let config =
+      "[runtime]\ndefault = \"text\"\n\n"
+      ^ provider "text" "openai-compatible-http" "https://text.example.com/v1"
+      ^ chat "text"
+      ^ Printf.sprintf
+          "[providers.openai_keyless]\nprotocol = \"openai-compatible-http\"\n\
+           endpoint = \"https://api.openai.com/v1\"\n\
+           [providers.openai_keyless.credentials]\ntype = \"file\"\npath = %S\n\n"
+          (Filename.concat root "missing-key")
+      ^ chat "openai_keyless"
+    in
+    Fs_compat.save_file config_path config;
+    (* The load of a server that comes up: a strict one refuses the file. *)
+    (match Runtime.init_default_degraded_report ~config_path with
+     | Ok (Runtime.Initialized | Initialized_degraded _) -> ()
+     | Error error -> fail (Runtime.strict_init_error_to_string error));
+    check bool "generation is offered so the caller can get the diagnosis" true
+      (Runtime_agent.has_image_generator ());
+    Eio_main.run @@ fun env ->
+    Eio.Switch.run @@ fun sw ->
+    let result =
+      Keeper_generate_image.handle_with_outcome_for_owner
+        ~base_path:root ~sw ~clock:env#clock ~net:env#net ~owner_name:"painter"
+        ~generate_endpoint:(fun ~sw:_ ~net:_ ~clock:_ ~config:_ ~dialect:_ _ ->
+          fail "an unavailable account must never reach the provider")
+        ~args:(`Assoc [ "prompt", `String "draw a lighthouse" ])
+        ()
+    in
+    check bool "the response identifies the unavailable image account" true
+      (String_util.contains_substring result.raw_output "No account that makes images can be called:"
+       && String_util.contains_substring result.raw_output "openai_keyless"));
   let url_path = option (pair string string) in
   check url_path "a bare OpenAI origin keeps /v1 in the image URL"
     (Some ("/v1/images/generations", "openai_images_v1"))

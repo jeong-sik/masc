@@ -343,17 +343,12 @@ val vision_reader_candidates :
     ({!Runtime.runtimes_and_media}). *)
 
 val vision_readers_not_callable : unit -> (string * string) list
-(** The runtimes {!vision_reader_candidates} leaves out because nothing can call
-    their account, each with why. *)
+(** The runtimes the file declares that read images and that
+    {!vision_reader_candidates} leaves out because nothing can call their
+    account ({!Runtime.declared_runtimes_and_media}), each with why. *)
 
 val not_callable_text : (string * string) list -> string
 (** Those runtimes and why, on one line. *)
-
-val accounts_left_out : unit -> (string * string) list
-(** The accounts nothing can call that no order, assignment, job or seat in use
-    names, each with why. The table has no runtime of theirs, so whether one of
-    their models reads or makes images is not known here: an answer that found
-    nobody to do it names them and says no more. *)
 
 type image_generator_target =
   | Runtime_in_turn of
@@ -409,17 +404,21 @@ val image_generators_not_callable :
   ?requested_runtime_id:string ->
   unit ->
   (string * string) list
-(** The targets {!image_generator_candidates} leaves out because nothing can
-    call their account, each by its label with why. *)
+(** The targets of the runtimes the file declares that
+    {!image_generator_candidates} leaves out because nothing can call their
+    account ({!Runtime.declared_runtimes_and_media}), each by its label with
+    why. *)
 
 val has_image_generator_of :
   runtimes:Runtime_instance.t list -> ?active_runtime:Runtime_instance.t -> unit -> bool
-(** Whether {!image_generator_candidates_of} without a requested id has a
-    target. It stops at the first target it finds, and looks at every runtime's
-    own image output before any catalog sibling. *)
+(** Whether this surface has a configured image target, including targets
+    whose account cannot currently be called. The handler reports the account
+    fault when it has no callable target. It looks at direct image output before
+    catalog siblings. *)
 
 val has_image_generator : ?active_runtime:Runtime_instance.t -> unit -> bool
-(** {!has_image_generator_of} over the loaded runtime state. *)
+(** {!has_image_generator_of} over the runtimes the file declares
+    ({!Runtime.declared_runtimes_and_media}). *)
 
 val media_walk :
   candidates:Runtime_instance.t list ->

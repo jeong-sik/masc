@@ -16,7 +16,11 @@ let reference_path pending = pending.path
 let retain pending = pending.retained <- true
 let remove_uncommitted pending =
   if not pending.retained then
-    try Unix.unlink pending.path with Unix.Unix_error (Unix.ENOENT, _, _) -> ()
+    try Unix.unlink pending.path with
+    | Unix.Unix_error (Unix.ENOENT, _, _) -> ()
+    | Unix.Unix_error (error, _, _) ->
+      Log.Runtime.warn "an API key file that no account uses could not be removed: %s"
+        (Unix.error_message error)
 let valid_secret secret = Option.is_some (Runtime_api_key_file.key_of_string secret)
 let save ~secret () =
   let secret = String.trim secret in

@@ -95,10 +95,10 @@ let validate_user_input_metadata metadata =
 (* The caller's metadata is stamped here, where the durable User message is
    born, and never added or removed afterwards: replay prefixes compare the
    whole message. *)
-let append_user_input agent ~metadata ~execution_store user_blocks =
+let append_user_input agent ~metadata ~execution_store content =
   let user_msg =
     { origin = Llm_provider.Types.Conversation;  role = User
-    ; content = sanitize_user_input_blocks user_blocks
+    ; content
     ; name = None
     ; tool_call_id = None
     ; metadata
@@ -111,26 +111,24 @@ let append_user_input agent ~metadata ~execution_store user_blocks =
       prior)
   in
   let execution_store = Option.map (fun store ->
-      Agent_execution_runner.bind_input store ~index:(List.length prior) user_msg)
+      Agent_execution_runner.bind_input store ~prior user_msg)
       execution_store in
-  user_msg.content, execution_store
+  content, execution_store
+;;
+
+(* [None] for a call that resumes no run. *)
+let verify_resumed (agent : Agent_types.t) execution_store ~supplied =
+  Option.bind execution_store (fun store ->
+    Agent_execution_runner.verify_resumed_input store ~messages:agent.state.messages ~supplied)
 ;;
 
 let prepare agent ~metadata ~execution_store user_blocks =
-  match Option.bind execution_store Agent_execution_runner.resume_locator with
-  | None -> Ok (append_user_input agent ~metadata ~execution_store user_blocks)
-  | Some locator ->
-    let input = sanitize_user_input_blocks user_blocks in
-    let open Result_syntax in
-    let+ () = Execution_agent_scope.verify_input (Agent_execution_runner.locator_scope locator)
-        ~messages:agent.state.messages ~supplied:(Some input) in
-    input, execution_store
+  let input = sanitize_user_input_blocks user_blocks in
+  match verify_resumed agent execution_store ~supplied:(Some input) with
+  | None -> Ok (append_user_input agent ~metadata ~execution_store input)
+  | Some verified -> Result.map (fun () -> input, execution_store) verified
 ;;
 
-let verify_continuation (agent : Agent_types.t) execution_store =
-  match Option.bind execution_store Agent_execution_runner.resume_locator with
-  | None -> Ok ()
-  | Some locator ->
-    Execution_agent_scope.verify_input (Agent_execution_runner.locator_scope locator)
-      ~messages:agent.state.messages ~supplied:None
+let verify_continuation agent execution_store =
+  Option.value (verify_resumed agent execution_store ~supplied:None) ~default:(Ok ())
 ;;

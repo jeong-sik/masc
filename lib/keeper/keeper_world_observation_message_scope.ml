@@ -185,19 +185,13 @@ let is_current_user_input current_input (m : Keeper_chat_store.chat_message) =
   | None, _ | Some _, None -> false
 ;;
 
-let recent_direct_conversation_of_messages
-      ?current_input
-      ?(limit = default_recent_direct_limit)
-      (messages : Keeper_chat_store.chat_message list)
-  : recent_direct_line list
-  =
-  messages
-  |> List.filter (fun (m : Keeper_chat_store.chat_message) ->
-    is_conversation_row m
-    && not (is_current_user_input current_input m)
-    && not (m.mentions <> []
-            && Option.equal Surface_ref.equal m.surface (Some Surface_ref.Broadcast)))
-  |> List.filter_map (fun (m : Keeper_chat_store.chat_message) ->
+let recent_direct_line ?current_input (m : Keeper_chat_store.chat_message) =
+  if not (is_conversation_row m)
+     || is_current_user_input current_input m
+     || (m.mentions <> []
+         && Option.equal Surface_ref.equal m.surface (Some Surface_ref.Broadcast))
+  then None
+  else (
     let content = preview_text m.content in
     if content = "" then None
     else
@@ -232,21 +226,41 @@ let recent_direct_conversation_of_messages
                ; content = name
                })
       | Keeper_chat_store.Role.System | Keeper_chat_store.Role.Request_failure -> None)
-  |> List_util.take_last limit
+;;
+
+let recent_direct_conversation_of_messages
+      ?current_input
+      ?(limit = default_recent_direct_limit)
+      messages
+  =
+  List.filter_map (recent_direct_line ?current_input) messages |> List_util.take_last limit
 ;;
 
 let collect_recent_direct_conversation
       ?current_input
-      ?limit
+      ?(limit = default_recent_direct_limit)
       ~(config : Workspace.config)
       ~(meta : keeper_meta)
       ()
-  : recent_direct_line list
   =
-  (* Select direct conversation before the limit. A burst of addressed copies
-     or passive rows must not displace the last exchange. *)
-  Keeper_chat_store.load_all ~base_dir:config.base_path ~keeper_name:meta.name
-  |> recent_direct_conversation_of_messages ?current_input ?limit
+  (* Only a row that is a direct line counts towards the limit. A burst of
+     addressed copies or passive rows must not displace the last exchange. *)
+  let take (wanted, lines) ~at:(_ : int) row =
+    if wanted <= 0
+    then Private_jsonl_scan.Stop lines
+    else (
+      match recent_direct_line ?current_input row with
+      | None -> Private_jsonl_scan.Continue (wanted, lines)
+      | Some line -> Private_jsonl_scan.Continue (wanted - 1, line :: lines))
+  in
+  match Keeper_chat_store.open_transcript ~base_dir:config.base_path ~keeper_name:meta.name with
+  | Ok None -> []
+  | Ok (Some transcript) ->
+    (match Keeper_chat_store.fold_back transcript ~init:(limit, []) ~f:take with
+     | Ok (Reached_end (_, lines) | Stopped lines) -> lines
+     (* The dropped read is reported, and the turn goes on without the lines. *)
+     | Error (_ : string) -> [])
+  | Error (_ : string) -> []
 ;;
 
 (* A user line's writer is on its row. The Keeper's own lines and tool names
@@ -377,59 +391,304 @@ let lane_of ~target_ids (m : Keeper_chat_store.chat_message) : pending_kind opti
   else None
 ;;
 
-let pending_rows_of_index
-      ?ack_id
-      ~(targets : string list)
-      (index : Keeper_chat_observation_index.t)
-  : (Keeper_chat_store.chat_message * pending_message) list
-  =
-  let target_ids = Keeper_lane_mentions.target_ids_of targets in
-  Keeper_chat_observation_index.pending_users ?ack_id index
-  |> List.filter_map (fun (m : Keeper_chat_store.chat_message) ->
-    lane_of ~target_ids m
-    |> Option.map (fun kind ->
-      ( m
-      , { message_id = m.id
-        ; speaker = speaker_display m
-        ; content = m.content
-        ; kind
-        ; skipped_before = 0
-        } )))
+(* ── The look back ─────────────────────────────────────────────────────
+   A wake asks two things of the transcript: which lines it still owes an
+   answer, and what the newest fleet rows are. *)
+
+module Turn_refs = Set.Make (String)
+
+module Delivery_keys = Set.Make (struct
+    type t = Keeper_chat_delivery_identity.delivery_key
+
+    let compare = Keeper_chat_delivery_identity.delivery_key_compare
+  end)
+
+(* An utterance answers a delivery only when it actually spoke. Checkpoint and
+   defer boundaries persist an empty-content assistant row as the carrier for
+   the typed status block, and a reasoning-only reply leaves no text either;
+   counting those rows as answers dropped the user message they followed
+   without it ever reaching a turn (2026-09-10 drain investigation). An audio
+   reply speaks without text, and a media-only reply (empty content carrying
+   Image/Attach/Voice blocks) is a delivered answer — the stream handler
+   completes those as Delivered, so excluding them would park their delivery
+   pending forever. [Status] blocks are the carrier itself, and [Thinking] /
+   [Trace] blocks are observability, not user-facing answer content. *)
+let block_is_answer_content = function
+  | Keeper_chat_blocks.Status _ | Keeper_chat_blocks.Thinking _ | Keeper_chat_blocks.Trace _ ->
+    false
+  | Keeper_chat_blocks.Text _ | Keeper_chat_blocks.Heading _
+  | Keeper_chat_blocks.Unordered_list _ | Keeper_chat_blocks.Callout _
+  | Keeper_chat_blocks.Table _ | Keeper_chat_blocks.Code _
+  | Keeper_chat_blocks.Mermaid _ | Keeper_chat_blocks.Chart _ | Keeper_chat_blocks.Svg _
+  | Keeper_chat_blocks.Voice _ | Keeper_chat_blocks.Attach _
+  | Keeper_chat_blocks.Image _ | Keeper_chat_blocks.Link _ ->
+    true
 ;;
 
-let pending_messages_of_index ?ack_id ~targets index =
-  List.map snd (pending_rows_of_index ?ack_id ~targets index)
+let utterance_spoke (message : Keeper_chat_store.chat_message) =
+  String.trim message.content <> ""
+  || Option.is_some message.audio
+  || Option.fold ~none:false ~some:(List.exists block_is_answer_content) message.blocks
+;;
+
+(* The lines owed an answer, oldest first, and what the rows after them
+   answered. A line is written before its answer, so going back the answer
+   comes first. *)
+type owed =
+  { answered_turns : Turn_refs.t
+  ; answered_deliveries : Delivery_keys.t
+  ; lines : (Keeper_chat_store.chat_message * pending_message) list
+  }
+
+let nothing_owed =
+  { answered_turns = Turn_refs.empty; answered_deliveries = Delivery_keys.empty; lines = [] }
+;;
+
+let turn_of (row : Keeper_chat_store.chat_message) =
+  Option.map Ids.Turn_ref.to_string row.turn_ref
+;;
+
+let delivery_of (row : Keeper_chat_store.chat_message) =
+  Option.map
+    (fun (provenance : Keeper_chat_delivery_identity.delivery_provenance) ->
+      provenance.delivery_key)
+    row.delivery_provenance
+;;
+
+let was_answered owed row =
+  let among mem set = Option.fold ~none:false ~some:(fun key -> mem key set) in
+  among Turn_refs.mem owed.answered_turns (turn_of row)
+  || among Delivery_keys.mem owed.answered_deliveries (delivery_of row)
+;;
+
+let add_answer owed row =
+  let with_key add set = Option.fold ~none:set ~some:(fun key -> add key set) in
+  { owed with
+    answered_turns = with_key Turn_refs.add owed.answered_turns (turn_of row)
+  ; answered_deliveries = with_key Delivery_keys.add owed.answered_deliveries (delivery_of row)
+  }
+;;
+
+let owed_with_earlier ~target_ids owed (row : Keeper_chat_store.chat_message) =
+  match row.role with
+  | Keeper_chat_store.Role.Assistant ->
+    if utterance_spoke row then add_answer owed row else owed
+  | Keeper_chat_store.Role.User ->
+    (match lane_of ~target_ids row with
+     | Some kind when not (was_answered owed row) ->
+       let message =
+         { message_id = row.id
+         ; speaker = speaker_display row
+         ; content = row.content
+         ; kind
+         ; skipped_before = 0
+         }
+       in
+       { owed with lines = (row, message) :: owed.lines }
+     | Some (Mention | Scope) | None -> owed)
+  | Keeper_chat_store.Role.Tool | Keeper_chat_store.Role.System
+  | Keeper_chat_store.Role.Request_failure -> owed
+;;
+
+(* A row that names nobody is in a lane or in none whoever reads it, so the
+   fleet layer asks [lane_of] with no target, and a change of this Keeper's
+   aliases never turns a message addressed to somebody else into standing fleet
+   context. *)
+let fleet_row (row : Keeper_chat_store.chat_message) =
+  let on_a_fleet_surface =
+    match row.surface with
+    | Some (Surface_ref.Agent | Surface_ref.Broadcast) -> true
+    | Some
+        ( Surface_ref.Dashboard _ | Surface_ref.Discord _ | Surface_ref.Slack _
+        | Surface_ref.Webhook _ | Surface_ref.Gate _ )
+    | None -> false
+  in
+  if row.role = Keeper_chat_store.Role.User
+     && on_a_fleet_surface
+     && row.mentions = []
+     && Option.is_none (lane_of ~target_ids:[] row)
+  then
+    Some
+      { fleet_message_id = row.id
+      ; fleet_speaker = speaker_display row
+      ; fleet_content = row.content
+      }
+  else None
+;;
+
+type look =
+  { owed : owed
+  ; acknowledged : bool  (** The acknowledged row was reached; no line before it is owed. *)
+  ; fleet : fleet_message list  (** Oldest first. *)
+  ; fleet_wanted : int
+  }
+
+(* One row further back. A question is open while its answer may still be in
+   this row or before it, down to the place an earlier look answered it from.
+   The look ends where neither is. *)
+let look_further ?ack_id ~target_ids ~lines_from ~fleet_from look ~at
+      (row : Keeper_chat_store.chat_message) =
+  let lines_open = at >= lines_from && not look.acknowledged in
+  let acknowledged =
+    look.acknowledged || (lines_open && Option.equal String.equal ack_id (Some row.id))
+  in
+  let lines_open = lines_open && not acknowledged in
+  let fleet_open = at >= fleet_from && look.fleet_wanted > 0 in
+  let look = { look with acknowledged } in
+  if not (lines_open || fleet_open)
+  then Private_jsonl_scan.Stop look
+  else (
+    match row.disposition with
+    (* The transcript owns both rows of a fork exchange, a half-written one
+       included. They ask nothing of the parent, answer none of its lines and
+       are no news of the fleet. *)
+    | Keeper_chat_store.Fork_exchange -> Private_jsonl_scan.Continue look
+    | Keeper_chat_store.Conversation | Keeper_chat_store.Passive_row
+    | Keeper_chat_store.Reaction_row _ ->
+      let owed = if lines_open then owed_with_earlier ~target_ids look.owed row else look.owed in
+      let fleet, fleet_wanted =
+        match if fleet_open then fleet_row row else None with
+        | None -> look.fleet, look.fleet_wanted
+        | Some message -> message :: look.fleet, look.fleet_wanted - 1
+      in
+      Private_jsonl_scan.Continue { look with owed; fleet; fleet_wanted })
+;;
+
+let looked_at_nothing ~fleet_limit =
+  { owed = nothing_owed; acknowledged = false; fleet = []; fleet_wanted = fleet_limit }
+;;
+
+(* Over rows a caller holds, in file order. *)
+let look_over ?ack_id ~targets ~fleet_limit messages =
+  let target_ids = Keeper_lane_mentions.target_ids_of targets in
+  let rec back look = function
+    | [] -> look
+    | row :: earlier ->
+      (match look_further ?ack_id ~target_ids ~lines_from:0 ~fleet_from:0 look ~at:0 row with
+       | Private_jsonl_scan.Continue look -> back look earlier
+       | Private_jsonl_scan.Stop look -> look)
+  in
+  back (looked_at_nothing ~fleet_limit) (List.rev messages)
 ;;
 
 let pending_messages_of_messages ?ack_id ~targets messages =
-  pending_messages_of_index ?ack_id ~targets
-    (Keeper_chat_observation_index.of_messages messages)
+  List.map snd (look_over ?ack_id ~targets ~fleet_limit:0 messages).owed.lines
 ;;
 
-let fleet_messages_of_index ~limit ~targets index =
-  let target_ids = Keeper_lane_mentions.target_ids_of targets in
-  let rec take remaining acc = function
-    | [] -> acc
-    | _ when remaining <= 0 -> acc
-    | (message : Keeper_chat_store.chat_message) :: rest ->
-      (match lane_of ~target_ids message with
-       | Some (Mention | Scope) -> take remaining acc rest
-       | None ->
-         take (remaining - 1)
-           ({ fleet_message_id = message.id
-            ; fleet_speaker = speaker_display message
-            ; fleet_content = message.content
-            }
-            :: acc)
-           rest)
-  in
-  (* Candidates are newest first; prepending selected rows restores append order.
-     The current targets are applied before the limit, independent of ack. *)
-  take limit [] (Keeper_chat_observation_index.fleet_candidates_rev index)
+let fleet_messages_of_messages ~limit messages =
+  (look_over ~targets:[] ~fleet_limit:limit messages).fleet
 ;;
 
-let fleet_messages_of_messages ~limit ~targets messages =
-  fleet_messages_of_index ~limit ~targets (Keeper_chat_observation_index.of_messages messages)
+(* What a look found of the rows up to [transcript.rows_end]. Rows are only
+   added after them, so it stays what those rows say, but for the lines that a
+   later row answers. The next look starts from it: a Keeper that has
+   acknowledged nothing would otherwise read its whole transcript on each wake,
+   and on 2026-12-23 the ten newest fleet rows of the six largest reached 9 to
+   13 MB back. *)
+type found =
+  { transcript : Keeper_chat_store.transcript
+  ; ack_id : string option
+  ; target_ids : Keeper_identity.Keeper_id.t list
+  ; lines : (Keeper_chat_store.chat_message * pending_message) list
+      (** Owed after the row [ack_id] names. Oldest first. *)
+  ; fleet_limit : int
+  ; fleet : fleet_message list  (** Oldest first. *)
+  }
+
+(* The lines behind the last one with this id. *)
+let rec behind id = function
+  | [] -> None
+  | ((row : Keeper_chat_store.chat_message), _) :: later ->
+    (match behind id later with
+     | Some _ as lines -> lines
+     | None -> if String.equal row.id id then Some later else None)
+;;
+
+(* The lines [found] has for a look that asks after [ack_id]. A wake
+   acknowledges the last line it was shown, so the row is the one asked after
+   then, or one of the lines. *)
+let lines_after found ~ack_id ~target_ids =
+  if not (List.equal Keeper_identity.Keeper_id.equal found.target_ids target_ids)
+  then None
+  else if Option.equal String.equal found.ack_id ack_id
+  then Some found.lines
+  else Option.bind ack_id (fun id -> behind id found.lines)
+;;
+
+module Paths = Map.Make (String)
+
+let remembered : found Paths.t Atomic.t = Atomic.make Paths.empty
+
+let rec update_remembered change =
+  let before = Atomic.get remembered in
+  if not (Atomic.compare_and_set remembered before (change before)) then update_remembered change
+;;
+
+let remember found = update_remembered (Paths.add found.transcript.path found)
+let forget path = update_remembered (Paths.remove path)
+
+let look_back ?ack_id ~targets ~fleet_limit ~base_dir ~keeper_name () =
+  let open Result.Syntax in
+  let* transcript = Keeper_chat_store.open_transcript ~base_dir ~keeper_name in
+  match transcript with
+  | None -> Ok None
+  | Some transcript ->
+    let target_ids = Keeper_lane_mentions.target_ids_of targets in
+    let earlier =
+      match Paths.find_opt transcript.path (Atomic.get remembered) with
+      | Some found when Keeper_chat_store.continues transcript ~earlier:found.transcript ->
+        Some found
+      | Some _ | None -> None
+    in
+    let earlier_lines = Option.bind earlier (lines_after ~ack_id ~target_ids) in
+    let earlier_fleet =
+      Option.bind earlier (fun found ->
+        if fleet_limit <= found.fleet_limit then Some found.fleet else None)
+    in
+    let looked_through =
+      Option.fold ~none:0 ~some:(fun found -> found.transcript.rows_end) earlier
+    in
+    let after known = if Option.is_some known then looked_through else 0 in
+    let lines_from = after earlier_lines and fleet_from = after earlier_fleet in
+    let+ look =
+      Keeper_chat_store.fold_back transcript
+        ~from:(Int.min lines_from fleet_from)
+        ~init:(looked_at_nothing ~fleet_limit)
+        ~f:(look_further ?ack_id ~target_ids ~lines_from ~fleet_from)
+    in
+    let look : look =
+      match look with
+      | Private_jsonl_scan.Reached_end look | Private_jsonl_scan.Stopped look -> look
+    in
+    let still_owed =
+      if look.acknowledged
+      then []
+      else
+        Option.value ~default:[] earlier_lines
+        |> List.filter (fun (row, _) -> not (was_answered look.owed row))
+    in
+    let fleet = Option.value ~default:[] earlier_fleet @ look.fleet in
+    Some
+      { transcript
+      ; ack_id
+      ; target_ids
+      ; lines = still_owed @ look.owed.lines
+      ; fleet_limit
+      ; fleet = List.drop (Int.max 0 (List.length fleet - fleet_limit)) fleet
+      }
+;;
+
+let owes ~base_dir ~(meta : keeper_meta) ~message_id =
+  look_back
+    ?ack_id:meta.runtime.message_scope_ack_id
+    ~targets:(message_feed_targets meta)
+    ~fleet_limit:0
+    ~base_dir
+    ~keeper_name:meta.name
+    ()
+  |> Result.map (fun found ->
+    Option.fold ~none:[] ~some:(fun found -> found.lines) found
+    |> List.exists (fun (_, message) -> String.equal message.message_id message_id))
 ;;
 
 (* Nobody else's message opens a turn on a person's Runtime
@@ -465,17 +724,24 @@ let collect_message_scope_and_fleet
       ~(fleet_limit : int)
   : pending_message list * fleet_message list
   =
-  let index =
-    Keeper_chat_store.load_observation ~base_dir:config.base_path ~keeper_name:meta.name
+  let pending, fleet =
+    match
+      look_back
+        ?ack_id:meta.runtime.message_scope_ack_id
+        ~targets:(message_feed_targets meta)
+        ~fleet_limit
+        ~base_dir:config.base_path
+        ~keeper_name:meta.name
+        ()
+    with
+    | Ok None -> [], []
+    | Ok (Some found) ->
+      remember found;
+      found.lines, found.fleet
+    (* The dropped read is reported, and the wake goes on with what else it
+       sees. Nothing was acknowledged, so the next one reads the lines. *)
+    | Error (_ : string) -> [], []
   in
-  let targets = message_feed_targets meta in
-  let pending =
-    pending_rows_of_index
-      ?ack_id:meta.runtime.message_scope_ack_id
-      ~targets
-      index
-  in
-  let fleet = fleet_messages_of_index ~limit:fleet_limit ~targets index in
   if Keeper_person_wake.owned_by_a_person ~keeper_name:meta.name
   then
     ( others_as_context ~limit:fleet_limit pending

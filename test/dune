@@ -3091,6 +3091,7 @@
  (deps (alias runtest-test_keeper_checkpoint_smoke)))
 (include stanzas/test_keeper_checkpoint_read_once.inc)
 (include stanzas/test_keeper_checkpoint_tail_save.inc)
+(include stanzas/test_keeper_turn_start_tail.inc)
 
 (include stanzas/test_keeper_context_isolation.inc)
 
@@ -4282,6 +4283,8 @@
 (include stanzas/test_keeper_addon_subscriptions.inc)
 (include stanzas/test_keeper_oauth_identity.inc)
 (include stanzas/test_keeper_rest_surface.inc)
+(include stanzas/test_keeper_call_subject.inc)
+(include stanzas/test_connector_turns.inc)
 
 (include stanzas/test_keeper_oauth_pending_cross_context.inc)
 

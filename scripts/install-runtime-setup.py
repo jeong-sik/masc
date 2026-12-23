@@ -701,7 +701,6 @@ class ModelStep:
         self.told = set()
         # The services picked from the list, whose programs may need a sign-in.
         self.by_hand = set()
-        self.look()
 
     def models(self, command, request=None, waiting=None, on_answer=None):
         answers = []
@@ -731,8 +730,8 @@ class ModelStep:
         self.services = {row['service']: row for row in self.found['services']}
         self.accounts = {row['name']: row for row in self.found['accounts']}
 
-    def look_again(self):
-        """Look once more after something went wrong. False when the reader leaves it for later."""
+    def looked(self):
+        """Look, again as long as that fails and the reader asks for it. False when they leave it for later."""
         while True:
             try:
                 self.look()
@@ -917,15 +916,19 @@ class ModelStep:
         self.save([rows[index - first].take() for index in marked] + from_list)
         return True
 
+    def not_here(self, service):
+        """Why an official client cannot answer with a login of this computer."""
+        if service['installed'] is False:
+            return service['label'] + ' is not installed here'
+        return 'MASC found no login of ' + service['label'] + ' here'
+
     def say_who_is_left_out(self):
         """Name the accounts a new workspace came with that no row offers. A save takes away what is not chosen."""
         here = {row['account'] for row in self.found['found']}
         self.told = {account for account in self.first_accounts() if account not in here}
         for account in sorted(self.told):
-            row = self.accounts[account]
-            label, installed = terminal_text(row['label']), self.services[row['service']]['installed']
-            why = label + ' is not installed here' if installed is False else 'MASC found no login of ' + label + ' here'
-            print(why + ', so it is left out unless you choose it.', file=sys.stderr)
+            why = self.not_here(self.services[self.accounts[account]['service']])
+            print(terminal_text(why) + ', so it is left out unless you choose it.', file=sys.stderr)
 
     def title(self, marked):
         if self.answers:
@@ -998,8 +1001,17 @@ class ModelStep:
                 raise Refused(service['label'] + ' has several models. Choose one with masc setup in a terminal.')
             return self.local_model(*models[0])
         account = self.account_of(name)
-        way = {'variable': service['variable']} if service['by'] == 'KEY' else {'own_login': True}
-        return self.suggested(service, None if account else way, account)
+        if service['by'] == 'KEY':
+            return self.suggested(service, None if account else {'variable': service['variable']}, account)
+        if account is None or account in self.first_accounts():
+            # Nobody gave the service a login yet, so it takes the one of this computer.
+            logins = [row for row in self.found['found'] if row['service'] == name]
+            if logins:
+                return self.account_row(logins[0]).take()
+            if service['installed'] is False or service['signedIn'] is False:
+                raise Refused(self.not_here(service)
+                              + '. Sign in to it first, or choose it with masc setup in a terminal.')
+        return self.suggested(service, None if account else {'own_login': True}, account)
 
     # --- Saving and asking
 
@@ -1063,16 +1075,21 @@ class ModelStep:
     def answered(self):
         """Ask, and say whom Keepers call now. Whether one of them can work."""
         self.ask()
-        working = [account for account in self.first_calls() if self.works(account)]
-        if working:
-            print('Keepers call: ' + terminal_text(', then '.join(self.names(working))), file=sys.stderr)
+        called = list(self.first_calls())
+        silent = [account for account in called if not self.works(account)]
+        works = len(silent) < len(called)
+        if works:
+            print('Keepers call: ' + terminal_text(', then '.join(self.names(called))), file=sys.stderr)
+            if silent:
+                print(terminal_text(' and '.join(self.names(silent))) + (' is' if len(silent) == 1 else ' are')
+                      + ' still in that order, without an answer yet.', file=sys.stderr)
             undone = [JOBS.get(job['name'], 'do ' + job['name']) for job in self.found['jobs']
                       if job['followsDefault'] and job['lacks'] == 'ABLE_ACCOUNT']
             if undone:
                 print(terminal_text(' and '.join(self.names(self.first_calls())) + ' cannot ' + ', or '.join(undone)
                                     + '. Claude Code or an API model can.'), file=sys.stderr)
             print('Change this any time on the Models screen.', file=sys.stderr)
-        return bool(working)
+        return works
 
     def question(self, accounts):
         if not accounts:
@@ -1138,6 +1155,8 @@ def connect_models(binary, base_path, port, ask_first=False):
     """
     print('\n' + MODEL_STEP, file=sys.stderr)
     step = ModelStep(binary, base_path, port)
+    if not step.looked():
+        return False
     chosen = ask_first and not step.undecided()
     while True:
         try:
@@ -1150,14 +1169,17 @@ def connect_models(binary, base_path, port, ask_first=False):
             chosen = False
             step.absent |= refused.absent()
             print(paint('✗ ' + terminal_text(refused), 'fail'), file=sys.stderr)
-            if not step.look_again():
+            if not step.looked():
                 return False
 
 
 def connect_service(binary, base_path, port, name):
     """Connect one service without a screen, and ask it. The exit status of `masc setup --connect`."""
     step = ModelStep(binary, base_path, port)
-    step.save([step.at_hand(name)])
+    step.look()
+    choice = step.at_hand(name)
+    step.say_who_is_left_out()
+    step.save([choice])
     # Set for an installation that reaches no model.
     if os.environ.get('MASC_INSTALL_NO_PING') == '1' or step.answered():
         return 0

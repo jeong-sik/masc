@@ -35,6 +35,7 @@ import urllib.error
 import urllib.request
 
 from audio_files import AudioStamp, read_voice_safe, stat_voice_safe
+from fed_program import run_fed
 from local_voice import synthesize_local
 from models import (
     DIALOGUE_FIRST_AUDIO_TIMEOUT_SECONDS,
@@ -816,10 +817,7 @@ class VoiceSynthesizer:
         if self.masc_port:
             cmd.extend(["--port", str(self.masc_port)])
         try:
-            proc = subprocess.run(
-                cmd,
-                input=words.encode("utf-8"), capture_output=True, timeout=30, check=False,
-            )
+            proc = run_fed(cmd, words.encode("utf-8"), timeout=30)
             if proc.returncode != 0 or not proc.stdout or len(proc.stdout) > MAX_MP3_BYTES:
                 self._runtime_cooldown_until = time.time() + 60.0
                 return False
@@ -877,9 +875,7 @@ class VoiceSynthesizer:
         if self.dialogue_model == DialogueModel.SUPERTONIC and not spot_kind:
             cmd.extend(["--threads", "2"])
         try:
-            proc = subprocess.run(
-                cmd, input=words.encode("utf-8"), capture_output=True, timeout=local_timeout, check=False
-            )
+            proc = run_fed(cmd, words.encode("utf-8"), timeout=local_timeout)
             if proc.returncode != 0 or not proc.stdout:
                 LOG.warning("Supertonic %s exited %d: %s", style, proc.returncode, _stderr_tail(proc.stderr))
                 return False
@@ -954,10 +950,7 @@ class VoiceSynthesizer:
                         return False
                     voice_args = ["-v", name]
                 # Security: ALWAYS feed words via stdin (`-f -`), never as positional argv.
-                proc = subprocess.run(
-                    [say_bin, *voice_args, "-o", str(aiff_path), "-f", "-"],
-                    input=words, text=True, capture_output=True, timeout=30, check=False,
-                )
+                proc = run_fed([say_bin, *voice_args, "-o", str(aiff_path), "-f", "-"], words.encode("utf-8"), timeout=30)
                 if proc.returncode != 0 or not aiff_path.is_file():
                     return False
                 if spot_kind:

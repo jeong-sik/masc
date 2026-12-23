@@ -244,6 +244,7 @@ Definition partition_legal (previous next : partition_kind)
   | PK_Completed, _ => false
   | PK_Failed, PK_Settled => true
   | PK_Failed, _ => false
+  | PK_Blocked, PK_Ready => true
   | PK_Blocked, _ => false
   | PK_Settled, _ => false
   end.
@@ -256,12 +257,14 @@ Proof.
   intros [] [] [] [] []; reflexivity.
 Qed.
 
-Theorem partition_blocked_absorbing :
+(** Only the recovery of a starting worker moves a Blocked root, to Ready. *)
+Theorem partition_blocked_only_returns_to_ready :
   forall next next_progress progress_ok completion_ok fail_ok,
     partition_legal PK_Blocked next next_progress progress_ok completion_ok
-      fail_ok = false.
+      fail_ok = true <->
+    next = PK_Ready.
 Proof.
-  intros [] [] [] [] []; reflexivity.
+  intros [] [] [] [] []; simpl; split; congruence.
 Qed.
 
 Theorem partition_completed_only_settles :

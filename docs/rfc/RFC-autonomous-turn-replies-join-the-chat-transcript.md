@@ -212,7 +212,7 @@ related: ["native-keeper-chat-clients", "discord-server-binding-and-passive-read
 - 대가: 답 행과 실패 행도 도구 행처럼 페이지 자리를 차지한다. code-reviewer 의 끝 4 MiB 는 하루 약 356행이다. 답 행이 하루 최대 572행 붙으면 100행 페이지가 덮는 기간은 약 6.7시간에서 약 2.6시간으로 준다. 이 계산에는 실패 행이 빠져 있다. 모델은 `has_more`·`next_cursor` 로 더 읽는다.
 - lane 으로 먼저 거른 뒤 한도를 적용하는 변경은 도구 행에도 걸린 지금 동작이라 이 RFC 에 넣지 않는다(6장).
 
-**대기 메시지.** `load_observation` 색인은 말이 있는 assistant 행의 `turn_ref` 와 배달 키를 "답함"으로 센다(`keeper_chat_observation_index.ml:75-122`). 대기 목록은 user 행만 보고, 같은 `turn_ref` 나 같은 배달 키의 user 행이 있을 때만 지워진다. 자율 턴 답 행은 `Autonomous_turn` 키이고 그 `turn_ref` 를 가진 user 행이 없으므로 사람의 대기 메시지를 지우지 않는다. 1층 시험으로 고정한다.
+**대기 메시지.** 깨어난 Keeper 는 대화 기록을 끝에서부터 읽고, 말이 있는 assistant 행의 `turn_ref` 와 배달 키를 "답함"으로 센다(`keeper_world_observation_message_scope.ml` 의 `owed_with_earlier`). 대기 목록은 user 행만 보고, 같은 `turn_ref` 나 같은 배달 키의 user 행이 있을 때만 지워진다. 자율 턴 답 행은 `Autonomous_turn` 키이고 그 `turn_ref` 를 가진 user 행이 없으므로 사람의 대기 메시지를 지우지 않는다. 1층 시험으로 고정한다.
 
 **Librarian.** `librarian_unit_content.ml` 의 `keep_chat_row` 에서 같은 판정을 역할 분기 앞에 적용한다. 그래야 assistant 답과 `Request_failure` 가 모두 빠진다. `is_chat_only_provenance` 로 들어오는 기존 자율 도구 행은 계속 읽는다. 같은 답은 내부 기록 조각으로 이미 들어온다.
 

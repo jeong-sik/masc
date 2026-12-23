@@ -657,6 +657,11 @@ val runtimes_and_media : unit -> t list * Runtime_schema.media_overrides
 (** Atomically consistent snapshot of configured runtimes plus optional
     [\[runtime.media\]] overrides. *)
 
+val declared_runtimes_and_media : unit -> t list * Runtime_schema.media_overrides
+(** {!runtimes_and_media}, with the runtimes this server goes without because
+    nothing can call their account. It is for saying why nobody does what the
+    file declares; {!Runtime_credential_state.why_not_callable} has the reason. *)
+
 val runtime_id_for_keeper : string -> string option
 (** [runtime_id_for_keeper keeper_name] is the route [keeper_name] is assigned.
     In single-user mode it reads [\[runtime.assignments\]] (runtime.toml SSOT) —

@@ -154,7 +154,7 @@ let with_installation f =
             (if String.equal keeper operator_keeper then "A0OPERATOR" else "A0PERSON")))
           ~engine_name:(get (Authz_types.Engine_name.of_string keeper))
           ~guard:(fun _ ~at_ms:_ -> Ok ())
-          ~draw:(fun () -> "owner-link") (proof account))
+          ~draw:(fun () -> "owner-link") (Slack_account.of_id_token (proof account)))
       in
       check bool "registered with the verified app" true (Result.is_ok registration)
     in
@@ -966,7 +966,7 @@ let a_queued_operation_cannot_cross_registrations () =
       let registration = get (Authz_slack_link.register_owner t.zone ~person:t.admin_user_id
         ~engine_name:(get (Authz_types.Engine_name.of_string keeper))
         ~app_id:(get (Authz_types.Slack_app_id.of_string app_id))
-        ~guard:(fun _ ~at_ms:_ -> Ok ()) ~draw:(fun () -> "owner-link") (proof account)) in
+        ~guard:(fun _ ~at_ms:_ -> Ok ()) ~draw:(fun () -> "owner-link") (Slack_account.of_id_token (proof account))) in
       check bool "same owner reauthenticates" true (Result.is_ok registration)
     in
     install "A0OPERATOR";
@@ -1028,7 +1028,7 @@ let operator_slack_turn_rechecks_owner () =
         ~app_id:(get (Authz_types.Slack_app_id.of_string "A0OPERATOR"))
         ~engine_name:(get (Authz_types.Engine_name.of_string operator_keeper))
         ~guard:(fun _ ~at_ms:_ -> Ok ())
-        ~draw:(fun () -> "another-link") (proof "U0ALSOADMIN"))))
+        ~draw:(fun () -> "another-link") (Slack_account.of_id_token (proof "U0ALSOADMIN")))))
 ;;
 
 let unlink_admin (t : F.t) =
@@ -1251,6 +1251,23 @@ let a_wake_with_a_slack_route_opens_the_operator_keeper_s_turn () =
 let reconnecting_the_owner_leaves_old_invitations_closed () =
   with_installation (fun t ->
     let guest fixture = code (decide fixture ~keeper:operator_keeper "U0STRANGER") in
+    let live = Runtime_account_access.Multi_account_zone t.zone in
+    let keeper = operator_keeper and sender_team_id = Some team and sender_user_id = "U0ADMIN1" in
+    let owner_route () =
+      let _, registration = A.decide_presser_with_registration live ~keeper ~sender_team_id ~sender_user_id in
+      dm_route t keeper sender_user_id, registration
+    in
+    let check_route label allowed (route, registration) =
+      check string (label ^ " queued turn") (if allowed then "fleet" else "refused")
+        (turn_owner ~route keeper);
+      check bool (label ^ " approval question") allowed
+        (A.may_post_approval live ~keeper ~app_workspace:(Some team) route);
+      let press = A.decide_saved_presser live ~keeper ~sender_team_id ~sender_user_id ~registration in
+      check string (label ^ " saved question registration") (if allowed then "linked_and_allowed" else "wrong_installation")
+        (code press.decision)
+    in
+    let queued = owner_route () in
+    check_route "original registration" true queued;
     grant t ~author:t.admin_user_id ~keeper:operator_keeper (person_subject "U0STRANGER");
     check string "redeemed before unlink" "guest" (guest t);
     unlink_admin t;
@@ -1259,9 +1276,11 @@ let reconnecting_the_owner_leaves_old_invitations_closed () =
         ~app_id:(get (Authz_types.Slack_app_id.of_string "A0OPERATOR"))
         ~engine_name:(get (Authz_types.Engine_name.of_string operator_keeper))
         ~guard:(fun _ ~at_ms:_ -> Ok ())
-        ~draw:(fun () -> "reconnected-owner") (proof "U0ADMIN1"))
+        ~draw:(fun () -> "reconnected-owner") (Slack_account.of_id_token (proof "U0ADMIN1")))
     in
     check bool "the same owner can reauthenticate" true (Result.is_ok owner);
+    check_route "previous registration after relinking" false queued;
+    check_route "same app and accounts, new registration" true (owner_route ());
     let zone =
       get (Authz_zone.open_at_start ~changes:None ~now_ms:t.now_ms
         ~log_path:t.log_path ~store_path:t.store_path)

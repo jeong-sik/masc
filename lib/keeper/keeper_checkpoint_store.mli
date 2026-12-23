@@ -303,8 +303,8 @@ val load_agent_core_history_file :
     without saved history; they are told apart because the first save of the
     second replaces the old file. Every other failed read is not a start: the
     saved history was not seen and may still be there. *)
-type turn_history =
-  | Saved_history of Agent_core.Checkpoint.t
+type 'history turn_history =
+  | Saved_history of 'history
   | No_saved_history
   | Saved_history_superseded of { expected : int; got : int }
 
@@ -313,8 +313,8 @@ type turn_history =
     ({!Keeper_context_core.load_context_from_checkpoint_classified}) and the
     next-request forecast decide through it. *)
 val turn_history_of_load :
-  (Agent_core.Checkpoint.t, checkpoint_load_error) result ->
-  (turn_history, checkpoint_load_error) result
+  ('history, checkpoint_load_error) result ->
+  ('history turn_history, checkpoint_load_error) result
 
 (** Load the canonical AGENT_CORE checkpoint for [session_id]. One read path
     for Eio and non-Eio contexts: the owned-file read distinguishes an absent

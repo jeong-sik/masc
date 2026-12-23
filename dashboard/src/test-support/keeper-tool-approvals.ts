@@ -22,7 +22,7 @@ export function keeperToolApprovalWait(overrides: KeeperToolApprovalWaitFields =
   return {
     approvalId: 'ap-1',
     toolCallId: 'tc-1',
-    keeper: 'keeper-1',
+    keeperName: 'keeper-1',
     tool: 'tool',
     args: '{}',
     question: '',

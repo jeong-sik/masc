@@ -3,7 +3,6 @@ import { ChevronLeft, ChevronRight, Clock3, Server, UserRound, Users } from 'luc
 import { html } from '../../lib/html'
 import { KeeperBadge } from '../../components/keeper-badge'
 import { newestFirst, rowKeeper, type TimelineRow } from './connector-timeline-model'
-import { useTimelinePlayback } from './connector-timeline-playback'
 import { displayZone } from './connector-timeline-facets'
 import './connector-timeline-columns.css'
 
@@ -122,24 +121,21 @@ function elapsedLabel(seconds: number) {
   return [days && days + '일', hours && hours + '시간', minutes && minutes + '분', rest && rest + '초'].filter(Boolean).join(' ')
 }
 
-export function TimelineColumns({ rows, all, mode, scale, accounts, render, mark, more, selection, workKey, revealThrough, onKeeper, onProvider }: {
+export function TimelineColumns({ rows, all, mode, scale, accounts, render, mark, more, selection, revealThrough, onKeeper, onProvider }: {
   rows: readonly TimelineRow[]
   all: readonly TimelineRow[]
   mode: ColumnMode
   scale: TimeScale
   accounts?: TimelineAccounts
-  render: (row: TimelineRow, playing: boolean) => ReactNode
+  render: (row: TimelineRow) => ReactNode
   mark: (id: string, label: string) => ReactNode
   more: ReactNode
   selection: object
-  workKey?: string | null
   revealThrough: (index: number) => void
   onKeeper: (name: string) => void
   onProvider: (id: string) => void
 }) {
   const scroll = useRef<HTMLDivElement>(null)
-  const scope = useMemo(() => workKey ? { workKey, mode, scale, selection } : null, [workKey, mode, scale, selection])
-  const { current, controls } = useTimelinePlayback(rows, scope, scroll, accounts?.personal)
   const latest = useMemo(() => all.reduce<TimelineRow | undefined>((prior, row) =>
     row.instant && (!prior || newestFirst(row, prior) < 0) ? row : prior, undefined), [all])
   const previous = useRef<{ mode: ColumnMode; selection: object; ids: string[] } | null>(null)
@@ -212,17 +208,16 @@ export function TimelineColumns({ rows, all, mode, scale, accounts, render, mark
   }, [selection, mode, scale])
   return html`
     <div className="ct-comparison">
-      <div className="ct-column-info" data-playing=${!!current}>
+      <div className="ct-column-info">
         <span><${Clock3} size=${14} aria-hidden="true" />${displayZone} · ${columns.length}열 · ${rows.length.toLocaleString()}${all.length > rows.length ? ' / ' + all.length.toLocaleString() : ''}건</span>
         <span>${mode === 'runtime' ? '현재 런타임에 연결된 계정 기준' : '같은 시간대의 활동을 나란히 표시합니다.'}</span>
-        ${controls}
-        ${!current && !(edge.left && edge.right) && html`<div>
+        ${!(edge.left && edge.right) && html`<div>
           <button type="button" disabled=${edge.left} aria-label="이전 열" onClick=${() => step(-1)}><${ChevronLeft} size=${15} /></button>
           <button type="button" disabled=${edge.right} aria-label="다음 열" onClick=${() => step(1)}><${ChevronRight} size=${15} /></button>
         </div>`}
       </div>
       <div className="ct-column-scroll" ref=${scroll} role="region" aria-label="시간대별 활동 비교" tabIndex=${0}>
-        <div className="ct-grid" inert=${!!current} style=${{ '--ct-cols': columns.length }}>
+        <div className="ct-grid" style=${{ '--ct-cols': columns.length }}>
           <div className="ct-grid-row ct-grid-head">
             <span className="ct-axis">시각</span>
             ${columns.map(col => html`<div key=${col.id} className="ct-column-head" data-provider=${col.provider}>
@@ -249,8 +244,7 @@ export function TimelineColumns({ rows, all, mode, scale, accounts, render, mark
             const gap = tick.start !== null && previous?.start != null
               ? Math.abs(tick.start - previous.start) / 1000 - intervals[scale] : 0
             const dayChanged = tick.day !== previous?.day
-            const marker = current ?? latest
-            const marked = marker && Array.from(tick.cells.values()).some(items => items.includes(marker))
+            const marked = latest && Array.from(tick.cells.values()).some(items => items.includes(latest))
             const paired = tick.cells.size > 1 && Array.from(tick.cells.values()).every(items =>
               items.length === 1 && items[0]?.flow === 'decision' && items[0].outcome === 'waiting')
             return html`<div key=${tick.wall + '/' + tick.offset} className="ct-tick">
@@ -265,12 +259,12 @@ export function TimelineColumns({ rows, all, mode, scale, accounts, render, mark
                   ${dated ? clock.format(tick.wall!) : '—'}
                   ${showOffsets && dated && html`<br /><small>${offsetLabel(tick.offset!)}</small>`}
                   ${partial && i === ticks.length - 1 && html`<br /><small title="더 보기로 같은 시간대의 나머지 기록을 확인하세요.">일부 표시</small>`}
-                  ${marked && html`<i key=${marker.id} aria-hidden="true"></i>`}
+                  ${marked && html`<i key=${latest.id} aria-hidden="true"></i>`}
                 </span>
                 ${Array.from(tick.cells, ([position, items]) => html`<div key=${columns[position - 2]!.id}
                   className="ct-cell" data-lane=${position} role="group" aria-label=${columns[position - 2]!.label}
                   style=${{ gridColumn: position }}>
-                  ${items.map(row => render(row, current === row))}
+                  ${items.map(row => render(row))}
                 </div>`)}
               </div>
             </div>`

@@ -35,7 +35,7 @@ export function isDashboardGateQueueRead(url: string): boolean {
 export function gqlKeeperAsk(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
     askId: 'ask-1',
-    keeper: 'sangsu',
+    keeperName: 'sangsu',
     askedAt: 1_796_960_000,
     context: null,
     returnsTo: 'KEEPER',
@@ -103,7 +103,7 @@ export function gqlKeeperAskFromRest(raw: Record<string, unknown>): Record<strin
 
   return {
     askId: typeof raw.ask_id === 'string' ? raw.ask_id : '',
-    keeper: typeof raw.keeper === 'string' ? raw.keeper : '',
+    keeperName: typeof raw.keeper === 'string' ? raw.keeper : '',
     askedAt,
     context: typeof raw.context === 'string' ? raw.context : null,
     questions,

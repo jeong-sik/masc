@@ -16,6 +16,7 @@ type node_type =
   | Repository_node
   | Published_artifact_node
   | Keeper_node
+  | Keeper_turn_node
 [@@deriving enumerate]
 
 let type_name = function
@@ -36,6 +37,7 @@ let type_name = function
   | Repository_node -> "Repository"
   | Published_artifact_node -> "PublishedArtifact"
   | Keeper_node -> "Keeper"
+  | Keeper_turn_node -> "KeeperTurn"
 
 module Keeper_group_ref = struct
   type t =
@@ -71,6 +73,7 @@ type board =
 type keeper_ask = { keeper_name : string; ask_id : string }
 type lane_addon_ask = { declaration_id : string; ask_id : string }
 type lane_addon = Ask of lane_addon_ask
+type keeper_turn = { keeper_name : string; turn_ref : Ids.Turn_ref.t }
 
 type node_ref =
   | Goal of string
@@ -88,6 +91,7 @@ type node_ref =
   | Repository of string
   | Published_artifact of string
   | Keeper of Keeper_id.Keeper_name.t
+  | Keeper_turn of keeper_turn
 
 let type_of_ref = function
   | Goal _ -> Goal_node
@@ -107,6 +111,7 @@ let type_of_ref = function
   | Repository _ -> Repository_node
   | Published_artifact _ -> Published_artifact_node
   | Keeper _ -> Keeper_node
+  | Keeper_turn _ -> Keeper_turn_node
 
 (* A field of two columns. Each column is written as one RFC 3986 path segment,
    which holds no ['/'], so the ['/'] between them is the only one. *)
@@ -141,6 +146,8 @@ let field_of_ref = function
   | Lane_addon (Ask { declaration_id; ask_id }) ->
       field_of_columns declaration_id ask_id
   | Keeper name -> Keeper_id.Keeper_name.to_string name
+  | Keeper_turn { keeper_name; turn_ref } ->
+      field_of_columns keeper_name (Ids.Turn_ref.to_string turn_ref)
 
 let separator = ':'
 
@@ -191,6 +198,11 @@ let ref_of_field node_type field =
   | Keeper_node ->
       Option.map (fun name -> Keeper name)
         (Result.to_option (Keeper_id.Keeper_name.of_string field))
+  | Keeper_turn_node ->
+      Option.bind (columns_of_field field) (fun (keeper_name, turn_ref) ->
+          Option.map
+            (fun turn_ref -> Keeper_turn { keeper_name; turn_ref })
+            (Ids.Turn_ref.of_string turn_ref))
 
 let node_type_of_name name =
   List.find_opt

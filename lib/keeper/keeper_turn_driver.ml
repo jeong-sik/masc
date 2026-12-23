@@ -2482,11 +2482,14 @@ let observe_native_attempt ?on_request_observation binding run ~on_model_retry ~
       | Missing_runtime _ -> None in
     observe (Keeper_direct_native_continuation.unreported_request_evidence
       ~binding ~dispatch ~checkpoint_owner)) on_request_evidence;
-  let effect_disposition = match binding, effect_disposition with
-    | Some binding, Keeper_provider_attempt_effect.No_effect_observed ->
+  (* Only a failure asks what the attempt left behind: the next step rests on
+     it, and the answer can take a read of the whole history. *)
+  let effect_disposition = match result, binding, effect_disposition with
+    | Error _, Some binding, Keeper_provider_attempt_effect.No_effect_observed ->
       Keeper_direct_native_continuation.binding_effect_observation ~binding
-    | None, _
-    | Some _, (Keeper_provider_attempt_effect.Effect_attempted
+    | Ok _, _, _
+    | Error _, None, _
+    | Error _, Some _, (Keeper_provider_attempt_effect.Effect_attempted
               | Keeper_provider_attempt_effect.Observation_unavailable) -> effect_disposition in
   (result, checkpoint, effect_disposition, dispatch), observed_at, !quota_reset_at
 ;;
@@ -4052,6 +4055,7 @@ let run_named
         in
         provider_returned_at := Some
           (Keeper_official_client_attempt.result_time ~now:Unix.gettimeofday acp_attempt);
+        quota_reset_at := acp_attempt.quota_reset_at;
         Option.iter (fun consume -> consume ()) on_deferred_runtime_consumed;
         let acp_result =
           Result.bind acp_attempt.result (fun run_result ->

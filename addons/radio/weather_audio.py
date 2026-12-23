@@ -13,6 +13,7 @@ import time
 import subprocess
 import tempfile
 
+from fed_program import run_fed
 from models import read_private_file
 from spot_mix import probe_audio_duration
 from station_breaks import StationClip, Rotation
@@ -33,11 +34,11 @@ class ObservationAudio:
 
 
 def _encode(ffmpeg: str, source: bytes) -> bytes:
-    result = subprocess.run([
+    result = run_fed([
         ffmpeg, "-nostdin", "-v", "error", "-i", "-", "-vn", "-ar", "44100", "-ac", "1",
         "-b:a", "96k", "-reservoir", "0", "-write_xing", "0", "-id3v2_version", "0",
         "-map_metadata", "-1", "-f", "mp3", "-",
-    ], input=source, capture_output=True, check=True, timeout=30)
+    ], source, check=True, timeout=30)
     if not result.stdout:
         raise ValueError("No national voice")
     return result.stdout

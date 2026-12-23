@@ -206,12 +206,38 @@ let claude (error : Runtime_claude_code.error) : 'rejection Outcome.unanswered =
   | Turn_failed _ | Stopped_by_host _ | Process_exited _ | Unhandled_exception _ | Timeout _ ->
     Silent Lost
 
+(* JSON-RPC's own refusals: the host did not run the request, so nothing was
+   generated. *)
+let acp_request_not_run code =
+  match Runtime_acp_client.jsonrpc_code_of_int code with
+  | Jsonrpc_parse_error | Jsonrpc_invalid_request | Jsonrpc_method_not_found
+  | Jsonrpc_invalid_params -> true
+  | Jsonrpc_internal_error | Jsonrpc_server_error _ | Jsonrpc_http_status _
+  | Jsonrpc_other_code _ -> false
+
+(* The signal comes from the typed fields of the host's error, never from its
+   message. *)
+let acp_refusal ~(overflow : Outcome.size_fact) (signal : Llm_provider.Retry.signal_refusal)
+  : 'rejection Outcome.unanswered
+  =
+  match signal with
+  | Signal_context_overflow _ -> Refused (Sized overflow)
+  | Signal_request_body_too_large _ -> Refused (Sized Input_too_large)
+  | Signal_hard_quota _ | Signal_rate_limited _ | Signal_provider_unavailable _ -> Silent Busy
+  | Signal_auth_error _ | Signal_authorization_error _ -> Silent Unavailable
+
 let acp (error : Runtime_acp_client.error) : 'rejection Outcome.unanswered =
   match error with
   | Message_over_client_limit _ -> Refused (Sized Input_too_large)
+  | Rpc_error { code; refusal = Some signal; _ } when acp_request_not_run code ->
+    acp_refusal ~overflow:Input_too_large signal
+  (* The error of a turn the host ran does not say whether the answer had
+     begun, so its overflow is not read as one before generation. *)
+  | Rpc_error { refusal = Some signal; _ } | Host_turn_failed { refusal = Some signal; _ } ->
+    acp_refusal ~overflow:Window_reached signal
   | Invalid_config _ | Login_missing | Spawn_refused _ -> Silent Unavailable
-  | Protocol_error _ | Rpc_error _ | Host_turn_failed _ | Timeout _ | Process_exited _
-  | Client_closed -> Silent Lost
+  | Rpc_error { refusal = None; _ } | Host_turn_failed { refusal = None; _ }
+  | Protocol_error _ | Timeout _ | Process_exited _ | Client_closed -> Silent Lost
 
 let client (bodies : 'rejection bodies) (failure : Fusion_official_client.failure)
   : 'rejection Outcome.unanswered

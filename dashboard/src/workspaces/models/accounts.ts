@@ -4,23 +4,28 @@ import { useState } from 'react'
 import { html } from '../../lib/html'
 import { areRanked, type ModelService } from './model-types'
 import { useModels } from './models-view'
+import { useNoteSpot } from './save-note'
 import { ServiceCard } from './service-card'
 import { counted, say } from './words'
 
 const isOff = (service: ModelService): boolean => service.accounts.every((account) => !account.enabled)
 
 export function Accounts() {
-  const { stored } = useModels()
+  const { shown } = useModels()
+  const noteSpot = useNoteSpot()
   const [all, setAll] = useState(false)
-  const off = stored.services.filter(isOff)
+  // A service that has to say that a change was not saved stays in sight.
+  const speaks = ({ name, accounts }: ModelService) =>
+    noteSpot === `service ${name}` || accounts.some((account) => noteSpot === `account ${account.name}`)
+  const off = shown.services.filter((service) => isOff(service) && !speaks(service))
   return html`
     <section className="mdl-services" aria-labelledby="mdl-accounts-title">
       <header className="mdl-section-head">
         <h2 id="mdl-accounts-title">${say('계정', 'Accounts')}</h2>
-        ${stored.services.some(areRanked) && html`<p className="mdl-hint">${say('위에 있는 계정부터 씁니다.', 'The one on top is used first.')}</p>`}
+        ${shown.services.some(areRanked) && html`<p className="mdl-hint">${say('위에 있는 계정부터 씁니다.', 'The one on top is used first.')}</p>`}
       </header>
       <div className="mdl-service-list">
-        ${stored.services.filter((service) => !off.includes(service)).map((service) => html`<${ServiceCard} key=${service.name} service=${service} />`)}
+        ${shown.services.filter((service) => !off.includes(service)).map((service) => html`<${ServiceCard} key=${service.name} service=${service} />`)}
         ${all && off.map((service) => html`<${ServiceCard} key=${service.name} service=${service} />`)}
       </div>
       ${off.length > 0 && html`

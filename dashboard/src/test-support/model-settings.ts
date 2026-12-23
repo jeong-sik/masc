@@ -1,4 +1,7 @@
-import type { ModelAccount, ModelCall, ModelKeeper, ModelOrder, ModelService, ModelSettings, ModelStep } from '../workspaces/models/model-types'
+import type {
+  ModelAccount, ModelCall, ModelJob, ModelKeeper, ModelOffer, ModelOrder, ModelService, ModelSettings, ModelStep,
+} from '../workspaces/models/model-types'
+import type { ModelsView } from '../workspaces/models/models-view'
 
 /** Model settings for tests. The names are made up. */
 
@@ -25,6 +28,10 @@ export function makeOrder(name: string, steps: readonly ModelStep[], over: Parti
   }
 }
 
+export function makeJob(name: string, steps: readonly ModelStep[], over: Partial<ModelJob> = {}): ModelJob {
+  return { name, required: false, enabled: true, maxOutputTokens: null, followsDefault: false, steps, lacks: null, answersNow: null, resumesAt: null, ...over }
+}
+
 export function makeAccount(name: string, place: number | null, over: Partial<ModelAccount> = {}): ModelAccount {
   return {
     name,
@@ -42,8 +49,12 @@ export function makeAccount(name: string, place: number | null, over: Partial<Mo
   }
 }
 
+export function makeOffer(model: string, over: Partial<ModelOffer> = {}): ModelOffer {
+  return { model, window: 200_000, efforts: ['low', 'high'], thinkingSwitch: false, takesTools: true, takesImages: null, makesImages: null, described: false, ...over }
+}
+
 export function makeService(name: string, accounts: readonly ModelAccount[], over: Partial<ModelService> = {}): ModelService {
-  return { name, label: name, kind: 'CLIENT', start: 'FIRST', accounts, undecided: false, ...over }
+  return { name, label: name, kind: 'CLIENT', start: 'FIRST', accounts, undecided: false, offers: [], unknownModelEfforts: null, ...over }
 }
 
 export function makeKeeper(name: string, order: string | null, over: Partial<ModelKeeper> = {}): ModelKeeper {
@@ -77,5 +88,28 @@ export function makeSettings(over: Partial<ModelSettings> = {}): ModelSettings {
     jobs: [],
     media: [],
     ...over,
+  }
+}
+
+/** Three steps with a value of each kind, for tests of what a change keeps. */
+export const sol = makeStep('codex', 'sol', { effort: 'medium', ownAccounts: ['b', 'a'], request: [{ key: 'seed', valueJson: '7' }] })
+export const opus = makeStep('claude', 'opus', { effort: 'high' })
+export const glm = makeStep('glm', 'glm', { request: [{ key: 'temperature', valueJson: '0.2' }] })
+
+/** Two orders with those steps, a service whose accounts are in order, and a Keeper on each order. */
+export function makeExample(over: Partial<ModelSettings> = {}): ModelSettings {
+  return makeSettings({
+    orders: [makeOrder('main', [sol, opus, glm]), makeOrder('review', [opus])],
+    services: [makeService('codex', [makeAccount('a', 0), makeAccount('b', 1), makeAccount('c', null)])],
+    keepers: [makeKeeper('planner', 'main', { followsDefault: true }), makeKeeper('reviewer', 'review')],
+    ...over,
+  })
+}
+
+/** What the parts of the screen draw from, for one part drawn by itself. */
+export function makeView(stored: ModelSettings, over: Partial<ModelsView> = {}): ModelsView {
+  return {
+    stored, shown: stored, now: 0, mayChange: true, isBehind: false, isBlocked: false, canChange: true, isUnheard: false, change: () => true,
+    onNavigate: () => {}, ...over,
   }
 }

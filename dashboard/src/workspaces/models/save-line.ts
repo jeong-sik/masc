@@ -1,0 +1,272 @@
+/**
+ * The line every change of the Models screen goes out on. One thing is out at a time, and only what is saved stays on
+ * the screen.
+ *
+ * - While a change is out it is drawn, and nothing else can be changed.
+ * - When the settings moved on (409) they are read again. While the parts the change writes hold what they held, it is
+ *   sent again. When somebody changed them, the person decides.
+ * - When no answer comes the settings are read again, and they say whether it was saved. While they cannot be read either,
+ *   nobody knows, and the change stays out until they are.
+ *
+ * It outlives the screen: a change that is out when the screen closes is still saved, and one that was not says so when
+ * the screen opens again.
+ */
+
+import { signal, type ReadonlySignal } from '@preact/signals-react'
+import type { BilingualCopy } from '../../lib/copy'
+import type { Change } from './changes'
+import { partsOf, type Edit } from './edit'
+import type { ModelSettings } from './model-types'
+import { heldBy, holdSame, spotOf, type Held, type Part } from './parts'
+import type { Refusal } from './refusals'
+import type { LineServer, UndoChanges } from './save'
+
+export type Outcome =
+  | { readonly kind: 'saved' }
+  /**
+   * `sent` is the settings as they would have been. The refusals number the steps by them. It is `null` where the screen
+   * has not seen them: they are in a file, or in what takes a save back.
+   */
+  | { readonly kind: 'refused'; readonly refusals: readonly Refusal[]; readonly sent: ModelSettings | null }
+  /** Somebody else changed the same part, which now holds `held`. */
+  | { readonly kind: 'overtaken'; readonly held: Held }
+  /** What it changes is not there any more. */
+  | { readonly kind: 'gone' }
+  /**
+   * It is not in the settings. `held` is what its parts had when it was sent and no answer came: it can still arrive, and
+   * a step would then be added twice.
+   */
+  | { readonly kind: 'failed'; readonly message: string; readonly held?: Held }
+
+export type NotSaved = Exclude<Outcome, { readonly kind: 'saved' }>
+
+/** What is out. */
+export type Out =
+  /**
+   * `on` is the revision it was sent on: settings of another one have it already. It is `null` until it is sent.
+   * `isUnheard` when no answer came and the settings cannot be read, so that nobody knows whether it is saved.
+   */
+  | { readonly kind: 'change'; readonly edit: Edit; readonly on: string | null; readonly isUnheard: boolean }
+  | { readonly kind: 'take_back'; readonly isUnheard: boolean }
+  | { readonly kind: 'read_file' }
+
+export interface Unsaved {
+  readonly edit: Edit
+  readonly why: NotSaved
+}
+
+/** What a save did to the parts it wrote, and what the server gave for taking it back. */
+interface Saved {
+  readonly warnings: readonly string[]
+  /** Empty when there is no way back. */
+  readonly changes: UndoChanges
+  readonly before: Held
+  readonly after: Held
+}
+
+/** The last save. */
+export interface Undo extends Saved {
+  readonly id: number
+  readonly says: BilingualCopy
+  readonly parts: readonly Part[]
+  /** What became of taking it back, `null` until somebody does. */
+  readonly outcome: Outcome | null
+}
+
+/** `saved` is `null` when the settings held it already, and nothing was sent. */
+type Written = NotSaved | { readonly kind: 'saved'; readonly saved: Saved | null }
+
+/** What is sent on some settings, how they look with it, and what its parts hold then. */
+interface Writing {
+  readonly changes: readonly Change[] | UndoChanges
+  /** `null` where the screen cannot draw it. */
+  readonly drawn: ModelSettings | null
+  readonly wanted: Held
+}
+
+export interface SaveLine {
+  readonly now: ReadonlySignal<Out | null>
+  readonly undo: ReadonlySignal<Undo | null>
+  /** The last change that was not saved, when no form says so itself. It is over when what it was about is changed again, or something else is saved. */
+  readonly unsaved: ReadonlySignal<Unsaved | null>
+  /**
+   * `isHeard` says whether the form it was made in is still open when the answer comes, and `last` is what that form was
+   * told of the save before.
+   */
+  save(edit: Edit, isHeard?: () => boolean, last?: NotSaved | null): Promise<Outcome>
+  takeBack(): Promise<Outcome>
+  /** Takes in a settings file that was changed outside MASC. */
+  readFile(): Promise<Outcome>
+  dismissUndo(): void
+  dismissUnsaved(): void
+  clear(): void
+}
+
+const failed = (message = ''): Extract<Outcome, { readonly kind: 'failed' }> => ({ kind: 'failed', message })
+
+/** What the parts have to hold for a change to be sent once more: what they held when the person was told, or pressed. */
+function groundsOf(last: Outcome | null | undefined): readonly Held[] {
+  return (last?.kind === 'overtaken' || last?.kind === 'failed') && last.held ? [last.held] : []
+}
+
+const isFileChanged = ({ changedRevision }: ModelSettings): boolean => typeof changedRevision === 'string'
+
+export const isUnheard = (out: Out | null): boolean => out !== null && out.kind !== 'read_file' && out.isUnheard
+
+/** The settings as the screen shows them: with the change that is out, until they have it themselves or nobody knows of it. */
+export function withOut(settings: ModelSettings, out: Out | null): ModelSettings {
+  if (out?.kind !== 'change' || out.isUnheard || (out.on !== null && out.on !== settings.revision)) return settings
+  return out.edit.draw(settings) ?? settings
+}
+
+export function createSaveLine(server: LineServer): SaveLine {
+  const now = signal<Out | null>(null)
+  const undo = signal<Undo | null>(null)
+  const unsaved = signal<Unsaved | null>(null)
+  let lastId = 0
+  /** Goes up when a session ends. What was out then is nobody's any more. */
+  let session = 0
+
+  async function alone(out: Out, act: (isOver: () => boolean) => Promise<Written>, settle: (written: Written) => void): Promise<Written> {
+    if (now.peek() !== null) return failed()
+    const mine = session
+    const isOver = () => mine !== session
+    now.value = out
+    const written = await act(isOver).catch((error: unknown) => failed(error instanceof Error ? error.message : String(error)))
+    if (isOver()) return written
+    settle(written)
+    now.value = null
+    return written
+  }
+
+  /**
+   * The settings after a save that nobody answered. While they cannot be read, the change stays out: a person who is told
+   * that it failed would make it again.
+   */
+  async function readBack(isOver: () => boolean): Promise<{ readonly read: ModelSettings; readonly wasUnheard: boolean }> {
+    const next = server.nextRead()
+    const read = await server.reread()
+    if (read !== null) return { read, wasUnheard: false }
+    const out = now.peek()
+    if (!isOver() && out !== null && out.kind !== 'read_file') now.value = { ...out, isUnheard: true }
+    return { read: await next, wasUnheard: true }
+  }
+
+  /** The parts have to hold one of `grounds` for this to be sent. A part that is not named there may hold anything. */
+  async function write(
+    isOver: () => boolean, parts: readonly Part[], grounds: readonly Held[], draw: (settings: ModelSettings) => Writing | null,
+  ): Promise<Written> {
+    let settings = await server.stored()
+    let expected = grounds
+    for (;;) {
+      if (settings === null || isOver()) return failed()
+      const writing = draw(settings)
+      if (writing === null) return { kind: 'gone' }
+      const { changes, drawn, wanted } = writing
+      const before = heldBy(parts, settings)
+      if (holdSame(wanted, before)) return { kind: 'saved', saved: null }
+      if (!expected.some((ground) => holdSame(ground, before))) return { kind: 'overtaken', held: before }
+      expected = [before]
+      if (isFileChanged(settings)) return failed()
+      const out = now.peek()
+      if (out?.kind === 'change') now.value = { ...out, on: settings.revision }
+      const answer = await server.save(settings.revision, changes)
+      switch (answer.kind) {
+        case 'saved': {
+          const read = await server.reread()
+          // Settings that moved on once more can hold what somebody else did to the same parts since.
+          const after = read?.revision === answer.revision ? heldBy(parts, read) : wanted
+          return { kind: 'saved', saved: { warnings: answer.warnings, changes: answer.undo, before, after } }
+        }
+        case 'refused':
+          return { kind: 'refused', refusals: answer.refusals, sent: drawn }
+        case 'turned_down':
+          return failed(answer.message)
+        case 'moved_on': {
+          const read = await server.reread()
+          // Sent on the same revision, it would only be answered the same way.
+          if (read?.revision === settings.revision) return failed()
+          settings = read
+          break
+        }
+        case 'failed': {
+          // The answer was lost, not necessarily the save.
+          const { read, wasUnheard } = await readBack(isOver)
+          if (holdSame(wanted, heldBy(parts, read))) return { kind: 'saved', saved: { warnings: [], changes: [], before, after: wanted } }
+          // What went wrong with the connection is over once the settings are read.
+          return { ...failed(wasUnheard ? '' : answer.message), held: before }
+        }
+      }
+    }
+  }
+
+  async function takeInFile(isOver: () => boolean): Promise<Written> {
+    const settings = await server.reread()
+    if (settings === null || isOver()) return failed()
+    if (typeof settings.changedRevision !== 'string') return { kind: 'saved', saved: null }
+    const answer = await server.save(settings.changedRevision, [])
+    const read = await server.reread()
+    switch (answer.kind) {
+      case 'refused':
+        return { kind: 'refused', refusals: answer.refusals, sent: null }
+      // The server cannot use the file, and a sentence is all it says.
+      case 'turned_down':
+        return { kind: 'refused', refusals: [{ code: 'unreadable', message: answer.message }], sent: null }
+      case 'saved':
+      case 'moved_on':
+      case 'failed':
+        return read !== null && !isFileChanged(read) ? { kind: 'saved', saved: null } : failed(answer.kind === 'failed' ? answer.message : '')
+    }
+  }
+
+  return {
+    now,
+    undo,
+    unsaved,
+    save(edit, isHeard = () => false, last = null) {
+      const parts = partsOf(edit)
+      const draw = (settings: ModelSettings): Writing | null => {
+        const drawn = edit.draw(settings)
+        return drawn && { changes: edit.changes(drawn, settings), drawn, wanted: heldBy(parts, drawn) }
+      }
+      const send = (isOver: () => boolean) => {
+        const told = unsaved.peek()
+        const isSame = told !== null && spotOf(told.edit.target) === spotOf(edit.target)
+        if (isSame) unsaved.value = null
+        const grounds = groundsOf(last ?? (isSame ? told.why : null))
+        return write(isOver, parts, grounds.length > 0 ? grounds : [{}], draw)
+      }
+      return alone({ kind: 'change', edit, on: null, isUnheard: false }, send, (written) => {
+        if (written.kind !== 'saved') {
+          if (!isHeard()) unsaved.value = { edit, why: written }
+          return
+        }
+        unsaved.value = null
+        if (written.saved) undo.value = { ...written.saved, id: (lastId += 1), says: edit.says, parts, outcome: null }
+      })
+    },
+    takeBack() {
+      const last = undo.peek()
+      if (last === null) return Promise.resolve(failed())
+      const grounds = [last.after, ...groundsOf(last.outcome)]
+      const draw = (): Writing => ({ changes: last.changes, drawn: null, wanted: last.before })
+      return alone({ kind: 'take_back', isUnheard: false }, (isOver) => write(isOver, last.parts, grounds, draw), (written) => {
+        if (written.kind === 'saved') unsaved.value = null
+        undo.value = { ...last, outcome: written, warnings: written.kind === 'saved' ? written.saved?.warnings ?? [] : [] }
+      })
+    },
+    readFile: () => alone({ kind: 'read_file' }, takeInFile, () => {}),
+    dismissUndo() {
+      undo.value = null
+    },
+    dismissUnsaved() {
+      unsaved.value = null
+    },
+    clear() {
+      session += 1
+      now.value = null
+      undo.value = null
+      unsaved.value = null
+    },
+  }
+}

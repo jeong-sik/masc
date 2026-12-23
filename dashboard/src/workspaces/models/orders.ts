@@ -1,14 +1,16 @@
 /** The orders, the default one first. Those nobody uses are folded away. */
 
 import { useState } from 'react'
-import { NAV_L2_SEGMENT_COPY } from '../../lib/copy'
 import { html } from '../../lib/html'
-import { ROUTE } from '../../routes/paths'
-import { hasNoModel, isInUse, walksAnOrder, type ModelOrder, type ModelSettings } from './model-types'
+import { ShellIcon } from '../../shell/icons'
+import { hasNoModel, isInUse, orderNamed, walksAnOrder, type ModelOrder, type ModelSettings } from './model-types'
 import { useModels } from './models-view'
+import { NewOrder } from './new-order'
 import { OrderCard } from './order-card'
 import { OrderKeepers } from './order-keepers'
-import { counted, say, tokenWords } from './words'
+import { useNoteSpot } from './save-note'
+import { ContextCap } from './window-choice'
+import { counted, say } from './words'
 
 /** The default order is what most people come for, and the spare one is called last. The rest stay as the file has them. */
 function inShownOrder(settings: ModelSettings): readonly ModelOrder[] {
@@ -16,33 +18,23 @@ function inShownOrder(settings: ModelSettings): readonly ModelOrder[] {
   return [...settings.orders].sort((a, b) => rank(a) - rank(b))
 }
 
-function ContextCap() {
-  const { contextCap } = useModels().stored
-  return html`<span className="mdl-quiet tnum">${typeof contextCap === 'number'
-    ? say(`컨텍스트 상한 ${tokenWords(contextCap)}`, `Context limit ${tokenWords(contextCap)}`)
-    : say('컨텍스트 상한 없음', 'No context limit')}</span>`
-}
-
-/** The Keepers on no order: what those that were given a model the old way are changed on, and those that have none. */
+/** The Keepers on no order: those without any model, and those that were given one the old way. */
 function KeepersOnNone() {
-  const { stored, onNavigate } = useModels()
-  const without = stored.keepers.filter(hasNoModel)
-  const outside = stored.keepers.filter((keeper) => !walksAnOrder(keeper) && !hasNoModel(keeper))
-  const screen = NAV_L2_SEGMENT_COPY['model-lanes']
+  const { shown } = useModels()
+  const without = shown.keepers.filter(hasNoModel)
+  const outside = shown.keepers.filter((keeper) => !walksAnOrder(keeper) && !hasNoModel(keeper))
   return html`
     ${without.length > 0 && html`
       <article className="mdl-card" data-testid="models-no-model">
         <header className="mdl-card-head"><h3>${say('모델이 없는 Keeper', 'Keepers without a model')}</h3></header>
+        <p className="mdl-hint">${say('순서로 옮기면 답할 수 있습니다.', 'Move them to an order, and they can answer.')}</p>
         <${OrderKeepers} keepers=${without} jobs=${0} />
       </article>
     `}
     ${outside.length > 0 && html`
       <article className="mdl-card" data-testid="models-no-order">
         <header className="mdl-card-head"><h3>${say('순서를 쓰지 않는 Keeper', 'Keepers on no order')}</h3></header>
-        <p className="mdl-hint">
-          ${say('모델을 순서로 정하지 않았습니다. 지금은 ', 'Their models are not set by an order. For now, change them on the ')}
-          <button type="button" className="mdl-link" onClick=${() => onNavigate(ROUTE.runtimeLanes)}>${say(`「${screen.ko}」 화면`, `“${screen.en}” screen`)}</button>${say('에서 바꿉니다.', '.')}
-        </p>
+        <p className="mdl-hint">${say('순서로 옮기면 누가 답하는지 보이고, 여기서 바꿀 수 있습니다.', 'Move them to an order to see who answers them, and to change it here.')}</p>
         <${OrderKeepers} keepers=${outside} jobs=${0} />
       </article>
     `}
@@ -50,11 +42,49 @@ function KeepersOnNone() {
 }
 
 export function Orders() {
-  const { stored } = useModels()
+  const { stored, shown, mayChange } = useModels()
+  const noteSpot = useNoteSpot()
+  const [adds, setAdds] = useState(stored.orders.length === 0)
+  /** Orders made here stay in sight, though no Keeper is on them yet. So do those somebody has opened something in. */
+  const [kept, setKept] = useState<readonly string[]>([])
+  /** Of the folded ones, those that have something open: folding them would throw away what is written there. */
+  const [held, setHeld] = useState<readonly string[]>([])
+  /** The first name of each order that was renamed here: its card stays the same one, with what is open in it. */
+  const [firstNames, setFirstNames] = useState<ReadonlyMap<string, string>>(new Map())
   const [all, setAll] = useState(false)
-  const orders = inShownOrder(stored)
-  const folded = orders.filter((order) => !isInUse(stored, order))
-  const card = (order: ModelOrder) => html`<${OrderCard} key=${order.name} order=${order} />`
+  const orders = inShownOrder(shown)
+  const firstName = (name: string): string => {
+    const first = firstNames.get(name)
+    return first === undefined || orderNamed(shown, first) ? name : first
+  }
+  const isNew = ({ name }: ModelOrder) => !orderNamed(stored, name) && !orderNamed(stored, firstName(name))
+  // One that is on its way, or has to say that it was not saved, stays in sight too.
+  const isShown = (order: ModelOrder) =>
+    kept.includes(firstName(order.name)) || isInUse(shown, order) || isNew(order) || noteSpot === `order ${order.name}`
+  const folded = orders.filter((order) => !isShown(order))
+  const isMaking = mayChange && adds
+  const card = (order: ModelOrder) => {
+    const first = firstName(order.name)
+    const hold = (isHeld: boolean) => {
+      if (isHeld && isShown(order)) setKept((before) => [...before, first])
+      setHeld((before) => [...before.filter((name) => name !== first), ...(isHeld ? [first] : [])])
+    }
+    return html`<${OrderCard} key=${`order ${first}`} order=${order} onHold=${hold} onRenamed=${(to: string) =>
+      setFirstNames(new Map([...firstNames].filter(([, other]) => other !== first)).set(to, first))} />`
+  }
+  // One list, so that a card which goes from one part of it to the other is still the same card.
+  const cards = [
+    ...orders.filter(isShown).map(card),
+    html`<${KeepersOnNone} key="none" />`,
+    folded.length > 0 && html`
+      <button key="fold" type="button" className="mdl-fold" aria-expanded=${all ? 'true' : 'false'} onClick=${() => setAll(!all)}>
+        ${all
+          ? say('쓰는 Keeper가 없는 순서 접기', 'Hide the orders nobody uses')
+          : say(`쓰는 Keeper가 없는 순서 ${folded.length}개 보기`, `Show ${counted(folded.length, 'order')} nobody uses`)}
+      </button>
+    `,
+    ...folded.filter((order) => all || held.includes(firstName(order.name))).map(card),
+  ]
   return html`
     <section className="mdl-orders" aria-labelledby="mdl-orders-title">
       <header className="mdl-section-head">
@@ -62,18 +92,15 @@ export function Orders() {
         <p className="mdl-hint">${say('1번부터 부릅니다. 안 되면 다음으로 넘어갑니다.', 'Number 1 is called first. If it cannot answer, the next one is.')}</p>
         <span className="mdl-gap" />
         <${ContextCap} />
+        ${mayChange && html`
+          <button type="button" className="btn-ghost btn-sm" data-focus-home aria-expanded=${adds ? 'true' : 'false'} onClick=${() => setAdds(!adds)}>
+            <${ShellIcon} name="plus" size=${13} />${say('새 순서', 'New order')}
+          </button>
+        `}
       </header>
-      ${orders.length === 0 && html`<p className="mdl-hint">${say('아직 순서가 없습니다.', 'There are no orders yet.')}</p>`}
-      ${orders.filter((order) => !folded.includes(order)).map(card)}
-      <${KeepersOnNone} />
-      ${folded.length > 0 && html`
-        <button type="button" className="mdl-fold" aria-expanded=${all ? 'true' : 'false'} onClick=${() => setAll(!all)}>
-          ${all
-            ? say('쓰는 Keeper가 없는 순서 접기', 'Hide the orders nobody uses')
-            : say(`쓰는 Keeper가 없는 순서 ${folded.length}개 보기`, `Show ${counted(folded.length, 'order')} nobody uses`)}
-        </button>
-      `}
-      ${all && folded.map(card)}
+      ${isMaking && html`<${NewOrder} onClose=${() => setAdds(false)} onMade=${(name: string) => setKept([...kept, name])} />`}
+      ${!isMaking && orders.length === 0 && html`<p className="mdl-hint">${say('아직 순서가 없습니다.', 'There are no orders yet.')}</p>`}
+      ${cards}
     </section>
   `
 }

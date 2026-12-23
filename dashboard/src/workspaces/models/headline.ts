@@ -24,7 +24,7 @@ function showMisfit() {
 }
 
 export function Headline() {
-  const { stored, onNavigate } = useModels()
+  const { stored, mayChange, onNavigate } = useModels()
   const halt = haltOf(stored)
   // Of a Keeper that is on no order, the server does not say who answers it.
   const keepers = stored.keepers.filter(walksAnOrder)
@@ -94,8 +94,8 @@ export function Headline() {
         keys === 1 ? 'Give 1 account a key that works.' : `Give ${keys} accounts keys that work.`,
       )}</button>`}
       ${misfits > 0 && html`<button type="button" className="mdl-link" onClick=${showMisfit}>${say(
-        `모델 ${misfits}개는 설정이 맞지 않습니다.`,
-        `The settings of ${counted(misfits, 'model')} do not fit.`,
+        `모델 ${misfits}개는 설정이 맞지 않습니다.${mayChange ? ' 바꾸세요.' : ''}`,
+        `The settings of ${counted(misfits, 'model')} do not fit.${mayChange ? ` Change ${misfits === 1 ? 'it' : 'them'}.` : ''}`,
       )}</button>`}
     </p>
   `

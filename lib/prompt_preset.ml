@@ -538,7 +538,7 @@ let read_runtime ~base_path =
   | Some text ->
     let+ config =
       settings_of_text text
-      |> Result.map_error (Printf.sprintf "runtime.toml at %s: %s" path)
+      |> Result.map_error (Printf.sprintf "runtime.toml: %s")
     in
     Some (Runtime.config_observation ~path text, config)
 ;;

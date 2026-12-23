@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
 
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
 import { html } from '../../lib/html'
 import { useState } from 'react'
@@ -24,8 +26,6 @@ import {
   VideoAttachmentCard,
   YoutubeEmbedCard,
   ATTACHMENT_INPUT_ACCEPT,
-  DEFAULT_MAX_ATTACHMENT_BYTES,
-  DEFAULT_MAX_VIDEO_BYTES,
   documentFormatBadge,
   readyAttachmentsOf,
   resolveAttachmentMimeType,
@@ -42,6 +42,11 @@ const MINIMAL_MIDI_BYTES = new Uint8Array([
   0x83, 0x60, 0x80, 0x3c, 0x00,
   0x00, 0xff, 0x2f, 0x00,
 ])
+
+/** Declared names the store takes, with the name it keeps; test_attachment_store.ml checks the same rows. */
+const STORED_MIME_BY_DECLARED: Readonly<Record<string, string>> = JSON.parse(
+  readFileSync(resolve(__dirname, '../../../../test/fixtures/attachment-mime-names.json'), 'utf8'),
+)
 
 const PNG_BYTES = Uint8Array.from(
   atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/lXcAAAAASUVORK5CYII='),
@@ -123,14 +128,16 @@ describe('attachment validation & boundary decoders', () => {
     expect(resolveAttachmentMimeType({ name: 'clip.m4v', type: 'video/x-m4v' })).toBe('video/mp4')
     expect(resolveAttachmentMimeType({ name: 'renamed.png', type: 'application/x-msdownload' })).toBe('application/x-msdownload')
 
-    // Video allows up to 50 MiB while non-video caps at 20 MiB
-    expect(validateAttachmentFile({ name: 'demo.mp4', type: 'video/mp4', size: 30 * 1024 * 1024 })).toBeNull()
-    expect(validateAttachmentFile({ name: 'huge.mp4', type: 'video/mp4', size: DEFAULT_MAX_VIDEO_BYTES + 1 })).toContain('초과')
-
     expect(validateAttachmentFile({ name: 'xss.svg', type: 'image/svg+xml', size: 100 })).toContain('보안상')
     expect(validateAttachmentFile({ name: 'page.html', type: 'text/html', size: 100 })).toContain('보안상')
     expect(validateAttachmentFile({ name: 'empty.png', type: 'image/png', size: 0 })).toContain('빈 파일')
-    expect(validateAttachmentFile({ name: 'huge.png', type: 'image/png', size: DEFAULT_MAX_ATTACHMENT_BYTES + 1 })).toContain('초과')
+  })
+
+  it('takes every declared type the attachment store takes, under the name the store keeps', () => {
+    for (const [declared, stored] of Object.entries(STORED_MIME_BY_DECLARED)) {
+      expect(resolveAttachmentMimeType({ name: 'file', type: declared }), declared).toBe(stored)
+      expect(validateAttachmentFile({ name: 'file', type: declared, size: 100 }), declared).toBeNull()
+    }
   })
 
   it('accepts text files the attachment store takes as text and keeps refusing HTML', () => {
@@ -205,8 +212,7 @@ describe('attachment validation & boundary decoders', () => {
     const res = await uploadAttachment(file, { fetchImpl: fetchMock })
     expect(res.ok).toBe(true)
     if (res.ok) expect(res.value.attachment_id).toBe(ATT_ID_A)
-    expect(fetchMock).toHaveBeenCalledTimes(1)
-    const [url, init] = fetchMock.mock.calls[0]!
+    const [url, init] = fetchMock.mock.calls.at(-1)!
     expect(String(url)).toBe('/api/v1/attachments')
     expect(init?.method).toBe('POST')
     expect(init?.credentials).toBe('same-origin')
@@ -215,6 +221,30 @@ describe('attachment validation & boundary decoders', () => {
     expect(headers['x-masc-csrf-token']).toBe('att-csrf-123')
     expect(headers.Authorization).toBeUndefined()
     expect(headers['X-Filename']).toBe(encodeURIComponent('화면캡처.png'))
+  })
+
+  it('sends a file the server takes and stops one over the limit it states', async () => {
+    authSession.value = makeSignedInSession({ role: 'admin' })
+    const sent: string[] = []
+    const fetchImpl = vi.fn<typeof fetch>(async (url, init) => {
+      if (init?.method !== 'POST') {
+        return Response.json({ ok: true, data: { max_bytes: 40, max_video_bytes: 60 } })
+      }
+      sent.push(String(url))
+      return Response.json({ ok: true, data: makeAttachmentRef() }, { status: 201 })
+    })
+    const upload = async (name: string, type: string, bytes: number) => {
+      const result = await uploadAttachment(new File([new Uint8Array(bytes)], name, { type }), { fetchImpl })
+      return result.ok ? 'sent' : result.error.code
+    }
+
+    expect(await upload('a.pdf', 'application/pdf', 40)).toBe('sent')
+    expect(await upload('a.pdf', 'application/pdf', 41)).toBe('payload_too_large')
+    // The Artifacts import and the HWP editor declare no type; the name says it is a document.
+    expect(await upload('a.hwpx', 'application/octet-stream', 41)).toBe('payload_too_large')
+    expect(await upload('a.mp4', 'video/mp4', 60)).toBe('sent')
+    expect(await upload('a.mp4', 'video/mp4', 61)).toBe('payload_too_large')
+    expect(sent).toHaveLength(2)
   })
 })
 
@@ -299,6 +329,27 @@ describe('<AttachmentComposer>', () => {
     // 3. Remove chip decrements ready count
     fireEvent.click(view.getByRole('button', { name: 'pasted.png 첨부 제거' }))
     expect(view.getByTestId('ready-count').textContent).toBe('1')
+  })
+
+  it('drops a file over the limit, names it, and keeps the others', async () => {
+    const uploadMock = vi.fn<typeof uploadAttachment>(async (file) => file.size > 4
+      ? err({ kind: 'validation', status: null, code: 'payload_too_large', message: '파일이 너무 큽니다.', retryable: false })
+      : ok(makeAttachmentRef()))
+    const onError = vi.fn()
+    const view = render(html`<${Harness} uploadImpl=${uploadMock} onError=${onError} />`)
+
+    fireEvent.drop(view.getByTestId('attachment-composer'), {
+      dataTransfer: {
+        files: [
+          new File([new Uint8Array(5)], 'large.pdf', { type: 'application/pdf' }),
+          new File([new Uint8Array(4)], 'small.pdf', { type: 'application/pdf' }),
+        ],
+      },
+    })
+
+    await waitFor(() => expect(view.getByTestId('ready-count').textContent).toBe('1'))
+    expect(onError).toHaveBeenCalledWith(expect.stringContaining('large.pdf'))
+    expect(view.queryByRole('button', { name: 'large.pdf 첨부 제거' })).toBeNull()
   })
 
   it('renders 9-format document format badges (DOCX, HWP, HWPX, PDF) on composer chips and 9-format drop copy', async () => {

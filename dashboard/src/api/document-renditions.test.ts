@@ -97,7 +97,10 @@ describe('9-format closed document metadata & upload contract', () => {
   it('uploads all 9 document formats with Content-Type: application/octet-stream (RFC §3.1)', async () => {
     authSession.value = makeSignedInSession({ role: 'admin', csrfToken: 'csrf-doc-1' })
     const sentContentTypes: string[] = []
-    const fetchMock = vi.fn<typeof fetch>(async (_input, init) => {
+    const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
+      if (String(input).endsWith('/attachments/limits')) {
+        return Response.json({ ok: true, data: { max_bytes: 1024, max_video_bytes: 2048 } })
+      }
       const headers = init?.headers as Record<string, string>
       sentContentTypes.push(headers['Content-Type'] ?? '')
       return new Response(JSON.stringify({ ok: true, data: makeDocRef() }), {

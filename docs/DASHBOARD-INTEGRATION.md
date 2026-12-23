@@ -86,6 +86,8 @@ status: reference
   - lab tool quality aggregates, unified usage metrics, and prompt registry read model
 - `GraphQL Query.harnessHealth` (`POST /api/v1/dashboard/harness-label` for operator labels)
   - lab harness health
+- `GET /api/v1/attachments/limits`
+  - the largest file and the largest video `POST /api/v1/attachments` takes now
 - `GET /graphql?query=...` (`Query.dashboardLogs`), `GET /api/v1/dashboard/logs/stream`
   - log viewer snapshot and live stream
 

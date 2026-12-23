@@ -12,6 +12,7 @@
  (wrapped false)
  (modules
   document_format
+  mime_alias
   text_format
   export_format
   package_xml

@@ -398,8 +398,6 @@ function describeMediaError(error: WorkspaceMediaError): string {
       return `미디어를 불러올 수 없습니다 (HTTP ${error.status})`
     case 'unsupported_mime':
       return `지원되지 않는 미디어 형식입니다 (${error.contentType})`
-    case 'too_large':
-      return '파일 크기가 허용 한도를 초과했습니다'
     default:
       return '이미지를 불러올 수 없습니다'
   }

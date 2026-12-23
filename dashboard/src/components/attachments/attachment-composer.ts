@@ -84,7 +84,6 @@ export interface AttachmentComposerProps {
   readonly onChange: (updater: (prev: readonly ComposerAttachmentItem[]) => readonly ComposerAttachmentItem[]) => void
   readonly disabled?: boolean
   readonly maxItems?: number
-  readonly maxBytes?: number
   readonly accept?: string
   readonly showTrigger?: boolean
   readonly triggerLabel?: string
@@ -100,7 +99,6 @@ export function AttachmentComposer({
   onChange,
   disabled = false,
   maxItems = MAX_COMPOSER_ATTACHMENTS,
-  maxBytes,
   accept = ATTACHMENT_INPUT_ACCEPT,
   showTrigger = true,
   triggerLabel = '첨부',
@@ -160,6 +158,16 @@ export function AttachmentComposer({
     }
   }, [pickerRef, openPicker])
 
+  const handleRemove = useCallback((localId: string) => {
+    controllersRef.current.get(localId)?.abort('removed')
+    controllersRef.current.delete(localId)
+    onChange((prev) => {
+      const target = prev.find((x) => x.localId === localId)
+      if (target) revokeLocalPreviewUrl(target.previewUrl)
+      return prev.filter((x) => x.localId !== localId)
+    })
+  }, [onChange])
+
   const startUpload = useCallback((item: ComposerAttachmentItem) => {
     controllersRef.current.get(item.localId)?.abort('retry')
     const ctrl = new AbortController()
@@ -181,13 +189,18 @@ export function AttachmentComposer({
       }
       if (!mountedRef.current || ctrl.signal.aborted) return
       if (!res.ok) {
-        onChange((prev) =>
-          prev.map((cur) =>
-            cur.localId === item.localId
-              ? { ...cur, status: 'error', progress: 0, error: res.error.message, ref: null }
-              : cur,
-          ),
-        )
+        // A file over the server's limit never goes through, so it does not stay to hold the message back.
+        if (res.error.code === 'payload_too_large') {
+          handleRemove(item.localId)
+        } else {
+          onChange((prev) =>
+            prev.map((cur) =>
+              cur.localId === item.localId
+                ? { ...cur, status: 'error', progress: 0, error: res.error.message, ref: null }
+                : cur,
+            ),
+          )
+        }
         onError?.(`${item.filename} 업로드 실패: ${res.error.message}`)
         return
       }
@@ -209,7 +222,7 @@ export function AttachmentComposer({
         ),
       )
     })
-  }, [onChange, onError, uploadImpl])
+  }, [handleRemove, onChange, onError, uploadImpl])
 
   const enqueueFiles = useCallback((rawFiles: readonly File[]) => {
     if (disabled || rawFiles.length === 0) return
@@ -225,7 +238,7 @@ export function AttachmentComposer({
       errors.push(`최대 ${maxItems}개까지만 첨부할 수 있어 일부 파일이 제외되었습니다.`)
     }
     for (const file of slice) {
-      const validationError = validateAttachmentFile(file, maxBytes)
+      const validationError = validateAttachmentFile(file)
       if (validationError) {
         errors.push(validationError)
         continue
@@ -275,17 +288,7 @@ export function AttachmentComposer({
       }
       startUpload(item)
     }
-  }, [disabled, maxBytes, maxItems, onChange, onError, startUpload])
-
-  const handleRemove = useCallback((localId: string) => {
-    controllersRef.current.get(localId)?.abort('removed')
-    controllersRef.current.delete(localId)
-    onChange((prev) => {
-      const target = prev.find((x) => x.localId === localId)
-      if (target) revokeLocalPreviewUrl(target.previewUrl)
-      return prev.filter((x) => x.localId !== localId)
-    })
-  }, [onChange])
+  }, [disabled, maxItems, onChange, onError, startUpload])
 
   const handleRetry = useCallback((item: ComposerAttachmentItem) => {
     if (disabled) return

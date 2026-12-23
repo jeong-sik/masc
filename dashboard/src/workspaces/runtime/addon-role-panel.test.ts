@@ -549,6 +549,29 @@ it('will not adopt a team whose new paths have not reached the registry', async 
   expect(studio.wrote).toEqual([])
 })
 
+it.each(['team', 'pin'] as const)('lets a %s written as steps adopt the connections in use, and writes the team only', async kind => {
+  const studio = withOrder()
+  studio.supportsPin = true
+  studio.source = studio.source.replace('slots = ["a.opus","b.opus"]', steps)
+    + '[runtime.addon_exact_lanes.atlas.outline_peer]\nsteps = [{ service = "claude-code", model = "claude-sonnet-5" }]\n'
+  studio.orderRuntimeIds = { outline: [orderClient], outline_peer: ['d.sonnet'] }
+  const first = { output: 'outline', model: 'claude-opus-5-6', slots: ['a.opus', 'b.opus'] }
+  const peer = { output: 'outline_peer', model: studio.catalog.find(rt => rt.id === 'd.sonnet')!.model, slots: ['d.sonnet'] }
+  studio.plan = { outline: kind === 'team' ? [first, peer] : [{ ...first, pinned: true }] }
+  const before = studio.source
+  mount(studio)
+  const name = kind === 'team' ? recover : '설계 검수 현재 연결로 다시 고정'
+  fireEvent.click(await screen.findByRole('button', { name }))
+  verify()
+  await save()
+  await screen.findByText(/배정을 저장하고/)
+  expect(studio.source).toBe(before)
+  expect(studio.wrote).toEqual(['panel'])
+  const now = { ...first, slots: [orderClient] }
+  expect(studio.plan).toEqual({ outline: kind === 'team' ? [now, peer] : [{ ...now, pinned: true }] })
+  expect(screen.queryByRole('button', { name })).toBeNull()
+})
+
 it('keeps operator reads behind an explicit disclosure', () => {
   const { calls } = mount(new Studio(), false)
   expect(calls).toEqual([])

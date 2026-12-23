@@ -10,6 +10,7 @@
 
 import type { Observed } from '../../core/resource-cache'
 import { keeperGroupName } from '../../lib/keeper-group'
+import { isPersonKeeper } from '../keepers/keeper-access'
 import { assignedWords } from '../keepers/keeper-model-words'
 import { isKeeperPathResting } from '../keepers/keepers-api'
 import { isWaitingUnavailable, startReasonLabel, waitingBreakdown } from '../keepers/turn-context'
@@ -253,7 +254,8 @@ function readKeeper(roster: KeeperRosterItem, ownTasks: readonly TaskItem[]): Ke
         : 'none'
 
   const rawWhere: string[] = []
-  const goesBy = assignedWords(null, roster)
+  // The model of a personal Keeper goes by names this workspace does not read.
+  const goesBy = isPersonKeeper(roster.ownership) ? null : assignedWords(null, roster)
   if (goesBy !== null) rawWhere.push(goesBy)
   const activeReachLabel = running ? extractActiveReach(roster) : null
   if (activeReachLabel !== null) rawWhere.push(activeReachLabel)

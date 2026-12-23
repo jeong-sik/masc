@@ -24,5 +24,6 @@ val read :
   t ->
   (page, error) result
 (** Raw rows for an authorized Keeper, oldest first. The route must project
-    [rows] before answering. [window] never carries a turn reference, and
-    the personal response omits the global retention boundary. *)
+    [rows] before answering. The turn window reports [clock_reversed] and
+    [truncated] separately. It never carries a turn reference, and the
+    personal response omits the global retention boundary. *)

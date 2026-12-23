@@ -1087,19 +1087,22 @@ describe('Keeper workspace connector timeline', () => {
         reads.push(url.search)
         return Response.json({
           schema: 'masc.personal_tool_activity.v1', health: 'ok', scanned: 1, keeper: 'engine-01',
-          window: { scope: 'turn', from: 160, until: 160.5, truncated: false },
+          window: { scope: 'turn', from: 160, until: 160.00000000000003, truncated: false, clock_reversed: true },
           entries: [{ tool: 'github_get_pr_info', ts: 160, duration_ms: 3, task_id: null, outcome: 'succeeded' }],
         })
       }
       return undefined
     } })
-    const turn = { kind: 'turn', keeper: 'engine-01', turnRef: 'trace#7', from: 160, until: 160.5 } as const
+    const turn = { kind: 'turn', keeper: 'engine-01', turnRef: 'trace#7', from: 160, until: 160.00000000000003 } as const
     resetRouterForTests(connectorTimelinePath(turn, true))
     const view = render(html`<${route} />`)
     await view.findByText('PR 조회')
     expect(reads).toEqual(['?keeper=engine-01&limit=50&turn_ref=trace%237'])
+    expect(view.getByText(/턴이 시작보다 이른 시각에 끝나/)).toBeTruthy()
+    expect(view.queryByRole('button', { name: /이전 호출/ })).toBeNull()
     act(() => resetRouterForTests(connectorTimelinePath({ ...turn, keeper: 'other' }, true)))
     await view.findByText(/현재 계정에서 이 Keeper의 턴을 확인할 수 없습니다/)
+    expect(view.queryByText(/턴이 시작보다 이른 시각에 끝나/)).toBeNull()
     expect(view.queryByText('PR 조회')).toBeNull()
     expect(reads).toHaveLength(1)
     expect(calls).toEqual([])
@@ -1380,7 +1383,7 @@ describe('Keeper workspace connector timeline', () => {
       if (!url.pathname.endsWith('/tool-calls') || !url.searchParams.has('turn_ref')) return
       requested.push(url.pathname + url.search)
       return Response.json({ keeper: 'studio', health: 'ok',
-        window: { scope: 'turn', from: turn.from, until: turn.until, truncated: false }, entries: [
+        window: { scope: 'turn', from: turn.from, until: turn.until, truncated: false, clock_reversed: false }, entries: [
           { record_kind: 'tool_call', keeper: 'studio', tool: 'github_get_pr_info', ts: 150,
             execution_id: 'shared', wire_outcome: 'ok', duration_ms: 15, output: 'clipped preview' },
         ] })
@@ -1398,12 +1401,38 @@ describe('Keeper workspace connector timeline', () => {
     await view.findByText(/턴 기록 링크가 올바르지 않습니다/)
   })
 
+  it.each([
+    { clock_reversed: true, truncated: false },
+    { clock_reversed: true, truncated: true },
+    { clock_reversed: false, truncated: true },
+    { clock_reversed: false, truncated: false },
+  ])('keeps the clock warning independent of pagination %o', async ({ clock_reversed, truncated }) => {
+    const turn = { kind: 'turn', keeper: 'studio', turnRef: 'trace#5', from: 160, until: 160.00000000000003 } as const
+    const { calls } = network({ extra: url => {
+      if (url.searchParams.get('turn_ref') !== turn.turnRef) return
+      return Response.json({
+        keeper: turn.keeper, health: 'coverage_gap',
+        window: { scope: 'turn', from: turn.from, until: turn.until, truncated, clock_reversed },
+        entries: [],
+      })
+    } })
+    resetRouterForTests(connectorTimelinePath(turn))
+    const view = render(html`<${route} />`)
+    await view.findByText(/조회 실패 또는 일부 기록/)
+    expect(view.getByText(/기록 공백/)).toBeTruthy()
+    expect(!!view.queryByText(/턴이 시작보다 이른 시각에 끝나/)).toBe(clock_reversed)
+    expect(!!view.queryByRole('button', { name: /이전 호출/ })).toBe(truncated)
+    fireEvent.click(view.getByRole('button', { name: /이 턴 .*필터 해제/ }))
+    await waitFor(() => expect(calls).toContain('studio'))
+    expect(view.queryByText(/턴이 시작보다 이른 시각에 끝나/)).toBeNull()
+  })
+
   it('keeps the new turn when the previous turn between the same bounds arrives late', async () => {
     const target = { kind: 'turn', keeper: 'art', from: 130, until: 160.5 } as const
     const path = (turnRef: string) => connectorTimelinePath({ ...target, turnRef })
     const answer = (tool: string, execution_id: string) => Response.json({
       keeper: target.keeper, health: 'ok',
-      window: { scope: 'turn', from: target.from, until: target.until, truncated: false },
+      window: { scope: 'turn', from: target.from, until: target.until, truncated: false, clock_reversed: false },
       entries: [{
         record_kind: 'tool_call', keeper: target.keeper, ts: 150, duration_ms: 7,
         wire_outcome: 'ok', output: 'done', tool, execution_id,

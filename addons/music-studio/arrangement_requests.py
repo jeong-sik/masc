@@ -165,9 +165,10 @@ class ArrangementRequests:
                     return refused("conflict", "Arrangement state changed. Read it before retrying.")
             saved = self.run(self.phrase_action(record, part_id, "apply_phrase"))
             if saved["status"] != "confirmed":
-                # Invalid/missing project storage is inconclusive after an earlier
-                # uncertain write. Only a different immutable successor proves a loss.
-                if saved["result"]["code"] == "conflict":
+                # A proven first refusal clears our intent. After an uncertain
+                # attempt only a different immutable successor proves a loss.
+                if saved["status"] == "failed_before_effect" and (
+                        state == "proposed" or saved["result"]["code"] == "conflict"):
                     record["state"] = "proposed"
                     self.update(db, key, record)
                     return saved

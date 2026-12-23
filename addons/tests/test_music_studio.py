@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
 
 ADDONS = Path(__file__).resolve().parents[1]
@@ -529,16 +530,33 @@ process.stdout.write(Buffer.from(exportMidiSource(song)).toString('base64'))
         track(drums["revision"], drums["part_id"], program=0)
         self.assertEqual((tracks()["Fill"]["percussion"], tracks()["Fill"]["program"]), (True, 0))
 
+    def test_saved_note_with_unrenderable_receipt_is_not_a_pre_effect_rejection(self):
+        song = self.editor("new", title="Long part ID")
+        # Legal in the editor. One such track is larger than the Lane frame.
+        limit = tomllib.loads((WORKER.parent / "lane.toml").read_text())["resources"]["max_reply_bytes"]
+        part = {**song["parts"][0], "id": "x" * limit}
+        before = self.editor("save", id=song["id"], revision=song["revision"], parts=[part])
+        receipt = self.act("add_note", project_id=song["id"], revision=before["revision"],
+                           part_id=part["id"], pitch=40, tick=120, duration=240, velocity=100)
+        stored = self.editor("open", id=song["id"])
+        self.assertNotEqual(stored["revision"], before["revision"])
+        self.assertEqual(len(stored["parts"][0]["notes"]), 1)
+        self.assertEqual(receipt["status"], "outcome_unknown")
+        self.assertEqual(receipt["result"]["code"], "unavailable")
+
     def test_keeper_hears_that_a_save_may_have_been_made(self):
         song, _, _, tracks = self.shared_riff()
         bass = next(iter(tracks().values()))["id"]
         disk = "throw Object.assign(new Error('Disk'), { code: 'EIO', studioSaveDisposition: 'unconfirmed' })"
-        for tick, how in ((0, "process.exit(1)"), (480, disk)):
+        unreadable = "Object.defineProperty(value, 'revision', { get() { throw new Error('Lost receipt') } })"
+        for tick, how in ((0, "process.exit(1)"), (480, disk), (960, unreadable)):
             self.lose_answers_to_saves(how)
             lost = self.music("music_edit_notes", project_id=song["id"], revision=self.editor("open", id=song["id"])["revision"],
                               part_id=bass, start_tick=tick, end_tick=tick + 1, notes=[], remove_count=1)
             self.assertEqual(lost["structuredContent"]["status"], "outcome_unknown")
-        self.assertEqual([note["tick"] for note in self.editor("open", id=song["id"])["tracks"][0]["notes"]], [960, 1440, 1920, 2880, 3840])
+            self.assertEqual(lost["_meta"]["io.github.jeong-sik/masc.lane.failure"],
+                             {"class": "runtime_failure", "effect": "effect_outcome_unknown"})
+        self.assertEqual([note["tick"] for note in self.editor("open", id=song["id"])["tracks"][0]["notes"]], [1440, 1920, 2880, 3840])
         # A MIDI file that the TUI keeps has no place for a setting: that save was surely not made.
         (self.root / "song.json").write_text(json.dumps(self.editor("open", id=song["id"])["midi"]))
         native = next(p["id"] for p in self.editor("list")["projects"] if p["id"].startswith("native-"))
@@ -590,7 +608,13 @@ process.stdout.write(Buffer.from(exportMidiSource(song)).toString('base64'))
         self.lose_answers_to_saves()
         self.assertEqual(self.act("apply_arrangement", **target)["status"], "outcome_unknown")
         self.assertEqual(self.act("get_arrangement", **target)["result"]["state"], "applying")
+        # A refusal during recovery cannot disprove the earlier publication.
+        project = self.root / ("studio-" + target["project_id"])
+        moved = project.rename(project.with_name("moved-project"))
+        self.assertEqual(self.act("apply_arrangement", **target)["status"], "outcome_unknown")
+        self.assertEqual(self.act("get_arrangement", **target)["result"]["state"], "applying")
         self.assertEqual(self.act("discard_arrangement", **target)["result"]["code"], "conflict")
+        moved.rename(project)
         song = self.editor("open", id=target["project_id"])
         self.assertEqual(song["parts"][-1]["notes"], proposal["notes"])
         self.assertEqual(song["parts"][-1]["channel"], proposed["channel"])
@@ -601,6 +625,16 @@ process.stdout.write(Buffer.from(exportMidiSource(song)).toString('base64'))
         self.assertEqual((settled["state"], settled["applied_revision"]), ("applied", song["revision"]))
         self.assertEqual(self.act("apply_arrangement", **target)["result"], settled)
         self.assertEqual(self.editor("open", id=song["id"])["revision"], changed["revision"])
+
+    def test_rejected_first_save_leaves_the_proposal_discardable(self):
+        target, _, proposal = self.arrangement()
+        self.assertFalse(self.music("music_propose_arrangement", **proposal)["isError"])
+        project = self.root / ("studio-" + target["project_id"])
+        project.rename(project.with_name("moved-project"))
+        response = self.act("apply_arrangement", **target)
+        self.assertEqual(response["status"], "failed_before_effect")
+        self.assertEqual(self.act("get_arrangement", **target)["result"]["state"], "proposed")
+        self.assertEqual(self.act("discard_arrangement", **target)["result"]["state"], "discarded")
 
     def test_conflicting_edit_preserves_proposal_and_discard_never_changes_song(self):
         target, selection, proposal = self.arrangement()

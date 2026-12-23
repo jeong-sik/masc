@@ -1413,15 +1413,6 @@ let test_restore_retains_visible_commit_observation ~sync_fails () =
     let replace key value = function
       | `Assoc fields -> `Assoc ((key, value) :: List.remove_assoc key fields)
       | _ -> fail "report part must be an object" in
-    let ignored_commit =
-      replace "ignored_legacy_keys" (`List [ `String "max-prompt-bytes" ])
-        (Runtime.config_commit_receipt_to_yojson receipt) in
-    let decoded_ignored = or_fail (Runtime.Config_commit_wire.of_yojson ignored_commit) in
-    check bool "editor diagnostics do not erase the original commit" true
-      (decoded_commit.Runtime.Config_commit_wire.source_revision
-       = decoded_ignored.Runtime.Config_commit_wire.source_revision);
-    check Alcotest.(list string) "wire codec keeps the legacy keys the server ignored"
-      [ "max-prompt-bytes" ] decoded_ignored.Runtime.Config_commit_wire.ignored_legacy_keys;
     let warnings = [Runtime.Config_lock_release_unconfirmed "fixture unlock observation"] in
     let warned = Runtime.attach_lock_warnings warnings receipt in
     let decoded_warned =
@@ -1436,13 +1427,11 @@ let test_restore_retains_visible_commit_observation ~sync_fails () =
       ; replace "order" (`String "0") commit_json
       ; replace "durability" (`String "unknown") commit_json
       ; replace "warnings" `Null commit_json
-      ; replace "ignored_legacy_keys" `Null commit_json
-      ; replace "ignored_legacy_keys" (`List [`Int 7]) commit_json
       ; (match commit_json with
-          | `Assoc fields -> `Assoc (List.remove_assoc "ignored_legacy_keys" fields)
+          | `Assoc fields -> `Assoc (List.remove_assoc "warnings" fields)
           | _ -> fail "commit must be an object")
       ; (match commit_json with
-          | `Assoc fields -> `Assoc (("ignored_legacy_keys", `List []) :: fields)
+          | `Assoc fields -> `Assoc (("warnings", `List []) :: fields)
           | _ -> fail "commit must be an object")
       ; replace "future" (`Bool true) commit_json
       ; replace "durability" (`String "unconfirmed")

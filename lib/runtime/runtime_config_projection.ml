@@ -43,10 +43,6 @@ type config_commit_receipt =
   ; order : config_commit_order
   ; lock_warnings : config_lock_warning list
   ; exact_output_registry : exact_output_registry_application
-  ; ignored_legacy_keys : string list
-        (** Legacy keys the committed text still carries that this masc reads
-            past without a value; the receipt says them so the editor that
-            caused the commit can warn in one line (#45985). *)
   }
 
 and config_lock_warning =
@@ -169,26 +165,23 @@ module Config_commit_wire = struct
     ; order : config_commit_order
     ; durability : config_durability
     ; lock_warnings : config_lock_warning list
-    ; ignored_legacy_keys : string list
     }
 
   let of_receipt
-        ({ observation; durability; order; lock_warnings; ignored_legacy_keys
-         ; exact_output_registry = _ } : config_commit_receipt) : t
+        ({ observation; durability; order; lock_warnings; exact_output_registry = _ }
+         : config_commit_receipt) : t
     =
     { source_revision = observation.source_revision
     ; order
     ; durability
     ; lock_warnings
-    ; ignored_legacy_keys
     }
   ;;
 
   let attach_lock_warnings warnings t = { t with lock_warnings = t.lock_warnings @ warnings }
 
   let field_names =
-    [ "source_revision"; "order"; "durability"; "durability_detail"; "warnings"
-    ; "ignored_legacy_keys" ]
+    [ "source_revision"; "order"; "durability"; "durability_detail"; "warnings" ]
   ;;
 
   let to_yojson t =
@@ -205,7 +198,6 @@ module Config_commit_wire = struct
            | Durable -> `Null
            | Durability_unconfirmed { detail } -> `String detail) )
       ; "warnings", `List (List.map config_lock_warning_to_yojson t.lock_warnings)
-      ; "ignored_legacy_keys", `List (List.map (fun key -> `String key) t.ignored_legacy_keys)
       ]
   ;;
 
@@ -269,15 +261,7 @@ module Config_commit_wire = struct
         (field "warnings")
         (list_of_yojson ~what:"the commit warnings" config_lock_warning_of_yojson)
     in
-    let* ignored_legacy_keys =
-      Result.bind
-        (field "ignored_legacy_keys")
-        (list_of_yojson ~what:"the commit ignored_legacy_keys" (function
-           | `String key -> Ok key
-           | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `List _ | `Assoc _ ->
-             Error "an ignored legacy key must be a string"))
-    in
-    Ok { source_revision; order; durability; lock_warnings; ignored_legacy_keys }
+    Ok { source_revision; order; durability; lock_warnings }
   ;;
 end
 

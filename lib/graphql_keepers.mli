@@ -11,6 +11,13 @@ type authorized =
   ; reads_keeper : (string -> bool) option
   ; authz_state : Authz_state.t option
   ; observer_instance_id : string
+  ; read_turn_census :
+      Workspace.config ->
+      (Server_keeper_waiting_inventory.turns_waiting_typed, string) result
+        (** The Keeper census with waiting summaries that [Query.keeperTurns]
+            and [Keeper.activeTurn] read:
+            {!Server_keeper_waiting_inventory.keeper_turns_by_name} outside
+            tests. *)
   }
 
 type keeper
@@ -33,7 +40,8 @@ val keeper_as_node :
 
 val read_keeper : auth:authorized -> Keeper_id.Keeper_name.t -> keeper Graphql_node_ref.loaded
 (** The Keeper the roster lists under this name: [Hidden] when the roster
-    gives the name no row, [Failed] when the Keeper census cannot be read. *)
+    gives the name no row, [Failed] when the Keeper census cannot be read.
+    Its [activeTurn] reads the turn census at most once, as a page does. *)
 
 val make_fields :
   roster_page_typ:'ctx roster_page_typ ->
@@ -49,4 +57,9 @@ val make_fields :
       runtime failure, [extensions.code] is [KEEPER_ROSTER_UNAVAILABLE].
     - [Query.keeperTurns] exposes live Owner turn and waiting rows
       ([/api/v1/keepers/turns]) filtered through [reads_keeper]; it fails
-      closed when [reads_keeper] is [None] or the Keeper name census fails. *)
+      closed when [reads_keeper] is [None] or the Keeper name census fails.
+    - [Keeper.activeTurn] answers one Keeper's [KeeperTurnEntry]: the entry
+      [Query.keeperTurns] gives it when [reads_keeper] admits the Keeper,
+      [KeeperTurnRefused] when it does not, and a field error when
+      [reads_keeper] is [None] or the census fails. The census is read at
+      most once per page or node read, only when [activeTurn] is selected. *)

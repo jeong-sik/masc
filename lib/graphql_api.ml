@@ -848,6 +848,11 @@ type live_ctx = {
      entry point did not supply a judge; a field that lists per-Keeper rows
      then fails instead of listing every Keeper's. *)
   reads_keeper : (string -> bool) option;
+  (* The Keeper census with waiting summaries that [Query.keeperTurns] and
+     [Keeper.activeTurn] read. *)
+  keeper_turn_census :
+    Workspace.config ->
+    (Server_keeper_waiting_inventory.turns_waiting_typed, string) result;
   (* The Board reader of the caller: which posts the caller may read. [None]
      when the entry point did not supply one; a field that reads the Board
      then fails instead of reading it as anyone. *)
@@ -1524,6 +1529,7 @@ let project_goal_activity config goal_links_lookup =
 
 let make_live_ctx ~(config : Workspace_utils.config) ~caller ?read_cache_stats
     ?keeper_costs ?runtime_probe ?tool_series ?models_metrics ?reads_keeper
+    ?(keeper_turn_census = Server_keeper_waiting_inventory.keeper_turns_by_name)
     ?board_reader ?reads_attachment ?authz_state
     ?(observer_instance_id = Build_identity.runtime_instance_id) () =
   let tasks_cache = ref None in
@@ -1552,6 +1558,7 @@ let make_live_ctx ~(config : Workspace_utils.config) ~caller ?read_cache_stats
       tool_series;
       models_metrics;
       reads_keeper;
+      keeper_turn_census;
       board_reader;
       reads_attachment;
       authz_state;
@@ -1826,6 +1833,7 @@ let keepers_reader (live : live_ctx) : Graphql_keepers.authorized =
   ; reads_keeper = live.reads_keeper
   ; authz_state = live.authz_state
   ; observer_instance_id = live.observer_instance_id
+  ; read_turn_census = live.keeper_turn_census
   }
 
 let require_live = function
@@ -18324,7 +18332,7 @@ let observe_usage ~started ~client ~document_id ~query ~operation_name ~raw_vars
         }
 
 let handle_query_http ~config ~caller ?read_cache_stats ?keeper_costs ?runtime_probe
-    ?tool_series ?models_metrics ?reads_keeper
+    ?tool_series ?models_metrics ?reads_keeper ?keeper_turn_census
     ?board_reader ?reads_attachment ?authz_state ?observer_instance_id ?usage_client ?document_id ?(allow_mutations = true) ?variables_json ?operation_name ~query () :
     http_response =
   let started = Mtime_clock.counter () in
@@ -18396,7 +18404,7 @@ let handle_query_http ~config ~caller ?read_cache_stats ?keeper_costs ?runtime_p
                      let ctx =
                        make_live_ctx ~config ~caller ?read_cache_stats
                          ?keeper_costs ?runtime_probe ?tool_series
-                         ?models_metrics ?reads_keeper ?board_reader
+                         ?models_metrics ?reads_keeper ?keeper_turn_census ?board_reader
                          ?reads_attachment ?authz_state ?observer_instance_id ()
                      in
                      let schema = Graphql_execution.schema_for_execution plan in
@@ -18460,11 +18468,11 @@ let response_of_http (r : http_response) : response =
   { status = r.http_status; body }
 
 let handle_query ~config ~caller ?read_cache_stats ?keeper_costs ?runtime_probe
-    ?tool_series ?models_metrics ?reads_keeper
+    ?tool_series ?models_metrics ?reads_keeper ?keeper_turn_census
     ?board_reader ?reads_attachment ?authz_state ?observer_instance_id ?allow_mutations ?variables_json ?operation_name ~query () :
     response =
   handle_query_http ~config ~caller ?read_cache_stats ?keeper_costs ?runtime_probe
-    ?tool_series ?models_metrics ?reads_keeper
+    ?tool_series ?models_metrics ?reads_keeper ?keeper_turn_census
     ?board_reader ?reads_attachment ?authz_state ?observer_instance_id ?allow_mutations ?variables_json ?operation_name ~query ()
   |> response_of_http
 
@@ -18476,7 +18484,7 @@ let string_member fields name =
       Error (Printf.sprintf "Field %S must be a string" name)
 
 let handle_request_http ~config ~caller ?read_cache_stats ?keeper_costs
-    ?runtime_probe ?tool_series ?models_metrics ?reads_keeper
+    ?runtime_probe ?tool_series ?models_metrics ?reads_keeper ?keeper_turn_census
     ?board_reader ?reads_attachment ?authz_state ?observer_instance_id ?usage_client
     ~find_document body_str : http_response =
   match Safe_ops.parse_json_safe ~context:"graphql" body_str with
@@ -18513,17 +18521,17 @@ let handle_request_http ~config ~caller ?read_cache_stats ?keeper_costs
             | Ok operation_name, Ok () ->
                 let variables_json = List.assoc_opt "variables" fields in
                 handle_query_http ~config ~caller ?read_cache_stats ?keeper_costs
-                  ?runtime_probe ?tool_series ?models_metrics ?reads_keeper ?board_reader ?reads_attachment ?authz_state ?observer_instance_id ?usage_client ?document_id:(document_id_of document) ~allow_mutations:true ?variables_json ?operation_name ~query
+                  ?runtime_probe ?tool_series ?models_metrics ?reads_keeper ?keeper_turn_census ?board_reader ?reads_attachment ?authz_state ?observer_instance_id ?usage_client ?document_id:(document_id_of document) ~allow_mutations:true ?variables_json ?operation_name ~query
                   ()))
   | Ok _ ->
       error_http_response `Bad_request "Request body must be a JSON object"
 
 let handle_request ~config ~caller ?read_cache_stats ?keeper_costs
-    ?runtime_probe ?tool_series ?models_metrics ?reads_keeper
+    ?runtime_probe ?tool_series ?models_metrics ?reads_keeper ?keeper_turn_census
     ?board_reader ?reads_attachment ?authz_state ?observer_instance_id ~find_document body_str :
     response =
   handle_request_http ~config ~caller ?read_cache_stats ?keeper_costs
-    ?runtime_probe ?tool_series ?models_metrics ?reads_keeper
+    ?runtime_probe ?tool_series ?models_metrics ?reads_keeper ?keeper_turn_census
     ?board_reader ?reads_attachment ?authz_state ?observer_instance_id ~find_document body_str
   |> response_of_http
 

@@ -239,6 +239,9 @@ val handle_query :
      bucket_minutes:int ->
      (Model_inference_metrics.aggregate, string) result) ->
   ?reads_keeper:(string -> bool) ->
+  ?keeper_turn_census:
+    (Workspace.config ->
+     (Server_keeper_waiting_inventory.turns_waiting_typed, string) result) ->
   ?board_reader:Masc_board_handlers.Board_access.reader ->
   ?reads_attachment:(Attachment_store.t -> Attachment_store.meta -> bool) ->
   ?authz_state:Authz_state.t ->
@@ -283,6 +286,9 @@ val handle_query :
     [Mutation.registerSharedStoragePreset] and [Mutation.removeSharedStorage]
     operate on workspace installations and server-approved host presets
     independently of Keepers.
+    [keeper_turn_census] reads the Keeper census with waiting summaries that
+    [Query.keeperTurns] and [Keeper.activeTurn] answer from; it defaults to
+    {!Server_keeper_waiting_inventory.keeper_turns_by_name}.
     [board_reader] is the caller's Board reader;
     when it is omitted, queries selecting [Query.boardHearths],
     [Query.boardSubBoards], [Query.boardPost], or [Query.boardPosts] fail
@@ -337,6 +343,9 @@ val handle_query_http :
      bucket_minutes:int ->
      (Model_inference_metrics.aggregate, string) result) ->
   ?reads_keeper:(string -> bool) ->
+  ?keeper_turn_census:
+    (Workspace.config ->
+     (Server_keeper_waiting_inventory.turns_waiting_typed, string) result) ->
   ?board_reader:Masc_board_handlers.Board_access.reader ->
   ?reads_attachment:(Attachment_store.t -> Attachment_store.meta -> bool) ->
   ?authz_state:Authz_state.t ->
@@ -375,6 +384,9 @@ val handle_request_http :
      bucket_minutes:int ->
      (Model_inference_metrics.aggregate, string) result) ->
   ?reads_keeper:(string -> bool) ->
+  ?keeper_turn_census:
+    (Workspace.config ->
+     (Server_keeper_waiting_inventory.turns_waiting_typed, string) result) ->
   ?board_reader:Masc_board_handlers.Board_access.reader ->
   ?reads_attachment:(Attachment_store.t -> Attachment_store.meta -> bool) ->
   ?authz_state:Authz_state.t ->
@@ -404,6 +416,9 @@ val handle_request :
      bucket_minutes:int ->
      (Model_inference_metrics.aggregate, string) result) ->
   ?reads_keeper:(string -> bool) ->
+  ?keeper_turn_census:
+    (Workspace.config ->
+     (Server_keeper_waiting_inventory.turns_waiting_typed, string) result) ->
   ?board_reader:Masc_board_handlers.Board_access.reader ->
   ?reads_attachment:(Attachment_store.t -> Attachment_store.meta -> bool) ->
   ?authz_state:Authz_state.t ->

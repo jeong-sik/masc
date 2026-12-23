@@ -41,6 +41,7 @@ import unicodedata
 
 HERE = Path(__file__).resolve().parents[1] / "addons" / "radio"
 sys.path.insert(0, str(HERE))
+from fed_program import run_fed
 from models import (
     MAX_CONFIG_BYTES, DialogueModel, StationConfig, VoiceRoute, directory, identity, read_private_file, spoken,
 )
@@ -239,10 +240,9 @@ def supertonic_fingerprint(model_dir: Path, preset: str, say_live: Path, engine:
 def check_texts(voice: VoiceSynthesizer, texts: list[str]) -> EngineCheck:
     """Ask the installed Supertonic which characters it refuses and which version it is."""
     try:
-        proc = subprocess.run(
+        proc = run_fed(
             [str(voice.voice_python), str(voice.say_live_script), "--model", str(voice.voice_model_dir), "--check"],
-            input="\n".join(texts).encode("utf-8"), capture_output=True,
-            timeout=SUPERTONIC_CHECK_TIMEOUT_SECONDS, check=False)
+            "\n".join(texts).encode("utf-8"), timeout=SUPERTONIC_CHECK_TIMEOUT_SECONDS)
     except (OSError, subprocess.SubprocessError) as exc:
         raise SystemExit(f"Supertonic could not check the texts: {exc}") from None
     if proc.returncode != 0:

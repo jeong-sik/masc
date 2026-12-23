@@ -128,7 +128,7 @@ it('decodes Query.tasks lifecycles, TaskHandoff variants, unansweredRejection, b
                 createdAt: '2026-12-07T00:00:00Z',
                 lastTransitionAt: '2026-12-07T01:00:00Z',
                 goalId: 'goal-1',
-                lifecycle: { __typename: 'TaskAwaitingVerification', assignee: 'sangsu', verificationId: 'vr-1' },
+                lifecycle: { __typename: 'TaskAwaitingVerification', assigneeName: 'sangsu', verificationId: 'vr-1' },
                 unansweredRejection: { committedAt: '2026-12-07T02:00:00Z', delivery: 'DELIVERED' },
                 flawRejections: [
                   {

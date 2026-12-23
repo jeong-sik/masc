@@ -5792,12 +5792,12 @@ let test_tasks_query_all_lifecycles_and_unavailable () =
               lifecycle {
                 __typename
                 ... on TaskTodo { todo }
-                ... on TaskClaimed { assignee claimedAt }
-                ... on TaskInProgress { assignee startedAt }
+                ... on TaskClaimed { assignee assigneeName claimedAt }
+                ... on TaskInProgress { assignee assigneeName startedAt }
                 ... on TaskAwaitingVerification {
-                  assignee startedAt submittedAt verificationId
+                  assignee assigneeName startedAt submittedAt verificationId
                 }
-                ... on TaskDone { assignee completedAt notes }
+                ... on TaskDone { assignee assigneeName completedAt notes }
                 ... on TaskCancelled { cancelledBy cancelledAt reason }
               }
               unansweredRejection {
@@ -5875,6 +5875,15 @@ let test_tasks_query_all_lifecycles_and_unavailable () =
     (r_claimed |> member "lifecycle" |> member "__typename" |> to_string);
   Alcotest.(check string) "t-claimed assignee" "keeper-a"
     (r_claimed |> member "lifecycle" |> member "assignee" |> to_string);
+  (* [assigneeName] is the same string as [assignee], which becomes the Keeper
+     edge (RFC every-entity-is-a-node §3.6). *)
+  List.iter
+    (fun tid ->
+      let lifecycle = find_row tid |> member "lifecycle" in
+      Alcotest.(check string) (tid ^ " assigneeName is assignee")
+        (lifecycle |> member "assignee" |> to_string)
+        (lifecycle |> member "assigneeName" |> to_string))
+    [ "t-claimed"; "t-inprog"; "t-await"; "t-done" ];
   let r_inprog = find_row "t-inprog" in
   Alcotest.(check string) "t-inprog lifecycle" "TaskInProgress"
     (r_inprog |> member "lifecycle" |> member "__typename" |> to_string);

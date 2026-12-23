@@ -887,13 +887,13 @@ function graphqlTaskRow(row: unknown) {
   const assignee = typeof rec.assignee === 'string' ? rec.assignee : 'keeper'
   const status = typeof rec.status === 'string' ? rec.status.toLowerCase() : 'todo'
   const lifecycle = status === 'inprogress' || status === 'in_progress'
-    ? { __typename: 'TaskInProgress', assignee }
+    ? { __typename: 'TaskInProgress', assigneeName: assignee }
     : status === 'claimed'
-      ? { __typename: 'TaskClaimed', assignee }
+      ? { __typename: 'TaskClaimed', assigneeName: assignee }
       : status === 'awaitingverification' || status === 'awaiting_verification'
-        ? { __typename: 'TaskAwaitingVerification', assignee, verificationId: 'vr-1' }
+        ? { __typename: 'TaskAwaitingVerification', assigneeName: assignee, verificationId: 'vr-1' }
         : status === 'done'
-          ? { __typename: 'TaskDone', assignee }
+          ? { __typename: 'TaskDone', assigneeName: assignee }
           : status === 'cancelled'
             ? { __typename: 'TaskCancelled', cancelledBy: 'admin', reason: null }
             : { __typename: 'TaskTodo', todo: true }

@@ -15,7 +15,7 @@ function task(fields: Record<string, unknown> = {}): Record<string, unknown> {
     createdAt: '',
     lastTransitionAt: '',
     goalId: null,
-    lifecycle: { __typename: 'TaskDone', assignee: 'sangsu' },
+    lifecycle: { __typename: 'TaskDone', assigneeName: 'sangsu' },
     unansweredRejection: null,
     flawRejections: [],
     handoff: null,
@@ -94,7 +94,7 @@ describe('readTaskInspection', () => {
       __typename: 'TaskInspectionArchive',
       taskId: 'task-9',
       task: task({
-        lifecycle: { __typename: 'TaskInProgress', assignee: 'sangsu' },
+        lifecycle: { __typename: 'TaskInProgress', assigneeName: 'sangsu' },
         unansweredRejection: { committedAt: '2026-12-01T00:00:00Z', delivery: 'DELIVERED' },
       }),
     }))
@@ -113,7 +113,7 @@ describe('readTaskInspection', () => {
       const res = await read(answer({
         __typename: 'TaskInspectionBacklog',
         taskId: 'task-9',
-        task: task({ lifecycle: { __typename: 'TaskInProgress', assignee: 'sangsu' }, unansweredRejection }),
+        task: task({ lifecycle: { __typename: 'TaskInProgress', assigneeName: 'sangsu' }, unansweredRejection }),
       }))
       if (!res.ok) throw new Error(res.error.message)
       expect(res.value).toMatchObject({ task: { unansweredRejection: { kind: 'unreadable' } } })

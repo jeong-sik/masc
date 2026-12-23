@@ -164,16 +164,16 @@ const goalsTabWorkGoalFragment = graphql`
       lifecycle {
         __typename
         ... on TaskAwaitingVerification {
-          assignee
+          assigneeName
         }
         ... on TaskClaimed {
-          assignee
+          assigneeName
         }
         ... on TaskDone {
-          assignee
+          assigneeName
         }
         ... on TaskInProgress {
-          assignee
+          assigneeName
         }
       }
     }

@@ -79,16 +79,19 @@ type event =
 
 let event_of_json = function
   | `Assoc fields ->
-    let keys = List.sort String.compare (List.map fst fields) in
+    let open Result.Syntax in
     let consent make =
-      match keys, List.assoc_opt "epoch" fields, List.assoc_opt "revision" fields with
-      | [ "epoch"; "event"; "revision" ], Some (`String epoch), Some (`Int revision) ->
-        Ok (make epoch revision)
-      | _, _, _ -> Error "invalid consent" in
+      let* () = Json_decode_fields.object_members ~context:"camera consent"
+        ~required:[ "event"; "epoch"; "revision" ] fields in
+      match List.assoc "epoch" fields, List.assoc "revision" fields with
+      | `String epoch, `Int revision -> Ok (make epoch revision)
+      | _, _ -> Error "invalid consent" in
     let leased report =
-      match keys, List.assoc_opt "lease" fields with
-      | [ "event"; "lease" ], Some (`String lease) -> Ok (Report { lease; report })
-      | _, _ -> Error "invalid lease" in
+      let* () = Json_decode_fields.object_members ~context:"camera report"
+        ~required:[ "event"; "lease" ] fields in
+      match List.assoc "lease" fields with
+      | `String lease -> Ok (Report { lease; report })
+      | _ -> Error "invalid lease" in
     (match List.assoc_opt "event" fields with
      | Some (`String "start") -> consent (fun epoch revision -> Start { epoch; revision })
      | Some (`String "decline") -> consent (fun epoch revision -> Decline { epoch; revision })

@@ -2322,9 +2322,9 @@ let steps_in_slot ~base_path slot_name =
         | _ -> fail "the checkpoint's meta names no step count"))
 ;;
 
-(* A restart looks like a fresh [masc_dos_load]: a new incarnation in memory,
-   [previous_kept] starting false again, and the previous incarnation's
-   autosave still on disk at the one slot everything writes to. With nothing in
+(* A restart looks like a fresh [masc_dos_load]: a new incarnation in memory
+   that has kept nothing yet, and the previous incarnation's autosave still on
+   disk at the one slot everything writes to. With nothing in
    autosave-prev the new machine's first write moves that file there instead of
    overwriting it, and no consent is asked because nothing is discarded. *)
 let test_a_load_keeps_the_previous_incarnations_autosave_in_autosave_prev () =

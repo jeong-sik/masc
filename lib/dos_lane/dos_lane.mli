@@ -98,7 +98,7 @@ type held_autosave =
     survives there, and no consent is asked. A restore of [autosave_slot] or
     [autosave_prev_slot] continues that file's history and discards nothing,
     so it is never asked either. *)
-type previous_autosave_consent =
+type previous_autosave_consent = Dos_save_laws.consent =
   | Keep_previous_autosave
       (** Refuse with {!error.Would_discard_previous_autosave} when starting
           would discard the previous autosave: both files are there, readable
@@ -106,13 +106,6 @@ type previous_autosave_consent =
   | Discard_previous_autosave
       (** The caller was told what the previous autosave holds and lets the
           start replace it. *)
-
-(** The two files a start would touch: [previous] is what it would discard,
-    [current] is the autosave that moves into its place. *)
-type discard =
-  { previous : held_autosave
-  ; current : held_autosave
-  }
 
 type error =
   | Activity_disabled
@@ -142,10 +135,11 @@ type error =
   | Other_program of { expected : string; loaded : string }
       (** {!press_into} was asked for the program kept under [expected], and
           the one loaded is kept under [loaded]; nothing was pressed. *)
-  | Would_discard_previous_autosave of discard
+  | Would_discard_previous_autosave of held_autosave Dos_save_laws.discard
       (** {!load} or {!restore} was called with {!Keep_previous_autosave} and
-          starting the machine would replace the previous autosave. Nothing
-          was done and both files are as they were. *)
+          starting the machine would replace the previous autosave: [previous]
+          is what it would discard, [current] the autosave that would move into
+          its place. Nothing was done and both files are as they were. *)
   | No_room of Machine_checkpoint.no_room
       (** {!save} under a new name found the cap's worth of named slots
           kept, or could not count them. Nothing was written and nothing was
@@ -566,12 +560,9 @@ val checkpoint_format : int
 type named_slot
 (** A slot name a caller chose: never one the lane writes itself. *)
 
-type slot =
-  | Named of named_slot
-  | Current_autosave  (** {!autosave_slot}, in any letter case *)
-  | Previous_autosave  (** {!autosave_prev_slot}, in any letter case *)
-
-val classify_slot : Machine_checkpoint.slot -> slot
+val classify_slot : Machine_checkpoint.slot -> named_slot Dos_save_laws.slot
+(** {!autosave_slot} and {!autosave_prev_slot} are the lane's own in any letter
+    case. *)
 
 type replaced =
   | Fresh_slot
@@ -664,8 +655,9 @@ val restore :
     uninterrupted machine does. The machine restored from
     {!autosave_prev_slot} already holds what its first autosave replaces. A
     slot that does not exist is not asked about; the read reports it. A
-    commit refuses when the previous autosave was replaced since
-    {!prepare_restore}. The slot is classified once ({!classify_slot}, without
+    commit asks again with the files as they are then, and refuses when the
+    previous autosave was replaced since {!prepare_restore}. The slot is
+    classified once ({!classify_slot}, without
     case): a lane-owned slot reads and counts its own file however it was
     spelled, so [AUTOSAVE] restores {!autosave_slot}'s file and never a file
     by that spelling.

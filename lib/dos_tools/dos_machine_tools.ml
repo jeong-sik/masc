@@ -277,9 +277,15 @@ type no_machine_guidance =
   | Load_a_program
 
 (* [start_failure] is why this worker's start did not restore the autosave,
-   given only while the autosave is still the file it tried. *)
+   given only while the autosave is still the file it tried. [discards] is what
+   a load would be refused for ([Dos_save_laws.would_lose]). *)
 let no_machine_guidance ~start_failure { current; previous } =
-  let discards = held_of_lookup previous in
+  let discards =
+    Dos_save_laws.would_lose Dos_lane.Keep_previous_autosave
+      (fun () -> held_of_lookup previous)
+      (fun () -> held_of_lookup current)
+    |> Option.map (fun (discard : _ Dos_save_laws.discard) -> discard.previous)
+  in
   match current, previous, start_failure with
   | Dos_lane.Autosave _, _, Some reason -> Restore_failed_at_start { reason; discards }
   | Dos_lane.Autosave autosave, _, None -> Restore_autosave { autosave; discards }
@@ -418,7 +424,8 @@ let no_machine ~extra ~base_path ~tool_name ~start_time =
    consent. A refusal
    before anything changed: it names what would be lost, what survives, and
    both ways forward. *)
-let would_discard_previous ~tool_name ~start_time (discard : Dos_lane.discard) =
+let would_discard_previous ~tool_name ~start_time
+    (discard : Dos_lane.held_autosave Dos_save_laws.discard) =
   let slot = Machine_checkpoint.slot_to_string in
   let current = slot Dos_lane.autosave_slot and previous = slot Dos_lane.autosave_prev_slot in
   let message =
@@ -428,18 +435,18 @@ let would_discard_previous ~tool_name ~start_time (discard : Dos_lane.discard) =
        holds, restore it first with masc_dos_restore slot=%s (that asks for nothing) and \
        save it under a name. To go on and discard it, call %s again with \
        discard_previous_autosave=true."
-      previous (describe_held discard.Dos_lane.previous) (describe_held discard.Dos_lane.current)
+      previous (describe_held discard.previous) (describe_held discard.current)
       previous previous previous tool_name
   in
   let data =
     [ ( "would_discard"
       , `Assoc
           (("slot", `String previous)
-           :: held_fields ~slot:Dos_lane.autosave_prev_slot discard.Dos_lane.previous) )
+           :: held_fields ~slot:Dos_lane.autosave_prev_slot discard.previous) )
     ; ( "moves_to_previous"
       , `Assoc
           (("slot", `String current)
-           :: held_fields ~slot:Dos_lane.autosave_slot discard.Dos_lane.current) )
+           :: held_fields ~slot:Dos_lane.autosave_slot discard.current) )
     ]
   in
   reject ~tool_name ~start_time ~data:(`Assoc data) message
@@ -1306,14 +1313,14 @@ let handle_save ~tool_name ~start_time ~base_path ~slot_cap ~who args =
   | Error message -> reject ~tool_name ~start_time message
   | Ok None -> reject ~tool_name ~start_time "slot must name a checkpoint"
   | Ok (Some slot) ->
-    (match Dos_lane.classify_slot slot with
-     | Dos_lane.Current_autosave | Dos_lane.Previous_autosave ->
+    (match Dos_save_laws.callers_own (Dos_lane.classify_slot slot) with
+     | None ->
        reject ~tool_name ~start_time
          (Printf.sprintf
             "%s is written by the lane after each call that runs the guest, so a save cannot \
              take it: save under another name"
             (Machine_checkpoint.slot_to_string slot))
-     | Dos_lane.Named named ->
+     | Some named ->
        (match
           off_domain (fun () ->
             Dos_lane.save ~who ~dir:(checkpoints_dir ~base_path) ~slot:named ~cap:slot_cap)
@@ -1338,14 +1345,14 @@ let handle_delete ~tool_name ~start_time ~base_path ~who args =
   match Machine_checkpoint.slot_to_remove_of_arguments args with
   | Error message -> reject ~tool_name ~start_time message
   | Ok slot ->
-    (match Dos_lane.classify_slot slot with
-     | Dos_lane.Current_autosave | Dos_lane.Previous_autosave ->
+    (match Dos_save_laws.callers_own (Dos_lane.classify_slot slot) with
+     | None ->
        reject ~tool_name ~start_time
          (Printf.sprintf
             "%s is written by the lane itself, which keeps the running game there, so a delete \
              cannot take it"
             (Machine_checkpoint.slot_to_string slot))
-     | Dos_lane.Named named ->
+     | Some named ->
        (match
           off_domain (fun () -> Dos_lane.delete ~who ~dir:(checkpoints_dir ~base_path) ~slot:named)
         with

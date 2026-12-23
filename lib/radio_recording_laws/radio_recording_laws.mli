@@ -1,7 +1,11 @@
 
 val negb : bool -> bool
 
+val option_map : ('a1 -> 'a2) -> 'a1 option -> 'a2 option
+
 val fst : ('a1 * 'a2) -> 'a1
+
+val snd : ('a1 * 'a2) -> 'a2
 
 val length : 'a1 list -> int
 
@@ -34,6 +38,8 @@ val existsb : ('a1 -> bool) -> 'a1 list -> bool
 val forallb : ('a1 -> bool) -> 'a1 list -> bool
 
 val filter : ('a1 -> bool) -> 'a1 list -> 'a1 list
+
+val find : ('a1 -> bool) -> 'a1 list -> 'a1 option
 
 type edition_flags = { ef_live : bool; ef_unplugged : bool; ef_cover : 
                        bool; ef_karaoke : bool; ef_remix : bool;
@@ -255,6 +261,28 @@ val single_spaced : text -> text
 
 val beside : text -> text -> text
 
+val steps : (text -> text option) -> int -> text -> text
+
+val all_steps : (text -> text option) -> text -> text
+
+val brackets : (string * string) list
+
+val is_opener : piece -> bool
+
+val is_closer : piece -> bool
+
+val in_bracket : piece -> bool
+
+val partner : (string * string) list -> piece -> string option
+
+val up_to : (piece -> text -> bool) -> text -> (text * text) option
+
+val up_to_end : string -> string -> int -> text -> (text * text) option
+
+val last_bracket : text -> (text * text) option
+
+val before_last_parens : text -> text option
+
 type phrase =
 | Nothing
 | Anything
@@ -326,10 +354,6 @@ val is_dash : piece -> bool
 
 val dashed : phrase -> phrase
 
-val is_opener : piece -> bool
-
-val is_closer : piece -> bool
-
 val sweep : phrase -> text -> text * (text * text) option
 
 val without_brackets : phrase -> text -> text
@@ -368,31 +392,19 @@ val studio_changed : edition_flags -> bool
 
 val any_edition : edition_flags -> bool
 
-val to_opener : text -> text -> (text * text) option
-
-val last_bracket : text -> (text * text) option
-
-val before_paren : int -> text -> text option
-
-val without_last_parens : int -> text -> text
-
-val peel : int -> text -> text
+val before_last_bracket : text -> text option
 
 val plain : text -> text
 
-val core : int -> bool -> text -> text
+val before_plain_bracket : bool -> text -> text option
 
 val official_word : phrase
 
 val channel_label : phrase
 
-val drop_labels : int -> text -> text
+val past_channel_label : text -> text option
 
 val name_of : text -> text
-
-val closing : piece -> string option
-
-val up_to : string -> text -> (text * text) option
 
 val asides : int -> text -> text * text list
 
@@ -410,15 +422,11 @@ val names_in : text -> text -> text list
 
 val names : text -> text list
 
-val in_bracket : piece -> bool
-
 val guest : text -> text
 
-val closing_quote : piece -> string option
+val quotes : (string * string) list
 
 val quote_may_end : text -> bool
-
-val up_to_quote : string -> text -> (text * text) option
 
 val unquoted : text -> text
 
@@ -435,6 +443,8 @@ type source_kind =
 | Local
 | Vault
 
+val is_youtube : source_kind -> bool
+
 type reference = { r_source : source_kind; r_artist : text; r_title : 
                    text; r_channel : text option; r_seconds : int;
                    r_isrc : string option }
@@ -448,6 +458,10 @@ type plan = { pl_artist : text; pl_title : text; pl_raw_title : text;
               pl_channel : text option; pl_swapped : (text * text) option;
               pl_repaired : edition_flags option; pl_queries : text list;
               pl_storefront_query : text option }
+
+val plan_editions : plan -> edition_flags
+
+val offered_editions : candidate -> edition_flags
 
 type planned =
 | Planned of plan
@@ -467,11 +481,7 @@ val shorter : text option -> text option -> text option
 
 val past_credit : text list -> text -> text option
 
-val past_credits : int -> text list -> text -> text
-
 val most_credits : int
-
-val to_paren : int -> text -> (text * text) option
 
 val own_name : text -> text option
 
@@ -532,8 +542,6 @@ val plan_for : (string -> text) -> reference -> planned
 
 val title_facts :
   (string -> text) -> text -> text -> candidate -> title_match_facts
-
-val is_youtube : source_kind -> bool
 
 val facts_of_reference : reference -> plan -> reference_facts
 

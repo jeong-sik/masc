@@ -5,10 +5,21 @@ let negb = function
 | true -> false
 | false -> true
 
+(** val option_map : ('a1 -> 'a2) -> 'a1 option -> 'a2 option **)
+
+let option_map f = function
+| Some a -> Some (f a)
+| None -> None
+
 (** val fst : ('a1 * 'a2) -> 'a1 **)
 
 let fst = function
 | (x, _) -> x
+
+(** val snd : ('a1 * 'a2) -> 'a2 **)
+
+let snd = function
+| (_, y) -> y
 
 (** val length : 'a1 list -> int **)
 
@@ -130,6 +141,14 @@ let filter f =
   | [] -> []
   | x :: l0 -> if f x then x :: (filter0 l0) else filter0 l0
   in filter0
+
+(** val find : ('a1 -> bool) -> 'a1 list -> 'a1 option **)
+
+let find f =
+  let rec find0 = function
+  | [] -> None
+  | x :: tl -> if f x then Some x else find0 tl
+  in find0
 
 type edition_flags = { ef_live : bool; ef_unplugged : bool; ef_cover : 
                        bool; ef_karaoke : bool; ef_remix : bool;
@@ -802,6 +821,106 @@ let single_spaced t =
 let beside a b =
   pieces (app a (space :: b))
 
+(** val steps : (text -> text option) -> int -> text -> text **)
+
+let rec steps step most t =
+  (fun z s n -> if n <= 0 then z () else s (n - 1))
+    (fun _ -> t)
+    (fun more ->
+    match step t with
+    | Some next -> steps step more next
+    | None -> t)
+    most
+
+(** val all_steps : (text -> text option) -> text -> text **)
+
+let all_steps step t =
+  steps step (length t) t
+
+(** val brackets : (string * string) list **)
+
+let brackets =
+  ("(", ")") :: (("[", "]") :: (("{", "}") :: []))
+
+(** val is_opener : piece -> bool **)
+
+let is_opener =
+  one_sign (map fst brackets)
+
+(** val is_closer : piece -> bool **)
+
+let is_closer =
+  one_sign (map snd brackets)
+
+(** val in_bracket : piece -> bool **)
+
+let in_bracket p =
+  negb ((||) (is_opener p) (is_closer p))
+
+(** val partner : (string * string) list -> piece -> string option **)
+
+let partner pairs p =
+  option_map snd (find (fun ab -> is_sign (fst ab) p) pairs)
+
+(** val up_to : (piece -> text -> bool) -> text -> (text * text) option **)
+
+let rec up_to ends = function
+| [] -> None
+| p :: rest ->
+  if ends p rest
+  then Some ([], rest)
+  else (match up_to ends rest with
+        | Some p0 -> let (before, after) = p0 in Some ((p :: before), after)
+        | None -> None)
+
+(** val up_to_end :
+    string -> string -> int -> text -> (text * text) option **)
+
+let rec up_to_end opening closing open0 = function
+| [] -> None
+| p :: rest ->
+  let go_on = fun open1 ->
+    match up_to_end opening closing open1 rest with
+    | Some p0 -> let (inside, after) = p0 in Some ((p :: inside), after)
+    | None -> None
+  in
+  if is_sign closing p
+  then ((fun z s n -> if n <= 0 then z () else s (n - 1))
+          (fun _ -> Some ([], rest))
+          (fun fewer -> go_on fewer)
+          open0)
+  else go_on (if is_sign opening p then Stdlib.Int.succ open0 else open0)
+
+(** val last_bracket : text -> (text * text) option **)
+
+let last_bracket t =
+  match backwards t with
+  | [] -> None
+  | c :: back ->
+    (match drop_while in_bracket back with
+     | [] -> None
+     | o :: before ->
+       if (&&) (is_closer c) (is_opener o)
+       then Some ((trim (backwards before)),
+              (backwards (take_while in_bracket back)))
+       else None)
+
+(** val before_last_parens : text -> text option **)
+
+let before_last_parens t =
+  match backwards t with
+  | [] -> None
+  | c :: back ->
+    if is_sign ")" c
+    then (match up_to_end ")" "(" 0 back with
+          | Some p0 ->
+            let (_, t1) = p0 in
+            (match t1 with
+             | [] -> None
+             | p :: before -> Some (trim (backwards (p :: before))))
+          | None -> None)
+    else None
+
 type phrase =
 | Nothing
 | Anything
@@ -1023,16 +1142,6 @@ let is_dash =
 let dashed p =
   Both (gap, (Both ((One is_dash), (Both (gap, p)))))
 
-(** val is_opener : piece -> bool **)
-
-let is_opener =
-  one_sign ("(" :: ("[" :: ("{" :: [])))
-
-(** val is_closer : piece -> bool **)
-
-let is_closer =
-  one_sign (")" :: ("]" :: ("}" :: [])))
-
 (** val sweep : phrase -> text -> text * (text * text) option **)
 
 let rec sweep label = function
@@ -1212,98 +1321,29 @@ let studio_changed e =
 let any_edition e =
   (||) ((||) ((||) e.ef_live e.ef_unplugged) e.ef_acoustic) (studio_changed e)
 
-(** val to_opener : text -> text -> (text * text) option **)
+(** val before_last_bracket : text -> text option **)
 
-let rec to_opener inside = function
-| [] -> None
-| p :: rest ->
-  if is_closer p
-  then None
-  else if is_opener p
-       then Some (inside, rest)
-       else to_opener (p :: inside) rest
-
-(** val last_bracket : text -> (text * text) option **)
-
-let last_bracket t =
-  match backwards t with
-  | [] -> None
-  | c :: back ->
-    if is_closer c
-    then (match to_opener (c :: []) back with
-          | Some p ->
-            let (inside, before) = p in
-            Some ((trim (backwards before)), inside)
-          | None -> None)
-    else None
-
-(** val before_paren : int -> text -> text option **)
-
-let rec before_paren open0 = function
-| [] -> None
-| p :: rest ->
-  if is_sign ")" p
-  then before_paren (Stdlib.Int.succ open0) rest
-  else if is_sign "(" p
-       then ((fun z s n -> if n <= 0 then z () else s (n - 1))
-               (fun _ -> Some rest)
-               (fun fewer -> before_paren fewer rest)
-               open0)
-       else before_paren open0 rest
-
-(** val without_last_parens : int -> text -> text **)
-
-let rec without_last_parens fuel t =
-  (fun z s n -> if n <= 0 then z () else s (n - 1))
-    (fun _ -> t)
-    (fun more ->
-    match backwards t with
-    | [] -> t
-    | c :: back ->
-      if is_sign ")" c
-      then (match before_paren 0 back with
-            | Some t0 ->
-              (match t0 with
-               | [] -> t
-               | p :: before ->
-                 without_last_parens more (trim (backwards (p :: before))))
-            | None -> t)
-      else t)
-    fuel
-
-(** val peel : int -> text -> text **)
-
-let rec peel fuel t =
-  (fun z s n -> if n <= 0 then z () else s (n - 1))
-    (fun _ -> t)
-    (fun more ->
-    match last_bracket t with
-    | Some p -> let (before, _) = p in peel more before
-    | None ->
-      let before = without_last_parens (length t) t in
-      if (<) (length before) (length t) then peel more before else t)
-    fuel
+let before_last_bracket t =
+  match last_bracket t with
+  | Some p -> let (before, _) = p in Some before
+  | None -> before_last_parens t
 
 (** val plain : text -> text **)
 
 let plain t =
-  let t0 = trim t in single_spaced (peel (length t0) t0)
+  single_spaced (all_steps before_last_bracket (trim t))
 
-(** val core : int -> bool -> text -> text **)
+(** val before_plain_bracket : bool -> text -> text option **)
 
-let rec core fuel concerts t =
-  (fun z s n -> if n <= 0 then z () else s (n - 1))
-    (fun _ -> t)
-    (fun more ->
-    match last_bracket t with
-    | Some p ->
-      let (before, inside) = p in
-      let e = editions inside in
-      if (&&) (any_edition e) (negb ((&&) concerts (negb (studio_changed e))))
-      then t
-      else core more concerts before
-    | None -> t)
-    fuel
+let before_plain_bracket concerts t =
+  match last_bracket t with
+  | Some p ->
+    let (before, inside) = p in
+    let e = editions inside in
+    if (&&) (any_edition e) (negb ((&&) concerts (negb (studio_changed e))))
+    then None
+    else Some before
+  | None -> None
 
 (** val official_word : phrase **)
 
@@ -1320,41 +1360,15 @@ let channel_label =
     ((maybe gap), (Both ((word "artist"), (Both ((maybe gap),
     official_word)))))))) :: [])))
 
-(** val drop_labels : int -> text -> text **)
+(** val past_channel_label : text -> text option **)
 
-let rec drop_labels fuel back =
-  (fun z s n -> if n <= 0 then z () else s (n - 1))
-    (fun _ -> back)
-    (fun more ->
-    match read channel_label back (fun x -> Some x) with
-    | Some rest -> drop_labels more (skip_blank rest)
-    | None -> back)
-    fuel
+let past_channel_label back =
+  read channel_label back (fun rest -> Some (skip_blank rest))
 
 (** val name_of : text -> text **)
 
 let name_of t =
-  let back = backwards (trim t) in backwards (drop_labels (length back) back)
-
-(** val closing : piece -> string option **)
-
-let closing p =
-  if is_sign "(" p
-  then Some ")"
-  else if is_sign "[" p
-       then Some "]"
-       else if is_sign "{" p then Some "}" else None
-
-(** val up_to : string -> text -> (text * text) option **)
-
-let rec up_to s = function
-| [] -> None
-| p :: rest ->
-  if is_sign s p
-  then Some ([], rest)
-  else (match up_to s rest with
-        | Some p0 -> let (before, after) = p0 in Some ((p :: before), after)
-        | None -> None)
+  backwards (all_steps past_channel_label (backwards (trim t)))
 
 (** val asides : int -> text -> text * text list **)
 
@@ -1365,8 +1379,8 @@ let rec asides fuel t =
     match t with
     | [] -> (t, [])
     | p :: rest ->
-      (match match closing p with
-             | Some s -> up_to s rest
+      (match match partner brackets p with
+             | Some s -> up_to (fun q _ -> is_sign s q) rest
              | None -> None with
        | Some p0 ->
          let (inside, after) = p0 in
@@ -1433,11 +1447,6 @@ let rec names_in name = function
 let names credit =
   filter nonempty (map single_spaced (names_in [] (trim credit)))
 
-(** val in_bracket : piece -> bool **)
-
-let in_bracket p =
-  negb ((||) (is_opener p) (is_closer p))
-
 (** val guest : text -> text **)
 
 let rec guest credit = match credit with
@@ -1447,20 +1456,12 @@ let rec guest credit = match credit with
    | Some named -> name_of (take_while in_bracket named)
    | None -> guest rest)
 
-(** val closing_quote : piece -> string option **)
+(** val quotes : (string * string) list **)
 
-let closing_quote p =
-  if is_sign "\"" p
-  then Some "\""
-  else if is_sign "\226\128\156" p
-       then Some "\226\128\157"
-       else if is_sign "'" p
-            then Some "'"
-            else if is_sign "\227\128\140" p
-                 then Some "\227\128\141"
-                 else if is_sign "\227\128\142" p
-                      then Some "\227\128\143"
-                      else None
+let quotes =
+  ("\"", "\"") :: (("\226\128\156", "\226\128\157") :: (("'",
+    "'") :: (("\227\128\140", "\227\128\141") :: (("\227\128\142",
+    "\227\128\143") :: []))))
 
 (** val quote_may_end : text -> bool **)
 
@@ -1472,17 +1473,6 @@ let quote_may_end = function
       ("(" :: ("[" :: ("{" :: ("," :: ("." :: (";" :: (":" :: ("!" :: ("?" :: [])))))))))
       p)
 
-(** val up_to_quote : string -> text -> (text * text) option **)
-
-let rec up_to_quote s = function
-| [] -> None
-| p :: rest ->
-  if (&&) (is_sign s p) (quote_may_end rest)
-  then Some ([], rest)
-  else (match up_to_quote s rest with
-        | Some p0 -> let (before, after) = p0 in Some ((p :: before), after)
-        | None -> None)
-
 (** val unquoted : text -> text **)
 
 let unquoted t =
@@ -1490,8 +1480,10 @@ let unquoted t =
   (match t0 with
    | [] -> []
    | p :: rest ->
-     (match match closing_quote p with
-            | Some s -> up_to_quote s rest
+     (match match partner quotes p with
+            | Some s ->
+              up_to (fun q after -> (&&) (is_sign s q) (quote_may_end after))
+                rest
             | None -> None with
       | Some p0 ->
         let (inside, after) = p0 in
@@ -1536,6 +1528,16 @@ type source_kind =
 | Local
 | Vault
 
+(** val is_youtube : source_kind -> bool **)
+
+let is_youtube = function
+| Apple_music -> false
+| Spotify -> false
+| Youtube -> true
+| Soundcloud -> false
+| Local -> false
+| Vault -> false
+
 type reference = { r_source : source_kind; r_artist : text; r_title : 
                    text; r_channel : text option; r_seconds : int;
                    r_isrc : string option }
@@ -1549,6 +1551,19 @@ type plan = { pl_artist : text; pl_title : text; pl_raw_title : text;
               pl_channel : text option; pl_swapped : (text * text) option;
               pl_repaired : edition_flags option; pl_queries : text list;
               pl_storefront_query : text option }
+
+(** val plan_editions : plan -> edition_flags **)
+
+let plan_editions p =
+  editions (beside p.pl_raw_title p.pl_title)
+
+(** val offered_editions : candidate -> edition_flags **)
+
+let offered_editions c =
+  editions
+    (match c.c_full_title with
+     | Some full -> beside c.c_title full
+     | None -> c.c_title)
 
 type planned =
 | Planned of plan
@@ -1647,17 +1662,6 @@ let past_credit credit t =
       best)
     None credit
 
-(** val past_credits : int -> text list -> text -> text **)
-
-let rec past_credits fuel credit t =
-  (fun z s n -> if n <= 0 then z () else s (n - 1))
-    (fun _ -> t)
-    (fun more ->
-    match past_credit credit t with
-    | Some rest -> past_credits more credit (trim rest)
-    | None -> t)
-    fuel
-
 (** val most_credits : int **)
 
 let most_credits =
@@ -1665,24 +1669,6 @@ let most_credits =
     (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
     (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
     0)))))))))))
-
-(** val to_paren : int -> text -> (text * text) option **)
-
-let rec to_paren open0 = function
-| [] -> None
-| p :: rest ->
-  if is_sign ")" p
-  then ((fun z s n -> if n <= 0 then z () else s (n - 1))
-          (fun _ -> Some ([], rest))
-          (fun fewer ->
-          match to_paren fewer rest with
-          | Some p0 -> let (inside, after) = p0 in Some ((p :: inside), after)
-          | None -> None)
-          open0)
-  else (match to_paren
-                (if is_sign "(" p then Stdlib.Int.succ open0 else open0) rest with
-        | Some p0 -> let (inside, after) = p0 in Some ((p :: inside), after)
-        | None -> None)
 
 (** val own_name : text -> text option **)
 
@@ -1692,7 +1678,7 @@ let own_name inside =
        (any_edition (editions t))
   then None
   else let t0 =
-         without_brackets bracket_label (without_last_parens (length t) t)
+         without_brackets bracket_label (all_steps before_last_parens t)
        in
        let t1 = plain (without_guests t0) in
        if has_cjk t1 then Some t1 else None
@@ -1708,7 +1694,7 @@ let rec find_own_name fuel back t =
     | p :: rest ->
       if is_sign "(" p
       then if only_ascii (trim (backwards back))
-           then (match to_paren 0 rest with
+           then (match up_to_end "(" ")" 0 rest with
                  | Some p0 ->
                    let (inside, after) = p0 in
                    first_some (own_name inside)
@@ -1727,8 +1713,7 @@ let inner_title t =
 (** val folded : text -> string **)
 
 let folded t =
-  fold_right (fun p s -> (^) (if is_blank p then " " else p.p_folded) s) ""
-    (trim t)
+  fold_right (fun p s -> (^) p.p_folded s) "" (single_spaced t)
 
 (** val more_queries : int **)
 
@@ -1791,7 +1776,7 @@ let title_key normal t =
 let core_key normal concerts t =
   let t0 = trim (without_labels t) in
   let t1 = if concerts then trim (cut (dashed concert) t0) else t0 in
-  key normal (core (length t1) concerts t1)
+  key normal (all_steps (before_plain_bracket concerts) t1)
 
 (** val same_title : (string -> text) -> text -> text -> bool **)
 
@@ -1857,15 +1842,17 @@ let song_title normal credit title =
   then title0
   else (match past_credit before title0 with
         | Some _ ->
-          let steps =
+          let most =
             if (<=) (length before) most_credits
             then length before
             else most_credits
           in
+          let rest =
+            steps (fun t -> option_map trim (past_credit before t)) most
+              title0
+          in
           let song =
-            single_spaced
-              (without_brackets bracket_label
-                (unquoted (past_credits steps before title0)))
+            single_spaced (without_brackets bracket_label (unquoted rest))
           in
           if (&&) (nonempty song) (nonempty (key normal song))
           then song
@@ -1973,24 +1960,15 @@ let youtube_plan normal r =
       (nonempty (title_key normal credit)) (nonempty (guest credit))
       (nonempty channel_name0)
   in
-  let artist =
+  let (p, repaired) =
     match repair with
-    | RC_none -> credit
-    | RC_use_feat -> guest credit
-    | RC_use_channel -> channel_name0
+    | RC_none -> ((credit, r.r_title), None)
+    | RC_use_feat ->
+      (((guest credit), repaired_title), (Some (editions repaired_title)))
+    | RC_use_channel ->
+      ((channel_name0, repaired_title), (Some (editions repaired_title)))
   in
-  let title =
-    match repair with
-    | RC_none -> r.r_title
-    | RC_use_feat -> repaired_title
-    | RC_use_channel -> repaired_title
-  in
-  let repaired =
-    match repair with
-    | RC_none -> None
-    | RC_use_feat -> Some (editions repaired_title)
-    | RC_use_channel -> Some (editions repaired_title)
-  in
+  let (artist, title) = p in
   if match repaired with
      | Some e -> is_derivative_only e
      | None -> false
@@ -2016,46 +1994,35 @@ let youtube_plan normal r =
 (** val plan_for : (string -> text) -> reference -> planned **)
 
 let plan_for normal r =
-  match r.r_source with
-  | Apple_music ->
-    if (<=) r.r_seconds 0
-    then Refused RR_unmeasured_reference_duration
-    else Planned
-           (plan_with normal (trim r.r_artist) (trim r.r_title) None None
-             None)
-  | Spotify ->
-    if (<=) r.r_seconds 0
-    then Refused RR_unmeasured_reference_duration
-    else Planned
-           (plan_with normal (trim r.r_artist) (trim r.r_title) None None
-             None)
-  | Youtube ->
-    if is_derivative_only (editions r.r_title)
-    then Refused RR_derivative_only_reference
-    else if (<=) r.r_seconds 0
-         then Refused RR_unmeasured_reference_duration
-         else youtube_plan normal r
-  | Soundcloud ->
-    if (<=) r.r_seconds 0
-    then Refused RR_unmeasured_reference_duration
-    else Planned { pl_artist = (trim r.r_artist); pl_title =
-           (trim r.r_title); pl_raw_title = r.r_title; pl_channel = None;
-           pl_swapped = None; pl_repaired = None; pl_queries = [];
-           pl_storefront_query = None }
-  | Local ->
-    if (<=) r.r_seconds 0
-    then Refused RR_unmeasured_reference_duration
-    else Planned { pl_artist = (trim r.r_artist); pl_title =
-           (trim r.r_title); pl_raw_title = r.r_title; pl_channel = None;
-           pl_swapped = None; pl_repaired = None; pl_queries = [];
-           pl_storefront_query = None }
-  | Vault ->
-    if (<=) r.r_seconds 0
-    then Refused RR_unmeasured_reference_duration
-    else Planned { pl_artist = (trim r.r_artist); pl_title =
-           (trim r.r_title); pl_raw_title = r.r_title; pl_channel = None;
-           pl_swapped = None; pl_repaired = None; pl_queries = [];
-           pl_storefront_query = None }
+  if (&&) (is_youtube r.r_source) (is_derivative_only (editions r.r_title))
+  then Refused RR_derivative_only_reference
+  else if (<=) r.r_seconds 0
+       then Refused RR_unmeasured_reference_duration
+       else (match r.r_source with
+             | Apple_music ->
+               Planned
+                 (plan_with normal (trim r.r_artist) (trim r.r_title) None
+                   None None)
+             | Spotify ->
+               Planned
+                 (plan_with normal (trim r.r_artist) (trim r.r_title) None
+                   None None)
+             | Youtube -> youtube_plan normal r
+             | Soundcloud ->
+               Planned { pl_artist = (trim r.r_artist); pl_title =
+                 (trim r.r_title); pl_raw_title = r.r_title; pl_channel =
+                 None; pl_swapped = None; pl_repaired = None; pl_queries =
+                 []; pl_storefront_query = None }
+             | Local ->
+               Planned { pl_artist = (trim r.r_artist); pl_title =
+                 (trim r.r_title); pl_raw_title = r.r_title; pl_channel =
+                 None; pl_swapped = None; pl_repaired = None; pl_queries =
+                 []; pl_storefront_query = None }
+             | Vault ->
+               Planned { pl_artist = (trim r.r_artist); pl_title =
+                 (trim r.r_title); pl_raw_title = r.r_title; pl_channel =
+                 None; pl_swapped = None; pl_repaired = None; pl_queries =
+                 []; pl_storefront_query = None })
 
 (** val title_facts :
     (string -> text) -> text -> text -> candidate -> title_match_facts **)
@@ -2082,22 +2049,12 @@ let title_facts normal title raw_title c =
       (nonempty (core_key normal true title)))
     (same_words (core_key normal true title) (core_key normal true offered))) }
 
-(** val is_youtube : source_kind -> bool **)
-
-let is_youtube = function
-| Apple_music -> false
-| Spotify -> false
-| Youtube -> true
-| Soundcloud -> false
-| Local -> false
-| Vault -> false
-
 (** val facts_of_reference : reference -> plan -> reference_facts **)
 
 let facts_of_reference r p =
   { rf_is_youtube = (is_youtube r.r_source); rf_duration_s = r.r_seconds;
-    rf_editions = (editions (beside p.pl_raw_title p.pl_title));
-    rf_repaired_editions = p.pl_repaired; rf_has_channel_alias =
+    rf_editions = (plan_editions p); rf_repaired_editions = p.pl_repaired;
+    rf_has_channel_alias =
     (match p.pl_channel with
      | Some _ -> true
      | None -> false);
@@ -2128,13 +2085,8 @@ let facts_of_candidate normal r p excluded preferred c =
     cf_playable = c.c_playable; cf_duration_s = c.c_seconds; cf_isrc_rel =
     (isrc_relation_of r.r_isrc preferred c.c_isrc); cf_has_isrc =
     (has_isrc c); cf_is_preferred_isrc = (same_isrc preferred c.c_isrc);
-    cf_editions =
-    (editions
-      (match c.c_full_title with
-       | Some full -> beside c.c_title full
-       | None -> c.c_title));
-    cf_primary_artist_matches = (same_artist normal p.pl_artist c.c_artist);
-    cf_alias_artist_matches =
+    cf_editions = (offered_editions c); cf_primary_artist_matches =
+    (same_artist normal p.pl_artist c.c_artist); cf_alias_artist_matches =
     (match p.pl_channel with
      | Some a -> same_artist normal a c.c_artist
      | None -> false);

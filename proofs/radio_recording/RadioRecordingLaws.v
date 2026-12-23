@@ -2560,10 +2560,14 @@ Proof.
   - injection H as Hp. subst p. apply Hwith.
   - unfold youtube_plan in H. cbv zeta in H.
     match type of H with
-    | (let '(_, _, _) := ?chosen in _) = _ => destruct chosen as [[artist title] repaired]
-    end.
-    match type of H with (if ?refused then _ else _) = _ => destruct refused end; [discriminate H|].
-    injection H as Hp. subst p. apply Hwith.
+    | context [choose_pure_noise_repair ?a ?b ?c ?d ?e ?f] =>
+        destruct (choose_pure_noise_repair a b c d e f)
+    end;
+      cbv beta iota in H;
+      try (match type of H with
+           | (if is_derivative_only ?e then _ else _) = _ => destruct (is_derivative_only e)
+           end; [discriminate H|]);
+      injection H as Hp; subst p; apply Hwith.
 Qed.
 
 (** A video that is only a cover, a karaoke track or another speed is not

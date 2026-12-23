@@ -1,5 +1,5 @@
 (** Browser sessions with Keeper management rights can read their ownership
-    state. Only the active OAuth owner lists guests, issues and withdraws invitations and
+    state. Only the active owner lists guests, issues and withdraws invitations and
     revokes grants. The gateway accepts invitations exclusively in DMs. *)
 type path_refusal =
   | Not_the_granter  (** The person may not let guests in to the Keeper. *)

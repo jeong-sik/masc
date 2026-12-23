@@ -444,10 +444,7 @@ let limit_blocks_for_slack blocks =
 let with_figures ~figures text =
   (* Only authored text can redeem a code. A code quoted in a figure
      cannot enter the conversation either. *)
-  let public figure =
-    not (Slack_guest_codes.is_invitation figure || Slack_account.Link_codes.is_link_code figure)
-  in
-  match List.filter public figures with
+  match List.filter (fun figure -> not (Slack_control_code.is_control figure)) figures with
   | [] -> text
   | details ->
     let rendered = String.concat "\n\n" details in

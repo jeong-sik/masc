@@ -368,7 +368,7 @@ let registration_cannot_disappear_on_restore () =
     let registration =
       get (Sl.register_owner t.zone ~person:t.admin ~engine_name
          ~app_id:(get (Slack_app_id.of_string "A1"))
-        ~guard:(fun _ ~at_ms:_ -> Ok ()) ~draw:(drawing []) (identity alice_account))
+        ~guard:(fun _ ~at_ms:_ -> Ok ()) ~draw:(drawing []) (proof alice_account))
     in
     Alcotest.(check bool) "registered" true (Result.is_ok registration);
     let after = reopen t in
@@ -405,7 +405,7 @@ let a_blocked_link_acts_as_nobody () =
     get (Authz_keeper.register_operator t.zone ~author:Author.Local_operator engine_name);
     (match Sl.register_owner t.zone ~person:t.admin ~engine_name
          ~app_id:(get (Slack_app_id.of_string "A1"))
-       ~guard:(fun _ ~at_ms:_ -> Ok ()) ~draw:(drawing []) (identity alice_account) with
+       ~guard:(fun _ ~at_ms:_ -> Ok ()) ~draw:(drawing []) (proof alice_account) with
      | Error (Sl.Commit_failed (Z.Refused (Authz_state.Revocation_pending (Subject.Slack_link id))))
        when Slack_link_id.equal link_id id -> ()
      | Ok _ | Error _ -> Alcotest.fail "pending unlink must block owner registration");

@@ -1,6 +1,5 @@
 module A = Patch_walk_answer_store
 module E = Patch_walk_store_error
-module K = Patch_walk_key
 module Io = Patch_walk_receipt_io
 module R = Patch_walk_receipt_record
 module Lock = Patch_walk_store_lock
@@ -58,6 +57,6 @@ let prune ~masc_dir ~now ~retention_days =
           | Ok Keep -> (removed, unread)
           | Error e -> (removed, (key_hex, e) :: unread))
         ([], [])
-        (List.filter K.is_hex names)
+        (List.filter String_util.is_lowercase_sha256_hex names)
     in
     Ok { removed = List.rev removed; unread = List.rev unread }

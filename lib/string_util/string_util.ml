@@ -377,6 +377,17 @@ let rec blank_from value index =
 
 let is_blank value = blank_from value 0
 
+let require_non_blank ~field value =
+  if is_blank value
+  then Error (Printf.sprintf "%s must not be empty or whitespace-only" field)
+  else Ok ()
+
+let length_prefixed parts =
+  String.concat ""
+    (List.map
+       (fun part -> string_of_int (String.length part) ^ ":" ^ part)
+       parts)
+
 let collapse_whitespace value =
   let words = Buffer.create (String.length value) in
   let between_words = ref false in

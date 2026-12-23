@@ -39,13 +39,9 @@ val hex_digest_of_request_id : string -> (string, string) result
     the row a receiver already took for it. *)
 val finished_event_id : request_id:string -> (string, string) result
 
-(** Provably injective length-prefixed framing ([Printf.sprintf "%d:%s"]
-    concatenated across all segments). *)
-val len_prefixed : string list -> string
-
 (** Deterministic [request_id] — also used verbatim as the invocation's [run_id],
     {!Fusion_evidence_store} [<run_id>], and [Fusion_run_ref.id] (RFC §2.4.4):
-    ["patchbay-fusion:" ^ sha256_hex (len_prefixed [patch_id; cable_id;
+    ["patchbay-fusion:" ^ sha256_hex (String_util.length_prefixed [patch_id; cable_id;
     preset_slug; subject_key; event_id])]. [event_id] is the id of the event
     the cable carried: the same event names the same request, and a later
     event about the same subject names another. Rejects empty or

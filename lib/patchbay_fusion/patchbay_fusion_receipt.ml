@@ -1,46 +1,14 @@
+module Fields = Json_record_fields
+
 open Result.Syntax
 
 let schema_version = 2
 let request_id_prefix = "patchbay-fusion:"
-let request_id_hex_len = 64
 
-let is_lower_hex c =
-  (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')
-
-let hex_digest_of_request_id request_id =
-  let prefix_len = String.length request_id_prefix in
-  let expected_len = prefix_len + request_id_hex_len in
-  if not (String.starts_with ~prefix:request_id_prefix request_id)
-  then
-    Error
-      (Printf.sprintf
-         "invalid patchbay fusion request_id %S: must start with %S"
-         request_id
-         request_id_prefix)
-  else if String.length request_id <> expected_len
-  then
-    Error
-      (Printf.sprintf
-         "invalid patchbay fusion request_id %S: expected %d chars, got %d"
-         request_id
-         expected_len
-         (String.length request_id))
-  else
-    let rec check i =
-      if i >= expected_len
-      then Ok (String.sub request_id prefix_len request_id_hex_len)
-      else if is_lower_hex request_id.[i]
-      then check (i + 1)
-      else
-        Error
-          (Printf.sprintf
-             "invalid patchbay fusion request_id %S: non-lowercase-hex char %C \
-              at index %d"
-             request_id
-             request_id.[i]
-             i)
-    in
-    check prefix_len
+include Patchbay_receipt_files.Make (struct
+    let noun = "fusion"
+    let request_id_prefix = request_id_prefix
+  end)
 
 let finished_event_prefix = "pb-fusion-"
 
@@ -49,18 +17,6 @@ let finished_event_id ~request_id =
     (fun hex -> finished_event_prefix ^ hex)
     (hex_digest_of_request_id request_id)
 
-let require_non_blank ~field s =
-  if String_util.is_blank s
-  then Error (Printf.sprintf "%s must not be empty or whitespace-only" field)
-  else Ok ()
-
-let len_prefixed parts =
-  let buf = Buffer.create 64 in
-  List.iter
-    (fun part -> Printf.bprintf buf "%d:%s" (String.length part) part)
-    parts;
-  Buffer.contents buf
-
 let make_request_id
     ~patch_id
     ~cable_id
@@ -68,15 +24,15 @@ let make_request_id
     ~subject_key
     ~event_id
   =
-  let* () = require_non_blank ~field:"patch_id" patch_id in
-  let* () = require_non_blank ~field:"cable_id" cable_id in
-  let* () = require_non_blank ~field:"preset_slug" preset_slug in
-  let* () = require_non_blank ~field:"subject_key" subject_key in
+  let* () = String_util.require_non_blank ~field:"patch_id" patch_id in
+  let* () = String_util.require_non_blank ~field:"cable_id" cable_id in
+  let* () = String_util.require_non_blank ~field:"preset_slug" preset_slug in
+  let* () = String_util.require_non_blank ~field:"subject_key" subject_key in
   let* () =
-    require_non_blank ~field:"event_id" event_id
+    String_util.require_non_blank ~field:"event_id" event_id
   in
   let framed =
-    len_prefixed
+    String_util.length_prefixed
       [ patch_id; cable_id; preset_slug; subject_key; event_id ]
   in
   Ok (request_id_prefix ^ Agent_core_sha256.hex framed)
@@ -89,50 +45,12 @@ type patchbay_fusion_invocation =
 
 let build_invocation ~request_id ~preset_slug ~prompt =
   let* _hex = hex_digest_of_request_id request_id in
-  let* () = require_non_blank ~field:"preset_slug" preset_slug in
-  let* () = require_non_blank ~field:"prompt" prompt in
+  let* () = String_util.require_non_blank ~field:"preset_slug" preset_slug in
+  let* () = String_util.require_non_blank ~field:"prompt" prompt in
   Ok { run_id = request_id; preset = preset_slug; prompt }
 
 let with_configured_preset (invocation : patchbay_fusion_invocation) selected =
   {invocation with preset=(Fusion_policy.Validated_preset.preset selected).name}
-
-let as_assoc ~context (json : Yojson.Safe.t) =
-  match json with
-  | `Assoc fields -> Ok fields
-  | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ ->
-    Error (Printf.sprintf "%s: expected JSON object" context)
-
-let req_field ~context fields key =
-  match List.assoc_opt key fields with
-  | Some v -> Ok v
-  | None -> Error (Printf.sprintf "%s: missing required field %S" context key)
-
-let req_string ~context fields key =
-  let* v = req_field ~context fields key in
-  match (v : Yojson.Safe.t) with
-  | `String s -> Ok s
-  | `Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null ->
-    Error (Printf.sprintf "%s.%s: expected JSON string" context key)
-
-let req_non_blank_string ~context fields key =
-  let* s = req_string ~context fields key in
-  let* () = require_non_blank ~field:(Printf.sprintf "%s.%s" context key) s in
-  Ok s
-
-let req_int ~context fields key =
-  let* v = req_field ~context fields key in
-  match (v : Yojson.Safe.t) with
-  | `Int n -> Ok n
-  | `Assoc _ | `Bool _ | `Float _ | `Intlit _ | `List _ | `Null | `String _ ->
-    Error (Printf.sprintf "%s.%s: expected JSON integer" context key)
-
-let req_time ~context fields key =
-  let* v = req_field ~context fields key in
-  match (v : Yojson.Safe.t) with
-  | `Float t when Float.is_finite t -> Ok t
-  | `Int n -> Ok (float_of_int n)
-  | `Float _ | `Assoc _ | `Bool _ | `Intlit _ | `List _ | `Null | `String _ ->
-    Error (Printf.sprintf "%s.%s: expected Unix seconds" context key)
 
 type emit_port =
   | Emit_settled
@@ -202,8 +120,8 @@ let receipt_phase_to_yojson = function
 
 let receipt_phase_of_yojson json =
   let context = "receipt.phase" in
-  let* fields = as_assoc ~context json in
-  let* state = req_string ~context fields "state" in
+  let* fields = Fields.members ~context json in
+  let* state = Fields.string ~context fields "state" in
   match state with
   | "dispatched" ->
     let* () = Json_decode_fields.object_members ~context ~required:[ "state" ] fields in
@@ -216,12 +134,12 @@ let receipt_phase_of_yojson json =
           [ "state"; "port"; "evidence_revision_digest"; "ended_at" ]
         fields
     in
-    let* port_s = req_string ~context fields "port" in
+    let* port_s = Fields.string ~context fields "port" in
     let* port = emit_port_of_string port_s in
     let* evidence_revision_digest =
-      req_non_blank_string ~context fields "evidence_revision_digest"
+      Fields.non_blank_string ~context fields "evidence_revision_digest"
     in
-    let* ended_at = req_time ~context fields "ended_at" in
+    let* ended_at = Fields.unix_time ~context fields "ended_at" in
     Ok (Terminal_pending_emit { port; evidence_revision_digest; ended_at })
   | "emitted" ->
     let* () =
@@ -230,10 +148,10 @@ let receipt_phase_of_yojson json =
         ~required:[ "state"; "port"; "evidence_revision_digest" ]
         fields
     in
-    let* port_s = req_string ~context fields "port" in
+    let* port_s = Fields.string ~context fields "port" in
     let* port = emit_port_of_string port_s in
     let* evidence_revision_digest =
-      req_non_blank_string ~context fields "evidence_revision_digest"
+      Fields.non_blank_string ~context fields "evidence_revision_digest"
     in
     Ok (Emitted { port; evidence_revision_digest })
   | other -> Error (Printf.sprintf "%s: unknown state %S" context other)
@@ -286,7 +204,7 @@ let receipt_of_yojson json =
         ]
       json
   in
-  let* version = req_int ~context fields "schema_version" in
+  let* version = Fields.int ~context fields "schema_version" in
   let* () =
     if version = schema_version
     then Ok ()
@@ -298,14 +216,14 @@ let receipt_of_yojson json =
            version
            schema_version)
   in
-  let* request_id = req_string ~context fields "request_id" in
+  let* request_id = Fields.string ~context fields "request_id" in
   let* _hex = hex_digest_of_request_id request_id in
-  let* patch_id = req_non_blank_string ~context fields "patch_id" in
-  let* cable_id = req_non_blank_string ~context fields "cable_id" in
-  let* preset_slug = req_non_blank_string ~context fields "preset_slug" in
-  let* subject_key = req_non_blank_string ~context fields "subject_key" in
+  let* patch_id = Fields.non_blank_string ~context fields "patch_id" in
+  let* cable_id = Fields.non_blank_string ~context fields "cable_id" in
+  let* preset_slug = Fields.non_blank_string ~context fields "preset_slug" in
+  let* subject_key = Fields.non_blank_string ~context fields "subject_key" in
   let* event_id =
-    req_non_blank_string ~context fields "event_id"
+    Fields.non_blank_string ~context fields "event_id"
   in
   let* expected_request_id =
     make_request_id
@@ -326,7 +244,7 @@ let receipt_of_yojson json =
            request_id
            expected_request_id)
   in
-  let* phase_json = req_field ~context fields "phase" in
+  let* phase_json = Fields.member ~context fields "phase" in
   let* phase = receipt_phase_of_yojson phase_json in
   Ok
     ({ request_id
@@ -338,14 +256,6 @@ let receipt_of_yojson json =
      ; phase
      }
      : receipt)
-
-let receipts_dir ~masc_dir =
-  Filename.concat (Filename.concat masc_dir "patchbay") "fusion-receipts"
-
-let receipt_path ~masc_dir ~request_id =
-  let* () = require_non_blank ~field:"masc_dir" masc_dir in
-  let* hex = hex_digest_of_request_id request_id in
-  Ok (Filename.concat (receipts_dir ~masc_dir) (hex ^ ".json"))
 
 let write_receipt_atomic ~masc_dir (receipt : receipt) =
   let* path = receipt_path ~masc_dir ~request_id:receipt.request_id in
@@ -441,7 +351,7 @@ let acquire_dispatch
     ~subject_key
     ~event_id
   =
-  let* () = require_non_blank ~field:"masc_dir" masc_dir in
+  let* () = String_util.require_non_blank ~field:"masc_dir" masc_dir in
   let* request_id =
     make_request_id
       ~patch_id
@@ -635,11 +545,6 @@ let pending_of_receipt
   ; ended_at
   }
 
-let is_receipt_json_file name =
-  (not (String.starts_with ~prefix:"." name))
-  && Filename.check_suffix name ".json"
-  && not (Filename.check_suffix name ".tmp.json")
-
 let recover_one ~masc_dir ~now ~request_id =
   let* receipt_opt = read_receipt ~masc_dir ~request_id in
   match receipt_opt with
@@ -720,39 +625,21 @@ type recovered =
   }
 
 let recover_all ~masc_dir ~now =
-  let* () = require_non_blank ~field:"masc_dir" masc_dir in
-  let dir = receipts_dir ~masc_dir in
-  match Fs_compat.path_kind ~follow:false dir with
-  | Fs_compat.Missing -> Ok { owed = []; unread = [] }
-  | Fs_compat.Other ->
-    Error
-      (Printf.sprintf "fusion receipts path %S exists and is not a directory" dir)
-  | Fs_compat.Directory ->
-    let* entries =
-      try Ok (Sys.readdir dir |> Array.to_list) with
-      | Sys_error msg ->
-        Error
-          (Printf.sprintf "failed to read fusion receipts dir %S: %s" dir msg)
-    in
-    let json_files =
-      entries |> List.filter is_receipt_json_file |> List.sort String.compare
-    in
-    let rec loop owed unread = function
-      | [] -> { owed = List.rev owed; unread = List.rev unread }
-      | name :: rest ->
-        let stem = Filename.chop_suffix name ".json" in
-        let request_id = request_id_prefix ^ stem in
-        (* A file that cannot be opened raises where one that does not parse
-           answers [Error]. Either way the receipt is left as it is. *)
-        let recovered =
-          try recover_one ~masc_dir ~now ~request_id with
-          | Sys_error detail -> Error detail
-          | Unix.Unix_error (error, call, path) ->
-            Error (Printf.sprintf "%s %s: %s" call path (Unix.error_message error))
-        in
-        (match recovered with
-         | Ok None -> loop owed unread rest
-         | Ok (Some pending) -> loop (pending :: owed) unread rest
-         | Error detail -> loop owed ((request_id, detail) :: unread) rest)
-    in
-    Ok (loop [] [] json_files)
+  let* files = receipt_files ~masc_dir in
+  let rec loop owed unread = function
+    | [] -> { owed = List.rev owed; unread = List.rev unread }
+    | ((_ : string), request_id) :: rest ->
+      (* A file that cannot be opened raises where one that does not parse
+         answers [Error]. Either way the receipt is left as it is. *)
+      let recovered =
+        try recover_one ~masc_dir ~now ~request_id with
+        | Sys_error detail -> Error detail
+        | Unix.Unix_error (error, call, path) ->
+          Error (Printf.sprintf "%s %s: %s" call path (Unix.error_message error))
+      in
+      (match recovered with
+       | Ok None -> loop owed unread rest
+       | Ok (Some pending) -> loop (pending :: owed) unread rest
+       | Error detail -> loop owed ((request_id, detail) :: unread) rest)
+  in
+  Ok (loop [] [] files)

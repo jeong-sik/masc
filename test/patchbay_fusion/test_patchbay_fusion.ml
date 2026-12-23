@@ -361,9 +361,9 @@ let test_request_id () =
     true
     (not (String.equal id1 id2));
   Alcotest.(check string)
-    "len_prefixed exact framing"
+    "exact framing"
     "2:ab1:c"
-    (FR.len_prefixed [ "ab"; "c" ]);
+    (String_util.length_prefixed [ "ab"; "c" ]);
   ignore
     (expect_error
        "blank patch_id rejected"

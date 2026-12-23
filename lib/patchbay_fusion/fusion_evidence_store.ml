@@ -1,11 +1,8 @@
+module Fields = Json_record_fields
+
 open Result.Syntax
 
 let schema_version = 1
-
-let require_non_blank ~field s =
-  if String_util.is_blank s
-  then Error (Printf.sprintf "%s must not be empty or whitespace-only" field)
-  else Ok ()
 
 let is_run_id_char c =
   (c >= 'a' && c <= 'z')
@@ -44,36 +41,6 @@ let validate_run_id run_id =
     in
     check 0
 
-let as_assoc ~context (json : Yojson.Safe.t) =
-  match json with
-  | `Assoc fields -> Ok fields
-  | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ ->
-    Error (Printf.sprintf "%s: expected JSON object" context)
-
-let req_field ~context fields key =
-  match List.assoc_opt key fields with
-  | Some v -> Ok v
-  | None -> Error (Printf.sprintf "%s: missing required field %S" context key)
-
-let req_string ~context fields key =
-  let* v = req_field ~context fields key in
-  match (v : Yojson.Safe.t) with
-  | `String s -> Ok s
-  | `Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null ->
-    Error (Printf.sprintf "%s.%s: expected JSON string" context key)
-
-let req_non_blank_string ~context fields key =
-  let* s = req_string ~context fields key in
-  let* () = require_non_blank ~field:(Printf.sprintf "%s.%s" context key) s in
-  Ok s
-
-let req_int ~context fields key =
-  let* v = req_field ~context fields key in
-  match (v : Yojson.Safe.t) with
-  | `Int n -> Ok n
-  | `Assoc _ | `Bool _ | `Float _ | `Intlit _ | `List _ | `Null | `String _ ->
-    Error (Printf.sprintf "%s.%s: expected JSON integer" context key)
-
 type fusion_delivery_target =
   | Patchbay_signal_target of
       { patch_id : string
@@ -86,8 +53,8 @@ let equal_fusion_delivery_target
   String.equal p1 p2 && String.equal c1 c2
 
 let validate_delivery_target (Patchbay_signal_target { patch_id; cable_id }) =
-  let* () = require_non_blank ~field:"target.patch_id" patch_id in
-  require_non_blank ~field:"target.cable_id" cable_id
+  let* () = String_util.require_non_blank ~field:"target.patch_id" patch_id in
+  String_util.require_non_blank ~field:"target.cable_id" cable_id
 
 let fusion_delivery_target_to_yojson (Patchbay_signal_target { patch_id; cable_id }) =
   `Assoc
@@ -98,8 +65,8 @@ let fusion_delivery_target_to_yojson (Patchbay_signal_target { patch_id; cable_i
 
 let fusion_delivery_target_of_yojson json =
   let context = "fusion_delivery_target" in
-  let* fields = as_assoc ~context json in
-  let* kind = req_string ~context fields "kind" in
+  let* fields = Fields.members ~context json in
+  let* kind = Fields.string ~context fields "kind" in
   match kind with
   | "patchbay_signal_target" ->
     let* () =
@@ -108,8 +75,8 @@ let fusion_delivery_target_of_yojson json =
         ~required:[ "kind"; "patch_id"; "cable_id" ]
         fields
     in
-    let* patch_id = req_non_blank_string ~context fields "patch_id" in
-    let* cable_id = req_non_blank_string ~context fields "cable_id" in
+    let* patch_id = Fields.non_blank_string ~context fields "patch_id" in
+    let* cable_id = Fields.non_blank_string ~context fields "cable_id" in
     Ok (Patchbay_signal_target { patch_id; cable_id })
   | other -> Error (Printf.sprintf "%s: unknown kind %S" context other)
 
@@ -176,11 +143,11 @@ let validate_degrade_reason = function
   | Panel_quorum_skipped _
   | Judge_failed_terminal _
   | Interrupted_unknown_outcome -> Ok ()
-  | Invalid_seat_graph detail -> require_non_blank ~field:"degrade_reason.detail" detail
+  | Invalid_seat_graph detail -> String_util.require_non_blank ~field:"degrade_reason.detail" detail
   | Ref_resolution_failed { ref_kind; ref_id; detail } ->
-    let* () = require_non_blank ~field:"degrade_reason.ref_kind" ref_kind in
-    let* () = require_non_blank ~field:"degrade_reason.ref_id" ref_id in
-    require_non_blank ~field:"degrade_reason.detail" detail
+    let* () = String_util.require_non_blank ~field:"degrade_reason.ref_kind" ref_kind in
+    let* () = String_util.require_non_blank ~field:"degrade_reason.ref_id" ref_id in
+    String_util.require_non_blank ~field:"degrade_reason.detail" detail
 
 let degrade_reason_to_string = function
   | Gate_denied r -> "gate_denied:" ^ Fusion_types.deny_reason_label r
@@ -222,14 +189,14 @@ let degrade_reason_to_yojson = function
 
 let degrade_reason_of_yojson json =
   let context = "degrade_reason" in
-  let* fields = as_assoc ~context json in
-  let* kind = req_string ~context fields "kind" in
+  let* fields = Fields.members ~context json in
+  let* kind = Fields.string ~context fields "kind" in
   match kind with
   | "gate_denied" ->
     let* () =
       Json_decode_fields.object_members ~context ~required:[ "kind"; "reason" ] fields
     in
-    let* raw = req_field ~context fields "reason" in
+    let* raw = Fields.member ~context fields "reason" in
     let* r =
       Result.map_error
         (Printf.sprintf "%s.reason: %s" context)
@@ -240,7 +207,7 @@ let degrade_reason_of_yojson json =
     let* () =
       Json_decode_fields.object_members ~context ~required:[ "kind"; "reason" ] fields
     in
-    let* raw = req_field ~context fields "reason" in
+    let* raw = Fields.member ~context fields "reason" in
     let* r =
       Result.map_error
         (Printf.sprintf "%s.reason: %s" context)
@@ -251,7 +218,7 @@ let degrade_reason_of_yojson json =
     let* () =
       Json_decode_fields.object_members ~context ~required:[ "kind"; "reason" ] fields
     in
-    let* raw = req_field ~context fields "reason" in
+    let* raw = Fields.member ~context fields "reason" in
     let* r =
       Result.map_error
         (Printf.sprintf "%s.reason: %s" context)
@@ -260,7 +227,7 @@ let degrade_reason_of_yojson json =
     Ok (Judge_failed_terminal r)
   | "invalid_seat_graph" ->
     let* () = Json_decode_fields.object_members ~context ~required:["kind"; "detail"] fields in
-    let* detail = req_non_blank_string ~context fields "detail" in
+    let* detail = Fields.non_blank_string ~context fields "detail" in
     Ok (Invalid_seat_graph detail)
   | "ref_resolution_failed" ->
     let* () =
@@ -269,9 +236,9 @@ let degrade_reason_of_yojson json =
         ~required:[ "kind"; "ref_kind"; "ref_id"; "detail" ]
         fields
     in
-    let* ref_kind = req_non_blank_string ~context fields "ref_kind" in
-    let* ref_id = req_non_blank_string ~context fields "ref_id" in
-    let* detail = req_non_blank_string ~context fields "detail" in
+    let* ref_kind = Fields.non_blank_string ~context fields "ref_kind" in
+    let* ref_id = Fields.non_blank_string ~context fields "ref_id" in
+    let* detail = Fields.non_blank_string ~context fields "detail" in
     Ok (Ref_resolution_failed { ref_kind; ref_id; detail })
   | "interrupted_unknown_outcome" ->
     let* () = Json_decode_fields.object_members ~context ~required:[ "kind" ] fields in
@@ -308,14 +275,14 @@ let terminal_body_to_yojson = function
 
 let terminal_body_of_yojson json =
   let context = "terminal_body" in
-  let* fields = as_assoc ~context json in
-  let* kind = req_string ~context fields "kind" in
+  let* fields = Fields.members ~context json in
+  let* kind = Fields.string ~context fields "kind" in
   match kind with
   | "settled_evidence" ->
     let* () =
       Json_decode_fields.object_members ~context ~required:[ "kind"; "evidence" ] fields
     in
-    let* raw = req_field ~context fields "evidence" in
+    let* raw = Fields.member ~context fields "evidence" in
     let* ev =
       Result.map_error
         (Printf.sprintf "%s.evidence: %s" context)
@@ -326,7 +293,7 @@ let terminal_body_of_yojson json =
     let* () =
       Json_decode_fields.object_members ~context ~required:[ "kind"; "reason" ] fields
     in
-    let* raw = req_field ~context fields "reason" in
+    let* raw = Fields.member ~context fields "reason" in
     let* reason = degrade_reason_of_yojson raw in
     Ok (Degraded_terminal reason)
   | other -> Error (Printf.sprintf "%s: unknown kind %S" context other)
@@ -346,7 +313,7 @@ let equal_terminal_record (a : terminal_record) (b : terminal_record) =
 
 let validate_terminal_record (record : terminal_record) =
   let* () = validate_run_id record.run_id in
-  let* () = require_non_blank ~field:"terminal_record.preset" record.preset in
+  let* () = String_util.require_non_blank ~field:"terminal_record.preset" record.preset in
   let* () = validate_delivery_target record.target in
   validate_terminal_body record.body
 
@@ -367,7 +334,7 @@ let terminal_record_of_yojson json =
       ~required:[ "schema_version"; "run_id"; "preset"; "target"; "body" ]
       json
   in
-  let* version = req_int ~context fields "schema_version" in
+  let* version = Fields.int ~context fields "schema_version" in
   let* () =
     if version = schema_version
     then Ok ()
@@ -379,12 +346,12 @@ let terminal_record_of_yojson json =
            version
            schema_version)
   in
-  let* run_id = req_string ~context fields "run_id" in
+  let* run_id = Fields.string ~context fields "run_id" in
   let* () = validate_run_id run_id in
-  let* preset = req_non_blank_string ~context fields "preset" in
-  let* target_json = req_field ~context fields "target" in
+  let* preset = Fields.non_blank_string ~context fields "preset" in
+  let* target_json = Fields.member ~context fields "target" in
   let* target = fusion_delivery_target_of_yojson target_json in
-  let* body_json = req_field ~context fields "body" in
+  let* body_json = Fields.member ~context fields "body" in
   let* body = terminal_body_of_yojson body_json in
   Ok ({ run_id; preset; target; body } : terminal_record)
 
@@ -398,12 +365,12 @@ let evidence_dir ~masc_dir =
   Filename.concat (Filename.concat masc_dir "fusion") "evidence"
 
 let evidence_path ~masc_dir ~run_id =
-  let* () = require_non_blank ~field:"masc_dir" masc_dir in
+  let* () = String_util.require_non_blank ~field:"masc_dir" masc_dir in
   let* () = validate_run_id run_id in
   Ok (Filename.concat (evidence_dir ~masc_dir) (run_id ^ ".json"))
 
 let write_terminal ~masc_dir (record : terminal_record) =
-  let* () = require_non_blank ~field:"masc_dir" masc_dir in
+  let* () = String_util.require_non_blank ~field:"masc_dir" masc_dir in
   let* () = validate_terminal_record record in
   let* path = evidence_path ~masc_dir ~run_id:record.run_id in
   let canonical_json =

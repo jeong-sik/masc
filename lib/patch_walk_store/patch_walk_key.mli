@@ -41,9 +41,6 @@ val hex_of_receipt_id : string -> string option
     the key's own [event_id] unless that id was made from this key. *)
 val output_event_id : t -> string
 
-(** 64 lowercase hex characters, the form {!hex} has. *)
-val is_hex : string -> bool
-
 (** The sha256 of the fields, each after its length, so no two lists of
     fields share one. *)
 val digest_fields : string list -> string

@@ -374,6 +374,100 @@ let test_failure_order () =
   Registry.mark_turn_finished ~observation_token ~base_path entry.name
 ;;
 
+let test_failure_order_at_finish () =
+  with_failure_turn "reasserted" @@ fun config trace get _ finish repeat ->
+  let module Registry = Masc.Keeper_registry in
+  repeat ();
+  finish ();
+  Alcotest.(check bool) "finishing cannot restore a superseded ordering" true
+    (Option.is_none (get ()).failure_precedes_turn);
+  let observation_token = Masc.Keeper_turn_observation_token.fresh () in
+  let base_path = config.base_path and name = (get ()).name in
+  Registry.mark_turn_started ~observation_token ~turn_id:8
+    ~base_path ~wake:Registry.Chat_request name;
+  finish ();
+  let current =
+    Option.map (fun (id, turn) -> Keeper_id.Trace_id.to_string id, turn)
+      (get ()).failure_precedes_turn
+  in
+  Alcotest.(check (option (pair string int))) "old token cannot disturb the new order"
+    (Some (trace, 8)) current;
+  Registry.mark_turn_finished ~observation_token ~base_path name
+;;
+
+let test_current_receipt_supersedes_prior_report () =
+  with_failure_turn "out-of-order" @@ fun config trace get append finish repeat ->
+  let open Yojson.Safe.Util in
+  let read () =
+    Server_dashboard_http_composite_enrich.dashboard_keeper_composite_json ~config (get ())
+  in
+  let row () =
+    let entry = get () in
+    Masc.Keeper_tool_surface_ops.ready_row ~runtime_class:"keeper"
+      ~now:(Time_compat.now ()) config
+      ~name:(Result.get_ok (Keeper_id.Keeper_name.of_string entry.name)) entry.meta ~group:None
+  in
+  let source state = state |> member "runtime_attention" |> member "source" |> to_string in
+  let review confirmed =
+    let state = read () in
+    Alcotest.(check string) "only verified later evidence supersedes a report"
+      (if confirmed then "execution_receipt" else "registry_failure") (source state);
+    let roster = row () in
+    let expected : Receipt.operator_disposition =
+      if confirmed then Disp_effect_review_required, Reason_terminal_effect_failed
+      else Disp_operator_action_required, Reason_config_invalid
+    in
+    Alcotest.(check bool) "roster agrees with the current authority" true
+      (roster.actions.effective = Some expected);
+    if confirmed then (
+      Alcotest.(check (list string)) "do not start a second turn to diagnose a prior error"
+        [Masc.Operator_action_catalog.to_string Keeper_probe]
+        (state |> member "recommended_actions" |> to_list
+         |> List.map (fun item -> member "action_type" item |> to_string));
+      Alcotest.(check bool) "superseded configuration is not a current failure" true
+        (Option.is_none roster.last_failure);
+      let entry = get () in
+      let reading = Masc.Keeper_status_bridge.read_runtime config entry.meta
+          ~registry_entry:(Some entry) in
+      Alcotest.(check bool) "current status asks for effect review" true
+        (Option.exists (fun (fault : Masc.Keeper_status_bridge.runtime_blocker_surface) ->
+           fault.blocker_class = Blocked_by_effect_review) reading.fault))
+  in
+  let effect_row trace turn =
+    effect_receipt ~trace ~turn ~ended_at:"2026-01-01T00:00:00Z"
+      ~reason:"terminal_effect_failed" ~code:"opaque"
+  in
+  review false;
+  append (effect_row "retired" 7);
+  review false;
+  append (effect_row trace 6);
+  review false;
+  append (("turn_count", `Int 7) :: effect_row trace 7);
+  review false;
+  append (("operator_disposition", `String "pass") :: effect_row trace 7);
+  review false;
+  append (effect_row trace 7);
+  review true;
+  finish ();
+  review true;
+  repeat ();
+  review false
+;;
+
+let test_composite_after_finish () =
+  with_failure_turn "finished" @@ fun config trace get append finish _ ->
+  finish ();
+  let open Yojson.Safe.Util in
+  List.iter (fun (turn, current) ->
+    append (composite_failure ~trace ~turn ~at:"2026-01-01T00:00:00Z" ~code:"opaque" config_action);
+    let state =
+      Server_dashboard_http_composite_enrich.dashboard_keeper_composite_json ~config (get ())
+    in
+    Alcotest.(check bool) "a completed turn rejects only older numbered receipts"
+      current (state |> member "runtime_attention" |> member "execution_current" |> to_bool))
+    [6, false; 7, true; 8, true]
+;;
+
 let test_composite_live_intervention () =
   let name = "inspect-before-append" in
   with_turn_sources name @@ fun config trace append _ ->
@@ -2488,6 +2582,9 @@ let () =
         ; Alcotest.test_case "composite ignores delayed receipt" `Quick (test_composite_identity ~current:false)
         ; Alcotest.test_case "composite rejects retired trace" `Quick test_composite_retired
         ; Alcotest.test_case "failure order follows turn starts and reassertion" `Quick test_failure_order
+        ; Alcotest.test_case "old finish cannot restore a failure" `Quick test_failure_order_at_finish
+        ; Alcotest.test_case "a turn acknowledges the older failure" `Quick test_current_receipt_supersedes_prior_report
+        ; Alcotest.test_case "receipt identity after turn completion" `Quick test_composite_after_finish
         ; Alcotest.test_case "composite reads the live intervention" `Quick test_composite_live_intervention
         ; Alcotest.test_case "composite rejects corrupted turn IDs" `Quick test_composite_invalid_turn
         ; Alcotest.test_case "composite requires effect inspection" `Quick test_composite_effect

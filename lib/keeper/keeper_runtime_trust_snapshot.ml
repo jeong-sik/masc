@@ -586,9 +586,10 @@ let collect_raw_observations ~read_pending ~read_approval_audit
   (* Finish unrelated reads before sampling the two turn records. They
      still advance independently, so [Turn.select] checks their identities. *)
   let latest_decision = latest_decision_json ~config ~keeper_name:meta.name in
+  let receipt = Keeper_execution_receipt.observe_latest config meta.name in
   let registry_entry = Keeper_registry.get ~base_path:config.base_path meta.name in
-  let { Keeper_status_bridge.blocker = runtime_blocker; fault; keepalive_running; receipt } =
-    Keeper_status_bridge.read_runtime config meta ~registry_entry
+  let { Keeper_status_bridge.blocker = runtime_blocker; fault; keepalive_running; _ } =
+    Keeper_status_bridge.read_runtime ~receipt config meta ~registry_entry
   in
   let turn =
     Turn.select ~trace_id:(Keeper_id.Trace_id.to_string meta.runtime.trace_id)

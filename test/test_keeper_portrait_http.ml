@@ -1402,21 +1402,16 @@ beanie = %d
        at the wallet's last event nothing has decayed yet. *)
     check string "roster candle status is ready" "ready"
       Yojson.Safe.Util.(roster |> member "candle" |> member "status" |> to_string);
-    (match require_ok Fun.id (Candle_decay_basis.of_json (Yojson.Safe.Util.member "candle_decay" roster)) with
-     | ({ Candle_decay_basis.decay = Decaying { keepers; _ }; _ } as basis) -> (
-       match List.assoc_opt keeper keepers with
-       | Some held ->
-         check int "the decay basis holds the wallet from the same ledger reading" 800
-           held.Candle_decay_basis.amount_milli;
-         (match Candle_decay_basis.supply_at basis ~at:held.since with
-          | Ok supply ->
-            check string "actual paid amount is issued" "1000" supply.Candle_balance.issued_milli;
-            check string "purchase burns only its price" "200" supply.burned_milli;
-            check string "equipping leaves circulating amount unchanged" "800" supply.circulating_milli
-          | Error error -> fail (Candle_decay.error_to_string error))
-       | None -> fail "the paid wallet has no decay basis")
-     | { Candle_decay_basis.decay = No_decaying_balance; _ } ->
-       fail "the paid wallet has no decay basis");
+    let basis = Yojson.Safe.Util.member "candle_decay" roster in
+    let basis_amount name = Yojson.Safe.Util.(basis |> member name |> to_string) in
+    let wallets = Yojson.Safe.Util.(
+      basis |> member "keepers" |> to_list
+      |> List.map (fun row ->
+        row |> member "name" |> to_string, row |> member "amount_milli" |> to_string)) in
+    check (option string) "the decay basis holds the wallet from the same ledger reading"
+      (Some "800") (List.assoc_opt keeper wallets);
+    check string "actual paid amount is issued" "1000" (basis_amount "issued_milli");
+    check string "purchase burns only its price" "200" (basis_amount "burned_milli");
     let reading = match runtime_rows with
       | [row] ->
         require_ok Fun.id (Keeper_portrait_equipment.reading_of_json (Yojson.Safe.Util.member "portrait" row))

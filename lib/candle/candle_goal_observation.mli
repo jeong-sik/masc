@@ -44,5 +44,3 @@ val to_yojson : goal_id:string -> t -> Yojson.Safe.t
 (** An execution result is [not_observed]: the ledger does not index every
     original model request and cannot prove whether one was dispatched. *)
 
-val of_yojson : goal_id:string -> Yojson.Safe.t -> (t, string) result
-(** Requires the exact schema, Goal identity and complete closed observation. *)

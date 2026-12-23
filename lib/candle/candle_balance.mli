@@ -55,14 +55,6 @@ val supply_summary : ?min_active_balance_milli:int -> t -> supply_summary
     at least [max 1 min_active_balance_milli] (default [1]) in this
     projection. *)
 
-val supply_summary_at
-  :  ?min_active_balance_milli:int
-  -> t
-  -> now:Candle_time.t
-  -> (supply_summary, error) result
-(** Advance all wallets to [now] and return their aggregate supply and active
-    keeper count under [min_active_balance_milli]. *)
-
 (** Exact nonnegative decimal milli-Candle amounts. Aggregate issuance can
     exceed a machine integer even when every individual wallet is valid. *)
 type supply =

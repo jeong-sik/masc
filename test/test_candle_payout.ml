@@ -641,31 +641,6 @@ let test_goal_observation_preserves_owed_held_and_terminal_facts () =
    | Payout_failed {reason=Judgment_refused;_} -> () | _ -> Alcotest.fail "refused judgment was hidden")
 ;;
 
-let test_goal_observation_wire_is_closed_and_goal_bound () =
-  let open Candle_goal_observation in
-  let id = {request_id="req-1"; verification_run_id="run-1"} in
-  let values = [
-    {configuration=Off; ledger=Missing};
-    {configuration=Disabled; ledger=Unavailable Invalid_row};
-    {configuration=Enabled; ledger=Observed (Owed {identity=id; snapshot=Snapshot_conflicting; stage=Candidates_unchecked})};
-    {configuration=Off; ledger=Observed (Held {identity=id; snapshot=Snapshot_matching; origin=Stored;
-      issues=Complete_issues [Candle_payout.Same_second {task_id="task-1"; boundary=Human_confirmed;
-                                                        completed_at=at "2026-09-29T05:00:00Z"}]})};
-    {configuration=Off; ledger=Observed (Unattributed {identity=id; recorded_at=at pass_text; reason=No_candidates})};
-    {configuration=Off; ledger=Observed (Payout_failed {identity=id; reason=Unreadable_due_date})};
-    {configuration=Off; ledger=Observed (Payout_failed {identity=id; reason=Judgment_refused})};
-    {configuration=Off; ledger=Observed (Paid {identity=id; recorded_at=at pass_text;
-      allocations=[{keeper="keeper-a"; weight=7; amount_milli=max_int}]})}
-  ] in
-  List.iter (fun value ->
-    let json = to_yojson ~goal_id:"goal-1" value in
-    let decoded = of_yojson ~goal_id:"goal-1" json |> ok_or_fail in
-    Alcotest.(check string) "roundtrip" (Yojson.Safe.to_string json) (Yojson.Safe.to_string (to_yojson ~goal_id:"goal-1" decoded));
-    Alcotest.(check bool) "foreign Goal rejected" true (Result.is_error (of_yojson ~goal_id:"other" json));
-    let incomplete = match json with `Assoc fields -> `Assoc (List.remove_assoc "execution" fields) | _ -> assert false in
-    Alcotest.(check bool) "missing execution axis rejected" true (Result.is_error (of_yojson ~goal_id:"goal-1" incomplete))) values
-;;
-
 let test_a_release_closes_the_held_window_once () =
   let task = E.Found {title="task"; assignee=Some "keeper-a";
                       status=E.Done {completed_at=at "2026-09-20T01:00:00Z"}} in
@@ -718,8 +693,7 @@ let () =
   Alcotest.run
     "candle_payout"
     [ ( "observation"
-      , [ Alcotest.test_case "Goal payout facts remain distinct" `Quick test_goal_observation_preserves_owed_held_and_terminal_facts
-        ; Alcotest.test_case "wire is closed and Goal-bound" `Quick test_goal_observation_wire_is_closed_and_goal_bound ] )
+      , [ Alcotest.test_case "Goal payout facts remain distinct" `Quick test_goal_observation_preserves_owed_held_and_terminal_facts ] )
     ; ( "state"
       , [ Alcotest.test_case "the state of a Goal's payout" `Quick test_the_state_of_a_goals_payout
         ; Alcotest.test_case "the last open payout is the one that waits" `Quick

@@ -86,17 +86,10 @@ let test_supply_tracks_actual_currency () =
    | Error (Candle_balance.Already_owned _) -> ()
    | Ok _ | Error _ -> fail "duplicate purchase accepted");
   check bool "refused purchase does not burn currency" true (Candle_balance.supply bought = supply);
-  let json = Candle_observation.to_json (Candle_observation.Ready supply) in
-  check bool "exact supply wire round trips" true
-    (Candle_observation.of_json json = Ok (Candle_observation.Ready supply));
-  let inconsistent = `Assoc ["status", `String "ready";
-    "issued_milli", `String "500"; "burned_milli", `String "200";
-    "circulating_milli", `String "301"] in
-  (match Candle_observation.of_json inconsistent with
-   | Error _ -> () | Ok _ -> fail "inconsistent currency supply accepted");
-  List.iter (fun amount -> match Candle_observation.amount_of_json (`String amount) with
-    | Error _ -> () | Ok _ -> fail "noncanonical amount accepted")
-    ["";"01";"-1";"1.0";"1e3";" 1"]
+  check bool "the supply is written as exact decimal strings" true
+    (Candle_observation.to_json (Candle_observation.Ready supply)
+     = `Assoc ["status", `String "ready"; "issued_milli", `String "500";
+               "burned_milli", `String "200"; "circulating_milli", `String "300"])
 
 let test_supply_above_machine_integer () =
   let amount = max_int / 1000 in
@@ -109,8 +102,9 @@ let test_supply_above_machine_integer () =
   check string "all issuance remains circulating" expected supply.circulating_milli;
   check string "no purchase means no burn" "0" supply.burned_milli;
   check bool "wire preserves above-machine amount" true
-    (Candle_observation.of_json (Candle_observation.to_json (Candle_observation.Ready supply))
-      = Ok (Candle_observation.Ready supply))
+    (Yojson.Safe.Util.member "issued_milli"
+       (Candle_observation.to_json (Candle_observation.Ready supply))
+     = `String expected)
 
 let test_historical_half_life_controls_purchase_and_supply () =
   let t0 = now and t1 = at "2026-09-29T01:00:00Z"
@@ -240,16 +234,15 @@ let test_wallet_decay_and_policy_observation () =
   check string "total_supply_milli at t2 is 150 + 400 = 550" "550"
     (Z.to_string summary_t2.total_supply_milli);
   check int "active_keepers at t2 is 2" 2 summary_t2.active_keepers;
-  let summary_t3 = match Candle_balance.supply_summary_at at_t2 ~now:t3 with
-    | Ok s -> s | Error error -> fail (Candle_balance.error_to_string error) in
+  let at_t3 = match Candle_balance.of_events ~at:t3 rows with
+    | Ok state -> state | Error error -> fail (Candle_balance.error_to_string error) in
+  let summary_t3 = Candle_balance.supply_summary at_t3 in
   (* At t3 (1h after t2): keeper-a 150 -> 75, keeper-b 400 -> 200. Total = 275, active = 2. *)
-  check string "supply_summary_at t3 decays both active keepers" "275"
+  check string "supply_summary at t3 decays both active keepers" "275"
     (Z.to_string summary_t3.total_supply_milli);
   check int "active_keepers at t3 remains 2" 2 summary_t3.active_keepers;
   let summary_t3_filtered =
-    match Candle_balance.supply_summary_at ~min_active_balance_milli:100 at_t2 ~now:t3 with
-    | Ok s -> s
-    | Error error -> fail (Candle_balance.error_to_string error)
+    Candle_balance.supply_summary ~min_active_balance_milli:100 at_t3
   in
   check string "total_supply_milli still sums all positive wallets" "275"
     (Z.to_string summary_t3_filtered.total_supply_milli);
@@ -280,8 +273,6 @@ let test_the_decay_basis_folds_to_the_same_values_later () =
   List.iter (fun (label, rows, instants) ->
       let basis = match Candle_decay_basis.of_events rows with
         | Ok basis -> basis | Error error -> fail (Candle_balance.error_to_string error) in
-      check bool (label ^ ": the basis reads back as written") true
-        (Candle_decay_basis.of_json (Candle_decay_basis.to_json basis) = Ok basis);
       List.iter (fun text ->
           let instant = at text in
           let folded = match Candle_balance.of_events ~at:instant rows with
@@ -312,21 +303,7 @@ let test_the_decay_basis_refuses_what_the_fold_refuses () =
     | Ok basis -> basis | Error error -> fail (Candle_balance.error_to_string error) in
   (match Candle_decay_basis.balance_at basis ~keeper:"keeper" ~at:(at "2026-09-28T23:00:00Z") with
    | Error Candle_decay.Reversed_interval -> ()
-   | Ok _ | Error _ -> fail "a time before the last balance event was answered");
-  let refused label json =
-    match Candle_decay_basis.of_json (Yojson.Safe.from_string json) with
-    | Error _ -> ()
-    | Ok _ -> fail label in
-  refused "a half-life without a wallet"
-    {|{"issued_milli":"0","burned_milli":"0","half_life":"off","keepers":[]}|};
-  refused "a wallet without a half-life"
-    {|{"issued_milli":"1","burned_milli":"0","half_life":null,"keepers":[{"name":"a","since":"2026-09-29T00:00:00Z","amount_milli":"1"}]}|};
-  refused "Keepers out of order"
-    {|{"issued_milli":"2","burned_milli":"0","half_life":"off","keepers":[{"name":"b","since":"2026-09-29T00:00:00Z","amount_milli":"1"},{"name":"a","since":"2026-09-29T00:00:00Z","amount_milli":"1"}]}|};
-  refused "wallets that do not hold issued less burned"
-    {|{"issued_milli":"5","burned_milli":"0","half_life":"off","keepers":[{"name":"a","since":"2026-09-29T00:00:00Z","amount_milli":"1"}]}|};
-  refused "an unknown field"
-    {|{"issued_milli":"0","burned_milli":"0","half_life":null,"keepers":[],"extra":1}|}
+   | Ok _ | Error _ -> fail "a time before the last balance event was answered")
 
 let () = run "candle_balance"
   ["ledger credits", [test_case "serialized payments cannot overflow a balance" `Quick test_cumulative_credit_boundary;

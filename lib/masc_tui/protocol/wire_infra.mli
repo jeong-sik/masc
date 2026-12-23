@@ -515,8 +515,6 @@ type workspace_tree_node = {
   depth : int;
   parent : string;
   has_children : bool;
-  diff : string option;
-  keeper_id : string option;
 }
 
 type workspace_files_catalog = {

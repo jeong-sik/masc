@@ -1,6 +1,5 @@
 (** Standalone GraphQL [Query.publishedArtifacts] and [Query.publishedArtifact]
-    projections backing [/api/v1/published-artifacts] and
-    [/api/v1/published-artifacts/:id].
+    projections.
 
     Polymorphic in ['ctx] so it never depends on [Graphql_api] or
     [masc.server]. All disk/store I/O runs through

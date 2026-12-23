@@ -918,7 +918,7 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
 
       ${!canListArtifacts && html`
         <div className="kn-notice kn-notice--info kn-inset" data-testid="artifacts-admin-locked" role="status">
-          아티팩트 목록 조회(<code>/api/v1/published-artifacts</code>)는 워크스페이스 멤버(Worker 또는 Admin) 권한이 필요합니다.
+          아티팩트 목록을 조회하려면 워크스페이스 멤버(Worker 또는 Admin) 권한이 필요합니다.
         </div>
       `}
       ${loadError && html`<div className="kn-notice kn-notice--err kn-inset" role="alert">${loadError}</div>`}

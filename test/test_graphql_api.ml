@@ -996,7 +996,12 @@ let test_permission_set_narrowing_denies_reads () =
              && field = field_name
              && perm = Graphql_api.Holds Masc_domain.CanAdmin)
            Graphql_api.field_permissions))
-    [ "dashboardLogs"; "gateConnectorNames"; "gateSlackAppChannels"; "keeperCleanup" ];
+    [ "dashboardLogs"
+    ; "gateConnectorNames"
+    ; "gateSlackAppChannels"
+    ; "keeperCleanup"
+    ; "publishedArtifactChecks"
+    ];
   Alcotest.(check bool)
     "field_permissions declares Query.sandboxes with CanAdmin"
     true
@@ -2465,7 +2470,7 @@ let test_cache_stats_union_and_fail_closed () =
     (live_stats |> member "entriesTruncatedTo" |> to_int)
 
 (* Query.personIntegrations answers with what [Person_integrations_view] reads
-   from runtime.toml, behind the gate of the REST route: a human Admin or
+   from runtime.toml, behind its gate: a human Admin or
    Worker passes, a Player and a service are refused whatever they hold. *)
 let person_integrations_toml =
   {|[runtime]
@@ -3334,6 +3339,23 @@ let test_runtime_resolved_is_default () =
          |> List.map (fun row ->
               row |> member "runtimeId" |> to_string, row |> member "isDefault" |> to_bool)
          |> List.sort compare))
+
+(* A folder where the database file should be: the read fails, and does not
+   answer as a workspace that has no World Memory yet. *)
+let test_an_unreadable_world_memory_is_an_error () =
+  with_workspace @@ fun ~base_path ~config ->
+  let open Yojson.Safe.Util in
+  mkdir_p (Masc.World_memory_store.db_path ~base_path);
+  let answer =
+    exec_ok ~config ~reads_keeper:(fun _ -> true) "{ worldMemory { state } }"
+  in
+  match answer |> member "errors" with
+  | `List [ error ] ->
+      Alcotest.(check bool) "the error names the database" true
+        (String.starts_with ~prefix:"world memory db unavailable: "
+           (error |> member "message" |> to_string))
+  | other ->
+      Alcotest.failf "expected one error, got %s" (Yojson.Safe.to_string other)
 
 let test_world_memory_query () =
   with_workspace @@ fun ~base_path ~config ->
@@ -5756,6 +5778,89 @@ let test_repositories_and_repository_pulls_fields () =
         (failed |> member "__typename" |> to_string);
       Alcotest.(check string) "list_failed reason" "permission denied"
         (failed |> member "reason" |> to_string))
+
+(* The rows of [Query.repositoryPulls]. An author is a Keeper only while the
+   Keeper list is read and the names are equal, and a pull request whose reviews
+   were not read does not answer that nobody reviewed it. *)
+let test_repository_pulls_rows () =
+  let module Pulls = Masc.Repository_pulls in
+  let open Yojson.Safe.Util in
+  with_workspace @@ fun ~base_path:_ ~config ->
+  let pull ~number ~author ~mergeable ~reviews : Pulls.pull_request =
+    { repo_slug = "example/masc"
+    ; number
+    ; draft = false
+    ; checks = Pulls.Checks_passing
+    ; review = Pulls.Review_waiting
+    ; mergeable
+    ; author
+    ; title = None
+    ; head_oid = Some "head"
+    ; reviews
+    }
+  in
+  let review verdict commit_oid : Pulls.latest_review =
+    { reviewer = Pulls.Actor_absent; verdict; commit_oid = Some commit_oid }
+  in
+  let read ~truncated reviews = Pulls.Reviews_read { reviews; truncated } in
+  let pulls =
+    [ pull ~number:1 ~author:(Some "edgar") ~mergeable:Pulls.Mergeable
+        ~reviews:
+          (read ~truncated:false
+             [ review (Pulls.Verdict_unrecognized "SOMETHING_NEW") "head" ])
+    ; pull ~number:2 ~author:(Some "Edgar") ~mergeable:Pulls.Conflicting
+        ~reviews:(read ~truncated:false [ review Pulls.Verdict_approved "old" ])
+    ; pull ~number:3 ~author:None ~mergeable:Pulls.Mergeable_unknown
+        ~reviews:(read ~truncated:true [])
+    ; pull ~number:4 ~author:(Some "edgar") ~mergeable:Pulls.Mergeable
+        ~reviews:Pulls.Reviews_not_read
+    ]
+  in
+  let rows keepers =
+    Pulls.publish
+      { Pulls.initial with
+        keepers
+      ; repositories =
+          [ { Pulls.repository_id = "masc"
+            ; url = "https://github.com/example/masc.git"
+            ; slug = Some "example/masc"
+            ; pulls =
+                Pulls.Pulls_read { observed_at = 1.; pulls; undecodable = 0 }
+            }
+          ]
+      };
+    exec_ok ~config
+      "{ repositoryPulls { repositories { pulls { ... on PullsRead { pulls { \
+       number keeper mergeable headReview } } } } } }"
+    |> member "data" |> member "repositoryPulls" |> member "repositories"
+    |> index 0 |> member "pulls" |> member "pulls" |> to_list
+  in
+  let keeper row = row |> member "keeper" |> to_string_option in
+  let text field row = row |> member field |> to_string in
+  let previous = Pulls.current () in
+  Fun.protect
+    ~finally:(fun () -> Pulls.publish previous)
+    (fun () ->
+      let listed = rows (Pulls.Keepers_listed [ "edgar" ]) in
+      Alcotest.(check (list int)) "every pull request, in order" [ 1; 2; 3; 4 ]
+        (List.map (fun row -> row |> member "number" |> to_int) listed);
+      Alcotest.(check (list (option string))) "only the exact name is a Keeper"
+        [ Some "edgar"; None; None; Some "edgar" ]
+        (List.map keeper listed);
+      Alcotest.(check (list string)) "whether each one merges"
+        [ "MERGEABLE"; "CONFLICTING"; "UNKNOWN"; "MERGEABLE" ]
+        (List.map (text "mergeable") listed);
+      Alcotest.(check (list string)) "a review counts by its commit alone"
+        [ "REVIEWED_ON_HEAD"
+        ; "NOT_REVIEWED_ON_HEAD"
+        ; "REVIEW_HISTORY_INCOMPLETE"
+        ; "UNKNOWN"
+        ]
+        (List.map (text "headReview") listed);
+      Alcotest.(check (list (option string)))
+        "no author is a Keeper while the Keeper list is unread"
+        [ None; None; None; None ]
+        (List.map keeper (rows (Pulls.Keepers_list_failed "permission denied"))))
 
 let test_harness_health_validation_and_cache () =
   with_workspace @@ fun ~base_path ~config ->
@@ -14042,6 +14147,8 @@ let () =
     ; ( "worldMemory"
       , [ test_case "renders indexCount, log union, digest counts, claim facets/seq/scrubbed proposals, and edge createdSeq"
             `Quick test_world_memory_query
+        ; test_case "an unreadable database is an error, not an empty memory"
+            `Quick test_an_unreadable_world_memory_is_an_error
         ] )
     ; ( "runtimeAccounts"
       , [ test_case "lists the accounts typed, with their windows or since when they have been silent"
@@ -14155,6 +14262,8 @@ let () =
     ; ( "repositories"
       , [ test_case "exposes syncInterval, updatedAt, aliases and RepositoryPulls.keepers union"
             `Quick test_repositories_and_repository_pulls_fields
+        ; test_case "repositoryPulls rows join Keepers and reviews" `Quick
+            test_repository_pulls_rows
         ] )
     ; ( "tasks"
       , [ test_case "all 6 TaskLifecycle variants, goalId, contract, and TasksBacklogUnavailable"

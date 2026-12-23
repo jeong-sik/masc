@@ -184,58 +184,6 @@ let test_pele_timeout_toml_values () =
     ; "\"45\"", None
     ]
 
-let contains ~sub text =
-  let n = String.length sub in
-  let rec scan i = i + n <= String.length text && (String.equal (String.sub text i n) sub || scan (i + 1)) in
-  scan 0
-
-let test_settings_travel_without_the_rest_of_the_file () =
-  List.iter
-    (fun (label, reading) ->
-       let settings = P.settings_of_reading reading in
-       let json = P.settings_to_yojson settings in
-       check bool (label ^ " reads back as sent") true (P.settings_of_yojson json = Ok settings);
-       let text = Yojson.Safe.to_string json in
-       check bool (label ^ " carries no provider") false
-         (List.exists (fun sub -> contains ~sub text) [ "providers"; "secretive"; "example.invalid" ]))
-    [ "absent", Ok None
-    ; "unreadable", Error "/private/path/runtime.toml: permission denied"
-    ; "unparsable", Ok (Some "[providers.secretive\nendpoint = \"https://example.invalid\"\n")
-    ; "full", Ok (Some full_runtime_toml)
-    ];
-  check bool "the path of an unreadable file is not sent" false
-    (contains ~sub:"/private/path"
-       (Yojson.Safe.to_string
-          (P.settings_to_yojson (P.settings_of_reading (Error "/private/path/runtime.toml: denied")))));
-  let sent = P.settings_to_yojson (P.settings_of_reading (Ok (Some full_runtime_toml))) in
-  let refused label json =
-    match P.settings_of_yojson json with
-    | Ok _ -> failf "%s was taken" label
-    | Error _ -> ()
-  in
-  (match sent with
-   | `Assoc fields ->
-     refused "an extra field" (`Assoc (("font", `String "mono") :: fields));
-     refused "a missing field" (`Assoc (List.remove_assoc "theme" fields));
-     refused "another schema"
-       (`Assoc (("schema", `String "other/v1") :: List.remove_assoc "schema" fields));
-     refused "a theme that is not a string"
-       (`Assoc (("theme", `Int 1) :: List.remove_assoc "theme" fields));
-     refused "a negative Pele timeout"
-       (`Assoc (("pele_timeout_s", `Int (-1)) :: List.remove_assoc "pele_timeout_s" fields));
-     refused "a non-finite Pele timeout"
-       (`Assoc (("pele_timeout_s", `Float Float.infinity) :: List.remove_assoc "pele_timeout_s" fields));
-     let reordered =
-       `Assoc
-         (("opening", `Assoc [ "keeper", `String "analyst"; "mode", `String "last" ])
-          :: List.remove_assoc "opening" fields)
-     in
-     check bool "an opening with its fields in another order reads the same" true
-       (Result.map (fun (settings : P.settings) -> settings.opening) (P.settings_of_yojson reordered)
-        = Ok (Ok (P.Last (Some (keeper "analyst")))))
-   | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
-     fail "the settings are not an object")
-
 let write_file path content =
   Out_channel.with_open_bin path (fun oc -> output_string oc content)
 
@@ -289,8 +237,6 @@ let () =
             test_settings_read_as_the_terminal_read_them
         ; test_case "only finite nonnegative Pele timeouts are accepted" `Quick
             test_pele_timeout_toml_values
-        ; test_case "settings travel without the rest of the file" `Quick
-            test_settings_travel_without_the_rest_of_the_file
         ; test_case "read_settings caches valid files and invalidates on replace, error, and removal"
             `Quick test_read_settings_caches_valid_file_and_invalidates
         ] )

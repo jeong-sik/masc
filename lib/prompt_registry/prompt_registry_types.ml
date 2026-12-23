@@ -2,11 +2,6 @@ type operator_surface =
   | Primary
   | Fragment
 
-let operator_surface_to_string = function
-  | Primary -> "primary"
-  | Fragment -> "fragment"
-;;
-
 let operator_surface_of_string = function
   | "primary" -> Some Primary
   | "fragment" -> Some Fragment

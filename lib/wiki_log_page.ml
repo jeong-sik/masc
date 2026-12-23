@@ -162,26 +162,3 @@ let read ?(limit = default_limit) ?before_idx ?page ~base_path () =
       ; entries
       }
 ;;
-
-let to_json (t : t) =
-  `Assoc
-    [ "total_lines", `Int t.total_lines
-    ; "unknown_action", `Int t.unknown_action
-    ; "unreadable_line", `Int t.unreadable_line
-    ; "limit", `Int t.limit
-    ; ( "entries"
-      , `List
-          (List.map
-             (fun (e : entry) ->
-                `Assoc
-                  [ "idx", `Int e.idx
-                  ; "written_at_unix", `Float e.written_at
-                  ; "action", `String e.action
-                  ; "revision", `Int e.revision
-                  ; "page", `String e.page
-                  ; "author", Json_util.string_opt_to_json e.author
-                  ; "note", Json_util.string_opt_to_json e.note
-                  ])
-             t.entries) )
-    ]
-;;

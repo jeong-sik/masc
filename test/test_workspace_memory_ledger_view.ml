@@ -576,22 +576,15 @@ let test_world_database_presence_tells_unreadable_from_absent () =
     Alcotest.(check bool) "an unreadable database cannot select a replacement" true
       (Result.is_error (Ledger.read_source ~base_path)))
 
-(* The routes' answer for the three database states: a database that cannot be
-   looked at is a 503, and an absent one is an empty world and an empty diff. *)
-let test_world_routes_answer_by_database_state () =
+(* The diff route's answer for the three database states: a database that cannot
+   be looked at is a 503, and an absent one is an empty diff. *)
+let test_the_diff_route_answers_by_database_state () =
   let open Yojson.Safe.Util in
   let module Route = Server_dashboard_http_memory_v2 in
   with_base (fun base_path ->
     Sys.mkdir (Filename.concat base_path ".masc") 0o755;
     let config = Masc.Workspace.default_config base_path in
     let data json = json |> member "data" in
-    (match Route.world_json ~config () with
-     | Error _ -> Alcotest.fail "an absent database answers an empty world"
-     | Ok json ->
-       Alcotest.(check string) "world: absent database is missing" "missing"
-         (data json |> member "ledger_state" |> to_string);
-       Alcotest.(check string) "world: still the database source" "world_memory_db"
-         (data json |> member "source" |> to_string));
     (match
        Route.diff_json ~config ~scope:Scope_world
          ~range:(Range_window Window_24h) ()
@@ -613,16 +606,15 @@ let test_world_routes_answer_by_database_state () =
         Alcotest.(check string) (label ^ " names the store") "store_unavailable"
           (json |> member "error" |> member "code" |> to_string)
     in
-    let check_both why =
-      check_unavailable ("world " ^ why) (Route.world_json ~config ());
+    let check_unreadable why =
       check_unavailable ("diff " ^ why)
         (Route.diff_json ~config ~scope:Scope_world
            ~range:(Range_window Window_24h) ())
     in
-    check_both "invalid file";
+    check_unreadable "invalid file";
     Sys.rmdir (World_store.db_path ~base_path);
     change_history_fixture ~base_path "CREATE TABLE unrelated(id INTEGER)";
-    check_both "missing schema")
+    check_unreadable "missing schema")
 
 let world_endpoint ~base_path ?(now = 1000.) range =
   let module Route = Server_dashboard_http_memory_v2 in
@@ -875,8 +867,8 @@ let () = Alcotest.run "workspace memory ledger view"
         test_world_database_presence_tells_unreadable_from_absent;
       Alcotest.test_case "world cache tracks commits and retries partial history" `Quick
         test_world_view_rechecks_other_connections;
-      Alcotest.test_case "the world routes answer by database state" `Quick
-        test_world_routes_answer_by_database_state;
+      Alcotest.test_case "the diff route answers by database state" `Quick
+        test_the_diff_route_answers_by_database_state;
       Alcotest.test_case "failed fact updates cannot replace the Curator" `Quick
         test_missing_world_facts_cannot_displace_the_curator;
       Alcotest.test_case "rejected inputs never create the World store" `Quick

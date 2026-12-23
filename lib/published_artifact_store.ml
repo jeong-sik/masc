@@ -161,7 +161,6 @@ type catalog_stamp = {
 type cached_catalog = {
   cc_stamp : catalog_stamp;
   cc_artifacts : (string * revision * string list) list;
-  cc_list_json : Yojson.Safe.t list;
 }
 
 let catalog_cache_max_entries = 16
@@ -212,7 +211,7 @@ let catalog_stamp_matches ~now ~owner_uid ~base_path (stamp : catalog_stamp) =
         stamp.pcs_files
   | Some _ | None -> false
 
-let catalog_with_list_json ~base_path = protect (fun () ->
+let catalog ~base_path = protect (fun () ->
   let owner_uid = Unix.geteuid () in
   let now_before = Unix.gettimeofday () in
   let cached =
@@ -225,7 +224,7 @@ let catalog_with_list_json ~base_path = protect (fun () ->
       (match Eio_guard.execution_context () with
        | Eio_guard.Eio_fiber -> Eio.Fiber.check ()
        | Eio_guard.Non_eio -> ());
-      Ok (entry.cc_artifacts, entry.cc_list_json, [])
+      Ok (entry.cc_artifacts, [])
   | Some _ | None ->
       let start_gen = Atomic.get catalog_cache_forget_gen in
       let before_dirs = observe_dir_chain ~now:now_before ~owner_uid ~base_path in
@@ -271,9 +270,6 @@ let catalog_with_list_json ~base_path = protect (fun () ->
             if order = 0 then String.compare id_a id_b else order)
           artifacts
       in
-      let list_json =
-        List.map (fun (id, revision, _) -> list_summary_to_json ~id revision) artifacts
-      in
       let diagnostics = List.rev diagnostics in
       (match (entries, diagnostics, before_dirs, file_stamps_opt) with
        | Some _, [], Some (base_st, masc_path, masc_st, dir_path, dir_st), Some rev_files ->
@@ -302,14 +298,9 @@ let catalog_with_list_json ~base_path = protect (fun () ->
                      {
                        cc_stamp = candidate_stamp;
                        cc_artifacts = artifacts;
-                       cc_list_json = list_json;
                      }))
        | (Some _ | None), ([] | _ :: _), (Some _ | None), (Some _ | None) -> ());
-      Ok (artifacts, list_json, diagnostics))
-
-let list ~base_path =
-  let* _artifacts, artifacts_json, diagnostics = catalog_with_list_json ~base_path in
-  Ok { artifacts = artifacts_json; diagnostics }
+      Ok (artifacts, diagnostics))
 
 type latest_listing =
   { latest_revisions : (string * revision) list
@@ -317,14 +308,14 @@ type latest_listing =
   }
 
 let list_latest ~base_path =
-  let* artifacts, _list_json, diagnostics = catalog_with_list_json ~base_path in
+  let* artifacts, diagnostics = catalog ~base_path in
   Ok
     { latest_revisions = List.map (fun (id, revision, _authors) -> (id, revision)) artifacts
     ; latest_diagnostics = diagnostics
     }
 
 let list_with_authors ~base_path =
-  let* artifacts, _list_json, diagnostics = catalog_with_list_json ~base_path in
+  let* artifacts, diagnostics = catalog ~base_path in
   let* artifacts = List.fold_left (fun collected (id, revision, authors) ->
     let* collected = collected in
     match list_summary_to_json ~id revision with

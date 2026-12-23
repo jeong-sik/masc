@@ -1848,7 +1848,7 @@
   test_dashboard_tool_failure_parity
   test_dashboard_cache
   test_eval_feed
-  test_dashboard_verification
+  test_verification_requests_page
   test_tool_quality_classify
   test_terminal_size
   test_dashboard_labels
@@ -1978,7 +1978,7 @@
   test_dashboard_tool_failure_parity
   test_dashboard_cache
   test_eval_feed
-  test_dashboard_verification
+  test_verification_requests_page
   test_tool_quality_classify
   test_terminal_size
   test_dashboard_labels

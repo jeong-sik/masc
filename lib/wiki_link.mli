@@ -88,9 +88,6 @@ type embed =
 val embed_kind_to_string : embed_kind -> string
 (** Wire name: ["media"], ["wiki"], or ["artifact"]. *)
 
-val embed_syntax_to_string : embed_syntax -> string
-(** Wire name: ["obsidian"] or ["markdown_media"]. *)
-
 val is_valid_media_token : string -> bool
 (** [true] iff the string is a 64-character lowercase hex SHA-256 digest. *)
 

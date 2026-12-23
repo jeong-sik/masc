@@ -138,13 +138,6 @@ type observer_position =
       [x-masc-internal-token] field and every session cookie, so two of them
       are several credentials.
 
-    - [GET /api/v1/auth/provider-accounts], the subscriptions of the person
-      ({!Auth_preview.provider_accounts}). When present,
-      [X-MASC-Expected-User-Id] must identify the authenticated person.
-      A mismatch is refused before reading the account list.
-    - [GET /api/v1/auth/integrations], what the person may connect and
-      whether its models are called here ({!Server_person_integrations},
-      plan L2a)
     - [POST /api/v1/setup/accounts/login] and [GET] and [POST] under
       [/api/v1/setup/accounts/login/], the subscription connect route of the
       server ({!Server_setup_account_login}) for the person, with the account

@@ -1,5 +1,5 @@
 /**
- * One preset, named rather than counted (`GET /api/v1/presets/show`).
+ * One preset, named rather than counted (`Query.preset`).
  *
  * - Each prompt override the preset holds is compared with the text in force
  *   now (the prompt catalog the Prompts view already read). A restore sets

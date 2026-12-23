@@ -6067,8 +6067,8 @@ let pulls_reader_value = function
   | Repository_pulls.Reader_ready -> pulls_reader_as_ready ()
 
 (* Whether the server could match pull request authors to Keepers.
-   Matches [Repository_pulls.keeper_names_to_yojson]: [Keepers_listed] carries
-   no raw Keeper name list so unshared Person Keeper names stay private. *)
+   [Keepers_listed] carries no Keeper name list, so the names of unshared
+   personal Keepers stay private. *)
 let pulls_keepers_typ : (ctx, [ `PullsKeepers ]) Schema.abstract_typ =
   Schema.union "PullsKeepers"
 
@@ -7012,7 +7012,7 @@ let repository_typ =
           ~args:Arg.[]
           ~resolve:(fun _ (r : repository_row) ->
             Graphql_node_ref.encode (Graphql_node_ref.Repository r.repository.id))
-      (* The key of the [repositories.toml] entry. The REST routes and the
+      (* The key of the [repositories.toml] entry. The routes and the
          repository tools take this one. *)
       ; Schema.field "repositoryId"
           ~typ:(Schema.non_null Schema.string)
@@ -11352,10 +11352,9 @@ let runtime_resolved_typ =
 (* ------------------------------------------------------------------------- *)
 (* Person integrations (Query.personIntegrations)                            *)
 (*                                                                           *)
-(* What the Keeper editor and the Integrations tab read from                 *)
-(* [/api/v1/auth/integrations]: each integration a person may connect, the   *)
-(* models to offer for it and whether the runtime calls it. The caller must  *)
-(* manage providers of their own, as the REST route requires.                *)
+(* What the Keeper editor and the Integrations tab read: each integration a  *)
+(* person may connect, the models to offer for it and whether the runtime    *)
+(* calls it. The caller must manage providers of their own.                  *)
 (* ------------------------------------------------------------------------- *)
 
 let person_connect_name = function
@@ -16362,8 +16361,7 @@ let execution =
           with
           | Error msg -> Error msg
           | Ok live ->
-              (* Reads runtime.toml, as the REST route does; an unreadable file
-                 is the error, as it is that route's 503. *)
+              (* Reads runtime.toml; an unreadable file is the error. *)
               Person_integrations_view.load
                 ~base_path:live.workspace_config.base_path
               |> Result.map_error Gql_field_error.failed)
@@ -16398,9 +16396,9 @@ let execution =
           with
           | Error msg -> Error msg
           | Ok live ->
-              (* The accounts and Runtimes of the person the caller is, read
-                 as the REST list reads them. The gate has refused a service
-                 already; the match names it all the same. *)
+              (* The accounts and Runtimes of the person the caller is. The
+                 gate has refused a service already; the match names it all
+                 the same. *)
               (match live.authz_state, live.caller.Auth_gate.principal with
                | None, (Authz_types.Principal.Human _ | Authz_types.Principal.Service _) ->
                    Error

@@ -153,15 +153,6 @@ let share_error_for host_detail (error : Store.share_error) =
      | Store.Share_invalid _ | Store.Share_missing | Store.Share_operation_reused
      | Store.Share_commit_uncertain _ -> error)
 
-(* A listing diagnostic names a file in the store and says why it could not be
-   read. Both are host detail. *)
-let withheld_file = "withheld"
-
-let diagnostic_for host_detail (file, message) =
-  match host_detail with
-  | Shown -> file, message
-  | Withheld -> withheld_file, withheld_message
-
 let check_error_response error =
   let module Checks = Published_artifact_check_store in
   let response ?(fields = []) code =
@@ -193,16 +184,6 @@ let decode_check_request ~config ~body =
     (Published_artifact_check.request_of_json json)
 
 let check_error error = response_of_pair (check_error_response error)
-
-let list ~host_detail ~base_path =
-  match Systhread_host.run ~label:__FUNCTION__ (fun () -> Store.list ~base_path) with
-  | Error error -> artifact_error (error_for host_detail error)
-  | Ok listing -> ok (`Assoc
-      ["artifacts", `List listing.artifacts;
-       "diagnostics", `List (List.map (fun diagnostic ->
-         let id, error = diagnostic_for host_detail diagnostic in
-         `Assoc ["id", `String id; "error", `String error])
-         listing.diagnostics)])
 
 let read_document ~prefix ~host_detail ~base_path ~allow_private request =
   match extract_path_param ~prefix (Http.Request.path request), revision_param request with
@@ -261,14 +242,6 @@ let publish ~config ~actor ~body =
           Published_artifact.publication_to_json
             ~media_refs ~missing_media_refs ~public_base:None ~id:artifact.id revision
       }
-
-let list_checks ~base_path =
-  match Systhread_host.run ~label:__FUNCTION__ (fun () -> Published_artifact_check_store.list ~base_path) with
-  | Error error -> check_error error
-  | Ok listing -> ok (`Assoc
-      ["checks", `List (List.map Published_artifact_check.to_json listing.checks);
-       "diagnostics", `List (List.map (fun (file, message) ->
-         `Assoc ["file", `String file; "error", `String message]) listing.diagnostics)])
 
 let set_check ~config ~actor ~body =
   match decode_check_request ~config ~body with
@@ -369,15 +342,6 @@ let view_shared state request reqd =
 
 let add_routes router =
   router
-  |> Server_route.get Server_route.Read_auth "/api/v1/published-artifacts" (fun state request reqd ->
-    let base_path = (Mcp_server.workspace_config state).base_path in
-    Server_auth_gate_wrappers.with_human_member
-      reqd
-      ~on_member:(fun caller (_ : Authz_state.t) ->
-        let host_detail =
-          if Server_auth_context.is_admin_session caller then Shown else Withheld
-        in
-        respond_operation request reqd (list ~host_detail ~base_path)))
   (* A capability-addressed link: the 128-bit random artifact-<32hex> id is the
      capability, so any caller reads it and [capability_read]
      takes an optional credential. A private artifact still answers 401 for
@@ -394,9 +358,6 @@ let add_routes router =
     let cors = public_read_cors_headers request in
     Http.Request.read_body_async reqd (fun body ->
       respond_operation ~cors request reqd (publish ~config ~actor ~body)))
-  |> Server_route.get (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/published-artifact-checks" (fun state _actor request reqd ->
-    let base_path = (Mcp_server.workspace_config state).base_path in
-    respond_operation request reqd (list_checks ~base_path))
   |> Server_route.post (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/published-artifact-checks" (fun state actor request reqd ->
     let config = Mcp_server.workspace_config state in
     let cors = public_read_cors_headers request in

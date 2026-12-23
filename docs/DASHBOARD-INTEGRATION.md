@@ -67,9 +67,9 @@ status: reference
   - a reaction toggle by the signed-in person
 - `POST /api/v1/tools/masc_board_post`, `masc_board_comment`, `masc_board_vote`, `masc_board_comment_vote`
   - Each Board write accepts optional `"expected_workspace": {"base_path": "...", "masc_root": "..."}` using the canonical paths observed in `/health`. Invalid or mismatched identities return 400 before a write, including comment votes. The route consumes this precondition before dispatching the Board tool; omitting it preserves the authenticated write behavior.
-- `GET /api/v1/wiki`, `GET /api/v1/published-artifacts`, `POST /api/v1/attachments`, `GET /api/v1/attachments/<id>` (plus `/meta`, `/rendition`, `/pages/<page>`, `/rendition.pdf`, `/text`)
+- `GET /graphql?query=...` (`Query.wikiIndex`, `Query.wikiPage`, `Query.publishedArtifacts`), `POST /api/v1/attachments`, `GET /api/v1/attachments/<id>` (plus `/meta`, `/rendition`, `/pages/<page>`, `/rendition.pdf`, `/text`)
   - workspace wiki pages, published artifacts, and typed workspace attachments; 9-format documents (`pdf`, `hwp`, `hwpx`, `doc`, `docx`, `xls`, `xlsx`, `ppt`, `pptx`) render through the isolated `masc-document-renderer:latest` container (`masc document-renderer-setup`) with cached page PNGs, normalized PDF, and extracted Markdown text (`builtin.document_text` Keeper reader; PDF text uses the builtin PDF reader)
-- `GET /api/v1/memory/world`, `GET /api/v1/memory/diff`, `GET /api/v1/dashboard/keeper-memory-health`
+- `GET /graphql?query=...` (`Query.worldMemory`), `GET /api/v1/memory/diff`, `GET /api/v1/dashboard/keeper-memory-health`
   - world memory graph/claims (with typed `edges` and Pele compound clusters), temporal memory diffs, and per-Keeper memory health
 - `GET /graphql?query=...` (`Query.keeperMemoryFacts`, `Query.keeperMemoryJournal`, `Query.keeperMemoryOsInternals`, `Query.keeperPersonalMemory`)
   - per-Keeper facts (`merged_from` provenance), journal, OS internals, and personal Memory, each a private read of that Keeper (personal Memory is also never kept in the browser cache)
@@ -79,15 +79,15 @@ status: reference
   - the Gate queue, its standing rules and recent decisions
 - `GET /graphql?query=...` (`Query.planning`, `Query.goals`), `GET /api/v1/candle/ledger`
   - planning + goals GraphQL reads and fleet Candle ledger
-- `GET /api/v1/repositories`, `GET /api/v1/ide/repository-activity`
+- `GET /graphql?query=...` (`Query.repositories`, `Query.repositoryPulls`), `GET /api/v1/ide/repository-activity`
   - workspace repository registry and repository write activity
-- `GET /api/v1/infra/sandboxes`
+- `GET /graphql?query=...` (`Query.sandboxes`, `Query.keeperSandbox`)
   - microVM, SSH pool, and Docker sandbox fleet inventory
-- `GET /api/v1/verification/requests`
+- `GET /graphql?query=...` (`Query.verificationRequests`)
   - workspace verification table
-- `GET /graphql?query=...` (`Query.dashboardTools`), `GET /api/v1/skills`
+- `GET /graphql?query=...` (`Query.dashboardTools`, `Query.skills`)
   - lab tools inventory and skills catalog/editor
-- `GET /graphql?query=...` (`Query.toolQuality`), `GET /api/v1/prompts`
+- `GET /graphql?query=...` (`Query.toolQuality`, `Query.prompts`)
   - lab tool quality aggregates, unified usage metrics, and prompt registry read model
 - `GraphQL Query.harnessHealth` (`POST /api/v1/dashboard/harness-label` for operator labels)
   - lab harness health
@@ -101,7 +101,7 @@ status: reference
 - `GET /api/v1/dashboard/transport-health` — runtime transport health + connection freshness
 - `GET /api/v1/diagnostics/heap-roots` — admin-only reachable size of each registered heap root; stalls the process for the walk
 - `GET /api/v1/ide/file-activity`, `GET /api/v1/ide/presence` — durable Keeper writes by repository file and live collaboration presence
-- `GET /api/v1/workspace/tree` — workspace source tree browser read model
+- `GET /api/v1/verification/evidence` — the original bytes of an image or a PDF submitted as evidence
 
 ## SSE Expectations
 - SSE는 freshness transport다. canonical hydration source는 REST projection이다.

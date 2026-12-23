@@ -3272,12 +3272,6 @@ let render_code ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                 else Glyph.to_utf8 Glyph.Expand_closed ^ " "
               else "  "
             in
-            let diff_s =
-              match nd.diff with
-              | Some d when not (String.equal (String.trim d) "") -> d
-              | Some _ | None -> ""
-            in
-            let dw = Grapheme.display_width diff_s in
             let st =
               if is_sel then
                 H.row_text_style ~theme ~selected:true ~focused:tree_focused
@@ -3288,14 +3282,8 @@ let render_code ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
             in
             ignore
               (H.put_clipped ~grid ~clip:row_rect ~x:(left_inner.x + 2) ~y:!y
-                 ~max_w:(Int.max 0 (left_inner.w - 3 - dw - 1))
+                 ~max_w:(Int.max 0 (left_inner.w - 4))
                  ~style:st (indent ^ caret ^ nd.label));
-            if dw > 0 then
-              ignore
-                (H.put_right ~grid ~clip:row_rect
-                   ~right_x:(Rect.right row_rect - 1) ~y:!y ~max_w:dw
-                   ~style:(H.status_style ~theme ~bg:row_bg Theme.Status_attention)
-                   diff_s);
             incr y
           end)
         (Store_scroll.drop start_i nodes)

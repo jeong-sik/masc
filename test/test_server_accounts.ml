@@ -1737,7 +1737,6 @@ let test_serves_its_table_alone () =
             401
             (fst (request ~net ~port ~meth:"GET" path)))
         [ "/api/v1/auth/whoami"
-        ; Auth_preview.provider_accounts_path
         ; Auth_preview_keeper.keepers_path
         ; Server_account_dashboard_bridge.observer_events_path
         ; Server_account_dashboard_bridge.observer_events_path ^ "?token=query-cred-rejected"

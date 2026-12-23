@@ -350,11 +350,5 @@ val default_base_path : unit -> string
     launch root unless the operator passes [--base-path].
 *)
 
-val query_param :
-  Httpun.Request.t -> string -> string option
-(** [query_param request key] extracts a query parameter from
-    the request URL via [Uri.get_query_param].  Pure — no side
-    effects. *)
-
 val sessions_filename : string
 (** The session file below [<base>/.masc]. *)

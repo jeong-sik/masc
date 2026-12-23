@@ -22,18 +22,18 @@ val publish : base_path:string -> author:string -> Published_artifact.request ->
 (** On a revision, an omitted Task or Goal reference retains the preceding
     revision's reference, JSON null clears it and a string sets it. Creation
     treats omitted and null references as absent. *)
-val list : base_path:string -> (listing, error) result
 type latest_listing =
   { latest_revisions : (string * Published_artifact.revision) list
   ; latest_diagnostics : (string * string) list
   }
 val list_latest : base_path:string -> (latest_listing, error) result
-(** The inventory and diagnostics of [list], typed: each artifact's id and
-    latest revision, in [list]'s order. The revision keeps the body preview
-    its record stores, which [list] clears. This is a metadata read; it does
-    not read revision bodies. *)
+(** Each artifact's id and latest revision, the newest first, and the metadata
+    files that do not read, by name. The revision keeps the body preview its
+    record stores. This is a metadata read; it does not read revision
+    bodies. *)
 val list_with_authors : base_path:string -> (listing, error) result
-(** The same latest-publication inventory and diagnostics as [list], with an
+(** The inventory and diagnostics of {!list_latest} as JSON summaries without
+    the body preview, each with an
     [authors] array containing all distinct authors recorded in each artifact's
     revision history. This is a metadata read; it does not read revision bodies
     or establish current editor presence. *)

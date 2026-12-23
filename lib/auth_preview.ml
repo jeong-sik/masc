@@ -223,10 +223,9 @@ let invite_page ?return_to ?(cookie_transport = Authz_browser_request.Https_secu
 ;;
 
 (* The subscription connect route of the server, which the preview serves
-   for a person (plan D1-4), and the list of what a person owns. *)
+   for a person (plan D1-4). *)
 let connect_path = "/api/v1/setup/accounts/login"
 let connect_prefix = connect_path ^ "/"
-let provider_accounts_path = "/api/v1/auth/provider-accounts"
 let verify_path = Runtime_verification_account.path
 
 (* The session routes answer one of three things: a session (200), no

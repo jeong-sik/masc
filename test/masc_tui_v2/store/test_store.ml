@@ -9616,22 +9616,16 @@ let test_answers_land_on_their_own_target () =
        (Infra_store.keeper_sandbox_for ~keeper:"alpha" m1.infra));
   Alcotest.(check (option bool)) "beta's 400 lands on beta" (Some false)
     (retryable_failure (Infra_store.keeper_sandbox_for ~keeper:"beta" m1.infra));
-  let missing =
-    Wire_common.decode_api_error
-      (`Assoc [ "error", `Assoc [
-         "code", `String "sandbox_telemetry_missing";
-         "message", `String "keeper has no telemetry in the served snapshot";
-       ] ])
-    |> Result.to_option
-  in
   let absent =
     reply m1
       (Msg.Reply_keeper_sandbox {
          keeper = "alpha";
-         result = Error (Msg.Http_error { status = 404; body = ""; api_error = missing });
+         result =
+           Ok (Wire_infra.Keeper_sandbox_not_found
+                 { keeper = "alpha"; message = "keeper has no telemetry" });
        })
   in
-  Alcotest.(check bool) "the named missing receipt settles as an empty observation"
+  Alcotest.(check bool) "the named missing answer settles as an empty observation"
     true (Infra_store.keeper_sandbox_for ~keeper:"alpha" absent.infra = Observed.absent);
   let fault = reply m1 (sandbox_error "alpha" 404) in
   Alcotest.(check (option bool)) "generic 404 stays a read failure" (Some false)
@@ -9761,18 +9755,12 @@ let test_sandbox_probe_reopens_named_absence () =
       nav = { initial.nav with workspace = Nav.Keepers; zoomed = true } }
   in
   let settle_missing now (m : Model.t) =
-    let api_error =
-      Wire_common.decode_api_error
-        (`Assoc [ "error", `Assoc [
-           "code", `String "sandbox_telemetry_missing";
-           "message", `String "keeper has no telemetry in the served snapshot";
-         ] ])
-      |> Result.to_option
-    in
     let reply =
       Msg.Reply_keeper_sandbox
         { keeper = "alpha";
-          result = Error (Msg.Http_error { status = 404; body = ""; api_error }) }
+          result =
+            Ok (Wire_infra.Keeper_sandbox_not_found
+                  { keeper = "alpha"; message = "keeper has no telemetry" }) }
     in
     Update.step ~now m (Msg.Http_reply { epoch = m.epoch; reply })
   in

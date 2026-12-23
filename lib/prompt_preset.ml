@@ -228,49 +228,6 @@ let manifest_to_json (m : manifest) : Yojson.Safe.t =
 
 let lanes_to_json lanes : Yojson.Safe.t = `List (List.map Wire.job_to_yojson lanes)
 
-(* Everything a preset would change, so an operator can read one before
-   applying it. The manifest counts things; this names them. Restoring
-   without being able to look is how a preset with ten keepers gets applied
-   over a workspace that has fourteen. *)
-let snapshot_to_json (s : snapshot) : Yojson.Safe.t =
-  `Assoc
-    [ "schema_version", `Int schema_version
-    ; "name", `String s.name
-    ; "description", `String s.description
-    ; "created_at", `String s.created_at
-    ; "default_revisions", default_revisions_json s.default_revisions
-    ; ( "prompt_overrides"
-      , `List
-          (List.map
-             (fun (e : Prompt_override_persistence.entry) ->
-               `Assoc
-                 [ "key", `String e.key
-                 ; "value", `String e.value
-                 ; "bytes", `Int (String.length e.value)
-                 ; "authored_against", `String e.authored_against
-                 ; "template_variables", strings e.template_variables
-                 ])
-             s.prompt_overrides) )
-    ; ( "instructions"
-      , `List
-          (List.map
-             (fun (file, text) ->
-               `Assoc
-                 [ "keeper_file", `String file
-                 ; "bytes", `Int (String.length text)
-                 ; "text", `String text
-                 ])
-             s.instructions) )
-    ; ( "assignments"
-      , `List
-          (List.map
-             (fun (keeper, runtime) ->
-               `Assoc [ "keeper", `String keeper; "runtime", `String runtime ])
-             s.assignments) )
-    ; "lanes", lanes_to_json s.lanes
-    ]
-;;
-
 (* What [load] reads back from manifest.json: the name it was saved under,
    its words and the keepers whose instruction files it holds. The counts and
    override keys the file also carries are derived from the preset's files,

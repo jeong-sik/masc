@@ -1491,7 +1491,7 @@ account.
 
 Source edits, independent source review and observed live behavior are separate
 evidence. For an authorized change to the shared runtime prompt, read the
-`keeper` entry from `/api/v1/prompts`, preserve its effective text, then use the
+`keeper` entry from GraphQL `Query.prompts`, preserve its effective text, then use the
 authenticated prompt API to set the override and read back its source and
 effective value. Do not edit managed prompt copies directly. Per-Keeper
 `keeper.instructions` remains a separate source.

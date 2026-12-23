@@ -2,11 +2,7 @@
 
     Each parameter is registered with [Runtime_params] with validation bounds.
 
-    Surfaces:
-    - [board_policy]: message retention count
-    - [inference_config]: default model and timeout
-
-    De-hexagonalized: [register_int], [register_float], [register_bool], and
+    [register_int], [register_float], [register_bool], and
     [register_string] combinators eliminate the per-parameter serialisation /
     deserialisation boilerplate, reducing each registration to three lines.
 
@@ -167,8 +163,6 @@ let dashboard_agent_stuck_threshold_sec =
       min_value = Some (`Float 60.0);
       max_value = Some (`Float (7.0 *. Masc_time_constants.day)); choices = [] }
     ()
-
-(* ── cost_policy surface ──────────────────────────────────────── *)
 
 (* ── keeper_lifecycle surface ────────────────────────────────── *)
 
@@ -390,19 +384,11 @@ let task_archive_retention_days =
             min_value = Some (`Int 1); max_value = Some (`Int 365); choices = [] }
     ()
 
-(* ── surface catalog ─────────────────────────────────────────── *)
+(* ── Keeper build and workspace cleanup ──────────────────────── *)
 
-type surface = {
-  id : string;
-  description : string;
-  param_keys : string list;
-}
-
-(* The first field of each [meta] literal below is qualified: [surface] above
-   also has a [description] field, and it would claim an unqualified literal. *)
 let keeper_build_cleanup_enabled =
   register_bool ~key:"keeper_build_cleanup_enabled" ~default:(fun () -> true)
-    ~meta:{ Runtime_params.description =
+    ~meta:{ description =
               "쉬고 있는 키퍼의 Apple 마이크로VM 게스트(실행 중인 것만) 안에서 \
                오래 안 쓴 Dune 빌드 디렉터리(_build)를 주기적으로 지울지. 끄면 \
                주기가 되어도 빌드 디렉터리를 지우지 않는다. _build 옆에 \
@@ -421,7 +407,7 @@ let register_cleanup_duration ~key ~default ~meta =
 let keeper_build_cleanup_interval_sec =
   register_cleanup_duration ~key:"keeper_build_cleanup_interval_sec"
     ~default:(fun () -> Masc_time_constants.hour)
-    ~meta:{ Runtime_params.description =
+    ~meta:{ description =
               "빌드 디렉터리와 remote_ssh 작업 폴더 정리 점검 주기(초). 둘 중 \
                하나라도 켜져 있으면 한 번 돌 때 모든 키퍼를 훑는다. 빌드 \
                디렉터리는 쉬고 있는 키퍼만, 작업 폴더는 턴 중인 키퍼도 \
@@ -433,7 +419,7 @@ let keeper_build_cleanup_interval_sec =
 let keeper_build_cleanup_retention_sec =
   register_cleanup_duration ~key:"keeper_build_cleanup_retention_sec"
     ~default:(fun () -> Masc_time_constants.day)
-    ~meta:{ Runtime_params.description =
+    ~meta:{ description =
               "빌드 디렉터리 안에서 가장 최근에 바뀐 항목이 이 시간(초)보다 \
                오래됐을 때만 지운다. 0 보다 커야 한다";
             value_type = "float";
@@ -441,7 +427,7 @@ let keeper_build_cleanup_retention_sec =
 
 let keeper_remote_workspace_cleanup_enabled =
   register_bool ~key:"keeper_remote_workspace_cleanup_enabled" ~default:(fun () -> true)
-    ~meta:{ Runtime_params.description =
+    ~meta:{ description =
               "remote_ssh 키퍼의 작업 루트 바로 아래 항목 중 오래 안 \
                건드린 것을 그 endpoint 에서 주기적으로 지울지. 최근에 건드린 \
                항목은 그 안의 오래된 하위 폴더만 지운다. .git 이나 \
@@ -457,7 +443,7 @@ let keeper_remote_workspace_cleanup_enabled =
 let keeper_remote_workspace_cleanup_retention_sec =
   register_cleanup_duration ~key:"keeper_remote_workspace_cleanup_retention_sec"
     ~default:(fun () -> 2. *. Masc_time_constants.day)
-    ~meta:{ Runtime_params.description =
+    ~meta:{ description =
               "작업 루트 항목 안의 모든 파일이 이 시간(초)보다 오래 안 바뀌었을 \
                때만 지운다. 파일마다 mtime 과 ctime 중 늦은 쪽을 본다. 0 보다 \
                커야 한다";
@@ -472,140 +458,13 @@ let keeper_remote_workspace_cleanup_retention_sec =
 let keeper_remote_workspace_cleanup_timeout_sec =
   register_cleanup_duration ~key:"keeper_remote_workspace_cleanup_timeout_sec"
     ~default:(fun () -> 5. *. Masc_time_constants.minute)
-    ~meta:{ Runtime_params.description =
+    ~meta:{ description =
               "키퍼 한 명의 작업 폴더 정리가 endpoint 에서 돌 수 있는 최대 \
                시간(초). 넘기면 endpoint 가 정리를 멈추고, 그 키퍼는 경고 \
                줄을 남긴다. 그때까지 지운 항목은 지워진 채로 두고, 나머지는 \
                다음 주기에 다시 본다. 0 보다 커야 한다";
             value_type = "float";
             min_value = None; max_value = None; choices = [] }
-
-let surfaces =
-  [
-    {
-      id = "keeper_build_cleanup";
-      description = "Idle guest build artifact cleanup";
-      param_keys = [ "keeper_build_cleanup_enabled";
-        "keeper_build_cleanup_interval_sec"; "keeper_build_cleanup_retention_sec" ];
-    };
-    {
-      id = "keeper_remote_workspace_cleanup";
-      description = "remote_ssh Keeper workspace cleanup";
-      param_keys = [ "keeper_remote_workspace_cleanup_enabled";
-        "keeper_remote_workspace_cleanup_retention_sec";
-        "keeper_remote_workspace_cleanup_timeout_sec" ];
-    };
-    {
-      id = "keeper_lifecycle";
-      description = "Keeper heartbeat and supervisor timing";
-      param_keys = [
-        "keeper.supervisor_sweep_sec";
-        "keeper.keepalive_interval_sec";
-        "keeper.turn_tick_sec";
-      ];
-    };
-    {
-      id = "keeper_retention";
-      description = "How much of a keeper's past each store keeps and how often mid-turn checkpoints persist";
-      param_keys = [
-        "keeper.checkpoint_history_retained";
-        "keeper.checkpoint_save_min_interval_sec";
-      ];
-    };
-    {
-      id = "keeper_diagnostics";
-      description = "Keeper snapshot, heartbeat tuning, and profiling ring";
-      param_keys = [
-        "keeper.snapshot_sec";
-        "keeper.work_as_hb_enabled";
-        "keeper.stage_timing_ring_size";
-      ];
-    };
-    {
-      id = "keeper_chat_redaction";
-      description = "Keeper chat and tool-output secret masking";
-      param_keys = [
-        "keeper.chat_redact_identity_scalars";
-      ];
-    };
-    {
-      id = "keeper_turn";
-      description = "Keeper LLM turn parameters with verified runtime consumers";
-      param_keys = [
-        "keeper.turn.temperature";
-        "keeper.turn.batch_limit";
-        "keeper.turn.enable_thinking";
-      ];
-    };
-    {
-      id = "keeper_proactive";
-      description = "Keeper proactive turn scheduling and bootstrap timing";
-      param_keys = [
-        "keeper.proactive.warmup_sec";
-        "keeper.proactive.stagger_step_sec";
-        "keeper.bootstrap.retry_interval_sec";
-      ];
-    };
-    {
-      id = "keeper_world_observation";
-      description =
-        "What a keeper turn is told about the world — board posts, fleet \
-         messages, and its own past tool calls";
-      param_keys = [
-        "keeper.board.own_recent.max";
-        "keeper.fleet.messages.max";
-        "keeper.own_actions.turns.max";
-      ];
-    };
-    {
-      id = "keeper_hitl";
-      description =
-        "What the HITL judgment bundle carries and how many judgments a keeper \
-         runs at once";
-      param_keys = [
-        "keeper.hitl.thinking_blocks";
-        "keeper.hitl.observation_stderr_bytes";
-        "keeper.hitl.max_concurrent_per_keeper";
-        "keeper.hitl.tool_approval_timeout_sec";
-      ];
-    };
-    {
-      id = "connector_trigger";
-      description = "Which inbound messages start a turn, per connector";
-      param_keys = [
-        "discord.trigger_policy";
-        "slack.trigger_policy";
-      ];
-    };
-    {
-      id = "schedule_retention";
-      description = "How long a finished schedule stays in the ledger";
-      param_keys = [
-        "schedule.terminal_retention_days";
-      ];
-    };
-    {
-      id = "task_retention";
-      description =
-        "How long a finished task stays in the live backlog before the \
-         periodic archive pass moves it to the archive";
-      param_keys = [
-        "task.archive_retention_days";
-      ];
-    };
-    {
-      id = "dashboard";
-      description = "Dashboard rendering — truncation lengths, row limits, borders, status thresholds";
-      param_keys = [
-        "dashboard.max_path_length";
-        "dashboard.max_message_length";
-        "dashboard.max_pending_tasks";
-        "dashboard.max_recent_messages";
-        "dashboard.min_border_length";
-        "dashboard.agent_stuck_threshold_sec";
-      ];
-    };
-  ]
 
 (* ── initialization ─────────────────────────────────────────── *)
 
@@ -621,15 +480,3 @@ let ensure_init () =
   let (_ : _) = Runtime_params.get Connector_trigger_params.discord in
   let (_ : _) = Runtime_params.get Connector_trigger_params.slack in
   Keeper_config.ensure_runtime_params_init ()
-
-let surfaces_json () =
-  `List
-    (List.map
-       (fun s ->
-         `Assoc
-           [
-             ("id", `String s.id);
-             ("description", `String s.description);
-             ("param_keys", `List (List.map (fun k -> `String k) s.param_keys));
-           ])
-       surfaces)

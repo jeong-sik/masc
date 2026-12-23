@@ -4,8 +4,6 @@
     [server_routes_http_routes_runtime.ml] — the verification domain is
     independent of runtime.
 
-    - [GET /api/v1/verification/requests] — immutable verification submissions
-      (see {!Dashboard_verification}).
     - [GET /api/v1/verification/evidence] — exact retained Task/submission
       evidence for an authenticated operator.
     - [POST /api/v1/verification/verdict] — authenticated operator verdict.
@@ -416,51 +414,6 @@ let add_routes router =
            Http.Request.read_body_async reqd (fun body ->
              commit_goal_confirmation_body ~config:(Mcp_server.workspace_config state)
                ~operator_id body |> respond_goal_confirmation ~cors reqd))
-  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/verification/requests" (fun state req reqd ->
-         let request = req in let task_id = trimmed_query_param req "task_id" in
-         let limit =
-           match trimmed_query_param req "limit" with
-           | Some s -> int_of_string_opt s
-           | None -> None
-         in
-         (* A non-numeric or negative offset is refused rather than rounded to
-            the first page. A reader paging forward through the store would
-            otherwise re-read page one and conclude it had reached the end. *)
-         let offset =
-           match trimmed_query_param req "offset" with
-           | None -> Ok None
-           | Some s ->
-             (match int_of_string_opt s with
-              | Some n when n >= 0 -> Ok (Some n)
-              | Some _ | None ->
-                Error
-                  (Printf.sprintf "offset %S must be a non-negative integer" s))
-         in
-         let requested =
-           match trimmed_query_param req "view" with
-           | None -> Ok Verification_requests_page.Ask_all
-           | Some s -> Verification_requests_page.requested_view_of_string s
-         in
-         (match offset, requested with
-          | Error detail, _ | _, Error detail ->
-            respond_json_value_with_cors ~status:`Bad_request request reqd
-              (error_json detail)
-          | Ok offset, Ok requested ->
-            let config = Mcp_server.workspace_config state in
-            let view =
-              match requested with
-              | Verification_requests_page.Ask_all ->
-                Verification_requests_page.All_requests
-              | Verification_requests_page.Ask_awaiting ->
-                Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-                  Verification_requests_page.queue_view ~config requested)
-            in
-            let json =
-              Dashboard_verification.requests_json ~base_path:config.base_path
-                ?task_id ?limit ?offset ~view ()
-            in
-            Http.Response.json_value_on_cpu ~compress:true ~request:req json reqd)
-       )
   |> Server_route.get (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/verification/evidence" (fun state operator_id req reqd ->
             let request = req in let config = Mcp_server.workspace_config state in
             match Server_utils.query_param req "task_id",Server_utils.query_param req "verification_id" with

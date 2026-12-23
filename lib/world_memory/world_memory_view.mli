@@ -3,8 +3,7 @@
     all read from [world_memory.db] at one SQLite read boundary.
 
     A keeper-private fact never appears here, in a fact list, an edge or a
-    change. The route [GET /api/v1/memory/world] and [Query.worldMemory]
-    answer from {!read}. *)
+    change. [Query.worldMemory] answers from {!read}. *)
 
 type conflict =
   { from_fact_id : string

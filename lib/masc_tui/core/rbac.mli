@@ -102,7 +102,7 @@ type route_access =
       (** Account Human Admin or Worker (Session or PAT); Service credentials denied
           with {!Human_credential_required}. Owner-only Person Keeper surfaces. *)
   | Own_keeper_sandbox_read
-      (** [GET /api/v1/infra/sandboxes/:keeper] and sandbox logs: Admin or
+      (** [Query.keeperSandbox] and sandbox logs: Admin or
           Worker (server enforces Admin or owning principal). *)
   | Observer_sse
       (** [GET /api/v1/auth/events]: Admin or Worker with {!Session} cookie

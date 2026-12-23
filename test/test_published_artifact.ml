@@ -310,8 +310,8 @@ let test_edit_http_workspace_preconditions () = with_base (fun base_path ->
   refusal (publication wrong))
 
 let test_create_and_revise () = with_base (fun base_path ->
-  let empty = S.list ~base_path |> store_ok in
-  Alcotest.(check int) "fresh catalog is empty" 0 (List.length empty.artifacts);
+  let empty = S.list_latest ~base_path |> store_ok in
+  Alcotest.(check int) "fresh catalog is empty" 0 (List.length empty.latest_revisions);
   let original = "\239\187\191# 관찰 보고서\r\n\r\n| 항목 | 결과 |\r\n|---|---|\r\n| 보존 | ✅ |\r\n" in
   let artifact, first = publish ~base_path (request original) in
   Alcotest.(check int) "first revision" 1 first.revision;
@@ -345,7 +345,7 @@ let test_create_and_revise () = with_base (fun base_path ->
   let _, _, prior = S.read ~base_path ~id:artifact.id ~revision:(Some 1) |> store_ok in
   Alcotest.(check string) "latest body" next latest;
   Alcotest.(check string) "first revision remains immutable" original prior;
-  let listing = S.list ~base_path |> store_ok in
+  let listing = S.list_with_authors ~base_path |> store_ok in
   Alcotest.(check int) "one report with two revisions" 1 (List.length listing.artifacts);
   Alcotest.(check int) "healthy listing" 0 (List.length listing.diagnostics);
   (match listing.artifacts with
@@ -433,25 +433,25 @@ let test_utf8_boundaries () = with_base (fun base_path ->
   Fs_compat.save_file (metadata_path base_path artifact.id)
     (Yojson.Safe.to_string (A.to_json corrupt_author));
   check_unavailable (S.read ~base_path ~id:artifact.id ~revision:None);
-  let listing = S.list ~base_path |> store_ok in
-  Alcotest.(check int) "corrupt metadata omitted" 0 (List.length listing.artifacts);
-  Alcotest.(check int) "corruption remains visible" 1 (List.length listing.diagnostics))
+  let listing = S.list_latest ~base_path |> store_ok in
+  Alcotest.(check int) "corrupt metadata omitted" 0 (List.length listing.latest_revisions);
+  Alcotest.(check int) "corruption remains visible" 1 (List.length listing.latest_diagnostics))
 
 let test_unsafe_directory () = with_base (fun base_path ->
   ignore (publish ~base_path (request "owned report"));
   let dir = catalog_dir base_path in
   Unix.chmod dir 0o777;
   Fun.protect ~finally:(fun () -> Unix.chmod dir 0o700) (fun () ->
-    check_unavailable (S.list ~base_path);
+    check_unavailable (S.list_latest ~base_path);
     check_unavailable (S.publish ~base_path ~author:"keeper" (request "blocked")));
   let held = dir ^ "-held" in
   Unix.rename dir held;
   Unix.symlink held dir;
   Fun.protect ~finally:(fun () -> Unix.unlink dir; Unix.rename held dir) (fun () ->
-    check_unavailable (S.list ~base_path);
+    check_unavailable (S.list_latest ~base_path);
     check_unavailable (S.publish ~base_path ~author:"keeper" (request "blocked")));
   let missing_root = Filename.concat base_path "nonexistent-base" in
-  check_unavailable (S.list ~base_path:missing_root))
+  check_unavailable (S.list_latest ~base_path:missing_root))
 
 let test_metadata_symlink () = with_base (fun base_path ->
   let artifact, _ = publish ~base_path (request "owned report") in
@@ -460,9 +460,9 @@ let test_metadata_symlink () = with_base (fun base_path ->
   Unix.rename path held;
   Unix.symlink held path;
   check_unavailable (S.read ~base_path ~id:artifact.id ~revision:None);
-  let listing = S.list ~base_path |> store_ok in
-  Alcotest.(check int) "symlink metadata omitted" 0 (List.length listing.artifacts);
-  Alcotest.(check int) "symlink remains visible as diagnostic" 1 (List.length listing.diagnostics))
+  let listing = S.list_latest ~base_path |> store_ok in
+  Alcotest.(check int) "symlink metadata omitted" 0 (List.length listing.latest_revisions);
+  Alcotest.(check int) "symlink remains visible as diagnostic" 1 (List.length listing.latest_diagnostics))
 
 let json_member name = function
   | `Assoc fields ->
@@ -639,8 +639,8 @@ let test_keeper_model_publication_receipt () = with_base (fun base_path ->
         let _, _, stored = S.read ~base_path ~id ~revision:(Some 1) |> store_ok in
         Alcotest.(check string) "model receipt points to the original content" content stored)
         ["markdown", "probe"; "html", "<!doctype html><html lang=\"ko\"><body>음악 보고서 ✅</body></html>"];
-      let listing = S.list ~base_path |> store_ok in
-      Alcotest.(check int) "each successful call publishes once" 2 (List.length listing.artifacts))))
+      let listing = S.list_latest ~base_path |> store_ok in
+      Alcotest.(check int) "each successful call publishes once" 2 (List.length listing.latest_revisions))))
 
 let test_publication_manifest_failure_recovery () = with_base (fun base_path ->
   let content = "<!doctype html><html><body>committed report</body></html>" in
@@ -669,8 +669,8 @@ let test_publication_manifest_failure_recovery () = with_base (fun base_path ->
      check_json "model can recover the committed publication" data recovery;
      check_json "model sees the immutable recovery link" (`String (A.url ~revision:1 id))
        (json_member "revision_url" recovery));
-  let listing = S.list ~base_path |> store_ok in
-  Alcotest.(check int) "a failed receipt leaves exactly one publication" 1 (List.length listing.artifacts);
+  let listing = S.list_latest ~base_path |> store_ok in
+  Alcotest.(check int) "a failed receipt leaves exactly one publication" 1 (List.length listing.latest_revisions);
   let _, revision, stored = S.read ~base_path ~id ~revision:(Some 1) |> store_ok in
   Alcotest.(check string) "publication body survives receipt failure" content stored;
   Alcotest.(check bool) "failure retains the committed body reference" true
@@ -773,17 +773,8 @@ let test_workspace_http_permissions () = with_base (fun base_path ->
         check "private view is not anonymous" 401 (status [] view);
         check "private view requires sharing even for an admin" 401 (status admin_get view);
         let list = "/api/v1/published-artifacts" in
-        List.iter (fun path ->
-          check "anonymous workspace listing requires a credential" 401 (status [] path);
-          check "Player cannot read workspace artifacts" 403 (status player path))
-          [list; "/api/v1/published-artifact-checks"];
-        check "Service cannot read member artifact list" 403 (status service list);
-        check "Worker reads member artifact list" 200 (status worker list);
         check "Worker reads private workspace artifact" 200 (status worker doc);
         check "Service cannot read private workspace artifact" 403 (status service doc);
-        check "Worker cannot read admin checks" 403 (status worker "/api/v1/published-artifact-checks");
-        check "Admin reads artifact list" 200 (status admin_get list);
-        check "Admin reads checks" 200 (status admin_get "/api/v1/published-artifact-checks");
         let admin_status, admin_response = request admin_get doc in
         check "Admin reads workspace artifact" 200 admin_status;
         Alcotest.(check bool) "workspace artifact is not cached" true
@@ -986,7 +977,7 @@ let test_exists_and_http_projection () = with_base (fun base_path ->
   Fs_compat.save_file (metadata_path base_path id) "{corrupt";
   check_unavailable (S.exists ~base_path ~id))
 
-let test_wiki_http_embeds_media_refs_and_lint () = with_base (fun base_path ->
+let test_wiki_page_embeds_media_refs_and_lint () = with_base (fun base_path ->
   let config = Masc.Workspace.default_config base_path in
   let live_token, live_url =
     match Masc.Keeper_chat_media_store.persist_result
@@ -1030,39 +1021,33 @@ let test_wiki_http_embeds_media_refs_and_lint () = with_base (fun base_path ->
   check_json "wiki PUT reports missing_media_refs including raw HTML img"
     (`List (List.map (fun s -> `String s) expected_missing))
     (json_member "missing_media_refs" put_data);
-  let get_data =
-    match Server_dashboard_http_wiki.get_page_json ~base_path ~slug:"host-note" () with
-    | Ok json -> json_member "data" json
-    | Error (_, err) -> Alcotest.fail ("wiki GET failed: " ^ Yojson.Safe.to_string err) in
-  check_json "wiki GET exposes sorted media_refs including raw HTML img"
-    (`List (List.map (fun s -> `String s) expected_media))
-    (json_member "media_refs" get_data);
-  let embeds = match json_member "embeds" get_data with
-    | `List items -> items | _ -> Alcotest.fail "embeds must be a JSON list" in
-  Alcotest.(check int) "seven structured embeds" 7 (List.length embeds);
-  let embed_kinds = List.map (fun e -> json_member "kind" e |> json_string) embeds in
-  Alcotest.(check (list string)) "embeds[].kind uses strict 5-value enum"
-    [ "media"; "media"; "wiki"; "artifact"; "artifact"; "invalid"; "unsupported" ]
-    embed_kinds;
-  let invalid_embed = List.nth embeds 5 in
-  check_json "invalid embed carries embed_kind" (`String "media")
-    (json_member "embed_kind" invalid_embed);
-  let unsupported_embed = List.nth embeds 6 in
-  check_json "unsupported embed carries scheme" (`String "custom")
-    (json_member "scheme" unsupported_embed);
-  let target_data =
-    match Server_dashboard_http_wiki.get_page_json ~base_path ~slug:"target-note" () with
-    | Ok json -> json_member "data" json
-    | Error (_, err) -> Alcotest.fail ("target GET failed: " ^ Yojson.Safe.to_string err) in
-  check_json "wiki embed registers backlink"
-    (`List [ `String "host-note" ]) (json_member "backlinks" target_data);
-  let findings = match json_member "lint_findings" get_data with
-    | `List items -> items | _ -> Alcotest.fail "lint_findings must be a JSON list" in
-  let kinds = List.map (fun f -> json_member "kind" f |> json_string) findings in
-  Alcotest.(check bool) "broken_media_embed reported" true (List.mem "broken_media_embed" kinds);
-  Alcotest.(check bool) "broken_artifact_embed reported" true (List.mem "broken_artifact_embed" kinds);
-  Alcotest.(check bool) "invalid_embed reported" true (List.mem "invalid_embed" kinds);
-  Alcotest.(check bool) "unsupported_embed reported" true (List.mem "unsupported_embed" kinds))
+  let read slug =
+    match Masc.Wiki_detail_page.read ~base_path ~slug with
+    | Ok page -> page
+    | Error error -> Alcotest.fail (Masc.Wiki_detail_page.error_message error) in
+  let host = read "host-note" in
+  Alcotest.(check (list string)) "the page read gives sorted media_refs including raw HTML img"
+    expected_media host.media_refs;
+  Alcotest.(check (list string)) "each embed is read as what it names"
+    [ "media"; "media"; "wiki"; "artifact"; "artifact"; "invalid media"; "unsupported custom" ]
+    (List.map
+       (fun (embed : Masc.Wiki_detail_page.embed_view) ->
+          match embed.kind with
+          | Embed_media _ -> "media"
+          | Embed_wiki -> "wiki"
+          | Embed_artifact -> "artifact"
+          | Embed_invalid kind -> "invalid " ^ Masc.Wiki_link.embed_kind_to_string kind
+          | Embed_unsupported scheme -> "unsupported " ^ scheme)
+       host.embeds);
+  Alcotest.(check (list string)) "wiki embed registers backlink"
+    [ "host-note" ] (read "target-note").backlinks;
+  let kinds = List.map Masc.Wiki_lint.kind_of_finding host.findings in
+  List.iter
+    (fun kind ->
+       Alcotest.(check bool) (Masc.Wiki_lint.kind_to_string kind ^ " reported") true
+         (List.mem kind kinds))
+    [ Masc.Wiki_lint.Broken_media_embed_kind; Broken_artifact_embed_kind; Invalid_embed_kind
+    ; Unsupported_embed_kind ])
 
 (* The dashboard resolves these addresses to the artifact detail route:
    dashboard/src/routes/router.test.ts spells the same strings. *)
@@ -1090,13 +1075,15 @@ let test_catalog_settled_cache_hit_and_tamper_invalidation () = with_base (fun b
   let dir = catalog_dir base_path in
   let file = metadata_path base_path artifact.id in
   Unix.sleepf 0.07;
-  let l1 = S.list ~base_path |> store_ok in
-  let l2 = S.list ~base_path |> store_ok in
+  let catalog () = (S.list_latest ~base_path |> store_ok).latest_revisions in
+  (* The cache keeps the decoded revisions, so a hit answers the same values. *)
+  let same_revisions = List.equal (fun (_, a) (_, b) -> a == b) in
+  let l1 = catalog () in
   Alcotest.(check bool) "settled clean catalog listing hits cache" true
-    (l1.artifacts == l2.artifacts);
-  Alcotest.(check int) "one artifact listed" 1 (List.length l1.artifacts);
+    (same_revisions l1 (catalog ()));
+  Alcotest.(check int) "one artifact listed" 1 (List.length l1);
   let latest_of () =
-    List.assoc_opt artifact.id (S.list_latest ~base_path |> store_ok).latest_revisions
+    List.assoc_opt artifact.id (catalog ())
   in
   Alcotest.(check (option int)) "list_latest reads the settled catalog" (Some 1)
     (Option.map (fun (r : A.revision) -> r.revision) (latest_of ()));
@@ -1107,31 +1094,24 @@ let test_catalog_settled_cache_hit_and_tamper_invalidation () = with_base (fun b
   Alcotest.(check bool) "list_latest gives the revision a publish adds, as stored" true
     (latest_of () = Some revised);
   ignore (publish ~base_path (request "second catalog report"));
-  let after_publish = S.list ~base_path |> store_ok in
-  Alcotest.(check bool) "publish invalidates catalog cache immediately" false
-    (l1.artifacts == after_publish.artifacts);
-  Alcotest.(check int) "two artifacts listed after publish" 2
-    (List.length after_publish.artifacts);
+  Alcotest.(check int) "two artifacts listed after publish" 2 (List.length (catalog ()));
   Unix.sleepf 0.07;
-  let l3 = S.list ~base_path |> store_ok in
-  let l4 = S.list ~base_path |> store_ok in
-  Alcotest.(check bool) "re-settled catalog caches again" true
-    (l3.artifacts == l4.artifacts);
+  let l3 = catalog () in
+  Alcotest.(check bool) "re-settled catalog caches again" true (same_revisions l3 (catalog ()));
   Unix.chmod dir 0o777;
   Fun.protect ~finally:(fun () -> Unix.chmod dir 0o700) (fun () ->
-    check_unavailable (S.list ~base_path));
+    check_unavailable (S.list_latest ~base_path));
   Unix.sleepf 0.07;
-  let l5 = S.list ~base_path |> store_ok in
-  let l6 = S.list ~base_path |> store_ok in
+  let l5 = catalog () in
   Alcotest.(check bool) "catalog cache warms again after chmod recovery" true
-    (l5.artifacts == l6.artifacts);
+    (same_revisions l5 (catalog ()));
   let held = Filename.concat base_path "held-settled-artifact.json" in
   Unix.rename file held;
   Fun.protect ~finally:(fun () -> Unix.unlink file; Unix.rename held file) (fun () ->
     Unix.symlink held file;
-    let symlinked = S.list ~base_path |> store_ok in
+    let symlinked = S.list_latest ~base_path |> store_ok in
     Alcotest.(check int) "symlink replacement invalidates settled catalog cache" 1
-      (List.length symlinked.diagnostics)))
+      (List.length symlinked.latest_diagnostics)))
 
 let () = Eio_main.run (fun _ ->
   Alcotest.run "published reports"
@@ -1146,7 +1126,7 @@ let () = Eio_main.run (fun _ ->
         test_catalog_settled_cache_hit_and_tamper_invalidation;
       Alcotest.test_case "extract media refs from Markdown and HTML" `Quick test_extract_media_refs_markdown_and_html;
       Alcotest.test_case "Artifact exists error fidelity and HTTP/Keeper media refs projection" `Quick test_exists_and_http_projection;
-      Alcotest.test_case "Wiki HTTP embeds, media_refs, backlinks and embed lint" `Quick test_wiki_http_embeds_media_refs_and_lint];
+      Alcotest.test_case "wiki page embeds, media_refs, backlinks and embed lint" `Quick test_wiki_page_embeds_media_refs_and_lint];
      "external sharing", [
       Alcotest.test_case "publication and sharing notify their readers" `Quick test_publication_and_sharing_notify;
       Alcotest.test_case "concurrent requests and later replay" `Quick test_share_transactions;

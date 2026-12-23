@@ -31,8 +31,8 @@
 
     The tools, each with its route and the judgment of that route:
     - [masc_whoami]: [GET /api/v1/auth/whoami], [Read_auth]
-    - [masc_my_runtimes]: [GET /api/v1/auth/provider-accounts],
-      [Manage_own_provider] ({!Auth_preview.person})
+    - [masc_my_runtimes]: no route of its own; [Query.providerAccounts] reads
+      the same view, [Manage_own_provider] ({!Auth_preview.person})
     - [masc_my_keepers], [masc_my_keeper_create], [masc_my_keeper_assign],
       [masc_my_keeper_readers]: [GET] and [POST /api/v1/auth/keepers],
       [POST /api/v1/auth/keepers/assign] and

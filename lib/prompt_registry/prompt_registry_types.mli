@@ -4,7 +4,6 @@ type operator_surface =
   | Primary
   | Fragment
 
-val operator_surface_to_string : operator_surface -> string
 val operator_surface_of_string : string -> operator_surface option
 
 type authoring_issue =

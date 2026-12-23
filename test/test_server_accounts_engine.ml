@@ -342,7 +342,7 @@ let test_the_engine_comes_up_on_the_access_of_the_installation () =
   let legacy = Auth_gate.reason_to_string Auth_gate.Legacy_credential_forbidden in
   List.iter
     (fun (label, header) ->
-      let status, body = get ~net ~port ~headers:[ header ] Auth_preview.provider_accounts_path in
+      let status, body = get ~net ~port ~headers:[ header ] Auth_preview_keeper.keepers_path in
       Alcotest.(check int) (label ^ ": the status") 401 status;
       Alcotest.(check string) (label ^ ": the reason") legacy (error_of label body))
     [ ( "a bare bearer"

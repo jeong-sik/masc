@@ -5,20 +5,9 @@
     handle so callers reach values via [Runtime_params.get
     Runtime_settings.<param>].
 
-    Surfaces (groups of related params published as a single
-    runtime settings group, see {!surface}):
-
-    - [keeper_lifecycle] — heartbeat / supervisor / restart limits
-    - [keeper_retention] — checkpoint history retention and mid-turn save interval
-    - [keeper_diagnostics] — snapshot / hb tuning / profiling ring
-    - [keeper_turn] / [keeper_proactive] / [keeper_rules] — keeper LLM tuning surfaces
-    - [schedule_retention] — how long a finished schedule stays in the ledger
-    - [dashboard] — display-only thresholds + truncation lengths
-
-    Internal: the deserialization / validation helpers stay private,
-    as do the 25+ keeper.turn / keeper.proactive / keeper.rule param
-    handles — those are reachable through the runtime settings UI by
-    string key and are pinned in the {!surfaces} catalog. *)
+    The params of a Keeper's turn and proactive wakes are declared in
+    [Keeper_config], and those of the connectors in [Connector_trigger_params].
+    The settings screens reach every param by its string key. *)
 
 (** {1 Keeper lifecycle} *)
 
@@ -91,20 +80,7 @@ val dashboard_agent_stuck_threshold_sec : float Runtime_params.param
 (** Stuck-agent-warning threshold (seconds).
     Range \[60.0, 7 days\]. *)
 
-(** {1 Surface catalog} *)
-
-type surface = {
-  id : string;
-  description : string;
-  param_keys : string list;
-}
-(** Group of related runtime parameters. *)
-
-val surfaces : surface list
-(** [surfaces] is the catalog of runtime setting surfaces in
-    registration order.  Used by the dashboard surfaces panel
-    via {!surfaces_json} and by tests for invariant checks
-    (every published key has a registered param). *)
+(** {1 Retention} *)
 
 val schedule_terminal_retention_days : int Runtime_params.param
 (** How many days a finished schedule stays in the schedule ledger after the
@@ -123,7 +99,7 @@ val task_archive_retention_days : int Runtime_params.param
     \[1, 365\], default 30. A change takes effect on the next 24h maintenance
     pass. *)
 
-(** {1 Initialization + JSON} *)
+(** {1 Initialization} *)
 
 val ensure_init : unit -> unit
 (** [ensure_init ()] forces module-load side effects so every
@@ -131,10 +107,6 @@ val ensure_init : unit -> unit
     {!Runtime_params.restore} runs.  Called from server bootstrap.
     Touches each param via [Runtime_params.get] — drift here would
     leave some params unregistered, breaking restore. *)
-
-val surfaces_json : unit -> Yojson.Safe.t
-(** [surfaces_json ()] renders {!surfaces} as a JSON array for
-    the dashboard surfaces endpoint. *)
 
 val keeper_build_cleanup_enabled : bool Runtime_params.param
 val keeper_build_cleanup_interval_sec : float Runtime_params.param

@@ -1,5 +1,3 @@
-open Server_utils
-
 module Http = Http_server_eio
 
 let base_path_of_state state = (Mcp_server.workspace_config state).base_path
@@ -220,7 +218,7 @@ let cached_response_with_source_and_base ~source ~base_path req reqd payload =
    .masc*/ stores). Both guards read this one list so they cannot drift:
    the file read routes reject any request whose path contains a
    confidential component (see [resolve_workspace_file]) and the tree
-   listing hides the same components (see [scan_dir]). Anything blocked
+   listing hides the same components (see [tree_entry_shown]). Anything blocked
    from reads is therefore also hidden from the tree.
 
    The [.masc] prefix rule below covers the runtime root, including the
@@ -760,120 +758,50 @@ let git_diff_payload diff_lines =
             ([ ("unified", `List (List.map Git_unified_diff.row_to_json rows))
              ; ("has_changes", `Bool true) ] @ metadata)))
 
-(* --- Recursive file tree --- *)
+(* --- File tree --- *)
 
-let file_tree_node ~diff_by_path ~path ~label ~depth ~parent ~has_children =
-  let diff =
-    match diff_by_path with
-    | Some diff_by_path when not has_children ->
-      (match Hashtbl.find_opt diff_by_path path with
-       | Some badge -> `String badge
-       | None -> `Null)
-    | _ -> `Null
-  in
-  `Assoc [ ("path", `String path); ("label", `String label)
-         ; ("depth", `Int depth); ("parent", `String parent)
-         ; ("hasChildren", `Bool has_children)
-         ; ("diff", diff); ("keeperId", `Null); ("hueIndex", `Null) ]
-
-(* One directory's entries, alphabetical with directories first, minus the
-   components the tree never shows. Directories lead so that a level's budget
-   reaches subdirectories before a wide directory's leaf files consume it. *)
 let tree_entry_shown name =
   not (name = "." || name = ".." || component_is_confidential name
        || List.mem name tree_noise_dirs)
 
-(* Names with whether each is a directory, alphabetical with directories
-   first. A host directory and a sandbox listing are ordered alike. *)
-let directories_first entries =
-  let sorted = List.sort (fun (a, _) (b, _) -> String.compare a b) entries in
-  let dirs, files = List.partition snd sorted in
-  dirs @ files
-
-let tree_entries dir =
-  let raw_entries =
-    workspace_or_default
-      ~site:"tree_readdir"
-      ~path:dir
-      ~default:[]
-      (fun () -> Sys.readdir dir |> Array.to_list)
+(* One level of [dir] as tree nodes at [depth], from its entries' names and
+   whether each is a directory: the names the tree never shows dropped,
+   directories first, at most [max_nodes]. A host directory and a sandbox
+   listing are drawn alike here. What a directory holds is another request. *)
+let level_nodes ~base ~depth ~max_nodes ~dir entries =
+  let dirs, files =
+    entries
+    |> List.filter (fun (name, _) -> tree_entry_shown name)
+    |> List.sort (fun (a, _) (b, _) -> String.compare a b)
+    |> List.partition snd
   in
-  List.filter tree_entry_shown raw_entries
+  dirs @ files
+  |> List.take max_nodes
+  |> List.map (fun (name, is_dir) ->
+    let path = rel_under base (Filename.concat dir name) in
+    `Assoc
+      [ "path", `String path
+      ; "label", `String name
+      ; "depth", `Int depth
+      ; "parent", `String (if depth = 0 then "" else Filename.dirname path)
+      ; "hasChildren", `Bool is_dir
+      ])
+
+(* A symlink is not a directory here: what it names can be outside [base]. *)
+let host_level ~base ~depth ~max_nodes dir =
+  workspace_or_default ~site:"tree_readdir" ~path:dir ~default:[]
+    (fun () -> Sys.readdir dir |> Array.to_list)
   |> List.map (fun name ->
     let full = Filename.concat dir name in
     ( name
-    , workspace_or_default
-        ~warn_on_failure:false
-        ~site:"tree_is_directory_partition"
-        ~path:full
-        ~default:false
-        (fun () -> Sys.is_directory full) ))
-  |> directories_first
-  |> List.map fst
-;;
-
-(* Breadth-first, deliberately.
-
-   A depth-first walk spends the node budget on whatever sorts first: on a
-   repository with 11k source files the default 750 nodes were exhausted
-   partway through [dashboard/], so [lib/] — where most of the activity is —
-   never appeared in the response at all, and no amount of clicking could
-   reach it. The budget is a response-size bound, not a statement about which
-   directories matter, and a walk order that makes it act like one leaves a
-   large repository unnavigable.
-
-   Breadth-first spends the same budget on the shallowest nodes, so every
-   top-level entry is present before any subtree is expanded. That is what the
-   seed is for: the client fetches a directory's real contents from
-   [/api/v1/workspace/children] when it is expanded, so anything the budget
-   cuts is one click away instead of unreachable. *)
-let scan_dir_bounded ?diff_by_path ~base ~depth ~max_depth ~remaining acc dir =
-  let pending = Queue.create () in
-  if depth <= max_depth then Queue.add (dir, depth) pending;
-  let acc = ref acc in
-  let remaining = ref remaining in
-  while (not (Queue.is_empty pending)) && !remaining > 0 do
-    let dir, depth = Queue.pop pending in
-    List.iter
-      (fun name ->
-         if !remaining > 0
-         then begin
-           let full = Filename.concat dir name in
-           let is_dir =
-             workspace_or_default
-               ~warn_on_failure:false
-               ~site:"tree_is_directory"
-               ~path:full
-               ~default:false
-               (fun () ->
-                  match Unix.lstat full with
-                  | { Unix.st_kind = Unix.S_LNK; _ } -> false
-                  | { Unix.st_kind =
-                        ( Unix.S_REG | Unix.S_DIR | Unix.S_CHR | Unix.S_BLK
-                        | Unix.S_FIFO | Unix.S_SOCK )
-                    ; _
-                    } -> Sys.is_directory full)
-           in
-           let rel = rel_under base full in
-           (* A directory is expandable regardless of the scan depth it was
-              reached at: [/api/v1/workspace/children] loads its entries on
-              first expand, so the chevron stays on boundary directories. *)
-           let has_children = is_dir in
-           let parent = if depth = 0 then "" else Filename.dirname rel in
-           acc
-           := file_tree_node ~diff_by_path ~path:rel ~label:name ~depth ~parent
-                ~has_children
-              :: !acc;
-           remaining := !remaining - 1;
-           if is_dir && depth < max_depth then Queue.add (full, depth + 1) pending
-         end)
-      (tree_entries dir)
-  done;
-  (!acc, !remaining)
-;;
-
-let scan_dir ?diff_by_path ~base ~depth ~max_depth ~max_nodes acc dir =
-  fst (scan_dir_bounded ?diff_by_path ~base ~depth ~max_depth ~remaining:max_nodes acc dir)
+    , workspace_or_default ~warn_on_failure:false ~site:"tree_is_directory"
+        ~path:full ~default:false
+        (fun () ->
+           match (Unix.lstat full).st_kind with
+           | Unix.S_DIR -> true
+           | Unix.S_REG | Unix.S_LNK | Unix.S_CHR | Unix.S_BLK | Unix.S_FIFO
+           | Unix.S_SOCK -> false) ))
+  |> level_nodes ~base ~depth ~max_nodes ~dir
 
 (* --- A Keeper's tree in its sandbox (#57136) --- *)
 
@@ -943,23 +871,14 @@ let sandbox_keeper ~state name =
    symlink in a sandbox tree must not reach one either. *)
 let sandbox_place_shown components = not (List.exists component_is_confidential components)
 
-(* A sandbox listing of [dir] as tree nodes at [depth]: the names the tree
-   hides dropped, directories first, at most [max_nodes]. Each node's parent
-   is its own path's directory, as on the host. *)
 let nodes_of_listing ~base ~depth ~max_nodes ~dir (listing : Keeper_sandbox_tree_read.listing) =
   listing.entries
-  |> List.filter (fun (entry : Keeper_sandbox_tree_read.entry) -> tree_entry_shown entry.name)
   |> List.map (fun (entry : Keeper_sandbox_tree_read.entry) ->
     ( entry.name
     , match entry.kind with
       | Keeper_sandbox_tree_read.Directory -> true
       | Keeper_sandbox_tree_read.Other -> false ))
-  |> directories_first
-  |> List.filteri (fun index _ -> index < max_nodes)
-  |> List.map (fun (name, is_dir) ->
-    let rel = rel_under base (Filename.concat dir name) in
-    let parent = if depth = 0 then "" else Filename.dirname rel in
-    file_tree_node ~diff_by_path:None ~path:rel ~label:name ~depth ~parent ~has_children:is_dir)
+  |> level_nodes ~base ~depth ~max_nodes ~dir
 
 (* One level of [dir] (a host spelling under [base]) as tree nodes at
    [depth], read in the Keeper's sandbox. A path that is missing or not a
@@ -980,7 +899,7 @@ let sandbox_children ~config ~meta ~base ~depth ~max_nodes dir =
   | Ok listing when not (sandbox_place_shown listing.entered) -> Error `Invalid_path
   | Ok listing -> Ok (nodes_of_listing ~base ~depth ~max_nodes ~dir listing)
 
-(* The tree and the children of a sandbox Keeper: successful reads reuse a
+(* One level of a sandbox Keeper's tree: successful reads reuse a
    short TTL cache so revisiting tabs does not re-exec in the guest, while
    failures stay uncached so an offline guest is never kept as empty. *)
 let respond_sandbox_level ~state ~name ~base ~source ~depth ~max_nodes ~dir request reqd =
@@ -1066,58 +985,19 @@ let git_run_lines ~cwd args =
         (Failure msg);
       []
 
-let diff_badge_of_numstat ~added ~deleted =
-  match int_of_string_opt added, int_of_string_opt deleted with
-  | Some added, Some deleted ->
-    let parts =
-      (if added > 0 then [Printf.sprintf "+%d" added] else [])
-      @ (if deleted > 0 then [Printf.sprintf "-%d" deleted] else [])
-    in
-    (match parts with
-     | [] -> None
-     | _ -> Some (String.concat " " parts))
-  | _ when String.equal added "-" && String.equal deleted "-" -> Some "bin"
-  | _ -> None
-
-let parse_git_numstat_line line =
-  match String.split_on_char '\t' line with
-  | added :: deleted :: path_parts ->
-    let path = String.concat "\t" path_parts in
-    if path = "" then None
-    else
-      (match diff_badge_of_numstat ~added ~deleted with
-       | Some badge -> Some (path, badge)
-       | None -> None)
-  | _ -> None
-
-let git_diff_badges ~base =
-  let badges = Hashtbl.create 32 in
-  git_run_lines ~cwd:base ["diff"; "--numstat"; "HEAD"; "--"]
-  |> List.iter (fun line ->
-       match parse_git_numstat_line line with
-       | Some (path, badge) -> Hashtbl.replace badges path badge
-       | None -> ());
-  badges
-
 (* Surface git failure to the caller instead of collapsing to []. Lets
    route handlers distinguish "command errored / invalid ref" from
    "command succeeded with no output". *)
 let git_run_lines_or_error ~cwd args =
   Repo_git.run_git ~cwd ("--no-optional-locks" :: args)
 
-(* Whether git runs on the host over this source's tree. Not over a Keeper
-   playground: its repository is written by the Keeper's sandbox, and a
-   repository can make git run programs or read data from elsewhere in more
-   ways than options turn off (configuration, attributes, alternates,
-   promisor remotes, gitfiles). Proving each git command safe over a tree
-   someone else writes is a moving target, so git does not read it here;
-   the tree and its files are still read as files. A sandbox Keeper's tree is
-   not on the host at all. *)
-let host_runs_git = function
-  | `Playground _ | `Sandbox _ -> false
-  | `Project | `Repository _ | `RepositoryMissing _ | `RepositoryUnknown _
-  | `PlaygroundMissing _ | `KeeperUnknown _ -> true
-
+(* git does not run on the host over a Keeper playground: its repository is
+   written by the Keeper's sandbox, and a repository can make git run programs
+   or read data from elsewhere in more ways than options turn off
+   (configuration, attributes, alternates, promisor remotes, gitfiles). Proving
+   each git command safe over a tree someone else writes is a moving target, so
+   every git route refuses it before git runs. The tree and its files are still
+   read as files. *)
 let refuse_keeper_git ~source request reqd =
   json_response_with_source ~status:`Not_implemented ~source request reqd
     (Server_refusal.json
@@ -1739,7 +1619,6 @@ end
 module For_testing = struct
   let sanitize_log_value = sanitize_log_value
   let observe_workspace_route_failure = observe_workspace_route_failure
-  let parse_git_numstat_line = parse_git_numstat_line
   type safe_workspace_file = workspace_file
   let resolve_workspace_file = resolve_workspace_file
   let repository_owning = repository_owning
@@ -1917,68 +1796,6 @@ module For_testing_diff = struct
 end
 
 (* --- Routes --- *)
-
-let handle_workspace_tree_get
-    (state : Server_route.state)
-    (request : Httpun.Request.t)
-    (reqd : Http_reqd.t) =
-  let uri = Uri.of_string request.target in
-  let base, source = resolve_workspace_base ~state ~uri in
-  match source with
-  | `Sandbox name ->
-    (* The top level only: every directory below is a [children] request
-       away, and each level read in the sandbox is one command there. *)
-    let max_nodes = tree_node_limit_of_query (Uri.get_query_param uri "limit") in
-    respond_sandbox_level ~state ~name ~base ~source ~depth:0 ~max_nodes ~dir:base request reqd
-  | (`Project | `Repository _ | `RepositoryMissing _ | `RepositoryUnknown _
-    | `Playground _ | `PlaygroundMissing _ | `KeeperUnknown _) as source ->
-  let depth =
-    match Uri.get_query_param uri "depth" with
-    | Some d ->
-      (match int_of_string_opt d with
-       | Some n -> max 1 (min 5 n)
-       | None -> 3)
-    | None -> 3
-  in
-  let max_nodes =
-    tree_node_limit_of_query (Uri.get_query_param uri "limit")
-  in
-  let include_diff = bool_query_param request "diff" ~default:false in
-  let effective_depth, effective_max_nodes =
-    match source with
-    | `Project
-    | `RepositoryMissing _
-    | `RepositoryUnknown _
-    | `PlaygroundMissing _
-    | `KeeperUnknown _ -> (0, min max_nodes 200)
-    | `Repository _ | `Playground _ -> (depth, max_nodes)
-  in
-  let cache_key =
-    Printf.sprintf "workspace:tree:%s:%s:%d:%d:%b"
-      base
-      (source_to_string source)
-      effective_depth effective_max_nodes include_diff
-  in
-  let payload =
-    Dashboard_cache.get_or_compute_payload cache_key
-      ~ttl:Server_dashboard_http_core_cache.realtime_cache_ttl_s
-      (Pool_work.cpu ~name:__FUNCTION__ (fun () ->
-         let nodes =
-           if not (Sys.file_exists base) then []
-           else
-             let diff_by_path =
-               if include_diff && host_runs_git source
-               then Some (git_diff_badges ~base)
-               else None
-             in
-             scan_dir ?diff_by_path ~base ~depth:0
-               ~max_depth:effective_depth
-               ~max_nodes:effective_max_nodes [] base
-         in
-         `List (List.rev nodes)))
-  in
-  cached_response_with_source_and_base ~source ~base_path:base request
-    reqd payload
 
 let handle_workspace_files_get
     (state : Server_route.state)
@@ -2263,12 +2080,10 @@ let handle_git_status_get
              json_response_with_source ~status:`OK ~source request reqd
                (Server_git_status_json.snapshot ~scope ~branch ~changes))
 
-(* Lazy tree: return exactly one level of a directory's entries so the
-   IDE can expand deep trees on demand instead of relying on the single
-   bounded /tree snapshot (which, for the [project] workspace source, is
-   root-only). [base] stays the whole workspace base and only [dir] is
-   the subpath, so each node's path/parent/depth stay anchored to the
-   whole tree and merge into the client's flat node array. *)
+(* Exactly one level of a directory's entries: a reader opens a deep tree one
+   directory at a time. [base] stays the whole workspace base and only [dir] is
+   the subpath, so each node's path, parent and depth are those of the whole
+   tree and merge into the client's flat node array. *)
 let handle_workspace_children_get
     (state : Server_route.state)
     (request : Httpun.Request.t)
@@ -2298,10 +2113,7 @@ let handle_workspace_children_get
          tree_node_limit_of_query (Uri.get_query_param uri "limit")
        in
        (* A rel path with N non-empty segments sits at depth N-1, so
-          its children are at depth N. Passing ~depth = ~max_depth =
-          child_depth reads exactly one level (the recursion guard
-          [depth < max_depth] is false), while [rel_under base] keeps
-          path/parent anchored to the whole tree. *)
+          its children are at depth N. *)
        let child_depth =
          rel_under base file.lexical_path
          |> String.split_on_char '/'
@@ -2329,14 +2141,10 @@ let handle_workspace_children_get
                   ~default:false
                   (fun () -> Sys.is_directory file.lexical_path)
               in
-              if not is_dir then `List []
-              else
-                let nodes =
-                  scan_dir ~base ~depth:child_depth
-                    ~max_depth:child_depth ~max_nodes []
-                    file.lexical_path
-                in
-                `List (List.rev nodes)))
+              `List
+                (if is_dir
+                 then host_level ~base ~depth:child_depth ~max_nodes file.lexical_path
+                 else [])))
        in
        cached_response_with_source_and_base ~source ~base_path:base
          request reqd payload)
@@ -2743,7 +2551,6 @@ let handle_git_diff_get
 
 let add_routes router =
   router
-  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/workspace/tree" handle_workspace_tree_get
   |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/workspace/files" handle_workspace_files_get
   |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/git/branches" handle_git_branches_get
   |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/git/worktrees" handle_git_worktrees_get

@@ -17,12 +17,6 @@ let runtime_trace_matches_active (m : Model.t) keeper =
       | None -> true)
   | Some _ | None -> true
 
-let sandbox_error_matches ~status ~code = function
-  | Msg.Http_error response ->
-      response.status = status
-      && Option.exists (fun (error : Wire_common.api_error) -> error.code = code) response.api_error
-  | Msg.Transport _ | Msg.Workspace_mismatch _ | Msg.Decode_error _ -> false
-
 let sandbox_read_can_retain = function
   | Msg.Http_error { status = (401 | 403); _ } | Msg.Workspace_mismatch _ ->
       false
@@ -120,10 +114,6 @@ let keeper_sandbox ~now
         rejected ~retryable:false message
     | Ok (Wire_infra.Keeper_sandbox_unavailable { message }) ->
         rejected ~retryable:true message
-    | Error err when sandbox_error_matches ~status:503 ~code:Wire_common.Sandbox_probe_pending err ->
-        pending ()
-    | Error err when sandbox_error_matches ~status:404 ~code:Wire_common.Sandbox_telemetry_missing err ->
-        missing ()
     | Error err -> failed err
   in
   let followup =

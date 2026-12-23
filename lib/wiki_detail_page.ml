@@ -1,5 +1,4 @@
-(* One wiki page, read for the dashboard route [GET /api/v1/wiki/:slug] and the
-   GraphQL field [Query.wikiPage]. *)
+(* One wiki page, read for the GraphQL field [Query.wikiPage]. *)
 
 open Wiki_pages
 
@@ -199,65 +198,5 @@ let frontmatter_to_json ~updated (fm : Wiki_page.frontmatter) =
     ; "updated", `String updated
     ; "revision", `Int fm.revision
     ; "tags", `List (List.map (fun (t : Wiki_page.Tag.t) -> `String (t :> string)) fm.tags)
-    ]
-;;
-
-let link_to_json (link : link_view) =
-  let kind =
-    match link.kind with
-    | Link_page -> "page"
-    | Link_own_file -> "own_file"
-    | Link_external -> "external"
-    | Link_invalid_name -> "invalid_name"
-    | Link_unsupported shape -> "unsupported:" ^ shape
-  in
-  `Assoc
-    [ "text", `String link.text
-    ; "kind", `String kind
-    ; "target", `String link.target
-    ; "raw", `String link.raw
-    ; "line", `Int link.line
-    ; "exists", Json_util.bool_opt_to_json link.exists
-    ]
-;;
-
-let embed_to_json (embed : embed_view) =
-  let kind, extra =
-    match embed.kind with
-    | Embed_media { path } -> "media", [ "path", Json_util.string_opt_to_json path ]
-    | Embed_wiki -> "wiki", []
-    | Embed_artifact -> "artifact", []
-    | Embed_invalid meant ->
-      "invalid", [ "embed_kind", `String (Wiki_link.embed_kind_to_string meant) ]
-    | Embed_unsupported scheme -> "unsupported", [ "scheme", `String scheme ]
-  in
-  `Assoc
-    ([ "kind", `String kind
-     ; "target", `String embed.target
-     ; "label", Json_util.string_opt_to_json embed.label
-     ; "syntax", `String (Wiki_link.embed_syntax_to_string embed.syntax)
-     ; "raw", `String embed.raw
-     ; "line", `Int embed.line
-     ; "exists", Json_util.bool_opt_to_json embed.exists
-     ]
-     @ extra)
-;;
-
-let to_json t =
-  `Assoc
-    [ "page", `String t.slug
-    ; "slug", `String t.slug
-    ; "file", `String t.file
-    ; "frontmatter", frontmatter_to_json ~updated:t.updated t.fm
-    ; "sha256", `String t.sha256
-    ; "body_markdown", `String t.body
-    ; "outgoing_links", `List (List.map link_to_json t.outgoing_links)
-    ; "embeds", `List (List.map embed_to_json t.embeds)
-    ; "media_refs", `List (List.map (fun s -> `String s) t.media_refs)
-    ; "backlinks", `List (List.map (fun s -> `String s) t.backlinks)
-    ; ( "sources"
-      , `Assoc
-          [ "references", `Int t.sources.references; "hearsay", `Int t.sources.hearsay ] )
-    ; "lint_findings", `List (List.map Wiki_lint_page.finding_to_json t.findings)
     ]
 ;;

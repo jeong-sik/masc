@@ -141,7 +141,10 @@ let refresh_base fixture =
 let skill snapshot name =
   match Snapshot.find_effective_by_name snapshot name with
   | Some entry -> entry
-  | None -> failf "Skill %s is absent: %s" name (Yojson.Safe.to_string (Snapshot.to_public_yojson snapshot))
+  | None ->
+    failf "Skill %s is absent; the snapshot has %s" name
+      (String.concat ", "
+         (List.map (fun (entry : Snapshot.entry) -> entry.directory) (Snapshot.entries snapshot)))
 let absent snapshot name = Option.is_none (Snapshot.find_effective_by_name snapshot name)
 (* The keeper tool surface builds its Skill tool the same way: the published
    snapshot's catalog becomes instruction Skills, and those become one tool. *)

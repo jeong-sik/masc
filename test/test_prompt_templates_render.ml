@@ -30,35 +30,13 @@ let load () =
    variable, rather than the word appearing in the template's own prose. *)
 let marker name = Printf.sprintf "@@VAR_%s@@" name
 
-let key_and_variables item =
-  match item with
-  | `Assoc fields ->
-    let key =
-      match List.assoc_opt "key" fields with
-      | Some (`String key) -> key
-      | _ -> failf "prompt listing entry has no key: %s" (Yojson.Safe.to_string item)
-    in
-    let variables =
-      match List.assoc_opt "template_variables" fields with
-      | Some (`List values) ->
-        List.filter_map
-          (function
-            | `String name -> Some name
-            | _ -> None)
-          values
-      | _ -> []
-    in
-    (key, variables)
-  | other -> failf "prompt listing entry is not an object: %s" (Yojson.Safe.to_string other)
-;;
-
 let test_every_prompt_renders () =
   load ();
-  let prompts = Prompt_registry.list_prompts () in
+  let prompts = Prompt_registry.list_prompt_items () in
   check bool "the prompt directory is not empty" true (prompts <> []);
   List.iter
-    (fun item ->
-       let key, variables = key_and_variables item in
+    (fun (item : Prompt_registry.listed_prompt) ->
+       let key = item.key and variables = item.meta.template_variables in
        check
          bool
          (key ^ ": resolves from a real source")

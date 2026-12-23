@@ -2,7 +2,7 @@
 
 masc 의 스킬은 파일 하나로 선언되는 능력이다. `runtime.toml`의 `[[skills.sources]]`가
 가리키는 `<source>/<name>/SKILL.md` 한 장이 스킬 하나다. 기본 source는 프로젝트와 사용자
-각각의 `.masc/skills`, `.agents/skills`다. Keeper 턴과 `/api/v1/skills`는 같은 발행
+각각의 `.masc/skills`, `.agents/skills`다. Keeper 턴과 GraphQL `Query.skills`는 같은 발행
 스냅샷을 새로 고쳐 읽으므로 source 우선순위·shadow·거부 결과가 서로 갈리지 않는다.
 
 관련 이슈: `#30156` skills-declared-not-discovered (task 라우팅). 파서는
@@ -176,7 +176,7 @@ rejection으로 격리한다. 격리된 Skill은 턴 목록에서 빠지고, 올
 
 ## 5. 관측
 
-- `GET /api/v1/skills` — 발행 스냅샷의 valid entry와 typed rejection을 돌려준다.
-- GraphQL `Query.skills`의 `rejections`는 빠진 Skill마다 종류(`kind`)를 준다. 문서가
-  규칙에 맞지 않으면 무엇이 틀렸는지 문장(`diagnostics`)도 준다. 대시보드의 스킬 화면과
-  TUI의 Skills 화면은 유효한 Skill이 하나도 없어도 이것을 보여 준다.
+- GraphQL `Query.skills` — 발행 스냅샷의 유효한 Skill과 빠진 Skill을 돌려준다.
+- `rejections`는 빠진 Skill마다 종류(`kind`)를 준다. 문서가 규칙에 맞지 않으면 무엇이
+  틀렸는지 문장(`diagnostics`)도 준다. 대시보드의 스킬 화면과 TUI의 Skills 화면은
+  유효한 Skill이 하나도 없어도 이것을 보여 준다.

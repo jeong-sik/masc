@@ -1,90 +1,17 @@
 module Http = Http_server_eio
 module Env = Server_dashboard_http_v2_envelope
-module Json = Server_sandbox_fleet_json
 
-type probe_state = Sandbox_fleet_types.probe_phase =
-  | Probe_fresh
-  | Probe_warming
-  | Probe_stale
-  | Probe_error of string
-
-let probe_state_to_string = Json.probe_state_to_string
-
-type shim_parity = Sandbox_fleet_types.shim_parity =
-  | Shim_matched of { build_identity : string }
-  | Shim_mismatch of { shim : string; server : string option }
-  | Shim_undeclared
-  | Shim_unavailable of string
-
-let check_shim_parity = Sandbox_fleet.check_shim_parity
-
-type ssh_reachability = Sandbox_fleet_types.ssh_reachability =
-  | Ssh_probe_pending
-  | Ssh_reachable of { rtt_ms : float; measured_at : float }
-  | Ssh_unreachable of { detail : string; measured_at : float }
-
-(* Keep one typed observation. Only REST fleet readers need all the encoded
-   rows. Concurrent first readers can compute the same immutable fields. *)
-type observation =
-  { inventory : Sandbox_fleet_types.fleet_snapshot
-  ; rest_fields : (string * Yojson.Safe.t) list option Atomic.t
-  }
-
-let observation inventory = { inventory; rest_fields = Atomic.make None }
-
-let fields snap =
-  match Atomic.get snap.rest_fields with
-  | Some encoded -> encoded
-  | None ->
-    let encoded = Json.fields snap.inventory in
-    Atomic.set snap.rest_fields (Some encoded);
-    encoded
-;;
-
-let build_observation ~now ~probe_state ~base_path ~endpoints ?apple_inventory ?tool_series () =
-  let volume_gc_report = Server_sandbox_volume_gc_report.envelope_json ~base_path () in
-  Sandbox_fleet.build ~base_path ~probe:{ phase = probe_state; measured_at = now }
-    ~endpoints ?apple_inventory ?tool_series ~volume_gc_report ()
-  |> observation
-;;
-
-let build_snapshot_json
-      ?(now = Time_compat.now ())
-      ?(probe_state = Probe_warming)
-      ?(apple_inventory = None)
-      ?(ssh_reachability = [])
-      ?(tool_series = None)
-      ~base_path
-      ()
-  =
-  let by_name = Hashtbl.create (List.length ssh_reachability) in
-  List.iter
-    (fun (name, value) ->
-      if not (Hashtbl.mem by_name name) then Hashtbl.add by_name name value)
-    ssh_reachability;
-  let endpoints =
-    Sandbox_fleet.endpoints ~base_path ~observe:(fun ep ->
-      Option.value ~default:Ssh_probe_pending (Hashtbl.find_opt by_name ep.name))
-  in
-  let snap =
-    build_observation ~now ~probe_state ~base_path ~endpoints ?apple_inventory ?tool_series ()
-  in
-  Env.ok ~now (`Assoc (fields snap))
-;;
+open Sandbox_fleet_types
 
 (* Process-local non-blocking cache per base_path *)
 type cache_entry =
-  { mutable snapshot : (float * (observation, string) result) option
+  { mutable snapshot : (float * (fleet_snapshot, string) result) option
   ; mutable refreshing : bool
   }
 
 let cache_ttl_sec = 15.0
 let cache_mu = Stdlib.Mutex.create ()
 let cache_tbl : (string, cache_entry) Hashtbl.t = Hashtbl.create 4
-
-let clear_cache_for_testing () =
-  Stdlib.Mutex.protect cache_mu (fun () -> Hashtbl.clear cache_tbl)
-;;
 
 let probe_tcp_rtt ~host ~port ~timeout_sec =
   let started = Mtime_clock.now () in
@@ -209,13 +136,13 @@ let run_background_probe ~base_path =
   in
   let finished_at = Time_compat.now () in
   let snap =
-    build_observation
-      ~now:finished_at
-      ~probe_state:Probe_fresh
-      ?apple_inventory:apple_inv
-      ~endpoints
-      ?tool_series:tool_ser
+    Sandbox_fleet.build
       ~base_path
+      ~probe:{ phase = Probe_fresh; measured_at = finished_at }
+      ~endpoints
+      ?apple_inventory:apple_inv
+      ?tool_series:tool_ser
+      ~volume_gc_report:(Server_sandbox_volume_gc_report.envelope_json ~base_path ())
       ()
   in
   Stdlib.Mutex.protect cache_mu (fun () ->
@@ -235,9 +162,8 @@ let record_probe_failure ~base_path exn =
       let snapshot =
         match entry.snapshot with
         | Some (_, Ok held) ->
-          let inventory = held.inventory in
-          let probe = { inventory.fs_probe_state with phase = Probe_error detail } in
-          Ok (observation { inventory with fs_probe_state = probe })
+          let probe = { held.fs_probe_state with phase = Probe_error detail } in
+          Ok { held with fs_probe_state = probe }
         | Some (_, Error _) | None -> Error detail
       in
       entry.snapshot <- Some (now, snapshot))
@@ -245,7 +171,7 @@ let record_probe_failure ~base_path exn =
   Env.announce_v2_dataset ~dataset:"infra_sandboxes" ()
 ;;
 
-let trigger_probe ~sw ~clock:_ ~base_path () =
+let trigger_probe ~sw ~base_path =
   Eio.Switch.check sw;
   let clear_refreshing () =
     Stdlib.Mutex.protect cache_mu (fun () ->
@@ -286,90 +212,31 @@ let trigger_probe ~sw ~clock:_ ~base_path () =
   should_fork
 ;;
 
-let fleet_observation ?sw ?clock ~now ~base_path () =
+let fleet_observation ~sw ~now ~base_path =
   let cached = Stdlib.Mutex.protect cache_mu (fun () ->
     Option.bind (Hashtbl.find_opt cache_tbl base_path) (fun entry -> entry.snapshot))
   in
   match cached with
   | Some (at, snapshot) when now -. at <= cache_ttl_sec -> Some snapshot
   | None | Some _ ->
-    (match sw, clock with
-     | Some sw, Some clock ->
-       ignore (trigger_probe ~sw ~clock ~base_path () : bool);
-       Option.map snd cached
-     | _ ->
-       match cached with
-       | Some (_, snapshot) -> Some snapshot
-       | None ->
-         let endpoints = Sandbox_fleet.endpoints ~base_path ~observe:(fun _ -> Ssh_probe_pending) in
-         Some (Ok (build_observation ~now ~probe_state:Probe_warming ~base_path ~endpoints ())))
+    ignore (trigger_probe ~sw ~base_path : bool);
+    Option.map snd cached
 ;;
 
-(* A host_disk notice can arrive during a probe. Measure storage for each
-   answer, independently of the cached observation and its measurement time. *)
-let fleet_json ~base_path snap =
-  let storage = Sandbox_fleet.host_storage ~base_path in
-  Env.ok ~now:snap.inventory.fs_probe_state.measured_at
-    (`Assoc (fields snap @ [ "host_storage", storage ]))
-;;
-
-let get_fleet_json ?sw ?clock ?(now = Time_compat.now ()) ~base_path () =
-  match fleet_observation ?sw ?clock ~now ~base_path () with
-  | Some (Ok snapshot) -> Ok (fleet_json ~base_path snapshot)
-  | Some (Error detail) -> Error (Env.error_status Env.Store_unavailable,
-      Env.error_json ~code:Env.Store_unavailable detail)
-  | None -> Ok (Env.ok ~now (`Assoc [ "observation", `String "pending" ]))
-;;
-
-let get_keeper_json ?sw ?clock ?(now = Time_compat.now ()) ~base_path ~keeper () =
-  let keeper = String.trim keeper in
-  if not (Keeper_config.validate_name keeper)
-  then
-    Error
-      ( Env.error_status Env.Invalid_param
-      , Env.error_json ~field:"keeper" ~code:Env.Invalid_param "invalid keeper name" )
-  else (
-    match fleet_observation ?sw ?clock ~now ~base_path () with
-    | None ->
-      Error (Env.error_status Env.Sandbox_probe_pending,
-             Env.error_json ~code:Env.Sandbox_probe_pending "Sandbox inventory has not been observed yet")
-    | Some (Error detail) ->
-      Error (Env.error_status Env.Store_unavailable, Env.error_json ~code:Env.Store_unavailable detail)
-    | Some (Ok fleet) ->
-      (match Sandbox_fleet.find_keeper_sandbox ~keeper fleet.inventory with
-       | None ->
-         Error
-           ( Env.error_status Env.Sandbox_telemetry_missing
-           , Env.error_json
-               ~code:Env.Sandbox_telemetry_missing
-               (Printf.sprintf "sandbox telemetry for keeper %S not found" keeper) )
-       | Some detail -> Ok (Env.ok ~now (Json.keeper ~keeper fleet.inventory.fs_probe_state detail))))
-;;
-
-let sandbox_keeper_prefix = "/api/v1/infra/sandboxes/"
-
-let add_routes ~sw ~clock router =
+let add_routes ~sw router =
   Graphql_sandboxes.install_server_fleet_reader (fun ~base_path ->
-    match fleet_observation ~sw ~clock ~now:(Time_compat.now ()) ~base_path () with
+    match fleet_observation ~sw ~now:(Time_compat.now ()) ~base_path with
     | None -> Graphql_sandboxes.Server_probe_pending
     | Some (Error detail) -> Graphql_sandboxes.Server_unavailable detail
     | Some (Ok snapshot) ->
-      Graphql_sandboxes.Server_snapshot (Sandbox_fleet.with_host_storage ~base_path snapshot.inventory));
+      Graphql_sandboxes.Server_snapshot (Sandbox_fleet.with_host_storage ~base_path snapshot));
   router
-  |> Server_route.get
-       (Server_route.Permission Masc_domain.CanAdmin)
-       "/api/v1/infra/sandboxes"
-       (fun state req reqd ->
-          let base_path = (Mcp_server.workspace_config state).base_path in
-          match get_fleet_json ~sw ~clock ~base_path () with
-          | Ok json -> Http.Response.json_value ~compress:true ~request:req json reqd
-          | Error (status, json) -> Http.Response.json_value ~status ~request:req json reqd)
   |> Server_route.post
        (Server_route.Token_permission Masc_domain.CanAdmin)
        "/api/v1/infra/sandboxes/probe"
        (fun state _actor req reqd ->
           let base_path = (Mcp_server.workspace_config state).base_path in
-          let started = trigger_probe ~sw ~clock ~base_path () in
+          let started = trigger_probe ~sw ~base_path in
           Http.Response.json_value
             ~status:`Accepted
             ~request:req
@@ -380,35 +247,4 @@ let add_routes ~sw ~clock router =
                  ; "scope", `String "all"
                  ]))
             reqd)
-  |> Server_route.prefix_get
-       (Server_route.Permission Masc_domain.CanReadState)
-       sandbox_keeper_prefix
-       (fun state req reqd ->
-          let base_path = (Mcp_server.workspace_config state).base_path in
-          match
-            Server_utils.extract_path_param
-              ~prefix:sandbox_keeper_prefix
-              (Http.Request.path req)
-          with
-          | None ->
-            Http.Response.json_value
-              ~status:`Bad_request
-              ~request:req
-              (Env.error_json
-                 ~field:"keeper"
-                 ~code:Env.Invalid_param
-                 "keeper name is required")
-              reqd
-          | Some raw ->
-            let keeper = Uri.pct_decode raw |> String.trim in
-            Server_auth_gate_wrappers.with_keeper_access
-              reqd
-              ~scope:Server_auth_context.Sandbox_or_stop
-              ~keeper
-              (fun () ->
-                 match get_keeper_json ~sw ~clock ~base_path ~keeper () with
-                 | Ok json ->
-                   Http.Response.json_value ~compress:true ~request:req json reqd
-                 | Error (status, json) ->
-                   Http.Response.json_value ~status ~compress:true ~request:req json reqd))
 ;;

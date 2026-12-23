@@ -443,11 +443,10 @@ instructions = "No image."
     (missing_ep |> member "sandbox" |> member "remoteEndpoint" |> to_string);
   ignore (check_keeper "k-no-toml" "KeeperSandboxNotFound" None)
 
-let test_rest_inventory () =
+let test_observations_join_their_own_backend () =
   with_workspace @@ fun ~base_path ~config:_ ->
-  let module Server = Server_dashboard_http_infra_sandboxes in
+  let open Sandbox_fleet_types in
   let module Inventory = Keeper_microvm_guest_inventory in
-  let open Yojson.Safe.Util in
   let declare keeper backend =
     write_file (Config_dir_resolver.keeper_toml_path_for_base_path ~base_path keeper)
       (Printf.sprintf {|[keeper]
@@ -468,60 +467,61 @@ remote_root = "/srv/guest"
 note = "selected"
 |};
   seed_keeper_toml ~base_path ~name:"remote" ~profile:"remote_ssh" ~remote_endpoint:"dev" ();
-  let lookup name rows =
-    List.find (fun row -> member "keeper" row |> to_string = name) rows
-  in
   let now = 1234. in
-  let warm = Server.build_snapshot_json ~base_path ~now () |> member "data" in
-  let guests = member "microvm_guests" warm |> to_list in
-  let apple_row row =
-    `Assoc [ "id", member "guest_name" row; "status", `Assoc [ "state", `String "running" ] ]
+  let fleet ?apple_inventory ?(phase = Probe_warming) reachability =
+    let endpoints = Sandbox_fleet.endpoints ~base_path ~observe:(fun _ -> reachability) in
+    Sandbox_fleet.build ~base_path ~probe:{ phase; measured_at = now } ~endpoints
+      ?apple_inventory ()
   in
+  let warm = fleet Ssh_probe_pending in
   let inventory =
+    let running (guest : microvm_guest) =
+      `Assoc
+        [ "id", `String guest.mg_guest_name
+        ; "status", `Assoc [ "state", `String "running" ]
+        ]
+    in
     match Inventory.For_testing.inventory_of_apple_json
-            (Yojson.Safe.to_string (`List (List.map apple_row guests))) with
-    | Ok inv -> inv
+            (Yojson.Safe.to_string (`List (List.map running warm.fs_microvm_guests))) with
+    | Ok inventory -> inventory
     | Error error -> Alcotest.fail (Inventory.error_message error)
   in
-  let reachable = Server.Ssh_reachable { rtt_ms = 7.; measured_at = now } in
-  let data =
-    Server.build_snapshot_json ~base_path ~now ~probe_state:(Server.Probe_error "refresh")
-      ~apple_inventory:(Some (Ok inventory)) ~ssh_reachability:[ "dev", reachable ] ()
-    |> member "data"
+  let probed =
+    fleet ~apple_inventory:(Ok inventory) ~phase:(Probe_error "refresh")
+      (Ssh_reachable { rtt_ms = 7.; measured_at = now })
   in
   Alcotest.(check int) "Apple observations count only Apple guests" 1
-    (member "summary" data |> member "microvm_running" |> to_int);
+    probed.fs_summary.sum_microvm_running;
   let presence name =
-    member "microvm_guests" data |> to_list |> lookup name |> member "presence" |> to_string
+    (List.find (fun (guest : microvm_guest) -> String.equal guest.mg_keeper name)
+       probed.fs_microvm_guests).mg_presence
   in
-  Alcotest.(check string) "observed Apple" "running" (presence "apple");
-  Alcotest.(check string) "other inventory unknown" "unavailable" (presence "another");
-  Alcotest.(check string) "probe error retained" "refresh"
-    (member "probe_state" data |> member "error" |> to_string);
-  let pool = member "ssh_pools" data |> to_list |> List.hd in
-  Alcotest.(check string) "endpoint note" "selected" (member "note" pool |> to_string);
-  Alcotest.(check string) "endpoint reachability" "reachable"
-    (member "reachability" pool |> member "status" |> to_string);
-  let get keeper =
-    match Server.get_keeper_json ~base_path ~now ~keeper () with
-    | Ok response -> member "data" response |> member "sandbox"
-    | Error (_, err) -> Alcotest.fail (Yojson.Safe.to_string err)
-  in
-  Alcotest.(check bool) "guest row and detail agree" true
-    (Yojson.Safe.equal (lookup "apple" guests) (get "apple"));
-  let remote = get "remote" in
-  let warm_pool = member "ssh_pools" warm |> to_list |> List.hd in
-  Alcotest.(check bool) "bound detail has its declared pool" true
-    (Yojson.Safe.equal warm_pool (member "pool" remote));
-  Alcotest.(check bool) "bound detail has the corresponding session" true
-    (Yojson.Safe.equal (member "keeper_sessions" warm_pool |> to_list |> lookup "remote")
-       (member "session" remote));
+  Alcotest.(check bool) "observed Apple" true (presence "apple" = Gp_running);
+  Alcotest.(check bool) "other inventory unknown" true (presence "another" = Gp_unavailable);
+  (match probed.fs_probe_state.phase with
+   | Probe_error detail -> Alcotest.(check string) "probe error retained" "refresh" detail
+   | Probe_fresh | Probe_warming | Probe_stale -> Alcotest.fail "the probe error was lost");
+  (match probed.fs_ssh_pools with
+   | [ pool ] ->
+     Alcotest.(check (option string)) "endpoint note" (Some "selected") pool.sp_note;
+     Alcotest.(check bool) "endpoint reachability" true
+       (pool.sp_reachability = Ssh_reachable { rtt_ms = 7.; measured_at = now })
+   | pools -> Alcotest.failf "expected one pool, got %d" (List.length pools));
+  (match Sandbox_fleet.find_keeper_sandbox ~keeper:"remote" warm, warm.fs_ssh_pools with
+   | Some (Ks_ssh_bound bound), [ pool ] ->
+     Alcotest.(check string) "a bound Keeper has its declared pool" pool.sp_pool_name
+       bound.sbk_pool.sp_pool_name;
+     Alcotest.(check string) "and its own session" "remote" bound.sbk_session.sks_keeper
+   | _ -> Alcotest.fail "the SSH Keeper is not bound to its pool");
   write_file runtime "[exec.ssh.endpoints.dev]\nhost = 42\n";
-  let detail = get "remote" in
-  Alcotest.(check string) "REST retains the endpoint on catalog failure" "dev"
-    (member "remote_endpoint" detail |> to_string);
-  Alcotest.(check string) "REST distinguishes catalog failure from a missing name"
-    "catalog_unavailable" (member "binding_state" detail |> to_string)
+  match Sandbox_fleet.find_keeper_sandbox ~keeper:"remote" (fleet Ssh_probe_pending) with
+  | Some (Ks_ssh_unbound unbound) ->
+    Alcotest.(check (option string)) "a catalog failure keeps the endpoint's name"
+      (Some "dev") (Sandbox_fleet.remote_endpoint unbound);
+    Alcotest.(check bool) "and is not a missing name" true
+      (Sandbox_fleet.binding_state unbound = Sb_catalog_unavailable)
+  | Some (Ks_microvm _ | Ks_ssh_bound _ | Ks_docker _) | None ->
+    Alcotest.fail "the Keeper's endpoint was not reported unavailable"
 
 let observed_calls ?(max_callers = None) callers =
   let module S = Tool_metrics_series in
@@ -768,17 +768,6 @@ let test_server_reader_hook_states_and_selection () =
   List.iter (fun (tool_series, expected) ->
     let probe = { F.phase = Probe_fresh; measured_at = 90001. } in
     let view = Sandbox_fleet.build ~base_path ~probe ~endpoints:(Ok []) ?tool_series () in
-    let metric =
-      Server_dashboard_http_infra_sandboxes.build_snapshot_json
-        ~base_path ~now:probe.measured_at ~probe_state:probe.phase ~tool_series ()
-      |> member "data" |> member "microvm_guests" |> to_list
-      |> List.find (fun row -> member "keeper" row |> to_string = "mv-live")
-      |> member "tool_metrics_24h"
-    in
-    Alcotest.(check string) "REST reason" (String.lowercase_ascii expected)
-      (metric |> member "reason" |> to_string);
-    Alcotest.(check bool) "REST has no fabricated zero" false
-      (List.mem_assoc "calls" (to_assoc metric));
     Graphql_sandboxes.For_testing.with_server_fleet_reader
       (Some (fun ~base_path:_ -> Graphql_sandboxes.Server_snapshot view))
       (fun () ->
@@ -922,9 +911,9 @@ let () =
       , [ Alcotest.test_case "warm fallback fleet snapshot and per-keeper lookups"
             `Quick test_standalone_fallback_fleet_and_keeper_lookup
         ] )
-    ; ( "rest_inventory"
+    ; ( "inventory"
       , [ Alcotest.test_case "observations stay with their backend and detail"
-            `Quick test_rest_inventory
+            `Quick test_observations_join_their_own_backend
         ] )
     ; ( "server_reader_hook"
       , [ Alcotest.test_case "pending, unavailable, and full server snapshot selection"

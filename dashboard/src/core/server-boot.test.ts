@@ -51,7 +51,7 @@ describe('core/server-boot decoding', () => {
     const body = { error: 'the server is still starting', code: 'server_booting', step: 'closing_open_turns' }
     expect(decodeBootingRefusal(503, body)).toEqual({ kind: 'booting', step: 'closing_open_turns' })
     expect(decodeBootingRefusal(500, body)).toBeNull()
-    expect(decodeBootingRefusal(503, { error: 'sandbox probe pending', code: 'sandbox_probe_pending' })).toBeNull()
+    expect(decodeBootingRefusal(503, { error: 'the store could not be read', code: 'store_unavailable' })).toBeNull()
     expect(decodeBootingRefusal(503, null)).toBeNull()
   })
 })
@@ -71,7 +71,7 @@ describe('core/transport on a server that is starting', () => {
     const fetchMock = vi.fn(async () =>
       jsonResponse({ error: 'the server is still starting', code: 'server_booting', step: 'starting_executors' }, 503),
     )
-    const res = await apiGet('/api/v1/infra/sandboxes', { fetchImpl: fetchMock as unknown as typeof fetch })
+    const res = await apiGet('/api/v1/memory/diff', { fetchImpl: fetchMock as unknown as typeof fetch })
     expect(res).toMatchObject({
       ok: false,
       error: { kind: 'server', status: 503, code: 'server_booting', retryable: true },
@@ -81,10 +81,10 @@ describe('core/transport on a server that is starting', () => {
 
   it('leaves the boot state alone for a 503 that is not the booting refusal', async () => {
     const fetchMock = vi.fn(async () =>
-      jsonResponse({ error: 'sandbox probe pending', code: 'sandbox_probe_pending' }, 503),
+      jsonResponse({ error: 'the store could not be read', code: 'store_unavailable' }, 503),
     )
-    const res = await apiGet('/api/v1/infra/sandboxes', { fetchImpl: fetchMock as unknown as typeof fetch })
-    expect(res).toMatchObject({ ok: false, error: { status: 503, code: 'sandbox_probe_pending' } })
+    const res = await apiGet('/api/v1/memory/diff', { fetchImpl: fetchMock as unknown as typeof fetch })
+    expect(res).toMatchObject({ ok: false, error: { status: 503, code: 'store_unavailable' } })
     expect(serverBoot.value).toEqual({ kind: 'serving' })
   })
 })

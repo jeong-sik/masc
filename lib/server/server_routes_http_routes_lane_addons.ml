@@ -76,20 +76,6 @@ let source_access caller =
   | Agent_credential -> Lane_addon_sources.Keeper caller
   | Player_credential | No_credential -> Lane_addon_sources.Unauthenticated
 
-let broadcast_principal_for_standing standing caller =
-  match standing with
-  | Operator_credential when String.trim caller <> "" ->
-      Ok ("principal:operator:" ^ caller)
-  | Agent_credential when String.trim caller <> "" ->
-      Ok ("principal:keeper:" ^ caller)
-  | Operator_credential | Agent_credential
-  | Player_credential | No_credential ->
-      Error "Broadcast recovery requires an authenticated operator or Keeper principal"
-
-let broadcast_principal caller =
-  broadcast_principal_for_standing (request_credential_standing ()) caller
-  |> Result.map_error (fun detail -> Bad_request_detail detail)
-
 let read_context request =
   match dashboard_actor_resolution_for_request request with
   | Authenticated_actor caller -> (Some caller, source_access caller)
@@ -1092,11 +1078,6 @@ let add_routes ~sw ~clock router =
   register_delivery ~sw ~clock;
   register_graphql_image_inspector ~clock;
   router
-  |> Server_route.get (Server_route.Tool_actor { tool_name = "masc_lane_evidence" }) "/api/v1/lane-addons/broadcast-principal"
-       (fun state caller request reqd ->
-         match broadcast_principal caller with
-         | Ok principal -> respond request reqd (Ok (`Assoc ["principal",`String principal]))
-         | Error (Bad_request_detail detail) -> respond request reqd (Error (Runtime.Request_rejected detail)))
   |> Server_route.get Server_route.Read_auth "/api/v1/lane-addons/package-catalog" get_package_catalog
   |> Server_route.get Server_route.Read_auth "/api/v1/lane-addons/package-preview" get_package_preview
   |> Server_route.post (Server_route.Tool_actor { tool_name = "masc_lane_updates" }) "/api/v1/lane-addons/subscriptions"

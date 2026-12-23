@@ -429,6 +429,23 @@ let user_of t browser =
   | _ -> Alcotest.failf "no user_id in %S" reply.body
 ;;
 
+(* The accounts and Runtimes of a person, as {!Masc.Auth_preview.provider_accounts}
+   writes them for the MCP tool that lists them. *)
+let provider_accounts_of t user_id =
+  let state = (Authz_zone.snapshot t.routes.R.zone).Authz_zone.state in
+  let namespace =
+    match Authz_principal_state.find_membership state.Authz_state.principals user_id with
+    | Some membership -> membership.Authz_principal_state.account_home_namespace
+    | None -> Alcotest.fail "the person has no membership"
+  in
+  let config = Result.to_option (Masc.Server_runtime_setup_actions.config ~base_path:t.base) in
+  let { R.status; headers = _; body } =
+    Masc.Auth_preview.provider_accounts ~base_path:t.base ~config state
+      { Masc.Auth_preview.user_id; namespace }
+  in
+  R.status_code status, body
+;;
+
 (* The list of a person's Keepers as the route writes it, with the engine
    name the log drew for each Keeper. *)
 let listed_keepers t user_id rows =
@@ -1159,14 +1176,14 @@ let the_preview_follows_a_login () =
       "the Admin joined with GitHub"
       (Some "github")
       (whoami_provider router admin ());
-    let owned = send admin router ~meth:"GET" ~path:Masc.Auth_preview.provider_accounts_path in
+    let user_id = user_of t admin in
+    let accounts () = provider_accounts_of t user_id in
     Alcotest.(check (pair int string))
       "owns no subscription yet"
       (200, {|{"provider_accounts":[],"runtimes":[]}|})
-      (owned.status, owned.body);
+      (accounts ());
     (* Plan D1: what the subscription routes write once a login and a call
        of the account pass, the list shows. *)
-    let user_id = user_of t admin in
     let account = get_ok (Provider_account_id.of_string "account-1") in
     (match
        Authz_provider_account.link
@@ -1202,25 +1219,6 @@ let the_preview_follows_a_login () =
     connect t ~user_id ~login_id:spoiled ~integration:"claude_code" [ "claude-sonnet-5" ];
     spoil_receipt spoiled;
     connect t ~user_id ~login_id:connected ~integration:"claude_code" [ "claude-sonnet-5"; "claude-opus-9"; "agy-only" ];
-    let accounts () =
-      let reply = send admin router ~meth:"GET" ~path:Masc.Auth_preview.provider_accounts_path in
-      reply.status, reply.body
-    in
-    let expected_user = "X-MASC-Expected-User-Id", User_id.to_string user_id in
-    let selected =
-      send ~headers:[ expected_user ] admin router ~meth:"GET"
-        ~path:Masc.Auth_preview.provider_accounts_path
-    in
-    Alcotest.(check (pair int string)) "same expected person reads their accounts"
-      (accounts ()) (selected.status, selected.body);
-    let assert_refused headers =
-      let refused = send ~headers admin router ~meth:"GET" ~path:Masc.Auth_preview.provider_accounts_path in
-      Alcotest.(check int) "an unmatched expectation refuses the read" 403 refused.status;
-      Alcotest.(check bool) "the refusal contains no provider accounts" true
-        (Option.is_none (member "provider_accounts" refused))
-    in
-    assert_refused [ "X-MASC-Expected-User-Id", "another-user" ];
-    assert_refused [ expected_user; expected_user ];
     let account id fact = Printf.sprintf {|{"provider_account_id":"%s","kind":"login",%s}|} id fact in
     let runtime account model unread =
       Printf.sprintf
@@ -1358,30 +1356,25 @@ let the_preview_follows_a_login () =
       "a session and a bearer"
       ("401 " ^ Masc.Auth_gate.reason_to_string Masc.Auth_gate.Several_credentials)
       (whoami router admin ~headers:[ "Authorization", "Bearer " ^ String.make 64 'f' ] ());
-    (* Plan L2a: the integrations are read with the session. This workspace
-       has no runtime.toml, so the server says it cannot read one. *)
+    (* Plan L2a: the integrations are read from the runtime.toml. This
+       workspace has none, so the read says it cannot read one. *)
     let integrations () =
-      let reply = send admin router ~meth:"GET" ~path:Masc.Server_person_integrations.path in
-      reply.status, reply.body
+      Masc.Person_integrations_view.load ~base_path:t.base
+      |> Result.map
+           (List.map (fun (row : Masc.Person_integrations_view.integration) -> row.integration_id))
     in
-    check_reply
-      "a person reaches the integrations"
-      (503, {|{"error":"The workspace configuration could not be read."}|})
+    Alcotest.(check (result (list string) string))
+      "the integrations of a workspace with no runtime.toml"
+      (Error "The workspace configuration could not be read.")
       (integrations ());
-    (* Once the workspace declares its providers, the route reads them: the
+    (* Once the workspace declares its providers, the read gives them: the
        Claude Code one, and not the Antigravity one, which the connect route
        refuses a person by the same rule. *)
     declare_providers t;
-    (let status, body = integrations () in
-     let open Yojson.Safe.Util in
-     Alcotest.(check int) ("the integrations of the workspace: " ^ body) 200 status;
-     Alcotest.(check (list string))
-       "the provider the person may connect"
-       [ "claude_code" ]
-       (Yojson.Safe.from_string body
-        |> member "integrations"
-        |> to_list
-        |> List.map (fun row -> to_string (member "integration_id" row))));
+    Alcotest.(check (result (list string) string))
+      "the provider the person may connect"
+      (Ok [ "claude_code" ])
+      (integrations ());
     let refused sentence = 400, Yojson.Safe.to_string (`Assoc [ "error", `String sentence ]) in
     check_reply
       "a connect of what a person may not connect"
@@ -1440,13 +1433,9 @@ let the_preview_follows_a_login () =
       ("401 " ^ Masc.Auth_gate.reason_to_string Masc.Auth_gate.Credential_required)
       (whoami router admin ());
     Alcotest.(check int)
-      "and no subscriptions"
+      "and no Keepers"
       401
-      (send admin router ~meth:"GET" ~path:Masc.Auth_preview.provider_accounts_path).status;
-    Alcotest.(check int)
-      "and no integrations"
-      401
-      (send admin router ~meth:"GET" ~path:Masc.Server_person_integrations.path).status)
+      (send admin router ~meth:"GET" ~path:Masc.Auth_preview_keeper.keepers_path).status)
 ;;
 
 (* A PAT through the routes a browser calls (plan C4-10): the person issues
@@ -3103,10 +3092,7 @@ let a_person_registers_a_key () =
     Alcotest.(check int) "the log holds the account" 1 (accounts ());
     (* The list of the accounts of the person (RFC 3.8): the kind, the
        integration the record names, and whether the key file gives a key. *)
-    let listed () =
-      let reply = send admin router ~meth:"GET" ~path:Masc.Auth_preview.provider_accounts_path in
-      reply.status, reply.body
-    in
+    let listed () = provider_accounts_of t (user_of t admin) in
     Alcotest.(check (pair int string))
       "the list of the accounts, after the registration"
       ( 200
@@ -3221,65 +3207,37 @@ tools-support = false
       200
       (sign_in t admin ~fields:[ "invite", admin_token ] ~user_id:583231).status;
     let csrf = csrf_of t admin in
-    let integrations = send admin router ~meth:"GET" ~path:Masc.Server_person_integrations.path in
-    Alcotest.(check int) ("integrations 200: " ^ integrations.body) 200 integrations.status;
+    let module Offer = Masc.Person_integrations_view in
     let offered =
-      match Yojson.Safe.from_string integrations.body with
-      | `Assoc fields ->
-        (match List.assoc_opt "integrations" fields with
-         | Some (`List rows) -> rows
-         | _ -> Alcotest.failf "expected integrations list in %S" integrations.body)
-      | _ -> Alcotest.failf "expected JSON object in %S" integrations.body
+      match Offer.load ~base_path:t.base with
+      | Ok offered -> offered
+      | Error detail -> Alcotest.failf "the integrations could not be read: %s" detail
     in
     let find_integration id =
-      List.find_opt
-        (function
-          | `Assoc fields -> List.assoc_opt "integration_id" fields = Some (`String id)
-          | _ -> false)
-        offered
+      List.find_opt (fun (row : Offer.integration) -> String.equal row.integration_id id) offered
     in
     Alcotest.(check bool) "local stays excluded from integrations" false (Option.is_some (find_integration "local"));
     Alcotest.(check bool) "vertex stays excluded from integrations" false (Option.is_some (find_integration "vertex"));
     (match find_integration "openrouter" with
-     | Some (`Assoc fields) ->
-       Alcotest.(check bool)
-         "openrouter offers connect=[\"key\"]"
-         true
-         (List.assoc_opt "connect" fields = Some (`List [ `String "key" ]));
+     | Some row ->
+       Alcotest.(check bool) "openrouter connects by key alone" true (row.connect = [ Offer.Key ]);
        Alcotest.(check bool)
          "openrouter offers a model of the catalog the file does not name"
          true
-         (match List.assoc_opt "models" fields with
-          | Some (`List models) ->
-            List.exists
-              (fun model ->
-                Yojson.Safe.Util.member "model" model = `String "anthropic/claude-sonnet-5")
-              models
-          | Some _ | None -> false);
-       Alcotest.(check bool)
-         "openrouter calls allowed"
-         true
-         (List.assoc_opt "calls" fields = Some (`String "allowed"))
-     | _ -> Alcotest.failf "missing openrouter in %S" integrations.body);
+         (List.exists
+            (fun (model : Offer.model) -> String.equal model.model "anthropic/claude-sonnet-5")
+            row.models);
+       Alcotest.(check bool) "openrouter calls allowed" true (row.calls = Offer.Allowed)
+     | None -> Alcotest.fail "missing openrouter");
     (match find_integration "custom_http" with
-     | Some (`Assoc fields) ->
-       Alcotest.(check bool)
-         "custom_http offers connect=[\"key\"]"
-         true
-         (List.assoc_opt "connect" fields = Some (`List [ `String "key" ]));
+     | Some row ->
+       Alcotest.(check bool) "custom_http connects by key alone" true (row.connect = [ Offer.Key ]);
        Alcotest.(check bool)
          "custom_http offers only the model that calls tools"
          true
-         (List.assoc_opt "models" fields
-          = Some
-              (`List
-                 [ `Assoc
-                     [ "model", `String "custom-tool-model"
-                     ; "efforts", `List []
-                     ; "thinking_switch", `Bool false
-                     ]
-                 ]))
-     | _ -> Alcotest.failf "missing custom_http in %S" integrations.body);
+         (row.models
+          = [ { Offer.model = "custom-tool-model"; efforts = Some []; thinking_switch = false } ])
+     | None -> Alcotest.fail "missing custom_http");
     let connect_http =
       send
         admin
@@ -3332,14 +3290,13 @@ tools-support = false
     in
     let runtime_root = Runtime_account_home_layout.person_runtime_root ~base_path:t.base ~namespace in
     Alcotest.(check bool) "no CLI clients folder created for HTTP key" false (Sys.file_exists (Filename.concat runtime_root "clients"));
-    let listed = send admin router ~meth:"GET" ~path:Masc.Auth_preview.provider_accounts_path in
     Alcotest.(check (pair int string))
       "provider-accounts lists HTTP key account as readable"
       ( 200
       , Printf.sprintf
           {|{"provider_accounts":[{"provider_account_id":"%s","kind":"key","key":"readable","integration_id":"openrouter"}],"runtimes":[]}|}
           account )
-      (listed.status, listed.body);
+      (provider_accounts_of t user_id);
     let rotated = "sk-person-http-key-rotated" in
     let replaced =
       send
@@ -3364,9 +3321,9 @@ tools-support = false
         ~headers:(changing ~csrf ())
     in
     Alcotest.(check int) ("openrouter key removed: " ^ removed.body) 200 removed.status;
-    let after = send admin router ~meth:"GET" ~path:Masc.Auth_preview.provider_accounts_path in
-    Alcotest.(check bool) "removed HTTP account gone from listing" false (contains ~sub:account after.body);
-    Alcotest.(check bool) "removed HTTP account leaks no key" false (contains ~sub:rotated after.body))
+    let _, after = provider_accounts_of t user_id in
+    Alcotest.(check bool) "removed HTTP account gone from listing" false (contains ~sub:account after);
+    Alcotest.(check bool) "removed HTTP account leaks no key" false (contains ~sub:rotated after))
 ;;
 
 (* Bytes another writer added to the log: the next commit finds the end moved
@@ -3416,7 +3373,6 @@ let a_stopped_zone_answers_no_person () =
       (fun path -> unavailable path (send admin router ~meth:"GET" ~path))
       [ "/api/v1/auth/whoami"
       ; "/auth/session"
-      ; Masc.Auth_preview.provider_accounts_path
       ; Masc.Auth_preview_keeper.keepers_path
       ];
     unavailable
@@ -4084,7 +4040,7 @@ let dashboard_bridge_rbac_and_sse_matrix () =
             (Some (Masc.Startup_progress.step_to_string (Masc.Startup_progress.current_step ())))
             (string_field "step"))
         [ "Worker", a_member; "Admin", admin ];
-      (* Admin_only RBAC tightening: logs, operator snapshots/digests, and fleet sandbox inventory
+      (* Admin_only RBAC tightening: logs and the operator digest
          are strictly Admin_only (Worker, PAT, and service credentials all receive 403). *)
       List.iter
         (fun path ->
@@ -4106,7 +4062,6 @@ let dashboard_bridge_rbac_and_sse_matrix () =
             (send admin router ~meth:"GET" ~path).status)
         [ "/api/v1/dashboard/logs"
         ; "/api/v1/operator/digest"
-        ; "/api/v1/infra/sandboxes"
         ];
       (* Commit a Keeper owned by a_member to test ownership-scoped memory diff,
          sandbox telemetry, board_reader_of, and SSE event visibility filtering. *)
@@ -4181,25 +4136,6 @@ let dashboard_bridge_rbac_and_sse_matrix () =
                    .status
                in
                status <> 401 && status <> 403 && status <> 503);
-            (* Keeper-scoped sandbox telemetry: Worker other -> 403, Worker own / Admin -> admitted *)
-            Alcotest.(check int)
-              "Worker reading unowned Keeper sandbox is 403"
-              403
-              (send a_member router ~meth:"GET" ~path:"/api/v1/infra/sandboxes/other-keeper").status;
-            Alcotest.(check bool)
-              "owner Worker reading own Keeper sandbox passes (not 401/403)"
-              true
-              (let status =
-                 (send a_member router ~meth:"GET" ~path:"/api/v1/infra/sandboxes/member-owned-keeper").status
-               in
-               status <> 401 && status <> 403);
-            Alcotest.(check bool)
-              "Admin reading any Keeper sandbox passes (not 401/403)"
-              true
-              (let status =
-                 (send admin router ~meth:"GET" ~path:"/api/v1/infra/sandboxes/member-owned-keeper").status
-               in
-               status <> 401 && status <> 403);
             (* The Keeper a chat-operations path names is the Keeper judged,
                whatever the shape of the path. A blank or escaped-blank first
                segment once left the judge with no Keeper, so the caller's role
@@ -5710,17 +5646,28 @@ let a_member_reads_what_the_workspace_shares () =
            "boardSubBoards { ... on BoardSubBoardsReady { subBoards { slug } } }"
          |> Yojson.Safe.Util.member "boardSubBoards"
          |> Yojson.Safe.Util.member "subBoards" |> named "slug");
-      let listing = read "published artifacts" "/api/v1/published-artifacts" in
-      has "the artifact" artifact_id listing;
-      has "a member is not told why the store failed" "artifact store unavailable" listing;
-      Alcotest.(check bool) "nor which file" false (contains ~sub:corrupt_id listing);
-      let told = get admin "/api/v1/published-artifacts" in
-      Alcotest.(check int) ("the Admin lists them: " ^ told.body) 200 told.status;
-      has "the Admin is told which one failed" corrupt_id told.body;
+      let catalog browser =
+        let listing =
+          board_query browser router
+            "publishedArtifacts { ... on PublishedArtifactsListing { publishedArtifacts { artifactId } \
+             diagnostics { file error } } }"
+          |> Yojson.Safe.Util.member "publishedArtifacts"
+        in
+        ( Yojson.Safe.Util.member "publishedArtifacts" listing |> named "artifactId"
+        , Yojson.Safe.Util.member "diagnostics" listing )
+      in
+      let ids, diagnostics = catalog worker in
+      Alcotest.(check (list string)) "a member lists the artifact" [ artifact_id ] ids;
+      Alcotest.(check string)
+        "a member is told that a file failed, not which or why"
+        {|[{"file":"withheld","error":"artifact store unavailable"}]|}
+        (Yojson.Safe.to_string diagnostics);
+      let _, diagnostics = catalog admin in
+      has "the Admin is told which one failed" corrupt_id (Yojson.Safe.to_string diagnostics);
       Alcotest.(check bool)
         "and why"
         false
-        (contains ~sub:"artifact store unavailable" told.body);
+        (contains ~sub:"artifact store unavailable" (Yojson.Safe.to_string diagnostics));
       has
         "the artifact source"
         "# Shared doc body"
@@ -5792,8 +5739,7 @@ let a_member_reads_what_the_workspace_shares () =
             (status_of (fresh_browser ()) path);
           Alcotest.(check int) ("an unknown bearer GET " ^ path) 401 (bearer "not-a-token");
           Alcotest.(check int) ("a service credential GET " ^ path) 403 (bearer service_token))
-        [ "/api/v1/published-artifacts"
-        ; "/api/v1/published-artifacts/" ^ artifact_id
+        [ "/api/v1/published-artifacts/" ^ artifact_id
         ; attachment_path durable
         ; attachment_path own_frame
         ; attachment_path own_frame ^ "/meta"
@@ -6527,18 +6473,7 @@ let unified_rbac_d1_d2_d3_d4_matrix () =
                (send worker1 router ~meth:"GET" ~path:("/api/v1/keepers/" ^ person_keeper ^ "/memory-journal"))
                  .status
              in
-             status <> 401 && status <> 403);
-          Alcotest.(check bool)
-            "Admin passes RBAC on Person Keeper sandbox telemetry (not 401/403)"
-            true
-            (let status =
-               (send admin router ~meth:"GET" ~path:("/api/v1/infra/sandboxes/" ^ person_keeper)).status
-             in
-             status <> 401 && status <> 403);
-          Alcotest.(check int)
-            "Worker2 DENIED 403 on Worker1 Person Keeper sandbox telemetry"
-            403
-            (send worker2 router ~meth:"GET" ~path:("/api/v1/infra/sandboxes/" ^ person_keeper)).status))))
+             status <> 401 && status <> 403)))))
 ;;
 
 (* End-to-end startup -> ready handoff for unified POST /mcp (#61175):

@@ -407,9 +407,8 @@ let classify_response ?retry_after_s ep ~status ~body =
           {
             code =
               ( Wire_common.Invalid_param | Wire_common.Unauthorized
-              | Wire_common.Not_found | Wire_common.Sandbox_telemetry_missing
-              | Wire_common.Conflict_cas
-              | Wire_common.Validation_failed | Wire_common.Sandbox_probe_pending | Wire_common.Store_unavailable
+              | Wire_common.Not_found | Wire_common.Conflict_cas
+              | Wire_common.Validation_failed | Wire_common.Store_unavailable
               | Wire_common.Workspace_precondition_failed | Wire_common.Server_booting
               | Wire_common.Authorization_zone_uncertain
               | Wire_common.Turn_refused | Wire_common.Native_tools_refused

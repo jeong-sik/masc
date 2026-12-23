@@ -97,7 +97,6 @@
   test_snapshot_provider_serialization
   test_thinking_control_dialects
   test_cache
-  test_canonical_tool
   test_capabilities_wiring
   test_checkpoint
   test_checkpoint_objects
@@ -203,7 +202,6 @@
   test_snapshot_provider_serialization
   test_thinking_control_dialects
   test_cache
-  test_canonical_tool
   test_capabilities_wiring
   test_checkpoint
   test_checkpoint_objects

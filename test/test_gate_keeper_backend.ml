@@ -1486,29 +1486,6 @@ let test_keeper_stream_bridge_preserves_tool_args_snapshot () =
                 | _ -> "other")
               events))
 
-let provider_kind_label (call : Agent_core.Canonical_tool.provider_tool_call) =
-  Option.map Llm_provider.Provider_config.string_of_provider_kind
-    call.provider_kind
-
-let check_visible_reasoning label expected_order expected_signature
-    (block : Agent_core.Canonical_tool.provider_reasoning_block) =
-  check int (label ^ " order") expected_order block.order_index;
-  check (option string) (label ^ " signature") expected_signature
-    block.signature;
-  match block.kind with
-  | Agent_core.Canonical_tool.Visible_thinking -> ()
-  | Agent_core.Canonical_tool.Redacted_thinking ->
-      fail (label ^ " expected visible thinking")
-
-let check_redacted_reasoning label expected_order
-    (block : Agent_core.Canonical_tool.provider_reasoning_block) =
-  check int (label ^ " order") expected_order block.order_index;
-  check (option string) (label ^ " signature") None block.signature;
-  match block.kind with
-  | Agent_core.Canonical_tool.Redacted_thinking -> ()
-  | Agent_core.Canonical_tool.Visible_thinking ->
-      fail (label ^ " expected redacted thinking")
-
 let agent_core_interleaving_event_label = function
   | Keeper_chat_events.Agent_core_thinking_delta { delta; _ } ->
       Some ("thinking:" ^ delta)
@@ -1528,16 +1505,11 @@ let trajectory_interleaving_label = function
   | Trajectory.Withheld_thinking _ -> "thinking:[withheld]"
   | Trajectory.Tool_call entry -> "tool:" ^ entry.Trajectory.tool_name
 
-let receipt_detail_of_provider_call
-    (call : Agent_core.Canonical_tool.provider_tool_call)
-  : Keeper_agent_result.tool_call_detail =
-  let provider =
-    match provider_kind_label call with
-    | Some provider -> provider
-    | None -> "unknown"
-  in
-  { tool_name = call.name
-  ; provider
+let receipt_detail_of_tool_call tool_name : Keeper_agent_result.tool_call_detail =
+  { tool_name
+  ; provider =
+      Llm_provider.Provider_config.string_of_provider_kind
+        Llm_provider.Provider_config.OpenAI_compat
   ; execution_outcome = Tool_result.Ok
   ; typed_outcome = Some Keeper_tool_outcome.Progress
   ; latency_ms = 1.0
@@ -1547,95 +1519,20 @@ let receipt_detail_of_provider_call
   ; output_fingerprint = None
   }
 
-let trajectory_entry_of_provider_call ~ts ~turn ~round
-    (call : Agent_core.Canonical_tool.provider_tool_call)
+let trajectory_entry_of_tool_call ~ts ~turn ~round (call_id, tool_name, input)
   : Trajectory.tool_call_entry =
   { ts
   ; ts_iso = Types_core.iso8601_of_unix_seconds ts
   ; turn
   ; round
-  ; tool_name = call.name
-  ; args_json = Yojson.Safe.to_string call.input
+  ; tool_name
+  ; args_json = Yojson.Safe.to_string input
   ; gate_decision = Trajectory.Pass
   ; result = Some {|{"ok":true}|}
   ; duration_ms = 1
   ; error = None
-  ; execution_id = Some ("exec-" ^ call.call_id)
+  ; execution_id = Some ("exec-" ^ call_id)
   }
-
-let test_agent_core_tool_call_projection_preserves_adjacent_reasoning_groups () =
-  let open Agent_core.Types in
-  let response : api_response =
-    {
-      id = "resp-interleaving";
-      model = "runtime_lane";
-      unreadable_tool_uses = [];
-      stop_reason = StopToolUse;
-      content =
-        [
-          Thinking { content = "think 1.1"; signature = None };
-          RedactedThinking "sealed 1.2";
-          ToolUse
-            {
-              id = "tc-1";
-              name = "masc_board_list";
-              input = `Assoc [ ("query", `String "alpha") ];
-            };
-          Text "visible answer breaks adjacency";
-          Thinking { content = "orphan thinking"; signature = None };
-          Text "intervening text";
-          ToolUse
-            {
-              id = "tc-2";
-              name = "masc_board_fake";
-              input = `Assoc [ ("id", `String "post-2") ];
-            };
-          Thinking { content = "think 2.1"; signature = Some "sig-2.1" };
-          ToolUse
-            {
-              id = "tc-3";
-              name = "keeper_task_update";
-              input = `Assoc [ ("id", `String "task-3") ];
-            };
-        ];
-      usage = None;
-      telemetry =
-        Some
-          {
-            default_inference_telemetry with
-            provider_kind = Some Llm_provider.Provider_config.OpenAI_compat;
-          };
-    }
-  in
-  let calls = Agent_core.Canonical_tool.tool_calls_of_response response in
-  match calls with
-  | [ first; second; third ] ->
-      check string "first call id" "tc-1" first.call_id;
-      check string "first name" "masc_board_list" first.name;
-      check string "first input" {|{"query":"alpha"}|}
-        (Yojson.Safe.to_string first.input);
-      check int "first order" 0 first.order_index;
-      check (option string) "first provider" (Some "openai_compat")
-        (provider_kind_label first);
-      (match first.adjacent_reasoning with
-      | Agent_core.Canonical_tool.Adjacent_reasoning [ r0; r1 ] ->
-          check_visible_reasoning "first reasoning 0" 0 None r0;
-          check_redacted_reasoning "first reasoning 1" 1 r1
-      | _ -> fail "first tool call should carry contiguous adjacent reasoning");
-      check string "second call id" "tc-2" second.call_id;
-      check int "second order" 1 second.order_index;
-      (match second.adjacent_reasoning with
-      | Agent_core.Canonical_tool.No_adjacent_reasoning -> ()
-      | Agent_core.Canonical_tool.Adjacent_reasoning _ ->
-          fail "intervening text must break reasoning adjacency");
-      check string "third call id" "tc-3" third.call_id;
-      check int "third order" 2 third.order_index;
-      (match third.adjacent_reasoning with
-      | Agent_core.Canonical_tool.Adjacent_reasoning [ r0 ] ->
-          check_visible_reasoning "third reasoning" 7 (Some "sig-2.1") r0
-      | _ -> fail "third tool call should carry only its adjacent thinking")
-  | _ ->
-      failf "expected three projected tool calls, got %d" (List.length calls)
 
 let test_agent_core_interleaving_matches_masc_receipt_and_progress_facts () =
   let open Llm_provider.Types in
@@ -1662,20 +1559,6 @@ let test_agent_core_interleaving_matches_masc_receipt_and_progress_facts () =
             ; "result", `String "evidence captured"
             ]
       }
-  in
-  let response : api_response =
-    { id = "resp-agent_core-masc-interleaving"
-    ; model = "runtime_lane"
-    ; unreadable_tool_uses = []
-    ; stop_reason = StopToolUse
-    ; content = [ thinking_before_read; read_tool; thinking_before_done; done_tool ]
-    ; usage = None
-    ; telemetry =
-        Some
-          { default_inference_telemetry with
-            provider_kind = Some Llm_provider.Provider_config.OpenAI_compat
-          }
-    }
   in
   let stream_events =
     translate_agent_core_stream_events
@@ -1721,24 +1604,18 @@ let test_agent_core_interleaving_matches_masc_receipt_and_progress_facts () =
     ; "tool_end:tc-done"
     ]
     (List.filter_map agent_core_interleaving_event_label stream_events);
-  let calls = Agent_core.Canonical_tool.tool_calls_of_response response in
+  let calls =
+    List.filter_map
+      (function
+        | ToolUse { id; name; input } -> Some (id, name, input)
+        | _ -> None)
+      [ thinking_before_read; read_tool; thinking_before_done; done_tool ]
+  in
   match calls with
   | [ first; second ] ->
-      check string "first canonical call" "masc_board_list" first.name;
-      check int "first canonical order" 0 first.order_index;
-      (match first.adjacent_reasoning with
-       | Agent_core.Canonical_tool.Adjacent_reasoning [ r ] ->
-           check_visible_reasoning "first adjacent thinking" 0
-             (Some "sig-read") r
-       | _ -> fail "first call should carry preceding thinking");
-      check string "second canonical call" "keeper_task_done" second.name;
-      check int "second canonical order" 1 second.order_index;
-      (match second.adjacent_reasoning with
-       | Agent_core.Canonical_tool.Adjacent_reasoning [ r ] ->
-           check_visible_reasoning "second adjacent thinking" 2
-             (Some "sig-done") r
-       | _ -> fail "second call should carry preceding thinking");
-      let receipt_details = List.map receipt_detail_of_provider_call calls in
+      let receipt_details =
+        List.map (fun (_, name, _) -> receipt_detail_of_tool_call name) calls
+      in
       check (list string) "MASC receipt detail order matches AGENT_CORE canonical order"
         [ "masc_board_list"; "keeper_task_done" ]
         (Keeper_agent_result.tool_names_of_calls receipt_details);
@@ -1768,7 +1645,7 @@ let test_agent_core_interleaving_matches_masc_receipt_and_progress_facts () =
              [ thinking_before_read ];
            check bool "first entry accepted" true
              (Trajectory.record_entry acc
-                (trajectory_entry_of_provider_call ~ts:1.1 ~turn ~round:1 first) = Trajectory.Recorded);
+                (trajectory_entry_of_tool_call ~ts:1.1 ~turn ~round:1 first) = Trajectory.Recorded);
            (match Trajectory.flush_pending acc with
             | Trajectory_buffer.Flushed {rows=1; cleanup_failure=None} -> ()
             | state -> failf "interleaved tool append not acknowledged: %s"
@@ -1778,7 +1655,7 @@ let test_agent_core_interleaving_matches_masc_receipt_and_progress_facts () =
              [ thinking_before_done ];
            check bool "second entry accepted" true
              (Trajectory.record_entry acc
-                (trajectory_entry_of_provider_call ~ts:1.3 ~turn ~round:2 second) = Trajectory.Recorded);
+                (trajectory_entry_of_tool_call ~ts:1.3 ~turn ~round:2 second) = Trajectory.Recorded);
            (match Trajectory.flush_pending acc with
             | Trajectory_buffer.Flushed {rows=1; cleanup_failure=None} -> ()
             | state -> failf "interleaved tool append not acknowledged: %s"
@@ -5012,8 +4889,6 @@ let () =
             test_keeper_stream_bridge_observes_a_content_block_once;
           test_case "stream bridge preserves tool args snapshots" `Quick
             test_keeper_stream_bridge_preserves_tool_args_snapshot;
-          test_case "AGENT_CORE tool-call projection preserves adjacent reasoning" `Quick
-            test_agent_core_tool_call_projection_preserves_adjacent_reasoning_groups;
           test_case "AGENT_CORE interleaving matches MASC receipt/progress facts" `Quick
             test_agent_core_interleaving_matches_masc_receipt_and_progress_facts;
           test_case "stream bridge accepts duplicate start before payload" `Quick

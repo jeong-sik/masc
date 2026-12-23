@@ -147,6 +147,18 @@ val db_suffix : string
     [<keepers_dir>/<keeper_id>.compaction.db]. *)
 val db_path : keepers_dir:string -> keeper_id:string -> string
 
+(** Remove [<keepers_dir>/<keeper_id>.compaction.db] together with its SQLite
+    sidecars, off-domain, when the Keeper's session is deleted. The next epoch
+    folds onto the latest one, so a summary left here comes back into a later
+    conversation. Delete the canonical turn store first: the epoch it was last
+    reset at ({!Keeper_canonical_turn_store.record_history_reset}) would hide
+    the epochs of a new store, which start again from 1. No row is read, so a
+    store this build cannot read goes too. Idempotent when files are absent. *)
+val delete_store
+  :  keepers_dir:string
+  -> keeper_id:string
+  -> (unit, store_error) result
+
 (** Decode the JSON payloads that can hold blob references
     ([compaction_epochs] anchors and [archived_atoms] messages) for
     {!Tool_blob_maintenance} sweep-root scanning. A store this build does not

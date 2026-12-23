@@ -614,7 +614,7 @@ let remove_session_dir ~config operation =
   then (
     let trace = Keeper_id.Trace_id.to_string operation.trace_id in
     let session_dir = Filename.concat (Keeper_types_profile.session_base_dir config) trace in
-    let remove () =
+    let remove_dir () =
       match
         Keeper_checkpoint_store.with_session_lock ~session_dir (fun session_dir ->
           match remove_tree session_dir with
@@ -626,22 +626,39 @@ let remove_session_dir ~config operation =
       | Error _ as error -> error
       | Ok result -> result
     in
-    let clear_history_and_remove () =
+    (* Three stores keep the conversation under the Keeper's name: the official
+       clients' sessions, the turns and their summaries. Left there, they bring
+       it back into a session whose writer record went with the directory
+       (RFC a-turn-that-read-others-text-asks-before-acting-outward §3.3). They
+       go first, so a failure keeps the session and its record. The files are
+       deleted without being read: a store this build cannot read must not stop
+       a Keeper's removal. The claim lock is taken before the session's, as a
+       history clear takes them. *)
+    let remove () =
       let open Result.Syntax in
-      let* reset =
-        Keeper_official_client_session_store.clear_then
-          ~base_path:config.base_path ~keeper_name:operation.keeper_name
-          (fun () ->
-             Keeper_canonical_turn_store.record_history_reset
-               ~keepers_dir:(Workspace.keepers_runtime_dir config)
-               ~keeper_id:operation.keeper_name
-             |> Result.map_error Keeper_canonical_turn_store.store_error_to_string)
+      let keepers_dir =
+        Config_dir_resolver.keepers_dir_for_base_path ~base_path:config.Workspace.base_path
       in
-      let* () = reset in
-      remove ()
+      let keeper_id = operation.keeper_name in
+      Keeper_official_client_session_store.clear_then
+        ~base_path:config.Workspace.base_path
+        ~keeper_name:operation.keeper_name
+        (fun () ->
+           let* () =
+             Keeper_canonical_turn_store.delete_store ~keepers_dir ~keeper_id
+             |> Result.map_error Keeper_canonical_turn_store.store_error_to_string
+           in
+           let* () =
+             Keeper_compaction.delete_store ~keepers_dir ~keeper_id
+             |> Result.map_error Keeper_compaction.store_error_to_string
+           in
+           remove_dir ())
+      |> Result.join
     in
-    (* Write the turn log line first. Keep the session's writer record until
-       both Keeper-scoped sources of retained conversation have been reset. *)
+    (* RFC librarian-call-only-proposes §5.2: the turn log line goes first,
+       every time, without reading the head. The directory holds the history
+       and the two official-client files, so all three end at nothing. A
+       line that is not written keeps the session, and the step fails. *)
     let after (mark : Keeper_turn_log.mark) =
       { mark with trace; closed_messages = 0; history_bytes = 0; internal_bytes = 0 }
     in
@@ -658,7 +675,7 @@ let remove_session_dir ~config operation =
         ~new_log_id:(Keeper_turn_log.Log_id.fresh ()) place
         ~prepare:(fun () : (unit, no_check) result -> Ok ())
         ~line:(fun () -> Keeper_turn_log_reset.Drop { after })
-        ~change:clear_history_and_remove
+        ~change:remove
     with
     | Ok result -> result
     | Error (Path_refused (_ : no_check)) -> .

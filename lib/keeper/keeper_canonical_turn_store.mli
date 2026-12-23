@@ -106,8 +106,9 @@ val db_path : keepers_dir:string -> keeper_id:string -> string
 val max_retained_turns : int
 
 (** Remove [<keepers_dir>/<keeper_id>.canonical-turns.db] together with its
-    SQLite sidecars ([-wal], [-shm], [-journal]) off-domain during Keeper
-    purge. Idempotent when files are already absent. *)
+    SQLite sidecars ([-wal], [-shm], [-journal]) off-domain when a Keeper is
+    purged or its session is deleted. Idempotent when files are already
+    absent. *)
 val delete_store
   :  keepers_dir:string
   -> keeper_id:string

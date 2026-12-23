@@ -22,4 +22,7 @@ permanent removal."""
 [[params]]
 name = "remove_session"
 type = "boolean"
-description = "Delete .masc/traces/<trace_id>/ directory (default: false)."
+description = """
+Delete the Keeper's conversation (default: false): the \
+.masc/traces/<trace_id>/ directory, and the turns, summaries and \
+official-client sessions stored under its name."""

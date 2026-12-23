@@ -4,7 +4,7 @@ type t = {
 }
 
 let empty = { schema = None; app_resource = None }
-let ( let* ) = Option.bind
+open Option.Syntax
 
 let unique key fields =
   match String_assoc.find key fields with

@@ -1,7 +1,7 @@
 module Api=Telegram_rest_client
 module Custody=Telegram_poll_custody
 module State=Channel_gate_telegram_state
-let ( let* )=Result.bind
+open Result.Syntax
 let accept_update ?base_dir ~claim_root ~resolve ~dispatch_for_delivery ~bot_user_id ~operation_id (update:Api.update) =
   let ignore reason =
     let* () = Keeper_telegram_ingress_claim.ensure_unclaimed ~root:claim_root ~operation_id

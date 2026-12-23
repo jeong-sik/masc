@@ -1,6 +1,6 @@
 open Types
 open Agent_types
-open Result_syntax
+open Result.Syntax
 
 let replay ~persist_checkpoint ~refusal agent ~response ~turn ~invocations ~tool_results tool_uses =
   let* report =

@@ -4,7 +4,7 @@
     {!Llm_provider.Complete}. Unsupported providers fail fast instead of
     silently falling back to prompt-only JSON mode. *)
 
-open Result_syntax
+open Result.Syntax
 open Types
 
 type 'a schema =

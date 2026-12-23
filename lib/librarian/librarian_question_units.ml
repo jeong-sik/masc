@@ -2,7 +2,7 @@ module Laws = Librarian_delivery_laws
 module Log = Keeper_turn_log_store
 module Digest = Agent_core.Checkpoint_objects
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 type range =
   { before : Librarian_unread.span list

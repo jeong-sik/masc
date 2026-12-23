@@ -49,7 +49,7 @@ let to_json t =
 let fits t = String.length (Yojson.Safe.to_string (to_json t)) < Common.max_tool_result_wire_bytes
 
 let of_json json =
-  let ( let* ) = Option.bind in
+  let open Option.Syntax in
   let rec parse stop acc = function
     | [] -> Some (List.rev acc)
     | `List [`String tag; `Int start; `Int bytes] :: rest

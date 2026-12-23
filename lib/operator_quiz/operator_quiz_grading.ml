@@ -68,7 +68,7 @@ let same_source left right = Yojson.Safe.equal (Source.to_json left) (Source.to_
 
 module Items = Map.Make (String)
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 let items (sessions : Session.t list) =
   let pose (order, items) (session : Session.t) (posed : Event.Posed.t) =

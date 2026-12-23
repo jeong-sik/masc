@@ -250,7 +250,7 @@ type snapshot =
 (* Typed decoding of published Dashboard_snapshot JSON                       *)
 (* ------------------------------------------------------------------------- *)
 
-let ( let* ) = Option.bind
+open Option.Syntax
 
 let opt_nonblank_string json key =
   match Json_util.get_string json key with

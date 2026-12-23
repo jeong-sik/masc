@@ -12,7 +12,7 @@ module Install_record = Authz_install_record
 module Store_path = Authz_install_record.Store_path
 module Record = Authz_record
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 type request =
   { base_path : string

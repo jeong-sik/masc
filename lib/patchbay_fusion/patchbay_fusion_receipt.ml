@@ -1,4 +1,4 @@
-let ( let* ) = Result.bind
+open Result.Syntax
 
 let schema_version = 2
 let request_id_prefix = "patchbay-fusion:"

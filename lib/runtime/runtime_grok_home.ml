@@ -1,4 +1,4 @@
-let ( let* ) = Result.bind
+open Result.Syntax
 let grok_home_directory = ".grok"
 let claude_directory = ".claude"
 let settings_relative_path = Filename.concat claude_directory "settings.json"

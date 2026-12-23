@@ -73,7 +73,7 @@ let to_json report =
   Json.envelope_to_yojson envelope
 ;;
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 let of_json json =
   let* envelope = Json.envelope_of_yojson json in

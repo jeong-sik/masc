@@ -394,7 +394,6 @@ let lane_approval_surface ~declared_servers ~first ~project remaining =
 ;;
 
 let approval_surface ~base_path ~keeper_name =
-  let ( let* ) = Result.bind in
   let* profile =
     Keeper_types_profile.load_keeper_profile_defaults_result_for_base_path ~base_path keeper_name
     |> Result.map_error Keeper_types_profile.keeper_toml_load_error_to_string

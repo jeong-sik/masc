@@ -4,7 +4,7 @@ module Turns = Trpg_turn_laws
 module Answers = Trpg_answer_laws
 module Write = Trpg_write
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 type events = Event.t list
 

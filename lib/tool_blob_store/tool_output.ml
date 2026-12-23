@@ -548,7 +548,7 @@ let decode_from_agent_core s =
     let len = String.length s in
     let pos = String.length marker_prefix in
     let parsed =
-      let ( let* ) = Result.bind in
+      let open Result.Syntax in
       let* sha256, pos =
         match scan_until_space s pos len with
         | Some pair -> Ok pair

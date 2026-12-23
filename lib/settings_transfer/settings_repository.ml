@@ -1,4 +1,4 @@
-let ( let* ) = Result.bind
+open Result.Syntax
 
 let below ~base_path path =
   let folder = base_path ^ Filename.dir_sep in

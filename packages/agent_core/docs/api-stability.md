@@ -72,7 +72,6 @@ Core types and interfaces that most of the repository depends on.
 | Raw_trace | `lib/raw_trace.mli` |
 | Checkpoint | `lib/checkpoint.mli` |
 | Context | `lib/base/context.mli` |
-| Result_syntax | `lib/base/result_syntax.mli` |
 
 ### Evolving modules
 

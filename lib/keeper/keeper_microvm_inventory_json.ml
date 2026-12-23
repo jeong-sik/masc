@@ -38,7 +38,7 @@ let optional_identity fields =
 ;;
 
 let configuration_identity fields =
-  let ( let* ) = Result.bind in
+  let open Result.Syntax in
   match List.assoc_opt "configuration" fields with
   | None -> Ok None
   | Some (`Assoc configuration) ->
@@ -50,7 +50,7 @@ let configuration_identity fields =
 
 let row_identity = function
   | `Assoc fields ->
-    let ( let* ) = Result.bind in
+    let open Result.Syntax in
     let* () = unique_keys Duplicate_row_key fields in
     let* top = optional_identity fields in
     let* nested = configuration_identity fields in
@@ -123,7 +123,7 @@ let scoping_labels fields =
       (match label_pairs top, label_pairs nested with
        | Some top, Some nested when top = nested -> Some top
        | Some _, Some _ | Some _, None | None, Some _ | None, None -> None) in
-  let ( let* ) = Option.bind in
+  let open Option.Syntax in
   let* pairs = pairs in
   let nonempty key = match List.assoc_opt key pairs with
     | Some value when String.trim value <> "" -> Some value

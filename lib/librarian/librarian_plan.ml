@@ -171,7 +171,7 @@ type screened =
   ; promotion : Lifecycle.world_promotion option
   }
 
-let ( let* ) = Result.bind
+open Result.Syntax
 let ids_of facts = List.fold_left (fun ids fact -> Ids.add (memory_id fact) ids) Ids.empty facts
 
 let resolve_one table name ~missing =

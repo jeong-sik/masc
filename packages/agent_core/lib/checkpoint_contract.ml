@@ -2,7 +2,7 @@
     including pending input ownership, are explicit; no converter or inferred
     empty pending state is admitted. *)
 
-open Result_syntax
+open Result.Syntax
 
 let target_version = Checkpoint_types.checkpoint_version
 

@@ -1,6 +1,6 @@
 open Keeper_memory_os_types
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 (* A closed set of tokens. Writing is a total match, so a new constructor
    does not compile until it has a token. Reading goes through the list of

@@ -40,7 +40,7 @@ let error_to_string = function
 let filename = "channel_guilds.jsonl"
 let channel_field = "channel_id"
 let guild_field = "guild_id"
-let ( let* ) = Result.bind
+open Result.Syntax
 
 (* ── Row format ───────────────────────────────────────────────── *)
 

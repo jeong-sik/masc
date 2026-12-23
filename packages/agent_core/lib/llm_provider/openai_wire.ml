@@ -217,7 +217,7 @@ let parse_delta_tool_call_arguments function_json =
 
 let parse_openai_delta_tool_call ~position = function
   | `Assoc _ as tool_call ->
-    let ( let* ) = Result.bind in
+    let open Result.Syntax in
     let* tc_index = parse_delta_tool_call_index ~position tool_call in
     let* () = parse_delta_tool_call_type ~position tool_call in
     let* tc_id = parse_optional_delta_string ~position ~field:"id" tool_call in

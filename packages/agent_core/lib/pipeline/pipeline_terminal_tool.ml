@@ -1,5 +1,5 @@
 open Types
-open Result_syntax
+open Result.Syntax
 
 type turn_outcome =
   | Complete of Types.api_response

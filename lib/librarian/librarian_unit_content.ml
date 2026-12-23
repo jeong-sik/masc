@@ -37,7 +37,7 @@ type read =
   ; ends : Librarian_log.within
   }
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 (* One item or one part that is not there, in the unit's order. *)
 type entry =

@@ -1543,7 +1543,7 @@ let apply state (record : R.t) =
   match author_refusal state record.R.author with
   | Some refusal -> Error refusal
   | None ->
-    let ( let* ) = Result.bind in
+    let open Result.Syntax in
     let* applied = read state record in
     let* closed = close applied record in
     Ok { applied with state = later closed record }

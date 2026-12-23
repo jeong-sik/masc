@@ -15,6 +15,7 @@ module E = Masc.Keeper_chat_events
 module W = Keeper_chat_wire.Keeper_chat_wire_t
 module Projection = Server_keeper_chat_agui_projection
 open Custom_name_sources
+open Result.Syntax
 
 (* The CUSTOM a frame is, if it is one. *)
 let custom_of (event : Ag_ui.event) =

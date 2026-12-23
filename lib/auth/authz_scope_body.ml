@@ -2,7 +2,7 @@
 
 open Authz_types
 
-let ( let* ) = Result.bind
+open Result.Syntax
 let all_label = "all"
 
 (* What a member holds before its labels are read. *)

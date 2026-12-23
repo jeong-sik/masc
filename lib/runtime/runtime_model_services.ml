@@ -1,7 +1,7 @@
 open Runtime_toml_base
 module Effort = Llm_provider.Reasoning_effort
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 type billing =
   | Subscription

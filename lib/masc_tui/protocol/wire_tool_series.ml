@@ -3,7 +3,7 @@ open Wire_common
 
 module G = Tool_series_summary_graphql_t
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 type activity =
   | Series_idle

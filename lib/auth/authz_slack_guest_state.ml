@@ -5,7 +5,7 @@ open Authz_records
 module E = Authz_slack_guest_event
 module Grant_map = Map.Make (Slack_guest_grant_id)
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 type grant =
   { engine_name : Engine_name.t

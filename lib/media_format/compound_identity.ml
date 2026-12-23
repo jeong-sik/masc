@@ -23,7 +23,7 @@ type fault =
       ; length : int
       }
 
-let ( let* ) = Result.bind
+open Result.Syntax
 let word_stream = "WordDocument"
 let workbook_streams = [ "Workbook"; "Book" ]
 let powerpoint_stream = "PowerPoint Document"

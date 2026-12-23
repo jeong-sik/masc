@@ -223,7 +223,7 @@ let rec uploaded = function
   | { upload = Upload_failed _; _ } :: _ -> Error Upload_broken
 
 let compose ~epoch ~workspace target ~content ~delivery t =
-  let ( let* ) = Result.bind in
+  let open Result.Syntax in
   if not (can_compose (find ~epoch ~workspace target t)) then Error Not_composable
   else
     let* attachments = uploaded (files ~epoch ~workspace target t) in

@@ -2,7 +2,7 @@ open Runtime_toml_base
 module Schema = Runtime_schema
 module Editor = Toml_line_editor
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 type t =
   { provider : Schema.provider

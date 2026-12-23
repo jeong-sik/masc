@@ -200,7 +200,7 @@ let keys_are expected fields =
 ;;
 
 let read_answer text =
-  let ( let* ) = Result.bind in
+  let open Result.Syntax in
   let read (json : Yojson.Safe.t) =
     match json with
     | `Assoc fields when keys_are [ "id"; "operations" ] fields ->

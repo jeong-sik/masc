@@ -10,7 +10,7 @@ module Cookie = Authz_browser_session.Cookie
 module Invite = Authz_invite_event
 module Session = Authz_session_event
 
-let ( let* ) = Result.bind
+open Result.Syntax
 let hash s = Agent_core_sha256.to_hex (Agent_core_sha256.digest_string s)
 let id result = Result.map_error Authz_id.error_to_string result
 

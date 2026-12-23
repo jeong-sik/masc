@@ -17,7 +17,7 @@ type state =
 
 type t = { states : state array; start : int }
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 (* The code point at byte [i] and its length in bytes. Yojson writes an
    escaped lone surrogate such as \uDC00 as ED B0 80, which UTF-8 forbids;

@@ -120,7 +120,7 @@ let tools_of_names names =
   loop [] names
 
 let parse_walk entries =
-  let ( let* ) = Result.bind in
+  let open Result.Syntax in
   let rec read id keeper tools memory review instructions = function
     | [] -> (
         match (id, keeper) with

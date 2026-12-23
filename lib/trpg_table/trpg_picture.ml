@@ -1,6 +1,6 @@
 open Trpg_json
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 type point = { x : int; y : int }
 

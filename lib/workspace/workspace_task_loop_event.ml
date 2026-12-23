@@ -24,7 +24,7 @@ type t =
       ; verdict : Masc_domain.Completion_verdict_tag.t
       }
 
-let ( let* ) = Option.bind
+open Option.Syntax
 
 let text fields key =
   match List.assoc_opt key fields with

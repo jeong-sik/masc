@@ -472,7 +472,7 @@ let first_event_left timeout counted_s =
 ;;
 
 let start_measurement ~clock agent (strategy : Pipeline_common.api_strategy) position =
-  let open Result_syntax in
+  let open Result.Syntax in
   let* spent =
     match position with
     | Narrower { window = Some spent; _ } -> Ok spent
@@ -499,7 +499,7 @@ let start_measurement ~clock agent (strategy : Pipeline_common.api_strategy) pos
 ;;
 
 let finish_measurement agent (strategy : Pipeline_common.api_strategy) spent counted admitted =
-  let open Result_syntax in
+  let open Result.Syntax in
   let* admitted =
     match strategy, counted with
     | Sync, _ | Stream _, None -> Ok admitted
@@ -526,7 +526,7 @@ type 'clock fit =
 
 let measure ~sw ~clock ~binding ~provider ~strategy
       agent position prepared serialized =
-  let open Result_syntax in
+  let open Result.Syntax in
   let from_http answer = Result.map_error (Failure.of_http_error ~binding ~provider) answer in
   let* max_context_tokens =
     Complete.resolve_context_limit prepared |> Result.map_error (fit_error ~binding)
@@ -662,7 +662,7 @@ let dispatch
         Answered (finish refusal_outcome)
     in
     let validate () =
-      let open Result_syntax in
+      let open Result.Syntax in
       let* () =
         validate_replay_continuity
           ?on_provider_failure:(match position with First -> on_provider_failure | Narrower _ -> None)

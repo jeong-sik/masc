@@ -4,7 +4,7 @@ open Types
    [Agent_tools]. *)
 open Llm_provider.Types
 open Agent_tool_execution_types
-open Result_syntax
+open Result.Syntax
 
 let tool_use_blocks blocks =
   List.filter_map

@@ -555,7 +555,7 @@ let optional_string field json =
   | Error _ as error -> error
 ;;
 
-let ( let* ) result f = Result.bind result f
+open Result.Syntax
 
 let validate_operation operation =
   let* () = Keeper_shutdown_types.validate operation

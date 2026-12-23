@@ -40,7 +40,7 @@ type part =
   | Mimetype
   | Manifest
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 let part_path = function
   | Relationships -> "_rels/.rels"

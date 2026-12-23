@@ -3,7 +3,7 @@
 open Authz_types
 open Authz_records
 
-let ( let* ) = Result.bind
+open Result.Syntax
 let secret_bytes = 32
 let secret_length = 2 * secret_bytes
 

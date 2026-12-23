@@ -1594,7 +1594,7 @@ let input_limit_of_runtime (runtime : Runtime_instance.t option) =
    (rule 7 of RFC librarian-lifecycle §4.10). *)
 let window_past_input_limit ~input_limit ~peak_tokens ~continuity ~history_digest_at
       ~turn_boundary (ledger : Keeper_model_input_ledger.t) =
-  let ( let* ) = Option.bind in
+  let open Option.Syntax in
   let* end_atom =
     match turn_boundary with
     | Keeper_carried_front.Turn_boundary { end_atom } -> Some end_atom
@@ -1632,7 +1632,7 @@ let past_max_context
       ~(input_limit : Llm_provider.Input_budget.t option)
       ~finished_turn ~continuity ~history_digest_at ~turn_boundary
       (ledger : Keeper_model_input_ledger.t option) =
-  let ( let* ) = Option.bind in
+  let open Option.Syntax in
   let* ledger = ledger in
   let* input_limit = input_limit in
   (* While the ledger cannot say the next turn's peak (no turn's growth

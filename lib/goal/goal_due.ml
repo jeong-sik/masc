@@ -25,7 +25,7 @@ let number ~digits part =
 let read_date raw =
   match String.split_on_char '-' raw with
   | [ year; month; day ] ->
-    let ( let* ) = Option.bind in
+    let open Option.Syntax in
     let* year = number ~digits:year_digits year in
     let* month = number ~digits:month_digits month in
     let* day = number ~digits:day_digits day in

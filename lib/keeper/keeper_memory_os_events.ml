@@ -3,8 +3,7 @@
 module W = Keeper_memory_os_types
 module Digest = Agent_core.Checkpoint_objects
 
-let ( let* ) = Result.bind
-let ( let+ ) r f = Result.map f r
+open Result.Syntax
 let suffix = ".memory-events.jsonl"
 
 let path_for_keepers_dir ~keepers_dir ~keeper_id =

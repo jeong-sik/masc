@@ -127,12 +127,20 @@ val is_private_scope : scope -> bool
     a Keeper-local Memory OS fact ID. *)
 val is_world_fact_id : string -> bool
 
-(** Keep every proposing Keeper and drop every Keeper-local
-    [source_fact_ids]. Shared SSOT for workspace-readable routes. *)
-val scrub_provenance_for_workspace_reader : provenance -> provenance
+(** Who reads a fact: an operator, the named Keeper, or anybody the workspace
+    shows its memory to. *)
+type reader =
+  | Operator_reader
+  | Keeper_reader of string
+  | Workspace_reader
 
-(** Apply {!scrub_provenance_for_workspace_reader} to [fact.provenance]. *)
-val scrub_fact_for_workspace_reader : world_fact -> world_fact
+(** Every proposing Keeper stays. The [source_fact_ids] of a proposal name facts
+    in that Keeper's own memory, so an operator sees all of them, a Keeper sees
+    those of its own proposals and a workspace reader sees none. *)
+val scrub_provenance : reader:reader -> provenance -> provenance
+
+(** Apply {!scrub_provenance} to [fact.provenance]. *)
+val scrub_fact : reader:reader -> world_fact -> world_fact
 
 (** Validate and normalize a single facet tag: non-empty, at most
     {!max_facet_bytes}, and free of ASCII control characters including ['\n'],

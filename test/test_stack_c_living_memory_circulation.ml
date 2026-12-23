@@ -603,7 +603,7 @@ let test_full_living_memory_circulation () =
         done)
     ; (fun () ->
         for _ = 1 to 10 do
-          let res = Masc.Keeper_workspace_memory_read.handle ~base_path:root ~args:(`Assoc [ "view", `String "briefing" ]) in
+          let res = Masc.Keeper_workspace_memory_read.handle ~keeper_name:"keeper-reader" ~base_path:root ~args:(`Assoc [ "view", `String "briefing" ]) in
           match res.disposition with
           | Tool_result.Completed () -> Atomic.incr concurrent_ok
           | Tool_result.Deferred () | Tool_result.Failed _ ->
@@ -658,7 +658,7 @@ let test_full_living_memory_circulation () =
   (* Active-only filtering check: superseded dead_id is not served as active by
      keeper_workspace_memory_read or masc://world-memory/facts/<id>. *)
   (let read_dead =
-     Masc.Keeper_workspace_memory_read.handle ~base_path:root ~args:(`Assoc [ "id", `String dead_id ])
+     Masc.Keeper_workspace_memory_read.handle ~keeper_name:"keeper-reader" ~base_path:root ~args:(`Assoc [ "id", `String dead_id ])
    in
    let dead_json = Yojson.Safe.from_string read_dead.raw_output in
    check bool "keeper_workspace_memory_read filters out Superseded fact" false
@@ -1079,7 +1079,7 @@ let test_world_memory_red_team_security_hardening () =
   in
   let idx_json =
     extract_ws_data
-      (Masc.Keeper_workspace_memory_read.handle ~base_path:root
+      (Masc.Keeper_workspace_memory_read.handle ~keeper_name:"keeper-reader" ~base_path:root
          ~args:(`Assoc [ "view", `String "index" ]))
   in
   let idx_claims = Yojson.Safe.Util.(idx_json |> member "claims" |> to_list) in
@@ -1100,7 +1100,7 @@ let test_world_memory_red_team_security_hardening () =
     idx_claims;
   let corr_by_id =
     extract_ws_data
-      (Masc.Keeper_workspace_memory_read.handle ~base_path:root
+      (Masc.Keeper_workspace_memory_read.handle ~keeper_name:"keeper-reader" ~base_path:root
          ~args:(`Assoc [ "id", `String corroborated.fact_id ]))
   in
   let corr_proposals =
@@ -1112,6 +1112,18 @@ let test_world_memory_red_team_security_hardening () =
     (List.for_all
        (fun p -> Yojson.Safe.Util.(p |> member "source_fact_ids" |> to_list) = [])
        corr_proposals);
+  let corr_by_proposer =
+    extract_ws_data
+      (Masc.Keeper_workspace_memory_read.handle ~keeper_name:"keeper-a" ~base_path:root
+         ~args:(`Assoc [ "id", `String corroborated.fact_id ]))
+  in
+  check (list (pair string (list string))) "a proposing Keeper reads its own source ids"
+    [ "keeper-a", [ "k1-f1" ]; "keeper-b", [] ]
+    Yojson.Safe.Util.(
+      corr_by_proposer |> member "fact" |> member "provenance" |> member "proposals" |> to_list
+      |> List.map (fun p ->
+           ( p |> member "keeper_id" |> to_string
+           , p |> member "source_fact_ids" |> to_list |> List.map to_string )));
   let corr_edges = Yojson.Safe.Util.(corr_by_id |> member "edges" |> to_list) in
   check bool "id=<corroborated> withholds edge pointing to private sibling fact" false
     (List.exists
@@ -1493,7 +1505,12 @@ let test_world_provenance_keeps_one_proposal_per_keeper () =
     (Result.is_error (WM_types.provenance_of_json (keepers_json [ "keeper-alpha"; "keeper-alpha" ])));
   check (list (pair string (list string))) "a workspace reader sees every Keeper and no source id"
     [ "keeper-alpha", []; "keeper-beta", [] ]
-    (pairs (WM_types.scrub_provenance_for_workspace_reader again))
+    (pairs (WM_types.scrub_provenance ~reader:Workspace_reader again));
+  check (list (pair string (list string))) "a Keeper sees its own source ids"
+    [ "keeper-alpha", [ "sha256:a1"; "sha256:a2" ]; "keeper-beta", [] ]
+    (pairs (WM_types.scrub_provenance ~reader:(Keeper_reader "keeper-alpha") again));
+  check (list (pair string (list string))) "an operator sees every source id" (pairs again)
+    (pairs (WM_types.scrub_provenance ~reader:Operator_reader again))
 ;;
 
 let test_world_reader_selection () =
@@ -1520,7 +1537,7 @@ let test_world_reader_selection () =
   in
   let claims = "masc://world-memory/claims" and log = "masc://world-memory/log" in
   check bool "absent World permits a curator read" true
-    ((Reader.handle ~base_path ~args:index).disposition = Tool_result.Completed ());
+    ((Reader.handle ~keeper_name:"reader" ~base_path ~args:index).disposition = Tool_result.Completed ());
   let blocked () =
     let check_unavailable = function
       | Ledger.Unavailable _ -> ()
@@ -1529,7 +1546,7 @@ let test_world_reader_selection () =
     check_unavailable (Ledger.observe ~base_path);
     check_unavailable (Ledger.observe_with_briefing_template ~briefing_template:"" ~base_path);
     check bool "Keeper fails on blocked World" true
-      ((Reader.handle ~base_path ~args:index).disposition =
+      ((Reader.handle ~keeper_name:"reader" ~base_path ~args:index).disposition =
        Tool_result.Failed Tool_result.Dependency_unavailable);
     let evaluate ~state:_ ~questions:_ = fail "unavailable evidence reached evaluation" in
     check bool "host recall reports the store failure" true
@@ -1560,12 +1577,12 @@ let test_world_reader_selection () =
     match Unix.access db [ Unix.R_OK ] with
     | () -> ()
     | exception Unix.Unix_error (Unix.EACCES, _, _) -> blocked ());
-  let search = Reader.handle ~base_path ~args:(`Assoc ["query", `String "Orchid"]) in
+  let search = Reader.handle ~keeper_name:"reader" ~base_path ~args:(`Assoc ["query", `String "Orchid"]) in
   let open Yojson.Safe.Util in
   check int "the workspace tool returns at most five lexical matches" 5
     (Option.get search.data |> member "workspace_memory" |> member "matches" |> to_list |> List.length);
   check bool "incompatible selectors are rejected" true
-    ((Reader.handle ~base_path ~args:(`Assoc ["id", `String "id"; "query", `String "Orchid"])).disposition
+    ((Reader.handle ~keeper_name:"reader" ~base_path ~args:(`Assoc ["id", `String "id"; "query", `String "Orchid"])).disposition
      = Tool_result.Failed Tool_result.Policy_rejection)
 ;;
 

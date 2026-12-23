@@ -48,7 +48,7 @@ let world_conflict_json (c : World_memory_view.conflict) =
 let world_claim_json (fact : World_memory_types.world_fact) =
   let keepers = World_memory_view.supporting_keepers fact in
   let public_provenance =
-    World_memory_types.scrub_provenance_for_workspace_reader fact.provenance
+    World_memory_types.scrub_provenance ~reader:Workspace_reader fact.provenance
     |> World_memory_types.provenance_to_json
   in
   `Assoc

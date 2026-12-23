@@ -209,23 +209,10 @@ let world_scope_visible_to_caller ~caller (scope : World_memory_types.scope) =
          String.equal (Keeper_id.Keeper_name.to_string owner) agent_name)
 ;;
 
-let scrub_fact_for_caller ~caller (fact : World_memory_types.world_fact) =
-  match caller with
-  | Operator_admin -> fact
-  | Anonymous_reader -> fact
-  | Authenticated_reader { agent_name; _ } ->
-    (* A caller sees its own Keeper's source ids and none of a sibling's. *)
-    let own (proposal : World_memory_types.proposal) =
-      if String.equal proposal.keeper_id agent_name then proposal
-      else { proposal with source_fact_ids = [] }
-    in
-    let provenance =
-      match fact.provenance with
-      | World_memory_types.Proposed_by proposal -> World_memory_types.Proposed_by (own proposal)
-      | World_memory_types.Proposed_by_keepers proposals ->
-        World_memory_types.Proposed_by_keepers (List.map own proposals)
-    in
-    { fact with provenance }
+let world_memory_reader = function
+  | Operator_admin -> World_memory_types.Operator_reader
+  | Authenticated_reader { agent_name; _ } -> World_memory_types.Keeper_reader agent_name
+  | Anonymous_reader -> World_memory_types.Workspace_reader
 ;;
 
 let legacy_fact_ref_visible_to_caller ~caller (fact_ref : Workspace_memory_ledger.fact_ref) =
@@ -249,7 +236,7 @@ let read_world_memory_mvcc_claims_json ~caller ~base_path =
       facts
       |> List.filter (fun (f : World_memory_types.world_fact) ->
         world_scope_visible_to_caller ~caller f.scope)
-      |> List.map (scrub_fact_for_caller ~caller)
+      |> List.map (World_memory_types.scrub_fact ~reader:(world_memory_reader caller))
     in
     let visible_ids =
       List.fold_left
@@ -345,7 +332,7 @@ let read_world_memory_fact_json ~caller ~base_path ~fact_id =
         ( Mcp_error_code.Insufficient_scope
         , "World memory fact scope is restricted to its owning keeper or admin" )
     else
-      let scrubbed = scrub_fact_for_caller ~caller fact in
+      let scrubbed = World_memory_types.scrub_fact ~reader:(world_memory_reader caller) fact in
       Ok
         (Some
            (`Assoc

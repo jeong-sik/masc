@@ -94,10 +94,10 @@ JSON 하나다. `schema_version` 은 2 다. 버전 1 을 읽는 코드는 두지
   "left_out": [ { "path", "reason" } ] }
 ```
 
-- 본문은 원래 바이트를 지킨다. 빈 목록, `false`, 빠진 칸을 서로 바꾸지 않는다.
-- 줄 단위로 옮기는 것(예약, 채널 연결, 승인 모드)은 줄 하나가 문서 하나다. 운영자가 읽을 수 있는 줄만 담는다.
+- 파일을 옮기는 항목은 원래 바이트를 지킨다. 빈 목록, `false`, 빠진 칸을 서로 바꾸지 않는다.
+- 한 파일에 여러 줄이 든 저장소는 줄 하나가 문서 하나다. 프롬프트 override, 실시간 파라미터, 저장소 목록, 승인 모드, 구독, 채널 연결, 예약이 그렇다. 그래야 줄마다 견주고 고를 수 있다. 여기에만 뜻이 있는 칸(저장소의 `status`, `created_at`, `updated_at`)은 담지 않는다.
 - 못 읽거나 해석이 안 되는 문서가 있으면 내보내기 전체가 실패한다. 줄어든 파일을 완전한 것처럼 주지 않는다.
-- 문서는 UTF-8 글이어야 한다. 그림 같은 파일이 든 Skill 이 있으면 그 이름을 대고 실패한다. 운영 설치의 Skill 파일 25개는 모두 글이다.
+- 문서는 UTF-8 글이어야 한다. 그림 같은 파일이 든 Skill 이 있으면 그 이름을 대고 실패한다. 실행 권한이 있는 Skill 파일도 같다. JSON 에는 권한을 적을 자리가 없고, 권한이 빠진 스크립트는 새 서버에서 이유 없이 실패한다. 운영 설치의 Skill 파일 25개는 모두 글이고 실행 권한이 없다.
 - `origin` 은 출처 표시다. 가져올 자리를 정하는 데 쓰지 않는다.
 
 파일에는 비밀값이 들어갈 수 있다. `runtime.toml` 의 `inline` 자격 증명과 `[providers.<id>.headers]`, 저장소 `url` 안의 계정은 자리를 알므로, 내려받기 전에 그 이름을 보인다. 프롬프트, Skill, 지시문에 사람이 적은 글은 masc 가 알아볼 수 없다. 화면은 이 파일을 비밀 문서로 다루라고 적는다. 본문은 로그와 감사 기록에 남기지 않는다.
@@ -198,15 +198,15 @@ OAuth refresh token 은 쓸 때마다 새것으로 바뀌는 서비스가 있다
 
 네 경로 모두 `CanAdmin` 토큰이 필요하고 응답은 `no-store` 다. 미리 보기가 `runtime.toml` 의 차이를 보이지만, 같은 권한이 이미 원문을 읽는다(`GET /api/v1/runtime/config/raw`).
 
-- `GET /api/v1/settings/transfer/items`: 항목, 개수, 기본 체크, 옮기지 않는 이유
+- `GET /api/v1/settings/transfer/items`: 항목마다 개수나 읽지 못한 이유, 기본 체크, 몇 번째 올리기인지
 - `POST /api/v1/settings/transfer/export`: `{ items }`
 - `POST /api/v1/settings/transfer/preview`: `{ bundle }`
 - `POST /api/v1/settings/transfer/apply`: `{ bundle, selected: [{ item, name, seen }] }`
 
-사람의 것은 이름만 적고 내용은 담지 않는다.
+사람의 것은 이름만 적고 내용은 담지 않는다. 파일은 파일 이름을 적는다. 줄은 id 에 그 사람이 쓴 말이 들어갈 수 있어 항목 이름만 적는다.
 
 - Keeper 는 `Keeper_access.operator_edits_definition` 이 거절하거나 선언이 `Person_keeper_declaration.written_for_a_person` 이면 사람의 것이다. 앞의 것만 물으면, 기록에서 이름이 사라진 사람의 Keeper 가 운영자 것으로 나간다.
-- 주인이 있는 패치는 내보내지 않는다. 받는 서버의 같은 id 가 누군가의 패치면 `Refused` 다. 가져오는 Admin 자신의 것이어도 덮지 않는다.
+- 주인이 있는 패치는 내보내지 않는다. 주인이 파일 안에 적혀 있어 서버가 읽어 보고 뺀다. 받는 서버의 같은 id 가 누군가의 패치면 `Refused` 다. 가져오는 Admin 자신의 것이어도 덮지 않는다.
 - 예약, 구독, 채널 연결, 승인 모드는 가리키는 Keeper 를 운영자가 읽을 수 있는 줄만 담는다.
 - `apply` 는 쓰기 직전에 다시 묻는다. `commit_declaration` 에는 주인 검사가 없다.
 

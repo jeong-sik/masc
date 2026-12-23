@@ -320,7 +320,7 @@ let undo_of text =
 let test_undo_is_not_read () =
   let changes = {|[{"change":"set_default","order":null},{"change":"new_kind","x":[1]}]|} in
   let undo =
-    undo_of (Printf.sprintf {|{"ok":true,"revision":"r2","undo":%s,"warnings":[]}|} changes)
+    undo_of (Printf.sprintf {|{"ok":true,"revision":"r2","undo":%s,"keys_left":[],"warnings":[]}|} changes)
   in
   match undo with
   | None -> Alcotest.fail "the save can be taken back"
@@ -339,8 +339,8 @@ let test_undo_is_not_read () =
         (List.map
            (fun text -> Option.map takes_nothing_back (undo_of text))
            [
-             {|{"ok":true,"revision":"r2","undo":null,"warnings":[]}|};
-             {|{"ok":true,"revision":"r2","undo":[],"warnings":[]}|};
+             {|{"ok":true,"revision":"r2","undo":null,"keys_left":[],"warnings":[]}|};
+             {|{"ok":true,"revision":"r2","undo":[],"keys_left":[],"warnings":[]}|};
            ])
 
 let () =

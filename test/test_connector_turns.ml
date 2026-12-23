@@ -573,13 +573,13 @@ let test_calls_are_selected_before_the_limit () =
   let page = read ws [ "alpha" ] in
   check_names "the oldest retained call is at opening" [ "alpha 1" ] page;
   check_unread "the early close is reported even at the ledger boundary" [ "alpha" ] page;
-  record 2 ~closed_at:ws.now [ own_call; own_call; own_call ];
+  record 2 ~closed_at:ws.now [ own_call; own_call; own_call; own_call; own_call; ticket "T-2"; own_call ];
   let lookup number limit =
     Turns.read_calls ~config:ws.config ~keeper_name:"alpha" ~turn_ref:(turn_ref "alpha" number) ~limit
     |> ok "the turn's records"
   in
-  let check limit expected truncated =
-    match lookup 1 limit with
+  let check number limit expected truncated =
+    match lookup number limit with
     | None -> Alcotest.fail "the first turn is still present"
     | Some records ->
       Alcotest.(check (list string)) "only this turn, oldest first" expected
@@ -588,8 +588,9 @@ let test_calls_are_selected_before_the_limit () =
       Alcotest.(check bool) "the window comes from the original log" true
         (Float.equal records.from ws.now && Float.equal records.until (Float.succ ws.now))
   in
-  check 1 [ "tracker_get_ticket" ] true;
-  check 2 [ "Read"; "tracker_get_ticket" ] false;
+  check 1 1 [ "tracker_get_ticket" ] true;
+  check 1 2 [ "Read"; "tracker_get_ticket" ] false;
+  check 2 2 [ "tracker_get_ticket"; "Read" ] true;
   Alcotest.(check bool) "a missing turn cannot select another one's records" true
     (Option.is_none (lookup 3 1))
 ;;

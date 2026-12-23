@@ -709,18 +709,27 @@ let read_calls ~config ~keeper_name ~turn_ref ~limit =
       Dated_jsonl.open_store
         (Dated_jsonl.Store.at (Workspace.dated_store_root config) Dated_jsonl.Store.Root.Tool_calls)
     in
+    (* The index can restart this fold from its initial value. Keep a pure
+       FIFO, reversing the pending rows only when the front is exhausted. *)
     let keep state ~keeper_name:_ json =
-      let* (n, newest) = state in
+      let* (n, front, back) = state in
       let* row = View.row_of_json json in
       match row.record_kind, row.turn_ref with
       | Keeper_tool_call_log.Tool_call, Some key when Ids.Turn_ref.equal key turn_ref ->
-        let newest = json :: newest in
-        Ok (n + 1, if n < limit then newest else List.take limit newest)
+        let back = json :: back in
+        if n < limit then Ok (n + 1, front, back)
+        else
+          (match front with
+           | _ :: rest -> Ok (n + 1, rest, back)
+           | [] -> Ok (n + 1, List.drop 1 (List.rev back), []))
       | (Keeper_tool_call_log.Tool_call | Composition_run | Lifecycle_event), _ -> state
     in
-    let* result = Keeper_tool_call_index.fold_spans ~store ~spans:[ span ] ~init:(Ok (0, [])) ~f:keep in
-    let* (n, newest) = result in
-    Ok (Some { from = span.from; until = span.until; entries = List.rev newest; truncated = n > limit })
+    let* result =
+      Keeper_tool_call_index.fold_spans ~store ~spans:[ span ] ~init:(Ok (0, [], [])) ~f:keep
+    in
+    let* (n, front, back) = result in
+    let entries = front @ List.rev back in
+    Ok (Some { from = span.from; until = span.until; entries; truncated = n > limit })
 ;;
 
 let find ~(config : Workspace.config) ~keeper_name ~turn_ref =

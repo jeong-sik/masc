@@ -1379,7 +1379,30 @@ let test_goal_names_the_keepers_that_hold_its_tasks () =
   Alcotest.(check string) "a tool call is activity" "2100-01-01T00:01:00Z"
     (activity |> member "lastActivityAt" |> to_string);
   Alcotest.(check bool) "its turn is not given" true
-    (activity |> member "latestTurnRef" = `Null)
+    (activity |> member "latestTurnRef" = `Null);
+  let receipts = Masc.Keeper_types_support.keeper_execution_receipt_store config "holder" in
+  let ended_at = "ended_at", `String "2100-01-01T00:01:00.2509Z" in
+  Dated_jsonl.append receipts (`Assoc [ended_at; "turn_count", `Int 6; "turn_count", `Int 8]);
+  let activity = read_goal () |> member "activity" in
+  Alcotest.(check string) "the receipt keeps its own timestamp"
+    "2100-01-01T00:01:00.2509Z" (activity |> member "lastActivityAt" |> to_string);
+  Alcotest.(check bool) "an ambiguous receipt cannot name a turn" true
+    (activity |> member "latestTurnRef" = `Null);
+  write_raw
+    (Masc.Keeper_types_support.keeper_decision_log_path config "holder")
+    {|{"event":"turn","ts_unix":4102444860.251,"turn_id":10}
+{"event":"tool_exec","ts_unix":1e18}
+|};
+  let activity = read_goal () |> member "activity" in
+  Alcotest.(check int) "the later fraction wins over the receipt" 10
+    (activity |> member "latestTurnRef" |> to_int);
+  Alcotest.(check string) "the displayed time comes from the winning turn"
+    "2100-01-01T00:01:00.251Z" (activity |> member "lastActivityAt" |> to_string);
+  let later = "ended_at", `String "2100-01-02T00:00:00Z" in
+  Dated_jsonl.append receipts (`Assoc [later; later; "turn_count", `Int 12]);
+  let activity = read_goal () |> member "activity" in
+  Alcotest.(check int) "a repeated receipt timestamp is not evidence" 10
+    (activity |> member "latestTurnRef" |> to_int)
 
 (* 9. Corrupt primary goal_task_links.json yields GoalTaskLinksUnavailable while
       still returning core Goal rows in the same single GraphQL response. *)

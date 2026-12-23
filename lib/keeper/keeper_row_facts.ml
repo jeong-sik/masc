@@ -65,12 +65,22 @@ type observation =
 
 let empty = { turn = None; activity = None }
 
-let time json =
-  match unique_member "ts_unix" json with
-  | Some (`Float ts) when Float.is_finite ts -> Some ts
-  | Some (`Int n) -> Some (float_of_int n)
+let unique_time key json =
+  let display ts = if Keeper_memory_time.displayable ts then Some ts else None in
+  match unique_member key json with
+  | Some (`Float ts) -> display ts
+  | Some (`Int n) -> display (float_of_int n)
   | Some _ | None -> None
 ;;
+
+let receipt_end json =
+  match unique_member "ended_at" json with
+  | Some (`String raw) ->
+    Option.map (fun ts -> ts, raw) (Masc_domain.parse_iso8601_opt raw)
+  | Some _ | None -> None
+;;
+
+let time = unique_time "ts_unix"
 
 let of_turn json =
   { turn = Some json

@@ -82,6 +82,23 @@ let test_checked_writer_keeps_a_valid_utc_time () =
     check string "truncate within the UTC second" "1969-12-31T23:59:59Z" rendered
 ;;
 
+let test_exact_timestamp () =
+  let check_round_trip time =
+    match Time_codec.rfc3339_of_unix_exact time with
+    | None -> fail "refused a representable time"
+    | Some raw ->
+      check (option (float 0.)) "same instant after parsing"
+        (Some time) (Time_codec.parse_rfc3339_opt raw)
+  in
+  List.iter check_round_trip
+    [ -0.5; 0.; 1_700_000_000.251; Float.pred 1_700_000_001.
+    ; 4_102_444_860.001; 4_102_444_860.2501; Float.pred 253_402_300_800. ];
+  List.iter
+    (fun time -> check (option string) "never invent the nearest instant"
+       None (Time_codec.rfc3339_of_unix_exact time))
+    [Float.nan; infinity; neg_infinity; 1e18; 1e-18]
+;;
+
 let test_checked_writer_refuses_unrepresentable_times () =
   List.iter
     (fun seconds ->
@@ -111,7 +128,8 @@ let () =
             test_compact_offset_requires_explicit_compatibility
         ] )
     ; ( "rfc3339 writer"
-      , [ test_case "checked writer keeps a valid UTC time" `Quick test_checked_writer_keeps_a_valid_utc_time
+      , [ test_case "fractional clock round trips" `Quick test_exact_timestamp
+        ; test_case "checked writer keeps a valid UTC time" `Quick test_checked_writer_keeps_a_valid_utc_time
         ; test_case
             "checked writer refuses unrepresentable times"
             `Quick

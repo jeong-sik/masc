@@ -36,6 +36,14 @@ val unique_string : string -> Yojson.Safe.t -> string option
 val turn_number : string -> Yojson.Safe.t -> int option
 val trace_id : Yojson.Safe.t -> string option
 
+val unique_time : string -> Yojson.Safe.t -> float option
+(** A single numeric observation that can be rendered as UTC. An
+    unreadable clock says nothing about the identity of its row. *)
+
+val receipt_end : Yojson.Safe.t -> (float * string) option
+(** Parsed [ended_at] and its original spelling, including any fraction.
+    The storage time of a receipt is a separate observation. *)
+
 type observation = private
   { turn : Yojson.Safe.t option
   ; activity : (float * int option) option

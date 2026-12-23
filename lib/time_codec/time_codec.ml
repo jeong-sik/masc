@@ -102,6 +102,25 @@ let rfc3339_of_unix_checked seconds =
   | Some timestamp -> Ok (Ptime.to_rfc3339 ~frac_s:0 ~tz_offset_s:0 timestamp)
 ;;
 
+let rfc3339_of_unix_exact seconds =
+  match Ptime.of_float_s seconds with
+  | None -> None
+  | Some _ when Float.is_integer seconds -> Some (rfc3339_of_unix seconds)
+  | Some stamp ->
+    let span = Ptime.to_span stamp in
+    (* A decimal millisecond can be just below its decimal value in a
+       float. Truncating would then report the previous millisecond. *)
+    let rec render frac_s =
+      let rounded = Ptime.Span.round ~frac_s span in
+      match Ptime.of_span rounded with
+      | Some t when Float.equal (Ptime.to_float_s t) seconds ->
+        Some (Ptime.to_rfc3339 ~frac_s ~tz_offset_s:0 t)
+      | Some _ | None ->
+        if Ptime.Span.equal span rounded then None else render (frac_s + 1)
+    in
+    render 3
+;;
+
 let parse_ptime ?(strict = true) value =
   match Ptime.of_rfc3339 ~strict value with
   | Ok (timestamp, _, _) -> Ok timestamp

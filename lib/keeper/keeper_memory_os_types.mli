@@ -156,15 +156,6 @@ type evidence = private
   ; task_contexts : bool
   }
 
-(** Sorts both position lists and reads a repeated position once. Whether a
-    position names an observation of the input is the decoder's check. *)
-val evidence
-  :  conversation:int list
-  -> tools:int list
-  -> counterpart:bool
-  -> task_contexts:bool
-  -> evidence
-
 (** A new claim that continues a retired memory, both by exact memory id:
     [superseded] leaves the snapshot and [superseded_by] carries it on. The
     commit records it as a revision link in its journal row. *)

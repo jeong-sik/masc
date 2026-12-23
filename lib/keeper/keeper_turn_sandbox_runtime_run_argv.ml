@@ -192,14 +192,6 @@ let run_build_link_effects ?timeout_sec argvs =
     argvs
 ;;
 
-let run_argv_with_stdin_and_status_split
-      ?timeout_sec ?on_stdout_chunk ?on_stderr_chunk ?output_capture ~stdin_content argv
-  =
-  run_argv_observed
-    ?timeout_sec ?on_stdout_chunk ?on_stderr_chunk ?output_capture ~stdin_content argv
-  |> status_tuple
-;;
-
 let run_argv_pipeline_observed ?timeout_sec ?on_stdout_chunk ?on_stderr_chunk ~first rest =
   Fd_accountant.observe ~kind:Fd_accountant.Docker_spawn (fun () ->
     Process_eio.run_pipeline_observed

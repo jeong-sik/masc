@@ -130,12 +130,6 @@ val awaits_operator_start : Workspace.config -> string -> bool
 val autoboot_excluded_keeper_reasons : Workspace.config -> autoboot_exclusion list
 (** Configured keepers skipped by autoboot with operator-facing reason labels. *)
 
-val effective_declarative_runtime_id :
-  Keeper_types_profile.keeper_profile_defaults ->
-  Keeper_meta_contract.keeper_meta -> string
-(** Resolve the runtime id for a keeper meta given its profile
-    defaults; falls back to the profile default when the meta omits one. *)
-
 val ensure_keeper_meta :
   Workspace.config ->
   string -> (Keeper_meta_contract.keeper_meta, string) result

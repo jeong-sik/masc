@@ -13,10 +13,6 @@ let amount_of_json = function
     Ok amount
   | _ -> Error "Candle amount must be a canonical nonnegative decimal string"
 
-let balance_of_json = function
-  | `Null -> Ok None
-  | value -> Result.map Option.some (amount_of_json value)
-
 let to_json = function
   | Off -> `Assoc ["status", `String "off"]
   | Disabled {reason} -> `Assoc ["status", `String "disabled"; "reason", `String reason]

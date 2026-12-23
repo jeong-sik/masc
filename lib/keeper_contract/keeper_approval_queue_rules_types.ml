@@ -466,12 +466,6 @@ let observed_refusal_of_yojson = function
   | _ -> Error "observation must be an object"
 ;;
 
-let bool_member key json ~default =
-  match Json_util.assoc_member_opt key json with
-  | Some (`Bool value) -> value
-  | _ -> default
-;;
-
 let rule_match_to_yojson (matched : rule_match) =
   `Assoc [ "rule_id", `String matched.rule_id ]
 ;;

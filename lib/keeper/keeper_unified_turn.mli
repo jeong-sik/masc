@@ -21,12 +21,6 @@ type turn_event_bus_summary = Keeper_turn_runtime_budget_event_bus.turn_event_bu
     failures. Exposed for targeted tests. *)
 type turn_tool_event_tracker
 
-val record_turn_tool_events
-  :  keeper_name:string
-  -> turn_tool_event_tracker
-  -> Agent_core.Event_bus.event list
-  -> turn_tool_event_tracker
-
 val turn_tool_event_integrity_error
   :  turn_tool_event_tracker
   -> Agent_core.Error.t option

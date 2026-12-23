@@ -179,11 +179,3 @@ val record_turn_tool_event :
   Agent_core.Event_bus.event ->
   turn_tool_event_tracker * Turn_fsm_laws.ToolBus.event option
 
-(** Drive the tracker over a batch of [Agent_core.Event_bus.event]s,
-    matching [ToolCalled] <-> [ToolCompleted] pairs and recording integrity
-    violations. Returns the updated tracker. *)
-val record_turn_tool_events :
-  keeper_name:string ->
-  turn_tool_event_tracker ->
-  Agent_core.Event_bus.event list ->
-  turn_tool_event_tracker

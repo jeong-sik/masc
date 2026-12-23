@@ -76,11 +76,6 @@ let fold path ~init ~f =
   Private_jsonl_scan.fold_decoded path ~rows_per_read:scan_window_rows ~decode:scanned ~init ~f
 ;;
 
-let fold_from path ~from ~init ~f =
-  Private_jsonl_scan.fold_from_decoded path ~from ~rows_per_read:scan_window_rows
-    ~decode:scanned ~init ~f
-;;
-
 type turn_seen =
   | Not_yet
   | No_open_turn

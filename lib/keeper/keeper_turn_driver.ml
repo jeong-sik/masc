@@ -1044,8 +1044,7 @@ let lane_should_retry
     true
   else if Keeper_official_client_session_refusal.should_try_next error then
     (* A task reference this candidate's client cannot carry, a
-       continuation bound to another candidate's runtime, or an isolated walk
-       on a client that saves sessions in the server's home; the next candidate
+       continuation bound to another candidate's runtime; the next candidate
        may take it. Every other session refusal stops the lane,
        and [core_error_to_http_error] below already answers [None] for its
        [Internal_carried] (#38402). *)
@@ -3438,15 +3437,10 @@ let run_named
               ~request:(account_request walk_owner ~runtime_id:attempt_runtime_id)
               ~required:required_native_posture ~runtime_id:attempt_runtime_id runtime.execution
           in
-          if Keeper_isolated_runtime.sessions_stay_in_server_home input_source runtime.Runtime_instance.execution
-          then
-            Error (Keeper_official_client_session_refusal.core_error
-              Keeper_official_client_session_refusal.Guest_sessions_in_server_home)
-          else
-            official_continuation_admission
-              ~continuation_runtime_id
-              ~attempt_runtime_id
-              ~checkpoint_owner:(Runtime_execution.checkpoint_owner runtime.Runtime_instance.execution) in
+          official_continuation_admission
+            ~continuation_runtime_id
+            ~attempt_runtime_id
+            ~checkpoint_owner:(Runtime_execution.checkpoint_owner runtime.Runtime_instance.execution) in
       let has_tools, surface_enabled = match runtime.Runtime_instance.execution with
         | Runtime_execution.Agent_core _ -> agent_core_tools <> [], true
         | Runtime_execution.Codex_app_server _ -> tools <> [], true

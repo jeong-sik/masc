@@ -287,8 +287,7 @@ let test_unmodeled_empty_completion_is_visible_terminal () =
 let test_official_client_session_refusal_route_and_walk () =
   let module Refusal = Keeper_official_client_session_refusal in
   let expected = function
-    | Refusal.Task_reference_unsupported | Refusal.Continuation_on_other_runtime
-    | Refusal.Guest_sessions_in_server_home ->
+    | Refusal.Task_reference_unsupported | Refusal.Continuation_on_other_runtime ->
       KFR.Rotate_now { rotate = KFR.Admission }, true
     | Refusal.Gate_continuation_unresumable
     | Refusal.Gate_context_frontier_missing

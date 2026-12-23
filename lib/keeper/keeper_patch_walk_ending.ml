@@ -68,20 +68,6 @@ let account_verdict error =
   | None -> Other_failure
 ;;
 
-let session_verdict error =
-  match Keeper_official_client_session_refusal.of_core_error error with
-  | Some Keeper_official_client_session_refusal.Guest_sessions_in_server_home -> Refusal
-  | Some
-      ( Keeper_official_client_session_refusal.Gate_continuation_unresumable
-      | Keeper_official_client_session_refusal.Gate_context_frontier_missing
-      | Keeper_official_client_session_refusal.Gate_canonical_context_changed
-      | Keeper_official_client_session_refusal.Claim_held_by_this_process
-      | Keeper_official_client_session_refusal.Task_reference_unsupported
-      | Keeper_official_client_session_refusal.Task_reference_unbound
-      | Keeper_official_client_session_refusal.Continuation_on_other_runtime )
-  | None -> account_verdict error
-;;
-
 let verdict error =
   if Keeper_context_overflow.is_size_refusal error
   then Other_failure
@@ -97,7 +83,7 @@ let verdict error =
                ( Native_tools_cannot_be_disabled | Installed_client_keeps_native_tools _
                | Model_tools_disabled | Binding_tools_unsupported )
            } -> Refusal
-       | Some { runtime_id = _; reason = No_tools_supplied } | None -> session_verdict error))
+       | Some { runtime_id = _; reason = No_tools_supplied } | None -> account_verdict error))
 ;;
 
 let refused error =

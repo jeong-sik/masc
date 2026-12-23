@@ -1,6 +1,6 @@
 ---
 rfc: "a-walk-runs-on-a-runtime-that-asks-first"
-title: "Codex 도 walk 와 답장 검토를 맡는다"
+title: "Codex, Kimi, Vibe 도 walk 와 답장 검토를 맡는다"
 status: Draft
 created: 2026-12-18
 updated: 2026-12-23
@@ -8,7 +8,7 @@ author: claude
 related: ["a-patch-cable-runs-a-named-keeper-walk", "connector-requests-and-human-approval", "vibe-holds-the-native-posture-with-its-own-tool-allowlist"]
 ---
 
-# RFC: Codex 도 walk 와 답장 검토를 맡는다
+# RFC: Codex, Kimi, Vibe 도 walk 와 답장 검토를 맡는다
 
 walk 는 MASC 가 준 도구만 쓰는 실행이다. 패치의 조회와 답장 검토, 갈라진 대화(fork)가 여기 든다.
 Codex 후보는 이 실행을 모두 거절했다. 코드가 「Codex 는 내장 도구를 끌 수 없다」고 적어 두었기 때문이다.
@@ -16,6 +16,8 @@ Codex 후보는 이 실행을 모두 거절했다. 코드가 「Codex 는 내장
 
 Codex 는 스레드를 열 때 「부른 쪽이 준 도구만 준다」고 약속하는 값을 받는다. `isolatedDynamicTools` 다. codex-cli 0.179.0 에 처음 들어왔다.
 이 RFC 는 walk 를 그 스레드에서 돌린다.
+
+Kimi Code 와 Mistral Vibe 도 walk 를 거절했다. 까닭은 도구가 아니라 세션이다. 둘은 세션을 운영자의 폴더에 저장해서 walk 입력이 거기 남았다. 이제 그 실행만의 폴더를 준다.
 
 - 사용자 결정
   - 12-18: 「근본적으로 보면 개선하고 정석으로 walk 가능할 것 같다.」
@@ -41,6 +43,7 @@ Codex 는 스레드를 열 때 「부른 쪽이 준 도구만 준다」고 약�
 
 - `Runtime_execution.supports_native_none` 은 실행 주체 종류로만 답했다. Codex app-server 만 `false` 였다.
 - `Keeper_turn_driver` 는 walk 가 `Native_none` 을 요구하면 후보마다 이 값을 봤다. `false` 면 그 후보는 `Native_tools_cannot_be_disabled` 로 넘어갔다.
+- walk 를 맡으려면 조건이 하나 더 있다. 클라이언트가 walk 입력을 서버의 홈에 남기지 않아야 한다. Kimi Code 와 Mistral Vibe 는 세션을 서버 홈에 저장해서 `Guest_sessions_in_server_home` 으로 거절됐다.
 - lane 의 모든 후보가 거절로 넘어가면 walk 는 `Failed Runtime_refused` 로 끝난다(`Keeper_patch_walk_ending.lane_end`).
 
 다른 실행 주체가 `Native_none` 을 지키는 방법은 셋이다.
@@ -100,7 +103,23 @@ ChatGPT 로그인에서 쟀다.
 - 쓰기 전에 그 홈의 `auth.lock` 을 잡는다. 이 파일도 링크로 두면 한 로그인을 쓰는 홈이 모두 같은 잠금을 쓴다.
 - 갱신 요청 자체는 잠금 밖이다. 같은 로그인의 Codex 둘이 같은 때에 갱신하면 한쪽은 「이미 쓴 토큰」 답을 받을 수 있다. 한 홈에서 둘을 띄워도 같다.
 
-### 3.5 못 잰 것
+### 3.5 Kimi Code 와 Mistral Vibe 의 세션은 홈을 따라간다
+
+kimi 2.10.1 과 vibe-acp 3.1.0 을 ACP 로 띄워 쟀다. 질문과 답에 표식을 넣고, 끝난 뒤 홈, 작업 폴더, 임시 폴더의 파일에서 그 표식을 찾았다.
+
+| 조건 | 표식이 남은 곳 |
+|---|---|
+| Kimi, `KIMI_CODE_HOME` 을 새 폴더로 | 그 폴더의 `sessions` 뿐 |
+| Vibe, `VIBE_HOME` 을 새 폴더로 | 그 폴더의 `logs/session` 뿐 |
+| 위 둘을 끝에 SIGKILL 로 | 그 폴더 안에만 |
+| Vibe, 세션 저장을 끄는 설정(`VIBE_SESSION_LOGGING__ENABLED=false`) | 보통 종료와 SIGTERM 뒤에는 없다. SIGKILL 뒤에는 임시 폴더에 남는다 |
+
+- 둘 다 설정 파일을 링크로 둬도 읽는다. Vibe 는 링크로 둔 `.env` 의 키로 모델을 불렀다.
+- 운영자의 `AGENTS.md` 는 링크하지 않았고, Vibe 가 모델에 보낸 요청에도 없었다.
+- Vibe 의 브라우저 로그인은 OS 키링에 있고 홈 경로를 쓰지 않는다. Kimi 의 로그인은 `credentials` 와 `oauth` 폴더에 있다. 폴더째 링크로 두므로 갱신한 토큰도 운영자의 폴더에 적힌다. 둘 다 코드로 확인했고 진짜 로그인으로는 재지 않았다.
+- Kimi 는 훅을 `config.toml` 에서 읽는다. 그래서 운영자가 적은 훅은 이 홈에서도 보통 턴처럼 돈다.
+
+### 3.6 못 잰 것
 
 - 실제 로그인으로 가는 요청. 운영 로그인은 쓰지 않았다.
 - 회사가 내려보내는 관리 설정의 훅.
@@ -118,10 +137,17 @@ ChatGPT 로그인에서 쟀다.
 
 - 스레드 종류와 기록 방식은 요구한 자세 하나에서 나온다(`Keeper_codex_runtime`).
 - 남는 스레드에서 `Native_none` 을 요구하면 클라이언트를 띄우기 전에 설정 오류로 끝난다.
-- fork 와 패치 walk 가 늘 `Native_none` 을 요구하는 것은 드라이버가 강제한다. 그래서 `Keeper_isolated_runtime.sessions_stay_in_server_home` 은 Codex 에 「남지 않는다」고 답한다.
+- fork 와 패치 walk 가 늘 `Native_none` 을 요구하는 것은 드라이버가 강제한다. 그래서 walk 입력이 계정 홈에 남지 않는다.
 - 과제 완료 리뷰어도 같은 자세를 요구한다. `Runtime_step_fitness.cannot_judge` 는 Codex 를 거르지 않고, MASC 의 도구를 못 받는 모델만 거른다. 처음 설치에서 Codex 를 고르면 `verifier_exact` 에도 Codex 가 적힌다.
 - Keeper TOML 에 적은 `none` 은 다르다. 보통 턴은 저장된 대화를 이어 가야 하는데 격리 스레드는 이어 갈 수 없다. 그 턴은 지금처럼 `read` 로 돈다.
 - 런타임 검증은 격리 스레드를 요구하지 않는다. 0.179.0 보다 오래된 Codex 도 보통 턴은 돌린다. 검증은 보통 턴을 대신해 묻는다.
+
+Kimi Code 와 Mistral Vibe 는 이어 갈 대화가 없는 실행(fork, 패치 walk, 과제 완료 검토)에서 그 실행만의 홈을 받는다(`Runtime_acp_home`).
+
+- 홈에는 운영자의 설정과 로그인으로 가는 링크만 둔다. Kimi 는 `config.toml`, `credentials`, `oauth`, `device_id` 이고 Vibe 는 `config.toml`, `.env` 다.
+- 호스트 프로세스가 끝나면 홈을 지운다. 서버가 강제로 죽어 남은 홈은 다음 서버가 시작할 때 지운다. 폴더 이름에 서버의 프로세스 번호가 있다(`Runtime_process_folder`).
+- 보통 턴은 지금처럼 운영자의 홈을 쓴다. 저장된 대화를 이어 가야 한다.
+- 사용량 화면이 계정을 가르는 값도 같은 모듈에서 폴더를 읽는다(`Runtime_quota_window`).
 
 ## 5. 다른 방법
 
@@ -150,7 +176,7 @@ ChatGPT 로그인에서 쟀다.
 |---|---|---|
 | 1 | Codex 가 패치 walk, 답장 검토, fork 를 맡는다(§4) | 고정한 진짜 codex-cli 가 MASC 도구만 내놓는다(`test_codex_read_boundary`). Codex 가 답을 통과시키고, 격리하지 않는 Codex 는 턴 없이 넘어간다(`test_keeper_patch_walk_lane`) |
 | 2 | 과제 완료 리뷰어도 Codex 에 맡긴다 | 완료 검토 lane 의 Codex 칸이 버려지지 않는다 |
-| 3 | Kimi Code 와 Mistral Vibe 의 거절(`Guest_sessions_in_server_home`)을 없앤다 | 두 클라이언트를 진짜로 띄워 입력이 서버 홈에 남는지 본다 |
+| 3 | Kimi Code 와 Mistral Vibe 가 패치 walk, 답장 검토, fork 를 맡는다(§3.5) | 홈에 로그인 링크만 있고 호스트와 함께 사라진다(`test_runtime_acp_client`) |
 
 ## 8. 열린 질문
 

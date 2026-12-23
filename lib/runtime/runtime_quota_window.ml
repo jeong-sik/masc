@@ -421,8 +421,8 @@ let sign_in_in_mac_keychain = function
      (* Antigravity also gets a copy of its sign-in file when there is one.
         Which of the two it reads first is not established. *)
      | Claude_code_client | Acp_client (Mistral_vibe | Antigravity) -> true
-     (* Codex reads [auth.json] in its home. Where Kimi Code keeps its sign-in
-        is not established. The other two have no home scope. *)
+     (* Codex reads [auth.json] in its home, and Kimi Code the [credentials]
+        and [oauth] folders in its own. The other two have no home scope. *)
      | Codex_client | Acp_client (Kimi_code | Muse_code | Grok_build) -> false)
   | Provider_row _ | Credential_env _ | Credential_file _ | Person_api_key _ -> false
 ;;
@@ -448,16 +448,20 @@ let owner = function
 
 let scope_of_person_api_key account = intern (Person_api_key account)
 
-let official_client_scope ~client ~env_name ~default_subdir account_home =
+let official_client_scope ~client official_client account_home =
   let selected =
     match account_home with
     | Some path -> Runtime_account_home.of_string path
     | None ->
-      (match Env_config_core.raw_value_opt env_name with
+      (match
+         Env_config_core.raw_value_opt (Runtime_official_account.directory_variable official_client)
+       with
        | Some path when path <> "" -> Runtime_account_home.of_inherited path
        | Some _ | None ->
          (match Env_config_core.raw_value_opt "HOME" with
-          | Some path -> Runtime_account_home.of_string (Filename.concat path default_subdir)
+          | Some path ->
+            Runtime_account_home.of_string
+              (Filename.concat path (Runtime_official_account.default_directory official_client))
           | None -> Error "HOME is absent"))
   in
   match selected with
@@ -467,26 +471,23 @@ let official_client_scope ~client ~env_name ~default_subdir account_home =
 ;;
 
 let scope_of_claude_code_home =
-  official_client_scope ~client:Claude_code_client ~env_name:"CLAUDE_CONFIG_DIR"
-    ~default_subdir:(Runtime_official_account.default_directory Claude_code)
+  official_client_scope ~client:Claude_code_client Runtime_official_account.Claude_code
 ;;
 
 let scope_of_codex_home =
-  official_client_scope ~client:Codex_client ~env_name:"CODEX_HOME"
-    ~default_subdir:(Runtime_official_account.default_directory Codex)
+  official_client_scope ~client:Codex_client Runtime_official_account.Codex
 ;;
 
 let scope_of_acp_driver ~driver =
   let client = Acp_client driver in
+  (* The folder a host started now would read its sign-in from. *)
+  let operator_folder acp_client =
+    Result.to_option (Runtime_acp_home.folder ~env:(Unix.environment ()) acp_client)
+  in
   let home_opt =
     match driver with
-    | Runtime_acp_client.Mistral_vibe ->
-      (match Env_config_core.raw_value_opt "VIBE_HOME" with
-       | Some path when String.trim path <> "" -> Some path
-       | Some _ | None ->
-         Option.map (fun home -> Filename.concat home ".vibe") (Env_config_core.raw_value_opt "HOME"))
-    | Runtime_acp_client.Kimi_code ->
-      Option.map (fun home -> Filename.concat home ".kimi") (Env_config_core.raw_value_opt "HOME")
+    | Runtime_acp_client.Mistral_vibe -> operator_folder Runtime_acp_home.Mistral_vibe
+    | Runtime_acp_client.Kimi_code -> operator_folder Runtime_acp_home.Kimi_code
     | Runtime_acp_client.Antigravity ->
       Option.map
         (fun home -> Filename.concat home ".gemini/antigravity-cli")

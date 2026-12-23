@@ -5368,6 +5368,12 @@ max-context = 100000
     (Runtime_quota_window.scope_equal
        (scope_of "vibe_scope.m")
        (Runtime_quota_window.scope_of_acp_driver ~driver:Runtime_acp_client.Mistral_vibe));
+  (* The scope names the folder Kimi's host reads its sign-in from. *)
+  let folder = "/fixture/kimi-folder" in
+  Masc_test_deps.with_process_env Runtime_acp_home.(variable Kimi_code) (Some folder) (fun () ->
+    check (option string) "kimi's scope names the operator's Kimi folder" (Some folder)
+      (Runtime_quota_window.official_client_home
+         (Runtime_quota_window.scope_of_acp_driver ~driver:Runtime_acp_client.Kimi_code)));
   check bool "kimi and vibe ACP scopes are distinct" false
     (Runtime_quota_window.scope_equal (scope_of "kimi_scope.m") (scope_of "vibe_scope.m"))
 ;;
@@ -6513,6 +6519,79 @@ let test_muse_host_given_no_home_leaves_only_what_muse_unpacked () =
     muse_host_given_no_home ~native_posture:Runtime_native_tools.Native_full ~config_home () in
   check (list (option string)) "a host whose tools write anywhere has its own copy"
     [ None; None ] unpacked
+;;
+
+(* Kimi Code and Mistral Vibe save their sessions in the folder a variable
+   names. The stand-in writes down that folder and what it holds. *)
+let home_a_host_was_given ~private_home ~root ~cwd driver variable =
+  let seen = Filename.concat root "seen.json" and script = Filename.concat root "client" in
+  Out_channel.with_open_bin script (fun out ->
+    Printf.fprintf out
+      {|#!/usr/bin/env python3
+import json, os, sys
+home = os.environ[%S]
+def target(name):
+    path = os.path.join(home, name)
+    return os.readlink(path) if os.path.islink(path) else None
+with open(%S, "w") as out:
+    json.dump({"home": home, "entries": {name: target(name) for name in os.listdir(home)}}, out)
+for line in sys.stdin:
+    request = json.loads(line)
+    if "id" in request:
+        print(json.dumps({"jsonrpc": "2.0", "id": request["id"], "result": {"protocolVersion": 1}}), flush=True)
+|}
+      variable seen);
+  Unix.chmod script 0o700;
+  Eio_main.run @@ fun env ->
+  let clock = Eio.Stdenv.clock env in
+  let proc_mgr = Runtime_acp_client.foreground_process_mgr ~clock () in
+  let config =
+    { (Runtime_acp_client.default_config ~driver ~cwd) with cli_path = script }
+  in
+  Eio.Switch.run (fun sw ->
+    match
+      Runtime_acp_client.start ~sw ~proc_mgr ~clock ~fs:(Eio.Stdenv.fs env) ~config ~private_home ()
+    with
+    | Error err -> fail (Runtime_acp_client.error_to_string err)
+    | Ok client -> Runtime_acp_client.close client);
+  let open Yojson.Safe.Util in
+  let seen = Yojson.Safe.from_file seen in
+  ( to_string (member "home" seen)
+  , to_assoc (member "entries" seen)
+    |> List.map (fun (name, target) -> name, to_string_option target)
+    |> List.sort compare )
+;;
+
+let test_a_private_home_links_the_sign_in_and_ends_with_the_host () =
+  List.iter
+    (fun (driver, variable, sign_in, session) ->
+       let root = Filename.temp_dir "masc-acp-private-home-" "" in
+       Fun.protect ~finally:(fun () -> Fs_compat.remove_tree root) @@ fun () ->
+       let operator = Filename.concat root "operator" and cwd = Filename.concat root "work" in
+       List.iter (fun folder -> Unix.mkdir folder 0o700) [ operator; cwd ];
+       List.iter
+         (fun name -> Out_channel.with_open_bin (Filename.concat operator name) ignore)
+         (session :: sign_in);
+       with_variable variable operator @@ fun () ->
+       let given ~private_home = home_a_host_was_given ~private_home ~root ~cwd driver variable in
+       let shared, _ = given ~private_home:false in
+       check string (variable ^ " is the operator's for a Keeper's host") operator shared;
+       let home, entries = given ~private_home:true in
+       check
+         (list (pair string (option string)))
+         (variable ^ " holds the sign-in and no session")
+         (List.map (fun name -> name, Some (Filename.concat operator name)) sign_in
+          |> List.sort compare)
+         entries;
+       check bool "the home is gone with the host" false (Sys.file_exists home);
+       List.iter
+         (fun name ->
+            check bool (name ^ " stays with the operator") true
+              (Sys.file_exists (Filename.concat operator name)))
+         (session :: sign_in))
+    [ Runtime_acp_client.Kimi_code, "KIMI_CODE_HOME", [ "config.toml"; "credentials" ], "sessions"
+    ; Runtime_acp_client.Mistral_vibe, "VIBE_HOME", [ "config.toml"; ".env" ], "logs"
+    ]
 ;;
 
 (* A switch cancelled while the host's HOME is prepared forks no host, so there
@@ -10254,6 +10333,8 @@ let () =
             test_muse_host_given_no_home_leaves_only_what_muse_unpacked
         ; test_case "a start on a cancelled switch waits for no host" `Quick
             test_a_start_on_a_cancelled_switch_waits_for_no_host
+        ; test_case "a private home links the sign-in and ends with the host" `Quick
+            test_a_private_home_links_the_sign_in_and_ends_with_the_host
         ; test_case "Muse host starts where nothing can be shared" `Quick
             test_muse_host_starts_where_nothing_can_be_shared
         ; test_case "Grok Build HOME and GROK_HOME" `Quick test_grok_home_environment

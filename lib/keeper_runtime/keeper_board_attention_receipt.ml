@@ -6,9 +6,7 @@ module Board = Keeper_event_queue_transition_laws.BoardDelivery
 module Arrivals = Set.Make (Int64)
 open Result.Syntax
 
-let digest fields =
-  fields |> List.map (fun s -> `String s) |> (fun fields -> `List fields)
-  |> Yojson.Safe.to_string |> Agent_core_sha256.digest_string |> Agent_core_sha256.to_hex
+let digest = Keeper_queue_receipt_store.digest
 
 let board_attention (stimulus : Q.stimulus) =
   match stimulus.payload with

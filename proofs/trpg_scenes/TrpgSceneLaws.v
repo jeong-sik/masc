@@ -413,7 +413,8 @@ Definition waits_for_a_design (designed : bool) (said : list proposal) (opening 
     it can open from and that it did not answer yet. *)
 Theorem the_designer_or_the_game_master_can_go_on : forall said opening noted,
   waits_for_a_design true said opening noted = false ->
-  exists one, latest_for said opening = Some one /\ noted <> Some one /    opens_from said opening one true true = None /\ note_flaw said opening one true = None.
+  exists one, latest_for said opening = Some one /\ noted <> Some one /\
+    opens_from said opening one true true = None /\ note_flaw said opening one true = None.
 Proof.
   intros said opening noted W. unfold waits_for_a_design in W.
   destruct (latest_for said opening) as [one |] eqn:L; [| discriminate W]. exists one.

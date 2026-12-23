@@ -58,7 +58,7 @@ let decode_keeper_operator_note ~keeper:expected_keeper json =
   let pending = Option.value ~default:(Option.is_none consumed_at) pending_opt in
   Ok { keeper; pending; text; created_at; created_by; consumed_at; consumed_turn }
 
-let expected_workspace_json (ws : Wire_work.expected_workspace) =
+let expected_workspace_json (ws : Wire_common.expected_workspace) =
   `Assoc
     [
       ("base_path", `String ws.base_path);

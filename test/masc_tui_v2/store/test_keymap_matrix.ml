@@ -28,7 +28,7 @@ let measured_context ratio : Wire_fleet.context_reading =
 let t0 = Clock.Mono.of_ns 1_000_000_000L
 let obs v = Observed.known ~observed_at:t0 v
 
-let gate_snapshot pending : Wire_work.gate_snapshot =
+let gate_snapshot pending : Wire_gate.gate_snapshot =
   { generated_at = None; pending; pending_error = None; retry_meta = [];
     rules = []; rules_error = None; recent_resolved = [];
     recent_resolved_error = None; recent_resolved_partial = false; hitl = None }
@@ -129,7 +129,7 @@ let mk_keeper ~name ~company ~health : Wire_fleet.keeper_summary =
     active_turn = None;
   }
 
-let mk_goal ~id ~title ~phase : Wire_work.goal =
+let mk_goal ~id ~title ~phase : Wire_goals.goal =
   {
     id;
     title;
@@ -139,7 +139,7 @@ let mk_goal ~id ~title ~phase : Wire_work.goal =
     measure = "100% matrix pass";
     procedure = "Run dune runtest";
     criterion_revision = Some "rev-1";
-    criterion_verdict = Wire_work.Criterion_valid;
+    criterion_verdict = Wire_goals.Criterion_valid;
     last_review_note = None;
     last_review_at = None;
     created_at = Some "2026-11-20T00:00:00Z";
@@ -147,25 +147,25 @@ let mk_goal ~id ~title ~phase : Wire_work.goal =
     linked_task_count = obs 1;
   }
 
-let mk_task ~id ~title ~goal_id : Wire_work.task =
+let mk_task ~id ~title ~goal_id : Wire_tasks.task =
   {
     id;
     title;
     description = Some ("Description for " ^ title);
     priority = 1;
     status =
-      Wire_work.InProgress
+      Wire_tasks.InProgress
         { assignee = "alpha"; started_at = "2026-11-22T00:00:00Z" };
     goal_link =
       (match goal_id with
-       | Some g -> Wire_work.Linked g
-       | None -> Wire_work.Unlinked);
+       | Some g -> Wire_tasks.Linked g
+       | None -> Wire_tasks.Unlinked);
     created_at = Some "2026-11-22T00:00:00Z";
     updated_at = Some "2026-11-22T01:00:00Z";
     unanswered_rejection = None;
   }
 
-let mk_verif ~req_id ~task_id ~title : Wire_work.verification_request =
+let mk_verif ~req_id ~task_id ~title : Wire_verification.verification_request =
   {
     request_id = req_id;
     task_id;
@@ -174,16 +174,16 @@ let mk_verif ~req_id ~task_id ~title : Wire_work.verification_request =
     created_at_unix = Some 1700000000.0;
     completion_contract = [ "dune runtest passes" ];
     required_artifacts = [ "report.md" ];
-    submitted_evidence = Wire_work.Submitted [ "all green" ];
+    submitted_evidence = Wire_verification.Submitted [ "all green" ];
     evidence_projection_error = None;
     review_observation = None;
   }
 
-let mk_schedule ~id ~name ~keeper : Wire_work.schedule_row =
+let mk_schedule ~id ~name ~keeper : Wire_schedules.schedule_row =
   {
     schedule_instance_id = id;
     schedule_id = name;
-    status = Wire_work.Sched_scheduled;
+    status = Wire_schedules.Sched_scheduled;
     source = "toml";
     due_at_unix = 1700003600.0;
     next_due_at_unix = Some 1700007200.0;
@@ -195,7 +195,7 @@ let mk_schedule ~id ~name ~keeper : Wire_work.schedule_row =
     payload_keeper_name = Some keeper;
     payload_summary = Some ("Check health for " ^ name);
     last_wake_unix = Some 1700000000.0;
-    last_disposition = Wire_work.Wake_succeeded;
+    last_disposition = Wire_schedules.Wake_succeeded;
     observation = None;
   }
 
@@ -341,7 +341,7 @@ let populated_model ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_en)
     |> Fleet_store.apply_keepers ~observed_at:t0 keepers
     |> Fleet_store.apply_chat_history ~observed_at:t0 ~keeper:"alpha" chat_page
   in
-  let asks : Wire_work.ask_row list =
+  let asks : Wire_approvals.ask_row list =
     if not with_attention then []
     else
       [
@@ -356,7 +356,7 @@ let populated_model ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_en)
                 question_id = "q-1";
                 header = "Plan A";
                 prompt = "Approve plan A?";
-                mode = Wire_work.Ask_single;
+                mode = Wire_approvals.Ask_single;
                 allow_free_text = false;
                 free_text_hint = None;
                 choices =
@@ -366,7 +366,7 @@ let populated_model ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_en)
                   ];
               };
             ];
-          resolution = Wire_work.Ask_open;
+          resolution = Wire_approvals.Ask_open;
         };
         {
           ask_id = "ask-2";
@@ -379,7 +379,7 @@ let populated_model ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_en)
                 question_id = "q-2";
                 header = "Plan B";
                 prompt = "Approve plan B?";
-                mode = Wire_work.Ask_single;
+                mode = Wire_approvals.Ask_single;
                 allow_free_text = false;
                 free_text_hint = None;
                 choices =
@@ -389,11 +389,11 @@ let populated_model ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_en)
                   ];
               };
             ];
-          resolution = Wire_work.Ask_open;
+          resolution = Wire_approvals.Ask_open;
         };
       ]
   in
-  let tool_approvals : Wire_work.held_tool_approval list =
+  let tool_approvals : Wire_approvals.held_tool_approval list =
     if not with_attention then []
     else
       [
@@ -410,7 +410,7 @@ let populated_model ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_en)
         };
       ]
   in
-  let gate_pending : Wire_work.gate_pending list =
+  let gate_pending : Wire_gate.gate_pending list =
     if not with_attention then []
     else
       [
@@ -426,12 +426,12 @@ let populated_model ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_en)
   in
   let goals =
     [
-      mk_goal ~id:"goal-1" ~title:"Harden TUI Matrix" ~phase:Wire_work.Executing;
+      mk_goal ~id:"goal-1" ~title:"Harden TUI Matrix" ~phase:Wire_goals.Executing;
       mk_goal ~id:"goal-2" ~title:"Confirm Deployment"
-        ~phase:Wire_work.Awaiting_confirmation;
+        ~phase:Wire_goals.Awaiting_confirmation;
       mk_goal ~id:"goal-3" ~title:"Paused Migration"
-        ~phase:(Wire_work.Paused Wire_work.Resume_executing);
-      mk_goal ~id:"goal-4" ~title:"Shipped Cleanup" ~phase:Wire_work.Completed;
+        ~phase:(Wire_goals.Paused Wire_goals.Resume_executing);
+      mk_goal ~id:"goal-4" ~title:"Shipped Cleanup" ~phase:Wire_goals.Completed;
     ]
   in
   let tasks =
@@ -454,9 +454,9 @@ let populated_model ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_en)
       mk_schedule ~id:"sched-2" ~name:"hourly-sync" ~keeper:"beta";
     ]
   in
-  let candle_ledger : Wire_work.candle_ledger =
+  let candle_ledger : Wire_candle.candle_ledger =
     {
-      ledger_state = Wire_work.Ledger_present;
+      ledger_state = Wire_candle.Ledger_present;
       total_events = 2;
       balance_error = None;
       policy_configuration = "default";
@@ -2076,15 +2076,15 @@ let test_removed_pipeline_goal_requires_selection () =
     fst (Update.step ~now:t0 m (Msg.Http_reply { epoch = m.epoch; reply }))
   in
   let selected (m : Model.t) =
-    Option.map (fun (g : Wire_work.goal) -> g.id) (Work_store.selected_goal m.work)
+    Option.map (fun (g : Wire_goals.goal) -> g.id) (Work_store.selected_goal m.work)
   in
   let posts m =
     let _, cmds = step m (char_key "a") in
     Cmd.flatten cmds
     |> List.filter_map (function Cmd.Http_post { req; _ } -> Some req | _ -> None)
   in
-  let a = mk_goal ~id:"a" ~title:"First Goal" ~phase:Wire_work.Executing in
-  let b = mk_goal ~id:"b" ~title:"Remaining Goal" ~phase:Wire_work.Executing in
+  let a = mk_goal ~id:"a" ~title:"First Goal" ~phase:Wire_goals.Executing in
+  let b = mk_goal ~id:"b" ~title:"Remaining Goal" ~phase:Wire_goals.Executing in
   let original = receive model [a; b] in
   Alcotest.(check (option string)) "first Goal selected" (Some a.id) (selected original);
   let removed = receive original [b] in
@@ -2113,7 +2113,7 @@ let test_removed_pipeline_goal_requires_selection () =
   let reselected, _ = step removed (mk_key Keymap.Input.Down) in
   Alcotest.(check (option string)) "Down selects the remaining Goal" (Some b.id) (selected reselected);
   match posts reselected with
-  | [Cmd.Post_goal_transition { goal_id; action = Wire_work.Request_complete; _ }] ->
+  | [Cmd.Post_goal_transition { goal_id; action = Wire_goals.Request_complete; _ }] ->
       Alcotest.(check string) "a targets the explicitly selected Goal" b.id goal_id
   | _ -> Alcotest.fail "expected one Goal completion request"
 
@@ -2176,7 +2176,7 @@ let test_journeys_tab_multipane_dives_safety () =
     in
     let goals =
       List.map
-        (fun (g : Wire_work.goal) ->
+        (fun (g : Wire_goals.goal) ->
           if String.equal g.id "goal-3" then { g with procedure = long_proc }
           else g)
         (Work_store.goals base.work)
@@ -2210,7 +2210,7 @@ let test_journeys_tab_multipane_dives_safety () =
   let m_ts =
     (* The schedule list reads [schedule_page]. While that page is unread, a
        tab change starts its read and the rows are empty. *)
-    let schedule_page : Wire_work.schedule_page =
+    let schedule_page : Wire_schedules.schedule_page =
       { rows = Work_store.schedules_list base.work; next_cursor = None;
         total = None; active = None; due = None; delivered = None;
         dispatch_failed = None }
@@ -2239,12 +2239,12 @@ let test_journeys_tab_multipane_dives_safety () =
     in
     let asks =
       List.map
-        (fun (a : Wire_work.ask_row) -> { a with context = Some long_ctx })
+        (fun (a : Wire_approvals.ask_row) -> { a with context = Some long_ctx })
         (Work_store.asks_list base.work)
     in
     let tool_approvals =
       List.map
-        (fun (ta : Wire_work.held_tool_approval) ->
+        (fun (ta : Wire_approvals.held_tool_approval) ->
           { ta with question = long_ctx })
         (Work_store.tool_approvals_list base.work)
     in
@@ -2256,7 +2256,7 @@ let test_journeys_tab_multipane_dives_safety () =
     in
     let gates =
       List.map
-        (fun (g : Wire_work.gate_pending) ->
+        (fun (g : Wire_gate.gate_pending) ->
           { g with input_preview = Some long_gate_json })
         (Work_store.gate_pending_list base.work)
     in
@@ -2763,7 +2763,7 @@ let test_journeys_tab_multipane_dives_safety () =
     in
     let goals =
       List.map
-        (fun (g : Wire_work.goal) -> { g with procedure = long_proc })
+        (fun (g : Wire_goals.goal) -> { g with procedure = long_proc })
         (Work_store.goals m0.work)
     in
     {
@@ -3266,7 +3266,7 @@ let test_journeys_tab_multipane_dives_safety () =
              {
                req =
                  Cmd.Post_ask_answer
-                   { answers = [ (_, Wire_work.Ask_skipped) ]; _ };
+                   { answers = [ (_, Wire_approvals.Ask_skipped) ]; _ };
                _;
              } ->
              true
@@ -5004,14 +5004,14 @@ let test_pillar2_scroll_bounds_all_surfaces () =
           with
           status =
             if i mod 2 = 0 then
-              Wire_work.Done
+              Wire_tasks.Done
                 {
                   assignee = "alpha";
                   completed_at = "2026-11-22T02:00:00Z";
                   notes = None;
                 }
             else
-              Wire_work.Cancelled
+              Wire_tasks.Cancelled
                 {
                   cancelled_by = "alpha";
                   cancelled_at = "2026-11-22T02:00:00Z";
@@ -5289,7 +5289,7 @@ let test_pillar2_scroll_bounds_all_surfaces () =
   let long_pipe_goal =
     {
       (mk_goal ~id:"goal-1" ~title:"Long Pipeline Goal"
-         ~phase:Wire_work.Executing)
+         ~phase:Wire_goals.Executing)
       with
       measure =
         (List.init 35 (fun i -> Printf.sprintf "- Measure requirement %02d" i)
@@ -5298,18 +5298,18 @@ let test_pillar2_scroll_bounds_all_surfaces () =
       procedure = "Verify bottom sentinel";
     }
   in
-  let rejected_contract_verif : Wire_work.verification_request =
+  let rejected_contract_verif : Wire_verification.verification_request =
     {
       (mk_verif ~req_id:"verif-1" ~task_id:"task-1" ~title:"Contract Check")
       with
       completion_contract =
         List.init 18 (fun i -> Printf.sprintf "CONTRACT_ITEM_%02d" i);
       required_artifacts = [ "art-1.log"; "art-2.log" ];
-      submitted_evidence = Wire_work.Submitted [ "ev-1.log" ];
+      submitted_evidence = Wire_verification.Submitted [ "ev-1.log" ];
       review_observation =
         Some
           {
-            state = Wire_work.Review_rejected;
+            state = Wire_verification.Review_rejected;
             actor = "verifier";
             detail = "Missing required contract items";
           };
@@ -5431,14 +5431,14 @@ let test_pillar2_scroll_bounds_all_surfaces () =
                     (List.init 35 (fun i -> Printf.sprintf "- Ask line %02d" i)
                      |> String.concat "\n")
                     ^ "\n- ASK_BOTTOM_34";
-                  mode = Wire_work.Ask_single;
+                  mode = Wire_approvals.Ask_single;
                   allow_free_text = false;
                   free_text_hint = None;
                   choices =
                     [ { choice_id = "ok"; label = "OK"; description = None } ];
                 };
               ];
-            resolution = Wire_work.Ask_open;
+            resolution = Wire_approvals.Ask_open;
           }));
   assert_scroll_exact ~label:"Work > Inbox pane 1 (Payload_goal_confirmation)"
     ~get_off:(fun m -> m.work.detail_scroll_offset)
@@ -5446,7 +5446,7 @@ let test_pillar2_scroll_bounds_all_surfaces () =
        (Attention.Payload_goal_confirmation
           {
             (mk_goal ~id:"goal-conf" ~title:"Confirm Me"
-               ~phase:Wire_work.Awaiting_confirmation)
+               ~phase:Wire_goals.Awaiting_confirmation)
             with
             measure = "Measure";
             procedure =
@@ -5595,7 +5595,7 @@ let test_pillar2_scroll_bounds_all_surfaces () =
                ^ "\n- TD_DESC_39");
         })
   in
-  let dive_verif : Wire_work.verification_request =
+  let dive_verif : Wire_verification.verification_request =
     {
       (mk_verif ~req_id:"verif-1" ~task_id:"task-01" ~title:"GD_TASK_00")
       with
@@ -5603,11 +5603,11 @@ let test_pillar2_scroll_bounds_all_surfaces () =
         List.init 25 (fun i -> Printf.sprintf "VD_CONTRACT_%02d" i);
       required_artifacts =
         List.init 15 (fun i -> Printf.sprintf "vd-art-%02d.log" i);
-      submitted_evidence = Wire_work.Submitted [ "vd-art-00.log" ];
+      submitted_evidence = Wire_verification.Submitted [ "vd-art-00.log" ];
       review_observation =
         Some
           {
-            state = Wire_work.Review_rejected;
+            state = Wire_verification.Review_rejected;
             actor = "verifier";
             detail = "Missing artifacts";
           };
@@ -6832,7 +6832,7 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
     "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
   in
   (* 2. Surface 2: Work_harness valid vs invalid notes_hash pre-seeding & Verification_inspector 4 tabs *)
-  let hh_snap : Wire_work.harness_health =
+  let hh_snap : Wire_verification.harness_health =
     {
       generated_at = 1795254000.0;
       scope_note = "last 7d";
@@ -6863,7 +6863,7 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
             task_title = "Valid hash verdict";
             agent_name = "alpha";
             gate = "completion";
-            decision = Wire_work.Harness_reject;
+            decision = Wire_verification.Harness_reject;
             reason = "";
             evaluator_runtime = "opus";
             fallback_reason = None;
@@ -6875,7 +6875,7 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
             task_title = "Bad hash verdict";
             agent_name = "beta";
             gate = "completion";
-            decision = Wire_work.Harness_reject;
+            decision = Wire_verification.Harness_reject;
             reason = "";
             evaluator_runtime = "opus";
             fallback_reason = None;
@@ -6948,7 +6948,7 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
     (Observed.is_value partial.work.harness_read
      && not (Observed.is_stale partial.work.harness_health)
      && Option.exists
-          (fun (v : Wire_work.harness_health) -> v.unreadable_verdicts_count = 3)
+          (fun (v : Wire_verification.harness_health) -> v.unreadable_verdicts_count = 3)
           (Observed.to_option partial.work.harness_health)
      && Option.is_none (Work_store.selected_harness_verdict partial.work));
   let mismatch =
@@ -6986,9 +6986,9 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
           base.work;
     }
   in
-  let sample : Wire_work.verification_rocq =
+  let sample : Wire_verification.verification_rocq =
     { updated_at = "2026-12-01T10:00:00Z";
-      rocq = Wire_work.Rocq.Unavailable NO_REGISTRY } in
+      rocq = Wire_verification.Rocq.Unavailable NO_REGISTRY } in
   let m_vdive = { m_vdive with work =
       Work_store.apply_verification_rocq ~observed_at:t0 sample m_vdive.work } in
   let m_vd_sum, summary = step m_vdive (char_key "v") in
@@ -7024,7 +7024,7 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
   let third = requested refresh in
   Alcotest.(check bool) "each new read owns a distinct generation" true
     (first < second && second < third);
-  let module R = Wire_work.Rocq in
+  let module R = Wire_verification.Rocq in
   let suite : R.suite =
     Rocq_registry.of_fields ~name:"demo" ~namespace:"Demo" ~proof:"proofs/demo/Demo.v"
       ~extraction:"lib/demo/demo_laws" ~listed:1 |> Result.get_ok
@@ -8135,11 +8135,11 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
 
 (* ---------- 8. Dedicated Ask Answer Modal & Unified Keymap Consistency ---------- *)
 
-let mk_ask_choice ?description choice_id label : Wire_work.ask_choice =
+let mk_ask_choice ?description choice_id label : Wire_approvals.ask_choice =
   { choice_id; label; description }
 
 let mk_single_ask ?(ask_id = "ask-single-1") ?(keeper = "alpha")
-    ?(allow_free_text = true) () : Wire_work.ask_row =
+    ?(allow_free_text = true) () : Wire_approvals.ask_row =
   {
     ask_id;
     keeper;
@@ -8151,7 +8151,7 @@ let mk_single_ask ?(ask_id = "ask-single-1") ?(keeper = "alpha")
           question_id = "q-deploy";
           header = "Deployment";
           prompt = "Which rollout path should we use?";
-          mode = Wire_work.Ask_single;
+          mode = Wire_approvals.Ask_single;
           allow_free_text;
           free_text_hint = Some "Custom rollout notes";
           choices =
@@ -8164,10 +8164,10 @@ let mk_single_ask ?(ask_id = "ask-single-1") ?(keeper = "alpha")
             ];
         };
       ];
-    resolution = Wire_work.Ask_open;
+    resolution = Wire_approvals.Ask_open;
   }
 
-let mk_multi_question_ask () : Wire_work.ask_row =
+let mk_multi_question_ask () : Wire_approvals.ask_row =
   {
     ask_id = "ask-multi-q";
     keeper = "alpha";
@@ -8179,7 +8179,7 @@ let mk_multi_question_ask () : Wire_work.ask_row =
           question_id = "q1";
           header = "Environment";
           prompt = "Target environment?";
-          mode = Wire_work.Ask_single;
+          mode = Wire_approvals.Ask_single;
           allow_free_text = false;
           free_text_hint = None;
           choices =
@@ -8192,7 +8192,7 @@ let mk_multi_question_ask () : Wire_work.ask_row =
           question_id = "q2";
           header = "Checks";
           prompt = "Select verification gates (multi-select or custom note):";
-          mode = Wire_work.Ask_multi;
+          mode = Wire_approvals.Ask_multi;
           allow_free_text = true;
           free_text_hint = Some "Enter custom verification notes";
           choices =
@@ -8206,16 +8206,16 @@ let mk_multi_question_ask () : Wire_work.ask_row =
           question_id = "q3";
           header = "Notes";
           prompt = "Optional release note?";
-          mode = Wire_work.Ask_single;
+          mode = Wire_approvals.Ask_single;
           allow_free_text = true;
           free_text_hint = None;
           choices = [ mk_ask_choice "auto" "Auto-generate" ];
         };
       ];
-    resolution = Wire_work.Ask_open;
+    resolution = Wire_approvals.Ask_open;
   }
 
-let mk_many_choice_ask () : Wire_work.ask_row =
+let mk_many_choice_ask () : Wire_approvals.ask_row =
   {
     ask_id = "ask-many";
     keeper = "alpha";
@@ -8227,7 +8227,7 @@ let mk_many_choice_ask () : Wire_work.ask_row =
           question_id = "q-many";
           header = "Select Region";
           prompt = "Pick one of 8 target regions:";
-          mode = Wire_work.Ask_single;
+          mode = Wire_approvals.Ask_single;
           allow_free_text = false;
           free_text_hint = None;
           choices =
@@ -8237,7 +8237,7 @@ let mk_many_choice_ask () : Wire_work.ask_row =
                   (Printf.sprintf "Region %d" (i + 1)));
         };
       ];
-    resolution = Wire_work.Ask_open;
+    resolution = Wire_approvals.Ask_open;
   }
 
 let find_ask_post cmds =
@@ -8341,7 +8341,7 @@ let test_part1_ask_modal_and_honest_surfaces () =
   | Some (_, ask_id, answers) ->
       Alcotest.(check string) "single ask_id" "ask-single-1" ask_id;
       Alcotest.(check bool) "choice #2 (full) submitted" true
-        (answers = [ ("q-deploy", Wire_work.Ask_chose [ "full" ]) ])
+        (answers = [ ("q-deploy", Wire_approvals.Ask_chose [ "full" ]) ])
   | None -> Alcotest.fail "expected Post_ask_answer on Enter after quick-pick");
   Alcotest.(check bool) "Ask marked in-flight after modal submit" true
     (Attention.is_in_flight ~id:"ask:ask-single-1" m_sub1.attention);
@@ -8464,9 +8464,9 @@ let test_part1_ask_modal_and_honest_surfaces () =
       Alcotest.(check bool) "exact answers payload" true
         (answers
          = [
-             ("q1", Wire_work.Ask_chose [ "staging" ]);
-             ("q2", Wire_work.Ask_chose [ "lint"; "smoke" ]);
-             ("q3", Wire_work.Ask_wrote "한글780");
+             ("q1", Wire_approvals.Ask_chose [ "staging" ]);
+             ("q2", Wire_approvals.Ask_chose [ "lint"; "smoke" ]);
+             ("q3", Wire_approvals.Ask_wrote "한글780");
            ])
   | None -> Alcotest.fail "expected Post_ask_answer with all 3 answers");
   Alcotest.(check bool) "Multi-q submit sets submitting=true keeping modal open"
@@ -8505,9 +8505,9 @@ let test_part1_ask_modal_and_honest_surfaces () =
             | Ok ans ->
                 ans
                 = [
-                    ("q1", Wire_work.Ask_chose [ "staging" ]);
-                    ("q2", Wire_work.Ask_chose [ "lint"; "smoke" ]);
-                    ("q3", Wire_work.Ask_wrote "한글780");
+                    ("q1", Wire_approvals.Ask_chose [ "staging" ]);
+                    ("q2", Wire_approvals.Ask_chose [ "lint"; "smoke" ]);
+                    ("q3", Wire_approvals.Ask_wrote "한글780");
                   ]
             | Error _ -> false)
      | None -> false);
@@ -8572,7 +8572,7 @@ let test_part1_ask_modal_and_honest_surfaces () =
       Alcotest.(check int) "N skips all 3 questions" 3 (List.length answers);
       Alcotest.(check bool) "all answers are Ask_skipped" true
         (List.for_all
-           (fun (_, r) -> r = Wire_work.Ask_skipped)
+           (fun (_, r) -> r = Wire_approvals.Ask_skipped)
            answers)
   | None -> Alcotest.fail "expected Post_ask_answer skipping all questions");
   Alcotest.(check bool) "N marks ask in-flight" true
@@ -8612,7 +8612,7 @@ let test_part1_ask_modal_and_honest_surfaces () =
   Alcotest.(check bool) "'g' is NOT in Model.ask_choice_letters" false
     (String.contains Model.ask_choice_letters 'g');
   let n_letters = String.length Model.ask_choice_letters in
-  let full_alpha_ask : Wire_work.ask_row =
+  let full_alpha_ask : Wire_approvals.ask_row =
     {
       ask_id = "ask-all-letters";
       keeper = "alpha";
@@ -8624,7 +8624,7 @@ let test_part1_ask_modal_and_honest_surfaces () =
             question_id = "q-alpha";
             header = "All Hotkeys";
             prompt = "Pick any choice by its advertised hotkey letter:";
-            mode = Wire_work.Ask_single;
+            mode = Wire_approvals.Ask_single;
             allow_free_text = false;
             free_text_hint = None;
             choices =
@@ -8634,7 +8634,7 @@ let test_part1_ask_modal_and_honest_surfaces () =
                     (Printf.sprintf "Choice %02d" i));
           };
         ];
-      resolution = Wire_work.Ask_open;
+      resolution = Wire_approvals.Ask_open;
     }
   in
   let m_alpha0 = m_with_asks [ full_alpha_ask ] in
@@ -8677,7 +8677,7 @@ let test_part1_ask_modal_and_honest_surfaces () =
   match find_ask_post cmds_c7 with
   | Some (_, _, answers) ->
       Alcotest.(check bool) "choice #7 (r-7) reachable and submitted" true
-        (answers = [ ("q-many", Wire_work.Ask_chose [ "r-7" ]) ])
+        (answers = [ ("q-many", Wire_approvals.Ask_chose [ "r-7" ]) ])
   | None -> Alcotest.fail "expected Post_ask_answer for choice #7"
 
 let test_part2_keymap_consistency_spatial_overlays_and_safe_space () =

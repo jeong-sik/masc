@@ -28,7 +28,7 @@ let key ?(ctrl = false) ?(alt = false) ?(shift = false) k :
 
 let char_key ?ctrl ?alt ?shift s = key ?ctrl ?alt ?shift (Keymap.Input.Char s)
 
-let awaiting_coverage : Wire_work.verification_coverage =
+let awaiting_coverage : Wire_verification.verification_coverage =
   { backlog_issue = None; awaiting_unresolved_total = Some 0;
     unreadable_total = Some 0; truncated = false }
 
@@ -93,7 +93,7 @@ let sample_health ?(instance = "inst-2") () : Wire_common.server_health =
     auth_methods = Rbac.default_auth_methods;
   }
 
-let sample_ask ?(id = "ask-1") ?(keeper = "alpha") () : Wire_work.ask_row =
+let sample_ask ?(id = "ask-1") ?(keeper = "alpha") () : Wire_approvals.ask_row =
   {
     ask_id = id;
     keeper;
@@ -105,7 +105,7 @@ let sample_ask ?(id = "ask-1") ?(keeper = "alpha") () : Wire_work.ask_row =
           question_id = "q1";
           header = "Lane";
           prompt = "Which lane?";
-          mode = Wire_work.Ask_single;
+          mode = Wire_approvals.Ask_single;
           allow_free_text = false;
           free_text_hint = None;
           choices =
@@ -115,11 +115,11 @@ let sample_ask ?(id = "ask-1") ?(keeper = "alpha") () : Wire_work.ask_row =
             ];
         };
       ];
-    resolution = Wire_work.Ask_open;
+    resolution = Wire_approvals.Ask_open;
   }
 
 let sample_tool_approval ?(id = "ap-1") ?(keeper = "alpha") () :
-    Wire_work.held_tool_approval =
+    Wire_approvals.held_tool_approval =
   {
     approval_id = id;
     tool_call_id = "tc-1";
@@ -132,8 +132,8 @@ let sample_tool_approval ?(id = "ap-1") ?(keeper = "alpha") () :
     timeout_sec = Some 300.0;
   }
 
-let sample_goal ?(id = "g-1") ?(phase = Wire_work.Awaiting_confirmation) () :
-    Wire_work.goal =
+let sample_goal ?(id = "g-1") ?(phase = Wire_goals.Awaiting_confirmation) () :
+    Wire_goals.goal =
   {
     id;
     title = "Ship M2 Store";
@@ -143,7 +143,7 @@ let sample_goal ?(id = "g-1") ?(phase = Wire_work.Awaiting_confirmation) () :
     measure = "All Alcotests pass";
     procedure = "Run dune exec";
     criterion_revision = Some "rev-1";
-    criterion_verdict = Wire_work.Criterion_valid;
+    criterion_verdict = Wire_goals.Criterion_valid;
     last_review_note = None;
     last_review_at = None;
     created_at = None;
@@ -537,7 +537,7 @@ let test_three_channel_separation () =
       (function
         | Cmd.Http_post { req; _ } ->
             String.equal (Cmd.post_request_path req)
-              Wire_work.keeper_tool_approval_path
+              Wire_approvals.keeper_tool_approval_path
         | Cmd.Batch _
         | Cmd.Http_get _
         | Cmd.Http_put _ | Cmd.Http_delete _
@@ -571,7 +571,7 @@ let test_three_channel_separation () =
       (function
         | Cmd.Http_post { req; _ } ->
             String.equal (Cmd.post_request_path req)
-              Wire_work.keeper_ask_answer_path
+              Wire_approvals.keeper_ask_answer_path
         | Cmd.Batch _
         | Cmd.Http_get _
         | Cmd.Http_put _ | Cmd.Http_delete _
@@ -649,7 +649,7 @@ let test_three_channel_separation () =
               keeper = "alpha";
               approval_id = "ap-1";
               attention_id = "tool:ap-1";
-              decision = Wire_work.Tool_approve;
+              decision = Wire_approvals.Tool_approve;
               result;
             };
       }
@@ -681,7 +681,7 @@ let test_three_channel_separation () =
   let pending = review_refused 503 "tool_approval_review_pending" in
   Alcotest.(check bool) "unverified and unauthorized are distinct" false (String.equal denied pending);
   let m_unclaimed, cmds_unclaimed =
-    Update.step ~now:t2 m12 (tool_reply Wire_work.Tool_approval_no_waiting_call)
+    Update.step ~now:t2 m12 (tool_reply Wire_approvals.Tool_approval_no_waiting_call)
   in
   Alcotest.(check bool) "an approval no call took is no longer in flight" false
     (Attention.is_in_flight ~id:"tool:ap-1" m_unclaimed.attention);
@@ -697,14 +697,14 @@ let test_three_channel_separation () =
          | _ -> false)
        cmds_unclaimed);
   let m_settled, _ =
-    Update.step ~now:t2 m12 (tool_reply Wire_work.Tool_approval_settled)
+    Update.step ~now:t2 m12 (tool_reply Wire_approvals.Tool_approval_settled)
   in
   Alcotest.(check int) "a settled approval resolves the item" 1
     (Attention.count m_settled.attention);
   Alcotest.(check int) "a settled approval records the decision" 2
     (List.length m_settled.work.recent_decisions_24h);
   let m_remembered, _ =
-    Update.step ~now:t2 m12 (tool_reply Wire_work.Tool_approval_remembered)
+    Update.step ~now:t2 m12 (tool_reply Wire_approvals.Tool_approval_remembered)
   in
   Alcotest.(check int) "a remembered approval resolves the item" 1
     (Attention.count m_remembered.attention);
@@ -752,8 +752,8 @@ let test_exact_settlement_releases_last_attention_selection () =
     reply m (Msg.Reply_tool_approvals (Ok rows)) in
   let settle m =
     reply m (Msg.Reply_tool_approval { keeper = "alpha"; approval_id = "A";
-      attention_id = "tool:A"; decision = Wire_work.Tool_approve;
-      result = Ok Wire_work.Tool_approval_settled }) in
+      attention_id = "tool:A"; decision = Wire_approvals.Tool_approve;
+      result = Ok Wire_approvals.Tool_approval_settled }) in
   let approve m =
     let next, cmds = Update.execute_action ~now:t2 m Keymap.Fast_approve_top in
     let ids = List.filter_map (function
@@ -2130,7 +2130,7 @@ let test_verifier_regressions () =
     match cmds with
     | [ Cmd.Http_get { req; _ } ]
       when String.equal (Cmd.get_request_path req)
-             (Wire_work.keeper_asks_path ~include_resolved:false ()) ->
+             (Wire_approvals.keeper_asks_path ~include_resolved:false ()) ->
         ()
     | [ Cmd.Http_get _ ]
     | [
@@ -2402,7 +2402,7 @@ let test_verifier_regressions () =
             reason = None;
             expected_workspace =
               ({ base_path = "/repo"; masc_root = "/repo/.masc" }
-                : Wire_work.expected_workspace);
+                : Wire_common.expected_workspace);
           }));
   let m_goal, _ =
     Update.step ~now:t0 m0
@@ -3443,7 +3443,7 @@ let test_v25_data_pipeline_and_settings_2pane () =
   Alcotest.(check bool) "Pulse fetches the tool series (GraphQL)" true
     (has_path (Tool_usage.path Tool_usage.daily));
   Alcotest.(check bool) "Pulse fetches candle/ledger (GraphQL)" true
-    (has_path (Wire_work.candle_ledger_path ~limit:50 ()));
+    (has_path (Wire_candle.candle_ledger_path ~limit:50 ()));
   (* 3. Sandbox fallback, Candle read failure and runtime metrics denial. *)
   let k_masc =
     {
@@ -4358,7 +4358,7 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
   | Error err -> Alcotest.fail ("Expected Target_keeper_create patch Ok: " ^ err));
 
   (* 2. P0-3 & P0-4: Work Goal/Task/Verification modals & wired Cmds *)
-  let ver1 : Wire_work.verification_request =
+  let ver1 : Wire_verification.verification_request =
     {
       request_id = "ver-100";
       task_id = "task-100";
@@ -4367,42 +4367,42 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
       created_at_unix = None;
       completion_contract = [];
       required_artifacts = [];
-      submitted_evidence = Wire_work.Submitted [];
+      submitted_evidence = Wire_verification.Submitted [];
       evidence_projection_error = None;
       review_observation = None;
     }
   in
-  let task1 : Wire_work.task =
+  let task1 : Wire_tasks.task =
     {
       id = "task-100";
       title = "Task 100";
       description = Some "See https://example.com/pr/100";
       priority = 1;
       status =
-        Wire_work.AwaitingVerification
+        Wire_tasks.AwaitingVerification
           {
             assignee = "alpha";
             started_at = "2026-01-01T00:00:00Z";
             submitted_at = "2026-01-01T01:00:00Z";
             verification_id = "ver-100";
           };
-      goal_link = Wire_work.Linked "goal-100";
+      goal_link = Wire_tasks.Linked "goal-100";
       created_at = None;
       updated_at = None;
       unanswered_rejection = None;
     }
   in
-  let goal_confirm : Wire_work.goal =
+  let goal_confirm : Wire_goals.goal =
     {
       id = "goal-100";
       title = "Ship v2.5";
-      phase = Wire_work.Awaiting_confirmation;
+      phase = Wire_goals.Awaiting_confirmation;
       priority = 1;
       due_date = None;
       measure = "All checks pass";
       procedure = "Verify";
       criterion_revision = Some "rev-7";
-      criterion_verdict = Wire_work.Criterion_valid;
+      criterion_verdict = Wire_goals.Criterion_valid;
       last_review_note = None;
       last_review_at = None;
       created_at = None;
@@ -4410,7 +4410,7 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
       linked_task_count = Observed.known ~observed_at:t0 1;
     }
   in
-  let goal_exec = { goal_confirm with id = "goal-101"; phase = Wire_work.Executing } in
+  let goal_exec = { goal_confirm with id = "goal-101"; phase = Wire_goals.Executing } in
   let ws_id : Wire_common.workspace_identity =
     {
       instance_id = Some "inst-9";
@@ -4462,7 +4462,7 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
                  Cmd.Post_verification_verdict
                    {
                      verification_id = "ver-100";
-                     verdict = Wire_work.Verdict_approve;
+                     verdict = Wire_verification.Verdict_approve;
                      _;
                    };
                _;
@@ -4505,7 +4505,7 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
                  Cmd.Post_verification_verdict
                    {
                      verification_id = "ver-100";
-                     verdict = Wire_work.Verdict_approve;
+                     verdict = Wire_verification.Verdict_approve;
                      _;
                    };
                _;
@@ -4528,7 +4528,7 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
                  Cmd.Post_verification_verdict
                    {
                      verification_id = "ver-100";
-                     verdict = Wire_work.Verdict_reject _;
+                     verdict = Wire_verification.Verdict_reject _;
                      _;
                    };
                _;
@@ -4548,7 +4548,7 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
     "Verification_inspector [h] warns instead of opening empty modal when no harness verdict"
     true
     (Option.is_none m_hov_no_hh.nav.overlay && Option.is_some m_hov_no_hh.toast);
-  let hh_snap_for_task : Wire_work.harness_health =
+  let hh_snap_for_task : Wire_verification.harness_health =
     {
       generated_at = 1795254000.0;
       scope_note = "last 7d";
@@ -4579,7 +4579,7 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
             task_title = "Task 100";
             agent_name = "alpha";
             gate = "completion";
-            decision = Wire_work.Harness_approve;
+            decision = Wire_verification.Harness_approve;
             reason = "";
             evaluator_runtime = "glm";
             fallback_reason = None;
@@ -4735,7 +4735,7 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
                      keeper_name = "alpha";
                      message = "Check the queue";
                      first_due_in_sec = 600;
-                     repeat = Wire_work.Repeat_every { interval_sec = 3600 };
+                     repeat = Wire_schedules.Repeat_every { interval_sec = 3600 };
                    };
                _;
              } ->
@@ -4917,14 +4917,14 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
              true
          | _ -> false)
        cmds_gconf0);
-  let proof_ok : Wire_work.goal_confirmation_proof =
+  let proof_ok : Wire_goals.goal_confirmation_proof =
     {
       goal_id = "goal-100";
       criterion_revision = "rev-7";
       request_id = Some "srv-req-42";
       verification_run_id = Some "srv-run-99";
       inspection_operator_id = "op-admin";
-      state = Wire_work.Proof_proven;
+      state = Wire_goals.Proof_proven;
     }
   in
   let m_gconf_prefilled, _ =
@@ -5013,7 +5013,7 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
              {
                req =
                  Cmd.Post_goal_transition
-                   { goal_id = "goal-101"; action = Wire_work.Request_complete; _ };
+                   { goal_id = "goal-101"; action = Wire_goals.Request_complete; _ };
                _;
              } ->
              true
@@ -5035,7 +5035,7 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
              {
                req =
                  Cmd.Post_goal_transition
-                   { goal_id = "goal-101"; action = Wire_work.Pause; _ };
+                   { goal_id = "goal-101"; action = Wire_goals.Pause; _ };
                _;
              } ->
              true
@@ -6457,11 +6457,11 @@ let test_nav_fix5_keeper_chat_scroll_direction_and_home_bound () =
     (bound - 1) m_home_dn.fleet.chat_scroll_offset
 
 let test_selected_task_uses_filtered_row_order () =
-  let row id title status goal_link : Wire_work.task =
+  let row id title status goal_link : Wire_tasks.task =
     { id; title; status; goal_link; description = None; priority = 1;
       created_at = None; updated_at = None;
       unanswered_rejection = None } in
-  let rows = Wire_work.[
+  let rows = Wire_tasks.[
     row "FIRST" "작업 011" Todo Unlinked;
     row "other" "Task" (InProgress {assignee = "worker"; started_at = ""}) (Linked "g");
     row "job-01" "작업 012" (AwaitingVerification
@@ -6518,14 +6518,14 @@ let test_nav_fix6_work_inbox_filter_and_split_pane_clamping () =
     m_iu.attention.triage_index;
 
   (* 2. Work_store.filtered_tasks unified active/done/sched filters *)
-  let mk_task id status : Wire_work.task =
+  let mk_task id status : Wire_tasks.task =
     {
       id;
       title = "Task " ^ id;
       description = None;
       priority = 1;
       status;
-      goal_link = Wire_work.Unlinked;
+      goal_link = Wire_tasks.Unlinked;
       created_at = None;
       updated_at = None;
       unanswered_rejection = None;
@@ -6533,19 +6533,19 @@ let test_nav_fix6_work_inbox_filter_and_split_pane_clamping () =
   in
   let tasks =
     [
-      mk_task "t-todo" Wire_work.Todo;
+      mk_task "t-todo" Wire_tasks.Todo;
       mk_task "t-prog"
-        (Wire_work.InProgress { assignee = "alpha-1"; started_at = "now" });
+        (Wire_tasks.InProgress { assignee = "alpha-1"; started_at = "now" });
       mk_task "t-done"
-        (Wire_work.Done
+        (Wire_tasks.Done
            { assignee = "alpha-1"; completed_at = "now"; notes = None });
     ]
   in
-  let mk_sched id : Wire_work.schedule_row =
+  let mk_sched id : Wire_schedules.schedule_row =
     {
       schedule_instance_id = "si-" ^ id;
       schedule_id = id;
-      status = Wire_work.Sched_scheduled;
+      status = Wire_schedules.Sched_scheduled;
       source = "keeper.toml";
       due_at_unix = 1_800_000_000.0;
       next_due_at_unix = None;
@@ -6557,7 +6557,7 @@ let test_nav_fix6_work_inbox_filter_and_split_pane_clamping () =
       payload_keeper_name = Some "alpha-1";
       payload_summary = None;
       last_wake_unix = None;
-      last_disposition = Wire_work.Wake_never;
+      last_disposition = Wire_schedules.Wake_never;
       observation = None;
     }
   in
@@ -6611,7 +6611,7 @@ let test_nav_fix6_work_inbox_filter_and_split_pane_clamping () =
   (* 3. Split-pane dead-zone clamping on Tab (Work_pipeline, Runtime_tools_connectors, Knowledge_memory) *)
   let goals5 = List.init 5 (fun i -> sample_goal ~id:(Printf.sprintf "g-%d" i) ()) in
   let verifs2 =
-    List.init 2 (fun i : Wire_work.verification_request ->
+    List.init 2 (fun i : Wire_verification.verification_request ->
         {
           request_id = Printf.sprintf "v-%d" i;
           task_id = Printf.sprintf "t-%d" i;
@@ -6620,7 +6620,7 @@ let test_nav_fix6_work_inbox_filter_and_split_pane_clamping () =
           created_at_unix = None;
           completion_contract = [];
           required_artifacts = [];
-          submitted_evidence = Wire_work.Submitted [];
+          submitted_evidence = Wire_verification.Submitted [];
           evidence_projection_error = None;
           review_observation = None;
         })
@@ -7680,15 +7680,15 @@ let test_p1_work_inbox_ask_approval_sync () =
   in
   let m_local_inbox = local m_inbox in
   Alcotest.(check bool) "local Admin can approve or deny the held tool call" true
-    (decision m_local_inbox "Y" = [ Wire_work.Tool_approve ]
-     && decision m_local_inbox "N" = [ Wire_work.Tool_deny ]);
+    (decision m_local_inbox "Y" = [ Wire_approvals.Tool_approve ]
+     && decision m_local_inbox "N" = [ Wire_approvals.Tool_deny ]);
   let m_local_keepers =
     { m_local_inbox with nav = { m_local_inbox.nav with workspace = Nav.Keepers } }
   in
   Alcotest.(check bool) "local Admin can act on the held tool in the approval strip"
     true
-    (decision m_local_keepers "Y" = [ Wire_work.Tool_approve ]
-     && decision m_local_keepers "N" = [ Wire_work.Tool_deny ]);
+    (decision m_local_keepers "Y" = [ Wire_approvals.Tool_approve ]
+     && decision m_local_keepers "N" = [ Wire_approvals.Tool_deny ]);
   let two_tools =
     Attention.rebuild ~asks:[] ~gate_pending:[] ~goals:[] Attention.empty
       ~tool_approvals:[ sample_tool_approval ~id:"ap-1" ~keeper:"alpha-1" ();
@@ -8047,24 +8047,24 @@ let test_p2_grouped_top_header_row0_restoration () =
 
 let test_p2_schedules_attention_scroll_and_filter_guard () =
   (* 1. Work_tasks_schedules: independent schedules_scroll_offset *)
-  let mk_task i : Wire_work.task =
+  let mk_task i : Wire_tasks.task =
     {
       id = Printf.sprintf "t-%02d" i;
       title = Printf.sprintf "Task %02d" i;
       description = None;
       priority = 1;
-      status = Wire_work.Todo;
-      goal_link = Wire_work.Unlinked;
+      status = Wire_tasks.Todo;
+      goal_link = Wire_tasks.Unlinked;
       created_at = None;
       updated_at = None;
       unanswered_rejection = None;
     }
   in
-  let mk_sched i : Wire_work.schedule_row =
+  let mk_sched i : Wire_schedules.schedule_row =
     {
       schedule_instance_id = Printf.sprintf "si-%02d" i;
       schedule_id = Printf.sprintf "s-%02d" i;
-      status = Wire_work.Sched_scheduled;
+      status = Wire_schedules.Sched_scheduled;
       source = "keeper.toml";
       due_at_unix = 1_800_000_000.0;
       next_due_at_unix = None;
@@ -8076,7 +8076,7 @@ let test_p2_schedules_attention_scroll_and_filter_guard () =
       payload_keeper_name = Some "alpha-1";
       payload_summary = None;
       last_wake_unix = None;
-      last_disposition = Wire_work.Wake_never;
+      last_disposition = Wire_schedules.Wake_never;
       observation = None;
     }
   in
@@ -8148,7 +8148,7 @@ let test_keepers_views_request_active_schedules () =
   let is_active_schedules = function
     | Cmd.Http_get { req = Cmd.Get_schedules { cursor = None } as req; _ } ->
         let path = Cmd.get_request_path req in
-        String.equal path (Wire_work.schedules_path ())
+        String.equal path (Wire_schedules.schedules_path ())
         && String.starts_with ~prefix:"/graphql?query=" path
     | _ -> false
   in
@@ -12499,9 +12499,9 @@ let test_candle_ledger_failures_preserve_only_observed_data () =
     (match first_failure.work.candle_ledger with
      | Observed.Failed { retryable = false; _ } -> true
      | _ -> false);
-  let ledger : Wire_work.candle_ledger =
+  let ledger : Wire_candle.candle_ledger =
     {
-      ledger_state = Wire_work.Ledger_present;
+      ledger_state = Wire_candle.Ledger_present;
       total_events = 12;
       balance_error = None;
       policy_configuration = "default";
@@ -14543,7 +14543,7 @@ let test_a_newer_queue_read_takes_the_queue_between_pages () =
 let test_a_write_refresh_turns_the_slots_it_rereads_stale () =
   let base = Model.initial ~auth_session:Rbac.admin_session () in
   let fresh x = Observed.settle (Observed.answer ~observed_at:t0 x) Observed.unreported in
-  let gate : Wire_work.gate_snapshot =
+  let gate : Wire_gate.gate_snapshot =
     { generated_at = None; pending = []; pending_error = None; retry_meta = [];
       rules = []; rules_error = None; recent_resolved = []; recent_resolved_error = None;
       recent_resolved_partial = false; hitl = None }
@@ -14558,7 +14558,7 @@ let test_a_write_refresh_turns_the_slots_it_rereads_stale () =
             tool_approvals = fresh [];
             gate_pending = fresh [];
             gate_snapshot = fresh gate;
-            planning = fresh ({ goals = []; tasks = [] } : Wire_work.planning_snapshot);
+            planning = fresh ({ goals = []; tasks = [] } : Wire_planning.planning_snapshot);
             planning_goals = fresh [] } }
   in
   let ack m =
@@ -14709,7 +14709,7 @@ let test_a_newer_verification_generation_takes_the_slot () =
   let second, (view, generation) = sent (backlog_notice ~now:t1 first) in
   let snapshot =
     match
-      Wire_work.decode_verification_snapshot
+      Wire_verification.decode_verification_snapshot
         (empty_verification_page ~awaiting_unresolved_total:0)
     with
     | Ok data -> data
@@ -14731,7 +14731,7 @@ let test_a_goals_failure_ends_the_planning_read () =
   let m0 = Model.initial ~auth_session:Rbac.admin_session () in
   let tasks =
     Observed.settle
-      (Observed.answer ~observed_at:t0 ({ goals = []; tasks = [] } : Wire_work.planning_snapshot))
+      (Observed.answer ~observed_at:t0 ({ goals = []; tasks = [] } : Wire_planning.planning_snapshot))
       Observed.unreported
   in
   let read = Cmd.read_of_get ~epoch:m0.epoch ~now:t1 Cmd.Get_planning in
@@ -14763,7 +14763,7 @@ let test_a_goals_failure_ends_the_planning_read () =
 let test_notices_turn_the_slots_they_reread_stale () =
   let m0 = Model.initial ~auth_session:Rbac.admin_session () in
   let fresh x = Observed.settle (Observed.answer ~observed_at:t0 x) Observed.unreported in
-  let gate : Wire_work.gate_snapshot =
+  let gate : Wire_gate.gate_snapshot =
     { generated_at = None; pending = []; pending_error = None; retry_meta = [];
       rules = []; rules_error = None; recent_resolved = []; recent_resolved_error = None;
       recent_resolved_partial = false; hitl = None }
@@ -14776,7 +14776,7 @@ let test_notices_turn_the_slots_they_reread_stale () =
           tool_approvals = fresh [];
           gate_pending = fresh [];
           gate_snapshot = fresh gate;
-          planning = fresh ({ goals = []; tasks = [] } : Wire_work.planning_snapshot);
+          planning = fresh ({ goals = []; tasks = [] } : Wire_planning.planning_snapshot);
           planning_goals = fresh [] } }
   in
   let notice event =
@@ -16226,7 +16226,7 @@ let test_single_slot_dive_error_target_guards () =
 
 let test_ux_batch1_focus_resize_micro_zoom_and_cli_prefs () =
   let t0 = Clock.Mono.of_ns 1_000_000_000L in
-  let mk_approval ~id ~keeper ~tool_name : Wire_work.held_tool_approval =
+  let mk_approval ~id ~keeper ~tool_name : Wire_approvals.held_tool_approval =
     {
       approval_id = id;
       tool_call_id = "tc-" ^ id;
@@ -17039,7 +17039,7 @@ let test_ux_batch2_modals_settings_overlays () =
     (Option.is_none m_wiki_modal.nav.return_overlay);
 
   (* Harness overrule opener initializes modal_edit_cursor and clears return_overlay *)
-  let hh_valid_sample : Wire_work.harness_health =
+  let hh_valid_sample : Wire_verification.harness_health =
     {
       generated_at = 1000.0;
       scope_note = "test";
@@ -17070,7 +17070,7 @@ let test_ux_batch2_modals_settings_overlays () =
             task_title = "Sample";
             agent_name = "alpha";
             gate = "harness";
-            decision = Wire_work.Harness_reject;
+            decision = Wire_verification.Harness_reject;
             reason = "";
             evaluator_runtime = "claude";
             fallback_reason = None;
@@ -17177,7 +17177,7 @@ let test_ux_batch3_work_keepers_chat_mouse () =
 
   (* UX-21: Work_inbox Ask choices use uppercase A..D; lowercase b toggles sidebar;
      sidebar focus blocks Fast_approve_top (Y) / Fast_deny_top (N). *)
-  let sample_ask : Wire_work.ask_row =
+  let sample_ask : Wire_approvals.ask_row =
     {
       ask_id = "ask-1";
       keeper = "alpha-1";
@@ -17189,7 +17189,7 @@ let test_ux_batch3_work_keepers_chat_mouse () =
             question_id = "q-1";
             header = "Confirm";
             prompt = "Proceed?";
-            mode = Wire_work.Ask_single;
+            mode = Wire_approvals.Ask_single;
             allow_free_text = false;
             free_text_hint = None;
             choices =
@@ -17199,10 +17199,10 @@ let test_ux_batch3_work_keepers_chat_mouse () =
               ];
           };
         ];
-      resolution = Wire_work.Ask_open;
+      resolution = Wire_approvals.Ask_open;
     }
   in
-  let sample_apr : Wire_work.held_tool_approval =
+  let sample_apr : Wire_approvals.held_tool_approval =
     {
       approval_id = "apr-1";
       tool_call_id = "tc-1";
@@ -17273,9 +17273,9 @@ let test_ux_batch3_work_keepers_chat_mouse () =
     (List.length cmds_n);
 
   (* UX-22: Work_candle_scorecard has 2 focusable panes and pane 1 scrolls ledger_scroll_offset *)
-  let sample_candle : Wire_work.candle_ledger =
+  let sample_candle : Wire_candle.candle_ledger =
     {
-      ledger_state = Wire_work.Ledger_present;
+      ledger_state = Wire_candle.Ledger_present;
       total_events = 40;
       balance_error = None;
       policy_configuration = "default";
@@ -17305,12 +17305,12 @@ let test_ux_batch3_work_keepers_chat_mouse () =
           };
         ];
       recent_events =
-        List.init 40 (fun i : Wire_work.candle_event ->
+        List.init 40 (fun i : Wire_candle.candle_event ->
             {
               seq = i + 1;
               at_unix = 1700000000.0 +. float_of_int i;
               kind =
-                Wire_work.Candle_granted
+                Wire_candle.Candle_granted
                   {
                     keeper = "alpha-1";
                     amount_milli = 1000;
@@ -17340,14 +17340,14 @@ let test_ux_batch3_work_keepers_chat_mouse () =
 
   (* UX-23: Work_tasks & Work_schedules have 2 focusable panes and pane 1 scrolls detail_scroll_offset *)
   let long_desc = String.concat "\n" (List.init 60 (fun i -> Printf.sprintf "Task line %d" i)) in
-  let sample_task : Wire_work.task =
+  let sample_task : Wire_tasks.task =
     {
       id = "t-1";
       title = "Long Task";
       description = Some long_desc;
       priority = 2;
-      status = Wire_work.Todo;
-      goal_link = Wire_work.Unlinked;
+      status = Wire_tasks.Todo;
+      goal_link = Wire_tasks.Unlinked;
       created_at = Some "2026-11-24T00:00:00Z";
       updated_at = Some "2026-11-24T00:00:00Z";
       unanswered_rejection = None;
@@ -17370,11 +17370,11 @@ let test_ux_batch3_work_keepers_chat_mouse () =
   let m_tasks_sc, _ = step m_tasks_p1 (key Keymap.Input.Down) in
   Alcotest.(check bool) "UX-23 Work_tasks pane 1 scrolls detail_scroll_offset" true
     (m_tasks_sc.work.detail_scroll_offset > 0);
-  let sample_sched : Wire_work.schedule_row =
+  let sample_sched : Wire_schedules.schedule_row =
     {
       schedule_instance_id = "si-1";
       schedule_id = "sc-1";
-      status = Wire_work.Sched_scheduled;
+      status = Wire_schedules.Sched_scheduled;
       source = "keeper";
       due_at_unix = 1700003600.0;
       next_due_at_unix = Some 1700007200.0;
@@ -17386,7 +17386,7 @@ let test_ux_batch3_work_keepers_chat_mouse () =
       payload_keeper_name = Some "alpha-1";
       payload_summary = Some long_desc;
       last_wake_unix = None;
-      last_disposition = Wire_work.Wake_never;
+      last_disposition = Wire_schedules.Wake_never;
       observation = None;
     }
   in
@@ -17408,7 +17408,7 @@ let test_ux_batch3_work_keepers_chat_mouse () =
     (m_scheds_sc.work.detail_scroll_offset > 0);
 
   (* UX-24: Work_pipeline pane 1 [a]/[x] guarded when Verifications list is hidden *)
-  let sample_verif : Wire_work.verification_request =
+  let sample_verif : Wire_verification.verification_request =
     {
       request_id = "v-1";
       task_id = "t-1";
@@ -17417,7 +17417,7 @@ let test_ux_batch3_work_keepers_chat_mouse () =
       created_at_unix = Some 1700000000.0;
       completion_contract = [];
       required_artifacts = [];
-      submitted_evidence = Wire_work.Submitted [];
+      submitted_evidence = Wire_verification.Submitted [];
       evidence_projection_error = None;
       review_observation = None;
     }
@@ -18221,7 +18221,7 @@ let test_freeze_fixes_epoch_locks_micro_inline_and_cut_reply () =
         mods = { ctrl; alt = false; shift = false };
       }
   in
-  let sample_tool_approval : Wire_work.held_tool_approval =
+  let sample_tool_approval : Wire_approvals.held_tool_approval =
     {
       approval_id = "ta-lock-1";
       tool_call_id = "tc-1";
@@ -18234,7 +18234,7 @@ let test_freeze_fixes_epoch_locks_micro_inline_and_cut_reply () =
       timeout_sec = Some 60.0;
     }
   in
-  let sample_ask : Wire_work.ask_row =
+  let sample_ask : Wire_approvals.ask_row =
     {
       ask_id = "ask-lock-1";
       keeper = "alpha";
@@ -18246,14 +18246,14 @@ let test_freeze_fixes_epoch_locks_micro_inline_and_cut_reply () =
             question_id = "q1";
             header = "Confirm";
             prompt = "Proceed?";
-            mode = Wire_work.Ask_single;
+            mode = Wire_approvals.Ask_single;
             allow_free_text = true;
             free_text_hint = None;
             choices =
               [ { choice_id = "yes"; label = "Yes"; description = None } ];
           };
         ];
-      resolution = Wire_work.Ask_open;
+      resolution = Wire_approvals.Ask_open;
     }
   in
   let base_attention =
@@ -18909,7 +18909,7 @@ let test_ux_sweep_12_fixes () =
   in
 
   (* === 1. Pulse Human Attention selection truthfulness (Y/N/J/Enter) === *)
-  let ta0 : Wire_work.held_tool_approval =
+  let ta0 : Wire_approvals.held_tool_approval =
     {
       approval_id = "ta-0";
       tool_call_id = "tc-0";
@@ -18922,7 +18922,7 @@ let test_ux_sweep_12_fixes () =
       timeout_sec = Some 60.0;
     }
   in
-  let ask1 : Wire_work.ask_row =
+  let ask1 : Wire_approvals.ask_row =
     {
       ask_id = "ask-1";
       keeper = "beta";
@@ -18939,26 +18939,26 @@ let test_ux_sweep_12_fixes () =
                 { choice_id = "c1"; label = "Option A"; description = None };
                 { choice_id = "c2"; label = "Option B"; description = None };
               ];
-            mode = Wire_work.Ask_single;
+            mode = Wire_approvals.Ask_single;
             allow_free_text = true;
             free_text_hint = None;
           };
         ];
-      resolution = Wire_work.Ask_open;
+      resolution = Wire_approvals.Ask_open;
     }
   in
-  let goal2 : Wire_work.goal =
+  let goal2 : Wire_goals.goal =
     {
       id = "goal-2";
       title = "Ship feature";
       measure = "Tests pass";
       procedure = "Run dune";
       priority = 1;
-      phase = Wire_work.Awaiting_confirmation;
+      phase = Wire_goals.Awaiting_confirmation;
       due_date = None;
       created_at = Some "2026-01-01T00:00:00Z";
       updated_at = Some "2026-01-02T00:00:00Z";
-      criterion_verdict = Wire_work.Criterion_valid;
+      criterion_verdict = Wire_goals.Criterion_valid;
       criterion_revision = Some "rev-1";
       last_review_note = None;
       last_review_at = None;
@@ -19226,21 +19226,21 @@ let test_ux_sweep_12_fixes () =
   let mk_goal id phase priority updated_at =
     { goal2 with id; title = "Goal " ^ id; phase; priority; updated_at = Some updated_at }
   in
-  let g_exec = mk_goal "g-exec" Wire_work.Executing 2 "2026-01-01T00:00:00Z" in
-  let g_ver = mk_goal "g-ver" Wire_work.Verifying 1 "2026-01-03T00:00:00Z" in
+  let g_exec = mk_goal "g-exec" Wire_goals.Executing 2 "2026-01-01T00:00:00Z" in
+  let g_ver = mk_goal "g-ver" Wire_goals.Verifying 1 "2026-01-03T00:00:00Z" in
   let g_paused =
-    mk_goal "g-paused" (Wire_work.Paused Wire_work.Resume_executing) 3
+    mk_goal "g-paused" (Wire_goals.Paused Wire_goals.Resume_executing) 3
       "2026-01-02T00:00:00Z"
   in
-  let g_done = mk_goal "g-done" Wire_work.Completed 4 "2026-01-04T00:00:00Z" in
+  let g_done = mk_goal "g-done" Wire_goals.Completed 4 "2026-01-04T00:00:00Z" in
   let mk_task id gid status desc =
     {
-      Wire_work.id;
+      Wire_tasks.id;
       title = "Task " ^ id;
       description = Some desc;
       status;
       priority = 1;
-      goal_link = Wire_work.Linked gid;
+      goal_link = Wire_tasks.Linked gid;
       created_at = None;
       updated_at = None;
       unanswered_rejection = None;
@@ -19252,7 +19252,7 @@ let test_ux_sweep_12_fixes () =
   in
   let tk1 =
     mk_task "tk-1" "g-exec"
-      (Wire_work.AwaitingVerification
+      (Wire_tasks.AwaitingVerification
          {
            assignee = "alpha";
            started_at = "2026-01-01T00:00:00Z";
@@ -19263,7 +19263,7 @@ let test_ux_sweep_12_fixes () =
   in
   let tk2 =
     mk_task "tk-2" "g-exec"
-      (Wire_work.Done
+      (Wire_tasks.Done
          {
            assignee = "alpha";
            completed_at = "2026-01-01T02:00:00Z";
@@ -19273,14 +19273,14 @@ let test_ux_sweep_12_fixes () =
   in
   let mk_verif req_id task_id obs =
     {
-      Wire_work.request_id = req_id;
+      Wire_verification.request_id = req_id;
       task_id;
       task_title = "Task " ^ task_id;
       submitted_by = "alpha";
       created_at_unix = Some 1000.0;
       completion_contract = [ "check-1" ];
       required_artifacts = [ "art-1" ];
-      submitted_evidence = Wire_work.Submitted [ "ev-1" ];
+      submitted_evidence = Wire_verification.Submitted [ "ev-1" ];
       evidence_projection_error = None;
       review_observation = obs;
     }
@@ -19290,7 +19290,7 @@ let test_ux_sweep_12_fixes () =
     mk_verif "ver-2" "tk-2"
       (Some
          {
-           Wire_work.state = Wire_work.Review_approved;
+           Wire_verification.state = Wire_verification.Review_approved;
            actor = "verifier";
            detail = "looks good";
          })
@@ -19383,7 +19383,7 @@ let test_ux_sweep_12_fixes () =
   Alcotest.(check bool) "Item 8: Zoomed Goal [h] without harness verdict warns, no empty modal"
     true
     (Option.is_none m_gd_nohh_h.nav.overlay && Option.is_some m_gd_nohh_h.toast);
-  let hh_linked : Wire_work.harness_health =
+  let hh_linked : Wire_verification.harness_health =
     {
       generated_at = 1795254000.0;
       scope_note = "last 7d";
@@ -19414,7 +19414,7 @@ let test_ux_sweep_12_fixes () =
             task_title = "Task tk-1";
             agent_name = "alpha";
             gate = "completion";
-            decision = Wire_work.Harness_approve;
+            decision = Wire_verification.Harness_approve;
             reason = "";
             evaluator_runtime = "glm";
             fallback_reason = None;
@@ -19501,7 +19501,7 @@ let test_ux_sweep_12_fixes () =
                  Cmd.Post_goal_transition
                    {
                      goal_id = "g-paused";
-                     action = Wire_work.Drop;
+                     action = Wire_goals.Drop;
                      note = Some "obsolete";
                      _;
                    };
@@ -19607,7 +19607,7 @@ let test_ux_sweep_12_fixes () =
   (* 9e. Finding #6: Review_failed + AwaitingVerification allows human recovery *)
   let tk_fail =
     mk_task "tk-fail" "g-exec"
-      (Wire_work.AwaitingVerification
+      (Wire_tasks.AwaitingVerification
          {
            assignee = "alpha";
            started_at = "2026-01-01T00:00:00Z";
@@ -19620,7 +19620,7 @@ let test_ux_sweep_12_fixes () =
     mk_verif "ver-fail" "tk-fail"
       (Some
          {
-           Wire_work.state = Wire_work.Review_failed;
+           Wire_verification.state = Wire_verification.Review_failed;
            actor = "verifier";
            detail = "harness crashed";
          })
@@ -19653,7 +19653,7 @@ let test_ux_sweep_12_fixes () =
        cmds_vfail_a);
   let recovered_work =
     Work_store.apply_verifications ~observed_at:t0
-      ~coverage:{ Wire_work.backlog_issue = Some (Wire_work.Backlog_recovered "last durable backlog");
+      ~coverage:{ Wire_verification.backlog_issue = Some (Wire_verification.Backlog_recovered "last durable backlog");
                   awaiting_unresolved_total = Some 3; unreadable_total = Some 1;
                   truncated = false }
       [ v_fail ] m_vfail.work
@@ -19690,21 +19690,21 @@ let test_ux_sweep_12_fixes () =
   let hash_tk2 =
     "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
   in
-  let mk_hv tid h : Wire_work.harness_verdict_row =
+  let mk_hv tid h : Wire_verification.harness_verdict_row =
     {
       timestamp = 1000.0;
       task_id = tid;
       task_title = "Title " ^ tid;
       agent_name = "alpha";
       gate = "harness";
-      decision = Wire_work.Harness_reject;
+      decision = Wire_verification.Harness_reject;
       reason = "";
       evaluator_runtime = "claude";
       fallback_reason = None;
       notes_hash = h;
     }
   in
-  let hh_two : Wire_work.harness_health =
+  let hh_two : Wire_verification.harness_health =
     {
       generated_at = 1000.0;
       scope_note = "test";
@@ -20018,13 +20018,13 @@ let test_ux_sweep_12_fixes () =
   (* Finding #9: Zoomed Task pane 1 PgDn + description=None single-pane Verification *)
   let many_reqs = List.init 30 (fun i -> Printf.sprintf "required-artifact-%02d" i) in
   let v1_big = { v1 with required_artifacts = many_reqs } in
-  let tk_nodesc : Wire_work.task =
+  let tk_nodesc : Wire_tasks.task =
     {
       tk1 with
       id = "tk-nodesc";
       description = None;
       status =
-        Wire_work.AwaitingVerification
+        Wire_tasks.AwaitingVerification
           {
             assignee = "alpha";
             started_at = "2026-01-01T00:00:00Z";
@@ -20112,7 +20112,7 @@ let test_ux_sweep_12_fixes () =
      && m_td_80_ent.nav.zoomed);
 
   (* Round-2 #496 P2: Filtered Work > Inbox Gate_reject submit advances within filtered list *)
-  let g_beta1 : Wire_work.gate_pending =
+  let g_beta1 : Wire_gate.gate_pending =
     {
       id = "gate-b1";
       keeper = "beta";
@@ -20122,7 +20122,7 @@ let test_ux_sweep_12_fixes () =
       phase = "pending";
     }
   in
-  let g_beta2 : Wire_work.gate_pending =
+  let g_beta2 : Wire_gate.gate_pending =
     { g_beta1 with id = "gate-b2"; input_preview = Some "beta cmd 2" }
   in
   let m_inbox_filt =
@@ -20442,7 +20442,7 @@ let test_ux_sweep_12_fixes () =
     (Some "gate:gate-b2")
     (Option.map (fun (e : Attention.entry) -> e.id)
        (Model.fast_approval_strip_item m_f_restored));
-  let gate_snapshot pending : Wire_work.gate_snapshot =
+  let gate_snapshot pending : Wire_gate.gate_snapshot =
     { generated_at = None; pending; pending_error = None; retry_meta = [];
       rules = []; rules_error = None; recent_resolved = [];
       recent_resolved_error = None; recent_resolved_partial = false; hitl = None }
@@ -22551,34 +22551,34 @@ let test_work_and_board_crud_requests_and_guards () =
   (* 1. Keymap SSOT: zero collisions across all scopes with Link_task_goal on 'g' in Screen_context *)
   Alcotest.(check int) "Keymap has zero collisions" 0
     (List.length (Keymap.collisions ()));
-  (* 2. Wire_work MCP 2026-07-28 envelope, goal measure parsing, and strict allowlist encoders *)
-  (match Wire_work.parse_goal_measure_input ~kind:"done_when" ~spec:"All CRUD wired" with
-  | Ok (Wire_work.Measure_done_when { condition = "All CRUD wired" }) -> ()
+  (* 2. MCP 2026-07-28 envelope, goal measure parsing, and strict allowlist encoders *)
+  (match Wire_goals.parse_goal_measure_input ~kind:"done_when" ~spec:"All CRUD wired" with
+  | Ok (Wire_goals.Measure_done_when { condition = "All CRUD wired" }) -> ()
   | _ -> Alcotest.fail "done_when measure parse failed");
-  (match Wire_work.parse_goal_measure_input ~kind:"count" ~spec:"14 files" with
-  | Ok (Wire_work.Measure_count { noun = "files"; total = 14 }) -> ()
+  (match Wire_goals.parse_goal_measure_input ~kind:"count" ~spec:"14 files" with
+  | Ok (Wire_goals.Measure_count { noun = "files"; total = 14 }) -> ()
   | _ -> Alcotest.fail "count measure parse failed");
-  (match Wire_work.parse_goal_measure_input ~kind:"quantity" ~spec:"<= 100 ms" with
-  | Ok (Wire_work.Measure_quantity { unit = "ms"; direction = Wire_work.At_most; target })
+  (match Wire_goals.parse_goal_measure_input ~kind:"quantity" ~spec:"<= 100 ms" with
+  | Ok (Wire_goals.Measure_quantity { unit = "ms"; direction = Wire_goals.At_most; target })
     when Float.equal target 100.0 -> ()
   | _ -> Alcotest.fail "quantity measure parse failed");
   Alcotest.(check bool) "invalid count measure refused" true
-    (Result.is_error (Wire_work.parse_goal_measure_input ~kind:"count" ~spec:"0 files"));
-  let ack raw = Wire_work.decode_mcp_tool_call_ack (Yojson.Safe.from_string raw) in
+    (Result.is_error (Wire_goals.parse_goal_measure_input ~kind:"count" ~spec:"0 files"));
+  let ack raw = Wire_goals.decode_mcp_tool_call_ack (Yojson.Safe.from_string raw) in
   Alcotest.(check bool) "ack accepts a successful call" true
-    (ack {|{"result":{"content":[],"isError":false}}|} = Ok Wire_work.Accepted);
+    (ack {|{"result":{"content":[],"isError":false}}|} = Ok Wire_goals.Accepted);
   Alcotest.(check bool) "tool refusal preserves its reason" true
     (ack {|{"result":{"isError":true,"content":[{"text":"goal closed"}]}}|}
-     = Ok (Wire_work.Refused "goal closed"));
+     = Ok (Wire_goals.Refused "goal closed"));
   Alcotest.(check bool) "RPC refusal preserves its reason" true
     (ack {|{"error":{"code":-32602,"message":"invalid params"}}|}
-     = Ok (Wire_work.Refused "invalid params"));
+     = Ok (Wire_goals.Refused "invalid params"));
   Alcotest.(check bool) "structured refusal preserves its reason" true
     (ack {|{"result":{"structuredContent":{"ok":false,"error":"goal closed"}}}|}
-     = Ok (Wire_work.Refused "goal closed"));
+     = Ok (Wire_goals.Refused "goal closed"));
   Alcotest.(check bool) "malformed response stays a decoding error" true
     (Result.is_error (ack {|{"result":42}|}));
-  let ws : Wire_work.expected_workspace =
+  let ws : Wire_common.expected_workspace =
     { base_path = "/repo"; masc_root = "/repo/.masc" }
   in
   let link_req =
@@ -22596,7 +22596,7 @@ let test_work_and_board_crud_requests_and_guards () =
       {
         id = None;
         title = "Ship TUI CRUD";
-        measure = Some (Wire_work.Measure_done_when { condition = "All routes tested" });
+        measure = Some (Wire_goals.Measure_done_when { condition = "All routes tested" });
         procedure = "Check board:post-1 and test suite";
         priority = Some 2;
         due_date = None;
@@ -22640,27 +22640,27 @@ let test_work_and_board_crud_requests_and_guards () =
       workspace_sha256 = Some "sha-ws";
     }
   in
-  let task_goalless : Wire_work.task =
+  let task_goalless : Wire_tasks.task =
     {
       id = "task-unlinked";
       title = "Unlinked work";
       description = None;
       priority = 2;
-      status = Wire_work.Todo;
-      goal_link = Wire_work.Unlinked;
+      status = Wire_tasks.Todo;
+      goal_link = Wire_tasks.Unlinked;
       created_at = None;
       updated_at = None;
       unanswered_rejection = None;
     }
   in
-  let task_linked : Wire_work.task =
+  let task_linked : Wire_tasks.task =
     {
       id = "task-linked";
       title = "Linked work";
       description = None;
       priority = 2;
-      status = Wire_work.Claimed { assignee = "alpha"; claimed_at = "2026-11-24T00:00:00Z" };
-      goal_link = Wire_work.Linked "g-1";
+      status = Wire_tasks.Claimed { assignee = "alpha"; claimed_at = "2026-11-24T00:00:00Z" };
+      goal_link = Wire_tasks.Linked "g-1";
       created_at = None;
       updated_at = None;
       unanswered_rejection = None;
@@ -22675,7 +22675,7 @@ let test_work_and_board_crud_requests_and_guards () =
       work =
         Work_store.empty
         |> Work_store.apply_planning ~observed_at:t0
-             { goals = [ sample_goal ~id:"g-1" ~phase:Wire_work.Executing () ]; tasks = [ task_goalless; task_linked ] };
+             { goals = [ sample_goal ~id:"g-1" ~phase:Wire_goals.Executing () ]; tasks = [ task_goalless; task_linked ] };
     }
   in
   let set_fields pairs (m : Model.t) =
@@ -22752,7 +22752,7 @@ let test_work_and_board_crud_requests_and_guards () =
                  Cmd.Post_task_transition
                    {
                      task_id = "task-unlinked";
-                     action = Wire_work.Task_start;
+                     action = Wire_tasks.Task_start;
                      _;
                    };
                _;
@@ -22858,7 +22858,7 @@ let test_work_and_board_crud_requests_and_guards () =
                    {
                      id = None;
                      title = "New Goal";
-                     measure = Some (Wire_work.Measure_count { noun = "PRs"; total = 3 });
+                     measure = Some (Wire_goals.Measure_count { noun = "PRs"; total = 3 });
                      procedure = "Verify Stack C PRs";
                      priority = Some 1;
                      _;
@@ -22919,7 +22919,7 @@ let test_work_and_board_crud_requests_and_guards () =
                  Cmd.Post_task_transition
                    {
                      task_id = "task-unlinked";
-                     action = Wire_work.Task_submit_for_verification;
+                     action = Wire_tasks.Task_submit_for_verification;
                      notes = Some "CI green and evidence attached";
                      _;
                    };
@@ -23136,7 +23136,7 @@ let test_keeper_lifecycle_and_addon_crud_requests () =
       {
         declaration_id = "decl-browser";
         ask_id = "ask-addon-1";
-        answers = [ ("q1", Wire_work.Ask_chose [ "c1" ]) ];
+        answers = [ ("q1", Wire_approvals.Ask_chose [ "c1" ]) ];
       }
   in
   Alcotest.(check string) "addon ask-answer path" "/api/v1/lane-addons/ask-answer"
@@ -23380,7 +23380,7 @@ let test_keeper_lifecycle_and_addon_crud_requests () =
             question_id = "q1";
             header = "Profile";
             prompt = "Choose browser profile";
-            mode = Wire_work.Ask_single;
+            mode = Wire_approvals.Ask_single;
             allow_free_text = false;
             free_text_hint = None;
             choices =
@@ -23390,7 +23390,7 @@ let test_keeper_lifecycle_and_addon_crud_requests () =
               ];
           };
         ];
-      resolution = Wire_work.Ask_open;
+      resolution = Wire_approvals.Ask_open;
     }
   in
   let m_addons1, _ =
@@ -23531,7 +23531,7 @@ let test_keeper_lifecycle_and_addon_crud_requests () =
                    {
                      declaration_id = "decl-browser";
                      ask_id = "ask-addon-1";
-                     answers = [ ("q1", Wire_work.Ask_chose [ "default" ]) ];
+                     answers = [ ("q1", Wire_approvals.Ask_chose [ "default" ]) ];
                    };
                _;
              } ->
@@ -24530,7 +24530,7 @@ let test_layer1_input_esc_focus_traps () =
                 Cmd.Post_tool_approval
                   {
                     approval_id = "ap-strip-1";
-                    decision = Wire_work.Tool_deny;
+                    decision = Wire_approvals.Tool_deny;
                     _;
                   };
               _;
@@ -25031,7 +25031,7 @@ let test_layer2_pane_scroll_nav_wayfinding () =
 
   (* #14a: Zoomed Goal Measure/Procedure scrolls via J/K *)
   let long_goal =
-    let base_g = sample_goal ~id:"g-long" ~phase:Wire_work.Executing () in
+    let base_g = sample_goal ~id:"g-long" ~phase:Wire_goals.Executing () in
     let long_txt =
       String.concat "\n\n"
         (List.init 25 (fun i -> Printf.sprintf "Criterion paragraph %02d" i))
@@ -25430,7 +25430,7 @@ let test_keeper_lifecycle_controls_and_guards () =
       workspace_sha256 = Some "sha-ws";
     }
   in
-  let exp_ws : Wire_work.expected_workspace =
+  let exp_ws : Wire_common.expected_workspace =
     { base_path = "/tmp/ws"; masc_root = "/tmp/ws/.masc" }
   in
   let mk_k ~name ~paused ~keepalive_running ~health : Wire_fleet.keeper_summary =
@@ -31438,11 +31438,11 @@ let () =
                 |> fst
               in
               let goals =
-                [ sample_goal (); sample_goal ~id:"executing" ~phase:Wire_work.Executing () ]
+                [ sample_goal (); sample_goal ~id:"executing" ~phase:Wire_goals.Executing () ]
               in
               let check_goals model =
                 Alcotest.(check (list string)) "current Goal identities" ["g-1"; "executing"]
-                  (List.map (fun (goal : Wire_work.goal) -> goal.id)
+                  (List.map (fun (goal : Wire_goals.goal) -> goal.id)
                      (Work_store.goals model.Model.work));
                 Alcotest.(check bool) "Goals remain fresh" false
                   (Observed.is_stale (Work_store.goals_read model.work));
@@ -31476,19 +31476,19 @@ let () =
           Alcotest.test_case "Planning refresh preserves the selected Goal"
             `Quick (fun () ->
               let goal id priority =
-                { (sample_goal ~id ~phase:Wire_work.Executing ()) with priority }
+                { (sample_goal ~id ~phase:Wire_goals.Executing ()) with priority }
               in
               let a, b = goal "a" 1, goal "b" 2 in
-              let task id goal_link status : Wire_work.task =
+              let task id goal_link status : Wire_tasks.task =
                 { id; title = id; description = None; priority = 1; status;
-                  goal_link = Wire_work.Linked goal_link;
+                  goal_link = Wire_tasks.Linked goal_link;
                   created_at = None; updated_at = None;
                   unanswered_rejection = None }
               in
               let done_status =
-                Wire_work.Done { assignee = "alpha"; completed_at = ""; notes = None }
+                Wire_tasks.Done { assignee = "alpha"; completed_at = ""; notes = None }
               in
-              let a_task = task "ta" a.id Wire_work.Todo in
+              let a_task = task "ta" a.id Wire_tasks.Todo in
               let b_task = task "tb" b.id done_status in
               let initial = Model.initial ~auth_session:Rbac.admin_session () in
               let initial =
@@ -31499,7 +31499,7 @@ let () =
                   { goals = [a; b]; tasks = [a_task; b_task] } initial
               in
               let selected work =
-                Option.map (fun (goal : Wire_work.goal) -> goal.id)
+                Option.map (fun (goal : Wire_goals.goal) -> goal.id)
                   (Work_store.selected_goal work)
               in
               Alcotest.(check (option string)) "selection follows observed completion"
@@ -31512,7 +31512,7 @@ let () =
               let changed =
                 Work_store.apply_planning ~observed_at:t0
                   { goals = [a; b]; tasks = [ { a_task with status = done_status };
-                                            { b_task with status = Wire_work.Todo } ] }
+                                            { b_task with status = Wire_tasks.Todo } ] }
                   stale
               in
               Alcotest.(check (option string)) "a new rank preserves the selected identity"
@@ -31548,7 +31548,7 @@ let () =
               let all, all_read = toggle first_pending in
               let awaiting, pending_now = toggle all in
               let snapshot =
-                match Wire_work.decode_verification_snapshot
+                match Wire_verification.decode_verification_snapshot
                         (empty_verification_page ~awaiting_unresolved_total:1) with
                 | Ok data -> data
                 | Error message -> Alcotest.fail message
@@ -31581,7 +31581,7 @@ let () =
                 true (Observed.is_stale result_after_invalidation.work.verifications);
               let failure =
                 { snapshot with coverage = { snapshot.coverage with
-                    backlog_issue = Some (Wire_work.Backlog_unreadable "current backlog unavailable");
+                    backlog_issue = Some (Wire_verification.Backlog_unreadable "current backlog unavailable");
                     unreadable_total = Some 11 } }
               in
               let failed = receive result_after_invalidation next_read (Ok failure) in
@@ -31612,7 +31612,7 @@ let () =
                   server_identity = { m0.server_identity with workspace = Some ws };
                 }
               in
-              let gate_snap : Wire_work.gate_snapshot =
+              let gate_snap : Wire_gate.gate_snapshot =
                 {
                   generated_at = Some "2026-11-24T09:00:00Z";
                   pending_error = None;
@@ -31692,7 +31692,7 @@ let () =
                              Cmd.Post_gate_mode
                                {
                                  external_lane = false;
-                                 mode = Wire_work.Gate_manual;
+                                 mode = Wire_gate.Gate_manual;
                                };
                            _;
                          } ->
@@ -31747,7 +31747,7 @@ let () =
                              Cmd.Post_keeper_tool_approval_mode
                                {
                                  keeper = "alpha";
-                                 mode = Wire_work.Approval_yolo;
+                                 mode = Wire_gate.Approval_yolo;
                                };
                            _;
                          } ->
@@ -35854,29 +35854,29 @@ let () =
             `Quick
             (fun () ->
               let step_k m ev = Update.step ~now:t0 m (Msg.Key_event ev) in
-              let g1 = sample_goal ~id:"w3-g1" ~phase:Wire_work.Executing () in
-              let tk1 : Wire_work.task =
+              let g1 = sample_goal ~id:"w3-g1" ~phase:Wire_goals.Executing () in
+              let tk1 : Wire_tasks.task =
                 {
                   id = "w3-tk1";
                   title = "W3 Task 1";
                   description = Some "Task description line";
                   priority = 1;
                   status =
-                    Wire_work.InProgress
+                    Wire_tasks.InProgress
                       { assignee = "alpha"; started_at = "2026-11-25T10:00:00Z" };
-                  goal_link = Wire_work.Linked "w3-g1";
+                  goal_link = Wire_tasks.Linked "w3-g1";
                   created_at = Some "2026-11-25T09:00:00Z";
                   updated_at = Some "2026-11-25T10:00:00Z";
                   unanswered_rejection = None;
                 }
               in
-              let g2 : Wire_work.goal =
+              let g2 : Wire_goals.goal =
                 { g1 with id = "w3-g2"; title = "Wave 3 Second Goal" }
               in
-              let tk2 : Wire_work.task =
-                { tk1 with id = "w3-t2"; title = "Wave 3 Task 2"; goal_link = Wire_work.Linked "w3-g2" }
+              let tk2 : Wire_tasks.task =
+                { tk1 with id = "w3-t2"; title = "Wave 3 Task 2"; goal_link = Wire_tasks.Linked "w3-g2" }
               in
-              let v1 : Wire_work.verification_request =
+              let v1 : Wire_verification.verification_request =
                 {
                   request_id = "w3-v1";
                   task_id = "w3-t1";
@@ -35885,7 +35885,7 @@ let () =
                   created_at_unix = Some 1700000000.0;
                   completion_contract = [];
                   required_artifacts = [];
-                  submitted_evidence = Wire_work.Submitted [];
+                  submitted_evidence = Wire_verification.Submitted [];
                   evidence_projection_error = None;
                   review_observation = None;
                 }
@@ -35959,7 +35959,7 @@ let () =
                 true
                 (Nav.equal_work_tab m_g2_tk.work.active_tab Nav.Work_tasks
                  && Option.equal String.equal
-                      (Option.map (fun (t : Wire_work.task) -> t.id)
+                      (Option.map (fun (t : Wire_tasks.task) -> t.id)
                          (Work_store.selected_task m_g2_tk.work))
                       (Some "w3-t2"));
               let m_g2_back1, _ = step_k m_g2_tk (key Keymap.Input.Escape) in
@@ -35970,7 +35970,7 @@ let () =
                 (Nav.equal_work_tab m_g2_back2.work.active_tab Nav.Work_pipeline
                  && m_g2_back2.nav.zoomed
                  && Option.equal String.equal
-                      (Option.map (fun (g : Wire_work.goal) -> g.id)
+                      (Option.map (fun (g : Wire_goals.goal) -> g.id)
                          (Work_store.selected_goal m_g2_back2.work))
                       (Some "w3-g2"));
               (* #54821 review: an unlisted goal or task ID never zooms whatever

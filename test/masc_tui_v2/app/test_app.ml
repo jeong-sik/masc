@@ -423,7 +423,7 @@ let check_late_task_frame_loss ~now ~input (model, selection, frame) =
 
 let test_scheduler_work_task_selection () =
   let open Frame_scheduler in
-  let open Masc_tui_protocol.Wire_work in
+  let open Masc_tui_protocol.Wire_planning in let open Masc_tui_protocol.Wire_tasks in
   let module Selection = App.Work_task_presentation in
   let now = Clock.Mono.of_ns 1L in
   let task id = { id; title = id; description = None; priority = 1; status = Todo;
@@ -2561,7 +2561,7 @@ let with_loopback_executor ?stream_capacity ~respond run =
   Fun.protect ~finally:(fun () -> Cmd_executor.shutdown exec) (fun () -> run env#clock bus exec)
 
 let test_rocq_refresh_keeps_the_request_generation () =
-  let module Work = Masc_tui_protocol.Wire_work in
+  let module Wire_verification = Masc_tui_protocol.Wire_verification in
   let first, started = Eio.Promise.create () in
   let wait, release = Eio.Promise.create () in
   let followup, next = Eio.Promise.create () in
@@ -2569,7 +2569,7 @@ let test_rocq_refresh_keeps_the_request_generation () =
   let sent = ref false in
   let respond ~meth ~path =
     Alcotest.(check string) "verification request" "GET" meth;
-    Alcotest.(check string) "query from the protocol" Work.verification_rocq_path path;
+    Alcotest.(check string) "query from the protocol" Wire_verification.verification_rocq_path path;
     (if !sent then (Eio.Promise.resolve next (); Eio.Promise.await waiting)
      else (sent := true; Eio.Promise.resolve started (); Eio.Promise.await wait));
     200, Yojson.Safe.from_string
@@ -2588,7 +2588,7 @@ let test_rocq_refresh_keeps_the_request_generation () =
     | [] -> Eio.Time.sleep clock 0.001; received ()
     | [ Ui_bus.Snapshot (_, Msg.Http_reply {
           reply = Msg.Reply_verification_rocq { generation; result = Ok {
-            rocq = Work.Rocq.Unavailable NO_REGISTRY; _ } }; _ }) ] -> generation
+            rocq = Wire_verification.Rocq.Unavailable NO_REGISTRY; _ } }; _ }) ] -> generation
     | _ -> Alcotest.fail "expected one typed verification observation"
   in
   fetch 1;
@@ -2813,7 +2813,8 @@ let test_tool_series_receipts_share_stream_order () =
     ["all", 1.; "all", 3.; "tool_execute", 2.; "tool_execute", 4.] replies
 
 let test_planning_retains_completed_tasks_across_refresh () =
-  let module W = Masc_tui_protocol.Wire_work in
+  let module Wire_tasks = Masc_tui_protocol.Wire_tasks in
+  let module Wire_goals = Masc_tui_protocol.Wire_goals in
   let first_started, start_first = Eio.Promise.create () in
   let first_released, release_first = Eio.Promise.create () in
   let second_started, start_second = Eio.Promise.create () in
@@ -2872,7 +2873,7 @@ let test_planning_retains_completed_tasks_across_refresh () =
         |> Yojson.Safe.from_string
         |> Pg_norm.wrap_graphql_data )
     end
-    else if String.equal path W.execution_tasks_path then begin
+    else if String.equal path Wire_tasks.execution_tasks_path then begin
       incr execution_calls;
       if !execution_calls = 1 then begin
         Eio.Promise.resolve start_first ();
@@ -2934,10 +2935,10 @@ let test_planning_retains_completed_tasks_across_refresh () =
            | Ui_bus.Stream_gap _ -> ())
   in
   let goals () =
-    Work_store.goals (!model).work |> List.map (fun (goal : W.goal) -> goal.id)
+    Work_store.goals (!model).work |> List.map (fun (goal : Wire_goals.goal) -> goal.id)
   in
   let tasks () =
-    Work_store.tasks (!model).work |> List.map (fun (task : W.task) -> task.id)
+    Work_store.tasks (!model).work |> List.map (fun (task : Wire_tasks.task) -> task.id)
   in
   get ();
   Eio.Promise.await first_started;
@@ -4254,17 +4255,17 @@ let test_exit_line_fd_and_local_tz_offset () =
       App.write_exit_line_fd wr_broken Exit_reason.Quit_key);
   (* Planning enrichment propagates execution?light=true errors (never swallows) *)
   let obs_t0 = Clock.Mono.of_ns 1_000L in
-  let sample_goal : Masc_tui_protocol.Wire_work.goal =
+  let sample_goal : Masc_tui_protocol.Wire_goals.goal =
     {
       id = "g-1";
       title = "Goal";
-      phase = Masc_tui_protocol.Wire_work.Executing;
+      phase = Masc_tui_protocol.Wire_goals.Executing;
       priority = 1;
       due_date = None;
       measure = "3 stack";
       procedure = "test";
       criterion_revision = Some "r1";
-      criterion_verdict = Masc_tui_protocol.Wire_work.Criterion_valid;
+      criterion_verdict = Masc_tui_protocol.Wire_goals.Criterion_valid;
       last_review_note = None;
       last_review_at = None;
       created_at = None;
@@ -4272,7 +4273,7 @@ let test_exit_line_fd_and_local_tz_offset () =
       linked_task_count = Observed.unreported;
     }
   in
-  let empty_snap : Masc_tui_protocol.Wire_work.planning_snapshot =
+  let empty_snap : Masc_tui_protocol.Wire_planning.planning_snapshot =
     { goals = [ sample_goal ]; tasks = [] }
   in
   let mismatch_err =
@@ -4301,14 +4302,14 @@ let test_exit_line_fd_and_local_tz_offset () =
   | Error (Msg.Planning_tasks_failed (Msg.Decode_error "drift")) -> ()
   | Ok _ | Error _ ->
       Alcotest.fail "expected Decode_error propagated from execution tasks");
-  let task_1 : Masc_tui_protocol.Wire_work.task =
+  let task_1 : Masc_tui_protocol.Wire_tasks.task =
     {
       id = "t-1";
       title = "Task 1";
       description = None;
       priority = 1;
-      status = Masc_tui_protocol.Wire_work.Todo;
-      goal_link = Masc_tui_protocol.Wire_work.Linked "g-1";
+      status = Masc_tui_protocol.Wire_tasks.Todo;
+      goal_link = Masc_tui_protocol.Wire_tasks.Linked "g-1";
       created_at = None;
       updated_at = None;
       unanswered_rejection = None;
@@ -4632,7 +4633,7 @@ let test_harness_followup_preserves_undrained_sample () =
   in
   let sampled_tasks (m : Model.t) =
     Work_store.harness_verdicts_list m.work
-    |> List.map (fun (row : Masc_tui_protocol.Wire_work.harness_verdict_row) -> row.task_id)
+    |> List.map (fun (row : Masc_tui_protocol.Wire_verification.harness_verdict_row) -> row.task_id)
   in
   get ();
   Eio.Promise.await first;
@@ -5519,7 +5520,7 @@ let test_timeout_budgets_and_reattach_on_timeout_detail () =
             keeper = "alpha";
             tool_call_id = "tc-1";
             approval_id = "ap-1";
-            decision = Masc_tui_protocol.Wire_work.Tool_approve;
+            decision = Masc_tui_protocol.Wire_approvals.Tool_approve;
             expected_workspace = None;
           } );
       ( "Post_board_vote"

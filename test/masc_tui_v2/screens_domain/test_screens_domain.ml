@@ -207,31 +207,31 @@ let make_rich_model ~lang ~cols ~rows =
     }
   in
   let fleet = Fleet_store.apply_keepers ~observed_at:now_mono [ keeper_a; keeper_b ] m0.fleet in
-  let done_task_1 : Wire_work.task =
+  let done_task_1 : Wire_tasks.task =
     {
       id = "task-1";
       title = "Review PR #54340";
       description = None;
       priority = 1;
       status =
-        Wire_work.Done
+        Wire_tasks.Done
           {
             assignee = "code-reviewer";
             completed_at = "2026-11-21T12:00:00Z";
             notes = None;
           };
-      goal_link = Wire_work.Linked "goal-1";
+      goal_link = Wire_tasks.Linked "goal-1";
       created_at = None;
       updated_at = None;
       unanswered_rejection = None;
     }
   in
-  let done_task_2 : Wire_work.task =
+  let done_task_2 : Wire_tasks.task =
     {
       done_task_1 with
       id = "task-2";
       status =
-        Wire_work.Done
+        Wire_tasks.Done
           {
             assignee = "e-masc-the-leader";
             completed_at = "2026-11-21T13:00:00Z";
@@ -2625,13 +2625,13 @@ let test_wave2_tools_artifacts_board_renders () =
                    question_id = "q-1";
                    header = "Confirmation";
                    prompt = "Confirm?";
-                   mode = Wire_work.Ask_single;
+                   mode = Wire_approvals.Ask_single;
                    allow_free_text = false;
                    free_text_hint = None;
                    choices = [];
                  };
                ];
-             resolution = Wire_work.Ask_open;
+             resolution = Wire_approvals.Ask_open;
            };
          ]
     |> Runtime_store.apply_browser_op_receipt ~observed_at:now_mono

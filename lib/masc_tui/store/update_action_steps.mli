@@ -49,10 +49,10 @@ val step_settings_pane_lr :
   now:Clock.Mono.t -> Model.t -> Keymap.move_dir -> Model.t * Cmd.t list
 
 val goal_action_on_approve :
-  now:Clock.Mono.t -> Model.t -> Wire_work.goal -> Model.t * Cmd.t list
+  now:Clock.Mono.t -> Model.t -> Wire_goals.goal -> Model.t * Cmd.t list
 
 val goal_action_on_stop :
-  now:Clock.Mono.t -> Model.t -> Wire_work.goal -> Model.t * Cmd.t list
+  now:Clock.Mono.t -> Model.t -> Wire_goals.goal -> Model.t * Cmd.t list
 
 val upvote_board_target : now:Clock.Mono.t -> Model.t -> Model.t * Cmd.t list
 

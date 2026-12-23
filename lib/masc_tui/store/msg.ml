@@ -373,30 +373,30 @@ type http_reply =
       modal_submission_id : int option;
       result : (Wire_fleet.keeper_lifecycle_reply, http_error) result;
     }
-  | Reply_planning of (Wire_work.planning_snapshot, planning_failure) result
-  | Reply_planning_goals of Wire_work.goal list
-  | Reply_planning_backlog of Wire_work.task_backlog_counts
+  | Reply_planning of (Wire_planning.planning_snapshot, planning_failure) result
+  | Reply_planning_goals of Wire_goals.goal list
+  | Reply_planning_backlog of Wire_planning.task_backlog_counts
   | Reply_verifications of {
       view : [ `All | `Pending ];
       generation : int;
-      result : (Wire_work.verification_snapshot, http_error) result;
+      result : (Wire_verification.verification_snapshot, http_error) result;
     }
   | Reply_schedules of
-      (Wire_work.schedule_row list * string option, http_error) result
+      (Wire_schedules.schedule_row list * string option, http_error) result
   | Reply_schedule_page of
-      Wire_work.schedule_page_query * (Wire_work.schedule_page, http_error) result
+      Wire_schedules.schedule_page_query * (Wire_schedules.schedule_page, http_error) result
   | Reply_schedule_history of
-      Wire_work.schedule_history_query * (Wire_work.schedule_history, http_error) result
-  | Reply_asks of (Wire_work.ask_row list, http_error) result
+      Wire_schedules.schedule_history_query * (Wire_schedules.schedule_history, http_error) result
+  | Reply_asks of (Wire_approvals.ask_row list, http_error) result
   | Reply_tool_approvals of
-      (Wire_work.held_tool_approval list, http_error) result
+      (Wire_approvals.held_tool_approval list, http_error) result
   | Reply_shop_receipts of { target : Wire_wardrobe.target; generation : int; before_seq : int option; result : (Wire_wardrobe.receipt_page, http_error) result }
   | Reply_memory_scene of Wire_wardrobe.scene_request * (Wire_wardrobe.scene_status, http_error) result
   | Reply_memory_scene_image of Wire_wardrobe.scene_request * string * (Masc_tui_term.Png_decode.rgba_image, http_error) result
   | Reply_machine_screen of
       Wire_machine_stream.subscription * (Masc_tui_term.Png_decode.rgba_image, http_error) result
   | Reply_keeper_items of { target : Wire_wardrobe.target; generation : int; result : (Wire_wardrobe.t, http_error) result }
-  | Reply_candle_ledger of (Wire_work.candle_ledger, http_error) result
+  | Reply_candle_ledger of (Wire_candle.candle_ledger, http_error) result
   | Reply_work_mutation of {
       label : Say.t;
       attention_id : string option;
@@ -409,8 +409,8 @@ type http_reply =
       keeper : string;
       approval_id : string;
       attention_id : string;
-      decision : Wire_work.tool_approval_decision;
-      result : (Wire_work.tool_approval_outcome, http_error) result;
+      decision : Wire_approvals.tool_approval_decision;
+      result : (Wire_approvals.tool_approval_outcome, http_error) result;
     }
   | Reply_board_feed of (Wire_board.board_feed, http_error) result
   | Reply_board_feed_meta of Wire_board.board_feed_meta
@@ -569,7 +569,7 @@ type http_reply =
     }
   | Reply_discord_reply of {
       request : Wire_discord_reply.request;
-      workspace : Wire_work.expected_workspace;
+      workspace : Wire_common.expected_workspace;
       result : (Wire_discord_reply.state, http_error) result;
     }
   | Reply_keeper_operator_note_saved of {
@@ -713,16 +713,16 @@ type http_reply =
       result : (unit, http_error) result;
     }
   | Reply_harness_health_started of Clock.Mono.t
-  | Reply_harness_health of (Wire_work.harness_health, http_error) result
+  | Reply_harness_health of (Wire_verification.harness_health, http_error) result
   | Reply_verification_evidence of {
       verification_id : string;
-      result : (Wire_work.verification_evidence_bundle, http_error) result;
+      result : (Wire_verification.verification_evidence_bundle, http_error) result;
     }
   | Reply_verification_summary of
-      (Wire_work.verification_summary, http_error) result
+      (Wire_verification.verification_summary, http_error) result
   | Reply_verification_rocq of {
       generation : int;
-      result : (Wire_work.verification_rocq, http_error) result;
+      result : (Wire_verification.verification_rocq, http_error) result;
     }
   | Reply_activity_events of
       (Wire_infra.activity_event_item list * int, http_error) result
@@ -855,13 +855,13 @@ type http_reply =
       scope : Wire_runtime.connector_name_scope;
       result : (Wire_runtime.connector_names_page, http_error) result;
     }
-  | Reply_gate_snapshot of (Wire_work.gate_snapshot, http_error) result
+  | Reply_gate_snapshot of (Wire_gate.gate_snapshot, http_error) result
   | Reply_tool_approval_modes of
-      (Wire_work.tool_approval_modes_snapshot, http_error) result
+      (Wire_gate.tool_approval_modes_snapshot, http_error) result
   | Reply_late_approval_attempts of
-      (Wire_work.late_approval_read, http_error) result
+      (Wire_gate.late_approval_read, http_error) result
   | Reply_gate_tool_events of
-      (Wire_work.gate_tool_events_snapshot, http_error) result
+      (Wire_gate.gate_tool_events_snapshot, http_error) result
   | Reply_tool_quality of (Wire_runtime.tool_quality_snapshot, http_error) result
   | Reply_keeper_waiting_inventory of {
       keeper : string;
@@ -950,7 +950,7 @@ type http_reply =
       (Wire_runtime.verifier_runs_snapshot, http_error) result
   | Reply_goal_confirmation of {
       goal_id : string;
-      result : (Wire_work.goal_confirmation_proof, http_error) result;
+      result : (Wire_goals.goal_confirmation_proof, http_error) result;
     }
   | Reply_runtime_routing_action of {
       label : Say.t;

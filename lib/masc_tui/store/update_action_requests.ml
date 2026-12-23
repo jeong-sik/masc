@@ -8,7 +8,7 @@ let ask_select_choice ~now (m : Model.t) (choice_1based : int) =
   match find_actionable_ask m with
   | Some ask -> (
       match ask.questions with
-      | [ q ] when q.mode = Wire_work.Ask_single ->
+      | [ q ] when q.mode = Wire_approvals.Ask_single ->
           Update_nav.submit_ask_choice ~now ask ~choice_1based m
       | _ ->
           Update_nav.open_ask_modal ~preselect_choice_1based:choice_1based
@@ -641,7 +641,7 @@ let entity_approve_or_assign ~now (m : Model.t) =
     | Some (Nav.Verification_inspector req_id) -> (
         match
           List.find_opt
-            (fun (v : Wire_work.verification_request) ->
+            (fun (v : Wire_verification.verification_request) ->
               String.equal v.request_id req_id)
             (Work_store.verifications_list m.work)
         with
@@ -656,7 +656,7 @@ let entity_approve_or_assign ~now (m : Model.t) =
         match m.nav.workspace with
         | Nav.Work
           when Nav.equal_work_tab m.work.active_tab Nav.Work_harness ->
-            open_harness_overrule_for_selected ~verdict:Wire_work.Harness_approve ~now m
+            open_harness_overrule_for_selected ~verdict:Wire_verification.Harness_approve ~now m
         | Nav.Work
           when Nav.equal_work_tab m.work.active_tab Nav.Work_pipeline -> (
             if m.nav.pane_index = 1 && Model.work_pipeline_verifs_visible m
@@ -998,7 +998,7 @@ let dismiss_errors ~now (m : Model.t) =
   else
     match Model.active_inspector m with
     | Some (Nav.Verification_inspector _) ->
-        Update_nav.open_harness_overrule_for_context ~verdict:Wire_work.Harness_reject ~now
+        Update_nav.open_harness_overrule_for_context ~verdict:Wire_verification.Harness_reject ~now
           m
     | Some
         ( Nav.Tool_inspector _
@@ -1017,7 +1017,7 @@ let dismiss_errors ~now (m : Model.t) =
             match m.work.active_tab with
             | Nav.Work_pipeline | Nav.Work_tasks | Nav.Work_harness ->
                 Update_nav.open_harness_overrule_for_context
-                  ~verdict:Wire_work.Harness_reject ~now m
+                  ~verdict:Wire_verification.Harness_reject ~now m
             | Nav.Work_schedules
             | Nav.Work_inbox
             | Nav.Work_candle_scorecard ->

@@ -759,3 +759,12 @@ let float_or_0_kc json key =
   match optional_finite_float json key with
   | Ok (Some f) -> f
   | Ok None | Error _ -> 0.0
+
+type expected_workspace = {
+  base_path : string;
+  masc_root : string;
+}
+
+let encode_expected_workspace (ws : expected_workspace) =
+  `Assoc
+    [ ("base_path", `String ws.base_path); ("masc_root", `String ws.masc_root) ]

@@ -2,10 +2,10 @@ open Masc_tui_core
 open Masc_tui_protocol
 
 type payload =
-  | Payload_tool_approval of Wire_work.held_tool_approval
-  | Payload_gate of Wire_work.gate_pending
-  | Payload_ask of Wire_work.ask_row
-  | Payload_goal_confirmation of Wire_work.goal
+  | Payload_tool_approval of Wire_approvals.held_tool_approval
+  | Payload_gate of Wire_gate.gate_pending
+  | Payload_ask of Wire_approvals.ask_row
+  | Payload_goal_confirmation of Wire_goals.goal
 
 type entry = {
   id : string;
@@ -68,7 +68,7 @@ let sort_and_dedup entries =
   in
   dedup [] [] sorted
 
-let entry_of_tool_approval (ta : Wire_work.held_tool_approval) : entry =
+let entry_of_tool_approval (ta : Wire_approvals.held_tool_approval) : entry =
   {
     id = "tool:" ^ ta.approval_id;
     kind =
@@ -83,7 +83,7 @@ let entry_of_tool_approval (ta : Wire_work.held_tool_approval) : entry =
     created_at_unix = Some ta.asked_at;
   }
 
-let entry_of_gate (g : Wire_work.gate_pending) : entry =
+let entry_of_gate (g : Wire_gate.gate_pending) : entry =
   let summary =
     match g.input_preview with
     | Some p when not (String.equal (String.trim p) "") -> p
@@ -101,10 +101,10 @@ let entry_of_gate (g : Wire_work.gate_pending) : entry =
     created_at_unix = None;
   }
 
-let entry_of_ask (a : Wire_work.ask_row) : entry option =
+let entry_of_ask (a : Wire_approvals.ask_row) : entry option =
   match a.resolution with
-  | Wire_work.Ask_answered _ | Wire_work.Ask_withdrawn _ -> None
-  | Wire_work.Ask_open ->
+  | Wire_approvals.Ask_answered _ | Wire_approvals.Ask_withdrawn _ -> None
+  | Wire_approvals.Ask_open ->
       let summary =
         match a.questions with
         | q :: _ -> q.prompt
@@ -124,9 +124,9 @@ let entry_of_ask (a : Wire_work.ask_row) : entry option =
           created_at_unix = Some a.asked_at;
         }
 
-let entry_of_goal (g : Wire_work.goal) : entry option =
+let entry_of_goal (g : Wire_goals.goal) : entry option =
   match g.phase with
-  | Wire_work.Awaiting_confirmation ->
+  | Wire_goals.Awaiting_confirmation ->
       Some
         {
           id = "goal:" ^ g.id;
@@ -137,12 +137,12 @@ let entry_of_goal (g : Wire_work.goal) : entry option =
           keeper = None;
           created_at_unix = None;
         }
-  | Wire_work.Executing
-  | Wire_work.Verifying
-  | Wire_work.Completed
-  | Wire_work.Dropped
-  | Wire_work.Paused _
-  | Wire_work.Blocked _ ->
+  | Wire_goals.Executing
+  | Wire_goals.Verifying
+  | Wire_goals.Completed
+  | Wire_goals.Dropped
+  | Wire_goals.Paused _
+  | Wire_goals.Blocked _ ->
       None
 
 let index_of_id id (xs : entry list) =

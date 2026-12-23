@@ -180,19 +180,19 @@ let sample_keepers : Wire_fleet.keeper_summary list =
     };
   ]
 
-let sample_goals : Wire_work.goal list =
+let sample_goals : Wire_goals.goal list =
   [
     {
       id = "goal-overhaul";
       title = "MASC Core Architecture Overhaul";
-      phase = Wire_work.Executing;
+      phase = Wire_goals.Executing;
       priority = 1;
       due_date = Some "2026-12-01";
       measure = "3 Native Stacks merged and verified on main";
       procedure =
         "Inspect board:p-55f0c859abcdef and github:jeong-sik/masc/pulls confirming all stacks pass review.";
       criterion_revision = Some "rev-2";
-      criterion_verdict = Wire_work.Criterion_valid;
+      criterion_verdict = Wire_goals.Criterion_valid;
       last_review_note = Some "Stacks 1 and 2 merged cleanly";
       last_review_at = Some "2026-11-21T18:00:00Z";
       created_at = Some "2026-11-18T00:00:00Z";
@@ -202,13 +202,13 @@ let sample_goals : Wire_work.goal list =
     {
       id = "goal-runtime";
       title = "OpenAI gpt-6.2 Sol Runtime";
-      phase = Wire_work.Awaiting_confirmation;
+      phase = Wire_goals.Awaiting_confirmation;
       priority = 2;
       due_date = None;
       measure = "8/8 provider bindings passing probe";
       procedure = "Check board:p-991122334455 for final probe proof.";
       criterion_revision = Some "rev-1";
-      criterion_verdict = Wire_work.Criterion_invalid "1 binding missing evidence";
+      criterion_verdict = Wire_goals.Criterion_invalid "1 binding missing evidence";
       last_review_note = Some "Verifier refuted earlier run";
       last_review_at = Some "2026-11-21T17:00:00Z";
       created_at = Some "2026-11-15T00:00:00Z";
@@ -218,13 +218,13 @@ let sample_goals : Wire_work.goal list =
     {
       id = "goal-tui-r6";
       title = "TUI V2 Round 6 Polish";
-      phase = Wire_work.Completed;
+      phase = Wire_goals.Completed;
       priority = 3;
       due_date = None;
       measure = "Zero P0/P1 findings";
       procedure = "Verify release checklist";
       criterion_revision = Some "rev-3";
-      criterion_verdict = Wire_work.Criterion_valid;
+      criterion_verdict = Wire_goals.Criterion_valid;
       last_review_note = None;
       last_review_at = None;
       created_at = None;
@@ -233,7 +233,7 @@ let sample_goals : Wire_work.goal list =
     };
   ]
 
-let sample_tasks : Wire_work.task list =
+let sample_tasks : Wire_tasks.task list =
   [
     {
       id = "task-3898";
@@ -241,14 +241,14 @@ let sample_tasks : Wire_work.task list =
       description = Some "See board:p-55f0c859abcdef for design invariants.";
       priority = 1;
       status =
-        Wire_work.AwaitingVerification
+        Wire_tasks.AwaitingVerification
           {
             assignee = "e-masc-the-leader";
             started_at = "2026-11-20T09:15:00Z";
             submitted_at = "2026-11-21T18:45:00Z";
             verification_id = "verif-901";
           };
-      goal_link = Wire_work.Linked "goal-overhaul";
+      goal_link = Wire_tasks.Linked "goal-overhaul";
       created_at = Some "2026-11-20T09:00:00Z";
       updated_at = Some "2026-11-21T18:45:00Z";
       unanswered_rejection = None;
@@ -259,13 +259,13 @@ let sample_tasks : Wire_work.task list =
       description = Some "Implement persistent ACP channels.";
       priority = 1;
       status =
-        Wire_work.Done
+        Wire_tasks.Done
           {
             assignee = "code-reviewer";
             completed_at = "2026-11-21T12:00:00Z";
             notes = Some "All Alcotests green";
           };
-      goal_link = Wire_work.Linked "goal-overhaul";
+      goal_link = Wire_tasks.Linked "goal-overhaul";
       created_at = Some "2026-11-19T08:00:00Z";
       updated_at = Some "2026-11-21T12:00:00Z";
       unanswered_rejection = None;
@@ -276,9 +276,9 @@ let sample_tasks : Wire_work.task list =
       description = None;
       priority = 2;
       status =
-        Wire_work.InProgress
+        Wire_tasks.InProgress
           { assignee = "wkbl-growth"; started_at = "2026-11-21T11:30:00Z" };
-      goal_link = Wire_work.Unlinked;
+      goal_link = Wire_tasks.Unlinked;
       created_at = Some "2026-11-21T11:00:00Z";
       updated_at = Some "2026-11-21T18:00:00Z";
       unanswered_rejection = None;
@@ -288,15 +288,15 @@ let sample_tasks : Wire_work.task list =
       title = "Audit unlinked backlog tasks";
       description = None;
       priority = 3;
-      status = Wire_work.Todo;
-      goal_link = Wire_work.Unlinked;
+      status = Wire_tasks.Todo;
+      goal_link = Wire_tasks.Unlinked;
       created_at = None;
       updated_at = None;
       unanswered_rejection = None;
     };
   ]
 
-let sample_verifications : Wire_work.verification_request list =
+let sample_verifications : Wire_verification.verification_request list =
   [
     {
       request_id = "verif-901";
@@ -306,24 +306,24 @@ let sample_verifications : Wire_work.verification_request list =
       created_at_unix = Some (now_unix -. 600.0);
       completion_contract = [ "Unit tests pass"; "No race conditions" ];
       required_artifacts = [ "alcotest-report.txt"; "bench-proof.md" ];
-      submitted_evidence = Wire_work.Submitted [ "alcotest-report.txt: 42/42 PASS" ];
+      submitted_evidence = Wire_verification.Submitted [ "alcotest-report.txt: 42/42 PASS" ];
       evidence_projection_error = Some "bench-proof.md missing";
       review_observation =
         Some
           {
-            state = Wire_work.Review_rejected;
+            state = Wire_verification.Review_rejected;
             detail = "Missing bench-proof.md artifact";
             actor = "verifier_exact";
           };
     };
   ]
 
-let sample_schedules : Wire_work.schedule_row list =
+let sample_schedules : Wire_schedules.schedule_row list =
   [
     {
       schedule_instance_id = "si-1";
       schedule_id = "sched-wkbl-daily";
-      status = Wire_work.Sched_scheduled;
+      status = Wire_schedules.Sched_scheduled;
       source = "keeper.toml";
       due_at_unix = now_unix +. 3600.0;
       next_due_at_unix = Some (now_unix +. 3600.0);
@@ -335,13 +335,13 @@ let sample_schedules : Wire_work.schedule_row list =
       payload_keeper_name = Some "wkbl-growth";
       payload_summary = Some "Published daily traffic digest (3,120 visits)";
       last_wake_unix = Some (now_unix -. 86400.0);
-      last_disposition = Wire_work.Wake_succeeded;
+      last_disposition = Wire_schedules.Wake_succeeded;
       observation = None;
     };
     {
       schedule_instance_id = "si-2";
       schedule_id = "sched-leader-patrol";
-      status = Wire_work.Sched_failed;
+      status = Wire_schedules.Sched_failed;
       source = "keeper.toml";
       due_at_unix = now_unix -. 300.0;
       next_due_at_unix = None;
@@ -353,12 +353,12 @@ let sample_schedules : Wire_work.schedule_row list =
       payload_keeper_name = Some "e-masc-the-leader";
       payload_summary = Some "PR stack patrol check";
       last_wake_unix = Some (now_unix -. 300.0);
-      last_disposition = Wire_work.Wake_failed (Some "GitHub API 503");
+      last_disposition = Wire_schedules.Wake_failed (Some "GitHub API 503");
       observation = None;
     };
   ]
 
-let sample_asks : Wire_work.ask_row list =
+let sample_asks : Wire_approvals.ask_row list =
   [
     {
       ask_id = "ask-54340";
@@ -371,7 +371,7 @@ let sample_asks : Wire_work.ask_row list =
             question_id = "q1";
             header = "Merge Native Stack #54340?";
             prompt = "Check board:p-55f0c859abcdef and choose merge action.";
-            mode = Wire_work.Ask_single;
+            mode = Wire_approvals.Ask_single;
             allow_free_text = true;
             free_text_hint = Some "Optional note";
             choices =
@@ -382,11 +382,11 @@ let sample_asks : Wire_work.ask_row list =
               ];
           };
         ];
-      resolution = Wire_work.Ask_open;
+      resolution = Wire_approvals.Ask_open;
     };
   ]
 
-let sample_tool_approvals : Wire_work.held_tool_approval list =
+let sample_tool_approvals : Wire_approvals.held_tool_approval list =
   [
     {
       approval_id = "ta-1";
@@ -401,9 +401,9 @@ let sample_tool_approvals : Wire_work.held_tool_approval list =
     };
   ]
 
-let sample_candle_ledger : Wire_work.candle_ledger =
+let sample_candle_ledger : Wire_candle.candle_ledger =
   {
-    ledger_state = Wire_work.Ledger_present;
+    ledger_state = Wire_candle.Ledger_present;
     total_events = 3;
     balance_error = None;
     policy_configuration = "decay_enabled";
@@ -445,7 +445,7 @@ let sample_candle_ledger : Wire_work.candle_ledger =
           seq = 1;
           at_unix = now_unix -. 7200.0;
           kind =
-            Wire_work.Candle_paid
+            Wire_candle.Candle_paid
               {
                 goal_id = "goal-overhaul";
                 total_milli = 10000;
@@ -457,14 +457,14 @@ let sample_candle_ledger : Wire_work.candle_ledger =
           seq = 2;
           at_unix = now_unix -. 5400.0;
           kind =
-            Wire_work.Candle_equipped
+            Wire_candle.Candle_equipped
               { keeper = "e-masc-the-leader"; slot = "head"; choice = "golden-crown" };
         };
         {
           seq = 3;
           at_unix = now_unix -. 1800.0;
           kind =
-            Wire_work.Candle_unattributed
+            Wire_candle.Candle_unattributed
               {
                 goal_id = "goal-tui-r6";
                 reason = "backlog_fenced";
@@ -1333,7 +1333,7 @@ let test_p1_chat_dedup_untyped_tool () =
 let test_p1_inbox_truncated_secrets_scrubbed () =
   let m0 = make_populated_model ~cols:140 ~rows:40 ~lang:Say.Lang_en in
   let render_preview args_preview =
-    let approval : Wire_work.held_tool_approval =
+    let approval : Wire_approvals.held_tool_approval =
       {
         approval_id = "ta-sec";
         tool_call_id = "tc-sec";
@@ -1430,7 +1430,7 @@ let test_p1_inbox_truncated_secrets_scrubbed () =
    that character sits. *)
 let test_tool_approval_card_shows_hidden_characters () =
   let m0 = make_populated_model ~cols:140 ~rows:48 ~lang:Say.Lang_en in
-  let approval : Wire_work.held_tool_approval =
+  let approval : Wire_approvals.held_tool_approval =
     {
       approval_id = "ta-hidden";
       tool_call_id = "tc-hidden";
@@ -1528,7 +1528,7 @@ let test_p1_pipeline_and_tasks_selection_sync () =
 let test_p2_zero_candle_filter_isolation () =
   let m0 = make_populated_model ~cols:140 ~rows:40 ~lang:Say.Lang_en in
   (* 0-supply Candle ledger with 12h half-life *)
-  let zero_ledger : Wire_work.candle_ledger =
+  let zero_ledger : Wire_candle.candle_ledger =
     {
       sample_candle_ledger with
       half_life_sec = Some 43200.0;
@@ -2434,7 +2434,7 @@ let test_keeper_cadence_window_counts_causes () =
 
 let cadence_schedules json_rows =
   match
-    Wire_work.decode_schedules_snapshot
+    Wire_schedules.decode_schedules_snapshot
       (Yojson.Safe.from_string
          (Printf.sprintf
             {|{"data":{"scheduledAutomation":{"__typename":"ScheduledAutomationPage","requestCount":0,"nextCursor":null,"counts":{"due":0},"wakeCounts":{"succeeded":0,"failed":0},"fsm":{"activeCount":0},"requests":[%s]}}}|}
@@ -2502,7 +2502,7 @@ let test_keeper_cadence_by_next_due () =
   Alcotest.(check (list string)) "earliest next wake first, no next wake last"
     [ "late"; "soon"; "later"; "none" ]
     (List.map
-       (fun (sc : Wire_work.schedule_row) -> sc.schedule_id)
+       (fun (sc : Wire_schedules.schedule_row) -> sc.schedule_id)
        (Keeper_cadence.by_next_due rows))
 
 let test_layer2_ops_cadence_outcomes_and_diagnostics () =
@@ -2615,7 +2615,7 @@ let test_layer2_ops_cadence_outcomes_and_diagnostics () =
     (List.length
        (Model.keeper_diagnostic_banner ~name:"e-masc-the-leader" m_benign));
   (* Layer 3: Empty Work > Inbox renders live server gate_resolved_row 'approve' honestly *)
-  let gate_snap : Wire_work.gate_snapshot =
+  let gate_snap : Wire_gate.gate_snapshot =
     {
       generated_at = Some "2026-11-25T03:00:00Z";
       pending = [];

@@ -2360,7 +2360,7 @@ let render_work_sandbox_tab grid ~(rect : Rect.t) ~(theme : Theme.t)
     let l_content = Card.pad_inner ~pad_x left_rect in
     let keeper_tasks =
       List.filter
-        (fun (tk : Wire_work.task) ->
+        (fun (tk : Wire_tasks.task) ->
           match Ops_common.task_assignee_opt tk.status with
           | Some a -> String.equal a name
           | None -> false)
@@ -2539,12 +2539,12 @@ let render_work_sandbox_tab grid ~(rect : Rect.t) ~(theme : Theme.t)
         (Ops_common.say model ~ko:"할당된 작업이 없습니다" ~en:"No assigned tasks")
     else
       List.iter
-        (fun (tk : Wire_work.task) ->
+        (fun (tk : Wire_tasks.task) ->
           let g, tok, _ = Ops_common.task_badge tk in
           let gl =
             match tk.goal_link with
-            | Wire_work.Linked gid -> "[" ^ gid ^ "]"
-            | Wire_work.Unlinked ->
+            | Wire_tasks.Linked gid -> "[" ^ gid ^ "]"
+            | Wire_tasks.Unlinked ->
                 Glyph.to_utf8 Glyph.Warning_triangle ^ " "
                 ^ Ops_common.say model ~ko:"미연결" ~en:"unlinked"
           in
@@ -2558,8 +2558,8 @@ let render_work_sandbox_tab grid ~(rect : Rect.t) ~(theme : Theme.t)
     let schedules_read =
       match Observed.to_option model.work.schedules with
       | None -> `Not_read
-      | Some ((_ : Wire_work.schedule_row list), None) -> `Every_page
-      | Some ((_ : Wire_work.schedule_row list), Some (_ : string)) -> `Pages_left
+      | Some ((_ : Wire_schedules.schedule_row list), None) -> `Every_page
+      | Some ((_ : Wire_schedules.schedule_row list), Some (_ : string)) -> `Pages_left
     in
     push_blank ();
     push_hairline
@@ -2581,7 +2581,7 @@ let render_work_sandbox_tab grid ~(rect : Rect.t) ~(theme : Theme.t)
           ~now:now_unix at
       in
       List.iter
-        (fun (sc : Wire_work.schedule_row) ->
+        (fun (sc : Wire_schedules.schedule_row) ->
           let wake_txt, wake_tok =
             Ops_common.wake_disposition_text ~lang:model.lang
               sc.last_disposition
@@ -2603,10 +2603,10 @@ let render_work_sandbox_tab grid ~(rect : Rect.t) ~(theme : Theme.t)
                 (* The server names no next wake while a wake is being
                    dispatched, recurring schedules included. *)
                 match sc.status with
-                | Wire_work.Sched_running -> say ~ko:"실행 중" ~en:"running now"
-                | Wire_work.Sched_scheduled | Wire_work.Sched_due
-                | Wire_work.Sched_succeeded | Wire_work.Sched_failed
-                | Wire_work.Sched_cancelled | Wire_work.Sched_expired ->
+                | Wire_schedules.Sched_running -> say ~ko:"실행 중" ~en:"running now"
+                | Wire_schedules.Sched_scheduled | Wire_schedules.Sched_due
+                | Wire_schedules.Sched_succeeded | Wire_schedules.Sched_failed
+                | Wire_schedules.Sched_cancelled | Wire_schedules.Sched_expired ->
                     say ~ko:"다음 시각 없음" ~en:"no next time")
           in
           let last =

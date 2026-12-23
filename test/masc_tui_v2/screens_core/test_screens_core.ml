@@ -19,7 +19,7 @@ let measured_context ratio : Wire_fleet.context_reading =
 
 let obs v = Observed.known ~observed_at:Clock.Mono.zero v
 
-let empty_gate_snapshot : Wire_work.gate_snapshot =
+let empty_gate_snapshot : Wire_gate.gate_snapshot =
   { generated_at = None; pending = []; pending_error = None; retry_meta = [];
     rules = []; rules_error = None; recent_resolved = [];
     recent_resolved_error = None; recent_resolved_partial = false; hitl = None }
@@ -243,18 +243,18 @@ let populated_model ~cols ~rows ~lang =
          ~keeper:"e-masc-the-leader" chat_page
     |> Fleet_store.select_keeper "e-masc-the-leader"
   in
-  let goals : Wire_work.goal list =
+  let goals : Wire_goals.goal list =
     [
       {
         id = "goal-1";
         title = "MASC Core Overhaul (Clockwork/ACP/Memory)";
-        phase = Wire_work.Executing;
+        phase = Wire_goals.Executing;
         priority = 1;
         due_date = None;
         measure = "3 Native Stacks merged";
         procedure = "Verify head reviews";
         criterion_revision = Some "rev-2";
-        criterion_verdict = Wire_work.Criterion_valid;
+        criterion_verdict = Wire_goals.Criterion_valid;
         last_review_note = None;
         last_review_at = None;
         created_at = None;
@@ -264,13 +264,13 @@ let populated_model ~cols ~rows ~lang =
       {
         id = "goal-2";
         title = "TUI V2 Ground-Up Redesign";
-        phase = Wire_work.Awaiting_confirmation;
+        phase = Wire_goals.Awaiting_confirmation;
         priority = 1;
         due_date = None;
         measure = "All 6 workspaces verified";
         procedure = "Visual PNG verification";
         criterion_revision = Some "rev-1";
-        criterion_verdict = Wire_work.Criterion_valid;
+        criterion_verdict = Wire_goals.Criterion_valid;
         last_review_note = None;
         last_review_at = None;
         created_at = None;
@@ -280,13 +280,13 @@ let populated_model ~cols ~rows ~lang =
       {
         id = "goal-3";
         title = "Completed Previous Wave";
-        phase = Wire_work.Completed;
+        phase = Wire_goals.Completed;
         priority = 2;
         due_date = None;
         measure = "Done";
         procedure = "Merged";
         criterion_revision = None;
-        criterion_verdict = Wire_work.Criterion_valid;
+        criterion_verdict = Wire_goals.Criterion_valid;
         last_review_note = None;
         last_review_at = None;
         created_at = None;
@@ -295,7 +295,7 @@ let populated_model ~cols ~rows ~lang =
       };
     ]
   in
-  let tasks : Wire_work.task list =
+  let tasks : Wire_tasks.task list =
     [
       {
         id = "task-3898";
@@ -303,20 +303,20 @@ let populated_model ~cols ~rows ~lang =
         description = None;
         priority = 1;
         status =
-          Wire_work.Done
+          Wire_tasks.Done
             {
               assignee = "e-masc-the-leader";
               completed_at = "2026-11-21T02:00:00Z";
               notes = None;
             };
-        goal_link = Wire_work.Unlinked;
+        goal_link = Wire_tasks.Unlinked;
         created_at = None;
         updated_at = None;
         unanswered_rejection = None;
       };
     ]
   in
-  let asks : Wire_work.ask_row list =
+  let asks : Wire_approvals.ask_row list =
     [
       {
         ask_id = "ask-1";
@@ -329,7 +329,7 @@ let populated_model ~cols ~rows ~lang =
               question_id = "q1";
               header = "Merge Stack";
               prompt = "Merge Native Stack #54340 (all 4 layers approved)?";
-              mode = Wire_work.Ask_single;
+              mode = Wire_approvals.Ask_single;
               allow_free_text = true;
               free_text_hint = None;
               choices =
@@ -339,11 +339,11 @@ let populated_model ~cols ~rows ~lang =
                 ];
             };
           ];
-        resolution = Wire_work.Ask_open;
+        resolution = Wire_approvals.Ask_open;
       };
     ]
   in
-  let tool_approvals : Wire_work.held_tool_approval list =
+  let tool_approvals : Wire_approvals.held_tool_approval list =
     [
       {
         approval_id = "appr-1";
@@ -358,9 +358,9 @@ let populated_model ~cols ~rows ~lang =
       };
     ]
   in
-  let candle_ledger : Wire_work.candle_ledger =
+  let candle_ledger : Wire_candle.candle_ledger =
     {
-      ledger_state = Wire_work.Ledger_present;
+      ledger_state = Wire_candle.Ledger_present;
       total_events = 14;
       balance_error = None;
       policy_configuration = "active";
@@ -383,12 +383,12 @@ let populated_model ~cols ~rows ~lang =
       recent_events = [];
     }
   in
-  let schedules : Wire_work.schedule_row list =
+  let schedules : Wire_schedules.schedule_row list =
     [
       {
         schedule_instance_id = "si-1";
         schedule_id = "sched-patrol";
-        status = Wire_work.Sched_scheduled;
+        status = Wire_schedules.Sched_scheduled;
         source = "keeper";
         due_at_unix = now_unix +. 600.0;
         next_due_at_unix = Some (now_unix +. 3600.0);
@@ -400,13 +400,13 @@ let populated_model ~cols ~rows ~lang =
         payload_keeper_name = Some "e-masc-the-leader";
         payload_summary = Some "PR patrol sweep";
         last_wake_unix = Some (now_unix -. 3000.0);
-        last_disposition = Wire_work.Wake_succeeded;
+        last_disposition = Wire_schedules.Wake_succeeded;
         observation = None;
       };
       {
         schedule_instance_id = "si-2";
         schedule_id = "sched-wkbl";
-        status = Wire_work.Sched_failed;
+        status = Wire_schedules.Sched_failed;
         source = "keeper";
         due_at_unix = now_unix +. 1200.0;
         next_due_at_unix = None;
@@ -418,7 +418,7 @@ let populated_model ~cols ~rows ~lang =
         payload_keeper_name = Some "wkbl-growth";
         payload_summary = Some "Daily campaign digest";
         last_wake_unix = Some (now_unix -. 600.0);
-        last_disposition = Wire_work.Wake_failed (Some "provider timeout");
+        last_disposition = Wire_schedules.Wake_failed (Some "provider timeout");
         observation = None;
       };
     ]
@@ -1573,8 +1573,8 @@ let test_pulse_selection_scroll_and_velocity_units () =
           ~company:(Printf.sprintf "Company-%02d" (i + 1))
           ~health:Wire_fleet.Keeper_working ())
   in
-  let many_asks : Wire_work.ask_row list =
-    List.init 8 (fun i : Wire_work.ask_row ->
+  let many_asks : Wire_approvals.ask_row list =
+    List.init 8 (fun i : Wire_approvals.ask_row ->
         {
           ask_id = Printf.sprintf "ask-%02d" (i + 1);
           keeper = Printf.sprintf "ask-keeper-%02d" (i + 1);
@@ -1586,13 +1586,13 @@ let test_pulse_selection_scroll_and_velocity_units () =
                 question_id = "q1";
                 header = "Approve";
                 prompt = Printf.sprintf "Confirm action #%d?" (i + 1);
-                mode = Wire_work.Ask_single;
+                mode = Wire_approvals.Ask_single;
                 allow_free_text = false;
                 free_text_hint = None;
                 choices = [];
               };
             ];
-          resolution = Wire_work.Ask_open;
+          resolution = Wire_approvals.Ask_open;
         })
   in
   let m_scroll =
@@ -1898,17 +1898,17 @@ let test_attention_reserves_an_approval_strip () =
   let long_goal_title =
     "MASC Core Overhaul (Clockwork / ACP / Living Memory / Runtime Failover / MCP Streamable HTTP Transport)"
   in
-  let long_goal : Wire_work.goal =
+  let long_goal : Wire_goals.goal =
     {
       id = "goal-long";
       title = long_goal_title;
-      phase = Wire_work.Awaiting_confirmation;
+      phase = Wire_goals.Awaiting_confirmation;
       priority = 1;
       due_date = None;
       measure = "All 3 stacks merged cleanly with zero regressions across 140x40 and 90x28";
       procedure = "Visual Retina verification";
       criterion_revision = Some "rev-9";
-      criterion_verdict = Wire_work.Criterion_valid;
+      criterion_verdict = Wire_goals.Criterion_valid;
       last_review_note = None;
       last_review_at = None;
       created_at = None;
@@ -1916,7 +1916,7 @@ let test_attention_reserves_an_approval_strip () =
       linked_task_count = obs 4;
     }
   in
-  let long_approval : Wire_work.held_tool_approval =
+  let long_approval : Wire_approvals.held_tool_approval =
     {
       approval_id = "appr-long";
       tool_call_id = "tc-long";
@@ -2452,7 +2452,7 @@ let test_layer2_pulse_honesty_degradation_and_waiting_verifications () =
         |> Work_store.apply_tool_approvals ~observed_at:t0 []
         |> Work_store.apply_gate_snapshot ~observed_at:t0 empty_gate_snapshot
         |> Work_store.apply_planning ~observed_at:t0
-             { Wire_work.goals = []; tasks = [] };
+             { Wire_planning.goals = []; tasks = [] };
     }
   in
   let _g, _pill_lbl, pill_tone =

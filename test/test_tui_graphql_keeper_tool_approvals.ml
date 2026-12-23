@@ -3,12 +3,12 @@
     Exercises the exact query generated from
     [lib/masc_tui/protocol/keeper_tool_approvals_graphql.atd] against live
     [Masc.Graphql_api.handle_query] and decodes the server's JSON response
-    through [Masc_tui_protocol.Wire_work.decode_tool_approvals]. *)
+    through [Masc_tui_protocol.Wire_approvals.decode_tool_approvals]. *)
 
 module Graphql_api = Masc.Graphql_api
 module Workspace = Masc.Workspace
 module Registry = Masc.Keeper_tool_approval_registry
-module Wire_work = Masc_tui_protocol.Wire_work
+module Wire_approvals = Masc_tui_protocol.Wire_approvals
 module Approvals_query = Masc_tui_protocol.Keeper_tool_approvals_graphql_query
 
 let temp_dir () =
@@ -66,10 +66,10 @@ let test_generated_query_covers_atd_and_fits_get_budget () =
   Alcotest.(check bool)
     "path uses GET /graphql?query=" true
     (String.starts_with ~prefix:"/graphql?query="
-       Wire_work.keeper_tool_approvals_path);
+       Wire_approvals.keeper_tool_approvals_path);
   Alcotest.(check bool)
     "path well under the 7500-char GET limit" true
-    (String.length Wire_work.keeper_tool_approvals_path < 7500);
+    (String.length Wire_approvals.keeper_tool_approvals_path < 7500);
   Alcotest.(check string)
     "operation_name" "TuiKeeperToolApprovalsQuery" Approvals_query.operation_name;
   let atd =
@@ -170,7 +170,7 @@ let test_live_graphql_roundtrip_via_atdgen () =
   @@ fun () ->
   let rows =
     match
-      Wire_work.decode_tool_approvals
+      Wire_approvals.decode_tool_approvals
         (run_generated_query ~config ~reads_keeper:(fun _ -> true) ())
     with
     | Ok rows -> rows
@@ -179,7 +179,7 @@ let test_live_graphql_roundtrip_via_atdgen () =
   let by_id id =
     match
       List.find_opt
-        (fun (row : Wire_work.held_tool_approval) ->
+        (fun (row : Wire_approvals.held_tool_approval) ->
           String.equal row.approval_id id)
         rows
     with
@@ -203,11 +203,11 @@ let test_live_graphql_roundtrip_via_atdgen () =
     "a blank because decodes as none" None (by_id "ap-2").because;
   let only_one =
     match
-      Wire_work.decode_tool_approvals
+      Wire_approvals.decode_tool_approvals
         (run_generated_query ~config
            ~reads_keeper:(String.equal "keeper.two") ())
     with
-    | Ok rows -> List.map (fun (r : Wire_work.held_tool_approval) -> r.keeper) rows
+    | Ok rows -> List.map (fun (r : Wire_approvals.held_tool_approval) -> r.keeper) rows
     | Error msg -> Alcotest.failf "decode_tool_approvals failed: %s" msg
   in
   Alcotest.(check (list string))
@@ -216,7 +216,7 @@ let test_live_graphql_roundtrip_via_atdgen () =
 
 let test_a_read_without_a_judge_is_an_error_not_an_empty_list () =
   with_workspace @@ fun ~config ~clock:_ ->
-  match Wire_work.decode_tool_approvals (run_generated_query ~config ()) with
+  match Wire_approvals.decode_tool_approvals (run_generated_query ~config ()) with
   | Ok rows ->
       Alcotest.failf "expected an error, got %d rows" (List.length rows)
   | Error msg ->
@@ -249,14 +249,14 @@ let answer ?(approval_id = "ap-1") ?(tool_call_id = "tc-1") ?(keeper = "k1")
     ]
 
 let check_rejected label json =
-  match Wire_work.decode_tool_approvals json with
+  match Wire_approvals.decode_tool_approvals json with
   | Ok rows ->
       Alcotest.failf "%s: expected an error, got %d rows" label
         (List.length rows)
   | Error _ -> ()
 
 let test_a_malformed_answer_is_rejected () =
-  (match Wire_work.decode_tool_approvals (answer ()) with
+  (match Wire_approvals.decode_tool_approvals (answer ()) with
    | Ok [ row ] ->
        Alcotest.(check string) "baseline row decodes" "ap-1" row.approval_id;
        Alcotest.(check (float 0.0)) "askedAt" 1795252000.0 row.asked_at;

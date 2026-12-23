@@ -177,7 +177,7 @@ let take_n n xs =
   in
   go n [] xs
 
-let expected_workspace_of (m : Model.t) : Wire_work.expected_workspace option =
+let expected_workspace_of (m : Model.t) : Wire_common.expected_workspace option =
   match m.server_identity.workspace with
   | Some ws -> Some { base_path = ws.base_path; masc_root = ws.masc_root }
   | None -> None
@@ -372,10 +372,10 @@ let capture_workspace_return_frame (m : Model.t) : Model.workspace_return_frame 
   let work_return_entity_id =
     match m.work.active_tab with
     | Nav.Work_pipeline ->
-        Option.map (fun (g : Wire_work.goal) -> g.id)
+        Option.map (fun (g : Wire_goals.goal) -> g.id)
           (Work_store.selected_goal m.work)
     | Nav.Work_tasks ->
-        Option.map (fun (t : Wire_work.task) -> t.id)
+        Option.map (fun (t : Wire_tasks.task) -> t.id)
           (Work_store.selected_task m.work)
     | Nav.Work_inbox
     | Nav.Work_harness
@@ -1667,7 +1667,7 @@ let open_inline_modal (m : Model.t) kind =
   , [] )
 
 let open_ask_modal ?preselect_choice_1based (m : Model.t)
-    (ask : Wire_work.ask_row) =
+    (ask : Wire_approvals.ask_row) =
   match Rbac_policy.decide_overlay m.auth_session Nav.Ask_answer with
   | Rbac.Denied reason -> rbac_denied_nav m reason
   | Rbac.Allowed ->
@@ -2286,7 +2286,7 @@ let palette_entries_with_overflow (m : Model.t) :
     if not (Rbac.is_allowed m.auth_session Rbac.Workspace_read) then []
     else
     Work_store.goals m.work
-    |> List.filter_map (fun (g : Wire_work.goal) ->
+    |> List.filter_map (fun (g : Wire_goals.goal) ->
            match fuzzy_opt (g.id ^ " " ^ g.title) with
            | None -> None
            | Some _ ->
@@ -2295,7 +2295,7 @@ let palette_entries_with_overflow (m : Model.t) :
                    section = Pal_sec_goals_tasks;
                    badge = "G";
                    title = g.title;
-                   meta = Wire_work.goal_phase_to_string g.phase;
+                   meta = Wire_goals.goal_phase_to_string g.phase;
                    tone = Some Theme.Status_ok;
                    action = Pal_dive_goal g.id;
                  })
@@ -2304,7 +2304,7 @@ let palette_entries_with_overflow (m : Model.t) :
     if not (Rbac.is_allowed m.auth_session Rbac.Workspace_read) then []
     else
     Work_store.tasks m.work
-    |> List.filter_map (fun (t : Wire_work.task) ->
+    |> List.filter_map (fun (t : Wire_tasks.task) ->
            match fuzzy_opt (t.id ^ " " ^ t.title) with
            | None -> None
            | Some _ ->
@@ -2682,7 +2682,7 @@ let active_attention_query (m : Model.t) =
   then m.work.filter_query
   else ""
 
-let submit_ask_choice ~now (ask : Wire_work.ask_row) ~choice_1based (m : Model.t)
+let submit_ask_choice ~now (ask : Wire_approvals.ask_row) ~choice_1based (m : Model.t)
     =
   match Rbac.decide m.auth_session Rbac.Keeper_operator_decision with
   | Rbac.Denied reason ->
@@ -2722,7 +2722,7 @@ let submit_ask_choice ~now (ask : Wire_work.ask_row) ~choice_1based (m : Model.t
                       keeper = ask.keeper;
                       ask_id = ask.ask_id;
                       answers =
-                        [ (q.question_id, Wire_work.Ask_chose [ choice.choice_id ]) ];
+                        [ (q.question_id, Wire_approvals.Ask_chose [ choice.choice_id ]) ];
                     };
               }
           in
@@ -2735,15 +2735,15 @@ let submit_ask_choice ~now (ask : Wire_work.ask_row) ~choice_1based (m : Model.t
           in
           (next, [ cmd ]))
 
-let skip_all_ask_questions ~now (ask : Wire_work.ask_row) (m : Model.t) =
+let skip_all_ask_questions ~now (ask : Wire_approvals.ask_row) (m : Model.t) =
   match ask.questions with
   | [] -> (m, [])
   | questions ->
       let attn_id = "ask:" ^ ask.ask_id in
       let answers =
         List.map
-          (fun (q : Wire_work.ask_question) ->
-            (q.question_id, Wire_work.Ask_skipped))
+          (fun (q : Wire_approvals.ask_question) ->
+            (q.question_id, Wire_approvals.Ask_skipped))
           questions
       in
       let attention =
@@ -2894,7 +2894,7 @@ let fast_approve_top ~now (m : Model.t) =
                       keeper = ta.keeper;
                       tool_call_id = ta.tool_call_id;
                       approval_id = ta.approval_id;
-                      decision = Wire_work.Tool_approve;
+                      decision = Wire_approvals.Tool_approve;
                       expected_workspace = expected_workspace_of m;
                     };
               }
@@ -2961,7 +2961,7 @@ let fast_deny_top ~now (m : Model.t) =
                       keeper = ta.keeper;
                       tool_call_id = ta.tool_call_id;
                       approval_id = ta.approval_id;
-                      decision = Wire_work.Tool_deny;
+                      decision = Wire_approvals.Tool_deny;
                       expected_workspace = expected_workspace_of m;
                     };
               }
@@ -3008,7 +3008,7 @@ let focus_attention_entry_in_inbox (m : Model.t) (entry : Attention.entry) =
         let asks = Work_store.open_asks work1 in
         let rec find_ask i = function
           | [] -> None
-          | (a : Wire_work.ask_row) :: rest ->
+          | (a : Wire_approvals.ask_row) :: rest ->
               if String.equal a.ask_id ask.ask_id then Some i
               else find_ask (i + 1) rest
         in
@@ -5129,16 +5129,16 @@ let enter_hint (m : Model.t) =
           else Fleet_store.filtered_keepers m.fleet <> []
       | Model.Pulse_goals ->
           List.exists
-            (fun (g : Wire_work.goal) ->
+            (fun (g : Wire_goals.goal) ->
               match g.phase with
-              | Wire_work.Awaiting_confirmation
-              | Wire_work.Verifying
-              | Wire_work.Executing ->
+              | Wire_goals.Awaiting_confirmation
+              | Wire_goals.Verifying
+              | Wire_goals.Executing ->
                   true
-              | Wire_work.Completed
-              | Wire_work.Dropped
-              | Wire_work.Paused _
-              | Wire_work.Blocked _ ->
+              | Wire_goals.Completed
+              | Wire_goals.Dropped
+              | Wire_goals.Paused _
+              | Wire_goals.Blocked _ ->
                   false)
             (Work_store.goals m.work)
       | Model.Pulse_world -> (
@@ -5211,7 +5211,7 @@ let enter_hint (m : Model.t) =
         Enter_hint_dive
 
 let check_verification_verdict_precondition (m : Model.t)
-    (v : Wire_work.verification_request) : (unit, Say.t) result =
+    (v : Wire_verification.verification_request) : (unit, Say.t) result =
   let ( let* ) = Result.bind in
   let* () =
     match Rbac.decide m.auth_session Rbac.Admin_only with
@@ -5221,7 +5221,7 @@ let check_verification_verdict_precondition (m : Model.t)
   let* () = Work_store.verification_read_allows_verdict m.work in
   let* v =
     List.find_opt
-      (fun (current : Wire_work.verification_request) ->
+      (fun (current : Wire_verification.verification_request) ->
         String.equal current.request_id v.request_id
         && String.equal current.task_id v.task_id)
       (Work_store.verifications_list m.work)
@@ -5234,27 +5234,27 @@ let check_verification_verdict_precondition (m : Model.t)
     | None -> Ok ()
     | Some obs -> (
         match obs.state with
-        | Wire_work.Review_approved ->
+        | Wire_verification.Review_approved ->
             Error
               (Say.make ~ko:"이미 승인된 검증 요청입니다"
                  ~en:"Verification request is already approved")
-        | Wire_work.Review_rejected ->
+        | Wire_verification.Review_rejected ->
             Error
               (Say.make ~ko:"이미 반려된 검증 요청입니다"
                  ~en:"Verification request is already rejected")
-        | Wire_work.Review_superseded ->
+        | Wire_verification.Review_superseded ->
             Error
               (Say.make ~ko:"최신 제출로 대체(superseded)된 검증 요청입니다"
                  ~en:"Verification request was superseded by a newer submission")
-        | Wire_work.Review_failed
-        | Wire_work.Review_cancelled
-        | Wire_work.Review_unobserved
-        | Wire_work.Review_running
-        | Wire_work.Review_unavailable
-        | Wire_work.Review_not_reviewed
-        | Wire_work.Review_execution_pending
-        | Wire_work.Review_execution_repair_required
-        | Wire_work.Review_commit_failed ->
+        | Wire_verification.Review_failed
+        | Wire_verification.Review_cancelled
+        | Wire_verification.Review_unobserved
+        | Wire_verification.Review_running
+        | Wire_verification.Review_unavailable
+        | Wire_verification.Review_not_reviewed
+        | Wire_verification.Review_execution_pending
+        | Wire_verification.Review_execution_repair_required
+        | Wire_verification.Review_commit_failed ->
             Ok ())
   in
   review_check
@@ -5564,7 +5564,7 @@ let harness_verdict_detail_lines ~width (m : Model.t) : styled_line list =
   | Observed.Unreported -> ());
   let sample = Observed.to_option m.work.harness_health in
   Option.iter
-    (fun (hh : Wire_work.harness_health) ->
+    (fun (hh : Wire_verification.harness_health) ->
       let old = Observed.is_stale m.work.harness_health in
       let label =
         if old then say ~ko:"이전 표본" ~en:"Last sample"
@@ -5596,7 +5596,7 @@ let harness_verdict_detail_lines ~width (m : Model.t) : styled_line list =
       push (Printf.sprintf "Keeper: %s · Gate: %s" v.agent_name v.gate);
       push
         (Printf.sprintf "Verdict: %s · Evaluator: %s"
-           (Wire_work.harness_verdict_label v)
+           (Wire_verification.harness_verdict_label v)
            v.evaluator_runtime);
       (match v.fallback_reason with
       | Some r ->
@@ -5604,7 +5604,7 @@ let harness_verdict_detail_lines ~width (m : Model.t) : styled_line list =
             (wrap_lines ~width:w
                ("Fallback reason: " ^ Chat_transcript.scrub_secrets_in_text r))
       | None -> push "Fallback reason: none");
-      let hash_valid = Wire_work.is_valid_notes_hash v.notes_hash in
+      let hash_valid = Wire_verification.is_valid_notes_hash v.notes_hash in
       push ~tone:(if hash_valid then Line_ok else Line_warn)
         (Printf.sprintf "notes_hash (%s): %s"
            (if hash_valid then "valid 64-hex" else "invalid/missing")
@@ -6339,7 +6339,7 @@ let keeper_identity_lines ~width ~name (m : Model.t) : styled_line list =
   List.rev !lines
 
 let verification_dive_tab_lines ~width (m : Model.t)
-    (v : Wire_work.verification_request) : styled_line list =
+    (v : Wire_verification.verification_request) : styled_line list =
   let w = max 1 width in
   let lines = ref [] in
   let push ?(tone = Line_plain) s = lines := styled_line ~tone s :: !lines in
@@ -6400,7 +6400,7 @@ let verification_dive_tab_lines ~width (m : Model.t)
                 else
                   List.iter
                     (function
-                      | Wire_work.Verif_ev_note txt -> (
+                      | Wire_verification.Verif_ev_note txt -> (
                           match
                             wrap_prefixed_lines ~width:w ~prefix:"[note] " txt
                           with
@@ -6408,15 +6408,15 @@ let verification_dive_tab_lines ~width (m : Model.t)
                           | first :: rest ->
                               push ~tone:Line_accent first;
                               push_all rest)
-                      | Wire_work.Verif_ev_artifact { reference; content; bytes } ->
+                      | Wire_verification.Verif_ev_artifact { reference; content; bytes } ->
                           push_kv ~tone:Line_accent ~prefix:"[artifact] "
                             (Printf.sprintf "%s (%dB)" reference bytes);
                           push_all (wrap_prefixed_lines ~width:w ~prefix:"  " content)
-                      | Wire_work.Verif_ev_stored_body { reference; bytes; sha256 } ->
+                      | Wire_verification.Verif_ev_stored_body { reference; bytes; sha256 } ->
                           push_kv ~tone:Line_accent ~prefix:"[stored whole] "
                             (Printf.sprintf "%s (%dB sha=%s)" reference bytes
                                sha256)
-                      | Wire_work.Verif_ev_binary
+                      | Wire_verification.Verif_ev_binary
                           { reference; bytes; sha256; format; body } ->
                           push_kv ~tone:Line_accent
                             ~prefix:(Printf.sprintf "[binary:%s] " format)
@@ -6426,15 +6426,15 @@ let verification_dive_tab_lines ~width (m : Model.t)
                             (fun b ->
                               push_all (wrap_prefixed_lines ~width:w ~prefix:"  " b))
                             body
-                      | Wire_work.Verif_ev_check { reference; run; files } ->
+                      | Wire_verification.Verif_ev_check { reference; run; files } ->
                           push_kv ~tone:Line_accent ~prefix:"[check] "
                             (Printf.sprintf "%s · %s" reference files);
                           push_all (wrap_prefixed_lines ~width:w ~prefix:"  " run)
-                      | Wire_work.Verif_ev_collab { reference; content; sha256 } ->
+                      | Wire_verification.Verif_ev_collab { reference; content; sha256 } ->
                           push_kv ~tone:Line_accent ~prefix:"[collab] "
                             (Printf.sprintf "%s (sha=%s)" reference sha256);
                           push_all (wrap_prefixed_lines ~width:w ~prefix:"  " content)
-                      | Wire_work.Verif_ev_unreadable { reference; code; detail } ->
+                      | Wire_verification.Verif_ev_unreadable { reference; code; detail } ->
                           push_kv ~tone:Line_error
                             ~prefix:(Printf.sprintf "[unreadable:%s] " code)
                             (Printf.sprintf "%s%s"
@@ -6463,7 +6463,7 @@ let verification_dive_tab_lines ~width (m : Model.t)
           push_kv ~prefix:"unreadable_total: "
             (Int.to_string (List.length s.unreadable));
           List.iter
-            (fun (u : Wire_work.verification_unreadable) ->
+            (fun (u : Wire_verification.verification_unreadable) ->
               push_kv ~tone:Line_warn ~prefix:"  unreadable: "
                 (Printf.sprintf "%s · %s" u.unreadable_path u.unreadable_detail))
             s.unreadable;
@@ -7642,16 +7642,16 @@ let work_detail_max_scroll (m : Model.t) =
               let step_avail = body_bot - !y in
               let step_used =
                 match g.phase with
-                | Wire_work.Paused _ | Wire_work.Blocked _
+                | Wire_goals.Paused _ | Wire_goals.Blocked _
                   when min 2 step_avail >= 2 ->
                     2
-                | Wire_work.Executing
-                | Wire_work.Verifying
-                | Wire_work.Awaiting_confirmation
-                | Wire_work.Paused _
-                | Wire_work.Blocked _
-                | Wire_work.Completed
-                | Wire_work.Dropped ->
+                | Wire_goals.Executing
+                | Wire_goals.Verifying
+                | Wire_goals.Awaiting_confirmation
+                | Wire_goals.Paused _
+                | Wire_goals.Blocked _
+                | Wire_goals.Completed
+                | Wire_goals.Dropped ->
                     1
               in
               y := !y + step_used + if step_avail >= 12 then 1 else 0
@@ -7680,36 +7680,36 @@ let work_detail_max_scroll (m : Model.t) =
             let rem_h = max 0 (body_bot - !y) in
             let linked_ids =
               List.filter_map
-                (fun (tk : Wire_work.task) ->
+                (fun (tk : Wire_tasks.task) ->
                   match tk.goal_link with
-                  | Wire_work.Linked gid when String.equal gid g.id -> Some tk.id
-                  | Wire_work.Linked _ | Wire_work.Unlinked -> None)
+                  | Wire_tasks.Linked gid when String.equal gid g.id -> Some tk.id
+                  | Wire_tasks.Linked _ | Wire_tasks.Unlinked -> None)
                 all_tasks
             in
             let related_verifs =
               List.filter
-                (fun (v : Wire_work.verification_request) ->
+                (fun (v : Wire_verification.verification_request) ->
                   List.exists (String.equal v.task_id) linked_ids)
                 (Work_store.verifications_list m.work)
             in
             let rejected_verif =
               List.find_opt
-                (fun (v : Wire_work.verification_request) ->
+                (fun (v : Wire_verification.verification_request) ->
                   match v.review_observation with
                   | Some obs -> (
                       match obs.state with
-                      | Wire_work.Review_rejected | Wire_work.Review_failed ->
+                      | Wire_verification.Review_rejected | Wire_verification.Review_failed ->
                           true
-                      | Wire_work.Review_unobserved
-                      | Wire_work.Review_running
-                      | Wire_work.Review_approved
-                      | Wire_work.Review_unavailable
-                      | Wire_work.Review_not_reviewed
-                      | Wire_work.Review_commit_failed
-                      | Wire_work.Review_execution_pending
-                      | Wire_work.Review_execution_repair_required
-                      | Wire_work.Review_cancelled
-                      | Wire_work.Review_superseded ->
+                      | Wire_verification.Review_unobserved
+                      | Wire_verification.Review_running
+                      | Wire_verification.Review_approved
+                      | Wire_verification.Review_unavailable
+                      | Wire_verification.Review_not_reviewed
+                      | Wire_verification.Review_commit_failed
+                      | Wire_verification.Review_execution_pending
+                      | Wire_verification.Review_execution_repair_required
+                      | Wire_verification.Review_cancelled
+                      | Wire_verification.Review_superseded ->
                           false)
                   | None -> false)
                 related_verifs
@@ -8027,16 +8027,16 @@ let work_detail_max_scroll (m : Model.t) =
                 in
                 let status_extra =
                   match tk.status with
-                  | Wire_work.AwaitingVerification _ | Wire_work.Done _ -> 1
-                  | Wire_work.Todo
-                  | Wire_work.Claimed _
-                  | Wire_work.InProgress _
-                  | Wire_work.Cancelled _ ->
+                  | Wire_tasks.AwaitingVerification _ | Wire_tasks.Done _ -> 1
+                  | Wire_tasks.Todo
+                  | Wire_tasks.Claimed _
+                  | Wire_tasks.InProgress _
+                  | Wire_tasks.Cancelled _ ->
                       0
                 in
                 let has_evidence_row =
                   List.exists
-                    (fun (v : Wire_work.verification_request) ->
+                    (fun (v : Wire_verification.verification_request) ->
                       String.equal v.task_id tk.id)
                     (Work_store.verifications_list m.work)
                   || Work_store.verification_read_notices m.work <> []
@@ -8956,12 +8956,12 @@ let pop_workspace_return (m : Model.t) =
             match frame.work_tab with
             | Nav.Work_pipeline ->
                 reselect
-                  (Option.map (fun (g : Wire_work.goal) -> g.id)
+                  (Option.map (fun (g : Wire_goals.goal) -> g.id)
                      (Work_store.selected_goal work0))
                   (Work_store.select_goal_by_id ~goal_id:id)
             | Nav.Work_tasks ->
                 reselect
-                  (Option.map (fun (t : Wire_work.task) -> t.id)
+                  (Option.map (fun (t : Wire_tasks.task) -> t.id)
                      (Work_store.selected_task work0))
                   (Work_store.select_task_by_id ~task_id:id)
             | Nav.Work_inbox
@@ -9167,7 +9167,7 @@ let close_inspector ?(preserve_overlay = false) (m : Model.t) =
       in
       (next, View_fetches.fetches_for_current_view next)
 
-let task_dive_scroll_bounds (m : Model.t) (tk : Wire_work.task) : int * int =
+let task_dive_scroll_bounds (m : Model.t) (tk : Wire_tasks.task) : int * int =
   let bp = ui_bp m in
   let br = ui_body_rect m in
   let theme = Theme.of_preset m.theme_preset in
@@ -9183,12 +9183,12 @@ let task_dive_scroll_bounds (m : Model.t) (tk : Wire_work.task) : int * int =
     if inner.h >= 8 then begin
       let has_who =
         match tk.status with
-        | Wire_work.Todo -> false
-        | Wire_work.Claimed _
-        | Wire_work.InProgress _
-        | Wire_work.AwaitingVerification _
-        | Wire_work.Done _
-        | Wire_work.Cancelled _ ->
+        | Wire_tasks.Todo -> false
+        | Wire_tasks.Claimed _
+        | Wire_tasks.InProgress _
+        | Wire_tasks.AwaitingVerification _
+        | Wire_tasks.Done _
+        | Wire_tasks.Cancelled _ ->
             true
       in
       let band_h = if has_who then 2 else 1 in
@@ -9292,7 +9292,7 @@ let hidden_verif_toast_msg (m : Model.t) =
 let goal_dive_measure_max_scroll ~goal_id (m : Model.t) =
   match
     List.find_opt
-      (fun (g : Wire_work.goal) -> String.equal g.id goal_id)
+      (fun (g : Wire_goals.goal) -> String.equal g.id goal_id)
       (Work_store.goals m.work)
   with
   | None -> 0
@@ -9324,16 +9324,16 @@ let goal_dive_measure_max_scroll ~goal_id (m : Model.t) =
         if !y < body_bot then begin
           let step_h =
             match g.phase with
-            | Wire_work.Paused _ | Wire_work.Blocked _
+            | Wire_goals.Paused _ | Wire_goals.Blocked _
               when min 2 (body_bot - !y) >= 2 ->
                 2
-            | Wire_work.Executing
-            | Wire_work.Verifying
-            | Wire_work.Awaiting_confirmation
-            | Wire_work.Paused _
-            | Wire_work.Blocked _
-            | Wire_work.Completed
-            | Wire_work.Dropped ->
+            | Wire_goals.Executing
+            | Wire_goals.Verifying
+            | Wire_goals.Awaiting_confirmation
+            | Wire_goals.Paused _
+            | Wire_goals.Blocked _
+            | Wire_goals.Completed
+            | Wire_goals.Dropped ->
                 1
           in
           y := !y + step_h
@@ -9591,15 +9591,15 @@ let open_harness_overrule_for_context ~verdict ~now (m : Model.t) =
         m
     , [] )
   else
-  let valid_hash_of (v : Wire_work.harness_verdict_row) =
-    if Wire_work.is_valid_notes_hash v.notes_hash then Some v.notes_hash
+  let valid_hash_of (v : Wire_verification.harness_verdict_row) =
+    if Wire_verification.is_valid_notes_hash v.notes_hash then Some v.notes_hash
     else None
   in
   let find_hash_for_task_ids task_ids =
     if task_ids = [] then None
     else
       List.find_map
-        (fun (hv : Wire_work.harness_verdict_row) ->
+        (fun (hv : Wire_verification.harness_verdict_row) ->
           if List.exists (String.equal hv.task_id) task_ids then
             valid_hash_of hv
           else None)
@@ -9610,7 +9610,7 @@ let open_harness_overrule_for_context ~verdict ~now (m : Model.t) =
     | Some (Nav.Verification_inspector req_id) -> (
         match
           List.find_opt
-            (fun (v : Wire_work.verification_request) ->
+            (fun (v : Wire_verification.verification_request) ->
               String.equal v.request_id req_id)
             (Work_store.verifications_list m.work)
         with
@@ -9653,7 +9653,7 @@ let open_harness_overrule_for_context ~verdict ~now (m : Model.t) =
                   | None ->
                       let tids =
                         Work_store.goal_linked_tasks ~goal_id m.work
-                        |> List.map (fun (tk : Wire_work.task) -> tk.id)
+                        |> List.map (fun (tk : Wire_tasks.task) -> tk.id)
                       in
                       find_hash_for_task_ids tids))
             else if m.nav.pane_index = 1 && Model.work_pipeline_verifs_visible m
@@ -9666,7 +9666,7 @@ let open_harness_overrule_for_context ~verdict ~now (m : Model.t) =
               | Some g ->
                   let tids =
                     Work_store.goal_linked_tasks ~goal_id:g.id m.work
-                    |> List.map (fun (tk : Wire_work.task) -> tk.id)
+                    |> List.map (fun (tk : Wire_tasks.task) -> tk.id)
                   in
                   find_hash_for_task_ids tids
               | None -> None)
@@ -9696,7 +9696,7 @@ let open_harness_overrule_for_context ~verdict ~now (m : Model.t) =
             then
               {
                 f with
-                value = Wire_work.harness_verdict_decision_to_string verdict;
+                value = Wire_verification.harness_verdict_decision_to_string verdict;
               }
             else f)
           modal0.fields
@@ -9778,7 +9778,7 @@ let open_schedule_form_populated (m : Model.t) =
   ({ m with nav; drafts; config; inline_modal = Some modal; ask_modal }, [])
 
 let approve_verification_request ~now (m : Model.t)
-    (v : Wire_work.verification_request) =
+    (v : Wire_verification.verification_request) =
   match Rbac.decide m.auth_session Rbac.Admin_only with
   | Rbac.Denied reason ->
       ( Model.with_toast ~now ~level:Model.Toast_warning
@@ -9802,14 +9802,14 @@ let approve_verification_request ~now (m : Model.t)
                       {
                         task_id = v.task_id;
                         verification_id = v.request_id;
-                        verdict = Wire_work.Verdict_approve;
+                        verdict = Wire_verification.Verdict_approve;
                         notes = None;
                       };
                 };
             ] ))
 
 let reject_verification_request ~now (m : Model.t)
-    (v : Wire_work.verification_request) =
+    (v : Wire_verification.verification_request) =
   match Rbac.decide m.auth_session Rbac.Admin_only with
   | Rbac.Denied reason ->
       ( Model.with_toast ~now ~level:Model.Toast_warning
@@ -9820,13 +9820,13 @@ let reject_verification_request ~now (m : Model.t)
       | Error msg -> (Model.with_toast ~now ~level:Model.Toast_info msg m, [])
       | Ok () -> open_inline_modal m (Nav.Verification_reject v.request_id))
 
-let request_goal_complete_guarded ~now (m : Model.t) (g : Wire_work.goal) =
+let request_goal_complete_guarded ~now (m : Model.t) (g : Wire_goals.goal) =
   match Rbac.decide m.auth_session Rbac.Workspace_write with
   | Rbac.Denied reason ->
       (Model.with_toast ~now ~level:Model.Toast_warning (Rbac.deny_reason_say reason) m, [])
   | Rbac.Allowed ->
   match g.phase with
-  | Wire_work.Executing -> (
+  | Wire_goals.Executing -> (
       match expected_workspace_of m with
       | Some expected_workspace ->
           ( Model.with_toast ~now ~level:Model.Toast_info
@@ -9842,7 +9842,7 @@ let request_goal_complete_guarded ~now (m : Model.t) (g : Wire_work.goal) =
                     Cmd.Post_goal_transition
                       {
                         goal_id = g.id;
-                        action = Wire_work.Request_complete;
+                        action = Wire_goals.Request_complete;
                         note = None;
                         expected_workspace;
                       };
@@ -9855,37 +9855,37 @@ let request_goal_complete_guarded ~now (m : Model.t) (g : Wire_work.goal) =
                  ~en:"Goal transitions need the server workspace identity")
               m
           , [] ))
-  | Wire_work.Verifying ->
+  | Wire_goals.Verifying ->
       ( Model.with_toast ~now ~level:Model.Toast_info
           (Say.make ~ko:"목표가 이미 검증 진행 중입니다"
              ~en:"Goal is already verifying")
           m
       , [] )
-  | Wire_work.Awaiting_confirmation ->
+  | Wire_goals.Awaiting_confirmation ->
       ( Model.with_toast ~now ~level:Model.Toast_info
           (Say.make ~ko:"검증 완료 — [a] 키로 최종 완료 확정하세요"
              ~en:"Verification passed — press [a] to confirm completion")
           m
       , [] )
-  | Wire_work.Paused _ ->
+  | Wire_goals.Paused _ ->
       ( Model.with_toast ~now ~level:Model.Toast_info
           (Say.make ~ko:"일시정지된 목표입니다 — 먼저 [a]로 재개하세요"
              ~en:"Goal is paused — press [a] to resume first")
           m
       , [] )
-  | Wire_work.Blocked _ ->
+  | Wire_goals.Blocked _ ->
       ( Model.with_toast ~now ~level:Model.Toast_info
           (Say.make ~ko:"차단된 목표입니다 — 먼저 [a]로 차단 해제하세요"
              ~en:"Goal is blocked — press [a] to unblock first")
           m
       , [] )
-  | Wire_work.Completed ->
+  | Wire_goals.Completed ->
       ( Model.with_toast ~now ~level:Model.Toast_info
           (Say.make ~ko:"이미 완료된 목표입니다 ([a] 다시 열기)"
              ~en:"Goal is already completed ([a] to reopen)")
           m
       , [] )
-  | Wire_work.Dropped ->
+  | Wire_goals.Dropped ->
       ( Model.with_toast ~now ~level:Model.Toast_info
           (Say.make ~ko:"이미 중단된 목표입니다 ([a] 다시 열기)"
              ~en:"Goal is already dropped ([a] to reopen)")

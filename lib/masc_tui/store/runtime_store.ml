@@ -182,7 +182,7 @@ type t = {
   tools_dashboard : Tool_dashboard.t;
   tool_quality : Wire_runtime.tool_quality_snapshot Observed.t;
   tool_quality_absent : bool;
-  gate_tool_events : Wire_work.gate_tool_events_snapshot Observed.t;
+  gate_tool_events : Wire_gate.gate_tool_events_snapshot Observed.t;
   gate_tool_events_absent : bool;
   keeper_waiting_inventory :
     (string * Wire_runtime.keeper_waiting_inventory) Observed.t;
@@ -1275,8 +1275,8 @@ let open_lane_addon_asks t =
   List.filter
     (fun (row : Wire_runtime.lane_addon_ask_row) ->
       match row.resolution with
-      | Wire_work.Ask_open -> true
-      | Wire_work.Ask_answered _ | Wire_work.Ask_withdrawn _ -> false)
+      | Wire_approvals.Ask_open -> true
+      | Wire_approvals.Ask_answered _ | Wire_approvals.Ask_withdrawn _ -> false)
     (lane_addon_asks_list t)
 
 let apply_mcp_clients ~observed_at

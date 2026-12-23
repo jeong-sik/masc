@@ -1716,7 +1716,7 @@ let keeper_work_overview ~(model : Model.t) ~keeper =
     | Some (None, label) ->
         [ Say.concat ~sep:"  " [ label; Say.make ~ko:"없음" ~en:"None" ] ]
     | Some (Some id, label) ->
-        let task = List.find_opt (fun (task : Wire_work.task) -> String.equal task.id id)
+        let task = List.find_opt (fun (task : Wire_tasks.task) -> String.equal task.id id)
             (Work_store.tasks model.work) in
         let task_text = match task with
           | Some task -> id ^ " · " ^ task.title
@@ -1725,12 +1725,12 @@ let keeper_work_overview ~(model : Model.t) ~keeper =
         let goal =
           match task with
           | None -> Say.make ~ko:"Task 상세 미확인" ~en:"Task details unavailable"
-          | Some { goal_link = Wire_work.Unlinked; _ } ->
+          | Some { goal_link = Wire_tasks.Unlinked; _ } ->
               Say.make ~ko:"연결 없음" ~en:"No link"
-          | Some { goal_link = Wire_work.Linked id; _ } ->
-              let goal = List.find_opt (fun (goal : Wire_work.goal) -> String.equal goal.id id)
+          | Some { goal_link = Wire_tasks.Linked id; _ } ->
+              let goal = List.find_opt (fun (goal : Wire_goals.goal) -> String.equal goal.id id)
                   (Work_store.goals model.work) in
-              Say.literal (Option.fold ~none:id ~some:(fun (goal : Wire_work.goal) ->
+              Say.literal (Option.fold ~none:id ~some:(fun (goal : Wire_goals.goal) ->
                 id ^ " · " ^ goal.title) goal)
         in
         [ Say.concat ~sep:"  " [ label; Say.literal task_text ];

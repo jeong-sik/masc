@@ -27,11 +27,11 @@ val decode_keeper_operator_note :
   keeper:string -> Yojson.Safe.t -> (keeper_operator_note, string) result
 
 val encode_keeper_up_body :
-  ?expected_workspace:Wire_work.expected_workspace -> unit -> Yojson.Safe.t
+  ?expected_workspace:Wire_common.expected_workspace -> unit -> Yojson.Safe.t
 val encode_keeper_clear_body :
   reason:string -> preserve_system_prompt:bool -> Yojson.Safe.t
 val encode_keeper_directive_body :
-  expected_workspace:Wire_work.expected_workspace ->
+  expected_workspace:Wire_common.expected_workspace ->
   keeper_directive ->
   Yojson.Safe.t
 val encode_operator_note_body : text:string -> Yojson.Safe.t

@@ -14,19 +14,19 @@ open Masc_tui_protocol
 
 val planning_goals :
   now:Clock.Mono.t ->
-  Wire_work.goal list ->
+  Wire_goals.goal list ->
   Model.t ->
   Model.t * Cmd.t list
 
 val planning :
   now:Clock.Mono.t ->
-  (Wire_work.planning_snapshot, Msg.planning_failure) result ->
+  (Wire_planning.planning_snapshot, Msg.planning_failure) result ->
   Model.t ->
   Model.t * Cmd.t list
 
 val planning_backlog :
   now:Clock.Mono.t ->
-  Wire_work.task_backlog_counts ->
+  Wire_planning.task_backlog_counts ->
   Model.t ->
   Model.t * Cmd.t list
 
@@ -34,39 +34,39 @@ val verifications :
   now:Clock.Mono.t ->
   view:([ `All | `Pending ]) ->
   generation:int ->
-  (Wire_work.verification_snapshot, Msg.http_error) result ->
+  (Wire_verification.verification_snapshot, Msg.http_error) result ->
   Model.t ->
   Model.t * Cmd.t list
 
 val schedules :
   now:Clock.Mono.t ->
-  (Wire_work.schedule_row list * string option, Msg.http_error) result ->
+  (Wire_schedules.schedule_row list * string option, Msg.http_error) result ->
   Model.t ->
   Model.t * Cmd.t list
 
 val schedule_page :
   now:Clock.Mono.t ->
-  Wire_work.schedule_page_query ->
-  (Wire_work.schedule_page, Msg.http_error) result ->
+  Wire_schedules.schedule_page_query ->
+  (Wire_schedules.schedule_page, Msg.http_error) result ->
   Model.t ->
   Model.t * Cmd.t list
 
 val schedule_history :
   now:Clock.Mono.t ->
-  Wire_work.schedule_history_query ->
-  (Wire_work.schedule_history, Msg.http_error) result ->
+  Wire_schedules.schedule_history_query ->
+  (Wire_schedules.schedule_history, Msg.http_error) result ->
   Model.t ->
   Model.t * Cmd.t list
 
 val asks :
   now:Clock.Mono.t ->
-  (Wire_work.ask_row list, Msg.http_error) result ->
+  (Wire_approvals.ask_row list, Msg.http_error) result ->
   Model.t ->
   Model.t * Cmd.t list
 
 val tool_approvals :
   now:Clock.Mono.t ->
-  (Wire_work.held_tool_approval list, Msg.http_error) result ->
+  (Wire_approvals.held_tool_approval list, Msg.http_error) result ->
   Model.t ->
   Model.t * Cmd.t list
 
@@ -89,7 +89,7 @@ val keeper_items :
 
 val candle_ledger :
   now:Clock.Mono.t ->
-  (Wire_work.candle_ledger, Msg.http_error) result ->
+  (Wire_candle.candle_ledger, Msg.http_error) result ->
   Model.t ->
   Model.t * Cmd.t list
 
@@ -109,8 +109,8 @@ val tool_approval :
   keeper:string ->
   approval_id:string ->
   attention_id:string ->
-  decision:Wire_work.tool_approval_decision ->
-  (Wire_work.tool_approval_outcome, Msg.http_error) result ->
+  decision:Wire_approvals.tool_approval_decision ->
+  (Wire_approvals.tool_approval_outcome, Msg.http_error) result ->
   Model.t ->
   Model.t * Cmd.t list
 
@@ -121,27 +121,27 @@ val harness_health_started :
 
 val harness_health :
   now:Clock.Mono.t ->
-  (Wire_work.harness_health, Msg.http_error) result ->
+  (Wire_verification.harness_health, Msg.http_error) result ->
   Model.t ->
   Model.t * Cmd.t list
 
 val verification_evidence :
   now:Clock.Mono.t ->
   verification_id:string ->
-  (Wire_work.verification_evidence_bundle, Msg.http_error) result ->
+  (Wire_verification.verification_evidence_bundle, Msg.http_error) result ->
   Model.t ->
   Model.t * Cmd.t list
 
 val verification_summary :
   now:Clock.Mono.t ->
-  (Wire_work.verification_summary, Msg.http_error) result ->
+  (Wire_verification.verification_summary, Msg.http_error) result ->
   Model.t ->
   Model.t * Cmd.t list
 
 val verification_rocq :
   now:Clock.Mono.t ->
   generation:int ->
-  (Wire_work.verification_rocq, Msg.http_error) result ->
+  (Wire_verification.verification_rocq, Msg.http_error) result ->
   Model.t ->
   Model.t * Cmd.t list
 
@@ -151,19 +151,19 @@ val verification_rocq :
 
 val gate_snapshot :
   now:Clock.Mono.t ->
-  (Wire_work.gate_snapshot, Msg.http_error) result ->
+  (Wire_gate.gate_snapshot, Msg.http_error) result ->
   Model.t ->
   Model.t * Cmd.t list
 
 val tool_approval_modes :
   now:Clock.Mono.t ->
-  (Wire_work.tool_approval_modes_snapshot, Msg.http_error) result ->
+  (Wire_gate.tool_approval_modes_snapshot, Msg.http_error) result ->
   Model.t ->
   Model.t * Cmd.t list
 
 val late_approval_attempts :
   now:Clock.Mono.t ->
-  (Wire_work.late_approval_read, Msg.http_error) result ->
+  (Wire_gate.late_approval_read, Msg.http_error) result ->
   Model.t ->
   Model.t * Cmd.t list
 

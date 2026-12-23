@@ -143,7 +143,7 @@ type palette_mode =
   | Palette_models
   | Palette_discord_replies of {
       epoch : Epoch.t;
-      workspace : Wire_work.expected_workspace;
+      workspace : Wire_common.expected_workspace;
       sources : discord_source list;
     }
 
@@ -199,7 +199,7 @@ type ask_question_draft = {
 }
 
 type ask_modal_row =
-  | Ask_row_choice of int * Wire_work.ask_choice
+  | Ask_row_choice of int * Wire_approvals.ask_choice
   | Ask_row_free_text
   | Ask_row_skip
 
@@ -209,7 +209,7 @@ type ask_live_status =
   | Ask_live_closed
 
 type ask_modal = {
-  ask : Wire_work.ask_row;
+  ask : Wire_approvals.ask_row;
   lane_addon_declaration_id : string option;
   question_idx : int;
   cursor : int;
@@ -1642,7 +1642,7 @@ let detail_visible m =
 let task_dive_has_two_main_panes m task_id =
   match
     List.find_opt
-      (fun (tk : Wire_work.task) -> String.equal tk.id task_id)
+      (fun (tk : Wire_tasks.task) -> String.equal tk.id task_id)
       (Work_store.tasks m.work)
   with
   | Some tk ->
@@ -4211,7 +4211,7 @@ let modal_cycle_field ~delta modal =
     let active_field = if next < 0 then next + len else next in
     { modal with active_field }
 
-let tool_approval_markdown ~lang (approval : Wire_work.held_tool_approval) =
+let tool_approval_markdown ~lang (approval : Wire_approvals.held_tool_approval) =
   match approval.because with
   | Some reason when not (String.equal (String.trim reason) "") ->
       let label = Say.resolve lang (Say.make ~ko:"요청 사유" ~en:"Reason") in
@@ -4266,12 +4266,12 @@ let empty_ask_question_draft : ask_question_draft =
     mode = Ask_mode_unanswered;
   }
 
-let ask_modal_rows (q : Wire_work.ask_question) : ask_modal_row list =
+let ask_modal_rows (q : Wire_approvals.ask_question) : ask_modal_row list =
   let choices = List.mapi (fun i ch -> Ask_row_choice (i, ch)) q.choices in
   let free = if q.allow_free_text then [ Ask_row_free_text ] else [] in
   choices @ free @ [ Ask_row_skip ]
 
-let ask_modal_current_question (modal : ask_modal) : Wire_work.ask_question option =
+let ask_modal_current_question (modal : ask_modal) : Wire_approvals.ask_question option =
   let n = List.length modal.ask.questions in
   if n <= 0 then None
   else List.nth_opt modal.ask.questions (Store_scroll.clamp_index n modal.question_idx)
@@ -4283,24 +4283,24 @@ let ask_modal_current_row (modal : ask_modal) : ask_modal_row option =
       let rows = ask_modal_rows q in
       List.nth_opt rows (Store_scroll.clamp_index (List.length rows) modal.cursor)
 
-let ask_question_draft_for (modal : ask_modal) (q : Wire_work.ask_question) :
+let ask_question_draft_for (modal : ask_modal) (q : Wire_approvals.ask_question) :
     ask_question_draft =
   match Ask_draft_map.find_opt (modal.ask.ask_id, q.question_id) modal.per_question with
   | Some d -> d
   | None -> empty_ask_question_draft
 
-let ask_question_response (modal : ask_modal) (q : Wire_work.ask_question) :
-    Wire_work.ask_response option =
+let ask_question_response (modal : ask_modal) (q : Wire_approvals.ask_question) :
+    Wire_approvals.ask_response option =
   let d = ask_question_draft_for modal q in
   match d.mode with
   | Ask_mode_choices ->
       if d.choice_ids = [] then None
-      else Some (Wire_work.Ask_chose d.choice_ids)
+      else Some (Wire_approvals.Ask_chose d.choice_ids)
   | Ask_mode_free_text ->
       let trimmed = String.trim d.free_text in
       if String.equal trimmed "" then None
-      else Some (Wire_work.Ask_wrote trimmed)
-  | Ask_mode_skipped -> Some Wire_work.Ask_skipped
+      else Some (Wire_approvals.Ask_wrote trimmed)
+  | Ask_mode_skipped -> Some Wire_approvals.Ask_skipped
   | Ask_mode_unanswered -> None
 
 let ask_modal_all_answered (modal : ask_modal) =
@@ -4313,7 +4313,7 @@ let ask_modal_build_answers (modal : ask_modal) =
   let rec loop idx acc = function
     | [] ->
         if acc = [] then Error 0 else Ok (List.rev acc)
-    | (q : Wire_work.ask_question) :: rest -> (
+    | (q : Wire_approvals.ask_question) :: rest -> (
         match ask_question_response modal q with
         | Some resp -> loop (idx + 1) ((q.question_id, resp) :: acc) rest
         | None -> Error idx)
@@ -4332,8 +4332,8 @@ let ask_live_status (m : t) (ask_id : string) : ask_live_status =
               String.equal a.ask_id ask_id
               &&
               match a.resolution with
-              | Wire_work.Ask_open -> true
-              | Wire_work.Ask_answered _ | Wire_work.Ask_withdrawn _ -> false)
+              | Wire_approvals.Ask_open -> true
+              | Wire_approvals.Ask_answered _ | Wire_approvals.Ask_withdrawn _ -> false)
           | Attention.Payload_tool_approval _
           | Attention.Payload_gate _
           | Attention.Payload_goal_confirmation _ ->
@@ -4349,7 +4349,7 @@ let ask_live_status (m : t) (ask_id : string) : ask_live_status =
     if open_in_attention || open_in_lane_addons then Ask_live_open
     else Ask_live_closed
 
-let ask_modal_for ?preselect_choice_1based (ask : Wire_work.ask_row) : ask_modal =
+let ask_modal_for ?preselect_choice_1based (ask : Wire_approvals.ask_row) : ask_modal =
   let per_question, cursor =
     match preselect_choice_1based, ask.questions with
     | Some n, q :: _ when n >= 1 -> (
@@ -4384,7 +4384,7 @@ let ask_modal_for_lane_addon (row : Wire_runtime.lane_addon_ask_row) : ask_modal
     if String.equal (String.trim row.title) "" then row.declaration_id
     else row.title
   in
-  let ask : Wire_work.ask_row =
+  let ask : Wire_approvals.ask_row =
     {
       ask_id = row.ask_id;
       keeper = label;
@@ -4435,8 +4435,8 @@ let ask_modal_scroll_prompt ?max_scroll ~delta (modal : ask_modal) : ask_modal =
   in
   { modal with prompt_scroll }
 
-let ask_modal_prompt_markdown ~compact (ask : Wire_work.ask_row)
-    (q : Wire_work.ask_question) : string =
+let ask_modal_prompt_markdown ~compact (ask : Wire_approvals.ask_row)
+    (q : Wire_approvals.ask_question) : string =
   let ctx_opt =
     match ask.context with
     | Some c ->
@@ -4481,7 +4481,7 @@ let ask_modal_select_question idx (modal : ask_modal) : ask_modal =
               | first_id :: _ ->
                   let rec find i = function
                     | [] -> 0
-                    | (ch : Wire_work.ask_choice) :: rest ->
+                    | (ch : Wire_approvals.ask_choice) :: rest ->
                         if String.equal ch.choice_id first_id then i
                         else find (i + 1) rest
                   in
@@ -4532,15 +4532,15 @@ let ask_modal_toggle_or_select_choice choice_idx (modal : ask_modal) : ask_modal
             { modal with cursor = choice_idx; editing_free_text = false }
           in
           with_current_ask_draft
-            (fun (q : Wire_work.ask_question) d ->
+            (fun (q : Wire_approvals.ask_question) d ->
               match q.mode with
-              | Wire_work.Ask_single ->
+              | Wire_approvals.Ask_single ->
                   {
                     d with
                     choice_ids = [ ch.choice_id ];
                     mode = Ask_mode_choices;
                   }
-              | Wire_work.Ask_multi ->
+              | Wire_approvals.Ask_multi ->
                   let already =
                     List.exists (String.equal ch.choice_id) d.choice_ids
                   in
@@ -4554,7 +4554,7 @@ let ask_modal_toggle_or_select_choice choice_idx (modal : ask_modal) : ask_modal
                   (* Keep canonical choice order from q.choices *)
                   let choice_ids =
                     List.filter_map
-                      (fun (c : Wire_work.ask_choice) ->
+                      (fun (c : Wire_approvals.ask_choice) ->
                         if List.exists (String.equal c.choice_id) next_set then
                           Some c.choice_id
                         else None)
@@ -5005,21 +5005,21 @@ let effective_scorecard m : Wire_fleet.daily_scorecard =
     tasks_done_24h = base.tasks_done_24h;
     tasks_done_total =
       or_observed base.tasks_done_total
-        (from_backlog (fun c -> c.Wire_work.done_total));
+        (from_backlog (fun c -> c.Wire_planning.done_total));
     tasks_in_progress =
       or_observed base.tasks_in_progress
-        (from_backlog (fun c -> c.Wire_work.in_progress));
+        (from_backlog (fun c -> c.Wire_planning.in_progress));
     tasks_claimed =
       or_observed base.tasks_claimed
-        (from_backlog (fun c -> c.Wire_work.claimed));
+        (from_backlog (fun c -> c.Wire_planning.claimed));
     tasks_awaiting_verification =
       or_observed base.tasks_awaiting_verification
-        (from_backlog (fun c -> c.Wire_work.awaiting_verification));
+        (from_backlog (fun c -> c.Wire_planning.awaiting_verification));
     tasks_todo =
-      or_observed base.tasks_todo (from_backlog (fun c -> c.Wire_work.todo));
+      or_observed base.tasks_todo (from_backlog (fun c -> c.Wire_planning.todo));
     tasks_cancelled =
       or_observed base.tasks_cancelled
-        (from_backlog (fun c -> c.Wire_work.cancelled));
+        (from_backlog (fun c -> c.Wire_planning.cancelled));
     goals_completed_24h = base.goals_completed_24h;
     verifications_passed_24h = base.verifications_passed_24h;
     verifications_rejected_24h = base.verifications_rejected_24h;
@@ -5072,13 +5072,13 @@ let pulse_hero_metrics_with ?company_count ?scorecard m =
   in
   let active_goals_count =
     List.fold_left
-      (fun acc (g : Wire_work.goal) ->
+      (fun acc (g : Wire_goals.goal) ->
         match g.phase with
-        | Wire_work.Executing | Wire_work.Verifying
-        | Wire_work.Awaiting_confirmation ->
+        | Wire_goals.Executing | Wire_goals.Verifying
+        | Wire_goals.Awaiting_confirmation ->
             acc + 1
-        | Wire_work.Completed | Wire_work.Dropped | Wire_work.Paused _
-        | Wire_work.Blocked _ ->
+        | Wire_goals.Completed | Wire_goals.Dropped | Wire_goals.Paused _
+        | Wire_goals.Blocked _ ->
             acc)
       0 (Work_store.goals m.work)
   in
@@ -5968,47 +5968,47 @@ let keeper_diagnostic_banner ~name (m : t) : keeper_banner_row list =
     let verif_part =
       let active_tasks =
         List.filter
-          (fun (tk : Wire_work.task) ->
+          (fun (tk : Wire_tasks.task) ->
             match tk.status with
-            | Wire_work.Claimed { assignee; _ }
-            | Wire_work.InProgress { assignee; _ }
-            | Wire_work.AwaitingVerification { assignee; _ } ->
+            | Wire_tasks.Claimed { assignee; _ }
+            | Wire_tasks.InProgress { assignee; _ }
+            | Wire_tasks.AwaitingVerification { assignee; _ } ->
                 String.equal assignee name
-            | Wire_work.Todo | Wire_work.Done _ | Wire_work.Cancelled _ -> false)
+            | Wire_tasks.Todo | Wire_tasks.Done _ | Wire_tasks.Cancelled _ -> false)
           (Work_store.tasks m.work)
       in
       let awaiting_n =
         List.fold_left
-          (fun acc (tk : Wire_work.task) ->
+          (fun acc (tk : Wire_tasks.task) ->
             match tk.status with
-            | Wire_work.AwaitingVerification _ -> acc + 1
-            | Wire_work.Todo | Wire_work.Claimed _ | Wire_work.InProgress _
-            | Wire_work.Done _ | Wire_work.Cancelled _ ->
+            | Wire_tasks.AwaitingVerification _ -> acc + 1
+            | Wire_tasks.Todo | Wire_tasks.Claimed _ | Wire_tasks.InProgress _
+            | Wire_tasks.Done _ | Wire_tasks.Cancelled _ ->
                 acc)
           0 active_tasks
       in
       let closed_task_ids =
         List.filter_map
-          (fun (tk : Wire_work.task) ->
+          (fun (tk : Wire_tasks.task) ->
             match tk.status with
-            | Wire_work.Done _ | Wire_work.Cancelled _ -> Some tk.id
-            | Wire_work.Todo | Wire_work.Claimed _ | Wire_work.InProgress _
-            | Wire_work.AwaitingVerification _ ->
+            | Wire_tasks.Done _ | Wire_tasks.Cancelled _ -> Some tk.id
+            | Wire_tasks.Todo | Wire_tasks.Claimed _ | Wire_tasks.InProgress _
+            | Wire_tasks.AwaitingVerification _ ->
                 None)
           (Work_store.tasks m.work)
       in
       let active_task_ids =
-        List.map (fun (tk : Wire_work.task) -> tk.id) active_tasks
+        List.map (fun (tk : Wire_tasks.task) -> tk.id) active_tasks
       in
       let rejected_n =
         List.fold_left
-          (fun acc (v : Wire_work.verification_request) ->
+          (fun acc (v : Wire_verification.verification_request) ->
             let relevant =
               (not (List.exists (String.equal v.task_id) closed_task_ids))
               && (List.exists (String.equal v.task_id) active_task_ids
                   || String.equal v.submitted_by name)
             in
-            if relevant && Wire_work.verification_outcome v = Verification_rejected
+            if relevant && Wire_verification.verification_outcome v = Verification_rejected
             then acc + 1 else acc)
           0 (match m.work.verifications with
              | Observed.Value { freshness = Observed.Fresh; data = { requests; coverage = { backlog_issue = None; _ } }; _ } ->

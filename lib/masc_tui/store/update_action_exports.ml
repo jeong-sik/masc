@@ -74,7 +74,7 @@ let copy_selected ~now (m : Model.t) =
          && Option.is_none (Model.active_inspector m)
          && Nav.equal_workspace m.nav.workspace Nav.Work
          && Nav.equal_work_tab m.work.active_tab Nav.Work_harness ->
-      open_harness_overrule_for_selected ~verdict:Wire_work.Harness_approve ~now m
+      open_harness_overrule_for_selected ~verdict:Wire_verification.Harness_approve ~now m
   | `Other ->
   let copy_identity_for ~name =
     let ks = Keeper_context_store.get_keeper ~keeper:name m.keeper_context in
@@ -231,7 +231,7 @@ let copy_selected ~now (m : Model.t) =
         | Some (Nav.Verification_inspector id) -> (
             match
               List.find_opt
-                (fun (v : Wire_work.verification_request) ->
+                (fun (v : Wire_verification.verification_request) ->
                   String.equal v.request_id id)
                 (Work_store.verifications_list m.work)
             with
@@ -339,20 +339,20 @@ let copy_selected ~now (m : Model.t) =
                     match m.nav.pane_index with
                     | 1 when Model.work_pipeline_has_linked_card m ->
                         Option.map
-                          (fun (v : Wire_work.verification_request) ->
+                          (fun (v : Wire_verification.verification_request) ->
                             v.task_title)
                           (Work_store.selected_verification m.work)
                     | _ ->
                         Option.map
-                          (fun (g : Wire_work.goal) -> g.title)
+                          (fun (g : Wire_goals.goal) -> g.title)
                           (Work_store.selected_goal m.work))
                 | Nav.Work_tasks ->
                     Option.map
-                      (fun (task : Wire_work.task) -> task.title)
+                      (fun (task : Wire_tasks.task) -> task.title)
                       (Work_store.selected_task m.work)
                 | Nav.Work_schedules ->
                     Option.map
-                      (fun (s : Wire_work.schedule_row) -> s.schedule_id)
+                      (fun (s : Wire_schedules.schedule_row) -> s.schedule_id)
                       (Work_store.selected_schedule m.work)
                 | Nav.Work_inbox -> (
                     if
@@ -379,7 +379,7 @@ let copy_selected ~now (m : Model.t) =
                       | None -> None
                     else
                       Option.map
-                        (fun (a : Wire_work.ask_row) -> a.ask_id)
+                        (fun (a : Wire_approvals.ask_row) -> a.ask_id)
                         (Work_store.selected_open_ask m.work))
                 | Nav.Work_candle_scorecard -> (
                     let rows = Work_store.filtered_candle_balances m.work in
@@ -692,7 +692,7 @@ let open_external ~now (m : Model.t) =
               | Nav.Work_pipeline ->
                   let url_opt =
                     Option.bind (Work_store.selected_goal m.work)
-                      (fun (g : Wire_work.goal) ->
+                      (fun (g : Wire_goals.goal) ->
                         match extract_first_http_url g.procedure with
                         | Some u -> Some u
                         | None -> extract_first_http_url g.measure)
@@ -701,7 +701,7 @@ let open_external ~now (m : Model.t) =
               | Nav.Work_tasks ->
                   let url_opt =
                     Option.bind (Work_store.selected_task m.work)
-                      (fun (t : Wire_work.task) ->
+                      (fun (t : Wire_tasks.task) ->
                         Option.bind t.description extract_first_http_url)
                   in
                   open_url_or_notice url_opt

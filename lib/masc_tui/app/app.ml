@@ -571,7 +571,7 @@ module Work_task_presentation = struct
     | Some _ | None -> empty
 
   let selected (m : Model.t) =
-    Option.map (fun (task : Masc_tui_protocol.Wire_work.task) -> task.id)
+    Option.map (fun (task : Masc_tui_protocol.Wire_tasks.task) -> task.id)
       (Work_store.selected_task m.work)
 
   let selection_inputs_changed (before : Work_store.t) (after : Work_store.t) =

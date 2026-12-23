@@ -21,7 +21,8 @@ import tomllib
 from typing import Callable
 import uuid
 
-from protocol import INPUT_SCHEMA, InvalidInput, OUTPUT_SCHEMA, encode_output, object_value, reply_id
+from protocol import (INPUT_SCHEMA, OUTPUT_SCHEMA, InvalidInput, InvalidRequest, encode_output,
+                      object_value, reply_id, request_method)
 
 TEXT = {"type": "string", "minLength": 1}
 OBJECT = {"type": "object", "properties": {}, "additionalProperties": True}
@@ -571,12 +572,15 @@ def serve(here: Path, contract: Contract) -> None:
     for line in sys.stdin.buffer:
         request_id = None
         try:
-            rpc = object_value(decode(line.decode("utf-8")), "JSON-RPC")
+            rpc = decode(line.decode("utf-8"))
+            if not isinstance(rpc, dict):
+                raise InvalidRequest("expected a JSON-RPC 2.0 request")
             request_id = reply_id(rpc.get("id"))
-            if "id" not in rpc or "method" not in rpc:
+            method = request_method(rpc)
+            if method is None:
                 continue
             params = object_value(rpc.get("params", {}), "params")
-            match rpc["method"]:
+            match method:
                 case "initialize":
                     result = {"protocolVersion": "2025-06-18", "capabilities": {"tools": {}},
                               "serverInfo": {"name": "masc-" + contract.package_id, "version": manifest["revision"]}}
@@ -612,9 +616,13 @@ def serve(here: Path, contract: Contract) -> None:
                 encoded = encode_output({"jsonrpc": "2.0", "id": request_id,
                                          "result": {"content": [{"type": "text", "text": "worker reply exceeds declared frame"}],
                                                     "isError": True}})
-        except (InvalidInput, ValueError, UnicodeError) as error:
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            encoded = encode_output({"jsonrpc": "2.0", "id": None,
+                                     "error": {"code": -32700, "message": "Parse error"}})
+        except (ValueError, UnicodeError) as error:
+            code = error.rpc_code if isinstance(error, InvalidInput) else -32602
             encoded = encode_output({"jsonrpc": "2.0", "id": request_id,
-                                     "error": {"code": -32602, "message": str(error)}})
+                                     "error": {"code": code, "message": str(error)}})
         print(encoded, flush=True)
 
 

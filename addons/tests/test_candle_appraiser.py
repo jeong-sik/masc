@@ -64,6 +64,27 @@ def deliver(request_id, result):
 
 
 class CandleWorker(unittest.TestCase):
+    def test_only_versioned_requests_can_create_work(self):
+        with tempfile.TemporaryDirectory() as directory:
+            submit_one = submit(request("unadmitted"))
+            calls = [
+                {"id": 1, **submit_one},
+                {"jsonrpc": "1.0", "id": 2, **submit_one},
+                {"jsonrpc": "2.0", "id": 3, "method": []},
+                {"jsonrpc": "2.0", **submit_one},
+                {"jsonrpc": "2.0", "id": 4, "result": {}},
+                {"jsonrpc": "2.0", "id": 5, **listing()},
+                {"jsonrpc": "2.0", "id": 6, "method": "ping"},
+            ]
+            completed = run_stdio([sys.executable, str(SERVER), "--state", directory],
+                                  input="".join(json.dumps(call) + "\n" for call in calls))
+            rows = [json.loads(line) for line in completed.stdout.splitlines()]
+            self.assertEqual([row["id"] for row in rows], [1, 2, 3, 5, 6])
+            self.assertEqual([row["error"]["code"] for row in rows[:3]], [-32600] * 3)
+            self.assertEqual(rows[3]["result"]["structuredContent"]["requests"], [])
+            self.assertEqual(rows[4]["result"], {})
+            self.assertEqual(list((Path(directory) / "candle-appraiser").iterdir()), [])
+
     def run_worker(self, state: Path, operations):
         rpc = [{"method": "initialize", "params": {"capabilities": {}}}, *operations]
         lines = [json.dumps({"jsonrpc": "2.0", "id": i, **entry}, ensure_ascii=False)

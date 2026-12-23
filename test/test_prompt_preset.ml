@@ -1328,7 +1328,10 @@ let test_restore_preserves_concurrent_runtime_edit () =
     or_fail (Preset.save ~base_path
       { target with Preset.assignments = ["routingtest", "main"] });
     let concurrent = runtime_fixture ^ "\n# an edit made while restore was preparing\n" in
+    let keeps_an_autosave () = Result.is_ok (Preset.load ~base_path Preset.autosave_name) in
     let commit ~observation changes =
+      Alcotest.(check bool) "the way back is there before the settings are saved" true
+        (keeps_an_autosave ());
       ignore (or_fail (Runtime.edit_config_text ~runtime_config_path:path (fun _ -> concurrent)));
       Preset.For_testing.commit_runtime_restore ~observation changes
     in
@@ -1336,6 +1339,7 @@ let test_restore_preserves_concurrent_runtime_edit () =
      | Error (Settings_not_saved (Models_source_conflict _)) -> ()
      | Error error -> Alcotest.fail (Preset.restore_error_to_string error)
      | Ok _ -> Alcotest.fail "restore missed the concurrent source revision");
+    Alcotest.(check bool) "and gone when they were not" false (keeps_an_autosave ());
     Alcotest.(check string) "concurrent source survives" concurrent (Fs_compat.load_file path))
 ;;
 

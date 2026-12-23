@@ -103,6 +103,10 @@ val dispatch_keeper_resume :
 val dispatch_keeper_shutdown :
   now:Clock.Mono.t -> name:string -> Model.t -> Model.t * Cmd.t list
 
+val restore_preset :
+  now:Clock.Mono.t -> name:string -> Model.t -> Model.t * Cmd.t list
+(** Sends nothing while the server has not answered the last one. *)
+
 val restore_preset_on_second_press :
   now:Clock.Mono.t -> name:string -> Model.t -> Model.t * Cmd.t list
 

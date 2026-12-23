@@ -118,7 +118,7 @@ const PresetShowSchema = Schema.Struct({
   preset: SnapshotSchema,
   directory: Schema.String,
   saved_settings: SavedSettingsSchema,
-  // Null: the server could not read runtime.toml.
+  // Null: the server could not read runtime.toml, or take a job out of it.
   jobs_back_to_default: Schema.NullOr(Schema.Array(JobBackToDefaultSchema)),
   default_prompts: DefaultPromptsSchema,
 })

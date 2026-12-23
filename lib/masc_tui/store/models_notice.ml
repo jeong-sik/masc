@@ -220,16 +220,18 @@ let of_choice settings (store : Models_store.t) =
    which one. *)
 let is_about settings (panel : Models_panel.t)
     ({ owner; step } : Masc_tui_protocol.Wire_models_answer.place) =
-  let is_the_list list = owner = Some list in
+  let is_it (list : Masc_tui_protocol.Wire_models_write.owner) at =
+    owner = Some list
+    &&
+    match list with
+    | In_seat _ -> true
+    | In_order _ | In_job _ -> Option.equal Int.equal step at
+  in
   match panel with
-  | Model { purpose = Change at; _ } ->
-      is_the_list at.owner && Option.equal Int.equal step (Models_edit.place settings at)
-  | Model { purpose = Add list; _ } -> (
-      is_the_list list
-      &&
-      match Models_edit.steps settings list with
-      | Ok steps -> Option.equal Int.equal step (Some (List.length steps))
-      | Error _ -> false)
+  | Model { purpose = Change at; _ } -> is_it at.owner (Models_edit.place settings at)
+  | Model { purpose = Add list; _ } ->
+      let steps = Result.to_option (Models_edit.steps settings list) in
+      is_it list (Option.map List.length steps)
   | Model { purpose = First_of _; _ } ->
       Option.fold ~none:false
         ~some:(fun owner -> Result.is_error (Models_edit.steps settings owner))

@@ -22,6 +22,22 @@ type refusal =
   | Window_too_small of { place : place; window : int; floor : int }
   | Request_refused of { place : place; detail : string }
   | Nobody_answers of { place : place }
+  | Count_missing of { account : string }
+      (** The account does not say how many calls it takes at once, and an
+          internal job calls only one that does. *)
+  | Deadline_missing of { account : string }
+      (** The same for how long an answer may take. The Models screen does not
+          set it. *)
+  | Limit_missing of { job : string }
+      (** The job runs only once the length of its answers is set. *)
+  | Answer_form_unstated of { place : place; service : string; model : string }
+      (** Nothing says that the model answers in a set form, as an internal job
+          needs. *)
+  | Service_does_no_jobs of { place : place; service : string; model : string }
+  | Cannot_judge of { place : place; service : string; model : string }
+      (** The model answers, and the job that checks work needs more. *)
+  | Reads_no_images of { place : place; model : string }
+  | Makes_no_images of { place : place; model : string }
   | Accounts_undecided of { service : string; accounts : string list }
   | Order_in_use of {
       order : string;
@@ -36,6 +52,8 @@ type refusal =
       service : string;
       model : string;
       orders : string list;
+      jobs : string list;
+      seats : media_seat list;
     }
   | Differs_only_in_case of {
       named : named;

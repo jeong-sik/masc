@@ -9,8 +9,10 @@ let order_of (row : Models_rows.t option) =
   match row with
   | Some (Order name | Step { owner = In_order name; _ }) -> Some name
   | Some
-      ( Without_order _ | Unused_orders | Context_cap | Service _ | Account _ | Described _
-      | Off_services )
+      ( Without_order _
+      | Step { owner = In_job _ | In_seat _; _ }
+      | Empty_seat _ | Unused_orders | Context_cap | Service _ | Account _ | Described _
+      | Off_services | Job _ | Follows_default _ )
   | None ->
       None
 

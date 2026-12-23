@@ -402,7 +402,7 @@ let test_a_refusal_of_a_moved_step_lands_on_that_step () =
 
 let refused_step : Wire_models_answer.refusal =
   Effort_not_taken
-    { place = { owner = Some (In_order "main"); step = Some 1 }; takes = [ Effort_low ] }
+    { place = { owner = Some (In_order "main"); step = Some 0 }; takes = [ Effort_low ] }
 
 let another_effort settings =
   let at = at settings "main" 0 in
@@ -492,6 +492,41 @@ let test_the_cursor_stays_beside_a_step_that_says_the_same () =
   let store, _ = read ~from:store (has "r2" [ plain; plain ]) in
   Alcotest.(check bool) "it is on the step whose values went" true
     (store.place.row = Some (Step { second with was = plain }))
+
+let test_a_missing_number_lands_on_its_account () =
+  let leave = Models_edit.Leave_default { job = "workspace_memory_curator"; without = [] } in
+  let store, _ = Models_store.ask (Change leave) (opened Fixture.settings) in
+  let refused = Ok (Wire_models_answer.Refused [ Count_missing { account = "codex-home" } ]) in
+  let store, _ = Models_store.answered refused store in
+  Alcotest.(check bool) "it can be set there" true
+    (store.place.row = Some (Account { service = "codex"; account = "codex-home" }))
+
+(* The server passes over such a model while the job follows the order. *)
+let test_a_copy_goes_without_a_model_that_cannot_do_the_job () =
+  let job = "workspace_memory_curator" in
+  let cannot step (spec : spec) : Wire_models_answer.refusal =
+    let place : Wire_models_answer.place = { owner = Some (In_job job); step = Some step } in
+    Cannot_judge { place; service = spec.service; model = spec.model }
+  in
+  let refuse specs store =
+    Models_store.answered (Ok (Refused (List.mapi cannot specs))) store
+  in
+  let leave = Models_edit.Leave_default { job; without = [] } in
+  let store, _ = Models_store.ask (Change leave) (opened Fixture.settings) in
+  let all = specs Fixture.settings "main" in
+  let store, asked = refuse (List.take 1 all) store in
+  Alcotest.(check bool) "the cursor still goes along" true
+    (match store.asked with [ (_, { follows; _ }) ] -> follows | [] | _ :: _ -> false);
+  let rest = List.drop 1 all in
+  Alcotest.check requests "the others are saved"
+    (writes [ Set_job_steps { job; steps = Some rest } ])
+    asked;
+  let store, asked = refuse rest store in
+  Alcotest.check requests "when none can do it there is nothing to save" [] asked;
+  Alcotest.(check bool) "and a person reads why" true
+    (match store.save.progress with
+     | Stopped { why = Refused _; _ } -> true
+     | Stopped _ | Quiet | Sending _ | Rereading _ | Settling _ -> false)
 
 let test_an_unknown_window_is_asked_for () =
   let settings = Fixture.settings in
@@ -650,6 +685,10 @@ let () =
             test_a_refused_change_does_not_take_the_next_one_along;
           Alcotest.test_case "with something else open" `Quick
             test_a_refusal_does_not_close_what_was_opened_since;
+          Alcotest.test_case "of a missing number" `Quick
+            test_a_missing_number_lands_on_its_account;
+          Alcotest.test_case "of a model that cannot do a job" `Quick
+            test_a_copy_goes_without_a_model_that_cannot_do_the_job;
           Alcotest.test_case "asks for the window" `Quick
             test_an_unknown_window_is_asked_for;
         ] );

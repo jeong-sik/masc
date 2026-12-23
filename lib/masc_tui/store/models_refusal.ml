@@ -34,6 +34,18 @@ let users ~keepers ~default ~spare ~fusion_seats =
               [ Say.make ~ko:seats ~en:("by " ^ seats) ]);
        ])
 
+(* An account as the screen calls it, with its service. *)
+let account settings name =
+  match Models_words.account_named settings name with
+  | Some (service, account) ->
+      Say.make
+        ~ko:(Printf.sprintf "%s 「%s」" service.label account.label)
+        ~en:(Printf.sprintf "the %s account “%s”" service.label account.label)
+  | None ->
+      Say.make
+        ~ko:(Printf.sprintf "「%s」" name)
+        ~en:(Printf.sprintf "the account “%s”" name)
+
 let refusal settings = function
   | Unknown_service { service; _ } ->
       let service = Models_words.service settings service in
@@ -54,16 +66,69 @@ let refusal settings = function
           (Printf.sprintf "The context is only %s tokens. Make it larger than %s."
              (tokens window) (tokens floor))
   | Request_refused { detail; _ } -> Say.literal detail
-  | Nobody_answers { place = { step = Some _; _ } } ->
+  | Nobody_answers
+      { place = { step = Some _; _ } | { step = None; owner = Some (In_seat _) } } ->
       Say.make ~ko:"켜진 계정이 없습니다." ~en:"No account is on."
   | Nobody_answers { place = { step = None; owner = None } } ->
       Say.make ~ko:"부를 수 있는 모델이 하나도 안 남습니다."
         ~en:"This would leave no model that can be called."
-  | Nobody_answers { place = { step = None; owner = Some owner } } ->
+  | Nobody_answers { place = { step = None; owner = Some ((In_order _ | In_job _) as owner) } }
+    ->
       let owner = Models_words.owner owner in
       Say.make
         ~ko:(owner.ko ^ "에 부를 수 있는 모델이 하나도 안 남습니다.")
         ~en:(Printf.sprintf "This would leave %s without a model that can be called." owner.en)
+  | Count_missing { account = name } ->
+      let account = account settings name in
+      Say.make
+        ~ko:(account.ko ^ " 계정의 「한 번에 부르는 수」를 먼저 정해 주세요.")
+        ~en:(Printf.sprintf "Set “Calls at once” of %s first." account.en)
+  | Deadline_missing { account = name } ->
+      let account = account settings name in
+      Say.make
+        ~ko:
+          (Printf.sprintf
+             "내부 작업은 %s 계정의 답을 언제까지 기다릴지 알아야 합니다. Ctrl+E로 설정 파일을 열어 \
+              [providers.%s] 아래에 exact-body-timeout-s 값을 적어 주세요."
+             account.ko name)
+        ~en:
+          (Printf.sprintf
+             "An internal job has to know how long to wait for %s. Press Ctrl+E and set \
+              exact-body-timeout-s under [providers.%s]."
+             account.en name)
+  | Limit_missing { job } ->
+      let job = Models_words.owner (In_job job) in
+      Say.make
+        ~ko:(job.ko ^ "은 답 길이를 정해야 돌아갑니다.")
+        ~en:(job.en ^ " runs only with a limit on its answers.")
+  | Answer_form_unstated { model; _ } ->
+      Say.make
+        ~ko:
+          (model
+          ^ " 모델이 정해진 형식으로 답하는지 알 수 없어 내부 작업에는 쓸 수 없습니다. 다른 모델을 \
+             고르세요.")
+        ~en:
+          (Printf.sprintf
+             "Nothing says whether %s answers in a set form, so an internal job cannot use it. \
+              Choose another model."
+             model)
+  | Service_does_no_jobs { service; _ } ->
+      let service = Models_words.service settings service in
+      Say.make
+        ~ko:(service ^ " 모델은 내부 작업에 쓸 수 없습니다. 순서에는 쓸 수 있습니다.")
+        ~en:(Printf.sprintf "Internal jobs cannot use the models of %s. Orders can." service)
+  | Cannot_judge { model; _ } ->
+      Say.make
+        ~ko:(model ^ " 모델은 이 일을 할 수 없습니다. 다른 모델을 고르세요.")
+        ~en:(model ^ " cannot do this job. Choose another model.")
+  | Reads_no_images { model; _ } ->
+      Say.make
+        ~ko:(model ^ " 모델은 그림을 읽는다고 확인되지 않았습니다. 다른 모델을 고르세요.")
+        ~en:(model ^ " is not known to read images. Choose another model.")
+  | Makes_no_images { model; _ } ->
+      Say.make
+        ~ko:(model ^ " 모델은 그림을 만들지 못합니다. 다른 모델을 고르세요.")
+        ~en:(model ^ " does not make images. Choose another model.")
   | Accounts_undecided { service; _ } ->
       let service = Models_words.service settings service in
       Say.make
@@ -83,11 +148,16 @@ let refusal settings = function
       Say.make
         ~ko:(Printf.sprintf "「%s」 순서가 없습니다." order)
         ~en:(Printf.sprintf "There is no order “%s”." order)
-  | Model_in_use { model; orders; _ } ->
+  | Model_in_use { model; orders; jobs; seats; _ } ->
       let places =
-        Say.concat ~sep:", "
-          (List.map (fun name -> Models_words.owner (In_order name)) orders)
+        List.concat
+          [
+            List.map (fun name -> Models_words.owner (In_order name)) orders;
+            List.map (fun name -> Models_words.owner (In_job name)) jobs;
+            List.map (fun seat -> Models_words.owner (In_seat seat)) seats;
+          ]
       in
+      let places = Say.concat ~sep:", " places in
       Say.make
         ~ko:(Printf.sprintf "%s 모델을 아직 부르는 곳이 있습니다: %s" model places.ko)
         ~en:(Printf.sprintf "%s is still called by %s." model places.en)
@@ -131,16 +201,26 @@ let place = function
   | Effort_not_taken { place; _ }
   | Window_too_small { place; _ }
   | Request_refused { place; _ }
-  | Nobody_answers { place = { step = Some _; _ } as place } ->
+  | Answer_form_unstated { place; _ }
+  | Service_does_no_jobs { place; _ }
+  | Cannot_judge { place; _ }
+  | Reads_no_images { place; _ }
+  | Makes_no_images { place; _ }
+  | Nobody_answers
+      { place = ({ step = Some _; _ } | { step = None; owner = Some (In_seat _) }) as place } ->
       Some place
-  | Nobody_answers { place = { step = None; _ } }
-  | Accounts_undecided _ | Order_in_use _ | Order_exists _ | Order_absent _ | Model_in_use _
+  | Nobody_answers { place = { step = None; owner = Some (In_order _ | In_job _) | None } }
+  | Count_missing _ | Deadline_missing _ | Limit_missing _ | Accounts_undecided _
+  | Order_in_use _ | Order_exists _ | Order_absent _ | Model_in_use _
   | Differs_only_in_case _ | Invalid _ ->
       None
 
 let obstacle settings : Models_edit.obstacle -> Say.t = function
   | Order_missing order -> refusal settings (Order_absent { order })
   | Order_taken order -> refusal settings (Order_exists { order })
+  | Job_missing job ->
+      let job = Models_words.owner (In_job job) in
+      Say.make ~ko:(job.ko ^ "이 없어졌습니다.") ~en:(job.en ^ " is gone.")
   | Step_missing at ->
       let model = Models_words.model at.was in
       Say.make

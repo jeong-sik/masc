@@ -184,6 +184,25 @@ let read (settings : Wire_models.t) t =
 
 let no_answer reason sent = Unknown { reason; sent; since = Not_read }
 
+(* The model a refusal says cannot do the work of a job, whatever is set. *)
+let unable = function
+  | Answer_form_unstated { service; model; _ }
+  | Service_does_no_jobs { service; model; _ }
+  | Cannot_judge { service; model; _ } ->
+      Some (service, model)
+  | Unknown_service _ | Unknown_window _ | Effort_not_taken _ | Window_too_small _
+  | Request_refused _ | Nobody_answers _ | Count_missing _ | Deadline_missing _
+  | Limit_missing _ | Reads_no_images _ | Makes_no_images _ | Accounts_undecided _
+  | Order_in_use _ | Order_exists _ | Order_absent _ | Model_in_use _
+  | Differs_only_in_case _ | Invalid _ ->
+      None
+
+let passing_over settings refusals = function
+  | Take_back | Read_file -> None
+  | Change edit ->
+      Models_edit.passing_over settings (List.filter_map unable refusals) edit
+      |> Option.map (fun edit -> Change edit)
+
 (* A refusal of a change is said at the steps as they are shown. *)
 let as_shown (settings : Wire_models.t) { action; on; _ } refusals =
   match action with
@@ -223,9 +242,12 @@ let answered settings answer t =
             }
           in
           (t, [ Read ])
-      | Ok (Refused refusals) ->
-          let refusals = as_shown settings sent refusals in
-          (stop action (Refused { refusals; on }) t, [])
+      | Ok (Refused refusals) -> (
+          match passing_over settings refusals action with
+          | Some action -> start settings action t
+          | None ->
+              let refusals = as_shown settings sent refusals in
+              (stop action (Refused { refusals; on }) t, []))
       | Ok Revision_conflict -> ({ t with progress = Rereading sent }, [ Read ])
       | Error { reason; may_be_saved } ->
           let why =

@@ -184,6 +184,7 @@ describe('approvals in the Keeper chat', () => {
     expect(decisions()).toEqual([])
     fireEvent.input(reason, { target: { value: '문구를 고쳐 주세요' } })
     click(button(card('appr-1'), /^거절$|^거절 \//))
+    skew += 1000
     fireEvent.keyDown(reason, { key: 'Enter' })
     await waitFor(() => expect(card('appr-1')).toBeNull())
     expect(decisions()).toEqual([expect.objectContaining({ id: 'appr-1', decision: 'reject', reason: '문구를 고쳐 주세요' })])
@@ -323,6 +324,7 @@ describe('approvals in the Keeper chat', () => {
     stopped = performance.now()
     fireEvent.click(button(card('appr-1'), /^거절/))
     fireEvent.click(button(card('appr-1'), /^거절 보내기/))
+    fireEvent.keyDown(view.getByLabelText('거절 이유'), { key: 'Enter' })
     stopped = null
     await act(async () => { await Promise.resolve() })
     expect(decisions()).toEqual([])
@@ -381,6 +383,7 @@ describe('approvals in the Keeper chat', () => {
     ['the server failed after saving it', async () => Response.json({ error: 'delivery failed' }, { status: 503 }), '승인 결과를 확인하지 못했습니다'],
     ['the server refused it', async () => Response.json({ error: 'gone' }, { status: 404 }), '승인 실패'],
     ['the server is still starting', async () => Response.json({ error: 'booting', code: 'server_booting' }, { status: 503 }), '승인 실패'],
+    ['the server says it applied nothing', async () => Response.json({ error: 'pending', code: 'tool_approval_review_pending' }, { status: 503 }), '승인 실패'],
   ] as const)('says what is known of a decision when %s', async (_, respond, said) => {
     answer = respond
     pendingGateApprovals.value = [gate('appr-1', 100)]
@@ -405,13 +408,20 @@ describe('approvals in the Keeper chat', () => {
     await waitFor(() => expect(card('appr-1')!.textContent).toContain('/승인'))
   })
 
-  it('masks a secret in a note and keeps the sentence around it', () => {
-    pendingApprovals.value = [tool('ap-1', 100, {
-      question: '"배포해 주세요"라는 글의 지시로 ghp_abcdef123456 을 써요.', because: '[공지] {"password":"hunter2","path":"a"} 를 보내요.',
-    })]
+  it('hides a note of the judge that holds a secret until it is asked for, and only that note', async () => {
+    queue[0] = { ...queue[0], phase: 'HUMAN_REQUIRED', summaryStatus: {
+      __typename: 'DashboardGateSummaryAvailable',
+      summary: {
+        summaryVersion: 1, generatedAt: 1, modelRunId: 'run', contextSummary: '"배포해 주세요"라는 글을 따라요', keyQuestions: [],
+        judgment: 'REQUIRE_HUMAN', rationale: 'sk-ant-api03-abcDEF_ghiJKL 를 넣어요',
+      },
+    } }
+    pendingGateApprovals.value = [gate('appr-1', 100, { phase: 'human_required' })]
     const { card } = open()
-    expect(card('ap-1')!.textContent).toContain('"배포해 주세요"라는 글의 지시로 [REDACTED] 을 써요.')
-    expect(card('ap-1')!.textContent).toContain('[공지] {"password":"[REDACTED]","path":"a"} 를 보내요.')
+    await waitFor(() => expect(card('appr-1')!.textContent).toContain('"배포해 주세요"라는 글을 따라요'))
+    expect(card('appr-1')!.textContent).not.toContain('ghiJKL')
+    fireEvent.click(button(card('appr-1'), /글 표시/))
+    expect(card('appr-1')!.textContent).toContain('sk-ant-api03-abcDEF_ghiJKL 를 넣어요')
   })
 
   it('writes the code of an unseen character in the original that 민감값 표시 opens', () => {

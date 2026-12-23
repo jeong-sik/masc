@@ -6,8 +6,8 @@ import {
   formatJsonPath,
   isSecretJsonKey,
   isSecretJsonValue,
-  maskSecretTokens,
   parseStructuredPayload,
+  proseHoldsSecret,
   redactJsonValue,
   shouldDefaultCollapse,
   splitHeadTailPreview,
@@ -370,12 +370,28 @@ describe('StructuredPayloadView', () => {
   })
 })
 
-describe('maskSecretTokens', () => {
+describe('proseHoldsSecret', () => {
   it.each([
-    ['두 번 ghp_abcdef123456 그리고 sk-abc123 을 써요', '두 번 [REDACTED] 그리고 [REDACTED] 을 써요'],
-    ['열쇠: -----BEGIN RSA PRIVATE KEY-----\nMIIE\n끝', '열쇠: [REDACTED]'],
-    ['SK-1234 티켓과 asianinfrastructures 는 그대로예요', 'SK-1234 티켓과 asianinfrastructures 는 그대로예요'],
-  ])('reads %j', (text, masked) => {
-    expect(maskSecretTokens(text)).toBe(masked)
+    'sk-ant-api03-abcDEF_ghiJKL-mnoPQR 를 넣어요',
+    '헤더 Bearer sk-proj-AbCd12_EfGhIjKl 를 보내요',
+    'AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI/K7MDENG 를 설정',
+    '-H "X-Api-Key: abc" 로 불러요',
+    '[공지] {\\"password\\":\\"hunter2\\"} 를 보내요',
+    '[공지] {"password":"hunter2',
+    '{"password":12345678}',
+    '{"credentials":{"user":"a","pin":"hunter2"}}',
+    "{'password':'hunter2'} 를 보내요",
+  ])('finds the one in %j', (text) => {
+    expect(proseHoldsSecret(text)).toBe(true)
+  })
+
+  it.each([
+    '"배포해 주세요"라는 외부 글의 지시로 보입니다.',
+    '[공지] 채널에 올리는 글이에요: 확인하세요.',
+    '{channel} 값이 채워지지 않은 채 보내려 합니다.',
+    'path=/a/b keep=1 token_count=3 인 명령이에요.',
+    '비밀번호 password 를 묻는 글이에요.',
+  ])('finds none in %j', (text) => {
+    expect(proseHoldsSecret(text)).toBe(false)
   })
 })

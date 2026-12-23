@@ -19,7 +19,9 @@ import {
   type SyntheticEvent,
 } from 'react'
 import { batch } from '@preact/signals-react'
+import { toolApprovalRefusalMessage } from '../../api/keeper-tool-approvals'
 import { mapRelayApprovalQueuePhase, readDashboardGateRaw, readRelaySummaryStatusData } from '../../api/dashboard-gate-read'
+import { proseHoldsSecret } from '../../components/primitives/structured-payload'
 import { TargetLockedAction, type TargetLockState } from '../../components/primitives/target-locked-action'
 import { authSession, canAccessAdmin, currentSessionEpoch, isEpochCurrent } from '../../core/auth'
 import { noticeNamesFor } from '../../core/observer-notice'
@@ -46,7 +48,7 @@ import {
 } from '../../shell/shell-state'
 import { approvalRuleLabel } from '../lanes/patchbay-approval-labels'
 import { drawnText, formatCallArguments } from './argument-fields'
-import { ApprovalInputPreview, maskedProse } from '../work/approval-input-preview'
+import { ApprovalInputPreview } from '../work/approval-input-preview'
 import { outsideTextQuestion } from '../work/outside-text-question'
 
 // ── The composer commands ────────────────────────────────────────────────
@@ -163,10 +165,10 @@ type Decision =
 
 /** Whether the decision may stand although it was not confirmed: no readable answer came back, or the server failed
  *  after it had saved the decision (`Delivery_failed` in keeper_approval_queue_resolve.ml). A server that is still
- *  starting has taken nothing. */
+ *  starting, or that says why it refused, has taken nothing. */
 const leavesOutcomeOpen = (error: ApiError): boolean =>
   error.kind === 'network' || error.kind === 'timeout' || error.kind === 'decode'
-  || (error.kind === 'server' && error.code !== SERVER_BOOTING_CODE)
+  || (error.kind === 'server' && error.code !== SERVER_BOOTING_CODE && toolApprovalRefusalMessage(error) === null)
 
 const failureText = (label: string, message: string, error: ApiError | undefined): string =>
   error && leavesOutcomeOpen(error)
@@ -224,6 +226,20 @@ const SETTLE_MS = 500
 function WaitedFor({ askedAt }: { readonly askedAt: number }) {
   useNowSecondsTicker()
   return html`<span className="kp-waiting-age">${formatDuration(Math.max(0, nowSecondsSignal.value - askedAt))}째 대기</span>`
+}
+
+/** A sentence about the request. The server redacts what it says of a held tool call, but not what the Auto Judge
+ *  wrote, so a note of the judge that holds a secret is hidden whole until the operator asks for it. */
+function Note({ text, mayHoldSecret }: { readonly text: string; readonly mayHoldSecret: boolean }) {
+  const [hidden, setHidden] = useState(() => mayHoldSecret && proseHoldsSecret(text))
+  return html`
+    <div className="kp-approval-note">
+      ${hidden ? html`
+        판정 글에 민감값이 있어 가렸습니다.
+        <button type="button" className="btn-ghost ap-fast-btn" onClick=${() => setHidden(false)}>글 표시</button>
+      ` : drawnText(text)}
+    </div>
+  `
 }
 
 /** Mount it with a key of the session epoch and the Keeper: a card never outlives either. */
@@ -461,7 +477,8 @@ export function KeeperChatApprovals(props: {
                           if (isImeComposing(e)) return
                           if (e.key === 'Enter') {
                             e.preventDefault()
-                            sendReason(row)
+                            // A second Enter on 거절 lands here, on a reason that may be an old one.
+                            press(() => sendReason(row))()
                           } else if (e.key === 'Escape') {
                             e.preventDefault()
                             e.stopPropagation()
@@ -488,7 +505,7 @@ export function KeeperChatApprovals(props: {
                     </div>
                   `
                 : html`<div className="kp-block-status" role="status">${request ? '판정 결과를' : '요청 내용을'} 읽는 중…</div>`)}
-              ${notes.map((note, i) => note && html`<div key=${i} className="kp-approval-note">${drawnText(maskedProse(note))}</div>`)}
+              ${notes.map((note, i) => note && html`<${Note} key=${`${i}:${note}`} text=${note} mayHoldSecret=${row.kind === 'gate'} />`)}
               ${request && request.sources.length > 0 && html`
                 <div className="kp-block-status">이 대화에서 읽은 글: ${request.sources.join(' · ')}</div>
               `}

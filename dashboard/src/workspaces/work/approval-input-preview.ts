@@ -1,7 +1,7 @@
 import { html } from '../../lib/html'
 import { useMemo, useState, type ReactElement, type ReactNode } from 'react'
 import { findNodeAtLocation, getNodeValue, parseTree, visit, type ParseError } from 'jsonc-parser'
-import { isSecretJsonKey, isSecretJsonValue, maskSecretTokens } from '../../components/primitives/structured-payload'
+import { isSecretJsonKey, isSecretJsonValue } from '../../components/primitives/structured-payload'
 
 /** Capture the raw input token before the ordinary row decoder reads numbers. */
 export function readGatePayload(text: unknown): unknown {
@@ -179,16 +179,6 @@ function maskedApprovalInput(source: string): string {
   }, { disallowComments: true })
   if (malformed || (trailingErrorOffset !== undefined && !recoveredHeader)) return REDACTED
   return parts.length ? parts.join('') + source.slice(start) : source
-}
-
-const QUOTED_FIELD = /"([^"\\]+)"(\s*:\s*)"(?:[^"\\]|\\.)*"/g
-
-/** Mask the secrets in a sentence written about a request. The rest of the sentence stays: a person decides by it. */
-export function maskedProse(text: string): string {
-  const fields = text.replace(QUOTED_FIELD, (field, key: string, colon: string) => (
-    isSecretJsonKey(key) ? `"${key}"${colon}"${REDACTED}"` : field
-  ))
-  return maskSecretTokens(maskSpans(fields, headerValueSpans(fields)))
 }
 
 export function ApprovalInputPreview({ source, label, testId, formatMasked, drawRaw }: {

@@ -92,9 +92,8 @@ const SECRET_KEY_NEEDLES = [
  * shell commands or auth headers) are redacted while ordinary IDs (`task-1234`, `ASIAN`,
  * `ASIA/SEOUL`) are preserved.
  */
-const PRIVATE_KEY_RE = /-----BEGIN [A-Z ]*PRIVATE KEY-----/i
 const SECRET_VALUE_TOKEN_RES: readonly RegExp[] = [
-  PRIVATE_KEY_RE,
+  /-----BEGIN [A-Z ]*PRIVATE KEY-----/i,
   /:\/\/[A-Za-z0-9\-._~%!$&'()*+,;=]*:[A-Za-z0-9\-._~%!$&'()*+,;=:@]+@/,
   /\bsk-[A-Za-z0-9-]+/,
   /\b(?:sk_live_|sk_test_|rk_live_)[A-Za-z0-9_]+/,
@@ -133,14 +132,13 @@ export function isSecretJsonValue(raw: string): boolean {
   return SECRET_VALUE_TOKEN_RES.some((re) => re.test(s))
 }
 
-const EVERY_SECRET_TOKEN_RES = SECRET_VALUE_TOKEN_RES.map((re) => new RegExp(re.source, `g${re.flags}`))
+// A name and what is given to it: `NAME=value`, `Name: value`, and a JSON field however its quotes are written.
+const NAMED_VALUE_RE = /(?<![\w-])([A-Za-z][\w-]*)\\?["']?\s*[:=]\s*\S/g
 
-/** Prose with only its secrets replaced, where `isSecretJsonValue` would judge the whole of it. A private key has
- *  no end to look for, so everything from its first line on goes. */
-export function maskSecretTokens(text: string): string {
-  const key = text.search(PRIVATE_KEY_RE)
-  const known = key < 0 ? text : `${text.slice(0, key)}[REDACTED]`
-  return EVERY_SECRET_TOKEN_RES.reduce((masked, re) => masked.replace(re, '[REDACTED]'), known)
+/** Whether prose holds a secret, by its shape or by the name it is given to. It says nothing of where the secret
+ *  ends: a pattern that stops one character early would leave the rest of a key in the open. */
+export function proseHoldsSecret(text: string): boolean {
+  return isSecretJsonValue(text) || [...text.matchAll(NAMED_VALUE_RE)].some(([, name]) => isSecretJsonKey(name!))
 }
 
 export function formatJsonPath(parentPath: string, key: string | number): string {

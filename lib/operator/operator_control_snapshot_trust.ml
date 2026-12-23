@@ -74,6 +74,10 @@ let read_compact ~read_policy ~config ~meta observe =
         | Some _ | None -> "runtime trust cache timed out"
       in
       Error detail
+    | _ when not (Keeper_status_bridge.current_trace config meta) ->
+      (* The cache is keyed by the requested meta. Registration may have
+         moved to another trace during or after this fill. *)
+      Ok (read ())
     | json ->
       Ok { Dashboard_projection_read.json; next_deadline_unix = None; completeness = Complete }
 ;;

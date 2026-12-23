@@ -31,6 +31,9 @@ val timeline_event_json :
   Yojson.Safe.t
 
 type timeline_call
+val tool_time : Yojson.Safe.t -> float option
+(** The unique, representable tool timestamp used for both identity and display. *)
+
 val timeline_call : Yojson.Safe.t -> (timeline_call, string) result
 (** Retain only timeline fields and the explicit Keeper and trace identity.
     Raw inputs, outputs and private envelope references are excluded. *)

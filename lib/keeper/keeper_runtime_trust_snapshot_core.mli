@@ -16,7 +16,7 @@ type raw =
       * Keeper_execution_receipt.operator_disposition_reason)
         option
   ; status_attention : Keeper_attention_reason.t option
-  (** What {!Keeper_status_bridge.attention_of_surface} decided for the
+  (** What {!Keeper_status_bridge.attention_of_reading} decided for the
       Keeper's status surface. *)
   ; terminal : Keeper_turn_terminal.t option
   ; turn_issue : Keeper_runtime_trust_turn.issue option
@@ -27,6 +27,7 @@ type raw =
     not build) or the reason of the receipt it shows. *)
 type disposition_reason =
   | Healthy
+  | Trace_changed
   | Approval_queue_unreadable
   | Pending_operator_decision
   | Invalid_turn of Keeper_runtime_trust_turn.issue
@@ -77,6 +78,9 @@ type t =
   ; attention_reason : attention_reason option
   ; next_human_action : string option
   }
+
+val changed_trace : t
+(** An unreadable runtime is neither healthy nor evidence of a stopped Keeper. *)
 
 val decide : raw -> t
 (** Resolve the display/operator disposition and attention contract exactly

@@ -57,6 +57,9 @@ val live_override_fields :
 
 val trace_changed_reason : string
 
+val current_trace : Workspace_utils.config -> keeper_meta -> bool
+(** Validate a cached reading against the registration at delivery. *)
+
 val matches_trace :
   trace_id:string -> Keeper_registry.registry_entry option -> bool
 (** A missing registration is compatible with an offline read. A different
@@ -139,7 +142,7 @@ val effective_fault_surface :
   runtime_blocker_surface option
 (** Promotes a [Running] Keeper's [turn_failure_streak] to the fault surface
     when [runtime_blocker] is [None] or owned by nobody ([Owner_nobody]).
-    Shared by {!attention_of_surface} and the roster row projection. *)
+    Shared by {!attention_of_reading} and the roster row projection. *)
 
 (** Compare a receipt with one registry observation. A known turn number
     beats recording time and a failure reported within a turn wins ties. *)
@@ -163,6 +166,10 @@ type runtime_reading =
   }
 
 val trace_changed : runtime_reading -> bool
+
+val keepalive_json : runtime_reading -> Yojson.Safe.t
+(** A trace change leaves the running flag unknown. *)
+
 val with_read_diagnostics : runtime_reading -> Yojson.Safe.t -> Yojson.Safe.t
 
 (** The registry entry supplies phase, blocker and streak. The reading
@@ -192,17 +199,13 @@ val attention_of_surface_reading :
     so [needs_attention] and the row's [attention.state] share one source of
     truth for active Keepers. *)
 
-val attention_of_surface :
-  Workspace_utils.config ->
+val attention_of_reading :
   keeper_meta ->
-  runtime_blocker_surface option ->
+  runtime_reading ->
   approval_queue_attention ->
-  Keeper_attention_reason.t option
-(** Why an operator should look at this Keeper, or [None] when nothing asks
-    for one. Takes a blocker already read with {!runtime_blocker_surface_opt},
-    so a caller that also shows the blocker reads it once.
-    {!attention_fields_json} carries it as [needs_attention],
-    [attention_reason] and [next_human_action]. *)
+  Keeper_attention_reason.t option * Dashboard_projection_read.completeness
+(** Derive attention and completeness from one observation of the receipt,
+    registration and approvals. A replacement trace has no current action. *)
 
 val read_approval_queue_attention :
   Workspace_utils.config -> keeper_meta -> approval_queue_attention

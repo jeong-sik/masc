@@ -105,15 +105,6 @@ let earlier_deadline left right = match left, right with
   | None, deadline | deadline, None -> deadline
   | Some left, Some right -> Some (Float.min left right)
 
-let keeper_attention_observation ~read_approval_queue config (meta : Keeper_meta_contract.keeper_meta) =
-  let approval_queue = read_approval_queue ~keeper_name:meta.name in
-  let attention = Keeper_status_bridge.attention_of_surface config meta
-      (Keeper_status_bridge.runtime_blocker_surface_opt config meta) approval_queue in
-  let completeness = match approval_queue with
-    | Keeper_status_bridge.Approval_queue_ready _ -> Dashboard_projection_read.Complete
-    | Approval_queue_unavailable error -> Partial (Keeper_approval_queue_result.storage_error_to_string error) in
-  Keeper_status_bridge.attention_fields_json_of meta approval_queue attention, completeness
-
 (* The stored meta of a Keeper, as the snapshot reads it: from the Keeper's
    Owner when the Owner stands for the meta file, and from the file
    otherwise ([Keeper_stored_meta.read] says when that is). The Keeper rows
@@ -230,46 +221,55 @@ let keepers_json
                 | Ok (Some meta) ->
                   let meta = effective_meta_with_profile_snapshot profile_snapshot meta in
                   dt_meta := Time_compat.now () -. t0;
+                  let t_trust = Time_compat.now () in
+                  let runtime_trust_observation = keeper_runtime_trust_observation ~meta in
+                  let runtime_trust = runtime_trust_observation.json in
+                  dt_trust := Time_compat.now () -. t_trust;
+                  let approval_queue = read_approval_queue ~keeper_name:meta.name in
+                  let t_phase = Time_compat.now () in
+                  (* One receipt and registry sample supplies both fleet paths.
+                     The Keeper may have changed owners during the preceding reads. *)
+                  let reading = Keeper_status_bridge.observe_runtime config meta in
+                  if Keeper_status_bridge.trace_changed reading then
+                    Keeper_unread
+                      { Keeper_snapshot_unread.name
+                      ; reason = Keeper_snapshot_unread.Meta_read_failed
+                          Keeper_status_bridge.trace_changed_reason
+                      }
+                  else
+                  let registry_lifecycle =
+                    Option.map Keeper_registry.Lifecycle_reading.of_entry reading.registry_entry
+                  in
+                  let registry_phase =
+                    Option.map
+                      (fun (reading : Keeper_registry.Lifecycle_reading.t) -> reading.phase)
+                      registry_lifecycle
+                  in
+                  let phase_str =
+                    match registry_phase with
+                    | Some p -> `String (Keeper_state_machine.phase_to_string p)
+                    | None when meta.paused -> `String "paused"
+                    | None -> `Null
+                  in
+                  dt_phase := Time_compat.now () -. t_phase;
+                  let now_ts = Time_compat.now () in
+                  let diagnostic_observation =
+                    Keeper_status_runtime.keeper_diagnostic_observation
+                      ~meta ~lifecycle:registry_lifecycle ~history_items:[] ~now_ts
+                  in
+                  let diagnostic = diagnostic_observation.json in
+                  let attention, attention_completeness =
+                    Keeper_status_bridge.attention_of_reading meta reading approval_queue
+                  in
+                  let attention_fields =
+                    Keeper_status_bridge.attention_fields_json_of meta approval_queue attention
+                  in
+                  let blocker_fields =
+                    Option.map (fun obs -> obs.Keeper_status_bridge.surface) reading.blocker
+                    |> Keeper_status_bridge.runtime_blocker_fields_json_of_surface
+                  in
                   if lightweight && meta.paused
                   then (
-                    let t_ph = Time_compat.now () in
-                    let registry_lifecycle =
-                      Option.map Keeper_registry.Lifecycle_reading.of_entry
-                        (Keeper_registry.get ~base_path:config.base_path meta.name)
-                    in
-                    let registry_phase =
-                      Option.map
-                        (fun (reading : Keeper_registry.Lifecycle_reading.t) -> reading.phase)
-                        registry_lifecycle
-                    in
-                    let phase_str =
-                      match registry_phase with
-                      | Some p -> `String (Keeper_state_machine.phase_to_string p)
-                      | None -> `String "paused"
-                    in
-                    dt_phase := Time_compat.now () -. t_ph;
-                    (* Same reading as the unpaused branch below, from the
-                       same registry read as [phase]. Pausing is an operator
-                       decision published in [paused]; it does not remove
-                       the health observation. *)
-                    let diagnostic_observation =
-                      Keeper_status_runtime.keeper_diagnostic_observation
-                        ~meta
-                        ~lifecycle:registry_lifecycle
-                        ~history_items:[]
-                        ~now_ts:(Time_compat.now ())
-                    in
-                    let diagnostic = diagnostic_observation.json in
-                    let runtime_trust_observation =
-                      let t_trust = Time_compat.now () in
-                      let result =
-                        keeper_runtime_trust_observation ~meta
-                      in
-                      dt_trust := Time_compat.now () -. t_trust;
-                      result
-                    in
-                    let runtime_trust = runtime_trust_observation.json in
-                    let attention_fields, attention_completeness = keeper_attention_observation ~read_approval_queue config meta in
                     emit_timing_log (Time_compat.now () -. t_work_start);
                     Keeper_row
                       {json = (`Assoc
@@ -297,31 +297,14 @@ let keepers_json
                            ]
                            @ keeper_runtime_identity_fields meta
                            @ [ keeper_current_task_field meta ]
-                           @ Keeper_status_bridge.runtime_blocker_fields_json config meta
+                           @ blocker_fields
                            @ attention_fields
                            @ [ "runtime_trust", runtime_trust ]));
                        next_deadline_unix = earlier_deadline diagnostic_observation.next_deadline_unix runtime_trust_observation.next_deadline_unix;
                        completeness = Dashboard_projection_read.combine_completeness
                          runtime_trust_observation.completeness attention_completeness})
                   else (
-                    (* One registry read for the row: [phase], [pipeline_stage],
-                       [keepalive_running] and the diagnostic's health all come
-                       from it, so they cannot describe two different moments. *)
-                    let t_phase = Time_compat.now () in
-                    let registry_lifecycle =
-                      Option.map Keeper_registry.Lifecycle_reading.of_entry
-                        (Keeper_registry.get ~base_path:config.base_path meta.name)
-                    in
-                    let registry_phase =
-                      Option.map
-                        (fun (reading : Keeper_registry.Lifecycle_reading.t) -> reading.phase)
-                        registry_lifecycle
-                    in
-                    dt_phase := Time_compat.now () -. t_phase;
-                    let keepalive_running =
-                      Keeper_status_runtime.keepalive_running_of_phase registry_phase
-                    in
-                    let now_ts = Time_compat.now () in
+                    let keepalive_running = reading.keepalive_running in
                     let created_ts =
                       Workspace_resilience.Time.parse_iso8601_opt meta.created_at
                       |> Option.value ~default:0.0
@@ -346,14 +329,6 @@ let keepers_json
                     let last_activity_ago_s =
                       Keeper_status_metrics.age_seconds_opt ~now_ts last_activity_ts
                     in
-                    let diagnostic_observation =
-                      Keeper_status_runtime.keeper_diagnostic_observation
-                        ~meta
-                        ~lifecycle:registry_lifecycle
-                        ~history_items:[]
-                        ~now_ts
-                    in
-                    let diagnostic = diagnostic_observation.json in
                     let t_audit = Time_compat.now () in
                     (* The newest metrics lines are asked for once: the tool
                        audit and the recent activity both read them. *)
@@ -385,17 +360,6 @@ let keepers_json
                         | Some phase -> Keeper_status_runtime.pipeline_stage_of_phase phase
                         | None -> "offline"
                     in
-                    let phase_str =
-                      if meta.paused
-                      then (
-                        match registry_phase with
-                        | Some p -> `String (Keeper_state_machine.phase_to_string p)
-                        | None -> `String "paused")
-                      else
-                        match registry_phase with
-                        | Some p -> `String (Keeper_state_machine.phase_to_string p)
-                        | None -> `Null
-                    in
                     let context_snapshot =
                       Keeper_context_observation_projection.context_observation
                         ~config
@@ -403,16 +367,6 @@ let keepers_json
                         ~current_trace_id:
                           (Keeper_id.Trace_id.to_string meta.runtime.trace_id)
                     in
-                    let runtime_trust_observation =
-                      let t_trust = Time_compat.now () in
-                      let result =
-                        keeper_runtime_trust_observation ~meta
-                      in
-                      dt_trust := Time_compat.now () -. t_trust;
-                      result
-                    in
-                    let runtime_trust = runtime_trust_observation.json in
-                    let attention_fields, attention_completeness = keeper_attention_observation ~read_approval_queue config meta in
                     (* The five private fields (RFC
                        keeper-events-reach-their-readers D5). A withheld
                        row leaves them out rather than empty: an empty tool
@@ -510,7 +464,7 @@ let keepers_json
                                  ~base_path:config.base_path
                                  meta )
                            ]
-                         @ Keeper_status_bridge.runtime_blocker_fields_json config meta
+                         @ blocker_fields
                          @ attention_fields
                          @ [ "runtime_trust", runtime_trust ])
                     in

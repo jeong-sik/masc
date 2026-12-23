@@ -480,7 +480,7 @@ let search_history ~config ~(meta : keeper_meta) ~(ctx_work : working_context) ~
           ~session_dir:(Keeper_types_support.keeper_session_dir config trace_id)
           ~session_id:trace_id
           (fun message ->
-             Option.iter look_at (Keeper_memory_recall.user_message_text message);
+             List.iter look_at (Keeper_memory_recall.user_messages_newest_first [ message ]);
              if enough () then Some () else None)
         |> Result.fold ~ok:(fun (_ : unit option) -> None) ~error:Option.some
     in

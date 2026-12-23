@@ -61,10 +61,16 @@ type t =
   | Keep_aside of { service : string; account : string }
   | Put_in_order of { service : string; account : string }  (** Last. *)
   | Start_from of { service : string; start : service_start }
+  | Leave_default of { job : string; without : (string * string) list }
+      (** The job gets steps of its own. They begin as those of the default
+          order, which it followed until now. [without] are the models of it,
+          by service and id, that cannot do the job. *)
+  | Follow_default of string  (** The job gives its own steps up. *)
 
 type obstacle =
   | Order_missing of string
   | Order_taken of string  (** A new order needs a name of its own. *)
+  | Job_missing of string
   | Step_missing of at
   | Service_missing of string
   | Account_missing of { service : string; account : string }
@@ -91,13 +97,32 @@ val changes : Wire_models.t -> t -> (change list, obstacle) result
     yet also gives the service the order its accounts are listed in, which the
     screen says before it saves. *)
 
+val passing_over : Wire_models.t -> (string * string) list -> t -> t option
+(** The change without these models, which the server said cannot do the work
+    they are asked for. Only a job that leaves the default order goes without
+    them: they were passed over while it followed. [None] when that leaves
+    nothing to save. *)
+
+val left_out :
+  Wire_models.t ->
+  job:string ->
+  without:(string * string) list ->
+  (string * Yojson.Safe.t) list
+(** What the steps of the default order send along and a job that leaves it does not
+    take. *)
+
+val own_steps : job -> step list
+(** Those of a job that follows the default order are the order's, not its
+    own. *)
+
 val steps : Wire_models.t -> owner -> (step list, obstacle) result
+(** An empty media seat has no step. Of a job it is {!own_steps}. *)
 
 val step_at : Wire_models.t -> owner -> int -> step option
 (** Counted from 0. *)
 
 val every_step : Wire_models.t -> (owner * int * step) list
-(** Each step there is, with its list and its place in it. *)
+(** Each step there is, once, with its list and its place in it. *)
 
 val steps_calling : Wire_models.t -> service:string -> model:string -> at list
 (** Every step that calls the model, whatever its effort and its accounts. *)

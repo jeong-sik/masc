@@ -36,6 +36,8 @@ type setting =
   | Enable_account of { account : string; enabled : bool }
   | Label_account of { account : string; label : string }
   | Limit_account of { account : string; max_concurrent : int option }
+  | Enable_job of { job : string; enabled : bool }
+  | Limit_job of { job : string; max_output_tokens : int option }
 (** A change that says the same whatever else the settings hold. *)
 
 type change =
@@ -55,8 +57,16 @@ type change =
       accounts : string list;
       start : service_start;
     }
+  | Set_job_steps of { job : string; steps : spec list option }
+      (** [None] gives its own steps up, and it follows the default order. An
+          empty list is refused. *)
+  | Set_media of { seat : media_seat; step : spec option }
 
-type owner = In_order of string  (** What a list of steps belongs to. *)
+type owner =
+  | In_order of string
+  | In_job of string
+  | In_seat of media_seat
+(** What a list of steps belongs to. *)
 
 type undo
 (** What the server says takes the last save back. It is sent as it came. *)
@@ -68,6 +78,7 @@ type changes =
   | Undo of undo
 
 val path : string
+val seat_of_token : string -> media_seat option
 
 val body : expected_revision:string -> changes -> Yojson.Safe.t
 (** A key the person set nothing for is left out. [Edit []] saves nothing and

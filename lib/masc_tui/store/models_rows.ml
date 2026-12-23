@@ -9,20 +9,27 @@ type t =
   | Without_order of apart
   | Order of string
   | Step of Models_edit.at
+  | Empty_seat of media_seat
   | Unused_orders
   | Context_cap
   | Service of string
   | Account of { service : string; account : string }
   | Described of { service : string; model : string }
   | Off_services
+  | Job of string
+  | Follows_default of string
 
 let equal (a : t) (b : t) = a = b
 
-type section = Orders | Accounts
+type section = Orders | Accounts | Jobs
 
 let section = function
-  | Without_order _ | Order _ | Step _ | Unused_orders | Context_cap -> Orders
+  | Without_order _ | Order _ | Unused_orders | Context_cap
+  | Step { owner = In_order _; _ } ->
+      Orders
   | Service _ | Account _ | Described _ | Off_services -> Accounts
+  | Job _ | Follows_default _ | Step { owner = In_job _ | In_seat _; _ } | Empty_seat _ ->
+      Jobs
 
 type folds = { unused : bool; off : bool }
 
@@ -71,6 +78,32 @@ let answers_in (settings : Wire_models.t) (order : order) : position option =
   | None -> order.answers_now
   | Some { step; account; runtime_id; _ } -> Some { step; account; runtime_id }
 
+let follows_default (j : job) =
+  match j.steps with Followed _ -> true | Own _ | No_steps -> false
+
+let goes_by_default (j : job) =
+  match j.steps, j.lacks with
+  | Followed _, _ | No_steps, Some Model -> j.enabled
+  | Own _, _ | No_steps, (Some (Output_limit | Able_account) | None) -> false
+
+let go_by_default (settings : Wire_models.t) = List.filter goes_by_default settings.jobs
+
+let followers (settings : Wire_models.t) name =
+  if Option.equal String.equal settings.default_order (Some name) then
+    go_by_default settings
+  else []
+
+type jobs = { waiting : job list; shown : job list }
+
+let jobs (settings : Wire_models.t) =
+  let waits (j : job) =
+    match j.steps with No_steps -> j.enabled | Own _ | Followed _ -> false
+  in
+  if Models_edit.answers_everybody settings then
+    let waiting, shown = List.partition waits settings.jobs in
+    { waiting; shown }
+  else { waiting = []; shown = settings.jobs }
+
 let orders (settings : Wire_models.t) =
   let named which (o : order) = Option.equal String.equal which (Some o.name) in
   let default, others = List.partition (named settings.default_order) settings.orders in
@@ -115,6 +148,20 @@ let every { unused; off } (settings : Wire_models.t) =
   let of_apart apart =
     if without_order settings apart = [] then None else Some (Without_order apart)
   in
+  let of_job (j : job) =
+    let below =
+      match j with
+      | { enabled = false; _ } | { steps = No_steps; _ } -> []
+      | { steps = Own own; name; _ } -> steps (In_job name) own
+      | { steps = Followed _; name; _ } -> [ Follows_default name ]
+    in
+    Job j.name :: below
+  in
+  let of_seat ({ seat; step } : media) =
+    match step with
+    | None -> Empty_seat seat
+    | Some (only : step) -> Step { owner = In_seat seat; step = 0; was = only.spec }
+  in
   let orders = orders settings in
   let services_off, services = List.partition is_off settings.services in
   List.concat
@@ -125,6 +172,8 @@ let every { unused; off } (settings : Wire_models.t) =
       fold Unused_orders ~is_open:unused of_order orders.unused;
       List.concat_map of_service services;
       fold Off_services ~is_open:off of_service services_off;
+      List.concat_map of_job (jobs settings).shown;
+      List.map of_seat settings.media;
     ]
 
 (* Without an account there is nothing to change yet. *)
@@ -138,8 +187,8 @@ let first part rows =
 
 let step = function
   | Step at -> Some at
-  | Without_order _ | Order _ | Unused_orders | Context_cap | Service _ | Account _
-  | Described _ | Off_services ->
+  | Without_order _ | Order _ | Empty_seat _ | Unused_orders | Context_cap | Service _
+  | Account _ | Described _ | Off_services | Job _ | Follows_default _ ->
       None
 
 (* How hard the model thinks and what is sent along can change meanwhile. *)
@@ -168,8 +217,8 @@ type spot = Line of t | Number of { owner : owner; step : int }
 let at_spot rows = function
   | Line (Step at) -> Option.map (fun at -> Step at) (same_step rows at)
   | Line
-      (( Without_order _ | Order _ | Unused_orders | Context_cap | Service _ | Account _
-       | Described _ | Off_services ) as row) ->
+      (( Without_order _ | Order _ | Empty_seat _ | Unused_orders | Context_cap | Service _
+       | Account _ | Described _ | Off_services | Job _ | Follows_default _ ) as row) ->
       List.find_opt (equal row) rows
   | Number { owner; step = number } ->
       let has_the_number row =
@@ -181,8 +230,10 @@ let at_spot rows = function
 
 let owner_of = function
   | Step { owner; _ } -> Some owner
+  | Empty_seat seat -> Some (In_seat seat)
+  | Follows_default job -> Some (In_job job)
   | Without_order _ | Order _ | Unused_orders | Context_cap | Service _ | Account _
-  | Described _ | Off_services ->
+  | Described _ | Off_services | Job _ ->
       None
 
 let nearest rows spot =
@@ -194,24 +245,36 @@ let nearest rows spot =
         (fun last row -> if owner_of row = Some owner then Some row else last)
         None rows
 
-(* One that names no step is about all of them. *)
+(* One that names no step is about all of them. An image seat holds only one. *)
 let of_place : place -> spot option = function
   | { owner = None; step = _ } -> None
   | { owner = Some owner; step = Some step } -> Some (Number { owner; step })
   | { owner = Some (In_order name); step = None } -> Some (Line (Order name))
+  | { owner = Some (In_job name); step = None } -> Some (Line (Job name))
+  | { owner = Some (In_seat _ as owner); step = None } -> Some (Number { owner; step = 0 })
 
-let of_refusal = function
+let of_refusal settings = function
   | Unknown_service { place; _ }
   | Unknown_window { place; _ }
   | Effort_not_taken { place; _ }
   | Window_too_small { place; _ }
   | Request_refused { place; _ }
-  | Nobody_answers { place } ->
+  | Nobody_answers { place }
+  | Answer_form_unstated { place; _ }
+  | Service_does_no_jobs { place; _ }
+  | Cannot_judge { place; _ }
+  | Reads_no_images { place; _ }
+  | Makes_no_images { place; _ } ->
       of_place place
   | Accounts_undecided { service; _ } -> Some (Line (Service service))
   | Order_in_use { order; _ } | Order_exists { order } | Order_absent { order } ->
       Some (Line (Order order))
   | Model_in_use { service; model; _ } -> Some (Line (Described { service; model }))
+  | Limit_missing { job } -> Some (Line (Job job))
+  | Count_missing { account } | Deadline_missing { account } ->
+      Option.map
+        (fun ((s : service), _) -> Line (Account { service = s.name; account }))
+        (Models_words.account_named settings account)
   (* A new name has no line yet, and the one it is too close to needs no change. *)
   | Differs_only_in_case _ | Invalid _ -> None
 
@@ -221,10 +284,12 @@ let of_edit settings : Models_edit.t -> spot option = function
       | Ok (_ :: _ as steps) -> Some (Number { owner; step = List.length steps - 1 })
       | Ok [] | Error _ -> None)
   | New_order { name; _ } | Set (Rename_order { name; _ }) -> Some (Line (Order name))
+  | Leave_default { job; _ } -> Some (Number { owner = In_job job; step = 0 })
   | Set
       ( Set_default _ | Set_spare _ | Set_context_cap _ | Describe_model _
-      | Forget_model _ | Enable_account _ | Label_account _ | Limit_account _ )
+      | Forget_model _ | Enable_account _ | Label_account _ | Limit_account _
+      | Enable_job _ | Limit_job _ )
   | Change_step _ | Drop_values _ | Move_step _ | Remove_step _ | Limit_order _
   | Remove_order _ | Put_keepers _ | For_everybody _ | Replace_model _ | Move_account _
-  | Keep_aside _ | Put_in_order _ | Start_from _ ->
+  | Keep_aside _ | Put_in_order _ | Start_from _ | Follow_default _ ->
       None

@@ -98,7 +98,7 @@ let hold save t = { t with save; asked = still_asked save t.asked }
 (* What a file or an undo brings is not on the screen, so no line has it. *)
 let line_refused (settings : Wire_models.t) (action : Models_save.action) ~on refusal =
   match action with
-  | Change _ when String.equal settings.revision on -> Models_rows.of_refusal refusal
+  | Change _ when String.equal settings.revision on -> Models_rows.of_refusal settings refusal
   | Change _ | Take_back | Read_file -> None
 
 let to_correct refusals (panel : Models_panel.t) : Models_panel.t =
@@ -107,9 +107,11 @@ let to_correct refusals (panel : Models_panel.t) : Models_panel.t =
       (function
         | Wire_models_answer.Unknown_window _ -> true
         | Unknown_service _ | Effort_not_taken _ | Window_too_small _
-        | Request_refused _ | Nobody_answers _ | Accounts_undecided _
-        | Order_in_use _ | Order_exists _ | Order_absent _ | Model_in_use _
-        | Differs_only_in_case _ | Invalid _ ->
+        | Request_refused _ | Nobody_answers _ | Count_missing _
+        | Deadline_missing _ | Limit_missing _ | Answer_form_unstated _
+        | Service_does_no_jobs _ | Cannot_judge _ | Reads_no_images _ | Makes_no_images _
+        | Accounts_undecided _ | Order_in_use _ | Order_exists _ | Order_absent _
+        | Model_in_use _ | Differs_only_in_case _ | Invalid _ ->
             false)
       refusals
   in
@@ -149,12 +151,26 @@ let newly_refused (before : Models_save.t) (after : Models_save.t) =
     , (Quiet | Sending _ | Rereading _ | Settling _ | Stopped _) ) ->
       None
 
+(* A job leaves the default order without the models that cannot do its work.
+   What goes out then is another change, and it stands for the one that was
+   asked for. *)
+let passed_on (before : Models_save.t) (after : Models_save.t) asked =
+  match before.progress, after.progress with
+  | Sending { action = was; _ }, Sending { action = now; _ }
+    when not (List.mem_assoc now asked) ->
+      List.map
+        (fun (action, origin) -> ((if action = was then now else action), origin))
+        asked
+  | ( (Quiet | Sending _ | Rereading _ | Settling _ | Stopped _)
+    , (Quiet | Sending _ | Rereading _ | Settling _ | Stopped _) ) ->
+      asked
+
 let on_settings t act =
   match Observed.to_option t.settings with
   | None -> (t, [])
   | Some settings -> (
       let save, requests = act settings t.save in
-      let after = hold save t in
+      let after = hold save { t with asked = passed_on t.save save t.asked } in
       match newly_refused t.save save with
       | None -> (after, requests)
       | Some (action, refusals, on) ->

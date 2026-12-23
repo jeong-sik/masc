@@ -63,10 +63,31 @@ let narrowest (settings : Wire_models.t) (order : order) =
                (index + 1) model tokens);
       ]
 
+let followers settings name =
+  match List.length (Models_rows.followers settings name) with
+  | 0 -> []
+  | count ->
+      let what = Models_reach.jobs count in
+      let also_ko, also_en =
+        if Models_rows.walkers settings name = [] then ("가", "") else ("도", " too")
+      in
+      [
+        Say.make
+          ~ko:(Printf.sprintf "%s%s 이 순서를 따릅니다." what.ko also_ko)
+          ~en:(Printf.sprintf "%s %s it%s." what.en (if count = 1 then "follows" else "follow") also_en);
+      ]
+
 let order settings name =
   match List.find_opt (fun (o : order) -> String.equal o.name name) settings.orders with
   | None -> []
-  | Some order -> (users settings name :: narrowest settings order) @ Models_reach.fusion [ order ]
+  | Some order ->
+      List.concat
+        [
+          [ users settings name ];
+          narrowest settings order;
+          followers settings name;
+          Models_reach.fusion [ order ];
+        ]
 
 (* {1 A step} *)
 
@@ -106,7 +127,9 @@ let step ~clock settings owner index =
       let called =
         match step.refusal with
         | Some why -> [ misfit why ]
-        | None -> away ~clock settings step @ [ Models_reach.step settings owner index ]
+        | None ->
+            away ~clock settings step
+            @ Option.to_list (Models_reach.step settings ~elsewhere:false owner index)
       in
       called @ sent_along step.spec
 
@@ -198,7 +221,44 @@ let service settings name =
           ~en:"Each Keeper starts at a different account.";
       ]
 
+(* {1 A job} *)
+
+let job (settings : Wire_models.t) name =
+  let about = Option.to_list (Models_words.job name).about in
+  match List.find_opt (fun (j : job) -> String.equal j.name name) settings.jobs with
+  | None -> about
+  | Some job ->
+      let longest =
+        match job.max_output_tokens with
+        | None -> []
+        | Some tokens ->
+            let tokens = Models_words.tokens tokens in
+            [
+              Say.make
+                ~ko:(Printf.sprintf "답은 %s 토큰까지 받습니다." tokens)
+                ~en:(Printf.sprintf "An answer can be up to %s tokens." tokens);
+            ]
+      in
+      about @ longest
+
+let follows_default (settings : Wire_models.t) =
+  match settings.default_order with
+  | None -> []
+  | Some order ->
+      [
+        Say.make
+          ~ko:
+            (Printf.sprintf
+               "모델을 따로 정하면 「%s」 순서의 모델을 가져옵니다. 그다음 여기서 바꾸세요."
+               order)
+          ~en:
+            (Printf.sprintf
+               "Its own models begin as those of “%s”. Change them here after that." order);
+      ]
+
 (* {1 The line} *)
+
+let not_set = Say.make ~ko:"정하지 않아 MASC가 고릅니다." ~en:"Not set, so MASC picks one."
 
 let named ~ko ~en names =
   let names = String.concat ", " names in
@@ -234,6 +294,7 @@ let line ~clock (settings : Wire_models.t) (row : Models_rows.t) =
   | Without_order apart -> without_order settings apart
   | Order name -> order settings name
   | Step { owner; step = index; was = _ } -> step ~clock settings owner index
+  | Empty_seat seat -> not_set :: Option.to_list (Models_words.seat seat).about
   | Unused_orders ->
       named ~ko:"쓰는 Keeper가 없는 순서" ~en:"Orders nobody uses"
         (List.map (fun (o : order) -> o.name) (Models_rows.orders settings).unused)
@@ -252,3 +313,5 @@ let line ~clock (settings : Wire_models.t) (row : Models_rows.t) =
         (List.filter_map
            (fun (s : service) -> if Models_rows.is_off s then Some s.label else None)
            settings.services)
+  | Job name -> job settings name
+  | Follows_default _ -> follows_default settings

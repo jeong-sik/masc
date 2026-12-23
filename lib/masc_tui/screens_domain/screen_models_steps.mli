@@ -1,5 +1,5 @@
-(** The steps of an order, one under the other: the model, one dot for each
-    account, and what they do now. *)
+(** The steps of an order or a job, one under the other: the model, one dot for
+    each account, and what they do now. *)
 
 open Masc_tui_protocol
 open Masc_tui_store
@@ -19,5 +19,13 @@ val steps :
   Screen_models_line.line list
 (** Of a list nobody waits on, only a later step that answers is worth
     saying: that is [is_awaited]. *)
+
+val alone :
+  Screen_models_line.view ->
+  columns ->
+  Models_rows.t ->
+  Wire_models.step ->
+  Screen_models_line.line list
+(** A step that is no list's, without a number. *)
 
 val ink_of : Models_standing.tone -> Screen_models_text.ink

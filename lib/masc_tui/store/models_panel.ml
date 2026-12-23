@@ -137,6 +137,32 @@ let order_menu (settings : Wire_models.t) order =
       ];
     ]
 
+let job_menu (settings : Wire_models.t) (job : job) =
+  let turn enabled = Save (Set (Enable_job { job = job.name; enabled })) in
+  let length ~ko ~en = value settings ~ko ~en (Answer_of_job job.name) in
+  match job.steps, job.enabled, settings.default_order with
+  (* With no model to go by, the server neither turns it on nor takes a limit. *)
+  | No_steps, false, _ | No_steps, true, None -> []
+  | No_steps, true, Some _ ->
+      [ length ~ko:"답 길이 정하기" ~en:"Set its answer length" ]
+  | (Own _ | Followed _), false, _ -> [ item ~ko:"켜기" ~en:"Turn on" (turn true) ]
+  | (Own _ | Followed _), true, default ->
+      let follow =
+        match job.steps, default with
+        | Own _, Some _ ->
+            [
+              item ~ko:"기본 순서로 되돌리기" ~en:"Follow the default order"
+                (Save (Follow_default job.name));
+            ]
+        | (Own _ | Followed _ | No_steps), (Some _ | None) -> []
+      in
+      List.concat
+        [
+          [ length ~ko:"답 길이" ~en:"Answer length" ];
+          follow;
+          (if job.required then [] else [ item ~ko:"끄기" ~en:"Turn off" (turn false) ]);
+        ]
+
 let account_menu settings (service : service) (account : account) =
   let name = account.name in
   let placed =
@@ -168,6 +194,11 @@ let menu (settings : Wire_models.t) (row : Models_rows.t) =
   | Order order when List.exists (fun o -> String.equal (order_name o) order) settings.orders
     ->
       order_menu settings order
+  | Job name ->
+      List.concat_map
+        (fun (j : job) ->
+          if String.equal j.name name then job_menu settings j else [])
+        settings.jobs
   | Account { service; account } ->
       List.concat_map
         (fun (s : service) ->
@@ -178,8 +209,8 @@ let menu (settings : Wire_models.t) (row : Models_rows.t) =
               s.accounts
           else [])
         settings.services
-  | Without_order _ | Order _ | Step _ | Unused_orders | Context_cap | Service _
-  | Described _ | Off_services ->
+  | Without_order _ | Order _ | Step _ | Empty_seat _ | Unused_orders | Context_cap
+  | Service _ | Described _ | Off_services | Follows_default _ ->
       []
 
 let open_menu settings row =
@@ -188,7 +219,9 @@ let open_menu settings row =
 let menu_title settings (row : Models_rows.t) =
   match row with
   | Order name -> Models_words.owner (In_order name)
+  | Job name | Follows_default name -> Models_words.owner (In_job name)
   | Step { owner; _ } -> Models_words.owner owner
+  | Empty_seat seat -> Models_words.owner (In_seat seat)
   | Account { service; account } ->
       let service = Models_words.service settings service in
       let account = Models_words.account settings account in

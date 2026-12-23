@@ -580,7 +580,7 @@ max_reply_bytes = 4194304
   let report = reconcile () in
   if member "issues" report <> `List [] then fail (Yojson.Safe.to_string report);
   wait clock (fun () -> R.storage_installations ~config <> []);
-  let instance = List.hd (R.inventory_live ~config).instances in
+  let instance = List.hd (R.live_instances ~config) in
   let graphql query variables =
     let caller = Masc_test_deps.operator_caller () in
     let response = Graphql_api.handle_request ~config ~caller ~reads_keeper:(Fun.const true)
@@ -629,13 +629,13 @@ max_reply_bytes = 4194304
   check string "preserve original" bytes (read dst);
   configure false;
   ignore (reconcile ());
-  wait clock (fun () -> (R.inventory_live ~config).instances = []);
+  wait clock (fun () -> (R.live_instances ~config) = []);
   native false;
   configure true;
   check bool "native persistent state stays private after detach" true
     (member "issues" (reconcile ()) |> Yojson.Safe.Util.to_list |> List.exists (fun issue ->
        member "message" issue = `String "Persistent state has a more restrictive owner; use a new installation id"));
-  check bool "no shared successor" true ((R.inventory_live ~config).instances = []))
+  check bool "no shared successor" true ((R.live_instances ~config) = []))
 
 let () =
   if Array.length Sys.argv<>3 then fail "expected the native launcher and the storage probe worker";

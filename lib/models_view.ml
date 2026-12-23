@@ -485,7 +485,7 @@ let job_views ~now ~step_of readings settings =
      can be more than what the job calls. While the registry cannot be read, no
      job can start either. *)
   let called =
-    match Standalone_lane_projection.lane_runtime_ids () with
+    match Resolved_exact_lanes.runtime_ids () with
     | Ok called -> called
     | Error (_ : string) -> []
   in

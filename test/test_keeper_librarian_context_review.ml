@@ -232,7 +232,7 @@ let test_case ~base_path ~registry scenario () =
     (match scenario with Cancel_review -> "incomplete" | Excluded -> "skipped" | Missing | Invalid -> "invalid_answer"
      | Http_failure -> "failed" | _ -> "judged") (member "status" review |> text);
   Alcotest.(check string) "cancellation remains distinct from Context commit"
-    (if scenario = Cancel_review then "cancelled" else "succeeded") (Runs.status_label run.status);
+    (if scenario = Cancel_review then "cancelled" else "succeeded") (Lane_run_status.(label (fst (of_exact run.status))));
   if scenario <> Excluded then (
     let request = List.find (fun json -> member "meaning_preservation" (member "questions" json) <> `Null) !requests in
     let state = member "state" request in
@@ -263,9 +263,8 @@ let test_case ~base_path ~registry scenario () =
         Alcotest.(check int) "missing policy makes no review request" count (List.length !requests)));
   let replayed = Runs.replay (Filename.concat base_path Runs.storage_filename) in
   let replayed_run = Runs.get replayed ~run_id:run.run_id |> Option.get in
-  check_json "Context review and write survive durable registry replay"
-    (Runs.run_to_yojson run) (Runs.run_to_yojson replayed_run);
-  Librarian_run_tui_reading.check replayed_run
+  Alcotest.(check bool) "Context review and write survive durable registry replay" true
+    (run = replayed_run)
 
 let () =
   Masc_test_deps.ensure_rng_initialized ();

@@ -85,7 +85,7 @@ type dataset =
   | Provider_usage
       (** A provider usage report was recorded: the windows of
           [GET /api/v1/runtime/accounts] and the points of
-          [GET /api/v1/dashboard/provider-usage-history] moved. *)
+          [Query.providerUsageHistory] moved. *)
   | Provider_standing
       (** A runtime's quota or rate-limit standing in
           [GET /api/v1/runtime/resolved] changed, a reset passing included,
@@ -101,20 +101,17 @@ type dataset =
           window: a Keeper metrics row other than a heartbeat was written, or
           a kept row or day file left the window. *)
   | Runtime_probe
-      (** The server's runtime probe landed, [GET /api/v1/dashboard/runtime-probe]:
-          a probe a forced read asked for, or a periodic one whose findings
-          differ from the last probe. *)
+      (** The server's runtime probe, which [Query.runtimeProbe] answers,
+          landed: a probe a forced read asked for, or a periodic one whose
+          findings differ from the last probe. *)
   | Runtime_metrics
-      (** What [GET /api/v1/runtime/metrics] answers: a Keeper decision row or
-          a cost ledger row was written, or a kept row or cost day file left
-          its 24-hour window. *)
-  | Lanes
-      (** The operator Lane inventory, [GET /api/v1/lanes]: the displayed
-          instance phase, presence, revision, application, or browser/machine
-          summary changed. *)
+      (** What [Query.runtimeMetrics] answers: a Keeper decision row or a cost
+          ledger row was written, or a kept row or cost day file left its
+          24-hour window. *)
   | Machine_live of { machine : Machine_lane.t }
-      (** A machine worker committed a new frame observation. No frame bytes
-          travel in this event. *)
+      (** What the machine's viewers can read changed: a worker committed a new
+          screen, or an installation that offers the screen came, went or
+          failed. No frame bytes travel in this event. *)
   | Memory_health of { keeper : string }
       (** An input of [keeper]'s row in
           [GET /api/v1/dashboard/keeper-memory-health] was written. A reader
@@ -124,7 +121,8 @@ type dataset =
           constituent Keeper memory changed. Readers revalidate the inventory
           after this event rather than using a periodic HTTP read. *)
   | Play_seats
-      (** A Play invitation or participation changed. The event carries no
+      (** A Play invitation or participation changed, or a machine whose seat
+          can be held began or stopped showing a screen. The event carries no
           credential or participant data; readers revalidate their own grant. *)
   | Dashboard_observation of Sse_event.Types.dashboard_observation_changed_payload
       (** A mounted Dashboard reader's input changed. Topics and optional
@@ -136,6 +134,12 @@ type dataset =
       (** The open Add-on Inspect of [instance_id] has a newly committed
           observation. The event carries the instance and its reader
           visibility, never its rows. *)
+  | Lane_addon_declarations
+      (** What the last reading of the Add-on declarations answers changed:
+          the declarations themselves, the files it refused, whether it was
+          complete, or what stopped a declaration from being applied. Sent by
+          {!Lane_addon_runtime.reconcile_configuration}. The event names no
+          declaration; an installation's own changes come as [Lane_addons]. *)
   | Browser_observation of browser_observation
       (** The selected browser target has a changed observation revision.
           Carries identity only: no page contents or image bytes. *)

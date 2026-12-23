@@ -148,15 +148,7 @@ type inventory_issue = {
   issue_terminal : bool;
   issue_reason : retained_fault_reason;
 }
-type configuration_application = {
-  owner : configuration_owner; source_revision : string;
-  enabled : bool; application : Lane_addon_application.t;
-}
-type inventory = {
-  owner_present : bool; instances : inventory_instance list;
-  issues : inventory_issue list; complete : bool;
-  applications : configuration_application list;
-}
+type inventory = { instances : inventory_instance list; issues : inventory_issue list }
 type visibility = Shared | Operator_only | Keeper_only of string
 type skill_export_owner = Declaration of string | Instance of string
 type skill_export = { owner : skill_export_owner; instance_id : string; package : package }
@@ -323,6 +315,12 @@ type sweep_retry = {
   first_refused_at : string;
 }
 
+(* What someone watching a machine can tell apart: each installation that
+   offers its screen, and the screen it last published or why it cannot serve
+   one. An observing worker still shows the screen before, so an observation
+   that starts changes nothing here. *)
+type machine_view = (string * (Yojson.Safe.t option, Lane_addon_unready.reason) result) list
+
 type manager = { store : Lane_addon_store.t; base_path : string; artifact_store : Tool_blob_store.t; entries : (string, entry) Hashtbl.t;
   recovering : (string, recovery) Hashtbl.t;
   configuration_mutex : Eio.Mutex.t; action_mutex : Eio.Mutex.t; broadcast_mutex : Eio.Mutex.t;
@@ -335,7 +333,7 @@ type manager = { store : Lane_addon_store.t; base_path : string; artifact_store 
   mutable swept : runtime list;
   sweep_retries : (runtime, sweep_retry list) Hashtbl.t;
   sweep_warned : (runtime, (string * string option * Lifecycle.failure) list) Hashtbl.t;
-  machine_announced : (Machine_lane.t, Yojson.Safe.t) Hashtbl.t }
+  machine_announced : (Machine_lane.t, machine_view) Hashtbl.t }
 let managers : (string, manager) Hashtbl.t = Hashtbl.create 4
 (* RFC server-carries-its-exact-worker-packages 3.2: where a declaration's
    [package = "<name>"] finds the folder of the package this server carries. *)
@@ -969,11 +967,41 @@ let failed_state state cause = match state with
   | Lifecycle.Attached | Lifecycle.Observing | Lifecycle.Detaching None | Lifecycle.Detached _ ->
       Lifecycle.Failed (Lifecycle.failed cause)
 let fail_state (e : entry) cause = failed_state e.state cause
-type inventory_change = Observation_commit | Configuration_changed | Retained_changed
+let change_observer = ref (fun ~base_path:_ -> ())
+let install_change_observer observer = change_observer := observer
 
-let inventory_change_observer = ref (fun ~base_path:_ (_ : inventory_change) -> ())
-let install_inventory_change_observer observer = inventory_change_observer := observer
-let notify_inventory m kind = !inventory_change_observer ~base_path:m.base_path kind
+let machine_view m machine : machine_view =
+  let tool = Machine_lane.screen_tool_name machine in
+  entries m |> List.filter_map (fun (e : entry) ->
+    if not (List.mem tool e.package.exported_tools
+            && can_read Lane_addon_sources.Unauthenticated e.visibility) then None
+    else match readiness e with
+      | Gone -> None
+      | Unready reason -> Some (e.instance_id, Error reason)
+      | Ready _ -> Some (e.instance_id, Ok (List.find_map (fun (row : Lane_addon_types.row) ->
+          List.assoc_opt "machine_live" row.fields) e.output.rows)))
+
+(* A machine that came, went or first showed a screen also changes who can
+   hold its seat, so the seat readers are told with the screen's. *)
+let machine_view_change ~previous ~current =
+  if previous = current then `Unchanged
+  else
+    let served = List.map (fun (id, shown) -> id, Result.fold ~ok:Option.is_some ~error:(fun _ -> false) shown) in
+    if served previous = served current then `Screen else `Screen_and_seats
+
+let announce_machines m =
+  List.iter (fun machine ->
+    let previous = Option.value ~default:[] (Hashtbl.find_opt m.machine_announced machine) in
+    let current = machine_view m machine in
+    let announce_screen () =
+      Hashtbl.replace m.machine_announced machine current;
+      Workspace_dataset_event.announce (Workspace_dataset_event.Machine_live { machine }) in
+    match machine_view_change ~previous ~current with
+    | `Unchanged -> ()
+    | `Screen -> announce_screen ()
+    | `Screen_and_seats ->
+        announce_screen ();
+        Workspace_dataset_event.announce Workspace_dataset_event.Play_seats) Machine_lane.all
 
 type binding_writer = store:Lane_addon_store.t -> instance_id:string -> Yojson.Safe.t ->
   (unit, Lane_addon_store.binding_write_error) result
@@ -987,30 +1015,24 @@ let binding_writer_key : binding_writer Eio.Fiber.key = Eio.Fiber.create_key ()
    mutex is released. Progress commits notify Patchbay and the dashboard.
    The last read wakes other workers, including readers that connected
    while the write was in flight. *)
-let machine_live_changed ~previous ~current =
-  match previous with
-  | None -> true
-  | Some previous -> not (Yojson.Safe.equal previous current)
+let notify_change m =
+  announce_machines m;
+  !change_observer ~base_path:m.base_path
 
-let announce_machine m e machine =
-  if List.mem (Machine_lane.screen_tool_name machine) e.package.exported_tools then
-    match List.filter_map (fun (row : Lane_addon_types.row) ->
-      List.assoc_opt "machine_live" row.fields) e.output.rows with
-    | [current] ->
-        let previous = Hashtbl.find_opt m.machine_announced machine in
-        if machine_live_changed ~previous ~current then begin
-          Hashtbl.replace m.machine_announced machine current;
-          Workspace_dataset_event.announce (Workspace_dataset_event.Machine_live { machine })
-        end
-    | [] | _ :: _ :: _ -> ()
-
-let notify_commit ~refresh_dependents m e =
-  notify_inventory m Observation_commit;
-  if refresh_dependents then (
-    announce_machine m e Machine_lane.Msx;
-    announce_machine m e Machine_lane.Dos);
+(* The announcements go out before the observer, whose reads can yield: a
+   viewer hears of the new screen without waiting for them. *)
+let notify_commit m e =
+  announce_machines m;
   Workspace_dataset_event.announce_lane_addon
-    ~instance_id:e.instance_id ~visibility:(visibility_to_json e.visibility)
+    ~instance_id:e.instance_id ~visibility:(visibility_to_json e.visibility);
+  !change_observer ~base_path:m.base_path
+
+(* A retained installation's cleanup moved. One whose record names no reader is
+   told to operators, who alone are shown it. *)
+let notify_retained m ~instance_id fields =
+  let visibility = Result.value ~default:Operator_only (read_authority fields) in
+  Workspace_dataset_event.announce_lane_addon ~instance_id ~visibility:(visibility_to_json visibility);
+  notify_change m
 
 (* The outputs an observation fills. A webhook's output is filled by the
    request it receives, and rings there. A package whose ports a binding
@@ -1076,7 +1098,7 @@ let persist ?(attaching = false) m e =
       if refresh_dependents then wake_dependents m e;
       committed := Some (seq, row.changed_ports)) held in
     match offload (fun () -> write ~store:m.store ~instance_id:e.instance_id json) with
-    | Ok () -> commit ~unconfirmed:Fun.id; notify_commit ~refresh_dependents m e; Ok ()
+    | Ok () -> commit ~unconfirmed:Fun.id; notify_commit m e; Ok ()
     | Error (Lane_addon_store.Binding_rejected detail) -> Error detail
     | Error (Lane_addon_store.Binding_publication_failed failure) ->
         let detail = Fs_compat.atomic_replace_failure_to_string failure in
@@ -1087,7 +1109,7 @@ let persist ?(attaching = false) m e =
               commit ~unconfirmed:(fun state -> failed_state state (Lifecycle.Persistence_failed detail));
               detail in
         (match failure.Fs_compat.stage with
-         | Fs_compat.After_rename -> notify_commit ~refresh_dependents m e
+         | Fs_compat.After_rename -> notify_commit m e
          | Fs_compat.Before_rename -> ());
         (match failure.exception_ with
          | Eio.Cancel.Cancelled _ -> Printexc.raise_with_backtrace failure.exception_ failure.backtrace
@@ -1158,7 +1180,7 @@ let release_detached m e =
     let ended = holds m e && is_detached e.state && not e.running && not e.cleanup_running in
     if ended then Hashtbl.remove m.entries e.instance_id;
     ended)) in
-  if let_go then (wake_dependents m e; m.configuration_nudge ())
+  if let_go then (wake_dependents m e; announce_machines m; m.configuration_nudge ())
 let publish_resource lifecycle e resource detail =
   Lane_addon_resource_events.publish lifecycle
     { instance_id = e.instance_id; run_id = e.run_id;
@@ -2740,14 +2762,13 @@ type export_refusal =
   | Unready_installations of Lane_addon_unready.t * Lane_addon_unready.t list
   | Not_yet_observed of { installation : string; package_id : string }
   | Ambiguous_installations of string list
-let refusal_text render = function
-  | Unready_installations (first, rest) -> String.concat "; " (List.map render (first :: rest))
+let export_refusal_message = function
+  | Unready_installations (first, rest) ->
+      String.concat "; " (List.map Lane_addon_unready.message (first :: rest))
   | Not_yet_observed {installation; package_id} ->
       Printf.sprintf "Add-on installation %s (package %s) has no completed observation yet" installation package_id
   | Ambiguous_installations installations ->
       "multiple visible installations provide this export: " ^ String.concat ", " installations
-let export_refusal_message = refusal_text Lane_addon_unready.message
-let export_refusal_operator_message = refusal_text Lane_addon_unready.operator_message
 
 (* The cached observation of the one installation among [entries]. A
    detaching incarnation gives way to its replacement; only when none remains
@@ -2777,27 +2798,6 @@ let observation_for_export ~config ~access ~name = Eio_context.run_on_owner_doma
   | None -> Ok None
   | Some m -> observation_of_entries (entries m |> List.filter (fun (e : entry) ->
       can_read access e.visibility && List.mem name e.package.exported_tools)))
-type browser_observation = {
-  backend : Browser_lane.Backend.t;
-  observation : (export_observation option, export_refusal) result;
-}
-(* Read each installation separately. A detaching incarnation gives way to
-   that installation's replacement, never to an unrelated worker sharing its
-   backend. Live identity conflict reduction happens after these reads. *)
-let browser_observations ~config ~access = Eio_context.run_on_owner_domain (fun () ->
-  let root = store_directory config in
-  match Hashtbl.find_opt managers root with
-  | None -> []
-  | Some m ->
-      let browsers = entries m |> List.filter_map (fun (e : entry) ->
-        match e.package.worker_service, readiness e with
-        | (Browser_service _ | Mcp_tools), Gone -> None
-        | Browser_service backend, (Ready _ | Unready _) when can_read access e.visibility -> Some (backend, e)
-        | Browser_service _, (Ready _ | Unready _) | Mcp_tools, (Ready _ | Unready _) -> None) in
-      let installations=List.sort_uniq compare (List.map (fun (backend,e) -> backend,installation_name e) browsers) in
-      List.map (fun (backend,installation) ->
-        {backend; observation=observation_of_entries (List.filter_map (fun (served,e) ->
-          if served=backend && installation_name e=installation then Some e else None) browsers)}) installations)
 
 (* Runs [undo] for a call that ended in [exn], shielded from the caller's
    cancellation. What [undo] raises is logged and goes no further, so it
@@ -3561,6 +3561,15 @@ let check_inventory_record ~path json =
   | Ok _, _ -> Ok ()
   | Error _, `Assoc fields when owner_is_terminal (owner_of_fields fields) fields -> Ok ()
   | Error reason, _ -> Error (retained_fault_message reason)
+let live_instance (e : entry) =
+  { instance_id=e.instance_id; incarnation=e.instance_id; run_id=e.run_id;
+    package_id=e.package.id; title=e.package.title; package_revision=e.package.revision;
+    ui_category=e.package.ui_category;
+    configuration=e.configuration; presence=Live; phase=phase_of e }
+let live_instances ~config = Eio_context.run_on_owner_domain (fun () ->
+  match Hashtbl.find_opt managers (store_directory config) with
+  | None -> []
+  | Some m -> List.map live_instance (entries m))
 (* The stored records are decoded on the thread that read them, as
    [read_retained_bindings] judges them. What this process holds, its live
    workers and its cleanups, is then laid over the decoded records on the
@@ -3584,11 +3593,7 @@ let inventory_at_root ~root =
   let manager = Hashtbl.find_opt managers root in
   let live = match manager with
     | None -> []
-    | Some m -> entries m |> List.map (fun (e : entry) ->
-        { instance_id=e.instance_id; incarnation=e.instance_id; run_id=e.run_id;
-          package_id=e.package.id; title=e.package.title; package_revision=e.package.revision;
-          ui_category=e.package.ui_category;
-          configuration=e.configuration; presence=Live; phase=phase_of e }) in
+    | Some m -> List.map live_instance (entries m) in
   let is_live instance_id = Option.exists (fun m -> Hashtbl.mem m.entries instance_id) manager in
   let recovering instance_id = Option.exists (fun m -> Hashtbl.mem m.recovering instance_id) manager in
   let pending = match manager with
@@ -3605,9 +3610,8 @@ let inventory_at_root ~root =
         let value : inventory_instance = instance ~recovering in
         if is_live value.instance_id then values,issues else value::values,issues)
     ([],stored_issues) (records @ pending) in
-  {owner_present=Option.is_some manager;
-   instances=List.sort (fun (a : inventory_instance) b -> String.compare a.instance_id b.instance_id) (live @ retained);
-   issues=List.sort_uniq Stdlib.compare issues; complete=stored.complete && issues=[];applications=[]}
+  {instances=List.sort (fun (a : inventory_instance) b -> String.compare a.instance_id b.instance_id) (live @ retained);
+   issues=List.sort_uniq Stdlib.compare issues}
 let inventory_issue_message (issue : inventory_issue) =
   issue.issue_path ^ ": " ^ retained_fault_message issue.issue_reason
 (* The same owner-domain observation serves Inspect and the common inventory.
@@ -3674,49 +3678,10 @@ let configuration_application m ~access ~(reading : configuration_reading)
       Lane_addon_application.observe ~enabled:d.enabled
         ~complete:(reading.snapshot.complete && not unattributed)
         ~issues:(issues @ List.map inventory_issue_message concerns) ~workers
-let inventory ~config = Eio_context.run_on_owner_domain (fun () ->
-  let root = store_directory config in
-  let inventory = inventory_at_root ~root in
-  let applications = match Hashtbl.find_opt managers root with
-    | None -> []
-    | Some m -> match m.configuration_status with
-      | None -> []
-      | Some reading -> List.map (fun (d : Lane_addon_config.declaration) ->
-          {owner={id=d.id;source_path=d.source_path;revision=d.revision};
-           source_revision=d.source_revision;enabled=d.enabled;
-           application=configuration_application m ~access:Lane_addon_sources.Operator_configuration ~reading ~inventory:(Some inventory) d})
-          reading.snapshot.declarations in
-  {inventory with applications})
-
 let storage_installations ~config = Eio_context.run_on_owner_domain (fun () ->
   match Hashtbl.find_opt managers (store_directory config) with
   | None -> []
   | Some m -> entries m |> List.filter_map storage_identity |> List.sort_uniq Stdlib.compare)
-
-let inventory_live ~config = Eio_context.run_on_owner_domain (fun () ->
-  let root = store_directory config in
-  match Hashtbl.find_opt managers root with
-  | None -> { owner_present = false; instances = []; issues = []; complete = true; applications = [] }
-  | Some m ->
-      let instances = entries m |> List.map (fun (e : entry) ->
-        { instance_id = e.instance_id; incarnation = e.instance_id; run_id = e.run_id
-        ; package_id = e.package.id; title = e.package.title; package_revision = e.package.revision
-        ; ui_category = e.package.ui_category; configuration = e.configuration
-        ; presence = Live; phase = phase_of e }) in
-      { owner_present = true; instances; issues = []; complete = true; applications = [] })
-
-let configuration_applications ~config ~inventory = Eio_context.run_on_owner_domain (fun () ->
-  let root = store_directory config in
-  match Hashtbl.find_opt managers root with
-  | None -> []
-  | Some m ->
-      (match m.configuration_status with
-       | None -> []
-       | Some reading -> List.map (fun (d : Lane_addon_config.declaration) ->
-         { owner = { id = d.id; source_path = d.source_path; revision = d.revision }
-         ; source_revision = d.source_revision; enabled = d.enabled
-         ; application = configuration_application m ~access:Lane_addon_sources.Operator_configuration ~reading ~inventory:(Some inventory) d })
-         reading.snapshot.declarations))
 
 let persisted_binding m id =
   let* reading = runtime_result (read_retained_binding m ~instance_id:id) in
@@ -3744,7 +3709,7 @@ let publish_cleanup m ~id ~writer publication =
   match persisted with
   | Ok () ->
       Hashtbl.remove m.recovering id;
-      notify_inventory m Retained_changed;
+      notify_retained m ~instance_id:id publication.fields;
       if is_detached publication.terminal_state then m.configuration_nudge ()
   | Error message ->
       (* Keep the owner even after rename/unlink. The next maintenance beat
@@ -3822,7 +3787,7 @@ let historical_detach ~sw ?(wait = false) m fields =
           raise exn
       | exn -> Error (Printexc.to_string exn) in
     let* () = match intent with
-      | Ok () -> notify_inventory m Retained_changed; Ok ()
+      | Ok () -> notify_retained m ~instance_id:id fields; Ok ()
       | Error message -> Hashtbl.replace m.recovering id (Cleanup_request_failed (fields,message)); Error message in
     let backend = backend ~store:m.store ~artifact_store:m.artifact_store () in
     let finished = ref None in
@@ -6415,9 +6380,17 @@ let configuration_load_changed previous (current : configuration_reading) =
   | Some (before : configuration_reading) ->
       before.snapshot.complete <> current.snapshot.complete
       || before.snapshot.issues <> current.snapshot.issues
+(* Whether what stopped a declaration from being applied changed: the Add-ons
+   screen shows those reasons beside the declarations. Before the first
+   reading it has none to show. *)
+let configuration_notices_changed previous (current : configuration_reading) =
+  match previous with
+  | None -> true
+  | Some (before : configuration_reading) ->
+      before.issues <> current.issues
 let reconcile_configuration ~config ~directory = Eio_context.run_on_owner_domain (fun () ->
   let m = manager config in
-  let* (result,changed,load_changed),removal=Eio.Mutex.use_ro m.configuration_mutex (fun () ->
+  let* (result,changed,load_changed,notices_changed),removal=Eio.Mutex.use_ro m.configuration_mutex (fun () ->
     let snapshot = offload (fun () -> Lane_addon_config.load ~packages:(carried_packages m) ~workspace:m.base_path ~directory) in
     let desired_visibility visiting d =
       declaration_desired_visibility snapshot.declarations visiting d in
@@ -6870,8 +6843,9 @@ let reconcile_configuration ~config ~directory = Eio_context.run_on_owner_domain
     let reading={directory;snapshot;issues=List.rev !issues;superseded} in
     let changed=configuration_event_packages m m.configuration_status reading in
     let load_changed=configuration_load_changed m.configuration_status reading in
+    let notices_changed=configuration_notices_changed m.configuration_status reading in
     m.configuration_status <- Some reading;
-    Ok ((configuration_json m ~access:Lane_addon_sources.Operator_configuration,changed,load_changed),removal)) in
+    Ok ((configuration_json m ~access:Lane_addon_sources.Operator_configuration,changed,load_changed,notices_changed),removal)) in
   (* The patchbay rack reads the declarations each time it is asked
      ([Patchbay_offered_jacks.load_addon_config]): which add-ons it offers,
      their jacks, whether they ring and which files were refused follow them.
@@ -6880,11 +6854,13 @@ let reconcile_configuration ~config ~directory = Eio_context.run_on_owner_domain
      completeness did. It goes out first: the reading is already stored, so
      a later step that raised would leave the next reconcile finding nothing
      changed. *)
-  if load_changed || not (List.is_empty changed)
-  then Workspace_dataset_event.announce Workspace_dataset_event.Patchbay;
+  let declared_changed = load_changed || not (List.is_empty changed) in
+  if declared_changed then Workspace_dataset_event.announce Workspace_dataset_event.Patchbay;
+  if declared_changed || notices_changed
+  then Workspace_dataset_event.announce Workspace_dataset_event.Lane_addon_declarations;
   remove_superseded m removal;
   List.iter (fun package_id -> publish_owner_event ~root:(Lane_addon_store.root m.store) ~package_id Configuration_observed) changed;
-  notify_inventory m Configuration_changed;
+  notify_change m;
   Ok result)
 
 let fleet_services : (string,unit -> unit) Hashtbl.t = Hashtbl.create 4
@@ -7042,11 +7018,12 @@ let installation_questions ~config =
       loop [] ids))
 
 module For_testing = struct
-  let machine_live_changed = machine_live_changed
-  let with_inventory_change_observer observer f =
-    let previous = !inventory_change_observer in
-    inventory_change_observer := observer;
-    Fun.protect ~finally:(fun () -> inventory_change_observer := previous) f
+  type nonrec machine_view = machine_view
+  let machine_view_change = machine_view_change
+  let with_change_observer observer f =
+    let previous = !change_observer in
+    change_observer := observer;
+    Fun.protect ~finally:(fun () -> change_observer := previous) f
   let with_action_settled_observer observer f =
     let previous = !action_settled_observer in
     action_settled_observer := observer;

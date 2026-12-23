@@ -144,13 +144,13 @@ let test_terminal_reread_and_restart_preserve_the_first_receipt () =
     check string "retained completion is only read" "read" (operation arguments);
     finished (request_id arguments) (`Assoc ["grade",`String "medium"]) in
   let answer = runner ~registry ~base_path ~call grade |> unwrap in
-  let original = stored_run registry answer.trace.run_id |> Runs.run_to_yojson in
+  let original = stored_run registry answer.trace.run_id in
   let verify registry =
     let before = Fs_compat.load_file path in
     ignore (runner ~registry ~base_path ~call grade |> unwrap);
     check string "reread does not append another completion" before (Fs_compat.load_file path);
     check bool "first elapsed, output, slot and usage survive" true
-      (Yojson.Safe.equal original (stored_run registry answer.trace.run_id |> Runs.run_to_yojson)) in
+      (original = stored_run registry answer.trace.run_id) in
   verify registry;
   verify (Runs.replay path)
 
@@ -227,8 +227,7 @@ let test_conflicting_producer_receipt_cannot_be_replaced () =
     check string "producer conflict cannot rewrite original output bytes"
       original_bytes (Fs_compat.load_file payload);
     check bool "producer conflict preserves the whole original receipt" true
-      (Yojson.Safe.equal (Runs.run_to_yojson original)
-        (stored_run registry id |> Runs.run_to_yojson)) in
+      (original = stored_run registry id) in
   let different_answer ~arguments =
     check string "conflicting judgment cannot submit another request" "read" (operation arguments);
     finished (request_id arguments) (`Assoc ["grade",`String "large"]) in
@@ -265,7 +264,7 @@ let test_restarted_receipt_append_does_not_invent_a_duration () =
    | Runs.Completed {origin=Runs.Restart_replay;elapsed_s=None;_} -> ()
    | Runs.Running | Runs.Completion_persistence_failed _ | Runs.Completed _ ->
      fail "restart must not invent an original measured duration");
-  let original_restart = stored_run registry id |> Runs.run_to_yojson in
+  let original_restart = stored_run registry id in
   let restart_bytes = Fs_compat.load_file path in
   let break_append ~arguments =
     check string "restart completion only reads the original" "read" (operation arguments);
@@ -281,7 +280,7 @@ let test_restarted_receipt_append_does_not_invent_a_duration () =
    | Runs.Running | Runs.Completion_persistence_failed _ | Runs.Completed _ ->
      fail "a failed correction must preserve the original durable restart receipt");
   check bool "failed correction cannot mask the original durable receipt" true
-    (Yojson.Safe.equal original_restart (stored_run registry id |> Runs.run_to_yojson));
+    (original_restart = stored_run registry id);
   Unix.rmdir path;
   Fs_compat.save_file path restart_bytes;
   let call ~arguments =
@@ -369,8 +368,7 @@ let test_missing_terminal_payload_is_not_silently_repaired_by_reread () =
   Fs_compat.save_file payload text;
   ignore (runner ~registry ~base_path ~call grade |> unwrap);
   check bool "restored original evidence preserves the first receipt" true
-    (Yojson.Safe.equal (Runs.run_to_yojson original)
-      (stored_run registry answer.trace.run_id |> Runs.run_to_yojson))
+    (original = stored_run registry answer.trace.run_id)
 
 let test_a_replacement_cannot_replay_an_unknown_original () =
   with_workspace @@ fun base_path ->

@@ -507,61 +507,24 @@ export function fetchControlPlane(path: string, init: RequestInit): Promise<Resp
   })
 }
 
-/**
- * Routes whose body the browser may hold and revalidate.
- *
- * Reads default to `no-store`, so a body reaches the browser's HTTP cache only
- * when its route is listed here. Two conditions gate membership, both measured
- * against a running server rather than assumed:
- *
- *   1. The body repeats byte-identically across reads. A route whose body
- *      changes on every read can never answer 304, so listing it would buy a
- *      digest computation and nothing else. `/activity/events` fails
- *      this and is absent.
- *   2. The body carries no secret projection -- environment variable names
- *      and host paths, even without values. Listing a route is precisely what
- *      would put those on disk.
- * Baseline measured 2026-08-13 against a live server: initial routes carried
- * 1,741,479 of the 2,132,911 bytes one refresh cycle transfers (81.6%).
- * Expanded in 2026-09 to cover config, keeper-memory-health, tasks history,
- * workspace, and planning where server-side
- * weak ETags and 304 fast-paths eliminate repetitive JSON transfer and deserialization.
- * Condition 1 excludes dynamic non-repeatable routes that no caching strategy
- * could recover.
- *
- * Listing a route cannot serve a stale body: `no-cache` stores the response but
- * revalidates before every use, so the server's ETag decides what the client
- * sees, not a client-side freshness window.
- */
-const BROWSER_REVALIDATED_PATHS = new Set([
-  '/api/v1/dashboard/scheduled-automation',
-  '/api/v1/dashboard/tool-quality',
-  '/api/v1/dashboard/board',
-  '/api/v1/board',
-  '/api/v1/agent-activity',
-  '/api/v1/dashboard/config',
-  '/api/v1/dashboard/keeper-memory-health',
-  '/api/v1/dashboard/workspace',
-  '/graphql',
-])
+const GRAPHQL_ROUTE = '/graphql'
 
 /**
- * Eligibility belongs to the route, not to one request's parameters:
- * `/dashboard/tool-quality?n=5` is the same route as `/dashboard/tool-quality`,
- * and several callers build paths that way. Matching the path as given would
- * silently miss every parameterised caller.
+ * How the browser's HTTP cache treats a read of `path`.
  *
- * Matching by prefix would fail in the other direction -- it would capture
- * `/dashboard/scheduled-automation/failures`, a distinct route that was never
- * measured. So the query is split off and what remains is matched exactly.
+ * A read is `no-store` unless its route answers with an ETag, repeats the same
+ * bytes while nothing changed, and carries no environment variable name or host
+ * path. `/graphql` is the one route the dashboard reads that does: `no-cache`
+ * keeps its answer and asks the server before every use, so an unchanged answer
+ * comes back as a 304 and a stale one is never shown.
  *
- * A route absent from the set gets `no-store`, which is what an unrecognised
- * path should get: the conservative answer, not the convenient one.
+ * The route is compared without its query string, which is where a GraphQL read
+ * carries its document and variables.
  */
 export function readCacheMode(path: string): RequestCache {
   const queryStart = path.indexOf('?')
   const route = queryStart === -1 ? path : path.slice(0, queryStart)
-  return BROWSER_REVALIDATED_PATHS.has(route) ? 'no-cache' : 'no-store'
+  return route === GRAPHQL_ROUTE ? 'no-cache' : 'no-store'
 }
 
 import { isRecord } from '../lib/type-guards'

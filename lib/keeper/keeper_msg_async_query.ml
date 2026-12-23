@@ -164,15 +164,3 @@ let worker_ownership_resolver ~base_path (entries : entry list) =
     then Runtime_owned
     else Disk_only_ownership_unknown
 ;;
-
-let entry_to_fields (e : entry) =
-  let now =
-    match e.completed_at with
-    | Some completed_at -> completed_at
-    | None -> Time_compat.now ()
-  in
-  Keeper_msg_async_record.entry_to_fields ~now e
-;;
-
-let entry_to_json (e : entry) = `Assoc (entry_to_fields e)
-;;

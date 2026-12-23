@@ -12,7 +12,7 @@
  *   not read again. The header says when the tab's oldest read arrived, or
  *   that a re-read failed and when the last one succeeded (D11,
  *   quotas-freshness.ts). Operator accounts (GET /api/v1/runtime/accounts), their
- *   usage history (GET /api/v1/dashboard/provider-usage-history?days=1|7|14)
+ *   usage history (GraphQL Query.providerUsageHistory over 1, 7 or 14 days)
  *   and the metrics (GraphQL Query.runtimeMetrics) are Admin reads (operator-accounts-read.ts), so a member
  *   has the now tab alone.
  * - Keys and CLI logins are not managed here: a member's own in Account →

@@ -108,10 +108,6 @@ type payload_availability =
 val payload_read_error_to_string : payload_read_error -> string
 val input_to_yojson : run_input -> Yojson.Safe.t
 val slot_observations_to_json : Exact_lane_slot_observation.t list -> Yojson.Safe.t
-val availability_to_yojson : payload_availability -> Yojson.Safe.t
-val availability_of_yojson : Yojson.Safe.t -> (payload_availability, string) result
-(** Availability is independent of payload content: JSON [null] is an available
-    value. [Not_loaded] belongs to list projections, not a detail read. *)
 
 type run =
   { run_id : string
@@ -274,33 +270,7 @@ val mark_completed_unmeasured
 
 val list_runs : t -> run list
 
-(** A page of retained runs, newest first. [total] counts every retained run so
-    a caller can report "50 of 5,908" without asking for the rest. *)
-type run_page =
-  { runs : run list
-  ; total : int
-  ; has_more : bool
-  }
-
-(** At most [limit] runs strictly older than [before] in the (started_at
-    descending, run_id descending) order. [before] is the caller's own
-    (started_at, run_id) from the previous page, never server state: the server
-    remembers nothing between calls, and the run_id tie-break means two runs
-    recorded in the same float second cannot straddle a page boundary.
-
-    Listing everything was what made this surface unusable — 5,908 runs
-    serialized to 246 MB on every load, and again on every refresh event. *)
-val recent_runs : t -> limit:int -> before:(float * string) option -> run_page
 val get : t -> run_id:string -> run option
-val status_label : run_status -> string
-(** Identity and outcome without either exact payload. A lane run embeds the
-    captured template and actual input material needed to reconstruct its
-    rendered prompt, so a list that carried payloads shipped hundreds of
-    megabytes to draw a table of timestamps. *)
-val run_summary_to_yojson : run -> Yojson.Safe.t
-
-(** The whole record, exact payloads included. For one run at a time. *)
-val run_to_yojson : run -> Yojson.Safe.t
 
 (** Called after a registry mutation is durable/in-memory-visible. The server
     installs an SSE broadcast of the changed run kind; tests and library-only

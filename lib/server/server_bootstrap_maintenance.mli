@@ -85,11 +85,6 @@ val with_initial_configuration :
     A config root that is not there is made, and filled as [fresh_root]
     says. *)
 
-val latest_keeper_msg_recovery_observation :
-  unit -> Keeper_msg_async.recovery_report option
-(** Last startup recovery report observed by this process. This is a read-only
-    process-local projection; it is not recovery authority or durable state. *)
-
 val start_background_maintenance :
   sw:Eio.Switch.t ->
   clock:float Eio.Time.clock_ty Eio.Resource.t ->
@@ -101,4 +96,3 @@ module Otel_for_testing : sig
   val start_exporter_background : sw:Eio.Switch.t -> (unit -> unit) -> unit
   (** Fork [setup] under [sw] and return without waiting for it. *)
 end
-

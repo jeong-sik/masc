@@ -423,7 +423,7 @@ let assignment_of (snapshot : Runtime.dashboard_runtime_resolved_snapshot) keepe
 ;;
 
 let read_exact_lanes () =
-  match Standalone_lane_projection.lane_runtime_ids () with
+  match Resolved_exact_lanes.runtime_ids () with
   | Ok rows ->
     Exact_lanes_read
       (List.map

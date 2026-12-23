@@ -1615,29 +1615,6 @@ let media_reader_declarations () = (runtime_state ()).media_readers
 let source_config () = Option.map snd (runtime_state ()).source
 let turned_off_ids () = (runtime_state ()).turned_off_ids
 
-let exact_slot_kind_of_id id =
-  let state = runtime_state () in
-  match Index.find state.runtimes id with
-  | Some runtime -> exact_slot_kind_of_runtime runtime
-  | None ->
-    let declared_kind (config : Runtime_schema.config) =
-      Option.bind
-        (List.find_opt
-           (fun binding -> String.equal (Runtime_schema.binding_key binding) id)
-           config.bindings)
-        (fun (binding : Runtime_schema.binding) ->
-           Option.map
-             (fun (provider : Runtime_schema.provider) ->
-                Runtime_schema.exact_slot_kind_of_api_format provider.api_format)
-             (Runtime_schema.provider_of_id config binding.provider_id))
-    in
-    (match Option.bind (Option.map snd state.source) declared_kind with
-     | Some kind -> kind
-     (* Load refuses a slot whose id no binding carries, so a loaded table
-        never asks for one. *)
-     | None -> Runtime_schema.Exact_http)
-;;
-
 let operator_keeper_readers () =
   Option.map
     (fun (config : Runtime_schema.config) -> config.operator_keeper_readers)

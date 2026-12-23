@@ -298,6 +298,14 @@ let occupy_pool_worker sw pool =
     ignore (Eio.Promise.await_exn blocker)
 ;;
 
+(* The rows [row] writes name no runtime, so the history counts them
+   apart. *)
+let unattributed (_, history) =
+  match (history : Model_inference_metrics.runtime_history) with
+  | Runtime_history_ready ready -> ready.rh_unattributed_entries
+  | Runtime_history_unavailable _ -> Alcotest.fail "the runtime history was not read"
+;;
+
 let test_queued_runtime_and_model_metrics_share_one_scan_and_stay_fresh env () =
   with_workspace (fun config ->
     Kept.For_testing.reset_shared ();
@@ -315,7 +323,7 @@ let test_queued_runtime_and_model_metrics_share_one_scan_and_stay_fresh env () =
            let rt_p =
              Eio.Fiber.fork_promise ~sw (fun () ->
                Pool_lane.with_read (fun () ->
-                 Masc.Runtime_metrics_history.read_now ~base_path))
+                 Masc.Runtime_metrics_history.history_now ~base_path))
            in
            let mm_p =
              Eio.Fiber.fork_promise ~sw (fun () ->
@@ -324,7 +332,7 @@ let test_queued_runtime_and_model_metrics_share_one_scan_and_stay_fresh env () =
            in
            Eio.Fiber.yield ();
            release_blocker ();
-           let rt_json = Eio.Promise.await_exn rt_p in
+           let history = Eio.Promise.await_exn rt_p in
            let mm_agg =
              match Eio.Promise.await_exn mm_p with
              | Ok agg -> agg
@@ -333,19 +341,16 @@ let test_queued_runtime_and_model_metrics_share_one_scan_and_stay_fresh env () =
            Alcotest.(check int)
              "queued Runtime_metrics_history and models_metrics_view share one cold scan"
              1 (Atomic.get scans);
-           Alcotest.(check string) "runtime history is ready" "ready"
-             (rt_json |> member "state" |> to_string);
-           Alcotest.(check int) "runtime history sees initial row" 1
-             (rt_json |> member "unattributed_entries" |> to_int);
+           Alcotest.(check int) "runtime history sees initial row" 1 (unattributed history);
            Alcotest.(check int) "modelsMetrics sees initial row" 1
              mm_agg.Model_inference_metrics.total_entries;
            append config (row ~id:"shared-2" ~at:(Unix.gettimeofday ()));
            let fresh_rt =
              Pool_lane.with_read (fun () ->
-               Masc.Runtime_metrics_history.read_now ~base_path)
+               Masc.Runtime_metrics_history.history_now ~base_path)
            in
            Alcotest.(check int) "fresh append is reflected immediately" 2
-             (fresh_rt |> member "unattributed_entries" |> to_int))))
+             (unattributed fresh_rt))))
 ;;
 
 let test_concurrent_metrics_keep_second_read_worker_free_and_reflect_appends env () =
@@ -376,7 +381,7 @@ let test_concurrent_metrics_keep_second_read_worker_free_and_reflect_appends env
            let rt_p =
              Eio.Fiber.fork_promise ~sw (fun () ->
                Pool_lane.with_read (fun () ->
-                 Masc.Runtime_metrics_history.read_now ~base_path))
+                 Masc.Runtime_metrics_history.history_now ~base_path))
            in
            Eio.Promise.await entered;
            let mm_24h_p =
@@ -457,7 +462,7 @@ let test_owner_cancellation_releases_metrics_flight_for_waiter env () =
               Eio.Promise.resolve signal_owner_sw owner_sw;
               ignore
                 (Pool_lane.with_read (fun () ->
-                   Masc.Runtime_metrics_history.read_now ~base_path)));
+                   Masc.Runtime_metrics_history.history_now ~base_path)));
             `Completed
           with Exit -> `Cancelled)
       in
@@ -574,7 +579,7 @@ let test_live_and_explicit_now_metrics_flights_are_isolated_and_cost_warmer_coal
         "live refresh never inherits historical timestamp"
         true (live_res.Kept.observed_at >= live_now -. 5.0));
     (* Part 2: Live [observe_cost_24h_usd_now] coalesces with queued
-       [Runtime_metrics_history.read_now] into one 24h scan. *)
+       [Runtime_metrics_history.history_now] into one 24h scan. *)
     Kept.For_testing.reset_shared ();
     let scans = Atomic.make 0 in
     with_read_pool env ~domain_count:1 (fun sw read_pool ->
@@ -587,7 +592,7 @@ let test_live_and_explicit_now_metrics_flights_are_isolated_and_cost_warmer_coal
            let rt_p =
              Eio.Fiber.fork_promise ~sw (fun () ->
                Pool_lane.with_read (fun () ->
-                 Masc.Runtime_metrics_history.read_now ~base_path))
+                 Masc.Runtime_metrics_history.history_now ~base_path))
            in
            let cost_p =
              Eio.Fiber.fork_promise ~sw (fun () ->
@@ -596,7 +601,7 @@ let test_live_and_explicit_now_metrics_flights_are_isolated_and_cost_warmer_coal
            in
            Eio.Fiber.yield ();
            release_blocker ();
-           let rt_json = Eio.Promise.await_exn rt_p in
+           let history = Eio.Promise.await_exn rt_p in
            let observed_at, obs = Eio.Promise.await_exn cost_p in
            Alcotest.(check int)
              "queued runtime_metrics and observe_cost_24h_usd_now share one scan"
@@ -604,8 +609,7 @@ let test_live_and_explicit_now_metrics_flights_are_isolated_and_cost_warmer_coal
            Alcotest.(check bool) "cost warmer observation succeeded" false obs.Stream.read_failed;
            Alcotest.(check bool) "cost warmer sampled live clock"
              true (observed_at >= live_now -. 5.0);
-           Alcotest.(check int) "runtime history sees initial row" 1
-             (rt_json |> member "unattributed_entries" |> to_int))))
+           Alcotest.(check int) "runtime history sees initial row" 1 (unattributed history))))
 ;;
 
 (* Jobs a pool worker took whose name ends with [suffix]. Work run in place is
@@ -635,22 +639,13 @@ let test_runtime_history_is_answered_on_the_pool env () =
       | Model_inference_metrics.Runtime_history_unavailable _ ->
         Alcotest.fail "the history did not read"
     in
-    let in_place = Yojson.Safe.to_string (History.read ~base_path ~now) in
+    let rows () = unattributed (snd (History.history_now ~base_path)) in
+    Alcotest.(check int) "without a pool the answer has both rows" 2 (rows ());
     with_read_pool env ~domain_count:1 (fun _sw _read ->
       Pool_lane.with_read (fun () ->
-        let json_before = jobs_named "Runtime_metrics_history.answer_json" in
-        let typed_before = jobs_named "Runtime_metrics_history.answer" in
-        Alcotest.(check string) "the pool gives the same answer" in_place
-          (Yojson.Safe.to_string (History.read ~base_path ~now));
-        Alcotest.(check int) "the live answer has both rows" 2
-          (History.read_now ~base_path |> member "unattributed_entries" |> to_int);
-        Alcotest.(check int) "one job for each JSON answer" (json_before + 2)
-          (jobs_named "Runtime_metrics_history.answer_json");
-        Alcotest.(check int) "the typed answer has both rows" 2
-          (unattributed (History.history ~base_path ~now));
-        Alcotest.(check int) "the live typed answer has both rows" 2
-          (unattributed (snd (History.history_now ~base_path)));
-        Alcotest.(check int) "one job for each typed answer" (typed_before + 2)
+        let before = jobs_named "Runtime_metrics_history.answer" in
+        Alcotest.(check int) "on the pool it has both rows" 2 (rows ());
+        Alcotest.(check int) "one job for the answer" (before + 1)
           (jobs_named "Runtime_metrics_history.answer"))))
 ;;
 

@@ -1,5 +1,5 @@
 (** Read-only GraphQL projection of the non-hierarchical Keeper Gate
-    ([Query.dashboardGate], backing [/api/v1/dashboard/gate]).
+    ([Query.dashboardGate]).
 
     Polymorphic in ['ctx] so this module never depends on {!Graphql_api} or
     [masc.server]. Warm reads reuse versioned {!File_version_cache.Strict} and

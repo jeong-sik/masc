@@ -99,7 +99,7 @@ jobs:
                 test/test_browser_addon_observation.exe test/test_browser_addon_tool.exe
                 test/test_browser_ego_peer.exe test/test_browser_native_workflow.exe
                 test/test_browser_addon_live_ego.exe test/test_browser_addon_wire.exe
-                test/test_browser_selection.exe test/test_server_lane_inventory.exe test/test_keeper_vision_tool.exe)
+                test/test_browser_selection.exe test/test_keeper_vision_tool.exe)
               ;;
             original-tool-result|source-readers)
               targets+=(bin/main_eio.exe test/test_keeper_tool_result_source.exe test/test_tool_output_washing_e2e.exe test/test_server_dashboard_http_keeper_tool_lookup.exe test/masc_tui_v2/keymap_ui/test_keymap_ui.exe)

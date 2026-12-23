@@ -165,11 +165,10 @@ let await clock predicate =
   let rec loop () = if predicate () then () else (Eio.Time.sleep clock 0.001; loop ()) in loop ()
 
 let live_instance config =
-  let inventory = Runtime.inventory ~config in
   List.find_map (fun (instance : Runtime.inventory_instance) ->
-    match instance.presence, instance.configuration with
-    | Runtime.Live, Some owner when String.equal owner.id "composer" -> Some instance.instance_id
-    | (Runtime.Live | Runtime.Retained), (Some _ | None) -> None) inventory.instances
+    match instance.configuration with
+    | Some owner when String.equal owner.id "composer" -> Some instance.instance_id
+    | Some _ | None -> None) (Runtime.live_instances ~config)
 
 (* Whether [instance] committed an observation. The live entry exists before
    the backend starts, and the first commit follows the actual start: an
@@ -323,9 +322,8 @@ let with_chain_env ?(manifest = manifest) ?(declaration = declaration) ?(initial
               Runtime.For_testing.with_backend (backend worker) (fun () ->
                 reconcile ();
                 await clock (fun () -> Option.is_some (live_instance config));
-                let instance = Runtime.inventory ~config |> fun inventory ->
-                  List.find (fun (row:Runtime.inventory_instance) ->
-                    Some row.instance_id = live_instance config) inventory.instances in
+                let instance = List.find (fun (row:Runtime.inventory_instance) ->
+                    Some row.instance_id = live_instance config) (Runtime.live_instances ~config) in
                 let applied = Option.get instance.configuration in
                 (* Reconcile is not sufficient when the server's Eio runtime
                    has not been enabled: current-revision ownership deliberately

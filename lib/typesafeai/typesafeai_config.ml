@@ -150,25 +150,3 @@ let workspace_memory_selection_destinations ~keeper_id =
 let unknown_excluded_keepers ~known =
   List.filter (fun name -> not (List.mem name known)) (policy ()).Runtime_schema.excluded_keepers
 ;;
-
-type readiness =
-  | Off
-  | Configured of { destinations : Typesafeai_client.destination_id list }
-
-let readiness () =
-  if not (policy ()).Runtime_schema.board_attention
-  then Off
-  else (
-    (* The readiness is the operator's projection of the lane. *)
-    match lane_destinations ~account_request:Runtime_account_access.Operator_call with
-    | Error (Lane_disabled | Access_unpublished | Host_account_not_shared | No_armed_destination) ->
-      Off
-    | Error
-        ( Board_attention_disabled | Context_review_disabled
-        | Skill_applicability_disabled | Workspace_memory_selection_disabled
-        | Keeper_excluded ) ->
-      (* [lane_destinations] answers only about the lane and its keys. *)
-      Off
-    | Ok (first, rest) ->
-      Configured { destinations = List.map Typesafeai_client.identify (first :: rest) })
-;;

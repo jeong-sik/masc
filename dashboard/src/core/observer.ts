@@ -156,6 +156,7 @@ const SERVER_TOPIC_ALIASES: Readonly<Record<string, readonly string[]>> = {
   // The dataset an observation commit announces is plural; the Add-ons cache
   // entries listen on `lane_addon`.
   lane_addons: ['lane_addon'],
+  lane_addon_declarations: ['lane_addon'],
   lane_addon_asks_changed: ['lane_addon', 'lane_addon_asks'],
   lane_addon_exports_changed: ['lane_addon'],
   ide_presence: ['clients', 'ide_presence'],

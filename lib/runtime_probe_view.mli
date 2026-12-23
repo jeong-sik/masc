@@ -1,21 +1,15 @@
 (** The dashboard's runtime reachability probe, as a typed value.
 
     The server probes each configured provider's metadata endpoint on its own
-    clock and keeps the latest result. [GET /api/v1/dashboard/runtime-probe]
-    answers that result as JSON and the dashboard reads every key of it. This
-    module is the value both the server and a GraphQL reader take, so a client
-    never classifies a status string itself. {!to_json} writes the REST body
-    from the value.
+    clock and keeps the latest result. [Query.runtimeProbe] answers it.
 
-    A provider's outcome and the probe's overall state are closed sums. Each
-    is converted to its wire spelling by a match with no catch-all. *)
+    A provider's outcome and the probe's overall state are closed sums, so a
+    client never classifies a status string itself. *)
 
 type transport =
   | Http
   | Cli
 [@@deriving enumerate]
-
-val transport_to_string : transport -> string
 
 (** What one provider's probe found. [Skipped_cli], [Skipped_native_auth] and
     [Refused] are stated skips: the provider was not asked. [Reachable] is the
@@ -62,7 +56,7 @@ type provider =
   ; checked_at : string
   }
 
-(** The probe's overall state. [Healthy] (spelled [ok]), [Idle], [Degraded] and [Unavailable] are
+(** The probe's overall state. [Healthy], [Idle], [Degraded] and [Unavailable] are
     the shared health vocabulary; [Unreachable] is a probe that raised and
     [Warming_up] is the stand-in before the first probe lands. *)
 type probe_status =
@@ -73,8 +67,6 @@ type probe_status =
   | Unreachable
   | Warming_up
 [@@deriving enumerate]
-
-val probe_status_to_string : probe_status -> string
 
 type summary =
   { runtimes : int
@@ -139,8 +131,6 @@ type refresh_state =
   | Refresh_warming_up
 [@@deriving enumerate]
 
-val refresh_state_to_string : refresh_state -> string
-
 type envelope =
   { generated_at : string
   ; refreshed_at_unix : float option
@@ -150,8 +140,3 @@ type envelope =
   ; refresh_state : refresh_state
   ; probe : probe
   }
-
-val provider_to_json : provider -> Yojson.Safe.t
-val probe_to_json : probe -> Yojson.Safe.t
-val to_json : envelope -> Yojson.Safe.t
-(** The body [GET /api/v1/dashboard/runtime-probe] answers. *)

@@ -13,8 +13,8 @@ let on_topic_notices ~sw topic on_notice =
         | Ok (Repositories | Backlog | Verification_requests | Harness_verdicts | Goals
             | Runtime_config | Keeper_metrics _
             | Clients | Account_emails | Provider_usage | Provider_standing | Runtime_alerts
-            | Keeper_costs | Runtime_probe | Runtime_metrics | Lanes
-            | Machine_live _ | Play_room _ | Lane_addons _ | Browser_observation _
+            | Keeper_costs | Runtime_probe | Runtime_metrics
+            | Machine_live _ | Play_room _ | Lane_addons _ | Lane_addon_declarations | Browser_observation _
             | Keeper_oauth_attempts _ | Memory_health _ | World_memory | Play_seats | Patchbay | Candle_ledger | Candle_shop_receipts
             | Dashboard_observation _) | Error _ -> ())
       | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> ()) ();

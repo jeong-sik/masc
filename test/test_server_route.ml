@@ -743,7 +743,6 @@ let test_operator_account_usage_routes_are_admin_only () =
       (admin_status <> 401 && admin_status <> 403))
     [ "/api/v1/runtime/accounts"
     ; "/api/v1/runtime/alerts"
-    ; "/api/v1/dashboard/provider-usage-history?days=1"
     ]
 ;;
 

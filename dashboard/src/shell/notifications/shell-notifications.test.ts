@@ -408,8 +408,6 @@ describe('shell notifications · feeds to badge to panel', () => {
     expect(operations).toContain('FeedTasksQuery')
     expect(operations).toContain('KeeperAsksOpenQuery')
     expect(operations).toContain('ScheduledAutomationPageQuery')
-    expect(requested.some((u) => u.includes('/api/v1/dashboard/board'))).toBe(false)
-    expect(requested.some((u) => u.includes('/api/v1/dashboard/execution'))).toBe(false)
     expect(requested.some((u) => u.includes('/api/v1/keepers/asks'))).toBe(false)
     expect(requested.some((u) => u.includes('/api/v1/dashboard/scheduled-automation'))).toBe(false)
   })

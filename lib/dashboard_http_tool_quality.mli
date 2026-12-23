@@ -1,18 +1,6 @@
-(** Dashboard_http_tool_quality — operator-facing tool-quality
-    aggregation endpoint.
-
-    Reads the keeper tool-call log, classifies failure outputs into
-    canonical reason codes, and emits per-tool / per-keeper /
-    per-thinking-mode / per-hour rate tables for the
-    [/api/v1/dashboard/tool-quality] surface.
-
-    Internal helpers (the [normalize_failure_text] /
-    [classify_process_status] text classifiers, the
-    [bucket_key] / [thinking_mode_of_record] / [hour_key_of_record]
-    record projectors, the [update_rate_table] / [render_rate_table]
-    aggregation primitives, the [dashboard_surface] /
-    [source_metadata_fields] / [empty_summary] payload builders) are
-    hidden — callers consume the entry points only. *)
+(** What [Query.toolQuality] answers from: the Keeper tool-call log as rates
+    per tool, Keeper, runtime, thinking mode and hour, with failure outputs
+    classified into canonical reason codes. *)
 
 val classify_failure_output : string -> string
 (** Map a raw tool-call failure output (which may carry an
@@ -22,7 +10,7 @@ val classify_failure_output : string -> string
     ["unknown_error"] / ["empty_output"] when nothing matches. *)
 
 val unknown_runtime_profile_bucket : string
-(** Bucket emitted by {!aggregate} when a tool-call record carries no
+(** Bucket emitted by {!aggregate_summary} when a tool-call record carries no
     [runtime_profile] evidence at either the top level or in
     [runtime_contract]. *)
 
@@ -44,8 +32,6 @@ val bounded_sampling : ?n:int -> ?window_hours:float -> unit -> sampling
     else as a window selects the recent count. *)
 
 module Summary : sig
-  (** The aggregate as values, before {!aggregate} writes it as JSON. *)
-
   type rate_row =
     { name : string
     ; calls : int
@@ -96,21 +82,5 @@ end
 
 val aggregate_summary :
   sampling -> (Summary.t, Keeper_tool_call_log.index_error) result
-(** The values {!aggregate} writes as JSON; the same read, the same [Error]
-    when the index cannot be read. *)
-
-val aggregate :
-  sampling ->
-  (Yojson.Safe.t, Keeper_tool_call_log.index_error) result
-(** Build the dashboard payload from the selected retained data. The recent
-    count read goes through the
-    tool-call read index; an index that cannot be read is the [Error],
-    never a payload with zero calls. The payload includes per-tool /
-    per-keeper / per-thinking-mode / per-hour rate tables plus the
-    source-metadata envelope and the canonical
-    [dashboard_surface] tag. Typed deferred records are reported in
-    [deferred] and excluded from settled success/failure rates.
-    Readable records whose wire outcome is [unknown] or absent are reported in
-    [unsettled] and excluded from those rates. Records without an integer
-    [result_bytes], or with an unknown/wrong-typed disposition or wire token,
-    are counted in [malformed] and excluded from every other figure. *)
+(** [Error] when the tool-call index cannot be read, never an empty
+    aggregate. *)

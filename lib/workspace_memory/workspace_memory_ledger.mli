@@ -131,14 +131,6 @@ val observe_with_briefing_template : briefing_template:string -> base_path:strin
 (** As {!observe}, using a caller-supplied resolved briefing template so
     blocking systhread callers do not acquire the prompt registry Eio mutex. *)
 
-val check_readable : base_path:string -> (unit, string) result
-(** Fresh regular-file, payload-read and strict decoding checks used by
-    {!observe_curator}. An absent ledger in an existing workspace succeeds; an invalid
-    base, nonregular file or unreadable/corrupt ledger fails. Does not compute
-    the ledger digest, resolve the briefing prompt or read the briefing.
-    This is a read-only availability check, not a retained snapshot or write
-    authorization. *)
-
 (** A fact the stores hold that the ledger has no disposition for. *)
 type pending_fact =
   { fact : fact_ref

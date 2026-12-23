@@ -651,19 +651,15 @@ status: reference
   → [Request_wire_observer](../../packages/agent_core/lib/llm_provider/request_wire_observer.mli)
 
 **Attribution (귀속)**
-: "무엇이 어느 근거에서 왔는지"를 남기는 기록이지만, masc에는 방향이 다른 셋이
+: "무엇이 어느 근거에서 왔는지"를 남기는 기록이지만, masc에는 방향이 다른 둘이
   살아서 한 단어를 공유한다. 문장에 어느 것인지 함께 적는다.
   (1) 요청 구성요소 귀속: provider 요청 본문의 구성요소가 어느 준비 단계에서
   들어갔는지를 준비 영수증이 함께 남기는 것(#43389).
-  (2) 게이트 판정 귀속: 검증 게이트가 내린 pass/fail 판정 하나에 who/where/
-  what/why를 싣는 구조화 봉투(`lib/attribution`) — 판정 성격(`det`은 규칙 기반
-  논리라 같은 입력이면 같은 판정)과 결과가 합타입이라 불법 상태를 표현할 수 없다.
-  (3) 문맥 바이트 귀속: 한 턴의 입력을 세그먼트별로 재어 어디가 얼마를 차지했는지
+  (2) 문맥 바이트 귀속: 한 턴의 입력을 세그먼트별로 재어 어디가 얼마를 차지했는지
   재는 것(`Keeper_agent_prompt_metrics`) — 바이트 귀속 계산 근거가 없으면 재지
   않고 그 이유를 타입으로 남긴다. 이름에 '귀속'이 들어가는 항목이 더 있지만
-  (Candidate Fault 등) 이 항목은 위 셋만 다룬다.
-  → [Attribution](../../lib/attribution/attribution.mli) ·
-  [Request_wire_observer](../../packages/agent_core/lib/llm_provider/request_wire_observer.mli) ·
+  (Candidate Fault 등) 이 항목은 위 둘만 다룬다.
+  → [Request_wire_observer](../../packages/agent_core/lib/llm_provider/request_wire_observer.mli) ·
   [Keeper_agent_prompt_metrics](../../lib/keeper/keeper_agent_prompt_metrics.mli)
 
 **Harness (하네스)**
@@ -1694,25 +1690,12 @@ status: reference
     기다리던 일은 나중에 `Librarian` exact lane에서 돈다.
   - **Chat Lane**: Keeper에게 대화가 들어오고 결과가 배달되는 표면.
   - **Browser Lane**·**MSX Lane**·**DOS Lane**: Add-on worker가 붙여 둔 브라우저와 기계.
-  - **Lane family**: 운영자 목록이 행을 나누는 분류.
 
   Keeper lane은 turn이나 request보다 오래 살아야 하는 서버
   소유(server-owned) 자원으로, 호출자의 switch가 아니라 서버 root switch에만 매달린다
   (`fork_server_owned`). 서버 root switch가 없거나 종료 중일 때는 turn switch로
   fallback하지 않고 typed 시작 오류 `Server_root_switch_unavailable`로 거절된다(#38426).
   → [Standalone_lane](../../lib/runtime/standalone_lane.mli) · [Keeper_lane](../../lib/keeper/keeper_lane.mli)
-
-**Lane family (Lane 종류)**
-: 운영자가 한 목록에서 함께 읽는 Lane 종류의 묶음. 닫힌 타입 `Lane_id.family` 하나이고
-  `Exact_family`·`Browser_family`·`Machine_family`·`Package_family` 넷이다(wire 문자열
-  `exact`·`browser`·`machine`·`package`). `Lane_id.t`는 `Builtin`(exact-output lane·
-  Browser Lane backend·machine)과 `Package`(Lane Add-on 선언 파일)로 나뉘고,
-  `Lane_id.family`가 그 id를 가족으로 접는다. wire id는 `family/name` 꼴이다
-  (`Lane_id.to_wire`, 구분자 `/`). TUI의 `Lanes` 개요는 모든 Lane family를 한 목록으로
-  읽고, 각 가족은 따로 읽히므로 이 목록은 가족을 가로지르는 원자적 트랜잭션이 아니다
-  (`docs/guides/lane-inventory.md`). exact lane(**Internal Job**의 경로)이나 **Standalone Lane**
-  (그 경로의 관찰)과 다른 층이다 — 이쪽은 운영자 목록의 행 분류다.
-  → [Lane_id](../../lib/lane_registry/lane_id.ml) · [lane-inventory guide](../guides/lane-inventory.md)
 
 **Chat Lane (채팅 레인)**
 : Keeper에게 대화 메시지가 들어오고 결과가 배달되는 표면. dashboard·커넥터
@@ -1797,22 +1780,6 @@ status: reference
     유지된다.
   → [Keeper_attempt_dispatch](../../lib/keeper/keeper_attempt_dispatch.mli),
   [keeper_turn_driver](../../lib/keeper/keeper_turn_driver.mli)
-
-**Standalone Lane**
-: 서버가 내는 읽기 전용 LLM lane 관찰(`Standalone_lane_projection.snapshot_json`). 기존
-  admission·run registry를 서술할 뿐 제어 동작을 싣지 않는다. **Internal Job** 일곱의
-  exact lane을 그린다 — exact lane은 그 작업이 무엇을 실행할 수 있는지의 고정
-  경로이고, Standalone Lane은 그 lane이 무엇을 실행할 수 있고 무엇을
-  실행했는지의 관찰이다. 두 축을 함께 갖는다:
-  - `status`(상태): `running`·`idle`·`degraded`·`no_retained_observation`·
-    `unavailable`·`off`.
-  - `configuration_state`(구성): `ready`·`degraded`·`unconfigured`·
-    `unavailable`·`off`.
-  아무도 구성하지 않은 lane과 registry를 읽지 못한 lane은 `status`가 둘 다
-  `unavailable`이고, `configuration_state`가 `unconfigured`와 `unavailable`로
-  나눈다. 구성됐으나 부를 slot이 하나도 없는 lane은 두 축 모두 `degraded`다.
-  행은 `Standalone_lane.t`의 lane마다 하나다. `standalone_lane_projection.ml`의
-  `lane_spec`이 lane마다 이름·목적·필수 여부를 적는다.
 
 **Reasoning Effort (추론 강도)**
 : OpenAI 호환 wire가 싣는 추론 강도의 정규 typed 값. `Reasoning_effort.t`가

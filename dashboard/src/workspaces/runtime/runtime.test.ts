@@ -4315,7 +4315,7 @@ describe('workspaces/runtime', () => {
     render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="efficiency" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi(30)
     expect(requests.some(({ operation }) => operation === 'EfficiencyTabKeeperCostsQuery')).toBe(true)
-    expect(requests.some(({ url, operation }) => url.includes('/api/v1/dashboard/exact-lane-runs') || operation === 'DashboardExactLaneRunsPageQuery')).toBe(false)
+    expect(requests.some(({ operation }) => operation === 'DashboardExactLaneRunsPageQuery')).toBe(false)
 
     // 2. Quotas tab skips runtime/config/raw
     render(null, { container })
@@ -4325,7 +4325,7 @@ describe('workspaces/runtime', () => {
     expect(requests.some(requestedRawConfig)).toBe(false)
     // The operator accounts and their history are Admin reads: no tab sent either request.
     expect(requests.some(({ url }) => isRuntimeAccountsGqlUrl(url) || url.startsWith('/api/v1/runtime/accounts'))).toBe(false)
-    expect(requests.some(({ url }) => isProviderUsageHistoryGqlUrl(url) || url.startsWith('/api/v1/dashboard/provider-usage-history'))).toBe(false)
+    expect(requests.some(({ url }) => isProviderUsageHistoryGqlUrl(url))).toBe(false)
     // A worker has the now tab alone: no tab bar, and a link to limits or
     // usage opens now.
     expect(container.querySelector('[aria-label="Quotas 탭"]')).toBeNull()
@@ -4797,7 +4797,7 @@ describe('workspaces/runtime', () => {
       expect(requests.some(({ operation }) => operation === 'EfficiencyTabCacheStatsQuery')).toBe(true)
       expect(requests.some(({ operation }) => operation === 'EfficiencyTabKeeperEfficiencyQuery')).toBe(true)
     })
-    expect(requests.some(({ url, operation }) => url.includes('/api/v1/dashboard/exact-lane-runs') || operation === 'DashboardExactLaneRunsPageQuery')).toBe(false)
+    expect(requests.some(({ operation }) => operation === 'DashboardExactLaneRunsPageQuery')).toBe(false)
 
     // 3. Admin on Addons can submit Ask-Answer
     render(null, { container })

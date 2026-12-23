@@ -79,7 +79,7 @@ let test_callback ?(cli_errors = []) ?expected_limit ~base_path ~registry ~keepe
     (fun (run : Runs.run) -> String.equal run.actor keeper_id) in
   match runs with
   | [run] -> Alcotest.(check string) "terminal failure remains observable" "failed"
-      (Runs.status_label run.status)
+      (Lane_run_status.(label (fst (of_exact run.status))))
   | _ -> Alcotest.fail "expected one recorded Librarian run"
 
 let test_named_provider_input_refusals () =

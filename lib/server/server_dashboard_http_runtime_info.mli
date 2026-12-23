@@ -2,28 +2,12 @@
 
     [Server_dashboard_http] includes this module. *)
 
-val dashboard_runtime_probe_http_json :
-  ?force:bool -> unit -> Yojson.Safe.t
-(** Returns the dashboard runtime-probe envelope with the probe loop's latest
-    value ({!start_dashboard_runtime_probe_loop}). No read runs a probe.
-
-    [?force:true] (the dashboard "Live probe" button) serves a value younger
-    than [dashboard_runtime_probe_force_min_refresh_sec] as it is; past that
-    window it wakes the loop and serves the value it has. The probe it asked
-    for is announced as [runtime_probe] when it lands.
-
-    Output fields:
-    - [cache_hit]: the value is inside the window the read asked for.
-    - [refresh_state]: one of [fresh] (younger than the TTL), [recent]
-      (force=1 inside the recent window), [served_stale] (older than the
-      window: the loop is probing, or this forced read woke it), or
-      [warming_up] (no probe has landed since the server started). *)
-
 val dashboard_runtime_probe_view :
   ?force:bool -> unit -> Runtime_probe_view.envelope
-(** The value {!dashboard_runtime_probe_http_json} writes as JSON: the probe
-    loop's latest probe and how this read stands against it. [?force] is the
-    same as there. *)
+(** The probe loop's latest probe and how this read stands against it, or a
+    warming-up envelope before the first probe lands. No read runs a probe.
+    [~force:true] serves a value younger than the force window as it is, and
+    otherwise serves the older value and asks the loop to probe. *)
 
 val dashboard_runtime_probe_failure_envelope_of_exn :
   exn -> Runtime_probe_view.probe
@@ -35,7 +19,7 @@ val dashboard_runtime_probe_failure_envelope_of_exn :
 val start_dashboard_runtime_probe_loop : sw:Eio.Switch.t -> clock:_ Eio.Time.clock -> unit
 (** Probes the runtimes now, then every [dashboard_runtime_probe_cache_ttl_sec]
     and whenever a forced read asks, keeping the latest value for
-    {!dashboard_runtime_probe_http_json}. A probe a read asked for is announced
+    {!dashboard_runtime_probe_view}. A probe a read asked for is announced
     as [runtime_probe]; a periodic one when what it found differs from the
     last probe, the times it was checked aside. A probe that raises keeps
     {!dashboard_runtime_probe_failure_envelope_of_exn} as the value. *)
@@ -57,11 +41,6 @@ val dashboard_runtime_probe_of_runtimes :
     exposed directly (rather than via a [_for_tests] alias) so tests can drive
     it with synthetic runtimes. HTTP execution is supplied by the production
     GET path or, in tests, {!set_dashboard_runtime_provider_http_get_for_tests}. *)
-
-val dashboard_runtime_probe_payload_json_of_runtimes :
-  ?default_id:string -> Runtime_instance.t list -> Yojson.Safe.t
-(** {!dashboard_runtime_probe_of_runtimes} written as the [probe] JSON the
-    dashboard reads. *)
 
 val admission_json : Runtime_admission.t -> Yojson.Safe.t
 (** Serialize a captured endpoint and credential admission observation. *)
@@ -119,5 +98,5 @@ val set_dashboard_runtime_probe_cache_for_tests :
 (** Seeds the runtime-probe cache with [probe], aged [age_sec] seconds. Drives
     the fresh ([age_sec] < TTL, non-force) / recent ([age_sec] < force window,
     force=1) / stale (older than both) branches of
-    {!dashboard_runtime_probe_http_json} deterministically, since unit tests
+    {!dashboard_runtime_probe_view} deterministically, since unit tests
     have no Eio switch for a real background refresh. *)

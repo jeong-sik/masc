@@ -5,15 +5,6 @@
 
 module Http = Http_server_eio
 
-(* Duplicated locally to avoid sibling -> parent cycle. The parent file
-   keeps its own copy because three sites there call it; both copies
-   are identical 4-line helpers. *)
-let trimmed_query_param req key =
-  match Server_utils.query_param req key |> Option.map String.trim with
-  | Some value when value <> "" -> Some value
-  | _ -> None
-;;
-
 let handle_broadcast state agent_name reqd body_str =
   let reply ok error_opt =
     let fields = [ ("ok", `Bool ok) ] in
@@ -89,20 +80,3 @@ let handle_dashboard_link_preview_thumbnail state req reqd =
   | None ->
       Http.Response.json_value ~status:`Not_found ~request:req
         (`Assoc [ "error", `String "link preview thumbnail unavailable" ]) reqd
-
-let handle_dashboard_workspace state req reqd =
-  let limit =
-    Server_utils.int_query_param req "limit" ~default:50
-    |> Server_utils.clamp ~min_v:1 ~max_v:200
-  in
-  let me =
-    match trimmed_query_param req "me" with
-    | Some _ as value -> value
-    | None -> trimmed_query_param req "agent"
-  in
-  let posted_only = Server_utils.bool_query_param req "posted_only" ~default:false in
-  let payload =
-    Dashboard_workspace.payload ~config:(Mcp_server.workspace_config state)
-      ?me ~posted_only ~limit ~ttl:Server_dashboard_http_core_cache.realtime_cache_ttl_s ()
-  in
-  Server_cached_read_http.respond ~request:req reqd payload

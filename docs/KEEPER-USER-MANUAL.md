@@ -528,9 +528,6 @@ displayed sequence on each subsequent call. Keep the same filter across pages.
 MCP readers can use `masc://messages?posted_only=true` for the same text view
 and forward paging. The snapshot at `masc://messages.json?posted_only=true`
 returns the newest matching posts first, even with a `since_seq` lower bound.
-The dashboard API accepts `GET /api/v1/dashboard/workspace?posted_only=true&limit=10`.
-It shows those posts in chronological order and builds the mentions inbox from
-the same selection. Omit the filter to include workspace activity.
 
 ### `board_interests` is targetless discovery, not an address
 

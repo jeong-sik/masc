@@ -139,9 +139,9 @@ let test_public_read_follows_the_router () =
 
 let test_token_permission_follows_the_router () =
   with_gateway ~make_routes:production (fun ~player ~reader:_ client ->
-    check int "no credential" 401 (status ~meth:`GET client "/api/v1/lanes");
+    check int "no credential" 401 (status ~meth:`GET client "/api/v1/operator/digest");
     check int "a Player token lacks the CanAdmin the router records" 403
-      (status ~token:player ~meth:`GET client "/api/v1/lanes"))
+      (status ~token:player ~meth:`GET client "/api/v1/operator/digest"))
 
 (* The keepers prefix is [Subpath_dispatch]: the table holds no kind for its
    sub-routes, so the handler checks the token itself. *)
@@ -843,7 +843,6 @@ let test_a_credential_free_request_opens_a_path_by_its_kind () =
     ; "/api/v1/artifacts-evil/" ^ sha256, false
     ; "/api/v1/artifact-bytes/" ^ sha256, false
     ; "/graphql", false
-    ; "/api/v1/dashboard/workspace", false
     ; "/api/v1/status", false
     ; "/api/v1/openapi.json", false
     ; "/api/v1/board/hearths", false

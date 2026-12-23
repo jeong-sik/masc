@@ -17,7 +17,7 @@ val build_at : now:float -> generated_at_iso:string -> config:Workspace.config -
     its [standing] ({!Runtime_standing.to_json}) and [last_success]
     ({!Runtime_standing.answered_to_json}). [exact_lanes] lists the Exact
     lanes with the runtime ids each walks
-    ({!Standalone_lane_projection.lane_runtime_ids}), or says the
+    ({!Resolved_exact_lanes.runtime_ids}), or says the
     registry could not be read. {!standing} leaves it out. *)
 
 val build : generated_at_iso:string -> config:Workspace.config -> Yojson.Safe.t

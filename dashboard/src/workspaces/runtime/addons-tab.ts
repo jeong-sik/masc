@@ -460,7 +460,6 @@ export function AddonsTab(props: WorkspaceViewProps) {
     void loadAddons('mount')
 
     const watchedTopics = new Set([
-      'lanes',
       'lane_addon',
       'lane_addon_asks',
       'lane_addon_asks_changed',

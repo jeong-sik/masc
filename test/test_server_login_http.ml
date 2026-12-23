@@ -4786,7 +4786,7 @@ let dashboard_bridge_rbac_and_sse_matrix () =
                ; "Accept-Encoding", "gzip"
                ])
           `GET
-          "/api/v1/dashboard/workspace?light=true&me=spoof&agent=spoof&token=leak"
+          "/api/v1/activity/events?light=true&me=spoof&agent=spoof&token=leak"
       in
       let clean_req = Server_account_dashboard_bridge.strip_single_user_auth_headers dirty_req in
       Alcotest.(check (option string))
@@ -4807,7 +4807,7 @@ let dashboard_bridge_rbac_and_sse_matrix () =
         (Httpun.Headers.get clean_req.Httpun.Request.headers "accept-encoding");
       Alcotest.(check string)
         "spoofed query params stripped, light=true kept"
-        "/api/v1/dashboard/workspace?light=true"
+        "/api/v1/activity/events?light=true"
         clean_req.Httpun.Request.target;
       (* The path is carried over as received. A rebuild through Uri decoded the
          escapes of unreserved characters, so a handler read a route the router

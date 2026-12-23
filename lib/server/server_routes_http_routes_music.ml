@@ -42,7 +42,7 @@ let active_lane ~(config : Workspace.config) ~masc_root =
       ~instance_id:instance.instance_id ~expected_incarnation:instance.incarnation with
       | Ok (Some _) -> true
       | Ok None | Error _ -> false) in
-  select_active_lane ~ready (Lane.inventory_live ~config).instances
+  select_active_lane ~ready (Lane.live_instances ~config)
 
 let workspace_paths (config : Workspace.config) = Systhread_host.run ~label:__FUNCTION__ (fun () ->
   Server_base_path_diagnostics.served_paths ~cwd:(Config_dir_resolver.current_working_dir ())

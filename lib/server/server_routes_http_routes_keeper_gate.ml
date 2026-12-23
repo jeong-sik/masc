@@ -1,7 +1,7 @@
 (* server_routes_http_routes_keeper_gate — HTTP routes for the Keeper Gate
    dashboard surface.
 
-   The gate projection reads, the gate mode settings (workspace and
+   The timeline's Gate reads, the gate mode settings (workspace and
    external), and the resolve, retry and rule-delete actions.
    Server_routes_http_routes_dashboard.add_routes registers this group in the
    middle of its own pipeline. *)
@@ -157,7 +157,6 @@ let save_mode ?expected ~(config : Workspace.config) ~actor lane mode =
        | Ok None -> Error Another_mode_in_force
        | Error detail -> Error (Mode_not_saved detail))
   in
-  Server_dashboard_http.invalidate_gate_snapshots ~base_path:config.base_path;
   Sse.broadcast
     ~about:Sse_about.Workspace
     (`Assoc
@@ -287,7 +286,7 @@ let handle_gate_rule_delete_body state operator_name request reqd body_str =
       (operator_error_json (Printf.sprintf "invalid json: %s" message))
 ;;
 
-type gate_view = Dashboard | Operators | Personal
+type gate_view = Operators | Personal
 
 let read_gate view state request reqd =
   let module Access = Server_auth_context in
@@ -305,46 +304,33 @@ let read_gate view state request reqd =
     in
     let decides keeper = Option.is_some (Keeper_access.gate_decider ~state:authz ~caller ~keeper) in
     let scoped names =
-      (* Resolve the reader before crossing into the executor. The workspace
-         cache and its validators are not authority for a personal response. *)
+      (* Resolve the reader before crossing into the executor. *)
       let keepers =
         List.filter (fun keeper -> Access.can_read_keeper_private ~state:authz caller ~keeper) names
       in
-      let principal = match view with
-        | Dashboard -> None
-        | Personal | Operators -> Some (Keeper_connection_subject.subject_in ~state:authz)
-      in
+      let principal = Keeper_connection_subject.subject_in ~state:authz in
       Http.Response.json_value_from_cpu ~name:__FUNCTION__ ~request
         ~extra_headers:(("cache-control", "private, no-store") :: admitted_cors_headers request)
         (fun () -> `OK, scoped_gate_http_json request ~base_path ~keepers
             ~decides:(if can_resolve then Some decides else None) ~principal)
         reqd
     in
-    let owned () = scoped (Access.owned_keeper_names ~state:authz caller) in
     let timeline read =
       match Uri.query (Uri.of_string request.Httpun.Request.target) with
       | [] | [ "force", [ "1" ] ] -> read ()
       | _ -> refuse `Bad_request "Unsupported Gate timeline query"
     in
     (match view, caller.binding with
-     | Dashboard, _ when can_resolve ->
-       let decided_keepers =
-         List.filter decides (Access.visible_keeper_names ~state:authz caller)
-       in
-       Server_cached_read_http.respond ~request reqd
-         (dashboard_gate_http_payload request ~base_path ~decided_keepers)
-     | Dashboard, _ when Auth_gate.is_human_member caller -> owned ()
-     | Personal, Auth_gate.Session _ when Auth_gate.is_human_member caller -> timeline owned
+     | Personal, Auth_gate.Session _ when Auth_gate.is_human_member caller ->
+       timeline (fun () -> scoped (Access.owned_keeper_names ~state:authz caller))
      | Operators, Session _ when can_resolve ->
        timeline (fun () -> scoped (Access.visible_keeper_names ~state:authz caller))
-     | (Dashboard | Personal | Operators), (Session _ | Pat _ | Service_credential _ | Player_credential _) ->
+     | (Personal | Operators), (Session _ | Pat _ | Service_credential _ | Player_credential _) ->
        denied ())
 ;;
 
 let add_routes router =
   router
-  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/dashboard/gate"
-       (read_gate Dashboard)
   |> Server_route.get (Server_route.Token_permission Masc_domain.CanReadState)
        "/api/v1/external-activity/mine/gate" (fun state _actor -> read_gate Personal state)
   |> Server_route.get (Server_route.Token_permission Masc_domain.CanAdmin)

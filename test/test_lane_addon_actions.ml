@@ -109,11 +109,6 @@ let inspect fixture id = dispatch fixture Runtime.Inspect ["instance_id",str id]
   |> values "instances" |> List.hd
 let await clock predicate =
   let rec loop () = if predicate () then () else (Eio.Time.sleep clock 0.001;loop ()) in loop ()
-(* [await] with a deadline: answers whether the condition held in time. *)
-let holds_within clock seconds predicate =
-  match Eio.Time.with_timeout clock seconds (fun () -> await clock predicate; Ok ()) with
-  | Ok () -> true
-  | Error `Timeout -> false
 let attach ?(reply_bytes=65536) ?(action_tool="lane_act") clock fixture ~acting =
   let name = if acting then "actor" else "observer" in
   let path = Filename.concat fixture.root (name ^ ".toml") in
@@ -335,9 +330,6 @@ let test_receipt_without_observation () = with_fixture (fun clock fixture ->
   let before = seq () and original = rows () in
   check bool "attached with evidence" true (original <> []);
   let commits = ref 0 in
-  let observe ~base_path:_ = function
-    | Runtime.Observation_commit -> incr commits
-    | Runtime.Configuration_changed | Runtime.Retained_changed -> () in
   let payload = obj ["reason", str "read failed"] in
   let answer status output = obj ["status", str status; "result", payload; "output", output] in
   let send request_id state observation =
@@ -346,7 +338,7 @@ let test_receipt_without_observation () = with_fixture (fun clock fixture ->
     let receipt = await_state clock fixture id request_id state in
     check bool "retain the worker result" true (Yojson.Safe.equal payload (member "result" receipt));
     ignore (act fixture id request_id (`Int 1) |> unwrap) in
-  Runtime.For_testing.with_inventory_change_observer observe (fun () ->
+  Runtime.For_testing.with_change_observer (fun ~base_path:_ -> incr commits) (fun () ->
     List.iter (fun state ->
       send state state `Null;
       check int "no new observation" before (seq ());
@@ -942,7 +934,7 @@ let test_failed_terminal_and_fallback_keep_hot_uncertainty ~detach_first () = wi
       (text "state" (Yojson.Safe.from_string visible));
     if detach_first then (
       detach clock fixture id;
-      await clock (fun () -> (Runtime.inventory_live ~config:fixture.config).instances = []);
+      await clock (fun () -> Runtime.live_instances ~config:fixture.config = []);
       let replacement = attach clock fixture ~acting:true in
       let untouched instance_id request_id =
         check bool "repair belongs to one instance and request" true
@@ -1152,40 +1144,34 @@ let test_cold_receipt_requires_sync_and_same_file_identity () = with_fixture (fu
   check int "all strict reads and repair retain one external action" 1 !(fixture.calls);
   detach clock fixture id)
 
-let test_machine_live_announces_only_changed_evidence () =
-  let blob = `Assoc ["sha256", `String "frame-a"] in
-  check bool "the first machine observation is announced" true
-    (Runtime.For_testing.machine_live_changed ~previous:None ~current:blob);
-  check bool "identical screen evidence does not announce a read" false
-    (Runtime.For_testing.machine_live_changed ~previous:(Some blob) ~current:blob);
-  check bool "new screen or incarnation evidence is announced" true
-    (Runtime.For_testing.machine_live_changed ~previous:(Some blob)
-      ~current:(`Assoc ["sha256", `String "frame-b"]))
+let test_machine_viewers_hear_only_what_they_can_tell_apart () =
+  let screen frame = Ok (Some (`Assoc ["sha256", `String frame])) in
+  let told previous current =
+    match Runtime.For_testing.machine_view_change ~previous ~current with
+    | `Unchanged -> "nothing"
+    | `Screen -> "screen"
+    | `Screen_and_seats -> "screen and seats" in
+  let seats = "screen and seats" in
+  check string "the same frame says nothing" "nothing"
+    (told ["msx", screen "a"] ["msx", screen "a"]);
+  check string "a new frame is the screen" "screen"
+    (told ["msx", screen "a"] ["msx", screen "b"]);
+  check string "the first screen opens the seats too" seats (told [] ["msx", screen "a"]);
+  check string "a worker that starts serving opens the seats" seats
+    (told ["msx", Error Lane_addon_unready.Starting] ["msx", screen "a"]);
+  check string "a worker that stops serving closes them" seats
+    (told ["msx", screen "a"] ["msx", Error Lane_addon_unready.Detaching]);
+  check string "an installation that is gone closes them" seats (told ["msx", screen "a"] []);
+  check string "a machine nobody offers says nothing" "nothing" (told [] [])
 
-(* A commit is told to the inventory first, and that refresh yields to file
-   I/O before the Inspect announcement is published. A reader can therefore
-   see the new observation_seq while the announcement is still to come, and a
-   window that opens or closes on a visible sequence miscounts. Attach and the
-   loop it starts commit more than once per sequence: the helper returns at
-   observation_seq 1 while later commits of that entry are still to announce,
-   and one of those landed after the window opened (three for two
-   observations), while an announcement of the window itself was still behind
-   the refresh when it closed (one for two). The window opens and closes when
-   every commit has announced. The observer counts a commit right after the
-   commit that publishes its sequence, with no yield before the count, so a
-   visible sequence is a counted commit. *)
-let test_observation_commit_announces_lane_inventory () = with_fixture (fun clock fixture ->
+(* The runtime announces a commit and then calls the observer, with no yield
+   between the two and none after the commit that made the sequence visible, so
+   every commit the observer counted has announced. *)
+let test_every_commit_announces_its_own_instance () = with_fixture (fun clock fixture ->
   let commits = ref 0 in
-  let observed ~base_path kind =
-    (match kind with
-     | Runtime.Observation_commit -> commits := !commits + 1
-     | Runtime.Configuration_changed | Runtime.Retained_changed -> ());
-    Lane_inventory.refresh ~base_path kind in
-  Runtime.For_testing.with_inventory_change_observer observed (fun () ->
+  Runtime.For_testing.with_change_observer (fun ~base_path:_ -> incr commits) (fun () ->
   let heard = ref [] in
-  let heard_count name () =
-    List.filter (fun (name', _) -> String.equal name name') !heard |> List.length in
-  let subscription = "lane-inventory-announce" in
+  let subscription = "lane-addon-commit-announce" in
   Sse.subscribe_external ~may_read:(fun _ -> true)
     ~id:subscription
     ~callback:(fun (event : Sse.external_event) ->
@@ -1195,43 +1181,25 @@ let test_observation_commit_announces_lane_inventory () = with_fixture (fun cloc
                (Json_util.assoc_string_opt "type" event.ext_payload)
                (Some Workspace_dataset_event.event_type) ->
           (match Workspace_dataset_event.of_fields fields with
-           | Ok dataset ->
-               let instance = match Workspace_dataset_event.dataset_name dataset with
-                 | "lane_addons" ->
-                     Option.bind (List.assoc_opt "instance_id" fields)
-                       Yojson.Safe.Util.to_string_option
-                 | _ -> None in
-               heard := (Workspace_dataset_event.dataset_name dataset, instance) :: !heard
-           | Error _ -> ())
+           | Ok dataset when String.equal (Workspace_dataset_event.dataset_name dataset) "lane_addons" ->
+               heard := Json_util.assoc_string_opt "instance_id" event.ext_payload :: !heard
+           | Ok _ | Error _ -> ())
       | _ -> ())
     ();
   Fun.protect ~finally:(fun () -> Sse.unsubscribe_external subscription) (fun () ->
     let instance = attach clock fixture ~acting:true in
-    let names = List.map fst !heard in
-    check bool "the durable commit announces Lanes" true (List.mem "lanes" names);
-    check bool "the durable commit announces the open Add-on" true (List.mem "lane_addons" names);
-    check bool "every commit so far has announced" true
-      (holds_within clock 5. (fun () -> heard_count "lane_addons" () = !commits));
-    let announced_instances = List.filter_map (fun (name, instance) ->
-      if String.equal name "lane_addons" then Some instance else None) !heard in
-    check bool "every Add-on notification names its instance" true
-      (announced_instances <> []
-       && List.for_all (Option.equal String.equal (Some instance)) announced_instances);
+    let all_name_it () =
+      !heard <> [] && List.for_all (Option.equal String.equal (Some instance)) !heard in
+    check bool "the attach announces the instance it committed" true (all_name_it ());
     heard := [];
-    let commits_at_open = !commits in
+    commits := 0;
     let before = number "observation_seq" (inspect fixture instance) in
     ignore (dispatch fixture Runtime.Observe ["instance_id", str instance] |> unwrap);
     await clock (fun () -> number "observation_seq" (inspect fixture instance) > before);
     ignore (dispatch fixture Runtime.Observe ["instance_id", str instance] |> unwrap);
     await clock (fun () -> number "observation_seq" (inspect fixture instance) > before + 1);
-    check bool "every commit of the window has announced" true
-      (holds_within clock 5. (fun () -> heard_count "lane_addons" () = !commits - commits_at_open));
-    check int "an unchanged inventory does not announce another Lanes read" 0
-      (heard_count "lanes" ());
-    check int "every committed observation still announces Inspect" 2
-      (heard_count "lane_addons" ());
-    check int "the window held the two observations and no other commit" 2
-      (!commits - commits_at_open);
+    check int "every commit of the window has announced" !commits (List.length !heard);
+    check bool "each names the instance" true (all_name_it ());
     detach clock fixture instance)))
 
 let test_private_addon_events_are_scoped_to_their_readers () =
@@ -1380,8 +1348,8 @@ let () = run "Lane action workflow" ["canonical request identity",[
   "optional world actions",[
   test_case "an unavailable observation keeps the previous rows" `Quick test_receipt_without_observation;
   test_case "a private read keeps the last observation" `Quick test_private_read_does_not_publish_an_observation;
-  test_case "machine live announces only changed evidence" `Quick test_machine_live_announces_only_changed_evidence;
-  test_case "observation commit announces Lane inventory and its instance" `Quick test_observation_commit_announces_lane_inventory;
+  test_case "a machine's viewers hear only what they can tell apart" `Quick test_machine_viewers_hear_only_what_they_can_tell_apart;
+  test_case "every commit announces its own instance" `Quick test_every_commit_announces_its_own_instance;
   test_case "private Add-on events stay with their readers" `Quick test_private_addon_events_are_scoped_to_their_readers;
   test_case "replay rejects a replaced session identity" `Quick test_replay_rejects_replaced_session_identity;
   test_case "action creation stays below workspace anchor" `Quick test_action_creates_only_owned_hierarchy;

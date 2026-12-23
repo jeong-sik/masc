@@ -28,10 +28,6 @@ let install ~sw ~mono_clock ~(config : Workspace.config) =
   let runtime_keepers_dir = physical (Workspace.keepers_runtime_dir config) in
   let world_directory = physical (Workspace_memory_ledger.directory ~base_path) in
   let world_changed () =
-    Dashboard_cache.invalidate
-      (Server_dashboard_http_core_cache.workspace_memory_inventory_cache_key ~base_path);
-    Dashboard_cache.invalidate
-      (Server_dashboard_http_core_cache.workspace_memory_ledger_cache_key ~base_path);
     Graphql_api.invalidate_workspace_memory_cache ~base_path ();
     enqueue Workspace_dataset_event.World_memory
   in

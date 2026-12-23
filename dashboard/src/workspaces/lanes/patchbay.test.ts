@@ -5132,7 +5132,7 @@ describe('PatchbayRack DOM integration', () => {
     const { transport, send } = await mountListening(blankRackSnapshot(), next)
     expect(cableCount()).toBe(0)
 
-    await send({ ...patchbayChanged(), data: { type: 'workspace_dataset_changed', dataset: 'lanes' } })
+    await send({ ...patchbayChanged(), data: { type: 'workspace_dataset_changed', dataset: 'machine_live' } })
     expect(transport.loadSnapshot).toHaveBeenCalledTimes(1)
 
     await send(patchbayChanged())

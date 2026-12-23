@@ -264,10 +264,9 @@ sources = []
         check int "Off refusal sends no worker RPC" count (List.length !calls);
         ignore (await (Eio.Stdenv.clock env) (fun () ->
           reconcile ();
-          let inventory = R.inventory ~config in
-          if List.exists (fun (item:R.inventory_instance) -> item.instance_id=original.instance_id
-            && item.presence=R.Retained && item.phase=Lane_addon_types.Detached) inventory.instances
-          then Some () else None));
+          if List.exists (fun (item:R.inventory_instance) -> item.instance_id=original.instance_id)
+              (R.live_instances ~config)
+          then None else Some ()));
         enabled true;
         let replacement = await (Eio.Stdenv.clock env) (fun () -> reconcile ();find_export config) in
         check bool "reattach publishes a new actual instance" true (replacement.instance_id<>original.instance_id);
@@ -313,8 +312,7 @@ sources = []
       io (fun () -> write second_source (second_declaration false));
       reconcile ();
       ignore (await (Eio.Stdenv.clock env) (fun () -> reconcile ();
-        if List.exists (fun (item:R.inventory_instance) -> item.presence=R.Live)
-          (R.inventory ~config).instances then None else Some ())))))))))
+        if R.live_instances ~config = [] then Some () else None)))))))))
 
 let () = run "Keeper actual deferred Addon worker"
   ["deferred-runtime",[test_case "load, call, withdraw and reconnect the original worker" `Quick

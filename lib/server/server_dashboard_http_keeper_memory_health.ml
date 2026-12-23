@@ -247,10 +247,6 @@ let keeper_memory_health_row_http_json ~base_path ~keeper =
   `Assoc [ "schema", `String schema; "generated_at", `Float generated_at; "keeper", row ]
 ;;
 
-(* Preserve each store's own revision and evidence rather than synthesizing a
-   fleet-wide revision or treating collected claims as independently verified. *)
-let workspace_memory_context_http_json = Workspace_memory_context.http_json
-
 module For_testing = struct
   let keeper_health = keeper_health
 

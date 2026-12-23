@@ -14,9 +14,6 @@ let read_permission = Masc_domain.CanAdmin
 
 let scope_id = Runtime_quota_window.scope_id
 
-let write_gen = Atomic.make 0
-let write_generation () = Atomic.get write_gen
-
 let install config =
   let journal = store config in
   Usage.set_record_observer (fun ~scope ~observed_at report ->
@@ -25,7 +22,6 @@ let install config =
       the append did. *)
     Fun.protect
       ~finally:(fun () ->
-        ignore (Atomic.fetch_and_add write_gen 1);
         Eio.Cancel.protect (fun () ->
           Workspace_dataset_event.announce Workspace_dataset_event.Provider_usage))
       (fun () ->
@@ -53,8 +49,6 @@ let failure_in_window ~now ~window =
   match Usage.record_observer_failure_at () with
   | Some at -> at >= window_start ~now ~window && at <= now
   | None -> false
-
-let has_failure_in_window = failure_in_window
 
 (* A stored line that cannot be read is logged with its place and counted in
    the answer, and the rest of the window is still read: one bad line is one
@@ -121,9 +115,6 @@ let read_response config ~now ~window =
   else
     let* files = kept_days config ~now in
     Ok (Projection.project_response ~days:(days_of_window window) (project files ~now ~window))
-
-let read config ~now ~window =
-  Result.map Projection.response_to_json (read_response config ~now ~window)
 
 let restore config ~now ~scopes =
   let* files = kept_days config ~now in

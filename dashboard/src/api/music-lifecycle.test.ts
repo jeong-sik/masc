@@ -67,8 +67,8 @@ it('shares one lane lifecycle subscription across views and drops it with the la
   const mounted = capabilityReads
 
   // The observer invalidates a frame's topics before its listeners run.
-  resourceCache.invalidateTopics(['lanes'])
-  for (const listener of listeners.frames) listener({ id: null, event: 'lanes', data: {}, raw: '' })
+  resourceCache.invalidateTopics(['lane_addon'])
+  for (const listener of listeners.frames) listener({ id: null, event: 'lane_addon', data: {}, raw: '' })
   await settle()
   expect(capabilityReads).toBe(mounted + 1)
   // A frame on another topic reads nothing, even when the entry is stale.

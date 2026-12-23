@@ -1370,9 +1370,8 @@ let test_inventory_reads_live_manual_without_effects () =
     let id = text "instance_id" attached in
     await_ready (Eio.Stdenv.clock env) config id;
     let events = !(state.events) and observations = !(state.observations) in
-    let inventory = Runtime.inventory ~config in
-    check bool "existing manager observed" true inventory.owner_present;
-    let current = List.find (fun (i : Runtime.inventory_instance) -> i.instance_id=id) inventory.instances in
+    let current = List.find (fun (i : Runtime.inventory_instance) -> i.instance_id=id)
+      (Runtime.live_instances ~config) in
     check bool "manual identity and live presence retained" true
       (current.incarnation=id && current.configuration=None && current.presence=Runtime.Live);
     check bool "metadata never starts or stops a worker" true (events = !(state.events));
@@ -2516,29 +2515,9 @@ let test_unlistable_binding_store_stops_reconciliation () =
         (Result.is_error (Runtime.dispatch ~config ~operation (`Assoc []))))
       [Runtime.Inspect; Runtime.Inspect_live])
 
-let test_inventory_keeps_the_original_application_observation () =
-  with_fixture (fun _env _sw config directory packages state ->
-    let manifest = package packages "ready" in
-    let path = Filename.concat directory "observer.toml" in
-    write path (declaration ~enabled:false ~id:"observer" ~manifest ());
-    let report = reconcile config directory in
-    let before = !(state.events) in
-    let observed = match (Runtime.inventory ~config).applications with
-      | [observed] -> observed | _ -> fail "one reconciled application" in
-    check bool "inventory and Inspect use the same host application" true
-      (observed.application = Lane_addon_application.Inactive);
-    check string "the typed observation keeps the reconciled source bytes"
-      (text "source_revision" (List.hd (values "declarations" report))) observed.source_revision;
-    write path (declaration ~enabled:true ~id:"observer" ~manifest ());
-    let again = match (Runtime.inventory ~config).applications with
-      | [observed] -> observed | _ -> fail "original reconciled application retained" in
-    check bool "reading new file bytes does not reconcile them" true (again=observed);
-    check bool "metadata reading starts and stops no worker" true (!(state.events)=before))
-
 let () = run "Lane Add-on TOML reconciliation" ["declarative optional extension", [
   test_case "Detach reply names the declaration file it removed" `Quick
     test_detach_reply_names_the_declaration_it_removed;
-  test_case "inventory keeps original reconciled application" `Quick test_inventory_keeps_the_original_application_observation;
   test_case "persistent runtime switch preserves old state and requires new installation" `Quick
     test_persistent_runtime_switch_requires_new_installation;
   test_case "created container waits for accepted startup" `Quick test_created_container_waits_for_start_acceptance;

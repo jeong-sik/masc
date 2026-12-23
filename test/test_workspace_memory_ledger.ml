@@ -322,7 +322,9 @@ let test_readability_checks_current_ledger_without_briefing () =
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) (fun () ->
     let readable label expected =
       Alcotest.(check bool) label expected
-        (Result.is_ok (Ledger.check_readable ~base_path)) in
+        (match Ledger.observe_curator ~base_path with
+         | Ledger.Missing | Ledger.Available _ -> true
+         | Ledger.Unavailable _ -> false) in
     readable "an absent ledger in an existing workspace is readable" true;
     let ledger = decode (ledger_json ~claims:["c1", "Retained observation"]
       [ordinary_ref "writer" "Retained observation", claim_member "c1"]) in
@@ -351,8 +353,10 @@ let test_readability_checks_current_ledger_without_briefing () =
     Unix.rmdir path;
     readable "removing the ledger is a current absence" true;
     let missing_base = Filename.concat base_path "absent" in
-    Alcotest.(check bool) "a missing workspace is not a readable empty ledger" true
-      (Result.is_error (Ledger.check_readable ~base_path:missing_base)))
+    Alcotest.(check bool) "a missing workspace is not an empty ledger" true
+      (match Ledger.observe_curator ~base_path:missing_base with
+       | Ledger.Unavailable _ -> true
+       | Ledger.Missing | Ledger.Available _ -> false))
 
 let ordinary_seen facts : Os_current.t =
   let origin : Os_types.origin = { kind = Os_types.Authored; trace_id = "trace" } in

@@ -451,9 +451,8 @@ let test_a_failed_installation_is_read_as_unready () = with_fixture (fun env _ c
       ~access:Lane_addon_sources.Unauthenticated ~reserved:[]).unready = []))
 
 (* A caller learns which installation failed, never the host facts of why:
-   its text is the same whatever the failure. The operator's text renders the
-   lifecycle failure, so two failures read apart there. *)
-let test_a_failure_is_explained_only_to_the_operator () =
+   its text is the same whatever the failure. *)
+let test_a_failure_is_named_but_not_explained () =
   let unready cause : Lane_addon_unready.t = {installation="work";instance_id="work-1";package_id="msx";
     declared_tools=["masc_msx_step"];service=Types.Mcp_tools;
     reason=Lane_addon_unready.Failed {Lifecycle.cause;first=None}} in
@@ -461,14 +460,9 @@ let test_a_failure_is_explained_only_to_the_operator () =
   and unconfirmed = unready (Lifecycle.Cleanup_unconfirmed "socket directory is not private") in
   check string "a caller's text is the same whatever the failure"
     (Lane_addon_unready.message exited) (Lane_addon_unready.message unconfirmed);
-  check bool "the operator's text tells the failures apart" false
-    (String.equal (Lane_addon_unready.operator_message exited) (Lane_addon_unready.operator_message unconfirmed));
   let refusal unready = Runtime.Unready_installations (unready, []) in
   check string "a caller's refusal is the same whatever the failure"
-    (Runtime.export_refusal_message (refusal exited)) (Runtime.export_refusal_message (refusal unconfirmed));
-  check bool "the operator's refusal tells the failures apart" false
-    (String.equal (Runtime.export_refusal_operator_message (refusal exited))
-       (Runtime.export_refusal_operator_message (refusal unconfirmed)))
+    (Runtime.export_refusal_message (refusal exited)) (Runtime.export_refusal_message (refusal unconfirmed))
 
 (* A browser document source reads the browser installation it names, and only
    when that browser's readers include every reader of the consumer's output,
@@ -2934,7 +2928,7 @@ let () = run "Lane Add-on runtime" ["optional extension", [
   test_case "startup and cleanup failures stay local" `Quick test_start_and_cleanup_failures_remain_optional;
   test_case "a failed installation is read as unready with its failure" `Quick
     test_a_failed_installation_is_read_as_unready;
-  test_case "a failure is explained only to the operator" `Quick test_a_failure_is_explained_only_to_the_operator;
+  test_case "a failure is named but not explained" `Quick test_a_failure_is_named_but_not_explained;
   test_case "a document source reads only its named browser that covers its output" `Quick
     test_a_document_source_reads_only_its_named_browser_that_covers_its_output;
   test_case "a document read goes to the service of its source" `Quick

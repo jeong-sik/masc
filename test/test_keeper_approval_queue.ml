@@ -1324,10 +1324,24 @@ let test_the_pending_event_masks_the_input () =
          | Error error -> Alcotest.fail (Masc.Keeper_approval_queue_result.storage_error_to_string error)
          | Ok rows -> List.find (fun row -> member "id" row = `String id) rows
        in
-       let row = row_of (AQ.list_pending_decider_json_for_workspace ~decides:(Fun.const true) ~base_path) in
+       let row_for ~decides =
+         match AQ.list_pending_entries_for_workspace ~base_path with
+         | Error error -> Alcotest.fail (Masc.Keeper_approval_queue_result.storage_error_to_string error)
+         | Ok entries ->
+           let entry =
+             List.find
+               (fun (entry : Rule_types.pending_approval) ->
+                 String.equal entry.id id)
+               entries
+           in
+           `Assoc
+             (Masc.Keeper_approval_queue_projection.pending_entry_json_fields
+                ~input:(Masked_and_original_input { decides }) entry)
+       in
+       let row = row_for ~decides:(Fun.const true) in
        Alcotest.(check yojson) "a decider's row is masked too" masked (member "input" row);
        Alcotest.(check yojson) "and holds the original" input (member "original_input" row);
-       let row = row_of (AQ.list_pending_decider_json_for_workspace ~decides:(Fun.const false) ~base_path) in
+       let row = row_for ~decides:(Fun.const false) in
        Alcotest.(check yojson) "a row of a Keeper it does not decide for is masked" masked (member "input" row);
        Alcotest.(check yojson) "and its original is null" `Null (member "original_input" row);
        let row = row_of (AQ.list_pending_dashboard_json_for_workspace ~base_path) in

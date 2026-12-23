@@ -342,19 +342,6 @@ let durable_delivery_status = function
   | Accepted | Already_accepted -> Mention_accepted
   | Rejected _ -> Mention_rejected
 
-let notify_workspace_message_mutation config message =
-  try
-    (Atomic.get Workspace_hooks.on_workspace_message_mutation_fn)
-      config
-      ~request_id:message.Masc_domain.request_id
-      ~mention_delivery:message.mention_delivery
-  with
-  | Eio.Cancel.Cancelled _ as exn -> raise exn
-  | exn ->
-      Log.Misc.warn
-        "workspace message mutation observer failed after commit request_id=%s seq=%d: %s"
-        message.Masc_domain.request_id message.seq (Printexc.to_string exn)
-
 let persist_delivery_status config message mention_delivery =
   let status = durable_delivery_status mention_delivery in
   if status = message.Masc_domain.mention_delivery
@@ -369,7 +356,6 @@ let persist_delivery_status config message mention_delivery =
              "workspace mention status mirror write failed request_id=%s: %s"
              message.request_id detail)
         mirror_error;
-      notify_workspace_message_mutation config settled;
       (match status with
        | Mention_accepted | Mention_rejected ->
          Store.remove_settled config settled
@@ -572,7 +558,6 @@ let record_mention_commit config (message : Masc_domain.message) ({mirror_error}
          "workspace mention recovery rematerialization mirror failed request_id=%s: %s"
          message.request_id detail)
     mirror_error;
-  notify_workspace_message_mutation config message;
   message
 
 (* An ambiguous alias has no selected Keeper. It still orders later uses of
@@ -884,7 +869,6 @@ let commit_broadcast ?trace_context ?request_id ?on_committed ~fleet_delivery ~m
           request_id
           seq
           (String.length stored_content));
-       notify_workspace_message_mutation config msg;
        (match backend_publish config ~channel:(broadcast_channel config)
            ~message:(Yojson.Safe.to_string (message_to_yojson msg)) with
         | Ok _ -> ()
@@ -1183,9 +1167,7 @@ let broadcast_once_internal ?explicit_mention ?(fleet_delivery=Immediate_fleet) 
           |> Result.map_error (fun detail -> Broadcast_dependency_unavailable detail) in
         let delivery = {delivery with routing = updated.routing} in
         let result = match source with
-          | `Receipt ->
-              notify_workspace_message_mutation config updated;
-              Committed_broadcast (updated, delivery)
+          | `Receipt -> Committed_broadcast (updated, delivery)
           | `Marker -> Deferred_outbox (updated, delivery) in
         Ok (Some result)
     | _ -> Ok current

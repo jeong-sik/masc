@@ -143,7 +143,6 @@
   masc_schedule
   masc.tool_types
   masc.time_codec
-  masc.attribution
   masc.keeper_registry
   masc.keeper_checkpoint_ref
   masc.keeper_metrics

@@ -528,10 +528,8 @@ let idle_worker_backend : Runtime.For_testing.backend =
 let await clock predicate =
   let rec loop () = if predicate () then () else (Eio.Time.sleep clock 0.001; loop ()) in loop ()
 let live_installations config =
-  (Runtime.inventory ~config).instances |> List.filter_map (fun (instance : Runtime.inventory_instance) ->
-    match instance.presence, instance.configuration with
-    | Runtime.Live, Some owner -> Some owner.id
-    | (Runtime.Live | Runtime.Retained), (Some _ | None) -> None)
+  Runtime.live_instances ~config |> List.filter_map (fun (instance : Runtime.inventory_instance) ->
+    Option.map (fun (owner : Runtime.configuration_owner) -> owner.id) instance.configuration)
 (* Attaches every declaration in [directory]. Reconcile adds a run's entry
    before it returns, so an installation without one was refused, and the
    reply says why. *)

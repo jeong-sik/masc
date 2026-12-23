@@ -43,8 +43,7 @@ val keeper_tool_call_source_health :
     ([live], [incompatible]) out of reach.
 
     [gap] is that newest gap as its timestamp and its own reason. A gap is
-    recovered, and so not a verdict, when the newest row is at or after it;
-    [Dashboard_tool_source_freshness] applies the same rule to these stores.
+    recovered, and so not a verdict, when the newest row is at or after it.
     A gap with no timestamp cannot be shown recovered and stands.
 
     Not the whole of what the [health] wire field can say. ["missing"],

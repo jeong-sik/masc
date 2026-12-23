@@ -1,7 +1,6 @@
 (** Read-only GraphQL projections for the runtime tool catalog and its usage
     ([Query.dashboardTools]) and operator provider usage history
-    ([Query.providerUsageHistory], backing
-    [/api/v1/dashboard/provider-usage-history]).
+    ([Query.providerUsageHistory]).
 
     Polymorphic in ['ctx] so this module never depends on {!Graphql_api} or
     [masc.server].

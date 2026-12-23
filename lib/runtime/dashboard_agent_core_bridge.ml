@@ -34,8 +34,7 @@ type sample = {
 
 (* Guards [table]. Critical sections are short — queue push, fold, or clear.
    Stdlib.Mutex is chosen over Eio.Mutex because record/read may be called
-   from different domains, and the section never yields to Eio. Same
-   rationale as Dashboard_attribution. *)
+   from different domains, and the section never yields to Eio. *)
 let mu = Mutex.create ()
 
 (* Per-provider FIFO. Head = oldest, tail = newest. *)

@@ -1,5 +1,5 @@
 (** Read-only GraphQL projection of the non-hierarchical Keeper Gate
-    ([Query.dashboardGate], backing [/api/v1/dashboard/gate]). *)
+    ([Query.dashboardGate]). *)
 
 module Schema = Gql_field_error.Schema
 module Arg = Schema.Arg

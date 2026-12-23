@@ -731,7 +731,7 @@ let apply_dataset_notice (m : Model.t)
   | `Verification_requests -> reread_verification_requests m
   | `Candle_ledger -> reread_candle_ledger m
   | `Candle_shop_receipts -> reread_candle_shop_receipts m
-  | `Lane_addons | `Browser_observation -> reread_lane_addons m
+  | `Lane_addons | `Lane_addon_declarations | `Browser_observation -> reread_lane_addons m
   | `Keeper_oauth_attempts -> (m, read_oauth_attempts ?keeper m)
   | `Repositories -> reread_repositories m
   | `Harness_verdicts -> reread_harness_verdicts m
@@ -743,10 +743,10 @@ let apply_dataset_notice (m : Model.t)
      model_metrics and a telemetry observation from every such notice, and
      [apply_observation_changed] turns the slot stale on either.
      [machine_live] says a machine has a new frame, and the machine view
-     takes its frames from its own stream. The Lanes notice, the two Play
-     notices, the patchbay notice, the runtime alerts notice and the runtime
-     probe notice name data this client draws on no screen. *)
-  | `Lanes | `Runtime_metrics | `Machine_live | `Play_seats | `Play_room
+     takes its frames from its own stream. The two Play notices, the patchbay
+     notice, the runtime alerts notice and the runtime probe notice name data
+     this client draws on no screen. *)
+  | `Runtime_metrics | `Machine_live | `Play_seats | `Play_room
   | `Patchbay | `Runtime_alerts | `Runtime_probe ->
       (m, [])
 
@@ -824,7 +824,7 @@ let apply_observation_changed ~now (m : Model.t)
         | Nav.Work | Nav.Knowledge | Nav.Keepers | Nav.Infra -> []
       in
       ({ m with runtime }, cmds)
-  | `Attribution | `Runtime_observables | `Telemetry ->
+  | `Runtime_observables | `Telemetry ->
       (* The decision and cost rows the server writes send model_metrics
          themselves, so these keep the model metrics slot. *)
       let runtime = invalidate_efficiency_and_runtime_metrics m.runtime in

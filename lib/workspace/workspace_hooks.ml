@@ -196,14 +196,6 @@ let confirm_workspace_mention_fn
   = Atomic.make (fun ~base_path:_ ~recipient:_ ~request_id:_ ->
       Error "Keeper intake verification is unavailable")
 
-let on_workspace_message_mutation_fn
-  : (Workspace_utils_backend_setup.config ->
-     request_id:string ->
-     mention_delivery:Masc_domain.message_mention_delivery ->
-     unit)
-      Atomic.t
-  = Atomic.make (fun _config ~request_id:_ ~mention_delivery:_ -> ())
-
 let operator_pending_confirm_trace_id_fn
   : (string -> string) Atomic.t
   =
@@ -233,7 +225,6 @@ let operator_pending_confirm_remove_fn
   Atomic.make
     (fun _config _token ->
       Error "operator pending-confirm callback is not connected")
-
 
 (** #9645: distributed lock acquire failure observability.
 
@@ -446,7 +437,6 @@ let verification_notify_verdict_fn
            (Masc_domain.completion_authority_kind authority)
            (Masc_domain.completion_authority_actor authority)
            decision_kind)
-
 
 let rejection_delivery_requested_fn
   : (Workspace_utils_backend_setup.config -> unit) Atomic.t

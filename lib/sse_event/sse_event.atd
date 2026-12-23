@@ -7,7 +7,6 @@
 type dashboard_observation_topic = [
   | Logs <json name="logs">
   | Runtime_probe <json name="runtime_probe">
-  | Attribution <json name="attribution">
   | Keeper_row <json name="keeper_row">
   | Keeper_runtime_trace <json name="keeper_runtime_trace">
   | Keeper_sandbox <json name="keeper_sandbox">
@@ -188,13 +187,13 @@ type workspace_dataset_named = [
   | Keeper_costs <json name="keeper_costs">
   | Runtime_probe <json name="runtime_probe">
   | Runtime_metrics <json name="runtime_metrics">
-  | Lanes <json name="lanes">
   | Machine_live <json name="machine_live">
   | Memory_health <json name="memory_health">
   | World_memory <json name="world_memory">
   | Play_seats <json name="play_seats">
   | Play_room <json name="play_room">
   | Lane_addons <json name="lane_addons">
+  | Lane_addon_declarations <json name="lane_addon_declarations">
   | Browser_observation <json name="browser_observation">
   | Patchbay <json name="patchbay">
 ]

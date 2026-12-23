@@ -275,7 +275,6 @@ let test_other_topics_leave_the_model_metrics_alone () =
         model_metrics_views)
     [
       ("telemetry", `Telemetry);
-      ("attribution", `Attribution);
       ("runtime_observables", `Runtime_observables);
     ]
 

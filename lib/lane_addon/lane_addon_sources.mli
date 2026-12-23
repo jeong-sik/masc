@@ -44,9 +44,6 @@ val read_machine_sound :
 (** The WAV file of a clip's [lane-wav:] blob. Any other reference, or a file
     whose header does not name the clip's rate and sample count, is an
     error. *)
-val offers : Lane_id.builtin -> kind list
-(** The source kinds a built-in lane offers a binding. [parse] accepts a
-    [browser_document] source only from a Browser Lane backend listed here. *)
 type activity = Tool_completed | Machine_changed of Machine_lane.t | Browser_changed
 type refresh_interest
 val refresh_interest : Yojson.Safe.t -> (refresh_interest, string) result

@@ -10,7 +10,3 @@ val handle_dashboard_link_previews :
 
 val handle_dashboard_link_preview_thumbnail :
   Mcp_server.server_state -> Httpun.Request.t -> Http_reqd.t -> unit
-
-val handle_dashboard_workspace :
-  Mcp_server.server_state -> Httpun.Request.t -> Http_reqd.t -> unit
-(** Handle dashboard workspace requests. *)

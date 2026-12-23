@@ -40,7 +40,7 @@ export type MusicCapability =
   }
   | ActiveMusic
 const capabilityKey = 'music:capabilities'
-const laneTopics = ['lanes', 'lane_addon', 'lane_addon_exports_changed']
+const laneTopics = ['lane_addon', 'lane_addon_exports_changed']
 
 const isRevision = (value: unknown): value is string => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value)
 

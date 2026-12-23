@@ -19,8 +19,8 @@ let memory_health_keeper (payload : Yojson.Safe.t) =
            ( Repositories | Candle_ledger | Candle_shop_receipts | Backlog | Verification_requests | Harness_verdicts | Goals
            | Runtime_config | Keeper_metrics _
            | Clients | Account_emails | Provider_usage | Provider_standing | Runtime_alerts
-           | Keeper_costs | Runtime_probe | Runtime_metrics | Lanes
-           | Machine_live _ | Play_room _ | Lane_addons _ | Browser_observation _
+           | Keeper_costs | Runtime_probe | Runtime_metrics
+           | Machine_live _ | Play_room _ | Lane_addons _ | Lane_addon_declarations | Browser_observation _
            | Keeper_oauth_attempts _ | Memory_health _ | World_memory | Play_seats | Patchbay
            | Dashboard_observation _ ))
      | (Some _ | None), Error _ -> None)
@@ -198,14 +198,25 @@ let test_a_turn_record_prune_tells_its_keeper () =
     [ Unix.realpath runtime_keepers_dir, "largo" ] (List.rev !told)
 ;;
 
-(* World inventory readers settle after a successful read. Each durable input
-   must therefore empty the cached inventory before announcing the change. *)
-let test_world_writes_invalidate_before_announcing () =
+(* What [Query.workspaceMemoryLedger] says of the ledger, through the cache
+   that query keeps. *)
+let ledger_status ~config =
+  let response =
+    Graphql_api.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
+      ~query:"{ workspaceMemoryLedger { status } }" ()
+  in
+  Yojson.Safe.(
+    from_string response.body |> Util.member "data" |> Util.member "workspaceMemoryLedger"
+    |> Util.member "status" |> Util.to_string)
+;;
+
+(* A reader the announcement wakes reads the write that woke it, not the answer
+   kept from before. *)
+let test_world_writes_announce_what_a_reader_then_sees () =
   with_workspace
   @@ fun ~clock:_ ~mono_clock ~await_health:_ ~config ~fleet_key:_ ~elsewhere ~config_keepers_dir:_
        ~runtime_keepers_dir:_ ~heard:_ ->
   let base_path = config.Workspace.base_path in
-  let key = Server_dashboard_http_core_cache.workspace_memory_inventory_cache_key ~base_path in
   let seen = ref [] in
   let notices = Eio.Stream.create 1 in
   let id = "world-memory-write-announcement" in
@@ -218,8 +229,8 @@ let test_world_writes_invalidate_before_announcing () =
            ( Repositories | Candle_ledger | Candle_shop_receipts | Backlog | Verification_requests | Harness_verdicts | Goals
            | Runtime_config | Keeper_metrics _
            | Clients | Account_emails | Provider_usage | Provider_standing | Runtime_alerts
-           | Keeper_costs | Runtime_probe | Runtime_metrics | Lanes
-           | Machine_live _ | Play_room _ | Lane_addons _ | Browser_observation _
+           | Keeper_costs | Runtime_probe | Runtime_metrics
+           | Machine_live _ | Play_room _ | Lane_addons _ | Lane_addon_declarations | Browser_observation _
            | Keeper_oauth_attempts _ | Memory_health _ | Play_seats | Patchbay | Dashboard_observation _ ))
        | Error _ -> false)
     | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> false
@@ -227,34 +238,23 @@ let test_world_writes_invalidate_before_announcing () =
   Sse.subscribe_external ~may_read:(fun _ -> true) ~id
     ~callback:(fun event ->
       if is_world event then (
-        seen := (Option.is_some (Dashboard_cache.peek key),
-                 Result.is_ok (Workspace_memory_ledger.load ~base_path)) :: !seen;
+        seen := Result.is_ok (Workspace_memory_ledger.load ~base_path) :: !seen;
         Eio.Stream.add notices ()))
     ();
   Fun.protect ~finally:(fun () -> Sse.unsubscribe_external id) (fun () ->
-    let seed () =
-      Dashboard_cache.seed_stale_if_missing key ~stale_for:60.0 (`Assoc []);
-      check bool "the prior inventory is cached" true
-        (Option.is_some (Dashboard_cache.peek key))
-    in
     Eio.Switch.run (fun sw ->
       Server_memory_health_broadcast.install ~sw ~mono_clock ~config;
-      seed ();
+      check string "no ledger is written yet" "MISSING" (ledger_status ~config);
       Workspace_memory_ledger.save ~base_path Workspace_memory_ledger.empty |> require;
       Eio.Stream.take notices;
-      check (list (pair bool bool)) "the ledger is readable and the inventory gone at notification"
-        [ false, true ] (List.rev !seen);
-      seed ();
+      check (list bool) "the ledger is readable at notification" [ true ] !seen;
+      check string "the woken reader reads the new ledger" "AVAILABLE" (ledger_status ~config);
       Workspace_memory_briefing.save
         ~directory:(Workspace_memory_ledger.directory ~base_path)
         Workspace_memory_briefing.empty |> require;
       Eio.Stream.take notices;
-      check (list (pair bool bool)) "a briefing commit invalidates the same inventory"
-        [ false, true; false, true ] (List.rev !seen);
-      seed ();
+      check int "a briefing commit is announced too" 2 (List.length !seen);
       Workspace_memory_changed.written ~directory:elsewhere;
-      check bool "another workspace leaves the cached answer alone" true
-        (Option.is_some (Dashboard_cache.peek key));
       check int "another workspace is not announced here" 2 (List.length !seen));
     Workspace_memory_ledger.save ~base_path Workspace_memory_ledger.empty |> require;
     check int "a released server no longer announces" 2 (List.length !seen))
@@ -305,12 +305,6 @@ let test_briefing_prompt_changes_invalidate_without_a_curator () =
         | Ok (Briefing.Stale _) -> "stale"
     in
     check string "the original contract is current" "current" (status ());
-    let cache_key =
-      Server_dashboard_http_core_cache.workspace_memory_inventory_cache_key ~base_path in
-    let seed () =
-      Dashboard_cache.seed_stale_if_missing cache_key ~stale_for:60.0 (`Assoc []);
-      check bool "the prior inventory is warm" true
-        (Option.is_some (Dashboard_cache.peek cache_key)) in
     let seen = ref 0 in
     let waiting = ref None in
     let id = "world-memory-prompt-contract" in
@@ -322,7 +316,7 @@ let test_briefing_prompt_changes_invalidate_without_a_curator () =
           | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> false in
         if world then begin
           incr seen;
-          let observation = Option.is_some (Dashboard_cache.peek cache_key), status () in
+          let observation = status () in
           Option.iter (fun resolve -> Eio.Promise.resolve resolve observation) !waiting;
           waiting := None
         end) ();
@@ -342,17 +336,12 @@ let test_briefing_prompt_changes_invalidate_without_a_curator () =
           let observed, resolve = Eio.Promise.create () in
           waiting := Some resolve;
           applied request;
-          let cached, actual = Eio.Promise.await observed in
-          check bool "inventory invalidated before World notification" false cached;
+          let actual = Eio.Promise.await observed in
           check string "the same durable briefing follows the effective contract" expected actual in
-        seed ();
         change (Server_prompt_override_request.Set { key; value = "Changed briefing contract" }) "stale";
-        seed ();
         applied (Server_prompt_override_request.Set { key; value = "Changed briefing contract" });
         Eio.Fiber.yield ();
         check int "an identical effective contract does not announce" 1 !seen;
-        check bool "an identical contract keeps the inventory warm" true
-          (Option.is_some (Dashboard_cache.peek cache_key));
         let overrides = Filename.concat (Common.masc_dir_from_base_path ~base_path)
             "prompt_overrides.json" in
         Sys.remove overrides;
@@ -366,8 +355,6 @@ let test_briefing_prompt_changes_invalidate_without_a_curator () =
         check int "a failed persistence with unchanged live contract does not announce" 1 !seen;
         check string "the failed write preserves the live contract" "Changed briefing contract"
           (Prompt_registry.get_prompt key);
-        check bool "the failed unchanged contract keeps the cached inventory" true
-          (Option.is_some (Dashboard_cache.peek cache_key));
         Unix.rmdir overrides;
         change (Server_prompt_override_request.Clear { key }) "current";
         check int "set and clear each announce once without a curator" 2 !seen)))
@@ -442,7 +429,7 @@ let () =
       , [ test_case "writes under the workspace announce their Keeper" `Quick
             test_writes_under_the_workspace_announce_their_keeper
         ; test_case "world writes invalidate before announcing" `Quick
-            test_world_writes_invalidate_before_announcing
+            test_world_writes_announce_what_a_reader_then_sees
         ; test_case "briefing contract invalidates without a curator" `Quick
             test_briefing_prompt_changes_invalidate_without_a_curator
         ; test_case "World commit keeps its result when a subscriber cancels" `Quick

@@ -21,7 +21,7 @@ let change_of_payload ~machine = function
              && Option.bind (string "machine") Machine_lane.of_wire <> Some machine then None
           else List.assoc_opt kind
             [ `Machine_live, Machine; `Play_room, Room; `Play_seats, Seats
-            ; `Lanes, Snapshot; `Clients, Seats ])
+            ; `Clients, Seats ])
      | Some "keeper_composite_changed" when named && timestamp -> Option.map (fun name -> Keeper name) (string "name")
      | Some "keeper_phase_changed" when named && timestamp ->
        (match Option.bind (string "prev_phase") Keeper_state_machine.phase_of_string,

@@ -101,8 +101,8 @@ let observations = function
      answered. *)
   | Dataset (Clients | Backlog) -> workspace [`Shell]
   | Dataset Repositories -> workspace [`Ide_events]
-  | Dataset (Candle_ledger | Candle_shop_receipts | Goals | Harness_verdicts | Lanes | Machine_live _ | Play_room _
-      | Lane_addons _ | Browser_observation _ | Keeper_oauth_attempts _
+  | Dataset (Candle_ledger | Candle_shop_receipts | Goals | Harness_verdicts | Machine_live _ | Play_room _
+      | Lane_addons _ | Lane_addon_declarations | Browser_observation _ | Keeper_oauth_attempts _
       | World_memory | Play_seats | Patchbay | Runtime_alerts | Dashboard_observation _) -> []
 ;;
 

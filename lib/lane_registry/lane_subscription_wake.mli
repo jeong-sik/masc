@@ -63,14 +63,15 @@ val schedule_id_of_candidate :
     [lane-sub-wake:<subscription_key>:<instance_id>:<latest_sequence>:<generation>]
     (where [generation] defaults to [0]). *)
 
-val enqueue_due_wakes : config:Workspace.config -> int
-(** Reconcile stale pending subscription wakes (cancelling [Scheduled]/[Due]
+val install : unit -> unit
+(** After every durable Lane Add-on change and every saved subscription,
+    reconcile stale pending subscription wakes (cancelling [Scheduled]/[Due]
     rows whose subscription is absent, has [wake = false], or is no longer
     readable by its Keeper, and pruning never-run note-free [Cancelled]
     [lane-sub-wake:] rows), then inspect unread [wake = true] candidates under
     each Keeper's own read authority and enqueue at most one non-terminal
-    one-shot [masc.keeper_wake] schedule per subscription. Returns the number of
-    newly created schedules. Errors are logged and never raised. *)
+    one-shot [masc.keeper_wake] schedule per subscription. Errors are logged
+    and never raised. *)
 
 module For_testing : sig
   type outcome =

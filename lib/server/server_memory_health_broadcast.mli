@@ -8,9 +8,10 @@
     then the workspace's cached fleet answer
     ({!Server_dashboard_http_keeper_memory_health.fleet_cache_key}) are emptied
     first, and then {!Workspace_dataset_event.Memory_health} is announced for
-    the Keeper. A write to the original config directory continues to
-    invalidate the workspace inventory even when the fleet is served from
-    a different memory directory.
+    the Keeper. A write to the original config directory is still announced
+    as a change of the workspace memory
+    ({!Workspace_dataset_event.World_memory}) when the fleet is served from a
+    different memory directory.
 
     Writers only empty caches and enqueue typed notices. A switch-owned
     worker coalesces repeated notices and performs SSE fanout, which may

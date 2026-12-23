@@ -268,8 +268,6 @@ let run_schedule_runner_tick ~clock (config : Workspace.config) ~state =
   !next_state
 ;;
 
-let latest_keeper_msg_recovery = Atomic.make None
-
 (* One archive-first task-only GC pass on the 24h maintenance cadence
    (audit 2026-10-07 F-06 / D6-11). Terminal tasks older than the retention
    window move to tasks-archive.json; the window is a preservation policy,
@@ -287,10 +285,6 @@ let run_periodic_task_gc config ~days =
   | Eio.Cancel.Cancelled _ as e -> raise e
   | exn ->
     Log.Server.error "periodic task gc failed: %s" (Printexc.to_string exn)
-
-let latest_keeper_msg_recovery_observation () =
-  Atomic.get latest_keeper_msg_recovery
-;;
 
 let recover_keeper_config_journal_on_startup ~base_path =
   let recover () =
@@ -387,7 +381,6 @@ let recover_keeper_msg_requests_on_startup ~base_path =
   (* Before recovery: recovery settles the records this reads as lost. *)
   Keeper_execute_background.deliver_unfinished_runs ~base_path;
   let report = Keeper_msg_async.recover_lost_disk_records ~base_path () in
-  Atomic.set latest_keeper_msg_recovery (Some report);
   if
     report.lost > 0
     || report.finalized > 0

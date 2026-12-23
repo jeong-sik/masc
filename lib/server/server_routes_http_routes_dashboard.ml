@@ -9,22 +9,7 @@ module Http = Http_server_eio
 module Handlers = Server_routes_http_dashboard_handlers
 module Keeper_api_types = Server_dashboard_http_keeper_api_types
 
-let config_cache_ttl_s = Server_dashboard_http_core_cache.config_cache_ttl_s
 let standard_cache_ttl_s = Server_dashboard_http_core_cache.standard_cache_ttl_s
-let exact_lane_run_permission = Masc_domain.CanAdmin
-let runtime_probe_read_permission = Masc_domain.CanReadState
-
-(* The panel draws a table; a page an operator can actually scan is ~50 rows.
-   The ceiling exists so a caller cannot ask for the whole store back and
-   reinstate the 246 MB response this paging replaced. *)
-let exact_lane_run_page_default = Retained_lane_runs.page_default
-let exact_lane_run_page_max = Retained_lane_runs.page_max
-let exact_lane_run_detail_prefix = "/api/v1/dashboard/exact-lane-runs/"
-
-let respond_dashboard_ok ?request reqd =
-  Http.Response.json_value ?request ~compress:true
-    (`Assoc [ ("ok", `Bool true) ])
-    reqd
 
 let execute_output_keeper ~prefix path =
   match Server_utils.extract_path_param ~prefix path with
@@ -124,16 +109,7 @@ let handle_execute_output_stream ~sw ~clock _state req inner_reqd =
 module For_testing = struct
   include Server_routes_http_routes_runtime_config.For_testing
 
-  let exact_lane_run_permission = exact_lane_run_permission
-  let runtime_probe_read_permission = runtime_probe_read_permission
 end
-
-(* The tool-quality read index could not be read; carries the index's detail
-   across the cache compute boundary to the route below. *)
-exception Tool_quality_log_unavailable of string
-exception Workspace_memory_inventory_unavailable of string
-exception Workspace_memory_ledger_unavailable of string
-
 
 let add_routes ~sw ~clock router =
   Graphql_logs_and_keeper_memory.install_server_memory_health_reader
@@ -172,117 +148,7 @@ let add_routes ~sw ~clock router =
   |> Server_route.prefix_get Server_route.Read_auth
        "/api/v1/dashboard/execute-output/"
        (handle_execute_output_stream ~sw ~clock)
-  (* One bounded, read-only join of lane admission and retained observations.
-     Unlike the paged run endpoint below this always names every standalone
-     lanes, including configured lanes with no currently retained run. *)
-  |> Server_route.get (Server_route.Token_permission exact_lane_run_permission) "/api/v1/dashboard/standalone-lanes" (fun _state _agent_name req reqd ->
-            Http.Response.json_value
-              ~compress:true
-              ~request:req
-              (Standalone_lane_projection.snapshot_json ())
-              reqd)
-  |> Server_route.get (Server_route.Token_permission exact_lane_run_permission) "/api/v1/lanes" (fun state _agent_name req reqd ->
-            Lane_inventory.snapshot ~config:(Mcp_server.workspace_config state)
-            |> Lane_inventory.to_json
-            |> fun json -> Http.Response.json_value ~compress:true ~request:req json reqd)
-  (* Paged, and without detail payloads. [lane=], [run_kind=] and [status=] filter BEFORE
-     pagination so the Verifier's task/Goal review registries cannot be hidden behind a busy
-     Librarian window, and a long open run is not lost behind newer finished ones. Serving every exact-output payload made this response
-     246 MB for 5,908 runs; [exact-lane-runs/<run_id>] carries the exact prompt
-     or retained review/tool evidence for the one run an operator opened. *)
-  |> Server_route.get (Server_route.Token_permission exact_lane_run_permission) "/api/v1/dashboard/exact-lane-runs" (fun _state _agent_name req reqd ->
-         let limit =
-           Server_utils.int_query_param req "limit" ~default:exact_lane_run_page_default
-           |> Server_utils.clamp ~min_v:1 ~max_v:exact_lane_run_page_max
-         in
-         (* Both halves of the cursor or neither: a started_at without its
-            run_id cannot break a tie, and silently paging from a half-given
-            boundary would skip runs recorded in the same float second. *)
-         let before =
-           match
-             ( Option.bind (Server_utils.query_param req "before_started_at") float_of_string_opt
-             , Server_utils.query_param req "before_run_id" )
-           with
-           | Some started_at, Some run_id when not (String.equal (String.trim run_id) "") ->
-             Ok (Some (started_at, run_id))
-           | None, None -> Ok None
-           | _ -> Error "before_started_at and before_run_id must be given together"
-         in
-         let lane =
-           Option.bind
-             (Server_utils.query_param req "lane" |> Option.map String.trim)
-             (fun value -> if String.equal value "" then None else Some value)
-         in
-         let run_kind =
-           match Server_utils.query_param req "run_kind" with
-           | None -> Ok None
-           | Some value ->
-             Standalone_lane_projection.run_kind_of_string value
-             |> Result.map Option.some
-         in
-         let status =
-           match Server_utils.query_param req "status" with
-           | None -> Ok None
-           | Some value ->
-             Standalone_lane_projection.status_filter_of_string value
-             |> Result.map Option.some
-         in
-         match before, run_kind, status with
-         | Error message, _, _ | _, Error message, _ | _, _, Error message ->
-           Keeper_api_types.respond_error ~request:req reqd message
-         | Ok before, Ok run_kind, Ok status ->
-           (match
-              Standalone_lane_projection.recent_run_page_json
-                ~limit ~before ~lane ~run_kind ~status
-            with
-            | Error message ->
-              Keeper_api_types.respond_error ~request:req reqd message
-            | Ok json ->
-              Http.Response.json_value ~compress:true ~request:req json reqd)
-       )
-  |> Server_route.prefix_get (Server_route.Token_permission exact_lane_run_permission) "/api/v1/dashboard/exact-lane-runs/" (fun _state _agent_name req reqd ->
-         let run_id =
-           String.length exact_lane_run_detail_prefix
-           |> fun offset ->
-           let target = Uri.path (Uri.of_string req.Httpun.Request.target) in
-           if String.length target <= offset
-           then ""
-           else String.sub target offset (String.length target - offset)
-         in
-         let run_id = Uri.pct_decode run_id in
-         if String.equal (String.trim run_id) ""
-         then Keeper_api_types.respond_error ~request:req reqd "run_id is required"
-         else (
-           match Standalone_lane_projection.run_detail_json ~run_id with
-           | Standalone_lane_projection.Detail_not_found ->
-             Keeper_api_types.respond_error
-               ~status:`Not_found
-               ~request:req
-               reqd
-               ("no retained standalone lane run named " ^ run_id)
-           | Standalone_lane_projection.Detail_ambiguous ->
-             Keeper_api_types.respond_error
-               ~status:`Internal_server_error
-               ~request:req
-               reqd
-               ("multiple standalone run registries contain " ^ run_id)
-           | Standalone_lane_projection.Detail_found json ->
-             Http.Response.json_value
-               ~compress:true
-               ~request:req
-               json
-               reqd)
-       )
-  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/dashboard/workspace" Handlers.handle_dashboard_workspace
   |> Server_routes_http_routes_setup.add_routes
-  |> Server_route.get (Server_route.Permission runtime_probe_read_permission) "/api/v1/dashboard/runtime-probe" (fun _state req reqd ->
-       let force = Server_utils.bool_query_param req "force" ~default:false in
-       let json = dashboard_runtime_probe_http_json ~force () in
-       Http.Response.json_value ~compress:true ~request:req json reqd)
-  (* Single resolved-runtime document (bugs #14/#15/#36): effective
-     max-context + source per runtime, configured lanes, and the full
-     keeper fleet joined against [runtime.assignments] with the
-     [runtime].default rider made explicit. Read-only projection. *)
   |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/runtime/resolved" (fun state req reqd ->
          let json =
            Server_dashboard_runtime_resolved_json.build
@@ -333,24 +199,6 @@ let add_routes ~sw ~clock router =
              (`Assoc [ Server_refusal.code_field code; "error", `String "observer generation unavailable" ])
              reqd)
   |> Server_routes_http_routes_skills.add_routes
-  |> Server_route.get (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/async-requests" (fun state _agent_name req reqd ->
-           Http.Response.json_value
-             ~compress:true
-             ~request:req
-             (Server_async_request_observability.project
-                ~base_path:(Mcp_server.workspace_config state).base_path)
-             reqd)
-  |> Server_route.get (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/async-requests/status" (fun state _agent_name req reqd ->
-           let query = Uri.query (Uri.of_string req.Httpun.Request.target) in
-           let values key = List.concat_map (fun (name,values) ->
-             if String.equal name key then values else []) query in
-           let payload = match values "submitted_by",values "request_id" with
-             | [submitted_by],[request_id] ->
-               Server_async_request_observability.project_request
-                 ~base_path:(Mcp_server.workspace_config state).base_path ~submitted_by ~request_id
-             | _ -> `Assoc ["schema",`String "masc.async-request-status/v1";
-                 "status",`String "rejected";"reason",`String "single_submitted_by_and_request_id_required"] in
-           Http.Response.json_value ~compress:true ~request:req payload reqd)
   |> Server_routes_http_routes_runtime_config.add_routes
   |> Server_routes_http_routes_runtime_models.add_routes ~sw ~clock
   |> Server_route.get (Server_route.Permission Masc_domain.CanAdmin) "/api/v1/dashboard/logs" (fun state req reqd ->
@@ -409,37 +257,6 @@ let add_routes ~sw ~clock router =
                     in
                     Http.Response.json_value ~compress:true ~request:req json reqd)))
        )
-  (* surface/section open counters. Aggregate Otel_metric_store
-     counters only; the request body is discarded after increment. *)
-  |> Server_route.post Server_route.Read_auth "/api/v1/dashboard/nav-event" (fun _state req reqd ->
-         Http.Request.read_body_async reqd (fun body_str ->
-           let result =
-             try
-               let json = Yojson.Safe.from_string body_str in
-               Dashboard_nav_event.parse_event_json json
-             with Yojson.Json_error err ->
-               Error ("invalid json: " ^ err)
-           in
-           match result with
-           | Ok event ->
-               Dashboard_nav_event.record event;
-               respond_dashboard_ok ~request:req reqd
-           | Error message ->
-               Http.Response.json_value ~status:`Bad_request ~request:req
-                 (`Assoc [ ("ok", `Bool false); ("error", `String message) ])
-                 reqd)
-       )
-  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/dashboard/config" (fun _state req reqd ->
-         respond_cached_read ~request:req ~reqd ~cache_key:"config_introspect"
-           ~ttl:config_cache_ttl_s
-           (Pool_work.cpu ~name:__FUNCTION__ Env_config_introspect.to_json)
-       )
-  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/dashboard/board" (fun state req reqd ->
-         let config = Mcp_server.workspace_config state in
-         Server_auth.with_board_access (fun reader actor ->
-         Server_cached_read_http.respond ~request:req reqd
-           (dashboard_memory_http_payload ~config ~reader ~actor req)
-       ))
   |> Server_route.post (Server_route.Permission Masc_domain.CanReadState) "/api/v1/dashboard/link-previews" (fun state req reqd ->
            let max_bytes = 65_536 in
            Http.Request.read_body_async_with_limit reqd ~max_bytes
@@ -456,53 +273,6 @@ let add_routes ~sw ~clock router =
                    reqd))
   |> Server_route.get (Server_route.Permission Masc_domain.CanReadState) "/api/v1/dashboard/link-preview-image"
        Handlers.handle_dashboard_link_preview_thumbnail
-  |> Server_route.get (Server_route.Permission Masc_domain.CanReadState) "/api/v1/dashboard/workspace-memory-ledger" (fun state req reqd ->
-           let base_path = (Mcp_server.workspace_config state).base_path in
-           let cache_key =
-             Server_dashboard_http_core_cache.workspace_memory_ledger_cache_key ~base_path
-           in
-           match
-             Dashboard_cache.get_or_compute_payload
-               ~preparation:Dashboard_cache.Http_encodings
-               cache_key
-               ~ttl:standard_cache_ttl_s
-               (Pool_work.io ~name:__FUNCTION__ (fun () ->
-                  match Workspace_memory_ledger_view.read ~base_path with
-                  | Ok json -> json
-                  | Error detail -> raise (Workspace_memory_ledger_unavailable detail)))
-           with
-           | payload -> Server_cached_read_http.respond ~request:req reqd payload
-           | exception Workspace_memory_ledger_unavailable detail ->
-             Http.Response.json_value ~status:`Service_unavailable ~request:req
-               (`Assoc [ "error", `String detail ]) reqd)
-  |> Server_route.get (Server_route.Permission Masc_domain.CanReadState) "/api/v1/dashboard/workspace-memory-inventory" (fun state req reqd ->
-           let base_path = (Mcp_server.workspace_config state).base_path in
-           match Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
-             Workspace_memory_ledger.check_readable ~base_path) with
-           | Error detail ->
-             Http.Response.json_value ~status:`Service_unavailable ~request:req
-               (`Assoc [ "error", `String detail ]) reqd
-           | Ok () ->
-             let cache_key =
-               Server_dashboard_http_core_cache.workspace_memory_inventory_cache_key ~base_path in
-             (match
-                Dashboard_cache.get_or_compute_payload cache_key ~ttl:standard_cache_ttl_s
-                  (Pool_work.io ~name:__FUNCTION__ (fun () ->
-                     match Workspace_memory_ledger_view.inventory ~base_path () with
-                     | Ok json -> json
-                     | Error detail ->
-                       raise (Workspace_memory_inventory_unavailable detail)))
-              with
-              | payload -> Server_cached_read_http.respond ~request:req reqd payload
-              | exception Workspace_memory_inventory_unavailable detail ->
-                Http.Response.json_value ~status:`Service_unavailable ~request:req
-                  (`Assoc [ "error", `String detail ]) reqd))
-  |> Server_route.get (Server_route.Permission Masc_domain.CanReadState) "/api/v1/dashboard/workspace-memory-context" (fun state req reqd ->
-           let base_path = (Mcp_server.workspace_config state).base_path in
-           let json = Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-             Server_dashboard_http_keeper_memory_health.workspace_memory_context_http_json
-               ~base_path) in
-           Http.Response.json_value ~compress:true ~request:req json reqd)
   |> Server_route.get (Server_route.Permission Masc_domain.CanReadState) "/api/v1/dashboard/workspace-memory-curator" (fun state req reqd ->
            (* The curator owner's activity and last pass, read without waking
               it, so an operator can tell a pass at work from one that waits.
@@ -699,63 +469,6 @@ let add_routes ~sw ~clock router =
              Server_dashboard_schedule_projection.scheduled_automation_failures_json config)
          in
          Http.Response.json_value_on_cpu ~compress:true ~request:req json reqd
-       )
-  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/dashboard/tool-quality" (fun state req reqd ->
-         let sampling =
-           Dashboard_http_tool_quality.bounded_sampling
-             ?n:(Option.bind (Server_utils.query_param req "n") int_of_string_opt)
-             ?window_hours:
-               (Option.bind
-                  (Server_utils.query_param req "window_hours")
-                  float_of_string_opt)
-             ()
-         in
-         let sampling_key = match sampling with
-           | Dashboard_http_tool_quality.Window_hours hours ->
-             `List [`String "window_hours"; `String (Printf.sprintf "%h" hours)]
-           | Dashboard_http_tool_quality.Recent_n count ->
-             `List [`String "recent_n"; `Int count] in
-         let cache_key =
-           Server_dashboard_http_core_cache.dashboard_cache_key
-             (Mcp_server.workspace_config state) "tool_quality"
-             (Yojson.Safe.to_string sampling_key)
-         in
-         (* TTL extended 5s→30s — [aggregate] over a 24h window was
-            measured at 30s cache miss (curl --max-time 30 timeout in the
-            page→endpoint profile). The window itself is hours-scale so
-            6× longer TTL still serves near-live data; under 30s window the
-            poll just hit the previous compute and never wait 30s again. *)
-         (* [Dashboard_cache.get_or_compute_payload] takes a
-            [unit -> Yojson.Safe.t] compute and must not store a 503 for the
-            TTL, so the typed read failure leaves the compute as an exception:
-            the cache drops the computing slot and re-raises when it has
-            nothing stale to serve, and the route answers 503 rather than a
-            payload with zero calls (audit F397). *)
-         let payload =
-           match
-             Dashboard_cache.get_or_compute_payload
-               ~preparation:Dashboard_cache.Http_encodings
-               cache_key ~ttl:config_cache_ttl_s
-               (Pool_work.cpu ~name:__FUNCTION__ (fun () ->
-                  match Dashboard_http_tool_quality.aggregate sampling with
-                  | Ok json -> json
-                  | Error (Keeper_tool_call_log.Index_unavailable detail) ->
-                    raise (Tool_quality_log_unavailable detail)))
-           with
-           | payload -> Ok payload
-           | exception Tool_quality_log_unavailable detail -> Error detail
-         in
-         match payload with
-         | Ok payload -> Server_cached_read_http.respond ~request:req reqd payload
-         | Error detail ->
-           Http.Response.json_value
-             ~status:`Service_unavailable
-             ~compress:true
-             ~request:req
-             (Server_refusal.json
-                ~code:Server_refusal.Code.(Keeper_read Tool_call_store_unavailable)
-                detail)
-             reqd
        )
   |> Server_route.get (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/diagnostics/memprof" (fun _state _agent_name req reqd ->
             let json = Server_diagnostics_memprof.report_json () in

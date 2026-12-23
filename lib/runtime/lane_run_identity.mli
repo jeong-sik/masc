@@ -18,7 +18,6 @@ val to_id : t -> string
 val of_id : string -> t option
 (** Unknown wire identities are refused, never mapped to a current route. *)
 val equal : t -> t -> bool
-val label : t -> string
 
 val keeps_run_records : t -> bool
 (** Whether any registry retains this identity's runs. [Librarian_memory]

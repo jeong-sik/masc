@@ -192,6 +192,7 @@ let list_and_revoke () =
     Alcotest.(check int) "other user" 403 (revoke t.worker_session);
     Alcotest.(check int) "owner" 204 (revoke t.admin_session);
     Alcotest.(check (list string)) "revoked" [] (grants ());
+    former_check "a removed guest does not come back as someone to invite" (0, []) (former routes);
     Alcotest.(check int) "already revoked" 404 (revoke t.admin_session))
 ;;
 

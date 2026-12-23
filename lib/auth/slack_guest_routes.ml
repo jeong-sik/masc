@@ -471,6 +471,21 @@ let withdraw t request ~invitation_id ~query =
 
 (* ---- the revocation ---- *)
 
+(* The other live grants of the account a grant names. Left behind, one would
+   list the person as someone to invite again right after the owner removed
+   them. *)
+let other_grants_of_account state engine_name grant_id account =
+  List.filter_map
+    (fun (other, { Gs.engine_name = (_ : Engine_name.t); subject }) ->
+      match subject with
+      | E.By_code { team_id; slack_user_id; owner_link = (_ : Authz_record.Hash.t) }
+      | E.Person { team_id; slack_user_id }
+        when same_account account (team_id, slack_user_id)
+             && not (Slack_guest_grant_id.equal other grant_id) -> Some other
+      | E.By_code _ | E.Person _ | E.Channel _ -> None)
+    (S.slack_guests_of state engine_name)
+;;
+
 (* A grant of another Keeper is answered as one that is not there, so a
    person who may change one Keeper learns nothing of the grants of
    another. *)
@@ -486,9 +501,18 @@ let revoke t request ~grant_id ~query =
     (match Gs.find state.S.slack_guests grant_id with
      (* A grant of an earlier registration admits nobody, and the owner may
         still take it off the list. *)
-     | Some { Gs.engine_name = granted_to; subject = E.By_code _ | E.Person _ }
+     | Some { Gs.engine_name = granted_to; subject =
+                ( E.By_code { team_id; slack_user_id; owner_link = (_ : Authz_record.Hash.t) }
+                | E.Person { team_id; slack_user_id } ) }
        when Engine_name.equal granted_to engine_name ->
-       (match Authz_slack_guest.revoke t.login.R.zone ~author:user_id grant_id with
+       let revoke = Authz_slack_guest.revoke t.login.R.zone ~author:user_id in
+       (* The named grant first: it may be the one that admits the person. *)
+       (match
+          List.fold_left
+            (fun done_ id -> Result.bind done_ (fun () -> revoke id))
+            (revoke grant_id)
+            (other_grants_of_account state engine_name grant_id (team_id, slack_user_id))
+        with
         | Ok () -> { R.status = R.No_content_204; headers = [ no_store ]; body = "" }
         | Error error -> failed error)
      | Some { Gs.subject = E.By_code _ | E.Person _ | E.Channel _; _ } | None -> refused R.Not_found_404 (no_such_grant engine_name grant_id))

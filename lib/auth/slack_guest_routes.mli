@@ -88,7 +88,10 @@ val list
   -> query:(string * string) list
   -> Login_routes.answer
 
-(** [grant_id] is the rest of the path after {!entry_prefix}, and [query]
+(** Ends the grant and every other live grant of the same Slack account for
+    that Keeper, those of an earlier registration included.
+
+    [grant_id] is the rest of the path after {!entry_prefix}, and [query]
     holds [keeper] once and nothing else; the body is not read. The answer is
     a 204, a 400 for a grant id or a query that does not parse, a 404 for an
     id that names no live grant of that Keeper (a grant of another Keeper gets

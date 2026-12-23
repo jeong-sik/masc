@@ -77,6 +77,17 @@ it('compares that text with a file that was saved meanwhile, and writes over nei
   expect(field().value).toBe('[runtime]\n# mine\n')
 })
 
+it('takes the text for saved when the file holds it already', async () => {
+  serve()
+  const view = await open()
+  write('[runtime]\n# mine\n')
+  view.unmount()
+  Object.assign(file, { revision: '2'.repeat(64), text: '[runtime]\n# mine\n' })
+  await open()
+  expect(screen.queryByRole('region', { name: '원문 변경 비교' })).toBeNull()
+  expect(asksBeforeLeaving()).toBe(false)
+})
+
 it('reads the file again when nothing was changed in it', async () => {
   serve()
   const view = await open()

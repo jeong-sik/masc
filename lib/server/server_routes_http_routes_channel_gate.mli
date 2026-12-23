@@ -18,6 +18,12 @@ val add_routes_with :
 (** {!add_routes} with the Slack that the Keeper-app save route asks before
     it changes anything, given by the caller. {!add_routes} passes {!Server_slack_app_token_check.slack_api}. *)
 
+val with_slack_apps_crud_lock : (unit -> 'a) -> 'a
+(** Held while a Slack app file is judged and written. *)
+
+val with_discord_config_crud_lock : (unit -> 'a) -> 'a
+val with_telegram_config_crud_lock : (unit -> 'a) -> 'a
+
 val resolve_connector_status_name : ?name:string -> unit -> string option
 
 val http_status_of_outbound : Channel_gate.outbound_message -> Httpun.Status.t

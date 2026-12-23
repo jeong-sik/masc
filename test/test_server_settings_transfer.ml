@@ -911,6 +911,148 @@ let test_apply_rows_of_a_started_keeper () =
         (words ())))
 ;;
 
+module Secret_store = Masc.Keeper_secret_projection
+module Moved_secrets = Server_settings_secrets
+
+let with_key_file path =
+  Printf.sprintf
+    {|[providers.fixture]
+display-name = "Fixture"
+protocol = "openai-compatible-http"
+endpoint = "https://fixture.invalid/v1"
+[providers.fixture.credentials]
+type = "file"
+path = %S
+[runtime]
+default = "main"
+[runtime.orders.main]
+steps = [{ service = "fixture", model = "fixture-model" }]
+|}
+    path
+;;
+
+let test_secrets () =
+  let set place ~scope ~keeper_name name value =
+    ok name (Secret_store.set_env_entry ~base_path:place.base ~keeper_name ~scope ~name ~value)
+  in
+  let shared = Secret_store.Shared_secret in
+  let own = Secret_store.Keeper_secret in
+  let bundle, secrets =
+    with_place (fun first ->
+      let config = Masc.Workspace.default_config first.base in
+      let key = Filename.concat first.base "fixture.key" in
+      put first.base "fixture.key" "fixture-key\n";
+      Unix.chmod key 0o600;
+      put first.config_root "keepers/alpha.toml" keeper;
+      put first.config_root "runtime.toml" (with_key_file key);
+      set first ~scope:shared ~keeper_name:"" "SHARED" "first";
+      set first ~scope:shared ~keeper_name:"" "KEPT" "first";
+      set first ~scope:own ~keeper_name:"alpha" "OWN" "first";
+      set first ~scope:own ~keeper_name:"gone" "OWN" "first";
+      ok
+        "file"
+        (Secret_store.set_file_entry
+           ~base_path:first.base
+           ~keeper_name:"alpha"
+           ~scope:own
+           ~container_path:"/run/key"
+           ~value:"line\n");
+      let found =
+        ok
+          "read"
+          (Moved_secrets.read
+             ~config
+             Masc.Settings_secrets.[ Keeper_values; Provider_keys ])
+      in
+      Alcotest.(check (list string))
+        "a folder of no Keeper is named and stays"
+        [ "gone" ]
+        (List.map (fun (left : Moved_secrets.left_out) -> left.name) found.left_out);
+      (captured first [ Item.Runtime ]).bundle, found.secrets)
+  in
+  with_place (fun second ->
+    let settings_folder = Filename.concat second.base "xdg" in
+    Masc_test_deps.with_process_env "XDG_CONFIG_HOME" (Some settings_folder) (fun () ->
+      let config = Masc.Workspace.default_config second.base in
+      set second ~scope:shared ~keeper_name:"" "KEPT" "second";
+      let standings () =
+        Moved_secrets.plan ~config secrets
+        |> List.map (fun ({ secret; standing } : Moved_secrets.row) ->
+          ( Masc.Settings_secrets.name secret
+          , match standing with
+            | Moved_secrets.Add -> "add"
+            | Moved_secrets.Same -> "same"
+            | Moved_secrets.Refused (_ : string) -> "refused" ))
+        |> List.sort compare
+      in
+      let expected word =
+        [ "alpha: /run/key", word
+        ; "alpha: OWN", word
+        ; "every Keeper: KEPT", "refused"
+        ; "every Keeper: SHARED", word
+        ; "provider fixture", word
+        ]
+      in
+      Alcotest.check named "what is here already is not replaced" (expected "add") (standings ());
+      let runtime_row () =
+        match Plan.plan ~config ~bundled_skills:[] bundle with
+        | [ row ] -> row
+        | rows -> Alcotest.failf "%d rows for runtime.toml" (List.length rows)
+      in
+      Alcotest.(check bool)
+        "without its key the account is named as not ready, or the file is refused"
+        true
+        (let row = runtime_row () in
+         List.mem (Plan.Accounts_not_ready [ "fixture", Plan.Key_file ]) row.notes
+         || String.equal (standing_word row) "refused");
+      Alcotest.check
+        named
+        "the rest is written"
+        (List.map
+           (fun (name, word) -> name, if String.equal word "add" then "written" else word)
+           (expected "add"))
+        (Moved_secrets.apply
+           ~config
+           ~agent:"operator"
+           secrets
+           (List.map Masc.Settings_secrets.name secrets)
+         |> List.map (fun ({ name; outcome } : Moved_secrets.applied) ->
+           ( name
+           , match outcome with
+             | Apply.Written -> "written"
+             | Apply.Unchanged -> "unchanged"
+             | Apply.Refused (_ : string) -> "refused"
+             | Apply.Conflict -> "conflict"
+             | Apply.Unconfirmed (_ : string) -> "unconfirmed" ))
+         |> List.sort compare);
+      Alcotest.check named "and is here now" (expected "same") (standings ());
+      Alcotest.(check (list (pair string string)))
+        "a Keeper gets them, and the value of this server where both had one"
+        [ "KEPT", "second"; "OWN", "first"; "SHARED", "first" ]
+        (ok
+           "env"
+           (Secret_store.env_entries_for_keeper ~base_path:second.base ~keeper_name:"alpha")
+         |> List.sort compare);
+      let row = runtime_row () in
+      Alcotest.(check string) "runtime.toml can be saved now" "add" (standing_word row);
+      Alcotest.(check bool)
+        "and reads the key from this server's file"
+        true
+        (row.changes = [ Masc.Settings_arrival.Key_files_of_this_server [ "fixture" ] ]
+         && not
+              (List.exists
+                 (function
+                   | Plan.Accounts_not_ready (_ : (string * Plan.missing) list) -> true
+                   | Plan.Needs_group _
+                   | Plan.Needs_services _
+                   | Plan.Allows_every_tool
+                   | Plan.Everyone_reads_transcripts
+                   | Plan.Approval_rules_off
+                   | Plan.Runs_without_asking
+                   | Plan.Already_registered -> false)
+                 row.notes))))
+;;
+
 let () =
   Alcotest.run
     "Server_settings_transfer"
@@ -955,6 +1097,7 @@ let () =
             "rows that name a started Keeper"
             `Quick
             test_apply_rows_of_a_started_keeper
+        ; Alcotest.test_case "secret values" `Quick test_secrets
         ] )
     ]
 ;;

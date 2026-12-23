@@ -97,6 +97,33 @@ val docker_args_for_keeper :
 
 val secret_scope_of_string : string -> secret_scope option
 
+val shared_scope_dirname : string
+(** The folder, and so the one Keeper name, that means {!Shared_secret}. *)
+
+type scope_contents =
+  { env : (string * string) list
+  ; files : (string * string) list  (** Container path and content. *)
+  ; references : string option  (** [refs.toml] as it is written. *)
+  }
+
+val scope_contents :
+  base_path:string ->
+  keeper_name:string ->
+  secret_scope ->
+  (scope_contents, string) result
+(** What one scope holds on disk, for a move to another server. No reference
+    is looked up. *)
+
+val save_references :
+  base_path:string ->
+  keeper_name:string ->
+  scope:secret_scope ->
+  string ->
+  (unit, string) result
+(** Writes a scope's [refs.toml]. A name that also has a value in [env/] is an
+    [Error]: with both, no command of the Keeper would run. The server reads
+    the references when it starts. *)
+
 val set_env_entry :
   base_path:string ->
   keeper_name:string ->

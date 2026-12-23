@@ -534,7 +534,9 @@ let still_in_the_file = function
   | Plan.Allows_every_tool
   | Plan.Everyone_reads_transcripts
   | Plan.Approval_rules_off
-  | Plan.Runs_without_asking -> None
+  | Plan.Runs_without_asking
+  | Plan.Already_registered
+  | Plan.Accounts_not_ready _ -> None
 ;;
 
 let decide place ({ item; name; seen } : chosen) (judged : Plan.judged option) =
@@ -563,7 +565,7 @@ let outcome_label = function
 ;;
 
 (* A reason can quote the document, so the log gets the label alone. *)
-let record { config; agent; _ } ({ item; name; seen = _ } : chosen) outcome =
+let record ~config ~agent ~item ~name outcome =
   let label = outcome_label outcome in
   match
     Audit_log.log_action
@@ -572,7 +574,7 @@ let record { config; agent; _ } ({ item; name; seen = _ } : chosen) outcome =
       ~action:(Audit_log.Custom "settings_import")
       ~details:
         (`Assoc
-            [ "item", `String (Item.to_string item)
+            [ "item", `String item
             ; "name", `String name
             ; "outcome", `String label
             ])
@@ -602,7 +604,12 @@ let apply_document place (judged : Plan.judged list) (chosen : chosen) =
       | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
       | exception exn -> Unconfirmed (Printexc.to_string exn)
     in
-    record place chosen outcome;
+    record
+      ~config:place.config
+      ~agent:place.agent
+      ~item:(Item.to_string chosen.item)
+      ~name:chosen.name
+      outcome;
     { chosen; outcome })
 ;;
 

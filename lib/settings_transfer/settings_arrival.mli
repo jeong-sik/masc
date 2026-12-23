@@ -16,6 +16,8 @@ type change =
   | Tables_of_this_server of string list
       (** runtime.toml tables written as they are here, or left out because
           this server has none. *)
+  | Key_files_of_this_server of string list
+      (** Providers whose key is read from this server's file. *)
 
 type t =
   { text : string  (** What is written. *)
@@ -27,9 +29,18 @@ val table_stays : string -> bool
     address and certificates, where it reports, its connectors and the 1Password
     client of the machine. *)
 
-val runtime : here:string option -> string -> (t, string) result
+val key_files : string -> (string * string) list
+(** The providers of a runtime.toml that read their key from a file, with its
+    path. None for a text that does not parse. *)
+
+val runtime :
+  here:string option ->
+  key_file:(string -> string option) ->
+  string ->
+  (t, string) result
 (** The incoming runtime.toml with the {!table_stays} tables of [here] in
-    place of its own. The other tables keep their text and comments. [Error]
+    place of its own. The other tables keep their text and comments, except
+    that a provider gets the path [key_file] has for it. [Error]
     when either text does not parse, or writes such a table outside a section
     of its own, where no line edit can take it out. *)
 

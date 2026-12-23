@@ -78,6 +78,13 @@ export type ArrivalChange =
   | { readonly kind: 'activation_mode'; readonly mode: string | null }
   | { readonly kind: 'goals_dropped'; readonly goals: readonly string[] }
   | { readonly kind: 'tables_of_this_server'; readonly tables: readonly string[] }
+  | { readonly kind: 'key_files_of_this_server'; readonly providers: readonly string[] }
+
+/** What an account of runtime.toml needs from the machine and does not find. */
+export type AccountNotReady =
+  | { readonly provider: string; readonly missing: 'key_file' }
+  | { readonly provider: string; readonly missing: 'environment'; readonly variable: string }
+  | { readonly provider: string; readonly missing: 'login' }
 
 /** What the operator should look at before taking the document. */
 export type PlanNote =
@@ -87,6 +94,8 @@ export type PlanNote =
   | { readonly kind: 'everyone_reads_transcripts' }
   | { readonly kind: 'approval_rules_off' }
   | { readonly kind: 'runs_without_asking' }
+  | { readonly kind: 'already_registered' }
+  | { readonly kind: 'accounts_not_ready'; readonly accounts: readonly AccountNotReady[] }
 
 export interface PlanRow {
   readonly item: SettingsItem
@@ -112,13 +121,13 @@ export interface AppliedRow {
   readonly outcome: Outcome
 }
 
-function decodeText(raw: unknown, what: string): string {
+export function decodeText(raw: unknown, what: string): string {
   const text = asString(raw)
   if (text === undefined) throw new Error(`Expected ${what}`)
   return text
 }
 
-function decodeList<T>(raw: unknown, what: string, decode: (row: unknown) => T): readonly T[] {
+export function decodeList<T>(raw: unknown, what: string, decode: (row: unknown) => T): readonly T[] {
   if (!Array.isArray(raw)) throw new Error(`Expected ${what}`)
   return raw.map(decode)
 }
@@ -218,6 +227,8 @@ function decodeChange(raw: unknown): ArrivalChange {
       return { kind: raw.kind, mode: raw.mode === null ? null : decodeText(raw.mode, 'a mode') }
     case 'goals_dropped':
       return { kind: raw.kind, goals: decodeTexts(raw.goals, 'Goal ids') }
+    case 'key_files_of_this_server':
+      return { kind: raw.kind, providers: decodeTexts(raw.providers, 'the providers') }
     case 'tables_of_this_server':
       return { kind: raw.kind, tables: decodeTexts(raw.tables, 'table names') }
     default:
@@ -225,9 +236,25 @@ function decodeChange(raw: unknown): ArrivalChange {
   }
 }
 
+function decodeAccountNotReady(raw: unknown): AccountNotReady {
+  if (!isRecord(raw)) throw new Error('Expected an account')
+  const provider = decodeText(raw.provider, 'a provider')
+  switch (raw.missing) {
+    case 'key_file':
+    case 'login':
+      return { provider, missing: raw.missing }
+    case 'environment':
+      return { provider, missing: raw.missing, variable: decodeText(raw.variable, 'a variable') }
+    default:
+      throw new Error('Expected what the account does not have')
+  }
+}
+
 function decodeNote(raw: unknown): PlanNote {
   if (!isRecord(raw)) throw new Error('Expected what to look at')
   switch (raw.kind) {
+    case 'accounts_not_ready':
+      return { kind: raw.kind, accounts: decodeList(raw.accounts, 'the accounts', decodeAccountNotReady) }
     case 'needs_group':
       return { kind: raw.kind, group: decodeText(raw.group, 'a group') }
     case 'needs_services':
@@ -235,6 +262,7 @@ function decodeNote(raw: unknown): PlanNote {
     case 'allows_every_tool':
     case 'everyone_reads_transcripts':
     case 'approval_rules_off':
+    case 'already_registered':
     case 'runs_without_asking':
       return { kind: raw.kind }
     default:
@@ -259,7 +287,7 @@ function decodePlan(raw: unknown): readonly PlanRow[] {
   return decodeList(raw.rows, 'the rows of the preview', decodePlanRow)
 }
 
-function decodeOutcome(raw: unknown): Outcome {
+export function decodeOutcome(raw: unknown): Outcome {
   if (!isRecord(raw)) throw new Error('Expected what became of a document')
   switch (raw.kind) {
     case 'written':

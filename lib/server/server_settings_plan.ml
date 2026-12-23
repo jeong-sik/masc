@@ -9,6 +9,11 @@ type standing =
   | Change of { diff : string }
   | Refused of string
 
+type missing =
+  | Key_file
+  | Environment of string
+  | Login
+
 type note =
   | Needs_group of string
   | Needs_services of string list
@@ -16,6 +21,8 @@ type note =
   | Everyone_reads_transcripts
   | Approval_rules_off
   | Runs_without_asking
+  | Already_registered
+  | Accounts_not_ready of (string * missing) list
 
 type row =
   { item : Item.t
@@ -118,12 +125,50 @@ let check_runtime context text =
   Runtime.validate_config_text ~runtime_config_path:context.runtime_config_path text
 ;;
 
+let key_file context ~here_text provider =
+  let here = List.assoc_opt provider (Arrival.key_files (Option.value here_text ~default:"")) in
+  let moved =
+    Runtime_setup_credentials.moved_key_path
+      ~base_path:context.config.base_path
+      ~provider_id:provider
+  in
+  List.find_opt
+    (fun path -> Result.is_ok (Runtime_api_key_file.read_file path))
+    (List.filter_map Fun.id [ here; moved ])
+;;
+
+(* What an account needs from this machine and does not find. *)
+let missing_here (provider : Runtime_schema.provider) =
+  let credential =
+    match provider.credentials with
+    | None | Some (Runtime_schema.Inline _) -> []
+    | Some (Runtime_schema.File _ as credential) ->
+      if Result.is_ok (Runtime_credential_selection.resolve_explicit credential)
+      then []
+      else [ Key_file ]
+    | Some (Runtime_schema.Env name as credential) ->
+      if Result.is_ok (Runtime_credential_selection.resolve_explicit credential)
+      then []
+      else [ Environment name ]
+  in
+  let login =
+    match provider.account_home with
+    | Some home when not (Sys.file_exists home) -> [ Login ]
+    | Some (_ : string) | None -> []
+  in
+  if provider.enabled
+  then List.map (fun missing -> provider.id, missing) (credential @ login)
+  else []
+;;
+
 let runtime context ~here_text ~name content =
   let* () = the_only_name Config_dir_resolver.runtime_toml_filename name in
   let* _ =
     Option.to_result ~none:"this server has no runtime.toml to replace" here_text
   in
-  let* arrival = Arrival.runtime ~here:here_text content in
+  let* arrival =
+    Arrival.runtime ~here:here_text ~key_file:(key_file context ~here_text) content
+  in
   let* () = check_runtime context arrival.text in
   let* parsed =
     Runtime_toml.parse_string arrival.text
@@ -137,7 +182,12 @@ let runtime context ~here_text ~name content =
     | Runtime_keeper_readers.Everyone -> [ Everyone_reads_transcripts ]
     | Runtime_keeper_readers.Admins -> []
   in
-  Ok { arrival; notes }
+  let accounts =
+    match List.concat_map missing_here parsed.providers with
+    | [] -> []
+    | missing -> [ Accounts_not_ready missing ]
+  in
+  Ok { arrival; notes = notes @ accounts }
 ;;
 
 let prompt_override ~name content =
@@ -195,7 +245,8 @@ let keeper context ~here_text ~name content =
     | Some true -> [ Allows_every_tool ]
     | Some false | None -> []
   in
-  Ok { arrival; notes = group_note @ allows }
+  let registered_note = if registered && here_text <> None then [ Already_registered ] else [] in
+  Ok { arrival; notes = group_note @ allows @ registered_note }
 ;;
 
 let parse_patch ~id text =

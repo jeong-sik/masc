@@ -118,12 +118,12 @@ JSON 하나다. `schema_version` 은 2 다. 버전 1 을 읽는 코드는 두지
 
 계획에는 목록 둘이 더 붙는다.
 
-- **바꿔서 쓰는 것**: 끈 스위치, 뺀 Goal 연결, 남긴 `runtime.toml` 표. 문서마다 적는다.
+- **바꿔서 쓰는 것**: 끈 스위치, 뺀 Goal 연결, 남긴 `runtime.toml` 표, 이 서버의 것으로 바꾼 키 파일 경로. 문서마다 적는다.
 - **살펴볼 것**: 문서를 읽어 알 수 있는 것만 적는다.
   - 승인을 넓히는 것: Keeper 의 `always_allow = true`, `[keeper_readers] operator_keepers = "everyone"`
   - 승인 규칙(`[[outside_text]]`)이 든 패치. 꺼져 있는 동안 규칙이 없으므로, 그 Keeper 보다 먼저 켜야 한다.
   - 이미 등록된 Keeper 의 선언이 바뀌는 것
-  - 여기에 없는 것: 비밀값 이름, SSH 키 파일, 절대 경로
+  - 여기서 아직 쓸 수 없는 계정과 그 이유: 키 파일이 없다, 환경 변수가 없다, 로그인 폴더가 없다
 
 Add-on 선언은 패키지가 여기 깔려 있어야 저장된다. 없으면 `Refused(패키지가 없다)` 다. 패키지를 깐 뒤 다시 올린다.
 
@@ -151,7 +151,7 @@ Add-on 선언은 패키지가 여기 깔려 있어야 저장된다. 없으면 `R
 - 커넥터: `[discord]`, `[slack]`, `[telegram]`, `[imessage]`
 - 이 장비의 도구: `[one_password]`
 
-그 밖의 표에 든 절대 경로와 SSH 접속지는 「살펴볼 것」에 이름을 적는다. 받는 서버에만 있던 배정이나 계정이 사라지면 그 이름도 적는다. 칸별로 합치는 기능은 만들지 않는다.
+키 파일의 경로는 옛 서버 디스크의 자리라서 그대로 쓰지 않는다. 그 계정이 여기서 이미 쓰던 키 파일이 있으면 그것을, 없으면 비밀값 파일로 들어온 키의 자리를 적는다. 받는 서버에만 있던 배정이나 계정이 사라지는 것은 차이에 지운 줄로 보인다. 칸별로 합치는 기능은 만들지 않는다.
 
 받는 서버가 못 읽는 형식이면 거절한다. `models-are-accounts-and-orders` 가 이 파일의 모양을 바꾸는 중이라, 그 앞뒤 버전끼리는 옮길 수 없다. 변환기는 만들지 않는다. 두 서버를 같은 버전으로 맞춘 뒤 옮긴다.
 
@@ -192,21 +192,29 @@ Add-on 선언은 패키지가 여기 깔려 있어야 저장된다. 없으면 `R
 
 값은 운영자가 따로 켰을 때만 두 번째 파일로 나간다. 설정 파일을 읽는 쪽은 문서가 부르는 이름으로 무엇이 필요한지 안다.
 
-- 담는 것: Keeper 비밀값 저장소의 env 와 파일, 1Password 참조(`refs.toml`), provider 의 `file` 자격 증명, 커넥터 토큰. 담지 않는 것: 로그인 토큰, 권한 기록, TLS 개인 키, 서버가 스스로 만드는 키, 사람 소유 Keeper 의 값.
+- 담는 것: Keeper 비밀값 저장소의 env 와 파일, 1Password 참조(`refs.toml`), provider 의 `file` 자격 증명, 커넥터 토큰. 담지 않는 것: 로그인(Claude, Codex, GitHub), 환경 변수로 준 값, Hive 토큰(`install-secrets/`), 권한 기록, TLS 개인 키, 서버가 스스로 만드는 키, 사람 소유 Keeper 의 값.
 - 암호: 운영자가 정한 암호에서 scrypt(RFC 7914)로 열쇠를 만들고 ChaCha20-Poly1305 로 묶는다. `kdf` 와 `mirage-crypto` 를 쓴다. 둘 다 이미 잠금 파일에 있다. 직접 만들지 않는다.
+- scrypt 의 비용은 `N=2^17, r=8, p=1` 이다(OWASP Password Storage Cheat Sheet 의 첫 설정). 파일에 적지 않고 버전에 묶는다. 파일이 비용을 정하면 메모리를 얼마든지 쓰게 할 수 있다. MacBook M3 Max 에서 한 번에 5.9초 걸렸다. 암호는 12바이트보다 짧으면 받지 않는다.
+- 묶인 안에는 이름도 들어 있다. 암호 없이는 무엇이 들었는지도 보이지 않는다.
 - 암호와 값은 로그, 감사 기록, 모델 응답에 남기지 않는다. 암호가 틀리면 아무것도 쓰지 않는다.
-- 커넥터 토큰은 끔이 없다. Discord 는 켜짐 표시와 토큰만 있으면 붙고, Slack 앱은 선언만 있는 Keeper 에도 붙는다. 그래서 커넥터 토큰은 값과 따로 체크하고, 화면은 「옛 서버의 커넥터를 끈 뒤」라고 적는다.
+- 덮어쓰지 않는다. 여기에 다른 값이 있으면 `Refused` 이고 여기 값이 남는다. 덮어쓴 비밀값은 되돌릴 수 없다.
+- provider 의 키는 이 서버의 자격 증명 폴더에, 작업 공간과 provider 로 정한 이름으로 둔다. 올린 파일이 적은 경로에는 쓰지 않는다. 그 경로를 따르면 파일 하나로 서버의 아무 곳에나 쓸 수 있다.
+- 순서는 이렇다. 비밀값(Keeper 값, 키 파일) → 설정 → Keeper 시작 → 설정 한 번 더(구독, 연결, 예약) → 옛 서버의 커넥터를 끄고 비밀값 한 번 더(토큰).
+- 커넥터 토큰은 끔이 없다. Discord 는 켜짐 표시와 토큰만 있으면 붙고, Slack 앱은 선언만 있는 Keeper 에도 붙는다. 그래서 커넥터 토큰은 값과 따로 체크하고, 화면은 「옛 서버의 커넥터를 끈 뒤」라고 적는다. 토큰을 쓰기만 하고 커넥터에는 알리지 않는다. 다음에 서버를 시작할 때 붙는다.
 
 OAuth refresh token 은 쓸 때마다 새것으로 바뀌는 서비스가 있다. 두 서버가 같은 token 을 쓰면 한쪽 로그인이 풀린다. 그래서 화면은 「옛 서버를 끄는 이전일 때만」이라고 적고, 복제가 목적이면 새로 로그인하라고 안내한다.
 
 ## 7. 권한과 주인
 
-네 경로 모두 `CanAdmin` 토큰이 필요하고 응답은 `no-store` 다. 미리 보기가 `runtime.toml` 의 차이를 보이지만, 같은 권한이 이미 원문을 읽는다(`GET /api/v1/runtime/config/raw`).
+일곱 경로 모두 `CanAdmin` 토큰이 필요하고 응답은 `no-store` 다. 미리 보기가 `runtime.toml` 의 차이를 보이지만, 같은 권한이 이미 원문을 읽는다(`GET /api/v1/runtime/config/raw`).
 
 - `GET /api/v1/settings/transfer/items`: 항목마다 개수나 읽지 못한 이유, 기본 체크, 몇 번째 올리기인지
 - `POST /api/v1/settings/transfer/export`: `{ items }`
 - `POST /api/v1/settings/transfer/preview`: `{ bundle }`
 - `POST /api/v1/settings/transfer/apply`: `{ bundle, selected: [{ item, name, seen }] }`
+- `POST /api/v1/settings/transfer/secrets/export`: `{ groups, passphrase }`
+- `POST /api/v1/settings/transfer/secrets/preview`: `{ file, passphrase }`
+- `POST /api/v1/settings/transfer/secrets/apply`: `{ file, passphrase, selected: [name] }`
 
 사람의 것은 이름만 적고 내용은 담지 않는다. 파일은 파일 이름을 적는다. 줄은 id 에 그 사람이 쓴 말이 들어갈 수 있어 항목 이름만 적는다.
 

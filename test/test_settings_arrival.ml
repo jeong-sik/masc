@@ -30,7 +30,7 @@ default = "calm"
 let here = "[runtime]\ndefault = \"old\"\n\n[transport] # this machine\nport = 9000\n"
 
 let test_runtime () =
-  let arrival = arrived (Arrival.runtime ~here:(Some here) incoming) in
+  let arrival = arrived (Arrival.runtime ~key_file:(fun (_ : string) -> None) ~here:(Some here) incoming) in
   Alcotest.(check string)
     "the port here stays, the first server's connector does not come, the rest is untouched"
     {|# Notes of the first server.
@@ -55,11 +55,11 @@ port = 9000
     changes
     "the same file again changes nothing"
     []
-    (arrived (Arrival.runtime ~here:(Some arrival.text) arrival.text)).changes;
+    (arrived (Arrival.runtime ~key_file:(fun (_ : string) -> None) ~here:(Some arrival.text) arrival.text)).changes;
   Alcotest.(check bool)
     "a table with no section of its own is refused, not guessed"
     true
-    (Result.is_error (Arrival.runtime ~here:(Some here) "transport.port = 1\n"))
+    (Result.is_error (Arrival.runtime ~key_file:(fun (_ : string) -> None) ~here:(Some here) "transport.port = 1\n"))
 ;;
 
 let keeper mode =

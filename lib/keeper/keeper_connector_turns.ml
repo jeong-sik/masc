@@ -161,6 +161,38 @@ let log_unread ~keeper_name : Store.read_error -> string = function
     Store.read_error_to_string error
 ;;
 
+(* Historical Fusion stimuli have no current feed cause. Strip only their
+   exact old wire shape, then validate the rest of the row normally. *)
+let feed_line (scanned : Store.scanned) =
+  match scanned.line with
+  | Ok _ | Error Store.Not_json -> scanned.line
+  | Error (Store.Malformed _) ->
+    let legacy_fusion = function
+      | `Assoc [ ("kind", `String "fusion"); ("run", `String run) ]
+      | `Assoc [ ("run", `String run); ("kind", `String "fusion") ] ->
+        String.length run > 0
+      | _ -> false
+    in
+    (match Yojson.Safe.from_string scanned.row with
+     | `Assoc fields when List.assoc_opt "line" fields = Some (`String "opened") ->
+       (match List.assoc_opt "stimuli" fields with
+        | Some (`List stimuli) ->
+          let kept = List.filter (fun stimulus -> not (legacy_fusion stimulus)) stimuli in
+          if List.length kept = List.length stimuli
+          then scanned.line
+          else (
+            let fields =
+              List.map (function
+                | "stimuli", _ -> "stimuli", `List kept
+                | field -> field) fields
+            in
+            match Keeper_turn_log_codec.of_json (`Assoc fields) with
+            | Ok _ as line -> line
+            | Error _ -> scanned.line)
+        | _ -> scanned.line)
+     | _ | exception Yojson.Json_error _ -> scanned.line)
+;;
+
 (* The finished turns of one log, the last one first, and why the read ended
    before [f] or the log did. A log holds one open turn at a time, so a
    [Closed] line and the [Opened] line it names have no other turn between
@@ -173,7 +205,7 @@ let fold_finished ~config ~keeper_name ~init ~f =
       ~keeper_id:keeper_name
   in
   let line (closed, acc) (scanned : Store.scanned) =
-    match scanned.line with
+    match feed_line scanned with
     | Error (Store.Not_json | Store.Malformed _) ->
       Scan.Stop
         (acc, Some (Printf.sprintf "%s line at byte %d does not decode" turn_log scanned.at))

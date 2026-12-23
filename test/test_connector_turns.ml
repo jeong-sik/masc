@@ -609,6 +609,41 @@ let spoil_line ws keeper ~at =
   write_file path (String.mapi (fun i c -> if i >= at && i < line_end then 'x' else c) text)
 ;;
 
+let test_legacy_fusion_keeps_the_feed_whole () =
+  with_workspace
+  @@ fun ws ->
+  let keeper = "alpha" in
+  attach ws keeper;
+  finished ws keeper ~closes:1 1;
+  let opened = open_turn ws keeper ~stimuli:[ Turn_log.Check_run { run = "old-run" } ] 2 in
+  log_calls keeper 2 [ ticket "T-1" ];
+  close_turn ws keeper ~opened ~closes:2 ();
+  finished ws keeper ~closes:3 3;
+  let path = log_path ws keeper in
+  let text = In_channel.with_open_bin path In_channel.input_all in
+  let line_end = String.index_from text opened '\n' in
+  let length = line_end - opened in
+  let row =
+    match Yojson.Safe.from_string (String.sub text opened length) with
+    | `Assoc fields ->
+      `Assoc
+        (List.map (function
+           | "stimuli", _ ->
+             "stimuli", `List [ `Assoc [ "kind", `String "fusion"; "run", `String "old-run" ] ]
+           | field -> field) fields)
+      |> Yojson.Safe.to_string
+    | _ -> Alcotest.fail "expected an opened row"
+  in
+  (* The close records point to byte offsets in the original log. *)
+  write_file path
+    (String.sub text 0 opened ^ row ^ String.make (length - String.length row) ' '
+     ^ String.sub text line_end (String.length text - line_end));
+  let page = read ws [ keeper ] in
+  check_names "turns on both sides of the old Fusion row"
+    [ "alpha 3"; "alpha 2"; "alpha 1" ] page;
+  check_unread "legacy stimulus is readable" [] page
+;;
+
 let test_what_does_not_read_of_one_keeper_hides_no_other () =
   with_workspace
   @@ fun ws ->
@@ -910,6 +945,7 @@ let () =
     ; ( "pages"
       , [ case "they go back over every Keeper" test_pages_go_back_over_every_keeper
         ; case "they end where the ledger does" test_the_pages_end_where_the_ledger_does
+        ; case "legacy Fusion keeps the feed whole" test_legacy_fusion_keeps_the_feed_whole
         ; case "what does not read of one Keeper hides no other"
             test_what_does_not_read_of_one_keeper_hides_no_other
         ] )

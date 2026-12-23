@@ -79,10 +79,6 @@ let matches_trace ~trace_id = function
     String.equal trace_id (trace_of entry.meta)
 ;;
 
-let current_trace config (meta : keeper_meta) =
-  matches_trace ~trace_id:(trace_of meta) (runtime_registry_entry config meta.name)
-;;
-
 let matching_entry config (meta : keeper_meta) =
   let entry = runtime_registry_entry config meta.name in
   if matches_trace ~trace_id:(trace_of meta) entry then entry else None

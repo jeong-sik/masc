@@ -57,9 +57,6 @@ val live_override_fields :
 
 val trace_changed_reason : string
 
-val current_trace : Workspace_utils.config -> keeper_meta -> bool
-(** Validate a cached reading against the registration at delivery. *)
-
 val matches_trace :
   trace_id:string -> Keeper_registry.registry_entry option -> bool
 (** A missing registration is compatible with an offline read. A different

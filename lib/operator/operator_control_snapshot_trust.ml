@@ -1,17 +1,16 @@
 (** Compact runtime-trust JSON + degraded snapshot row helpers,
     extracted from operator_control_snapshot.ml. *)
 
-(* Local copies of trivial helpers to avoid sibling -> parent cycle. *)
+module Trust = Keeper_runtime_trust_snapshot
+
 let compact_runtime_trust_cache_ttl_sec = 10.0
 
 (* Ordinary requests may reuse the compact projection. Source-triggered
    Current reads bypass it, including when no meta timestamp changed. *)
-let compact_runtime_trust_cache_key
-      ~(config : Workspace.config)
-      ~(meta : Keeper_meta_contract.keeper_meta)
-  =
-  "operator:keeper-runtime-trust:compact:v2:"
-  ^ Keeper_runtime_trust_snapshot.cache_identity ~config ~meta
+let compact_key id = "operator:keeper-runtime-trust:compact:v3:" ^ id
+
+let compact_runtime_trust_cache_key ~config ~meta =
+  compact_key (Trust.cache_identity ~config ~meta)
 ;;
 
 let project_compact_runtime_trust runtime_trust =
@@ -45,28 +44,30 @@ let compact_observation (observation : Dashboard_projection_read.observation) =
   {observation with json = project_compact_runtime_trust observation.json}
 ;;
 
-(* The shared cache stores complete JSON only. Fail the fill on partial
+(* The shared cache stores complete JSON only. Skip the fill on a lane change or partial
    reads, carrying the typed observation back to this caller. No rendered
    message or missing field has to reconstruct completeness on a hit. *)
-exception Partial_observation of Dashboard_projection_read.observation
+exception Uncached_observation of Dashboard_projection_read.observation
 
-let read_compact ~read_policy ~config ~meta observe =
-  let read () = compact_observation (observe ~meta) in
+let read_compact ~read_policy ~config ~meta (source : Trust.summary_source) =
+  let read () = compact_observation (source.read_summary ()) in
   match read_policy with
   | Dashboard_projection_read.Current -> Ok (read ())
   | Reuse ->
+    let key = compact_runtime_trust_cache_key ~config ~meta in
     let fill () =
       let observation = read () in
       match observation.completeness with
-      | Complete -> observation.json
-      | Partial _ -> raise_notrace (Partial_observation observation)
+      | Complete when String.equal key (compact_key (source.observed_identity ())) ->
+        observation.json
+      | Complete | Partial _ -> raise_notrace (Uncached_observation observation)
     in
-    match Dashboard_cache.get_or_compute_fresh (compact_runtime_trust_cache_key ~config ~meta)
+    match Dashboard_cache.get_or_compute_fresh key
             ~ttl:compact_runtime_trust_cache_ttl_sec
             (Pool_work.cpu
                ~name:"Operator_control_snapshot_trust.read_compact_keeper_runtime_trust" fill)
     with
-    | exception Partial_observation observation -> Ok observation
+    | exception Uncached_observation observation -> Ok observation
     | json when Dashboard_cache.is_timeout_envelope json ->
       let detail =
         match Json_util.assoc_member_opt "message" json with
@@ -74,7 +75,7 @@ let read_compact ~read_policy ~config ~meta observe =
         | Some _ | None -> "runtime trust cache timed out"
       in
       Error detail
-    | _ when not (Keeper_status_bridge.current_trace config meta) ->
+    | _ when not (String.equal key (compact_runtime_trust_cache_key ~config ~meta)) ->
       (* The cache is keyed by the requested meta. Registration may have
          moved to another trace during or after this fill. *)
       Ok (read ())
@@ -83,14 +84,14 @@ let read_compact ~read_policy ~config ~meta observe =
 ;;
 
 let read_compact_keeper_runtime_trust ~read_policy ~config ~meta =
-  match read_compact ~read_policy ~config ~meta (Keeper_runtime_trust_snapshot.summary_observation ~config) with
+  match read_compact ~read_policy ~config ~meta (Trust.summary_source ~config ~meta) with
   | Ok observation -> Read observation.json
   | Error detail -> Timed_out detail
 ;;
 
-let observe_row ~observe ~read_policy ~config ~meta =
+let observe_row ~source ~read_policy ~config ~meta =
   try
-    match read_compact ~read_policy ~config ~meta observe with
+    match read_compact ~read_policy ~config ~meta source with
     | Ok observation -> observation
     | Error detail ->
       { Dashboard_projection_read.json = `Null
@@ -112,12 +113,21 @@ let observe_row ~observe ~read_policy ~config ~meta =
 ;;
 
 let keeper_runtime_trust_observation ~read_policy ~config ~meta =
-  observe_row ~observe:(Keeper_runtime_trust_snapshot.summary_observation ~config)
+  observe_row ~source:(Trust.summary_source ~config ~meta)
     ~read_policy ~config ~meta
 ;;
 
+let fleet_rows ~keeper_names ~profile_snapshot ~read_policy ~config =
+  let sources, attention = Trust.fleet_sources ~keeper_names ~read_policy ~profile_snapshot ~config in
+  let sample ~meta =
+    let source = sources ~meta in
+    let trust = observe_row ~source ~read_policy ~config ~meta in
+    trust, source.read_runtime ()
+  in
+  sample, attention
+;;
+
 let fleet_readers ~keeper_names ~profile_snapshot ~read_policy ~config =
-  let observe, attention = Keeper_runtime_trust_snapshot.fleet_readers
-      ~keeper_names ~read_policy ~profile_snapshot ~config in
-  observe_row ~observe ~read_policy ~config, attention
+  let sample, attention = fleet_rows ~keeper_names ~profile_snapshot ~read_policy ~config in
+  (fun ~meta -> fst (sample ~meta)), attention
 ;;

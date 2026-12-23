@@ -170,13 +170,13 @@ let test_agent_type_lifecycle_rejects_invalid_transition () =
   Internal_agent.set_lifecycle agent ~ready_at:2.0 Ready;
   Internal_agent.set_lifecycle agent ~current_run_id:"run-1" ~started_at:3.0 Running;
   Internal_agent.set_lifecycle agent ~finished_at:4.0 Completed;
-  (match Internal_agent.lifecycle agent with
+  (match Internal_agent.lifecycle_snapshot agent with
    | Some snapshot ->
      check_bool "completed" true (snapshot.status = Completed);
      check_opt_string "run id" (Some "run-1") snapshot.current_run_id
    | None -> Alcotest.fail "expected lifecycle snapshot");
   Internal_agent.set_lifecycle agent Running;
-  match Internal_agent.lifecycle agent with
+  match Internal_agent.lifecycle_snapshot agent with
   | Some snapshot ->
     check_bool "invalid transition rejected" true (snapshot.status = Completed)
   | None -> Alcotest.fail "expected lifecycle snapshot"

@@ -118,7 +118,6 @@ type t
 (** {1 Accessors} *)
 
 val state : t -> Types.agent_state
-val lifecycle : t -> lifecycle_snapshot option
 val pending_input : t -> Agent_input_request.pending option
 (** Current owned input wait. [None] means no outstanding request on this Agent
     continuation. Preserved by checkpoint/resume; not inferred from events. *)

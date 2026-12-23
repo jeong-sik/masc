@@ -185,7 +185,6 @@ type t =
 
 (* Public accessors — .mli exposes Agent.t as abstract *)
 let state t = t.state
-let lifecycle t = t.lifecycle
 let pending_input t = t.pending_input
 let tools t = t.tools
 let eager_tools t = t.eager_tools
@@ -329,7 +328,7 @@ let set_request_tools t selected =
     read of [agent.lifecycle] (for [?previous]) and the subsequent
     write could interleave, losing an update.
 
-    Validates the transition against {!Agent_lifecycle.valid_transitions}.
+    Validates the transition against {!Agent_lifecycle.transition}.
     Invalid transitions are rejected: the state is not updated and a
     structured error record is logged. *)
 let set_lifecycle

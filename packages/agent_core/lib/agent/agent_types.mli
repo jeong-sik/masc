@@ -312,7 +312,6 @@ val default_options : options
 (** {1 Accessors} *)
 
 val state : t -> Types.agent_state
-val lifecycle : t -> lifecycle_snapshot option
 val pending_input : t -> Agent_input_request.pending option
 val tools : t -> Tool_set.t
 val eager_tools : t -> Tool_set.t

@@ -75,7 +75,7 @@ let cited_of value =
   let* quote = text fields "quote" in
   Ok { kind; source_id; pin; quote }
 
-let of_json value =
+let of_json (value : Yojson.Safe.t) =
   let* fields = an_object "a question" value in
   let* topic = text fields "topic" in
   let* header = text fields "header" in

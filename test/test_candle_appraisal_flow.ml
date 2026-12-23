@@ -211,7 +211,7 @@ let test_worker_pays_once_with_isolated_inputs_and_integer_evidence () =
   check (list string) "all relation traces survive"
     ["paid-once:2";"paid-once:3";"paid-once:4"]
     (List.map (fun (r : A.task_relation) -> r.trace.run_id) p.relations);
-  let decoded = Candle_payment.of_yojson (Candle_payment.to_yojson p) |> ok in
+  let decoded = Candle_payment.of_yojson (`Assoc (Candle_payment.to_fields p)) |> ok in
   check bool "ledger decode retains the issued payment and its evidence" true (decoded = p)
 
 let test_equal_task_titles_keep_distinct_retained_appraisals () =
@@ -961,7 +961,7 @@ release = %d
     check int "unissued remainder is durable" unallocated payment.unallocated_milli;
     (* A different current policy cannot rewrite a recorded grade or distribution. *)
     Fs_compat.save_file path "";
-    let replay = ok (Candle_payment.of_yojson (Candle_payment.to_yojson payment)) in
+    let replay = ok (Candle_payment.of_yojson (`Assoc (Candle_payment.to_fields payment))) in
     check bool "receipt roundtrip preserves captured policy" true (replay = payment);
     ignore (one_payment config waiting.goal_id))
     ["largest_remainder","name_ascending","down",5,[3;2],[2;1],0;

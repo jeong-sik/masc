@@ -213,12 +213,6 @@ let advance_all state ~at =
     advance_keeper state ~at ~keeper) state.balances (Ok state)
 ;;
 
-let supply_summary_at ?min_active_balance_milli state ~now =
-  let* state = stamp state ~at:now in
-  let* state = advance_all state ~at:now in
-  Ok (supply_summary ?min_active_balance_milli state)
-;;
-
 let set_half_life state ~at half_life =
   let* (_ : int) = Candle_decay.remaining ~half_life ~since:at ~at ~amount_milli:0
     |> Result.map_error (fun error -> Invalid_half_life error) in

@@ -22,7 +22,6 @@ val validate_for_append : t -> (unit, string) result
     rows: their recorded allocations, not today's calculation, are facts. *)
 
 val to_fields : t -> (string * Yojson.Safe.t) list
-val to_yojson : t -> Yojson.Safe.t
 val of_yojson : Yojson.Safe.t -> (t, string) result
 (** Closed receipt decoder. Enforces integer ranges, unique recipients,
     admissible weights, nonnegative amounts no greater than their shares,

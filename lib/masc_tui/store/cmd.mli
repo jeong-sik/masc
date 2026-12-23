@@ -279,7 +279,7 @@ type post_request =
     }
   | Post_memory_act of {
       keeper : string;
-      act : Wire_knowledge.memory_recovery_act;
+      act : Wire_world_memory.memory_recovery_act;
     }
   | Post_runtime_assignment of {
       keeper_name : string;
@@ -659,7 +659,7 @@ type post_request =
     }
 
 type put_request =
-  | Put_wiki_page of { page : string; request : Wire_knowledge.wiki_put_request }
+  | Put_wiki_page of { page : string; request : Wire_wiki.wiki_put_request }
   | Put_ma_setup_account_key of {
       provider_account_id : string;
       key : string;

@@ -3371,7 +3371,7 @@ let apply_http_reply ~now (m : Model.t) reply =
       in
       let knowledge =
         match
-          Option.bind prefs.board_sort Wire_knowledge.board_sort_of_string
+          Option.bind prefs.board_sort Wire_board.board_sort_of_string
         with
         | Some sort_by -> Knowledge_store.set_board_sort sort_by m.knowledge
         | None -> m.knowledge

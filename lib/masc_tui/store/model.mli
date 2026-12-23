@@ -765,7 +765,7 @@ val is_viewing_wiki_slug : slug:string -> t -> bool
 (** [true] when no overlay is open and the user is currently viewing [slug]
     in the Knowledge Wiki tab. *)
 val open_wiki_edit_modal_for_detail :
-  Wire_knowledge.wiki_page_detail -> t -> t
+  Wire_wiki.wiki_page_detail -> t -> t
 (** Open the inline Wiki edit modal seeded with [detail], recording [detail]
     as [knowledge.wiki_edit_base] and clearing any pending wiki edit slug. *)
 val modal_field_value : key:string -> inline_modal_state -> string
@@ -930,7 +930,7 @@ val build_commit_mismatch : t -> bool
 (** [true] iff both the TUI's embedded commit and the server's reported commit
     are non-empty and disagree. *)
 
-val focused_artifact : t -> Wire_knowledge.artifact_entry option
+val focused_artifact : t -> Wire_artifacts.artifact_entry option
 (** Authoritative artifact for [Nav.Media_viewer] rendering, scrolling, and
     actions: returns [Knowledge_store.selected_artifact m.knowledge]. *)
 

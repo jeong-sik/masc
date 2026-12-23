@@ -35,7 +35,7 @@ val runtime_config_revision_opt : Model.t -> string option
 
 val selected_lane_for_crud : Model.t -> Wire_runtime.failover_lane option
 
-val selected_board_post_for_crud : Model.t -> Wire_knowledge.board_post option
+val selected_board_post_for_crud : Model.t -> Wire_board.board_post option
 
 val thread_vote_target :
   post_id:string -> Knowledge_store.t -> Knowledge_store.vote_target option
@@ -50,7 +50,7 @@ val active_keeper_for_tab : Nav.keeper_tab -> Model.t -> string option
 
 val next_code_scope : Model.t -> Wire_infra.workspace_scope
 
-val active_artifact_target : Model.t -> Wire_knowledge.artifact_entry option
+val active_artifact_target : Model.t -> Wire_artifacts.artifact_entry option
 
 val active_keeper_for_context : Model.t -> string option
 

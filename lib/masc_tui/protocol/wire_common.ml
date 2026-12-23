@@ -732,3 +732,11 @@ let decode_api_error json =
       observed_instance;
       observed_workspace_sha256;
     }
+
+let optional_nonnegative_count_field json key =
+  match optional_int_field json key with
+  | Ok (Some n) when n < 0 -> Error (Printf.sprintf "field %S must be >= 0, got %d" key n)
+  | (Ok _ | Error _) as result -> result
+
+let optional_nonnegative_count json key =
+  Result.map (Option.value ~default:0) (optional_nonnegative_count_field json key)

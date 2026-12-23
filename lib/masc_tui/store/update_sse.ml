@@ -287,7 +287,7 @@ let reread_board (m : Model.t) =
             (Cmd.Get_board_feed
                {
                  sort_by =
-                   Wire_knowledge.board_sort_to_string
+                   Wire_board.board_sort_to_string
                      knowledge.board_sort_by;
                  hearth = knowledge.board_hearth;
                  signal_only = knowledge.board_signal_only;

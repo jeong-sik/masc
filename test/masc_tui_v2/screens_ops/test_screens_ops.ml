@@ -559,11 +559,11 @@ let sample_sandboxes : Wire_infra.sandboxes_snapshot =
     unobserved_reasons = [];
   }
 
-let sample_memory_diff : Wire_knowledge.memory_diff =
+let sample_memory_diff : Wire_memory_diff.memory_diff =
   let make_fact ~id ~cat ~text ~heat ~hits =
     {
       event_order = None;
-      Wire_knowledge.added_at_rev = Some 3820;
+      Wire_memory_diff.added_at_rev = Some 3820;
       memory_id = id;
       category = cat;
       origin = "turn:3588";
@@ -574,7 +574,7 @@ let sample_memory_diff : Wire_knowledge.memory_diff =
     }
   in
   {
-    scope = Wire_knowledge.Scope_keeper "e-masc-the-leader";
+    scope = Wire_memory_diff.Scope_keeper "e-masc-the-leader";
     range =
       {
         window = Some "24h";
@@ -594,7 +594,7 @@ let sample_memory_diff : Wire_knowledge.memory_diff =
         unreadable_event_lines = 0;
       };
     body =
-      Wire_knowledge.Keeper_diff
+      Wire_memory_diff.Keeper_diff
         {
           counts =
             {
@@ -623,12 +623,12 @@ let sample_memory_diff : Wire_knowledge.memory_diff =
             [
               make_fact ~id:"m1" ~cat:"constraint"
                 ~text:"Check full Native Stack draft/approval state before ready"
-                ~heat:Wire_knowledge.Heat_hot ~hits:12;
+                ~heat:Wire_memory_diff.Heat_hot ~hits:12;
             ];
           updated =
             [
               {
-                relation = Wire_knowledge.Revision;
+                relation = Wire_memory_diff.Revision;
                 after_source = None;
                 event_order = None;
                 at_rev = Some 3825;
@@ -636,11 +636,11 @@ let sample_memory_diff : Wire_knowledge.memory_diff =
                 before =
                   make_fact ~id:"m2-old" ~cat:"lesson"
                     ~text:"Run full local dune build before push"
-                    ~heat:Wire_knowledge.Heat_warm ~hits:4;
+                    ~heat:Wire_memory_diff.Heat_warm ~hits:4;
                 after =
                   make_fact ~id:"m2-new" ~cat:"lesson"
                     ~text:"Use targeted minimal checks per constitution"
-                    ~heat:Wire_knowledge.Heat_warm ~hits:5;
+                    ~heat:Wire_memory_diff.Heat_warm ~hits:5;
               };
             ];
           retracted =
@@ -659,9 +659,9 @@ let sample_memory_diff : Wire_knowledge.memory_diff =
           invalidated = [];
           writer_status =
             Some
-              (Wire_knowledge.Keeper_writer_active
+              (Wire_memory_diff.Keeper_writer_active
                  {
-                   state = Wire_knowledge.Writer_open;
+                   state = Wire_world_memory.Writer_open;
                    available_act_tokens = [ "resume"; "adopt" ];
                    snapshot_file = None;
                  });
@@ -959,8 +959,8 @@ let make_populated_model ~cols ~rows ~lang =
                  body = "Kickoff";
                  author = "e-masc-the-leader";
                  hearth = Some "ops";
-                 post_kind = Some Wire_knowledge.Automation_post;
-                 visibility = Some Wire_knowledge.Vis_internal;
+                 post_kind = Some Wire_board.Automation_post;
+                 visibility = Some Wire_board.Vis_internal;
                  created_at_unix = now_unix -. 900.0;
                  updated_at_unix = None;
                  score = 5;

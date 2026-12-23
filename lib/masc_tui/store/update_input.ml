@@ -1695,15 +1695,15 @@ let dispatch_system_gate_key ~now (m : Model.t) gate
       match Model.focused_artifact m with
       | Some art ->
           let ext =
-            Wire_knowledge.artifact_extension
-              (Wire_knowledge.artifact_format_of_entry art)
+            Wire_artifacts.artifact_extension
+              (Wire_artifacts.artifact_format_of_entry art)
           in
           let filename_stem =
             if String.trim art.title <> "" then art.title else art.id
           in
           let content_opt =
             Option.map
-              (fun (d : Wire_knowledge.published_artifact_detail) -> d.content)
+              (fun (d : Wire_artifacts.published_artifact_detail) -> d.content)
               (Knowledge_store.artifact_detail_for_entry art m.knowledge)
           in
           Some
@@ -4163,7 +4163,7 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                                       match Observed.to_option m.knowledge.active_thread with
                                       | Some (tp, cs) when String.equal tp.id p.id ->
                                           List.concat_map
-                                            (fun (c : Wire_knowledge.board_comment) ->
+                                            (fun (c : Wire_board.board_comment) ->
                                               c.attachments)
                                             cs
                                       | Some _ | None -> []

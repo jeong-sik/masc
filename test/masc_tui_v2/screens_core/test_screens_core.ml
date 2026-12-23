@@ -431,7 +431,7 @@ let populated_model ~cols ~rows ~lang =
     |> Work_store.apply_candle_ledger ~observed_at:Clock.Mono.zero candle_ledger
     |> Work_store.apply_schedules ~observed_at:Clock.Mono.zero (schedules, None)
   in
-  let board_feed : Wire_knowledge.board_feed =
+  let board_feed : Wire_board.board_feed =
     {
       posts =
         [
@@ -441,8 +441,8 @@ let populated_model ~cols ~rows ~lang =
             body = "Campaign progress update";
             author = "wkbl-web-leader";
             hearth = Some "wkbl";
-            post_kind = Some Wire_knowledge.Automation_post;
-            visibility = Some Wire_knowledge.Vis_internal;
+            post_kind = Some Wire_board.Automation_post;
+            visibility = Some Wire_board.Vis_internal;
             created_at_unix = now_unix -. 840.0;
             updated_at_unix = None;
             score = 5;
@@ -461,8 +461,8 @@ let populated_model ~cols ~rows ~lang =
             body = "Clockwork / ACP / Living Memory";
             author = "codex-mcp-client";
             hearth = Some "ops";
-            post_kind = Some Wire_knowledge.Human_post;
-            visibility = Some Wire_knowledge.Vis_internal;
+            post_kind = Some Wire_board.Human_post;
+            visibility = Some Wire_board.Vis_internal;
             created_at_unix = now_unix -. 900.0;
             updated_at_unix = None;
             score = 8;
@@ -481,8 +481,8 @@ let populated_model ~cols ~rows ~lang =
             body = "Automated verification spam";
             author = "verifier-bot";
             hearth = Some "sandbox";
-            post_kind = Some Wire_knowledge.System_post;
-            visibility = Some Wire_knowledge.Vis_internal;
+            post_kind = Some Wire_board.System_post;
+            visibility = Some Wire_board.Vis_internal;
             created_at_unix = now_unix -. 60.0;
             updated_at_unix = None;
             score = 999;
@@ -501,9 +501,9 @@ let populated_model ~cols ~rows ~lang =
       signal_only = true;
     }
   in
-  let world_memory : Wire_knowledge.world_memory =
+  let world_memory : Wire_world_memory.world_memory =
     {
-      ledger_state = Wire_knowledge.World_ledger_available;
+      ledger_state = Wire_world_memory.World_ledger_available;
       ledger_sha256 = Some "abc123";
       claims_count = 1025;
       facts_count = 1134;
@@ -513,14 +513,14 @@ let populated_model ~cols ~rows ~lang =
       active_conflicts = [];
       briefing =
         {
-          status = Wire_knowledge.Briefing_current;
+          status = Wire_world_memory.Briefing_current;
           text = Some "3-Stack Native Overhaul active across 5 companies";
           source_ids_count = 12;
         };
-      librarian_writers = Wire_knowledge.Writers_none_in_process;
+      librarian_writers = Wire_world_memory.Writers_none_in_process;
     }
   in
-  let wiki_index : Wire_knowledge.wiki_index =
+  let wiki_index : Wire_wiki.wiki_index =
     {
       pages_total = 25;
       pages =
@@ -530,7 +530,7 @@ let populated_model ~cols ~rows ~lang =
             file = "wkbl-seo-playbook.md";
             title = "WKBL SEO Playbook";
             summary = "Organic growth strategy";
-            source = Wire_knowledge.Source_research;
+            source = Wire_wiki.Source_research;
             author = "wkbl-growth";
             created = "2026-11-01";
             updated = "2026-11-19";
@@ -568,7 +568,7 @@ let populated_model ~cols ~rows ~lang =
         };
     }
   in
-  let artifacts : Wire_knowledge.artifact_entry list =
+  let artifacts : Wire_artifacts.artifact_entry list =
     [
       {
         id = "artifact-0123456789abcdef0123456789abcdef";
@@ -2093,14 +2093,14 @@ let test_setup_key_inline_modal_masks_secret () =
 
 let test_memory_activity_journal_window () =
   let keeper = "alpha" in
-  let event : Wire_knowledge.memory_activity_event =
+  let event : Wire_keeper_memory.memory_activity_event =
     { identity = "event-1"; recorded_at_unix = 1.; revision = 1;
       kind = Activity_created; before = [];
       after = [ { memory_id = "fact-1"; claim = Some "visible claim" } ]; reason = None }
   in
   let render ~journal_lines ~rows =
     let model = Model.initial ~auth_session:Rbac.admin_session ~lang:Say.Lang_en () in
-    let activity : Wire_knowledge.keeper_memory_activity =
+    let activity : Wire_keeper_memory.keeper_memory_activity =
       { keeper; limit = 3; journal_lines; undecodable_lines = 0; events = [ event ]; notes = [] }
     in
     let knowledge = model.knowledge
@@ -2140,7 +2140,7 @@ let test_memory_health_os_read_errors () =
     "librarian_molt":{"writer_kind":"resting","available_acts":[]}
   }|} in
   let internals =
-    match Wire_knowledge.decode_memory_os_internals wire with
+    match Wire_keeper_memory_journal.decode_memory_os_internals wire with
     | Ok value -> value
     | Error reason -> Alcotest.fail reason
   in

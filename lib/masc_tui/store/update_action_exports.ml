@@ -5,9 +5,9 @@ open Update_action_modals
 open Update_action_steps
 
 let copy_selected ~now (m : Model.t) =
-  let copy_artifact_body (a : Wire_knowledge.artifact_entry) =
+  let copy_artifact_body (a : Wire_artifacts.artifact_entry) =
     let fmt_label =
-      match Wire_knowledge.artifact_format_of_entry a with
+      match Wire_artifacts.artifact_format_of_entry a with
       | `Html -> "HTML"
       | `Markdown -> "Markdown"
     in
@@ -191,7 +191,7 @@ let copy_selected ~now (m : Model.t) =
           | Some (Knowledge_store.Reading_activity { event; _ }) ->
               let claims =
                 List.filter_map
-                  (fun (f : Wire_knowledge.memory_activity_fact) -> f.claim)
+                  (fun (f : Wire_keeper_memory.memory_activity_fact) -> f.claim)
                   (event.after @ event.before)
               in
               let parts =
@@ -511,17 +511,17 @@ let copy_selected ~now (m : Model.t) =
   | None -> (m, [])
 
 let open_external ~now (m : Model.t) =
-  let export_and_open_artifact (a : Wire_knowledge.artifact_entry) =
+  let export_and_open_artifact (a : Wire_artifacts.artifact_entry) =
     let ext =
-      Wire_knowledge.artifact_extension
-        (Wire_knowledge.artifact_format_of_entry a)
+      Wire_artifacts.artifact_extension
+        (Wire_artifacts.artifact_format_of_entry a)
     in
     let filename_stem =
       if String.trim a.title <> "" then a.title else a.id
     in
     let content_opt =
       Option.map
-        (fun (d : Wire_knowledge.published_artifact_detail) -> d.content)
+        (fun (d : Wire_artifacts.published_artifact_detail) -> d.content)
         (Knowledge_store.artifact_detail_for_entry a m.knowledge)
     in
     ( Model.with_toast ~now ~level:Model.Toast_info
@@ -633,13 +633,13 @@ let open_external ~now (m : Model.t) =
         | Some detail -> (
             match
               List.find_map
-                (fun (lnk : Wire_knowledge.wiki_outgoing_link) ->
+                (fun (lnk : Wire_wiki.wiki_outgoing_link) ->
                   match lnk.target with
-                  | Wire_knowledge.Link_external url -> Some url
-                  | Wire_knowledge.Link_page _
-                  | Wire_knowledge.Link_own_file _
-                  | Wire_knowledge.Link_invalid_name _
-                  | Wire_knowledge.Link_unsupported _ ->
+                  | Wire_wiki.Link_external url -> Some url
+                  | Wire_wiki.Link_page _
+                  | Wire_wiki.Link_own_file _
+                  | Wire_wiki.Link_invalid_name _
+                  | Wire_wiki.Link_unsupported _ ->
                       None)
                 detail.outgoing_links
             with
@@ -682,7 +682,7 @@ let open_external ~now (m : Model.t) =
                   let url_opt =
                     Option.bind
                       (Knowledge_store.board_detail_post m.knowledge)
-                      (fun (p : Wire_knowledge.board_post) ->
+                      (fun (p : Wire_board.board_post) ->
                         extract_first_http_url p.body)
                   in
                   open_url_or_notice url_opt

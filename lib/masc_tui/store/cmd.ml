@@ -262,7 +262,7 @@ type post_request =
     }
   | Post_memory_act of {
       keeper : string;
-      act : Wire_knowledge.memory_recovery_act;
+      act : Wire_world_memory.memory_recovery_act;
     }
   | Post_runtime_assignment of {
       keeper_name : string;
@@ -638,7 +638,7 @@ type post_request =
     }
 
 type put_request =
-  | Put_wiki_page of { page : string; request : Wire_knowledge.wiki_put_request }
+  | Put_wiki_page of { page : string; request : Wire_wiki.wiki_put_request }
   | Put_ma_setup_account_key of {
       provider_account_id : string;
       key : string;
@@ -816,39 +816,39 @@ let get_request_path = function
   | Get_keeper_items { target; _ } -> Wire_wardrobe.path target
   | Get_candle_ledger { limit } -> Wire_work.candle_ledger_path ?limit ()
   | Get_board_feed { sort_by; hearth; signal_only; limit; offset } ->
-      Wire_knowledge.board_list_path ~sort_by ?hearth ~signal_only ?limit
+      Wire_board.board_list_path ~sort_by ?hearth ~signal_only ?limit
         ?offset ()
-  | Get_board_hearths -> Wire_knowledge.board_hearths_path
+  | Get_board_hearths -> Wire_board.board_hearths_path
   | Get_board_thread { post_id; comment_limit } ->
-      Wire_knowledge.board_post_path ~post_id ?comment_limit ()
-  | Get_wiki_index -> Wire_knowledge.wiki_index_path
-  | Get_wiki_page { page } -> Wire_knowledge.wiki_page_path ~page
-  | Get_wiki_log { limit } -> Wire_knowledge.wiki_log_path ~limit
+      Wire_board.board_post_path ~post_id ?comment_limit ()
+  | Get_wiki_index -> Wire_wiki.wiki_index_path
+  | Get_wiki_page { page } -> Wire_wiki.wiki_page_path ~page
+  | Get_wiki_log { limit } -> Wire_wiki.wiki_log_path ~limit
   | Get_wiki_search { query; limit } ->
-      Wire_knowledge.wiki_search_path ~query ~limit
-  | Get_wiki_lint -> Wire_knowledge.wiki_lint_path
-  | Get_artifacts _ -> Wire_knowledge.published_artifacts_path
+      Wire_wiki.wiki_search_path ~query ~limit
+  | Get_wiki_lint -> Wire_wiki.wiki_lint_path
+  | Get_artifacts _ -> Wire_artifacts.published_artifacts_path
   | Get_artifact_detail { id; revision } ->
-      Wire_knowledge.published_artifact_detail_path ~id ?revision ()
-  | Get_artifact_checks -> Wire_knowledge.published_artifact_checks_read_path
-  | Get_world_memory -> Wire_knowledge.world_memory_path
+      Wire_artifacts.published_artifact_detail_path ~id ?revision ()
+  | Get_artifact_checks -> Wire_artifacts.published_artifact_checks_read_path
+  | Get_world_memory -> Wire_world_memory.world_memory_path
   | Get_memory_diff { keeper; window } -> (
       match window with
       | Knowledge_store.Window_revs { from_rev; to_rev } ->
-          Wire_knowledge.memory_diff_path ~keeper ~from_rev ~to_rev ()
+          Wire_memory_diff.memory_diff_path ~keeper ~from_rev ~to_rev ()
       | Knowledge_store.Window_24h
       | Knowledge_store.Window_7d
       | Knowledge_store.Window_30d ->
           let window = Knowledge_store.memory_diff_window_query window in
-          Wire_knowledge.memory_diff_path ~keeper ?window ())
+          Wire_memory_diff.memory_diff_path ~keeper ?window ())
   | Get_keeper_memory_os_internals { keeper } ->
-      Wire_knowledge.keeper_memory_os_internals_path ~keeper
+      Wire_keeper_memory_journal.keeper_memory_os_internals_path ~keeper
   | Get_keeper_memory_facts { keeper } ->
-      Wire_knowledge.keeper_memory_facts_path ~keeper
+      Wire_keeper_memory.keeper_memory_facts_path ~keeper
   | Get_keeper_memory_activity { keeper; limit } ->
-      Wire_knowledge.keeper_memory_activity_path ~keeper ~limit ()
+      Wire_keeper_memory.keeper_memory_activity_path ~keeper ~limit ()
   | Get_keeper_memory_health { keeper } ->
-      Wire_knowledge.keeper_memory_health_path ?keeper ()
+      Wire_keeper_memory_health.keeper_memory_health_path ?keeper ()
   | Get_keeper_context_turn_records { keeper; limit; turn_ref } ->
       Wire_keeper_context.keeper_turn_records_path ~keeper ?limit ?turn_ref ()
   | Get_keeper_provider_input { keeper; turn_ref } ->
@@ -936,10 +936,10 @@ let get_request_path = function
   | Get_lsp_question attempt -> Wire_infra.lsp_question_path attempt.request
   | Get_git_log { scope; path } -> Wire_infra.git_log_path ~scope ~path ()
   | Get_git_diff { scope; path } -> Wire_infra.git_diff_path ~scope ~path ()
-  | Get_workspace_memory_ledger -> Wire_knowledge.workspace_memory_ledger_path
-  | Get_workspace_memory_context -> Wire_knowledge.workspace_memory_context_path
+  | Get_workspace_memory_ledger -> Wire_workspace_memory.workspace_memory_ledger_path
+  | Get_workspace_memory_context -> Wire_workspace_memory.workspace_memory_context_path
   | Get_keeper_memory_journal { keeper; limit } ->
-      Wire_knowledge.keeper_memory_journal_path ~keeper ?limit ~activity:true ()
+      Wire_keeper_memory_journal.keeper_memory_journal_path ~keeper ?limit ~activity:true ()
   | Get_oauth_providers -> Wire_keeper_context.oauth_providers_path
   | Get_oauth_attached_tools { keeper } ->
       Wire_keeper_context.oauth_attached_tools_path ~keeper
@@ -1000,7 +1000,7 @@ let post_request_path = function
   | Post_goal_confirmation _ -> Wire_work.goal_confirmation_path
   | Post_verification_verdict _ -> Wire_work.verification_verdict_path
   | Post_memory_act { keeper; _ } ->
-      Wire_knowledge.keeper_memory_act_path ~keeper
+      Wire_world_memory.keeper_memory_act_path ~keeper
   | Post_runtime_assignment _ -> Wire_runtime.runtime_assignment_path
   | Post_runtime_default_route _
   | Post_runtime_lane_create _
@@ -1027,11 +1027,11 @@ let post_request_path = function
   | Post_tui_preference _ -> Wire_config.tui_preferences_path
   | Post_keeper_turn_interrupt _ -> Wire_fleet.keeper_turn_interrupt_path
   | Post_board_create _ -> "/api/v1/tools/masc_board_post"
-  | Post_board_comment _ -> Wire_knowledge.board_comment_path
-  | Post_board_vote _ -> Wire_knowledge.board_vote_path
-  | Post_board_comment_vote _ -> Wire_knowledge.board_comment_vote_path
-  | Post_artifact_check _ -> Wire_knowledge.published_artifact_checks_path
-  | Post_artifact_share _ -> Wire_knowledge.published_artifact_shares_path
+  | Post_board_comment _ -> Wire_board.board_comment_path
+  | Post_board_vote _ -> Wire_board.board_vote_path
+  | Post_board_comment_vote _ -> Wire_board.board_comment_vote_path
+  | Post_artifact_check _ -> Wire_artifacts.published_artifact_checks_path
+  | Post_artifact_share _ -> Wire_artifacts.published_artifact_shares_path
   | Post_schedule_create _ -> "/api/v1/tools/masc_schedule_create"
   | Post_connector_bind { connector; _ } ->
       Wire_runtime.connector_bind_path ~connector
@@ -1058,8 +1058,8 @@ let post_request_path = function
       Wire_runtime.mcp_rpc_path
   | Post_task_link_goal { task_id; _ } ->
       Wire_work.task_link_goal_path ~task_id
-  | Post_board_pin _ -> Wire_knowledge.board_pin_path
-  | Post_board_delete _ -> Wire_knowledge.board_delete_path
+  | Post_board_pin _ -> Wire_board.board_pin_path
+  | Post_board_delete _ -> Wire_board.board_delete_path
   | Post_keeper_lifecycle { keeper; op; _ } ->
       Wire_fleet.keeper_lifecycle_path ~keeper op
   | Post_keeper_purge _ -> Wire_fleet.keeper_purge_path
@@ -1242,7 +1242,7 @@ let post_request_body = function
   | Post_verification_verdict { task_id; verification_id; verdict; notes } ->
       Wire_work.encode_verification_verdict ~task_id ~verification_id ~verdict
         ~notes
-  | Post_memory_act { act; _ } -> Wire_knowledge.encode_memory_act_request act
+  | Post_memory_act { act; _ } -> Wire_world_memory.encode_memory_act_request act
   | Post_runtime_assignment
       { keeper_name; runtime_id; source_revision; previous_runtime_id } ->
       Wire_runtime.encode_runtime_assignment ~keeper_name ~runtime_id
@@ -1299,13 +1299,13 @@ let post_request_body = function
       in
       `Assoc [ ("name", `String keeper); target_field ]
   | Post_board_create { title; body; hearth; attachment_ids; modal_submission_id = _ } ->
-      Wire_knowledge.encode_board_create ~title ~body ?hearth ~attachment_ids ()
+      Wire_board.encode_board_create ~title ~body ?hearth ~attachment_ids ()
   | Post_board_comment { post_id; content; parent_id; modal_submission_id = _ } ->
-      Wire_knowledge.encode_board_comment ~post_id ~content ?parent_id ()
+      Wire_board.encode_board_comment ~post_id ~content ?parent_id ()
   | Post_board_vote { post_id; direction } ->
-      Wire_knowledge.encode_board_vote ~post_id ~direction
+      Wire_board.encode_board_vote ~post_id ~direction
   | Post_board_comment_vote { post_id = _; comment_id; direction } ->
-      Wire_knowledge.encode_board_comment_vote ~comment_id ~direction
+      Wire_board.encode_board_comment_vote ~comment_id ~direction
   | Post_artifact_check
       {
         expected_workspace;
@@ -1315,7 +1315,7 @@ let post_request_body = function
         checked;
         expected_change_id;
       } ->
-      Wire_knowledge.encode_artifact_check_request ?expected_workspace ~id
+      Wire_artifacts.encode_artifact_check_request ?expected_workspace ~id
         ~revision ~body_sha256 ~checked ~expected_change_id ()
   | Post_artifact_share
       {
@@ -1327,7 +1327,7 @@ let post_request_body = function
         expected_artifact_revision;
         expected_artifact_sha256;
       } ->
-      Wire_knowledge.encode_artifact_share_request ~expected_workspace ~id
+      Wire_artifacts.encode_artifact_share_request ~expected_workspace ~id
         ~shared ~operation_id ~expected_version ~expected_artifact_revision
         ~expected_artifact_sha256
   | Post_schedule_create req -> Wire_work.encode_schedule_create req
@@ -1399,9 +1399,9 @@ let post_request_body = function
       Wire_runtime.encode_mcp_tools_call_body ~id:(`String "tui-goal-upsert")
         ~tool_name:"masc_goal_upsert" ~arguments
   | Post_board_pin { post_id; pinned } ->
-      Wire_knowledge.encode_board_pin ~post_id ~pinned
+      Wire_board.encode_board_pin ~post_id ~pinned
   | Post_board_delete { post_id; modal_submission_id = _ } ->
-      Wire_knowledge.encode_board_delete ~post_id
+      Wire_board.encode_board_delete ~post_id
   | Post_keeper_lifecycle
       {
         keeper = _;
@@ -1519,12 +1519,12 @@ let post_request_body = function
         ?expected_url ~action ?selector ?text ?x ?y ()
 
 let put_request_path = function
-  | Put_wiki_page { page; _ } -> Wire_knowledge.wiki_put_path ~page
+  | Put_wiki_page { page; _ } -> Wire_wiki.wiki_put_path ~page
   | Put_ma_setup_account_key { provider_account_id; _ } ->
       Wire_account.setup_accounts_key_entry_path ~provider_account_id
 
 let put_request_body = function
-  | Put_wiki_page { request; _ } -> Wire_knowledge.encode_wiki_put_request request
+  | Put_wiki_page { request; _ } -> Wire_wiki.encode_wiki_put_request request
   | Put_ma_setup_account_key { key; _ } -> Wire_account.encode_key_replace ~key
 
 let delete_request_path = function

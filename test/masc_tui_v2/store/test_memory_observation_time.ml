@@ -3,7 +3,7 @@ open Masc_tui_core
 open Masc_tui_protocol
 open Masc_tui_store
 
-let fact memory_id last_seen_unix retrieval : Wire_knowledge.keeper_ordinary_fact =
+let fact memory_id last_seen_unix retrieval : Wire_keeper_memory.keeper_ordinary_fact =
   { memory_id; claim = memory_id; category = Cat_fact; origin = Origin_authored
   ; basis = Basis_observed; first_seen_unix = 100.; last_seen_unix; merged_from = []
   ; events = { retrieval; search_turns = []; retracted_count = 0; revised_from = [] } }
@@ -14,7 +14,7 @@ let order () =
       (Retrieved { count = 9; distinct_days = 1; last_at_unix = 1e18 }) in
   let valid = fact "seen" 200. Never_retrieved in
   let last = fact "end" 253402300799.75 Never_retrieved in
-  let facts : Wire_knowledge.keeper_memory_facts =
+  let facts : Wire_keeper_memory.keeper_memory_facts =
     { keeper = "alpha"; source_bound = Memory_store_absent
     ; ordinary = Memory_store_present
         { revision = 1; snapshot_sha256 = "sha"; updated_at_unix = 300.
@@ -38,17 +38,17 @@ let order () =
 ;;
 
 let timeline () =
-  let event revision recorded_at_unix : Wire_knowledge.memory_activity_event =
+  let event revision recorded_at_unix : Wire_keeper_memory.memory_activity_event =
     { identity = string_of_int revision; recorded_at_unix; revision; kind = Activity_revised
     ; before = []; after = [{ memory_id = "f"; claim = Some "fact" }]; reason = None }
   in
-  let activity : Wire_knowledge.keeper_memory_activity =
+  let activity : Wire_keeper_memory.keeper_memory_activity =
     { keeper = "alpha"; limit = 10; journal_lines = 3; undecodable_lines = 0
     ; events = [event 3 253402300800.; event 2 100.; event 1 1e18]; notes = [] }
   in
   let latest = Memory_diagram.find_latest_event_for_fact ~memory_id:"f" activity in
   check (option int) "unknown hours cannot win a comparison" (Some 2)
-    (Option.map (fun (e : Wire_knowledge.memory_activity_event) -> e.revision) latest);
+    (Option.map (fun (e : Wire_keeper_memory.memory_activity_event) -> e.revision) latest);
   let series = Memory_diagram.merge_velocity_of_activity activity in
   check (pair (option (float 0.)) (option (float 0.))) "bounds reflect actual dates"
     (Some 100., Some 100.) (series.from_unix, series.to_unix);
@@ -76,7 +76,7 @@ let range () =
 ;;
 
 let removals () =
-  let diff : Wire_knowledge.memory_diff =
+  let diff : Wire_memory_diff.memory_diff =
     { scope = Scope_keeper "alpha"; retrieval_heat = None
     ; range = { window = None; from_rev = Some 1; to_rev = Some 2;
                 end_total = None;
@@ -96,9 +96,9 @@ let removals () =
 ;;
 
 let world_flow () =
-  let row rev recorded_at : Wire_knowledge.world_revision_tick =
+  let row rev recorded_at : Wire_memory_diff.world_revision_tick =
     { rev; recorded_at; batch_id = "b"; fact_id = string_of_int rev; op = "added" } in
-  let diff : Wire_knowledge.memory_diff =
+  let diff : Wire_memory_diff.memory_diff =
     { scope = Scope_world; retrieval_heat = None
     ; range = { window = None; from_rev = Some 1; to_rev = Some 3;
                 end_total = None;
@@ -130,7 +130,7 @@ let endpoint () =
     let tick rev = `Assoc
       ["rev", `Int rev; "at_unix", `Float (100. *. Float.of_int rev);
        "added", `Int 1; "removed", `Int 0; "invalidated", `Int 0; "source", `String "librarian"] in
-    Wire_knowledge.decode_memory_diff (`Assoc
+    Wire_memory_diff.decode_memory_diff (`Assoc
       ["scope", `Assoc ["kind", `String "keeper"; "keeper", `String "alpha"];
        "range", `Assoc (["from_rev", `Int 1; "to_rev", `Int 2] @ evidence);
        "counts", `Assoc ["total_facts_now", `Int 3; "added", `Int 2; "updated", `Int 0;
@@ -157,7 +157,7 @@ let endpoint () =
     check bool "invalid endpoint type or sign" true (Result.is_error (decode ["end_total", field])))
     [`Int (-1); `Bool false; `String "2"; `Float 2.5];
   let missing = match diff.body with
-    | Keeper_diff k -> Wire_knowledge.Keeper_diff {k with counts =
+    | Keeper_diff k -> Wire_memory_diff.Keeper_diff {k with counts =
         { k.counts with history_coverage = None }}
     | World_diff _ -> fail "wrong scope" in
   check (option int) "no coverage statement" None (input {diff with body = missing}).end_total
@@ -169,7 +169,7 @@ let world_endpoint () =
      "recorded_at", `String at; "op", `String op] in
   let project ?(missing = 0) ?(undated = 0) ?(second = "2026-01-02T00:00:00Z")
       ?(op = "retracted") () =
-    let diff = Wire_knowledge.decode_memory_diff (`Assoc
+    let diff = Wire_memory_diff.decode_memory_diff (`Assoc
       ["scope", `Assoc ["kind", `String "world"];
        "range", `Assoc ["from_rev", `Int 1; "to_rev", `Int 2; "end_total", `Int 0];
        "counts", `Assoc ["total_claims_now", `Int 7; "added", `Int 1; "updated", `Int 0;
@@ -194,7 +194,7 @@ let world_endpoint () =
 ;;
 
 let coverage () =
-  let row keeper_id facts age_bins : Wire_knowledge.keeper_memory_health_row =
+  let row keeper_id facts age_bins : Wire_keeper_memory_health.keeper_memory_health_row =
     { keeper_id; revision = 1; updated_at_unix = Some 100.; facts; observed_facts = facts
     ; derived_facts = 0; support_invalidations = 0; snapshot_bytes = 40; added = 0; removed = 0
     ; snapshot_present = true; age_bins; facts_by_hour = []

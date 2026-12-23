@@ -1378,15 +1378,15 @@ and execute_action ~now (m : Model.t) action =
             match detail_opt with Some d -> d.artifact | None -> list_art
           in
           let ext =
-            Wire_knowledge.artifact_extension
-              (Wire_knowledge.artifact_format_of_entry art)
+            Wire_artifacts.artifact_extension
+              (Wire_artifacts.artifact_format_of_entry art)
           in
           let filename_stem =
             if String.trim art.title <> "" then art.title else art.id
           in
           let content_opt =
             Option.map
-              (fun (d : Wire_knowledge.published_artifact_detail) -> d.content)
+              (fun (d : Wire_artifacts.published_artifact_detail) -> d.content)
               detail_opt
           in
           ( Model.with_toast ~now ~level:Model.Toast_info

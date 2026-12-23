@@ -4758,7 +4758,7 @@ let is_viewing_wiki_slug ~slug m =
       Option.equal String.equal
         (Knowledge_store.selected_wiki_slug m.knowledge) (Some slug))
 
-let open_wiki_edit_modal_for_detail (d : Wire_knowledge.wiki_page_detail) m =
+let open_wiki_edit_modal_for_detail (d : Wire_wiki.wiki_page_detail) m =
   let modal : inline_modal_state =
     {
       kind = Nav.Wiki_edit_form;
@@ -4988,14 +4988,14 @@ let effective_scorecard m : Wire_fleet.daily_scorecard =
         let n =
           if now_u > 0.0 then
             List.fold_left
-              (fun acc (p : Wire_knowledge.board_post) ->
+              (fun acc (p : Wire_board.board_post) ->
                 if p.is_signal && p.created_at_unix >= now_u -. 86400.0 then
                   acc + 1
                 else acc)
               0 feed.posts
           else
             List.fold_left
-              (fun acc (p : Wire_knowledge.board_post) ->
+              (fun acc (p : Wire_board.board_post) ->
                 if p.is_signal then acc + 1 else acc)
               0 feed.posts
         in

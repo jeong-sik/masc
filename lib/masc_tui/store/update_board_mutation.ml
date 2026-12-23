@@ -99,7 +99,7 @@ let refresh_feed (m : Model.t) =
   Cmd.Http_get
     { epoch = m.epoch;
       req = Cmd.Get_board_feed
-        { sort_by = Wire_knowledge.board_sort_to_string m.knowledge.board_sort_by;
+        { sort_by = Wire_board.board_sort_to_string m.knowledge.board_sort_by;
           hearth = m.knowledge.board_hearth; signal_only = m.knowledge.board_signal_only;
           limit = Some 50; offset = None } }
 

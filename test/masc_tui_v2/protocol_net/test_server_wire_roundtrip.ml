@@ -8,7 +8,10 @@
 
 open Masc_tui_core
 module Wire_config = Masc_tui_protocol.Wire_config
-module Wire_knowledge = Masc_tui_protocol.Wire_knowledge
+module Wire_board = Masc_tui_protocol.Wire_board
+module Wire_wiki = Masc_tui_protocol.Wire_wiki
+module Wire_artifacts = Masc_tui_protocol.Wire_artifacts
+module Wire_world_memory = Masc_tui_protocol.Wire_world_memory
 module Wire_infra = Masc_tui_protocol.Wire_infra
 module Wire_fleet = Masc_tui_protocol.Wire_fleet
 module Wire_runtime = Masc_tui_protocol.Wire_runtime
@@ -1529,7 +1532,7 @@ let test_board_comment_votes_roundtrip () =
            | `Bad_request ->
                Alcotest.failf "expected HTTP 200 OK, got 400: %s" response.body);
           let thread = Yojson.Safe.from_string response.body in
-          match Wire_knowledge.decode_board_thread ~observed_at thread with
+          match Wire_board.decode_board_thread ~observed_at thread with
           | Error e -> Alcotest.fail ("board thread decode failed: " ^ e)
           | Ok (_, [ c ]) ->
               Alcotest.(check int) "comment score is votes_up - votes_down" 2
@@ -1603,7 +1606,7 @@ let test_published_artifact_roundtrip () =
             ] );
       ]
   in
-  match Wire_knowledge.decode_artifacts_list response with
+  match Wire_artifacts.decode_artifacts_list response with
   | Error e -> Alcotest.fail ("published artifacts decode failed: " ^ e)
   | Ok [ a ] ->
       Alcotest.(check string) "id" id a.id;
@@ -1627,20 +1630,20 @@ let rec mkdir_p path =
   end
 
 let unsupported_shape_name = function
-  | Wire_knowledge.Unsupported_anchor -> "anchor"
-  | Wire_knowledge.Unsupported_scheme -> "scheme"
-  | Wire_knowledge.Unsupported_path -> "path"
-  | Wire_knowledge.Unsupported_not_markdown -> "not_markdown"
-  | Wire_knowledge.Unsupported_wikilink -> "wikilink"
+  | Wire_wiki.Unsupported_anchor -> "anchor"
+  | Wire_wiki.Unsupported_scheme -> "scheme"
+  | Wire_wiki.Unsupported_path -> "path"
+  | Wire_wiki.Unsupported_not_markdown -> "not_markdown"
+  | Wire_wiki.Unsupported_wikilink -> "wikilink"
 
 let pp_link_target ppf = function
-  | Wire_knowledge.Link_page { slug; exists } ->
+  | Wire_wiki.Link_page { slug; exists } ->
       Format.fprintf ppf "page %s (exists=%b)" slug exists
-  | Wire_knowledge.Link_own_file file -> Format.fprintf ppf "own_file %s" file
-  | Wire_knowledge.Link_external url -> Format.fprintf ppf "external %s" url
-  | Wire_knowledge.Link_invalid_name raw ->
+  | Wire_wiki.Link_own_file file -> Format.fprintf ppf "own_file %s" file
+  | Wire_wiki.Link_external url -> Format.fprintf ppf "external %s" url
+  | Wire_wiki.Link_invalid_name raw ->
       Format.fprintf ppf "invalid_name %s" raw
-  | Wire_knowledge.Link_unsupported shape ->
+  | Wire_wiki.Link_unsupported shape ->
       Format.fprintf ppf "unsupported %s" (unsupported_shape_name shape)
 
 let link_target = Alcotest.testable pp_link_target ( = )
@@ -1757,7 +1760,7 @@ let wiki_page_read ~config ~slug =
       ~query:Masc_tui_protocol.Wiki_page_graphql_query.query ()
   in
   Alcotest.(check bool) "HTTP 200" true (response.status = `OK);
-  Wire_knowledge.decode_wiki_page_detail (Yojson.Safe.from_string response.body)
+  Wire_wiki.decode_wiki_page_detail (Yojson.Safe.from_string response.body)
 
 (* The world memory as the TUI reads it: its own generated query, run by the
    server's GraphQL handler, decoded by the TUI. *)
@@ -1768,7 +1771,7 @@ let world_memory_read ?reads_keeper ~config () =
       ~query:Masc_tui_protocol.World_memory_graphql_query.query ()
   in
   Alcotest.(check bool) "HTTP 200" true (response.status = `OK);
-  Wire_knowledge.decode_world_memory (Yojson.Safe.from_string response.body)
+  Wire_world_memory.decode_world_memory (Yojson.Safe.from_string response.body)
 
 (* Query.worldMemory: no database is the missing state with nothing in it, and
    two shared facts joined by a contradicts edge arrive as two claims, the
@@ -1785,12 +1788,12 @@ let test_world_memory_roundtrip () =
        | Error e -> Alcotest.fail ("world memory decode failed: " ^ e)
        | Ok wm ->
            Alcotest.(check bool) "no database is the missing state" true
-             (wm.ledger_state = Wire_knowledge.World_ledger_missing);
+             (wm.ledger_state = Wire_world_memory.World_ledger_missing);
            Alcotest.(check int) "no claims" 0 (List.length wm.claims);
            Alcotest.(check bool) "no digest is a missing briefing" true
-             (wm.briefing.status = Wire_knowledge.Briefing_missing);
+             (wm.briefing.status = Wire_world_memory.Briefing_missing);
            Alcotest.(check bool) "this process runs no writer table" true
-             (wm.librarian_writers = Wire_knowledge.Writers_none_in_process));
+             (wm.librarian_writers = Wire_world_memory.Writers_none_in_process));
       (match world_memory_read ~config () with
        | Ok _ -> Alcotest.fail "a read with no Keeper judge must be refused"
        | Error _ -> ());
@@ -1832,21 +1835,21 @@ let test_world_memory_roundtrip () =
       | Error e -> Alcotest.fail ("world memory decode failed: " ^ e)
       | Ok wm -> (
           Alcotest.(check bool) "the database is available" true
-            (wm.ledger_state = Wire_knowledge.World_ledger_available);
+            (wm.ledger_state = Wire_world_memory.World_ledger_available);
           Alcotest.(check int) "two claims" 2 (List.length wm.claims);
           Alcotest.(check (list string)) "claims keep their supporters"
             [ "alpha"; "beta" ]
             (List.sort String.compare
                (List.concat_map
-                  (fun (c : Wire_knowledge.world_claim) -> c.supporting_keepers)
+                  (fun (c : Wire_world_memory.world_claim) -> c.supporting_keepers)
                   wm.claims));
           (match wm.edges with
            | [ { from_fact_id; to_fact_id; kind; reason = "two ports" } ] ->
                Alcotest.(check (pair string string)) "the edge joins the facts"
                  (first, second) (from_fact_id, to_fact_id);
                Alcotest.(check bool) "the edge contradicts" true
-                 (Wire_knowledge.equal_world_edge_kind kind
-                    Wire_knowledge.World_edge_contradicts)
+                 (Wire_world_memory.equal_world_edge_kind kind
+                    Wire_world_memory.World_edge_contradicts)
            | _ -> Alcotest.fail "expected one edge");
           match wm.active_conflicts with
           | [ { member_count = 2; competing_claims; _ } ] ->
@@ -1854,7 +1857,7 @@ let test_world_memory_roundtrip () =
                 [ "alpha"; "beta" ]
                 (List.sort String.compare
                    (List.map
-                      (fun (c : Wire_knowledge.competing_claim) -> c.keeper_id)
+                      (fun (c : Wire_world_memory.competing_claim) -> c.keeper_id)
                       competing_claims))
           | _ -> Alcotest.fail "expected one conflict"))
 
@@ -1911,40 +1914,40 @@ let test_wiki_page_links_roundtrip () =
       | Ok page ->
           let decoded =
             List.map
-              (fun (link : Wire_knowledge.wiki_outgoing_link) ->
+              (fun (link : Wire_wiki.wiki_outgoing_link) ->
                 (link.text, link.target))
               page.outgoing_links
             |> List.sort compare
           in
           let expected =
             [
-              ("Self", Wire_knowledge.Link_page { slug; exists = true });
+              ("Self", Wire_wiki.Link_page { slug; exists = true });
               ( "Missing",
-                Wire_knowledge.Link_page
+                Wire_wiki.Link_page
                   { slug = "missing-page"; exists = false } );
-              ("Index", Wire_knowledge.Link_own_file "index.md");
-              ("Docs", Wire_knowledge.Link_external "https://example.com/docs");
-              ("Bad", Wire_knowledge.Link_invalid_name "Bad_Name.md");
+              ("Index", Wire_wiki.Link_own_file "index.md");
+              ("Docs", Wire_wiki.Link_external "https://example.com/docs");
+              ("Bad", Wire_wiki.Link_invalid_name "Bad_Name.md");
               ( "Anchor",
-                Wire_knowledge.Link_unsupported Wire_knowledge.Unsupported_anchor
+                Wire_wiki.Link_unsupported Wire_wiki.Unsupported_anchor
               );
               ( "Mail",
-                Wire_knowledge.Link_unsupported Wire_knowledge.Unsupported_scheme
+                Wire_wiki.Link_unsupported Wire_wiki.Unsupported_scheme
               );
               ( "Nested",
-                Wire_knowledge.Link_unsupported Wire_knowledge.Unsupported_path );
+                Wire_wiki.Link_unsupported Wire_wiki.Unsupported_path );
               ( "Plain",
-                Wire_knowledge.Link_unsupported
-                  Wire_knowledge.Unsupported_not_markdown );
+                Wire_wiki.Link_unsupported
+                  Wire_wiki.Unsupported_not_markdown );
               ( "Empty",
-                Wire_knowledge.Link_unsupported
-                  Wire_knowledge.Unsupported_not_markdown );
+                Wire_wiki.Link_unsupported
+                  Wire_wiki.Unsupported_not_markdown );
               ( "Angle",
-                Wire_knowledge.Link_unsupported
-                  Wire_knowledge.Unsupported_not_markdown );
+                Wire_wiki.Link_unsupported
+                  Wire_wiki.Unsupported_not_markdown );
               ( "old-style",
-                Wire_knowledge.Link_unsupported
-                  Wire_knowledge.Unsupported_wikilink );
+                Wire_wiki.Link_unsupported
+                  Wire_wiki.Unsupported_wikilink );
             ]
             |> List.sort compare
           in
@@ -2028,15 +2031,15 @@ let test_wiki_page_embeds_roundtrip () =
       match wiki_page_read ~config ~slug with
       | Error e -> Alcotest.fail ("wiki page decode failed: " ^ e)
       | Ok page ->
-          let shape (embed : Wire_knowledge.wiki_embed) =
+          let shape (embed : Wire_wiki.wiki_embed) =
             let syntax =
               match embed.syntax with
-              | Wire_knowledge.Embed_obsidian -> "obsidian"
-              | Wire_knowledge.Embed_markdown_media -> "markdown"
+              | Wire_wiki.Embed_obsidian -> "obsidian"
+              | Wire_wiki.Embed_markdown_media -> "markdown"
             in
             let target =
               match embed.target with
-              | Wire_knowledge.Embed_media { sha256; media } ->
+              | Wire_wiki.Embed_media { sha256; media } ->
                   let resolution =
                     match media with
                     | Media_ready { path } -> path
@@ -2044,11 +2047,11 @@ let test_wiki_page_embeds_roundtrip () =
                     | Media_unavailable -> "unavailable"
                   in
                   Printf.sprintf "media %s %s" sha256 resolution
-              | Wire_knowledge.Embed_wiki { slug; exists } ->
+              | Wire_wiki.Embed_wiki { slug; exists } ->
                   Printf.sprintf "wiki %s %b" slug exists
-              | Wire_knowledge.Embed_artifact { id; _ } -> "artifact " ^ id
-              | Wire_knowledge.Embed_invalid -> "invalid"
-              | Wire_knowledge.Embed_unsupported -> "unsupported"
+              | Wire_wiki.Embed_artifact { id; _ } -> "artifact " ^ id
+              | Wire_wiki.Embed_invalid -> "invalid"
+              | Wire_wiki.Embed_unsupported -> "unsupported"
             in
             (embed.raw, (syntax, target, embed.label))
           in
@@ -2296,13 +2299,13 @@ let test_schedule_create_roundtrip () =
 let test_wiki_put_roundtrip () =
   with_workspace (fun config _ ->
       let put ~expected_revision ~expected_sha256 body =
-        let request : Wire_knowledge.wiki_put_request =
+        let request : Wire_wiki.wiki_put_request =
           {
             expected_revision;
             expected_sha256;
             title = "Guide";
             summary = "How the operator runs the room";
-            source = Wire_knowledge.Source_observation;
+            source = Wire_wiki.Source_observation;
             tags = [ "ops" ];
             body;
             note = "TUI inline edit";
@@ -2313,7 +2316,7 @@ let test_wiki_put_roundtrip () =
             ~slug:"guide"
             ~body_str:
               (Yojson.Safe.to_string
-                 (Wire_knowledge.encode_wiki_put_request request))
+                 (Wire_wiki.encode_wiki_put_request request))
             ()
         with
         | Error (status, json) ->
@@ -2321,7 +2324,7 @@ let test_wiki_put_roundtrip () =
               (Httpun.Status.to_code status)
               (Yojson.Safe.to_string json)
         | Ok json -> (
-            match Wire_knowledge.decode_wiki_put_result json with
+            match Wire_wiki.decode_wiki_put_result json with
             | Ok saved -> saved
             | Error e -> Alcotest.fail ("PUT answer: " ^ e))
       in
@@ -2334,8 +2337,8 @@ let test_wiki_put_roundtrip () =
         put ~expected_revision:None ~expected_sha256:None "# Guide\n\nFirst."
       in
       (match created.action with
-      | Wire_knowledge.Wiki_page_created -> ()
-      | Wire_knowledge.Wiki_page_updated ->
+      | Wire_wiki.Wiki_page_created -> ()
+      | Wire_wiki.Wiki_page_updated ->
           Alcotest.fail "a new page decoded as an update");
       let page = read_back () in
       Alcotest.(check int)
@@ -2346,8 +2349,8 @@ let test_wiki_put_roundtrip () =
           ~expected_sha256:(Some page.sha256) "# Guide\n\nSecond."
       in
       (match updated.action with
-      | Wire_knowledge.Wiki_page_updated -> ()
-      | Wire_knowledge.Wiki_page_created ->
+      | Wire_wiki.Wiki_page_updated -> ()
+      | Wire_wiki.Wiki_page_created ->
           Alcotest.fail "an update decoded as a new page");
       Alcotest.(check int)
         "the update writes the page's next revision"

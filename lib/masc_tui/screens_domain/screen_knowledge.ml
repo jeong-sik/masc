@@ -33,11 +33,11 @@ let board_attachment_chip ~lang (a : Wire_attachment.t) =
   | Wire_attachment.Kind_document ->
       chip
 
-let board_typed_media_chip ~lang (m : Wire_knowledge.board_typed_media) =
+let board_typed_media_chip ~lang (m : Wire_board.board_typed_media) =
   let prefix =
     match m.media_kind with
-    | Wire_knowledge.Media_audio -> "audio"
-    | Wire_knowledge.Media_midi -> "midi"
+    | Wire_board.Media_audio -> "audio"
+    | Wire_board.Media_midi -> "midi"
   in
   let size =
     match m.bytes with
@@ -57,16 +57,16 @@ let board_typed_media_chip ~lang (m : Wire_knowledge.board_typed_media) =
 
 let post_visibility_label ~lang = function
   | None -> ""
-  | Some Wire_knowledge.Vis_public ->
+  | Some Wire_board.Vis_public ->
       Say.resolve lang (Say.make ~ko:"공개" ~en:"Public")
-  | Some Wire_knowledge.Vis_unlisted ->
+  | Some Wire_board.Vis_unlisted ->
       Say.resolve lang (Say.make ~ko:"미등재" ~en:"Unlisted")
-  | Some Wire_knowledge.Vis_internal ->
+  | Some Wire_board.Vis_internal ->
       Say.resolve lang (Say.make ~ko:"내부" ~en:"Internal")
-  | Some Wire_knowledge.Vis_direct ->
+  | Some Wire_board.Vis_direct ->
       Say.resolve lang (Say.make ~ko:"직접" ~en:"Direct")
 
-let format_karma_badge ~lang (p : Wire_knowledge.board_post) =
+let format_karma_badge ~lang (p : Wire_board.board_post) =
   let score_part =
     Printf.sprintf "%s+%d" (Glyph.to_utf8 Glyph.Delta_up) p.score
   in
@@ -90,8 +90,8 @@ let format_karma_badge ~lang (p : Wire_knowledge.board_post) =
 
 let draw_board_preview ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
     ~lang ~now_unix ~(model : Model.t) ~(k : Knowledge_store.t)
-    (post_opt : Wire_knowledge.board_post option) ~focused =
-  let chain_subtitle (p : Wire_knowledge.board_post) =
+    (post_opt : Wire_board.board_post option) ~focused =
+  let chain_subtitle (p : Wire_board.board_post) =
     let hearth_s =
       match p.hearth with Some h -> "#" ^ h | None -> "#general"
     in
@@ -102,7 +102,7 @@ let draw_board_preview ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
     | Some root ->
         let chain =
           List.filter
-            (fun (bp : Wire_knowledge.board_post) ->
+            (fun (bp : Wire_board.board_post) ->
               match bp.succession_chain_root_id with
               | Some r -> String.equal r root
               | None -> false)
@@ -673,7 +673,7 @@ let draw_board_preview ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
                              (board_attachment_chip ~lang att));
                         incr y
                       end
-                  | `Typed_media (media : Wire_knowledge.board_typed_media) ->
+                  | `Typed_media (media : Wire_board.board_typed_media) ->
                       if !y < bottom then begin
                         ignore
                           (H.put_clipped ~grid ~clip:content ~x:content.x ~y:!y
@@ -768,25 +768,25 @@ let render_board ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
     and ver = ref 0
     and dir = ref 0 in
     List.iter
-      (fun (p : Wire_knowledge.board_post) ->
+      (fun (p : Wire_board.board_post) ->
         incr total;
         if not p.is_signal then incr non_sig;
         let is_verify =
           (not p.is_signal)
           ||
           match p.post_kind with
-          | Some Wire_knowledge.System_post -> true
-          | Some (Wire_knowledge.Human_post | Wire_knowledge.Automation_post)
+          | Some Wire_board.System_post -> true
+          | Some (Wire_board.Human_post | Wire_board.Automation_post)
           | None ->
               false
         in
         if is_verify then incr ver;
         match p.visibility with
-        | Some Wire_knowledge.Vis_direct -> incr dir
+        | Some Wire_board.Vis_direct -> incr dir
         | Some
-            ( Wire_knowledge.Vis_public
-            | Wire_knowledge.Vis_unlisted
-            | Wire_knowledge.Vis_internal )
+            ( Wire_board.Vis_public
+            | Wire_board.Vis_unlisted
+            | Wire_board.Vis_internal )
         | None ->
             ())
       all_posts;
@@ -810,7 +810,7 @@ let render_board ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
     else Say.resolve lang (Say.make ~ko:"신호만" ~en:"Signal Only")
   in
   let sort_lbl =
-    "[S] " ^ Wire_knowledge.board_sort_to_string k.board_sort_by
+    "[S] " ^ Wire_board.board_sort_to_string k.board_sort_by
   in
   let hearth_pill_lbl =
     match k.board_hearth with
@@ -837,8 +837,8 @@ let render_board ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
         H.label = sort_lbl;
         active =
           not
-            (Wire_knowledge.equal_board_sort k.board_sort_by
-               Wire_knowledge.Sort_recent);
+            (Wire_board.equal_board_sort k.board_sort_by
+               Wire_board.Sort_recent);
         tone = Some Theme.Status_active;
         glyph = None;
       };
@@ -899,10 +899,10 @@ let render_board ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
     | Some post_id
       when not
              (List.exists
-                (fun (p : Wire_knowledge.board_post) -> String.equal p.id post_id)
+                (fun (p : Wire_board.board_post) -> String.equal p.id post_id)
                 display_posts) -> (
         match Observed.to_option k.active_thread with
-        | Some (tp, _) when String.equal tp.Wire_knowledge.id post_id -> Some tp
+        | Some (tp, _) when String.equal tp.Wire_board.id post_id -> Some tp
         | Some _ | None -> None)
     | Some _ | None -> selected_list_post
   in
@@ -931,13 +931,13 @@ let render_board ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
     in
     let has_expandable_chain =
       match selected_list_post with
-      | Some { Wire_knowledge.succession_chain_root_id = Some root_id; _ } ->
+      | Some { Wire_board.succession_chain_root_id = Some root_id; _ } ->
           List.exists
             (fun (grp : Knowledge_store.succession_group) ->
               Option.equal String.equal grp.chain_root_id (Some root_id)
               && List.length grp.members > 1)
             groups
-      | Some { Wire_knowledge.succession_chain_root_id = None; _ } | None ->
+      | Some { Wire_board.succession_chain_root_id = None; _ } | None ->
           false
     in
     let space_hint =
@@ -989,11 +989,11 @@ let render_board ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
         match Observed.to_option k.board_hearths with
         | Some hs when hs <> [] ->
             hs |> H.safe_take 8
-            |> List.map (fun (h : Wire_knowledge.board_hearth_entry) ->
+            |> List.map (fun (h : Wire_board.board_hearth_entry) ->
                    (h.name, Some h.count))
         | Some _ | None ->
             all_posts
-            |> List.filter_map (fun (p : Wire_knowledge.board_post) -> p.hearth)
+            |> List.filter_map (fun (p : Wire_board.board_post) -> p.hearth)
             |> unique_strings |> H.safe_take 8
             |> List.map (fun h -> (h, None))
       in
@@ -1068,7 +1068,7 @@ let render_board ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                  | None -> false
                  | Some sid ->
                      List.exists
-                       (fun (m : Wire_knowledge.board_post) ->
+                       (fun (m : Wire_board.board_post) ->
                          String.equal m.id sid)
                        grp.members
                in
@@ -1079,7 +1079,7 @@ let render_board ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                if is_expanded && is_multi then
                  let total_m = List.length grp.members in
                  List.iteri
-                   (fun idx (m : Wire_knowledge.board_post) ->
+                   (fun idx (m : Wire_board.board_post) ->
                      let is_last = Int.equal idx (total_m - 1) in
                      let is_sel =
                        match sel_id with
@@ -1277,13 +1277,13 @@ let render_board ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
 (* --- 2 & 3. Wiki and Artifacts Sub-Tabs (38/62 Split + Wide TOC Rail) --- *)
 
 let wiki_source_badge ~lang = function
-  | Wire_knowledge.Source_direct_experience ->
+  | Wire_wiki.Source_direct_experience ->
       Say.resolve lang (Say.make ~ko:"직접경험" ~en:"Direct")
-  | Wire_knowledge.Source_research ->
+  | Wire_wiki.Source_research ->
       Say.resolve lang (Say.make ~ko:"리서치" ~en:"Research")
-  | Wire_knowledge.Source_experiment ->
+  | Wire_wiki.Source_experiment ->
       Say.resolve lang (Say.make ~ko:"실험" ~en:"Experiment")
-  | Wire_knowledge.Source_observation ->
+  | Wire_wiki.Source_observation ->
       Say.resolve lang (Say.make ~ko:"관측" ~en:"Observation")
 
 (* The wiki rail lists headings of level 1 to 3. It has six rows, and deeper
@@ -1369,9 +1369,9 @@ let draw_wiki_preview ~show_inline_rail ~zoomed ~scroll ~grid ~cache
               | Some (_, target) ->
                   let summary =
                     Option.bind (Observed.to_option k.wiki_index)
-                      (fun (idx : Wire_knowledge.wiki_index) ->
+                      (fun (idx : Wire_wiki.wiki_index) ->
                         List.find_map
-                          (fun (p : Wire_knowledge.wiki_page_summary) ->
+                          (fun (p : Wire_wiki.wiki_page_summary) ->
                             if String.equal p.slug target
                                && not (String.equal p.summary "")
                             then Some p.summary
@@ -1506,8 +1506,8 @@ let draw_wiki_preview ~show_inline_rail ~zoomed ~scroll ~grid ~cache
                   if d.lint_findings <> [] && !ry + 1 < rbot then begin
                     let has_warning =
                       List.exists
-                        (fun (lf : Wire_knowledge.wiki_lint_finding) ->
-                          not (Wire_knowledge.wiki_lint_kind_is_informational lf.kind))
+                        (fun (lf : Wire_wiki.wiki_lint_finding) ->
+                          not (Wire_wiki.wiki_lint_kind_is_informational lf.kind))
                         d.lint_findings
                     in
                     let tone, glyph =
@@ -1619,29 +1619,29 @@ let draw_wiki_preview ~show_inline_rail ~zoomed ~scroll ~grid ~cache
 
 (* The name of a lint kind. *)
 let wiki_lint_kind_say = function
-  | Wire_knowledge.Broken_link -> Say.make ~ko:"깨진 링크" ~en:"Broken link"
-  | Wire_knowledge.Unsupported_link ->
+  | Wire_wiki.Broken_link -> Say.make ~ko:"깨진 링크" ~en:"Broken link"
+  | Wire_wiki.Unsupported_link ->
       Say.make ~ko:"지원하지 않는 링크" ~en:"Unsupported link"
-  | Wire_knowledge.Broken_media_embed ->
+  | Wire_wiki.Broken_media_embed ->
       Say.make ~ko:"없는 그림 임베드" ~en:"Missing image embed"
-  | Wire_knowledge.Broken_wiki_embed ->
+  | Wire_wiki.Broken_wiki_embed ->
       Say.make ~ko:"없는 문서 임베드" ~en:"Missing page embed"
-  | Wire_knowledge.Broken_artifact_embed ->
+  | Wire_wiki.Broken_artifact_embed ->
       Say.make ~ko:"없는 아티팩트 임베드" ~en:"Missing artifact embed"
-  | Wire_knowledge.Invalid_embed -> Say.make ~ko:"잘못 쓴 임베드" ~en:"Invalid embed"
-  | Wire_knowledge.Unsupported_embed ->
+  | Wire_wiki.Invalid_embed -> Say.make ~ko:"잘못 쓴 임베드" ~en:"Invalid embed"
+  | Wire_wiki.Unsupported_embed ->
       Say.make ~ko:"지원하지 않는 임베드" ~en:"Unsupported embed"
-  | Wire_knowledge.Orphan_page -> Say.make ~ko:"고아 문서" ~en:"Orphan page"
-  | Wire_knowledge.Orphan_unconfirmed ->
+  | Wire_wiki.Orphan_page -> Say.make ~ko:"고아 문서" ~en:"Orphan page"
+  | Wire_wiki.Orphan_unconfirmed ->
       Say.make ~ko:"고아 후보" ~en:"Possible orphan"
-  | Wire_knowledge.Missing_sources -> Say.make ~ko:"출처 없음" ~en:"No sources"
-  | Wire_knowledge.Hearsay_only ->
+  | Wire_wiki.Missing_sources -> Say.make ~ko:"출처 없음" ~en:"No sources"
+  | Wire_wiki.Hearsay_only ->
       Say.make ~ko:"들은 말(said:)만 출처로 있음" ~en:"Hearsay sources only"
-  | Wire_knowledge.Unreadable_page ->
+  | Wire_wiki.Unreadable_page ->
       Say.make ~ko:"읽을 수 없는 문서" ~en:"Unreadable page"
-  | Wire_knowledge.Revision_log_gap ->
+  | Wire_wiki.Revision_log_gap ->
       Say.make ~ko:"로그 리비전이 문서보다 앞섬" ~en:"Log ahead of page"
-  | Wire_knowledge.Revision_log_hole ->
+  | Wire_wiki.Revision_log_hole ->
       Say.make ~ko:"로그에 빠진 리비전" ~en:"Revision missing from log"
 
 let draw_wiki_links_lint_card ~slug ~lang ~(k : Knowledge_store.t) ~cache
@@ -1695,27 +1695,27 @@ let draw_wiki_links_lint_card ~slug ~lang ~(k : Knowledge_store.t) ~cache
               incr y
             end;
             List.iter
-              (fun (ol : Wire_knowledge.wiki_outgoing_link) ->
+              (fun (ol : Wire_wiki.wiki_outgoing_link) ->
                 if !y < bottom then begin
                   let tone, g, shown, uri =
                     match ol.target with
-                    | Wire_knowledge.Link_page { slug; exists = true } ->
+                    | Wire_wiki.Link_page { slug; exists = true } ->
                         ( Theme.Status_ok,
                           Glyph.Check_mark,
                           slug,
                           Some ("masc://wiki/" ^ slug) )
-                    | Wire_knowledge.Link_page { slug; exists = false } ->
+                    | Wire_wiki.Link_page { slug; exists = false } ->
                         ( Theme.Status_critical,
                           Glyph.Live_failing,
                           slug,
                           Some ("masc://wiki/" ^ slug) )
-                    | Wire_knowledge.Link_invalid_name raw ->
+                    | Wire_wiki.Link_invalid_name raw ->
                         (Theme.Status_critical, Glyph.Live_failing, raw, None)
-                    | Wire_knowledge.Link_external url ->
+                    | Wire_wiki.Link_external url ->
                         (Theme.Status_active, Glyph.Focus_caret, url, Some url)
-                    | Wire_knowledge.Link_own_file file ->
+                    | Wire_wiki.Link_own_file file ->
                         (Theme.Status_active, Glyph.Focus_caret, file, None)
-                    | Wire_knowledge.Link_unsupported _ ->
+                    | Wire_wiki.Link_unsupported _ ->
                         (Theme.Status_active, Glyph.Focus_caret, ol.raw, None)
                   in
                   let lbl =
@@ -1738,10 +1738,10 @@ let draw_wiki_links_lint_card ~slug ~lang ~(k : Knowledge_store.t) ~cache
                 ();
               incr y;
               List.iter
-                (fun (lf : Wire_knowledge.wiki_lint_finding) ->
+                (fun (lf : Wire_wiki.wiki_lint_finding) ->
                   if !y < bottom then begin
                     let tone, glyph =
-                      if Wire_knowledge.wiki_lint_kind_is_informational lf.kind then
+                      if Wire_wiki.wiki_lint_kind_is_informational lf.kind then
                         Theme.Status_active, Glyph.Focus_caret
                       else Theme.Status_attention, Glyph.Warning_triangle
                     in
@@ -1851,24 +1851,24 @@ let render_wiki ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~b
     | Some rep ->
         let finding_orphans =
           List.filter_map
-            (fun (f : Wire_knowledge.wiki_lint_finding) ->
+            (fun (f : Wire_wiki.wiki_lint_finding) ->
               match f.kind with
-              | Wire_knowledge.Orphan_page | Wire_knowledge.Orphan_unconfirmed -> (
+              | Wire_wiki.Orphan_page | Wire_wiki.Orphan_unconfirmed -> (
                   match f.page with
                   | Some p when not (String.equal (String.trim p) "") -> Some p
                   | Some _ | None -> Some f.subject)
-              | Wire_knowledge.Broken_link
-              | Wire_knowledge.Unsupported_link
-              | Wire_knowledge.Broken_media_embed
-              | Wire_knowledge.Broken_wiki_embed
-              | Wire_knowledge.Broken_artifact_embed
-              | Wire_knowledge.Invalid_embed
-              | Wire_knowledge.Unsupported_embed
-              | Wire_knowledge.Missing_sources
-              | Wire_knowledge.Hearsay_only
-              | Wire_knowledge.Unreadable_page
-              | Wire_knowledge.Revision_log_gap
-              | Wire_knowledge.Revision_log_hole ->
+              | Wire_wiki.Broken_link
+              | Wire_wiki.Unsupported_link
+              | Wire_wiki.Broken_media_embed
+              | Wire_wiki.Broken_wiki_embed
+              | Wire_wiki.Broken_artifact_embed
+              | Wire_wiki.Invalid_embed
+              | Wire_wiki.Unsupported_embed
+              | Wire_wiki.Missing_sources
+              | Wire_wiki.Hearsay_only
+              | Wire_wiki.Unreadable_page
+              | Wire_wiki.Revision_log_gap
+              | Wire_wiki.Revision_log_hole ->
                   None)
             rep.findings
           |> unique_strings
@@ -1881,14 +1881,14 @@ let render_wiki ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~b
             | None -> []
         in
         Some
-          ( Wire_knowledge.wiki_lint_tally rep.counts
+          ( Wire_wiki.wiki_lint_tally rep.counts
           , rep.duplicate_title_candidates
           , orphans )
     | None -> (
         match Observed.to_option k.wiki_index with
         | Some idx ->
             Some
-              ( Wire_knowledge.wiki_lint_tally idx.lint.counts
+              ( Wire_wiki.wiki_lint_tally idx.lint.counts
               , idx.lint.duplicate_title_candidates
               , idx.lint.orphans )
         | None -> None)
@@ -1905,7 +1905,7 @@ let render_wiki ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~b
     | None ->
         Say.resolve lang
           (Say.make ~ko:"wiki-lint: 미보고" ~en:"wiki-lint: Unreported")
-    | Some ({ Wire_knowledge.duplicates; orphans; broken; other; informational }, _, _) ->
+    | Some ({ Wire_wiki.duplicates; orphans; broken; other; informational }, _, _) ->
         let confirmed = orphans + broken + other in
         let glyph =
           if confirmed > 0 then Glyph.Warning_triangle else Glyph.Focus_caret
@@ -1990,7 +1990,7 @@ let render_wiki ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~b
       in
       let lint_rows =
         match lint_summary with
-        | Some ({ Wire_knowledge.duplicates; orphans; _ }, dups, orphs)
+        | Some ({ Wire_wiki.duplicates; orphans; _ }, dups, orphs)
           when (duplicates > 0 || orphans > 0) && left_inner.h >= 10 ->
             Int.min 3 (1 + List.length dups + if orphs <> [] then 1 else 0)
         | Some _ | None -> 0
@@ -2036,7 +2036,7 @@ let render_wiki ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~b
                  in
                  rows_acc := (`Topic (topic, List.length ps)) :: !rows_acc;
                  List.iter
-                   (fun (p : Wire_knowledge.wiki_page_summary) ->
+                   (fun (p : Wire_wiki.wiki_page_summary) ->
                      let is_sel =
                        match sel_slug with
                        | Some sl -> String.equal sl p.slug
@@ -2128,7 +2128,7 @@ let render_wiki ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~b
         match lint_summary with
         | Some (_, dups, orphs) ->
             List.iter
-              (fun (d : Wire_knowledge.wiki_duplicate_candidate) ->
+              (fun (d : Wire_wiki.wiki_duplicate_candidate) ->
                 if !ly < l_bot then begin
                   Card.draw_left_rail ~tone:Theme.Status_attention grid ~x:tx
                     ~y:!ly ~h:1 ~theme;
@@ -2165,7 +2165,7 @@ let render_wiki ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~b
         let tx = log_rect.x + pad_x in
         let right_e = Rect.right log_rect - pad_x in
         List.iter
-          (fun (e : Wire_knowledge.wiki_log_entry) ->
+          (fun (e : Wire_wiki.wiki_log_entry) ->
             if !ly < l_bot then begin
               let age = H.format_age ~now_unix e.written_at_unix in
               let line = Printf.sprintf "r%d %s %s" e.revision e.action e.page in
@@ -2185,7 +2185,7 @@ let render_wiki ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~b
 
 let draw_rich_artifact_pane ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
     ~lang ~(k : Knowledge_store.t) ~scroll ~show_published_fallback ~focused
-    (art_opt : Wire_knowledge.artifact_entry option) =
+    (art_opt : Wire_artifacts.artifact_entry option) =
   let detail_opt =
     match art_opt with
     | Some a -> Knowledge_store.artifact_detail_for_entry a k
@@ -2194,7 +2194,7 @@ let draw_rich_artifact_pane ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
   let fmt_tok =
     match art_opt with
     | Some a -> (
-        match Wire_knowledge.artifact_format_of_entry a with
+        match Wire_artifacts.artifact_format_of_entry a with
         | `Html -> "HTML"
         | `Markdown -> "MD")
     | None -> "MD"
@@ -2238,7 +2238,7 @@ let draw_rich_artifact_pane ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
   in
   let is_html_artifact =
     match art_opt with
-    | Some a -> Wire_knowledge.artifact_format_of_entry a = `Html
+    | Some a -> Wire_artifacts.artifact_format_of_entry a = `Html
     | None -> false
   in
   let hotkey =
@@ -2276,7 +2276,7 @@ let draw_rich_artifact_pane ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
         let title_s =
           if String.trim eff_art.title <> "" then eff_art.title else eff_art.id
         in
-        let fmt = Wire_knowledge.artifact_format_of_entry eff_art in
+        let fmt = Wire_artifacts.artifact_format_of_entry eff_art in
         let band_h = if inner.h >= 7 then 2 else 1 in
         let eff_rev = eff_art.revision in
         let check_opt =
@@ -2296,7 +2296,7 @@ let draw_rich_artifact_pane ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
         in
         let share_label =
           Option.map
-            (fun (s : Wire_knowledge.artifact_sharing) ->
+            (fun (s : Wire_artifacts.artifact_sharing) ->
               Say.resolve lang
                 (if s.shared then Say.make ~ko:"외부 공유 중" ~en:"Shared"
                  else Say.make ~ko:"비공개" ~en:"Private"))
@@ -2432,7 +2432,7 @@ let draw_rich_artifact_pane ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
                         (Say.make ~ko:"리비전 이력 (< / >)"
                            ~en:"Revision History (< / >)") )
                   :: List.map
-                       (fun (r : Wire_knowledge.artifact_revision_summary) ->
+                       (fun (r : Wire_artifacts.artifact_revision_summary) ->
                          let cur =
                            if Int.equal r.revision eff_art.revision then "● "
                            else "  "
@@ -2451,7 +2451,7 @@ let draw_rich_artifact_pane ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
                               (Say.make ~ko:"발행 아티팩트 목록"
                                  ~en:"Published Artifacts") )
                         :: List.map
-                             (fun (it : Wire_knowledge.artifact_entry) ->
+                             (fun (it : Wire_artifacts.artifact_entry) ->
                                let cur =
                                  if String.equal it.id a.id then "● " else "  "
                                in
@@ -2738,7 +2738,7 @@ let render_artifacts ~(model : Model.t) ~cache ~(rect : Rect.t)
             in
             let rows =
               List.map
-                (fun (a : Wire_knowledge.artifact_entry) ->
+                (fun (a : Wire_artifacts.artifact_entry) ->
                   let display =
                     if String.trim a.title <> "" then a.title else a.id
                   in
@@ -2764,7 +2764,7 @@ let render_artifacts ~(model : Model.t) ~cache ~(rect : Rect.t)
                   in
                   let fmt_s =
                     Printf.sprintf "%s r%d"
-                      (match Wire_knowledge.artifact_format_of_entry a with
+                      (match Wire_artifacts.artifact_format_of_entry a with
                        | `Html -> "HTML"
                        | `Markdown -> "MD")
                       a.revision
@@ -2810,45 +2810,45 @@ let render_artifacts ~(model : Model.t) ~cache ~(rect : Rect.t)
 (* --- 3. Memory (World MVCC Conflicts with Violet/Amber Rails + Stacked_bar Heat) --- *)
 
 let writer_state_display ~lang = function
-  | Wire_knowledge.Writer_open ->
+  | Wire_world_memory.Writer_open ->
       (Glyph.Live_working, Theme.Status_active, Say.make ~ko:"열림" ~en:"Open")
-  | Wire_knowledge.Writer_idle ->
+  | Wire_world_memory.Writer_idle ->
       (Glyph.Live_healthy, Theme.Status_ok, Say.make ~ko:"유휴" ~en:"Idle")
-  | Wire_knowledge.Writer_asking ->
+  | Wire_world_memory.Writer_asking ->
       ( Glyph.Action_required
       , Theme.Status_attention
       , Say.make ~ko:"질문 대기" ~en:"Asking" )
-  | Wire_knowledge.Writer_resting ->
+  | Wire_world_memory.Writer_resting ->
       ( Glyph.Live_paused
       , Theme.Status_attention
       , Say.make ~ko:"휴식 중" ~en:"Resting" )
-  | Wire_knowledge.Writer_refused_at_bottom ->
+  | Wire_world_memory.Writer_refused_at_bottom ->
       ( Glyph.Live_failing
       , Theme.Status_critical
       , Say.make ~ko:"하단 거부" ~en:"Refused at bottom" )
-  | Wire_knowledge.Writer_booting ->
+  | Wire_world_memory.Writer_booting ->
       ( Glyph.Transport_reconnecting
       , Theme.Status_active
       , Say.make ~ko:"기동 중" ~en:"Booting" )
-  | Wire_knowledge.Writer_retired ->
+  | Wire_world_memory.Writer_retired ->
       ( Glyph.Live_idle
       , Theme.Status_historical
       , Say.make ~ko:"은퇴" ~en:"Retired" )
-  | Wire_knowledge.Writer_stopped reason ->
+  | Wire_world_memory.Writer_stopped reason ->
       ( Glyph.Live_paused
       , Theme.Status_critical
       , Say.make ~ko:("중지: " ^ reason) ~en:("Stopped: " ^ reason) )
-  | Wire_knowledge.Writer_no_writer ->
+  | Wire_world_memory.Writer_no_writer ->
       ( Glyph.Live_idle
       , Theme.Status_historical
       , Say.make ~ko:"라이터 없음" ~en:"No writer" )
 
 let briefing_status_display ~lang = function
-  | Wire_knowledge.Briefing_current ->
+  | Wire_world_memory.Briefing_current ->
       ( Glyph.Live_healthy
       , Theme.Status_ok
       , Say.resolve lang (Say.make ~ko:"최신" ~en:"Current") )
-  | Wire_knowledge.Briefing_missing ->
+  | Wire_world_memory.Briefing_missing ->
       ( Glyph.Live_idle
       , Theme.Status_historical
       , Say.resolve lang (Say.make ~ko:"미생성" ~en:"Missing") )
@@ -2894,9 +2894,9 @@ let draw_world_and_librarian ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
     | Observed.Value { data = wm; _ } ->
         let shared =
           if Option.is_some k.world_chart || Option.is_some k.memory_diff_keeper then None
-          else List.fold_left (fun best (c : Wire_knowledge.world_claim) ->
+          else List.fold_left (fun best (c : Wire_world_memory.world_claim) ->
             match best with
-            | Some (row : Wire_knowledge.world_claim) when row.support_count >= c.support_count -> best
+            | Some (row : Wire_world_memory.world_claim) when row.support_count >= c.support_count -> best
             | Some _ | None -> Some c) None wm.claims in
         (match shared with
          | Some claim when !y < bottom ->
@@ -2995,7 +2995,7 @@ let draw_world_and_librarian ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
               ~selected:sel_c_opt
           in
           List.iteri
-            (fun local_i (c : Wire_knowledge.memory_conflict) ->
+            (fun local_i (c : Wire_world_memory.memory_conflict) ->
               let idx = start_c + local_i in
               if !y + writer_reserve < bottom then begin
                 let is_sel = Option.equal Int.equal sel_c_opt (Some idx) in
@@ -3033,7 +3033,7 @@ let draw_world_and_librarian ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                      ~style:hdr_style hdr);
                 incr y;
                 let draw_claim_rail ~tag ~tone
-                    (cl : Wire_knowledge.competing_claim) =
+                    (cl : Wire_world_memory.competing_claim) =
                   if !y + writer_reserve < bottom then begin
                     let rows_used =
                       if two_line_claims && !y + 1 + writer_reserve < bottom
@@ -3125,7 +3125,7 @@ let draw_world_and_librarian ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
         end;
         let available_tokens =
           match wm.librarian_writers with
-          | Wire_knowledge.Writers_none_in_process ->
+          | Wire_world_memory.Writers_none_in_process ->
               if !y < bottom then begin
                 ignore
                   (H.put_clipped ~grid ~clip:content ~x:content.x ~y:!y
@@ -3136,7 +3136,7 @@ let draw_world_and_librarian ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                 incr y
               end;
               []
-          | Wire_knowledge.Writers_running { error_count; warn_count; keepers } ->
+          | Wire_world_memory.Writers_running { error_count; warn_count; keepers } ->
               if !y < bottom then begin
                 let tone =
                   if error_count > 0 then Theme.Status_critical
@@ -3225,7 +3225,7 @@ let draw_world_and_librarian ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                              ~y:!y
                              ~max_w:(Int.max 0 (content.w - 2))
                              ~style:st left_s)
-                    | `Writer (w : Wire_knowledge.librarian_writer_row) ->
+                    | `Writer (w : Wire_world_memory.librarian_writer_row) ->
                         let is_active =
                           Option.equal String.equal k.memory_diff_keeper
                             (Some w.keeper)
@@ -3233,14 +3233,14 @@ let draw_world_and_librarian ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                         let g, tone, lbl = writer_state_display ~lang w.state in
                         let snap_s =
                           match w.snapshot_file with
-                          | Some (Wire_knowledge.Snapshot_file_present { sha; _ })
+                          | Some (Wire_world_memory.Snapshot_file_present { sha; _ })
                             ->
                               let short =
                                 if String.length sha > 8 then String.sub sha 0 8
                                 else sha
                               in
                               " · snap:" ^ short
-                          | Some (Wire_knowledge.Snapshot_file_fault f) ->
+                          | Some (Wire_world_memory.Snapshot_file_fault f) ->
                               " · snap:" ^ f
                           | None -> ""
                         in
@@ -3274,7 +3274,7 @@ let draw_world_and_librarian ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                   end)
                 (Store_scroll.drop start_s scope_entries |> H.safe_take max_w);
               List.concat_map
-                (fun (w : Wire_knowledge.librarian_writer_row) ->
+                (fun (w : Wire_world_memory.librarian_writer_row) ->
                   w.available_act_tokens)
                 keepers
               |> unique_strings
@@ -3282,16 +3282,16 @@ let draw_world_and_librarian ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
         let keeper_diff_tokens =
           match Observed.to_option (Knowledge_store.current_memory_diff k) with
           | None -> []
-          | Some { body = Wire_knowledge.World_diff _; _ } -> []
-          | Some { body = Wire_knowledge.Keeper_diff { writer_status; _ }; _ } -> (
+          | Some { body = Wire_memory_diff.World_diff _; _ } -> []
+          | Some { body = Wire_memory_diff.Keeper_diff { writer_status; _ }; _ } -> (
               match writer_status with
               | Some
-                  (Wire_knowledge.Keeper_writer_active
+                  (Wire_memory_diff.Keeper_writer_active
                      { state = _; available_act_tokens; snapshot_file = _ }) ->
                   available_act_tokens
               | Some
-                  ( Wire_knowledge.Keeper_writer_none_in_process
-                  | Wire_knowledge.Keeper_writer_none )
+                  ( Wire_memory_diff.Keeper_writer_none_in_process
+                  | Wire_memory_diff.Keeper_writer_none )
               | None ->
                   [])
         in
@@ -3347,23 +3347,23 @@ let draw_world_and_librarian ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
          | Some (kp, ans) when !y < bottom ->
              let tone, summary =
                match ans with
-               | Wire_knowledge.Memory_act_done st ->
+               | Wire_world_memory.Memory_act_done st ->
                    let _, t, l = writer_state_display ~lang st in
                    (t, Printf.sprintf "%s -> %s" kp (Say.resolve lang l))
-               | Wire_knowledge.Memory_act_refused { code; detail } ->
+               | Wire_world_memory.Memory_act_refused { code; detail } ->
                    let d = match detail with Some s -> " · " ^ s | None -> "" in
                    ( Theme.Status_attention
                    , Say.resolve lang
                        (Say.make
                           ~ko:(Printf.sprintf "%s 거부됨: %s%s" kp code d)
                           ~en:(Printf.sprintf "%s refused: %s%s" kp code d)) )
-               | Wire_knowledge.Memory_act_invalid msg ->
+               | Wire_world_memory.Memory_act_invalid msg ->
                    ( Theme.Status_critical
                    , Say.resolve lang
                        (Say.make
                           ~ko:(Printf.sprintf "%s 형식 오류: %s" kp msg)
                           ~en:(Printf.sprintf "%s invalid: %s" kp msg)) )
-               | Wire_knowledge.Memory_act_no_writer ->
+               | Wire_world_memory.Memory_act_no_writer ->
                    ( Theme.Status_historical
                    , Say.resolve lang
                        (Say.make

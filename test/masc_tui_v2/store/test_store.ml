@@ -2379,7 +2379,7 @@ let test_verifier_regressions () =
 
   (* P1-5: Live server routes + Goal confirmation strip dives instead of fabricating *)
   Alcotest.(check string) "Get_artifacts path"
-    Masc_tui_protocol.Wire_knowledge.published_artifacts_path
+    Masc_tui_protocol.Wire_artifacts.published_artifacts_path
     (Cmd.get_request_path (Cmd.Get_artifacts { generation = 0 }));
   Alcotest.(check string) "Post_gate_resolution path"
     "/api/v1/dashboard/gate/resolve"
@@ -3010,9 +3010,9 @@ let test_round2_store_regressions () =
         String.equal k name
     | _ -> false
   in
-  let alpha_mem_diff : Wire_knowledge.memory_diff =
+  let alpha_mem_diff : Wire_memory_diff.memory_diff =
     {
-      scope = Wire_knowledge.Scope_keeper "alpha";
+      scope = Wire_memory_diff.Scope_keeper "alpha";
       range =
         {
           window = Some "24h";
@@ -3032,7 +3032,7 @@ let test_round2_store_regressions () =
           unreadable_event_lines = 0;
         };
       body =
-        Wire_knowledge.Keeper_diff
+        Wire_memory_diff.Keeper_diff
           {
             counts =
               {
@@ -3102,7 +3102,7 @@ let test_round2_store_regressions () =
                    Ok
                      {
                        alpha_mem_diff with
-                       scope = Wire_knowledge.Scope_keeper "beta";
+                       scope = Wire_memory_diff.Scope_keeper "beta";
                      };
                };
          })
@@ -5061,13 +5061,13 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
              {
                req =
                  Cmd.Post_memory_act
-                   { keeper = "alpha"; act = Wire_knowledge.Act_resume };
+                   { keeper = "alpha"; act = Wire_world_memory.Act_resume };
                _;
              } ->
              true
          | _ -> false)
        cmds_mact);
-  let wiki_page : Wire_knowledge.wiki_page_detail =
+  let wiki_page : Wire_wiki.wiki_page_detail =
     {
       page = "guide";
       slug = "guide";
@@ -5076,7 +5076,7 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
         {
           title = "Guide";
           summary = "Summary";
-          source = Wire_knowledge.Source_observation;
+          source = Wire_wiki.Source_observation;
           author = "alpha";
           created = "2026-11-20";
           updated = "2026-11-22";
@@ -5092,7 +5092,7 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
     }
   in
   let m_wiki =
-    let summary : Wire_knowledge.wiki_page_summary =
+    let summary : Wire_wiki.wiki_page_summary =
       {
         slug = wiki_page.slug;
         file = wiki_page.file;
@@ -5111,7 +5111,7 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
         sha256 = wiki_page.sha256;
       }
     in
-    let idx : Wire_knowledge.wiki_index =
+    let idx : Wire_wiki.wiki_index =
       {
         pages_total = 1;
         pages = [ summary ];
@@ -5171,8 +5171,8 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
      && Option.is_none m_wedit_done.nav.overlay);
   (* The PUT answer names the revision written but no page, so the stored
      page is stale and the Wiki dive reads it again. *)
-  let saved : Wire_knowledge.wiki_put_result =
-    { action = Wire_knowledge.Wiki_page_updated; revision = 4; warnings = [] }
+  let saved : Wire_wiki.wiki_put_result =
+    { action = Wire_wiki.Wiki_page_updated; revision = 4; warnings = [] }
   in
   let m_wsaved, cmds_wsaved =
     Update.step ~now:t1 m_wedit_done
@@ -5280,13 +5280,13 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
   Alcotest.(check bool) "reply after fetch error does not surprise-open modal"
     true (Option.is_none m_werr_later.inline_modal);
   (* Wiki tab (not dive) also auto-opens on first load when [e] is pressed. *)
-  let wiki_summary : Wire_knowledge.wiki_page_summary =
+  let wiki_summary : Wire_wiki.wiki_page_summary =
     {
       slug = "guide";
       file = "guide.md";
       title = "Guide";
       summary = "Operator guide";
-      source = Wire_knowledge.Source_observation;
+      source = Wire_wiki.Source_observation;
       author = "operator";
       created = "2026-11-24T00:00:00Z";
       updated = "2026-11-24T00:00:00Z";
@@ -5299,7 +5299,7 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
       sha256 = "sha-w4";
     }
   in
-  let wiki_idx : Wire_knowledge.wiki_index =
+  let wiki_idx : Wire_wiki.wiki_index =
     {
       pages_total = 1;
       pages = [ wiki_summary ];
@@ -5684,7 +5684,7 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
          | _ -> false)
        cmds_copy_fresh);
   (* P2-7b: Media_viewer [y] copies raw body (or fetches & copies), [H] copies SHA256 *)
-  let art1 : Wire_knowledge.artifact_entry =
+  let art1 : Wire_artifacts.artifact_entry =
     {
       id = "artifact-0123456789abcdef0123456789abcdef";
       revision = 1;
@@ -5720,7 +5720,7 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
          | Cmd.Copy_clipboard "deadbeef0123456789" -> true
          | _ -> false)
        cmds_mv_h);
-  let art1_detail : Wire_knowledge.published_artifact_detail =
+  let art1_detail : Wire_artifacts.published_artifact_detail =
     {
       artifact = art1;
       content = "<!doctype html><h1>Full Report</h1>";
@@ -6183,15 +6183,15 @@ let test_company_cache_hit_uses_paired_tokens () =
     None (Runtime_store.cache_hit_pct_of_spend_rows [ one; two ])
 
 let test_nav_fix4_knowledge_board_chains_and_wiki_clusters () =
-  let mk_post ?chain id title ts : Wire_knowledge.board_post =
+  let mk_post ?chain id title ts : Wire_board.board_post =
     {
       id;
       title;
       body = "body " ^ id;
       author = "alpha-1";
       hearth = Some "ops";
-      post_kind = Some Wire_knowledge.Human_post;
-      visibility = Some Wire_knowledge.Vis_public;
+      post_kind = Some Wire_board.Human_post;
+      visibility = Some Wire_board.Vis_public;
       created_at_unix = ts;
       updated_at_unix = None;
       score = 1;
@@ -6215,11 +6215,11 @@ let test_nav_fix4_knowledge_board_chains_and_wiki_clusters () =
       mk_post ~chain:"root-c" "c-2" "Chain C child" 190.0;
     ]
   in
-  let feed : Wire_knowledge.board_feed =
+  let feed : Wire_board.board_feed =
     { posts; count = List.length posts; sort_by = "recent"; signal_only = true }
   in
   let k0 = Knowledge_store.apply_board ~observed_at:t0 feed Knowledge_store.empty in
-  let post_ids ks = List.map (fun (p : Wire_knowledge.board_post) -> p.id) ks in
+  let post_ids ks = List.map (fun (p : Wire_board.board_post) -> p.id) ks in
   Alcotest.(check (list string))
     "collapsed board_display_posts shows leads + singletons only"
     [ "a-1"; "b-1"; "c-1" ]
@@ -6227,7 +6227,7 @@ let test_nav_fix4_knowledge_board_chains_and_wiki_clusters () =
   let k1 = Knowledge_store.move_selection ~delta:1 k0 in
   Alcotest.(check (option string))
     "Down on collapsed board steps a-1 -> b-1" (Some "b-1")
-    (Option.map (fun (p : Wire_knowledge.board_post) -> p.id)
+    (Option.map (fun (p : Wire_board.board_post) -> p.id)
        (Knowledge_store.selected_post k1));
   let space_chain_root k =
     match Knowledge_store.board_space_effect k with
@@ -6248,7 +6248,7 @@ let test_nav_fix4_knowledge_board_chains_and_wiki_clusters () =
     (post_ids (Knowledge_store.board_display_posts k_exp));
   Alcotest.(check (option string))
     "expanding chain preserves selected post b-1" (Some "b-1")
-    (Option.map (fun (p : Wire_knowledge.board_post) -> p.id)
+    (Option.map (fun (p : Wire_board.board_post) -> p.id)
        (Knowledge_store.selected_post k_exp));
   Alcotest.(check int) "selected_index synced to 3 after expand" 3
     k_exp.selected_index;
@@ -6256,28 +6256,28 @@ let test_nav_fix4_knowledge_board_chains_and_wiki_clusters () =
   let k_a2 = Knowledge_store.move_selection ~delta:(-2) k_exp in
   Alcotest.(check (option string))
     "Up twice lands on a-2" (Some "a-2")
-    (Option.map (fun (p : Wire_knowledge.board_post) -> p.id)
+    (Option.map (fun (p : Wire_board.board_post) -> p.id)
        (Knowledge_store.selected_post k_a2));
   let k_col = Knowledge_store.toggle_succession_chain ~root_id:"root-a" k_a2 in
   Alcotest.(check (option string))
     "collapsing active chain snaps selection to lead a-1" (Some "a-1")
-    (Option.map (fun (p : Wire_knowledge.board_post) -> p.id)
+    (Option.map (fun (p : Wire_board.board_post) -> p.id)
        (Knowledge_store.selected_post k_col));
   Alcotest.(check int) "selected_index synced to 0 after collapse" 0
     k_col.selected_index;
   let k_next = Knowledge_store.move_selection ~delta:1 k_col in
   Alcotest.(check (option string))
     "Down after collapse advances cleanly to b-1" (Some "b-1")
-    (Option.map (fun (p : Wire_knowledge.board_post) -> p.id)
+    (Option.map (fun (p : Wire_board.board_post) -> p.id)
        (Knowledge_store.selected_post k_next));
   (* Wiki topic clustering (language-neutral string option topic key) *)
-  let mk_wiki slug tags : Wire_knowledge.wiki_page_summary =
+  let mk_wiki slug tags : Wire_wiki.wiki_page_summary =
     {
       slug;
       file = slug ^ ".md";
       title = "Title " ^ slug;
       summary = "Summary " ^ slug;
-      source = Wire_knowledge.Source_research;
+      source = Wire_wiki.Source_research;
       author = "alpha-1";
       created = "2026-11-01";
       updated = "2026-11-22";
@@ -6290,7 +6290,7 @@ let test_nav_fix4_knowledge_board_chains_and_wiki_clusters () =
       sha256 = "sha-" ^ slug;
     }
   in
-  let empty_lint : Wire_knowledge.wiki_index_lint =
+  let empty_lint : Wire_wiki.wiki_index_lint =
     {
       counts =
         {
@@ -6322,7 +6322,7 @@ let test_nav_fix4_knowledge_board_chains_and_wiki_clusters () =
       mk_wiki "page-ops-2" [ "ops" ];
     ]
   in
-  let idx : Wire_knowledge.wiki_index =
+  let idx : Wire_wiki.wiki_index =
     {
       pages_total = 4;
       pages = wiki_pages;
@@ -6341,7 +6341,7 @@ let test_nav_fix4_knowledge_board_chains_and_wiki_clusters () =
   in
   let disp_slugs =
     Knowledge_store.wiki_display_pages kw0
-    |> List.map (fun (p : Wire_knowledge.wiki_page_summary) -> p.slug)
+    |> List.map (fun (p : Wire_wiki.wiki_page_summary) -> p.slug)
   in
   Alcotest.(check (list string))
     "wiki_display_pages matches flattened cluster order"
@@ -6350,7 +6350,7 @@ let test_nav_fix4_knowledge_board_chains_and_wiki_clusters () =
   let kw1 = Knowledge_store.move_selection ~delta:3 kw0 in
   Alcotest.(check (option string))
     "selected_wiki_page after 3 Down steps is page-arch-1" (Some "page-arch-1")
-    (Option.map (fun (p : Wire_knowledge.wiki_page_summary) -> p.slug)
+    (Option.map (fun (p : Wire_wiki.wiki_page_summary) -> p.slug)
        (Knowledge_store.selected_wiki_page kw1));
   (* Re-applying wiki index with reordered pages preserves slug page-arch-1 *)
   let kw_re =
@@ -6360,7 +6360,7 @@ let test_nav_fix4_knowledge_board_chains_and_wiki_clusters () =
   in
   Alcotest.(check (option string))
     "apply_wiki_index preserves selected slug across refresh" (Some "page-arch-1")
-    (Option.map (fun (p : Wire_knowledge.wiki_page_summary) -> p.slug)
+    (Option.map (fun (p : Wire_wiki.wiki_page_summary) -> p.slug)
        (Knowledge_store.selected_wiki_page kw_re))
 
 let test_nav_fix5_keeper_chat_scroll_direction_and_home_bound () =
@@ -6743,7 +6743,7 @@ let test_nav_fix6_work_inbox_filter_and_split_pane_clamping () =
 
   (* Knowledge_memory: 4 conflicts on pane 0, 1 diff entry on pane 1 *)
   let conflicts4 =
-    List.init 4 (fun i : Wire_knowledge.memory_conflict ->
+    List.init 4 (fun i : Wire_world_memory.memory_conflict ->
         {
           conflict_id = Printf.sprintf "cf-%d" i;
           description = "Conflict";
@@ -6751,9 +6751,9 @@ let test_nav_fix6_work_inbox_filter_and_split_pane_clamping () =
           competing_claims = [];
         })
   in
-  let world_mem : Wire_knowledge.world_memory =
+  let world_mem : Wire_world_memory.world_memory =
     {
-      ledger_state = Wire_knowledge.World_ledger_available;
+      ledger_state = Wire_world_memory.World_ledger_available;
       ledger_sha256 = None;
       claims_count = 0;
       facts_count = 0;
@@ -6763,16 +6763,16 @@ let test_nav_fix6_work_inbox_filter_and_split_pane_clamping () =
       active_conflicts = conflicts4;
       briefing =
         {
-          status = Wire_knowledge.Briefing_current;
+          status = Wire_world_memory.Briefing_current;
           text = None;
           source_ids_count = 0;
         };
-      librarian_writers = Wire_knowledge.Writers_none_in_process;
+      librarian_writers = Wire_world_memory.Writers_none_in_process;
     }
   in
-  let diff1 : Wire_knowledge.memory_diff =
+  let diff1 : Wire_memory_diff.memory_diff =
     {
-      scope = Wire_knowledge.Scope_world;
+      scope = Wire_memory_diff.Scope_world;
       range =
         {
           window = Some "24h";
@@ -6792,7 +6792,7 @@ let test_nav_fix6_work_inbox_filter_and_split_pane_clamping () =
           unreadable_event_lines = 0;
         };
       body =
-        Wire_knowledge.Keeper_diff
+        Wire_memory_diff.Keeper_diff
           {
             counts =
               {
@@ -6818,7 +6818,7 @@ let test_nav_fix6_work_inbox_filter_and_split_pane_clamping () =
                   text = "One diff entry";
                   first_seen_unix = 100.0;
                   last_seen_unix = None;
-                  retrieval = Some { retrieval_count = 1; last_retrieved_at_unix = None; heat = Wire_knowledge.Heat_hot };
+                  retrieval = Some { retrieval_count = 1; last_retrieved_at_unix = None; heat = Wire_memory_diff.Heat_hot };
                 };
               ];
             updated = [];
@@ -6902,15 +6902,15 @@ let test_nav_fix7_symmetric_viewport_scrolling_all_stores () =
     w_up_edge.scroll_offset;
 
   (* 3. Knowledge_store *)
-  let mk_post i : Wire_knowledge.board_post =
+  let mk_post i : Wire_board.board_post =
     {
       id = Printf.sprintf "p-%02d" i;
       title = "Post";
       body = "Body";
       author = "alpha-1";
       hearth = None;
-      post_kind = Some Wire_knowledge.Human_post;
-      visibility = Some Wire_knowledge.Vis_public;
+      post_kind = Some Wire_board.Human_post;
+      visibility = Some Wire_board.Vis_public;
       created_at_unix = float_of_int (1000 - i);
       updated_at_unix = None;
       score = 0;
@@ -7904,7 +7904,7 @@ let test_p2_grouped_top_header_row0_restoration () =
     rt_home.scroll_offset;
 
   (* 3. Knowledge_store Wiki clusters *)
-  let empty_lint : Wire_knowledge.wiki_index_lint =
+  let empty_lint : Wire_wiki.wiki_index_lint =
     {
       counts =
         {
@@ -7929,13 +7929,13 @@ let test_p2_grouped_top_header_row0_restoration () =
     }
   in
   let wiki12 =
-    List.init 12 (fun i : Wire_knowledge.wiki_page_summary ->
+    List.init 12 (fun i : Wire_wiki.wiki_page_summary ->
         {
           slug = Printf.sprintf "page-%02d" i;
           file = Printf.sprintf "page-%02d.md" i;
           title = Printf.sprintf "Page %02d" i;
           summary = "s";
-          source = Wire_knowledge.Source_research;
+          source = Wire_wiki.Source_research;
           author = "alpha-1";
           created = "2026-11-01";
           updated = "2026-11-22";
@@ -7980,15 +7980,15 @@ let test_p2_grouped_top_header_row0_restoration () =
     kw_home.scroll_offset;
 
   (* 4. Knowledge_store Board with expanded first succession chain *)
-  let mk_bpost ?chain_root ?depth i : Wire_knowledge.board_post =
+  let mk_bpost ?chain_root ?depth i : Wire_board.board_post =
     {
       id = Printf.sprintf "bp-%02d" i;
       title = Printf.sprintf "Post %02d" i;
       body = "Body";
       author = "alpha-1";
       hearth = None;
-      post_kind = Some Wire_knowledge.Human_post;
-      visibility = Some Wire_knowledge.Vis_public;
+      post_kind = Some Wire_board.Human_post;
+      visibility = Some Wire_board.Vis_public;
       created_at_unix = float_of_int (2000 - i);
       updated_at_unix = None;
       score = 0;
@@ -9229,9 +9229,9 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
   in
   let has_path p paths = List.exists (String.equal p) paths in
   (* 1. Fix 3 -> 기억 dead set_memory_diff_keeper bug: selecting writer in pane 0 scopes + fetches all 5 endpoints *)
-  let wm : Wire_knowledge.world_memory =
+  let wm : Wire_world_memory.world_memory =
     {
-      ledger_state = Wire_knowledge.World_ledger_available;
+      ledger_state = Wire_world_memory.World_ledger_available;
       ledger_sha256 = Some "sha-wm";
       claims_count = 3;
       facts_count = 10;
@@ -9241,12 +9241,12 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
       active_conflicts = [];
       briefing =
         {
-          status = Wire_knowledge.Briefing_current;
+          status = Wire_world_memory.Briefing_current;
           text = Some "world ok";
           source_ids_count = 1;
         };
       librarian_writers =
-        Wire_knowledge.Writers_running
+        Wire_world_memory.Writers_running
           {
             error_count = 0;
             warn_count = 0;
@@ -9254,13 +9254,13 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
               [
                 {
                   keeper = "alpha";
-                  state = Wire_knowledge.Writer_idle;
+                  state = Wire_world_memory.Writer_idle;
                   available_act_tokens = [];
                   snapshot_file = None;
                 };
                 {
                   keeper = "beta";
-                  state = Wire_knowledge.Writer_open;
+                  state = Wire_world_memory.Writer_open;
                   available_act_tokens = [ "resume" ];
                   snapshot_file = None;
                 };
@@ -9313,29 +9313,29 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
     m_enter_pane.knowledge.memory_diff_keeper;
 
   (* 2. Populate activity + facts + health; verify PR 2 selected_activity_event hook, modes, sort, and reading *)
-  let ev1 : Wire_knowledge.memory_activity_event =
+  let ev1 : Wire_keeper_memory.memory_activity_event =
     {
       identity = "ev-1";
       recorded_at_unix = 1795252001.0;
       revision = 4;
-      kind = Wire_knowledge.Activity_created;
+      kind = Wire_keeper_memory.Activity_created;
       before = [];
       after = [ { memory_id = "m-1"; claim = Some "First claim" } ];
       reason = None;
     }
   in
-  let ev2 : Wire_knowledge.memory_activity_event =
+  let ev2 : Wire_keeper_memory.memory_activity_event =
     {
       identity = "ev-2";
       recorded_at_unix = 1795252002.0;
       revision = 5;
-      kind = Wire_knowledge.Activity_revised;
+      kind = Wire_keeper_memory.Activity_revised;
       before = [ { memory_id = "m-1"; claim = Some "First claim" } ];
       after = [ { memory_id = "m-2"; claim = Some "Revised claim" } ];
       reason = Some "Updated after test";
     }
   in
-  let act_data : Wire_knowledge.keeper_memory_activity =
+  let act_data : Wire_keeper_memory.keeper_memory_activity =
     {
       keeper = "alpha";
       limit = 50;
@@ -9345,33 +9345,33 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
       notes = [];
     }
   in
-  let f_recent_low : Wire_knowledge.keeper_ordinary_fact =
+  let f_recent_low : Wire_keeper_memory.keeper_ordinary_fact =
     {
       memory_id = "f-rec";
       claim = "Recent but unretrieved";
-      category = Wire_knowledge.Cat_fact;
-      origin = Wire_knowledge.Origin_authored;
-      basis = Wire_knowledge.Basis_observed;
+      category = Wire_keeper_memory.Cat_fact;
+      origin = Wire_keeper_memory.Origin_authored;
+      basis = Wire_keeper_memory.Basis_observed;
       first_seen_unix = 1795251000.0;
       last_seen_unix = 1795252000.0;
       merged_from = [];
-      events = { retrieval = Wire_knowledge.Never_retrieved; search_turns = []; retracted_count = 0; revised_from = [] };
+      events = { retrieval = Wire_keeper_memory.Never_retrieved; search_turns = []; retracted_count = 0; revised_from = [] };
     }
   in
-  let f_older_hot : Wire_knowledge.keeper_ordinary_fact =
+  let f_older_hot : Wire_keeper_memory.keeper_ordinary_fact =
     {
       memory_id = "f-hot";
       claim = "Older but retrieved 9x";
-      category = Wire_knowledge.Cat_lesson;
-      origin = Wire_knowledge.Origin_authored;
-      basis = Wire_knowledge.Basis_observed;
+      category = Wire_keeper_memory.Cat_lesson;
+      origin = Wire_keeper_memory.Origin_authored;
+      basis = Wire_keeper_memory.Basis_observed;
       first_seen_unix = 1795200000.0;
       last_seen_unix = 1795210000.0;
       merged_from = [];
       events =
         {
           retrieval =
-            Wire_knowledge.Retrieved
+            Wire_keeper_memory.Retrieved
               { count = 9; distinct_days = 4; last_at_unix = 1795251900.0 };
           search_turns = [];
           retracted_count = 0;
@@ -9379,11 +9379,11 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
         };
     }
   in
-  let facts_data : Wire_knowledge.keeper_memory_facts =
+  let facts_data : Wire_keeper_memory.keeper_memory_facts =
     {
       keeper = "alpha";
       ordinary =
-        Wire_knowledge.Memory_store_present
+        Wire_keeper_memory.Memory_store_present
           {
             revision = 5;
             snapshot_sha256 = "sha5";
@@ -9391,7 +9391,7 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
             facts = [ f_recent_low; f_older_hot ];
             support_invalidations = [];
           };
-      source_bound = Wire_knowledge.Memory_store_absent;
+      source_bound = Wire_keeper_memory.Memory_store_absent;
       events_unreadable_lines = 0;
       search_history = None;
       events_read_error = None;
@@ -9426,14 +9426,14 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
   let entries = List.init 11 (fun i -> capture (11 - i) (if i = 0 then Some ["f-hot"] else None)) in
   let index : Wire_keeper_context.prompt_capture_index =
     {pci_keeper = "alpha"; pci_skipped_rows = 0; pci_entries = entries} in
-  let searched trace turn count : Wire_knowledge.memory_search_turn =
+  let searched trace turn count : Wire_keeper_memory.memory_search_turn =
     {search_turn_ref = Ids.Turn_ref.make ~trace_id:trace ~absolute_turn:turn;
      search_recorded_at = Float.of_int turn; search_count = count} in
   let fact = { f_older_hot with events = { f_older_hot.events with search_turns =
     [searched "other" 11 8; searched "trace" 6 2; searched "trace" 1 1] } } in
   let scoped = {facts_data with search_history = Some Search_available; ordinary =
     (match facts_data.ordinary with
-     | Wire_knowledge.Memory_store_present s -> Memory_store_present {s with facts = [f_recent_low; fact]}
+     | Wire_keeper_memory.Memory_store_present s -> Memory_store_present {s with facts = [f_recent_low; fact]}
      | _ -> Alcotest.fail "missing ordinary test store")} in
   let accepted model reply = fst (Update.step ~now:t0 model
     (Msg.Http_reply { epoch = model.epoch; reply })) in
@@ -9466,7 +9466,7 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
      | _ -> false);
   let remaining = {scoped with ordinary =
     (match scoped.ordinary with
-     | Wire_knowledge.Memory_store_present store -> Memory_store_present {store with facts = [fact]}
+     | Wire_keeper_memory.Memory_store_present store -> Memory_store_present {store with facts = [fact]}
      | _ -> Alcotest.fail "missing ordinary store")} in
   let removed = accepted m_scene (Msg.Reply_keeper_memory_facts {keeper = "alpha"; result = Ok remaining}) in
   let fallback, _ = enter removed in
@@ -9511,10 +9511,10 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
   let wide, _ = Update.step ~now:t0 wide
     (Msg.Key_event { Keymap.Input.key = Keymap.Input.Enter; mods = Keymap.Input.no_mods }) in
   Alcotest.(check int) "100-capture window includes historical search" 3 (List.length (turns wide));
-  let change seq id who text : Wire_knowledge.world_change_entry =
+  let change seq id who text : Wire_memory_diff.world_change_entry =
     {seq; batch_id = "batch"; fact_id = id; claim_id = Some id; author_keeper = Some who;
      recorded_at = "2026-12-04T10:00:00Z"; claim_text = Some text; summary = text; payload = `Null} in
-  let published : Wire_knowledge.memory_diff =
+  let published : Wire_memory_diff.memory_diff =
     { scope = Scope_world;
       range = {window = Some "24h"; from_rev = None; to_rev = None; end_total = None; from_unix = None; to_unix = None};
       retrieval_heat = None;
@@ -9533,7 +9533,7 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
     ["withdrawn",1,1] (world_claims (Knowledge_store.cycle_world_order world));
   let support kind = `Assoc ["kind", `String kind] in
   let joined = {(change 6 "X" "alpha" "Supported claim") with payload = support "claim_joined"} in
-  let shrank : Wire_knowledge.world_updated_entry =
+  let shrank : Wire_memory_diff.world_updated_entry =
     {seq = 7; fact_id = "legacy-X"; claim_id = Some "X"; author_keeper = Some "beta"; summary = "Fewer supporters";
      recorded_at = "2026-12-04T12:00:00Z"; before_text = None; claim_text = Some "Supported claim";
      before = `Null; after = support "claim_shrank"} in
@@ -9545,7 +9545,7 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
     (Observed.known ~observed_at:t0 support_diff) world |> Knowledge_store.cycle_world_order in
   Alcotest.(check (list (triple string int int))) "support gain and loss rank the same claim from recorded evidence"
     ["Supported claim",2,2; "withdrawn",1,1] (world_claims supported);
-  let current id supporters : Wire_knowledge.world_claim = {claim_id = id; claim = "current " ^ id; stage = "canonical";
+  let current id supporters : Wire_world_memory.world_claim = {claim_id = id; claim = "current " ^ id; stage = "canonical";
     supporting_keepers = supporters; support_count = List.length supporters;
     category = "uncategorized"; scope = "unreported"} in
   let participants = Knowledge_store.apply_world_memory ~observed_at:t0
@@ -9559,12 +9559,12 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
 
   Alcotest.(check (option string)) "selected_activity_event initially ev-1"
     (Some "ev-1")
-    (Option.map (fun (e : Wire_knowledge.memory_activity_event) -> e.identity)
+    (Option.map (fun (e : Wire_keeper_memory.memory_activity_event) -> e.identity)
        (Knowledge_store.selected_activity_event m_loaded.knowledge));
   let m_ev2, _ = Update.step ~now:t0 m_loaded (Msg.Key_event (char_key "j")) in
   Alcotest.(check (option string)) "selected_activity_event moves to ev-2"
     (Some "ev-2")
-    (Option.map (fun (e : Wire_knowledge.memory_activity_event) -> e.identity)
+    (Option.map (fun (e : Wire_keeper_memory.memory_activity_event) -> e.identity)
        (Knowledge_store.selected_activity_event m_ev2.knowledge));
   (* Enter opens full reading without opening an inspector; Esc closes reading *)
   let m_read, _ =
@@ -9856,9 +9856,9 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
   Alcotest.(check bool) "returning to cached alpha does not needlessly refetch facts" false
     (has_path "/api/v1/keepers/alpha/memory-facts" alpha_refetch_paths);
   (* World scope ignores stale keeper diff & returns None for selected_activity_event *)
-  let keeper_diff : Wire_knowledge.memory_diff =
+  let keeper_diff : Wire_memory_diff.memory_diff =
     {
-      scope = Wire_knowledge.Scope_keeper "alpha";
+      scope = Wire_memory_diff.Scope_keeper "alpha";
       range =
         {
           window = Some "24h";
@@ -9878,7 +9878,7 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
           unreadable_event_lines = 0;
         };
       body =
-        Wire_knowledge.Keeper_diff
+        Wire_memory_diff.Keeper_diff
           {
             counts =
               {
@@ -9904,7 +9904,7 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
                   text = "Alpha diff entry";
                   first_seen_unix = 1795252000.0;
                   last_seen_unix = Some 1795252000.0;
-                  retrieval = Some { retrieval_count = 1; last_retrieved_at_unix = Some 1795252000.0; heat = Wire_knowledge.Heat_hot };
+                  retrieval = Some { retrieval_count = 1; last_retrieved_at_unix = Some 1795252000.0; heat = Wire_memory_diff.Heat_hot };
                 };
               ];
             updated = [];
@@ -10055,9 +10055,9 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
 
   (* 9b. Pinned Window_revs Down moves the cursor over the pinned slot, keeps
      the pinned window and keeper, and Enter then opens the second item. *)
-  let keeper_diff_two : Wire_knowledge.memory_diff =
+  let keeper_diff_two : Wire_memory_diff.memory_diff =
     {
-      scope = Wire_knowledge.Scope_keeper "alpha";
+      scope = Wire_memory_diff.Scope_keeper "alpha";
       range =
         {
           window = Some "24h";
@@ -10077,7 +10077,7 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
           unreadable_event_lines = 0;
         };
       body =
-        Wire_knowledge.Keeper_diff
+        Wire_memory_diff.Keeper_diff
           {
             counts =
               {
@@ -10103,7 +10103,7 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
                   text = "Alpha diff entry";
                   first_seen_unix = 1795252000.0;
                   last_seen_unix = Some 1795252000.0;
-                  retrieval = Some { retrieval_count = 1; last_retrieved_at_unix = Some 1795252000.0; heat = Wire_knowledge.Heat_hot };
+                  retrieval = Some { retrieval_count = 1; last_retrieved_at_unix = Some 1795252000.0; heat = Wire_memory_diff.Heat_hot };
                 };
                 {
                   event_order = None;
@@ -10114,7 +10114,7 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
                   text = "Alpha second diff entry";
                   first_seen_unix = 1795252100.0;
                   last_seen_unix = Some 1795252100.0;
-                  retrieval = Some { retrieval_count = 1; last_retrieved_at_unix = Some 1795252100.0; heat = Wire_knowledge.Heat_hot };
+                  retrieval = Some { retrieval_count = 1; last_retrieved_at_unix = Some 1795252100.0; heat = Wire_memory_diff.Heat_hot };
                 };
               ];
             updated = [];
@@ -11075,13 +11075,13 @@ let test_sandbox_navigation_waits_for_exact_keeper () =
    does. *)
 let test_wiki_artifact_embed_reads_the_artifact_list () =
   let artifact_id = "artifact-0123456789abcdef0123456789abcdef" in
-  let summary : Wire_knowledge.wiki_page_summary =
+  let summary : Wire_wiki.wiki_page_summary =
     {
       slug = "guide";
       file = "guide.md";
       title = "Guide";
       summary = "Summary";
-      source = Wire_knowledge.Source_observation;
+      source = Wire_wiki.Source_observation;
       author = "alpha";
       created = "2026-11-20";
       updated = "2026-11-22";
@@ -11094,7 +11094,7 @@ let test_wiki_artifact_embed_reads_the_artifact_list () =
       sha256 = "sha-w3";
     }
   in
-  let index : Wire_knowledge.wiki_index =
+  let index : Wire_wiki.wiki_index =
     {
       pages_total = 1;
       pages = [ summary ];
@@ -11123,15 +11123,15 @@ let test_wiki_artifact_embed_reads_the_artifact_list () =
         };
     }
   in
-  let artifact_embed ?(exists = Some true) label : Wire_knowledge.wiki_embed =
+  let artifact_embed ?(exists = Some true) label : Wire_wiki.wiki_embed =
     {
-      target = Wire_knowledge.Embed_artifact { id = artifact_id; exists };
+      target = Wire_wiki.Embed_artifact { id = artifact_id; exists };
       label;
-      syntax = Wire_knowledge.Embed_obsidian;
+      syntax = Wire_wiki.Embed_obsidian;
       raw = "![[artifact:" ^ artifact_id ^ "]]";
     }
   in
-  let detail embeds : Wire_knowledge.wiki_page_detail =
+  let detail embeds : Wire_wiki.wiki_page_detail =
     {
       page = "guide";
       slug = "guide";
@@ -11140,7 +11140,7 @@ let test_wiki_artifact_embed_reads_the_artifact_list () =
         {
           title = "Guide";
           summary = "Summary";
-          source = Wire_knowledge.Source_observation;
+          source = Wire_wiki.Source_observation;
           author = "alpha";
           created = "2026-11-20";
           updated = "2026-11-22";
@@ -11155,7 +11155,7 @@ let test_wiki_artifact_embed_reads_the_artifact_list () =
       lint_findings = [];
     }
   in
-  let entry : Wire_knowledge.artifact_entry =
+  let entry : Wire_artifacts.artifact_entry =
     {
       id = artifact_id;
       revision = 1;
@@ -11240,7 +11240,7 @@ let test_wiki_artifact_embed_reads_the_artifact_list () =
     (Some [ (entry.id, entry.title) ])
     (Observed.to_option member_listed.knowledge.artifacts
      |> Option.map
-          (List.map (fun (item : Wire_knowledge.artifact_entry) -> (item.id, item.title))));
+          (List.map (fun (item : Wire_artifacts.artifact_entry) -> (item.id, item.title))));
   let _, cmds_other = page_lands ~slug:"other" on_wiki_tab with_artifact in
   Alcotest.(check bool)
     "another page landing asks for neither the selected page nor the list" false
@@ -11294,13 +11294,13 @@ let test_wiki_artifact_embed_reads_the_artifact_list () =
 (* On a first visit to the Wiki tab the fetch list is built before the index
    lands, so it names no page. The index reply asks for the page it selects. *)
 let test_wiki_index_reply_requests_selected_page () =
-  let summary : Wire_knowledge.wiki_page_summary =
+  let summary : Wire_wiki.wiki_page_summary =
     {
       slug = "guide";
       file = "guide.md";
       title = "Guide";
       summary = "Summary";
-      source = Wire_knowledge.Source_observation;
+      source = Wire_wiki.Source_observation;
       author = "alpha";
       created = "2026-11-20";
       updated = "2026-11-22";
@@ -11313,7 +11313,7 @@ let test_wiki_index_reply_requests_selected_page () =
       sha256 = "sha-w3";
     }
   in
-  let lint : Wire_knowledge.wiki_index_lint =
+  let lint : Wire_wiki.wiki_index_lint =
     {
       counts =
         {
@@ -11337,14 +11337,14 @@ let test_wiki_index_reply_requests_selected_page () =
       duplicate_title_candidates = [];
     }
   in
-  let index : Wire_knowledge.wiki_index =
+  let index : Wire_wiki.wiki_index =
     {
       pages_total = 1;
       pages = [ summary ];
       lint;
     }
   in
-  let detail : Wire_knowledge.wiki_page_detail =
+  let detail : Wire_wiki.wiki_page_detail =
     {
       page = "guide";
       slug = "guide";
@@ -11353,7 +11353,7 @@ let test_wiki_index_reply_requests_selected_page () =
         {
           title = "Guide";
           summary = "Summary";
-          source = Wire_knowledge.Source_observation;
+          source = Wire_wiki.Source_observation;
           author = "alpha";
           created = "2026-11-20";
           updated = "2026-11-22";
@@ -12740,7 +12740,7 @@ let test_feature_wave1_store_and_polish_nits () =
   let has_cmd pred cmds = List.exists pred (Cmd.flatten cmds) in
 
   (* === Feature 1: Artifacts auto-detail fetch, stale guard, [y]/[H]/[e]/[o] === *)
-  let art_a : Wire_knowledge.artifact_entry =
+  let art_a : Wire_artifacts.artifact_entry =
     {
       id = "art-alpha";
       revision = 2;
@@ -12751,7 +12751,7 @@ let test_feature_wave1_store_and_polish_nits () =
       body = { sha256 = "sha-alpha-111"; bytes = 128; mime = "text/html" };
     }
   in
-  let art_b : Wire_knowledge.artifact_entry =
+  let art_b : Wire_artifacts.artifact_entry =
     {
       art_a with
       id = "art-beta";
@@ -12780,7 +12780,7 @@ let test_feature_wave1_store_and_polish_nits () =
          | _ -> false)
        cmds_move);
   (* A content digest can be shared by two publications. *)
-  let stale_detail : Wire_knowledge.published_artifact_detail =
+  let stale_detail : Wire_artifacts.published_artifact_detail =
     {
       artifact = art_a;
       content = "<h1>STALE ALPHA</h1>";
@@ -13330,7 +13330,7 @@ let test_feature_wave1_store_and_polish_nits () =
        cmds_tb_y);
 
   (* Item 6: Reply_artifact_detail Error on zoomed Knowledge > Artifacts marks detail failed *)
-  let sha_art : Wire_knowledge.artifact_entry =
+  let sha_art : Wire_artifacts.artifact_entry =
     {
       id = "artifact-aabbccdd11223344";
       revision = 1;
@@ -13439,7 +13439,7 @@ let test_pr54465_p2_fixes () =
   | _ -> Alcotest.fail "P2-1: expected ego-b browser_tabs slot to stay Absent");
 
   (* P2-2: Filtered-empty Knowledge > Artifacts emits 0 cmds on [y]/[o]/[e]/[H] *)
-  let art_a : Wire_knowledge.artifact_entry =
+  let art_a : Wire_artifacts.artifact_entry =
     {
       id = "art-existing";
       revision = 1;
@@ -13473,7 +13473,7 @@ let test_pr54465_p2_fixes () =
     [ "y"; "o"; "e"; "H" ];
 
   (* P2-3 & P3-1: Artifact detail failure is target-scoped and non-retryable skips refire *)
-  let art_b : Wire_knowledge.artifact_entry =
+  let art_b : Wire_artifacts.artifact_entry =
     {
       art_a with
       id = "art-other";
@@ -13538,7 +13538,7 @@ let test_pr54538_reply_artifacts_dive_target_and_p3_guards () =
   let t0 = Clock.Mono.of_ns 1_000_000_000L in
   let t1 = Clock.Mono.of_ns 2_000_000_000L in
   let has_cmd pred cmds = List.exists pred (Cmd.flatten cmds) in
-  let art_a : Wire_knowledge.artifact_entry =
+  let art_a : Wire_artifacts.artifact_entry =
     {
       id = "art-alpha";
       revision = 1;
@@ -13549,7 +13549,7 @@ let test_pr54538_reply_artifacts_dive_target_and_p3_guards () =
       body = { sha256 = "sha-alpha"; bytes = 64; mime = "text/html" };
     }
   in
-  let art_b : Wire_knowledge.artifact_entry =
+  let art_b : Wire_artifacts.artifact_entry =
     {
       art_a with
       id = "art-beta";
@@ -15783,7 +15783,7 @@ let test_24h_pulse_sparkline_and_sums_use_now_unix () =
     (scorecard_turns m2)
 
 let test_media_viewer_follows_artifact_dive_target () =
-  let art_list : Wire_knowledge.artifact_entry =
+  let art_list : Wire_artifacts.artifact_entry =
     {
       id = "artifact-list-001";
       revision = 1;
@@ -15794,7 +15794,7 @@ let test_media_viewer_follows_artifact_dive_target () =
       body = { sha256 = "sha-list-001"; bytes = 64; mime = "text/markdown" };
     }
   in
-  let art_dive : Wire_knowledge.artifact_entry =
+  let art_dive : Wire_artifacts.artifact_entry =
     {
       id = "artifact-dive-002";
       revision = 2;
@@ -15828,7 +15828,7 @@ let test_media_viewer_follows_artifact_dive_target () =
   Alcotest.(check (option string))
     "focused_artifact resolves selected Knowledge_artifacts entry"
     (Some art_dive.id)
-    (Option.map (fun (a : Wire_knowledge.artifact_entry) -> a.id)
+    (Option.map (fun (a : Wire_artifacts.artifact_entry) -> a.id)
        (Model.focused_artifact m0));
   let step_char ch m =
     Update.step ~now:t1 m
@@ -15873,7 +15873,7 @@ let test_media_viewer_follows_artifact_dive_target () =
       workspace_sha256 = None;
     }
   in
-  let dive_detail : Wire_knowledge.published_artifact_detail =
+  let dive_detail : Wire_artifacts.published_artifact_detail =
     {
       artifact = art_dive;
       content = "<h1>Dive</h1>";
@@ -15977,7 +15977,7 @@ let test_media_viewer_follows_artifact_dive_target () =
          | _ -> false)
        (Cmd.flatten cmds_withheld));
   (* Historical revision detail takes precedence over latest list metadata for [H] and [e]. *)
-  let art_hist : Wire_knowledge.artifact_entry =
+  let art_hist : Wire_artifacts.artifact_entry =
     {
       art_dive with
       revision = 1;
@@ -15985,7 +15985,7 @@ let test_media_viewer_follows_artifact_dive_target () =
       body = { art_dive.body with sha256 = "rev1-sha256-historical" };
     }
   in
-  let hist_detail : Wire_knowledge.published_artifact_detail =
+  let hist_detail : Wire_artifacts.published_artifact_detail =
     { dive_detail with artifact = art_hist; content = "<h1>Rev1</h1>" }
   in
   let m_hist =
@@ -17001,7 +17001,7 @@ let test_ux_batch2_modals_settings_overlays () =
         };
     }
   in
-  let sample_wiki_detail : Wire_knowledge.wiki_page_detail =
+  let sample_wiki_detail : Wire_wiki.wiki_page_detail =
     {
       page = "한글페이지";
       slug = "한글페이지";
@@ -17010,7 +17010,7 @@ let test_ux_batch2_modals_settings_overlays () =
         {
           title = "한글 위키";
           summary = "요약";
-          source = Wire_knowledge.Source_research;
+          source = Wire_wiki.Source_research;
           author = "alpha";
           created = "2026-11-24";
           updated = "2026-11-24";
@@ -17735,7 +17735,7 @@ let test_ux_batch4_knowledge_runtime_infra () =
          | Cmd.Http_get { req = Cmd.Get_wiki_log _; _ } -> true
          | _ -> false)
        (Cmd.flatten wiki_cmds));
-  let multi_wiki : Wire_knowledge.wiki_page_detail =
+  let multi_wiki : Wire_wiki.wiki_page_detail =
     {
       page = "arch";
       slug = "arch";
@@ -17745,7 +17745,7 @@ let test_ux_batch4_knowledge_runtime_infra () =
         {
           title = "Architecture";
           summary = "Overview";
-          source = Wire_knowledge.Source_observation;
+          source = Wire_wiki.Source_observation;
           author = "alpha";
           created = "2026-11-20";
           updated = "2026-11-22";
@@ -17759,7 +17759,7 @@ let test_ux_batch4_knowledge_runtime_infra () =
       lint_findings = [];
     }
   in
-  let empty_lint : Wire_knowledge.wiki_index_lint =
+  let empty_lint : Wire_wiki.wiki_index_lint =
     {
       counts =
         {
@@ -17798,7 +17798,7 @@ let test_ux_batch4_knowledge_runtime_infra () =
                      file = "arch.md";
                      title = "Architecture";
                      summary = "Overview";
-                     source = Wire_knowledge.Source_observation;
+                     source = Wire_wiki.Source_observation;
                      author = "alpha";
                      created = "2026-11-20";
                      updated = "2026-11-22";
@@ -18099,7 +18099,7 @@ let test_ux_batch4_knowledge_runtime_infra () =
     2 rt_tabs_refreshed.browser_tab_selected_index;
 
   (* UX-34: Single-member succession chain is not expandable via Space; [g] jumps Home on Memory *)
-  let solo_chain_post : Wire_knowledge.board_post =
+  let solo_chain_post : Wire_board.board_post =
     {
       id = "p-solo";
       author = "alpha";
@@ -19816,13 +19816,13 @@ let test_ux_sweep_12_fixes () =
   (* === 11. Knowledge > Board pane 1 unified comment PgDn scroll & thread fetch === *)
   let mk_post id title body =
     {
-      Wire_knowledge.id;
+      Wire_board.id;
       title;
       body;
       author = "alpha";
       hearth = Some "general";
       visibility = None;
-      post_kind = Some Wire_knowledge.Human_post;
+      post_kind = Some Wire_board.Human_post;
       score = 5;
       comment_count = 20;
       author_karma = Observed.unreported;
@@ -19841,7 +19841,7 @@ let test_ux_sweep_12_fixes () =
   let many_comments =
     List.init 20 (fun i ->
         {
-          Wire_knowledge.id = Printf.sprintf "c-%d" i;
+          Wire_board.id = Printf.sprintf "c-%d" i;
           post_id = "post-1";
           parent_id = None;
           author = "beta";
@@ -19861,7 +19861,7 @@ let test_ux_sweep_12_fixes () =
         board =
           Observed.known ~observed_at:t0
             {
-              Wire_knowledge.posts = [ post1; post2 ];
+              Wire_board.posts = [ post1; post2 ];
               count = 2;
               sort_by = "recent";
               signal_only = true;
@@ -19949,7 +19949,7 @@ let test_ux_sweep_12_fixes () =
              Msg.Reply_board_feed
                (Ok
                   {
-                    Wire_knowledge.posts = [ post1; post2 ];
+                    Wire_board.posts = [ post1; post2 ];
                     count = 2;
                     sort_by = "recent";
                     signal_only = true;
@@ -20175,7 +20175,7 @@ let test_ux_sweep_12_fixes () =
         board =
           Observed.known ~observed_at:t0
             {
-              Wire_knowledge.posts = [ long_post_a; short_post_b ];
+              Wire_board.posts = [ long_post_a; short_post_b ];
               count = 2;
               sort_by = "recent";
               signal_only = true;
@@ -20196,7 +20196,7 @@ let test_ux_sweep_12_fixes () =
   in
   let comments =
     List.map
-      (fun (comment : Wire_knowledge.board_comment) ->
+      (fun (comment : Wire_board.board_comment) ->
         { comment with post_id = "post-a"; body = expanded_comment })
       many_comments
   in
@@ -20246,7 +20246,7 @@ let test_ux_sweep_12_fixes () =
       (Error (Msg.Http_error { status = 503; body = "temporary"; api_error = None }))
   in
   let failed, _ = step failed (mk_key Keymap.Input.Page_down) in
-  let added : Wire_knowledge.board_comment =
+  let added : Wire_board.board_comment =
     { (List.hd comments) with id = "c-earlier"; created_at_unix = 1050.0 }
   in
   let recovered = apply_thread_reply failed (Ok (long_post_a, added :: comments)) in
@@ -22929,15 +22929,15 @@ let test_work_and_board_crud_requests_and_guards () =
          | _ -> false)
        (Cmd.flatten tr_ok_cmds));
   (* 6. Board & Thread_dive: [R]/[a] Reply, [u] Upvote, [p] Pin toggle, [d] Delete + dive pop *)
-  let sample_post : Wire_knowledge.board_post =
+  let sample_post : Wire_board.board_post =
     {
       id = "post-42";
       title = "CRUD Audit";
       body = "Details";
       author = "alpha";
       hearth = Some "general";
-      post_kind = Some Wire_knowledge.Human_post;
-      visibility = Some Wire_knowledge.Vis_public;
+      post_kind = Some Wire_board.Human_post;
+      visibility = Some Wire_board.Vis_public;
       created_at_unix = 1_700_000_000.0;
       updated_at_unix = None;
       score = 3;
@@ -22967,7 +22967,7 @@ let test_work_and_board_crud_requests_and_guards () =
              Msg.Reply_board_feed
                (Ok
                   {
-                    Wire_knowledge.posts = [ sample_post ];
+                    Wire_board.posts = [ sample_post ];
                     count = 1;
                     sort_by = "recent";
                     signal_only = true;
@@ -24471,7 +24471,7 @@ let test_layer1_input_esc_focus_traps () =
     false (Drafts.is_focused m_micro_after.drafts);
 
   (* #13a: Knowledge > Artifacts detail/zoomed [N] searches previous match instead of Fast_deny_top *)
-  let art : Wire_knowledge.artifact_entry =
+  let art : Wire_artifacts.artifact_entry =
     {
       id = "art-search-1";
       revision = 1;
@@ -24482,7 +24482,7 @@ let test_layer1_input_esc_focus_traps () =
       body = { sha256 = "sha-search-1"; bytes = 64; mime = "text/markdown" };
     }
   in
-  let detail : Wire_knowledge.published_artifact_detail =
+  let detail : Wire_artifacts.published_artifact_detail =
     {
       artifact = art;
       content = "needle line 1\n\nfiller\n\nneedle line 2";
@@ -25187,7 +25187,7 @@ let test_layer2_pane_scroll_nav_wayfinding () =
     false m_addon_esc.runtime.addon_catalog_mode;
 
   (* #16a & #16c: Media_viewer via [M] on Artifacts, Window_revs pin via [D] on Memory *)
-  let art : Wire_knowledge.artifact_entry =
+  let art : Wire_artifacts.artifact_entry =
     {
       id = "art-mv-1";
       revision = 1;
@@ -25215,9 +25215,9 @@ let test_layer2_pane_scroll_nav_wayfinding () =
     (Option.equal Nav.equal_overlay m_mv.nav.overlay
        (Some (Nav.System_gate Nav.Media_viewer)));
 
-  let mdiff : Wire_knowledge.memory_diff =
+  let mdiff : Wire_memory_diff.memory_diff =
     {
-      scope = Wire_knowledge.Scope_world;
+      scope = Wire_memory_diff.Scope_world;
       range =
         {
           window = Some "24h";
@@ -25237,7 +25237,7 @@ let test_layer2_pane_scroll_nav_wayfinding () =
           unreadable_event_lines = 0;
         };
       body =
-        Wire_knowledge.World_diff
+        Wire_memory_diff.World_diff
           {
             counts =
               {
@@ -28513,15 +28513,15 @@ let test_discord_reply_source_and_receipt () =
    act on that post, and a wiki jump made before the index lands must still
    select its page once the index arrives. *)
 let test_uncached_knowledge_jumps () =
-  let post id : Wire_knowledge.board_post =
+  let post id : Wire_board.board_post =
     {
       id;
       title = "Title " ^ id;
       body = "body " ^ id ^ " https://example.com/" ^ id;
       author = "alpha-1";
       hearth = Some "ops";
-      post_kind = Some Wire_knowledge.Human_post;
-      visibility = Some Wire_knowledge.Vis_public;
+      post_kind = Some Wire_board.Human_post;
+      visibility = Some Wire_board.Vis_public;
       created_at_unix = 100.0;
       updated_at_unix = None;
       score = 1;
@@ -28549,7 +28549,7 @@ let test_uncached_knowledge_jumps () =
   let feed =
     Observed.known ~observed_at:t0
       {
-        Wire_knowledge.posts = [ listed ];
+        Wire_board.posts = [ listed ];
         count = 1;
         sort_by = "recent";
         signal_only = true;
@@ -28570,7 +28570,7 @@ let test_uncached_knowledge_jumps () =
   in
   let detail_id (m : Model.t) =
     Option.map
-      (fun (p : Wire_knowledge.board_post) -> p.id)
+      (fun (p : Wire_board.board_post) -> p.id)
       (Knowledge_store.board_detail_post m.knowledge)
   in
   let crud_id (m : Model.t) =
@@ -28588,7 +28588,7 @@ let test_uncached_knowledge_jumps () =
   Alcotest.(check (option string)) "the target thread reply is kept"
     (Some "post-far")
     (Option.map
-       (fun ((tp : Wire_knowledge.board_post), _) -> tp.id)
+       (fun ((tp : Wire_board.board_post), _) -> tp.id)
        (Observed.to_option shown.knowledge.active_thread));
   Alcotest.(check (option string)) "the detail shows the target" (Some "post-far")
     (detail_id shown);
@@ -28610,7 +28610,7 @@ let test_uncached_knowledge_jumps () =
   let two_feed =
     Observed.known ~observed_at:t0
       {
-        Wire_knowledge.posts = [ listed; post "post-next" ];
+        Wire_board.posts = [ listed; post "post-next" ];
         count = 2;
         sort_by = "recent";
         signal_only = true;
@@ -28635,7 +28635,7 @@ let test_uncached_knowledge_jumps () =
              Msg.Reply_board_feed
                (Ok
                   {
-                    Wire_knowledge.posts;
+                    Wire_board.posts;
                     count = List.length posts;
                     sort_by = "recent";
                     signal_only = true;
@@ -28674,7 +28674,7 @@ let test_uncached_knowledge_jumps () =
   Alcotest.(check (option string)) "a feed that lists the target selects its row"
     (Some "post-far")
     (Option.map
-       (fun (p : Wire_knowledge.board_post) -> p.id)
+       (fun (p : Wire_board.board_post) -> p.id)
        (Knowledge_store.selected_post now_listed.knowledge));
   Alcotest.(check (option string)) "and the detail keeps the target" (Some "post-far")
     (detail_id now_listed);
@@ -28693,9 +28693,9 @@ let test_uncached_knowledge_jumps () =
         (thread_gets pressed_cmds))
     [ ("Up", Keymap.Input.Up); ("Down", Keymap.Input.Down) ];
   (* The target's comments scroll in the detail pane. *)
-  let long_comment : Wire_knowledge.board_comment =
+  let long_comment : Wire_board.board_comment =
     {
-      Wire_knowledge.id = "c-far";
+      Wire_board.id = "c-far";
       post_id = "post-far";
       parent_id = None;
       author = "beta";
@@ -28779,7 +28779,7 @@ let test_uncached_knowledge_jumps () =
   let feed_with_img =
     Observed.known ~observed_at:t0
       {
-        Wire_knowledge.posts = [ listed_with_img ];
+        Wire_board.posts = [ listed_with_img ];
         count = 1;
         sort_by = "recent";
         signal_only = true;
@@ -28872,13 +28872,13 @@ let test_uncached_knowledge_jumps () =
      | Observed.Loading _ | Observed.Value _ | Observed.Unreported | Observed.Failed _ ->
          false);
   (* Wiki: the jump lands before the index. *)
-  let summary slug : Wire_knowledge.wiki_page_summary =
+  let summary slug : Wire_wiki.wiki_page_summary =
     {
       slug;
       file = slug ^ ".md";
       title = "Title " ^ slug;
       summary = "Summary " ^ slug;
-      source = Wire_knowledge.Source_research;
+      source = Wire_wiki.Source_research;
       author = "alpha-1";
       created = "2026-11-01";
       updated = "2026-11-22";
@@ -28891,7 +28891,7 @@ let test_uncached_knowledge_jumps () =
       sha256 = "sha-" ^ slug;
     }
   in
-  let lint : Wire_knowledge.wiki_index_lint =
+  let lint : Wire_wiki.wiki_index_lint =
     {
       counts =
         {
@@ -28915,7 +28915,7 @@ let test_uncached_knowledge_jumps () =
       duplicate_title_candidates = [];
     }
   in
-  let index : Wire_knowledge.wiki_index =
+  let index : Wire_wiki.wiki_index =
     {
       pages_total = 3;
       pages = [ summary "alpha"; summary "beta"; summary "gamma" ];
@@ -28941,7 +28941,7 @@ let test_uncached_knowledge_jumps () =
   in
   Alcotest.(check (option string)) "the index selects the jumped page" (Some "gamma")
     (Option.map
-       (fun (p : Wire_knowledge.wiki_page_summary) -> p.slug)
+       (fun (p : Wire_wiki.wiki_page_summary) -> p.slug)
        (Knowledge_store.selected_wiki_page indexed.knowledge));
   Alcotest.(check (list string)) "the index does not ask for the same page again"
     []
@@ -29118,7 +29118,7 @@ let test_wiki_body_link_follow_and_back () =
       (Msg.Resize { cols = 140; rows = 40 })
   in
   let step m ev = Update.step ~now:t0 m (Msg.Key_event ev) in
-  let page slug body outgoing_links : Wire_knowledge.wiki_page_detail =
+  let page slug body outgoing_links : Wire_wiki.wiki_page_detail =
     {
       page = slug;
       slug;
@@ -29127,7 +29127,7 @@ let test_wiki_body_link_follow_and_back () =
         {
           title = slug;
           summary = "";
-          source = Wire_knowledge.Source_observation;
+          source = Wire_wiki.Source_observation;
           author = "alpha";
           created = "2026-11-20";
           updated = "2026-11-22";
@@ -29142,8 +29142,8 @@ let test_wiki_body_link_follow_and_back () =
       lint_findings = [];
     }
   in
-  let link text slug exists raw : Wire_knowledge.wiki_outgoing_link =
-    { text; target = Wire_knowledge.Link_page { slug; exists }; raw; line = 1 }
+  let link text slug exists raw : Wire_wiki.wiki_outgoing_link =
+    { text; target = Wire_wiki.Link_page { slug; exists }; raw; line = 1 }
   in
   (* The links sit below a screenful of text. *)
   let filler =
@@ -29159,16 +29159,16 @@ let test_wiki_body_link_follow_and_back () =
       ]
   in
   (* Page B embeds page A, which the index lists, and a page that is gone. *)
-  let embed slug exists label : Wire_knowledge.wiki_embed =
+  let embed slug exists label : Wire_wiki.wiki_embed =
     let raw =
       match label with
       | Some label -> Printf.sprintf "![[wiki:%s|%s]]" slug label
       | None -> Printf.sprintf "![[wiki:%s]]" slug
     in
     {
-      target = Wire_knowledge.Embed_wiki { slug; exists };
+      target = Wire_wiki.Embed_wiki { slug; exists };
       label;
-      syntax = Wire_knowledge.Embed_obsidian;
+      syntax = Wire_wiki.Embed_obsidian;
       raw;
     }
   in
@@ -29179,8 +29179,8 @@ let test_wiki_body_link_follow_and_back () =
       embeds = [ embed "page-a" true (Some "the start"); embed "page-gone" false None ];
     }
   in
-  let summary (d : Wire_knowledge.wiki_page_detail) :
-      Wire_knowledge.wiki_page_summary =
+  let summary (d : Wire_wiki.wiki_page_detail) :
+      Wire_wiki.wiki_page_summary =
     {
       slug = d.slug;
       file = d.file;
@@ -29199,7 +29199,7 @@ let test_wiki_body_link_follow_and_back () =
       sha256 = d.sha256;
     }
   in
-  let idx : Wire_knowledge.wiki_index =
+  let idx : Wire_wiki.wiki_index =
     {
       pages_total = 2;
       pages = [ summary page_a; summary page_b ];
@@ -29245,7 +29245,7 @@ let test_wiki_body_link_follow_and_back () =
   in
   let shown (m : Model.t) =
     Option.map
-      (fun (p : Wire_knowledge.wiki_page_summary) -> p.slug)
+      (fun (p : Wire_wiki.wiki_page_summary) -> p.slug)
       (Knowledge_store.selected_wiki_page m.knowledge)
   in
   let link_of (m : Model.t) slug = Knowledge_store.selected_wiki_link ~slug m.knowledge in
@@ -29353,7 +29353,7 @@ let test_wiki_body_link_follow_and_back () =
   Alcotest.(check (option string)) "the selected detail can be read before the index lists B"
     (Some page_b.body_markdown)
     (Option.map
-       (fun (detail : Wire_knowledge.wiki_page_detail) -> detail.body_markdown)
+       (fun (detail : Wire_wiki.wiki_page_detail) -> detail.body_markdown)
        (Observed.to_option (Knowledge_store.wiki_page_for ~slug:"page-b" loaded.knowledge)));
   let back, _ = step loaded (key Keymap.Input.Escape) in
   Alcotest.(check (option string)) "Esc follows the trail while B is still unlisted"
@@ -33209,7 +33209,7 @@ let () =
               in
               Alcotest.(check string) "Right updates board_sort recent -> hot"
                 "hot"
-                (Wire_knowledge.board_sort_to_string
+                (Wire_board.board_sort_to_string
                    m_bs1.knowledge.board_sort_by);
               Alcotest.(check int) "tui.board_sort leaves dirty_count = 0" 0
                 (Config_store.dirty_count m_bs1.config);
@@ -33289,7 +33289,7 @@ let () =
                     Update.step ~now:t1 m (Msg.Key_event (char_key "S"))
                   in
                   collect_sorts (n - 1)
-                    (Wire_knowledge.board_sort_to_string
+                    (Wire_board.board_sort_to_string
                        m_next.knowledge.board_sort_by
                     :: acc)
                     m_next
@@ -33442,7 +33442,7 @@ let () =
                 0 m_diff_sec.config.selected_field_index;
               (* 5. Unified < / > (Step_context_item) steps Published Artifact revisions
                     on Knowledge > Artifacts split and zoomed detail (with { / } alias preserved) *)
-              let art_entry : Wire_knowledge.artifact_entry =
+              let art_entry : Wire_artifacts.artifact_entry =
                 {
                   id = "art-rev-1";
                   revision = 2;
@@ -33459,7 +33459,7 @@ let () =
                 }
               in
               let mk_rev revision title sha_ch bytes created_at_unix :
-                  Wire_knowledge.artifact_revision_summary =
+                  Wire_artifacts.artifact_revision_summary =
                 {
                   revision;
                   title;
@@ -33475,7 +33475,7 @@ let () =
                   goal_id = None;
                 }
               in
-              let art_detail : Wire_knowledge.published_artifact_detail =
+              let art_detail : Wire_artifacts.published_artifact_detail =
                 {
                   artifact = art_entry;
                   content = "# Rev 2";
@@ -34011,9 +34011,9 @@ let () =
                 "Esc #3 closes Incidents overlay" true
                 (Option.is_none m_e3.nav.overlay);
               (* 2. Knowledge > Memory: [D] pins Window_revs + zooms; Esc unzooms then restores previous window *)
-              let mdiff : Wire_knowledge.memory_diff =
+              let mdiff : Wire_memory_diff.memory_diff =
                 {
-                  scope = Wire_knowledge.Scope_world;
+                  scope = Wire_memory_diff.Scope_world;
                   range =
                     {
                       window = Some "7d";
@@ -34033,7 +34033,7 @@ let () =
                       unreadable_event_lines = 0;
                     };
                   body =
-                    Wire_knowledge.World_diff
+                    Wire_memory_diff.World_diff
                       {
                         counts =
                           {
@@ -35662,7 +35662,7 @@ let () =
             `Quick
             (fun () ->
               let step_k m ev = Update.step ~now:t0 m (Msg.Key_event ev) in
-              let p1 : Wire_knowledge.board_post =
+              let p1 : Wire_board.board_post =
                 {
                   id = "w3-p1";
                   title = "W3 Post";
@@ -35678,13 +35678,13 @@ let () =
       attachments = [];
                   author_karma = Observed.absent;
                   is_signal = true;
-                  post_kind = Some Wire_knowledge.Human_post;
-                  visibility = Some Wire_knowledge.Vis_public;
+                  post_kind = Some Wire_board.Human_post;
+                  visibility = Some Wire_board.Vis_public;
                   succession_chain_root_id = None;
                   chain_depth = None;
                 }
               in
-              let c1 : Wire_knowledge.board_comment =
+              let c1 : Wire_board.board_comment =
                 {
                   id = "w3-c1";
                   post_id = "w3-p1";
@@ -35696,7 +35696,7 @@ let () =
                   attachments = [];
                 }
               in
-              let c2 : Wire_knowledge.board_comment =
+              let c2 : Wire_board.board_comment =
                 {
                   id = "w3-c2";
                   post_id = "w3-p1";
@@ -35708,7 +35708,7 @@ let () =
                   attachments = [];
                 }
               in
-              let art : Wire_knowledge.artifact_entry =
+              let art : Wire_artifacts.artifact_entry =
                 {
                   id = "w3-art-1";
                   revision = 1;
@@ -35731,7 +35731,7 @@ let () =
                          Printf.sprintf "needle hit line %d" i
                        else Printf.sprintf "filler line %d" i))
               in
-              let art_detail : Wire_knowledge.published_artifact_detail =
+              let art_detail : Wire_artifacts.published_artifact_detail =
                 {
                   artifact = art;
                   content = art_body;
@@ -35745,7 +35745,7 @@ let () =
                 |> Knowledge_store.set_tab Nav.Knowledge_board
                 |> Knowledge_store.apply_board ~observed_at:t0
                      {
-                       Wire_knowledge.posts = [ p1 ];
+                       Wire_board.posts = [ p1 ];
                        count = 1;
                        sort_by = "recent";
                        signal_only = true;
@@ -38486,14 +38486,14 @@ let () =
             "Knowledge_store multi-doc tabs: closed-sum identity, FIFO cap, dedup, cycling, neighbor fallback, layout rect"
             `Quick
             (fun () ->
-              let mk_wiki slug title : Wire_knowledge.wiki_page_summary =
+              let mk_wiki slug title : Wire_wiki.wiki_page_summary =
                 { slug; file = slug ^ ".md"; title; summary = "Summary " ^ slug;
-                  source = Wire_knowledge.Source_direct_experience; author = "alpha";
+                  source = Wire_wiki.Source_direct_experience; author = "alpha";
                   created = "2026-12-01"; updated = "2026-12-01"; revision = 1;
                   tags = [ "docs" ]; backlink_count = 0; outgoing_link_count = 0;
                   sources_count = 1; hearsay_count = 0; sha256 = "sha-" ^ slug }
               in
-              let empty_lint : Wire_knowledge.wiki_index_lint =
+              let empty_lint : Wire_wiki.wiki_index_lint =
                 { counts =
                     { broken_link = 0; unsupported_link = 0; broken_media_embed = 0;
                       broken_wiki_embed = 0; broken_artifact_embed = 0;
@@ -38508,11 +38508,11 @@ let () =
                     let n = i + 1 in
                     mk_wiki (Printf.sprintf "w%d" n) (Printf.sprintf "Wiki Page %d" n))
               in
-              let wiki_idx : Wire_knowledge.wiki_index =
+              let wiki_idx : Wire_wiki.wiki_index =
                 { pages_total = 7;
                   pages = wiki_pages; lint = empty_lint }
               in
-              let mk_art id title revision : Wire_knowledge.artifact_entry =
+              let mk_art id title revision : Wire_artifacts.artifact_entry =
                 { id; revision; title; summary = "Art " ^ id; author = "alpha";
                   created_at_unix = 1700000000.0;
                   body = { sha256 = "sha-" ^ id; bytes = 128; mime = "text/markdown" } }
@@ -38529,7 +38529,7 @@ let () =
                 Alcotest.(check (option string)) msg expected (Option.map doc_tab_id actual)
               in
               let sel_slug k =
-                Option.map (fun (p : Wire_knowledge.wiki_page_summary) -> p.slug)
+                Option.map (fun (p : Wire_wiki.wiki_page_summary) -> p.slug)
                   (selected_wiki_page k)
               in
               (* 1. Initial load opens w1; blank ids ignored; dedup preserves order *)
@@ -38677,7 +38677,7 @@ let () =
                 (Rect.is_empty f_short.tab_strip);
               (* 10. set_tab round-trip keeps selected_doc == active on Wiki & Artifacts *)
               let sel_art_id k =
-                Option.map (fun (a : Wire_knowledge.artifact_entry) -> a.id)
+                Option.map (fun (a : Wire_artifacts.artifact_entry) -> a.id)
                   (selected_artifact k)
               in
               let k_rt_w =
@@ -38728,7 +38728,7 @@ let () =
               let wiki_without_w2 =
                 { wiki_idx with
                   pages_total = 6;
-                  pages = List.filter (fun (p : Wire_knowledge.wiki_page_summary) -> not (String.equal p.slug "w2")) wiki_pages }
+                  pages = List.filter (fun (p : Wire_wiki.wiki_page_summary) -> not (String.equal p.slug "w2")) wiki_pages }
               in
               let k_pruned = apply_wiki_index ~observed_at:t1 wiki_without_w2 k_rt_w in
               check_tabs "apply_wiki_index prunes vanished w2" [ "w1"; "w3" ]
@@ -39026,22 +39026,22 @@ let () =
           Alcotest.test_case
             "Knowledge_store wiki_search ranking and stale-reply guard" `Quick
             (fun () ->
-              let mk_hit ~slug ~title ~score : Wire_knowledge.wiki_search_result
+              let mk_hit ~slug ~title ~score : Wire_wiki.wiki_search_result
                   =
                 {
                   slug;
                   title;
                   summary = title ^ " summary";
-                  source = Wire_knowledge.Source_research;
+                  source = Wire_wiki.Source_research;
                   updated = "2026-12-07T00:00:00Z";
                   revision = 1;
                   tags = [];
                   score;
-                  match_tier = Wire_knowledge.Tier_whole_query;
+                  match_tier = Wire_wiki.Tier_whole_query;
                   snippets = [];
                 }
               in
-              let resp_match : Wire_knowledge.wiki_search_response =
+              let resp_match : Wire_wiki.wiki_search_response =
                 {
                   query = "  OCaml ";
                   limit = 30;
@@ -39052,7 +39052,7 @@ let () =
                     ];
                 }
               in
-              let resp_stale : Wire_knowledge.wiki_search_response =
+              let resp_stale : Wire_wiki.wiki_search_response =
                 {
                   query = "rust";
                   limit = 30;
@@ -39062,7 +39062,7 @@ let () =
               in
               let slugs ks =
                 List.map
-                  (fun (p : Wire_knowledge.wiki_page_summary) -> p.slug)
+                  (fun (p : Wire_wiki.wiki_page_summary) -> p.slug)
                   (Knowledge_store.wiki_pages_filtered ks)
               in
               let ks =
@@ -39089,7 +39089,7 @@ let () =
               Alcotest.(check (option string))
                 "matching wiki_search response is stored" (Some "  OCaml ")
                 (Option.map
-                   (fun (r : Wire_knowledge.wiki_search_response) -> r.query)
+                   (fun (r : Wire_wiki.wiki_search_response) -> r.query)
                    (Knowledge_store.wiki_search_matching_query m2.knowledge));
               Alcotest.(check (list string))
                 "stored wiki_search yields ranked slugs" [ "beta"; "alpha" ]

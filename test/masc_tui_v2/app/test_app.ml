@@ -2631,7 +2631,7 @@ let test_artifact_store_outages_are_retryable () =
     {|{"errors":[{"message":"denied","extensions":{"code":"FORBIDDEN"}}]}|} false
 
 let test_artifact_list_respects_invalidation_during_read () =
-  let module Wire = Masc_tui_protocol.Wire_knowledge in
+  let module Wire_artifacts = Masc_tui_protocol.Wire_artifacts in
   let first, first_started = Eio.Promise.create () in
   let release_first, finish_first = Eio.Promise.create () in
   let second, second_started = Eio.Promise.create () in
@@ -2639,7 +2639,7 @@ let test_artifact_list_respects_invalidation_during_read () =
   let calls = ref 0 in
   let respond ~meth ~path =
     Alcotest.(check string) "artifact GET" "GET" meth;
-    Alcotest.(check string) "artifact list endpoint" Wire.published_artifacts_path path;
+    Alcotest.(check string) "artifact list endpoint" Wire_artifacts.published_artifacts_path path;
     incr calls;
     let revision = !calls in
     (match revision with
@@ -2656,7 +2656,7 @@ let test_artifact_list_respects_invalidation_during_read () =
   with_loopback_executor ~respond @@ fun clock bus exec ->
   let reads cmds =
     List.filter (function
-      | Cmd.Http_get { req; _ } -> String.equal (Cmd.get_request_path req) Wire.published_artifacts_path
+      | Cmd.Http_get { req; _ } -> String.equal (Cmd.get_request_path req) Wire_artifacts.published_artifacts_path
       | _ -> false) (Cmd.flatten cmds)
   in
   let dispatch cmds =
@@ -2681,7 +2681,7 @@ let test_artifact_list_respects_invalidation_during_read () =
   in
   let list_state (m : Model.t) =
     match m.knowledge.artifacts with
-    | Observed.Value { data = [ (row : Wire.artifact_entry) ]; _ } as obs ->
+    | Observed.Value { data = [ (row : Wire_artifacts.artifact_entry) ]; _ } as obs ->
         Some (row.revision, Observed.is_stale obs)
     | _ -> None
   in
@@ -5454,7 +5454,7 @@ let test_timeout_budgets_and_reattach_on_timeout_detail () =
       , Cmd.Post_memory_act
           {
             keeper = "alpha";
-            act = Masc_tui_protocol.Wire_knowledge.Act_resume;
+            act = Masc_tui_protocol.Wire_world_memory.Act_resume;
           } );
       ( "Post_oauth_identity_refresh"
       , Cmd.Post_oauth_identity_refresh

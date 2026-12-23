@@ -412,76 +412,76 @@ type http_reply =
       decision : Wire_work.tool_approval_decision;
       result : (Wire_work.tool_approval_outcome, http_error) result;
     }
-  | Reply_board_feed of (Wire_knowledge.board_feed, http_error) result
-  | Reply_board_feed_meta of Wire_knowledge.board_feed_meta
+  | Reply_board_feed of (Wire_board.board_feed, http_error) result
+  | Reply_board_feed_meta of Wire_board.board_feed_meta
   | Reply_board_hearths of
-      (Wire_knowledge.board_hearth_entry list, http_error) result
+      (Wire_board.board_hearth_entry list, http_error) result
   | Reply_board_thread of {
       post_id : string;
       result :
-        ( Wire_knowledge.board_post * Wire_knowledge.board_comment list
+        ( Wire_board.board_post * Wire_board.board_comment list
         , http_error )
         result;
     }
-  | Reply_board_thread_meta of Wire_knowledge.board_thread_meta
+  | Reply_board_thread_meta of Wire_board.board_thread_meta
   | Reply_board_create of { modal_submission_id : int; result : (unit, http_error) result }
   | Reply_board_comment of { post_id : string; modal_submission_id : int; result : (unit, http_error) result }
   | Reply_board_vote of { post_id : string; result : (unit, http_error) result }
   | Reply_board_delete of { post_id : string; modal_submission_id : int; result : (unit, http_error) result }
-  | Reply_wiki_index of (Wire_knowledge.wiki_index, http_error) result
+  | Reply_wiki_index of (Wire_wiki.wiki_index, http_error) result
   | Reply_wiki_page of {
       page : string;
-      result : (Wire_knowledge.wiki_page_detail, http_error) result;
+      result : (Wire_wiki.wiki_page_detail, http_error) result;
     }
-  | Reply_wiki_log of (Wire_knowledge.wiki_log_response, http_error) result
+  | Reply_wiki_log of (Wire_wiki.wiki_log_response, http_error) result
   | Reply_wiki_search of
-      (Wire_knowledge.wiki_search_response, http_error) result
-  | Reply_wiki_lint of (Wire_knowledge.wiki_lint_report, http_error) result
+      (Wire_wiki.wiki_search_response, http_error) result
+  | Reply_wiki_lint of (Wire_wiki.wiki_lint_report, http_error) result
   | Reply_wiki_put of {
       page : string;
-      result : (Wire_knowledge.wiki_put_result, http_error) result;
+      result : (Wire_wiki.wiki_put_result, http_error) result;
     }
   | Reply_artifacts of {
       generation : int;
-      result : (Wire_knowledge.artifact_entry list, http_error) result;
+      result : (Wire_artifacts.artifact_entry list, http_error) result;
     }
   | Reply_artifact_detail of {
       id : string;
-      result : (Wire_knowledge.published_artifact_detail, http_error) result;
+      result : (Wire_artifacts.published_artifact_detail, http_error) result;
     }
   | Reply_artifact_checks of
-      (Wire_knowledge.artifact_check list, http_error) result
+      (Wire_artifacts.artifact_check list, http_error) result
   | Reply_artifact_check of {
       id : string;
-      result : (Wire_knowledge.artifact_check, http_error) result;
+      result : (Wire_artifacts.artifact_check, http_error) result;
     }
   | Reply_artifact_share of {
       id : string;
-      result : (Wire_knowledge.artifact_share_result, http_error) result;
+      result : (Wire_artifacts.artifact_share_result, http_error) result;
     }
-  | Reply_world_memory of (Wire_knowledge.world_memory, http_error) result
+  | Reply_world_memory of (Wire_world_memory.world_memory, http_error) result
   | Reply_memory_diff of {
       keeper : string option;
       window : Knowledge_store.memory_diff_window;
-      result : (Wire_knowledge.memory_diff, http_error) result;
+      result : (Wire_memory_diff.memory_diff, http_error) result;
     }
   | Reply_keeper_memory_os_internals of {
       keeper : string;
-      result : (Wire_knowledge.memory_os_internals, http_error) result;
+      result : (Wire_keeper_memory_journal.memory_os_internals, http_error) result;
     }
   | Reply_keeper_memory_facts of {
       keeper : string;
-      result : (Wire_knowledge.keeper_memory_facts, http_error) result;
+      result : (Wire_keeper_memory.keeper_memory_facts, http_error) result;
     }
   | Reply_keeper_memory_activity of {
       keeper : string;
-      result : (Wire_knowledge.keeper_memory_activity, http_error) result;
+      result : (Wire_keeper_memory.keeper_memory_activity, http_error) result;
     }
   | Reply_keeper_memory_health of
-      (Wire_knowledge.keeper_memory_health_fleet, http_error) result
+      (Wire_keeper_memory_health.keeper_memory_health_fleet, http_error) result
   | Reply_memory_act of {
       keeper : string;
-      result : (Wire_knowledge.memory_act_answer, http_error) result;
+      result : (Wire_world_memory.memory_act_answer, http_error) result;
     }
   | Reply_keeper_context_turn_records of {
       keeper : string;
@@ -790,15 +790,15 @@ type http_reply =
   | Reply_memory_health_keeper of {
       keeper : string;
       result :
-        (Wire_knowledge.keeper_memory_health_row option, http_error) result;
+        (Wire_keeper_memory_health.keeper_memory_health_row option, http_error) result;
     }
   | Reply_workspace_memory_ledger of
-      (Wire_knowledge.workspace_memory_ledger, http_error) result
+      (Wire_workspace_memory.workspace_memory_ledger, http_error) result
   | Reply_workspace_memory_context of
-      (Wire_knowledge.workspace_memory_context, http_error) result
+      (Wire_workspace_memory.workspace_memory_context, http_error) result
   | Reply_keeper_memory_journal of {
       keeper : string;
-      result : (Wire_knowledge.keeper_memory_journal, http_error) result;
+      result : (Wire_keeper_memory_journal.keeper_memory_journal, http_error) result;
     }
   | Reply_oauth_providers of
       (Wire_keeper_context.oauth_providers_snapshot, http_error) result

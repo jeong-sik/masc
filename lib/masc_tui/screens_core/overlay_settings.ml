@@ -208,22 +208,22 @@ let tui_language_enum_val (selected_code : string) =
 
 let tui_board_sort_enum_val (selected_sort : string) =
   let selected =
-    match Wire_knowledge.board_sort_of_string selected_sort with
+    match Wire_board.board_sort_of_string selected_sort with
     | None -> 0
     | Some target ->
         let rec find i = function
           | [] -> 0
-          | x :: _ when Wire_knowledge.equal_board_sort x target -> i
+          | x :: _ when Wire_board.equal_board_sort x target -> i
           | _ :: rest -> find (i + 1) rest
         in
-        find 0 Wire_knowledge.all_board_sorts
+        find 0 Wire_board.all_board_sorts
   in
   Form.enum_val ~selected
     (List.map
        (fun s ->
-         let label = Wire_knowledge.board_sort_to_string s in
+         let label = Wire_board.board_sort_to_string s in
          (label, Say.literal label))
-       Wire_knowledge.all_board_sorts)
+       Wire_board.all_board_sorts)
 
 let apply_staged_op_to_value ~lang ~full_key ~(kind : Wire_config.field_kind)
     (op : Wire_config.patch_op) =
@@ -274,7 +274,7 @@ let form_field_of_schema_field ~(m : Model.t) (f : Wire_config.schema_field) :
       tui_language_enum_val (Say.lang_code m.lang)
     else if String.equal f.full_key "tui.board_sort" then
       tui_board_sort_enum_val
-        (Wire_knowledge.board_sort_to_string m.knowledge.board_sort_by)
+        (Wire_board.board_sort_to_string m.knowledge.board_sort_by)
     else form_value_of_wire_field ~lang:m.lang f
   in
   let value =

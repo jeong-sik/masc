@@ -38,29 +38,29 @@ let sample_palette () =
   |> Option.get
 
 let mk_ev ~id ~rev ~ts ~kind ?(before = []) ?(after = []) ?reason () :
-    Wire_knowledge.memory_activity_event =
+    Wire_keeper_memory.memory_activity_event =
   { identity = id; recorded_at_unix = ts; revision = rev; kind; before; after; reason }
 
-let mk_fact id claim : Wire_knowledge.memory_activity_fact =
+let mk_fact id claim : Wire_keeper_memory.memory_activity_fact =
   { memory_id = id; claim }
 
-let sample_activity ~keeper : Wire_knowledge.keeper_memory_activity =
+let sample_activity ~keeper : Wire_keeper_memory.keeper_memory_activity =
   let e1 =
     mk_ev ~id:"ev-1" ~rev:1 ~ts:1_700_000_100.0
-      ~kind:Wire_knowledge.Activity_created
+      ~kind:Wire_keeper_memory.Activity_created
       ~after:[ mk_fact "m-1" None ]
       ~reason:"initial observation" ()
   in
   let e2 =
     mk_ev ~id:"ev-2" ~rev:2 ~ts:1_700_000_200.0
-      ~kind:Wire_knowledge.Activity_revised
+      ~kind:Wire_keeper_memory.Activity_revised
       ~before:[ mk_fact "m-1" None ]
       ~after:[ mk_fact "m-2" (Some "Revised claim body for m-2") ]
       ~reason:"refined after review" ()
   in
   let e3 =
     mk_ev ~id:"ev-3" ~rev:3 ~ts:1_700_000_300.0
-      ~kind:Wire_knowledge.Activity_relation_unavailable
+      ~kind:Wire_keeper_memory.Activity_relation_unavailable
       ~before:[ mk_fact "m-2" None ]
       ~after:[ mk_fact "m-3" None ]
       ~reason:"legacy journal entry" ()
@@ -74,20 +74,20 @@ let sample_activity ~keeper : Wire_knowledge.keeper_memory_activity =
     notes = [ "window covers last 50 journal lines" ];
   }
 
-let sample_facts ~keeper : Wire_knowledge.keeper_memory_facts =
+let sample_facts ~keeper : Wire_keeper_memory.keeper_memory_facts =
   let mk_ord id claim =
     {
-      Wire_knowledge.memory_id = id;
+      Wire_keeper_memory.memory_id = id;
       claim;
-      category = Wire_knowledge.Cat_fact;
-      origin = Wire_knowledge.Origin_authored;
-      basis = Wire_knowledge.Basis_observed;
+      category = Wire_keeper_memory.Cat_fact;
+      origin = Wire_keeper_memory.Origin_authored;
+      basis = Wire_keeper_memory.Basis_observed;
       first_seen_unix = 1_700_000_100.0;
       last_seen_unix = 1_700_000_300.0;
       merged_from = [];
       events =
         {
-          retrieval = Wire_knowledge.Never_retrieved;
+          retrieval = Wire_keeper_memory.Never_retrieved;
           search_turns = [];
           retracted_count = 0;
           revised_from = [];
@@ -97,7 +97,7 @@ let sample_facts ~keeper : Wire_knowledge.keeper_memory_facts =
   {
     keeper;
     ordinary =
-      Wire_knowledge.Memory_store_present
+      Wire_keeper_memory.Memory_store_present
         {
           revision = 3;
           snapshot_sha256 = "abc123";
@@ -110,7 +110,7 @@ let sample_facts ~keeper : Wire_knowledge.keeper_memory_facts =
             ];
           support_invalidations = [];
         };
-    source_bound = Wire_knowledge.Memory_store_absent;
+    source_bound = Wire_keeper_memory.Memory_store_absent;
     events_unreadable_lines = 0;
     search_history = None;
     events_read_error = None;
@@ -178,14 +178,14 @@ let model_in_keeper_memory_dive ~keeper =
 let test_wire_to_lineage_adapter () =
   let pairs =
     [
-      (Wire_knowledge.Activity_created, Memory_lineage.Created);
-      (Wire_knowledge.Activity_reobserved, Memory_lineage.Reobserved);
-      (Wire_knowledge.Activity_revised, Memory_lineage.Revised);
-      (Wire_knowledge.Activity_absorbed, Memory_lineage.Absorbed);
-      (Wire_knowledge.Activity_retracted, Memory_lineage.Retracted);
-      (Wire_knowledge.Activity_removed, Memory_lineage.Removed);
-      (Wire_knowledge.Activity_invalidated, Memory_lineage.Invalidated);
-      ( Wire_knowledge.Activity_relation_unavailable
+      (Wire_keeper_memory.Activity_created, Memory_lineage.Created);
+      (Wire_keeper_memory.Activity_reobserved, Memory_lineage.Reobserved);
+      (Wire_keeper_memory.Activity_revised, Memory_lineage.Revised);
+      (Wire_keeper_memory.Activity_absorbed, Memory_lineage.Absorbed);
+      (Wire_keeper_memory.Activity_retracted, Memory_lineage.Retracted);
+      (Wire_keeper_memory.Activity_removed, Memory_lineage.Removed);
+      (Wire_keeper_memory.Activity_invalidated, Memory_lineage.Invalidated);
+      ( Wire_keeper_memory.Activity_relation_unavailable
       , Memory_lineage.Relation_unavailable );
     ]
   in
@@ -1303,9 +1303,9 @@ let test_visibility_enter_refresh_and_resize () =
     (Option.is_none (Memory_diagram.active_diagram m_micro));
 
   (* 7b. Enter in 3 -> Memory with open diagram is a no-op (never pins or pushes a dive) *)
-  let diff_snap : Wire_knowledge.memory_diff =
+  let diff_snap : Wire_memory_diff.memory_diff =
     {
-      scope = Wire_knowledge.Scope_keeper "alpha";
+      scope = Wire_memory_diff.Scope_keeper "alpha";
       range =
         {
           from_rev = Some 1;
@@ -1325,7 +1325,7 @@ let test_visibility_enter_refresh_and_resize () =
           unreadable_event_lines = 0;
         };
       body =
-        Wire_knowledge.Keeper_diff
+        Wire_memory_diff.Keeper_diff
           {
             counts =
               {
@@ -1373,8 +1373,8 @@ let test_visibility_enter_refresh_and_resize () =
   let missing_id = "m-retracted-outside-activity-window" in
   let selected_diff =
     match diff_snap.body with
-    | Wire_knowledge.Keeper_diff body ->
-        let retracted : Wire_knowledge.memory_retracted_fact =
+    | Wire_memory_diff.Keeper_diff body ->
+        let retracted : Wire_memory_diff.memory_retracted_fact =
           {
             event_order = None;
             memory_id = missing_id;
@@ -1387,10 +1387,10 @@ let test_visibility_enter_refresh_and_resize () =
           }
         in
         { diff_snap with
-          body = Wire_knowledge.Keeper_diff
+          body = Wire_memory_diff.Keeper_diff
             { body with counts = { body.counts with retracted = 1 };
               retracted = [ retracted ] } }
-    | Wire_knowledge.World_diff _ -> fail "expected a keeper diff fixture"
+    | Wire_memory_diff.World_diff _ -> fail "expected a keeper diff fixture"
   in
   let selection =
     m_k3.knowledge
@@ -1925,9 +1925,9 @@ let test_multi_diagram_cycle_and_world_graph () =
     | Some (Pele.Svg | Pele.Mermaid | Pele.Graph) | None -> false);
 
   (* 3. World Memory scope (3 Knowledge > Memory, memory_diff_keeper = None) *)
-  let wm : Wire_knowledge.world_memory =
+  let wm : Wire_world_memory.world_memory =
     {
-      ledger_state = Wire_knowledge.World_ledger_available;
+      ledger_state = Wire_world_memory.World_ledger_available;
       ledger_sha256 = Some "sha-world";
       claims_count = 2;
       facts_count = 2;
@@ -1958,18 +1958,18 @@ let test_multi_diagram_cycle_and_world_graph () =
           {
             from_fact_id = "wc-1";
             to_fact_id = "wc-2";
-            kind = Wire_knowledge.World_edge_contradicts;
+            kind = Wire_world_memory.World_edge_contradicts;
             reason = "scope mismatch";
           };
         ];
       active_conflicts = [];
       briefing =
         {
-          status = Wire_knowledge.Briefing_current;
+          status = Wire_world_memory.Briefing_current;
           text = Some "world summary";
           source_ids_count = 2;
         };
-      librarian_writers = Wire_knowledge.Writers_none_in_process;
+      librarian_writers = Wire_world_memory.Writers_none_in_process;
     }
   in
   let m_world =
@@ -2158,11 +2158,11 @@ let test_multi_diagram_cycle_and_world_graph () =
   ()
 
 let test_pure_multi_node_adapters () =
-  let facts : Wire_knowledge.keeper_memory_facts =
+  let facts : Wire_keeper_memory.keeper_memory_facts =
     {
       keeper = "alpha";
       ordinary =
-        Wire_knowledge.Memory_store_present
+        Wire_keeper_memory.Memory_store_present
           {
             revision = 7;
             snapshot_sha256 = "sha7";
@@ -2170,29 +2170,29 @@ let test_pure_multi_node_adapters () =
             facts =
               [
                 {
-                  Wire_knowledge.memory_id = "f-obs";
+                  Wire_keeper_memory.memory_id = "f-obs";
                   claim = "Observed constraint";
-                  category = Wire_knowledge.Cat_constraint;
-                  origin = Wire_knowledge.Origin_authored;
-                  basis = Wire_knowledge.Basis_observed;
+                  category = Wire_keeper_memory.Cat_constraint;
+                  origin = Wire_keeper_memory.Origin_authored;
+                  basis = Wire_keeper_memory.Basis_observed;
                   first_seen_unix = 1_700_000_100.0;
                   last_seen_unix = 1_700_000_200.0;
                   merged_from = [ "f-raw-a" ];
                   events =
                     {
-                      retrieval = Wire_knowledge.Never_retrieved;
+                      retrieval = Wire_keeper_memory.Never_retrieved;
                       search_turns = [];
                       retracted_count = 0;
                       revised_from = [];
                     };
                 };
                 {
-                  Wire_knowledge.memory_id = "f-drv";
+                  Wire_keeper_memory.memory_id = "f-drv";
                   claim = "Derived lesson";
-                  category = Wire_knowledge.Cat_lesson;
-                  origin = Wire_knowledge.Origin_authored;
+                  category = Wire_keeper_memory.Cat_lesson;
+                  origin = Wire_keeper_memory.Origin_authored;
                   basis =
-                    Wire_knowledge.Basis_derived
+                    Wire_keeper_memory.Basis_derived
                       [ { rule_id = "r-1"; premise_ids = [ "f-obs" ] } ];
                   first_seen_unix = 1_700_000_200.0;
                   last_seen_unix = 1_700_000_300.0;
@@ -2200,7 +2200,7 @@ let test_pure_multi_node_adapters () =
                   events =
                     {
                       retrieval =
-                        Wire_knowledge.Retrieved
+                        Wire_keeper_memory.Retrieved
                           {
                             count = 3;
                             distinct_days = 2;
@@ -2212,17 +2212,17 @@ let test_pure_multi_node_adapters () =
                     };
                 };
                 {
-                  Wire_knowledge.memory_id = "f-c2";
+                  Wire_keeper_memory.memory_id = "f-c2";
                   claim = "Second constraint";
-                  category = Wire_knowledge.Cat_constraint;
-                  origin = Wire_knowledge.Origin_injected;
-                  basis = Wire_knowledge.Basis_observed;
+                  category = Wire_keeper_memory.Cat_constraint;
+                  origin = Wire_keeper_memory.Origin_injected;
+                  basis = Wire_keeper_memory.Basis_observed;
                   first_seen_unix = 1_700_000_150.0;
                   last_seen_unix = 1_700_000_250.0;
                   merged_from = [];
                   events =
                     {
-                      retrieval = Wire_knowledge.Never_retrieved;
+                      retrieval = Wire_keeper_memory.Never_retrieved;
                       search_turns = [];
                       retracted_count = 0;
                       revised_from = [];
@@ -2234,18 +2234,18 @@ let test_pure_multi_node_adapters () =
                 {
                   memory_id = "f-inv";
                   claim = "Invalidated derived";
-                  basis = Wire_knowledge.Basis_observed;
+                  basis = Wire_keeper_memory.Basis_observed;
                   missing_premise_ids = [ "f-missing" ];
                 };
               ];
           };
-      source_bound = Wire_knowledge.Memory_store_absent;
+      source_bound = Wire_keeper_memory.Memory_store_absent;
       events_unreadable_lines = 0;
       search_history = None;
       events_read_error = None;
     }
   in
-  let internals : Wire_knowledge.memory_os_internals =
+  let internals : Wire_keeper_memory_journal.memory_os_internals =
     {
       keeper = "alpha";
       compaction =
@@ -2326,7 +2326,7 @@ let test_pure_multi_node_adapters () =
   | [] | [ _ ] | _ :: _ :: _ :: _ -> fail "expected exactly 2 category buckets");
 
   (* Merge activity counts and velocity ticks spanning multi-week history *)
-  let act : Wire_knowledge.keeper_memory_activity =
+  let act : Wire_keeper_memory.keeper_memory_activity =
     {
       keeper = "alpha";
       limit = 50;
@@ -2335,15 +2335,15 @@ let test_pure_multi_node_adapters () =
       events =
         [
           mk_ev ~id:"e1" ~rev:10 ~ts:1_700_000_100.0
-            ~kind:Wire_knowledge.Activity_created ();
+            ~kind:Wire_keeper_memory.Activity_created ();
           mk_ev ~id:"e2" ~rev:11 ~ts:1_700_600_200.0
-            ~kind:Wire_knowledge.Activity_absorbed ();
+            ~kind:Wire_keeper_memory.Activity_absorbed ();
           mk_ev ~id:"e3" ~rev:11 ~ts:1_700_600_210.0
-            ~kind:Wire_knowledge.Activity_revised ();
+            ~kind:Wire_keeper_memory.Activity_revised ();
           mk_ev ~id:"e4" ~rev:12 ~ts:1_701_800_300.0
-            ~kind:Wire_knowledge.Activity_retracted ();
+            ~kind:Wire_keeper_memory.Activity_retracted ();
           mk_ev ~id:"e-bad-ts" ~rev:99 ~ts:0.0
-            ~kind:Wire_knowledge.Activity_removed ();
+            ~kind:Wire_keeper_memory.Activity_removed ();
         ];
       notes = [];
     }
@@ -2408,9 +2408,9 @@ let test_pure_multi_node_adapters () =
     [ (36, 6); (80, 7) ];
 
   (* World graph preserves legacy & unknown stages without coercing to World_working *)
-  let wm : Wire_knowledge.world_memory =
+  let wm : Wire_world_memory.world_memory =
     {
-      ledger_state = Wire_knowledge.World_ledger_available;
+      ledger_state = Wire_world_memory.World_ledger_available;
       ledger_sha256 = None;
       claims_count = 2;
       facts_count = 2;
@@ -2440,11 +2440,11 @@ let test_pure_multi_node_adapters () =
       active_conflicts = [];
       briefing =
         {
-          status = Wire_knowledge.Briefing_missing;
+          status = Wire_world_memory.Briefing_missing;
           text = None;
           source_ids_count = 0;
         };
-      librarian_writers = Wire_knowledge.Writers_none_in_process;
+      librarian_writers = Wire_world_memory.Writers_none_in_process;
     }
   in
   let wg = Option.get (Memory_diagram.world_graph_of_world_memory wm) in
@@ -2623,7 +2623,7 @@ let () =
     [
       ( "memory_diagram_wiring",
         [
-          test_case "Wire_knowledge -> Memory_lineage adapter & fallbacks" `Quick
+          test_case "Wire_keeper_memory -> Memory_lineage adapter & fallbacks" `Quick
             test_wire_to_lineage_adapter;
           test_case "PNG IHDR parser validation" `Quick test_png_ihdr_parser;
           test_case

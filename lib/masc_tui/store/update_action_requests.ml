@@ -720,7 +720,7 @@ let entity_approve_or_assign ~now (m : Model.t) =
                             epoch = m.epoch;
                             req =
                               Cmd.Post_memory_act
-                                { keeper; act = Wire_knowledge.Act_resume };
+                                { keeper; act = Wire_world_memory.Act_resume };
                           };
                       ] ))
             | None -> open_memory_act_modal m ~keeper_default:"")
@@ -750,7 +750,7 @@ let entity_approve_or_assign ~now (m : Model.t) =
                               Cmd.Post_memory_act
                                 {
                                   keeper = name;
-                                  act = Wire_knowledge.Act_resume;
+                                  act = Wire_world_memory.Act_resume;
                                 };
                           };
                       ] ))
@@ -1047,7 +1047,7 @@ let board_vote ~now (m : Model.t) (dir : [ `Up | `Down ]) =
                 (fun post_id -> thread_vote_target ~post_id m.knowledge)
             else
               Option.map
-                (fun (p : Wire_knowledge.board_post) ->
+                (fun (p : Wire_board.board_post) ->
                   Knowledge_store.Vote_post p.id)
                 (Knowledge_store.selected_post m.knowledge)
           else None

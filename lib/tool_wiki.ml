@@ -332,17 +332,23 @@ let query_required ~tool_name ~start_time =
 let text_ok ~tool_name ~start_time body : Tool_result.result =
   Tool_result.ok ~tool_name ~start_time body
 
+(* The four reads below load every page, or look for one by its title across
+   them, and score or check the text. Each is one pool job, so a fiber of the
+   main domain waits for the answer instead of holding the domain. *)
+
 (* Not a new handler. The signature moved from [args] to [_args] because
    [masc_wiki_list] stopped reading an argument, not because a new action
    appeared. It reads a directory and hands the listing back to its caller; a
    log line here would restate an outcome the caller already holds.
    TEL-OK *)
 let handle_list ~tool_name ~start_time ctx _args : Tool_result.result =
+  Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ @@ fun () ->
   text_ok ~tool_name ~start_time
     (Wiki_journal.render_index (index_entries ~base_path:ctx.base_path))
 
 (* Read page *)
 let handle_read ~tool_name ~start_time ctx args : Tool_result.result =
+  Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ @@ fun () ->
   let topic = Json_util.get_string args "topic"
     |> Option.value ~default:"" in
   if String.equal topic "" then topic_required ~tool_name ~start_time
@@ -906,6 +912,7 @@ let searchable_text content =
   | Error _ -> content
 
 let handle_search ~tool_name ~start_time ctx args : Tool_result.result =
+  Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ @@ fun () ->
   let query = Json_util.get_string args "query"
     |> Option.value ~default:"" in
   if String.equal query "" then query_required ~tool_name ~start_time
@@ -1034,6 +1041,7 @@ let lint_log ~base_path =
           | Ok content -> Ok (Wiki_log.parse ~minute_time:Wiki_log_clock.local_minute content)))
 
 let handle_lint ~tool_name ~start_time ctx args : Tool_result.result =
+  Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ @@ fun () ->
   (* A value of the wrong type is refused, not read as "not given": a limit
      of "20" would otherwise be the default and a kind of 5 no filter. *)
   let typed name ~expected ~pick =

@@ -1151,6 +1151,76 @@ let test_trust_cache ~compact () =
       (match current.completeness with Partial _ -> true | Complete -> false)
 ;;
 
+let test_fleet_observes_once () =
+  let name = "fleet-shared-reading" in
+  with_turn_sources name @@ fun config _ _ _ ->
+  let module Registry = Masc.Keeper_registry in
+  let meta = make_meta name in
+  let base_path = config.base_path in
+  let profile_snapshot = Masc.Keeper_types_profile.read_keeper_profile_snapshot ~base_path in
+  let sources, _ = K.fleet_sources ~keeper_names:[name] ~read_policy:Current ~profile_snapshot ~config in
+  let before = sources ~meta in
+  let summary = before.read_summary () in
+  Registry.set_failure_reason ~base_path name
+    (Some (Registry.Turn_configuration_error {code = "invalid"; field = None; detail = "changed"}));
+  Alcotest.(check bool) "first observation is complete" true
+    (summary.completeness = Masc.Dashboard_projection_read.Complete);
+  Alcotest.(check bool) "no future blocker on an earlier row" true
+    (Option.is_none (before.read_runtime ()).blocker);
+  let during = sources ~meta in
+  let reading = during.read_runtime () in
+  Registry.set_failure_reason ~base_path name None;
+  let held = during.read_summary () in
+  let reason (observation : Masc.Dashboard_projection_read.observation) =
+    Yojson.Safe.Util.(observation.json
+      |> member "disposition_reason" |> to_string) in
+  let blocker = (Option.get reading.blocker).surface.blocker_class in
+  Alcotest.(check string) "the report belongs to the same row even after recovery"
+    (Masc.Keeper_status_bridge.runtime_blocker_class_to_string blocker) (reason held);
+  let row, _ = Operator_control_snapshot_trust.fleet_rows ~keeper_names:[name]
+      ~read_policy:Current ~profile_snapshot ~config in
+  let next, cleared = row ~meta in
+  Alcotest.(check bool) "a new row observes the recovery" true
+    (Option.is_none cleared.blocker && String.equal (reason summary) (reason next))
+;;
+
+let test_registration_authority ~compact () =
+  let name = if compact then "compact-member" else "full-member" in
+  with_turn_sources name @@ fun config _ _ _ ->
+  let module Registry = Masc.Keeper_registry in
+  let module Trust = Operator_control_snapshot_trust in
+  let meta = make_meta name in
+  let base_path = config.base_path in
+  let key () = K.cache_identity ~config ~meta in
+  let reason () =
+    let value =
+      if compact then (Trust.keeper_runtime_trust_observation ~read_policy:Reuse ~config ~meta).json
+      else K.snapshot_json ~config ~meta
+    in
+    Yojson.Safe.Util.(member "disposition_reason" value |> to_string)
+  in
+  let fail_turn () =
+    Registry.set_failure_reason ~base_path name
+      (Some (Registry.Turn_effect_review
+        { reason = Terminal_effect_failed; runtime_id = None; code = "terminal_effect_failed"
+        ; detail = "no durable outcome" }))
+  in
+  fail_turn ();
+  let first, blocked = key (), reason () in
+  Registry.For_testing.unregister ~base_path name;
+  let offline, unregistered = key (), reason () in
+  Alcotest.(check bool) "no old intervention after unregister" true (blocked <> unregistered);
+  Alcotest.(check bool) "the old cache is unreachable even at zero elapsed time" false
+    (String.equal first offline);
+  let replacement = Registry.For_testing.register ~base_path name meta in
+  Fun.protect ~finally:(fun () -> ignore (Registry.unregister_exact replacement)) @@ fun () ->
+  let next = key () in
+  Alcotest.(check bool) "a new lane with the same trace has its own authority" true
+    (not (String.equal first next || String.equal offline next));
+  fail_turn ();
+  Alcotest.(check string) "an offline observation does not hide the new failure" blocked (reason ())
+;;
+
 let test_status_after_trace_change () =
   let name = "changed-during-read" in
   with_turn_sources name @@ fun config _ append _ ->
@@ -2950,6 +3020,9 @@ let () =
         ; Alcotest.test_case "tool fallback respects trace" `Quick test_tool_trace_fallback
         ; Alcotest.test_case "a replaced registry is not an absent registry" `Quick test_status_after_trace_change
         ; Alcotest.test_case "time fallback requires a unique clock" `Quick test_duplicate_clocks
+        ; Alcotest.test_case "one runtime observation per fleet row" `Quick test_fleet_observes_once
+        ; Alcotest.test_case "detail registration lifetime" `Quick (test_registration_authority ~compact:false)
+        ; Alcotest.test_case "compact registration lifetime" `Quick (test_registration_authority ~compact:true)
         ; Alcotest.test_case "detail cache isolates traces" `Quick (test_trust_cache ~compact:false)
         ; Alcotest.test_case "compact cache isolates traces" `Quick (test_trust_cache ~compact:true)
         ; Alcotest.test_case "current decision events" `Quick test_current_decision_events

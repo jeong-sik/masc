@@ -7,11 +7,21 @@ module Turn = Keeper_runtime_trust_turn
 (* Quote the variable-length fields independently and keep all the
    timestamp bits. A replacement Keeper can have the same name, pause
    state and last turn time as its predecessor. *)
-let cache_identity ~(config : Workspace.config) ~(meta : keeper_meta) =
-  Printf.sprintf "%S:%S:%S:%b:%d:%Lx"
-    config.base_path meta.name (Keeper_id.Trace_id.to_string meta.runtime.trace_id)
+let identity ~(config : Workspace.config) ~(meta : keeper_meta) entry =
+  let registration =
+    match entry with
+    | None -> ""
+    | Some (entry : Keeper_registry.registry_entry) ->
+      Keeper_lane.Id.to_string (Keeper_lane.id entry.lane)
+  in
+  Printf.sprintf "%S:%S:%S:%S:%b:%d:%Lx"
+    config.base_path meta.name registration (Keeper_id.Trace_id.to_string meta.runtime.trace_id)
     meta.paused meta.runtime.last_turn_id
     (Int64.bits_of_float meta.runtime.usage.last_turn_ts)
+;;
+
+let cache_identity ~(config : Workspace.config) ~(meta : keeper_meta) =
+  identity ~config ~meta (Keeper_registry.get ~base_path:config.base_path meta.name)
 ;;
 
 module Snapshot_cache = struct
@@ -560,7 +570,7 @@ type raw_snapshot =
   ; recent_transition_rows : Yojson.Safe.t list
   }
 
-let collect_raw_observations ~read_pending ~read_approval_audit
+let collect_raw_observations ~read_runtime ~read_pending ~read_approval_audit
     ~(config : Workspace.config) ~(meta : keeper_meta) =
   let recent_approval_audit_rows =
     read_approval_audit meta.name
@@ -575,7 +585,7 @@ let collect_raw_observations ~read_pending ~read_approval_audit
   (* Finish unrelated reads before sampling the two turn records. They
      still advance independently, so [Turn.select] checks their identities. *)
   let latest_decision = latest_decision_json ~config ~keeper_name:meta.name in
-  let reading = Keeper_status_bridge.observe_runtime config meta in
+  let reading : Keeper_status_bridge.runtime_reading = read_runtime () in
   let turn =
     Turn.select ~trace_id:(Keeper_id.Trace_id.to_string meta.runtime.trace_id)
       ~actions:reading.actions ~decision:latest_decision ~receipt:reading.receipt.row
@@ -734,16 +744,15 @@ let recent_calls config ~keeper_name =
     { events = List.rev events; latest = Option.map tool_call_for_status latest; unavailable }
 ;;
 
-let summary_observation_inner ~read_pending ~read_approval_audit ~read_call ~profile_snapshot
+let summary_observation_inner ~read_runtime ~read_pending ~read_approval_audit ~read_call
     ~(config : Workspace.config) ~(meta : keeper_meta) =
-  let meta = effective_meta_for_trust ~profile_snapshot ~config meta in
   let latest_tool_call, recent_tool_calls_unavailable, calls =
     match read_call ~keeper_name:meta.name with
     | Ok call -> call, `Null, Dashboard_projection_read.Complete
     | Error detail -> None, `String detail, Dashboard_projection_read.Partial detail
   in
   let raw, _ =
-    collect_raw_observations ~read_pending ~read_approval_audit ~config ~meta
+    collect_raw_observations ~read_runtime ~read_pending ~read_approval_audit ~config ~meta
   in
   let pending = match raw.pending_approval_projection.error with
     | None -> Dashboard_projection_read.Complete
@@ -770,17 +779,41 @@ let read_approval_audit (config : Workspace.config) ~n keeper_name =
   Keeper_approval.Audit.read_recent ~base_path:config.base_path ~keeper_name ~n ()
 ;;
 
-let summary_observation ~(config : Workspace.config) ~meta =
+type summary_source = {
+  read_summary : unit -> Dashboard_projection_read.observation;
+  read_runtime : unit -> Keeper_status_bridge.runtime_reading;
+  observed_identity : unit -> string;
+}
+
+let make_source ~read_pending ~read_approval_audit ~read_call ~profile_snapshot ~config ~meta =
+  let effective = Eio.Lazy.from_fun ~cancel:`Restart (fun () ->
+    effective_meta_for_trust ~profile_snapshot ~config meta)
+  in
+  let runtime = Eio.Lazy.from_fun ~cancel:`Restart (fun () ->
+    Keeper_status_bridge.observe_runtime config (Eio.Lazy.force effective))
+  in
+  let read_runtime () = Eio.Lazy.force runtime in
+  let observed_identity () = identity ~config ~meta (read_runtime ()).registry_entry in
+  let read_summary () =
+    let meta = Eio.Lazy.force effective in
+    summary_observation_inner ~read_runtime ~read_pending ~read_approval_audit ~read_call ~config ~meta
+  in
+  {read_summary; read_runtime; observed_identity}
+;;
+
+let summary_source ~(config : Workspace.config) ~meta =
   let read_pending = pending_approval_projection_with_reader ~base_path:config.base_path
       ~read_pending:Keeper_approval_queue.list_pending_dashboard_json_for_workspace in
   let read_call ~keeper_name =
     call_for_keeper (latest_calls config [keeper_name]) ~keeper_name
   in
-  summary_observation_inner ~read_pending ~read_call ~read_approval_audit:(read_approval_audit config ~n:1)
+  make_source ~read_pending ~read_call ~read_approval_audit:(read_approval_audit config ~n:1)
     ~profile_snapshot:None ~config ~meta
 ;;
 
-let fleet_readers ~keeper_names ~read_policy ~profile_snapshot ~(config : Workspace.config) =
+let summary_observation ~config ~meta = (summary_source ~config ~meta).read_summary ()
+
+let fleet_sources ~keeper_names ~read_policy ~profile_snapshot ~(config : Workspace.config) =
   let calls = Eio.Lazy.from_fun ~cancel:`Restart (fun () -> latest_calls config keeper_names) in
   let read_call ~keeper_name =
     call_for_keeper (Eio.Lazy.force calls) ~keeper_name
@@ -796,8 +829,13 @@ let fleet_readers ~keeper_names ~read_policy ~profile_snapshot ~(config : Worksp
   let attention ~keeper_name =
     approval_queue_attention_of_projection ~base_path:config.base_path (read_pending ~keeper_name)
   in
-  summary_observation_inner ~read_pending ~read_call ~read_approval_audit:read_audit
+  make_source ~read_pending ~read_call ~read_approval_audit:read_audit
     ~profile_snapshot:(Some profile_snapshot) ~config, attention
+;;
+
+let fleet_readers ~keeper_names ~read_policy ~profile_snapshot ~config =
+  let sources, approvals = fleet_sources ~keeper_names ~read_policy ~profile_snapshot ~config in
+  (fun ~meta -> (sources ~meta).read_summary ()), approvals
 ;;
 
 let summary_json ~config ~meta = (summary_observation ~config ~meta).json
@@ -864,6 +902,7 @@ let collect_raw_snapshot_with_pending_reader
   in
   let observations, recent_approval_audit_rows =
     collect_raw_observations
+      ~read_runtime:(fun () -> Keeper_status_bridge.observe_runtime config meta)
       ~read_pending:(pending_approval_projection_with_reader ~read_pending ~base_path:config.base_path)
       ~read_approval_audit:(read_approval_audit config ~n:8) ~config ~meta
   in
@@ -991,7 +1030,7 @@ let read_snapshot ~read_pending ~(config : Workspace.config) ~(meta : keeper_met
     && Option.is_none raw.observations.turn.issue
     && Option.is_none raw.observations.pending_approval_projection.error
   in
-  trust, complete
+  trust, (if complete then Some (identity ~config ~meta raw.observations.reading.registry_entry) else None)
 ;;
 
 let snapshot_json ~(config : Workspace.config) ~(meta : keeper_meta) =
@@ -1001,13 +1040,13 @@ let snapshot_json ~(config : Workspace.config) ~(meta : keeper_meta) =
   let cache_key = cache_identity ~config ~meta, approval_revision in
   let now = Time_compat.now () in
   match Snapshot_cache.get ~now cache_key with
-  | Some value when Keeper_status_bridge.current_trace config meta -> value
-  | Some _ | None ->
-    let value, complete =
+  | Some value -> value
+  | None ->
+    let value, observed =
       read_snapshot ~config ~meta
         ~read_pending:Keeper_approval_queue.list_pending_dashboard_json_for_workspace
     in
-    if complete then Snapshot_cache.set ~now cache_key value;
+    Option.iter (fun id -> Snapshot_cache.set ~now (id, approval_revision) value) observed;
     value
 ;;
 

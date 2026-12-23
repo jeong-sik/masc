@@ -158,8 +158,8 @@ let keepers_json
      _keeper_snapshot_max_concurrency fibers run simultaneously.
      Without this cap, 9+ keepers doing concurrent file I/O + JSON
      construction can cause memory spikes during dashboard refresh. *)
-  let keeper_runtime_trust_observation, read_approval_queue =
-    Operator_control_snapshot_trust.fleet_readers ~keeper_names:names ~profile_snapshot ~read_policy ~config
+  let observe_keeper, read_approval_queue =
+    Operator_control_snapshot_trust.fleet_rows ~keeper_names:names ~profile_snapshot ~read_policy ~config
   in
   let n = List.length names in
   let results = Array.make n Keeper_gone in
@@ -222,14 +222,11 @@ let keepers_json
                   let meta = effective_meta_with_profile_snapshot profile_snapshot meta in
                   dt_meta := Time_compat.now () -. t0;
                   let t_trust = Time_compat.now () in
-                  let runtime_trust_observation = keeper_runtime_trust_observation ~meta in
+                  let runtime_trust_observation, reading = observe_keeper ~meta in
                   let runtime_trust = runtime_trust_observation.json in
                   dt_trust := Time_compat.now () -. t_trust;
                   let approval_queue = read_approval_queue ~keeper_name:meta.name in
                   let t_phase = Time_compat.now () in
-                  (* One receipt and registry sample supplies both fleet paths.
-                     The Keeper may have changed owners during the preceding reads. *)
-                  let reading = Keeper_status_bridge.observe_runtime config meta in
                   if Keeper_status_bridge.trace_changed reading then
                     Keeper_unread
                       { Keeper_snapshot_unread.name

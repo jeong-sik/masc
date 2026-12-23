@@ -1,6 +1,7 @@
 val cache_identity :
   config:Workspace.config -> meta:Keeper_meta_contract.keeper_meta -> string
-(** Shared identity of a Keeper's trace, turn and pause state. A caller
+(** Shared identity of a Keeper's registration, trace, turn and pause state.
+    An offline read has a distinct identity. A caller
     may add its own source revisions to this cache key. *)
 
 type status_observation = private
@@ -20,6 +21,26 @@ val snapshot_json :
 
 val summary_json :
   config:Workspace.config -> meta:Keeper_meta_contract.keeper_meta -> Yojson.Safe.t
+
+type summary_source = private {
+  read_summary : unit -> Dashboard_projection_read.observation;
+  read_runtime : unit -> Keeper_status_bridge.runtime_reading;
+  observed_identity : unit -> string;
+}
+(** One request, one Keeper. The summary and the rest of this row share
+    one immutable sample of the receipt and registration. On a cache
+    hit the caller can read the runtime without loading the heavy stores. *)
+
+val summary_source :
+  config:Workspace.config -> meta:Keeper_meta_contract.keeper_meta -> summary_source
+
+val fleet_sources :
+  keeper_names:string list ->
+  read_policy:Dashboard_projection_read.t ->
+  profile_snapshot:Keeper_types_profile.keeper_profile_snapshot ->
+  config:Workspace.config ->
+  (meta:Keeper_meta_contract.keeper_meta -> summary_source) *
+  (keeper_name:string -> Keeper_status_bridge.approval_queue_attention)
 
 val summary_observation :
   config:Workspace.config -> meta:Keeper_meta_contract.keeper_meta ->

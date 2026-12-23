@@ -200,12 +200,10 @@ const tasks = {
     await click(button('새 순서'))
     await click(option(model))
     await click(page.getByRole('radio', { name: effort, exact: true }))
+    await click(page.getByTestId('models-new-order').getByLabel('컨텍스트', { exact: true }))
+    await type(window)
     await click(page.getByRole('checkbox'))
     await save(() => click(button('만들기')))
-    await click(order(model).getByRole('button', { name: /순서의 컨텍스트$/ }))
-    await click(page.locator('.mdl-pop input'))
-    await type(window)
-    await save(() => click(button('정하기')))
   },
   why: async ({ keeper: name }) => {
     await menu()

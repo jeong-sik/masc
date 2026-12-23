@@ -217,6 +217,10 @@ let rec repr = function
   | `Assoc fields ->
     "{" ^ String.concat ", " (List.map (fun (key, value) -> repr_string key ^ ": " ^ repr value) fields) ^ "}"
 
+let str = function
+  | `String text -> text
+  | (`Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null) as value -> repr value
+
 (* The code points Python's str.isspace() accepts. *)
 let python_space code =
   match code with

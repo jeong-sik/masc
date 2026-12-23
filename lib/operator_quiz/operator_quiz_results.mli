@@ -13,11 +13,6 @@ val status : Yojson.Safe.t -> (fields * string, [> Addon_records.Errors.invalid_
 (** The result's fields and its [status]. Refused: anything but an object
     with a string status (["a result must be an object with a status"]). *)
 
-val python_str : Yojson.Safe.t -> string
-(** Python's [str] of the value json.loads gives: a string as it is,
-    anything else as its [repr] (null is ["None"]). A refusal reason the
-    host leaves out is therefore ["None"], as Python wrote it. *)
-
 type author =
   | Drafts of Yojson.Safe.t list  (** [answered]: [output.questions], each still to read *)
   | Input_refused of string  (** the host's refusal kind, to answer with a smaller request *)

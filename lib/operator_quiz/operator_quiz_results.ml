@@ -18,10 +18,6 @@ let status = function
   | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ ->
     invalid "a result must be an object with a status"
 
-let python_str = function
-  | `String text -> text
-  | (`Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null) as value -> Json.repr value
-
 type author = Drafts of Yojson.Safe.t list | Input_refused of string | Author_failed of Failure.t
 
 let author ~request_id fields status =
@@ -36,10 +32,11 @@ let author ~request_id fields status =
           invalid "an answered author request carries output.questions")
      | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ ->
        invalid "an answered author request carries output.questions")
-  | "input_refused" -> Ok (Input_refused (python_str (get fields "kind")))
+  | "input_refused" -> Ok (Input_refused (Json.str (get fields "kind")))
   | "invalid_output" | "output_limit_reached" -> failed (Failure.Author_invalid_output { request_id })
   | "outcome_unknown" -> failed (Failure.Author_outcome_unknown { request_id })
-  | "not_allowed" -> failed (Failure.Not_allowed { request_id; reason = python_str (get fields "reason") })
+  (* A reason the host leaves out is ["None"], as Python wrote it. *)
+  | "not_allowed" -> failed (Failure.Not_allowed { request_id; reason = Json.str (get fields "reason") })
   | "request_id_reused" -> failed (Failure.Not_allowed { request_id; reason = "request_id_reused" })
   | "result_exceeds_frame" -> failed (Failure.Result_exceeds_frame { request_id })
   | other -> invalidf "an author request cannot end as %s" other
@@ -98,7 +95,7 @@ let ask ~ask_id posed fields status =
       (match Operator_quiz_log.unreadable (Event.Answer_received received) with
        | Some problem -> invalidf "the answer cannot be kept: %s" problem
        | None -> Ok (Answered received))
-  | "not_allowed" -> Ok (Ask_failed (Failure.Not_allowed { request_id = ask_id; reason = python_str (get fields "reason") }))
+  | "not_allowed" -> Ok (Ask_failed (Failure.Not_allowed { request_id = ask_id; reason = Json.str (get fields "reason") }))
   | "request_id_reused" -> Ok (Ask_failed (Failure.Not_allowed { request_id = ask_id; reason = "request_id_reused" }))
   | "result_exceeds_frame" -> Ok (Ask_failed (Failure.Result_exceeds_frame { request_id = ask_id }))
   | other -> invalidf "an ask of this package cannot end as %s" other

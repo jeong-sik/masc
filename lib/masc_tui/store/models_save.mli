@@ -10,7 +10,9 @@
       change was saved, and nothing is sent again until then.
     - A change that was not saved stays with its reason until the person sends
       it again, lets it go or does something else. What was asked for after it
-      is saved then, in the order it was asked for.
+      is saved then, in the order it was asked for. A job that leaves the default
+      order does so without the models that cannot do its work, and that is said
+      once it is saved.
     - What is taken back is what was asked for last. Asking for that again before
       it is done does nothing more. *)
 

@@ -32,6 +32,29 @@ let model_of = function Offered { offer; _ } -> offer.model | Written { model; _
 
 (* {1 The list} *)
 
+(* What a model has to do where it is put. For an internal job nothing is asked
+   of it. *)
+type need = Tools | Images of media_seat
+
+let needs_of = function
+  | In_order _ -> [ Tools ]
+  | In_job _ -> []
+  | In_seat seat -> [ Images seat ]
+
+let needs settings = function
+  | First_of _ -> [ Tools ]
+  | Change { owner; _ } | Add owner -> needs_of owner
+  | Everywhere { service; model } | Describe { service; model } ->
+      List.concat_map
+        (fun (at : Models_edit.at) -> needs_of at.owner)
+        (Models_edit.steps_calling settings ~service ~model)
+
+(* Of images the catalog does not always know, and those models stay. *)
+let meets (offer : offer) = function
+  | Tools -> offer.takes_tools
+  | Images Reads_images -> offer.takes_images <> Some false
+  | Images Makes_images -> offer.makes_images <> Some false
+
 (* What is called now, which stays in the list whatever it can do, and also when
    its service offers it no more. *)
 let present = function
@@ -46,21 +69,26 @@ let is_present t line =
     (present t.purpose)
     (Some ((service_of line).name, model_of line))
 
-let fits t line ~takes_tools =
+let fits ~needs t line offer =
   match t.purpose with
   | Describe _ -> is_present t line
-  | Change _ | Add _ | First_of _ | Everywhere _ -> is_present t line || takes_tools
+  | Change _ | Add _ | First_of _ | Everywhere _ ->
+      is_present t line || List.for_all (meets offer) needs
 
-let needs_tools settings t =
-  match t.purpose with
-  | Change _ | Add _ | First_of _ | Everywhere _ -> true
-  | Describe { service; model } ->
-      Models_edit.steps_calling settings ~service ~model <> []
+(* An order that calls the model asks it of the model wherever else it is put. *)
+let needs_tools settings t line =
+  let called =
+    Models_edit.steps_calling settings ~service:(service_of line).name ~model:(model_of line)
+  in
+  List.mem Tools
+    (needs settings t.purpose
+    @ List.concat_map (fun (at : Models_edit.at) -> needs_of at.owner) called)
 
 let offers (service : service) model =
   List.exists (fun (offer : offer) -> String.equal offer.model model) service.offers
 
 let lines (settings : Wire_models.t) t =
+  let needs = needs settings t.purpose in
   let is_wanted (service : service) model =
     Models_words.matches ~query:t.query [ service.label; service.name; model ]
   in
@@ -76,8 +104,7 @@ let lines (settings : Wire_models.t) t =
   let of_service (service : service) =
     let offered (offer : offer) =
       let line = Offered { service; offer } in
-      if fits t line ~takes_tools:offer.takes_tools && is_wanted service offer.model
-      then Some line
+      if fits ~needs t line offer && is_wanted service offer.model then Some line
       else None
     in
     no_more_offered service @ List.filter_map offered service.offers

@@ -27,8 +27,10 @@ let title view (choice : Models_choice.t) =
       ~en:(Printf.sprintf "Number %d of %s" (step + 1) name.en)
   in
   match choice.purpose with
-  | Change { owner; step; _ } -> at owner step
-  | Add owner ->
+  | Change { owner = In_seat _ as owner; _ } -> Models_words.owner owner
+  | Change { owner = (In_order _ | In_job _) as owner; step; _ } -> at owner step
+  | Add (In_seat _ as owner) -> Models_words.owner owner
+  | Add ((In_order _ | In_job _) as owner) ->
       let count =
         match Models_edit.steps settings owner with
         | Ok steps -> List.length steps

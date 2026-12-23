@@ -5,6 +5,18 @@ open Wire_models
 open Screen_models_line
 module T = Screen_models_text
 
+(* The first of these that leaves the name whole, or else the last. *)
+let rec roomiest_right view name = function
+  | [] -> []
+  | said :: shorter ->
+      let right =
+        match List.filter_map Fun.id said with
+        | [] -> []
+        | first :: rest -> first :: List.concat_map (fun piece -> [ T.then_; piece ]) rest
+      in
+      if shorter = [] || T.fits ~width:view.width (T.line ~right name) then right
+      else roomiest_right view name shorter
+
 let order view columns (order : order) =
   let settings = view.settings in
   let walkers = List.length (Models_rows.walkers settings order.name) in
@@ -21,25 +33,24 @@ let order view columns (order : order) =
       ]
   in
   let context =
-    match order.window with
-    | None -> []
-    | Some window ->
+    Option.map
+      (fun window ->
         let tokens = Models_words.tokens window in
-        [ T.text Faint (say view ~ko:("컨텍스트 " ^ tokens) ~en:("Context " ^ tokens)) ]
+        T.text Faint (say view ~ko:("컨텍스트 " ^ tokens) ~en:("Context " ^ tokens)))
+      order.window
   in
-  let who =
-    if walkers = 0 then []
-    else [ T.text Soft (Say.resolve view.lang (Models_reach.keepers walkers)) ]
+  let counted count of_count =
+    if count = 0 then None else Some (T.text Soft (Say.resolve view.lang (of_count count)))
   in
-  let right =
-    match who, context with
-    | [], said | said, [] -> said
-    | _ :: _, _ :: _ -> who @ (T.then_ :: context)
+  let who = counted walkers Models_reach.keepers in
+  let jobs =
+    counted (List.length (Models_rows.followers settings order.name)) Models_reach.jobs
   in
   let name =
     [ T.gap margin; T.text Bright order.name ]
     @ List.concat_map (fun mark -> [ T.gap 2; T.text Faint mark ]) marks
   in
+  let right = roomiest_right view name [ [ who; jobs; context ]; [ who; context ]; [ who ] ] in
   let stuck = Models_headline.stuck ~clock:view.clock settings order in
   let cut_off = if is settings.spare_order then Models_headline.cut_off settings else None in
   List.concat

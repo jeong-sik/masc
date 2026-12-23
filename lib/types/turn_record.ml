@@ -330,13 +330,6 @@ open Result.Syntax
 
 let member name fields = List.assoc_opt name fields
 
-let fields_are_unique_known known fields =
-  let names = List.map fst fields in
-  List.for_all (fun name -> List.mem name known) names
-  && List.length names
-     = List.length (List.sort_uniq String.compare names)
-;;
-
 let require name fields =
   match member name fields with
   | Some value -> Ok value
@@ -415,9 +408,8 @@ let prompt_block_of_json (json : Yojson.Safe.t) : (prompt_block, string) result 
   match json with
   | `Assoc fields ->
       let* () =
-        if fields_are_unique_known [ "block"; "bytes"; "digest" ] fields
-        then Ok ()
-        else Error "turn_record: prompt block fields are not exact"
+        Json_decode_fields.object_members ~context:"turn_record: prompt block"
+          ~required:[ "block"; "bytes"; "digest" ] fields
       in
       let* block_json = require "block" fields in
       let* block_name = as_string "block" block_json in
@@ -465,11 +457,9 @@ let input_component_of_json
     (json : Yojson.Safe.t) : (input_component, string) result =
   match json with
   | `Assoc fields ->
-      let expected_fields = [ "component"; "bytes" ] in
       let* () =
-        if fields_are_unique_known expected_fields fields
-        then Ok ()
-        else Error "turn_record: input component fields are not exact"
+        Json_decode_fields.object_members ~context:"turn_record: input component"
+          ~required:[ "component"; "bytes" ] fields
       in
       let* component_json = require "component" fields in
       let* component_name = as_string "component" component_json in
@@ -482,13 +472,11 @@ let input_component_of_json
 let raw_trace_run_ref_of_json (json : Yojson.Safe.t) =
   match json with
   | `Assoc fields ->
-    let expected_fields =
-      [ "worker_run_id"; "path"; "start_seq"; "end_seq"; "agent_name"; "session_id" ]
-    in
     let* () =
-      if fields_are_unique_known expected_fields fields
-      then Ok ()
-      else Error "turn_record: raw_trace_run_ref fields are not exact"
+      Json_decode_fields.object_members ~context:"turn_record: raw_trace_run_ref"
+        ~required:
+          [ "worker_run_id"; "path"; "start_seq"; "end_seq"; "agent_name"; "session_id" ]
+        fields
     in
     let* worker_run_id_json = require "worker_run_id" fields in
     let* worker_run_id = as_nonempty_string "worker_run_id" worker_run_id_json in
@@ -557,8 +545,8 @@ let of_json (json : Yojson.Safe.t) : (t, string) result =
   match json with
   | `Assoc fields ->
       let* () =
-        if
-          fields_are_unique_known
+        Json_decode_fields.object_members ~context:"turn_record"
+          ~required:
             [ "execution_ids"
             ; "keeper"
             ; "agent_name"
@@ -578,7 +566,10 @@ let of_json (json : Yojson.Safe.t) : (t, string) result =
             ; "response_observed_model_input"
             ; "refused_model_input"
             ; "raw_trace_run_ref"
-            ; "selected_model"
+            ; "ts"
+            ]
+          ~optional:
+            [ "selected_model"
             ; "finish_reason"
             ; "tool_surface_ref"
             ; "context_window"
@@ -598,11 +589,8 @@ let of_json (json : Yojson.Safe.t) : (t, string) result =
             ; "usage_scope"
             ; "input_provenance"
             ; "turn_output_tokens"
-            ; "ts"
             ]
-            fields
-        then Ok ()
-        else Error "turn_record: fields are not exact"
+          fields
       in
       let* ids_json = require "execution_ids" fields in
       let* execution_ids =
@@ -702,39 +690,31 @@ let of_json (json : Yojson.Safe.t) : (t, string) result =
          response-observed and the refused fact write them. [extra] names the
          keys one of them adds. *)
       let observed_window ~key ~extra observed_fields =
-        let require_observed name =
-          match require name observed_fields with
-          | Ok _ as value -> value
-          | Error _ ->
-            Error (Printf.sprintf "turn_record: missing field %S" (key ^ "." ^ name))
-        in
         let* () =
-          if
-            fields_are_unique_known
+          Json_decode_fields.object_members ~context:("turn_record: " ^ key)
+            ~required:
               ([ "runtime_profile"
                ; "transmitted_atoms"
                ; "model_input_measurement"
                ; "model_input_front"
                ]
                @ extra)
-              observed_fields
-          then Ok ()
-          else Error (Printf.sprintf "turn_record: %s fields are not exact" key)
+            observed_fields
         in
-        let* runtime_profile_json = require_observed "runtime_profile" in
+        let* runtime_profile_json = require "runtime_profile" observed_fields in
         let* runtime_profile =
           as_nonempty_string (key ^ ".runtime_profile") runtime_profile_json
         in
-        let* transmitted_atoms_json = require_observed "transmitted_atoms" in
+        let* transmitted_atoms_json = require "transmitted_atoms" observed_fields in
         let* transmitted_atoms =
           as_nonnegative_int (key ^ ".transmitted_atoms") transmitted_atoms_json
         in
-        let* measurement_json = require_observed "model_input_measurement" in
+        let* measurement_json = require "model_input_measurement" observed_fields in
         let* measurement_raw =
           as_nonempty_string (key ^ ".model_input_measurement") measurement_json
         in
         let* measurement = model_input_measurement_of_string measurement_raw in
-        let* model_input_front_json = require_observed "model_input_front" in
+        let* model_input_front_json = require "model_input_front" observed_fields in
         let* model_input_front = Model_input_front.Stored.of_json model_input_front_json in
         let* () =
           Model_input_front.Stored.validate ~transmitted_atoms model_input_front
@@ -742,8 +722,7 @@ let of_json (json : Yojson.Safe.t) : (t, string) result =
         in
         Ok
           ( runtime_profile
-          , { transmitted_atoms; measurement; model_input_front }
-          , require_observed )
+          , { transmitted_atoms; measurement; model_input_front } )
       in
       let* response_observed_model_input_json =
         require "response_observed_model_input" fields
@@ -752,7 +731,7 @@ let of_json (json : Yojson.Safe.t) : (t, string) result =
         match response_observed_model_input_json with
         | `Null -> Ok None
         | `Assoc observed_fields ->
-          let* runtime_profile, window, _ =
+          let* runtime_profile, window =
             observed_window ~key:"response_observed_model_input" ~extra:[] observed_fields
           in
           Ok (Some ({ runtime_profile; window } : response_observed_model_input))
@@ -767,10 +746,10 @@ let of_json (json : Yojson.Safe.t) : (t, string) result =
         | `Null -> Ok None
         | `Assoc refused_fields ->
           let key = "refused_model_input" in
-          let* runtime_profile, window, require_refused =
+          let* runtime_profile, window =
             observed_window ~key ~extra:[ "refusal" ] refused_fields
           in
-          let* refusal_json = require_refused "refusal" in
+          let* refusal_json = require "refusal" refused_fields in
           let* refusal_raw = as_nonempty_string (key ^ ".refusal") refusal_json in
           let* refusal = model_input_refusal_of_string refusal_raw in
           Ok (Some { runtime_profile; window; refusal })

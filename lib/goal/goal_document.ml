@@ -46,30 +46,22 @@ let criterion_to_yojson (Criterion c) =
            "measure", Goal_measure.to_yojson c.measure;
            "procedure", `String c.procedure ]
 
-let criterion_of_yojson = function
-  | `Assoc fields as json ->
-      let expected = [ "revision"; "title"; "measure"; "procedure" ] in
-      if List.length fields <> List.length expected
-         || List.sort String.compare (List.map fst fields)
-            <> List.sort String.compare expected then
-        Error "criterion: expected exactly revision, title, measure and procedure"
-      else
-        (match Json_util.assoc_member_opt "revision" json,
-               Json_util.assoc_member_opt "title" json,
-               Json_util.assoc_member_opt "measure" json,
-               Json_util.assoc_member_opt "procedure" json with
-         | Some (`String revision), Some (`String title), Some measure_json,
-           Some (`String procedure)
-           when String.trim revision <> "" && String.trim procedure <> "" ->
-             let* measure =
-               Result.map_error (fun reason -> "criterion: " ^ reason)
-                 (Goal_measure.of_yojson measure_json)
-             in
-             Ok (Criterion { revision; title; measure; procedure })
-         | _ ->
-           Error "criterion: revision, title and procedure must be strings; \
-                  revision and procedure must not be blank")
-  | _ -> Error "criterion: expected object"
+let criterion_of_yojson json =
+  let* fields =
+    Json_decode_fields.object_fields ~context:"criterion"
+      ~required:[ "revision"; "title"; "measure"; "procedure" ] json
+  in
+  match List.assoc "revision" fields, List.assoc "title" fields, List.assoc "procedure" fields with
+  | `String revision, `String title, `String procedure
+    when String.trim revision <> "" && String.trim procedure <> "" ->
+      let* measure =
+        Result.map_error (fun reason -> "criterion: " ^ reason)
+          (Goal_measure.of_yojson (List.assoc "measure" fields))
+      in
+      Ok (Criterion { revision; title; measure; procedure })
+  | _ ->
+      Error "criterion: revision, title and procedure must be strings; \
+             revision and procedure must not be blank"
 
 type event_kind =
   | Created
@@ -303,25 +295,28 @@ let is_pending_event_id id = not (String.equal id "")
 
 let pending_event_of_yojson = function
   | `Assoc fields as json ->
-      let expected = [ "event_id"; "goal_id"; "store_revision"; "ts"; "event_type"; "payload" ] in
-      if List.sort String.compare (List.map fst fields) <> List.sort String.compare expected then
-        rejected ~field:"pending_events" "unexpected pending event fields"
-      else
-        let* kind = match Json_util.get_string json "event_type" with
-          | Some "goal_created" -> Ok Created | Some "goal_updated" -> Ok Updated
-          | Some "goal_phase" -> Ok Phase | Some "goal_edited" -> Ok Edited
-          | Some "goal_proof_reopened" -> Ok Proof_reopened
-          | Some "goal_criterion_reviewed" -> Ok Criterion_reviewed
-          | Some "measured" -> Ok Measured
-          | _ -> rejected ~field:"pending_events" "unknown pending event kind" in
-        (match Json_util.get_string json "event_id", Json_util.get_string json "goal_id",
-               Json_util.get_int json "store_revision", Json_util.get_string json "ts",
-               Json_util.assoc_member_opt "payload" json with
-         | Some event_id, Some goal_id, Some store_revision, Some recorded_at, Some (`Assoc _ as payload)
-           when is_pending_event_id event_id && is_pending_event_id goal_id
-                && store_revision > 0 ->
-             Ok { event_id; goal_id; store_revision; recorded_at; kind; payload }
-         | _ -> rejected ~field:"pending_events" "malformed pending event")
+      let* () =
+        match
+          Json_decode_fields.object_members ~context:"pending event"
+            ~required:[ "event_id"; "goal_id"; "store_revision"; "ts"; "event_type"; "payload" ] fields
+        with
+        | Ok () -> Ok ()
+        | Error detail -> rejected ~field:"pending_events" detail in
+      let* kind = match Json_util.get_string json "event_type" with
+        | Some "goal_created" -> Ok Created | Some "goal_updated" -> Ok Updated
+        | Some "goal_phase" -> Ok Phase | Some "goal_edited" -> Ok Edited
+        | Some "goal_proof_reopened" -> Ok Proof_reopened
+        | Some "goal_criterion_reviewed" -> Ok Criterion_reviewed
+        | Some "measured" -> Ok Measured
+        | _ -> rejected ~field:"pending_events" "unknown pending event kind" in
+      (match Json_util.get_string json "event_id", Json_util.get_string json "goal_id",
+             Json_util.get_int json "store_revision", Json_util.get_string json "ts",
+             Json_util.assoc_member_opt "payload" json with
+       | Some event_id, Some goal_id, Some store_revision, Some recorded_at, Some (`Assoc _ as payload)
+         when is_pending_event_id event_id && is_pending_event_id goal_id
+              && store_revision > 0 ->
+           Ok { event_id; goal_id; store_revision; recorded_at; kind; payload }
+       | _ -> rejected ~field:"pending_events" "malformed pending event")
   | _ -> rejected ~field:"pending_events" "pending event must be an object"
 
 let state_of_yojson : Yojson.Safe.t -> (state, schema_rejection) result = function

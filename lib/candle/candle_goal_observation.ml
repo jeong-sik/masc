@@ -191,9 +191,7 @@ let to_yojson ~goal_id {configuration; ledger} =
 let of_yojson ~goal_id json =
   let open Result.Syntax in
   let invalid () = Error "invalid Goal Candle observation" in
-  let fields names = function
-    | `Assoc fields when List.sort String.compare (List.map fst fields) = List.sort String.compare names -> Ok fields
-    | _ -> invalid () in
+  let fields required json = Json_decode_fields.object_fields ~context:"Goal Candle observation" ~required json in
   let get name fields = List.assoc name fields in
   let str = function `String value when String.trim value <> "" -> Ok value | _ -> invalid () in
   let time json = let* value = str json in

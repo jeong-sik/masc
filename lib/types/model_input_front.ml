@@ -52,27 +52,30 @@ module Stored = struct
 
   let of_json = function
     | `Assoc fields ->
-      let exact names = List.sort String.compare (List.map fst fields) = names in
-      let witness () =
-        match List.assoc_opt "message" fields, List.assoc_opt "digest" fields with
-        | Some (`Int message), Some (`String digest)
-          when exact [ "digest"; "kind"; "message" ] && message >= 0 && String_util.is_lowercase_sha256_hex digest
-          -> Some { message; digest }
-        | (Some _ | None), (Some _ | None) -> None
+      let open Result.Syntax in
+      let exact required =
+        Json_decode_fields.object_members ~context:"model_input_front" ~required fields
       in
       let with_witness make =
-        match witness () with
-        | Some witness -> Ok (make witness)
-        | None -> Error "model_input_front: invalid message, digest, or fields"
+        let* () = exact [ "kind"; "message"; "digest" ] in
+        match List.assoc "message" fields, List.assoc "digest" fields with
+        | `Int message, `String digest
+          when message >= 0 && String_util.is_lowercase_sha256_hex digest ->
+          Ok (make { message; digest })
+        | _ -> Error "model_input_front: invalid message or digest"
+      in
+      let bare front =
+        let+ () = exact [ "kind" ] in
+        front
       in
       (match List.assoc_opt "kind" fields with
        | Some (`String "at_atom") -> with_witness (fun w -> At_atom w)
        | Some (`String "from_first_atom") -> with_witness (fun w -> From_first_atom w)
        | Some (`String "after_history") -> with_witness (fun w -> After_history w)
-       | Some (`String "empty_history") when exact [ "kind" ] -> Ok Empty_history
-       | Some (`String "floor") when exact [ "kind" ] -> Ok Floor
-       | Some (`String "handoff_list") when exact [ "kind" ] -> Ok Handoff_list
-       | Some _ | None -> Error "model_input_front: invalid kind or fields")
+       | Some (`String "empty_history") -> bare Empty_history
+       | Some (`String "floor") -> bare Floor
+       | Some (`String "handoff_list") -> bare Handoff_list
+       | Some _ | None -> Error "model_input_front: invalid kind")
     | _ -> Error "model_input_front: expected an object"
   ;;
 

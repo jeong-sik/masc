@@ -381,8 +381,8 @@ let test_a_proof_record_from_before_the_measure_cut_is_refused () =
   match Goal_verification.get_record_authoritative config ~goal_id:"goal-pre-cut" with
   | Ok _ -> fail "a free-text criterion decoded"
   | Error msg ->
-    check bool "the refusal names the criterion shape it reads" true
-      (String_util.contains_substring msg "criterion: expected exactly revision, title, measure and procedure")
+    check bool "the refusal names the free-text field" true
+      (String_util.contains_substring msg "target_value")
 ;;
 
 let test_human_confirmation_requires_bound_verdict () =

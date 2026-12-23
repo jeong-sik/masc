@@ -91,7 +91,12 @@ let decode phase target =
 
 let of_yojson = function
   | `String raw -> decode raw `Null
-  | `Assoc fields when List.sort String.compare (List.map fst fields) = [ "resume_phase"; "state" ] ->
+  | `Assoc fields ->
+      let open Result.Syntax in
+      let* () =
+        Json_decode_fields.object_members ~context:"Goal suspension"
+          ~required:[ "state"; "resume_phase" ] fields
+      in
       (match List.assoc "state" fields with
        | `String ("paused" | "blocked" as phase) -> decode phase (List.assoc "resume_phase" fields)
        | _ -> Error "suspension state must be paused or blocked")

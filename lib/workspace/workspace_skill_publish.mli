@@ -35,6 +35,10 @@ type audit_observation =
   | Audit_unconfirmed
       (** The call raised; the row may or may not have been appended. *)
 
+val audit_observation_to_string : audit_observation -> string
+(** The word a result carries in [audit_status]: ["audit_call_returned"] or
+    ["unconfirmed"]. *)
+
 type skill_kind =
   | Instruction_skill_kind
 

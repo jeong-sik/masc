@@ -56,7 +56,7 @@ val capture
 
 type here =
   { documents : (string * string) list  (** Name and text, as the file would hold them. *)
-  ; persons_own : string list  (** Files of the item that are a person's, by name. *)
+  ; persons_own : string list  (** Documents of the item that are a person's, by name. *)
   }
 
 val read_here
@@ -87,6 +87,26 @@ type approval =
 
 val approval_of_name : string -> approval option
 (** Which mode a document of {!Settings_item.Approval_modes} is. *)
+
+val subscription_text : Lane_addon_subscription.subscription -> string
+
+type channel_binding =
+  | Discord_row of Channel_gate_discord_binding.row
+  | Telegram_row of Channel_gate_binding_store.binding
+  | Imessage_row of Channel_gate_binding_store.binding
+
+val channel_binding_keeper : channel_binding -> string
+
+val channel_binding_document : channel_binding -> string * string
+(** Its name in the file and its text. *)
+
+val channel_binding_of_document : name:string -> string -> (channel_binding, string) result
+
+val schedule_keeper
+  :  config:Workspace.config
+  -> Schedule_domain.schedule_request
+  -> (string option, string) result
+(** The Keeper a schedule wakes, or whose Add-on it calls. *)
 
 val survey
   :  config:Workspace.config

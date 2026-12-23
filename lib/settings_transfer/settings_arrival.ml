@@ -5,6 +5,7 @@ type change =
   | Patch_enabled of bool
   | Addon_enabled of bool
   | Auto_sync of bool
+  | Next_due of float
   | Activation_mode of Keeper_activation_mode.t option
   | Goals_dropped of string list
   | Tables_of_this_server of string list
@@ -242,6 +243,72 @@ let repository ~base_path ~here ~id incoming =
     ; changes =
         (if Bool.equal auto_sync repository.auto_sync then [] else [ Auto_sync auto_sync ])
     }
+;;
+
+let schedule_text request =
+  Yojson.Safe.pretty_to_string (Schedule_domain.schedule_request_to_yojson request) ^ "\n"
+;;
+
+let schedule_of_text ~id text =
+  let* json =
+    match Yojson.Safe.from_string text with
+    | json -> Ok json
+    | exception Yojson.Json_error detail -> Error detail
+  in
+  let* request = Schedule_domain.schedule_request_of_yojson json in
+  if String.equal request.schedule_id id
+  then Ok request
+  else Error ("it is the schedule " ^ request.schedule_id)
+;;
+
+(* What was asked for, without what the ledger adds to it. *)
+let same_schedule (left : Schedule_domain.schedule_request) (right : Schedule_domain.schedule_request) =
+  let due (request : Schedule_domain.schedule_request) =
+    match request.recurrence with
+    | Schedule_domain.One_shot -> Some request.due_at
+    | Schedule_domain.Interval _ | Schedule_domain.Daily _ | Schedule_domain.Cron _ -> None
+  in
+  String.equal
+    (Schedule_domain.payload_digest left.payload)
+    (Schedule_domain.payload_digest right.payload)
+  && left.recurrence = right.recurrence
+  && left.source = right.source
+  && Option.equal Float.equal left.expires_at right.expires_at
+  && Option.equal Float.equal (due left) (due right)
+;;
+
+let new_schedule ~now (request : Schedule_domain.schedule_request) =
+  let* () =
+    if Schedule_domain.is_terminal request.status then Error "it has already ended" else Ok ()
+  in
+  let* due_at =
+    if Float.compare request.due_at now > 0
+    then Ok request.due_at
+    else (
+      match request.recurrence with
+      | Schedule_domain.One_shot -> Error "its one time has passed"
+      | Schedule_domain.Interval _ | Schedule_domain.Daily _ | Schedule_domain.Cron _ ->
+        Schedule_domain.next_due_after ~now request
+        |> Option.to_result ~none:"it has no next time")
+  in
+  let* () =
+    match request.expires_at with
+    | Some expires_at when Float.compare expires_at due_at <= 0 ->
+      Error "it ends before its next time"
+    | Some (_ : float) | None -> Ok ()
+  in
+  Ok
+    { text = schedule_text { request with due_at; status = Schedule_domain.Scheduled }
+    ; changes = (if Float.equal due_at request.due_at then [] else [ Next_due due_at ])
+    }
+;;
+
+let schedule ~now ~here request =
+  match here with
+  | None -> new_schedule ~now request
+  | Some here when same_schedule here request -> Ok { text = schedule_text here; changes = [] }
+  | Some (_ : Schedule_domain.schedule_request) ->
+    Error "another schedule has this id here, and it stays as it is"
 ;;
 
 let group ~known_goal ~id incoming =

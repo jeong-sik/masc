@@ -292,7 +292,6 @@ let standing_word (row : Plan.row) =
   | Plan.Same -> "same"
   | Plan.Change _ -> "change"
   | Plan.Refused _ -> "refused"
-  | Plan.Not_importable_yet -> "not yet"
 ;;
 
 let test_missing_runtime_is_refused () =
@@ -398,7 +397,12 @@ let test_apply () =
         })
     in
     let apply chosen =
-      Apply.apply ~config ~agent:"operator" ~bundled_skills:[] bundle chosen
+      Apply.apply
+           ~config
+           ~agent:"operator"
+           ~keeper_caller:Masc.Keeper_access.Operator_keeper_turn
+           ~bundled_skills:[]
+           bundle chosen
       |> List.map (fun (applied : Apply.applied) -> applied.chosen.name, outcome_word applied)
     in
     let empty = preview () in
@@ -491,7 +495,13 @@ let test_an_edit_during_the_apply () =
           named
           "the edited one is a conflict"
           [ first_key, "written"; second_key, "conflict" ]
-          (Apply.apply ~config ~agent:"operator" ~bundled_skills:[] bundle chosen
+          (Apply.apply
+             ~config
+             ~agent:"operator"
+             ~keeper_caller:Masc.Keeper_access.Operator_keeper_turn
+             ~bundled_skills:[]
+             bundle
+             chosen
            |> List.map (fun (applied : Apply.applied) ->
              applied.chosen.name, outcome_word applied)));
     Alcotest.(check int) "the file's value" 2 (Runtime_params.get first);
@@ -619,7 +629,12 @@ let test_apply_folders_and_rows () =
           ; seen = row.seen
           })
         rows
-      |> Apply.apply ~config ~agent:"operator" ~bundled_skills:[] bundle
+      |> Apply.apply
+           ~config
+           ~agent:"operator"
+           ~keeper_caller:Masc.Keeper_access.Operator_keeper_turn
+           ~bundled_skills:[]
+           bundle
       |> List.map (fun (applied : Apply.applied) -> applied.chosen.name, outcome_word applied)
       |> List.sort compare
     in
@@ -672,7 +687,7 @@ let test_apply_folders_and_rows () =
        |> List.filter_map (fun (row : Plan.row) ->
          match row.standing with
          | Plan.Same -> None
-         | Plan.Add | Plan.Change _ | Plan.Refused _ | Plan.Not_importable_yet ->
+         | Plan.Add | Plan.Change _ | Plan.Refused _ ->
            Some (Bundle.Document_name.to_string row.name))))
 ;;
 
@@ -729,6 +744,173 @@ let test_the_saves_compare_again () =
     Alcotest.(check bool) "whole" true (Preset.load ~base_path preset.name = Ok other))
 ;;
 
+let operator : Schedule_domain.actor =
+  { id = "operator"; kind = Schedule_domain.Human_operator; display_name = None }
+;;
+
+(* Both were asked for long ago, so each time in the ledger has passed. *)
+let schedule_wake place ~id ~recurrence =
+  let created =
+    Schedule_service.create
+      (Masc.Workspace.default_config place.base)
+      ~now:1_000.
+      ~runner_tick_sec:1.
+      ~schedule_id:id
+      ~requested_by:operator
+      ~scheduled_by:operator
+      ~due_at:2_000.
+      ~payload:
+        (`Assoc
+            [ "kind", `String "masc.keeper_wake"
+            ; ( "body"
+              , `Assoc
+                  [ "keeper_name", `String "alpha"
+                  ; "title", `String "Morning"
+                  ; "message", `String "Look at the board."
+                  ; "urgency", `String "immediate"
+                  ] )
+            ])
+      ~source:Schedule_domain.Operator_request
+      ~recurrence
+      ()
+  in
+  match created with
+  | Ok (_ : Schedule_domain.schedule_request) -> ()
+  | Error error -> Alcotest.fail (Schedule_service.service_error_to_string error)
+;;
+
+let test_apply_rows_of_a_started_keeper () =
+  let subscription name : Masc.Lane_addon_subscription.subscription =
+    { keeper_name = "alpha"
+    ; run_id = "world"
+    ; installation_id = name
+    ; output_id = "ticks"
+    ; wake = false
+    }
+  in
+  let toml ({ keeper_name; run_id; installation_id; output_id; wake } :
+             Masc.Lane_addon_subscription.subscription)
+    =
+    Printf.sprintf
+      "[[subscriptions]]\nkeeper_name = %S\nrun_id = %S\ninstallation_id = %S\noutput_id = %S\n\
+       wake = %b\n"
+      keeper_name
+      run_id
+      installation_id
+      output_id
+      wake
+  in
+  let bundle =
+    with_place (fun first ->
+      put first.config_root "keepers/alpha.toml" keeper;
+      put first.config_root Masc.Lane_addon_subscription.filename (toml (subscription "clock"));
+      put first.masc_root "connectors/telegram/bindings.json" {|{"-1005":"alpha"}|};
+      schedule_wake first ~id:"daily" ~recurrence:(Schedule_domain.Interval { interval_sec = 3_600 });
+      schedule_wake first ~id:"once" ~recurrence:Schedule_domain.One_shot;
+      (captured first [ Item.Lane_subscriptions; Item.Channel_bindings; Item.Schedules ]).bundle)
+  in
+  with_place (fun second ->
+    Masc_test_deps.with_workspace second.base (fun () ->
+      let config = Masc.Workspace.default_config second.base in
+      put second.config_root Masc.Lane_addon_subscription.filename (toml (subscription "here"));
+      let plan () = Plan.plan ~config ~bundled_skills:[] bundle in
+      let shown item name = if item = Item.Schedules then name else Item.to_string item in
+      let words () =
+        List.map
+          (fun (row : Plan.row) ->
+            shown row.item (Bundle.Document_name.to_string row.name), standing_word row)
+          (plan ())
+        |> List.sort compare
+      in
+      Alcotest.check
+        named
+        "a row waits for its Keeper"
+        [ "channel_bindings", "refused"
+        ; "daily", "refused"
+        ; "lane_subscriptions", "refused"
+        ; "once", "refused"
+        ]
+        (words ());
+      put second.config_root "keepers/alpha.toml" keeper;
+      Alcotest.check
+        named
+        "and a single time that has passed does not come"
+        [ "channel_bindings", "add"
+        ; "daily", "add"
+        ; "lane_subscriptions", "add"
+        ; "once", "refused"
+        ]
+        (words ());
+      let applied =
+        List.map
+          (fun (row : Plan.row) ->
+            { Apply.item = row.item
+            ; name = Bundle.Document_name.to_string row.name
+            ; seen = row.seen
+            })
+          (plan ())
+        |> Apply.apply
+             ~config
+             ~agent:"operator"
+             ~keeper_caller:Masc.Keeper_access.Operator_keeper_turn
+             ~bundled_skills:[]
+             bundle
+        |> List.map (fun (applied : Apply.applied) ->
+          shown applied.chosen.item applied.chosen.name, outcome_word applied)
+        |> List.sort compare
+      in
+      Alcotest.check
+        named
+        "the rest is written"
+        [ "channel_bindings", "written"
+        ; "daily", "written"
+        ; "lane_subscriptions", "written"
+        ; "once", "refused"
+        ]
+        applied;
+      Alcotest.(check (list string))
+        "the subscription that was here stays"
+        [ "here"; "clock" ]
+        (ok "subscriptions" (Masc.Lane_addon_subscription.configured ~config)
+         |> List.map (fun (row : Masc.Lane_addon_subscription.subscription) ->
+           row.installation_id));
+      let add_over replaces =
+        ok
+          "subscription"
+          (Masc.Lane_addon_subscription.add
+             ~access:Masc.Lane_addon_sources.Operator_configuration
+             ~keeper_caller:Masc.Keeper_access.Operator_keeper_turn
+             ~config
+             ~caller:"operator"
+             ~replaces
+             { (subscription "clock") with wake = true })
+      in
+      Alcotest.(check bool)
+        "a row that came after the preview is not replaced"
+        false
+        (add_over None);
+      Alcotest.(check bool)
+        "nor one that changed since"
+        false
+        (add_over (Some { (subscription "clock") with wake = true }));
+      (match Schedule_store.get_schedule config ~schedule_id:"daily" with
+       | None -> Alcotest.fail "the schedule is not in the ledger"
+       | Some request ->
+         Alcotest.(check bool)
+           "it does not run the moment it is saved"
+           true
+           (request.due_at > Unix.gettimeofday ()));
+      Alcotest.check
+        named
+        "the same file again has nothing left to write"
+        [ "channel_bindings", "same"
+        ; "daily", "same"
+        ; "lane_subscriptions", "same"
+        ; "once", "refused"
+        ]
+        (words ())))
+;;
+
 let () =
   Alcotest.run
     "Server_settings_transfer"
@@ -769,6 +951,10 @@ let () =
             "the saves compare again"
             `Quick
             test_the_saves_compare_again
+        ; Alcotest.test_case
+            "rows that name a started Keeper"
+            `Quick
+            test_apply_rows_of_a_started_keeper
         ] )
     ]
 ;;

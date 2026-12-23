@@ -29,11 +29,13 @@ type applied =
 val apply
   :  config:Workspace.config
   -> agent:string
+  -> keeper_caller:Keeper_access.caller
   -> bundled_skills:Builtin_skill_package.package list
   -> Settings_bundle.t
   -> chosen list
   -> applied list
 (** In the order of {!Settings_item.all}, so what a document names is written
     before it. The rows of an item are judged again right before its first
-    write. [agent] is the administrator who asked; each outcome is recorded
-    in the audit log under that name, without any text of a document. *)
+    write. [agent] is the administrator who asked, and [keeper_caller] the same
+    person as the Keeper rules see them; each outcome is recorded in the audit
+    log under that name, without any text of a document. *)

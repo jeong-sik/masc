@@ -70,11 +70,11 @@ export type Standing =
   | { readonly kind: 'same' }
   | { readonly kind: 'change'; readonly diff: string }
   | { readonly kind: 'refused'; readonly reason: string }
-  | { readonly kind: 'not_importable_yet' }
 
 /** How the written document would differ from the one in the file. */
 export type ArrivalChange =
   | { readonly kind: 'patch_enabled' | 'addon_enabled' | 'auto_sync'; readonly enabled: boolean }
+  | { readonly kind: 'next_due'; readonly dueAt: string }
   | { readonly kind: 'activation_mode'; readonly mode: string | null }
   | { readonly kind: 'goals_dropped'; readonly goals: readonly string[] }
   | { readonly kind: 'tables_of_this_server'; readonly tables: readonly string[] }
@@ -194,7 +194,6 @@ function decodeStanding(raw: unknown): Standing {
   switch (raw.kind) {
     case 'add':
     case 'same':
-    case 'not_importable_yet':
       return { kind: raw.kind }
     case 'change':
       return { kind: raw.kind, diff: decodeText(raw.diff, 'a diff') }
@@ -213,6 +212,8 @@ function decodeChange(raw: unknown): ArrivalChange {
     case 'auto_sync':
       if (typeof raw.enabled !== 'boolean') throw new Error('Expected whether the switch is on')
       return { kind: raw.kind, enabled: raw.enabled }
+    case 'next_due':
+      return { kind: raw.kind, dueAt: decodeText(raw.due_at, 'when it is next due') }
     case 'activation_mode':
       return { kind: raw.kind, mode: raw.mode === null ? null : decodeText(raw.mode, 'a mode') }
     case 'goals_dropped':

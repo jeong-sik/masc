@@ -73,6 +73,16 @@ val bind_target :
     an audit event, and return the connector status. {!bind} is this with a
     channel target and the default stance. *)
 
+val bind_target_if :
+  still:(Channel_gate_discord_binding.row option -> bool) ->
+  target:Channel_gate_discord_binding.target ->
+  keeper_name:string ->
+  stance:Channel_gate_discord_binding.stance ->
+  actor_name:string ->
+  (unit, Channel_gate_binding_store.mutation_error) result
+(** {!bind_target} when [still] holds for the target's row, as
+    {!Channel_gate_discord_binding.bind} asks it. *)
+
 val unbind_target :
   ?expected_keeper_name:string ->
   target:Channel_gate_discord_binding.target ->

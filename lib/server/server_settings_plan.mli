@@ -10,7 +10,6 @@ type standing =
   | Same  (** What would be written is what is here. *)
   | Change of { diff : string }  (** Secrets are masked in it. *)
   | Refused of string
-  | Not_importable_yet  (** This release exports the item and cannot write it. *)
 
 type note =
   | Needs_group of string  (** The Keeper's group is in the file and not here. *)

@@ -52,11 +52,12 @@ type owner =
 type reading =
   { documents : (string * string) list
   ; left_out : Bundle.left_out list
+  ; persons_rows : string list  (** Not for the file: see {!reading_of_rows}. *)
   ; secret_places : secret_place list
   }
 
-let reading ?(left_out = []) ?(secret_places = []) documents =
-  { documents; left_out; secret_places }
+let reading ?(left_out = []) ?(persons_rows = []) ?(secret_places = []) documents =
+  { documents; left_out; persons_rows; secret_places }
 ;;
 
 type found =
@@ -90,6 +91,12 @@ let map_result f items =
 ;;
 
 let refused item name detail = Refused_document { item; name; detail }
+let first_segment path =
+  match String.index_opt path '/' with
+  | None -> path
+  | Some slash -> String.sub path 0 slash
+;;
+
 let unread_item item detail = Read_failed { path = Item.to_string item; detail }
 let json_text json = Yojson.Safe.pretty_to_string json ^ "\n"
 
@@ -231,7 +238,7 @@ let reading_of_rows item rows =
   let persons, operators =
     List.partition_map
       (function
-        | Persons, _ -> Left ()
+        | Persons, (name, (_ : string)) -> Left name
         | Operators, document -> Right document)
       judged
   in
@@ -240,7 +247,7 @@ let reading_of_rows item rows =
     | [] -> []
     | _ :: _ -> [ { Bundle.path = Item.to_string item; reason = Persons_own } ]
   in
-  Ok (reading ~left_out operators)
+  Ok (reading ~left_out ~persons_rows:persons operators)
 ;;
 
 (* Items *)
@@ -531,6 +538,8 @@ let read_approval_modes ~base_path =
   reading_of_rows item (workspace :: external_services :: keepers)
 ;;
 
+let subscription_text subscription = json_text (Lane_addon_subscription.json subscription)
+
 let read_lane_subscriptions ~config =
   let item = Item.Lane_subscriptions in
   let* subscriptions =
@@ -543,7 +552,7 @@ let read_lane_subscriptions ~config =
        (fun (subscription : Lane_addon_subscription.subscription) ->
          ( Some subscription.keeper_name
          , Lane_addon_subscription.key subscription
-         , json_text (Lane_addon_subscription.json subscription) ))
+         , subscription_text subscription ))
        subscriptions)
 ;;
 
@@ -557,50 +566,90 @@ let read_json_file ~root ~refused path =
      | exception Yojson.Json_error _ -> Error (refused "it is not JSON"))
 ;;
 
+module Discord = Channel_gate_discord_binding
+module Bindings = Channel_gate_binding_store
+
+type channel_binding =
+  | Discord_row of Discord.row
+  | Telegram_row of Bindings.binding
+  | Imessage_row of Bindings.binding
+
+let discord = "discord"
+let telegram = "telegram"
+let imessage = "imessage"
+
+let channel_binding_keeper = function
+  | Discord_row { keeper_name; _ } | Telegram_row { keeper_name; _ } | Imessage_row { keeper_name; _ }
+    -> keeper_name
+;;
+
+let channel_binding_document binding =
+  let shared connector ({ channel_id; keeper_name } : Bindings.binding) =
+    ( String.concat "/" [ connector; "channel"; channel_id ]
+    , json_text (`Assoc [ channel_id, `String keeper_name ]) )
+  in
+  match binding with
+  | Discord_row row ->
+    ( String.concat "/" [ discord; Discord.target_kind row.target; Discord.target_id row.target ]
+    , json_text (Discord.encode [ row ]) )
+  | Telegram_row row -> shared telegram row
+  | Imessage_row row -> shared imessage row
+;;
+
+let channel_bindings_of_json connector json =
+  let shared wrap = Bindings.normalize_bindings_json json |> Result.map (List.map wrap) in
+  match connector with
+  | `Discord -> Discord.decode json |> Result.map (List.map (fun row -> Discord_row row))
+  | `Telegram -> shared (fun row -> Telegram_row row)
+  | `Imessage -> shared (fun row -> Imessage_row row)
+;;
+
+let channel_binding_error path error =
+  Bindings.binding_store_error_to_string (Bindings.Binding_store_decode_failed { path; error })
+;;
+
+let channel_binding_of_document ~name text =
+  let* connector =
+    let shown = first_segment name in
+    List.assoc_opt shown [ discord, `Discord; telegram, `Telegram; imessage, `Imessage ]
+    |> Option.to_result ~none:("this release has no channel rows for " ^ shown)
+  in
+  let* json =
+    match Yojson.Safe.from_string text with
+    | json -> Ok json
+    | exception Yojson.Json_error detail -> Error detail
+  in
+  let* bindings =
+    channel_bindings_of_json connector json |> Result.map_error (channel_binding_error name)
+  in
+  match bindings with
+  | [ binding ] when String.equal (fst (channel_binding_document binding)) name -> Ok binding
+  | [ (_ : channel_binding) ] -> Error "the row is of another channel than its name"
+  | [] | _ :: _ :: _ -> Error "a document is one row"
+;;
+
 let read_channel_bindings ~base_path ~masc_root =
   let item = Item.Channel_bindings in
-  let rows connector shown decode =
+  let rows state connector shown =
     let path =
       Filename.concat
-        (Common.connector_state_dir_of_base ~base_path connector)
+        (Common.connector_state_dir_of_base ~base_path state)
         Common.connector_bindings_filename
     in
     let* json = read_json_file ~root:masc_root ~refused:(refused item shown) path in
     match json with
     | None -> Ok []
     | Some json ->
-      decode json
-      |> Result.map_error (fun error ->
-        refused
-          item
-          shown
-          (Channel_gate_binding_store.binding_store_error_to_string
-             (Binding_store_decode_failed { path; error })))
-  in
-  let channel_rows connector shown =
-    rows connector shown (fun json ->
-      Channel_gate_binding_store.normalize_bindings_json json
+      channel_bindings_of_json connector json
+      |> Result.map_error (fun error -> refused item shown (channel_binding_error path error))
       |> Result.map
-           (List.map (fun (binding : Channel_gate_binding_store.binding) ->
-              ( Some binding.keeper_name
-              , String.concat "/" [ shown; "channel"; binding.channel_id ]
-              , json_text (`Assoc [ binding.channel_id, `String binding.keeper_name ]) ))))
+           (List.map (fun binding ->
+              let name, text = channel_binding_document binding in
+              Some (channel_binding_keeper binding), name, text))
   in
-  let module Discord = Channel_gate_discord_binding in
-  let discord = "discord" in
-  let* discord_rows =
-    rows Common.Connector_discord discord (fun json ->
-      Discord.decode json
-      |> Result.map
-           (List.map (fun (row : Discord.row) ->
-              ( Some row.keeper_name
-              , String.concat
-                  "/"
-                  [ discord; Discord.target_kind row.target; Discord.target_id row.target ]
-              , json_text (Discord.encode [ row ]) ))))
-  in
-  let* telegram_rows = channel_rows Common.Connector_telegram "telegram" in
-  let* imessage_rows = channel_rows Common.Connector_imessage "imessage" in
+  let* discord_rows = rows Common.Connector_discord `Discord discord in
+  let* telegram_rows = rows Common.Connector_telegram `Telegram telegram in
+  let* imessage_rows = rows Common.Connector_imessage `Imessage imessage in
   (* Slack keeps no binding rows: every Keeper speaks through its own app. *)
   reading_of_rows item (List.concat [ discord_rows; telegram_rows; imessage_rows ])
 ;;
@@ -638,7 +687,7 @@ let read_schedules ~config =
       Ok
         ( keeper
         , request.schedule_id
-        , json_text (Schedule_domain.schedule_request_to_yojson request) ))
+        , Settings_arrival.schedule_text request ))
   in
   reading_of_rows item rows
 ;;
@@ -708,12 +757,6 @@ let with_setting_locks ~base_path ~config_root body =
     List.map (fun (Runtime.Config_lock_release_unconfirmed detail) -> detail) warnings
   in
   Ok (value, Option.to_list held.release_error @ warnings)
-;;
-
-let first_segment path =
-  match String.index_opt path '/' with
-  | None -> path
-  | Some slash -> String.sub path 0 slash
 ;;
 
 (* What sits in the config folder and is accounted for: an item, a file this
@@ -810,7 +853,9 @@ type here =
 
 let read_here ~config ~bundled_skills item =
   let* place = place ~config ~bundled_skills in
-  let* ({ documents; left_out; secret_places = _ } : reading) = read_item place item in
+  let* ({ documents; left_out; persons_rows; secret_places = _ } : reading) =
+    read_item place item
+  in
   let persons_own =
     List.filter_map
       (fun ({ path; reason } : Bundle.left_out) ->
@@ -819,7 +864,7 @@ let read_here ~config ~bundled_skills item =
         | Bundle.Not_recognized -> None)
       left_out
   in
-  Ok { documents; persons_own }
+  Ok { documents; persons_own = persons_own @ persons_rows }
 ;;
 
 (* A folder that would be replaced whole. A file the preview could not show

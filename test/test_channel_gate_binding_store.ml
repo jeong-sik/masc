@@ -243,6 +243,40 @@ let test_failed_mutation_cannot_erase_concurrent_success () =
        |> List.map (fun (binding : Store.binding) ->
             binding.channel_id ^ ":" ^ binding.keeper_name))
 
+let test_bind_over_the_judged_row () =
+  with_temp_dir @@ fun dir ->
+  let store = store_for_dir dir ~guild_id_field:Store.Omit in
+  let keeper = Option.map (fun (row : Store.binding) -> row.keeper_name) in
+  let bind ~judged keeper_name =
+    Store.bind
+      ~still:(fun row -> Option.equal String.equal (keeper row) judged)
+      store
+      ~channel_id:"room"
+      ~keeper_name
+      ~actor_name:"import"
+  in
+  let bound () =
+    match Store.read_bindings_result store with
+    | Ok bindings -> keeper (Store.find_binding_by_channel_id bindings ~channel_id:"room")
+    | Error error -> fail (Store.binding_store_error_to_string error)
+  in
+  let superseded what = function
+    | Error Store.Mutation_superseded -> ()
+    | Ok () -> failf "%s: the row was replaced" what
+    | Error error -> fail (Store.mutation_error_to_string error)
+  in
+  let written what = function
+    | Ok () -> ()
+    | Error error -> failf "%s: %s" what (Store.mutation_error_to_string error)
+  in
+  superseded "no row" (bind ~judged:(Some "luna") "arya");
+  check (option string) "nothing was bound" None (bound ());
+  written "no row, as judged" (bind ~judged:None "luna");
+  superseded "a row that came since" (bind ~judged:None "arya");
+  check (option string) "it stays" (Some "luna") (bound ());
+  written "the judged row" (bind ~judged:(Some "luna") "arya");
+  check (option string) "it is replaced" (Some "arya") (bound ())
+
 let test_audit_guild_id_policy () =
   with_temp_dir @@ fun dir ->
   let omit = store_for_dir dir ~guild_id_field:Store.Omit in
@@ -345,6 +379,7 @@ let () =
             test_audit_failure_rolls_back_binding_mutation;
           test_case "failed rollback preserves concurrent success" `Quick
             test_failed_mutation_cannot_erase_concurrent_success;
+          test_case "bind over the judged row" `Quick test_bind_over_the_judged_row;
           test_case "committed mutations announce their connector" `Quick
             test_committed_mutations_announce_their_connector;
         ] );

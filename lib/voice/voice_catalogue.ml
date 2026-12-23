@@ -293,12 +293,12 @@ let check_espeak_voice ~lister endpoint ~voice =
 let check_command_voice ~lister endpoint ~voice =
   let adapter = Voice_runtime_overlay.adapter_for_endpoint endpoint in
   match adapter.transport with
-  | Voice_runtime_overlay.Macos_say -> check_say_voice ~lister endpoint ~voice
-  | Voice_runtime_overlay.Espeak_ng -> check_espeak_voice ~lister endpoint ~voice
-  | Voice_runtime_overlay.Openai_compat
-  | Voice_runtime_overlay.Elevenlabs_direct
-  | Voice_runtime_overlay.Voice_mcp
-  | Voice_runtime_overlay.Whisper_cli ->
+  | Voice_config.Macos_say -> check_say_voice ~lister endpoint ~voice
+  | Voice_config.Espeak_ng -> check_espeak_voice ~lister endpoint ~voice
+  | Voice_config.Openai_compat
+  | Voice_config.Elevenlabs_direct
+  | Voice_config.Voice_mcp
+  | Voice_config.Whisper_cli ->
     (* Reached only for kinds the speak path never sends down the command
        branch; refusing keeps a miswired kind loud instead of unvoiced. *)
     Error

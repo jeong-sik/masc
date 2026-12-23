@@ -117,28 +117,21 @@ let section_of_string ~what = function
 
 (* Refused by name rather than defaulted: a kind this build does not have is a
    request for something that will not work, and guessing writes the guess to
-   runtime.toml. *)
-let kind_of_string = function
-  | "openai_compat" -> Ok Voice_config.Openai_compat
-  | "elevenlabs_direct" -> Ok Voice_config.Elevenlabs_direct
-  | "voice_mcp" -> Ok Voice_config.Voice_mcp
-  (* The observation emits these two, so refusing them here made the API unable
-     to put back what it had just handed out. They carry no address and run a
-     command instead; [command] stays out of the request because each kind
-     already knows the argv it runs (Voice_runtime_overlay.endpoint_command
-     falls back to it), and a path this route cannot check is not one to take
-     from a caller. *)
-  | "macos_say" -> Ok Voice_config.Macos_say
-  | "espeak_ng" -> Ok Voice_config.Espeak_ng
-  | "whisper_cli" -> Ok Voice_config.Whisper_cli
-  | other ->
+   runtime.toml. The two kinds that run a command are taken like the others,
+   because the observation hands them out; [command] itself is not a field of
+   the request, since a path this route cannot check is not one to take from a
+   caller (Voice_runtime_overlay.endpoint_command knows each kind's argv). *)
+let kind_of_string name =
+  match Voice_config.endpoint_kind_of_name name with
+  | Some kind -> Ok kind
+  | None ->
     Error
       (Invalid_request
          (Printf.sprintf
             "unknown endpoint kind %S; expected \"openai_compat\", \
              \"elevenlabs_direct\", \"voice_mcp\", \"macos_say\", \"espeak_ng\" or \
              \"whisper_cli\""
-            other))
+            name))
 
 (* Which section a kind can serve. A kind installed in the section it cannot
    answer is a success report over an endpoint that never runs: voice_mcp is

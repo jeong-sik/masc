@@ -40,14 +40,14 @@ type catalogue_voice = Voice_catalogue.catalogue_voice = {
 let list_voices_via_command_endpoint endpoint =
   let* output = list_voices_via_command endpoint in
   match (Voice_runtime_overlay.adapter_for_endpoint endpoint).transport with
-  | Voice_runtime_overlay.Macos_say ->
+  | Voice_config.Macos_say ->
     Ok (Voice_catalogue.say_catalogue_of_output output)
-  | Voice_runtime_overlay.Espeak_ng ->
+  | Voice_config.Espeak_ng ->
     Ok (Voice_catalogue.espeak_catalogue_of_output output)
-  | Voice_runtime_overlay.Elevenlabs_direct
-  | Voice_runtime_overlay.Openai_compat
-  | Voice_runtime_overlay.Voice_mcp
-  | Voice_runtime_overlay.Whisper_cli ->
+  | Voice_config.Elevenlabs_direct
+  | Voice_config.Openai_compat
+  | Voice_config.Voice_mcp
+  | Voice_config.Whisper_cli ->
     Error
       (Printf.sprintf
          "endpoint %s does not list voices through a command, so no command \
@@ -339,23 +339,23 @@ let list_voices_via_http_endpoint ~account_request endpoint =
 let list_voices ~account_request (endpoint : Voice_config.endpoint) =
   let adapter = Voice_runtime_overlay.adapter_for_endpoint endpoint in
   match adapter.transport with
-  | Voice_runtime_overlay.Elevenlabs_direct ->
+  | Voice_config.Elevenlabs_direct ->
     list_voices_via_http_endpoint ~account_request endpoint
-  | Voice_runtime_overlay.Macos_say | Voice_runtime_overlay.Espeak_ng ->
+  | Voice_config.Macos_say | Voice_config.Espeak_ng ->
     list_voices_via_command_endpoint endpoint
-  | Voice_runtime_overlay.Openai_compat ->
+  | Voice_config.Openai_compat ->
     Error
       (Printf.sprintf
          "voice config endpoint %s speaks the OpenAI shape, which has no voice list to \
           ask for: type the voice name the server expects"
          endpoint.Voice_config.id)
-  | Voice_runtime_overlay.Voice_mcp ->
+  | Voice_config.Voice_mcp ->
     Error
       (Printf.sprintf
          "voice config endpoint %s is reached through a tool, which is asked to speak \
           rather than asked what it can speak with"
          endpoint.Voice_config.id)
-  | Voice_runtime_overlay.Whisper_cli ->
+  | Voice_config.Whisper_cli ->
     Error
       (Printf.sprintf "voice config endpoint %s transcribes and has no voices"
          endpoint.Voice_config.id)

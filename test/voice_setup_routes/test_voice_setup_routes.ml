@@ -554,7 +554,7 @@ let test_an_alias_shaped_id_preserves_the_declared_kind () =
     in
     let adapter = Voice_runtime_overlay.adapter_for_endpoint endpoint in
     Alcotest.(check bool) "the runtime uses the declared transport" true
-      (adapter.transport = Voice_runtime_overlay.Openai_compat);
+      (adapter.transport = Voice_config.Openai_compat);
     match Actions.observe ~base_path with
     | Error error -> Alcotest.fail (Actions.error_message error)
     | Ok json ->

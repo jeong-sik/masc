@@ -4,21 +4,13 @@
     the removed provider-adapter boundary no longer needs to export TTS/STT/session
     helpers. *)
 
-type transport =
-  | Openai_compat
-  | Elevenlabs_direct
-  | Voice_mcp
-  | Macos_say
-  | Espeak_ng
-  | Whisper_cli
-
 type auth_mode =
   | No_auth
   | Api_key of string
 
 type adapter =
   { canonical_name : string
-  ; transport : transport
+  ; transport : Voice_config.endpoint_kind
   ; auth_mode : auth_mode
   ; aliases : string list
   }
@@ -48,18 +40,9 @@ type stt_request =
 
 let normalize_label label = String.trim label |> String.lowercase_ascii
 
-let string_of_transport = function
-  | Openai_compat -> "openai_compat"
-  | Elevenlabs_direct -> "elevenlabs_direct"
-  | Voice_mcp -> "voice_mcp"
-  | Macos_say -> "macos_say"
-  | Espeak_ng -> "espeak_ng"
-  | Whisper_cli -> "whisper_cli"
-;;
-
 let openai_compat_adapter =
   { canonical_name = "voice-openai-compat"
-  ; transport = Openai_compat
+  ; transport = Voice_config.Openai_compat
   ; auth_mode = No_auth
   ; aliases =
       [ "voice-openai-compat"; "openai_compat"; "openai"; "railway-elevenlabs-proxy" ]
@@ -68,7 +51,7 @@ let openai_compat_adapter =
 
 let elevenlabs_direct_adapter =
   { canonical_name = "elevenlabs-direct"
-  ; transport = Elevenlabs_direct
+  ; transport = Voice_config.Elevenlabs_direct
   ; auth_mode = Api_key "ELEVENLABS_API_KEY"
   ; aliases = [ "elevenlabs-direct"; "elevenlabs"; "tts-elevenlabs" ]
   }
@@ -76,7 +59,7 @@ let elevenlabs_direct_adapter =
 
 let voice_mcp_adapter =
   { canonical_name = "voice-mcp"
-  ; transport = Voice_mcp
+  ; transport = Voice_config.Voice_mcp
   ; auth_mode = No_auth
   ; aliases = [ "voice-mcp"; "voice_mcp"; "mcp"; "local-voice-mcp" ]
   }
@@ -94,7 +77,7 @@ let voice_mcp_adapter =
    None takes a credential: nothing leaves the machine. *)
 let macos_say_adapter =
   { canonical_name = "macos-say"
-  ; transport = Macos_say
+  ; transport = Voice_config.Macos_say
   ; auth_mode = No_auth
   ; aliases = [ "macos-say"; "macos_say"; "say" ]
   }
@@ -102,7 +85,7 @@ let macos_say_adapter =
 
 let espeak_ng_adapter =
   { canonical_name = "espeak-ng"
-  ; transport = Espeak_ng
+  ; transport = Voice_config.Espeak_ng
   ; auth_mode = No_auth
   ; aliases = [ "espeak-ng"; "espeak_ng" ]
   }
@@ -110,7 +93,7 @@ let espeak_ng_adapter =
 
 let whisper_cli_adapter =
   { canonical_name = "whisper-cli"
-  ; transport = Whisper_cli
+  ; transport = Voice_config.Whisper_cli
   ; auth_mode = No_auth
   ; aliases = [ "whisper-cli"; "whisper_cli"; "whisper-cpp"; "whisper" ]
   }
@@ -135,7 +118,7 @@ let resolve_adapter label =
 ;;
 
 let adapter_labels (adapter : adapter) =
-  adapter.canonical_name :: string_of_transport adapter.transport :: adapter.aliases
+  adapter.canonical_name :: Voice_config.string_of_endpoint_kind adapter.transport :: adapter.aliases
 ;;
 
 let adapter_for_endpoint_kind = function
@@ -201,7 +184,8 @@ let endpoint_auth_env_name (endpoint : Voice_config.endpoint) =
    [Voice_bridge.transcriber] already is (#35558). The boolean this replaces
    answered false for three unrelated reasons: macos_say speaks by running a
    command, voice_mcp speaks through a tool call, and whisper_cli does not speak
-   at all. A transport added to {!transport} joined the false side without a
+   at all. A kind added to
+   {!Voice_config.endpoint_kind} joined the false side without a
    word and its endpoints were reported as not asked; now it cannot be added
    until it says which of the four it is. *)
 type speaker =
@@ -211,10 +195,10 @@ type speaker =
   | Does_not_speak
 
 let speaker_of_transport = function
-  | Openai_compat | Elevenlabs_direct -> Over_http
-  | Macos_say | Espeak_ng -> By_command
-  | Voice_mcp -> By_mcp_tool
-  | Whisper_cli -> Does_not_speak
+  | Voice_config.Openai_compat | Voice_config.Elevenlabs_direct -> Over_http
+  | Voice_config.Macos_say | Voice_config.Espeak_ng -> By_command
+  | Voice_config.Voice_mcp -> By_mcp_tool
+  | Voice_config.Whisper_cli -> Does_not_speak
 ;;
 
 let speaker_of_endpoint endpoint =
@@ -306,7 +290,7 @@ let session_endpoint_result (config : Voice_config.t) =
   match Voice_config.select_endpoint config.session.endpoints with
   | Some endpoint ->
     let adapter = adapter_for_endpoint endpoint in
-    if adapter.transport = Voice_mcp
+    if adapter.transport = Voice_config.Voice_mcp
     then Ok endpoint
     else Error (Printf.sprintf "session endpoint %s must use kind=voice_mcp" endpoint.id)
   | None -> Error "no configured session endpoint"
@@ -314,7 +298,7 @@ let session_endpoint_result (config : Voice_config.t) =
 
 let session_mcp_url_of_endpoint (endpoint : Voice_config.endpoint) =
   let adapter = adapter_for_endpoint endpoint in
-  if adapter.transport <> Voice_mcp
+  if adapter.transport <> Voice_config.Voice_mcp
   then
     Error (Printf.sprintf "session endpoint %s must use voice_mcp transport" endpoint.id)
   else (
@@ -330,11 +314,11 @@ let default_elevenlabs_base_url = Voice_config.default_elevenlabs_base_url
 
 let endpoint_base_url (endpoint : Voice_config.endpoint) =
   match adapter_for_endpoint endpoint with
-  | { transport = Elevenlabs_direct; _ } ->
+  | { transport = Voice_config.Elevenlabs_direct; _ } ->
     (match endpoint.base_url with
      | Some value -> Some (normalize_base_url value)
      | None -> Some default_elevenlabs_base_url)
-  | { transport = Openai_compat | Voice_mcp | Macos_say | Espeak_ng | Whisper_cli; _ } ->
+  | { transport = Voice_config.Openai_compat | Voice_config.Voice_mcp | Voice_config.Macos_say | Voice_config.Espeak_ng | Voice_config.Whisper_cli; _ } ->
     Option.map normalize_base_url endpoint.base_url
 ;;
 
@@ -345,12 +329,12 @@ let endpoint_base_url (endpoint : Voice_config.endpoint) =
    address, so it has none. *)
 let endpoint_address (endpoint : Voice_config.endpoint) =
   match (adapter_for_endpoint endpoint).transport with
-  | Voice_mcp ->
+  | Voice_config.Voice_mcp ->
     (match session_mcp_url_of_endpoint endpoint with
      | Ok url -> Some url
      | Error _ -> None)
-  | Openai_compat | Elevenlabs_direct -> endpoint_base_url endpoint
-  | Macos_say | Espeak_ng | Whisper_cli -> None
+  | Voice_config.Openai_compat | Voice_config.Elevenlabs_direct -> endpoint_base_url endpoint
+  | Voice_config.Macos_say | Voice_config.Espeak_ng | Voice_config.Whisper_cli -> None
 ;;
 
 let is_elevenlabs_voice_id value =
@@ -394,17 +378,17 @@ let http_request_for_tts
   match endpoint_base_url endpoint, adapter.transport with
   | None, _ ->
     Error (Printf.sprintf "voice config endpoint %s missing base_url" endpoint.id)
-  | Some _, Voice_mcp ->
+  | Some _, Voice_config.Voice_mcp ->
     Error
       (Printf.sprintf
          "voice config endpoint %s uses voice_mcp and cannot build HTTP TTS request"
          endpoint.id)
-  | Some _, (Macos_say | Espeak_ng | Whisper_cli) ->
+  | Some _, (Voice_config.Macos_say | Voice_config.Espeak_ng | Voice_config.Whisper_cli) ->
     Error
       (Printf.sprintf
          "voice config endpoint %s runs a command and has no HTTP TTS request"
          endpoint.id)
-  | Some base_url, Openai_compat ->
+  | Some base_url, Voice_config.Openai_compat ->
     let headers =
       [ "Content-Type", "application/json"; "Accept", "audio/mpeg" ]
       @ if api_key = "" then [] else [ "Authorization", "Bearer " ^ api_key ]
@@ -425,7 +409,7 @@ let http_request_for_tts
         ]
     in
     Ok { url = base_url ^ "/audio/speech"; headers; body_json }
-  | Some base_url, Elevenlabs_direct ->
+  | Some base_url, Voice_config.Elevenlabs_direct ->
     let headers =
       [ "xi-api-key", api_key
       ; "Content-Type", "application/json"
@@ -476,24 +460,24 @@ let elevenlabs_catalogue_url base_url =
 let voice_listing_request_for_endpoint (endpoint : Voice_config.endpoint) ~api_key =
   let adapter = adapter_for_endpoint endpoint in
   match adapter.transport with
-  | Macos_say | Espeak_ng | Whisper_cli ->
+  | Voice_config.Macos_say | Voice_config.Espeak_ng | Voice_config.Whisper_cli ->
     Error
       (Printf.sprintf
          "voice config endpoint %s runs a command and has no HTTP voice catalogue"
          endpoint.id)
-  | Openai_compat ->
+  | Voice_config.Openai_compat ->
     Error
       (Printf.sprintf
          "voice config endpoint %s speaks the OpenAI shape, which has no voice list \
           to ask for: type the voice name the server expects"
          endpoint.id)
-  | Voice_mcp ->
+  | Voice_config.Voice_mcp ->
     Error
       (Printf.sprintf
          "voice config endpoint %s is reached through a tool, which is asked to \
           speak rather than asked what it can speak with"
          endpoint.id)
-  | Elevenlabs_direct ->
+  | Voice_config.Elevenlabs_direct ->
     (match endpoint_base_url endpoint with
      | None -> Error (Printf.sprintf "voice config endpoint %s missing base_url" endpoint.id)
      | Some base_url ->
@@ -534,17 +518,17 @@ let macos_say_data_format = "LEI16@22050"
 let tts_command_for_endpoint (endpoint : Voice_config.endpoint) ~voice ~message ~output_file =
   let adapter = adapter_for_endpoint endpoint in
   match adapter.transport with
-  | Openai_compat | Elevenlabs_direct | Voice_mcp ->
+  | Voice_config.Openai_compat | Voice_config.Elevenlabs_direct | Voice_config.Voice_mcp ->
     Error
       (Printf.sprintf
          "voice config endpoint %s is reached over %s, not by running a command"
          endpoint.Voice_config.id
-         (string_of_transport adapter.transport))
-  | Whisper_cli ->
+         (Voice_config.string_of_endpoint_kind adapter.transport))
+  | Voice_config.Whisper_cli ->
     Error
       (Printf.sprintf "voice config endpoint %s transcribes and does not speak"
          endpoint.Voice_config.id)
-  | Macos_say ->
+  | Voice_config.Macos_say ->
     let command = endpoint_command endpoint ~default:macos_say_command in
     (* A blank voice is not an error: say then uses the system voice, which is
        what a reader who never picked one has been listening to all along. *)
@@ -565,7 +549,7 @@ let tts_command_for_endpoint (endpoint : Voice_config.endpoint) ~voice ~message 
             ; message
             ]
       }
-  | Espeak_ng ->
+  | Voice_config.Espeak_ng ->
     let command = endpoint_command endpoint ~default:espeak_ng_command in
     (* A blank voice is not an error: espeak-ng then uses its default voice,
        the same one a reader who never picked one has been listening to. -w
@@ -589,23 +573,23 @@ let tts_command_for_endpoint (endpoint : Voice_config.endpoint) ~voice ~message 
 let voice_listing_command_for_endpoint (endpoint : Voice_config.endpoint) =
   let adapter = adapter_for_endpoint endpoint in
   match adapter.transport with
-  | Macos_say ->
+  | Voice_config.Macos_say ->
     let command = endpoint_command endpoint ~default:macos_say_command in
     Ok { argv = [ command; "-v"; "?" ] }
-  | Espeak_ng ->
+  | Voice_config.Espeak_ng ->
     let command = endpoint_command endpoint ~default:espeak_ng_command in
     Ok { argv = [ command; "--voices" ] }
-  | Whisper_cli ->
+  | Voice_config.Whisper_cli ->
     Error
       (Printf.sprintf "voice config endpoint %s transcribes and has no voices"
          endpoint.Voice_config.id)
-  | Openai_compat | Elevenlabs_direct | Voice_mcp ->
+  | Voice_config.Openai_compat | Voice_config.Elevenlabs_direct | Voice_config.Voice_mcp ->
     Error
       (Printf.sprintf
          "voice config endpoint %s is reached over %s, which is not asked by running a \
           command"
          endpoint.Voice_config.id
-         (string_of_transport adapter.transport))
+         (Voice_config.string_of_endpoint_kind adapter.transport))
 ;;
 
 (* The audio container a file declares in its first bytes. A closed set of the
@@ -680,17 +664,17 @@ let whisper_cli_input = function
 let stt_command_for_endpoint (endpoint : Voice_config.endpoint) ~audio_file ~model =
   let adapter = adapter_for_endpoint endpoint in
   match adapter.transport with
-  | Openai_compat | Elevenlabs_direct | Voice_mcp ->
+  | Voice_config.Openai_compat | Voice_config.Elevenlabs_direct | Voice_config.Voice_mcp ->
     Error
       (Printf.sprintf
          "voice config endpoint %s is reached over %s, not by running a command"
          endpoint.Voice_config.id
-         (string_of_transport adapter.transport))
-  | Macos_say | Espeak_ng ->
+         (Voice_config.string_of_endpoint_kind adapter.transport))
+  | Voice_config.Macos_say | Voice_config.Espeak_ng ->
     Error
       (Printf.sprintf "voice config endpoint %s speaks and does not transcribe"
          endpoint.Voice_config.id)
-  | Whisper_cli ->
+  | Voice_config.Whisper_cli ->
     (* The model is a file here rather than a name, which is what the section's
        model already means to this command. Blank is refused rather than
        defaulted to a path that may not exist: a wrong path fails inside
@@ -724,17 +708,17 @@ let stt_request_for_endpoint (endpoint : Voice_config.endpoint) ~api_key ~audio_
   match endpoint_base_url endpoint, adapter.transport with
   | None, _ ->
     Error (Printf.sprintf "voice config endpoint %s missing base_url" endpoint.id)
-  | Some _, Voice_mcp ->
+  | Some _, Voice_config.Voice_mcp ->
     Error
       (Printf.sprintf
          "voice config endpoint %s uses voice_mcp and cannot build HTTP STT request"
          endpoint.id)
-  | Some _, (Macos_say | Espeak_ng | Whisper_cli) ->
+  | Some _, (Voice_config.Macos_say | Voice_config.Espeak_ng | Voice_config.Whisper_cli) ->
     Error
       (Printf.sprintf
          "voice config endpoint %s runs a command and has no HTTP STT request"
          endpoint.id)
-  | Some base_url, Openai_compat ->
+  | Some base_url, Voice_config.Openai_compat ->
     let headers = if api_key = "" then [] else [ "Authorization", "Bearer " ^ api_key ] in
     Ok
       { url = base_url ^ "/audio/transcriptions"
@@ -742,7 +726,7 @@ let stt_request_for_endpoint (endpoint : Voice_config.endpoint) ~api_key ~audio_
       ; form_fields = [ "model", model ]
       ; file_field = "file", audio_file
       }
-  | Some base_url, Elevenlabs_direct ->
+  | Some base_url, Voice_config.Elevenlabs_direct ->
     let headers = [ "xi-api-key", api_key ] in
     Ok
       { url = base_url ^ "/speech-to-text"

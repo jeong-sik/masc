@@ -540,27 +540,27 @@ let attempt_tts_endpoint
   (* One branch for every way of producing the audio, because everything after
      it -- playing the file, the dedup record, what gets reported -- is the
      same. Which of the two ways is used is the endpoint's kind, not a guess. *)
-  | Voice_runtime_overlay.Openai_compat
-  | Voice_runtime_overlay.Elevenlabs_direct
-  | Voice_runtime_overlay.Macos_say
-  | Voice_runtime_overlay.Espeak_ng ->
+  | Voice_config.Openai_compat
+  | Voice_config.Elevenlabs_direct
+  | Voice_config.Macos_say
+  | Voice_config.Espeak_ng ->
     let* audio_file = allocate_audio_file ~format:(clip_format_for_kind endpoint.Voice_config.kind) in
     (match
        with_pending_clip audio_file (fun ~on_opened ->
          let* file_size =
            match adapter.transport with
-           | Voice_runtime_overlay.Macos_say
-           | Voice_runtime_overlay.Espeak_ng ->
+           | Voice_config.Macos_say
+           | Voice_config.Espeak_ng ->
              Voice_bridge_transport.speak_via_command_to_file
                endpoint
                ~message
                ~voice
                ~output_file:audio_file
              |> Result.map_error (fun detail -> `Proven_pre_effect detail)
-           | Voice_runtime_overlay.Openai_compat
-           | Voice_runtime_overlay.Elevenlabs_direct
-           | Voice_runtime_overlay.Voice_mcp
-           | Voice_runtime_overlay.Whisper_cli ->
+           | Voice_config.Openai_compat
+           | Voice_config.Elevenlabs_direct
+           | Voice_config.Voice_mcp
+           | Voice_config.Whisper_cli ->
              (* These are asked for a model by name, the endpoint's own or the
                 section's. The loader refuses a section that leaves one without,
                 so [None] here is said rather than sent as [model_id ""]. *)
@@ -655,13 +655,13 @@ let attempt_tts_endpoint
      | Error _ as error -> error)
   (* An endpoint that transcribes is not a fallback for one that speaks: a
      chain that quietly used it would report success for a turn nobody heard. *)
-  | Voice_runtime_overlay.Whisper_cli ->
+  | Voice_config.Whisper_cli ->
     Error
       (`Proven_pre_effect
         (Printf.sprintf
            "voice config endpoint %s transcribes and does not speak"
            endpoint.Voice_config.id))
-  | Voice_runtime_overlay.Voice_mcp ->
+  | Voice_config.Voice_mcp ->
     let args =
       `Assoc
         [ "agent_id", `String agent_id

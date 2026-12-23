@@ -4,21 +4,13 @@
     intentionally live outside the removed provider-adapter boundary; voice is
     separate from LLM provider routing and capability projection. *)
 
-type transport =
-  | Openai_compat
-  | Elevenlabs_direct
-  | Voice_mcp
-  | Macos_say
-  | Espeak_ng
-  | Whisper_cli
-
 type auth_mode =
   | No_auth
   | Api_key of string
 
 type adapter =
   { canonical_name : string
-  ; transport : transport
+  ; transport : Voice_config.endpoint_kind
   ; auth_mode : auth_mode
   ; aliases : string list
   }
@@ -66,7 +58,7 @@ type speaker =
   | By_mcp_tool
   | Does_not_speak
 
-val speaker_of_transport : transport -> speaker
+val speaker_of_transport : Voice_config.endpoint_kind -> speaker
 
 val speaker_of_endpoint : Voice_config.endpoint -> speaker
 (** {!speaker_of_transport} for the adapter this endpoint's declared kind names.

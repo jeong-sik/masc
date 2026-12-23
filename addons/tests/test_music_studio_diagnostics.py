@@ -278,6 +278,7 @@ class MusicStudioHardeningTest(unittest.TestCase):
             sys.path.insert(0, path)
         try:
             import arrangement_requests
+            import studio_reply
             import keeper_access
             import protocol
             import server
@@ -286,6 +287,7 @@ class MusicStudioHardeningTest(unittest.TestCase):
                 if path in sys.path:
                     sys.path.remove(path)
         cls.arrangement_requests = arrangement_requests
+        cls.studio_reply = studio_reply
         cls.keeper_access = keeper_access
         cls.protocol = protocol
         cls.server = server
@@ -389,6 +391,62 @@ class MusicStudioHardeningTest(unittest.TestCase):
         )
         self.assertEqual(reply["status"], "outcome_unknown")
         self.assertFalse(target.exists())
+
+    def framed(self, name, args, frame):
+        # Exercise the real dispatcher and JSON-RPC framing with an isolated project store.
+        replies = []
+        def run(_name, _version, _tools, dispatch, **_options):
+            wire = frame.call(dispatch, {"name": name, "arguments": args})
+            self.assertLessEqual(len(wire), frame.limit)
+            envelope = json.loads(wire)
+            self.assertEqual(envelope["id"], frame.rpc_id)
+            replies.append(envelope["result"])
+        argv = ["server.py", "--companion", str(self.root / "companion"), "--node", str(self.root / "node"),
+                "--project-root", str(self.root)]
+        with patch.object(sys, "argv", argv), patch.object(self.server, "serve_tools", run):
+            self.server.main()
+        return replies[0]
+
+    def test_revoke_checks_actual_ack_before_persisting(self):
+        access = self.keeper_access.KeeperAccess(self.root)
+        keeper = "음악" * 32
+        access.set_access("song", keeper, True)
+        fields = {"project_id": "song", "keeper": keeper, "enabled": False}
+        args = {"action": {"kind": "set_keeper_access", **fields}}
+        ack = self.studio_reply.tool_reply("lane_operator", {"status": "confirmed", "result": fields})
+        rpc_id = '"한\\' * 23
+        capacity = len(self.protocol.reply(rpc_id, ack))
+        before = self.framed("lane_operator", args, self.protocol.Frame(rpc_id, capacity - 1))
+        self.assertTrue(access.allows("song", keeper))
+        self.assertEqual(before["structuredContent"]["status"], "failed_before_effect")
+        after = self.framed("lane_operator", args, self.protocol.Frame(rpc_id, capacity))
+        self.assertEqual(after, ack)
+        self.assertFalse(access.allows("song", keeper))
+
+    def test_companion_overflow_reports_the_effect_on_both_ports(self):
+        self.keeper_access.KeeperAccess(self.root).set_access("song", "bass", True)
+        keeper = {"tool": "music_remove_part", "caller": {"kind": "keeper", "name": "bass"},
+                  "arguments": {"project_id": "song", "part_id": "part", "revision": "initial"}}
+        operator = {"action": {"kind": "create", "title": "new song"}}
+        with patch.object(self.server.Worker, "query",
+                          return_value={"status": "confirmed", "result": {"name": "음악" * 96}}) as write:
+            frame = self.protocol.Frame("escaped\nid", 384)
+            exported = self.framed("lane_call", keeper, frame)
+            local = self.framed("lane_operator", operator, frame)
+        self.assertEqual(write.call_count, 2)
+        self.assertTrue(exported["isError"])
+        failure = exported["_meta"]["io.github.jeong-sik/masc.lane.failure"]
+        self.assertEqual(failure["effect"], "effect_outcome_unknown")
+        self.assertEqual(local["structuredContent"]["status"], "outcome_unknown")
+
+    def test_a_frame_without_an_uncertainty_receipt_cannot_dispatch_a_write(self):
+        rpc_id = "small"
+        limit = len(self.protocol.reply(rpc_id, self.protocol.MIN_ERROR))
+        args = {"action": {"kind": "create", "title": "test"}}
+        with patch.object(self.server.Worker, "query", return_value={"status": "confirmed", "result": {}}) as call:
+            answer = self.framed("lane_operator", args, self.protocol.Frame(rpc_id, limit))
+            call.assert_not_called()
+        self.assertTrue(answer["isError"])
 
     def test_checked_and_decode_json_reject_non_finite_numbers(self):
         schema = {"type": "number"}

@@ -232,6 +232,36 @@ function removalDraft(doc, { part_id: id }) {
   return { save: { parts: doc.parts.filter(other => other !== part) }, changes: true, receipt: { part_id: id, removed: part.notes.length } }
 }
 const drafts = { edit_notes: rangeDraft, edit_track: trackDraft, remove_part: removalDraft }
+// Only the writer can prove that a save was rejected before publication.
+// Once it returns, even local rendering of the receipt can fail.
+function uncertainSave() {
+  return { status: 'outcome_unknown',
+    result: { code: 'unavailable', message: 'Read the project before retrying this save.' } }
+}
+
+async function publish(request, describe) {
+  let saved
+  try {
+    saved = await run(request)
+  } catch (error) {
+    // A companion can throw any JS value. Read only the writer's own
+    // data property, never an inherited or throwing accessor.
+    try {
+      if (Object.getOwnPropertyDescriptor(error, 'studioSaveDisposition')?.value !== 'rejected') {
+        return uncertainSave()
+      }
+    } catch {
+      return uncertainSave()
+    }
+    throw error
+  }
+  try {
+    return { status: 'confirmed', result: describe(saved) }
+  } catch {
+    return uncertainSave()
+  }
+}
+
 async function dispatch(action) {
   try {
     if (action.kind === 'count' || action.kind === 'list') {
@@ -240,7 +270,7 @@ async function dispatch(action) {
       const result = page(projects, action.offset ?? 0, ({ id, title, kind }) => ({ id, title: display(title), kind }))
       return { status: 'confirmed', result }
     }
-    if (action.kind === 'create') return { status: 'confirmed', result: project(await run({ op: 'new', title: action.title })) }
+    if (action.kind === 'create') return await publish({ op: 'new', title: action.title }, project)
     const id = action.project_id
     if (action.kind === 'apply_phrase') {
       const receipt = await savedArrangementRevision(root, id, action.revision, action.draft_part_id)
@@ -264,7 +294,7 @@ async function dispatch(action) {
       if (doc.kind !== 'audio') throw new Error('Choose an audio project')
       const audioEdit = { startFrame: action.start_frame, endFrame: action.end_frame,
         gainDb: action.gain_db, fadeInFrames: action.fade_in_frames, fadeOutFrames: action.fade_out_frames }
-      return { status: 'confirmed', result: project(await run({ op: 'save', id, revision: action.revision, audioEdit })) }
+      return await publish({ op: 'save', id, revision: action.revision, audioEdit }, project)
     }
     if (doc.kind === 'audio') throw new Error('MIDI notes require a MIDI track')
     if (action.kind === 'arrangement_source' && doc.id.startsWith('native-')) throw new Error('Save as a Studio project to arrange a native MIDI source')
@@ -273,8 +303,8 @@ async function dispatch(action) {
     if (Object.hasOwn(drafts, action.kind)) {
       const { save, changes, receipt } = drafts[action.kind](doc, action)
       if (!changes) return { status: 'confirmed', result: { id, revision: doc.revision, ...receipt } }
-      const { revision } = await run({ ...save, op: 'save', id, revision: action.revision })
-      return { status: 'confirmed', result: { id, revision, ...receipt } }
+      return await publish({ ...save, op: 'save', id, revision: action.revision },
+        ({ revision }) => ({ id, revision, ...receipt }))
     }
     if (!['add_note', 'add_phrase', 'validate_phrase', 'apply_phrase'].includes(action.kind)) throw new Error('Unknown Studio action')
     const { save, partId, count } = phraseDraft(doc, action)
@@ -282,28 +312,23 @@ async function dispatch(action) {
       const { channel } = (await run({ ...save, op: 'open' })).parts.find(part => part.id === partId)
       return { status: 'confirmed', result: { channel } }
     }
-    const saved = await run(save)
-    const result = action.kind === 'add_note' ? project(saved)
-      : { id, revision: saved.revision, part_id: partId, added_notes: count }
-    return { status: 'confirmed', result }
+    return await publish(save, action.kind === 'add_note' ? project
+      : ({ revision }) => ({ id, revision, part_id: partId, added_notes: count }))
   } catch (error) {
     // A surviving companion can finish a previous attempt between our receipt
     // read and CAS. Resolve that conflict against the permanent successor.
     if (action.kind === 'apply_phrase' && error.studioCode === 'conflict') {
       try {
         const revision = await savedArrangementRevision(root, action.project_id, action.revision, action.draft_part_id)
-        if (revision) return { status: 'confirmed', result: { revision } }
+        // A moved head alone cannot identify which editor committed.
+        return revision ? { status: 'confirmed', result: { revision } } : uncertainSave()
       } catch (receiptError) {
-        if (receiptError.studioCode !== 'conflict') {
-          return { status: 'outcome_unknown', result: { code: 'unavailable', message: 'Arrangement save receipt unavailable' } }
-        }
+        if (receiptError?.studioCode !== 'conflict') return uncertainSave()
       }
     }
     const code = error.studioCode ?? (error.code === 'ENOENT' ? 'missing' : error.code ? 'unavailable' : 'invalid')
-    // A filesystem failure can occur after publication, which the writer knows.
-    // Do not replay that write or report it as a pre-effect refusal.
-    const status = error.studioSaveDisposition === 'unconfirmed' ? 'outcome_unknown' : 'failed_before_effect'
-    return { status, result: { code, message: error.code ? 'Could not access the Music Studio project' : display(error.message) } }
+    return { status: 'failed_before_effect',
+      result: { code, message: error.code ? 'Could not access the Music Studio project' : display(error.message) } }
   }
 }
 for await (const line of createInterface({ input: process.stdin, crlfDelay: Infinity })) {

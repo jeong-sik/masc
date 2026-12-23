@@ -8,14 +8,10 @@ from uuid import uuid4
 
 from keeper_access import PAGE_SIZE, enable_wal
 from protocol import InvalidInput, decode_json, encode_output
+from studio_reply import confirmed, refused
 
 
-def confirmed(result):
-    return {"status": "confirmed", "result": result}
-
-
-def rejected(code, message, status="failed_before_effect"):
-    return {"status": status, "result": {"code": code, "message": message}}
+READ_ONLY = frozenset({"get_arrangement", "list_arrangements", "arrangement_source"})
 
 
 def source_action(record, fields=None):
@@ -34,7 +30,7 @@ class ArrangementRequests:
         self.run = run
 
     def call(self, kind, fields, keeper=None):
-        readonly = kind in ("get_arrangement", "list_arrangements", "arrangement_source")
+        readonly = kind in READ_ONLY
         def missing_store():
             if kind == "list_arrangements":
                 return confirmed({"items": [], "total": 0, "offset": fields.get("offset", 0), "next_offset": None})
@@ -74,13 +70,13 @@ class ArrangementRequests:
                 return self.dispatch(db, kind, fields, keeper)
         except (OSError, sqlite3.Error, json.JSONDecodeError, InvalidInput):
             status = "failed_before_effect" if readonly else "outcome_unknown"
-            return rejected("unavailable", "Read the arrangement before retrying. Its store is unavailable.", status)
+            return refused("unavailable", "Read the arrangement before retrying. Its store is unavailable.", status)
 
     @staticmethod
     def missing(keeper):
         if keeper is not None:
-            return rejected("forbidden", "This arrangement is not assigned to you")
-        return rejected("missing", "Arrangement request not found")
+            return refused("forbidden", "This arrangement is not assigned to you")
+        return refused("missing", "Arrangement request not found")
 
     def page(self, db, project, offset):
         total, = db.execute("SELECT COUNT(*) FROM requests WHERE project = ?", (project,)).fetchone()
@@ -104,16 +100,16 @@ class ArrangementRequests:
         record = decode_json(row[1]) if row else None
         if kind == "request_arrangement":
             if ("part_id" in fields) == ("track_index" in fields):
-                return rejected("invalid", "Choose a MIDI part or an audio track as the source")
+                return refused("invalid", "Choose a MIDI part or an audio track as the source")
             if record:
                 if any(record.get(k) != v for k, v in fields.items()):
-                    return rejected("conflict", "This request ID already belongs to another selection")
+                    return refused("conflict", "This request ID already belongs to another selection")
                 return confirmed(record)
             if fields["end_tick"] <= fields["start_tick"]:
-                return rejected("invalid", "Select a nonempty tick range")
+                return refused("invalid", "Select a nonempty tick range")
             record = {**fields, "state": "requested"}
             if len(encode_output(record).encode()) > self.record_bytes:
-                return rejected("invalid", "Arrangement instruction exceeds the Lane reply size")
+                return refused("invalid", "Arrangement instruction exceeds the Lane reply size")
             source = self.run(source_action(record))
             if source["status"] != "confirmed":
                 return source
@@ -136,25 +132,25 @@ class ArrangementRequests:
             if state != "requested":
                 if state in ("proposed", "applying", "applied") and notes == record["notes"] and part == record["new_part"]:
                     return confirmed(record)
-                return rejected("conflict", "This request is no longer awaiting a proposal")
+                return refused("conflict", "This request is no longer awaiting a proposal")
             if any(n["tick"] < record["start_tick"] or n["tick"] + n["duration"] > record["end_tick"] for n in notes):
-                return rejected("invalid", "Every note must fit inside the selected tick range")
+                return refused("invalid", "Every note must fit inside the selected tick range")
             record.update(state="proposed", new_part=part, notes=notes)
             if len(encode_output(record).encode()) > self.record_bytes:
-                return rejected("invalid", "Phrase exceeds the Lane reply size")
+                return refused("invalid", "Phrase exceeds the Lane reply size")
             view = self.run(self.phrase_action(record, part_id, "validate_phrase"))
             if view["status"] != "confirmed":
                 return view
             record["channel"] = view["result"]["channel"]
         elif kind == "discard_arrangement":
             if state in ("applying", "applied"):
-                return rejected("conflict", "This proposal already entered application. Check its result.")
+                return refused("conflict", "This proposal already entered application. Check its result.")
             record["state"] = "discarded"
         elif kind == "apply_arrangement":
             if state == "applied":
                 return confirmed(record)
             if state not in ("proposed", "applying"):
-                return rejected("conflict", "Only a submitted phrase can be applied")
+                return refused("conflict", "Only a submitted phrase can be applied")
             if state == "proposed":
                 # Persist intent before the project writer runs. A crashed worker
                 # may leave its child finishing a CAS after the lock is released.
@@ -166,17 +162,18 @@ class ArrangementRequests:
                 if record["state"] == "applied":
                     return confirmed(record)
                 if record["state"] != "applying":
-                    return rejected("conflict", "Arrangement state changed. Read it before retrying.")
+                    return refused("conflict", "Arrangement state changed. Read it before retrying.")
             saved = self.run(self.phrase_action(record, part_id, "apply_phrase"))
             if saved["status"] != "confirmed":
-                # Invalid/missing project storage is inconclusive after an earlier
-                # uncertain write. Only a different immutable successor proves a loss.
-                if saved["result"]["code"] == "conflict":
+                # A proven first refusal clears our intent. After an uncertain
+                # attempt only a different immutable successor proves a loss.
+                if saved["status"] == "failed_before_effect" and (
+                        state == "proposed" or saved["result"]["code"] == "conflict"):
                     record["state"] = "proposed"
                     self.update(db, key, record)
                     return saved
                 if state == "applying":
-                    return rejected("unavailable", "Could not verify the previous save. Apply again to recover its receipt.", "outcome_unknown")
+                    return refused("unavailable", "Could not verify the previous save. Apply again to recover its receipt.", "outcome_unknown")
                 return saved
             record.update(state="applied", applied_revision=saved["result"]["revision"])
         self.update(db, key, record)

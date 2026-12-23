@@ -16,7 +16,8 @@ if not (HERE / "protocol.py").exists():
     sys.path.insert(0, str(HERE.parent))
     sys.path.append(str(HERE.parents[1] / "tools" / "alphatex"))
 from keeper_access import KeeperAccess
-from arrangement_requests import ArrangementRequests
+from arrangement_requests import ArrangementRequests, READ_ONLY as ARRANGEMENT_READS
+from studio_reply import StudioReply, confirmed, refused
 from studio_diagnostics import ARRANGEMENTS, StudioDiagnostics
 from protocol import InvalidInput, OUTPUT_SCHEMA, decode_json, encode_output, object_value, serve_tools, validate_json
 
@@ -136,8 +137,12 @@ EXPORTS = {
     "music_edit_audio": ("edit_audio", arguments_of("edit_audio"),
                          "Set the edit of a shared WAV at its inspected revision. Frame range is [start_frame,end_frame); fades are in frames and gain in dB."),
 }
-WRITE_ACTIONS = {"create", "edit_audio", "add_note", "add_phrase", "propose_arrangement", "apply_phrase",
-                 "edit_notes", "edit_track", "remove_part"}
+# Only explicitly read-only operations can report that losing a reply
+# proved no project change. New actions default to reserving a write receipt.
+READ_ONLY = ARRANGEMENT_READS | {
+    "count", "list", "inspect", "read_events", "read_waveform", "read_notes", "validate_phrase",
+    "shared_projects", "list_diagnostics", "project_keepers",
+}
 SOURCES = {"type": "array", "items": closed({}), "maxItems": 0}
 OBSERVE = closed({"binding": closed({"sources": SOURCES}), "sources": SOURCES})
 OPERATOR = closed({"action": {"type": "object", "oneOf": list(ACTIONS.values())}})
@@ -150,7 +155,7 @@ TOOLS = [{"name": "lane_observe", "description": "Read the project count and rec
          {"name": "lane_call", "description": "Invoke a Music Studio tool with the principal admitted by the host.",
           "inputSchema": CONTROL},
          *[{"name": name, "description": description, "inputSchema": schema,
-            "annotations": {"readOnlyHint": kind not in WRITE_ACTIONS}}
+            "annotations": {"readOnlyHint": kind in READ_ONLY}}
            for name, (kind, schema, description) in EXPORTS.items()]]
 
 
@@ -188,10 +193,6 @@ def checked(value, schema, key="arguments"):
     elif kind == "integer" and (type(value) is not int or not schema["minimum"] <= value <= schema["maximum"]):
         raise InvalidInput(f"Invalid {key}")
     return value
-
-
-def refused(code, message, status="failed_before_effect"):
-    return {"status": status, "result": {"code": code, "message": message}}
 
 
 def output_row(lane, subject, title, fields):
@@ -237,7 +238,7 @@ class Worker:
             raise OSError("Studio companion did not return a complete bounded reply")
         return object_value(decode_json(data.decode()), "Studio reply")
 
-    def keeper_call(self, args):
+    def keeper_call(self, args, reply):
         checked(args, CONTROL)
         tool = args["tool"]
         if tool not in EXPORTS:
@@ -251,6 +252,8 @@ class Worker:
             return {"status": "confirmed", "result": self.access.projects(caller["name"], fields.get("offset", 0))}
         if not self.access.allows(fields["project_id"], caller["name"]):
             return refused("forbidden", "This project is not shared with this Keeper")
+        if kind not in READ_ONLY:
+            reply.reserve()
         if kind in ("arrangement_source", "propose_arrangement"):
             return self.record_arrangement(kind, self.arrangements.call(kind, fields, caller["name"]))
         if kind == "add_phrase" and ("part_id" in fields) == ("new_part" in fields):
@@ -275,10 +278,18 @@ class Worker:
 
     def run_action(self, request):
         try:
-            return self.query(request)
+            response = self.query(request)
+            validate_json(response)
+            status = response.get("status")
+            if status not in ("confirmed", "failed_before_effect", "outcome_unknown"):
+                raise InvalidInput("Unknown companion result")
+            result = object_value(response.get("result"), "Studio result")
+            if status != "confirmed" and not isinstance(result.get("code"), str):
+                raise InvalidInput("Missing companion failure code")
+            return response
         except (OSError, ValueError, UnicodeError):
             self.close()
-            status = "outcome_unknown" if request["kind"] in WRITE_ACTIONS else "failed_before_effect"
+            status = "failed_before_effect" if request["kind"] in READ_ONLY else "outcome_unknown"
             return refused("unavailable", "Music Studio companion unavailable", status)
 
     def diagnostic_rows(self):
@@ -287,12 +298,20 @@ class Worker:
         except (ValueError, sqlite3.Error, OSError) as error:
             raise InvalidInput("Music Studio diagnostic history is unavailable") from error
 
-    def operator_call(self, args):
+    def operator_call(self, args, reply):
         request = object_value(args.get("action"), "action")
         kind = request.get("kind")
         if not isinstance(kind, str) or kind not in ACTIONS:
             raise InvalidInput("Unknown Music Studio action")
         checked(args, closed({"action": ACTIONS[kind]}))
+        if kind == "record_diagnostic":
+            confirmation = confirmed({"recorded": True})
+            reply.reserve(confirmation)
+        elif kind == "set_keeper_access":
+            confirmation = confirmed({k: v for k, v in request.items() if k != "kind"})
+            reply.reserve(confirmation)
+        elif kind not in READ_ONLY:
+            reply.reserve()
         if kind == "request_arrangement" and not self.access.allows(request["project_id"], request["keeper"]):
             return self.record_arrangement(kind, refused("forbidden", "Share this saved project with the selected Keeper first"))
         if kind in ("request_arrangement", "get_arrangement", "list_arrangements", "apply_arrangement", "discard_arrangement"):
@@ -305,7 +324,7 @@ class Worker:
                 raise InvalidInput("Unsupported Music Studio diagnostic") from None
             except (OSError, sqlite3.Error):
                 return refused("unavailable", "Could not confirm Music Studio diagnostic", "outcome_unknown")
-            return {"status": "confirmed", "result": {"recorded": True}}
+            return confirmation
         if kind == "list_diagnostics":
             try:
                 return {"status": "confirmed", "result": {"rows": self.diagnostic_rows()}}
@@ -325,13 +344,13 @@ class Worker:
                 self.access.set_access(project, keeper, enabled)
             except (OSError, sqlite3.Error):
                 return refused("unavailable", "Could not confirm the change. Read project_keepers before retrying.", "outcome_unknown")
-            return {"status": "confirmed", "result": {"project_id": project, "keeper": keeper, "enabled": enabled}}
+            return confirmation
         return self.run_action(request)
 
-    def call(self, name, args):
+    def call(self, name, args, reply):
         if name in ("lane_call", "lane_operator"):
             try:
-                return self.keeper_call(args) if name == "lane_call" else self.operator_call(args)
+                return self.keeper_call(args, reply) if name == "lane_call" else self.operator_call(args, reply)
             except InvalidInput as error:
                 return refused("invalid", str(error))
             except (OSError, sqlite3.Error):
@@ -360,19 +379,6 @@ class Worker:
         return {"rows": self.library["rows"] + diagnostic_rows, "coverage": []}
 
 
-def tool_reply(name, out):
-    result = {"content": [], "structuredContent": out, "isError": False}
-    if name == "lane_call":
-        result["content"] = [{"type": "text", "text": encode_output(out)}]
-        if out["status"] != "confirmed":
-            known = out["status"] == "failed_before_effect"
-            result["isError"] = True
-            result["_meta"] = {"io.github.jeong-sik/masc.lane.failure": {
-                "class": "runtime_failure" if out["result"]["code"] == "unavailable" else "workflow_rejection",
-                "effect": "proven_pre_effect" if known else "effect_outcome_unknown"}}
-    return result
-
-
 def main():
     parser = argparse.ArgumentParser(description="Install Music Studio through the host installer to configure trusted paths.")
     for flag in ("node", "companion", "project-root"):
@@ -383,12 +389,13 @@ def main():
     manifest = tomllib.loads((HERE / "lane.toml").read_text())
     limit = manifest["resources"]["max_reply_bytes"]
     with closing(Worker(options, limit)) as worker:
-        def dispatch(params, _frame):
+        def dispatch(params, frame):
             try:
                 args = object_value(params.get("arguments"), "arguments")
                 validate_json(args)
                 name = params.get("name")
-                return tool_reply(name, worker.call(name, args))
+                reply = StudioReply(name, frame)
+                return reply.finish(worker.call(name, args, reply))
             except InvalidInput as error:
                 return {"isError": True, "content": [{"type": "text", "text": str(error)}]}
 

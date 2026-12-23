@@ -31,6 +31,13 @@ val load
 
 val messages : t -> Agent_core.Types.message list
 
+(** What the turn's hooks appended to its conversation: [messages] is the
+    turn's list after they ran, [initial] the one before. *)
+val nudges_after
+  :  initial:Agent_core.Types.message list
+  -> Agent_core.Types.message list
+  -> Agent_core.Types.message list
+
 (** Where a range of the handoff list opens when the Librarian names no read
     end: its first turn. The compaction already chose which turns stay. *)
 val turn_start : Keeper_carried_front.turn_start

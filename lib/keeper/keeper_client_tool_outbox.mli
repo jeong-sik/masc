@@ -325,6 +325,15 @@ val carrier_context : carrier -> string list
 val carrier_message : carrier -> Agent_core.Types.message option
 (** {!context_message} of the current form. *)
 
+val standing_notice : carrier -> (string option, string) result
+(** A short text for a place the client never compacts: how many results of
+    earlier calls waited when it was written, how many per tool, and to check
+    the current state before repeating an effect. It holds no receipt and no
+    address to read one from. [None] when the carrier holds no receipt.
+
+    The same in both forms, and it writes nothing. A receipt whose tool name
+    cannot be read returns [Error]. *)
+
 val carrier_reprojection :
   carrier ->
   then_:Keeper_memory_delivery_reprojection.t ->

@@ -2,7 +2,7 @@
 
 import { resolveCopy, type BilingualCopy } from '../../lib/copy'
 import { SECONDS_PER_DAY, SECONDS_PER_HOUR, SECONDS_PER_MINUTE } from '../../lib/format-time'
-import type { ChainRef, ModelAccount, ModelSettings, SeatName } from './model-types'
+import type { ChainRef, ModelAccount, ModelMediaSeat, ModelSettings } from './model-types'
 
 /** A sentence in the language of the screen. A component that calls it follows the language. */
 export const say = (ko: string, en: string): string => resolveCopy({ ko, en })
@@ -96,18 +96,23 @@ export function jobWords(id: string): Named {
   }
 }
 
-export function seatWords(seat: SeatName): { readonly name: BilingualCopy; readonly about: BilingualCopy } {
+/** What a model that deals with images is called for. A seat this build does not know is shown as the server names it. */
+export function seatWords(seat: ModelMediaSeat['seat']): Named {
   switch (seat) {
-    case 'reads_images':
+    case 'READS_IMAGES':
       return {
         name: { ko: '그림 읽기', en: 'Reading images' },
         about: { ko: '그림을 못 보는 모델에게 말로 알려 줍니다.', en: 'Puts an image into words for a model that cannot see it.' },
       }
-    case 'makes_images':
+    case 'MAKES_IMAGES':
       return {
         name: { ko: '그림 만들기', en: 'Making images' },
         about: { ko: 'Keeper가 그림을 그릴 때 부릅니다.', en: 'Called when a Keeper draws.' },
       }
+    default: {
+      const unnamed: '%future added value' = seat
+      return { name: same(unnamed), about: null }
+    }
   }
 }
 

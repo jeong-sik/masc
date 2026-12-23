@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { makeAccount, makeService, makeSettings, makeStep } from '../../test-support/model-settings'
-import type { ModelAccount, ModelCall, ModelService, ModelStanding } from './model-types'
-import { askedOf, isRetry, stepState } from './standing-words'
+import { makeAccount, makeCall, makeService, makeSettings, makeStep } from '../../test-support/model-settings'
+import type { ModelAccount, ModelService, ModelStanding } from './model-types'
+import { askedOf, outlookOf, stepState } from './standing-words'
 
 const NOW = 1_000
 const tone = (service: ReturnType<typeof makeService>, step: ReturnType<typeof makeStep>) =>
@@ -23,8 +23,7 @@ describe('a step that calls nobody', () => {
 
   it('waits for a person when the server refuses its settings, whatever its accounts can do', () => {
     const codex = makeService('codex', [makeAccount('a', 0)])
-    const calls: readonly ModelCall[] = [{ account: 'a', enabled: true, standing: null }]
-    expect(tone(codex, makeStep('codex', 'sol', { calls, refusal: 'as the server wrote it' }))).toBe('bad')
+    expect(tone(codex, makeStep('codex', 'sol', { calls: [makeCall('a', null)], refusal: 'as the server wrote it' }))).toBe('bad')
   })
 })
 
@@ -36,7 +35,7 @@ const signedOut: ModelStanding = { state: 'BLOCKED_ACCOUNT', cause: 'CREDENTIAL'
 
 describe('a step whose accounts do not answer', () => {
   const state = (...standings: readonly ModelStanding[]) => {
-    const calls = standings.map((standing, index): ModelCall => ({ account: `a${index}`, enabled: true, standing }))
+    const calls = standings.map((standing, index) => makeCall(`a${index}`, standing))
     return stepState(makeSettings(), makeStep('codex', 'sol', { calls }), NOW)
   }
 
@@ -50,13 +49,19 @@ describe('a step whose accounts do not answer', () => {
   it('asks for a person only when nobody is called again without one', () => {
     expect([state(signedOut).tone, state(signedOut, spent).tone, state(failed).tone]).toEqual(['bad', 'rest', 'rest'])
   })
+
+  it('does not say who set the time it is called again when nobody here knows', () => {
+    const { words } = state({ state: 'DEFERRED', cause: 'RATE', until: { at: NOW + 60, by: '%future added value' } })
+    expect(words).not.toEqual(state(heldUntil(NOW + 60)).words)
+    expect(words).not.toEqual(state(lastUntil(NOW + 60)).words)
+  })
 })
 
 it('promises an answer only of an account that is ready', () => {
-  const called = (standing: ModelStanding): boolean => isRetry({ account: 'a', enabled: true, standing })
-  expect([failed, spent, lastUntil(NOW + 60)].map(called)).toEqual([true, true, true])
-  expect(called({ state: 'VERIFIED', cause: null, until: null })).toBe(false)
-  expect(called({ state: 'UNVERIFIED', cause: null, until: null })).toBe(false)
+  const called = (standing: ModelStanding) => outlookOf(makeCall('a', standing))
+  expect([failed, spent, lastUntil(NOW + 60)].map(called)).toEqual(['retried', 'retried', 'retried'])
+  expect(called({ state: 'VERIFIED', cause: null, until: null })).toBe('answers')
+  expect(called({ state: 'UNVERIFIED', cause: null, until: null })).toBe('answers')
 })
 
 it('asks for a login only of a client on a subscription, and for a key elsewhere', () => {

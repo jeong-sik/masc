@@ -69,9 +69,6 @@ export function outlookOf({ enabled, standing }: ModelCall): Outlook {
   }
 }
 
-/** The account did not answer last time, so a call to it is only a try. Whether it answers now, nobody knows. */
-export const isRetry = (call: ModelCall | undefined): boolean => call !== undefined && outlookOf(call) === 'retried'
-
 /** Why an account does not answer, or what a person has to do about it. */
 function causeWords(cause: Cause, credential: Asked): BilingualCopy {
   switch (cause) {
@@ -115,10 +112,11 @@ function returnWords(until: ModelStanding['until'], now: number): BilingualCopy 
       return { ko: `${when.ko}에 돌아옵니다`, en: `Back ${when.en}` }
     case 'MASC':
       return { ko: `${when.ko}까지 맨 나중에 부릅니다`, en: `Called last until ${when.en}` }
+    // Whoever set the time, it is over by then.
     default: {
       const unnamed: '%future added value' = until.by
       void unnamed
-      return IN_ITS_TURN
+      return { ko: `${when.ko} 뒤에 다시 불러 봅니다`, en: `Tried again after ${when.en}` }
     }
   }
 }

@@ -441,8 +441,8 @@ let add_window windows (turn : finished) =
 ;;
 
 (* What the calls of [turns] were, by Keeper and then by turn, from one read of
-   the ledger. A Keeper one of whose rows does not decode has the reason
-   instead. *)
+   the ledger. It decodes only the rows of a Keeper's connected tools, and a
+   Keeper one of whose rows does not decode has the reason instead. *)
 let calls_of ~connected turns =
   let windows = List.fold_left add_window String_map.empty turns in
   let add ~tools ~windows by_turn (row : View.row) =
@@ -463,6 +463,10 @@ let calls_of ~connected turns =
   in
   View.fold_spans
     ~spans:(List.map (fun (_, own) -> own.span) (String_map.bindings windows))
+    ~wants:(fun ~keeper_name ~tool ->
+      match String_map.find_opt keeper_name connected with
+      | None -> false
+      | Some { tools; problems = _ } -> String_map.mem tool tools)
     ~init:String_map.empty
     ~f:(fun by_keeper ~keeper_name row ->
       match String_map.find_opt keeper_name connected, String_map.find_opt keeper_name windows with
@@ -761,7 +765,9 @@ let read_calls ~config ~keeper_name ~turn_ref ~limit =
       | (Keeper_tool_call_log.Tool_call | Composition_run | Lifecycle_event), _ -> state
     in
     let* result =
-      Keeper_tool_call_index.fold_spans ~store ~spans:[ span ] ~init:(Ok (0, [], [])) ~f:keep
+      Keeper_tool_call_index.fold_spans ~store ~spans:[ span ]
+        ~wants:(fun ~keeper_name:_ ~tool:_ -> true)
+        ~init:(Ok (0, [], [])) ~f:keep
     in
     let* (n, front, back) = result in
     let entries = front @ List.rev back in

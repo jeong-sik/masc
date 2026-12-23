@@ -834,19 +834,24 @@ let test_what_does_not_read_of_one_keeper_hides_no_other () =
   check_names "both posts before the log changes" [ "beta 2"; "beta 1" ] (read ws [ "beta" ]);
   spoil_line ws "beta" ~at:opened;
   finished ws "gamma" ~closes:4 1;
+  let bad_row ledger keeper tool =
+    append_text ledger
+      (Yojson.Safe.to_string
+         (`Assoc
+             [ "keeper", `String keeper
+             ; "execution_id", `String ("bad-" ^ keeper)
+             ; "ts", `Float ws.now
+             ; "tool", `String tool
+             ; "record_kind", `String "mystery"
+             ])
+       ^ "\n")
+  in
   (match Ledger.current_log_path () with
    | None -> Alcotest.fail "no tool-call ledger"
    | Some ledger ->
-     append_text ledger
-       (Yojson.Safe.to_string
-          (`Assoc
-              [ "keeper", `String "gamma"
-              ; "execution_id", `String "bad"
-              ; "ts", `Float ws.now
-              ; "tool", `String "tracker_get_ticket"
-              ; "record_kind", `String "mystery"
-              ])
-        ^ "\n"));
+     bad_row ledger "gamma" "tracker_get_ticket";
+     (* A tool of no service is not the feed's to read. *)
+     bad_row ledger "alpha" "read_file");
   let page = read ws keepers in
   check_names "every turn that reads, up to the bad line of its log" [ "beta 2"; "alpha 1" ] page;
   check_unread "and whose records did not" [ "beta"; "gamma" ] page

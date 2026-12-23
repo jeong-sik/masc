@@ -1458,6 +1458,8 @@ let log_call
         | Some evidence -> [ "route_evidence", evidence ]
         | None -> []
       in
+      (* The tool's name stays before the long fields: a reader that wants the
+         rows of some tools parses the others no further than their name. *)
       let json =
         `Assoc
           ([ "ts", `Float (Time_compat.now ())
@@ -1598,11 +1600,11 @@ let read_between ?keeper_name ~from ~until ~limit () =
     Keeper_tool_call_index.rows_between ~store ?keeper_name ~from ~until ~limit ()
     |> Result.map_error (fun detail -> Index_unavailable detail)
 
-let fold_spans ~spans ~init ~f =
+let fold_spans ~spans ~wants ~init ~f =
   match store () with
   | None -> Ok init
   | Some store ->
-    Keeper_tool_call_index.fold_spans ~store ~spans ~init ~f
+    Keeper_tool_call_index.fold_spans ~store ~spans ~wants ~init ~f
     |> Result.map_error (fun detail -> Index_unavailable detail)
 
 

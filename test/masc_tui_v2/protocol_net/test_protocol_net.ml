@@ -3656,10 +3656,10 @@ let test_round3_wire_config_unset_sentinels () =
                   "type": "boolean",
                   "secret": false,
                   "writable": true,
-                  "current_value": "unset (provider default)",
+                  "current_value": null,
                   "default_value": "unset (provider default)",
                   "provenance": "default",
-                  "value_state": "inherited",
+                  "value_state": "optional_unset",
                   "reload_scope": "restart_required",
                   "description": "Enable thinking"
                 },
@@ -3672,8 +3672,8 @@ let test_round3_wire_config_unset_sentinels () =
                   "range": { "kind": "float", "min_inclusive": 1.0, "min_exclusive": null, "max_inclusive": 600.0 },
                   "secret": false,
                   "writable": false,
-                  "current_value": "(none)",
-                  "default_value": "(none)",
+                  "current_value": null,
+                  "default_value": null,
                   "provenance": "default",
                   "value_state": "optional_unset",
                   "reload_scope": "restart_required",
@@ -3686,10 +3686,10 @@ let test_round3_wire_config_unset_sentinels () =
                   "type": "integer",
                   "secret": false,
                   "writable": true,
-                  "current_value": "(unset)",
+                  "current_value": null,
                   "default_value": "5",
                   "provenance": "default",
-                  "value_state": "inherited",
+                  "value_state": "optional_unset",
                   "reload_scope": "restart_required",
                   "description": "Batch limit"
                 },
@@ -3700,7 +3700,7 @@ let test_round3_wire_config_unset_sentinels () =
                   "type": "float",
                   "secret": false,
                   "writable": true,
-                  "current_value": "(failsafe 30)",
+                  "current_value": null,
                   "default_value": "(failsafe 30)",
                   "provenance": "default",
                   "value_state": "inherited",
@@ -3714,7 +3714,7 @@ let test_round3_wire_config_unset_sentinels () =
       }|}
   in
   let decoded =
-    expect_ok "R3-P1-1 unset sentinel schema"
+    expect_ok "typed null current_value with display default_value schema"
       (Wire_config.decode_config_schema non_secret_schema)
   in
   let keeper_fields =
@@ -3726,15 +3726,76 @@ let test_round3_wire_config_unset_sentinels () =
     List.find (fun (f : Wire_config.schema_field) -> String.equal f.full_key k)
       keeper_fields
   in
-  Alcotest.(check bool) "turn.enable_thinking unset sentinel -> Val_null" true
+  Alcotest.(check bool) "turn.enable_thinking null -> Val_null" true
     ((find_f "turn.enable_thinking").value = Wire_config.Val_null);
-  Alcotest.(check bool) "MASC_KEEPER_BODY_TIMEOUT_SEC (none) -> Val_null" true
+  Alcotest.(check bool) "turn.enable_thinking display default preserved" true
+    ((find_f "turn.enable_thinking").default_value
+     = Some (Wire_config.Val_string "unset (provider default)"));
+  Alcotest.(check bool) "MASC_KEEPER_BODY_TIMEOUT_SEC null -> Val_null" true
     ((find_f "MASC_KEEPER_BODY_TIMEOUT_SEC").value = Wire_config.Val_null);
-  Alcotest.(check bool) "turn.batch_limit (unset) -> Val_null" true
+  Alcotest.(check bool) "turn.batch_limit null -> Val_null" true
     ((find_f "turn.batch_limit").value = Wire_config.Val_null);
-  Alcotest.(check bool) "non-secret display string preserved as Val_string" true
-    ((find_f "turn.stream_idle_timeout_sec").value
-     = Wire_config.Val_string "(failsafe 30)");
+  Alcotest.(check bool) "turn.stream_idle_timeout_sec display default preserved" true
+    ((find_f "turn.stream_idle_timeout_sec").default_value
+     = Some (Wire_config.Val_string "(failsafe 30)"));
+  (* Non-secret current_value and shipped_value strictly reject unset-display
+     sentinels and malformed strings rather than silently producing Val_null or
+     Val_string. *)
+  let make_typed_field_schema ~field_type ?options ~cur_json ~shipped_json () =
+    let options_field =
+      match options with
+      | Some opts ->
+          Printf.sprintf {|"enum_values": [%s],|}
+            (String.concat "," (List.map (Printf.sprintf "%S") opts))
+      | None -> ""
+    in
+    parse_json
+      (Printf.sprintf
+         {|{
+           "target": "runtime", "file_exists": true, "file_sha256": "abc",
+           "categories": [{
+             "id": "keepers_autonomy", "title": "Keepers", "field_count": 1,
+             "fields": [{
+               "table": "turn", "key": "sample", "full_key": "turn.sample",
+               "type": %S, %s "secret": false, "writable": true,
+               "current_value": %s, "default_value": null,
+               "shipped_value": %s,
+               "provenance": "default", "value_state": "optional_unset",
+               "reload_scope": "restart_required", "description": "sample"
+             }]
+           }]
+         }|}
+         field_type options_field cur_json shipped_json)
+  in
+  ignore
+    (expect_ok "valid enum current_value and shipped_value decode"
+       (Wire_config.decode_config_schema
+          (make_typed_field_schema ~field_type:"enum" ~options:[ "low"; "high" ]
+             ~cur_json:{|"low"|} ~shipped_json:{|"high"|} ()))
+      : Wire_config.config_schema);
+  List.iter
+    (fun (label, field_type, options, bad_val) ->
+      ignore
+        (expect_err ("current_value rejects " ^ label)
+           (Wire_config.decode_config_schema
+              (make_typed_field_schema ~field_type ?options ~cur_json:bad_val
+                 ~shipped_json:"null" ()))
+          : string);
+      ignore
+        (expect_err ("shipped_value rejects " ^ label)
+           (Wire_config.decode_config_schema
+              (make_typed_field_schema ~field_type ?options ~cur_json:"null"
+                 ~shipped_json:bad_val ()))
+          : string))
+    [
+      ("boolean unset prefix", "boolean", None, {|"unset (provider default)"|});
+      ("integer (unset) sentinel", "integer", None, {|"(unset)"|});
+      ("float (none) sentinel", "float", None, {|"(none)"|});
+      ("float descriptive string", "float", None, {|"(failsafe 30)"|});
+      ("enum unlisted string", "enum", Some [ "low"; "high" ], {|"bogus"|});
+      ("enum unset sentinel", "enum", Some [ "low"; "high" ], {|"(none)"|});
+      ("string_list string", "string_list", None, {|"(empty)"|});
+    ];
   (* Secret field MUST still reject sentinel-looking raw strings on current_value *)
   List.iter
     (fun raw_cur ->

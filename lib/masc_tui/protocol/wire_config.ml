@@ -383,15 +383,6 @@ let parse_bool_string s =
   | "false" -> Some false
   | _ -> None
 
-let is_unset_display_string s =
-  match String.lowercase_ascii (String.trim s) with
-  | "" | "(none)" | "none" | "(unset)" | "unset" | "(empty)" | "<none>"
-  | "<unset>" ->
-      true
-  | lower ->
-      String.starts_with ~prefix:"unset " lower
-      || String.starts_with ~prefix:"unset(" lower
-
 let decode_field_value ~kind ~secret ~allow_display_string raw =
   let is_secret = secret || is_secret_kind kind in
   if is_secret then decode_secret_state raw
@@ -402,29 +393,25 @@ let decode_field_value ~kind ~secret ~allow_display_string raw =
     | Field_bool, `String s -> (
         match parse_bool_string s with
         | Some b -> Ok (Val_bool b)
-        | None when is_unset_display_string s -> Ok Val_null
         | None when allow_display_string -> Ok (Val_string s)
-        | None -> Error (Printf.sprintf "invalid boolean display string %S" s))
+        | None -> Error (Printf.sprintf "invalid boolean value %S" s))
     | Field_int _, `Int i -> Ok (Val_int i)
     | Field_int _, `String s -> (
         match int_of_string_opt (String.trim s) with
         | Some i -> Ok (Val_int i)
-        | None when is_unset_display_string s -> Ok Val_null
         | None when allow_display_string -> Ok (Val_string s)
-        | None -> Error (Printf.sprintf "invalid integer display string %S" s))
+        | None -> Error (Printf.sprintf "invalid integer value %S" s))
     | Field_float _, `Float f when Float.is_finite f -> Ok (Val_float f)
     | Field_float _, `Int i -> Ok (Val_float (Float.of_int i))
     | Field_float _, `String s -> (
         match float_of_string_opt (String.trim s) with
         | Some f when Float.is_finite f -> Ok (Val_float f)
         | Some _ | None ->
-            if is_unset_display_string s then Ok Val_null
-            else if allow_display_string then Ok (Val_string s)
-            else Error (Printf.sprintf "invalid float display string %S" s))
+            if allow_display_string then Ok (Val_string s)
+            else Error (Printf.sprintf "invalid float value %S" s))
     | (Field_string | Field_text), `String s -> Ok (Val_string s)
     | Field_enum options, `String s ->
         if List.mem s options then Ok (Val_string s)
-        else if is_unset_display_string s then Ok Val_null
         else if allow_display_string then Ok (Val_string s)
         else Error (Printf.sprintf "enum value %S is not in allowed options" s)
     | Field_string_list, `List items ->
@@ -436,7 +423,6 @@ let decode_field_value ~kind ~secret ~allow_display_string raw =
             items
         in
         Ok (Val_string_list strs)
-    | Field_string_list, `String s when is_unset_display_string s -> Ok Val_null
     | Field_string_list, `String s when allow_display_string ->
         Ok (Val_string s)
     | Field_structured, (`Assoc _ | `List _ | `String _ as v) ->
@@ -510,8 +496,7 @@ let decode_schema_field_with_meta json =
   let* raw_val = required_member json "current_value" in
   let is_secret = secret || is_secret_kind kind in
   let* value =
-    decode_field_value ~kind ~secret ~allow_display_string:(not is_secret)
-      raw_val
+    decode_field_value ~kind ~secret ~allow_display_string:false raw_val
   in
   let* default_value =
     if not (has_field json "default_value") then Ok None
@@ -524,6 +509,8 @@ let decode_schema_field_with_meta json =
             Error
               "secret redaction violation: raw string value is forbidden for secret field"
       | raw_def ->
+          (* [Config_schema_projection] can emit descriptive text for non-numeric
+             [default_value] rows when the registry default is not directly typed. *)
           let* dv =
             decode_field_value ~kind ~secret ~allow_display_string:true raw_def
           in
@@ -540,8 +527,8 @@ let decode_schema_field_with_meta json =
       | `Null -> Ok None
       | raw_shipped ->
           let* sv =
-            decode_field_value ~kind ~secret
-              ~allow_display_string:(not is_secret) raw_shipped
+            decode_field_value ~kind ~secret ~allow_display_string:false
+              raw_shipped
           in
           Ok (Some sv)
   in

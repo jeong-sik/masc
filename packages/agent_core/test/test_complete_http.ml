@@ -3821,9 +3821,18 @@ let test_complete_stream_metrics route () =
           Eio.Promise.await_exn result) }
     in
     let previous = Metrics.get_global () in
-    let global = Metrics.Aggregating.create () in
+    let global_calls = ref 0 in
     Eio.Switch.on_release sw (fun () -> Metrics.set_global previous);
-    Metrics.set_global (Metrics.Aggregating.to_hooks global);
+    Metrics.set_global
+      { Metrics.noop with
+        on_request_start = (fun ~provider:_ ~model_id:_ -> incr global_calls)
+      ; on_token_usage = (fun _ -> incr global_calls)
+      ; on_streaming_first_chunk =
+          (fun ~provider:_ ~model_id:_ ~ttfrc_ms:_ -> incr global_calls)
+      ; on_streaming_chunk =
+          (fun ~provider:_ ~model_id:_ ~chunk_index:_ ~inter_chunk_ms:_ ->
+            incr global_calls)
+      };
     let counts = ref [] and statuses = ref [] in
     let on_telemetry = function
       | Telemetry_event.Streaming_summary { chunk_count; _ } -> counts := chunk_count :: !counts
@@ -3866,7 +3875,7 @@ let test_complete_stream_metrics route () =
         (List.init (count - 1) succ)
         (List.rev_map (fun (_, _, index, _) -> index) !inter_chunks);
       check int "no cross-talk with global sink"
-        0 (List.length (Metrics.Aggregating.snapshot global));
+        0 !global_calls;
       List.iter
         (fun (provider, model_id, chunk_index, inter_chunk_ms) ->
            check string "inter provider" "anthropic" provider;
@@ -4004,13 +4013,11 @@ let test_stream_clock_discontinuity scenario () =
     let on_request () = tick (match scenario with `Missing_first -> 9. | _ -> 12.) in
     let url = start_sse_server ~sw ~net:env#net ~on_request body in
     let samples = ref [] and summary = ref None in
-    let inner : Metrics.t =
+    let metrics : Metrics.t =
       { Metrics.noop with
         on_streaming_chunk = (fun ~provider:_ ~model_id:_ ~chunk_index ~inter_chunk_ms ->
           samples := (chunk_index, inter_chunk_ms) :: !samples) }
     in
-    let aggregate = Metrics.Aggregating.create ~inner () in
-    let metrics = Metrics.Aggregating.to_hooks aggregate in
     let on_event = function
       | Types.Connected -> ()
       | event ->
@@ -4036,24 +4043,31 @@ let test_stream_clock_discontinuity scenario () =
     let response = match outcome.result with Ok value -> value | Error _ -> fail "stream failed" in
     let count, population, ttft, prefill, p50, p95, maximum = Option.get !summary in
     let interval = option (float 0.) in
-    let row = List.hd (Metrics.Aggregating.snapshot aggregate) in
+    let valid_gaps =
+      List.filter_map
+        (fun (_, gap_ms) ->
+           if Result.is_ok (Metrics.Duration.of_ms gap_ms) then Some gap_ms else None)
+        !samples
+    in
+    let valid_gap_count = List.length valid_gaps in
     let population = Option.get population in
     check (pair int int) "usable adjacent observations agree with metrics"
-      (row.inter_chunk_ms_count, row.inter_chunk_ms_count)
+      (valid_gap_count, valid_gap_count)
       (population.measured, population.retained);
     (match scenario with
      | `Backwards ->
        check bool "multiple events" true (count > 1);
        check int "one diagnostic per invalid pair" (count - 1) (List.length !samples);
-       check int "no valid gaps" 0 row.inter_chunk_ms_count;
+       check int "no valid gaps" 0 valid_gap_count;
        check (triple interval interval interval) "no quantiles"
          (None, None, None) (p50, p95, maximum)
      | `Recovery ->
        check (list (pair int (float 0.))) "raw intervals include the clock regression"
          ((1, -1000.) :: List.init (count - 2) (fun i -> i + 2, if i = 0 then 500. else 0.))
          (List.rev !samples);
-       check int "the negative interval does not count" (count - 2) row.inter_chunk_ms_count;
-       check (float 0.) "only valid gaps accumulate" 500. row.inter_chunk_ms_sum;
+       check int "the negative interval does not count" (count - 2) valid_gap_count;
+       check (float 0.) "only one valid gap has a length" 500.
+         (List.fold_left ( +. ) 0. valid_gaps);
        check interval "maximum valid gap" (Some 500.) maximum
      | `Missing_first ->
        check string "both deltas" "firstsecond" (Types.text_of_response response);

@@ -230,7 +230,7 @@ TRPG 에는 Rocq 모델이 없다. masc 증명은 `proofs/<suite>` 에 있다. `
 
 ### 4.3 Python 과의 대조
 
-- 증명한 해석기를 OCaml 로 추출해 `proofs/trpg_rules/trpg_rules_laws.ml` 로 커밋한다. `verify.sh` 의 묶음 검사는 커밋한 추출이 새로 추출한 것과 바이트까지 같은지 본다.
+- 증명한 해석기를 OCaml 로 추출해 `lib/trpg_rules_laws/trpg_rules_laws.ml` 로 커밋한다. `verify.sh` 의 묶음 검사는 커밋한 추출이 새로 추출한 것과 바이트까지 같은지 본다.
 - 대조 시험 `scripts/ci/tests/test_rocq_trpg_rules.py` 는 커밋한 추출과 작은 표 생성기(`proofs/trpg_rules/table_driver.ml`)를 임시 폴더에서 `ocamlopt` 로 짓고 돌린다. `test_rocq_report.py` 가 같은 방식으로 `ocamlopt` 를 쓴다.
   - 생성기 이름은 `*_laws.ml` 로 끝나지 않게 둔다. 그래야 `generated` 검사가 추출로 세지 않는다.
   - 검증 이미지에는 JSON 라이브러리가 없다. 생성기는 룰셋을 읽지 않고, Python 시험이 룰셋 값을 숫자로 바꿔 표준 입력으로 넘긴다.

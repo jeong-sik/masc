@@ -614,15 +614,6 @@ let make_bundle ~authorize =
             ~typ:Schema.string
             ~args:Arg.[]
             ~resolve:(fun _ (o : Board.post_origin) -> o.source)
-        ; Schema.field "fusionRunId"
-            ~typ:Schema.string
-            ~args:Arg.[]
-            ~resolve:(fun _ (o : Board.post_origin) -> o.fusion_run_id)
-        ; Schema.field "fusionProducer"
-            ~typ:Schema.string
-            ~args:Arg.[]
-            ~resolve:(fun _ (o : Board.post_origin) ->
-              Option.map Board.Agent_id.to_string o.fusion_producer)
         ]
   in
   let post_close_state_typ =

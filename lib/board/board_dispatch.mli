@@ -265,22 +265,6 @@ val create_post_with_unresolved :
     caller timeout and fatal exceptions; the installed signal/SSE hooks retain
     their existing exception isolation. *)
 
-val create_post_once_by_fusion_run_id :
-  fusion_run_id:string ->
-  author:string ->
-  content:string ->
-  post_kind:Board.post_kind ->
-  ?meta_json:Yojson.Safe.t ->
-  visibility:Board.visibility ->
-  ttl_hours:int ->
-  origin:Board.post_origin ->
-  unit ->
-  (Board.create_post_once_result, Board.Post_publication_failure.t) Result.t
-(** Emit post-created hooks only for the first committed creation. Exact replays
-    return the existing typed-origin post without a duplicate Board signal;
-    conflicting replays carry [Already_exists] in the publication failure.
-    Uncaught notification failures retain the committed first-creation receipt. *)
-
 (** Owner-gated in-place edit of an existing post's title/body.  Returns
     [Unauthorized] when [editor] does not own the post, [Post_not_found] for a
     missing id, and [Validation_error] for empty/oversized content or invalid
@@ -331,10 +315,6 @@ val get_comment : reader:Board_access.reader -> comment_id:string -> (Board.comm
     whose post is gone and a comment on a post hidden from the reader all
     answer [Comment_not_found]. While the comments or the posts were not all
     read, every id answers [Io_error]. *)
-
-val find_post_by_run_id : reader:Board_access.reader -> run_id:string -> Board.post option
-(** Exact O(1) lookup through the Board typed-origin [fusion_run_id] index.
-    Returns [None] on a miss; does not scan post text or [meta_json]. *)
 
 val list_posts : reader:Board_access.reader ->
   ?visibility_filter:Board.visibility option ->
@@ -631,8 +611,6 @@ val get_comment_parent_for_evidence_unchecked :
   comment_id:string -> (Board.post, Board.board_error) Result.t
 (** Internal projection lookup. Resolves the actual comment parent and applies
     the primary posts-source gate before returning it. *)
-
-val find_post_by_run_id_unchecked : run_id:string -> Board.post option
 
 val list_posts_unchecked :
   ?visibility_filter:Board.visibility option ->

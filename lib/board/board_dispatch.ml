@@ -627,32 +627,6 @@ let create_post ~author ~content ?title ?body ~post_kind ?meta_json
     ?visibility ?ttl_hours ?hearth ?thread_id ?origin ?attachment_ids ()
   |> Result.map (fun (creation : Board.post_creation) -> creation.post)
 
-let create_post_once_by_fusion_run_id ~fusion_run_id ~author ~content ~post_kind
-    ?meta_json ~visibility ~ttl_hours ~origin () =
-  match resolve_post_dispatch_context () with
-  | Error _ as error -> error
-  | Ok (store, lookup) ->
-    (try
-       match
-         Board.create_post_once_by_fusion_run_id store
-           ~lookup ~fusion_run_id ~author
-           ~content ~post_kind ?meta_json ~visibility ~ttl_hours ~origin ()
-       with
-       | Ok (Board.Post_created creation as outcome) ->
-         notify_post_creation creation |> Result.map (fun _ -> outcome)
-       | Ok (Board.Post_already_present _ as outcome) -> Ok outcome
-       | Error _ as error -> error
-     with
-     | (Eio.Cancel.Cancelled _ | Eio.Time.Timeout | Out_of_memory
-       | Stack_overflow | Sys.Break) as exn ->
-       Printexc.raise_with_backtrace exn (Printexc.get_raw_backtrace ())
-     | exn ->
-       let backtrace = Printexc.get_raw_backtrace () in
-       Board_posts_source.propagate_reserved exn backtrace;
-       Error
-         (Board.Post_publication_failure.unknown
-            (Board.Post_publication_failure.Raised exn)))
-
 let emit_post_edited (post : Board.post) =
   emit_board_sse_event ~visibility:(Some post.visibility)
     (Post_changed { post_id = Board.Post_id.to_string post.id; change = Post_edited })
@@ -722,14 +696,6 @@ let get_comment ~reader ~comment_id =
   | Ok (comment, post) when Board_access.can_read ~reader post -> Ok comment
   | Ok _ -> Error (Board.Comment_not_found comment_id)
   | Error _ as error -> error
-
-let find_post_by_run_id_unchecked ~run_id =
-  let store = backend () in Board.find_post_by_run_id store ~run_id
-
-let find_post_by_run_id ~reader ~run_id =
-  match find_post_by_run_id_unchecked ~run_id with
-  | Some post when Board_access.can_read ~reader post -> Some post
-  | Some _ | None -> None
 
 let list_posts ~reader ?(visibility_filter = None) ?hearth ?author_filter ?exclude_author_filter
     ?post_kind_filter ?text_query ?choose

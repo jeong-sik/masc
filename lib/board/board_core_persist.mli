@@ -272,34 +272,6 @@ val create_post :
   unit ->
   (post, Post_publication_failure.t) result
 
-type create_post_once_result =
-  | Post_created of post_creation
-  | Post_already_present of post
-
-val create_post_once_by_fusion_run_id :
-  store ->
-  lookup:Recipient_lookup.t ->
-  fusion_run_id:string ->
-  author:string ->
-  content:string ->
-  post_kind:post_kind ->
-  ?meta_json:Yojson.Safe.t ->
-  visibility:visibility ->
-  ttl_hours:int ->
-  origin:post_origin ->
-  unit ->
-  (create_post_once_result, Post_publication_failure.t) result
-(** Serialize exact-origin create attempts with a fiber-aware store mutex.
-    An exact normalized payload replay for the same typed Fusion run returns
-    the matching observed post instead of appending another row. This positive
-    recognition can use rows a partial read kept in memory. Matching
-    the row neither directly accesses source files nor publishes a new row, and
-    grants no posts write authority, operation receipt or durability guarantee.
-    The call still runs ordinary maintenance scheduling before lookup; a
-    separate flusher may process the queued sweep or flush work.
-    A conflicting replay returns [Already_exists]; a new run still requires
-    ordinary source admission before creation. *)
-
 val create_post_with_audience :
   store ->
   lookup:Recipient_lookup.t ->
@@ -358,9 +330,9 @@ val update_post_with_outcome :
   unit ->
   (post_edit, board_error) result
 
-(** Maintain the [posts_by_turn_ref] / [posts_by_run_id]
-    secondary indexes from a post's [origin].  Idempotent; a [None] origin is
-    a no-op.  Called on create and on load so the two paths stay in lockstep. *)
+(** Maintain the [posts_by_turn_ref] secondary index from a post's
+    [origin].  Idempotent; a [None] origin is a no-op.  Called on create and on
+    load so the two paths stay in lockstep. *)
 val index_post_origin : store -> post -> unit
 val unindex_post_origin : store -> post -> unit
 

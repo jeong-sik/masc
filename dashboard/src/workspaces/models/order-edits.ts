@@ -148,10 +148,10 @@ export function setOrderWindow(name: string, tokens: number | null): Edit {
     target: { kind: 'order', order: name },
     title: words,
     says: tokens === null
-      ? { ko: `${words.ko}의 컨텍스트가 기본값을 따릅니다.`, en: `${words.en} now has the default context.` }
+      ? { ko: `${words.ko}의 컨텍스트가 기본 상한을 따릅니다.`, en: `${words.en} now goes by the default context limit.` }
       : { ko: `${words.ko}의 컨텍스트를 ${tokenWords(tokens)} 토큰까지로 정했습니다.`, en: `Set the context of ${words.en} to ${tokenWords(tokens)} tokens.` },
     deed: tokens === null
-      ? { ko: `${words.ko}의 컨텍스트를 기본값에 맡긴 것`, en: `giving ${words.en} the default context` }
+      ? { ko: `${words.ko}의 컨텍스트를 기본 상한에 맡긴 것`, en: `leaving ${words.en} to the default context limit` }
       : { ko: `${words.ko}의 컨텍스트를 ${tokenWords(tokens)} 토큰까지로 정한 것`, en: `setting the context of ${words.en} to ${tokenWords(tokens)} tokens` },
     draw: (settings) => orderNamed(settings, name)
       ? { ...settings, orders: settings.orders.map((order) => (order.name === name ? { ...order, contextLimit: tokens } : order)) }
@@ -167,14 +167,14 @@ export function setContextCap(tokens: number | null): Edit {
   return {
     target: { kind: 'cap' },
     title: tokens === null
-      ? { ko: '기본 컨텍스트의 제한 없애기', en: 'Remove the limit of the default context' }
-      : { ko: `기본 컨텍스트를 ${tokenWords(tokens)} 토큰으로 정하기`, en: `Set the default context to ${tokenWords(tokens)} tokens` },
+      ? { ko: '기본 컨텍스트 상한 없애기', en: 'Remove the default context limit' }
+      : { ko: `기본 컨텍스트 상한을 ${tokenWords(tokens)} 토큰으로 정하기`, en: `Set the default context limit to ${tokenWords(tokens)} tokens` },
     says: tokens === null
-      ? { ko: '기본 컨텍스트의 제한을 없앴습니다. 따로 정하지 않은 순서는 받을 수 있는 만큼 씁니다.', en: 'Removed the limit of the default context. An order with no limit of its own uses all its models take.' }
-      : { ko: `기본 컨텍스트를 ${tokenWords(tokens)} 토큰으로 정했습니다.`, en: `Set the default context to ${tokenWords(tokens)} tokens.` },
+      ? { ko: '기본 컨텍스트 상한을 없앴습니다. 따로 정하지 않은 순서와 내부 작업은 받을 수 있는 만큼 씁니다.', en: 'Removed the default context limit. Internal jobs and orders with no limit of their own use all their models take.' }
+      : { ko: `기본 컨텍스트 상한을 ${tokenWords(tokens)} 토큰으로 정했습니다.`, en: `Set the default context limit to ${tokenWords(tokens)} tokens.` },
     deed: tokens === null
-      ? { ko: '기본 컨텍스트의 제한을 없앤 것', en: 'removing the limit of the default context' }
-      : { ko: `기본 컨텍스트를 ${tokenWords(tokens)} 토큰으로 정한 것`, en: `setting the default context to ${tokenWords(tokens)} tokens` },
+      ? { ko: '기본 컨텍스트 상한을 없앤 것', en: 'removing the default context limit' }
+      : { ko: `기본 컨텍스트 상한을 ${tokenWords(tokens)} 토큰으로 정한 것`, en: `setting the default context limit to ${tokenWords(tokens)} tokens` },
     draw: (settings) => ({ ...settings, contextCap: tokens }),
     changes: () => [{ change: 'set_context_cap', tokens }],
   }

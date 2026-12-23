@@ -2,6 +2,7 @@ open Masc
 
 module A = Verification_authority_tools
 module V = Goal_verifier_original
+module Successor = Verifier_review_original
 module Owner = Lane_addon_tool_request_owner
 module Evidence = Workspace_verification_store
 
@@ -176,8 +177,8 @@ let test_other_subject_evidence_and_workspace_refuse () = with_workspace (fun co
   List.iter (fun other -> Alcotest.(check bool) "different current proof or submission asks another question" false
     (V.question_matches prepared other)) [other_goal; changed_submission; changed_criterion];
   (match V.successor ~authority:changed_submission prepared with
-   | Error V.Question_changed -> ()
-   | Ok _ | Error (V.Prompt_unavailable _ | V.Successor_unavailable _) ->
+   | Error Successor.Question_changed -> ()
+   | Ok _ | Error (Successor.Prompt_unavailable _ | Successor.Successor_unavailable _) ->
      Alcotest.fail "another question must not open the next attempt");
   let other_path = Filename.temp_dir "other-goal-workspace-" "" in
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree other_path) (fun () ->
@@ -190,7 +191,7 @@ let test_other_subject_evidence_and_workspace_refuse () = with_workspace (fun co
       (V.question_matches prepared other));
   let child = match V.successor ~authority:admitted prepared with
     | Ok child -> child
-    | Error (V.Question_changed | V.Prompt_unavailable _ | V.Successor_unavailable _) ->
+    | Error (Successor.Question_changed | Successor.Prompt_unavailable _ | Successor.Successor_unavailable _) ->
       Alcotest.fail "the same question must open its next attempt" in
   Alcotest.(check int) "successor advances only attempt" 1 (V.attempt child);
   let without_attempt = function
@@ -345,7 +346,7 @@ let test_successor_asks_the_same_question_with_the_current_authority () =
     Alcotest.(check bool) "the stale attempt holds another lookup authority" true
       (match V.authority_change stale current with Ok (Some _) -> true | Ok None | Error _ -> false);
     match V.successor ~authority:current stale with
-    | Error (V.Question_changed | V.Prompt_unavailable _ | V.Successor_unavailable _) ->
+    | Error (Successor.Question_changed | Successor.Prompt_unavailable _ | Successor.Successor_unavailable _) ->
       Alcotest.fail "the same question must open its next attempt"
     | Ok child ->
       Alcotest.(check int) "the next attempt" 1 (V.attempt child);

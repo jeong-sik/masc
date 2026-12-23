@@ -346,6 +346,7 @@
 
 - New workspace messages are not saved when `.masc` is on a network drive or a shared folder whose file system lacks either of two things: a rename that never replaces a file (`RENAME_NOREPLACE` on Linux, `RENAME_EXCL` on macOS), or open file description locks (`F_OFD_SETLK`). The save ends in an error; there is no fallback. This comes from reading the code and was not tried on NFS or SMB. Keep `.masc` on a disk of the computer that runs MASC (#61616, #61618, #61801).
 - When the Gate mode is `Auto` or `Always allow`, the Auto Judge may misread who sent an earlier message if a Slack guest typed a fake sender header in it. This can affect approvals in later turns that the guest did not open. Set the Gate mode to `Manual` to have a person answer these approvals (#61451).
+- Approval cards in the Keeper chat can move while you click (a request is resolved elsewhere, or an older one arrives), so check the card before approving. Invisible or text-direction characters are not marked everywhere in an approval, including in the Work Inbox (#62185).
 
 ### Added
 
@@ -1658,7 +1659,7 @@
 - A goal shows the time and the turn of the same last activity, with fractions of a second when they matter. A turn number written twice is left out, as on the Keeper page (#62135).
 - One impossible time in a Keeper's records no longer fails its whole trust view. An approval, transition, turn outcome or runtime failure with such a time is dated by when it was observed and marked as an observation. Observations come after the dated events, and the list still shows only its first 12 entries (#62136).
 - A tool result whose priority the operator changed keeps one queue entry when it is announced again (#62139).
-- When a turn fails after it may have acted outside, the tool results it carried no longer start the same turn again by themselves. They stay unread for the next message or a new registration (#62140).
+- When a turn fails after it may have acted outside, the tool results it took from its queue no longer start a turn by themselves. They stay unread for the next turn or a new registration (#62140).
 - A tool result with an invalid receipt ID is refused before the queue is written. It used to be stored, and the queue could not be opened again. A queue that already holds such an ID is not repaired: it stays refused until an operator repairs the file or moves it aside with `--accept-store-quarantine` (#62142).
 - The Exact worker creates work only for JSON-RPC 2.0 requests and answers malformed ones with the standard error codes (#62144).
 - An add-on worker checks that its reply fits `max_reply_bytes`, caller ID included, before it saves a result (#62145).

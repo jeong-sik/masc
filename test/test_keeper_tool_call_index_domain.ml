@@ -424,6 +424,34 @@ let test_a_name_the_first_read_cuts_is_not_mistaken () =
   in
   Alcotest.(check int) "every row is of the wanted tool" rows handed_over
 
+(* The last row is passed over by its tool, so nothing reads as far as the end
+   it loses. The rows are read again from the file as it is now. *)
+let test_a_file_cut_under_a_read_is_read_again () =
+  with_temp_ledger @@ fun ~ledger_dir ~store ->
+  let first = row "alpha" 100.0 [ tool "mail" ] in
+  let path =
+    write_day_file ~ledger_dir ~rel:"2026-11/25.jsonl"
+      [ first; row "alpha" 101.0 [ tool "shell"; ("output", `String (String.make 1000 'x')) ] ]
+  in
+  let cut = ref false in
+  let reads = ref 0 in
+  let handed_over =
+    require_ok "fold"
+      (Keeper_tool_call_index.fold_spans ~store
+         ~spans:[ { Keeper_tool_call_index.keeper_name = "alpha"; from = 0.0; until = 1000.0 } ]
+         ~wants:(fun ~keeper_name:_ ~tool ->
+           if String.equal tool "shell" && not !cut
+           then (
+             cut := true;
+             Unix.truncate path (String.length first + 500));
+           String.equal tool "mail")
+         ~init:0
+         ~f:(fun count ~keeper_name:_ (_ : Yojson.Safe.t) -> incr reads; count + 1))
+  in
+  Alcotest.(check bool) "the file was cut while it was read" true !cut;
+  Alcotest.(check int) "the wanted row is read twice" 2 !reads;
+  Alcotest.(check int) "and counted once" 1 handed_over
+
 let () =
   Systhread_host.start ~minor_heap:Minor_heap.Runtime_default ();
   Alcotest.run "keeper_tool_call_index_domain"
@@ -457,5 +485,7 @@ let () =
             test_fold_spans_reads_the_rows_of_wanted_tools;
           Alcotest.test_case "a name the first read cuts is not mistaken" `Quick
             test_a_name_the_first_read_cuts_is_not_mistaken;
+          Alcotest.test_case "a file cut under a read is read again" `Quick
+            test_a_file_cut_under_a_read_is_read_again;
         ] );
     ]

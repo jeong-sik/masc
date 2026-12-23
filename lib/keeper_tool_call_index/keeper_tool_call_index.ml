@@ -1474,7 +1474,12 @@ let map_locations ?(wants = Fun.const true) ~files ~f locations =
        | Some before ->
          (match
             with_ledger_file ~before path (fun channel ->
-              rows_of_file channel ~path acc locations)
+              let read = rows_of_file channel ~path acc locations in
+              (* A day file only grows. One that is shorter now was cut under
+                 this read, and a row passed over by its tool may have lost
+                 its end. *)
+              if in_channel_length channel < before.Unix.st_size then raise Ledger_moved;
+              read)
           with
           | Read read ->
             let* acc, rest = read in

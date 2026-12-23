@@ -639,11 +639,10 @@ type spent_selection_reconciliation =
       ; absence : Keeper_approval_queue_result.resolution_absence
       }
 
-(* What a [Tool_result_ready] row is checked against: the unowned receipts, or
-   a route that cannot consume them at all. *)
+(* Route support and the wake status of the receipts a turn can read. *)
 type tool_result_outbox_view =
   | Route_cannot_consume
-  | Unowned_receipts of Keeper_client_tool_outbox.snapshot
+  | Unowned_receipts of Keeper_client_tool_outbox_wake.automatic_wakes
 
 (* One read of the Keeper's meta and unowned outbox, kept for one turn entry.
    A row is enqueued only after its receipt is retained ([notify] loads the
@@ -659,10 +658,8 @@ let tool_result_outbox_reader ~config ~keeper_name =
     match meta with
     | Some meta when Keeper_client_tool_outbox_wake.route_can_consume meta ->
       let* snapshot =
-        Keeper_client_tool_outbox.load
-          ~base_path:config.Workspace_utils.base_path
-          ~keeper_name
-          ~viewer:Keeper_client_tool_outbox.Unowned_only
+        Keeper_client_tool_outbox_wake.automatic_wakes
+          ~base_path:config.Workspace_utils.base_path ~keeper_name
       in
       Ok (Unowned_receipts snapshot)
     | Some _ | None -> Ok Route_cannot_consume
@@ -704,7 +701,7 @@ let reconcile_spent_selection_with
     let* view = tool_result_outbox () in
     (match view with
      | Unowned_receipts snapshot ->
-       if Keeper_client_tool_outbox.contains_receipt snapshot ~receipt_id then
+       if Keeper_client_tool_outbox_wake.eligible snapshot ~receipt_id then
          Ok Selection_actionable
        else retire_hint ()
      | Route_cannot_consume ->

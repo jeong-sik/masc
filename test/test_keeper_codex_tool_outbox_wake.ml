@@ -205,6 +205,103 @@ let test_confirmed_receipts_define_every_lookup () =
     check (option string) "the original frontier is immutable" (Some "unconfirmed")
       (call frontier unconfirmed))
 
+let registered ~base_path =
+  match Keeper_registry.get ~base_path keeper_name with
+  | Some entry -> entry
+  | None -> fail "missing fixture registration"
+
+let test_observed_effect_holds_only_selected_wakes () =
+  with_workspace (fun config _ _ ->
+    let module Wake = Keeper_client_tool_outbox_wake in
+    let module Intake = Keeper_heartbeat_stimulus_intake in
+    let module Route = Keeper_runtime_failure_route in
+    let base_path = config.Workspace.base_path in
+    let settle route selection =
+      get (Wake.after_failure ~entry:(registered ~base_path) ~route ~selections:[selection])
+    in
+    let reconcile selection =
+      get (Intake.reconcile_spent_selection ~config ~keeper_name selection)
+    in
+    let ids () = Keeper_client_tool_outbox.receipt_ids (snapshot config) in
+    retain config (receipt "selected");
+    notify config;
+    let selected = only_selection config in
+    let originals = ids () in
+    let fenced displacement = Route.Exhausted_visible_alive
+        { terminal = Provider_attempt_effect_fenced displacement } in
+    settle (fenced Fenced_observation_unavailable) selected;
+    check bool "an unobserved response cannot settle this wake" true
+      (reconcile selected = Intake.Selection_actionable);
+    retain config (receipt "outside-batch");
+    settle (fenced Fenced_effect_attempted) selected;
+    check bool "the failed turn retires only its hint on the next intake" true
+      (reconcile selected = Intake.Tool_result_hint_retired);
+    check int "neither result was acknowledged" 2 (List.length (ids ()));
+    pulse config;
+    let fresh = only_selection config in
+    check bool "the other result can still open a turn" true
+      (not (Keeper_event_queue.stimulus_identity_equal selected.source fresh.source)
+       && reconcile fresh = Intake.Selection_actionable);
+    settle (Route.Exhausted_visible_alive
+      { terminal = Tool_correction_lost Fenced_effect_attempted }) fresh;
+    check bool "a lost correction retires the remaining hint" true
+      (reconcile fresh = Intake.Tool_result_hint_retired);
+    pulse config;
+    check int "recovery does not reinsert a held result" 0 (List.length (pending config));
+    let all = snapshot config in
+    check bool "an independent turn still sees the originals" true
+      (List.for_all (fun receipt_id -> Keeper_client_tool_outbox.contains_receipt all ~receipt_id)
+         originals && List.length (ids ()) = 2);
+    get (Keeper_client_tool_outbox.settle_after_turn all
+       ~stop_reason:(Yielded_to_durable_stimulus {turns_used=1;provider_turn_ordinal=1}));
+    pulse config;
+    check int "checkpoint preserves the review" 0 (List.length (pending config));
+    check int "checkpoint keeps both original receipts" 2 (List.length (ids ()));
+    retain config (receipt "new-input");
+    get (Keeper_client_tool_outbox.settle_after_turn all
+       ~stop_reason:(Completed {provider_turn_ordinal=2}));
+    pulse config;
+    check bool "consumed receipts leave no holds in this lane" true
+      (Set_util.StringSet.is_empty (Atomic.get (registered ~base_path).held_result_wakes));
+    check int "only the consumed snapshot was acknowledged" 1 (List.length (ids ()));
+    check bool "a later result still opens a turn" true
+      (reconcile (only_selection config) = Intake.Selection_actionable))
+
+let test_closing_tool_failure_stops_only_after_the_effect_boundary () =
+  with_workspace (fun config _ _ ->
+    let module Wake = Keeper_client_tool_outbox_wake in
+    let module Intake = Keeper_heartbeat_stimulus_intake in
+    let entry = registered ~base_path:config.Workspace.base_path in
+    let cases =
+      let open Tool_result in
+      [ Dependency_unavailable; Policy_rejection; Runtime_failure; Workflow_rejection;
+        Operator_cancelled ]
+      |> List.concat_map (fun failure_class ->
+        [failure_class, Proven_post_effect; failure_class, Effect_outcome_unknown])
+    in
+    List.iteri (fun index (failure_class, disposition) ->
+      retain config (receipt (Printf.sprintf "terminal-%d" index));
+      notify config;
+      let selection = only_selection config in
+      let settle effect_disposition =
+        let error =
+          Keeper_internal_error.core_error_of_masc_internal_error
+            (Terminal_effect_failed { failure_class; effect_disposition;
+              detail = Agent_core_terminal_effect { detail = "closing tool failed" } })
+        in
+        let route = Keeper_runtime_failure_route.route_of_error ~boundary:Masc_execution error in
+        get (Wake.after_failure ~entry ~route ~selections:[selection]);
+        get (Intake.reconcile_spent_selection ~config ~keeper_name selection)
+      in
+      check bool "pre-effect refusal keeps the original wake" true
+        (settle Proven_pre_effect = Intake.Selection_actionable);
+      check bool "a closing effect cannot retry its own input" true
+        (settle disposition = Intake.Tool_result_hint_retired)) cases;
+    pulse config;
+    check int "discovery respects every effect review" 0 (List.length (pending config));
+    check int "the consumer still owns every ACK" (List.length cases)
+      (List.length (Keeper_client_tool_outbox.receipt_ids (snapshot config))))
+
 let test_failed_turn_can_be_notified_again () =
   with_workspace (fun config _ _ ->
     retain config (receipt "turn-1");
@@ -608,18 +705,149 @@ let scheduled_wake_without_delivery () : Keeper_event_queue.stimulus =
         }
   }
 
-let admitted_post_ids config meta env =
-  let intake = Eio.Switch.run (fun sw ->
+let read_intake config meta env =
+  Eio.Switch.run (fun sw ->
     let ctx : _ Keeper_types_profile.context =
       {config;agent_name="tool-result-batch-test";sw;
        clock=Eio.Stdenv.clock env;proc_mgr=None;net=None;
        publication_recovery_provider=Masc_test_deps.non_runtime_publication_recovery_provider} in
     Keeper_heartbeat_stimulus_intake.heartbeat_event_intake
-      ~ctx ~meta_after_triage:meta ~pending_board_events:[]) in
+      ~ctx ~meta_after_triage:meta ~pending_board_events:[])
+
+let admitted_post_ids config meta env =
+  let intake = read_intake config meta env in
   check bool "intake reports no error" true
     (Option.is_none intake.event_queue_intake_error);
   List.map (fun (source : Keeper_event_queue.stimulus) -> source.post_id)
     (Keeper_heartbeat_source_batch.stimuli intake.source_batch)
+
+let test_broken_carrier_holds_the_batch () =
+  with_workspace (fun config meta env ->
+    let module Wake = Keeper_client_tool_outbox_wake in
+    let base_path = config.Workspace.base_path in
+    retain config (receipt "unreadable");
+    notify config;
+    let receipt_id = match Wake.selected_result (only_selection config) with
+      | Some id -> id | None -> fail "missing receipt id" in
+    let directory = get (Keeper_official_client_paths.outbox_dir ~base_path ~keeper_name) in
+    let path = Filename.concat directory (receipt_id ^ ".json") in
+    let original = Fs_compat.load_file path in
+    Fs_compat.save_file path "{broken";
+    check bool "do not republish from an unreadable result" true
+      (Result.is_error (Wake.notify ~base_path ~keeper_name));
+    let scheduled = scheduled_wake_without_delivery () in
+    get (Keeper_registry_event_queue.enqueue_durable_result ~base_path keeper_name scheduled);
+    let intake = read_intake config meta env in
+    check bool "the whole carrier is required before provider dispatch" false
+      (Keeper_heartbeat_loop.should_run_turn_after_event_intake ~scheduled:true
+         ~event_queue_intake_error:intake.event_queue_intake_error);
+    check int "no hint retired on read failure" 2 (List.length (pending config));
+    check string "bad evidence survives a failed read" "{broken" (Fs_compat.load_file path);
+    Fs_compat.save_file path original;
+    let repaired = read_intake config meta env in
+    check bool "the schedule can run after repair" true
+      (Keeper_heartbeat_loop.should_run_turn_after_event_intake ~scheduled:true
+         ~event_queue_intake_error:repaired.event_queue_intake_error);
+    check int "both original sources are admitted after repair" 2
+      (List.length (Keeper_heartbeat_source_batch.selections repaired.source_batch));
+    check int "explicit consumption remains possible after repair" 1
+      (List.length (Keeper_client_tool_outbox.receipt_ids (snapshot config))))
+
+let test_new_registration_recovers_the_same_unread_result () =
+  with_workspace (fun config meta _ ->
+    let module Wake = Keeper_client_tool_outbox_wake in
+    let base_path = config.Workspace.base_path in
+    let entry = registered ~base_path in
+    retain config (receipt "recover");
+    notify config;
+    let selected = only_selection config in
+    let hold () =
+      get (Wake.after_failure ~entry ~selections:[selected]
+        ~route:(Exhausted_visible_alive
+          { terminal = Provider_attempt_effect_fenced Fenced_effect_attempted }))
+    in
+    hold ();
+    check bool "next intake retires only the old lane's hint" true
+      (get (Keeper_heartbeat_stimulus_intake.reconcile_spent_selection
+              ~config ~keeper_name selected) = Tool_result_hint_retired);
+    pulse config;
+    check int "one registration cannot loop" 0 (List.length (pending config));
+    Keeper_registry.For_testing.unregister ~base_path keeper_name;
+    let replacement = Keeper_registry.register_offline ~base_path keeper_name meta in
+    check bool "the registration changed" false
+      (Keeper_lane.Id.equal (Keeper_lane.id entry.lane) (Keeper_lane.id replacement.lane));
+    hold ();
+    pulse config;
+    let next = only_selection config in
+    check (option string) "the new lane sees exactly the original receipt"
+      (Wake.selected_result selected) (Wake.selected_result next);
+    check bool "late settlement by the old lane cannot fence the new one" true
+      (get (Keeper_heartbeat_stimulus_intake.reconcile_spent_selection
+              ~config ~keeper_name next) = Selection_actionable);
+    check int "recovery still owes a consumer ACK" 1
+      (List.length (Keeper_client_tool_outbox.receipt_ids (snapshot config))))
+
+let test_concurrent_holds_leave_the_next_source_ready () =
+  with_workspace (fun config meta env ->
+    let base_path = config.Workspace.base_path in
+    List.iter (fun id -> retain config (receipt id)) ["first"; "second"];
+    notify config;
+    let left, right =
+      match pending config with
+      | [left; right] -> left, right
+      | _ -> fail "expected two receipt hints"
+    in
+    let hold selection =
+      let module Wake = Keeper_client_tool_outbox_wake in
+      get (Wake.after_failure ~entry:(registered ~base_path) ~selections:[selection]
+        ~route:(Exhausted_visible_alive
+          { terminal = Provider_attempt_effect_fenced Fenced_effect_attempted }))
+    in
+    let alternate = { config with Workspace.base_path = Filename.concat base_path "." } in
+    Eio.Fiber.both (fun () -> notify alternate)
+      (fun () -> Eio.Fiber.both (fun () -> hold left) (fun () -> hold right));
+    let scheduled = scheduled_wake_without_delivery () in
+    get (Keeper_registry_event_queue.enqueue_durable_result ~base_path keeper_name scheduled);
+    check (list string) "held hints make room for the next input"
+      [scheduled.post_id] (admitted_post_ids config meta env);
+    pulse config;
+    check (list string) "an independent pulse cannot restore either hint" [scheduled.post_id]
+      (List.map (fun (selection : Keeper_event_queue_state.pending_selection) ->
+         selection.source.post_id) (pending config));
+    check int "the original client results are still pending" 2
+      (List.length (Keeper_client_tool_outbox.receipt_ids (snapshot config))))
+
+(* A launch or a purge can keep the intake while it waits for this lane. The
+   lane's failed turn records its hold first, even when a discovery is already
+   waiting for the same intake. *)
+let test_a_hold_does_not_wait_for_the_intake () =
+  with_workspace (fun config _ env ->
+    let module Wake = Keeper_client_tool_outbox_wake in
+    let base_path = config.Workspace.base_path in
+    retain config (receipt "failed");
+    notify config;
+    let selection = only_selection config in
+    let recorded =
+      Eio.Switch.run (fun sw ->
+        let opened, open_intake = Eio.Promise.create () in
+        Eio.Fiber.fork ~sw (fun () ->
+          ignore
+            (Keeper_shutdown_intake_fence.run_durable_intake_observing ~base_path ~keeper_name
+               (fun _ -> Eio.Promise.await opened)));
+        Eio.Fiber.fork ~sw (fun () -> notify config);
+        let recorded =
+          Eio.Time.with_timeout (Eio.Stdenv.clock env) 2.0 (fun () ->
+            Ok (get (Wake.after_failure ~entry:(registered ~base_path) ~selections:[selection]
+              ~route:(Exhausted_visible_alive
+                { terminal = Provider_attempt_effect_fenced Fenced_effect_attempted }))))
+        in
+        Eio.Promise.resolve open_intake ();
+        recorded)
+    in
+    check bool "the failed turn did not wait for the intake" true (Result.is_ok recorded);
+    check bool "the discovery that waited leaves the hold in place" true
+      (get (Keeper_heartbeat_stimulus_intake.reconcile_spent_selection
+              ~config ~keeper_name selection) = Tool_result_hint_retired))
 
 (* A result started by a turn with no channel replies nowhere, like scheduled
    work that has no result delivery: one turn reads both. Until this held, a
@@ -662,6 +890,8 @@ let test_result_of_a_conversation_leaves_scheduled_work_for_its_own_turn () =
 let () =
   run "Keeper unread tool result recovery"
     ["durable continuation",[
+      test_case "closing tools respect the observed effect boundary" `Quick
+        test_closing_tool_failure_stops_only_after_the_effect_boundary;
       test_case "mixed Agent Core and official fallback keeps original receipt actionable" `Quick
         test_mixed_route_changes_can_consume_the_original_receipt;
       test_case "result data is independent from the ordinary held carrier" `Quick
@@ -672,6 +902,8 @@ let () =
         test_repeated_hint_keeps_operator_priority;
       test_case "confirmed calls restrict lookup and ACK together" `Quick
         test_confirmed_receipts_define_every_lookup;
+      test_case "an attempted effect holds only the admitted result wakes" `Quick
+        test_observed_effect_holds_only_selected_wakes;
       test_case "provider failure retries result delivery until exact ACK" `Quick test_failed_turn_can_be_notified_again;
       test_case "turn entry reads the outbox once for all rows" `Quick test_turn_entry_reads_the_outbox_once;
       test_case "paused owner is preserved" `Quick test_paused_owner_keeps_its_result;
@@ -686,6 +918,14 @@ let () =
         test_multiple_codex_candidates_remain_recoverable;
       test_case "quiet owner consumes result through actual heartbeat scheduling" `Quick
         test_quiet_result_enters_the_actual_cycle_decision;
+      test_case "broken carrier prevents a scheduled dispatch until repair" `Quick
+        test_broken_carrier_holds_the_batch;
+      test_case "a new registration recovers the original receipt" `Quick
+        test_new_registration_recovers_the_same_unread_result;
+      test_case "concurrent holds let scheduled work advance" `Quick
+        test_concurrent_holds_leave_the_next_source_ready;
+      test_case "a failed turn records its hold while the intake is busy" `Quick
+        test_a_hold_does_not_wait_for_the_intake;
       test_case "a result without a channel shares the turn with scheduled work" `Quick
         test_result_without_a_channel_shares_the_turn_with_scheduled_work;
       test_case "a conversation's result leaves scheduled work for its own turn" `Quick

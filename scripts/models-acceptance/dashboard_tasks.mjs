@@ -163,6 +163,16 @@ const tasks = {
     // The page of the provider is left out: signing in there is the same work on every screen.
     return connected(row)
   },
+  'paste-code': async ({ service, code }) => {
+    await menu()
+    const row = await unfold(service)
+    await click(button('로그인', row))
+    await row.getByText('Paste code here').waitFor({ timeout: ANSWER_MS })
+    await click(row.locator('.mdl-login').getByRole('textbox').first())
+    await paste(code)
+    await click(button('보내기', row))
+    return connected(row)
+  },
   'connect-key': async ({ service, key }) => {
     await menu()
     const row = await unfold(service)

@@ -259,6 +259,12 @@ def install_programs(bin_dir: Path, state: Path) -> None:
         program.chmod(0o755)
 
 
+def next_claude_login(state: Path, code: str | None = None) -> Path:
+    """Who signs in next. With a `code` the program goes on only once that is typed."""
+    login = json.loads(Login("claude-new@example.com", "org-claude-new", "person-new").as_json())
+    return private_file(state / "next-claude-login.json", json.dumps({**login, "code": code}))
+
+
 def keeper_meta(repo: Path, name: str) -> str:
     meta = json.loads((repo / "test/fixtures/item-http/keeper.json").read_text())
     meta.update(name=name, trace_id=f"trace-{name}", instructions="Stand-in Keeper.",
@@ -278,8 +284,7 @@ def make(root: Path, repo: Path, provider: Provider) -> World:
     codex_login(root / "homes/codex-a", Login("codex-a@example.com", "org-codex-a", "person-a"))
     codex_login(root / "homes/codex-b", Login("codex-b@example.com", "org-codex-b", "person-b",
                                               "signed_out"))
-    private_file(state / "next-claude-login.json",
-                 Login("claude-new@example.com", "org-claude-new", "person-new").as_json())
+    next_claude_login(state)
     private_file(state / "next-codex-login.json",
                  Login("codex-new@example.com", "org-codex-new", "person-new").as_json())
     keys = {"glm-a": Key("glm-a", "glm", "busy", GLM_RETRY_AFTER_S),

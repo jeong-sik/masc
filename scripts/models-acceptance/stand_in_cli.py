@@ -97,12 +97,20 @@ def claude(args):
                                             "apiProvider": "firstParty"}))
         return 0 if signed_in else 1
     if "auth" in args and "login" in args:
+        new = json.loads((STATE_DIR / "next-claude-login.json").read_text())
+        code = new.pop("code")
         note(program="claude", asked="sign-in", home=str(home))
         print("Opening browser to sign in…")
         print("If the browser didn't open, visit: https://claude.ai/oauth/authorize?code=true"
               "&client_id=stand-in&response_type=code&state=stand-in", flush=True)
-        time.sleep(SIGN_IN_SECONDS)
-        write_claude_login(home, json.loads((STATE_DIR / "next-claude-login.json").read_text()))
+        # A browser on another computer cannot answer this one, so it shows a code to type here.
+        print("Paste code here if prompted > ", end="", flush=True)
+        if code is None:
+            time.sleep(SIGN_IN_SECONDS)
+        elif sys.stdin.readline().strip() != code:
+            print("Login failed: this is not the code.", file=sys.stderr, flush=True)
+            return 1
+        write_claude_login(home, new)
         print("Login successful.", flush=True)
         return 0
     return claude_turns(args, home, identity)

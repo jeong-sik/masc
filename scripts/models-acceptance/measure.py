@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 import screens
+import world as worlds
 from hands import Hand, seconds_of
 from rig import (
     Running,
@@ -140,6 +141,8 @@ def do(tools: Tools, screen: str, at: int, task: Task, perform: screens.Do) -> R
     with fresh(tools, f"{screen}-{at:02d}-{task.id}") as running:
         if task.asked_first:
             meet_the_accounts(running)
+        if "code" in task.want:
+            worlds.next_claude_login(running.world.state, task.want["code"])
         hand = perform(running, task.id, named_as_shown(running, task.want))
         verdict = Verdict(False, hand.error) if hand.error else task.judge(running, task.want, hand)
         say(f"  {'ok  ' if verdict.ok else 'FAIL'} {task.title}: {hand.clicks} presses, {hand.fields} boxes "

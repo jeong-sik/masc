@@ -236,12 +236,24 @@ def answered(at: Models) -> Mapping[str, object]:
     return {"answer": " ".join(at.foot() + [row.strip() for row in at.rows() if CONNECTED in row or ANSWERED in row])}
 
 
-def connect_login(at: Models, want: Want) -> Mapping[str, object]:
+def sign_in(at: Models, want: Want) -> None:
     at.person.press("a")
     at.person.terminal.wait("what can be connected", lambda rows: any(row.startswith("   › ") for row in rows), START_S)
     at.person.type(SEARCHED[want["service"]])
     at.person.choose(want["service"], line(rf"{re.escape(want['service'])}\s+브라우저로 로그인", after=[BOX]))
+
+
+def connect_login(at: Models, want: Want) -> Mapping[str, object]:
+    sign_in(at, want)
     # The page of the provider is left out: signing in there is the same work on every screen.
+    return answered(at)
+
+
+def paste_code(at: Models, want: Want) -> Mapping[str, object]:
+    sign_in(at, want)
+    at.person.terminal.wait("that the program takes a code", lambda rows: any("Paste code here" in row for row in rows), ANSWER_S)
+    at.person.paste(want["code"])
+    at.person.press("enter")
     return answered(at)
 
 
@@ -311,7 +323,8 @@ def fault_effort(at: Models, want: Want) -> Mapping[str, object]:
 
 
 TASKS: Mapping[str, Callable[[Models, Want], Mapping[str, object] | None]] = {
-    "connect-login": connect_login, "connect-key": connect_key, "sized-order": sized_order, "described-model": described_model,
+    "connect-login": connect_login, "connect-key": connect_key, "paste-code": paste_code,
+    "sized-order": sized_order, "described-model": described_model,
     "everybody": everybody, "move-keeper": move_keeper, "why": why, "resting": resting, "replace": replace,
     "first-model": first_model, "listed-model": listed_model, "effort": effort, "account-order": account_order, "job": job,
     "window": window,

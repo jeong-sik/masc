@@ -346,6 +346,9 @@ TASKS: tuple[Task, ...] = (
          screens=("dashboard",)),
     Task("job", None, "내부 작업 하나의 모델 따로 정하기",
          {"id": "board_attention_exact", "job": "게시판 글 전하기", "model": "glm-5.3-flash"}, job),
+    Task("paste-code", None, "다른 컴퓨터의 브라우저에서 로그인하고 받은 코드 붙여 넣기",
+         {"service": "Claude Code", "name": "claude-code", "code": "stand-in-code#stand-in-state",
+          "answers": "claude-new@example.com"}, connected),
     Task("window", None, "상한이 모델보다 넓은 순서의 실제 창 크기와 그것을 정한 모델",
          {"order": "quick", "says": ["131k", "4번 Inkling-2-Mini"]}, window, writes=False),
 )

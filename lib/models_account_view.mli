@@ -36,6 +36,11 @@ type account =
   ; enabled : bool
   ; billing : billing
   ; login : string option
+  ; login_command : string option
+    (** What a person types at a terminal of this computer to sign in again,
+        when masc opens no login window for the account. [None] when it opens
+        one, and when signing in changes nothing: the account spends a key, or
+        is a server called at its address. *)
   ; same_login_as : string list
     (** The other accounts of the file signed in as the same person: they
         spend one limit. *)

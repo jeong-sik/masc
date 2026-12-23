@@ -550,91 +550,100 @@ let capture_evidence ~(config : Workspace.config) wakes =
             String_map.add keeper_name requested acc)
       String_map.empty wakes
   in
-  let queue_by_keeper = ref String_map.empty in
-  let read_state ~base_path keeper_name =
-    let observed =
-      Keeper_event_queue_persistence.observe_state_result ~base_path
-        ~keeper_name
-    in
-    queue_by_keeper := String_map.add keeper_name observed !queue_by_keeper;
-    Result.map_error
-      (fun errors ->
-        String.concat "; "
-          (List.map
-             (fun (error : Keeper_event_queue_persistence.snapshot_read_error) ->
-               error.message)
-             errors))
-      observed
-  in
-  let occurrences =
-    String_map.fold
-      (fun keeper_name ids acc ->
+  (* One job reads everything. The ledger read starts a job of its own when a
+     fiber calls it, and each job can wait for its domain's lock to start and
+     for the fiber to be resumed: once per Keeper on the page. Called on this
+     job's thread, it runs in place. *)
+  if String_map.is_empty requested_stimulus_ids then
+    { queue_by_keeper = String_map.empty
+    ; disposition_by_occurrence = Occurrence_map.empty
+    ; reaction_by_keeper = String_map.empty
+    }
+  else
+    Eio_guard.run_in_systhread_with_cancel_check
+      ~label:"graphql_gate.capture_evidence" (fun ~check ->
+      let queue_by_keeper = ref String_map.empty in
+      let read_state ~base_path keeper_name =
+        let observed =
+          Keeper_event_queue_persistence.observe_state_result ~base_path
+            ~keeper_name
+        in
+        queue_by_keeper := String_map.add keeper_name observed !queue_by_keeper;
+        Result.map_error
+          (fun errors ->
+            String.concat "; "
+              (List.map
+                 (fun (error : Keeper_event_queue_persistence.snapshot_read_error) ->
+                   error.message)
+                 errors))
+          observed
+      in
+      let occurrences =
+        String_map.fold
+          (fun keeper_name ids acc ->
+            List.fold_left
+              (fun acc id -> (keeper_name, id) :: acc)
+              acc (String_set.elements ids))
+          requested_stimulus_ids []
+      in
+      let resolved =
+        let cache = { last = 0; by_owner = String_map.empty } in
+        List.map
+          (fun (keeper_name, stimulus_id) ->
+            ( keeper_name
+            , stimulus_id
+            , resolve_durable_occurrence ~check cache ~read_state ~base_path
+                ~occurrence_id:stimulus_id keeper_name ))
+          occurrences
+      in
+      let disposition_by_occurrence =
         List.fold_left
-          (fun acc id -> (keeper_name, id) :: acc)
-          acc (String_set.elements ids))
-      requested_stimulus_ids []
-  in
-  let resolved =
-    match occurrences with
-    | [] -> []
-    | _ :: _ ->
-        Eio_guard.run_in_systhread_with_cancel_check
-          ~label:"graphql_gate.capture_evidence" (fun ~check ->
-            let cache = { last = 0; by_owner = String_map.empty } in
-            List.map
-              (fun (keeper_name, stimulus_id) ->
-                ( keeper_name
-                , stimulus_id
-                , resolve_durable_occurrence ~check cache ~read_state ~base_path
-                    ~occurrence_id:stimulus_id keeper_name ))
-              occurrences)
-  in
-  let disposition_by_occurrence =
-    List.fold_left
-      (fun acc (keeper_name, stimulus_id, result) ->
-        Occurrence_map.add (keeper_name, stimulus_id) result acc)
-      Occurrence_map.empty resolved
-  in
-  String_map.iter
-    (fun keeper_name _ ->
-      if not (String_map.mem keeper_name !queue_by_keeper) then
-        ignore (read_state ~base_path keeper_name : (_, _) result))
-    requested_stimulus_ids;
-  let reaction_stimulus_ids =
-    Occurrence_map.fold
-      (fun (keeper_name, stimulus_id) _ acc ->
-        let owner =
-          reaction_owner disposition_by_occurrence ~keeper_name ~stimulus_id
-        in
-        String_map.update owner
-          (fun ids ->
-            Some
-              (String_set.add stimulus_id
-                 (Option.value ~default:String_set.empty ids)))
-          acc)
-      disposition_by_occurrence String_map.empty
-  in
-  let reaction_by_keeper =
-    String_map.fold
-      (fun keeper_name stimulus_ids acc ->
-        let batch =
-          Keeper_reaction_ledger.event_queue_reaction_evidence_batch_result
-            ~base_path ~keeper_name
-            ~stimulus_ids:(String_set.elements stimulus_ids)
-          |> Result.map (fun pairs ->
-                 List.fold_left
-                   (fun map (id, outcome) ->
-                     if String_map.mem id map then map
-                     else String_map.add id outcome map)
-                   String_map.empty pairs)
-        in
-        String_map.add keeper_name batch acc)
-      reaction_stimulus_ids String_map.empty
-  in
-  { queue_by_keeper = !queue_by_keeper
-  ; disposition_by_occurrence
-  ; reaction_by_keeper
-  }
+          (fun acc (keeper_name, stimulus_id, result) ->
+            Occurrence_map.add (keeper_name, stimulus_id) result acc)
+          Occurrence_map.empty resolved
+      in
+      String_map.iter
+        (fun keeper_name _ ->
+          if not (String_map.mem keeper_name !queue_by_keeper) then (
+            check ();
+            ignore (read_state ~base_path keeper_name : (_, _) result)))
+        requested_stimulus_ids;
+      let reaction_stimulus_ids =
+        Occurrence_map.fold
+          (fun (keeper_name, stimulus_id) _ acc ->
+            let owner =
+              reaction_owner disposition_by_occurrence ~keeper_name ~stimulus_id
+            in
+            String_map.update owner
+              (fun ids ->
+                Some
+                  (String_set.add stimulus_id
+                     (Option.value ~default:String_set.empty ids)))
+              acc)
+          disposition_by_occurrence String_map.empty
+      in
+      let reaction_by_keeper =
+        String_map.fold
+          (fun keeper_name stimulus_ids acc ->
+            check ();
+            let batch =
+              Keeper_reaction_ledger.event_queue_reaction_evidence_batch_result
+                ~base_path ~keeper_name
+                ~stimulus_ids:(String_set.elements stimulus_ids)
+              |> Result.map (fun pairs ->
+                     List.fold_left
+                       (fun map (id, outcome) ->
+                         if String_map.mem id map then map
+                         else String_map.add id outcome map)
+                       String_map.empty pairs)
+            in
+            String_map.add keeper_name batch acc)
+          reaction_stimulus_ids String_map.empty
+      in
+      { queue_by_keeper = !queue_by_keeper
+      ; disposition_by_occurrence
+      ; reaction_by_keeper
+      })
 
 let queue_of_snapshot snapshot ~keeper_name =
   match String_map.find_opt keeper_name snapshot.queue_by_keeper with

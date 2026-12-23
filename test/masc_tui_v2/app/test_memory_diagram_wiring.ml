@@ -688,7 +688,7 @@ let test_cmd_executor_render_decisions () =
   (* Auto + Kitty + Palette + Pele Ok -> Diagram_pele_png with parsed dimensions *)
   let called = ref 0 in
   let payload_svg =
-    Cmd_executor.render_memory_diagram_payload
+    Memory_diagram_render.render_memory_diagram_payload
       ~run_pele:(fun _ ->
         incr called;
         Ok png)
@@ -708,7 +708,7 @@ let test_cmd_executor_render_decisions () =
   (* Auto + unsupported graphics -> Mermaid fallback with diagnostic note, Pele NOT called *)
   let called_no_gfx = ref 0 in
   let payload_no_gfx =
-    Cmd_executor.render_memory_diagram_payload
+    Memory_diagram_render.render_memory_diagram_payload
       ~run_pele:(fun _ ->
         incr called_no_gfx;
         Ok png)
@@ -727,7 +727,7 @@ let test_cmd_executor_render_decisions () =
      palette and STILL emits Diagram_pele_png! *)
   let no_pal_scene = ref None in
   let payload_no_pal =
-    Cmd_executor.render_memory_diagram_payload
+    Memory_diagram_render.render_memory_diagram_payload
       ~run_pele:(fun sc ->
         no_pal_scene := Some sc;
         Ok png)
@@ -757,7 +757,7 @@ let test_cmd_executor_render_decisions () =
   (* Auto + Ghostty TERM_PROGRAM with probe.graphics=None -> Kitty_protocol -> Pele SVG PNG *)
   let ghostty_called = ref 0 in
   let payload_ghostty =
-    Cmd_executor.render_memory_diagram_payload
+    Memory_diagram_render.render_memory_diagram_payload
       ~run_pele:(fun _ ->
         incr ghostty_called;
         Ok png)
@@ -776,7 +776,7 @@ let test_cmd_executor_render_decisions () =
 
   (* Auto + Kitty + Pele error on Formation Tree -> Memory_tree fallback with note *)
   let payload_tree_err =
-    Cmd_executor.render_memory_diagram_payload
+    Memory_diagram_render.render_memory_diagram_payload
       ~run_pele:(fun _ -> Error "masc-pele is not installed")
       ~probe:kitty_probe ~term_program:None ~palette:None ~keeper:"alpha"
       ~kind:Knowledge_state.Diagram_formation_tree
@@ -790,7 +790,7 @@ let test_cmd_executor_render_decisions () =
 
   (* Auto + Kitty + Pele returns corrupt/truncated PNG -> text fallback, NEVER Diagram_pele_png *)
   let payload_corrupt_svg =
-    Cmd_executor.render_memory_diagram_payload
+    Memory_diagram_render.render_memory_diagram_payload
       ~run_pele:(fun _ -> Ok (String.sub png 0 29))
       ~probe:kitty_probe ~term_program:None ~palette:(Some pal) ~keeper:"alpha"
       ~kind:Knowledge_state.Diagram_pele_card
@@ -802,7 +802,7 @@ let test_cmd_executor_render_decisions () =
   | Knowledge_state.Diagram_text _ | Knowledge_state.Diagram_pele_png _ ->
       fail "expected Diagram_text fallback when Pele returns truncated PNG");
   let payload_corrupt_tree =
-    Cmd_executor.render_memory_diagram_payload
+    Memory_diagram_render.render_memory_diagram_payload
       ~run_pele:(fun _ -> Ok "not-a-png")
       ~probe:kitty_probe ~term_program:None ~palette:(Some pal) ~keeper:"alpha"
       ~kind:Knowledge_state.Diagram_formation_tree
@@ -818,7 +818,7 @@ let test_cmd_executor_render_decisions () =
   (* Forced Mermaid / Tree modes NEVER invoke Pele *)
   let forced_calls = ref 0 in
   let _ =
-    Cmd_executor.render_memory_diagram_payload
+    Memory_diagram_render.render_memory_diagram_payload
       ~run_pele:(fun _ ->
         incr forced_calls;
         Ok png)
@@ -828,7 +828,7 @@ let test_cmd_executor_render_decisions () =
       ~now_unix:1_700_000_500.0 ~max_width:100 ~chart ()
   in
   let _ =
-    Cmd_executor.render_memory_diagram_payload
+    Memory_diagram_render.render_memory_diagram_payload
       ~run_pele:(fun _ ->
         incr forced_calls;
         Ok png)
@@ -1107,7 +1107,7 @@ let test_term_dumb_masks_term_program () =
   in
   let pele_calls = ref 0 in
   let payload =
-    Cmd_executor.render_memory_diagram_payload
+    Memory_diagram_render.render_memory_diagram_payload
       ~run_pele:(fun _ ->
         incr pele_calls;
         Ok (sample_png ~w:1240 ~h:540))
@@ -1730,7 +1730,7 @@ let test_all_subviews_and_orphan_fact_category_graph () =
       let chart = Memory_lineage.Category_graph cg in
       let probe = { Probe.empty_observation with graphics = Some Probe.Graphics_supported } in
       let render ~mode run_pele =
-        Cmd_executor.render_memory_diagram_payload ~run_pele ~probe
+        Memory_diagram_render.render_memory_diagram_payload ~run_pele ~probe
           ~term_program:None ~palette:None ~keeper:"alpha"
           ~kind:Knowledge_state.Diagram_category_graph ~mode ~ko:false
           ~tz_offset_sec:0 ~now_unix:1_700_000_500.0 ~max_width:100 ~chart ()
@@ -1893,7 +1893,7 @@ let test_multi_diagram_cycle_and_world_graph () =
   in
   let seen_merge_fmt = ref None in
   let _ =
-    Cmd_executor.render_memory_diagram_payload
+    Memory_diagram_render.render_memory_diagram_payload
       ~run_pele:(fun sc ->
         seen_merge_fmt := Some sc.format;
         Ok png)
@@ -1909,7 +1909,7 @@ let test_multi_diagram_cycle_and_world_graph () =
     | Some (Pele.Svg | Pele.Mermaid | Pele.Chart) | None -> false);
   let seen_chart_fmt = ref None in
   let _ =
-    Cmd_executor.render_memory_diagram_payload
+    Memory_diagram_render.render_memory_diagram_payload
       ~run_pele:(fun sc ->
         seen_chart_fmt := Some sc.format;
         Ok png)

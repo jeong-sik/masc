@@ -883,20 +883,20 @@ let test_cmd_executor_auth_and_headers () =
   Fun.protect
     ~finally:(fun () -> rm_rf tmp)
     (fun () ->
-      let session_path = Cmd_executor.local_operator_session_path ~base_path:tmp in
-      let pat_path = Cmd_executor.local_operator_pat_path ~base_path:tmp in
+      let session_path = Local_operator_login.local_operator_session_path ~base_path:tmp in
+      let pat_path = Local_operator_login.local_operator_pat_path ~base_path:tmp in
       Alcotest.(check bool) "session path uses Common.masc_dirname" true
         (contains_substring ~needle:Common.masc_dirname session_path);
       Alcotest.(check credential_testable) "missing files return No_credential"
         Http_client.No_credential
-        (Cmd_executor.load_local_credential ~getenv:empty_env ~base_path:tmp ());
+        (Local_operator_login.load_local_credential ~getenv:empty_env ~base_path:tmp ());
       Fs_compat.mkdir_p (Filename.dirname session_path);
       (* Fallback local-operator.pat loads as Bearer_token when session is absent *)
       Out_channel.with_open_text pat_path (fun oc ->
           Out_channel.output_string oc "  local-pat-fallback-1 \n");
       Alcotest.(check credential_testable) "loads local-operator.pat fallback"
         (Http_client.Bearer_token "local-pat-fallback-1")
-        (Cmd_executor.load_local_credential ~getenv:empty_env ~base_path:tmp ());
+        (Local_operator_login.load_local_credential ~getenv:empty_env ~base_path:tmp ());
       (* Valid local-operator.session takes precedence over local-operator.pat *)
       let raw_cookie = make_test_cookie_raw ~id:"sess-local-1" ~fill:'a' in
       let expected_csrf =
@@ -912,7 +912,7 @@ let test_cmd_executor_auth_and_headers () =
           Out_channel.output_string oc ("  " ^ raw_cookie ^ " \n"));
       Alcotest.(check credential_testable) "loads local-operator.session"
         expected_session
-        (Cmd_executor.load_local_credential ~getenv:empty_env ~base_path:tmp ());
+        (Local_operator_login.load_local_credential ~getenv:empty_env ~base_path:tmp ());
       (* $MASC_TOKEN overrides disk session *)
       let env_override = function
         | "MASC_TOKEN" -> Some "env-override-tok"
@@ -920,7 +920,7 @@ let test_cmd_executor_auth_and_headers () =
       in
       Alcotest.(check credential_testable) "MASC_TOKEN overrides local session"
         (Http_client.Bearer_token "env-override-tok")
-        (Cmd_executor.load_local_credential ~getenv:env_override ~base_path:tmp ());
+        (Local_operator_login.load_local_credential ~getenv:env_override ~base_path:tmp ());
       (* --token overrides $MASC_TOKEN and disk session, emits Bearer without Cookie *)
       (match
          Cli_args.parse ~env:empty_env [ "--token"; "cli-pat-token-123" ]
@@ -928,7 +928,7 @@ let test_cmd_executor_auth_and_headers () =
       | Cli_args.Run cfg ->
           Alcotest.(check (option string)) "--token parsed into config"
             (Some "cli-pat-token-123") cfg.token;
-          let ep_tok = Cmd_executor.endpoint_of_cli cfg in
+          let ep_tok = Local_operator_login.endpoint_of_cli cfg in
           let hdrs_tok = Http_client.build_headers ep_tok in
           Alcotest.(check (option string)) "--token injects Bearer header"
             (Some "Bearer cli-pat-token-123")
@@ -971,7 +971,7 @@ let test_cmd_executor_auth_and_headers () =
         }
       in
       let ep =
-        Cmd_executor.endpoint_of_cli ~getenv:empty_env cli
+        Local_operator_login.endpoint_of_cli ~getenv:empty_env cli
         |> fun e ->
         Http_client.with_guard e
           {
@@ -1061,13 +1061,13 @@ let test_cmd_executor_auth_and_headers () =
           Alcotest.(check credential_testable)
             "relative base_path loads local-operator.session"
             expected_session
-            (Cmd_executor.load_local_credential ~getenv:empty_env
+            (Local_operator_login.load_local_credential ~getenv:empty_env
                ~base_path:rel_base ());
           Sys.chdir tmp;
           Alcotest.(check credential_testable)
             "'.' base_path loads local-operator.session"
             expected_session
-            (Cmd_executor.load_local_credential ~getenv:empty_env
+            (Local_operator_login.load_local_credential ~getenv:empty_env
                ~base_path:"." ()));
       (* Hard-linked local-operator.session (st_nlink > 1) is rejected *)
       let hardlink_path = Filename.concat tmp "session-hardlink" in
@@ -1079,7 +1079,7 @@ let test_cmd_executor_auth_and_headers () =
           Alcotest.(check credential_testable)
             "hard-linked local-operator.session falls back past rejected session"
             (Http_client.Bearer_token "local-pat-fallback-1")
-            (Cmd_executor.load_local_credential ~getenv:empty_env ~base_path:tmp ()));
+            (Local_operator_login.load_local_credential ~getenv:empty_env ~base_path:tmp ()));
       Alcotest.(check string) "observer_stream_path is /api/v1/auth/events"
         "/api/v1/auth/events"
         Masc_tui_protocol.Wire_observer.observer_stream_path;
@@ -1102,23 +1102,23 @@ let test_cmd_executor_mappings_and_url_safety () =
   in
   List.iter
     (fun id ->
-      let spec = Cmd_executor.stream_spec_of_id id in
-      let roundtrip = Cmd_executor.stream_id_of_kind spec.kind in
+      let spec = Hub_messages.stream_spec_of_id id in
+      let roundtrip = Hub_messages.stream_id_of_kind spec.kind in
       Alcotest.(check bool) "stream id roundtrip" true
         (Subscriptions.equal_stream_id id roundtrip))
     ids;
   Alcotest.(check bool) "https url allowed" true
-    (Cmd_executor.is_safe_external_url "https://github.com/jeong-sik/masc");
+    (Desktop_handoff.is_safe_external_url "https://github.com/jeong-sik/masc");
   Alcotest.(check bool) "http url allowed" true
-    (Cmd_executor.is_safe_external_url "http://127.0.0.1:8935/health");
+    (Desktop_handoff.is_safe_external_url "http://127.0.0.1:8935/health");
   Alcotest.(check bool) "file url rejected" false
-    (Cmd_executor.is_safe_external_url "file:///etc/passwd");
+    (Desktop_handoff.is_safe_external_url "file:///etc/passwd");
   Alcotest.(check bool) "newline url rejected" false
-    (Cmd_executor.is_safe_external_url "https://example.com/\nrm -rf /");
+    (Desktop_handoff.is_safe_external_url "https://example.com/\nrm -rf /");
   Alcotest.(check (option string)) "runtime editor has no local target" None
-    (Cmd_executor.editor_file_path ~base_path:"/tmp/base" Cmd.Edit_runtime_toml);
+    (Terminal_handoff.editor_file_path ~base_path:"/tmp/base" Cmd.Edit_runtime_toml);
   Alcotest.(check (option string)) "wiki target has no local file path" None
-    (Cmd_executor.editor_file_path ~base_path:"/tmp/base"
+    (Terminal_handoff.editor_file_path ~base_path:"/tmp/base"
        (Cmd.Edit_wiki_page "arch"))
 
 let test_cmd_executor_dispatch_and_cancellation () =
@@ -1129,7 +1129,7 @@ let test_cmd_executor_dispatch_and_cancellation () =
   let worker = Worker_pool.create ~sw (Eio.Stdenv.domain_mgr env) in
   let woken = Atomic.make 0 in
   let bus =
-    Cmd_executor.create_bus ~on_wake:(fun () -> Atomic.incr woken) ()
+    Executor_bus.create_bus ~on_wake:(fun () -> Atomic.incr woken) ()
   in
   let quit_seen = ref None in
   let restart_seen = ref false in
@@ -1173,7 +1173,7 @@ let test_cmd_executor_dispatch_and_cancellation () =
   (match
      Eio.Switch.run (fun exec_sw ->
          let exec =
-           Cmd_executor.create ~sw:exec_sw ~io ~worker ~clock ~cli ~bus
+           Executor_state.create ~sw:exec_sw ~io ~worker ~clock ~cli ~bus
              ~bearer_token:(Some "tok-1") ~voice_backend:fake_voice
              ~on_quit:(fun r -> quit_seen := Some r)
              ~on_restart:(fun () -> restart_seen := true)
@@ -1188,7 +1188,7 @@ let test_cmd_executor_dispatch_and_cancellation () =
              Cmd.Restart_tui;
              Cmd.Quit Exit_reason.Quit_key;
            ];
-         let ep = Cmd_executor.current_endpoint exec in
+         let ep = Executor_state.current_endpoint exec in
          Alcotest.(check (option string)) "guard instance updated"
            (Some "inst-1") ep.guard.expected_instance;
          Alcotest.(check (option string)) "guard workspace updated"
@@ -1197,11 +1197,11 @@ let test_cmd_executor_dispatch_and_cancellation () =
          Cmd_executor.execute exec (Cmd.Set_bearer_token (Some "  pat-runtime-42  "));
          Alcotest.(check credential_testable) "Set_bearer_token updates credential"
            (Http_client.Bearer_token "pat-runtime-42")
-           (Cmd_executor.current_endpoint exec).credential;
+           (Executor_state.current_endpoint exec).credential;
          Cmd_executor.execute exec (Cmd.Set_bearer_token None);
          Alcotest.(check credential_testable) "Set_bearer_token None clears credential"
            Http_client.No_credential
-           (Cmd_executor.current_endpoint exec).credential;
+           (Executor_state.current_endpoint exec).credential;
          Alcotest.(check bool) "restart callback fired" true !restart_seen;
          (match !quit_seen with
          | Some Exit_reason.Quit_key -> ()
@@ -1336,7 +1336,7 @@ let test_health_anon_fallback_and_explicit_token_override () =
         (fun status ->
           let seen_creds = ref [] in
           let res =
-            Cmd_executor.fetch_health_with_anon_fallback ep_with_cred
+            Executor_credential.fetch_health_with_anon_fallback ep_with_cred
               ~fetch:(fun ep ->
                 seen_creds := ep.credential :: !seen_creds;
                 match ep.credential with
@@ -1363,7 +1363,7 @@ let test_health_anon_fallback_and_explicit_token_override () =
   (* 2. Valid token returning Full_health does NOT retry anonymously *)
   let valid_calls = ref 0 in
   let res_full =
-    Cmd_executor.fetch_health_with_anon_fallback base_ep ~fetch:(fun _ ->
+    Executor_credential.fetch_health_with_anon_fallback base_ep ~fetch:(fun _ ->
         incr valid_calls;
         Ok full_health)
   in
@@ -1375,7 +1375,7 @@ let test_health_anon_fallback_and_explicit_token_override () =
   (* 3. 401/403 with No_credential does NOT retry *)
   let anon_calls = ref 0 in
   let res_anon_401 =
-    Cmd_executor.fetch_health_with_anon_fallback
+    Executor_credential.fetch_health_with_anon_fallback
       (Http_client.with_credential base_ep Http_client.No_credential)
       ~fetch:(fun _ ->
         incr anon_calls;
@@ -1388,7 +1388,7 @@ let test_health_anon_fallback_and_explicit_token_override () =
   (* 4. 500 & Transport errors with token do NOT fall back anonymously *)
   let err500_calls = ref 0 in
   ignore
-    (Cmd_executor.fetch_health_with_anon_fallback base_ep ~fetch:(fun _ ->
+    (Executor_credential.fetch_health_with_anon_fallback base_ep ~fetch:(fun _ ->
          incr err500_calls;
          Error
            (Msg.startup_probe_error
@@ -1396,7 +1396,7 @@ let test_health_anon_fallback_and_explicit_token_override () =
   Alcotest.(check int) "HTTP 500 calls fetch once" 1 !err500_calls;
   let transport_calls = ref 0 in
   ignore
-    (Cmd_executor.fetch_health_with_anon_fallback base_ep ~fetch:(fun _ ->
+    (Executor_credential.fetch_health_with_anon_fallback base_ep ~fetch:(fun _ ->
          incr transport_calls;
          Error (Msg.startup_probe_error (Msg.Transport Health.Timeout))));
   Alcotest.(check int) "Transport error calls fetch once" 1 !transport_calls;
@@ -1416,7 +1416,7 @@ let test_health_anon_fallback_and_explicit_token_override () =
         | None -> Alcotest.fail "expected valid disk session cookie"
       in
       let session_path =
-        Cmd_executor.local_operator_session_path ~base_path:tmp
+        Local_operator_login.local_operator_session_path ~base_path:tmp
       in
       ensure_dir (Filename.dirname session_path);
       Out_channel.with_open_bin session_path (fun oc ->
@@ -1504,9 +1504,9 @@ let test_health_anon_fallback_and_explicit_token_override () =
       in
       let io = Io_domain.start ~sw ~env in
       let worker = Worker_pool.create ~sw env#domain_mgr in
-      let bus = Cmd_executor.create_bus () in
+      let bus = Executor_bus.create_bus () in
       let exec =
-        Cmd_executor.create ~sw ~io ~worker ~clock:env#clock ~cli ~bus
+        Executor_state.create ~sw ~io ~worker ~clock:env#clock ~cli ~bus
           ~bearer_token:(Some "su-player-tok") ~on_quit:ignore ~on_restart:ignore
           ()
       in
@@ -1543,7 +1543,7 @@ let test_health_anon_fallback_and_explicit_token_override () =
           Alcotest.(check credential_testable)
             "anon /health fallback does NOT clear stored credential"
             (Http_client.Bearer_token "su-player-tok")
-            (Cmd_executor.current_endpoint exec).credential;
+            (Executor_state.current_endpoint exec).credential;
           Alcotest.(check (list (pair (option string) (option string))))
             "server saw Bearer then anonymous retry"
             [ (Some "Bearer su-player-tok", None); (None, None) ]
@@ -1559,7 +1559,7 @@ let test_health_anon_fallback_and_explicit_token_override () =
           Alcotest.(check credential_testable)
             "Set_bearer_token None not clobbered by disk session on Get_health"
             Http_client.No_credential
-            (Cmd_executor.current_endpoint exec).credential;
+            (Executor_state.current_endpoint exec).credential;
           Alcotest.(check (list (pair (option string) (option string))))
             "cleared token sends single anonymous /health request" [ (None, None) ]
             (List.rev !seen_headers);
@@ -1569,7 +1569,7 @@ let test_health_anon_fallback_and_explicit_token_override () =
           Alcotest.(check credential_testable)
             "Reset_bearer_token_to_default reloads disk local-operator.session"
             disk_cred
-            (Cmd_executor.current_endpoint exec).credential;
+            (Executor_state.current_endpoint exec).credential;
           Cmd_executor.execute exec
             (Cmd.Http_get
                { epoch = Epoch.next (Epoch.next Epoch.initial); req = Cmd.Get_health });
@@ -1609,9 +1609,9 @@ let test_account_credentials () =
         | None -> Alcotest.fail "expected valid fresh CSRF token"
       in
       let session_path =
-        Cmd_executor.local_operator_session_path ~base_path:tmp
+        Local_operator_login.local_operator_session_path ~base_path:tmp
       in
-      let key_path = Cmd_executor.local_operator_key_path ~base_path:tmp in
+      let key_path = Local_operator_login.local_operator_key_path ~base_path:tmp in
       mkdir_p (Filename.dirname session_path);
       Out_channel.with_open_bin session_path (fun oc ->
           Out_channel.output_string oc (expired_raw_cookie ^ "\n"));
@@ -1632,11 +1632,11 @@ let test_account_credentials () =
         (foreign_loopback.url_explicit && not foreign_loopback.base_path_explicit);
       Alcotest.(check bool) "foreign loopback --url disallows local credential discovery"
         false
-        (Cmd_executor.allow_local_credential_discovery foreign_loopback);
+        (Local_operator_login.allow_local_credential_discovery foreign_loopback);
       Alcotest.(check credential_testable)
         "foreign loopback --url endpoint has NO auto-loaded local session"
         Http_client.No_credential
-        (Cmd_executor.endpoint_of_cli ~getenv:empty_env foreign_loopback).credential;
+        (Local_operator_login.endpoint_of_cli ~getenv:empty_env foreign_loopback).credential;
 
       (* 2. Remote --url (even with --base-path) and non-loopback --host must NEVER load local session *)
       let remote_url =
@@ -1647,15 +1647,15 @@ let test_account_credentials () =
         parse_ok [ "--host"; "10.0.0.5"; "--port"; "8935"; "--base-path"; tmp ]
       in
       Alcotest.(check bool) "remote --url disallows local credential discovery" false
-        (Cmd_executor.allow_local_credential_discovery remote_url);
+        (Local_operator_login.allow_local_credential_discovery remote_url);
       Alcotest.(check credential_testable) "remote --url has NO auto-loaded local session"
         Http_client.No_credential
-        (Cmd_executor.endpoint_of_cli ~getenv:empty_env remote_url).credential;
+        (Local_operator_login.endpoint_of_cli ~getenv:empty_env remote_url).credential;
       Alcotest.(check bool) "non-loopback --host disallows local credential discovery" false
-        (Cmd_executor.allow_local_credential_discovery remote_host);
+        (Local_operator_login.allow_local_credential_discovery remote_host);
       Alcotest.(check credential_testable) "non-loopback --host has NO auto-loaded local session"
         Http_client.No_credential
-        (Cmd_executor.endpoint_of_cli ~getenv:empty_env remote_host).credential;
+        (Local_operator_login.endpoint_of_cli ~getenv:empty_env remote_host).credential;
 
       (* 3. Explicit --token and $MASC_TOKEN ARE still sent on foreign/remote --url *)
       let foreign_with_pat =
@@ -1664,11 +1664,11 @@ let test_account_credentials () =
       in
       Alcotest.(check credential_testable) "explicit --token still attached to foreign --url"
         (Http_client.Bearer_token "explicit-pat-1")
-        (Cmd_executor.endpoint_of_cli ~getenv:empty_env foreign_with_pat).credential;
+        (Local_operator_login.endpoint_of_cli ~getenv:empty_env foreign_with_pat).credential;
       let env_with_pat = function "MASC_TOKEN" -> Some "env-pat-2" | _ -> None in
       Alcotest.(check credential_testable) "explicit MASC_TOKEN still attached to remote --url"
         (Http_client.Bearer_token "env-pat-2")
-        (Cmd_executor.endpoint_of_cli ~getenv:env_with_pat remote_url).credential;
+        (Local_operator_login.endpoint_of_cli ~getenv:env_with_pat remote_url).credential;
 
       (* 4. Live loopback server:
          - Foreign --url sends ZERO Cookie/Authorization and never calls local-login
@@ -1859,7 +1859,7 @@ let test_account_credentials () =
       in
       Alcotest.(check bool) "try_local_login_refresh refuses non-loopback host" true
         (Result.is_error
-           (Cmd_executor.try_local_login_refresh ~io ~clock:env#clock
+           (Local_operator_login.try_local_login_refresh ~io ~clock:env#clock
               ~base_path:tmp remote_ep));
       let await_msg bus pred =
         let rec loop () =
@@ -1888,9 +1888,9 @@ let test_account_credentials () =
         parse_ok
           [ "--url"; Printf.sprintf "http://127.0.0.1:%d" port; "--no-auto-start" ]
       in
-      let bus_a = Cmd_executor.create_bus () in
+      let bus_a = Executor_bus.create_bus () in
       let exec_a =
-        Cmd_executor.create ~sw ~io ~worker ~clock:env#clock ~cli:cli_foreign
+        Executor_state.create ~sw ~io ~worker ~clock:env#clock ~cli:cli_foreign
           ~bus:bus_a ~on_quit:ignore ~on_restart:ignore ()
       in
       Fun.protect
@@ -1918,9 +1918,9 @@ let test_account_credentials () =
         parse_ok
           [ "--port"; string_of_int port; "--base-path"; tmp; "--no-auto-start" ]
       in
-      let bus_b = Cmd_executor.create_bus () in
+      let bus_b = Executor_bus.create_bus () in
       let exec_b =
-        Cmd_executor.create ~sw ~io ~worker ~clock:env#clock ~cli:cli_local
+        Executor_state.create ~sw ~io ~worker ~clock:env#clock ~cli:cli_local
           ~bus:bus_b ~on_quit:ignore ~on_restart:ignore ()
       in
       Fun.protect
@@ -1944,7 +1944,7 @@ let test_account_credentials () =
             (List.exists (fun (_, path, _, _) -> path = "/api/v1/auth/local-login") !seen_requests);
           local_operator_advertised := true;
           (* Seed a stale workspace guard to verify POST /api/v1/auth/local-login omits guard headers *)
-          Cmd_executor.update_workspace_guard exec_b
+          Executor_credential.update_workspace_guard exec_b
             ~instance_id:(Some "stale-inst-old")
             ~workspace_sha256:(Some "stale-ws-old");
           seen_requests := [];
@@ -1956,7 +1956,7 @@ let test_account_credentials () =
           Alcotest.(check credential_testable)
             "expired local session refreshed via POST /api/v1/auth/local-login"
             fresh_cred
-            (Cmd_executor.current_endpoint exec_b).credential;
+            (Executor_state.current_endpoint exec_b).credential;
           (* Persisted local-operator.session has 0600 permissions and fresh cookie *)
           let st = Unix.lstat session_path in
           Alcotest.(check int) "persisted local-operator.session mode is 0600"
@@ -1964,7 +1964,7 @@ let test_account_credentials () =
           Alcotest.(check credential_testable)
             "persisted local-operator.session reloads as fresh Session_cookie"
             fresh_cred
-            (Cmd_executor.load_local_credential ~getenv:empty_env ~base_path:tmp ());
+            (Local_operator_login.load_local_credential ~getenv:empty_env ~base_path:tmp ());
           (* /whoami now authenticates via fresh Cookie without Authorization *)
           Cmd_executor.execute exec_b
             (Cmd.Http_get { epoch = Epoch.initial; req = Cmd.Get_auth_whoami });
@@ -1974,7 +1974,7 @@ let test_account_credentials () =
           (* Observer SSE stream connects to /api/v1/auth/events with Cookie + Origin and validates Sse_wire *)
           let hub =
             Sse_hub.create ~io ~clock:env#clock
-              ~endpoint:(Cmd_executor.current_endpoint exec_b)
+              ~endpoint:(Executor_state.current_endpoint exec_b)
           in
           let handshake_ok = ref false in
           Fun.protect
@@ -2016,7 +2016,7 @@ let test_account_credentials () =
           Alcotest.(check credential_testable)
             "explicit PAT preserved across /health"
             (Http_client.Bearer_token "pat-real-99")
-            (Cmd_executor.current_endpoint exec_b).credential;
+            (Executor_state.current_endpoint exec_b).credential;
           Cmd_executor.execute exec_b
             (Cmd.Http_get
                { epoch = Epoch.next Epoch.initial; req = Cmd.Get_auth_whoami });
@@ -2185,9 +2185,9 @@ let test_ma_personal_keepers_loopback_http () =
       in
       let io = Io_domain.start ~sw ~env in
       let worker = Worker_pool.create ~sw env#domain_mgr in
-      let bus = Cmd_executor.create_bus () in
+      let bus = Executor_bus.create_bus () in
       let exec =
-        Cmd_executor.create ~sw ~io ~worker ~clock:env#clock ~cli ~bus
+        Executor_state.create ~sw ~io ~worker ~clock:env#clock ~cli ~bus
           ~bearer_token:(Some "pat-worker-1") ~on_quit:ignore ~on_restart:ignore
           ()
       in
@@ -2362,12 +2362,12 @@ let test_remote_editor_escape_hatch_blocked () =
   List.iter
     (fun h ->
       Alcotest.(check bool) ("local host " ^ h) true
-        (Cmd_executor.is_local_host h))
+        (Local_operator_login.is_local_host h))
     [ "127.0.0.1"; "localhost"; "LOCALHOST"; "::1"; "[::1]"; "  127.0.0.1  " ];
   List.iter
     (fun h ->
       Alcotest.(check bool) ("remote host " ^ h) false
-        (Cmd_executor.is_local_host h))
+        (Local_operator_login.is_local_host h))
     [ "remote.example"; "10.0.0.5"; "192.168.1.20"; ""; "127.0.0.2" ];
 
   (* 2. Remote --url refuses a local Keeper file edit before terminal handoff. *)
@@ -2394,7 +2394,7 @@ let test_remote_editor_escape_hatch_blocked () =
       in
       let pause_calls = ref 0 in
       let resume_calls = ref 0 in
-      let handoff : Cmd_executor.editor_handoff =
+      let handoff : Executor_state.editor_handoff =
         {
           pause_terminal = (fun () -> incr pause_calls);
           resume_terminal = (fun () -> incr resume_calls);
@@ -2424,9 +2424,9 @@ let test_remote_editor_escape_hatch_blocked () =
         let clock = Eio.Stdenv.clock env in
         let io = Io_domain.start ~sw ~env in
         let worker = Worker_pool.create ~sw (Eio.Stdenv.domain_mgr env) in
-        let bus = Cmd_executor.create_bus () in
+        let bus = Executor_bus.create_bus () in
         let exec =
-          Cmd_executor.create ~sw ~io ~worker ~clock ~cli:remote_cli ~bus
+          Executor_state.create ~sw ~io ~worker ~clock ~cli:remote_cli ~bus
             ~bearer_token:None ~voice_backend:fake_voice ~editor_handoff:handoff
             ~on_quit:(fun _ -> ()) ~on_restart:(fun () -> ()) ()
         in
@@ -2440,7 +2440,7 @@ let test_remote_editor_escape_hatch_blocked () =
       Alcotest.(check int) "editor resume_terminal never called" 0 !resume_calls;
       let keeper_path =
         Option.get
-          (Cmd_executor.editor_file_path ~base_path:tmp
+          (Terminal_handoff.editor_file_path ~base_path:tmp
              (Cmd.Edit_keeper_toml "alpha"))
       in
       Alcotest.(check bool) "local keeper toml not created" false
@@ -2555,8 +2555,8 @@ let with_loopback_executor ?stream_capacity ~respond run =
     | Cli_args.Run cli -> cli | _ -> Alcotest.fail "expected fixture endpoint" in
   let io = Io_domain.start ~sw ~env in
   let worker = Worker_pool.create ~sw env#domain_mgr in
-  let bus = Cmd_executor.create_bus ?stream_capacity () in
-  let exec = Cmd_executor.create ~sw ~io ~worker ~clock:env#clock ~cli ~bus ~bearer_token:None
+  let bus = Executor_bus.create_bus ?stream_capacity () in
+  let exec = Executor_state.create ~sw ~io ~worker ~clock:env#clock ~cli ~bus ~bearer_token:None
     ~on_quit:ignore ~on_restart:ignore () in
   Fun.protect ~finally:(fun () -> Cmd_executor.shutdown exec) (fun () -> run env#clock bus exec)
 
@@ -3262,7 +3262,7 @@ let test_sse_disconnect_uses_the_subscription_owner () =
     | _ -> Alcotest.fail "expected fixture endpoint"
   in
   let io = Io_domain.start ~sw ~env in
-  let hub = Sse_hub.create ~io ~clock:env#clock ~endpoint:(Cmd_executor.endpoint_of_cli cli) in
+  let hub = Sse_hub.create ~io ~clock:env#clock ~endpoint:(Local_operator_login.endpoint_of_cli cli) in
   let older = Epoch.initial in
   let current = Epoch.next older in
   let disconnected = ref [] in
@@ -3483,16 +3483,16 @@ let test_bus_key_hash_and_stream_frames () =
   let older = Epoch.initial in
   let current = Epoch.next older in
   let freshness_key epoch since_seq =
-    Cmd_executor.Key_freshness (epoch, Subscriptions.Stream_logs { since_seq })
+    Executor_bus.Key_freshness (epoch, Subscriptions.Stream_logs { since_seq })
   in
   let k1 = freshness_key current None in
   let k2 = freshness_key current (Some 42) in
   Alcotest.(check bool) "Stream_logs keys equal" true
-    (Cmd_executor.equal_bus_key k1 k2);
+    (Executor_bus.equal_bus_key k1 k2);
   Alcotest.(check int) "Stream_logs hashes equal"
-    (Cmd_executor.hash_bus_key k1)
-    (Cmd_executor.hash_bus_key k2);
-  let bus = Cmd_executor.create_bus () in
+    (Executor_bus.hash_bus_key k1)
+    (Executor_bus.hash_bus_key k2);
+  let bus = Executor_bus.create_bus () in
   Ui_bus.publish_snapshot bus ~key:k1
     (Msg.Sse_freshness
        {
@@ -3527,12 +3527,12 @@ let test_bus_key_hash_and_stream_frames () =
   Alcotest.(check (list int)) "later old connection state cannot replace Live"
     [ 5 ] revisions;
 
-  let bus = Cmd_executor.create_bus ~stream_capacity:1 () in
+  let bus = Executor_bus.create_bus ~stream_capacity:1 () in
   let publish_freshness ~epoch freshness =
-    Cmd_executor.decode_hub_event_msgs ~epoch
+    Hub_messages.decode_hub_event_msgs ~epoch
       ~observed_at:Clock.Mono.zero
       (Sse_hub.Freshness { stream = Sse_hub.Stream_spec.Logs { since_seq = None }; freshness })
-    |> Cmd_executor.publish_hub_messages bus
+    |> Hub_messages.publish_hub_messages bus
   in
   let mismatch =
     Health.Workspace_mismatch { expected_instance = "expected"; observed_instance = "other" }
@@ -3570,8 +3570,8 @@ let test_bus_key_hash_and_stream_frames () =
   Alcotest.(check string) "the DOS view opens the shared machine endpoint"
     "/api/v1/machines/stream?machine=dos" (Sse_hub.Stream_spec.path stream);
   let publish_machine event =
-    Cmd_executor.decode_hub_event_msgs ~epoch:current ~observed_at:Clock.Mono.zero event
-    |> Cmd_executor.publish_hub_messages bus
+    Hub_messages.decode_hub_event_msgs ~epoch:current ~observed_at:Clock.Mono.zero event
+    |> Hub_messages.publish_hub_messages bus
   in
   let publish_frame_data data =
     publish_machine (Sse_hub.Raw_frame
@@ -3639,7 +3639,7 @@ let test_bus_key_hash_and_stream_frames () =
     {|{"reset":true,"entries":[{"seq":2,"ts":"2026-11-22T00:00:02Z","level":"WARN","source":"server","module":"Http","message":"second"},{"seq":1,"ts":"2026-11-22T00:00:01Z","level":"INFO","source":"server","module":"Http","message":"first"}]}|}
   in
   let log_msgs =
-    Cmd_executor.decode_hub_event_msgs ~epoch:Epoch.initial
+    Hub_messages.decode_hub_event_msgs ~epoch:Epoch.initial
       ~observed_at:Clock.Mono.zero
       (Sse_hub.Raw_frame
          {
@@ -3652,18 +3652,18 @@ let test_bus_key_hash_and_stream_frames () =
     List.filter_map
       (fun (delivery, msg) ->
         match delivery, msg with
-        | ( Cmd_executor.Hub_event
+        | ( Hub_messages.Hub_event
           , Msg.Sse_event
               { event = Msg.Sse_log_frame { reset = true; entries }; _ } ) ->
             Some
               (List.map
                  (fun (e : Masc_tui_protocol.Wire_infra.system_log_entry) -> e.seq)
                  entries)
-        | Cmd_executor.Hub_event, Msg.Sse_event { event = Msg.Sse_log_frame { reset = false; _ }; _ }
+        | Hub_messages.Hub_event, Msg.Sse_event { event = Msg.Sse_log_frame { reset = false; _ }; _ }
           ->
             None
-        | (Cmd_executor.Hub_snapshot _ | Cmd_executor.Hub_receipt), _ -> None
-        | ( Cmd_executor.Hub_event
+        | (Hub_messages.Hub_snapshot _ | Hub_messages.Hub_receipt), _ -> None
+        | ( Hub_messages.Hub_event
           , ( Msg.Sse_event
                 {
                   event =
@@ -3712,7 +3712,7 @@ let test_bus_key_hash_and_stream_frames () =
     {|{"window_minutes":30,"bucket_minutes":0,"total_entries":0,"total_error_entries":0,"models":[]}|}
   in
   let agg_msgs =
-    Cmd_executor.decode_hub_event_msgs ~epoch:Epoch.initial
+    Hub_messages.decode_hub_event_msgs ~epoch:Epoch.initial
       ~observed_at:Clock.Mono.zero
       (Sse_hub.Raw_frame
          {
@@ -3723,7 +3723,7 @@ let test_bus_key_hash_and_stream_frames () =
   in
   Alcotest.(check bool) "other-window model metrics frame is reported, not applied" true
     (match agg_msgs with
-    | [ ( Cmd_executor.Hub_event
+    | [ ( Hub_messages.Hub_event
         , Msg.Sse_event
             {
               event =
@@ -3737,7 +3737,7 @@ let test_bus_key_hash_and_stream_frames () =
   (* The tool series stream answers a failed read with {"error": detail} and
      ends; the skipped frame names the server's detail. *)
   let tool_error_msgs =
-    Cmd_executor.decode_hub_event_msgs ~epoch:Epoch.initial
+    Hub_messages.decode_hub_event_msgs ~epoch:Epoch.initial
       ~observed_at:Clock.Mono.zero
       (Sse_hub.Raw_frame
          {
@@ -3749,7 +3749,7 @@ let test_bus_key_hash_and_stream_frames () =
   in
   Alcotest.(check bool) "tool series error frame names the server's detail" true
     (match tool_error_msgs with
-    | [ ( Cmd_executor.Hub_event
+    | [ ( Hub_messages.Hub_event
         , Msg.Sse_event
             {
               event =
@@ -3765,7 +3765,7 @@ let test_bus_key_hash_and_stream_frames () =
     {|{"window_minutes":1440,"bucket_minutes":60,"total_entries":10,"total_error_entries":0,"models":[]}|}
   in
   let bucket_msgs =
-    Cmd_executor.decode_hub_event_msgs ~epoch:Epoch.initial
+    Hub_messages.decode_hub_event_msgs ~epoch:Epoch.initial
       ~observed_at:Clock.Mono.zero
       (Sse_hub.Raw_frame
          {
@@ -3825,13 +3825,13 @@ let test_bus_key_hash_and_stream_frames () =
 
   (* P1-6: /health readiness check distinguishes ready=false from ready=true. *)
   Alcotest.(check bool) "health ready=false is not ready" false
-    (Cmd_executor.is_health_body_ready
+    (Owned_local_server.is_health_body_ready
        {|{"ok":true,"ready":false,"status":"starting","version":"0.1.0"}|});
   Alcotest.(check bool) "health ok=false is not ready" false
-    (Cmd_executor.is_health_body_ready
+    (Owned_local_server.is_health_body_ready
        {|{"ok":false,"ready":true,"status":"degraded","version":"0.1.0"}|});
   Alcotest.(check bool) "health ok=true ready=true is ready" true
-    (Cmd_executor.is_health_body_ready
+    (Owned_local_server.is_health_body_ready
        {|{"ok":true,"ready":true,"status":"ok","version":"0.1.0","account_mode":"Multi_account"}|})
 
 let test_setup_login_stream_error_and_single_delivery () =
@@ -3847,7 +3847,7 @@ let test_setup_login_stream_error_and_single_delivery () =
   in
   let collect ~stream =
     let emitted = ref [] in
-    Cmd_executor.run_setup_login_stream
+    Cmd_streams.run_setup_login_stream
       ~on_interrupted:(fun ~login_id:_ err -> emitted := Error err :: !emitted)
       ~publish:(fun res -> emitted := res :: !emitted)
       ~stream ();
@@ -3927,7 +3927,7 @@ let test_setup_login_interruption_closes_owned_input () =
     && !model.runtime.setup_login_input_ready
   in
   let event name data = "event: " ^ name ^ "\ndata: " ^ data ^ "\n\n" in
-  Cmd_executor.run_setup_login_stream ~on_interrupted:interrupted ~on_input_ready
+  Cmd_streams.run_setup_login_stream ~on_interrupted:interrupted ~on_input_ready
     ~publish:(fun result ->
       reply
         (Msg.Reply_setup_login_receipt
@@ -3964,7 +3964,7 @@ let test_setup_login_stream_output_auth_url_input_ready_and_oauth_tick_gate () =
   let receipts = ref [] in
   let outputs = ref [] in
   let inputs_ready = ref [] in
-  Cmd_executor.run_setup_login_stream
+  Cmd_streams.run_setup_login_stream
     ~on_interrupted:(fun ~login_id:_ err -> receipts := Error err :: !receipts)
     ~on_output:(fun ~text ~auth_url ~device_code ->
       outputs := (text, auth_url, device_code) :: !outputs)
@@ -4286,7 +4286,7 @@ let test_exit_line_fd_and_local_tz_offset () =
       }
   in
   (match
-     Cmd_executor.fetch_planning_with_tasks ~observed_at:obs_t0
+     Planning_reads.fetch_planning_with_tasks ~observed_at:obs_t0
        ~fetch_planning:(fun () -> Ok empty_snap)
        ~fetch_tasks:(fun () -> Error mismatch_err)
    with
@@ -4295,7 +4295,7 @@ let test_exit_line_fd_and_local_tz_offset () =
   | Ok _ | Error _ ->
       Alcotest.fail "expected Workspace_mismatch propagated from execution tasks");
   (match
-     Cmd_executor.fetch_planning_with_tasks ~observed_at:obs_t0
+     Planning_reads.fetch_planning_with_tasks ~observed_at:obs_t0
        ~fetch_planning:(fun () -> Ok empty_snap)
        ~fetch_tasks:(fun () -> Error (Msg.Decode_error "drift"))
    with
@@ -4316,7 +4316,7 @@ let test_exit_line_fd_and_local_tz_offset () =
     }
   in
   (match
-     Cmd_executor.fetch_planning_with_tasks ~observed_at:obs_t0
+     Planning_reads.fetch_planning_with_tasks ~observed_at:obs_t0
        ~fetch_planning:(fun () -> Ok empty_snap)
        ~fetch_tasks:(fun () -> Ok [ task_1 ])
    with
@@ -4327,7 +4327,7 @@ let test_exit_line_fd_and_local_tz_offset () =
   | Error _ -> Alcotest.fail "expected enriched planning snapshot");
   let fetch_tasks_called = ref false in
   (match
-     Cmd_executor.fetch_planning_with_tasks ~observed_at:obs_t0
+     Planning_reads.fetch_planning_with_tasks ~observed_at:obs_t0
        ~fetch_planning:(fun () -> Ok { goals = [ sample_goal ]; tasks = [ task_1 ] })
        ~fetch_tasks:(fun () ->
          fetch_tasks_called := true;
@@ -4661,7 +4661,7 @@ let test_harness_followup_preserves_undrained_sample () =
 let test_chat_reattach_decision () =
   let delay ?(acceptance = Some Keeper_chat_operation.State_name.Running)
       ?(terminal_seen = false) ?(reattaches = 0) result =
-    Cmd_executor.chat_reattach_delay ~acceptance ~terminal_seen ~reattaches
+    Cmd_streams.chat_reattach_delay ~acceptance ~terminal_seen ~reattaches
       result
   in
   let dropped = Error (Msg.Transport Health.Stream_eof) in
@@ -4703,7 +4703,7 @@ let test_chat_reattach_decision () =
     { Http_client.expected_instance = instance; expected_workspace = Some "ws-sha" }
   in
   let same ~submitted_to current =
-    Cmd_executor.chat_reattach_same_instance ~submitted_to:(guard submitted_to)
+    Cmd_streams.chat_reattach_same_instance ~submitted_to:(guard submitted_to)
       (guard current)
   in
   Alcotest.(check bool) "the instance that accepted the request still answers" true
@@ -4716,11 +4716,11 @@ let test_chat_reattach_decision () =
     (same ~submitted_to:None (Some "instance-1"));
   (* Unexpected fiber exceptions become Transport errors for Chat_stream_done
      while Eio cancellation and Io_domain.Closed propagate unchanged. *)
-  (match Cmd_executor.run_chat_stream_result (fun () -> Ok ()) with
+  (match Cmd_streams.run_chat_stream_result (fun () -> Ok ()) with
   | Ok () -> ()
   | Error _ -> Alcotest.fail "expected Ok () pass-through");
   (match
-     Cmd_executor.run_chat_stream_result (fun () -> failwith "stream_boom")
+     Cmd_streams.run_chat_stream_result (fun () -> failwith "stream_boom")
    with
   | Error (Msg.Transport (Health.Other_io detail)) ->
       Alcotest.(check bool) "exception detail preserved" true
@@ -4729,7 +4729,7 @@ let test_chat_reattach_decision () =
       Alcotest.fail "expected Transport Other_io from unexpected exception");
   let closed_propagated =
     try
-      ignore (Cmd_executor.run_chat_stream_result (fun () -> raise Io_domain.Closed));
+      ignore (Cmd_streams.run_chat_stream_result (fun () -> raise Io_domain.Closed));
       false
     with Io_domain.Closed -> true
   in
@@ -4737,7 +4737,7 @@ let test_chat_reattach_decision () =
   let cancel_propagated =
     try
       ignore
-        (Cmd_executor.run_chat_stream_result (fun () ->
+        (Cmd_streams.run_chat_stream_result (fun () ->
              raise (Eio.Cancel.Cancelled (Failure "stop"))));
       false
     with Eio.Cancel.Cancelled _ -> true
@@ -4765,7 +4765,7 @@ let test_feature_wave1_osc52_and_artifact_export_safety () =
       Fs_compat.mkdir_p fake_base;
       let env_with_home = function "HOME" -> Some fake_home | _ -> None in
       let dir_fallback =
-        Cmd_executor.resolve_artifact_export_dir ~getenv:env_with_home
+        Desktop_handoff.resolve_artifact_export_dir ~getenv:env_with_home
           ~base_path:fake_base ()
       in
       Alcotest.(check bool) "falls back to <base>/.masc/exports when Downloads absent"
@@ -4773,7 +4773,7 @@ let test_feature_wave1_osc52_and_artifact_export_safety () =
         (contains_substring ~needle:".masc/exports" dir_fallback);
       Fs_compat.mkdir_p (Filename.concat fake_home "Downloads");
       let dir_dl =
-        Cmd_executor.resolve_artifact_export_dir ~getenv:env_with_home
+        Desktop_handoff.resolve_artifact_export_dir ~getenv:env_with_home
           ~base_path:fake_base ()
       in
       Alcotest.(check bool) "uses $HOME/Downloads/masc-artifacts when Downloads exists"
@@ -4781,11 +4781,11 @@ let test_feature_wave1_osc52_and_artifact_export_safety () =
         (contains_substring ~needle:"Downloads/masc-artifacts" dir_dl);
       (* 3. Filename sanitization + distinct artifact-<32hex> suffixes + local export safety *)
       let fname =
-        Cmd_executor.build_artifact_export_filename ~filename_stem:"../evil report/v2"
+        Desktop_handoff.build_artifact_export_filename ~filename_stem:"../evil report/v2"
           ~id:"artifact-a1b2c3d4e5f60718293a4b5c6d7e8f90" ~ext:".html"
       in
       let fname2 =
-        Cmd_executor.build_artifact_export_filename ~filename_stem:"../evil report/v2"
+        Desktop_handoff.build_artifact_export_filename ~filename_stem:"../evil report/v2"
           ~id:"artifact-99998888777766665555444433332222" ~ext:".html"
       in
       Alcotest.(check bool) "filename ends with .html" true
@@ -4805,11 +4805,11 @@ let test_feature_wave1_osc52_and_artifact_export_safety () =
       | Ok () -> ()
       | Error e -> Alcotest.fail e);
       Alcotest.(check bool) "regular .html allowed for open_local_export_file"
-        true (Cmd_executor.is_safe_local_export_file good_file);
+        true (Desktop_handoff.is_safe_local_export_file good_file);
       Alcotest.(check bool) ".sh rejected for open_local_export_file" false
-        (Cmd_executor.is_safe_local_export_file bad_file);
+        (Desktop_handoff.is_safe_local_export_file bad_file);
       Alcotest.(check bool) "file:// STILL rejected by is_safe_external_url" false
-        (Cmd_executor.is_safe_external_url ("file://" ^ good_file));
+        (Desktop_handoff.is_safe_external_url ("file://" ^ good_file));
       (* 4. Live Cmd.Export_artifact writes atomic file and publishes Reply_action_ack *)
       let cli : Cli_args.config =
         {
@@ -4863,9 +4863,9 @@ let test_feature_wave1_osc52_and_artifact_export_safety () =
             let clock = Eio.Stdenv.clock env in
             let io = Io_domain.start ~sw ~env in
             let worker = Worker_pool.create ~sw (Eio.Stdenv.domain_mgr env) in
-            let bus = Cmd_executor.create_bus () in
+            let bus = Executor_bus.create_bus () in
             let exec =
-              Cmd_executor.create ~sw ~io ~worker ~clock ~cli ~bus
+              Executor_state.create ~sw ~io ~worker ~clock ~cli ~bus
                 ~bearer_token:None ~voice_backend:fake_voice
                 ~on_quit:(fun _ -> ()) ~on_restart:(fun () -> ()) ()
             in
@@ -4947,7 +4947,7 @@ let test_github_login_stream_exception_emits_done () =
   (* 1. Non-cancel exception inside stream emits Github_login_done with Error
      and clears running = false in the store. *)
   let done_evt = ref None in
-  Cmd_executor.run_github_login_stream
+  Cmd_streams.run_github_login_stream
     ~publish_chunk:(fun _ -> ())
     ~publish_done:(fun ~observation ~error ->
       done_evt := Some (observation, error))
@@ -4979,7 +4979,7 @@ let test_github_login_stream_exception_emits_done () =
   (* 2. Non-cancel exception raised during on_chunk also emits Github_login_done
      so running cannot get stuck true. *)
   let done_chunk_evt = ref None in
-  Cmd_executor.run_github_login_stream
+  Cmd_streams.run_github_login_stream
     ~publish_chunk:(fun _ -> failwith "chunk_boom")
     ~publish_done:(fun ~observation ~error ->
       done_chunk_evt := Some (observation, error))
@@ -4996,7 +4996,7 @@ let test_github_login_stream_exception_emits_done () =
   let done_on_cancel = ref false in
   let cancel_propagated =
     try
-      Cmd_executor.run_github_login_stream
+      Cmd_streams.run_github_login_stream
         ~publish_chunk:(fun _ -> ())
         ~publish_done:(fun ~observation:_ ~error:_ -> done_on_cancel := true)
         ~stream:(fun ~on_chunk:_ ->
@@ -5010,7 +5010,7 @@ let test_github_login_stream_exception_emits_done () =
     !done_on_cancel;
   let closed_propagated =
     try
-      Cmd_executor.run_github_login_stream
+      Cmd_streams.run_github_login_stream
         ~publish_chunk:(fun _ -> ())
         ~publish_done:(fun ~observation:_ ~error:_ -> ())
         ~stream:(fun ~on_chunk:_ -> raise Io_domain.Closed);
@@ -5104,7 +5104,7 @@ let test_bounded_clipboard_url_opener_and_async_wiki_editor () =
                  true
              | _ -> false)));
 
-  (* 2. P1-4: Cmd_executor.wait_reap_pid bounds & cancels wedged opener PID *)
+  (* 2. P1-4: Desktop_handoff.wait_reap_pid bounds & cancels wedged opener PID *)
   let safe_close fd =
     match Unix.close fd with () -> () | exception Unix.Unix_error _ -> ()
   in
@@ -5118,7 +5118,7 @@ let test_bounded_clipboard_url_opener_and_async_wiki_editor () =
           devnull devnull devnull
       in
       let t0 = Clock.Mono.now () in
-      let res1 = Cmd_executor.wait_reap_pid ~timeout_s:0.08 pid1 in
+      let res1 = Desktop_handoff.wait_reap_pid ~timeout_s:0.08 pid1 in
       let elapsed1 = Clock.Mono.seconds_since (Clock.Mono.now ()) ~since:t0 in
       Alcotest.(check bool) "wait_reap_pid timed out under 1.0s" true
         (elapsed1 < 1.0);
@@ -5133,7 +5133,7 @@ let test_bounded_clipboard_url_opener_and_async_wiki_editor () =
           devnull devnull devnull
       in
       let res2 =
-        Cmd_executor.wait_reap_pid ~timeout_s:5.0 ~cancelled:(fun () -> true)
+        Desktop_handoff.wait_reap_pid ~timeout_s:5.0 ~cancelled:(fun () -> true)
           pid2
       in
       Alcotest.(check bool) "cancelled wait_reap_pid returns Error promptly" true
@@ -5248,7 +5248,7 @@ let test_bounded_clipboard_url_opener_and_async_wiki_editor () =
              loop ());
          let io = Io_domain.start ~sw ~env in
          let worker = Worker_pool.create ~sw (Eio.Stdenv.domain_mgr env) in
-         let bus = Cmd_executor.create_bus () in
+         let bus = Executor_bus.create_bus () in
          let cli : Cli_args.config =
            {
              scheme = "http";
@@ -5269,14 +5269,14 @@ let test_bounded_clipboard_url_opener_and_async_wiki_editor () =
          in
          let pause_count = ref 0 in
          let resume_count = ref 0 in
-         let editor_handoff : Cmd_executor.editor_handoff =
+         let editor_handoff : Executor_state.editor_handoff =
            {
              pause_terminal = (fun () -> incr pause_count);
              resume_terminal = (fun () -> incr resume_count);
            }
          in
          let executor =
-           Cmd_executor.create ~sw ~io ~worker ~clock ~cli ~bus
+           Executor_state.create ~sw ~io ~worker ~clock ~cli ~bus
              ~bearer_token:None ~editor_handoff
              ~on_quit:(fun _ -> ())
              ~on_restart:(fun () -> ())
@@ -5284,7 +5284,7 @@ let test_bounded_clipboard_url_opener_and_async_wiki_editor () =
          in
          let wait_pending ?(max_tries = 40) () =
            let rec go n =
-             if Cmd_executor.has_pending_editor executor then true
+             if Terminal_handoff.has_pending_editor executor then true
              else if n <= 0 then false
              else begin
                Eio.Time.sleep clock 0.01;
@@ -5313,8 +5313,8 @@ let test_bounded_clipboard_url_opener_and_async_wiki_editor () =
          Cmd_executor.execute executor
            (Cmd.Sync_streams { epoch = epoch2; streams = [] });
          Alcotest.(check bool) "Sync_streams epoch bump clears pending_editor"
-           false (Cmd_executor.has_pending_editor executor);
-         Cmd_executor.run_pending_editor executor;
+           false (Terminal_handoff.has_pending_editor executor);
+         Terminal_handoff.run_pending_editor executor;
          Alcotest.(check int) "stale-epoch pending_editor never launched" 0
            !pause_count;
 
@@ -5322,9 +5322,9 @@ let test_bounded_clipboard_url_opener_and_async_wiki_editor () =
          Cmd_executor.execute executor
            (Cmd.Open_editor_escape_hatch (Cmd.Edit_wiki_page "fast-b"));
          Alcotest.(check bool) "fast-b queued in epoch2" true (wait_pending ());
-         Cmd_executor.run_pending_editor ~can_launch:(fun () -> false) executor;
+         Terminal_handoff.run_pending_editor ~can_launch:(fun () -> false) executor;
          Alcotest.(check bool) "can_launch=false discarded pending_editor" false
-           (Cmd_executor.has_pending_editor executor);
+           (Terminal_handoff.has_pending_editor executor);
          Alcotest.(check int) "can_launch=false did not pause terminal" 0
            !pause_count;
 
@@ -5335,13 +5335,13 @@ let test_bounded_clipboard_url_opener_and_async_wiki_editor () =
          Cmd_executor.execute executor
            (Cmd.Open_editor_escape_hatch (Cmd.Edit_wiki_page "fast-b"));
          Alcotest.(check bool) "fast-b ready first" true (wait_pending ());
-         Cmd_executor.run_pending_editor ~can_launch:(fun () -> true) executor;
+         Terminal_handoff.run_pending_editor ~can_launch:(fun () -> true) executor;
          Alcotest.(check int) "fast-b launched editor once" 1 !pause_count;
          Alcotest.(check int) "fast-b resumed terminal once" 1 !resume_count;
          (* Wait past slow-a's 140ms server delay; stale slow-a must NOT re-queue *)
          Eio.Time.sleep clock 0.22;
          Alcotest.(check bool) "stale slow-a ignored after newer generation"
-           false (Cmd_executor.has_pending_editor executor);
+           false (Terminal_handoff.has_pending_editor executor);
 
          Cmd_executor.shutdown executor;
          Eio.Switch.fail sw Exit
@@ -5353,7 +5353,7 @@ let test_timeout_budgets_and_reattach_on_timeout_detail () =
   Alcotest.(check (float 0.001)) "heavy_timeout_sec" 30.0
     Cmd.heavy_timeout_sec;
   Alcotest.(check (float 0.001)) "chat_stream_header_timeout_sec" 45.0
-    Cmd_executor.chat_stream_header_timeout_sec;
+    Cmd_streams.chat_stream_header_timeout_sec;
 
   let ws_scope = Masc_tui_protocol.Wire_infra.Ws_project in
   let heavy_gets =
@@ -5586,11 +5586,11 @@ let test_timeout_budgets_and_reattach_on_timeout_detail () =
   in
   Alcotest.(check (option (float 0.001)))
     "Timeout_stream_header reattaches on running op" (Some 1.0)
-    (Cmd_executor.chat_reattach_delay ~acceptance:running ~terminal_seen:false
+    (Cmd_streams.chat_reattach_delay ~acceptance:running ~terminal_seen:false
        ~reattaches:0 stream_hdr_timeout);
   Alcotest.(check (option (float 0.001)))
     "Timeout_stream_idle reattaches on running op" (Some 2.0)
-    (Cmd_executor.chat_reattach_delay ~acceptance:running ~terminal_seen:false
+    (Cmd_streams.chat_reattach_delay ~acceptance:running ~terminal_seen:false
        ~reattaches:1 stream_idle_timeout)
 
 let test_music_launch_args () =
@@ -5809,13 +5809,13 @@ let test_music_launch_run () =
 let test_graphql_forbidden_code_maps_to_403_and_latches () =
   (* 1. Path predicate covers /graphql and /graphql?... only. *)
   Alcotest.(check bool) "/graphql is graphql" true
-    (Cmd_executor.is_graphql_path "/graphql");
+    (Executor_http.is_graphql_path "/graphql");
   Alcotest.(check bool) "/graphql?query=... is graphql" true
-    (Cmd_executor.is_graphql_path "/graphql?query=%7B__typename%7D");
+    (Executor_http.is_graphql_path "/graphql?query=%7B__typename%7D");
   Alcotest.(check bool) "/graphql2 is not graphql" false
-    (Cmd_executor.is_graphql_path "/graphql2");
+    (Executor_http.is_graphql_path "/graphql2");
   Alcotest.(check bool) "REST path is not graphql" false
-    (Cmd_executor.is_graphql_path "/api/v1/keepers/alpha/checkpoints");
+    (Executor_http.is_graphql_path "/api/v1/keepers/alpha/checkpoints");
   let keeper = "unshared-alpha" in
   let decode = Masc_tui_protocol.Wire_keeper_checkpoints.decode_keeper_checkpoints in
   (* 2. GraphQL FORBIDDEN error (even with partial data) maps to HTTP 403 and
@@ -5824,7 +5824,7 @@ let test_graphql_forbidden_code_maps_to_403_and_latches () =
     {|{"data":{"keeperCheckpoints":{"keeper":"unshared-alpha"}},"errors":[{"message":"caller is not authorized for this Keeper","extensions":{"code":"FORBIDDEN"}}]}|}
   in
   let forbidden_res =
-    Cmd_executor.decode_raw_json_body ~is_graphql:true ~decode forbidden_body
+    Executor_http.decode_raw_json_body ~is_graphql:true ~decode forbidden_body
   in
   (match forbidden_res with
   | Error (Msg.Http_error { status = 403; body; api_error = None }) ->
@@ -5851,7 +5851,7 @@ let test_graphql_forbidden_code_maps_to_403_and_latches () =
     {|{"data":null,"errors":[{"message":"keeper \"unshared-alpha\" not found"}]}|}
   in
   let failed_res =
-    Cmd_executor.decode_raw_json_body ~is_graphql:true ~decode failed_body
+    Executor_http.decode_raw_json_body ~is_graphql:true ~decode failed_body
   in
   (match failed_res with
   | Error (Msg.Decode_error _) -> ()
@@ -5872,7 +5872,7 @@ let test_graphql_forbidden_code_maps_to_403_and_latches () =
   (* 4. Non-GraphQL path does not apply GraphQL FORBIDDEN envelope check. *)
   let rest_decode _ = Ok "rest-ok" in
   match
-    Cmd_executor.decode_raw_json_body ~is_graphql:false ~decode:rest_decode
+    Executor_http.decode_raw_json_body ~is_graphql:false ~decode:rest_decode
       forbidden_body
   with
   | Ok "rest-ok" -> ()

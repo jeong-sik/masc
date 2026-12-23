@@ -1477,7 +1477,7 @@ let run ~(cli : Cli_args.config) ~(render_frame : render_frame) () =
              Wake_bell.ring bell Wake_bell.Terminate
            in
 
-           let editor_handoff : Cmd_executor.editor_handoff =
+           let editor_handoff : Executor_state.editor_handoff =
              {
                pause_terminal =
                  (fun () ->
@@ -1520,12 +1520,12 @@ let run ~(cli : Cli_args.config) ~(render_frame : render_frame) () =
            in
 
            let bus =
-             Cmd_executor.create_bus
+             Executor_bus.create_bus
                ~on_wake:(fun () -> Wake_bell.ring bell Wake_bell.Ui_bus)
                ()
            in
            let executor =
-             Cmd_executor.create ~sw:work_sw ~io ~worker ~clock ~cli ~bus
+             Executor_state.create ~sw:work_sw ~io ~worker ~clock ~cli ~bus
                ~in_tmux ~term_program ~editor_handoff
                ~music_theme:(fun () -> Theme.of_preset !model.theme_preset,
                  (Presenter.capabilities presenter).color_depth)
@@ -1797,7 +1797,7 @@ let run ~(cli : Cli_args.config) ~(render_frame : render_frame) () =
               drain_inputs ~now ~deadline_ns:drain_deadline_ns;
               drain_bus ~now ~deadline_ns:drain_deadline_ns;
               if not !should_quit then
-                Cmd_executor.run_pending_editor
+                Terminal_handoff.run_pending_editor
                   ~can_launch_music:(fun selected ->
                     let m = !model in
                     music_handoff_allowed ~now m
@@ -1922,7 +1922,7 @@ let run ~(cli : Cli_args.config) ~(render_frame : render_frame) () =
                         } =
                       Document_graphics.prepare document_graphics ~sw:work_sw ~now:now_after
                         ~base_path:cli.base_path
-                        ~endpoint:(Cmd_executor.current_endpoint executor)
+                        ~endpoint:(Executor_state.current_endpoint executor)
                         ~fetch_retained:(fun endpoint ~path ~max_body_bytes ->
                           Http_client.get_raw_limited ~io ~clock ~max_body_bytes endpoint ~path)
                         ~on_ready:(fun () -> Wake_bell.ring bell Wake_bell.Ui_bus)
@@ -2075,7 +2075,7 @@ let run ~(cli : Cli_args.config) ~(render_frame : render_frame) () =
                     Wake_bell.is_rung bell
                     || (not (Ui_bus.is_empty bus))
                     || not (Eio.Stream.is_empty input_queue)
-                    || Cmd_executor.has_pending_editor executor
+                    || Terminal_handoff.has_pending_editor executor
                   then Eio.Fiber.yield ()
                   else
                     let sleep_now_ns = Clock.Mono.to_ns (Clock.Mono.now ()) in

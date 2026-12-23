@@ -87,13 +87,8 @@ let unix_window request =
      | Ok until -> if until < from_ then Error "until is before from" else Ok (from_, until))
 
 let bool_query_param request key ~default =
-  match query_param request key with
-  | None -> default
-  | Some s ->
-      let v = String.lowercase_ascii (String.trim s) in
-      if v = "1" || v = "true" || v = "yes" || v = "y" then true
-      else if v = "0" || v = "false" || v = "no" || v = "n" then false
-      else default
+  Option.bind (query_param request key) String_util.bool_of_word
+  |> Option.value ~default
 
 let clamp ~min_v ~max_v v = max min_v (min max_v v)
 

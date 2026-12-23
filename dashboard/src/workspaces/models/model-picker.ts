@@ -43,13 +43,12 @@ function MoreWords({ row: { account, listing } }: { readonly row: MoreRow }) {
   `
 }
 
-/** Why an account gave no list, `null` when it was not asked or has not answered yet. */
-function noListWords(stored: ModelSettings, { listing }: MoreRow): string | null {
-  if (listing === null || listing.kind === 'asking') return null
-  const reasons = listing.kind === 'refused'
+/** Why an account gave no list, in lines of their own: what a provider says need not end like a sentence. Empty when it was not asked or has not answered yet. */
+function noListWords(stored: ModelSettings, { listing }: MoreRow): readonly string[] {
+  if (listing === null || listing.kind === 'asking') return []
+  return listing.kind === 'refused'
     ? listing.refusals.map((refusal) => connectRefusalWords(refusal, stored))
     : [listing.message, say('다시 누르면 한 번 더 찾습니다.', 'Press it to look once more.')].filter((line) => line !== '')
-  return reasons.join(' ')
 }
 
 export interface ModelPickerProps {
@@ -60,7 +59,7 @@ export interface ModelPickerProps {
 }
 
 export function ModelPicker({ uses, isPicked, onPick }: ModelPickerProps) {
-  const { stored } = useModels()
+  const { stored, now } = useModels()
   const [query, setQuery] = useState('')
   /**
    * The row the keys are at, by its id: when the list changes, no other model comes under them. `null` until they, the
@@ -71,7 +70,7 @@ export function ModelPicker({ uses, isPicked, onPick }: ModelPickerProps) {
   const input = useRef<HTMLInputElement>(null)
   const list = useRef<HTMLDivElement>(null)
   const { listings, askForModels } = useListings()
-  const groups = groupsFor(stored, listings, query, uses)
+  const groups = groupsFor(stored, now, listings, query, uses)
   const rows = groups.flatMap((group) => group.rows)
   const unfit = unfitServices(stored.services, listings, query.trim(), uses)
   // The row that asks an account gives way to what was found there.
@@ -79,8 +78,7 @@ export function ModelPicker({ uses, isPicked, onPick }: ModelPickerProps) {
     ? rows.findIndex((row) => row.kind === 'model' && isPicked(row.service, row.model))
     : rows.findIndex((row) => row.id === active || (row.kind === 'model' && row.after === active))
   /** What the accounts said that were asked. A list has only its options read out, so it is told outside of it. */
-  const told = groups.flatMap((group) => [...group.rows.map((row) => (row.kind === 'more' ? noListWords(stored, row) : null)), group.note])
-    .filter((line) => line !== null)
+  const told = groups.flatMap((group) => [...group.rows.flatMap((row) => (row.kind === 'more' ? noListWords(stored, row) : [])), group.note ?? []].flat())
   const optionId = (index: number) => `${listId}-${index}`
 
   // The list opens at the model that is chosen, and the typing goes to the search, unless the editor already
@@ -138,7 +136,7 @@ export function ModelPicker({ uses, isPicked, onPick }: ModelPickerProps) {
           onChange=${(event: SyntheticEvent<HTMLInputElement>) => {
             const next = event.currentTarget.value
             setQuery(next)
-            setActive(groupsFor(stored, listings, next, uses).flatMap((group) => group.rows).find((row) => row.kind === 'model')?.id ?? null)
+            setActive(groupsFor(stored, now, listings, next, uses).flatMap((group) => group.rows).find((row) => row.kind === 'model')?.id ?? null)
           }}
           onKeyDown=${onKeyDown}
         />
@@ -155,7 +153,7 @@ export function ModelPicker({ uses, isPicked, onPick }: ModelPickerProps) {
               index += 1
               const at = index
               const picked = row.kind === 'model' && isPicked(row.service, row.model)
-              const noList = row.kind === 'more' ? noListWords(stored, row) : null
+              const noList = row.kind === 'more' ? noListWords(stored, row) : []
               return html`
                 <${Fragment} key=${row.id}>
                   <div
@@ -168,7 +166,7 @@ export function ModelPicker({ uses, isPicked, onPick }: ModelPickerProps) {
                     onPointerMove=${() => { if (at !== current) setActive(row.id) }}
                     onClick=${() => press(row)}
                   >${row.kind === 'more' ? html`<${MoreWords} row=${row} />` : html`<${ModelWords} row=${row} isPicked=${picked} />`}</div>
-                  ${noList !== null && html`<p className="mdl-options-none">${noList}</p>`}
+                  ${noList.map((line) => html`<p key=${line} className="mdl-options-none">${line}</p>`)}
                 <//>
               `
             })}
@@ -180,7 +178,7 @@ export function ModelPicker({ uses, isPicked, onPick }: ModelPickerProps) {
         `)}
         ${!rows.some((row) => row.kind === 'model') && unfit.length === 0 && html`<p className="mdl-options-none">${say('맞는 모델이 없습니다.', 'No model matches.')}</p>`}
       </div>
-      <p className="sr-only" role="status">${told.join(' ')}</p>
+      <div className="sr-only" role="status">${told.map((line) => html`<p key=${line}>${line}</p>`)}</div>
     </div>
   `
 }

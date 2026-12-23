@@ -668,20 +668,10 @@ let same_file_identity left right =
   left.Unix.st_dev = right.Unix.st_dev && left.Unix.st_ino = right.Unix.st_ino
 ;;
 
-(* Whether [current], the later look at [path], is [prior] with rows
-   appended. A new time on an unchanged length is either an edit in place or
-   an append caught before its length was published. Only then is the file
-   inspected again, between appends: the append has its length by that time
-   and the edit still does not. The caller must not hold the append mutex. *)
 let appended_since ?(source = Direct) path ~prior current =
-  if Fs_compat.jsonl_append_only_successor prior current then Ok true
-  else if same_file_identity prior current
-          && prior.Unix.st_size = current.Unix.st_size
-  then
-    match Fs_compat.lstat_between_appends path with
-    | settled -> Ok (Fs_compat.jsonl_append_only_successor prior settled)
-    | exception Unix.Unix_error (error, _, _) -> Error (path_error source Inspect path error)
-  else Ok false
+  match Fs_compat.jsonl_appended_since path ~prior current with
+  | appended -> Ok appended
+  | exception Unix.Unix_error (error, _, _) -> Error (path_error source Inspect path error)
 ;;
 
 let open_checked_input source path =

@@ -406,12 +406,21 @@ let load_lines_rev_locked_with ~before_read path =
       loop []))
 ;;
 
+let lstat_between_appends_probe = Atomic.make None
+
 let lstat_between_appends path =
+  Option.iter (fun notify -> notify path) (Atomic.get lstat_between_appends_probe);
   plain_read_under_mutex ~label:"fs-compat-lstat-between-appends" path (fun () -> Unix.lstat path)
 ;;
 
 let load_file_locked path = load_file_locked_with ~before_read:ignore path
 let load_lines_rev_locked path = load_lines_rev_locked_with ~before_read:ignore path
+
+module Lstat_between_appends_for_testing = struct
+  let with_before_lock notify f =
+    let previous = Atomic.exchange lstat_between_appends_probe (Some notify) in
+    Fun.protect ~finally:(fun () -> Atomic.set lstat_between_appends_probe previous) f
+end
 
 module Locked_read_for_testing = struct
   let load_file = load_file_locked_with

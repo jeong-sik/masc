@@ -529,6 +529,12 @@ val load_file_locked : string -> string
     {!load_file_locked}; raises [Unix.Unix_error] as [lstat] does. *)
 val lstat_between_appends : string -> Unix.stats
 
+module Lstat_between_appends_for_testing : sig
+  val with_before_lock : (string -> unit) -> (unit -> 'a) -> 'a
+  (** Call the first argument with the path each time {!lstat_between_appends}
+      is about to take the append mutex, on the caller. *)
+end
+
 (** Read binary physical lines to EOF under that same mutex, in reverse file
     order. The final unterminated line is included; no JSON parsing, blank-line
     filtering, history cap or missing-file default is applied. Uses
@@ -1462,6 +1468,14 @@ val fold_appended_lines
 
 (** Whether the two observations can describe the same append-only file. *)
 val jsonl_append_only_successor : Unix.stats -> Unix.stats -> bool
+
+(** Whether the later look at this path is [prior] with rows appended. A new
+    time on an unchanged length is either an edit in place or an append caught
+    before its length was published. Only then is the file inspected again with
+    {!lstat_between_appends}: the append has its length by that time and the
+    edit still does not. The caller must not hold the append mutex. Raises
+    [Unix.Unix_error] when that second inspection fails. *)
+val jsonl_appended_since : string -> prior:Unix.stats -> Unix.stats -> bool
 
 type 'a appended_read =
   | Append_missing

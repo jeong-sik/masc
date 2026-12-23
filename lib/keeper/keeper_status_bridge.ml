@@ -71,7 +71,7 @@ let runtime_registry_entry (config : Workspace_utils.config) name =
 
 let trace_of (meta : keeper_meta) = Keeper_id.Trace_id.to_string meta.runtime.trace_id
 
-let trace_changed_reason = "The Keeper trace changed during this read. Refresh the Keeper."
+let trace_changed_reason = "The Keeper registration or trace changed during this read. Refresh the Keeper."
 
 let matches_trace ~trace_id = function
   | None -> true
@@ -339,6 +339,16 @@ type runtime_reading =
 
 let trace_changed (reading : runtime_reading) =
   reading.actions.reference = Some Receipt.Other_trace
+;;
+
+let registration_matches config (meta : keeper_meta) reading =
+  not (trace_changed reading)
+  && match reading.registry_entry, runtime_registry_entry config meta.name with
+     | None, None -> true
+     | Some previous, Some current ->
+       Keeper_lane.Id.equal (Keeper_lane.id previous.lane) (Keeper_lane.id current.lane)
+       && String.equal (trace_of current.meta) (trace_of meta)
+     | Some _, None | None, Some _ -> false
 ;;
 
 let keepalive_json reading =

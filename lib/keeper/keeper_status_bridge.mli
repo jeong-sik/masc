@@ -164,6 +164,10 @@ type runtime_reading =
 
 val trace_changed : runtime_reading -> bool
 
+val registration_matches : Workspace_utils.config -> keeper_meta -> runtime_reading -> bool
+(** Check the lane that supplied a reading, including a transition to or from
+    an absent registration. A replacement can have the same trace. *)
+
 val keepalive_json : runtime_reading -> Yojson.Safe.t
 (** A trace change leaves the running flag unknown. *)
 

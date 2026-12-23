@@ -1561,14 +1561,6 @@
  (modules test_keeper_structured_output_schema)
  (libraries alcotest masc_test_deps masc.fusion_core))
 
-; GraphQL Query.runtimeDefaults — the no-fabrication (null/empty) contract and
-; the live runtime snapshot.
-
-(test
- (name test_runtime_defaults_json)
- (modules test_runtime_defaults_json)
- (libraries masc_test_deps))
-
 ; Board-unavailable-result: keeper_world_observation_board_signal's
 ; Board_unavailable exception -> (_, board_unavailable) result conversion.
 ; Pins the poison/transient classification table and the reported incident

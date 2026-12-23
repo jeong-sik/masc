@@ -107,7 +107,6 @@ let field_permissions : (string * string * field_gate) list =
   ; ("Query", "repositories", Holds Masc_domain.CanReadState)
   ; ("Query", "workspaceMemoryLedger", Holds Masc_domain.CanReadState)
   ; ("Query", "cacheStats", Holds Masc_domain.CanReadState)
-  ; ("Query", "runtimeDefaults", Holds Masc_domain.CanReadState)
   ; ("Query", "runtimeResolved", Holds Masc_domain.CanReadState)
   (* The accounts, their logins and the limits they have used, as
      runtimeAccounts is. *)
@@ -8036,65 +8035,6 @@ let dashboard_cache_stats_typ =
           ~items:(fun (s : cache_stats_snapshot) -> s.entry_details)
       ]
 
-(* ------------------------------------------------------------------------- *)
-(* Runtime defaults                                                          *)
-(* ------------------------------------------------------------------------- *)
-
-type runtime_default_entry = {
-  rde_id : string;
-  rde_provider : string;
-  rde_model : string;
-  rde_max_context : int;
-  rde_is_default : bool;
-  rde_supports_image_input : bool;
-  rde_supports_image_output : bool;
-}
-
-type runtime_defaults_snapshot = {
-  rd_generated_at : string;
-  rd_config_path : string option;
-  rd_default_runtime_id : string option;
-  rd_default_model : string option;
-  rd_default_max_context : int option;
-  rd_runtimes : runtime_default_entry list;
-  rd_media : Runtime_schema.media_overrides;
-}
-
-(* Reads the immutable loaded-state snapshot directly; raising accessors such
-   as [Runtime.get_default_runtime_id] are avoided so uninitialized state
-   surfaces as [None] / [[]]. *)
-let load_runtime_defaults_snapshot () : runtime_defaults_snapshot =
-  let snapshot = Runtime.dashboard_runtime_defaults_snapshot () in
-  let default = snapshot.Runtime.default_runtime in
-  let entry (rt : Runtime_instance.t) : runtime_default_entry =
-    let media_caps = Runtime_instance.effective_media_capabilities rt in
-    {
-      rde_id = rt.id;
-      rde_provider = rt.provider.Runtime_schema.display_name;
-      rde_model = rt.model.Runtime_schema.api_name;
-      rde_max_context = Runtime_instance.max_context_of_runtime rt;
-      rde_is_default = rt.binding.Runtime_schema.is_default;
-      rde_supports_image_input =
-        Llm_provider.Capabilities.supports_image_input_of_media media_caps;
-      rde_supports_image_output =
-        Llm_provider.Capabilities.supports_image_output_of_media media_caps;
-    }
-  in
-  {
-    rd_generated_at = Masc_domain.now_iso ();
-    rd_config_path = snapshot.Runtime.config_path;
-    rd_default_runtime_id =
-      Option.map (fun (rt : Runtime_instance.t) -> rt.id) default;
-    rd_default_model =
-      Option.map
-        (fun (rt : Runtime_instance.t) -> rt.model.Runtime_schema.api_name)
-        default;
-    rd_default_max_context =
-      Option.map Runtime_instance.max_context_of_runtime default;
-    rd_runtimes = List.map entry snapshot.Runtime.runtimes;
-    rd_media = snapshot.Runtime.media;
-  }
-
 let runtime_media_overrides_typ =
   Schema.obj "RuntimeMediaOverrides"
     ~fields:
@@ -8108,43 +8048,6 @@ let runtime_media_overrides_typ =
           ~args:Arg.[]
           ~resolve:(fun _ (m : Runtime_schema.media_overrides) ->
             m.image_generator)
-      ]
-
-let runtime_default_entry_typ =
-  Schema.obj "RuntimeDefaultEntry"
-    ~fields:
-      (* Not [id]: Relay keys a store record by any [id] it reads, and a
-         runtime name is not a global [Node] id. *)
-      [ Schema.field "runtimeId"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (e : runtime_default_entry) -> e.rde_id)
-      ; Schema.field "provider"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (e : runtime_default_entry) -> e.rde_provider)
-      ; Schema.field "model"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (e : runtime_default_entry) -> e.rde_model)
-      ; Schema.field "maxContext"
-          ~typ:(Schema.non_null Schema.int)
-          ~args:Arg.[]
-          ~resolve:(fun _ (e : runtime_default_entry) -> e.rde_max_context)
-      ; Schema.field "isDefault"
-          ~typ:(Schema.non_null Schema.bool)
-          ~args:Arg.[]
-          ~resolve:(fun _ (e : runtime_default_entry) -> e.rde_is_default)
-      ; Schema.field "supportsImageInput"
-          ~typ:(Schema.non_null Schema.bool)
-          ~args:Arg.[]
-          ~resolve:(fun _ (e : runtime_default_entry) ->
-            e.rde_supports_image_input)
-      ; Schema.field "supportsImageOutput"
-          ~typ:(Schema.non_null Schema.bool)
-          ~args:Arg.[]
-          ~resolve:(fun _ (e : runtime_default_entry) ->
-            e.rde_supports_image_output)
       ]
 
 let preset_manifest_typ =
@@ -10684,43 +10587,6 @@ let keeper_metrics_typ =
           ~typ:(Schema.non_null Schema.int)
           ~args:Arg.[]
           ~resolve:(fun _ (m : keeper_metrics) -> m.metrics.skipped_rows)
-      ]
-
-let runtime_defaults_snapshot_typ =
-  Schema.obj "RuntimeDefaultsSnapshot"
-    ~fields:
-      [ Schema.field "generatedAt"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (s : runtime_defaults_snapshot) -> s.rd_generated_at)
-      ; Schema.field "configPath"
-          ~typ:Schema.string
-          ~args:Arg.[]
-          ~resolve:(fun _ (s : runtime_defaults_snapshot) -> s.rd_config_path)
-      ; Schema.field "defaultRuntimeId"
-          ~typ:Schema.string
-          ~args:Arg.[]
-          ~resolve:(fun _ (s : runtime_defaults_snapshot) ->
-            s.rd_default_runtime_id)
-      ; Schema.field "defaultModel"
-          ~typ:Schema.string
-          ~args:Arg.[]
-          ~resolve:(fun _ (s : runtime_defaults_snapshot) -> s.rd_default_model)
-      ; Schema.field "defaultMaxContext"
-          ~typ:Schema.int
-          ~args:Arg.[]
-          ~resolve:(fun _ (s : runtime_defaults_snapshot) ->
-            s.rd_default_max_context)
-      ; Schema.field "runtimes"
-          ~typ:
-            (Schema.non_null
-               (Schema.list (Schema.non_null runtime_default_entry_typ)))
-          ~args:Arg.[]
-          ~resolve:(fun _ (s : runtime_defaults_snapshot) -> s.rd_runtimes)
-      ; Schema.field "media"
-          ~typ:(Schema.non_null runtime_media_overrides_typ)
-          ~args:Arg.[]
-          ~resolve:(fun _ (s : runtime_defaults_snapshot) -> s.rd_media)
       ]
 
 (* ------------------------------------------------------------------------- *)
@@ -13533,61 +13399,12 @@ let harness_calibration_stats_typ =
             c.hcs_unreadable_record_count)
       ]
 
-(* The runtime setup inventory the TUI Setup screen offers: the integrations a
-   runtime can be connected to and the account each official client is signed
-   in to. Both come from the typed rows the HTTP projection is built from, so
-   the two cannot disagree on a row. *)
-let setup_support_name = function
-  | Runtime_wizard_inventory.Existing_binding -> "EXISTING_BINDING"
-  | Runtime_wizard_inventory.New_connection -> "NEW_CONNECTION"
-  | Runtime_wizard_inventory.Unsupported -> "UNSUPPORTED"
-
-let setup_support_typ =
-  Schema.enum "SetupSupport"
-    ~values:
-      (List.map
-         (fun v -> Schema.enum_value (setup_support_name v) ~value:v)
-         Runtime_wizard_inventory.
-           [ Existing_binding; New_connection; Unsupported ])
-
-let setup_integration_origin_name = function
-  | Runtime_wizard_inventory.Runtime_config -> "RUNTIME_CONFIG"
-  | Runtime_wizard_inventory.Agent_core_catalog -> "AGENT_CORE_CATALOG"
-  | Runtime_wizard_inventory.Masc_integration -> "MASC_INTEGRATION"
-
-let setup_integration_origin_typ =
-  Schema.enum "SetupIntegrationOrigin"
-    ~values:
-      (List.map
-         (fun v ->
-           Schema.enum_value (setup_integration_origin_name v) ~value:v)
-         Runtime_wizard_inventory.
-           [ Runtime_config; Agent_core_catalog; Masc_integration ])
-
-let setup_credential_kind_name = function
-  | Runtime_wizard_inventory.Credential_env -> "ENV"
-  | Runtime_wizard_inventory.Credential_file -> "FILE"
-  | Runtime_wizard_inventory.Credential_inline -> "INLINE"
-  | Runtime_wizard_inventory.Credential_none -> "NONE"
-
-let setup_credential_kind_typ =
-  Schema.enum "SetupCredentialKind"
-    ~values:
-      (List.map
-         (fun v -> Schema.enum_value (setup_credential_kind_name v) ~value:v)
-         Runtime_wizard_inventory.
-           [ Credential_env; Credential_file; Credential_inline;
-             Credential_none ])
-
-let setup_host_login_typ =
-  let name = function
-    | Runtime_wizard_inventory.Add_account -> "ADD_ACCOUNT"
-    | Sign_in -> "SIGN_IN"
-    | Unavailable -> "UNAVAILABLE"
-  in
-  Schema.enum "SetupHostLogin"
-    ~values:(List.map (fun v -> Schema.enum_value (name v) ~value:v)
-      Runtime_wizard_inventory.all_of_host_login)
+(* Whose login each runtime runs on: the lists that name a Keeper's runtime
+   put the email of the account beside it. *)
+type setup_integration = {
+  setup_integration_id : string;
+  setup_runtime_ids : string list;
+}
 
 let setup_integration_typ =
   Schema.obj "SetupIntegration"
@@ -13595,68 +13412,12 @@ let setup_integration_typ =
       [ Schema.field "id"
           ~typ:(Schema.non_null Schema.string)
           ~args:Arg.[]
-          ~resolve:(fun _ (r : Runtime_wizard_inventory.integration) -> r.id)
-      ; Schema.field "displayName"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (r : Runtime_wizard_inventory.integration) ->
-            r.display_name)
-      ; Schema.field "protocol"
-          ~typ:Schema.string
-          ~args:Arg.[]
-          ~resolve:(fun _ (r : Runtime_wizard_inventory.integration) ->
-            r.protocol)
-      ; Schema.field "origin"
-          ~typ:(Schema.non_null setup_integration_origin_typ)
-          ~args:Arg.[]
-          ~resolve:(fun _ (r : Runtime_wizard_inventory.integration) ->
-            r.origin)
-      ; Schema.field "setupSupport"
-          ~typ:(Schema.non_null setup_support_typ)
-          ~args:Arg.[]
-          ~resolve:(fun _ (r : Runtime_wizard_inventory.integration) ->
-            r.setup_support)
-      ; Schema.field "enabled"
-          ~typ:Schema.bool
-          ~args:Arg.[]
-          ~resolve:(fun _ (r : Runtime_wizard_inventory.integration) ->
-            r.enabled)
-      ; Schema.field "credentialKind"
-          ~typ:setup_credential_kind_typ
-          ~args:Arg.[]
-          ~resolve:(fun _ (r : Runtime_wizard_inventory.integration) ->
-            r.credential_kind)
-      ; Schema.field "hostLogin"
-          ~doc:"The sign-in action available to a host operator on this integration."
-          ~typ:(Schema.non_null setup_host_login_typ)
-          ~args:Arg.[]
-          ~resolve:(fun _ (r : Runtime_wizard_inventory.integration) -> r.host_login)
+          ~resolve:(fun _ (r : setup_integration) -> r.setup_integration_id)
       ; Schema.field "configuredRuntimeIds"
           ~typ:
             (Schema.non_null (Schema.list (Schema.non_null Schema.string)))
           ~args:Arg.[]
-          ~resolve:(fun _ (r : Runtime_wizard_inventory.integration) ->
-            r.configured_runtime_ids)
-      ; Schema.field "apiKeyWritable"
-          ~doc:
-            "Whether an API key saved for this row is written into its \
-             runtime.toml credentials: only a declared HTTP provider. The \
-             server refuses a CLI provider, and an undeclared row has no \
-             runtime.toml entry to write into."
-          ~typ:(Schema.non_null Schema.bool)
-          ~args:Arg.[]
-          ~resolve:(fun _ (r : Runtime_wizard_inventory.integration) ->
-            r.api_key_writable)
-      ; Schema.field "httpCatalogModelsAvailable"
-          ~doc:
-            "Whether this row offers curated HTTP API-key catalog models: \
-             an undeclared API-key catalog HTTP provider, or an enabled \
-             declared HTTP provider whose wire kind and request path match \
-             its catalog binding."
-          ~typ:(Schema.non_null Schema.bool)
-          ~args:Arg.[]
-          ~resolve:(fun _ (r : Runtime_wizard_inventory.integration) ->
-            r.http_catalog_models_available)
+          ~resolve:(fun _ (r : setup_integration) -> r.setup_runtime_ids)
       ]
 
 let setup_account_read_typ =
@@ -13727,8 +13488,7 @@ let setup_account_email_typ =
       ]
 
 type setup_inventory_view = {
-  setup_default_runtime_id : string option;
-  setup_integrations : Runtime_wizard_inventory.integration list;
+  setup_integrations : setup_integration list;
   setup_account_emails :
     Runtime_account_email.account Runtime_account_email.observation list;
 }
@@ -13736,12 +13496,7 @@ type setup_inventory_view = {
 let setup_inventory_typ =
   Schema.obj "SetupInventory"
     ~fields:
-      [ Schema.field "defaultRuntimeId"
-          ~typ:Schema.string
-          ~args:Arg.[]
-          ~resolve:(fun _ (v : setup_inventory_view) ->
-            v.setup_default_runtime_id)
-      ; Schema.field "integrations"
+      [ Schema.field "integrations"
           ~typ:
             (Schema.non_null
                (Schema.list (Schema.non_null setup_integration_typ)))
@@ -13754,6 +13509,28 @@ let setup_inventory_typ =
           ~args:Arg.[]
           ~resolve:(fun _ (v : setup_inventory_view) -> v.setup_account_emails)
       ]
+
+let setup_inventory_of_config (config : Runtime_schema.config) =
+  let runtime_ids (provider : Runtime_schema.provider) =
+    List.filter_map
+      (fun (binding : Runtime_schema.binding) ->
+        if String.equal binding.provider_id provider.id
+        then Some (Runtime_schema.binding_key binding)
+        else None)
+      config.bindings
+  in
+  { setup_integrations =
+      List.map
+        (fun (provider : Runtime_schema.provider) ->
+          { setup_integration_id = provider.id
+          ; setup_runtime_ids = runtime_ids provider
+          })
+        config.providers
+  ; setup_account_emails =
+      Runtime_account_email.observe_providers
+        ~read:Runtime_account_email.read_account
+        config.providers
+  }
 
 let harness_health_overview_typ =
   Schema.obj "HarnessHealthOverview"
@@ -16373,18 +16150,6 @@ let execution =
                    Error
                      (Gql_field_error.Failed
                         "Dashboard cache stats reader is not configured")))
-    ; Schema.io_field "runtimeDefaults"
-        ~typ:(Schema.non_null runtime_defaults_snapshot_typ)
-        ~args:Arg.[]
-        ~resolve:(fun info () ->
-          match
-            authorize_entry info.ctx ~parent:"Query" ~field:"runtimeDefaults"
-          with
-          | Error msg -> Error msg
-          | Ok _live ->
-              (* Reads the runtime snapshot held in memory: no file is read,
-                 so this does not go to the I/O pool as its neighbours do. *)
-              Ok (load_runtime_defaults_snapshot ()))
     ; Schema.io_field "runtimeResolved"
         ~typ:(Schema.non_null runtime_resolved_typ)
         ~args:Arg.[]
@@ -17111,17 +16876,7 @@ let execution =
                       Error
                         (Gql_field_error.Failed
                            (Server_runtime_setup_actions.error_message error))
-                  | Ok config ->
-                      Ok
-                        {
-                          setup_default_runtime_id = config.default_runtime_id;
-                          setup_integrations =
-                            Runtime_wizard_inventory.integrations config;
-                          setup_account_emails =
-                            Runtime_account_email.observe_providers
-                              ~read:Runtime_account_email.read_account
-                              config.providers;
-                        }))
+                  | Ok config -> Ok (setup_inventory_of_config config)))
     ; Schema.io_field "harnessHealth"
         ~typ:(Schema.non_null harness_health_snapshot_typ)
         ~args:

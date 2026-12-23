@@ -5,11 +5,6 @@ type pending
 type error = Invalid_secret | Private_storage_unavailable | Provider_not_http | Configuration_rejected | Configuration_changed
 val error_message : error -> string
 
-val accepts_api_key : Runtime_schema.provider -> bool
-(** Whether {!apply_to_provider} writes a key for this declared provider: only
-    an HTTP provider. It refuses a CLI provider, whose client may still read a
-    key file of its own. *)
-
 val save : secret:string -> unit -> (pending, error) result
 val moved_key_path : base_path:string -> provider_id:string -> string option
 (** Where the key of a provider that came from another server is kept here.

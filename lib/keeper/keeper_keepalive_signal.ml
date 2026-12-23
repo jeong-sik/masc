@@ -427,7 +427,7 @@ let interruptible_sleep
            CAS may report [Timeout]; a producer that already consumed the
            sleeper receives [Woken]. *)
         if Atomic.compare_and_set sleeping true false
-        then (notify_cadence_changed (); Timeout)
+        then Timeout
         else Woken
       | None -> Timeout)
     else (

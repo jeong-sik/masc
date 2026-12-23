@@ -127,17 +127,24 @@ let raw_input ~step (event : Sse.external_event) =
 
 (* [parsed] and [hooked] are what [observations] is given: what the server reads
    from the raw events, and the inputs that come without one ([hook_input]).
-   [commits] are the notices a producer commits itself, [raw] the raw events,
-   and [board] whether a Board write is among them. No worker takes that one:
-   its JSON-RPC notification goes to the clients, and the script writes it as
-   the [board] frame. *)
+   [commits] are the notices a producer commits itself, [raw] the raw
+   events. A Board write is in none of them ([writes_board]). *)
 type inputs = {
   parsed : Input.t list;
   hooked : Input.t list;
   commits : string list;
   raw : Sse.external_event list;
-  board : bool;
 }
+
+let board_write = "board_write"
+
+(* No worker of the server takes a Board write as an input. Its JSON-RPC
+   notification goes to the clients, and the script writes it as the [board]
+   frame. *)
+let writes_board step =
+  List.exists
+    (fun cell -> String.equal (field_text cell "kind") board_write)
+    (Json.member "inputs" step |> Json.to_list)
 
 let inputs_of step =
   let id = step_id step in
@@ -159,7 +166,7 @@ let inputs_of step =
       | "direct_commit" ->
           let frame = `Assoc [ "topic", Json.member "topic" cell ] in
           { acc with commits = script_notice ~step:id frame :: acc.commits }
-      | "board_write" -> { acc with board = true }
+      | kind when String.equal kind board_write -> acc
       | other -> failf "%s: no input kind %s" id other)
     (Json.member "inputs" step |> Json.to_list)
-    { parsed = []; hooked = []; commits = []; raw = []; board = false }
+    { parsed = []; hooked = []; commits = []; raw = [] }

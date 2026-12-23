@@ -24,6 +24,7 @@ import tempfile
 import threading
 import time
 
+from fed_program import run_fed
 from inputs import Refusal, fields, require_str
 from models import apple_song_id, directory, identity, slug, spotify_track_uri, video_id
 
@@ -396,11 +397,8 @@ class MediaVault:
         with tempfile.TemporaryDirectory(dir=self.root, prefix=".gen-") as tmp:
             out_dir = Path(tmp)
             try:
-                proc = subprocess.run(
-                    [str(binary), "--output-dir", str(out_dir)],
-                    input=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
-                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=GEN_SUBPROCESS_TIMEOUT, check=False,
-                )
+                proc = run_fed([str(binary), "--output-dir", str(out_dir)],
+                               json.dumps(payload, ensure_ascii=False).encode("utf-8"), timeout=GEN_SUBPROCESS_TIMEOUT)
             except (OSError, subprocess.SubprocessError) as exc:
                 raise Refusal("generator_failed", "Configured media generator failed to run") from exc
             if proc.returncode != 0:

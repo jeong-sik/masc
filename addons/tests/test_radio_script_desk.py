@@ -26,7 +26,7 @@ from models import (PRIVATE_NOTE_MAX, AskState, ControlCommand, FillSource, Live
 from patchbay_signal import event_id, signing_key
 from protocol import stable_id
 import radio_mcp
-from search import TrackSearcher
+from search import TrackSearcher, Videos
 from station_breaks import Rotation, StationBreaks, StationClip
 from store import RadioStore
 from worker import RadioWorker, deliver_signal, pump_signals_once
@@ -5465,9 +5465,9 @@ frequency = "FM 98.7"
 
         async def discover(query, *args, **kw):
             if query == "소나기":
-                return []
-            return [dict(id=tid, artist="음반사", title="다른 표기", seconds=181)
-                    for tid in ("liveTake001", "liveTake002")]
+                return Videos([])
+            return Videos([dict(id=tid, artist="음반사", title="다른 표기", seconds=181)
+                           for tid in ("liveTake001", "liveTake002")])
 
         with patch.object(self.worker.search, "search", side_effect=ordered), \
                 patch.object(self.worker.search, "_fetch_youtube_candidates", side_effect=discover) as probe:
@@ -7079,7 +7079,7 @@ frequency = "FM 98.7"
 
         async def grant(*args, **kwargs):
             self.cfg.write_text(cfg + '\n[[recordings]]\ntracks = ["apple:123456", "ABCDEFGHIJK"]\n')
-            return []
+            return Videos([])
 
         with self.subTest("grant while waiting"), patch.object(
             self.worker.search, "_fetch_youtube_candidates", side_effect=grant,
@@ -7089,7 +7089,7 @@ frequency = "FM 98.7"
         self.cfg.write_text(cfg + '\n[[recordings]]\ntracks = ["apple:123456", "liveTake001"]\n')
         batch = [{"id": "liveTake001", "artist": "소나기", "title": "새벽", "channel": "음반사", "seconds": 181}]
         with self.subTest("grant on save"), patch.object(
-            self.worker.search, "_fetch_youtube_candidates", return_value=batch,
+            self.worker.search, "_fetch_youtube_candidates", return_value=Videos(batch),
         ):
             self.assertEqual(await first_page(2), {"liveTake001": ["youtube"], "apple:123456": ["youtube"]})
 
@@ -7143,7 +7143,7 @@ frequency = "FM 98.7"
 
         async def disable(*args, **kwargs):
             self.cfg.write_text(config)
-            return []
+            return Videos([])
 
         with patch.object(self.worker.search, "_fetch_youtube_candidates", side_effect=disable):
             page = await self.call("host-a", "radio_search", channel="main", query="소나기", limit=1)
@@ -7199,8 +7199,8 @@ frequency = "FM 98.7"
 
         async def discover(*args, **kwargs):
             self.cfg.write_text(cfg)
-            return [{"id": tid, "artist": "소나기", "title": "새벽", "channel": "음반사", "seconds": 185}
-                    for tid in ("liveTake001", "liveTake002")]
+            return Videos([{"id": tid, "artist": "소나기", "title": "새벽", "channel": "음반사", "seconds": 185}
+                           for tid in ("liveTake001", "liveTake002")])
 
         with patch.object(self.worker.search, "_fetch_youtube_candidates", side_effect=discover):
             result = await self.call("host-a", "radio_search", channel="main", query="소나기 - 새벽", limit=1)
@@ -7231,7 +7231,7 @@ frequency = "FM 98.7"
                                            duration=185, now=self.now)
             return ok
 
-        with patch.object(self.worker.search, "_fetch_youtube_candidates", return_value=batch) as discover, \
+        with patch.object(self.worker.search, "_fetch_youtube_candidates", return_value=Videos(batch)) as discover, \
                 patch.object(search, "_audio_available", side_effect=pin):
             page = await self.call("host-a", "radio_search", channel="main", query="소나기 - 새벽", limit=1)
         self.assertTrue(self.store.queued_segments("cinema"))
@@ -7246,7 +7246,7 @@ frequency = "FM 98.7"
                                 artist="소나기", title="새벽", seconds=181)
         batch = [{"id": tid, "artist": "소나기", "title": "새벽", "channel": "음반사", "seconds": 185}
                  for tid in ("ABCDEFGHIJK", "liveTake002", "liveTake003")]
-        with patch.object(self.worker.search, "_fetch_youtube_candidates", return_value=batch):
+        with patch.object(self.worker.search, "_fetch_youtube_candidates", return_value=Videos(batch)):
             result = await self.call("host-a", "radio_search", channel="main", query="소나기 - 새벽", limit=2)
         self.assertEqual([(t["id"], t["auto_sources"]) for t in result["tracks"]],
                          [("ABCDEFGHIJK", ["youtube"]), ("liveTake002", ["youtube"])])
@@ -7263,7 +7263,7 @@ frequency = "FM 98.7"
         async def search_page(tid, title, seconds, limit):
             self.cfg.write_text(cfg + f'\n[[recordings]]\ntracks = ["apple:123456", "{tid}"]\n')
             batch = [{"id": tid, "artist": "소나기", "title": title, "channel": "음반사", "seconds": seconds}]
-            with patch.object(self.worker.search, "_fetch_youtube_candidates", return_value=batch):
+            with patch.object(self.worker.search, "_fetch_youtube_candidates", return_value=Videos(batch)):
                 result = await self.call("host-a", "radio_search", channel="main", query="소나기 - 새벽",
                                          limit=limit)
             return {t["id"]: t["auto_sources"] for t in result["tracks"]}
@@ -7487,7 +7487,7 @@ frequency = "FM 98.7"
             {"id": "ytLabel0001", "artist": "North Quartet", "title": "Last Train (Other)",
              "channel": "The Label", "seconds": 187},
         ]
-        with patch.object(self.worker.search, "_fetch_youtube_candidates", return_value=batch):
+        with patch.object(self.worker.search, "_fetch_youtube_candidates", return_value=Videos(batch)):
             async def first():
                 songs = await self.call("host-a", "radio_search", channel="main",
                                         query="North Quartet - Last Train", limit=1)
@@ -7505,7 +7505,7 @@ frequency = "FM 98.7"
                   "channel": "하늘 - Topic", "seconds": 184},
                  {"id": "ytLabel0001", "artist": "하늘", "title": "먼 바다 (Live)",
                   "channel": "Label", "seconds": 195}]
-        with patch.object(self.worker.search, "_fetch_youtube_candidates", return_value=batch):
+        with patch.object(self.worker.search, "_fetch_youtube_candidates", return_value=Videos(batch)):
             rows = await self.call("host-a", "radio_search", channel="main", query="하늘 - 먼 바다", limit=1)
             self.assertEqual([t["id"] for t in rows["tracks"]], ["ytLabel0001"])
             self.assertIsNone(self.store.get_track("ytArtist001"))
@@ -7528,7 +7528,7 @@ frequency = "FM 98.7"
                   "channel": "North Quartet - Topic", "seconds": 223},
                  {"id": "ytLabel0001", "artist": "North Quartet", "title": "Last Train (Other)",
                   "channel": "Label", "seconds": 214}]
-        with patch.object(self.worker.search, "_fetch_youtube_candidates", return_value=batch):
+        with patch.object(self.worker.search, "_fetch_youtube_candidates", return_value=Videos(batch)):
             rows = await self.call("host-a", "radio_search", channel="main",
                                    query="North Quartet - Last Train (Live)", limit=1)
         self.assertEqual([t["id"] for t in rows["tracks"]], ["ytArtist001"])
@@ -7543,8 +7543,8 @@ frequency = "FM 98.7"
 
         async def fetch(*args, **kwargs):
             self.daily_rotation()
-            return [{"id": "ytArtist001", "artist": "하늘", "title": "먼 바다",
-                     "channel": "하늘 - Topic", "seconds": 184}]
+            return Videos([{"id": "ytArtist001", "artist": "하늘", "title": "먼 바다",
+                            "channel": "하늘 - Topic", "seconds": 184}])
 
         with patch.object(self.worker.search, "_fetch_youtube_candidates", side_effect=fetch):
             rows = await self.call("host-a", "radio_search", channel="main",
@@ -7580,7 +7580,7 @@ frequency = "FM 98.7"
                   "channel": "North Quartet - Topic", "seconds": 223},
                  {"id": "ytLabel0001", "artist": "North Quartet", "title": "Last Train (Live)",
                   "channel": "Label", "seconds": 214}]
-        with patch.object(self.worker.search, "_fetch_youtube_candidates", return_value=batch):
+        with patch.object(self.worker.search, "_fetch_youtube_candidates", return_value=Videos(batch)):
             rows = await self.call("host-a", "radio_search", channel="main",
                                    query="North Quartet - Last Train (Live)", limit=2)
         self.assertEqual([(r["id"], r["recently_played"]) for r in rows["tracks"]],
@@ -7595,7 +7595,8 @@ frequency = "FM 98.7"
             {"id": "ytLabel0001", "title": "아침", "channel": "하늘 - Topic", "duration": 184},
             {"id": self.track["id"], "title": "먼 바다", "channel": "하늘 - Topic", "duration": 182},
         ]
-        with patch("search.asyncio.create_subprocess_exec") as spawn:
+        with patch("search.asyncio.create_subprocess_exec") as spawn, \
+                patch.object(self.worker.search, "_credits", return_value=[("하늘", "아침"), ("하늘", "먼 바다")]):
             spawn.return_value.returncode = 0
             spawn.return_value.communicate.return_value = ("\n".join(map(json.dumps, batch)).encode(), b"")
             songs = await self.call("host-b", "radio_search", query="하늘 - 아침", channel="cinema", limit=1)

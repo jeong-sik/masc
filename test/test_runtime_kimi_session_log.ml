@@ -1090,6 +1090,14 @@ let test_a_kimi_prompt_reads_its_compactions_from_the_session_record () =
              | Error err -> failf "expected quota on the next distinct prompt: %s"
                               (Runtime_acp_client.error_to_string err)
              | Ok _ -> fail "a fresh prompt with its own quota must still fail");
+            (* The host records the text it was sent, U+FFFD for the broken byte. *)
+            (match Runtime_acp_client.prompt client ~session_id:session.session_id
+                     ~blocks:[ Runtime_acp_client.Text_block "weekly \x80" ] () with
+             | Error (Runtime_acp_client.Host_turn_failed
+                 { refusal = Some (Llm_provider.Retry.Signal_hard_quota _); _ }) -> ()
+             | Error err -> failf "expected quota on a prompt with a broken byte: %s"
+                              (Runtime_acp_client.error_to_string err)
+             | Ok _ -> fail "the host's record of a repaired prompt was not found");
             defer_failure ();
             let flush_next = "continue-after-defer unrecorded flush-next" in
             check string "the delayed prompt has no result at its deadline"

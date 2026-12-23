@@ -1,4 +1,5 @@
 import { receiptDocumentSearch } from './connector-message-data'
+import type { TimelinePeriod } from './connector-call-window'
 import { accountNameProblem } from '../../lib/oauth-account'
 import type { TimelineDecision } from './connector-decision-model'
 import { canAccessAdmin, type AuthSession } from '../../core/auth'
@@ -310,7 +311,7 @@ export interface TimelineFilters {
   readonly period?: TimelinePeriod
 }
 
-export interface TimelinePeriod { readonly from: number; readonly until: number }
+export type { TimelinePeriod } from './connector-call-window'
 
 export function newestFirst(a: TimelineRow, b: TimelineRow) {
   if (!a.instant || !b.instant) return Number(!!b.instant) - Number(!!a.instant)

@@ -117,13 +117,32 @@ type page =
             when there is no finished turn to look at. *)
   ; has_more : bool
         (** A finished turn older than [through] exists that the tool-call
-            ledger can still tell about. A turn that closed before the oldest
-            call the ledger holds is past the end of the feed. *)
+            ledger can still tell about. A turn whose entire call window
+            precedes the oldest retained call is past the end of the feed. *)
   ; unread : unread list
   }
 
 val max_first : int
 (** The most turns one page holds. *)
+
+type call_page =
+  { from : float
+  ; until : float
+  ; entries : Yojson.Safe.t list
+  ; truncated : bool
+  }
+
+val read_calls :
+  config:Workspace.config ->
+  keeper_name:string ->
+  turn_ref:Ids.Turn_ref.t ->
+  limit:int ->
+  (call_page option, string) result
+(** The newest [limit] tool calls of this exact finished turn, oldest first.
+    The log sets the bounds. The reference is checked before the limit.
+    [None] means the log has no such finished turn. These are raw ledger
+    entries. Callers must authorize the Keeper and apply the appropriate
+    projection before returning them. *)
 
 val turns_looked_at : int
 (** The most finished turns one page looks at, whether or not they used a

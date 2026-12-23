@@ -813,6 +813,35 @@ let test_structured_json_signals_and_status_optional_ssot () =
    with
    | None -> ()
    | Some _ -> fail "Muse ACP kind=modelError carries no overflow, quota or auth class");
+  (* The same kind over a spent subscription adds [error.quota]. Shape from a
+     live [muse acp] 1.5.1 refusal (2026-12-23). [limitKind] is an open list. *)
+  let muse_quota quota =
+    parse
+      (Printf.sprintf
+         {|{"error":{"kind":"modelError","message":"spent","retryable":false,"quota":%s}}|}
+         quota)
+  in
+  List.iter
+    (fun kind ->
+       match
+         Retry.classify_structured_json
+           (muse_quota (Printf.sprintf {|{"limitKind":%S,"resetsAtMs":1798416000000}|} kind))
+       with
+       | Some
+           (Retry.Signal_hard_quota
+             { message = "spent"; retry_after = None; resets_at = Some 1798416000. }) -> ()
+       | _ -> failf "Muse ACP quota of kind %s must be a hard quota with its reset" kind)
+    [ "tierLimit"; "a kind added later" ];
+  List.iter
+    (fun quota ->
+       match Retry.classify_structured_json (muse_quota quota) with
+       | None -> ()
+       | Some _ -> failf "Muse ACP quota %s does not state a limit and its reset" quota)
+    [ "null"
+    ; {|{"limitKind":"tierLimit"}|}
+    ; {|{"resetsAtMs":1798416000000}|}
+    ; {|{"limitKind":"tierLimit","resetsAtMs":0}|}
+    ];
   (match
      Retry.classify_structured_json
        (parse {|{"error":{"code":429,"status":"RESOURCE_EXHAUSTED","retryAfter":15,"message":"rpm"}}|})
@@ -939,6 +968,7 @@ let test_structured_json_signals_and_status_optional_ssot () =
     ; detail_reasons = []
     ; messages = []
     ; n_ctx = None
+    ; quota_resets_at = None
     }
   in
   check bool "trimmed insufficient_quota recognized" true

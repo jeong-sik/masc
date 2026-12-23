@@ -11,10 +11,10 @@ import sys
 import time
 from pathlib import Path
 
-REPO = Path("/repo/proofs/camera_preview")
+REPO = Path("/repo/proofs/machine_pad")
 OUT = Path(sys.argv[1])
 STAGE = Path("/tmp/stage")
-NAME = "CameraPreviewLaws.v"
+NAME = "MachinePadLaws.v"
 LIMIT = 900.0
 started = time.monotonic()
 
@@ -74,7 +74,7 @@ def compile_all() -> bool:
     failed = 0
     while True:
         began = time.monotonic()
-        done = run("rocq", "compile", "-q", "-w", "+deprecated", "-Q", ".", "MascCameraPreview", NAME)
+        done = run("rocq", "compile", "-q", "-w", "+deprecated", "-Q", ".", "MascMachinePad", NAME)
         if done.returncode == 0:
             say(done.stdout.strip())
             say(f"== compiled in {time.monotonic() - began:.0f}s, {failed} proofs cut")
@@ -121,22 +121,22 @@ def compile_all() -> bool:
 def main() -> int:
     shutil.copytree(REPO, STAGE)
     proved = compile_all()
-    if not (STAGE / "CameraPreviewLaws.vo").exists():
+    if not (STAGE / "MachinePadLaws.vo").exists():
         return 1
-    listed = (STAGE / "Assumptions.v").read_text().split("From MascCameraPreview Require Import Composition.")[0]
+    listed = (STAGE / "Assumptions.v").read_text().split("From MascMachinePad Require Import Composition.")[0]
     (STAGE / "Listed.v").write_text(listed)
-    done = run("rocq", "compile", "-q", "-w", "+deprecated", "-Q", ".", "MascCameraPreview", "Listed.v")
+    done = run("rocq", "compile", "-q", "-w", "+deprecated", "-Q", ".", "MascMachinePad", "Listed.v")
     say(f"== assumptions: exit {done.returncode}, closed {done.stdout.count('Closed under the global context')}")
     if done.returncode or "Axioms:" in done.stdout:
         say((done.stdout + done.stderr)[-3000:])
-    done = run("rocq", "compile", "-q", "-w", "+deprecated", "-Q", ".", "MascCameraPreview", "Extract.v")
+    done = run("rocq", "compile", "-q", "-w", "+deprecated", "-Q", ".", "MascMachinePad", "Extract.v")
     say(f"== extraction: exit {done.returncode}\n{done.stdout[-3000:]}\n{done.stderr[-3000:]}")
     if done.returncode:
         return 1
-    for name in ("camera_preview_laws.ml", "camera_preview_laws.mli"):
+    for name in ("machine_pad_laws.ml", "machine_pad_laws.mli"):
         shutil.copy(STAGE / name, OUT / name)
-    say("== Obj.magic: " + str((STAGE / "camera_preview_laws.ml").read_text().count("Obj.magic")))
-    for name in ("camera_preview_laws.mli", "camera_preview_laws.ml"):
+    say("== Obj.magic: " + str((STAGE / "machine_pad_laws.ml").read_text().count("Obj.magic")))
+    for name in ("machine_pad_laws.mli", "machine_pad_laws.ml"):
         done = run("ocamlopt", "-w", "+4+32+69", "-w", "+33+37", "-warn-error", "+a", "-c", name)
         say(f"== ocamlopt {name}: exit {done.returncode}\n{done.stderr[-4000:]}")
     return 0 if proved else 1

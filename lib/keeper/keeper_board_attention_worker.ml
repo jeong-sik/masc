@@ -620,7 +620,8 @@ let blocked_step ~now ~worker_epoch ~base_path partition reason =
   in
   let* blocked = confirm_blocked_transition ~base_path transition in
   (* The ledger row is the fact; this line says when it was written. An
-     operator counts blocked roots by reason from the ledger (RFC D6). *)
+     operator counts blocked roots by reason from the ledger (RFC D6) until
+     the worker next starts and returns them to [Ready] (RFC R7). *)
   Log.Keeper.error
     ~keeper_name:blocked.keeper_name
     "board_attention_partition_blocked keeper=%s candidate=%s partition=%s reason=%s"

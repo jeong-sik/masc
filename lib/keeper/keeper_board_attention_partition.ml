@@ -1003,6 +1003,22 @@ let settled_receipt_gate ~release_pending_mutual_pin ~base_path ~keeper_name vie
       Drop_unless_open { open_candidates; released_pending_roots }
 ;;
 
+(* The rewrite that returns a Blocked root to Ready drops its reason and time
+   from the ledger, so this line keeps them. *)
+let log_released_blocked_root partition =
+  match partition.state with
+  | Blocked { reason; blocked_at } ->
+    Log.Keeper.warn
+      ~keeper_name:partition.keeper_name
+      "board_attention_partition_released keeper=%s candidate=%s partition=%s blocked_at=%.3f reason=%s"
+      partition.keeper_name
+      partition.candidate_id
+      partition.partition_id
+      blocked_at
+      (Yojson.Safe.to_string (blocked_reason_to_yojson reason))
+  | Ready | Running _ | Completed _ | Failed _ | Settled _ -> ()
+;;
+
 let recover_for_process_start ~now ~base_path ~keeper_name =
   Keeper_board_attention_change.with_attempt ~base_path ~keeper_name
     ~source:Keeper_board_attention_change.Partition (fun mark_attempt ->
@@ -1079,6 +1095,7 @@ let recover_for_process_start ~now ~base_path ~keeper_name =
            with
            | Error error -> Error error
            | Ok cursor ->
+             List.iter log_released_blocked_root view;
              let* compacted = apply_rows (empty_view cursor) latest in
              Atomic.set entry.cached (Some compacted);
              Ok recovered)))

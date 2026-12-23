@@ -1,15 +1,6 @@
 (** Keeper tool calls for the dashboard: the recent-call list, the exact execution
     lookup, the per-tool statistics and one stored result. *)
 
-val tool_call_entries :
-  keeper_name:string ->
-  limit:int ->
-  (Yojson.Safe.t list, Keeper_tool_call_log.index_error) result
-(** Exact per-Keeper indexed tail, in chronological order, with the same tool
-    definition annotations emitted by [/tool-calls]. An index that cannot be
-    read is the [Error], which [/tool-calls] answers as 503
-    [tool_call_store_unavailable]; it is never an empty list. *)
-
 val keeper_tool_call_lookup_response :
   config:Workspace.config ->
   keeper_name:string ->
@@ -50,6 +41,8 @@ val handle_calls_get :
     otherwise the most recent calls ([limit], default 50, from 1 to 200) with the
     freshness of their source. With [from] and [until] (Unix seconds) it answers
     the calls in [[from, until)] instead, newest [limit] kept, and a [window]
-    object saying whether rows were left out. A missing or invalid keeper name, or
+    object saying whether rows were left out. A [turn_ref] alone selects one
+    finished turn, before limiting rows. Its window has [scope = "turn"].
+    A missing or invalid keeper name, or
     a period that is not {!Server_utils.unix_window}, answers 400 and an
     unreadable index 503. *)

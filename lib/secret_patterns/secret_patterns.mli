@@ -76,9 +76,10 @@ val safe_stream_prefix_len : prev_ended_word:bool -> string -> int
     preceding emitted output byte was a word character. *)
 
 type stream_owner =
-  | Sk_token_body  (** [sk-] and Slack token bodies: alnum and [-] *)
-  | Stripe_token_body  (** Stripe key bodies: alnum and [_] *)
-  | Dotted_token_body  (** GitHub and MASC credential bodies: alnum, [_], [-], [.] *)
+  | Sk_token_body  (** [sk-] and Slack token bodies: ASCII alnum and [-] *)
+  | Stripe_token_body  (** Stripe key bodies: ASCII alnum and [_] *)
+  | Dotted_token_body
+      (** GitHub and MASC credential bodies: ASCII alnum, [_], [-], [.] *)
   | Url_userinfo  (** a URL credential's userinfo, up to its last [@] *)
   | Header_value  (** a sensitive header's value, up to the line end *)
 (** The unbounded body a structural pattern continues with. A stream that has

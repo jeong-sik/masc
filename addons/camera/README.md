@@ -120,6 +120,8 @@ Webhook 수신 기록에서 확인합니다. 대시보드의 Lane 결과 행은 
 
 ## 검증
 
+누가 카메라를 켤 수 있는지, 상태를 무엇이라고 부를지, 누구의 요청에 답할지는
+[`proofs/camera_preview`](../../proofs/camera_preview/CameraPreviewLaws.v)에서 증명하고 뽑은 함수가 정합니다.
 `test/test_camera_worker.ml`이 요청 상태, 로컬 페이지의 출처 검사, 서명 전달,
 MCP 포트를 확인합니다. 브라우저 확인은 따로 실행합니다.
 

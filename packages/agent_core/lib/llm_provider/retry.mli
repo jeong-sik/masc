@@ -158,6 +158,7 @@ type error_signals = Provider_wire_boundary.error_signals =
   ; detail_reasons : string list
   ; messages : string list
   ; n_ctx : int option
+  ; quota_resets_at : float option
   }
 
 (** Extract machine-readable {!error_signals} directly from an already-parsed
@@ -223,7 +224,8 @@ val classify_structured_refusal
     backends and non-HTTP official clients (ACP JSON-RPC, CLI JSON envelopes).
     Derived strictly from optional HTTP status evidence and machine-readable
     JSON error fields or exact wire tokens; free-form prose never triggers
-    classification. *)
+    classification. A provider states the end of a spent quota as a wait
+    ([retry_after], seconds) or as a moment ([resets_at], Unix seconds). *)
 type signal_refusal =
   | Signal_context_overflow of
       { message : string
@@ -233,6 +235,7 @@ type signal_refusal =
   | Signal_hard_quota of
       { message : string
       ; retry_after : float option
+      ; resets_at : float option
       }
   | Signal_rate_limited of
       { message : string

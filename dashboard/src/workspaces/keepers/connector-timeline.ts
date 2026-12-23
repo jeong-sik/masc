@@ -89,7 +89,7 @@ function timelineEntry(target?: ConnectorTimelineTarget): { filters: TimelineFil
   switch (target?.kind) {
     case 'service': return { filters: { services: [target.service], keepers: target.keeper ? [target.keeper] : [] } }
     case 'tools': return { filters: { flow: 'tool', keepers: [target.keeper] } }
-    case 'turn': return { filters: { flow: 'tool', keepers: [target.keeper], period: { from: target.from, until: target.until } } }
+    case 'turn': return { filters: { flow: 'tool', keepers: [target.keeper], period: target } }
     case 'task':
     case 'patch':
     case 'webhook': {
@@ -243,6 +243,7 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
       ...('from' in values || 'to' in values ? { recentDays: undefined } : {}),
       // A day or hour pick replaces a summary period: together they could hide every row.
       ...('from' in values || 'to' in values || 'hour' in values ? { period: undefined } : {}),
+      ...(filters.period?.kind === 'turn' && ('keepers' in values || 'flow' in values) ? { period: undefined } : {}),
       ...values,
     }
     // Removing the last chip returns to the saved view. Revealing hidden
@@ -827,7 +828,7 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
             ${filters.hour !== undefined && chip('hour', hourLabel(filters.hour), () => patch({ hour: undefined }))}
             ${filters.tool && chip('tool', tools.get(filters.tool) ?? filters.tool, () => patch({ tool: undefined }))}
             ${hasDates && chip('date', (filters.from || '처음') + ' – ' + (filters.to || '끝'), () => patch({ from: '', to: '' }))}
-            ${filters.period && chip('period', periodLabel(filters.period), () => patch({ period: undefined }))}
+            ${filters.period && chip('period', (filters.period.kind === 'turn' ? '이 턴 ' : '') + periodLabel(filters.period), () => patch({ period: undefined }))}
             ${filters.outcome && chip('outcome', outcomes[filters.outcome], () => patch({ outcome: undefined }))}
             ${target && onResetTarget && html`<button type="button" onClick=${onResetTarget}>내 보기로</button>`}
             <button type="button" className="ct-reset" onClick=${reset}>필터 초기화</button>

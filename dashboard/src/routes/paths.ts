@@ -194,8 +194,8 @@ export const CONNECTOR_VIEW = 'connectors'
  */
 export type ConnectorTimelineTarget =
   | { kind: 'records' }
-  /** One turn's calls: what the Keeper called from `from` until `until`, in Unix seconds. */
-  | { kind: 'turn'; keeper: string; from: number; until: number }
+  /** The reference selects one turn. Its bounds in Unix seconds describe the selection. */
+  | { kind: 'turn'; keeper: string; turnRef: string; from: number; until: number }
   | { kind: 'service'; service: string; keeper?: string }
   | { kind: 'tools'; keeper: string }
   | { kind: 'webhook'; installation: string; binding?: string }
@@ -212,6 +212,7 @@ export function connectorTimelinePath(target?: ConnectorTimelineTarget, personal
       break
     case 'turn':
       params.set(target.kind, target.keeper)
+      params.set('turn_ref', target.turnRef)
       params.set('from', String(target.from))
       params.set('until', String(target.until))
       break
@@ -247,7 +248,7 @@ export function connectorTimelineTarget(query: Readonly<Record<string, string>>)
   if (query.task) return { kind: 'task', id: query.task }
   if (query.tools) return { kind: 'tools', keeper: query.tools }
   if (query.service) return { kind: 'service', service: query.service, keeper: query.keeper }
-  if (query.turn) return { kind: 'turn', keeper: query.turn, from: Number(query.from), until: Number(query.until) }
+  if (query.turn) return { kind: 'turn', keeper: query.turn, turnRef: query.turn_ref ?? '', from: Number(query.from), until: Number(query.until) }
   if (query.mode === 'records') return { kind: 'records' }
   return undefined
 }

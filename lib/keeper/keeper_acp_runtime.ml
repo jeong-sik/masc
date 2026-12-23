@@ -139,9 +139,28 @@ let prefer_handoff_for_start ~planned_fresh_rollover ~force_fresh_retry =
   planned_fresh_rollover || force_fresh_retry
 ;;
 
+(* The wait until the moment a host says a spent quota comes back (Muse Code
+   dates it), [None] once that moment has passed. The route keeps a wait to a
+   day, so the moment itself goes to the attempt's clock, where the account's
+   quota window takes it from, as it does for a Claude Code refusal. *)
+let wait_until_reset ?response_clock resets_at =
+  let module Clock = Keeper_official_client_attempt.Response_clock in
+  let observed_at =
+    match Option.bind response_clock Clock.read with
+    | Some returned_at -> returned_at
+    | None -> Time_compat.now ()
+  in
+  Option.iter
+    (fun clock -> Clock.record ~quota_reset_at:resets_at clock observed_at)
+    response_clock;
+  if Float.compare resets_at observed_at > 0
+  then Some (resets_at -. observed_at)
+  else None
+;;
+
 (* One table for a provider refusal, whether the host answered the request with
    a JSON-RPC error or recorded the failure in its own session record. *)
-let core_error_of_refusal ~detail ~overflow_message ~unclassified = function
+let core_error_of_refusal ?response_clock ~detail ~overflow_message ~unclassified = function
   | Some (Llm_provider.Retry.Signal_context_overflow { limit; _ }) ->
     Agent_core.Error.Api
       (Agent_core.Retry.ContextOverflow { message = overflow_message; limit })
@@ -151,7 +170,12 @@ let core_error_of_refusal ~detail ~overflow_message ~unclassified = function
          { message = detail
          ; reason = Agent_core.Retry.Request_body_refused_by_provider { status = 413 }
          })
-  | Some (Llm_provider.Retry.Signal_hard_quota { retry_after; _ }) ->
+  | Some (Llm_provider.Retry.Signal_hard_quota { retry_after; resets_at; _ }) ->
+    let retry_after =
+      match Option.bind resets_at (wait_until_reset ?response_clock) with
+      | Some _ as wait -> wait
+      | None -> retry_after
+    in
     Agent_core.Error.Provider
       (Llm_provider.Error.HardQuota { provider = "acp"; retry_after; detail })
   | Some (Llm_provider.Retry.Signal_rate_limited { retry_after; _ }) ->
@@ -176,7 +200,7 @@ let host_message_length message =
   Printf.sprintf "message of %d bytes in the server log" (String.length message)
 ;;
 
-let acp_error_to_core_error = function
+let acp_error_to_core_error ?response_clock = function
   | Acp.Invalid_config detail -> config_error ~field:"acp" detail
   | Acp.Login_missing as missing ->
     Agent_core.Error.Provider
@@ -202,6 +226,7 @@ let acp_error_to_core_error = function
         (host_message_length message)
     in
     core_error_of_refusal
+      ?response_clock
       ~detail
       ~overflow_message:
         (Printf.sprintf
@@ -222,6 +247,7 @@ let acp_error_to_core_error = function
         (host_message_length message)
     in
     core_error_of_refusal
+      ?response_clock
       ~detail
       ~overflow_message:detail
       ~unclassified:
@@ -353,7 +379,7 @@ let classify_context_overflow
   else Recovery (Input_rejected Bootstrap_floor_exceeded), before_activity_error
 ;;
 
-let classify_prompt_error ~is_gate_continuation ~activity_observed
+let classify_prompt_error ?response_clock ~is_gate_continuation ~activity_observed
   : _ -> Session_store.failure * Agent_core.Error.t
   = function
   | ( Acp.Rpc_error {refusal=Some (Llm_provider.Retry.Signal_request_body_too_large _); _}
@@ -440,7 +466,7 @@ let classify_prompt_error ~is_gate_continuation ~activity_observed
     | Acp.Process_exited _
     | Acp.Client_closed
     | Acp.Message_over_client_limit _ ) as err ->
-    session_failure_of_acp_error err, acp_error_to_core_error err
+    session_failure_of_acp_error err, acp_error_to_core_error ?response_clock err
 ;;
 
 let should_evict_on_session_setup_error = function
@@ -3184,7 +3210,7 @@ let run_without_lifecycle
       Response.record response_clock (Time_compat.now ());
       if should_evict_on_session_setup_error err then evict_or_close ();
       Claim.fails_as claim (session_failure_of_acp_error err);
-      acp_error_to_core_error err
+      acp_error_to_core_error ~response_clock err
     in
     let close_session_best_effort sid =
       if (Acp.capabilities entry.client).close_session && Acp.is_alive entry.client
@@ -3405,7 +3431,7 @@ let run_without_lifecycle
                     longer the turn's result. Adopt only the returned one. *)
                  Response.record response_clock returned_at;
                  Claim.fails_as claim (session_failure_of_acp_error err);
-                 Error (acp_error_to_core_error err))
+                 Error (acp_error_to_core_error ~response_clock err))
                else (
                  (* Child restarted or prior session gone: open a clean session with
                     bounded hydrated start prompt + system prompt so zero context is lost. *)
@@ -3750,7 +3776,7 @@ let run_without_lifecycle
          | Acp.Client_closed
          | Acp.Message_over_client_limit _ -> ());
         let failure, core_err =
-          classify_prompt_error ~is_gate_continuation ~activity_observed err
+          classify_prompt_error ~response_clock ~is_gate_continuation ~activity_observed err
         in
         Claim.fails_as claim failure;
         Error core_err))
@@ -3767,7 +3793,7 @@ let run_without_lifecycle
        | Some (observed, at) when observed == err -> Response.record response_clock at
        | Some _ | None -> ());
       Claim.fails_as claim (session_failure_of_acp_error err);
-      acp_error_to_core_error err
+      acp_error_to_core_error ~response_clock err
     in
     match Eio_context.get_root_switch_opt () with
     | Some root_sw when Eio_context.root_switch_on_current_domain () ->

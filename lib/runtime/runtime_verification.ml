@@ -526,7 +526,7 @@ let failure_of_codex_turn detail (info : Runtime_codex_app_server.Codex_error_in
 
 (* What an ACP server refused with, where it says so in a form to read. *)
 let failure_of_acp_refusal detail : Llm_provider.Retry.signal_refusal option -> failure = function
-  | Some (Signal_hard_quota { retry_after; message = _ }) ->
+  | Some (Signal_hard_quota { retry_after; resets_at = _; message = _ }) ->
     Quota_exhausted (with_retry_after retry_after detail)
   | Some (Signal_rate_limited { retry_after; message = _ }) ->
     Rate_limited (with_retry_after retry_after detail)

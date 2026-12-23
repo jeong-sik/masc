@@ -81,6 +81,8 @@ type t =
         (** Through [keeper]'s own app, in [host_team]. *)
   ; submit_other : Gw.slack_event -> receipt
         (** Through [other_keeper]'s own app, in [host_team]. *)
+  ; other_approvals : Keeper_tool_approval_registry.t
+        (** The waits reached by [submit_other]. *)
   ; own_app : Gw.slack_event -> receipt  (** Through [keeper]'s own app, in [team]. *)
   ; own_app_thread : Gw.slack_event -> receipt
   ; with_bot : Gw.slack_event -> receipt
@@ -168,6 +170,7 @@ let with_rig ?(on_lookup = fun () -> ()) f =
   let ingress = Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> ()) () in
   let clock = Eio.Stdenv.clock env in
   let base_dir = Env_config_core.base_path () in
+  let other_approvals = Keeper_tool_approval_registry.create () in
   let turns = ref 0 in
   let asked = ref [] in
   let dispatch_for_delivery delivery ~channel ~channel_user_id:_ ~channel_user_name:_
@@ -264,8 +267,9 @@ let with_rig ?(on_lookup = fun () -> ()) f =
           ~dispatch_for_delivery ~clock ~base_dir
     ; submit_other =
         G.For_testing.submit_event ~app:other_app ~context_cache ~team_id:host_team ~deliver:ignore
-          ~user_directory ~post_ephemeral ingress
+          ~approval_registry:other_approvals ~user_directory ~post_ephemeral ingress
           ~dispatch_for_delivery ~clock ~base_dir
+    ; other_approvals
     ; own_app =
         G.For_testing.submit_event ~app:own_app_gateway ~context_cache ~team_id:team ~deliver:mark ~user_directory
           ~post_ephemeral ingress

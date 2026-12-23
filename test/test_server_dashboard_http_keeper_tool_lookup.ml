@@ -222,9 +222,6 @@ let test_ambiguity_and_invalid_query () =
 
 let test_a_period_reads_its_calls () =
   with_workspace (fun _env _sw state config store ->
-    (* The recent list and a period read the process ledger, not a handle. *)
-    Keeper_tool_call_log.init ~base_path:config.Workspace.base_path ();
-    Fun.protect ~finally:Keeper_tool_call_log.reset_for_testing @@ fun () ->
     List.iter (fun (keeper, id, ts) -> append store (row ~keeper ~execution_id:id ~ts ~output:id))
       [ "editor", "before", 4.; "editor", "start", 5.; "editor", "inside", 7.
       ; "peer", "peer", 7.; "editor", "end", 10. ];
@@ -255,7 +252,35 @@ let test_a_period_reads_its_calls () =
       let status, body = read query in
       Alcotest.(check int) query 400 status;
       Alcotest.(check string) query "invalid_activity_window" (body |> member "code" |> to_string))
-      [ "from=5"; "until=10"; "from=10&until=5"; "from=-1&until=5"; "from=a&until=5" ])
+      [ "from=5"; "until=10"; "from=10&until=5"; "from=-1&until=5"; "from=a&until=5"
+      ; "turn_ref=oops"; "turn_ref=t%231&turn_ref=t%232"; "turn_ref=t%231&from=5&until=10" ];
+    Alcotest.(check int) "do not mix turn and execution" 400
+      (fst (read "turn_ref=t%231&execution_id=inside"));
+    Alcotest.(check int) "missing turn does not fall through to recent calls" 404
+      (fst (read "turn_ref=missing%231")))
+
+let calls_at_closing config store keeper =
+  let trace_id = "trace-a" in
+  ignore (Masc_test_deps.write_closed_turn_log ~keepers_dir:(Workspace.keepers_runtime_dir config)
+    ~keeper_name:keeper ~trace_id [ 1 ]);
+  let call trace turn id =
+    let fields = row ~keeper ~execution_id:id ~ts:1.5 ~output:id |> to_assoc in
+    append store (`Assoc (("trace_id", `String trace) :: ("keeper_turn_id", `Int turn) :: fields))
+  in
+  call trace_id 1 "wanted";
+  call trace_id 2 "next";
+  call "trace-b" 1 "recreated"
+
+let test_a_turn_keeps_its_own_calls () =
+  with_workspace (fun _env _sw state config store ->
+    calls_at_closing config store "editor";
+    let status, body = get state "/api/v1/keepers/editor/tool-calls?limit=1&turn_ref=trace-a%231" in
+    Alcotest.(check int) "one finished turn" 200 status;
+    let window = member "window" body in
+    Alcotest.(check string) "turn selection confirmed" "turn" (window |> member "scope" |> to_string);
+    Alcotest.(check bool) "no matching rows left out" false (window |> member "truncated" |> to_bool);
+    Alcotest.(check (list string)) "filter before limiting" [ "wanted" ]
+      (member "entries" body |> to_list |> List.map (fun entry -> member "execution_id" entry |> to_string)))
 
 let test_store_failure_is_unavailable () =
   with_workspace (fun _env _sw state _config store ->
@@ -290,11 +315,21 @@ let test_raw_io_routes_require_admin () =
         Server_auth.publish_server_state state;
         let router = Server_routes_http_routes_dashboard.add_routes
           ~sw ~clock:(Eio.Stdenv.clock env) (Http_server_eio.Router.create ()) in
+        let personal = Server_routes_http_routes_lane_webhooks.add_routes (Http_server_eio.Router.create ()) in
+        let mine keeper =
+          get ~router:personal ~headers:(Masc_test_rbac_fixture.worker_headers fx) state
+            ("/api/v1/external-activity/mine/calls?keeper=" ^ keeper ^ "&turn_ref=trace-a%231&limit=1")
+        in
+        calls_at_closing config store "worker-editor";
+        Alcotest.(check int) "scope is checked before looking for a turn" 403 (fst (mine "editor"));
+        let status, summary = mine "worker-editor" in
+        Alcotest.(check int) "owner gets a turn summary" 200 status;
+        Alcotest.(check bool) "neighbouring calls do not truncate a summary" false
+          (summary |> member "window" |> member "truncated" |> to_bool);
+        Alcotest.(check (list (list string))) "only summary fields"
+          [ [ "duration_ms"; "outcome"; "task_id"; "tool"; "ts" ] ]
+          (member "entries" summary |> to_list |> List.map (fun entry -> List.sort String.compare (keys entry)));
         let secret = "operator-only retained Read or Shell output" in
-        (* Exact lookup opens the supplied ledger directly; the ordinary tail
-           reads the startup-initialized log store. Point both at this fixture. *)
-        Keeper_tool_call_log.init ~base_path:config.base_path ();
-        Eio.Switch.on_release sw Keeper_tool_call_log.reset_for_testing;
         append store (row ~keeper:"editor" ~execution_id:"protected"
           ~ts:(Unix.gettimeofday ()) ~output:secret);
         List.iter (fun path ->
@@ -416,6 +451,7 @@ let () =
       ; Alcotest.test_case "batch keeps old exact rows and ambiguity" `Quick test_batch_uses_exact_index_and_keeps_ambiguity
       ; Alcotest.test_case "ambiguity and invalid query are rejected" `Quick test_ambiguity_and_invalid_query
       ; Alcotest.test_case "a period reads its calls" `Quick test_a_period_reads_its_calls
+      ; Alcotest.test_case "a turn keeps its own calls" `Quick test_a_turn_keeps_its_own_calls
       ; Alcotest.test_case "storage failure remains unavailable" `Quick test_store_failure_is_unavailable
       ; Alcotest.test_case "raw I/O requires an Admin token" `Quick test_raw_io_routes_require_admin
       ; Alcotest.test_case "the chat history body is encoded on the CPU executor" `Quick

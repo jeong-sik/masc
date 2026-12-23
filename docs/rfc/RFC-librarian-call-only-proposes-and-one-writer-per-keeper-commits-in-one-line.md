@@ -696,13 +696,13 @@ type slot_outcome = Slot_answered | Unanswered of unanswered
 
 | 갈래 | HTTP (Agent-Core) | CLI |
 |---|---|---|
-| `Refused (Sized Input_too_large)` | `Context_window_exceeded`, `Capacity_input_rejected`, 오류 봉투의 `Context_overflow`, 413 | Claude 와 Codex 의 `Context_window_exceeded` 가운데 생성이 시작되지 않은 것 |
+| `Refused (Sized Input_too_large)` | `Context_window_exceeded`, `Capacity_input_rejected`, 오류 봉투의 `Context_overflow`, 413 | Claude 와 Codex 의 `Context_window_exceeded` 가운데 생성이 시작되지 않은 것, ACP host 가 돌리지 않은 요청에 타입으로 알린 넘침, ACP host 가 넘겨준 413, masc 가 보내기 전에 잰 크기(`Message_over_client_limit`) |
 | `Refused (Sized Output_over_reserve)` | `Output_limit_reached` | – |
-| `Refused (Sized Window_reached)` | 창에서 멈춘 응답(새 생성자) | Claude 와 Codex 의 `Context_window_exceeded` 가운데 생성이 시작된 것 |
+| `Refused (Sized Window_reached)` | 창에서 멈춘 응답(새 생성자) | Claude 와 Codex 의 `Context_window_exceeded` 가운데 생성이 시작된 것, ACP host 가 돌린 턴에 타입으로 알린 넘침 |
 | `Refused Unsized` | `Invalid_request`(400, 422), stop reason 이 `Refusal` 이나 `ContentFilter` | Codex 가 타입으로 알린 요청 거절(`Bad_request`, `Cyber_policy`, `Misalignment_policy_violation`) |
 | `Silent Not_called` | 걷기의 정렬이 잡고 있다(`Held`), `Seats_full`, 방문이 없다 | `Held`(걷기의 정렬이 잡고 있다), 계정 자리가 꽉 차 뒤 slot 이 먼저 받음(`Cli_seats_full`), Antigravity 의 `Spawn_capacity_busy`, 방문이 없다 |
-| `Silent Unavailable` | slot 이나 runtime 을 선언대로 쓸 수 없다. 계약, 준비, 인증, 결제(402), 측정 불가, 어느 갈래에도 들지 않은 status | 모르는 runtime, official client 아님, 계정이 자리를 발행하지 않음(`Cli_unservable`), client 를 띄우지 못함(`Setup_failure`, 설정 오류, 로그인 없음) |
-| `Silent Busy` | rate limit, 과부하, 서버 오류, quota | `refused_for_binding_rest` |
+| `Silent Unavailable` | slot 이나 runtime 을 선언대로 쓸 수 없다. 계약, 준비, 인증, 결제(402), 측정 불가, 어느 갈래에도 들지 않은 status | 모르는 runtime, official client 아님, 계정이 자리를 발행하지 않음(`Cli_unservable`), client 를 띄우지 못함(`Setup_failure`, 설정 오류, 로그인 없음), ACP host 가 타입으로 알린 인증 거절 |
+| `Silent Busy` | rate limit, 과부하, 서버 오류, quota | `refused_for_binding_rest`, ACP host 가 타입으로 알린 quota·rate limit·서버 장애 |
 | `Silent Lost` | 네트워크, 연결, 본문 시한, 본문을 못 받음, provider 가 끊음, 원인을 타입으로 알 수 없는 provider 오류 | 원인을 타입으로 알 수 없는 실행 실패 |
 | `Silent (Unusable _)` | 본문이 왔는데 쓸 수 없다. JSON 아님, schema 어김, 되돌려 적기 틀림, 비었거나 잘림, 받은 본문이 masc 의 읽기 경계를 넘음(`Response_body_too_large`) | JSON 아님, schema 어김, 답 없이 끝난 턴(`Missing_reply`) |
 
@@ -716,7 +716,9 @@ type slot_outcome = Slot_answered | Unanswered of unanswered
 - `Unsized` 는 크기를 말하지 않은 거절이다. HTTP 400 과 422, 모델이 내용을 거절한 stop reason, Codex 의 타입 있는 요청 거절이 여기다. provider 가 받은 요청을 두고 한 판정이라 거절이다. 크기 사실이라고 부르지 않고, 크기 사실이 필요한 곳에 쓰지 않는다.
 - 선언이나 probe 로 알아낸 경계를 넘는 입력(`Capacity_input_rejected`)은 `Input_too_large` 다. 보내기 전에 token 수와 견준 것이다.
 - CLI 의 창 넘침은 client 가 준 타입 있는 칸으로 가른다. Claude 는 tool 을 쓰지 않았고 응답을 내지 않았을 때만 `Input_too_large` 다. Codex 는 tool 을 쓰지 않았을 때다. 그 밖은 `Window_reached` 다. 생성을 쓴 것을 「생성하지 않았다」로 읽지 않으려는 것이다. HTTP 의 둘째 변경과 같은 이유다.
-- Antigravity 와 Muse 는 판정을 타입으로 알리지 않는다. 그 client 의 실패는 모두 말 없음이다. 그래서 그 client 에서는 너무 큰 질문이 폭을 줄이지 못한다.
+- ACP host 의 오류는 타입 있는 칸만 읽는다(`Runtime_acp_client` 가 `Retry.signal_refusal` 로 푼다). 넘침은 host 가 요청을 돌리지 않았다고 JSON-RPC code 로 알렸을 때만 `Input_too_large` 다. 돌린 턴의 오류는 답이 시작됐는지 말하지 않으므로 `Window_reached` 다.
+- Muse Code 1.5.1 은 한 메시지 한도(10,485,760바이트)를 넘은 질문을 그렇게 거절한다(code `-32602`, `data` 의 `kind` 가 `inputTooLarge`). 모델의 창을 넘은 질문은 2026-12-23 에 글로만 알렸다. 그때는 말 없음이고, 크기를 타입으로 알리는 다른 slot 이 불려야 폭이 줄어든다.
+- Antigravity 가 거절을 타입으로 알리는지는 재지 않았다. 한 메시지 한도는 masc 가 보내기 전에 잰다.
 - Claude CLI 는 실패한 턴에 HTTP status 를 실어 준다. 분류는 그것을 읽지 않는다. 읽으면 HTTP 의 status 분류가 CLI 경로에 하나 더 생긴다. 그래서 Claude CLI 의 400 은 말 없음이고 폭을 줄이지 않는다.
 - quota 를 타입으로 알리는 provider(429, 402)는 말 없음이다. 폭을 줄이지 않는다. quota 를 맨 400 으로 알리는 provider 는 `Refused Unsized` 가 되어 폭을 줄인다. 그 slot 은 이유를 다르게 말한 것이다. 값은 §7.7 에 있다.
 - 본문 시한은 `Silent Lost` 다. POST 하나에 부분 본문이 없으면 느린 provider 와 긴 답을 가를 수 없다.

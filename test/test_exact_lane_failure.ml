@@ -87,6 +87,23 @@ let test_cli_failures () =
     (F.cli_failure (Masc.Keeper_lane_cli_oneshot.Unknown_runtime { runtime_id = "r" }));
   check failure "text that is not JSON cannot be used" F.Output_unusable
     (F.cli_failure (Masc.Keeper_lane_cli_oneshot.Invalid_json_output { runtime_id = "r"; detail = "d" }));
+  let acp cause =
+    F.cli_failure
+      (Masc.Keeper_lane_cli_oneshot.Execution_failed
+         { runtime_id = "r"; cause = Masc.Fusion_official_client.Acp_failure cause })
+  in
+  let refused ~code data =
+    acp (Runtime_acp_client.rpc_error ~method_name:"session/prompt" ~code ~message:"" ~data)
+  in
+  (* What Muse Code 1.5.1 answers a prompt over its frame limit. *)
+  check failure "an overflow an ACP host types refuses the input" (F.Input_refused F.Context_overflow)
+    (refused ~code:(-32602) (Some (`Assoc [ "kind", `String "inputTooLarge" ])));
+  check failure "an HTTP 413 an ACP host passes on refuses the body" (F.Input_refused F.Request_body)
+    (refused ~code:413 None);
+  check failure "an HTTP 401 an ACP host passes on refuses the credentials" F.Auth_refused
+    (refused ~code:401 None);
+  check failure "an HTTP 429 an ACP host passes on may pass later" F.Transient (refused ~code:429 None);
+  check failure "an ACP error with no typed cause may pass later" F.Transient (refused ~code:(-32603) None);
   check failure "no reply cannot be used" F.Output_unusable
     (F.cli_failure
        (Masc.Keeper_lane_cli_oneshot.Execution_failed { runtime_id = "r"; cause = Masc.Fusion_official_client.Missing_reply }))

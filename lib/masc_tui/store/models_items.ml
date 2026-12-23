@@ -61,7 +61,7 @@ let answer_of (listings : listings) (account : account) =
   | Some (Asked | Not_answered _) | None -> []
 
 (* What two accounts say of one model, as far as both let a call go: either of them
-   can be the one that answers. What only one of them says holds. *)
+   can be the one that answers. *)
 let both (one : Wire_model_listing.model) (other : Wire_model_listing.model) :
     Wire_model_listing.model =
   let able one other =
@@ -69,9 +69,6 @@ let both (one : Wire_model_listing.model) (other : Wire_model_listing.model) :
     | Some false, _ | _, Some false -> Some false
     | Some true, Some true -> Some true
     | None, (Some true | None) | Some true, None -> None
-  in
-  let says_how (model : Wire_model_listing.model) =
-    Option.is_some model.efforts || model.thinking_switch
   in
   {
     model = one.model;
@@ -85,13 +82,8 @@ let both (one : Wire_model_listing.model) (other : Wire_model_listing.model) :
       (match one.efforts, other.efforts with
       | Some ones, Some others ->
           Some (List.filter (fun effort -> List.mem effort others) ones)
-      | (Some _ as said), None | None, said -> said);
-    (* One that says nothing of it does not say that there is no switch. *)
-    thinking_switch =
-      (match says_how one, says_how other with
-      | true, true -> one.thinking_switch && other.thinking_switch
-      | true, false -> one.thinking_switch
-      | false, (true | false) -> other.thinking_switch);
+      | Some _, None | None, (Some _ | None) -> None);
+    thinking_switch = one.thinking_switch && other.thinking_switch;
   }
 
 (* Each model once, in the place where it was said first. *)
@@ -117,6 +109,16 @@ let is_named model (it : Wire_model_listing.model) = String.equal it.model model
 
 let said_of listings line =
   List.find_opt (is_named (model_of line)) (said listings (service_of line))
+
+let says_efforts (model : Wire_model_listing.model) =
+  Option.is_some model.efforts || model.thinking_switch
+
+let some_account_says_efforts listings = function
+  | Offered _ | Written _ -> false
+  | Listed { service; model } ->
+      List.exists
+        (fun it -> is_named model.model it && says_efforts it)
+        (List.concat_map (answer_of listings) service.accounts)
 
 let found_on listings = function
   | Offered _ | Written _ -> []

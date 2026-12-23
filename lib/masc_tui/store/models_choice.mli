@@ -91,14 +91,18 @@ val manner : t -> line -> manner option
 val keeps_manner : t -> line -> spec -> bool
 (** Whether it is what the step asks for now. *)
 
-val nobody_says : line -> bool
-(** Whether neither the catalog nor the server says how hard the model can
-    think. An official client judges that for itself. *)
+type unsaid =
+  | By_nobody  (** Neither the catalog nor a server says it. *)
+  | Not_by_every_account  (** A step can call one that does not. *)
+
+val unsaid_efforts : t -> line -> unsaid option
+(** Why it is open how hard the model can think. An official client judges that for
+    itself. *)
 
 val efforts_to_state : Wire_models.t -> t -> line -> effort list option
 (** What a person says with the choice: that the model takes every effort that
-    was offered. [None] when no effort goes out with the line, and where somebody
-    says which ones it takes. *)
+    was offered. [None] when no effort goes out with the line, and where it is said
+    which ones it takes. *)
 
 val said_of_images : line -> bool option
 (** Whether the model reads them, as far as anybody says. *)

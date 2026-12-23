@@ -3,7 +3,7 @@ rfc: "image-endpoints-come-from-the-catalog"
 title: "이미지 생성 endpoint 는 카탈로그가 정한다 (xAI Grok Imagine 추가)"
 status: Accepted
 created: 2026-11-30
-updated: 2026-12-23
+updated: 2026-12-21
 author: claude
 supersedes: []
 superseded_by: null
@@ -134,7 +134,7 @@ sibling_targets(rt):
 | `https://api.z.ai/api/coding/paas/v4` | `/images/generations` | `/api/coding/paas/v4/images/generations` |
 
 - 모델은 provider 행의 `default_model` 하나다. 행마다 sibling 하나가 된다. Gemini 의 두 sibling 은 행 둘로 지킨다(D3 `gemini-imagen`).
-- Vertex 로 붙인 Gemini 계정은 base URL 이 지역마다 다르다. 같은 origin 의 카탈로그 행이 없으니 sibling 이 생기지 않는다. 그런 운영자는 `[runtime.media] image_generator` 에 그림을 그릴 모델의 칸을 적는다. 2026-12-21 운영 설정에 Vertex 계정은 없다.
+- Vertex 로 붙인 Gemini runtime 은 base URL 이 지역마다 다르다. 같은 origin 의 카탈로그 행이 없으니 sibling 이 생기지 않는다. 그런 운영자는 이미지 모델 runtime 을 직접 선언하고 `[runtime.media] image_generator` 로 고른다. 2026-12-21 운영 설정에 Vertex runtime 은 없다.
 - `default_model` 행이 `task = image_generation` 이 아니거나 `image_output` 이 없으면 그 행은 sibling 을 만들지 않는다. 조용히 다른 값으로 채우지 않는다.
 - host 가 같은 이미지 provider 행이 둘 이상이면 선언 순서대로 모두 후보가 된다. 지금 카탈로그에는 host 마다 하나다.
 - `api.openai.com` 아래의 `openai-speech` 처럼 이미지 모델이 없는 행은 조건에서 빠진다.
@@ -239,7 +239,7 @@ default_model = "gpt-image-2.6-sunburst"
 | Z.AI(`open.bigmodel.cn`) | `glm-image`, `Zai_images_v4` (코드) | D3 의 `zai-image-cn` 행으로 같다 |
 | Gemini(`generativelanguage.googleapis.com`) | `gemini-3.1-flash-image` in-turn, `imagen-4.0-generate-001` predict (코드) | 같다. `gemini-image`·`gemini-imagen` 두 행에서 나온다 |
 | Glm `Provider_kind`(`api.z.ai`) | `glm-image` (코드) | 같다. `zai-image` 행에서 나온다 |
-| Vertex 로 붙인 Gemini | Gemini sibling 둘(코드, 실제 응답은 확인 안 함) | sibling 없음. `[runtime.media] image_generator` 에 칸을 적는다 |
+| Vertex 로 붙인 Gemini | Gemini sibling 둘(코드, 실제 응답은 확인 안 함) | sibling 없음. 이미지 runtime 을 직접 선언한다 |
 | host 가 다른 프록시(`my-openai-proxy.internal`) | sibling 없음 | 같다 |
 | 카탈로그와 host만 같고 scheme 또는 포트가 다른 endpoint | host로 sibling 후보 선택 | catalog와 HTTPS origin이 같을 때만 후보로 제공(§9 결정 4) |
 | 별도 지역 endpoint(`us.api.x.ai`) | xAI sibling 없음 | 해당 origin을 선언한 카탈로그 행이 있어야 제공 |

@@ -286,14 +286,25 @@ let named ~ko ~en names =
   [ Say.make ~ko:(Printf.sprintf "%s: %s." ko names) ~en:(Printf.sprintf "%s: %s." en names) ]
 
 (* Why there is no order to see though the Keepers have models. *)
-let old_ways =
+let old_ways (settings : Wire_models.t) =
+  let they_go_on =
+    match Models_rows.halt settings with
+    | None ->
+        [
+          Say.make ~ko:"Keeper는 지금 쓰는 모델을 그대로 씁니다."
+            ~en:"Your Keepers go on with the models they use now.";
+        ]
+    (* Nobody answers, and the top of the screen says so. *)
+    | Some (Not_read_yet | Not_accepted _) -> []
+  in
   [
-    Say.make
-      ~ko:
-        "설정 파일에 모델이 옛 방식으로 적혀 있어 여기에 순서로 나오지 않습니다. Keeper는 지금 쓰는 모델을 그대로 씁니다."
-      ~en:
-        "The settings file gives the models the old way, so they are not shown here as \
-         orders. Your Keepers go on with the models they use now.";
+    Say.concat ~sep:" "
+      (Say.make
+         ~ko:"설정 파일에 모델이 옛 방식으로 적혀 있어 여기에 순서로 나오지 않습니다."
+         ~en:
+           "The settings file gives the models the old way, so they are not shown here as \
+            orders."
+      :: they_go_on);
     Say.make
       ~ko:
         "화면에서 고치려면 n 으로 새 순서를 만들고, w 로 Keeper를 그 순서로 옮기세요. 지금 쓰는 모델은 runtime.toml 에 적혀 있습니다."

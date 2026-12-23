@@ -113,29 +113,35 @@ let test_where_a_model_was_found () =
 
 (* {1 How hard a model reasons} *)
 
-let test_what_one_account_says_of_efforts () =
-  let both says one other expected =
+(* The server goes by the same rule. *)
+let test_what_two_accounts_say_of_efforts () =
+  let both says one other expected unsaid =
     let holds what said =
-      match line (heard add said) with
+      let choice = heard add said in
+      let line = line choice in
+      (match line with
       | Listed { model = { efforts; thinking_switch; _ }; _ } ->
           Alcotest.(check bool) (says ^ what) true ((efforts, thinking_switch) = expected)
-      | Offered _ | Written _ -> Alcotest.fail "nobody but the accounts knows it"
+      | Offered _ | Written _ -> Alcotest.fail "nobody but the accounts knows it");
+      Alcotest.(check bool) (says ^ what ^ ", for a reason") true
+        (Models_choice.unsaid_efforts choice line = unsaid)
     in
     holds "" [ (home, one); (team, other) ];
     holds ", in any order" [ (home, other); (team, one) ]
   in
   let nothing = listed () in
-  both "what one says stays when the other says nothing"
+  let open_ = (None, false) in
+  let not_by_every = Some Models_choice.Not_by_every_account in
+  both "efforts only one of them says are open"
     (listed ~efforts:[ Effort_low; Effort_high ] ())
-    nothing
-    (Some [ Effort_low; Effort_high ], false);
-  both "so does that there is nothing to choose" (listed ~efforts:[] ()) nothing
-    (Some [], false);
-  both "and that it has a switch" (listed ~thinking_switch:true ()) nothing (None, true);
-  both "a switch only one has is not there for both"
+    nothing open_ not_by_every;
+  both "so is a switch" (listed ~thinking_switch:true ()) nothing open_ not_by_every;
+  both "and what neither says" nothing nothing open_ (Some Models_choice.By_nobody);
+  both "what both say is what a step can ask for"
     (listed ~efforts:[ Effort_low ] ~thinking_switch:true ())
     (listed ~efforts:[ Effort_low; Effort_high ] ())
     (Some [ Effort_low ], false)
+    None
 
 (* {1 When every step of an order fails} *)
 
@@ -200,7 +206,7 @@ let () =
       ( "beside a choice",
         [
           case "where a model was found" test_where_a_model_was_found;
-          case "how hard it reasons" test_what_one_account_says_of_efforts;
+          case "how hard it reasons" test_what_two_accounts_say_of_efforts;
         ] );
       ("of a turn", [ case "where it goes last" test_where_a_turn_goes_last ]);
       ("of an account", [ case "what goes with it" test_what_goes_with_an_account ]);

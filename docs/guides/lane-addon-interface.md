@@ -17,8 +17,8 @@ contributions, capabilities and outputs independently.
 
 Category is navigation metadata. It grants no capability, execution, credential,
 Required-service exemption or permission to switch a service Off. Browser engines
-and transports remain details of a browser service; the models that answer a
-named output are set for that output alone. They are not sibling package roles.
+and transports remain details of a browser service; exact-output model routes
+remain bindings of individual named outputs. They are not sibling package roles.
 
 Catalog and preview responses contain the current manifest's optional category.
 Inspect's `configuration.declarations[].ui_category` describes the last valid
@@ -57,7 +57,7 @@ retained record through its `addon_id`, and a re-attach selects the new worker.
 A declaration that is absent shows an address-missing notice instead of silently
 opening the first instance. A category is still display metadata only: the menu
 grants nothing, and authority, attach/detach and live state remain on the
-Add-ons tab. The Models screen (accounts, orders and the models of each job)
+Add-ons tab. The Runtime → Model Lanes subtab (model failover and Exact Output)
 is distinct from these Add-on entries.
 
 The installation that holds the active Music Studio Lane also opens the studio

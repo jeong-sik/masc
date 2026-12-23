@@ -30,7 +30,7 @@ MASC가 명시적으로 **하지 않는 것**:
 |----------|------|
 | Production multi-tenant SaaS | 단일 머신, localhost-trust 모델. 인증/격리/과금 미구현. |
 | 범용 오케스트레이션 프레임워크 (Temporal/Airflow 대체) | 대상은 AI 에이전트 협업에 한정. DAG 스케줄링, 재시도 정책, 워커 풀 관리는 범위 밖. |
-| 모델 추론 서버 | LLM 호출은 `runtime.toml`에 적은 계정으로 외부 서비스(OpenAI, Anthropic, Google, GLM, Kimi, Ollama, llama-server)나 공식 클라이언트(Claude Code, Codex, ACP)에 위임. HTTP 호출은 `packages/agent_core`가 맡는다. 자체 GPU 추론 없음. |
+| 모델 추론 서버 | LLM 호출은 `runtime.toml`과 `packages/agent_core`를 통해 외부 프로바이더(OpenAI, Anthropic, Google/Antigravity, GLM, Kimi, Ollama, llama-server) 및 공식 클라이언트 레인(Claude Code, Codex, Antigravity, ACP)으로 위임. 자체 GPU 추론 없음. |
 | agent core Agent SDK 대체 | MASC는 `packages/agent_core`에 의존한다. Agent 실행 루프(run, checkpoint, context reduction)는 `agent_core` 책임. MASC는 workspace collaboration 및 Keeper 제품 계층. |
 | 범용 채팅/메시징 시스템 | Broadcast와 Board는 에이전트 간 조율 목적. 사람 간 커뮤니케이션 도구가 아님. |
 
@@ -79,7 +79,7 @@ MASC가 명시적으로 **하지 않는 것**:
 | SQLite | sqlite3 | 로컬 경량 저장 (일부 모듈). |
 | Protocol | MCP JSON-RPC | `tools/call`, `tools/list` over SSE + POST (`/mcp`, `/mcp/operator`, `/mcp/managed`, `/mcp/play`). |
 | AI | `agent_core` (`packages/agent_core`) | Finite `Agent.run`, typed providers, tools, resource-bound wave scheduler, reasoning, multimodal values. |
-| Inference | 계정과 순서 (`lib/runtime_model/`, `lib/runtime/`) | `runtime.toml`의 순서에 적힌 서비스와 모델을 차례로 부른다([모델 안내서](../guides/models.md)). 한도를 다 쓴 계정은 다른 계정 뒤로 보낸다(#43375). |
+| Inference | Multi-Provider Runtime (`lib/runtime_model/`, `lib/runtime/`) | `runtime.toml`에 선언된 HTTP API 바인딩 및 공식 CLI 레인(Claude Code, Codex, Antigravity, ACP) 순서대로 failover; 할당량 소진 프로바이더는 후보 순서 뒤로 감우선순위화(#43375). |
 | Build | dune 3.13+ | `dune-project` 기반. opam package: `masc`. |
 | Coverage | bisect_ppx | `BISECT_FILE` 환경변수 필수. |
 | Dashboard | React + HTM + Vite | TypeScript SPA. `dashboard/` 소스, `assets/dashboard/` 빌드 산출물. |
@@ -97,7 +97,7 @@ MASC는 최상위 public library(`masc`)와 `lib/` 아래의 도메인별 내부
 | `lib/server/` | MCP server, HTTP/1.1 & HTTP/2 transport, SSE, REST 라우트 |
 | `lib/dashboard/` | Dashboard 투영, API payload 조립 |
 | `lib/workspace/` | Workspace 상태, Task/Backlog 생명주기, 검증 스토어, 단일 루트 `.masc/` 파일시스템 |
-| `lib/runtime/`, `lib/runtime_model/` | `runtime.toml` 파서, 계정·순서·모델, 내부 작업이 부를 모델(exact-output)의 등록부 |
+| `lib/runtime/`, `lib/runtime_model/` | `runtime.toml` 파서, 프로바이더·레인 바인딩, exact-output 레인 레지스트리 |
 | `lib/board/`, `lib/board_types/` | Board 게시물·댓글·투표·SubBoard·첨부 |
 | `lib/goal/`, `lib/candle*/` | Goal phase 상태 기계, 측정값, Candle 원장 및 정산 |
 | `lib/lane_addon/`, `lib/msx_lane/`, `lib/dos_lane/`, `lib/browser_lane/` | Lane Add-on 호스트, MSX/DOS 공유 머신 레인, Browser 레인 |
@@ -120,7 +120,7 @@ MASC는 최상위 public library(`masc`)와 `lib/` 아래의 도메인별 내부
 | `masc_exec_shim` | `masc-exec-shim` | `bin/masc_exec_shim.ml` | Keeper 명령 실행 격리 심(shim). |
 | `masc_exec_ssh_bootstrap` | `masc-exec-ssh-bootstrap` | `bin/masc_exec_ssh_bootstrap.ml` | `remote_ssh` 샌드박스 부트스트랩 헬퍼. |
 | `keeper_capability_probe_cli` | `masc-keeper-capability-probe` | `bin/keeper_capability_probe_cli.ml` | Keeper 런타임 역량 프로브. |
-| `masc_lane_cli_probe` | `masc-lane-cli-probe` | `bin/masc_lane_cli_probe.ml` | 공식 클라이언트 가용성 프로브. |
+| `masc_lane_cli_probe` | `masc-lane-cli-probe` | `bin/masc_lane_cli_probe.ml` | 공식 CLI 레인 가용성 프로브. |
 | `deployment_preflight_helper` | `masc-deployment-preflight-helper` | `bin/deployment_preflight_helper.ml` | 배포 사전 점검 헬퍼. |
 | `masc_acp_probe` | `masc-acp-probe` | `bin/masc_acp_probe.ml` | ACP v1 runtime(Antigravity·Kimi Code·Mistral Vibe·Muse Code·Grok Build)에 실제 세션을 열어 확인하는 프로브. |
 | `masc_msx_addon_worker` | `masc-msx-addon-worker` | `bin/masc_msx_addon_worker.ml` | MSX 공유 머신 Add-on worker. |
@@ -175,8 +175,8 @@ MASC의 현재 canonical front door는 3가지다.
 |---------|----------|----------|------|------|
 | `agent_core` (`packages/agent_core`) | In-process (OCaml library) | Function call | Finite `Agent.run`, typed providers, tools, reasoning, multimodal values | MASC는 Keeper lifecycle과 durable product operation을 소유한다. |
 | Cloudflare Tunnel | `[transport] http_base_url` 의 호스트 | HTTPS | 원격 dashboard 접근 | origin 은 8935 HTTP/1.1 이 기본이고 `http2Origin` 으로 8938 HTTP/2 가 된다(`docs/guides/https-and-http2.md`). |
-| Local LLM Runtime (`ollama`, `llama-server`) | configured local endpoint | OpenAI-compatible / Ollama API | 로컬 LLM 추론 | `runtime.toml` `[providers.<계정>]`. |
-| Cloud LLM Services & Official Clients | OpenAI, Anthropic, Google/Antigravity, GLM (Z.AI), Kimi, Ollama Cloud | HTTPS / 공식 클라이언트 프로세스 | Keeper turn, Fusion, Verifier/Judge/Librarian 추론 | HTTP 계정은 `[providers.<계정>.credentials]`, 공식 클라이언트 계정(`claude-code`, `codex-app-server`, `acp`)은 그 클라이언트의 로그인. |
+| Local LLM Runtime (`ollama`, `llama-server`) | configured local endpoint | OpenAI-compatible / Ollama API | 로컬 LLM 추론 및 Standalone exact-output 레인 | `runtime.toml` `[providers.*]` 바인딩. |
+| Cloud LLM Providers & Official CLI Lanes | OpenAI, Anthropic, Google/Antigravity, GLM (Z.AI), Kimi, Ollama Cloud | HTTPS / Official CLI subprocess | Keeper turn, Fusion, Verifier/Judge/Librarian 추론 | `[providers.<id>.credentials]` 및 공식 CLI 레인(`claude_code`, `codex_cli`, `antigravity`, `acp`). |
 
 ## 9. Invariants (System-Level)
 

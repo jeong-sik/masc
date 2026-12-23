@@ -108,7 +108,7 @@ let lines view =
       let lines says =
         T.wrap ~width:(view.width - margin - 1) (Say.resolve view.lang says) |> List.map line
       in
-      [ List.concat_map lines Models_about.old_ways ]
+      [ List.concat_map lines (Models_about.old_ways settings) ]
     else
       [
         [

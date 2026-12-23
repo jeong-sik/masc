@@ -66,5 +66,9 @@ val said_of : listings -> line -> Wire_model_listing.model option
     knows it. A step can call any of them, so where they differ it is the smallest
     size, and what all of them can do. *)
 
+val some_account_says_efforts : listings -> line -> bool
+(** Whether the server of any account says how hard the model can think. {!said_of}
+    holds that only where all of them do, as the server does. *)
+
 val found_on : listings -> line -> string list
 (** The accounts whose server has a model that the catalog does not know. *)

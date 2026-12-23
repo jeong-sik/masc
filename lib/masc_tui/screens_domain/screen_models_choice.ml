@@ -194,16 +194,21 @@ let reach ?(first = []) view choice line =
   warns @ List.map (fun words -> T.line [ T.gap margin; T.text Soft words ]) others
 
 (* Said where the effort is chosen. *)
-let about_efforts line =
-  if Models_choice.nobody_says line then
+let about_efforts choice line =
+  let it_is_sent ~ko ~en =
     [
-      Say.make
-        ~ko:"이 서버는 이 모델의 추론 강도를 알려 주지 않습니다. 고른 값을 그대로 보냅니다."
-        ~en:
-          "This server does not say which efforts the model takes. The one you choose is sent as \
-           it is.";
+      Say.make ~ko:(ko ^ " 고른 값을 그대로 보냅니다.")
+        ~en:(en ^ " The one you choose is sent as it is.");
     ]
-  else []
+  in
+  match Models_choice.unsaid_efforts choice line with
+  | None -> []
+  | Some By_nobody ->
+      it_is_sent ~ko:"이 서버는 이 모델의 추론 강도를 알려 주지 않습니다."
+        ~en:"This server does not say which efforts the model takes."
+  | Some Not_by_every_account ->
+      it_is_sent ~ko:"이 모델의 추론 강도를 모르는 계정이 있습니다."
+        ~en:"Not every account knows which efforts this model takes."
 
 (* Said where the model has to read images and nobody says whether it does. *)
 let about_images view choice line =
@@ -363,7 +368,7 @@ let window view (choice : Models_choice.t) : Window.t =
               [
                 manners view choice line; accounts view choice line; values view choice line;
                 reach
-                  ~first:(about_images view choice line @ about_efforts line)
+                  ~first:(about_images view choice line @ about_efforts choice line)
                   view choice line;
               ]
       in

@@ -122,7 +122,7 @@ Keeper 가 질문을 하거나 승인을 기다리면, 지금은 두 곳에 알�
 - 이 파일을 지우면 다음에 새 키를 만든다. 옛 키로 만든 구독은 모두 지운다(§3.2).
 - 서명은 `Mirage_crypto_ec.P256.Dsa` 로 직접 한다. JWS 서명 값은 `r` 과 `s` 를 이은 64바이트다.
 - JWT 는 push service origin 마다 만들어 두고 쓴다. `exp` 는 12시간 뒤다. 남은 시간이 1시간 아래면 새로 만든다. Apple 의 「한 시간에 한 번보다 자주 만들지 말라」를 지킨다.
-- `sub` 는 고정값 `https://github.com/jeong-sik/masc` 다. 운영자가 고를 값이 아니라서 설정 키로 두지 않는다(`docs/spec/14-configuration.md:43-44`).
+- `sub` 는 고정값 `https://github.com/jeong-sik/masc` 다. 운영자가 고를 값이 아니라서 설정 키로 두지 않는다(`docs/spec/14-configuration.md:44-45`).
   - 장점: Apple 의 「URL 이나 `mailto:`」를 늘 지킨다. `localhost` 대시보드에서도 같다.
   - 단점: push service 가 문제를 알릴 곳이 운영자가 아니라 프로젝트다.
 

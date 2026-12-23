@@ -227,7 +227,7 @@ let bindings (store : Models_store.t) (settings : Wire_models.t) (row : Models_r
           (open_model settings (Add (In_job job)));
       ]
 
-let another_line = pair "↑↓" ~ko:"줄 고르기" ~en:"Choose" []
+let another_line = pair "↑↓" ~ko:"고르기" ~en:"Choose" []
 
 let nothing_chosen =
   let letters =

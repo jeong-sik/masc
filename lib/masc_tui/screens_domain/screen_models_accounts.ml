@@ -196,7 +196,7 @@ let lines view =
   let logins = login_width view ~labels ~bars services in
   let of_service = service_lines view ~labels ~logins ~bars in
   let head =
-    title view ~ko:"계정" ~en:"Accounts"
+    title view ~ko:"함께 쓰는 모델 계정" ~en:"Shared model accounts"
       ~about:
         (match List.filter Models_rows.takes_turns services with
          | [] -> []

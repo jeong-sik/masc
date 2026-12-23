@@ -3,7 +3,7 @@ rfc: "operator-quota-under-accounts"
 title: "운영자 계정 한도는 설치 모드가 아니라 계정 주인으로 가른다"
 status: Draft
 created: 2026-12-03
-updated: 2026-12-23
+updated: 2026-12-03
 author: vincent
 related: ["a-restarted-server-reads-the-stored-usage-reports", "#53911", "#56432", "#56523", "#56530"]
 ---
@@ -172,13 +172,13 @@ Quotas 줄 이름은 `account:1`~`account:31` 이다(`server_dashboard_runtime_r
 
 - admin 이 `@` 를 열면 두 묶음이 보인다. 「내 계정」은 지금의 provider-accounts 다. 「운영자 계정」은 §4.2 route 와 setup inventory 다.
 - 운영자 계정 줄에서 Enter 를 누르면 자세히 보기가 열린다. 한도 window, `source`, 이 계정을 쓰는 runtime 과 Keeper, credential 상태, 로그인 email 과 plan 이 나온다.
-- 추가·변경은 이미 있는 admin Setup route 를, 빼기는 「모델」 화면의 저장 route 를 쓴다. 새 쓰기 route 는 만들지 않는다.
+- 추가·변경·삭제는 이미 있는 admin Setup route 를 쓴다. 새 쓰기 route 는 만들지 않는다.
 
 | 할 일 | route | 하는 일 |
 |---|---|---|
 | API key 추가·교체 | `POST /api/v1/setup/credential` | key 를 사용자 설정 디렉터리의 `credentials/` 에 0700 으로 쓰고, runtime.toml provider 가 그 파일을 가리키게 한다(`Runtime_setup_credentials`). |
 | 로그인 계정 추가 | `POST /api/v1/setup/host-accounts/login` | provider 로그인 흐름을 시작한다. |
-| 빼기 | `POST /api/v1/runtime/models` 의 `disconnect_account` | 지울 내용을 먼저 보여 주고, 확인을 받은 뒤 runtime.toml 에서 지운다. |
+| 삭제 | `POST /api/v1/setup/accounts/removal` → `POST /api/v1/setup/accounts/remove` | 지울 내용을 먼저 보여 주고, 확인을 받은 뒤 runtime.toml 에서 지운다. |
 
 - 쓰기는 모두 `runtime_config_write` audit 에 남는다. 운영 값은 TOML 에 둔다는 원칙을 따른다.
 - key 파일은 `.masc/accounts/` 밖에 둔다(결정 12-03). `Runtime_setup_credentials` 가 쓰는 자리가 이미 밖이다.

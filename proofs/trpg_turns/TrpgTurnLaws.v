@@ -977,7 +977,7 @@ Proof.
   - exists (shut t). split; [reflexivity | exact (undone_is_sound _ G Dn)].
 Qed.
 
-Lemma has_no_operator : forall t, existsb operators (party t) = false ->
+Lemma has_no_operator : forall t : table seat decision, existsb operators (party t) = false ->
   forall m, In m (party t) -> operators m = false.
 Proof.
   intros t X m I. destruct (operators m) eqn:O; [| reflexivity]. exfalso.

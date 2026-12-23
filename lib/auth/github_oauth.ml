@@ -50,19 +50,6 @@ let error_to_string = function
 
 let too_long = "the answer is too long"
 
-let json_members body =
-  match Yojson.Safe.from_string body with
-  | exception Yojson.Json_error _ -> None
-  | `Assoc members -> Some members
-  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> None
-;;
-
-let string_member name members =
-  match List.assoc_opt name members with
-  | Some (`String value) -> Some value
-  | Some (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `Assoc _ | `List _) | None -> None
-;;
-
 let access_token ~(post : Login_transport.post) client ~code (taken : unit Oidc_login_transaction.taken) =
   let body =
     Login_transport.form
@@ -79,10 +66,12 @@ let access_token ~(post : Login_transport.post) client ~code (taken : unit Oidc_
   | Error detail -> Error (Token_unavailable detail)
   | Ok { body; _ } when String.length body > Login_transport.max_answer_bytes -> Error (Token_unavailable too_long)
   | Ok { status; body; _ } ->
-    let members = json_members body in
-    (match Option.bind members (string_member "access_token") with
+    let string_member name =
+      Option.bind (Login_transport.json_object body) (fun answer -> Json_util.get_string answer name)
+    in
+    (match string_member "access_token" with
      | Some token when status = http_ok && not (String.equal token "") -> Ok token
-     | Some _ | None -> Error (Token_refused { status; error = Option.bind members (string_member "error") }))
+     | Some _ | None -> Error (Token_refused { status; error = string_member "error" }))
 ;;
 
 let user_identity ~(get : Login_transport.get) token =
@@ -98,7 +87,7 @@ let user_identity ~(get : Login_transport.get) token =
   | Ok { status; _ } when status <> http_ok -> Error (User_unavailable (Printf.sprintf "HTTP %d" status))
   | Ok { body; _ } when String.length body > Login_transport.max_answer_bytes -> Error (User_unavailable too_long)
   | Ok { body; _ } ->
-    (match Option.bind (json_members body) (List.assoc_opt "id") with
+    (match Option.bind (Login_transport.json_object body) (Json_util.assoc_member_opt "id") with
      | Some (`Int user_id) ->
        Authz_external_identity.github ~user_id |> Result.map_error (fun error -> Identity_refused error)
      | Some (`Null | `Bool _ | `Intlit _ | `Float _ | `String _ | `Assoc _ | `List _) | None ->

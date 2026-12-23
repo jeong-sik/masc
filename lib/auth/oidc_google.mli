@@ -35,11 +35,7 @@ val discovery_url : string
 
 type error =
   | Payload_not_an_object
-  | Issuer_not_google  (** [iss] is missing, not a string, or another value. *)
-  | Audience_is_a_list
-  | Audience_not_this_client
-      (** [aud] is missing, not a string, or another client ID. *)
-  | Nonce_differs  (** [nonce] is missing, not a string, or another value. *)
+  | Claim_refused of Oidc_claims.error  (** [iss], [aud], or [nonce], in this order. *)
   | Subject_not_a_string  (** [sub] is missing or not a string. *)
   | Subject_invalid of Authz_external_identity.error
 

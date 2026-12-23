@@ -21,10 +21,10 @@ let without name = function
 
 let error_name : G.error -> string = function
   | G.Payload_not_an_object -> "not an object"
-  | G.Issuer_not_google -> "issuer"
-  | G.Audience_is_a_list -> "audience list"
-  | G.Audience_not_this_client -> "audience"
-  | G.Nonce_differs -> "nonce"
+  | G.Claim_refused Oidc_claims.Issuer_differs -> "issuer"
+  | G.Claim_refused Oidc_claims.Audience_is_a_list -> "audience list"
+  | G.Claim_refused Oidc_claims.Audience_not_this_client -> "audience"
+  | G.Claim_refused Oidc_claims.Nonce_differs -> "nonce"
   | G.Subject_not_a_string -> "sub missing"
   | G.Subject_invalid Identity.Google_sub_empty -> "sub empty"
   | G.Subject_invalid Identity.Google_sub_too_long -> "sub too long"
@@ -108,10 +108,10 @@ let errors_are_told_apart () =
     List.map
       G.error_to_string
       [ G.Payload_not_an_object
-      ; G.Issuer_not_google
-      ; G.Audience_is_a_list
-      ; G.Audience_not_this_client
-      ; G.Nonce_differs
+      ; G.Claim_refused Oidc_claims.Issuer_differs
+      ; G.Claim_refused Oidc_claims.Audience_is_a_list
+      ; G.Claim_refused Oidc_claims.Audience_not_this_client
+      ; G.Claim_refused Oidc_claims.Nonce_differs
       ; G.Subject_not_a_string
       ; G.Subject_invalid Identity.Google_sub_empty
       ]

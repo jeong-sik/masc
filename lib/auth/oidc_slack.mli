@@ -56,10 +56,7 @@ val slack_user_id : verified_identity -> Authz_types.Slack_user_id.t
 type error =
   | Signature_refused of Oidc_id_token_signature.error
   | Payload_not_an_object
-  | Issuer_not_slack  (** [iss] is missing, not a string, or another value. *)
-  | Audience_is_a_list
-  | Audience_not_this_client  (** [aud] is missing, not a string, or another client ID. *)
-  | Nonce_differs  (** [nonce] is missing, not a string, or another value. *)
+  | Claim_refused of Oidc_claims.error  (** [iss], [aud], or [nonce], in this order. *)
   | Team_id_missing  (** [https://slack.com/team_id] is missing or not a string. *)
   | Team_id_invalid of Authz_id.error
   | User_id_missing  (** [https://slack.com/user_id] is missing or not a string. *)

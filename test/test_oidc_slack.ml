@@ -64,10 +64,10 @@ let identity_label = function
   | Error (Oidc_slack.Signature_refused error) ->
     "signature: " ^ Oidc_id_token_signature.error_to_string error
   | Error Oidc_slack.Payload_not_an_object -> "not an object"
-  | Error Oidc_slack.Issuer_not_slack -> "not slack"
-  | Error Oidc_slack.Audience_is_a_list -> "audience list"
-  | Error Oidc_slack.Audience_not_this_client -> "another client"
-  | Error Oidc_slack.Nonce_differs -> "nonce differs"
+  | Error (Oidc_slack.Claim_refused Oidc_claims.Issuer_differs) -> "not slack"
+  | Error (Oidc_slack.Claim_refused Oidc_claims.Audience_is_a_list) -> "audience list"
+  | Error (Oidc_slack.Claim_refused Oidc_claims.Audience_not_this_client) -> "another client"
+  | Error (Oidc_slack.Claim_refused Oidc_claims.Nonce_differs) -> "nonce differs"
   | Error Oidc_slack.Team_id_missing -> "no team"
   | Error (Oidc_slack.Team_id_invalid (_ : Authz_id.error)) -> "team invalid"
   | Error Oidc_slack.User_id_missing -> "no user"

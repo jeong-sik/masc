@@ -58,7 +58,6 @@ val string_field : ?default:string -> string -> Yojson.Safe.t -> string
 
 (** {1 Misc helpers} *)
 
-val take : int -> 'a list -> 'a list
 val latest_iso_timestamp : string option list -> string option
 val compact_text : ?max_len:int -> string -> string
 

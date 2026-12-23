@@ -536,13 +536,6 @@ let compare_schedule_attention_item left right =
   | cmp -> cmp
 ;;
 
-let take n values =
-  let rec loop acc remaining = function
-    | [] -> List.rev acc
-    | _ when remaining <= 0 -> List.rev acc
-    | item :: rest -> loop (item :: acc) (remaining - 1) rest
-  in
-  loop [] n values
 ;;
 
 let next_active_schedule_due_at ~now schedules =
@@ -610,7 +603,7 @@ let read_scheduled_automation_observation
     ; items =
         due_items
         |> List.sort compare_schedule_attention_item
-        |> take scheduled_automation_item_limit
+        |> List.take scheduled_automation_item_limit
     }
   with
   | Eio.Cancel.Cancelled _ as e -> raise e

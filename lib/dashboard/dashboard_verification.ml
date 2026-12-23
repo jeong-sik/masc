@@ -5,8 +5,6 @@
 
 module P = Verification_requests_page
 
-let take = List.take
-
 let fd_pressure_fields () = Keeper_fd_pressure.projection_fields ()
 
 
@@ -51,7 +49,7 @@ let page_to_json (page : P.page) : Yojson.Safe.t =
            every page of every response -- which is the payload this projection
            grew an offset to bound. *)
       ; ( "awaiting_unresolved"
-        , `List (List.map (fun id -> `String id) (take page.limit unresolved)) )
+        , `List (List.map (fun id -> `String id) (List.take page.limit unresolved)) )
       ]
   in
   `Assoc

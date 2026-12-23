@@ -138,7 +138,7 @@ let scan_signal_page ~exclude_automation ~offset ~limit fetch : signal_page =
         (not exhausted) && kept_len < needed && scan_limit >= effective_cap
       in
       {
-        sp_paged = kept |> Server_utils.drop offset |> Server_utils.take limit;
+        sp_paged = kept |> List.drop offset |> List.take limit;
         sp_filtered_out_count = max 0 (raw_len - kept_len);
         sp_has_more = kept_len > offset + limit;
         sp_signal_scan_truncated;
@@ -210,7 +210,7 @@ let read_succession_chains ~reader =
   in
   let scope, source =
     if List.length chain_posts > chain_scan_cap then
-      (Chain_scope_bounded, Server_utils.take chain_scan_cap chain_posts)
+      (Chain_scope_bounded, List.take chain_scan_cap chain_posts)
     else (Chain_scope_full, chain_posts)
   in
   (scope, compute_succession_chains source)
@@ -1487,8 +1487,8 @@ let make_bundle ~authorize =
                       let fetched_len = List.length posts in
                       let has_more = fetched_len > offset + limit in
                       ( posts
-                        |> Server_utils.drop offset
-                        |> Server_utils.take limit
+                        |> List.drop offset
+                        |> List.take limit
                       , has_more
                       , (if has_more then None else Some fetched_len)
                       , 0

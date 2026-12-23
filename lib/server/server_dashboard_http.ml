@@ -129,7 +129,7 @@ let dashboard_board_payload
           let posts = fetch ~exclude_system ~exclude_automation (base_fetch + 1) in
           let fetched_len = List.length posts in
           let has_more = fetched_len > offset + limit in
-          ( posts |> drop offset |> take limit
+          ( posts |> List.drop offset |> List.take limit
           , has_more
           , (if has_more then `Null else `Int fetched_len)
           , 0

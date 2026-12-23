@@ -4,7 +4,6 @@
 
 open Server_dashboard_runtime_declaration_projection
 
-let take = Server_dashboard_http_runtime_info_json.take
 type dashboard_runtime_probe_cache_entry =
   { probe : Runtime_probe_view.probe
   ; refreshed_at : float
@@ -652,7 +651,7 @@ let runtime_diagnostics_json () =
               ; "message", `String entry.message
               ])
       | None -> None)
-    |> take 8
+    |> List.take 8
   in
   let count kind =
     List.fold_left

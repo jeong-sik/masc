@@ -262,15 +262,11 @@ let block_has_payload block =
 
 let max_input_trace_pieces = 32
 
-let rec take count = function
-  | _ when count <= 0 -> []
-  | [] -> []
-  | item :: rest -> item :: take (count - 1) rest
 ;;
 
 let record_input_piece piece block =
   { block with
-    input_pieces_rev = take max_input_trace_pieces (piece :: block.input_pieces_rev)
+    input_pieces_rev = List.take max_input_trace_pieces (piece :: block.input_pieces_rev)
   ; input_piece_count = block.input_piece_count + 1
   }
 ;;

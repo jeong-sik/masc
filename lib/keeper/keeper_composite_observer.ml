@@ -102,13 +102,6 @@ type snapshot = {
   fsm_guard_violation_breakdown : fsm_guard_violation_bucket list;
 }
 
-let take_fsm_guard_buckets limit buckets =
-  let rec loop remaining acc = function
-    | _ when remaining <= 0 -> List.rev acc
-    | [] -> List.rev acc
-    | bucket :: rest -> loop (remaining - 1) (bucket :: acc) rest
-  in
-  loop limit [] buckets
 ;;
 
 let fsm_guard_violation_breakdown () =
@@ -128,7 +121,7 @@ let fsm_guard_violation_breakdown () =
        | 0 -> String.compare a.stage b.stage
        | by_action -> by_action)
     | by_count -> by_count)
-  |> take_fsm_guard_buckets 8
+  |> List.take 8
 ;;
 
 let turn_phase_to_string (tp : Keeper_registry.packed_turn_phase) =

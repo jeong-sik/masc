@@ -336,7 +336,7 @@ let candle_ledger_json ?(now = Time_compat.now ()) ?(limit = 100) ?keeper ~base_
               match Candle_observe.event_touches event with
               | Every_keeper -> true
               | Keepers names -> List.mem name names))
-      |> Server_utils.take limit
+      |> List.take limit
       |> List.map (fun (seq, (ev : Candle_event.t)) ->
            let base =
              [ "seq", `Int seq

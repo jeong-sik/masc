@@ -10,21 +10,12 @@ type shape =
   | All_of
   | Labels of string list
 
-(* The first error, from the left. *)
-let map_in_order f items =
-  let rec go acc = function
-    | [] -> Ok (List.rev acc)
-    | item :: rest ->
-      let* mapped = f item in
-      go (mapped :: acc) rest
-  in
-  go [] items
 ;;
 
 let shape_to_body = function
   | All_of -> Authz_body.string all_label
   | Labels labels ->
-    let* items = map_in_order Authz_body.string labels in
+    let* items = Masc_result_list.map Authz_body.string labels in
     Ok (Authz_body.list items)
 ;;
 
@@ -108,7 +99,7 @@ let shape_of dimension (body : Authz_body.t) =
   match body with
   | Authz_body.String text when String.equal text all_label -> Ok All_of
   | Authz_body.List items ->
-    (match map_in_order string_of_item items with
+    (match Masc_result_list.map string_of_item items with
      | Error () -> Error (Not_a_scope dimension)
      | Ok labels ->
        if strictly_ascending labels then Ok (Labels labels) else Error (Not_ascending dimension))
@@ -123,7 +114,7 @@ let runtimes_of = function
   | All_of -> Ok Runtime_scope.all
   | Labels labels ->
     let* ids =
-      map_in_order
+      Masc_result_list.map
         (fun label ->
            Result.map_error (fun error -> Invalid_runtime_id error) (Runtime_id.of_string label))
         labels
@@ -135,7 +126,7 @@ let channels_of = function
   | All_of -> Ok Channel_scope.all
   | Labels labels ->
     let* channels =
-      map_in_order
+      Masc_result_list.map
         (fun label -> Option.to_result ~none:(Unknown_channel label) (Channel.of_string label))
         labels
     in
@@ -144,7 +135,7 @@ let channels_of = function
 
 let effect_set_of_labels labels =
   let* effects =
-    map_in_order
+    Masc_result_list.map
       (fun label -> Option.to_result ~none:(Unknown_effect label) (Effect.of_string label))
       labels
   in

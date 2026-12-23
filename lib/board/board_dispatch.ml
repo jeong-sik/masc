@@ -793,7 +793,7 @@ let list_posts ~reader ?(visibility_filter = None) ?hearth ?author_filter ?exclu
           store.Board.posts
           []
         |> sort_posts_in_memory ~sort_by
-        |> Board.take limit)
+        |> List.take limit)
 
 let list_posts_unchecked ?visibility_filter ?hearth ?author_filter ?exclude_author_filter
     ?post_kind_filter ?sort_by ?exclude_system ?exclude_automation ?limit () =
@@ -1306,7 +1306,7 @@ let get_karma_ledger ~reader ?agent ?(limit = max_int) () =
       let post_id = Board.karma_post_id_locked store event in
       (match post_id with Some id -> post_visible_in_store ~reader store id | None -> false)
       && (match agent with None -> true | Some name -> String.equal name event.recipient))
-    |> Board.take limit)
+    |> List.take limit)
 
 type cached_reader_karma = {
   rk_store : Board.store;

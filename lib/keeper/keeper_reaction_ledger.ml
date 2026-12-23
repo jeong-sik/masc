@@ -1506,13 +1506,6 @@ let nested_float_field outer inner json =
 let summary_schema = "keeper.reaction_ledger.summary.v2"
 let fleet_summary_schema = "keeper.reaction_ledger.fleet_summary.v3"
 
-let cap_list limit values =
-  let rec loop remaining acc = function
-    | [] -> List.rev acc
-    | _ when remaining <= 0 -> List.rev acc
-    | value :: rest -> loop (remaining - 1) (value :: acc) rest
-  in
-  loop limit [] values
 ;;
 
 module String_count_map = Map.Make (String)
@@ -1918,7 +1911,7 @@ let summarize_rows ~keeper_name ~pending_queue rows =
       , `List
           (List.map
              (fun value -> `String value)
-             (cap_list 8 pending_stimulus_ids)) )
+             (List.take 8 pending_stimulus_ids)) )
     ; "latest_recorded_at_unix", Json_encode.float_opt !latest_recorded_at
     ; "latest_stimulus_id", Json_encode.string_opt !latest_stimulus_id
     ; "read_error", `Null

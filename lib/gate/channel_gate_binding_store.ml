@@ -495,14 +495,6 @@ let unbind store ?expected_keeper_name ~channel_id ~actor_name () =
         in
         Ok (updated_bindings, event, ()))
 
-let take_rows limit rows =
-  let rec loop remaining acc = function
-    | [] -> List.rev acc
-    | _ when remaining <= 0 -> List.rev acc
-    | row :: rest -> loop (remaining - 1) (row :: acc) rest
-  in
-  loop limit [] rows
-
 let read_recent_audit store ~limit =
   let path = store.binding_audit_read_path () in
   if limit <= 0 then
@@ -510,7 +502,7 @@ let read_recent_audit store ~limit =
   else
     match File_version_cache.Strict.find_regular audit_cache path with
     | Some cached when cached.covered_limit >= limit ->
-      take_rows limit cached.rows
+      List.take limit cached.rows
     | Some _ | None ->
       if not (Sys.file_exists path) then (
         File_version_cache.Strict.forget audit_cache path;
@@ -540,4 +532,4 @@ let read_recent_audit store ~limit =
             File_version_cache.Strict.remember_regular audit_cache path stamp
               { covered_limit = fetch_limit; rows })
           stamp;
-        take_rows limit rows
+        List.take limit rows

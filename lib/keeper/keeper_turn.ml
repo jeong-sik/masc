@@ -719,7 +719,8 @@ let run_keeper_invocation_turn_admitted_inner
       let record_writers =
         match operation_start with
         | Keeper_turn_driver.From_admitted_input _ -> Keeper_tool_entry.record_turn_writers
-        | From_runtime_retry | From_other_continuation -> Keeper_tool_entry.record_input_writers
+        | From_runtime_retry | From_other_continuation ->
+          Keeper_tool_entry.record_continuation_writers
       in
       match
         record_writers ~config:ctx.config ~meta

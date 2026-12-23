@@ -53,8 +53,6 @@ let test_identity_refusals () =
   refused {|"unknown"|}
 ;;
 
-(* The session lock is a sibling of the session directory, so both live in
-   one temporary root. *)
 let with_session f =
   Eio_main.run
   @@ fun env ->
@@ -62,17 +60,17 @@ let with_session f =
   let root = Filename.temp_dir "session-record-" "" in
   Fun.protect
     ~finally:(fun () -> Fs_compat.remove_tree root)
-    (fun () -> f (Filename.concat root "trace"))
+    (fun () -> f (Record.place ~base_path:root ~keeper_name:"imp"))
 ;;
 
-let recorded session_dir =
-  match Record.record ~session_dir with
+let recorded place =
+  match Record.record place with
   | L.Recorded writers -> List.sort compare (List.map render writers)
   | L.Unrecorded -> fail "the record did not read"
 ;;
 
-let append session_dir line =
-  match Record.append ~session_dir line with
+let append place line =
+  match Record.append place line with
   | Ok () -> ()
   | Error detail -> fail detail
 ;;
@@ -80,109 +78,135 @@ let append session_dir line =
 let slack = L.Slack_account (Some "T1", "U1")
 let web = L.Web_domain "example.com"
 
-let unrecorded what session_dir =
-  match Record.record ~session_dir with
+let unrecorded what place =
+  match Record.record place with
   | L.Unrecorded -> ()
   | L.Recorded (_ : Writer.identity list) -> fail what
 ;;
 
 let test_kept_until_started () =
   with_session
-  @@ fun session_dir ->
-  unrecorded "a session without a record read as clean" session_dir;
-  append session_dir Record.Started;
-  check (list string) "started, nothing read" [] (recorded session_dir);
-  append session_dir (Record.Entered [ slack ]);
-  append session_dir (Record.Entered [ web ]);
+  @@ fun place ->
+  unrecorded "a session without a record read as clean" place;
+  append place Record.Started;
+  check (list string) "started, nothing read" [] (recorded place);
+  append place (Record.Entered [ slack ]);
+  append place (Record.Entered [ web ]);
   check
     (list string)
     "both writers"
     (List.sort compare [ render slack; render web ])
-    (recorded session_dir);
-  append session_dir Record.Started;
-  check (list string) "a start ends them" [] (recorded session_dir);
-  append session_dir (Record.Entered [ L.Unknown_writer ]);
-  check (list string) "read after the start" [ render L.Unknown_writer ] (recorded session_dir)
+    (recorded place);
+  append place Record.Started;
+  check (list string) "a start ends them" [] (recorded place);
+  append place (Record.Entered [ L.Unknown_writer ]);
+  check (list string) "read after the start" [ render L.Unknown_writer ] (recorded place)
 ;;
 
 let test_older_session_is_unrecorded () =
   with_session
-  @@ fun session_dir ->
-  append session_dir (Record.Entered [ slack ]);
-  unrecorded "a record without its start read as complete" session_dir
+  @@ fun place ->
+  append place (Record.Entered [ slack ]);
+  unrecorded "a record without its start read as complete" place
 ;;
 
-let write_raw session_dir text =
+let write_raw place text =
   Out_channel.with_open_gen
     [ Open_append; Open_creat; Open_binary ]
     0o600
-    (Record.path ~session_dir)
+    (Record.path place)
     (fun channel -> Out_channel.output_string channel text)
 ;;
 
 let test_bad_line_is_unrecorded () =
   with_session
-  @@ fun session_dir ->
-  append session_dir Record.Started;
-  append session_dir (Record.Entered [ slack ]);
-  write_raw session_dir "{\"kind\":\"entered\",\"writers\":[{\"kind\":\"stranger\"}]}\n";
-  unrecorded "a line that does not decode was skipped" session_dir
+  @@ fun place ->
+  append place Record.Started;
+  append place (Record.Entered [ slack ]);
+  write_raw place "{\"kind\":\"entered\",\"writers\":[{\"kind\":\"stranger\"}]}\n";
+  unrecorded "a line that does not decode was skipped" place;
+  append place Record.Started;
+  unrecorded "a later start mended the record" place
 ;;
 
 let test_torn_tail_is_no_line () =
   with_session
-  @@ fun session_dir ->
-  append session_dir Record.Started;
-  append session_dir (Record.Entered [ slack ]);
-  write_raw session_dir "{\"kind\":\"started\"}";
-  check (list string) "the unfinished start is not a line" [ render slack ] (recorded session_dir)
+  @@ fun place ->
+  append place Record.Started;
+  append place (Record.Entered [ slack ]);
+  write_raw place "{\"kind\":\"started\"}";
+  check (list string) "the unfinished start is not a line" [ render slack ] (recorded place)
 ;;
 
-let enter session_dir writers =
-  match Record.enter ~session_dir writers with
+let enter place writers =
+  match Record.enter place writers with
   | Ok () -> ()
   | Error detail -> fail detail
 ;;
 
-let line_count session_dir =
-  match Record.read_lines ~session_dir with
+let line_count place =
+  match Record.read_lines place with
   | Ok lines -> List.length lines
   | Error detail -> fail detail
 ;;
 
 let test_enter_adds_what_is_missing () =
   with_session
-  @@ fun session_dir ->
-  enter session_dir [ slack ];
-  check int "an unrecorded session gets no line" 0 (line_count session_dir);
-  append session_dir Record.Started;
-  enter session_dir [ slack; web; slack ];
+  @@ fun place ->
+  enter place [ slack ];
+  check int "an unrecorded session gets no line" 0 (line_count place);
+  append place Record.Started;
+  enter place [ slack; web; slack ];
   check
     (list string)
     "both writers"
     (List.sort compare [ render slack; render web ])
-    (recorded session_dir);
-  check int "one line for the call" 2 (line_count session_dir);
-  enter session_dir [ web ];
-  enter session_dir [];
-  check int "writers on record add no line" 2 (line_count session_dir);
-  enter session_dir [ web; L.Unknown_writer ];
-  check int "a new writer adds a line" 3 (line_count session_dir);
+    (recorded place);
+  check int "one line for the call" 2 (line_count place);
+  enter place [ web ];
+  enter place [];
+  check int "writers on record add no line" 2 (line_count place);
+  enter place [ web; L.Unknown_writer ];
+  check int "a new writer adds a line" 3 (line_count place);
   check
     (list string)
     "the new writer is held"
     (List.sort compare [ render slack; render web; render L.Unknown_writer ])
-    (recorded session_dir)
+    (recorded place)
+;;
+
+let test_continuation_starts_midway () =
+  with_session
+  @@ fun place ->
+  let continue_with writers =
+    match Record.enter_continuation place writers with
+    | Ok () -> ()
+    | Error detail -> fail detail
+  in
+  continue_with [];
+  check
+    (list string)
+    "nobody wrote down who wrote what was there"
+    [ render L.Unknown_writer ]
+    (recorded place);
+  enter place [ slack ];
+  continue_with [ L.Unknown_writer; slack ];
+  check int "one start and one writer" 2 (line_count place);
+  check
+    (list string)
+    "a writer who arrives joins the unknown ones"
+    (List.sort compare [ render slack; render L.Unknown_writer ])
+    (recorded place)
 ;;
 
 (* A directory where the record file goes: every read of it fails. *)
 let test_enter_refuses_an_unreadable_record () =
   with_session
-  @@ fun session_dir ->
-  append session_dir Record.Started;
-  Sys.remove (Record.path ~session_dir);
-  Unix.mkdir (Record.path ~session_dir) 0o700;
-  match Record.enter ~session_dir [ slack ] with
+  @@ fun place ->
+  append place Record.Started;
+  Sys.remove (Record.path place);
+  Unix.mkdir (Record.path place) 0o700;
+  match Record.enter place [ slack ] with
   | Error (_ : string) -> ()
   | Ok () -> fail "a record that could not be read let the text in"
 ;;
@@ -202,6 +226,8 @@ let () =
         ; test_case "an unfinished append is no line" `Quick test_torn_tail_is_no_line
         ; test_case "entering adds only the writers not held" `Quick
             test_enter_adds_what_is_missing
+        ; test_case "a continuation without a record starts it midway" `Quick
+            test_continuation_starts_midway
         ; test_case "entering refuses a record it cannot read" `Quick
             test_enter_refuses_an_unreadable_record
         ] )

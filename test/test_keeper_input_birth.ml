@@ -168,46 +168,50 @@ let test_uncertain_registration_never_publishes_metadata () =
       Store.For_testing.clear_commit_fault,false;
      (fun () -> Store.For_testing.fail_next_commit Store.For_testing.Fail_after_commit),
       Store.For_testing.clear_commit_fault,true]
+let writer_record (config : Workspace.config) =
+  Keeper_session_record.place ~base_path:config.base_path ~keeper_name:"imp"
+;;
+
 let test_born_session_records_first_writer () =
   with_workspace @@ fun config ->
   under_intake config @@ fun intake_token ->
-  let _, _, _, _, _, session = initial config intake_token in
-  let session_dir = session.Keeper_types.session_dir in
+  let _, _, _, _, _, _ = initial config intake_token in
+  let place = writer_record config in
   check bool "new trace has a verified empty writer record" true
-    (Keeper_session_record.record ~session_dir = Outside_text_laws.Recorded []);
+    (Keeper_session_record.record place = Outside_text_laws.Recorded []);
   let writers = [ Outside_text_laws.Slack_account (Some "T", "U") ] in
-  Keeper_session_record.enter ~session_dir writers |> ok Fun.id;
+  Keeper_session_record.enter place writers |> ok Fun.id;
   check bool "the first Slack writer is retained" true
-    (Keeper_session_record.record ~session_dir = Outside_text_laws.Recorded writers)
+    (Keeper_session_record.record place = Outside_text_laws.Recorded writers)
 ;;
 
 let with_existing_session f =
   with_workspace @@ fun config ->
   under_intake config @@ fun intake_token ->
   let creation, _, _, _, _, session = initial config intake_token in
-  let session_dir = session.Keeper_types.session_dir in
-  let path = Keeper_session_record.path ~session_dir in
+  let place = writer_record config in
+  let path = Keeper_session_record.path place in
   Unix.unlink path;
   let enter writers =
-    Keeper_session_record.enter_turn ~base_path:config.Workspace.base_path
-      ~keeper_name:"imp" ~trace_id:(Birth.trace_id creation) writers |> ok Fun.id
+    Keeper_session_record.enter_turn place ~trace_id:(Birth.trace_id creation) writers
+    |> ok Fun.id
   in
   f config session path enter
 ;;
 
 let test_existing_empty_session () =
-  with_existing_session @@ fun _ session path enter ->
-  let session_dir = session.Keeper_types.session_dir in
-  Keeper_session_record.enter ~session_dir [] |> ok Fun.id;
+  with_existing_session @@ fun config _ path enter ->
+  let place = writer_record config in
+  Keeper_session_record.enter place [] |> ok Fun.id;
   check bool "a tool cannot start an unrecorded session" false (Sys.file_exists path);
   let slack = Outside_text_laws.Slack_account (Some "T", "U") in
   let discord = Outside_text_laws.Discord_account "D" in
   enter [ slack ];
   enter [ discord; slack ];
   check bool "the first writer survives the next turn" true
-    (Keeper_session_record.record ~session_dir = Outside_text_laws.Recorded [ discord; slack ]);
+    (Keeper_session_record.record place = Outside_text_laws.Recorded [ discord; slack ]);
   check int "one start and two entries" 3
-    (List.length (Keeper_session_record.read_lines ~session_dir |> ok Fun.id))
+    (List.length (Keeper_session_record.read_lines place |> ok Fun.id))
 ;;
 
 let test_existing_record_is_not_replaced text () =
@@ -217,8 +221,16 @@ let test_existing_record_is_not_replaced text () =
   check string "prior record preserved byte for byte" text (contents path)
 ;;
 
-let test_checkpoint_blocks_start () =
-  with_existing_session @@ fun config session path enter ->
+(* The history is older than its record: the start says so, and the writers
+   nobody named stay beside the ones who arrive. *)
+let starts_midway what config arrived =
+  check bool what true
+    (Keeper_session_record.record (writer_record config)
+     = Outside_text_laws.Recorded (arrived @ [ Outside_text_laws.Unknown_writer ]))
+;;
+
+let test_checkpoint_starts_midway () =
+  with_existing_session @@ fun config session _ enter ->
   let ctx =
     Keeper_context_core.create ~eio:true ~system_prompt:"prompt"
     |> fun ctx ->
@@ -228,17 +240,19 @@ let test_checkpoint_blocks_start () =
     ~base_path:config.Workspace.base_path ~runtime_id:"test-runtime"
     ~keeper_name:"imp" ~agent_name:"imp" ~session ~ctx
     |> ok (Keeper_context_core.checkpoint_write_error_to_string ~persistence_error_to_string:Fun.id));
-  enter [ Outside_text_laws.Discord_account "D" ];
-  check bool "a retained System result is history" false (Sys.file_exists path)
+  let discord = [ Outside_text_laws.Discord_account "D" ] in
+  enter discord;
+  starts_midway "a retained System result is history" config discord
 ;;
 
-let test_missing_checkpoint_blocks_start () =
-  with_existing_session @@ fun _ session path enter ->
+let test_missing_checkpoint_starts_midway () =
+  with_existing_session @@ fun config session _ enter ->
   let canonical = Checkpoint.agent_core_checkpoint_path
       ~session_dir:session.Keeper_types.session_dir ~session_id:session.session_id in
   Unix.unlink canonical;
-  enter [ Outside_text_laws.Discord_account "D" ];
-  check bool "absence is not an empty checkpoint" false (Sys.file_exists path)
+  let discord = [ Outside_text_laws.Discord_account "D" ] in
+  enter discord;
+  starts_midway "absence is not an empty checkpoint" config discord
 ;;
 
 let test_reused_keeper_name prepare () =
@@ -246,12 +260,12 @@ let test_reused_keeper_name prepare () =
   let base_path = config.Workspace.base_path in
   prepare base_path;
   under_intake config @@ fun intake_token ->
-  let creation, _, _, _, _, session = initial config intake_token in
-  let path = Keeper_session_record.path ~session_dir:session.Keeper_types.session_dir in
-  check bool "name still carries history at creation" false (Sys.file_exists path);
-  Keeper_session_record.enter_turn ~base_path ~keeper_name:"imp"
-    ~trace_id:(Birth.trace_id creation) [Outside_text_laws.Unknown_writer] |> ok Fun.id;
-  check bool "the next input cannot erase prior writers" false (Sys.file_exists path)
+  let creation, _, _, _, _, _ = initial config intake_token in
+  starts_midway "name still carries history at creation" config [];
+  let discord = [ Outside_text_laws.Discord_account "D" ] in
+  Keeper_session_record.enter_turn (writer_record config)
+    ~trace_id:(Birth.trace_id creation) discord |> ok Fun.id;
+  starts_midway "the next input cannot erase prior writers" config discord
 ;;
 
 let prior_turn base_path =
@@ -280,8 +294,8 @@ let () = run "Keeper input trace birth"
     test_case "existing empty trace records its inputs once" `Quick test_existing_empty_session;
     test_case "preserve a partial writer row" `Quick (test_existing_record_is_not_replaced "partial");
     test_case "preserve a malformed writer row" `Quick (test_existing_record_is_not_replaced "bad\n");
-    test_case "retained System message blocks initialization" `Quick test_checkpoint_blocks_start;
-    test_case "missing checkpoint blocks initialization" `Quick test_missing_checkpoint_blocks_start;
+    test_case "retained System message starts the record midway" `Quick test_checkpoint_starts_midway;
+    test_case "missing checkpoint starts the record midway" `Quick test_missing_checkpoint_starts_midway;
     test_case "canonical turn survives reuse of a name" `Quick (test_reused_keeper_name prior_turn);
     test_case "official session survives reuse of a name" `Quick (test_reused_keeper_name prior_client);
     test_case "created trace runs the input producer before and after restart" `Quick test_created_trace_dispatches_and_restarts;

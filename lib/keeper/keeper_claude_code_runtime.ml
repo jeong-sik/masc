@@ -1147,7 +1147,7 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
        A turn with no masc tool launches no declared server; it still records
        them, which only asks more. *)
     let* () =
-      Keeper_tool_entry.record_native_reads ~base_path ~input_source ~declared_servers
+      Keeper_tool_entry.record_native_reads ~base_path ~keeper_name ~input_source ~declared_servers
         native_posture
     in
     let* native_cwd =

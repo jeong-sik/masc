@@ -1388,19 +1388,21 @@ let guest_rules_read_the_recorded_writers_standing () =
           guest.grant
         | other -> failf "expected guest admission, got %s" (code other)
       in
-      let session_dir = Filename.concat t.base_path user in
+      let place =
+        Keeper_session_record.place ~base_path:t.base_path ~keeper_name:operator_keeper
+      in
       let who = W.slack_writer ~team_id:(Some team) ~user_id:(Some user) ~bot_id:None in
       let decision rules action =
         L.decide equal String.equal operator_keeper rules
-          (Keeper_session_record.record ~session_dir) fact resumed action
+          (Keeper_session_record.record place) fact resumed action
       in
       let asks label expected rules =
         check bool label expected (decision rules L.Hands_off = L.Ask)
       in
       asks "no record" true L.Rules_unread;
-      get (Keeper_session_record.append ~session_dir Started);
+      get (Keeper_session_record.append place Started);
       asks "empty record" false L.Rules_unread;
-      get (Keeper_session_record.enter ~session_dir [who]);
+      get (Keeper_session_record.enter place [who]);
       asks "writer on disk" true L.Rules_unread;
       check bool "answering here is not outward" true
         (decision L.Rules_unread L.Answers_here = L.Run);

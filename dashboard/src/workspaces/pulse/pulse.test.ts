@@ -506,7 +506,7 @@ describe('Pulse Workspace — Model & Formatters', () => {
     })
     expect(queue).toHaveLength(1)
     expect(queue.some((q) => q.keeper === 'paused-keeper')).toBe(false)
-    expect(queue.find((q) => q.keeper === 'resting-keeper')?.title).toContain('모델 휴식')
+    expect(queue.find((q) => q.keeper === 'resting-keeper')?.title).toContain('경로 휴식')
 
     const groups = buildCompanyFleetGroups({
       keepers: [restingKeeper, pausedOnRestingRuntime, failingKeeper],

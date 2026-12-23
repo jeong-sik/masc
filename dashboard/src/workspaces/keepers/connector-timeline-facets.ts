@@ -49,7 +49,7 @@ export function ScopePicker({ index, services, needle, selected, toggle }: Scope
         if (!items.length) return null
         const limit = limits[key] ?? pageSize
         return html`<section key=${key}>
-          <h3>${title}</h3>
+          <h2>${title}</h2>
           <div className="ct-choices">
             ${items.slice(0, limit).map(({ scope, count }) => html`
               <button key=${scope.key} type="button" aria-pressed=${picked.has(scope.key)}

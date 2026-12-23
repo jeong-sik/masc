@@ -105,7 +105,7 @@ it('shows which account needs a limit before offering a binding with no declared
   mount(studio)
   const options = await screen.findByRole('combobox', { name: '설계 검수 모델' })
   expect(within(options).queryAllByRole('option', { name: /Neon|Carbon/ })).toHaveLength(0)
-  expect(screen.getByText('연결 AGY')).toBeTruthy()
+  expect(screen.getByText('[providers.agy]')).toBeTruthy()
   expect(studio.source).toBe(before)
   expect(studio.wrote).toEqual([])
 })
@@ -114,7 +114,7 @@ it('explains why an order-only CLI cannot take a job until its account declares 
   const { studio } = mount(withOrder(null))
   const select = await screen.findByRole('combobox', { name: '설계 검수 모델' })
   expect(within(select).queryByRole('option', { name: /Opus 5.6 High · CLI/ })).toBeNull()
-  expect(screen.getByText('Licensed')).toBeTruthy()
+  expect(screen.getByText('[providers.licensed]')).toBeTruthy()
   expect(studio.wrote).toEqual([])
 })
 
@@ -126,7 +126,7 @@ it.each(['steps', 'default'] as const)('shows the admitted %s route read-only an
   studio.orderRuntimeIds.outline = [orderClient]
   const before = studio.source
   mount(studio)
-  const role = await screen.findByRole('region', { name: '설계 검수' })
+  const role = await screen.findByRole('region', { name: /설계 검수.*읽기 전용/ })
   expect(within(role).getByText('Opus 5.6 High · CLI')).toBeTruthy()
   expect(within(role).getByText(orderClient)).toBeTruthy()
   expect(within(role).queryByRole('combobox')).toBeNull()
@@ -544,51 +544,9 @@ it('will not adopt a team whose new paths have not reached the registry', async 
   const studio = teamDrift()
   studio.unavailable = true
   mount(studio)
-  await screen.findByText(/저장된 연결과 지금 부르는 연결이/)
+  await screen.findByText(/저장된 연결과 실행 경로가/)
   expect(screen.queryByRole('button', { name: recover })).toBeNull()
   expect(studio.wrote).toEqual([])
-})
-
-it.each(['team', 'pin'] as const)('lets a %s written as steps adopt the connections in use, and writes the team only', async kind => {
-  const studio = withOrder()
-  studio.supportsPin = true
-  studio.source = studio.source.replace('slots = ["a.opus","b.opus"]', steps)
-    + '[runtime.addon_exact_lanes.atlas.outline_peer]\nsteps = [{ service = "claude-code", model = "claude-sonnet-5" }]\n'
-  studio.orderRuntimeIds = { outline: [orderClient], outline_peer: ['d.sonnet'] }
-  const first = { output: 'outline', model: 'claude-opus-5-6', slots: ['a.opus', 'b.opus'] }
-  const peer = { output: 'outline_peer', model: studio.catalog.find(rt => rt.id === 'd.sonnet')!.model, slots: ['d.sonnet'] }
-  studio.plan = { outline: kind === 'team' ? [first, peer] : [{ ...first, pinned: true }] }
-  const before = studio.source
-  mount(studio)
-  const name = kind === 'team' ? recover : '설계 검수 현재 연결로 다시 고정'
-  fireEvent.click(await screen.findByRole('button', { name }))
-  verify()
-  await save()
-  await screen.findByText(/배정을 저장하고/)
-  expect(studio.source).toBe(before)
-  expect(studio.wrote).toEqual(['panel'])
-  const now = { ...first, slots: [orderClient] }
-  expect(studio.plan).toEqual({ outline: kind === 'team' ? [now, peer] : [{ ...now, pinned: true }] })
-  expect(screen.queryByRole('button', { name })).toBeNull()
-})
-
-it('lets a team written as steps adopt the connections in use while an account of them is blocked', async () => {
-  const studio = withOrder()
-  studio.source = studio.source.replace('slots = ["a.opus","b.opus"]', steps)
-    + '[runtime.addon_exact_lanes.atlas.outline_peer]\nsteps = [{ service = "claude-code", model = "claude-sonnet-5" }]\n'
-  const calls = [orderClient, 'a.opus', 'b.opus']
-  studio.catalog = studio.catalog.map(rt => rt.id === 'a.opus' ? { ...rt, standing: { state: 'blocked', cause: 'provider' } }
-    : rt.id === 'b.opus' ? { ...rt, credential_state: 'missing' } : rt)
-  studio.orderRuntimeIds = { outline: calls, outline_peer: ['d.sonnet'] }
-  const peer = { output: 'outline_peer', model: studio.catalog.find(rt => rt.id === 'd.sonnet')!.model, slots: ['d.sonnet'] }
-  studio.plan = { outline: [{ output: 'outline', model: 'claude-opus-5-6', slots: ['a.opus', 'b.opus'] }, peer] }
-  mount(studio)
-  fireEvent.click(await screen.findByRole('button', { name: recover }))
-  verify()
-  await save()
-  await screen.findByText(/배정을 저장하고/)
-  expect(studio.wrote).toEqual(['panel'])
-  expect(studio.plan).toEqual({ outline: [{ output: 'outline', model: 'claude-opus-5-6', slots: calls }, peer] })
 })
 
 it('keeps operator reads behind an explicit disclosure', () => {

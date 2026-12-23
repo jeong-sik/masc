@@ -14,6 +14,7 @@
  */
 
 import { html } from '../../lib/html'
+import { NAV_L2_SEGMENT_COPY, resolveCopy } from '../../lib/copy'
 import {
   Fragment,
   useCallback,
@@ -151,7 +152,7 @@ export function LogsTab(props: WorkspaceViewProps) {
   const tabs = useManualTabs(view.id)
   return html`
     <div className="v2-logs-surface" data-testid="infra-logs-tab">
-      <header className="ov-head"><h1>로그</h1></header>
+      <header className="ov-head"><h1>${resolveCopy(NAV_L2_SEGMENT_COPY.logs)}</h1></header>
       <div className="ap-viewseg" ...${tabs.list} aria-label="로그 종류" style=${{ alignSelf: 'flex-start' }}>
         ${LOG_VIEWS.map(({ id, path, label }) => html`
           <button

@@ -54,10 +54,10 @@ stops (the `Refusal` stop reason vs an `Empty_completion` failure). Empty termin
 without visible text or tool effects is recorded as an explicit empty-completion
 observation unless the active lane contract permits quiet completion (such as
 thinking-only turns that completed their side effect via
-tools). Provider/model errors return as typed observations. A turn that has used
-no tool goes on to the next account of its order
-([Accounts, orders and models](../guides/models.md)). The error does not
-increment a policy strike, pause the Keeper, or stop its lane.
+tools). Provider/model errors return as typed observations. They may cause the
+Keeper to choose a fallback runtime on a later action, but they do not
+increment a policy strike, create a cooldown, pause the Keeper, or stop its
+lane.
 
 ## 4. Tool dispatch and Gate
 

@@ -1,4 +1,5 @@
-/* The settings home: changed values, and when a saved value applies. */
+/* The settings home: changed values, the lanes a request walks, and when a
+   saved value applies. */
 .set-summary {
   display: flex;
   flex-direction: column;
@@ -14,6 +15,13 @@
 .set-summary-part h3 {
   margin: 0;
   font-size: var(--fs-14);
+}
+
+.set-summary-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
 }
 
 .set-summary-note {
@@ -42,10 +50,79 @@
   outline-offset: 2px;
 }
 
+.set-route-lanes,
+.set-route-chain,
 .set-reload-legend {
   margin: 0;
   padding: 0;
   list-style: none;
+}
+
+.set-route-lanes {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+
+.set-route-lane {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  padding: var(--sp-1) var(--sp-3);
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-sm);
+}
+
+.set-route-lane-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.set-route-keepers,
+.set-route-spread {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-0);
+  color: var(--fg-3);
+  font-size: var(--fs-11);
+}
+
+.set-route-spread {
+  margin: 0;
+}
+
+/* A fixed lane's candidates left to right in the order they are tried, the
+   head tinted. A spread lane has no head. */
+.set-route-chain {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1);
+}
+
+.set-route-step {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  color: var(--fg-3);
+}
+
+.set-route-runtime {
+  padding: 0 var(--sp-1);
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-sm);
+  color: var(--fg-1);
+  font-size: var(--fs-12);
+}
+
+.set-route-chain:not(.set-route-chain--spread) .set-route-step:first-child .set-route-runtime {
+  border-color: var(--brass-border);
+  background: var(--brass-soft);
+}
+
+.set-reload-legend {
   display: flex;
   flex-direction: column;
   gap: var(--sp-1);
@@ -56,6 +133,30 @@
   flex-wrap: wrap;
   align-items: center;
   gap: var(--sp-2);
+}
+
+/* A lane is one line until opened: a deployment declares dozens. */
+.set-route-lane-fold > summary {
+  cursor: pointer;
+  list-style: none;
+}
+
+.set-route-lane-fold > summary::-webkit-details-marker {
+  display: none;
+}
+
+.set-route-chevron {
+  flex: none;
+  color: var(--fg-3);
+  transition: transform var(--t-fast) var(--ease);
+}
+
+.set-route-lane-fold[open] > summary {
+  margin-bottom: var(--sp-1);
+}
+
+.set-route-lane-fold[open] .set-route-chevron {
+  transform: rotate(90deg);
 }
 
 /* A long value (a credential file path) stays on one line in the summary

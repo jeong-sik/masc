@@ -155,13 +155,12 @@ const isForWhatIsOpen = ({ target }: KeyboardEvent): boolean =>
   document.querySelector('[role="dialog"][aria-modal="true"]') !== null
   || (target instanceof Element && target.closest('[role="menu"], [role="listbox"], [role="dialog"]') !== null)
 
-/** `hasWayBack`: the head of the screen keeps a button for it. Without one the key goes with the line, as nothing else says what it would take back. */
-export function UndoBar({ hasWayBack = false }: { readonly hasWayBack?: boolean }) {
+export function UndoBar() {
   const out = modelsLine.now.value
   const undo = modelsLine.undo.value
   const already = modelsLine.already.value
   const { canChange } = useModels()
-  const hasKey = canChange && undo !== null && canBeTakenBack(undo) && (undo.isShown || hasWayBack)
+  const hasKey = canChange && undo !== null && canBeTakenBack(undo)
   useEffect(() => {
     if (!hasKey) return
     const onKeyDown = (event: KeyboardEvent) => {

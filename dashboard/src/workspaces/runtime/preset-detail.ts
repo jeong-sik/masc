@@ -505,7 +505,7 @@ export function PresetDetail({ name, catalog, promptDrafts, canEdit, busy, onRes
               ${show !== null && html`<${JobsBackToDefault} jobs=${show.jobs_back_to_default} />`}
               ${isAutosave && html`<div>Keeper instructions 는 이 프리셋에 있는 것만 다시 씁니다. 마지막 복원이 새로 준 instructions 는 남습니다.</div>`}
               ${promptDrafts.length > 0 && html`
-                <div data-testid="preset-restore-drafts">「프롬프트」 화면에서 저장하지 않은 초안 ${promptDrafts.length}개는 그대로 남습니다(<span className="mono">${promptDrafts.join(', ')}</span>). 복원한 뒤 그 초안을 저장하면 복원한 override 를 덮어씁니다.</div>
+                <div data-testid="preset-restore-drafts">「공유 프롬프트」 화면에서 저장하지 않은 초안 ${promptDrafts.length}개는 그대로 남습니다(<span className="mono">${promptDrafts.join(', ')}</span>). 복원한 뒤 그 초안을 저장하면 복원한 override 를 덮어씁니다.</div>
               `}
             </div>
             <div style=${{ display: 'flex', gap: 'var(--sp-1)' }}>

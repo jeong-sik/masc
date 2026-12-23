@@ -8,9 +8,9 @@ import { SECRET_GROUPS, sealSecrets, type SecretGroup } from '../../api/settings
 import {
   exportSettings, loadTransferItems, type LeftOut, type SecretPlace, type TransferItem,
 } from '../../api/settings-transfer'
+import { toggled } from './host-account-models'
 import { SECRET_GROUP_LABEL, SETTINGS_ITEM_LABEL } from './settings-item-label'
 import { downloadMoveFile } from './settings-move-file'
-import { toggled } from './toggled'
 import './settings-export-panel.css'
 import './settings-import-panel.css'
 

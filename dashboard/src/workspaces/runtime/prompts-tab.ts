@@ -30,6 +30,7 @@
  */
 
 import { html } from '../../lib/html'
+import { NAV_L2_SEGMENT_COPY, resolveCopy } from '../../lib/copy'
 import { isDismissEscape } from '../../lib/keyboard'
 import { listNavDelta as sharedListNavDelta } from '../../lib/list-keyboard-shortcuts'
 import { useShortcutSearchTarget } from '../../lib/shortcut-search'
@@ -509,7 +510,7 @@ export function PromptsTab(_props: WorkspaceViewProps) {
       <div className="ov ov--split" data-testid="runtime-prompts-tab">
         <header className="ov-head" style=${{ flexShrink: 0 }}>
           <div>
-            <h1>공유 프롬프트</h1>
+            <h1>${resolveCopy(NAV_L2_SEGMENT_COPY.prompts)}</h1>
           </div>
         </header>
         <div className="wka-card" role="status" data-testid="prompts-mode-notice" style=${{ fontSize: 'var(--fs-13)', color: 'var(--fg-2)' }}>
@@ -523,7 +524,7 @@ export function PromptsTab(_props: WorkspaceViewProps) {
     <div ref=${rootRef} className="ov ov--split" data-testid="runtime-prompts-tab">
       <header className="ov-head" style=${{ flexShrink: 0 }}>
         <div>
-          <h1>공유 프롬프트</h1>
+          <h1>${resolveCopy(NAV_L2_SEGMENT_COPY.prompts)}</h1>
         </div>
         <div className="ap-viewseg" role="group" aria-label="프롬프트 화면 선택">
           ${SECTIONS.map(([id, label]) => html`

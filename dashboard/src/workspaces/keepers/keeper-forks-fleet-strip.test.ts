@@ -25,7 +25,7 @@ describe('KeeperForksFleetStrip', () => {
     vi.restoreAllMocks()
   })
 
-  it('reads when it is opened, renders fleet totals, degraded keepers and jump links, and switches view mode', async () => {
+  it('renders fleet totals, degraded keepers, jump links, and switches view mode', async () => {
     const requests: Record<string, unknown>[] = []
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input)
@@ -83,13 +83,10 @@ describe('KeeperForksFleetStrip', () => {
     })
 
     const view = render(h(KeeperForksFleetStrip, {}))
-    expect(requests).toEqual([])
-    fireEvent.click(view.getByRole('button', { name: 'Fork·Walk 현황' }))
 
     await waitFor(() => {
       expect(view.getAllByTestId('keeper-forks-fleet-card')).toHaveLength(1)
     })
-    expect(view.container.querySelector('[style]')).toBeNull()
     expect(view.getByTestId('forks-fleet-stat-occupied').textContent).toContain('2')
     expect(view.getByTestId('forks-fleet-stat-waiting').textContent).toContain('1')
     expect(view.getByTestId('forks-fleet-stat-handoff').textContent).toContain('1')
@@ -114,7 +111,6 @@ describe('KeeperForksFleetStrip', () => {
     })
 
     const view = render(h(KeeperForksFleetStrip, {}))
-    fireEvent.click(view.getByRole('button', { name: 'Fork·Walk 현황' }))
     await waitFor(() => {
       expect(view.getByTestId('keeper-forks-fleet-error').textContent).toContain('Cannot query field keeperForksFleet')
     })

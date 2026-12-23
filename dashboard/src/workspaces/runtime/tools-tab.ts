@@ -12,6 +12,7 @@
  */
 
 import { html } from '../../lib/html'
+import { NAV_L2_SEGMENT_COPY, resolveCopy } from '../../lib/copy'
 import { isDismissEscape } from '../../lib/keyboard'
 import {
   KBD_INTERACTIVE_ENTER_SELECTOR,
@@ -1053,7 +1054,7 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
     <div ref=${rootRef} className="ov" data-testid="runtime-tools-tab">
       <header className="ov-head">
         <div>
-          <h1>도구</h1>
+          <h1>${resolveCopy(NAV_L2_SEGMENT_COPY.tools)}</h1>
         </div>
       </header>
 

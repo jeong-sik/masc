@@ -31,6 +31,10 @@ val sync_settings_live_tui : Model.t -> Config_store.t -> Config_store.t
 
 val resolve_memory_act_keeper : Model.t -> string option
 
+val runtime_config_revision_opt : Model.t -> string option
+
+val selected_lane_for_crud : Model.t -> Wire_runtime.failover_lane option
+
 val selected_board_post_for_crud : Model.t -> Wire_knowledge.board_post option
 
 val thread_vote_target :

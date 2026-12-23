@@ -10,6 +10,7 @@
  */
 
 import { html } from '../../lib/html'
+import { NAV_SUBTAB_COPY, resolveCopy } from '../../lib/copy'
 import { isDismissEscape, isEditableTarget, isImeComposing } from '../../lib/keyboard'
 import { useShortcutSearchTarget } from '../../lib/shortcut-search'
 import {
@@ -76,7 +77,7 @@ import {
   setExternalGateMode,
   setGateMode,
 } from '../../api/dashboard-gate'
-import { approvalPhaseView, decisionSourceBadge, gateDecisionLabel, judgeModelText } from '../../lib/gate-approval-labels'
+import { approvalPhaseView, decisionSourceBadge, gateDecisionLabel, judgeLaneText } from '../../lib/gate-approval-labels'
 import { orderByWait, QueueWait, waitingSinceAskedAt, waitingSinceGateRead } from './inbox-queue'
 import { formatDuration, formatRelativeTime } from '../../lib/format-time'
 import type {
@@ -1655,6 +1656,7 @@ export function InboxTab(props: WorkspaceViewProps) {
       <div ref=${inboxRootRef} className="wk-scroll-body">
         ${chipsBar}
         ${decisionErrorNotice}
+        <h1 className="sr-only">${resolveCopy(NAV_SUBTAB_COPY.inbox)}</h1>
         <div className="wk-pane-head">
           <h2 className="wk-pane-title">24시간 결정 <span className="wk-chip-count">(${shown.audit && !gate?.auditPartial ? audit.length : '—'})</span></h2>
           <div className="wk-pane-status-slot" data-testid="inbox-audit-sync-slot">
@@ -1700,13 +1702,13 @@ export function InboxTab(props: WorkspaceViewProps) {
   const masterPane = html`
     <div className="wk-pane-col">
       ${mobile ? html`
-        <h2 className="sr-only">Unified HITL Queue (${queueCount})</h2>
+        <h1 className="sr-only">${resolveCopy(NAV_SUBTAB_COPY.inbox)} (${queueCount})</h1>
         ${syncSlot}
       ` : html`
         <div className="wk-pane-head">
-          <h2 className="wk-pane-title">Unified HITL Queue
+          <h1 className="wk-pane-title">${resolveCopy(NAV_SUBTAB_COPY.inbox)}
             <span className="wk-chip-count">(${queueCount})</span>
-          </h2>
+          </h1>
           ${syncSlot}
         </div>
       `}
@@ -1914,8 +1916,8 @@ export function InboxTab(props: WorkspaceViewProps) {
                     <span className="wk-kv-v mono">${gateDispositionText(selectedEntry.item.disposition)}</span>
                   </div>
                   <div className="wk-kv">
-                    <span className="wk-kv-k">판정 모델</span>
-                    <span className="wk-kv-v mono">${gate?.judgeLane ? judgeModelText(gate.judgeLane) : '읽지 못했습니다'}</span>
+                    <span className="wk-kv-k">판정 lane</span>
+                    <span className="wk-kv-v mono">${gate?.judgeLane ? judgeLaneText(gate.judgeLane) : '판정 lane 확인 불가'}</span>
                   </div>
                 </div>
               </div>

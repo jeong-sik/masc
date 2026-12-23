@@ -236,6 +236,8 @@ TUI(`lib/masc_tui/core/say.ml`)와 Dashboard(`dashboard/src/lib/copy.ts`)는 동
 | `lanes` | Lanes | Lanes |
 | `observability` | 관측 | Observability |
 | `settings.general` | 일반 · UI | General & UI |
+| `settings.providers` | 프로바이더 · 모델 | Providers & Models |
+| `settings.routing` | 라우팅 · 페일오버 | Routing & Failover |
 | `settings.keepers` | 키퍼 · 회사 | Keepers & Companies |
 | `settings.sandbox` | 샌드박스 · SSH | Sandbox & SSH |
 | `settings.voice` | 음성 · 연동 | Voice & Integrations |
@@ -254,25 +256,28 @@ TUI(`lib/masc_tui/core/say.ml`)와 Dashboard(`dashboard/src/lib/copy.ts`)는 동
 | `keepers` | Keepers | Keepers | `3` |
 | `knowledge` | Knowledge | Knowledge | `4` |
 | `observability` | 관측 | Observability | `5` |
-| `models` | 모델 | Models | `6` |
 | `settings` | 설정 | Settings | `,` |
 | `account` | 계정 | Account | — |
 
 **그룹 L1 탭 및 L2 세그먼트 (`Observability` 10→4, `Account` 9→2, `Keeper Detail` 7→5)**
 
+화면 제목(`h1`)과 브라우저 탭 제목은 그 화면을 여는 메뉴 이름과 같다. 화면은 이름을 따로 적지 않고 `lib/copy.ts`의 메뉴 이름을 읽는다. Keeper 화면의 제목은 그 Keeper의 이름이다. `src/routes/screen-title.test.ts`가 화면마다 견준다.
+
 | 영역 | L1 그룹 (`ko` / `en`) | L2 세그먼트 (`ko` / `en`) | 기본 권한 |
 |------|------------------------|---------------------------|-----------|
 | `Observability` | `Pulse` / `Pulse` | — | `member` |
-| `Observability` | `사용량 · 한도` / `Usage & Quotas` | `한도 · 실행` / `Limits & Live`, `비용 · 캐시` / `Cost & Cache`, `내부 작업 기록` / `Internal Job Runs` (`admin`) | `member` |
-| `Observability` | `도구 · 프롬프트` / `Tools & Prompts` | `도구` / `Tools`, `프롬프트` / `Prompts` | `member` |
-| `Observability` | `인프라` / `Infra` | `샌드박스` / `Sandboxes` (`admin`), `저장소` / `Repos` (`member`), `로그` / `Logs` (`admin`) | `member` (비관리자는 `저장소` 진입) |
+| `Observability` | `사용량 · 한도` / `Usage & Quotas` | `한도 · 실행` / `Limits & Live`, `비용 · 캐시` / `Cost & Cache` | `member` |
+| `Observability` | `런타임` / `Runtime` | `모델 라우팅` / `Model Routing`, `도구` / `Tools`, `공유 프롬프트` / `Shared Prompts`, `설정 원문` / `Runtime Config` (`admin`) | `member` |
+| `Observability` | `인프라` / `Infra` | `샌드박스 · 디스크` / `Sandboxes & Disk` (`admin`), `저장소` / `Repos` (`member`), `로그` / `Logs` (`admin`) | `member` (비관리자는 `저장소` 진입) |
 | `Account` | `내 계정` / `My Account` | `프로필 · 화면` / `Profile & UI` (`public`), `액세스 토큰` / `Access Tokens` (`member`), `모델 계정` / `Model Accounts` (`member`), `Slack` / `Slack` (`public`) | `public` |
 | `Account` | `접근 관리` / `Access Control` | `구성원` / `Members`, `권한 묶음` / `Permission Sets`, `초대` / `Invites`, `허용 목록` / `Allowlist`, `접근 변경` / `Access Changes` | `admin` |
 | `Keeper Detail` | `대화` / `Chat` | — | `member` |
 | `Keeper Detail` | `기억` / `Memory` | — | `member` |
 | `Keeper Detail` | `작업공간` / `Workspace` | `작업 · 샌드박스` / `Work & Sandbox`, `파일` / `Files` | `member` |
 | `Keeper Detail` | `초상화 · 캔들` / `Portrait & Candle` | — | `member` |
-| `Keeper Detail` | `설정` / `Settings` | `Keeper 설정` / `Keeper settings`, `프롬프트` / `Prompt`, `외부 연결 · 시크릿` / `Connections & Secrets` | `member` |
+| `Keeper Detail` | `설정` / `Settings` | `런타임 설정` / `Runtime Config`, `프롬프트` / `Prompt`, `외부 연결 · 시크릿` / `Connections & Secrets` | `member` |
+
+기존 `/runtime/config` 진입 경로는 `/observability/config`(`admin` 전용 L2 세그먼트 `설정 원문`)로 매핑된다.
 
 ### 7.2 Common Actions, States & Diff Vocabulary
 

@@ -553,23 +553,35 @@ let test_wire_knowledge_board_attachments () =
   check (list string) "encode_board_create sends attachment_ids"
     [ sample_att_id ] ids
 
-(* --- 5. Wire_runtime: derived caps --- *)
+(* --- 5. Wire_runtime & Wire_config: media_failover purged, derived caps --- *)
 
-let test_runtime_caps () =
+let test_runtime_caps_and_media_failover_purge () =
+  (match Wire_runtime.classify_routing_lane "media_failover" with
+  | Wire_runtime.Route_named "media_failover" -> ()
+  | _ -> fail "media_failover must no longer be classified as a special route");
+  check bool "media_failover is no longer reserved" true
+    (Wire_runtime.is_named_routing_lane "media_failover");
   let runtime ~id ~provider_id ~model ~image_input ~image_output =
     Printf.sprintf
       {|{"runtimeId": %S, "provider": %S, "providerId": %S, "model": %S,
-         "declaredReasoningEffort": null, "isLocal": false,
+         "declaredReasoningEffort": null, "transport": "HTTP", "isLocal": false,
          "credentialState": "CONFIGURED", "supportsImageInput": %b,
-         "supportsImageOutput": %b}|}
+         "supportsImageOutput": %b,
+         "standing": {"state": "VERIFIED", "cause": null, "until": null},
+         "admission": null}|}
       id provider_id provider_id model image_input image_output
   in
   let resolved_json =
     Yojson.Safe.from_string
       (Printf.sprintf
          {|{"data": {"runtimeResolved": {
+           "generatedAt": "2026-11-27T00:00:00Z",
+           "configPath": ".masc/runtime.toml",
+           "defaultRoute": "primary",
+           "defaultRuntime": null,
            "runtimes": [%s, %s],
-           "lanes": [{"laneId": "primary", "runtimeIds": ["claude.sonnet", "gemini.img"]}]
+           "lanes": [{"laneId": "primary", "declared": true, "runtimeIds": ["claude.sonnet", "gemini.img"]}],
+           "media": {"visionReader": "claude.sonnet", "imageGenerator": "gemini.img"}
          }}}|}
          (runtime ~id:"claude.sonnet" ~provider_id:"anthropic"
             ~model:"claude-sonnet-4-6" ~image_input:true ~image_output:false)
@@ -578,7 +590,7 @@ let test_runtime_caps () =
   in
   match Wire_runtime.decode_runtime_resolved resolved_json with
   | Error err -> fail ("decode_runtime_resolved failed: " ^ err)
-  | Ok snap ->
+  | Ok (snap, _) ->
       check int "2 runtimes decoded" 2 (List.length snap.runtimes);
       let r0 = List.nth snap.runtimes 0 in
       let r1 = List.nth snap.runtimes 1 in
@@ -589,7 +601,14 @@ let test_runtime_caps () =
       check (option bool) "r1 supports_image_input" (Some true)
         r1.supports_image_input;
       check (option bool) "r1 supports_image_output" (Some true)
-        r1.supports_image_output
+        r1.supports_image_output;
+      (match snap.media with
+      | Some m ->
+          check (option string) "media.vision_reader" (Some "claude.sonnet")
+            m.vision_reader;
+          check (option string) "media.image_generator" (Some "gemini.img")
+            m.image_generator
+      | None -> fail "expected [runtime.media] overrides decoded")
 
 (* --- 6. Png_decode & Halfblock renderer --- *)
 
@@ -3095,7 +3114,8 @@ let () =
             test_wire_chat_journal_media_events;
           test_case "Wire_knowledge board post & comment attachments" `Quick
             test_wire_knowledge_board_attachments;
-          test_case "Wire_runtime derived caps" `Quick test_runtime_caps;
+          test_case "Wire_runtime derived caps & media_failover purge" `Quick
+            test_runtime_caps_and_media_failover_purge;
           test_case "Png_decode multi-format headers & Halfblock 24-bit RGB" `Quick
             test_png_decode_and_halfblock;
           test_case "Document_graphics Kitty ?format=png, iTerm2, Halfblock" `Quick

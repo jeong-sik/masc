@@ -10,6 +10,7 @@
  */
 
 import { html } from '../../lib/html'
+import { NAV_L2_SEGMENT_COPY, resolveCopy } from '../../lib/copy'
 import {
   Suspense,
   useCallback,
@@ -1110,7 +1111,7 @@ export function EfficiencyTab(props: WorkspaceViewProps) {
     <div ref=${rootRef} className="ov" data-testid="runtime-efficiency-tab">
       <header className="ov-head">
         <div>
-          <h1>비용 · 캐시</h1>
+          <h1>${resolveCopy(NAV_L2_SEGMENT_COPY.efficiency)}</h1>
         </div>
         <div style=${{ display: 'flex', alignItems: 'center', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
           <${RefreshButton} onRefresh=${() => loadSnapshots('manual')} />

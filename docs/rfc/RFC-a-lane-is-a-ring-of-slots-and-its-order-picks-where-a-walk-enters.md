@@ -3,17 +3,14 @@ rfc: "a-lane-is-a-ring-of-slots-and-its-order-picks-where-a-walk-enters"
 title: "exact lane 은 슬롯 고리이고, 분배 방식은 걷기가 고리에 들어가는 자리를 정한다"
 status: Draft
 created: 2026-12-19
-updated: 2026-12-23
+updated: 2026-12-22
 author: vincent + claude
 supersedes: []
 superseded_by: null
-related: ["exact-lane-walks-one-slot-list", "provider-path-rest", "exact-lane-waits-for-a-stated-reset", "lane-row-offers-actions-filled-from-its-own-fields"]
+related: ["exact-lane-walks-one-slot-list", "provider-path-rest", "exact-lane-waits-for-a-stated-reset", "lane-row-offers-actions-filled-from-its-own-fields", "models-are-accounts-and-orders"]
 ---
 
 # exact lane 은 슬롯 고리이고, 분배 방식은 걷기가 고리에 들어가는 자리를 정한다
-
-이 RFC 에서 **exact lane** 은 MASC 내부 작업 하나가 모델을 부르는 길이다(`[runtime.exact_output_lanes.<작업>]`).
-**슬롯** 은 그 길의 부름 하나다. 작업의 `steps` 를 칸마다 답하는 계정까지 펼치면 슬롯 목록이 된다([참고 문서](../RUNTIME-TOML-REFERENCE.md#6-runtimeexact_output_lanesjob--mascs-own-jobs)).
 
 ## 1. 문제
 
@@ -31,27 +28,40 @@ related: ["exact-lane-walks-one-slot-list", "provider-path-rest", "exact-lane-wa
 
 검증 대기는 71건까지 쌓였다. 리더 Keeper 가 로그를 읽고 운영자에게 Ask 로 물었다.
 
-### 1.2 어느 슬롯이 답했는지 세기 어렵다
+대시보드 Model Routing 화면은 이 lane 을 슬롯 하나로 보여 줬다.
+- 운영 `runtime.toml` 에는 `slots` 하나와 `cli_slots` 넷이 있다.
+- 화면의 lane 목록은 `lane-toml-editor.ts` 가 TOML 글자를 직접 읽어 만든다. 이 파서는 `slots` 와 `candidates` 만 읽는다.
+- 서버의 `/api/v1/runtime/resolved` 는 `exact_lanes[].runtime_ids` 에 CLI 슬롯까지 담아 보낸다. 화면이 이것을 쓰지 않았다.
 
+### 1.2 고치기 어렵다
+
+- 편집은 폼이다. 위·아래 버튼으로 한 칸씩 옮기고, 런타임 id 를 글자로 친다.
+- 같은 화면 위쪽 표에는 런타임마다 「응답함」「뒤로 밀림」「인증」 같은 상태가 있다. 편집 폼은 이 상태를 보여 주지 않는다.
+- `cli_slots` 는 편집할 수 없다.
 - 슬롯마다 몇 번 답했는지는 Exact Output 실행 이력을 한 줄씩 열어야 안다. 판정 lane 은 그 이력에도 없다(3.6).
 
 ### 1.3 exact lane 에는 분배가 없다
 
-- 서비스 표(`[runtime.services.<서비스>]`)는 `start = "first" | "by_keeper"` 를 받는다. `by_keeper` 는 Keeper 이름의 MD5 로 첫 계정을 돌려 정한다(`Runtime_lane.Spread_by_keeper`). Keeper 의 턴만 이것을 따른다.
+- Keeper lane(`[runtime.lanes.*]`)은 `order = "fixed" | "spread_by_keeper"` 를 받는다(`Runtime_lane.order`). `spread_by_keeper` 는 Keeper 이름의 MD5 로 첫 후보를 돌려 정한다.
 - exact lane(`[runtime.exact_output_lanes.*]`)은 언제나 첫 슬롯부터 걷는다.
 - 운영자는 「계정 여럿에 고르게 나눠 써라」를 적을 수 없다. 첫 슬롯 계정만 먼저 한도에 닿는다.
 
 ## 2. 지금 있는 것
 
-- exact lane 은 슬롯 목록 하나를 적힌 순서대로 걷는다(`RFC-exact-lane-walks-one-slot-list`).
-- 작업의 칸과 켜고 끄기, 출력 한도는 `POST /api/v1/runtime/models` 가 저장한다(`Runtime_models_edit`).
+- `RFC-exact-lane-walks-one-slot-list` 가 exact lane 을 `slots` 하나로 줄인다. 이 RFC 의 걷기·기록은 그 hard cut(5장 4층) 뒤를 전제한다(사용자 결정, 2026-12-19). 1.1 의 표시 결함은 hard cut 을 기다리지 않는다(5장 0층).
+- 서버의 타입 있는 lane 쓰기: `/api/v1/runtime/config/routing` 의 `Server_dashboard_runtime_request.runtime_route_body`.
+  - Keeper lane: 만들기, 지우기, 이름 바꾸기, 후보 통째 바꾸기(`Runtime_route_named_lane_set_if_revision`, revision 확인).
+  - exact lane: 슬롯 더하기·빼기·바꾸기·옮기기, 슬롯 통째 바꾸기(`Runtime_route_runtime_ids (Runtime_exact_lane _, _)`, revision 확인 없음).
+  - TUI 는 이 길로 쓴다. 대시보드는 기본 라우트·예비 lane·동시 실행 한도·배정만 이 길로 쓰고, lane 편집은 TOML 글자를 고쳐 통째로 저장한다.
+  - 대시보드에는 이 길의 타입 있는 클라이언트(`patchRuntimeLane`, `patchRuntimeExactSlot`, `dashboard-runtime.ts`)가 있지만 부르는 화면이 없다.
+- Lanes 화면의 patchbay 는 끌기(`patchbay-stage-drag.ts`: 가까운 자리로 붙음)와 모듈 불빛(`module-lamps.ts` 의 `LampFace`: ACT·ERR)을 쓴다.
 - 슬롯별 지금 상태는 standalone lane projection 의 `slot_states`(`Exact_slot_projection.slots_json`)가 이미 낸다.
 
 ## 3. 결정
 
 ### 3.1 exact lane 은 슬롯 고리다
 
-적힌 칸을 계정까지 펼친 슬롯 목록을 고리로 본다. 마지막 슬롯 다음은 첫 슬롯이다.
+적힌 슬롯 목록을 고리로 본다. 마지막 슬롯 다음은 첫 슬롯이다.
 걷기는 고리의 한 자리로 들어가 한 바퀴를 돈다. 모든 슬롯을 한 번씩 지나고 끝난다. 지금과 같다.
 
 exact lane 의 분배 방식은 들어가는 자리만 정한다.
@@ -64,10 +74,7 @@ type exact_order =
 
 ```toml
 [runtime.exact_output_lanes.verifier_exact]
-steps = [
-  { service = "openai-responses", model = "gpt-6.2-sol", effort = "high" },
-  { service = "claude-code", model = "claude-sonnet-5-5" },
-]
+slots = ["openai-responses.gpt-6-2-sol-high", "claude_code_a42d.claude-sonnet-5-5"]
 order = "random_entry"
 max_output_tokens = 8192
 ```
@@ -77,13 +84,13 @@ max_output_tokens = 8192
 - 목록을 통째로 섞지 않는다. 고리의 「다음」은 운영자가 적은 그대로다. 운영자가 그린 그림과 실제 걷기가 같은 모양으로 남는다.
 - Add-on exact lane(`[runtime.addon_exact_lanes.*]`)도 같은 파서와 같은 걷기를 쓰므로 `order` 를 받는다.
 
-### 3.2 Keeper 가 쓰는 순서는 랜덤을 받지 않는다
+### 3.2 Keeper lane 은 랜덤을 받지 않는다
 
-`[runtime.orders.*]` 에는 `order` 키가 없다. 서비스의 `start` 는 `first` 와 `by_keeper` 만 받는다(`Runtime_lane.order`). `exact_order` 와 다른 타입이라 Keeper 의 턴에는 랜덤을 적을 수 없다(사용자 결정, 2026-12-19).
+Keeper lane 의 `Runtime_lane.order` 는 `Fixed | Spread_by_keeper` 그대로다. `exact_order` 와 다른 타입이라 Keeper lane 에는 랜덤을 적을 수 없다. 파서는 `[runtime.lanes.*]` 의 `order = "random_entry"` 를 지금처럼 모르는 값으로 거절한다(사용자 결정, 2026-12-19).
 
 까닭은 턴이 이어져야 해서다.
 - 공식 클라이언트 Keeper 턴은 런타임마다 vendor 세션을 따로 이어 간다(`Keeper_official_client_session_store`, 「per-runtime retained binding preserved across switches」).
-- 턴마다 입구를 뽑으면 앞 계정이 실패했을 때만 하던 세션 바꾸기가 평소 일이 된다. constitution 실패 조건 「이전 턴과 다음 턴의 기억이 올바르게 이어지지 않는다」에 닿는다.
+- 턴마다 입구를 뽑으면 세션 바꾸기가 failover 가 아니라 평소 길이 된다. constitution 실패 조건 「이전 턴과 다음 턴의 기억이 올바르게 이어지지 않는다」에 닿는다.
 - 턴의 걷기 순서를 읽는 곳이 여럿이다(턴 직전 준비의 temperature·예산 기준, 도구 표면, 다음 요청 예측, 쉼 표시). 한 번만 뽑아 이 모두에 넘기는 일이 크다.
 
 exact 요청은 한 번 묻고 끝난다. 이어지는 세션이 없다.
@@ -115,7 +122,7 @@ type walk_entry =
 
 ### 3.5 쉼과 held 는 들어간 뒤에 그대로 적용한다
 
-`RFC-exact-lane-walks-one-slot-list` §3.5 의 1단계 「적힌 순서에서 시작한다」는 「들어간 슬롯에서 한 바퀴 돈 순서에서 시작한다」가 된다. `fixed` lane 에서 둘은 같다. 나머지 단계는 그대로다.
+`RFC-exact-lane-walks-one-slot-list` §3.5 의 1단계 「적힌 순서에서 시작한다」는 hard cut 뒤에 「들어간 슬롯에서 한 바퀴 돈 순서에서 시작한다」가 된다. `fixed` lane 에서 둘은 같다. 나머지 단계는 그대로다.
 - 뽑은 슬롯이 쉬는 슬롯이면 안정 분할이 뒤로 보낸다. 쉬지 않는 슬롯이 먼저 불린다.
 - 뽑은 슬롯이 provider 가 말한 시각 전이면 이번 걷기에서 부르지 않는다.
 - 그 RFC §3.5 의 2단계 「Keeper 선호 순서」는 지금 코드에 없다. 생기면 들어간 뒤에 입힌다.
@@ -149,19 +156,19 @@ type walk_entry =
 
 ### 3.7 화면과 저장
 
-작업은 「모델」 화면의 「내부 작업」에서 보고 고친다([모델 안내서](../guides/models.md)). `order` 와 3.6 의 실측 칸은 그 작업의 줄에 나온다. 저장은 작업을 고치는 요청이 `order` 를 같이 받는다.
+lane 을 보고 고치는 화면과 저장 요청은 `RFC-models-are-accounts-and-orders` 의 D8·D10 이 정한다. exact lane 의 `order` 와 3.6 의 실측 칸은 그 화면의 「내부 작업」 구역에 나온다.
 
 ### 3.8 함께 바꾸는 곳
 
-- `Query.modelSettings` 의 작업과 `/api/v1/runtime/resolved` 의 `exact_lanes` 가 `order` 를 낸다. 대시보드 디코더와 TUI 디코더는 값을 엄격하게 읽으므로 서버와 같은 PR 에 들어간다.
+- `/api/v1/runtime/resolved` 의 lane `order` 와 exact lane 의 `order` 를 낸다. 대시보드 디코더(`runtime-resolved.ts`)와 TUI 디코더는 값을 엄격하게 읽으므로 서버와 같은 PR 에 들어간다.
 - preset(`prompt_preset.ml`)이 exact lane 의 `order` 를 담고 비교한다.
 - run 의 `walk_entry` 를 GraphQL(`graphql_api.ml`), 대시보드 lane run 질의, TUI lane run 상세가 읽는다.
 - 첫 설정은 바꾸지 않는다. `order` 가 없으면 `fixed` 다.
-- Fusion 자리(`fusion_seat.ml`)는 Keeper 가 쓰는 순서를 적힌 대로 걷는다. 순서는 바뀌지 않으므로 그대로다.
+- Fusion 자리(`fusion_seat.ml`)는 Keeper lane 을 적힌 순서로 걷는다. Keeper lane 은 바뀌지 않으므로 그대로다.
 
 ### 3.9 만들지 않는 것
 
-- **Keeper 가 쓰는 순서의 랜덤**: 3.2.
+- **Keeper lane 랜덤**: 3.2.
 - **가중치 분배**: constitution `magic_number`.
 - **「N초 기다렸다 다음 슬롯」 같은 시간 손잡이**: 실패하면 바로 다음 슬롯으로 간다. 시간으로 행동을 막는 게이트는 constitution `budget_gate` 가 금한다. 화면은 실제 값(제공자 timeout, provider 가 말한 해제 시각)만 보인다.
 - **지연·비용으로 자동 정렬**(LiteLLM 의 `latency-based-routing`, OpenRouter 의 `sort`): 점수로 순서를 바꾸는 일이다. 운영자가 3.6 의 숫자를 보고 고리를 고친다.
@@ -176,23 +183,28 @@ type walk_entry =
 
 ## 5. 나눠 올리는 순서
 
-1. **exact 분배와 기록.** `exact_order` 와 `order` 키, `walk_entry`, `Exact_lane_slots.walk` 의 뽑기, run 기록 v8, `Query.modelSettings` 와 `/api/v1/runtime/resolved` 의 `order`, 대시보드·TUI 디코더, preset, GraphQL.
+0. **표시 결함.** 대시보드 lane 목록이 exact lane 의 슬롯을 `/api/v1/runtime/resolved` 의 `exact_lanes[].runtime_ids` 에서 읽는다. CLI 슬롯이 보인다. hard cut 과 상관없이 먼저 간다.
+
+아래는 `RFC-exact-lane-walks-one-slot-list` 5장 4층(hard cut)이 main 에 들어간 뒤다.
+
+1. **exact 분배와 기록.** `exact_order` 와 `order` 키, `walk_entry`, `Exact_lane_slots.walk` 의 뽑기, run 기록 v8, `/api/v1/runtime/resolved` 의 `order`, 대시보드·TUI 디코더, preset, GraphQL.
 2. **판정 run 기록의 슬롯 관측.** verifier 의 뽑기와 기록.
 3. **슬롯 실측.** `slot_states` 의 칸.
 
 ## 6. 정한 것
 
 - **Q1. 랜덤을 넣는가?** — 정함(사용자, 2026-12-19). exact lane 에 넣는다. 같은 요청이 매번 다른 슬롯으로 가면 「어느 슬롯이 잘 답하나」를 재기 어렵다는 반론이 있었다. 그래서 들어간 슬롯을 기록하고(3.6) 슬롯마다 들어간 수를 보인다.
-- **Q2. Keeper 가 쓰는 순서에도 넣는가?** — 정함(사용자, 2026-12-19). 넣지 않는다(3.2).
+- **Q2. Keeper lane 에도 넣는가?** — 정함(사용자, 2026-12-19). 넣지 않는다(3.2).
 - **Q3. 목록을 섞는가, 들어가는 자리만 뽑는가?** — 이 RFC 의 제안. 자리만 뽑는다(3.1).
 - **Q4. 실측 창은 시간인가 건수인가?** — 이 RFC 의 제안. 남아 있는 run 기록 전체다. 시간 창을 두면 시간으로 숫자를 지우게 된다.
 
 ## 7. 다루지 않는 것
 
-- Keeper 의 턴을 칸마다 센 실측.
+- Keeper lane 의 턴 단위 슬롯 실측.
 - `librarian_memory`·Curator 의 run 기록. 그 lane 의 RFC 들이 기록하지 않기로 했다.
 - 판정 lane 의 예약 재시도 시각. 지금 그 값을 알려 주는 API 가 없다.
-- 계정의 시간 한도(`exact-body-timeout-s`) 편집.
+- 제공자 timeout 편집. 제공자 설정 화면이 맡는다.
+- 미디어 오버라이드와 runtime.toml 전체 편집의 타입 있는 쓰기.
 
 ## 8. 검증
 
@@ -200,11 +212,11 @@ type walk_entry =
 - **한 번 뽑기**: 한 걷기에서 `draw` 가 한 번만 불리고, 걷기와 run 기록이 같은 `walk_entry` 를 본다.
 - **정체**: `random_entry` lane 을 여러 번 걸어도 `Librarian_memory_lane.t` 와 Curator 의 `lane_slots` 가 바뀌지 않는다. `order` 를 바꾸면 한 번 바뀐다.
 - **쉼과 함께**: 뽑은 슬롯이 쉬는 슬롯이면 쉬지 않는 슬롯이 먼저 불린다. provider 가 말한 시각 전의 슬롯은 부르지 않는다.
-- **Keeper 가 쓰는 순서**: `[runtime.orders.*]` 에 적은 `order` 는 로드가 거절한다.
+- **Keeper lane 거절**: `[runtime.lanes.*]` 의 `order = "random_entry"` 는 로드가 거절한다.
 
 ## 9. 참고한 것
 
 - LiteLLM Router: 기본 전략 `simple-shuffle` 은 rpm·tpm·`weight` 로 가중한 무작위다. 값이 없으면 고르게 뽑는다. cooldown 중인 deployment 는 후보에서 빠진다(https://docs.litellm.ai/docs/routing, 2026-12-19 확인). masc 는 가중치를 두지 않고, 쉬는 슬롯을 빼지 않고 뒤로 보낸다.
 - OpenRouter provider routing: 기본은 최근 실측(가격, 처리량, 첫 토큰 시간, 신뢰도)으로 몫을 정하고 그 몫으로 가중한 무작위다. `order` 는 적힌 순서대로 시도하고, `sort` 는 가격·처리량·지연으로 줄 세운다(https://openrouter.ai/docs/guides/routing/provider-selection, 2026-12-19 확인). masc 는 실측을 보여 주되 순서는 운영자가 정한다.
-- `RFC-exact-lane-walks-one-slot-list` §3.5(순서), §3.10(verifier).
+- `RFC-exact-lane-walks-one-slot-list` §3.5(순서), §3.9(대시보드 한 목록), §3.10(verifier).
 - `Runtime_lane.Spread_by_keeper`: MD5 앞 16비트로 정하는 결정적 회전.

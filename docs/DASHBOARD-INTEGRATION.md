@@ -42,17 +42,14 @@ status: reference
   - Admin-protected (`CanAdmin`) multi-turn prompt capture index (`?limit=...`), hydrated turn capture (`?turn_ref=...`), and structural/line-level turn diff (`?from=...&to=...`); replaces the retired `/last-prompt` route
 - `GET /api/v1/models/metrics`, `GET /api/v1/dashboard/keeper-costs`
   - runtime cost/latency view
-- `GET /graphql?query=...` (`Query.modelSettings`)
-  - Admin-protected (`CanAdmin`) accounts, services, orders, jobs and Keepers of the
-    Models screen ([Accounts, orders and models](guides/models.md))
 - `GET /api/v1/providers`, `GET /api/v1/runtime/resolved`
-  - The accounts and models the server loaded, and what each Keeper calls
+  - runtime provider inventory and resolved routing state
 - `GET /api/v1/runtime/accounts`, `GET /api/v1/dashboard/provider-usage-history`
   - Admin-protected (`CanAdmin`) operator account usage: current windows per account, with where its credential lives (`credential_source`) and the runtimes that use it (`runtime_ids`), and the daily history
 - `GET /api/v1/runtime/config/raw`
   - runtime config inspector read models
 - `GET /api/v1/dashboard/exact-lane-runs`
-  - Run history of MASC's own jobs
+  - Exact-output lane history in Model Routing
 - [Patchbay](guides/patchbay-walkthrough.md) provides Fusion presets and panel wiring.
   The command palette opens Patchbay for both `Fusion` and `퓨전`.
 - `GET /api/v1/lane-addons`, `GET /api/v1/dashboard/browser-lane/clients`
@@ -125,5 +122,5 @@ status: reference
   - `403 Forbidden`
   - `{"error":"<why>"}`
 
-The Models screen changes accounts and orders. Settings edits the whole `runtime.toml`:
-[drafts of the file](guides/runtime-toml-drafts.md).
+Settings Runtime configuration ownership (`Runtime > Accounts`, `Runtime > Cascade`, `Runtime > Check`) and navigation behavior are described in
+[Settings Runtime workspace changes](guides/settings-runtime-workspace.md).

@@ -40,7 +40,7 @@ export function Continuing({ subjects, older, ...props }: {
     kinds.set(kind, [...kinds.get(kind) ?? [], item])
   }
   return html`
-    <header className="cf-head"><div><h3>이어지는 일</h3><p>불러온 글 둘 이상에서 다룬 것, 최근 순</p></div></header>
+    <header className="cf-head"><div><h2>이어지는 일</h2><p>불러온 글 둘 이상에서 다룬 것, 최근 순</p></div></header>
     ${subjects.length === 0 && html`<p className="cf-empty">불러온 글에는 두 번 이상 다룬 일이 없습니다.</p>`}
     ${Array.from(kinds, ([kind, items]) => html`<${SubjectKind} key=${kind} items=${items} ...${props} />`)}
     ${unnamed.size > 0 && html`<p className="cf-unnamed">
@@ -63,7 +63,7 @@ function SubjectKind({ items, span, now, nameOf, onOpen }: {
   if (!first) return null
   return html`
     <section className="cf-kind">
-      <h4><${ServiceMark} id=${first.subject.providerId} label=${first.subject.label} />${first.subject.label}<small>${items.length}</small></h4>
+      <h3><${ServiceMark} id=${first.subject.providerId} label=${first.subject.label} />${first.subject.label}<small>${items.length}</small></h3>
       <ul>
         ${shown.map(({ key, subject, latest, turns }, index) => html`<li key=${key}>
           <button type="button" ref=${index === SUBJECTS_IN_KIND ? goOnFrom : undefined} onClick=${() => onOpen(key)}>
@@ -118,9 +118,9 @@ export function OpenedPosts({ group, title, path, url, lead, below, line, older,
     <header className="cf-head" data-from=${from}>
       <button type="button" className="cf-back" aria-label="이어지는 일 목록" onClick=${onBack}><${ArrowLeft} size=${18} aria-hidden="true" /></button>
       <div>
-        <h3>${path ? html`<a href=${'#' + path}>${title}<${ChevronRight} size=${16} aria-hidden="true" /></a>`
+        <h2>${path ? html`<a href=${'#' + path}>${title}<${ChevronRight} size=${16} aria-hidden="true" /></a>`
           : url ? html`<a href=${url} target="_blank" rel="noopener noreferrer">${title}<${ExternalLink} size=${14} aria-label="새 창" /></a>`
-          : title}</h3>
+          : title}</h2>
         <p>글 ${turns.length}개 · ${keeperNames(turns, post.nameOf)}</p>
       </div>
     </header>
@@ -128,7 +128,7 @@ export function OpenedPosts({ group, title, path, url, lead, below, line, older,
     ${turns.map((turn, index) => {
       const before = turns[index - 1]
       return html`<div key=${turn.id} ref=${index === turns.length - 1 ? last : undefined}>
-        ${(!before || dayOf(before.closedAt) !== dayOf(turn.closedAt)) && html`<h4 className="cf-day">${dayWords(turn.closedAt)}</h4>`}
+        ${(!before || dayOf(before.closedAt) !== dayOf(turn.closedAt)) && html`<h3 className="cf-day">${dayWords(turn.closedAt)}</h3>`}
         ${index > 0 && index === firstNew && html`<${Line} at=${line} now=${post.now} ref=${stopped} />`}
         <${FeedPost} ...${post} turn=${turn} lead=${lead?.(turn)}>${below?.(turn)}<//>
       </div>`

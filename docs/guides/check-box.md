@@ -134,7 +134,7 @@ VM 이 따로 도는 상자라면 그 VM 안에 Keeper 계정이 없으면 된�
 6. 확인한다. `masc-exec-shim --probe` 의 `capabilities` 에 `effect_box` 가 있어야 한다.
 
 키는 masc 호스트의 파일이다.
-호스트 파일을 스스로 읽는 클라이언트(`Native_read`·`Native_full`)로 도는 Keeper 는 이 키를 읽을 수 있다.
+호스트 파일을 읽는 런타임(`Native_read`·`Native_full`)으로 도는 Keeper 는 이 키를 읽을 수 있다.
 그 Keeper 는 검사 계정으로 들어가 돌고 있는 실행의 하네스를 바꿀 수 있다.
 그런 Keeper 가 있으면 검사 판정은 그 Keeper 가 꾸밀 수 있는 값이다(RFC §8 「상자의 키는 호스트 파일이다」).
 

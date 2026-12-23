@@ -1,7 +1,7 @@
 (** The forms the key and slash reducers of [Update_actions] open for the
     operator to fill in or confirm: goal, task, wiki, memory act,
-    board comment, Keeper lifecycle, add-on attach and ask, harness overrule,
-    connector and setup forms.
+    runtime lane, board comment, Keeper lifecycle, add-on attach and ask,
+    harness overrule, connector, runtime assignment and setup forms.
 
     A function returns the model with the form open and the reads it sends.
     When the form cannot open it returns the model with a toast, or unchanged.
@@ -25,6 +25,22 @@ val open_memory_act_modal :
 
 val open_wiki_edit_modal :
   now:Clock.Mono.t -> Model.t -> slug:string -> Model.t * Cmd.t list
+
+val open_runtime_lane_create_modal : Model.t -> Model.t * Cmd.t list
+
+val open_runtime_lane_edit_modal :
+  now:Clock.Mono.t ->
+  Model.t ->
+  Wire_runtime.failover_lane ->
+  Model.t * Cmd.t list
+
+val open_named_lane_delete_modal : Model.t -> string -> Model.t * Cmd.t list
+
+val open_runtime_lane_delete_modal :
+  now:Clock.Mono.t ->
+  Model.t ->
+  Wire_runtime.failover_lane ->
+  Model.t * Cmd.t list
 
 val open_task_transition_modal :
   now:Clock.Mono.t -> Model.t -> Wire_work.task -> Model.t * Cmd.t list
@@ -50,3 +66,20 @@ val open_harness_overrule_for_selected :
   now:Clock.Mono.t -> Model.t -> Model.t * Cmd.t list
 
 val open_connector_form_populated : Model.t -> Model.t * Cmd.t list
+
+val open_runtime_assign_modal :
+  Model.t ->
+  ?keeper_default:string ->
+  ?runtime_default:string ->
+  unit ->
+  Model.t * Cmd.t list
+
+val open_setup_account_key_modal :
+  Model.t -> ?integration_default:string -> ?expected_scope_id:string ->
+  unit -> Model.t * Cmd.t list
+(** The admin Setup API key form ([/api/v1/setup/credential]), its provider
+    field filled with [integration_default]. Opened from the account overlay,
+    it returns there. *)
+
+val open_setup_login_modal :
+  Model.t -> ?integration_default:string -> unit -> Model.t * Cmd.t list

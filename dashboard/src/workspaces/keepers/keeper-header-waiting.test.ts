@@ -154,10 +154,9 @@ describe('the waiting rows of the Keeper header', () => {
     expect(previous.textContent).toContain('제공자 사용 한도 초과')
     expect(previous.textContent).toContain('earlier-path')
     expect(previous.querySelector('time')?.dateTime).toBe(endedAt)
-    // Before the model settings are read, nothing tells whether that id is an order.
-    expect(view.queryByTestId('keeper-goes-by')).toBeNull()
-    expect(view.getByTestId('keeper-model-now').textContent).toBe('지금 부르는 모델current-candidate')
-    expect(view.getByRole('region', { name: 'Keeper 런타임 진단', hidden: true }).textContent).toContain('1번째')
+    expect(view.getByText('배정 경로').parentElement?.textContent).toContain('rt-1')
+    expect(view.getByText('이번 턴 후보').parentElement?.textContent).toContain('current-candidate')
+    expect(view.getByRole('region', { name: 'Keeper 런타임 진단', hidden: true }).textContent).toContain('후보 1')
     expect(view.container.textContent?.split('attempt detail')).toHaveLength(2)
     view.rerender(renderHeader('observed', 'retry_later', { ...terminal, failure: { cause: { kind: 'provider_rate_limited' } } }))
     expect(view.getByTestId('keeper-last-provider-request').textContent).toContain('제공자 요청 빈도 제한')

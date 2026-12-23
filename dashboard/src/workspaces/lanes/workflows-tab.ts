@@ -5,6 +5,7 @@
  */
 
 import { html } from '../../lib/html'
+import { NAV_SUBTAB_COPY, resolveCopy } from '../../lib/copy'
 import { isImeComposing } from '../../lib/keyboard'
 import { nowSecondsSignal, useNowSecondsTicker } from '../../lib/now-signal'
 import { Suspense, type ReactNode, type RefObject, type SyntheticEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -832,7 +833,7 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
       >
         <header className="ln-hero">
           <div className="ln-hero-left">
-            <h1 className=${mobile ? 'sr-only' : 'ln-hero-title'}>Lanes</h1>
+            <h1 className=${mobile ? 'sr-only' : 'ln-hero-title'}>${resolveCopy(NAV_SUBTAB_COPY.workflows)}</h1>
             <div className="ln-view-switch" role="group" aria-label="보기 전환">
               <button
                 type="button"

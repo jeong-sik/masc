@@ -6,6 +6,7 @@ import {
   BellRing, ChartColumn, Columns3, PanelTopClose, PanelTopOpen, ListChecks, ArrowDownLeft, ArrowUpRight, ArrowDownWideNarrow, Cable, Check, ChevronDown, Clock3, FileCode2, Layers3, List, ListFilter, PanelsTopLeft, Search, Users, Webhook, Wrench, X,
 } from 'lucide-react'
 import { html } from '../../lib/html'
+import { NAV_ACCESS_COPY, resolveCopy } from '../../lib/copy'
 import { isDismissEscape, isEditableTarget, isImeComposing } from '../../lib/keyboard'
 import type { ConnectorTimelineTarget } from '../../routes/paths'
 import { changeRecovery, serviceKey, type ConnectorChanges } from './connector-change-feed'
@@ -616,10 +617,10 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
             const before = items?.[i - 1]
             const previous = before && (before.kind === 'row' ? before.row : before.rows[0])
             return html`<div key=${item.kind === 'row' ? item.row.id : item.id}>
-              ${(!previous || previous.day !== lead.day) && html`<h3 className="ct-day">
+              ${(!previous || previous.day !== lead.day) && html`<h2 className="ct-day">
                 ${lead.instant ? dateLabel.format(lead.instant) : '시각 미기록'}
                 ${lead.instant && html`<small>${displayZone}</small>`}
-              </h3>`}
+              </h2>`}
               <div
                 data-ct-nav-index=${i}
                 data-kbd-cursor=${cursorIndex === i ? 'true' : undefined}>
@@ -641,7 +642,7 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
     <div className="ct-view" data-focused=${focused} data-layout=${mode} data-more=${moreFilters} data-compact=${compact} ref=${start}>
       <div className="ct-controls" ref=${bar}>
         <div className="ct-title">
-          <h2><${Clock3} size=${20} aria-hidden="true" />${linked ? '수발신 기록' : '커넥터 타임라인'}</h2>
+          <h1><${Clock3} size=${20} aria-hidden="true" />${linked ? '수발신 기록' : resolveCopy(NAV_ACCESS_COPY.connectorTimeline)}</h1>
           <span className="ct-count" aria-live="polite">${results.length.toLocaleString()}건</span>
           ${scopeSwitch}
           ${!linked && summaryKeepers.length > 0 && html`<button type="button" className="ct-summary" aria-pressed=${summaryOpen}
@@ -702,7 +703,7 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
                 <option value="keeper">Keeper별</option>
                 <option value="account">계정별</option>
                 <option value="service">서비스별</option>
-                ${!personal && html`<option value="runtime">모델 계정별</option>`}
+                ${!personal && html`<option value="runtime">실행 계정별</option>`}
               </select>
             </label>
             ${mode !== 'stream' && html`

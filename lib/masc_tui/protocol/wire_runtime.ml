@@ -8,17 +8,38 @@ let runtime_resolved_path = Runtime_resolved_graphql_query.get_path
 let runtime_accounts_path = Runtime_accounts_graphql_query.get_path
 let runtime_config_raw_path = "/api/v1/runtime/config/raw"
 let runtime_config_raw_read_path = Runtime_config_raw_graphql_query.get_path
+let runtime_assignment_path = "/api/v1/runtime/config/assignment"
+let runtime_routing_path = "/api/v1/runtime/config/routing"
 let setup_inventory_read_path = Setup_inventory_graphql_query.get_path
 let setup_credential_path = "/api/v1/setup/credential"
+type setup_login_owner = Setup_login_person | Setup_login_operator
 
-let setup_login_base_path = "/api/v1/setup/accounts/login"
-let setup_login_start_path = setup_login_base_path ^ "?auth_hints=1"
+let equal_setup_login_owner a b =
+  match (a, b) with
+  | Setup_login_person, Setup_login_person
+  | Setup_login_operator, Setup_login_operator ->
+      true
+  | Setup_login_person, Setup_login_operator
+  | Setup_login_operator, Setup_login_person ->
+      false
 
-let setup_login_status_path ~login_id =
-  setup_login_base_path ^ "/" ^ percent_encode login_id
+let setup_login_base_path = function
+  | Setup_login_person -> "/api/v1/setup/accounts/login"
+  | Setup_login_operator -> "/api/v1/setup/host-accounts/login"
 
-let setup_login_input_path ~login_id = setup_login_status_path ~login_id ^ "/input"
-let setup_login_cancel_path ~login_id = setup_login_status_path ~login_id ^ "/cancel"
+let setup_login_start_path owner = setup_login_base_path owner ^ "?auth_hints=1"
+
+let setup_login_status_path owner ~login_id =
+  setup_login_base_path owner ^ "/" ^ percent_encode login_id
+
+let setup_login_input_path owner ~login_id =
+  setup_login_status_path owner ~login_id ^ "/input"
+
+let setup_login_cancel_path owner ~login_id =
+  setup_login_status_path owner ~login_id ^ "/cancel"
+
+let runtime_probe_path ?(force = false) () =
+  Runtime_probe_graphql_query.get_path ~force
 
 let keeper_costs_path ~window_minutes =
   Keeper_costs_graphql_query.get_path ~window_minutes:(max 1 window_minutes)
@@ -103,9 +124,13 @@ let browser_lane_screenshot_path = "/api/v1/dashboard/browser-lane/screenshot"
 let browser_lane_command_path = "/api/v1/dashboard/browser-lane/command"
 let browser_lane_interact_path = "/api/v1/dashboard/browser-lane/interact"
 let lane_addons_path = "/api/v1/lane-addons"
+let runtime_config_raw_preview_path = "/api/v1/runtime/config/raw/preview"
 
 let exact_lane_run_detail_path ~run_id =
   Lane_run_detail_graphql_query.get_path ~run_id:(String.trim run_id)
+
+let verification_runs_path = Verification_runs_graphql_query.get_path
+let goal_verification_runs_path = Goal_verification_runs_graphql_query.get_path
 
 let lane_addon_declaration_read_path ~source_path =
   "/api/v1/lane-addons/declaration?source_path="
@@ -234,6 +259,9 @@ type account_usage = {
   standing : Wire_runtime_standing.t option;
       (** [None] when no runtime uses the account: the server sends it no
           standing (D4). *)
+  account_fact_noted_at : float option;
+      (** When the account last said the cause that blocks it; [None] when
+          nothing it said does, and for a missing key. *)
 }
 
 type provider_usage_windows = { accounts : account_usage list }
@@ -636,6 +664,12 @@ let credential_source_of_accounts_graphql :
   | Accounts_gql.RuntimeAccountCredentialProviderRow { provider } ->
       Source_provider_row provider
 
+let credential_source_line = function
+  | Source_env name -> "env " ^ name
+  | Source_file path -> "file " ^ path
+  | Source_official_client_home { client; home } -> client ^ " " ^ home
+  | Source_provider_row provider -> "row " ^ provider
+
 let standing_of_accounts_graphql (s : Accounts_gql.standing) :
     Wire_runtime_standing.t =
   {
@@ -686,6 +720,7 @@ let account_usage_of_accounts_graphql ?now_unix (a : Accounts_gql.account) :
     state;
     cost_state = classify_account_cost_state ?now_unix state;
     standing = Option.map standing_of_accounts_graphql a.standing;
+    account_fact_noted_at = a.account_fact_noted_at;
   }
 
 let decode_provider_usage_windows_impl ?now_unix json =
@@ -1648,6 +1683,7 @@ let decode_models_metrics_query ~observed_at json =
 
 type failover_lane = {
   id : string;
+  declared : bool;
   runtime_ids : string list;
 }
 
@@ -1657,21 +1693,46 @@ type runtime_option = {
   provider : string;
   model : string option;
   declared_reasoning_effort : string option;
+  transport : string option;
   is_local : bool;
+  is_default : bool;
   credential_state : credential_state option;
   supports_image_input : bool option;
   supports_image_output : bool option;
 }
 
-type runtime_resolved_snapshot = {
-  lanes : failover_lane list;
-  runtimes : runtime_option list;
+type runtime_media_overrides = {
+  vision_reader : string option;
+  image_generator : string option;
 }
 
-(* One GraphQL answer of [Query.runtimeResolved] gives the runtimes and the
-   lanes, and [decode_runtime_resolved] reads them with one atdgen parse: an
-   enum value this client does not know fails the whole read, never half of
-   it. *)
+type provider_admission_snapshot = {
+  max_slots : int;
+  active : int;
+  available : int;
+  queue_length : int;
+}
+
+type provider_admission = {
+  declared_max : int option;
+  enforced_for_runtime : bool;
+  snapshot : provider_admission_snapshot option;
+}
+
+type runtime_resolved_snapshot = {
+  generated_at_iso : string;
+  config_path : string option;
+  default_route : string option;
+  lanes : failover_lane list;
+  runtimes : runtime_option list;
+  provider_admission : (string * provider_admission) list;
+  media : runtime_media_overrides option;
+}
+
+(* The Runtime screen's read of [Query.runtimeResolved]. One GraphQL answer
+   gives the runtimes and lanes and each runtime's standing, and
+   [decode_runtime_resolved] reads them with one atdgen parse: an enum value
+   this client does not know fails the whole read, never half of it. *)
 let runtime_resolved_graphql json =
   let* data = Planning_graphql_normalize.extract_normalized_data json in
   let* (root : Runtime_resolved_graphql_t.query_root) =
@@ -1696,25 +1757,62 @@ let credential_state_of_graphql :
   | Runtime_resolved_graphql_t.Missing -> Credential_missing
   | Runtime_resolved_graphql_t.Unconfigured -> Credential_unconfigured
 
-let runtime_option_of_graphql (r : Runtime_resolved_graphql_t.runtime) :
-    runtime_option =
+let transport_token : Runtime_resolved_graphql_t.transport -> string = function
+  | Runtime_resolved_graphql_t.Http -> "http"
+  | Runtime_resolved_graphql_t.Cli -> "cli"
+
+(* [default_runtime] is the runtime the default route enters on. The route
+   itself may name a lane, so a runtime is the default by this id and not by
+   the route string. *)
+let runtime_option_of_graphql
+    ~(default_runtime : Runtime_resolved_graphql_t.runtime option)
+    (r : Runtime_resolved_graphql_t.runtime) : runtime_option =
   {
     id = r.runtime_id;
     provider_id = r.provider_id;
     provider = r.provider;
     model = Some r.model;
     declared_reasoning_effort = r.declared_reasoning_effort;
+    transport = Some (transport_token r.transport);
     is_local = r.is_local;
+    is_default =
+      (match default_runtime with
+       | Some d -> String.equal d.runtime_id r.runtime_id
+       | None -> false);
     credential_state = Some (credential_state_of_graphql r.credential_state);
     supports_image_input = Some r.supports_image_input;
     supports_image_output = Some r.supports_image_output;
   }
 
+let provider_admission_of_graphql (r : Runtime_resolved_graphql_t.runtime) =
+  Option.map
+    (fun (a : Runtime_resolved_graphql_t.admission) ->
+      ( r.runtime_id,
+        ({
+           declared_max = a.declared_max;
+           enforced_for_runtime = a.enforced_for_runtime;
+           snapshot =
+             Option.map
+               (fun (s : Runtime_resolved_graphql_t.admission_slots) ->
+                 ({
+                    max_slots = s.max_slots;
+                    active = s.active;
+                    available = s.available;
+                    queue_length = s.queue_length;
+                  }
+                   : provider_admission_snapshot))
+               a.slots;
+         }
+          : provider_admission) ))
+    r.admission
+
 let failover_lane_of_graphql (l : Runtime_resolved_graphql_t.lane) =
   match l.runtime_ids with
   | [] -> Error (Printf.sprintf "failover lane %S has no candidates" l.lane_id)
   | _ :: _ ->
-      Ok ({ id = l.lane_id; runtime_ids = l.runtime_ids } : failover_lane)
+      Ok
+        ({ id = l.lane_id; declared = l.declared; runtime_ids = l.runtime_ids }
+          : failover_lane)
 
 let rec failover_lanes_of_graphql = function
   | [] -> Ok []
@@ -1723,12 +1821,101 @@ let rec failover_lanes_of_graphql = function
       let* rest = failover_lanes_of_graphql rest in
       Ok (lane :: rest)
 
-let decode_runtime_resolved json =
-  let* (r : Runtime_resolved_graphql_t.runtime_resolved) =
-    runtime_resolved_graphql json
-  in
+let decode_runtime_resolved_snapshot
+    (r : Runtime_resolved_graphql_t.runtime_resolved) =
   let* lanes = failover_lanes_of_graphql r.lanes in
-  Ok { lanes; runtimes = List.map runtime_option_of_graphql r.runtimes }
+  let media =
+    if Option.is_some r.media.vision_reader
+       || Option.is_some r.media.image_generator
+    then
+      Some
+        ({
+           vision_reader = r.media.vision_reader;
+           image_generator = r.media.image_generator;
+         }
+          : runtime_media_overrides)
+    else None
+  in
+  Ok
+    {
+      generated_at_iso = r.generated_at;
+      config_path = r.config_path;
+      default_route = r.default_route;
+      lanes;
+      runtimes =
+        List.map
+          (runtime_option_of_graphql ~default_runtime:r.default_runtime)
+          r.runtimes;
+      provider_admission =
+        List.filter_map provider_admission_of_graphql r.runtimes;
+      media;
+    }
+
+let standing_of_graphql (s : Runtime_resolved_graphql_t.standing) :
+    Wire_runtime_standing.t =
+  {
+    Wire_runtime_standing.state =
+      (match s.state with
+       | Runtime_resolved_graphql_t.Blocked_account ->
+           Wire_runtime_standing.Blocked_account
+       | Runtime_resolved_graphql_t.Deferred -> Wire_runtime_standing.Deferred
+       | Runtime_resolved_graphql_t.Blocked -> Wire_runtime_standing.Blocked
+       | Runtime_resolved_graphql_t.Verified -> Wire_runtime_standing.Verified
+       | Runtime_resolved_graphql_t.Unverified ->
+           Wire_runtime_standing.Unverified);
+    cause =
+      Option.map
+        (function
+          | Runtime_resolved_graphql_t.Rate -> Wire_runtime_standing.Cause_rate
+          | Runtime_resolved_graphql_t.Window ->
+              Wire_runtime_standing.Cause_window
+          | Runtime_resolved_graphql_t.Payment ->
+              Wire_runtime_standing.Cause_payment
+          | Runtime_resolved_graphql_t.Credential ->
+              Wire_runtime_standing.Cause_credential
+          | Runtime_resolved_graphql_t.Provider ->
+              Wire_runtime_standing.Cause_provider
+          | Runtime_resolved_graphql_t.Connection ->
+              Wire_runtime_standing.Cause_connection
+          | Runtime_resolved_graphql_t.Request ->
+              Wire_runtime_standing.Cause_request
+          | Runtime_resolved_graphql_t.Key_missing ->
+              Wire_runtime_standing.Cause_key_missing)
+        s.cause;
+    until =
+      Option.map
+        (fun (u : Runtime_resolved_graphql_t.standing_until) ->
+          ( u.at,
+            match u.by with
+            | Runtime_resolved_graphql_t.By_provider ->
+                Wire_runtime_standing.Until_by_provider
+            | Runtime_resolved_graphql_t.By_masc ->
+                Wire_runtime_standing.Until_by_masc ))
+        s.until;
+  }
+
+(* The default runtime's row comes first and only when the list does not
+   already hold it. *)
+let runtime_standings_of_graphql
+    (r : Runtime_resolved_graphql_t.runtime_resolved) =
+  let row (rt : Runtime_resolved_graphql_t.runtime) =
+    (rt.runtime_id, standing_of_graphql rt.standing)
+  in
+  let from_list = List.map row r.runtimes in
+  let from_default =
+    match r.default_runtime with
+    | None -> []
+    | Some rt ->
+        if List.exists (fun (id, _) -> String.equal id rt.runtime_id) from_list
+        then []
+        else [ row rt ]
+  in
+  from_default @ from_list
+
+let decode_runtime_resolved json =
+  let* r = runtime_resolved_graphql json in
+  let* snapshot = decode_runtime_resolved_snapshot r in
+  Ok (snapshot, runtime_standings_of_graphql r)
 
 let is_hex_char = function
   | '0' .. '9' | 'a' .. 'f' | 'A' .. 'F' -> true
@@ -1952,6 +2139,168 @@ let human_runtime_slot_label ?(runtimes = []) runtime_id =
           Printf.sprintf "%s · %s" prov mdl_clean
       | Some _ | None -> human_provider_id_label ~runtimes raw)
 
+type probe_refresh_state =
+  | Probe_fresh
+  | Probe_recent
+  | Probe_served_stale
+  | Probe_warming_up
+
+type probe_status =
+  | Probe_ok
+  | Probe_idle
+  | Probe_degraded
+  | Probe_unreachable
+  | Probe_warming
+
+type provider_probe_row = {
+  runtime_id : string;
+  transport : [ `Http | `Cli ];
+  status : string;
+  reachable : bool option;
+  http_status : int option;
+  latency_ms : float option;
+  error : string option;
+  checked_at : string;
+}
+
+type runtime_probe_snapshot = {
+  generated_at : string;
+  cache_ttl_sec : float;
+  cache_age_sec : float option;
+  cache_hit : bool;
+  refresh_state : probe_refresh_state;
+  status : probe_status;
+  default_runtime_id : string option;
+  runtimes_count : int;
+  probed_count : int;
+  reachable_count : int;
+  failed_count : int;
+  skipped_count : int;
+  providers : provider_probe_row list;
+  errors : string list;
+  observations : string list;
+  limitations : string list;
+}
+
+module Probe_gql = Runtime_probe_graphql_t
+
+let probe_refresh_state_of_graphql : Probe_gql.refresh_state -> probe_refresh_state =
+  function
+  | Probe_gql.Refresh_fresh -> Probe_fresh
+  | Probe_gql.Refresh_recent -> Probe_recent
+  | Probe_gql.Refresh_served_stale -> Probe_served_stale
+  | Probe_gql.Refresh_warming_up -> Probe_warming_up
+
+(* The server tells [UNAVAILABLE] and [UNREACHABLE] apart; the screens show one
+   state for both. *)
+let probe_status_of_graphql : Probe_gql.probe_status -> probe_status = function
+  | Probe_gql.Status_ok -> Probe_ok
+  | Probe_gql.Status_idle -> Probe_idle
+  | Probe_gql.Status_degraded -> Probe_degraded
+  | Probe_gql.Status_unavailable | Probe_gql.Status_unreachable -> Probe_unreachable
+  | Probe_gql.Status_warming_up -> Probe_warming
+
+let probe_transport_of_graphql : Probe_gql.transport -> [ `Http | `Cli ] = function
+  | Probe_gql.Transport_http -> `Http
+  | Probe_gql.Transport_cli -> `Cli
+
+(* The row shows the status as the Runtime screen has always spelled it. *)
+let provider_probe_status_label : Probe_gql.provider_status -> string = function
+  | Probe_gql.Provider_reachable -> "reachable"
+  | Probe_gql.Provider_auth_failed -> "auth_failed"
+  | Probe_gql.Provider_endpoint_not_found -> "endpoint_not_found"
+  | Probe_gql.Provider_server_error -> "server_error"
+  | Probe_gql.Provider_http_error -> "http_error"
+  | Probe_gql.Provider_skipped_cli -> "skipped_cli"
+  | Probe_gql.Provider_skipped_native_auth -> "skipped_native_auth"
+  | Probe_gql.Provider_refused -> "refused"
+  | Probe_gql.Provider_invalid_execution_transport -> "invalid_execution_transport"
+  | Probe_gql.Provider_invalid_endpoint -> "invalid_endpoint"
+  | Probe_gql.Provider_missing_auth -> "missing_auth"
+  | Probe_gql.Provider_network_error -> "network_error"
+
+let provider_probe_row_of_graphql (p : Probe_gql.provider) : provider_probe_row =
+  {
+    runtime_id = p.runtime_id;
+    transport = probe_transport_of_graphql p.transport;
+    status = provider_probe_status_label p.status;
+    reachable = p.reachable;
+    http_status = p.http_status;
+    latency_ms = p.latency_ms;
+    error = p.error;
+    checked_at = p.checked_at;
+  }
+
+(* atdgen accepts quoted numbers and booleans. Check the JSON scalars
+   before coercion so a malformed reading cannot look like probe data.
+   The generated reader still owns field presence, enums and the record. *)
+let validate_probe_scalars data =
+  let* envelope = required_object_field data "runtimeProbe" in
+  let* _ = required_nonblank_string envelope "generatedAt" in
+  let* _ = required_nonnegative_float envelope "cacheTtlSec" in
+  let* _ = optional_finite_float envelope "cacheAgeSec" in
+  let* _ = required_bool_field envelope "cacheHit" in
+  let* probe = required_object_field envelope "probe" in
+  let* summary = required_object_field probe "summary" in
+  let* _ =
+    decode_list "summary" (required_nonnegative_int_field summary)
+      [ "runtimes"; "probed"; "reachable"; "failed"; "skipped" ]
+  in
+  let check_provider row =
+    let* _ = required_nonblank_string row "runtimeId" in
+    let* _ = required_nonblank_string row "checkedAt" in
+    let* _ = required_nullable_bool_field row "reachable" in
+    let* _ = required_nullable_int_field row "httpStatus" in
+    let* _ = optional_finite_float row "latencyMs" in
+    Ok ()
+  in
+  let* providers = required_list_field probe "providers" in
+  let* _ = decode_list "providers" check_provider providers in
+  Ok ()
+
+let decode_runtime_probe json =
+  let* data = Planning_graphql_normalize.extract_normalized_data json in
+  let* () = validate_probe_scalars data in
+  let* (root : Probe_gql.query_root) =
+    try Ok (Runtime_probe_graphql_j.query_root_of_string (Yojson.Safe.to_string data))
+    with
+    | Atdgen_runtime.Oj_run.Error msg ->
+        Error ("runtime probe GraphQL decode failed: " ^ msg)
+    | Yojson.Json_error msg ->
+        Error ("runtime probe GraphQL JSON error: " ^ msg)
+  in
+  let p = root.runtime_probe in
+  let f = p.probe in
+  Ok
+    {
+      generated_at = p.generated_at;
+      cache_ttl_sec = p.cache_ttl_sec;
+      cache_age_sec = p.cache_age_sec;
+      cache_hit = p.cache_hit;
+      refresh_state = probe_refresh_state_of_graphql p.refresh_state;
+      status = probe_status_of_graphql f.status;
+      default_runtime_id = f.summary.default_runtime_id;
+      runtimes_count = f.summary.runtimes;
+      probed_count = f.summary.probed;
+      reachable_count = f.summary.reachable;
+      failed_count = f.summary.failed;
+      skipped_count = f.summary.skipped;
+      providers = List.map provider_probe_row_of_graphql f.providers;
+      errors = f.errors;
+      observations = f.observations;
+      limitations = f.limitations;
+    }
+
+let partition_probe_by_active_lanes ~lanes (probe : runtime_probe_snapshot) =
+  let active_ids = Hashtbl.create 32 in
+  List.iter
+    (fun (lane : failover_lane) ->
+      List.iter (fun id -> Hashtbl.replace active_ids id ()) lane.runtime_ids)
+    lanes;
+  List.partition
+    (fun (row : provider_probe_row) -> Hashtbl.mem active_ids row.runtime_id)
+    probe.providers
+
 type exact_output_status =
   | Exact_running
   | Exact_succeeded
@@ -1994,6 +2343,36 @@ type exact_lane_run = {
   status : lane_run_status;
   started_at_unix : float;
 }
+
+let lane_run_status_label = function
+  | Exact_output Exact_running -> "running"
+  | Exact_output Exact_succeeded -> "succeeded"
+  | Exact_output Exact_cancelled -> "cancelled"
+  | Exact_output (Exact_failed _) -> "failed"
+  | Exact_output Exact_completion_persistence_failed ->
+      "completion_persistence_failed"
+  | Exact_output Exact_completion_durability_unknown ->
+      "completion_durability_unknown"
+  | Task_verification Task_review_running -> "running"
+  | Task_verification Task_review_approved -> "approved"
+  | Task_verification Task_review_rejected -> "rejected"
+  | Task_verification Task_review_infrastructure_unavailable ->
+      "infrastructure_unavailable"
+  | Task_verification Task_review_not_reviewed -> "not_reviewed"
+  | Task_verification Task_review_commit_failed -> "commit_failed"
+  | Task_verification Task_review_execution_pending -> "execution_pending"
+  | Task_verification Task_review_execution_repair_required ->
+      "execution_repair_required"
+  | Task_verification Task_review_raised -> "raised"
+  | Task_verification Task_review_cancelled -> "review_cancelled"
+  | Task_verification Task_review_superseded -> "superseded_by"
+  | Goal_verification Goal_review_running -> "running"
+  | Goal_verification Goal_review_reviewed -> "reviewed"
+  | Goal_verification Goal_review_committed -> "committed"
+  | Goal_verification Goal_review_superseded -> "superseded"
+  | Goal_verification Goal_review_deferred -> "deferred"
+  | Goal_verification Goal_review_raised -> "raised"
+  | Goal_verification Goal_review_cancelled -> "review_cancelled"
 
 (* The spelling the server's registries write for each status; it is the
    word an error names when a run kind cannot end that way. *)
@@ -3823,6 +4202,49 @@ let decode_mcp_clients json =
   in
   Ok { clients; read_failures }
 
+type runtime_config_raw_meta = {
+  source_revision : string;
+  source_text : string option;
+  assignments : (string * string) list;
+}
+
+(* Extract [[runtime.assignments]] from the raw [runtime.toml] text using
+   [Otoml] so inline tables, dotted keys, multi-line strings, and escaped
+   quotes are parsed identically to the server SSOT ({!Runtime_toml}).
+   Malformed raw TOML fails empty rather than failing [decode_runtime_config_raw_meta],
+   because the raw config editor still needs to open a broken file so the
+   operator can repair it. *)
+let parse_runtime_assignments_from_toml source_text =
+  match Otoml.Parser.from_string_result source_text with
+  | Error _ -> []
+  | Ok doc -> (
+      match Otoml.find_opt doc Fun.id [ "runtime"; "assignments" ] with
+      | Some (Otoml.TomlTable entries | Otoml.TomlInlineTable entries) ->
+          List.filter_map
+            (fun (k, v) ->
+              match v with
+              | Otoml.TomlString s ->
+                  if
+                    String.equal (String.trim k) ""
+                    || String.equal (String.trim s) ""
+                  then None
+                  else Some (k, s)
+              | Otoml.TomlInteger _ | Otoml.TomlFloat _ | Otoml.TomlBoolean _
+              | Otoml.TomlOffsetDateTime _ | Otoml.TomlLocalDateTime _
+              | Otoml.TomlLocalDate _ | Otoml.TomlLocalTime _ | Otoml.TomlArray _
+              | Otoml.TomlTable _ | Otoml.TomlInlineTable _
+              | Otoml.TomlTableArray _ ->
+                  None)
+            entries
+      | None
+      | Some
+          ( Otoml.TomlString _ | Otoml.TomlInteger _ | Otoml.TomlFloat _
+          | Otoml.TomlBoolean _ | Otoml.TomlOffsetDateTime _
+          | Otoml.TomlLocalDateTime _ | Otoml.TomlLocalDate _
+          | Otoml.TomlLocalTime _ | Otoml.TomlArray _ | Otoml.TomlTableArray _ )
+        ->
+          [])
+
 type runtime_edit_source = {
   path : string;
   revision : string;
@@ -3868,6 +4290,15 @@ let decode_runtime_config_raw_source json =
     Error "runtimeConfigRaw.sourceRevision must not be blank"
   else Ok { path; revision; text = raw.source_text }
 
+let decode_runtime_config_raw_meta json =
+  let* source = decode_runtime_config_raw_source json in
+  Ok
+    {
+      source_revision = source.revision;
+      source_text = Some source.text;
+      assignments = parse_runtime_assignments_from_toml source.text;
+    }
+
 let decode_runtime_edit_commit ~path json =
   let* source = decode_runtime_edit_source json in
   let* _, body = unwrap_v2_or_raw json in
@@ -3884,19 +4315,195 @@ let decode_runtime_edit_commit ~path json =
     | `String "committed", `String "unconfirmed" -> Ok Durability_unconfirmed
     | _ -> Error "Expected a runtime configuration commit receipt"
 
+let encode_runtime_assignment ~keeper_name ~runtime_id ~source_revision
+    ~previous_runtime_id () =
+  let expected_rev =
+    match source_revision with
+    | None -> `Assoc [ ("state", `String "runtime_config_missing") ]
+    | Some rev ->
+        let assignment =
+          match previous_runtime_id with
+          | None -> `Assoc [ ("state", `String "missing") ]
+          | Some prev_id ->
+              `Assoc
+                [ ("state", `String "assigned"); ("runtime_id", `String prev_id) ]
+        in
+        `Assoc
+          [
+            ("state", `String "runtime_config_present");
+            ("source_revision", `String rev);
+            ("assignment", assignment);
+          ]
+  in
+  `Assoc
+    [
+      ("keeper_name", `String keeper_name);
+      ( "runtime_id"
+      , match runtime_id with Some id -> `String id | None -> `Null );
+      ("expected_assignment_revision", expected_rev);
+    ]
+
+let encode_runtime_default_route ~runtime_id =
+  `Assoc [ ("lane", `String "default"); ("runtime_id", `String runtime_id) ]
+
+type lane_kind =
+  | Lane_failover
+  | Lane_exact_output
+
+let lane_kind_of_string raw =
+  match String.lowercase_ascii (String.trim raw) with
+  | "failover" -> Some Lane_failover
+  | "exact_output" -> Some Lane_exact_output
+  | _ -> None
+
+let known_exact_lane_ids =
+  [
+    "librarian_exact";
+    "hitl_auto_judge";
+    "board_attention_exact";
+    "verifier_exact";
+    "candle_appraiser";
+    "librarian_memory";
+    "workspace_memory_curator";
+  ]
+
+let is_known_exact_lane_id id =
+  List.exists (String.equal (String.trim id)) known_exact_lane_ids
+
 let is_lowercase_sha256_hex s =
   String.length s = 64
   && String.for_all
        (function '0' .. '9' | 'a' .. 'f' -> true | _ -> false)
        s
 
-type setup_integration = { id : string; configured_runtime_ids : string list }
-type setup_account_email = { integration_id : string; email : string option }
+let parse_candidate_runtime_ids raw =
+  let len = String.length raw in
+  let is_sep = function ',' | ';' | '\n' | '\r' -> true | _ -> false in
+  let rec loop acc start i =
+    if i >= len then
+      let piece = String.trim (String.sub raw start (len - start)) in
+      List.rev (if String.equal piece "" then acc else piece :: acc)
+    else if is_sep raw.[i] then
+      let piece = String.trim (String.sub raw start (i - start)) in
+      let acc = if String.equal piece "" then acc else piece :: acc in
+      loop acc (i + 1) (i + 1)
+    else loop acc start (i + 1)
+  in
+  loop [] 0 0
+
+let exact_route_name lane_id =
+  let trimmed = String.trim lane_id in
+  if String.starts_with ~prefix:"exact/" trimmed then trimmed
+  else "exact/" ^ trimmed
+
+let encode_runtime_lane_create ~lane_id ~kind ~runtime_ids =
+  let ids_json = `List (List.map (fun s -> `String s) runtime_ids) in
+  match kind with
+  | Lane_failover ->
+      `Assoc
+        [
+          ("lane", `String (String.trim lane_id));
+          ("action", `String "create");
+          ("runtime_ids", ids_json);
+        ]
+  | Lane_exact_output ->
+      `Assoc
+        [
+          ("lane", `String (exact_route_name lane_id));
+          ("action", `String "set");
+          ("runtime_ids", ids_json);
+        ]
+
+let encode_runtime_lane_update ~lane_id ~kind ~runtime_ids
+    ?expected_source_revision () =
+  let ids_json = `List (List.map (fun s -> `String s) runtime_ids) in
+  match kind with
+  | Lane_failover ->
+      let rev_field =
+        match expected_source_revision with
+        | Some rev when is_lowercase_sha256_hex rev ->
+            [ ("expected_source_revision", `String rev) ]
+        | Some _ | None -> []
+      in
+      `Assoc
+        ([
+           ("lane", `String (String.trim lane_id));
+           ("action", `String "set");
+           ("runtime_ids", ids_json);
+         ]
+        @ rev_field)
+  | Lane_exact_output ->
+      `Assoc
+        [
+          ("lane", `String (exact_route_name lane_id));
+          ("action", `String "set");
+          ("runtime_ids", ids_json);
+        ]
+
+let encode_runtime_lane_delete ~lane_id ?expected_source_revision () =
+  let rev_field =
+    match expected_source_revision with
+    | Some rev when is_lowercase_sha256_hex rev ->
+        [ ("expected_source_revision", `String rev) ]
+    | Some _ | None -> []
+  in
+  `Assoc
+    ([ ("lane", `String (String.trim lane_id)); ("action", `String "remove") ]
+    @ rev_field)
+
+type setup_integration = {
+  id : string;
+  display_name : string;
+  protocol : string option;
+  origin : string;
+  setup_support : string;
+  enabled : bool;
+  credential_kind : string option;
+  host_login : Setup_inventory_graphql_t.setup_host_login;
+  api_key_writable : bool;
+  configured_runtime_ids : string list;
+}
+
+type setup_account_state =
+  | Account_read of { email : string; plan : string list }
+  | Account_not_read of { cause : string }
+
+type setup_account_email = {
+  integration_id : string;
+  account : setup_account_state;
+}
 
 type setup_inventory = {
+  default_runtime_id : string option;
   integrations : setup_integration list;
   account_emails : setup_account_email list;
 }
+
+(* The strings below are the words the TUI's [setup_integration] has always
+   carried; [classify_setup_support] reads [setup_support] back. *)
+let setup_support_word = function
+  | Setup_inventory_graphql_t.EXISTING_BINDING -> "existing_binding"
+  | Setup_inventory_graphql_t.NEW_CONNECTION -> "new_connection"
+  | Setup_inventory_graphql_t.UNSUPPORTED -> "unsupported"
+
+let setup_origin_word = function
+  | Setup_inventory_graphql_t.RUNTIME_CONFIG -> "runtime_config"
+  | Setup_inventory_graphql_t.AGENT_CORE_CATALOG -> "agent_core_catalog"
+  | Setup_inventory_graphql_t.MASC_INTEGRATION -> "masc_integration"
+
+let setup_credential_kind_word = function
+  | Setup_inventory_graphql_t.ENV -> "env"
+  | Setup_inventory_graphql_t.FILE -> "file"
+  | Setup_inventory_graphql_t.INLINE -> "inline"
+  | Setup_inventory_graphql_t.NONE -> "none"
+
+(* The word the account line has always shown for each unread cause. *)
+let setup_account_unread_cause_word = function
+  | Setup_inventory_graphql_t.SOURCE_UNAVAILABLE -> "source_unavailable"
+  | Setup_inventory_graphql_t.SOURCE_UNRECOGNIZED -> "source_unrecognized"
+  | Setup_inventory_graphql_t.NOT_REPORTED -> "not_reported"
+  | Setup_inventory_graphql_t.INVALID_EMAIL -> "invalid_email"
+  | Setup_inventory_graphql_t.ENVIRONMENT_CREDENTIAL -> "environment_credential"
 
 let require_nonblank_setup_field field s =
   let trimmed = String.trim s in
@@ -3904,22 +4511,47 @@ let require_nonblank_setup_field field s =
     Error (Printf.sprintf "setup inventory %s must not be blank" field)
   else Ok trimmed
 
-let decode_setup_integration (row : Setup_inventory_graphql_t.setup_integration) =
+(* [enabled] is declared for a provider in the runtime config only. An
+   integration the config does not declare is offered as enabled. *)
+let decode_setup_integration (row : Setup_inventory_graphql_t.setup_integration)
+    =
   let* id = require_nonblank_setup_field "id" row.id in
-  Ok { id; configured_runtime_ids = row.configured_runtime_ids }
+  let* display_name =
+    require_nonblank_setup_field "displayName" row.display_name
+  in
+  Ok
+    {
+      id;
+      display_name;
+      protocol = nonblank_opt_str row.protocol;
+      origin = setup_origin_word row.origin;
+      setup_support = setup_support_word row.setup_support;
+      enabled = Option.value row.enabled ~default:true;
+      credential_kind =
+        Option.map setup_credential_kind_word row.credential_kind;
+      host_login = row.host_login;
+      api_key_writable = row.api_key_writable;
+      configured_runtime_ids = row.configured_runtime_ids;
+    }
 
 let decode_setup_account_email
     (row : Setup_inventory_graphql_t.setup_account_email) =
   let* integration_id =
     require_nonblank_setup_field "integrationId" row.integration_id
   in
-  let* email =
+  let* account =
     match row.account with
     | Setup_inventory_graphql_t.SetupAccountRead read ->
-        Result.map Option.some (require_nonblank_setup_field "email" read.email)
-    | Setup_inventory_graphql_t.SetupAccountNotRead _ -> Ok None
+        let* email = require_nonblank_setup_field "email" read.email in
+        Ok (Account_read { email; plan = read.plan })
+    | Setup_inventory_graphql_t.SetupAccountNotRead not_read ->
+        Ok (Account_not_read { cause = setup_account_unread_cause_word not_read.cause })
   in
-  Ok { integration_id; email }
+  Ok { integration_id; account }
+
+let setup_account_line = function
+  | Account_read { email; plan } -> String.concat " · " (email :: plan)
+  | Account_not_read { cause } -> "? " ^ cause
 
 let decode_setup_inventory json =
   let* data = Planning_graphql_normalize.extract_normalized_data json in
@@ -3943,7 +4575,14 @@ let decode_setup_inventory json =
     decode_list "accountEmails" decode_setup_account_email
       inventory.Setup_inventory_graphql_t.account_emails
   in
-  Ok { integrations; account_emails }
+  Ok
+    {
+      default_runtime_id =
+        nonblank_opt_str
+          inventory.Setup_inventory_graphql_t.default_runtime_id;
+      integrations;
+      account_emails;
+    }
 
 type setup_login_receipt = {
   login_id : string;
@@ -3992,11 +4631,87 @@ let decode_setup_login_receipt json =
   in
   Ok { login_id; integration_id; status; account; account_ref; authentication }
 
-let encode_setup_credential ~provider_id ~secret ~source_revision =
-  `Assoc
+let encode_setup_credential ~provider_id ~secret ~source_revision ?expected_scope_id () =
+  let fields =
     [ ("provider_id", `String provider_id);
       ("secret", `String secret);
       ("source_revision", `String source_revision) ]
+  in
+  `Assoc
+    (match expected_scope_id with
+     | None -> fields
+     | Some id -> fields @ [ ("expected_scope_id", `String id) ])
+
+let setup_account_removal_path = "/api/v1/setup/accounts/removal"
+let setup_account_remove_path = "/api/v1/setup/accounts/remove"
+
+type account_removal_change =
+  | Removal_table of string
+  | Removal_lane_candidate of { lane : string; runtime : string }
+  | Removal_exact_lane_slot of { lane : string; runtime : string }
+  | Removal_media_override of { key : string; runtime : string }
+  | Removal_assignment of { keeper : string; runtime : string }
+
+type account_removal_state =
+  | Removal_removable of {
+      changes : account_removal_change list;
+      login_store : string option;
+    }
+  | Removal_refused of string
+
+type account_removal_preview = {
+  removal_integration_id : string;
+  removal_revision : string;
+  removal_state : account_removal_state;
+}
+
+let decode_account_removal_change json =
+  let* kind = required_nonblank_string json "kind" in
+  match kind with
+  | "table" ->
+      let* path = required_nonblank_string json "path" in
+      Ok (Removal_table path)
+  | "lane_candidate" ->
+      let* lane = required_nonblank_string json "lane" in
+      let* runtime = required_nonblank_string json "runtime" in
+      Ok (Removal_lane_candidate { lane; runtime })
+  | "exact_lane_slot" ->
+      let* lane = required_nonblank_string json "lane" in
+      let* runtime = required_nonblank_string json "runtime" in
+      Ok (Removal_exact_lane_slot { lane; runtime })
+  | "media_override" ->
+      let* key = required_nonblank_string json "key" in
+      let* runtime = required_nonblank_string json "runtime" in
+      Ok (Removal_media_override { key; runtime })
+  | "assignment" ->
+      let* keeper = required_nonblank_string json "keeper" in
+      let* runtime = required_nonblank_string json "runtime" in
+      Ok (Removal_assignment { keeper; runtime })
+  | other -> Error (Printf.sprintf "unknown removal change kind %S" other)
+
+let decode_account_removal_preview json =
+  let* removal_integration_id = required_nonblank_string json "integration_id" in
+  let* removal_revision = required_nonblank_string json "revision" in
+  let* state = required_nonblank_string json "state" in
+  let* removal_state =
+    match state with
+    | "removable" ->
+        let* items = required_list_field json "changes" in
+        let* changes = decode_list "changes" decode_account_removal_change items in
+        let* login_store = optional_nonblank_string json "login_store" in
+        Ok (Removal_removable { changes; login_store })
+    | "refused" ->
+        let* reason = required_nonblank_string json "reason" in
+        Ok (Removal_refused reason)
+    | other -> Error (Printf.sprintf "unknown removal state %S" other)
+  in
+  Ok { removal_integration_id; removal_revision; removal_state }
+
+let encode_account_removal_preview ~integration_id =
+  `Assoc [ ("integration_id", `String integration_id) ]
+
+let encode_account_remove ~integration_id ~revision =
+  `Assoc [ ("integration_id", `String integration_id); ("revision", `String revision) ]
 
 let clamp_setup_login_terminal_size ~rows ~columns =
   let max_dimension = 65535 in
@@ -4022,7 +4737,7 @@ let clamp_setup_login_terminal_size ~rows ~columns =
       let r' = Int.max 1 (Int.min r_scaled (max_cells / c')) in
       Some (r', c')
 
-let encode_setup_account_login_start ~integration_id ?terminal_size () =
+let encode_setup_account_login_start ~integration_id ?expected_scope_id ?terminal_size () =
   let size_fields =
     match
       Option.bind terminal_size (fun (rows, columns) ->
@@ -4032,7 +4747,11 @@ let encode_setup_account_login_start ~integration_id ?terminal_size () =
         [ ("terminal_size", `Assoc [ ("rows", `Int rows); ("columns", `Int columns) ]) ]
     | None -> []
   in
-  `Assoc (("integration_id", `String integration_id) :: size_fields)
+  let fields = match expected_scope_id with
+    | None -> size_fields
+    | Some id -> ("expected_scope_id", `String id) :: size_fields
+  in
+  `Assoc (("integration_id", `String integration_id) :: fields)
 
 type setup_login_key =
   | Login_key_enter
@@ -5906,7 +6625,165 @@ let decode_runtime_params json =
   in
   Ok { parameters }
 
-(* ── Exact Run Detail, Verifier, Lane Add-ons Operator & Browser Operator ── *)
+(* ── Wave 4 Layer 4: Runtime Lane CRUD, Exact Run Detail, Verifier,
+   Lane Add-ons Operator & Browser Operator ── *)
+
+type runtime_routing_action =
+  | Route_api_concurrency of {
+      runtime_id : string;
+      max_concurrent : int;
+      expected_source_revision : string;
+    }
+  | Route_create of { lane : string; runtime_ids : string list }
+  | Route_rename of { lane : string; to_lane : string }
+  | Route_set_default of { runtime_id : string }
+  | Route_set_named of {
+      lane : string;
+      runtime_ids : string list;
+      expected_source_revision : string option;
+    }
+  | Route_exact_append of { lane_id : string; runtime_id : string }
+  | Route_exact_drop of { lane_id : string; runtime_id : string }
+  | Route_exact_move of {
+      lane_id : string;
+      runtime_id : string;
+      direction : [ `Up | `Down | `First ];
+    }
+  | Route_exact_replace of {
+      lane_id : string;
+      runtime_id : string;
+      replacement_runtime_id : string;
+    }
+
+type routing_lane_kind =
+  | Route_default
+  | Route_exact of string
+  | Route_named of string
+
+let classify_routing_lane lane =
+  let trimmed = String.trim lane in
+  match trimmed with
+  | "default" -> Route_default
+  | name when String.starts_with ~prefix:"exact/" name ->
+      Route_exact (String.sub name 6 (String.length name - 6))
+  | name -> Route_named name
+
+let is_named_routing_lane lane =
+  match classify_routing_lane lane with
+  | Route_named name -> not (String.equal name "")
+  | Route_default | Route_exact _ -> false
+
+let set_routing_action ~lane ~runtime_ids ~expected_source_revision =
+  match classify_routing_lane lane, runtime_ids with
+  | Route_default, [ runtime_id ] when not (String.equal (String.trim runtime_id) "") ->
+      Ok (Route_set_default { runtime_id = String.trim runtime_id })
+  | Route_default, _ -> Error "The default route requires exactly one runtime ID"
+  | (Route_exact _ | Route_named _), [] ->
+      Error "At least one runtime ID is required"
+  | (Route_named _ | Route_exact _), _ ->
+      Ok (Route_set_named { lane; runtime_ids; expected_source_revision })
+
+let encode_runtime_routing_action = function
+  | Route_api_concurrency { runtime_id; max_concurrent; expected_source_revision } ->
+      `Assoc
+        [ "action", `String "api_concurrency"
+        ; "runtime_id", `String runtime_id
+        ; "max_concurrent", `Int max_concurrent
+        ; "expected_source_revision", `String expected_source_revision
+        ]
+  | Route_create { lane; runtime_ids } ->
+      `Assoc
+        [
+          ("lane", `String (String.trim lane));
+          ("action", `String "create");
+          ("runtime_ids", `List (List.map (fun s -> `String (String.trim s)) runtime_ids));
+        ]
+  | Route_rename { lane; to_lane } ->
+      `Assoc
+        [
+          ("lane", `String (String.trim lane));
+          ("action", `String "rename");
+          ("to", `String (String.trim to_lane));
+        ]
+  | Route_set_default { runtime_id } -> encode_runtime_default_route ~runtime_id
+  | Route_set_named { lane; runtime_ids; expected_source_revision } ->
+      let rev_field =
+        match expected_source_revision with
+        | Some rev when is_lowercase_sha256_hex rev ->
+            [ ("expected_source_revision", `String rev) ]
+        | Some _ | None -> []
+      in
+      `Assoc
+        ([
+           ("lane", `String (String.trim lane));
+           ("action", `String "set");
+           ( "runtime_ids"
+           , `List (List.map (fun s -> `String (String.trim s)) runtime_ids) );
+         ]
+        @ rev_field)
+  | Route_exact_append { lane_id; runtime_id } ->
+      `Assoc
+        [
+          ("lane", `String ("exact/" ^ String.trim lane_id));
+          ("action", `String "append");
+          ("runtime_id", `String (String.trim runtime_id));
+        ]
+  | Route_exact_drop { lane_id; runtime_id } ->
+      `Assoc
+        [
+          ("lane", `String ("exact/" ^ String.trim lane_id));
+          ("action", `String "drop");
+          ("runtime_id", `String (String.trim runtime_id));
+        ]
+  | Route_exact_move { lane_id; runtime_id; direction } ->
+      let dir_s =
+        match direction with `Up -> "up" | `Down -> "down" | `First -> "first"
+      in
+      `Assoc
+        [
+          ("lane", `String ("exact/" ^ String.trim lane_id));
+          ("action", `String "move");
+          ("runtime_id", `String (String.trim runtime_id));
+          ("direction", `String dir_s);
+        ]
+  | Route_exact_replace { lane_id; runtime_id; replacement_runtime_id } ->
+      `Assoc
+        [
+          ("lane", `String ("exact/" ^ String.trim lane_id));
+          ("action", `String "replace");
+          ("runtime_id", `String (String.trim runtime_id));
+          ("replacement_runtime_id", `String (String.trim replacement_runtime_id));
+        ]
+
+type runtime_raw_preview_result = {
+  ok : bool;
+  can_save : bool;
+  runtime_validation : string option;
+  exact_output_warnings : string list;
+  validation_json : Yojson.Safe.t option;
+}
+
+let encode_runtime_raw_preview ~source_text =
+  `Assoc [ ("source_text", `String source_text) ]
+
+let decode_runtime_raw_preview json =
+  let* _, body = unwrap_v2_or_raw json in
+  let ok =
+    match optional_bool_field body "ok" with
+    | Ok (Some b) -> b
+    | Ok None | Error _ -> true
+  in
+  let* can_save = required_bool_field body "can_save" in
+  let runtime_validation =
+    match optional_nonblank_string body "runtime_validation" with
+    | Ok v -> v
+    | Error _ -> None
+  in
+  let validation_json =
+    if has_field body "validation" then Some (member "validation" body) else None
+  in
+  let* exact_output_warnings = optional_string_list body "exact_output_warnings" in
+  Ok { ok; can_save; runtime_validation; exact_output_warnings; validation_json }
 
 type exact_lane_run_detail = {
   run_id : string;
@@ -6081,6 +6958,245 @@ let decode_exact_lane_run_detail json =
       Error (Printf.sprintf "lane run %S not found" run_id)
   | Lane_run_detail_ambiguous { run_id; reason } ->
       Error (Printf.sprintf "lane run %S ambiguous: %s" run_id reason)
+
+type verifier_run_row = {
+  run_id : string;
+  kind : [ `Task | `Goal ];
+  subject_id : string;
+  actor : string option;
+  status : string;
+  started_at : float option;
+  elapsed_s : float option;
+  evaluator_runtime : string option;
+  detail : string option;
+}
+
+type verifier_runs_snapshot = {
+  generated_at : string;
+  count : int;
+  runs : verifier_run_row list;
+}
+
+let verifier_nonblank_opt s =
+  let trimmed = String.trim s in
+  if String.equal trimmed "" then None else Some trimmed
+
+let require_nonblank_verifier_id ~field value =
+  match verifier_nonblank_opt value with
+  | Some s -> Ok s
+  | None -> Error (Printf.sprintf "verifier run %s must not be blank" field)
+
+let first_some_opt primary fallback =
+  match primary with
+  | Some _ as hit -> hit
+  | None -> fallback
+
+let decode_verification_run_graphql
+    (row : Verification_runs_graphql_t.verification_run) =
+  let module T = Verification_runs_graphql_t in
+  let* run_id =
+    require_nonblank_verifier_id ~field:"verificationId" row.T.verification_id
+  in
+  let* subject_id =
+    require_nonblank_verifier_id ~field:"taskId" row.T.task_id
+  in
+  let actor = verifier_nonblank_opt row.T.authority_actor in
+  let started_at = Some row.T.started_at in
+  let status, elapsed_s, evaluator_runtime, detail =
+    match row.T.state with
+    | T.VerificationRunRunning _ ->
+        ("running", None, None, None)
+    | T.VerificationRunCompleted c ->
+        let runtime = Option.bind c.T.evaluator_runtime verifier_nonblank_opt in
+        let status, detail =
+          match c.T.outcome with
+          | T.VerificationOutcomeApproved o ->
+              ("approved", verifier_nonblank_opt o.T.reason)
+          | T.VerificationOutcomeRejected o ->
+              ("rejected", verifier_nonblank_opt o.T.reason)
+          | T.VerificationOutcomeInfrastructureUnavailable o ->
+              ("infrastructure_unavailable", verifier_nonblank_opt o.T.detail)
+          | T.VerificationOutcomeNotReviewed o ->
+              ("not_reviewed", verifier_nonblank_opt o.T.detail)
+          | T.VerificationOutcomeCommitFailed o ->
+              ("commit_failed", verifier_nonblank_opt o.T.detail)
+          | T.VerificationOutcomeExecutionPending o ->
+              ("execution_pending", verifier_nonblank_opt o.T.detail)
+          | T.VerificationOutcomeExecutionRepairRequired o ->
+              ("execution_repair_required", verifier_nonblank_opt o.T.detail)
+          | T.VerificationOutcomeRaised o ->
+              ("raised", verifier_nonblank_opt o.T.detail)
+          | T.VerificationOutcomeReviewCancelled o ->
+              ("review_cancelled", verifier_nonblank_opt o.T.detail)
+          | T.VerificationOutcomeSuperseded o ->
+              ("superseded_by", verifier_nonblank_opt o.T.authority)
+        in
+        (status, Some c.T.elapsed_seconds, runtime, detail)
+  in
+  Ok
+    {
+      run_id;
+      kind = `Task;
+      subject_id;
+      actor;
+      status;
+      started_at;
+      elapsed_s;
+      evaluator_runtime;
+      detail;
+    }
+
+let decode_verification_runs json =
+  let* normalized = Planning_graphql_normalize.extract_normalized_data json in
+  let* (root : Verification_runs_graphql_t.query_root) =
+    try
+      Ok
+        (Verification_runs_graphql_j.query_root_of_string
+           (Yojson.Safe.to_string normalized))
+    with
+    | Atdgen_runtime.Oj_run.Error msg ->
+        Error ("verificationRuns GraphQL decode failed: " ^ msg)
+    | Yojson.Json_error msg ->
+        Error ("verificationRuns GraphQL JSON error: " ^ msg)
+  in
+  let snap =
+    match root.Verification_runs_graphql_t.verification_runs with
+    | Verification_runs_graphql_t.VerificationRunsSnapshot snap -> Ok snap
+    | Verification_runs_graphql_t.VerificationRunsUnavailable { detail } ->
+        Error ("verificationRuns unavailable: " ^ detail)
+  in
+  let* snap = snap in
+  let* runs =
+    List.fold_left
+      (fun acc row ->
+        let* xs = acc in
+        let* decoded = decode_verification_run_graphql row in
+        Ok (decoded :: xs))
+      (Ok []) snap.Verification_runs_graphql_t.runs
+    |> Result.map List.rev
+  in
+  Ok
+    {
+      generated_at = snap.Verification_runs_graphql_t.generated_at;
+      count = List.length runs;
+      runs;
+    }
+
+let goal_unavailable_reason_label = function
+  | Goal_verification_runs_graphql_t.MISSING_AFTER_INIT -> "missing_after_init"
+  | Goal_verification_runs_graphql_t.UNREADABLE -> "unreadable"
+  | Goal_verification_runs_graphql_t.NONREGULAR -> "nonregular"
+  | Goal_verification_runs_graphql_t.NOT_JSON -> "not_json"
+  | Goal_verification_runs_graphql_t.SCHEMA_REJECTED -> "schema_rejected"
+
+let decode_goal_verification_row_graphql row =
+  let module T = Goal_verification_runs_graphql_t in
+  match row with
+  | T.GoalVerificationScanSkipped s ->
+      let* run_id =
+        require_nonblank_verifier_id ~field:"runId" s.T.skipped_run_id
+      in
+      let detail =
+        Some (goal_unavailable_reason_label s.T.unavailable.T.unavailable_reason)
+      in
+      Ok
+        {
+          run_id;
+          kind = `Goal;
+          subject_id = "—";
+          actor = None;
+          status = "scan_skipped";
+          started_at = Some s.T.skipped_started_at;
+          elapsed_s = None;
+          evaluator_runtime = None;
+          detail;
+        }
+  | T.GoalVerificationReviewRun r ->
+      let* run_id = require_nonblank_verifier_id ~field:"runId" r.T.run_id in
+      let* subject_id =
+        require_nonblank_verifier_id ~field:"goalId" r.T.goal_id
+      in
+      let actor = verifier_nonblank_opt r.T.authority_actor in
+      let started_at = Some r.T.started_at in
+      let status, elapsed_s, evaluator_runtime, detail =
+        match r.T.state with
+        | T.GoalVerificationRunRunning _ ->
+            ("running", None, None, None)
+        | T.GoalVerificationRunCompleted c ->
+            let runtime =
+              Option.bind c.T.evaluator_runtime verifier_nonblank_opt
+            in
+            let eval_reason =
+              Option.bind c.T.evaluated_verdict (fun ev ->
+                  verifier_nonblank_opt ev.T.verdict_reason)
+            in
+            let status, detail =
+              match c.T.outcome with
+              | T.GoalVerificationOutcomeReviewed _ ->
+                  ("reviewed", eval_reason)
+              | T.GoalVerificationOutcomeCommitted _ ->
+                  ("committed", eval_reason)
+              | T.GoalVerificationOutcomeDeferred o ->
+                  ( "deferred"
+                  , first_some_opt (verifier_nonblank_opt o.T.detail) eval_reason
+                  )
+              | T.GoalVerificationOutcomeRaised o ->
+                  ( "raised"
+                  , first_some_opt (verifier_nonblank_opt o.T.detail) eval_reason
+                  )
+              | T.GoalVerificationOutcomeSuperseded o ->
+                  ( "superseded"
+                  , first_some_opt (verifier_nonblank_opt o.T.detail) eval_reason
+                  )
+              | T.GoalVerificationOutcomeReviewCancelled o ->
+                  ( "review_cancelled"
+                  , first_some_opt (verifier_nonblank_opt o.T.detail) eval_reason
+                  )
+            in
+            (status, Some c.T.elapsed_seconds, runtime, detail)
+      in
+      Ok
+        {
+          run_id;
+          kind = `Goal;
+          subject_id;
+          actor;
+          status;
+          started_at;
+          elapsed_s;
+          evaluator_runtime;
+          detail;
+        }
+
+let decode_goal_verification_runs json =
+  let* normalized = Planning_graphql_normalize.extract_normalized_data json in
+  let* (root : Goal_verification_runs_graphql_t.query_root) =
+    try
+      Ok
+        (Goal_verification_runs_graphql_j.query_root_of_string
+           (Yojson.Safe.to_string normalized))
+    with
+    | Atdgen_runtime.Oj_run.Error msg ->
+        Error ("goalVerificationRuns GraphQL decode failed: " ^ msg)
+    | Yojson.Json_error msg ->
+        Error ("goalVerificationRuns GraphQL JSON error: " ^ msg)
+  in
+  let snap = root.Goal_verification_runs_graphql_t.goal_verification_runs in
+  let* runs =
+    List.fold_left
+      (fun acc row ->
+        let* xs = acc in
+        let* decoded = decode_goal_verification_row_graphql row in
+        Ok (decoded :: xs))
+      (Ok []) snap.Goal_verification_runs_graphql_t.rows
+    |> Result.map List.rev
+  in
+  Ok
+    {
+      generated_at = snap.Goal_verification_runs_graphql_t.generated_at;
+      count = List.length runs;
+      runs;
+    }
 
 type addon_declaration_document = {
   file_name : string;
@@ -6560,4 +7676,13 @@ let classify_window_provider_label raw =
   | "daily" | "day" -> Window_label_daily
   | "monthly" | "month" -> Window_label_monthly
   | _ -> Window_label_other raw
+
+type setup_support_kind =
+  | Setup_unsupported
+  | Setup_supported of string
+
+let classify_setup_support raw =
+  match String.lowercase_ascii (String.trim raw) with
+  | "unsupported" -> Setup_unsupported
+  | _ -> Setup_supported raw
 

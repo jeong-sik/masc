@@ -1,6 +1,11 @@
-(** [[5] Runtime] workspace renderer (6 sub-tabs: Models, Efficiency & Spend,
-    Internal job runs, Tools & Usage, Connectors, Addons & Browser) plus the
-    Runtime inspector ([Tool] / [Skill] / [Exact Run]). *)
+(** [[5] Runtime] workspace renderer (6 sub-tabs: Quotas & Credits, Efficiency
+    & Spend, Failover Lanes, Tools & Usage, Connectors, Addons &
+    Browser) plus Runtime inspector ([Tool] / [Skill] / [Exact Run]) renderer.
+
+    Strictly observation-only ([constitution.xml#budget_gate]) and
+    Provider/Model-Free: distinguishes [$0 Sub] vs [$0 Exhausted] vs
+    [? Unreported], paints full-width btop adaptive charts, and isolates
+    out-of-lane probe failures from active cascade SSOT availability. *)
 
 val render :
   model:Masc_tui_store.Model.t ->

@@ -11,6 +11,7 @@
  */
 
 import { html } from '../../lib/html'
+import { NAV_SUBTAB_COPY, resolveCopy } from '../../lib/copy'
 import {
   useCallback,
   useEffect,
@@ -815,9 +816,9 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
   `
   const masterPane = html`
     <div ref=${artifactsMasterRef} className="kn-pane-col">
-      ${mobile ? html`<h2 className="sr-only">Artifacts (${filtered.length})</h2>` : html`
+      ${mobile ? html`<h1 className="sr-only">${resolveCopy(NAV_SUBTAB_COPY.artifacts)} (${filtered.length})</h1>` : html`
       <div className="kn-pane-head">
-        <h2 className="kn-pane-title">Artifacts <span className="kn-count">(${filtered.length})</span></h2>
+        <h1 className="kn-pane-title">${resolveCopy(NAV_SUBTAB_COPY.artifacts)} <span className="kn-count">(${filtered.length})</span></h1>
         <div className="kn-actions">
           ${canImportDraft && html`
             <button

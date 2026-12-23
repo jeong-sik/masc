@@ -25,13 +25,13 @@ let rec trivial e = match e.exp_desc with
   | _ -> None
 let sigs = ch "signatures"
 let sites = ch "sites" and defs = ch "defs"
-let gdef = ch "gdef" and gedge = ch "gedge" and gmod = ch "gmod" and gsig = ch "gsig"
+let gdef = ch "gdef" and gedge = ch "gedge" and gmod = ch "gmod" and gsig = ch "gsig" and galias = ch "galias"
 (* 정의 하나하나를 점으로, 그 안에서 부르는 이름을 선으로 적는다 *)
 let from_tag = function Unit_info.Intf -> "i" | Unit_info.Impl -> "m"
 let uid3 (u : Shape.Uid.t) = match u with Item { comp_unit; id; from } -> Some (comp_unit, string_of_int id, from_tag from) | _ -> None
 let rec sig_rows me tag path (sg : Types.signature) = List.iter (fun (i : Types.signature_item) -> match i with
   | Sig_value (id, vd, _) -> (match uid3 vd.val_uid with Some (cu, i, f) -> row gsig [ me; tag; path ^ Ident.name id; cu; i; f ] | None -> ())
-  | Sig_module (id, _, md, _, _) -> (match md.md_type with Mty_signature sg -> sig_rows me tag (path ^ Ident.name id ^ ".") sg | _ -> ())
+  | Sig_module (id, _, md, _, _) -> (match md.md_type with Mty_signature sg -> sig_rows me tag (path ^ Ident.name id ^ ".") sg | Mty_alias p -> row galias [ me; tag; path ^ Ident.name id; Path.name p ] | _ -> ())
   | _ -> ()) sg
 (* 정의가 함수가 아니고 안에서 무엇을 부르면, 그 모듈이 붙는 순간 실행된다 *)
 let rec runs e = match e.exp_desc with

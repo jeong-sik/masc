@@ -2,7 +2,7 @@
     (RFC server-carries-its-exact-worker-packages 3.1 and 3.2), the DOS and
     MSX packages that run on the host (RFC
     server-carries-its-machine-addon-packages 3.1) and the webhook, camera,
-    operator-quiz and signal-triggers packages, whose worker is
+    operator-quiz, signal-triggers and trpg-table packages, whose worker is
     [masc-addon-worker] (add-on OCaml RFC #60623 §3).
 
     A declaration names one with [package = "<name>"]. The server resolves it
@@ -13,7 +13,7 @@
 
 type id =
   | Candle_appraiser | Dos_machine_host | Msx_machine_host | Webhook | Camera | Operator_quiz
-  | Signal_triggers
+  | Signal_triggers | Trpg_table
 
 val all : id list
 
@@ -34,8 +34,9 @@ val package_files : id -> file list
     [.toml], [.json] and [.py] file under it and its [Dockerfile]. The DOS and
     MSX packages carry [lane.host.toml] and the [.md] files under [skills].
     The webhook, camera and signal-triggers packages carry their
-    [lane.toml] alone; the operator-quiz package carries its [lane.toml] and
-    the two exact-output schemas under [schemas], which the manifest names. *)
+    [lane.toml] alone; the operator-quiz and trpg-table packages carry their
+    [lane.toml] and the exact-output schemas under [schemas], which the
+    manifest names, and the trpg-table package its Skill under [skills]. *)
 
 val manifest_name : id -> string
 (** The manifest file in the package: [lane.toml] for an Exact package and

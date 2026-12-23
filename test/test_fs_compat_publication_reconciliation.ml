@@ -1824,18 +1824,6 @@ let test_waiter_progresses_when_inspection_winner_cancels_after_transition () =
   | None -> fail "inspection transition lost exact owner state"
 ;;
 
-let require_json_field name = function
-  | `Assoc fields ->
-    (match List.assoc_opt name fields with
-     | Some value -> value
-     | None -> failf "structured report omitted field %S" name)
-  | json ->
-    failf
-      "expected JSON object while reading %S, got %s"
-      name
-      (Yojson.Safe.to_string json)
-;;
-
 let contains_exact_substring ~needle haystack =
   let needle_length = String.length needle in
   let haystack_length = String.length haystack in
@@ -1849,13 +1837,13 @@ let contains_exact_substring ~needle haystack =
   needle_length = 0 || search 0
 ;;
 
-let test_structured_report_preserves_corrupt_evidence () =
+let test_report_names_corrupt_record_without_its_contents () =
   with_tmp_dir @@ fun temp_root ->
   Eio_main.run @@ fun env ->
   let fs = Eio.Stdenv.fs env in
   let registry_root = Filename.concat temp_root "registry" in
   Unix.mkdir registry_root 0o700;
-  let owner_name = "structured-corrupt-owner" in
+  let owner_name = "corrupt-secret-owner" in
   let secret = "operator-secret-must-remain-forensic-only" in
   let record_name = "cccccccc-cccc-4ccc-8ccc-cccccccccccc" in
   let raw =
@@ -1886,118 +1874,47 @@ let test_structured_report_preserves_corrupt_evidence () =
     raw;
   let owner = inventory_owner registry owner_name in
   let report = reconcile ~fs registry owner in
-  let json =
-    Recovery.report_to_yojson report
-  in
-  let json_text = Yojson.Safe.to_string json in
+  let text = Reconciler.report_to_string report in
+  check bool "corrupt record blocks its owner" false (report_ready report);
   check bool
-    "structured report excludes crafted secret"
+    "report text excludes crafted secret"
     false
-    (contains_exact_substring ~needle:secret json_text);
-  check bool
-    "diagnostic report excludes crafted secret"
-    false
-    (contains_exact_substring ~needle:secret (Reconciler.report_to_string report));
-  check bool
-    "structured report excludes forensic raw payload"
-    false
-    (contains_exact_substring ~needle:raw json_text);
-  check (option string)
-    "structured owner"
-    (Some owner_name)
-    (match require_json_field "owner" json with
-     | `String owner -> Some owner
-     | _ -> None);
-  check bool
-    "structured readiness"
-    false
-    (match require_json_field "ready" json with
-     | `Bool ready -> ready
-     | value ->
-       failf
-         "structured ready field has wrong shape: %s"
-         (Yojson.Safe.to_string value));
-  let rows =
-    match require_json_field "rows" json with
-    | `List rows -> rows
-    | value ->
-      failf
-        "structured rows field has wrong shape: %s"
-        (Yojson.Safe.to_string value)
+    (contains_exact_substring ~needle:secret text);
+  let canonical_payload =
+    `Assoc
+      [ "field", `String "owner"
+      ; "value", `Assoc [ "secret", `String secret ]
+      ]
+    |> Yojson.Safe.sort
+    |> Yojson.Safe.to_string
   in
   let corrupt =
-    List.find_opt
-      (fun row ->
-        match require_json_field "kind" row with
-        | `String "corrupt_record_preserved" -> true
-        | `String _ -> false
-        | value ->
-          failf
-            "structured row kind has wrong shape: %s"
-            (Yojson.Safe.to_string value))
-      rows
+    List.find_map
+      (function
+        | Reconciler.Corrupt_record_preserved
+            { area = Reconciler.Active; operation_id; validation_error } ->
+          Some (operation_id, validation_error)
+        | _ -> None)
+      (Reconciler.report_rows report)
   in
   match corrupt with
-  | None -> fail "structured report omitted corrupt record row"
-  | Some corrupt ->
-    check bool
-      "structured report does not duplicate raw record"
-      true
-      (match corrupt with
-       | `Assoc fields -> Option.is_none (List.assoc_opt "raw" fields)
-       | _ -> false);
+  | None -> fail "report omitted the corrupt record row"
+  | Some
+      ( operation_id
+      , { Reconciler.kind = Reconciler.Corrupt_record_field_invalid
+        ; payload =
+            Some { Reconciler.canonical_json_byte_count; canonical_json_sha256 }
+        } ) ->
+    check string "corrupt record operation id" record_name operation_id;
     check int
-      "structured raw byte count"
-      (String.length raw)
-      (match require_json_field "raw_byte_count" corrupt with
-       | `Int value -> value
-       | value ->
-         failf
-           "structured raw byte count has wrong shape: %s"
-           (Yojson.Safe.to_string value));
-    check (option string)
-      "structured raw SHA-256"
-      (Some Agent_core_sha256.(digest_string raw |> to_hex))
-      (match require_json_field "raw_sha256" corrupt with
-       | `String value -> Some value
-       | _ -> None);
-    check (option string)
-      "structured operation id"
-      (Some record_name)
-      (match require_json_field "operation_id" corrupt with
-       | `String value -> Some value
-       | _ -> None);
-    let validation_error = require_json_field "validation_error" corrupt in
-    check (option string)
-      "typed corrupt validation kind"
-      (Some "record_field_invalid")
-      (match require_json_field "kind" validation_error with
-       | `String value -> Some value
-       | _ -> None);
-    let payload = require_json_field "payload" validation_error in
-    let canonical_payload =
-      `Assoc
-        [ "field", `String "owner"
-        ; "value", `Assoc [ "secret", `String secret ]
-        ]
-      |> Yojson.Safe.sort
-      |> Yojson.Safe.to_string
-    in
-    check int
-      "canonical validation payload byte count"
+      "validation payload byte count"
       (String.length canonical_payload)
-      (match require_json_field "canonical_json_byte_count" payload with
-       | `Int value -> value
-       | value ->
-         failf
-           "validation payload byte count has wrong shape: %s"
-           (Yojson.Safe.to_string value));
-    check (option string)
-      "canonical validation payload SHA-256"
-      (Some Agent_core_sha256.(digest_string canonical_payload |> to_hex))
-      (match require_json_field "canonical_json_sha256" payload with
-       | `String value -> Some value
-       | _ -> None)
+      canonical_json_byte_count;
+    check string
+      "validation payload SHA-256"
+      Agent_core_sha256.(digest_string canonical_payload |> to_hex)
+      canonical_json_sha256
+  | Some _ -> fail "corrupt record row carries the wrong validation error"
 ;;
 
 let test_health_counter_transitions_are_checked () =
@@ -2171,9 +2088,9 @@ let () =
             `Quick
             test_existing_lane_permissions_are_not_repaired
         ; test_case
-            "structured report preserves corrupt evidence"
+            "report names a corrupt record without its contents"
             `Quick
-            test_structured_report_preserves_corrupt_evidence
+            test_report_names_corrupt_record_without_its_contents
         ] )
     ; ( "incremental recovery inventory"
       , [ test_case

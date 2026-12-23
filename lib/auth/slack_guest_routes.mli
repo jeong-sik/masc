@@ -11,6 +11,26 @@ type path_refusal =
 
 val path_refusal_to_string : path_refusal -> string
 
+(** A patch file the server set aside, by its id or file name, with the reason
+    code of [Patchbay_toml.refused_reason_to_string]. *)
+type refused_file =
+  { patch : string
+  ; reason : string
+  }
+
+(** Whether a guest's request can reach the Keeper through the patches now. *)
+type path_state =
+  | Path_open
+  | Path_not_wired  (** Issuing a code opens one. *)
+  | Path_off of { patch_id : string }
+  | Path_writer_filtered of { patch_id : string }
+      (** The patch wires the Keeper but does not take invited guests. *)
+  | Path_not_vouched of { patch_id : string }
+      (** The patch's owner may not open this Keeper, or a gate holds it. *)
+  | Path_unreadable of refused_file list
+      (** One of these files may hold the path, so no guest passes and no code
+          is issued. *)
+
 type guest =
   { keeper_name : string
   ; grant_id : Authz_types.Slack_guest_grant_id.t
@@ -28,6 +48,7 @@ type t =
       author:Authz_types.User_id.t
       -> Authz_types.Engine_name.t
       -> (unit, path_refusal) result
+  ; path_state : Authz_types.Engine_name.t -> path_state
   ; guest_name : guest -> string option
   }
 
@@ -55,7 +76,12 @@ val withdraw :
     and [workspace_changed] allow withdrawal and revocation, but only [active]
     allows issue. The list includes the registration's code grants, including held
     revocations, and unused invitation references. No Slack IDs or
-    invitation data are disclosed to another manager. *)
+    invitation data are disclosed to another manager.
+
+    The owner also reads [guest_path] ({!path_state}) and [former_guests]: the
+    accounts let in before this registration, which nothing admits until they
+    are invited again. An unregistered or suspended owner reads their number
+    as [former_guest_count]. *)
 val list
   :  t
   -> Authz_browser_request.request

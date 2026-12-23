@@ -153,7 +153,9 @@ let list_and_revoke () =
       Result.get_ok (Authz_slack_guest.grant t.zone ~author:t.admin_user_id ~engine_name ~subject
         ~draw:(fun () -> id))
     in
+    let old_user = Result.get_ok (Slack_user_id.of_string "U0OLD") in
     ignore (grant (Person { team_id; slack_user_id }) "direct");
+    let old_id = grant (Person { team_id; slack_user_id = old_user }) "old" in
     let id = grant (By_code { team_id; slack_user_id; owner_link }) "invited" in
     let query = [ "keeper", operator_keeper ] in
     let grants () =
@@ -165,11 +167,47 @@ let list_and_revoke () =
     let revoke session =
       G.revoke routes (request (Some session)) ~grant_id:(Slack_guest_grant_id.to_string id) ~query |> code
     in
+    let former routes =
+      let open Yojson.Safe.Util in
+      let body = Yojson.Safe.from_string (G.list routes (read (Some t.admin_session)) ~query).R.body in
+      ( member "former_guest_count" body |> to_int
+      , member "former_guests" body |> to_list |> List.map (fun row -> member "grant_id" row |> to_string) )
+    in
+    let former_check = Alcotest.(check (pair int (list string))) in
+    former_check "someone invited again is not listed as former" (1, [ "old" ]) (former routes);
+    let path_body state =
+      let open Yojson.Safe.Util in
+      let routes = { routes with G.path_state = (fun _ -> state) } in
+      Yojson.Safe.from_string (G.list routes (read (Some t.admin_session)) ~query).R.body
+      |> member "guest_path" |> Yojson.Safe.to_string
+    in
+    Alcotest.(check string) "the refused file is named"
+      {|{"state":"unreadable","files":[{"patch":"slack-guests","reason":"invalid_schema"}]}|}
+      (path_body (G.Path_unreadable [ { patch = "slack-guests"; reason = "invalid_schema" } ]));
+    Alcotest.(check int) "the owner takes a former guest off" 204
+      (G.revoke routes (request (Some t.admin_session))
+         ~grant_id:(Slack_guest_grant_id.to_string old_id) ~query |> code);
+    former_check "none left but the replaced grant" (0, []) (former routes);
     Alcotest.(check (list string)) "only the invitation" [ "invited" ] (grants ());
     Alcotest.(check int) "other user" 403 (revoke t.worker_session);
     Alcotest.(check int) "owner" 204 (revoke t.admin_session);
     Alcotest.(check (list string)) "revoked" [] (grants ());
     Alcotest.(check int) "already revoked" 404 (revoke t.admin_session))
+;;
+
+let before_registration_only_the_number_is_told () =
+  with_routes (fun t routes ->
+    let open Authz_types in
+    let engine_name = Result.get_ok (Engine_name.of_string operator_keeper) in
+    let team_id = Result.get_ok (Slack_team_id.of_string "T0TEAM1") in
+    let slack_user_id = Result.get_ok (Slack_user_id.of_string "U0OLD") in
+    ignore (Result.get_ok (Authz_slack_guest.grant t.zone ~author:t.admin_user_id ~engine_name
+      ~subject:(Person { team_id; slack_user_id }) ~draw:(fun () -> "old")));
+    let answer = G.list routes (read (Some t.admin_session)) ~query:[ "keeper", operator_keeper ] in
+    let body = Yojson.Safe.from_string answer.R.body in
+    let open Yojson.Safe.Util in
+    Alcotest.(check int) "how many" 1 (member "former_guest_count" body |> to_int);
+    Alcotest.(check bool) "but not who" true (member "former_guests" body = `Null))
 ;;
 
 let check_name_warnings keeper_name kinds f =
@@ -427,6 +465,7 @@ let () =
       ; Alcotest.test_case "owner and session" `Quick only_the_registered_owner_issues_codes
       ; Alcotest.test_case "the path and the registration must both stand" `Quick patch_failures_do_not_issue_codes
       ; Alcotest.test_case "list and revoke" `Quick list_and_revoke
+      ; Alcotest.test_case "only the number before registration" `Quick before_registration_only_the_number_is_told
       ; Alcotest.test_case "name belongs to a single invitation" `Quick names_follow_only_the_current_invitation
       ; Alcotest.test_case "list and withdraw unused codes" `Quick pending_withdrawal
       ; Alcotest.test_case "code scope" `Quick a_person_who_may_change_the_keeper_takes_a_code

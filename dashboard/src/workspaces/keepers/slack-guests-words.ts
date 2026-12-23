@@ -52,6 +52,26 @@ export const SLACK_GUEST_WORDS = Object.freeze({
   revoking: '취소하는 중…',
   revoked: 'Slack 손님 허락을 취소했습니다.',
   close: '닫기',
+  nowTitle: '지금 답하는 사람',
+  nextTitle: '다음에 할 일',
+  formerGuests: '다시 초대할 사람',
+  formerHint: '주인을 등록하기 전에 허락한 사람입니다. 지금은 답을 받지 못합니다. 새 코드를 보내 다시 초대하세요.',
+  formerPill: '다시 초대 필요',
+  formerRemove: '목록에서 지우기',
+  copyInvitation: '초대 문구 복사',
+  invitationCopied: '초대 문구를 복사했습니다. 초대할 사람에게 붙여 넣어 보내세요.',
+  invitationLead: '초대 문구에는 코드와 쓰는 방법이 들어 있습니다. 앱 이름이 Keeper 이름과 다르면 붙여 넣은 뒤 고쳐 주세요.',
+  invitationText: (keeper: string, code: string, time: string) => [
+    `Slack에서 ${keeper} 앱과 대화할 수 있게 초대해요.`,
+    '',
+    `1. Slack 검색창에서 ${keeper} 앱을 찾아 DM을 열어 주세요.`,
+    '2. 아래 코드만 복사해서 그대로 보내 주세요.',
+    '',
+    code,
+    '',
+    '손님이 됐다는 답이 오면 끝이에요. 그다음부터는 DM이나 채널 멘션으로 말을 걸면 돼요.',
+    `코드는 ${time}까지 한 번만 쓸 수 있어요. 다른 사람에게 전달하지 말아 주세요.`,
+  ].join('\n'),
 })
 
 /** What the card was doing when a request failed. */

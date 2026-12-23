@@ -122,6 +122,33 @@ describe('Keeper Config → Slack 손님 (SlackGuestsCard)', () => {
     expect(view.container.querySelectorAll('[data-action="revoke"]')).toHaveLength(2)
   })
 
+  it('lists the people to invite again and takes one off the list', async () => {
+    const { sent } = guestServer({ list: () => jsonResp({
+      owner: OWNER, grants: [], invitations: [], guest_path: { state: 'open' }, former_guest_count: 1,
+      former_guests: [{ grant_id: 'old-a', team_id: 'T0AAA', slack_user_id: 'U0OLD' }],
+    }) })
+    const view = render(html`<${SlackGuestsCard} keeperName="sangsu" />`)
+    await waitFor(() => expect(view.getByTestId('slack-former-guest').textContent).toContain('U0OLD'))
+    expect(view.getByTestId('slack-guest-status').textContent).toContain('1명에게 새 코드')
+    fireEvent.click(button(view.container, 'revoke')!)
+    fireEvent.click(button(view.container, 'confirm-revoke')!)
+    await waitFor(() => expect(sent.some(r => r.method === 'DELETE' && r.url.includes('old-a'))).toBe(true))
+  })
+
+  it('copies a message a guest can follow, with the code on its own line', async () => {
+    const copy = vi.spyOn(clipboard, 'copyToClipboard').mockResolvedValue(true)
+    guestServer({ code: () => jsonResp(issued) })
+    const view = render(html`<${SlackGuestsCard} keeperName="sangsu" />`)
+    await waitFor(() => expect(button(view.container, 'take-code')).toBeTruthy())
+    fireEvent.click(button(view.container, 'take-code')!)
+    await waitFor(() => expect(button(view.container, 'copy-invitation')).toBeTruthy())
+    fireEvent.click(button(view.container, 'copy-invitation')!)
+    await waitFor(() => expect(copy).toHaveBeenCalledTimes(1))
+    const text = copy.mock.calls[0]![0]
+    expect(text.split('\n')).toContain('shown-once')
+    expect(text).toContain('sangsu')
+  })
+
   it('opens the Rack separately without issuing a code or exposing one in the link', async () => {
     const { sent } = guestServer({ code: () => jsonResp(issued) })
     const view = render(html`<${SlackGuestsCard} keeperName="sangsu" />`)

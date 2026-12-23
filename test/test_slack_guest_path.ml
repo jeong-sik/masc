@@ -1257,6 +1257,36 @@ let approval_rules_follow_registration_and_enabled_patches () =
       check string "the same path after restart" "into the turn" (arrives ~at:other keeper)))
 ;;
 
+let path_state keeper =
+  match
+    Server_slack_guest_patch.path_state ~base_path:keeper.config.base_path
+      (get (Authz_types.Engine_name.of_string keeper_name))
+  with
+  | Slack_guest_routes.Path_open -> "open"
+  | Path_not_wired -> "not wired"
+  | Path_off { patch_id } -> patch_id ^ " is off"
+  | Path_writer_filtered { patch_id } -> patch_id ^ " leaves guests out"
+  | Path_not_vouched { patch_id } -> patch_id ^ " may not open it"
+  | Path_unreadable files ->
+    String.concat ", "
+      (List.map
+         (fun ({ patch; reason } : Slack_guest_routes.refused_file) -> patch ^ ": " ^ reason)
+         files)
+;;
+
+let the_card_reads_how_the_path_stands () =
+  with_keeper (fun keeper ->
+    check string "before any code" "not wired" (path_state keeper);
+    save_patch keeper ~name:"guests" ();
+    check string "wired" "open" (path_state keeper);
+    save_patch keeper ~name:"guests" ~enabled:false ();
+    check string "turned off" "guests is off" (path_state keeper);
+    Out_channel.with_open_bin (Filename.concat (patches_dir keeper) "guests.toml") (fun out ->
+      Out_channel.output_string out
+        "[patch]\nname = \"guests\"\nenabled = true\n\n[[cables]]\nid = \"a\"\nfrom = \"keeper:luna.out.guest_message\"\nto = \"keeper:luna.in.guest_turn\"\n");
+    check string "a file the server cannot read is named" "guests: invalid_schema" (path_state keeper))
+;;
+
 let a_path_turned_off_stays_off () =
   with_keeper (fun keeper ->
     let stays label =
@@ -1424,6 +1454,7 @@ let () =
             a_keeper_without_a_path_gets_the_template_s
         ; test_case "a registered Keeper keeps its rule when stopped" `Quick
             approval_rules_follow_registration_and_enabled_patches
+        ; test_case "the card reads how the path stands" `Quick the_card_reads_how_the_path_stands
         ; test_case "a path turned off stays off" `Quick a_path_turned_off_stays_off
         ; test_case "an id another patch holds keeps nobody out" `Quick
             an_id_another_patch_holds_keeps_nobody_out

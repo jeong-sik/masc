@@ -1,0 +1,32 @@
+(** Masks a text that a person reads to approve a call.
+
+    {!Secret_patterns.redact_text} is made for logs. It takes a sensitive header
+    to the end of its line, a private key with no end to the end of the text, and
+    [$(..)] as part of a URL's password. In a command that hides what runs behind
+    the secret, and the person allows what they did not see. These functions run
+    the same redaction and hold it to the value itself.
+
+    Of a header they mask the credential ([Bearer x] keeps its scheme) and the
+    values of the [; name=value] and [, name=value] behind it. No mask holds a
+    space, a line end, a quote sign or a shell sign, except one over a whole key
+    block. Where the end of a value is in doubt the text is shown, so these stay
+    in view: a value that holds [$], the path in a [; name=/path], a URL's
+    password with a shell sign in it, a key block's lines of less than 40
+    characters when it holds anything else, and the header in [A=Cookie: x] and
+    [> Cookie: x], where [x] is what runs.
+
+    One plain word can still be what runs, which this does not see:
+    [echo Cookie: a=b; T=run; $T]. *)
+
+val redact : redact_text:(string -> string) -> string -> string
+(** [redact_text] is {!Secret_patterns.redact_text}, or one that also masks a
+    Keeper's own values. A second pass changes nothing. *)
+
+val redact_json : redact_text:(string -> string) -> Yojson.Safe.t -> Yojson.Safe.t
+(** {!redact} on each string of the arguments, before they are printed as one
+    line. Keys and the values of sensitive keys go through
+    {!Secret_patterns.redact_json_with}. *)
+
+val redact_arguments : redact_text:(string -> string) -> string -> string
+(** {!redact_json} for arguments already printed as JSON; {!redact} for a text
+    that is not JSON. *)

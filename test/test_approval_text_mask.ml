@@ -1,0 +1,93 @@
+open Alcotest
+
+module Mask = Approval_text_mask
+module Events = Masc.Keeper_chat_events
+
+let redact_text = Secret_patterns.redact_text
+let line = String.make 64 'M'
+
+(* All values are made up. *)
+let test_a_mask_ends_with_the_value () =
+  List.iter
+    (fun (command, expected) ->
+       let once = Mask.redact ~redact_text command in
+       check string command expected once;
+       check string "a second pass changes nothing" once (Mask.redact ~redact_text once))
+    [ ( {|curl -H "Authorization: Bearer abc" https://h.test; ./run.sh|}
+      , {|curl -H "Authorization: Bearer [REDACTED]" https://h.test; ./run.sh|} )
+    ; "curl -H 'X-Api-Key: abc' h\n./run.sh --all", "curl -H 'X-Api-Key: [REDACTED]' h\n./run.sh --all"
+    ; "echo cookie: x; ./run.sh", "echo cookie: [REDACTED]; ./run.sh"
+    ; ( "curl -H 'Cookie: a=b; c=d; Path=/' h; run"
+      , "curl -H 'Cookie: [REDACTED]; c=[REDACTED]; Path=/' h; run" )
+    ; ( {|ssh h "curl -H \"Authorization: Basic eA==\" u; run"|}
+      , {|ssh h "curl -H \"Authorization: Basic [REDACTED]\" u; run"|} )
+    ; ( {|curl -H "Authorization: Custom abc" u|}
+      , {|curl -H "Authorization: Custom [REDACTED]" u|} )
+    ; "curl -H Authorization:abc u", "curl -H Authorization:[REDACTED] u"
+    ; "Authorization: Bearer abc\nHost: h", "Authorization: Bearer [REDACTED]\nHost: h"
+    ; "curl https://u:pw@h/x; run", "curl https[REDACTED]h/x; run"
+    ; ( "echo '-----BEGIN PRIVATE KEY-----\n" ^ line ^ "\nabc=\n-----END PRIVATE KEY-----' > k; run"
+      , "echo '[REDACTED]' > k; run" )
+    ; ( "echo '-----BEGIN PRIVATE KEY-----\n" ^ line ^ "'; run"
+      , "echo '-----BEGIN PRIVATE KEY-----\n[REDACTED]'; run" )
+    ]
+
+let test_what_may_run_is_shown () =
+  List.iter
+    (fun command -> check string command command (Mask.redact ~redact_text command))
+    [ {|curl -H "Authorization: Bearer $(cat t)" u|}
+    ; {|curl -H "Authorization: Bearer $TOKEN" u|}
+    ; "A=cookie: run"
+    ; "> cookie: run"
+    ; {|A=" "cookie: run|}
+    ; "echo cookie: ; run"
+    ; "curl https://u:$(run)@h/x"
+    ; "curl http://h:80;run;echo@x"
+    ; "echo -----BEGIN PRIVATE KEY-----; ./run.sh"
+    ; "echo -----BEGIN PRIVATE KEY-----\nrun\necho -----END PRIVATE KEY-----"
+    ]
+
+let contains text part =
+  let len = String.length part in
+  let rec loop i =
+    i + len <= String.length text && (String.equal (String.sub text i len) part || loop (i + 1))
+  in
+  loop 0
+
+(* The arguments are printed on one line, and are masked again on their way to a
+   journal, to Slack and to the terminal. *)
+let test_every_place_shows_the_next_line () =
+  let input = `Assoc [ "command", `String "curl -H 'Cookie: abc' h\n./run.sh"; "n", `Int 1 ] in
+  let args = Yojson.Safe.to_string input in
+  let expected = {|{"command":"curl -H 'Cookie: [REDACTED]' h\n./run.sh","n":1}|} in
+  check string "printed arguments" expected (Mask.redact_arguments ~redact_text args);
+  check string "the terminal's preview" expected
+    (Masc.Keeper_approval_queue_projection.input_preview_of_json input);
+  (match
+     Events.public_content ~redact_text
+       (Events.Tool_approval_requested
+          { tool_call_id = "c"; approval_id = "a"; tool_call_name = "Execute"; args
+          ; question = "Run curl -H 'Cookie: abc' h; ./run.sh?"; because = "" })
+   with
+   | Events.Tool_approval_requested event ->
+     check string "the event" expected event.args;
+     check string "its question" "Run curl -H 'Cookie: [REDACTED]' h; ./run.sh?" event.question
+   | _ -> fail "the event keeps its kind");
+  match
+    Slack_tool_approval.prompt_blocks ~keeper_name:"k" ~approval_id:"a" ~tool_call_name:"Execute"
+      ~args ~question:"Run it?" ~because:""
+  with
+  | None -> fail "the prompt has blocks"
+  | Some blocks ->
+    let text = Yojson.Safe.to_string (`List blocks) in
+    check bool "Slack shows the next line" true (contains text "./run.sh");
+    check bool "and not the cookie" false (contains text "abc")
+
+let () =
+  run "approval_text_mask"
+    [ ( "commands"
+      , [ test_case "a mask ends with the value" `Quick test_a_mask_ends_with_the_value
+        ; test_case "what may run is shown" `Quick test_what_may_run_is_shown
+        ; test_case "every place shows the next line" `Quick test_every_place_shows_the_next_line
+        ] )
+    ]

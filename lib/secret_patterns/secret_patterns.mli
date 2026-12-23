@@ -104,6 +104,16 @@ val cut_before_straddling_match : prev_ended_word:bool -> string -> int -> int
     so no structural match in [s] straddles [cut] and no [Re.eow]-anchored
     pattern ([AKIA]/[ASIA]) ends ambiguously right at [cut]. *)
 
+val sensitive_header_names : string list
+(** Lowercase names of the HTTP headers whose value {!redact_text} masks. A name
+    that ends in another comes before it. *)
+
+val url_credential_re : Re.re
+(** A URL's [://user:password@]. *)
+
+val pem_header_or_footer : string -> Re.t
+(** The line that starts ([BEGIN ]) or ends ([END ]) a private key block. *)
+
 val mask_matches : Re.re -> source_piece list -> source_piece list
 (** Replace nonempty matches with [[REDACTED]], preserving mapped provenance.
     This shares the replacement engine with structural masking; Keeper exact

@@ -239,7 +239,7 @@ let test_the_listing_carries_what_the_gate_published () =
               ; tool_name = "Edit"
               ; input =
                   `Assoc
-                    [ "command", `String ("deploy --token " ^ secret ^ " now") ]
+                    [ "command", `String ("deploy --token " ^ secret ^ " now\ncurl -H 'Cookie: a=b' u\nrun") ]
               })
           (fun () ->
             wait_until_pending registry ~clock;
@@ -253,7 +253,7 @@ let test_the_listing_carries_what_the_gate_published () =
       check approval "the call is admitted" Agent_core.Hooks.Approved answer;
       let texts = list (triple string string string) in
       check texts "the listing masks the secret in the arguments, question and reason"
-        [ ( {|{"command":"deploy --token [REDACTED] now"}|}
+        [ ( {|{"command":"deploy --token [REDACTED] now\ncurl -H 'Cookie: [REDACTED]' u\nrun"}|}
           , "Run with [REDACTED] ?"
           , "policy saw [REDACTED] in the call" )
         ]

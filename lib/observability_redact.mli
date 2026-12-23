@@ -35,6 +35,12 @@ val preview_json_strings : ?max_len:int -> Yojson.Safe.t -> Yojson.Safe.t
     a string field — blind byte truncation chops through sha256 and
     strands the marker. *)
 
+val approval_preview_of_json : max_len:int -> Yojson.Safe.t -> string
+(** The arguments of a call as a preview a person approves: masked with
+    {!Approval_text_mask}, so what runs behind a secret stays in view, and cut to
+    [max_len] bytes per string and as a whole. Markers stay whole, as in
+    {!preview_json_strings}. *)
+
 val redact_tool_input : tool_name:string -> Yojson.Safe.t -> string option
 (** Produce a redacted preview of tool input JSON. *)
 

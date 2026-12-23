@@ -55,15 +55,24 @@ let map_marker_preview transform s =
 let redact_preview ?(max_len = default_max_len) (s : string) : string =
   map_marker_preview (fun text -> text |> redact_patterns |> truncate ~max_len) s
 
-let rec preview_json_strings ?(max_len = default_max_len) (json : Yojson.Safe.t)
-    : Yojson.Safe.t =
+let rec map_json_strings preview (json : Yojson.Safe.t) : Yojson.Safe.t =
   match json with
-  | `String s -> `String (redact_preview ~max_len s)
+  | `String s -> `String (preview s)
   | `Assoc fields ->
-      `Assoc
-        (List.map (fun (k, v) -> (k, preview_json_strings ~max_len v)) fields)
-  | `List items -> `List (List.map (preview_json_strings ~max_len) items)
+      `Assoc (List.map (fun (k, v) -> (k, map_json_strings preview v)) fields)
+  | `List items -> `List (List.map (map_json_strings preview) items)
   | (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _) as j -> j
+
+let preview_json_strings ?(max_len = default_max_len) json =
+  map_json_strings (redact_preview ~max_len) json
+
+(* The preview is what the terminal shows a person who approves the call. *)
+let approval_preview_of_json ~max_len json =
+  let preview =
+    map_marker_preview (fun text ->
+      text |> Approval_text_mask.redact ~redact_text:redact_patterns |> truncate ~max_len)
+  in
+  map_json_strings preview json |> Yojson.Safe.to_string |> preview
 
 let redact_json_strings = Secret_patterns.redact_json_strings
 

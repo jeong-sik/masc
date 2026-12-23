@@ -85,25 +85,17 @@ let owner_refusal (state : Authz_state.t) engine_name =
   with
   | None | Some Authz_keeper_state.Operator -> None
   | Some (Authz_keeper_state.Person (owner, (_ : Keeper_id.t))) ->
-    if not (Authz_principal_state.is_active state.Authz_state.principals owner)
-    then Some (Owner_inactive owner)
-    else (
-      match Authz_state.revocation state (Subject.Principal (Principal.Human owner)) with
-      | Revocation_state.Pending -> Some (Owner_revocation_pending owner)
-      | Revocation_state.Not_pending -> None)
-;;
-
-let held state grant_id =
-  match Authz_state.revocation state (Subject.Slack_guest_grant grant_id) with
-  | Revocation_state.Pending -> true
-  | Revocation_state.Not_pending -> false
+    (match Authz_state.standing state owner with
+     | Authz_state.Inactive -> Some (Owner_inactive owner)
+     | Authz_state.Held -> Some (Owner_revocation_pending owner)
+     | Authz_state.Acting -> None)
 ;;
 
 let invitation state owner id owner_link =
   let open Connector_laws in
   match owner with
   | Some (binding, _) when Authz_record.Hash.equal binding.Authz_slack_link_state.owner_link owner_link ->
-    if held state id then Held else Current
+    if Authz_state.is_held state (Subject.Slack_guest_grant id) then Held else Current
   | Some _ | None -> Another_owner_link
 ;;
 

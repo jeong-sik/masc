@@ -1830,6 +1830,38 @@ let the_console_works_for_the_operator_only_without_accounts () =
     check string "accounts off" "operator" (fleet_principal ~input_speaker:dashboard ()))
 ;;
 
+(* A disable the store gave up holds its person: the log still calls them
+   active, and the message they left waiting works for nobody. *)
+let a_held_person_works_for_nobody () =
+  skip_for_superuser ();
+  with_installation (fun t ->
+    let dashboard = Keeper_input_speaker.Person Keeper_input_speaker.Owner in
+    let principal () =
+      fleet_principal ~dashboard_sender:t.worker_user_id ~input_speaker:dashboard ()
+    in
+    check string "before the disable" (person t.worker_user_id) (principal ());
+    let t =
+      blocked t (fun t ->
+        Result.is_ok
+          (Authz_zone.commit t.zone
+             { Authz_zone.author =
+                 Authz_records.Author.Authenticated (Authz_types.Principal.Human t.admin_user_id)
+             ; kind = Authz_record.Kind.Principal
+             ; body =
+                 get
+                   (Authz_principal_event.to_body
+                      (Authz_principal_event.Disabled { user_id = t.worker_user_id }))
+             }))
+    in
+    Runtime_account_access.For_testing.with_published
+      (Runtime_account_access.Multi_account
+         { zone = t.zone
+         ; base_path = t.base_path
+         ; now = (fun () -> Float.of_int (t.now_ms ()) /. 1000.)
+         })
+      (fun () -> check string "while the disable is held" "nobody" (principal ())))
+;;
+
 (* The dashboard person rides in the durable operation, so the turn reads
    the person the route verified when it opens, after a restart too. Only a
    dashboard message names one: an agent session's message does not. *)
@@ -1978,6 +2010,7 @@ let () =
       , [ test_case "who spoke" `Quick the_speaker_decides_the_principal
         ; test_case "a Slack turn" `Quick a_slack_turn_works_for_the_linked_person
         ; test_case "the console" `Quick the_console_works_for_the_operator_only_without_accounts
+        ; test_case "a held person" `Quick a_held_person_works_for_nobody
         ; test_case "the dashboard person in the operation" `Quick
             the_dashboard_sender_travels_with_the_operation
         ; test_case "a resume" `Quick a_resume_works_for_the_turn_it_continues

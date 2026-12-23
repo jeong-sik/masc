@@ -89,10 +89,9 @@ let authenticate (trusted : Authz_zone.trusted) token =
   | Ok { Authz_service_credential_state.service_id; secret_digest; issued_at_ms = _; status = _ } ->
     if not (Token.Digest.equal secret_digest (Token.secret_digest token))
     then Error Secret_differs
-    else (
-      match Authz_state.revocation state (Subject.Service_credential credential_id) with
-      | Revocation_state.Pending -> Error Revocation_pending
-      | Revocation_state.Not_pending -> Ok { service_id; credential_id })
+    else if Authz_state.is_held state (Subject.Service_credential credential_id)
+    then Error Revocation_pending
+    else Ok { service_id; credential_id }
 ;;
 
 let revoke zone credential_id =

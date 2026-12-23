@@ -1,7 +1,6 @@
 (* See the interface. *)
 
 module E = Authz_permission_set_event
-module P = Authz_principal_state
 module Pss = Authz_permission_set_state
 module R = Login_routes
 module S = Authz_state
@@ -14,19 +13,11 @@ let no_content () =
   { R.status = R.No_content_204; headers = [ "cache-control", "no-store" ]; body = "" }
 ;;
 
-let is_acting_admin state user_id =
-  let subject = Authz_records.Subject.Principal (Authz_types.Principal.Human user_id) in
-  match P.is_admin state.S.principals user_id, S.revocation state subject with
-  | true, Authz_records.Revocation_state.Not_pending -> true
-  | false, (Authz_records.Revocation_state.Not_pending | Authz_records.Revocation_state.Pending)
-  | true, Authz_records.Revocation_state.Pending -> false
-;;
-
 let with_admin_mutation (t : R.t) request f =
   match R.acting_reading t request with
   | Error answer -> answer
   | Ok ({ Authz_browser_session.user_id = admin; _ }, state) ->
-    if is_acting_admin state admin
+    if S.acts_as_admin state admin
     then f ~admin
     else refused R.Forbidden_403 "only an active Admin may manage permission sets"
 ;;

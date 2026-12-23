@@ -59,7 +59,7 @@ let accounts_off () =
 ;;
 
 (* The dashboard person is judged again when the turn opens, as a Slack
-   sender is: a person disabled while the message waited works for nobody.
+   sender is: a person who no longer acts by then works for nobody.
    Without a zone to read, nobody is judged active. *)
 let dashboard_sender_now = function
   | None -> None
@@ -72,9 +72,7 @@ let dashboard_sender_now = function
         | Error (_ : Authz_zone.uncertain) -> None
         | Ok trusted ->
           let state = (trusted :> Authz_zone.snapshot).Authz_zone.state in
-          if Authz_principal_state.is_active state.Authz_state.principals person
-          then Some person
-          else None))
+          if Authz_state.acts state person then Some person else None))
 ;;
 
 type turn_speaker =

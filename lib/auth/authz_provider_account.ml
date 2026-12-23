@@ -95,9 +95,9 @@ let availability (state : Authz_state.t) ~user_id provider_account_id =
      with
      | Some defect -> Error (Defect defect)
      | None ->
-       (match Authz_state.revocation state (Subject.Credential provider_account_id) with
-        | Revocation_state.Pending -> Error Reduction_given_up
-        | Revocation_state.Not_pending -> Ok ()))
+       if Authz_state.is_held state (Subject.Credential provider_account_id)
+       then Error Reduction_given_up
+       else Ok ())
 ;;
 
 type removal =

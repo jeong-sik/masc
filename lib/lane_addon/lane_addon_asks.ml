@@ -229,9 +229,10 @@ let find rows ask_id = List.find_map (fun (id, row) -> if String.equal id ask_id
 type record_outcome = Recorded | Already_recorded | Id_reused
 
 let record store (a : ask) =
+  (* The title comes from the package manifest, which an update may change
+     while the question is open. *)
   let classify_existing recorded =
-    if recorded.questions = a.questions && recorded.context = a.context && String.equal recorded.title a.title
-    then Already_recorded else Id_reused
+    if recorded.questions = a.questions && recorded.context = a.context then Already_recorded else Id_reused
   in
   let* current = rows store ~declaration_id:a.declaration_id in
   match find current a.ask_id with

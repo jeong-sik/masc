@@ -77,6 +77,7 @@ Inductive refusal :=
   | The_operator_owes        (** The round is closed and waits for the operator's seat. *)
   | Answer_first             (** The operator is asked something. *)
   | Nothing_is_asked
+  | Nothing_was_refused      (** The operator decides about a telling that was refused. *)
   | Only_the_operator_holds_back
   | Another_end.
 
@@ -414,7 +415,11 @@ Definition read (t : table seat decision) (one : event seat decision) : reading 
       else Misread Another_round
     end
   | Telling_refused => Reads (with_next t Told_badly)
-  | Decision_asked => Reads (with_next t The_operator_decides)
+  | Decision_asked =>
+    match next t with
+    | Told_badly => Reads (with_next t The_operator_decides)
+    | Nothing_asked | The_host_tells | The_operator_decides => Misread Nothing_was_refused
+    end
   | Decision_answered =>
     match next t with
     | The_operator_decides => Reads (with_next t Told_badly)
@@ -446,6 +451,25 @@ Definition read (t : table seat decision) (one : event seat decision) : reading 
     end
   | Plays_nothing => Reads t
   end.
+
+(** ---- What is open ---- *)
+
+(** The caller keeps what was asked last, with its name, its time and its
+    words. It is open while the table waits for the answer. *)
+Definition open_story {asked : Type} (t : table seat decision) (last : option asked) : option asked :=
+  match next t with
+  | The_host_tells => last
+  | Nothing_asked | Told_badly | The_operator_decides => None
+  end.
+
+Definition open_decision {asked : Type} (t : table seat decision) (last : option asked) : option asked :=
+  match next t with
+  | The_operator_decides => last
+  | Nothing_asked | The_host_tells | Told_badly => None
+  end.
+
+Definition open_question {asked : Type} (t : table seat decision) (last : option asked) : option asked :=
+  if question t then last else None.
 
 (** The story of the end and the end are one line: no line stops between them. *)
 Definition may_stop (t : table seat decision) : bool := negb (end_told t) || ended t.
@@ -530,9 +554,10 @@ Definition details_of (stand_in : seat) (t : table seat decision) (a : act)
     Details (nobody stand_in) stand_in None 0 comes
   end.
 
-(** proofs/trpg_rules, [decided]: a party of which nobody stands has decided the end. *)
+(** Where a round is counted, a party of which nobody stands has decided the
+    end. Composition.v has it from the rules of a round. *)
 Definition fair (comes : table seat decision -> (seat -> bool) * option decision) : Prop :=
-  forall t, party t <> [] ->
+  forall t, counts t (S (round t)) = true -> NoDup (map who (party t)) -> party t <> [] ->
     (forall m, In m (party t) -> down m || fst (comes t) (who m) = true) -> snd (comes t) <> None.
 
 (** ---- A campaign that goes on ---- *)
@@ -645,7 +670,7 @@ Proof.
       apply in_map_iff in Hn. destruct Hn as [n' [En Hn]]. subst m n. cbn in *.
       exact (R1 m' n' Hm Hn Om On).
     + intros W E. apply (Rp W). destruct (party t); [reflexivity | discriminate E].
-    + intros D W. pose proof (F t (Rp W)) as Fair. rewrite D in Fair.
+    + intros D W. pose proof (F t C Rs (Rp W)) as Fair. rewrite D in Fair.
       destruct (existsb (fun m => negb (down m || fst (result d t) (who m))) (party t)) eqn:X.
       * apply existsb_exists in X. destruct X as [m [I X]]. apply negb_true_iff in X.
         exists (falls (fst (result d t)) m). split; [apply in_map; exact I | exact X].

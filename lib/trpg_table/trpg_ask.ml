@@ -21,7 +21,7 @@ let ask ask_id questions : Yojson.Safe.t =
   `Assoc [ "kind", text "ask"; "request_id", text ask_id; "questions", `List questions ]
 
 let decision (table : State.t) =
-  match table.decision, table.stall with
+  match State.decision table, table.stall with
   | Some asked, Some stall ->
     let words = Words.of_language table.opened.language in
     let choices = [ choice retry words.retry None; choice stop words.stop None ] in
@@ -33,7 +33,7 @@ let decision (table : State.t) =
 let declaration (table : State.t) =
   let member = Option.bind (State.Turns.operator_up table.turns) (fun (up : string State.Turns.member) ->
       State.member table up.who) in
-  match table.question, member, State.scene table with
+  match State.question table, member, State.scene table with
   | Some asked, Some member, Some scene ->
     let words = Words.of_language table.opened.language in
     let offered = List.mapi (fun place (offered : Trpg_event.choice) ->

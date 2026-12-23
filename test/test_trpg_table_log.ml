@@ -53,11 +53,11 @@ let shown (table : State.t) : Yojson.Safe.t =
     "results", list result table.results;
     "pending", option (fun (asked : State.pending) ->
         `List [ str asked.request_id; num asked.round;
-                list (fun (one : State.character) -> num one.hp) asked.party ]) table.pending;
+                list (fun (one : State.character) -> num one.hp) asked.party ]) (State.pending table);
     "stall", option (fun (stall : State.stall) ->
         `List [ str stall.request_id; num stall.round; str stall.reason; option str stall.words ]) table.stall;
-    "decision", option (fun (asked : State.asked) -> `List [ str asked.ask_id; str asked.about ]) table.decision;
-    "question", option (fun (asked : State.question) -> `List [ str asked.ask_id; num asked.round ]) table.question;
+    "decision", option (fun (asked : State.asked) -> `List [ str asked.ask_id; str asked.about ]) (State.decision table);
+    "question", option (fun (asked : State.question) -> `List [ str asked.ask_id; num asked.round ]) (State.question table);
     "told", option (fun (told : T.Event.told) -> `List [ num told.of_round; str told.epilogue ]) table.told;
     "refusals", num table.refusals;
     "drawing", list (fun (asked : State.drawing Trpg_scene_laws.asked) ->

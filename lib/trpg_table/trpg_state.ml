@@ -31,6 +31,10 @@ type pending = { request_id : string; round : int; party : character list }
 type stall = { request_id : string; round : int; reason : string; words : string option }
 type asked = { ask_id : string; about : string }
 type question = { ask_id : string; round : int }
+
+(* What was asked last. The turns say whether it is open. *)
+type asks = { story : pending option; decision : asked option; declaration : question option }
+
 type drawing = { request_id : string; asked_at : float }
 type undrawn = { of_round : int; reason : string; at : float }
 
@@ -46,13 +50,11 @@ type t = {
   results : result list;
   goal_track : int;
   danger_track : int;
-  pending : pending option;
+  asks : asks;
   refusals : int;
   rounds_closed : int;
   narrations_refused : int;
   stall : stall option;
-  decision : asked option;
-  question : question option;
   told : Event.told option;
   ended : Trpg_ending.t option;
   pictures : drawing Scenes.pictures;
@@ -66,6 +68,10 @@ let member table seat = List.find_opt (fun (member : character) -> String.equal 
 let down (member : character) = member.hp <= 0
 let declared_in table round = List.filter (fun declared -> Int.equal declared.in_round round) table.declarations
 let result_of table round = List.find_opt (fun (result : result) -> Int.equal result.of_round round) table.results
+
+let pending table = Turns.open_story table.turns table.asks.story
+let decision table = Turns.open_decision table.turns table.asks.decision
+let question table = Turns.open_question table.turns table.asks.declaration
 
 let character ruleset ~seat ~name ~operator abilities =
   Result.map (fun (scores : Ruleset.scores) -> { seat; name; operator; scores; hp = scores.most_hp; items = [] })
@@ -99,6 +105,7 @@ let refusal table = function
     Printf.sprintf "round %d is closed: the operator's seat has not declared" table.turns.round
   | Turns.Answer_first -> "the table asks the operator a question: answer that first"
   | Turns.Nothing_is_asked -> "the table waits for no such answer"
+  | Turns.Nothing_was_refused -> "no narration was refused that the operator could decide about"
   | Turns.Only_the_operator_holds_back -> "only the operator's seat holds back"
   | Turns.Another_end -> "the campaign ends as its tracks or its party decided"
 
@@ -180,9 +187,9 @@ let opening (opened : Event.opened) =
     let* party = Masc_result_list.map (seated opened.ruleset) opened.party in
     Ok { opened; follows = opened.follows; design = None; draws = false;
          turns = Turns.opened (List.map turn_member party); party; scenes = []; declarations = []; results = [];
-         goal_track = 0; danger_track = 0; pending = None; refusals = 0; rounds_closed = 0; narrations_refused = 0;
-         stall = None; decision = None; question = None; told = None; ended = None; pictures = Scenes.no_pictures;
-         undrawn = None; at = opened.at }
+         goal_track = 0; danger_track = 0; asks = { story = None; decision = None; declaration = None }; refusals = 0;
+         rounds_closed = 0; narrations_refused = 0; stall = None; told = None; ended = None;
+         pictures = Scenes.no_pictures; undrawn = None; at = opened.at }
 
 (* -- What the last round came to. -- *)
 
@@ -292,34 +299,30 @@ let step table event =
         { table with party = now.after; goal_track = now.goal_now; danger_track = now.danger_now;
                      results = table.results @ [ now.counted ] }
       | None -> table in
-    Ok { table with turns; pending = Some { request_id; round; party = table.party }; at }
+    Ok { table with turns; asks = { table.asks with story = Some { request_id; round; party = table.party } }; at }
   | Event.Scene_narrated scene ->
     let* turns = turned (Turns.Scene_told (scene.round, List.length scene.choices)) in
     (match scene_flaw table.opened.ruleset scene.choices with
      | Some why -> out_of_place table event why
      | None ->
-       Ok { table with turns; scenes = table.scenes @ [ scene ]; pending = None; refusals = 0; stall = None;
-                       at = scene.at })
+       Ok { table with turns; scenes = table.scenes @ [ scene ]; refusals = 0; stall = None; at = scene.at })
   | Event.Epilogue told ->
     let* turns = turned (Turns.End_told told.of_round) in
-    Ok { table with turns; told = Some told; pending = None; stall = None; at = told.at }
+    Ok { table with turns; told = Some told; stall = None; at = told.at }
   | Event.Narration_refused { request_id; round; reason; at } ->
     let* turns = turned Turns.Telling_refused in
     let words = Option.bind table.stall (fun stall -> stall.words) in
-    Ok { table with turns; pending = None; refusals = table.refusals + 1;
-                    narrations_refused = table.narrations_refused + 1;
+    Ok { table with turns; refusals = table.refusals + 1; narrations_refused = table.narrations_refused + 1;
                     stall = Some { request_id; round; reason; words }; at }
   | Event.Decision_asked { ask_id; request_id; at } ->
     let* turns = turned Turns.Decision_asked in
-    Ok { table with turns; decision = Some { ask_id; about = request_id }; at }
+    Ok { table with turns; asks = { table.asks with decision = Some { ask_id; about = request_id } }; at }
   | Event.Decision_answered { ask_id = _; retry = _; responder = _; at } ->
     let* turns = turned Turns.Decision_answered in
-    Ok { table with turns; decision = None; at }
+    Ok { table with turns; at }
   | Event.Decision_written { ask_id = _; words; responder = _; at } ->
     let* turns = turned Turns.Decision_answered in
-    (match table.stall with
-     | Some stall -> Ok { table with turns; decision = None; stall = Some { stall with words = Some words }; at }
-     | None -> out_of_place table event "the operator wrote about a scene that was not refused")
+    Ok { table with turns; stall = Option.map (fun stall -> { stall with words = Some words }) table.stall; at }
   | Event.Declared declared ->
     let choice = match declared.taken with Event.Chose { choice; roll = _ } -> Some choice | Event.Held_back -> None in
     let* turns = turned (Turns.Declared (declared.in_round, declared.seat, choice)) in
@@ -328,10 +331,10 @@ let step table event =
     Ok { table with turns; declarations = table.declarations @ [ one ]; at = declared.at }
   | Event.Operator_asked { ask_id; round; at } ->
     let* turns = turned Turns.Operator_asked in
-    Ok { table with turns; question = Some { ask_id; round }; at }
+    Ok { table with turns; asks = { table.asks with declaration = Some { ask_id; round } }; at }
   | Event.Operator_answered { ask_id = _; skipped = _; responder = _; at } ->
     let* turns = turned Turns.Operator_answered in
-    Ok { table with turns; question = None; at }
+    Ok { table with turns; at }
   | Event.Round_closed { round = _; at } ->
     let* turns = turned Turns.Closed_by_hand_or_all in
     Ok { table with turns; rounds_closed = table.rounds_closed + 1; at }
@@ -347,7 +350,7 @@ let step table event =
     Ok { table with turns; follows; at }
   | Event.Ended { ending; at } ->
     let* turns = turned (Turns.Ended (Trpg_ending.decision ending)) in
-    Ok { table with turns; ended = Some ending; pending = None; stall = None; decision = None; question = None; at }
+    Ok { table with turns; ended = Some ending; stall = None; at }
 
 let rec steps table = function
   | [] -> Ok table

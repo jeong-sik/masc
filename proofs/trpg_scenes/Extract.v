@@ -12,6 +12,7 @@ Set Extraction Output Directory ".".
 Extraction Language OCaml.
 Extraction "trpg_scene_laws.ml"
   flaw_of
+  can_be_told
   opens
   latest_for
   next_proposal

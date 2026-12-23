@@ -35,6 +35,7 @@ type decides =
 
 type answered =
 | A_story
+| A_picture
 | A_declaration
 | A_decision of decides
 
@@ -42,6 +43,7 @@ type answered =
 
 let ends_as = function
 | A_story -> The_story_does_not_fit
+| A_picture -> The_story_does_not_fit
 | A_declaration -> An_answer_does_not_fit
 | A_decision what0 ->
   (match what0 with

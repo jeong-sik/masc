@@ -56,6 +56,7 @@ type refusal =
 | The_operator_owes
 | Answer_first
 | Nothing_is_asked
+| Nothing_was_refused
 | Only_the_operator_holds_back
 | Another_end
 
@@ -184,5 +185,11 @@ val finished : ('a1, 'a2) table -> ('a1, 'a2) table
 val read :
   ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> bool) -> ('a1, 'a2) table -> ('a1,
   'a2) event -> ('a1, 'a2) reading
+
+val open_story : ('a1, 'a2) table -> 'a3 option -> 'a3 option
+
+val open_decision : ('a1, 'a2) table -> 'a3 option -> 'a3 option
+
+val open_question : ('a1, 'a2) table -> 'a3 option -> 'a3 option
 
 val may_stop : ('a1, 'a2) table -> bool

@@ -34,8 +34,9 @@ let table_row (table : State.t) =
   row ~lane:"trpg/table" ~subject:campaign ~title:("Table " ^ campaign) ~at:table.at [
     "campaign", text campaign; "goal", text opened.goal; "then", text (Trpg_ending.next_name table.follows);
     "round", number turns.round; "ended", maybe (fun ending -> `Assoc (Trpg_ending.to_fields ending)) table.ended;
-    "narration_pending", flag (Option.is_some table.pending); "stalled", flag (Option.is_some table.decision);
-    "operator_question_open", flag (Option.is_some table.question); "round_closed", flag turns.closed;
+    "narration_pending", flag (Option.is_some (State.pending table));
+    "stalled", flag (Option.is_some (State.decision table));
+    "operator_question_open", flag (Option.is_some (State.question table)); "round_closed", flag turns.closed;
     "seats_open", flag (not turns.whole); "goal_track", number table.goal_track;
     "goal_length", number opened.ruleset.numbers.goal_track; "danger_track", number table.danger_track;
     "danger_length", number opened.ruleset.numbers.danger_track;

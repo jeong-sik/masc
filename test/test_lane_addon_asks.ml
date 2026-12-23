@@ -25,8 +25,8 @@ let questions =
                                  ; `Assoc [ "choice_id", `String "b"; "label", `String "Plans"; "description", `Null ] ]
               ; "mode", `String "single"; "free_text", `Assoc [ "kind", `String "choices_only" ] ] ]))
 
-let asked ?(id = "quiz-1") ?(qs = questions) () =
-  require (Asks.ask ~ask_id:id ~declaration_id:"quiz" ~title:"Operator quiz" ~questions:qs ~asked_at:1.0 ())
+let asked ?(id = "quiz-1") ?(title = "Operator quiz") ?(qs = questions) () =
+  require (Asks.ask ~ask_id:id ~declaration_id:"quiz" ~title ~questions:qs ~asked_at:1.0 ())
 
 let operator = { Ask.surface = Masc.Surface_ref.Dashboard { session_id = None }; actor_id = None; display_name = None }
 
@@ -60,6 +60,14 @@ let test_the_first_answer_wins () =
     (match resolution store "quiz-1" with
      | Ask.Answered_by { answers = [ { response = Ask.Chose { choice_ids = [ id ] }; _ } ]; _ } -> check string "first" "a" id
      | Ask.Answered_by _ | Ask.Open | Ask.Withdrawn_because _ -> fail "answered by the first answer"))
+
+(* An update of the package may rename it while the operator has not answered. *)
+let test_a_renamed_package_keeps_its_open_question () =
+  with_store (fun store ->
+    ignore (require (Asks.record store (asked ())));
+    check bool "the same request" true (Asks.record store (asked ~title:"Morning quiz" ()) = Ok Asks.Already_recorded);
+    check bool "still open" true (resolution store "quiz-1" = Ask.Open);
+    check int "one row" 1 (List.length (require (Asks.rows store ~declaration_id:"quiz"))))
 
 let test_an_answer_naming_no_offered_choice_is_rejected () =
   with_store (fun store ->
@@ -99,6 +107,7 @@ let () =
   run "lane add-on installation questions"
     [ ( "asks"
       , [ test_case "a question is recorded once per request" `Quick test_a_question_is_recorded_once_per_request
+        ; test_case "a renamed package keeps its open question" `Quick test_a_renamed_package_keeps_its_open_question
         ; test_case "the first answer wins" `Quick test_the_first_answer_wins
         ; test_case "an answer naming no offered choice is rejected" `Quick test_an_answer_naming_no_offered_choice_is_rejected
         ; test_case "only an open question is withdrawn" `Quick test_only_an_open_question_is_withdrawn

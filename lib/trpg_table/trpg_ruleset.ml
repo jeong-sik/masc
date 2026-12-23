@@ -1,4 +1,5 @@
 module Laws = Trpg_rules_laws
+module Scenes = Trpg_scene_laws
 module Points = Trpg_campaigns_laws
 open Trpg_json
 
@@ -50,10 +51,11 @@ let ability_of label value =
 
 let abilities_of value label =
   let* abilities = each value label ability_of in
-  match abilities, Addon_records.Json.repeated (List.map (fun ability -> ability.id) abilities) with
-  | [], (Some _ | None) -> refuse "%s must name one ability at least" label
-  | _ :: _, Some id -> refuse "%s names %s twice" label id
-  | _ :: _, None -> Ok abilities
+  match Addon_records.Json.repeated (List.map (fun ability -> ability.id) abilities) with
+  | Some id -> refuse "%s names %s twice" label id
+  | None ->
+    if Scenes.can_be_told (List.length abilities) then Ok abilities
+    else refuse "%s must name two abilities at least: a scene's choices roll two" label
 
 (* One modifier for each score, lowest first. The file names each score in
    decimal, as JSON names a key. *)

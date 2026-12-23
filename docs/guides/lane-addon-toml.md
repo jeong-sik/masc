@@ -698,7 +698,7 @@ host가 호출하지 않는다.
 manifest 에 `[world.asks] operator = true` 가 있는 패키지는 운영자에게 질문할 수 있다. 질문하는 쪽은 설치(선언 id 와 패키지 제목)이고, Keeper 를 깨우지 않는다.
 
 - 요청: `{"kind": "ask", "request_id", "questions", "context"}`. `questions` 는 Keeper 질문과 같은 모양이다(`question_id`, `header`, `prompt`, `choices`, `mode`, `free_text`). `request_id` 가 질문 id 다.
-- host 는 같은 `request_id` 의 질문을 한 번만 기록한다. 같은 id 로 다른 질문을 내면 `request_id_reused` 다.
+- host 는 같은 `request_id` 의 질문을 한 번만 기록한다. 같은 id 로 다른 질문을 내면 `request_id_reused` 다. 패키지 제목만 바뀌면 같은 질문이다.
 - 운영자가 답할 때까지 결과는 주지 않고 `awaiting_operator` 로 기다린다. 답하면 그 설치의 주기가 돌아 `{"status": "answered", "answers", "responder", "answered_at"}` 를 준다. worker 가 내려가 있으면 답은 저장돼 있다가 다음 worker 가 질문을 다시 낼 때 전달된다.
 - 철회는 패키지만 한다: `{"kind": "withdraw_ask", "request_id", "ask_id", "reason"}`. 결과는 `withdrawn` 이고, 이미 답한 질문이면 `already_answered` 다. 그 뒤 질문 자체도 `{"status": "withdrawn"}` 로 끝난다.
 - 열린 질문은 `GET /api/v1/lane-addons/asks` 로 본다. 답한 질문과 철회한 질문까지 보려면 `include_resolved=true` 를 붙인다. 질문과 상태는 Keeper 질문 목록과 같은 모양이고, 각 줄에 `declaration_id` 와 `title` 이 붙는다.

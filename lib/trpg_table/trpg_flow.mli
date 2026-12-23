@@ -1,9 +1,9 @@
 (** The campaigns of one table and their proposals, between two calls.
 
     A write is worked out, measured and only then written. It has to leave a
-    table that every reply can show, and room for whatever ends the campaign
-    next: with that room an answer of the host is always kept
-    ([proofs/trpg_answers]). *)
+    table that every reply can show, room for whatever ends the campaign next,
+    and room for the refusal of each picture that is waited for: with that room
+    an answer of the host is always kept ([proofs/trpg_answers]). *)
 
 module Answers = Trpg_answer_laws
 

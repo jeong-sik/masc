@@ -155,6 +155,11 @@ let flaw_of ability difficulty_fits stakes_fit alike least most offered =
           else Some All_roll_one_ability)
   else Some Too_few_or_too_many
 
+(** val can_be_told : int -> bool **)
+
+let can_be_told abilities =
+  Nat.leb (Stdlib.Int.succ (Stdlib.Int.succ 0)) abilities
+
 type 'seat sitter = { sits : 'seat; for_the_operator : bool;
                       has_names : bool; scores_fit : bool }
 

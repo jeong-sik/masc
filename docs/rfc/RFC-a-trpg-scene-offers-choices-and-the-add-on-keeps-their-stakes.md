@@ -3,7 +3,7 @@ rfc: "a-trpg-scene-offers-choices-and-the-add-on-keeps-their-stakes"
 title: "TRPG 장면은 선택지를 내고, 고른 길의 결과는 Add-on 이 계산한다"
 status: Draft
 created: 2026-12-18
-updated: 2026-12-18
+updated: 2026-12-24
 author: claude
 supersedes: []
 superseded_by: null
@@ -403,4 +403,4 @@ related: ["a-trpg-table-plays-campaign-after-campaign-and-tallies-each-one", "a-
 2. `basic` 의 칸 길이는 6과 6이 맞나? 두 자리가 서로 다른 `gain` 2 선택지에 모두 성공하면 2 라운드 만에 끝난다. 두 자리가 서로 다른 `danger` 2 선택지에 모두 실패해도 2 라운드 만에 놓친다.
 3. `gain` 이 큰 선택지에 난이도 하한을 둘까? 두지 않으면 모델이 쉬운 길에 큰 보상을 붙일 수 있다. §9 의 난이도 폭을 먼저 본다.
 4. 「선택지의 능력은 두 가지 이상」(§2.1)이 너무 빡빡한가? 힘만 통하는 장면도 있을 수 있다.
-   능력이 하나뿐인 룰셋은 읽히지만, 그 룰셋의 장면은 모두 이 검사에 걸려 거절된다. 룰셋 읽기가 능력 둘 이상을 요구하려면, 읽기가 받는 범위를 정한 증명된 룰 모델(`proofs/trpg_rules`)의 가정부터 바꾼다.
+   능력이 하나뿐인 룰셋은 장면이 모두 이 검사에 걸리므로 읽을 때 거절한다. 능력이 둘이면 통과하는 장면이 늘 있다(`proofs/trpg_scenes/Composition.v`).

@@ -64,6 +64,10 @@ val declaration : Trpg_write.host -> Trpg_state.t -> Trpg_answer.answered Trpg_a
 (** What the operator's character does. It holds back when the operator did
     not say both what it does and which choice it takes, with the reason. *)
 
-val picture : Trpg_state.drawing Trpg_scene_laws.asked -> Yojson.Safe.t Trpg_answer.result_of -> at:float -> events
+val picture : Trpg_state.drawing Trpg_scene_laws.asked -> Yojson.Safe.t Trpg_answer.result_of -> at:float -> answer
 val no_picture : Trpg_state.drawing Trpg_scene_laws.asked -> string -> at:float -> events
 (** The picture was not drawn, and why. The scene stays without it. *)
+
+val unkept_picture : Trpg_state.drawing Trpg_scene_laws.asked -> at:float -> events
+(** The same for an answer that cannot be kept, always in the same words: each
+    write leaves room for them while the picture is waited for. *)

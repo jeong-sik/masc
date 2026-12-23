@@ -209,8 +209,8 @@ let test_discord_enabled_and_file_token_precedence () =
              (disabled_json |> U.member "available" |> U.to_bool);
            check string "disabled status preserves file provenance" "file"
              (disabled_json |> U.member "credential_source" |> U.to_string);
-           check string "disabled status explains disable policy"
-             "Discord connector disabled by [discord] enabled=false"
+           check string "disabled status leaves error empty"
+             ""
              (disabled_json |> U.member "error" |> U.to_string);
            (* Clearing file token falls back to env when re-enabled. *)
            Env_config_discord.configure_file_token None;

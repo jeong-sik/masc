@@ -791,6 +791,8 @@ let populated_model ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_en)
         connector_id = "telegram-eng";
         display_name = "Telegram #eng";
         connection = Wire_runtime.Connector_connected;
+        enabled = true;
+        config_state = Wire_runtime.Config_enabled;
         error = None;
         configured_bindings =
           Some
@@ -813,6 +815,8 @@ let populated_model ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_en)
         connector_id = "discord-ops";
         display_name = "Discord #ops";
         connection = Wire_runtime.Connector_connected;
+        enabled = true;
+        config_state = Wire_runtime.Config_enabled;
         error = None;
         configured_bindings =
           Some
@@ -845,6 +849,8 @@ let populated_model ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_en)
         connector_id = "github-webhook";
         display_name = "GitHub Hooks";
         connection = Wire_runtime.Connector_stale;
+        enabled = true;
+        config_state = Wire_runtime.Config_enabled;
         error = Some "slow poll";
         configured_bindings =
           Some (Wire_runtime.Bindings_unreadable "binding store read failed");
@@ -7262,6 +7268,8 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
       connector_id = "slack";
       display_name = "Slack";
       connection = Wire_runtime.Connector_connected;
+      enabled = true;
+      config_state = Wire_runtime.Config_enabled;
       error = None;
       configured_bindings = None;
       gateway = None;

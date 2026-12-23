@@ -7087,8 +7087,9 @@ let test_connector_server_rows_decode () =
     parse_json
       (Printf.sprintf
          {|{"data":{"gateConnectors":[{"connectorId":"discord",
-            "displayName":"Discord","connection":"CONNECTED","error":null,
-            "bindings":%s,"gateway":null}]}}|}
+            "displayName":"Discord","connection":"CONNECTED",
+            "enabled":true,"configState":{"state":"ENABLED","reason":null},
+            "error":null,"bindings":%s,"gateway":null}]}}|}
          bindings)
   in
   let read targets =
@@ -7184,18 +7185,39 @@ let test_connector_server_rows_decode () =
    | Ok (Some (Wire_runtime.Bindings_read _ | Wire_runtime.Bindings_unreadable _)) ->
        Alcotest.fail "null bindings must read as a connector without rows"
    | Error message -> Alcotest.fail message);
-  let slack_gateway config_state =
+  let slack_gateway ?(row_enabled = true) ?row_config_state config_state =
+    let top_config_state =
+      match row_config_state with
+      | Some s -> s
+      | None -> {|{"state":"ENABLED","reason":null}|}
+    in
     parse_json
       (Printf.sprintf
          {|{"data":{"gateConnectors":[{"connectorId":"slack",
-            "displayName":"Slack","connection":"OFFLINE","error":null,
+            "displayName":"Slack","connection":"OFFLINE",
+            "enabled":%b,"configState":%s,"error":null,
             "bindings":null,
             "gateway":{"state":"DISCONNECTED","botTokenPresent":null,
               "configState":%s,
               "triggerPolicy":"mention_or_thread","lastReadyAt":null,
               "directory":null}}]}}|}
-         config_state)
+         row_enabled top_config_state config_state)
   in
+  (match
+     Wire_runtime.decode_connectors
+       (slack_gateway ~row_enabled:false
+          ~row_config_state:{|{"state":"DISABLED","reason":null}|}
+          {|{"state":"DISABLED","reason":null}|})
+   with
+  | Ok [ row ] ->
+      Alcotest.(check bool) "disabled row enabled=false" false row.enabled;
+      Alcotest.(check (option string)) "disabled row error=None" None row.error;
+      (match row.config_state with
+      | Wire_runtime.Config_disabled -> ()
+      | Wire_runtime.Config_enabled | Wire_runtime.Config_invalid _ ->
+          Alcotest.fail "expected row config_state Config_disabled")
+  | Ok ([] | _ :: _ :: _) -> Alcotest.fail "expected one disabled connector row"
+  | Error message -> Alcotest.fail message);
   let decode_config_state json =
     match Wire_runtime.decode_connectors json with
     | Ok [ { Wire_runtime.gateway = Some gw; _ } ] -> Ok gw.Wire_runtime.config_state

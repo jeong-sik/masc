@@ -3056,9 +3056,27 @@ let render_connectors ~(model : Model.t) ~cache ~(rect : Rect.t)
                            Printf.sprintf "%s (+%d)" label (List.length rest))
                     , Int.to_string (1 + List.length rest) )
               in
+              let detail =
+                let disabled_label =
+                  Say.resolve lang (Say.make ~ko:"꺼짐" ~en:"disabled")
+                in
+                match c.config_state, c.error with
+                | Wire_runtime.Config_disabled, None -> Some disabled_label
+                | Wire_runtime.Config_disabled, Some e ->
+                    Some (Printf.sprintf "%s · %s" disabled_label e)
+                | Wire_runtime.Config_invalid reason, None -> Some reason
+                | Wire_runtime.Config_invalid reason, Some e
+                  when String.equal reason e ->
+                    Some reason
+                | Wire_runtime.Config_invalid reason, Some e ->
+                    Some (Printf.sprintf "%s · %s" reason e)
+                | Wire_runtime.Config_enabled, Some e -> Some e
+                | Wire_runtime.Config_enabled, None ->
+                    if c.enabled then None else Some disabled_label
+              in
               let name_s =
-                match c.error with
-                | Some e -> Printf.sprintf "%s (%s)" c.display_name e
+                match detail with
+                | Some d -> Printf.sprintf "%s (%s)" c.display_name d
                 | None -> c.display_name
               in
               {

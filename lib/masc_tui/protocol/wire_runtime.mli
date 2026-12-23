@@ -750,9 +750,8 @@ type connector_config_state =
   | Config_enabled
   | Config_disabled
   | Config_invalid of string
-(** Whether a gateway connector's runtime configuration admits a gateway:
-    distinct from [error], which also carries binding-store and Keeper-app
-    faults. *)
+(** Whether a connector's runtime configuration admits running: distinct from
+    [error], which carries runtime, binding-store, and Keeper-app faults. *)
 
 type connector_gateway = {
   gateway_state : gateway_state;
@@ -769,6 +768,8 @@ type connector_row = {
   connector_id : string;
   display_name : string;
   connection : connector_connection;
+  enabled : bool;
+  config_state : connector_config_state;
   error : string option;
   configured_bindings : connector_bindings option;
       (** [None] for a connector that keeps no binding rows (Slack: each

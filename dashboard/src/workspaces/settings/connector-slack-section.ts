@@ -25,7 +25,7 @@ import {
 } from '../runtime/slack-agent-manifest'
 import { slackAppMeta, slackAppMissingScopesNote, slackAppPhaseView, slackOwnerRegistration, slackOwnerSetup } from '../runtime/slack-app-meta'
 import { keeperSlackBotPath } from '../../routes/paths'
-import { visibleConnectorRowError, type ConnectorSectionProps } from './connectors-shared'
+import { type ConnectorSectionProps } from './connectors-shared'
 
 type CopyState = 'idle' | 'copied' | 'failed'
 
@@ -180,7 +180,7 @@ export function SlackConnectorSection({
   if (!connectorUnavailable && activeDedicatedCount > 0) dedicatedCountBadge = `전용 봇 ${activeDedicatedCount}개 동작 중`
   else if (keeperApps.length > 0) dedicatedCountBadge = `전용 봇 ${keeperApps.length}개 등록됨`
 
-  const rawRowErrorText = visibleConnectorRowError(row, slackDisabled)
+  const rawRowErrorText = row.error.trim()
   const extraRowErrorText =
     configInvalidReason !== null && rawRowErrorText === configInvalidReason ? '' : rawRowErrorText
 

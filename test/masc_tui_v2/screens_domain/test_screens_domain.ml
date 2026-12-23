@@ -1017,6 +1017,8 @@ let make_rich_model ~lang ~cols ~rows =
              connector_id = "telegram-ops";
              display_name = "Telegram #masc-ops";
              connection = Wire_runtime.Connector_connected;
+             enabled = true;
+             config_state = Wire_runtime.Config_enabled;
              error = None;
              configured_bindings =
                Some
@@ -3028,22 +3030,12 @@ let test_screen_file_peek_classify_modes () =
     true (md_max > 0)
 
 let test_runtime_connectors_slack_config_state () =
-  let render_slack ~error ~(gateway : Wire_runtime.connector_gateway) =
+  let render_row ~(row : Wire_runtime.connector_row) =
     let m0 = make_rich_model ~lang:Say.Lang_ko ~cols:160 ~rows:40 in
     let rt =
       m0.runtime
       |> Runtime_store.set_tab Nav.Runtime_connectors
-      |> Runtime_store.apply_connectors ~observed_at:now_mono
-           [
-             {
-               connector_id = "slack";
-               display_name = "Slack";
-               connection = Wire_runtime.Connector_offline;
-               error;
-               configured_bindings = None;
-               gateway = Some gateway;
-             };
-           ]
+      |> Runtime_store.apply_connectors ~observed_at:now_mono [ row ]
     in
     let grid =
       render_into ~cols:160 ~rows:40 (fun ~cache ~rect g ->
@@ -3051,6 +3043,25 @@ let test_runtime_connectors_slack_config_state () =
     in
     assert_grid_invariants ~label:"Runtime_connectors/slack_config_state" grid;
     grid_all_text grid
+  in
+  let render_slack ~error ~(gateway : Wire_runtime.connector_gateway) =
+    let enabled =
+      match gateway.config_state with
+      | Wire_runtime.Config_enabled -> true
+      | Wire_runtime.Config_disabled | Wire_runtime.Config_invalid _ -> false
+    in
+    render_row
+      ~row:
+        {
+          connector_id = "slack";
+          display_name = "Slack";
+          connection = Wire_runtime.Connector_offline;
+          enabled;
+          config_state = gateway.config_state;
+          error;
+          configured_bindings = None;
+          gateway = Some gateway;
+        }
   in
   let base_gateway : Wire_runtime.connector_gateway =
     {
@@ -3062,14 +3073,34 @@ let test_runtime_connectors_slack_config_state () =
       server_directory = None;
     }
   in
-  (* Operator-disabled connector shows grey "꺼짐 · 커넥터 꺼짐". *)
+  (* Operator-disabled connector shows grey "꺼짐 · 커넥터 꺼짐" and row "(꺼짐)"
+     strictly from typed [enabled]/[config_state] with empty [error]. *)
   let disabled_text =
     render_slack
-      ~error:(Some "Slack connector disabled by [slack] enabled=false")
+      ~error:None
       ~gateway:{ base_gateway with config_state = Wire_runtime.Config_disabled }
   in
   Alcotest.(check bool) "disabled connector shows off and connector disabled" true
     (contains_sub ~needle:"게이트웨이 꺼짐 · 커넥터 꺼짐" ~haystack:disabled_text);
+  Alcotest.(check bool) "disabled connector row labels disabled from typed state" true
+    (contains_sub ~needle:"Slack (꺼짐)" ~haystack:disabled_text);
+  (* Polling connector without a gateway renders disabled state from typed row fields. *)
+  let disabled_telegram_text =
+    render_row
+      ~row:
+        {
+          connector_id = "telegram";
+          display_name = "Telegram";
+          connection = Wire_runtime.Connector_offline;
+          enabled = false;
+          config_state = Wire_runtime.Config_disabled;
+          error = None;
+          configured_bindings = Some (Wire_runtime.Bindings_read []);
+          gateway = None;
+        }
+  in
+  Alcotest.(check bool) "polling disabled connector renders typed disabled state" true
+    (contains_sub ~needle:"Telegram (꺼짐)" ~haystack:disabled_telegram_text);
   (* Invalid configuration / trigger-policy rejection shows "설정 오류" + reason. *)
   let invalid_text =
     render_slack

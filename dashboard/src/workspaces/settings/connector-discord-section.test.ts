@@ -741,7 +741,7 @@ describe('DiscordConnectorSection', () => {
       ...base,
       enabled: false,
       status: 'offline',
-      error: 'Discord connector disabled by [discord] enabled=false',
+      error: '',
       gateway: { ...base.gateway!, enabled: false, config_state: { state: 'disabled' }, gateway_state: 'disconnected' },
     }
     expect(isDiscordDisabled(disabledRow)).toBe(true)
@@ -776,11 +776,11 @@ describe('DiscordConnectorSection', () => {
       },
     ])
 
-    // Compound error suppresses only redundant disabled message while keeping co-occurring error visible.
+    // Co-occurring real error remains visible even when the connector is disabled.
     view.rerender(
       html`
         <${DiscordConnectorSection}
-          row=${{ ...disabledRow, error: 'binding store unreadable; Discord connector disabled by [discord] enabled=false' }}
+          row=${{ ...disabledRow, error: 'binding store unreadable' }}
           canAdmin=${false}
           keeperNames=${[]}
           refreshNonce=${0}
@@ -1309,7 +1309,7 @@ describe('SimpleConnectorSection', () => {
       enabled: false,
       credential_source: 'none',
       bot_token_present: false,
-      error: 'binding unreadable; Telegram connector disabled by [telegram] enabled=false',
+      error: 'binding unreadable',
     })
     expect(isSimpleConnectorDisabled(disabledTelegram)).toBe(true)
 
@@ -1541,7 +1541,7 @@ describe('SimpleConnectorSection', () => {
 
     const imessageRow = sampleIMessageRow({
       enabled: false,
-      error: 'iMessage connector disabled by [imessage] enabled=false',
+      error: '',
       imessage_config: {
         reply_mode: 'self-chat',
         poll_interval_sec: 2,

@@ -2699,6 +2699,8 @@ type connector_row = {
   connector_id : string;
   display_name : string;
   connection : connector_connection;
+  enabled : bool;
+  config_state : connector_config_state;
   error : string option;
   configured_bindings : connector_bindings option;
   gateway : connector_gateway option;
@@ -2951,6 +2953,7 @@ let decode_connector_bindings : Connectors_graphql_t.bindings -> _ = function
 let decode_connector_row (c : Connectors_graphql_t.connector) =
   let* connector_id = required_text ~what:"gateConnectors connectorId" c.connector_id in
   let* display_name = required_text ~what:"gateConnectors displayName" c.display_name in
+  let* config_state = decode_connector_config_state c.config_state in
   let* configured_bindings =
     match c.bindings with
     | None -> Ok None
@@ -2970,6 +2973,8 @@ let decode_connector_row (c : Connectors_graphql_t.connector) =
       connector_id;
       display_name;
       connection = connection_of_wire c.connection;
+      enabled = c.enabled;
+      config_state;
       error = non_blank_opt c.error;
       configured_bindings;
       gateway;

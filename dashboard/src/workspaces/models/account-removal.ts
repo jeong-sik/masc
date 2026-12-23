@@ -38,11 +38,13 @@ function stepOf({ orders, jobs, media }: ModelSettings, place: RefusedPlace): Mo
   }
 }
 
-/** `null` when it was turned down for anything else. */
+/** `null` when it was turned down for anything that agreeing to lose the steps does not settle. */
 function lostWith(why: NotSaved | undefined): Lost | null {
   if (why?.kind !== 'refused' || !why.sent || !why.refusals.every(isNobody)) return null
   const { sent } = why
   const places = why.refusals.filter(isNobody).map(({ place }) => place)
+  // No step to name: the ones a job keeps cannot be called either. Taking more out does not help, so the refusal says which job.
+  if (places.some((place) => place.kind === 'job' && place.step === null)) return null
   const steps = places.filter((place) => place.kind === 'seat' || place.step !== null)
   return {
     on: sent.revision,

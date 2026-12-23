@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { html } from '../../lib/html'
-import { makeAccount, makeCall, makeExample, makeKeeper, makeOrder, makeService, makeStep } from '../../test-support/model-settings'
+import { makeAccount, makeCall, makeExample, makeJob, makeKeeper, makeOrder, makeService, makeStep } from '../../test-support/model-settings'
 import type { ModelSettings } from './model-types'
 import { Body } from './models-body'
 import { modelsLine } from './models-read'
@@ -68,6 +68,18 @@ it('takes the steps that go with an account only once the person has seen which 
     { change: 'disconnect_account', account: 'work', with_steps: false },
     { change: 'disconnect_account', account: 'work', with_steps: true },
   ])
+})
+
+it('names the job that could call nothing any more, instead of asking for the same steps again', async () => {
+  act(() => { server.held.value = server.now = at('r1', { orders: [makeOrder('main', [glm])], jobs: [makeJob('librarian_exact', [sol, glm])] }) })
+  const form = await opened()
+  const turnedDown = (step: number | null) => (): SaveAnswer => ({ kind: 'refused', refusals: [{ code: 'nobody_answers', place: { kind: 'job', name: 'librarian_exact', step } }] })
+  server.next(turnedDown(0))
+  await press(form.getByRole('button', { name: /^연결 끊기/ }))
+  server.next(turnedDown(null))
+  await press(form.getByRole('button', { name: /^칸도 같이 빼기/ }))
+  expect(form.queryByTestId('models-account-lost')).toBeNull()
+  expect(screen.getByRole('alert').textContent).toContain('부를 수 있는 모델이 하나도 안 남습니다')
 })
 
 it('takes no step that somebody added after the person has seen which ones go', async () => {

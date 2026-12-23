@@ -908,51 +908,57 @@ let test_memprof_numeric_routes_preserve_operator_read_authority () =
       check int "workspace precondition is still enforced" 409 mismatch.status) paths)
 ;;
 
-let test_world_export_authority_and_documents () =
+let test_settings_transfer_routes () =
   with_authentication @@ fun ~base_path ~fx ~clock:_ ->
   let worker = Masc_test_rbac_fixture.pat_headers fx.worker_pat in
   let admin = Masc_test_rbac_fixture.admin_headers fx in
-  let bad = [ "authorization", "Bearer invalid-world-token" ] in
+  let admin_post = Masc_test_rbac_fixture.admin_headers ~unsafe:true fx in
+  let bad = [ "authorization", "Bearer invalid-settings-token" ] in
   let config_root = Config_dir_resolver.base_path_config_root ~cwd:base_path base_path in
   let keepers = Filename.concat config_root Common.keepers_runtime_dirname in
   Fs_compat.mkdir_p keepers;
-  let declaration = "[keeper]\ninstructions = \"Private authored world text\"\nalways_allow = false\n" in
+  let declaration = "[keeper]\ninstructions = \"Private authored text\"\nalways_allow = false\n" in
   let write name content =
     match Fs_compat.save_file_atomic (Filename.concat keepers name) content with
     | Ok () -> () | Error detail -> fail detail in
   write "alpha.toml" declaration;
-  let router = Server_routes_http_routes_world_configuration.add_routes (Router.create ()) in
-  let export_path = "/api/v1/world/configuration/export" in
-  check int "no credential" 401 (dispatch router export_path).status;
-  check int "invalid credential" 401 (dispatch ~headers:bad router export_path).status;
-  check int "Worker cannot read confidential documents" 403 (dispatch ~headers:worker router export_path).status;
-  let guarded base = Uri.to_string (Uri.make ~path:export_path ~query:
-    ["expected_base_path", [base];
-     "expected_masc_root", [Filename.concat base Common.masc_dirname]] ()) in
-  let response = dispatch ~headers:admin router (guarded base_path) in
-  check int "Admin export" 200 response.status;
-  check bool "confidential response is uncached" true
-    (List.mem ("cache-control", "no-store") response.headers);
-  check bool "workspace admission header survives the response scope" true
-    (List.mem Workspace.read_precondition_admission_header response.headers);
+  let router = Server_routes_http_routes_settings_transfer.add_routes (Router.create ()) in
+  let items = "/api/v1/settings/transfer/items" and export = "/api/v1/settings/transfer/export" in
+  let body = {|{"items":["keepers"]}|} in
+  List.iter (fun (method_, path) ->
+    check int "no credential" 401 (dispatch ~method_ ~body router path).status;
+    check int "invalid credential" 401 (dispatch ~method_ ~headers:bad ~body router path).status;
+    check int "a Worker reads no settings file" 403
+      (dispatch ~method_ ~headers:worker ~body router path).status)
+    [ "GET", items; "POST", export ];
+  let uncached label response =
+    check bool label true (List.mem ("cache-control", "no-store") response.headers) in
   let open Yojson.Safe.Util in
-  let body = Yojson.Safe.from_string response.body in
-  check string "document-only scope is explicit" "authored_configuration_documents"
-    (body |> member "scope" |> to_string);
-  let bundle = match World_configuration_bundle.of_yojson (body |> member "bundle") with
+  let listed = dispatch ~headers:admin router items in
+  check int "Admin lists the items" 200 listed.status;
+  uncached "the list is uncached" listed;
+  check (list string) "every item, in the write order" (List.map Settings_item.to_string Settings_item.all)
+    (Yojson.Safe.from_string listed.body |> member "items" |> to_list
+     |> List.map (fun row -> row |> member "item" |> to_string));
+  let post body = dispatch ~method_:"POST" ~headers:admin_post ~body router export in
+  let exported = post body in
+  check int "Admin export" 200 exported.status;
+  uncached "the settings file is uncached" exported;
+  let bundle = match Settings_bundle.of_yojson (Yojson.Safe.from_string exported.body |> member "bundle") with
     | Ok bundle -> bundle
-    | Error error -> fail (World_configuration_bundle.error_to_string error) in
-  check (list (pair string string)) "complete authored declaration crosses the actual route"
-    ["alpha", declaration]
-    (List.map (fun (keeper : World_configuration_bundle.keeper) ->
-      keeper.name, keeper.declaration.content) bundle.keepers);
-  check int "another workspace is refused" 409
-    (dispatch ~headers:admin router (guarded "/other-world")).status;
+    | Error error -> fail (Settings_bundle.error_to_string error) in
+  check (option (list (pair string string))) "the declaration crosses the route whole"
+    (Some [ "alpha.toml", declaration ])
+    (Settings_bundle.find_section bundle Settings_item.Keepers
+     |> Option.map (fun (section : Settings_bundle.section) ->
+       List.map (fun (document : Settings_bundle.document) ->
+         Settings_bundle.Document_name.to_string document.name, document.content) section.documents));
+  List.iter (fun body -> check int body 400 (post body).status)
+    [ "{}"; {|{"items":[]}|}; {|{"items":["everything"]}|}; "not json" ];
   write "broken.toml" "[keeper]\ninstructions = [\n";
-  let failed = dispatch ~headers:admin router export_path in
-  check int "a broken declaration is not omitted" 422 failed.status;
-  check bool "capture errors are uncached" true
-    (List.mem ("cache-control", "no-store") failed.headers)
+  let failed = post body in
+  check int "a broken declaration is not left out" 422 failed.status;
+  uncached "an error is uncached" failed
 ;;
 
 (* The immutable executable and browser assets are a single installation.
@@ -1476,8 +1482,8 @@ let () =
         ; test_case "music admits the canonical ready Lane and companion revision" `Quick test_music_lane_selection
         ; test_case "music capability compares the companion with the build's revision" `Quick
             test_music_companion_revision
-        ; test_case "world export requires Admin and preserves full documents" `Quick
-            test_world_export_authority_and_documents
+        ; test_case "the settings file needs Admin and keeps documents whole" `Quick
+            test_settings_transfer_routes
         ] )
     ; ( "canonical host"
       , [ test_case

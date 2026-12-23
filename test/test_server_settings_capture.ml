@@ -1,0 +1,309 @@
+module Bundle = Masc.Settings_bundle
+module Capture = Server_settings_capture
+module Item = Masc.Settings_item
+module Package = Builtin_skill_package
+
+let write path content = Out_channel.with_open_bin path (fun output -> output_string output content)
+
+let rec mkdir path =
+  if not (Sys.file_exists path) then (mkdir (Filename.dirname path); Unix.mkdir path 0o700)
+;;
+
+let rec remove path =
+  match (Unix.lstat path).Unix.st_kind with
+  | Unix.S_DIR ->
+    Array.iter (fun name -> remove (Filename.concat path name)) (Sys.readdir path);
+    Unix.rmdir path
+  | Unix.S_REG | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK ->
+    Unix.unlink path
+;;
+
+type place =
+  { base : string
+  ; config_root : string
+  ; masc_root : string
+  }
+
+let put root relative content =
+  let path = Filename.concat root relative in
+  mkdir (Filename.dirname path);
+  write path content
+;;
+
+let with_place f =
+  Eio_main.run (fun _env ->
+    let base = Unix.realpath (Filename.temp_dir "masc-settings-capture-" "") in
+    Fun.protect
+      ~finally:(fun () -> remove base)
+      (fun () ->
+        let config_root = Config_dir_resolver.base_path_config_root ~cwd:base base in
+        (* A folder with none of the known names in it is not a configuration. *)
+        mkdir (Filename.concat config_root "keepers");
+        f { base; config_root; masc_root = Config_dir_resolver.masc_root ~base_path:base }))
+;;
+
+let capture ?(bundled_skills = []) place items =
+  Capture.capture
+    ~config:(Masc.Workspace.default_config place.base)
+    ~masc_version:"0.0.0"
+    ~bundled_skills
+    items
+;;
+
+let captured ?bundled_skills place items =
+  match capture ?bundled_skills place items with
+  | Ok receipt -> receipt
+  | Error error -> Alcotest.fail (Capture.error_to_string error)
+;;
+
+let documents (receipt : Capture.receipt) item =
+  match Bundle.find_section receipt.bundle item with
+  | None -> Alcotest.failf "%s has no section" (Item.to_string item)
+  | Some section ->
+    List.map
+      (fun (document : Bundle.document) ->
+        Bundle.Document_name.to_string document.name, document.content)
+      section.documents
+;;
+
+let left_out (receipt : Capture.receipt) reason =
+  receipt.bundle.left_out
+  |> List.filter_map (fun (row : Bundle.left_out) ->
+    if row.reason = reason then Some row.path else None)
+;;
+
+let named = Alcotest.(list (pair string string))
+let names = Alcotest.(list string)
+
+let keeper =
+  {|# portable authored declaration
+[keeper]
+instructions = "Keep the whole configuration. 한글"
+board_interests = []
+always_allow = false
+[keeper.skills]
+names = []
+|}
+;;
+
+let group = "[group]\nname = \"Lab\"\ndescription = \"\"\ninstructions = \"\"\ngoals = []\n"
+
+let runtime =
+  {|# Operator notes stay.
+[providers.fixture]
+display-name = "Fixture"
+protocol = "openai-compatible-http"
+endpoint = "https://fixture.invalid/v1"
+[providers.fixture.credentials]
+type = "inline"
+value = "fixture-key"
+[providers.fixture.headers]
+x-title = "masc"
+[runtime]
+default = "main"
+[runtime.orders.main]
+steps = [{ service = "fixture", model = "fixture-model" }]
+|}
+;;
+
+let patch ?owner () =
+  let owner =
+    match owner with
+    | None -> ""
+    | Some owner -> Printf.sprintf "owner = %S\n" owner
+  in
+  "[patch]\nname = \"Line\"\ndescription = \"\"\nenabled = true\n" ^ owner
+;;
+
+let test_files_keep_their_text () =
+  with_place (fun place ->
+    put place.config_root "keepers/alpha.toml" keeper;
+    put place.config_root "keepers/alpha.toml.lock" "";
+    put place.config_root "groups/lab.toml" group;
+    put place.config_root Config_dir_resolver.runtime_toml_filename runtime;
+    let receipt = captured place [ Item.Keepers; Item.Groups; Item.Runtime; Item.Presets ] in
+    Alcotest.check named "Keeper" [ "alpha.toml", keeper ] (documents receipt Item.Keepers);
+    Alcotest.check named "group" [ "lab.toml", group ] (documents receipt Item.Groups);
+    Alcotest.check named "runtime.toml" [ "runtime.toml", runtime ] (documents receipt Item.Runtime);
+    Alcotest.check named "a ticked item with nothing in it" [] (documents receipt Item.Presets);
+    Alcotest.(check bool)
+      "an item that was not ticked has no section"
+      true
+      (Bundle.find_section receipt.bundle Item.Patches = None);
+    Alcotest.(check bool)
+      "the places of a secret are named"
+      true
+      (receipt.secret_places
+       = [ Capture.Provider_inline_key "fixture"
+         ; Capture.Provider_header { provider = "fixture"; header = "x-title" }
+         ]))
+;;
+
+let test_prompt_overrides_are_one_document_each () =
+  with_place (fun place ->
+    let path = Filename.concat place.masc_root Prompt_override_persistence.filename in
+    let entry : Prompt_override_persistence.entry =
+      { key = "keeper"
+      ; value = "Authored prompt."
+      ; authored_against = Prompt_override_persistence.default_revision ~body:"Default."
+      ; template_variables = []
+      }
+    in
+    (match Prompt_override_persistence.save ~path [ entry ] with
+     | Ok () -> ()
+     | Error error -> Alcotest.fail (Prompt_override_persistence.error_to_string error));
+    Alcotest.check
+      named
+      "key and text"
+      [ "keeper", "Authored prompt." ]
+      (documents (captured place [ Item.Prompt_overrides ]) Item.Prompt_overrides))
+;;
+
+let refused_as item name = function
+  | Ok (_ : Capture.receipt) -> Alcotest.fail "a damaged document must fail the export"
+  | Error (Capture.Refused_document refused) ->
+    Alcotest.(check (pair string string))
+      "the refused document"
+      (Item.to_string item, name)
+      (Item.to_string refused.item, refused.name)
+  | Error error -> Alcotest.fail (Capture.error_to_string error)
+;;
+
+let test_a_damaged_document_fails_the_export () =
+  with_place (fun place ->
+    put place.config_root "keepers/alpha.toml" keeper;
+    put place.config_root "keepers/broken.toml" "[keeper]\ninvented_setting = true\n";
+    refused_as Item.Keepers "broken.toml" (capture place [ Item.Keepers ]);
+    let rows = Capture.survey ~config:(Masc.Workspace.default_config place.base) ~bundled_skills:[] in
+    Alcotest.(check bool)
+      "the survey says which item does not read"
+      true
+      (Result.is_error (List.assoc Item.Keepers rows));
+    Alcotest.(check bool)
+      "and still counts the others"
+      true
+      (List.assoc Item.Groups rows = Ok 0))
+;;
+
+let test_a_link_is_not_followed () =
+  with_place (fun place ->
+    put place.base "outside.toml" keeper;
+    Unix.symlink
+      (Filename.concat place.base "outside.toml")
+      (Filename.concat place.config_root "keepers/escape.toml");
+    match capture place [ Item.Keepers ] with
+    | Error (Capture.Read_failed _) -> ()
+    | Error error -> Alcotest.fail (Capture.error_to_string error)
+    | Ok _ -> Alcotest.fail "the export must not read a file outside its folder")
+;;
+
+let test_unknown_files_are_named () =
+  with_place (fun place ->
+    put place.config_root "runtime.toml.before-change" "old";
+    put place.config_root "groups/lab.toml.bak" "old";
+    put place.config_root "keepers/alpha.memory-log.jsonl" "";
+    put place.config_root "candle.toml.lock" "";
+    let receipt = captured place [ Item.Groups; Item.Keepers ] in
+    Alcotest.check
+      names
+      "named; a lock file and a Keeper's records are not"
+      [ "groups/lab.toml.bak"; "runtime.toml.before-change" ]
+      (List.sort String.compare (left_out receipt Bundle.Not_recognized)))
+;;
+
+let test_skills () =
+  with_place (fun place ->
+    let package =
+      match Package.make ~name:"shipped" ~files:[ "SKILL.md", "shipped text\n" ] with
+      | Ok package -> package
+      | Error reason -> Alcotest.fail reason
+    in
+    (match Package.reconcile_at_startup ~base_path:place.base [ package ] with
+     | Ok (Package.Reconciled _) -> ()
+     | Ok (Package.Busy _) -> Alcotest.fail "another installation holds the lock"
+     | Error error -> Alcotest.fail (Package.error_message error));
+    put place.masc_root "skills/mine/SKILL.md" "mine\n";
+    put place.masc_root "skills/mine/references/usage.md" "usage\n";
+    let skills () =
+      captured ~bundled_skills:[ package ] place [ Item.Skills ] |> fun receipt ->
+      documents receipt Item.Skills
+    in
+    let mine = [ "mine/SKILL.md", "mine\n"; "mine/references/usage.md", "usage\n" ] in
+    Alcotest.check named "every file of my Skill, and not the shipped one" mine (skills ());
+    put place.masc_root "skills/shipped/SKILL.md" "edited\n";
+    Alcotest.check
+      named
+      "a shipped Skill that was edited is copied"
+      (mine @ [ "shipped/SKILL.md", "edited\n" ])
+      (skills ());
+    Unix.chmod (Filename.concat place.masc_root "skills/mine/SKILL.md") 0o700;
+    refused_as
+      Item.Skills
+      "mine/SKILL.md"
+      (capture ~bundled_skills:[ package ] place [ Item.Skills ]))
+;;
+
+let test_what_a_person_owns_is_left_out () =
+  with_place (fun place ->
+    put place.config_root "keepers/alpha.toml" keeper;
+    Masc_test_rbac_fixture.with_fixture
+      ~base_path:place.base
+      ~operator_keepers:[ "alpha" ]
+      (fun people ->
+        let person = "kp-export-person" in
+        Masc_test_rbac_fixture.create_person_keeper
+          people
+          ~owner:people.worker_user_id
+          ~keeper_id:"export-person"
+          ~engine_name:person;
+        (* It would not load: it is named before it is opened. *)
+        put place.config_root ("keepers/" ^ person ^ ".toml") "[keeper]\ninvented_setting = true\n";
+        put place.config_root "patches/shared.toml" (patch ());
+        put place.config_root "patches/theirs.toml" (patch ~owner:"someone" ());
+        let subscription keeper_name =
+          Printf.sprintf
+            "[[subscriptions]]\nkeeper_name = %S\nrun_id = \"run\"\ninstallation_id = \"clock\"\n\
+             output_id = \"ticks\"\nwake = false\n"
+            keeper_name
+        in
+        put
+          place.config_root
+          Masc.Lane_addon_subscription.filename
+          (subscription "alpha" ^ subscription person);
+        let receipt = captured place [ Item.Keepers; Item.Patches; Item.Lane_subscriptions ] in
+        Alcotest.check names "Keepers" [ "alpha.toml" ] (List.map fst (documents receipt Item.Keepers));
+        Alcotest.check names "patches" [ "shared.toml" ] (List.map fst (documents receipt Item.Patches));
+        Alcotest.(check int)
+          "the operator's subscription"
+          1
+          (List.length (documents receipt Item.Lane_subscriptions));
+        Alcotest.check
+          names
+          "a file by its name, a row by its item"
+          [ "keepers/" ^ person ^ ".toml"; "lane_subscriptions"; "patches/theirs.toml" ]
+          (List.sort String.compare (left_out receipt Bundle.Persons_own))))
+;;
+
+let () =
+  Alcotest.run
+    "Server_settings_capture"
+    [ ( "export"
+      , [ Alcotest.test_case "files keep their text" `Quick test_files_keep_their_text
+        ; Alcotest.test_case
+            "prompt overrides are one document each"
+            `Quick
+            test_prompt_overrides_are_one_document_each
+        ; Alcotest.test_case
+            "a damaged document fails the export"
+            `Quick
+            test_a_damaged_document_fails_the_export
+        ; Alcotest.test_case "a link is not followed" `Quick test_a_link_is_not_followed
+        ; Alcotest.test_case "unknown files are named" `Quick test_unknown_files_are_named
+        ; Alcotest.test_case "Skills" `Quick test_skills
+        ; Alcotest.test_case
+            "what a person owns is left out"
+            `Quick
+            test_what_a_person_owns_is_left_out
+        ] )
+    ]
+;;

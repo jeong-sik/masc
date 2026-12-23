@@ -1,0 +1,74 @@
+(** The Models screen's one write, [POST /api/v1/runtime/models] (RFC
+    models-are-accounts-and-orders D8). Every change of a request is saved or
+    none is. *)
+
+open Wire_models
+
+type 'a kept =
+  | Keep  (** Every step keeps what it says now. *)
+  | Clear  (** No step says it any more, and the service decides. *)
+  | Put of 'a
+
+type replacement = {
+  service : string;
+  model : string;
+  effort : effort kept;
+  thinking : bool kept;
+  drops_request : bool;
+      (** No step sends its request values along any more. Without it each step
+          keeps its own. *)
+}
+(** What a model is replaced with. The accounts of a step stay while the
+    service does. *)
+
+type setting =
+  | Rename_order of { order : string; name : string }
+  | Set_default of { order : string }
+  | Set_spare of { order : string option }
+  | Set_context_cap of { tokens : int option }
+  | Describe_model of {
+      service : string;
+      model : string;
+      max_context : int;
+      tools_support : bool option;  (** Asked of an HTTP model only. *)
+    }
+  | Forget_model of { service : string; model : string }
+  | Enable_account of { account : string; enabled : bool }
+  | Label_account of { account : string; label : string }
+  | Limit_account of { account : string; max_concurrent : int option }
+(** A change that says the same whatever else the settings hold. *)
+
+type change =
+  | Setting of setting
+  | Set_order of {
+      order : string;
+      steps : spec list;
+      max_context : int option;
+    }  (** Makes the order, or replaces the whole of it. *)
+  | Remove_order of { order : string }
+  | Assign of { keepers : string list; order : string option }
+      (** [order = None] follows the default. *)
+  | Replace_model of { service : string; model : string; with_ : replacement }
+      (** In every step that calls it. *)
+  | Set_service of {
+      service : string;
+      accounts : string list;
+      start : service_start;
+    }
+
+type owner = In_order of string  (** What a list of steps belongs to. *)
+
+type undo
+(** What the server says takes the last save back. It is sent as it came. *)
+
+val undo_of_answer : Yojson.Safe.t list -> undo
+
+type changes =
+  | Edit of change list
+  | Undo of undo
+
+val path : string
+
+val body : expected_revision:string -> changes -> Yojson.Safe.t
+(** A key the person set nothing for is left out. [Edit []] saves nothing and
+    makes the server read the file named by [expected_revision]. *)

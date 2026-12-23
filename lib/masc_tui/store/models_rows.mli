@@ -1,0 +1,117 @@
+(** The lines of the Models screen a person can stand on: one line is one
+    thing to change. *)
+
+open Masc_tui_protocol
+open Wire_models
+open Wire_models_write
+open Wire_models_answer
+
+type apart =
+  | No_model  (** Nothing was chosen for them yet, and nobody answers them. *)
+  | Outside_orders  (** They use something else than an order. *)
+
+type t =
+  | Without_order of apart  (** The Keepers that are on no order. *)
+  | Order of string  (** The order itself: its name, and who uses it. *)
+  | Step of Models_edit.at
+  | Unused_orders  (** Folds and unfolds the orders nobody uses. *)
+  | Context_cap
+      (** The limit that holds for every order, in the title of the orders. *)
+  | Service of string
+      (** Where a service starts. Only a service with several accounts has
+          something to say there. *)
+  | Account of { service : string; account : string }
+  | Described of { service : string; model : string }
+      (** A model a person wrote down for a service. *)
+  | Off_services
+      (** Folds and unfolds the services whose accounts are all off. *)
+
+val equal : t -> t -> bool
+
+type section =
+  | Orders
+  | Accounts
+
+val section : t -> section
+
+type folds = {
+  unused : bool;
+  off : bool;
+}
+(** Which of the folded lines are open. *)
+
+val folded : folds
+
+val list : folds -> Wire_models.t -> t list
+(** In the order they are drawn: the orders, then the accounts. Empty while no
+    account is connected. *)
+
+val first : section -> t list -> int option
+(** Where a person starts in a part of the list: below its title. *)
+
+type orders = {
+  used : order list;  (** The default first and the spare last. *)
+  unused : order list;
+      (** No Keeper walks it, no Fusion seat names it, and it is neither the
+          default nor the spare. *)
+}
+
+val orders : Wire_models.t -> orders
+
+val walkers : Wire_models.t -> string -> keeper list
+(** The Keepers that walk an order. *)
+
+val without_order : Wire_models.t -> apart -> keeper list
+
+val is_awaited : Wire_models.t -> string -> bool
+(** Whether the turn of some Keeper comes to this order: of one that walks it, or
+    from an order where nobody is ready. *)
+
+(** Why the server runs no settings at all, so that no Keeper is answered and no job
+    runs. *)
+type halt =
+  | Not_read_yet  (** The file is fine, and the server has to read it. *)
+  | Not_accepted of string  (** In the server's own words. *)
+
+val halt : Wire_models.t -> halt option
+(** [None] too while there is no order and no Keeper on anything else: there is
+    nothing to run yet, and the screen says that there is no order. *)
+
+val answers_in : Wire_models.t -> order -> position option
+(** What answers the turns the order gets now. A turn that comes from another order
+    goes past the steps it does not fit, so while no Keeper walks this one, it is
+    the call of such a turn. *)
+
+val is_off : service -> bool
+
+val takes_turns : service -> bool
+(** Whether another account is called when one of them rests. *)
+
+val of_service : service -> t list
+
+val step : t -> Models_edit.at option
+(** The step on the line. *)
+
+(** {1 Finding a line} *)
+
+type spot =
+  | Line of t
+  | Number of {
+      owner : owner;
+      step : int;  (** Counted from 0. *)
+    }  (** For what the server and a change say of a step. *)
+
+val at_spot : t list -> spot -> t option
+(** The line that is there now. A step is the same while it calls the same model
+    through the same accounts, whatever its number is by now. *)
+
+val nearest : t list -> spot -> t option
+(** Without a step of that number, the last one of the same list: one that was to
+    be added is refused, or the last one was taken out. *)
+
+val of_refusal : refusal -> spot option
+(** The line a refusal is about. [None] when the server names none. *)
+
+val of_edit : Wire_models.t -> Models_edit.t -> spot option
+(** Where the thing a change made is, once the settings have it. [None] when it
+    made none. *)

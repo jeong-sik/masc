@@ -1,0 +1,41 @@
+(** The way of a Keeper's turn: what it goes past before its next call, and who
+    is called after that one. The server says both. This finds the steps they
+    are about. *)
+
+open Masc_tui_protocol
+open Wire_models
+
+type place = {
+  order : string;
+  index : int;  (** Counted from 0. *)
+  step : step;
+  fits : bool;
+      (** [false] for a step of the spare order that reads less at once than
+          the turn may be long. The turn does not go on to it. *)
+}
+
+val is_next : keeper -> place -> bool
+(** Whether the next call is one of this step. *)
+
+type passed =
+  | Misfit  (** The server calls no step whose settings do not fit. *)
+  | Too_small  (** It does not {!place.fits}. *)
+  | Nobody  (** It has no account to call until a person sees to it. *)
+  | Accounts of skip list
+
+val passed :
+  clock:Models_words.clock -> Wire_models.t -> own:string -> keeper -> (place * passed) list
+(** What the turn of a Keeper on [own] goes past before its next call, as it
+    comes to it. *)
+
+type behind = {
+  same_model : bool;  (** Another account of the step that is called next. *)
+  later : keeper_position option;  (** The first one of another step. *)
+}
+
+val behind : keeper_position -> keeper_position list -> behind
+(** Of the next call and those the server lists after it. *)
+
+val may_go_unanswered : Wire_models.t -> keeper -> bool
+(** Of the next turn of a Keeper: every call it has left goes to an account that
+    did not answer last time. *)

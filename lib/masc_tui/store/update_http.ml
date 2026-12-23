@@ -2635,12 +2635,6 @@ let apply_http_reply ~now (m : Model.t) reply =
               m.runtime;
         }
       , [] )
-  | Msg.Reply_runtime_standings standings ->
-      ( {
-          m with
-          runtime = Runtime_store.apply_runtime_standings standings m.runtime;
-        }
-      , [] )
   | Msg.Reply_runtime_resolved (Error err) ->
       read_err_reply
         ~fail:
@@ -2649,6 +2643,8 @@ let apply_http_reply ~now (m : Model.t) reply =
                { x with runtime_resolved = settle_failed_read x.runtime_resolved })))
         ~source:(Health.Source_runtime "resolved") ~ko:"런타임 현황 조회"
         ~en:"Runtime overview fetch" err
+  | Msg.Reply_model_settings result -> Update_models.arrived ~now result m
+  | Msg.Reply_models result -> Update_models.answered ~now result m
   | Msg.Reply_runtime_config_raw (Ok meta) ->
       ( {
           m with
@@ -2831,60 +2827,6 @@ let apply_http_reply ~now (m : Model.t) reply =
       ( Model.with_toast ~now ~level:Model.Toast_error
           (Msg.http_error_summary err) next
       , refresh @ cmds )
-  | Msg.Reply_runtime_assignment { keeper_name; runtime_id; result = Ok () } ->
-      let target_str = Option.value runtime_id ~default:"(default)" in
-      let next =
-        Model.with_toast ~now ~level:Model.Toast_success
-          (Say.make
-             ~ko:(Printf.sprintf "키퍼 런타임 배정 완료: %s -> %s" keeper_name target_str)
-             ~en:(Printf.sprintf "Assigned runtime: %s -> %s" keeper_name target_str))
-          m
-      in
-      ( next
-      , [
-          Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_runtime_resolved };
-          Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_runtime_config_raw };
-          Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_keepers_roster };
-        ] )
-  | Msg.Reply_runtime_assignment { keeper_name; result = Error err; _ } ->
-      let next, cmds =
-        record_http_incident ~now ~source:(Health.Source_runtime "assignment")
-          ~context:
-            (Say.make
-               ~ko:("키퍼 런타임 배정: " ^ keeper_name)
-               ~en:("Keeper runtime assignment: " ^ keeper_name))
-          err m
-      in
-      ( Model.with_toast ~now ~level:Model.Toast_error
-          (Msg.http_error_summary err) next
-      , cmds )
-  | Msg.Reply_runtime_routing { runtime_id; result = Ok () } ->
-      let next =
-        Model.with_toast ~now ~level:Model.Toast_success
-          (Say.make
-             ~ko:("기본 런타임 경로 변경 완료: " ^ runtime_id)
-             ~en:("Default route updated: " ^ runtime_id))
-          m
-      in
-      ( next
-      , [
-          Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_runtime_resolved };
-          Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_runtime_config_raw };
-        ] )
-  | Msg.Reply_runtime_routing { runtime_id; result = Error err } ->
-      let next, cmds =
-        record_http_incident ~now ~source:(Health.Source_runtime "routing")
-          ~context:
-            (Say.make
-               ~ko:("기본 런타임 변경: " ^ runtime_id)
-               ~en:("Default route update: " ^ runtime_id))
-          err m
-      in
-      ( Model.with_toast ~now ~level:Model.Toast_error
-          (Msg.http_error_summary err) next
-      , cmds )
-  | Msg.Reply_runtime_lane_mutation { lane_id; operation; result } ->
-      Update_reply_runtime.lane ~now ~lane_id ~operation result m
   | Msg.Reply_setup_account_key { integration_id; result = Ok () } ->
       let next =
         Model.with_toast ~now ~level:Model.Toast_success
@@ -2988,21 +2930,6 @@ let apply_http_reply ~now (m : Model.t) reply =
       | Some { removal_phase = (Account_store.Removal_reading | Removal_read _ | Removal_removing _); _ }
       | None ->
           (m, []))
-  | Msg.Reply_runtime_probe (Ok probe) ->
-      ( {
-          m with
-          runtime =
-            Runtime_store.apply_runtime_probe ~observed_at:now probe m.runtime;
-        }
-      , [] )
-  | Msg.Reply_runtime_probe (Error err) ->
-      read_err_reply
-        ~fail:
-          (fun { settle_failed_read } ->
-            (on_runtime (fun (x : Runtime_store.t) ->
-               { x with runtime_probe = settle_failed_read x.runtime_probe })))
-        ~source:(Health.Source_runtime "probe") ~ko:"런타임 프로브 조회"
-        ~en:"Runtime probe fetch" err
   | Msg.Reply_exact_lane_runs (Ok runs) ->
       ( {
           m with
@@ -3016,8 +2943,8 @@ let apply_http_reply ~now (m : Model.t) reply =
           (fun { settle_failed_read } ->
             (on_runtime (fun (x : Runtime_store.t) ->
                { x with exact_lane_runs = settle_failed_read x.exact_lane_runs })))
-        ~source:(Health.Source_runtime "exact") ~ko:"교차 검증 레인 조회"
-        ~en:"Exact lanes fetch" err
+        ~source:(Health.Source_runtime "exact") ~ko:"내부 작업 기록 조회"
+        ~en:"Internal job runs fetch" err
   | Msg.Reply_tool_series { query; started_at; result } ->
       let inspector = Model.inspected_tool_backend m in
       let set usage (runtime : Runtime_store.t) = { runtime with tool_usage = usage } in
@@ -4944,43 +4871,8 @@ let apply_http_reply ~now (m : Model.t) reply =
                        exact_run_detail = settle_failed_read x.exact_run_detail;
                      })))
               ~source:(Health.Source_runtime "lanes")
-              ~ko:("Exact 레인 실행 상세: " ^ run_id)
-              ~en:("Exact lane run detail: " ^ run_id) err)
-  | Msg.Reply_verification_runs (Ok snap) ->
-      ( {
-          m with
-          runtime =
-            Runtime_store.apply_verification_runs ~observed_at:now snap m.runtime;
-        }
-      , [] )
-  | Msg.Reply_verification_runs (Error err) ->
-      read_err_reply
-        ~fail:
-          (fun { settle_failed_read } ->
-            (on_runtime (fun (x : Runtime_store.t) ->
-               { x with verification_runs = settle_failed_read x.verification_runs })))
-        ~source:(Health.Source_runtime "verifier") ~ko:"검증 실행 이력 조회"
-        ~en:"Verification runs fetch" err
-  | Msg.Reply_goal_verification_runs (Ok snap) ->
-      ( {
-          m with
-          runtime =
-            Runtime_store.apply_goal_verification_runs ~observed_at:now snap
-              m.runtime;
-        }
-      , [] )
-  | Msg.Reply_goal_verification_runs (Error err) ->
-      read_err_reply
-        ~fail:
-          (fun { settle_failed_read } ->
-            (on_runtime (fun (x : Runtime_store.t) ->
-               {
-                 x with
-                 goal_verification_runs =
-                   settle_failed_read x.goal_verification_runs;
-               })))
-        ~source:(Health.Source_runtime "verifier") ~ko:"목표 검증 이력 조회"
-        ~en:"Goal verification runs fetch" err
+              ~ko:("내부 작업 기록 상세: " ^ run_id)
+              ~en:("Internal job run detail: " ^ run_id) err)
   | Msg.Reply_goal_confirmation { goal_id; result } -> (
       (* The confirmation modal fires this GET on open; when the reply lands
          on the still-open modal for the same goal, fill the server-issued
@@ -5054,76 +4946,6 @@ let apply_http_reply ~now (m : Model.t) reply =
               let modal = { modal with error } in
               ({ m with inline_modal = Some modal }, [])
           | _ -> (m, [])))
-  | Msg.Reply_runtime_api_concurrency { label; result } ->
-      let next, cmds, refresh =
-        match result with
-        | Ok () ->
-            (Model.with_toast ~now ~level:Model.Toast_success label m, [], true)
-        | Error err ->
-            let refresh =
-              match err with
-              | Msg.Http_error { status; _ } -> status = 409 || status >= 500
-              | Msg.Transport _ | Msg.Decode_error _ -> true
-              | Msg.Workspace_mismatch _ -> false
-            in
-            let next, cmds =
-              record_http_incident ~now ~source:(Health.Source_runtime "config_raw")
-                ~context:(Say.make ~ko:"API 동시 실행 한도 저장"
-                  ~en:"Save API concurrency limit") err m
-            in
-            ( Model.with_toast ~now ~level:Model.Toast_error
-                (Msg.http_error_summary err) next
-            , cmds
-            , refresh )
-      in
-      if not refresh then (next, cmds)
-      else
-        let runtime =
-          { next.runtime with
-            runtime_config_raw = Observed.invalidate next.runtime.runtime_config_raw;
-            runtime_resolved = Observed.invalidate next.runtime.runtime_resolved }
-        in
-        ( { next with runtime }
-        , cmds
-          @ [ Cmd.Http_get { epoch = next.epoch; req = Cmd.Get_runtime_config_raw };
-              Cmd.Http_get { epoch = next.epoch; req = Cmd.Get_runtime_resolved } ] )
-  | Msg.Reply_runtime_routing_action { label; result } ->
-      Update_reply_runtime.routing ~now ~label result m
-  | Msg.Reply_runtime_config_raw_preview (Ok res) ->
-      let runtime =
-        Runtime_store.apply_runtime_raw_preview ~observed_at:now res m.runtime
-      in
-      let level, toast =
-        if res.can_save then (
-          match res.exact_output_warnings with
-          | [] ->
-              ( Model.Toast_success
-              , Say.make ~ko:"runtime.toml 검증 통과 (저장 가능)"
-                  ~en:"runtime.toml preview valid (can_save=true)" )
-          | _ :: _ ->
-              ( Model.Toast_warning
-              , Say.make ~ko:"저장 가능 · 레인 상세에 경고가 있습니다"
-                  ~en:"Can save · see warnings in Runtime > Lanes" ))
-        else
-          let detail =
-            match res.runtime_validation with
-            | Some r -> " — " ^ Chat_transcript.scrub_secrets_in_text r
-            | None -> ""
-          in
-          ( Model.Toast_warning
-          , Say.make ~ko:("runtime.toml 검증 실패" ^ detail)
-              ~en:("runtime.toml preview invalid" ^ detail) )
-      in
-      ({ m with runtime } |> Model.with_toast ~now ~level toast, [])
-  | Msg.Reply_runtime_config_raw_preview (Error err) ->
-      let next, cmds =
-        record_http_incident ~now ~source:(Health.Source_runtime "routing")
-          ~context:(Say.make ~ko:"런타임 설정 미리보기" ~en:"Runtime raw preview")
-          err m
-      in
-      ( Model.with_toast ~now ~level:Model.Toast_error
-          (Msg.http_error_summary err) next
-      , cmds )
   | Msg.Reply_lane_addon_declaration { source_path; result = Ok doc } ->
       let matches_pending =
         match m.runtime.pending_addon_decl_path with
@@ -5136,10 +4958,12 @@ let apply_http_reply ~now (m : Model.t) reply =
           Runtime_store.apply_addon_declaration_doc ~observed_at:now ~source_path
             doc m.runtime
         in
-        (* A reply does not take the keyboard from an open overlay or from a
-           personal-memory reason being typed. *)
+        (* A reply does not take the keyboard from an open overlay or from
+           what is being typed. *)
         if
-          Option.is_some m.nav.overlay || Model.personal_memory_confirming m
+          Option.is_some m.nav.overlay
+          || Model.personal_memory_confirming m
+          || Model.models_types_text m
         then ({ m with runtime }, [])
         else
           let modal_kind =

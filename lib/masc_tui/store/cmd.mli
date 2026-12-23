@@ -120,6 +120,7 @@ type get_request =
   | Get_models_metrics of { window_minutes : int; bucket_minutes : int }
   | Get_runtime_metrics
   | Get_runtime_resolved
+  | Get_model_settings
   | Get_runtime_accounts
       (** The operator's accounts and their usage windows. Admin only. *)
   | Get_runtime_config_raw
@@ -128,7 +129,6 @@ type get_request =
       owner : Wire_runtime.setup_login_owner;
       login_id : string;
     }
-  | Get_runtime_probe of { force : bool }
   | Get_exact_lane_runs of { limit : int }
   | Get_tool_series of Tool_usage.request
   | Get_tools_catalog of { keeper : string option }
@@ -226,10 +226,8 @@ type get_request =
   | Get_presets
   | Get_preset_show of { name : string }
   | Get_runtime_params
-  (* Wave 4 Layer 4: Exact Run Detail, Verifier Runs & Lane Add-ons *)
+  (* Wave 4 Layer 4: Exact Run Detail & Lane Add-ons *)
   | Get_exact_lane_run_detail of { run_id : string }
-  | Get_verification_runs
-  | Get_goal_verification_runs
   | Get_goal_confirmation of { goal_id : string }
   | Get_lane_addon_declaration of { source_path : string }
   | Get_lane_addon_action_status of {
@@ -281,27 +279,9 @@ type post_request =
       keeper : string;
       act : Wire_knowledge.memory_recovery_act;
     }
-  | Post_runtime_assignment of {
-      keeper_name : string;
-      runtime_id : string option;
-      source_revision : string option;
-      previous_runtime_id : string option;
-    }
-  | Post_runtime_default_route of { runtime_id : string }
-  | Post_runtime_lane_create of {
-      lane_id : string;
-      kind : Wire_runtime.lane_kind;
-      runtime_ids : string list;
-    }
-  | Post_runtime_lane_update of {
-      lane_id : string;
-      kind : Wire_runtime.lane_kind;
-      runtime_ids : string list;
-      expected_source_revision : string option;
-    }
-  | Post_runtime_lane_delete of {
-      lane_id : string;
-      expected_source_revision : string option;
+  | Post_models of {
+      expected_revision : string;
+      changes : Wire_models_write.changes;
     }
   | Post_setup_account_key of {
       integration_id : string;
@@ -608,12 +588,7 @@ type post_request =
       modal_submission_id : int option;
     }
   | Post_runtime_param_clear of { param_key : string }
-  (* Wave 4 Layer 4: Runtime Routing CRUD, Raw Preview, Lane Add-ons & Browser Operator *)
-  | Post_runtime_routing_action of {
-      action : Wire_runtime.runtime_routing_action;
-      label : Say.t;
-    }
-  | Post_runtime_config_raw_preview of { source_text : string }
+  (* Lane Add-ons & Browser Operator *)
   | Post_lane_addon_declaration_save of {
       mode : [ `Create | `Save ];
       file_name : string;

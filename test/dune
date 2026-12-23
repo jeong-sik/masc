@@ -3513,11 +3513,6 @@
  (libraries masc_test_deps masc.goal_measure masc_tui_core masc_tui_protocol yojson))
 
 (test
- (name test_tui_graphql_verification_runs)
- (modules test_tui_graphql_verification_runs)
- (libraries masc_test_deps masc.goal_measure masc_tui_protocol yojson))
-
-(test
  (name test_tui_graphql_mcp_clients)
  (modules test_tui_graphql_mcp_clients)
  (deps %{workspace_root}/lib/masc_tui/protocol/mcp_clients_graphql.atd)
@@ -3578,11 +3573,6 @@
 (test
  (name test_tui_graphql_keeper_tool_calls)
  (modules test_tui_graphql_keeper_tool_calls)
- (libraries masc_test_deps masc_tui_protocol yojson))
-
-(test
- (name test_tui_graphql_runtime_probe)
- (modules test_tui_graphql_runtime_probe)
  (libraries masc_test_deps masc_tui_protocol yojson))
 
 (test
@@ -4243,6 +4233,8 @@
 (include stanzas/test_tui_graphql_gate_shell.inc)
 (include stanzas/test_tui_graphql_keepers_gate_artifacts.inc)
 (include stanzas/test_tui_graphql_keepers_roster.inc)
+(include stanzas/test_tui_graphql_model_settings.inc)
+(include stanzas/test_tui_model_changes.inc)
 (include stanzas/test_tui_graphql_preset_and_lane_runs.inc)
 (include stanzas/test_tui_graphql_sandboxes_and_tools.inc)
 

@@ -404,17 +404,6 @@ let draw_observed_placeholder ~grid ~(rect : Rect.t) ~(theme : Theme.t) ~lang ?b
 
 let format_age = Format_val.format_age_short
 
-let format_countdown ~now_unix resets_at_unix =
-  if
-    (not (Float.is_finite now_unix))
-    || (not (Float.is_finite resets_at_unix))
-    || now_unix <= 0.0
-    || resets_at_unix <= 0.0
-  then Glyph.to_utf8 Glyph.Missing_absent
-  else
-    let rem = resets_at_unix -. now_unix in
-    if rem <= 0.0 then "0s" else Format_val.format_duration_s rem
-
 let utf8_prefix_bytes s cap =
   if String.length s <= cap then s
   else String.sub s 0 (Text_util.clamp_utf8_cursor s cap)

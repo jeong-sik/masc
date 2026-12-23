@@ -1,0 +1,167 @@
+open Wire_models
+
+type 'a kept = Keep | Clear | Put of 'a
+
+type replacement = {
+  service : string;
+  model : string;
+  effort : effort kept;
+  thinking : bool kept;
+  drops_request : bool;
+}
+
+type setting =
+  | Rename_order of { order : string; name : string }
+  | Set_default of { order : string }
+  | Set_spare of { order : string option }
+  | Set_context_cap of { tokens : int option }
+  | Describe_model of {
+      service : string;
+      model : string;
+      max_context : int;
+      tools_support : bool option;
+    }
+  | Forget_model of { service : string; model : string }
+  | Enable_account of { account : string; enabled : bool }
+  | Label_account of { account : string; label : string }
+  | Limit_account of { account : string; max_concurrent : int option }
+
+type change =
+  | Setting of setting
+  | Set_order of {
+      order : string;
+      steps : spec list;
+      max_context : int option;
+    }
+  | Remove_order of { order : string }
+  | Assign of { keepers : string list; order : string option }
+  | Replace_model of { service : string; model : string; with_ : replacement }
+  | Set_service of {
+      service : string;
+      accounts : string list;
+      start : service_start;
+    }
+
+type owner = In_order of string
+type undo = Yojson.Safe.t list
+type changes = Edit of change list | Undo of undo
+
+let path = "/api/v1/runtime/models"
+
+let text value : Yojson.Safe.t = `String value
+let texts values : Yojson.Safe.t = `List (List.map text values)
+let effort_json effort = text (effort_token effort)
+
+let or_null json = function None -> `Null | Some value -> json value
+
+(* The key is present only when the person set the value. *)
+let given key json = Option.map (fun value -> (key, json value))
+let always key value = Some (key, value)
+let fields entries : Yojson.Safe.t = `Assoc (List.filter_map Fun.id entries)
+
+let spec_json (s : spec) =
+  fields
+    [
+      always "service" (text s.service);
+      always "model" (text s.model);
+      given "effort" effort_json s.effort;
+      given "thinking" (fun on -> `Bool on) s.thinking;
+      given "accounts" texts s.accounts;
+      (match s.request with
+       | [] -> None
+       | _ :: _ as request -> always "request" (`Assoc request));
+    ]
+
+(* A replacement says [null] for what it takes away and leaves out what every
+   step keeps. *)
+let kept key json = function
+  | Keep -> None
+  | Clear -> always key `Null
+  | Put value -> always key (json value)
+
+let replacement_json (r : replacement) =
+  fields
+    [
+      always "service" (text r.service);
+      always "model" (text r.model);
+      kept "effort" effort_json r.effort;
+      kept "thinking" (fun on -> `Bool on) r.thinking;
+      (if r.drops_request then always "request" `Null else None);
+    ]
+
+let start_token = function First -> "first" | By_keeper -> "by_keeper"
+
+let named name entries = fields (always "change" (text name) :: entries)
+let int value : Yojson.Safe.t = `Int value
+let bool value : Yojson.Safe.t = `Bool value
+let steps specs : Yojson.Safe.t = `List (List.map spec_json specs)
+
+let setting_json = function
+  | Rename_order { order; name } ->
+      named "rename_order" [ always "order" (text order); always "to" (text name) ]
+  | Set_default { order } -> named "set_default" [ always "order" (text order) ]
+  | Set_spare { order } -> named "set_spare" [ always "order" (or_null text order) ]
+  | Set_context_cap { tokens } ->
+      named "set_context_cap" [ always "tokens" (or_null int tokens) ]
+  | Describe_model { service; model; max_context; tools_support } ->
+      named "describe_model"
+        [
+          always "service" (text service);
+          always "model" (text model);
+          always "max_context" (int max_context);
+          given "tools_support" bool tools_support;
+        ]
+  | Forget_model { service; model } ->
+      named "forget_model"
+        [ always "service" (text service); always "model" (text model) ]
+  | Enable_account { account; enabled } ->
+      named "set_account"
+        [ always "account" (text account); always "enabled" (bool enabled) ]
+  | Label_account { account; label } ->
+      named "set_account"
+        [ always "account" (text account); always "label" (text label) ]
+  | Limit_account { account; max_concurrent } ->
+      named "set_account"
+        [
+          always "account" (text account);
+          always "max_concurrent" (or_null int max_concurrent);
+        ]
+
+let change_json = function
+  | Setting setting -> setting_json setting
+  | Set_order { order; steps = specs; max_context } ->
+      named "set_order"
+        [
+          always "order" (text order);
+          always "steps" (steps specs);
+          always "max_context" (or_null int max_context);
+        ]
+  | Remove_order { order } -> named "remove_order" [ always "order" (text order) ]
+  | Assign { keepers; order } ->
+      named "assign"
+        [ always "keepers" (texts keepers); always "order" (or_null text order) ]
+  | Replace_model { service; model; with_ } ->
+      named "replace_model"
+        [
+          always "service" (text service);
+          always "model" (text model);
+          always "with" (replacement_json with_);
+        ]
+  | Set_service { service; accounts; start } ->
+      named "set_service"
+        [
+          always "service" (text service);
+          always "accounts" (texts accounts);
+          always "start" (text (start_token start));
+        ]
+
+let undo_of_answer changes = changes
+
+let body ~expected_revision changes : Yojson.Safe.t =
+  let changes =
+    match changes with
+    | Edit changes -> List.map change_json changes
+    | Undo undo -> undo
+  in
+  `Assoc
+    [ ("expected_revision", text expected_revision); ("changes", `List changes) ]

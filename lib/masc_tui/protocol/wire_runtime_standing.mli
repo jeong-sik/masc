@@ -7,12 +7,13 @@
 
 type state =
   | Blocked_account
-      (** The provider refused every request on the account, so each of its
-          runtimes is held back. *)
+      (** The account itself was refused. With [Cause_window] its allowance ran
+          out: it is called again, and last until [until]. With any other cause a
+          call is refused until a person helps. *)
   | Deferred
-      (** Other candidates are called first until [until]; with no other
-          candidate the lane still calls it (D2). *)
-  | Blocked  (** Calls fail until someone fixes the cause. *)
+      (** It is told to rest until [until]. It is not called before a time its
+          provider set. A time MASC set only puts it after the others. *)
+  | Blocked  (** Its last call failed. It is called after the others. *)
   | Verified  (** The last call on it answered. *)
   | Unverified  (** No call on it has answered since the server started. *)
 

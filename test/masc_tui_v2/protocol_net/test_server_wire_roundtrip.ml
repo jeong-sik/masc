@@ -1191,13 +1191,43 @@ let test_lane_run_statuses_roundtrip () =
             ] );
       ]
   in
+  let spelling : Wire_runtime.lane_run_status -> string = function
+    | Exact_output Exact_running -> "running"
+    | Exact_output Exact_succeeded -> "succeeded"
+    | Exact_output Exact_cancelled -> "cancelled"
+    | Exact_output (Exact_failed _) -> "failed"
+    | Exact_output Exact_completion_persistence_failed ->
+        "completion_persistence_failed"
+    | Exact_output Exact_completion_durability_unknown ->
+        "completion_durability_unknown"
+    | Task_verification Task_review_running -> "running"
+    | Task_verification Task_review_approved -> "approved"
+    | Task_verification Task_review_rejected -> "rejected"
+    | Task_verification Task_review_infrastructure_unavailable ->
+        "infrastructure_unavailable"
+    | Task_verification Task_review_not_reviewed -> "not_reviewed"
+    | Task_verification Task_review_commit_failed -> "commit_failed"
+    | Task_verification Task_review_execution_pending -> "execution_pending"
+    | Task_verification Task_review_execution_repair_required ->
+        "execution_repair_required"
+    | Task_verification Task_review_raised -> "raised"
+    | Task_verification Task_review_cancelled -> "review_cancelled"
+    | Task_verification Task_review_superseded -> "superseded_by"
+    | Goal_verification Goal_review_running -> "running"
+    | Goal_verification Goal_review_reviewed -> "reviewed"
+    | Goal_verification Goal_review_committed -> "committed"
+    | Goal_verification Goal_review_superseded -> "superseded"
+    | Goal_verification Goal_review_deferred -> "deferred"
+    | Goal_verification Goal_review_raised -> "raised"
+    | Goal_verification Goal_review_cancelled -> "review_cancelled"
+  in
   match Wire_runtime.decode_exact_lane_runs page with
   | Error e -> Alcotest.fail ("exact-lane runs decode failed: " ^ e)
   | Ok runs ->
       let decoded =
         List.map
           (fun (r : Wire_runtime.exact_lane_run) ->
-            (r.run_id, Wire_runtime.lane_run_status_label r.status))
+            (r.run_id, spelling r.status))
           runs
       in
       let sort = List.sort (fun (a, _) (b, _) -> String.compare a b) in

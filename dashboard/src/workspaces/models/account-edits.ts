@@ -81,8 +81,8 @@ export function setAside(service: ModelService, account: ModelAccount, aside: bo
     service,
     aside
       ? {
-          says: { ko: `「${account.label}」 계정은 이름을 적은 순서에서만 씁니다.`, en: `“${account.label}” now answers only steps that name it.` },
-          deed: { ko: `「${account.label}」 계정을 이름을 적은 순서에서만 쓰게 한 것`, en: `keeping “${account.label}” for steps that name it` },
+          says: { ko: `「${account.label}」 계정을 빼 두었습니다. 이 계정을 직접 고른 칸에서만 부릅니다.`, en: `Put “${account.label}” aside. Only steps that name it call it.` },
+          deed: { ko: `「${account.label}」 계정을 빼 둔 것`, en: `putting “${account.label}” aside` },
         }
       : {
           says: { ko: `「${account.label}」 계정을 ${service.label} 순서에 넣었습니다.`, en: `Put “${account.label}” in the ${service.label} order.` },
@@ -192,9 +192,9 @@ function accountSettingParts(account: ModelAccount, setting: AccountSetting): Pi
       }
     case 'max_concurrent':
       return {
-        title: { ko: `「${account.label}」 계정을 한 번에 ${setting.max}개까지 부르기`, en: `Let “${account.label}” take ${setting.max} calls at once` },
-        says: { ko: `「${account.label}」 계정은 한 번에 ${setting.max}개까지 부릅니다.`, en: `“${account.label}” now takes ${setting.max} calls at once.` },
-        deed: { ko: `「${account.label}」 계정을 한 번에 ${setting.max}개까지 부르게 한 것`, en: `letting “${account.label}” take ${setting.max} calls at once` },
+        title: { ko: `「${account.label}」 계정을 동시에 ${setting.max}개까지 부르기`, en: `Let “${account.label}” take ${setting.max} calls at once` },
+        says: { ko: `「${account.label}」 계정은 동시에 ${setting.max}개까지 부릅니다.`, en: `“${account.label}” now takes ${setting.max} calls at once.` },
+        deed: { ko: `「${account.label}」 계정을 동시에 ${setting.max}개까지 부르게 한 것`, en: `letting “${account.label}” take ${setting.max} calls at once` },
         drawn: { maxConcurrent: setting.max },
         body: { max_concurrent: setting.max },
       }

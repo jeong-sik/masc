@@ -35,8 +35,12 @@ it('says which account cannot use a model that another one can, and not that nob
   const labelled = { ...settings, services: settings.services.map((service) => ({ ...service, accounts: service.accounts.map((account) => ({ ...account, label: `label-${account.name}` })) })) }
   const notes = (query: string) => groupsFor(labelled, 0, listings, query, ['order']).map(({ id, note }) => [id, note?.match(/label-./g) ?? null])
   expect(rows(listings).map((row) => row.model)).not.toContain('nova')
-  expect(notes('')).toEqual(expect.arrayContaining([['+a', ['label-b']], ['+b', null]]))
+  expect(notes('')).toEqual(expect.arrayContaining([['+a', ['label-b']], ['+b', ['label-b']]]))
   expect(notes('other')).toEqual(expect.arrayContaining([['+a', null]]))
+  const elsewhere = (one: ListedModel[]) => groupsFor(settings, 0, heard(one, [model('nova', { takesTools: false })]), '', ['order']).find(({ id }) => id === '+b')?.note
+  // An account that has nothing but that model does not say that it has none.
+  expect(elsewhere([model('nova')])).not.toBe(elsewhere([]))
+  expect(elsewhere([model('nova')])).not.toBe(groupsFor(settings, 0, heard([], []), '', ['order']).find(({ id }) => id === '+b')?.note)
   const unfit = (name: string) => unfitServices(settings.services, listings, name, ['order']).length
   expect([unfit('nova'), unfit('mute')]).toEqual([0, 1])
 })

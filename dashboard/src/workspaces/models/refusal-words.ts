@@ -80,7 +80,7 @@ export function refusalWords(refusal: Refusal, settings: ModelSettings): Bilingu
     case 'count_missing': {
       const account = accountName(settings, refusal.account)
       return {
-        ko: `${account.ko} 계정의 「한 번에 부르는 수」를 정해 주세요.`,
+        ko: `${account.ko} 계정의 「동시에 부르는 수」를 정해 주세요.`,
         en: `Set “Calls at once” of the ${account.en}.`,
       }
     }

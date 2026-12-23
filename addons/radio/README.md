@@ -1290,11 +1290,19 @@ properties and the order of the ids.
 The program plans the catalogue searches for a YouTube track and says which
 Apple Music or Spotify result is the same recording. It also picks the YouTube
 video of an Apple Music or Spotify track and the song of an Apple Music
-storefront. Nothing takes its place while it is missing or does not answer. A
-YouTube track then gets no recording at all, and a catalogue track only those
+storefront. For a YouTube video whose artist and song YouTube does not name, it
+reads both from the title and the channel.
+
+Nothing takes its place while it is missing or does not answer within 5 seconds.
+A YouTube track then gets no recording at all, and a catalogue track only those
 that were answered for. Both are tried again after 15 minutes, and a storefront
-is asked about again at the next request. The worker does not use a program that
-knows other names, and says so in its log.
+is asked about again at the next request. A search leaves out the YouTube videos
+that need their titles read, and the next search asks again. The worker does not
+use a program that knows other names, and says so in its log.
+
+The program does not read the files in `--music-dir`. Name them
+`Artist - Title`. For any other name, the whole name is the title and the
+artist is the folder that holds the file, or `Local Library` in the top folder.
 
 The worker starts the program with itself and logs an error if it cannot run.
 `/health` says whether it runs, under `"recording_decider"`.

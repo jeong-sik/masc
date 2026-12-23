@@ -779,6 +779,12 @@ let rec execute_get t ~epoch req =
                    ~decode:(Wire_runtime.decode_runtime_metrics ~observed_at))
             in
             Msg.Http_reply { epoch; reply }
+        | Cmd.Get_model_settings ->
+            let reply =
+              Msg.Reply_model_settings
+                (fetch_and_decode_get t ~path ~decode:Wire_models_read.decode)
+            in
+            Msg.Http_reply { epoch; reply }
         | Cmd.Get_runtime_accounts ->
             let reply =
               Msg.Reply_runtime_accounts
@@ -789,19 +795,10 @@ let rec execute_get t ~epoch req =
             in
             Msg.Http_reply { epoch; reply }
         | Cmd.Get_runtime_resolved ->
-            let resolved_res =
-              fetch_and_decode_get t ~path
-                ~decode:Wire_runtime.decode_runtime_resolved
-            in
             let reply =
-              match resolved_res with
-              | Ok (snap, standings) ->
-                  Ui_bus.publish_snapshot t.Executor_state.bus
-                    ~key:(Executor_bus.Key_get (epoch, path ^ "#standings"))
-                    (Msg.Http_reply
-                       { epoch; reply = Msg.Reply_runtime_standings standings });
-                  Msg.Reply_runtime_resolved (Ok snap)
-              | Error _ as err -> Msg.Reply_runtime_resolved err
+              Msg.Reply_runtime_resolved
+                (fetch_and_decode_get t ~path
+                   ~decode:Wire_runtime.decode_runtime_resolved)
             in
             Msg.Http_reply { epoch; reply }
         | Cmd.Get_runtime_config_raw ->
@@ -828,13 +825,6 @@ let rec execute_get t ~epoch req =
                     fetch_and_decode_get t ~path
                       ~decode:Wire_runtime.decode_setup_login_receipt;
                 }
-            in
-            Msg.Http_reply { epoch; reply }
-        | Cmd.Get_runtime_probe _ ->
-            let reply =
-              Msg.Reply_runtime_probe
-                (fetch_and_decode_get t ~path
-                   ~decode:Wire_runtime.decode_runtime_probe)
             in
             Msg.Http_reply { epoch; reply }
         | Cmd.Get_exact_lane_runs _ ->
@@ -1441,20 +1431,6 @@ let rec execute_get t ~epoch req =
                       ~decode:Wire_runtime.decode_exact_lane_run_detail_read
                     |> lane_run_detail_read_result;
                 }
-            in
-            Msg.Http_reply { epoch; reply }
-        | Cmd.Get_verification_runs ->
-            let reply =
-              Msg.Reply_verification_runs
-                (fetch_and_decode_get t ~path
-                   ~decode:Wire_runtime.decode_verification_runs)
-            in
-            Msg.Http_reply { epoch; reply }
-        | Cmd.Get_goal_verification_runs ->
-            let reply =
-              Msg.Reply_goal_verification_runs
-                (fetch_and_decode_get t ~path
-                   ~decode:Wire_runtime.decode_goal_verification_runs)
             in
             Msg.Http_reply { epoch; reply }
         | Cmd.Get_goal_confirmation { goal_id } ->

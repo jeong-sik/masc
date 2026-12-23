@@ -1,0 +1,267 @@
+open Masc_tui_core
+open Models_save
+open Models_sentence
+
+let on_its_way = function
+  | Change _ -> calm ~ko:"저장하는 중입니다." ~en:"Saving."
+  | Take_back -> calm ~ko:"되돌리는 중입니다." ~en:"Taking it back."
+  | Read_file -> calm ~ko:"바뀐 설정 파일을 읽는 중입니다." ~en:"Reading the changed settings file."
+
+let not_done = function
+  | Change _ -> Say.make ~ko:"저장하지 못했습니다." ~en:"Could not save."
+  | Take_back -> Say.make ~ko:"되돌리지 못했습니다." ~en:"Could not take it back."
+  | Read_file ->
+      Say.make ~ko:"바뀐 설정 파일을 쓸 수 없습니다. 파일을 고친 뒤 다시 읽으세요."
+        ~en:"The changed settings file cannot be used. Correct it, then read it again."
+
+let overtaken = function
+  | Change _ | Read_file ->
+      urgent ~ko:"그 사이에 다른 곳에서 여기를 바꿨습니다. 그래도 바꿀까요?"
+        ~en:"Somebody changed this meanwhile. Change it anyway?"
+  | Take_back ->
+      urgent ~ko:"그 사이에 설정이 바뀌었습니다. 그래도 되돌릴까요?"
+        ~en:"The settings changed meanwhile. Take it back anyway?"
+
+let not_yet = Say.make ~ko:"아직 저장하지 않았습니다." ~en:"Not saved yet."
+
+(* Each reason once, with every place it holds for. *)
+let reasons settings ~is_plain refusals =
+  let add said refusal =
+    let why = Models_refusal.refusal settings refusal in
+    let here =
+      match Models_refusal.place refusal with
+      | Some place when not (is_plain place) -> Option.to_list (Models_words.place place)
+      | Some _ | None -> []
+    in
+    let is_it (other, _) = Say.equal other why in
+    if List.exists is_it said then
+      List.map
+        (fun ((_, places) as it) -> if is_it it then (why, places @ here) else it)
+        said
+    else said @ [ (why, here) ]
+  in
+  let sentence ((why : Say.t), places) : Models_sentence.t =
+    match places with
+    | [] -> { urgent = false; says = why }
+    | _ :: _ ->
+        let at = Models_words.places places in
+        calm
+          ~ko:(Printf.sprintf "%s: %s" at.ko why.ko)
+          ~en:(Printf.sprintf "%s: %s" (String.capitalize_ascii at.en) why.en)
+  in
+  List.map sentence (List.fold_left add [] refusals)
+
+let nothing_is_plain (_ : Masc_tui_protocol.Wire_models_answer.place) = false
+
+let refused settings ~is_plain ~says refusals =
+  { urgent = true; says } :: reasons settings ~is_plain refusals
+
+let no_answer ~could_not_read action since =
+  let was_done =
+    match action with
+    | Change _ -> Say.make ~ko:"저장됐는지" ~en:"whether this was saved"
+    | Take_back -> Say.make ~ko:"되돌렸는지" ~en:"whether this was taken back"
+    | Read_file -> Say.make ~ko:"파일을 읽었는지" ~en:"whether the file was read"
+  in
+  match since, action with
+  | Not_read, _ when could_not_read ->
+      Say.make
+        ~ko:(was_done.ko ^ " 아직 모릅니다. 서버와 다시 이어지면 확인합니다.")
+        ~en:
+          (Printf.sprintf "It is not known yet %s. It will be checked once the server answers \
+                           again."
+             was_done.en)
+  | Not_read, _ ->
+      Say.make ~ko:(was_done.ko ^ " 확인하는 중입니다.")
+        ~en:(Printf.sprintf "Looking %s." was_done.en)
+  | As_before, Change _ ->
+      Say.make ~ko:"저장되지 않았습니다. 다시 저장하세요." ~en:"It was not saved. Save it again."
+  | As_before, Take_back ->
+      Say.make ~ko:"되돌리지 못했습니다. 다시 되돌리세요."
+        ~en:"Could not take it back. Take it back again."
+  | As_before, Read_file ->
+      Say.make ~ko:"파일은 아직 읽지 않았습니다." ~en:"The file is not read yet."
+  | Moved_on, _ ->
+      Say.make ~ko:"위에 보이는 것이 지금 서버의 설정입니다."
+        ~en:"What you see above is what the server has now."
+
+let stopped (store : Models_store.t) settings action = function
+  | Refused { refusals; on = _ } ->
+      let says =
+        match action with Change _ -> not_yet | Take_back | Read_file -> not_done action
+      in
+      refused settings ~is_plain:nothing_is_plain ~says refusals
+  | Overtaken -> [ overtaken action ]
+  | File_changed -> (
+      match action with
+      | Take_back ->
+          [
+            urgent ~ko:"설정 파일이 밖에서 바뀌어 아직 되돌리지 않았습니다."
+              ~en:"Not taken back: the settings file was changed outside MASC.";
+          ]
+      | Change _ | Read_file ->
+          [
+            urgent ~ko:"설정 파일이 밖에서 바뀌어 아직 저장하지 않았습니다."
+              ~en:"Not saved: the settings file was changed outside MASC.";
+          ])
+  | Obstacle obstacle ->
+      [ { urgent = true; says = Models_refusal.obstacle settings obstacle } ]
+  | Not_saved reason ->
+      [
+        {
+          urgent = true;
+          says = Say.concat ~sep:" " (not_done action :: Option.to_list reason);
+        };
+      ]
+  | Unknown { reason; sent = _; since } ->
+      let could_not_read = Models_store.could_not_read store in
+      let now = no_answer ~could_not_read action since in
+      [
+        urgent
+          ~ko:(Printf.sprintf "답을 받지 못했습니다(%s). %s" reason.ko now.ko)
+          ~en:(Printf.sprintf "No answer came (%s). %s" reason.en now.en);
+      ]
+
+let saved { what; warnings } =
+  let done_ : Models_sentence.t = { urgent = false; says = what } in
+  match warnings with
+  | [] -> [ done_ ]
+  | _ :: _ ->
+      let warnings = String.concat " " warnings in
+      [ done_; urgent ~ko:("다만: " ^ warnings) ~en:("But: " ^ warnings) ]
+
+(* The settings that are shown, when they could not be read again. *)
+let stale ~clock (store : Models_store.t) : Models_sentence.t list =
+  match store.read_at, Models_store.why_not_read store with
+  | Some read_at, Some why ->
+      let at = Models_words.at clock read_at in
+      [
+        urgent
+          ~ko:(Printf.sprintf "지금 상태를 읽지 못했습니다. %s에 읽은 내용입니다." at.ko)
+          ~en:(Printf.sprintf "Could not read what holds now. Last read: %s." at.en);
+        { urgent = false; says = Say.literal why };
+      ]
+  | Some _, None | None, (Some _ | None) -> []
+
+(* The line a refusal is about. A step that was to be added has none. *)
+let line_of settings (store : Models_store.t) action ~on refusal =
+  Option.bind
+    (Models_store.line_refused settings action ~on refusal)
+    (Models_rows.at_spot (Models_store.rows store))
+
+let beside (store : Models_store.t) =
+  match Observed.to_option store.settings, store.save.progress with
+  | Some settings, Stopped { action; why = Refused { refusals; on } } ->
+      List.filter_map
+        (fun refusal ->
+          Option.map
+            (fun row -> (row, Models_refusal.refusal settings refusal))
+            (line_of settings store action ~on refusal))
+        refusals
+  | ( (Some _ | None)
+    , ( Stopped
+          {
+            why = Refused _ | Overtaken | File_changed | Obstacle _ | Not_saved _ | Unknown _;
+            _;
+          }
+      | Quiet | Sending _ | Rereading _ | Settling _ ) ) ->
+      []
+
+(* Of what was refused, all but what the person reads at the line they are on. *)
+let left_to_say settings (store : Models_store.t) action = function
+  | Refused { refusals; on } ->
+      let is_at_the_cursor refusal =
+        match store.place.row, line_of settings store action ~on refusal with
+        | Some here, Some row -> Models_rows.equal here row
+        | (Some _ | None), (Some _ | None) -> false
+      in
+      let refusals = List.filter (fun refusal -> not (is_at_the_cursor refusal)) refusals in
+      Refused { refusals; on }
+  | (Overtaken | File_changed | Obstacle _ | Not_saved _ | Unknown _) as why -> why
+
+let of_store ~clock (store : Models_store.t) : Models_sentence.t list =
+  match Observed.to_option store.settings with
+  | None -> []
+  | Some settings -> (
+      match store.told, store.save.progress with
+      | Some told, _ -> [ { urgent = true; says = told } ]
+      | None, Stopped { action; why } ->
+          stopped store settings action (left_to_say settings store action why)
+      | None, (Sending { action; _ } | Rereading { action; _ } | Settling { action; _ }) ->
+          [ on_its_way action ]
+      | None, Quiet -> (
+          match settings.file with
+          | Unread { is_running = true; _ } ->
+              [
+                urgent
+                  ~ko:
+                    "설정 파일이 화면 밖에서 바뀌었습니다. 바뀐 내용을 읽은 뒤에 고칠 수 있습니다."
+                  ~en:
+                    "The settings file was changed outside this screen. Read it in before you \
+                     change anything.";
+              ]
+          | Unread { is_running = false; _ } ->
+              [
+                urgent
+                  ~ko:"서버가 아직 설정 파일을 읽지 않았습니다. 읽은 뒤에 고칠 수 있습니다."
+                  ~en:
+                    "The server has not read the settings file yet. Read it in before you \
+                     change anything.";
+              ]
+          | Running | Rejected _ ->
+              stale ~clock store @ List.concat_map saved (Option.to_list store.save.said)))
+
+let of_choice settings (store : Models_store.t) =
+  Option.bind store.panel (Models_panel.lost settings)
+  |> Option.map (fun says -> { urgent = true; says })
+  |> Option.to_list
+
+(* What is open changes the very step, or the list it goes into, so nobody has to say
+   which one. *)
+let is_about settings (panel : Models_panel.t)
+    ({ owner; step } : Masc_tui_protocol.Wire_models_answer.place) =
+  let is_the_list list = owner = Some list in
+  match panel with
+  | Model { purpose = Change at; _ } ->
+      is_the_list at.owner && Option.equal Int.equal step (Models_edit.place settings at)
+  | Model { purpose = Add list; _ } -> (
+      is_the_list list
+      &&
+      match Models_edit.steps settings list with
+      | Ok steps -> Option.equal Int.equal step (Some (List.length steps))
+      | Error _ -> false)
+  | Model { purpose = First_of _; _ } ->
+      Option.fold ~none:false
+        ~some:(fun owner -> Result.is_error (Models_edit.steps settings owner))
+        owner
+  | Model { purpose = Everywhere _ | Describe _; _ } | Keepers _ | Orders _ | Menu _ | Value _
+    ->
+      false
+
+let of_change settings (store : Models_store.t) =
+  match store.told, store.refused, store.save.progress with
+  | Some told, _, _ -> [ { urgent = true; says = told } ]
+  | None, Some { refusals; is_earlier }, _ ->
+      let says =
+        if is_earlier then
+          Say.make ~ko:"앞서 바꾼 것은 저장하지 못했습니다."
+            ~en:"The change before this one was not saved."
+        else not_yet
+      in
+      let is_plain place =
+        (not is_earlier)
+        && Option.fold ~none:false ~some:(fun panel -> is_about settings panel place) store.panel
+      in
+      refused settings ~is_plain ~says refusals
+  | ( None
+    , None
+    , Stopped
+        { action; why = (Overtaken | File_changed | Obstacle _ | Not_saved _ | Unknown _) as why }
+    ) ->
+      stopped store settings action why
+  (* It was said on the list before the panel was opened. *)
+  | None, None, Stopped { why = Refused _; _ }
+  | None, None, (Quiet | Sending _ | Rereading _ | Settling _) ->
+      []
+
+let in_panel settings store = of_choice settings store @ of_change settings store

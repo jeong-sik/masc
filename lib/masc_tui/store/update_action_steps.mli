@@ -3,8 +3,7 @@
     reducer branch reads some of them, several branches read others, and
     the [Update_key] modules read seven directly.
 
-    By topic: opening a file peek in Code; choosing a runtime
-    ([apply_model_selection] can send [Cmd.Post_runtime_assignment]); saving,
+    By topic: opening a file peek in Code; opening the Models screen; saving,
     dry-running and stepping settings; stepping artifact revisions and search
     matches; approving or stopping a goal; board votes, pins and recovery;
     dismissing Keeper chat errors; composer focus for a slash command;
@@ -21,8 +20,9 @@ open Masc_tui_protocol
 
 val open_file_peek_in_code : Model.t -> Nav.file_peek -> Model.t * Cmd.t list
 
-val apply_model_selection :
-  now:Clock.Mono.t -> runtime_id:string -> Model.t -> Model.t * Cmd.t list
+val open_models : Model.t -> Model.t * Cmd.t list
+(** The Models screen. From a Keeper's chat or details it opens on that
+    Keeper: why it is answered by the model it has, and where to move it. *)
 
 val apply_staged_tui_pref_if_needed :
   now:Clock.Mono.t ->

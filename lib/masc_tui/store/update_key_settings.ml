@@ -239,16 +239,12 @@ let dispatch_settings_overlay_key ~now (m : Model.t)
   | Keymap.Input.Char "1" when Update_key_text.is_printable_key norm ->
       Some (Update_nav.select_settings_tab m Nav.Settings_general_ui)
   | Keymap.Input.Char "2" when Update_key_text.is_printable_key norm ->
-      Some (Update_nav.select_settings_tab m Nav.Settings_providers_models)
-  | Keymap.Input.Char "3" when Update_key_text.is_printable_key norm ->
-      Some (Update_nav.select_settings_tab m Nav.Settings_routing_failover)
-  | Keymap.Input.Char "4" when Update_key_text.is_printable_key norm ->
       Some (Update_nav.select_settings_tab m Nav.Settings_keepers_companies)
-  | Keymap.Input.Char "5" when Update_key_text.is_printable_key norm ->
+  | Keymap.Input.Char "3" when Update_key_text.is_printable_key norm ->
       Some (Update_nav.select_settings_tab m Nav.Settings_sandbox_ssh)
-  | Keymap.Input.Char "6" when Update_key_text.is_printable_key norm ->
+  | Keymap.Input.Char "4" when Update_key_text.is_printable_key norm ->
       Some (Update_nav.select_settings_tab m Nav.Settings_voice_integrations)
-  | Keymap.Input.Char "7" when Update_key_text.is_printable_key norm ->
+  | Keymap.Input.Char "5" when Update_key_text.is_printable_key norm ->
       Some (Update_nav.select_settings_tab m Nav.Settings_board_memory_candle)
   | Keymap.Input.Char _
   | Keymap.Input.Enter

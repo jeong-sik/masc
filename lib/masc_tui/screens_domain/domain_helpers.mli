@@ -202,7 +202,6 @@ val draw_observed_placeholder :
   unit
 
 val format_age : now_unix:float -> float -> string
-val format_countdown : now_unix:float -> float -> string
 val format_local_hhmmss : tz_offset_sec:int -> string -> string
 val format_local_datetime : tz_offset_sec:int -> string -> string
 val short_hash : ?len:int -> string -> string

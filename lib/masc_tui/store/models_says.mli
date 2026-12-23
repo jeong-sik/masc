@@ -1,0 +1,8 @@
+(** What the Models screen says of a change once it is saved. The dashboard's
+    Models screen says the same. *)
+
+open Masc_tui_core
+open Masc_tui_protocol
+
+val saved : Wire_models.t -> Models_edit.t -> Say.t
+(** Said of the settings the change was made on. *)

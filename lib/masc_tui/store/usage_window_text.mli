@@ -1,5 +1,5 @@
-(** Short text for a provider usage window, shared by the Quotas screen and the
-    account overlay's operator accounts. *)
+(** Short text for a provider usage window, for the operator accounts in the
+    account overlay. *)
 
 open Masc_tui_protocol
 

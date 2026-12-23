@@ -1,4 +1,4 @@
-(** Categorized 7-tab Settings codecs combining [/api/v1/tui/preferences],
+(** Settings codecs combining [/api/v1/tui/preferences],
     [/api/v1/config/schema?target=...], and [/api/v1/config/patch].
 
     Enforces secret redaction on schema decode (raw secret strings are rejected)
@@ -43,12 +43,11 @@ type tui_preference_change =
 val decode_tui_preferences : Yojson.Safe.t -> (tui_preferences, string) result
 val encode_tui_preference_change : tui_preference_change -> Yojson.Safe.t
 
-(** {1 Categorized 7-Tab Config Schema ([/api/v1/config/schema])} *)
+(** {1 Config Schema ([/api/v1/config/schema])} *)
 
+(** The Settings tab a field is changed in. *)
 type config_category =
   | Cat_general_ui
-  | Cat_providers_models
-  | Cat_routing_failover
   | Cat_keepers_companies
   | Cat_sandbox_ssh
   | Cat_voice_integrations
@@ -152,14 +151,8 @@ type config_schema = {
 }
 
 (** What a runtime field belongs to, as the server's [entity] object names
-    it. A binding is the [[<provider>.<model>]] table. *)
+    it. *)
 type entity =
-  | Entity_provider of string
-  | Entity_model of string
-  | Entity_binding of { provider : string; model : string }
-  | Entity_lane of string
-  | Entity_exact_lane of string
-  | Entity_addon_lane of string
   | Entity_ssh_pool of string
   | Entity_section of string
 
@@ -167,19 +160,22 @@ val decode_entity : Yojson.Safe.t -> (entity, string) result
 (** An unknown [kind] or a missing id fails. *)
 
 val entity_group_key : entity -> string
-(** The settings tree's group for an entity. A binding sits under its
-    provider. *)
+(** The settings tree's group for an entity. *)
 
-(** A field's entity, the entity's title and the group inside it. The server
-    sends all of them or none. *)
+(** A field's entity and the entity's title. The server sends both or
+    neither. *)
 type field_entity_meta = {
   entity : entity;
   entity_title : string;
-  sub_group : string option;
 }
 
 val decode_config_schema : Yojson.Safe.t -> (config_schema, string) result
-(** Strictly enforces secret redaction: any field marked [secret = true] or
+(** The settings changed in the Settings window. Accounts, models and orders
+    are changed on the Models screen, so of the server's two sections about
+    them only Fusion and a Keeper's own context limit are read, as
+    {!Cat_keepers_companies}. A section with an unknown id fails.
+
+    Strictly enforces secret redaction: any field marked [secret = true] or
     [type = "secret"] MUST carry a structured [{ kind = "secret_state"; ... }]
     object rather than a raw string value, or decoding fails with [Error]. *)
 
@@ -187,8 +183,8 @@ val decode_config_schema_with_meta :
   Yojson.Safe.t ->
   (config_schema * (string * field_entity_meta) list, string) result
 (** Decode {!config_schema} together with the server's [entity] /
-    [entity_title] / [sub_group] metadata keyed by [full_key]. A field that
-    names an entity without a title fails. *)
+    [entity_title] metadata keyed by [full_key]. A field that names an entity
+    without a title fails. *)
 
 val split_dotted_segments : string -> string list
 (** Quote-aware TOML dotted-key splitter: splits on unquoted ['.'] while
@@ -196,18 +192,9 @@ val split_dotted_segments : string -> string list
     [["models"; "gpt-5.6"]]) and stripping outer segment quotes. *)
 
 val field_leaf_label : lang:Say.lang -> schema_field -> string
-(** Localized (KO/EN) human-readable leaf label for a Settings property row.
-    Maps exact [(subtable_suffix, key)] and [key] entries from the Settings
-    dictionary before falling back to a title-cased leaf key (never returns
-    a raw dotted [full_key]). *)
-
-val field_sub_group : schema_field -> string option
-(** Optional sub-group identifier inside an Entity Card (e.g. ["credentials"],
-    ["headers"], ["healthcheck"], ["usage-read"], ["capabilities"],
-    ["model_bindings"]). *)
-
-val sub_group_label : lang:Say.lang -> string -> string
-(** Localized display title for an Entity Card sub-group divider. *)
+(** Localized (KO/EN) human-readable leaf label for a Settings property row:
+    the Settings dictionary's word for the key, or else a title-cased leaf key
+    (never a raw dotted [full_key]). *)
 
 (** {1 Atomic Config Patch ([/api/v1/config/patch])} *)
 

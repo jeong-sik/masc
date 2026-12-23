@@ -317,7 +317,7 @@ let test_a_new_keeper_is_put_on_an_order_only () =
          Config_schema_projection.Target_keeper_create
          "runtime.assignments.runtime"
      with
-     | Shared_types.Config_field_kind.Runtime_target { first; rest } ->
+     | Shared_types.Config_field_kind.Enum { first; rest } ->
        Alcotest.(check (list string)) "the orders are offered" [ "main" ] (first :: rest)
      | _ -> Alcotest.fail "the field is not a list of orders");
     let preview order =

@@ -80,7 +80,8 @@ WIZARD="${MASC_WIZARD:-auto}"
 WIZARD_PROVIDER=""
 SHELL_PATH_MODE=auto
 # What is left to do about models once the bundle is committed: `screens` opens
-# setup in the terminal, `connect` connects one service without a screen.
+# setup in the terminal, `connect` connects one service without a screen, and
+# `connected` is said once it has.
 MODEL_STEP=none
 # Whether the config root was already here before this run. This is what makes
 # setup a first-time step rather than one that runs on every install.
@@ -124,7 +125,7 @@ print_install_summary() {
     printf 'Open this workspace or continue setup:\n  '
     print_workspace_command
   else
-    printf 'Next: choose a model and sandbox, then open the Patchbay:\n  '
+    printf 'Next: choose a %ssandbox, then open the Patchbay:\n  ' "$([ "$MODEL_STEP" = connected ] || echo 'model and ')"
     print_workspace_command setup
   fi
   printf '\nSetup guides CLI sign-in or API credentials and sandbox preparation.\n'
@@ -182,8 +183,9 @@ print(", ".join(row["label"] for row in here) or "no login and no key")') || ret
   "$DEST" setup --connect "$service" --base-path "$BASE_PATH" --port "$MASC_PORT" </dev/null || status=$?
   if [ "$status" -eq "$MASC_SETUP_NO_ANSWER" ]; then
     warn "$service is connected and gave no answer yet; Keepers ask it again at their first turn"
-    return 0
+    status=0
   fi
+  [ "$status" -ne 0 ] || MODEL_STEP=connected
   return "$status"
 }
 

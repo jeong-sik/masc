@@ -5491,7 +5491,7 @@ let queue_run_next_target (m : Model.t) =
        | _ -> None) [@warning "-4"])
 
 (* The Markdown area of the loaded page in the wiki card, where
-   [Screen_knowledge.draw_wiki_preview] draws it; [None] when the title band
+   [Knowledge_wiki_view.draw_wiki_preview] draws it; [None] when the title band
    fills the card. *)
 let wiki_page_markdown_rect ~bp (frame : Wiki_card_layout.frame) =
   Wiki_card_layout.page bp ~inline_rail:frame.inline_rail
@@ -7262,7 +7262,7 @@ let memory_right_pane_max_scroll ~bp ~(rect : Rect.t)
         let avail_h = max 1 (bottom - !y) in
         max 0 (Knowledge_store.memory_diff_line_count k - avail_h)
 
-(* The Wiki tab's cards, laid out as [Screen_knowledge.render_wiki] draws
+(* The Wiki tab's cards, laid out as [Knowledge_wiki_view.render_wiki] draws
    them. *)
 let wiki_preview_frame (m : Model.t) =
   Wiki_card_layout.frame ~split_ratio_delta:m.nav.split_ratio_delta

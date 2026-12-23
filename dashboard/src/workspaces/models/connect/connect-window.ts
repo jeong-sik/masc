@@ -11,19 +11,12 @@ import { ConnectPanel, useConnectSession } from './connect-panel'
 import { isFocusLost, outcomeWords, Press } from './connect-parts'
 import { serviceRow } from './connect-session'
 import { closeConnect, connectMissed, connectOpening, dismissMissed, type Opening } from './opening'
-import { ToOrders } from './to-orders'
+import { goToOrder, ToOrders } from './to-orders'
 
 /** The focus goes back to what the window was opened by. Once an account is let in again, the button that asked for that is gone. */
 function focusHome(): void {
   const home = document.querySelector<HTMLElement>('.mdl-head [data-focus-home]')
   if (home && isFocusLost(home)) home.focus({ preventScroll: true })
-}
-
-/** The order that was made. The window can have been opened from further down, and a form for a new order can stand above it. */
-function goToOrder(): void {
-  const card = document.querySelector('.mdl-orders [data-testid="models-order"]')
-  card?.querySelector('button')?.focus({ preventScroll: true })
-  card?.scrollIntoView({ block: 'center' })
 }
 
 function OpenWindow({ service, account }: Opening) {

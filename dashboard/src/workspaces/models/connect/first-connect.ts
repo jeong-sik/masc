@@ -1,11 +1,11 @@
 /** What the Models screen is while nothing is connected: the connect window itself, without a window to open. */
 
-import { useRef } from 'react'
+import { useEffect, useRef } from 'react'
 import { html } from '../../../lib/html'
 import { ShellIcon } from '../../../shell/icons'
 import { say } from '../words'
 import { ConnectPanel, useConnectSession } from './connect-panel'
-import { ToOrders } from './to-orders'
+import { goToOrder, ToOrders } from './to-orders'
 
 function Panel() {
   const session = useConnectSession()
@@ -21,6 +21,13 @@ export function FirstConnect({ canConnect, onBegin, onClose }: {
   /** `null` while there is nothing else to show. */
   readonly onClose: (() => void) | null
 }) {
+  const goesToOrder = useRef(false)
+  // What takes its place has the focus first, as after any other way to close it.
+  useEffect(() => () => { if (goesToOrder.current) queueMicrotask(goToOrder) }, [])
+  const showOrder = onClose && (() => {
+    goesToOrder.current = true
+    onClose()
+  })
   return html`
     <section className="mdl-first-connect" aria-labelledby="mdl-first-title" onClickCapture=${canConnect ? onBegin : undefined}>
       <header className="mdl-card-head">
@@ -32,7 +39,7 @@ export function FirstConnect({ canConnect, onBegin, onClose }: {
         'Claude Code나 Codex 같은 구독, 또는 API 키를 하나 연결하면 Keeper가 답할 수 있습니다.',
         'Connect a subscription such as Claude Code or Codex, or an API key, and your Keepers can answer.',
       )}</p>
-      ${canConnect && html`<${ToOrders.Provider} value=${onClose}><${Panel} /><//>`}
+      ${canConnect && html`<${ToOrders.Provider} value=${showOrder}><${Panel} /><//>`}
     </section>
   `
 }

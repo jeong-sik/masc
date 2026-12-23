@@ -28,4 +28,5 @@ val question_for :
   redact_text:(string -> string) -> tool_name:string -> input:Yojson.Safe.t -> string
 (** The question an operator is asked about a call. It names the call by one
     argument of {!redact_input}, shortened, and [redact_text] is applied before the
-    shortening ({!Keeper_chat_tool_trail.tool_subject}). *)
+    shortening ({!Keeper_chat_tool_trail.tool_subject}). A line end in it shows as
+    [\n], as it does in the printed arguments. *)

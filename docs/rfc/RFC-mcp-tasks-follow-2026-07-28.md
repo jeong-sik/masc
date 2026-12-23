@@ -60,8 +60,9 @@ related: []
 ### D1. 번호표를 줄지는 서버가 정한다
 
 - `server/discover` 가 `capabilities.extensions["io.modelcontextprotocol/tasks"]` 를 알린다. `Seat` 는 `tasks/*` 를 부를 수 없으므로 알리지 않는다.
-- 요청의 `_meta` 에 같은 확장이 있을 때만 번호표를 준다. 없으면 지금처럼 끝난 뒤에 결과를 준다. 번호표가 있어야만 되는 도구는 두지 않는다.
-- `tasks/get`, `tasks/update`, `tasks/cancel` 을 이 확장 없이 부르면 `-32021` 로 답한다. 오류 코드 목록(`Mcp_error_code`)에 `Missing_required_client_capability` 를 더한다.
+- 번호표는 두 조건이 모두 맞을 때만 준다. 요청의 `_meta` 에 같은 확장이 있고, 그 요청이 들어온 문에서 `tasks/get` 을 부를 수 있어야 한다. 아니면 지금처럼 끝난 뒤에 결과를 준다. 번호표가 있어야만 되는 도구는 두지 않는다.
+- 그래서 `Seat`(`/mcp/play`) 호출에는 `_meta` 에 확장이 있어도 번호표를 주지 않는다. 클라이언트는 서버가 알리지 않은 확장도 요청에 붙일 수 있는데, `Seat` 에서는 `tasks/get` 이 막혀 있어(`Method.is_seat_allowed`) 번호표를 받아도 결과를 가져갈 수 없다.
+- `tasks/get`, `tasks/update`, `tasks/cancel` 을 이 확장 없이 부르면 `-32021` 로 답한다. 답의 `data.requiredCapabilities.extensions` 에 필요한 확장을 담는다. 오류 코드 목록(`Mcp_error_code`)에 `Missing_required_client_capability` 를 더한다.
 
 **어떤 호출에 주나.** 호출을 시작하고, 정해진 시간 안에 끝나면 결과를 바로 준다. 넘기면 그때 번호표를 만들어 주고 일은 이어서 한다.
 
@@ -131,6 +132,12 @@ sequenceDiagram
 
 이 규칙 하나로 서버가 죽은 경우와 결과를 쓰지 못한 경우를 모두 끝낸다. 잠금 이름은 `taskId` 라서 다시 쓰이지 않는다. 잠금은 이미 있는 `File_lock_eio` 의 `acquire_liveness_lock` 과 `try_with_liveness_lock` 을 쓴다. 뒤의 것은 다른 프로세스뿐 아니라 같은 프로세스의 다른 fiber 가 잡고 있는 것도 구분한다.
 
+구현할 때 지킬 것:
+
+- `acquire_liveness_lock` 은 잠금 파일을 만들지 않는다. 먼저 `0600` 으로 만들고 잡는다.
+- 이 잠금은 switch 가 끝날 때 풀린다. 그 switch 가 일뿐 아니라 결과 쓰기까지 감싸야 「결과를 쓰고 나서 푼다」가 된다.
+- `try_with_liveness_lock` 은 파일이 없으면 만든다. 조회가 만든 파일도 task 가 끝난 것을 확인한 뒤 지운다.
+
 버린 안: 프로세스마다 잠금 하나. 프로세스가 살아 있으면서 결과를 쓰지 못한 task 를 끝내지 못하고, 이름이 다시 쓰이지 않게 따로 지켜야 한다.
 
 ### D6. 그대로 지키는 것
@@ -150,7 +157,7 @@ HTTP 에는 확인을 하나 더한다. `Mcp-Name` 헤더가 `taskId` 와 같은
 - 상태는 바꾸지 않는다. 일이 끝나면 `completed` 나 `failed` 로 그 결과를 남긴다. 규격은 취소를 부탁으로 보고, 다른 상태로 끝나는 것을 허용한다(MAY).
 - 서버를 정상으로 끌 때 돌던 task 는 지금 `cancelled` 가 된다. 클라이언트가 취소한 것이 아니므로 D5 와 같은 `failed` 로 적는다.
 - 그러면 `cancelled` 로 바꾸는 곳이 없어진다. D3 과 같은 까닭으로 `Mcp_task_store.status` 에서 뺀다. 일을 실제로 멈추게 만들 때 다시 더한다.
-- 취소를 받았다는 사실을 `statusMessage` 에 적지 않는다. 빈 답이 이미 받았다고 알린다. 적으려면 일이 끝나는 순간과 겹칠 수 있는 쓰기가 하나 더 생긴다.
+- 아직 `working` 이면 `statusMessage` 에 「취소를 받았다. 일은 멈추지 않으며 실제 결과를 남긴다」를 적는다. 그래야 `tasks/get` 이 왜 계속 `working` 인지 알 수 있다. 저장소의 `update` 가 잠금 안에서 기록을 다시 읽고 쓰므로 끝난 결과를 덮지 않는다. 그 사이 일이 끝나 `Already_terminal` 이 오면 그대로 빈 답을 준다. 일이 끝나면 이 글은 지운다.
 
 ### D8. 기록은 서버 계정만 읽고, 끝난 것만 지운다
 
@@ -184,7 +191,7 @@ HTTP 에는 확인을 하나 더한다. `Mcp-Name` 헤더가 `taskId` 와 같은
 
 | PR | 내용 | 끝났다고 보는 기준 |
 |---|---|---|
-| 1 | 답의 모양, 오류 코드, `tasks/update`, 취소(D7), 옛 방식 지우기, `Mcp-Name` 확인. 기능은 아직 알리지 않는다 | 옛 이름을 부르면 `-32601`. 지원 표시 없이 부르면 `-32021` |
+| 1 | 답의 모양, 오류 코드, `tasks/update`, 취소(D7), 옛 방식 지우기, `Mcp-Name` 확인. 기능은 아직 알리지 않는다 | 옛 이름을 부르면 `-32601`. 지원 표시 없이 부르면 `-32021`. 취소한 뒤에도 `working` 이면 `statusMessage` 가 있다 |
 | 2 | task 잠금과 `failed` | 일하던 프로세스를 죽이거나 결과 쓰기를 실패시키면 `tasks/get` 이 `failed`. 일하는 중이면 다른 프로세스에서도 `working`. 기록과 잠금 파일의 권한이 `0600` |
 | 3 | 확인 → 실행 → 번호표. `server/discover` 가 기능을 알린다 | 외부 클라이언트로 §5 를 잰다 |
 
@@ -198,7 +205,8 @@ HTTP 에는 확인을 하나 더한다. `Mcp-Name` 헤더가 `taskId` 와 같은
 2. 오래 걸리는 도구를 부른다 → `taskId` → `tasks/get` 에서 `working` 이 두 번 이상 이어진다 → `completed` 와 `result`.
 3. 2의 중간에 연결을 끊고 다시 붙어 같은 `taskId` 로 이어서 조회한다.
 4. 거절하면 도구가 실행되지 않고 `taskId` 도 없다.
-5. 지원한다고 알리지 않은 클라이언트는 언제나 결과를 바로 받는다.
+5. 지원한다고 알리지 않은 클라이언트는 언제나 끝난 뒤에 결과를 받고 `taskId` 는 받지 않는다.
+6. `Seat` 에서 확장을 붙여 오래 걸리는 도구를 부른다 → `taskId` 없이 끝난 뒤에 결과를 받는다.
 
 **완료 조건을 바꿔야 한다.** 이 일의 지금 완료 조건에는 「`input_required` 가 `tasks/get` 에 나타나고 재개 뒤 끝난다」가 있다. D2 와 D3 을 따르면 이 상태는 생기지 않는다. 다음 두 문장으로 바꾸자고 제안한다.
 

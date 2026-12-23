@@ -1,7 +1,7 @@
 /**
  * What each provider takes (`Query.personIntegrations`): how a person
  * connects it and which models they may check an account against. Quotas
- * names providers by it; Account → 제공자 계정 offers connections from it.
+ * names providers by it; Account → 모델 계정 offers connections from it.
  * Both read the same cache entry.
  */
 

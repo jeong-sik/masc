@@ -129,7 +129,7 @@ export const NAV_L2_SEGMENT_COPY = Object.freeze({
   logs: { ko: '활동 로그', en: 'Activity Logs' },
   profile: { ko: '프로필 · 화면', en: 'Profile & UI' },
   pats: { ko: '액세스 토큰', en: 'Access Tokens' },
-  providers: { ko: '제공자 계정', en: 'Provider Accounts' },
+  providers: { ko: '모델 계정', en: 'Model Accounts' },
   slack: { ko: 'Slack', en: 'Slack' },
   members: { ko: '구성원', en: 'Members' },
   'permission-sets': { ko: '권한 묶음', en: 'Permission Sets' },

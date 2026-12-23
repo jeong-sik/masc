@@ -3186,7 +3186,7 @@ let inline_modal_for kind =
         [
           {
             key = "ma_runtime_id";
-            label = Say.make ~ko:"본인 런타임 ID" ~en:"Owned runtime ID";
+            label = Say.make ~ko:"내 모델" ~en:"My model";
             value = "";
             required = true;
             secret = false;
@@ -4090,8 +4090,8 @@ let modal_field_help ~key =
   | "ma_runtime_id" ->
       Some
         (Say.make
-           ~ko:"본인 프로바이더 계정의 runtime_id 입력 또는 [←→]로 순환 선택"
-           ~en:"Owned runtime_id from your provider accounts ([←→] to cycle)")
+           ~ko:"[←→]로 내 계정의 모델을 고르세요"
+           ~en:"Choose a model of your accounts with [←→]")
   | "ma_turn_message" ->
       Some
         (Say.make

@@ -26,6 +26,7 @@ import { authSession } from '../../core/auth'
 import type { ObserverFrame } from '../../core/observer'
 import { fetchRelayQuery } from '../../core/relay-environment'
 import { apiGet, apiMutate, type ApiError } from '../../core/transport'
+import { resolveCopy } from '../../lib/copy'
 import { err, ok, type Result } from '../../lib/result'
 import type { KeyState } from '../provider-credentials/account-facts'
 import { isSignedInAccountMember } from './keeper-access'
@@ -1009,7 +1010,7 @@ export async function fetchPersonalProviderAccountsApi(
   try {
     return ok(decodePersonalProviderAccounts(res.value.providerAccounts))
   } catch (cause) {
-    const message = cause instanceof Error ? cause.message : '개인 제공자 계정 응답 형식이 올바르지 않습니다.'
+    const message = cause instanceof Error ? cause.message : resolveCopy({ ko: '서버가 준 내 계정 목록을 읽을 수 없습니다.', en: 'The list of your accounts could not be read.' })
     return err({
       kind: 'decode',
       status: 200,
@@ -1142,17 +1143,17 @@ export function formatPersonalTurnFailure(
 ): string {
   switch (failure) {
     case 'not_signed_in':
-      return '이 런타임의 공급자 계정이 로그인되어 있지 않습니다. Account → 제공자 계정에서 다시 로그인하세요.'
+      return resolveCopy({ ko: '이 모델의 계정이 로그인되어 있지 않습니다. Account → 모델 계정에서 다시 로그인하세요.', en: 'The account of this model is not signed in. Sign in again in Account → Model accounts.' })
     case 'key_refused':
-      return '공급자가 이 런타임의 API 키를 거부했습니다. Account → 제공자 계정에서 키를 교체하세요.'
+      return resolveCopy({ ko: '서비스가 이 계정의 API 키를 거절했습니다. Account → 모델 계정에서 키를 바꾸세요.', en: 'The service refused the API key of this account. Replace the key in Account → Model accounts.' })
     case 'no_quota':
-      return '이 런타임 계정의 남은 할당량이 없습니다. 할당량이 복구된 뒤 다시 시도하세요.'
+      return resolveCopy({ ko: '이 계정의 사용량을 모두 썼습니다. 사용량이 다시 찬 뒤 시도하세요.', en: 'This account has no usage left. Try again once it is back.' })
     case 'silent':
       return '클라이언트가 제한 시간 안에 턴을 받지 않아 중단되었습니다.'
     case 'not_started':
       return '모델 클라이언트를 시작하지 못했습니다. 잠시 뒤 다시 시도하세요.'
     case 'configuration_refused':
-      return '클라이언트가 이 런타임의 설정을 거부했습니다. 서버 관리자에게 문의하세요.'
+      return resolveCopy({ ko: '클라이언트가 이 모델의 설정을 거절했습니다. 서버 관리자에게 문의하세요.', en: 'The client refused the settings of this model. Ask the administrator of the server.' })
     case 'no_answer':
       return 'Keeper가 응답을 남기지 않고 턴을 종료했습니다. 반복되면 새 대화를 시작하세요.'
     case 'unrecognised':
@@ -1163,11 +1164,11 @@ export function formatPersonalTurnFailure(
 export function formatVendorCopyOutcome(vendorCopy: VendorCopyDeletionState): string {
   switch (vendorCopy) {
     case 'removed':
-      return '대화와 공급자 측 사본을 모두 삭제했습니다.'
+      return resolveCopy({ ko: '대화와 서비스에 있던 사본을 모두 삭제했습니다.', en: 'The conversation and the copy the service kept are deleted.' })
     case 'none':
       return '대화 기록을 삭제했습니다.'
     case 'may_remain':
-      return '로컬 대화 기록은 삭제했지만 공급자 측 사본이 남아 있을 수 있습니다.'
+      return resolveCopy({ ko: '이 서버의 대화 기록은 삭제했지만 서비스에는 사본이 남아 있을 수 있습니다.', en: 'The conversation is deleted here. The service may still keep a copy.' })
   }
 }
 
@@ -1191,21 +1192,21 @@ export function formatPersonalKeeperError(
     case 'message_blank':
       return '비어 있는 메시지는 보낼 수 없습니다.'
     case 'keeper_has_no_runtime':
-      return '이 Keeper에 연결된 런타임이 없습니다. 먼저 개인 런타임을 연결하세요.'
+      return resolveCopy({ ko: '이 Keeper에 연결된 모델이 없습니다. 먼저 모델을 연결하세요.', en: 'This Keeper has no model. Connect one first.' })
     case 'account_call_running':
-      return '이 런타임 계정에서 다른 호출이 진행 중입니다. 완료된 뒤 다시 시도하세요.'
+      return resolveCopy({ ko: '이 계정에서 다른 호출이 진행 중입니다. 끝난 뒤 다시 시도하세요.', en: 'Another call of this account is running. Try again once it is done.' })
     case 'conversation_changed':
       return '대화가 바뀌었습니다. 현재 대화를 확인한 뒤 다시 보내 주세요.'
     case 'conversation_on_other_subscription':
-      return '현재 대화가 다른 공급자 계정에서 시작되었습니다. 새 대화를 시작해 이어가세요.'
+      return resolveCopy({ ko: '현재 대화가 다른 계정에서 시작되었습니다. 새 대화를 시작해 이어가세요.', en: 'This conversation was started on another account. Start a new one to go on.' })
     case 'runtime_reassigned':
-      return '요청 도중 Keeper의 런타임이 변경되었습니다. 다시 시도하세요.'
+      return resolveCopy({ ko: '요청하는 사이에 Keeper의 모델이 바뀌었습니다. 다시 시도하세요.', en: 'The model of the Keeper changed meanwhile. Try again.' })
     case 'runtime_not_supported':
-      return '이 런타임에서는 개인 Keeper 대화를 실행할 수 없습니다. 다른 런타임을 선택하세요.'
+      return resolveCopy({ ko: '이 모델로는 개인 Keeper와 대화할 수 없습니다. 다른 모델을 고르세요.', en: 'A personal Keeper cannot talk on this model. Choose another model.' })
     case 'native_tools_refused':
-      return '멀티 계정 정책상 네이티브 도구가 필요한 이 런타임은 실행할 수 없습니다. 다른 런타임을 선택하세요.'
+      return resolveCopy({ ko: '이 모델은 클라이언트에 든 도구가 있어야 해서 개인 계정으로는 쓸 수 없습니다. 다른 모델을 고르세요.', en: 'This model needs the tools built into its client, which a personal account cannot use. Choose another model.' })
     case 'account_runtime_invalid':
-      return `런타임 설정이 유효하지 않습니다: ${error.message}`
+      return resolveCopy({ ko: `이 모델을 부를 수 없습니다: ${error.message}`, en: `This model cannot be called: ${error.message}` })
     case 'turn_refused':
       return `턴 실행이 거부되었습니다: ${error.message}`
     case 'deletion_refused':
@@ -1215,23 +1216,23 @@ export function formatPersonalKeeperError(
     case 'unknown_conversation':
       return '해당 대화를 찾을 수 없습니다. 이미 삭제되었을 수 있습니다.'
     case 'unknown_account':
-      return '런타임에 연결된 공급자 계정을 찾을 수 없습니다. Account → 제공자 계정을 확인하세요.'
+      return resolveCopy({ ko: '이 모델의 계정을 찾을 수 없습니다. Account → 모델 계정을 확인하세요.', en: 'The account of this model was not found. See Account → Model accounts.' })
     case 'not_signed_in':
-      return '이 런타임의 공급자 계정이 로그인되어 있지 않습니다. Account → 제공자 계정에서 연결하세요.'
+      return resolveCopy({ ko: '이 모델의 계정이 로그인되어 있지 않습니다. Account → 모델 계정에서 연결하세요.', en: 'The account of this model is not signed in. Connect it in Account → Model accounts.' })
     case 'key_missing':
-      return '이 런타임의 API 키가 서버에 없습니다. Account → 제공자 계정에서 키를 등록하세요.'
+      return resolveCopy({ ko: '이 계정의 API 키가 서버에 없습니다. Account → 모델 계정에서 키를 등록하세요.', en: 'The server has no API key of this account. Add the key in Account → Model accounts.' })
     case 'key_unreadable':
-      return '서버가 이 런타임의 API 키를 읽을 수 없습니다. Account → 제공자 계정에서 키를 교체하세요.'
+      return resolveCopy({ ko: '서버가 이 계정의 API 키를 읽을 수 없습니다. Account → 모델 계정에서 키를 바꾸세요.', en: 'The server cannot read the API key of this account. Replace the key in Account → Model accounts.' })
     case 'key_refused':
-      return '공급자가 이 런타임의 API 키를 거부했습니다. Account → 제공자 계정에서 키를 교체하세요.'
+      return resolveCopy({ ko: '서비스가 이 계정의 API 키를 거절했습니다. Account → 모델 계정에서 키를 바꾸세요.', en: 'The service refused the API key of this account. Replace the key in Account → Model accounts.' })
     case 'no_quota':
-      return '이 런타임 계정의 남은 할당량이 없습니다.'
+      return resolveCopy({ ko: '이 계정의 사용량을 모두 썼습니다.', en: 'This account has no usage left.' })
     case 'silent':
       return '클라이언트가 제한 시간 안에 턴을 받지 않아 중단되었습니다.'
     case 'not_started':
       return '클라이언트를 시작하지 못했습니다. 잠시 뒤 다시 시도하세요.'
     case 'configuration_refused':
-      return '클라이언트가 이 런타임의 설정을 거부했습니다.'
+      return resolveCopy({ ko: '클라이언트가 이 모델의 설정을 거절했습니다.', en: 'The client refused the settings of this model.' })
     case 'no_answer':
       return 'Keeper가 답을 남기지 않고 종료했습니다. 계속 반복되면 새 대화를 시작하세요.'
     case 'answer_unrecorded':

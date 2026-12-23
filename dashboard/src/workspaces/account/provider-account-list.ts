@@ -1,8 +1,7 @@
 /**
  * The person's connected provider accounts, one row each, for one decision:
  * which account to sign in to again or to remove. A login account signs in
- * again (Re-auth); a key account is removed and connected anew, so it has no
- * Re-auth. A row names the account by its provider and how it connects, with
+ * again; a key account is removed and connected anew. A row names the account by its provider and how it connects, with
  * its number when another account shares both, and says what stopped on it
  * when something did (lib/auth_preview.ml,
  * `provider_accounts`). The list carries no check result, so a row with
@@ -10,6 +9,7 @@
  */
 
 import './account-ux.css'
+import { resolveCopy } from '../../lib/copy'
 import { html } from '../../lib/html'
 import { useState, type ReactElement, type SyntheticEvent } from 'react'
 import {
@@ -52,35 +52,35 @@ function accountTrouble(acc: MultiAccountProviderAccount): AccountTrouble | null
 function removalWords(stop: RemovalStop): string {
   switch (stop) {
     case 'start_given_up':
-      return '제거가 중간에 중단되었습니다.'
+      return resolveCopy({ ko: '제거가 중간에 중단되었습니다.', en: 'The removal stopped halfway.' })
     case 'key_not_removed':
-      return '키가 남아 있어 제거가 완료되지 않았습니다.'
+      return resolveCopy({ ko: '키가 남아 있어 제거가 완료되지 않았습니다.', en: 'The removal is not done: the key is still there.' })
     case 'home_not_removed':
-      return '계정 파일이 남아 있어 제거가 완료되지 않았습니다.'
+      return resolveCopy({ ko: '계정 파일이 남아 있어 제거가 완료되지 않았습니다.', en: 'The removal is not done: files of the account are still there.' })
     case 'unrecognised':
-      return '제거가 완료되지 않았습니다.'
+      return resolveCopy({ ko: '제거가 완료되지 않았습니다.', en: 'The removal is not done.' })
   }
 }
 
 function replacementWords(stop: ReplacementStop): string {
   switch (stop) {
     case 'start_given_up':
-      return '키 교체가 중간에 중단되었습니다.'
+      return resolveCopy({ ko: '키 교체가 중간에 중단되었습니다.', en: 'Replacing the key stopped halfway.' })
     case 'unrecognised':
-      return '키 교체가 완료되지 않았습니다.'
+      return resolveCopy({ ko: '키 교체가 완료되지 않았습니다.', en: 'Replacing the key is not done.' })
   }
 }
 
 function keyWords(key: KeyTrouble): string {
   switch (key) {
     case 'key_missing':
-      return '키 파일이 없습니다.'
+      return resolveCopy({ ko: '키 파일이 없습니다.', en: 'The key file is missing.' })
     case 'key_unreadable':
-      return '키 파일을 읽을 수 없습니다.'
+      return resolveCopy({ ko: '키 파일을 읽을 수 없습니다.', en: 'The key file cannot be read.' })
     case 'not_looked_at':
-      return '키 파일을 확인하지 못했습니다.'
+      return resolveCopy({ ko: '키 파일을 확인하지 못했습니다.', en: 'The key file was not checked.' })
     case 'unrecognised':
-      return '키 상태를 알 수 없습니다.'
+      return resolveCopy({ ko: '키 상태를 알 수 없습니다.', en: 'The state of the key is not known.' })
   }
 }
 
@@ -98,9 +98,9 @@ function troubleWords(trouble: AccountTrouble): string {
 function kindWord(kind: AccountKind): string {
   switch (kind) {
     case 'login':
-      return '로그인'
+      return resolveCopy({ ko: '로그인', en: 'Sign-in' })
     case 'key':
-      return 'API 키'
+      return resolveCopy({ ko: 'API 키', en: 'API key' })
   }
 }
 
@@ -133,7 +133,7 @@ function shownNumber(number: AccountNumber | undefined): number | null {
     its number when another account shares its provider and kind. */
 export function accountPhrase(name: string, number: AccountNumber | undefined): string {
   const shown = shownNumber(number)
-  return shown === null ? `${name} 계정` : `${name} ${accountNumberWord(shown)}`
+  return shown === null ? resolveCopy({ ko: `${name} 계정`, en: `${name} account` }) : `${name} ${accountNumberWord(shown)}`
 }
 
 /** The model the server lists first for checking an account of the provider. */
@@ -212,13 +212,13 @@ export function ProviderAccountList({ accounts, integrations, cursorRef = null, 
                   type="button"
                   className="btn-ghost"
                   onClick=${() => setChecking({ ref, model: listedModel(pid, integrations) ?? '' })}
-                >검증</button>
+                >${resolveCopy({ ko: '검증', en: 'Check' })}</button>
               `}
               ${acc.kind === 'login' && html`
-                <button type="button" className="btn-ghost" onClick=${() => onLogin(pid)}>Re-auth</button>
+                <button type="button" className="btn-ghost" onClick=${() => onLogin(pid)}>${resolveCopy({ ko: '다시 로그인', en: 'Sign in again' })}</button>
               `}
               ${acc.kind !== 'login' && html`
-                <button type="button" className="btn-ghost ap-provider-row-remove" onClick=${() => onRemove(ref, pid)}>제거</button>
+                <button type="button" className="btn-ghost ap-provider-row-remove" onClick=${() => onRemove(ref, pid)}>${resolveCopy({ ko: '제거', en: 'Remove' })}</button>
               `}
             </div>
             ${draft !== null && html`

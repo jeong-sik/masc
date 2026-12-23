@@ -632,12 +632,12 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
     await waitFor(() => {
       expect(view.container.querySelector('[data-conversation-id="conv-bad-3"]')).toBeNull()
     })
-    expect(shellToasts.value.some((t) => t.message.includes('공급자 측 사본'))).toBe(true)
+    expect(shellToasts.value.some((t) => t.message.includes('서비스에는 사본'))).toBe(true)
 
     // 7. Create a new personal keeper with initial runtime
     fireEvent.click(view.getByTestId('ma-create-keeper-btn'))
     fireEvent.input(view.getByLabelText('개인 Keeper 이름'), { target: { value: 'worker-bot' } })
-    const modalRtSelect = view.getByLabelText('초기 연결 런타임') as HTMLSelectElement
+    const modalRtSelect = view.getByLabelText('처음에 쓸 모델') as HTMLSelectElement
     modalRtSelect.value = 'rt-claude-sonnet'
     fireEvent(modalRtSelect, new Event('change', { bubbles: true }))
     fireEvent.click(view.getByTestId('ma-create-keeper-submit'))
@@ -1571,7 +1571,7 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
     // Create keeper succeeds, optional initial assign fails -> exactly 1 non-contradictory toast
     fireEvent.click(view.getByTestId('ma-create-keeper-btn'))
     fireEvent.input(view.getByLabelText('개인 Keeper 이름'), { target: { value: 'fresh-bot' } })
-    const modalRtSelect = view.getByLabelText('초기 연결 런타임') as HTMLSelectElement
+    const modalRtSelect = view.getByLabelText('처음에 쓸 모델') as HTMLSelectElement
     modalRtSelect.value = 'rt-claude-sonnet'
     fireEvent(modalRtSelect, new Event('change', { bubbles: true }))
     fireEvent.click(view.getByTestId('ma-create-keeper-submit'))
@@ -1580,7 +1580,7 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
       expect(shellToasts.value).toHaveLength(1)
     })
     expect(shellToasts.value[0]?.tone).toBe('info')
-    expect(shellToasts.value[0]?.message).toContain('런타임 연결에 실패했습니다')
+    expect(shellToasts.value[0]?.message).toContain('모델을 연결하지 못했습니다')
   })
 
   it('blocks uppercase and reserved root store keeper names in the create modal with zero POST calls', async () => {

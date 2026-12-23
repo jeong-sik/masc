@@ -18,12 +18,50 @@ type question =
   ; binding : Schema.binding
   }
 
-(* Only the messages: a path names a place in runtime.toml, where this step has
-   none. *)
-let refused messages = Refused (String.concat "; " messages)
+(* A load tells the operator which key of runtime.toml to change. A person has
+   no such file: what they can change is the model and how hard it thinks. *)
+let thinking_refused service model =
+  Printf.sprintf
+    "%s cannot be asked to think this way with %S. Choose another effort, or leave it to the \
+     service."
+    (Runtime_service.name service)
+    model
+;;
 
-(* What a load says of the step. The template stands for the account, since the
-   id of an account does not say which service it is of. *)
+let words_of_fault (step : Schema.order_step) (fault : Runtime_config_error.step_fault) =
+  match fault with
+  | Unknown_service ->
+    Printf.sprintf "This server does not know the service %s." (Runtime_service.name step.service)
+  | Unknown_window ->
+    Printf.sprintf
+      "This server does not know how much %S can read at once, so it cannot call it. Choose \
+       another model."
+      step.model
+  | Effort_not_taken [] ->
+    Printf.sprintf "%S takes no reasoning effort. Leave the effort to the service." step.model
+  | Effort_not_taken (_ :: _ as takes) ->
+    Printf.sprintf
+      "%S does not take this reasoning effort. It takes %s."
+      step.model
+      (String.concat ", " (List.map Llm_provider.Reasoning_effort.to_string takes))
+  | Window_below_client_floor { window; floor } ->
+    Printf.sprintf
+      "%S can read %d tokens at once on this server, and %s needs %d or more. Choose another model."
+      step.model
+      window
+      (Runtime_service.name step.service)
+      floor
+  | Request_refused (_ : string) -> thinking_refused step.service step.model
+  | Unfit
+      ( Answer_form_unstated (_ : string list)
+      | Service_does_no_jobs
+      | Cannot_judge (_ : string)
+      | Reads_no_images
+      | Makes_no_images ) -> Printf.sprintf "%S does not do this work." step.model
+;;
+
+(* What a load would refuse of the step. The template stands for the account,
+   since the id of an account does not say which service it is of. *)
 let judged config template binding spec step =
   let* call =
     Runtime_config_validation.call_of_binding
@@ -35,16 +73,7 @@ let judged config template binding spec step =
   in
   match Runtime_order_admission.faults_at_account config template call step with
   | [] -> Ok ()
-  | _ :: _ as faults ->
-    let message fault =
-      (* The order only names the place of the step, and an account has none. *)
-      let ({ message; path = _ } : Runtime_toml.parse_error) =
-        Runtime_config_error.error_of_order_refusal
-          (Step_refused { place = Order ""; index = 0; step; fault })
-      in
-      message
-    in
-    Error (refused (List.map message faults))
+  | _ :: _ as faults -> Error (Refused (String.concat " " (List.map (words_of_fault step) faults)))
 ;;
 
 let question
@@ -65,9 +94,10 @@ let question
         ~model
         ~effort
         ~thinking
-      |> Result.map_error (fun errors ->
-        refused
-          (List.map (fun ({ message; path = _ } : Runtime_toml_base.parse_error) -> message) errors))
+      (* A person states no other value of a step, so all this can refuse is how
+         the model is asked to think. *)
+      |> Result.map_error (fun (_ : Runtime_toml_base.parse_error list) ->
+        Refused (thinking_refused service model))
     in
     let* () =
       judged

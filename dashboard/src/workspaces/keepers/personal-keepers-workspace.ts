@@ -14,6 +14,7 @@
 
 import { KeeperDetailTabs } from './keeper-detail-tabs'
 import { useKeeperCreateFocus } from './use-keeper-create-focus'
+import { currentUiLang, resolveCopy } from '../../lib/copy'
 import { html } from '../../lib/html'
 import { focusNavigationControl, isDismissEscape, isEditableTarget, isImeComposing } from '../../lib/keyboard'
 import { useShortcutSearchTarget } from '../../lib/shortcut-search'
@@ -269,9 +270,11 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
 
   const runtimes = providerData?.runtimes ?? []
   const integrationsObs = resourceCache.observe<MultiAccountIntegrationsResponse>(INTEGRATIONS_KEY).value
+  // The names in the list are in the language of the screen.
+  const lang = currentUiLang()
   const runtimeView = useMemo(
     () => runtimeList(providerData, integrationsObs.kind === 'value' ? integrationsObs.data.integrations ?? [] : null),
-    [providerData, integrationsObs],
+    [providerData, integrationsObs, lang],
   )
   const runtimeById = useMemo(() => {
     const map = new Map<string, PersonalRuntimeOption>()
@@ -426,10 +429,12 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
       ),
     )
     setAssignErrorState(null)
+    const held = heldRuntime(res.value.runtime_id, runtimeView)
+    const name = held.kind === 'offered' ? held.label : res.value.runtime_id
     pushShellToast(
       res.value.record === 'existing'
-        ? `${res.value.keeper_id}는 이미 ${res.value.runtime_id}에 연결되어 있습니다.`
-        : `${res.value.keeper_id}에 런타임 ${res.value.runtime_id}을(를) 연결했습니다.`,
+        ? resolveCopy({ ko: `${res.value.keeper_id}의 모델은 이미 ${name}입니다.`, en: `${res.value.keeper_id} is already on ${name}.` })
+        : resolveCopy({ ko: `${res.value.keeper_id}의 모델을 ${name}(으)로 바꿨습니다.`, en: `${res.value.keeper_id} is now on ${name}.` }),
       'success',
     )
   }
@@ -547,7 +552,7 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
     <div className="kp-ma-runtime-bar" data-testid=${`${testIdPrefix}-runtime-bar`}>
       <select
         className="kp-input kp-ma-runtime-select"
-        aria-label="개인 Keeper 런타임 선택"
+        aria-label=${resolveCopy({ ko: '개인 Keeper의 모델', en: 'Model of the personal Keeper' })}
         data-testid=${`${testIdPrefix}-runtime-select`}
         disabled=${assignBusy || runtimeView.menu.kind === 'empty'}
         value=${selectedRuntimeDraft}
@@ -573,7 +578,7 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
       >
         ${assignBusy
           ? html`<${InlineSpinner} size="xs" /> 연결 중…`
-          : keeper.runtime_id ? '런타임 변경' : '런타임 연결'}
+          : keeper.runtime_id ? resolveCopy({ ko: '모델 바꾸기', en: 'Change model' }) : resolveCopy({ ko: '모델 연결', en: 'Connect model' })}
       </button>
       ${menu.connect && html`
         <button
@@ -581,7 +586,7 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
           className="btn-ghost"
           onClick=${() => props.onNavigate(ROUTE.accountProviders)}
         >
-          Account → 제공자 계정에서 계정 연결
+          ${resolveCopy({ ko: 'Account → 모델 계정에서 계정 연결', en: 'Connect an account in Account → Model accounts' })}
         </button>
       `}
       ${held.reason !== null && html`
@@ -674,7 +679,7 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
               <span className="kp-pill" data-tone="info">${session.role}</span>
             </div>
 
-            ${search('개인 Keeper, 런타임 검색…')}
+            ${search(resolveCopy({ ko: '개인 Keeper, 모델 검색…', en: 'Search Keepers and models…' }))}
             ${matchCount}
           `}
         </div>
@@ -774,7 +779,7 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
                 `}
                 ${providerError && html`
                   <div className="ap-error" role="alert" data-testid="ma-provider-accounts-error">
-                    개인 런타임 목록 조회 실패: ${providerError}
+                    ${resolveCopy({ ko: `내 모델 목록을 읽지 못했습니다: ${providerError}`, en: `Your models could not be read: ${providerError}` })}
                   </div>
                 `}
 
@@ -797,19 +802,19 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
 
                 ${activeTab === 'config' && html`
                   <div className="kp-scroll-pane" data-keeper-tab="config">
-                    <section className="kp-card" aria-label="개인 Keeper 런타임 연결">
+                    <section className="kp-card" aria-label=${resolveCopy({ ko: '개인 Keeper의 모델 연결', en: 'Model of the personal Keeper' })}>
                       <div className="kp-card-head">
-                        <h3>Personal Runtime Assignment</h3>
+                        <h3>${resolveCopy({ ko: '이 Keeper의 모델', en: 'Model of this Keeper' })}</h3>
                         <button
                           type="button"
                           className="btn-ghost"
                           onClick=${() => props.onNavigate(ROUTE.accountProviders)}
                         >
-                          Account → 제공자 계정 →
+                          ${resolveCopy({ ko: 'Account → 모델 계정 →', en: 'Account → Model accounts →' })}
                         </button>
                       </div>
                       <p className="kp-roster-sub kp-wrap-text">
-                        개인 Keeper는 본인 소유의 런타임(<code>/api/v1/auth/provider-accounts</code>)을 연결해 실행합니다.
+                        ${resolveCopy({ ko: '개인 Keeper는 내가 연결한 계정의 모델로 답합니다.', en: 'A personal Keeper answers with a model of an account you connected.' })}
                       </p>
                       ${renderRuntimeAssignmentSection(activeKeeper, 'ma-config')}
                     </section>
@@ -865,7 +870,7 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
                       <p className="kp-roster-sub kp-wrap-text">
                         Keeper TOML 설정 스키마 CAS, 쓰기 전용 시크릿 환경변수(<code>/api/v1/keepers/:k/secrets</code>),
                         OAuth 연결 도구(<code>/api/v1/keepers/oauth/attached-tools</code>)는 Operator Fleet Keeper에서 관리합니다.
-                        개인 모델 자격 증명은 <strong>Account → 제공자 계정</strong>에서 관리하세요.
+                        ${resolveCopy({ ko: '내 구독과 API 키는 Account → 모델 계정에서 관리하세요.', en: 'Your subscriptions and API keys are in Account → Model accounts.' })}
                       </p>
                       <div className="kp-lifecycle-bar">
                         <button
@@ -1126,7 +1131,10 @@ function CreatePersonalKeeperModal(props: CreatePersonalKeeperModalProps) {
     setBusy(false)
     if (assignFailureMessage !== null) {
       pushShellToast(
-        `개인 Keeper "${madeRes.value.keeper_id}"를 생성했지만 런타임 연결에 실패했습니다: ${assignFailureMessage}`,
+        resolveCopy({
+          ko: `개인 Keeper "${madeRes.value.keeper_id}"를 만들었지만 모델을 연결하지 못했습니다: ${assignFailureMessage}`,
+          en: `The personal Keeper "${madeRes.value.keeper_id}" was made, but no model was connected: ${assignFailureMessage}`,
+        }),
         'info',
       )
     } else {
@@ -1182,10 +1190,10 @@ function CreatePersonalKeeperModal(props: CreatePersonalKeeperModalProps) {
           </label>
 
           <label className="kp-kv-box">
-            <span className="kp-kv-k">초기 연결 런타임 (선택)</span>
+            <span className="kp-kv-k">${resolveCopy({ ko: '처음에 쓸 모델 (선택)', en: 'First model (optional)' })}</span>
             <select
               className="kp-input"
-              aria-label="초기 연결 런타임"
+              aria-label=${resolveCopy({ ko: '처음에 쓸 모델', en: 'First model' })}
               disabled=${busy || props.menu.kind === 'empty'}
               value=${runtimeId}
               onChange=${(e: SyntheticEvent) => setRuntimeId((e.currentTarget as HTMLSelectElement).value)}
@@ -1198,11 +1206,11 @@ function CreatePersonalKeeperModal(props: CreatePersonalKeeperModalProps) {
           </label>
 
           ${props.menu.kind === 'empty' && !menu.connect && html`
-            <div className="kp-notice" data-tone="info" role="note">${menu.placeholder}. 런타임은 만든 뒤에 연결합니다.</div>
+            <div className="kp-notice" data-tone="info" role="note">${menu.placeholder}. ${resolveCopy({ ko: '모델은 만든 뒤에 연결합니다.', en: 'Connect a model after making the Keeper.' })}</div>
           `}
           ${menu.connect && html`
             <div className="kp-notice" data-tone="info" role="note">
-              ${menu.placeholder}. 만든 뒤 <strong>Account → 제공자 계정</strong>에서 계정을 연결하고 검증합니다.
+              ${menu.placeholder}. ${resolveCopy({ ko: '만든 뒤 Account → 모델 계정에서 계정을 연결하고 검증하세요.', en: 'After making the Keeper, connect and check an account in Account → Model accounts.' })}
               <button
                 type="button"
                 className="btn-ghost"
@@ -1211,7 +1219,7 @@ function CreatePersonalKeeperModal(props: CreatePersonalKeeperModalProps) {
                   props.onNavigate(ROUTE.accountProviders)
                 }}
               >
-                Account → 제공자 계정 이동
+                ${resolveCopy({ ko: 'Account → 모델 계정으로 가기', en: 'Go to Account → Model accounts' })}
               </button>
             </div>
           `}

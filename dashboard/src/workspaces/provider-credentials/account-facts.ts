@@ -1,10 +1,11 @@
 /**
  * What GET /api/v1/auth/provider-accounts says of one account, read the same
- * way by the two screens that show it: Account → 제공자 계정 lists the
- * accounts, and the personal Keeper runtime select names the runtimes on
- * them. Both read a key code and number an account here, so one account reads
+ * way by the two screens that show it: Account → 모델 계정 lists the
+ * accounts, and the personal Keeper's model select names the models on them. Both read a key code and number an account here, so one account reads
  * the same on both.
  */
+
+import { resolveCopy } from '../../lib/copy'
 
 /** The codes lib/auth_preview.ml `key_code` writes for the key of a key account. */
 const KEY_STATES = ['readable', 'key_missing', 'key_unreadable', 'not_looked_at'] as const
@@ -46,5 +47,5 @@ export function accountNumbers(accounts: readonly AccountPlace[]): ReadonlyMap<s
 }
 
 export function accountNumberWord(number: number): string {
-  return `${number}번 계정`
+  return resolveCopy({ ko: `${number}번 계정`, en: `account ${number}` })
 }

@@ -2120,16 +2120,16 @@ let submit_inline_modal ~now (m : Model.t) =
               else (
                 match Account_store.begin_verification
                         ~provider_account_id ~integration_id ~model m.account with
-                | None -> set_modal_error "The provider account changed or is unavailable"
+                | None -> set_modal_error "The account changed or is unavailable"
                 | Some (request, account) ->
                     ( close_with_inflight_toast
                         ~msg:
                           (Say.make
                              ~ko:
-                               (Printf.sprintf "프로바이더 검증 요청 중 (%s · %s)..."
+                               (Printf.sprintf "계정 검증 요청 중 (%s · %s)..."
                                   provider_account_id model)
                              ~en:
-                               (Printf.sprintf "Verifying provider account (%s · %s)..."
+                               (Printf.sprintf "Checking account (%s · %s)..."
                                   provider_account_id model))
                         { m with account }
                     , [
@@ -2166,10 +2166,10 @@ let submit_inline_modal ~now (m : Model.t) =
                       ~msg:
                         (Say.make
                            ~ko:
-                             (Printf.sprintf "런타임 배정 중: %s -> %s" keeper_id
+                             (Printf.sprintf "모델 연결 중: %s -> %s" keeper_id
                                 runtime_id)
                            ~en:
-                             (Printf.sprintf "Assigning runtime: %s -> %s"
+                             (Printf.sprintf "Connecting model: %s -> %s"
                                 keeper_id runtime_id))
                       m
                   , [

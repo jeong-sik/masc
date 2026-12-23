@@ -1263,8 +1263,8 @@ let dispatch_account_overlay_key ~now (m : Model.t)
                        , [] )
                    | None ->
                        ( Model.with_toast ~now ~level:Model.Toast_warning
-                           (Say.make ~ko:"선택된 프로바이더 계정이 없습니다"
-                              ~en:"No provider account selected")
+                           (Say.make ~ko:"선택한 계정이 없습니다"
+                              ~en:"No account selected")
                            m
                        , [] ))))
     | Keymap.Input.Char "d" when is_printable_key norm -> (
@@ -1285,13 +1285,13 @@ let dispatch_account_overlay_key ~now (m : Model.t)
                        ( Model.with_toast ~now ~level:Model.Toast_warning
                            (Say.make
                               ~ko:"API 키 계정만 삭제할 수 있습니다"
-                              ~en:"Only API-key provider accounts can be removed here")
+                              ~en:"Only API-key accounts can be removed here")
                            m
                        , [] )
                    | None ->
                        ( Model.with_toast ~now ~level:Model.Toast_warning
-                           (Say.make ~ko:"선택된 프로바이더 계정이 없습니다"
-                              ~en:"No provider account selected")
+                           (Say.make ~ko:"선택한 계정이 없습니다"
+                              ~en:"No account selected")
                            m
                        , [] ))))
     | Keymap.Input.Char "v" when is_printable_key norm ->
@@ -1307,8 +1307,8 @@ let dispatch_account_overlay_key ~now (m : Model.t)
                         { provider_account_id; integration_id })
                | None ->
                    ( Model.with_toast ~now ~level:Model.Toast_warning
-                       (Say.make ~ko:"검증할 프로바이더 계정을 선택하세요"
-                          ~en:"Select a provider account to verify")
+                       (Say.make ~ko:"검증할 계정을 선택하세요"
+                          ~en:"Select an account to check")
                        m
                    , [] )))
     | Keymap.Input.Char "e" when is_printable_key norm ->
@@ -2281,11 +2281,11 @@ let dispatch_ma_personal_keepers_key ~now (m : Model.t)
                     (Say.make
                        ~ko:
                          (Printf.sprintf
-                            "%s에 배정된 런타임이 없습니다 ([a] 배정)"
+                            "%s에 연결된 모델이 없습니다 ([a] 연결)"
                             keeper_id)
                        ~en:
                          (Printf.sprintf
-                            "No runtime assigned to %s (press [a] to assign)"
+                            "%s has no model (press [a] to connect one)"
                             keeper_id))
                     m
                 , [] )
@@ -2350,11 +2350,11 @@ let dispatch_ma_personal_keepers_key ~now (m : Model.t)
                     (Say.make
                        ~ko:
                          (Printf.sprintf
-                            "%s에 배정된 런타임이 없습니다 ([a] 배정)"
+                            "%s에 연결된 모델이 없습니다 ([a] 연결)"
                             keeper_id)
                        ~en:
                          (Printf.sprintf
-                            "No runtime assigned to %s (press [a] to assign)"
+                            "%s has no model (press [a] to connect one)"
                             keeper_id))
                     m
                 , [] )

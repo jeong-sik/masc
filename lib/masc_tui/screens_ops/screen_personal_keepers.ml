@@ -198,7 +198,7 @@ let render_left_pane ~model ~cache ~(rect : Rect.t) ~(theme : Theme.t) grid =
     if line_ok () then next_line ();
     if line_ok () then begin
       let hdr =
-        Say.resolve lang (Say.make ~ko:"보유 런타임" ~en:"Owned Runtimes")
+        Say.resolve lang (Say.make ~ko:"내 모델" ~en:"My Models")
       in
       Card.draw_hairline ~pad_x ~label:hdr ~focused:false ~bg grid ~rect:inner
         ~y:!y ~theme;
@@ -221,20 +221,21 @@ let render_left_pane ~model ~cache ~(rect : Rect.t) ~(theme : Theme.t) grid =
               | Observed.Loading _ ->
                   ignore
                     (put_clipped grid ~clip ~x:cx ~y:!y ~style:whisper_st
-                       (tr ~lang ~ko:"런타임 불러오는 중..."
-                          ~en:"Runtimes: loading..."));
+                       (tr ~lang ~ko:"내 모델을 읽는 중..."
+                          ~en:"Reading your models..."));
                   next_line ()
               | Observed.Failed { reason; _ } ->
                   ignore
                     (put_clipped grid ~clip ~x:cx ~y:!y ~style:warn_st
-                       (tr ~lang ~ko:"런타임 조회 오류: " ~en:"Runtimes error: "
+                       (tr ~lang ~ko:"내 모델을 읽지 못했습니다: "
+                          ~en:"Your models could not be read: "
                         ^ scrub_single reason));
                   next_line ()
               | Observed.Value _ | Observed.Absent | Observed.Unreported ->
                   ignore
                     (put_clipped grid ~clip ~x:cx ~y:!y ~style:whisper_st
                        (Say.resolve lang
-                          (Say.make ~ko:"없음 — [@] 계정에서 프로바이더를 연결하세요"
+                          (Say.make ~ko:"없음 — [@] 계정에서 계정을 연결하세요"
                              ~en:"None connected — press [@] Account to connect")));
                   next_line ())
           | _ :: _ as xs ->
@@ -271,7 +272,7 @@ let render_left_pane ~model ~cache ~(rect : Rect.t) ~(theme : Theme.t) grid =
       let fclip = Rect.make ~x:cx ~y:fy ~w:cw ~h:1 in
       let bar =
         Say.resolve lang
-          (Say.make ~ko:"[n] 키퍼 생성  [a] 런타임 배정  [r] 새로고침"
+          (Say.make ~ko:"[n] 키퍼 생성  [a] 모델 연결  [r] 새로고침"
              ~en:"[n] Create  [a] Assign  [r] Refresh")
       in
       ignore (put_clipped grid ~clip:fclip ~x:cx ~y:fy ~style:acc_st bar)
@@ -454,16 +455,16 @@ let render_right_pane ~model ~cache ~(rect : Rect.t) ~(theme : Theme.t) grid =
             | Some rt -> rt
             | None ->
                 Say.resolve lang
-                  (Say.make ~ko:"미배정 ([a]로 런타임 배정)"
-                     ~en:"unassigned (press [a] to assign runtime)")
+                  (Say.make ~ko:"없음 ([a]로 모델 연결)"
+                     ~en:"none (press [a] to connect a model)")
           in
           ignore
             (put_clipped grid ~clip ~x:cx ~y:!y ~style:anchor_st
                (tr ~lang
                   ~ko:
-                    (Printf.sprintf "키퍼: %s   런타임: %s" k.keeper_id rt_desc)
+                    (Printf.sprintf "키퍼: %s   모델: %s" k.keeper_id rt_desc)
                   ~en:
-                    (Printf.sprintf "Keeper: %s   Runtime: %s" k.keeper_id rt_desc)));
+                    (Printf.sprintf "Keeper: %s   Model: %s" k.keeper_id rt_desc)));
           next_line ()
         end;
         (* 2-step delete confirmation banner *)

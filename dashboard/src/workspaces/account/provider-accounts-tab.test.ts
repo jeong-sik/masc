@@ -64,7 +64,7 @@ async function runCheck(root: HTMLElement): Promise<void> {
   buttonNamed(root, '검증하기')!.click()
 }
 
-describe('Account → 제공자 계정 (ProviderAccountsTab)', () => {
+describe('Account → 모델 계정 (ProviderAccountsTab)', () => {
   let container: HTMLDivElement
   let originalFetch: typeof globalThis.fetch
 
@@ -161,7 +161,7 @@ describe('Account → 제공자 계정 (ProviderAccountsTab)', () => {
     // The tab is the list itself: no disclosure to open first.
     await vi.waitFor(() => {
       expect(container.querySelector('[data-testid="personal-provider-accounts-section"]')?.textContent)
-        .toContain('내 제공자 계정 (1)')
+        .toContain('내 모델 계정 (1)')
     }, { timeout: 3000 })
     expect(container.textContent).not.toContain('pa-codex-01')
 
@@ -282,14 +282,14 @@ describe('Account → 제공자 계정 (ProviderAccountsTab)', () => {
     }) as typeof fetch
 
     render(html`<${ProviderAccountsTab} />`, { container })
-    await vi.waitFor(() => expect(buttonNamed(container, 'Re-auth')).toBeDefined())
+    await vi.waitFor(() => expect(buttonNamed(container, '다시 로그인')).toBeDefined())
 
     // A worker never hits admin-only setup/inventory or runtime/config/raw
     expect(seenUrls.some((u) => u.includes('/api/v1/setup/inventory'))).toBe(false)
     expect(seenUrls.some((u) => u.includes('/api/v1/runtime/config/raw'))).toBe(false)
 
     // A worker CAN start own-provider OAuth via Manage_own_provider (server_login_http.ml:592)
-    buttonNamed(container, 'Re-auth')!.click()
+    buttonNamed(container, '다시 로그인')!.click()
     await vi.waitFor(() => {
       expect(container.querySelector('[data-testid="setup-login-panel"]')?.textContent).toContain('worker-login-1')
     })
@@ -315,7 +315,7 @@ describe('Account → 제공자 계정 (ProviderAccountsTab)', () => {
     render(html`<${AccountWorkspace} subroute="providers" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi(30)
     expect(buttons(container).some((b) => b.textContent?.includes('+ API 키 등록'))).toBe(false)
-    expect(buttonNamed(container, 'Re-auth')).toBeUndefined()
+    expect(buttonNamed(container, '다시 로그인')).toBeUndefined()
     expect(signedOutSeen).toEqual([])
 
     // The tab mounted on its own while signed out reads nothing either.
@@ -348,12 +348,12 @@ describe('Account → 제공자 계정 (ProviderAccountsTab)', () => {
     // A person with no account sees the alert with no click: the tab has no disclosure.
     render(html`<${ProviderAccountsTab} />`, { container })
     await vi.waitFor(() => {
-      expect(container.querySelector('[role="alert"]')?.textContent).toContain('제공자 연동 목록 조회 실패')
+      expect(container.querySelector('[role="alert"]')?.textContent).toContain('연결할 수 있는 서비스를 읽지 못했습니다')
       expect(container.textContent).toContain('personIntegrations')
     })
   })
 
-  it('offers Re-auth only on login accounts and remove only on key accounts', async () => {
+  it('offers to sign in again only on login accounts and remove only on key accounts', async () => {
     authSession.value = makeSignedInSession({
       accountId: 'acc-r5',
       email: 'ops@example.com',
@@ -387,7 +387,7 @@ describe('Account → 제공자 계정 (ProviderAccountsTab)', () => {
     const rowOf = (provider: string) => [...container.querySelectorAll('[data-testid="provider-account-row"]')]
       .find((row) => row.textContent?.includes(provider))!
     const labels = (provider: string) => buttons(rowOf(provider)).map((b) => b.textContent?.trim())
-    expect(labels('openai')).toEqual(['검증', 'Re-auth'])
+    expect(labels('openai')).toEqual(['검증', '다시 로그인'])
     expect(labels('anthropic')).toEqual(['검증', '제거'])
   })
 
@@ -499,7 +499,7 @@ describe('Account → 제공자 계정 (ProviderAccountsTab)', () => {
     await vi.waitFor(() => expect(container.querySelector<HTMLInputElement>('input[aria-label="검증할 모델"]')?.value).toBe(''))
     expect(buttonNamed(container, '검증하기')?.disabled).toBe(true)
 
-    buttons(container).find((b) => b.textContent?.trim() === 'Re-auth')!.click()
+    buttons(container).find((b) => b.textContent?.trim() === '다시 로그인')!.click()
     await vi.waitFor(() => expect(container.querySelector('[data-testid="setup-login-panel"]')?.textContent).toContain('complete'))
     await flushUi(50)
     expect(verifyBodies).toEqual([])
@@ -548,7 +548,7 @@ describe('Account → 제공자 계정 (ProviderAccountsTab)', () => {
 
     render(html`<${ProviderAccountsTab} />`, { container })
     await vi.waitFor(() => expect(container.querySelectorAll('[data-testid="provider-account-row"]')).toHaveLength(1))
-    buttons(container).find((b) => b.textContent?.trim() === 'Re-auth')!.click()
+    buttons(container).find((b) => b.textContent?.trim() === '다시 로그인')!.click()
     const panel = () => container.querySelector('[data-testid="setup-login-panel"]')
     await vi.waitFor(() => expect(panel()?.textContent).toContain('running'))
 
@@ -637,7 +637,7 @@ describe('Account → 제공자 계정 (ProviderAccountsTab)', () => {
 
     await vi.waitFor(() => {
       expect(container.querySelector('[data-testid="personal-provider-accounts-section"]')?.textContent)
-        .toContain('내 제공자 계정 (1)')
+        .toContain('내 모델 계정 (1)')
     })
 
     const clickVerify = () => runCheck(container)

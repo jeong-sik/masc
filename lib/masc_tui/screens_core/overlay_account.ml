@@ -296,7 +296,7 @@ let render grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t) =
       if line_ok () then begin
         let hdr =
           Say.resolve lang
-            (Say.make ~ko:"다중 계정 개인 프로바이더" ~en:"Multi-Account Own Providers")
+            (Say.make ~ko:"내 모델 계정" ~en:"My model accounts")
         in
         Card.draw_hairline ~pad_x ~label:hdr ~focused:false ~bg grid ~rect:inner
           ~y:!y ~theme;
@@ -330,7 +330,10 @@ let render grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t) =
             | Observed.Loading _ ->
                 ignore
                   (put_clipped grid ~clip:body_clip ~x:content_x ~y:!y
-                     ~style:whisper_st "Integrations: loading...");
+                     ~style:whisper_st
+                     (Say.resolve lang
+                        (Say.make ~ko:"연결할 수 있는 서비스를 읽는 중..."
+                           ~en:"Reading the services you can connect...")));
                 next_line ()
             | Observed.Failed { reason; _ } ->
                 let clean =
@@ -339,18 +342,28 @@ let render grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t) =
                 in
                 ignore
                   (put_clipped grid ~clip:body_clip ~x:content_x ~y:!y
-                     ~style:warn_st ("Integrations error: " ^ clean));
+                     ~style:warn_st
+                     (Say.resolve lang
+                        (Say.make ~ko:"연결할 수 있는 서비스를 읽지 못했습니다: "
+                           ~en:"The services you can connect could not be read: ")
+                      ^ clean));
                 next_line ()
             | Observed.Unreported | Observed.Absent ->
                 ignore
                   (put_clipped grid ~clip:body_clip ~x:content_x ~y:!y
-                     ~style:whisper_st "Integrations: not loaded ([r] refresh)");
+                     ~style:whisper_st
+                     (Say.resolve lang
+                        (Say.make ~ko:"연결할 수 있는 서비스를 아직 읽지 않았습니다 ([r] 새로고침)"
+                           ~en:"The services you can connect are not read yet ([r] refresh)")));
                 next_line ()
             | Observed.Value { data; _ } ->
                 if data.integrations = [] then begin
                   ignore
                     (put_clipped grid ~clip:body_clip ~x:content_x ~y:!y
-                       ~style:whisper_st "Integrations: none reported");
+                       ~style:whisper_st
+                       (Say.resolve lang
+                          (Say.make ~ko:"이 서버에는 연결할 수 있는 서비스가 없습니다"
+                             ~en:"This server has no service to connect")));
                   next_line ()
                 end
                 else
@@ -438,7 +451,9 @@ let render grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t) =
             | Observed.Loading _ ->
                 ignore
                   (put_clipped grid ~clip:body_clip ~x:content_x ~y:!y
-                     ~style:whisper_st "Provider accounts: loading...");
+                     ~style:whisper_st
+                     (Say.resolve lang
+                        (Say.make ~ko:"내 계정을 읽는 중..." ~en:"Reading your accounts...")));
                 next_line ()
             | Observed.Failed { reason; _ } ->
                 let clean =
@@ -447,20 +462,28 @@ let render grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t) =
                 in
                 ignore
                   (put_clipped grid ~clip:body_clip ~x:content_x ~y:!y
-                     ~style:warn_st ("Provider accounts error: " ^ clean));
+                     ~style:warn_st
+                     (Say.resolve lang
+                        (Say.make ~ko:"내 계정을 읽지 못했습니다: "
+                           ~en:"Your accounts could not be read: ")
+                      ^ clean));
                 next_line ()
             | Observed.Unreported | Observed.Absent ->
                 ignore
                   (put_clipped grid ~clip:body_clip ~x:content_x ~y:!y
                      ~style:whisper_st
-                     "Provider accounts: not loaded ([r] refresh)");
+                     (Say.resolve lang
+                        (Say.make ~ko:"내 계정을 아직 읽지 않았습니다 ([r] 새로고침)"
+                           ~en:"Your accounts are not read yet ([r] refresh)")));
                 next_line ()
             | Observed.Value { data; _ } ->
                 if data.provider_accounts = [] then begin
                   ignore
                     (put_clipped grid ~clip:body_clip ~x:content_x ~y:!y
                        ~style:whisper_st
-                       "Provider accounts: none connected ([l] CLI login · [K] add API key)");
+                       (Say.resolve lang
+                          (Say.make ~ko:"연결한 계정이 없습니다 ([l] 로그인 · [K] API 키 등록)"
+                             ~en:"No account is connected ([l] sign in · [K] add an API key)")));
                   next_line ()
                 end
                 else

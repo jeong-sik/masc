@@ -37,8 +37,8 @@ let inline_action_title ~lang (kind : Nav.inline_action_kind) =
         (Say.make ~ko:"다중 계정 CLI 로그인" ~en:"Multi-Account CLI Login")
   | Nav.Ma_provider_key_add_form ->
       Say.resolve lang
-        (Say.make ~ko:"개인 프로바이더 API 키 등록"
-           ~en:"Register Personal Provider API Key")
+        (Say.make ~ko:"API 키로 내 계정 연결"
+           ~en:"Connect Your Account with an API Key")
   | Nav.Ma_provider_key_replace_form { provider_account_id; integration_id } ->
       Say.resolve lang
         (Say.make
@@ -61,10 +61,10 @@ let inline_action_title ~lang (kind : Nav.inline_action_kind) =
       Say.resolve lang
         (Say.make
            ~ko:
-             (Printf.sprintf "프로바이더 계정 검증 · %s (%s)" integration_id
+             (Printf.sprintf "계정 검증 · %s (%s)" integration_id
                 provider_account_id)
            ~en:
-             (Printf.sprintf "Verify Provider Account · %s (%s)" integration_id
+             (Printf.sprintf "Check Account · %s (%s)" integration_id
                 provider_account_id))
   | Nav.Ma_keeper_create_form ->
       Say.resolve lang
@@ -72,8 +72,8 @@ let inline_action_title ~lang (kind : Nav.inline_action_kind) =
   | Nav.Ma_keeper_assign_form { keeper_id } ->
       Say.resolve lang
         (Say.make
-           ~ko:("런타임 배정 · " ^ keeper_id)
-           ~en:("Assign Runtime · " ^ keeper_id))
+           ~ko:("모델 연결 · " ^ keeper_id)
+           ~en:("Connect Model · " ^ keeper_id))
   | Nav.Ma_keeper_turn_form { keeper_id; expected_conversation_id } ->
       let target =
         match expected_conversation_id with
@@ -1030,8 +1030,8 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                   | [] ->
                       Say.resolve lang
                         (Say.make
-                           ~ko:"보유 런타임 없음 ([@] 계정에서 프로바이더 연결 또는 직접 입력)"
-                           ~en:"No owned runtimes loaded (press [@] Account or enter runtime_id)")
+                           ~ko:"고를 수 있는 내 모델이 없습니다 ([@] 계정에서 계정을 연결하세요)"
+                           ~en:"You have no model to choose (connect an account in [@] Account)")
                   | xs ->
                       let sample =
                         xs

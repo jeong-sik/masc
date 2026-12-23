@@ -45,7 +45,7 @@ describe('personal runtime choices', () => {
 
     expect(heldRuntime('pa-login.sonnet', list)).toMatchObject({ kind: 'offered' })
     expect(heldRuntime('pa-login.gone', list))
-      .toEqual({ kind: 'not_offered', runtimeId: 'pa-login.gone', provider: 'Claude Code', why: 'model_unknown' })
+      .toEqual({ kind: 'not_offered', runtimeId: 'pa-login.gone', provider: 'Claude Code', why: 'model_refused' })
     expect(heldRuntime('pa-nokey.sonnet', list)).toMatchObject({ kind: 'not_offered', why: 'key_missing' })
     expect(heldRuntime('pa-codex.gpt', list)).toMatchObject({ kind: 'not_offered', why: 'calls_refused' })
     expect(heldRuntime('pa-removed.sonnet', list)).toMatchObject({ kind: 'not_offered', why: 'not_listed' })

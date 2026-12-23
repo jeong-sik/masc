@@ -12,13 +12,14 @@
  *
  * An option is named by its model and provider. The account's kind, then its
  * number (provider-credentials/account-facts.ts), is added only when two
- * options would read the same; Account → 제공자 계정 shows the same number.
+ * options would read the same; Account → 모델 계정 shows the same number.
  *
  * The list carries no recency: the server records a runtime only after a
  * check of it passed (lib/server/server_setup_account_login.ml), and keeps no
  * later answer.
  */
 
+import { resolveCopy } from '../../lib/copy'
 import type { MultiAccountIntegration } from '../runtime/types'
 import { accountNumberWord, accountNumbers, knownCode, type AccountNumber, type KeyState } from '../provider-credentials/account-facts'
 import type { PersonalProviderAccount, PersonalProviderAccountsData, PersonalRuntimeOption } from './personal-keepers-wire'
@@ -34,7 +35,10 @@ export type NotOffered =
   | 'unchecked'
   /** The server could not read its runtime settings. */
   | 'settings_unread'
-  | 'model_unknown'
+  /** The service the account is of is no longer in the server's settings. */
+  | 'service_gone'
+  /** The server cannot call the model as the runtime asks for it. */
+  | 'model_refused'
   | 'key_missing'
   | 'key_unreadable'
   | 'calls_refused'
@@ -93,9 +97,11 @@ function modelRead(rt: PersonalRuntimeOption): ModelRead {
     case 'configuration_unavailable':
       return { kind: 'stop', why: 'settings_unread' }
     case 'template_not_declared':
+      return { kind: 'stop', why: 'service_gone' }
     case 'not_materialized':
+      return { kind: 'stop', why: 'model_refused' }
     case 'unrecognised':
-      return { kind: 'stop', why: 'model_unknown' }
+      return { kind: 'stop', why: 'state_unknown' }
   }
 }
 
@@ -174,9 +180,9 @@ function standingOf(
 function accountKindWord(kind: AccountKind): string {
   switch (kind) {
     case 'login':
-      return '로그인'
+      return resolveCopy({ ko: '로그인', en: 'sign-in' })
     case 'key':
-      return 'API 키'
+      return resolveCopy({ ko: 'API 키', en: 'API key' })
   }
 }
 

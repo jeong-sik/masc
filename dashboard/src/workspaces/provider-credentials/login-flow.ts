@@ -1,7 +1,7 @@
 /**
  * One CLI OAuth login at a time, for one credential scope.
  *
- * The personal scope (Account → 제공자 계정) streams
+ * The personal scope (Account → 모델 계정) streams
  * /api/v1/setup/accounts/login*, the host scope (Settings → Providers & Models) streams
  * /api/v1/setup/host-accounts/login*. The stream opens the provider's page
  * once, shows its device code, and takes the text or Enter key the CLI asks

@@ -45,16 +45,24 @@ let settled = function
 let refuse result = Result.map_error (fun reason -> Refused reason) result
 let stem name = Filename.remove_extension name
 
-(* For the two items no other screen writes. Both are read again from disk by
-   whoever uses them, so a written file is in force. *)
-let write_file path { text; name = _; here = _ } =
-  Fs_compat.mkdir_p (Filename.dirname path);
-  match Fs_compat.save_file_atomic_staged path text with
-  | Ok () -> Written
-  | Error ({ stage = Fs_compat.Before_rename; _ } as failure) ->
-    Refused (Fs_compat.atomic_replace_failure_to_string failure)
-  | Error ({ stage = Fs_compat.After_rename; _ } as failure) ->
-    Unconfirmed (Fs_compat.atomic_replace_failure_to_string failure)
+let file_writes = Cross_context_mutex.create ()
+
+(* For the two items no other screen writes, so the lock keeps two imports
+   apart. Both are read again from disk by whoever uses them, so a written file
+   is in force. *)
+let write_file path { text; here; name = _ } =
+  Cross_context_mutex.with_durable_lock file_writes (fun () ->
+    match Fs_compat.load_file_opt path with
+    | exception Sys_error reason -> Refused reason
+    | now when not (Option.equal String.equal now here) -> Conflict
+    | Some (_ : string) | None ->
+      Fs_compat.mkdir_p (Filename.dirname path);
+      (match Fs_compat.save_file_atomic_staged path text with
+       | Ok () -> Written
+       | Error ({ stage = Fs_compat.Before_rename; _ } as failure) ->
+         Refused (Fs_compat.atomic_replace_failure_to_string failure)
+       | Error ({ stage = Fs_compat.After_rename; _ } as failure) ->
+         Unconfirmed (Fs_compat.atomic_replace_failure_to_string failure)))
 ;;
 
 let write_group { config; config_root; agent = _ } { name; here; text } =
@@ -212,17 +220,19 @@ let write_patch { config; agent; config_root = _ } { name; here; text } =
   settled (store ())
 ;;
 
-let write_parameter { config; agent; config_root = _ } { name; text; here = _ } =
+let write_parameter { config; agent; config_root = _ } { name; text; here } =
   let base_path = config.base_path in
   match
-    Runtime_params.set_by_key_with_change
+    Runtime_params.set_by_key_if_current
       ~base_path
       ~actor:agent
+      ~expected:(Option.map (fun here -> Yojson.Safe.from_string here) here)
       name
       (Yojson.Safe.from_string text)
   with
   | Error reason -> Refused reason
-  | Ok { new_value; old_value = _ } ->
+  | Ok None -> Conflict
+  | Ok (Some { new_value; old_value = _ }) ->
     (match Runtime_params.saved ~base_path name with
      | Ok (Some saved) when Yojson.Safe.equal saved new_value -> Written
      | Ok (Some _ | None) ->

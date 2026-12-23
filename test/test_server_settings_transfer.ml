@@ -439,6 +439,65 @@ let test_apply () =
       (read second.config_root "groups/lab.toml"))
 ;;
 
+(* The rows of an item are judged together and written one after another. Here
+   another operator edits the second parameter while the first is written. *)
+let test_an_edit_during_the_apply () =
+  let parameter key =
+    Runtime_params.register
+      ~key
+      ~default:(fun () -> 1)
+      ~validate:(fun (_ : int) -> Ok ())
+      ~serialize:(fun value -> `Int value)
+      ~deserialize:(function
+        | `Int value -> Ok value
+        | _ -> Error "expected an int")
+      ()
+  in
+  let first_key = "test.settings.first" in
+  let second_key = "test.settings.second" in
+  let first = parameter first_key in
+  let second = parameter second_key in
+  with_place (fun place ->
+    let base_path = place.base in
+    let set parameter value =
+      match Runtime_params.set ~base_path parameter value with
+      | Ok () -> ()
+      | Error reason -> Alcotest.fail reason
+    in
+    set first 2;
+    set second 3;
+    let bundle = (captured place [ Item.Live_parameters ]).bundle in
+    Runtime_params.clear ~base_path first;
+    Runtime_params.clear ~base_path second;
+    let config = Masc.Workspace.default_config base_path in
+    let chosen =
+      Plan.plan ~config ~bundled_skills:[] bundle
+      |> List.map (fun (row : Plan.row) ->
+        { Apply.item = row.item
+        ; name = Bundle.Document_name.to_string row.name
+        ; seen = row.seen
+        })
+    in
+    let edited = ref false in
+    Runtime_params.install_change_observer (fun ~key ->
+      if String.equal key first_key && not !edited
+      then (
+        edited := true;
+        set second 9));
+    Fun.protect
+      ~finally:(fun () -> Runtime_params.install_change_observer (fun ~key:_ -> ()))
+      (fun () ->
+        Alcotest.check
+          named
+          "the edited one is a conflict"
+          [ first_key, "written"; second_key, "conflict" ]
+          (Apply.apply ~config ~agent:"operator" ~bundled_skills:[] bundle chosen
+           |> List.map (fun (applied : Apply.applied) ->
+             applied.chosen.name, outcome_word applied)));
+    Alcotest.(check int) "the file's value" 2 (Runtime_params.get first);
+    Alcotest.(check int) "the other operator's value" 9 (Runtime_params.get second))
+;;
+
 let () =
   Alcotest.run
     "Server_settings_transfer"
@@ -467,6 +526,10 @@ let () =
             `Quick
             test_missing_runtime_is_refused
         ; Alcotest.test_case "what an apply writes" `Quick test_apply
+        ; Alcotest.test_case
+            "an edit during the apply is left alone"
+            `Quick
+            test_an_edit_during_the_apply
         ] )
     ]
 ;;

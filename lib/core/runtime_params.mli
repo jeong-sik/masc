@@ -103,6 +103,17 @@ val set_by_key_with_change :
 (** As [set_by_key], returning the prior and committed serialized values from
     the same mutex transaction. *)
 
+val set_by_key_if_current :
+  ?base_path:string ->
+  ?actor:string ->
+  expected:Yojson.Safe.t option ->
+  string ->
+  Yojson.Safe.t ->
+  (json_change option, string) result
+(** As [set_by_key_with_change] when the override is still [expected], [None]
+    being no override. [Ok None] means another one is there and nothing was
+    set. The comparison and the change are one mutex transaction. *)
+
 (** Clear override; reverts to the registered default.  Persists and audits the
     reversion when a base path is available. *)
 val clear : ?base_path:string -> ?actor:string -> 'a param -> unit

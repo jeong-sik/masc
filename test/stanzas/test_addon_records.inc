@@ -1,4 +1,4 @@
 (test
  (name test_addon_records)
  (modules test_addon_records)
- (libraries alcotest masc.addon_records yojson unix))
+ (libraries alcotest masc.browser_opening_laws yojson))

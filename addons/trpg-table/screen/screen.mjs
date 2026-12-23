@@ -1,10 +1,11 @@
 // @ts-check
 // The table's screen in a tab of its own. The worker serves this page and its
-// frames (watch.py): the page follows the table live, plays its history back
-// frame by frame, and rolls each new die until it lands on the value the log
-// holds. Every letter stands on the cell the package counted for it.
+// frames (lib/trpg_table_worker): the page follows the table live, plays its
+// history back frame by frame, and rolls each new die until it lands on the
+// value the log holds. Every letter stands on the cell the package counted for
+// it.
 //
-// The page keeps the frames of one edition (frames.py). The stream names the
+// The page keeps the frames of one edition. The stream names the
 // edition when it connects and whenever the frames change under it; the page
 // drops what it holds when the name changes, and only the stream changes it.
 //
@@ -44,14 +45,14 @@ import {
  * laid out as the package said; and dice; under one theme.
  * @typedef {{ layout: Layout, theme: Theme, art: Art | null, lines: Coloured[], dice: Cast[] }} Picture
  */
-// What frames.py and watch.py write.
+// What lib/trpg_table_worker writes.
 /** @typedef {{ edition: string, total: number, frames: Frame[], unopened: Line[] }} FramePage */
 /** @typedef {{ edition: string, total: number, page: string, listed: number }} Named */
 /** @typedef {{ listed: number }} Relisted */
 /** @typedef {{ problem: string }} Problem */
 /**
  * The campaigns the server lists, the last first, the number of the one opened last, and what the live page says
- * of the campaign that opens next (watch.py). A campaign opened from a proposal says it and why under the deck.
+ * of the campaign that opens next. A campaign opened from a proposal says it and why under the deck.
  * The package words each line, as it words each campaign's label.
  * @typedef {{ number: number, label: string, opened: string | null }} Listed
  * @typedef {{ total: number, current: number | null, campaigns: Listed[], designs: string[], listed: number }} Listing
@@ -69,7 +70,7 @@ const BAR_HEIGHT = 10
 const EMPTY_ALPHA = 0.22
 /** A read that came back without its frame was answered before the log had it, and is made once more. */
 const READS_PER_FRAME = 2
-/** What the worker answers a picture asked of an edition it no longer serves (watch.py). */
+/** What the worker answers a picture asked of an edition it no longer serves. */
 const EDITION_GONE = 409
 /** From a cell's top left corner to its middle, where a line one cell wide runs. */
 const HALF_CELL = 0.5
@@ -356,7 +357,7 @@ let grid = /** @type {OffscreenCanvas | null} */ (null)
 /** Paints [shapes] on [context] in order, each later one over the ones before, on a grid of whole cells. */
 function paint(/** @type {OffscreenCanvasRenderingContext2D} */ context, /** @type {Shape[]} */ shapes,
   /** @type {Grid} */ size) {
-  // A point sits on the grid's lines (pictures.py), and a filled shape's corners are drawn there.
+  // A point sits on the grid's lines, and a filled shape's corners are drawn there.
   const trace = (/** @type {[number, number][]} */ points) => {
     context.beginPath()
     points.forEach(([x, y], index) => {

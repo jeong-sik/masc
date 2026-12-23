@@ -9,9 +9,7 @@ OCaml via `ExtrOcamlBasic`.
   `proofs` from OCaml source discovery so ordinary `opam` / `dune` / release
   builds never require a Rocq toolchain.
 - Extracted zero-dependency OCaml modules are committed beside their callers
-  under `lib/` (for example `lib/goal/goal_phase_laws.{ml,mli}`). While the
-  callers of a suite are not OCaml, a test compares the extraction with them
-  (`scripts/ci/tests/test_rocq_trpg_rules.py`).
+  under `lib/` (for example `lib/goal/goal_phase_laws.{ml,mli}`).
 - `bash proofs/verify.sh` performs five checks for each suite. The reference
   container is the official `rocq/rocq-prover` image pinned by digest:
   Rocq 9.3.1, rocq-stdlib 9.2.0 and OCaml 5.3.0. It is published for
@@ -135,13 +133,13 @@ the product.
 | [`lane_host_progress`](lane_host_progress/) | [The installation loop](../lib/lane_addon/lane_addon_runtime.ml) uses `advance` for events, `take` for dispatch and `refresh_dependents` before reading. A streaming walk owes publication of accepted results until the owner takes them or retires. Only the last read triggers automatic downstream refresh. A worker that can sample batches reads. The [host cycle tests](../test/test_lane_addon_host_cycle.ml) check committed rows and the Patchbay callback with a blocked peer, including a sampling reader joining during a read. Worker acceptance, durable writes and fiber scheduling are outside the proof. |
 | [`msx_play`](msx_play/) | What the shared MSX machine does with keys and with the disk in its drive. The keys of a call all go down or none does, and none stays down. What a game wrote on a disk is there when that disk comes back. The disk is changed only after the game from before the change was written to the backup. The board hears of a game only when it was not in the machine. Extracted to `lib/msx_play_laws/msx_play_laws.{ml,mli}`; [`lib/msx_lane/msx_lane.ml`](../lib/msx_lane/msx_lane.ml) moves the machine, writes the files, and lets the keys up when a write fails. |
 | [`patchbay_addon_chain`](patchbay_addon_chain/) | `lib/patchbay_addon/patchbay_addon_chain.ml` moves an action ledger, picks what an open one owes, and records what a reading of the Lane comes to |
-| [`trpg_rules`](trpg_rules/) | [TRPG rulesets](#trpg-rulesets) compares the extracted decisions with `rules.py`, `rulesets.py` and `rounds.py` in `addons/trpg-table`. |
-| [`trpg_scenes`](trpg_scenes/) | What a TRPG campaign opens with, what its scenes offer, and its pictures. Every choice of a scene can be rolled and no choice is there twice. Everybody who sits down can play. A number names one proposal, a note goes on the latest one, and a campaign opens only from a proposal that was made for it. A scene is drawn once. Extracted to `lib/trpg_scene_laws/trpg_scene_laws.{ml,mli}`; no worker calls it yet. |
+| [`trpg_rules`](trpg_rules/) | The numbers of a TRPG ruleset, what a round of choices comes to, and which rulesets are taken: [TRPG rulesets](#trpg-rulesets). Extracted to `lib/trpg_rules_laws/trpg_rules_laws.{ml,mli}`; [`lib/trpg_table/`](../lib/trpg_table/) asks it. |
+| [`trpg_scenes`](trpg_scenes/) | What a TRPG campaign opens with, what its scenes offer, and its pictures. Every choice of a scene can be rolled and no choice is there twice. Everybody who sits down can play. A number names one proposal, a note goes on the latest one, and a campaign opens only from a proposal that was made for it. A scene is drawn once. Extracted to `lib/trpg_scene_laws/trpg_scene_laws.{ml,mli}`; [`lib/trpg_table/`](../lib/trpg_table/) keeps the log and folds it. |
 | [`reasoning_replay`](reasoning_replay/) | [Reasoning replay](#reasoning-replay) through `packages/agent_core/lib/llm_provider/reasoning_replay_decision.ml`: `reasoning_dialect.ml` and `reasoning_history_projection.ml` |
-| [`trpg_campaigns`](trpg_campaigns/) | [TRPG campaigns](#trpg-campaigns) compares the Python campaign engine with both the rule and campaign extractions. |
-| [`trpg_turns`](trpg_turns/) | Whose turn it is at a TRPG table. A seat that is told it is its turn can declare, nobody waits for a character that is down, and a campaign that goes on always waits for somebody. What a call writes is read back, a round is counted once, and a campaign ends only as it was decided. Extracted to `lib/trpg_turn_laws/trpg_turn_laws.{ml,mli}`; no worker calls it yet. |
-| [`trpg_answers`](trpg_answers/) | What a TRPG table does with an answer of the host. An answer is always kept: as it came, or as what stands for it, or as the end of the campaign, because every write leaves room for the end. Nothing that the host does by itself waits behind a question to the operator, and a request leaves out only the rounds that do not fit. Extracted to `lib/trpg_answer_laws/trpg_answer_laws.{ml,mli}`; no worker calls it yet. |
-| [`trpg_screen`](trpg_screen/) | What an open page of a TRPG table is told. A frame is of the log that the page heard the name of last, and the newest one always comes. A page that follows a log is sent every line of it in order; when more come at once than one read brings, or when it connects again, it is sent the newest and reads the rest by itself. A log that cannot be read is said once, and taken back when it can. Extracted to `lib/trpg_screen_laws/trpg_screen_laws.{ml,mli}`; no worker calls it yet. |
+| [`trpg_campaigns`](trpg_campaigns/) | The campaigns of a TRPG table, one after another, and their points: [TRPG campaigns](#trpg-campaigns). Extracted to `lib/trpg_campaigns_laws/trpg_campaigns_laws.{ml,mli}`; [`lib/trpg_table/`](../lib/trpg_table/) asks it. |
+| [`trpg_turns`](trpg_turns/) | Whose turn it is at a TRPG table. A seat that is told it is its turn can declare, nobody waits for a character that is down, and a campaign that goes on always waits for somebody. What a call writes is read back, a round is counted once, and a campaign ends only as it was decided. Extracted to `lib/trpg_turn_laws/trpg_turn_laws.{ml,mli}`; [`lib/trpg_table/`](../lib/trpg_table/) folds each line of the log with it. |
+| [`trpg_answers`](trpg_answers/) | What a TRPG table does with an answer of the host. An answer is always kept: as it came, or as what stands for it, or as the end of the campaign, because every write leaves room for the end. Nothing that the host does by itself waits behind a question to the operator, and a request leaves out only the rounds that do not fit. Extracted to `lib/trpg_answer_laws/trpg_answer_laws.{ml,mli}`; [`lib/trpg_table/`](../lib/trpg_table/) measures the lines and writes them. |
+| [`trpg_screen`](trpg_screen/) | What an open page of a TRPG table is told. A frame is of the log that the page heard the name of last, and the newest one always comes. A page that follows a log is sent every line of it in order; when more come at once than one read brings, or when it connects again, it is sent the newest and reads the rest by itself. A log that cannot be read is said once, and taken back when it can. Extracted to `lib/trpg_screen_laws/trpg_screen_laws.{ml,mli}`; [`lib/trpg_table_worker/`](../lib/trpg_table_worker/) sends what it answers. |
 | [`record_reading`](record_reading/) | Which record an add-on reads next. Reading ends when every granted source was read to its end with every file its commits name. Each file is asked for once. A new session starts where the latest one that asked its questions stopped, unless the host refused that place. Extracted to `lib/record_reading_laws/record_reading_laws.{ml,mli}`; [`lib/addon_records/addon_records_read.ml`](../lib/addon_records/addon_records_read.ml) opens the earlier sessions one by one and writes the request. |
 | [`keeper_fork_effects`](keeper_fork_effects/) | The [branch tools proposal](../docs/rfc/RFC-a-keeper-branch-uses-tools-and-joins-back.md#27-층) describes future consumers. The [single-reply comparison](keeper_fork_effects/Composition.v) uses the existing send transition. The new journal has no OCaml caller yet. |
 | [`slack_turn_admission`](slack_turn_admission/) | RFC `connector-requests-and-human-approval` §3.4: whether a direct chat turn runs, and as whom, judged per Keeper kind from the writer the access judgment reads when the turn starts, extracted to `lib/keeper/slack_turn_admission_laws.{ml,mli}`. The suite also writes down the tables it replaces and proves which cells change. |
@@ -2663,10 +2661,10 @@ and refusal of raw line breaks before the commit callback.
 ### TRPG rulesets
 
 [TrpgRulesLaws](trpg_rules/TrpgRulesLaws.v) models the numbers of a ruleset
-as `addons/trpg-table/rules.py` plays them: modifiers, the most hit points,
-checks, the dice a check rolls, the score a deal gives and what a change of
-hit points does. Nine assumptions are the checks `rulesets.py` makes when it
-reads a ruleset file. Under them a score in range has a modifier, a higher
+as `lib/trpg_table` plays them: modifiers, the most hit points, checks, the
+dice a check rolls, the score a deal gives and what a change of hit points
+does. Nine assumptions are what `lib/trpg_table/trpg_ruleset.ml` checks when
+it reads a ruleset file. Under them a score in range has a modifier, a higher
 roll or score never turns a success into a failure, a seat sits down with one
 hit point at least, changes of hit points never heal and never raise a fallen
 seat, a dealt score is a score, and a roll lies between its dice count and its
@@ -2691,23 +2689,9 @@ were (L4 for choices). R5 assumes each seat declares once in a round and a
 seat that rolls stands when it rolls. The choices RFC has the package's log
 reader refuse a round that breaks either.
 
-The worker is Python, so no OCaml calls the extraction in
-`lib/trpg_rules_laws` yet. `scripts/ci/tests/test_rocq_trpg_rules.py` builds it with
-[`table_driver.ml`](trpg_rules/table_driver.ml) and asks it and `rules.py`
-the same questions for every shipped ruleset, a variant of each whose floor
-decides the most hit points, and `sound` with every ruleset one number away
-from it that the reader accepts. Scores, difficulties and scene changes are
-asked in range and one past each end, every face of the check and deal dice
-is rolled, and the dice check also gets one die more or fewer and faces one
-past each end. The test also hands the eleven breaking rulesets to
-`rulesets.ruleset_of` and expects each to be refused for the assumption it
-breaks. One number away from `sound`, from a lone-die ruleset and from each
-shipped ruleset, every ruleset the extraction says breaks an assumption must
-be refused too. Without `ocamlopt` the test fails.
-
-The same comparison exercises `rounds.py` on offers and declarations,
-including the rise of both tracks, wounds, standing seats, the finder and
-the decision. The campaign comparison follows that decision into scoring.
+`lib/trpg_table` asks the extraction for each of these numbers. The dice
+themselves are read from a hash of the campaign, the round and the seat, and
+are assumed to be fair.
 
 ### Reasoning replay
 
@@ -2776,14 +2760,10 @@ A supplied all-down party takes precedence over both tracks. The ruleset
 theorem R5 above explains why a valid round that fills the goal cannot
 also leave everyone down.
 
-The Python worker carries the selected `RoundEnding` into the log and
-uses `endings.ending_problem` to reject a different ending. The
-[comparison](../scripts/ci/tests/test_rocq_trpg_campaigns.py) compiles
-both extracted modules with [the campaign driver](trpg_campaigns/campaigns_driver.ml).
-It checks the Python decisions and points, including unequal track limits,
-empty parties and simultaneous crossings. The extraction uses machine
-integers for natural numbers. The comparisons supply nonnegative points
-and bounded counts. The worker does not link the OCaml models.
+`lib/trpg_table` asks the extraction which campaign a line may follow, what
+an ending scores and whether the next campaign opens. The extraction uses
+machine integers for natural numbers: the reader of the log refuses numbers
+that a natural number cannot be.
 
 ## Recording a verification run
 

@@ -9,11 +9,23 @@
       parameter of every read rather than a wall-clock read so the ordering
       decision is testable without stubbing time. *)
 
+type official_client =
+  | Claude_code_client
+  | Codex_client
+  | Acp_client of Runtime_acp_client.driver
+
+(* Part of the persisted scope ID: a changed name starts a new history. *)
+let official_client_name = function
+  | Claude_code_client -> "claude-code"
+  | Codex_client -> "codex-app-server"
+  | Acp_client driver -> "acp:" ^ Runtime_acp_client.driver_to_string driver
+;;
+
 type scope =
   | Provider_row of string
   | Credential_env of string
   | Credential_file of string
-  | Official_client_home of string * string
+  | Official_client_home of official_client * string
   | Person_api_key of Authz_types.Provider_account_id.t
 
 let scope_equal left right =
@@ -22,7 +34,8 @@ let scope_equal left right =
   | Credential_env a, Credential_env b
   | Credential_file a, Credential_file b -> String.equal a b
   | Official_client_home (a_client, a_home), Official_client_home (b_client, b_home) ->
-    String.equal a_client b_client && String.equal a_home b_home
+    String.equal (official_client_name a_client) (official_client_name b_client)
+    && String.equal a_home b_home
   | Person_api_key a, Person_api_key b -> Authz_types.Provider_account_id.equal a b
   | (Provider_row _ | Credential_env _ | Credential_file _
     | Official_client_home _ | Person_api_key _), _ -> false
@@ -387,7 +400,8 @@ let scope_to_string = function
   | Provider_row row -> "provider:" ^ row
   | Credential_env name -> "env:" ^ name
   | Credential_file path -> "file:" ^ path
-  | Official_client_home (client, home) -> "official:" ^ client ^ ":home:" ^ home
+  | Official_client_home (client, home) ->
+    "official:" ^ official_client_name client ^ ":home:" ^ home
   | Person_api_key account -> "person-api:" ^ Authz_types.Provider_account_id.to_string account
 
 (* Preserve the IDs already persisted by provider Usage history. These name
@@ -399,6 +413,16 @@ let scope_id scope = Digest.to_hex (Digest.string (scope_to_string scope))
 let official_client_home = function
   | Official_client_home (_client, home) -> Some home
   | Provider_row _ | Credential_env _ | Credential_file _ | Person_api_key _ -> None
+;;
+
+let sign_in_in_mac_keychain = function
+  | Official_client_home (client, (_ : string)) ->
+    (match client with
+     | Claude_code_client | Acp_client (Mistral_vibe | Antigravity) -> true
+     (* Codex reads [auth.json] in its home. Where Kimi Code keeps its sign-in
+        is not established. The other two have no home scope. *)
+     | Codex_client | Acp_client (Kimi_code | Muse_code | Grok_build) -> false)
+  | Provider_row _ | Credential_env _ | Credential_file _ | Person_api_key _ -> false
 ;;
 
 type source =
@@ -415,7 +439,8 @@ let owner = function
   | Provider_row row -> Credential_at (Source_provider_row row)
   | Credential_env name -> Credential_at (Source_env name)
   | Credential_file path -> Credential_at (Source_file path)
-  | Official_client_home (client, home) -> Credential_at (Source_official_client_home { client; home })
+  | Official_client_home (client, home) ->
+    Credential_at (Source_official_client_home { client = official_client_name client; home })
   | Person_api_key account -> Person_api_key_of account
 ;;
 
@@ -436,21 +461,21 @@ let official_client_scope ~client ~env_name ~default_subdir account_home =
   match selected with
   | Ok path -> intern (Official_client_home (client, path))
   | Error _ ->
-    invalid_arg ("official client " ^ client ^ " has no absolute account home")
+    invalid_arg ("official client " ^ official_client_name client ^ " has no absolute account home")
 ;;
 
 let scope_of_claude_code_home =
-  official_client_scope ~client:"claude-code" ~env_name:"CLAUDE_CONFIG_DIR"
+  official_client_scope ~client:Claude_code_client ~env_name:"CLAUDE_CONFIG_DIR"
     ~default_subdir:(Runtime_official_account.default_directory Claude_code)
 ;;
 
 let scope_of_codex_home =
-  official_client_scope ~client:"codex-app-server" ~env_name:"CODEX_HOME"
+  official_client_scope ~client:Codex_client ~env_name:"CODEX_HOME"
     ~default_subdir:(Runtime_official_account.default_directory Codex)
 ;;
 
 let scope_of_acp_driver ~driver =
-  let client = "acp:" ^ Runtime_acp_client.driver_to_string driver in
+  let client = Acp_client driver in
   let home_opt =
     match driver with
     | Runtime_acp_client.Mistral_vibe ->
@@ -468,7 +493,7 @@ let scope_of_acp_driver ~driver =
   in
   match Option.bind home_opt (fun p -> Result.to_option (Runtime_account_home.of_string p)) with
   | Some home -> intern (Official_client_home (client, home))
-  | None -> intern (Provider_row client)
+  | None -> intern (Provider_row (official_client_name client))
 ;;
 
 let scope_of_provider_row ~provider_id = intern (Provider_row ("acp:" ^ provider_id))

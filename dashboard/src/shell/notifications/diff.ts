@@ -206,7 +206,7 @@ function runtimeAlertBody(alert: RuntimeAlertRow): string {
         ? `모든 슬롯이 막혔습니다: ${alert.slotIds.join(', ')}. 먼저 풀리는 후보: ${alert.releaseRuntimeId} (${formatRuntimeRelease(alert.releaseAt)})`
         : `모든 슬롯이 막혔습니다: ${alert.slotIds.join(', ')}. 자동 해제 시각이 없어 자격·한도 확인이 필요합니다.`
     case 'outside_mac_login':
-      return `masc가 지금 Mac 로그인 밖에서 돌고 있어 계정 로그인을 읽지 못합니다. Mac에 다시 로그인했다면 새 터미널을 열고 masc를 다시 시작하세요. 그래도 거절되는 계정만 다시 로그인하면 됩니다. 읽지 못한 런타임: ${alert.runtimeIds.join(', ')}`
+      return `masc가 지금 Mac 로그인 밖에서 돌고 있어 계정 로그인을 읽지 못합니다. Mac 화면에서 새로 연 터미널로 masc를 다시 시작하세요. 원격 접속(ssh)에서 다시 시작하면 풀리지 않습니다. 그래도 거절되는 계정만 다시 로그인하면 됩니다. 읽지 못한 런타임: ${alert.runtimeIds.join(', ')}`
   }
 }
 

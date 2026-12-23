@@ -50,11 +50,12 @@ type alert =
           account, or the most recent review walk exhausted every attempted
           slot without a reply. *)
   | Outside_mac_login of { runtime_ids : string list }
-      (** Official clients report that they are not signed in while no open Mac
-          login holds the server ({!Mac_login_session}), so what they report
-          says nothing about their accounts. One alert for all of them, in
-          place of an [Account_needs_person] each. [runtime_ids] are the
-          runtimes that use those accounts, sorted. *)
+      (** Official clients that keep their sign-in in the keychain report that
+          they are not signed in while no open Mac login holds the server
+          ({!Mac_login_session}), so what they report says nothing about their
+          accounts. One alert for all of them, in place of an
+          [Account_needs_person] each. [runtime_ids] are the runtimes that use
+          those accounts, sorted. *)
 
 (** The list cannot be read: the authorization zone cannot say which running
     Keepers are the operator's, so which assignments their walks hold is
@@ -87,7 +88,7 @@ val accounts_needing_a_person :
   alert list
 (** The account part of {!current}: [Outside_mac_login] and
     [Account_needs_person]. [mac_login] is asked only when an official client
-    reported that it is not signed in. *)
+    that keeps its sign-in in the keychain reported that it is not signed in. *)
 
 val equal : alert -> alert -> bool
 

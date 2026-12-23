@@ -57,13 +57,13 @@ let account_alerts ~accounts ~now:_ =
       })
 ;;
 
-(* An official client reads its sign-in from its home or the keychain, so its
-   refusal is the one a server outside the Mac's login gets for a sign-in that
-   is there. A provider's 401 on an API key says the same from any login. *)
+(* A client that keeps its sign-in in the keychain is refused outside the Mac's
+   login even when the sign-in is there. A sign-in kept in a file (Codex) and an
+   API key are read the same from any login, so their refusal is their own. *)
 let sign_in_refused (account : Runtime_accounts_view.account) =
   match account_cause account with
   | Some Credential_rejected ->
-    Option.is_some (Runtime_quota_window.official_client_home account.scope)
+    Runtime_quota_window.sign_in_in_mac_keychain account.scope
   | Some (Every_request_refused | Key_unreadable | Home_unusable) | None -> false
 ;;
 
@@ -488,8 +488,9 @@ let describe = function
          (name_list slot_ids))
   | Outside_mac_login { runtime_ids } ->
     Printf.sprintf
-      "the server cannot read the sign-ins of %s. Restart MASC from a terminal opened after the \
-       current Mac login. Sign in again only if they are still refused"
+      "the server cannot read the sign-ins of %s. Restart MASC from a terminal opened on the Mac's \
+       own screen after the current login, not over ssh. Sign in again only if they are still \
+       refused"
       (name_list runtime_ids)
 ;;
 

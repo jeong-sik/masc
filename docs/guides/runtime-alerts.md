@@ -17,14 +17,16 @@ The list holds these kinds of alert.
   an assignment may call, spare candidates included, rests until a time its
   provider stated. It clears when a candidate can be called again or when the
   Keepers move to another assignment.
-- `outside_mac_login`: official clients such as Claude Code report that they
-  are not signed in, and no open Mac login holds the server. macOS ties a
-  process to the login it was started in. A server that keeps running while you
-  log out of the Mac and in again cannot read the keychain, where those clients
-  keep their sign-ins. This one alert takes the place of an
-  `account_needs_person` for each of those accounts. Open a new terminal and
-  restart MASC there. Sign in again only to an account that is still refused
-  after that.
+- `outside_mac_login`: official clients that keep their sign-in in the
+  keychain, such as Claude Code, report that they are not signed in, and no
+  open Mac login holds the server. macOS ties a process to the login it was
+  started in. A server that keeps running while you log out of the Mac and in
+  again cannot read the keychain. This one alert takes the place of an
+  `account_needs_person` for each of those accounts. Open a new terminal on
+  the Mac's own screen and restart MASC there: a server started over ssh is
+  outside the login too. Sign in again only to an account that is
+  still refused after that. Codex keeps its sign-in in a file, so its refusal
+  stays an `account_needs_person`.
 
 The server computes the list from what it holds in memory and does not store
 it. After a restart, refusals and rests learned before are unknown until the
@@ -130,7 +132,7 @@ jq -nr --slurpfile seen "$SEEN" --slurpfile read "$body" '
   def line: if .kind == "account_needs_person"
             then "account \(.runtime_ids | join(", ")): \(.cause)"
             elif .kind == "outside_mac_login"
-            then "restart MASC from a new terminal: it cannot read the sign-ins of \(.runtime_ids | join(", "))"
+            then "restart MASC from a new terminal on the Mac itself: it cannot read the sign-ins of \(.runtime_ids | join(", "))"
             else "assignment \(.assignment_id): no candidate for \(.keepers | join(", "))" end;
   $seen[0] as $before | $read[0] as $after |
   if $before.instance_id != $after.instance_id then

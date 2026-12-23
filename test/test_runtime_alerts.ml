@@ -261,7 +261,7 @@ let test_a_payment_refusal_raises_no_alert () =
   check accounts "the same refusal after an answer" [] (accounts_needing_a_person ~config)
 ;;
 
-(* Two Claude Code sign-ins kept in homes and one inline API key. *)
+(* Two Claude Code sign-ins, one Codex sign-in and one inline API key. *)
 let signed_in_toml =
   {|
 [runtime]
@@ -279,6 +279,12 @@ protocol = "claude-code"
 command = "/usr/bin/true"
 account-home = "/nowhere/second"
 
+[providers.codex_login]
+display-name = "Codex login"
+protocol = "codex-app-server"
+command = "/usr/bin/true"
+account-home = "/nowhere/codex"
+
 [providers.own_a]
 display-name = "Own A"
 protocol = "openai-compatible-http"
@@ -288,6 +294,7 @@ credentials = { type = "inline", value = "alerts-own-key" }
 [runtime.orders.main]
 steps = [
   { service = "claude-code", model = "claude-opus-5-6", effort = "high" },
+  { service = "codex", model = "gpt-6.2-sol" },
   { service = "own_a", model = "wide-model" },
 ]
 
@@ -309,7 +316,8 @@ streaming = true
 let test_a_server_outside_the_mac_login_says_so_in_place_of_its_accounts () =
   with_runtime ~toml:signed_in_toml @@ fun ~config:_ ->
   let first = "first_login.claude-opus-5-6-high"
-  and second = "second_login.claude-opus-5-6-high" in
+  and second = "second_login.claude-opus-5-6-high"
+  and codex = "codex_login.gpt-6.2-sol" in
   let told mac_login =
     let now = Unix.gettimeofday () in
     Server_runtime_alerts.accounts_needing_a_person ~mac_login
@@ -326,16 +334,19 @@ let test_a_server_outside_the_mac_login_says_so_in_place_of_its_accounts () =
     Runtime_credential_refusal.note_refused ~scope:(scope_of runtime_id) ~at:1. Credential_rejected
   in
   refuse own_id;
-  check (list string) "an API key's 401 says nothing about the login"
-    [ own_id ^ " credential_rejected" ]
-    (told (fun () -> fail "the login was asked about an API key"));
+  refuse codex;
+  check (list string) "an API key's 401 and a Codex sign-in say nothing about the login"
+    [ codex ^ " credential_rejected"; own_id ^ " credential_rejected" ]
+    (told (fun () -> fail "the login was asked about a key or a sign-in kept in a file"));
   refuse first;
   refuse second;
-  check (list string) "outside the login, one alert stands for both sign-ins"
-    [ "outside " ^ first ^ "," ^ second; own_id ^ " credential_rejected" ]
+  check (list string) "outside the login, one alert stands for both keychain sign-ins"
+    [ codex ^ " credential_rejected"; "outside " ^ first ^ "," ^ second
+    ; own_id ^ " credential_rejected" ]
     (told (fun () -> Mac_login_session.Outside));
   let each_account =
-    [ first ^ " credential_rejected"; own_id ^ " credential_rejected"
+    [ codex ^ " credential_rejected"; first ^ " credential_rejected"
+    ; own_id ^ " credential_rejected"
     ; second ^ " credential_rejected" ]
   in
   check (list string) "inside it, each account needs its own sign-in" each_account
@@ -358,7 +369,7 @@ let test_a_server_outside_the_mac_login_says_so_in_place_of_its_accounts () =
          "raised another"
        | Cleared _ -> "cleared"
        | Open_at_start _ -> "open at start"));
-  check int "the accounts that are gone with the alert are cleared" 3
+  check int "the accounts that are gone with the alert are cleared" 4
     (List.length (Server_runtime_alerts.changes ~before:inside ~after:[]))
 ;;
 

@@ -206,43 +206,6 @@ let test_provider_mock_tool_use () =
   | Error _ -> Alcotest.fail "unexpected error"
 ;;
 
-(* ── Context scoped isolation ────────────────────────────────── *)
-
-let test_context_scope_isolation () =
-  let parent = Context.create_sync () in
-  Context.set parent "shared_key" (`String "shared_value");
-  Context.set parent "private_key" (`String "private_value");
-  let scope =
-    Context.create_scope
-      ~parent
-      ~propagate_down:[ "shared_key" ]
-      ~propagate_up:[ "result_key" ]
-  in
-  (* Only shared_key should be in local *)
-  Alcotest.(check bool)
-    "shared_key inherited"
-    true
-    (Context.get scope.local "shared_key" <> None);
-  Alcotest.(check bool)
-    "private_key not inherited"
-    true
-    (Context.get scope.local "private_key" = None);
-  (* Set a result in local *)
-  Context.set scope.local "result_key" (`String "result");
-  Context.set scope.local "local_only" (`String "local");
-  (* Merge back *)
-  Context.merge_back scope;
-  (* Only result_key should be in parent *)
-  Alcotest.(check bool)
-    "result_key propagated"
-    true
-    (Context.get parent "result_key" <> None);
-  Alcotest.(check bool)
-    "local_only not propagated"
-    true
-    (Context.get parent "local_only" = None)
-;;
-
 (* ── Test suite ──────────────────────────────────────────────── *)
 
 let () =
@@ -275,7 +238,5 @@ let () =
         ; Alcotest.test_case "reset" `Quick test_provider_mock_reset
         ; Alcotest.test_case "tool_use" `Quick test_provider_mock_tool_use
         ] )
-    ; ( "context_scope"
-      , [ Alcotest.test_case "isolation" `Quick test_context_scope_isolation ] )
     ]
 ;;

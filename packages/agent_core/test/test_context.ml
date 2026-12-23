@@ -48,14 +48,6 @@ let test_keys () =
   check (list string) "keys" [ "a"; "b" ] keys
 ;;
 
-let test_merge () =
-  let ctx = Context.create_sync () in
-  Context.set ctx "existing" (`String "old");
-  Context.merge ctx [ "existing", `String "new"; "added", `Int 42 ];
-  check bool "merge overwrites" true (Context.get ctx "existing" = Some (`String "new"));
-  check bool "merge adds" true (Context.get ctx "added" = Some (`Int 42))
-;;
-
 let test_scoped_helpers () =
   let ctx = Context.create_sync () in
   Context.set_scoped ctx Context.Session "trace_id" (`String "abc");
@@ -71,10 +63,10 @@ let test_scoped_helpers () =
     true
     (Context.get_scoped ctx Context.User "theme" = Some (`String "dark"));
   check
-    (list string)
-    "keys in session scope"
-    [ "trace_id" ]
-    (Context.keys_in_scope ctx Context.Session)
+    bool
+    "a scope is a key prefix"
+    true
+    (Context.get ctx "session:trace_id" = Some (`String "abc"))
 ;;
 
 let test_snapshot_sorted () =
@@ -83,68 +75,6 @@ let test_snapshot_sorted () =
   Context.set ctx "a" (`Int 1);
   let snapshot = Context.snapshot ctx in
   check (list string) "snapshot sorted" [ "a"; "b" ] (List.map fst snapshot)
-;;
-
-let test_diff () =
-  let before = Context.create_sync () in
-  Context.set before "stable" (`String "x");
-  Context.set before "removed" (`Int 1);
-  Context.set before "changed" (`Int 1);
-  let after = Context.copy before in
-  Context.delete after "removed";
-  Context.set after "changed" (`Int 2);
-  Context.set after "added" (`Bool true);
-  let diff = Context.diff before after in
-  check (list string) "removed" [ "removed" ] diff.removed;
-  check (list string) "added keys" [ "added" ] (List.map fst diff.added);
-  check (list string) "changed keys" [ "changed" ] (List.map fst diff.changed)
-;;
-
-let test_diff_interleaved_order () =
-  let before = Context.create_sync () in
-  List.iter
-    (fun (key, value) -> Context.set before key value)
-    [ "a", `Int 1; "c", `Int 1; "e", `Int 1; "g", `Int 1 ];
-  let after = Context.create_sync () in
-  List.iter
-    (fun (key, value) -> Context.set after key value)
-    [ "b", `Int 2; "c", `Int 3; "d", `Int 4; "g", `Int 1 ];
-  let diff = Context.diff before after in
-  check (list string) "added keys" [ "b"; "d" ] (List.map fst diff.added);
-  check (list string) "removed keys" [ "a"; "e" ] diff.removed;
-  check (list string) "changed keys" [ "c" ] (List.map fst diff.changed);
-  check
-    (list (pair string int))
-    "changed values"
-    [ "c", 3 ]
-    (List.map
-       (fun (key, value) ->
-          match value with
-          | `Int n -> key, n
-          | _ -> fail "expected int diff value")
-       diff.changed)
-;;
-
-let test_diff_sorted () =
-  let before = Context.create_sync () in
-  List.iter
-    (fun key -> Context.set before key (`String ("before-" ^ key)))
-    [ "removed-b"; "stable"; "changed-b"; "removed-a"; "changed-a" ];
-  let after = Context.copy before in
-  Context.delete after "removed-b";
-  Context.delete after "removed-a";
-  Context.set after "changed-b" (`String "after-b");
-  Context.set after "changed-a" (`String "after-a");
-  Context.set after "added-b" (`String "b");
-  Context.set after "added-a" (`String "a");
-  let diff = Context.diff before after in
-  check (list string) "removed sorted" [ "removed-a"; "removed-b" ] diff.removed;
-  check (list string) "added sorted" [ "added-a"; "added-b" ] (List.map fst diff.added);
-  check
-    (list string)
-    "changed sorted"
-    [ "changed-a"; "changed-b" ]
-    (List.map fst diff.changed)
 ;;
 
 let test_to_json () =
@@ -213,22 +143,6 @@ let test_copy_backend_override () =
   check_backend "copy override to stdlib" Context.Stdlib_mutex stdlib_copy
 ;;
 
-let test_scope_inherits_parent_backend () =
-  Eio_main.run
-  @@ fun _env ->
-  let parent = Context.create () in
-  Context.set parent "k" (`String "v");
-  let scope =
-    Context.create_scope ~parent ~propagate_down:[ "k" ] ~propagate_up:[ "result" ]
-  in
-  check_backend "scope local inherits eio" Context.Eio_mutex scope.local;
-  check
-    bool
-    "propagate_down copied"
-    true
-    (Context.get scope.local "k" = Some (`String "v"))
-;;
-
 let () =
   run
     "Context"
@@ -243,12 +157,8 @@ let () =
       , [ test_case "keys" `Quick test_keys
         ; test_case "snapshot sorted" `Quick test_snapshot_sorted
         ] )
-    ; "merge", [ test_case "merge" `Quick test_merge ]
     ; ( "scope"
       , [ test_case "scoped helpers" `Quick test_scoped_helpers
-        ; test_case "diff" `Quick test_diff
-        ; test_case "diff interleaved order" `Quick test_diff_interleaved_order
-        ; test_case "diff sorted" `Quick test_diff_sorted
         ] )
     ; ( "json"
       , [ test_case "to_json" `Quick test_to_json
@@ -261,36 +171,6 @@ let () =
         ; test_case "copy values" `Quick test_copy_values
         ; test_case "copy independence" `Quick test_copy_independence
         ; test_case "copy backend override" `Quick test_copy_backend_override
-        ; test_case
-            "scope inherits parent backend"
-            `Quick
-            test_scope_inherits_parent_backend
-        ] )
-    ; ( "user_data"
-      , [ test_case "set and get" `Quick (fun () ->
-            let ctx = Context.create_sync () in
-            Context.set_user_data ctx "name" (`String "alice");
-            let actual = Context.get_user_data ctx "name" in
-            check bool "get returns value" true (actual = Some (`String "alice")))
-        ; test_case "stored with user: prefix" `Quick (fun () ->
-            let ctx = Context.create_sync () in
-            Context.set_user_data ctx "role" (`String "admin");
-            let raw = Context.get ctx "user:role" in
-            check bool "raw key has prefix" true (raw = Some (`String "admin")))
-        ; test_case "all_user_data" `Quick (fun () ->
-            let ctx = Context.create_sync () in
-            Context.set_user_data ctx "a" (`Int 1);
-            Context.set_user_data ctx "b" (`Int 2);
-            Context.set_scoped ctx Context.Session "c" (`Int 3);
-            let ud = Context.all_user_data ctx in
-            check int "only user keys" 2 (List.length ud);
-            check bool "has a" true (List.assoc_opt "a" ud = Some (`Int 1));
-            check bool "has b" true (List.assoc_opt "b" ud = Some (`Int 2)))
-        ; test_case "delete_user_data" `Quick (fun () ->
-            let ctx = Context.create_sync () in
-            Context.set_user_data ctx "x" (`Bool true);
-            Context.delete_user_data ctx "x";
-            check bool "deleted" true (Context.get_user_data ctx "x" = None))
         ] )
     ]
 ;;

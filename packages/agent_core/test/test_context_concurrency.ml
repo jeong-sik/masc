@@ -51,16 +51,11 @@ let test_sync_context_at_eio_agent_boundary () =
       (Atomic.get readbacks_match);
     Alcotest.(check int) "both fibers and the other domain retain all writes"
       600 (List.length (Context.keys shared));
-    let child = Context.create_scope ~parent:shared
-      ~propagate_down:["domain:1"] ~propagate_up:["reply"] in
-    Context.set child.local "reply" (`String "merged");
-    Context.merge_back child;
-    Alcotest.(check bool) "scope result reaches original shared owner" true
-      (Context.get ctx "reply" = Some (`String "merged"));
+    Context.set shared "reply" (`String "kept");
     let independent = Context.copy ~eio:true shared in
     Context.delete independent "reply";
     Alcotest.(check bool) "explicit Eio copy stays independent" true
-      (Context.get ctx "reply" = Some (`String "merged")))
+      (Context.get ctx "reply" = Some (`String "kept")))
 ;;
 
 let () =

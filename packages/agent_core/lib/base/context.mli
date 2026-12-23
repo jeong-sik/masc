@@ -14,12 +14,6 @@ type scope =
   | Temp
   | Custom of string
 
-type diff =
-  { added : (string * Yojson.Safe.t) list
-  ; removed : string list
-  ; changed : (string * Yojson.Safe.t) list
-  }
-
 type concurrency_backend =
   | Stdlib_mutex
   | Eio_mutex
@@ -52,9 +46,6 @@ val snapshot : t -> (string * Yojson.Safe.t) list
 val get_scoped : t -> scope -> string -> Yojson.Safe.t option
 val set_scoped : t -> scope -> string -> Yojson.Safe.t -> unit
 val delete_scoped : t -> scope -> string -> unit
-val keys_in_scope : t -> scope -> string list
-val merge : t -> (string * Yojson.Safe.t) list -> unit
-val diff : t -> t -> diff
 val to_json : t -> Yojson.Safe.t
 val concurrency_backend : t -> concurrency_backend
 
@@ -70,29 +61,3 @@ val of_json : ?eio:bool -> Yojson.Safe.t -> (t, decode_error) result
     is sufficient for full independence. By default the copy preserves the
     source context's concurrency backend; [~eio] overrides it explicitly. *)
 val copy : ?eio:bool -> t -> t
-
-(** Isolated scope for sub-agent delegation.
-    Only specified keys propagate between parent and child contexts. *)
-type isolated_scope =
-  { parent : t
-  ; local : t
-  ; propagate_up : string list
-  ; propagate_down : string list
-  }
-
-val create_scope
-  :  parent:t
-  -> propagate_down:string list
-  -> propagate_up:string list
-  -> isolated_scope
-
-val merge_back : isolated_scope -> unit
-
-(** {2 User data convenience API} *)
-
-val set_user_data : t -> string -> Yojson.Safe.t -> unit
-val get_user_data : t -> string -> Yojson.Safe.t option
-val delete_user_data : t -> string -> unit
-
-(** All key-value pairs in the [User] scope (keys without prefix). *)
-val all_user_data : t -> (string * Yojson.Safe.t) list

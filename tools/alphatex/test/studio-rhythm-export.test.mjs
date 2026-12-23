@@ -128,6 +128,26 @@ test('a named source insertion can join two imported notes in one save, while a 
     [[0, 0x90, 60, 88], [720, 0x80, 60, 99]])
 })
 
+test('ties follow the notes as the edits before them left them', async t => {
+  const run = await workspace(t)
+  const raw = bytesOf([[
+    message(0, 0x90, 60, 88), message(100, 0x90, 60, 70), message(480, 0x80, 60, 0), message(480, 0x90, 60, 82),
+    message(700, 0x80, 60, 0), message(960, 0x80, 60, 0),
+    message(1000, 0x90, 64, 88), message(1100, 0x80, 64, 0), message(1100, 0x90, 64, 88), message(1200, 0x80, 64, 0),
+    meta(1200, 0x2f),
+  ]])
+  const song = await run({ op: 'import', name: 'ties.mid', data: raw.toString('base64') })
+  const at = (pitch, tick) => song.tracks[0].notes.find(note => note.pitch === pitch && note.tick === tick).id
+  const tie = (pitch, tick, next) => ({ kind: 'tie', id: at(pitch, tick), nextId: at(pitch, next) })
+  const open = edits => run({ op: 'open', id: song.id, revision: song.revision, edits })
+  // The note at tick 100 covers both notes of the first tie until it moves away.
+  const away = { kind: 'change', id: at(60, 100), pitch: 62 }
+  await assert.rejects(open([tie(60, 0, 480), away]), /overlapping/)
+  const { tracks } = await open([away, tie(60, 0, 480), tie(64, 1000, 1100)])
+  assert.deepEqual(tracks[0].notes.map(note => [note.tick, note.duration, note.pitch]).sort((a, b) => a[0] - b[0]),
+    [[0, 960, 60], [100, 600, 62], [1000, 200, 64]])
+})
+
 test('an added part can use the same key as an independent source port', async t => {
   const run = await workspace(t)
   const data = bytesOf([[meta(0, 0x21, 7), message(0, 0x90, 52, 90), message(720, 0x80, 52, 0), meta(720, 0x2f)]])

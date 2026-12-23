@@ -60,6 +60,11 @@ function render(bytes: Uint8Array): number[] {
   return samples
 }
 
+/** Unlike toEqual, which takes minutes to list the differences of two waves. */
+function sameSound(a: readonly number[], b: readonly number[]): boolean {
+  return a.length === b.length && a.every((sample, index) => sample === b[index])
+}
+
 function expectAudible(samples: readonly number[]): void {
   expect(samples.length).toBeGreaterThan(0)
   expect(samples.every(Number.isFinite)).toBe(true)
@@ -90,12 +95,26 @@ describe('parseSmfBytes playback', () => {
     expectAudible(render(smf(9, 38)))
   })
 
+  it('plays a channel at the General MIDI volume when the file names none', () => {
+    const unnamed = render(smf(0, 69))
+    expect(sameSound(render(smf(0, 69, [0x00, 0xb0, 7, 100])), unnamed)).toBe(true)
+    expect(sameSound(render(smf(0, 69, [0x00, 0xb0, 7, 127])), unnamed)).toBe(false)
+  })
+
+  it('returns the expression and the bend at a reset, not the volume and pan', () => {
+    const mixed = [0x00, 0xb0, 7, 60, 0x00, 0xb0, 10, 20]
+    const moved = [...mixed, 0x00, 0xb0, 11, 30, 0x00, 0xe0, 0, 0]
+    const plain = render(smf(0, 69, mixed))
+    expect(sameSound(render(smf(0, 69, moved)), plain)).toBe(false)
+    expect(sameSound(render(smf(0, 69, [...moved, 0x00, 0xb0, 121, 0])), plain)).toBe(true)
+  })
+
   it('keeps the instrument the file names at the first tick', () => {
     const unnamed = render(smf(0, 69))
     const piano = render(smf(0, 69, [0x00, 0xc0, 0]))
     const violin = render(smf(0, 69, [0x00, 0xc0, 40]))
     expectAudible(violin)
-    expect(piano).toEqual(unnamed)
-    expect(violin).not.toEqual(unnamed)
+    expect(sameSound(piano, unnamed)).toBe(true)
+    expect(sameSound(violin, unnamed)).toBe(false)
   })
 })

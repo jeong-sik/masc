@@ -44,9 +44,7 @@ there is no implicit route edit. Inserted notes use the active source port at
 their start and must retain it through their off. Edits that change FIFO pairing,
 including cross-track zero-length edits whose off sorts before the on, are
 rejected transactionally. Existing overlap diagnostics remain visible rather
-than making an imported performance invalid. `midiSourceHarmony` returns Tonal candidates for
-note-key intervals at a second position, with optional channel/pattern selection.
-It does not extend key intervals through sustain/sostenuto or infer pedal voices.
+than making an imported performance invalid.
 
 `editMidiSourceTempos` inserts, changes, retimes or removes Set Tempo (FF51)
 events in the selected performance. Original event IDs and tracks remain stable;

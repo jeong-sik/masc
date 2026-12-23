@@ -49,7 +49,8 @@ describe('Music Studio workspace', () => {
       menu.open = true
       menu.dispatchEvent(new Event('toggle'))
     }
-    await vi.waitFor(() => expect(menu.hidden).toBe(false))
+    // The first recording also loads the module that edits it.
+    await vi.waitFor(() => expect(menu.hidden).toBe(false), { timeout: 10_000 })
     openMenu()
     await vi.waitFor(() => expect(list).toHaveBeenCalledWith(a.id, 0, expect.anything()))
     const library = host.querySelector<HTMLSelectElement>('[data-el=library]')!

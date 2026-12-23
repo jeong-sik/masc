@@ -400,6 +400,10 @@ function readVlq(data: Uint8Array, start: number, end: number): { value: number;
   return { value, next: pos }
 }
 
+export const GENERAL_MIDI_VOLUME = 100
+const FULL_EXPRESSION = 127
+const PITCH_BEND_CENTER = 8192
+
 /**
  * Parse a Standard MIDI File (SMF Format 0 or 1) binary buffer into an
  * `alphaTab.midi.MidiFile` ready for `AlphaSynth` playback plus metadata and
@@ -424,11 +428,13 @@ export function parseSmfBytes(
   midiFile.division = division
   const handler = new alphaTab.midi.AlphaSynthMidiFileHandler(midiFile)
   // AlphaSynth has no default instrument: a channel that plays before any
-  // Program Change renders NaN samples, so nothing is heard. General MIDI starts
-  // every channel at program 0. These go in first, so a file's own Program
-  // Change at the same tick follows them and wins.
+  // Program Change renders NaN samples, so nothing is heard. It also starts at
+  // full volume. General MIDI starts every channel at program 0 and volume 100.
+  // These go in first, so a file's own event at the same tick follows them and
+  // wins.
   for (let channel = 0; channel < 16; channel += 1) {
     handler.addProgramChange(0, 0, channel, 0)
+    handler.addControlChange(0, 0, channel, alphaTab.midi.ControllerType.VolumeCoarse, GENERAL_MIDI_VOLUME)
   }
 
   let pos = 8 + headerLen
@@ -549,7 +555,15 @@ export function parseSmfBytes(
         if (cur + 1 >= chunkEnd) break
         const controller = bytes[cur++]! & 0x7f
         const value = bytes[cur++]! & 0x7f
-        handler.addControlChange(trackIdx, absTick, channel, controller as AlphaTabNs.midi.ControllerType, value)
+        const { ControllerType } = alphaTab.midi
+        if (controller === ControllerType.ResetControllers) {
+          // MIDI's reset (RP-015) keeps the channel's volume, pan, bank and bend
+          // range. AlphaSynth would set those too.
+          handler.addControlChange(trackIdx, absTick, channel, ControllerType.ExpressionControllerCoarse, FULL_EXPRESSION)
+          handler.addBend(trackIdx, absTick, channel, PITCH_BEND_CENTER)
+        } else {
+          handler.addControlChange(trackIdx, absTick, channel, controller as AlphaTabNs.midi.ControllerType, value)
+        }
       } else if (eventKind === 0xc0) {
         if (cur >= chunkEnd) break
         const program = bytes[cur++]! & 0x7f

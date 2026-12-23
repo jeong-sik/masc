@@ -59,6 +59,14 @@ function paint(canvas) {
   ctx.font = '10px "SFMono-Regular", Consolas, monospace'
   return { ctx, width, height }
 }
+// Sets an element's text in the text node it has. With a new node Chrome lays out
+// the whole page again, and beside a band's score that takes 30 ms: the song that
+// plays then runs out of sound.
+export function write(element, text) {
+  const node = element.firstChild
+  if (!node) element.append(text)
+  else if (node.data !== text) node.data = text
+}
 function button(text, label, fn) {
   const b = document.createElement('button')
   b.type = 'button'
@@ -250,8 +258,8 @@ export function arrangementView(root, ruler, palette, actions) {
       }
       live.add(t.id)
       Object.assign(item, { track: t, index })
-      item.number.textContent = String(index + 1).padStart(2, '0')
-      item.select.textContent = t.name
+      write(item.number, String(index + 1).padStart(2, '0'))
+      write(item.select, t.name)
       item.select.setAttribute('aria-label', t.name)
       item.mute.title = t.name + ' 음소거'
       item.mute.setAttribute('aria-label', item.mute.title)
@@ -270,14 +278,14 @@ export function arrangementView(root, ruler, palette, actions) {
       item.row.classList.toggle('is-selected', next.selected === t.id)
       item.row.classList.toggle('is-muted', next.mute.has(t.id) || (!!next.solo.size && !next.solo.has(t.id)))
       if (root.children[index] !== item.row) root.insertBefore(item.row, root.children[index] ?? null)
-      paintLane(item)
     })
     for (const [id, item] of rows)
       if (!live.has(id)) {
         item.row.remove()
         rows.delete(id)
       }
-    paintRuler()
+    // Painting asks for sizes, so it waits until every row is as it will be.
+    repaint()
     range.hidden = !next.loop
     if (next.loop) {
       range.style.left = (100 * next.loop.startTick) / next.length + '%'
@@ -321,10 +329,11 @@ export function pianoRoll(container, palette, actions) {
   container.append(canvas, cursor, head)
   let state,
     drag,
+    // Where the notes are painted, for the playhead that moves over them.
+    painted,
     tick = 0
-  function metrics() {
-    const rect = canvas.getBoundingClientRect(),
-      gutter = state?.drum ? 100 : 62
+  function metrics(rect = canvas.getBoundingClientRect()) {
+    const gutter = state?.drum ? 100 : 62
     const bottom = rect.height - VELOCITY
     return {
       rect,
@@ -339,8 +348,9 @@ export function pianoRoll(container, palette, actions) {
     const result = paint(canvas)
     if (!result) return
     const { ctx, width, height } = result,
-      { gutter, bottom, beat, row } = metrics()
+      { gutter, bottom, beat, row } = metrics({ width, height })
     if (row <= 0 || beat <= 0) return
+    painted = { gutter, beat }
     const { ppq, first, high, notes, selected, step, trackIndex } = state
     const colors = palette()
     const color = colors.tracks[trackIndex % colors.tracks.length]
@@ -544,8 +554,8 @@ export function pianoRoll(container, palette, actions) {
   }
   function position(value) {
     tick = value
-    if (!state) return
-    const { beat, gutter } = metrics()
+    if (!painted) return
+    const { beat, gutter } = painted
     head.hidden = tick < state.first || tick >= state.first + state.beats * state.ppq
     head.style.left = gutter + ((tick - state.first) / state.ppq) * beat + 'px'
   }

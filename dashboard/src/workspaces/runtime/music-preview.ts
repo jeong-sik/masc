@@ -1,3 +1,5 @@
+import { GENERAL_MIDI_VOLUME } from '../../components/common/alphatab-score'
+
 export interface NoteTiming {
   ppq: number
   tick: number
@@ -23,6 +25,7 @@ export function studioNotePreview(
   }
   writer.addTempo(0, initialBpm)
   writer.addProgramChange(0, 0, channel, program)
+  writer.addControlChange(0, 0, channel, engine.midi.ControllerType.VolumeCoarse, GENERAL_MIDI_VOLUME)
   writer.addNote(0, 0, duration, pitch, velocity, channel)
   writer.finishTrack(0, duration)
   return file

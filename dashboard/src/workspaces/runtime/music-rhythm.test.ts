@@ -356,7 +356,8 @@ it('preserves the CPR error and save conflict when Lane diagnostics cannot be wr
   const input = field('file')
   Object.defineProperty(input, 'files', { configurable: true, value: [new File(['NOT-CPR!'], 'secret.cpr')] })
   input.dispatchEvent(new Event('change'))
-  await vi.waitFor(() => expect(field('message').textContent).toBe('Not a Cubase CPR container'))
+  // The first Cubase project also loads the module that reads it.
+  await vi.waitFor(() => expect(field('message').textContent).toBe('Not a Cubase CPR container'), { timeout: 10_000 })
   expect(command.mock.calls.map(([r]) => r).filter(r => r.op === 'record-diagnostic')).toEqual([
     { op: 'record-diagnostic', event: 'project_save', outcome: 'error', reason: 'conflict' },
     { op: 'record-diagnostic', event: 'cpr_open', outcome: 'error', reason: 'invalid_container' },

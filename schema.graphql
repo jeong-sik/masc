@@ -2755,6 +2755,7 @@ type KeeperAsk implements Node {
   id: ID!
   askId: String!
   keeper: String!
+  keeperName: String!
   askedAt: Float!
   sourceTurnRef: KeeperAskSourceTurnRef
   context: String
@@ -4184,6 +4185,7 @@ type KeeperToolApproval implements Node {
   id: ID!
   approvalId: String!
   keeper: String!
+  keeperName: String!
   toolCallId: String!
   tool: String!
   args: String!

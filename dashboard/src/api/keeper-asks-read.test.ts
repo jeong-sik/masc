@@ -16,7 +16,7 @@ describe('keeper-asks-read Relay mappers', () => {
       asks: [
         {
           askId: 'ask-open',
-          keeper: 'sangsu',
+          keeperName: 'sangsu',
           askedAt: 1_796_960_000,
           pushedToOperator: true,
           context: 'Need operator decision',
@@ -51,7 +51,7 @@ describe('keeper-asks-read Relay mappers', () => {
         },
         {
           askId: 'ask-answered',
-          keeper: 'sangsu',
+          keeperName: 'sangsu',
           askedAt: 1_796_960_001,
           pushedToOperator: false,
           context: null,
@@ -61,7 +61,7 @@ describe('keeper-asks-read Relay mappers', () => {
         },
         {
           askId: 'ask-withdrawn',
-          keeper: 'sangsu',
+          keeperName: 'sangsu',
           askedAt: 1_796_960_002,
           pushedToOperator: null,
           context: null,
@@ -112,7 +112,7 @@ describe('keeper-asks-read Relay mappers', () => {
       __typename: 'KeeperAsksList',
       asks: [{
         askId: 'ask-later-state',
-        keeper: 'sangsu',
+        keeperName: 'sangsu',
         askedAt: 1_796_960_003,
         pushedToOperator: null,
         context: null,

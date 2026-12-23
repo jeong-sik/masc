@@ -103,7 +103,7 @@ let names_missing_judge json =
     (errors_of json)
 
 let list_query =
-  "{ keeperToolApprovals { id approvalId keeper tool question because askedAt \
+  "{ keeperToolApprovals { id approvalId keeper keeperName tool question because askedAt \
    timeoutSec } }"
 
 let mine = { keeper = "keeper.mine"; approval_id = "ap-mine"; workspace = None }
@@ -144,6 +144,9 @@ let test_list_follows_the_callers_keeper_read_right () =
    | [ row ] ->
        Alcotest.(check string)
          "the row names its Keeper" mine.keeper
+         (row |> member "keeperName" |> to_string);
+       Alcotest.(check string)
+         "keeper is the same name" mine.keeper
          (row |> member "keeper" |> to_string);
        Alcotest.(check string)
          "the row carries why the call is held"

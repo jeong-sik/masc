@@ -29,7 +29,7 @@ const keeperToolApprovalsQuery = graphql`
     keeperToolApprovals {
       approvalId
       toolCallId
-      keeper
+      keeperName
       tool
       args
       question
@@ -82,7 +82,7 @@ export async function readKeeperToolApprovals(
     res.value.keeperToolApprovals.map((wait) => ({
       approvalId: wait.approvalId,
       toolCallId: wait.toolCallId,
-      keeper: wait.keeper,
+      keeper: wait.keeperName,
       tool: wait.tool,
       args: wait.args,
       question: wait.question,

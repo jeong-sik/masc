@@ -88,7 +88,7 @@ const question = {
   choices: [{ choiceId: 'c1', label: '인천', description: '해안 쪽' }, { choiceId: 'c2', label: '서울', description: null }],
 }
 const ask = {
-  askId: 'ask01', keeper: 'unattached', context: '주말 여행', taskId: null, goalId: null, askedAt: 400,
+  askId: 'ask01', keeperName: 'unattached', context: '주말 여행', taskId: null, goalId: null, askedAt: 400,
   returnsTo: 'SLACK_CONVERSATION' as const,
   questions: [question], resolution: { __typename: 'KeeperAskOpen', open: true },
 }
@@ -284,12 +284,12 @@ describe('Keeper workspace connector timeline', () => {
         { ...ask, questions: prompts, resolution: answered
           ? { __typename: 'KeeperAskAnswered', answeredAt: 600, answeredQuestionIds: prompts.map(q => q.questionId) }
           : ask.resolution },
-        { ...ask, keeper: 'private', context: '다른 사람의 질문' },
+        { ...ask, keeperName: 'private', context: '다른 사람의 질문' },
         { ...ask, askId: 'ask02', askedAt: 10, resolution: { __typename: 'KeeperAskWithdrawn', reason: '계획 변경', withdrawnAt: 500 } })
       if (url.pathname === '/api/v1/external-activity/answer') {
-        expect(url.searchParams.get('keeper')).toBe(ask.keeper)
+        expect(url.searchParams.get('keeper')).toBe(ask.keeperName)
         expect(url.searchParams.get('ask')).toBe(ask.askId)
-        return Response.json({ keeper: ask.keeper, ask_id: ask.askId, asked_at: 400, answered_at: 600, selections: [
+        return Response.json({ keeper: ask.keeperName, ask_id: ask.askId, asked_at: 400, answered_at: 600, selections: [
           { question_id: 'q1', kind: 'chose', choice_ids: ['c2'] },
           { question_id: 'q2', kind: 'chose', choice_ids: ['c2', 'c1'] },
           { question_id: 'q3', kind: 'wrote', choice_ids: [] },
@@ -354,7 +354,7 @@ describe('Keeper workspace connector timeline', () => {
     const closed = { ...ask, questions: [{ ...question, mode: 'SINGLE' as const }],
       resolution: { __typename: 'KeeperAskAnswered' as const, answeredAt: 600, answeredQuestionIds: ['q1'] } }
     const choice = { question_id: 'q1', kind: 'chose', choice_ids: ['c1'] }
-    const body = { keeper: ask.keeper, ask_id: ask.askId, asked_at: 400, answered_at: 600, selections: [choice] }
+    const body = { keeper: ask.keeperName, ask_id: ask.askId, asked_at: 400, answered_at: 600, selections: [choice] }
     expect(decodeSelections(closed, body).get('q1')).toEqual({ kind: 'chose', ids: ['c1'] })
     for (const invalid of [
       { asked_at: 399 }, { keeper: 'another' }, { answered_at: 601 }, { ask_id: 'old' },
@@ -384,7 +384,7 @@ describe('Keeper workspace connector timeline', () => {
     const cursors: (string | null)[] = []
     network({ extra: url => {
       if (url.searchParams.get('operationName') === 'KeeperToolApprovalsQuery') return Response.json({ data: {
-        keeperToolApprovals: [{ id: 'tool:1', approvalId: first.approval_id, keeper: first.keeper, tool: first.tool,
+        keeperToolApprovals: [{ id: 'tool:1', approvalId: first.approval_id, keeperName: first.keeper, tool: first.tool,
           toolCallId: 't1', args: '{}', question: 'Proceed?', because: '', askedAt: first.asked_at, timeoutSec: 120 }] } })
       if (url.pathname === '/api/v1/external-activity/decisions') {
         const before = url.searchParams.get('before')
@@ -419,13 +419,13 @@ describe('Keeper workspace connector timeline', () => {
     const first = { id: 'f'.repeat(64), keeper: 'studio', tool: 'deploy', approval_id: 'newer', asked_at: 600,
       ts: 700, outcome: 'approve' }
     const expired = { ...first, id: 'a'.repeat(64), approval_id: 'expired', asked_at: 300, ts: 310, outcome: 'timed_out' }
-    const wait = { approvalId: expired.approval_id, keeper: 'studio', tool: expired.tool, toolCallId: 't1',
+    const wait = { approvalId: expired.approval_id, keeperName: 'studio', tool: expired.tool, toolCallId: 't1',
       args: '{}', question: 'Proceed?', because: '', askedAt: expired.asked_at, timeoutSec: 10 }
     let fail = false
     let posts = 0
     network({ extra: url => {
       if (url.searchParams.get('operationName') === 'KeeperToolApprovalsQuery') return Response.json({ data: {
-        keeperToolApprovals: [wait, { ...wait, keeper: 'art', toolCallId: 't2' }] } })
+        keeperToolApprovals: [wait, { ...wait, keeperName: 'art', toolCallId: 't2' }] } })
       if (url.pathname === '/api/v1/keepers/tool-approval') { posts++; return Response.json({}) }
       if (url.pathname !== '/api/v1/external-activity/decisions') return undefined
       if (fail) return Response.json({}, { status: 403 })
@@ -485,7 +485,7 @@ describe('Keeper workspace connector timeline', () => {
 
   it('aligns simultaneous Keepers, carries the draft across layouts, and stores only the view', async () => {
     network({ extra: url => url.searchParams.get('operationName') === 'ConnectorQuestionsQuery'
-      ? asksResponse(ask, { ...ask, askId: 'parallel', keeper: 'art' }) : undefined })
+      ? asksResponse(ask, { ...ask, askId: 'parallel', keeperName: 'art' }) : undefined })
     resetRouterForTests(records)
     const view = render(html`<${route} />`)
     const first = await view.findByRole('article', { name: /unattached · AskUser/ })
@@ -1025,7 +1025,7 @@ describe('Keeper workspace connector timeline', () => {
       if (op === 'KeeperIdentityConnectionsQuery') return Response.json({ data: { keeperIdentityConnections: [
         { keeper: 'engine-01', connections: [{ providerId: 'github', providerLabel: 'GitHub', state: 'ON', detail: null }] },
       ] } })
-      if (op === 'ConnectorQuestionsQuery') return asksResponse(ask, { ...ask, keeper: 'engine-01', context: '내 질문' })
+      if (op === 'ConnectorQuestionsQuery') return asksResponse(ask, { ...ask, keeperName: 'engine-01', context: '내 질문' })
       if (url.pathname === '/api/v1/external-activity/mine') return activityPage([
         { ...incoming, keeper: 'engine-01' }, hook,
       ])
@@ -1167,15 +1167,15 @@ describe('Keeper workspace connector timeline', () => {
 
   it('keeps related approvals in the connected service column and writes only the canonical request', async () => {
     const sent: unknown[] = []
-    const pending = { id: 'tool:1', approvalId: 'review-1', keeper: 'studio', tool: 'github_get_pr_info',
+    const pending = { id: 'tool:1', approvalId: 'review-1', keeperName: 'studio', tool: 'github_get_pr_info',
       toolCallId: 'read-1', args: '{}', question: '조회 허용', because: '', askedAt: 700, timeoutSec: 60 }
     network({ extra: (url, init) => {
       if (url.searchParams.get('operationName') === 'KeeperToolApprovalsQuery') return Response.json({ data: {
-        keeperToolApprovals: sent.length ? [] : [pending, { ...pending, id: 'tool:2', keeper: 'unattached',
+        keeperToolApprovals: sent.length ? [] : [pending, { ...pending, id: 'tool:2', keeperName: 'unattached',
           approvalId: 'review-2', question: '연결 없음' }],
       } })
       if (url.searchParams.get('operationName') === 'ConnectorQuestionsQuery') return asksResponse({
-        ...ask, keeper: 'studio', questions: [{ ...question, header: pending.tool }] })
+        ...ask, keeperName: 'studio', questions: [{ ...question, header: pending.tool }] })
       if (url.pathname === '/api/v1/keepers/tool-approval') {
         sent.push(JSON.parse(String(init?.body)))
         return Response.json({ decision: 'approve', settled: true, remembered: false })
@@ -1211,7 +1211,7 @@ describe('Keeper workspace connector timeline', () => {
     }
     network({ extra: (url, init) => {
       if (url.searchParams.get('operationName') === 'KeeperToolApprovalsQuery') return Response.json({ data: {
-        keeperToolApprovals: bodies.length ? [] : [{ id: 'tool:1', approvalId: 'a1', keeper: 'art', tool: 'write',
+        keeperToolApprovals: bodies.length ? [] : [{ id: 'tool:1', approvalId: 'a1', keeperName: 'art', tool: 'write',
           toolCallId: 't1', args: '{"password":"do-not-print"}', question: 'Proceed?', because: 'Confirm', askedAt: 700, timeoutSec: 60 }],
       } })
       if (url.pathname === '/api/v1/external-activity/gate') return Response.json(bodies.length < 2 ? gateSnapshot([gate])

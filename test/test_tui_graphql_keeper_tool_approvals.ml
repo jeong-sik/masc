@@ -89,7 +89,7 @@ let test_generated_query_covers_atd_and_fits_get_budget () =
     [ "keeperToolApprovals"
     ; "approvalId"
     ; "toolCallId"
-    ; "keeper"
+    ; "keeperName"
     ; "tool"
     ; "args"
     ; "question"
@@ -236,7 +236,7 @@ let answer ?(approval_id = "ap-1") ?(tool_call_id = "tc-1") ?(keeper = "k1")
                 [ `Assoc
                     [ ("approvalId", `String approval_id)
                     ; ("toolCallId", `String tool_call_id)
-                    ; ("keeper", `String keeper)
+                    ; ("keeperName", `String keeper)
                     ; ("tool", `String tool)
                     ; ("args", `String "{}")
                     ; ("question", `String "ok?")

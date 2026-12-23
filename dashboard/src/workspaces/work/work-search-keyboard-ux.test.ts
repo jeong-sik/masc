@@ -278,7 +278,7 @@ describe('work search and keyboard UX', () => {
             {
               approvalId: 'ta-1',
               toolCallId: 'tc-1',
-              keeper: 'alpha',
+              keeperName: 'alpha',
               tool: 'deploy_prod',
               question: 'Approve production deploy?',
               askedAt: 1_700_000_100,

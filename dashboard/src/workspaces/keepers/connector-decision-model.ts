@@ -78,14 +78,14 @@ export function inputRow(item: InputRequest): TimelineDecision {
 }
 
 export function askRow(ask: TimelineAsk): TimelineDecision | null {
-  if (!named(ask.keeper) || !named(ask.askId) || !Number.isFinite(ask.askedAt)
+  if (!named(ask.keeperName) || !named(ask.askId) || !Number.isFinite(ask.askedAt)
     || !ask.questions?.length || !unique(ask.questions.map(q => q.questionId))
     || !ask.questions.every(q => named(q.header) && named(q.prompt)
       && (q.mode === 'SINGLE' || q.mode === 'MULTI') && typeof q.freeText?.allowed === 'boolean'
       && Array.isArray(q.choices) && unique(q.choices.map(c => c.choiceId))
       && q.choices.every(c => named(c.label)) && (q.freeText.allowed || q.choices.length > 0))) return null
   const askEvent = (ts: number, outcome: TimelineDecision['outcome']) =>
-    row('asks', { kind: 'ask', item: ask }, ask.keeper, ask.askId, ts, ask.questions[0]!.header,
+    row('asks', { kind: 'ask', item: ask }, ask.keeperName, ask.askId, ts, ask.questions[0]!.header,
       outcome, { task: ask.taskId, goal: ask.goalId }, ['질문', ask.context,
         ...ask.questions.flatMap(q => [q.header, q.prompt, ...q.choices.map(c => c.label)])])
   const res = ask.resolution

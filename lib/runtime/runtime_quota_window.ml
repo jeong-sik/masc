@@ -418,10 +418,12 @@ let official_client_home = function
 let sign_in_in_mac_keychain = function
   | Official_client_home (client, (_ : string)) ->
     (match client with
-     | Claude_code_client | Acp_client (Mistral_vibe | Antigravity) -> true
-     (* Codex reads [auth.json] in its home. Where Kimi Code keeps its sign-in
-        is not established. The other two have no home scope. *)
-     | Codex_client | Acp_client (Kimi_code | Muse_code | Grok_build) -> false)
+     | Claude_code_client | Acp_client Mistral_vibe -> true
+     (* Codex reads [auth.json] in its home. Antigravity gets a copy of its
+        sign-in file when there is one, and whether it reads that file or the
+        keychain first is not established. Neither is where Kimi Code keeps
+        its sign-in. The other two have no home scope. *)
+     | Codex_client | Acp_client (Antigravity | Kimi_code | Muse_code | Grok_build) -> false)
   | Provider_row _ | Credential_env _ | Credential_file _ | Person_api_key _ -> false
 ;;
 

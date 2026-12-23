@@ -26,7 +26,9 @@ The list holds these kinds of alert.
   the Mac's own screen and restart MASC there: a server started over ssh is
   outside the login too. Sign in again only to an account that is
   still refused after that. Codex keeps its sign-in in a file, so its refusal
-  stays an `account_needs_person`.
+  stays an `account_needs_person`. While this alert is open, another account
+  that is refused joins `runtime_ids` and one that recovers leaves it, with no
+  notice of its own.
 
 The server computes the list from what it holds in memory and does not store
 it. After a restart, refusals and rests learned before are unknown until the

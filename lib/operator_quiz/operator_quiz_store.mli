@@ -104,3 +104,9 @@ val record_texts :
 (** The records the sources were checked against, one for each source
     whose record a read still holds, in the sources' order. Only the pages
     the sources cite are read back from disk. *)
+
+val readable_record_texts :
+  t -> Session.t list -> Addon_records.Source.t list -> (Addon_records.Material.t list, [> error ]) result
+(** {!record_texts} without the records whose pages cannot be read back, for
+    a request that a missing page must not stop. {!Operator_quiz_bodies.grade_body}
+    names the sources that have no record. *)

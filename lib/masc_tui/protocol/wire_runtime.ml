@@ -5220,9 +5220,6 @@ type async_request_row = {
   worker_ownership : string option;
   submitted_at : float option;
   elapsed_sec : float option;
-  completed_at : float option;
-  ok : bool option;
-  result_preview : string option;
 }
 
 type async_requests_counts = {
@@ -5244,57 +5241,15 @@ type async_requests_snapshot = {
   requests : async_request_row list;
 }
 
-(* The label a row shows. A finished worker is "done" or "error" by its own
-   verdict; the rest keep the lifecycle word the broker records. *)
 let async_request_status_label :
-    Async_requests_graphql_t.async_request_status -> string = function
-  | Async_requests_graphql_t.AsyncRequestInFlight { phase = QUEUED } -> "queued"
-  | AsyncRequestInFlight { phase = RUNNING } -> "running"
-  | AsyncRequestLost _ -> "lost"
-  | AsyncRequestCancelled _ -> "cancelled"
-  | AsyncRequestPersistenceFailed _ -> "persistence_failed"
-  | AsyncRequestDone { ok = true; _ } -> "done"
-  | AsyncRequestDone { ok = false; _ } -> "error"
-
-(* A request that has not finished has no verdict; one that ended without
-   its worker answering ended badly. *)
-let async_request_ok : Async_requests_graphql_t.async_request_status -> bool option =
-  function
-  | AsyncRequestInFlight _ -> None
-  | AsyncRequestDone { ok; _ } -> Some ok
-  | AsyncRequestLost _ | AsyncRequestCancelled _
-  | AsyncRequestPersistenceFailed _ ->
-      Some false
+    Async_requests_graphql_t.async_request_phase -> string = function
+  | Async_requests_graphql_t.QUEUED -> "queued"
+  | RUNNING -> "running"
 
 let async_worker_ownership_label :
     Async_requests_graphql_t.async_worker_ownership -> string = function
   | Async_requests_graphql_t.RUNTIME_OWNED -> "runtime_owned"
   | DISK_ONLY_OWNERSHIP_UNKNOWN -> "disk_only_ownership_unknown"
-
-let nonblank_preview text =
-  let trimmed = String.trim text in
-  if String.equal trimmed "" then None else Some trimmed
-
-(* The worker's own structured answer arrives as JSON text. A JSON string is
-   shown as its text, null as nothing, anything else as compact JSON. *)
-let async_request_result_preview :
-    Async_requests_graphql_t.async_request_status ->
-    (string option, string) result = function
-  | AsyncRequestInFlight _ -> Ok None
-  | AsyncRequestCancelled { reason; cancelled_by } ->
-      Ok (nonblank_preview (Printf.sprintf "%s (by %s)" reason cancelled_by))
-  | AsyncRequestLost { reason } | AsyncRequestPersistenceFailed { reason } ->
-      Ok (nonblank_preview reason)
-  | AsyncRequestDone { body; data_json = None; _ } -> Ok (nonblank_preview body)
-  | AsyncRequestDone { data_json = Some text; _ } -> (
-      match Yojson.Safe.from_string text with
-      | `Null -> Ok None
-      | `String answer -> Ok (nonblank_preview answer)
-      | other -> Ok (Some (Yojson.Safe.to_string other))
-      | exception Yojson.Json_error detail ->
-          Error
-            (Printf.sprintf "asyncRequests.requests[].status.dataJson is not JSON: %s"
-               detail))
 
 let decode_async_request_row (row : Async_requests_graphql_t.async_request) =
   let nonblank label value =
@@ -5304,7 +5259,6 @@ let decode_async_request_row (row : Async_requests_graphql_t.async_request) =
   in
   let* request_id = nonblank "requestId" row.request_id in
   let* keeper_name = nonblank "keeperName" row.keeper_name in
-  let* result_preview = async_request_result_preview row.status in
   Ok
     {
       request_id;
@@ -5313,10 +5267,7 @@ let decode_async_request_row (row : Async_requests_graphql_t.async_request) =
       status = async_request_status_label row.status;
       worker_ownership = Some (async_worker_ownership_label row.worker_ownership);
       submitted_at = Some row.submitted_at;
-      elapsed_sec = row.elapsed_sec;
-      completed_at = row.completed_at;
-      ok = async_request_ok row.status;
-      result_preview;
+      elapsed_sec = Some row.elapsed_sec;
     }
 
 (* Why the broker could not list its active requests, in the words the

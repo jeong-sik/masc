@@ -22,9 +22,26 @@ let with_temp_base prefix f =
 ;;
 
 let accepted_request_id = function
-  | Ok { Async.acceptance = Async.Durably_accepted; request_id } -> request_id
-  | Ok outcome -> fail (Async.submit_outcome_to_json outcome |> Yojson.Safe.to_string)
+  | Ok request_id -> request_id
   | Error error -> fail (Async.submit_error_to_json error |> Yojson.Safe.to_string)
+;;
+
+let answer body : Async.answer =
+  { disposition = Tool_result.Completed (); output = `String body }
+;;
+
+(* The receipts of these runs are written nowhere. *)
+let submit ~request_context ~sw ~base_path ~keeper_name f =
+  Async.submit
+    ~request_context
+    ~tell:(fun _ -> Ok ())
+    ~wake:ignore
+    ~background_sw:sw
+    ~base_path
+    ~caller
+    ~keeper_name
+    ~f:(fun ~request_id:_ _request_sw -> f ())
+    ()
 ;;
 
 let record_dir = function
@@ -35,6 +52,12 @@ let record_dir = function
 let active_dir ~base_path =
   Async.For_testing.active_record_path ~base_path ~request_id:"record"
   |> record_dir
+;;
+
+let terminal_path ~base_path ~request_id =
+  match Async.For_testing.terminal_record_path ~base_path ~request_id with
+  | Some path -> path
+  | None -> fail "safe request id did not produce a terminal path"
 ;;
 
 let test_reads_disk_only_entry () =
@@ -59,17 +82,10 @@ let test_reads_disk_only_entry () =
         `Assoc [ "arguments", arguments; "origin", Channel.to_yojson route ] ]
     in
     let request_id =
-      Async.submit
-        ~request_context
-        ~background_sw:sw
-        ~base_path
-        ~caller
-        ~keeper_name:"inventory-keeper"
-        ~f:(fun ~request_id:_ _request_sw ->
-          Eio.Promise.resolve resolve_started ();
-          Eio.Promise.await release;
-          Masc.Keeper_types_profile.tool_result_ok "done")
-        ()
+      submit ~request_context ~sw ~base_path ~keeper_name:"inventory-keeper" (fun () ->
+        Eio.Promise.resolve resolve_started ();
+        Eio.Promise.await release;
+        answer "done")
       |> accepted_request_id
     in
     Eio.Promise.await started;
@@ -78,7 +94,7 @@ let test_reads_disk_only_entry () =
      | Ok { entries = [ entry ]; record_errors = [] } ->
        check bool "current process owns worker" true (ownership entry = Async.Runtime_owned)
      | Ok _ | Error _ -> fail "expected the one submitted request");
-    Async.For_testing.forget ~base_path ~caller ~request_id;
+    Async.For_testing.clear ();
     (match Async.read_durable_active_inventory ~base_path with
      | Ok { entries = [ entry ]; record_errors = [] } ->
        let member = Yojson.Safe.Util.member in
@@ -90,9 +106,9 @@ let test_reads_disk_only_entry () =
        check bool "private record preserves the registered route" true
          (Channel.same_route route stored);
        check string "exact request id" request_id entry.request_id;
-       check string "exact keeper" "inventory-keeper" entry.keeper_name;
-       check bool "exact running status" true
-         (match entry.status with Async.Running -> true | _ -> false);
+       check string "exact keeper" "inventory-keeper"
+         (Keeper_id.Keeper_name.to_string entry.keeper_name);
+       check bool "exact running status" true (entry.state = Async.Running);
        check bool "disk row does not invent worker ownership" true
          (ownership entry = Async.Disk_only_ownership_unknown)
      | Ok _ -> fail "expected one exact active entry"
@@ -101,101 +117,78 @@ let test_reads_disk_only_entry () =
     Eio.Fiber.yield ())
 ;;
 
-let await_done ~clock ~base_path request_id =
+let await_closed ~clock ~base_path request_id =
   let rec sample () =
     match Async.load_canonical_request ~base_path ~caller request_id with
-    | Async.Found { status = Async.Done _; _ } -> ()
-    | Async.Found _ | Async.Absent | Async.Unreadable _ | Async.Rejected _ ->
+    | Async.Found (Closed _) -> ()
+    | Async.Found (Open _) | Async.Absent | Async.Unreadable _ | Async.Rejected _ ->
       Eio.Time.sleep clock 0.01;
       sample ()
   in
   Eio.Time.with_timeout_exn clock 10. sample
 ;;
 
-let test_reports_terminal_residue () =
+let closed_request ~clock ~base_path ~sw ~request_context =
+  let request_id =
+    submit ~request_context ~sw ~base_path ~keeper_name:"context-keeper" (fun () ->
+      answer "done")
+    |> accepted_request_id
+  in
+  await_closed ~clock ~base_path request_id;
+  request_id
+;;
+
+let record_fields = function
+  | `Assoc fields -> fields
+  | _ -> fail "durable request record is not an object"
+;;
+
+let rewrite_request_context request_context json =
+  `Assoc
+    (List.map
+       (fun (name, value) ->
+          if String.equal name "request_context"
+          then name, request_context
+          else name, value)
+       (record_fields json))
+;;
+
+let test_an_end_record_is_not_an_open_run () =
   with_temp_base "keeper-msg-durable-inventory-terminal-" (fun base_path ->
     Eio_main.run
     @@ fun env ->
     Eio.Switch.run
     @@ fun sw ->
     let request_id =
-      Async.submit
-        ~background_sw:sw
-        ~base_path
-        ~caller
-        ~keeper_name:"terminal-keeper"
-        ~f:(fun ~request_id:_ _request_sw ->
-          Masc.Keeper_types_profile.tool_result_ok "done")
-        ()
-      |> accepted_request_id
+      closed_request ~clock:(Eio.Stdenv.clock env) ~base_path ~sw ~request_context:[]
     in
-    await_done ~clock:(Eio.Stdenv.clock env) ~base_path request_id;
     (match Async.read_durable_active_inventory ~base_path with
      | Ok { entries = []; record_errors = [] } -> ()
-     | Ok _ -> fail "canonical terminal partition leaked into active inventory"
+     | Ok _ -> fail "a closed run is still in the inventory"
      | Error _ -> fail "terminal-only durable inventory read was rejected");
-    let active_path =
-      Filename.concat (active_dir ~base_path) (request_id ^ ".json")
-    in
-    let terminal_path =
-      Async.For_testing.terminal_record_path ~base_path ~request_id
-      |> function
-      | Some path -> path
-      | None -> fail "safe request id did not produce a terminal path"
-    in
-    Fs_compat.save_file active_path (Fs_compat.load_file terminal_path);
+    Fs_compat.save_file
+      (Filename.concat (active_dir ~base_path) (request_id ^ ".json"))
+      (Fs_compat.load_file (terminal_path ~base_path ~request_id));
     match Async.read_durable_active_inventory ~base_path with
     | Ok
         { entries = []
         ; record_errors =
-            [ { request_id = Some residue_id
-              ; kind = Async.Record_terminal_status (Async.Done _)
-              ; _
-              }
-            ]
-        } when String.equal residue_id request_id ->
-      ()
-    | Ok _ -> fail "terminal residue was projected as a current operation"
-    | Error _ -> fail "terminal residue rejected the whole inventory")
+            [ { request_id = Some misplaced; kind = Async.Record_unreadable _; _ } ]
+        } when String.equal misplaced request_id -> ()
+    | Ok _ -> fail "an end record was read as an open run"
+    | Error _ -> fail "a misplaced record rejected the whole inventory")
 ;;
 
-let completed_request ~clock ~base_path ~sw ~request_context =
-  let request_id =
-    Async.submit
-      ~request_context
-      ~background_sw:sw
-      ~base_path
-      ~caller
-      ~keeper_name:"context-keeper"
-      ~f:(fun ~request_id:_ _request_sw -> Masc.Keeper_types_profile.tool_result_ok "done")
-      ()
-    |> accepted_request_id
-  in
-  await_done ~clock ~base_path request_id;
-  request_id
-;;
-
-let rewrite_request_context request_context json =
-  match json with
-  | `Assoc fields ->
-    `Assoc
-      (List.map
-         (fun (name, value) ->
-            if String.equal name "request_context"
-            then name, request_context
-            else name, value)
-         fields)
-  | _ -> fail "durable request record is not an object"
-;;
-
-let test_conflicting_partition_request_context_is_unreadable () =
+(* Both records of a run say the same about it. An end that says something else
+   is not the end of this run, so nobody is told of it. *)
+let test_the_end_of_another_run_settles_nothing () =
   with_temp_base "keeper-msg-context-conflict-" (fun base_path ->
     Eio_main.run
     @@ fun env ->
     Eio.Switch.run
     @@ fun sw ->
     let request_id =
-      completed_request
+      closed_request
         ~clock:(Eio.Stdenv.clock env)
         ~base_path
         ~sw
@@ -204,43 +197,40 @@ let test_conflicting_partition_request_context_is_unreadable () =
           ; "origin_run_id", `String "origin-run"
           ]
     in
-    let terminal_path =
-      Async.For_testing.terminal_record_path ~base_path ~request_id
-      |> Option.get
-    in
     let active_path = Filename.concat (active_dir ~base_path) (request_id ^ ".json") in
-    let same_context_in_another_object_order =
-      Yojson.Safe.from_file terminal_path
-      |> rewrite_request_context
-           (`Assoc
-              [ "origin_run_id", `String "origin-run"
-              ; "mission_id", `String "mission-a"
-              ])
+    let open_again ~mission_id =
+      let fields =
+        Yojson.Safe.from_file (terminal_path ~base_path ~request_id)
+        |> rewrite_request_context
+             (`Assoc
+                [ "origin_run_id", `String "origin-run"
+                ; "mission_id", `String mission_id
+                ])
+        |> record_fields
+        |> List.filter_map (fun (name, value) ->
+          match name with
+          | "completed_at" | "ok" | "body" -> None
+          | "status" -> Some (name, `String "running")
+          | _ -> Some (name, value))
+      in
+      Yojson.Safe.to_file active_path (`Assoc fields)
     in
-    Fs_compat.mkdir_p (Filename.dirname active_path);
-    Yojson.Safe.to_file active_path same_context_in_another_object_order;
-    (match Async.load_canonical_request ~base_path ~caller request_id with
-     | Async.Found { status = Async.Done _; _ } -> ()
-     | _ -> fail "request context object order changed immutable identity");
-    let conflicting =
-      Yojson.Safe.from_file terminal_path
-      |> rewrite_request_context
-           (`Assoc
-              [ "origin_run_id", `String "origin-run"
-              ; "mission_id", `String "mission-b"
-              ])
+    let told = ref 0 in
+    let settle () =
+      Async.settle_open_runs ~base_path ~tell:(fun _ ->
+        incr told;
+        Ok ())
     in
-    Yojson.Safe.to_file active_path conflicting;
-    match Async.load_canonical_request ~base_path ~caller request_id with
-    | Async.Unreadable reason ->
-      check
-        string
-        "immutable request context conflict"
-        "conflicting request identities coexist across persistence partitions"
-        reason
-    | Async.Found _ -> fail "conflicting request context was accepted"
-    | Async.Absent -> fail "conflicting request context disappeared"
-    | Async.Rejected _ -> fail "conflicting request context was access-rejected")
+    open_again ~mission_id:"mission-a";
+    check int "the order of the fields changes no run" 1 (settle ()).answered;
+    check int "its end is told" 1 !told;
+    check bool "and it is closed" false (Sys.file_exists active_path);
+    open_again ~mission_id:"mission-b";
+    (match (settle ()).record_errors with
+     | [ { error = Async.End_record_unreadable _; _ } ] -> ()
+     | _ -> fail "the end of another run settled this one");
+    check int "nothing is told of it" 1 !told;
+    check bool "and it stays open" true (Sys.file_exists active_path))
 ;;
 
 let test_duplicate_request_context_is_rejected_at_submit_and_decode () =
@@ -251,19 +241,17 @@ let test_duplicate_request_context_is_rejected_at_submit_and_decode () =
     @@ fun sw ->
     let worker_ran = ref false in
     (match
-       Async.submit
+       submit
          ~request_context:
            [ "mission_id", `String "mission-a"
            ; "mission_id", `String "mission-b"
            ]
-         ~background_sw:sw
+         ~sw
          ~base_path
-         ~caller
          ~keeper_name:"context-keeper"
-         ~f:(fun ~request_id:_ _request_sw ->
-           worker_ran := true;
-           Masc.Keeper_types_profile.tool_result_ok "unexpected")
-         ()
+         (fun () ->
+            worker_ran := true;
+            answer "unexpected")
      with
      | Error (Async.Submit_invalid_request_context _) -> ()
      | Error error ->
@@ -273,16 +261,13 @@ let test_duplicate_request_context_is_rejected_at_submit_and_decode () =
      | Ok _ -> fail "duplicate request context was accepted");
     check bool "invalid context starts no worker" false !worker_ran;
     let request_id =
-      completed_request
+      closed_request
         ~clock:(Eio.Stdenv.clock env)
         ~base_path
         ~sw
         ~request_context:[ "mission_id", `String "mission-a" ]
     in
-    let terminal_path =
-      Async.For_testing.terminal_record_path ~base_path ~request_id
-      |> Option.get
-    in
+    let terminal_path = terminal_path ~base_path ~request_id in
     let duplicate_context =
       `Assoc
         [ "mission_id", `String "mission-a"
@@ -312,16 +297,14 @@ let test_non_json_numbers_are_rejected_at_submit_and_decode () =
     List.iter
       (fun invalid_value ->
          match
-           Async.submit
+           submit
              ~request_context:[ "invalid_number", invalid_value ]
-             ~background_sw:sw
+             ~sw
              ~base_path
-             ~caller
              ~keeper_name:"context-keeper"
-             ~f:(fun ~request_id:_ _request_sw ->
-               incr worker_runs;
-               Masc.Keeper_types_profile.tool_result_ok "unexpected")
-             ()
+             (fun () ->
+                incr worker_runs;
+                answer "unexpected")
          with
          | Error (Async.Submit_invalid_request_context _) -> ()
          | Error error ->
@@ -332,16 +315,13 @@ let test_non_json_numbers_are_rejected_at_submit_and_decode () =
       invalid_values;
     check int "invalid numbers start no worker" 0 !worker_runs;
     let request_id =
-      completed_request
+      closed_request
         ~clock:(Eio.Stdenv.clock env)
         ~base_path
         ~sw
         ~request_context:[ "valid_large_integer", `Intlit "9223372036854775808" ]
     in
-    let terminal_path =
-      Async.For_testing.terminal_record_path ~base_path ~request_id
-      |> Option.get
-    in
+    let terminal_path = terminal_path ~base_path ~request_id in
     Yojson.Safe.from_file terminal_path
     |> rewrite_request_context (`Assoc [ "invalid_number", `Intlit "not-a-number" ])
     |> Yojson.Safe.to_file terminal_path;
@@ -395,6 +375,8 @@ let test_reports_malformed_link_non_file_and_name () =
 
 let test_missing_partition_is_empty () =
   with_temp_base "keeper-msg-durable-inventory-empty-" (fun base_path ->
+    Eio_main.run
+    @@ fun _env ->
     (match Async.read_durable_active_inventory ~base_path with
      | Ok { entries = []; record_errors = [] } -> ()
      | Ok _ -> fail "missing active partition was not empty"
@@ -402,7 +384,7 @@ let test_missing_partition_is_empty () =
     let recovery =
       Server_bootstrap_maintenance.recover_keeper_msg_requests_on_startup ~base_path
     in
-    check int "startup recovery finds nothing lost" 0 recovery.Async.lost)
+    check int "startup recovery finds no run that was cut off" 0 recovery.Async.cut_off)
 ;;
 
 let quick name f = test_case name `Quick f
@@ -412,13 +394,13 @@ let () =
     "keeper_msg_async durable active inventory"
     [ ( "read"
       , [ quick "reads disk-only exact entry" test_reads_disk_only_entry
-        ; quick "reports terminal residue" test_reports_terminal_residue
+        ; quick "an end record is not an open run" test_an_end_record_is_not_an_open_run
         ; quick
             "reports malformed and non-regular children"
             test_reports_malformed_link_non_file_and_name
         ; quick
-            "conflicting partition context is unreadable"
-            test_conflicting_partition_request_context_is_unreadable
+            "the end of another run settles nothing"
+            test_the_end_of_another_run_settles_nothing
         ; quick
             "duplicate context rejects submit and durable decode"
             test_duplicate_request_context_is_rejected_at_submit_and_decode

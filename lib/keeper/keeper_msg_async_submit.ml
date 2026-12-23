@@ -1,287 +1,240 @@
-open Keeper_types_profile
 open Result.Syntax
 open Keeper_msg_async_types
-open Keeper_msg_async_record
 open Keeper_msg_async_state
 open Keeper_msg_async_locks
 open Keeper_msg_async_store
-open Keeper_msg_async_lifecycle
+module Settlement = Keeper_msg_async_settlement
 
-let submit_with_ops ops ?request_context ?on_accepted ?on_worker_aborted
-    ~background_sw ~base_path ~caller
-    ~(f : request_id:string -> Eio.Switch.t -> tool_result)
-    ~keeper_name () :
-    (submit_outcome, submit_error) result =
-  let* request_context =
-    normalize_request_context request_context
-    |> Result.map_error (fun reason -> Submit_invalid_request_context { reason })
-  in
-  match resolve_access_identity ~base_path ~caller with
-  | Error rejection -> Error (Submit_rejected rejection)
-  | Ok (base_path, submitted_by) ->
-    (match Keeper_id.Keeper_name.of_string keeper_name with
-     | Error reason -> Error (Submit_invalid_keeper_name { reason })
-     | Ok keeper_name_id ->
-    let keeper_name = Keeper_id.Keeper_name.to_string keeper_name_id in
-    (* One admission deadline per submit, shared by the submission-lane and
-       persistence-lane acquisitions below (#25398). *)
-    let wait_budget_sec =
-      Env_config_keeper.KeeperLaneGate.admission_wait_budget_sec ()
-    in
-    let admission_started = Mtime_clock.now () in
-    let remaining_budget () =
-      Float.max 0.0 (wait_budget_sec -. elapsed_seconds admission_started)
-    in
-    (try
-       with_keeper_submission_lock
-         ~wait_budget:(remaining_budget ())
-         ~base_path
-         ~keeper_name:keeper_name_id
-         (fun () ->
-    match
-      reserve_new_request
-        ~ops
-        ~base_path
-        ~submitted_by
-        ~keeper_name
-        ~request_context
-    with
-    | Error rejection -> Error (Submit_rejected rejection)
-    | Ok (request_id, entry, key, transition_lock) ->
-    (* Any exceptional exit before the initial record is durably persisted must
-       not leak the fresh reservation: the finally below drops it exactly like
-       the [Not_published] rollback path. Once initial persistence commits,
-       ownership moves to the durable request lifecycle (including
-       [Persistence_failed] / [Lost] transitions) and the finally must not wipe
-       the live reservation or runtime overlay. *)
-    let persisted_durably = ref false in
-    Fun.protect
-      ~finally:(fun () ->
-        if not !persisted_durably then remove_runtime_if_owned key transition_lock)
-      (fun () ->
-    let reconciliation_outcome reason =
-      Ok
-        { request_id
-        ; acceptance = Reconciliation_required { reason }
-        }
-    in
-    let initial_persistence =
-      try
-        with_keeper_persistence_lock
-          ~wait_budget:(remaining_budget ())
-          ~base_path
-          ~keeper_name:keeper_name_id
-          (fun () ->
-           match
-             persist_entry_unlocked ~ops entry
-             |> observe_persist_error ~operation:"initial" entry
-           with
-           | Ok () -> `Persisted
-           | Error error ->
-             let reason = persist_error_to_string error in
-             (match error with
-              | Write_failed (Published_uncertain _) ->
-                (match active_record_path ~base_path ~request_id with
-                 | None ->
-                   detach_runtime_preserving_reservation_if_owned
-                     key
-                     transition_lock;
-                   `Settled
-                     (reconciliation_outcome
-                        (Printf.sprintf
-                           "%s; published request path could not be reconstructed for durable rollback"
-                           reason))
-                 | Some path ->
-                   (match
-                      rollback_rejected_record_file_unlocked
-                        ~ops
-                        ~ownership_root:base_path
-                        ~keeper_name:entry.keeper_name
-                        path
-                    with
-                    | Ok () ->
-                      remove_runtime_if_owned key transition_lock;
-                      `Settled (Error (Initial_persistence_failed { reason }))
-                    | Error rollback_error ->
-                      detach_runtime_preserving_reservation_if_owned
-                        key
-                        transition_lock;
-                      `Settled
-                        (reconciliation_outcome
-                           (Printf.sprintf
-                              "%s; rollback=%s"
-                              reason
-                              (Keeper_fs.durable_remove_error_to_string
-                                 rollback_error)))))
-              | Write_failed (Not_published _) | Integrity_failed _ ->
-                remove_runtime_if_owned key transition_lock;
-                `Settled (Error (Initial_persistence_failed { reason }))))
-      with
-      | Lane_admission_timeout lane ->
-        (* Admission expired before the initial durable write started: the
-           reservation was never persisted, so drop it exactly like the
-           [Not_published] rollback path above. *)
-        remove_runtime_if_owned key transition_lock;
-        `Settled (Error (Submit_lane_unavailable { lane; wait_budget_sec }))
-    in
-    (match initial_persistence with
-     | `Settled result -> result
-     | `Persisted ->
-       persisted_durably := true;
-       let acceptance_result =
-         match on_accepted with
-         | None -> Ok ()
-         | Some callback ->
-           Eio.Cancel.protect (fun () ->
-             match callback request_id with
-             | Ok () -> Ok ()
-             | Error _ as error -> error
-             | exception exn -> (* cancel-guard-ok: the body is Eio.Cancel.protect, so the ambient cancellation cannot fire inside it. *)
-               Error (Printexc.to_string exn))
-       in
-       (match acceptance_result with
-        | Error reason ->
-          ignore
-            (set_status_protected
-               ~ops
-               key
-               (Persistence_failed
-                  { attempted_status = Acceptance_callback; reason })
-             : status_outcome);
-          Error (Acceptance_persistence_failed { request_id; reason })
-        | Ok () ->
-          let notify_aborted reason =
-            match on_worker_aborted with
-            | None -> Ok ()
-            | Some callback ->
-              Eio.Cancel.protect (fun () ->
-                match callback reason with
-                | Ok () -> Ok ()
-                | Error detail -> Error detail
-                | exception exn -> (* cancel-guard-ok: the body is Eio.Cancel.protect, so the ambient cancellation cannot fire inside it. *)
-                  Otel_metric_store.inc_counter
-                    Keeper_metrics.(to_string LifecycleCallbackFailures)
-                    ~labels:[ "callback", "keeper_msg_async_on_worker_aborted" ]
-                    ();
-                  Log.Keeper.error
-                    "keeper_msg_async: on_worker_aborted callback failed request_id=%s error=%s"
-                    request_id
-                    (Printexc.to_string exn);
-                  Error (Printexc.to_string exn))
-          in
-          let persist_abort_status ~attempted_status reason =
-            let status =
-              match notify_aborted reason with
-              | Ok () -> attempted_status
-              | Error callback_error ->
-                Persistence_failed
-                  { attempted_status = State_transition (status_to_string attempted_status)
-                  ; reason = callback_error
-                  }
-            in
-            ignore (set_status_protected ~ops key status : status_outcome)
-          in
-          let background_start_failed reason =
-            let reason =
-              Printf.sprintf
-                "keeper_msg request was persisted but its background worker could not start: %s"
-                reason
-            in
-            (* No worker scope was admitted, so [on_worker_aborted] does not
-               own this path. The synchronous submit caller emits the single
-               rejected transport terminal; invoking the callback here would
-               publish a false cancellation first and duplicate transcript
-               persistence. *)
-            ignore
-              (set_status_protected ~ops key (Lost { reason })
-                : status_outcome);
-            Error (Background_fork_failed { request_id; reason })
-          in
-          let worker_started = Atomic.make false in
-          (match
-          Eio.Fiber.fork_daemon ~sw:background_sw (fun () ->
-    Atomic.set worker_started true;
-    match set_status_protected ~ops ~preserve_terminal:true key Running with
-    | Status_now status when is_terminal_status status ->
-      (* A failed Running write can durably commit its Persistence_failed
-         marker and remove the runtime row. Stop here: falling through to
-         worker admission would misclassify it as runtime cancellation and
-         lose the durable SSOT. *)
-      `Stop_daemon
-    | Status_unresolved | Status_unchanged -> `Stop_daemon
-    | Status_now _ ->
-      (* [f] owns any terminal signal it emits on its own side channels while
-         it runs. The cancellation arm below fires exactly when [f] was cut
-         off before reaching that code, so the caller's channel would
-         otherwise see nothing — see masc#23924. Eio.Cancel.protect matches
-         set_status_protected above: at this catch site the ambient switch
-         may still be tearing down, so an unprotected call could itself be
-         cancelled before the callback runs. *)
-      let is_runtime_cancel = function
-        | Eio.Cancel.Cancelled _ -> true
-        | _ -> Eio.Fiber.is_cancelled ()
-      in
-      let result =
-        try
-          Eio.Switch.run (fun req_sw ->
-            let result = f ~request_id req_sw in
-            let data =
-              match Tool_result.data result with
-              | `String _ -> None
-              | data -> Some data
-            in
-            Done
-              { ok = tool_result_success result; body = tool_result_body result; data })
-        with
-        | (Out_of_memory | Stack_overflow | Sys.Break) as exn -> raise exn
-        | exn when is_runtime_cancel exn ->
-          let backtrace = Printexc.get_raw_backtrace () in
-          persist_abort_status
-            ~attempted_status:(runtime_cancelled_status ())
-            (Worker_cancelled
-               { reason =
-                   "keeper_msg worker was cancelled by runtime before terminal result"
-               });
-          Eio.Fiber.check ();
-          Printexc.raise_with_backtrace exn backtrace
-        | exn ->
-          Done
-            { ok = false
-            ; body = Printf.sprintf "keeper_msg failed: %s" (Printexc.to_string exn)
-            ; data = None
-            }
-      in
-      ignore
-        (set_status_protected ~ops ~preserve_terminal:true key result
-          : status_outcome);
-      `Stop_daemon)
-        with
-        | () ->
-          if Atomic.get worker_started
-          then Ok { request_id; acceptance = Durably_accepted }
-          else (
-            match Eio.Switch.get_error background_sw with
-            | None ->
-              (* Eio accepted the daemon. A child can remain unscheduled here,
-                 but Eio only drops it when the target switch is already
-                 cancelling. *)
-              Ok { request_id; acceptance = Durably_accepted }
-            | Some cause -> background_start_failed (Printexc.to_string cause))
-        | exception exn ->
-          (* The request is already persisted and no worker scope was
-             admitted. Settle it as Lost on the cancelled path too, before the
-             exception leaves -- [set_status_protected] completes while
-             unwinding. *)
-          let backtrace = Printexc.get_raw_backtrace () in
-          let outcome = background_start_failed (Printexc.to_string exn) in
-          (match exn with
-           | Eio.Cancel.Cancelled _ -> Printexc.raise_with_backtrace exn backtrace
-           | _ -> outcome))))))
-     with
-     | Lane_admission_timeout lane ->
-       (* Submission-lane admission expired before any reservation existed,
-          so there is nothing to clean up here. *)
-       Error (Submit_lane_unavailable { lane; wait_budget_sec })))
+let validate_request_store_root ~base_path =
+  match
+    Fs_compat.inspect_owned_directory_chain
+      ~ownership_root:base_path
+      (request_dir ~base_path)
+  with
+  | Ok (Fs_compat.Owned_directory_missing | Fs_compat.Owned_directory _) -> Ok ()
+  | Error rejection ->
+    Error
+      (Invalid_base_path
+         { reason = Fs_compat.owned_directory_chain_rejection_to_string rejection })
 ;;
 
-let submit = submit_with_ops production_request_ops
+(* The row is taken before the files are looked at, so two submissions never
+   work with one id. An id that names a run on the disk is given back. A new id
+   whose files cannot be read means that the store cannot be read, and another
+   id would not help. *)
+let rec reserve ~ops ~base_path ~submitted_by ~keeper_name ~request_context =
+  let again () = reserve ~ops ~base_path ~submitted_by ~keeper_name ~request_context in
+  let request_id = ops.generate_request_id () in
+  let key : Request_key.t = { base_path; request_id } in
+  let opened =
+    { request_id
+    ; keeper_name
+    ; base_path
+    ; submitted_by
+    ; request_context
+    ; submitted_at = Time_compat.now ()
+    ; state = Queued
+    }
+  in
+  if not (is_safe_request_id request_id && add_row key opened)
+  then again ()
+  else (
+    match load_request ~base_path ~request_id with
+    | Ok None -> Ok (key, opened)
+    | Ok (Some (Open _ | Closed _)) ->
+      drop_row key;
+      again ()
+    | Error reason ->
+      drop_row key;
+      Error (Initial_persistence_failed { reason })
+    | exception exn ->
+      let backtrace = Printexc.get_raw_backtrace () in
+      drop_row key;
+      Printexc.raise_with_backtrace exn backtrace)
+;;
+
+let not_started reason = Never_started { reason }
+
+let cut_off exn =
+  let reason =
+    if Eio.Fiber.is_cancelled ()
+    then "The server runtime cancelled the run before its exit status was recorded."
+    else
+      Printf.sprintf
+        "Execute raised before it returned a result (%s). Its exit status was not recorded."
+        (Printexc.to_string exn)
+  in
+  Cut_off { reason }
+;;
+
+(* [f] gets the command only after [Running] is saved for good. An open record
+   that still says [Queued] is then one whose command nobody was given. *)
+let run_command ~ops ~f key (opened : opened record) =
+  let running = { opened with state = Running } in
+  match save_opened ~ops running with
+  | Error reason ->
+    not_started
+      (Printf.sprintf
+         "The start of the run could not be recorded (%s), so the server did not start it."
+         reason)
+  | exception ((Out_of_memory | Stack_overflow | Sys.Break) as exn) -> raise exn
+  | exception exn -> (* cancel-guard-ok: the caller settles this end before the fiber stops. *)
+    not_started
+      (Printf.sprintf
+         "The server stopped the run before it started (%s)."
+         (Printexc.to_string exn))
+  | Ok () ->
+    command_starts key running;
+    (* The answer is kept as soon as there is one. What the switch does while
+       it closes, or a release hook that raises, does not take it back. *)
+    let answer = ref None in
+    (match
+       Eio.Switch.run (fun request_sw ->
+         let given = f ~request_id:opened.request_id request_sw in
+         answer := Some given;
+         given)
+     with
+     | given -> Answered given
+     | exception ((Out_of_memory | Stack_overflow | Sys.Break) as exn) -> raise exn
+     | exception exn -> (* cancel-guard-ok: the caller settles this end before the fiber stops. *)
+       (match !answer with
+        | Some given -> Answered given
+        | None -> cut_off exn))
+;;
+
+let work ~ops ~tell ~wake ~f key opened =
+  let ending = run_command ~ops ~f key opened in
+  worker_ended key { ending; completed_at = Time_compat.now () };
+  match Settlement.settle ~ops ~tell key with
+  | Settlement.In_other_hands | Settlement.Not_open | Settlement.Still_owed _ -> ()
+  | Settlement.Settled ended ->
+    (match wake ended with
+     | () -> ()
+     | exception ((Out_of_memory | Stack_overflow | Sys.Break) as exn) -> raise exn
+     | exception exn -> (* cancel-guard-ok: this fiber ends here. The receipt is written, and the maintenance pulse wakes the Keeper for it. *)
+       Log.Keeper.warn
+         ~keeper_name:(Keeper_id.Keeper_name.to_string ended.keeper_name)
+         "keeper_msg_async: the wake for run %s raised: %s"
+         ended.request_id
+         (Printexc.to_string exn))
+;;
+
+let start_worker ~background_sw work =
+  let started = ref false in
+  match
+    Eio.Fiber.fork_daemon ~sw:background_sw (fun () ->
+      started := true;
+      work ();
+      `Stop_daemon)
+  with
+  | () ->
+    (* Eio drops a daemon of a switch that is being cancelled, and says nothing.
+       One that has only not been scheduled yet still runs. *)
+    (match !started, Eio.Switch.get_error background_sw with
+     | true, (Some _ | None) | false, None -> Ok ()
+     | false, Some cause -> Error (Printexc.to_string cause))
+  | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
+  | exception exn -> Error (Printexc.to_string exn)
+;;
+
+(* The run was never handed to a worker. A record that cannot be removed says
+   [Queued], and the next pass tells the Keeper that the run never started. *)
+let withdraw ~ops ~wait_budget key (opened : opened record) =
+  let stays reason =
+    Log.Keeper.warn
+      ~keeper_name:(Keeper_id.Keeper_name.to_string opened.keeper_name)
+      "keeper_msg_async: the record of the refused run %s may stay: %s"
+      opened.request_id
+      reason
+  in
+  Eio.Cancel.protect (fun () ->
+    (match remove_opened ~ops ~wait_budget opened with
+     | Ok () -> ()
+     | Error reason -> stays reason
+     | exception Lane_admission_timeout lane ->
+       stays (Printf.sprintf "the %s lane was held too long" lane));
+    drop_row key)
+;;
+
+let admit ~ops ~tell ~wake ~background_sw ~f ~remaining_budget key (opened : opened record) =
+  let withdraw () = withdraw ~ops ~wait_budget:(remaining_budget ()) key opened in
+  match save_opened ~ops ~wait_budget:(remaining_budget ()) opened with
+  | exception exn ->
+    (* The lane was not entered: it is held too long, or the caller was
+       cancelled while it waited. Nothing was written. *)
+    let backtrace = Printexc.get_raw_backtrace () in
+    drop_row key;
+    Printexc.raise_with_backtrace exn backtrace
+  | Error reason ->
+    withdraw ();
+    Error (Initial_persistence_failed { reason })
+  | Ok () ->
+    (match
+       start_worker ~background_sw (fun () -> work ~ops ~tell ~wake ~f key opened)
+     with
+     | Ok () -> Ok opened.request_id
+     | Error reason ->
+       withdraw ();
+       Error (Background_fork_failed { reason })
+     | exception exn ->
+       let backtrace = Printexc.get_raw_backtrace () in
+       withdraw ();
+       Printexc.raise_with_backtrace exn backtrace)
+;;
+
+let submit
+      ~ops
+      ?request_context
+      ~tell
+      ~wake
+      ~background_sw
+      ~base_path
+      ~caller
+      ~f
+      ~keeper_name
+      ()
+  =
+  let* request_context =
+    Keeper_msg_async_record.normalize_request_context request_context
+    |> Result.map_error (fun reason -> Submit_invalid_request_context { reason })
+  in
+  let rejected result =
+    Result.map_error (fun rejection -> Submit_rejected rejection) result
+  in
+  let* base_path, submitted_by = resolve_access_identity ~base_path ~caller |> rejected in
+  let* keeper_name =
+    Keeper_id.Keeper_name.of_string keeper_name
+    |> Result.map_error (fun reason -> Submit_invalid_keeper_name { reason })
+  in
+  (* One admission deadline per submit, shared by every lane it waits for:
+     the submission lane, and the persistence lane for the first record and for
+     its removal when the run is refused (#25398). *)
+  let wait_budget_sec = Env_config_keeper.KeeperLaneGate.admission_wait_budget_sec () in
+  let admission_started = Mtime_clock.now () in
+  let remaining_budget () =
+    Float.max 0.0 (wait_budget_sec -. elapsed_seconds admission_started)
+  in
+  match
+    with_keeper_submission_lock
+      ~wait_budget:(remaining_budget ())
+      ~base_path
+      ~keeper_name
+      (fun () ->
+         let* () = validate_request_store_root ~base_path |> rejected in
+         let* key, opened =
+           reserve ~ops ~base_path ~submitted_by ~keeper_name ~request_context
+         in
+         admit
+           ~ops
+           ~tell
+           ~wake
+           ~background_sw
+           ~f
+           ~remaining_budget
+           key
+           opened)
+  with
+  | result -> result
+  | exception Lane_admission_timeout lane ->
+    Error (Submit_lane_unavailable { lane; wait_budget_sec })
+;;

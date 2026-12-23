@@ -2448,9 +2448,6 @@ let test_wave2_tools_artifacts_board_renders () =
                  worker_ownership = Some "runtime";
                  submitted_at = Some 1700000000.0;
                  elapsed_sec = Some 1.2;
-                 completed_at = None;
-                 ok = None;
-                 result_preview = None;
                };
              ];
          }

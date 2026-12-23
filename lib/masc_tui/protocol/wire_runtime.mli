@@ -1408,9 +1408,6 @@ type async_request_row = {
   worker_ownership : string option;
   submitted_at : float option;
   elapsed_sec : float option;
-  completed_at : float option;
-  ok : bool option;
-  result_preview : string option;
 }
 
 type async_requests_counts = {

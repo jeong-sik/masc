@@ -42,9 +42,8 @@ let target_of_args args =
   | Some _, Some _ -> Error "give request_id or schedule_id, not both"
 ;;
 
-(* A request whose run has ended and left no receipt in the outbox had its
-   receipt delivered and acknowledged already, or never written. Either way
-   nothing is left to wait for. *)
+(* A closed run of this Keeper with no receipt in the outbox had its receipt
+   delivered and acknowledged already. Nothing is left to wait for. *)
 let waitable_run ~base_path ~(meta : Keeper_meta_contract.keeper_meta) request_id =
   let keeper_name = meta.name in
   let absent =
@@ -60,26 +59,28 @@ let waitable_run ~base_path ~(meta : Keeper_meta_contract.keeper_meta) request_i
     Error
       ( Tool_result.Dependency_unavailable
       , Printf.sprintf "The request record cannot be read: %s" reason )
-  | Keeper_msg_async.Found entry ->
-    (match Keeper_execute_background.request entry with
-     | None -> absent
-     | Some run when not (Keeper_execute_background.belongs_to meta run) -> absent
-     | Some _ ->
-       if Keeper_receipt_wait_resolution.request_may_have_worker entry
-       then Ok ()
-       else (
-         match Outbox.load ~base_path ~keeper_name ~viewer:Outbox.Every_receipt with
-         | Error detail ->
-           Error
-             ( Tool_result.Dependency_unavailable
-             , Printf.sprintf "The receipt outbox cannot be read: %s" detail )
-         | Ok snapshot ->
-           if Outbox.contains_call snapshot ~call_id:request_id
-           then Ok ()
-           else
-             Error
-               ( Tool_result.Workflow_rejection
-               , "This run has ended and its receipt is no longer waiting." )))
+  | Keeper_msg_async.Found request ->
+    let asked_by_this_keeper run =
+      Option.exists
+        (Keeper_execute_background.belongs_to meta)
+        (Keeper_execute_background.request run)
+    in
+    (match request with
+     | Keeper_msg_async.Open run when asked_by_this_keeper run -> Ok ()
+     | Keeper_msg_async.Closed run when asked_by_this_keeper run ->
+       (match Outbox.load ~base_path ~keeper_name ~viewer:Outbox.Every_receipt with
+        | Error detail ->
+          Error
+            ( Tool_result.Dependency_unavailable
+            , Printf.sprintf "The receipt outbox cannot be read: %s" detail )
+        | Ok snapshot ->
+          if Outbox.contains_call snapshot ~call_id:request_id
+          then Ok ()
+          else
+            Error
+              ( Tool_result.Workflow_rejection
+              , "This run has ended and its receipt is no longer waiting." ))
+     | Keeper_msg_async.Open _ | Keeper_msg_async.Closed _ -> absent)
 ;;
 
 (* A schedule whose wake delivers a receipt and has not ended will write one. An

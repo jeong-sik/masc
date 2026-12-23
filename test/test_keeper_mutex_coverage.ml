@@ -1,43 +1,51 @@
 open Alcotest
 open Masc
 
-let tr_ok body = Tool_result.ok ~tool_name:"keeper-test" ~start_time:(Tool_timing.start ()) body
+let tr_ok body : Keeper_msg_async.answer =
+  { disposition = Tool_result.Completed (); output = `String body }
+;;
+
 let caller = "keeper-msg-test-caller"
 
+(* The receipt is written, and nobody is woken for it. *)
+let tell _ = Ok ()
+let submit = Keeper_msg_async.submit ~tell ~wake:ignore
+let submit_with ops = Keeper_msg_async.For_testing.submit ops ~tell ~wake:ignore
+
+(* A [tell] that keeps what it was given, the last one first. *)
+let telling () =
+  let told = ref [] in
+  let tell (run : Keeper_msg_async.ended Keeper_msg_async.record) =
+    told := run :: !told;
+    Ok ()
+  in
+  told, tell
+;;
+
 let accepted_request_id = function
-  | Ok
-      ({ acceptance = Keeper_msg_async.Durably_accepted; request_id }
-        : Keeper_msg_async.submit_outcome) ->
-      request_id
-  | Ok outcome ->
-    Alcotest.failf
-      "keeper_msg submission requires reconciliation: %s"
-      (Keeper_msg_async.submit_outcome_to_json outcome |> Yojson.Safe.to_string)
+  | Ok request_id -> request_id
   | Error error ->
     Alcotest.failf
       "keeper_msg submission rejected: %s"
       (Keeper_msg_async.submit_error_to_json error |> Yojson.Safe.to_string)
 ;;
 
-let wait_for_done_with_clock clock ~base_path request_id =
-  let rec loop remaining =
-    match Keeper_msg_async.load_canonical_request ~base_path ~caller request_id with
-    | Keeper_msg_async.Found ({ status = Done _; _ } as entry) -> entry
-    | _ when remaining <= 0 ->
-      failwith (Printf.sprintf "request %s did not complete" request_id)
-    | _ ->
-      Eio.Time.sleep clock 0.01;
-      loop (remaining - 1)
-  in
-  loop 100
+let describe : Keeper_msg_async.load_result -> string = function
+  | Found (Open run) -> Keeper_msg_async.opened_to_string run.state
+  | Found (Closed run) ->
+    Yojson.Safe.to_string (Keeper_msg_async_record.ended_to_json run)
+  | Absent -> "absent"
+  | Unreadable reason -> "unreadable: " ^ reason
+  | Rejected rejection ->
+    Keeper_msg_async.access_rejection_to_json rejection |> Yojson.Safe.to_string
 ;;
 
-let wait_for_persisted_done_with_clock clock ~base_path request_id =
+let wait_for_answer clock ~base_path request_id =
   let rec loop remaining =
-    match Keeper_msg_async.For_testing.load_record ~base_path ~request_id with
-    | Keeper_msg_async.Found ({ status = Done _; _ } as entry) -> entry
-    | _ when remaining <= 0 ->
-      failwith (Printf.sprintf "request %s did not persist done" request_id)
+    match Keeper_msg_async.load_canonical_request ~base_path ~caller request_id with
+    | Found (Closed ({ state = { ending = Answered answer; _ }; _ } as run)) -> run, answer
+    | loaded when remaining <= 0 ->
+      Alcotest.failf "request %s did not complete: %s" request_id (describe loaded)
     | _ ->
       Eio.Time.sleep clock 0.01;
       loop (remaining - 1)
@@ -51,10 +59,8 @@ let wait_for_persisted_done_with_clock clock ~base_path request_id =
    thread that produces the transition ([Eio_guard.run_in_systhread] in
    keeper_fs.ml).
 
-   - worker start -- [f] is invoked after the Running status is committed, so
-     entering [f] IS the signal.
-   - cancellation -- a stored terminal status stays, so a late sample still
-     sees it, and sleeping on the clock leaves the time to the OS thread.
+   [f] is invoked after the Running status is committed, so entering [f] IS the
+   signal for a worker start.
 
    The deadline below is a failure detector, not the wait: without it a
    transition that never comes would hang the run instead of failing it. *)
@@ -69,29 +75,6 @@ let await_signal clock ~what promise =
   | Error `Timeout ->
     failwith
       (Printf.sprintf "%s did not signal within %.0fs" what signal_deadline_seconds)
-;;
-
-let await_cancelled clock ~base_path request_id =
-  let rec sample () =
-    match Keeper_msg_async.load_canonical_request ~base_path ~caller request_id with
-    | Keeper_msg_async.Found ({ status = Cancelled _; _ } as entry) -> entry
-    | Keeper_msg_async.Found _
-    | Keeper_msg_async.Absent
-    | Keeper_msg_async.Unreadable _
-    | Keeper_msg_async.Rejected _ ->
-      Eio.Time.sleep clock 0.01;
-      sample ()
-  in
-  match
-    Eio.Time.with_timeout clock signal_deadline_seconds (fun () -> Ok (sample ()))
-  with
-  | Ok entry -> entry
-  | Error `Timeout ->
-    failwith
-      (Printf.sprintf
-         "request %s was not cancelled within %.0fs"
-         request_id
-         signal_deadline_seconds)
 ;;
 
 (* #30627: a directory that a [Keeper_msg_async] worker writes to is removed
@@ -125,11 +108,9 @@ let with_eio_env f =
   Eio_guard.enable ();
   Fun.protect
     ~finally:(fun () ->
-      (* Keeper_msg_async keeps six process-wide tables (pending,
-         transition_locks, store_transition_locks, reserved_request_ids,
-         keeper_submission_locks, keeper_persistence_locks). Only 10 of the 39 msg_async cases used to
-         clear them, so the other 29 handed their leftovers to whatever ran
-         next. Clearing here covers every case, including ones added later. *)
+      (* Keeper_msg_async keeps three process-wide tables: the runs it holds
+         and the two lane tables. Clearing here covers every case, including
+         ones added later. *)
       Keeper_msg_async.For_testing.clear ();
       Fs_compat.clear_fs ();
       Eio_guard.disable ())
@@ -166,32 +147,28 @@ let test_keeper_msg_async_roundtrip () =
   @@ fun sw ->
   let clock = Eio.Stdenv.clock env in
   let base_path = temp_dir "keeper-msg-async-roundtrip-" in
+  let given = tr_ok (Yojson.Safe.to_string (`Assoc [ "kind", `String "done" ])) in
   let request_id =
-    Keeper_msg_async.submit
+    submit
       ~background_sw:sw
       ~base_path
       ~caller
       ~keeper_name:"alpha.with.dot"
       ~f:(fun ~request_id:_ _request_sw ->
         Eio.Fiber.yield ();
-        tr_ok (Yojson.Safe.to_string (`Assoc [ "kind", `String "done" ])))
+        given)
       ()
     |> accepted_request_id
   in
-  let entry = wait_for_done_with_clock clock ~base_path request_id in
-  Alcotest.(check string) "submitted_by persisted in memory" caller entry.submitted_by;
+  let run, answer = wait_for_answer clock ~base_path request_id in
+  Alcotest.(check string) "submitted_by is recorded" caller run.submitted_by;
   Alcotest.(check string)
     "base_path stored as canonical identity"
     (Fs_compat.realpath base_path)
-    entry.base_path;
+    run.base_path;
   Alcotest.(check string) "dotted keeper name accepted" "alpha.with.dot"
-    entry.keeper_name;
-  Alcotest.(check bool)
-    "request completed"
-    true
-    (match entry.Keeper_msg_async.status with
-     | Done { ok = true; body; _ } -> String.length body > 0
-     | _ -> false);
+    (Keeper_id.Keeper_name.to_string run.keeper_name);
+  Alcotest.(check bool) "the answer is recorded as text" true (answer = given);
   match
     Keeper_msg_async.load_canonical_request ~base_path ~caller:"different-caller" request_id
   with
@@ -199,60 +176,32 @@ let test_keeper_msg_async_roundtrip () =
   | _ -> Alcotest.fail "cross-caller read must be rejected"
 ;;
 
-let test_keeper_msg_async_recovers_done_from_disk () =
+let test_keeper_msg_async_keeps_structured_answer () =
   with_eio_env
   @@ fun env ->
   Eio.Switch.run
   @@ fun sw ->
   let clock = Eio.Stdenv.clock env in
   let base_path = temp_dir "keeper-msg-async-done-" in
-  let expected_data = `Assoc [ "kind", `String "done" ] in
+  let given : Keeper_msg_async.answer =
+    { disposition = Tool_result.Failed ()
+    ; output = `Assoc [ "kind", `String "done"; "body", `Null ]
+    }
+  in
   let request_id =
-    Keeper_msg_async.submit
+    submit
       ~background_sw:sw
       ~base_path
       ~caller
       ~keeper_name:"beta"
-      ~f:(fun ~request_id:_ _request_sw ->
-        Eio.Fiber.yield ();
-        Tool_result.make_ok
-          ~tool_name:"keeper-test"
-          ~start_time:(Tool_timing.start ())
-          ~data:expected_data
-          ())
+      ~f:(fun ~request_id:_ _request_sw -> given)
       ()
     |> accepted_request_id
   in
-  let entry = wait_for_done_with_clock clock ~base_path request_id in
-  Alcotest.(check bool)
-    "request completed before recovery"
-    true
-    (match entry.Keeper_msg_async.status with
-     | Done { ok = true; _ } -> true
-     | _ -> false);
-  ignore
-    (wait_for_persisted_done_with_clock clock ~base_path request_id
-      : Keeper_msg_async.entry);
-  Keeper_msg_async.For_testing.forget ~base_path ~caller ~request_id;
-  match Keeper_msg_async.load_canonical_request ~base_path ~caller request_id with
-  | Keeper_msg_async.Found
-      { Keeper_msg_async.status = Done { ok = true; body; data = Some data }; _ } ->
-    Alcotest.(check bool) "body persisted" true (String.length body > 0);
-    Alcotest.(check bool)
-      "typed data persisted"
-      true
-      (Yojson.Safe.equal expected_data data)
-  | Keeper_msg_async.Found
-      { Keeper_msg_async.status = Done { ok = true; data = None; _ }; _ } ->
-    Alcotest.fail "expected persisted typed data"
-  | Keeper_msg_async.Found entry ->
-    Alcotest.failf
-      "expected recovered done, got %s"
-      (Keeper_msg_async.status_to_string entry.Keeper_msg_async.status)
-  | Keeper_msg_async.Absent
-  | Keeper_msg_async.Unreadable _
-  | Keeper_msg_async.Rejected _ ->
-    Alcotest.fail "expected persisted request"
+  let (_ : Keeper_msg_async.ended Keeper_msg_async.record), answer =
+    wait_for_answer clock ~base_path request_id
+  in
+  Alcotest.(check bool) "the disposition and the payload come back" true (answer = given)
 ;;
 
 let test_keeper_msg_async_survives_submitter_turn_switch () =
@@ -269,7 +218,7 @@ let test_keeper_msg_async_survives_submitter_turn_switch () =
     Eio.Switch.run
     @@ fun turn_sw ->
     let request_id =
-      Keeper_msg_async.submit
+      submit
         ~background_sw:root_sw
         ~base_path
         ~caller
@@ -290,7 +239,10 @@ let test_keeper_msg_async_survives_submitter_turn_switch () =
     false
     (Atomic.get request_switch_is_turn_switch);
   Eio.Promise.resolve resolve_release_worker ();
-  ignore (wait_for_done_with_clock clock ~base_path request_id : Keeper_msg_async.entry)
+  let (_ : Keeper_msg_async.ended Keeper_msg_async.record * Keeper_msg_async.answer) =
+    wait_for_answer clock ~base_path request_id
+  in
+  ()
 ;;
 
 let test_keeper_msg_async_resolves_server_root_switch () =
@@ -329,7 +281,7 @@ let test_keeper_msg_async_does_not_accept_failed_initial_persistence () =
     (fun () ->
        let worker_ran = Atomic.make false in
        match
-         Keeper_msg_async.submit
+         submit
            ~background_sw
            ~base_path
            ~caller
@@ -347,10 +299,7 @@ let test_keeper_msg_async_does_not_accept_failed_initial_persistence () =
          Alcotest.failf
            "expected invalid base path rejection, got %s"
            (Keeper_msg_async.submit_error_to_json error |> Yojson.Safe.to_string)
-       | Ok outcome ->
-         Alcotest.failf
-           "request was not durably rejected: %s"
-           (Keeper_msg_async.submit_outcome_to_json outcome |> Yojson.Safe.to_string))
+       | Ok (_ : string) -> Alcotest.fail "request was not durably rejected")
 ;;
 
 let fail_once_on_write_stage expected =
@@ -413,7 +362,7 @@ let test_keeper_msg_async_request_id_collision_uses_reservation_index () =
        Eio.Fiber.fork ~sw (fun () ->
          Eio.Promise.resolve
            resolve_first_result
-           (Keeper_msg_async.For_testing.submit
+           (submit_with
               request_ops
               ~background_sw:sw
               ~base_path
@@ -426,7 +375,7 @@ let test_keeper_msg_async_request_id_collision_uses_reservation_index () =
          (fun () ->
             Eio.Promise.await first_at_write;
             let second_request_id =
-              Keeper_msg_async.For_testing.submit
+              submit_with
                 request_ops
                 ~background_sw:sw
                 ~base_path
@@ -459,136 +408,101 @@ let fail_once_on_remove_stage expected =
     then failwith "synthetic durable remove failure"
 ;;
 
+let refused_submission ~request_ops ~base_path ~keeper_name =
+  Eio.Switch.run
+  @@ fun background_sw ->
+  let worker_ran = Atomic.make false in
+  (match
+     submit_with
+       request_ops
+       ~background_sw
+       ~base_path
+       ~caller
+       ~keeper_name
+       ~f:(fun ~request_id:_ _request_sw ->
+         Atomic.set worker_ran true;
+         tr_ok "{}")
+       ()
+   with
+   | Error (Keeper_msg_async.Initial_persistence_failed _) -> ()
+   | Error error ->
+     Alcotest.failf
+       "unexpected initial failure: %s"
+       (Keeper_msg_async.submit_error_to_json error |> Yojson.Safe.to_string)
+   | Ok (_ : string) -> Alcotest.fail "an uncertain write was accepted");
+  Alcotest.(check bool) "worker was not started" false (Atomic.get worker_ran);
+  Alcotest.(check int) "this process holds no run" 0
+    (Keeper_msg_async.For_testing.held_run_count ())
+;;
+
+let open_run_ids ~base_path =
+  match Keeper_msg_async.read_durable_active_inventory ~base_path with
+  | Ok { entries; record_errors = [] } ->
+    List.map
+      (fun (run : Keeper_msg_async.opened Keeper_msg_async.record) -> run.request_id)
+      entries
+  | Ok _ | Error _ -> Alcotest.fail "the open runs could not be read"
+;;
+
 let test_keeper_msg_async_initial_post_publish_failure_rolls_back () =
   with_eio_env
   @@ fun _env ->
   let base_path = temp_dir "keeper-msg-initial-rollback-" in
   Fun.protect
-    ~finally:(fun () ->
-      Keeper_msg_async.For_testing.clear ();
-      rm_rf base_path)
+    ~finally:(fun () -> rm_rf base_path)
     (fun () ->
-       Eio.Switch.run
-       @@ fun background_sw ->
-       let worker_ran = Atomic.make false in
-       let request_ops =
-         Keeper_msg_async.For_testing.make_request_ops
-           ~before_durable_write:
-             (fail_once_on_write_stage
-                Keeper_fs.Parent_directory_fsync_after_rename)
-           ()
-       in
-       match
-         Keeper_msg_async.For_testing.submit
-           request_ops
-           ~background_sw
-           ~base_path
-           ~caller
-           ~keeper_name:"initial-rollback"
-           ~f:(fun ~request_id:_ _request_sw ->
-             Atomic.set worker_ran true;
-             tr_ok "{}")
-           ()
-       with
-       | Error (Keeper_msg_async.Initial_persistence_failed _) ->
-         Alcotest.(check bool) "worker was not started" false
-           (Atomic.get worker_ran)
-       | Error error ->
-         Alcotest.failf
-           "unexpected initial failure: %s"
-           (Keeper_msg_async.submit_error_to_json error |> Yojson.Safe.to_string)
-       | Ok outcome ->
-         Alcotest.failf
-           "durable rollback was reported uncertain: %s"
-           (Keeper_msg_async.submit_outcome_to_json outcome |> Yojson.Safe.to_string))
+       refused_submission
+         ~request_ops:
+           (Keeper_msg_async.For_testing.make_request_ops
+              ~before_durable_write:
+                (fail_once_on_write_stage
+                   Keeper_fs.Parent_directory_fsync_after_rename)
+              ())
+         ~base_path
+         ~keeper_name:"initial-rollback";
+       Alcotest.(check (list string)) "no open record stays" [] (open_run_ids ~base_path))
 ;;
 
-let test_keeper_msg_async_initial_rollback_failure_preserves_request_id () =
+let test_keeper_msg_async_refused_run_whose_record_stays_never_started () =
   with_eio_env
   @@ fun _env ->
   let base_path = temp_dir "keeper-msg-initial-uncertain-" in
   Fun.protect
-    ~finally:(fun () ->
-      Keeper_msg_async.For_testing.clear ();
-      rm_rf base_path)
+    ~finally:(fun () -> rm_rf base_path)
     (fun () ->
-       Eio.Switch.run
-       @@ fun background_sw ->
-       let worker_ran = Atomic.make false in
-       let request_ops =
-         Keeper_msg_async.For_testing.make_request_ops
-           ~before_durable_write:
-             (fail_once_on_write_stage
-                Keeper_fs.Parent_directory_fsync_after_rename)
-           ~before_durable_remove:(fail_once_on_remove_stage Keeper_fs.Unlink)
-           ()
-       in
-       match
-         Keeper_msg_async.For_testing.submit
-           request_ops
-           ~background_sw
-           ~base_path
-           ~caller
-           ~keeper_name:"initial-uncertain"
-           ~f:(fun ~request_id:_ _request_sw ->
-             Atomic.set worker_ran true;
-             tr_ok "{}")
-           ()
-       with
-       | Ok
-           ({ acceptance = Keeper_msg_async.Reconciliation_required _; request_id }
-             as outcome) ->
-         Alcotest.(check bool) "worker was not started" false
-           (Atomic.get worker_ran);
-         let json = Keeper_msg_async.submit_outcome_to_json outcome in
-         Alcotest.(check (option string))
-           "uncertain request id is projected"
-           (Some request_id)
-           (Json_field.string json "request_id" |> Json_field.to_option);
-         (match Keeper_msg_async.load_canonical_request ~base_path ~caller request_id with
-          | Keeper_msg_async.Found { status = Queued; _ } -> ()
-          | _ -> Alcotest.fail "published uncertain request cannot be reconciled");
-         Alcotest.(check int)
-           "uncertain request keeps only its own id reserved"
-           1
-           (Keeper_msg_async.For_testing.reserved_request_id_count ());
-         let subsequent_request_id =
-           Keeper_msg_async.submit
-             ~background_sw
-             ~base_path
-             ~caller
-             ~keeper_name:"initial-uncertain"
-             ~f:(fun ~request_id:_ _request_sw -> tr_ok "{}")
-             ()
-           |> accepted_request_id
-         in
-         Alcotest.(check bool)
-           "request-local reconciliation does not fence later work"
-           true
-           (not (String.equal request_id subsequent_request_id))
-       | Ok outcome ->
-         Alcotest.failf
-           "uncertain write was reported durable: %s"
-           (Keeper_msg_async.submit_outcome_to_json outcome |> Yojson.Safe.to_string)
-       | Error error ->
-         Alcotest.failf
-           "uncertain request id was discarded: %s"
-         (Keeper_msg_async.submit_error_to_json error |> Yojson.Safe.to_string))
+       refused_submission
+         ~request_ops:
+           (Keeper_msg_async.For_testing.make_request_ops
+              ~before_durable_write:
+                (fail_once_on_write_stage
+                   Keeper_fs.Parent_directory_fsync_after_rename)
+              ~before_durable_remove:(fail_once_on_remove_stage Keeper_fs.Unlink)
+              ())
+         ~base_path
+         ~keeper_name:"initial-uncertain";
+       Alcotest.(check int) "the record could not be taken back" 1
+         (List.length (open_run_ids ~base_path));
+       let told, tell = telling () in
+       let report = Keeper_msg_async.settle_open_runs ~tell ~base_path in
+       Alcotest.(check int) "the next pass closes it" 1 report.never_started;
+       (match !told with
+        | [ { state = { ending = Never_started _; _ }; _ } ] -> ()
+        | _ -> Alcotest.fail "the Keeper was not told that the run never started");
+       Alcotest.(check (list string)) "and no open record stays" [] (open_run_ids ~base_path))
 ;;
 
 
-let test_keeper_msg_async_running_write_failure_stores_durable_marker () =
+let test_keeper_msg_async_running_write_failure_starts_no_command () =
   with_eio_env
   @@ fun env ->
+  let clock = Eio.Stdenv.clock env in
   let base_path = temp_dir "keeper-msg-running-write-failure-" in
   Fun.protect
-    ~finally:(fun () ->
-      Keeper_msg_async.For_testing.clear ();
-      rm_rf base_path)
+    ~finally:(fun () -> rm_rf base_path)
     (fun () ->
        let payload_writes = Atomic.make 0 in
        let worker_ran = Atomic.make false in
-       let aborts = ref [] in
+       let closed, resolve_closed = Eio.Promise.create () in
        let request_ops =
          Keeper_msg_async.For_testing.make_request_ops
            ~before_durable_write:(fun stage ->
@@ -599,13 +513,13 @@ let test_keeper_msg_async_running_write_failure_stores_durable_marker () =
                then failwith "synthetic Running persistence failure"))
            ()
        in
-       let request_id = Eio.Switch.run (fun background_sw ->
-         let request_id =
+       let told, tell = telling () in
+       Eio.Switch.run (fun background_sw ->
+         let (_ : string) =
            Keeper_msg_async.For_testing.submit
              request_ops
-             ~on_worker_aborted:(fun reason ->
-               aborts := reason :: !aborts;
-               Ok ())
+             ~tell
+             ~wake:(fun run -> Eio.Promise.resolve resolve_closed run)
              ~background_sw
              ~base_path
              ~caller
@@ -616,83 +530,19 @@ let test_keeper_msg_async_running_write_failure_stores_durable_marker () =
              ()
            |> accepted_request_id
          in
-         let rec await_marker remaining =
-           match Keeper_msg_async.For_testing.load_record ~base_path ~request_id with
-           | Keeper_msg_async.Found { status = Persistence_failed _; _ } -> ()
-           | _ when remaining > 0 ->
-             Eio.Time.sleep (Eio.Stdenv.clock env) 0.01;
-             await_marker (remaining - 1)
-           | _ -> Alcotest.fail "the failure marker was not stored"
-         in
-         await_marker 100;
-         request_id)
-       in
-       (match Keeper_msg_async.load_canonical_request ~base_path ~caller request_id with
-        | Keeper_msg_async.Found { status = Persistence_failed _; _ } -> ()
-        | _ -> Alcotest.fail "a read does not answer the stored failure");
-       (* The closed switch has joined the worker, so a late abort shows. *)
-       Alcotest.(check bool) "worker body was not entered" false
+         match await_signal clock ~what:"the closed run" closed with
+         | { state = { ending = Never_started { reason }; _ }; _ } ->
+           Alcotest.(check bool) "the reason is the failed write" true
+             (String_util.string_contains_substring
+                ~needle:"synthetic Running persistence failure"
+                reason)
+         | _ -> Alcotest.fail "a run that never started was told otherwise");
+       Alcotest.(check bool) "the command was not handed over" false
          (Atomic.get worker_ran);
-       Alcotest.(check int) "abort callback was not misclassified" 0
-         (List.length !aborts))
+       Alcotest.(check int) "its Keeper is told once" 1 (List.length !told))
 ;;
 
-let test_keeper_msg_async_marks_recovered_inflight_lost () =
-  with_eio_env
-  @@ fun env ->
-  Eio.Switch.run
-  @@ fun sw ->
-  let clock = Eio.Stdenv.clock env in
-  let entered_worker, notify_entered_worker = Eio.Promise.create () in
-  let base_path = temp_dir "keeper-msg-async-lost-" in
-  let promise, _resolver = Eio.Promise.create () in
-  let request_id =
-    Keeper_msg_async.submit
-      ~background_sw:sw
-      ~base_path
-      ~caller
-      ~keeper_name:"gamma"
-      ~f:(fun ~request_id:_ _request_sw ->
-        Eio.Promise.resolve notify_entered_worker ();
-        Eio.Promise.await promise;
-        tr_ok "{}")
-      ()
-    |> accepted_request_id
-  in
-  await_signal clock ~what:"worker start" entered_worker;
-  Keeper_msg_async.For_testing.forget ~base_path ~caller ~request_id;
-  (match Keeper_msg_async.load_canonical_request ~base_path ~caller request_id with
-   | Keeper_msg_async.Found { status = Running; _ } -> ()
-   | _ -> Alcotest.fail "a reader incorrectly stole a disk-only worker");
-  Alcotest.(check int)
-    "exclusive recovery marks the disk-only worker lost"
-    1
-    (Keeper_msg_async.For_testing.recover_lost_disk_records ~base_path ()).lost;
-  match Keeper_msg_async.load_canonical_request ~base_path ~caller request_id with
-  | Keeper_msg_async.Found { Keeper_msg_async.status = Lost { reason }; _ } ->
-    Alcotest.(check bool) "lost reason retained" true (String.length reason > 0);
-    Keeper_msg_async.For_testing.forget ~base_path ~caller ~request_id;
-    (match Keeper_msg_async.load_canonical_request ~base_path ~caller request_id with
-     | Keeper_msg_async.Found { Keeper_msg_async.status = Lost _; _ } -> ()
-     | Keeper_msg_async.Found entry ->
-       Alcotest.failf
-         "expected persisted lost, got %s"
-         (Keeper_msg_async.status_to_string entry.Keeper_msg_async.status)
-     | Keeper_msg_async.Absent
-     | Keeper_msg_async.Unreadable _
-     | Keeper_msg_async.Rejected _ ->
-       Alcotest.fail "expected persisted lost request")
-  | Keeper_msg_async.Found entry ->
-    Alcotest.failf
-      "expected recovered lost, got %s"
-      (Keeper_msg_async.status_to_string entry.Keeper_msg_async.status)
-  | Keeper_msg_async.Absent
-  | Keeper_msg_async.Unreadable _
-  | Keeper_msg_async.Rejected _ ->
-    Alcotest.fail "expected persisted request"
-;;
-
-let test_keeper_msg_async_recovery_sweep_marks_only_disk_only_inflight_lost () =
+let test_keeper_msg_async_pass_closes_only_runs_without_a_worker () =
   with_eio_env
   @@ fun env ->
   Eio.Switch.run
@@ -700,109 +550,90 @@ let test_keeper_msg_async_recovery_sweep_marks_only_disk_only_inflight_lost () =
   let clock = Eio.Stdenv.clock env in
   let entered_worker, notify_entered_worker = Eio.Promise.create () in
   let base_path = temp_dir "keeper-msg-async-recover-sweep-" in
-  let promise, _resolver = Eio.Promise.create () in
+  let never, _resolver = Eio.Promise.create () in
   let request_id =
-    Keeper_msg_async.submit
+    submit
       ~background_sw:sw
       ~base_path
       ~caller
       ~keeper_name:"sweep"
       ~f:(fun ~request_id:_ _request_sw ->
         Eio.Promise.resolve notify_entered_worker ();
-        Eio.Promise.await promise;
-        tr_ok "{}")
+        Eio.Promise.await never)
       ()
     |> accepted_request_id
   in
   await_signal clock ~what:"worker start" entered_worker;
-  Alcotest.(check int)
-    "live in-memory worker is not recovered as lost"
-    0
-    (Keeper_msg_async.For_testing.recover_lost_disk_records ~base_path ()).lost;
-  (match Keeper_msg_async.For_testing.load_record ~base_path ~request_id with
-   | Keeper_msg_async.Found { Keeper_msg_async.status = Running; _ } -> ()
-   | Keeper_msg_async.Found entry ->
-     Alcotest.failf
-       "expected live request to remain running, got %s"
-       (Keeper_msg_async.status_to_string entry.Keeper_msg_async.status)
-   | Keeper_msg_async.Absent
-   | Keeper_msg_async.Unreadable _
-   | Keeper_msg_async.Rejected _ ->
-     Alcotest.fail "expected persisted running request");
-  (match Keeper_msg_async.For_testing.active_record_path ~base_path ~request_id with
-   | Some path ->
-     Alcotest.(check bool) "running request is stored in active partition" true
-       (Sys.file_exists path)
-   | None -> Alcotest.fail "expected safe active record path");
-  Keeper_msg_async.For_testing.forget ~base_path ~caller ~request_id;
-  Alcotest.(check int)
-    "disk-only in-flight request is recovered as lost"
-    1
-    (Keeper_msg_async.For_testing.recover_lost_disk_records ~base_path ()).lost;
+  let told, tell = telling () in
+  let record_path location =
+    match location ~base_path ~request_id with
+    | Some path -> path
+    | None -> Alcotest.fail "expected a safe record path"
+  in
+  let active_path = record_path Keeper_msg_async.For_testing.active_record_path in
+  let terminal_path = record_path Keeper_msg_async.For_testing.terminal_record_path in
+  let expect_running what =
+    match Keeper_msg_async.load_canonical_request ~base_path ~caller request_id with
+    | Found (Open { state = Running; _ }) -> ()
+    | loaded -> Alcotest.failf "%s: %s" what (describe loaded)
+  in
+  let report = Keeper_msg_async.settle_open_runs ~tell ~base_path in
+  Alcotest.(check int) "a run whose worker goes on is left alone" 0 report.cut_off;
+  Alcotest.(check int) "and nobody is told about it" 0 (List.length !told);
+  expect_running "the running run did not stay open";
+  Keeper_msg_async.For_testing.clear ();
+  expect_running "a read closed a run it does not hold";
+  let report = Keeper_msg_async.settle_open_runs ~tell ~base_path in
+  Alcotest.(check int) "a run without a worker is cut off" 1 report.cut_off;
+  Alcotest.(check int) "its Keeper is told once" 1 (List.length !told);
+  Alcotest.(check bool) "the open record is removed" false (Sys.file_exists active_path);
+  Alcotest.(check bool) "the end record stays" true (Sys.file_exists terminal_path);
   match Keeper_msg_async.For_testing.load_record ~base_path ~request_id with
-  | Keeper_msg_async.Found { Keeper_msg_async.status = Lost { reason }; _ } ->
-    Alcotest.(check bool) "lost reason retained" true (String.length reason > 0);
-    (match
-       Keeper_msg_async.For_testing.active_record_path ~base_path ~request_id,
-       Keeper_msg_async.For_testing.terminal_record_path ~base_path ~request_id
-     with
-     | Some active_path, Some terminal_path ->
-       Alcotest.(check bool) "recovery removes active namespace entry" false
-         (Sys.file_exists active_path);
-       Alcotest.(check bool) "recovery commits terminal namespace entry" true
-         (Sys.file_exists terminal_path)
-     | _ -> Alcotest.fail "expected safe partitioned record paths")
-  | Keeper_msg_async.Found entry ->
-    Alcotest.failf
-      "expected recovered lost request, got %s"
-      (Keeper_msg_async.status_to_string entry.Keeper_msg_async.status)
-  | Keeper_msg_async.Absent
-  | Keeper_msg_async.Unreadable _
-  | Keeper_msg_async.Rejected _ ->
-    Alcotest.fail "expected persisted lost request"
+  | Found (Closed { state = { ending = Cut_off { reason }; _ }; _ }) ->
+    Alcotest.(check bool) "and says why" true (String.length reason > 0)
+  | loaded -> Alcotest.failf "expected a run that was cut off: %s" (describe loaded)
 ;;
 
-let test_keeper_msg_async_marks_cancelled_worker_cancelled () =
+let test_keeper_msg_async_cancelled_worker_is_cut_off_and_told () =
   with_eio_env
   @@ fun env ->
   let clock = Eio.Stdenv.clock env in
   let entered_worker, notify_entered_worker = Eio.Promise.create () in
   let base_path = temp_dir "keeper-msg-async-cancel-" in
-  (* The switch teardown at the end of this block is what cancels the worker. *)
+  let told, tell = telling () in
+  (* The switch teardown at the end of this block is what cancels the worker,
+     and it returns after the worker has stopped. *)
   let request_id =
     Eio.Switch.run
     @@ fun sw ->
     let never, _resolver = Eio.Promise.create () in
     let request_id =
       Keeper_msg_async.submit
+        ~tell
+        ~wake:ignore
         ~background_sw:sw
         ~base_path
         ~caller
         ~keeper_name:"cancelled"
         ~f:(fun ~request_id:_ _request_sw ->
           Eio.Promise.resolve notify_entered_worker ();
-          Eio.Promise.await never;
-          tr_ok "{}")
+          Eio.Promise.await never)
         ()
       |> accepted_request_id
     in
     await_signal clock ~what:"worker start" entered_worker;
     request_id
   in
-  match await_cancelled clock ~base_path request_id with
-  | { Keeper_msg_async.status = Cancelled { reason; cancelled_by }; completed_at = Some _; _ } ->
-    Alcotest.(check string) "cancelled_by runtime" "runtime" cancelled_by;
-    Alcotest.(check bool) "cancelled reason mentions cancellation" true
+  Alcotest.(check int) "its Keeper is told before the server is gone" 1
+    (List.length !told);
+  match Keeper_msg_async.load_canonical_request ~base_path ~caller request_id with
+  | Found (Closed { state = { ending = Cut_off { reason }; _ }; _ }) ->
+    Alcotest.(check bool) "the reason mentions cancellation" true
       (String_util.string_contains_substring ~needle:"cancelled" (String.lowercase_ascii reason))
-  | { Keeper_msg_async.status = Cancelled _; completed_at = None; _ } ->
-    Alcotest.fail "expected cancelled request to have completed_at"
-  | entry ->
-    Alcotest.failf
-      "expected cancelled request to be cancelled, got %s"
-      (Keeper_msg_async.status_to_string entry.Keeper_msg_async.status)
+  | loaded -> Alcotest.failf "expected a run that was cut off: %s" (describe loaded)
 ;;
 
-let test_keeper_msg_async_terminal_record_is_durable_without_age_eviction () =
+let test_keeper_msg_async_closed_run_leaves_only_its_end_record () =
   with_eio_env
   @@ fun env ->
   Eio.Switch.run
@@ -810,7 +641,7 @@ let test_keeper_msg_async_terminal_record_is_durable_without_age_eviction () =
   let clock = Eio.Stdenv.clock env in
   let base_path = temp_dir "keeper-msg-async-gc-" in
   let request_id =
-    Keeper_msg_async.submit
+    submit
       ~background_sw:sw
       ~base_path
       ~caller
@@ -821,40 +652,20 @@ let test_keeper_msg_async_terminal_record_is_durable_without_age_eviction () =
       ()
     |> accepted_request_id
   in
-  ignore (wait_for_done_with_clock clock ~base_path request_id : Keeper_msg_async.entry);
-  let persisted =
-    wait_for_persisted_done_with_clock clock ~base_path request_id
+  let (_ : Keeper_msg_async.ended Keeper_msg_async.record * Keeper_msg_async.answer) =
+    wait_for_answer clock ~base_path request_id
   in
-  let path =
-    match Keeper_msg_async.For_testing.terminal_record_path ~base_path ~request_id with
-    | Some path -> path
-    | None -> Alcotest.fail "expected safe record path"
+  let exists location =
+    match location ~base_path ~request_id with
+    | Some path -> Sys.file_exists path
+    | None -> Alcotest.fail "expected a safe record path"
   in
-  Alcotest.(check bool) "terminal record remains durable" true (Sys.file_exists path);
-  (match Keeper_msg_async.For_testing.active_record_path ~base_path ~request_id with
-   | Some active_path ->
-     Alcotest.(check bool) "terminal commit leaves no active record" false
-       (Sys.file_exists active_path)
-   | None -> Alcotest.fail "expected safe active record path");
-  Alcotest.(check bool)
-    "no worker of this process holds the terminal record"
-    true
-    (Keeper_msg_async.worker_ownership_resolver ~base_path [ persisted ] persisted
-     = Keeper_msg_async.Disk_only_ownership_unknown);
-  match Keeper_msg_async.load_canonical_request ~base_path ~caller request_id with
-  | Keeper_msg_async.Found entry ->
-    Alcotest.(check string)
-      "an exact read reloads the durable terminal result"
-      (Keeper_msg_async.status_to_string persisted.status)
-      (Keeper_msg_async.status_to_string entry.status)
-  | Keeper_msg_async.Absent ->
-    Alcotest.fail "durable terminal result disappeared"
-  | Keeper_msg_async.Unreadable reason ->
-    Alcotest.failf "durable terminal result became unreadable: %s" reason
-  | Keeper_msg_async.Rejected rejection ->
-    Alcotest.failf
-      "durable terminal result was rejected: %s"
-      (Keeper_msg_async.access_rejection_to_json rejection |> Yojson.Safe.to_string)
+  Alcotest.(check bool) "the end record stays" true
+    (exists Keeper_msg_async.For_testing.terminal_record_path);
+  Alcotest.(check bool) "the open record is gone" false
+    (exists Keeper_msg_async.For_testing.active_record_path);
+  Alcotest.(check int) "this process holds nothing of it" 0
+    (Keeper_msg_async.For_testing.held_run_count ())
 ;;
 
 let test_keeper_msg_async_rejects_oversized_request_id () =
@@ -907,8 +718,8 @@ let write_disk_record ?(location = Active_record) ~base_path ~request_id content
     Fs_compat.save_file path content
 ;;
 
-let request_record_json ?(keeper_name = "recovery-test") ?(submitted_at = 1.0)
-    ~base_path ~request_id ~status ~status_fields () =
+let request_record_json ?(keeper_name = "recovery-test") ~base_path ~request_id ~status
+    ~status_fields () =
   `Assoc
     ([ "schema_version", `Int Keeper_msg_async.For_testing.record_schema_version
      ; "request_id", `String request_id
@@ -917,16 +728,15 @@ let request_record_json ?(keeper_name = "recovery-test") ?(submitted_at = 1.0)
      ; "submitted_by", `String caller
      ; "request_context", `Null
      ; "status", `String status
-     ; "submitted_at", `Float submitted_at
+     ; "submitted_at", `Float 1.0
      ]
      @ status_fields)
 ;;
 
-let write_request_record ?location ?keeper_name ?submitted_at ~base_path
-    ~request_id ~status ~status_fields () =
+let write_request_record ?location ?keeper_name ~base_path ~request_id ~status
+    ~status_fields () =
   request_record_json
     ?keeper_name
-    ?submitted_at
     ~base_path
     ~request_id
     ~status
@@ -1001,77 +811,42 @@ let test_keeper_msg_async_exact_load_rejects_outside_symlink_records () =
            (Fs_compat.load_file outside_path)))
 ;;
 
-let test_keeper_msg_async_finalizes_active_terminal_destination_first () =
-  with_eio_env
-  @@ fun _env ->
-  let base_path = temp_dir "keeper-msg-active-terminal-" in
-  Fun.protect
-    ~finally:(fun () -> rm_rf base_path)
-    (fun () ->
-       let request_id = "kmsg_active_done_0_0" in
-       write_request_record
-         ~base_path
-         ~request_id
-         ~status:"done"
-         ~status_fields:
-           [ "completed_at", `Float 2.0
-           ; "ok", `Bool true
-           ; "body", `String {|{"result":"active"}|}
-           ]
-         ();
-       (match Keeper_msg_async.For_testing.load_record ~base_path ~request_id with
-        | Keeper_msg_async.Found { status = Done { ok = true; _ }; _ } -> ()
-        | _ -> Alcotest.fail "active terminal row was not readable before recovery");
-       let report =
-         Keeper_msg_async.For_testing.recover_lost_disk_records ~base_path ()
-       in
-       Alcotest.(check int) "one active terminal finalized" 1 report.finalized;
-       let active_path =
-         require_record_path ~location:Active_record ~base_path ~request_id
-       in
-       let terminal_path =
-         require_record_path ~location:Terminal_record ~base_path ~request_id
-       in
-       Alcotest.(check bool) "terminal destination committed" true
-         (Sys.file_exists terminal_path);
-       Alcotest.(check bool) "active source removed after commit" false
-         (Sys.file_exists active_path))
-;;
-
-let test_keeper_msg_async_recovers_active_running_to_terminal_lost () =
+let test_keeper_msg_async_recover_ends_by_what_the_open_record_says () =
   with_eio_env
   @@ fun _env ->
   let base_path = temp_dir "keeper-msg-active-running-" in
   Fun.protect
     ~finally:(fun () -> rm_rf base_path)
     (fun () ->
-       let request_id = "kmsg_active_running_0_0" in
-       write_request_record
-         ~base_path
-         ~request_id
-         ~status:"running"
-         ~status_fields:[]
-         ();
-       let report =
-         Keeper_msg_async.For_testing.recover_lost_disk_records ~base_path ()
+       let queued = "kmsg_open_queued_0_0" in
+       let running = "kmsg_open_running_0_0" in
+       List.iter
+         (fun (request_id, status) ->
+            write_request_record ~base_path ~request_id ~status ~status_fields:[] ())
+         [ queued, "queued"; running, "running" ];
+       let told, tell = telling () in
+       let report = Keeper_msg_async.recover ~tell ~base_path in
+       Alcotest.(check int) "a queued run never started" 1 report.never_started;
+       Alcotest.(check int) "a running run was cut off" 1 report.cut_off;
+       Alcotest.(check (list string))
+         "both Keepers are told"
+         [ queued; running ]
+         (List.map
+            (fun (run : Keeper_msg_async.ended Keeper_msg_async.record) -> run.request_id)
+            !told
+          |> List.sort String.compare);
+       Alcotest.(check (list string)) "no run stays open" [] (open_run_ids ~base_path);
+       let ending request_id =
+         match Keeper_msg_async.For_testing.load_record ~base_path ~request_id with
+         | Found (Closed run) -> run.state.ending
+         | loaded -> Alcotest.failf "expected a closed run: %s" (describe loaded)
        in
-       Alcotest.(check int) "one active in-flight row became lost" 1 report.lost;
-       let active_path =
-         require_record_path ~location:Active_record ~base_path ~request_id
-       in
-       let terminal_path =
-         require_record_path ~location:Terminal_record ~base_path ~request_id
-       in
-       Alcotest.(check bool) "lost terminal committed" true
-         (Sys.file_exists terminal_path);
-       Alcotest.(check bool) "running active source removed" false
-         (Sys.file_exists active_path);
-       match Keeper_msg_async.For_testing.load_record ~base_path ~request_id with
-       | Keeper_msg_async.Found { status = Lost _; _ } -> ()
-       | _ -> Alcotest.fail "recovered active request did not decode as Lost")
+       match ending queued, ending running with
+       | Never_started _, Cut_off _ -> ()
+       | _ -> Alcotest.fail "the end records say something else")
 ;;
 
-let test_keeper_msg_async_terminal_precedence_cleans_stale_active () =
+let test_keeper_msg_async_saved_end_is_what_a_pass_tells () =
   with_eio_env
   @@ fun _env ->
   let base_path = temp_dir "keeper-msg-stale-active-" in
@@ -1097,136 +872,18 @@ let test_keeper_msg_async_terminal_precedence_cleans_stale_active () =
          ~status:"running"
          ~status_fields:[]
          ();
-       let report =
-         Keeper_msg_async.For_testing.recover_lost_disk_records ~base_path ()
-       in
-       Alcotest.(check int) "stale active source cleaned" 1 report.cleaned;
-       let active_path =
-         require_record_path ~location:Active_record ~base_path ~request_id
-       in
-       Alcotest.(check bool) "stale active no longer exists" false
-         (Sys.file_exists active_path);
+       let told, tell = telling () in
+       let report = Keeper_msg_async.recover ~tell ~base_path in
+       Alcotest.(check int) "the run was answered" 1 report.answered;
+       (match !told with
+        | [ { state = { ending = Answered answer; completed_at }; _ } ] ->
+          Alcotest.(check bool) "the saved answer is told" true
+            (answer = tr_ok "terminal" && Float.equal completed_at 2.0)
+        | _ -> Alcotest.fail "the Keeper was not told the saved end");
        match Keeper_msg_async.For_testing.load_record ~base_path ~request_id with
-       | Keeper_msg_async.Found { status = Done { body = "terminal"; _ }; _ } -> ()
-       | _ -> Alcotest.fail "terminal destination did not remain authoritative")
-;;
-
-let test_keeper_msg_async_preserves_conflicting_terminal_source () =
-  with_eio_env
-  @@ fun _env ->
-  let base_path = temp_dir "keeper-msg-terminal-conflict-" in
-  Fun.protect
-    ~finally:(fun () -> rm_rf base_path)
-    (fun () ->
-       let request_id = "kmsg_terminal_conflict_0_0" in
-       let write_done location body =
-         write_request_record
-           ~location
-           ~base_path
-           ~request_id
-           ~status:"done"
-           ~status_fields:
-             [ "completed_at", `Float 2.0
-             ; "ok", `Bool true
-             ; "body", `String body
-             ]
-           ()
-       in
-       write_done Terminal_record "canonical";
-       write_done Active_record "conflicting";
-       let report =
-         Keeper_msg_async.For_testing.recover_lost_disk_records ~base_path ()
-       in
-       Alcotest.(check int) "conflict is explicit" 1 report.failed;
-       let active_path =
-         require_record_path ~location:Active_record ~base_path ~request_id
-       in
-       Alcotest.(check bool) "conflicting evidence is preserved" true
-         (Sys.file_exists active_path);
-       match Keeper_msg_async.For_testing.load_record ~base_path ~request_id with
-       | Keeper_msg_async.Unreadable _ -> ()
-       | Keeper_msg_async.Found _ ->
-         Alcotest.fail "conflicting terminal evidence was silently hidden"
-       | Keeper_msg_async.Absent ->
-         Alcotest.fail "conflicting terminal evidence disappeared"
-       | Keeper_msg_async.Rejected _ ->
-         Alcotest.fail "conflicting terminal evidence was rejected as caller input")
-;;
-
-let test_keeper_msg_async_integrity_conflict_projects_canonical_terminal () =
-  with_eio_env
-  @@ fun env ->
-  let clock = Eio.Stdenv.clock env in
-  let entered_worker, notify_entered_worker = Eio.Promise.create () in
-  let base_path = temp_dir "keeper-msg-canonical-integrity-settlement-" in
-  let release, resolve_release = Eio.Promise.create () in
-  Fun.protect
-    ~finally:(fun () ->
-      Keeper_msg_async.For_testing.clear ();
-      rm_rf base_path)
-    (fun () ->
-       Eio.Switch.run
-       @@ fun sw ->
-       let injection : (Keeper_msg_async.entry * string) option Atomic.t =
-         Atomic.make None
-       in
-       let inject_terminal = Atomic.make true in
-       let request_ops =
-         Keeper_msg_async.For_testing.make_request_ops
-           ~before_durable_write:(fun stage ->
-             match Atomic.get injection with
-             | Some (running, request_id)
-               when stage = Keeper_fs.Payload_write
-                    && Atomic.compare_and_set inject_terminal true false ->
-               write_request_record
-                 ~location:Terminal_record
-                 ~keeper_name:running.Keeper_msg_async.keeper_name
-                 ~submitted_at:running.submitted_at
-                 ~base_path
-                 ~request_id
-                 ~status:"done"
-                 ~status_fields:
-                   [ "completed_at", `Float 42.0
-                   ; "ok", `Bool true
-                   ; "body", `String {|{"canonical":"result"}|}
-                   ]
-                 ();
-               failwith "synthetic terminal write failure"
-             | Some _ | None -> ())
-           ()
-       in
-       let request_id =
-         Keeper_msg_async.For_testing.submit
-           request_ops
-           ~background_sw:sw
-           ~base_path
-           ~caller
-           ~keeper_name:"canonical-integrity-settlement"
-           ~f:(fun ~request_id:_ _request_sw ->
-             Eio.Promise.resolve notify_entered_worker ();
-             Eio.Promise.await release;
-             tr_ok {|{"worker":"result"}|})
-           ()
-         |> accepted_request_id
-       in
-       let running : Keeper_msg_async.entry =
-         (* The signal fires from inside [f], which runs only after the Running
-            status is committed, so this is a single read rather than a retry. *)
-         await_signal clock ~what:"worker start" entered_worker;
-         match Keeper_msg_async.load_canonical_request ~base_path ~caller request_id with
-         | Keeper_msg_async.Found entry -> entry
-         | _ -> Alcotest.fail "worker signalled start but no record was readable"
-       in
-       Atomic.set injection (Some (running, request_id));
-       Eio.Promise.resolve resolve_release ();
-       match (wait_for_done_with_clock clock ~base_path request_id).status with
-       | Keeper_msg_async.Done { ok = true; body; _ } ->
-         Alcotest.(check string) "the stored terminal record wins"
-           {|{"canonical":"result"}|} body
-       | status ->
-         Alcotest.failf
-           "the read disagrees with the stored terminal record: %s"
-           (Keeper_msg_async.status_to_string status))
+       | Found (Closed { state = { ending = Answered answer; _ }; _ }) ->
+         Alcotest.(check bool) "the saved answer stays" true (answer = tr_ok "terminal")
+       | loaded -> Alcotest.failf "expected the closed run: %s" (describe loaded))
 ;;
 
 let test_keeper_msg_async_preserves_mismatched_nonterminal_source_identity () =
@@ -1257,13 +914,12 @@ let test_keeper_msg_async_preserves_mismatched_nonterminal_source_identity () =
          ~status:"running"
          ~status_fields:[]
          ();
-       (match Keeper_msg_async.For_testing.load_record ~base_path ~request_id with
-        | Keeper_msg_async.Unreadable _ -> ()
-        | _ -> Alcotest.fail "mismatched request identity was hidden by terminal precedence");
-       let report =
-         Keeper_msg_async.For_testing.recover_lost_disk_records ~base_path ()
-       in
-       Alcotest.(check int) "identity conflict is explicit" 1 report.failed;
+       let told, tell = telling () in
+       let report = Keeper_msg_async.recover ~tell ~base_path in
+       (match report.record_errors with
+        | [ { error = End_record_unreadable _; _ } ] -> ()
+        | _ -> Alcotest.fail "the end of another run was not reported");
+       Alcotest.(check int) "nobody is told the end of another run" 0 (List.length !told);
        let active_path =
          require_record_path ~location:Active_record ~base_path ~request_id
        in
@@ -1283,17 +939,9 @@ let test_keeper_msg_async_reports_json_directory_as_record_error () =
          require_record_path ~location:Active_record ~base_path ~request_id
        in
        mkdir_p path;
-       let report =
-         Keeper_msg_async.For_testing.recover_lost_disk_records ~base_path ()
-       in
-       Alcotest.(check int) "non-file record fails recovery" 1 report.failed;
+       let report = Keeper_msg_async.recover ~tell ~base_path in
        (match report.record_errors with
-        | [ { Keeper_msg_async.kind = Keeper_msg_async.Recovery_record_not_file
-            ; keeper_name = None
-            ; _
-            }
-          ] ->
-          ()
+        | [ { error = Open_record_unreadable _; keeper_name = None; _ } ] -> ()
         | _ -> Alcotest.fail "record directory was silently skipped or misattributed");
        Alcotest.(check bool) "directory evidence is preserved" true
          (Sys.file_exists path && Sys.is_directory path))
@@ -1323,11 +971,10 @@ let test_keeper_msg_async_recovery_excludes_terminal_history () =
            "unrelated-terminal-artifact"
        in
        Fs_compat.save_file terminal_artifact "terminal evidence";
-       let report =
-         Keeper_msg_async.For_testing.recover_lost_disk_records ~base_path ()
-       in
+       let report = Keeper_msg_async.recover ~tell ~base_path in
        Alcotest.(check int) "terminal history is not scanned" 0
-         (report.lost + report.finalized + report.cleaned + report.unreadable + report.failed);
+         (report.answered + report.never_started + report.cut_off
+          + List.length report.record_errors);
        Alcotest.(check int) "terminal staging inventory is not scanned" 0
          (report.staging_files_deleted + report.staging_files_preserved);
        Alcotest.(check bool) "terminal history row is untouched" true
@@ -1351,16 +998,15 @@ let test_keeper_msg_async_recovers_current_staging_files () =
        Fs_compat.save_file
          (Filename.concat staging ".atomic_evidence.tmp")
          "unpublished v3 evidence";
-       let report =
-         Keeper_msg_async.For_testing.recover_lost_disk_records ~base_path ()
-       in
+       let report = Keeper_msg_async.recover ~tell ~base_path in
        Alcotest.(check int) "two current staging files inspected" 2
          report.staging_files_inspected;
        Alcotest.(check int) "empty staging file deleted" 1
          report.staging_files_deleted;
        Alcotest.(check int) "non-empty staging file preserved" 1
          report.staging_files_preserved;
-       Alcotest.(check int) "staging recovery succeeds" 0 report.failed)
+       Alcotest.(check int) "staging recovery succeeds" 0
+         (List.length report.store_errors))
 ;;
 
 let test_keeper_msg_async_recovery_rejects_linked_request_root () =
@@ -1406,13 +1052,11 @@ let test_keeper_msg_async_recovery_rejects_linked_request_root () =
        let terminal_path =
          require_record_path ~location:Terminal_record ~base_path ~request_id
        in
-       let report =
-         Keeper_msg_async.For_testing.recover_lost_disk_records ~base_path ()
-       in
+       let report = Keeper_msg_async.recover ~tell ~base_path in
        Alcotest.(check bool)
          "linked request root is a typed store failure"
          true
-         (report.failed > 0 && report.store_errors <> []);
+         (report.store_errors <> []);
        Alcotest.(check bool)
          "outside active source remains untouched"
          true
@@ -1464,7 +1108,7 @@ let test_keeper_persistence_ready_rejects_second_preparation () =
            ~base_path:base_b
            ~request_id
        with
-       | Keeper_msg_async.Found { status = Running; _ } -> ()
+       | Keeper_msg_async.Found (Open { state = Running; _ }) -> ()
        | _ -> Alcotest.fail "rejected second preparation mutated its BasePath")
 ;;
 
@@ -1689,11 +1333,10 @@ let test_keeper_msg_async_rejects_v2_record_without_compatibility () =
           Alcotest.fail "unsupported v2 evidence was hidden"
         | Keeper_msg_async.Rejected _ ->
           Alcotest.fail "unsupported persisted schema was classified as caller input");
-       let report =
-         Keeper_msg_async.For_testing.recover_lost_disk_records ~base_path ()
-       in
-       Alcotest.(check int) "unsupported v2 is reported unreadable" 1
-         report.unreadable;
+       let report = Keeper_msg_async.recover ~tell ~base_path in
+       (match report.record_errors with
+        | [ { error = Open_record_unreadable _; _ } ] -> ()
+        | _ -> Alcotest.fail "the unsupported v2 record was not reported unreadable");
        let active_path =
          require_record_path ~location:Active_record ~base_path ~request_id
        in
@@ -1803,9 +1446,9 @@ let test_keeper_msg_async_load_record_unknown_status_is_unreadable () =
        match Keeper_msg_async.For_testing.load_record ~base_path ~request_id with
        | Keeper_msg_async.Unreadable reason ->
          Alcotest.(check bool)
-           "reason mentions unknown status"
+           "the reason names the unknown status"
            true
-           (String_util.string_contains_substring ~needle:"unknown status" reason)
+           (String_util.string_contains_substring ~needle:"sideways" reason)
        | Keeper_msg_async.Found _ -> Alcotest.fail "expected unreadable, got found"
        | Keeper_msg_async.Absent -> Alcotest.fail "expected unreadable, got absent"
        | Keeper_msg_async.Rejected _ -> Alcotest.fail "expected unreadable, got rejected")
@@ -1908,9 +1551,9 @@ let () =
             test_keeper_msg_async_persistence_lane_samples_are_unique
         ; test_case "submit/read roundtrip" `Quick test_keeper_msg_async_roundtrip
         ; test_case
-            "recover completed request from disk"
+            "structured answer comes back from disk"
             `Quick
-            test_keeper_msg_async_recovers_done_from_disk
+            test_keeper_msg_async_keeps_structured_answer
         ; test_case
             "request survives submitter turn switch"
             `Quick
@@ -1932,53 +1575,37 @@ let () =
             `Quick
             test_keeper_msg_async_initial_post_publish_failure_rolls_back
         ; test_case
-            "initial rollback failure preserves request id"
+            "refused run whose record stays never started"
             `Quick
-            test_keeper_msg_async_initial_rollback_failure_preserves_request_id
+            test_keeper_msg_async_refused_run_whose_record_stays_never_started
         ; test_case
-            "running write failure stores durable marker"
+            "running write failure starts no command"
             `Quick
-            test_keeper_msg_async_running_write_failure_stores_durable_marker
+            test_keeper_msg_async_running_write_failure_starts_no_command
         ; test_case
-            "recover in-flight request as lost"
+            "a pass closes only runs without a worker"
             `Quick
-            test_keeper_msg_async_marks_recovered_inflight_lost
+            test_keeper_msg_async_pass_closes_only_runs_without_a_worker
         ; test_case
-            "recovery sweep marks only disk-only in-flight lost"
+            "cancelled worker is cut off and told"
             `Quick
-            test_keeper_msg_async_recovery_sweep_marks_only_disk_only_inflight_lost
+            test_keeper_msg_async_cancelled_worker_is_cut_off_and_told
         ; test_case
-            "cancelled worker is terminal cancelled"
+            "a closed run leaves only its end record"
             `Quick
-            test_keeper_msg_async_marks_cancelled_worker_cancelled
+            test_keeper_msg_async_closed_run_leaves_only_its_end_record
         ; test_case
-            "terminal record stays durable without age eviction"
+            "recovery ends a run by what its open record says"
             `Quick
-            test_keeper_msg_async_terminal_record_is_durable_without_age_eviction
+            test_keeper_msg_async_recover_ends_by_what_the_open_record_says
         ; test_case
-            "active terminal finalizes destination first"
+            "a saved end is what recovery tells"
             `Quick
-            test_keeper_msg_async_finalizes_active_terminal_destination_first
-        ; test_case
-            "active running recovers to terminal lost"
-            `Quick
-            test_keeper_msg_async_recovers_active_running_to_terminal_lost
-        ; test_case
-            "terminal precedence cleans stale active"
-            `Quick
-            test_keeper_msg_async_terminal_precedence_cleans_stale_active
-        ; test_case
-            "conflicting terminal source is preserved"
-            `Quick
-            test_keeper_msg_async_preserves_conflicting_terminal_source
+            test_keeper_msg_async_saved_end_is_what_a_pass_tells
         ; test_case
             "mismatched nonterminal source identity is preserved"
             `Quick
             test_keeper_msg_async_preserves_mismatched_nonterminal_source_identity
-        ; test_case
-            "persistence marker integrity conflict projects canonical terminal"
-            `Quick
-            test_keeper_msg_async_integrity_conflict_projects_canonical_terminal
         ; test_case
             "json directory is a typed record error"
             `Quick

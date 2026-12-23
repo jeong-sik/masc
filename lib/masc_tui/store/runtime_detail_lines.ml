@@ -438,7 +438,7 @@ let runtime_pp_detail_lines ~width (m : Model.t) : Detail_text.styled_line list 
                 (Say.resolve lang
                    (Say.make ~ko:"활성 비동기 요청 없음"
                       ~en:"No active async requests")))
-      | Some r -> (
+      | Some r ->
           push ~tone:Detail_text.Line_section "Request Detail";
           push_kv ~prefix:"Request ID: " r.request_id;
           push_kv ~prefix:"Keeper: "
@@ -448,47 +448,7 @@ let runtime_pp_detail_lines ~width (m : Model.t) : Detail_text.styled_line list 
             (Printf.sprintf "%s · Ownership: %s" r.status
                (Option.value r.worker_ownership ~default:"—"));
           push_kv ~prefix:"Elapsed: "
-            (Printf.sprintf "%s · Ok: %s"
-               (match r.elapsed_sec with
-               | Some s -> Printf.sprintf "%.1fs" s
-               | None -> "—")
-               (match r.ok with
-               | Some true -> "true"
-               | Some false -> "false"
-               | None -> "pending"));
-          match r.result_preview with
-          | None -> ()
-          | Some pv ->
-              let pv_wrapped =
-                String.split_on_char '\n'
-                  (Chat_secrets.scrub_secrets_in_text pv)
-                |> List.concat_map (Detail_text.wrap_lines ~width:w)
-              in
-              let pv_n = List.length pv_wrapped in
-              if folded && pv_n > 16 then (
-                push ~tone:Detail_text.Line_section "Result Preview";
-                push_all (List.take 12 pv_wrapped);
-                push_all ~tone:Detail_text.Line_accent
-                  (Detail_text.wrap_lines ~width:w
-                     (Say.resolve lang
-                        (Say.make
-                           ~ko:
-                             (Printf.sprintf "▸ … +%d줄 더 있음 — [Space] 펼치기"
-                                (pv_n - 12))
-                           ~en:
-                             (Printf.sprintf
-                                "▸ … +%d more lines — [Space] expand" (pv_n - 12))))))
-              else (
-                push ~tone:Detail_text.Line_section
-                  (if pv_n > 16 then
-                     Say.resolve lang
-                       (Say.make
-                          ~ko:
-                            (Printf.sprintf "▾ Result Preview (%d줄 · [Space] 접기)"
-                               pv_n)
-                          ~en:
-                            (Printf.sprintf
-                               "▾ Result Preview (%d lines · [Space] fold)" pv_n))
-                   else "Result Preview");
-                push_all pv_wrapped))));
+            (match r.elapsed_sec with
+            | Some s -> Printf.sprintf "%.1fs" s
+            | None -> "—")));
   List.rev !lines

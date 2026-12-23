@@ -15,37 +15,6 @@ type async_request_phase = [
   | RUNNING <json name="RUNNING">
 ] <ocaml repr="classic">
 
-type async_request_in_flight = {
-  phase : async_request_phase;
-}
-
-type async_request_lost = {
-  reason : string;
-}
-
-type async_request_cancelled = {
-  reason : string;
-  cancelled_by <json name="cancelledBy"> : string;
-}
-
-type async_request_persistence_failed = {
-  reason : string;
-}
-
-type async_request_done = {
-  ok : bool;
-  body : string;
-  data_json <json name="dataJson"> : string nullable;
-}
-
-type async_request_status = [
-  | AsyncRequestInFlight <json name="AsyncRequestInFlight"> of async_request_in_flight
-  | AsyncRequestLost <json name="AsyncRequestLost"> of async_request_lost
-  | AsyncRequestCancelled <json name="AsyncRequestCancelled"> of async_request_cancelled
-  | AsyncRequestPersistenceFailed <json name="AsyncRequestPersistenceFailed"> of async_request_persistence_failed
-  | AsyncRequestDone <json name="AsyncRequestDone"> of async_request_done
-] <ocaml repr="classic">
-
 type async_worker_ownership = [
   | RUNTIME_OWNED <json name="RUNTIME_OWNED">
   | DISK_ONLY_OWNERSHIP_UNKNOWN <json name="DISK_ONLY_OWNERSHIP_UNKNOWN">
@@ -55,11 +24,10 @@ type async_request = {
   request_id <json name="requestId"> : string;
   keeper_name <json name="keeperName"> : string;
   submitted_by <json name="submittedBy"> : string;
-  status : async_request_status;
+  status : async_request_phase;
   worker_ownership <json name="workerOwnership"> : async_worker_ownership;
   submitted_at <json name="submittedAt"> : float;
-  completed_at <json name="completedAt"> : float nullable;
-  elapsed_sec <json name="elapsedSec"> : float nullable;
+  elapsed_sec <json name="elapsedSec"> : float;
 }
 
 type async_requests_ready = {

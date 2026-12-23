@@ -63,6 +63,7 @@ let pulse config =
   Eio.Switch.run (fun sw ->
     let recovery =
       Keeper_client_tool_outbox_wake.create ~config
+        ~settle_open_runs:Keeper_execute_background.settle_open_runs
         ~settle_lost_waits:Keeper_receipt_wait_sweep.settle_lost in
     Keeper_client_tool_outbox_wake.pulse ~sw recovery;
     Keeper_client_tool_outbox_wake.pulse ~sw recovery)

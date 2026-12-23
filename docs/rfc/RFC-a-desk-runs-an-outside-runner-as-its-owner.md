@@ -214,7 +214,7 @@ Gate 재실행이 승인된 `Execute` 를 다시 돌릴 때, 원래 요청의 `r
 `defer` 가 시작하지 못한 경우다. 승인은 이미 썼으니 같은 명령은 다시 돌지 않는다. 운영자가 새 요청을 승인해야 한다.
 
 - 시작 전에 거절(receipt 를 못 받는 런타임 등): 효과 없이 실패한 것이다(`lib/keeper/keeper_execute_background.ml:255-314`). 기록은 `Replay_failed` 이고, 재실행은 다음 승인 건으로 간다.
-- 시작했는지 모름(`Reconciliation_required`): 기록은 `Replay_indeterminate` 다(`lib/keeper/keeper_execute_background.ml:331-332`). 명령이 돌고 있을 수 있다. 러너 책상은 D7 처럼 작업 폴더에서 러너를 찾아본다.
+- 시작했다고 답한 뒤 시작하지 못함: 시작을 저장하지 못하면 명령을 넘기지 않는다. 승인 기록은 `Replay_applied` 이고 receipt 가 `not_started` 를 싣는다. Keeper 는 receipt 로 안다.
 
 이것은 러너 책상만의 고침이 아니다. 지금은 승인된 백그라운드 실행 하나가 그 Keeper 의 턴을 `timeout_sec` 까지 붙잡는다(§1.3). 러너 책상에서는 러너 시작이 턴을 몇 시간 붙잡고, 그동안 기다리기 명령도 답도 없으니 러너는 첫 세션에서 한도에 닿는다.
 

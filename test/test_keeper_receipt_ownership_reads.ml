@@ -43,10 +43,10 @@ let retain base_path request_id =
     (Outbox.retain ~origin:(Keeper_continuation_channel.unrouted "test receipt")
        ~base_path
        ~keeper_name
-       (Background.receipt_of_unfinished
+       (Background.receipt
           ~request_id
           ~arguments
-          ~cause:Background.restart_cause))
+          (Keeper_msg_async.Cut_off { reason = "The server stopped." })))
 ;;
 
 let store_path base_path =
@@ -120,11 +120,6 @@ let test_an_owned_receipt_is_invisible_to_other_runs () =
     reads "a run that serves another task" (Outbox.Owner_and_unowned other) ~owned:false ~free:true;
     reads "a run that serves the owner" (Outbox.Owner_and_unowned owner) ~owned:true ~free:true;
     reads "a read that carries nothing" Outbox.Every_receipt ~owned:true ~free:true;
-    check
-      bool
-      "the start guard still sees the owned receipt, so it writes no second one"
-      true
-      (get (Background.holds_receipt ~base_path ~keeper_name ~request_id:owned_request));
     (* A run that completes acknowledges what it read. The patrol run takes the
        unowned receipt and leaves the owned one on disk. *)
     let patrol = get (Outbox.load ~base_path ~keeper_name ~viewer:Outbox.Unowned_only) in

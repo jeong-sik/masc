@@ -4,15 +4,14 @@ module Background = Keeper_execute_background
 module Resolution = Keeper_receipt_wait_resolution
 module Source = Keeper_receipt_wait_source
 
-(* Keep the recipient together with the arguments and origin until the
-   Owner resolves the wait. Only that Keeper can receive them. A wait
-   for a schedule is recorded under the schedule's receipt key, which holds a
-   character a request id cannot. The request store refuses such an id, and that
-   refusal is what sends the wait to the schedule rows: the row that holds the
-   key says whether the wake can still write the receipt. *)
+(* A run without a record is [Run_told None]: nothing will write its receipt
+   any more. A wait for a schedule is recorded under the schedule's receipt key,
+   which holds a character a request id cannot. The request store refuses such
+   an id, and that refusal is what sends the wait to the schedule rows: the row
+   that holds the key says whether the wake can still write the receipt. *)
 type record =
-  | Worker_may_exist
-  | Ended of Background.request option
+  | Receipt_to_come
+  | Run_told of Keeper_msg_async.ended Keeper_msg_async.record option
   | Schedule_ended
 
 (* The sweep reads the schedule's receipt state, not its row, so it has no
@@ -27,7 +26,7 @@ let lost_schedule_origin =
 (* A key with no row is a schedule that was pruned, or that an edit made deliver
    to the queue: it will not write this receipt. *)
 let record_of_receipt_state = function
-  | Some Source.Waiting -> Worker_may_exist
+  | Some Source.Waiting -> Receipt_to_come
   | Some Source.Ended | None -> Schedule_ended
 ;;
 
@@ -43,11 +42,9 @@ let read_schedule_record ~base_path ~keeper_name request_id =
 
 let read_record ~base_path ~keeper_name request_id =
   match Keeper_msg_async.load_canonical_request ~base_path ~caller:keeper_name request_id with
-  | Keeper_msg_async.Found entry ->
-    if Resolution.request_may_have_worker entry
-    then Ok Worker_may_exist
-    else Ok (Ended (Background.request entry))
-  | Keeper_msg_async.Absent -> Ok (Ended None)
+  | Keeper_msg_async.Found (Keeper_msg_async.Open _) -> Ok Receipt_to_come
+  | Keeper_msg_async.Found (Keeper_msg_async.Closed run) -> Ok (Run_told (Some run))
+  | Keeper_msg_async.Absent -> Ok (Run_told None)
   | Keeper_msg_async.Rejected Keeper_msg_async.Invalid_request_id ->
     read_schedule_record ~base_path ~keeper_name request_id
   | Keeper_msg_async.Unreadable reason ->
@@ -63,21 +60,21 @@ let read_record ~base_path ~keeper_name request_id =
          (Yojson.Safe.to_string (Keeper_msg_async.access_rejection_to_json rejection)))
 ;;
 
-(* The request record is read before the outbox. A worker writes its receipt
-   before it settles the request, so a request that has ended and has no
-   receipt in an outbox read taken afterwards never had its receipt delivered.
-   The other order lets a worker finish between the two reads. [Ok None] is a
-   wait with nothing to settle. *)
+(* The request record is read before the outbox. A run is closed only after its
+   receipt was written, or when nobody was left to tell. So a run of this Keeper
+   that is closed and has no receipt in an outbox read taken afterwards had it,
+   and another turn took it. The other order lets a run be closed between the
+   two reads. [Ok None] is a wait with nothing to settle. *)
 type lost =
-  | Lost_run of Background.request option
+  | Lost_run of Keeper_msg_async.ended Keeper_msg_async.record option
   | Lost_schedule
 
 let lost_source ~base_path ~keeper_name request_id =
   let* record = read_record ~base_path ~keeper_name request_id in
   let lost =
     match record with
-    | Worker_may_exist -> None
-    | Ended run -> Some (Lost_run run)
+    | Receipt_to_come -> None
+    | Run_told run -> Some (Lost_run run)
     | Schedule_ended -> Some Lost_schedule
   in
   match lost with
@@ -98,9 +95,7 @@ let lost_source ~base_path ~keeper_name request_id =
 let settle_one ~base_path ~keeper_name request_id lost =
   let retain () =
     match lost with
-    | Lost_run request ->
-      Background.retain_source_lost_receipt
-        ~base_path ~keeper_name ~request_id ~request
+    | Lost_run run -> Background.retain_for_wait ~base_path ~keeper_name ~request_id ~run
     | Lost_schedule ->
       let* receipt_key =
         Schedule_supported_kinds.receipt_key_of_string request_id

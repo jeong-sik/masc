@@ -5,8 +5,7 @@
     first claim ends with [keeper_receipt_wait]'s wait recorded, the second
     claim is the resumed run. What the cases drive is what production drives:
     [Keeper_client_tool_outbox_wake.notify] for an arrived receipt and
-    [Keeper_receipt_wait_sweep] for a run that left neither worker nor
-    receipt. *)
+    [Keeper_receipt_wait_sweep] for a receipt that will not come. *)
 
 open Alcotest
 open Masc
@@ -200,10 +199,10 @@ let start_waiting_task ?hold_resume ~sw ~clock (config : Workspace.config) ~requ
 ;;
 
 let receipt_for ~request_id =
-  Background.receipt_of_unfinished
+  Background.receipt
     ~request_id
     ~arguments:(`Assoc [ "command", `String "sleep 30" ])
-    ~cause:Background.restart_cause
+    (Keeper_msg_async.Cut_off { reason = "The server stopped." })
 ;;
 
 let outbox_has config ~viewer request_id =
@@ -337,8 +336,13 @@ let receipt_arguments config ~request_id =
   | _ :: _ :: _ -> fail "two receipts carry the request"
 ;;
 
+let answer body : Keeper_msg_async.answer =
+  { disposition = Tool_result.Completed (); output = `String body }
+;;
+
 (* A background Execute request as the Keeper records it: the arguments are in
-   its request record. *)
+   its request record. Its receipt is written nowhere, as one that another turn
+   read and acknowledged. *)
 let recorded_command = `Assoc [ "command", `String "sleep 30" ]
 
 let submit_background_request ?(keeper_id = keeper_id) ~sw (config : Workspace.config) ~f =
@@ -351,6 +355,8 @@ let submit_background_request ?(keeper_id = keeper_id) ~sw (config : Workspace.c
            ; origin = Keeper_continuation_channel.unrouted "wait resume fixture"
            ; made_in = None
            })
+      ~tell:(fun _ -> Ok ())
+      ~wake:ignore
       ~background_sw:sw
       ~base_path:config.base_path
       ~caller:keeper_name
@@ -358,11 +364,11 @@ let submit_background_request ?(keeper_id = keeper_id) ~sw (config : Workspace.c
       ~keeper_name
       ()
   with
-  | Ok { acceptance = Keeper_msg_async.Durably_accepted; request_id } -> request_id
-  | Ok _ | Error _ -> fail "the request was not accepted"
+  | Ok request_id -> request_id
+  | Error _ -> fail "the request was not accepted"
 ;;
 
-(* The worker has finished and the request has its final status. *)
+(* The worker has finished and the run is closed. *)
 let await_done ~clock (config : Workspace.config) request_id =
   let rec sample () =
     match
@@ -371,8 +377,8 @@ let await_done ~clock (config : Workspace.config) request_id =
         ~caller:keeper_name
         request_id
     with
-    | Keeper_msg_async.Found { status = Keeper_msg_async.Done _; _ } -> ()
-    | Keeper_msg_async.Found _
+    | Keeper_msg_async.Found (Closed _) -> ()
+    | Keeper_msg_async.Found (Open _)
     | Keeper_msg_async.Absent
     | Keeper_msg_async.Unreadable _
     | Keeper_msg_async.Rejected _ ->
@@ -416,11 +422,12 @@ let test_worker_after_replacement () =
     in
     await ~clock started;
     (match Keeper_msg_async.load_canonical_request ~base_path ~caller:keeper_name request_id with
-     | Found entry ->
+     | Found (Open run) ->
        check bool "worker recorded the original recipient" true
          (Option.exists (Keeper_execute_background.belongs_to meta)
-            (Keeper_execute_background.request entry))
-     | Absent | Unreadable _ | Rejected _ -> fail "missing accepted run");
+            (Keeper_execute_background.request run))
+     | Found (Closed _) | Absent | Unreadable _ | Rejected _ ->
+       fail "missing accepted run");
     ignore (get (Keeper_meta_store.replace_snapshot config
                    { meta with keeper_id = Some (Keeper_id.Uid.generate ()) }));
     Eio.Promise.resolve finish ();
@@ -434,7 +441,7 @@ let test_a_stale_wait_carries_no_old_command () =
   with_workspace (fun ~sw ~clock config ->
     let request_id =
       submit_background_request ~keeper_id:(Keeper_id.Uid.generate ()) ~sw config
-        ~f:(fun ~request_id:_ _ -> Keeper_types_profile.tool_result_ok "done")
+        ~f:(fun ~request_id:_ _ -> answer "done")
     in
     await_done ~clock config request_id;
     let task = start_waiting_task ~sw ~clock config ~request_ids:[ request_id ] in
@@ -444,13 +451,13 @@ let test_a_stale_wait_carries_no_old_command () =
       (receipt_arguments config ~request_id = Keeper_client_tool_outbox_codec.Unknown))
 ;;
 
-(* A run that ended and left no receipt is settled by state. The receipt it
-   gets echoes the arguments its request record kept. *)
-let test_run_without_worker_or_receipt_is_settled () =
+(* A closed run whose receipt another turn took: the wait gets the receipt once
+   more, with the recorded end and the arguments its request record kept. *)
+let test_a_closed_run_without_a_receipt_is_told_again () =
   with_workspace (fun ~sw ~clock config ->
     let request_id =
       submit_background_request ~sw config ~f:(fun ~request_id:_ _ ->
-        Keeper_types_profile.tool_result_ok "done")
+        answer "done")
     in
     await_done ~clock config request_id;
     let task = start_waiting_task ~sw ~clock config ~request_ids:[ request_id ] in
@@ -468,8 +475,10 @@ let test_run_without_worker_or_receipt_is_settled () =
                  ~keeper_name
                  ~viewer:Outbox.Every_receipt)))
     in
-    check bool "the unfinished receipt shows the recorded command" true
+    check bool "the receipt shows the recorded command" true
       (Astring.String.is_infix ~affix:"sleep 30" receipt_text);
+    check bool "and the recorded end" true
+      (Astring.String.is_infix ~affix:{|"outcome":"completed"|} receipt_text);
     check bool "and carries it as known arguments" true
       (receipt_arguments config ~request_id
        = Keeper_client_tool_outbox_codec.Known recorded_command);
@@ -501,7 +510,7 @@ let test_run_without_a_record_is_settled_with_unknown_arguments () =
     check bool "the model reads that they are unknown" true
       (Astring.String.is_infix ~affix:{|"arguments":{"unknown":true}|} text);
     check bool "and the message says why" true
-      (Astring.String.is_infix ~affix:"does not hold its command" text);
+      (Astring.String.is_infix ~affix:"has no record of the run" text);
     check bool "no empty arguments reach the model" false
       (Astring.String.is_infix ~affix:{|"arguments":{}|} text
        || Astring.String.is_infix ~affix:{|"known":{}|} text);
@@ -522,11 +531,11 @@ let settle_lost config ~request_id ~writes =
        ~request_id
        ~retain:(fun () ->
          incr writes;
-         Keeper_execute_background.retain_source_lost_receipt
+         Keeper_execute_background.retain_for_wait
            ~base_path:config.base_path
            ~keeper_name
            ~request_id
-           ~request:None))
+           ~run:None))
 ;;
 
 let test_a_late_sweep_after_the_receipt_was_consumed_writes_nothing () =
@@ -664,7 +673,7 @@ let test_a_request_another_conversation_waits_for_is_refused () =
     let owned =
       submit_background_request ~sw config ~f:(fun ~request_id:_ _ ->
         Eio.Promise.await release;
-        Keeper_types_profile.tool_result_ok "done")
+        answer "done")
     in
     let task = start_waiting_task ~sw ~clock config ~request_ids:[ owned ] in
     let other = Keeper_execution_scope_id.direct_operation (operation_id "kmsg-other-chat") in
@@ -693,7 +702,7 @@ let test_a_request_another_conversation_waits_for_is_refused () =
     let free =
       submit_background_request ~sw config ~f:(fun ~request_id:_ _ ->
         Eio.Promise.await release;
-        Keeper_types_profile.tool_result_ok "done")
+        answer "done")
     in
     expect_completed "a request nobody waits for"
       (wait_call config ~execution_scope:other free);
@@ -701,7 +710,7 @@ let test_a_request_another_conversation_waits_for_is_refused () =
     Eio.Promise.resolve resolve_release ())
 ;;
 
-(* A request a worker may still own is not lost. The sweep reads the request
+(* The receipt of an open run is still to come. The sweep reads the request
    record, never a clock. *)
 let test_run_with_a_worker_is_left_waiting () =
   with_workspace (fun ~sw ~clock config ->
@@ -709,7 +718,7 @@ let test_run_with_a_worker_is_left_waiting () =
     let request_id =
       submit_background_request ~sw config ~f:(fun ~request_id:_ _ ->
         Eio.Promise.await release;
-        Keeper_types_profile.tool_result_ok "done")
+        answer "done")
     in
     let task = start_waiting_task ~sw ~clock config ~request_ids:[ request_id ] in
     get (Keeper_receipt_wait_sweep.settle_lost ~base_path:config.base_path ~keeper_name);
@@ -722,7 +731,7 @@ let test_run_with_a_worker_is_left_waiting () =
 (* A schedule is waited for under its receipt key. The sweep reads the row that
    holds the key, never a clock: a receipt wake that has not ended is left
    alone, and one that ended without its receipt, or that no row holds any more,
-   is settled like a run that left neither worker nor receipt. *)
+   gets an [unfinished] receipt. *)
 let actor kind id : Schedule_domain.actor = { id; kind; display_name = None }
 
 let receipt_key_of schedule_id = "schedule-receipt:resume:" ^ schedule_id
@@ -854,8 +863,8 @@ let () =
             test_a_failed_receipt_write_leaves_the_wait_pending
         ] )
     ; ( "lost run"
-      , [ test_case "a run without worker or receipt is settled" `Quick
-            test_run_without_worker_or_receipt_is_settled
+      , [ test_case "a closed run without a receipt is told again" `Quick
+            test_a_closed_run_without_a_receipt_is_told_again
         ; test_case "a run without a record is settled with unknown arguments" `Quick
             test_run_without_a_record_is_settled_with_unknown_arguments
         ; test_case "a run with a worker is left waiting" `Quick

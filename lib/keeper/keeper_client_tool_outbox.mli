@@ -208,8 +208,8 @@ module Summary : sig
     ; outcome : string option
       (** [response.outcome] when the response is an object holding a string
           under that key. A background run's receipt carries [completed],
-          [deferred], [failed] or [unfinished]; a vendor turn's receipt has
-          none. *)
+          [deferred], [failed], [not_started] or [unfinished]; a vendor turn's
+          receipt has none. *)
     }
 end
 

@@ -21,10 +21,6 @@ val pending_requests
     journal is read without the Owner. An unreadable journal is an [Error],
     not an empty list. *)
 
-val request_may_have_worker : Keeper_msg_async.entry -> bool
-(** Whether the request record is in a state where a worker may still write the
-    run's receipt. [false] for a request that has ended or been cut off. *)
-
 val arrived : base_path:string -> keeper_name:string -> (unit, string) result
 (** For every pending request whose receipt is in the outbox, tells the Owner,
     which moves the wait to arrived and starts a claim when it was the last one

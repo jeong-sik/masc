@@ -1347,7 +1347,7 @@ and the [subscription guide](guides/lane-subscriptions.md).
 
 | What you see | What it usually means |
 |---|---|
-| Background Execute returns `request_id` but no final result arrives | Find `execute background` and that request ID in the server log. Check the files or service the command could have changed before running it again. |
+| Background Execute returns `request_id` but no final result arrives | Find that request ID in the server log. A line that says `is still open` names what failed, and the server tries it again on each maintenance pass. Check the files or service the command could have changed before running it again. |
 | Keeper missing from the roster | Its TOML failed to load. Empty `instructions` and unknown keys both fail closed |
 | Mentions never reach a Keeper | A `mention_targets` entry that is one string containing separators |
 | Turns fail in bursts with the same reason code | A state of the service — limit, key, rate limit. Look at the accounts of that order on the **Models** screen |
@@ -1355,12 +1355,15 @@ and the [subscription guide](guides/lane-subscriptions.md).
 | A field shows `—`, loading, or failed instead of `0` in the TUI | The read has not settled or failed (`Observed.t` never fabricates `0`). Press `I` to check the Incidents drawer and `r` to refresh |
 | Everything looks stale after an edit | Two roots. Check `effective_base_path` and `effective_masc_root` in a signed-in `/health` |
 
-If `receipt not written` appears with `cannot verify the background run's Keeper`,
-the server could not verify the original Keeper's identity when it tried
-to save the receipt. Restoring access to the Keeper's metadata does not
-resend the original result.
-A conversation already waiting for it may receive `unfinished`. The command
-may still have changed files or a service.
+If `the receipt was not written` appears with `cannot verify the background
+run's Keeper`, the server could not verify the original Keeper's identity when it
+tried to save the receipt. The result is saved. The receipt arrives once the
+Keeper's metadata can be read again, and a conversation that waits for it waits
+until then.
+
+A receipt with `not_started` says that the server never ran the command. One
+with `unfinished` says that the server lost the run, so the command may have
+changed files or a service.
 
 `wake deferred` or `wake held by shutdown` means the server saved the result.
 It retries notification for unread receipts when intake is available again.

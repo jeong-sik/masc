@@ -56,8 +56,7 @@
   keeper_msg_async_state
   keeper_msg_async_locks
   keeper_msg_async_store
-  keeper_msg_async_recovery
-  keeper_msg_async_lifecycle
+  keeper_msg_async_settlement
   keeper_msg_async_submit
   keeper_msg_async_query
   keeper_memory_os_current_types

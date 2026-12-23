@@ -45,42 +45,16 @@ type AsyncRequest {
   requestId: String!
   keeperName: String!
   submittedBy: String!
-  status: AsyncRequestStatus!
+  status: AsyncRequestPhase!
   workerOwnership: AsyncWorkerOwnership!
   submittedAt: Float!
-  completedAt: Float
-  elapsedSec: Float
-}
-
-type AsyncRequestCancelled {
-  reason: String!
-  cancelledBy: String!
-}
-
-type AsyncRequestDone {
-  ok: Boolean!
-  body: String!
-  dataJson: String
-}
-
-type AsyncRequestInFlight {
-  phase: AsyncRequestPhase!
-}
-
-type AsyncRequestLost {
-  reason: String!
-}
-
-type AsyncRequestPersistenceFailed {
-  reason: String!
+  elapsedSec: Float!
 }
 
 enum AsyncRequestPhase {
   QUEUED
   RUNNING
 }
-
-union AsyncRequestStatus = AsyncRequestCancelled | AsyncRequestDone | AsyncRequestInFlight | AsyncRequestLost | AsyncRequestPersistenceFailed
 
 union AsyncRequestsObservation = AsyncRequestsReady | AsyncRequestsUnavailable
 

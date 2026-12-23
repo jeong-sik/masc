@@ -1,8 +1,7 @@
 open Result.Syntax
 open Keeper_msg_async_types
-open Keeper_msg_async_record
-open Keeper_msg_async_state
 open Keeper_msg_async_locks
+module Record = Keeper_msg_async_record
 
 let requests_dirname = "keeper_msg_requests"
 
@@ -46,10 +45,6 @@ let resolve_access_identity ~base_path ~caller =
   Ok (base_path, submitted_by)
 ;;
 
-let request_key ~base_path ~submitted_by ~request_id : Request_key.t =
-  { base_path; submitted_by; request_id }
-;;
-
 let max_request_id_len = 128
 
 let is_safe_request_id request_id =
@@ -72,312 +67,205 @@ let is_safe_request_id request_id =
     loop 0)
 ;;
 
-let record_path_in directory ~request_id =
-  if is_safe_request_id request_id
-  then Some (Filename.concat directory (request_id ^ ".json"))
-  else None
+let record_path directory ~request_id = Filename.concat directory (request_id ^ ".json")
+
+let safe_record_path directory ~request_id =
+  if is_safe_request_id request_id then Some (record_path directory ~request_id) else None
 ;;
 
 let active_record_path ~base_path ~request_id =
-  record_path_in (active_request_dir ~base_path) ~request_id
+  safe_record_path (active_request_dir ~base_path) ~request_id
 ;;
 
 let terminal_record_path ~base_path ~request_id =
-  record_path_in (terminal_request_dir ~base_path) ~request_id
+  safe_record_path (terminal_request_dir ~base_path) ~request_id
 ;;
 
-type record_file_load_result =
-  | Record_file_found of entry
-  | Record_file_absent
-  | Record_file_unreadable of string
+(* A record is written again when its command starts, and removed when its run
+   is settled. A read that meets one of the two is taken again. *)
+let read_record_file ~base_path path =
+  let read () = Fs_compat.load_owned_regular_file ~ownership_root:base_path path in
+  match read () with
+  | Error { Fs_compat.failure = Fs_compat.Filesystem_identity_changed _; close_failure = _ } ->
+    read ()
+  | ( Ok _
+    | Error
+        { failure =
+            ( Fs_compat.Ownership_boundary_rejected _
+            | Fs_compat.Path_is_not_regular_file _
+            | Fs_compat.Owned_path_owner_mismatch _
+            | Fs_compat.Owned_path_writable_by_others _
+            | Fs_compat.Owned_file_operation_failed _ )
+        ; close_failure = _
+        } ) as result -> result
+;;
 
-let load_record_file_at_path ~base_path ~request_id path =
-  let decoded =
-    match Fs_compat.load_owned_regular_file ~ownership_root:base_path path with
-    | Ok None -> None
-    | Error error ->
-      Some (Error (Fs_compat.owned_regular_file_read_error_to_string error))
+let load_record_file ~of_json ~directory ~base_path ~request_id =
+  let* path =
+    safe_record_path directory ~request_id
+    |> Option.to_result ~none:"the request id cannot be the name of a record"
+  in
+  let loaded =
+    match read_record_file ~base_path path with
+    | Ok None -> Ok None
+    | Error error -> Error (Fs_compat.owned_regular_file_read_error_to_string error)
     | Ok (Some content) ->
-      Some
-        (try
-           content
-           |> Yojson.Safe.from_string
-           |> entry_of_record_json ~base_path ~request_id
-         with
-         | Eio.Cancel.Cancelled _ as exn -> raise exn
-         | exn -> Error (Printexc.to_string exn))
+      (match Yojson.Safe.from_string content with
+       | exception Yojson.Json_error detail -> Error detail
+       | json -> of_json ~base_path ~request_id json |> Result.map Option.some)
   in
-  match decoded with
-  | None -> Record_file_absent
-  | Some (Ok entry) -> Record_file_found entry
-  | Some (Error reason) ->
-    Log.Keeper.warn
-      "keeper_msg_async: load failed request_id=%s path=%s error=%s"
-      request_id
-      path
-      reason;
-    Record_file_unreadable reason
+  Result.iter_error
+    (fun reason ->
+       Log.Keeper.warn
+         "keeper_msg_async: load failed request_id=%s path=%s error=%s"
+         request_id
+         path
+         reason)
+    loaded;
+  loaded
 ;;
 
-let load_record_at_path ~base_path ~request_id path =
-  match load_record_file_at_path ~base_path ~request_id path with
-  | Record_file_found entry -> Found entry
-  | Record_file_absent -> Absent
-  | Record_file_unreadable reason -> Unreadable reason
+let load_opened ~base_path ~request_id =
+  load_record_file
+    ~of_json:Record.opened_of_json
+    ~directory:(active_request_dir ~base_path)
+    ~base_path
+    ~request_id
 ;;
 
-type record_location =
-  | Active_location
-  | Terminal_location
-
-type located_load_result =
-  | Located of entry * record_location
-  | Located_absent
-  | Located_unreadable of string
-  | Located_rejected of access_rejection
-
-let observe_namespace_degradation ~operation (entry : entry) detail =
-  Otel_metric_store.inc_counter
-    Keeper_metrics.(to_string FsFailures)
-    ~labels:[ "subsystem", "keeper_msg_async"; "operation", operation ]
-    ();
-  Log.Keeper.warn
-    "keeper_msg_async: namespace durability degraded operation=%s request_id=%s path_identity=%s detail=%s"
-    operation
-    entry.request_id
-    entry.base_path
-    detail
+let load_ended ~base_path ~request_id =
+  load_record_file
+    ~of_json:Record.ended_of_json
+    ~directory:(terminal_request_dir ~base_path)
+    ~base_path
+    ~request_id
 ;;
 
-let remove_duplicate_source_unlocked ~ops ~(entry : entry) path =
-  let result =
-    ops.remove_file_durable ~ownership_root:entry.base_path path
-  in
-  let removed =
-    match result with
-    | Ok () -> true
-    | Error error ->
-      observe_namespace_degradation
-        ~operation:"terminal_source_cleanup"
-        entry
-        (Printf.sprintf
-           "removed=%b %s"
-           error.removed
-           (Keeper_fs.durable_remove_error_to_string error));
-      error.removed
-  in
-  if removed then Keeper_msg_async_broadcast.requests_changed ~keeper_name:entry.keeper_name;
-  removed
-;;
-
-type persist_integrity_error =
-  | Unsafe_request_id
-  | Invalid_keeper_name of string
-  | Terminal_partition_nonterminal
-  | Terminal_conflict
-  | Terminal_unreadable of string
-  | Terminal_access_rejected of access_rejection
-
-type write_failure =
-  | Not_published of Keeper_fs.durable_write_error
-  | Published_uncertain of Keeper_fs.durable_write_error
-
-type persist_error =
-  | Write_failed of write_failure
-  | Integrity_failed of persist_integrity_error
-
-let persist_integrity_error_to_string = function
-  | Unsafe_request_id -> "request_id is unsafe for persistence"
-  | Invalid_keeper_name reason -> reason
-  | Terminal_partition_nonterminal ->
-    "terminal partition contains a non-terminal request record"
-  | Terminal_conflict ->
-    "terminal request record conflicts with the transition candidate"
-  | Terminal_unreadable reason ->
-    Printf.sprintf "terminal request record is unreadable: %s" reason
-  | Terminal_access_rejected rejection ->
-    access_rejection_to_json rejection |> Yojson.Safe.to_string
-;;
-
-let persist_error_to_string = function
-  | Write_failed (Not_published error | Published_uncertain error) ->
-    Keeper_fs.durable_write_error_to_string error
-  | Integrity_failed error -> persist_integrity_error_to_string error
-;;
-
-let persist_error_published = function
-  | Write_failed (Not_published _) -> false
-  | Write_failed (Published_uncertain _) -> true
-  | Integrity_failed _ -> false
-;;
-
-let save_entry_durable ~ops path (entry : entry) =
-  let temp_dir = atomic_staging_dir ~base_path:entry.base_path in
-  let saved =
-    ops.save_json_durable
-      ~ownership_root:entry.base_path
-      ~temp_dir
-      path
-      (entry_record_to_json entry)
-    |> Result.map_error (fun error ->
-      Write_failed
-        (if error.Keeper_fs.renamed
-         then Published_uncertain error
-         else Not_published error))
-  in
-  (* A write whose rename may have landed can be read, so it is announced as a
-     write that landed. *)
-  (match saved with
-   | Ok () | Error (Write_failed (Published_uncertain _)) ->
-     Keeper_msg_async_broadcast.requests_changed ~keeper_name:entry.keeper_name
-   | Error (Write_failed (Not_published _) | Integrity_failed _) -> ());
-  saved
-;;
-
-let persist_terminal_from_source ~ops ~(entry : entry) ~source_path =
-  match terminal_record_path ~base_path:entry.base_path ~request_id:entry.request_id with
-  | None -> Error (Integrity_failed Unsafe_request_id)
-  | Some terminal_path ->
-    if String.equal source_path terminal_path
-    then save_entry_durable ~ops source_path entry
-    else (
-      match
-        load_record_at_path
-          ~base_path:entry.base_path
-          ~request_id:entry.request_id
-          terminal_path
-      with
-      | Found terminal_entry when not (is_terminal_status terminal_entry.status) ->
-        Error (Integrity_failed Terminal_partition_nonterminal)
-      | Found terminal_entry ->
-        if same_entry_record terminal_entry entry
-        then (
-          (* See lossless namespace protocol: observed cleanup failure is retried. *)
-          ignore (remove_duplicate_source_unlocked ~ops ~entry source_path : bool);
-          Ok ())
-        else
-          Error (Integrity_failed Terminal_conflict)
-      | Unreadable reason ->
-        Error (Integrity_failed (Terminal_unreadable reason))
-      | Absent ->
-        (* Lossless namespace protocol: first durably publish the terminal
-           destination, then durably remove the active source. A crash
-           before destination commit leaves the source authoritative; a crash
-           after destination commit may leave both names, and exact lookup gives
-           terminal precedence. Never rename the sole source across directories:
-           partial parent-directory fsync can otherwise lose both names. *)
-        let* () = save_entry_durable ~ops terminal_path entry in
-        (* See lossless namespace protocol: observed cleanup failure is retried. *)
-        ignore (remove_duplicate_source_unlocked ~ops ~entry source_path : bool);
-        Ok ()
-      | Rejected rejection ->
-        Error (Integrity_failed (Terminal_access_rejected rejection))
-    )
-;;
-
-let persist_entry_unlocked ~ops ?source_path (entry : entry) =
-  match active_record_path ~base_path:entry.base_path ~request_id:entry.request_id with
-  | None -> Error (Integrity_failed Unsafe_request_id)
-  | Some active_path ->
-    if is_terminal_status entry.status
-    then (
-      let source_path =
-        match source_path with
-        | Some source_path -> source_path
-        | None -> active_path
-      in
-      persist_terminal_from_source
-        ~ops
-        ~entry
-        ~source_path)
-    else save_entry_durable ~ops active_path entry
-;;
-
-let with_entry_persistence_transaction (entry : entry) f =
-  match Keeper_id.Keeper_name.of_string entry.keeper_name with
-  | Error reason -> Error (Integrity_failed (Invalid_keeper_name reason))
-  | Ok keeper_name ->
-    with_keeper_persistence_lock
-      ~base_path:entry.base_path
-      ~keeper_name
-      f
-;;
-
-let persist_entry ~ops ?source_path (entry : entry) =
-  with_entry_persistence_transaction entry (fun () ->
-    persist_entry_unlocked ~ops ?source_path entry)
-;;
-
-let load_record_canonical_located ~base_path ~request_id : located_load_result =
-  match
-    terminal_record_path ~base_path ~request_id,
-    active_record_path ~base_path ~request_id
-  with
-  | None, _ | _, None -> Located_rejected Invalid_request_id
-  | Some terminal_path, Some active_path ->
-    (match load_record_at_path ~base_path ~request_id terminal_path with
-     | Found terminal_entry when not (is_terminal_status terminal_entry.status) ->
-       Located_unreadable
-         "terminal partition contains a non-terminal request record"
-     | Found terminal_entry ->
-       (match load_record_at_path ~base_path ~request_id active_path with
-        | Found active_entry when not (same_request_identity active_entry terminal_entry) ->
-          Located_unreadable
-            "conflicting request identities coexist across persistence partitions"
-        | Found active_entry
-          when is_terminal_status active_entry.status
-               && entry_record_to_json active_entry
-                  <> entry_record_to_json terminal_entry ->
-          Located_unreadable
-            "conflicting terminal request records coexist across persistence partitions"
-        | Found _ | Absent -> Located (terminal_entry, Terminal_location)
-        | Unreadable reason ->
-          Located_unreadable
-            (Printf.sprintf
-               "terminal request record coexists with an unreadable active record: %s"
-               reason)
-        | Rejected rejection -> Located_rejected rejection)
-     | Unreadable reason -> Located_unreadable reason
-     | Rejected rejection -> Located_rejected rejection
-     | Absent ->
-       (match load_record_at_path ~base_path ~request_id active_path with
-      | Found entry -> Located (entry, Active_location)
-      | Unreadable reason -> Located_unreadable reason
-      | Rejected rejection -> Located_rejected rejection
-      | Absent -> Located_absent))
-;;
-
-let load_record_canonical ~base_path ~request_id : load_result =
-  match load_record_canonical_located ~base_path ~request_id with
-  | Located (entry, _) -> Found entry
-  | Located_absent -> Absent
-  | Located_unreadable reason -> Unreadable reason
-  | Located_rejected rejection -> Rejected rejection
+(* The end record is saved before the open one is removed. In this order a
+   reader that finds no open record finds the end of a run that had one. *)
+let load_request ~base_path ~request_id =
+  let* opened = load_opened ~base_path ~request_id in
+  match opened with
+  | Some opened -> Ok (Some (Open opened))
+  | None ->
+    load_ended ~base_path ~request_id
+    |> Result.map (Option.map (fun ended -> Closed ended))
 ;;
 
 let load_record ~base_path ~request_id : load_result =
   match canonical_base_path base_path with
   | Error rejection -> Rejected rejection
-  | Ok base_path -> load_record_canonical ~base_path ~request_id
+  | Ok base_path ->
+    (match load_request ~base_path ~request_id with
+     | Ok (Some request) -> Found request
+     | Ok None -> Absent
+     | Error reason -> Unreadable reason)
 ;;
 
-let observe_persist_error ~operation (entry : entry) = function
-  | Ok () -> Ok ()
-  | Error error ->
-    Otel_metric_store.inc_counter
-      Keeper_metrics.(to_string FsFailures)
-      ~labels:[ "subsystem", "keeper_msg_async"; "operation", operation ]
-      ();
-    let published = persist_error_published error in
-    let reason = persist_error_to_string error in
-    Log.Keeper.error
-      "keeper_msg_async: %s persist failed request_id=%s path_identity=%s published=%b error=%s"
-      operation
-      entry.request_id
-      entry.base_path
-      published
-      reason;
-    Error error
+let note_failure ~operation (record : _ record) detail =
+  Otel_metric_store.inc_counter
+    Keeper_metrics.(to_string FsFailures)
+    ~labels:[ "subsystem", "keeper_msg_async"; "operation", operation ]
+    ();
+  Log.Keeper.error
+    ~keeper_name:(Keeper_id.Keeper_name.to_string record.keeper_name)
+    "keeper_msg_async: %s failed request_id=%s path_identity=%s error=%s"
+    operation
+    record.request_id
+    record.base_path
+    detail
+;;
+
+let open_runs_changed (record : opened record) =
+  Keeper_msg_async_broadcast.requests_changed
+    ~keeper_name:(Keeper_id.Keeper_name.to_string record.keeper_name)
+;;
+
+let in_persistence_lane ?wait_budget (record : _ record) f =
+  with_keeper_persistence_lock
+    ?wait_budget
+    ~base_path:record.base_path
+    ~keeper_name:record.keeper_name
+    f
+;;
+
+let save_record ~ops ~operation ~directory (record : _ record) json =
+  let saved =
+    ops.save_json_durable
+      ~ownership_root:record.base_path
+      ~temp_dir:(atomic_staging_dir ~base_path:record.base_path)
+      (record_path directory ~request_id:record.request_id)
+      json
+  in
+  Result.iter_error
+    (fun error ->
+       note_failure
+         ~operation
+         record
+         (Printf.sprintf
+            "published=%b %s"
+            error.Keeper_fs.renamed
+            (Keeper_fs.durable_write_error_to_string error)))
+    saved;
+  saved
+;;
+
+let save_opened ~ops ?wait_budget (record : opened record) =
+  in_persistence_lane ?wait_budget record (fun () ->
+    let saved =
+      save_record
+        ~ops
+        ~operation:"save_open_record"
+        ~directory:(active_request_dir ~base_path:record.base_path)
+        record
+        (Record.opened_to_json record)
+    in
+    (* A write whose rename may have landed can be read, so it is announced as
+       a write that landed. *)
+    (match saved with
+     | Ok () | Error { Keeper_fs.renamed = true; _ } -> open_runs_changed record
+     | Error { Keeper_fs.renamed = false; _ } -> ());
+    Result.map_error Keeper_fs.durable_write_error_to_string saved)
+;;
+
+let save_ended ~ops (record : ended record) =
+  in_persistence_lane record (fun () ->
+    save_record
+      ~ops
+      ~operation:"save_end_record"
+      ~directory:(terminal_request_dir ~base_path:record.base_path)
+      record
+      (Record.ended_to_json record)
+    |> Result.map_error Keeper_fs.durable_write_error_to_string)
+;;
+
+(* A removal that a power loss can take back is a removal: the open record that
+   comes back is settled with the end that was saved before it. *)
+let remove_opened ~ops ?wait_budget (record : opened record) =
+  in_persistence_lane ?wait_budget record (fun () ->
+    let removed =
+      ops.remove_file_durable
+        ~ownership_root:record.base_path
+        (record_path
+           (active_request_dir ~base_path:record.base_path)
+           ~request_id:record.request_id)
+    in
+    Result.iter_error
+      (fun error ->
+         note_failure
+           ~operation:"remove_open_record"
+           record
+           (Printf.sprintf
+              "removed=%b %s"
+              error.Keeper_fs.removed
+              (Keeper_fs.durable_remove_error_to_string error)))
+      removed;
+    match removed with
+    | Ok () | Error { Keeper_fs.removed = true; _ } ->
+      open_runs_changed record;
+      Ok ()
+    | Error ({ Keeper_fs.removed = false; _ } as error) ->
+      Error (Keeper_fs.durable_remove_error_to_string error))
 ;;
 
 let request_id_of_record_filename name =
@@ -387,75 +275,35 @@ let request_id_of_record_filename name =
   else None
 ;;
 
-let active_inventory_record_error ?request_id ~path kind =
-  { path; request_id; kind }
-;;
-
 let read_active_inventory_record ~base_path ~dir name =
   let path = Filename.concat dir name in
+  let record_error ?request_id kind =
+    Error ({ path; request_id; kind } : active_inventory_record_error)
+  in
   match request_id_of_record_filename name with
-  | None ->
-    Error (active_inventory_record_error ~path Invalid_record_name)
+  | None -> record_error Invalid_record_name
   | Some request_id when not (is_safe_request_id request_id) ->
-    Error
-      (active_inventory_record_error
-         ~request_id
-         ~path
-         Invalid_record_name)
+    record_error ~request_id Invalid_record_name
   | Some request_id ->
-    (try
-       match Unix.lstat path with
-       | { Unix.st_kind = Unix.S_REG; _ } ->
-         (match load_record_file_at_path ~base_path ~request_id path with
-          | Record_file_found
-              ({ status = (Queued | Running); _ } as entry) ->
-            Ok entry
-          | Record_file_found
-              ({ status = (Lost _ | Cancelled _ | Persistence_failed _ | Done _); _ }
-               as entry) ->
-            Error
-              (active_inventory_record_error
-                 ~request_id
-                 ~path
-                 (Record_terminal_status entry.status))
-          | Record_file_absent ->
-            Error
-              (active_inventory_record_error
-                 ~request_id
-                 ~path
-                 Record_missing)
-          | Record_file_unreadable reason ->
-            Error
-              (active_inventory_record_error
-                 ~request_id
-                 ~path
-                 (Record_unreadable reason)))
-       | { Unix.st_kind =
-             (Unix.(S_DIR | S_CHR | S_BLK | S_LNK | S_FIFO | S_SOCK) as st_kind)
-         ; _
-         } ->
-         Error
-           (active_inventory_record_error
-              ~request_id
-              ~path
-              (Record_not_regular st_kind))
-     with
-     | Eio.Cancel.Cancelled _ as exn -> raise exn
-     | Unix.Unix_error (Unix.ENOENT, _, _) ->
-       Error
-         (active_inventory_record_error
-            ~request_id
-            ~path
-            Record_missing)
-     | exn ->
-       Error
-         (active_inventory_record_error
-            ~request_id
-            ~path
-            (Record_inspection_failed { reason = Printexc.to_string exn })))
+    (match Unix.lstat path with
+     | { Unix.st_kind = Unix.S_REG; _ } ->
+       (match load_opened ~base_path ~request_id with
+        | Ok (Some opened) -> Ok opened
+        | Ok None -> record_error ~request_id Record_missing
+        | Error reason -> record_error ~request_id (Record_unreadable reason))
+     | { Unix.st_kind =
+           (Unix.(S_DIR | S_CHR | S_BLK | S_LNK | S_FIFO | S_SOCK) as st_kind)
+       ; _
+       } -> record_error ~request_id (Record_not_regular st_kind)
+     | exception Unix.Unix_error (Unix.ENOENT, _, _) ->
+       record_error ~request_id Record_missing
+     | exception Unix.Unix_error (error, _, _) ->
+       record_error
+         ~request_id
+         (Record_inspection_failed { reason = Unix.error_message error }))
 ;;
 
-let compare_active_inventory_entry left right =
+let compare_active_inventory_entry (left : _ record) (right : _ record) =
   let by_submitted_at = Float.compare left.submitted_at right.submitted_at in
   if by_submitted_at <> 0
   then by_submitted_at
@@ -502,21 +350,4 @@ let read_durable_active_inventory ~base_path =
           Error
             (Inventory_directory_read_failed
                { path = dir; reason = Printexc.to_string exn })))
-;;
-
-let rollback_rejected_record_file_unlocked ~ops ~ownership_root ~keeper_name path =
-  let result = ops.remove_file_durable ~ownership_root path in
-  (match result with
-   | Ok () -> Keeper_msg_async_broadcast.requests_changed ~keeper_name
-   | Error error ->
-     if error.removed then Keeper_msg_async_broadcast.requests_changed ~keeper_name);
-  match result with
-  | Ok () -> Ok ()
-  | Error error ->
-    Log.Keeper.error
-      "keeper_msg_async: rejected-record rollback failed path=%s removed=%b error=%s"
-      path
-      error.removed
-      (Keeper_fs.durable_remove_error_to_string error);
-    Error error
 ;;

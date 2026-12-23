@@ -13,7 +13,6 @@ type request_ops =
       -> string
       -> (unit, Keeper_fs.durable_remove_error) result
   ; generate_request_id : unit -> string
-  ; before_integrity_projection : unit -> unit
   }
 
 let production_request_ops =
@@ -29,45 +28,7 @@ let production_request_ops =
          Keeper_fs.remove_file_durable ~ownership_root path)
   ; generate_request_id =
       (fun () -> Random_id.prefixed ~prefix:"kmsg-" ~bytes:16)
-  ; before_integrity_projection = (fun () -> ())
   }
-
-let with_store_transition_lock ~base_path ~request_id f =
-  let key : Store_transition_key.t = { base_path; request_id } in
-  let lock =
-    Eio.Mutex.use_rw ~protect:true mu (fun () ->
-      match Store_transition_table.find_opt store_transition_locks key with
-      | Some lock ->
-        lock.users <- lock.users + 1;
-        lock
-      | None ->
-        let lock = { mutex = Eio.Mutex.create (); users = 1 } in
-        Store_transition_table.add store_transition_locks key lock;
-        lock)
-  in
-  (* fun-protect-finally-ok: the user-count decrement runs under
-     [Eio.Cancel.protect], so it completes even when [f] raised because this
-     fiber is being cancelled. [Eio.Mutex.use_rw ~protect:true] is not enough on
-     its own: Eio documents [protect] as covering the critical section, not the
-     wait for the lock, so a contended [mu] would abort the cleanup and leave
-     [lock.users] above zero — the entry keyed by request id would then never be
-     removed from [store_transition_locks]. [with_keeper_lane_lock] below already
-     protects its cleanup the same way. *)
-  Fun.protect
-    ~finally:(fun () ->
-      Eio.Cancel.protect (fun () ->
-        Eio.Mutex.use_rw ~protect:true mu (fun () ->
-          lock.users <- lock.users - 1;
-          if lock.users = 0
-          then
-            match Store_transition_table.find_opt store_transition_locks key with
-            | Some current when current == lock ->
-              Store_transition_table.remove store_transition_locks key
-            | Some _ | None -> ())))
-    (fun () ->
-       Eio.Mutex.lock lock.mutex;
-       Fun.protect ~finally:(fun () -> Eio.Mutex.unlock lock.mutex) f)
-;;
 
 type lane_observation =
   | Unobserved_lane
@@ -217,15 +178,24 @@ let with_lane_gate ~on_wait ~wait_budget ~lane_label (gate : lane_gate) f =
         | Some clock ->
           if budget_sec <= 0.0 then false
           else (
+            (* The gate can be granted in the scheduler pass in which the budget
+               ends or the caller is cancelled. The race then answers with the
+               other event although the wait returned, so [holds] says whether
+               this caller has the gate, whatever the race answers. *)
+            let holds = ref false in
             match
               Eio.Time.Timeout.run
                 (Eio.Time.Timeout.seconds clock budget_sec)
                 (fun () ->
                    acquire_gate ~on_wait gate;
+                   holds := true;
                    Ok ())
             with
-            | Ok () -> true
-            | Error `Timeout -> false))
+            | Ok () | Error `Timeout -> !holds
+            | exception exn ->
+              let backtrace = Printexc.get_raw_backtrace () in
+              if !holds then release_gate gate;
+              Printexc.raise_with_backtrace exn backtrace))
   in
   if not acquired then raise (Lane_admission_timeout lane_label);
   (* A started durable systhread cannot be cancelled. Keep the lane held until

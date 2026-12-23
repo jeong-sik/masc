@@ -83,6 +83,7 @@ the product.
 | [`turn_fsm`](turn_fsm/) | `lib/turn_fsm/turn_fsm.ml` |
 | [`agent_lifecycle`](agent_lifecycle/) | [Agent Core lifecycle](#agent-core-lifecycle) through `Agent_lifecycle`, `Agent_invocation`, `Agent_input_checkpoint`, `Agent_checkpoint_sink` and the turn pipeline, durable replay in `Execution_prompt` |
 | [`receipt_wait_state`](receipt_wait_state/) | `lib/keeper_chat_operations/keeper_receipt_wait_state.ml` |
+| [`background_run`](background_run/) | A command that goes on after its turn, and the one receipt it owes. The end of a run is saved, then its receipt is written, then its open record is removed. All receipts of a run say the same end, through failed writes, stops of the server and power losses, and one that says the command never started is true. A run whose worker is gone is told once one pass gets through. Extracted to `lib/keeper/background_run_laws.{ml,mli}`; [`keeper_msg_async_settlement.ml`](../lib/keeper/keeper_msg_async_settlement.ml) takes the end of every run from `end_to_settle`. |
 | [`keeper_state_machine`](keeper_state_machine/) | `lib/keeper_registry/keeper_state_machine.ml`, `lib/keeper/keeper_unified_turn_phase_plan.ml`, `lib/server/server_dashboard_http_composite_claims.ml` |
 | [`turn_log`](turn_log/) | `lib/keeper/keeper_turn_log_writer.ml` |
 | [`turn_phase`](turn_phase/) | `lib/keeper_registry/keeper_registry_types_turn_phase.ml`, `keeper_registry_types_decision.ml` |

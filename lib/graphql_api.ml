@@ -7218,9 +7218,9 @@ let late_approval_as_unavailable =
 (* ------------------------------------------------------------------------- *)
 (* Async request inventory                                                    *)
 (*                                                                           *)
-(* The requests this workspace has accepted and not yet settled, read from   *)
-(* the durable active partition. A row says whether this process holds the  *)
-(* worker; a disk record nobody holds is shown as such, never as running.    *)
+(* The background runs whose receipt is still to come, read from the durable  *)
+(* active partition. A row says whether this process holds the run; a disk    *)
+(* record nobody holds is shown as such.                                      *)
 (* ------------------------------------------------------------------------- *)
 
 type async_worker_ownership = Keeper_msg_async.worker_ownership =
@@ -7239,14 +7239,14 @@ let async_worker_ownership_typ =
          (fun v -> Schema.enum_value (async_worker_ownership_name v) ~value:v)
          all_of_async_worker_ownership)
 
-type async_request_phase =
-  | Arp_queued
-  | Arp_running
+type async_request_phase = Keeper_msg_async.opened =
+  | Queued
+  | Running
 [@@deriving enumerate]
 
 let async_request_phase_name = function
-  | Arp_queued -> "QUEUED"
-  | Arp_running -> "RUNNING"
+  | Queued -> "QUEUED"
+  | Running -> "RUNNING"
 
 let async_request_phase_typ =
   Schema.enum "AsyncRequestPhase"
@@ -7293,105 +7293,8 @@ let async_inventory_failure_of = function
   | Inventory_directory_read_failed { reason; _ } ->
       (Aif_directory_read_failed, Some reason)
 
-let async_request_in_flight_typ =
-  Schema.obj "AsyncRequestInFlight"
-    ~fields:
-      [ Schema.field "phase"
-          ~typ:(Schema.non_null async_request_phase_typ)
-          ~args:Arg.[]
-          ~resolve:(fun _ (phase : async_request_phase) -> phase)
-      ]
-
-let async_request_lost_typ =
-  Schema.obj "AsyncRequestLost"
-    ~fields:
-      [ Schema.field "reason"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (reason : string) -> reason)
-      ]
-
-let async_request_cancelled_typ =
-  Schema.obj "AsyncRequestCancelled"
-    ~fields:
-      [ Schema.field "reason"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ ((reason, _) : string * string) -> reason)
-      ; Schema.field "cancelledBy"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ ((_, cancelled_by) : string * string) -> cancelled_by)
-      ]
-
-let async_request_persistence_failed_typ =
-  Schema.obj "AsyncRequestPersistenceFailed"
-    ~fields:
-      [ Schema.field "reason"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (reason : string) -> reason)
-      ]
-
-(* The result a finished worker handed back. [data] is the worker's own
-   structured answer, whose shape belongs to the tool that ran, so it travels
-   as JSON text. *)
-type async_request_done = {
-  ard_ok : bool;
-  ard_body : string;
-  ard_data : Yojson.Safe.t option;
-}
-
-let async_request_done_typ =
-  Schema.obj "AsyncRequestDone"
-    ~fields:
-      [ Schema.field "ok"
-          ~typ:(Schema.non_null Schema.bool)
-          ~args:Arg.[]
-          ~resolve:(fun _ (d : async_request_done) -> d.ard_ok)
-      ; Schema.field "body"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (d : async_request_done) -> d.ard_body)
-      ; Schema.field "dataJson"
-          ~typ:Schema.string
-          ~args:Arg.[]
-          ~resolve:(fun _ (d : async_request_done) ->
-            Option.map Yojson.Safe.to_string d.ard_data)
-      ]
-
-let async_request_status_typ :
-    (ctx, [ `AsyncRequestStatus ]) Schema.abstract_typ =
-  Schema.union "AsyncRequestStatus"
-
-let async_status_as_in_flight =
-  Schema.add_type async_request_status_typ async_request_in_flight_typ
-
-let async_status_as_lost =
-  Schema.add_type async_request_status_typ async_request_lost_typ
-
-let async_status_as_cancelled =
-  Schema.add_type async_request_status_typ async_request_cancelled_typ
-
-let async_status_as_persistence_failed =
-  Schema.add_type async_request_status_typ async_request_persistence_failed_typ
-
-let async_status_as_done =
-  Schema.add_type async_request_status_typ async_request_done_typ
-
-let wrap_async_request_status (status : Keeper_msg_async.request_status) =
-  match status with
-  | Queued -> async_status_as_in_flight Arp_queued
-  | Running -> async_status_as_in_flight Arp_running
-  | Lost { reason } -> async_status_as_lost reason
-  | Cancelled { reason; cancelled_by } ->
-      async_status_as_cancelled (reason, cancelled_by)
-  | Persistence_failed { reason; _ } -> async_status_as_persistence_failed reason
-  | Done { ok; body; data } ->
-      async_status_as_done { ard_ok = ok; ard_body = body; ard_data = data }
-
 type async_request_row = {
-  ar_entry : Keeper_msg_async.entry;
+  ar_entry : Keeper_msg_async.opened Keeper_msg_async.record;
   ar_ownership : async_worker_ownership;
   ar_now : float;
 }
@@ -7406,16 +7309,16 @@ let async_request_typ =
       ; Schema.field "keeperName"
           ~typ:(Schema.non_null Schema.string)
           ~args:Arg.[]
-          ~resolve:(fun _ (r : async_request_row) -> r.ar_entry.keeper_name)
+          ~resolve:(fun _ (r : async_request_row) ->
+            Keeper_id.Keeper_name.to_string r.ar_entry.keeper_name)
       ; Schema.field "submittedBy"
           ~typ:(Schema.non_null Schema.string)
           ~args:Arg.[]
           ~resolve:(fun _ (r : async_request_row) -> r.ar_entry.submitted_by)
       ; Schema.field "status"
-          ~typ:(Schema.non_null async_request_status_typ)
+          ~typ:(Schema.non_null async_request_phase_typ)
           ~args:Arg.[]
-          ~resolve:(fun _ (r : async_request_row) ->
-            wrap_async_request_status r.ar_entry.status)
+          ~resolve:(fun _ (r : async_request_row) -> r.ar_entry.state)
       ; Schema.field "workerOwnership"
           ~typ:(Schema.non_null async_worker_ownership_typ)
           ~args:Arg.[]
@@ -7424,17 +7327,11 @@ let async_request_typ =
           ~typ:(Schema.non_null Schema.float)
           ~args:Arg.[]
           ~resolve:(fun _ (r : async_request_row) -> r.ar_entry.submitted_at)
-      ; Schema.field "completedAt"
-          ~typ:Schema.float
-          ~args:Arg.[]
-          ~resolve:(fun _ (r : async_request_row) -> r.ar_entry.completed_at)
       ; Schema.field "elapsedSec"
-          ~typ:Schema.float
+          ~typ:(Schema.non_null Schema.float)
           ~args:Arg.[]
           ~resolve:(fun _ (r : async_request_row) ->
-            match r.ar_entry.completed_at with
-            | Some _ -> None
-            | None -> Some (r.ar_now -. r.ar_entry.submitted_at))
+            r.ar_now -. r.ar_entry.submitted_at)
       ]
 
 type async_requests_ready = {
@@ -16061,7 +15958,7 @@ let execution =
                    Ok (async_observation_as_unavailable
                          (async_inventory_failure_of failure))
                | Ok (inventory : Keeper_msg_async.durable_active_inventory) ->
-                   (* Ownership reads the pending table under an Eio mutex, so
+                   (* Ownership reads the rows of this process under an Eio mutex, so
                       it runs here on the request fiber, not on the I/O pool. *)
                    let ownership_of =
                      Keeper_msg_async.worker_ownership_resolver ~base_path

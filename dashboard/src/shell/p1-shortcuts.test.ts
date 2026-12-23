@@ -404,8 +404,8 @@ describe('P1 Dashboard shortcut & modal layering regressions', () => {
     expect(getAccessibleText(search)).toContain('/')
 
     const trunksText = getAccessibleText(trunks)
-    expect(trunksText).toContain('1 – 5')
-    expect(trunksText).not.toContain('1 + – + 5')
+    expect(trunksText).toContain('1 – 6')
+    expect(trunksText).not.toContain('1 + – + 6')
   })
 
   it('keeps ShortcutHelpModal as sole modal on Cmd/Ctrl+K in App and restores focus on Escape', async () => {

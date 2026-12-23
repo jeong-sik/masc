@@ -81,7 +81,8 @@ and words =
 val opens : t -> opening -> seed:int -> at:float -> (ready, [> error ]) result
 (** [seed]: what the dice of the campaign come from. It has to be drawn, and
     not worked out from the call: who plays knows the words that opened the
-    campaign, and would know every roll beforehand. *)
+    campaign, and would know every roll beforehand. It has to be long too:
+    the scores and the dice that come from it are shown. *)
 
 val declares : t -> seat:string -> ?round:int -> choice:int -> intent:string -> at:float -> unit -> (ready, [> error ]) result
 val closes : t -> ?round:int -> at:float -> unit -> (ready, [> error ]) result

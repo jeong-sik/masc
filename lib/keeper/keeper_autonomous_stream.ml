@@ -59,8 +59,9 @@ let create ~sw ~base_path ~keeper_name ~turn_ref = Eio.Cancel.protect (fun () ->
     | Ok first_seq ->
       let public (published : Events.published) =
         { published with event =
-            Events.public_content
-              ~redact_text:(Keeper_secret_redaction.redact_text redaction) published.event } in
+            Events.mask_approval_values redaction published.event
+            |> Events.public_content
+                 ~redact_text:(Keeper_secret_redaction.redact_text redaction) } in
       let record batch =
         Journal.append_batch journal (List.map public batch);
         (* Only the reader following this turn's journal hears the append; no

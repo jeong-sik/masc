@@ -551,11 +551,10 @@ let redact_text_mapped_with_lookbehind ~prev_ended_word t text =
 
 let redact_text t text = Secret_patterns.render_pieces (redact_text_mapped t text)
 
-(* The exact values first, on the text as it came: [Approval_text_mask] reads it in
-   parts, and a value that crosses two of them would match in neither. *)
+let redact_values t text = Secret_patterns.render_pieces (redact_exact_pieces t text)
+
 let redact_approval_text t text =
-  Secret_patterns.render_pieces (redact_exact_pieces t text)
-  |> Approval_text_mask.redact ~redact_text:Secret_patterns.redact_text
+  redact_values t text |> Approval_text_mask.redact ~redact_text:Secret_patterns.redact_text
 
 let stream_overlap_bytes redaction =
   max structural_pattern_overlap_bytes (max 0 (redaction.max_exact_value_len - 1))
@@ -1037,6 +1036,7 @@ and owned_token_char state emitted owned char =
   | Secret_patterns.Sk_token_body
   | Secret_patterns.Stripe_token_body
   | Secret_patterns.Dotted_token_body
+  | Secret_patterns.Bearer_token_body
   | Secret_patterns.Header_value ->
       if continues then absorb_into_owned_mask state emitted ~source_length:1
       else (
@@ -1077,16 +1077,19 @@ and own_token_at_window_start state emitted pending stop =
         | ( ( Secret_patterns.Sk_token_body
             | Secret_patterns.Stripe_token_body
             | Secret_patterns.Dotted_token_body
+            | Secret_patterns.Bearer_token_body
             | Secret_patterns.Header_value )
           , Secret_patterns.Masked { source; _ } :: _ )
           when source.past_byte = stop -> redacted
         | ( ( Secret_patterns.Sk_token_body
             | Secret_patterns.Stripe_token_body
             | Secret_patterns.Dotted_token_body
+            | Secret_patterns.Bearer_token_body
             | Secret_patterns.Header_value
             | Secret_patterns.Url_userinfo )
           , ([] | (Secret_patterns.Copied _ | Secret_patterns.Masked _) :: _) ) ->
-            (* A URL credential has no match until its [@]; mask the window. *)
+            (* A URL credential has no match until its [@], and a bearer
+               token none until its first digit; mask the window. *)
             [ Secret_patterns.Masked
                 { source = { first_byte = 0; past_byte = stop }; replacement = "[REDACTED]" }
             ]
@@ -1099,6 +1102,7 @@ and own_token_at_window_start state emitted pending stop =
         | Secret_patterns.Sk_token_body
         | Secret_patterns.Stripe_token_body
         | Secret_patterns.Dotted_token_body
+        | Secret_patterns.Bearer_token_body
         | Secret_patterns.Header_value -> false
       in
       state.owned <- Some { owner; seen_at };

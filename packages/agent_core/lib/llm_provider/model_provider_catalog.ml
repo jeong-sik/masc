@@ -294,7 +294,7 @@ let cache_session_header_field ~entry_id toml =
            raw)
     else (
       let normalized = String.lowercase_ascii raw in
-      if Secret_redactor.is_sensitive_header_name normalized
+      if Secret_patterns.is_sensitive_header_name normalized
          || List.mem normalized forbidden_hop_by_hop_headers
       then
         Error

@@ -265,10 +265,11 @@ let test_json_masks_listed_keys_only () =
       ; "token_type", `String "Bearer"
       ; "next_page_token", `String "page-2"
       ; "token", `String "opaque-credential"
+      ; "api-key", `String "abc123"
       ]
   in
   let expected =
-    {|{"token_usage":{"input":10,"model":"m-1"},"tokenizer":"cl100k","max_tokens":1000,"api_key_env":"TYPESAFEAI_API_KEY","token_type":"Bearer","next_page_token":"page-2","token":"[REDACTED]"}|}
+    {|{"token_usage":{"input":10,"model":"m-1"},"tokenizer":"cl100k","max_tokens":1000,"api_key_env":"TYPESAFEAI_API_KEY","token_type":"Bearer","next_page_token":"page-2","token":"[REDACTED]","api-key":"[REDACTED]"}|}
   in
   List.iter (fun (path, actual) ->
     Alcotest.(check (option string)) path (Some expected)

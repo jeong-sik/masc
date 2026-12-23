@@ -217,9 +217,6 @@ val update_entry_exact_for_lifecycle :
   (registry_entry -> registry_entry) ->
   exact_update_result
 
-(* Runtime-attempt persistence + enrichment moved to
-   Keeper_registry_runtime_attempt (record / enrich_fiber_unresolved_outcome). *)
-
 (* [record_error] moved to [Keeper_registry_error_recording.record]. *)
 
 (** CAS-write the [last_error] slot for keeper [name]. Exposed for

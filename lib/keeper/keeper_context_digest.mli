@@ -3,9 +3,8 @@
     One implementation, because the values are compared across stores: the
     [context_injected] runtime manifest and the diagnostic wire capture both
     name the same replayed history, and a row from one joins to a row from the
-    other only while the two digests are computed the same way. Both producers
-    sit on opposite sides of the [Keeper_run_tools] dependency chain, so the
-    algorithm lives below both rather than in either. *)
+    other only while the two digests are computed the same way. Neither
+    producer may depend on the other, so the algorithm lives below both. *)
 
 val text : string -> string
 (** MD5 hex of a rendered prompt block. *)

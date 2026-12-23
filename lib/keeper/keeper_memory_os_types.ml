@@ -42,9 +42,8 @@ type answer_reserved_basis =
 
 (** Why one node did not decode. Closed, so a new rejection has to name itself
     here before a decoder can make it. Every constructor is produced by at
-    least one site in this module, in {!Keeper_memory_os_current}, in
-    {!Keeper_turn_boundaries} or, for [Basis_not_answerable], in
-    {!Librarian_answer}. *)
+    least one site in this module, in {!Keeper_memory_os_current} or, for
+    [Basis_not_answerable], in {!Librarian_answer}. *)
 type wire_reason =
   | Expected_object
   | Expected_array

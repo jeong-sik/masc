@@ -1,5 +1,4 @@
-(* keeper_run_tools_hooks — hooks assembly for prepare_agent_setup.
-   Extracted from keeper_run_tools.ml. *)
+(* keeper_run_tools_hooks — hooks assembly for prepare_agent_setup. *)
 
 open Keeper_meta_contract
 open Keeper_types_profile

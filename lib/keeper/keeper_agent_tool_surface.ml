@@ -1,7 +1,7 @@
 (** Keeper turn-lane telemetry and backlog task reconciliation. *)
 
 (* Closed sum type for turn_lane.  Two producers emit values:
-   - keeper_run_tools.ml emits the per-turn lanes
+   - keeper_run_tools_setup.ml emits the per-turn lanes
      (text_only, tool_optional, tool_disabled).
    - keeper_turn_helpers.pre_dispatch_tool_surface emits the
      [Lane_pre_dispatch] placeholder before the per-turn lane logic

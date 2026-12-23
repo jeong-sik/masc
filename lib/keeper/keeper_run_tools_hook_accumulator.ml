@@ -1,5 +1,4 @@
-(** Hook accumulator for Agent_core.Agent.run hook callbacks, extracted
-    from keeper_run_tools.ml.
+(** Hook accumulator for Agent_core.Agent.run hook callbacks.
 
     AGENT_CORE hooks (before_turn, on_tool_executed) cannot return values, so
     they write into a single mutable {!hook_accumulator} during

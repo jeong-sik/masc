@@ -339,11 +339,8 @@ let preflight_keeper_delegate ctx request =
 (** Run a direct [masc_keeper_msg] turn with the same typed FSM transitions
     emitted by the autonomous [Keeper_unified_turn.run_keeper_cycle] path.
 
-    Direct turns historically called [Keeper_agent_run.run_turn] directly,
-    which left them invisible to [Keeper_turn_fsm] telemetry and violated
-    the SSOT contract audited in
-    [docs/audit/2026-06-13-masc-fsm-drift-audit.md] (finding #3).  This
-    wrapper emits the canonical start sequence
+    [Keeper_agent_run.run_turn] alone does not report to [Keeper_turn_fsm]
+    telemetry. This wrapper emits the canonical start sequence
     [Idle -> Phase_gating -> Runtime_routing -> Awaiting_provider -> Streaming]
     before invoking [f], then records [Failed] or [Cancelled] from the error
     boundary. Successful terminal transitions are owned by the shared

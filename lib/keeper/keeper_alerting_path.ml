@@ -661,8 +661,7 @@ let normalize_confined_endpoint endpoint candidate =
    *why* the path was rejected — not just *that* it was. Bare "X not allowed"
    triggers retry loops; including the resolved candidate plus the
    sandbox boundary rule lets the keeper correct on the next call without
-   re-trying the same broken interpretation. See
-   [memory/feedback_tool-error-messages-teach-llm.md]. *)
+   re-trying the same broken interpretation. *)
 
 let resolve_keeper_confined_path
       ~(config : Workspace.config)

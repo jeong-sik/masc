@@ -1,5 +1,4 @@
-(** Keeper_status_detail — single-keeper detailed status handler.
-    Split from keeper_status.ml. *)
+(** Keeper_status_detail — single-keeper detailed status handler. *)
 
 open Keeper_types
 open Keeper_meta_contract

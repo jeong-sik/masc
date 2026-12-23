@@ -1,4 +1,4 @@
-(** Task-scope tool name helpers extracted from keeper_run_tools.ml.
+(** Task-scope tool name helpers.
 
     Pure helpers for selecting task_id-scoped tools and extracting the
     task_id from a tool input JSON object. *)

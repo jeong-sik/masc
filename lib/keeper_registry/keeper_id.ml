@@ -8,8 +8,8 @@ module Keeper_name = struct
      created. [Trace_id] below already bounds itself at 64 for the same reason;
      this is the same rule applied to the other name that becomes a path.
 
-     128 leaves room for the [keeper-<name>-agent] spelling
-     ([Keeper_name_codec.keeper_agent_name] adds 13 bytes) and for the suffixes
+     128 leaves room for the [keeper-<name>-agent] spelling (13 more bytes)
+     and for the suffixes
      stores append, while sitting far above what names are: the longest of the
      14 on this machine is 24 bytes. *)
   let max_length = 128

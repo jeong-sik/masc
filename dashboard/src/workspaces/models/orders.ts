@@ -43,7 +43,7 @@ function KeepersOnNone({ onNewOrder }: { readonly onNewOrder: (keeper: string) =
   `
 }
 
-/** The form of a new order. It opens by itself where there is no order yet, and else when a person asks for it, for one Keeper or for no one in particular. */
+/** The form of a new order. It opens by itself where the Keepers wait for a first order, and else when a person asks for it, for one Keeper or for no one in particular. */
 type Adding = { readonly by: 'itself' } | { readonly by: 'person'; readonly keeper: string | null }
 
 export function Orders() {
@@ -68,7 +68,8 @@ export function Orders() {
     kept.includes(firstName(order.name)) || isInUse(shown, order) || isNew(order) || noteSpot === `order ${order.name}`
   const folded = orders.filter((order) => !isShown(order))
   // What opened by itself, since there was no order, is not needed any more once there is one, unless the person has begun on it.
-  const isMaking = mayChange && adds !== null && (adds.by === 'person' || stored.orders.length === 0)
+  // Keepers that have their models the old way do not wait for one.
+  const isMaking = mayChange && adds !== null && (adds.by === 'person' || (stored.orders.length === 0 && !keepsOldWays(stored)))
   const addFor = (keeper: string) => setAdds({ by: 'person', keeper })
   const card = (order: ModelOrder) => {
     const first = firstName(order.name)

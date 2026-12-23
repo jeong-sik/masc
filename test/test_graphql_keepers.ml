@@ -83,7 +83,7 @@ let with_pending_confirm_read_result value f =
       Atomic.set Workspace_hooks.operator_pending_confirm_read_result_fn previous)
     f
 
-let with_workspace f =
+let with_workspace_clock f =
   Config_dir_resolver.reset ();
   Keeper_tool_surface.For_testing.reset_keeper_list_cache ();
   let base_path = temp_dir () in
@@ -101,7 +101,9 @@ let with_workspace f =
       Config_dir_resolver.reset ();
       Fs_compat.clear_fs ();
       cleanup_dir base_path)
-    (fun () -> f ~base_path ~config)
+    (fun () -> f ~clock:(Eio.Stdenv.clock env) ~base_path ~config)
+
+let with_workspace f = with_workspace_clock (fun ~clock:_ -> f)
 
 let exec_ok ~config ?(caller = Masc_test_deps.operator_caller ())
     ?reads_keeper ?keeper_turn_census ?authz_state ?observer_instance_id
@@ -1139,6 +1141,237 @@ let test_holder_edges_refuse_and_fail_as_the_roster_does () =
       check_no_linked_keepers "an unreadable roster" "KEEPER_ROSTER_UNAVAILABLE" []
         (exec_ok ~config linked_query))
 
+(* --- Edges to a Keeper: approvals, questions, clients and the Gate -------- *)
+
+module Gate_audit = Keeper_approval.Audit
+module Gate_rules_types = Keeper_approval_queue_rules_types
+
+(* The Keeper the roster lists, and a name it does not list. *)
+let edge_names = [ "alpha"; "visitor" ]
+
+(* Opens one tool approval for each name and runs [body] while they wait. *)
+let with_open_tool_approvals ~clock ~base_path body =
+  let registry = Keeper_tool_approval_registry.shared () in
+  let approval_id name = "edge-" ^ name in
+  let wait name () =
+    ignore
+      (Keeper_tool_approval_registry.await registry ~clock ~base_path
+         ~on_registered:Fun.id ~keeper_name:name ~tool_call_id:(approval_id name)
+         ~approval_id:(approval_id name) ~tool_name:"Execute" ~args:"{}"
+         ~question:"Run Execute?" ~because:"" ~timeout_sec:30.0
+        : Keeper_tool_approval_registry.outcome)
+  in
+  let settle_all () =
+    List.iter
+      (fun name ->
+        ignore
+          (Keeper_tool_approval_registry.settle registry ~keeper_name:name
+             ~tool_call_id:(approval_id name) ~approval_id:(approval_id name)
+             Keeper_tool_approval_registry.Approve
+            : bool))
+      edge_names
+  in
+  let drive () =
+    let rec until_listed attempts =
+      if
+        attempts > 0
+        && List.length (Keeper_tool_approval_registry.pending ~base_path registry)
+           < List.length edge_names
+      then begin
+        Eio.Time.sleep clock 0.005;
+        until_listed (attempts - 1)
+      end
+    in
+    until_listed 200;
+    Fun.protect ~finally:settle_all body
+  in
+  Eio.Fiber.all (drive :: List.map wait edge_names)
+
+let with_gate_state f =
+  let reset () =
+    Graphql_dashboard_gate.For_testing.clear_caches ();
+    Keeper_approval_queue.For_testing.reset_runtime_state ();
+    Gate_audit.For_testing.reset_store ()
+  in
+  reset ();
+  Fun.protect ~finally:reset f
+
+let seed_question ~base_path name =
+  let question =
+    match
+      Keeper_ask.question ~question_id:"q1" ~header:"Go" ~prompt:"Go on?"
+        ~choices:[] ~mode:Keeper_ask.Single
+        ~free_text:(Keeper_ask.Free_text_allowed { hint = None })
+    with
+    | Ok question -> question
+    | Error error -> Alcotest.fail (Keeper_ask.invalid_question_to_string error)
+  in
+  match
+    Keeper_ask.ask ~ask_id:("ask-" ^ name) ~keeper_name:name
+      ~questions:[ question ]
+      ~continuation:
+        (ok_or_fail "continuation"
+           (Keeper_continuation_channel.dashboard ~thread_id:"thread-edge"))
+      ~asked_at:1000.0 ()
+  with
+  | Error error -> Alcotest.fail (Keeper_ask.invalid_ask_to_string error)
+  | Ok ask -> ok_or_fail "record_ask" (Keeper_ask_store.record_ask ~base_path ask)
+
+let seed_client ~config name =
+  let agent : Masc_domain.agent =
+    { id = None
+    ; name = "client-" ^ name
+    ; agent_type = "mcp"
+    ; status = Masc_domain.Busy
+    ; capabilities = []
+    ; current_task = None
+    ; session_bound_at = "2026-12-07T09:00:00Z"
+    ; last_seen = "2026-12-07T09:05:00Z"
+    ; meta =
+        Some
+          { session_id = "sess-" ^ name
+          ; agent_type = "mcp"
+          ; pid = None
+          ; hostname = None
+          ; tty = None
+          ; parent_task = None
+          ; keeper_name = Some name
+          ; keeper_id = None
+          }
+    }
+  in
+  (* Through the workspace: this fixture's backend keeps agents in memory. *)
+  ok_or_fail "write client"
+    (Workspace.write_json_result config
+       (Filename.concat (Workspace.agents_dir config) (agent.name ^ ".json"))
+       (Masc_domain.agent_to_yojson agent))
+
+(* A pending approval that continues at the same Keeper, a decided approval and
+   an always-allowed rule. *)
+let seed_gate ~base_path ~resolution_sequence name =
+  let operation_id =
+    ok_or_fail "operation" (Keeper_operation_id.of_string ("op-" ^ name))
+  in
+  let turn_ref =
+    match Ids.Turn_ref.of_string "trace-edge#5" with
+    | Some turn_ref -> turn_ref
+    | None -> Alcotest.fail "invalid turn_ref fixture"
+  in
+  (match
+     Keeper_approval_queue.submit_pending ~keeper_name:name ~tool_name:"deploy"
+       ~input:(`Assoc [ ("target", `String name) ])
+       ~call_summary:None ~base_path ~turn_id:5
+       ~origin:(Keeper_approval_origin.direct_operation ~operation_id ~turn_ref)
+       ~continuation_channel:
+         (ok_or_fail "keeper channel"
+            (Keeper_continuation_channel.keeper ~keeper_name:name))
+       ()
+   with
+   | Ok _ -> ()
+   | Error error ->
+       Alcotest.fail (Keeper_approval_queue_result.storage_error_to_string error));
+  (match
+     Keeper_approval_queue_rules.upsert_rule ~base_path ~keeper_name:name
+       ~tool_name:"deploy"
+       ~input:(`Assoc [ ("target", `String name) ])
+       ~created_by:"operator" ~source_approval_id:("ap-" ^ name)
+       ~resolution_sequence ~expires_at:None ()
+   with
+   | Ok _ -> ()
+   | Error error -> Alcotest.fail (Gate_rules_types.rule_store_error_to_string error));
+  ignore
+    (Gate_audit.record_resolved ~base_path
+       ~attempt:Gate_audit.First_resolved_append
+       ~resolved_at:(Unix.gettimeofday () -. 10.0)
+       ~id:("ap-" ^ name) ~keeper_name:name ~tool_name:"deploy" ~turn_id:5
+       ~task_id:"task-edge" ~goal_id:"goal-edge" ~actor:"operator"
+       ~decision_source:Gate_rules_types.Human_operator
+       ~decision:Gate_rules_types.Decision.Approve
+       ~summary_status:Gate_rules_types.Summary_not_requested
+       ~exact_attempt:Gate_rules_types.Exact_unbound ~extra_fields:[] ()
+      : Gate_audit.resolved_receipt)
+
+let named_edges_query =
+  let edge = "keeperName keeper { id name }" in
+  Printf.sprintf
+    {|{ keeperToolApprovals { %s }
+        keeperAsks { ... on KeeperAsksList { asks { %s } } }
+        mcpClients { clients { %s } }
+        dashboardGate {
+          approvalQueue { ... on DashboardGateApprovalQueueReady { items {
+            %s continuationChannel { ... on DashboardGateChannelKeeper { %s } } } } }
+          approvalRules { ... on DashboardGateApprovalRulesReady { rules { %s } } }
+          recentResolved { ... on DashboardGateRecentResolvedReady { items { %s } } }
+        } }|}
+    edge edge edge edge edge edge edge
+
+(* Every place of [named_edges_query], as (keeperName, keeper) by name. *)
+let named_edges json =
+  let open Yojson.Safe.Util in
+  let data = member "data" json in
+  let gate = member "dashboardGate" data in
+  let queue = gate |> member "approvalQueue" |> member "items" |> to_list in
+  List.map
+    (fun (place, rows) ->
+      ( place
+      , rows
+        |> List.map (fun row -> (row |> member "keeperName" |> to_string, member "keeper" row))
+        |> List.sort (fun (left, _) (right, _) -> String.compare left right) ))
+    [ ("KeeperToolApproval", data |> member "keeperToolApprovals" |> to_list)
+    ; ("KeeperAsk", data |> member "keeperAsks" |> member "asks" |> to_list)
+    ; ("McpClient", data |> member "mcpClients" |> member "clients" |> to_list)
+    ; ("DashboardGatePendingApproval", queue)
+    ; ("DashboardGateChannelKeeper", List.map (member "continuationChannel") queue)
+    ; ( "DashboardGateApprovalRule"
+      , gate |> member "approvalRules" |> member "rules" |> to_list )
+    ; ( "DashboardGateResolvedApproval"
+      , gate |> member "recentResolved" |> member "items" |> to_list )
+    ]
+
+(* A row that names a Keeper points at it. A name the roster does not list is
+   null without an error, and a caller the roster refuses still reads the row
+   and the name. *)
+let test_named_keeper_edges () =
+  with_workspace_clock @@ fun ~clock ~base_path ~config ->
+  with_gate_state @@ fun () ->
+  seed_persisted_keeper ~base_path ~config "alpha";
+  (match Keeper_approval_queue.install_persistence ~base_path with
+   | Ok _ -> ()
+   | Error error ->
+       Alcotest.fail (Keeper_approval_queue_result.install_error_to_string error));
+  List.iteri
+    (fun index name ->
+      seed_question ~base_path name;
+      seed_client ~config name;
+      seed_gate ~base_path ~resolution_sequence:(index + 1) name)
+    edge_names;
+  with_open_tool_approvals ~clock ~base_path:config.Workspace.base_path @@ fun () ->
+  let check label expected json =
+    List.iter
+      (fun (place, rows) ->
+        Alcotest.(check (list (pair string string))) (label ^ ": " ^ place) expected
+          (List.map (fun (name, keeper) -> (name, Yojson.Safe.to_string keeper)) rows))
+      (named_edges json)
+  in
+  let read ?caller () =
+    exec_ok ~config ?caller ~reads_keeper:(fun _ -> true) named_edges_query
+  in
+  let json = read () in
+  Alcotest.(check (list string)) "no errors" [] (error_messages json);
+  let alpha =
+    Yojson.Safe.to_string
+      (`Assoc [ ("id", `String (keeper_global_id "alpha")); ("name", `String "alpha") ])
+  in
+  check "the roster lists alpha only" [ ("alpha", alpha); ("visitor", "null") ] json;
+  let refused = read ~caller:(read_state_only_caller ()) () in
+  Alcotest.(check (list string)) "a refused edge is FORBIDDEN" [ "FORBIDDEN" ]
+    (error_codes refused);
+  Alcotest.(check int) "every edge of every row says so"
+    (List.fold_left (fun count (_, rows) -> count + List.length rows) 0
+       (named_edges refused))
+    (List.length (error_messages refused));
+  check "the rows stay" [ ("alpha", "null"); ("visitor", "null") ] refused
+
 let () =
   Alcotest.run "GraphQL keepers (B2d)"
     [ ( "keepers"
@@ -1158,5 +1391,7 @@ let () =
             `Quick test_holder_edges_answer_keepers
         ; Alcotest.test_case "holder edges refuse and fail as the roster does"
             `Quick test_holder_edges_refuse_and_fail_as_the_roster_does
+        ; Alcotest.test_case "approvals, questions, clients and the Gate name Keepers"
+            `Quick test_named_keeper_edges
         ] )
     ]

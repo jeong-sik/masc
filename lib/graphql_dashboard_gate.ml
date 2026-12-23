@@ -855,7 +855,8 @@ let read_snapshot ~base_path ~limit ~window_minutes ~force : gate_snapshot =
 
 let make_fields (type ctx)
     ~(authorize :
-       ctx -> parent:string -> field:string -> (authorized, Gql_field_error.t) result) :
+       ctx -> parent:string -> field:string -> (authorized, Gql_field_error.t) result)
+    ~(keeper : (ctx, _) Graphql_node_ref.pointed) :
     (ctx, unit) Schema.field list =
   let gate_mode_enum =
     Schema.enum "DashboardGateMode"
@@ -1430,6 +1431,7 @@ let make_fields (type ctx)
             ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]
             ~resolve:(fun _ (keeper_name : string) -> keeper_name)
+        ; Graphql_node_ref.keeper_field keeper Option.some
         ]
   in
   let channel_unrouted_typ =
@@ -1541,6 +1543,8 @@ let make_fields (type ctx)
             ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]
             ~resolve:(fun _ (p : pending_item) -> p.entry.keeper_name)
+        ; Graphql_node_ref.keeper_field keeper
+            (fun (p : pending_item) -> Some p.entry.keeper_name)
         ; Schema.field "toolName"
             ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]
@@ -1725,6 +1729,8 @@ let make_fields (type ctx)
             ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]
             ~resolve:(fun _ (r : resolved_approval) -> r.keeper_name)
+        ; Graphql_node_ref.keeper_field keeper
+            (fun (r : resolved_approval) -> Some r.keeper_name)
         ; Schema.field "toolName"
             ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]
@@ -1826,6 +1832,8 @@ let make_fields (type ctx)
             ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]
             ~resolve:(fun _ (r : Rules_types.approval_rule) -> r.keeper_name)
+        ; Graphql_node_ref.keeper_field keeper
+            (fun (r : Rules_types.approval_rule) -> Some r.keeper_name)
         ; Schema.field "toolName"
             ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]

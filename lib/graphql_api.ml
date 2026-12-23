@@ -3603,6 +3603,21 @@ type entity_graph_types = {
     (live_ctx, Keeper_id.Keeper_name.t, Graphql_keepers.keeper) node_entry;
 }
 
+(* The Keeper an edge names, or null when the roster lists none of that name.
+   The edge asks what [Query.keepers] asks and fails as it fails. *)
+let read_keeper_edge
+    (eg_keeper :
+      (live_ctx, Keeper_id.Keeper_name.t, Graphql_keepers.keeper) node_entry)
+    ctx keeper_name =
+  match eg_keeper.authorize ctx with
+  | Error error -> Error error
+  | Ok live ->
+      (match Keeper_id.Keeper_name.of_string keeper_name with
+       | Error (_ : string) -> Ok None
+       | Ok name ->
+           Result.bind (consume_entity_edge_budget live 1) (fun () ->
+               Graphql_node_ref.answer_one (eg_keeper.load live name)))
+
 (* The two fields that name who holds a Task. A holder can be a caller that is
    no Keeper, and a Keeper can be deleted: the edge is null then, and
    [assigneeName] still gives the name. *)
@@ -3617,14 +3632,7 @@ let task_assignee_fields
       ~typ:eg_keeper.typ
       ~args:Arg.[]
       ~resolve:(fun info view ->
-        match eg_keeper.authorize info.ctx with
-        | Error error -> Error error
-        | Ok live ->
-            (match Keeper_id.Keeper_name.of_string (assignee_of view) with
-             | Error (_ : string) -> Ok None
-             | Ok name ->
-                 Result.bind (consume_entity_edge_budget live 1) (fun () ->
-                     Graphql_node_ref.answer_one (eg_keeper.load live name))))
+        read_keeper_edge eg_keeper info.ctx (assignee_of view))
   ; Schema.field "assigneeName"
       ~typ:(Schema.non_null Schema.string)
       ~args:Arg.[]
@@ -7039,6 +7047,11 @@ let mcp_client_source_typ =
            Schema.enum_value (graphql_mcp_client_source_name v) ~value:v)
          all_of_graphql_mcp_client_source)
 
+let keeper_edge : (ctx, Graphql_keepers.keeper) Graphql_node_ref.pointed =
+  { typ = entity_graph.eg_keeper.typ
+  ; read = read_keeper_edge entity_graph.eg_keeper
+  }
+
 let mcp_client_typ =
   Schema.obj (Graphql_node_ref.type_name Graphql_node_ref.Mcp_client_node)
     ~fields:
@@ -7059,6 +7072,9 @@ let mcp_client_typ =
           ~typ:Schema.string
           ~args:Arg.[]
           ~resolve:(fun _ ((a : Masc_domain.agent), _) ->
+            Option.bind a.meta (fun m -> m.keeper_name))
+      ; Graphql_node_ref.keeper_field keeper_edge
+          (fun ((a : Masc_domain.agent), _) ->
             Option.bind a.meta (fun m -> m.keeper_name))
       ; Schema.field "keeperId"
           ~typ:Schema.string
@@ -7278,11 +7294,8 @@ let keeper_tool_approval_typ =
           ~args:Arg.[]
           ~resolve:(fun _ (p : Keeper_tool_approval_registry.pending) ->
             p.approval_id)
-      ; Schema.field "keeper"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (p : Keeper_tool_approval_registry.pending) ->
-            p.keeper_name)
+      ; Graphql_node_ref.keeper_field keeper_edge
+          (fun (p : Keeper_tool_approval_registry.pending) -> Some p.keeper_name)
       ; Schema.field "keeperName"
           ~typ:(Schema.non_null Schema.string)
           ~args:Arg.[]
@@ -15789,7 +15802,7 @@ let authorize_gate ctx ~parent ~field =
         ; reads_keeper = live.reads_keeper
         }
 
-let gate_bundle = Graphql_gate.make_bundle ~authorize:authorize_gate
+let gate_bundle = Graphql_gate.make_bundle ~authorize:authorize_gate ~keeper:keeper_edge
 
 let keeper_ask_node =
   {
@@ -15830,10 +15843,11 @@ let published_artifact_node =
   }
 
 let dashboard_gate_fields =
-  Graphql_dashboard_gate.make_fields ~authorize:(fun ctx ~parent ~field ->
-    match authorize_entry ctx ~parent ~field with
-    | Error msg -> Error msg
-    | Ok live -> Ok { Graphql_dashboard_gate.config = live.workspace_config })
+  Graphql_dashboard_gate.make_fields ~keeper:keeper_edge
+    ~authorize:(fun ctx ~parent ~field ->
+      match authorize_entry ctx ~parent ~field with
+      | Error msg -> Error msg
+      | Ok live -> Ok { Graphql_dashboard_gate.config = live.workspace_config })
 
 let keepers_query_fields =
   Graphql_keepers.make_fields
@@ -15954,7 +15968,7 @@ let authorize_connector_turns ctx ~parent ~field =
    turn, and its page must not fail because one of its turns is about a post
    this reader may not see. A store that could not be read stays an error. *)
 let pointed_from_turn (entry : (_, _, _) node_entry) ~id_of :
-    (ctx, _) Graphql_connector_turns.pointed =
+    (ctx, _) Graphql_node_ref.pointed =
   let visible = function
     | Ok _ as value -> value
     | Error (Gql_field_error.Forbidden _) -> Ok None

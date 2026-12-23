@@ -12,8 +12,9 @@ type authorized =
 
 val make_fields :
   authorize:('ctx -> parent:string -> field:string -> (authorized, Gql_field_error.t) result) ->
+  keeper:('ctx, 'keeper) Graphql_node_ref.pointed ->
   ('ctx, unit) Gql_field_error.Schema.field list
-(** [make_fields ~authorize] returns [[ dashboardGate ]].
+(** [make_fields ~authorize ~keeper] returns [[ dashboardGate ]].
     [authorize] must enforce [CanReadState] before accessing workspace Gate
     state. *)
 

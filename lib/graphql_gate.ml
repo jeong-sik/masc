@@ -1757,7 +1757,8 @@ let load_scheduled_automation_detail ~config ~schedule_id =
 
 let make_bundle (type ctx)
     ~(authorize :
-       ctx -> parent:string -> field:string -> (authorized, Gql_field_error.t) result) =
+       ctx -> parent:string -> field:string -> (authorized, Gql_field_error.t) result)
+    ~(keeper : (ctx, _) Graphql_node_ref.pointed) =
   (* --- Keeper Asks types --- *)
   let keeper_ask_scope_enum =
     Schema.enum "KeeperAskScope"
@@ -1905,9 +1906,8 @@ let make_bundle (type ctx)
         ; Schema.field "askId" ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]
             ~resolve:(fun _ (r : ask_row_view) -> r.ask_id)
-        ; Schema.field "keeper" ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (r : ask_row_view) -> r.ask_keeper)
+        ; Graphql_node_ref.keeper_field keeper
+            (fun (r : ask_row_view) -> Some r.ask_keeper)
         ; Schema.field "keeperName" ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]
             ~resolve:(fun _ (r : ask_row_view) -> r.ask_keeper)

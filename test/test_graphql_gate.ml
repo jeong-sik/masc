@@ -348,7 +348,7 @@ let test_keeper_asks_single_and_fleet_lifecycle () =
             ... on KeeperAsksList {
               scope keeper keeperCount openCount returned
               asks {
-                askId keeper askedAt context taskId goalId
+                askId keeperName askedAt context taskId goalId
                 sourceTurnRef { traceId absoluteTurn }
                 questions {
                   questionId header prompt mode
@@ -436,7 +436,7 @@ let test_keeper_asks_single_and_fleet_lifecycle () =
       {|{ keeperAsks {
             ... on KeeperAsksList {
               scope keeper keeperCount openCount returned
-              asks { keeper askId }
+              asks { keeperName askId }
             }
           } }|}
     |> member "data" |> member "keeperAsks"
@@ -449,13 +449,13 @@ let test_keeper_asks_single_and_fleet_lifecycle () =
     (fleet_filtered |> member "keeperCount" |> to_int);
   Alcotest.(check (list string)) "filtered asks exclude beta" [ "alpha" ]
     (fleet_filtered |> member "asks" |> to_list
-    |> List.map (fun r -> r |> member "keeper" |> to_string));
+    |> List.map (fun r -> r |> member "keeperName" |> to_string));
   let fleet_all =
     exec_ok ~config ~reads_keeper:(Fun.const true)
       {|{ keeperAsks {
             ... on KeeperAsksList {
               keeperCount openCount returned
-              asks { keeper askId }
+              asks { keeperName askId }
             }
           } }|}
     |> member "data" |> member "keeperAsks"
@@ -464,7 +464,7 @@ let test_keeper_asks_single_and_fleet_lifecycle () =
     (fleet_all |> member "keeperCount" |> to_int);
   Alcotest.(check (list string)) "fleet sorted owners" [ "alpha"; "beta" ]
     (fleet_all |> member "asks" |> to_list
-    |> List.map (fun r -> r |> member "keeper" |> to_string))
+    |> List.map (fun r -> r |> member "keeperName" |> to_string))
 
 let test_keeper_asks_unreadable_log_sanitizes_host_paths () =
   let open Yojson.Safe.Util in
@@ -494,7 +494,7 @@ let test_keeper_asks_unreadable_log_sanitizes_host_paths () =
 
 (* Every field of a KeeperAsk, so the list and the Node are compared whole. *)
 let keeper_ask_selection =
-  {|__typename id askId keeper keeperName askedAt
+  {|__typename id askId keeper { name } keeperName askedAt
     sourceTurnRef { traceId absoluteTurn }
     context returnsTo taskId goalId
     questions {
@@ -588,15 +588,10 @@ let test_keeper_ask_node_is_the_listed_question () =
     ]
     (List.map
        (fun row ->
-         ( row |> member "keeper" |> to_string
+         ( row |> member "keeperName" |> to_string
          , row |> member "askId" |> to_string
          , row |> member "resolution" |> member "__typename" |> to_string ))
        rows);
-  (* [keeperName] is the same string as [keeper], which becomes the Keeper edge
-     (RFC every-entity-is-a-node §3.6). *)
-  Alcotest.(check (list string)) "keeperName is keeper"
-    (List.map (fun row -> row |> member "keeper" |> to_string) rows)
-    (List.map (fun row -> row |> member "keeperName" |> to_string) rows);
   let ids = List.map (fun row -> row |> member "id" |> to_string) rows in
   Alcotest.(check int) "each question has its own id" (List.length ids)
     (List.length (List.sort_uniq String.compare ids));

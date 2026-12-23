@@ -133,6 +133,29 @@ def decode(raw: str):
         raise InvalidInput("JSON value exceeds the decoder limits") from error
 
 
+def same_result(left: dict, right: dict) -> bool:
+    """Match the host's JSON equality, including nested booleans and numbers."""
+    pending = [(left, right)]
+    while pending:
+        a, b = pending.pop()
+        if a is b:
+            continue
+        if isinstance(a, bool) or isinstance(b, bool):
+            # Both booleans are singletons. Python also equates True to 1.
+            return False
+        if isinstance(a, dict) and isinstance(b, dict):
+            if a.keys() != b.keys():
+                return False
+            pending.extend((value, b[key]) for key, value in a.items())
+        elif isinstance(a, list) and isinstance(b, list):
+            if len(a) != len(b):
+                return False
+            pending.extend(zip(a, b))
+        elif a != b:
+            return False
+    return True
+
+
 def final_of_json(raw) -> dict:
     result = object_value(raw, "host result")
     match result.get("status"):
@@ -537,7 +560,7 @@ class Worker:
             raise InvalidInput("no original Exact request owns this result")
         result = final_of_json(args["result"])
         if record["result"] is not None:
-            if record["result"] != result:
+            if not same_result(record["result"], result):
                 raise InvalidInput("a different terminal result already belongs to this request")
             return {"accepted": True}
         terminal = self.terminal_record(request_id, record["digest"], result, self.retained_tool(record))

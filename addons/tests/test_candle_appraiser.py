@@ -200,6 +200,25 @@ class CandleWorker(unittest.TestCase):
             self.assertTrue(result[4]["isError"])
             self.assertEqual(self.output(result[5])["result"], answer)
 
+    def test_terminal_replay_preserves_json_types_after_restart(self):
+        with tempfile.TemporaryDirectory() as directory:
+            state = Path(directory)
+            def answer(values):
+                return {"status": "answered", "slot": "slot-1",
+                        "output": {"score": {"weights": values, "label": "A"}}}
+            initial = answer([True, False, 1])
+            self.run_worker(state, [submit(request()), deliver("grade-1", initial)])
+            replay = {**initial, "output": {"score": {"label": "A", "weights": [True, False, 1.0]}}}
+            bad = ([1, False, 1], [True, 0, 1], [True, False, True], [False, True, 1])
+            replies = self.run_worker(state, [deliver("grade-1", replay),
+                *(deliver("grade-1", answer(values)) for values in bad), read("grade-1")])
+            self.assertEqual(self.output(replies[0]), {"accepted": True})
+            for reply, values in zip(replies[1:-1], bad, strict=True):
+                with self.subTest(values=values):
+                    self.assertTrue(reply["isError"])
+            stored = self.output(replies[-1])["result"]
+            self.assertEqual(exact_worker.canonical(stored), exact_worker.canonical(initial))
+
     def test_equal_relation_titles_keep_distinct_task_intents_out_of_model_evidence(self):
         with tempfile.TemporaryDirectory() as directory:
             one = request("relation-a", stage="relation", task_id="task-a")

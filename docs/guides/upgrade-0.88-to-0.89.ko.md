@@ -1,0 +1,695 @@
+# 0.88.0에서 0.89.0으로 올리기
+
+위에서 아래로 한 번만 따라 하면 됩니다. 0.89.0은 0.88.0이 남긴 기록 일부를 읽지
+않고, 변환해 주지도 않습니다. 옛 서버가 도는 동안에만 할 수 있는 일이 있으므로
+**1단계를 끝내기 전에 서버를 멈추지 마세요.**
+
+| 단계 | 서버 | 하는 일 |
+|---|---|---|
+| [1](#1-옛-서버가-도는-동안) | 0.88.0이 도는 중 | 새 검사 도구로 미리 보고, 진행 중인 일을 끝냅니다 |
+| [2](#2-멈추고-백업한-뒤-기록-고치기) | 멈춤 | 전체를 백업하고, 새 빌드가 읽지 못하는 기록을 고칩니다 |
+| [3](#3-설정-고치기) | 멈춤 | 설정 파일을 고칩니다 |
+| [4](#4-모두-통과할-때까지-검사하기) | 멈춤 | 모두 통과할 때까지 검사하고, 그다음 설치합니다 |
+| [5](#5-시작한-뒤) | 0.89.0이 도는 중 | 시작을 확인하고 남은 설정을 마칩니다 |
+
+괄호 안 번호는 근거가 되는 변경의 PR 번호입니다. 자세한 설명은 `CHANGELOG.md`의
+0.89.0 절에 같은 번호로 있습니다.
+
+## 준비
+
+이 문서의 명령은 아래 변수를 씁니다. 같은 셸에서 이어서 실행하세요. `BASE`는
+`.masc` 폴더가 **들어 있는** 폴더입니다. `jq`와 `python3`가 필요합니다.
+
+```sh
+# [준비-1]
+BASE=/path/to/workspace
+M="$BASE/.masc"
+```
+
+새 검사 도구는 설치하지 않고 따로 받습니다. 지금 설치된 0.88.0 도구는 옛 기록을
+정상으로 읽으므로 이 검사에 쓸 수 없습니다. `PLATFORM`은 `linux-x64`,
+`linux-arm64`, `macos-arm64` 가운데 하나입니다.
+
+```sh
+# [준비-2]
+TAG=v0.89.0
+PLATFORM=linux-x64
+URL="https://github.com/jeong-sik/masc/releases/download/$TAG"
+TOOLS="$(mktemp -d)"
+for f in SHA256SUMS "masc-deployment-preflight-helper-$PLATFORM" \
+         "masc-check-runtime-deployment-preflight-$PLATFORM"; do
+  curl -fsSL -o "$TOOLS/$f" "$URL/$f"
+done
+(cd "$TOOLS" && grep -E "preflight(-helper)?-$PLATFORM\$" SHA256SUMS > wanted &&
+  if command -v sha256sum >/dev/null; then sha256sum -c wanted
+  else shasum -a 256 -c wanted; fi)
+chmod u+x "$TOOLS"/masc-*
+NEW="$TOOLS/masc-deployment-preflight-helper-$PLATFORM"
+GATE="$TOOLS/masc-check-runtime-deployment-preflight-$PLATFORM"
+```
+
+두 파일 모두 `OK`가 나와야 합니다.
+
+### 저장소 밖 프로그램 확인하기
+
+직접 만든 앱, 스크립트, 감시 도구가 없어진 필드나 주소를 쓰는지 **설치하기 전에**
+봅니다. 이런 프로그램은 서버를 올린 뒤에 실패하고, 아래의 검사 도구는 알려 주지
+않습니다. 대시보드와 TUI는 서버와 함께 올리면 되므로 볼 필요가 없습니다. 이 확인에서
+잃는 것은 없습니다.
+
+| 없어진 것 | 대신 쓸 것 |
+|---|---|
+| GraphQL `KeeperRosterPage.keepers` | `members`. 같은 행은 각 Keeper의 `observation`에 있습니다 (#61951) |
+| GraphQL `PublishedArtifactsListing.artifacts`, `PublishedArtifactDocument.artifact`, `PublishedArtifactSummary` | `publishedArtifacts`, `publishedArtifact`와 `selectedRevision` (#61664) |
+| GraphQL `ProviderRuntimeModel` | `ProviderRuntime`의 `model`, `effort`, `thinking`, `unread` (#62115) |
+| GraphQL `PersonIntegration.withheld` | 없습니다 (#62065) |
+| GraphQL `EvidenceFusionRun`, `BoardPostOrigin`의 `fusionRunId`와 `fusionProducer`, `BoardCommentIntakeCapReached` | 없습니다 (#61851, #61860, #61847) |
+| `/api/v1/gate/` 아래의 `health`, `status`, `connectors`, `connector/names`, `events`, `keeper-status`, `keeper-sandbox-status`, `keeper-kata-name` | 404입니다. 서버 상태는 `/health`에서, 나머지는 GraphQL에서 읽습니다 (#62051) |
+
+`SRC`에 그 프로그램의 폴더를 넣고 실행합니다. 출력이 있으면 그 프로그램부터 고칩니다.
+`keepers`, `artifacts`, `artifact`는 흔한 이름이라 이 명령이 찾지 않습니다. GraphQL
+질의가 있다면 위 표를 보고 직접 확인하세요.
+
+```sh
+# [찾기-0]
+SRC=/path/to/your/programs
+grep -rnE 'PublishedArtifactSummary|ProviderRuntimeModel|EvidenceFusionRun|fusionRunId|fusionProducer|BoardCommentIntakeCapReached|PersonWithheldModel|withheld' "$SRC"
+grep -rnE '/api/v1/gate/(health|status|connectors|connector/names|events|keeper-status|keeper-sandbox-status|keeper-kata-name)([^a-z/-]|$)' "$SRC"
+```
+
+GraphQL Hive로 사용량을 모으고 있다면, 배포해 둔 앱 가운데 위 필드를 쓰는 것이 아직
+요청을 보내는지도 Hive에서 봅니다.
+
+## 1. 옛 서버가 도는 동안
+
+**서버: 0.88.0이 도는 중.** 이 단계의 명령은 읽기만 합니다.
+
+### 1-1. 새로 시작하지 않을 일
+
+지금부터 멈출 때까지 다음을 새로 시작하지 않습니다. 이미 도는 것은 끝나기를
+기다립니다.
+
+| 일 | 기다리지 않고 멈추면 잃는 것 |
+|---|---|
+| Keeper가 직접 시작한 Fusion(`masc_fusion`) | 전달되지 않은 답은 그 Keeper에게 영영 가지 않습니다 (#61855) |
+| 격리 Docker 작업(`keeper_job_start`) | 결과를 읽을 도구와 기록이 없어집니다 (#61953) |
+| 백그라운드 `Execute` | 결과가 전달되지 않을 수 있습니다. 명령이 무엇을 했는지 직접 확인해야 합니다 (#62079) |
+| Slack 요청과 승인 대기 | 등록 정보가 없는 옛 요청은 답을 보내지 못합니다. 새로 요청해야 합니다 (#61720) |
+| 옛 Slack 손님 메시지 | 받은 상자에 남은 메시지는 답을 받지 못합니다 (#61491) |
+
+Slack을 쓴다면 계정 서버의 첫 설정도 지금 끝냅니다. 계정을 확인할 수 없으면
+Slack 요청이 턴을 열지 못합니다
+([계정 서버 설정](account-server-setup.md), #61424). `slack_apps`는 옛 서버가
+시작하지 못하는 설정이므로 **아직 넣지 않습니다.** 5단계에서 넣습니다.
+
+### 1-2. 새 도구로 미리 보기
+
+```sh
+# [미리보기-1]
+"$NEW" validate-stores --base-path "$BASE"
+```
+
+- 저장소마다 **첫 번째** 거절 하나만 보여 줍니다. 전체 목록은 1-3에서 찾습니다.
+- `refused`가 0이 아닌 저장소는 이 문서의 2단계에서 고칩니다. 2단계에 없는
+  저장소가 나오면 멈추지 말고
+  [저장 상태 거절 해결](DURABLE-STORE-HARD-CUT.md)을 먼저 봅니다.
+- `lane-addon` 저장소의 `fresh state:` 줄은 2-9에서 지울 폴더입니다. 적어 두세요.
+  Fusion을 근거로 든 Task 검토나 Goal 검토가 남아 있으면 나옵니다 (#61851).
+- `unclassified`는 거절이 아닙니다. 특히 `fusion` 폴더는 지우지 않습니다 (#61856).
+
+### 1-3. 고칠 파일 찾기
+
+출력이 있는 항목만 해당합니다. 권한 오류나 읽기 오류가 나오면 먼저 해결하고 다시
+실행하세요. 오류가 난 목록은 빠진 것이 있을 수 있습니다.
+
+```sh
+# [찾기-1]
+echo '== 2-2 이벤트 큐'
+find "$M/keepers" -type f \( -name event-queue-v19.json \
+  -o -name event-queue-transitions-v13.jsonl \) \
+  -exec grep -lE '"(fusion_completed|owned_job_completed)"' {} +
+echo '== 2-3 reaction ledger'
+find "$M/keepers" -type f -path '*/reaction-ledger/v10/*' \
+  -exec grep -lE '"(fusion_completed|owned_job_completed)"' {} +
+echo '== 2-5 턴 로그'
+find "$M/keepers" -type f -name turns.jsonl \
+  -exec grep -lE '"kind":"(fusion|owned_job)"' {} +
+echo '== 2-6 Keeper 대화'
+find "$M/keeper_chat" -type f -name '*.jsonl' \
+  -exec grep -lF '"kind":"fusion_run"' {} +
+echo '== 2-7 Board 글'
+grep -cF '"fusion_run_id"' "$M/board_posts.jsonl"
+echo '== 2-8 Goal'
+grep -lF '"fusion:' "$M"/goal*.json*
+echo '== 1-4 Task 검토'
+grep -rlF '"fusion:' "$M/verifications"
+echo '== 2-10 공식 클라이언트 세션'
+find -L "$M/keepers" -type f \( -path '*/official-client-runtime/session.json' \
+  -o -path '*/official-client-runtime/runtimes/*.json' \) \
+  -exec grep -lE '"(retry_previous|retryable_turn_failed)"' {} +
+echo '== 2-11 Patchbay Fusion 결과'
+grep -rlF '"Judge_failed"' "$M/fusion/evidence"
+echo '== 2-12 Lane 선언 소유 기록'
+find "$M/lane-addons/declaration-owners" -type f -size +0
+echo '== 1-1 옛 Slack 손님 받은 상자'
+find "$M/keepers" -type f -path '*/slack-guests/*'
+```
+
+없는 폴더나 파일에 대한 `No such file or directory`는 그 기능을 쓴 적이 없다는
+뜻이라 괜찮습니다.
+
+계정 서버를 쓴다면 이 숫자도 확인합니다. **0이어야 합니다** (#62065).
+
+```sh
+# [찾기-2]
+jq -r 'select(.kind == "runtime" and (.body | has("model") | not)) | .kind' \
+  "$M/auth/authz.jsonl" | wc -l
+```
+
+0이 아니면 새 서버가 시작하지 않습니다. 고치는 방법이 없으므로 여기서 정합니다.
+0.88.0에 머물거나, 2-13에서 계정 기록을 지우고 모두 다시 초대합니다.
+
+### 1-4. 옛 서버가 끝내야 하는 일
+
+옛 서버만 할 수 있는 일입니다. 멈춘 뒤에는 되돌릴 수 없습니다.
+
+1. **이벤트 큐 비우기.** 「2-2」에 나온 Keeper가 큐에 있는 턴을 모두 가져가게
+   합니다. 쉬게 해 둔 Keeper는 다시 켭니다. 운영자가 취소하거나 넘긴 행은 큐
+   파일에서 없어지지 않으므로, 비우고 싶다고 취소하지 마세요 (#61858).
+2. **Memory가 턴 로그를 끝까지 읽기.** 「2-5」에 나온 Keeper마다
+   `unread`가 `false`가 될 때까지 기다립니다 (#61859, #61953).
+   `SERVER`는 서버 주소이고, 로그인이 필요한 서버라면 인증 헤더를 더합니다.
+
+   ```sh
+   # [기다리기-1]
+   curl -fsS "$SERVER/health?full=1" |
+     jq -r '.librarian.keepers[]? | "\(.keeper) unread=\(.row.unread)"'
+   ```
+
+   `unread=null`은 아직 모른다는 뜻입니다. 읽었다고 보지 마세요.
+3. **Task와 Goal 검토 끝내기.** 「Task 검토」에 나온 요청 가운데 판정을 기다리는
+   것은 검토가 끝나기를 기다리거나, 운영자가 승인하거나 반려합니다. 이미 끝난
+   요청도 목록에 나오며 그것은 그대로 둡니다. 이 폴더의 파일은 고치지 않습니다
+   (#61851).
+4. **Goal 측정값 내려쓰기.** 「2-8」에 `goals.json`이 있으면 옛 서버가 아직 다른
+   파일로 옮기지 않은 측정값입니다. 옛 서버가 스스로 옮기므로 `goals.json`이
+   목록에서 빠질 때까지 기다립니다 (#61851).
+5. **Patchbay Fusion 결과 보내기.** 「2-11」에 나온 파일마다 같은 64자리 16진수
+   이름의 영수증이 `emitted`여야 합니다. `terminal_pending_emit`이면 옛 서버가
+   1분마다 다시 보내며 막힌 이유를 로그에 남깁니다. 그 뒤에 연결된 Fusion과 외부
+   웹훅도 끝나야 합니다 (#61856).
+
+   ```sh
+   # [기다리기-2]
+   grep -rlF '"Judge_failed"' "$M/fusion/evidence" | while IFS= read -r f; do
+     r="$M/patchbay/fusion-receipts/$(basename "$f")"
+     printf '%s %s\n' "$(jq -r '.phase.state' "$r")" "$r"
+   done
+   ```
+
+### 1-5. 멈추기 직전
+
+[찾기-1]과 [기다리기-1], [기다리기-2]를 **한 번 더** 실행합니다. 앞서 본 뒤에 새로
+생긴 것이 있을 수 있습니다. Fusion 결과로 시작한 턴이 도는 동안에는 멈추지 않습니다
+(#61859). 목록을 저장해 두면 2단계에서 그대로 씁니다.
+
+## 2. 멈추고 백업한 뒤 기록 고치기
+
+**서버: 멈춤.** 1-3에서 출력이 있던 항목만 합니다. 순서는 지켜 주세요. 큐가
+거절되는 동안에는 검사가 그 Keeper의 reaction ledger를 읽지 못합니다 (#61858).
+
+### 2-1. 멈추고 백업하기
+
+```sh
+# [멈추기-1]
+masc stop --base-path "$BASE"
+```
+
+0으로 끝나야 이 작업 공간을 잡고 있는 서버가 없다는 뜻입니다. 1이면 마지막 줄에
+나온 프로세스를 먼저 확인합니다. 같은 작업 공간을 쓰는 다른 MASC 프로세스도 모두
+멈춥니다 (#61788).
+
+```sh
+# [백업-1]
+BACKUP="$BASE/masc-0.88.0-backup.tar"
+(umask 077 && tar -C "$BASE" -cf "$BACKUP" .masc) && tar -tf "$BACKUP" >/dev/null &&
+  ls -l "$BACKUP"
+```
+
+백업에는 자격 증명이 들어 있습니다. 공유 폴더에 두지 마세요. 계정 서버를 쓴다면
+`.masc` 밖에 있는 외부 저장소 파일도 **같은 시점에** 복사합니다. 되돌아가려면 이
+백업이 있어야 합니다. 디스크 여유가 모자라면 `BACKUP`을 다른 디스크로 바꿉니다.
+
+### 2-2. 이벤트 큐
+
+**잃는 것:** 그 Keeper의 큐에서 기다리던 모든 이벤트입니다.
+
+새 서버는 이런 큐가 하나라도 있으면 시작하지 않습니다. 두 파일을 **함께** 옮깁니다.
+한쪽만 옮기면 다시 재생되는 내용이 달라집니다. `KEEPER`를 1-3에 나온 이름으로 바꿔
+Keeper마다 한 번씩 실행합니다. 옮긴 파일 이름이 출력되지 않으면 이름을 다시
+확인하세요 (#61858, #61953).
+
+```sh
+# [고치기-큐]
+KEEPER=keeper-name
+ASIDE="$BASE/masc-0.88.0-aside/$KEEPER"
+[ -d "$M/keepers/$KEEPER" ] && (umask 077 && mkdir -p "$ASIDE") &&
+for f in event-queue-v19.json event-queue-transitions-v13.jsonl; do
+  if [ -e "$M/keepers/$KEEPER/$f" ]; then mv -v "$M/keepers/$KEEPER/$f" "$ASIDE/"; fi
+done
+```
+
+### 2-3. Reaction ledger
+
+**잃는 것:** Fusion 결과와 격리 작업 결과를 이미 받았다는 기록입니다. 두 기능 모두
+없어졌으므로 다시 전달될 일은 없습니다.
+
+고치지 않아도 서버는 시작하지만, 그 Keeper에게 새 Discord·Slack 메시지, 작업 결과,
+위임 답이 들어가지 않습니다. 해당하는 줄만 지웁니다 (#61858, #61953).
+
+```sh
+# [고치기-ledger]
+find "$M/keepers" -type f -path '*/reaction-ledger/v10/*' \
+  -exec grep -lE '"(fusion_completed|owned_job_completed)"' {} + |
+while IFS= read -r f; do
+  grep -vE '"(fusion_completed|owned_job_completed)"' "$f" > "$f.new"
+  cat "$f.new" > "$f" && rm "$f.new"
+done
+```
+
+### 2-4. 쉬던 일의 처리 영수증
+
+**잃는 것:** 그 작업 ID의 처리 결과입니다. 같은 요청을 다시 보내도 예전 결과가
+나오지 않습니다.
+
+검사가 `paused-work disposition receipts`를 거절하면 이름이 나온 파일을 지웁니다.
+`$M/paused-work-dispositions-v9/` 아래에 있습니다. 한 번에 하나만 보여 주므로
+[미리보기-1]을 다시 실행해 0이 될 때까지 되풀이합니다 (#61858, #61953).
+
+### 2-5. 턴 로그
+
+**잃는 것:** 그 Keeper의 지난 턴 기록 전부와 활동 요약에 쓰던 행입니다. Memory가
+읽지 않은 턴은 Memory에도 남지 않습니다. Memory가 다 읽었더라도, Agent Core가 아직
+넘겨받지 않은 공식 클라이언트 턴은 이어지지 않습니다.
+
+**줄 하나만 지우거나 고치면 안 됩니다.** 이 파일의 위치는 바이트로 기록됩니다. 해당
+Keeper의 파일을 **통째로** 옮깁니다. Fusion 턴(#61859)과 격리 작업 턴(#61953)을
+한 번에 처리합니다.
+
+```sh
+# [고치기-턴로그]
+(umask 077 && mkdir -p "$BASE/masc-0.88.0-aside")
+find "$M/keepers" -type f -name turns.jsonl \
+  -exec grep -lE '"kind":"(fusion|owned_job)"' {} + |
+while IFS= read -r f; do
+  k="$(basename "$(dirname "$f")")"
+  (umask 077 && mkdir -p "$BASE/masc-0.88.0-aside/$k")
+  mv "$f" "$BASE/masc-0.88.0-aside/$k/turns.jsonl"
+  echo "$k"
+done | tee "$BASE/masc-0.88.0-aside/turn-log-keepers.txt"
+```
+
+마지막에 나온 Keeper 목록은 5-2에서 씁니다.
+
+### 2-6. Keeper 대화
+
+**잃는 것:** 「Fusion이 쓴 글」이라는 표시입니다. 글은 남고 Keeper가 쓴 말로
+읽힙니다.
+
+고치지 않으면 그 Keeper의 새 질문과 답이 저장되지 않습니다. 행에서 `delivery_key`와
+`transcript_slot`을 함께 빼고, 줄 길이를 공백으로 **원래 바이트 수에 맞춥니다.** 턴
+로그가 이 파일을 바이트 위치로 가리키기 때문입니다 (#61859). 손으로 고치지 말고
+아래 스크립트를 쓰세요. 지우는 필드 말고는 원래 바이트를 그대로 둡니다. 이 스크립트는
+2-7에서도 씁니다.
+
+```sh
+# [스크립트-1]
+cat > "$TOOLS/drop_fields.py" <<'PY'
+"""usage: drop_fields.py chat|board FILE  (server stopped, backup taken)"""
+import json, os, re, sys
+
+decoder = json.JSONDecoder()
+WS = re.compile(r"[ \t\r]*")
+
+
+def members(text):
+    """Top-level members of one JSON object as (name, raw value, raw text)."""
+    at, out = WS.match(text, 0).end(), []
+    assert text[at] == "{", "not an object"
+    at = WS.match(text, at + 1).end()
+    while text[at] != "}":
+        start = at
+        name, at = decoder.raw_decode(text, at)
+        at = WS.match(text, at).end()
+        assert text[at] == ":", "no colon"
+        at = WS.match(text, at + 1).end()
+        value_at = at
+        _, at = decoder.raw_decode(text, at)
+        out.append((name, text[value_at:at], text[start:at]))
+        at = WS.match(text, at).end()
+        if text[at] == ",":
+            at = WS.match(text, at + 1).end()
+    return out
+
+
+def without(rows, names):
+    return "{" + ",".join(raw for name, _, raw in rows if name not in names) + "}"
+
+
+def chat(line):
+    if '"kind":"fusion_run"' not in line:
+        return line
+    rows = members(line)
+    key = [value for name, value, _ in rows if name == "delivery_key"]
+    if not key or json.loads(key[0]).get("kind") != "fusion_run":
+        return line
+    new = without(rows, {"delivery_key", "transcript_slot"})
+    return new + " " * (len(line.encode()) - len(new.encode()))
+
+
+def board(line):
+    if '"fusion_run_id"' not in line:
+        return line
+    out = []
+    for name, value, raw in members(line):
+        if name == "origin":
+            inner = without(members(value), {"fusion_run_id", "fusion_producer"})
+            if inner == "{}":
+                continue
+            raw = '"origin":' + inner
+        out.append(raw)
+    return "{" + ",".join(out) + "}"
+
+
+edit, path = {"chat": chat, "board": board}[sys.argv[1]], sys.argv[2]
+with open(path, encoding="utf-8", newline="") as f:
+    old = f.read().split("\n")
+new = [edit(line) for line in old]
+with open(path + ".new", "w", encoding="utf-8", newline="") as f:
+    f.write("\n".join(new))
+    f.flush()
+    os.fsync(f.fileno())
+os.chmod(path + ".new", os.stat(path).st_mode & 0o7777)
+os.replace(path + ".new", path)
+print(f"{path}: {sum(a != b for a, b in zip(old, new))} row(s) changed")
+PY
+```
+
+```sh
+# [고치기-대화]
+find "$M/keeper_chat" -type f -name '*.jsonl' \
+  -exec grep -lF '"kind":"fusion_run"' {} + |
+while IFS= read -r f; do python3 "$TOOLS/drop_fields.py" chat "$f"; done
+```
+
+Keeper가 다음 턴에 그 글을 보지 않게 하려면 `content`도 비워야 합니다. 이때도 줄의
+바이트 수는 그대로여야 합니다. 빈 행은 화면에서 빠지고, 읽을 때마다 로그에 남습니다.
+
+### 2-7. Board 글
+
+**잃는 것:** 글이 어느 Fusion 실행에서 나왔는지에 대한 연결입니다. 글의 ID, 본문,
+댓글은 남습니다.
+
+고치지 않으면 Board에 글을 쓸 수 없고, 댓글과 함께 열리지 않으며, Keeper가 새 Board
+소식을 받지 못합니다 (#61860). 1단계에서 본 줄 번호는 쓰지 마세요. 도는 서버가 다른
+순서로 다시 씁니다.
+
+```sh
+# [고치기-board]
+python3 "$TOOLS/drop_fields.py" board "$M/board_posts.jsonl"
+```
+
+### 2-8. Goal
+
+**잃는 것:** Fusion 실행을 근거로 든 제출 증거와 측정값입니다. 다른 증거와 Goal은
+남습니다.
+
+**`validate-stores`는 이 파일들을 읽지 않습니다.** 통과해도 고쳐졌다는 뜻이 아닙니다.
+한 곳이라도 남으면 어떤 Goal도 완료 요청, 판정, 측정을 받지 못합니다. 원본과
+`.last-good`을 **함께** 고칩니다. 파일을 지우면 모든 Goal의 증거를 잃습니다 (#61851).
+
+```sh
+# [고치기-goal]
+edit_json() {
+  for f in "$1" "$1.last-good"; do
+    [ -e "$f" ] || continue
+    jq "$2" "$f" > "$f.new" && cat "$f.new" > "$f"
+    rm -f "$f.new"
+  done
+}
+edit_json "$M/goal_verifications.json" \
+  '.records[].submitted_evidence |= map(select((.reference // "") | startswith("fusion:") | not))'
+edit_json "$M/goal_measurements.json" \
+  '.measurements |= map(select((.evidence // "") | startswith("fusion:") | not))'
+grep -lF '"fusion:' "$M"/goal_verifications.json* "$M"/goal_measurements.json*
+```
+
+마지막 줄이 아무것도 출력하지 않아야 합니다. `goal_events.jsonl`에만 남은 것은 지금
+건드리지 않습니다. 5-3에서 다룹니다.
+
+### 2-9. 열려 있던 검토
+
+**잃는 것:** 열려 있던 Task 검토 전부 또는 Goal 검토 전부입니다. 지운 쪽의 검토는
+처음부터 다시 시작합니다.
+
+[미리보기-1]의 `lane-addon tool request owners`에 `fresh state:` 줄이 있을 때만, 그
+줄에 나온 폴더를 지웁니다 (#61851).
+
+### 2-10. 공식 클라이언트 세션
+
+**잃는 것:** 그 런타임에서 이어 가던 세션입니다. Keeper는 다음 턴에 새 세션을 엽니다.
+
+새 서버는 이런 파일이 하나라도 있으면 시작하지 않습니다 (#61981, #61983).
+
+```sh
+# [고치기-세션]
+find -L "$M/keepers" -type f \( -path '*/official-client-runtime/session.json' \
+  -o -path '*/official-client-runtime/runtimes/*.json' \) \
+  -exec grep -lE '"(retry_previous|retryable_turn_failed)"' {} + |
+while IFS= read -r f; do rm "$f" && echo "$f"; done
+```
+
+### 2-11. 보내지 못한 Patchbay Fusion 결과
+
+**잃는 것:** 보내지 못한 결론입니다. 새 서버도 보내지 않습니다.
+
+[기다리기-2]에서 `emitted`였던 파일은 그대로 둡니다. `emitted`가 아닌 것만 결과
+파일과 영수증을 함께 지웁니다. 두 폴더의 다른 파일은 남깁니다 (#61856).
+**`validate-stores`는 이 거절을 알려 주지 않습니다.**
+
+### 2-12. Lane 선언 소유 기록
+
+**잃는 것:** 없습니다. 서버가 필요한 것을 다시 씁니다.
+
+「2-12」에 출력이 있었다면 폴더째 지웁니다. 남기면 그 선언이 붙지 않습니다 (#61852).
+**`validate-stores`는 이 폴더를 읽지 않습니다.**
+
+```sh
+# [고치기-선언소유]
+rm -r "$M/lane-addons/declaration-owners"
+```
+
+### 2-13. 계정 기록
+
+[찾기-2]가 0이면 건너뜁니다.
+
+**잃는 것:** 모든 계정, 초대, 권한입니다. 되살릴 방법은 2-1의 백업으로 0.88.0에
+돌아가는 것뿐입니다.
+
+`$M/auth/authz.jsonl`과 외부 저장소를 지우고, 0.89.0을 설치한 뒤 `masc auth
+bootstrap`으로 계정을 다시 만들고 사람들을 다시 초대합니다. 일부 행만 지우면 기록이
+이어지지 않아 읽히지 않습니다 (#62065).
+**`validate-stores`는 이 파일을 읽지 않습니다.**
+
+## 3. 설정 고치기
+
+**서버: 멈춤.** 설정 폴더는 `$M/config`입니다. 여기서는 기록을 잃지 않습니다.
+
+```sh
+# [찾기-3]
+C="$M/config"
+echo '== 3-1 runtime.toml'
+grep -nE '^[[:space:]]*(ping_interval_sec|full_health_refresh_timeout_sec|full_health_critical_failure_threshold)[[:space:]]*=|^\[(slack|slack_socket|slack_guests|maintenance)\]' \
+  "$C/runtime.toml"
+echo '== 3-2 tools.deny'
+grep -rnE '"(masc_file_upload|masc_file_delete|masc_agent_fitness|masc_board_profile|masc_board_curation_read|masc_board_curation_submit|masc_fusion|masc_fusion_status|masc_fusion_decision|keeper_job_start|keeper_job_status|keeper_job_result|keeper_job_cancel)"' \
+  "$C/keepers" --include='*.toml'
+echo '== 3-3 설치 비밀'
+grep -n 'hive_cdn' "$M/install-secrets/refs.toml"; ls "$M/install-secrets/hive_cdn"
+echo '== 3-4 Lane 선언'
+grep -rn 'fusion_run' "$C/lane-addons"
+echo '== 3-5 손님 패치'
+grep -rnE 'guest_message|guest_turn|guest_answer|guest_reply' "$C/patches"
+echo '== 3-6 모델 카탈로그'
+printenv AGENT_CORE_MODEL_CATALOG
+```
+
+### 먼저 고쳐야 하는 것
+
+| | 어디 | 바꿀 것 | 그대로 두면 |
+|---|---|---|---|
+| 3-1 | `runtime.toml` | `ping_interval_sec`를 `[slack_socket]`에서 `[slack]`으로 옮깁니다 (#61929) | 서버가 시작하지 않습니다 |
+| 3-1 | `runtime.toml` `[maintenance]` | `full_health_refresh_timeout_sec`와 `full_health_critical_failure_threshold`를 지웁니다. 0.88.0 기본 파일에 들어 있던 키입니다 (#62094) | 서버가 시작하지 않습니다 |
+| 3-2 | `keepers/<이름>.toml` `[keeper.tools].deny` | 출력에 나온 도구 이름을 뺍니다. 모두 없어진 도구입니다 (#61804, #61853, #61953) | 그 Keeper가 올라오지 않습니다. `remote_ssh` 실행기의 그룹 검사와 운영 Keeper 등록도 거절됩니다 |
+| 3-3 | `.masc/install-secrets/` | `refs.toml`의 `hive_cdn` 줄과 `hive_cdn` 파일을 지우고, Hive에서 그 CDN 키를 폐기합니다 (#61828) | 설치 비밀 전체를 읽지 못합니다 |
+| 3-4 | `lane-addons/` | 켜진 선언의 소스에서 `fusion_run`을 뺍니다. 한 Keeper만 쓰는 켜진 선언에는 `operator_authority = true`가 필요합니다 (#61852) | 그 선언이 붙지 않습니다 |
+| 3-5 | `patches/<id>.toml` | 옛 손님 케이블을 `connector_*` 잭으로 바꾸고 두 케이블에 `when = "writer:guest"`를 적습니다. [바꾸는 표](slack-keeper-app.ko.md#연결됐는데-주인이나-손님에게-답하지-않을-때)를 따르세요 (#61507, #61816) | 패치가 거절되고, 새 손님 길도 만들어지지 않습니다 |
+| 3-6 | 환경 변수 | `AGENT_CORE_MODEL_CATALOG`는 읽지 않습니다. 내장 카탈로그에 없는 모델은 `runtime.toml`에 선언합니다. 런타임 이름이 아닌 exact-output `slots`도 고칩니다 (#61738) | 그 모델을 쓰지 못합니다 |
+
+`#61507`과 `#61693`의 설명에 나오는 `in.guest_turn` 같은 잭 이름은 같은 릴리스의
+`#61816`에서 다시 바뀌었습니다. 위 표의 이름을 쓰세요.
+
+### 지금 하지 않아도 되는 것
+
+- `[runtime].default`가 모델을 바로 가리켜도 서버는 시작합니다. 다만 `masc setup`,
+  `install.sh --provider`, `install.sh --wizard`는
+  [`[runtime.orders.<이름>]`](../RUNTIME-TOML-REFERENCE.md)으로 옮길 때까지 모델
+  설정에서 멈춥니다 (#61973, #61974).
+- 남아 있어도 읽지 않는 것: `[slack_guests]` 표(#61491), `[fusion]`의
+  `default_preset`(#61857)과 `staged_judge_group_size`(#61856), `[graphql_hive]`의
+  `cdn_*` 키(#61828).
+
+## 4. 모두 통과할 때까지 검사하기
+
+**서버: 멈춤.** 잃는 것이 없습니다.
+
+```sh
+# [검사-1]
+"$NEW" validate-runtime-config --base-path "$BASE" &&
+"$NEW" validate-stores --base-path "$BASE"
+```
+
+- 저장소마다 첫 번째 거절만 나오고, 설정 검사도 첫 번째 거절에서 멈춥니다. 고친 뒤
+  **0으로 끝날 때까지** 다시 실행합니다. 저장소를 고칠 때는 2단계 순서대로 큐부터
+  고칩니다.
+- `--accept-store-quarantine`으로 넘어가지 마세요. 시작을 막는 저장소만 옮기고, 대화,
+  턴 로그, Board, reaction ledger는 그대로 남습니다.
+
+통과하면 전체 배포 검사도 실행합니다. 작업 공간을 잠그므로 서버가 돌고 있으면
+거절합니다.
+
+```sh
+# [검사-2]
+MASC_DEPLOYMENT_PREFLIGHT_HELPER="$NEW" "$GATE" --base-path "$BASE"
+```
+
+두 검사가 통과해도 다음은 **확인되지 않았습니다.** 직접 다시 봅니다.
+
+| 검사가 읽지 않는 것 | 확인할 곳 |
+|---|---|
+| Goal 증거와 측정값 | [고치기-goal]의 마지막 줄 |
+| 판정을 기다리는 Task의 근거 | 1-4의 3번 |
+| Patchbay Fusion 결과 | 2-11 |
+| Lane 선언 소유 기록 | 2-12 |
+| 계정 기록 | [찾기-2] |
+| Keeper `tools.deny`, 설치 비밀, Lane 선언, 패치 | [찾기-3]의 3-2부터 3-5까지 |
+
+모두 확인했으면 설치합니다. 처음 설치할 때와 같은 `--prefix`와 `--base-path`를
+씁니다.
+
+```sh
+# [설치-1]
+curl -fsSL -o "$TOOLS/install.sh" "$URL/install.sh"
+bash "$TOOLS/install.sh" --version "$TAG" --base-path "$BASE" --force --no-wizard
+```
+
+## 5. 시작한 뒤
+
+**서버: 0.89.0이 도는 중.**
+
+### 5-1. 시작 확인
+
+평소 쓰던 방법으로 서버를 시작하고 확인합니다.
+
+```sh
+# [확인-1]
+masc --version
+curl -fsS "$SERVER/health?full=1" | jq '.keeper_config_errors'
+```
+
+`keeper_config_errors`에 Keeper가 나오면 3-2를 다시 봅니다. TUI도 0.89.0으로 올리고,
+열려 있던 대시보드 탭은 모두 새로 고칩니다. 옛 화면은 Keeper 목록과 승인 요청을 읽지
+못하고 손님 패치를 저장하지 못합니다. 열려 있던 옛 탭은 새 Mac 로그인 알림이 섞인
+런타임 알림 목록도 통째로 읽지 못합니다 (#61590, #61664, #61951, #61979, #62020,
+#62028, #62049, #62107).
+
+런타임 알림을 직접 읽는 감시 도구가 있다면 `outside_mac_login`을 다루는 줄을 더합니다.
+[런타임 알림](runtime-alerts.md)에 예가 있습니다 (#62107).
+
+### 5-2. Memory 읽기 다시 시작
+
+2-5에서 턴 로그를 옮긴 Keeper만 해당합니다. 첫 턴을 마친 뒤 상태를 봅니다.
+
+```sh
+# [확인-2]
+curl -fsS "$SERVER/health?full=1" |
+  jq '.librarian.keepers[]? | {keeper, unread: .row.unread, acts: .row.available_acts, last_read: .row.last_read}'
+```
+
+`turn_log_replaced`가 보이면, 그 안의 `observed` 값을 넣어 보냅니다. 관리자 권한이
+필요합니다 (#61953).
+
+```sh
+# [확인-3]
+curl -fsS -X POST "$SERVER/api/v1/keepers/$KEEPER/memory/act" \
+  -H 'Content-Type: application/json' \
+  -d '{"action":"restart_reading","observed":"<새 턴 로그 ID>"}'
+```
+
+### 5-3. Goal 잭이 멈췄을 때
+
+로그가 `goal_events.jsonl`의 바이트 위치를 알려 주면, 서버를 멈추고 **그 행 하나만**
+지운 뒤 다시 시작합니다. 옛 서버의 Patchbay가 이미 읽은 행이면 나오지 않습니다. 이
+행의 측정 사건을 잃습니다 (#61851).
+
+### 5-4. Slack
+
+1. 계정 서버에 Keeper마다 `slack_apps` 항목을 넣고, 각 Keeper의 Connections 화면에서
+   첫 관리 계정을 등록합니다. 앱마다 OAuth Client ID가 따로 있어야 합니다. 이전의 개인
+   연결과 채널 허락으로는 접근할 수 없습니다 (#61424).
+2. 이미 Slack 손님이 있던 Keeper는 손님 길이 켜질 때까지 손님에게 답하지 않습니다.
+   Keeper마다 새 손님 코드를 만들면 길이 생기고 켜집니다. 코드는 아무에게도 보내지
+   않아도 됩니다. 거절된 패치가 남아 있으면 만들어지지 않습니다 (#61691, #61693).
+3. 손님 대화는 새로 시작합니다. 옛 스레드에서는 앱을 다시 멘션합니다. 주인 등록이
+   바뀐 Slack 예약은 다시 만듭니다 (#61720).
+4. 옛 받은 상자 `$M/keepers/<이름>/slack-guests/`는 지워도 됩니다 (#61491).
+
+### 5-5. 알아둘 것
+
+- 누가 썼는지에 대한 대화 기록은 새로 시작하고, 그전 글은 `unknown`이 됩니다.
+  `guest`만 고른 승인 규칙은 옛 손님 글 때문에는 더 묻지 않습니다. 묻게 하려면
+  `guest`와 `unknown`을 함께 고릅니다. 옛 기록이 있던 `.masc/traces/`에는 다른 기록도
+  있으니 지우지 마세요 (#62052).
+- 격리 작업이 남긴 컨테이너와 `.masc/owned_job_data`는 정리되지 않습니다. 필요 없는지
+  확인하고 직접 지웁니다 (#61953).
+- 더 읽지 않는 파일은 디스크에 남습니다: `fusion-runs.jsonl`(#61855),
+  `operator/judgments.jsonl`(#61944).
+- 악보를 쓰면 `scripts/install-alphatex.sh`를 다시 실행합니다 (#61712, #61865).
+- Radio를 쓰면 `masc-radio-decide`와 `masc-radio-recording`을 같은 버전으로 다시
+  설치합니다 (#61797, #61896, #61954).
+- Radio 파일을 직접 복사해 쓴다면 `store_session.py`와 `clock-material.toml`도 함께
+  옮깁니다. 예비 곡을 꺼서 예약된 캠페인을 막아 두었다면, 편성표에서 그 캠페인을 직접
+  지웁니다 (#61725, #61729, #61732).
+- TRPG 워커는 서버를 올린 **뒤에** 올리고 `protocol.py`를 함께 설치합니다
+  (#61913, #61917).
+- 스크립트에서 `masc runtime-*` 설정 명령을 썼다면 `masc models found`, `connect`,
+  `listed`, `check`로 바꿉니다 (#61974, #61975).
+- 지표 알림을 만들어 두었다면 이름을 확인합니다. LLM 요청 지표에 `provider`가 붙었고,
+  지연 시간의 제외 이유 `non_positive`는 `negative`로 바뀌었습니다
+  (#61561, #61565, #61566).
+
+## 되돌아가야 한다면
+
+0.89.0이 쓴 기록은 0.88.0이 읽지 못할 수 있습니다. 바이너리만 바꾸지 말고 서버를
+멈춘 뒤 2-1의 백업으로 `.masc`를 **통째로** 되돌리고, 계정의 외부 저장소도 같은
+시점의 것으로 되돌립니다. 0.89.0에서 한 일은 모두 잃습니다.
+
+백업 없이 0.88.0으로 돌아가면 손님 턴이 있던 Keeper의 턴 목록(#61430), 손님 길 패치
+(#61590), 끊긴 검토의 거절(#61678), 등록이 담긴 Slack 경로와 늦은 승인(#61720,
+#61721), 모델이 기록된 계정(#62065)을 읽지 못합니다. 별명으로 보낸 미전달 메시지는
+받는 사람이 지켜지지 않습니다(#61801).
+
+## 문제가 없으면
+
+며칠 써 보고 문제가 없으면 `$BASE/masc-0.88.0-aside`와 백업을 지웁니다. 둘 다 옛
+대화와 자격 증명을 담고 있습니다.

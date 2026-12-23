@@ -837,6 +837,16 @@ curl -fsSL -o "$TOOLS/install.sh" "$URL/install.sh"
 bash "$TOOLS/install.sh" --version "$TAG" --base-path "$BASE" --force --no-wizard
 ```
 
+Candle 감정 애드온을 쓴다면 서버를 시작하기 전에 `masc-lane-candle-appraiser:0.1.9`
+이미지가 있어야 합니다 (#62147).
+
+- 선언에 `package = "candle-appraiser"`라고 적었으면 위 설치가 이미지를 만듭니다. 설치
+  끝에 `a carried Add-on package`로 시작하는 경고가 나왔으면 원인을 풀고
+  `masc carried-addon-setup --declared --base-path "$BASE"`를 실행합니다.
+- `manifest_path`로 패키지를 지정했으면 새 버전으로 바꾸기 전에 v0.89.0 소스의 루트에서
+  `docker build -f addons/candle-appraiser/Dockerfile -t masc-lane-candle-appraiser:0.1.9 addons`를
+  실행합니다.
+
 ## 5. 시작한 뒤
 
 **서버: 0.89.0이 도는 중.**

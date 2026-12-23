@@ -56,11 +56,11 @@ let read flow =
   let designs = Result.map_error Addon_records.Errors.message (Design.Log.read flow.designs) in
   Ok ({ current; tallies = first Tally.shown every; designs }, every)
 
-type screened = { table : shown; campaigns : Tally.t list; lines : Trpg_log.line list }
+type screened = { now : shown; every : Tally.t list; lines : Trpg_log.line list }
 
 let screened flow =
-  let* table, campaigns = read flow in
-  Ok { table; campaigns; lines = Campaigns.lines flow.campaigns table.current }
+  let* now, every = read flow in
+  Ok { now; every; lines = Campaigns.lines flow.campaigns now.current }
 
 let ended_lines flow number = Campaigns.ended_lines flow.campaigns number
 let shown flow = Result.map fst (read flow)

@@ -49,6 +49,10 @@ let whole value label =
   let* number = integer value label in
   if number < 0 then refuse "%s must be 0 or more" label else Ok number
 
+let counted value label =
+  let* number = integer value label in
+  if number < 1 then refuse "%s must be 1 or more" label else Ok number
+
 let real value label = match value with
   | `Int number -> Ok (float_of_int number)
   | `Float number when Float.is_finite number -> Ok number

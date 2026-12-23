@@ -45,8 +45,8 @@ val export : t -> int option -> (string option, [> error ]) result
 (** {1 The screen} *)
 
 type screened = private {
-  table : shown;
-  campaigns : Trpg_tally.t list;  (** Every one, newest first. *)
+  now : shown;
+  every : Trpg_tally.t list;  (** Every campaign, newest first. *)
   lines : Trpg_log.line list;  (** Of the last campaign. *)
 }
 

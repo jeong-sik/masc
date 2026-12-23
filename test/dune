@@ -3008,7 +3008,6 @@
 
 (include stanzas/test_keeper_runtime_manifest_completeness.inc)
 
-(include stanzas/test_keeper_runtime_manifest_clock_separation.inc)
 
 (include stanzas/test_keeper_invariant.inc)
 

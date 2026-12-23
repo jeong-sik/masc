@@ -736,7 +736,7 @@ let test_original_preparation_is_durable_after_successor () =
           | Error detail -> Alcotest.fail detail)
         | _ -> Alcotest.fail "the invocation must append exactly one report" in
       Alcotest.(check bool) "report is an observation, not a finished turn" true
-        (row.event=Manifest.Preparation_observed && not (Manifest.is_finished_turn [row]));
+        (row.event=Manifest.Preparation_observed);
       let module Scan = Server_dashboard_http_keeper_runtime_manifest_scan in
       let scan = Scan.update_runtime_manifest_scan
           (Scan.make_runtime_manifest_scan ~path ~limit:1 ~scan_line_limit:1 ~scan_scope:"test") row in

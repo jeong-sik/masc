@@ -591,7 +591,6 @@ epic = 5000
 
 let skill_md text = "---\nname: mine\ndescription: Fixture\n---\n" ^ text ^ "\n"
 
-(* Each of these was taken by the preview and then refused or lost. *)
 let test_a_preset_with_a_persons_words () =
   with_place (fun place ->
     Masc_test_rbac_fixture.with_fixture
@@ -731,6 +730,7 @@ let test_an_approval_mode_over_the_default () =
       set (Tools.shared ()) second Tools.Auto))
 ;;
 
+(* Each of these was taken by the preview and then refused or lost. *)
 let test_what_a_store_would_not_take () =
   let ruled =
     {|[patch]
@@ -1280,6 +1280,7 @@ let test_secrets () =
     let settings_folder = Filename.concat second.base "xdg" in
     Masc_test_deps.with_process_env "XDG_CONFIG_HOME" (Some settings_folder) (fun () ->
       let config = Masc.Workspace.default_config second.base in
+      put second.config_root "runtime.toml" runtime;
       set second ~scope:shared ~keeper_name:"" "KEPT" "second";
       let standings () =
         Moved_secrets.plan ~config secrets
@@ -1342,7 +1343,7 @@ let test_secrets () =
       let row = runtime_row () in
       Alcotest.(check string)
         "runtime.toml can be saved now"
-        "add"
+        "change"
         (match row.standing with
          | Plan.Refused reason -> reason
          | Plan.Add | Plan.Same | Plan.Change _ -> standing_word row);

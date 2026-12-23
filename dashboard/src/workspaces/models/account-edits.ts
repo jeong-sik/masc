@@ -86,7 +86,7 @@ export function setStart(service: ModelService, start: 'FIRST' | 'BY_KEEPER'): E
     service,
     start === 'FIRST'
       ? { ko: `${service.label} 서비스는 1번 계정부터 부릅니다.`, en: `${service.label} is now called from account 1.` }
-      : { ko: `${service.label} 계정을 Keeper마다 나눠서 씁니다.`, en: `Each Keeper now starts at its own ${service.label} account.` },
+      : { ko: `${service.label} 계정을 Keeper마다 나눠서 씁니다.`, en: `Keepers are now spread over the ${service.label} accounts.` },
     (before) => ({ ...before, start }),
   )
 }

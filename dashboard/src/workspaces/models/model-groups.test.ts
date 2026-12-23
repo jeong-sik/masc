@@ -11,7 +11,7 @@ const settings = makeSettings({ services: [makeService('box', accounts, { kind: 
 const heard = (...models: readonly (readonly ListedModel[])[]): Listings =>
   new Map(models.map((listed, index) => [accounts[index]?.name ?? '', { kind: 'listed', models: listed }]))
 const rows = (listings: Listings): readonly ModelRow[] =>
-  groupsFor(settings, listings, '', ['order']).flatMap((group) => group.rows).flatMap((row) => (row.kind === 'model' ? [row] : []))
+  groupsFor(settings, 0, listings, '', ['order']).flatMap((group) => group.rows).flatMap((row) => (row.kind === 'model' ? [row] : []))
 
 it('lists a model once that two accounts have, with both of them and the size either says', () => {
   const found = rows(heard([model('nova', { window: null })], [model('nova', { window: 128_000 }), model('sol')])).filter((row) => row.model === 'nova')

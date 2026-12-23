@@ -17,12 +17,15 @@ export function Accounts() {
   // A service that has to say that a change was not saved stays in sight.
   const speaks = ({ name, accounts }: ModelService) =>
     noteSpot === `service ${name}` || accounts.some((account) => noteSpot === `account ${account.name}`)
+  const ranked = shown.services.filter(areRanked)
   const off = shown.services.filter((service) => isOff(service) && !speaks(service))
   return html`
     <section className="mdl-services" aria-labelledby="mdl-accounts-title">
       <header className="mdl-section-head">
         <h2 id="mdl-accounts-title">${say('계정', 'Accounts')}</h2>
-        ${shown.services.some(areRanked) && html`<p className="mdl-hint">${say('위에 있는 계정부터 씁니다.', 'The one on top is used first.')}</p>`}
+        ${ranked.length > 0 && html`<p className="mdl-hint">${ranked.some(({ start }) => start === 'BY_KEEPER')
+          ? say('한 계정이 안 되면 다음 계정을 씁니다.', 'When one cannot answer, the next one is used.')
+          : say('위에 있는 계정부터 쓰고, 안 되면 다음 계정을 씁니다.', 'The one on top is used first. When it cannot answer, the next one is.')}</p>`}
       </header>
       <div className="mdl-service-list">
         ${shown.services.filter((service) => !off.includes(service)).map((service) => html`<${ServiceCard} key=${service.name} service=${service} />`)}

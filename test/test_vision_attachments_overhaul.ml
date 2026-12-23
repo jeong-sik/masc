@@ -1582,7 +1582,10 @@ let test_image_siblings_come_from_the_catalog () =
       ^ chat "openai_keyless"
     in
     Fs_compat.save_file config_path config;
-    (match Runtime.init_default ~config_path with Ok () -> () | Error detail -> fail detail);
+    (* The load of a server that comes up: a strict one refuses the file. *)
+    (match Runtime.init_default_degraded_report ~config_path with
+     | Ok (Runtime.Initialized | Initialized_degraded _) -> ()
+     | Error error -> fail (Runtime.strict_init_error_to_string error));
     check bool "generation is offered so the caller can get the diagnosis" true
       (Runtime_agent.has_image_generator ());
     Eio_main.run @@ fun env ->

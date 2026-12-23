@@ -44,6 +44,12 @@ export function workshopOffer(schema: Json | null): WorkshopOffer | null {
   }
 }
 
+/** Every value a member's schema spells out, as `const`, `enum` or a `oneOf` of either. */
+function spelledValues(property: Json): readonly unknown[] {
+  const branches = Array.isArray(property.oneOf) ? property.oneOf.filter(isJsonRecord) : []
+  return [property, ...branches].flatMap(item => [item.const, ...(Array.isArray(item.enum) ? item.enum : [])])
+}
+
 /** A generic form must never default an external review decision, including
  * when an older or newer worker advertises an unsupported consent shape. */
 export function carriesReviewConsent(schema: Json | null): boolean {
@@ -51,8 +57,8 @@ export function carriesReviewConsent(schema: Json | null): boolean {
   if (isJsonRecord(schema.properties)) {
     const { kind, topic, confirm } = schema.properties
     if (isJsonRecord(confirm)) {
-      if ([confirm.const, ...(Array.isArray(confirm.enum) ? confirm.enum : [])].some(isReviewScope)) return true
-      if (topic && isJsonRecord(kind) && (kind.const === 'ask' || (Array.isArray(kind.enum) && kind.enum.includes('ask')))) return true
+      if (spelledValues(confirm).some(isReviewScope)) return true
+      if (topic && isJsonRecord(kind) && spelledValues(kind).includes('ask')) return true
     }
   }
   return [schema.oneOf, schema.anyOf, schema.allOf].some(branches => Array.isArray(branches)

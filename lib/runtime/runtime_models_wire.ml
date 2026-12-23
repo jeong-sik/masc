@@ -34,11 +34,18 @@ let stated_or_null fields json key read =
   Option.to_result ~none:(Printf.sprintf "%s: state it, or null to take it out of the file" key) value
 ;;
 
+let effort raw =
+  Option.to_result ~none:(Printf.sprintf "%S is no reasoning effort" raw) (Effort.of_string raw)
+;;
+
 let effort_field json key =
   let* raw = nonempty json key in
-  Option.to_result
-    ~none:(Printf.sprintf "%s: %S is no reasoning effort" key raw)
-    (Effort.of_string raw)
+  Result.map_error (Printf.sprintf "%s: %s" key) (effort raw)
+;;
+
+let efforts_field json key =
+  let* names = Fields.require_string_list json key in
+  Fields.decode_list key effort names
 ;;
 
 let service_field json = Result.map Runtime_service.of_name (nonempty json "service")
@@ -189,14 +196,18 @@ let change json =
     let+ start = start_field json in
     Set_service { service; accounts; start }
   | "describe_model" ->
-    let* fields = only [ "service"; "model"; "max_context"; "tools_support" ] in
+    let* fields =
+      only [ "service"; "model"; "max_context"; "tools_support"; "efforts"; "images_support" ]
+    in
     let* service = service_field json in
     let* model = nonempty json "model" in
     let* max_context = stated_or_null fields json "max_context" Fields.required_int_field in
     (* A client's model says nothing of tools, and the loader asks for it of
        any other. *)
-    let+ tools_support = Fields.optional_bool_field json "tools_support" in
-    Describe_model { service; model; max_context; tools_support }
+    let* tools_support = Fields.optional_bool_field json "tools_support" in
+    let* efforts = stated fields json "efforts" efforts_field in
+    let+ images_support = stated fields json "images_support" Fields.required_bool_field in
+    Describe_model { service; model; max_context; tools_support; efforts; images_support }
   | "forget_model" ->
     let* _ = only [ "service"; "model" ] in
     let* service = service_field json in
@@ -206,7 +217,7 @@ let change json =
     let* fields = only [ "account"; "enabled"; "label"; "max_concurrent" ] in
     let* account = nonempty json "account" in
     let* enabled = given fields json "enabled" Fields.required_bool_field in
-    let* label = given fields json "label" nonempty in
+    let* label = given fields json "label" Fields.required_string_field in
     let+ max_concurrent = stated fields json "max_concurrent" Fields.required_int_field in
     Set_account { account; enabled; label; max_concurrent }
   | "set_job" ->
@@ -216,16 +227,36 @@ let change json =
     let* enabled = given fields json "enabled" Fields.required_bool_field in
     let+ max_output_tokens = stated fields json "max_output_tokens" Fields.required_int_field in
     Set_job { job; steps; enabled; max_output_tokens }
+  | "forget_job" ->
+    let* _ = only [ "job" ] in
+    let+ job = job_field json in
+    Forget_job job
   | "set_media" ->
     let* fields = only [ "seat"; "step" ] in
     let* seat = seat_field json in
     let+ step = stated_or_null fields json "step" step_field in
     Set_media { seat; step }
+  | "disconnect_account" ->
+    let* _ = only [ "account"; "with_steps" ] in
+    let* account = nonempty json "account" in
+    let+ with_steps = Fields.required_bool_field json "with_steps" in
+    Disconnect_account { account; with_steps }
   | "set_context_cap" ->
     let* _ = only [ "tokens" ] in
     let+ tokens = Fields.required_nullable_int_field json "tokens" in
     Set_context_cap tokens
   | other -> Error (Printf.sprintf "%S is no change of the model settings" other)
+;;
+
+let job_of_yojson json : (job, string) result =
+  let* fields = fields ~context:"a job" [ "job"; "steps"; "enabled"; "max_output_tokens" ] json in
+  let* owner = job_field json in
+  let* steps = stated_or_null fields json "steps" steps_field in
+  let* enabled = Fields.required_bool_field json "enabled" in
+  let+ max_output_tokens =
+    stated_or_null fields json "max_output_tokens" Fields.required_int_field
+  in
+  { owner; enabled; max_output_tokens; steps; names_runtimes = false }
 ;;
 
 let changes_of_yojson json =
@@ -248,6 +279,7 @@ let nullable write : 'a option -> Yojson.Safe.t = Option.fold ~none:`Null ~some:
 let whole number : Yojson.Safe.t = `Int number
 let flag value : Yojson.Safe.t = `Bool value
 let effort_json effort = text (Effort.to_string effort)
+let efforts_json efforts : Yojson.Safe.t = `List (List.map effort_json efforts)
 let service_json service = text (Runtime_service.name service)
 
 (* A key only when there is something to say. *)
@@ -312,13 +344,15 @@ let change_fields : change -> string * json_fields = function
       ; "accounts", nullable texts accounts
       ; "start", text (Runtime_toml_services.start_name start)
       ] )
-  | Describe_model { service; model; max_context; tools_support } ->
+  | Describe_model { service; model; max_context; tools_support; efforts; images_support } ->
     ( "describe_model"
     , [ "service", service_json service
       ; "model", text model
       ; "max_context", nullable whole max_context
       ]
-      @ said "tools_support" flag tools_support )
+      @ said "tools_support" flag tools_support
+      @ said "efforts" (nullable efforts_json) efforts
+      @ said "images_support" (nullable flag) images_support )
   | Forget_model { service; model } ->
     "forget_model", [ "service", service_json service; "model", text model ]
   | Set_account { account; enabled; label; max_concurrent } ->
@@ -333,9 +367,19 @@ let change_fields : change -> string * json_fields = function
       @ said "steps" (nullable steps_json) steps
       @ said "enabled" flag enabled
       @ said "max_output_tokens" (nullable whole) max_output_tokens )
+  | Forget_job job -> "forget_job", [ "job", text (Schema.exact_lane_key job) ]
   | Set_media { seat; step } ->
     "set_media", [ "seat", text (seat_name seat); "step", nullable step_json step ]
+  | Disconnect_account { account; with_steps } ->
+    "disconnect_account", [ "account", text account; "with_steps", flag with_steps ]
   | Set_context_cap tokens -> "set_context_cap", [ "tokens", nullable whole tokens ]
+;;
+
+let step_to_yojson = step_json
+
+let job_to_yojson job : Yojson.Safe.t =
+  let (_ : string), fields = change_fields (stating job) in
+  `Assoc fields
 ;;
 
 let change_to_yojson change : Yojson.Safe.t =
@@ -345,22 +389,18 @@ let change_to_yojson change : Yojson.Safe.t =
 
 (* --- Refusals --- *)
 
-let seat_text ~preset ~seat = preset ^ "." ^ Fusion_policy.seat_kind_key seat
-
 let reference_fields references : json_fields =
-  let named read = List.filter_map read references in
-  [ ( "keepers"
-    , texts
-        (named (function
-           | Text.Keeper_assignment keeper -> Some keeper
-           | Default_runtime | Spare_lane | Fusion_seat _ -> None)) )
+  let keepers =
+    List.filter_map
+      (function
+        | Text.Keeper_assignment keeper -> Some keeper
+        | Default_runtime | Spare_lane | Fusion_seat _ -> None)
+      references
+  in
+  [ "keepers", texts keepers
   ; "default", flag (List.mem Text.Default_runtime references)
   ; "spare", flag (List.mem Text.Spare_lane references)
-  ; ( "fusion_seats"
-    , texts
-        (named (function
-           | Text.Fusion_seat { preset; seat } -> Some (seat_text ~preset ~seat)
-           | Keeper_assignment _ | Default_runtime | Spare_lane -> None)) )
+  ; "fusion_seats", texts (Text.fusion_seats references)
   ]
 ;;
 
@@ -392,13 +432,19 @@ let places_fields places : json_fields =
 let fault_fields : Runtime_config_error.step_fault -> string * json_fields = function
   | Unknown_service -> "unknown_service", []
   | Unknown_window -> "unknown_window", []
-  | Effort_not_taken takes -> "effort_not_taken", [ "takes", `List (List.map effort_json takes) ]
+  | Effort_not_taken takes -> "effort_not_taken", [ "takes", efforts_json takes ]
   | Window_below_client_floor { window; floor } ->
     "window_too_small", [ "window", whole window; "floor", whole floor ]
   | Request_refused detail -> "request_refused", [ "detail", text detail ]
+  | Unfit (Answer_form_unstated keys) -> "answer_form_unstated", [ "keys", texts keys ]
+  | Unfit Service_does_no_jobs -> "service_does_no_jobs", []
+  | Unfit (Cannot_judge detail) -> "cannot_judge", [ "detail", text detail ]
+  | Unfit Reads_no_images -> "reads_no_images", []
+  | Unfit Makes_no_images -> "makes_no_images", []
 ;;
 
 let refusal_fields : refusal -> string * json_fields = function
+  | Already_connected account -> "already_connected", [ "account", text account ]
   | Order_absent order -> "order_absent", [ "order", text order ]
   | Order_exists order -> "order_exists", [ "order", text order ]
   | Order_in_use { order; references } ->
@@ -409,10 +455,23 @@ let refusal_fields : refusal -> string * json_fields = function
   | Accounts_undecided { service; accounts } ->
     "accounts_undecided", [ "service", service_json service; "accounts", texts accounts ]
   | Nobody_answers { place; step } -> "nobody_answers", place_fields place ~step
+  | Count_missing { owner; provider_id; slot_id = _ } ->
+    "count_missing", ("account", text provider_id) :: place_fields (Schema.Job owner) ~step:None
+  | Deadline_missing { owner; provider_id; slot_id = _ } ->
+    "deadline_missing", ("account", text provider_id) :: place_fields (Schema.Job owner) ~step:None
+  | Limit_missing lane -> "limit_missing", place_fields (Schema.Job (Builtin lane)) ~step:None
+  | Differs_only_in_case { named; name; known } ->
+    let kind =
+      match named with
+      | Order -> [ "kind", text "order" ]
+      | Account -> [ "kind", text "account" ]
+      | Model service -> [ "kind", text "model"; "service", service_json service ]
+    in
+    "differs_only_in_case", kind @ [ "name", text name; "known", text known ]
   | Step_at_fault (Service_table_unknown service) ->
     "unknown_service", [ "service", service_json service ]
-  | Step_at_fault (Job_unanswered job) ->
-    "nobody_answers", place_fields (Schema.Job job.owner) ~step:None
+  | Step_at_fault (Job_unanswered { owner; waiting = _ }) ->
+    "nobody_answers", place_fields (Schema.Job owner) ~step:None
   | Step_at_fault (Step_refused { place; index; step; fault }) ->
     let code, fields = fault_fields fault in
     ( code
@@ -427,7 +486,16 @@ let refusal_to_yojson refusal : Yojson.Safe.t =
   `Assoc (("code", text code) :: fields)
 ;;
 
+let step_refusal_to_yojson refusal : Yojson.Safe.t =
+  let code, fields = refusal_fields refusal in
+  let is_place (key, _) = List.mem key [ "order"; "job"; "seat"; "step"; "path" ] in
+  `Assoc (("code", text code) :: List.filter (fun field -> not (is_place field)) fields)
+;;
+
+let at_its_key ({ path; message } : Runtime_toml.parse_error) = path ^ ": " ^ message
+
 let refusal_text : refusal -> string = function
+  | Already_connected account -> Printf.sprintf "account %S gets in the same way" account
   | Order_absent order -> Printf.sprintf "no order is called %S" order
   | Order_exists order -> Printf.sprintf "an order called %S is there already" order
   | Order_in_use { order; references } ->
@@ -446,15 +514,18 @@ let refusal_text : refusal -> string = function
       "accounts %s all answer for %S; say which of them answer, in order"
       (String.concat ", " accounts)
       (Runtime_service.name service)
-  | Nobody_answers { place; step } ->
+  | Nobody_answers { place; step = None } ->
+    Printf.sprintf "no step of %s can be called" (Runtime_toml_orders.place_path place)
+  | Nobody_answers { place; step = Some index } ->
     Printf.sprintf
       "no account that is on answers %s"
-      (match step with
-       | None -> Runtime_toml_orders.place_path place
-       | Some index -> Runtime_toml_orders.step_path place index)
-  | Step_at_fault refusal ->
-    let { Runtime_toml.path; message } = Runtime_config_error.error_of_order_refusal refusal in
-    path ^ ": " ^ message
+      (Runtime_toml_orders.step_path place index)
+  | Count_missing lack -> at_its_key (Runtime_config_error.error_of_undeclared_seats lack)
+  | Deadline_missing gap -> at_its_key (Runtime_config_error.error_of_absent_deadline gap)
+  | Limit_missing lane ->
+    Printf.sprintf "the job %s runs only with max_output_tokens" (Standalone_lane.to_id lane)
+  | Differs_only_in_case name -> Runtime_name_case.to_string name
+  | Step_at_fault refusal -> at_its_key (Runtime_config_error.error_of_order_refusal refusal)
   | Invalid { path = ""; message } -> message
   | Invalid { path; message } -> path ^ ": " ^ message
 ;;

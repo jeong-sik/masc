@@ -83,7 +83,10 @@ let cleanup_and_duplicate_evidence () = with_cases (fun _ pending context cases 
      fail "malformed cleanup erased or misreported independently verified completion");
   let proof=released [0,answer;0,answer;1,Release.answer_of_json (`Assoc [])] in
   check int "identical window is not duplicated or stripped by later receipt" 1
-    (List.length (Release.window_bindings proof));
+    (match proof with
+     | Release.Completed_by_evidence evidence -> List.length (List.filter (function
+         | Release.Window_step _ -> true | Release.Receipt_step _ -> false) evidence)
+     | Release.Released_by_receipts _ -> 0);
   List.iter (fun answers -> match Release.judge answers with
     | Unconfirmed (Step_not_released {answer=Conflicting_evidence;_}) -> ()
     | Unconfirmed (Step_not_released {answer=(Receipt_with_dialog|Void_answer|Undeclared_answer
@@ -108,7 +111,7 @@ let pending_and_space_fences () = with_cases (fun input pending context cases ->
   let expected,completion=completed context cases "normal" in
   let proof=released [0,ok (Release.answer_of_window ~expected completion)] in
   check bool "stale generation cannot settle actual pending" true
-    (Result.is_error (Input.command_settled input ~generation:"stale" proof));
+    (Result.is_error (Input.settle input ~generation:"stale" (Released proof)));
   check bool "stale generation leaves the pending input" true (Input.status input=Input.Uncertain pending);
   (* The other connection's own command and generation, on a Page of Space 7:
      only the Space differs. *)
@@ -120,8 +123,8 @@ let pending_and_space_fences () = with_cases (fun input pending context cases ->
     let other_expected,other_completion=completed other_context other_cases "normal" in
     let other_proof=released [0,ok (Release.answer_of_window ~expected:other_expected other_completion)] in
     check bool "another Space cannot settle a native-window proof from this Space's Page" true
-      (Result.is_error (Input.command_settled elsewhere ~generation:other.generation other_proof)));
-  ok (Input.command_settled input ~generation:pending.Input.generation proof);
+      (Result.is_error (Input.settle elsewhere ~generation:other.generation (Released other_proof))));
+  ok (Input.settle input ~generation:pending.Input.generation (Released proof));
   check bool "the exact pending generation settles from its native completion" true
     (Input.status input=Input.Ready Command_settled))
 

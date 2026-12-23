@@ -11,11 +11,10 @@ let of_handler (handler : Keeper_tool_descriptor.runtime_handler) =
   match handler with
   | Keeper_tool_descriptor.Tool_lane_addon _
   | Keeper_tool_descriptor.Tool_execute
-  (* An unconfirmed owned-job launch may have started its process. A failed
+  (* An unconfirmed fork or check launch may have started. A failed
      call cannot authorize issuing a replacement command in this turn. *)
   | Keeper_tool_descriptor.Tool_keeper_fork_dispatch
-  | Keeper_tool_descriptor.Tool_keeper_check_dispatch
-  | Keeper_tool_descriptor.Tool_keeper_job_dispatch ->
+  | Keeper_tool_descriptor.Tool_keeper_check_dispatch ->
     Any_effect_ends_turn
   | Keeper_tool_descriptor.Tool_peer_artifact
   | Keeper_tool_descriptor.Tool_edit_file
@@ -103,12 +102,8 @@ let of_handler (handler : Keeper_tool_descriptor.runtime_handler) =
     | Keeper_tool_descriptor.Tool_masc_agent_timeline_dispatch
     | Keeper_tool_descriptor.Tool_masc_schedule_dispatch
     | Keeper_tool_descriptor.Tool_masc_keeper_dispatch
-    | Keeper_tool_descriptor.Tool_masc_fusion_dispatch
-    | Keeper_tool_descriptor.Tool_masc_fusion_status
-    | Keeper_tool_descriptor.Tool_masc_fusion_decision
     | Keeper_tool_descriptor.Tool_masc_file_dispatch
     | Keeper_tool_descriptor.Tool_masc_wiki_dispatch
-    | Keeper_tool_descriptor.Tool_masc_local_runtime_dispatch
     | Keeper_tool_descriptor.Tool_analyze_image | Keeper_tool_descriptor.Tool_read_image | Keeper_tool_descriptor.Tool_generate_image
     | Keeper_tool_descriptor.Tool_music_render ) ->
     Failure_returns_to_model

@@ -1,42 +1,45 @@
 name = "Execute"
 domain = "execution"
 description = """
-Run one command inside the Keeper sandbox. Give exactly one of argv or \
-command: argv is one non-empty argv process vector run without a shell, tokens \
-verbatim, and command is one line handed to a real shell. cwd is a relative \
-path inside the path jail, and MASC never interprets program or subcommand \
-meaning. endpoint names another SSH endpoint the operator registered and runs \
-this one call there, in this Keeper's folder on that endpoint; files do not \
-follow between endpoints, and only a Keeper whose own sandbox is remote_ssh \
-can name one. A call runs to completion or stops at timeout_sec, and a sleep loop holds \
-the turn for the whole wait. With run_in_background true the call returns a \
-request_id at once and the result arrives later as a tool-result receipt \
-that wakes the Keeper; a server restart ends the run and the receipt says \
-so. A GitHub Actions run, or all pages of a commit's push, pull_request and \
-workflow_run checks, is waited for with masc_schedule_create until_github_run or \
-until_github_checks, which wakes the Keeper when they end. Checks outside GitHub \
-Actions and downstream runs not registered yet are not covered. intent is one \
-of auto (the default) or \
-request_effect. In auto mode an observation-only run returns its \
-actual exit status and output, including failed writes; auto never authorizes \
-an effect. Use intent=request_effect when the command needs \
-persistent writes or network effects: the configured Gate decides permission \
-before effect execution. A nonzero exit alone is not a permission request. \
-A completed tool call means the command ran: read ok and status for its result. \
-For checks, prefer argv so the checked program supplies the exit status. \
-Shell pipelines normally report the last stage; use bash with -o pipefail \
-when an earlier stage's failure must survive a pipe to tail or tee. \
-Output over the inline limit, or output that is not UTF-8, comes back under \
-structured_content beside an artifact_manifest reference: ok and status as \
-usual, with output_artifact (stdout, then stderr), stdout_artifact and \
-stderr_artifact in place of output. Each names the stored bytes by sha256 \
-with a preview, and keeper_artifact_read returns the rest. A stream with the \
-same sha256 as output_artifact holds the same bytes and has an empty preview. \
-A stored result, this one's or any tool's, can be a command's standard input: \
-give its sha256 as stdin_result and the command reads all of it from stdin. \
-Use it to search, filter, count or reshape a stored result: the bytes go to \
-the program and not to you. \
-Do not repeat a write just because its output was truncated."""
+Run one command inside the Keeper sandbox and wait for it to finish or reach \
+timeout_sec. Give exactly one of argv (a process vector run without a shell) \
+or command (one line handed to a real shell). cwd is a relative path inside \
+the path jail.
+
+Effects: intent=auto, the default, asks for no effect permission and is not a \
+dry run: where the Gate already allows this Keeper, a write persists. An \
+observation-only run returns its real exit status and output, failed writes \
+included. \
+Use intent=request_effect when the command needs persistent writes or network \
+effects; the configured Gate decides before it runs. A nonzero exit alone is \
+not a permission request.
+
+Result: a completed call means the command ran; read ok and status. For checks \
+prefer argv, so the checked program gives the exit status. A pipeline reports \
+its last stage; use bash with -o pipefail when an earlier failure must show. \
+Output that is over the inline limit or not UTF-8 is stored: output_artifact \
+(stdout, then stderr), stdout_artifact and stderr_artifact under \
+structured_content replace output, each with a sha256 and a preview. One with \
+the same sha256 as output_artifact holds the same bytes and has an empty \
+preview. keeper_artifact_read returns the rest. Do not repeat a write because \
+its output was truncated.
+
+Stored input: pass the sha256 of any tool's stored result as stdin_result and \
+the command reads all of it from stdin. Search, count or reshape it there and \
+print only the answer.
+
+A sleep loop holds the turn. run_in_background=true returns a request_id. \
+A receipt normally wakes the original Keeper. Restart can leave a run unfinished. \
+If a result is missing or unfinished, check what changed before retrying. \
+For a GitHub Actions run, or all \
+pages of a commit's push, pull_request and workflow_run checks, use \
+masc_schedule_create until_github_run or until_github_checks, which wakes the \
+Keeper when they end; checks outside GitHub Actions and downstream runs not \
+registered yet are not covered.
+
+endpoint runs this one call on another SSH endpoint the operator registered, \
+in this Keeper's folder there. Files do not follow between endpoints, and only \
+a Keeper whose own sandbox is remote_ssh can name one."""
 
 [[params]]
 name = "argv"
@@ -91,7 +94,7 @@ description = "auto permits restricted execution as configured; request_effect a
 name = "run_in_background"
 type = "boolean"
 default = false
-description = "true returns a request_id at once and runs the command on the server until it exits or reaches timeout_sec. Defaults to false."
+description = "true requires a stable Keeper ID. It returns a request_id at once and runs the command on the server until it exits or reaches timeout_sec. Only the original Keeper can receive its receipt. Defaults to false."
 
 [[params]]
 name = "stdin_result"

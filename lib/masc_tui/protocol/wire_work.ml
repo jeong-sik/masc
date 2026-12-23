@@ -2424,7 +2424,7 @@ let decode_graphql_ask_resolution = function
 
 let decode_graphql_ask_row (row : Keeper_asks_graphql_t.keeper_ask) =
   let* ask_id = sched_nonblank ~field:"keeperAsks.asks[].askId" row.ask_id in
-  let* keeper = sched_nonblank ~field:"keeperAsks.asks[].keeper" row.keeper in
+  let* keeper = sched_nonblank ~field:"keeperAsks.asks[].keeperName" row.keeper in
   let* asked_at =
     sched_finite_float ~field:"keeperAsks.asks[].askedAt" row.asked_at
   in

@@ -36,9 +36,14 @@ val validate :
     becomes an admitted source and is not returned by [selections]. *)
 
 type turn_input
-val for_turn : channel:Keeper_world_observation.keeper_cycle_channel -> t -> turn_input
+val for_turn :
+  ?on_verification_pending:(unit -> unit) ->
+  channel:Keeper_world_observation.keeper_cycle_channel -> t -> turn_input
 (** [channel] is the one the cycle was decided on
     ({!Keeper_world_observation.keeper_cycle_decision}). *)
+
+val verification_pending : turn_input -> unit
+(** Re-arm the cycle's wake check if verification began after intake. *)
 
 val sources : turn_input -> t
 val wake : turn_input -> Keeper_registry.wake_reason

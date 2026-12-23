@@ -7,47 +7,46 @@ open Alcotest
 let fixture =
   {|# operator note above everything
 [runtime]
-default = "stub-http.stub-model"
+default = "stub"
 
-[runtime.lanes.fusion-judge]
-candidates = ["stub-http.stub-model", "stub-http.stub-alt"]
+[runtime.orders.stub]
+steps = [{ service = "stub-http", model = "stub-model" }]
+
+[runtime.orders.alt]
+steps = [{ service = "stub-http", model = "stub-alt" }]
+
+[runtime.orders.both]
+steps = [{ service = "stub-http", model = "stub-model" }, { service = "stub-http", model = "stub-alt" }]
 
 [providers.stub-http]
 display-name = "Stub HTTP"
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:9/v1"
 
-[models.stub-model]
-api-name = "gpt-5.4"
+[runtime.services.stub-http.models.stub-model]
 max-context = 200000
 tools-support = true
 streaming = true
 
-[models.stub-alt]
-api-name = "gpt-5.4"
+[runtime.services.stub-http.models.stub-alt]
 max-context = 200000
 tools-support = true
 streaming = true
-
-[stub-http.stub-model]
-
-[stub-http.stub-alt]
 
 [fusion]
 enabled = true
-default_preset = "trio"
 
 # the trio note
 [fusion.presets.trio]
-panel = ["stub-http.stub-model", "stub-http.stub-alt"]
+panel = ["stub", "alt"]
 # judge note
-judge = "stub-http.stub-model"
+judge = "stub"
 panel_system_prompt = "Answer."
 judge_system_prompt = "Judge."
 
 [fusion.presets.spare]
-panel = ["stub-http.stub-model"]
-judge = "stub-http.stub-model"
+panel = ["stub"]
+judge = "stub"
 panel_system_prompt = "Answer."
 judge_system_prompt = "Judge."
 |}
@@ -67,7 +66,14 @@ let read path =
 let model_catalog =
   {|
 [[models]]
-model_id = "gpt-5.4"
+model_id = "stub-model"
+provider_name = "stub-http"
+base = "openai_chat"
+max_context_tokens = 200000
+supports_tools = true
+
+[[models]]
+model_id = "stub-alt"
 provider_name = "stub-http"
 base = "openai_chat"
 max_context_tokens = 200000
@@ -97,12 +103,12 @@ let with_model_catalog f =
          f ())
 ;;
 
-let with_config f =
+let with_config ?(more = "") f =
   with_model_catalog @@ fun () ->
   let snapshot = Runtime.For_testing.snapshot () in
   let dir = Filename.temp_dir "fusion-config-edit" "" in
   let path = Filename.concat dir "runtime.toml" in
-  write_file path fixture;
+  write_file path (fixture ^ more);
   Fun.protect
     ~finally:(fun () -> Runtime.For_testing.restore snapshot)
     (fun () ->
@@ -146,10 +152,10 @@ let expect_refusal ~label ~code path operation =
   check string (label ^ ": file untouched") before (read path)
 ;;
 
-let test_upsert_writes_a_lane_judge () =
+let test_upsert_writes_an_order_judge () =
   with_config (fun path ->
     let trio = preset_named path "trio" in
-    let edited = { trio with Fusion_policy.judge = "fusion-judge"; min_answered = 2 } in
+    let edited = { trio with Fusion_policy.judge = "both"; min_answered = 2 } in
     let before_revision = revision path in
     (match apply path (Masc.Fusion_config_edit.Upsert_preset edited) with
      | Ok receipt ->
@@ -188,7 +194,7 @@ let test_stale_revision_is_refused () =
     let before = read path in
     (match
        apply path ~expected_revision:"not-the-revision-on-disk"
-         (Masc.Fusion_config_edit.Upsert_preset { trio with Fusion_policy.judge = "fusion-judge" })
+         (Masc.Fusion_config_edit.Upsert_preset { trio with Fusion_policy.judge = "both" })
      with
      | Error Masc.Fusion_config_edit.Configuration_changed -> ()
      | Error error -> failf "unexpected error: %s" (Masc.Fusion_config_edit.error_message error)
@@ -213,16 +219,7 @@ let test_invalid_preset_is_refused () =
       (Masc.Fusion_config_edit.Upsert_preset { trio with Fusion_policy.name = " trio" }))
 ;;
 
-let test_deleting_the_default_is_refused () =
-  with_config (fun path ->
-    expect_refusal ~label:"delete default" ~code:"default_preset_deleted" path
-      (Masc.Fusion_config_edit.Delete_preset "trio");
-    match apply path (Masc.Fusion_config_edit.Delete_preset "spare") with
-    | Ok _ -> ()
-    | Error error -> failf "deleting a non-default preset: %s" (Masc.Fusion_config_edit.error_message error))
-;;
-
-let test_rename_follows_the_default () =
+let test_rename_keeps_the_preset () =
   with_config (fun path ->
     (match
        apply path (Masc.Fusion_config_edit.Rename_preset { from = "trio"; target = "duo" })
@@ -230,10 +227,7 @@ let test_rename_follows_the_default () =
      | Ok _ -> ()
      | Error error -> failf "rename refused: %s" (Masc.Fusion_config_edit.error_message error));
     let duo = preset_named path "duo" in
-    check string "renamed preset keeps its judge" "stub-http.stub-model" duo.judge;
-    match Fusion_config.of_toml (Otoml.Parser.from_string (read path)) with
-    | Ok policy -> check string "default follows" "duo" policy.Fusion_policy.default_preset
-    | Error _ -> fail "renamed config must load")
+    check string "renamed preset keeps its judge" "stub" duo.judge)
 ;;
 
 (* The lane editor and the Fusion editor read one list of seats. A preset
@@ -256,18 +250,17 @@ let seats_on ~route ~panel ~judge ~judges (trio : Fusion_policy.preset) =
       List.map
         (fun (group : Fusion_policy.panel_group) ->
            { group with
-             models = [ pick panel "stub-http.stub-model"; "stub-http.stub-alt" ]
+             models = [ pick panel "stub"; "alt" ]
            })
         trio.panels
-  ; judge = pick judge "stub-http.stub-model"
-  ; judges = [ first_judge (pick judges "stub-http.stub-model"); first_judge "stub-http.stub-alt" ]
+  ; judge = pick judge "stub"
+  ; judges = [ first_judge (pick judges "stub"); first_judge "alt" ]
   }
 ;;
 
-let seat_trio path =
+let seat_trio ~route path =
   let trio =
-    seats_on ~route:"fusion-judge" ~panel:true ~judge:true ~judges:true
-      (preset_named path "trio")
+    seats_on ~route ~panel:true ~judge:true ~judges:true (preset_named path "trio")
   in
   (match apply path (Masc.Fusion_config_edit.Upsert_preset trio) with
    | Ok _ -> ()
@@ -281,62 +274,128 @@ let contains text needle =
   go 0
 ;;
 
-let test_lane_rename_rewrites_fusion_seats () =
-  with_config (fun path ->
-    let trio = seat_trio path in
+(* A route that seats can name, and who edits it. *)
+type route =
+  { kind : string
+  ; id : string
+  ; tables : string  (** What the fixture lacks of it. *)
+  ; create : path:string -> string -> (unit, string) result
+  ; rename : path:string -> string -> new_id:string -> (unit, string) result
+  ; remove : path:string -> string -> (unit, string) result
+  }
+
+let change_order ~path change =
+  match
+    Runtime.edit_models ~runtime_config_path:path ~expected_source_revision:(revision path)
+      [ change ]
+  with
+  | Ok (_ : Runtime.models_edit) -> Ok ()
+  | Error (Runtime.Models_refused refusals) ->
+    Error (String.concat "; " (List.map Runtime_models_wire.refusal_text refusals))
+  | Error (Runtime.Models_edit_failed detail) -> Error detail
+  | Error (Runtime.Models_source_conflict _) -> Error "the file is not the one that was read"
+;;
+
+let an_order =
+  let step : Runtime_schema.order_step =
+    { service = Runtime_service.of_name "stub-http"
+    ; model = "stub-alt"
+    ; effort = None
+    ; thinking = None
+    ; accounts = None
+    ; request = []
+    }
+  in
+  { kind = "order"
+  ; id = "both"
+  ; tables = ""
+  ; create =
+      (fun ~path id ->
+        change_order ~path
+          (Runtime_models_edit.Set_order
+             { Runtime_models_edit.id; steps = [ step ]; max_context = None }))
+  ; rename =
+      (fun ~path id ~new_id ->
+        change_order ~path (Runtime_models_edit.Rename_order { order = id; name = new_id }))
+  ; remove = (fun ~path id -> change_order ~path (Runtime_models_edit.Remove_order id))
+  }
+;;
+
+let a_lane =
+  { kind = "lane"
+  ; id = "fusion-judge"
+  ; tables =
+      "\n[runtime.lanes.fusion-judge]\n\
+       candidates = [\"stub-http.stub-model\", \"stub-http.stub-alt\"]\n"
+  ; create =
+      (fun ~path lane_id ->
+        Runtime.create_runtime_lane ~runtime_config_path:path ~lane_id
+          ~runtime_ids:[ "stub-http.stub-alt" ] ()
+        |> Result.map ignore)
+  ; rename =
+      (fun ~path lane_id ~new_id ->
+        Runtime.rename_runtime_lane ~runtime_config_path:path ~lane_id ~new_lane_id:new_id ()
+        |> Result.map ignore)
+  ; remove =
+      (fun ~path lane_id ->
+        Runtime.remove_runtime_lane ~runtime_config_path:path ~lane_id () |> Result.map ignore)
+  }
+;;
+
+let test_a_rename_rewrites_fusion_seats route () =
+  with_config ~more:route.tables (fun path ->
+    let trio = seat_trio ~route:route.id path in
     let keeper_name = "edgar.a.poe" in
-    let new_lane_id = "arbiter.primary" in
+    let new_id = "arbiter.primary" in
     (match Runtime.set_runtime_id_for_keeper ~runtime_config_path:path ~keeper_name
-        ~runtime_id:"fusion-judge" () with
+        ~runtime_id:route.id () with
      | Ok _ -> ()
-     | Error detail -> failf "assigning the seated lane: %s" detail);
-    (match Runtime.set_runtime_default ~runtime_config_path:path ~runtime_id:"fusion-judge" () with
+     | Error detail -> failf "assigning the seated %s: %s" route.kind detail);
+    (match Runtime.set_runtime_default ~runtime_config_path:path ~runtime_id:route.id () with
      | Ok _ -> ()
      | Error detail -> failf "setting the seated default: %s" detail);
-    (match
-       Runtime.rename_runtime_lane ~runtime_config_path:path ~lane_id:"fusion-judge"
-         ~new_lane_id ()
-     with
-     | Ok _ -> ()
+    (match route.rename ~path route.id ~new_id with
+     | Ok () -> ()
      | Error detail -> failf "rename refused: %s" detail);
     check (testable Fusion_policy.pp_preset Fusion_policy.equal_preset)
-      "every seat on the lane took the new name"
-      (seats_on ~route:new_lane_id ~panel:true ~judge:true ~judges:true trio)
+      "every seat on the route took the new name"
+      (seats_on ~route:new_id ~panel:true ~judge:true ~judges:true trio)
       (preset_named path "trio");
-    check bool "no seat names the old lane" false (contains (read path) "\"fusion-judge\"");
+    check bool "no seat names the old route" false
+      (contains (read path) (Printf.sprintf "%S" route.id));
     let declared = match Runtime_toml.parse_string (read path) with
       | Ok declared -> declared
-      | Error _ -> fail "the combined lane rename wrote invalid runtime TOML" in
-    check (option string) "the persisted dotted Keeper assignment follows the lane"
-      (Some new_lane_id) (List.assoc_opt keeper_name declared.keeper_assignments);
-    check (option string) "the persisted default follows the same lane"
-      (Some new_lane_id) declared.default_runtime_id;
-    check (option (list string)) "the persisted lane keeps its full candidate order"
+      | Error _ -> fail "the combined rename wrote invalid runtime TOML" in
+    check (option string) "the persisted dotted Keeper assignment follows the route"
+      (Some new_id) (List.assoc_opt keeper_name declared.keeper_assignments);
+    check (option string) "the persisted default follows the same route"
+      (Some new_id) declared.default_runtime_id;
+    check (option (list string)) "the persisted route keeps its full candidate order"
       (Some ["stub-http.stub-model"; "stub-http.stub-alt"])
-      (List.find_opt (fun (lane : Runtime_schema.lane_decl) -> lane.id = new_lane_id)
+      (List.find_opt (fun (lane : Runtime_schema.lane_decl) -> lane.id = new_id)
          declared.lane_decls |> Option.map Runtime_schema.lane_runtime_ids);
     check (option string) "the running Keeper assignment follows the committed rename"
-      (Some new_lane_id) (Runtime.runtime_id_for_keeper keeper_name);
-    check string "the running default is the same renamed route" new_lane_id
+      (Some new_id) (Runtime.runtime_id_for_keeper keeper_name);
+    check string "the running default is the same renamed route" new_id
       (Runtime.get_default_route ());
-    (match Runtime.resolve_assignment new_lane_id with
+    (match Runtime.resolve_assignment new_id with
      | `Lane lane -> check (list string) "the renamed route resolves the original order"
          ["stub-http.stub-model"; "stub-http.stub-alt"] (Runtime_lane.ordered_candidates lane)
-     | `Missing | `Unavailable _ -> fail "the committed renamed lane does not resolve");
+     | `Missing | `Unavailable _ -> fail "the committed renamed route does not resolve");
     (* The Fusion editor resolves every seat the way a run does, so saving
-       trio again proves a run would find the renamed lane. *)
+       trio again proves a run would find the renamed route. *)
     match apply path (Masc.Fusion_config_edit.Upsert_preset (preset_named path "trio")) with
     | Ok _ -> ()
     | Error error ->
       failf "a renamed seat does not resolve: %s" (Masc.Fusion_config_edit.error_message error))
 ;;
 
-let test_lane_remove_is_refused_while_a_seat_names_it () =
-  with_config (fun path ->
-    let _ = seat_trio path in
+let test_a_removal_is_refused_while_a_seat_names_it route () =
+  with_config ~more:route.tables (fun path ->
+    let _ = seat_trio ~route:route.id path in
     let before = read path in
-    (match Runtime.remove_runtime_lane ~runtime_config_path:path ~lane_id:"fusion-judge" () with
-     | Ok _ -> fail "a lane a Fusion seat names was removed"
+    (match route.remove ~path route.id with
+     | Ok () -> failf "the %s a Fusion seat names was removed" route.kind
      | Error detail ->
        List.iter
          (fun seat ->
@@ -369,25 +428,22 @@ let into_spare path line =
   edited
 ;;
 
-(* The lane writers read the seats without validating the presets, so an
-   invalid preset elsewhere -- spare's quorum above its one seat -- does not
-   hide trio's seats. A lane no seat names is renamed and removed; a lane trio
+(* The writers read the seats without validating the presets, so an invalid
+   preset elsewhere -- spare's quorum above its one seat -- does not hide
+   trio's seats. A route no seat names is renamed and removed; a route trio
    seats is refused by remove with the seats named, and by rename, which must
    rewrite the seats through the Fusion writer, with the load error named. *)
-let test_an_invalid_preset_elsewhere_does_not_hide_the_seats () =
-  with_config (fun path ->
-    let _ = seat_trio path in
+let test_an_invalid_preset_elsewhere_does_not_hide_the_seats route () =
+  with_config ~more:route.tables (fun path ->
+    let _ = seat_trio ~route:route.id path in
     let broken = into_spare path "min_answered = 9\n" in
-    (match Runtime.remove_runtime_lane ~runtime_config_path:path ~lane_id:"fusion-judge" () with
-     | Ok _ -> fail "a lane a Fusion seat names was removed"
+    (match route.remove ~path route.id with
+     | Ok () -> failf "the %s a Fusion seat names was removed" route.kind
      | Error detail ->
        check bool "remove names trio's judge seat" true
          (contains detail "[fusion.presets.trio].judge"));
-    (match
-       Runtime.rename_runtime_lane ~runtime_config_path:path ~lane_id:"fusion-judge"
-         ~new_lane_id:"arbiter" ()
-     with
-     | Ok _ -> fail "a rename rewrote seats of a [fusion] that does not load"
+    (match route.rename ~path route.id ~new_id:"arbiter" with
+     | Ok () -> fail "a rename rewrote seats of a [fusion] that does not load"
      | Error detail ->
        check bool "rename names the load error" true
          (contains detail
@@ -396,90 +452,82 @@ let test_an_invalid_preset_elsewhere_does_not_hide_the_seats () =
        check bool "rename sends no one to a path that skips the seats" false
          (contains detail "config/raw"));
     check string "file untouched" broken (read path);
-    (* A lane no seat names: both writers go through. *)
-    (match
-       Runtime.create_runtime_lane ~runtime_config_path:path ~lane_id:"spare-lane"
-         ~runtime_ids:[ "stub-http.stub-alt" ] ()
-     with
-     | Ok _ -> ()
-     | Error detail -> failf "creating an unseated lane: %s" detail);
-    (match
-       Runtime.rename_runtime_lane ~runtime_config_path:path ~lane_id:"spare-lane"
-         ~new_lane_id:"other-lane" ()
-     with
-     | Ok _ -> ()
-     | Error detail -> failf "renaming a lane no seat names: %s" detail);
-    match Runtime.remove_runtime_lane ~runtime_config_path:path ~lane_id:"other-lane" () with
-    | Ok _ -> ()
-    | Error detail -> failf "removing a lane no seat names: %s" detail)
+    (* A route no seat names: every edit goes through. *)
+    List.iter
+      (fun (label, result) ->
+         match result () with
+         | Ok () -> ()
+         | Error detail -> failf "%s the %s no seat names: %s" label route.kind detail)
+      [ ("creating", fun () -> route.create ~path "unseated")
+      ; ("renaming", fun () -> route.rename ~path "unseated" ~new_id:"other")
+      ; ("removing", fun () -> route.remove ~path "other")
+      ])
 ;;
 
 (* A [fusion] value of the wrong TOML type -- spare's [web_tools] as a string
-   -- hides every seat, so neither lane writer can know which ones name the
-   lane; both refuse rather than guess none do. *)
-let test_lane_edits_refuse_while_the_seats_cannot_be_read () =
-  with_config (fun path ->
+   -- hides every seat, so no writer can know which ones name the route; both
+   edits refuse rather than guess none do. *)
+let test_edits_refuse_while_the_seats_cannot_be_read route () =
+  with_config ~more:route.tables (fun path ->
     let broken = into_spare path "web_tools = \"yes\"\n" in
     let refused label result =
       match result with
-      | Ok _ -> failf "%s went through with the seats unreadable" label
+      | Ok () -> failf "%s went through with the seats unreadable" label
       | Error detail ->
         check bool (label ^ " names the cause") true
           (contains detail "the seats of [fusion] cannot be read");
         check bool (label ^ " sends no one to a path that skips the seats") false
           (contains detail "config/raw")
     in
-    refused "remove"
-      (Runtime.remove_runtime_lane ~runtime_config_path:path ~lane_id:"fusion-judge" ());
-    refused "rename"
-      (Runtime.rename_runtime_lane ~runtime_config_path:path ~lane_id:"fusion-judge"
-         ~new_lane_id:"arbiter" ());
+    refused "remove" (route.remove ~path route.id);
+    refused "rename" (route.rename ~path route.id ~new_id:"arbiter");
     check string "file untouched" broken (read path))
 ;;
 
-let lane_table =
-  "[runtime.lanes.fusion-judge]\n\
-   candidates = [\"stub-http.stub-model\", \"stub-http.stub-alt\"]\n"
+let order_table =
+  {|[runtime.orders.both]
+steps = [{ service = "stub-http", model = "stub-model" }, { service = "stub-http", model = "stub-alt" }]
+|}
 ;;
 
-(* The raw save path meets the seats too. Deleting only the lane table in a
-   hand edit, with trio seated on it, is refused by the preview and the save,
-   and the file keeps the lane; before, it saved and every trio run failed with
-   unknown_route. Once no seat names the lane, the same deletion saves, so the
+(* The raw save path meets the seats too. Deleting only the order in a hand
+   edit, with trio seated on it, is refused by the preview and the save, and
+   the file keeps the order; before, it saved and every trio run failed with
+   unknown_route. Once no seat names the order, the same deletion saves, so the
    refusal is the seat check and not something else in the text. *)
-let test_a_raw_save_is_refused_while_a_seat_names_the_removed_lane () =
+let test_a_raw_save_is_refused_while_a_seat_names_the_removed_order () =
   with_config (fun path ->
-    let trio = seat_trio path in
+    let trio = seat_trio ~route:"both" path in
     let before = read path in
-    let edited = without before lane_table in
+    let edited = without before order_table in
     let names_the_seats label detail =
       List.iter
         (fun seat ->
            check bool (label ^ " names " ^ seat) true
-             (contains detail (seat ^ ", which names \"fusion-judge\", with unknown_route")))
+             (contains detail (seat ^ ", which names \"both\", with unknown_route")))
         [ "[fusion.presets.trio].panel"
         ; "[fusion.presets.trio].judge"
         ; "[fusion.presets.trio].judges"
         ]
     in
     (match Runtime.validate_config_text ~runtime_config_path:path edited with
-     | Ok () -> fail "the preview accepted a lane a Fusion seat names going away"
+     | Ok () -> fail "the preview accepted an order a Fusion seat names going away"
      | Error detail -> names_the_seats "preview" detail);
     (match Runtime.save_config_text ~runtime_config_path:path edited with
-     | Ok _ -> fail "a raw save removed a lane a Fusion seat names"
+     | Ok _ -> fail "a raw save removed an order a Fusion seat names"
      | Error detail -> names_the_seats "save" detail);
     check string "file untouched" before (read path);
     (match
        apply path
          (Masc.Fusion_config_edit.Upsert_preset
-            (seats_on ~route:"stub-http.stub-model" ~panel:true ~judge:true ~judges:true
+            (seats_on ~route:"stub" ~panel:true ~judge:true ~judges:true
                trio))
      with
      | Ok _ -> ()
      | Error error -> failf "unseating trio: %s" (Masc.Fusion_config_edit.error_message error));
-    match Runtime.save_config_text ~runtime_config_path:path (without (read path) lane_table) with
+    match Runtime.save_config_text ~runtime_config_path:path (without (read path) order_table) with
     | Ok _ -> ()
-    | Error detail -> failf "removing a lane no seat names by hand: %s" detail)
+    | Error detail -> failf "removing an order no seat names by hand: %s" detail)
 ;;
 
 (* A seat that already did not resolve on disk -- written by hand, past every
@@ -489,7 +537,7 @@ let test_a_raw_save_is_refused_while_a_seat_names_the_removed_lane () =
 let test_a_seat_already_broken_on_disk_does_not_block_other_saves () =
   with_config (fun path ->
     let ghost =
-      replace_once (read path) "# judge note\njudge = \"stub-http.stub-model\"\n"
+      replace_once (read path) "# judge note\njudge = \"stub\"\n"
         "# judge note\njudge = \"ghost\"\n"
     in
     write_file path ghost;
@@ -510,7 +558,7 @@ let test_a_seat_already_broken_on_disk_does_not_block_other_saves () =
     check string "the re-spaced ghost is on disk" " ghost " (preset_named path "trio").judge;
     let before = read path in
     let phantom =
-      replace_once before "[fusion.presets.spare]\npanel = [\"stub-http.stub-model\"]\n"
+      replace_once before "[fusion.presets.spare]\npanel = [\"stub\"]\n"
         "[fusion.presets.spare]\npanel = [\"phantom\"]\n"
     in
     (match Runtime.save_config_text ~runtime_config_path:path phantom with
@@ -524,35 +572,81 @@ let test_a_seat_already_broken_on_disk_does_not_block_other_saves () =
     check string "file untouched" before (read path))
 ;;
 
-(* A run trims a seat before it resolves it, so a padded seat names the lane
+(* The key file of [keyless] is gone and only a seat of Fusion calls the
+   account. The strict load of the fixture goes through, because no chat waits
+   for it. With Fusion off nobody calls the account and the table goes without
+   it, but the seat still names what the file declares, so the save that turns
+   Fusion off goes through too. *)
+let test_fusion_turns_off_with_a_seat_on_an_account_without_its_key () =
+  with_config
+    ~more:
+      {|
+[providers.keyless]
+protocol = "openai-compatible-http"
+endpoint = "http://127.0.0.1:9/v1"
+
+[providers.keyless.credentials]
+type = "file"
+path = "/nowhere/no-such-key"
+
+[models.gone]
+max-context = 200000
+
+[keyless.gone]
+
+[fusion.presets.solo]
+panel = ["stub"]
+judge = "keyless.gone"
+panel_system_prompt = "Answer."
+judge_system_prompt = "Judge."
+|}
+    (fun path ->
+       let called () =
+         List.map
+           (fun (at_fault : Runtime_account_admission.at_fault) ->
+              at_fault.provider.id, at_fault.called)
+           (Runtime.accounts_passed_over ())
+       in
+       check (list (pair string bool)) "a seat of Fusion calls it" [ "keyless", true ] (called ());
+       (match
+          apply path (Masc.Fusion_config_edit.Set_settings { Fusion_config_writer.enabled = false })
+        with
+        | Ok _ -> ()
+        | Error error ->
+          failf "turning Fusion off: %s" (Masc.Fusion_config_edit.error_message error));
+       check bool "Fusion is off in the file" true
+         (contains (read path) "[fusion]\nenabled = false\n");
+       check (list (pair string bool)) "nobody calls it any more" [ "keyless", false ] (called ()))
+;;
+
+(* A run trims a seat before it resolves it, so a padded seat names the route
    too: the rename rewrites it and the remove refuses on it. The refusal is
    the server's own sentence, pinned here word for word. *)
-let test_a_padded_seat_names_the_lane () =
-  with_config (fun path ->
-    let trio = { (preset_named path "trio") with Fusion_policy.judge = " fusion-judge " } in
+let test_a_padded_seat_names_the_route route () =
+  with_config ~more:route.tables (fun path ->
+    let padded = " " ^ route.id ^ " " in
+    let trio = { (preset_named path "trio") with Fusion_policy.judge = padded } in
     (match apply path (Masc.Fusion_config_edit.Upsert_preset trio) with
      | Ok _ -> ()
      | Error error -> failf "seating trio: %s" (Masc.Fusion_config_edit.error_message error));
-    check string "the padded seat is on disk" " fusion-judge " (preset_named path "trio").judge;
-    (match Runtime.remove_runtime_lane ~runtime_config_path:path ~lane_id:"fusion-judge" () with
-     | Ok _ -> fail "a lane a padded seat names was removed"
+    check string "the padded seat is on disk" padded (preset_named path "trio").judge;
+    (match route.remove ~path route.id with
+     | Ok () -> failf "the %s a padded seat names was removed" route.kind
      | Error detail ->
        check string "the server's refusal"
-         "lane \"fusion-judge\" is in use by [fusion.presets.trio].judge" detail);
-    (match
-       Runtime.rename_runtime_lane ~runtime_config_path:path ~lane_id:"fusion-judge"
-         ~new_lane_id:"arbiter" ()
-     with
-     | Ok _ -> ()
+         (Printf.sprintf "%s %S is in use by [fusion.presets.trio].judge" route.kind route.id)
+         detail);
+    (match route.rename ~path route.id ~new_id:"arbiter" with
+     | Ok () -> ()
      | Error detail -> failf "rename refused: %s" detail);
     check string "the padded seat took the new name" "arbiter" (preset_named path "trio").judge)
 ;;
 
 (* A preset the Fusion writer cannot address -- here, inline [judges] --
-   refuses the rename, and the refusal says a lane rename reached it. *)
-let test_an_unaddressable_seat_refuses_the_rename () =
-  with_config (fun path ->
-    let marker = "judge = \"stub-http.stub-model\"\n" in
+   refuses the rename, and the refusal says the rename reached it. *)
+let test_an_unaddressable_seat_refuses_the_rename route () =
+  with_config ~more:route.tables (fun path ->
+    let marker = "judge = \"stub\"\n" in
     let text = read path in
     (* The first such line is trio's: the fixture writes trio before spare. *)
     let at =
@@ -567,23 +661,20 @@ let test_an_unaddressable_seat_refuses_the_rename () =
     let seated =
       String.sub text 0 at
       ^ marker
-      ^ "judges = [ { model = \"fusion-judge\", system_prompt = \"First.\" } ]\n"
+      ^ Printf.sprintf "judges = [ { model = %S, system_prompt = \"First.\" } ]\n" route.id
       ^ String.sub text (at + String.length marker)
           (String.length text - at - String.length marker)
     in
     write_file path seated;
-    check string "the inline seat loads" "fusion-judge"
+    check string "the inline seat loads" route.id
       (match (preset_named path "trio").judges with
        | [ judge ] -> judge.jmodel
        | _ -> fail "trio must read one inline first judge");
-    (match
-       Runtime.rename_runtime_lane ~runtime_config_path:path ~lane_id:"fusion-judge"
-         ~new_lane_id:"arbiter" ()
-     with
-     | Ok _ -> fail "a rename rewrote a preset the writer cannot address"
+    (match route.rename ~path route.id ~new_id:"arbiter" with
+     | Ok () -> fail "a rename rewrote a preset the writer cannot address"
      | Error detail ->
-       check bool "the refusal says the lane rename reached the preset" true
-         (contains detail "renaming lane \"fusion-judge\" rewrites a seat of preset trio"));
+       check bool "the refusal says the rename reached the preset" true
+         (contains detail (Printf.sprintf "%S rewrites a seat of preset trio" route.id)));
     check string "file untouched" seated (read path))
 ;;
 
@@ -652,8 +743,6 @@ let test_operation_json_is_strict () =
     (`Assoc
        [ "kind", `String "set_settings"
        ; "enabled", `String "true"
-       ; "default_preset", `String "trio"
-       ; "staged_judge_group_size", `Int 3
        ]);
   match
     Masc.Fusion_config_edit.operation_of_yojson
@@ -663,35 +752,45 @@ let test_operation_json_is_strict () =
   | Ok _ | Error _ -> fail "a well-formed rename decodes"
 ;;
 
+(* What holds of a route for as long as a seat names it. *)
+let seated route =
+  let case name test = test_case name `Quick (test route) in
+  ( "seats on the " ^ route.kind
+  , [ case "a rename carries assignments, default and Fusion seats together"
+        test_a_rename_rewrites_fusion_seats
+    ; case "a removal is refused while a seat names it"
+        test_a_removal_is_refused_while_a_seat_names_it
+    ; case "a padded seat names the route" test_a_padded_seat_names_the_route
+    ; case "an unaddressable seat refuses the rename"
+        test_an_unaddressable_seat_refuses_the_rename
+    ; case "an invalid preset elsewhere does not hide the seats"
+        test_an_invalid_preset_elsewhere_does_not_hide_the_seats
+    ; case "edits refuse while the seats cannot be read"
+        test_edits_refuse_while_the_seats_cannot_be_read
+    ] )
+;;
+
 let () =
   run
     "fusion config edit"
     [ ( "apply"
-      , [ test_case "upsert writes a lane judge" `Quick test_upsert_writes_a_lane_judge
+      , [ test_case "upsert writes an order judge" `Quick test_upsert_writes_an_order_judge
         ; test_case "unchanged upsert leaves the file" `Quick
             test_unchanged_upsert_leaves_the_file
         ; test_case "stale revision is refused" `Quick test_stale_revision_is_refused
         ; test_case "unknown route is refused" `Quick test_unknown_route_is_refused
         ; test_case "invalid preset is refused" `Quick test_invalid_preset_is_refused
-        ; test_case "deleting the default is refused" `Quick test_deleting_the_default_is_refused
-        ; test_case "rename follows the default" `Quick test_rename_follows_the_default
+        ; test_case "rename keeps the preset" `Quick test_rename_keeps_the_preset
         ] )
-    ; ( "lane references"
-      , [ test_case "a lane rename carries assignments, default and Fusion seats together" `Quick
-            test_lane_rename_rewrites_fusion_seats
-        ; test_case "a lane remove is refused while a seat names it" `Quick
-            test_lane_remove_is_refused_while_a_seat_names_it
-        ; test_case "a padded seat names the lane" `Quick test_a_padded_seat_names_the_lane
-        ; test_case "an unaddressable seat refuses the rename" `Quick
-            test_an_unaddressable_seat_refuses_the_rename
-        ; test_case "an invalid preset elsewhere does not hide the seats" `Quick
-            test_an_invalid_preset_elsewhere_does_not_hide_the_seats
-        ; test_case "lane edits refuse while the seats cannot be read" `Quick
-            test_lane_edits_refuse_while_the_seats_cannot_be_read
-        ; test_case "a raw save is refused while a seat names the removed lane" `Quick
-            test_a_raw_save_is_refused_while_a_seat_names_the_removed_lane
+    ; seated an_order
+    ; seated a_lane
+    ; ( "seats"
+      , [ test_case "a raw save is refused while a seat names the removed order" `Quick
+            test_a_raw_save_is_refused_while_a_seat_names_the_removed_order
         ; test_case "a seat already broken on disk does not block other saves" `Quick
             test_a_seat_already_broken_on_disk_does_not_block_other_saves
+        ; test_case "Fusion turns off with a seat on an account without its key" `Quick
+            test_fusion_turns_off_with_a_seat_on_an_account_without_its_key
         ; test_case "the Fusion and lane checks see the same seats" `Quick
             test_fusion_and_lane_checks_see_the_same_seats
         ] )

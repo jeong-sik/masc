@@ -40,11 +40,16 @@ let post ?hearth store content =
   | Ok post -> post
   | Error error -> Alcotest.fail (Board.Post_publication_failure.to_string error)
 
+(* All four files hold a row that goes with the parent. *)
 let seed store =
   let parent = post store "fixed original deletion" in
-  let reply = require (Board.add_comment ~reader:Masc_board_handlers.Board_access.Operator store ~lookup:Recipient_lookup.none_declared
-    ~post_id:(Board.Post_id.to_string parent.id) ~author:"reader" ~content:"fixed original reply" ~ttl_hours:0 ()) in
-  Board.flush_dirty store;
+  let post_id = Board.Post_id.to_string parent.id in
+  let reader = Masc_board_handlers.Board_access.Operator in
+  let reply = require (Board.add_comment ~reader store ~lookup:Recipient_lookup.none_declared
+    ~post_id ~author:"reader" ~content:"fixed original reply" ~ttl_hours:0 ()) in
+  ignore (require (Board.vote store ~reader ~voter:"reader" ~post_id ~direction:Board.Up));
+  ignore (require (Board.toggle_reaction store ~reader ~target_type:Board.Reaction_post
+    ~target_id:post_id ~user_id:"reader" ~emoji:"👍"));
   parent, reply
 
 let sources store = [Board.persist_path store; Board.comments_path store;
@@ -210,7 +215,7 @@ let test_last_source_cleanup base_path =
   Alcotest.(check bool) "subsequent flush retires marker" false (Sys.file_exists (marker store));
   check_removed (fresh base_path) parent reply
 
-let test_retirement_then_new_dirty_work base_path =
+let test_retirement_then_new_rewrite base_path =
   let obstruct = ref false and marker_path = ref "" in
   let io : Fs_compat.private_jsonl_transaction_io_for_testing = {
     before_sync_parent = (fun _ -> ());
@@ -236,15 +241,21 @@ let test_retirement_then_new_dirty_work base_path =
   let later = require (Board.add_comment ~reader:Masc_board_handlers.Board_access.Operator store
     ~lookup:Recipient_lookup.none_declared ~post_id:(Board.Post_id.to_string survivor.id)
     ~author:"later-reader" ~content:"accepted after source persistence" ()) in
-  Alcotest.(check bool) "later reply creates real subsequent dirty work" true store.dirty_posts;
+  require (Board.set_pinned store ~post_id:(Board.Post_id.to_string survivor.id) ~pinned:true);
+  Alcotest.(check bool) "the later pin leaves a replaced row to take out" true
+    (Board.Rewrites.mem Posts store.rewrites_due);
   Unix.chmod (Fs_compat.private_jsonl_lock_path !marker_path) 0o600;
   Board.flush_dirty store;
-  Alcotest.(check bool) "single shutdown flush also writes new dirty work" false store.dirty_posts;
+  Alcotest.(check bool) "one shutdown flush retires the decision and rewrites the posts" true
+    (Board.Rewrites.is_empty store.rewrites_due);
+  Alcotest.(check int) "the posts file holds the survivor once" 1
+    (List.length (Fs_compat.load_jsonl (Board.persist_path store)));
   let restarted = fresh base_path in
   check_removed restarted parent reply;
   let kept = read_post restarted (Board.Post_id.to_string survivor.id) in
   Alcotest.(check (option string)) "unrelated hearth remains attached" (Some room.slug) kept.hearth;
-  Alcotest.(check int) "later reply counter survives the same shutdown flush" 1 kept.reply_count;
+  Alcotest.(check bool) "the later pin survives restart" true kept.pinned;
+  Alcotest.(check int) "restart counts the later reply" 1 kept.reply_count;
   Alcotest.(check bool) "later reply row remains after restart" true
     (Hashtbl.mem restarted.Board.comments (Board.Comment_id.to_string later.id))
 
@@ -319,7 +330,7 @@ let test_stale_author_refuses_before_record base_path =
    | Error error -> Alcotest.fail (Board.show_board_error error)
    | Ok _ -> Alcotest.fail "stale author recorded a deletion decision");
   Alcotest.(check bool) "stale guard never creates a marker" false (Sys.file_exists (marker stale));
-  (* [other] rewrote the posts file, so [stale] no longer has source authority
+  (* [other] wrote to the posts file, so [stale] no longer has source authority
      and an evidence read is refused. Its cached display is what the refused
      request must leave alone. *)
   let displayed = match Board.read_post stale ~post_id:(Board.Post_id.to_string parent.id) with
@@ -350,27 +361,21 @@ let test_original_actor_rechecked_after_transfer base_path =
   check_bytes "same-store authorization refusal leaves all bytes intact" before;
   check_owner (fresh base_path) parent "next-owner"
 
-let test_unknown_transfer_refuses_same_store_deletion base_path =
+let test_unknown_rewrite_refuses_same_store_deletion base_path =
   let armed = ref false in
   let io : Fs_compat.private_jsonl_transaction_io_for_testing = {
     before_sync_parent = (fun _ -> if !armed then (
-      armed := false; raise (Sys_error "ownership rewrite parent sync failed")));
+      armed := false; raise (Sys_error "posts rewrite parent sync failed")));
     close_fd = Unix.close } in
   let store = Board.create_store_with_source_io_for_testing ~base_path ~io:{ posts = Some io } () in
   require (Board.initialize_store store);
   let parent, _ = seed store in
+  transfer store parent;
+  (* The flush takes the old owner's row out, and does not learn whether the
+     file that no longer has it will survive a crash. *)
   armed := true;
-  (match Board.update_post_with_outcome store ~lookup:Recipient_lookup.none_declared
-      ~post_id:(Board.Post_id.to_string parent.id) ~editor:"deletion-owner" ~content:parent.body
-      ~new_author:"next-owner" () with
-   | Error (Board.Io_error _) -> ()
-   | Error error -> Alcotest.fail (Board.show_board_error error)
-   | Ok _ -> Alcotest.fail "real parent-sync failure did not leave the ownership write unknown");
-  let displayed = match Board.read_post store ~post_id:(Board.Post_id.to_string parent.id) with
-    | Ok post -> post
-    | Error error -> Alcotest.fail (Board.show_board_read_error error) in
-  Alcotest.(check string) "display retains the old owner without source authority"
-    "deletion-owner" (Board.Agent_id.to_string displayed.author);
+  Board.flush_dirty store;
+  Alcotest.(check bool) "the rewrite reached the failing parent sync" false !armed;
   let before = snapshots store in
   (match Board.delete_post store ~authorization:(author_authority ())
       ~post_id:(Board.Post_id.to_string parent.id) with
@@ -661,7 +666,8 @@ let run_cases () = Alcotest.run "board_deletion_recovery"
     Alcotest.test_case "known retirement survives reserved cleanup" `Quick (with_fixture (test_reserved_marker true));
     Alcotest.test_case "unknown retirement is not replayed" `Quick (with_fixture test_unknown_retirement);
     Alcotest.test_case "last source cleanup stops before marker retirement" `Quick (with_fixture test_last_source_cleanup);
-    Alcotest.test_case "retirement flush also saves later reply" `Quick (with_fixture test_retirement_then_new_dirty_work);
+    Alcotest.test_case "retirement flush also rewrites what a later pin replaced" `Quick
+      (with_fixture test_retirement_then_new_rewrite);
     Alcotest.test_case "a contended marker recovers on the next ordinary Board call" `Quick
       (with_fixture test_marker_read_recovers_after_contention);
     Alcotest.test_case "a previously seen missing marker never authorizes source reload" `Quick
@@ -672,8 +678,8 @@ let run_cases () = Alcotest.run "board_deletion_recovery"
       (with_fixture test_stale_author_refuses_before_record);
     Alcotest.test_case "original request actor is rechecked after same-store transfer" `Quick
       (with_fixture test_original_actor_rechecked_after_transfer);
-    Alcotest.test_case "unknown ownership transfer refuses deletion until fresh loading" `Quick
-      (with_fixture test_unknown_transfer_refuses_same_store_deletion);
+    Alcotest.test_case "unknown posts rewrite refuses deletion until fresh loading" `Quick
+      (with_fixture test_unknown_rewrite_refuses_same_store_deletion);
     Alcotest.test_case "reserved parent guard cleanup retains known decision before model" `Quick
       (with_fixture (test_readset_guard_cleanup_keeps_known_decision Posts_guard));
     Alcotest.test_case "reserved comments guard cleanup retains known decision before model" `Quick

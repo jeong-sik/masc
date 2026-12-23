@@ -53,22 +53,22 @@ module For_testing : sig
   (** Run the projection under [Runtime_claude_code.Resume] and return
       the observed next capacity and floor, in bytes. *)
 
-  val recovery_failure_of_client_error
+  val session_failure_of_client_error
     :  Runtime_claude_code.error
-    -> Keeper_official_client_session_store.recovery_failure
-  (** Typed map from a Claude Code client error to the durable recovery
-      failure. A typed context overflow becomes [Input_rejected] so the
+    -> Keeper_official_client_session_store.failure
+  (** Typed map from a Claude Code client error to the failure the session
+      record keeps. A typed context overflow becomes [Input_rejected] so the
       session admission fence can hold instead of auto-replaying. *)
 
-  val recovery_failure_of_attempt
+  val session_failure_of_attempt
     :  session_mode:Runtime_claude_code.session_mode
     -> gate_continuation:bool
     -> Runtime_claude_code.error
-    -> Keeper_official_client_session_store.recovery_failure
-  (** The recovery failure an attempt records. A Gate continuation's resume
+    -> Keeper_official_client_session_store.failure
+  (** The failure an attempt records. A Gate continuation's resume
       refused as a context overflow is [Vendor_session_full], carrying whether
       a response or tool effect was observed first; everything else is
-      {!recovery_failure_of_client_error}. *)
+      {!session_failure_of_client_error}. *)
 
   val request_context_of_request_input
     :  Runtime_claude_code.request_input
@@ -267,9 +267,15 @@ val run :
     effect came first: the Gate operation fails for good and the next ordinary
     turn starts a fresh session.
 
-    A start is unchanged: the system prompt file carries the Keeper prompt
-    and every System message, and the prompt carries the history and the
-    goal.
+    On a start the system prompt file carries the Keeper prompt and the System
+    messages, and the prompt carries the retained tool results
+    ({!Keeper_client_tool_outbox.carrier_message}), the history and the goal.
+    The retained results are a System message kept out of the file: Claude Code
+    never compacts its system prompt, so there they would take the same part of
+    the window after every compaction. On a start and on a resume the file holds
+    {!Keeper_client_tool_outbox.standing_notice} instead, which still says
+    that results of earlier calls were waiting once a compaction has summarised
+    them.
 
     A {!Keeper_request_source.Sessionless} input always starts, as
     [Runtime_claude_code.Start_unsaved]: the client saves no transcript of

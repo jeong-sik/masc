@@ -69,7 +69,11 @@ const STATUSES_AFTER_REJECTION: ReadonlySet<string> = new Set<TaskStatus>([
 ])
 
 /** Why an account needs a person, as `GET /api/v1/runtime/alerts` names it. */
-export type RuntimeAccountCause = 'credential_rejected' | 'every_request_refused' | 'key_unreadable'
+export type RuntimeAccountCause =
+  | 'credential_rejected'
+  | 'every_request_refused'
+  | 'key_unreadable'
+  | 'home_unusable'
 
 /** The server sends a subject's names only when there is at least one. */
 export type NonEmptyNames = readonly [string, ...string[]]
@@ -98,6 +102,11 @@ export type RuntimeAlertRow =
     /** Epoch milliseconds: the earliest stated release when one is known. */
     readonly releaseAt: number | null
     readonly releaseRuntimeId: string | null
+  }
+  | {
+    /** The server runs outside the Mac's open login, so it cannot read these runtimes' sign-ins. */
+    readonly kind: 'outside_mac_login'
+    readonly runtimeIds: NonEmptyNames
   }
 
 export interface RuntimeAlertsFeed {
@@ -150,13 +159,15 @@ function runtimeAlertSubject(alert: RuntimeAlertRow): string {
     case 'account_needs_person': return `account:${alert.scopeId}`
     case 'no_callable_candidate': return `assignment:${alert.assignmentId}`
     case 'verifier_lane_blocked': return `verifier_lane:${alert.laneId}`
+    case 'outside_mac_login': return 'mac_login'
   }
 }
 
 const RUNTIME_ACCOUNT_CAUSE_TEXT: Readonly<Record<RuntimeAccountCause, string>> = {
   credential_rejected: 'provider가 자격 증명을 거절했습니다. 키나 로그인을 확인하세요.',
   every_request_refused: '가장 작은 요청까지 거절됐습니다. 결제나 사용 한도를 확인하세요.',
-  key_unreadable: '설정한 키를 읽을 수 없습니다. 키 파일이나 환경 변수를 확인하세요.',
+  key_unreadable: '이 계정에 쓸 키가 없습니다. 설정에 키 자리를 적거나, 적힌 키 파일이나 환경 변수를 고치세요. 모델 설정을 저장하거나 서버를 다시 켜면 돌아옵니다. 환경 변수는 서버를 다시 켜야 합니다.',
+  home_unusable: 'Codex 홈의 config.toml 을 쓸 수 없습니다. 까닭은 서버 로그에 있습니다. 고친 뒤 모델 설정을 저장하거나 서버를 다시 켜야 돌아옵니다.',
 }
 
 /** `MM-DD HH:MM` in the viewer's zone: a stated release can be days away. */
@@ -169,7 +180,8 @@ function formatRuntimeRelease(epochMs: number): string {
 
 function runtimeAlertHref(alert: RuntimeAlertRow): string {
   switch (alert.kind) {
-    case 'account_needs_person': return ROUTE.runtimeQuotas
+    case 'account_needs_person':
+    case 'outside_mac_login': return ROUTE.runtimeQuotas
     case 'no_callable_candidate':
     case 'verifier_lane_blocked': return ROUTE.runtimeLanes
   }
@@ -180,6 +192,7 @@ function runtimeAlertTitle(alert: RuntimeAlertRow): string {
     case 'account_needs_person': return `계정 확인 필요 · ${alert.runtimeIds.join(', ')}`
     case 'no_callable_candidate': return `부를 후보 없음 · ${alert.assignmentId}`
     case 'verifier_lane_blocked': return `판정 레인 막힘 · ${alert.laneId}`
+    case 'outside_mac_login': return 'masc를 다시 시작해 주세요'
   }
 }
 
@@ -191,7 +204,9 @@ function runtimeAlertBody(alert: RuntimeAlertRow): string {
     case 'verifier_lane_blocked':
       return alert.releaseAt !== null && alert.releaseRuntimeId !== null
         ? `모든 슬롯이 막혔습니다: ${alert.slotIds.join(', ')}. 먼저 풀리는 후보: ${alert.releaseRuntimeId} (${formatRuntimeRelease(alert.releaseAt)})`
-        : `모든 슬롯이 막혔습니다: ${alert.slotIds.join(', ')}. 자동 해제 시각이 없어 자격·한도 확인이 필요합니다.`
+        : `모든 슬롯이 막혔습니다: ${alert.slotIds.join(', ')}. 자동 해제 시각이 없습니다. 자격·한도, 모델의 도구 지원 설정, 공식 클라이언트 업데이트를 확인해 주세요.`
+    case 'outside_mac_login':
+      return `masc가 지금 Mac 로그인 밖에서 돌고 있어 계정 로그인을 읽지 못합니다. Mac 화면에서 새로 연 터미널로 masc를 다시 시작하세요. 원격 접속(ssh)에서 다시 시작하면 풀리지 않습니다. 그래도 거절되는 계정만 다시 로그인하면 됩니다. 읽지 못한 런타임: ${alert.runtimeIds.join(', ')}`
   }
 }
 
@@ -201,6 +216,7 @@ function runtimeAlertClearedTitle(alert: RuntimeAlertRow): string {
     case 'account_needs_person': return `계정 알림 풀림 · ${alert.runtimeIds.join(', ')}`
     case 'no_callable_candidate': return `배정 알림 풀림 · ${alert.assignmentId}`
     case 'verifier_lane_blocked': return `판정 레인 알림 풀림 · ${alert.laneId}`
+    case 'outside_mac_login': return 'Mac 로그인 알림 풀림'
   }
 }
 
@@ -263,8 +279,12 @@ export class NotificationDiffer {
         href: runtimeAlertHref(alert),
       })
     }
+    // An account that the Mac login alert names is still refused: its own alert
+    // was replaced, not cleared.
+    const outside = new Set(feed.alerts.flatMap((alert) => alert.kind === 'outside_mac_login' ? alert.runtimeIds : []))
     for (const [subject, alert] of prev.alerts) {
       if (next.has(subject)) continue
+      if (alert.kind === 'account_needs_person' && alert.runtimeIds.some((id) => outside.has(id))) continue
       seeds.push({
         id: `runtime:cleared:${feed.instanceId}:${subject}:${observedAt}`,
         kind: 'runtime',

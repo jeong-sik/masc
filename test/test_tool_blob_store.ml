@@ -1674,7 +1674,26 @@ let test_maintenance_malformed_reference_fails_closed () =
         (Some "must survive malformed source")
         (fetch_ok store ~sha256:blob.sha256))
 
-let test_maintenance_noncanonical_reference_fails_closed () =
+(* The bytes a build before #60643 wrote: every byte outside ASCII as \ddd. *)
+let test_maintenance_keeps_a_blob_whose_marker_escapes_its_preview () =
+  with_temp_dir (fun base_path ->
+    let store = B.create ~base_path in
+    let blob = B.put store ~bytes:"결과 — 끝" ~mime:"text/plain" |> stored_ref_exn in
+    let marker =
+      Printf.sprintf "[masc:blob sha256=%s bytes=%d mime=%s preview=%S]"
+        blob.sha256 blob.bytes blob.mime blob.preview
+    in
+    Alcotest.(check bool) "the marker is not what this build writes" false
+      (String.equal marker (O.encode_for_agent_core (O.Stored blob)));
+    let source = Filename.concat (Common.masc_dir_from_base_path ~base_path) "gate/older.jsonl" in
+    Fs_compat.mkdir_p (Filename.dirname source);
+    Fs_compat.save_file source
+      (Yojson.Safe.to_string (`Assoc [ "output", `String marker ]) ^ "\n");
+    let observed = maintenance_ok ~base_path ~mode:M.Observe_only in
+    Alcotest.(check int) "the blob is referenced" 1 observed.live_references;
+    Alcotest.(check int) "and not a candidate" 0 observed.candidates_recorded)
+
+let test_maintenance_marker_with_trailing_text_fails_closed () =
   with_temp_dir (fun base_path ->
       let store = B.create ~base_path in
       let blob =
@@ -3199,9 +3218,13 @@ let () =
             `Quick
             test_maintenance_malformed_reference_fails_closed;
           Alcotest.test_case
-            "maintenance noncanonical reference fails closed"
+            "maintenance marker with trailing text fails closed"
             `Quick
-            test_maintenance_noncanonical_reference_fails_closed;
+            test_maintenance_marker_with_trailing_text_fails_closed;
+          Alcotest.test_case
+            "maintenance keeps a blob whose marker escapes its preview"
+            `Quick
+            test_maintenance_keeps_a_blob_whose_marker_escapes_its_preview;
           Alcotest.test_case
             "maintenance ignores marker embedded in prose"
             `Quick

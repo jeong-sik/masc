@@ -1,0 +1,181 @@
+/** What a person does to the orders themselves: which there are, their names, and how much their models read at once. */
+
+import type { BilingualCopy } from '../../lib/copy'
+import { setOrder, type Change } from './changes'
+import { joined, type Edit } from './edit'
+import { orderNamed, type ModelOrder, type ModelSettings } from './model-types'
+import { describeChanges, drawDescribed, drawStep, offersSaid, type StepDraft } from './step-draft'
+import { assignKeepers, everybodyOn, everybodyWords, sendEverybody } from './who-uses-edits'
+import { chainWords, tokenWords } from './words'
+
+/** What a person writes to make an order. */
+export interface NewOrderForm {
+  readonly name: string
+  readonly drafts: readonly StepDraft[]
+  /** `null` follows the limit that holds for all orders. */
+  readonly window: number | null
+  readonly everybody: boolean
+}
+
+const quoted = (name: string): BilingualCopy => chainWords({ kind: 'order', name })
+
+/** `before` is what the person sees now: the sentence after the save counts by it. */
+export function newOrder(before: ModelSettings, { name, drafts, window, everybody }: NewOrderForm): Edit {
+  const words = quoted(name)
+  return {
+    target: { kind: 'order', order: name },
+    also: [...offersSaid(drafts), ...(everybody ? [{ kind: 'default' }, { kind: 'set_apart' }] as const : [])],
+    title: { ko: `${words.ko} 만들기`, en: `Make ${words.en}` },
+    says: everybody ? everybodyWords(before, name) : { ko: `${words.ko}를 만들었습니다.`, en: `Made ${words.en}.` },
+    deed: everybody
+      ? { ko: `${words.ko}를 만들고 모든 Keeper를 옮긴 것`, en: `making ${words.en} and moving every Keeper to it` }
+      : { ko: `${words.ko}를 만든 것`, en: `making ${words.en}` },
+    gone: { ko: '그 사이에 같은 이름의 순서가 생겼습니다.', en: 'Somebody made an order of this name meanwhile.' },
+    draw: (settings) => {
+      if (orderNamed(settings, name)) return null
+      const described = drawDescribed(settings, drafts)
+      const order: ModelOrder = {
+        name,
+        contextLimit: window,
+        window: null,
+        steps: drafts.map((draft) => drawStep(described, draft)),
+        answersNow: null,
+        resumesAt: null,
+        fusionSeats: [],
+        goesOnToSpare: false,
+        spareUnreached: [],
+      }
+      const drawn = { ...described, orders: [...described.orders, order] }
+      return everybody ? everybodyOn(drawn, name) : drawn
+    },
+    changes: (drawn, before) => {
+      const order = orderNamed(drawn, name)
+      return order ? [...describeChanges(before, order.steps, drafts), setOrder(order), ...(everybody ? sendEverybody(before, name) : [])] : []
+    },
+  }
+}
+
+/** An order that one Keeper goes over to at once. Taking it back puts the Keeper where it was, and the order is gone. */
+export function newOrderFor(before: ModelSettings, form: Omit<NewOrderForm, 'everybody'>, keeper: string): Edit {
+  const words = quoted(form.name)
+  return {
+    ...joined(newOrder(before, { ...form, everybody: false }), assignKeepers([keeper], form.name)),
+    title: { ko: `${keeper} Keeper가 쓸 ${words.ko} 만들기`, en: `Make ${words.en} for ${keeper}` },
+    says: { ko: `${words.ko}를 만들고 ${keeper} Keeper를 옮겼습니다.`, en: `Made ${words.en} and moved ${keeper} to it.` },
+    deed: { ko: `${words.ko}를 만들고 ${keeper} Keeper를 옮긴 것`, en: `making ${words.en} and moving ${keeper} to it` },
+    gone: {
+      ko: '그 사이에 같은 이름의 순서가 생겼거나 Keeper가 없어졌습니다.',
+      en: 'Somebody made an order of this name meanwhile, or the Keeper is gone.',
+    },
+  }
+}
+
+export function renameOrder(name: string, to: string): Edit {
+  const swap = <T extends string | null | undefined>(order: T): T | string => (order === name ? to : order)
+  return {
+    target: { kind: 'order_name', order: name },
+    // Taken back, the new name is there no more. Somebody can have given another order the old one since.
+    also: [{ kind: 'order_name', order: to }],
+    title: { ko: `${quoted(name).ko}의 새 이름 「${to}」`, en: `Rename ${quoted(name).en} to “${to}”` },
+    says: { ko: `순서 이름을 바꿨습니다. 새 이름은 「${to}」 입니다.`, en: `Renamed the order to “${to}”.` },
+    deed: { ko: `${quoted(name).ko}의 이름을 바꾼 것`, en: `renaming ${quoted(name).en}` },
+    gone: { ko: '그 사이에 이 순서가 없어졌거나, 새 이름을 다른 순서가 쓰고 있습니다.', en: 'The order is gone, or another one has the new name.' },
+    draw: (settings) => orderNamed(settings, name) && !orderNamed(settings, to)
+      ? {
+          ...settings,
+          defaultOrder: swap(settings.defaultOrder),
+          spareOrder: swap(settings.spareOrder),
+          orders: settings.orders.map((order) => (order.name === name ? { ...order, name: to } : order)),
+          keepers: settings.keepers.map((keeper) => ({ ...keeper, order: swap(keeper.order) })),
+        }
+      : null,
+    changes: () => [{ change: 'rename_order', order: name, to }],
+  }
+}
+
+/** The Keepers that are on an order for themselves, and not because it is the default one. */
+const setApartOn = (settings: ModelSettings, order: string): readonly string[] =>
+  settings.keepers.filter((keeper) => keeper.order === order && !keeper.followsDefault).map((keeper) => keeper.name)
+
+/** Removes an order. Whoever uses it moves to `to` in the same save. */
+export function removeOrder(before: ModelSettings, name: string, to: string | null): Edit {
+  const isSpare = before.spareOrder === name
+  return {
+    target: { kind: 'order_name', order: name },
+    // Taking it back writes the order again, and everybody who was on it.
+    also: [
+      { kind: 'order', order: name },
+      { kind: 'users', order: name },
+      { kind: 'keepers', keepers: setApartOn(before, name) },
+      ...(before.defaultOrder === name ? [{ kind: 'default' } as const] : []),
+      ...(isSpare ? [{ kind: 'spare' } as const] : []),
+    ],
+    title: { ko: `${quoted(name).ko} 지우기`, en: `Remove ${quoted(name).en}` },
+    says: isSpare
+      ? { ko: `${quoted(name).ko}를 지웠습니다. 이제 예비 순서가 없습니다.`, en: `Removed ${quoted(name).en}. There is no spare order now.` }
+      : { ko: `${quoted(name).ko}를 지웠습니다.`, en: `Removed ${quoted(name).en}.` },
+    deed: { ko: `${quoted(name).ko}를 지운 것`, en: `removing ${quoted(name).en}` },
+    draw: (settings) => {
+      if (!orderNamed(settings, name)) return null
+      const defaultOrder = settings.defaultOrder === name ? to : settings.defaultOrder
+      return {
+        ...settings,
+        defaultOrder,
+        spareOrder: settings.spareOrder === name ? null : settings.spareOrder,
+        orders: settings.orders.filter((order) => order.name !== name),
+        keepers: settings.keepers.map((keeper) =>
+          (keeper.order === name ? { ...keeper, order: to, followsDefault: to !== null && to === defaultOrder } : keeper)),
+      }
+    },
+    changes: (drawn, before): readonly Change[] => {
+      const keepers = setApartOn(before, name)
+      return [
+        ...(before.defaultOrder === name && to !== null ? [{ change: 'set_default', order: to } as const] : []),
+        ...(before.spareOrder === name ? [{ change: 'set_spare', order: null } as const] : []),
+        ...(keepers.length > 0 && to !== null
+          ? [{ change: 'assign', keepers, order: to === drawn.defaultOrder ? null : to } as const]
+          : []),
+        { change: 'remove_order', order: name },
+      ]
+    },
+  }
+}
+
+/** The window of an order. `null` follows the limit that holds for all of them. */
+export function setOrderWindow(name: string, tokens: number | null): Edit {
+  const words = quoted(name)
+  return {
+    target: { kind: 'order', order: name },
+    title: words,
+    says: tokens === null
+      ? { ko: `${words.ko}의 컨텍스트가 기본값을 따릅니다.`, en: `${words.en} now has the default context.` }
+      : { ko: `${words.ko}의 컨텍스트를 ${tokenWords(tokens)} 토큰까지로 정했습니다.`, en: `Set the context of ${words.en} to ${tokenWords(tokens)} tokens.` },
+    deed: tokens === null
+      ? { ko: `${words.ko}의 컨텍스트를 기본값에 맡긴 것`, en: `giving ${words.en} the default context` }
+      : { ko: `${words.ko}의 컨텍스트를 ${tokenWords(tokens)} 토큰까지로 정한 것`, en: `setting the context of ${words.en} to ${tokenWords(tokens)} tokens` },
+    draw: (settings) => orderNamed(settings, name)
+      ? { ...settings, orders: settings.orders.map((order) => (order.name === name ? { ...order, contextLimit: tokens } : order)) }
+      : null,
+    changes: (drawn) => {
+      const order = orderNamed(drawn, name)
+      return order ? [setOrder(order)] : []
+    },
+  }
+}
+
+export function setContextCap(tokens: number | null): Edit {
+  return {
+    target: { kind: 'cap' },
+    title: tokens === null
+      ? { ko: '기본 컨텍스트의 제한 없애기', en: 'Remove the limit of the default context' }
+      : { ko: `기본 컨텍스트를 ${tokenWords(tokens)} 토큰으로 정하기`, en: `Set the default context to ${tokenWords(tokens)} tokens` },
+    says: tokens === null
+      ? { ko: '기본 컨텍스트의 제한을 없앴습니다. 따로 정하지 않은 순서는 받을 수 있는 만큼 씁니다.', en: 'Removed the limit of the default context. An order with no limit of its own uses all its models take.' }
+      : { ko: `기본 컨텍스트를 ${tokenWords(tokens)} 토큰으로 정했습니다.`, en: `Set the default context to ${tokenWords(tokens)} tokens.` },
+    deed: tokens === null
+      ? { ko: '기본 컨텍스트의 제한을 없앤 것', en: 'removing the limit of the default context' }
+      : { ko: `기본 컨텍스트를 ${tokenWords(tokens)} 토큰으로 정한 것`, en: `setting the default context to ${tokenWords(tokens)} tokens` },
+    draw: (settings) => ({ ...settings, contextCap: tokens }),
+    changes: () => [{ change: 'set_context_cap', tokens }],
+  }
+}

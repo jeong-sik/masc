@@ -154,6 +154,14 @@ let http_error_summary = function
   | Workspace_mismatch _ ->
       Say.make ~ko:"워크스페이스 불일치 · 재동기화"
         ~en:"Workspace mismatch · resyncing"
+  | Http_error { status = 403; api_error = Some err; _ }
+    when err.code = Wire_common.Other_code "tool_approval_reviewer_unauthorized" ->
+      Say.make ~ko:"이 도구 요청을 승인하거나 거절할 권한이 없습니다."
+        ~en:"You do not have permission to decide this tool request."
+  | Http_error { status = 503; api_error = Some err; _ }
+    when err.code = Wire_common.Other_code "tool_approval_review_pending" ->
+      Say.make ~ko:"권한을 확인할 수 없어 결정을 적용하지 않았습니다. 잠시 후 다시 시도해 주세요."
+        ~en:"Your authority could not be verified. The decision was not applied. Try again shortly."
   | Http_error { status; body; api_error } -> (
       match scoped_read_refusal ~status ~body api_error with
       | Some Observed.Workspace_precondition ->
@@ -186,6 +194,14 @@ let is_authorization_zone_uncertain = function
       err.code = Wire_common.Authorization_zone_uncertain
   | Http_error _ | Transport _ | Workspace_mismatch _ | Decode_error _ -> false
 
+(* The reason an answer without a code gives. *)
+let error_text_of_body body =
+  if String.length body > Wire_common.max_error_json_parse_bytes then None
+  else
+    match Yojson.Safe.from_string body with
+    | json -> extract_json_error_text json
+    | exception Yojson.Json_error _ -> None
+
 let http_error_detail = function
   | Transport te -> Chat_transcript.scrub_secrets_in_text (transport_error_detail te)
   | Workspace_mismatch { expected_instance; observed_instance; message; _ } ->
@@ -200,16 +216,17 @@ let http_error_detail = function
             (Wire_common.api_error_code_to_string err.code)
             (Chat_transcript.scrub_secrets_in_text err.message)
       | None ->
-          let scrubbed =
-            Chat_transcript.scrub_secrets_in_text body
+          let one_line text =
+            Chat_transcript.scrub_secrets_in_text text
             |> Text_util.sanitize_single_line
             |> Chat_transcript.scrub_secrets_in_text
           in
-          let snippet =
-            Masc_tui_term.Grapheme.truncate_to_width ~max_width:200
-              ~ellipsis:"..." scrubbed
-          in
-          Printf.sprintf "HTTP %d: %s" status snippet)
+          Printf.sprintf "HTTP %d: %s" status
+            (match error_text_of_body body with
+            | Some text -> one_line text
+            | None ->
+                Masc_tui_term.Grapheme.truncate_to_width ~max_width:200
+                  ~ellipsis:"..." (one_line body)))
   | Decode_error detail ->
       "decode error: " ^ Chat_transcript.scrub_secrets_in_text detail
 
@@ -217,6 +234,37 @@ let http_error_retryable = function
   | Transport _ -> true
   | Http_error { status; _ } -> status >= 500 || status = 429
   | Workspace_mismatch _ | Decode_error _ -> false
+
+type write_outcome =
+  | Write_refused
+  | Write_applied
+  | Write_unknown
+
+let write_outcome = function
+  (* Only a 2xx answer is decoded. *)
+  | Decode_error _ -> Write_applied
+  | Workspace_mismatch _
+  | Transport
+      ( Health.Connect_refused
+      | Health.Timeout_detail
+          { phase = Health.Timeout_connect | Health.Timeout_connect_cooldown; _ } )
+    ->
+      Write_refused
+  | Http_error { status; _ } when status >= 400 && status < 500 -> Write_refused
+  (* A proxy may have written a 5xx. *)
+  | Http_error _
+  | Transport
+      ( Health.Timeout
+      | Health.Timeout_detail
+          {
+            phase =
+              ( Health.Timeout_response | Health.Timeout_stream_header
+              | Health.Timeout_stream_idle );
+            _;
+          }
+      | Health.Http_status _ | Health.Stream_eof | Health.Protocol_error _
+      | Health.Other_io _ ) ->
+      Write_unknown
 
 let read_failure ~request ~at err =
   let detail = Chat_transcript.scrub_secrets_in_text (http_error_detail err) in

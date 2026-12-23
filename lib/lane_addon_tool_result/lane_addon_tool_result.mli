@@ -3,6 +3,8 @@
 val metadata : Tool_result.result -> Yojson.Safe.t option
 (** Preserve existing object metadata and encode the producer's failure class
     and effect disposition. Successful results cannot carry a stale failure. *)
+val of_failure : Tool_result.tool_failure_class -> Tool_result.failure_effect_disposition -> Yojson.Safe.t
+(** The metadata of a worker's own error result, as {!failure} reads it. *)
 val failure : Mcp_protocol.Mcp_types.tool_result ->
   Tool_result.tool_failure_class * Tool_result.failure_effect_disposition
 (** Decode only an error result with one complete, recognized failure record.

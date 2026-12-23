@@ -30,17 +30,45 @@ val http_protocol_metadata :
     Supplying [declarations] keeps a multi-step selection on one snapshot.
     Otherwise the current publication is used. *)
 
-val http_model_declares_tools : Runtime_schema.provider -> Runtime_schema.model_spec -> (bool, string) result
-(** Whether [spec] on HTTP [provider] resolves [supports_tools = true] through
-    the AGENT_CORE catalog and TOML capabilities without reading credentials. *)
+type http_request =
+  { config : Llm_provider.Provider_config.t
+  ; has_catalog_model_row : bool
+      (** An exact catalog [Model_row] answered for the model, not a preset of
+          its provider. *)
+  }
+(** What the catalog and the declaration decide of the requests for one model:
+    the wire, the path, what the model takes and the effort it is asked for. It
+    holds no credential. *)
+
+val http_request :
+  declarations:Llm_provider.Catalog_snapshot.t ->
+  Runtime_schema.provider ->
+  Runtime_schema.model_spec ->
+  (http_request, string) result
+(** Resolved as {!materialize_provider_binding} resolves it, so what is asked of
+    this request about thinking holds for the one a turn sends. The values that
+    one adds ([keep_alive], [num_ctx], [max_tokens], [repeat_penalty] and the
+    like) are not here: nothing that judges the thinking reads them. No
+    credential is read: a model can be asked about before an account calls
+    it. *)
+
+val validate_official_binding :
+  Runtime_schema.provider ->
+  Runtime_schema.model_spec ->
+  Runtime_schema.binding ->
+  (unit, string) result
+(** Refuses what is declared for a binding at an official client and that client
+    never reads. An HTTP provider is not judged here: {!http_request} refuses
+    what its API does not carry. *)
 
 (** Capture a fresh named-provider selection from admitted current declarations. *)
 val materialize_credentials : provider_id:string -> credential:Runtime_schema.credential option ->
-  (Runtime_credential_selection.materialized, string) result
-(** Missing Env/Inline values and unknown provider requirements remain explicit
-    observations. Fresh discovery applies [Runtime_credential_selection.require_key]
-    to refuse them; runtime missing-auth projection may retain them. References
-    and values are selected together. Errors never contain credential contents. *)
+  Runtime_credential_selection.materialized
+(** A credential that gives no value and an unknown provider requirement remain
+    explicit observations. Fresh discovery applies
+    [Runtime_credential_selection.require_key] to refuse them; runtime
+    missing-auth projection may retain them. References and values are selected
+    together. *)
 
 type construction
 val create_construction : unit -> construction
@@ -114,8 +142,9 @@ val materialize_provider_binding
 
     HTTP file credentials contain one raw API key at an absolute path. The
     process-owned regular file is read at materialization; whitespace is
-    trimmed. Missing, unreadable, empty, relative, and JSON document references
-    return a safe error without including their path or contents.
+    trimmed. A file that gives no key leaves the binding with an empty key and
+    the reason in its admission ({!Runtime_credential_selection.unread}), which
+    names neither the path nor the contents.
 
     Resolution chain (no routing):
     - [binding.provider_id] -> {!Runtime_schema.provider_of_id}
@@ -153,7 +182,9 @@ val materialize_provider_binding
     [supports_explicit_cache_opt_out] (models that declare
     [supports_explicit_cache_opt_out] use [prompt_cache_options] instead and
     fail closed on legacy [prompt_cache_retention]). Every other combination
-    fails closed.
+    fails closed. A binding that states none asks for the
+    [default_cache_retention] of its catalog provider row, where the model
+    carries that lifetime.
 
     OpenAI Responses [store] and [truncation] on [provider] are accepted only
     on Responses API targets. Gemini/Vertex [explicit-context-cache-ttl-s] on
@@ -172,15 +203,6 @@ val materialize_provider_binding
     Returns [Error reason] (no silent fallback) when the provider or model id
     is unresolved, or when the provider transport/kind cannot be mapped to a
     concrete provider config. *)
-
-val validate_official_subscription_declaration
-  :  Runtime_schema.provider
-  -> Runtime_schema.model_spec
-  -> Runtime_schema.binding
-  -> (unit, string) result
-(** The static Claude Code and Codex subscription checks used during runtime
-    materialization. The provider's credentials are replaced at verification.
-    This check does not look up a client executable or read an account home. *)
 
 val materialize_execution
   :  construction:construction

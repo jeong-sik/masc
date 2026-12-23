@@ -145,21 +145,21 @@ let init_runtime_default_for_snapshot base_dir =
 version = 1
 
 [runtime]
-default = "test_provider.test_model"
+default = "main"
 
 [providers.test_provider]
 display-name = "Test Provider"
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:1"
+max-concurrent = 1
 
-[models.test_model]
-api-name = "test-model"
+[runtime.orders.main]
+steps = [{ service = "test_provider", model = "test_model" }]
+
+[runtime.services.test_provider.models.test_model]
 max-context = 8192
 tools-support = true
 streaming = true
-
-[test_provider.test_model]
-max-concurrent = 1
 |}
   in
   let oc = open_out path in
@@ -654,12 +654,6 @@ let test_snapshot_has_expected_sections () =
          |> Yojson.Safe.Util.member "name" |> Yojson.Safe.Util.to_string);
       Alcotest.(check bool) "attention summary present" true
         (Yojson.Safe.Util.member "attention_summary" json <> `Null);
-      Alcotest.(check bool) "recommendation summary present" true
-        (Yojson.Safe.Util.member "recommendation_summary" json <> `Null);
-      Alcotest.(check string) "judgment owner" "fallback_read_model"
-        Yojson.Safe.Util.(json |> member "judgment_owner" |> to_string);
-      Alcotest.(check bool) "no authoritative judgment" false
-        Yojson.Safe.Util.(json |> member "authoritative_judgment_available" |> to_bool);
       let inference = Yojson.Safe.Util.member "inference_inflight" json in
       Alcotest.(check bool) "inference observation present" true
         (inference <> `Null);
@@ -696,9 +690,7 @@ let test_snapshot_summary_view_excludes_retired_command_plane () =
       Alcotest.(check bool) "swarm_status omitted" true
         (Yojson.Safe.Util.member "swarm_status" json = `Null);
       Alcotest.(check bool) "attention summary still present" true
-        (Yojson.Safe.Util.member "attention_summary" json <> `Null);
-      Alcotest.(check bool) "recommendation summary still present" true
-        (Yojson.Safe.Util.member "recommendation_summary" json <> `Null))
+        (Yojson.Safe.Util.member "attention_summary" json <> `Null))
 
 let test_snapshot_lightweight_summary_omits_heavy_activity () =
   Eio_main.run @@ fun env ->
@@ -933,13 +925,43 @@ let test_current_nested_reads_observe_actual_commits_inside_the_request_ttl () =
         | Timed_out detail ->
           Alcotest.failf "runtime trust unexpectedly timed out: %s" detail
       in
+      let event_kind json =
+        Yojson.Safe.Util.(json |> member "latest_causal_event" |> member "kind" |> to_string)
+      in
       let initial_trust = trust Reuse in
+      Keeper_types_support.append_decision_record config meta.name
+        (`Assoc
+          [ "event", `String "turn"
+          ; "trace_id", `String (Keeper_id.Trace_id.to_string meta.runtime.trace_id)
+          ; "turn_id", `Int meta.runtime.last_turn_id
+          ; "ts_unix", `Float (Time_compat.now ())
+          ; "terminal_reason", `Assoc [ "code", `String "success" ]
+          ]);
+      let terminal json =
+        match Yojson.Safe.Util.member "latest_terminal_reason" json with
+        | `Null -> None
+        | reason -> Yojson.Safe.Util.(reason |> member "code" |> to_string_option)
+      in
+      Alcotest.(check (option string)) "no terminal decision before the write" None
+        (terminal initial_trust);
+      List.iter (fun policy ->
+        Alcotest.(check (option string)) "a new decision invalidates both reads" (Some "success")
+          (terminal (trust policy))) [Reuse; Current];
+      let before_audit = trust Reuse in
+      (* An audit append does not change the lane's registration. Only a
+         Current read bypasses this still-valid compact cache entry. *)
+      ignore (Keeper_approval.Audit.record ~base_path:dir ~event_type:Pending
+                ~id:"live-audit" ~keeper_name:meta.name ~tool_name:"review"
+                ~task_id:"observed-task" ());
+      Alcotest.(check bool) "Reuse still holds the prior audit observation" true
+        (trust Reuse = before_audit);
+      Alcotest.(check string) "Current observes the new audit" "approval_requested"
+        (event_kind (trust Current));
       Keeper_registry.set_failure_reason ~base_path:dir meta.name (Some (Keeper_registry.Exception "actual registry failure"));
-      Alcotest.(check bool) "ordinary compact trust read still holds its prior observation" true
-        (trust Reuse = initial_trust);
-      let current = trust Current in
-      Alcotest.(check string) "Current observes the exact registry failure cause" "runtime_blocker"
-        Yojson.Safe.Util.(current |> member "latest_causal_event" |> member "kind" |> to_string)))
+      Alcotest.(check string) "Reuse observes a changed registry blocker" "runtime_blocker"
+        (event_kind (trust Reuse));
+      Alcotest.(check string) "Current observes the same blocker" "runtime_blocker"
+        (event_kind (trust Current))))
 ;;
 
 let tool_audit_row_field read field =

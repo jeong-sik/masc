@@ -144,6 +144,19 @@ val read_between :
     {!read_page}: an unreadable row fails the read with [Row_unreadable]. A
     window that ends before it starts is [Invalid_request]. *)
 
+val fold_spans :
+  start:(ledger_from:float option -> Keeper_tool_call_index.span list * 'a)
+  -> wants:(keeper_name:string -> tool:string -> bool)
+  -> f:('a -> keeper_name:string -> (row, error) result -> 'a)
+  -> ('a, error) result
+(** Fold the rows of several Keepers' windows in one read of the ledger, every
+    record kind, by {!Keeper_tool_call_index.fold_spans}: the fold may run again
+    from [start], so [start] and [f] only compute. A row of a tool [wants] refuses does not
+    reach [f]. Of the others, one that does not decode reaches [f] as
+    [Row_unreadable], so one Keeper's bad row does not cost the others theirs.
+    [definition_source] is [None]: only the reads that answer rows look the
+    file up. *)
+
 val default_limit : int
 (** The rows [read_page] is asked for when the caller names no limit. *)
 

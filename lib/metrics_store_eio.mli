@@ -244,11 +244,5 @@ val calculate_agent_metrics :
       per Task. Handoff counts/rates describe Task outcomes, not transfer receipts.
       Grouping is read-time only; {!get_recent} retains every raw observation. *)
 
-val get_all_agents : config -> (string list, read_error) result
-(** [get_all_agents config] lists each subdirectory of
-    \[<masc_dir>/metrics/\]. Returns [Ok []] when the metrics
-    directory does not exist. Source/identity failures are errors.
-    Inventory is sorted; it does not prove a metric exists for each name. *)
-
 val metrics_dirname : string
 (** The directory metrics sit in below [<base>/.masc]. *)

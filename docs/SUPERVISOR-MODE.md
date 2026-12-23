@@ -21,8 +21,6 @@ snapshot -> diagnose -> preview -> human confirm -> execute -> re-check
   - `masc_operator_action`
   - `masc_operator_confirm`
   - `masc_operator_task_recovery_resolve`
-- Full-surface operator judgment write (`/mcp`):
-  - `masc_operator_judgment_write`
 - Runtime follow-up:
   - namespace/task hygiene tools
   - keeper lifecycle and keeper messaging tools
@@ -75,8 +73,8 @@ Other reviews without a verdict need no operator step here:
   `will retry: Commit_failed`, the server writes it again and asks no reviewer.
 - `will retry: Infrastructure_unavailable` means the record store could not be
   read or written. When it comes back every minute with the same reason, a record
-  file needs repair. One such file stops every review. They go on by themselves
-  once it can be read.
+  file needs repair. Such a file stops the review it belongs to and no other. That
+  review goes on by itself once the file can be read.
 - A refused review runs again by itself when its log line says `will retry`.
   When the line says `producer or operator must act`, it runs again after the
   runtime configuration is saved, an account signs in, or the server starts. See

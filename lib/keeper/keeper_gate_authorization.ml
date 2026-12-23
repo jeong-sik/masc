@@ -18,7 +18,9 @@ let decision_to_yojson = Keeper_gate_projection.decision_to_yojson
 let authorization_metadata = Keeper_gate_projection.authorization_metadata
 
 type cycle_grant_entry =
-  { approval_id : string }
+  { approval_id : string
+  ; channel : Keeper_continuation_channel.t
+  }
 
 (* An approval that Gate replay already consumed for a run that starts on a
    worker after the replay returns. It is made only by
@@ -57,7 +59,7 @@ let cycle_grant_of_resolution (resolution : Keeper_event_queue.hitl_resolution) 
       { mutex = Cross_context_mutex.create ()
       ; state =
           Atomic.make
-            (Cycle_grant_available { approval_id = resolution.approval_id })
+            (Cycle_grant_available { approval_id = resolution.approval_id; channel = resolution.channel })
       }
   | Keeper_event_queue.Hitl_rejected _ -> None
 ;;

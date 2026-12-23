@@ -51,22 +51,20 @@ let write_file path content =
 let runtime_toml =
   {|
 [runtime]
-default = "test_provider.test_model"
+default = "main"
 
 [providers.test_provider]
 display-name = "Test Provider"
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:1"
+max-concurrent = 1
 
-[models.test_model]
-api-name = "test-model"
+[runtime.orders.main]
+steps = [{ service = "test_provider", model = "test-model" }]
+
+[runtime.services.test_provider.models.test-model]
 max-context = 8192
 tools-support = true
-streaming = true
-
-[test_provider.test_model]
-is-default = true
-max-concurrent = 1
 |}
 ;;
 
@@ -274,6 +272,61 @@ let test_status_reads_the_keeper_name_only () =
     "the keeper name reaches its instructions"
     "alias status instructions"
     (status_instructions_with ~name config)
+
+(* A caller who may not read the Keeper learns that it runs, not what it was
+   told, and [withheld] names what was left out (RFC
+   keeper-events-reach-their-readers D7). *)
+let test_status_withholds_the_text_of_another_persons_keeper () =
+  with_config_dir @@ fun ~base ~config_dir:_ ~keepers_dir ->
+  let name = "personal" in
+  write_keeper_toml ~keepers_dir ~name ~sandbox_profile:"docker"
+    ~instructions:"words for the owner";
+  let config = Workspace.default_config base in
+  ignore (seed_runtime_meta config name : Masc.Keeper_meta_contract.keeper_meta);
+  Eio_main.run @@ fun env ->
+  if not (Fs_compat.has_fs ()) then Fs_compat.set_fs (Eio.Stdenv.fs env);
+  Masc_test_rbac_fixture.with_fixture ~base_path:base
+  @@ fun (accounts : Masc_test_rbac_fixture.t) ->
+  Masc_test_rbac_fixture.create_person_keeper accounts
+    ~owner:accounts.worker_user_id ~keeper_id:name ~engine_name:name;
+  let seen_by keeper_caller =
+    let result =
+      Status_detail.handle_keeper_status_config ~keeper_caller ~config
+        ~agent_name:"reader"
+        (`Assoc [ ("name", `String name); ("fast", `Bool true) ])
+    in
+    if not (Profile.tool_result_success result) then
+      Alcotest.failf "status failed: %s" (Profile.tool_result_body result);
+    Profile.tool_result_body result
+  in
+  let quotes body =
+    String_util.string_contains_substring ~needle:"words for the owner" body
+  in
+  let withheld body =
+    match Yojson.Safe.Util.member "withheld" (Yojson.Safe.from_string body) with
+    | `Null -> []
+    | names -> List.map Yojson.Safe.Util.to_string (Yojson.Safe.Util.to_list names)
+  in
+  let linked person = Masc.Keeper_access.Slack_linked_person person in
+  let owner = seen_by (linked accounts.worker_user_id) in
+  Alcotest.(check bool) "the owner reads the instructions" true (quotes owner);
+  Alcotest.(check bool) "and nothing of the text is withheld" false
+    (List.mem "instructions" (withheld owner));
+  List.iter
+    (fun (who, caller, told_where_it_runs) ->
+      let body = seen_by caller in
+      Alcotest.(check bool) (who ^ " reads none of its text") false (quotes body);
+      List.iter
+        (fun part ->
+          Alcotest.(check bool) (who ^ " is told of " ^ part) true
+            (List.mem part (withheld body)))
+        [ "instructions"; "proactive.last_reason" ];
+      Alcotest.(check bool) (who ^ " is told where it runs") told_where_it_runs
+        (not (List.mem "sandbox_live" (withheld body))))
+    [ "another person", linked accounts.admin_user_id, true
+    ; "an operator Keeper's turn", Masc.Keeper_access.Operator_keeper_turn, true
+    ; "a turn nobody is named for", Masc.Keeper_access.Unresolved_turn, false
+    ]
 
 let test_keeper_surface_uses_the_name_verbatim () =
   with_config_dir @@ fun ~base ~config_dir:_ ~keepers_dir ->
@@ -1646,10 +1699,16 @@ let runtime_toml_with_lane ~keeper_name =
   Printf.sprintf
     {|
 [runtime]
-default = "primary.test_model"
+default = "main"
 
-[runtime.lanes.resilient]
-candidates = [ "primary.test_model", "fallback.test_model" ]
+[runtime.orders.main]
+steps = [{ service = "primary", model = "test_model" }]
+
+[runtime.orders.resilient]
+steps = [
+  { service = "primary", model = "test_model" },
+  { service = "fallback", model = "test_model" },
+]
 
 [runtime.assignments]
 %s = "resilient"
@@ -1658,25 +1717,21 @@ candidates = [ "primary.test_model", "fallback.test_model" ]
 display-name = "Primary Provider"
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:1"
+max-concurrent = 1
 
 [providers.fallback]
 display-name = "Fallback Provider"
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:2"
+max-concurrent = 1
 
-[models.test_model]
-api-name = "test-model"
+[runtime.services.primary.models.test_model]
 max-context = 8192
 tools-support = true
-streaming = true
 
-[primary.test_model]
-is-default = true
-max-concurrent = 1
-
-[fallback.test_model]
+[runtime.services.fallback.models.test_model]
 max-context = 4096
-max-concurrent = 1
+tools-support = true
 |}
     keeper_name
 
@@ -1706,7 +1761,7 @@ let test_config_snapshot_offers_declared_lanes_apart_from_runtimes () =
     let execution = json_assoc_field "execution" json in
     Alcotest.(check (option string)) "the keeper is on the lane" (Some "resilient")
       (json_string_field "selected_runtime_id" execution);
-    Alcotest.(check (list string)) "declared lanes are offered" [ "resilient" ]
+    Alcotest.(check (list string)) "declared lanes are offered" [ "main"; "resilient" ]
       (strings "lane_options" execution);
     Alcotest.(check (list string)) "runtimes are offered without the lane"
       [ "fallback.test_model"; "primary.test_model" ]
@@ -1741,7 +1796,7 @@ let test_status_resolves_declared_lane_context_budget () =
          | Some (`Int value) -> Some value
          | Some _ | None -> None);
       let limit = json_assoc_field "lane_limit" context_budget in
-      Alcotest.(check (option string)) "narrow binding bounds the shared prompt"
+      Alcotest.(check (option string)) "the narrow fallback bounds the shared prompt"
         (Some "fallback.test_model") (json_string_field "runtime_id" limit);
       Alcotest.(check bool) "effective budget accounts for failover" true
         (json_field "effective_budget" limit = Some (`Int 4096));
@@ -2506,6 +2561,8 @@ let () =
             test_ensure_keeper_meta_preserves_live_usage_during_reconcile;
           Alcotest.test_case "status resolves keeper alias names" `Quick
             test_status_reads_the_keeper_name_only;
+          Alcotest.test_case "status withholds the text of another person's keeper" `Quick
+            test_status_withholds_the_text_of_another_persons_keeper;
           Alcotest.test_case "keeper surface resolves alias names" `Quick
             test_keeper_surface_uses_the_name_verbatim;
           Alcotest.test_case "turn setup uses effective meta" `Quick

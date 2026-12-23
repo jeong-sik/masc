@@ -13,11 +13,11 @@
     Every mismatch of every script is reported at once.
 
     Of the observers the server installs at boot ([Server_runtime_bootstrap]),
-    only the event queue's is here. What the health snapshot, the Patchbay
-    runtime's hooks and the activity capture announce on their own is not
-    seen; routing a step calls itself is. The patchbay watchers are not here
-    either: the script declares their notices (a dataset frame with [via]).
-    This test shows the patchbay answer they stand for moves. *)
+    only the event queue's is here. What the Patchbay runtime's hooks and the
+    activity capture announce on their own is not seen; routing a step calls
+    itself is. The patchbay watchers are not here either: the script declares
+    their notices (a dataset frame with [via]). This test shows the patchbay
+    answer they stand for moves. *)
 
 open Alcotest
 open Masc
@@ -433,22 +433,21 @@ let mismatches workspace step =
 let runtime_toml =
   {|
 [runtime]
-default = "test_provider.test_model"
+default = "main"
 
 [providers.test_provider]
 display-name = "Test Provider"
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:1"
+max-concurrent = 1
 
-[models.test_model]
-api-name = "test-model"
+[runtime.orders.main]
+steps = [{ service = "test_provider", model = "test_model" }]
+
+[runtime.services.test_provider.models.test_model]
 max-context = 8192
 tools-support = true
 streaming = true
-
-[test_provider.test_model]
-is-default = true
-max-concurrent = 1
 |}
 
 (* The row of a manual Keeper gives one reason for its quiet; another's reason

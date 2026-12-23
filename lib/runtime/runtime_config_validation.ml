@@ -89,10 +89,15 @@ let assignment_references (assignments : (string * string) list) =
     assignments
 ;;
 
-let media_override_references (media : Runtime_schema.media_overrides) =
-  let of_opt key = function
-    | None -> []
-    | Some id ->
+let media_override_references ~dropped_bindings (media : Runtime_schema.media_overrides) =
+  let of_opt key runtime_id =
+    match runtime_id, Option.bind runtime_id (Fun.flip List.assoc_opt dropped_bindings) with
+    | None, (Some _ | None) | Some _, Some (Passed_over | Account_unread _) -> []
+    | ( Some id
+      , ( Some
+            ( Binding_disabled | Provider_disabled _ | Provider_not_declared _
+            | Model_not_declared _ | Catalog_provider_refused _ | Execution_unbuildable _ )
+        | None ) ) ->
       [ { site = "[runtime.media]." ^ key
         ; shape = Scalar
         ; id
@@ -107,11 +112,11 @@ let media_override_references (media : Runtime_schema.media_overrides) =
 (* Whether a lane walks on without the candidate, as an exact-output lane does
    with such a slot. The operator turned its binding or provider off, a choice
    written down in runtime.toml, or this server came up past the step that asks
-   for it. Every other reason a binding has no runtime is a typo or a
-   declaration the loader refuses. *)
+   for it or past its account. Every other reason a binding has no runtime is a
+   typo or a declaration the loader refuses. *)
 let walked_past ~(dropped_bindings : (string * drop_reason) list) id =
   match List.assoc_opt id dropped_bindings with
-  | Some (Binding_disabled | Provider_disabled _ | Passed_over) -> true
+  | Some (Binding_disabled | Provider_disabled _ | Passed_over | Account_unread _) -> true
   | Some
       ( Provider_not_declared _ | Model_not_declared _ | Catalog_provider_refused _
       | Execution_unbuildable _ )
@@ -177,12 +182,7 @@ let steps_nobody_answers (config : Runtime_schema.config) =
     | Nobody | In_order [] -> true
     | In_order (_ :: _) | Only _ | Undecided _ -> false
   in
-  let is_off place =
-    List.exists
-      (fun (job : Runtime_schema.exact_output_lane_decl) ->
-         (not job.enabled) && Runtime_schema.equal_step_place place (Job job.owner))
-      config.exact_output_lane_decls
-  in
+  let is_off = Runtime_schema.is_job_turned_off config.exact_output_lane_decls in
   let of_place (place, steps) =
     List.mapi
       (fun index ({ step; _ } : Runtime_schema.answered_step) ->
@@ -213,21 +213,71 @@ let lanes_of_decls
        lane_decls)
 ;;
 
+type way =
+  | Over_http of
+      { model : model_spec
+      ; request : Runtime_adapter.http_request
+      }
+  | By_claude_code
+  | By_another_client
+
+type call =
+  { window : int option
+  ; way : way
+  }
+
+let tokens window = Option.map (fun (tokens, (_ : max_context_source)) -> tokens) window
+
+let call_of_runtime (r : t) =
+  { window = tokens (resolve_max_context_of_runtime r)
+  ; way =
+      (match r.execution with
+       | Runtime_execution.Agent_core sealed ->
+         Over_http
+           { model = r.model
+           ; request =
+               { config = Runtime_account_access.api_declaration sealed
+               ; has_catalog_model_row = r.has_catalog_model_row
+               }
+           }
+       | Runtime_execution.Claude_code _ -> By_claude_code
+       | Runtime_execution.Codex_app_server _
+       | Runtime_execution.Acp _ -> By_another_client)
+  }
+;;
+
+let call_of_binding snapshot (provider : provider) binding spec =
+  let model = Runtime_binding_effort.apply binding spec in
+  let within limit = tokens (window_within limit ~binding ~provider ~model) in
+  let by_client way =
+    let+ () = Runtime_adapter.validate_official_binding provider model binding in
+    { window = within (client_window snapshot provider model); way }
+  in
+  match provider.api_format with
+  | Messages_api | Chat_completions_api | Ollama_api | Gemini_api | Vertex_gemini_api ->
+    let+ (request : Runtime_adapter.http_request) =
+      Runtime_adapter.http_request ~declarations:snapshot provider model
+    in
+    let limit =
+      Option.bind
+        (Llm_provider.Provider_config.capabilities_for_config_model request.config)
+        (fun capabilities -> capabilities.Llm_provider.Capabilities.max_context_tokens)
+    in
+    { window = within limit; way = Over_http { model; request } }
+  | Claude_code_runtime -> by_client By_claude_code
+  | Codex_app_server_runtime | Acp_runtime -> by_client By_another_client
+;;
+
 (* A client that counts its own window takes the resolved one as the point
    it compacts at. A window below the least point it takes would hold only
    on paper, and every turn would fail on it, so it is refused here. *)
-let window_below_client_floor (r : t) =
-  match r.execution with
-  | Runtime_execution.Claude_code _ ->
-    (match resolve_max_context_of_runtime r with
-     | None -> None
-     | Some (tokens, (_ : max_context_source)) ->
-       (match Runtime_claude_code.autocompact_window tokens with
-        | Ok (_ : Runtime_claude_code.autocompact_window) -> None
-        | Error (_ : string) -> Some tokens))
-  | Runtime_execution.Agent_core _
-  | Runtime_execution.Codex_app_server _
-  | Runtime_execution.Acp _ -> None
+let window_below_client_floor { window; way } =
+  match way, window with
+  | By_claude_code, Some tokens ->
+    (match Runtime_claude_code.autocompact_window tokens with
+     | Ok (_ : Runtime_claude_code.autocompact_window) -> None
+     | Error (_ : string) -> Some tokens)
+  | By_claude_code, None | (Over_http _ | By_another_client), (Some _ | None) -> None
 ;;
 
 let client_compact_window_refusal (r : t) =
@@ -238,7 +288,7 @@ let client_compact_window_refusal (r : t) =
          ; declared_window
          ; client_floor = Runtime_claude_code.autocompact_window_floor_tokens
          })
-    (window_below_client_floor r)
+    (window_below_client_floor (call_of_runtime r))
 ;;
 
 (* Every materialized runtime must resolve a positive context window from the
@@ -272,11 +322,11 @@ let validate_runtime_max_context (runtimes : t list)
 (* A model nobody describes reasons no more than its wire's defaults say, and
    those say it does not. Admission then finds nothing to switch off, and a
    request told to stop the reasoning goes out without the switch. *)
-let reasoning_unsaid (r : t) provider_config =
-  match r.model.thinking_support, r.has_catalog_model_row with
+let reasoning_unsaid (model : Runtime_schema.model_spec) (request : Runtime_adapter.http_request) =
+  match model.thinking_support, request.has_catalog_model_row with
   | Some _, (true | false) | None, true -> false
   | None, false ->
-    let caps = Llm_provider.Input_budget.capabilities_of_config provider_config in
+    let caps = Llm_provider.Input_budget.capabilities_of_config request.config in
     (not caps.supports_reasoning)
     && caps.thinking_control_format = Llm_provider.Capabilities.No_thinking_control
 ;;
@@ -287,31 +337,28 @@ type request_refusal =
   | Reasoning_unsaid
   | Not_taken of string
 
-(* The request a turn on [r] sends carries the row's seed, so admission is asked
-   about that request. Its first question is whether the model takes the effort. *)
-let request_refusal (r : t) =
-  let module Provider = Llm_provider.Provider_config in
-  match r.execution with
-  | Runtime_execution.Agent_core sealed ->
-    let provider_config = Runtime_account_access.api_declaration sealed in
-    let request =
-      Runtime_thinking_seed.apply (Runtime_thinking_seed.of_model r.model) provider_config
-    in
-    (match
-       ( Provider.validate_reasoning_effort_request request
-       , Llm_provider.Complete_common.request_admission request
-       , Runtime_schema.thinking_request r.model )
-     with
-     | Error reason, (Ok () | Error _), (Some _ | None) -> Some (Levels_unsaid reason)
-     | Ok (), Error reason, (Some _ | None) ->
-       (match request.kind with
-        | Anthropic | Gemini -> Some (Not_taken reason)
-        | Kimi | OpenAI_compat | Ollama | Glm -> Some (Control_unsaid reason))
-     | Ok (), Ok (), Some _ when reasoning_unsaid r provider_config -> Some Reasoning_unsaid
-     | Ok (), Ok (), (Some _ | None) -> None)
-  | Runtime_execution.Codex_app_server _
-  | Runtime_execution.Claude_code _
-  | Runtime_execution.Acp _ -> None
+(* The request a turn sends carries the row's seed, so admission is asked about
+   that request. Its first question is whether the model takes the effort. *)
+let thinking_refusal model (request : Runtime_adapter.http_request) =
+  let seeded = Runtime_thinking_seed.apply (Runtime_thinking_seed.of_model model) request.config in
+  match
+    ( Llm_provider.Provider_config.validate_reasoning_effort_request seeded
+    , Llm_provider.Complete_common.request_admission seeded
+    , Runtime_schema.thinking_request model )
+  with
+  | Error reason, (Ok () | Error _), (Some _ | None) -> Some (Levels_unsaid reason)
+  | Ok (), Error reason, (Some _ | None) ->
+    (match seeded.kind with
+     | Anthropic | Gemini -> Some (Not_taken reason)
+     | Kimi | OpenAI_compat | Ollama | Glm -> Some (Control_unsaid reason))
+  | Ok (), Ok (), Some _ when reasoning_unsaid model request -> Some Reasoning_unsaid
+  | Ok (), Ok (), (Some _ | None) -> None
+;;
+
+let request_refusal { way; window = _ } =
+  match way with
+  | Over_http { model; request } -> thinking_refusal model request
+  | By_claude_code | By_another_client -> None
 ;;
 
 (* A row that decides its thinking request decides it for every turn on the
@@ -340,7 +387,7 @@ let validate_runtime_thinking_requests (runtimes : t list)
                    without the switch. State its thinking-support, or the \
                    thinking-control-format of its capabilities")
            })
-        (request_refusal r)
+        (request_refusal (call_of_runtime r))
   in
   match List.filter_map refusal runtimes with
   | [] -> Ok ()

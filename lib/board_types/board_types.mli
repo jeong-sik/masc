@@ -140,21 +140,16 @@ type post_kind =
 (** Typed provenance of a board post — which keeper turn produced
     it and through which channel.  [source] is the channel's
     [Surface_ref.lane_label] string (not the typed [Surface_ref.t], which lives
-    in the [masc] umbrella that depends on [masc_board]).  [turn_ref] and
-    [fusion_run_id] are distinct.  Fusion run identity requires its original producer; other sub-fields are optional;
-    an all-[None] origin is represented as [origin = None]. *)
+    in the [masc] umbrella that depends on [masc_board]).  Both sub-fields are
+    optional; an all-[None] origin is represented as [origin = None]. *)
 type post_origin = {
   turn_ref : Ids.Turn_ref.t option;
   source : string option;
-  fusion_run_id : string option;
-  fusion_producer : Agent_id.t option;
-  (** Actual Fusion caller, immutable with the origin even when post.author changes. *)
 }
 
 val keeper_authored_origin :
   ?turn_ref:Ids.Turn_ref.t -> source:string -> unit -> post_origin
 (** Build the [origin] of a keeper-authored board post.
-    [fusion_run_id] is always [None] (fusion has its own origin at the sink);
     [source] names the producing channel; [turn_ref] is the turn-level join key
     and is [None] only when no mint-once-safe reference is reachable. *)
 
@@ -214,15 +209,12 @@ type post = {
       Empty when absent on read. *)
 }
 
-(** Whether a post takes another comment: its closed state, then the comment
-    cap. Derived on every read; nothing stores it. *)
+(** Whether a post takes another comment. Derived from its closed state on
+    every read; nothing stores it. *)
 type comment_intake =
   | Takes_comments
   | Closed_to_comments of post_close_state
       (** [post.closed] is [Some]. Carries the successor when one is named. *)
-  | Comment_cap_reached of { cap : int }
-      (** Open, and holding [cap] live comments or more. [cap] is
-          {!Limits.comment_count_cap} at the read. *)
 
 (** Replaced in [comments], never changed in place, as [post] is. *)
 type comment = {
@@ -360,16 +352,12 @@ module Limits : sig
       caller names no page: the newest comments, since a reader that does not
       know the thread yet wants its tail. *)
   val max_comment_page_limit : int
-  (** Maximum comments returned by one [masc_board_post_get] page. *)
+  (** Maximum comments returned by one [masc_board_post_get] page, and the
+      most a prompt that quotes a thread carries ({!Comment_page.newest}). *)
   val default_ttl_hours : int
   (** [0] — permanent (no expiry). *)
   val sweeper_interval_sec : int
   val sweeper_batch_size : int
-  val comment_count_cap : int
-  (** Once a post holds this many comments, the next comment is refused
-      with a successor hint ([#39356] scope extension). The count is the
-      live per-post comment list at the moment of the check, so expired
-      comments free slots again. *)
 end
 
 (** {1 Comment pages}
@@ -463,6 +451,11 @@ module Comment_page : sig
     ; next_offset : int option
       (** [None] when [items] reaches the last comment. *)
     }
+
+  val newest : 'a list -> 'a page
+  (** The last {!Limits.max_comment_page_limit} items: what a prompt that
+      quotes a thread carries. [offset] is the number of older items it
+      leaves out, and the prompt says that number. *)
 
   type 'a t =
     | Page of 'a page
@@ -704,7 +697,6 @@ type posts_source_failure =
   | Posts_missing
   | Posts_source_binding_mismatch
   | Posts_policy_source_is_posts_source
-  | Posts_snapshot_stale
   | Posts_workspace_binding_refused of Board_workspace_binding.rejection
   | Posts_raised of { exception_ : exn; backtrace : Printexc.raw_backtrace }
 
@@ -731,6 +723,9 @@ type posts_source_state =
   | Posts_unobserved
   | Posts_readable of {
       observation : posts_source_observation;
+      rows : post Board_row_index.t;
+      (** What [observation]'s file says about each post. Only a file that
+          loaded completely has it. *)
       diagnostics : posts_source_diagnostic list;
     }
   | Posts_refused of {
@@ -761,6 +756,7 @@ type posts_source_read =
   | Posts_complete of {
       observation : posts_source_observation;
       posts : post list;
+      rows : post Board_row_index.t;
       diagnostics : posts_source_diagnostic list;
       entries : Source_file.entries;
     }
@@ -848,6 +844,8 @@ type comments_recovery_receipt = {
 
 type comments_publication = {
   observation : comments_source_observation;
+  rows : comment Board_row_index.t;
+  (** What [observation]'s file says about each comment. *)
   diagnostics : comments_source_diagnostic list;
 }
 (** The actual successful append receipt, retained before model publication.
@@ -1076,8 +1074,8 @@ type deletion_progress =
   | Sources_written
 (** Sources_uncertain retains an unknown source effect and requires fresh-store
     recovery. Same-store reload and ordinary flush do not replay that effect.
-    Sources_written means all sources selected by the recorded operation have
-    known durable receipts: four for a post, Posts and Policy for a sub-board. *)
+    Sources_written means no file still holds a row the recorded operation
+    removed: every file that did has a known durable rewrite. *)
 
 type deletion_work = {
   decision_receipt : deletion_receipt;
@@ -1188,9 +1186,30 @@ type votes_source_state =
     until model publication is acknowledged. Unknown writes and unfinished
     publication require a fresh store; an ordinary reload cannot clear them. *)
 
+module Rewrites : sig
+  type file = Posts | Comments | Votes | Reactions | Sub_boards
+  (** In the order a deletion rewrites them. *)
+
+  include Set.S with type elt = file
+end
+(** The files that hold a row that has to go: the row of something removed, or
+    one that a later row replaced. The next flush writes each of them again
+    from memory.
+
+    A new post, comment, vote or reaction is in its file before it is in
+    memory. What a vote or a comment changes on its post (the counts, the time
+    of the last activity) is not a reason to write the post again: loading
+    works it out from the votes and comments. Only an activity time given by a
+    comment that is gone waits here to be saved, and that comment's row stays
+    until the post's own row says it.
+
+    The provisional row of a confirmed comment is not a reason either. It goes
+    when something else makes the comments due. *)
+
 type store = {
   (** Canonical posts observation/refusal/uncertainty, owned by persist_mutex.
-      Successful loads and writes advance it; dirty cards need not equal its bytes. *)
+      Successful loads and writes advance it. A post in memory can be ahead of
+      its row in the counts and the activity time, which loading works out. *)
   mutable posts_source : posts_source_state;
   posts_source_io : posts_source_io;
   (** Comments' source, uncertainty and unfinished model publication are owned
@@ -1215,13 +1234,12 @@ type store = {
   posts : (string, post) Hashtbl.t;
   comments : (string, comment) Hashtbl.t;
   vote_log : (string, vote_direction * float) Hashtbl.t;
-  (** #10086: value carries [(direction, cast_ts)] so the rewriter
-      preserves the original cast time on every flush. *)
+  (** #10086: value carries [(direction, cast_ts)] so a rewrite of the
+      ledger preserves the original cast time. *)
   post_count : int ref;
   mutable last_sweep : float;
   mutex : Eio.Mutex.t;
   persist_mutex : Eio.Mutex.t;
-  origin_create_mutex : Eio.Mutex.t;
   mutable karma_cache : ((string * int) list * (string * (string * int) list) list) option;
   (** [None] = stale. *)
   mutable hot_post_index : Hot_post_set.t;
@@ -1234,11 +1252,8 @@ type store = {
   (** post_id -> comment_id list. *)
   reactions : (string, reaction) Hashtbl.t;
   (** Unique reactions keyed by target type, target id, user id, and emoji. *)
-  mutable dirty_posts : bool;
-  mutable dirty_comments : bool;
+  mutable rewrites_due : Rewrites.t;
   mutable deletion_state : deletion_state;
-  dirty_post_ids : (string, unit) Hashtbl.t;
-  dirty_comment_ids : (string, unit) Hashtbl.t;
   mutable last_flush : float;
   flusher_inbox : flusher_msg Eio.Stream.t;
   flusher_inbox_capacity : int;
@@ -1250,7 +1265,4 @@ type store = {
   posts_by_turn_ref : (string, string) Hashtbl.t;
   (** [Ids.Turn_ref.to_string] -> post id. Maintained on
       create, rebuilt on load. *)
-  posts_by_run_id : (string, string) Hashtbl.t;
-  (** Fusion run_id -> post id. Maintained on create, rebuilt
-      on load. *)
 }

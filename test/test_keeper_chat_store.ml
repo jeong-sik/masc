@@ -343,112 +343,96 @@ let recent_roles lines =
       MS.direct_line_role_to_label line.role)
     lines
 
-(* [load_all] parses only the rows appended since its last call and must
-   agree with [load], which parses the file afresh; a replaced file (new
-   inode) is reloaded whole. *)
-let test_load_all_is_incremental_and_follows_appends () =
-  let base_dir = temp_base_path "keeper-chat-store-incremental" in
-  Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
-    (fun () ->
-      with_eio_fs @@ fun () ->
-      let keeper_name = "keeper-chat-incremental" in
-      let ids messages = List.map (fun (m : K.chat_message) -> m.id) messages in
-      let append n =
-        K.append_turn ~base_dir ~keeper_name
-          ~user_content:(Printf.sprintf "question %d" n)
-          ~user_attachments:[]
-          ~assistant_content:(Printf.sprintf "answer %d" n)
-          ()
-      in
-      append 1;
-      let first = K.load_all ~base_dir ~keeper_name in
-      Alcotest.(check int) "first load parses the whole transcript" 2 (List.length first);
-      append 2;
-      append 3;
-      let grown = K.load_all ~base_dir ~keeper_name in
-      Alcotest.(check int) "later loads see the appended turns" 6 (List.length grown);
-      Alcotest.(check (list string)) "incremental load agrees with a fresh parse"
-        (ids (K.load ~base_dir ~keeper_name)) (ids grown);
-      Alcotest.(check (list string)) "earlier messages are kept in order"
-        (ids first) (ids (List.filteri (fun i _ -> i < 2) grown));
-      (* A replaced file: same path, new inode, fewer rows. *)
-      let path = chat_path ~base_dir ~keeper_name in
-      let first_row = String.split_on_char '\n' (read_file path) |> List.hd in
-      Sys.remove path;
-      write_file path (first_row ^ "\n");
-      let replaced = K.load_all ~base_dir ~keeper_name in
-      Alcotest.(check int) "a replaced transcript is reloaded whole" 1 (List.length replaced);
-      Alcotest.(check (list string)) "and agrees with a fresh parse"
-        (ids (K.load ~base_dir ~keeper_name)) (ids replaced))
+let user_row id content =
+  Yojson.Safe.to_string (`Assoc
+    [ "id", `String id; "role", `String "user"; "content", `String content; "ts", `Float 1.0 ])
+  ^ "\n"
 
-let test_observation_snapshot_lifecycle () =
-  let module Index = Masc.Keeper_chat_observation_index in
-  let base_dir = temp_base_path "keeper-observation-index" in
+let opened_transcript ~base_dir ~keeper_name =
+  match K.open_transcript ~base_dir ~keeper_name with
+  | Ok (Some transcript) -> transcript
+  | Ok None -> Alcotest.fail "the transcript has no row"
+  | Error detail -> Alcotest.fail detail
+
+(* The rows from the last one back to the first one [until] names. *)
+let read_back transcript ~until =
+  K.fold_back transcript ~init:[] ~f:(fun later ~at (row : K.chat_message) ->
+    let rows = (at, row.id, row.content) :: later in
+    if String.equal row.id until
+    then Masc.Private_jsonl_scan.Stop rows
+    else Masc.Private_jsonl_scan.Continue rows)
+  |> Result.map (function
+    | Masc.Private_jsonl_scan.Reached_end rows | Masc.Private_jsonl_scan.Stopped rows -> rows)
+
+let test_transcript_reads_from_the_end_back () =
+  let base_dir = temp_base_path "keeper-chat-back" in
   Fun.protect ~finally:(fun () -> remove_tree base_dir) (fun () ->
-    let keeper_name = "indexed-observer" in
+    with_eio_fs @@ fun () ->
+    let keeper_name = "read-back" in
+    let find id =
+      K.find_back ~base_dir ~keeper_name (fun row ->
+        if String.equal row.id id then Some row.content else None) in
+    let found = Alcotest.(result (option string) string) in
+    Alcotest.(check bool) "a missing file has no transcript to read" true
+      (Result.map Option.is_none (K.open_transcript ~base_dir ~keeper_name) = Ok true);
+    Alcotest.check found "and no row" (Ok None) (find "a");
+    let a = user_row "a" "first" and b = user_row "b" "second" and broken = "{broken\n" in
+    write_file (chat_path ~base_dir ~keeper_name)
+      (a ^ b ^ broken ^ user_row "c" "third" ^ user_row "b" "second again");
+    let transcript = opened_transcript ~base_dir ~keeper_name in
+    K.append_user_message ~base_dir ~keeper_name ~content:"later" ();
+    let at_c = String.length (a ^ b ^ broken) in
+    let rows = Alcotest.(result (list (triple int string string)) string) in
+    let c = at_c, "c", "third"
+    and last = at_c + String.length (user_row "c" "third"), "b", "second again" in
+    Alcotest.check rows "the last row at the opening comes first and the reader stops it"
+      (Ok [ c; last ]) (read_back transcript ~until:"c");
+    Alcotest.check rows "to the first row, without the one that does not decode"
+      (Ok [ 0, "a", "first"; String.length a, "b", "second"; c; last ])
+      (read_back transcript ~until:"none");
+    Alcotest.check found "the newest row that answers is the answer" (Ok (Some "second again"))
+      (find "b");
+    Alcotest.check found "a question no row answers" (Ok None) (find "none"))
+
+(* What a reader keeps of an opening is good for the next one only while the
+   rows and the redaction policy it was read under stand. *)
+let test_transcript_continues_until_its_rows_or_policy_change () =
+  let base_dir = temp_base_path "keeper-chat-continues" in
+  Fun.protect ~finally:(fun () -> remove_tree base_dir) (fun () ->
+    with_eio_fs @@ fun () ->
+    let keeper_name = "continues" in
     let path = chat_path ~base_dir ~keeper_name in
-    let row id = Yojson.Safe.to_string (`Assoc
-      [ "id", `String id; "role", `String "user"; "content", `String id; "ts", `Float 1.0 ]) ^ "\n" in
-    let ids index = Index.pending_users index |> List.map (fun (m : K.chat_message) -> m.id) in
-    let load () = K.load_observation ~base_dir ~keeper_name in
-    write_file path (row "first");
-    let first = load () in
-    Alcotest.(check bool) "unchanged transcript reuses its complete observation index" true
-      (first == Domain.join (Domain.spawn load));
-    Out_channel.with_open_gen [ Open_wronly; Open_append; Open_binary ] 0o600 path
-      (fun output -> output_string output (row "second"));
-    let grown = load () in
-    Alcotest.(check (list string)) "append extends the index" [ "first"; "second" ] (ids grown);
-    Alcotest.(check (list string)) "append leaves earlier snapshots immutable" [ "first" ] (ids first);
-    write_file path (row "short");
-    Alcotest.(check (list string)) "truncation drops old pending indexes" [ "short" ] (ids (load ()));
-    (* Same byte length, different inode: stale answer and cursor indexes must go too. *)
-    write_file (path ^ ".replacement") (row "other");
-    Unix.rename (path ^ ".replacement") path;
-    Alcotest.(check (list string)) "replacement drops old row positions" [ "other" ] (ids (load ()));
-    K.purge_transcript path ~remove:Sys.remove;
-    Alcotest.(check (list string)) "purge forgets observation state" [] (ids (load ())))
-;;
-
-let test_load_all_reuses_policy_across_domains () =
-  let base_dir = temp_base_path "keeper-chat-store-domain-cache" in
-  Fun.protect ~finally:(fun () -> remove_tree base_dir) (fun () ->
-    let keeper_name = "keeper-chat-domain-cache" in
     let secret_file = Filename.concat
         (Filename.concat (secret_root_default ~base_dir ~keeper_name) "env") "TOKEN" in
-    let future_secret = "newly-projected-secret-value" in
+    let later_secret = "newly-projected-secret-value" in
+    let opened () = opened_transcript ~base_dir ~keeper_name in
+    let texts transcript =
+      match read_back transcript ~until:"none" with
+      | Ok rows -> List.map (fun (_, _, content) -> content) rows
+      | Error detail -> Alcotest.fail detail in
     write_file secret_file "original-projected-secret-value\n";
-    let path = chat_path ~base_dir ~keeper_name in
-    let row id content =
-      Yojson.Safe.to_string (`Assoc
-        ["id", `String id; "role", `String "assistant";
-         "content", `String content; "ts", `Float 1.0]) ^ "\n" in
-    write_file path (row "first" future_secret);
-    let load () = K.load_all ~base_dir ~keeper_name in
-    let initial_index = K.load_observation ~base_dir ~keeper_name in
-    let on_another_domain () = Domain.join (Domain.spawn load) in
-    let first = List.hd (load ()) in
-    let again = on_another_domain () in
-    Alcotest.(check bool) "another domain reuses the parsed message" true
-      (first == List.hd again);
-    Out_channel.with_open_gen [Open_wronly; Open_append; Open_binary] 0o600 path
-      (fun output -> output_string output (row "second" "new message"));
-    let grown = on_another_domain () in
-    Alcotest.(check (list string)) "another domain sees appended rows"
-      ["first"; "second"] (List.map (fun (message : K.chat_message) -> message.id) grown);
-    Alcotest.(check bool) "an append keeps the previously parsed prefix" true
-      (first == List.hd grown);
-    write_file secret_file ("original-projected-secret-value\n" ^ future_secret ^ "\n");
-    let changed = List.hd (on_another_domain ()) in
-    Alcotest.(check bool) "secret rotation replaces the observation snapshot" false
-      (initial_index == K.load_observation ~base_dir ~keeper_name);
-    Alcotest.(check bool) "a changed secret policy reparses the prefix" false
-      (first == changed);
-    Alcotest.(check bool) "the earlier view predates the new secret" true
-      (String.equal first.content future_secret);
-    Alcotest.(check bool) "the new secret is hidden after policy rotation" false
-      (String_util.contains_substring changed.content future_secret))
+    write_file path (user_row "a" later_secret ^ user_row "b" "second");
+    let first = opened () in
+    Alcotest.(check (list string)) "nothing hides the text yet" [ later_secret; "second" ]
+      (texts first);
+    K.append_user_message ~base_dir ~keeper_name ~content:"third" ();
+    let grown = opened () in
+    Alcotest.(check bool) "appended rows leave the earlier ones" true
+      (K.continues grown ~earlier:first);
+    write_file secret_file ("original-projected-secret-value\n" ^ later_secret ^ "\n");
+    let hidden = opened () in
+    Alcotest.(check bool) "another policy reads other text" false
+      (K.continues hidden ~earlier:grown);
+    Alcotest.(check bool) "which hides the new secret" false
+      (List.exists (fun text -> String_util.contains_substring text later_secret) (texts hidden));
+    write_file path (user_row "a" later_secret);
+    let cut = opened () in
+    Alcotest.(check bool) "a shorter file lost rows" false (K.continues cut ~earlier:hidden);
+    write_file path (user_row "other" "another file" ^ user_row "b" "second" ^ user_row "c" "third");
+    Alcotest.(check bool) "another first row is another file" false
+      (K.continues (opened ()) ~earlier:cut);
+    Alcotest.(check bool) "and an opening of the file before it is not read on" true
+      (Result.is_error (read_back cut ~until:"none")))
 
 let test_append_turn_roundtrip () =
   let base_dir = temp_base_path "keeper-chat-store-turn" in
@@ -2986,50 +2970,6 @@ let test_append_turn_redacts_all_supplied_block_strings () =
           (String_util.contains_substring json "[REDACTED]")
       | None -> Alcotest.fail "assistant rich blocks missing")
 
-(* Fusion board_post_id/run_id are opaque lookup keys the dashboard uses to
-   lazy-fetch the board post; they are never rendered as text. They must
-   survive redaction byte-for-byte so the fusion linkage stays resolvable,
-   even for an id that happens to embed a value the redactor would otherwise
-   rewrite (a projected keeper secret literal, or a structural secret prefix
-   like [sk-]). Free-form content in the same turn is still redacted. *)
-let test_append_turn_preserves_fusion_lookup_ids () =
-  let base_dir = temp_base_path "keeper-chat-store-fusion-ids" in
-  Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
-    (fun () ->
-      let keeper_name = "keeper-chat-fusion-ids" in
-      let root = secret_root_default ~base_dir ~keeper_name in
-      let secret = "fusion-id.secret!" in
-      write_file (Filename.concat (Filename.concat root "env") "GH_TOKEN") secret;
-      (* Synthetic ids chosen to trigger redaction if the field were not
-         skipped: [board_post_id] embeds the projected secret literal, and
-         [run_id] matches the [sk-] structural prefix. *)
-      let board_post_id = "p-" ^ secret ^ "-board" in
-      let run_id = "sk-run-" ^ secret in
-      K.append_turn
-        ~base_dir
-        ~keeper_name
-        ~user_content:"render"
-        ~user_attachments:[]
-        ~assistant_content:("leak " ^ secret)
-        ~blocks:[ B.Fusion { board_post_id; run_id } ]
-        ();
-      let messages = K.load ~base_dir ~keeper_name in
-      let assistant =
-        List.find
-          (fun (m : K.chat_message) -> K.Role.equal m.role K.Role.Assistant)
-          messages
-      in
-      Alcotest.(check bool) "free-form assistant content still redacted" false
-        (String_util.contains_substring assistant.K.content secret);
-      match assistant.K.blocks with
-      | Some [ B.Fusion fusion ] ->
-        Alcotest.(check string) "board_post_id preserved verbatim"
-          board_post_id fusion.board_post_id;
-        Alcotest.(check string) "run_id preserved verbatim" run_id fusion.run_id
-      | Some _ -> Alcotest.fail "expected exactly one fusion block"
-      | None -> Alcotest.fail "assistant fusion block missing")
-
 (* Read-boundary redaction: rows written before this PR (or by any path that
    bypasses the write-boundary redactors) must still have caller-supplied
    blocks and audio scrubbed before they are served by [load] / [to_json_array]. *)
@@ -5159,8 +5099,6 @@ let () =
             test_append_turn_redacts_supplied_thinking_blocks;
           Alcotest.test_case "supplied rich block strings are redacted" `Quick
             test_append_turn_redacts_all_supplied_block_strings;
-          Alcotest.test_case "fusion lookup ids survive redaction" `Quick
-            test_append_turn_preserves_fusion_lookup_ids;
           Alcotest.test_case "raw persisted blocks and audio redacted on load"
             `Quick test_load_redacts_raw_persisted_blocks_and_audio;
           Alcotest.test_case "assistant message audio redacted on append" `Quick
@@ -5351,12 +5289,10 @@ let () =
             `Quick test_transcript_absent_returns_empty;
           Alcotest.test_case "purge plan removes the chat store" `Quick
             test_purge_plan_removes_chat_store;
-          Alcotest.test_case "observation snapshot lifecycle" `Quick
-            test_observation_snapshot_lifecycle;
-          Alcotest.test_case "load_all is incremental and follows appends" `Quick
-            test_load_all_is_incremental_and_follows_appends;
-          Alcotest.test_case "load_all reuses policy across domains" `Quick
-            test_load_all_reuses_policy_across_domains;
+          Alcotest.test_case "a transcript is read from its end back" `Quick
+            test_transcript_reads_from_the_end_back;
+          Alcotest.test_case "an opening continues while its rows and policy stand" `Quick
+            test_transcript_continues_until_its_rows_or_policy_change;
           Alcotest.test_case "request_failure persists typed failure_kind, turn_ref, and path redaction"
             `Quick test_request_failure_kind_turn_ref_and_redaction;
           Alcotest.test_case "legacy and invalid failure_kind values decode tolerantly" `Quick

@@ -106,9 +106,14 @@ jobs:
         # call the same command again. 3 x (420 s + 30 s kill grace) stays
         # under the 25 min step limit. A first-try success runs one apt-get
         # with the same arguments as before.
+        # apt leaves a mirror when it fails, not when it is slow: three
+        # attempts at 80-165 KB/s from azure.archive.ubuntu.com ended a run
+        # (job 157927171966). After a failed attempt, take that mirror out of
+        # the runner's list when the list names another one.
         timeout-minutes: 25
         run: |
           set -uo pipefail
+          mirrors=/etc/apt/apt-mirrors.txt
           for attempt in 1 2 3; do
             if sudo timeout --kill-after=30 420 apt-get install -y --no-install-recommends poppler-utils ffmpeg imagemagick libreoffice-impress python3-venv; then
               exit 0
@@ -117,15 +122,19 @@ jobs:
             fi
             echo "::warning::apt-get install attempt ${attempt}/3 failed with status ${status}; resuming from cached archives"
             sudo dpkg --configure -a || true
+            if grep -qs 'azure\.archive\.ubuntu\.com' "${mirrors}" && grep -qv 'azure\.archive\.ubuntu\.com' "${mirrors}"; then
+              sudo sed -i '/azure\.archive\.ubuntu\.com/d' "${mirrors}"
+              echo "next attempt uses: $(tr '\n\t' '  ' < "${mirrors}")"
+            fi
           done
           echo "::error::apt-get install did not finish in 3 attempts"
           exit 1
 
-      # The Codex suites run a real Codex CLI against a stand-in model
+      # test_codex_read_boundary runs a real Codex CLI against a stand-in model
       # provider on the loopback address, so no login and no model call leave
-      # the runner. Each starts the `codex` MASC would start (PATH first)
+      # the runner. It starts the `codex` MASC would start (PATH first)
       # and skips its cases unless it prints the version in
-      # test/codex_asks_first/codex-cli-version. This step installs that
+      # test/codex_read_boundary/codex-cli-version. This step installs that
       # version and fails unless `codex --version` prints it.
       # The package has no install script, and its only dependencies are the
       # per-platform binaries pinned to the same version. Under MASC's
@@ -146,7 +155,7 @@ jobs:
         timeout-minutes: 10
         run: |
           set -euo pipefail
-          version="$(cat test/codex_asks_first/codex-cli-version)"
+          version="$(cat test/codex_read_boundary/codex-cli-version)"
           sudo apt-get install -y --no-install-recommends bubblewrap apparmor-profiles
           sudo install -m 0644 /usr/share/apparmor/extra-profiles/bwrap-userns-restrict \
             /etc/apparmor.d/bwrap-userns-restrict

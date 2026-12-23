@@ -1,6 +1,8 @@
 module FC = Patchbay_first_class
 
 type place =
+  | Outside_text_rule of int
+  | Walk_host of FC.slug
   | Cable_gate of string
   | Cable_filter of string
   | Gate_utility of FC.slug
@@ -10,6 +12,8 @@ type place =
       }
 
 let place_to_string = function
+  | Outside_text_rule index -> Printf.sprintf "outside_text rule %d" index
+  | Walk_host id -> Printf.sprintf "the host of walk %s" (FC.slug_to_string id)
   | Cable_gate id -> Printf.sprintf "the gate of cable %s" id
   | Cable_filter id -> Printf.sprintf "the filter of cable %s" id
   | Gate_utility id -> Printf.sprintf "the gate utility %s" (FC.slug_to_string id)
@@ -37,38 +41,42 @@ let refusal_to_string = function
         (String.concat ", " (List.map place_to_string places))
   | Result_not_a_patch error -> Patchbay_toml.parse_error_to_string error
 
-(* What a gate or a filter calls a module: these hold a bare name of one kind,
-   not an address. A module of another kind is named by none of them. *)
+(* Gates, filters, walks and approval rules each refer to a specific kind of
+   module by its bare name. *)
 type name =
+  | Keeper_name of string
   | Group_slug of FC.slug
   | Goal_id of string
   | Tool_name of string
   | Unnamed
 
 let name_of = function
+  | FC.Mod_keeper name -> Keeper_name name
   | FC.Mod_group slug -> Group_slug slug
   | FC.Mod_goal (FC.Specific_goal id) -> Goal_id id
   | FC.Mod_tool name -> Tool_name name
   | FC.Mod_goal FC.All_goals
-  | FC.Mod_keeper _ | FC.Mod_addon _ | FC.Mod_tasks | FC.Mod_verifier
+  | FC.Mod_addon _ | FC.Mod_tasks | FC.Mod_verifier
   | FC.Mod_fusion _ | FC.Mod_board _ | FC.Mod_schedule _ | FC.Mod_utility _
   | FC.Mod_walk _ ->
       Unnamed
 
+let keeper = function
+  | Keeper_name name -> Some name
+  | Group_slug _ | Goal_id _ | Tool_name _ | Unnamed -> None
+
 let group_slug = function
   | Group_slug slug -> Some slug
-  | Goal_id _ | Tool_name _ | Unnamed ->
+  | Keeper_name _ | Goal_id _ | Tool_name _ | Unnamed ->
       None
 
 let goal_id = function
   | Goal_id id -> Some id
-  | Group_slug _ | Tool_name _ | Unnamed
-    ->
-      None
+  | Keeper_name _ | Group_slug _ | Tool_name _ | Unnamed -> None
 
 let tool_name = function
   | Tool_name name -> Some name
-  | Group_slug _ | Goal_id _ | Unnamed ->
+  | Keeper_name _ | Group_slug _ | Goal_id _ | Unnamed ->
       None
 
 type swap =
@@ -94,6 +102,7 @@ let bare ~of_name ~equal swap value =
   | Some _ | None -> (value, false)
 
 let group swap = bare ~of_name:group_slug ~equal:FC.equal_slug swap
+let keeper_name swap = bare ~of_name:keeper ~equal:String.equal swap
 let goal swap = bare ~of_name:goal_id ~equal:String.equal swap
 let tool swap = bare ~of_name:tool_name ~equal:String.equal swap
 
@@ -121,7 +130,7 @@ let filter swap = function
   | Patchbay_signal.Filter_goal_id id ->
       let id, left = goal swap id in
       (Patchbay_signal.Filter_goal_id id, left)
-  | ( Patchbay_signal.Filter_any | Patchbay_signal.Filter_verdict _
+  | ( Patchbay_signal.Filter_any | Patchbay_signal.Filter_writers _ | Patchbay_signal.Filter_verdict _
     | Patchbay_signal.Filter_has_ref _ ) as kept ->
       (kept, false)
 
@@ -132,6 +141,14 @@ let optional swap_one = function
       (Some value, left)
 
 let at place left = if left then [ place ] else []
+
+let outside_rule swap index (rule : string Outside_text_laws.rule) =
+  let rule_keeper, left = keeper_name swap rule.rule_keeper in
+  { rule with rule_keeper }, at (Outside_text_rule (index + 1)) left
+
+let walk swap (w : Patchbay_walks.walk) =
+  let keeper, left = keeper_name swap w.keeper in
+  { w with keeper }, at (Walk_host w.id) left
 
 let utility swap (id, (spec : Patchbay_signal.utility_spec)) :
     (FC.slug * Patchbay_signal.utility_spec) * place list =
@@ -175,6 +192,8 @@ let rewrite swap (doc : Patchbay_toml.patch_doc) =
   let utilities, in_utilities =
     List.split (List.map (utility swap) doc.utilities)
   in
+  let outside_text, in_rules = List.split (List.mapi (outside_rule swap) doc.outside_text) in
+  let walks, in_walks = List.split (List.map (walk swap) doc.walks) in
   let cables, in_cables = List.split (List.map (cable swap) doc.cables) in
   ( { doc with
       mounted = once (List.map (addr swap) doc.mounted)
@@ -184,9 +203,11 @@ let rewrite swap (doc : Patchbay_toml.patch_doc) =
             { bay with modules = once (List.map (addr swap) bay.modules) })
           doc.bays
     ; utilities
+    ; outside_text
+    ; walks
     ; cables
     }
-  , List.concat in_utilities @ List.concat in_cables )
+  , List.concat in_utilities @ List.concat in_rules @ List.concat in_walks @ List.concat in_cables )
 
 (* The groups [rewrite] would visit. A place [rewrite] learns to swap is a
    place listed here too. *)

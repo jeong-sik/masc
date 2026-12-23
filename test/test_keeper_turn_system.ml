@@ -669,8 +669,8 @@ let test_the_session_context_reads_back_what_was_written () =
    the same rule over a real world, with the range predicted from the saved
    history, the runtime's request ledger and the Librarian's position. *)
 
-let agent_core_runtime = "fixture.sample"
-let official_runtime = "official.held"
+let agent_core_runtime = "fixture.turn-system-model"
+let official_runtime = "official.turn-system-official"
 
 let message role text : Agent_core.Types.message =
   { origin = Llm_provider.Types.Conversation
@@ -704,22 +704,22 @@ type world =
 
 let runtime_toml =
   {|[runtime]
-default = "fixture.sample"
+default = "main"
 [providers.fixture]
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:1/v1"
-[models.sample]
-api-name = "turn-system-model"
-max-context = 4096
-[fixture.sample]
 [providers.official]
 protocol = "claude-code"
 command = "/bin/true"
-[models.held]
-api-name = "turn-system-official"
+[runtime.orders.main]
+steps = [{ service = "fixture", model = "turn-system-model" }]
+[runtime.orders.held]
+steps = [{ service = "claude-code", model = "turn-system-official" }]
+[runtime.services.fixture.models.turn-system-model]
+max-context = 4096
+tools-support = false
+[runtime.services.claude-code.models.turn-system-official]
 max-context = 400000
-tools-support = true
-[official.held]
 |}
 ;;
 
@@ -889,10 +889,15 @@ let prepare_context ?(instructions = "keeper fixture instructions") ?checkpoint 
   let shared_context =
     Option.map (fun (cp : Agent_core.Checkpoint.t) -> Agent_core.Context.copy cp.context) checkpoint
   in
+  let admitted =
+    Option.map
+      (fun checkpoint -> { Keeper_turn_start.checkpoint; recorded_system })
+      checkpoint
+  in
   match
     Keeper_run_context.prepare_run_context ~config:world.config ~meta:world.meta
       ~profile_defaults ~base_dir:(Keeper_types_support.session_base_dir_ world.config)
-      ~runtime_id ?shared_context ?checkpoint ?recorded_system ()
+      ~runtime_id ?shared_context ?admitted ()
   with
   | Ok ctx -> ctx
   | Error (Keeper_run_context.Checkpoint_unread error) ->
@@ -1035,7 +1040,7 @@ let test_a_native_continuation_after_a_restart_keeps_the_block () =
   let later = write_article world "name the file you read" in
   let resumed =
     prepare_context world ~runtime_id:agent_core_runtime ~checkpoint:seed
-      ~recorded_system:{ Keeper_run_context.runtime_id = agent_core_runtime; text = seeded.system.text }
+      ~recorded_system:{ Keeper_turn_start.runtime_id = agent_core_runtime; text = seeded.system.text }
   in
   Alcotest.(check string) "the continuation sends the recorded bytes" seeded.system.text
     resumed.system.text;
@@ -1060,7 +1065,7 @@ let test_a_native_continuation_without_a_recorded_basis_carries_current_norms ()
   let written = write_article world "cite the ledger row, not the frame" in
   let resumed =
     prepare_context world ~runtime_id:agent_core_runtime ~checkpoint:seed
-      ~recorded_system:{ Keeper_run_context.runtime_id = agent_core_runtime; text = seeded.system.text }
+      ~recorded_system:{ Keeper_turn_start.runtime_id = agent_core_runtime; text = seeded.system.text }
   in
   Alcotest.(check string) "the continuation sends the recorded bytes" seeded.system.text
     resumed.system.text;
@@ -1095,7 +1100,7 @@ let test_a_native_seed_with_a_reinterpreted_basis_carries_current_withholding ()
   System.write seed.context old_held;
   let resumed =
     prepare_context world ~runtime_id:agent_core_runtime ~checkpoint:seed
-      ~recorded_system:{ Keeper_run_context.runtime_id = agent_core_runtime; text = seeded.system.text }
+      ~recorded_system:{ Keeper_turn_start.runtime_id = agent_core_runtime; text = seeded.system.text }
   in
   Alcotest.(check string) "the retained native System is not rewritten"
     seeded.system.text resumed.system.text;
@@ -1107,7 +1112,7 @@ let test_a_native_seed_with_a_reinterpreted_basis_carries_current_withholding ()
   let without_basis = { seed with Agent_core.Checkpoint.context = Agent_core.Context.create_sync () } in
   let unknown =
     prepare_context world ~runtime_id:agent_core_runtime ~checkpoint:without_basis
-      ~recorded_system:{ Keeper_run_context.runtime_id = agent_core_runtime; text = seeded.system.text }
+      ~recorded_system:{ Keeper_turn_start.runtime_id = agent_core_runtime; text = seeded.system.text }
   in
   check_withholding_reaches_requests unknown.system;
   let former_operator =
@@ -1124,7 +1129,7 @@ let test_a_native_seed_with_a_reinterpreted_basis_carries_current_withholding ()
   let resolved_native =
     prepare_context world ~runtime_id:agent_core_runtime
       ~checkpoint:{ seed with Agent_core.Checkpoint.context = Agent_core.Context.create_sync () }
-      ~recorded_system:{ Keeper_run_context.runtime_id = agent_core_runtime; text = seeded.system.text }
+      ~recorded_system:{ Keeper_turn_start.runtime_id = agent_core_runtime; text = seeded.system.text }
   in
   Alcotest.(check (option string)) "roster changes cannot revive the native System's old norm"
     (sent unknown.system) (sent resolved_native.system);
@@ -1138,7 +1143,7 @@ let test_a_native_seed_with_a_reinterpreted_basis_carries_current_withholding ()
   let more_history =
     prepare_context world ~runtime_id:agent_core_runtime
       ~checkpoint:{ seed with Agent_core.Checkpoint.context = Agent_core.Context.create_sync () }
-      ~recorded_system:{ Keeper_run_context.runtime_id = agent_core_runtime; text = seeded.system.text }
+      ~recorded_system:{ Keeper_turn_start.runtime_id = agent_core_runtime; text = seeded.system.text }
   in
   Alcotest.(check (option string)) "more inactive history does not enlarge the request snapshot"
     (sent unknown.system) (sent more_history.system);
@@ -1158,7 +1163,7 @@ let test_a_native_seed_with_a_reinterpreted_basis_carries_current_withholding ()
   let readopted_native =
     prepare_context world ~runtime_id:agent_core_runtime
       ~checkpoint:{ seed with Agent_core.Checkpoint.context = Agent_core.Context.create_sync () }
-      ~recorded_system:{ Keeper_run_context.runtime_id = agent_core_runtime; text = seeded.system.text }
+      ~recorded_system:{ Keeper_turn_start.runtime_id = agent_core_runtime; text = seeded.system.text }
   in
   Alcotest.(check string) "readoption preserves the native seed bytes"
     seeded.system.text readopted_native.system.text;

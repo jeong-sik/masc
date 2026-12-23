@@ -21,7 +21,7 @@ from pathlib import Path
 import re
 import stat
 import tomllib
-from typing import Literal
+from typing import Literal, TypeGuard
 import unicodedata
 from urllib.parse import parse_qs, urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -54,6 +54,8 @@ TTS_HTTP_TIMEOUT_SECONDS = 25
 DIALOGUE_FIRST_AUDIO_TIMEOUT_SECONDS = 5
 FFMPEG_ENCODE_TIMEOUT_SECONDS = 20
 LOCAL_TTS_TIMEOUT_SECONDS = 45
+# First pause before an approved script is recorded again. Every failure adds as much.
+SPEECH_RETRY_SECONDS = 30
 # Defaults of `timed_window_seconds` and `timed_rest_seconds` in [station].
 TIMED_WINDOW_SECONDS = 8 * 60
 TIMED_REST_SECONDS = 4 * 3600
@@ -301,6 +303,14 @@ def token(value: str) -> str:
     return value
 
 
+# Private review notes (script feedback, break notes, self reviews) are never
+# spoken. One worker reply must fit lane.toml's max_reply_bytes, and a script
+# read can carry about seventeen of them: at 2,000 Korean characters each that
+# is 204 KB of the 512 KB, since a reply holds its text twice. A longer note
+# could be stored and then make its own script unreadable.
+PRIVATE_NOTE_MAX = 2000
+
+
 def plain(value: str, maximum: int = 240) -> str:
     if (not isinstance(value, str) or not value.strip() or len(value) > maximum
             or any(unicodedata.category(c).startswith("C") for c in value)):
@@ -491,7 +501,7 @@ def read_private_file(path: Path, *, max_bytes: int = MAX_CONFIG_BYTES, secret: 
 
 # ---- Explicit Safe Projections (never leak host paths or internal handles) ----
 
-def playing_at(segment: dict | None, now: float) -> bool:
+def playing_at(segment: dict | None, now: float) -> TypeGuard[dict]:
     """Listeners only see the airing interval. The clock still owns unfinished rows."""
     return (segment is not None and segment.get("started_at") is not None
             and segment.get("ends_at") is not None and segment["started_at"] <= now < segment["ends_at"])
@@ -1102,6 +1112,7 @@ class StationConfig:
     dialogue_first_audio_timeout_seconds: int = DIALOGUE_FIRST_AUDIO_TIMEOUT_SECONDS
     ffmpeg_encode_timeout_seconds: int = FFMPEG_ENCODE_TIMEOUT_SECONDS
     local_tts_timeout_seconds: int = LOCAL_TTS_TIMEOUT_SECONDS
+    speech_retry_seconds: int = SPEECH_RETRY_SECONDS
     panel_ask_timeout_seconds: int = 120
     panel_buffer_seconds: int = 0
     buffer_panel_after_song: bool = False
@@ -1512,6 +1523,7 @@ class StationConfig:
             ("dialogue_first_audio_timeout_seconds", DIALOGUE_FIRST_AUDIO_TIMEOUT_SECONDS),
             ("ffmpeg_encode_timeout_seconds", FFMPEG_ENCODE_TIMEOUT_SECONDS),
             ("local_tts_timeout_seconds", LOCAL_TTS_TIMEOUT_SECONDS),
+            ("speech_retry_seconds", SPEECH_RETRY_SECONDS),
         ):
             if snapshot[key] == default:
                 snapshot.pop(key)
@@ -1548,7 +1560,7 @@ class StationConfig:
             "reading_after_silence_seconds",
             "handover_seconds", "voice_lookahead_seconds",
             "tts_http_timeout_seconds", "dialogue_first_audio_timeout_seconds",
-            "ffmpeg_encode_timeout_seconds", "local_tts_timeout_seconds",
+            "ffmpeg_encode_timeout_seconds", "local_tts_timeout_seconds", "speech_retry_seconds",
             "panel_ask_timeout_seconds", "panel_buffer_seconds", "panel_idle_seconds", "panel_start_seconds",
             "panel_followup_seconds", "panel_review_seconds", "buffer_panel_after_song",
             "panel_pickup_hold_seconds", "review_repeated_questions", "recover_unread_reviews",
@@ -1651,6 +1663,9 @@ class StationConfig:
         local_tts_timeout = _strict_int(
             st.get("local_tts_timeout_seconds", LOCAL_TTS_TIMEOUT_SECONDS),
             "local_tts_timeout_seconds", minimum=5, maximum=900,
+        )
+        speech_retry = _strict_int(
+            st.get("speech_retry_seconds", SPEECH_RETRY_SECONDS), "speech_retry_seconds", minimum=5, maximum=600,
         )
         panel_timeout = _strict_int(
             st.get("panel_ask_timeout_seconds", 120), "panel_ask_timeout_seconds", minimum=30, maximum=900,
@@ -1855,6 +1870,7 @@ class StationConfig:
             dialogue_first_audio_timeout_seconds=dialogue_first_audio_timeout,
             ffmpeg_encode_timeout_seconds=ffmpeg_encode_timeout,
             local_tts_timeout_seconds=local_tts_timeout,
+            speech_retry_seconds=speech_retry,
             max_consecutive_spots=max_spots, auto_dj_enabled=auto_dj, one_song_ahead=one_song_ahead,
             trust_cf_headers=trust_cf,
             allow_open_hosting=allow_open, default_host=default_host,

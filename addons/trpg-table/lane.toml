@@ -1,5 +1,5 @@
 id = "trpg-table"
-revision = "0.8.0"
+revision = "0.8.2"
 title = "TRPG table"
 ui_category = "analysis"
 runtime = "host_process"
@@ -94,6 +94,6 @@ presentation = '''{
     {"lane_id": "trpg/screen", "path": ["text"], "label": "Screen, to open in a browser on this machine", "unit": null, "format": "text"}
   ],
   "actions": [
-    {"lane_id": "trpg/table", "label": "Next scene", "fixed": {"kind": "resolve"}, "from_row": {"round": ["round"]}}
+    {"lane_id": "trpg/table", "label": "라운드 마감", "fixed": {"kind": "resolve"}, "from_row": {"round": ["round"]}}
   ]
 }'''

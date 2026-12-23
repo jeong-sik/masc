@@ -85,7 +85,7 @@ let with_fixture f () =
     remove_tree base_path)
     (fun () -> Masc_test_deps.with_workspace base_path (fun () -> f base_path))
 
-let test_stale_snapshot_preserves_accepted_vote base_path =
+let test_stale_rewrite_preserves_accepted_vote base_path =
   let stale = fresh_store base_path in
   let parent = post stale "both accepted votes must survive an old flush" in
   ignore (require (cast stale parent "first-voter"));
@@ -93,6 +93,7 @@ let test_stale_snapshot_preserves_accepted_vote base_path =
   ignore (require (cast other parent "foreign-voter"));
   let path = Board.vote_log_path stale in
   let accepted = Fs_compat.load_file path in
+  stale.rewrites_due <- Board.Rewrites.singleton Votes;
   Board.flush_dirty stale;
   Alcotest.(check string) "stale full ledger cannot remove the foreign vote" accepted
     (Fs_compat.load_file path);
@@ -282,7 +283,7 @@ let () =
       [Alcotest.test_case "a vote append adds one piece (T3)" `Quick
          (with_fixture test_vote_append_adds_one_piece);
        Alcotest.test_case "stale snapshot retains another writer's vote" `Quick
-         (with_fixture test_stale_snapshot_preserves_accepted_vote);
+         (with_fixture test_stale_rewrite_preserves_accepted_vote);
        Alcotest.test_case "stale append cannot adopt a newer ledger" `Quick
          (with_fixture test_stale_append_cannot_adopt_a_foreign_ledger);
        Alcotest.test_case "stale append is read again once" `Quick

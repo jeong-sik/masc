@@ -169,7 +169,7 @@ let user_info t ~user_id =
   | Some (Known info) -> Ok info
   | Some Fetch_failed | None -> fetch_and_store t ~user_id
 
-let display_label t ~user_id =
+let user_info_for_display t ~user_id =
   (* Slack omits [user] on bot and system events, so an empty id reaches here.
      It can never resolve -- users.info answers user_not_found -- and letting it
      through spends an API call, a WARN naming no one, and a failure-cache entry
@@ -178,18 +178,21 @@ let display_label t ~user_id =
   then None
   else
     match live_entry t ~user_id with
-  | Some (Known info) -> label_of_user_info info
-  | Some Fetch_failed -> None
-  | None ->
-    (match fetch_and_store t ~user_id with
-     | Ok info -> label_of_user_info info
-     | Error error ->
-       Log.Server.warn
-         "slack users.info failed for %s (raw id will render until retry \
-          in %.0fs): %s"
-         user_id t.config.failure_ttl_sec
-         (Format.asprintf "%a" Slack_rest_client.pp_error error);
-       None)
+    | Some (Known info) -> Some (Ok info)
+    | Some Fetch_failed -> None
+    | None -> Some (fetch_and_store t ~user_id)
+
+let display_label t ~user_id =
+  match user_info_for_display t ~user_id with
+  | None -> None
+  | Some (Ok info) -> label_of_user_info info
+  | Some (Error error) ->
+    Log.Server.warn
+      "slack users.info failed for %s (raw id will render until retry \
+       in %.0fs): %s"
+      user_id t.config.failure_ttl_sec
+      (Format.asprintf "%a" Slack_rest_client.pp_error error);
+    None
 
 type self = Connector_self_mention.t =
   | Bot_user_id_unknown

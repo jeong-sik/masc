@@ -1,11 +1,14 @@
 /**
- * @generated SignedSource<<68410b291250cab2221773607d702d94>>
+ * @generated SignedSource<<bc47f8a01b489e04e948d936d3f3a037>>
+ * @relayHash 7f8f39da6944bb867aabfdc261099bcf
  * @lightSyntaxTransform
  */
 
 /* tslint:disable */
 /* eslint-disable */
 // @ts-nocheck
+
+// @relayRequestID a1b5bdf93fc2710d3092b89bfeaf536115c93e9179b68ff9a9f31e63da642281
 
 import { ConcreteRequest } from 'relay-runtime';
 import { FragmentRefs } from "relay-runtime";
@@ -138,11 +141,39 @@ v13 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
+  "name": "keeper",
+  "storageKey": null
+},
+v14 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
+  "name": "review",
+  "storageKey": null
+},
+v15 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
   "name": "reason",
   "storageKey": null
 },
-v14 = [
+v16 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
+  "name": "keeperName",
+  "storageKey": null
+},
+v17 = [
   (v6/*:: as any*/),
+  {
+    "alias": null,
+    "args": null,
+    "kind": "ScalarField",
+    "name": "revision",
+    "storageKey": null
+  },
   {
     "alias": null,
     "args": null,
@@ -385,19 +416,39 @@ v14 = [
   {
     "alias": null,
     "args": null,
+    "concreteType": "PatchbayOutsideTextRule",
+    "kind": "LinkedField",
+    "name": "outsideText",
+    "plural": true,
+    "selections": [
+      (v13/*:: as any*/),
+      {
+        "alias": null,
+        "args": null,
+        "kind": "ScalarField",
+        "name": "writers",
+        "storageKey": null
+      },
+      {
+        "alias": null,
+        "args": null,
+        "kind": "ScalarField",
+        "name": "ask",
+        "storageKey": null
+      }
+    ],
+    "storageKey": null
+  },
+  {
+    "alias": null,
+    "args": null,
     "concreteType": "PatchbayWalk",
     "kind": "LinkedField",
     "name": "walks",
     "plural": true,
     "selections": [
       (v6/*:: as any*/),
-      {
-        "alias": null,
-        "args": null,
-        "kind": "ScalarField",
-        "name": "keeper",
-        "storageKey": null
-      },
+      (v13/*:: as any*/),
       {
         "alias": null,
         "args": null,
@@ -412,13 +463,7 @@ v14 = [
         "name": "memory",
         "storageKey": null
       },
-      {
-        "alias": null,
-        "args": null,
-        "kind": "ScalarField",
-        "name": "review",
-        "storageKey": null
-      },
+      (v14/*:: as any*/),
       {
         "alias": null,
         "args": null,
@@ -475,6 +520,7 @@ v14 = [
         "storageKey": null
       },
       (v11/*:: as any*/),
+      (v14/*:: as any*/),
       {
         "alias": null,
         "args": null,
@@ -505,7 +551,7 @@ v14 = [
             "name": "undelivered",
             "plural": true,
             "selections": [
-              (v13/*:: as any*/),
+              (v15/*:: as any*/),
               {
                 "alias": null,
                 "args": null,
@@ -537,6 +583,25 @@ v14 = [
                 "kind": "ScalarField",
                 "name": "oldestAt",
                 "storageKey": null
+              },
+              {
+                "alias": null,
+                "args": null,
+                "concreteType": "PatchbayCableTurn",
+                "kind": "LinkedField",
+                "name": "turns",
+                "plural": true,
+                "selections": [
+                  (v16/*:: as any*/),
+                  {
+                    "alias": null,
+                    "args": null,
+                    "kind": "ScalarField",
+                    "name": "startedAt",
+                    "storageKey": null
+                  }
+                ],
+                "storageKey": null
               }
             ],
             "storageKey": null
@@ -563,21 +628,15 @@ v14 = [
         "storageKey": null
       },
       (v10/*:: as any*/),
-      {
-        "alias": null,
-        "args": null,
-        "kind": "ScalarField",
-        "name": "keeperName",
-        "storageKey": null
-      }
+      (v16/*:: as any*/)
     ],
     "storageKey": null
   }
 ],
-v15 = {
+v18 = {
   "kind": "InlineFragment",
   "selections": [
-    (v13/*:: as any*/)
+    (v15/*:: as any*/)
   ],
   "type": "PatchValidationFailure",
   "abstractKey": null
@@ -617,7 +676,7 @@ return {
                   {
                     "kind": "InlineDataFragmentSpread",
                     "name": "PatchbayRelayPatch_patch",
-                    "selections": (v14/*:: as any*/),
+                    "selections": (v17/*:: as any*/),
                     "args": null,
                     "argumentDefinitions": []
                   }
@@ -628,7 +687,7 @@ return {
             "type": "PatchbayDraftView",
             "abstractKey": null
           },
-          (v15/*:: as any*/)
+          (v18/*:: as any*/)
         ],
         "storageKey": null
       }
@@ -666,26 +725,26 @@ return {
                 "kind": "LinkedField",
                 "name": "patch",
                 "plural": false,
-                "selections": (v14/*:: as any*/),
+                "selections": (v17/*:: as any*/),
                 "storageKey": null
               }
             ],
             "type": "PatchbayDraftView",
             "abstractKey": null
           },
-          (v15/*:: as any*/)
+          (v18/*:: as any*/)
         ],
         "storageKey": null
       }
     ]
   },
   "params": {
-    "cacheID": "f9b9921b68a61ec58927a4edaf27270b",
-    "id": null,
+    "cacheID": "7f8f39da6944bb867aabfdc261099bcf",
+    "id": "a1b5bdf93fc2710d3092b89bfeaf536115c93e9179b68ff9a9f31e63da642281",
     "metadata": {},
     "name": "PatchbayRelayReseatQuery",
     "operationKind": "query",
-    "text": "query PatchbayRelayReseatQuery(\n  $patchId: String!\n  $toml: String!\n  $seat: String!\n  $occupant: String!\n) {\n  patchbayReseat(patchId: $patchId, toml: $toml, seat: $seat, occupant: $occupant) {\n    __typename\n    ... on PatchbayDraftView {\n      patch {\n        ...PatchbayRelayPatch_patch\n      }\n    }\n    ... on PatchValidationFailure {\n      reason\n    }\n  }\n}\n\nfragment PatchbayRelayPatch_patch on PatchbayPatch {\n  id\n  name\n  description\n  enabled\n  authority {\n    __typename\n  }\n  archetype\n  cover\n  mounted\n  bays {\n    bayId\n    title\n    modules\n  }\n  layout {\n    bays {\n      index\n      bayId\n      title\n      pinned\n      modules {\n        address\n        kind\n        slotIndex\n      }\n    }\n    cables {\n      cableId\n      geometry\n      fromBay\n      fromSlot\n      toBay\n      toSlot\n    }\n  }\n  toml\n  utilities {\n    id\n    kind\n    fusionPreset\n    fusionMember\n    gate\n    branches {\n      branch\n      whenFilter\n    }\n  }\n  walks {\n    id\n    keeper\n    tools\n    memory\n    review\n    instructions\n  }\n  cables {\n    id\n    fromJack\n    fromJackProduced\n    toJack\n    wake\n    whenFilter\n    excludeActor\n    gate\n    lastSubjectKey\n    lastFiredAt\n    passage {\n      undelivered {\n        reason\n        lastAt\n      }\n      waiting {\n        rowCount\n        oldestAt\n      }\n    }\n  }\n  selfRunningLoop {\n    patchId\n    cableId\n    keeperName\n  }\n}\n"
+    "text": "query PatchbayRelayReseatQuery(\n  $patchId: String!\n  $toml: String!\n  $seat: String!\n  $occupant: String!\n) {\n  patchbayReseat(patchId: $patchId, toml: $toml, seat: $seat, occupant: $occupant) {\n    __typename\n    ... on PatchbayDraftView {\n      patch {\n        ...PatchbayRelayPatch_patch\n      }\n    }\n    ... on PatchValidationFailure {\n      reason\n    }\n  }\n}\n\nfragment PatchbayRelayPatch_patch on PatchbayPatch {\n  id\n  revision\n  name\n  description\n  enabled\n  authority {\n    __typename\n  }\n  archetype\n  cover\n  mounted\n  bays {\n    bayId\n    title\n    modules\n  }\n  layout {\n    bays {\n      index\n      bayId\n      title\n      pinned\n      modules {\n        address\n        kind\n        slotIndex\n      }\n    }\n    cables {\n      cableId\n      geometry\n      fromBay\n      fromSlot\n      toBay\n      toSlot\n    }\n  }\n  toml\n  utilities {\n    id\n    kind\n    fusionPreset\n    fusionMember\n    gate\n    branches {\n      branch\n      whenFilter\n    }\n  }\n  outsideText {\n    keeper\n    writers\n    ask\n  }\n  walks {\n    id\n    keeper\n    tools\n    memory\n    review\n    instructions\n  }\n  cables {\n    id\n    fromJack\n    fromJackProduced\n    toJack\n    wake\n    whenFilter\n    excludeActor\n    gate\n    review\n    lastSubjectKey\n    lastFiredAt\n    passage {\n      undelivered {\n        reason\n        lastAt\n      }\n      waiting {\n        rowCount\n        oldestAt\n        turns {\n          keeperName\n          startedAt\n        }\n      }\n    }\n  }\n  selfRunningLoop {\n    patchId\n    cableId\n    keeperName\n  }\n}\n"
   }
 };
 })();

@@ -329,8 +329,7 @@ let test_partial_load_never_rewrites_the_file () =
     Alcotest.(check string) (label ^ ": comments file untouched") comments_on_disk
       (read comments_path)
   in
-  store.Board.dirty_posts <- true;
-  store.Board.dirty_comments <- true;
+  store.Board.rewrites_due <- Board.Rewrites.of_list [ Posts; Comments ];
   Alcotest.(check (pair int int)) "partial sources cannot authorize expiry"
     (0, 0) (Masc_board_handlers.Board_core.sweep store);
   Alcotest.(check int) "sweep retains both best-effort posts" 2
@@ -339,21 +338,15 @@ let test_partial_load_never_rewrites_the_file () =
     (Hashtbl.length store.comments);
   Board.flush_dirty store;
   unchanged "sweep and flush";
-  Alcotest.(check bool) "refused posts write stays scheduled" true store.Board.dirty_posts;
-  Alcotest.(check bool) "refused comments write stays scheduled" true
-    store.Board.dirty_comments;
-  let posts_outcome = Board.with_persist_lock store (fun () ->
-    let snapshot = Board.with_lock store (fun () -> Board.capture_posts_snapshot store) in
-    Board.save_posts_snapshot store snapshot) in
-  (match posts_outcome with
-   | Board.Posts_not_written _ -> ()
-   | Board.Posts_written _ | Board.Posts_write_unknown _ ->
-     Alcotest.fail "partial posts source must refuse the exact captured snapshot before writing");
-  Alcotest.(check bool) "direct comments snapshot is refused" true
-    (Result.is_error (Board.with_persist_lock store (fun () ->
-      let snapshot = Board.with_lock store (fun () -> Board.capture_comments_snapshot store) in
-      Board.save_comments_snapshot store snapshot)));
-  unchanged "direct save";
+  Alcotest.(check bool) "both refused rewrites stay due" true
+    (Board.Rewrites.equal store.Board.rewrites_due
+       (Board.Rewrites.of_list [ Posts; Comments ]));
+  List.iter (fun (label, rewrite) ->
+    Alcotest.(check bool) label true
+      (Result.is_error (Board.with_persist_lock store (fun () -> rewrite store))))
+    [ "a posts rewrite is refused", Masc_board_handlers.Board_core_persist.rewrite_posts
+    ; "a comments rewrite is refused", Masc_board_handlers.Board_core_persist.rewrite_comments ];
+  unchanged "direct rewrite";
   Alcotest.(check bool) "delete is refused before it touches memory" true
     (Result.is_error (Board.delete_post store ~authorization:Board.Operator_deletion ~post_id:before_id));
   Alcotest.(check bool) "the post is still in memory" true

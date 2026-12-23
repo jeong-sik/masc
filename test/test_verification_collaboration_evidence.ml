@@ -64,29 +64,6 @@ let post ~author ~visibility ?origin ?meta_json ?(post_kind=Board.System_post) c
   | Ok post -> post
   | Error error -> failf "post: %s" (Board.Post_publication_failure.to_string error)
 let post_args (post : Board.post) = `Assoc ["post_id", `String (Board.Post_id.to_string post.id)]
-let run_args id = `Assoc ["run_id", `String id]
-let metadata = `Assoc
-  [ "source_context", `Assoc ["question", `String "compare the designs"; "task", `Null; "goals", `List []]
-  ; "panel", `List [ `Assoc ["model", `String "first"; "answer", `String "Keep A"];
-                       `Assoc ["model", `String "second"; "answer", `String "B preserves the constraint"] ]
-  ; "judge", `Assoc ["status", `String "synthesized"; "decision", `String "Choose A"] ]
-(* The context the sink captures for a request made for [task]. A decision is
-   recorded only for the Task its run was requested for, so a fixture that
-   records one has to capture that Task. *)
-let metadata_for_task task_id = `Assoc
-  [ "source_context", `Assoc
-      [ "keeper", `String "producer"; "turn_ref", `Null
-      ; "task", `Assoc ["id", `String task_id; "title", `String "Make a decision";
-          "description", `String "Compare the evidence"; "status", `String "claimed"; "contract", `Null]
-      ; "goals", `List []; "question", `String "compare the designs"; "decision_context", `Null ]
-  ; "panel", `List [ `Assoc ["model", `String "first"; "answer", `String "Keep A"];
-                       `Assoc ["model", `String "second"; "answer", `String "B preserves the constraint"] ]
-  ; "judge", `Assoc ["status", `String "synthesized"; "decision", `String "Choose A"] ]
-let fusion ~author ~visibility ~source ?(content="Original independent advice") ?(meta_json=metadata) run_id =
-  post ~author ~visibility ~meta_json
-    ~origin:Board.{turn_ref=Some (Ids.Turn_ref.make ~trace_id:"origin-trace" ~absolute_turn:7);
-                  source=Some source; fusion_run_id=Some run_id; fusion_producer = Some (Result.get_ok (Board.Agent_id.of_string author))}
-    content
 
 module Store = Workspace_verification_store
 module Evidence = Verification_collaboration_evidence
@@ -241,24 +218,15 @@ let test_submission_freezes_sources () = with_fixture (fun config ->
   let id = Board.Post_id.to_string p.id in
   let comment = Board_dispatch.add_comment ~reader:Masc_board_handlers.Board_access.Operator ~post_id:id ~author:"peer" ~content:"Original criticism"
     ~ttl_hours:0 () |> require "original comment" in
-  let run_id = "immutable-fusion" in
-  let f = fusion ~author:"producer" ~visibility:Board.Unlisted ~source:"fusion" run_id in
-  let refs = [board_ref p; "fusion:" ^ run_id] in
-  let task, goal = surfaces config refs in
+  let task, goal = surfaces config [board_ref p] in
   let original = read task "masc_board_post_get" (post_args p) in
-  let original_fusion = read task "masc_fusion_status" (run_args run_id) in
   ignore (Board_dispatch.update_post ~post_id:id ~editor:"producer" ~content:"Rewritten claim"
     ~new_author:"peer" () |> require "rewrite and transfer");
   ignore (Board_dispatch.add_comment ~reader:Masc_board_handlers.Board_access.Operator ~post_id:id ~author:"peer" ~content:"Later friendly comment"
     ~ttl_hours:0 () |> require "later comment");
-  ignore (Board_dispatch.update_post ~post_id:(Board.Post_id.to_string f.id) ~editor:"producer"
-    ~content:"New advice" ~new_author:"peer" () |> require "transfer Fusion");
-  Board_dispatch.delete_post ~authorization:Board.Operator_deletion ~post_id:(Board.Post_id.to_string f.id) |> require_durable_deletion "remove expiring projection";
   List.iter (fun surface ->
     check bool "post and comments are submission bytes" true
-      (read surface "masc_board_post_get" (post_args p) = original);
-    check bool "Fusion survives author transfer and projection removal" true
-      (read surface "masc_fusion_status" (run_args run_id) = original_fusion)) [task;goal];
+      (read surface "masc_board_post_get" (post_args p) = original)) [task;goal];
   check bool "only original criticism is visible" true
     (Yojson.Safe.Util.member "comments" original = `List [Board.comment_to_yojson comment]);
   (* The cursor inputs page the submitted thread, not the live one: the later
@@ -291,7 +259,7 @@ let test_capture_failures_and_corruption () = with_fixture (fun config ->
     capture config (Evidence.Task_producer "recipient") [board_ref p] |> restored in
   check int "a recorded recipient may submit its Direct source" 1
     (List.length recipient_items);
-  Evidence.capture ~config ~authority:Evidence.Goal_workspace ~references:["fusion:absent"]
+  Evidence.capture ~config ~authority:Evidence.Goal_workspace ~references:["board:absent"]
     |> require_error "missing source captured";
   let items = capture config (Evidence.Task_producer "producer") [board_ref p] |> restored in
   let item_json = List.hd items |> Store.submitted_evidence_item_to_yojson in
@@ -345,61 +313,6 @@ let test_capture_failures_and_corruption () = with_fixture (fun config ->
   Evidence.capture ~config ~authority:(Evidence.Task_producer "producer") ~references:[board_ref p]
     |> require_error "corrupt source captured";
   ignore (read task "masc_board_post_get" (post_args p)))
-
-let test_fusion_original_and_separate_decision () = with_fixture (fun config ->
-  let id = "opaque-source-id" in
-  let goal_record, _, _ = Goal_store.upsert_goal_with_events ~actor:(Goal_event_row.Person "test") config ~title:"Compare designs" ~measure:(Goal_measure_fixture.done_when "1") ~procedure:"verified designs" () |> require "goal" in
-  let work = Task.Goal_assignment.add_task_with_result config ~goal_id:goal_record.id
-      ~title:"Make a decision" ~priority:2 ~description:"Compare the evidence" |> require "task" in
-  Workspace.claim_task_r config ~agent_name:"producer" ~task_id:work.task_id () |> require "claim" |> ignore;
-  let p = fusion ~author:"producer" ~visibility:Board.Unlisted ~source:"fusion"
-      ~meta_json:(metadata_for_task work.task_id) id in
-  let proposal = Fusion_decision.parse (`Assoc ["run_id", `String id; "task_id", `String work.task_id;
-    "decision", `String "modified"; "choice", `String "Choose B"; "reason", `String "B preserves measured behavior"]) |> require "proposal" in
-  let recorded = Fusion_decision.record ~config ~keeper:"producer"
-      ~turn_ref:(Ids.Turn_ref.make ~trace_id:"decision" ~absolute_turn:8) proposal |> require "decision" in
-  let task, goal = surfaces config ["fusion:" ^ id] in
-  List.iter (fun surface ->
-    let wire = read surface "masc_fusion_status" (run_args id) in
-    let open Yojson.Safe.Util in
-    check bool "full original source metadata" true
-      (wire |> member "post" |> member "meta" = metadata_for_task work.task_id);
-    check string "original source ID" (Board.Post_id.to_string p.id)
-      (wire |> member "post" |> member "id" |> to_string);
-    check string "same evidence hash as decision" (Fusion_decision.evidence_sha256 p)
-      (wire |> member "evidence_sha256" |> to_string);
-    check bool "actual Keeper choice is separately attributed" true
-      (wire |> member "keeper_decisions" = `List [recorded.event]);
-    let padded = read surface "masc_fusion_status" (run_args (" " ^ id ^ "\n")) in
-    check string "a padded run id reads the run the canonical handler reads" (Board.Post_id.to_string p.id)
-      (padded |> member "post" |> member "id" |> to_string);
-    check string "the echoed run id is the exact one" id (padded |> member "run_id" |> to_string)) [task; goal];
-  check int "reads do not adopt or duplicate choices" 1
-    (List.length (Fusion_decision.read ~config ~run_id:id |> require "read decisions")))
-
-let test_original_fusion_producer_before_submit () = with_fixture (fun config ->
-  let run_id = "transferred-before-submit" in
-  let post = fusion ~author:"producer" ~visibility:Board.Unlisted ~source:"fusion" run_id in
-  let moved = Board_dispatch.update_post ~post_id:(Board.Post_id.to_string post.id)
-    ~editor:"producer" ~content:post.body ~new_author:"peer" () |> require "transfer" in
-  let durable = Board.post_to_yojson moved in
-  let restored_post = Board.post_of_yojson durable |> Option.get in
-  check bool "original producer persists independently from mutable author" true
-    (Option.bind restored_post.origin (fun origin ->
-         Option.map Board.Agent_id.to_string origin.Board.fusion_producer)
-     = Some "producer");
-  let items = capture config (Evidence.Task_producer "producer") ["fusion:" ^ run_id] in
-  let task = VAT.create ~config ~producer:"producer" ~submitted_evidence:items |> require "original producer surface" in
-  ignore (read task "masc_fusion_status" (run_args run_id));
-  (match Evidence.capture ~config ~authority:(Evidence.Task_producer "peer") ~references:["fusion:" ^ run_id] with
-   | Error (Evidence.Access_denied _) -> () | _ -> fail "new Board author became Fusion producer");
-  let missing_identity = match durable with
-    | `Assoc fields -> (match List.assoc "origin" fields with
-      | `Assoc origin -> `Assoc (("origin", `Assoc (List.remove_assoc "fusion_producer" origin)) :: List.remove_assoc "origin" fields)
-      | _ -> fail "origin")
-    | _ -> fail "post" in
-  check bool "old Fusion origin never guesses producer from current author" true
-    (Board.post_of_yojson missing_identity = None))
 
 let test_goal_request_freezes_sources () = with_fixture (fun config ->
   let post = post ~author:"peer" ~visibility:Board.Internal "Goal proof source" in
@@ -459,13 +372,9 @@ let test_large_sources_survive_actual_bridge () = with_fixture (fun config ->
   let payload = String.concat "" (List.init 5000 (fun _ -> "한글\"\\\n")) in
   let metadata = `Assoc ["panel", `String payload] in
   let board = post ~author:"producer" ~visibility:Board.Internal ~meta_json:metadata "Large Board source" in
-  let run_id = "large-fusion-source" in
-  let fusion_post = post ~author:"producer" ~visibility:Board.Unlisted ~meta_json:metadata
-    ~origin:Board.{turn_ref=None; source=Some "fusion"; fusion_run_id=Some run_id; fusion_producer = Some (Result.get_ok (Board.Agent_id.of_string "producer"))}
-    "Large Fusion source" in
   let task_row = new_task config ~title:"Large Task source" ~description:payload in
   let primary = Workspace.read_backlog_r config |> require "large Task primary" in
-  let task, goal = surfaces config [board_ref board; "fusion:" ^ run_id; "task:" ^ task_row.id] in
+  let task, goal = surfaces config [board_ref board; "task:" ^ task_row.id] in
   let cursor_args args cursor = match args with
     | `Assoc fields -> `Assoc (("cursor", cursor) :: fields) | _ -> assert false in
   let bridge surface name args =
@@ -524,10 +433,6 @@ let test_large_sources_survive_actual_bridge () = with_fixture (fun config ->
         `Assoc ["source", `String "board"; "post", Board.post_to_yojson board;
           "comments", `List []; "pagination", `Assoc ["offset", `Int 0; "returned", `Int 0;
             "total", `Int 0; "has_more", `Bool false; "next_offset", `Null]];
-       "masc_fusion_status", run_args run_id,
-        `Assoc ["source", `String "fusion"; "run_id", `String run_id;
-          "evidence_sha256", `String (Fusion_decision.evidence_sha256 fusion_post);
-          "post", Board.post_to_yojson fusion_post; "keeper_decisions", `List []];
        "keeper_tasks_list", task_args task_row.id,
         `Assoc ["source", `String "task"; "backlog_version", `Int primary.version;
           "backlog_last_updated", `String primary.last_updated; "task", Masc_domain.task_to_yojson task_row]])
@@ -737,12 +642,10 @@ let test_record_reader_is_offered_and_serves_a_carried_artifact () = with_fixtur
 let () = run "Verifier submitted collaboration sources" ["submission", [
   test_case "Task and Goal submission preserve exact prior committed state" `Quick test_task_sources_preserve_committed_state;
   test_case "Task source rejects corruption, wrong identity and recovered primary" `Quick test_task_source_failure_boundaries;
-  test_case "submission freezes author, comments and expiring Fusion source" `Quick test_submission_freezes_sources;
+  test_case "submission freezes author and comments" `Quick test_submission_freezes_sources;
   test_case "capture authority, corruption and persistence roundtrip" `Quick test_capture_failures_and_corruption;
-  test_case "original Fusion advice and separately attributed decisions" `Quick test_fusion_original_and_separate_decision;
-  test_case "original Fusion producer survives pre-submission author transfer" `Quick test_original_fusion_producer_before_submit;
   test_case "Goal request owns source before completion proof" `Quick test_goal_request_freezes_sources;
   test_case "Task request owns snapshot before commit" `Quick test_task_request_persists_snapshot;
-  test_case "full Board and Fusion bytes survive actual bridge paging" `Quick test_large_sources_survive_actual_bridge;
+  test_case "full Board and Task bytes survive actual bridge paging" `Quick test_large_sources_survive_actual_bridge;
   test_case "withheld artifact is read from the record, not the file" `Quick test_withheld_artifact_is_read_from_the_record;
   test_case "record reader is offered and serves a carried artifact" `Quick test_record_reader_is_offered_and_serves_a_carried_artifact]]

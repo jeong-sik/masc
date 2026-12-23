@@ -627,9 +627,7 @@ let test_keeper_signal_hook_cancellation_propagates () =
   Alcotest.(check bool) "cancellation propagated" true !raised
 
 (* [create_post] has no content dedup: identical bodies from one keeper turn
-   become two posts and fan out twice. The idempotent entry point is
-   [create_post_once_by_fusion_run_id], which keys on a run id rather than on
-   content.
+   become two posts and fan out twice.
 
    Pinned rather than left unasserted because the read side has no defence: a
    keeper that posts the same body twice reaches every subscriber twice. If
@@ -1343,50 +1341,6 @@ let test_comment_signal_preserves_comment_and_parent_identity () =
      | Board_dispatch.Board_vote_cast _ ->
        Alcotest.fail "comment write emitted the wrong Board signal kind")
   | None -> Alcotest.fail "comment write emitted no Board signal"
-
-let test_comment_persists_post_reply_count () =
-  let post =
-    match
-      Board_dispatch.create_post ~author:"automation-author"
-        ~content:"automation post for reply_count persistence"
-        ~post_kind:Board.Automation_post ()
-    with
-    | Error e -> Alcotest.fail (Board.Post_publication_failure.to_string e)
-    | Ok post -> post
-  in
-  let post_id = Board.Post_id.to_string post.id in
-  (match
-     Board_dispatch.add_comment ~reader:Masc_board_handlers.Board_access.Operator ~post_id ~author:"automation-commenter"
-       ~content:"automation/direct comment reply" ()
-   with
-   | Error e -> Alcotest.fail (Board.show_board_error e)
-   | Ok _ -> ());
-  (* Write-ahead (#28952): the comment append is the durable WAL row;
-     the posts snapshot picks up the bumped reply_count on the next
-     flush, exactly like vote counts — not inline with the comment. *)
-  Board.flush_dirty (Board_dispatch.backend ());
-  let persisted_reply_count =
-    Board.persist_path (Board.global ())
-    |> Fs_compat.load_jsonl
-    |> List.find_map (fun json ->
-      match Safe_ops.json_string_opt "id" json with
-      | Some id when String.equal id post_id ->
-        Some (Safe_ops.json_int ~default:(-1) "reply_count" json)
-      | _ -> None)
-  in
-  Alcotest.(check (option int))
-    "post snapshot reply_count updated by the flush after a comment"
-    (Some 1)
-    persisted_reply_count;
-  Board.reset_global_for_test ();
-  Board_dispatch.reset_for_test ();
-  Result.get_ok (Board_dispatch.init_jsonl
-    ~base_path:(Env_config_core.base_path ())
-    ~recipient_lookup:every_name_declared ());
-  match Board_dispatch.get_post ~reader:Masc_board_handlers.Board_access.Operator ~post_id with
-  | Error e -> Alcotest.fail (Board.show_board_error e)
-  | Ok fetched ->
-    Alcotest.(check int) "reply_count survives restart" 1 fetched.reply_count
 
 let test_add_comment_persistence_failure_rolls_back_without_fanout () =
   let post =
@@ -2413,23 +2367,6 @@ let test_whitespace_hearth_becomes_none () =
       Alcotest.(check (option string)) "whitespace-only hearth stored as None"
         None post.hearth
 
-let test_set_thread_id () =
-  match
-    Board_dispatch.create_post ~author:"thread-test" ~content:"link me"
-      ~post_kind:Board.Human_post ()
-  with
-  | Error e -> Alcotest.fail (Board.Post_publication_failure.to_string e)
-  | Ok post ->
-      let pid = Board.Post_id.to_string post.id in
-      match Board_dispatch.set_thread_id ~post_id:pid ~thread_id:"thread-abc" with
-      | Error e -> Alcotest.fail (Board.show_board_error e)
-      | Ok () ->
-          match Board_dispatch.get_post ~reader:Masc_board_handlers.Board_access.Operator ~post_id:pid with
-          | Error e -> Alcotest.fail (Board.show_board_error e)
-          | Ok p ->
-              Alcotest.(check (option string)) "thread_id set"
-                (Some "thread-abc") p.thread_id
-
 let test_set_pinned () =
   match
     Board_dispatch.create_post ~author:"pin-test" ~content:"pin me"
@@ -2445,8 +2382,7 @@ let test_set_pinned () =
       (match Board_dispatch.get_post ~reader:Masc_board_handlers.Board_access.Operator ~post_id:pid with
        | Error e -> Alcotest.fail (Board.show_board_error e)
        | Ok p -> Alcotest.(check bool) "pinned set in memory" true p.pinned);
-      (* set_pinned marks the post dirty, so the flag must survive a restart
-         (unlike set_thread_id which is in-memory only). *)
+      (* The pin is in the file before [set_pinned] answers. *)
       Board.reset_global_for_test ();
       Board_dispatch.reset_for_test ();
       Result.get_ok (Board_dispatch.init_jsonl
@@ -2549,10 +2485,7 @@ let test_each_post_write_announces_its_change () =
     (Board_dispatch.update_post ~post_id ~editor:"write-hook"
        ~content:"a post to write to, edited" ());
   (* The store trims the id it is given; the event names the post as stored. *)
-  ok "thread"
-    (Board_dispatch.set_thread_id ~post_id:(" " ^ post_id ^ " ")
-       ~thread_id:"write-hook-thread");
-  ok "pin" (Board_dispatch.set_pinned ~post_id ~pinned:true);
+  ok "pin" (Board_dispatch.set_pinned ~post_id:(" " ^ post_id ^ " ") ~pinned:true);
   ok "unpin" (Board_dispatch.set_pinned ~post_id ~pinned:false);
   ok "close"
     (Board_dispatch.set_closed ~post_id ~closed_by:"write-hook"
@@ -2562,8 +2495,7 @@ let test_each_post_write_announces_its_change () =
   Alcotest.(check (list (pair string string)))
     "each write is announced once, in order"
     (List.map (fun change -> (post_id, change))
-       [ "edited"; "thread_set"; "pinned"; "unpinned"; "closed"; "reopened";
-         "deleted" ])
+       [ "edited"; "pinned"; "unpinned"; "closed"; "reopened"; "deleted" ])
     (List.rev !changes);
   Alcotest.(check int) "no other event was raised" 1 !others
 
@@ -2613,7 +2545,6 @@ let test_a_refused_post_write_announces_nothing () =
   refused "update"
     (Board_dispatch.update_post ~post_id:missing ~editor:"write-hook"
        ~content:"nothing to edit" ());
-  refused "thread" (Board_dispatch.set_thread_id ~post_id:missing ~thread_id:"t");
   refused "pin" (Board_dispatch.set_pinned ~post_id:missing ~pinned:true);
   refused "close"
     (Board_dispatch.set_closed ~post_id:missing ~closed_by:"write-hook"
@@ -2975,100 +2906,6 @@ let test_system_post_with_address_text_is_written_unaddressed () =
       "the evidence text addressed nobody"
       "discoverable"
       (audience_label addressed.Board_dispatch.audience)
-
-(* The Fusion sink creates its post once per run, as an unlisted system post
-   whose text names a Keeper. The signal carries the audience that creation
-   recorded, and an exact replay emits nothing. *)
-let test_fusion_creation_emits_the_recorded_audience () =
-  let seen = ref [] in
-  Board_dispatch.set_board_signal_hook (fun addressed -> seen := addressed :: !seen);
-  let origin : Board.post_origin =
-    { turn_ref = None
-    ; source = Some "fusion"
-    ; fusion_run_id = Some "run-audience"
-    ; fusion_producer = Some (Result.get_ok (Board.Agent_id.of_string "fusion-keeper"))
-    }
-  in
-  let create () =
-    Board_dispatch.create_post_once_by_fusion_run_id ~fusion_run_id:"run-audience"
-      ~author:"fusion-keeper" ~content:"fusion result headline @first-reader"
-      ~post_kind:Board.System_post ~visibility:Board.Unlisted ~ttl_hours:1 ~origin ()
-  in
-  let created =
-    match create () with
-    | Ok (Board.Post_created creation) -> creation
-    | Ok (Board.Post_already_present _) -> Alcotest.fail "the first creation was a replay"
-    | Error error -> Alcotest.fail (Board.Post_publication_failure.to_string error)
-  in
-  Alcotest.(check (list string))
-    "the first creation emits one signal, scoped to thread participants"
-    [ "thread_participants" ]
-    (List.map (fun (a : Board_dispatch.addressed_board_signal) ->
-         audience_label a.Board_dispatch.audience) !seen);
-  Alcotest.(check bool) "the signal carries the audience the post recorded" true
-    (created.post.audience = Some created.audience);
-  (match create () with
-   | Ok (Board.Post_already_present _) -> ()
-   | Ok (Board.Post_created _) -> Alcotest.fail "an exact replay created a second post"
-   | Error error -> Alcotest.fail (Board.Post_publication_failure.to_string error));
-  (match
-     Board_dispatch.create_post_once_by_fusion_run_id ~fusion_run_id:"run-audience"
-       ~author:"fusion-keeper" ~content:"fusion result headline @first-reader"
-       ~post_kind:Board.System_post ~visibility:Board.Unlisted ~ttl_hours:1
-       ~origin:{ origin with fusion_producer = Some (Result.get_ok (Board.Agent_id.of_string "  fusion-keeper  ")) } ()
-   with
-   | Ok (Board.Post_already_present post) ->
-     Alcotest.(check (option string))
-       "canonicalized fusion_producer matches exact replay"
-       (Some "fusion-keeper")
-       (Option.bind post.origin (fun o ->
-            Option.map Board.Agent_id.to_string o.Board.fusion_producer))
-   | Ok (Board.Post_created _) -> Alcotest.fail "whitespace-padded producer replay created a second post"
-   | Error error -> Alcotest.fail (Board.Post_publication_failure.to_string error));
-  let pre_effect_board_error label = function
-    | Ok _ -> Alcotest.failf "%s: expected a pre-effect refusal" label
-    | Error failure ->
-      Alcotest.(check bool) (label ^ ": refused before publication") true
-        (Board.Post_publication_failure.effect_disposition failure =
-         Failure_effect.Proven_pre_effect);
-      Alcotest.(check bool) (label ^ ": no committed receipt") true
-        (Option.is_none (Board.Post_publication_failure.committed failure));
-      (match Board.Post_publication_failure.cause failure with
-       | Board.Post_publication_failure.Board_error error -> error
-       | Board.Post_publication_failure.Raised _ ->
-         Alcotest.fail (label ^ ": " ^ Board.Post_publication_failure.to_string failure))
-  in
-  (match
-     pre_effect_board_error "another producer cannot replay the existing run"
-       (Board_dispatch.create_post_once_by_fusion_run_id ~fusion_run_id:"run-audience"
-          ~author:"other-keeper" ~content:"fusion result headline @first-reader"
-          ~post_kind:Board.System_post ~visibility:Board.Unlisted ~ttl_hours:1
-          ~origin:{ origin with fusion_producer = Some (Result.get_ok (Board.Agent_id.of_string "other-keeper")) } ())
-   with
-   | Board.Already_exists _ -> ()
-   | error -> Alcotest.fail (Board.show_board_error error));
-  (match
-     pre_effect_board_error "producer must match the requesting author"
-       (Board_dispatch.create_post_once_by_fusion_run_id ~fusion_run_id:"run-audience"
-          ~author:"fusion-keeper" ~content:"fusion result headline @first-reader"
-          ~post_kind:Board.System_post ~visibility:Board.Unlisted ~ttl_hours:1
-          ~origin:{ origin with fusion_producer = Some (Result.get_ok (Board.Agent_id.of_string "other-keeper")) } ())
-   with
-   | Board.Validation_error _ -> ()
-   | error -> Alcotest.fail (Board.show_board_error error));
-  List.iter
-    (fun fusion_producer ->
-      match
-        pre_effect_board_error "invalid Fusion producer origin"
-          (Board_dispatch.create_post_once_by_fusion_run_id ~fusion_run_id:"run-no-producer"
-             ~author:"fusion-keeper" ~content:"fusion result headline @first-reader"
-             ~post_kind:Board.System_post ~visibility:Board.Unlisted ~ttl_hours:1
-             ~origin:{ origin with fusion_run_id = Some "run-no-producer"; fusion_producer } ())
-      with
-      | Board.Validation_error _ -> ()
-      | error -> Alcotest.fail (Board.show_board_error error))
-    [ None ];
-  Alcotest.(check int) "an exact replay emits nothing" 1 (List.length !seen)
 
 let test_post_audience_survives_edit_and_restart () =
   let get = function
@@ -4004,8 +3841,6 @@ let () =
       Alcotest.test_case "add and get" `Quick (with_eio test_add_and_get_comments);
       Alcotest.test_case "signal preserves comment and parent identity" `Quick
         (with_eio test_comment_signal_preserves_comment_and_parent_identity);
-      Alcotest.test_case "comment persists post reply_count" `Quick
-        (with_eio test_comment_persists_post_reply_count);
       Alcotest.test_case "comment append failure rolls back without fanout" `Quick
         (with_eio test_add_comment_persistence_failure_rolls_back_without_fanout);
       Alcotest.test_case "get_post_and_comments atomic" `Quick
@@ -4070,7 +3905,6 @@ let () =
       Alcotest.test_case "hearths" `Quick (with_eio test_hearths);
       Alcotest.test_case "whitespace-only hearth becomes None" `Quick
         (with_eio test_whitespace_hearth_becomes_none);
-      Alcotest.test_case "set_thread_id" `Quick (with_eio test_set_thread_id);
       Alcotest.test_case "comment and vote advance cursor index" `Quick
         (with_eio test_comment_and_vote_advance_cursor_index);
       Alcotest.test_case "set_pinned toggle + restart" `Quick (with_eio test_set_pinned);
@@ -4105,8 +3939,6 @@ let () =
         (with_eio test_system_post_text_is_not_an_address);
       Alcotest.test_case "system post with address text is written unaddressed" `Quick
         (with_eio test_system_post_with_address_text_is_written_unaddressed);
-      Alcotest.test_case "fusion creation emits the recorded audience" `Quick
-        (with_eio test_fusion_creation_emits_the_recorded_audience);
       Alcotest.test_case "post audience survives edit and restart" `Quick
         (with_eio test_post_audience_survives_edit_and_restart);
       Alcotest.test_case "comment audience survives restart" `Quick

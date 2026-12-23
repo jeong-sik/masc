@@ -146,10 +146,9 @@ val ensure_masc_dir : where:string -> store -> (unit, board_error) result
     The stable-lock precondition rereads all prior bytes on each append. *)
 val append_post : store -> post -> posts_write_outcome
 
-(** Maintain the origin secondary indexes ([posts_by_turn_ref] /
-    [posts_by_run_id]) from a post's [origin].  Used by the load path to
-    rebuild the indexes that {!find_post_by_turn_ref} / {!find_post_by_run_id}
-    read.  A [None] origin is a no-op. *)
+(** Maintain the origin secondary index ([posts_by_turn_ref]) from a post's
+    [origin].  Used by the load path to rebuild the index that
+    {!find_post_by_turn_ref} reads.  A [None] origin is a no-op. *)
 val index_post_origin : store -> post -> unit
 val unindex_post_origin : store -> post -> unit
 
@@ -165,21 +164,11 @@ val append_comment : store -> reader:Board_access.reader -> comment -> (comment_
 val publish_comment_append : store -> comment_append_receipt -> (unit, board_error) result
 (** Append against the exact loaded comments observation while holding
     persistence. Retain the receipt through a normal model publication; typed
-    rejection must record its owned row's dirty cleanup before acknowledgement.
+    rejection must mark its owned row's cleanup before acknowledgement.
     A projection exception retains unfinished publication and denies rewrites. *)
 
-(** {1 Whole-state JSONL rewrite} *)
+(** {1 Sources} *)
 
-(** A captured whole-posts replacement uses the exact prior source bytes and
-    cursor. It cannot discard rejected source rows or adopt unrelated disk state. *)
-type posts_snapshot = Board_core_persist.posts_snapshot
-(** Frozen candidate rows and their exact expected source observation. *)
-val capture_posts_snapshot : ?replacement:post -> store -> posts_snapshot
-val save_posts_snapshot : store -> posts_snapshot -> posts_write_outcome
-(** Capture under persist then state; save retains persist and acquires no
-    recursive Board lock. A stale or unreadable source cannot authorize save.
-    Snapshots bind the physical workspace and exact source observation, not a store-owner
-    token; trusted callers sharing both may pass a captured snapshot. *)
 val require_posts_source_readable : store -> (unit, board_error) result
 (** Pure source gate; caller holds the persistence mutex. Refused and unsettled
     sources never grant a write. Definite transient nonwrites retain the expected
@@ -228,33 +217,12 @@ val inspect_posts_source_with_io_for_testing :
   io:Fs_compat.private_jsonl_transaction_io_for_testing -> posts_inspection
 
 
-type comments_snapshot = Board_core_persist.comments_snapshot
-val capture_comments_snapshot : store -> comments_snapshot
-val save_comments_snapshot : store -> comments_snapshot -> (unit, board_error) result
-(** Capture under persist then state, retain persistence through the write.
-    The candidate is bound to its captured source bytes, cursor and workspace.
-    Failed/unknown loads and stale source changes grant no write authority. *)
 val require_comments_source_readable : store -> (unit, board_error) result
 val settle_comments_source : store -> (comments_recovery_receipt option, board_error) result
 val acknowledge_comments_recovery : store -> comments_recovery_receipt -> (unit, board_error) result
 (** Explicitly fence a fresh source without replay. Completed receipts survive
     cleanup exceptions and can be retrieved again. Receive and acknowledge the
     exact receipt under persistence, then reload the complete model. *)
-
-(** Atomically rewrites {!comments_path} from
-    [store.comments]. The snapshot is captured under the state lock and written
-    outside it while retaining the persistence lock. Failure re-marks comments
-    dirty for the flusher to retry; callers must not invoke this while already
-    holding the state lock. *)
-val rewrite_comments : store -> unit
-
-(** Marks one post for append-only deferred persistence.  Call with
-    [store.mutex] already held. *)
-val mark_dirty_post : store -> string -> unit
-
-(** Marks one comment for append-only deferred persistence.  Call with
-    [store.mutex] already held. *)
-val mark_dirty_comment : store -> string -> unit
 
 (** {1 Wire encoders} *)
 
@@ -351,28 +319,6 @@ val create_post
   -> unit
   -> (post, Post_publication_failure.t) Result.t
 
-type create_post_once_result =
-  | Post_created of post_creation
-  | Post_already_present of post
-
-val create_post_once_by_fusion_run_id
-  :  store
-  -> lookup:Recipient_lookup.t
-  -> fusion_run_id:string
-  -> author:string
-  -> content:string
-  -> post_kind:post_kind
-  -> ?meta_json:Yojson.Safe.t
-  -> visibility:visibility
-  -> ttl_hours:int
-  -> origin:post_origin
-  -> unit
-  -> (create_post_once_result, Post_publication_failure.t) Result.t
-(** Exact typed-origin create. Requires [origin.fusion_producer] to match
-    [author] at creation; replays match the immutable [origin] and return the
-    existing normalized post even after mutable [post.author] is transferred via
-    [update_post]. Conflicting payloads return [Already_exists]. *)
-
 val create_post_with_audience
   :  store
   -> lookup:Recipient_lookup.t
@@ -414,11 +360,6 @@ val read_comment_and_post :
     O(1) index lookup ([posts_by_turn_ref]); [None] on miss.  No meta_json scan
     and no time-window heuristic. *)
 val find_post_by_turn_ref : store -> turn_ref:string -> post option
-
-(** Look up a post by its fusion run correlation id
-    ([origin.fusion_run_id]).  Exact O(1) index lookup ([posts_by_run_id]);
-    [None] on miss.  [run_id] is distinct from [turn_ref]. *)
-val find_post_by_run_id : store -> run_id:string -> post option
 
 val observe_post_and_comments
   : store
@@ -500,13 +441,9 @@ val add_comment_with_audience
 (** Validate and freeze comment routing before the Board mutation, returning
     the same audience with the committed comment. *)
 
-val comment_intake : store -> post -> comment_intake
-(** Whether [post] takes another comment: the closed state of the row the
-    caller read, then the comment cap as the write boundary counts it (live
-    comments, expired rows excluded). A projection of the write's own checks;
-    the write decides again when a comment arrives. Source unreadability is
-    not folded in: the write reports that itself. Takes the state lock when
-    the post is open. *)
+val comment_intake : post -> comment_intake
+(** Whether [post] takes another comment, from the closed state of the row the
+    caller read. The write decides again when a comment arrives. *)
 
 val observe_comments : store -> post_id:string -> (comments_observation, board_read_error) Result.t
 (** Display rows with their completeness captured in the same persistence then

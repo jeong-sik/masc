@@ -30,12 +30,13 @@ let runtime_config =
   {|[providers.local]
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:1/v1"
-[models.sample]
-api-name = "sample"
-max-context = 1024
-[local.sample]
 [runtime]
-default = "local.sample"
+default = "main"
+[runtime.orders.main]
+steps = [{ service = "local", model = "sample" }]
+[runtime.services.local.models.sample]
+max-context = 1024
+tools-support = false
 |}
 
 let row (reader : Runtime_schema.media_reader_decl) =
@@ -92,7 +93,6 @@ let with_fixture use =
     | Error detail -> failf "fixture catalog: %s" detail in
   Llm_provider.Catalog_snapshot.publish
     (Masc_test_deps.admit_catalogs ~models:(Some models) ~providers:None);
-  Masc_test_deps.with_process_env Runtime.agent_core_model_catalog_env_var_name None @@ fun () ->
   Masc_test_deps.with_workspace base @@ fun () ->
   let a, b = fixture_declarations base in
   use path a b

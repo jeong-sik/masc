@@ -13,7 +13,6 @@ let valid_surfaces =
   ; "registry"
   ; "board"
   ; "schedule"
-  ; "fusion"
   ; "command"
   ; "connectors"
   ; "workspace"
@@ -63,7 +62,6 @@ let valid_sections =
       ; "repositories"
       ; "notify"
       ; "prompts"
-      ; "fusion"
       ; "logs"
       ; "display"
       ] )

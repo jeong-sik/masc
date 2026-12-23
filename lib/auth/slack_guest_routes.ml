@@ -9,45 +9,66 @@ module Gs = Authz_slack_guest_state
 
 let ( let* ) = Result.bind
 
-type reach =
-  | Reached of
-      { team_id : Slack_team_id.t
-      ; channels : (Slack_channel_id.t * string) list
-      }
-  | Not_reached
-  | Unreadable
+type path_refusal =
+  | Not_the_granter
+  | Patches_refused
+  | Patch_not_saved
+
+type refused_file =
+  { patch : string
+  ; reason : string
+  }
+
+type path_state =
+  | Path_open
+  | Path_not_wired
+  | Path_off of { patch_id : string }
+  | Path_writer_filtered of { patch_id : string }
+  | Path_not_vouched of { patch_id : string }
+  | Path_unreadable of refused_file list
+
+type guest =
+  { keeper_name : string
+  ; grant_id : Slack_guest_grant_id.t
+  ; sender_team_id : string
+  ; user_id : string
+  }
 
 type t =
   { login : Login_routes.t
   ; may_change : Authz_state.t -> Authz_browser_session.signed_in -> Engine_name.t -> bool
+  ; installation : Engine_name.t -> Oidc_login_transaction.Slack_link.installation option
   ; codes : Slack_guest_codes.store
-  ; reach : Engine_name.t -> reach
+  ; open_path : author:User_id.t -> Engine_name.t -> (unit, path_refusal) result
+  ; path_state : Engine_name.t -> path_state
+  ; guest_name : guest -> string option
   }
 
 let path = "/api/v1/auth/keepers/slack-guests"
 let entry_prefix = path ^ "/"
 let code_path = "/api/v1/auth/keepers/slack-guest-codes"
+let code_entry_prefix = code_path ^ "/"
 let keeper_member = "keeper"
-let kind_member = "kind"
 let team_member = "team_id"
 let slack_user_member = "slack_user_id"
-let channel_member = "channel_id"
 let grant_id_member = "grant_id"
 let revocation_pending_member = "revocation_pending"
 let code_member = "code"
 let expires_at_ms_member = "expires_at_ms"
-let person_kind = "person"
-let channel_kind = "channel"
 let grants_member = "grants"
-let reach_member = "reach"
+let invitations_member = "invitations"
+let invitation_id_member = "invitation_id"
+let issued_at_member = "issued_at_ms"
 let state_member = "state"
-let channels_member = "channels"
-let name_member = "name"
+let former_guests_member = "former_guests"
+let former_guest_count_member = "former_guest_count"
+let guest_path_member = "guest_path"
+let error_member = "error"
 
 (* ---- answers ---- *)
 
 let no_store = "cache-control", "no-store"
-let refused status text = R.json status [ "error", `String text ]
+let refused status text = R.json status [ error_member, `String text ]
 
 let not_allowed engine_name =
   "this person may not change the Keeper " ^ Engine_name.to_string engine_name
@@ -154,6 +175,37 @@ let failed error =
   refused status text
 ;;
 
+(* The named grant is gone by then, so a request that names it again finds
+   nothing: the code sends the owner to the list for the ones that stay. *)
+let older_grants_left error =
+  let status, text = error_answer error in
+  R.json status
+    [ error_member, `String text; code_member, `String "slack_guest_older_grants_left" ]
+;;
+
+let path_refusal_to_string = function
+  | Not_the_granter -> "the person may not let guests in to this Keeper"
+  | Patches_refused ->
+    "no patch wires the Keeper's guest path, and a patch that was refused may hold it"
+  | Patch_not_saved ->
+    "the patch that opens the Keeper to its guests was not saved; the server log says why"
+;;
+
+let issue_refused status ~code text =
+  R.json status [ error_member, `String text; code_member, `String code ]
+;;
+
+let path_refused engine_name refusal =
+  match refusal with
+  | Not_the_granter -> refused R.Forbidden_403 (not_allowed engine_name)
+  | Patches_refused ->
+    issue_refused R.Conflict_409 ~code:"guest_path_patches_refused"
+      (path_refusal_to_string refusal)
+  | Patch_not_saved ->
+    issue_refused R.Internal_error_500 ~code:"guest_path_patch_not_saved"
+      (path_refusal_to_string refusal)
+;;
+
 (* ---- reading a request ---- *)
 
 let engine_name_of text =
@@ -165,54 +217,6 @@ let engine_name_of text =
 let keeper_of_query = function
   | [ (name, keeper) ] when String.equal name keeper_member -> engine_name_of keeper
   | _ -> Error "the query is not ?keeper=<engine name>"
-;;
-
-let grant_shape =
-  {|the body is not {"keeper": "...", "kind": "person", "team_id": "...", "slack_user_id": "..."} or {"keeper": "...", "kind": "channel", "team_id": "...", "channel_id": "..."} with these members in this order|}
-;;
-
-(* The kind and the name of the last member agree: a person is named by a
-   Slack user id, and a channel by a channel id. *)
-let subject_of ~kind ~team_id (last, text) =
-  if String.equal kind person_kind && String.equal last slack_user_member
-  then
-    Result.map
-      (fun slack_user_id -> E.Person { team_id; slack_user_id })
-      (Result.map_error
-         (fun error -> "the Slack user id is refused: " ^ Authz_id.error_to_string error)
-         (Slack_user_id.of_string text))
-  else if String.equal kind channel_kind && String.equal last channel_member
-  then
-    Result.map
-      (fun channel_id -> E.Channel { team_id; channel_id })
-      (Result.map_error
-         (fun error -> "the Slack channel id is refused: " ^ Authz_id.error_to_string error)
-         (Slack_channel_id.of_string text))
-  else Error grant_shape
-;;
-
-let grant_request body =
-  match Yojson.Safe.from_string body with
-  | exception Yojson.Json_error (_ : string) -> Error "the body is not JSON"
-  | `Assoc
-      [ (keeper_name, `String keeper)
-      ; (kind_name, `String kind)
-      ; (team_name, `String team)
-      ; (last, `String subject)
-      ]
-    when String.equal keeper_name keeper_member
-         && String.equal kind_name kind_member
-         && String.equal team_name team_member ->
-    let* engine_name = engine_name_of keeper in
-    let* team_id =
-      Result.map_error
-        (fun error -> "the Slack team id is refused: " ^ Authz_id.error_to_string error)
-        (Slack_team_id.of_string team)
-    in
-    let* subject = subject_of ~kind ~team_id (last, subject) in
-    Ok (engine_name, subject)
-  | `Assoc _ | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
-    Error grant_shape
 ;;
 
 let code_shape = {|the body is not {"keeper": "..."}|}
@@ -243,56 +247,134 @@ let acting_on t request ~parse =
   else Error (refused R.Forbidden_403 (not_allowed engine_name))
 ;;
 
-(* ---- the list ---- *)
+type ownership =
+  | Unregistered
+  | Another
+  | Suspended
+  | Owner of Authz_slack_link_state.binding * Authz_slack_link_state.link
 
-(* A grant whose revocation was given up is still live, and its Keeper
-   still shows it: the owner sees that it is held and revokes it again,
-   which closes the block (design 8.3). *)
-let listed state (grant_id, { Gs.engine_name = _; subject }) =
-  let id = grant_id_member, `String (Slack_guest_grant_id.to_string grant_id) in
-  let pending =
-    ( revocation_pending_member
-    , `Bool
-        (match S.revocation state (Authz_records.Subject.Slack_guest_grant grant_id) with
-         | Authz_records.Revocation_state.Pending -> true
-         | Authz_records.Revocation_state.Not_pending -> false) )
-  in
-  match subject with
-  | E.Person { team_id; slack_user_id } ->
-    `Assoc
-      [ id
-      ; kind_member, `String person_kind
-      ; team_member, `String (Slack_team_id.to_string team_id)
-      ; slack_user_member, `String (Slack_user_id.to_string slack_user_id)
-      ; pending
-      ]
-  | E.Channel { team_id; channel_id } ->
-    `Assoc
-      [ id
-      ; kind_member, `String channel_kind
-      ; team_member, `String (Slack_team_id.to_string team_id)
-      ; channel_member, `String (Slack_channel_id.to_string channel_id)
-      ; pending
-      ]
+let ownership state user engine =
+  match Authz_slack_link_state.registration state.S.slack_links engine with
+  | None -> Unregistered
+  | Some (_, link) when not (User_id.equal link.owner user) -> Another
+  | Some _ ->
+    (match S.slack_owner state engine with
+     | None -> Suspended
+     | Some (binding, link) -> Owner (binding, link))
 ;;
 
-let reach_json = function
-  | Reached { team_id; channels } ->
-    `Assoc
-      [ state_member, `String "reached"
-      ; team_member, `String (Slack_team_id.to_string team_id)
-      ; ( channels_member
-        , `List
-            (List.map
-               (fun (channel_id, name) ->
-                  `Assoc
-                    [ channel_member, `String (Slack_channel_id.to_string channel_id)
-                    ; name_member, `String name
-                    ])
-               channels) )
-      ]
-  | Not_reached -> `Assoc [ state_member, `String "not_reached" ]
-  | Unreadable -> `Assoc [ state_member, `String "unreadable" ]
+type connection = Connected | Disconnected | App_changed | Workspace_changed
+
+let connection t engine binding (link : Authz_slack_link_state.link) =
+  match t.installation engine with
+  | None -> Disconnected
+  | Some app when not (Slack_team_id.equal app.team_id link.team_id) -> Workspace_changed
+  | Some app ->
+    if Authz_slack_link_state.matches_installation (binding, link)
+         ~app_id:app.app_id ~team_id:(Slack_team_id.to_string app.team_id)
+    then Connected
+    else App_changed
+;;
+
+let connection_name = function
+  | Connected -> "active"
+  | Disconnected -> "disconnected"
+  | App_changed -> "app_changed"
+  | Workspace_changed -> "workspace_changed"
+;;
+
+let listed t state id status (grant_id, { Gs.engine_name; subject }) =
+  match subject with
+  | E.By_code { team_id; slack_user_id; owner_link } when Authz_record.Hash.equal owner_link id ->
+    let pending =
+      match S.revocation state (Authz_records.Subject.Slack_guest_grant grant_id) with
+      | Authz_records.Revocation_state.Pending -> true
+      | Authz_records.Revocation_state.Not_pending -> false
+    in
+    let guest =
+      { keeper_name = Engine_name.to_string engine_name; grant_id
+      ; sender_team_id = Slack_team_id.to_string team_id
+      ; user_id = Slack_user_id.to_string slack_user_id }
+    in
+    let name =
+      match status with
+      | Connected -> t.guest_name guest
+      | Disconnected | App_changed | Workspace_changed -> None
+    in
+    Some (`Assoc
+      ([ grant_id_member, `String (Slack_guest_grant_id.to_string grant_id)
+       ; team_member, `String guest.sender_team_id
+       ; slack_user_member, `String guest.user_id ]
+       @ (match name with Some name -> [ "display_name", `String name ] | None -> [])
+       @ [ revocation_pending_member, `Bool pending ]))
+  | E.By_code _ | E.Person _ | E.Channel _ -> None
+;;
+
+let same_account (team_id, slack_user_id) (other_team, other_user) =
+  Slack_team_id.equal team_id other_team && Slack_user_id.equal slack_user_id other_user
+;;
+
+(* People let in before the current registration: by a direct grant, or by a
+   code of an earlier registration. Neither admits anyone now. An account is
+   listed once, and not at all once it holds an invitation of [current]. *)
+let former_guests state engine ~current =
+  let invited, former =
+    List.fold_left
+      (fun (invited, former) (grant_id, { Gs.engine_name = (_ : Engine_name.t); subject }) ->
+        match subject with
+        | E.By_code { team_id; slack_user_id; owner_link }
+          when Option.equal Authz_record.Hash.equal (Some owner_link) current ->
+          (team_id, slack_user_id) :: invited, former
+        | E.By_code { team_id; slack_user_id; owner_link = (_ : Authz_record.Hash.t) }
+        | E.Person { team_id; slack_user_id } ->
+          let account = team_id, slack_user_id in
+          if List.exists (fun (_, seen) -> same_account account seen) former
+          then invited, former
+          else invited, (grant_id, account) :: former
+        | E.Channel _ -> invited, former)
+      ([], [])
+      (S.slack_guests_of state engine)
+  in
+  List.rev former
+  |> List.filter (fun (_, account) -> not (List.exists (same_account account) invited))
+;;
+
+let former_guest_fields (grant_id, (team_id, slack_user_id)) =
+  `Assoc
+    [ grant_id_member, `String (Slack_guest_grant_id.to_string grant_id)
+    ; team_member, `String (Slack_team_id.to_string team_id)
+    ; slack_user_member, `String (Slack_user_id.to_string slack_user_id)
+    ]
+;;
+
+let path_state_fields state =
+  let named name patch_id = [ state_member, `String name; "patch_id", `String patch_id ] in
+  `Assoc
+    (match state with
+     | Path_open -> [ state_member, `String "open" ]
+     | Path_not_wired -> [ state_member, `String "not_wired" ]
+     | Path_off { patch_id } -> named "off" patch_id
+     | Path_writer_filtered { patch_id } -> named "writer_filtered" patch_id
+     | Path_not_vouched { patch_id } -> named "not_vouched" patch_id
+     | Path_unreadable files ->
+       [ state_member, `String "unreadable"
+       ; ( "files"
+         , `List
+             (List.map
+                (fun { patch; reason } ->
+                  `Assoc [ "patch", `String patch; "reason", `String reason ])
+                files) )
+       ])
+;;
+
+(* The code itself exists on the issue response only. This same projection
+   is enough for the owner to close the invitation from another device. *)
+let invitation_fields ({ id; issued_at } : Slack_guest_codes.invitation) =
+  let issued_ms = R.ms_of issued_at in
+  let lifetime_ms = Float.to_int (Ptime.Span.to_float_s Slack_guest_codes.lifetime *. 1000.) in
+  [ invitation_id_member, `String (Slack_guest_codes.Invitation_id.to_string id)
+  ; issued_at_member, `Int issued_ms
+  ; expires_at_ms_member, `Int (issued_ms + lifetime_ms) ]
 ;;
 
 let list t request ~query =
@@ -301,31 +383,41 @@ let list t request ~query =
       Result.map (fun engine_name -> engine_name, ()) (keeper_of_query query))
   with
   | Error answer -> answer
-  | Ok ((_ : Bs.signed_in), state, engine_name, ()) ->
-    R.json
-      R.Ok_200
-      [ grants_member, `List (List.map (listed state) (S.slack_guests_of state engine_name))
-      ; reach_member, reach_json (t.reach engine_name)
-      ]
+  | Ok (session, state, engine, ()) ->
+    let former current = former_guests state engine ~current in
+    (* Only the count: no Slack ID goes to a manager who is not the owner. *)
+    let counted guests = [ former_guest_count_member, `Int (List.length guests) ] in
+    let inactive name more = `Assoc [ state_member, `String name ], [], [], more in
+    let owner, grants, invitations, more =
+      match ownership state session.Bs.user_id engine with
+      | Unregistered -> inactive "unregistered" (counted (former None))
+      | Another -> inactive "another" []
+      | Suspended -> inactive "suspended" (counted (former None))
+      | Owner (binding, link) ->
+        let id = binding.owner_link in
+        let status = connection t engine binding link in
+        let former = former (Some id) in
+        ( `Assoc [ state_member, `String (connection_name status)
+                 ; team_member, `String (Slack_team_id.to_string link.team_id)
+                 ; slack_user_member, `String (Slack_user_id.to_string link.slack_user_id) ]
+        , List.filter_map (listed t state id status) (S.slack_guests_of state engine)
+        , Slack_guest_codes.pending t.codes ~now:(t.login.R.now ()) ~owner_link:id
+            ~author:session.Bs.user_id ~engine_name:engine
+          |> List.map (fun invitation -> `Assoc (invitation_fields invitation))
+        , counted former
+          @ [ former_guests_member, `List (List.map former_guest_fields former)
+            ; guest_path_member, path_state_fields (t.path_state engine) ] )
+    in
+    R.json R.Ok_200
+      ([ "owner", owner; grants_member, `List grants; invitations_member, `List invitations ]
+       @ more)
 ;;
 
-(* ---- the grant ---- *)
-
-let grant t request ~body =
-  match acting_on t request ~parse:(fun () -> grant_request body) with
-  | Error answer -> answer
-  | Ok ({ Bs.user_id; session_id = _; expires_at_ms = _ }, (_ : S.t), engine_name, subject) ->
-    (match
-       Authz_slack_guest.grant
-         t.login.R.zone
-         ~author:user_id
-         ~engine_name
-         ~subject
-         ~draw:t.login.R.draw
-     with
-     | Ok grant_id ->
-       R.json R.Ok_200 [ grant_id_member, `String (Slack_guest_grant_id.to_string grant_id) ]
-     | Error error -> failed error)
+let as_owner t request ~parse =
+  let* session, state, engine, named = acting_on t request ~parse in
+  match ownership state session.Bs.user_id engine with
+  | Owner (binding, _) -> Ok (session.Bs.user_id, binding.owner_link, state, engine, named)
+  | Unregistered | Suspended | Another -> Error (refused R.Forbidden_403 (not_allowed engine))
 ;;
 
 (* ---- a guest code ---- *)
@@ -334,35 +426,105 @@ let grant t request ~body =
    the session may change it: no request takes a code in another person's
    name, or for a Keeper its person may not change. *)
 let code t request ~body =
-  match acting_on t request ~parse:(fun () -> code_request body) with
-  | Error answer -> answer
-  | Ok ({ Bs.user_id; session_id = _; expires_at_ms = _ }, (_ : S.t), engine_name, ()) ->
-    let now = t.login.R.now () in
-    let guest_code = Slack_guest_codes.issue t.codes ~now ~author:user_id ~engine_name in
-    let expires_at_ms =
-      R.ms_of now + Float.to_int (Ptime.Span.to_float_s Slack_guest_codes.lifetime *. 1000.)
+  let changed () =
+    issue_refused R.Service_unavailable_503 ~code:"slack_owner_installation_changed"
+      "이 Keeper의 Slack 앱 연결과 주인 인증을 확인한 뒤 코드를 다시 발급해 주세요."
+  in
+  let authorize () =
+    let* session, state, engine, () = acting_on t request ~parse:(fun () -> code_request body) in
+    match ownership state session.Bs.user_id engine with
+    | Owner (binding, link) ->
+      (match connection t engine binding link with
+       | Connected -> Ok (session.Bs.user_id, binding.owner_link, engine)
+       | Disconnected | App_changed | Workspace_changed -> Error (changed ()))
+    | Unregistered | Suspended | Another -> Error (refused R.Forbidden_403 (not_allowed engine))
+  in
+  let issue () =
+    let* author, owner_link, engine_name = authorize () in
+    let* () =
+      t.open_path ~author engine_name |> Result.map_error (path_refused engine_name)
     in
-    R.json R.Ok_200 [ code_member, `String guest_code; expires_at_ms_member, `Int expires_at_ms ]
+    (* Opening the path may wait for storage. An intervening re-registration
+       must neither revive this request nor issue it under the new owner. *)
+    let* user, live, keeper = authorize () in
+    if not (User_id.equal author user && Engine_name.equal keeper engine_name
+            && Authz_record.Hash.equal owner_link live)
+    then Error (changed ())
+    else
+      Slack_guest_codes.issue t.codes ~now:(t.login.R.now ()) ~owner_link ~author ~engine_name
+      |> Result.map_error (fun _ ->
+        issue_refused R.Internal_error_500 ~code:"guest_invitation_reference_failed"
+          "could not allocate a Slack invitation reference")
+  in
+  match issue () with
+  | Error answer -> answer
+  | Ok issued ->
+    R.json R.Ok_200 ((code_member, `String issued.code) :: invitation_fields issued.invitation)
+;;
+
+let withdraw t request ~invitation_id ~query =
+  let parse () =
+    let* engine_name = keeper_of_query query in
+    let* id = Slack_guest_codes.Invitation_id.of_string invitation_id
+      |> Result.map_error (fun _ -> "invalid Slack invitation reference") in
+    Ok (engine_name, id)
+  in
+  match as_owner t request ~parse with
+  | Error answer -> answer
+  | Ok (author, owner_link, _, engine_name, id) ->
+    if Slack_guest_codes.withdraw t.codes ~now:(t.login.R.now ()) ~author ~owner_link ~engine_name id
+    then { R.status = R.No_content_204; headers = [ no_store ]; body = "" }
+    else refused R.Not_found_404 "the Slack invitation is no longer available"
 ;;
 
 (* ---- the revocation ---- *)
+
+(* The other live grants of the account a grant names. Left behind, one would
+   list the person as someone to invite again right after the owner removed
+   them. *)
+let other_grants_of_account state engine_name grant_id account =
+  List.filter_map
+    (fun (other, { Gs.engine_name = (_ : Engine_name.t); subject }) ->
+      match subject with
+      | E.By_code { team_id; slack_user_id; owner_link = (_ : Authz_record.Hash.t) }
+      | E.Person { team_id; slack_user_id }
+        when same_account account (team_id, slack_user_id)
+             && not (Slack_guest_grant_id.equal other grant_id) -> Some other
+      | E.By_code _ | E.Person _ | E.Channel _ -> None)
+    (S.slack_guests_of state engine_name)
+;;
 
 (* A grant of another Keeper is answered as one that is not there, so a
    person who may change one Keeper learns nothing of the grants of
    another. *)
 let revoke t request ~grant_id ~query =
   match
-    acting_on t request ~parse:(fun () ->
+    as_owner t request ~parse:(fun () ->
       let* engine_name = keeper_of_query query in
       let* grant_id = grant_id_of grant_id in
       Ok (engine_name, grant_id))
   with
   | Error answer -> answer
-  | Ok ({ Bs.user_id; session_id = _; expires_at_ms = _ }, state, engine_name, grant_id) ->
+  | Ok (user_id, (_ : Authz_record.Hash.t), state, engine_name, grant_id) ->
     (match Gs.find state.S.slack_guests grant_id with
-     | Some { Gs.engine_name = granted_to; subject = _ } when Engine_name.equal granted_to engine_name ->
-       (match Authz_slack_guest.revoke t.login.R.zone ~author:user_id grant_id with
-        | Ok () -> { R.status = R.No_content_204; headers = [ no_store ]; body = "" }
-        | Error error -> failed error)
-     | Some (_ : Gs.grant) | None -> refused R.Not_found_404 (no_such_grant engine_name grant_id))
+     (* A grant of an earlier registration admits nobody, and the owner may
+        still take it off the list. *)
+     | Some { Gs.engine_name = granted_to; subject =
+                ( E.By_code { team_id; slack_user_id; owner_link = (_ : Authz_record.Hash.t) }
+                | E.Person { team_id; slack_user_id } ) }
+       when Engine_name.equal granted_to engine_name ->
+       let revoke = Authz_slack_guest.revoke t.login.R.zone ~author:user_id in
+       (* The named grant first: it may be the one that admits the person. *)
+       (match revoke grant_id with
+        | Error error -> failed error
+        | Ok () ->
+          (match
+             List.fold_left
+               (fun done_ id -> Result.bind done_ (fun () -> revoke id))
+               (Ok ())
+               (other_grants_of_account state engine_name grant_id (team_id, slack_user_id))
+           with
+           | Ok () -> { R.status = R.No_content_204; headers = [ no_store ]; body = "" }
+           | Error error -> older_grants_left error))
+     | Some { Gs.subject = E.By_code _ | E.Person _ | E.Channel _; _ } | None -> refused R.Not_found_404 (no_such_grant engine_name grant_id))
 ;;

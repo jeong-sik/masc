@@ -16,12 +16,11 @@ describe('presets at the wire boundary', () => {
     expect(decoded.unreadable).toEqual([{ name: 'broken', reason: 'manifest.json: invalid JSON' }])
   })
 
-  it('reads a preset with lane settings it did not record, removes or sets', () => {
+  it('reads a job with steps of its own and one that follows the default order', () => {
     const decoded = decodePresetShow(show('default'))
-    const [recorded, removed] = decoded.preset.lanes
-    expect(recorded?.max_output_tokens).toBe(4096)
-    expect(recorded && 'thinking' in recorded).toBe(false)
-    expect(removed?.thinking).toBeNull()
+    const [own, following] = decoded.preset.lanes
+    expect(own?.steps?.map(step => [step.model, step.effort])).toEqual([['claude-opus-5-6', 'high'], ['glm-5.3-flash', undefined]])
+    expect(following?.steps).toBeNull()
     expect(decoded.saved_settings).toEqual({ status: 'differs' })
   })
 
@@ -50,7 +49,7 @@ describe('presets at the wire boundary', () => {
       ...committedRuntime, commit: withoutRevision,
     }))).toThrow('report.runtime.commit')
     expect(() => decodePresetRestored(restored('default', {
-      ...committedRuntime, exact_output_registry: { status: 'unpublished', requires_restart: false },
+      ...committedRuntime, exact_output_registry: { status: 'unpublished', requires_restart: true, reason: null },
     }))).toThrow('report.runtime.exact_output_registry')
   })
 

@@ -240,7 +240,7 @@ describe('scoped delivery summaries and details', () => {
 })
 
 it('combines the remembered columns with occurrence time and resets the comparison viewport', async () => {
-  const saved = { compact: false, work: false, columns: 'service', scale: 'hour', webhooks: 'all', filters: {} }
+  const saved = { compact: false, columns: 'service', scale: 'hour', webhooks: 'all', filters: {} }
   window.localStorage.setItem('events', JSON.stringify(saved))
   const first = render(html`<${Feed} />`)
   expect((first.getByLabelText('열 나누기') as HTMLSelectElement).value).toBe('service')

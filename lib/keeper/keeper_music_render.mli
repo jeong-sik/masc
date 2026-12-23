@@ -1,13 +1,16 @@
 (** [keeper_music_render]: an alphaTex score made into files a Keeper can send.
 
     The host's [masc-alphatex] renders the notation to PNG, the score to a
-    Standard MIDI File, and the score to WAV audio with alphaTab's built-in
-    soundfont. Each file becomes the Keeper's ephemeral attachment, and the
-    result names them by [attachment_id]. *)
+    Standard MIDI File, and the score to WAV audio. FluidSynth plays the WAV
+    with the SoundFont that runtime.toml's [\[tui\] midi_soundfont] names;
+    without that setting alphaTab plays it with the small font it ships. The
+    result's [audio] says which, and names the notes the SoundFont has no
+    sample for, which are silent. Each file becomes the Keeper's ephemeral
+    attachment, and the result names them by [attachment_id]. *)
 
 type output =
   | Score  (** PNG of the whole score: staff and tab, as the score declares. *)
-  | Midi  (** Standard MIDI File, format 0. *)
+  | Midi  (** Standard MIDI File with a track for each part. *)
   | Audio  (** WAV, 44.1 kHz stereo 16-bit. *)
 
 val all_outputs : output list
@@ -41,7 +44,8 @@ val handle :
 (** Render [args] and store each output as [keeper_name]'s ephemeral
     attachment. Every requested output is stored, or the call fails:
     - bad arguments are [Policy_rejection];
-    - [masc-alphatex] absent from [PATH] is [Dependency_unavailable];
+    - [masc-alphatex] absent from [PATH] is [Dependency_unavailable], and so
+      is a configured SoundFont this host cannot play;
     - alphaTex that does not parse is [Policy_rejection], with alphaTab's
       diagnostics;
     - files the attachment store could not keep are [Policy_rejection]: a WAV
@@ -52,10 +56,11 @@ val handle :
 module For_testing : sig
   val run :
     executable:string ->
+    soundfont:string option ->
     base_path:string ->
     keeper_name:string ->
     request ->
     Keeper_tool_execution.t
-  (** {!handle} after its arguments are read and [masc-alphatex] is found,
-      with [executable] in its place. *)
+  (** {!handle} after its arguments are read, [masc-alphatex] is found and
+      runtime.toml is read, with [executable] and [soundfont] in their place. *)
 end

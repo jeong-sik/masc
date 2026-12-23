@@ -1,24 +1,29 @@
 """One masc-radio-recording process, asked one JSON line at a time.
 
-Built on addons/radio/stdio_decider.StdioLineProcess (shared with
-clock_decider.py): one lifecycle task owns spawning, greeting verification, and
-retirement of the child process, and one asyncio.Lock serializes NDJSON
-exchanges on stdin/stdout. Missing/non-runnable binaries or mismatched
-greetings are refused permanently without retry loops.
+Built on addons/radio/stdio_decider.StdioLineProcess: one lifecycle task owns
+spawning, greeting verification, and retirement of the child process, and one
+asyncio.Lock serializes NDJSON exchanges on stdin/stdout. Missing/non-runnable
+binaries or mismatched greetings are refused permanently without retry loops.
 """
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 from enum import StrEnum
 import json
 import logging
+from typing import TypeVar
 
 from stdio_decider import ExchangeFailure, StdioLineProcess
 
 LOG = logging.getLogger("radio.recording")
+AnswerT = TypeVar("AnswerT")
 
 REFERENCE_KEYS: tuple[str, ...] = ("source", "artist", "title", "channel", "duration_s", "isrc")
-CANDIDATE_KEYS: tuple[str, ...] = ("id", "artist", "title", "duration_s", "isrc", "playable")
+CANDIDATE_KEYS: tuple[str, ...] = (
+    "id", "artist", "title", "raw_title", "channel", "duration_s", "isrc", "playable",
+)
+UPLOAD_KEYS: tuple[str, ...] = ("title", "uploader")
 _PLAN_KEYS: frozenset[str] = frozenset({
     "effective_artist", "effective_title", "channel_alias", "swapped_credit", "queries", "us_bridge_query",
 })
@@ -30,6 +35,8 @@ _MATCH_KEYS: frozenset[str] = frozenset({
 class Op(StrEnum):
     PLAN = "plan"
     SELECT = "select"
+    PAIR = "pair"
+    SPLIT = "split"
 
 
 class Source(StrEnum):
@@ -39,17 +46,6 @@ class Source(StrEnum):
     SOUNDCLOUD = "soundcloud"
     LOCAL = "local"
     VAULT = "vault"
-
-
-class Edition(StrEnum):
-    LIVE = "live"
-    UNPLUGGED = "unplugged"
-    COVER = "cover"
-    KARAOKE = "karaoke"
-    REMIX = "remix"
-    ACOUSTIC = "acoustic"
-    INSTRUMENTAL = "instrumental"
-    TEMPO_SHIFTED = "tempo_shifted"
 
 
 class Tier(StrEnum):
@@ -87,6 +83,14 @@ class Rejection(StrEnum):
     TITLE_MISMATCH = "title_mismatch"
 
 
+class Pair(StrEnum):
+    """Which of two services' recordings stay for one track."""
+
+    BOTH = "both"
+    FIRST = "first"
+    SECOND = "second"
+
+
 _TIER_VALUES = frozenset(m.value for m in Tier)
 _ARTIST_EVIDENCE_VALUES = frozenset(m.value for m in ArtistEvidence)
 _TITLE_EVIDENCE_VALUES = frozenset(m.value for m in TitleEvidence)
@@ -98,12 +102,13 @@ def names() -> dict[str, list[str]]:
         "op": [m.value for m in Op],
         "reference": list(REFERENCE_KEYS),
         "candidate": list(CANDIDATE_KEYS),
+        "upload": list(UPLOAD_KEYS),
         "source": [m.value for m in Source],
-        "edition": [m.value for m in Edition],
         "tier": [m.value for m in Tier],
         "artist_evidence": [m.value for m in ArtistEvidence],
         "title_evidence": [m.value for m in TitleEvidence],
         "rejection": [m.value for m in Rejection],
+        "pair": [m.value for m in Pair],
     }
 
 
@@ -244,6 +249,39 @@ def decode_select_response(line: str) -> dict | None:
     return {"winner": winner, "evaluations": evaluations}
 
 
+def decode_pair_response(line: str) -> Pair | None:
+    parsed = _parse_json_object(line)
+    if parsed is None:
+        return None
+    if set(parsed) == {"error"}:
+        LOG.warning("masc-radio-recording refused pair request.")
+        return None
+    if set(parsed) != {"pair"}:
+        return None
+    return next((choice for choice in Pair if choice.value == parsed["pair"]), None)
+
+
+def decode_split_response(line: str) -> list[tuple[str, str]] | None:
+    parsed = _parse_json_object(line)
+    if parsed is None:
+        return None
+    if set(parsed) == {"error"}:
+        LOG.warning("masc-radio-recording refused split request.")
+        return None
+    splits = parsed["splits"] if set(parsed) == {"splits"} else None
+    if not isinstance(splits, list):
+        return None
+    credits: list[tuple[str, str]] = []
+    for split in splits:
+        if not isinstance(split, dict) or set(split) != {"artist", "title"}:
+            return None
+        artist, title = split["artist"], split["title"]
+        if not (isinstance(artist, str) and isinstance(title, str)):
+            return None
+        credits.append((artist, title))
+    return credits
+
+
 def _reference_wire(reference: dict) -> dict[str, object]:
     return {
         "source": reference["source"],
@@ -260,6 +298,8 @@ def _candidate_wire(candidate: dict) -> dict[str, object]:
         "id": candidate["id"],
         "artist": candidate["artist"],
         "title": candidate["title"],
+        "raw_title": candidate.get("raw_title"),
+        "channel": candidate.get("channel"),
         "duration_s": candidate["duration_s"],
         "isrc": candidate.get("isrc"),
         "playable": bool(candidate["playable"]),
@@ -272,7 +312,7 @@ class RecordingDecider(StdioLineProcess[str]):
         program: str,
         *,
         greeting_timeout: float = 2.0,
-        call_timeout: float = 0.5,
+        call_timeout: float = 5.0,  # A busy computer can be late. Every caller waits seconds for the web too.
     ) -> None:
         super().__init__(
             program,
@@ -282,7 +322,6 @@ class RecordingDecider(StdioLineProcess[str]):
             same_names=same_names,
             not_runnable="not_runnable",
             other_names="other_names",
-            strict_utf8_greeting=True,
         )
         self.call_timeout = call_timeout
 
@@ -307,7 +346,25 @@ class RecordingDecider(StdioLineProcess[str]):
         }
         return await self._ask(payload, decode_select_response)
 
-    async def _ask(self, payload: dict[str, object], decode) -> dict | None:
+    async def pair(self, duration_s: int, first: dict, second: dict) -> Pair | None:
+        payload = {
+            "op": Op.PAIR.value,
+            "duration_s": duration_s,
+            "first": _candidate_wire(first),
+            "second": _candidate_wire(second),
+        }
+        return await self._ask(payload, decode_pair_response)
+
+    async def split(self, uploads: list[tuple[str, str]]) -> list[tuple[str, str]] | None:
+        """The artist and the song of each upload, which is given as its title and its uploader."""
+        payload = {
+            "op": Op.SPLIT.value,
+            "uploads": [{"title": title, "uploader": uploader} for title, uploader in uploads],
+        }
+        credits = await self._ask(payload, decode_split_response)
+        return credits if credits is not None and len(credits) == len(uploads) else None
+
+    async def _ask(self, payload: dict[str, object], decode: Callable[[str], AnswerT | None]) -> AnswerT | None:
         if self._closed or self._refused is not None:
             return None
         try:
@@ -323,7 +380,7 @@ class RecordingDecider(StdioLineProcess[str]):
         )
         budget = self.call_timeout + (self.greeting_timeout if needs_start else 0.0)
         deadline = loop.time() + budget
-        reply = await self.request_until(wire_line, deadline, wait_for_start=True)
+        reply = await self.request_until(wire_line, deadline)
         if isinstance(reply, ExchangeFailure):
             return None
         try:

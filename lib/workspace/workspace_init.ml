@@ -14,6 +14,7 @@ type initialization_error =
   | Backlog_seed_committed_with_mirror_error of string
   | Backlog_seed_lease_refused of Workspace_utils_ops.lease_commit_refusal
   | State_seed_failed of string
+  | State_repair_failed of string
   | State_seed_lease_refused of Workspace_utils_ops.lease_commit_refusal
   | Mirror_unverified of { path : string; detail : string }
 
@@ -31,6 +32,7 @@ let initialization_error_to_string = function
       "backlog seed committed but its local mirror failed: " ^ detail
   | Backlog_seed_lease_refused refusal ->
       "backlog seed refused: " ^ lease_commit_refusal_to_string refusal
+  | State_repair_failed detail -> "workspace state repair failed: " ^ detail
   | State_seed_failed detail -> "workspace state seed did not commit: " ^ detail
   | State_seed_lease_refused refusal ->
       "workspace state seed refused: " ^ lease_commit_refusal_to_string refusal
@@ -42,17 +44,7 @@ let () =
     | Initialization_failed error -> Some (initialization_error_to_string error)
     | _ -> None)
 
-type document_presence = Present | Absent | Unavailable of string
-
-(* [Sys.file_exists] follows symlinks and collapses some errors into false.
-   An existing dangling link or an inaccessible path is not a fresh store. *)
-let local_presence path =
-  match Unix.lstat path with
-  | _ -> Present
-  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Absent
-  | exception Unix.Unix_error (error, operation, argument) ->
-      Unavailable
-        (Printf.sprintf "%s(%s): %s" operation argument (Unix.error_message error))
+open Workspace_document_presence
 
 let document_presence config path =
   match local_presence path with
@@ -205,15 +197,16 @@ let seed_state_if_missing config =
   with_file_lock config path (fun () ->
     match
       commit_under_held_lease config path (fun () ->
-        invalidate_initialized_cache ();
         if is_initialized config then `Existing
         else if require_known_presence path (document_presence config path) then
           raise
             (Initialization_failed (State_present_without_backend_initialization path))
         else
           match
-            write_json_commit_result config path
-              (workspace_state_to_yojson (Workspace_bootstrap.default_workspace_state config))
+            (try
+               write_json_commit_result config path
+                 (workspace_state_to_yojson (Workspace_bootstrap.default_workspace_state config))
+             with Sys_error detail -> Error detail)
           with
           | Error detail -> raise (Initialization_failed (State_seed_failed detail))
           | Ok { mirror_error } ->
@@ -231,7 +224,6 @@ let traces_dirname = "traces"
     initialized, the server's boot path, it raises a message counter that
     fell behind the filed messages. *)
 let init config ~agent_name =
-  invalidate_initialized_cache ();
   refuse_cold_memory_over_local_documents config;
   List.iter
     mkdir_p
@@ -254,10 +246,11 @@ let init config ~agent_name =
   match state with
   | `Existing ->
     verify_local_mirror config ~lock_path:(state_path config) (state_path config);
-    Workspace_bootstrap.reconcile_message_seq config (state_path config);
+    (match Workspace_bootstrap.reconcile_message_seq config (state_path config) with
+     | () -> ()
+     | exception Sys_error detail -> raise (Initialization_failed (State_repair_failed detail)));
     "MASC already initialized."
   | `Seeded mirror_error ->
-    invalidate_initialized_cache ();
     let result =
       match mirror_error with
       | None -> "MASC workspace created!"
@@ -277,6 +270,5 @@ let reset config =
   then "MASC not initialized. Nothing to reset."
   else (
     Fs_compat.remove_tree (masc_dir config);
-    invalidate_initialized_cache ();
     Printf.sprintf "MASC workspace reset! (.masc/ deleted at %s)" config.base_path)
 ;;

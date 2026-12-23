@@ -50,7 +50,7 @@ class Racing(Frames):
     page, as when the worker's thread refreshes between the two."""
 
     def __init__(self, state: Path, reader: str, replace: Callable[[], None]):
-        super().__init__(state, reader)
+        super().__init__(Campaigns(state), reader)
         self.replace: Callable[[], None] | None = replace
 
     def page(self, after: int, limit: int) -> Page | Unreadable:
@@ -76,7 +76,7 @@ class Served(unittest.TestCase):
         self.flow.write(opened)
         assert self.flow.deliver(str(self.flow.listing()[0]["request_id"]), answered(OPENING), 2.0)
         self.declare("trpg-brin", 3.0)
-        self.frames = Frames(self.state, "w")
+        self.frames = Frames(Campaigns(self.state), "w")
         self.frames.refresh()
         self.watch = Watch(self.frames, 0, lambda: 100.0)
         self.watch.start()
@@ -280,7 +280,7 @@ class Served(unittest.TestCase):
         self.assertEqual((status, ended["edition"]), (200, "w.c1"))
         # A worker started again over the broken log has seen no campaign end: it says why, not
         # that campaign 1 is missing.
-        again = Frames(self.state, "w2")
+        again = Frames(Campaigns(self.state), "w2")
         again.refresh()
         for campaign in (1, 2, 3):
             with self.subTest(campaign=campaign):
@@ -555,7 +555,7 @@ class Served(unittest.TestCase):
 class Port(unittest.TestCase):
     def test_a_port_in_use_is_said_in_the_row_and_taken_once_it_is_free(self):
         with tempfile.TemporaryDirectory() as state:
-            frames = Frames(Path(state), "p")
+            frames = Frames(Campaigns(Path(state)), "p")
             frames.refresh()
             holder = socket.socket()
             holder.bind(("127.0.0.1", 0))

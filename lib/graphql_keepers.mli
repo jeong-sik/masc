@@ -11,16 +11,42 @@ type authorized =
   ; reads_keeper : (string -> bool) option
   ; authz_state : Authz_state.t option
   ; observer_instance_id : string
+  ; read_turn_census :
+      Workspace.config ->
+      (Server_keeper_waiting_inventory.turns_waiting_typed, string) result
+        (** The Keeper census with waiting summaries that [Query.keeperTurns]
+            and [Keeper.activeTurn] read:
+            {!Server_keeper_waiting_inventory.keeper_turns_by_name} outside
+            tests. *)
   }
 
-type 'ctx roster_page_typ
-(** The [KeeperRosterPage] type and the roster types under it. *)
+type keeper
+(** A [Keeper] Node: a Keeper's name and the roster row observed for it
+    (RFC every-entity-is-a-node §3.5). *)
 
-val make_roster_page_typ : unit -> 'ctx roster_page_typ
-(** Builds the roster types. The entity graph's [Schema.fix] calls it once
-    (RFC every-entity-is-a-node §3.1 point 3). It takes no [recurse] and no
-    Node accessors yet: layer 2 gives it both when Keeper becomes a Node and
-    its first edges need them. *)
+type 'ctx roster_page_typ
+(** The [KeeperRosterPage] type, the [Keeper] Node type and the roster types
+    under them. *)
+
+val make_roster_page_typ :
+  node_typ:('ctx, [ `Node ]) Gql_field_error.Schema.abstract_typ -> unit -> 'ctx roster_page_typ
+(** Builds the roster types and adds [Keeper] to [node_typ]. The entity
+    graph's [Schema.fix] calls it once (RFC every-entity-is-a-node §3.1
+    point 3). It takes no [recurse]: other types point at a Keeper, and no
+    field of a Keeper points back into the entity graph. *)
+
+val keeper_typ : 'ctx roster_page_typ -> ('ctx, keeper option) Gql_field_error.Schema.typ
+val keeper_as_node :
+  'ctx roster_page_typ -> keeper -> ('ctx, [ `Node ]) Gql_field_error.Schema.abstract_value
+
+type keeper_reader = Keeper_id.Keeper_name.t -> keeper Graphql_node_ref.loaded
+
+val keeper_reader : auth:authorized -> keeper_reader
+(** Lists the roster's names once, when it is called, and gives the reader of
+    the Keeper listed under a name: [Hidden] when the roster gives the name no
+    row, [Failed] when the Keeper census cannot be read. The reader reads each
+    name's row once, and its Keepers share one [activeTurn] census, as a page's
+    do. One request keeps one reader; it is not for two fibers at once. *)
 
 val make_fields :
   roster_page_typ:'ctx roster_page_typ ->
@@ -36,4 +62,9 @@ val make_fields :
       runtime failure, [extensions.code] is [KEEPER_ROSTER_UNAVAILABLE].
     - [Query.keeperTurns] exposes live Owner turn and waiting rows
       ([/api/v1/keepers/turns]) filtered through [reads_keeper]; it fails
-      closed when [reads_keeper] is [None] or the Keeper name census fails. *)
+      closed when [reads_keeper] is [None] or the Keeper name census fails.
+    - [Keeper.activeTurn] answers one Keeper's [KeeperTurnEntry]: the entry
+      [Query.keeperTurns] gives it when [reads_keeper] admits the Keeper,
+      [KeeperTurnRefused] when it does not, and a field error when
+      [reads_keeper] is [None] or the census fails. The census is read at
+      most once per page or {!keeper_reader}, only when [activeTurn] is selected. *)

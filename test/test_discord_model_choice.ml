@@ -97,37 +97,32 @@ let test_identity_and_walk () =
 let test_materialized_candidates () =
   let config assignment = Printf.sprintf {|
 [runtime]
-default = "host.red"
+default = "red"
 spare = "reserve"
 [runtime.assignments]
 luna = "%s"
-[runtime.lanes.writing]
-candidates = [ "host.red", "host.blue" ]
-[runtime.lanes.reserve]
-candidates = [ "host.green" ]
 [providers.host]
 display-name = "A private provider"
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:1"
-[models.red]
-api-name = "red"
+[runtime.orders.red]
+steps = [{ service = "host", model = "red" }]
+[runtime.orders.writing]
+steps = [
+  { service = "host", model = "red" },
+  { service = "host", model = "blue:31b" },
+]
+[runtime.orders.reserve]
+steps = [{ service = "host", model = "green" }]
+[runtime.services.host.models.red]
 max-context = 200000
 tools-support = true
-streaming = true
-[models.blue]
-api-name = "blue:31b"
+[runtime.services.host.models."blue:31b"]
 max-context = 200000
 tools-support = true
-streaming = true
-[models.green]
-api-name = "green"
+[runtime.services.host.models.green]
 max-context = 200000
 tools-support = true
-streaming = true
-[host.red]
-is-default = true
-[host.blue]
-[host.green]
 |} assignment in
   let saved = Runtime.For_testing.snapshot () in
   let path = Filename.temp_file "model-choice" ".toml" in
@@ -148,10 +143,10 @@ is-default = true
   let changed = Choice.apply ~keeper_name preferred assigned |> require in
   let walk = Runtime.lane_walk ~keeper_name ~spill:Operator_keeper_spill changed in
   check (list string) "same fallback set with the preferred head"
-    ["host.blue"; "host.red"; "host.green"] (Runtime_lane.walk_ids walk);
+    ["host.blue-31b"; "host.red"; "host.green"] (Runtime_lane.walk_ids walk);
   check bool "no persistent edit" true
     (Runtime.same_keeper_dispatch before (Runtime.keeper_dispatch_snapshot ~keeper_name));
-  load (config "host.red");
+  load (config "red");
   check bool "a queued preference cannot outlive reassignment" true
     (Result.is_error (Choice.apply ~keeper_name preferred assigned))
 ;;
@@ -271,11 +266,11 @@ let test_single_message () =
   confirmed ~question:"sky" ~choice:(Some "short") (send menu "13" "/선택 2")
 ;;
 
-let plain ~external_id =
-  let channel_id = "91" and user_id = "93" in
+let plain ?(user_id = "93") ?(reply_to_message_id = "11") ~external_id () =
+  let channel_id = "91" in
   let continuation_channel =
     Keeper_continuation_channel.discord ~guild_id:None ~channel_id ~parent_channel_id:None
-      ~thread_id:None ~reply_to_message_id:"11" ~user_id () |> require
+      ~thread_id:None ~reply_to_message_id ~user_id () |> require
   in
   Payload.source_to_json ~submitted_by:"discord-author" ~thread_id:"keeper:luna"
     ~continuation_channel
@@ -287,8 +282,30 @@ let plain ~external_id =
     ~user_row_origin:Keeper_chat_store.Needs_append |> require
 ;;
 
+let test_durable_snowflakes () =
+  let max_id = "18446744073709551615" and overflow = "18446744073709551616" in
+  let original id = plain ~reply_to_message_id:id ~external_id:id () in
+  let choice source question_message_id =
+    Payload.with_model_choice ~source { question_message_id; preferred = None }
+  in
+  let attachment source attachment_id =
+    Payload.with_connector_attachments ~source
+      [Payload.Discord_file { attachment_id; scope = Supported_file }]
+  in
+  let source = original "11" in
+  check bool "full-width question ID" true (Result.is_ok (choice source max_id));
+  check bool "overflowing question ID" true (Result.is_error (choice source overflow));
+  check bool "overflowing confirmation ID" true (Result.is_error (choice (original overflow) "10"));
+  check bool "overflowing speaker ID" true
+    (Result.is_error (choice (plain ~user_id:overflow ~external_id:"11" ()) "10"));
+  check bool "full-width original and attachment IDs" true
+    (Result.is_ok (attachment (original max_id) "9223372036854775808"));
+  check bool "overflowing attachment ID" true (Result.is_error (attachment source overflow));
+  check bool "overflowing original ID" true (Result.is_error (attachment (original overflow) "94"))
+;;
+
 let test_durable_message () =
-  let source = plain ~external_id:"11" in
+  let source = plain ~external_id:"11" () in
   let selection : Payload.discord_selection = { question_message_id = "10"; preferred = Some blue } in
   let selected = Payload.with_model_choice ~source selection |> require in
   let automatic = Payload.with_model_choice ~source { selection with preferred = None } |> require in
@@ -304,12 +321,12 @@ let test_durable_message () =
   check bool "plain messages carry no preference" true
     ((require (Payload.source_of_json source)).model_choice = None);
   check bool "different continuation" true
-    (Result.is_error (Payload.with_model_choice ~source:(plain ~external_id:"12") selection));
+    (Result.is_error (Payload.with_model_choice ~source:(plain ~external_id:"12" ()) selection));
   check bool "never load the confirmation as question context" true
     (Result.is_error (Payload.with_model_choice ~source { selection with question_message_id = "11" }));
   check bool "cannot override an earlier selection" true
     (Result.is_error (Payload.with_model_choice ~source:selected selection));
-  let photo = Payload.with_connector_attachments ~source [Discord_image {attachment_id="94"}] |> require in
+  let photo = Payload.with_connector_attachments ~source (Payload.discord_files [ "94" ]) |> require in
   check bool "image sources keep their existing version" true
     ((require (Payload.source_of_json photo)).model_choice = None);
   check bool "no attachment and model mix" true
@@ -347,5 +364,7 @@ let () =
       ; test_case "a concurrent cancellation wins at most once" `Quick test_competing_replies
       ; test_case "only numbered models in a single reply can be chosen" `Quick test_single_message
       ; test_case "replacement, binding changes and expiry" `Quick test_stale_menu ]
-    ; "queue", [test_case "round trip, strict IDs and batch ownership" `Quick test_durable_message] ]
+    ; "queue",
+      [ test_case "unsigned IDs for choices and attachments" `Quick test_durable_snowflakes
+      ; test_case "round trip, strict IDs and batch ownership" `Quick test_durable_message ] ]
 ;;

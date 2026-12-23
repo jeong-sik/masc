@@ -10,6 +10,7 @@ type drop_reason =
       }
   | Execution_unbuildable of string (* adapter's own reason *)
   | Passed_over
+  | Account_unread of Runtime_account_fault.unread
 
 let string_of_drop_reason = function
   | Binding_disabled -> "binding is disabled by runtime.toml"
@@ -18,6 +19,7 @@ let string_of_drop_reason = function
   | Model_not_declared id -> Printf.sprintf "model not found: %s" id
   | Execution_unbuildable reason -> reason
   | Passed_over -> "the step that asks for it cannot run"
+  | Account_unread why -> Runtime_account_fault.unread_to_string why
   | Catalog_provider_refused { provider_id; catalog_provider; refusal } ->
     Runtime_adapter.catalog_provider_refusal_text ~provider_id ~catalog_provider refusal
 ;;
@@ -80,7 +82,15 @@ type spare_lane_refusal =
   | Spare_names_exact_lane
   | Spare_names_runtime
 
-(* What a step asks for that its service cannot do. *)
+type unfit =
+  | Answer_form_unstated of string list
+  | Service_does_no_jobs
+  | Cannot_judge of string
+  | Reads_no_images
+  | Makes_no_images
+
+(* What a step asks for that its service cannot do, or what its place asks for
+   that the model cannot. *)
 type step_fault =
   | Unknown_service
   | Unknown_window
@@ -90,10 +100,14 @@ type step_fault =
       ; floor : int
       }
   | Request_refused of string
+  | Unfit of unfit
 
 type order_refusal =
   | Service_table_unknown of Runtime_service.t
-  | Job_unanswered of Runtime_schema.exact_output_lane_decl
+  | Job_unanswered of
+      { owner : Runtime_schema.exact_lane_owner
+      ; waiting : Runtime_service.t list
+      }
   | Step_refused of
       { place : Runtime_schema.step_place
       ; index : int
@@ -140,6 +154,8 @@ type load_failure =
   | Official_client_seats_disagree of Runtime_official_client_seats.disagreement list
   | Thinking_requests_inadmissible of thinking_request_refusal list
   | Exact_slot_body_deadlines_absent of exact_slot_body_deadline_gap list
+  | Accounts_unusable of (string * Runtime_account_fault.t) list
+  | Names_differ_only_in_case of Runtime_name_case.t list
   | Exact_lane_cli_slot_seats_undeclared of exact_lane_cli_slot_seats_undeclared
 (* A dangling reference is an operator typo, and unlike every other drop reason
    it is not survivable by ignoring the binding: the runtime the operator
@@ -147,9 +163,9 @@ type load_failure =
    id happens to be referenced by an assignment, route, or lane. Reporting it
    here — at load, over the whole binding list — is what makes the absence
    visible without a reference to hang the message on (masc#28403).
-   [Binding_disabled], [Provider_disabled], [Execution_unbuildable] and
-   [Passed_over] stay non-fatal: a binding MASC cannot run is excluded rather
-   than fatal. *)
+   [Binding_disabled], [Provider_disabled], [Execution_unbuildable],
+   [Passed_over] and [Account_unread] stay non-fatal: a binding MASC cannot run
+   is excluded rather than fatal. *)
 let dangling_reference_reason = function
   | Provider_not_declared id ->
     Some (Printf.sprintf "names provider %S, which has no [providers.%s] row" id id)
@@ -161,7 +177,8 @@ let dangling_reference_reason = function
      beside it is the same choice made twice, and the loader refuses it rather
      than dropping the binding the operator just opted in. *)
   | Catalog_provider_refused _ as reason -> Some (string_of_drop_reason reason)
-  | Binding_disabled | Provider_disabled _ | Execution_unbuildable _ | Passed_over -> None
+  | Binding_disabled | Provider_disabled _ | Execution_unbuildable _ | Passed_over
+  | Account_unread _ -> None
 ;;
 
 let resolution_of ~(dropped_bindings : (string * drop_reason) list)
@@ -226,19 +243,69 @@ let error_of_undeclared_seats
   }
 ;;
 
+let error_of_absent_deadline (gap : exact_slot_body_deadline_gap) : Runtime_toml.parse_error =
+  { path =
+      Runtime_toml_base.dotted
+        [ Runtime_toml_namespace.(path Providers) gap.provider_id
+        ; Runtime_schema.exact_body_timeout_s_key
+        ]
+  ; message =
+      Printf.sprintf
+        "[%s] calls %S, and nothing ends a request of this account that is never answered; state \
+         %s = <seconds>"
+        (Runtime_schema.exact_lane_table_name gap.owner)
+        gap.slot_id
+        Runtime_schema.exact_body_timeout_s_key
+  }
+;;
+
+let error_of_account_fault (provider_id, (fault : Runtime_account_fault.t))
+  : Runtime_toml.parse_error
+  =
+  let key =
+    match fault with
+    | Unread (Key_file _) -> "credentials"
+    | Unread (Home_config _) -> "account-home"
+    | Address
+        ( Malformed_base_url
+        | Base_url_userinfo_not_allowed
+        | Base_url_query_not_allowed
+        | Base_url_fragment_not_allowed ) -> "endpoint"
+    | Address
+        (Invalid_request_path | Unsupported_gemini_request_path | Invalid_gemini_model_path) ->
+      "request-path"
+  in
+  { path =
+      Runtime_toml_base.dotted [ Runtime_toml_namespace.(path Providers) provider_id; key ]
+  ; message = Runtime_account_fault.to_string fault
+  }
+;;
+
 let error_of_order_refusal refusal : Runtime_toml.parse_error =
   let nobody = "no account answers for it, and the catalog has no provider of that name" in
   match refusal with
   | Service_table_unknown service ->
     { path = Runtime_toml_services.service_path service; message = nobody }
-  | Job_unanswered job ->
-    { path = Runtime_toml_orders.place_path (Runtime_schema.Job job.owner)
-    ; message = Runtime_toml_orders.nobody_answers job.steps
+  | Job_unanswered { owner; waiting } ->
+    { path = Runtime_toml_orders.place_path (Runtime_schema.Job owner)
+    ; message = Runtime_toml_orders.nobody_answers waiting
     }
   | Step_refused { place; index; step; fault } ->
     let path = Runtime_toml_orders.step_path place index in
     let key name = Runtime_toml_base.dotted [ path; name ] in
     let service = Runtime_service.name step.service in
+    let does_no_images ~what ~stated_by : Runtime_toml.parse_error =
+      { path = key Runtime_toml_orders.model_key
+      ; message =
+          Printf.sprintf
+            "nothing says %S %s images at %s; if it does, state capabilities.%s = true in [%s]"
+            step.model
+            what
+            service
+            stated_by
+            (Runtime_toml_services.model_path step.service step.model)
+      }
+    in
     (match fault with
      | Unknown_service -> { path = key Runtime_toml_orders.service_key; message = nobody }
      | Unknown_window ->
@@ -287,7 +354,32 @@ let error_of_order_refusal refusal : Runtime_toml.parse_error =
               | Some _ -> Runtime_toml_orders.effort_key
               | None -> Runtime_toml_orders.thinking_key)
        ; message = reason
-       })
+       }
+     | Unfit (Answer_form_unstated keys) ->
+       { path = key Runtime_toml_orders.model_key
+       ; message =
+           Printf.sprintf
+             "an internal job asks for its answer in a stated form, and nothing says whether %S \
+              gives one at %s; state %s in [%s]"
+             step.model
+             service
+             (String.concat ", " keys)
+             (Runtime_toml_services.model_path step.service step.model)
+       }
+     | Unfit Service_does_no_jobs ->
+       { path = key Runtime_toml_orders.service_key
+       ; message =
+           Printf.sprintf
+             "an internal job asks for its answer in a stated form, and the catalog has no \
+              provider to say how %s takes one"
+             service
+       }
+     | Unfit (Cannot_judge reason) ->
+       { path = key Runtime_toml_orders.model_key; message = reason }
+     | Unfit Reads_no_images ->
+       does_no_images ~what:"reads" ~stated_by:Runtime_toml_models.supports_image_input_key
+     | Unfit Makes_no_images ->
+       does_no_images ~what:"makes" ~stated_by:Runtime_toml_models.supports_image_output_key)
 ;;
 
 let lines_of_errors errors =
@@ -470,6 +562,16 @@ let to_diagnostic_text ~(config_path : string) : load_failure -> string = functi
       (gaps
        |> List.map (fun gap -> "  " ^ exact_slot_body_deadline_gap_to_string gap)
        |> String.concat "\n")
+  | Accounts_unusable faults ->
+    Printf.sprintf
+      "%s: an account cannot be used as it is written:\n%s"
+      config_path
+      (lines_of_errors (List.map error_of_account_fault faults))
+  | Names_differ_only_in_case names ->
+    Printf.sprintf
+      "%s: %s"
+      config_path
+      (String.concat "; " (List.map Runtime_name_case.to_string names))
   | Exact_lane_cli_slot_seats_undeclared undeclared ->
     let { Runtime_toml.path; message } = error_of_undeclared_seats undeclared in
     Printf.sprintf "%s: %s: %s" config_path path message
@@ -502,5 +604,7 @@ let to_operator_text ~(config_path : string) (failure : load_failure) : string =
   | Official_client_seats_disagree _
   | Thinking_requests_inadmissible _
   | Exact_slot_body_deadlines_absent _
+  | Accounts_unusable _
+  | Names_differ_only_in_case _
   | Exact_lane_cli_slot_seats_undeclared _ -> to_diagnostic_text ~config_path failure
 ;;

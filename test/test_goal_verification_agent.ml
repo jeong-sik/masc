@@ -2234,15 +2234,15 @@ let test_a_goal_review_waits_out_a_stated_provider_rest ?unavailable_store () =
       Sys.remove runtime_toml)
   @@ fun () ->
   Out_channel.with_open_bin runtime_toml (fun out -> output_string out {|[runtime]
-default = "quota_slot.test_model"
+default = "main"
 [providers.quota_slot]
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:1/v1"
-[models.test_model]
-api-name = "test-model"
+[runtime.orders.main]
+steps = [{ service = "quota_slot", model = "test_model" }]
+[runtime.services.quota_slot.models.test_model]
 max-context = 200000
 tools-support = true
-[quota_slot.test_model]
 |});
   (match Runtime.init_default ~config_path:runtime_toml with
    | Ok () -> ()
@@ -2562,7 +2562,7 @@ let test_invalid_goal_evidence_does_not_request_proof () =
     check bool "invalid evidence request fails" false (Tool_result.is_success result);
     check string "failed capture does not move Goal into verification" "executing" (stored_phase config goal_id))
     [`Null; `String "board:missing"; `List [`Int 1]; `List [`String "not-a-reference"];
-     `List [`String "fusion:missing-goal-submission-source"]]
+     `List [`String "task:missing-goal-submission-source"]]
 ;;
 
 let () =

@@ -70,14 +70,14 @@ let failure_code failure = Contract.code_name (failure_tag failure)
 
 let failure_message = function
   | Unavailable (Missing_credential _) ->
-    "The selected runtime's configured credential is unavailable."
+    "The credential configured for this model is unavailable."
   | Unavailable (Invalid_credential _) ->
-    "The selected runtime's declared credential could not be used."
+    "The credential declared for this model could not be used."
   | Unavailable Unsupported_runtime ->
     "This transport has no readiness tool roundtrip yet."
   | Unavailable Tools_not_declared -> "This model binding does not declare tool calling."
   | Unavailable (Invalid_configuration _) ->
-    "The selected runtime configuration is invalid."
+    "The settings of this model are invalid."
   | Unavailable (Client_not_authenticated _) ->
     "The configured client reports no sign-in. Sign in with the client itself, or \
      export its credential variables."
@@ -85,34 +85,34 @@ let failure_message = function
   | Unavailable (Account_not_authorized _) ->
     "This process may not start the client on this account for the check."
   | Rate_limited _ ->
-    "The provider is rate limiting this account (a request limit or usage window). \
+    "The service is rate limiting this account (a request limit or usage window). \
      The configuration is fine; wait and retry, or continue with another connection."
   | Quota_exhausted _ ->
     "The account's quota, balance or plan usage window is used up. A usage window can \
      take hours or days to reopen and a balance needs a billing change; choose another \
      connection or configure later."
   | Provider_overloaded _ ->
-    "The provider is overloaded or returned a server error. The problem is on the \
-     provider's side; retry shortly or choose another connection."
+    "The service is overloaded or returned a server error. The problem is on the \
+     service's side; retry shortly or choose another connection."
   | Provider_auth_refused _ ->
-    "The provider refused the credential or account access. Check the API key or \
+    "The service refused the credential or account access. Check the API key or \
      sign-in, and whether the account can use this model."
   | Key_refused _ ->
-    "The provider refused the API key of this account. Check at the provider that the \
+    "The service refused the API key of this account. Check at the service that the \
      key is still valid: a key that was revoked, disabled or mistyped is refused this way."
   | Provider_unreachable _ ->
-    "The provider could not be reached. Check the endpoint URL, proxy and network."
+    "The service could not be reached. Check the endpoint URL, proxy and network."
   | Model_not_found _ ->
     "The endpoint does not serve this model. Check the model name against the \
      endpoint's model list, or choose the model again."
   | Provider_rejected _ ->
     "The selected model request failed; check model access, endpoint and authentication."
-  | Timed_out -> "The selected runtime did not finish verification before its deadline."
+  | Timed_out -> "The model did not finish the check before its deadline."
   | Tool_not_called -> "The model answered without calling the readiness tool."
   | Tool_result_not_consumed ->
     "The model did not return the challenge from the actual tool result."
   | Empty_response -> "The selected model returned no assistant response."
-  | Model_unreported -> "The runtime returned no observed model identity."
+  | Model_unreported -> "The answer did not name the model that gave it."
 ;;
 
 (* The client already wrote an account of what it looked for and did not find;
@@ -138,6 +138,13 @@ let failure_detail = function
   | Tool_result_not_consumed
   | Empty_response
   | Model_unreported -> None
+;;
+
+let usage_limit = function
+  | Rate_limited _ | Quota_exhausted _ -> true
+  | Unavailable _ | Provider_overloaded _ | Provider_auth_refused _ | Key_refused _
+  | Provider_unreachable _ | Model_not_found _ | Provider_rejected _ | Timed_out
+  | Tool_not_called | Tool_result_not_consumed | Empty_response | Model_unreported -> false
 ;;
 
 (* Why the run stopped short of completing. A verification run declares one
@@ -370,13 +377,14 @@ let selected_model ~(provider : Runtime_schema.provider) ~(model : Runtime_schem
   | Codex_app_server_runtime | Claude_code_runtime -> model.api_name
 ;;
 
-let initial_runtime_id ~default_runtime_id ~lanes =
+let default_runtime_ids ~default_runtime_id ~lanes =
   match List.find_opt (fun (lane : Runtime_lane.t) -> lane.id = default_runtime_id) lanes with
-  | None -> Some default_runtime_id
-  | Some lane ->
-    (match Runtime_lane.ordered_candidates lane with
-     | [] -> None
-     | candidate :: _ -> Some candidate)
+  | None -> [ default_runtime_id ]
+  | Some lane -> Runtime_lane.ordered_candidates lane
+;;
+
+let initial_runtime_id ~default_runtime_id ~lanes =
+  List.nth_opt (default_runtime_ids ~default_runtime_id ~lanes) 0
 ;;
 
 (* A refused verification names its cause: a 429 the operator only waits out,
@@ -457,7 +465,7 @@ let claude_status_refusal ~account ~status detail =
   else claude_auth_refusal ~account ~named:(http_status_name status) detail
 ;;
 
-let failure_of_agent_core_error ?(is_person_key = false) error =
+let failure_of_agent_core_error ?(on_a_key = false) error =
   let module Route = Keeper_runtime_failure_route in
   let detail = Agent_core.Error.to_string error in
   match Route.route_of_error ~boundary:Route.Agent_core_execution error with
@@ -476,7 +484,7 @@ let failure_of_agent_core_error ?(is_person_key = false) error =
   | Route.Retry_after_observed { retry_class = Route.Empty_completion _; _ } ->
     Provider_rejected detail
   | Route.Rotate_now { rotate = Route.Auth_failed } ->
-    if is_person_key then Key_refused detail else Provider_auth_refused detail
+    if on_a_key then Key_refused detail else Provider_auth_refused detail
   | Route.Rotate_now { rotate = Route.Authorization_refused } ->
     Provider_auth_refused detail
   | Route.Rotate_now { rotate = Route.Model_unavailable } -> Model_not_found detail
@@ -516,6 +524,18 @@ let failure_of_codex_turn detail (info : Runtime_codex_app_server.Codex_error_in
   | None -> Provider_rejected detail
 ;;
 
+(* What an ACP server refused with, where it says so in a form to read. *)
+let failure_of_acp_refusal detail : Llm_provider.Retry.signal_refusal option -> failure = function
+  | Some (Signal_hard_quota { retry_after; resets_at = _; message = _ }) ->
+    Quota_exhausted (with_retry_after retry_after detail)
+  | Some (Signal_rate_limited { retry_after; message = _ }) ->
+    Rate_limited (with_retry_after retry_after detail)
+  | Some (Signal_auth_error _ | Signal_authorization_error _) -> Provider_auth_refused detail
+  | Some (Signal_provider_unavailable _) -> Provider_overloaded detail
+  | Some (Signal_context_overflow _ | Signal_request_body_too_large _) | None ->
+    Provider_rejected detail
+;;
+
 let not_authorized refusal =
   Unavailable (Account_not_authorized (Runtime_account_access.refusal_to_string refusal))
 ;;
@@ -537,12 +557,6 @@ let authorize_host ~account_request client =
    authorized request ([authorize_api_for]). *)
 let authorize_api ~account_request sealed =
   Runtime_account_access.authorize_api_for account_request sealed |> Result.map_error not_authorized
-;;
-
-(* The verification asks the model to call a tool, so a model that declares
-   no tool calling ends it before any client starts. *)
-let model_refusal (model : Runtime_schema.model_spec) =
-  if model.tools_support then None else Some Tools_not_declared
 ;;
 
 (* An Agent Core Runtime's tool calling is its capability record's, the
@@ -573,10 +587,14 @@ let verify ~secure_random ~sw ~net ~mgr ~clock ?fs ~cwd ~cwd_path ~timeout_s ~ac
                  Error (Unavailable (Client_not_started (Runtime_acp_client.error_to_string err)))
                | Runtime_acp_client.Invalid_config _ as err ->
                  Error (Unavailable (Invalid_configuration (Runtime_acp_client.error_to_string err)))
+               | Runtime_acp_client.Login_missing as err ->
+                 Error
+                   (Unavailable (Client_not_authenticated (Runtime_acp_client.error_to_string err)))
                | Runtime_acp_client.Timeout _ -> Error Timed_out
+               | ( Runtime_acp_client.Rpc_error { refusal; _ }
+                 | Runtime_acp_client.Host_turn_failed { refusal; _ } ) as err ->
+                 Error (failure_of_acp_refusal (Runtime_acp_client.error_to_string err) refusal)
                | ( Runtime_acp_client.Protocol_error _
-                 | Runtime_acp_client.Rpc_error _
-                 | Runtime_acp_client.Host_turn_failed _
                  | Runtime_acp_client.Process_exited _
                  | Runtime_acp_client.Client_closed
                  | Runtime_acp_client.Message_over_client_limit _ ) as err ->
@@ -851,7 +869,11 @@ let verify ~secure_random ~sw ~net ~mgr ~clock ?fs ~cwd ~cwd_path ~timeout_s ~ac
                     | Agent_core.Error.Internal_carried _ ) as error) ->
                  Error
                    (failure_of_agent_core_error
-                      ~is_person_key:(Runtime_account_access.is_person_api sealed)
+                      ~on_a_key:
+                        (match Runtime_account_access.api_credential_kind sealed with
+                         | Static_present | Static_absent | Person_scoped -> true
+                         (* A login that renews itself has no key to change. *)
+                         | External_refreshable -> false)
                       error)
                | Ok result ->
                  (match result.stop_reason with
@@ -994,9 +1016,11 @@ let verify ~secure_random ~sw ~net ~mgr ~clock ?fs ~cwd ~cwd_path ~timeout_s ~ac
           ~directory:cwd_path () with
         | Error detail -> Error (Unavailable (Invalid_configuration detail))
         | Ok isolated_home ->
-        (* Codex rejects Native_none. Native_read is its least supported
-           posture and disables shell/unified_exec in the existing adapter;
-           the only host-declared tool is the private challenge above. *)
+        (* The default posture's read profile refuses a write and has no
+           shell. [Native_none] is not asked for: a Codex older than 0.179.0
+           does not start such a thread and still runs ordinary turns, which
+           are what this check answers for. The only host-declared tool is
+           the private challenge above. *)
         let config =
           { (Runtime_codex_app_server.default_config ()) with
             cli_path = execution.cli_path
@@ -1045,7 +1069,7 @@ let verify ~secure_random ~sw ~net ~mgr ~clock ?fs ~cwd ~cwd_path ~timeout_s ~ac
                 codex_error_info)
          | Error
              (( Runtime_codex_app_server.Reasoning_effort_admission_failed _
-              | Runtime_codex_app_server.Pre_tool_hook_not_in_force _
+              | Runtime_codex_app_server.Thread_not_isolated
               | Runtime_codex_app_server.Account_read_failed _
               | Runtime_codex_app_server.Turn_input_write_failed _
               | Runtime_codex_app_server.Protocol_error _

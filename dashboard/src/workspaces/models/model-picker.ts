@@ -1,0 +1,184 @@
+/** Every model a person can choose, by the service it is called through, narrowed by what they type. */
+
+import { Fragment, useEffect, useId, useRef, useState, type KeyboardEvent, type MouseEvent, type SyntheticEvent } from 'react'
+import { html } from '../../lib/html'
+import { isUnmodifiedKeyDown } from '../../lib/keyboard'
+import { ShellIcon } from '../../shell/icons'
+import { connectRefusalWords } from './connect/connect-refusals'
+import { useListings } from './listings'
+import { groupsFor, unfitServices, type ModelRow, type MoreRow, type Row } from './model-groups'
+import type { ModelSettings, StepUse } from './model-types'
+import { useModels } from './models-view'
+import type { ModelRef } from './step-draft'
+import { accountName, say, tokenWords } from './words'
+
+/** Moves the list, and not the page around it. The option and the ones beside it come into sight. */
+function showIn(list: HTMLElement | null, selector: string): void {
+  const option = list?.querySelector(selector)
+  if (!list || !option) return
+  const frame = list.getBoundingClientRect()
+  const { top, bottom, height } = option.getBoundingClientRect()
+  if (top - height < frame.top) list.scrollTop -= frame.top - (top - height)
+  else if (bottom + height > frame.bottom) list.scrollTop += bottom + height - frame.bottom
+}
+
+function ModelWords({ row, isPicked }: { readonly row: ModelRow; readonly isPicked: boolean }) {
+  return html`
+    <span className="mdl-option-name">${row.label}</span>
+    <span className="mdl-option-side tnum">
+      ${isPicked && html`<${ShellIcon} name="check" size=${13} />`}
+      ${!row.isTyped && (row.window === null ? say('컨텍스트 모름', 'context unknown') : tokenWords(row.window))}
+    </span>
+  `
+}
+
+function MoreWords({ row: { account, listing } }: { readonly row: MoreRow }) {
+  const { stored } = useModels()
+  const { ko, en } = accountName(stored, account)
+  return html`
+    <span className="mdl-option-name">${say(`${ko} 계정에서 더 찾기`, `Find more on ${en}`)}</span>
+    <span className="mdl-option-side">${listing?.kind === 'asking'
+      ? say('찾는 중입니다', 'Looking')
+      : listing && say('찾지 못했습니다', 'Could not look')}</span>
+  `
+}
+
+/** Why an account gave no list, in lines of their own: what a provider says need not end like a sentence. Empty when it was not asked or has not answered yet. */
+function noListWords(stored: ModelSettings, { listing }: MoreRow): readonly string[] {
+  if (listing === null || listing.kind === 'asking') return []
+  return listing.kind === 'refused'
+    ? listing.refusals.map((refusal) => connectRefusalWords(refusal, stored))
+    : [listing.message, say('다시 누르면 한 번 더 찾습니다.', 'Press it to look once more.')].filter((line) => line !== '')
+}
+
+export interface ModelPickerProps {
+  /** Everything the model is wanted for. The list is narrowed to those that can do it. */
+  readonly uses: readonly StepUse[]
+  readonly isPicked: (service: string, model: string) => boolean
+  readonly onPick: (ref: ModelRef) => void
+}
+
+export function ModelPicker({ uses, isPicked, onPick }: ModelPickerProps) {
+  const { stored, now } = useModels()
+  const [query, setQuery] = useState('')
+  /**
+   * The row the keys are at, by its id: when the list changes, no other model comes under them. `null` until they, the
+   * pointer or a search move it: it is at the model that is chosen.
+   */
+  const [active, setActive] = useState<string | null>(null)
+  const listId = useId()
+  const input = useRef<HTMLInputElement>(null)
+  const list = useRef<HTMLDivElement>(null)
+  const { listings, askForModels } = useListings()
+  const groups = groupsFor(stored, now, listings, query, uses)
+  const rows = groups.flatMap((group) => group.rows)
+  const unfit = unfitServices(stored.services, listings, query.trim(), uses)
+  // The row that asks an account gives way to what was found there.
+  const current = active === null
+    ? rows.findIndex((row) => row.kind === 'model' && isPicked(row.service, row.model))
+    : rows.findIndex((row) => row.id === active || (row.kind === 'model' && row.after === active))
+  /** What the accounts said that were asked. A list has only its options read out, so it is told outside of it. */
+  const told = groups.flatMap((group) => [...group.rows.flatMap((row) => (row.kind === 'more' ? noListWords(stored, row) : [])), group.note ?? []].flat())
+  const optionId = (index: number) => `${listId}-${index}`
+
+  // The list opens at the model that is chosen, and the typing goes to the search, unless the editor already
+  // asks for something else. On a touch screen the focus would raise the keyboard over the list.
+  useEffect(() => {
+    showIn(list.current, '[aria-selected="true"]')
+    if (input.current?.form?.contains(document.activeElement)) return
+    if (matchMedia('(pointer: fine)').matches) input.current?.focus({ preventScroll: true })
+  }, [])
+
+  const goTo = (index: number) => {
+    const next = Math.max(0, Math.min(index, rows.length - 1))
+    setActive(rows[next]?.id ?? null)
+    showIn(list.current, `#${CSS.escape(optionId(next))}`)
+  }
+  const press = (row: Row) => {
+    setActive(row.id)
+    if (row.kind === 'more') askForModels(row.account)
+    else onPick({ service: row.service, model: row.model, listed: row.listed ?? null, foundOn: row.foundOn ?? [] })
+  }
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (!isUnmodifiedKeyDown(event)) return
+    const at = rows[current]
+    switch (event.key) {
+      case 'ArrowDown':
+        event.preventDefault()
+        return goTo(current + 1)
+      case 'ArrowUp':
+        event.preventDefault()
+        return goTo(current - 1)
+      case 'Enter':
+        event.preventDefault()
+        if (at) press(at)
+    }
+  }
+
+  let index = -1
+  return html`
+    <div className="mdl-picker">
+      <label className="mdl-search">
+        <${ShellIcon} name="search" size=${14} />
+        <input
+          ref=${input}
+          type="text"
+          role="combobox"
+          aria-expanded="true"
+          aria-controls=${listId}
+          aria-autocomplete="list"
+          aria-activedescendant=${current === -1 ? undefined : optionId(current)}
+          aria-label=${say('모델 찾기', 'Find a model')}
+          placeholder=${say('모델이나 서비스 이름', 'Model or service name')}
+          autoComplete="off"
+          spellCheck=${false}
+          value=${query}
+          onChange=${(event: SyntheticEvent<HTMLInputElement>) => {
+            const next = event.currentTarget.value
+            setQuery(next)
+            setActive(groupsFor(stored, now, listings, next, uses).flatMap((group) => group.rows).find((row) => row.kind === 'model')?.id ?? null)
+          }}
+          onKeyDown=${onKeyDown}
+        />
+      </label>
+      <div
+        ref=${list} id=${listId} className="mdl-options ap-scroll-shadow" role="listbox" aria-label=${say('모델', 'Models')}
+        tabIndex=${-1}
+        onMouseDown=${(event: MouseEvent) => event.preventDefault() /* The focus stays in the search, where the keys are read. */}
+      >
+        ${groups.map((group) => html`
+          <div key=${group.id} role="group" aria-label=${group.head ?? undefined}>
+            ${group.head !== null && html`<div className="mdl-options-head" aria-hidden="true">${group.head}</div>`}
+            ${group.rows.map((row) => {
+              index += 1
+              const at = index
+              const picked = row.kind === 'model' && isPicked(row.service, row.model)
+              const noList = row.kind === 'more' ? noListWords(stored, row) : []
+              return html`
+                <${Fragment} key=${row.id}>
+                  <div
+                    id=${optionId(at)}
+                    role="option"
+                    className="mdl-option"
+                    aria-selected=${picked ? 'true' : 'false'}
+                    data-active=${at === current ? 'true' : undefined}
+                    data-more=${row.kind === 'more' ? 'true' : undefined}
+                    onPointerMove=${() => { if (at !== current) setActive(row.id) }}
+                    onClick=${() => press(row)}
+                  >${row.kind === 'more' ? html`<${MoreWords} row=${row} />` : html`<${ModelWords} row=${row} isPicked=${picked} />`}</div>
+                  ${noList.map((line) => html`<p key=${line} className="mdl-options-none">${line}</p>`)}
+                <//>
+              `
+            })}
+            ${group.note !== null && html`<p className="mdl-options-none">${group.note}</p>`}
+          </div>
+        `)}
+        ${unfit.map(({ name, label }) => html`
+          <p key=${name} className="mdl-options-none">${say(`${label} 서비스의 이 모델은 이 일을 할 수 없습니다.`, `The one of ${label} cannot do this.`)}</p>
+        `)}
+        ${!rows.some((row) => row.kind === 'model') && unfit.length === 0 && html`<p className="mdl-options-none">${say('맞는 모델이 없습니다.', 'No model matches.')}</p>`}
+      </div>
+      <div className="sr-only" role="status">${told.map((line) => html`<p key=${line}>${line}</p>`)}</div>
+    </div>
+  `
+}

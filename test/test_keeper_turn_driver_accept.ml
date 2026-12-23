@@ -113,19 +113,18 @@ let test_dispatch_accepts_runtime_without_serialized_request_cap () =
     String.concat
       "\n"
       [ "[runtime]"
-      ; "default = \"test_provider.test_model\""
+      ; "default = \"main\""
       ; ""
       ; "[providers.test_provider]"
       ; "protocol = \"openai-compatible-http\""
       ; "endpoint = \"http://127.0.0.1:1/v1\""
       ; ""
-      ; "[models.test_model]"
-      ; "api-name = \"test-model\""
+      ; "[runtime.orders.main]"
+      ; "steps = [{ service = \"test_provider\", model = \"test-model\" }]"
+      ; ""
+      ; "[runtime.services.test_provider.models.test-model]"
       ; "max-context = 8192"
       ; "tools-support = true"
-      ; "streaming = true"
-      ; ""
-      ; "[test_provider.test_model]"
       ]
   in
   write_file path uncapped;
@@ -139,7 +138,7 @@ let test_dispatch_accepts_runtime_without_serialized_request_cap () =
        | Ok () ->
          (match
             Masc.Keeper_turn_driver.For_testing.resolve_runtime_candidate_for_attempt
-              "test_provider.test_model"
+              "test_provider.test-model"
           with
           | Ok _ -> ()
           | Error error -> Alcotest.failf "uncapped runtime should resolve for dispatch: %s"
@@ -1853,7 +1852,7 @@ let test_single_user_decoded_person_caller_is_refused () =
        (Some person_caller)
        decoded.person_caller);
   match
-    Keeper_agent_run.resolve_turn_walk_owner ~continuation_channel:None
+    Keeper_agent_run.resolve_turn_walk_owner ~chat_writer:(lazy Masc.Slack_turn_admission_laws.Not_slack)
       ~keeper_name:"operator-keeper"
       ~turn_kind:Turn_record.Direct
       ~wake_reason:None
@@ -1876,7 +1875,7 @@ let test_55931_rbac_fixture_coexistence () =
       ~engine_name:"kp-worker";
     (* Operator Keeper resolves to Fleet_keeper_turn with no person_caller and refuses person_caller. *)
     (match
-       Keeper_agent_run.resolve_turn_walk_owner ~continuation_channel:None
+       Keeper_agent_run.resolve_turn_walk_owner ~chat_writer:(lazy Masc.Slack_turn_admission_laws.Not_slack)
          ~keeper_name:"op-fleet"
          ~turn_kind:Turn_record.Direct
          ~wake_reason:None
@@ -1893,7 +1892,7 @@ let test_55931_rbac_fixture_coexistence () =
       { user_id = fx.admin_user_id; stored_scope = Authz_types.Authorization_scope.all }
     in
     (match
-       Keeper_agent_run.resolve_turn_walk_owner ~continuation_channel:None
+       Keeper_agent_run.resolve_turn_walk_owner ~chat_writer:(lazy Masc.Slack_turn_admission_laws.Not_slack)
          ~keeper_name:"kp-worker"
          ~turn_kind:Turn_record.Direct
          ~wake_reason:None
@@ -1904,7 +1903,7 @@ let test_55931_rbac_fixture_coexistence () =
        Alcotest.(check string) "engine_name matches" "kp-worker" engine_name
      | Ok _ | Error _ -> Alcotest.fail "expected Person_keeper_turn for owner");
     (match
-       Keeper_agent_run.resolve_turn_walk_owner ~continuation_channel:None
+       Keeper_agent_run.resolve_turn_walk_owner ~chat_writer:(lazy Masc.Slack_turn_admission_laws.Not_slack)
          ~keeper_name:"kp-worker"
          ~turn_kind:Turn_record.Direct
          ~wake_reason:None
@@ -1913,7 +1912,7 @@ let test_55931_rbac_fixture_coexistence () =
      | Error _ -> ()
      | Ok _ -> Alcotest.fail "Admin must not drive another user's Person Keeper");
     (match
-       Keeper_agent_run.resolve_turn_walk_owner ~continuation_channel:None
+       Keeper_agent_run.resolve_turn_walk_owner ~chat_writer:(lazy Masc.Slack_turn_admission_laws.Not_slack)
          ~keeper_name:"unregistered-keeper"
          ~turn_kind:Turn_record.Direct
          ~wake_reason:None

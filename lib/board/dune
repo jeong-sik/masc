@@ -20,7 +20,6 @@
   board_posts_inspection
   board_vote_transition
   board_voting
-  board_snapshot_batch
   board_sub_boards
   board_reactions
   board_reactions_source
@@ -53,7 +52,6 @@
   board_core_json
   board_core_payload
   board_core_persist
-  board_curation
   board_dispatch
   board_metrics_hooks
   board_paths
@@ -61,7 +59,6 @@
   board_posts_source
   board_comments_source
   board_source_file
-  board_snapshot_batch
   board_sort
   board_sub_board_json
   board_sub_boards
@@ -90,7 +87,6 @@
   unix
   time_compat
   fs_compat
-  masc_random_id
   masc.config
   masc.masc_board
   ;; Shared @-mention addressing grammar (issue #25601) — also used by the

@@ -36,23 +36,48 @@ type account =
   ; enabled : bool
   ; billing : billing
   ; login : string option
+  ; login_command : string option
+    (** What a person types at a terminal of this computer to sign in again,
+        when masc opens no login window for the account. [None] when it opens
+        one, and when signing in changes nothing: the account spends a key, or
+        is a server called at its address. *)
   ; same_login_as : string list
     (** The other accounts of the file signed in as the same person: they
         spend one limit. *)
   ; standing : Runtime_standing.standing option
     (** [None] when no order calls it. *)
+  ; account_fact_noted_at : float option
+    (** When a blocked account last refused
+        ({!Runtime_standing.account_fact_noted_at}). *)
   ; usage : usage list
   ; max_concurrent : int option
+  ; lists_models : bool
+    (** Whether it can be asked which models it has. No official client can,
+        nor an HTTP service whose listing masc does not read. *)
   }
 
 type t =
   { service : Runtime_service.t
+  ; label : string
   ; start : Runtime_lane.order
   ; accounts : account list
   ; undecided : bool
     (** Several accounts are on and the file does not say which answer. *)
-  ; offers : Runtime_model_offers.t list
+  ; offers : Runtime_model_offers.service
   }
+
+val in_catalog : Runtime_service.t -> bool
+(** Whether masc knows the service. A server connected by its address is a
+    service only the file knows. *)
+
+type logins = (string * (Runtime_account_email.account, Runtime_account_email.missing) result) list
+
+val logins : Runtime_schema.provider list -> logins
+(** Whom each account is signed in as, by its id. One that keeps no login
+    masc can read is left out. The login files are read now. *)
+
+val signed_in_as : logins -> Runtime_account_email.login -> string list
+(** The accounts of the login: they spend one limit. *)
 
 val load : now:float -> Runtime_schema.config -> t list
 (** Every service an account answers for or a table names. The login files are

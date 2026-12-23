@@ -213,42 +213,32 @@ let status_json_external ~base_path =
   status_json_lane ~file:(external_path ~base_path) (read_external ~base_path)
 ;;
 
-let rec set (config : Workspace.config) ~actor mode =
-  set_lane
-    config
-    ~actor
-    ~read_lane:read
-    ~file_of_base:path
-    ~audit_action:"keeper_gate_mode_set"
-    mode
+type lane =
+  { read_mode : base_path:string -> (t, string) result
+  ; file : base_path:string -> string
+  ; audit_action : string
+  }
 
-and set_external (config : Workspace.config) ~actor mode =
-  set_lane
-    config
-    ~actor
-    ~read_lane:read_external
-    ~file_of_base:external_path
-    ~audit_action:"keeper_gate_external_mode_set"
-    mode
+let workspace_lane =
+  { read_mode = read; file = path; audit_action = "keeper_gate_mode_set" }
+;;
 
-and set_lane
-      (config : Workspace.config)
-      ~actor
-      ~read_lane
-      ~file_of_base
-      ~audit_action
-      mode
-  =
-  let base_path = config.base_path in
-  let previous, replaced_read_error =
-    match read_lane ~base_path with
-    | Ok previous -> Some previous, None
-    | Error detail -> None, Some detail
-  in
+let external_lane =
+  { read_mode = read_external
+  ; file = external_path
+  ; audit_action = "keeper_gate_external_mode_set"
+  }
+;;
+
+(* A change reads the mode it replaces and writes the new one under this lock.
+   The audit record is written after it, so it holds up no other change. *)
+let writer = Cross_context_mutex.create ()
+
+(* Under [writer]. *)
+let write_lane lane ~base_path ~actor ~previous ~replaced_read_error mode =
   let changed_at = Masc_domain.now_iso () in
-  let dir = Keeper_gate_path.dir ~base_path in
-  Fs_compat.mkdir_p dir;
-  let file = file_of_base ~base_path in
+  Fs_compat.mkdir_p (Keeper_gate_path.dir ~base_path);
+  let file = lane.file ~base_path in
   match
     Fun.protect
       ~finally:(fun () -> forget_mode_cache file)
@@ -258,28 +248,77 @@ and set_lane
           (Yojson.Safe.pretty_to_string (state_json ~actor ~changed_at mode)))
   with
   | Error detail -> Error (Printf.sprintf "keeper Gate mode write failed: %s" detail)
-  | Ok () ->
-    Audit_log.log_action
-      config
-      ~agent_id:actor
-      ~action:(Audit_log.Custom audit_action)
-      ~details:
-        (`Assoc
-           ([ ( "previous_mode"
-              , match previous with
-                | Some value -> `String (to_string value)
-                | None -> `Null )
-            ; "mode", `String (to_string mode)
-            ; "changed_at", `String changed_at
-            ; "actor", `String actor
-            ]
-            @
-            match replaced_read_error with
-            | Some detail -> [ "replaced_read_error", `String detail ]
-            | None -> []))
-      ~outcome:Audit_log.Success
-      ();
-    Ok { previous; current = mode; actor; changed_at; replaced_read_error }
+  | Ok () -> Ok { previous; current = mode; actor; changed_at; replaced_read_error }
+;;
+
+let record_change lane config change =
+  Audit_log.log_action
+    config
+    ~agent_id:change.actor
+    ~action:(Audit_log.Custom lane.audit_action)
+    ~details:
+      (`Assoc
+         ([ ( "previous_mode"
+            , match change.previous with
+              | Some value -> `String (to_string value)
+              | None -> `Null )
+          ; "mode", `String (to_string change.current)
+          ; "changed_at", `String change.changed_at
+          ; "actor", `String change.actor
+          ]
+          @
+          match change.replaced_read_error with
+          | Some detail -> [ "replaced_read_error", `String detail ]
+          | None -> []))
+    ~outcome:Audit_log.Success
+    ()
+;;
+
+let set_lane lane (config : Workspace.config) ~actor mode =
+  let base_path = config.base_path in
+  let saved =
+    Cross_context_mutex.with_durable_lock writer (fun () ->
+      let previous, replaced_read_error =
+        match lane.read_mode ~base_path with
+        | Ok previous -> Some previous, None
+        | Error detail -> None, Some detail
+      in
+      write_lane lane ~base_path ~actor ~previous ~replaced_read_error mode)
+  in
+  Result.iter (record_change lane config) saved;
+  saved
+;;
+
+let set_lane_if_current lane (config : Workspace.config) ~actor ~expected mode =
+  let base_path = config.base_path in
+  let saved =
+    Cross_context_mutex.with_durable_lock writer (fun () ->
+      match lane.read_mode ~base_path with
+      | Error detail -> Error detail
+      | Ok previous when previous <> expected -> Ok None
+      | Ok previous ->
+        write_lane
+          lane
+          ~base_path
+          ~actor
+          ~previous:(Some previous)
+          ~replaced_read_error:None
+          mode
+        |> Result.map Option.some)
+  in
+  Result.iter (Option.iter (record_change lane config)) saved;
+  saved
+;;
+
+let set config ~actor mode = set_lane workspace_lane config ~actor mode
+let set_external config ~actor mode = set_lane external_lane config ~actor mode
+
+let set_if_current config ~actor ~expected mode =
+  set_lane_if_current workspace_lane config ~actor ~expected mode
+;;
+
+let set_external_if_current config ~actor ~expected mode =
+  set_lane_if_current external_lane config ~actor ~expected mode
 ;;
 
 let change_json change =

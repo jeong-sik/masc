@@ -1,11 +1,14 @@
 /**
- * @generated SignedSource<<983b17e3ac7487531d4cfff6b081079f>>
+ * @generated SignedSource<<3fc7b6aae39306c01c3d0d394092ff12>>
+ * @relayHash 6bd57ff4051fe6653ea9c801be94fd92
  * @lightSyntaxTransform
  */
 
 /* tslint:disable */
 /* eslint-disable */
 // @ts-nocheck
+
+// @relayRequestID e59478223bc5c5c644cc2f2197dbedbe436be0e4e894bd5953b3f298eaa3f6ca
 
 import { ConcreteRequest } from 'relay-runtime';
 import { FragmentRefs } from "relay-runtime";
@@ -106,7 +109,7 @@ v9 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
-  "name": "assignee",
+  "name": "assigneeName",
   "storageKey": null
 },
 v10 = [
@@ -574,12 +577,12 @@ return {
     ]
   },
   "params": {
-    "cacheID": "152734572c86e4abf9f9103c0a3b86e1",
-    "id": null,
+    "cacheID": "6bd57ff4051fe6653ea9c801be94fd92",
+    "id": "e59478223bc5c5c644cc2f2197dbedbe436be0e4e894bd5953b3f298eaa3f6ca",
     "metadata": {},
     "name": "TaskSourcesExecutionQuery",
     "operationKind": "query",
-    "text": "query TaskSourcesExecutionQuery {\n  tasks {\n    __typename\n    ... on TasksSnapshot {\n      currentTasks {\n        ...TaskSourcesTask_task\n        id\n      }\n      backlog {\n        todo\n        claimed\n        inProgress\n        awaitingVerification\n        done\n        cancelled\n      }\n    }\n    ... on TasksBacklogUnavailable {\n      detail\n    }\n  }\n}\n\nfragment TaskSourcesTask_task on Task {\n  taskId\n  title\n  description\n  priority\n  createdAt\n  lastTransitionAt\n  goalId\n  lifecycle {\n    __typename\n    ... on TaskTodo {\n      todo\n    }\n    ... on TaskClaimed {\n      assignee\n    }\n    ... on TaskInProgress {\n      assignee\n    }\n    ... on TaskAwaitingVerification {\n      assignee\n      verificationId\n    }\n    ... on TaskDone {\n      assignee\n    }\n    ... on TaskCancelled {\n      cancelledBy\n      reason\n    }\n  }\n  unansweredRejection {\n    committedAt\n    delivery\n  }\n  flawRejections {\n    verificationId\n    authorityKind\n    authorityActor\n    flaws {\n      flawId\n      description\n    }\n    progress {\n      __typename\n      ... on TaskFlawProgressFirst {\n        first\n      }\n      ... on TaskFlawProgressShrunk {\n        shrunk\n      }\n      ... on TaskFlawProgressNotShrinking {\n        previous {\n          flawId\n          description\n        }\n      }\n    }\n    rejectedAt\n  }\n  handoff {\n    __typename\n    ... on TaskHandoffDecoded {\n      summary\n      reason\n      nextStep\n      failureMode\n      evidenceRefs\n      updatedAt\n      updatedBy\n    }\n    ... on TaskHandoffUnreadable {\n      detail\n    }\n  }\n}\n"
+    "text": "query TaskSourcesExecutionQuery {\n  tasks {\n    __typename\n    ... on TasksSnapshot {\n      currentTasks {\n        ...TaskSourcesTask_task\n        id\n      }\n      backlog {\n        todo\n        claimed\n        inProgress\n        awaitingVerification\n        done\n        cancelled\n      }\n    }\n    ... on TasksBacklogUnavailable {\n      detail\n    }\n  }\n}\n\nfragment TaskSourcesTask_task on Task {\n  taskId\n  title\n  description\n  priority\n  createdAt\n  lastTransitionAt\n  goalId\n  lifecycle {\n    __typename\n    ... on TaskTodo {\n      todo\n    }\n    ... on TaskClaimed {\n      assigneeName\n    }\n    ... on TaskInProgress {\n      assigneeName\n    }\n    ... on TaskAwaitingVerification {\n      assigneeName\n      verificationId\n    }\n    ... on TaskDone {\n      assigneeName\n    }\n    ... on TaskCancelled {\n      cancelledBy\n      reason\n    }\n  }\n  unansweredRejection {\n    committedAt\n    delivery\n  }\n  flawRejections {\n    verificationId\n    authorityKind\n    authorityActor\n    flaws {\n      flawId\n      description\n    }\n    progress {\n      __typename\n      ... on TaskFlawProgressFirst {\n        first\n      }\n      ... on TaskFlawProgressShrunk {\n        shrunk\n      }\n      ... on TaskFlawProgressNotShrinking {\n        previous {\n          flawId\n          description\n        }\n      }\n    }\n    rejectedAt\n  }\n  handoff {\n    __typename\n    ... on TaskHandoffDecoded {\n      summary\n      reason\n      nextStep\n      failureMode\n      evidenceRefs\n      updatedAt\n      updatedBy\n    }\n    ... on TaskHandoffUnreadable {\n      detail\n    }\n  }\n}\n"
   }
 };
 })();

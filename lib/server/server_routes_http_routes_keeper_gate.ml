@@ -91,141 +91,126 @@ let gate_mode_change_json change recovery =
      :: fields)
 ;;
 
-let handle_gate_mode_body_for_lane
-      ~set_mode
-      ~sse_type
-      state
-      operator_name
-      request
-      reqd
-      body_str
-  =
-  try
-    let args = Yojson.Safe.from_string body_str in
+type lane =
+  | Workspace_calls
+  | External_services
+
+type mode_refusal =
+  | Auto_judge_unavailable of string
+  | Mode_not_saved of string
+  | Another_mode_in_force
+
+let set_lane_mode = function
+  | Workspace_calls -> Keeper_gate_mode.set
+  | External_services -> Keeper_gate_mode.set_external
+;;
+
+let set_lane_mode_if_current = function
+  | Workspace_calls -> Keeper_gate_mode.set_if_current
+  | External_services -> Keeper_gate_mode.set_external_if_current
+;;
+
+let lane_event = function
+  | Workspace_calls -> "gate_mode_changed"
+  | External_services -> "gate_external_mode_changed"
+;;
+
+let recover_after ~(config : Workspace.config) ~actor (change : Keeper_gate_mode.change) =
+  match change.current with
+  | Keeper_gate_mode.Manual -> Recovery_not_requested
+  | Keeper_gate_mode.Auto_judge | Keeper_gate_mode.Always_allow ->
+    (match Keeper_gate.request_operator_auto_judge_recovery ~base_path:config.base_path with
+     | Ok report -> Recovery_completed report
+     | Error detail ->
+       Log.Dashboard.emit
+         Log.Warn
+         ~details:
+           (`Assoc
+               [ "event", `String "gate_mode_recovery_failed"
+               ; "base_path", `String config.base_path
+               ; "actor", `String actor
+               ; "mode", `String (Keeper_gate_mode.to_string change.current)
+               ; "changed_at", `String change.changed_at
+               ; "error", `String detail
+               ])
+         "Gate mode was saved, but Auto Judge recovery failed";
+       Recovery_failed detail)
+;;
+
+let save_mode ?expected ~(config : Workspace.config) ~actor lane mode =
+  let ( let* ) = Result.bind in
+  let* () =
+    match mode with
+    | Keeper_gate_mode.Auto_judge ->
+      Hitl_summary_worker.snapshot_topology_readiness ()
+      |> Result.map_error (fun detail -> Auto_judge_unavailable detail)
+    | Keeper_gate_mode.Manual | Keeper_gate_mode.Always_allow -> Ok ()
+  in
+  let* (change : Keeper_gate_mode.change) =
+    match expected with
+    | None ->
+      set_lane_mode lane config ~actor mode
+      |> Result.map_error (fun detail -> Mode_not_saved detail)
+    | Some expected ->
+      (match set_lane_mode_if_current lane config ~actor ~expected mode with
+       | Ok (Some change) -> Ok change
+       | Ok None -> Error Another_mode_in_force
+       | Error detail -> Error (Mode_not_saved detail))
+  in
+  Server_dashboard_http.invalidate_gate_snapshots ~base_path:config.base_path;
+  Sse.broadcast
+    ~about:Sse_about.Workspace
+    (`Assoc
+        [ "type", `String (lane_event lane)
+        ; "mode", `String (Keeper_gate_mode.to_string mode)
+        ; ( "previous_mode"
+          , match change.previous with
+            | Some previous -> `String (Keeper_gate_mode.to_string previous)
+            | None -> `Null )
+        ; "actor", `String actor
+        ; "changed_at", `String change.changed_at
+        ]);
+  Ok (change, recover_after ~config ~actor change)
+;;
+
+let handle_gate_mode_body_for_lane lane state operator_name request reqd body_str =
+  let refuse status message =
+    respond_json_value_with_cors ~status request reqd (operator_error_json message)
+  in
+  match Yojson.Safe.from_string body_str with
+  | exception Yojson.Json_error message ->
+    refuse `Bad_request (Printf.sprintf "invalid json: %s" message)
+  | args ->
     let mode_json =
       match args with
       | `Assoc fields -> List.assoc_opt "mode" fields
-      | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ ->
-        None
+      | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ -> None
     in
-    match mode_json with
-    | None ->
-      respond_json_value_with_cors
-        ~status:`Bad_request
-        request
-        reqd
-        (operator_error_json "mode is required")
-    | Some mode_json ->
-      (match Keeper_gate_mode.parse_json mode_json with
-       | Error message ->
-         respond_json_value_with_cors
-           ~status:`Bad_request
-           request
-           reqd
-           (operator_error_json message)
-       | Ok mode ->
-         let config = Mcp_server.workspace_config state in
-         let readiness =
-           match mode with
-           | Keeper_gate_mode.Auto_judge ->
-             Hitl_summary_worker.snapshot_topology_readiness ()
-           | Keeper_gate_mode.Manual | Keeper_gate_mode.Always_allow -> Ok ()
-         in
-         (match readiness with
-          | Error detail ->
-            respond_json_value_with_cors
-              ~status:`Service_unavailable
-              request
-              reqd
-              (operator_error_json ("Auto Judge unavailable: " ^ detail))
-          | Ok () ->
-         (match set_mode config ~actor:operator_name mode with
-          | Error message ->
-            respond_json_value_with_cors
-              ~status:`Bad_request
-              request
-              reqd
-              (operator_error_json message)
-          | Ok (change : Keeper_gate_mode.change) ->
-            Server_dashboard_http.invalidate_gate_snapshots ~base_path:config.base_path;
-            Sse.broadcast ~about:Sse_about.Workspace
-              (`Assoc
-                 [ "type", `String sse_type
-                 ; "mode", `String (Keeper_gate_mode.to_string mode)
-                 ; ( "previous_mode"
-                   , match change.previous with
-                     | Some previous -> `String (Keeper_gate_mode.to_string previous)
-                     | None -> `Null )
-                 ; "actor", `String operator_name
-                 ; "changed_at", `String change.changed_at
-                 ]);
-            let recovery =
-              match mode with
-              | Keeper_gate_mode.Auto_judge ->
-                (match
-                   Keeper_gate.request_operator_auto_judge_recovery
-                     ~base_path:config.base_path
-                 with
-                 | Ok report -> Recovery_completed report
-                 | Error detail ->
-                   Log.Dashboard.emit
-                     Log.Warn
-                     ~details:
-                       (`Assoc
-                          [ "event", `String "gate_mode_recovery_failed"
-                          ; "base_path", `String config.base_path
-                          ; "actor", `String operator_name
-                          ; "mode", `String (Keeper_gate_mode.to_string mode)
-                          ; "changed_at", `String change.changed_at
-                          ; "error", `String detail
-                          ])
-                     "Gate mode was saved, but Auto Judge recovery failed";
-                   Recovery_failed detail)
-              | Keeper_gate_mode.Manual | Keeper_gate_mode.Always_allow ->
-                Recovery_not_requested
-            in
-            respond_json_value_with_cors
-              request
-              reqd
-              (gate_mode_change_json change recovery))))
-  with
-  | Eio.Cancel.Cancelled _ as error -> raise error
-  | Yojson.Json_error message ->
-    respond_json_value_with_cors
-      ~status:`Bad_request
-      request
-      reqd
-      (operator_error_json (Printf.sprintf "invalid json: %s" message))
+    (match Option.map Keeper_gate_mode.parse_json mode_json with
+     | None -> refuse `Bad_request "mode is required"
+     | Some (Error message) -> refuse `Bad_request message
+     | Some (Ok mode) ->
+       (match
+          save_mode ~config:(Mcp_server.workspace_config state) ~actor:operator_name lane mode
+        with
+        | Error (Auto_judge_unavailable detail) ->
+          refuse `Service_unavailable ("Auto Judge unavailable: " ^ detail)
+        | Error (Mode_not_saved message) -> refuse `Bad_request message
+        | Error Another_mode_in_force ->
+          refuse `Conflict "another approval mode is in force"
+        | Ok (change, recovery) ->
+          respond_json_value_with_cors request reqd (gate_mode_change_json change recovery)))
 ;;
 
-let handle_gate_mode_body state operator_name request reqd body_str =
-  handle_gate_mode_body_for_lane
-    ~set_mode:Keeper_gate_mode.set
-    ~sse_type:"gate_mode_changed"
-    state
-    operator_name
-    request
-    reqd
-    body_str
-;;
+let handle_gate_mode_body = handle_gate_mode_body_for_lane Workspace_calls
+let handle_gate_external_mode_body = handle_gate_mode_body_for_lane External_services
 
-let handle_gate_external_mode_body state operator_name request reqd body_str =
-  handle_gate_mode_body_for_lane
-    ~set_mode:Keeper_gate_mode.set_external
-    ~sse_type:"gate_external_mode_changed"
-    state
-    operator_name
-    request
-    reqd
-    body_str
-;;
-
-let handle_gate_resolve_body state operator_name request reqd body_str =
+let handle_gate_resolve_body state reviewer request reqd body_str =
   try
     let args = Yojson.Safe.from_string body_str in
     let workspace_config = Mcp_server.workspace_config state in
     let base_path = workspace_config.Workspace.base_path in
-    match dashboard_gate_resolve_http_json ~workspace_config ~base_path ~created_by:operator_name ~args () with
+    match dashboard_gate_resolve_http_json ~workspace_config ~base_path ~reviewer ~args () with
     | Ok json -> respond_json_value_with_cors request reqd json
     | Error (Gone _ as error) ->
       respond_json_value_with_cors
@@ -364,9 +349,14 @@ let add_routes router =
   |> Server_route.post (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/dashboard/gate/external-mode" (fun state operator_name request reqd ->
            Http.Request.read_body_async reqd
              (handle_gate_external_mode_body state operator_name request reqd))
-  |> Server_route.post (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/dashboard/gate/resolve" (fun state operator_name request reqd ->
+  |> Server_route.post (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/dashboard/gate/resolve" (fun state _actor request reqd ->
+           let admission = Server_keeper_event_readers.current () in
+           let reviewer ~keeper =
+             Option.bind admission (fun admitted ->
+               Server_keeper_event_readers.gate_reviewer admitted ~keeper)
+           in
            Http.Request.read_body_async reqd
-             (handle_gate_resolve_body state operator_name request reqd))
+             (handle_gate_resolve_body state reviewer request reqd))
   |> Server_route.post (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/dashboard/gate/retry" (fun state operator_name request reqd ->
            Http.Request.read_body_async reqd
              (handle_gate_retry_body state operator_name request reqd))

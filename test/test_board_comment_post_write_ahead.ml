@@ -220,89 +220,6 @@ let test_combined_reserved_held_observer_is_reraised_after_commit () =
     (List.length (Board_dispatch.list_posts ~reader:Masc_board_handlers.Board_access.Operator ()));
   Alcotest.(check int) "both actual writes remain on disk" 2 (List.length (post_rows ()))
 
-let test_fusion_combined_held_observer_preserves_replay_and_later_creation () =
-  let original_backtrace = Printexc.get_raw_backtrace () in
-  let original, original_backtrace = Eio.Exn.combine
-      (Failure "ordinary Fusion held observer failure", original_backtrace)
-      (Eio.Time.Timeout, original_backtrace) in
-  let active = Board.global () in
-  let content = "Fusion result committed before combined observer failure" in
-  let create run_id =
-    Board_dispatch.create_post_once_by_fusion_run_id
-      ~fusion_run_id:run_id ~author:"fusion-observer-keeper" ~content
-      ~post_kind:Board.System_post ~visibility:Board.Unlisted ~ttl_hours:1
-      ~origin:
-        { Board.turn_ref = None
-        ; source = Some "fusion"
-        ; fusion_run_id = Some run_id
-        ; fusion_producer = Some (Result.get_ok (Board.Agent_id.of_string "fusion-observer-keeper"))
-        }
-      ()
-  in
-  let calls = ref 0 in
-  let raised = with_observer
-      { noop_observer with observe_persist_lock_held_sec = (fun _ ->
-          incr calls;
-          if !calls = 1 then Printexc.raise_with_backtrace original original_backtrace) }
-      (fun () ->
-        match create "fusion-combined-observer-first" with
-        | Ok _ -> Alcotest.fail "the reserved Fusion observer failure must be rethrown"
-        | Error failure ->
-          Alcotest.fail ("the reserved Fusion observer failure became a typed failure: " ^
-            Board.Post_publication_failure.to_string failure)
-        | exception (Eio.Exn.Multiple _ as raised) -> raised)
-  in
-  Alcotest.(check bool) "Fusion rethrows the original combined exception" true
-    (raised == original);
-  Alcotest.(check int) "the actual Fusion held observer failed once" 1 !calls;
-  let committed = match Board_dispatch.list_posts ~reader:Masc_board_handlers.Board_access.Operator () with
-    | [post] -> post
-    | posts -> Alcotest.failf "expected one committed Fusion post, got %d" (List.length posts)
-  in
-  let committed_id = Board.Post_id.to_string committed.id in
-  Alcotest.(check string) "the actual Fusion body remains in memory" content committed.body;
-  let persisted_ids () =
-    List.map (fun row ->
-      match Board.post_of_yojson row with
-      | Some post ->
-        Alcotest.(check string) "the actual Fusion body remains on disk" content post.body;
-        Board.Post_id.to_string post.id
-      | None -> Alcotest.fail "the actual Fusion WAL row did not decode")
-      (post_rows ())
-  in
-  Alcotest.(check (list string)) "the committed Fusion identity remains on disk"
-    [committed_id] (persisted_ids ());
-  (* Reuse the original origin mutex: a swallowed poison must not masquerade
-     as an idempotent replay, nor can a replacement store repair this test. *)
-  (match create "fusion-combined-observer-first" with
-   | Ok (Board.Post_already_present post) ->
-     Alcotest.(check string) "the exact Fusion replay returns the committed ID"
-       committed_id (Board.Post_id.to_string post.id)
-   | Ok (Board.Post_created _) -> Alcotest.fail "the Fusion replay created a duplicate"
-   | Error failure -> Alcotest.fail (Board.Post_publication_failure.to_string failure));
-  Alcotest.(check int) "the Fusion replay adds no model post" 1
-    (List.length (Board_dispatch.list_posts ~reader:Masc_board_handlers.Board_access.Operator ()));
-  Alcotest.(check (list string)) "the Fusion replay adds no disk row"
-    [committed_id] (persisted_ids ());
-  let later = match create "fusion-combined-observer-next" with
-    | Ok (Board.Post_created creation) -> creation.post
-    | Ok (Board.Post_already_present _) -> Alcotest.fail "a new Fusion run was treated as a replay"
-    | Error failure -> Alcotest.fail (Board.Post_publication_failure.to_string failure)
-  in
-  let later_id = Board.Post_id.to_string later.id in
-  Alcotest.(check bool) "a different Fusion origin creates its own identity" false
-    (String.equal committed_id later_id);
-  Alcotest.(check bool) "Fusion retained the original store throughout recovery" true
-    (active == Board.global ());
-  let ids = [committed_id; later_id] |> List.sort String.compare in
-  Alcotest.(check (list string)) "both Fusion identities remain in the original model"
-    ids
-    (Board_dispatch.list_posts ~reader:Masc_board_handlers.Board_access.Operator ()
-     |> List.map (fun (post : Board.post) -> Board.Post_id.to_string post.id)
-     |> List.sort String.compare);
-  Alcotest.(check (list string)) "both Fusion writes remain on disk"
-    ids (persisted_ids () |> List.sort String.compare)
-
 (* The acquire-wait sample is reported after the persistence lock is released,
    so its observer cannot prevent the write. A failing observer is reported
    with the receipt of the write that already happened. *)
@@ -511,9 +428,8 @@ let test_restart_recomputes_reply_count_from_comment_wal () =
    with
    | Ok _ -> ()
    | Error e -> Alcotest.fail (Board.show_board_error e));
-  (* No snapshot flush: the posts snapshot on disk still carries
-     reply_count = 0 and the post's creation-time [updated_at]. The
-     comment WAL row alone must restore both. *)
+  (* The post's row still carries reply_count = 0 and the creation-time
+     [updated_at]. The comment WAL row alone must restore both. *)
   Board.reset_global_for_test ();
   Board_dispatch.reset_for_test ();
   Result.get_ok (Board_dispatch.init_jsonl
@@ -534,44 +450,6 @@ let test_restart_recomputes_reply_count_from_comment_wal () =
          (List.length comments)
      | Error e -> Alcotest.fail (Board.show_board_error e))
   | Error e -> Alcotest.fail (Board.show_board_error e)
-
-(* Adding a comment bumps the post's [updated_at] in memory and marks it
-   dirty; only [flush_dirty] carries that to the posts file. That flush
-   cleared the dirty flags before writing, so a failed write dropped the bump
-   from the file and from the queue at once -- nothing would retry, and a
-   keeper cursor already past the old [updated_at] would not rescan the post
-   (#26168). The flags now survive the failure. *)
-let test_flush_failure_keeps_the_post_bump_scheduled () =
-  let post = create_post_exn ~author:"flush-retry-author" ~content:"flush retry body" in
-  let store = Board_dispatch.backend () in
-  flush ();
-  Alcotest.(check bool) "flushed clean before the comment" false store.Board.dirty_posts;
-  (match
-     Board_dispatch.add_comment ~reader:Masc_board_handlers.Board_access.Operator
-       ~post_id:(Board.Post_id.to_string post.Board.id)
-       ~author:"flush-retry-commenter"
-       ~content:"a reply that bumps updated_at"
-       ()
-   with
-   | Ok _ -> ()
-   | Error e -> Alcotest.fail ("comment must succeed: " ^ Board.show_board_error e));
-  Alcotest.(check bool)
-    "the comment marked the post dirty"
-    true
-    store.Board.dirty_posts;
-  let before = Board.persist_error_count () in
-  with_blocked_board_masc_dir (fun () ->
-  flush ();
-  Alcotest.(check bool)
-    "the failed flush was counted"
-    true
-    (Board.persist_error_count () > before);
-  Alcotest.(check bool)
-    "the bump is still scheduled after the write failed"
-    true
-    store.Board.dirty_posts
-  )
-;;
 
 let test_creation_commits_before_releasing_persistence () =
   let store = Board_dispatch.backend () in
@@ -679,19 +557,6 @@ let test_dispatch_preparation_failure_proves_no_publication () =
        | Board.Post_publication_failure.Board_error _ ->
          Alcotest.fail (label ^ " lost the preparation exception"))
   in
-  let create_fusion () =
-    Board_dispatch.create_post_once_by_fusion_run_id
-       ~fusion_run_id:"fusion-uninit-1" ~author:"uninit-author"
-       ~content:"never started" ~post_kind:Board.Automation_post
-       ~visibility:Board.Internal ~ttl_hours:0
-       ~origin:
-         { Board.turn_ref = None
-         ; source = Some "fusion"
-         ; fusion_run_id = Some "fusion-uninit-1"
-         ; fusion_producer = Some (Result.get_ok (Board.Agent_id.of_string "uninit-author"))
-         }
-       ()
-  in
   let saved_context = Eio_context.snapshot_state () in
   Fun.protect ~finally:(fun () -> Eio_context.restore_state saved_context) (fun () ->
     Eio.Switch.run (fun sw ->
@@ -700,7 +565,7 @@ let test_dispatch_preparation_failure_proves_no_publication () =
       Board_dispatch.reset_for_test ();
       (* As in test_board_dispatch, a finished turn switch refuses the
          flusher fork. Its existing observer then fails inside backend (),
-         before either Board creation function is entered. *)
+         before the Board creation function is entered. *)
       with_observer
         { noop_observer with
           observe_persist_lock_acquire_sec = (fun _ -> incr persistence_calls)
@@ -712,25 +577,19 @@ let test_dispatch_preparation_failure_proves_no_publication () =
           check_pre_effect "create_post_with_unresolved"
             (Board_dispatch.create_post_with_unresolved
                ~author:"uninit-author" ~content:"never started"
-               ~post_kind:Board.Human_post ());
-          check_pre_effect "create_post_once_by_fusion_run_id" (create_fusion ())));
-      Alcotest.(check int) "both calls reached the failing preparation observer"
-        2 !preparation_calls;
-      Alcotest.(check int) "neither call entered persistence" 0 !persistence_calls;
-      Alcotest.(check int) "neither call published a post" 0
+               ~post_kind:Board.Human_post ())));
+      Alcotest.(check int) "the call reached the failing preparation observer"
+        1 !preparation_calls;
+      Alcotest.(check int) "the call entered no persistence" 0 !persistence_calls;
+      Alcotest.(check int) "the call published no post" 0
         (List.length (Board_dispatch.list_posts ~reader:Masc_board_handlers.Board_access.Operator ()));
-      Alcotest.(check int) "neither call appended a WAL row" 0 (List.length (post_rows ()));
+      Alcotest.(check int) "the call appended no WAL row" 0 (List.length (post_rows ()));
       (* The auto-initialized backend remains usable; do not replace it or
-         install a lookup to make these unaddressed publications succeed. *)
+         install a lookup to make this unaddressed publication succeed. *)
       ignore (create_post_exn ~author:"uninit-author" ~content:"healthy after preparation failure");
-      (match create_fusion () with
-       | Ok (Board.Post_created _) -> ()
-       | Ok (Board.Post_already_present _) ->
-         Alcotest.fail "the failed preparation must not reserve the fusion publication"
-       | Error failure -> Alcotest.fail (Board.Post_publication_failure.to_string failure));
-      Alcotest.(check int) "both healthy publications reached the same store" 2
+      Alcotest.(check int) "the healthy publication reached the same store" 1
         (List.length (Board_dispatch.list_posts ~reader:Masc_board_handlers.Board_access.Operator ()));
-      Alcotest.(check int) "both healthy publications reached the WAL" 2
+      Alcotest.(check int) "the healthy publication reached the WAL" 1
         (List.length (post_rows ()))))
 
 
@@ -1045,8 +904,6 @@ let () =
             (with_eio test_held_observer_failure_keeps_the_committed_receipt);
           Alcotest.test_case "combined reserved held observer is rethrown after commit" `Quick
             (with_eio test_combined_reserved_held_observer_is_reraised_after_commit);
-          Alcotest.test_case "Fusion combined held observer preserves replay and later creation" `Quick
-            (with_eio test_fusion_combined_held_observer_preserves_replay_and_later_creation);
           Alcotest.test_case "acquire observer failure follows the write" `Quick
             (with_eio test_acquire_observer_failure_follows_the_write);
           Alcotest.test_case "lock observers may read Board through the persistence lock" `Quick
@@ -1081,8 +938,5 @@ let () =
           Alcotest.test_case "restart derives reply_count from comment WAL"
             `Quick
             (with_eio test_restart_recomputes_reply_count_from_comment_wal);
-          Alcotest.test_case "a failed flush keeps the post bump scheduled"
-            `Quick
-            (with_eio test_flush_failure_keeps_the_post_bump_scheduled);
         ] );
     ]

@@ -21,14 +21,13 @@ val verification : string
 (** Task completion review against the submitted evidence snapshot. *)
 
 val goal_verification_proof : string
+(** Review whether the value from the declared procedure reached the goal's measure. *)
 
 val goal_verification_lookup : string
+(** Describe the read-only lookup tools available to the Goal proof judge. *)
+
 val goal_criterion_review_system : string
 val goal_criterion_review_criterion : string
-(** The read-only surface the Goal proof judge holds, described to it. A
-    surface the judge is never told about is a surface it never uses. *)
-(** Goal completion proof review: did the value read by the
-    goal's declared procedure reach its declared measure? *)
 
 val verification_lookup_producer_evidence_only : string
 val verification_lookup_producer_tree : string
@@ -50,19 +49,23 @@ val verification_confirmation : string
 val verification_confirmation_new_flaws : string
 (** The flaws that rejections after the baseline named first. Variable:
     [new_flaws]. *)
+
 val verification_required_evidence : string
 val verification_evidence_posture_note_only : string
 (** Rendered into a completion question whose fixed snapshot holds zero
     artifacts the judge can open — every item a note or an unusable
     reference. The clause that keeps note-only silence from reading as
     assent (task-785). *)
+
 val verification_evidence_posture_usable : string
 (** Rendered into a completion question whose snapshot holds [n] readable
     artifacts. Variable: [usable_artifact_count]. *)
+
 val verification_image_evidence : string
 (** Rendered into a completion question whose goal blocks carry
     binary image artifacts. Variable: [image_evidence_lines]. The lines are
     data assembled in code; the header prose lives in the template. *)
+
 val keeper_observation_recovered_current_task : string
 val keeper_observation_current_task_absent : string
 val keeper_observation_current_task_absent_in_recovery : string
@@ -99,7 +102,6 @@ val workspace_memory_curator : string
 val workspace_memory_briefing : string
 
 val fusion_judge : string
-val fusion_judge_refine : string
 val fusion_judge_meta : string
 val fusion_judge_output : string
 val mcp_full : string
@@ -182,11 +184,11 @@ val keeper_postcard_visit : string
 val keeper_paste_delivery_correction_inlined : string
 val keeper_paste_delivery_correction_unreadable : string
 val runtime_verification_challenge : string
-val keeper_fleet_diagnose : string
 val keeper_context_direct_input_source : string
 val keeper_context_input_entry_tag : string
 val keeper_context_reply_delivery : string
 val keeper_context_slack_drawing : string
+val keeper_context_discord_drawing : string
 val keeper_context_wake_slack_drawing : string
 val keeper_context_wake_reply_delivery_operator_view : string
 val keeper_context_wake_reply_delivery_posts_to_origin : string
@@ -200,7 +202,6 @@ val keeper_context_librarian_preview : string
 val keeper_codex_native_read : string
 val keeper_antigravity_native_none : string
 val keeper_official_client_resume : string
-val keeper_slack_guest : string
 val keeper_fork : string
 val keeper_fork_panel : string
 val keeper_fork_channel : string
@@ -257,6 +258,7 @@ val keeper_world_active_goals_verdict_unavailable : string
 (** One proof verdict line of a Goal Observations row: passed, refuted with
     the verifier's reason, a proof row no verifier can judge, or a ledger that
     could not be read. *)
+
 val keeper_world_active_goals_row : string
 val keeper_world_active_goals_row_untitled : string
 val keeper_world_active_goals_yours_annotation : string
@@ -350,11 +352,6 @@ val keeper_world_fleet_messages_row : string
 
 (** Event-row titles and previews, rendered at observation-creation time. *)
 
-val keeper_world_event_rows_fusion_title_succeeded : string
-val keeper_world_event_rows_fusion_title_failed : string
-val keeper_world_event_rows_fusion_title_cancelled : string
-val keeper_world_event_rows_fusion_result_lookup : string
-val keeper_world_event_rows_fusion_cancelled_preview : string
 val keeper_world_event_rows_scheduled_wake_title : string
 val keeper_world_event_rows_external_attention_title : string
 val keeper_world_event_rows_ask_title : string
@@ -514,6 +511,10 @@ val agent_core_handoff_description : string
 val agent_core_handoff_prompt_param_description : string
 val keeper_context_memory_os_recall_digest_header : string
 val keeper_context_memory_os_recall_digest_more : string
+val keeper_context_memory_os_recall_still_current : string
+(** The line a resumed official-client session gets in place of the rows of the
+    listed facts it already holds; [memory_ids] names them. *)
+
 val keeper_patch_walk_memory_header : string
 val keeper_patch_walk_memory_more : string
 val keeper_patch_walk_memory_empty : string

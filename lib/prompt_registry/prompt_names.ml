@@ -98,7 +98,6 @@ let workspace_memory_briefing = "workspace_memory_briefing"
    templates, but the instruction wording itself never lives beside the
    execution path. *)
 let fusion_judge = "fusion.judge"
-let fusion_judge_refine = "fusion.judge.refine"
 let fusion_judge_meta = "fusion.judge.meta"
 let fusion_judge_output = "fusion.judge.output"
 let mcp_full = "mcp.full"
@@ -156,11 +155,11 @@ let keeper_paste_delivery_correction_unreadable =
 ;;
 
 let runtime_verification_challenge = "runtime_verification.challenge"
-let keeper_fleet_diagnose = "keeper.fleet.diagnose"
 let keeper_context_direct_input_source = "keeper.context.direct_input_source"
 let keeper_context_input_entry_tag = "keeper.context.input_entry_tag"
 let keeper_context_reply_delivery = "keeper.context.reply_delivery"
 let keeper_context_slack_drawing = "keeper.context.slack_drawing"
+let keeper_context_discord_drawing = "keeper.context.discord_drawing"
 let keeper_context_wake_slack_drawing = "keeper.context.wake_slack_drawing"
 let keeper_context_wake_reply_delivery_operator_view =
   "keeper.context.wake_reply_delivery_operator_view"
@@ -178,9 +177,6 @@ let keeper_codex_native_read = "keeper.codex.native_read"
 let keeper_antigravity_native_none = "keeper.antigravity.native_none"
 let keeper_official_client_resume = "keeper.official_client.resume"
 
-(* The guidance a Slack guest walk puts before its host Keeper's persona
-   (RFC a-keeper-answers-its-slack-guests 3.3). *)
-let keeper_slack_guest = "keeper.slack_guest"
 let keeper_fork = "keeper.fork"
 let keeper_fork_panel = "keeper.fork.panel"
 let keeper_fork_channel = "keeper.fork.channel"
@@ -477,26 +473,6 @@ let keeper_world_fleet_messages_row = "keeper.world.fleet_messages.row"
 
 (* Event-row titles and previews, rendered when the observation is created
    rather than when the prompt is assembled. *)
-let keeper_world_event_rows_fusion_title_succeeded =
-  "keeper.world.event_rows.fusion_title_succeeded"
-;;
-
-let keeper_world_event_rows_fusion_title_failed =
-  "keeper.world.event_rows.fusion_title_failed"
-;;
-
-let keeper_world_event_rows_fusion_title_cancelled =
-  "keeper.world.event_rows.fusion_title_cancelled"
-;;
-
-let keeper_world_event_rows_fusion_result_lookup =
-  "keeper.world.event_rows.fusion_result_lookup"
-;;
-
-let keeper_world_event_rows_fusion_cancelled_preview =
-  "keeper.world.event_rows.fusion_cancelled_preview"
-;;
-
 let keeper_world_event_rows_scheduled_wake_title =
   "keeper.world.event_rows.scheduled_wake_title"
 ;;
@@ -806,6 +782,7 @@ let agent_core_handoff_prompt_param_description =
 ;;
 let keeper_context_memory_os_recall_digest_header = "keeper.context.memory_os_recall.digest_header"
 let keeper_context_memory_os_recall_digest_more = "keeper.context.memory_os_recall.digest_more"
+let keeper_context_memory_os_recall_still_current = "keeper.context.memory_os_recall.still_current"
 let keeper_patch_walk_memory_header = "keeper.patch_walk_memory.header"
 let keeper_patch_walk_memory_more = "keeper.patch_walk_memory.more"
 let keeper_patch_walk_memory_empty = "keeper.patch_walk_memory.empty"

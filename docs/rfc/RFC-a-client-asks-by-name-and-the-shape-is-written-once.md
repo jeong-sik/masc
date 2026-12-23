@@ -389,7 +389,7 @@ Relay 로 옮긴 화면이 지켜야 할 것은 둘이에요.
 5. introspection 은 끌 수 없고 깊이·alias 제한이 없어요. 지금은 막지 않아요. 여러 사람이 쓰기 전에 정해요.
 6. TUI 가 query 를 어디에 적을지는 운영자가 보류했어요(2026-12-06). §3.4 는 `.atd` 읽기 타입에서 query 를 생성하는 안이에요. 다른 안은 TUI 도 GraphQL query 를 적고, `.atd` 를 그 query 와 스키마에서 생성하는 것이에요. 그러면 §3.3 의 TUI 대조 시험이 필요 없고, 생성기를 새로 써야 해요. 생성기의 크기는 재지 않았어요. 생성물을 빌드할 때 만들지 커밋할지도 같이 정해요(§3.4). 4단계를 시작하기 전에 정해요.
 7. OCaml 시험 둘(`schema.graphql`, TUI 대조)을 main 최소 빌드에서도 돌릴지 정해야 해요. PR 에서 도는 검사는 아니에요. 돌리면 낡은 `schema.graphql` 과 TUI 쪽 어긋남이 병합 뒤 main 에서 잡혀요. 최소 빌드에는 Node 가 없어서 Relay 생성물은 거기서 못 봐요. 최소 빌드가 그 시험을 링크할 수 있는지는 보지 않았어요. 안 돌리면 release candidate 검증이 첫 자동 검사예요. 1단계 설계에서 정해요.
-8. query 전문 대신 id 로 보낼지 정해야 해요(persisted query). `relay-compiler` 의 `persistConfig` 가 query 마다 id 를 만들고, 생성물에는 query 전문이 남지 않아요. 서버가 id 와 query 의 표를 들어야 해요. 지금은 전문을 GET URL 에 싣고, 7,500자를 넘으면 POST 로 보내요. POST 는 재검증을 타지 않아요.
+8. query 전문 대신 id 로 보낼지는 RFC-the-registry-knows-who-reads-each-field §3.5 가 정했어요. Dashboard 는 id 를 보내고, 서버가 그 id 를 모르면 전문을 보내요. 전문을 보낼 때는 전처럼 GET URL 에 싣고, 7,500자를 넘으면 POST 로 보내요. POST 는 재검증을 타지 않아요.
 9. 알림을 SSE 로 둘지 GraphQL subscription 으로 옮길지 정해야 해요. §3.1 은 SSE 를 그대로 써요. subscription 이면 서버가 바뀐 실체를 실어 보내서 화면이 다시 묻지 않아요. 전송 길은 정하지 않았어요.
 10. `Node` 로 바꿀 실체의 목록과 순서를 정해야 해요. Task, 검증 실행, Keeper, Keeper 묶음이 후보예요. Keeper 는 아직 스키마에 타입이 없어요.
 

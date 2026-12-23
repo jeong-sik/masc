@@ -18,6 +18,7 @@ from types import MappingProxyType
 from typing import Mapping, cast
 
 from records import InvalidResult
+from strict import real
 
 ANSWERED = "answered"
 # The fields in which the host says more of a status. It sends one of them at most.
@@ -104,12 +105,6 @@ def _string(value: object, label: str) -> str:
     return value
 
 
-def _number(value: object, label: str) -> float:
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        raise InvalidResult(f"{label} must be a number")
-    return float(value)
-
-
 def _unanswered(fields: dict[str, object], status: str) -> Unanswered:
     words = (fields.get(name) for name in SAYS.get(status, ()))
     return Unanswered(status, next((said for said in words if isinstance(said, str)), ""))
@@ -154,7 +149,7 @@ def ask_result_of(value: object) -> AskResult:
             raise InvalidResult(f"{question_id} is answered twice")
         responses[question_id] = response_of(answer.get("response"))
     return Answered(MappingProxyType(responses), _object(fields.get("responder"), "responder"),
-                    _number(fields.get("answered_at"), "answered_at"))
+                    real(fields.get("answered_at"), "answered_at", refuse=InvalidResult))
 
 
 def responses_to(answered: Answered, question_ids: tuple[str, ...]) -> tuple[Response, ...]:

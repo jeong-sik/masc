@@ -171,6 +171,14 @@ let context_in_snapshot ?client ?provider declarations model =
   context (rows_in_snapshot ?client ?provider declarations model)
 ;;
 
-let efforts_in_snapshot ?client ?provider declarations model =
-  accepted_efforts (rows_in_snapshot ?client ?provider declarations model)
+let efforts_in_snapshot ~client declarations model =
+  accepted_efforts (rows_in_snapshot ~client declarations model)
+;;
+
+let recommended_temperature_in_snapshot ~provider declarations model =
+  List.map
+    (fun (entry : Catalog.model_entry) -> entry.recommended_temperature)
+    (rows_in_snapshot ~provider declarations model)
+  |> agreed (Option.equal Float.equal)
+  |> Option.join
 ;;

@@ -1133,9 +1133,8 @@ let validate_stores_cmd =
    live file kept the old value, and the restarted server refused the whole
    Skill table: every Keeper ran without Skills for about five hours (#39311).
 
-   The model catalog is installed first, as boot does, because an
-   [AGENT_CORE_MODEL_CATALOG] replacement changes which runtimes load. Then, in
-   order, the first refusal wins:
+   The model catalog is checked first, as boot does. Then, in order, the first
+   refusal wins:
    - the Keeper setting schema, which the save checks and which boot refuses to
      start on ([Server_runtime_bootstrap.apply_runtime_toml]);
    - [Runtime.validate_config_text], the rest of the save check. Its checks
@@ -1145,7 +1144,8 @@ let validate_stores_cmd =
    - boot's runtime initialisation, refused when it would disable a runtime
      the catalog does not carry, leave a Keeper without its runtime, leave an
      exact-output slot out for a missing body deadline, the states /health
-     reports as degraded, or go past a step of an order;
+     reports as degraded, or go past an account, a step of an order, a job that
+     is on or a media seat, or a service table nobody reads;
    - boot's exact-output registry step, without publishing.
    Initialisation fills this process's runtime state. The helper exits after
    its verdict, so nothing else reads that state. *)
@@ -1194,7 +1194,7 @@ let exact_slot_degradation_to_string (degradation : Runtime_config_error.exact_s
      | lane_ids -> "; lanes left with no slot: " ^ String.concat ", " lane_ids)
 ;;
 
-let judge_runtime_config ~base_path ~config_root path =
+let judge_runtime_config ~base_path path =
   let judged =
     try
       (* Boot builds the exact-output registry after it
@@ -1252,13 +1252,26 @@ let judge_runtime_config ~base_path ~config_root path =
         | _ :: _ -> Error (exact_slot_degradation_to_string degradation)
       in
       let* () =
+        match
+          List.filter
+            (fun (at_fault : Runtime_account_admission.at_fault) -> at_fault.called)
+            (Runtime.accounts_passed_over ())
+        with
+        | [] -> Ok ()
+        | _ :: _ as faults ->
+          Error
+            (Runtime_config_error.to_diagnostic_text
+               ~config_path:path
+               (Accounts_unusable (List.map Runtime_account_admission.by_provider_id faults)))
+      in
+      let* () =
         match Runtime.steps_passed_over () with
         | [] -> Ok ()
         | _ :: _ as refusals ->
           Error
             (Runtime_config_error.to_diagnostic_text ~config_path:path (Orders_refused refusals))
       in
-      Server_runtime_bootstrap.check_exact_output_registry ~config_root ();
+      Server_runtime_bootstrap.check_exact_output_registry ();
       Ok ()
     with
     | Env_config_core.Config_error detail -> Error detail
@@ -1314,7 +1327,7 @@ let validate_runtime_config base_path allow_empty_workspace =
      | Config_dir_resolver.Missing -> absent ()
      | Config_dir_resolver.Local_masc ->
        if Sys.file_exists path
-       then judge_runtime_config ~base_path ~config_root path
+       then judge_runtime_config ~base_path path
        else absent ())
 ;;
 
@@ -1380,7 +1393,6 @@ let resolve_workspace_cmd =
 let run_registry_cuts =
   [ ( Masc.Exact_lane_run_registry.storage_filename
     , Masc.Exact_lane_run_registry.cut_replay_log )
-  ; Fusion_run_registry.storage_filename, Fusion_run_registry.cut_replay_log
   ; ( Masc.Verification_run_registry.storage_filename
     , Masc.Verification_run_registry.cut_replay_log )
   ; ( Masc.Goal_verification_run_registry.storage_filename

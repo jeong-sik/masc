@@ -8,7 +8,32 @@
 import type { ReactElement, ReactNode } from 'react'
 import type { SlackAppPhase, SlackAppRow } from '../../api/schemas/gate-connectors'
 import { html } from '../../lib/html'
+import { SLACK_LINK_CALLBACK_PATH } from '../account/slack-links-wire'
 import { SLACK_AGENT_BOT_SCOPES } from './slack-agent-manifest'
+
+/** Installing the bot and authenticating the owner can involve different people. */
+export function slackOwnerSetup(): ReactElement {
+  return html`
+    <li className="kp-wrap-text">
+      <strong>서버 관리자</strong>는 계정 서버의 <code>slack_apps</code>에 앱별 OAuth 설정을 추가합니다.
+      ${' '}<code>redirect_uri</code>와 Slack의 <strong>Redirect URLs</strong>에 같은 주소를 입력합니다.
+      <code className="block text-xs">${`https://<host>${SLACK_LINK_CALLBACK_PATH}`}</code>
+      <code>${'<host>'}</code>에 브라우저로 접속하는 호스트명을 적습니다. HTTPS 포트가 443이 아니면 포트도 붙입니다.
+      ${' '}<code>transport.http_base_url</code>을 설정했다면 같은 HTTPS 호스트와 포트를 사용합니다.
+      ${' '}설정을 바꾼 뒤 서버를 다시 시작합니다.
+    </li>
+  `
+}
+
+export function slackOwnerRegistration(): ReactElement {
+  return html`
+    <li>
+      <strong>개인 Keeper는 소유자</strong>가, <strong>운영 Keeper는 관리 권한이 있는 Admin</strong>이
+      ${' '}Keeper 설정 → 외부 연결 · 시크릿 → Slack 손님에서 주인을 인증합니다.
+      ${' '}처음 등록한 주인은 앱을 바꿔도 유지됩니다.
+    </li>
+  `
+}
 
 function slackAppMetaPart(label: string, name: string | null, id: string | null): ReactElement | null {
   const shown = name?.trim() ?? ''

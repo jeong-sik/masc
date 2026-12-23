@@ -1192,19 +1192,18 @@ let test_purchase_equip_and_remote_portrait () =
     let base_path = config.Workspace.base_path in
     let runtime_path = Filename.concat base_path "portrait-test-runtime.toml" in
     Fs_compat.save_file runtime_path {|[runtime]
-default = "test_provider.test_model"
+default = "main"
 [providers.test_provider]
 display-name = "Test Provider"
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:1"
-[models.test_model]
-api-name = "test-model"
+max-concurrent = 1
+[runtime.orders.main]
+steps = [{ service = "test_provider", model = "test_model" }]
+[runtime.services.test_provider.models.test_model]
 max-context = 8192
 tools-support = true
 streaming = true
-[test_provider.test_model]
-is-default = true
-max-concurrent = 1
 |};
     require_ok Fun.id (Runtime.init_default ~config_path:runtime_path);
     let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in

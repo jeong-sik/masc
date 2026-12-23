@@ -96,8 +96,7 @@ type runtime_observation =
           to it is refused before it is sent. *)
   }
 (** Frozen for live CLI bindings and HTTP targets derived from their
-    materialized runtime. Full replacement catalog targets carry no
-    runtime observation. *)
+    materialized runtime. *)
 
 type selected_slot =
   { slot_id : string

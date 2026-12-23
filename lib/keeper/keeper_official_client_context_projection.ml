@@ -269,17 +269,6 @@ let is_carried_on_resume message =
   is_composed_system_context message || Keeper_official_task_reference.is_reference message
 ;;
 
-(* Canonical source guards (Antigravity) hash only the unbridged,
-   non-carried canonical history. Uncheckpointed official-client turns bridged
-   in by [Keeper_turn_bridge.uncheckpointed_official_turns] are still seeded
-   into fresh Starts, while Resumes either already witnessed their own turns or
-   receive intervening cross-runtime turns via
-   [Keeper_turn_bridge.prepend_resume_handoff]. *)
-let is_canonical_source_snapshot_message message =
-  not (is_carried_on_resume message)
-  && Option.is_none (Keeper_turn_bridge.bridged_turn_ref_of_message message)
-;;
-
 let standing_system_blocks =
   Prompt_block_id.[ Constitution_amendments; Active_goals; Direct_input_source ]
 ;;
@@ -369,10 +358,12 @@ type world_state_section =
   }
 
 (* What a resume compares with what the session holds: the carried context as
-   one text, or the World State sections of its [Dynamic_context] block. *)
+   one text, the World State sections of its [Dynamic_context] block, or the
+   facts of its [Memory_os_recall] block. *)
 type carried_body =
   | Whole_text
   | World_state_sections of world_state_section list
+  | Memory_rows of Keeper_context_assembly.memory_block
 
 type carried_source =
   | Message_context
@@ -434,6 +425,12 @@ let world_state_section
       ; division = Rows { head; rows; tail } }
 ;;
 
+let held_memory_row (memory_id, row_text) =
+  { Session_store.context = Session_store.Context_memory_row { memory_id }
+  ; sha256 = sha256_hex row_text
+  }
+;;
+
 let held_rows_of section =
   match section.division with
   | One_text -> []
@@ -445,15 +442,22 @@ let held_rows_of section =
    its exact text with every section named apart. Fleet messages and recent
    actions change on nearly every turn, so compared as one block the World
    State went out whole on every resume, and the unchanged wiki contents,
-   memory ledger and own Board posts piled up in the session with it. *)
+   memory ledger and own Board posts piled up in the session with it.
+   The [Memory_os_recall] block is compared fact by fact when the assembly
+   kept its division. Its head names the snapshot's revision, so as one text
+   it went out whole after every Librarian commit, whatever that changed. *)
 let block_body assembly = function
   | Prompt_block_id.Dynamic_context ->
     (match Keeper_context_assembly.dynamic_context_sections assembly with
      | Some sections -> World_state_sections (List.map world_state_section sections)
      | None -> Whole_text)
+  | Prompt_block_id.Memory_os_recall ->
+    (match assembly.Keeper_context_assembly.memory_block with
+     | Some block -> Memory_rows block
+     | None -> Whole_text)
   | Prompt_block_id.(
       Keeper_instructions | Active_goals | Direct_input_source | Completion_authority | Goals_awaiting_proof
-      | Constitution_amendments | Temporal_summary | Memory_os_recall | Librarian_working_context | Recalled_memory
+      | Constitution_amendments | Temporal_summary | Librarian_working_context | Recalled_memory
       | Recalled_memory_status | Operator_note | Skill_compositions | Arrived_stimuli | Meter) -> Whole_text
 ;;
 
@@ -534,6 +538,8 @@ let carried_context ~turn_observation ~composed_context messages =
 let held_of_item item =
   match item.body with
   | Whole_text -> if item.resent_when_held then [] else [ item.held ]
+  | Memory_rows block ->
+    item.held :: List.map held_memory_row block.Keeper_context_assembly.memory_rows
   | World_state_sections sections ->
     List.concat_map
       (fun section ->
@@ -559,6 +565,7 @@ let carried_label = function
     "section:" ^ Keeper_context_layers.source_name section
   | Session_store.Context_section_row { section; _ } ->
     "section_row:" ^ Keeper_context_layers.source_name section
+  | Session_store.Context_memory_row _ -> "memory_row"
   | Session_store.Context_carrier -> "carrier"
   | Session_store.Librarian_working_state -> "librarian_working_state"
   | Session_store.Historical_task_reference -> "historical_task_reference"
@@ -592,6 +599,7 @@ let is_block item =
      | Session_store.Context_block _ -> true
      | Session_store.Context_section _
      | Session_store.Context_section_row _
+     | Session_store.Context_memory_row _
      | Session_store.Context_carrier
      | Session_store.Librarian_working_state
      | Session_store.Historical_task_reference | Session_store.Tool_result_receipts
@@ -611,6 +619,7 @@ let block_text item =
 let block_id item = match item.held.Session_store.context with
   | Session_store.Context_block id -> Some id
   | Session_store.Context_section _ | Session_store.Context_section_row _
+  | Session_store.Context_memory_row _
   | Session_store.Context_carrier
   | Session_store.Librarian_working_state
   | Session_store.Historical_task_reference | Session_store.Tool_result_receipts
@@ -628,6 +637,16 @@ let unchanged_sections_notice =
 
 let held_rows_notice = sections_notice Prompt_names.keeper_world_frame_held_rows_sections
 
+(* Wording without the ids is no line: the facts it stands for would be neither
+   sent nor named. *)
+let still_current_line memory_ids =
+  Prompt_registry.resolve_and_render_prompt_template
+    ~required_variables:[ "memory_ids" ]
+    Prompt_names.keeper_context_memory_os_recall_still_current
+    [ "memory_ids", String.concat ", " (List.map Keeper_memory_os_types.short_memory_id memory_ids) ]
+  |> Result.map snd
+;;
+
 (* One World State section a resume sends: whole, or for a section with rows
    the session holds in part, its head, the rows the session lacks and its
    tail. [held_rows] is never empty. *)
@@ -643,10 +662,12 @@ type section_out =
 
 (* What a resume sends for one carried context: all of it, or the World State
    sections the session does not hold unchanged with the lines naming the ones
-   it holds unchanged and the ones it holds in part. [notices] is never
-   empty. *)
+   it holds unchanged and the ones it holds in part, or the memory block's
+   text with the facts the session holds named by id in place of their rows.
+   [notices] is never empty. *)
 type sent =
   | Sent_whole of carried
+  | Sent_new_facts of { item : carried; text : string }
   | Sent_changed_sections of
       { item : carried
       ; sections : section_out list
@@ -682,7 +703,8 @@ let held_row_digests ~held section =
        | Session_store.Context_section_row { section = held_in; row_sha256 }
          when held_in = section -> Some row_sha256
        | Session_store.(
-           Context_section_row _ | Context_block _ | Context_section _ | Context_carrier
+           Context_section_row _ | Context_memory_row _ | Context_block _ | Context_section _
+           | Context_carrier
            | Librarian_working_state | Historical_task_reference
            | Tool_result_receipts | Codex_system_prompt) -> None)
     held
@@ -732,12 +754,41 @@ let section_holding ~held section =
            | [] | _ :: _ -> Holds_rows { head; tail; sent_rows; held_rows })))
 ;;
 
+(* What the memory block sends a session that holds some of its facts: the rows
+   the session does not hold as they now read, and one line naming by id the
+   listed facts it does. The line names what still holds, never what stopped
+   holding: a lane may forget what a session holds while the session keeps it,
+   and a fact that is only not listed is still stored. A session that holds
+   none of the listed facts gets the block whole. *)
+let memory_delivery ~held item (block : Keeper_context_assembly.memory_block) =
+  let kept, missing =
+    List.partition (fun row -> List.mem (held_memory_row row) held) block.memory_rows
+  in
+  match kept with
+  | [] -> Sent_whole item
+  | _ :: _ ->
+    (match still_current_line (List.map fst kept) with
+     | Error detail ->
+       Log.Keeper.warn "memory resume line did not render; sending every fact: %s" detail;
+       Sent_whole item
+     | Ok line ->
+       Sent_new_facts
+         { item
+         ; text =
+             block.memory_head
+             ^ String.concat "" (List.map snd missing)
+             ^ "\n" ^ line ^ block.memory_tail
+         })
+;;
+
 let carried_delivery ~held item =
   let holds entry = List.mem entry held in
   match item.body with
   | Whole_text ->
     if (not item.resent_when_held) && holds item.held then Already_held
     else Sent (Sent_whole item)
+  | Memory_rows block ->
+    if holds item.held then Already_held else Sent (memory_delivery ~held item block)
   | World_state_sections sections ->
     let holdings = List.map (fun section -> section, section_holding ~held section) sections in
     let holds_all = function
@@ -803,7 +854,7 @@ let carried_delivery ~held item =
 ;;
 
 let sent_item = function
-  | Sent_whole item | Sent_changed_sections { item; _ } -> item
+  | Sent_whole item | Sent_changed_sections { item; _ } | Sent_new_facts { item; _ } -> item
 ;;
 
 let section_out_text = function
@@ -816,17 +867,18 @@ let sent_text = function
   | Sent_whole item -> block_text item
   | Sent_changed_sections { sections; _ } ->
     Some (String.concat "" (List.map section_out_text sections))
+  | Sent_new_facts { text; _ } -> Some text
 ;;
 
 let sent_unchanged = function
-  | Sent_whole _ -> []
+  | Sent_whole _ | Sent_new_facts _ -> []
   | Sent_changed_sections { unchanged; _ } ->
     List.map (fun section -> section.section) unchanged
 ;;
 
 (* The rows each section sent in part left out, by digest. *)
 let sent_held_rows = function
-  | Sent_whole _ -> []
+  | Sent_whole _ | Sent_new_facts _ -> []
   | Sent_changed_sections { sections; _ } ->
     List.filter_map
       (function
@@ -839,7 +891,7 @@ let sent_held_rows = function
 ;;
 
 let sent_notices = function
-  | Sent_whole _ -> []
+  | Sent_whole _ | Sent_new_facts _ -> []
   | Sent_changed_sections { notices; _ } -> notices
 ;;
 
@@ -898,9 +950,26 @@ let resume_prompt ~goal ~held ~turn_observation ?composed_context
      State also replaces the previous one as a whole: after a turn that
      composed its sections, the sections the session holds as current are
      exactly those, so a section absent this turn goes out again when it
-     returns, and a row that left a section's window is no longer named. *)
+     returns, and a row that left a section's window is no longer named.
+     A memory block replaces the facts the session held, however it was
+     sent: a fact it does not list goes out again when it is listed again. *)
   let supersedes item (previous : Session_store.held_context) =
     match item.body, previous.context with
+    | Memory_rows _,
+      ( Session_store.Context_block Prompt_block_id.Memory_os_recall
+      | Session_store.Context_memory_row _
+      | Session_store.Context_carrier ) -> true
+    | Memory_rows _,
+      ( Session_store.Context_block
+          Prompt_block_id.(
+            Keeper_instructions | Active_goals | Direct_input_source | Completion_authority | Goals_awaiting_proof
+            | Constitution_amendments | Temporal_summary | Dynamic_context | Librarian_working_context
+            | Recalled_memory | Recalled_memory_status | Operator_note | Skill_compositions | Arrived_stimuli | Meter)
+      | Session_store.Context_section _
+      | Session_store.Context_section_row _
+      | Session_store.Librarian_working_state
+      | Session_store.Historical_task_reference | Session_store.Tool_result_receipts
+      | Session_store.Codex_system_prompt ) -> false
     | World_state_sections _,
       ( Session_store.Context_section _
       | Session_store.Context_section_row _
@@ -912,6 +981,7 @@ let resume_prompt ~goal ~held ~turn_observation ?composed_context
             Keeper_instructions | Active_goals | Direct_input_source | Completion_authority | Goals_awaiting_proof
             | Constitution_amendments | Temporal_summary | Memory_os_recall | Librarian_working_context | Recalled_memory
             | Recalled_memory_status | Operator_note | Skill_compositions | Arrived_stimuli | Meter)
+      | Session_store.Context_memory_row _
       | Session_store.Librarian_working_state
       | Session_store.Historical_task_reference | Session_store.Tool_result_receipts
       | Session_store.Codex_system_prompt ) -> false
@@ -920,14 +990,17 @@ let resume_prompt ~goal ~held ~turn_observation ?composed_context
       && (match item.held.context, previous_context with
           | Session_store.Context_carrier,
             ( Session_store.Context_block _ | Session_store.Context_section _
-            | Session_store.Context_section_row _ )
+            | Session_store.Context_section_row _ | Session_store.Context_memory_row _ )
           | Session_store.Context_block _, Session_store.Context_carrier -> true
+          | Session_store.Context_block block, Session_store.Context_memory_row _ ->
+            Prompt_block_id.equal block Prompt_block_id.Memory_os_recall
           | Session_store.Context_block block,
             (Session_store.Context_section _ | Session_store.Context_section_row _) ->
             Prompt_block_id.equal block Prompt_block_id.Dynamic_context
           | ( (( Session_store.Context_block _
                | Session_store.Context_section _
                | Session_store.Context_section_row _
+               | Session_store.Context_memory_row _
                | Session_store.Context_carrier
                | Session_store.Librarian_working_state
                | Session_store.Historical_task_reference | Session_store.Tool_result_receipts
@@ -935,6 +1008,7 @@ let resume_prompt ~goal ~held ~turn_observation ?composed_context
             , (( Session_store.Context_block _
                | Session_store.Context_section _
                | Session_store.Context_section_row _
+               | Session_store.Context_memory_row _
                | Session_store.Context_carrier
                | Session_store.Librarian_working_state
                | Session_store.Historical_task_reference | Session_store.Tool_result_receipts

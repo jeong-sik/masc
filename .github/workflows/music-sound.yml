@@ -1,0 +1,46 @@
+name: Music sound
+
+# tools/sound turns the orders of the music rules into sound. Nothing else in a
+# pull request compiles it, and only this job compares it with FluidSynth, whose
+# sound it has to have. FluidSynth's own font comes with the package.
+on:
+  workflow_dispatch: {}
+  pull_request:
+    paths:
+      - "tools/sound/**"
+      - "tools/music-rules/music-rules.mjs"
+      - ".github/workflows/music-sound.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: music-sound-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  like-fluidsynth:
+    name: The same sound as FluidSynth
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+      - name: Test the arithmetic
+        working-directory: tools/sound
+        run: |
+          rustup toolchain install --profile minimal
+          cargo fmt --check
+          cargo clippy --release --locked --all-targets -- -D warnings
+          cargo test --release --locked
+      - name: Compare with FluidSynth
+        working-directory: tools/sound
+        run: |
+          brew install fluid-synth
+          fluidsynth --version
+          cargo build --release --locked --target wasm32-unknown-unknown --features fluidsynth-pitch
+          node tests/like_fluidsynth.mjs \
+            target/wasm32-unknown-unknown/release/masc_sound.wasm \
+            "$(brew --prefix fluid-synth)/share/fluid-synth/sf2/VintageDreamsWaves-v2.sf2"

@@ -11,7 +11,7 @@ let components_of_topic : Sse_event.Types.dashboard_observation_topic -> compone
   | `Model_metrics -> [Cost_24h]
   (* The disk has its own read ([Query.hostDisk]); no read model carries it. *)
   | `Host_disk
-  | `Logs | `Health | `Attribution | `Keeper_row | `Keeper_runtime_trace
+  | `Logs | `Attribution | `Keeper_row | `Keeper_runtime_trace
   | `Keeper_sandbox | `Keeper_turns | `Keeper_memory_health
   | `Runtime_observables | `Scheduled_automation | `Skills | `Async_requests
   | `Skill_activations | `Published_artifacts | `Artifact_checks | `Artifact_draft
@@ -47,7 +47,7 @@ let components_of_input input =
         | Skill_catalog | Lane_addon_exports) | Board
     | Agent_core _ | Telemetry_sample | Telemetry_gap _ | Keeper_tool_call _
     | Keeper_approval_audit _ | Workspace_agent_signal _ | Workspace_messages _
-    | Board_attention _ | Transport_state | Operator_judgment _ -> []
+    | Board_attention _ | Transport_state -> []
   in
   Server_dashboard_observation_broadcast.observations input
   |> List.concat_map (fun payload -> components_of_topic payload.Sse_event.Types.topic)

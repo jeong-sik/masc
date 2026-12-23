@@ -56,6 +56,9 @@ let require_io_error = function
 let readable store = Board.with_persist_lock store (fun () ->
   Board.require_comments_source_readable store)
 
+let rewrite_comments store = Board.with_persist_lock store (fun () ->
+  Masc_board_handlers.Board_core_persist.rewrite_comments store)
+
 module Content = Fs_compat.Private_jsonl_content
 
 (* The bytes a snapshot holds, copied out for comparison with the file. *)
@@ -200,16 +203,18 @@ let test_waiting_call_reads_nothing_after_a_clearing_read base_path =
     (stale.Board.comments_source == source);
   ignore (require (append stale post "accepted after the single read"))
 
-let test_stale_snapshot_keeps_foreign_append base_path =
+let test_stale_rewrite_keeps_foreign_append base_path =
   let first, post = seed base_path in
-  let first_comment = require (append first post "first store snapshot") in
+  let first_comment = require (append first post "first store append") in
   let second = new_store base_path in
   let foreign_comment = require (append second post "second store append") in
   let path = Board.comments_path first in
   let bytes = Fs_compat.load_file path in
+  first.rewrites_due <- Board.Rewrites.singleton Comments;
   Board.flush_dirty first;
   Alcotest.(check string) "stale flush preserves both rows" bytes (Fs_compat.load_file path);
-  Alcotest.(check bool) "refused comments work remains scheduled" true first.dirty_comments;
+  Alcotest.(check bool) "the refused rewrite stays due" true
+    (Board.Rewrites.mem Comments first.rewrites_due);
   require_io_error (readable first);
   let restarted = new_store base_path in
   Alcotest.(check bool) "own comment is retained" true (has_comment restarted first_comment);
@@ -219,17 +224,15 @@ let test_same_inode_same_length_edit_is_not_overwritten base_path =
   let store, post = seed base_path in
   let comment = require (append store post "aaaa") in
   let path = Board.comments_path store in
-  Board.with_persist_lock store (fun () ->
-    let snapshot = Board.with_lock store (fun () -> Board.capture_comments_snapshot store) in
-    let before = Unix.stat path in
-    let changed = { comment with content = "bbbb" } in
-    let bytes = Yojson.Safe.to_string (Board.comment_to_yojson changed) ^ "\n" in
-    Out_channel.with_open_bin path (fun output -> output_string output bytes);
-    let after = Unix.stat path in
-    Alcotest.(check (pair int int)) "fixture retains inode and length"
-      (before.Unix.st_ino, before.Unix.st_size) (after.Unix.st_ino, after.Unix.st_size);
-    require_io_error (Board.save_comments_snapshot store snapshot);
-    Alcotest.(check string) "exact bytes fence the stale snapshot" bytes (Fs_compat.load_file path));
+  let before = Unix.stat path in
+  let changed = { comment with content = "bbbb" } in
+  let bytes = Yojson.Safe.to_string (Board.comment_to_yojson changed) ^ "\n" in
+  Out_channel.with_open_bin path (fun output -> output_string output bytes);
+  let after = Unix.stat path in
+  Alcotest.(check (pair int int)) "fixture retains inode and length"
+    (before.Unix.st_ino, before.Unix.st_size) (after.Unix.st_ino, after.Unix.st_size);
+  require_io_error (rewrite_comments store);
+  Alcotest.(check string) "exact bytes fence the stale rewrite" bytes (Fs_compat.load_file path);
   load_sources store;
   let reloaded = require (Board.get_comment store ~comment_id:(Board.Comment_id.to_string comment.id)) in
   Alcotest.(check string) "healthy reload replaces the model" "bbbb" reloaded.content
@@ -281,7 +284,7 @@ let test_restart_keeps_complete_prefix_before_torn_tail base_path =
   Alcotest.(check bool) "a torn tail is not read again at each operation" true
     (restarted.Board.comments_source == refused);
   require_io_error (append restarted post "display prefix grants no append authority");
-  Board.rewrite_comments restarted;
+  require_io_error (rewrite_comments restarted);
   Alcotest.(check string) "display reads and refused writes preserve the entire torn source"
     bytes (Fs_compat.load_file path);
   let saved = path ^ ".fixture-original" in
@@ -308,10 +311,8 @@ let test_unknown_rewrite_requires_explicit_recovery_and_reload base_path =
   let comment = require (append store post "real row before an uncertain rewrite") in
   ignore (require (Board.vote_comment store ~reader:Masc_board_handlers.Board_access.Operator ~voter:"comments-source-voter"
     ~comment_id:(Board.Comment_id.to_string comment.id) ~direction:Board.Up));
-  Board.with_persist_lock store (fun () ->
-    let snapshot = Board.with_lock store (fun () -> Board.capture_comments_snapshot store) in
-    armed := true;
-    require_io_error (Board.save_comments_snapshot store snapshot));
+  armed := true;
+  require_io_error (rewrite_comments store);
   let pending = match store.comments_source with
     | Board.Comments_unsettled { pending; _ } -> pending
     | _ -> Alcotest.fail "actual published rewrite must retain uncertainty" in
@@ -392,10 +393,8 @@ let test_completed_recovery_survives_reserved_close base_path =
   let comment = require (append store post "row whose recovery receipt must survive") in
   ignore (require (Board.vote_comment store ~reader:Masc_board_handlers.Board_access.Operator ~voter:"recovery-receipt-voter"
     ~comment_id:(Board.Comment_id.to_string comment.id) ~direction:Board.Up));
-  Board.with_persist_lock store (fun () ->
-    let snapshot = Board.with_lock store (fun () -> Board.capture_comments_snapshot store) in
-    fail_parent := true;
-    require_io_error (Board.save_comments_snapshot store snapshot));
+  fail_parent := true;
+  require_io_error (rewrite_comments store);
   fail_recovery := true;
   (match Board.with_persist_lock store (fun () -> Board.settle_comments_source store) with
    | _ -> Alcotest.fail "the recovery's reserved close must escape unchanged"
@@ -433,10 +432,11 @@ let test_unfinished_publication_cannot_adopt_foreign_rows base_path =
   let path = Board.comments_path store in
   let bytes = Fs_compat.load_file path in
   Board.with_persist_lock store (fun () ->
-    Board.with_lock store (fun () ->
-      Board.mark_dirty_comment store (Board.Comment_id.to_string uncommitted.id));
+    Masc_board_handlers.Board_core_persist.mark_rewrite store Comments;
     require (Board.publish_comment_append store receipt));
-  Board.rewrite_comments store;
+  Board.flush_dirty store;
+  Alcotest.(check bool) "the refused cleanup stays due" true
+    (Board.Rewrites.mem Comments store.rewrites_due);
   Alcotest.(check string) "owned cleanup cannot erase an intervening foreign row"
     bytes (Fs_compat.load_file path);
   let restarted = new_store base_path in
@@ -661,7 +661,7 @@ let test_snapshot_reuse_preserves_top_k_order_and_votes base_path =
           ~voter:"voter-1"
           ~comment_id:(Board.Comment_id.to_string first_comment.id)
           ~direction:Board.Up));
-  Board.flush_dirty store;
+  require (rewrite_comments store);
   let top_5 = Board.list_comments store ~limit:5 () in
   let all_sorted = Board.list_comments store ~limit:100 () in
   let expected_5 = List.filteri (fun i _ -> i < 5) all_sorted in
@@ -675,7 +675,7 @@ let test_snapshot_reuse_preserves_top_k_order_and_votes base_path =
     require (Board.get_comment restarted
       ~comment_id:(Board.Comment_id.to_string first_comment.id))
   in
-  Alcotest.(check int) "mutated comment vote survives slice-reused flush" 1
+  Alcotest.(check int) "mutated comment vote survives slice-reused rewrite" 1
     reloaded_first.votes_up
 
 (* T3, T4 and T5 over one thread: three appends each add one piece; voting
@@ -696,9 +696,7 @@ let test_append_adds_one_piece_and_rewrite_reuses_rows base_path =
   ignore (require (Board.vote_comment store ~reader:Masc_board_handlers.Board_access.Operator
     ~voter:"comments-source-voter" ~comment_id:(Board.Comment_id.to_string third.id)
     ~direction:Board.Up));
-  Board.with_persist_lock store (fun () ->
-    let snapshot = Board.with_lock store (fun () -> Board.capture_comments_snapshot store) in
-    require (Board.save_comments_snapshot store snapshot));
+  require (rewrite_comments store);
   let rows = List.filter (fun row -> row <> "") (String.split_on_char '\n' (Fs_compat.load_file path)) in
   let line row = String.sub row 0 (String.length row - 1) in
   Alcotest.(check int) "the rewrite keeps three rows" 3 (List.length rows);
@@ -716,7 +714,7 @@ let () = Alcotest.run "board comments source"
      Alcotest.test_case "a read that met a lock is tried again" `Quick (with_fixture test_contended_read_is_tried_again);
      Alcotest.test_case "a call that waited behind a clearing read reads nothing" `Quick
        (with_fixture test_waiting_call_reads_nothing_after_a_clearing_read);
-     Alcotest.test_case "stale flush retains foreign append" `Quick (with_fixture test_stale_snapshot_keeps_foreign_append);
+     Alcotest.test_case "stale flush retains foreign append" `Quick (with_fixture test_stale_rewrite_keeps_foreign_append);
      Alcotest.test_case "same inode and size do not authorize overwrite" `Quick
        (with_fixture test_same_inode_same_length_edit_is_not_overwritten);
      Alcotest.test_case "known nonwrite retries but observed loss refuses" `Quick

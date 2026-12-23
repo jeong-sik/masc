@@ -593,8 +593,8 @@ let warn_for_dropped_model_capabilities ~(model_name : string) (caps : Runtime_s
       Log.Misc.warn
         "[models.%s.capabilities] declares %s, but the AGENT_CORE embedded catalog \
          row decides model facts; these lines are ignored for the catalogued \
-         model. To change this deployment, replace the catalog with \
-         AGENT_CORE_MODEL_CATALOG."
+         model. Delete them from runtime.toml, unless this model is also bound to a \
+         provider the catalog has no row for: that binding reads them."
         model_name
         (String.concat ", " dropped)
 ;;
@@ -620,7 +620,6 @@ let declared_capabilities_override_of_model_spec
     (match spec.capabilities with
      | None -> None
      | Some runtime_caps ->
-       warn_for_dropped_model_capabilities ~model_name:spec.id runtime_caps;
        let eff_image_input =
          Option.value runtime_caps.supports_image_input ~default:catalog_caps.supports_image_input
        in
@@ -1019,6 +1018,19 @@ let validate_cache_retention (provider : Runtime_schema.provider)
          provider.id model_id (Runtime_schema.cache_retention_to_string retention) provider.protocol)
 ;;
 
+(* A binding that states no lifetime asks for the one its provider row gives.
+   The row speaks for the provider, not for each of its models: a model whose
+   wire carries no lifetime is called without one. Nobody stated it, so there
+   is nothing to refuse. *)
+let requested_cache_retention ~stated ~provider_default validate =
+  match stated, provider_default with
+  | Some _, (Some _ | None) | None, None -> validate stated
+  | None, Some _ ->
+    (match validate provider_default with
+     | Ok _ as asked -> asked
+     | Error (_ : string) -> validate None)
+;;
+
 let validate_responses_options (provider : Runtime_schema.provider)
     ~(kind : Llm_provider.Provider_config.provider_kind option)
     ~(model_id : string) ~request_path =
@@ -1135,6 +1147,83 @@ let validate_provider_routing_filter (provider : Runtime_schema.provider)
             provider.id model_id provider.protocol))
 ;;
 
+(* How the requests for one model go out at one endpoint, as the catalog and the
+   declaration say it. No credential is read. *)
+type resolved_model =
+  { kind : Llm_provider.Provider_config.provider_kind
+  ; request_path : string
+  ; request_policy : Llm_provider.Capabilities.request_policy
+  ; capabilities_override : Llm_provider.Capabilities.capabilities option
+  ; anthropic_thinking_control_override :
+      Llm_provider.Capabilities.anthropic_thinking_control option
+  }
+
+let resolve_model ~declarations ~declaration ~base_url (provider : Runtime_schema.provider)
+    (spec : Runtime_schema.model_spec) =
+  let open Result.Syntax in
+  let* kind = provider_kind_for_http_provider ?declaration provider in
+  (* Vertex AI serves the canonical Gemini model catalog without duplicating
+     [serves_bare_models] onto a second [models.toml] provider row. When a
+     [vertex-gemini] provider omits [catalog-provider] and has no matching
+     provider row of its own, resolve capabilities against the canonical
+     ["gemini"] provider row so Gemini 3 models inherit
+     [Gemini_explicit_cached_content] while Gemini 4 rows keep
+     [No_prompt_cache_wire]. *)
+  let capability_provider_id =
+    match provider.api_format, declaration, provider.catalog_provider with
+    | Runtime_schema.Vertex_gemini_api, None, None -> "gemini"
+    | Runtime_schema.Vertex_gemini_api, (Some _ | None), (Some _ | None)
+    | ( ( Runtime_schema.Messages_api
+        | Runtime_schema.Chat_completions_api
+        | Runtime_schema.Ollama_api
+        | Runtime_schema.Gemini_api
+        | Runtime_schema.Codex_app_server_runtime
+        | Runtime_schema.Claude_code_runtime
+        | Runtime_schema.Acp_runtime )
+      , _
+      , _ ) -> Runtime_schema.catalog_provider_id provider
+  in
+  let request_policy =
+    Llm_provider.Capabilities.resolve_snapshot_request_policy
+      ~snapshot:declarations
+      ~wire:kind
+      ~provider_id:capability_provider_id
+      ~model_id:spec.api_name
+  in
+  let request_path = request_path_for_http_provider ~provider ~declaration ~kind ~base_url in
+  let+ anthropic_thinking_control_override =
+    anthropic_thinking_control_override_of_model_spec
+      ~wire:kind
+      ~provider_id:provider.id
+      ~request_policy
+      spec
+  in
+  { kind
+  ; request_path
+  ; request_policy
+  ; capabilities_override =
+      model_capabilities_override_of_model_spec
+        ~wire:kind
+        ~request_policy:
+          (Llm_provider.Provider_config.request_policy_for_http ~kind ~request_path request_policy)
+        spec
+  ; anthropic_thinking_control_override
+  }
+;;
+
+let has_model_row request_policy =
+  match Llm_provider.Capabilities.request_policy_catalog_answer request_policy with
+  | Llm_provider.Capabilities.Model_row _ -> true
+  | Llm_provider.Capabilities.Provider_preset _ | Llm_provider.Capabilities.No_catalog_answer ->
+    false
+;;
+
+let reasoning_uncontrolled (spec : Runtime_schema.model_spec) =
+  match spec.thinking_control with
+  | Uncontrolled -> true
+  | As_supported | Switched _ -> false
+;;
+
 let provider_config_from_declared_provider ?person_account ?binding_max_context ?keep_alive ?num_ctx ?repeat_penalty
     ?max_tokens
     ?repeat_last_n ?return_progress
@@ -1190,31 +1279,17 @@ let provider_config_from_declared_provider ?person_account ?binding_max_context 
       | Acp_runtime ->
         Ok (Llm_provider.Provider_config.Provider_default, Llm_provider.Provider_config.Static_credential)
     in
-    (match provider_kind_for_http_provider ?declaration provider with
-     | Ok kind ->
-       (* Vertex AI serves the canonical Gemini model catalog without duplicating
-          [serves_bare_models] onto a second [models.toml] provider row. When a
-          [vertex-gemini] provider omits [catalog-provider] and has no matching
-          provider row of its own, resolve capabilities against the canonical
-          ["gemini"] provider row so Gemini 3 models inherit
-          [Gemini_explicit_cached_content] while Gemini 4 rows keep
-          [No_prompt_cache_wire]. *)
-       let capability_provider_id =
-         match provider.api_format, declaration, provider.catalog_provider with
-         | Runtime_schema.Vertex_gemini_api, None, None -> "gemini"
-         | Runtime_schema.Vertex_gemini_api, (Some _ | None), (Some _ | None)
-         | ( ( Runtime_schema.Messages_api
-             | Runtime_schema.Chat_completions_api
-             | Runtime_schema.Ollama_api
-             | Runtime_schema.Gemini_api
-             | Runtime_schema.Codex_app_server_runtime
-             | Runtime_schema.Claude_code_runtime
-             | Runtime_schema.Acp_runtime )
-           , _
-           , _ ) -> Runtime_schema.catalog_provider_id provider
-       in
-       let request_policy = Llm_provider.Capabilities.resolve_snapshot_request_policy ~snapshot:declarations ~wire:kind
-           ~provider_id:capability_provider_id ~model_id:spec.api_name in
+    (match resolve_model ~declarations ~declaration ~base_url provider spec with
+     | Ok
+         { kind
+         ; request_path
+         ; request_policy
+         ; capabilities_override = model_capabilities_override
+         ; anthropic_thinking_control_override = model_anthropic_thinking_control_override
+         } ->
+       if has_model_row request_policy
+       then
+         Option.iter (warn_for_dropped_model_capabilities ~model_name:spec.id) spec.capabilities;
        let catalog_capabilities =
          Llm_provider.Capabilities.request_policy_capabilities request_policy in
        let prompt_cache_wire =
@@ -1227,19 +1302,20 @@ let provider_config_from_declared_provider ?person_account ?binding_max_context 
          | Some caps -> caps.Llm_provider.Capabilities.supports_explicit_cache_opt_out
          | None -> false
        in
-       let request_path =
-         request_path_for_http_provider ~provider ~declaration ~kind ~base_url
-       in
        let* { cache_extended_ttl; prompt_cache_retention } =
-         validate_cache_retention provider ~kind:(Some kind) ~model_id:spec.id
-           ~request_path
-           ~supports_extended_cache_ttl:(Declarations.supports_extended_cache_ttl
+         requested_cache_retention ~stated:cache_retention
+           ~provider_default:(Declarations.default_cache_retention
              declarations ~provider_id:(Runtime_schema.catalog_provider_id provider))
-           ~supports_prompt_cache_retention:(Declarations.supports_prompt_cache_retention
-             declarations ~provider_id:(Runtime_schema.catalog_provider_id provider))
-           ~supports_explicit_cache_opt_out
-           ~prompt_cache_wire
-           ~cache_retention
+           (fun cache_retention ->
+              validate_cache_retention provider ~kind:(Some kind) ~model_id:spec.id
+                ~request_path
+                ~supports_extended_cache_ttl:(Declarations.supports_extended_cache_ttl
+                  declarations ~provider_id:(Runtime_schema.catalog_provider_id provider))
+                ~supports_prompt_cache_retention:(Declarations.supports_prompt_cache_retention
+                  declarations ~provider_id:(Runtime_schema.catalog_provider_id provider))
+                ~supports_explicit_cache_opt_out
+                ~prompt_cache_wire
+                ~cache_retention)
        in
        let* () =
          validate_responses_options provider ~kind:(Some kind) ~model_id:spec.id ~request_path
@@ -1248,39 +1324,25 @@ let provider_config_from_declared_provider ?person_account ?binding_max_context 
          validate_explicit_context_cache_ttl_s provider ~spec ~prompt_cache_wire
        in
        let* () = validate_agent_compaction_threshold provider ~spec in
-       let model_capabilities_override =
-         model_capabilities_override_of_model_spec
-           ~wire:kind
-           ~request_policy:(Llm_provider.Provider_config.request_policy_for_http
-             ~kind ~request_path request_policy)
-           spec
-       in
-       let* model_anthropic_thinking_control_override =
-         anthropic_thinking_control_override_of_model_spec
-           ~wire:kind
-           ~provider_id:provider.id
-           ~request_policy
-           spec
-       in
        let* max_context =
          effective_context_override ~provider_id:provider.id ~model_id:spec.id
            ~catalog_capabilities ~model_capabilities_override selected_context
        in
-       let* api_key, admission =
+       let api_key, admission =
          match person_account with
          | Some provider_account_id ->
-           Ok
-             ( Llm_provider.Secret.empty
-             , Runtime_credential_selection.person_key_admission
-                 ~provider_id:provider.id
-                 ~provider_account_id )
+           ( Llm_provider.Secret.empty
+           , Runtime_credential_selection.person_key_admission
+               ~provider_id:provider.id
+               ~provider_account_id )
          | None ->
-           materialize_credentials_from_declaration
-             ~provider_id:provider.id
-             ~declaration
-             ~credential:provider.credentials
-           |> Result.map (fun (credential : Runtime_credential_selection.materialized) ->
-                credential.api_key, credential.admission)
+           let (credential : Runtime_credential_selection.materialized) =
+             materialize_credentials_from_declaration
+               ~provider_id:provider.id
+               ~declaration
+               ~credential:provider.credentials
+           in
+           credential.api_key, credential.admission
        in
        let* generation_authority = match person_account, provider.shared_dispatch, provider.admission_account with
          | Some _, _, _ | None, None, _ -> Ok None
@@ -1357,10 +1419,7 @@ let provider_config_from_declared_provider ?person_account ?binding_max_context 
             (* Paired with the effort above: on a wire that turns reasoning on when the
                request carries no control, one of the two has to be said. This is the
                row saying it rides the provider default on purpose. *)
-            ~reasoning_uncontrolled:
-              (match spec.thinking_control with
-               | Uncontrolled -> true
-               | As_supported | Switched _ -> false)
+            ~reasoning_uncontrolled:(reasoning_uncontrolled spec)
             ?keep_alive
             ?num_ctx
             ?repeat_penalty
@@ -1375,13 +1434,11 @@ let provider_config_from_declared_provider ?person_account ?binding_max_context 
             ()
        |> Llm_provider.Provider_config.with_request_policy request_policy
        in
-       let has_catalog_model_row =
-         match Llm_provider.Capabilities.request_policy_catalog_answer request_policy with
-         | Llm_provider.Capabilities.Model_row _ -> true
-         | Llm_provider.Capabilities.Provider_preset _
-         | Llm_provider.Capabilities.No_catalog_answer -> false
-       in
-       Ok { provider_config; credential_admission = admission; has_catalog_model_row }
+       Ok
+         { provider_config
+         ; credential_admission = admission
+         ; has_catalog_model_row = has_model_row request_policy
+         }
      | Error reason -> Error reason)
   | Cli _ ->
     Error (Printf.sprintf
@@ -1389,43 +1446,45 @@ let provider_config_from_declared_provider ?person_account ?binding_max_context 
       provider.id provider.protocol)
 ;;
 
-let http_model_declares_tools
-      (provider : Runtime_schema.provider)
-      (spec : Runtime_schema.model_spec)
-  : (bool, string) result
-  =
+type http_request =
+  { config : Llm_provider.Provider_config.t
+  ; has_catalog_model_row : bool
+  }
+
+let http_request ~declarations (provider : Runtime_schema.provider) (spec : Runtime_schema.model_spec) =
   let open Result.Syntax in
-  let declarations = Declarations.current () in
   let* declaration =
     Result.map_error (catalog_row_refusal_text provider) (catalog_declaration declarations provider)
   in
-  let* kind = provider_kind_for_http_provider ?declaration provider in
-  let request_policy =
-    Llm_provider.Capabilities.resolve_snapshot_request_policy
-      ~snapshot:declarations
-      ~wire:kind
-      ~provider_id:(Runtime_schema.catalog_provider_id provider)
-      ~model_id:spec.api_name
+  let* base_url =
+    match provider.transport with
+    | Http base_url -> Ok (Host_address.normalize_loopback_base_url base_url)
+    | Cli _ -> Error (Printf.sprintf "provider %S is a command, not an HTTP endpoint" provider.id)
   in
-  let model_capabilities_override =
-    model_capabilities_override_of_model_spec ~wire:kind ~request_policy spec
+  let+ { kind
+       ; request_path
+       ; request_policy
+       ; capabilities_override
+       ; anthropic_thinking_control_override
+       }
+    =
+    resolve_model ~declarations ~declaration ~base_url provider spec
   in
-  let cfg =
-    Llm_provider.Provider_config.make
-      ~kind
-      ~provider_id:(Runtime_schema.catalog_provider_id provider)
-      ~model_id:spec.api_name
-      ~base_url:""
-      ~api_key:""
-      ~request_path:""
-      ?model_capabilities_override
-      ()
-    |> Llm_provider.Provider_config.with_request_policy request_policy
-  in
-  let caps, (_ : Llm_provider.Provider_config.capability_source) =
-    Llm_provider.Provider_config.resolve_request_capabilities cfg
-  in
-  Ok caps.Llm_provider.Capabilities.supports_tools
+  { config =
+      Llm_provider.Provider_config.make
+        ~kind
+        ~provider_id:(Runtime_schema.catalog_provider_id provider)
+        ~model_id:spec.api_name
+        ~base_url
+        ~request_path
+        ?model_capabilities_override:capabilities_override
+        ?model_anthropic_thinking_control_override:anthropic_thinking_control_override
+        ?reasoning_effort:spec.reasoning_effort
+        ~reasoning_uncontrolled:(reasoning_uncontrolled spec)
+        ()
+      |> Llm_provider.Provider_config.with_request_policy request_policy
+  ; has_catalog_model_row = has_model_row request_policy
+  }
 ;;
 
 (* Materialize the exact HTTP binding and its credential authority together. *)
@@ -1503,16 +1562,43 @@ let official_cli_path client ~command =
   |> Result.map_error Runtime_official_cli_install.path_error_message
 ;;
 
+(* The account keeps its runtimes: the table names what they are of, and only
+   their own calls are refused. *)
+let seal_unread_account ~client ~key_file (provider : Runtime_schema.provider) why =
+  let declaration = provider.account_home in
+  Runtime_official_account.resolve_home ~client ~declaration
+  |> Result.map (fun home ->
+    Runtime_account_access.seal_unread
+      ~client
+      ~provider_id:provider.id
+      ~home
+      ~home_is_declared:(Option.is_some declaration)
+      ~key_file
+      why)
+;;
+
 let codex_app_server_execution (provider : Runtime_schema.provider)
     (spec : Runtime_schema.model_spec) : (Runtime_execution.t, string) result =
   let open Result.Syntax in
   let* command = validate_codex_provider provider in
   let* cli_path = official_cli_path Codex ~command in
-  let* captured = Runtime_official_account.capture ~client:Codex ~declaration:provider.account_home in
+  let* account_home =
+    match
+      Runtime_official_account.capture_home ~client:Codex ~declaration:provider.account_home
+    with
+    | Ok captured -> Ok (Runtime_account_access.seal captured)
+    | Error (Runtime_official_account.Home_not_read detail) ->
+      seal_unread_account
+        ~client:Codex
+        ~key_file:None
+        provider
+        (Runtime_account_fault.Home_config detail)
+    | Error (Runtime_official_account.Home_not_captured detail) -> Error detail
+  in
   Ok
     (Runtime_execution.Codex_app_server
        { cli_path
-       ; account_home = Runtime_account_access.seal captured
+       ; account_home
        ; model = Some spec.api_name
        ; timeout_s = Runtime_codex_app_server.default_admission_timeout_s
        })
@@ -1608,11 +1694,14 @@ let claude_code_execution (provider : Runtime_schema.provider)
      | Ok captured ->
        Ok (claude_code_execution_of ~cli_path ~account_home:(Runtime_account_access.seal captured) ~spec)
      | Error (Runtime_official_account.Key_not_read error) ->
-       Error
-         (Printf.sprintf
-            "provider %S uses claude-code on a file credential: %s"
-            provider.id
-            (Runtime_api_key_file.read_error_to_string error))
+       let+ account_home =
+         seal_unread_account
+           ~client:Claude_code
+           ~key_file:(Some path)
+           provider
+           (Runtime_account_fault.Key_file error)
+       in
+       claude_code_execution_of ~cli_path ~account_home ~spec
      | Error (Runtime_official_account.Key_not_captured detail) -> Error detail)
 ;;
 
@@ -1763,24 +1852,6 @@ let validate_official_binding
         ~provider_ignore:binding.provider_ignore
   in
   refuse_anthropic_thinking_control_on_official_client provider spec
-;;
-
-let validate_official_subscription_declaration
-      (provider : Runtime_schema.provider)
-      (spec : Runtime_schema.model_spec)
-      (binding : Runtime_schema.binding)
-  =
-  let open Result.Syntax in
-  let* () = validate_official_binding provider spec binding in
-  (* Subscription verification substitutes the person's credentials for the
-     template's. Here only the declaration is known, before account lookup. *)
-  let provider = { provider with credentials = None } in
-  match provider.api_format with
-  | Codex_app_server_runtime -> Result.map (fun (_ : string) -> ()) (validate_codex_provider provider)
-  | Claude_code_runtime ->
-    Result.map (fun (_ : string * claude_credential) -> ()) (validate_claude_provider provider)
-  | Acp_runtime | Messages_api | Chat_completions_api
-  | Ollama_api | Gemini_api | Vertex_gemini_api -> Error "not a person subscription runtime"
 ;;
 
 let official_execution_materialization result =

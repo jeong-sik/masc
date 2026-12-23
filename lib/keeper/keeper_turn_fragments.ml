@@ -33,13 +33,11 @@ type read_error =
   | Not_json of string
   | Malformed of W.wire_error
   | Message_rejected of string
-  | Incomplete_line
 
 let read_error_to_string = function
   | Not_json message -> "history line is not valid JSON: " ^ message
   | Malformed error -> "history line rejected: " ^ W.wire_error_to_string error
   | Message_rejected detail -> "history line's message rejected: " ^ detail
-  | Incomplete_line -> "history line has no newline: an append never completed"
 ;;
 
 type file =
@@ -138,59 +136,48 @@ let decode_line text =
   | exception Yojson.Json_error message -> Error (Not_json message)
 ;;
 
-(* A history file is decoded in the chunks the turn log uses
-   ({!Private_jsonl_scan.decode_rows}): decoded on the reading fiber, a whole
-   file held the main domain for up to two seconds after the read
-   (#57923). *)
-let numbered_lines ~rows ~rows_end ~end_offset =
-  let complete =
-    match List.rev (String.split_on_char '\n' rows) with
-    | [] -> []
-    | _after_last_newline :: reversed -> List.rev reversed
-  in
-  let decoded =
-    Private_jsonl_scan.decode_rows
-      ~decode:(fun number text -> number, decode_line text)
-      (List.mapi (fun index text -> index + 1, text) complete)
-  in
-  if rows_end < end_offset
-  then decoded @ [ List.length complete + 1, Error Incomplete_line ]
-  else decoded
-;;
+(* [read] goes on to the end, so its scan has no value to stop with. *)
+type never = |
 
-let read ~session_dir file =
+(* How many lines one locked read takes. No append waits for it: a Keeper's
+   history files are written by its own turns, which read them between their
+   writes. A read waits for its turn at the file host far longer than it
+   reads, so the lines a turn's start needs should come in one. *)
+let rows_per_read = 4096
+
+let read ~session_dir ~from file =
   let path = path ~session_dir file in
-  let of_rows = function
-    | Fs_compat.Private_jsonl_rows.Rows_missing -> Ok []
-    | Fs_compat.Private_jsonl_rows.Rows_present { rows; rows_end; end_offset } ->
-      Ok (numbered_lines ~rows ~rows_end ~end_offset)
-  in
-  let settled cleanup_failure =
-    Log.Keeper.warn
-      "history read; descriptor settlement failed path=%s: %s"
-      path
-      (Fs_compat.private_jsonl_operation_failure_to_string cleanup_failure)
-  in
-  let unreadable error =
-    Error (Printf.sprintf "history store unreadable path=%s: %s" path (Fs_compat.Private_jsonl_rows.error_to_string error))
-  in
-  match Fs_compat.read_private_jsonl_rows_locked_result path with
-  | Fs_compat.Private_file_succeeded rows -> of_rows rows
-  | Fs_compat.Private_file_succeeded_with_cleanup_failure { value; cleanup_failure } ->
-    settled cleanup_failure;
-    of_rows value
-  | Fs_compat.Private_file_failed error ->
-    unreadable error
-  | Fs_compat.Private_file_failed_with_cleanup_failure
-      { error; cleanup_failure } ->
-    settled cleanup_failure;
-    unreadable error
+  let unread detail = Error (Printf.sprintf "history store unreadable path=%s: %s" path detail) in
+  match
+    Private_jsonl_scan.fold_from_decoded path ~from ~rows_per_read
+      ~decode:(fun ~at row -> at, decode_line row)
+      ~init:[]
+      ~f:(fun lines_rev line ->
+        (Continue (line :: lines_rev) : (_, never) Private_jsonl_scan.step))
+  with
+  | Ok (Reached_end lines_rev) -> Ok (List.rev lines_rev)
+  | Ok (Stopped _) -> .
+  | Error (Scan_failed error) -> unread (Private_jsonl_scan.error_to_string error)
+  | Error (Not_a_row_start { from; length }) ->
+    unread (Printf.sprintf "no line starts at byte %d of its %d" from length)
 ;;
 
 type recent_messages =
   { messages : observed_message list
   ; prefix_omitted : bool
   }
+
+(* [rows] is empty or ends with a line break: nothing follows the last one. *)
+let decode_rows rows =
+  let complete =
+    match List.rev (String.split_on_char '\n' rows) with
+    | [] -> []
+    | (_ : string) :: complete_rev -> List.rev complete_rev
+  in
+  Private_jsonl_scan.decode_rows
+    ~decode:(fun (_ : int) row -> decode_line row)
+    (List.mapi (fun index row -> index, row) complete)
+;;
 
 let read_recent_messages ~session_dir ~roles ~limit file =
   let file_path = path ~session_dir file in
@@ -199,15 +186,14 @@ let read_recent_messages ~session_dir ~roles ~limit file =
     | Tail_present { incomplete_tail=true; _ } ->
       Error "history ends with an incomplete append"
     | Tail_present { rows; prefix_omitted; incomplete_tail=false; _ } ->
-      let lines = numbered_lines ~rows ~rows_end:(String.length rows) ~end_offset:(String.length rows) in
-      let* messages = List.fold_left (fun acc (_, line) ->
+      let* messages = List.fold_left (fun acc line ->
         let* acc = acc in
         match line with
         | Error error -> Error (read_error_to_string error)
         | Ok (Fragment (Message ({message;_} as observed))) when List.mem message.role roles ->
           Ok (observed :: acc)
         | Ok (Fragment (Message _ | Tool_observation _)) | Ok Untagged -> Ok acc)
-          (Ok []) lines in
+          (Ok []) (decode_rows rows) in
       let omitted = prefix_omitted || List.length messages > limit in
       Ok { messages=List.rev (List.filteri (fun i _ -> i < limit) messages); prefix_omitted=omitted }
   in
@@ -254,22 +240,10 @@ let fragments_of_turn grouped turn_ref =
 ;;
 
 let first_refused lines =
-  let first_named =
-    List.find_map
-      (fun (line, read) ->
-         match read with
-         | Ok (Fragment _) -> Some line
-         | Ok Untagged | Error _ -> None)
-      lines
-  in
-  match first_named with
-  | None -> None
-  | Some first_named ->
-    List.find_map
-      (fun (line, read) ->
-         match read with
-         | Error ((Not_json _ | Malformed _ | Message_rejected _) as error) when line > first_named
-           -> Some (line, error)
-         | Error (Not_json _ | Malformed _ | Message_rejected _ | Incomplete_line) | Ok _ -> None)
-      lines
+  List.find_map
+    (fun (offset, read) ->
+       match read with
+       | Error error -> Some (offset, error)
+       | Ok (_ : line) -> None)
+    lines
 ;;

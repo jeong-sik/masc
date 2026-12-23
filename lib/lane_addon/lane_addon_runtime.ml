@@ -1,10 +1,11 @@
 open Lane_addon_types
 module Fleet_ledger = Lane_addon_broadcast_delivery
 module Host_progress = Lane_host_progress_laws
+module Opening = Browser_opening_laws
 module Lifecycle = Lane_addon_lifecycle
 module String_set = Set.Make (String)
 open Result.Syntax
-type operation = Attach | Inspect | Observe | Detach | Restart | Retain | Slice | Evidence | Act | Action_status
+type operation = Attach | List_live | Inspect | Inspect_live | Observe | Detach | Restart | Retain | Slice | Evidence | Act | Action_status
 type error =
   | Request_rejected of string
   | Policy_rejected of string
@@ -1212,6 +1213,21 @@ let log_detached ~(configuration : configuration_owner option) ~package_id ~run_
         | Some owner -> " for installation " ^ owner.id
         | None -> " attached by manual Attach"))
 
+(* Attach has already logged this instance as attached, so a start that fails
+   needs its own line, in the module where that one is read. *)
+let log_not_started (e : entry) failure =
+  let reason = Lifecycle.failure_to_string failure in
+  Log.LaneAddon.emit Log.Warn
+    ~details:(`Assoc [
+      "event", `String "start";
+      "outcome", `String "failed";
+      "installation_id", installation_field e.configuration;
+      "instance_id", `String e.instance_id;
+      "package_id", `String e.package.id;
+      "run_id", `String e.run_id;
+      "reason", `String reason ])
+    (Printf.sprintf "%s instance %s did not start: %s" e.package.id e.instance_id reason)
+
 let log_cleanup_failure instance_id package_id resource failure =
   Log.Misc.warn "Lane Add-on cleanup was not confirmed for instance %s (package %s, resource %s): %s"
     instance_id package_id (Option.fold ~none:"none" ~some:Lifecycle.resource_to_string resource) (Lifecycle.failure_to_string failure)
@@ -1522,18 +1538,19 @@ let perform_action m e (c : connection) ({receipt = queued; host_action} : queue
             let sources = `Assoc ["kind", `String "lane_action";
               "request", Lane_addon_action.to_json running;
               "package_status", Lane_action_wire.status_json package_result.Lane_addon_action.status] in
-            (* A host POST produces an HTTP receipt. Only a package's own
-               returned observation may advance its output sequence. *)
-            let evidence = match host_action with
-              | None -> commit_output m e ~sources package_result.output
-              | Some _ -> Ok () in
+            (* A receipt alone never advances the observation sequence.
+               An actual packet with empty rows does. *)
+            let evidence = match host_action, package_result.output with
+              | None, Some output -> commit_output m e ~sources output
+              | Some _, _ | None, None -> Ok () in
             (match evidence with
              | Error message -> {(unkept "uncommitted evidence" received) with
                  detail = Some ("package returned a result but its evidence was not committed: " ^ message)}
              | Ok () ->
-                 let detail = Option.value
-                   ~default:"outcome reported by the package; interpret its result and retained evidence"
-                   host_detail in
+                 let detail = match host_detail, package_result.output with
+                   | Some detail, _ -> detail
+                   | None, None -> "package outcome recorded without a new observation"
+                   | None, Some _ -> "outcome reported by the package; interpret its result and retained evidence" in
                  {(after ~saved:running.state "a kept package result"
                      (Lane_action_laws.Package_answered package_result.status) received) with
                    detail = Some detail}) in
@@ -1575,19 +1592,46 @@ let storage_identity (e : entry) =
       Some Keeper_storage.{installation_id=owner.id; worker_revision=owner.revision}
   | Some _ | None -> None
 
-let host_issue_to_json = function
-  | Listing_failed detail -> `Assoc ["kind", `String "listing_failed"; "detail", `String detail]
-  | Listing_refused detail -> `Assoc ["kind", `String "listing_refused"; "detail", `String detail]
-  | Relisted_delivered_request request_id ->
-      `Assoc ["kind", `String "relisted_delivered_request"; "request_id", `String request_id]
-  | Result_delivery_failed {request_id; detail} ->
-      `Assoc ["kind", `String "result_delivery_failed"; "request_id", `String request_id; "detail", `String detail]
-  | Exact_record_failed {request_id; detail} ->
-      `Assoc ["kind", `String "exact_record_failed"; "request_id", `String request_id; "detail", `String detail]
-  | Ask_record_failed {request_id; detail} ->
-      `Assoc ["kind", `String "ask_record_failed"; "request_id", `String request_id; "detail", `String detail]
-  | No_exact_runner -> `Assoc ["kind", `String "no_exact_runner"]
-  | No_web_search_runner -> `Assoc ["kind", `String "no_web_search_runner"]
+let host_issue_kind = function
+  | Listing_failed _ -> "listing_failed"
+  | Listing_refused _ -> "listing_refused"
+  | Relisted_delivered_request _ -> "relisted_delivered_request"
+  | Result_delivery_failed _ -> "result_delivery_failed"
+  | Exact_record_failed _ -> "exact_record_failed"
+  | Ask_record_failed _ -> "ask_record_failed"
+  | No_exact_runner -> "no_exact_runner"
+  | No_web_search_runner -> "no_web_search_runner"
+
+let host_issue_to_json issue =
+  let fields = match issue with
+    | Listing_failed detail | Listing_refused detail -> ["detail", `String detail]
+    | Relisted_delivered_request request_id -> ["request_id", `String request_id]
+    | Result_delivery_failed {request_id; detail}
+    | Exact_record_failed {request_id; detail}
+    | Ask_record_failed {request_id; detail} -> ["request_id", `String request_id; "detail", `String detail]
+    | No_exact_runner | No_web_search_runner -> [] in
+  `Assoc (("kind", `String (host_issue_kind issue)) :: fields)
+
+(* A refused listing repeats on every cycle, so a line is written when the kind
+   of issue changes, not once a cycle. The detail can quote what the worker
+   sent, so the line names only the kind; Inspect shows the detail. *)
+let log_host_issue_change (e : entry) ~previous ~current =
+  let emit level ~outcome text =
+    Log.LaneAddon.emit level
+      ~details:(`Assoc [
+        "event", `String "host_requests";
+        "outcome", `String outcome;
+        "installation_id", installation_field e.configuration;
+        "instance_id", `String e.instance_id;
+        "package_id", `String e.package.id;
+        "run_id", `String e.run_id ])
+      (Printf.sprintf "%s instance %s: %s" e.package.id e.instance_id text) in
+  match Option.map host_issue_kind previous, Option.map host_issue_kind current with
+  | None, None -> ()
+  | Some before, Some kind when String.equal before kind -> ()
+  | (None | Some _), Some kind ->
+      emit Log.Warn ~outcome:kind ("its requests to MASC are not all handled: " ^ kind)
+  | Some before, None -> emit Log.Info ~outcome:"handled" ("its requests to MASC are handled again after " ^ before)
 
 let host_wait_reason_json = function
   | Awaiting_operator -> `Assoc ["reason", `String "awaiting_operator"]
@@ -1647,9 +1691,14 @@ let run_host_cycle m e (port : host_port) =
   let ends = ref [] and reached = ref 0 in
   let check_live () = if e.stopping then raise Host_cycle_stopped in
   let current_owner () : Lane_addon_host_delivery.owner = {
-    instance_id=e.instance_id;
-    authority=`Assoc ["configuration", Option.fold ~none:`Null ~some:configuration_owner_json e.configuration;
-      "source_access", Lane_addon_sources.access_to_json e.source_access; "binding", e.binding];
+    holder=(match e.package.state_storage with
+      | Persistent -> Lane_addon_host_delivery.Installation (installation_id e)
+      | Ephemeral -> Lane_addon_host_delivery.Instance e.instance_id);
+    (* Sorted as the declaration's revision is: reordering [binding] keys
+       leaves the declaration as it was. *)
+    authority=Yojson.Safe.sort (`Assoc [
+      "configuration", Option.fold ~none:`Null ~some:configuration_owner_json e.configuration;
+      "source_access", Lane_addon_sources.access_to_json e.source_access; "binding", e.binding]);
   } in
   let owner = current_owner () in
   let not_allowed reason = Deliver (`Assoc ["status", `String "not_allowed"; "reason", `String reason]) in
@@ -1944,9 +1993,11 @@ let run_host_cycle m e (port : host_port) =
   let request_issue = List.find_map (function
     | Request_failed issue -> Some issue
     | Request_delivered | Request_waiting _ -> None) in_order in
+  let previous = e.host_status.issue in
+  let current = match outcome with Ok () -> request_issue | Error issue -> Some issue in
   e.host_status <- { cycles = e.host_status.cycles + 1; waiting; exact_waiting;
-    observed_at = Some (Time_compat.now ());
-    issue = (match outcome with Ok () -> request_issue | Error issue -> Some issue) }
+    observed_at = Some (Time_compat.now ()); issue = current };
+  log_host_issue_change e ~previous ~current
 
 let observing m e =
   let recovering = match e.state with Lifecycle.Failed _ -> true
@@ -1988,7 +2039,9 @@ let run ~sw ~read_browser_document backend m e =
             if e.stopping then (
               match e.connection with None -> e.state <- fail_state e failure
               | Some _ -> stop_entry ~sw ~backend m e)
-            else failed m e failure
+            else (
+              log_not_started e failure;
+              failed m e failure)
         | Ok c ->
             let export_owner =
               match e.configuration, e.visibility, e.source_access with
@@ -2161,13 +2214,17 @@ let native_result result = Result.map_error (fun error ->
    per instance. The host never removes them. *)
 let kept_files_dirname = "kept-files"
 let native_kept_root store = Filename.concat (Lane_addon_store.root store) kept_files_dirname
+type browser_cleanup = admission:Native_addon_lease.t -> directory:string -> kept_root:string ->
+  (Browser_addon_socket.cleanup_result, string) result
+let browser_cleanup_key : browser_cleanup Eio.Fiber.key = Eio.Fiber.create_key ()
 let native_settlement ~store claim =
+  let cleanup = Option.value ~default:Browser_addon_socket.cleanup (Eio.Fiber.get browser_cleanup_key) in
   let* status = offload (fun () -> Native_addon_lease.status claim) |> native_result in
   match status with
   | Native_addon_lease.Settled ->
       (match Native_addon_lease.directories claim with
        | directory::_ ->
-           let* result = offload (fun () -> Browser_addon_socket.cleanup ~admission:claim ~directory
+           let* result = offload (fun () -> cleanup ~admission:claim ~directory
                ~kept_root:(native_kept_root store))
              |> Result.map_error (fun detail -> Lifecycle.Cleanup_unconfirmed detail) in
            (match result with
@@ -2332,6 +2389,14 @@ let backend ~store ~artifact_store () = match !override with
                   |> Result.map_error (fun detail -> Lifecycle.Worker_failed detail) in
             let* admission = prepare_native ~store ~installation_id ~instance_id ~cleanup_context ~is_live_instance in
             let retire () = offload (fun () -> Native_addon_lease.retire admission) |> native_result in
+            (* A stop that comes before the worker answers its start ends that
+               start, and then both settle this one allocation. Together, one
+               removes the directory while the other reads it, and a stop that
+               finds it gone in the middle reports a failure nothing retries.
+               One at a time, the second finds the released record. *)
+            let settling = Eio.Mutex.create () in
+            let settle () = Eio.Mutex.use_ro settling (fun () -> native_settlement ~store admission) in
+            let settled () = Result.map (fun (_ : Browser_addon_socket.settlement) -> ()) (settle ()) in
             (try
             Eio.Switch.check sw;
             let* () = match on_authority (Lifecycle.Native_admission {installation_id}) with
@@ -2345,7 +2410,7 @@ let backend ~store ~artifact_store () = match !override with
                   (match Eio.Cancel.protect (fun () -> offload (fun () -> Browser_addon_socket.acquire ~admission ~directory)) with
                    | Ok socket -> Ok (Some socket)
                    | Error detail -> let* ()=retire () in
-                       let* ()=native_settled ~store admission in Error (Lifecycle.Worker_failed detail)) in
+                       let* ()=settled () in Error (Lifecycle.Worker_failed detail)) in
             let command=match socket with None -> command | Some socket ->
               {command with arguments=command.arguments @ Browser_addon_socket.arguments socket
                 ~max_message_bytes:(Lane_addon_types.max_reply_bytes package)
@@ -2363,7 +2428,7 @@ let backend ~store ~artifact_store () = match !override with
                 Option.iter Browser_addon_client.revoke !browser_client;
                 let* _receipt=Lane_addon_native_worker.stop worker
                   |> Result.map_error (fun error -> Lifecycle.Cleanup_unconfirmed (Lane_addon_native_worker.error_to_string error)) in
-                let* settlement=native_settlement ~store admission in
+                let* settlement=settle () in
                 let receipt=native_release ~installation_id ~instance_id settlement in
                 combined_release:=Some receipt;Ok receipt in
             let wrap ~ready worker =
@@ -2435,7 +2500,7 @@ let backend ~store ~artifact_store () = match !override with
                     | Error detail -> let* _receipt=stop_worker worker in
                         Error (Lifecycle.Worker_failed detail))
                | Error error -> let* () = retire () in
-                   let* () = native_settled ~store admission in
+                   let* () = settled () in
                    Error (match error with
                     | Lane_addon_native_worker.Cleanup_unconfirmed detail -> Lifecycle.Cleanup_unconfirmed detail
                     | (Invalid_specification _ | Start_failed _ | Admission _ | Protocol _ | Stopped) as error ->
@@ -2444,7 +2509,7 @@ let backend ~store ~artifact_store () = match !override with
                Eio.Cancel.protect (fun () ->
                  match retire () with
                  | Error failure -> Log.Misc.error "Cancelled native retirement: %s" (Lifecycle.failure_detail failure)
-                 | Ok () -> match native_settled ~store admission with
+                 | Ok () -> match settled () with
                    | Ok () -> ()
                    | Error failure -> Log.Misc.error "Cancelled native resources remain retained: %s" (Lifecycle.failure_detail failure));
                raise exn)
@@ -3336,13 +3401,6 @@ let notify_activity ~config ~activity = Eio_context.run_on_owner_domain (fun () 
       if e.running && not e.stopping
         && Lane_addon_sources.interested e.refresh_interest activity
       then wake ~request:Refresh_sources e) m.entries)
-let notify_fusion_run ~run_id = Eio_context.run_on_owner_domain (fun () ->
-  Hashtbl.iter (fun _ m ->
-    Hashtbl.iter (fun _ e ->
-      if e.running && not e.stopping
-        && Lane_addon_sources.interested e.refresh_interest
-             (Lane_addon_sources.Fusion_changed run_id)
-      then wake ~request:Refresh_sources e) m.entries) managers)
 let find m args = let* id = text args "instance_id" in
   match Hashtbl.find_opt m.entries id with Some e -> Ok e | None -> Error "unknown active instance"
 let recovery_bindings m bindings =
@@ -3859,15 +3917,11 @@ let retain_unconfirmed m args =
    Read_auth callers already admitted by [reads_declaration]. Retains only
    source/record identifiers and target installation/port links ([sources],
    optional [records]) and omits unattached binding parameters
-   ([Snapshot_file.path], [Fusion_run.run_id], browser tab/request selectors,
-   record grant scopes, and package-specific [binding] keys). Declaration
-   [source_path], [package], and live/retained worker records keep their
-   existing read surface. *)
+   ([Snapshot_file.path], browser tab/request selectors, record grant scopes,
+   and package-specific [binding] keys). Declaration [source_path], [package],
+   and live/retained worker records keep their existing read surface. *)
 let declaration_binding_projection binding =
   let source_json = function
-    | Lane_addon_sources.Fusion_run { id; _ } ->
-        `Assoc ["source_id", `String id;
-          "kind", `String (Lane_addon_sources.kind_to_string Lane_addon_sources.Fusion_run_kind)]
     | Lane_addon_sources.Snapshot_file { id; _ } ->
         `Assoc ["source_id", `String id;
           "kind", `String (Lane_addon_sources.kind_to_string Lane_addon_sources.Snapshot_file_kind)]
@@ -3901,7 +3955,10 @@ let declaration_binding_projection binding =
       `Assoc (("sources", `List (List.map source_json sources)) :: records_field)
   | Error _, (Ok _ | Error _) | Ok _, Error _ -> `Null
 
-let configuration_json m ~access =
+(* [Brief] leaves out what one instance's own read holds: its package and its
+   binding. Why a declaration does not run stays in either form. *)
+type configuration_detail = Whole | Brief
+let configuration_json ?(detail = Whole) m ~access =
   match m.configuration_status with
   | None -> `Null
   | Some reading ->
@@ -3934,10 +3991,11 @@ let configuration_json m ~access =
           "desired_revision", `String d.revision;
           "applied_revision", nullable (Option.bind active (fun e -> Option.map (fun owner -> owner.revision) e.configuration));
           "instance_id", nullable (Option.map (fun (e : entry) -> e.instance_id) active);
-          "package", package_to_json d.package;
           "visibility", visibility;
-          "binding", binding;
           "application", Lane_addon_application.to_json application]
+          @ (match detail with
+             | Whole -> ["package", package_to_json d.package; "binding", binding]
+             | Brief -> [])
           @ (if webhook_outputs = [] then [] else ["webhook_outputs", `List (List.map (fun s -> `String s) webhook_outputs)])
           @ (if webhook_actions = [] then [] else ["webhook_actions", `List (List.map (fun s -> `String s) webhook_actions)])
           @ (match d.package.ui_category with None -> []
@@ -3966,7 +4024,11 @@ let configuration_json m ~access =
           |> fun listed -> listed @ unreadable);
         "declarations", `List (reading.snapshot.declarations |> List.filter (fun (d : Lane_addon_config.declaration) -> visible d.id)
           |> List.map declaration)] @ superseded)
-let snapshot m ~access ?instance_id () =
+(* Nearly every retained binding is a detached instance, so a reader that
+   shows only what runs asks for [Live_only] and none of them is built. The
+   directory is read either way: one that cannot be listed fails both. *)
+type retained_instances = With_retained | Live_only
+let snapshot m ~access ~retained:wanted ?instance_id () =
   let* reading = historical m in
   let live = entries m |> List.filter (fun e ->
     can_read access e.visibility && Option.fold ~none:true ~some:(String.equal e.instance_id) instance_id) in
@@ -3999,7 +4061,9 @@ let snapshot m ~access ?instance_id () =
       :: (fields |> List.remove_assoc "runtime_presence"
           |> List.remove_assoc "phase" |> List.remove_assoc "lifecycle"
           |> List.remove_assoc "configuration")) in
-  let past = List.map retained past in
+  let past = match wanted with
+    | With_retained -> List.map retained past
+    | Live_only -> [] in
   let output = { rows = List.concat_map (fun (e : entry) -> e.output.rows) live;
     coverage = List.concat_map (fun e -> status_coverage e :: e.output.coverage) live } in
   (* [stopping] is not in the phase: a worker that failed and is being retired
@@ -4010,6 +4074,21 @@ let snapshot m ~access ?instance_id () =
       :: restart_request_field entry :: entry_fields entry) in
   Ok (`Assoc (("configuration", configuration_json m ~access)
     :: ("instances", `List (List.map live_json live @ past)) :: output_fields output))
+(* On 2026-12-22 one workspace kept 621 instances and 14 of them were attached:
+   the whole snapshot was 3 MB, and a reader saw the head of it. *)
+let live_listing m ~access =
+  (* First: it yields while it reads the declarations, and the instances below
+     have to be the ones it names. *)
+  let configuration = configuration_json ~detail:Brief m ~access in
+  let readable = entries m |> List.filter (fun (e : entry) -> can_read access e.visibility) in
+  let instance (e : entry) =
+    `Assoc ["instance_id", `String e.instance_id;
+      "declaration_id", Option.fold ~none:`Null ~some:(fun owner -> `String owner.id) e.configuration;
+      "title", `String e.package.title; "run_id", `String e.run_id;
+      "phase", phase_to_json (Lifecycle.project e.state); "stopping", `Bool e.stopping;
+      "rows_count", `Int (List.length e.output.rows);
+      "takes_actions", `Bool (Option.is_some e.package.action_tool)] in
+  `Assoc ["instances", `List (List.map instance readable); "configuration", configuration]
 (* An unreadable record has no recorded reader, so it cannot be shown to
    anyone but the operator. Every caller still learns that the reading is
    incomplete. *)
@@ -4035,7 +4114,54 @@ let slice m ~access args =
   let* run_id = request_result (optional_text "run_id") in let* lane_id = request_result (optional_text "lane_id") in
   let* since = request_result (optional_time "since") in let* until = request_result (optional_time "until") in
   let* () = match since, until with Some a, Some b when a > b -> Error (Request_rejected "since exceeds until") | _ -> Ok () in
-  let* reading = runtime_result (read_retained_bindings m) in
+  let* instance_id = request_result (optional_text "instance_id") in
+  (* A row's lane is named by its instance and the package's own name for it
+     ([e.instance_id ^ "/" ^ row.lane_id]), so one lane is in one record. The
+     package's name alone matched no row, and finding that out read every
+     record: 16 such calls took 3,105 seconds in the week to 2026-12-22. *)
+  let* lane_instance = match lane_id with
+    | None -> Ok None
+    | Some lane ->
+        (match String.index_opt lane '/' with
+         | Some slash -> Ok (Some (String.sub lane 0 slash))
+         | None -> Error (Request_rejected
+             "lane_id is \"<instance_id>/<lane>\", as a row carries it. For every lane of one instance pass instance_id; masc_lane_inspect lists the running instances.")) in
+  let* named = match instance_id, lane_instance with
+    | Some instance, Some of_lane when not (String.equal instance of_lane) ->
+        Error (Request_rejected "lane_id belongs to another instance than instance_id")
+    | Some instance, (Some _ | None) | None, Some instance -> Ok (Some instance)
+    | None, None -> Ok None in
+  let* reading = runtime_result (match named with
+    | None -> read_retained_bindings m
+    | Some instance_id -> read_retained_binding m ~instance_id) in
+  (* The reading of one instance can still carry the fault of another whose
+     cleanup is being recovered. A fault that names no instance is the opened
+     file's own: it is not JSON, so nothing in it could be read. *)
+  let faults = match named with
+    | None -> reading.faults
+    | Some instance -> List.filter (fun fault ->
+        Option.fold ~none:true ~some:(String.equal instance) fault.fault_instance) reading.faults in
+  let* selected = match named with
+    | None -> Ok reading.readable
+    | Some instance ->
+        (match List.filter (fun (binding : retained_binding) ->
+           can_read access binding.read_visibility
+           && List.assoc_opt "instance_id" binding.binding_fields = Some (`String instance)) reading.readable with
+         | _ :: _ as selected -> Ok selected
+         | [] ->
+             (* As in [snapshot]: only the operator is told that the record is
+                there and unreadable. *)
+             (match access, faults with
+              | Lane_addon_sources.Operator_configuration, fault :: _ ->
+                  Error (Runtime_failed (retained_fault_message fault.fault_reason))
+              | Lane_addon_sources.Operator_configuration, []
+              | (Keeper _ | Unauthenticated), _ ->
+                  (* A package names its own lanes, and such a name can hold a
+                     slash ("outputs/producer/count"), so what stood before the
+                     slash may be no instance at all. *)
+                  Error (Request_rejected (match lane_instance with
+                    | None -> "Lane instance is unavailable to this caller"
+                    | Some _ -> "the part of lane_id before its first slash names no instance this caller can read; lane_id is \"<instance_id>/<lane>\", as a row carries it")))) in
   let rec read acc statuses = function
     | [] -> Ok (List.rev acc, List.rev statuses)
     | (binding : retained_binding) :: rest ->
@@ -4061,12 +4187,12 @@ let slice m ~access args =
                   detail = Some (if detached then "detached; retained range only"
                     else "previous process; current observation and cleanup state are unknown") } in
           read (output :: acc) (status :: statuses) rest in
-  let* outputs, statuses = runtime_result (read [] [] reading.readable) in
+  let* outputs, statuses = runtime_result (read [] [] selected) in
   (* Each instance response is bounded by its own declared resource envelope.
      File parsing and filtering happened outside the owner domain. *)
   let rows = List.concat_map (fun output -> output.rows) outputs in
   let coverage = List.concat_map (fun output -> output.coverage) outputs @ statuses
-    @ unreadable_coverage ~access reading.faults in
+    @ unreadable_coverage ~access faults in
   let complete = outputs <> [] && List.for_all (fun (c : coverage) -> c.complete) coverage in
   Ok (`Assoc (("complete", `Bool complete) :: output_fields { rows; coverage }))
 
@@ -4108,8 +4234,6 @@ let binding_visibility_with ~access ~resolve_visibility ~shared_storage binding 
   List.fold_left (fun result source ->
     let* current = result in
     let* restriction = match source with
-      | Lane_addon_sources.Fusion_run {run_id;_} ->
-          Lane_addon_sources.fusion_owner ~access ~run_id |> Result.map (fun keeper -> Keeper_only keeper)
       | Lane_addon_sources.Lane_output {installation_id;_} ->
           let* visibility = resolve_visibility installation_id in
           let* () = require_read access visibility
@@ -4361,63 +4485,29 @@ let marked_file_is_operator_only =
   "only the operator can change or remove a declaration that carries operator_authority = true"
 let operator_sources_need_marker =
   "a binding that reads an operator-only source requires operator_authority = true"
-let inherited_keeper_needs_marker =
-  "a binding that only inherits Keeper visibility requires operator_authority = true"
-let fusion_run_has_another_owner =
-  "none of the binding's Fusion runs belongs to the Keeper its visibility names"
+let keeper_visibility_needs_marker =
+  "a declaration only one Keeper may read requires operator_authority = true"
 let marker_lifts_it = "; only the operator allows it, with operator_authority = true"
 
 type declared_authority = { executes_as : Lane_addon_sources.access; reads_as : Lane_addon_sources.access }
-
-(* What the binding's own Fusion runs say about one Keeper, by the owner the
-   registry names now. The save path admits a run only from its owner, so the
-   bytes name their saver through it; registering the same run id again
-   replaces that owner (RFC lane-declaration-operator-authority 8). *)
-type fusion_owner_evidence =
-  | Reads_keeper_run (* one of its Fusion runs is that Keeper's *)
-  | Reads_other_keeper_run (* it reads Fusion runs and none is that Keeper's *)
-  | Reads_no_fusion_run (* its Keeper visibility comes only from upstream Lanes *)
-
-let binding_fusion_owner_evidence ~binding keeper =
-  let* sources = Lane_addon_sources.parse binding in
-  List.fold_left (fun result source ->
-    let* evidence = result in
-    match source with
-    | Lane_addon_sources.Fusion_run {run_id;_} ->
-        let* owner = Lane_addon_sources.fusion_owner ~access:Lane_addon_sources.Operator_configuration ~run_id in
-        Ok (match evidence with
-          | Reads_keeper_run -> Reads_keeper_run
-          | Reads_other_keeper_run | Reads_no_fusion_run ->
-              if String.equal owner keeper then Reads_keeper_run else Reads_other_keeper_run)
-    | Lane_output _ | Snapshot_file _ | Msx_capture _ | Dos_capture _ | Browser_document _ -> Ok evidence)
-    (Ok Reads_no_fusion_run) sources
 
 (* RFC lane-declaration-operator-authority 3.2. A
    declaration file carries operator authority only when it says so, and the
    save path refuses that line from anyone else. An unmarked file may have
    been saved by anyone allowed to save its bytes, so its worker gets the least
    of those authorities. A Shared binding reads nothing an unauthenticated
-   caller cannot read. A Keeper_only binding reads as its Keeper only when one
-   of its own Fusion runs is that Keeper's: visibility inherited from an
-   upstream Lane can change after the save, so it names no saver. A binding
-   whose runs all belong to another Keeper than the visibility it kept is
-   refused without naming the line, since a marked file still reads as the
-   Keeper the visibility names. Nobody but the operator may save an
-   operator-only binding. A marked Keeper_only binding still reads as its
-   Keeper, since only that Keeper sees its output. *)
-let declared_authority ~binding (authority : Lane_addon_config.authority) visibility =
+   caller cannot read. A Keeper_only visibility comes from a webhook that
+   carries the Keeper's identity or from an upstream Lane, and an upstream's
+   can change after the save, so it names no saver. Nobody but the operator may
+   save an operator-only binding. A marked Keeper_only declaration still reads
+   as its Keeper, since only that Keeper sees its output. *)
+let declared_authority (authority : Lane_addon_config.authority) visibility =
   match authority, visibility with
   | Lane_addon_config.Operator_marked, Keeper_only keeper ->
       Ok {executes_as=Lane_addon_sources.Operator_configuration; reads_as=Lane_addon_sources.Keeper keeper}
   | Operator_marked, (Shared | Operator_only) ->
       Ok {executes_as=Lane_addon_sources.Operator_configuration; reads_as=Lane_addon_sources.Operator_configuration}
-  | Unmarked, Keeper_only keeper ->
-      let* evidence = binding_fusion_owner_evidence ~binding keeper in
-      (match evidence with
-       | Reads_keeper_run ->
-           Ok {executes_as=Lane_addon_sources.Keeper keeper; reads_as=Lane_addon_sources.Keeper keeper}
-       | Reads_other_keeper_run -> Error fusion_run_has_another_owner
-       | Reads_no_fusion_run -> Error inherited_keeper_needs_marker)
+  | Unmarked, Keeper_only _ -> Error keeper_visibility_needs_marker
   | Unmarked, Shared ->
       Ok {executes_as=Lane_addon_sources.Unauthenticated; reads_as=Lane_addon_sources.Unauthenticated}
   | Unmarked, Operator_only -> Error operator_sources_need_marker
@@ -4442,7 +4532,7 @@ let admit_declared ~workspace ~configuration (d : Lane_addon_config.declaration)
       let lifted = match d.authority with
         | Lane_addon_config.Operator_marked -> false
         | Unmarked ->
-            (match declared_authority ~binding:d.binding Lane_addon_config.Operator_marked visibility with
+            (match declared_authority Lane_addon_config.Operator_marked visibility with
              | Ok marked -> Result.is_ok (admit_with ~workspace ~configuration d marked)
              | Error _ -> false) in
       Error (if lifted then message ^ marker_lifts_it else message)
@@ -4651,14 +4741,15 @@ let is_ego (e : entry) = match e.package.worker_service with
    lives: an action whose output was published with unconfirmed durability
    ([perform_action]), which asks for no observation. No ego package has an
    action tool, and this is read for ego installations only. *)
-type standing =
-  | Serving of owned_connection
+type ('connection, 'reason) standing_of = ('connection, 'reason) Opening.standing =
+  | Serving of 'connection
   | Coming_up
-  | Recovering of Lane_addon_unready.reason
-  | Ended of Lane_addon_unready.reason
+  | Recovering of 'reason
+  | Ended of 'reason
   | Leaving
   | Removed
-let standing (e : entry) = match readiness e with
+type standing = (owned_connection, Lane_addon_unready.reason) standing_of
+let standing (e : entry) : standing = match readiness e with
   | Ready connection -> Serving connection
   | Unready Lane_addon_unready.Starting -> Coming_up
   | Unready (Lane_addon_unready.Failed _ as reason) ->
@@ -4763,6 +4854,50 @@ type ego_space_step =
   | Placed of entry * bool
   | After of { old : entry; was_live : bool }
 
+(* An ego installation as the proved rules see it
+   (proofs/browser_opening/BrowserOpeningLaws.v). [replacing] names the one
+   the host found serving no connection. *)
+let known_ego ~access ~replacing (e : entry) =
+  { Opening.itself = e;
+    opened_by_a_caller = e.caller_opened;
+    can_be_read = can_read access e.visibility;
+    serves_nobody = Option.equal String.equal replacing (Some e.instance_id);
+    stands = standing e;
+    space = (match ego_space_of e with
+      | Some (Browser_configuration.Profiled_space declared) -> Some (declared.name, declared.profile_id)
+      | Some (Browser_configuration.Agent_space _ | Claim_operator_space _) | None -> None) }
+
+(* Why no Space is opened, in words any caller may read. That a name is taken
+   is no more than ego's own Space list says, which every caller may read
+   (RFC-browser-ego-spaces 4.4). An installation the operator attached is the
+   operator's to replace: the configuration pass for a declaration, Detach
+   for the rest. *)
+let why_not_opened ~name why =
+  let operators e reason = Printf.sprintf
+    "ego Space %S is declared by an installation the operator attached, and it is not serving: %s"
+    name (unready_message e reason) in
+  match why with
+  | Opening.Of_another_caller _ -> Printf.sprintf
+      "ego Space %S is served by an installation this caller cannot use; choose another name" name
+  | Opening.In_another_profile (_, profile_id) -> Printf.sprintf
+      "ego Space %S is declared in Profile %S, and a Space stays in the Profile it was made in; open it with that Profile or choose another name"
+      name profile_id
+  | Opening.Operators_serves_nobody _ -> Printf.sprintf
+      "ego Space %S is declared by an installation the operator attached, and it lists no connection for it; take_over with lane=live asks its worker to open the Space again"
+      name
+  | Opening.Operators_has_ended (e, reason) -> operators e reason
+  | Opening.Operators_is_leaving e -> operators e Lane_addon_unready.Detaching
+  | Opening.One_has_failed (e, reason) -> Printf.sprintf
+      "no ego Space is opened while an ego installation the operator attached is failed, because no ego command is served in the meantime; ask again once it serves or the operator has replaced or detached it: %s"
+      (unready_message e reason)
+  | Opening.No_package ->
+      "no ego browser installation the operator attached is running, so there is no ego package to open a Space with"
+  | Opening.No_profile_is_known ->
+      "open_space needs a profile here: no ego Space the operator declared names a browser Profile to open another Space in; give the id of a browser Profile, such as Default; list_spaces on an ego connection lists the ids"
+  | Opening.Several_profiles declared -> Printf.sprintf
+      "open_space needs a profile here: the ego Spaces the operator declared are in Profiles %s; give the one whose sign-ins this Space should use; list_spaces on an ego connection lists every Profile with its name"
+      (String.concat ", " (List.map (Printf.sprintf "%S") (List.sort String.compare declared)))
+
 let open_ego_space ~replacing ~config ~access ~name ~profile =
   let refused detail = Error (Ego_space_not_started (Request_rejected detail)) in
   let checked profile_id = Browser_configuration.validate_admission (Profiled_space { name; profile_id })
@@ -4804,68 +4939,30 @@ let open_ego_space ~replacing ~config ~access ~name ~profile =
      name at once are served one after the other: the second finds the
      installation the first attached and waits for the same start. *)
   let step () = Eio.Mutex.use_ro m.configuration_mutex (fun () ->
-    let egos = List.filter (fun (e : entry) -> is_ego e && match standing e with
-      | Serving _ | Coming_up | Recovering _ | Ended _ | Leaving -> true
-      | Removed -> false) (entries m) in
-    (* While an ego installation is failed and stays so, the host cannot tell
-       who controls which Space and refuses every ego command, this Space's
-       too. No worker is started to learn that. One a caller opened is on
-       its way out and is not counted. *)
-    let stays_failed = List.find_map (fun (e : entry) ->
-      if e.caller_opened || not (can_read access e.visibility) then None else match standing e with
-        | Ended reason -> Some (unready_message e reason)
-        | Serving _ | Coming_up | Recovering _ | Leaving | Removed -> None) egos in
-    (* The package comes from an installation the operator attached and
-       that has a worker: never from one a caller opened, so nothing is
-       opened once the operator's own ego installations are gone. *)
-    let attach () =
-      match stays_failed, List.filter (fun (e : entry) -> not e.caller_opened && can_read access e.visibility
-          && match standing e with
-             | Serving _ | Coming_up | Recovering _ -> true
-             | Ended _ | Leaving | Removed -> false) egos with
-      | Some failed, _ -> refused (Printf.sprintf
-          "no ego Space is opened while an ego installation the operator attached is failed, because no ego command is served in the meantime; ask again once it serves or the operator has replaced or detached it: %s"
-          failed)
-      | None, [] -> refused
-          "no ego browser installation the operator attached is running, so there is no ego package to open a Space with"
-      | None, ((source : entry) :: _ as operators) ->
-          (* A caller that names no Profile gets the one the operator's own
-             ego Space is declared in: the sign-ins its Keepers already use.
-             It is read from the installations the package may come from,
-             so one the operator is detaching no longer counts. Where the
-             operator declared Spaces in several Profiles, or none by name,
-             the caller says which. *)
-          let* profile_id = match profile with
-            | Some profile_id -> Ok profile_id
-            | None ->
-              (match List.sort_uniq String.compare (List.filter_map declared_profile operators) with
-               | [declared] -> Ok declared
-               | [] -> refused
-                   "open_space needs a profile here: no ego Space the operator declared names a browser Profile to open another Space in; give the id of a browser Profile, such as Default; list_spaces on an ego connection lists the ids"
-               | several -> refused (Printf.sprintf
-                   "open_space needs a profile here: the ego Spaces the operator declared are in Profiles %s; give the one whose sign-ins this Space should use; list_spaces on an ego connection lists every Profile with its name"
-                   (String.concat ", " (List.map (Printf.sprintf "%S") several)))) in
-          let* () = checked profile_id in
-          let binding = `Assoc ["sources", `List [];
-            "space", Browser_configuration.admission_to_json (Profiled_space { name; profile_id })] in
-          let* () = Browser_ego_installation.validate source.package.worker_service binding
-            |> Result.map_error (fun detail -> Ego_space_not_started (Request_rejected detail)) in
-          (* The attach does not wait for the worker. A caller cancelled in
-             the middle of it would leave an installation nobody watches, so
-             the attach and its watcher are one step. *)
-          let* e = Eio.Cancel.protect (fun () ->
-            let* e = attach_live_entry ~sw m ~run_id:source.run_id ~package:source.package ~binding ~webhook_actions:[] ~webhook_outputs:[]
-                ~configuration:None ~source_access:access ~visibility:source.visibility
-                ~max_exact_in_flight:source.max_exact_in_flight ~caller_opened:true in
-            attached_here := Some (m, e);
-            retire_when_ended ~sw m e;
-            Ok e)
-            |> Result.map_error (fun detail ->
-              Log.Misc.error "An ego Space a caller asked for was not attached with the package of instance %s: %s"
-                source.instance_id detail;
-              Ego_space_not_started (Runtime_failed
-                "the installation for the ego Space could not be attached; the operator reads why in the server log")) in
-          Ok (Placed (e, true)) in
+    let known = List.filter_map (fun (e : entry) ->
+      if is_ego e then Some (known_ego ~access ~replacing e) else None) (entries m) in
+    let attach (source : entry) ~profile_id =
+      let* () = checked profile_id in
+      let binding = `Assoc ["sources", `List [];
+        "space", Browser_configuration.admission_to_json (Profiled_space { name; profile_id })] in
+      let* () = Browser_ego_installation.validate source.package.worker_service binding
+        |> Result.map_error (fun detail -> Ego_space_not_started (Request_rejected detail)) in
+      (* The attach does not wait for the worker. A caller cancelled in
+         the middle of it would leave an installation nobody watches, so
+         the attach and its watcher are one step. *)
+      let* e = Eio.Cancel.protect (fun () ->
+        let* e = attach_live_entry ~sw m ~run_id:source.run_id ~package:source.package ~binding ~webhook_actions:[] ~webhook_outputs:[]
+            ~configuration:None ~source_access:access ~visibility:source.visibility
+            ~max_exact_in_flight:source.max_exact_in_flight ~caller_opened:true in
+        attached_here := Some (m, e);
+        retire_when_ended ~sw m e;
+        Ok e)
+        |> Result.map_error (fun detail ->
+          Log.Misc.error "An ego Space a caller asked for was not attached with the package of instance %s: %s"
+            source.instance_id detail;
+          Ego_space_not_started (Runtime_failed
+            "the installation for the ego Space could not be attached; the operator reads why in the server log")) in
+      Ok (Placed (e, true)) in
     (* [old], which a caller opened, goes before a new installation is
        attached. Its detach begins under the lock; the cleanup is waited for
        outside it, so no Attach or Detach waits behind this call's. A detach
@@ -4878,60 +4975,17 @@ let open_ego_space ~replacing ~config ~access ~name ~profile =
           Error (Ego_space_start_failed (Printf.sprintf
             "the detach of ego installation %s, which a caller opened, was not recorded, so no Space was opened; the operator reads why in the server log"
             old.instance_id)) in
-    (* An installation a caller opened that ended is detached by its
-       watcher. One that is still here holds back every ego command of the
-       callers that read it, this Space's too, so it goes before a worker is
-       started. *)
-    let leftover = List.find_opt (fun (e : entry) -> e.caller_opened && can_read access e.visibility
-      && match standing e with
-         | Ended _ -> true
-         | Serving _ | Coming_up | Recovering _ | Leaving | Removed -> false) egos in
-    (* An installation the operator attached is the operator's to replace:
-       the configuration pass for a declaration, Detach for the rest. *)
-    let operators (e : entry) reason = refused (Printf.sprintf
-      "ego Space %S is declared by an installation the operator attached, and it is not serving: %s"
-      name (unready_message e reason)) in
-    let named = List.filter_map (fun (e : entry) -> match ego_space_of e with
-      | Some (Browser_configuration.Profiled_space declared) when String.equal declared.name name -> Some (e, declared)
-      | Some (Browser_configuration.Profiled_space _ | Agent_space _ | Claim_operator_space _) | None -> None) egos in
-    match leftover, named with
-    | Some old, _ -> stop old ~was_live:false
-    | None, [] -> attach ()
-    (* A second worker for the name would be a second controller of that
-       Space. That the name is taken is no more than ego's own Space list
-       says, which every caller may read (RFC-browser-ego-spaces 4.4). *)
-    | None, ((e : entry), _) :: _ when not (can_read access e.visibility) -> refused (Printf.sprintf
-        "ego Space %S is served by an installation this caller cannot use; choose another name" name)
-    | None, (_, (declared : Browser_configuration.profiled)) :: _
-      when (match profile with
-            | Some asked -> not (String.equal declared.profile_id asked)
-            | None -> false) ->
-        refused (Printf.sprintf
-          "ego Space %S is declared in Profile %S, and a Space stays in the Profile it was made in; open it with that Profile or choose another name"
-          name declared.profile_id)
-    | None, (e, _) :: _ ->
-        (match standing e with
-         (* The host found this installation serving no connection: its Space
-            was finished or is gone, and its worker does not make it again by
-            itself. *)
-         | Serving _ when Option.equal String.equal replacing (Some e.instance_id) ->
-             if e.caller_opened then stop e ~was_live:true
-             else refused (Printf.sprintf
-               "ego Space %S is declared by an installation the operator attached, and it lists no connection for it; take_over with lane=live asks its worker to open the Space again"
-               name)
-         (* One whose worker lives and that observes again after a failure is
-            waited for like one that comes up. It is never replaced: whoever
-            asks for the name may be another caller than the one that uses
-            it. *)
-         | Serving _ | Coming_up | Recovering _ -> Ok (Placed (e, false))
-         (* Asking for the Space again is how an ended installation of it is
-            replaced, as the configuration pass replaces a failed
-            declaration. *)
-         | Ended reason -> if e.caller_opened then stop e ~was_live:false else operators e reason
-         | Leaving ->
-             if e.caller_opened then Ok (After { old = e; was_live = false })
-             else operators e Lane_addon_unready.Detaching
-         | Removed -> attach ())) in
+    (* An installation that ended is replaced when somebody asks for its Space
+       again, as the configuration pass replaces a failed declaration. One
+       that runs is waited for and never replaced, unless the host found it
+       serving no connection: whoever asks for the name may be another caller
+       than the one that uses it. *)
+    match Opening.decide String.equal String.equal name profile known with
+    | Opening.Wait_for e -> Ok (Placed (e, false))
+    | Opening.Wait_until_gone old -> Ok (After { old; was_live = false })
+    | Opening.Stop_first (old, was_live) -> stop old ~was_live
+    | Opening.Start_with (source, profile_id) -> attach source ~profile_id
+    | Opening.Refuse why -> refused (why_not_opened ~name why)) in
   (* The name is looked for again once an installation that went first is
      gone. [stopped] says an earlier round stopped a live one. *)
   let rec place ~stopped = match step () with
@@ -5116,38 +5170,27 @@ let read_declaration ?(access = Lane_addon_sources.Unauthenticated) ~config json
     Ok (Lane_addon_declaration.document_to_json document)))
 
 let declaration_writer_key = Eio.Fiber.create_key ()
-let save_declaration ?(access = Lane_addon_sources.Unauthenticated) ~config json = Eio_context.run_on_owner_domain (fun () ->
+let save_declaration_receipt ?(access = Lane_addon_sources.Unauthenticated) ~config json = Eio_context.run_on_owner_domain (fun () ->
   let write = Option.value ~default:Lane_addon_declaration.write
     (Eio.Fiber.get declaration_writer_key) in
   let* request = Lane_addon_declaration.write_request json in
   let directory = configuration_directory config in
   let m = manager config in
   Eio.Mutex.use_ro m.configuration_mutex (fun () ->
-    let* current = match offload (fun () -> Lane_addon_declaration.read ~packages:(carried_packages m) ~workspace:m.base_path ~directory
+    let* () = match offload (fun () -> Lane_addon_declaration.read ~packages:(carried_packages m) ~workspace:m.base_path ~directory
       ~source_path:(Filename.concat directory request.file_name)) with
       | Ok current ->
-          let* () = match access with
-            | Keeper keeper ->
-                let* ownership = offload (fun () -> Lane_addon_document_owner.read
-                  ~root:(Lane_addon_store.root m.store) ~source_path:current.source_path)
-                  |> Result.map_error (fun message -> {Lane_addon_declaration.code=Io_error;message;current=None}) in
-                (match ownership with
-                 | Some owner when not current.storage_private
-                     && Lane_addon_document_owner.repair_permits owner ~keeper -> Ok ()
-                 | Some _ | None -> authorize_document m ~workspace:config.Workspace.base_path ~access current)
-            | Operator_configuration | Unauthenticated ->
-                authorize_document m ~workspace:config.Workspace.base_path ~access current in
+          let* () = authorize_document m ~workspace:config.Workspace.base_path ~access current in
           (* Text that is not a TOML table carries no line, and the document
-             checks above already decided who may repair it. *)
-          let* () = match Lane_addon_config.source_authority current.source_text with
-            | Ok authority -> change_declaration_file ~access authority
-                |> Result.map_error (fun message -> {Lane_addon_declaration.code=Invalid_request;message;current=None})
-            | Error _ -> Ok () in
-          Ok (Some current)
-      | Error {Lane_addon_declaration.code=Not_found;_} -> Ok None
+             check above already left it to the operator. *)
+          (match Lane_addon_config.source_authority current.source_text with
+           | Ok authority -> change_declaration_file ~access authority
+               |> Result.map_error (fun message -> {Lane_addon_declaration.code=Invalid_request;message;current=None})
+           | Error _ -> Ok ())
+      | Error {Lane_addon_declaration.code=Not_found;_} -> Ok ()
       | Error ({Lane_addon_declaration.code=Invalid_request | Revision_conflict | Invalid_declaration | Io_error;_} as error) -> Error error in
-    let* candidate_owner = match access with
-      | Lane_addon_sources.Operator_configuration -> Ok None
+    let* () = match access with
+      | Lane_addon_sources.Operator_configuration -> Ok ()
       | Keeper _ | Unauthenticated ->
           let* declaration = offload (fun () -> Lane_addon_config.load_source ~packages:(carried_packages m)
             ~manifest_scope:(Lane_addon_config.Within_workspace config.Workspace.base_path)
@@ -5177,50 +5220,29 @@ let save_declaration ?(access = Lane_addon_sources.Unauthenticated) ~config json
           (* Reconcile reads these unmarked bytes with the table's authority;
              a binding it refuses is refused before it is written. *)
           let* (_ : declared_authority) =
-            declared_authority ~binding:declaration.binding Lane_addon_config.Unmarked visibility
+            declared_authority Lane_addon_config.Unmarked visibility
             |> Result.map_error (fun message -> {Lane_addon_declaration.code=Invalid_request;message;current=None}) in
-          (match access, visibility with
-           | Keeper keeper, Keeper_only owner when String.equal keeper owner -> Ok (Some keeper)
-           | (Keeper _ | Unauthenticated), Shared -> Ok None
-           | (Lane_addon_sources.Keeper _, Operator_only)
-           | (Lane_addon_sources.Unauthenticated, (Operator_only | Keeper_only _))
-           | (Lane_addon_sources.Operator_configuration, _) | (Keeper _, Keeper_only _) -> Error {Lane_addon_declaration.code=Invalid_request;
-               message="verified declaration owner required";current=None}) in
+          Ok () in
     let source_path = Filename.concat directory request.file_name in
     let ownership_error message = {Lane_addon_declaration.code=Io_error;message;current=None} in
-    let* () = match candidate_owner with
-      | None -> Ok ()
-      | Some keeper ->
-          offload (fun () ->
-            Lane_addon_document_owner.prepare ~root:(Lane_addon_store.root m.store)
-              ~source_path ~keeper
-              ~prior_revision:(Option.map (fun (d : Lane_addon_declaration.document) -> d.source_revision) current)
-              ~proposed_revision:(Lane_addon_store.digest request.source_text))
-          |> Result.map_error ownership_error in
     let* receipt = offload (fun () -> write ~packages:(carried_packages m) ~workspace:m.base_path ~directory request)
       |> Result.map_error (fun error -> match access with
           | Lane_addon_sources.Operator_configuration -> error
           | Keeper _ | Unauthenticated -> {error with Lane_addon_declaration.current=None}) in
-    let* () = match candidate_owner, receipt.durability with
-      | Some keeper, Lane_addon_declaration.Durable ->
-          offload (fun () ->
-            let* observed = Lane_addon_declaration.read ~packages:(carried_packages m) ~workspace:m.base_path ~directory ~source_path in
-            if observed.source_revision <> receipt.document.source_revision
-            then Error (ownership_error "declaration changed before ownership admission completed")
-            else Lane_addon_document_owner.complete ~root:(Lane_addon_store.root m.store)
-              ~source_path ~keeper ~source_revision:observed.source_revision
-              |> Result.map_error ownership_error)
-      | None, (Durable | Unconfirmed _) ->
-          offload (fun () ->
-            let* observed = Lane_addon_declaration.read ~packages:(carried_packages m) ~workspace:m.base_path ~directory ~source_path in
-            if observed.source_revision <> receipt.document.source_revision
-            then Error (ownership_error "declaration changed before shared ownership withdrawal")
-            else Lane_addon_document_owner.revoke ~root:(Lane_addon_store.root m.store) ~source_path
-              |> Result.map_error ownership_error)
-      | Some _, Unconfirmed _ -> Ok () in
+    (* The owner on record was for the bytes this save replaced. Reconcile
+       names one again when only one Keeper may read the new ones. *)
+    let* () = offload (fun () ->
+      let* observed = Lane_addon_declaration.read ~packages:(carried_packages m) ~workspace:m.base_path ~directory ~source_path in
+      if observed.source_revision <> receipt.document.source_revision
+      then Error (ownership_error "declaration changed before shared ownership withdrawal")
+      else Lane_addon_document_owner.revoke ~root:(Lane_addon_store.root m.store) ~source_path
+        |> Result.map_error ownership_error) in
     let* () = authorize_document m ~workspace:config.Workspace.base_path ~access receipt.document in
     m.configuration_nudge ();
-    Ok (Lane_addon_declaration.receipt_to_json receipt)))
+    Ok receipt))
+
+let save_declaration ?access ~config json =
+  save_declaration_receipt ?access ~config json |> Result.map Lane_addon_declaration.receipt_to_json
 
 (* Explicit removal edits the desired configuration. Otherwise the next
    reconciliation would legitimately create the just-detached observer again. *)
@@ -5876,17 +5898,7 @@ let attach_visibility_multi_account m ~access ~keeper_caller binding =
   List.fold_left (fun result source ->
     let* current = result in
     let* restriction = match source with
-      | Lane_addon_sources.Fusion_run { run_id; _ } ->
-          let* keeper =
-            Result.map_error (fun detail -> Request_rejected detail)
-              (Lane_addon_sources.fusion_run_keeper ~run_id)
-          in
-          let* () =
-            judge_keeper_visibility
-              ~caller:keeper_caller ~scope:Keeper_access_scope.Private_mutate ~keeper
-          in
-          Ok (Keeper_only keeper)
-      | Lane_output { installation_id; _ } ->
+      | Lane_addon_sources.Lane_output { installation_id; _ } ->
           let* visibility =
             match entries m |> List.filter (fun e -> match e.configuration with
                 | Some owner -> String.equal owner.id installation_id | None -> false) with
@@ -5917,9 +5929,10 @@ let dispatch ?caller ?(access = Lane_addon_sources.Unauthenticated) ?keeper_call
   let* args = request_result (object_ json) in
   let allowed = match operation with
     | Attach -> ["manifest_path"; "run_id"; "binding"; "expected_execution_revision"]
+    | List_live | Inspect_live -> []
     | Inspect -> ["instance_id"]
     | Observe | Detach | Restart | Retain -> ["instance_id"]
-    | Slice -> ["run_id"; "lane_id"; "since"; "until"]
+    | Slice -> ["run_id"; "instance_id"; "lane_id"; "since"; "until"]
     | Evidence -> ["instance_id"; "row_ids"; "keeper_name"; "broadcast"; "request_id"]
     | Act -> ["instance_id"; "expected_incarnation"; "request_id"; "action"]
     | Action_status -> ["instance_id"; "request_id"] in
@@ -5934,14 +5947,14 @@ let dispatch ?caller ?(access = Lane_addon_sources.Unauthenticated) ?keeper_call
     | Restart, Lane_addon_sources.Operator_configuration -> Ok ()
     | Restart, (Lane_addon_sources.Keeper _ | Lane_addon_sources.Unauthenticated) ->
         Error (Request_rejected "only the operator restarts a declared worker")
-    | (Attach | Inspect | Observe | Detach | Slice | Evidence | Act | Action_status), _ -> Ok () in
+    | (Attach | List_live | Inspect | Inspect_live | Observe | Detach | Slice | Evidence | Act | Action_status), _ -> Ok () in
   let m = manager config in
   (* A durable delivery retry must authorize its saved caller before this
      lookup: its original source binding may already be gone. *)
   let* () =
     match
       match operation with
-      | Inspect | Slice | Attach | Evidence -> None
+      | List_live | Inspect | Inspect_live | Slice | Attach | Evidence -> None
       | Observe | Action_status -> Some Keeper_access_scope.Private_read
       | Detach | Restart | Act -> Some Keeper_access_scope.Private_mutate
       | Retain -> Some Keeper_access_scope.Operator_admin
@@ -5957,10 +5970,12 @@ let dispatch ?caller ?(access = Lane_addon_sources.Unauthenticated) ?keeper_call
   match operation with
   | Act -> enqueue_action ?caller m args
   | Action_status -> action_status m args
+  | List_live -> Ok (live_listing m ~access)
   | Inspect ->
       let* instance_id = match List.assoc_opt "instance_id" args with
         | None -> Ok None | Some _ -> Result.map Option.some (request_result (text args "instance_id")) in
-      runtime_result (snapshot m ~access ?instance_id ())
+      runtime_result (snapshot m ~access ~retained:With_retained ?instance_id ())
+  | Inspect_live -> runtime_result (snapshot m ~access ~retained:Live_only ())
   | Slice -> slice m ~access args
   | Evidence ->
       let* broadcast = match List.assoc_opt "broadcast" args with
@@ -6147,9 +6162,9 @@ let dispatch ?caller ?(access = Lane_addon_sources.Unauthenticated) ?keeper_call
           attach_visibility_multi_account
             m ~access:source_access ~keeper_caller:effective_keeper_caller binding
       in
-      (* A private attachment keeps its source owner for every later wake.
-         Operator authority may discover the binding, but must not remain the
-         worker's acquisition authority after its Fusion owner changes. *)
+      (* A private attachment reads as its Keeper on every later wake.
+         Operator authority may attach the binding, but must not remain the
+         worker's acquisition authority. *)
       let source_access = match visibility with
         | Keeper_only keeper -> Lane_addon_sources.Keeper keeper
         | Shared | Operator_only -> source_access in
@@ -6251,9 +6266,8 @@ let dispatch ?caller ?(access = Lane_addon_sources.Unauthenticated) ?keeper_call
    [Records_unsettled] and [Owner_write_failed] are faults of what the server
    already holds. [Connection_unresolved] is the connection the declaration
    asks for resolving to no read visibility: an upstream with no declaration,
-   a cycle, a Fusion run with no owner. A Fusion run history that could not be
-   read lands here too: [Lane_addon_sources.fusion_owner] answers one message
-   for an unknown run and for an unreadable history. *)
+   a cycle, a webhook that carries another Keeper's identity than the one the
+   binding reads as. *)
 type document_owner_fault =
   | Records_unsettled of string
   | Connection_unresolved of string
@@ -6266,20 +6280,12 @@ let retain_configured_document_owner m (d : Lane_addon_config.declaration) visib
   | Shared | Operator_only -> offload (fun () ->
       Lane_addon_document_owner.revoke ~root:(Lane_addon_store.root m.store) ~source_path:d.source_path)
   | Keeper_only keeper -> offload (fun () ->
-      let root = Lane_addon_store.root m.store in
-      let read () = Lane_addon_declaration.read ~packages:(carried_packages m) ~workspace:m.base_path ~directory:(Filename.dirname d.source_path)
+      let* document = Lane_addon_declaration.read ~packages:(carried_packages m) ~workspace:m.base_path ~directory:(Filename.dirname d.source_path)
         ~source_path:d.source_path |> Result.map_error (fun error -> error.Lane_addon_declaration.message) in
-      let* document = read () in
       if document.desired_revision <> Some d.revision
       then Error "declaration changed before ownership admission"
-      else
-        let* () = Lane_addon_document_owner.reassign ~root ~source_path:d.source_path ~keeper
-          ~source_revision:document.source_revision in
-        let* current = read () in
-        if current.source_revision <> document.source_revision
-        then Error "declaration changed before ownership admission completed"
-        else Lane_addon_document_owner.complete ~root ~source_path:d.source_path ~keeper
-          ~source_revision:current.source_revision)
+      else Lane_addon_document_owner.assign ~root:(Lane_addon_store.root m.store) ~source_path:d.source_path
+        ~keeper ~source_revision:document.source_revision)
 
 let configuration_event_packages m previous (current : configuration_reading) =
   let packages (reading : configuration_reading)=
@@ -6658,7 +6664,7 @@ let reconcile_configuration ~config ~directory = Eio_context.run_on_owner_domain
                (* Do not leave a previously granted worker active through a
                   refused change to its private owner or inputs. *)
                List.iter (fun e -> if e.package.shared_storage then retire sw e) (live_for d.id)
-           | Ok visibility -> match declared_authority ~binding:d.binding d.authority visibility with
+           | Ok visibility -> match declared_authority d.authority visibility with
            | Error message ->
                (* A worker this declaration no longer
                   authorizes stops; it keeps no authority from an earlier pass. *)
@@ -6966,6 +6972,7 @@ module For_testing = struct
     tool_change_handler:=handler;
     Fun.protect ~finally:(fun () -> tool_change_handler:=previous) f
   let with_cleanup_writer writer f = Eio.Fiber.with_binding cleanup_writer_key writer f
+  let with_browser_cleanup cleanup f = Eio.Fiber.with_binding browser_cleanup_key cleanup f
   let with_declaration_writer writer f = Eio.Fiber.with_binding declaration_writer_key writer f
   type nonrec host_port = host_port = {
     list_requests : after:string option -> (Yojson.Safe.t, string) result;

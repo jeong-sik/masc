@@ -5,14 +5,32 @@ let config_error = Keeper_official_client_context_projection.config_error
 type client =
   { label : string
   ; default : Runtime_native_tools.posture
-  ; none_supported : bool
+  ; none_supported : bool  (** A profile's [none] is kept on ordinary turns. *)
+  ; direct_mcp : bool
   }
 
-let supports_none execution =
-  Runtime_execution.own_tools_closed (Runtime_execution.own_tools ~measured:None execution)
+(* A run whose program asks for [none] is kept without the client's own tools
+   by every client: Claude Code leaves them out, an ACP client has them
+   switched off or asks MASC first, and Codex starts a thread that holds
+   MASC's tools only ({!Runtime_codex_app_server.config.native}). Codex starts
+   such a thread fresh and never resumes it. An ordinary turn resumes one, so
+   a Keeper that declares [none] runs at [read] on Codex. *)
+let keeps_declared_none = function
+  | Runtime_execution.Codex_app_server _ -> false
+  | Agent_core _ | Claude_code _ | Acp _ -> true
 ;;
 
-let client label default execution = { label; default; none_supported = supports_none execution }
+(* Only this adapter hands profile servers directly to the client. Tools
+   served by the host still pass through its normal per-call hooks. *)
+let supports_direct_mcp = function
+  | Runtime_execution.Claude_code _ -> true
+  | Agent_core _ | Acp _ | Codex_app_server _ -> false
+;;
+
+let client label default execution =
+  { label; default; none_supported = keeps_declared_none execution
+  ; direct_mcp = supports_direct_mcp execution }
+;;
 
 let codex config =
   client "Codex" Runtime_native_tools.codex_default (Runtime_execution.Codex_app_server config)
@@ -34,8 +52,8 @@ let admit_native_posture ~posture ~approval_mode ~none_supported ~client_label =
   | Native_none, false ->
     Error
       (Printf.sprintf
-         "%s cannot disable its built-in tools; declare native = \"read\" or \
-          \"full\""
+         "%s keeps its built-in tools in a conversation it resumes; declare \
+          native = \"read\" or \"full\""
          client_label)
   | Native_full, _ ->
     (match (approval_mode : Keeper_tool_approval_mode.mode) with
@@ -69,8 +87,8 @@ let report_degradation ~keeper_name ~client_label ~declared ~effective ~reason =
   if publish then (
     if declared = Native_none then
       Log.Keeper.warn
-        "%s: profile declares native = \"none\" but %s cannot disable its built-in tools. \
-         Account admission still applies to its \"read\" floor"
+        "%s: profile declares native = \"none\" but %s keeps its built-in tools in a \
+         conversation it resumes. Account admission still applies to its \"read\" floor"
         keeper_name client_label;
     Keeper_event_publisher.publish_native_posture_degraded
       ~keeper_name ~client_label
@@ -83,11 +101,12 @@ type declaration =
   | Required of Runtime_native_tools.posture
   | Profile of Runtime_native_tools.posture option
 
-let effective ~keeper_name { label = client_label; default; none_supported } declaration =
-  let declared =
+let effective ~keeper_name client declaration =
+  let client_label = client.label in
+  let declared, none_supported =
     match declaration with
-    | Required posture -> posture
-    | Profile value -> Option.value value ~default
+    | Required posture -> posture, true
+    | Profile value -> Option.value value ~default:client.default, client.none_supported
   in
   let approval_mode =
     Keeper_tool_approval_mode.resolve (Keeper_tool_approval_mode.shared ()) ~keeper_name
@@ -193,12 +212,11 @@ let floor_error ~allow_fallback ~runtime_id ~declared limit refusal =
 ;;
 
 let check_candidate ?(allow_fallback = true) ~base_path ~keeper_name ~required ~request ~runtime_id execution =
-  if supports_none execution then Ok ()
-  else
-    match required with
-    | Some Runtime_native_tools.Native_none -> Error (cannot_close runtime_id)
-    | Some (Native_read | Native_full) -> Ok ()
-    | None ->
+  match required with
+  | Some (Runtime_native_tools.Native_none | Native_read | Native_full) -> Ok ()
+  | None ->
+    if keeps_declared_none execution then Ok ()
+    else
       match read_limit ~keeper_name with
       | None -> Ok ()
       | Some (limit, refusal) ->
@@ -212,6 +230,7 @@ let check_candidate ?(allow_fallback = true) ~base_path ~keeper_name ~required ~
 let can_try_another error =
   Keeper_required_tools.should_try_next error
   || Option.exists Keeper_account_refusal.candidate_local (Keeper_account_refusal.of_core_error error)
+  || Keeper_turn_driver_try_runtime.candidate_access_should_try_next error
 ;;
 
 (* Check every projected binding, including an otherwise admissible client
@@ -257,21 +276,61 @@ type t =
   ; mcp_servers : Runtime_external_mcp_server.t list
   }
 
+(* A single policy read covers both unmediated paths for this candidate.
+   The settings projection still observes the declared profile. *)
+let launch ~base_path ~keeper_name ~servers client declaration =
+  let* posture, change = decide ~keeper_name client declaration in
+  let full = posture = Runtime_native_tools.Native_full in
+  let direct_mcp = client.direct_mcp && not (List.is_empty servers) in
+  let review =
+    (full || direct_mcp)
+    && (let config_root = (Config_dir_resolver.resolve_for_base_path ~base_path).config_root.path in
+        match Patchbay_toml.outside_text_rules_for ~config_root ~keeper_name with
+        | Outside_text_laws.Rules_read [] -> false
+        | Rules_read (_ :: _) | Rules_unread -> true)
+  in
+  let* posture, change =
+    if not (review && full) then Ok (posture, change)
+    else
+      let reason = "Patchbay human approval cannot cover full built-in tools" in
+      match declaration with
+      | Required _ -> Error (config_error ~field:"required_native_posture" reason)
+      | Profile _ ->
+        let safe =
+          Runtime_native_tools.degrade_on_admission ~posture ~none_supported:client.none_supported ()
+        in
+        let* effective, _ = decide ~keeper_name client (Required safe) in
+        Ok (effective, Some (posture, reason))
+  in
+  let servers =
+    if review && direct_mcp then (
+      Log.Keeper.warn ~keeper_name
+        "%s direct MCP servers disabled for this turn. Patchbay cannot review calls made outside the host."
+        client.label;
+      [])
+    else servers
+  in
+  Ok (posture, change, servers)
+;;
+
 let resolve ~base_path ~keeper_name ~posture_source client =
   match (posture_source : Runtime_native_tools.posture_source) with
   | Program_defined declared ->
-    let* (posture, _) = decide ~keeper_name client (Required declared) in
+    let* (posture, _, _) = launch ~base_path ~keeper_name ~servers:[] client (Required declared) in
     Ok { posture; sandbox_profile = None; mcp_servers = [] }
   | Declared_on_disk ->
     let* profile = load_profile ~base_path ~keeper_name in
-    let* (posture, change) = decide ~keeper_name client (Profile profile.native_tool_posture) in
+    let* (posture, change, mcp_servers) =
+      launch ~base_path ~keeper_name ~servers:profile.mcp_servers client
+        (Profile profile.native_tool_posture)
+    in
     (* A surface read, a program override or a refused request is not an
        admitted profile turn. None can publish or re-arm a degradation. *)
     (match change with
      | None -> Mutex.protect gate (fun () -> Hashtbl.remove contradictions (keeper_name, client.label))
      | Some (declared, reason) ->
        report_degradation ~keeper_name ~client_label:client.label ~declared ~effective:posture ~reason);
-    Ok { posture; sandbox_profile = profile.sandbox_profile; mcp_servers = profile.mcp_servers }
+    Ok { posture; sandbox_profile = profile.sandbox_profile; mcp_servers }
 ;;
 
 let surface ?(allow_fallback = true) ~keeper_name ~runtime_id ~declared execution =

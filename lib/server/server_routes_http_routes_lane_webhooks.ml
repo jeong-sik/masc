@@ -95,7 +95,10 @@ let with_activity_scope scope request reqd use =
           denied ()
 
 type activity_kind = Traffic | Latest_traffic | Tool_decisions
-type traffic_selection = Visibility of External_activity.webhook_visibility | From_receipt of string
+type traffic_selection =
+  | Visibility of External_activity.webhook_visibility
+  | From_receipt of string
+  | Full_message of string
 
 let activity scope kind state _actor request reqd =
   let module A = External_activity in
@@ -115,12 +118,16 @@ let activity scope kind state _actor request reqd =
         let base_path = config.base_path in
         let page = match kind with
           | Traffic ->
-              let operator = Server_auth.request_credential_standing () = Server_auth.Operator_credential in
+              let feed page =
+                let operator = Server_auth.request_credential_standing () = Server_auth.Operator_credential in
+                page
+                |> Result.map (Lane_webhook_activity.enrich_page ~config ~operator ~readers)
+                |> Result.map (External_activity_message.enrich_page ~base_path)
+              in
               (match selection with
-               | Visibility webhooks -> A.page_with_visibility ~webhooks ~base_path ~readers ~before
-               | From_receipt id -> A.from_receipt ~id ~base_path ~readers ~before)
-              |> Result.map (Lane_webhook_activity.enrich_page ~config ~operator ~readers)
-              |> Result.map (External_activity_message.enrich_page ~base_path)
+               | Visibility webhooks -> feed (A.page_with_visibility ~webhooks ~base_path ~readers ~before)
+               | From_receipt id -> feed (A.from_receipt ~id ~base_path ~readers ~before)
+               | Full_message id -> External_activity_message.full_message ~id ~base_path ~readers)
           | Latest_traffic -> A.latest ~base_path ~readers
           | Tool_decisions -> A.settlements ~base_path ~readers ~before in
         match page with
@@ -140,7 +147,9 @@ let activity scope kind state _actor request reqd =
              | "hidden" -> parse before (Some (Visibility A.Hidden)) rest
              | _ -> failure request reqd `Bad_request "invalid Webhook visibility")
         | _ -> bad_cursor () in
-      parse None None (read_query request))
+      match read_query request with
+      | [ "message_for", [id] ] when kind = Traffic && id <> "" -> read (Full_message id) None
+      | query -> parse None None query)
 
 (* Fetch only on explicit expansion. The canonical fold resolves competing
    answers. Never echo free text, a responder's identity or a session id. *)
@@ -192,21 +201,9 @@ let personal_call_json ~task_id (row : Keeper_tool_call_view.row) =
            "tool", `String row.tool; "outcome", `String outcome;
            "duration_ms", (match row.duration_ms with None -> `Null | Some ms -> `Float ms) ]
 
-(* With a period the page holds that period's calls, newest [limit] kept, and
-   a window that says whether the period held more. *)
-let personal_call_page ~config ~keeper_name ~limit ~period =
+let personal_call_page ~config ~keeper_name (page : Server_keeper_call_window.page) =
   let open Result.Syntax in
-  let store = Dated_jsonl.open_store
-      (Dated_jsonl.Store.at (Workspace.dated_store_root config) Dated_jsonl.Store.Root.Tool_calls) in
-  let* (rows, window) =
-    match period with
-    | None -> Result.map (fun rows -> rows, []) (Keeper_tool_call_index.recent_rows ~store ~keeper_name ~n:limit ())
-    | Some (from, until) ->
-        Result.map (fun (window : Keeper_tool_call_index.window) ->
-            window.entries,
-            [ "window", `Assoc [ "from", `Float from; "until", `Float until; "truncated", `Bool window.truncated ] ])
-          (Keeper_tool_call_index.rows_between ~store ~keeper_name ~from ~until ~limit ())
-  in
+  let { Server_keeper_call_window.rows; period; window } = page in
   let rec project acc = function
     | [] -> Ok (List.rev acc)
     | row :: rest ->
@@ -231,26 +228,22 @@ let personal_calls state _actor request reqd =
   let module Calls = Keeper_tool_call_view in
   with_activity_scope Personal request reqd (fun authz caller names ->
     let bad () = failure request reqd `Bad_request "expected one keeper, a valid limit and a whole period" in
-    let rec parse keeper limit bounds = function
+    let rec parse keeper limit = function
       | ("keeper", [name]) :: rest when Option.is_none keeper && Keeper_config.validate_name name ->
-          parse (Some name) limit bounds rest
+          parse (Some name) limit rest
       | ("limit", [raw]) :: rest when Option.is_none limit ->
           (match int_of_string_opt raw with
-           | Some n when n > 0 && n <= Calls.max_limit -> parse keeper (Some n) bounds rest
+           | Some n when n > 0 && n <= Calls.max_limit -> parse keeper (Some n) rest
            | None | Some _ -> bad ())
-      | (("from" | "until") as bound, [_]) :: rest when not (List.mem bound bounds) ->
-          parse keeper limit (bound :: bounds) rest
+      | (("from" | "until" | "turn_ref"), _) :: rest -> parse keeper limit rest
       | _ :: _ -> bad ()
       | [] ->
-          let period = match bounds with
-            | [] -> Ok None
-            | _ :: _ -> Result.map Option.some (Server_utils.unix_window request) in
-          match keeper, period with
+          match keeper, Server_keeper_call_window.parse request with
           | None, _ -> bad ()
           | Some _, Error detail ->
               let code = Server_refusal.Code.(Keeper_read Invalid_activity_window) in
               reply request reqd (Server_refusal.Code.default_status code) (Server_refusal.json ~code detail)
-          | Some keeper_name, Ok period ->
+          | Some keeper_name, Ok selection ->
               if not (List.mem keeper_name names &&
                       Server_auth_context.can_read_keeper_private ~state:authz caller ~keeper:keeper_name)
               then failure request reqd `Forbidden "activity scope unavailable"
@@ -258,12 +251,17 @@ let personal_calls state _actor request reqd =
                 let config = Mcp_server.workspace_config state in
                 let limit = Option.value limit ~default:Calls.default_limit in
                 let result = Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-                  personal_call_page ~config ~keeper_name ~limit ~period) in
+                  let open Result.Syntax in
+                  let* page = Server_keeper_call_window.read ~config ~scope:`Personal
+                      ~keeper_name ~limit selection in
+                  personal_call_page ~config ~keeper_name page
+                  |> Result.map_error (fun detail -> Server_keeper_call_window.Unavailable detail)) in
                 match result with
                 | Ok json -> reply request reqd `OK json
-                | Error _ -> failure request reqd `Service_unavailable "tool activity unavailable"
+                | Error Missing_turn -> failure request reqd `Not_found "turn unavailable"
+                | Error (Unavailable _) -> failure request reqd `Service_unavailable "tool activity unavailable"
     in
-    parse None None [] (read_query request))
+    parse None None (read_query request))
 
 let respond_no_store ?(status = `OK) request reqd json =
   Server_auth.respond_no_store_json_value

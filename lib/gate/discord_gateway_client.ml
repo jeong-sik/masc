@@ -37,6 +37,7 @@ type gateway_event = Discord_gateway_state.dispatched_event =
       ; author_name : string option
       ; guild_nickname : string option
       ; attachments : Discord_gateway_state.inbound_attachment list
+      ; rich_content : Discord_message_body.t
       ; raw_content : string
       ; resolved_mentions : resolved_mention list
       ; bot_user_id : string option
@@ -177,13 +178,13 @@ type delivery =
 let delivery_of_effect : Discord_gateway_state.gateway_effect -> delivery option = function
   | Emit_event event -> Some (Triggered event)
   | Emit_ambient event -> Some (Ambient event)
-  | Open_wss _ | Close_wss _ | Send_frame _ | Schedule_heartbeat _
+  | Respond_to_interaction _ | Open_wss _ | Close_wss _ | Send_frame _ | Schedule_heartbeat _
   | Schedule_backoff _ | Log _ -> None
 
 let mailbox_capacity = 64
 
 let run_with_transport ~transport ~dispatch_capacity ~sw ~env ~token ~intents
-      ~trigger_policy ~on_event ~on_ambient ~on_phase_change () =
+      ~trigger_policy ~on_event ~on_interaction ~on_ambient ~on_phase_change () =
   Eio.Switch.check sw;
   Eio.Switch.run @@ fun sw ->
   let config : Discord_gateway_state.config = {
@@ -367,6 +368,12 @@ let run_with_transport ~transport ~dispatch_capacity ~sw ~env ~token ~intents
         Eio.Time.sleep clock (float_of_int jittered_ms /. 1000.0);
         Option.iter Eio.Promise.await wait_for_dispatch;
         submit_local Discord_gateway_state.Backoff_elapsed)
+    | Respond_to_interaction interaction ->
+      Eio.Fiber.fork ~sw (fun () ->
+        (* Never log the request, URL, payload or exception text. *)
+        try on_interaction interaction with
+        | Eio.Cancel.Cancelled _ as exn -> raise exn
+        | _ -> Log.Discord.warn "Discord interaction processing failed")
     | Emit_event _ | Emit_ambient _ -> ()
     | Log { level; message } -> log_effect level message
   in
@@ -477,7 +484,7 @@ let run_with_transport ~transport ~dispatch_capacity ~sw ~env ~token ~intents
   in
   Eio.Fiber.both dispatch_loop drive
 
-let run ~sw ~env ~token ~intents ~trigger_policy ~on_event ~on_ambient ~on_phase_change () =
+let run ~sw ~env ~token ~intents ~trigger_policy ~on_event ~on_interaction ~on_ambient ~on_phase_change () =
   let transport =
     { connect =
         (fun ~sw ~url ->
@@ -490,7 +497,7 @@ let run ~sw ~env ~token ~intents ~trigger_policy ~on_event ~on_ambient ~on_phase
     }
   in
   run_with_transport ~transport ~dispatch_capacity:mailbox_capacity ~sw ~env ~token
-    ~intents ~trigger_policy ~on_event ~on_ambient ~on_phase_change ()
+    ~intents ~trigger_policy ~on_event ~on_interaction ~on_ambient ~on_phase_change ()
 
 module For_testing = struct
   type nonrec 'conn transport = 'conn transport =

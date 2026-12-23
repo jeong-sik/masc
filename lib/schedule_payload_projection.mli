@@ -100,6 +100,10 @@ val visible_to_keeper : string option -> Schedule_domain.schedule_request -> boo
 (** [None] selects the full inventory. [Some name] selects only requests in
     which [name] participates, as creator or wake target. *)
 
+val public_payload_json : Yojson.Safe.t -> Yojson.Safe.t
+(** Omit the internal result delivery registration from display copies.
+    Dispatch and payload digests use the original stored payload. *)
+
 val set_keeper_wake_result_delivery :
   payload:Yojson.Safe.t ->
   channel:Keeper_continuation_channel.t option ->

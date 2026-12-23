@@ -62,21 +62,15 @@ val upsert_preset
 
 val delete_preset : string -> name:string -> (string, error) result
 (** preset 구역과, 그 머리 바로 위에 빈 줄 없이 붙은 주석을 지운다. 그 주석은 이
-    preset 에 대한 설명이라 preset 없이 남으면 틀린 문장이 된다.
-    [default_preset] 은 바꾸지 않는다. *)
+    preset 에 대한 설명이라 preset 없이 남으면 틀린 문장이 된다. *)
 
 val rename_preset : string -> from:string -> target:string -> (string, error) result
 (** preset 표와 하위 항목의 머리를 [target] 으로 바꾼다. 본문, 주석, 머리 끝 주석은
-    그대로다. [\[fusion\].default_preset] 이 [from] 이면 [target] 으로 같이 바꾼다. *)
+    그대로다. *)
 
-type settings =
-  { enabled : bool
-  ; default_preset : string
-  ; staged_judge_group_size : int
-  }
+type settings = { enabled : bool }
 
 val set_settings : string -> settings -> (string, error) result
-(** [\[fusion\]] 표의 세 값을 preset 과 같은 규칙으로 쓴다. 값이 그대로인 키는 줄이
-    그대로고, 새 키는 표의 마지막 키 뒤에 붙는다. [staged_judge_group_size] 는 기본값과
-    같고 파일에 없으면 새로 쓰지 않는다. [\[fusion\]] 표가 없으면 첫 [fusion] 하위 표
-    앞에, 그것도 없으면 파일 끝에 만든다. *)
+(** [\[fusion\]] 표의 [enabled] 를 preset 과 같은 규칙으로 쓴다. 값이 그대로면 줄이
+    그대로고, 없던 키는 표의 마지막 키 뒤에 붙는다. [\[fusion\]] 표가 없으면 첫
+    [fusion] 하위 표 앞에, 그것도 없으면 파일 끝에 만든다. *)

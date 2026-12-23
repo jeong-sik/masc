@@ -370,8 +370,8 @@ let parse_exact_output_lane ~(owner : Runtime_schema.exact_lane_owner) (tbl : Ot
   let enabled_result = typed_find_or "a boolean" path tbl "enabled" Otoml.get_boolean ~default:true in
   let slots_result =
     match Otoml.find_opt tbl Fun.id [ Runtime_schema.exact_lane_slots_key ] with
-    (* Absent reads as empty: an enabled lane is refused further down for
-       having no slot, and a disabled one may keep none. *)
+    (* Absent reads as empty. [Runtime_toml_orders.expand] says what a table
+       that names no model comes to. *)
     | None -> Ok []
     | Some value ->
       (try Ok (Otoml.get_array Otoml.get_string value) with
@@ -436,19 +436,10 @@ let parse_exact_output_lane ~(owner : Runtime_schema.exact_lane_owner) (tbl : Ot
     (* An add-on lane is always Optional: no server start depends on it. *)
     | Runtime_schema.Builtin _ | Runtime_schema.Addon _ -> Ok ()
   in
-  (* The Librarian keeps each HTTP slot's size fact for the output reserve
-     its requests carry (RFC librarian-call-only-proposes §7.4). Without a
-     declared reserve a request carries a provider default no lane value can
-     name, so a fact could outlive a change of it. *)
-  let reserve_required = function
-    | Standalone_lane.Librarian_memory -> true
-    | Standalone_lane.Librarian | Standalone_lane.Hitl_auto_judge
-    | Standalone_lane.Board_attention | Standalone_lane.Verifier
-    | Standalone_lane.Candle_appraiser | Standalone_lane.Workspace_memory_curator -> false
-  in
   let* () =
     match owner, max_output_tokens_result with
-    | Runtime_schema.Builtin lane, Ok None when enabled && reserve_required lane ->
+    | Runtime_schema.Builtin lane, Ok None
+      when enabled && Standalone_lane.states_output_limit lane ->
       Error
         (error
            (path ^ ".max_output_tokens")
@@ -462,12 +453,17 @@ let parse_exact_output_lane ~(owner : Runtime_schema.exact_lane_owner) (tbl : Ot
   | _ :: _, Error slot_errors -> Error (slot_errors @ key_errors)
   | _ :: _, Ok _ -> Error key_errors
   | [], (Error _ as error) -> error
-  | [], Ok ([], _, _) when enabled && not lists_steps ->
-    Error (error path "exact-output lane must list steps or at least one slot")
   | [], Ok (slot_ids, max_output_tokens, thinking) ->
     let rec validate position seen = function
       | [] ->
-        Ok { Runtime_schema.owner; enabled; steps = []; slot_ids; max_output_tokens; thinking }
+        Ok
+          { Runtime_schema.owner
+          ; enabled
+          ; steps = Own []
+          ; slot_ids
+          ; max_output_tokens
+          ; thinking
+          }
       | slot_id :: rest ->
         if String.equal (String.trim slot_id) ""
         then
@@ -607,9 +603,10 @@ let validate_ollama_only_binding_fields
 (* [admission-priority-run-limit] orders the queue for an account's permits.
    Only an HTTP request admitted through [max-concurrent] waits in that
    queue: official-client runtimes run outside it, and a binding without
-   [max-concurrent] is not admitted. A provider whose bindings cannot use
-   the limit would carry a declaration that orders nothing, so it is refused
-   here, naming the provider. *)
+   [max-concurrent] is not admitted. The provider's own [max-concurrent] is
+   every binding's, also of the bindings an order brings later. A provider
+   nothing of which can use the limit would carry a declaration that orders
+   nothing, so it is refused here, naming the provider. *)
 let validate_priority_run_limit_providers
       (providers : Runtime_schema.provider list)
       (bindings : Runtime_schema.binding list)
@@ -647,13 +644,14 @@ let validate_priority_run_limit_providers
           | Runtime_schema.Vertex_gemini_api
           | Runtime_schema.Ollama_api ->
             if
-              List.exists
-                (fun (binding : Runtime_schema.binding) ->
-                   String.equal binding.provider_id provider.id
-                   && Option.is_some binding.max_concurrent)
-                bindings
+              Option.is_some provider.max_concurrent
+              || List.exists
+                   (fun (binding : Runtime_schema.binding) ->
+                      String.equal binding.provider_id provider.id
+                      && Option.is_some binding.max_concurrent)
+                   bindings
             then []
-            else refuse "none of its bindings declares max-concurrent"))
+            else refuse "neither it nor any of its bindings declares max-concurrent"))
     providers
 ;;
 
@@ -1133,6 +1131,7 @@ let parse_table ~home (toml : Otoml.t) : (Runtime_schema.config, parse_error lis
       Runtime_toml_orders.expand
         ~providers
         ~declared_bindings:bindings
+        ~default:runtime_section.default_runtime_id
         ~jobs:exact_output_lane_decls
         ~media:runtime_section.media
         toml
@@ -1142,7 +1141,10 @@ let parse_table ~home (toml : Otoml.t) : (Runtime_schema.config, parse_error lis
     let* bindings =
       bindings @ made.bindings
       |> List.map (with_account_limit providers)
-      |> resolve_antigravity_pools ~providers ~models
+      |> resolve_antigravity_pools
+           ~shipped:Runtime_model_services.antigravity_pools
+           ~providers
+           ~models
     in
     let config =
       { Runtime_schema.providers

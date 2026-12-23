@@ -105,7 +105,7 @@ let descriptor_rows descriptors =
 ;;
 
 let project
-      ~masc_enabled
+      ~masc_tools
       ~lane_addon_conflicts
       ~lane_addon_unready
       ~lane_addon_exports
@@ -116,7 +116,6 @@ let project
       ~tool_delivery
       ~native_posture
       ~tool_deny
-      ~sandbox_profile
       ~skill_names
       ~current_task_id
       ~(tool_authority : Keeper_turn_tool_authority.t option)
@@ -142,10 +141,9 @@ let project
     let projection_diagnostics = preparation.diagnostics in
     let capability_surface =
       Keeper_capability_surface.create_with_descriptors_policy
-        ~masc_enabled
+        ~masc_tools
         ~tool_descriptors
         ~tool_deny
-        ~sandbox_profile
         ~skill_names
         ~global_skill_catalog
         ~skill_inventory:preparation.inventory
@@ -165,7 +163,7 @@ let project
         readable_instruction_skills
     in
     let instruction_rows =
-      if not masc_enabled
+      if not (Keeper_masc_tools.is_full masc_tools)
       then []
       else
         match
@@ -267,7 +265,7 @@ let project
       ; official_client_kind
       ; tool_delivery
       ; native_posture
-      ; masc_enabled
+      ; masc_enabled = Keeper_masc_tools.any masc_tools
       ; skill_names
       ; tool_deny
       ; unavailable_skill_names =
@@ -358,13 +356,80 @@ let resolve_runtime_and_posture ~keeper_name ~declared =
             List.exists (fun next_id -> Option.is_some (Runtime.get_runtime_by_id next_id)) rest
           in
           match Native.surface ~allow_fallback ~keeper_name ~runtime_id:id ~declared runtime.execution with
-          | Ok posture -> Ok (id, runtime, posture)
+          | Ok posture -> Ok (id, runtime, posture, rest)
           | Error error when Native.can_try_another error ->
             let first = match first_error with None -> Some error | Some _ -> first_error in
             select first rest
           | Error error -> rejected error
     in
     select None (candidate_ids ~keeper_name route)
+;;
+
+(* A quota change or a model choice can put a spare at the front of a
+   later turn. The first client alone describes the current surface, but
+   the approval rule must hold for every client able to take that turn. *)
+type approval_surface =
+  { strongest_posture : Runtime_native_tools.posture
+  ; direct_mcp : bool
+  }
+
+let lane_approval_surface ~declared_servers ~first ~project remaining =
+  let open Runtime_native_tools in
+  let add { strongest_posture; direct_mcp } (posture, direct) =
+    let strongest_posture =
+      match strongest_posture, posture with
+      | Native_full, _ | _, Some Native_full -> Native_full
+      | Native_read, _ | _, Some Native_read -> Native_read
+      | Native_none, (None | Some Native_none) -> Native_none
+    in
+    { strongest_posture; direct_mcp = direct_mcp || (declared_servers && direct) }
+  in
+  let rec check surface = function
+    | [] -> surface
+    | _ when surface.strongest_posture = Native_full
+             && (not declared_servers || surface.direct_mcp) -> surface
+    | id :: rest -> check (add surface (project id)) rest
+  in
+  check (add { strongest_posture = Native_none; direct_mcp = false } first) remaining
+;;
+
+let approval_surface ~base_path ~keeper_name =
+  let ( let* ) = Result.bind in
+  let* profile =
+    Keeper_types_profile.load_keeper_profile_defaults_result_for_base_path ~base_path keeper_name
+    |> Result.map_error Keeper_types_profile.keeper_toml_load_error_to_string
+  in
+  let declared = profile.native_tool_posture in
+  let* _, runtime, first, remaining =
+    resolve_runtime_and_posture ~keeper_name ~declared |> Result.map_error snd
+  in
+  let declared_servers =
+    not (List.is_empty profile.mcp_servers)
+    && Keeper_masc_tools.is_full
+         (Keeper_meta_contract.masc_tools_for ~keeper_name
+            ~masc_tools_enabled:profile.masc_tools_enabled)
+  in
+  let client (runtime : Runtime_instance.t) posture =
+    posture,
+    (declared_servers
+     && Keeper_native_posture.supports_direct_mcp runtime.execution
+     && Runtime_tool_support.declares_tools runtime)
+  in
+  let project runtime_id =
+    match Runtime.get_runtime_by_id runtime_id with
+    | None -> None, false
+    | Some runtime ->
+      (* A spare rejected by the account or client checks cannot run now.
+         Inspecting another candidate never authorizes a turn. *)
+      match Keeper_native_posture.surface ~keeper_name ~runtime_id ~declared runtime.execution with
+      | Ok posture -> client runtime posture
+      | Error _ -> None, false
+  in
+  Ok (lane_approval_surface ~declared_servers ~first:(client runtime first) ~project remaining)
+;;
+
+let approval_posture ~base_path ~keeper_name =
+  approval_surface ~base_path ~keeper_name |> Result.map (fun surface -> surface.strongest_posture)
 ;;
 
 let runtime_tool_delivery (runtime : Runtime_instance.t) =
@@ -424,13 +489,13 @@ let resolve ~config ~keeper_name =
              resolve_runtime_and_posture ~keeper_name ~declared:profile_defaults.native_tool_posture
            with
            | Error error -> unavailable keeper_name error
-           | Ok (runtime_id, runtime, native_posture) ->
+           | Ok (runtime_id, runtime, native_posture, _) ->
                 (let snapshot = Keeper_lane_addon_runtime.snapshot ~config ~keeper_name in
                 let authority = Keeper_turn_tool_authority.capture_with_exports
                     ~config ~keeper_name ~snapshot:skill_snapshot ~exports:snapshot.exports in
                 (match
                    project
-                     ~masc_enabled:(Keeper_meta_contract.effective_masc_tools_enabled meta)
+                     ~masc_tools:(Keeper_meta_contract.masc_tools meta)
                      ~lane_addon_conflicts:snapshot.conflicts
                      ~lane_addon_unready:snapshot.unready
                      ~lane_addon_exports:snapshot.exports
@@ -440,7 +505,6 @@ let resolve ~config ~keeper_name =
                      ~tool_delivery:(runtime_tool_delivery runtime)
                      ~native_posture
                      ~tool_deny:profile_defaults.tool_deny
-                     ~sandbox_profile:meta.sandbox_profile
                      ~skill_names:profile_defaults.skill_names
                      ~current_task_id
                      ~skills_left_out:[]
@@ -581,10 +645,11 @@ let to_yojson = function
 
 module For_testing = struct
   let candidate_ids = candidate_ids
+  let lane_approval_surface = lane_approval_surface
 
-  let project_with_masc_enabled ~masc_enabled =
-    project ~masc_enabled ~lane_addon_conflicts:[] ~lane_addon_unready:[] ~lane_addon_exports:[]
+  let project_with_masc_tools ~masc_tools =
+    project ~masc_tools ~lane_addon_conflicts:[] ~lane_addon_unready:[] ~lane_addon_exports:[]
 
   let project =
-    project ~masc_enabled:true ~lane_addon_conflicts:[] ~lane_addon_unready:[] ~lane_addon_exports:[]
+    project ~masc_tools:Keeper_masc_tools.Full ~lane_addon_conflicts:[] ~lane_addon_unready:[] ~lane_addon_exports:[]
 end

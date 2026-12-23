@@ -79,18 +79,38 @@ let runtime_config command = Printf.sprintf {|
 [providers.official]
 protocol = "claude-code"
 command = %S
-[models.verifier]
-api-name = "verifier-fixture"
-max-context = 400000
-tools-support = true
-[models.verifier.capabilities]
-supports-image-input = true
-[official.verifier]
 max-concurrent = 2
 [runtime]
-default = "official.verifier"
+default = "main"
+[runtime.orders.main]
+steps = [{ service = "claude-code", model = "verifier-fixture", accounts = ["official"] }]
+[runtime.services.claude-code.models.verifier-fixture]
+max-context = 400000
+[runtime.services.claude-code.models.verifier-fixture.capabilities]
+supports-image-input = true
+|} command
+
+(* The review lane names the account whose client it starts. *)
+let verifier_lane = {|
 [runtime.exact_output_lanes.verifier_exact]
-slots = ["official.verifier"]
+steps = [{ service = "claude-code", model = "verifier-fixture", accounts = ["official"] }]
+|}
+
+(* Only a [models] table can say that a client takes no tools: a client an
+   order calls always does. *)
+let runtime_config_without_tools command = Printf.sprintf {|
+[providers.official]
+protocol = "claude-code"
+command = %S
+[models.verifier-fixture]
+max-context = 400000
+tools-support = false
+[models.verifier-fixture.capabilities]
+supports-image-input = true
+[official.verifier-fixture]
+max-concurrent = 2
+[runtime]
+default = "official.verifier-fixture"
 |} command
 
 (* What an owner answers for an official client: its session reports only to the
@@ -130,28 +150,27 @@ let test_review ?(shadow_lane=false) ?(owned=false) mode =
   write forbidden_command (Printf.sprintf "#!/bin/sh\nprintf called > %s\nexit 99\n"
     (Filename.quote forbidden_capture));
   Unix.chmod forbidden_command 0o700;
-  let runtime_text = runtime_config command ^
+  let runtime_text = runtime_config command ^ verifier_lane ^
     (if shadow_lane then Printf.sprintf {|
 [providers.forbidden]
 protocol = "claude-code"
 command = %S
-[forbidden.verifier]
-[runtime.lanes."official.verifier"]
-candidates = ["forbidden.verifier", "official.verifier"]
+[runtime.orders."official.verifier-fixture"]
+steps = [{ service = "claude-code", model = "verifier-fixture", accounts = ["forbidden", "official"] }]
 |} forbidden_command else "") in
   write config_path runtime_text;
   (match Runtime.init_default ~config_path with Ok () -> () | Error detail -> fail detail);
   if shadow_lane then (
     check bool "direct verifier binding admitted despite Keeper shadow lane" true
-      (Result.is_ok (Runtime.verifier_cli_slot_admission ~runtime_id:"official.verifier"));
-    match Runtime.resolve_assignment "official.verifier" with
+      (Result.is_ok (Runtime.verifier_cli_slot_admission ~runtime_id:"official.verifier-fixture"));
+    match Runtime.resolve_assignment "official.verifier-fixture" with
     | `Lane lane -> check (list string) "ordinary Keeper routing keeps its lane order"
-        ["forbidden.verifier"; "official.verifier"] (Runtime_lane.ordered_candidates lane)
+        ["forbidden.verifier-fixture"; "official.verifier-fixture"] (Runtime_lane.ordered_candidates lane)
     | _ -> fail "normal Keeper shadow lane disappeared");
   if mode = "valid" then (
     let tool = Agent_core.Tool.create ~name:"report_review_verdict" ~description:"Required verifier callback"
       ~parameters:[] (fun _ -> fail "an arbitrary transform must be refused before tool dispatch") in
-    let refused = Keeper_turn_driver.run_named ~input_source:Masc.Keeper_request_source.(Sessionless Completion_review) ~raw_trace:None ~walk_owner:Masc.Keeper_turn_driver.One_shot_walk ~runtime_id:"official.verifier"
+    let refused = Keeper_turn_driver.run_named ~input_source:Masc.Keeper_request_source.(Sessionless Completion_review) ~raw_trace:None ~walk_owner:Masc.Keeper_turn_driver.One_shot_walk ~runtime_id:"official.verifier-fixture"
       ~keeper_name:"arbitrary-transform-probe" ~base_path:root ~media_store:(Tool_blob_media_store.of_base_path ~base_path:root)
       ~goal:"Reject the unsupported transform." ~system_prompt:"Explicit verifier contract."
       ~tools:[tool] ~agent_core_tools:[tool] ~output_contract:Keeper_turn_driver.Tool_verdict
@@ -168,7 +187,7 @@ candidates = ["forbidden.verifier", "official.verifier"]
   let snapshot = match Agent_core.Exact_output.load_resolver_snapshot () with
     | Ok snapshot -> snapshot | Error _ -> fail "embedded resolver snapshot unavailable" in
   (match
-     Runtime.publish_exact_output_registry ~cli_runtime_ids:[ "official.verifier" ]
+     Runtime.publish_exact_output_registry ~cli_runtime_ids:[ "official.verifier-fixture" ]
        ~lanes:declarations snapshot
    with
    | Ok _ -> () | Error detail -> fail detail);
@@ -192,7 +211,7 @@ candidates = ["forbidden.verifier", "official.verifier"]
       session_root=Filename.concat root "original-review-session";
       report_may_remain=no_report_remains;
       on_execution_ready=(fun ~runtime_id ~execution ->
-        check string "exact admitted CLI runtime owns its session" "official.verifier" runtime_id;
+        check string "exact admitted CLI runtime owns its session" "official.verifier-fixture" runtime_id;
         check int "owner is confirmed before the client starts" launches_before_review
           (client_launches ());
         (match execution with Types_core.Official_session -> ()
@@ -242,8 +261,8 @@ candidates = ["forbidden.verifier", "official.verifier"]
     (String.starts_with ~prefix:managed (member "system_prompt" invocation |> Yojson.Safe.Util.to_string));
   let client_root = member "cwd" invocation |> Yojson.Safe.Util.to_string in
   check bool "client does not run in workspace" false (String.equal root client_root);
-  if not owned then
-    check bool "private session root reclaimed after terminal result" false (Sys.file_exists client_root);
+  check bool "the client's folder is reclaimed after the terminal result" false
+    (Sys.file_exists client_root);
   (* #36066 refuses a keeper with no keepers/<name>.toml. The reviewer is
      program-defined: its posture reaches the host as a value and the host
      reads no declaration, so the review root holds no TOML at launch. *)
@@ -307,11 +326,10 @@ candidates = ["forbidden.verifier", "official.verifier"]
       check bool "a review saves no session" true (List.mem "--no-session-persistence" argv);
       check bool "a review resumes no session" false
         (List.exists (String.starts_with ~prefix:"--resume") argv)) invocations;
-    (* An owner keeps its session root, so neither directory is reclaimed. *)
-    if not owned then
-      List.iter (fun row ->
-        check bool "every client directory reclaimed" false
-          (Sys.file_exists (member "cwd" row |> Yojson.Safe.Util.to_string))) invocations)
+    (* An owner keeps its session root, not the folder its client ran in. *)
+    List.iter (fun row ->
+      check bool "every client directory reclaimed" false
+        (Sys.file_exists (member "cwd" row |> Yojson.Safe.Util.to_string))) invocations)
 
 let test_unsafe_slots_refused_before_spawn () =
   Eio_main.run @@ fun env -> Eio.Switch.run @@ fun sw ->
@@ -340,11 +358,10 @@ let test_unsafe_slots_refused_before_spawn () =
       else scan (offset + 1)
     in scan 0 in
   let cases =
-    [ "Codex", replace "claude-code" "codex-app-server" (runtime_config command), "official.verifier"
-    ; "disabled tools", replace "tools-support = true" "tools-support = false" (runtime_config command), "official.verifier"
-    ; "unsupported media", replace "supports-image-input = true" "supports-image-input = false" (runtime_config command), "official.verifier"
+    [ "disabled tools", runtime_config_without_tools command, "official.verifier-fixture"
+    ; "unsupported media", replace "supports-image-input = true" "supports-image-input = false" (runtime_config command), "official.verifier-fixture"
     ; "missing runtime", runtime_config command, "missing.runtime"
-    ; "lane", runtime_config command ^ "\n[runtime.lanes.verifier_lane]\ncandidates = [\"official.verifier\"]\n", "verifier_lane"
+    ; "lane", runtime_config command ^ "\n[runtime.orders.verifier_lane]\nsteps = [{ service = \"claude-code\", model = \"verifier-fixture\", accounts = [\"official\"] }]\n", "verifier_lane"
     ] in
   List.iter (fun (label,text,slot) ->
     write config_path text;
@@ -381,7 +398,7 @@ let test_failed_review_leaves_no_failed_attempt_mark () =
     | Ok tools -> { AR.schemas = VAT.schemas tools; dispatch = VAT.dispatch tools }
     | Error detail -> fail detail
   in
-  let slot = "official.verifier" in
+  let slot = "official.verifier-fixture" in
   let command, capture = fixture_script root ~mode:"exit-before-result" in
   let config_path = Filename.concat root "runtime.toml" in
   write config_path (runtime_config command);
@@ -431,7 +448,8 @@ let test_owned_review_outlives_a_lost_client () =
 [providers.next]
 protocol = "claude-code"
 command = %S
-[next.verifier]
+[runtime.orders.next]
+steps = [{ service = "claude-code", model = "verifier-fixture", accounts = ["next"] }]
 |} next);
   (match Runtime.init_default ~config_path with Ok () -> () | Error e -> fail e);
   let system_prompt =
@@ -452,13 +470,13 @@ command = %S
       ; completion_notes = "fixture"; agent_name = "producer"; task_id = "task-cli"
       ; evidence_refs = []; evidence_images = [] }
   in
-  let handed_over = review [ "official.verifier"; "next.verifier" ] in
-  check string "the next slot gives the verdict" "next.verifier" handed_over.AR.evaluator_runtime;
+  let handed_over = review [ "official.verifier-fixture"; "next.verifier-fixture" ] in
+  check string "the next slot gives the verdict" "next.verifier-fixture" handed_over.AR.evaluator_runtime;
   check bool "the review ends with a verdict" true
     (handed_over.verdict = Some (AR.Approve "read-only fixture receipt"));
-  let alone = review [ "official.verifier" ] in
+  let alone = review [ "official.verifier-fixture" ] in
   check bool "a lost client gives no verdict" true (Option.is_none alone.AR.verdict);
-  check (list string) "its slot is asked again later" [ "official.verifier" ] alone.retryable_runtimes
+  check (list string) "its slot is asked again later" [ "official.verifier-fixture" ] alone.retryable_runtimes
 
 (* A verifier review runs the Claude Code client in its own folder under the
    user config directory (#60798). Each case gets a temporary one so the

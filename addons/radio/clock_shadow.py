@@ -1,10 +1,11 @@
 """Stage 1 of the radio core RFC (#60381 §6): record the model's choice beside the clock's.
 
-Nothing here starts, stops or delays audio. At each channel's decision point
-the shadow builds the channel state and sends it to masc-radio-decide. After
-the tick it reads what the Python clock did and writes one JSON line to the
-state folder whenever the pair of choices changes. It also writes a line when
-the segment on air changed between two ticks, which is a tool's cut or start.
+Nothing here starts or stops audio, and no start waits for an answer. At each
+channel's decision point the shadow builds the channel state. After the tick it
+reads what the Python clock did, asks masc-radio-decide about that state and
+writes one JSON line to the state folder whenever the pair of choices or the
+evidence for a difference changes. Matching timed starts also retain their
+occurrence and material. A tool's cut or start between ticks gets a separate line.
 """
 from __future__ import annotations
 
@@ -34,11 +35,12 @@ LOG_NAME = "clock-shadow.jsonl"
 class Asked:
     request: Request
     asked_ahead: bool
+    turn_held: bool
     bound: Deadline
     before: dict | None
     # The queue at the decision point. A start from it is the model's `queue` or `panel`.
     queued: frozenset[str]
-    answer: asyncio.Task[Action | Refusal | Unanswered]
+    timeout: float
 
 
 type Evidence = tuple[int, Observation, dict[str, object], bool]
@@ -50,7 +52,7 @@ def _deadline_key(world: World, bound: Deadline, choice: Action) -> bool:
 
     The report replays the actual seconds from each retained row.
     """
-    length = world.song if choice is Action.SONG else world.part if choice is Action.READ else None
+    length = {Action.REPORT: world.report, Action.SONG: world.song, Action.READ: world.part}.get(choice)
     return bound is Deadline.TIMED_MINUTE and length is not None and length > world.left
 
 
@@ -75,11 +77,11 @@ def _at_boundary(output: BinaryIO, encoded: bytes, *, fault: bool) -> bytes:
 
 
 class ClockShadow:
-    """Observe each channel tick around the decision point where `before` asks the model.
+    """Observe each channel tick around the decision point where `before` reads the state.
 
     The shadow only observes. A fault in it is recorded once and never stops the tick,
-    so each call catches every exception. The tick never waits for the decider:
-    `after` leaves the answer to a task that writes the line when it arrives.
+    so each call catches every exception. `after` asks once the tick has started what it
+    chose. The answer depends on the state alone, so asking later cannot change it.
     """
 
     def __init__(self, decider: Decider, state_dir: Path) -> None:
@@ -95,26 +97,10 @@ class ClockShadow:
         # Only `AirEngine._music_exit` moves a playing segment's end earlier.
         self._first_end: dict[str, tuple[str, float | None]] = {}
         self._asked: dict[str, Asked] = {}
-        self._records: set[asyncio.Task[object]] = set()
-
-    def _discard(self, asked: Asked | None) -> None:
-        """An answer without an observation cannot be attributed to a later tick."""
-        if asked is None:
-            return
-        task = asked.answer
-        task.cancel()
-        self._records.add(task)
-        task.add_done_callback(self._retired)
-
-    def _retired(self, task: asyncio.Task[object]) -> None:
-        self._records.discard(task)
-        if not task.cancelled():
-            # The answer may already have failed before observation was lost.
-            task.exception()
 
     @contextlib.contextmanager
     def observing(self, air: AirEngine, channel: str, now: float) -> Iterator[None]:
-        """Own the question until the channel finishes, fails or is cancelled."""
+        """Hold the state until the channel finishes. A tick that fails or is cancelled asks nothing."""
         self.between(air, channel, now)
         # Consume the last observation. Only a successful end read can
         # establish a new baseline, including an observed silent channel.
@@ -122,7 +108,7 @@ class ClockShadow:
         try:
             yield
         except (Exception, asyncio.CancelledError) as exc:
-            self._discard(self._asked.pop(channel, None))
+            self._asked.pop(channel, None)
             self._error(now, channel, "tick", exc)
             raise
         else:
@@ -198,21 +184,19 @@ class ClockShadow:
             self._error(now, channel, "between", exc)
 
     def before(self, air: AirEngine, ch: ChannelConfig, st: StationConfig, now: float, ended: dict | None) -> None:
-        """At the decision point, after what had to end has ended: build the state and send it."""
-        self._discard(self._asked.pop(ch.id, None))
+        """At the decision point, after what had to end has ended: build the state to ask about."""
+        self._asked.pop(ch.id, None)
         try:
             kept = self._cut_short(air, ch.id, ended)
             reading = world(air, ch, st, now, ended, kept)
-            request = Request(reading.served, reading.world)
             self._asked[ch.id] = Asked(
-                request, reading.asked_ahead, reading.bound,
-                reading.before, reading.queued,
-                asyncio.create_task(self.decider.ask(request, st.decide_timeout_seconds)))
+                Request(reading.served, reading.world), reading.asked_ahead, reading.turn_held, reading.bound,
+                reading.before, reading.queued, st.decide_timeout_seconds)
         except Exception as exc:  # noqa: BLE001
             self._error(now, ch.id, "read", exc)
 
     def after(self, air: AirEngine, channel: str, now: float) -> None:
-        """At the end of the tick: read what the clock did and leave the answer to a recording task."""
+        """At the end of the tick: read what the clock did, ask the model and record both choices."""
         asked = self._asked.pop(channel, None)
         try:
             current = air.store.current_segment(channel)
@@ -226,23 +210,15 @@ class ClockShadow:
                 assert current is not None
                 item = Start(current["id"], current["kind"], current["title"], started.air, started.station)
             cut = asked.before["id"] if asked.before is not None and python is not Action.CONTINUE else None
-            observation = Observation(python, asked.bound, item, cut, asked.asked_ahead)
-        except Exception as exc:  # noqa: BLE001
-            self._discard(asked)
-            self._error(now, channel, "record", exc)
-            return
-        task = asyncio.create_task(self._record(channel, asked, observation, now))
-        self._records.add(task)
-        task.add_done_callback(self._records.discard)
-
-    async def _record(self, channel: str, asked: Asked, observation: Observation, now: float) -> None:
-        try:
-            model = await asked.answer
+            observation = Observation(python, asked.bound, item, cut, asked.asked_ahead, asked.turn_held)
+            model = self.decider.ask(asked.request, asked.timeout)
             self._flush_gaps()
             # Retain the countdown only where a change can alter §6.1's verdict.
             evidence = None
             request = asked.request
-            if model is not observation.choice:
+            # Two starts can both say "timed" and still disagree on the
+            # booking. Preserve the occurrence, served slot and actual start.
+            if model is not observation.choice or model is Action.TIMED:
                 state = request.world.as_json()
                 del state["left"]
                 evidence = (request.served, observation, state,
@@ -255,19 +231,7 @@ class ClockShadow:
         except Exception as exc:  # noqa: BLE001
             self._error(now, channel, "record", exc)
 
-    async def settled(self) -> None:
-        """Wait until every answer already asked for is written."""
-        while self._records:
-            # Cancelling a waiter must not cancel the records. A completed
-            # task can still have its removal callback waiting for a turn.
-            done, _ = await asyncio.wait(self._records)
-            self._records.difference_update(done)
-
     async def close(self) -> None:
-        for asked in self._asked.values():
-            self._discard(asked)
-        self._asked.clear()
-        await self.settled()
         await self.decider.close()
         try:
             self._flush_gaps()

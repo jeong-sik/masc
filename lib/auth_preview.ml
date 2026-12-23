@@ -683,14 +683,12 @@ let keeper_conversation_reader trusted ~now_ms request =
 module V = Provider_accounts_view
 
 (* The names of the states in the answer. *)
-let key_missing_code = "key_missing"
-let key_unreadable_code = "key_unreadable"
 let start_given_up_code = "start_given_up"
 
 let key_state_code = function
   | V.Key_readable -> "readable"
-  | V.Key_missing -> key_missing_code
-  | V.Key_unreadable -> key_unreadable_code
+  | V.Key_missing -> "key_missing"
+  | V.Key_unreadable -> "key_unreadable"
   | V.Key_not_looked_at -> "not_looked_at"
 ;;
 
@@ -706,17 +704,7 @@ let blocked_member = function
 let unread_code = function
   | V.Unread_configuration_unavailable -> "configuration_unavailable"
   | V.Unread_template_not_declared -> "template_not_declared"
-  | V.Unread_model_not_bound -> "model_not_bound"
-  | V.Unread_runtime_not_bound -> "runtime_not_bound"
   | V.Unread_not_materialized -> "not_materialized"
-  | V.Unread_key_missing -> key_missing_code
-  | V.Unread_key_unreadable -> key_unreadable_code
-;;
-
-(* A model as [model], or [null] and the code of why it was not read. *)
-let model_members = function
-  | V.Model model -> [ "model", `String model ]
-  | V.Unread unread -> [ "model", `Null; "unread", `String (unread_code unread) ]
 ;;
 
 let account_json (account : V.account) =
@@ -732,12 +720,19 @@ let account_json (account : V.account) =
      @ [ "integration_id", `String account.integration_id ])
 ;;
 
-let runtime_json (runtime : V.runtime) =
+let runtime_json
+      ({ runtime_id; provider_account_id; asked = { model; effort; thinking }; unread } : V.runtime)
+  =
+  let stated value to_json = Option.fold value ~none:`Null ~some:to_json in
   `Assoc
-    ([ "runtime_id", `String runtime.runtime_id
-     ; "provider_account_id", `String runtime.provider_account_id
-     ]
-     @ model_members runtime.model)
+    [ "runtime_id", `String runtime_id
+    ; "provider_account_id", `String provider_account_id
+    ; "model", `String model
+    ; ( "effort"
+      , stated effort (fun effort -> `String (Llm_provider.Reasoning_effort.to_string effort)) )
+    ; "thinking", stated thinking (fun on -> `Bool on)
+    ; "unread", stated unread (fun unread -> `String (unread_code unread))
+    ]
 ;;
 
 let provider_accounts ~base_path ~config state { user_id; namespace } =

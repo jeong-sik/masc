@@ -9,6 +9,7 @@ import json
 from pathlib import Path
 import shutil
 import tempfile
+import tomllib
 from types import ModuleType
 import unittest
 
@@ -17,7 +18,7 @@ from test_trpg_table_worker import CONTEXT, DESIGN, GOAL, PACKAGE, SCENE, Worker
 GM, DESIGNER = "trpg-gm", "trpg-designer"
 OPENED = {"premise": "두 도적이 감옥에서 깨어난다", "goal": GOAL, "language": "ko", "then": "design"}
 # What the package's own lane.toml lets a reply hold.
-MOST = 4194304
+MOST = tomllib.loads((PACKAGE / "lane.toml").read_text(encoding="utf-8"))["resources"]["max_reply_bytes"]
 
 
 def package_server() -> ModuleType:
@@ -251,7 +252,7 @@ class Measured(unittest.TestCase):
     def worker(self, most: int):  # -> server.Worker, a type of the module loaded above
         prompts = server.Prompts(server.template_of((PACKAGE / "prompts" / "narrate.md").read_text(encoding="utf-8")),
                                  server.draws.prompt_of((PACKAGE / "prompts" / "draw.md").read_text(encoding="utf-8")))
-        return server.Worker(self.state, prompts, most, dict)
+        return server.Worker(server.Campaigns(self.state), prompts, most, dict)
 
     def proposed(self) -> object:
         made = self.worker(MOST).flow.propose(DESIGNER, 1.0, DESIGN["premise"], DESIGN["goal"], DESIGN["ruleset"],
@@ -261,10 +262,11 @@ class Measured(unittest.TestCase):
     def test_a_proposal_is_measured_with_each_end_after_it(self):
         designs = self.proposed()
         # The least max_reply_bytes the replies hold the design log in as written leaves no room for the end.
+        snapshot = self.worker(MOST).flow.snapshot()
         low, high = 1, MOST
         while low < high:
             middle = (low + high) // 2
-            low, high = (low, middle) if self.worker(middle).overflow((), 0, designs, ()) is None else (middle + 1, high)
+            low, high = (low, middle) if self.worker(middle).overflow(snapshot, designs, ()) is None else (middle + 1, high)
         self.assertRegex(self.worker(low).room((), designs) or "", "would exceed max_reply_bytes once the campaign ends$")
         self.assertIsNone(self.worker(MOST).room((), designs))
 
@@ -272,10 +274,11 @@ class Measured(unittest.TestCase):
         before = self.worker(MOST)
         table = before.flow.table()
         ended = (server.e.Ended(server.ending(table, server.ESCAPES[0]), table.at),)
-        measured = before.served(ended, before.flow.designs_now(), {})[2]["design"]
+        projected = server.TableView(before.flow.snapshot().after(ended), before.flow.designs_now())
+        measured = projected.keeper(GM)["design"]
         self.assertEqual(self.stdio.act("end-1", {"kind": "end"})["status"], "confirmed")
         after = self.worker(MOST)
-        served = after.served((), after.flow.designs_now(), {})[2]["design"]
+        served = server.TableView(after.flow.snapshot(), after.flow.designs_now()).keeper(GM)["design"]
         self.assertEqual((measured, served["designs_next"], served["waiting"]), (served, True, True))
 
 

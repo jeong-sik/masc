@@ -16,9 +16,10 @@ type raw =
       * Keeper_execution_receipt.operator_disposition_reason)
         option
   ; status_attention : Keeper_attention_reason.t option
-  (** What {!Keeper_status_bridge.attention_of_surface} decided for the
+  (** What {!Keeper_status_bridge.attention_of_reading} decided for the
       Keeper's status surface. *)
-  ; terminal_next_human_action : string option
+  ; terminal : Keeper_turn_terminal.t option
+  ; turn_issue : Keeper_runtime_trust_turn.issue option
   }
 
 (** Why the snapshot shows its disposition. Either the snapshot's own verdict
@@ -26,8 +27,13 @@ type raw =
     not build) or the reason of the receipt it shows. *)
 type disposition_reason =
   | Healthy
+  | Trace_changed
   | Approval_queue_unreadable
   | Pending_operator_decision
+  | Invalid_turn of Keeper_runtime_trust_turn.issue
+  | Decision_effect_review
+  (** The decision recorded a review action, but there is no matching
+      receipt. It cannot supply a receipt disposition or reason. *)
   | Runtime_blocker of Keeper_status_bridge_blocker.runtime_blocker_class
   (** Shown as the class's own name
       ({!Keeper_status_bridge_blocker.runtime_blocker_class_to_string}), except
@@ -72,6 +78,9 @@ type t =
   ; attention_reason : attention_reason option
   ; next_human_action : string option
   }
+
+val changed_trace : t
+(** An unreadable runtime is neither healthy nor evidence of a stopped Keeper. *)
 
 val decide : raw -> t
 (** Resolve the display/operator disposition and attention contract exactly

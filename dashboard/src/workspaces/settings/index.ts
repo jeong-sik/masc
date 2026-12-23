@@ -17,7 +17,8 @@
  *   + expected_sha256) -> before/after cards with reload timing, the unified diff
  *   folded -> explicit save (dry_run:false) showing the resulting snapshot_id +
  *   explicit 409 conflict_cas reload handling.
- * - Export World Config (GET /api/v1/world/configuration/export).
+ * - Opens the settings export (SettingsExportPanel) and import
+ *   (SettingsImportPanel) in the inspect pane.
  */
 
 import { Check, ChevronDown, ChevronRight, Copy, Lock, Plus } from 'lucide-react'
@@ -36,7 +37,6 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
 } from 'react'
 import {
-  apiGet,
   authSession,
   canAccessAdmin,
   canAccessMemberWorkspace,
@@ -63,7 +63,6 @@ import {
   type SlashCommandItem,
 } from '../../components/primitives/slash-command-menu'
 import { SplitHandle, useSplitSize } from '../../components/primitives/split-handle'
-import { StructuredPayloadView } from '../../components/primitives/structured-payload'
 import {
   fetchConfigSchemaApi,
   isConfigDraftRejection,
@@ -94,6 +93,8 @@ import {
 import {
   ChangeCards, fieldChanges, numberAfterSave, reloadScopeIcon, secretValueText, variableAfterSave,
 } from './settings-change-preview'
+import { SettingsExportPanel } from './settings-export-panel'
+import { SettingsImportPanel } from './settings-import-panel'
 import { SettingsSaveBar } from './settings-save-bar'
 import { SettingsSummary } from './settings-summary'
 import { catalogKeyOf, type CatalogKey, SettingsCatalog } from './settings-catalog'
@@ -110,7 +111,6 @@ import {
   patchOpForField,
   reloadScopeNotice,
   settingsCategoryLabel,
-  type WorldConfigExportResponse,
 } from './types'
 
 export {
@@ -196,7 +196,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
   const session = authSession.value
   const epoch = sessionEpoch.value
   const adminLocked = !canAccessAdmin(session)
-  const canExportWorldConfig = canAccessAdmin(session)
+  const canMoveSettings = canAccessAdmin(session)
 
   const target = props.entityId ? `keeper:${props.entityId}` : 'runtime'
   const schemaCacheKey = `settings:schema:${target}`
@@ -266,7 +266,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
   const [applyResult, setApplyResult] = useState<ConfigPatchResult | null>(null)
   const [casConflict, setCasConflict] = useState<string | null>(null)
   const [failure, setFailure] = useState<{ message: string; changes?: readonly ConfigPatchChange[] } | null>(null)
-  const [busy, setBusy] = useState<'preview' | 'apply' | 'export' | null>(null)
+  const [busy, setBusy] = useState<'preview' | 'apply' | null>(null)
   const previewButton = useRef<HTMLButtonElement>(null)
   const { rememberSubmitter, resultRef, errorRef } = useConfigActionFocus(busy !== null)
   const mountedRef = useRef(true)
@@ -571,62 +571,31 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
     void loadSchema('manual')
   }
 
-  const handleExportWorldConfig = async () => {
-    if (busy !== null || !canAccessAdmin(authSession.peek())) return
-    const startEpoch = currentSessionEpoch()
-    const requestTarget = target
-    setBusy('export')
-    setFailure(null)
-    const res = await apiGet<WorldConfigExportResponse>('/api/v1/world/configuration/export')
-    if (!mountedRef.current || activeTargetRef.current !== requestTarget || !isEpochCurrent(startEpoch)) return
-    setBusy(null)
-    if (!res.ok) {
-      setFailure({ message: `월드 설정 내보내기 실패: ${res.error.message}` })
-      return
-    }
-    const payload = res.value
-    const jsonText = JSON.stringify(payload, null, 2)
+  // A file made while a save is on its way could hold either side of it.
+  const openSettingsExport = () => {
+    if (busy !== null) return
     props.onInspect({
-      title: 'World Configuration Export',
-      subtitle: `${payload.scope ?? 'authored_configuration_documents'} · 경고 ${payload.lock_warnings?.length ?? 0}건`,
-      kind: 'world_config_export',
-      data: payload,
-      render: () => html`
-        <div className="set-export-wrap">
-          <div className="set-export-actions">
-            <button
-              type="button"
-              className="btn-primary"
-              onClick=${() => {
-                try {
-                  const blob = new Blob([jsonText], { type: 'application/json' })
-                  const url = URL.createObjectURL(blob)
-                  const a = document.createElement('a')
-                  a.href = url
-                  a.download = `masc-world-config-${new Date().toISOString().slice(0, 10)}.json`
-                  a.click()
-                  URL.revokeObjectURL(url)
-                } catch { /* non-browser test env */ }
-              }}
-            >
-              JSON 다운로드
-            </button>
-          </div>
-          <${StructuredPayloadView}
-            value=${payload}
-            label="월드 설정 JSON"
-            defaultCollapsed=${false}
-            testId="settings-world-export-payload"
-          />
-        </div>
-      `,
+      title: '설정 내보내기',
+      kind: 'settings_export',
+      render: () => html`<${SettingsExportPanel} />`,
+    })
+  }
+
+  const openSettingsImport = () => {
+    if (busy !== null) return
+    props.onInspect({
+      title: '설정 들여오기',
+      kind: 'settings_import',
+      render: () => html`<${SettingsImportPanel} />`,
     })
   }
 
   const handlePreviewDiffRef = useRef(handlePreviewDiff)
   handlePreviewDiffRef.current = handlePreviewDiff
-  const handleExportWorldConfigRef = useRef(handleExportWorldConfig)
-  handleExportWorldConfigRef.current = handleExportWorldConfig
+  const openSettingsExportRef = useRef(openSettingsExport)
+  openSettingsExportRef.current = openSettingsExport
+  const openSettingsImportRef = useRef(openSettingsImport)
+  openSettingsImportRef.current = openSettingsImport
 
   const slashItems = useMemo<readonly SlashCommandItem[]>(() => {
     const navItems: SlashCommandItem[] = categories.map((cat) => ({
@@ -734,22 +703,33 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
         },
       },
     ]
-    if (canExportWorldConfig) {
+    if (canMoveSettings) {
       actionItems.push({
         id: 'action:export',
         label: '/export',
-        description: 'Export World Config',
+        description: '설정 내보내기',
         category: 'Actions',
-        keywords: ['export', 'world', 'json', '내보내기'],
+        keywords: ['export', 'json', '내보내기', '이전'],
         disabled: busy !== null,
         onSelect: () => {
           setSearchQuery('')
-          void handleExportWorldConfigRef.current()
+          openSettingsExportRef.current()
+        },
+      }, {
+        id: 'action:import',
+        label: '/import',
+        description: '설정 들여오기',
+        category: 'Actions',
+        keywords: ['import', 'json', '들여오기', '가져오기', '이전'],
+        disabled: busy !== null,
+        onSelect: () => {
+          setSearchQuery('')
+          openSettingsImportRef.current()
         },
       })
     }
     return [...navItems, ...actionItems]
-  }, [categories, staged, stagedCount, hasInvalidNumber, busy, schemaData, canExportWorldConfig, uiLang,
+  }, [categories, staged, stagedCount, hasInvalidNumber, busy, schemaData, canMoveSettings, uiLang,
     canInspectConnectors, canInspectStorage, selectCategory, target, adminLocked, showKeyPaths])
 
   const slashOpen = isSlashMode && !slashDismissed
@@ -1308,14 +1288,24 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
               testId="settings-slash-menu"
             />
           </div>
-          ${canExportWorldConfig && html`
+          ${canMoveSettings && html`
             <button
               type="button"
               className="btn-ghost"
               disabled=${busy !== null}
-              onClick=${() => void handleExportWorldConfig()}
+              onClick=${openSettingsExport}
             >
-              ${busy === 'export' ? '내보내는 중…' : 'Export World Config'}
+              설정 내보내기
+            </button>
+          `}
+          ${canMoveSettings && html`
+            <button
+              type="button"
+              className="btn-ghost"
+              disabled=${busy !== null}
+              onClick=${openSettingsImport}
+            >
+              설정 들여오기
             </button>
           `}
         </div>

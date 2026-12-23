@@ -64,6 +64,10 @@ val repr_string : string -> string
     U+00AD as [\xNN]. Python also escapes the rarer non-printable
     characters past U+00AD; this keeps them as they are. *)
 
+val stripped : string -> string
+(** What Python's [str.strip()] leaves. Bytes that are not UTF-8 are not
+    white space. *)
+
 val is_blank : string -> bool
 (** Whether Python's [str.strip()] leaves nothing: every character is one of
     the 29 code points Python counts as white space. A string that is not

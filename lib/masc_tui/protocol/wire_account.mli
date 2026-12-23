@@ -55,22 +55,17 @@ type provider_account = {
 type runtime_unread_reason =
   | Unread_configuration_unavailable
   | Unread_template_not_declared
-  | Unread_model_not_bound
-  | Unread_runtime_not_bound
   | Unread_not_materialized
-  | Unread_key_missing
-  | Unread_key_unreadable
 
-val runtime_unread_reason_to_string : runtime_unread_reason -> string
-
-type provider_runtime_model =
-  | Runtime_model of string
-  | Runtime_model_unread of runtime_unread_reason
-
+(** What a check of the account made. [unread] is why the account cannot be
+    asked for it now. *)
 type provider_runtime = {
   runtime_id : string;
   provider_account_id : string;
-  model : provider_runtime_model;
+  model : string;
+  effort : string option;
+  thinking : bool option;
+  unread : runtime_unread_reason option;
 }
 
 type provider_accounts_snapshot = {
@@ -90,27 +85,6 @@ type connect_method =
 val equal_connect_method : connect_method -> connect_method -> bool
 val connect_method_to_string : connect_method -> string
 
-(** Why a model of an integration is withheld. [withheld_reason_to_string] is
-    the lower-case word the Accounts overlay prints. *)
-type withheld_reason =
-  | Withheld_model_undeclared
-  | Withheld_runtime_declaration_invalid
-  | Withheld_missing_credential
-  | Withheld_invalid_credential
-  | Withheld_unsupported_runtime
-  | Withheld_tools_not_declared
-  | Withheld_invalid_configuration
-  | Withheld_client_not_authenticated
-  | Withheld_client_not_started
-  | Withheld_account_not_authorized
-
-val withheld_reason_to_string : withheld_reason -> string
-
-type withheld_model = {
-  model : string;
-  reason : withheld_reason;
-}
-
 type integration_refusal =
   | Refusal_native_unpublished
   | Refusal_native_tools_reach_other_homes
@@ -123,12 +97,19 @@ type integration_calls =
   | Calls_allowed
   | Calls_refused of integration_refusal
 
+(** [efforts] is [None] when nobody says which ones the model takes, and empty
+    when it takes none. *)
+type person_model = {
+  model : string;
+  efforts : string list option;
+  thinking_switch : bool;
+}
+
 type person_integration = {
   integration_id : string;
   display_name : string;
   connect : connect_method list;
-  models : string list;
-  withheld : withheld_model list;
+  models : person_model list;
   calls : integration_calls;
 }
 
@@ -145,9 +126,13 @@ module Verification = Runtime_verification_account
 type account_verify_response = Verification.t
 
 val encode_account_verify :
-  provider_account_id:string -> model:string -> Yojson.Safe.t
+  provider_account_id:string ->
+  model:string ->
+  effort:string option ->
+  thinking:bool option ->
+  Yojson.Safe.t
 val decode_account_verify_response :
-  provider_account_id:string -> model:string -> Yojson.Safe.t -> (account_verify_response, string) result
+  Yojson.Safe.t -> (account_verify_response, string) result
 
 (** {1 Key Account Registration, Rotation & Removal ([/api/v1/setup/accounts/key*])} *)
 

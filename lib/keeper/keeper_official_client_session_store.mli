@@ -16,11 +16,11 @@ type settlement =
   ; turn_id : string
   }
 
-(* Why input-capacity recovery remains held for the same client/runtime:
-   the minimum bootstrap input was rejected, or observed response/tool
-   activity prevented a retry. [Effect_fenced] does not imply a floor
-   rejection. [resolve_recovery] explicitly reopens the same identity. *)
-type input_rejection_reason = Keeper_internal_error.official_client_input_rejection =
+(** Why a turn refused for its size was not sent again with less.
+    [Bootstrap_floor_exceeded]: the provider refused even the least input a
+    start can send. [Effect_fenced]: the client had already answered or run a
+    tool, so nothing says the least input would have been refused. *)
+type input_rejection_reason =
   | Bootstrap_floor_exceeded
   | Effect_fenced
 
@@ -28,24 +28,32 @@ type vendor_session_activity = Keeper_internal_error.vendor_session_activity =
   | No_activity_observed
   | Activity_observed
 
-type recovery_failure =
+(** The record goes back to the settlement the claim found, and the same turn
+    can succeed later. {!release_transient} writes that. A turn the owner
+    stopped may have sent its input, which the client's session then holds. *)
+type transient_failure =
   | Pre_dispatch_failed
-      (** Local preparation or pre-admission client startup failed before
-          session admission or turn input dispatch; the claim can be released
-          without an ambiguous effect recovery fence. *)
+      (** Local preparation or the client's startup failed before the session
+          was asked for or the turn's input was sent. *)
   | Spawn_resources_busy
       (** The child could not start for a shortage that passes (descriptors,
-          memory, process slots, a full spawn gate). Transient. *)
+          memory, process slots, a full spawn gate). *)
+  | Owner_stopped_turn
+      (** The owner stopped the turn itself and knows why, so there is nothing
+          to find out about what the turn left behind (#28012). *)
+
+(** Nothing says what the session holds now, or the same request fails again.
+    {!require_recovery} records it, and the next claim opens a fresh session. *)
+type recovery_failure =
   | Spawn_refused_same_input
       (** The child could not start and the same request fails again until
-          someone changes it. Fatal. *)
+          someone changes it (#28072). *)
   | Spawn_failed_cause_unknown
       (** The forked child could not finish its setup (fchdir, dup2, execve)
           and reported the errno only as text, so whether the same request
-          fails again is not known. Ambiguous: recorded for an operator,
-          never released as transient. *)
-  | Owner_stopped_turn
-  | Retryable_turn_failed
+          fails again is not known. A release would repeat the turn as if a
+          retry were known to be safe: on 2026-08-10 one E2BIG execve ran 237
+          times (#28072). The record keeps the child's text as its detail. *)
   | Transport_interrupted
   | Protocol_failed
   | Provider_rejected
@@ -58,21 +66,18 @@ type recovery_failure =
           refused it as full; the argument says whether a response or tool
           effect was observed first. Only that
           session may carry the continuation, so the continuation is over:
-          {!validate_continuation} refuses it, [Retry_previous] is
-          unavailable, and, like every failure other than [Input_rejected],
-          the next claim supersedes it with a fresh session. *)
+          {!validate_continuation} refuses it, and the next claim opens a
+          fresh session, as after every other failure here. *)
 
-type failure_disposition =
-  | Transient
-  | Ambiguous
-  | Fatal
+type failure =
+  | Transient of transient_failure
+  | Recovery of recovery_failure
 
-val failure_disposition : recovery_failure -> failure_disposition
+val failure_of_spawn_refusal : Process_eio.spawn_refusal -> failure
 
-val recovery_failure_of_spawn_refusal : Process_eio.spawn_refusal -> recovery_failure
+(** The words the records store. *)
 
-(** Wire label of a failure; the inverse of the decoder used by [of_yojson].
-    Projections (dashboard) reuse this instead of restating labels. *)
+val transient_failure_to_string : transient_failure -> string
 val recovery_failure_to_string : recovery_failure -> string
 
 type recovery_required =
@@ -106,28 +111,7 @@ type phase =
   | Recovery_required of recovery_required
   | Settled of settlement
 
-type recovery_resolution =
-  | Retry_previous
-  | Restart_fresh
-
-type recovery_resolution_application =
-  | Applied
-  | Replayed
-
-type recovery_commit =
-  | Committed
-  | Recovery_already_resolved
-
-type recovery_resolution_error =
-  | Invalid_resolved_by
-  | Invalid_resolved_at
-  | Session_missing
-  | Session_changed
-  | Recovery_id_changed
-  | Recovery_not_required
-  | Retry_previous_unavailable
-  | Resolution_conflict
-  | Store_unavailable of string
+type recovery_resolution = Restart_fresh
 
 type recovery_resolution_record =
   { recovery_id : string
@@ -138,7 +122,7 @@ type recovery_resolution_record =
   }
 
 type transient_release_record =
-  { failure : recovery_failure
+  { failure : transient_failure
   ; owner_epoch : string
   ; released_at : float
   }
@@ -163,7 +147,8 @@ type context_delivery =
 (** One piece of per-turn context a resume carries in front of its prompt,
     named by what composed it: one typed block of the context carrier, one
     World State section of its [Dynamic_context] block when the renderer's
-    partition of that block is known, one row of such a section, the whole
+    partition of that block is known, one row of such a section, one fact of
+    the memory block when its division is known, the whole
     carrier when its blocks are not known, the Librarian working state, the
     historical task reference, or the standing Keeper System prompt sent to
     Codex as Developer context. *)
@@ -180,6 +165,9 @@ type carried_context =
           fixed while its section's window moves, so its digest names it and
           equals the held digest. A frontier lists a section's rows in the
           order they were sent, and a resume reads that order. *)
+  | Context_memory_row of { memory_id : string }
+      (** One fact the session's latest [Memory_os_recall] block lists, held
+          under the digest of its row. *)
   | Context_carrier
   | Librarian_working_state
   | Tool_result_receipts
@@ -237,7 +225,6 @@ type claim_plan =
 
 type claim_error =
   | Invalid_runtime_id
-  | Input_recovery_required of Keeper_internal_error.official_client_recovery
   | Turn_count_exhausted
   | Start_incomplete
   | Active_unsettled
@@ -364,28 +351,9 @@ module For_testing : sig
     ('a, string) result
 end
 
-val commit_if_input_recovery_current :
-  base_path:string ->
-  keeper_name:string ->
-  expected:Keeper_internal_error.official_client_recovery ->
-  commit:(unit -> unit) ->
-  (recovery_commit, string) result
-(** Run [commit] under the durable session lock only while the same runtime,
-    recovery id, and typed input-rejection reason are still current.
-    [Recovery_already_resolved] means recovery was resolved or replaced before
-    the commit. The callback must not suspend or re-enter this session store.
-    It runs while the file lock is held. The registry-publication callback used
-    by [Keeper_unified_turn_failure] then acquires
-    [Keeper_lifecycle_reservation.with_key_lock], establishing the order
-    session-store lock before lifecycle-reservation lock. Callers must not hold
-    the lifecycle-reservation lock before entering this function. The callback
-    stays inside the lock so recovery cannot change between the current-state
-    check and its publication. *)
-
 val claim_error_to_string : claim_error -> string
 val core_error_of_claim_error : claim_error -> Agent_core.Error.t
-(** Preserve an operator-held input rejection as a typed MASC recovery cause.
-    Other claim refusals retain the official-client claim configuration error. *)
+(** The configuration error a turn fails with when its claim is refused. *)
 
 type superseded_input_rejection =
   | Not_superseding_input_rejection
@@ -428,15 +396,13 @@ val plan_claim :
   (claim_plan, claim_error) result
 (** Pure claim planning shared by every official-client adapter. The plan is
     the SSOT for fresh versus resumed execution, the next turn ordinal, and
-    whether the prepared tool surface must match a settled session. A prior
-    same-identity [Input_rejected] recovery auto-supersedes on the next turn
-    into a fresh session (see {!superseded_input_rejection}). *)
+    whether the prepared tool surface must match a settled session. After any
+    recovery the plan is a fresh session. *)
 
 val reconcile_tool_surface : claim_plan -> tool_surface_sha256:string -> claim_plan
 (** Fold a moved tool surface into the plan. A settled session whose stored
-    digest differs from the prepared one is not resumable and cannot be
-    recovered -- [Settled] never becomes [Recovery_required], so no id exists
-    for the resolve endpoint. Rather than refusing the turn, the plan becomes
+    digest differs from the prepared one is not resumable. Rather than
+    refusing the turn, the plan becomes
     the fresh-session plan [plan_claim] already produces for a changed
     [client_kind] or [runtime_id]: what the prior session settled against no
     longer describes this execution. Every adapter must apply this before
@@ -527,10 +493,9 @@ val claim :
 (** Claim the next exact turn. A terminal binding may start fresh when its
     declared client kind or runtime id changes. Resuming the same settled
     client/runtime requires an identical tool surface. A same-process Start,
-    Active, or Turn_inflight phase rejects a concurrent claim. A completed
-    failure observation other than [Input_rejected] may be superseded atomically
-    by a fresh-session claim. Same-identity [Input_rejected] remains held for
-    explicit recovery resolution. *)
+    Active, or Turn_inflight phase rejects a concurrent claim. A claim over a
+    completed failure observation supersedes it atomically with a fresh
+    session. *)
 
 val mark_active :
   base_path:string ->
@@ -591,22 +556,18 @@ val require_recovery :
   detail:string ->
   required_at:float ->
   (t, string) result
-(** Convert the exact incomplete claim into an operator-visible failure
-    observation. The next claim may supersede it atomically; an operator may
-    still resolve it first to choose the previous settlement or a fresh start. *)
+(** Record why the exact incomplete claim ended. The next claim opens a fresh
+    session in its place. *)
 
 val release_transient :
   base_path:string ->
   keeper_name:string ->
   expected:t ->
-  failure:recovery_failure ->
+  failure:transient_failure ->
   released_at:float ->
   (t, string) result
-(** Release one exact incomplete claim only when [failure] is classified
-    [Transient]. The previous settlement, if any, is restored atomically.
-    [Retryable_turn_failed] instead retains the acknowledged failed terminal's
-    session and ordinal, with failure evidence in [last_transient_release].
-    It refuses a claim without an acknowledged turn identity. *)
+(** Release one exact incomplete claim and restore the previous settlement, if
+    any, in the same write. [last_transient_release] keeps the failure. *)
 
 val revert_claim :
   base_path:string ->
@@ -644,8 +605,9 @@ val reconcile_process_restart :
   current_owner_epoch:string ->
   required_at:float ->
   (t, process_restart_error) result
-(** Convert an incomplete claim owned by a different process epoch into an
-    explicit ambiguous recovery. Same-epoch claims remain occupied. *)
+(** Convert an incomplete claim owned by a different process epoch into
+    [Recovery_required] with [Process_restarted]. Same-epoch claims remain
+    occupied. *)
 
 val load_reconciled_for_runtime :
   base_path:string ->
@@ -660,24 +622,17 @@ val load_reconciled_for_runtime :
     crashed claim belonged to a different runtime, reloads the target runtime's
     retained binding after marking the crashed runtime for recovery. *)
 
-val resolve_recovery :
+val restart_fresh :
   base_path:string ->
   keeper_name:string ->
   expected:t ->
-  recovery_id:string ->
-  resolution:recovery_resolution ->
   resolved_by:string ->
   resolved_at:float ->
-  ((t * recovery_resolution_application), recovery_resolution_error) result
-(** Resolve one exact recovery claim with compare-and-swap authority.
-    [Retry_previous] restores the last settled session and drops only the turn
-    that failed, so the next claim re-attempts the same ordinal against it.
-    A [Vendor_session_full] recovery has no [Retry_previous]: the same
-    resume would be refused again.
-    [Restart_fresh] abandons the conversation, so the ordinal restarts with it
-    and the next claim asks for ordinal 1 -- the same reset an automatic
-    supersede performs. Repeating the same recovery id and decision returns the
-    already committed binding as [Replayed]; a different decision for the same
-    recovery id is a conflict. *)
+  (t, string) result
+(** Ends the recovery [expected] waits for: the session is given up, and the
+    next claim opens a new one at ordinal 1 with no refusal to supersede. An
+    [Error] when [expected] waits for no recovery or is no longer the stored
+    record. *)
+
 (** Every phase change is a process-safe durable compare-and-swap followed by
     exact read-back. Any incomplete phase blocks a later automatic claim. *)

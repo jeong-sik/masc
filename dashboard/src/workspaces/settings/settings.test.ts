@@ -121,7 +121,6 @@ describe('workspaces/settings', () => {
     const patchBodies: Record<string, unknown>[] = []
     let finishApply!: () => void
     const applying = new Promise<void>((done) => { finishApply = done })
-    let exports = 0
 
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
@@ -155,15 +154,6 @@ describe('workspaces/settings', () => {
             diff_hunks: [],
             validation_warnings: [],
           },
-        })
-      }
-      if (url === '/api/v1/world/configuration/export') {
-        exports += 1
-        return jsonResponse({
-          ok: true,
-          scope: 'authored_configuration_documents',
-          bundle: { runtime: 'log_level = "debug"' },
-          lock_warnings: [],
         })
       }
       return jsonResponse({})
@@ -259,7 +249,7 @@ describe('workspaces/settings', () => {
     expect(option.disabled).toBe(true)
     option.click()
     fireEvent.keyDown(search, { key: 'Enter' })
-    expect(exports).toBe(0)
+    expect(inspected).toHaveLength(0)
     expect(selectEl.disabled).toBe(true)
     expect(container.querySelector<HTMLButtonElement>('[data-testid="settings-save-bar"] .btn-ghost')!.disabled).toBe(true)
     fireEvent.input(search, { target: { value: '' } })
@@ -274,14 +264,13 @@ describe('workspaces/settings', () => {
 
     expect(document.activeElement).toBe(container.querySelector('[data-testid="settings-apply-receipt"]'))
 
-    // Export World Config
     const exportBtn = Array.from(container.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('Export World Config'),
+      b.textContent?.includes('설정 내보내기'),
     ) as HTMLButtonElement
     exportBtn.click()
     await flushUi(30)
     expect(inspected).toHaveLength(1)
-    expect(inspected[0]!.kind).toBe('world_config_export')
+    expect(inspected[0]!.kind).toBe('settings_export')
   })
 
   // The screen is unmounted when another takes its place. Its edits wait for
@@ -895,7 +884,7 @@ describe('workspaces/settings', () => {
     }, { timeout: 3000 })
   })
 
-  it('renders Export World Config for admin sessions and skips all schema reads for non-admin sessions', async () => {
+  it('offers the settings export to admin sessions and skips all schema reads for non-admin sessions', async () => {
     const seenUrls: string[] = []
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
@@ -911,7 +900,7 @@ describe('workspaces/settings', () => {
       return jsonResponse({ error: 'unexpected' }, 404)
     }) as typeof fetch
 
-    // 1. Admin reads config/schema and sees Export World Config
+    // 1. Admin reads config/schema and sees the settings export
     authSession.value = makeSignedInSession({
       accountId: 'admin-ma',
       email: 'admin@example.com',
@@ -924,7 +913,7 @@ describe('workspaces/settings', () => {
       expect(container.querySelector('[data-field-key="server.log_level"] select')).not.toBeNull()
     })
     const exportBtns = [...container.querySelectorAll('button')].filter((b) =>
-      b.textContent?.includes('Export World Config'),
+      b.textContent?.includes('설정 내보내기'),
     )
     expect(exportBtns).toHaveLength(1)
 

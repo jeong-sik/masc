@@ -3,44 +3,20 @@
  * `KeeperRosterNamesQuery`, and `KeepersApiTurnsQuery` responses from REST-shaped
  * `/api/v1/gate/keepers` and `/api/v1/keepers/turns` test fixtures.
  */
+import { isRecord } from '../lib/type-guards'
+import { parseGraphqlRequest } from './graphql-request'
 
 export function isKeepersRosterGqlUrl(url: string, init?: RequestInit): boolean {
-  if (!url.includes('/graphql')) return false
-  const asked = typeof init?.body === 'string' ? init.body : url
-  return asked.includes('KeepersApiRosterQuery')
-    || asked.includes('PulseDataKeepersQuery')
-    || asked.includes('KeeperRosterNamesQuery')
+  const op = parseGraphqlRequest(url, init)?.op
+  return op === 'KeepersApiRosterQuery' || op === 'PulseDataKeepersQuery' || op === 'KeeperRosterNamesQuery'
 }
 
 export function isKeepersTurnsGqlUrl(url: string, init?: RequestInit): boolean {
-  if (!url.includes('/graphql')) return false
-  const asked = typeof init?.body === 'string' ? init.body : url
-  return asked.includes('KeepersApiTurnsQuery')
+  return parseGraphqlRequest(url, init)?.op === 'KeepersApiTurnsQuery'
 }
 
 export function parseKeepersGqlVariables(url: string, init?: RequestInit): Record<string, unknown> {
-  if (typeof init?.body === 'string') {
-    try {
-      const parsed = JSON.parse(init.body) as { variables?: unknown }
-      if (isRecord(parsed.variables)) return parsed.variables
-    } catch {
-      // fall through to URL search params
-    }
-  }
-  const qIdx = url.indexOf('?')
-  if (qIdx < 0) return {}
-  const raw = new URLSearchParams(url.slice(qIdx + 1)).get('variables')
-  if (!raw) return {}
-  try {
-    const parsed: unknown = JSON.parse(raw)
-    return isRecord(parsed) ? parsed : {}
-  } catch {
-    return {}
-  }
-}
-
-function isRecord(v: unknown): v is Record<string, unknown> {
-  return typeof v === 'object' && v !== null && !Array.isArray(v)
+  return parseGraphqlRequest(url, init)?.vars ?? {}
 }
 
 function toOwnership(raw: Record<string, unknown>): { readonly kind: string; readonly ownerAccountId: string | null } {
@@ -134,9 +110,8 @@ function toPreparationReq(raw: unknown): string {
   return s
 }
 
-export function toGqlKeeperRosterRow(raw: unknown): Record<string, unknown> {
+function toGqlKeeperRosterRow(raw: unknown): Record<string, unknown> {
   const r = isRecord(raw) ? raw : {}
-  const name = String(r.name ?? '')
   const group = typeof r.group === 'string' ? r.group : null
   const ownership = toOwnership(r)
   const portrait = toPortrait(r.portrait)
@@ -154,7 +129,6 @@ export function toGqlKeeperRosterRow(raw: unknown): Record<string, unknown> {
   if (r.declaration_only === true) {
     return {
       __typename: 'KeeperRosterDeclared',
-      name,
       group,
       ownership,
       status: typeof r.status === 'string' ? r.status : 'unbooted',
@@ -174,7 +148,6 @@ export function toGqlKeeperRosterRow(raw: unknown): Record<string, unknown> {
     const meta = isRecord(r.meta) ? r.meta : null
     return {
       __typename: 'KeeperRosterUnreadable',
-      name,
       group,
       ownership,
       keepaliveRunning: r.keepalive_running === true,
@@ -210,7 +183,6 @@ export function toGqlKeeperRosterRow(raw: unknown): Record<string, unknown> {
 
   return {
     __typename: 'KeeperRosterReady',
-    name,
     group,
     ownership,
     meta: {
@@ -237,6 +209,11 @@ export function toGqlKeeperRosterRow(raw: unknown): Record<string, unknown> {
     runtimePathRest: toPathRest(r.runtime_path_rest),
     operatorDisposition: typeof r.operator_disposition === 'string' ? r.operator_disposition : null,
     operatorDispositionReason: typeof r.operator_disposition_reason === 'string' ? r.operator_disposition_reason : null,
+    receiptDisposition: isRecord(r.receipt_disposition)
+      && typeof r.receipt_disposition.kind === 'string'
+      && typeof r.receipt_disposition.reason === 'string'
+      ? { kind: r.receipt_disposition.kind.toUpperCase(), reason: r.receipt_disposition.reason.toUpperCase() }
+      : null,
     failingSince: typeof r.failing_since === 'number' ? r.failing_since : null,
     nextAction: typeof r.next_action === 'string' ? r.next_action : null,
     turnFailureStreak: streak,
@@ -247,6 +224,12 @@ export function toGqlKeeperRosterRow(raw: unknown): Record<string, unknown> {
     candleBalanceMilli,
     candleAccountRevision,
   }
+}
+
+/** The server's id is a base64 string; a test needs only one id per name. */
+function toGqlKeeper(raw: unknown): Record<string, unknown> {
+  const name = isRecord(raw) ? String(raw.name ?? '') : ''
+  return { id: `Keeper:${name}`, name, observation: toGqlKeeperRosterRow(raw) }
 }
 
 function toCandleProjection(raw: Record<string, unknown>): Record<string, unknown> | null {
@@ -260,19 +243,19 @@ function toCandleProjection(raw: Record<string, unknown>): Record<string, unknow
 
 export function makeKeepersRosterGqlEnvelope(restPayload: Record<string, unknown>) {
   const list = Array.isArray(restPayload.keepers) ? restPayload.keepers : []
-  const keepers = list.map(toGqlKeeperRosterRow)
+  const members = list.map(toGqlKeeper)
   return {
     data: {
       keepers: {
         observerInstanceId: typeof restPayload.observer_instance_id === 'string' ? restPayload.observer_instance_id : '',
-        total: typeof restPayload.total === 'number' ? restPayload.total : keepers.length,
+        total: typeof restPayload.total === 'number' ? restPayload.total : members.length,
         limit: typeof restPayload.limit === 'number' ? restPayload.limit : 200,
         truncated: restPayload.truncated === true,
         offset: typeof restPayload.offset === 'number' ? restPayload.offset : null,
         nextOffset: typeof restPayload.next_offset === 'number' ? restPayload.next_offset : null,
         rosterRevision: typeof restPayload.roster_revision === 'string' ? restPayload.roster_revision : null,
         candle: toCandleProjection(restPayload),
-        keepers,
+        members,
       },
     },
   }

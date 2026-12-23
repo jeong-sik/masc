@@ -23,9 +23,10 @@ from models import (
 )
 from protocol import webhook_event_id
 from store_schema import DEFAULT_MAX_PENDING_REQUESTS
+from store_session import StoreSession
 
 
-class PanelStoreMixin:
+class PanelStoreMixin(StoreSession):
     # ---- Panel Dialogue Turns ----
 
     def create_panel_ask(
@@ -191,8 +192,8 @@ class PanelStoreMixin:
 
     def pending_question_ids(self, channel: str) -> list[str | None]:
         rows = self.db.execute(
-            "SELECT ask_segment_id FROM panel_asks WHERE channel = ? AND state = ?",
-            (channel, AskState.OPEN.value),
+            "SELECT ask_segment_id FROM panel_asks INDEXED BY idx_asks_open_guest WHERE channel = ? AND state = 'open'",
+            (channel,),
         )
         return [row["ask_segment_id"] for row in rows]
 
@@ -237,7 +238,7 @@ class PanelStoreMixin:
     # Unfiltered maintenance reads must still see broken links so the clock
     # can withdraw them. Guest reads and decisions require a usable question.
     _OPEN_PANEL_SQL = f"""
-        FROM panel_asks AS a LEFT {_PANEL_QUESTION_JOIN}
+        FROM panel_asks AS a INDEXED BY idx_asks_open_guest LEFT {_PANEL_QUESTION_JOIN}
         WHERE a.state = 'open'
           AND (:cutoff IS NULL OR q.status = 'queued'
                OR (q.status IN ('playing','finished') AND q.started_at > :cutoff))
@@ -298,13 +299,12 @@ class PanelStoreMixin:
         if channel is not None:
             cid = slug(channel, "channel")
             row = self.db.execute(
-                "SELECT COUNT(*) AS c FROM panel_asks WHERE channel = ? AND state = ?",
-                (cid, AskState.OPEN.value),
+                "SELECT COUNT(*) AS c FROM panel_asks INDEXED BY idx_asks_open_guest WHERE channel = ? AND state = 'open'",
+                (cid,),
             ).fetchone()
         else:
             row = self.db.execute(
-                "SELECT COUNT(*) AS c FROM panel_asks WHERE state = ?",
-                (AskState.OPEN.value,),
+                "SELECT COUNT(*) AS c FROM panel_asks INDEXED BY idx_asks_open_guest WHERE state = 'open'",
             ).fetchone()
         return int(row["c"]) if row else 0
 
@@ -383,12 +383,12 @@ class PanelStoreMixin:
         with self.transaction():
             rows = self.db.execute(
                 f"""
-                SELECT a.* FROM panel_asks AS a {self._PANEL_QUESTION_JOIN}
-                WHERE a.channel = ? AND a.state = ?
+                SELECT a.* FROM panel_asks AS a INDEXED BY idx_asks_open_guest CROSS {self._PANEL_QUESTION_JOIN}
+                WHERE a.channel = ? AND a.state = 'open'
                   AND q.status IN (?, ?) AND q.started_at <= ?
                 ORDER BY a.created_at ASC
                 """,
-                (cid, AskState.OPEN.value, SegmentStatus.PLAYING.value, SegmentStatus.FINISHED.value, float(cutoff_ts)),
+                (cid, SegmentStatus.PLAYING.value, SegmentStatus.FINISHED.value, float(cutoff_ts)),
             ).fetchall()
             if not rows:
                 return []

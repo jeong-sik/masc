@@ -102,6 +102,12 @@ participating Keepers through Patchbay cables.
   in all, with `radio_listeners`. Listener pages never show any of them. Without
   the keys, receivers send nothing, `/listening` answers 404, these readings are
   absent and `radio_listeners` is refused.
+- **What an operator is warned of**: a channel with a programme and nothing on
+  the air for a minute logs a warning, and its return logs how long the gap was.
+  A line that no configured voice could read logs an error. The `radio/air`
+  observation adds `channels_quiet`, the channels in such a gap now, and
+  `last_unvoiced_line_at` once a line went unread. The worker begins every log
+  line with its syslog priority (`<4>` for a warning), so MASC keeps the level.
 
   When you confirm an upload cannot play in the embedded player, list its
   exact 11-character video ID in the `[station]` array `unavailable_youtube_embeds`.
@@ -209,7 +215,7 @@ participating Keepers through Patchbay cables.
   For the next scripted `radio_speak`, optionally send a private `self_review`
   with the chosen line's `voice_segment_id`, an `observation` about what the
   line or reply revealed and a `change` explaining what to keep or adjust. Each note is one line
-  of up to 240 characters. On `stale_self_review` read the current lines again.
+  of up to 2,000 characters. On `stale_self_review` read the current lines again.
   Omit it for ad libs and openings. Retrying the same pending script with a
   different note preserves the original receipt and note.
   The editor compares `history[0].copy.self_review` against the referenced
@@ -1188,9 +1194,12 @@ introduced station originals and the music reserve below cover a quiet
 presenter, also while the next line is being prepared, reviewed or
 recorded. The song plays to its end and the prepared line follows it. It
 leaves the presenter's `queue_revision` and their `one_song_ahead` slot as
-they were. While a guest prepares a private answer, only a reserve song can
-air, and only with `before_panel` in `music-reserve.json` and if it fits
-that wait.
+they were. While a guest prepares a private answer, a scheduled advert or
+campaign can use an eligible opening if the entire clip fits. Its station
+schedule applies even on a channel with no music reserve. To withdraw a
+campaign, change its entry in `station-breaks.json`. Reserve introductions
+and songs require `before_panel` in `music-reserve.json` and must fit the
+same wait.
 
 Without notices the station is quiet when nothing fits before a timed spot
 or the end of a programme, and between windows once every song has aired
@@ -1208,44 +1217,55 @@ timed advert or campaign rests on that channel for `timed_rest_seconds`
 ### Comparing the clock with its model
 
 The station clock is moving to a decision proved in Rocq (RFC #60381). Publish
-with `--decide <path to masc-radio-decide>` to compare the two first. Airing does
-not change. In each channel's tick, once what had to end has ended and before
-anything new starts, the worker sends the channel's state to
-`masc-radio-decide`. After the tick it appends one JSON line to
+with `--decide <path to masc-radio-decide>` to compare the two first. The
+installer [puts a copy into the package](#recording-search-and-selection-binary).
+What airs does not change. In each channel's tick, once what had to end has ended and before
+anything new starts, the worker reads the channel's state. After the tick it
+asks `masc-radio-decide` about that state, and appends one JSON line to
 `clock-shadow.jsonl` in the state folder whenever the clock's choice or the
-model's choice changes. A segment that changed between two ticks, such as a
-`radio_control` stop, gets its own line. An answer that does not arrive within
-`decide_timeout_seconds` (default 0.2, above 0 and at most 0.2) is recorded as
-missing. The budget includes scheduling and waiting for the pipe. An interrupted
-exchange retires its pipe so another channel cannot receive the unread reply.
-A question that expires before writing or after consuming a complete answer
-does not discard the pipe. A program that names other keys on its first line
-is never asked.
+model's choice changes. Consecutive `timed` matches retain the occurrence and
+the start that actually aired. Each channel's decisions, cuts and errors keep
+the order of its ticks. A segment that changed between two ticks, such as a
+`radio_control` stop, gets its own line.
 
-Set `STATE` to the station's state folder and use the same executable. The report
-reads the file through its length at open. It sends no requests to the station.
+The worker waits at most `decide_timeout_seconds` (default 0.2, above 0 and at
+most 0.2) for each answer. The rest of the station waits with it, the next
+channel's tick included. A missing answer is therefore the program's own delay,
+however long the tick takes. The stage that airs the model's choice will wait
+the same way before each start. A program that answers late, stops answering or
+writes a line nobody asked for is replaced, because its next line would answer
+another question. While a program starts, the worker records the answer as
+missing without waiting. A program that names other keys on its first line is
+never asked.
+
+Set `PACKAGE` to the installed package's folder, which holds the `manifest_path`
+of its declaration, and `STATE` to the station's state folder. The report reads
+the file through its length at open. It sends no requests to the station.
 
 ```sh
-masc-radio-decide --report "$STATE/clock-shadow.jsonl"
-masc-radio-decide --report "$STATE/clock-shadow.jsonl" --json
+"$PACKAGE/masc-radio-decide" --report "$STATE/clock-shadow.jsonl"
+"$PACKAGE/masc-radio-decide" --report "$STATE/clock-shadow.jsonl" --json
 ```
 
 The report replays each stored request with the current Rocq-extracted clock.
 A changed choice (`drift`) fails the check even if the old model and the
 station agreed. Only reproduced answers contribute to the first and last
-answer times for each channel. One difference can match several rules from
-§6.1. Each such difference counts once under `explained`. The JSON output includes the
-per-channel totals, observation spans, all rule counts and the original line
-numbers for unresolved observations.
+answer times for each channel. A row whose answer did not arrive (`starting`,
+`late` or `exited`) is replayed too. If what aired is not the replayed choice
+and no rule explains it, the row counts as `unexplained_unanswered` instead of
+`unanswered` and fails the check.
+One difference can match several rules from §6.1. Each such difference counts
+once under `explained`. The JSON output includes the per-channel totals,
+observation spans, all rule counts and the original line numbers for
+unresolved observations.
 
-### Recording search and selection binary
-
-Pass `--recording <path to masc-radio-recording>` when publishing (or starting
-the worker directly) to pin the Rocq-proved `masc-radio-recording` executable
-used for recording search planning and candidate selection. When omitted, the
-worker discovers `masc-radio-recording` on `PATH` and falls back to its built-in
-Python matcher if the binary is unavailable or stops answering. `/health`
-reports whether the recording decider is active via `"recording_decider"`.
+For a `timed` start, `occurrence.paid` means that a campaign or ad was due.
+The `served` field gives the last occurrence served. When the clock and model
+both chose `timed`, a station ID in place of a booking, or a booking in place of
+an ID, is `unexplained`, or `unexplained_unanswered` if the answer did not arrive.
+The report shows `expected_material` and `observed_material` on that line. This
+check distinguishes the kind of material. It cannot verify the identity of a
+recording or the sound a listener received.
 
 The command exits 0 when every known channel spans at least 72 hours and
 every difference is explained. It exits 1 for insufficient observations,
@@ -1257,6 +1277,50 @@ continuous service or identify channels that never appeared.
 The package's `clock-material.toml` maps station play categories and segment
 kinds to the material on air. The observer and report use the same table.
 Run a report from the same package revision when judging a recorded run.
+
+### Recording search and selection binary
+
+Pass `--recording <path to masc-radio-recording>` when publishing, with the
+program built from the commit you publish. The installer puts a copy into the
+package, asks it for its key names and refuses names that the worker does not
+use. It cannot tell a rule that changed under the same names. A later build
+elsewhere does not change the running station, and an older package comes back
+with its own copy. `--decide` works the same way. When `--recording` is omitted,
+or the worker is started directly without it, the worker looks for the program
+on `PATH`.
+
+Its verdict is code extracted from Rocq, and so is the part that reads titles
+and credits. Handwritten OCaml only gives it the characters with their Unicode
+properties, the compatibility form (NFKC) of a text and the order of the ids.
+
+The program plans the catalogue searches for a YouTube track and says which
+Apple Music or Spotify result is the same recording. It also picks the YouTube
+video of an Apple Music or Spotify track and the song of an Apple Music
+storefront. For a YouTube video whose artist and song YouTube does not name, it
+reads both from the title and the channel.
+
+Nothing takes its place while it is missing or does not answer within 5 seconds.
+A YouTube track then gets no recording at all, and a catalogue track only those
+that were answered for. Both are tried again after 15 minutes, and a storefront
+is asked about again at the next request. A search leaves out the YouTube videos
+that need their titles read, and the next search asks again. The worker does not
+use a program that knows other names, and says so in its log.
+
+The program does not read the files in `--music-dir`. Name them
+`Artist - Title`. For any other name, the whole name is the title and the
+artist is the folder that holds the file, or `Local Library` in the top folder.
+
+The worker starts the program with itself and logs an error if it cannot run.
+`/health` says whether it runs, under `"recording_decider"`.
+
+### Waiting for station material
+
+When several individual booking windows overlap, the first playable minute
+gets the next start. The station rotates among clips for that minute. A
+missing file, a rest or insufficient time can rule out a whole minute.
+In a shared station window, a notice or campaign that starts in the window
+has served it. A fallback station ID started while the reel is missing
+also serves the window. Restoring the reel does not open that window again.
 
 If every notice is resting, a ready presenter or guest can speak immediately.
 The station may be quiet while it waits. Start with an interval shorter than
@@ -1598,7 +1662,9 @@ song or interrupted spot resets it. The station adds up speech in playout
 order and keeps the total across restarts, excluding time off air. After
 an upgrade from a version without a saved total, counting starts at the
 last confirmed announcement. Both settings are positive integers. The station keeps playing while the new introduction
-renders. Hosts, listener requests, conversations, readings, stage work,
+renders. A song keeps one wording and one recording of its introduction for the
+day, so an opening that closes early does not pay for another.
+Hosts, listener requests, conversations, readings, stage work,
 timed spots and ready reports keep priority. The introduction and song must
 fit before programme change or local midnight. Removing the file withdraws
 unplayed introductions. An announced song survives removal and restart unless
@@ -1731,6 +1797,9 @@ is 180 seconds, from 1 to 3,600. Channels without a schedule keep their usual pr
 The request remains pending and visible to its presenter, even when the
 panel preparation and request reminders appear together. Replies in review,
 revision, live synthesis or the queue still take priority over station filler.
+An approved reply that no speech engine has recorded yet keeps the request but
+not the air. Station songs, spots and reports cover its wait while they leave
+time for the reply and the requested song before the programme ends.
 Reserve music skips recordings explicitly selected in
 pending requests, including known equivalents. The presenter still handles
 free-text requests. Reserve music never marks a request as answered.
@@ -2176,11 +2245,32 @@ before publishing. Adoption of an existing directory requires atomic name
 exchange on macOS or Linux. If this step fails, the new declaration is
 already active. Keep other installers stopped and rerun the publisher. Keep the declaration and patch as regular files.
 
+Two programs judge for the station, and the package carries a copy of each.
+Build them from the commit you publish. The installer compares the names they
+answer with the package, but it cannot tell which commit a program came from.
+GitHub Actions builds both for a Mac with Apple silicon:
+
+```bash
+commit=$(git rev-parse origin/main)
+gh workflow run lane-addon-images.yml --ref main -f mode=macos_radio -f source_sha="$commit"
+```
+
+The command prints the address of the run, which ends in the run's number.
+When the run has ended, download and unpack the programs:
+
+```bash
+run_id=12345678901  # the number at the end of the address
+gh run download "$run_id" --name "radio-programs-macos-$commit"
+tar -xzf radio-programs-macos.tar.gz
+```
+
 For a first installation, run the following command. Keep the options in the
 operator's private workspace for subsequent updates.
 
 ```bash
 set -- \
+  --decide "$PWD/radio-programs/masc-radio-decide" \
+  --recording "$PWD/radio-programs/masc-radio-recording" \
   --base-path /path/to/masc-workspace \
   --masc-port 8935 \
   --data-dir /path/to/radio-data \
@@ -2195,7 +2285,8 @@ set -- \
 python3 scripts/install-radio.py "$@"
 ```
 
-For an update, preview with the same options. Review the station, paths,
+For an update, build and download the programs of the new commit, then preview
+with the same options. Review the station, paths,
 package digest and `changed` result. Set the shell variable `publish_id`
 to the reviewed ID and apply it between DJ turns.
 
@@ -2303,7 +2394,7 @@ writes to the programme queue.
    that installation's broadcasts. Use a separate installation to test private profiles.
 5. Check the actual actors and contributions in the transcript. A retained signal is a receipt.
    Check Patchbay passages and Keeper activity if the response is missing.
-   The [Radio skill](skills/radio/SKILL.md) explains how to read `radio_studio_cue` and answer
+   The [Radio skill](skills/radio/references/studio.md) explains how to read `radio_studio_cue` and answer
    once with `radio_studio_turn`. Both use the current, host-verified `webhook_event_id`.
    Only the recipient can read the brief for that invitation. They can consent to a line,
    share a silent production note or pass. A verbatim copy of the current role or speaker
@@ -2792,11 +2883,15 @@ find the current version. Each rewrite requires `radio_script_revise`, fresh
 consent and a new review. Only the approved answer goes to synthesis.
 Sharing with a later question editor still requires `share_for_review`.
 
-At airtime an incomplete pair is skipped. If no other item is due, the
-station tries an eligible announced original, then an approved short
-notice while the receiver indicates preparation. Daily rotation still
-applies. Ad-lib invitations keep their live reply path. Questions routed
-to review by the repeat policy follow the reviewed path.
+At airtime an incomplete pair is skipped. Whatever is due fills the gap as
+usual: a timed clip, then weather or traffic, then the music reserve. If
+there is none, the station tries an eligible announced original, then an
+approved short notice while the receiver indicates preparation. During
+`panel_pickup_hold_seconds` after the guest's last reply, weather, traffic
+and the music reserve keep waiting. Only an advert or campaign that is due
+goes ahead of that original. The window's own notice waits for the next gap.
+Daily rotation still applies. Ad-lib invitations keep their live reply path.
+Questions routed to review by the repeat policy follow the reviewed path.
 
 Set `explicit_panel_turns = true` in `[station]` to require this choice.
 A new `radio_speak` with `thread_id` must include either `ask_guest` or
@@ -3037,12 +3132,40 @@ authorize a review. No editor name or group membership belongs in station data.
    A bulletin ahead of the host draft keeps its place. A request for changes
    returns the turn to the writer. A failed send releases host calls even
    if transport is still retrying the same event.
-   After Patchbay retains the request, a gap or station fill can call the
-   host for coverage while the assigned editor still has the original draft.
+   What was on air when the author submitted the draft, or when the editor
+   asked for a rewrite, covers the wait without another microphone call.
+   After Patchbay retains the request, a gap or a later station fill can call
+   the host for coverage while the assigned editor still has the original
+   draft. While the author rewrites, any later song or gap can. Withdrawing
+   the draft releases the call at once.
    The clock records automatic music and notices at playout. On upgrade,
    an older song without that record keeps playing as a programmed choice.
    A channel stop cancels outstanding copy. Old-show decisions cannot air
    in another show.
+   If no speech engine answers, the approval stays with its revision. The
+   script keeps `state="in_review"` and shows `awaiting_recording=true`, with
+   the reason its last attempt failed in `last_refusal`. The station records
+   it again until it is queued. The first pause is `speech_retry_seconds`
+   under `[station]` (default 30, from 5 to 600), and each failure makes the
+   next pause that much longer. The presenter can speak during these
+   attempts. On a scheduled channel station songs can cover the wait, even
+   with `one_song_ahead`. A listener's requested song plays whole or not at
+   all, so station songs, spots and reports leave time for its script and song
+   before the programme ends. The end of the programme can cut the presenter's
+   own pick short, so they leave time for its introduction only. If notices
+   never rest (neither `timed_minutes` nor `notice_repeat_seconds` is set),
+   they cover the wait, and reserve songs leave the whole pick its time. A
+   `[[gap]]` song needs no limit because it gives way at its next beat. A
+   restart keeps the approval.
+   The editor can still ask for changes, and the author can still cancel. The
+   end of the programme, a closed request, or a guest or newsreader who starts
+   hosting another channel withdraws the script as usual. So does a new song
+   when the script speaks about the one before it (`previous_song_changed`). A
+   recording that turns out too long for the time left withdraws it with
+   `cancellation_reason="no_airtime"`. Approving it again skips the pause and
+   needs the same confirmations as the first time. New feedback replaces the
+   decision on record, with its reviewer and time. `radio_script_redispatch`
+   refuses it because the review is over.
 
 ### Cite a real report when opening a discussion
 

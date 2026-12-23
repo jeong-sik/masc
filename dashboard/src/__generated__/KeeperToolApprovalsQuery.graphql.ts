@@ -1,11 +1,14 @@
 /**
- * @generated SignedSource<<e59d46256da41b438fd74c7fa9c2a31e>>
+ * @generated SignedSource<<924c89c74f42af9dc2b14216134ccf53>>
+ * @relayHash c7222fee9980195d90cf048cdda343b4
  * @lightSyntaxTransform
  */
 
 /* tslint:disable */
 /* eslint-disable */
 // @ts-nocheck
+
+// @relayRequestID 13378d5136859e09ce4ea590f45ac52219d66ad3302a15f2151222944cfef031
 
 import { ConcreteRequest } from 'relay-runtime';
 export type KeeperToolApprovalsQuery$variables = Record<PropertyKey, never>;
@@ -15,7 +18,7 @@ export type KeeperToolApprovalsQuery$data = {
     readonly args: string;
     readonly askedAt: number;
     readonly because: string;
-    readonly keeper: string;
+    readonly keeperName: string;
     readonly pushedToOperator: boolean | null | undefined;
     readonly question: string;
     readonly timeoutSec: number | null | undefined;
@@ -47,7 +50,7 @@ v2 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
-  "name": "keeper",
+  "name": "keeperName",
   "storageKey": null
 },
 v3 = {
@@ -168,16 +171,16 @@ return {
     ]
   },
   "params": {
-    "cacheID": "1b841b444cd4e7f6cb9e8e32af92ebca",
-    "id": null,
+    "cacheID": "c7222fee9980195d90cf048cdda343b4",
+    "id": "13378d5136859e09ce4ea590f45ac52219d66ad3302a15f2151222944cfef031",
     "metadata": {},
     "name": "KeeperToolApprovalsQuery",
     "operationKind": "query",
-    "text": "query KeeperToolApprovalsQuery {\n  keeperToolApprovals {\n    approvalId\n    toolCallId\n    keeper\n    tool\n    args\n    question\n    because\n    askedAt\n    timeoutSec\n    pushedToOperator\n    id\n  }\n}\n"
+    "text": "query KeeperToolApprovalsQuery {\n  keeperToolApprovals {\n    approvalId\n    toolCallId\n    keeperName\n    tool\n    args\n    question\n    because\n    askedAt\n    timeoutSec\n    pushedToOperator\n    id\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "71b9591055cf59447dc1db48abfe27e6";
+(node as any).hash = "0decdfb7ef9c0f88ac769bbc00c80356";
 
 export default node;

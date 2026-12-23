@@ -26,6 +26,7 @@ type t =
     (** [true] only when an exact catalog [Model_row] answered for this
         HTTP [Agent_core] binding at materialization. *)
   ; client_window : int option
+  ; recommended_temperature : float option
   ; media_capabilities : Llm_provider.Capabilities.media_capabilities
   }
 
@@ -112,6 +113,18 @@ let validate_dispatch_credential
              {provider_id;carrier=Agent_core.Error.FileCredential}))
 ;;
 
+let unread (runtime : t) =
+  match runtime.execution with
+  | Runtime_execution.Agent_core _ ->
+    Option.bind runtime.credential_admission Runtime_credential_selection.unread
+    |> Option.map (fun error -> Runtime_account_fault.Key_file error)
+  | Runtime_execution.Claude_code { account_home; _ } ->
+    Runtime_account_access.unread account_home
+  | Runtime_execution.Codex_app_server { account_home; _ } ->
+    Runtime_account_access.unread account_home
+  | Runtime_execution.Acp _ -> None
+;;
+
 (* id 파생의 단일 출처는 {!Runtime_schema.binding_key} — runtime 을 id 로
    인덱싱하는 모든 호출자와 동일한 ["provider.model"] 규칙을 공유한다. *)
 let id_of_binding (b : binding) : string = binding_key b
@@ -147,7 +160,7 @@ let quota_scope_of_materialized
        Ok (Runtime_quota_window.scope_of_credential ~provider_id:provider.id provider.credentials)
      | Some (Runtime_schema.Inline _) | None ->
        Ok
-         (Runtime_quota_window.scope_of_acp_driver ~driver:acp.driver))
+         (Runtime_quota_window.scope_of_acp_client ~driver:acp.driver ~strip_env:acp.strip_env))
 ;;
 
 (* Why a binding did not become a runtime, as a closed vocabulary rather than a
@@ -344,6 +357,12 @@ let candidate_binding (binding : binding) (execution : Runtime_execution.t) =
        Official_client_binding)
 ;;
 
+(* What the catalog says of a model at an official client, whose execution has
+   no request policy to read it from. *)
+let client_window snapshot provider (model : model_spec) =
+  Runtime_service_catalog.max_context snapshot (service_of_provider provider) ~model:model.api_name
+;;
+
 let materialize_binding_with
     ~materialize_execution
     ~construction
@@ -367,16 +386,14 @@ let materialize_binding_with
          let execution = selected.Runtime_adapter.execution in
          let credential_admission = selected.credential_admission in
          let model = Runtime_binding_effort.apply b model in
+         let declarations = Runtime_adapter.declarations construction in
+         let service = service_of_provider provider in
          let client_window =
            match execution with
            | Runtime_execution.Agent_core _ -> None
            | Runtime_execution.Codex_app_server _
            | Runtime_execution.Claude_code _
-           | Runtime_execution.Acp _ ->
-             Runtime_service_catalog.max_context
-               (Runtime_adapter.declarations construction)
-               (service_of_provider provider)
-               ~model:model.api_name
+           | Runtime_execution.Acp _ -> client_window declarations provider model
          in
          let media_capabilities =
            resolve_media_capabilities
@@ -396,6 +413,11 @@ let materialize_binding_with
            ; quota_scope
            ; has_catalog_model_row = selected.has_catalog_model_row
            ; client_window
+           ; recommended_temperature =
+               Runtime_service_catalog.recommended_temperature
+                 declarations
+                 service
+                 ~model:model.api_name
            ; media_capabilities
            })
            (quota_scope_of_materialized ~provider ~execution ~credential_admission)
@@ -482,19 +504,20 @@ type max_context_source = Runtime_context_laws.source =
 
 let max_context_source_to_string = Runtime_context_window.source_name
 
+let window_within limit ~binding ~provider ~model : (int * max_context_source) option =
+  Runtime_context_laws.effective (Runtime_context_window.declared ~binding ~provider ~model) limit
+;;
+
 (* The declaration and what the catalog says the model takes are observed
    separately. An HTTP runtime carries the second in its request policy, and
    an official client in [client_window]. *)
-let resolve_max_context_of_runtime (rt : t) : (int * max_context_source) option =
-  let selected =
-    Runtime_context_window.declared ~binding:rt.binding ~provider:rt.provider ~model:rt.model
-  in
+let resolve_max_context_of_runtime (rt : t) =
   let limit =
     match capabilities_for_runtime rt with
     | Some capabilities -> capabilities.Llm_provider.Capabilities.max_context_tokens
     | None -> rt.client_window
   in
-  Runtime_context_laws.effective selected limit
+  window_within limit ~binding:rt.binding ~provider:rt.provider ~model:rt.model
 ;;
 
 let max_context_of_runtime (rt : t) : int =
@@ -523,6 +546,12 @@ let distinct_quota_scopes (runtimes : t list) : Runtime_quota_window.scope list 
     ~scope:quota_scope_of_runtime
     ~select:(fun rt -> Some (quota_scope_of_runtime rt))
     runtimes
+;;
+
+let temperature_of_runtime (rt : t) =
+  match rt.model.temperature with
+  | Some _ as stated -> stated
+  | None -> rt.recommended_temperature
 ;;
 
 (* The model's declared max output tokens (AGENT_CORE capability catalog SSOT).

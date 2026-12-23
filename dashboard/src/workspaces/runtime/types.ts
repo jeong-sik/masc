@@ -9,13 +9,10 @@ import { isSseResponse, readSse, scheduleSseRetry } from '../../lib/sse-reader'
 import type { Result } from '../../lib/result'
 import type { AskQuestionItem } from '../work/types'
 import {
-  describeWireType,
-  expectOptionalArrayField,
   expectOptionalRecordArrayField,
   expectOptionalStringArrayField,
   expectRequiredStringField,
   expectWireRecord,
-  isJsonRecord,
 } from '../../lib/wire-decode'
 import {
   authSession,
@@ -203,6 +200,9 @@ export interface RuntimeResolution {
   /** The `[models.<id>]` table this runtime's model comes from, before
    *  `efforts` expand it. */
   readonly model_table_id: string
+  /** Explicit provider binding before effort expansion. An order can create
+   *  a runtime without an editable binding. Never derive this from the ID. */
+  readonly binding_table_key?: string | null
   readonly effective_max_context: number
   readonly max_context_source: string
   readonly api_max_concurrent?: number | null
@@ -228,6 +228,8 @@ export interface RuntimeResolution {
   readonly last_success: RuntimeLastSuccess | null
   /** Absent when the payload did not say; a lane then shows no kind for it. */
   readonly exact_slot_kind?: ExactSlotKind
+  readonly declared_reasoning_effort?: string | null
+  readonly exact_body_deadline_missing?: boolean
 }
 
 export type RuntimeLaneOrder = 'fixed' | 'spread_by_keeper'
@@ -445,11 +447,19 @@ export interface MultiAccountProviderAccountsResponse {
   }[]
 }
 
+/** A model a person's account can be checked with, and what a check can ask of its thinking. */
+export interface PersonModel {
+  readonly model: string
+  /** The efforts it takes; empty when there is none to pick, `null` when nobody says which. */
+  readonly efforts: readonly string[] | null
+  readonly thinkingSwitch: boolean
+}
+
 export interface MultiAccountIntegration {
   readonly integration_id: string
   readonly display_name: string
   readonly connect: readonly string[]
-  readonly models: readonly string[]
+  readonly models: readonly PersonModel[]
   readonly calls?: string
   /** With `calls: "refused"`: the code of the refusal. */
   readonly refusal?: string
@@ -679,6 +689,8 @@ export interface LaneAddonInstanceRow {
     readonly presentation?: {
       readonly description: string | null
       readonly readings: readonly LaneAddonReadingSpec[]
+      /** Absent when the package declares no row action; parsed by `addon-row-actions.ts`. */
+      readonly actions?: unknown
     }
     /** Wire values the rack model parses (`addon-rack.ts`); nothing reads them before that. */
     readonly outputs?: unknown
@@ -715,6 +727,8 @@ export interface LaneAddonInstanceRow {
   readonly rows_count: number
   readonly observation_pending?: boolean
   readonly action_schema: Record<string, unknown> | null
+  /** The server's verdict on each declared row action; null while no action schema is advertised. */
+  readonly row_actions?: unknown
   readonly host_requests?: {
     readonly cycles?: number
     readonly waiting?: readonly { readonly request_id: string; readonly reason: Record<string, unknown> }[]
@@ -1376,20 +1390,6 @@ export function decodeMultiAccountProviderAccounts(raw: unknown): MultiAccountPr
   return { ...(rec as unknown as MultiAccountProviderAccountsResponse), provider_accounts, accounts, runtimes }
 }
 
-export function decodeMultiAccountIntegrations(raw: unknown): MultiAccountIntegrationsResponse {
-  const ctx = 'GET /api/v1/auth/integrations'
-  const rec = expectWireRecord(raw, ctx)
-  const rawIntegrations = expectOptionalArrayField<unknown>(rec, 'integrations', ctx)
-  const integrations = rawIntegrations.map((item, idx) => {
-    if (!isJsonRecord(item)) {
-      throw new Error(`${ctx}: "integrations[${idx}]" 항목은 객체여야 합니다 (${describeWireType(item)} 수신).`)
-    }
-    const connect = expectOptionalStringArrayField(item, 'connect', `${ctx} integrations[${idx}]`)
-    const models = expectOptionalStringArrayField(item, 'models', `${ctx} integrations[${idx}]`)
-    return { ...(item as unknown as MultiAccountIntegration), connect, models }
-  })
-  return { ...(rec as unknown as MultiAccountIntegrationsResponse), integrations }
-}
 // ── View SSE ──
 
 function waitForSseRetry(attempt: number, serverFloorMs: number | null, signal: AbortSignal): Promise<boolean> {

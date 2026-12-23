@@ -36,13 +36,7 @@ let test_unresolved_microvm_is_unknown () =
   check bool "the failed inventory remains visible" true
     (field "container_error" json <> `Null);
   check string "unresolved backend has a typed diagnostic" "microvm_backend_unresolved"
-    (field "container_error_code" json |> Yojson.Safe.Util.to_string);
-  let base_path = Filename.temp_dir "masc-kata-name-unresolved-" "" in
-  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) (fun () ->
-    let name = Keeper_sandbox_control.kata_name_observation_json
-        ~config:(Workspace.default_config base_path) ~meta:(meta Micro_vm) ~timeout_sec:1. in
-    check string "unresolved runtime does not mean inapplicable" "unavailable"
-      (field "state" name |> Yojson.Safe.Util.to_string))
+    (field "container_error_code" json |> Yojson.Safe.Util.to_string)
 ;;
 
 let test_successful_inventory_keeps_mode () =

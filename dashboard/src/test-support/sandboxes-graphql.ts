@@ -2,28 +2,18 @@
  * Test fixture builders for `SandboxesRelayFleetQuery` (`Query.sandboxes`)
  * and `SandboxesRelayKeeperQuery` (`Query.keeperSandbox`).
  */
+import { parseGraphqlRequest } from './graphql-request'
 
 export const SANDBOXES_FLEET_GQL_OP = 'SandboxesRelayFleetQuery'
 export const KEEPER_SANDBOX_GQL_OP = 'SandboxesRelayKeeperQuery'
 
 export function isSandboxesFleetGqlUrl(url: string): boolean {
-  return url.includes('/graphql') && url.includes(SANDBOXES_FLEET_GQL_OP)
+  return parseGraphqlRequest(url)?.op === SANDBOXES_FLEET_GQL_OP
 }
 
 export function isKeeperSandboxGqlUrl(url: string, keeper?: string): boolean {
-  if (!url.includes('/graphql') || !url.includes(KEEPER_SANDBOX_GQL_OP)) return false
-  if (keeper === undefined) return true
-  try {
-    const parsed = new URL(url, 'http://localhost')
-    const rawVars = parsed.searchParams.get('variables')
-    if (rawVars) {
-      const vars = JSON.parse(rawVars) as Record<string, unknown>
-      return vars.keeper === keeper
-    }
-  } catch {
-    // Fall through to substring check
-  }
-  return url.includes(encodeURIComponent(keeper)) || url.includes(keeper)
+  const read = parseGraphqlRequest(url)
+  return read?.op === KEEPER_SANDBOX_GQL_OP && (keeper === undefined || read.vars.keeper === keeper)
 }
 
 function asRec(v: unknown): Record<string, unknown> | null {

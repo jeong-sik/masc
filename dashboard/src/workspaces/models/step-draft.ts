@@ -1,0 +1,252 @@
+/** One step while a person is choosing it, and how it is drawn before the server has answered for it. */
+
+import type { Change } from './changes'
+import type { ListedModel } from './connect/listed-models'
+import {
+  accountsFor,
+  everyStep,
+  offerOf,
+  serviceNamed,
+  type Caller,
+  type ModelOffer,
+  type ModelService,
+  type ModelSettings,
+  type ModelStep,
+  type StepUse,
+} from './model-types'
+import { callersOf, callerSpot, type Part } from './parts'
+import { NO_EFFORT } from './words'
+
+/** Every effort there is, for a model nobody has named the efforts of. What is chosen of them is sent as it is. */
+export const ALL_EFFORTS: readonly string[] = [NO_EFFORT, 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra']
+
+/** What a person says of a model its service does not describe. `null` is what nobody has said yet. */
+export interface Described {
+  readonly window: number | null
+  readonly tools: boolean | null
+}
+
+type Said = { readonly [Key in keyof Described]: NonNullable<Described[Key]> }
+
+export interface ModelRef {
+  readonly service: string
+  readonly model: string
+  /** What an account said of the model when it was asked for its list. It goes for one that the settings do not have. */
+  readonly listed?: ListedModel | null
+  /** The accounts that have said they have it, for a model nobody else lists. */
+  readonly foundOn?: readonly string[]
+}
+
+export interface StepDraft extends ModelRef {
+  /** `null` leaves the effort to the service. */
+  readonly effort: string | null
+  readonly thinking: boolean | null
+  /** The accounts this step names, in order. `null` follows the service. */
+  readonly accounts: readonly string[] | null
+  readonly request: ModelStep['request']
+  /** `null` leaves what is known of the model as it is. It is of the model, so the steps of one list that call it share it. */
+  readonly described: Described | null
+}
+
+function toSay(offer: ModelOffer | undefined, listed: ListedModel | null = null): Described | null {
+  if (typeof offer?.window === 'number') return null
+  return { window: listed?.window ?? null, tools: listed?.takesTools ?? null }
+}
+
+export function draftOf(settings: ModelSettings, step: ModelStep): StepDraft {
+  return {
+    service: step.service,
+    model: step.model,
+    effort: step.effort ?? null,
+    thinking: step.thinking ?? null,
+    accounts: step.ownAccounts ?? null,
+    request: step.request,
+    described: toSay(offerOf(settings, step.service, step.model)),
+  }
+}
+
+/** What is known of how hard a model can think. `efforts` is empty for one that takes none, and `null` when nobody has named them. */
+export type Thinks = Pick<ModelOffer, 'efforts' | 'thinkingSwitch'>
+
+/** Of a name nobody has listed, its service says what goes for such names. */
+export const howItThinks = (settings: ModelSettings, { service, model, listed }: ModelRef): Thinks =>
+  offerOf(settings, service, model) ?? listed ?? { efforts: serviceNamed(settings, service)?.unknownModelEfforts, thinkingSwitch: false }
+
+/** Whether a model takes an effort. One nobody has named the efforts of is not refused here, and no effort at all is how a switch is off. */
+export function takesEffort({ efforts, thinkingSwitch }: Thinks, effort: string): boolean {
+  return !efforts || efforts.includes(effort) || (thinkingSwitch && effort === NO_EFFORT)
+}
+
+/**
+ * The draft with another model in it. The effort stays when the new model takes
+ * it. The accounts and the request values are of a service, and stay while the
+ * new model is called through the same one.
+ */
+export function withModel(settings: ModelSettings, before: StepDraft | null, ref: ModelRef): StepDraft {
+  const { service, model, listed = null, foundOn = [] } = ref
+  const thinks = howItThinks(settings, ref)
+  const isSameService = before?.service === service
+  return {
+    service,
+    model,
+    listed,
+    foundOn,
+    effort: before !== null && before.effort !== null && takesEffort(thinks, before.effort) ? before.effort : null,
+    thinking: thinks.thinkingSwitch ? before?.thinking ?? null : null,
+    accounts: isSameService ? before.accounts : null,
+    request: isSameService ? before.request : [],
+    described: toSay(offerOf(settings, service, model), listed),
+  }
+}
+
+/**
+ * What a person changed of a step since they opened it, on the step as it is now. Somebody else can have changed the
+ * rest of it meanwhile. How hard it thinks belongs to the model, and goes with it.
+ */
+export function changedOnto(now: StepDraft, was: StepDraft, draft: StepDraft): StepDraft {
+  const pick = <T>(before: T, mine: T, theirs: T): T => (JSON.stringify(mine) === JSON.stringify(before) ? theirs : mine)
+  if (draft.service !== was.service) return draft
+  const values = { ...draft, accounts: pick(was.accounts, draft.accounts, now.accounts), request: pick(was.request, draft.request, now.request) }
+  if (draft.model !== was.model) return values
+  return { ...values, effort: pick(was.effort, draft.effort, now.effort), thinking: pick(was.thinking, draft.thinking, now.thinking) }
+}
+
+/** Whether a person says how large the context of a model is: its service does not, or somebody has written it down before. */
+export function isDescribedByHand(offer: ModelOffer | undefined): boolean {
+  return typeof offer?.window !== 'number' || offer.described
+}
+
+/**
+ * Whether the model uses tools, or `null` when the person has to say. An
+ * official client brings its own, a service or an account that lists the model
+ * has said it, and no Keeper can do without them.
+ */
+export function usesTools(settings: ModelSettings, draft: StepDraft, uses: readonly StepUse[]): boolean | null {
+  if (serviceNamed(settings, draft.service)?.kind !== 'API') return true
+  const offer = offerOf(settings, draft.service, draft.model)
+  if (offer && !offer.described) return offer.takesTools
+  if (!offer && typeof draft.listed?.takesTools === 'boolean') return draft.listed.takesTools
+  return uses.includes('order') || callersOf(settings, draft.service, draft.model).some(({ kind }) => kind === 'order') ? true : null
+}
+
+/**
+ * The draft with what is known of the tools of its model, whatever a person answered while they were asked: what calls
+ * the model decides whether they are, and that can change while the form is open.
+ */
+export function withKnownTools(settings: ModelSettings, draft: StepDraft, uses: readonly StepUse[]): StepDraft {
+  const tools = draft.described && usesTools(settings, draft, uses)
+  return draft.described === null || tools === null ? draft : { ...draft, described: { ...draft.described, tools } }
+}
+
+const callsOf = ({ service, model }: ModelRef) => (step: ModelRef): boolean => step.service === service && step.model === model
+
+/** Puts a changed draft in its place. What it says of its model goes for the others that call it. */
+export const withDraft = (drafts: readonly StepDraft[], at: number, next: StepDraft): readonly StepDraft[] =>
+  drafts.map((draft, index) => (index === at ? next : callsOf(next)(draft) ? { ...draft, described: next.described } : draft))
+
+/** Adds a model at the end. One that is there already has been described there. */
+export function withAdded(settings: ModelSettings, drafts: readonly StepDraft[], ref: ModelRef): readonly StepDraft[] {
+  const added = withModel(settings, null, ref)
+  const same = drafts.find(callsOf(ref))
+  return [...drafts, same ? { ...added, described: same.described } : added]
+}
+
+/**
+ * How a step goes with the accounts its model was found on: it calls none of
+ * those, or others too that nobody asked for it. `null` when there is nothing
+ * to say of them.
+ */
+export function foundApart(settings: ModelSettings, { service, accounts, foundOn = [] }: StepDraft): 'calls_none' | 'calls_others' | null {
+  if (foundOn.length === 0) return null
+  const called = accountsFor(settings, service, accounts).filter(({ enabled }) => enabled)
+  const having = called.filter(({ name }) => foundOn.includes(name)).length
+  return having === 0 ? 'calls_none' : having < called.length ? 'calls_others' : null
+}
+
+/** What the person says of the model, once all of it is said. */
+export function saidOf({ described }: StepDraft): Said | null {
+  return described === null || described.window === null || described.tools === null ? null : { window: described.window, tools: described.tools }
+}
+
+/** Whether something of the model has to be said before the draft can be saved. */
+export const isUnfinished = (draft: StepDraft): boolean => draft.described !== null && saidOf(draft) === null
+
+/** The models that saving the drafts can describe: what the person says of one, or the efforts that go with the first one chosen. */
+export const offersSaid = (drafts: readonly StepDraft[]): readonly Part[] =>
+  drafts.filter((draft) => saidOf(draft) !== null || draft.effort !== null).map(({ service, model }) => ({ kind: 'offer', service, model }))
+
+/** What else calls a model the person describes. Its context and its tools are of the model, so they change there too. */
+export function alsoChanged(settings: ModelSettings, draft: StepDraft, here: Caller | null): readonly Caller[] {
+  if (saidOf(draft) === null) return []
+  return callersOf(settings, draft.service, draft.model).filter((caller) => here === null || callerSpot(caller) !== callerSpot(here))
+}
+
+/**
+ * What has to be written of the models before `steps` can call them. The first effort chosen for a model of an API
+ * that nobody has named the efforts of comes with all of them: the server takes only one that is named. It does not
+ * take the one of a step it refuses, so that one counts for nothing.
+ */
+export function describeChanges(before: ModelSettings, steps: readonly ModelStep[], drafts: readonly StepDraft[]): readonly Change[] {
+  return drafts.flatMap((draft, index): readonly Change[] => {
+    if (drafts.findIndex(callsOf(draft)) !== index) return []
+    const { service, model } = draft
+    const calls = steps.filter(callsOf(draft))
+    if (calls.length === 0) return []
+    const isApi = serviceNamed(before, service)?.kind === 'API'
+    const offer = offerOf(before, service, model)
+    const had = new Set(everyStep(before).filter((step) => callsOf(draft)(step) && !step.refusal).map((step) => step.effort ?? null))
+    const isNewEffort = isApi && !howItThinks(before, draft).efforts && calls.some((step) => typeof step.effort === 'string' && !had.has(step.effort))
+    const said = saidOf(draft)
+    const readsImages = offer ? null : draft.listed?.takesImages
+    if (!said && !isNewEffort) return []
+    return [{
+      change: 'describe_model',
+      service,
+      model,
+      max_context: said?.window ?? (offer?.described ? offer.window ?? null : null),
+      ...(isApi && { tools_support: said?.tools ?? offer?.takesTools ?? true }),
+      ...(isNewEffort && { efforts: ALL_EFFORTS }),
+      ...(isApi && typeof readsImages === 'boolean' && { images_support: readsImages }),
+    }]
+  })
+}
+
+function withOffer(service: ModelService, { model, listed }: ModelRef, { window, tools }: Said): ModelService {
+  const known = service.offers.find((offer) => offer.model === model)
+  const offer: ModelOffer = {
+    ...(known ?? { model, efforts: service.unknownModelEfforts, thinkingSwitch: false, takesImages: null, ...listed, makesImages: null }),
+    window,
+    takesTools: tools,
+    described: true,
+  }
+  return {
+    ...service,
+    offers: known ? service.offers.map((entry) => (entry === known ? offer : entry)) : [...service.offers, offer],
+  }
+}
+
+/** The settings with the models the drafts describe among the ones a service offers. */
+export function drawDescribed(settings: ModelSettings, drafts: readonly StepDraft[]): ModelSettings {
+  return drafts.reduce<ModelSettings>((drawn, draft) => {
+    const said = saidOf(draft)
+    return said === null ? drawn : {
+      ...drawn,
+      services: drawn.services.map((service) => (service.name === draft.service ? withOffer(service, draft, said) : service)),
+    }
+  }, settings)
+}
+
+/** The step a draft stands for. Its accounts carry the standing the server gave them; its window, and whether it can be called, are the server's to say. */
+export function drawStep(settings: ModelSettings, draft: StepDraft): ModelStep {
+  return {
+    service: draft.service,
+    model: draft.model,
+    effort: draft.effort,
+    thinking: draft.thinking,
+    ownAccounts: draft.accounts,
+    request: draft.request,
+    window: null,
+    calls: accountsFor(settings, draft.service, draft.accounts).map(({ name, enabled, standing }) => ({ account: name, enabled, standing })),
+    refusal: null,
+  }
+}

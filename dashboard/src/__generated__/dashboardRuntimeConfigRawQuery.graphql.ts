@@ -1,5 +1,6 @@
 /**
- * @generated SignedSource<<d59319522dff760e82dd8b55728fa9d0>>
+ * @generated SignedSource<<c7ae04e065892092939badb59c0ea56c>>
+ * @relayHash d0836c5323a0fc6d5b0ab03bb6ef7f9b
  * @lightSyntaxTransform
  */
 
@@ -7,10 +8,15 @@
 /* eslint-disable */
 // @ts-nocheck
 
+// @relayRequestID 3a328e06c36d6887e5d50bec955674060080a3ac547c6ab8dd7cd8fb473674b5
+
 import { ConcreteRequest } from 'relay-runtime';
-export type dashboardRuntimeConfigRawQuery$variables = Record<PropertyKey, never>;
+export type dashboardRuntimeConfigRawQuery$variables = {
+  checkLoaded: boolean;
+};
 export type dashboardRuntimeConfigRawQuery$data = {
   readonly runtimeConfigRaw: {
+    readonly matchesLoadedConfig?: boolean;
     readonly path: string;
     readonly sourceRevision: string;
     readonly sourceText: string;
@@ -23,6 +29,13 @@ export type dashboardRuntimeConfigRawQuery = {
 
 const node: ConcreteRequest = (function(){
 var v0 = [
+  {
+    "defaultValue": null,
+    "kind": "LocalArgument",
+    "name": "checkLoaded"
+  }
+],
+v1 = [
   {
     "alias": null,
     "args": null,
@@ -51,6 +64,20 @@ var v0 = [
         "kind": "ScalarField",
         "name": "sourceText",
         "storageKey": null
+      },
+      {
+        "condition": "checkLoaded",
+        "kind": "Condition",
+        "passingValue": true,
+        "selections": [
+          {
+            "alias": null,
+            "args": null,
+            "kind": "ScalarField",
+            "name": "matchesLoadedConfig",
+            "storageKey": null
+          }
+        ]
       }
     ],
     "storageKey": null
@@ -58,32 +85,32 @@ var v0 = [
 ];
 return {
   "fragment": {
-    "argumentDefinitions": [],
+    "argumentDefinitions": (v0/*:: as any*/),
     "kind": "Fragment",
     "metadata": null,
     "name": "dashboardRuntimeConfigRawQuery",
-    "selections": (v0/*:: as any*/),
+    "selections": (v1/*:: as any*/),
     "type": "Query",
     "abstractKey": null
   },
   "kind": "Request",
   "operation": {
-    "argumentDefinitions": [],
+    "argumentDefinitions": (v0/*:: as any*/),
     "kind": "Operation",
     "name": "dashboardRuntimeConfigRawQuery",
-    "selections": (v0/*:: as any*/)
+    "selections": (v1/*:: as any*/)
   },
   "params": {
-    "cacheID": "3c4b912d79508a014ff6c1c2238ba737",
-    "id": null,
+    "cacheID": "d0836c5323a0fc6d5b0ab03bb6ef7f9b",
+    "id": "3a328e06c36d6887e5d50bec955674060080a3ac547c6ab8dd7cd8fb473674b5",
     "metadata": {},
     "name": "dashboardRuntimeConfigRawQuery",
     "operationKind": "query",
-    "text": "query dashboardRuntimeConfigRawQuery {\n  runtimeConfigRaw {\n    path\n    sourceRevision\n    sourceText\n  }\n}\n"
+    "text": "query dashboardRuntimeConfigRawQuery(\n  $checkLoaded: Boolean!\n) {\n  runtimeConfigRaw {\n    path\n    sourceRevision\n    sourceText\n    matchesLoadedConfig @include(if: $checkLoaded)\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "4e409852006f2c95c1427e96633dde89";
+(node as any).hash = "00b903b75a8dcd512b4cbd874763c6bd";
 
 export default node;

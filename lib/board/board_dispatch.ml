@@ -118,7 +118,6 @@ type addressed_board_signal = {
 
 type post_change =
   | Post_edited
-  | Post_thread_set
   | Post_pinned
   | Post_unpinned
   | Post_closed
@@ -127,7 +126,6 @@ type post_change =
 
 let post_change_to_string = function
   | Post_edited -> "edited"
-  | Post_thread_set -> "thread_set"
   | Post_pinned -> "pinned"
   | Post_unpinned -> "unpinned"
   | Post_closed -> "closed"
@@ -629,32 +627,6 @@ let create_post ~author ~content ?title ?body ~post_kind ?meta_json
     ?visibility ?ttl_hours ?hearth ?thread_id ?origin ?attachment_ids ()
   |> Result.map (fun (creation : Board.post_creation) -> creation.post)
 
-let create_post_once_by_fusion_run_id ~fusion_run_id ~author ~content ~post_kind
-    ?meta_json ~visibility ~ttl_hours ~origin () =
-  match resolve_post_dispatch_context () with
-  | Error _ as error -> error
-  | Ok (store, lookup) ->
-    (try
-       match
-         Board.create_post_once_by_fusion_run_id store
-           ~lookup ~fusion_run_id ~author
-           ~content ~post_kind ?meta_json ~visibility ~ttl_hours ~origin ()
-       with
-       | Ok (Board.Post_created creation as outcome) ->
-         notify_post_creation creation |> Result.map (fun _ -> outcome)
-       | Ok (Board.Post_already_present _ as outcome) -> Ok outcome
-       | Error _ as error -> error
-     with
-     | (Eio.Cancel.Cancelled _ | Eio.Time.Timeout | Out_of_memory
-       | Stack_overflow | Sys.Break) as exn ->
-       Printexc.raise_with_backtrace exn (Printexc.get_raw_backtrace ())
-     | exn ->
-       let backtrace = Printexc.get_raw_backtrace () in
-       Board_posts_source.propagate_reserved exn backtrace;
-       Error
-         (Board.Post_publication_failure.unknown
-            (Board.Post_publication_failure.Raised exn)))
-
 let emit_post_edited (post : Board.post) =
   emit_board_sse_event ~visibility:(Some post.visibility)
     (Post_changed { post_id = Board.Post_id.to_string post.id; change = Post_edited })
@@ -724,14 +696,6 @@ let get_comment ~reader ~comment_id =
   | Ok (comment, post) when Board_access.can_read ~reader post -> Ok comment
   | Ok _ -> Error (Board.Comment_not_found comment_id)
   | Error _ as error -> error
-
-let find_post_by_run_id_unchecked ~run_id =
-  let store = backend () in Board.find_post_by_run_id store ~run_id
-
-let find_post_by_run_id ~reader ~run_id =
-  match find_post_by_run_id_unchecked ~run_id with
-  | Some post when Board_access.can_read ~reader post -> Some post
-  | Some _ | None -> None
 
 let list_posts ~reader ?(visibility_filter = None) ?hearth ?author_filter ?exclude_author_filter
     ?post_kind_filter ?text_query ?choose
@@ -861,10 +825,6 @@ let read_comments ~reader ~post_id =
 let get_comments ~reader ~post_id =
   read_comments ~reader ~post_id |> Result.map_error Board.board_error_of_read_error
 
-let comment_intake (post : Board.post) =
-  let store = backend () in
-  Board.comment_intake store post
-
 let require_persisted_sources_readable () =
   let store = backend () in
       Board.with_persist_lock store (fun () ->
@@ -952,11 +912,14 @@ let add_comment ~reader ~post_id ~author ~content ?parent_id ?ttl_hours ?attachm
 
 let current_vote_for_post ~reader ~voter ~post_id =
   Board_voting.current_for_reader (backend ()) ~reader ~voter
-    ~target_type:Board.Reaction_post ~target_id:post_id
+    ~target:(Board.Reaction_post, post_id)
 
 let current_vote_for_comment ~reader ~voter ~comment_id =
   Board_voting.current_for_reader (backend ()) ~reader ~voter
-    ~target_type:Board.Reaction_comment ~target_id:comment_id
+    ~target:(Board.Reaction_comment, comment_id)
+
+let current_votes ~reader ~voter ~targets =
+  Board_voting.current_for_reader_batch (backend ()) ~reader ~voter ~targets
 
 (* A vote is thread activity the voted-on author can act on, so it travels
    the same hook as comments and reactions. The signal's [author] is the
@@ -1240,42 +1203,6 @@ let post_visible_in_store ~reader store post_id =
   | Some post -> Board_access.can_read ~reader post
   | None -> false
 
-type author_profile_totals =
-  { post_count : int
-  ; post_score : int
-  ; comment_count : int
-  ; comment_score : int
-  }
-
-let author_profile_totals ~reader ~author =
-  let normalize name = String.lowercase_ascii (String.trim name) in
-  let author = normalize author in
-  let matches_author id = String.equal (normalize (Board.Agent_id.to_string id)) author in
-  let store = backend () in
-  Board_core_persist.maybe_sweep store;
-  Board.with_lock store (fun () ->
-    let post_count, post_score =
-      Hashtbl.fold
-        (fun _ (post : Board.post) (count, score) ->
-           if matches_author post.author && Board_access.can_read ~reader post
-           then count + 1, score + post.votes_up - post.votes_down
-           else count, score)
-        store.Board.posts
-        (0, 0)
-    in
-    let comment_count, comment_score =
-      Hashtbl.fold
-        (fun _ (comment : Board.comment) (count, score) ->
-           if matches_author comment.author
-              && post_visible_in_store ~reader store (Board.Post_id.to_string comment.post_id)
-           then count + 1, score + comment.votes_up - comment.votes_down
-           else count, score)
-        store.Board.comments
-        (0, 0)
-    in
-    { post_count; post_score; comment_count; comment_score })
-;;
-
 let stats ~reader () =
   let store = backend () in
   Board.with_lock store (fun () ->
@@ -1329,10 +1256,6 @@ let list_hearths ~reader ?choose ?(exclude_system = false) ?(exclude_automation 
     Hashtbl.fold (fun k r acc -> (k, !r) :: acc) counts []
     |> List.sort (fun (a, x) (b, y) ->
       let c = Int.compare y x in if c = 0 then String.compare a b else c))
-
-let set_thread_id ~post_id ~thread_id =
-  write_post ~post_id Post_thread_set (fun store post_id ->
-    Board.set_thread_id store ~post_id ~thread_id)
 
 let set_pinned ~post_id ~pinned =
   write_post ~post_id (if pinned then Post_pinned else Post_unpinned) (fun store post_id ->
@@ -1444,32 +1367,6 @@ let backend_name () =
   match Atomic.get backend_state with
   | Active (_, _, _) -> "jsonl"
   | Uninitialized -> "uninitialized"
-
-(* AI curation delegate — thin wrappers around Board_curation *)
-
-let submit_curation_snapshot ~submitted_by ?summary ~ordering ~highlights
-    ?(tag_suggestions = []) ?(answer_matches = []) ~rationale
-    ?(provenance = `Assoc []) () =
-  let snap : Board_curation.curation_snapshot = {
-    id = Board_curation.generate_id ();
-    generated_at = Time_compat.now ();
-    submitted_by;
-    summary;
-    ordering;
-    highlights;
-    tag_suggestions;
-    answer_matches;
-    rationale;
-    provenance;
-  } in
-  Board_curation.submit_snapshot snap;
-  snap
-
-type curation_read_error = Curation_operator_required
-
-let latest_curation_snapshot ~reader () =
-  if Board_access.is_operator reader then Ok (Board_curation.latest_snapshot ())
-  else Error Curation_operator_required
 
 (** {1 SubBoard operations} *)
 

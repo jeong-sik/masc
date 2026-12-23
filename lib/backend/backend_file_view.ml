@@ -1,7 +1,7 @@
 module Key = Backend_file_key
 
 type path = Eio.Fs.dir_ty Eio.Path.t
-type lookup = Visible | Legacy_sidecar | Reserved | Absent
+type lookup = Visible | Legacy_sidecar | Reserved | Absent | Not_a_file
 
 let visibility : Key.role -> lookup = function
   | Payload | Lease -> Visible
@@ -43,7 +43,8 @@ let linked ~root path =
             match visibility (Key.classify_native ~root target) with
             | Visible -> Visible
             | Reserved | Legacy_sidecar -> Reserved
-            | Absent -> Absent)
+            | Absent -> Absent
+            | Not_a_file -> Not_a_file)
   | _ -> Reserved
 
 let follow path =
@@ -60,9 +61,11 @@ let lookup ~root ~key path =
       if visibility (Key.classify key) <> Visible then Reserved
       else begin match follow path with
         | Some { kind = `Regular_file; _ } -> linked ~root path
-        | _ -> Absent
+        | Some _ -> Not_a_file
+        | None -> Absent
       end
-  | _ -> Absent
+  | `Not_found -> Absent
+  | `Unknown | `Fifo | `Character_special | `Directory | `Block_device | `Socket -> Not_a_file
 
 (* Only a directory link can introduce a cycle. Compare identities on that
    path alone. A sibling spelling of the same directory remains valid. *)
@@ -72,10 +75,17 @@ let ancestor ancestors (target : Eio.File.Stat.t) =
     | Some stat -> stat.dev = target.dev && stat.ino = target.ino
     | None -> false) ancestors
 
+type traversal = Visible_keys | Lease_records
+
 (* Prefix selection follows the same branch as a complete traversal.
    Visit only the specified ancestors. A link back to a skipped parent
    must not give a prefix a different set of keys than a full listing. *)
-let scan_root root prefix =
+let scan_root ~traversal root prefix =
+  let unusable () =
+    match traversal with
+    | Visible_keys -> None
+    | Lease_records -> raise (Sys_error "backend lease root is not a readable directory")
+  in
   let rec walk ancestors dir = function
     | [] -> None
     | [last] -> Some (ancestors, dir, last)
@@ -88,8 +98,9 @@ let scan_root root prefix =
             (match follow child with
              | Some ({ kind = `Directory; _ } as stat) when not (ancestor ancestors stat) ->
                  walk ancestors child rest
-             | _ -> None)
-        | _ -> None
+             | _ -> unusable ())
+        | `Not_found -> None
+        | _ -> unusable ()
   in
   walk [] root (String.split_on_char ':' prefix)
 
@@ -136,8 +147,20 @@ let list ~root ~prefix =
               | Inspect -> inspect acc name)
           acc entries
   in
-  match scan_root root prefix with
+  match scan_root ~traversal:Visible_keys root prefix with
   | None -> []
   | Some (ancestors, dir, last) ->
       let stem = String.sub prefix 0 (String.length prefix - String.length last) in
       List.sort_uniq String.compare (collect ~ancestors ~stem ~last dir [])
+
+let fold_leases ~root ~init ~native ~portable =
+  match scan_root ~traversal:Lease_records root Key.lease_prefix with
+  | None -> init
+  | Some (_, dir, _) ->
+      (* A valid logical alias may resolve to a physical group with a name
+         that cannot itself be a key component. Walk each group directly,
+         skipping the alias. The final name is always a logical component. *)
+      let accept ~at_root name =
+        Key.lease_entry ~at_root name = Lease && Option.is_none (Key.component_error name)
+      in
+      Directory_entries.fold_regular_files dir ~accept ~init ~native ~portable

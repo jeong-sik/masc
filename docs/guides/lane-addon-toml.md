@@ -82,9 +82,9 @@ Docker 이미지도 만든다. `scripts/install-local-build.sh`는 설치 끝에
 등록 파일을 두지 않은 워크스페이스는 기존 패키지 설치만 수행한다.
 
 - 폴더가 없을 때만 쓴다. 이미 있는 폴더는 다시 쓰지 않는다. 파일이 다른 폴더는 그 파일 이름을 적어 알린다.
-- 이미지는 `Dockerfile`과 공용 모듈 `exact_worker.py`·`protocol.py`로 만든다. package 자기 파일은 이미지에
+- 이미지는 `Dockerfile`과 공용 모듈 `exact_worker.py`·`protocol.py`와 호스트가 생성한 `lane_worker_wire.py`로 만든다. package 자기 파일은 이미지에
   넣지 않고 worker가 폴더를 `/addon`으로 마운트해 읽는다.
-- 이미지에 위 세 파일의 digest를 label `masc.lane.carried.digest`로 붙인다. 같은 label의 이미지가 있으면
+- 이미지에 빌드 입력 전체의 digest를 label `masc.lane.carried.digest`로 붙인다. 같은 label의 이미지가 있으면
   다시 만들지 않는다.
 - Docker가 없거나 빌드가 실패하면 그 package만 실패로 알리고 나머지는 계속한다. 선언은 쓰지 않는다.
 - DOS·MSX `host_process` 패키지는 `--host-packages`를 줄 때만 쓴다. `scripts/install-local-build.sh`는 DOS·MSX
@@ -118,10 +118,7 @@ Docker 이미지도 만든다. `scripts/install-local-build.sh`는 설치 끝에
 `operator_authority = true`가 없는 선언의 `manifest_path`는 심볼릭 링크를 해석한 실제 경로도
 workspace(`<base-path>`) 안에 있어야 한다. workspace 밖의 패키지가 필요한 경우 운영자가 대상
 manifest를 확인한 뒤 설치 선언 최상위에 `operator_authority = true`를 추가한다.
-현재 source 종류는 `snapshot_file`, `msx_capture`, `browser_document`, `lane_output`, `fusion_run`이다.
-`fusion_run`은 정확한 Fusion run ID의 현재 상태와 Board 근거를 호스트에서 캡처한다.
-Fusion 상태 갱신 시 해당 run을 연결한 설치만 다시 관측한다. 모델 계산·인증·기존 전달 수명은 바꾸지 않는다.
-결과는 발표 시점의 보존 캡처이며 Board 카드의 나중 편집을 자동 추적하지 않는다.
+현재 source 종류는 `snapshot_file`, `msx_capture`, `dos_capture`, `browser_document`, `lane_output`이다.
 `lane_output`은 같은 run의 다른 설치가 완료한 출력을 읽는다. `browser_document`는 이미 열린
 정확한 Browser 대상을 요구하며, 선언을 추가한다고 새 세션이나 탭을 만들지 않는다.
 `browser_document`의 `installation_id`에는 문서를 읽을 browser Add-on 설치의 선언 `id`(예: `browser-ego`)를
@@ -148,7 +145,7 @@ Apple에서는 정수 vCPU와 정확한 MiB 단위 메모리를 사용하고 `pi
 
 `runtime = "host_process"`는 설치한 MCP stdio 실행 파일을 호스트에서 실행한다. 운영자만 설치 선언의 최상위에 `operator_authority = true`를 추가할 수 있으며, 이 표시가 있어야 host process가 붙는다.
 기록 grant나 작업 공간 밖 스냅샷에 운영자 읽기 권한이 필요한 선언도 표시가 필요하다. Keeper 전용 선언의 읽기 권한은 표시가 있어도 해당 Keeper로 유지된다.
-Keeper 전용 가시성을 위층 Lane 출력에서만 물려받는 선언도 표시가 필요하다. 그 Keeper의 Fusion run을 직접 읽는 선언은 표시 없이 그 Keeper 권한으로 붙는다.
+한 Keeper만 읽는 선언도 표시가 필요하다. 웹훅이 그 Keeper의 신원을 쓰거나, 그 Keeper만 읽는 위층 Lane 출력을 읽는 선언이다.
 표시가 있는 파일은 운영자 것이다. Keeper나 인증 없는 호출자는 그 파일을 덮어써 저장하거나 Detach로 지울 수 없다.
 표시를 지우면 다음 reconcile에서 host process가 멈춘다. 같은 바퀴에 선언을 적용하지 못해도 멈춘다.
 기존 browser 선언은 setup이 수정하지 않는다. setup 출력에 표시된 파일을 검토한 뒤 운영자가 필요한 표시를 추가한다.
@@ -440,6 +437,13 @@ Keeper가 이전 연결로 보낸 요청이 실행 전에 거절되면 현재 �
 `readOnlyHint = true`와 두 연결의 비공개 `lane_tool_effects` 응답에서 확인한
 `reads_only` 선언이 모두 필요하다. 설치가 사라졌거나 이름이 충돌하면 호출을 넘기지 않는다.
 
+호스트는 연결할 때 `initialize`와 `tools/list`를 처리한 뒤 도구를 Keeper에게 내준다.
+`tools/list`의 `lane_tool_effects` 도구가 action이나 export 이름에 포함되지 않고
+`inputSchema`에 `"x-io.github.jeong-sik/masc.observation-effects": {"version": 1}`을
+선언하면, 호스트는 도구를 내주기 전에 `lane_tool_effects`도 호출한다.
+이 핸드셰이크로 준비를 확인하는 작업자는 현재 컨트롤러에 응답을 보낸 뒤에 Keeper를 부른다.
+연결이 바뀌면 새 컨트롤러의 핸드셰이크를 기다린다.
+
 조회는 새 작업자가 응답한다. 다른 도구는 먼저 `scope`에 지정한 필드만으로 조회한다.
 새 작업자의 `structuredContent` 최상위에 있는 리비전과 요청의 리비전이 다르거나 누락되면
 원래 동작을 실행하지 않고 조회 내용을 돌려준다. Keeper는 대기열을 확인하고 필요할 때만
@@ -502,7 +506,70 @@ max_output_tokens = 8192
 - CLI slot 이 부르는 계정은 `[providers.<계정>]` 에 `max-concurrent` 를 적는다. CLI slot 하나는 이 기계에서 뜨는 프로세스라서, lane 은 적힌 수만큼만 띄운다. 없으면 로드가 거절된다.
 - add-on lane 은 필수가 아니다. `enabled = false` 로 꺼도 서버는 시작하고, 그 lane 은 `Exact_lane_off` 로 답한다.
 - `runtime.toml` 은 설치 선언보다 먼저 읽힌다. 그래서 선언에 없는 이름의 표도 로드된다. 선언된 출력에 표가 없으면 그 lane 은 `Exact_lane_unconfigured` 로 답한다.
-- 계정을 제거하면 이 표의 slot 도 함께 빠지고, 켜진 lane 을 비우는 제거는 거절된다. 칸이 `accounts` 에 적은 계정은 그 칸을 먼저 고쳐야 제거된다. prompt preset 은 `slots` 를 쓰는 표를 저장하고 되돌리며, `steps` 를 쓰는 표는 건드리지 않는다.
+- 계정을 제거하면 이 표의 slot 도 함께 빠지고, 켜진 lane 을 비우는 제거는 거절된다. 칸이 `accounts` 에 적은 계정은 그 칸을 먼저 고쳐야 제거된다. prompt preset 은 이 표의 `steps`, `enabled`, `max_output_tokens` 를 저장하고 되돌린다.
+
+### 플러그인의 역할별 모델 배정
+
+한 역할에서 여러 모델의 전원 합의를 지원하려면 모델마다 독립적인 Exact 출력을 선언한다.
+설치에서는 각 역할의 첫 출력부터 순서대로 허용한다. 예를 들어 `check`, `check_peer`,
+`check_third` 중 앞의 두 개만 허용하면 단독 또는 두 모델의 합의를 고를 수 있다.
+세 번째만 추가해도 두 번째를 건너뛰지 않는다. 한 출력의 여러 슬롯은 대체 순서이며 한 표로 센다.
+
+플러그인의 비공개 `lane_operator` 입력 스키마에서 `properties.tool.enum`에
+`review_panel_v1`을 포함한다. 대시보드는 관리자용 `/api/v1/lane-addons/operator`에서
+설치의 `instance_id`와 `expected_incarnation`을 지정하고 `describe`로 지원 여부를 확인한다.
+`invoke`의 `arguments`에 다음 요청 중 하나를 보낸다.
+
+```json
+{"tool":"review_panel_v1","arguments":{"operation":"read"}}
+```
+
+```json
+{
+  "tool": "review_panel_v1",
+  "arguments": {
+    "operation": "save",
+    "expected_revision": "r1",
+    "plan": {
+      "check": [
+        {"output": "check", "model": "model-a", "slots": ["one.a", "two.a"]},
+        {"output": "check_peer", "model": "model-b", "slots": ["three.b"]}
+      ]
+    }
+  }
+}
+```
+
+조회와 저장이 성공하면 워커는 `status`가 `confirmed`인 응답의 `result`에 아래 형식을 돌려준다.
+이 예시는 저장 전 단독 배정이다. 저장 후에는 새 `revision`과 저장한 전체 `plan`을 읽어서 답한다.
+
+```json
+{
+  "protocol": "masc.lane.review-panel.v1",
+  "agreement": "all",
+  "revision": "r1",
+  "roles": [{
+    "id": "check", "title": "설계 검수", "task": "설계와 근거를 검토합니다.",
+    "images": false, "seats": ["check", "check_peer", "check_third"]
+  }],
+  "outputs": {"draft_ready": "초안 검토"},
+  "plan": {}
+}
+```
+
+- `roles[].id`는 첫 출력과 같고 모든 역할 사이에서 출력 이름을 공유하지 않는다.
+  `images`는 이 역할에 그림 입력이 필요한지 표시한다. `outputs`는 Patchbay에 보내는 신호의 표시 이름이다.
+- `plan`에는 팀과 단독 고정 역할을 넣는다. `single_model_guard: true`를 지원하는 워커에서
+  단독 모델을 고정할 때는 한 명만 넣고 그 항목에 `pinned: true`를 지정한다.
+  현재 경로를 따르는 단독 배정으로 되돌릴 때는 그 역할을 뺀 전체 명단을 저장한다.
+  각 표의 `model`은 실제 API 모델 ID이고 `slots`는 그 모델의 서로 겹치지 않는 대체 경로다.
+  계정과 추론 강도를 바꿔 같은 모델의 표를 늘릴 수 없다.
+- 워커는 저장 전에 `expected_revision`과 현재 버전을 비교하고 잘못된 명단이나 중복을 거절한다.
+  기존 의뢰의 명단은 보존한다. 모든 검수자에게 같은 자료를 보내고 개별 답을 확인한 후
+  전원 동의했을 때만 다음 단계로 넘기는 일은 워커가 맡는다.
+- 대시보드는 현재 설치와 실행 중인 설정을 재확인하고 변경된 모델 경로를 먼저 저장한다.
+  서버의 활성 경로를 대조한 뒤에 워커에 명단을 저장한다. 경로 저장과 명단 저장은 별개다.
+  권한이 줄어든 팀은 자동 축소하지 않는다. [모델 배정과 복구 방법](web-lane-addons.md#누가-검수하고-누가-다음-작업을-맡는지-정하기)을 참고한다.
 
 ### host 에게 요청하기
 
@@ -543,6 +610,23 @@ host가 호출하지 않는다.
                           {"role": "assistant", "text": "이전 모델 응답"}]}
 ```
 
+- 특정 모델과 경로를 고정하려면 요청 최상위에
+  `"route_guard": {"model": "model-a", "slots": ["one.a", "two.a"]}`를 추가한다.
+  호스트는 실행 직전 확보한 슬롯 목록과 순서, 각 슬롯이 사용할 API 모델 ID를 대조한다.
+  슬롯은 비어 있거나 중복될 수 없다. 가드는 기존 경로만 제한한다. 생략하면 현재 경로를 따른다.
+  HTTP 연결에서 이 검사는 전송할 모델 ID와 연결에 적용된다. 제공자가 내부에서 어느
+  모델로 실행했는지까지 확인할 수는 없다.
+  ACP 연결에서는 세션을 열 때부터 첫 질문을 보낼 때까지 모델 변경 알림도 확인한다.
+  모델 ID에 강도가 포함돼 있으면 해당 강도를 더 낮게 골라 검수하지 않는다.
+  팀 요청에 `"unconfigured": "refuse"`를 함께 쓰면 경로 불일치 시 다른 모델을 호출하지 않고
+  거절 결과를 돌려준다. 일시적인 할당량 대기나 레지스트리 조회 장애에는 대기할 수 있다.
+  고정한 경로의 모든 CLI 슬롯에서 지정한 모델을 선택할 수 없거나 응답이 다른 모델을
+  보고하면 `input_refused`의 사유로 `guarded_model_unavailable`을 돌려준다. 다른 슬롯이
+  사용 중이거나 일시 오류를 겪고 있으면 해당 슬롯에 다시 시도할 수 있다.
+  Codex가 입력을 받은 뒤 같은 스레드의 해당 턴에서 `model/rerouted`를 알리면
+  `input_refused`와 `guarded_turn_rerouted`를 기록하고 검수를 멈춘다. 다른 연결로
+  재전송하지 않는다. 같은 요청 번호로 다시 읽어도 판정을 내리지 않는다.
+  이 시점에는 그림과 본문이 전달되어 비용이 발생했을 수 있다.
 - 각 메시지는 `role`(`user` 또는 `assistant`)과 문자열 `text`를 갖는다. System
   지시는 선택적인 `system` 필드로 보낸다. 도구 발화·모르는 역할과 중복 키는 거절한다.
 - `user` 메시지에만 비어 있지 않은 `images` 배열을 더할 수 있다. 각 항목에는
@@ -551,10 +635,12 @@ host가 호출하지 않는다.
   외부 URL은 받지 않는다. 이미지는 원래 요청에 보관되고 해당 출력에 설정한
   모델 제공자에게 전송될 수 있다. 목록 응답 전체에 `max_reply_bytes`가 적용된다.
 - 호스트는 발화 역할과 순서, 한 발화 안의 이미지 배열 순서를 보존한다. 글과
-  그림의 전송 형식은 제공자마다 다르다. 그림 검수에는 이미지 입력을 지원하는
-  HTTP 슬롯을 지정한다. 그림을
-  받을 수 없는 HTTP 슬롯은 실행 기록의 `excluded`에 남는다. CLI one-shot은
-  사용자의 글만 순서대로 합칠 수 있어 그림이나 assistant 이력이 있으면 건너뛴다.
+  그림의 전송 형식은 제공자마다 다르다. 한 번의 `user` 발화에 질문과 그림을
+  함께 담으면 이미지 입력을 지원하는 HTTP와 공식 CLI 연결을 사용할 수 있다.
+  검수 패널의 해당 역할은 `images: true`와 `single_user_message: true`를 함께 선언한다.
+  그림이 여러 발화에 걸치거나 assistant 이력이 있으면 호스트가 CLI를 건너뛴다.
+  이때 그림을 받을 수 있는 HTTP 연결이 필요하다. 글 전용 HTTP 연결은 실행 기록의
+  `excluded`에 남고 CLI가 그림을 뺀 질문으로 대신 답하는 일은 없다.
   보낼 수 있는 슬롯이 없으면 설정 거절로 남고 설정 변경 후 같은 요청을 다시 낼 수 있다.
 - 독자 시험에서는 정답이나 제작 기록을 빼고 같은 화면의 조작 전후 그림과 질문을
   한 요청에 담는다. 다른 화면 폭이나 수정본은 새 요청으로 보낸다. 역할, 그림 내용,
@@ -568,7 +654,7 @@ host가 호출하지 않는다.
 - 한 주기는 목록을 받아 순서대로 처리한다. host 가 이미 최종 결과를 가진 요청은 모델을 부르지 않고 그 결과를 준다. 없으면 한 번 시도하고, 결과가 최종이면 준다. 최종이 아니면 다음 사건까지 기다린다. 목록의 요청이 모두 끝난 뒤, 결과를 준 목록이면 다시 목록을 받고 아무것도 주지 않은 목록이면 끝난다. 끝나면 관측을 한 번 한다.
 - `exact_output` 요청은 걷는 자리 옆에서 실행한다. 실행 중인 exact 요청이 설치 선언의 `max_exact_in_flight` 개면 하나가 끝날 때까지 다음 요청으로 가지 않는다. 1이면 요청마다 끝나기를 기다린다. 그 밖의 요청은 걷는 자리에서 처리한다.
 - 같은 주기에 이미 준 요청이 다시 나오면 주기를 끝내고 `relisted_delivered_request` 를 보인다.
-- 결과를 담은 전체 인자가 `max_reply_bytes` 보다 크면 원래 결과 JSON 바이트와 요청·instance·현재 grant 권한을 먼저 디스크에 저장한다. 성공한 뒤에만 `{"status": "result_exceeds_frame", "original_request_id", "source_id", "retained_sha256", "bytes", "encoding": "json-utf8", "complete": false}` 를 준다. 기록 페이지의 `next_cursor` 도 이 응답에 남는다. 저장 실패는 instance 의 `result_delivery_failed` 이며 참조를 보내지 않는다.
+- 결과를 담은 전체 인자가 `max_reply_bytes` 보다 크면 원래 결과 JSON 바이트와 요청·주인·현재 선언과 grant 권한을 먼저 디스크에 저장한다. 주인은 `[world.state] mode = "persistent"` 패키지면 설치이고, 그 밖의 패키지면 instance 다. 성공한 뒤에만 `{"status": "result_exceeds_frame", "original_request_id", "source_id", "retained_sha256", "bytes", "encoding": "json-utf8", "complete": false}` 를 준다. 기록 페이지의 `next_cursor` 도 이 응답에 남는다. 저장 실패는 instance 의 `result_delivery_failed` 이며 참조를 보내지 않는다.
 - 최종 결과의 `status` 는 `answered`(`output`, `slot`, 선택 `usage`), `invalid_output`, `input_refused`(`kind`), `outcome_unknown`, `not_allowed`, `request_id_reused` 다. 자세한 뜻은 [운영자 퀴즈 RFC](../rfc/RFC-operator-quiz-lane.md) §4.3–4.4 에 있다.
 - 요청 ID와 body의 동일성은 출력 허용 여부보다 먼저 확인한다. 새 거절도 최종 결과로
   보관하므로, 거절된 ID를 허용된 다른 body에 재사용하면 `request_id_reused`다.
@@ -579,7 +665,7 @@ host가 호출하지 않는다.
   이 취소는 worker 전체를 먼저 닫지 않으므로 브라우저 Retire와 자원 정리를 계속할 수 있다.
 - 마지막 주기는 Inspect 의 instance 마다 `host_requests` 로 보인다: 주기 수, 최종이 아니어서 기다리는 요청과 그 이유, 주기를 멈춘 이유.
 
-큰 결과는 다음 요청으로 이어 읽는다. `source_id` 는 원래 기록·파일 요청의 값이고 `exact_output`, `ask`, `withdraw_ask` 이면 `null` 이다. SHA만 아는 것으로 다른 instance 나 요청의 결과를 읽을 수 없다.
+큰 결과는 다음 요청으로 이어 읽는다. `source_id` 는 원래 기록·파일 요청의 값이고 `exact_output`, `ask`, `withdraw_ask` 이면 `null` 이다. SHA만 아는 것으로 다른 주인이나 요청의 결과를 읽을 수 없다. persistent 패키지는 서버 재시작 등으로 worker 가 바뀌어도 나머지를 이어 읽는다. 그래서 persistent 패키지는 worker 가 바뀐 뒤에도 이미 쓴 `request_id` 를 다른 요청에 다시 쓰지 않아야 한다.
 
 ```json
 {"kind": "read_result", "request_id": "r-17-part-0", "original_request_id": "r-17",

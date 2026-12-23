@@ -16,14 +16,15 @@ let input_preview_of_json (json : Yojson.Safe.t) =
   Observability_redact.redact_preview ~max_len:200 raw
 ;;
 
-(* One serializer for the audit witness and the dashboard row. The full stored
-   route, [user_id] included, is kept so both carry the same exact receipt; the
-   dashboard checks it strictly but does not display [user_id]. *)
-let origin_json_fields (entry : pending_approval) =
+(* The audit witness keeps the stored route. The dashboard and SSE show
+   only its public coordinates. *)
+let origin_json_fields ~channel (entry : pending_approval) =
   [ "origin", Keeper_approval_origin.to_yojson entry.origin
-  ; "continuation_channel", Keeper_continuation_channel.to_yojson entry.continuation_channel
+  ; "continuation_channel", channel entry.continuation_channel
   ]
 ;;
+
+let audit_origin = origin_json_fields ~channel:Keeper_continuation_channel.to_yojson
 
 let pending_entry_json_fields
       ?(include_input = false)
@@ -40,7 +41,7 @@ let pending_entry_json_fields
   ; "task_id", Json_util.string_opt_to_json entry.task_id
   ; "goal_id", Json_util.string_opt_to_json entry.goal_id
   ]
-  @ origin_json_fields entry
+  @ origin_json_fields ~channel:Keeper_continuation_channel.public_yojson entry
   @ (if include_input
      then
        [ "input", entry.input
@@ -107,7 +108,7 @@ let record_pending ~call_summary (entry : pending_approval) =
     Keeper_approval.Audit.record
       ~base_path:entry.audit_base_path
       ~event_type:Keeper_approval.Audit.Pending
-      ~extra_fields:(origin_json_fields entry)
+      ~extra_fields:(audit_origin entry)
       ~id:entry.id
       ~keeper_name:entry.keeper_name
       ~tool_name:entry.tool_name
@@ -169,7 +170,7 @@ let record_summary_updated ~now (entry : pending_approval) =
        ~exact_attempt:entry.exact_attempt
        ~summary_attempt_disposition:entry.summary_attempt_disposition
        ~timestamp:event_ts
-       ~extra_fields:(origin_json_fields entry @ summary_audit_extras entry)
+       ~extra_fields:(audit_origin entry @ summary_audit_extras entry)
        ());
   try
     Option.iter
@@ -195,6 +196,17 @@ let record_summary_updated ~now (entry : pending_approval) =
       exn
 ;;
 
+(* An outside-text review is queued under the Gate operation that asks it. Its
+   input names the tool it holds, and the decision history shows that name. *)
+let held_tool_field (entry : pending_approval) =
+  if Keeper_gate_types.is_scoped_review entry.tool_name
+  then (
+    match Json_util.assoc_string_opt "tool" entry.input with
+    | Some tool -> [ "held_tool", `String tool ]
+    | None -> [])
+  else []
+;;
+
 (* The decision's [Resolved] row, without any broadcast. [attempt] says
    whether an earlier attempt may already have written it (#38541). *)
 let record_resolution_row
@@ -210,7 +222,7 @@ let record_resolution_row
     ~base_path
     ~attempt
     ~resolved_at
-    ~extra_fields:(origin_json_fields entry)
+    ~extra_fields:(audit_origin entry @ held_tool_field entry)
     ~id:entry.id
     ~keeper_name:entry.keeper_name
     ~tool_name:entry.tool_name

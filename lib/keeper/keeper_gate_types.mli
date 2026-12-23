@@ -40,6 +40,22 @@ val filesystem_write_gate_operation : string
 val tool_execute_gate_operation : string
 val network_read_gate_operation : string
 val connector_post_gate_operation : string
+
+(** Who may answer an outside-text review. *)
+type scoped_review =
+  | Person_only (** Only a person answers. *)
+  | Judge_first
+      (** The Auto Judge answers, and a person answers what it leaves. *)
+
+val scoped_review_operation : scoped_review -> string
+(** The reserved operation a review is asked and stored under. It keeps who may
+    answer through queue recovery. *)
+
+val scoped_review : string -> scoped_review option
+(** Reads {!scoped_review_operation} back. [None] for every operation the
+    ordinary Gate decides. *)
+
+val is_scoped_review : string -> bool
 val connector_reaction_gate_operation : string
 val connector_thread_gate_operation : string
 val connector_slack_session_gate_operation : string
@@ -185,6 +201,7 @@ type deferred_reason =
   | Mode_state_invalid of string
 
 type unavailable_reason =
+  | Human_review_required
   | Queue_storage_unavailable of Keeper_approval_queue_result.storage_error
   | Approval_grant_unavailable of Keeper_approval_queue_result.grant_error
   | Approval_grant_consumption_in_progress of string

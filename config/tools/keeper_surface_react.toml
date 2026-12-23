@@ -9,8 +9,8 @@ emoji for a visible response. On Discord, use a channel bound to this \
 Keeper or a thread under one. The bot needs Read Message History and, for \
 the first use of an emoji on that message, Add Reactions. On Slack, use any \
 channel or DM this Keeper's own Slack app belongs to, by ID. The app needs \
-reactions:write. A \
-reaction the app already added counts as done."""
+reactions:write. A Slack invitation does not grant reaction access. \
+A reaction the app already added counts as done."""
 
 [[params]]
 name = "surface"

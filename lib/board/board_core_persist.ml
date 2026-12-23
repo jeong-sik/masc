@@ -52,25 +52,20 @@ let create_store_on_binding workspace_binding posts_source_io comments_source_io
   ; last_sweep = Time_compat.now ()
   ; mutex = Eio.Mutex.create ()
   ; persist_mutex = Eio.Mutex.create ()
-  ; origin_create_mutex = Eio.Mutex.create ()
   ; karma_cache = None
   ; hot_post_index = Hot_post_set.empty
   ; updated_post_index = Updated_post_set.empty
   ; recent_post_index = Recent_post_set.empty
   ; comments_by_post = Hashtbl.create 1024
   ; reactions = Hashtbl.create 4096
-  ; dirty_posts = false
-  ; dirty_comments = false
+  ; rewrites_due = Rewrites.empty
   ; deletion_state = Deletion_unobserved
-  ; dirty_post_ids = Hashtbl.create 256
-  ; dirty_comment_ids = Hashtbl.create 512
   ; last_flush = Time_compat.now ()
   ; flusher_inbox = Eio.Stream.create flusher_inbox_capacity
   ; flusher_inbox_capacity
   ; sub_boards = Hashtbl.create 64
   ; sub_boards_by_slug = Hashtbl.create 64
   ; posts_by_turn_ref = Hashtbl.create 256
-  ; posts_by_run_id = Hashtbl.create 256
   }
 ;;
 
@@ -110,7 +105,7 @@ let require_model_reload_allowed store ~path = match store.deletion_state with
     Error (path, Failure "Pending Board deletion requires fresh-store initialization.")
 ;;
 
-(* Maintain the origin secondary indexes. Shared by the create
+(* Maintain the origin secondary index. Shared by the create
    path (create_fresh) and the load path (load_persisted_posts) so the two
    stay in lockstep — a single maintenance site, not an N-of-M copy. *)
 let index_post_origin store (post : post) =
@@ -120,17 +115,14 @@ let index_post_origin store (post : post) =
     let pid = Post_id.to_string post.id in
     (match o.turn_ref with
      | Some tr -> Hashtbl.replace store.posts_by_turn_ref (Ids.Turn_ref.to_string tr) pid
-     | None -> ());
-    (match o.fusion_run_id with
-     | Some run_id -> Hashtbl.replace store.posts_by_run_id run_id pid
      | None -> ())
 ;;
 
-(* Prune the origin indexes when a post is swept / cap-evicted, mirroring the
-   [comments_by_post] cleanup in the sweeper. Without this the index tables
+(* Prune the origin index when a post is swept / cap-evicted, mirroring the
+   [comments_by_post] cleanup in the sweeper. Without this the index table
    would grow unbounded over the store lifetime (the double-lookup in
-   [find_post_by_*] keeps a stale key from returning a wrong post, but the
-   entry would still leak). Single-valued [remove] matches the single-valued
+   [find_post_by_turn_ref] keeps a stale key from returning a wrong post, but
+   the entry would still leak). Single-valued [remove] matches the single-valued
    [replace] in [index_post_origin]. *)
 let unindex_post_origin store (post : post) =
   match post.origin with
@@ -143,13 +135,6 @@ let unindex_post_origin store (post : post) =
        (match Hashtbl.find_opt store.posts_by_turn_ref key with
         | Some indexed_pid when String.equal indexed_pid pid ->
           Hashtbl.remove store.posts_by_turn_ref key
-        | Some _ | None -> ())
-     | None -> ());
-    (match o.fusion_run_id with
-     | Some run_id ->
-       (match Hashtbl.find_opt store.posts_by_run_id run_id with
-        | Some indexed_pid when String.equal indexed_pid pid ->
-          Hashtbl.remove store.posts_by_run_id run_id
         | Some _ | None -> ())
      | None -> ())
 ;;
@@ -229,18 +214,33 @@ let invalidate_post_caches store =
 
 (** Invalidate caches that depend on comment data *)
 let invalidate_comment_caches store = store.karma_cache <- None
-let mark_dirty_post store post_id =
-  store.dirty_posts <- true;
-  Hashtbl.replace store.dirty_post_ids post_id ()
+
+(** {1 Rewrites that are due} *)
+
+let mark_rewrite store file = store.rewrites_due <- Rewrites.add file store.rewrites_due
+
+(* A reserved cause can interrupt what follows a write that is known to have
+   landed. The file is then as good as after any other write. *)
+let settle_rewrite store file write =
+  let settled () = store.rewrites_due <- Rewrites.remove file store.rewrites_due in
+  match write () with
+  | Ok () -> settled (); Ok ()
+  | Error _ as error -> error
+  | exception (Board_posts_source.Reserved_settlement { result; _ } as carrier) ->
+    let backtrace = Printexc.get_raw_backtrace () in
+    if Result.is_ok result then settled ();
+    Printexc.raise_with_backtrace carrier backtrace
 ;;
-let mark_dirty_comment store comment_id =
-  store.dirty_comments <- true;
-  Hashtbl.replace store.dirty_comment_ids comment_id ()
+
+(* Votes and reactions go with the target they were given to. *)
+let remove_dependents store removed =
+  let reactions, votes = Board_content_removal.remove_dependents store removed in
+  if reactions > 0 then mark_rewrite store Rewrites.Reactions;
+  if votes > 0 then mark_rewrite store Rewrites.Votes;
+  reactions, votes
 ;;
 
 (** {1 Eio-style Locking with Switch.on_release} *)
-
-exception Deferred_persist_observer of exn * Printexc.raw_backtrace
 
 let with_lock store f =
   let result = Eio.Mutex.use_rw ~protect:true store.mutex (fun () ->
@@ -259,7 +259,7 @@ let with_lock store f =
     the held duration covers [f] alone. The acquire-wait sample is therefore
     reported after [f]: an observer exception follows the write instead of
     preventing it. *)
-let with_persist_lock_internal ~defer_settlement store f =
+let with_persist_lock store f =
   let observe f =
     try f (); Ok () with
     | Eio.Cancel.Cancelled _ as exn -> raise exn
@@ -310,21 +310,11 @@ let with_persist_lock_internal ~defer_settlement store f =
   match result, acquire_observation, held_observation with
   | Ok result, Ok (), Ok () -> result
   | Error settlement, (Ok () | Error _), (Ok () | Error _) ->
-    if defer_settlement then raise (Board_posts_source.Reserved_settlement settlement)
-    else Printexc.raise_with_backtrace settlement.exception_ settlement.backtrace
+    Printexc.raise_with_backtrace settlement.exception_ settlement.backtrace
   | Ok _, Error (exn, backtrace), (Ok () | Error _)
   | Ok _, Ok (), Error (exn, backtrace) ->
-    (* [persist_mutex] is already released. Fusion still owns its origin lock:
-       carry reserved observer failures through that lock too, without
-       inventing a write receipt. *)
-    (match defer_settlement, Board_posts_source.reserved_exception (exn, backtrace) with
-     | true, Some (exception_, original_backtrace) ->
-       raise (Deferred_persist_observer (exception_, original_backtrace))
-     | true, None | false, _ -> ());
     Printexc.raise_with_backtrace exn backtrace
 ;;
-
-let with_persist_lock store f = with_persist_lock_internal ~defer_settlement:false store f
 
 (** {1 Expiry} *)
 
@@ -337,12 +327,12 @@ let remove_comments_locked store (batch : Board_content_removal.t) =
       let comment = Hashtbl.find store.comments id in
       let parent = Post_id.to_string comment.post_id in
       Hashtbl.remove store.comments id;
-      mark_dirty_comment store id;
       if String_set.mem parent batch.posts then counts
       else By_post.update parent
           (fun count -> Some (1 + Option.value ~default:0 count)) counts)
       batch.comments By_post.empty
   in
+  if not (String_set.is_empty batch.comments) then mark_rewrite store Rewrites.Comments;
   By_post.iter (fun parent count ->
     (match Hashtbl.find_opt store.comments_by_post parent with
      | None -> ()
@@ -354,7 +344,9 @@ let remove_comments_locked store (batch : Board_content_removal.t) =
     | None -> ()
     | Some post ->
       Hashtbl.replace store.posts parent { post with reply_count = post.reply_count - count };
-      mark_dirty_post store parent)
+      (* A reply that is gone can be what gave the thread its activity time.
+         The post's own row has to say it from now on. *)
+      mark_rewrite store Rewrites.Posts)
     removed
 ;;
 
@@ -378,14 +370,12 @@ let sweep store =
       unindex_hot_post store post;
       Hashtbl.remove store.posts id;
       Hashtbl.remove store.comments_by_post id;
-      Stdlib.decr store.post_count;
-      mark_dirty_post store id)
+      Stdlib.decr store.post_count)
       batch.posts;
+    if not (String_set.is_empty batch.posts) then mark_rewrite store Rewrites.Posts;
     (* Rows whose target was never loaded must survive for the next read.
        Only the exact ids removed in this pass authorize dependent removal. *)
-    let removed_reactions, removed_votes =
-      Board_content_removal.remove_dependents store batch
-    in
+    let removed_reactions, removed_votes = remove_dependents store batch in
     if removed_reactions > 0 || removed_votes > 0 then
       Log.BoardLog.debug
         "sweep removed %d reactions and %d votes of expired targets"
@@ -525,9 +515,6 @@ let ensure_masc_dir ~where store =
 include Board_core_json
 
 (** {1 Rewrite Helpers} *)
-type posts_snapshot = Board_posts_source.snapshot
-let capture_posts_snapshot = Board_posts_source.capture
-let save_posts_snapshot = Board_posts_source.rewrite
 let append_post = Board_posts_source.append
 let require_posts_source_readable = Board_posts_source.require_readable
 let posts_source_failure_to_board_error = Board_posts_source.failure_to_board_error
@@ -558,6 +545,30 @@ let finish_posts_write outcome =
       let backtrace = Printexc.get_raw_backtrace () in
       Board_posts_source.defer_reserved ~result exception_ backtrace;
       Printexc.raise_with_backtrace exception_ backtrace)
+
+(* The one way an existing post changes. Every such change holds persistence,
+   so the post in memory is still the one [updated] was made from when its new
+   row is in the file. The row it replaces goes at the next flush. *)
+let replace_post store (updated : post) =
+  match append_post store updated with
+  | (Posts_not_written _ | Posts_write_unknown _) as outcome -> finish_posts_write outcome
+  | Posts_written _ as outcome ->
+    with_lock store (fun () ->
+      put_post store updated;
+      invalidate_post_caches store);
+    mark_rewrite store Rewrites.Posts;
+    finish_posts_write outcome
+;;
+
+(* Persistence is held here and below, so the table still holds these rows
+   when the file does. *)
+let rewrite_posts store =
+  let posts =
+    with_lock store (fun () -> Hashtbl.fold (fun _ post posts -> post :: posts) store.posts [])
+  in
+  finish_posts_write (Board_posts_source.rewrite store posts)
+;;
+
 let finish_posts_read outcome =
   let diagnostics = Board_posts_source.read_diagnostics outcome in
   match Board_posts_source.reserved_diagnostics diagnostics with
@@ -632,11 +643,22 @@ let finish_comments_write ?(where = "comments source") outcome =
        Board_posts_source.defer_reserved ~result:(Result.map (fun _ -> ()) result) exception_ backtrace;
        Printexc.raise_with_backtrace exception_ backtrace)
 
-type comments_snapshot = Board_comments_source.snapshot
 type comment_append_receipt = Board_comments_source.append_receipt
-let capture_comments_snapshot = Board_comments_source.capture
-let save_comments_snapshot store snapshot =
-  finish_comments_write (Board_comments_source.rewrite store snapshot)
+
+(* The row of a removed comment can be the only one that says when its thread
+   was last active. It leaves the file after the post's own row says so. *)
+let rewrite_comments store =
+  let* () =
+    if Rewrites.mem Rewrites.Posts store.rewrites_due
+    then settle_rewrite store Rewrites.Posts (fun () -> rewrite_posts store)
+    else Ok ()
+  in
+  let comments =
+    with_lock store (fun () ->
+      Hashtbl.fold (fun _ comment comments -> comment :: comments) store.comments [])
+  in
+  finish_comments_write (Board_comments_source.rewrite store comments)
+;;
 let settle_comments_source store = finish_comments_write (Board_comments_source.settle store)
 let acknowledge_comments_recovery = Board_comments_source.acknowledge_recovery
 let append_comment store ~reader comment =
@@ -678,25 +700,13 @@ let confirm_comment_work store receipt (comment : comment) =
         Board_comments_source.Not_written failure
       | Unknown failure -> Unknown failure
       | Written {value; _} ->
+        (* The provisional row stays in the file until the next rewrite. Each
+           comment has at most one, so nothing piles up. *)
         with_lock store (fun () -> Hashtbl.replace store.comments (Comment_id.to_string comment.id) comment);
         Board_work.observe (New_comment comment);
         Board_comments_source.publish_append store value) in
     finish_comments_write confirmation
 
-let rewrite_comments_under_persistence store =
-    let snapshot = with_lock store (fun () -> capture_comments_snapshot store) in
-    match save_comments_snapshot store snapshot with
-    | Ok () -> ()
-    | Error _ ->
-      with_lock store (fun () ->
-        store.dirty_comments <- true;
-        Hashtbl.iter
-          (fun key _ -> Hashtbl.replace store.dirty_comment_ids key ())
-          store.comments)
-;;
-let rewrite_comments store =
-  with_persist_lock store (fun () -> rewrite_comments_under_persistence store)
-;;
 let reactions_jsonl_unlocked store =
   let buf = Buffer.create 4096 in
   Hashtbl.iter
@@ -706,8 +716,8 @@ let reactions_jsonl_unlocked store =
     store.reactions;
   Buffer.contents buf
 ;;
-(* Deletion/flush captured an already-installed model in this persistence
-   interval. Acknowledge only the exact known-success file receipt. *)
+(* The rewrite copied the installed model in this persistence interval.
+   Acknowledge only the exact known-success file receipt. *)
 let save_reactions_jsonl_result store content =
   let module Source = Board_reactions_source in
   let outcome = Source.rewrite store content in
@@ -795,39 +805,7 @@ type post_publication_phase =
   | Append_started
   | Post_committed of post_creation
 
-let validate_post_origin_for_author ~author_id (origin : post_origin option)
-  : (post_origin option, board_error) Result.t
-  =
-  match origin with
-  | None -> Ok None
-  | Some o ->
-    (match o.fusion_run_id, o.fusion_producer with
-     | None, None -> Ok (Some o)
-     | Some run_id, Some producer_id when String.trim run_id <> "" ->
-       if String.equal (Agent_id.to_string author_id) (Agent_id.to_string producer_id)
-       then Ok (Some o)
-       else
-         Error
-           (Validation_error
-              (Printf.sprintf
-                 "origin.fusion_producer %S must match post author %S"
-                 (Agent_id.to_string producer_id)
-                 (Agent_id.to_string author_id)))
-     | Some _, None ->
-       Error
-         (Validation_error
-            "origin.fusion_run_id requires matching origin.fusion_producer")
-     | None, Some _ ->
-       Error
-         (Validation_error
-            "origin.fusion_producer requires non-empty origin.fusion_run_id")
-     | Some _, Some _ ->
-       Error
-         (Validation_error "origin.fusion_run_id must not be empty"))
-;;
-
-let create_post_with_audience_internal
-      ~defer_settlement
+let create_post_with_audience
       store
       ~lookup
       ~author
@@ -858,9 +836,6 @@ let create_post_with_audience_internal
   match Agent_id.of_string author with
   | Error e -> Error e
   | Ok author_id ->
-    match validate_post_origin_for_author ~author_id origin with
-    | Error e -> Error e
-    | Ok origin ->
     if ttl_hours < 0
     then Error (Validation_error "ttl_hours must be non-negative")
     else
@@ -940,7 +915,7 @@ let create_post_with_audience_internal
       | Ok post ->
         let post = Board_work.capture_post post in
         let creation = { post; audience; unresolved } in
-        with_persist_lock_internal ~defer_settlement store (fun () ->
+        with_persist_lock store (fun () ->
           (* Capture canonical policy authority before IO. Scoped creation
              retains Posts -> Policy locks through the append; same-store
              persistence alone cannot serialize another store's policy write. *)
@@ -980,8 +955,6 @@ let create_post_with_audience_internal
   in
   Result.map_error (fun error -> failure (Post_publication_failure.Board_error error)) result
   with
-  | Board_posts_source.Reserved_settlement _ as carrier -> raise carrier
-  | Deferred_persist_observer _ as carrier -> raise carrier
   | (Eio.Cancel.Cancelled _ | Eio.Time.Timeout
      | Out_of_memory | Stack_overflow | Sys.Break) as exn ->
     let backtrace = Printexc.get_raw_backtrace () in
@@ -990,13 +963,6 @@ let create_post_with_audience_internal
     let backtrace = Printexc.get_raw_backtrace () in
     Board_posts_source.propagate_reserved exn backtrace;
     Error (failure (Post_publication_failure.Raised exn))
-;;
-
-let create_post_with_audience store ~lookup ~author ~content ?title ?body
-      ~post_kind ?meta_json ?visibility ?ttl_hours ?hearth ?thread_id ?origin ?attachment_ids () =
-  create_post_with_audience_internal ~defer_settlement:false store ~lookup ~author
-    ~content ?title ?body ~post_kind ?meta_json ?visibility ?ttl_hours ?hearth
-    ?thread_id ?origin ?attachment_ids ()
 ;;
 
 let create_post store ~lookup ~author ~content ?title ?body ~post_kind ?meta_json
@@ -1021,157 +987,12 @@ let create_post store ~lookup ~author ~content ?title ?body ~post_kind ?meta_jso
   |> Result.map (fun creation -> creation.post)
 ;;
 
-type create_post_once_result =
-  | Post_created of post_creation
-  | Post_already_present of post
-
 type post_edit =
   { edited : post
   ; recorded_audience : audience
   ; unresolved : string list
   ; content_changed : bool
   }
-
-let create_post_once_by_fusion_run_id
-      store
-      ~lookup
-      ~fusion_run_id
-      ~author
-      ~content
-      ~post_kind
-      ?meta_json
-      ~visibility
-      ~ttl_hours
-      ~origin
-      ()
-  =
-  let pre_effect error =
-    Error (Post_publication_failure.before_effect
-      (Post_publication_failure.Board_error error))
-  in
-  let option_equal equal left right =
-    match left, right with
-    | None, None -> true
-    | Some left, Some right -> equal left right
-    | None, Some _ | Some _, None -> false
-  in
-  let origin_equal left right =
-    option_equal Ids.Turn_ref.equal left.turn_ref right.turn_ref
-    && option_equal String.equal left.source right.source
-    && option_equal String.equal left.fusion_run_id right.fusion_run_id
-    && option_equal
-         (fun a b -> String.equal (Agent_id.to_string a) (Agent_id.to_string b))
-         left.fusion_producer right.fusion_producer
-  in
-  let post_kind_equal left right =
-    match left, right with
-    | Human_post, Human_post
-    | Automation_post, Automation_post
-    | System_post, System_post -> true
-    | Human_post, (Automation_post | System_post)
-    | Automation_post, (Human_post | System_post)
-    | System_post, (Human_post | Automation_post) -> false
-  in
-  let visibility_equal left right =
-    match left, right with
-    | Public, Public
-    | Unlisted, Unlisted
-    | Internal, Internal
-    | Direct, Direct -> true
-    | Public, (Unlisted | Internal | Direct)
-    | Unlisted, (Public | Internal | Direct)
-    | Internal, (Public | Unlisted | Direct)
-    | Direct, (Public | Unlisted | Internal) -> false
-  in
-  if String.equal fusion_run_id ""
-  then pre_effect (Validation_error "fusion_run_id must not be empty")
-  else if ttl_hours < 0
-  then pre_effect (Validation_error "ttl_hours must be non-negative")
-  else
-    match origin.fusion_run_id, origin.fusion_producer with
-    | Some origin_run_id, Some _producer_id
-      when String.equal origin_run_id fusion_run_id ->
-      (match
-         Agent_id.of_string author,
-         normalize_post_payload ~content ~post_kind ?meta_json ()
-       with
-       | Error error, _ -> pre_effect error
-       | _, Error (Meta_not_assoc payload) ->
-         pre_effect
-           (Validation_error
-              (Printf.sprintf
-                 "Malformed meta_json: expected JSON object, got %s"
-                 (Yojson.Safe.to_string payload)))
-       | Ok author_id, Ok (title, body, post_kind, meta_json) ->
-         (match validate_post_origin_for_author ~author_id (Some origin) with
-          | Error error -> pre_effect error
-          | Ok _ ->
-         if String.equal body ""
-         then pre_effect (Validation_error "Content cannot be empty")
-         else
-           let result = Eio.Mutex.use_rw ~protect:true store.origin_create_mutex (fun () ->
-             try Ok (
-             maybe_sweep store;
-             let existing_post =
-               with_lock store (fun () ->
-                 match Hashtbl.find_opt store.posts_by_run_id fusion_run_id with
-                 | None -> None
-                 | Some post_id -> Hashtbl.find_opt store.posts post_id)
-             in
-             match existing_post with
-             | Some post ->
-               let exact_replay =
-                 String.equal post.title title
-                 && String.equal post.body body
-                 && post_kind_equal post.post_kind post_kind
-                 && option_equal Yojson.Safe.equal post.meta_json meta_json
-                 && visibility_equal post.visibility visibility
-                 && option_equal origin_equal post.origin (Some origin)
-                 (* [author] is checked via [origin.fusion_producer] above so an
-                    idempotent sink replay still succeeds after post ownership is
-                    transferred via [update_post]. [hearth]/[thread_id] are also
-                    excluded: this creation path never sets them, so a
-                    post-*creation* hearth binding is out-of-band metadata and
-                    must not turn a legitimate replay into an [Already_exists]
-                    conflict. *)
-               in
-               if exact_replay
-               then Ok (Post_already_present post)
-               else
-                 pre_effect
-                   (Already_exists
-                      (Printf.sprintf
-                         "conflicting Fusion Board projection for run_id=%S"
-                         fusion_run_id))
-             | None ->
-               create_post_with_audience_internal ~defer_settlement:true
-                 store ~lookup ~author ~content ~post_kind
-                 ?meta_json ~visibility ~ttl_hours ~origin ()
-               |> Result.map (fun creation -> Post_created creation))
-             with
-             | Board_posts_source.Reserved_settlement settlement ->
-               Error (settlement.exception_, settlement.backtrace)
-             | Deferred_persist_observer (exn, backtrace) -> Error (exn, backtrace)) in
-           match result with
-           | Ok result -> result
-           | Error (exn, backtrace) -> Printexc.raise_with_backtrace exn backtrace))
-    | Some origin_run_id, (None | Some _)
-      when String.equal origin_run_id fusion_run_id ->
-      pre_effect
-        (Validation_error
-           "create_post_once_by_fusion_run_id requires non-empty origin.fusion_producer")
-    | Some origin_run_id, _ ->
-      pre_effect
-        (Validation_error
-           (Printf.sprintf
-              "fusion_run_id mismatch: argument=%S origin=%S"
-              fusion_run_id
-              origin_run_id))
-    | None, _ ->
-      pre_effect
-        (Validation_error
-           "create_post_once_by_fusion_run_id requires typed fusion origin")
-;;
 
 (* Owner-gated in-place edit of an existing post's title/body. The edited content is
    normalized exactly like [create_post], with the existing
@@ -1272,86 +1093,66 @@ let update_post_with_outcome
       | Some existing when owned_by_editor existing -> Some (existing, plan existing)
       | Some _ | None -> None
     in
-    (* Persist-before-commit: acquire persistence first, then state. Keeping
-       state locked through the write preserves unrelated concurrent fields
-       without a rollback or a stale staged-row replacement. *)
     let rec commit planned =
       let outcome =
         with_persist_lock store (fun () ->
-          with_lock store (fun () ->
-            match Hashtbl.find_opt store.posts key with
-            | None -> `Finished (Error (Post_not_found post_id))
-            | Some existing ->
-              let owner = Agent_id.to_string existing.author in
-              let editor_str = Agent_id.to_string editor_id in
-              if not (String.equal owner editor_str)
-              then
-                `Finished
-                  (Error
-                     (Unauthorized
-                        (Printf.sprintf
-                           "agent %s cannot edit post %s owned by %s"
-                           editor_str
-                           key
-                           owner)))
-              else
-                let next_author_result =
-                  match new_author with
-                  | None -> Ok existing.author
-                  | Some value -> Agent_id.of_string value
-                in
-                (match next_author_result with
-                 | Error e -> `Finished (Error e)
-                 | Ok next_author ->
-                   (* Normalized identically to create. [post_kind] is passed
-                      through and the existing post's kind is preserved. *)
-                   match planned with
-                   | Some (seen, result) when same_plan_inputs seen existing ->
-                     `Finished
-                       (match result with
-                        | Error error -> Error error
-                        | Ok (_, _, _, audience, _)
-                          when (match existing.visibility with
-                            | Direct -> existing.audience <> Some audience
-                              || not (String.equal (Agent_id.to_string existing.author) (Agent_id.to_string next_author))
-                            | Public | Unlisted | Internal -> false) ->
-                          Error (Validation_error "Direct post readership cannot change during editing")
-                        | Ok (normalized_title, normalized_body, normalized_meta, audience, unresolved) ->
-                          let content_changed =
-                            not (String.equal existing.title normalized_title
-                                 && String.equal existing.body normalized_body
-                                 && String.equal (Agent_id.to_string existing.author)
-                                      (Agent_id.to_string next_author))
-                          in
-                          let now = Time_compat.now () in
-                          let updated =
-                            { existing with
-                              author = next_author
-                            ; title = normalized_title
-                            ; body = normalized_body
-                            ; meta_json = normalized_meta
-                            ; audience = Some audience
-                            ; content_updated_at =
-                                if content_changed then now else existing.content_updated_at
-                            ; updated_at = now
-                            }
-                          in
-                          let snapshot = capture_posts_snapshot ~replacement:updated store in
-                          match save_posts_snapshot store snapshot with
-                          | (Posts_not_written _ | Posts_write_unknown _) as outcome ->
-                            finish_posts_write outcome |> Result.map (fun () ->
-                              { edited = updated; recorded_audience = audience; unresolved; content_changed })
-                          | (Posts_written _ as outcome) ->
-                            put_post store updated;
-                            mark_dirty_post store key;
-                            invalidate_post_caches store;
-                            finish_posts_write outcome |> Result.map (fun () ->
-                              { edited = updated
-                              ; recorded_audience = audience
-                              ; unresolved
-                              ; content_changed
-                              }))
-                   | Some _ | None -> `Replan existing)))
+          match with_lock store (fun () -> Hashtbl.find_opt store.posts key) with
+          | None -> `Finished (Error (Post_not_found post_id))
+          | Some existing when not (owned_by_editor existing) ->
+            `Finished
+              (Error
+                 (Unauthorized
+                    (Printf.sprintf
+                       "agent %s cannot edit post %s owned by %s"
+                       (Agent_id.to_string editor_id)
+                       key
+                       (Agent_id.to_string existing.author))))
+          | Some existing ->
+            let next_author_result =
+              match new_author with
+              | None -> Ok existing.author
+              | Some value -> Agent_id.of_string value
+            in
+            (match next_author_result with
+             | Error e -> `Finished (Error e)
+             | Ok next_author ->
+               (* Normalized identically to create. [post_kind] is passed
+                  through and the existing post's kind is preserved. *)
+               match planned with
+               | Some (seen, result) when same_plan_inputs seen existing ->
+                 `Finished
+                   (match result with
+                    | Error error -> Error error
+                    | Ok (_, _, _, audience, _)
+                      when (match existing.visibility with
+                        | Direct -> existing.audience <> Some audience
+                          || not (String.equal (Agent_id.to_string existing.author) (Agent_id.to_string next_author))
+                        | Public | Unlisted | Internal -> false) ->
+                      Error (Validation_error "Direct post readership cannot change during editing")
+                    | Ok (normalized_title, normalized_body, normalized_meta, audience, unresolved) ->
+                      let content_changed =
+                        not (String.equal existing.title normalized_title
+                             && String.equal existing.body normalized_body
+                             && String.equal (Agent_id.to_string existing.author)
+                                  (Agent_id.to_string next_author))
+                      in
+                      let now = Time_compat.now () in
+                      let edited =
+                        { existing with
+                          author = next_author
+                        ; title = normalized_title
+                        ; body = normalized_body
+                        ; meta_json = normalized_meta
+                        ; audience = Some audience
+                        ; content_updated_at =
+                            if content_changed then now else existing.content_updated_at
+                        ; updated_at = now
+                        }
+                      in
+                      replace_post store edited
+                      |> Result.map (fun () ->
+                        { edited; recorded_audience = audience; unresolved; content_changed }))
+               | Some _ | None -> `Replan existing))
       in
       match outcome with
       | `Finished result -> result

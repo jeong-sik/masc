@@ -251,7 +251,7 @@ let masc_tools_disabled_error ~requested_tool =
       ; "error", `String "masc_tools_disabled"
       ; "error_kind", `String "masc_tools_disabled"
       ; "tool", `String requested_tool
-      ; "detail", `String "MASC tools are disabled for this keeper (tools.masc_enabled = false)"
+      ; "detail", `String "This turn has no MASC tool: tools.masc_enabled is false, or the Keeper may no longer use the tools the turn started with"
       ]
   in
   Keeper_tool_execution.failure_data
@@ -262,8 +262,9 @@ let masc_tools_disabled_error ~requested_tool =
 ;;
 
 let masc_tools_enabled ~capability_surface ~meta =
-  Keeper_meta_contract.effective_masc_tools_enabled meta
-  && Keeper_capability_surface.masc_enabled capability_surface
+  let surface = Keeper_capability_surface.masc_tools capability_surface in
+  Keeper_masc_tools.any surface
+  && Keeper_masc_tools.covers ~keeper:(Keeper_meta_contract.masc_tools meta) ~surface
 ;;
 
 let execute_keeper_tool_descriptor_for_capability_surface_with_outcome

@@ -91,6 +91,9 @@ let mcp_initialize =
   {|{"type":"control_request","request_id":"mcp-init-1","request":{"subtype":"mcp_message","server_name":"masc","message":{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"claude-code-fixture","version":"1"}}}}}|}
 ;;
 
+(* MASC answers this control request like any other. A script that leaves the
+   answer unread reads one answer behind from then on, and ends its turn
+   without waiting for the tool result. *)
 let mcp_initialized_notification =
   {|{"type":"control_request","request_id":"mcp-notify-1","request":{"subtype":"mcp_message","server_name":"masc","message":{"jsonrpc":"2.0","method":"notifications/initialized","params":{}}}}|}
 ;;
@@ -288,7 +291,7 @@ let with_fixture_sequence
     ?first_prompt_marker
     ?second_prompt_marker
     ?second_before_initialize_response
-    ?third_system_marker
+    ?third_prompt_marker
     ?third_argv_marker
     ?(later_lines = [])
     first_lines
@@ -306,7 +309,7 @@ let with_fixture_sequence
   let later_paths = match later_lines with
     | [] -> []
     | third :: rest ->
-      fixture_script ?system_marker:third_system_marker ?argv_marker:third_argv_marker third
+      fixture_script ?prompt_marker:third_prompt_marker ?argv_marker:third_argv_marker third
       :: List.map (fun lines -> fixture_script lines) rest in
   let paths = first_path :: second_path :: later_paths in
   let counter_path = Filename.temp_file "masc-keeper-claude-sequence-" ".txt" in
@@ -344,34 +347,74 @@ let with_fixture_sequence
     (fun () -> f path)
 ;;
 
-let runtime_toml ?(tools_support = true) ?(reasoning_effort = None)
-    ?(model_id = "claude") cli_path =
-  let inference =
-    match reasoning_effort with
-    | None -> ""
-    | Some effort -> Printf.sprintf "reasoning-effort = %S\n"
-        (Llm_provider.Reasoning_effort.to_string effort) in
+(* The model half of the fixture's runtime id: a step's effort is part of it. *)
+let claude_model_id ?(model = "claude-fixture") reasoning_effort =
+  match reasoning_effort with
+  | None -> model
+  | Some effort -> model ^ "-" ^ Llm_provider.Reasoning_effort.to_string effort
+;;
+
+(* Only a [models] table can turn a client's tools off or name an effort the
+   client has no flag for. *)
+let model_table_toml ~tools_support ~reasoning_effort ~model =
+  let model_id = claude_model_id ~model reasoning_effort in
   Printf.sprintf
-    "[providers.claude]\n\
-     protocol = \"claude-code\"\n\
-     command = %S\n\
-     \n\
-     [models.%s]\n\
-     api-name = \"claude-fixture\"\n\
-     max-context = 200000\n\
-     tools-support = %b\n\
-     %s\
-     \n\
-     [claude.%s]\n\
-     \n\
-     [runtime]\n\
-     default = %S\n"
-    cli_path
+    {|[models.%s]
+api-name = %S
+max-context = 200000
+tools-support = %b
+%s[claude.%s]
+[runtime]
+default = %S
+|}
     model_id
+    model
     tools_support
-    inference
+    (match reasoning_effort with
+     | None -> ""
+     | Some effort ->
+       Printf.sprintf "reasoning-effort = %S\n"
+         (Llm_provider.Reasoning_effort.to_string effort))
     model_id
     ("claude." ^ model_id)
+;;
+
+let order_toml ~reasoning_effort ~model =
+  Printf.sprintf
+    {|[runtime]
+default = "main"
+[runtime.orders.main]
+steps = [{ service = "claude-code", model = %S%s }]
+[runtime.services.claude-code.models.%s]
+max-context = 200000
+%s|}
+    model
+    (match reasoning_effort with
+     | None -> ""
+     | Some effort ->
+       Printf.sprintf ", effort = %S" (Llm_provider.Reasoning_effort.to_string effort))
+    model
+    (match reasoning_effort with
+     | Some Llm_provider.Reasoning_effort.None_ ->
+       (* A step turns thinking off only for a model that says it takes that. *)
+       Printf.sprintf
+         {|[runtime.services.claude-code.models.%s.capabilities]
+accepted-reasoning-efforts = ["none", "low", "medium", "high", "xhigh", "max"]
+|}
+         model
+     | None | Some (Minimal | Low | Medium | High | XHigh | Max | Ultra) -> "")
+;;
+
+let runtime_toml ?(tools_support = true)
+    ?(reasoning_effort : Llm_provider.Reasoning_effort.t option = None)
+    ?(model = "claude-fixture") cli_path =
+  Printf.sprintf "[providers.claude]\nprotocol = \"claude-code\"\ncommand = %S\n" cli_path
+  ^
+  match tools_support, reasoning_effort with
+  | false, (None | Some _) | true, Some (Minimal | Ultra) ->
+    model_table_toml ~tools_support ~reasoning_effort ~model
+  | true, (None | Some (None_ | Low | Medium | High | XHigh | Max)) ->
+    order_toml ~reasoning_effort ~model
 ;;
 
 let with_runtime_config ?tools_support ?reasoning_effort cli_path f =
@@ -487,7 +530,7 @@ let run_keeper_turn ?(tools = []) ?(tools_support = true) ?(initial_messages = [
                       Result.map
                         (fun selected -> selected.Keeper_turn_driver.run_result)
                         (Keeper_turn_driver.run_named ~input_source ~walk_owner:Masc.Keeper_turn_driver.One_shot_walk
-                           ~runtime_id:"claude.claude"
+                           ~runtime_id:(Runtime.get_default_route ())
                            ~keeper_name:"claude-fixture"
                            ~base_path ~media_store:(Tool_blob_media_store.of_base_path ~base_path)
                            ~goal
@@ -666,6 +709,7 @@ let with_unified_autonomous_cycle ?(last_turn_id = 0) ~base_path ~cli_path f =
                               ~publication_recovery_provider:
                                 Keeper_publication_recovery_availability.non_runtime_provider
                               ~observation ~turn_input ~turn_decision
+                              ~hitl_resolutions:Keeper_hitl_resolution_batch.empty
                               ~shared_context:!shared_context ()) with
                       | Ok (`Ran result) -> result
                       | Ok (`Busy reason) -> fail (Keeper_owner.autonomous_block_to_string reason)
@@ -1228,7 +1272,7 @@ let test_keeper_projects_masc_tool () =
     (fun () ->
        with_fixture
          [ Emit_and_read mcp_initialize
-         ; Emit mcp_initialized_notification
+         ; Emit_and_read mcp_initialized_notification
          ; Emit_and_read mcp_list
          ; Emit_and_read mcp_call
          ; Emit (assistant ~turn_id:"turn-tool-1" "MASC_CLAUDE_TOOL")
@@ -1291,7 +1335,7 @@ let test_checkpointless_reads_cross_unified_owner_cycles () =
   in
   let first_lines =
     [ Emit_and_read mcp_initialize
-    ; Emit mcp_initialized_notification
+    ; Emit_and_read mcp_initialized_notification
     ; Emit_and_read mcp_list
     ; Emit_and_read (call "tasks-1")
     ; Emit_and_read (call "tasks-2")
@@ -1301,7 +1345,7 @@ let test_checkpointless_reads_cross_unified_owner_cycles () =
   in
   let second_lines =
     [ Emit_and_read mcp_initialize
-    ; Emit mcp_initialized_notification
+    ; Emit_and_read mcp_initialized_notification
     ; Emit_and_read mcp_list
     ; Emit_and_read (call "tasks-3")
     ; Emit (assistant ~turn_id:"unified-turn-2" "POLL_TURN_TWO_COMPLETE")
@@ -1358,7 +1402,7 @@ let test_keeper_distinguishes_native_and_masc_tool_provenance () =
     (fun () ->
        with_fixture
          [ Emit_and_read mcp_initialize
-         ; Emit mcp_initialized_notification
+         ; Emit_and_read mcp_initialized_notification
          ; Emit_and_read mcp_list
          ; Emit
              (native_tool_call_block
@@ -1444,7 +1488,7 @@ let test_keeper_distinguishes_native_and_masc_tool_provenance () =
                   native_starts);
              check bool "only the built-in reaches Skill native action observer" true
                (match List.rev !native_actions with
-                | [ ( "claude.claude"
+                | [ ( "claude.claude-fixture"
                     , 1
                     , Runtime_native_tools.Call_id "native-call-1"
                     , "Bash" ) ] -> true
@@ -1478,7 +1522,7 @@ let test_keeper_masc_call_opens_no_native_block () =
     (fun () ->
        with_fixture
          [ Emit_and_read mcp_initialize
-         ; Emit mcp_initialized_notification
+         ; Emit_and_read mcp_initialized_notification
          ; Emit_and_read mcp_list
          ; Emit
              (native_tool_call_block
@@ -1581,7 +1625,7 @@ let test_keeper_streams_text_and_tool_events () =
     (fun () ->
        with_fixture
          [ Emit_and_read mcp_initialize
-         ; Emit mcp_initialized_notification
+         ; Emit_and_read mcp_initialized_notification
          ; Emit_and_read mcp_list
          ; Emit (assistant ~turn_id:"turn-stream-1" "MASC_")
          ; Emit_and_read mcp_call
@@ -2012,7 +2056,7 @@ let test_keeper_adds_no_break_across_a_masc_tool_row () =
     (fun () ->
        with_fixture
          [ Emit_and_read mcp_initialize
-         ; Emit mcp_initialized_notification
+         ; Emit_and_read mcp_initialized_notification
          ; Emit_and_read mcp_list
          ; Emit (response_text ~turn_id:"turn-row-1" ~message_id:"msg-1" "확인할게요.")
          ; Emit_and_read mcp_call
@@ -2593,14 +2637,6 @@ let test_keeper_shrinks_history_after_statusless_context_error
                  ~expected:(Some full) ~client_kind:checkpoint.client_kind
                  ~runtime_id:checkpoint.runtime_id
                  ~tool_surface_sha256:checkpoint.tool_surface_sha256));
-         (match Eio_main.run (fun _ ->
-             Keeper_official_client_session_store.resolve_recovery ~base_path
-               ~keeper_name:"claude-fixture" ~expected:full ~recovery_id
-               ~resolution:Keeper_official_client_session_store.Retry_previous
-               ~resolved_by:"test"
-               ~resolved_at:(Unix.gettimeofday ())) with
-          | Error Keeper_official_client_session_store.Retry_previous_unavailable -> ()
-          | Error _ | Ok _ -> fail "a full session offered to resend the same resume");
          (* The next ordinary turn is not held for an operator: it supersedes
             the record and starts a new session. *)
          with_fixture
@@ -2791,7 +2827,7 @@ let test_keeper_does_not_retry_context_error_after_tool_effect () =
     (fun () ->
        with_fixture
          [ Emit_and_read mcp_initialize
-         ; Emit mcp_initialized_notification
+         ; Emit_and_read mcp_initialized_notification
          ; Emit_and_read mcp_list
          ; Emit_and_read mcp_call
          ; Emit prompt_too_long_result
@@ -2855,7 +2891,7 @@ let test_blank_completion_completes_and_keeps_session () =
           | Store.Settled {session_id; turn_id = "blank"} -> session_id
           | _ -> fail "blank response was misclassified as protocol recovery" in
         match Store.plan_claim ~expected:(Some binding) ~client_kind:Claude_code
-                ~runtime_id:"claude.claude" with
+                ~runtime_id:"claude.claude-fixture" with
         | Ok {previous_settlement = Some previous; _} ->
             check string "next turn resumes the completed session"
               settled_session previous.session_id
@@ -2886,6 +2922,9 @@ let test_selected_claude_inference_survives_catalog_reload
     (Llm_provider.Catalog_snapshot.publish previous_catalog);
     cleanup_tree base_path) @@ fun () ->
   let marker = Filename.concat base_path "selected-argv.jsonl" in
+  let selected_id = "claude." ^ claude_model_id selected in
+  let replacement_model = if remove_runtime then "replacement" else "claude-fixture" in
+  let replacement_id = "claude." ^ claude_model_id ~model:replacement_model replacement in
   let install_http_catalog () =
     let source = Printf.sprintf {|[[models]]
 model_id = "claude-fixture"
@@ -2906,18 +2945,19 @@ accepted_reasoning_efforts = [%s]
     (fun cli_path ->
       let replacement_path = Filename.concat base_path "replacement.toml" in
       Out_channel.with_open_bin replacement_path (fun out -> output_string out
-        (runtime_toml ~reasoning_effort:replacement
-           ~model_id:(if remove_runtime then "replacement" else "claude") cli_path));
+        (runtime_toml ~reasoning_effort:replacement ~model:replacement_model cli_path));
       let attempts = ref 0 in
       let on_runtime_attempt (attempt : Keeper_turn_driver.runtime_attempt) =
         incr attempts;
-        check string "the callback follows selection of this runtime" "claude.claude" attempt.runtime_id;
+        check string "the callback follows selection of this runtime" selected_id attempt.runtime_id;
         Runtime.init_default ~config_path:replacement_path |> require_ok Fun.id;
         check bool "the live declaration really changed" true
-          (Runtime.reasoning_effort_of_runtime_id "claude.claude"
-             = (if remove_runtime then None else replacement));
-        if remove_runtime then check bool "the selected runtime is absent from the new catalog" true
-            (Option.is_none (Runtime.get_runtime_by_id "claude.claude"));
+          (Option.is_some (Runtime.get_runtime_by_id replacement_id)
+           && Runtime.reasoning_effort_of_runtime_id replacement_id = replacement);
+        (* An effort is part of the runtime's id, so another effort is another runtime. *)
+        check bool "the selected runtime is absent from the new catalog"
+          (not (String.equal selected_id replacement_id))
+          (Option.is_none (Runtime.get_runtime_by_id selected_id));
         install_http_catalog () in
       let hooks = Option.map (fun effort ->
         {Agent_core.Hooks.empty with before_turn_params=Some (function
@@ -3019,7 +3059,7 @@ let test_keeper_settles_and_resumes () =
     (fun () ->
        with_fixture
          ~system_marker:start_system_marker
-         [ Emit_and_read mcp_initialize; Emit mcp_initialized_notification;
+         [ Emit_and_read mcp_initialize; Emit_and_read mcp_initialized_notification;
            Emit_and_read mcp_list; Emit_and_read mcp_call;
            Emit (assistant ~turn_id:"turn-1" "MASC_CLAUDE_FIRST")
          ; Emit (result ~turn_id:"turn-1" "MASC_CLAUDE_FIRST")
@@ -3445,7 +3485,7 @@ let run_refused_autonomous_cycle
          (fun () ->
             with_fixture
               ([ Emit_and_read mcp_initialize
-               ; Emit mcp_initialized_notification
+               ; Emit_and_read mcp_initialized_notification
                ; Emit_and_read mcp_list
                ]
                @ frames)
@@ -3484,7 +3524,7 @@ let test_dated_quota_refusal_rests_the_keeper seconds () =
           check (float 0.) "the rest ends at the reset the CLI stated"
             (float_of_int resets_at) rest.Keeper_turn_driver.release_at;
           let scope =
-            match Runtime.quota_scope_of_runtime_id "claude.claude" with
+            match Runtime.quota_scope_of_runtime_id "claude.claude-fixture" with
             | Some scope -> scope
             | None -> fail "the fixture did not register its quota scope"
           in
@@ -3560,13 +3600,61 @@ let test_a_429_after_an_allowed_event_is_a_turn_failure () =
            (Route.route_class_label route) (Agent_core.Error.to_string error)))
 ;;
 
+(* The heartbeat hands every cycle a batch of settled approvals, empty when
+   none settled. An empty batch resumes nothing, so a cycle over an empty
+   conversation starts a clean writer record. *)
+let test_a_first_cycle_starts_a_clean_writer_record () =
+  let session ~base_path ~keeper_name =
+    let config = Workspace.default_config base_path in
+    match Keeper_meta_store.read_meta config keeper_name with
+    | Ok (Some meta) ->
+      Keeper_context_core.create_session
+        ~session_id:
+          (Keeper_id.Trace_id.to_string meta.Keeper_meta_contract.runtime.trace_id)
+        ~base_dir:(Keeper_types_support.session_base_dir_ config)
+    | Ok None -> fail "the Keeper meta is gone"
+    | Error detail -> fail detail
+  in
+  run_refused_autonomous_cycle
+    ~seed:(fun ~base_path ~keeper_name ->
+      match
+        Keeper_context_core.save_agent_core_checkpoint_classified
+          ~base_path
+          ~runtime_id:"claude.claude-fixture"
+          ~keeper_name
+          ~session:(session ~base_path ~keeper_name)
+          ~agent_name:keeper_name
+          ~ctx:(Keeper_context_core.create ~eio:true ~system_prompt:"No turn ran yet.")
+      with
+      | Ok (_ : Agent_core.Checkpoint.t * Keeper_checkpoint_store.save_agent_core_outcome) ->
+        ()
+      | Error error ->
+        fail
+          (Keeper_context_core.checkpoint_write_error_to_string
+             ~persistence_error_to_string:Fun.id
+             error))
+    [ Emit (rate_limit_event ~status:"rejected" (an_hour_from_now ())); Emit quota_result ]
+    (fun ~base_path ~keeper_name cycle ->
+       (match cycle with
+        | Ok (Keeper_unified_turn.Turn_rested _) -> ()
+        | Ok _ -> fail "the refused cycle did not rest"
+        | Error failure ->
+          fail (Agent_core.Error.to_string failure.Keeper_unified_turn.error));
+       match
+         Keeper_session_record.read_lines (Keeper_session_record.place ~base_path ~keeper_name)
+       with
+       | Ok ((_, Ok Keeper_session_record.Started) :: _) -> ()
+       | Ok _ -> fail "the first cycle did not start a clean writer record"
+       | Error detail -> fail detail)
+;;
+
 let test_unrepresentable_reset_is_undated () =
   let milliseconds = an_hour_from_now () * 1000 in
   run_refused_autonomous_cycle
     [ Emit (rate_limit_event ~status:"rejected" milliseconds); Emit quota_result ]
     (fun ~base_path:_ ~keeper_name:_ _ ->
        let scope =
-         match Runtime.quota_scope_of_runtime_id "claude.claude" with
+         match Runtime.quota_scope_of_runtime_id "claude.claude-fixture" with
          | Some scope -> scope
          | None -> fail "the fixture did not register its quota scope"
        in
@@ -3820,7 +3908,7 @@ let test_quota_after_tool_effect_remains_fenced () =
     (fun () ->
        with_fixture
          [ Emit_and_read mcp_initialize
-         ; Emit mcp_initialized_notification
+         ; Emit_and_read mcp_initialized_notification
          ; Emit_and_read mcp_list
          ; Emit_and_read mcp_call
          ; Emit rate_limit_rejected
@@ -3960,7 +4048,7 @@ let run_direct_attempt
                ~sw
                (fun () ->
                   Runtime.init_default ~config_path:runtime_path |> Result.get_ok;
-                  let runtime = Runtime.get_runtime_by_id "claude.claude" |> Option.get in
+                  let runtime = Runtime.get_runtime_by_id "claude.claude-fixture" |> Option.get in
                   let config =
                     match runtime.Runtime_instance.execution with
                     | Runtime_execution.Claude_code config -> config
@@ -3983,7 +4071,7 @@ let run_direct_attempt
                     ~accepts_image_input:(Runtime_agent.runtime_accepts_image_input
                       ~runtime)
                     ~pre_tool_rejects:(ref [])
-                    ~runtime_id:"claude.claude"
+                    ~runtime_id:"claude.claude-fixture"
                     ~keeper_name:"claude-pre-dispatch"
                     ~base_path ~media_store:(Tool_blob_media_store.of_base_path ~base_path)
                     ~goal
@@ -6094,7 +6182,7 @@ let test_turn_spawn_failure_is_pre_dispatch_with_tools () =
 
 let repeated_read_frames =
   [ Emit_and_read mcp_initialize
-  ; Emit mcp_initialized_notification
+  ; Emit_and_read mcp_initialized_notification
   ; Emit_and_read mcp_list
   ; Emit_and_read (mcp_call_with_id "repeat-1")
   ; Emit_and_read (mcp_call_with_id "repeat-2")
@@ -6324,7 +6412,7 @@ let test_typed_terminal_stop_records_pre_result_turn_identity () =
   in
   let terminal_fixture =
     [ Emit parent_tool_assistant; Emit child_tool_assistant; Emit child_tool_result
-    ; Emit_and_read mcp_initialize; Emit mcp_initialized_notification
+    ; Emit_and_read mcp_initialize; Emit_and_read mcp_initialized_notification
     ; Emit_and_read mcp_list; Emit_and_read (mcp_call_with_id "terminal-1") ]
   in
   Fun.protect
@@ -6402,7 +6490,7 @@ let test_post_tool_hook_failure_survives_provider_terminal () =
    overflow that exhausted the in-run shrink floor is floor-exceeded. Both
    must stop the next cycle from replaying the same over-capacity input. *)
 let test_context_overflow_maps_to_input_rejected_recovery () =
-  let map = Keeper_claude_code_runtime.For_testing.recovery_failure_of_client_error in
+  let map = Keeper_claude_code_runtime.For_testing.session_failure_of_client_error in
   let overflow ~tool_effect_attempted ~response_emitted =
     Runtime_claude_code.Context_window_exceeded
       { message = "Prompt is too long"; tool_effect_attempted; response_emitted }
@@ -6410,19 +6498,19 @@ let test_context_overflow_maps_to_input_rejected_recovery () =
   check bool "no-activity overflow is floor-exceeded"
     (map (overflow ~tool_effect_attempted:false ~response_emitted:false)
     = Keeper_official_client_session_store.(
-         Input_rejected Bootstrap_floor_exceeded))
+         Recovery (Input_rejected Bootstrap_floor_exceeded)))
     true;
   check bool "response observed is effect-fenced"
     (map (overflow ~tool_effect_attempted:false ~response_emitted:true)
-    = Keeper_official_client_session_store.(Input_rejected Effect_fenced))
+    = Keeper_official_client_session_store.(Recovery (Input_rejected Effect_fenced)))
     true;
   check bool "tool effect observed is effect-fenced"
     (map (overflow ~tool_effect_attempted:true ~response_emitted:false)
-    = Keeper_official_client_session_store.(Input_rejected Effect_fenced))
+    = Keeper_official_client_session_store.(Recovery (Input_rejected Effect_fenced)))
     true;
   check bool "other provider rejections stay generic"
     (map (Runtime_claude_code.Subscription_required "auth required")
-    = Keeper_official_client_session_store.Provider_rejected)
+    = Keeper_official_client_session_store.(Recovery Provider_rejected))
     true;
   let startup_refused ?api_error_status reason =
     Runtime_claude_code.Startup_refused
@@ -6434,19 +6522,19 @@ let test_context_overflow_maps_to_input_rejected_recovery () =
   let to_core = Keeper_claude_code_runtime.For_testing.claude_error_to_core_error in
   check bool "clean pre-init org_config_required_unavailable is Pre_dispatch_failed"
     (map (startup_refused Runtime_claude_code.Org_config_required_unavailable)
-    = Keeper_official_client_session_store.Pre_dispatch_failed)
+    = Keeper_official_client_session_store.(Transient Pre_dispatch_failed))
     true;
   check bool "org_config_required_unavailable with HTTP status stays Provider_rejected"
     (map (startup_refused ~api_error_status:401 Runtime_claude_code.Org_config_required_unavailable)
-    = Keeper_official_client_session_store.Provider_rejected)
+    = Keeper_official_client_session_store.(Recovery Provider_rejected))
     true;
   check bool "org_config_refused stays Provider_rejected"
     (map (startup_refused Runtime_claude_code.Org_config_refused)
-    = Keeper_official_client_session_store.Provider_rejected)
+    = Keeper_official_client_session_store.(Recovery Provider_rejected))
     true;
   check bool "other startup refusal stays Provider_rejected"
     (map (startup_refused (Runtime_claude_code.Other_startup_failure "config_file_invalid"))
-    = Keeper_official_client_session_store.Provider_rejected)
+    = Keeper_official_client_session_store.(Recovery Provider_rejected))
     true;
   (match to_core (startup_refused ~api_error_status:401 Runtime_claude_code.Org_config_required_unavailable) with
    | Agent_core.Error.Provider (Llm_provider.Error.AuthError _) -> ()
@@ -6474,7 +6562,7 @@ let test_context_overflow_maps_to_input_rejected_recovery () =
 (* A Gate continuation's resume refused as full ends the Gate whatever it did
    first; the record keeps whether a response or tool effect came first. *)
 let test_gate_resume_overflow_is_session_full () =
-  let map = Keeper_claude_code_runtime.For_testing.recovery_failure_of_attempt in
+  let map = Keeper_claude_code_runtime.For_testing.session_failure_of_attempt in
   let overflow ~tool_effect_attempted ~response_emitted =
     Runtime_claude_code.Context_window_exceeded
       { message = "Prompt is too long"; tool_effect_attempted; response_emitted }
@@ -6483,22 +6571,22 @@ let test_gate_resume_overflow_is_session_full () =
   check bool "no activity"
     (map ~session_mode:resume ~gate_continuation:true
        (overflow ~tool_effect_attempted:false ~response_emitted:false)
-     = Keeper_official_client_session_store.(Vendor_session_full No_activity_observed))
+     = Keeper_official_client_session_store.(Recovery (Vendor_session_full No_activity_observed)))
     true;
   check bool "after a tool effect"
     (map ~session_mode:resume ~gate_continuation:true
        (overflow ~tool_effect_attempted:true ~response_emitted:false)
-     = Keeper_official_client_session_store.(Vendor_session_full Activity_observed))
+     = Keeper_official_client_session_store.(Recovery (Vendor_session_full Activity_observed)))
     true;
   check bool "after a response"
     (map ~session_mode:resume ~gate_continuation:true
        (overflow ~tool_effect_attempted:false ~response_emitted:true)
-     = Keeper_official_client_session_store.(Vendor_session_full Activity_observed))
+     = Keeper_official_client_session_store.(Recovery (Vendor_session_full Activity_observed)))
     true;
   check bool "an ordinary resume keeps the input fence"
     (map ~session_mode:resume ~gate_continuation:false
        (overflow ~tool_effect_attempted:true ~response_emitted:false)
-     = Keeper_official_client_session_store.(Input_rejected Effect_fenced))
+     = Keeper_official_client_session_store.(Recovery (Input_rejected Effect_fenced)))
     true
 ;;
 
@@ -6817,17 +6905,12 @@ let run_claude_failover_lane_with_stream
        protocol = \"claude-code\"\n\
        command = %S\n\
        \n\
-       [models.claude]\n\
-       api-name = \"claude-fixture\"\n\
+       [runtime.services.claude-code.models.claude-fixture]\n\
        max-context = 200000\n\
-       tools-support = true\n\
        \n\
-       [claude_first.claude]\n\
-       \n\
-       [claude_second.claude]\n\
-       \n\
-       [runtime.lanes.claude_failover]\n\
-       candidates = [\"claude_first.claude\", \"claude_second.claude\"]\n\
+       [runtime.orders.claude_failover]\n\
+       steps = [{ service = \"claude-code\", model = \"claude-fixture\", \
+       accounts = [\"claude_first\", \"claude_second\"] }]\n\
        \n\
        [runtime]\n\
        default = \"claude_failover\"\n"
@@ -6913,7 +6996,7 @@ let test_streamed_text_to_live_consumer_fences_failover () =
                    [ "ALREADY_STREAMED_TO_USER" ] (List.rev !streamed);
                  check (list string)
                    "live stream consumer fences same-turn failover after Text_delta"
-                   [ "claude_first.claude" ]
+                   [ "claude_first.claude-fixture" ]
                    attempted_live;
                  (match outcome_live with
                   | Ok _ -> fail "fenced streamed turn unexpectedly rotated and succeeded"
@@ -6970,7 +7053,7 @@ let test_streamed_text_to_live_consumer_fences_failover () =
                    (List.mem "ALREADY_STREAMED_TO_USER" !bg_observed);
                  check (list string)
                    "autonomous observer still rotates on zero-tool Native_none transport drop"
-                   [ "claude_first.claude"; "claude_second.claude" ]
+                   [ "claude_first.claude-fixture"; "claude_second.claude-fixture" ]
                    attempted_bg;
                  match outcome_bg with
                  | Error err -> fail (Agent_core.Error.to_string err)
@@ -6999,13 +7082,13 @@ let test_cut_auth_probe_hands_the_turn_to_the_next_candidate () =
               in
               check (list string)
                 "cut auth probe rotates to the second candidate"
-                [ "claude_first.claude"; "claude_second.claude" ]
+                [ "claude_first.claude-fixture"; "claude_second.claude-fixture" ]
                 attempted;
               match outcome with
               | Error error -> fail (Agent_core.Error.to_string error)
               | Ok selected ->
                 check string "selected fallback candidate"
-                  "claude_second.claude" selected.selected_runtime_id;
+                  "claude_second.claude-fixture" selected.selected_runtime_id;
                 check string "fallback answer"
                   "MASC_CLAUDE_AUTH_FAILOVER_OK"
                   (keeper_response_text selected.run_result))))
@@ -7059,13 +7142,13 @@ let test_exit_before_turn_admission_rotates_to_next_candidate () =
               in
               check (list string)
                 "pre-admission exit rotates to second candidate"
-                [ "claude_first.claude"; "claude_second.claude" ]
+                [ "claude_first.claude-fixture"; "claude_second.claude-fixture" ]
                 attempted;
               match outcome with
               | Error error -> fail (Agent_core.Error.to_string error)
               | Ok selected ->
                 check string "selected fallback candidate"
-                  "claude_second.claude" selected.selected_runtime_id;
+                  "claude_second.claude-fixture" selected.selected_runtime_id;
                 check string "fallback answer"
                   "MASC_CLAUDE_FAILOVER_OK"
                   (keeper_response_text selected.run_result))));
@@ -7087,13 +7170,13 @@ let test_exit_before_turn_admission_rotates_to_next_candidate () =
               in
               check (list string)
                 "post-admission exit under none rotates to second candidate"
-                [ "claude_first.claude"; "claude_second.claude" ]
+                [ "claude_first.claude-fixture"; "claude_second.claude-fixture" ]
                 attempted;
               match outcome with
               | Error error -> fail (Agent_core.Error.to_string error)
               | Ok selected ->
                 check string "selected fallback candidate"
-                  "claude_second.claude" selected.selected_runtime_id;
+                  "claude_second.claude-fixture" selected.selected_runtime_id;
                 check string "fallback answer"
                   "MASC_CLAUDE_POST_ADMISSION_OK"
                   (keeper_response_text selected.run_result))))
@@ -7123,14 +7206,14 @@ let test_an_unhandled_runtime_exception_is_internal () =
       (Agent_core.Error.to_string core)
 ;;
 
-(* No recovery kind names a host exception. It takes the one whose disposition
-   is Ambiguous -- what the client did is unknown -- so the next claim starts
-   a fresh session rather than resuming one of unknown state. *)
+(* No failure names a host exception. What the client did is unknown, so the
+   next claim starts a fresh session rather than resuming one of unknown
+   state. *)
 let test_an_unhandled_runtime_exception_recovers_as_protocol_failed () =
-  let map = Keeper_claude_code_runtime.For_testing.recovery_failure_of_client_error in
-  check bool "the recovery kind"
+  let map = Keeper_claude_code_runtime.For_testing.session_failure_of_client_error in
+  check bool "the recorded failure"
     (map (Runtime_claude_code.Unhandled_exception "Failure(\"boom\")")
-    = Keeper_official_client_session_store.Protocol_failed)
+    = Keeper_official_client_session_store.(Recovery Protocol_failed))
     true
 ;;
 
@@ -7174,8 +7257,8 @@ let test_the_librarian_front_reaches_the_list () =
     Keeper_claude_code_runtime.For_testing.start_seed_projection ~input_source:(Masc.Keeper_request_source.Keeper_history { trace_id = "alpha" })
       ~capacity_bytes:Keeper_claude_code_runtime.For_testing.unbounded_capacity_bytes
       ~librarian_front
-      ~on_carried_front:(fun front ~transmitted_bytes ~sends_from ->
-        seen_front := Some (front, transmitted_bytes, sends_from))
+      ~on_carried_front:(fun front ~transmitted_bytes ~place ->
+        seen_front := Some (front, transmitted_bytes, place))
       ~turn_start:(Keeper_carried_front.Turn_boundary { end_atom = 0 })
       ~keeper_name:"alpha"
       ~runtime_id:"claude_code.claude-sonnet-5"
@@ -7188,9 +7271,10 @@ let test_the_librarian_front_reaches_the_list () =
        (encoded (List.filteri (fun i _ -> i >= 100) messages))
        (encoded carried));
   (match !seen_front with
-   | Some (Keeper_official_client_host.Covered { end_atom = 100 }, bytes, sends_from) ->
+   | Some (Keeper_official_client_host.Covered { end_atom = 100 }, bytes, place) ->
      check bool "the front is reported with the range's bytes" true (bytes > 0);
-     check int "the request sends from the message the writer read up to" 100 sends_from
+     check int "the request sends from the message the writer read up to" 100
+       place.Keeper_request_start.message
    | Some _ -> fail "the reported front is not the read end"
    | None -> fail "the composition reported no front");
   let state = "Fifty asks answered so far." in
@@ -7464,11 +7548,15 @@ let test_original_outbox_result_is_delivered_on_start_and_resume () =
     |> get |> Keeper_client_tool_outbox.receipt_ids |> List.length) in
   Fun.protect ~finally:(fun () -> cleanup_tree base_path) (fun () ->
     let system_path = Filename.concat base_path "outbox-start.txt"
+    and start_prompt_path = Filename.concat base_path "outbox-start.json"
+    and resume_system_path = Filename.concat base_path "outbox-resume.txt"
     and prompt_path = Filename.concat base_path "outbox-resume.json" in
     let transmissions = ref [] in
     let on_request_attribution ~runtime_id:_ ~tools:_ ~transmitted =
       transmissions := transmitted :: !transmissions in
-    with_fixture_sequence ~first_system_marker:system_path ~second_prompt_marker:prompt_path
+    with_fixture_sequence ~first_system_marker:system_path
+      ~second_system_marker:resume_system_path
+      ~first_prompt_marker:start_prompt_path ~second_prompt_marker:prompt_path
       [Emit (assistant ~turn_id:"outbox-start" "read original result");
        Emit (result ~turn_id:"outbox-start" "read original result")]
       [Emit (assistant ~turn_id:"outbox-resume" "read newer original result");
@@ -7478,9 +7566,14 @@ let test_original_outbox_result_is_delivered_on_start_and_resume () =
           | Ok result -> result | Error error -> fail (Agent_core.Error.to_string error) in
         retain "original-1" "ORIGINAL_RESULT_FOR_CLAUDE_START";
         let first = run "Use the original result" in
-        check bool "Claude Start receives original cross-runtime result" true
-          (String_util.contains_substring (In_channel.with_open_bin system_path In_channel.input_all)
-             "ORIGINAL_RESULT_FOR_CLAUDE_START");
+        let start_carries path =
+          String_util.contains_substring (In_channel.with_open_bin path In_channel.input_all)
+            "ORIGINAL_RESULT_FOR_CLAUDE_START" in
+        check bool "Claude Start receives original cross-runtime result in its prompt" true
+          (start_carries start_prompt_path);
+        (* Claude Code compacts the conversation, never the system prompt. *)
+        check bool "the Start's system prompt holds no retained result" false
+          (start_carries system_path);
         check int "completed Start acknowledges the original result" 0 (count ());
         retain "original-2" "ORIGINAL_RESULT_FOR_CLAUDE_RESUME";
         let second = run "Use the newer original result" in
@@ -7493,6 +7586,13 @@ let test_original_outbox_result_is_delivered_on_start_and_resume () =
         check bool "Claude Resume receives exact newer original result" true
           (String_util.contains_substring (In_channel.with_open_bin prompt_path In_channel.input_all)
              "ORIGINAL_RESULT_FOR_CLAUDE_RESUME");
+        (* The client reads this file again once it compacts the conversation. *)
+        let resume_system = In_channel.with_open_bin resume_system_path In_channel.input_all in
+        check bool "the Resume's system file counts the result that waited" true
+          (String_util.contains_substring resume_system
+             "when this system prompt was written: 1.");
+        check bool "the Resume's system file holds no retained result" false
+          (String_util.contains_substring resume_system "ORIGINAL_RESULT_FOR_CLAUDE_RESUME");
         check int "completed Resume acknowledges only its loaded result" 0 (count ())))
 ;;
 
@@ -7516,7 +7616,7 @@ let test_rejecting_keeper_accept_preserves_loaded_and_new_originals () =
        tool_name="Execute";arguments=Keeper_client_tool_outbox.Known (`String "no-effect-replay");
        response=`String "PREVIOUS_ORIGINAL_RESULT"} |> get);
     with_fixture_sequence
-      [Emit_and_read mcp_initialize; Emit mcp_initialized_notification;
+      [Emit_and_read mcp_initialize; Emit_and_read mcp_initialized_notification;
        Emit_and_read mcp_list; Emit_and_read mcp_call;
        Emit (assistant ~turn_id:"rejected-after-tool" "TOOL_EXECUTED");
        Emit (result ~turn_id:"rejected-after-tool" "TOOL_EXECUTED")]
@@ -7589,6 +7689,42 @@ module Retained_overflow = struct
   let read path = In_channel.with_open_bin path In_channel.input_all
 end
 
+(* A Start's prompt holds the bundle once, ahead of the history envelope, and
+   its system prompt holds none of it (RFC
+   retained-results-carrier-shrinks-to-an-address 5.6). *)
+let test_a_start_sends_retained_results_once_ahead_of_its_history () =
+  let module R = Retained_overflow in
+  let base_path = temp_workspace () in
+  Fun.protect ~finally:(fun () -> cleanup_tree base_path) (fun () ->
+    R.retain base_path;
+    let system_marker = Filename.concat base_path "carrier-history-system"
+    and prompt_marker = Filename.concat base_path "carrier-history-input" in
+    with_fixture ~system_marker ~prompt_marker
+      [Emit (assistant ~turn_id:"carrier-history" "CONTINUED");
+       Emit (result ~turn_id:"carrier-history" "CONTINUED")]
+      (fun cli_path ->
+        match run_keeper_turn ~initial_messages:[Agent_core.Types.user_msg "EARLIER_MESSAGE"]
+                ~base_path ~cli_path ~goal:"Continue from the retained results" () with
+        | Ok _ -> ()
+        | Error error -> fail (Agent_core.Error.to_string error));
+    let sent = content_of_wire_message (String.trim (R.read prompt_marker)) in
+    List.iter (fun index ->
+      check int ("the prompt holds receipt " ^ string_of_int index ^ " once") 2
+        (List.length (Astring.String.cuts ~sep:(R.label index) sent))) R.indices;
+    (match Astring.String.cut ~sep:"\n\n{\"schema\":\"masc.claude-code.initial-turn.v2\"" sent with
+     | None -> fail "the Start sent no history envelope after the retained results"
+     | Some (before, envelope) ->
+       check bool "every receipt is ahead of the history" true (R.carries_each before);
+       check bool "the history envelope holds no receipt" true (R.carries_none envelope);
+       check bool "the history envelope holds the earlier message" true
+         (String_util.contains_substring envelope "EARLIER_MESSAGE"));
+    let system = R.read system_marker in
+    check bool "the system prompt holds no receipt" true (R.carries_none system);
+    check bool "the system prompt counts the results that waited" true
+      (String_util.contains_substring system "when this system prompt was written: 6."
+       && String_util.contains_substring system "do not repeat a completed effect"))
+;;
+
 (* #49634: retained receipts outgrew the window and every request was refused.
    The first typed overflow switches the run's carrier to the address form and
    the run sends again at the same capacity; the Completed turn acknowledges
@@ -7600,9 +7736,9 @@ let test_retained_receipts_go_by_address_after_an_overflow () =
     R.retain base_path;
     let inline = R.inline base_path in
     let sha256 = Agent_core_sha256.(to_hex (digest_string inline)) in
-    let first_system_marker = Filename.concat base_path "carrier-first-system"
-    and second_system_marker = Filename.concat base_path "carrier-second-system" in
-    with_fixture_sequence ~first_system_marker ~second_system_marker
+    let first_prompt_marker = Filename.concat base_path "carrier-first-input"
+    and second_prompt_marker = Filename.concat base_path "carrier-second-input" in
+    with_fixture_sequence ~first_prompt_marker ~second_prompt_marker
       [Emit blocking_limit_diagnostic;Emit blocking_limit_result]
       [Emit (assistant ~turn_id:"carrier-recovered" "RECOVERED");
        Emit (result ~turn_id:"carrier-recovered" "RECOVERED")]
@@ -7610,10 +7746,10 @@ let test_retained_receipts_go_by_address_after_an_overflow () =
         match run_keeper_turn ~base_path ~cli_path ~goal:"Continue from the retained results" () with
         | Ok _ -> ()
         | Error error -> fail (Agent_core.Error.to_string error));
-    let first = R.read first_system_marker and second = R.read second_system_marker in
+    let first = R.read first_prompt_marker and second = R.read second_prompt_marker in
     check bool "the refused Start carried every receipt inline" true (R.carries_each first);
     check bool "the retry carries no receipt inline" true (R.carries_none second);
-    check bool "the retry's system context is strictly smaller" true
+    check bool "the retry's prompt is strictly smaller" true
       (String.length second < String.length first);
     check bool "the retry names the blob of the inline text" true
       (String_util.contains_substring second sha256);
@@ -7656,17 +7792,17 @@ let test_resume_overflow_restarts_with_the_address_form () =
 ;;
 
 (* The invocation after a refused Resume: a fresh session, not the refused
-   one, and its system context carries the address form. *)
+   one, and its prompt carries the address form. *)
 let test_resume_overflow_restart_is_a_fresh_start_by_address () =
   let module R = Retained_overflow in
   let base_path = temp_workspace () in
   Fun.protect ~finally:(fun () -> cleanup_tree base_path) (fun () ->
     let resumed_prompt = Filename.concat base_path "carrier-resume-input" in
-    let restarted_system = Filename.concat base_path "carrier-restart-system" in
+    let restarted_prompt = Filename.concat base_path "carrier-restart-input" in
     let restarted_argv = Filename.concat base_path "carrier-restart-argv" in
     let inline = ref "" in
     with_fixture_sequence ~second_prompt_marker:resumed_prompt
-      ~third_system_marker:restarted_system ~third_argv_marker:restarted_argv
+      ~third_prompt_marker:restarted_prompt ~third_argv_marker:restarted_argv
       ~later_lines:[[Emit (assistant ~turn_id:"carrier-restarted" "RESTARTED");
                      Emit (result ~turn_id:"carrier-restarted" "RESTARTED")]]
       [Emit (assistant ~turn_id:"before-receipts" "STARTED");
@@ -7680,7 +7816,7 @@ let test_resume_overflow_restart_is_a_fresh_start_by_address () =
         inline := R.inline base_path;
         turn "Resume with the retained receipts");
     let sha256 = Agent_core_sha256.(to_hex (digest_string !inline)) in
-    let restarted = R.read restarted_system and argv = R.read restarted_argv in
+    let restarted = R.read restarted_prompt and argv = R.read restarted_argv in
     check bool "the refused Resume carried every receipt inline" true
       (R.carries_each (R.read resumed_prompt));
     check bool "the restart opens a fresh session" true
@@ -7710,7 +7846,7 @@ let superseding_start_carries_the_address_form ~failure ~detail =
         R.get
           (Store.claim ~base_path ~keeper_name:R.keeper_name ~expected:None
              ~client_kind:Store.Claude_code ~owner_epoch:(Store.process_epoch ())
-             ~runtime_id:"claude.claude"
+             ~runtime_id:"claude.claude-fixture"
              ~tool_surface_sha256:Agent_core_sha256.(to_hex (digest_string "refused-surface"))
              ~updated_at:now)
       in
@@ -7723,15 +7859,15 @@ let superseding_start_carries_the_address_form ~failure ~detail =
     R.retain base_path;
     let inline = R.inline base_path in
     let sha256 = Agent_core_sha256.(to_hex (digest_string inline)) in
-    let system_marker = Filename.concat base_path "carrier-superseding-system" in
-    with_fixture ~system_marker
+    let prompt_marker = Filename.concat base_path "carrier-superseding-input" in
+    with_fixture ~prompt_marker
       [Emit (assistant ~turn_id:"carrier-superseded" "SUPERSEDED");
        Emit (result ~turn_id:"carrier-superseded" "SUPERSEDED")]
       (fun cli_path ->
         match run_keeper_turn ~base_path ~cli_path ~goal:"Continue after the refused session" () with
         | Ok _ -> ()
         | Error error -> fail (Agent_core.Error.to_string error));
-    let started = R.read system_marker in
+    let started = R.read prompt_marker in
     check bool "the superseding Start carries no receipt inline" true (R.carries_none started);
     check bool "the superseding Start names the blob of the inline text" true
       (String_util.contains_substring started sha256);
@@ -7770,8 +7906,8 @@ let test_address_form_names_the_offered_reader () =
   let base_path = temp_workspace () in
   Fun.protect ~finally:(fun () -> cleanup_tree base_path) (fun () ->
     R.retain base_path;
-    let second_system_marker = Filename.concat base_path "carrier-reader-system" in
-    with_fixture_sequence ~second_system_marker
+    let second_prompt_marker = Filename.concat base_path "carrier-reader-input" in
+    with_fixture_sequence ~second_prompt_marker
       [Emit blocking_limit_diagnostic;Emit blocking_limit_result]
       [Emit (assistant ~turn_id:"carrier-read" "READ");
        Emit (result ~turn_id:"carrier-read" "READ")]
@@ -7780,7 +7916,7 @@ let test_address_form_names_the_offered_reader () =
                 ~base_path ~cli_path ~goal:"Continue from the retained results" () with
         | Ok _ -> ()
         | Error error -> fail (Agent_core.Error.to_string error));
-    let second = R.read second_system_marker in
+    let second = R.read second_prompt_marker in
     check bool "the retry carries no receipt inline" true (R.carries_none second);
     check bool "the address form names the offered reader" true
       (String_util.contains_substring second
@@ -7939,7 +8075,7 @@ let test_p0_4_minimal_anchor_only_latched_across_memory_retry () =
     (fun () ->
        let module Store = Keeper_official_client_session_store in
        let keeper_name = "claude-pre-dispatch" in
-       let runtime_id = "claude.claude" in
+       let runtime_id = "claude.claude-fixture" in
        let now = Time_compat.now () in
        Masc_test_deps.declare_fixture_keeper ~base_path ~sandbox_profile:None keeper_name;
        let () =
@@ -8063,7 +8199,7 @@ let test_p1_3_official_client_size_refusal_records_refused_model_input () =
             match !refused with
             | [ obs ] ->
               check string "refused observation names official runtime"
-                "claude.claude" obs.Turn_record.runtime_profile;
+                "claude.claude-fixture" obs.Turn_record.runtime_profile;
               check bool "refused observation records Durable_shape" true
                 (obs.Turn_record.window.measurement = Turn_record.Durable_shape);
               check bool "refused observation records Model_error_not_retryable" true
@@ -8074,7 +8210,7 @@ let test_p1_3_official_client_size_refusal_records_refused_model_input () =
 ;;
 
 (* P0-7: A non-cancellation exception raised after Session_store.claim must
-   still run settle_failed_claim under Eio.Cancel.protect so session.json moves
+   still give the claim up under Eio.Cancel.protect so session.json moves
    to Recovery_required instead of sticking in Start/Active and permanently
    bricking the keeper on Claim_held_by_current_epoch. *)
 let test_p0_7_claude_post_claim_exception_settles_session () =
@@ -8083,7 +8219,7 @@ let test_p0_7_claude_post_claim_exception_settles_session () =
     ~finally:(fun () -> cleanup_tree base_path)
     (fun () ->
        let keeper_name = "claude-pre-dispatch" in
-       let runtime_id = "claude.claude" in
+       let runtime_id = "claude.claude-fixture" in
        let raised = ref false in
        with_fixture
          [ Emit (assistant ~turn_id:"turn-post-claim" "RECOVERED_AFTER_EXN")
@@ -8152,7 +8288,7 @@ let test_p0_4_minimal_anchor_only_commits_anchor_despite_librarian_front () =
     (fun () ->
        let module Store = Keeper_official_client_session_store in
        let keeper_name = "claude-pre-dispatch" in
-       let runtime_id = "claude.claude" in
+       let runtime_id = "claude.claude-fixture" in
        let now = Time_compat.now () in
        Masc_test_deps.declare_fixture_keeper ~base_path ~sandbox_profile:None keeper_name;
        let () =
@@ -8315,6 +8451,8 @@ let () =
            test_original_outbox_result_is_delivered_on_start_and_resume;
          test_case "real Keeper acceptance rejection preserves loaded and new originals" `Quick
            test_rejecting_keeper_accept_preserves_loaded_and_new_originals;
+         test_case "a Start sends retained results once ahead of its history" `Quick
+           test_a_start_sends_retained_results_once_ahead_of_its_history;
          test_case "retained receipts go by address after an overflow" `Quick
            test_retained_receipts_go_by_address_after_an_overflow;
          test_case "a Resume overflow restarts with the address form" `Quick
@@ -8464,6 +8602,8 @@ let () =
             (test_dated_quota_refusal_rests_the_keeper 3600)
         ; test_case "a weekly CLI reset survives the retry hint cap" `Quick
             (test_dated_quota_refusal_rests_the_keeper 604800)
+        ; test_case "a first cycle starts a clean writer record" `Quick
+            test_a_first_cycle_starts_a_clean_writer_record
         ; test_case "an unrepresentable reset leaves the quota undated" `Quick
             test_unrepresentable_reset_is_undated
         ; test_case "a 429 after an allowed event is a turn failure" `Quick

@@ -86,8 +86,8 @@ val start : writer:Execution_lane_writer.t -> agent_name:string -> (t, error) re
 val scope_locator : t -> scope_locator
 val bind_input : scope_locator -> index:int -> Types.message -> scope_locator
 val verify_input :
-  scope_locator -> messages:Types.message list -> supplied:Types.content_block list option ->
-  (unit, Error.t) result
+  scope_locator -> first_message:int -> messages:Types.message list ->
+  supplied:Types.content_block list option -> (unit, Error.t) result
 
 val scope_locator_run_id : scope_locator -> Execution_event.Run_id.t
 val scope_locator_to_yojson : scope_locator -> Yojson.Safe.t

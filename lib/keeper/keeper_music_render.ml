@@ -36,9 +36,9 @@ let executable_name = "masc-alphatex"
 (* A score of a few hundred bars is a few KiB of alphaTex. *)
 let source_max_bytes = 64 * 1024
 
-(* Two bars rendered to all three files in about 2 s on the development
-   host. The bound stops a wedged Node process from holding the turn; it is
-   not a budget on long scores. *)
+(* The largest WAV holds about two minutes of sound, and most scores take a few
+   seconds. The bound stops a wedged process from holding the turn; a dozen
+   dense parts can reach it too while the host is busy. *)
 let render_timeout_sec = 120.0
 
 (* sysexits EX_DATAERR: masc-alphatex exits with it when the alphaTex does
@@ -48,6 +48,10 @@ let exit_source_unreadable = 65
 (* sysexits EX_CANTCREAT: masc-alphatex exits with it when --audio-max-bytes
    stops a WAV before it passes the limit; the partial file is already gone. *)
 let exit_audio_too_large = 73
+
+(* sysexits EX_UNAVAILABLE: masc-alphatex exits with it when the host cannot
+   play the --soundfont it was given: no fluidsynth, or no such SoundFont. *)
+let exit_soundfont_unplayable = 69
 
 (* The largest WAV the store could keep: one attachment, and no more than the
    Keeper's whole temporary budget. *)
@@ -107,10 +111,19 @@ let request_of_args = function
   | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
     Error "keeper_music_render arguments must be a JSON object"
 
+(* What played the WAV, and the notes its SoundFont has no sample for, which
+   are silent in it, in masc-alphatex's words. *)
+type player =
+  { engine : string
+  ; soundfont : string
+  ; unplayed : string list
+  }
+
 type summary =
   { title : string option
   ; tracks : int
   ; bars : int
+  ; player : player option  (** [Some] when the request asked for audio. *)
   }
 
 (* Which step failed decides what the Keeper is told and whether anything
@@ -120,11 +133,37 @@ type render_error =
   | Source_unreadable of string
   | Render_failed of string
   | Too_large of string
+  | Soundfont_unplayable of string
   | Store_failed of string
 
-(* masc-alphatex prints one JSON line: {"engine","version","title","tracks","bars"}.
-   A score without \title prints an empty title. *)
-let summary_of_stdout stdout =
+let unplayed_of_json = function
+  | None -> Some []
+  | Some (`List notes) ->
+    List.fold_right
+      (fun note named ->
+         match note, named with
+         | `String note, Some named -> Some (note :: named)
+         | _ -> None)
+      notes (Some [])
+  | Some (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `Assoc _) -> None
+
+let player_of_json = function
+  | `Assoc fields ->
+    (match
+       ( List.assoc_opt "engine" fields
+       , List.assoc_opt "soundfont" fields
+       , unplayed_of_json (List.assoc_opt "unplayed" fields) )
+     with
+     | Some (`String engine), Some (`String soundfont), Some unplayed ->
+       Some { engine; soundfont; unplayed }
+     | _ -> None)
+  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> None
+
+(* masc-alphatex prints one JSON line: {"engine","version","title","tracks","bars"},
+   and {"audio":{"engine","soundfont"}} in it when it wrote a WAV, with
+   "unplayed" there when notes are silent. A score without \title prints an
+   empty title. *)
+let summary_of_stdout ~audio stdout =
   let unexpected detail =
     Error
       (Render_failed
@@ -140,7 +179,13 @@ let summary_of_stdout stdout =
          | Some (`String title) when String.trim title <> "" -> Some title
          | Some _ | None -> None
        in
-       Ok { title; tracks; bars }
+       (match audio, Option.bind (List.assoc_opt "audio" fields) player_of_json with
+        | false, _ -> Ok { title; tracks; bars; player = None }
+        | true, Some player -> Ok { title; tracks; bars; player = Some player }
+        | true, None ->
+          unexpected
+            "it does not say what played the WAV; an operator updates it with \
+             scripts/install-alphatex.sh")
      | _ -> unexpected "no integer tracks and bars")
   | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
     unexpected "not an object"
@@ -150,21 +195,26 @@ let bounded_stderr stderr =
   if String.length text <= stderr_max_bytes then text
   else String.sub text 0 stderr_max_bytes ^ " ..."
 
-let render ~executable ~dir request =
+let render ~executable ~soundfont ~dir request =
+  let audio = List.mem Audio request.outputs in
   let source_path = Filename.concat dir "score.atex" in
   match Fs_compat.save_file source_path request.source with
   | exception Sys_error detail -> Error (Render_failed ("score write failed: " ^ detail))
   | () ->
     (* WAV grows with the music, so its limit goes to masc-alphatex, which
-       stops writing at it. A WAV alone must fit one attachment and the
+       takes the PNG and MIDI of the same call off it and stops writing the
+       WAV there. The WAV must fit one attachment, and the files together the
        Keeper's temporary budget, so the limit is the smaller of the two; the
-       store would refuse a larger file anyway. Whether it also fits beside
-       the PNG and MIDI of the same call is checked after rendering. The
-       option goes only with audio, so a score or MIDI render does not depend
-       on a masc-alphatex that knows it. *)
-    let audio_limit =
-      if List.mem Audio request.outputs then
+       store would refuse more anyway. The option goes only with audio, so a
+       score or MIDI render does not depend on a masc-alphatex that knows it.
+       Nor does it depend on the host's SoundFont, which goes only with audio
+       too. *)
+    let audio_options =
+      if audio then
         [ "--audio-max-bytes"; string_of_int (audio_max_bytes ()) ]
+        @ (match soundfont with
+           | Some path -> [ "--soundfont"; path ]
+           | None -> [])
       else []
     in
     let argv =
@@ -173,12 +223,12 @@ let render ~executable ~dir request =
       :: List.concat_map
            (fun output -> [ export_flag output; Filename.concat dir (file_name output) ])
            request.outputs
-      @ audio_limit
+      @ audio_options
     in
-    (* Every path in [argv] is absolute, so the process needs no working
-       directory of its own. Process_eio opens a [~cwd] beneath its
-       configured root only, and the scratch directory is under the system
-       temp directory, outside it. *)
+    (* The files in [argv] are all under [dir], by absolute paths, so the
+       process needs no working directory of its own. Process_eio opens a
+       [~cwd] beneath its configured root only, and the scratch directory is
+       under the system temp directory, outside it. *)
     (match
        Process_eio.run_argv_with_status_split_or_refusal ~timeout_sec:render_timeout_sec
          ~env:(Env_keeper_scrub.filter_environment (Unix.environment ()))
@@ -191,11 +241,13 @@ let render ~executable ~dir request =
                (Process_eio.spawn_refusal_to_string refusal)))
      | Ok (status, stdout, stderr) ->
        (match Process_eio.exit_reason_of_status status with
-        | Process_eio.Completed 0 -> summary_of_stdout stdout
+        | Process_eio.Completed 0 -> summary_of_stdout ~audio stdout
         | Process_eio.Completed code when code = exit_source_unreadable ->
           Error (Source_unreadable (bounded_stderr stderr))
         | Process_eio.Completed code when code = exit_audio_too_large ->
           Error (Too_large (bounded_stderr stderr))
+        | Process_eio.Completed code when code = exit_soundfont_unplayable ->
+          Error (Soundfont_unplayable (bounded_stderr stderr))
         | Process_eio.Completed code ->
           Error
             (Render_failed
@@ -204,8 +256,9 @@ let render ~executable ~dir request =
         | Process_eio.Timed_out ->
           Error
             (Render_failed
-               (Printf.sprintf "%s did not finish within %.0f s" executable_name
-                  render_timeout_sec))
+               (Printf.sprintf "%s did not finish within %.0f s; shorten the score%s"
+                  executable_name render_timeout_sec
+                  (if audio then " or leave audio out" else "")))
         | Process_eio.Signaled signal ->
           Error (Render_failed (Printf.sprintf "%s was killed by signal %d" executable_name signal))
         | Process_eio.Stopped signal ->
@@ -309,10 +362,22 @@ let store_outputs ~base_path ~keeper_name ~dir outputs =
 
 let result_json summary stored =
   `Assoc
-    [ ("title", match summary.title with Some title -> `String title | None -> `Null)
-    ; ("tracks", `Int summary.tracks)
-    ; ("bars", `Int summary.bars)
-    ; ( "files"
+    ([ ("title", match summary.title with Some title -> `String title | None -> `Null)
+     ; ("tracks", `Int summary.tracks)
+     ; ("bars", `Int summary.bars)
+     ]
+     @ (match summary.player with
+        | Some { engine; soundfont; unplayed } ->
+          let silent =
+            match unplayed with
+            | [] -> []
+            | _ :: _ -> [ ("unplayed", `List (List.map (fun note -> `String note) unplayed)) ]
+          in
+          [ ( "audio"
+            , `Assoc ([ ("engine", `String engine); ("soundfont", `String soundfont) ] @ silent) )
+          ]
+        | None -> [])
+     @ [ ( "files"
       , `List
           (List.map
              (fun (output, (meta : Attachment_store.meta)) ->
@@ -324,7 +389,7 @@ let result_json summary stored =
                   ; ("bytes", `Int meta.bytes)
                   ])
              stored) )
-    ]
+     ])
 
 let error_output message = Yojson.Safe.to_string (`Assoc [ ("error", `String message) ])
 
@@ -336,7 +401,7 @@ let remove_scratch dir =
     Log.Keeper.warn "music render scratch %s was not removed: %s: %s" dir call
       (Unix.error_message error)
 
-let run ~executable ~base_path ~keeper_name request =
+let run ~executable ~soundfont ~base_path ~keeper_name request =
   let outcome =
     (* The release hook runs under Eio.Cancel.protect, so the directory goes
        when the turn is cancelled during the render too. It is made inside
@@ -347,7 +412,7 @@ let run ~executable ~base_path ~keeper_name request =
       | dir ->
         Eio.Switch.on_release sw (fun () -> remove_scratch dir);
         let open Result.Syntax in
-        let* summary = render ~executable ~dir request in
+        let* summary = render ~executable ~soundfont ~dir request in
         let* sized = file_sizes ~dir request.outputs in
         let* () = within_store_limits sized in
         store_outputs ~base_path ~keeper_name ~dir request.outputs
@@ -368,10 +433,29 @@ let run ~executable ~base_path ~keeper_name request =
   | Error (Too_large detail) ->
     Keeper_tool_execution.failure ~class_:Tool_result.Policy_rejection
       ~effect_disposition:Tool_result.Proven_pre_effect (error_output detail)
+  | Error (Soundfont_unplayable detail) ->
+    Keeper_tool_execution.failure ~class_:Tool_result.Dependency_unavailable
+      ~effect_disposition:Tool_result.Proven_pre_effect
+      (error_output
+         (Printf.sprintf
+            "this host cannot play the SoundFont set as [tui] midi_soundfont; an \
+             operator fixes it, and score and midi render without it: %s"
+            detail))
   | Error (Store_failed detail) ->
     (* Files stored before the failure stay as ephemeral attachments that
        nothing names; the store evicts them like any other. *)
     Keeper_tool_execution.failure ~class_:Tool_result.Runtime_failure (error_output detail)
+
+(* [tui] midi_soundfont of the workspace's runtime.toml. A blank one is not
+   set, and ["~/"] is the server's home. *)
+let configured_soundfont ~base_path =
+  let settings =
+    Tui_preference.read_settings
+      ~path:(Config_dir_resolver.runtime_toml_path_for_base_path ~base_path)
+  in
+  Env_config_core.trim_opt settings.midi_soundfont
+  |> Option.map
+       (Env_config_core.expand_home_prefix_under ~home:(Env_config_core.home_dir_opt ()))
 
 let handle ~base_path ~keeper_name ~args =
   match request_of_args args with
@@ -388,7 +472,9 @@ let handle ~base_path ~keeper_name ~args =
                "%s is not on the server's PATH; an operator installs it with \
                 scripts/install-alphatex.sh"
                executable_name))
-     | Some executable -> run ~executable ~base_path ~keeper_name request)
+     | Some executable ->
+       run ~executable ~soundfont:(configured_soundfont ~base_path) ~base_path ~keeper_name
+         request)
 
 module For_testing = struct
   let run = run

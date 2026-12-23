@@ -1,8 +1,9 @@
 module Input = Server_observation_input
 
 (* [Patchbay_runtime.keeper_status] reads the Keeper's registry entry, its
-   shutdown fence and its event queue. A turn's start and finish change the
-   entry's turn observation and send only [Composite]
+   shutdown fence and its event queue, and [Patchbay_runtime.cable_turns] the
+   entry's turn observation. A turn's start and finish change that observation
+   and send only [Composite]
    ([Keeper_registry_setup.mark_turn_started], [Keeper_registry.mark_turn_finished]). *)
 let can_move_a_lamp : Input.t -> bool = function
   | Input.Keeper
@@ -30,7 +31,7 @@ let can_move_a_lamp : Input.t -> bool = function
   | Board_attention _ | Execution_invalidated | Agent_core _
   | Telemetry_sample | Transport_state | Telemetry_gap _ | Keeper_tool_call _
   | Keeper_approval_audit _ | Workspace_agent_signal _
-  | Workspace_messages _ | Operator_judgment _ ->
+  | Workspace_messages _ ->
       false
 
 (* A registry entry's flags carry the canonical base path the entry was
@@ -73,7 +74,20 @@ let equal_roster (a : Patchbay_engine.group_roster)
   && List.equal equal_member a.Patchbay_engine.members
        b.Patchbay_engine.members
 
-let equal_lamps = List.equal equal_roster
+type lamps = {
+  rosters : Patchbay_engine.group_roster list;
+  cable_turns : (string * Patchbay_runtime.cable_turn) list;
+}
+
+let equal_cable_turn (name_a, (a : Patchbay_runtime.cable_turn))
+    (name_b, (b : Patchbay_runtime.cable_turn)) =
+  String.equal name_a name_b
+  && Float.equal a.turn_started_at b.turn_started_at
+  && List.equal String.equal a.event_ids b.event_ids
+
+let equal_lamps a b =
+  List.equal equal_roster a.rosters b.rosters
+  && List.equal equal_cable_turn a.cable_turns b.cable_turns
 
 let watch ~sw ~clock ~changes ~read ~announce =
   let last = Last_announced.create ~equal:equal_lamps () in
@@ -110,7 +124,10 @@ let install ~state ~sw ~clock =
             (Config_dir_resolver.resolve_for_base_path ~base_path).config_root
               .path
           in
-          Patchbay_runtime.load_rosters ~base_path ~config_root)
+          {
+            rosters = Patchbay_runtime.load_rosters ~base_path ~config_root;
+            cable_turns = Patchbay_runtime.cable_turns ~base_path;
+          })
         ~announce:(fun () ->
           if is_current () then
             Workspace_dataset_event.try_announce Workspace_dataset_event.Patchbay

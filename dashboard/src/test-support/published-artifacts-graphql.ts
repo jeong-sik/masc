@@ -3,30 +3,19 @@
  * `PublishedArtifactDetailQuery`, and `MarkdownEmbedRuntimeArtifactsQuery`
  * responses from existing REST-shaped published-artifact fixtures.
  */
+import { parseGraphqlRequest } from './graphql-request'
 
 export function isPublishedArtifactsListGqlUrl(url: string): boolean {
-  return url.includes('/graphql')
-    && (url.includes('PublishedArtifactsListQuery')
-      || url.includes('MarkdownEmbedRuntimeArtifactsQuery'))
+  const op = parseGraphqlRequest(url)?.op
+  return op === 'PublishedArtifactsListQuery' || op === 'MarkdownEmbedRuntimeArtifactsQuery'
 }
 
 export function isPublishedArtifactDetailGqlUrl(url: string): boolean {
-  return url.includes('/graphql') && url.includes('PublishedArtifactDetailQuery')
+  return parseGraphqlRequest(url)?.op === 'PublishedArtifactDetailQuery'
 }
 
 export function parseGqlVariables(url: string): Record<string, unknown> {
-  const qIdx = url.indexOf('?')
-  if (qIdx < 0) return {}
-  const raw = new URLSearchParams(url.slice(qIdx + 1)).get('variables')
-  if (!raw) return {}
-  try {
-    const parsed: unknown = JSON.parse(raw)
-    return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)
-      ? (parsed as Record<string, unknown>)
-      : {}
-  } catch {
-    return {}
-  }
+  return parseGraphqlRequest(url)?.vars ?? {}
 }
 
 function asRecord(v: unknown): Record<string, unknown> {
@@ -72,6 +61,7 @@ export function toGqlPublishedArtifact(raw: unknown, latest: unknown = raw): Rec
   const r = asRecord(raw)
   const artifactId = String(r.artifactId ?? r.id ?? '')
   return {
+    id: btoa(`PublishedArtifact:${artifactId}`),
     artifactId,
     url: String(r.url ?? `/dashboard/#/knowledge/artifacts/${artifactId}`),
     latestRevision: toGqlPublishedArtifactRevision(latest),

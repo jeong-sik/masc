@@ -89,6 +89,9 @@ type head = private
 val turns_per_segment : int
 val message_count : history -> int
 
+(** The messages of the closed turns: all but the open turn's. *)
+val closed_message_count : history -> int
+
 (** The objects [head] names itself: the header objects, the last segment,
     the turns' bundles, then the open messages. A segment names the rest
     ({!segment_objects}). *)
@@ -144,6 +147,9 @@ type tail_base =
   ; base_chain : chain
   }
 
+(** Where a whole history starts: no message before it and {!chain_start}. *)
+val whole : tail_base
+
 (** What a load or a save knows about the head it read or wrote: that head's
     content digest, the chain over its messages, its base, and, one per
     position from the base on, the messages the caller holds for it.
@@ -161,6 +167,9 @@ type proof
 (** The number of messages the proven head holds, those before the base
     included. *)
 val proof_message_count : proof -> int
+
+(** How many of them end in a closed turn; the rest are the open turn's. *)
+val proof_closed_message_count : proof -> int
 
 (** The messages before the proof's first: none and {!chain_start} for a
     proof of a whole history. The checkpoints a proof is used with begin
@@ -240,6 +249,12 @@ val digest_onto_error_to_string : digest_onto_error -> string
     identity ([==]), as {!content_digest_onto} requires. A tail's proof that
     holds no message covers no checkpoint. *)
 val covers : proof -> Checkpoint_types.t -> bool
+
+(** [checkpoint]'s messages after the last one [proof] holds, and the base
+    they follow: every message of the proven head, with the chain over them
+    as stored. [None] when [proof] does not cover [checkpoint] ({!covers}).
+    Nothing is encoded. *)
+val messages_after : proof -> Checkpoint_types.t -> (tail_base * Types.message list) option
 
 (** [content_digest_onto proof checkpoint] is the content digest of a head
     with [checkpoint]'s header whose messages are the proven head's before

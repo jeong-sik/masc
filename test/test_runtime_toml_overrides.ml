@@ -229,7 +229,7 @@ let test_unrelated_runtime_namespaces_are_not_claimed () =
   let report =
     Keeper_runtime_config.validate_doc
       (parse_or_fail
-         "[runtime]\ndefault = \"provider.model\"\n[models.sample]\napi-name = \"sample\"\n")
+         "[runtime]\ndefault = \"main\"\n[providers.sample]\nprotocol = \"claude-code\"\n")
   in
   check bool "other loader namespaces remain valid" true
     (Keeper_runtime_config.validation_report_is_valid report);
@@ -259,6 +259,22 @@ let test_the_memory_os_judge_is_left_to_its_script () =
     check bool "the misspelt key rejects" true
       (issue.severity = Keeper_runtime_config.Error)
   | issues -> failf "expected one issue, got %d" (List.length issues)
+
+let test_slack_ping_accepts_connector_and_retired_keys () =
+  let report =
+    Keeper_runtime_config.validate_doc
+      (parse_or_fail
+         {|[slack]
+enabled = false
+trigger_policy = "mention_or_thread"
+poll_enabled = true
+poll_interval_sec = 5.0
+ping_interval_sec = 30.0
+|})
+  in
+  check bool "Slack settings are accepted" true
+    (Keeper_runtime_config.validation_report_is_valid report);
+  check int "no Keeper issues" 0 (List.length report.issues)
 
 (* The file with both keys loads, and the Keeper reads its threshold from it. *)
 let test_a_file_with_the_judge_loads_the_facts_threshold () =
@@ -1655,6 +1671,8 @@ let () =
             test_runtime_provider_binding_under_keeper_namespace_is_not_claimed
         ; test_case "the memory_os judge is left to its script" `Quick
             test_the_memory_os_judge_is_left_to_its_script
+        ; test_case "Slack ping accepts connector and retired keys" `Quick
+            test_slack_ping_accepts_connector_and_retired_keys
         ; test_case "a file with the judge loads the facts threshold" `Quick
             test_a_file_with_the_judge_loads_the_facts_threshold
         ; test_case "boot enforces supervisor and rotation bounds" `Quick test_supervisor_and_rotation_bounds_reach_boot

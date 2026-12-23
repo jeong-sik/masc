@@ -15,6 +15,7 @@ export type WorkspaceId =
   | 'keepers'
   | 'knowledge'
   | 'observability'
+  | 'models'
   | 'settings'
   | 'account'
 

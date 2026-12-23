@@ -198,6 +198,7 @@ let test_seeds_rejects_templates_read_in_place () =
     [ Common.patch_templates_dirname ^ "/notes.toml"
     ; Common.slack_templates_dirname
     ; Common.slack_templates_dirname ^ "/data_table.toml"
+    ; Common.model_services_file
     ]
 
 let test_seeds_rejects_keeper_manifests () =

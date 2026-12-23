@@ -354,7 +354,7 @@ let rec carried_start_front_to_string = function
 ;;
 
 type carried_front_observer =
-  carried_start_front -> transmitted_bytes:int -> sends_from:int -> unit
+  carried_start_front -> transmitted_bytes:int -> place:Keeper_request_start.place -> unit
 
 let warn_if_sent_on_unknown_start ~keeper_name = function
   | Turn_start_unknown { reason }
@@ -1016,7 +1016,6 @@ let start_range_projection ~input_source ?argument_projection
     ~reserved_bytes ?on_model_input_window_observation ?carried_front_seed
     ?librarian_front ?on_carried_front ~turn_start ~first_message ~base_path ~keeper_name
     ~runtime_id ~finish messages =
-  let messages = Runtime_model_input_tail_window.for_compaction_replay messages in
   match input_source with
   | Keeper_request_source.Sessionless _ -> finish messages
   | Keeper_request_source.Keeper_history _ ->
@@ -1043,9 +1042,7 @@ let start_range_projection ~input_source ?argument_projection
     Option.iter
       (fun observe ->
          Option.iter observe
-           (Runtime_model_input_tail_window.observe
-              ~witness_at:(Runtime_model_input_tail_window.opening_witness source_openings)
-              ~history_atom_count projection))
+           (Runtime_model_input_tail_window.observe source_openings projection))
       on_model_input_window_observation
   in
   let carried_front_seed = read_seed_once carried_front_seed in
@@ -1124,8 +1121,8 @@ let start_range_projection ~input_source ?argument_projection
            (List.fold_left
               (fun total message -> total + measure_message_bytes message)
               0 selected.selected_messages)
-         ~sends_from:
-           (Runtime_model_input_tail_window.sends_from source_openings
+         ~place:
+           (Keeper_request_start.place source_openings
               ~first_atom:
                 selected.selected_projection.Runtime_model_input_tail_window.dropped_atoms))
     on_carried_front;
@@ -1724,7 +1721,6 @@ let masc_observation_sentence masc =
      | Keeper_internal_error.Internal_contract_rejected _
      | Keeper_internal_error.Incomplete_tool_transcript _
      | Keeper_internal_error.Terminal_effect_failed _
-     | Keeper_internal_error.Official_client_recovery_required _
      | Keeper_internal_error.Provider_attempt_effect_fenced _
      | Keeper_internal_error.Tool_correction_lost _
      | Keeper_internal_error.Receipt_persistence_failed _
@@ -2425,13 +2421,16 @@ let dynamic_tools ~result_scope ?base_path ~continuation_channel ~arrived_stimul
    whose outcome is the deterministic validation failure. A missing
    checkpoint means no replay exists to correct — skipped, not an
    error. Rejects are recorded newest-first; the append restores call
-   order. *)
+   order. The round-trips go after the last stored message, so the last
+   closed turn and what is open after it are read, or from as far back as
+   that part parses by itself. A call that history left without a result is
+   closed first: no message can follow it. *)
 let persist_pre_tool_rejects ~keeper_name ~session_dir ~session_id rejects =
   match rejects with
   | [] -> Ok 0
   | rejects ->
     (match
-       Keeper_checkpoint_store.load_agent_core_for_save ~keeper_name ~session_dir ~session_id
+       Keeper_turn_history.load ~keeper_name ~session_dir ~session_id ~from:Int.max_int
      with
      | Error Keeper_checkpoint_store.Not_found -> Ok 0
      | Error
@@ -2444,21 +2443,9 @@ let persist_pre_tool_rejects ~keeper_name ~session_dir ~session_id rejects =
           | Keeper_checkpoint_store.Agent_core_error _
           | Keeper_checkpoint_store.Objects_invalid _ ) as error) ->
        Error
-         (Printf.sprintf
-            "reject round-trip persistence could not load the checkpoint: %s"
-            (match error with
-             | Keeper_checkpoint_store.Not_found -> "not found"
-             | Keeper_checkpoint_store.Superseded_version { expected; got } ->
-               Printf.sprintf "version %d superseded by %d" got expected
-             | (Keeper_checkpoint_store.Newer_version _ | Keeper_checkpoint_store.Objects_invalid _)
-               as error ->
-               Keeper_checkpoint_store.checkpoint_load_error_to_string error
-             | Keeper_checkpoint_store.Store_error detail
-             | Keeper_checkpoint_store.Parse_error detail
-             | Keeper_checkpoint_store.Io_error detail
-             | Keeper_checkpoint_store.Read_failed { detail; _ }
-             | Keeper_checkpoint_store.Agent_core_error detail -> detail))
-     | Ok checkpoint ->
+         ("reject round-trip persistence could not load the checkpoint: "
+          ^ Keeper_checkpoint_store.checkpoint_load_error_to_string error)
+     | Ok history ->
        let roundtrip { call_id; tool_name; input; detail } =
          [ { origin = Llm_provider.Types.Conversation;  Agent_core.Types.role = Agent_core.Types.Assistant
            ; content =
@@ -2488,18 +2475,20 @@ let persist_pre_tool_rejects ~keeper_name ~session_dir ~session_id rejects =
          ]
        in
        let appended = List.concat_map roundtrip (List.rev rejects) in
-       let checkpoint =
-         { checkpoint with
-           Agent_core.Checkpoint.messages = checkpoint.messages @ appended
-         }
+       let stored = Keeper_turn_history.checkpoint history in
+       let* closed =
+         Keeper_transcript_unit.close_open_tail stored.Agent_core.Checkpoint.messages
+         |> Result.map_error (fun error ->
+           "reject round-trip persistence could not close the stored history: "
+           ^ Keeper_transcript_unit.show_structural_error error)
        in
-       (match
-          Keeper_checkpoint_store.save_agent_core_for_keeper ~keeper_name ~session_dir
-            ~history_retained:
-              (Runtime_params.get Runtime_settings.keeper_checkpoint_history_retained)
-            ~boundary:Agent_core.Checkpoint_objects.Turn_continues
-            checkpoint
-        with
-        | Ok _ -> Ok (List.length rejects)
-        | Error detail -> Error detail))
+       let+ (_ : Keeper_checkpoint_store.save_agent_core_outcome) =
+         Keeper_turn_history.save ~keeper_name ~session_dir
+           ~history_retained:
+             (Runtime_params.get Runtime_settings.keeper_checkpoint_history_retained)
+           ~boundary:Agent_core.Checkpoint_objects.Turn_continues
+           (Keeper_turn_history.with_checkpoint history
+              { stored with messages = closed.Keeper_transcript_unit.messages @ appended })
+       in
+       List.length rejects)
 ;;

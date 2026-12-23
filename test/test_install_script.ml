@@ -24,213 +24,6 @@ let write_file path content =
       output_string oc content)
 ;;
 
-let write_runtime_catalog
-    ?(default = "ollama_cloud.deepseek-v4-flash")
-    ?(deepseek_display_name = "DeepSeek API")
-    base_path
-  =
-  let config_dir = Filename.concat base_path ".masc/config" in
-  let runtime_file = Filename.concat config_dir "runtime.toml" in
-  ignore (Sys.command ("mkdir -p " ^ Filename.quote config_dir));
-  write_file
-    runtime_file
-    (Printf.sprintf
-       {|
-[runtime]
-default = "%s"
-
-[providers.ollama_cloud]
-display-name = "Ollama Cloud"
-protocol = "openai-compatible-http"
-endpoint = "https://ollama.com/v1"
-
-[providers.ollama_cloud.healthcheck]
-path = "/models"
-
-[providers.ollama_cloud.credentials]
-type = "env"
-key = "OLLAMA_CLOUD_API_KEY"
-
-[providers.deepseek]
-display-name = "%s"
-protocol = "openai-compatible-http"
-endpoint = "https://api.deepseek.com"
-
-[providers.deepseek.healthcheck]
-path = "/models"
-
-[providers.deepseek.credentials]
-type = "env"
-key = "DEEPSEEK_API_KEY"
-
-[providers.ollama]
-display-name = "Local Ollama"
-protocol = "ollama-http"
-endpoint = "http://localhost:11434"
-
-[providers.ollama.healthcheck]
-path = "/api/tags"
-
-[models.deepseek-v4-flash]
-reasoning-uncontrolled = true
-api-name = "deepseek-v4-flash"
-max-context = 1048576
-tools-support = true
-thinking-support = true
-streaming = true
-
-[models.gemma4-26b-a4b-qat]
-api-name = "gemma4-26b-a4b-qat"
-max-context = 262144
-tools-support = true
-thinking-support = true
-streaming = true
-
-[ollama_cloud.deepseek-v4-flash]
-wizard-default = true
-
-[deepseek.deepseek-v4-flash]
-wizard-default = true
-
-[ollama.gemma4-26b-a4b-qat]
-wizard-default = true
-|}
-       default
-       deepseek_display_name);
-  runtime_file
-;;
-
-(* A config whose default is a subscription runtime (CLI transport, no endpoint,
-   no API key). It sits beside an HTTP provider so the catalog is not
-   subscription-only, matching how real deployments mix the two. *)
-let write_runtime_catalog_with_subscription base_path =
-  let config_dir = Filename.concat base_path ".masc/config" in
-  let runtime_file = Filename.concat config_dir "runtime.toml" in
-  ignore (Sys.command ("mkdir -p " ^ Filename.quote config_dir));
-  write_file
-    runtime_file
-    {|
-[runtime]
-default = "claude_code.claude-sonnet-5"
-
-[providers.ollama]
-display-name = "Local Ollama"
-protocol = "ollama-http"
-endpoint = "http://localhost:11434"
-
-[providers.ollama.healthcheck]
-path = "/api/tags"
-
-[providers.claude_code]
-display-name = "Claude Code Max Subscription"
-protocol = "claude-code"
-command = "claude-test-cli"
-
-[models.claude-sonnet-5]
-api-name = "claude-sonnet-5"
-max-context = 200000
-tools-support = true
-thinking-support = true
-streaming = true
-
-[models.gemma4-26b-a4b-qat]
-api-name = "gemma4-26b-a4b-qat"
-max-context = 262144
-tools-support = true
-thinking-support = true
-streaming = true
-
-[ollama.gemma4-26b-a4b-qat]
-wizard-default = true
-
-[claude_code.claude-sonnet-5]
-wizard-default = true
-|};
-  runtime_file
-;;
-
-(* A config whose default is a local model server, bound to a closed loopback
-   port (127.0.0.1:1 refuses instantly) so the reachability probe deterministically
-   reports "not running". A cloud provider sits beside it to exercise the "cloud"
-   label, which is never probed. *)
-let write_runtime_catalog_with_local_server base_path =
-  let config_dir = Filename.concat base_path ".masc/config" in
-  let runtime_file = Filename.concat config_dir "runtime.toml" in
-  ignore (Sys.command ("mkdir -p " ^ Filename.quote config_dir));
-  write_file
-    runtime_file
-    {|
-[runtime]
-default = "local_llama.qwen"
-
-[providers.local_llama]
-display-name = "Local llama.cpp"
-protocol = "openai-compatible-http"
-endpoint = "http://127.0.0.1:1/v1"
-
-[providers.local_llama.healthcheck]
-path = "/models"
-
-[providers.deepseek]
-display-name = "DeepSeek API"
-protocol = "openai-compatible-http"
-endpoint = "https://api.deepseek.com"
-
-[providers.deepseek.healthcheck]
-path = "/models"
-
-[providers.deepseek.credentials]
-type = "env"
-key = "DEEPSEEK_API_KEY"
-
-[models.qwen]
-api-name = "qwen"
-max-context = 262144
-tools-support = true
-thinking-support = true
-streaming = true
-
-[local_llama.qwen]
-wizard-default = true
-
-[deepseek.qwen]
-wizard-default = true
-|};
-  runtime_file
-;;
-
-let write_runtime_catalog_with_invalid_key base_path =
-  let config_dir = Filename.concat base_path ".masc/config" in
-  let runtime_file = Filename.concat config_dir "runtime.toml" in
-  ignore (Sys.command ("mkdir -p " ^ Filename.quote config_dir));
-  write_file
-    runtime_file
-    {|
-[runtime]
-default = "deepseek.deepseek-v4-flash"
-
-[providers.deepseek]
-display-name = "DeepSeek API"
-protocol = "openai-compatible-http"
-endpoint = "https://api.deepseek.com"
-
-[providers.deepseek.credentials]
-type = "env"
-key = "BAD-KEY"
-
-[models.deepseek-v4-flash]
-api-name = "deepseek-v4-flash"
-max-context = 1048576
-tools-support = true
-thinking-support = true
-streaming = true
-
-[deepseek.deepseek-v4-flash]
-wizard-default = true
-|};
-  runtime_file
-;;
-
 let rec find_source_root_from dir hops rel =
   if hops > 8 then None
   else if Sys.file_exists (Filename.concat dir rel) then Some dir
@@ -401,6 +194,9 @@ let stage_release_mirror base_path =
   let addon_worker = Filename.concat dir ("masc-addon-worker-" ^ suffix) in
   unlink_if_exists addon_worker;
   Unix.symlink (Unix.realpath (real_masc_binary ())) addon_worker;
+  let result_filter = Filename.concat dir ("masc-result-filter-" ^ suffix) in
+  unlink_if_exists result_filter;
+  Unix.symlink (Unix.realpath (real_masc_binary ())) result_filter;
   (* The installer places but does not execute the guest shim. As with the
      companion fixtures, reuse the test binary bytes and retain the production
      asset name so missing-shim failures cannot hide wizard behavior. *)
@@ -483,7 +279,8 @@ with tarfile.open(archive, 'w:gz') as output:
       ; "masc-exec-ssh-bootstrap", ssh_bootstrap
       ; "masc-native-addon-launcher", addon_launcher
       ; "masc-browser-addon-worker", browser_addon_worker
-      ; "masc-addon-worker", addon_worker ]
+      ; "masc-addon-worker", addon_worker
+      ; "masc-result-filter", result_filter ]
   in
   let package_command =
     String.concat " "
@@ -552,7 +349,8 @@ let install_real_masc_binary prefix mirror_dir =
     ; "masc-exec-ssh-bootstrap", "masc-exec-ssh-bootstrap-" ^ suffix
     ; "masc-native-addon-launcher", "masc-native-addon-launcher-" ^ suffix
     ; "masc-browser-addon-worker", "masc-browser-addon-worker-" ^ suffix
-    ; "masc-addon-worker", "masc-addon-worker-" ^ suffix ]
+    ; "masc-addon-worker", "masc-addon-worker-" ^ suffix
+    ; "masc-result-filter", "masc-result-filter-" ^ suffix ]
     |> List.map (fun (name, asset) -> (name, Filename.concat mirror_tag_dir asset))
   in
   let companion_args =
@@ -929,458 +727,38 @@ let test_downgrade_and_unknown_version_require_force () =
     [ "999.0.0"; "development-build" ]
 ;;
 
-let test_provider_display_name_with_pipe_round_trips () =
-  let tmpdir = Filename.temp_file "masc-install-wizard-" "" in
-  Sys.remove tmpdir;
-  Unix.mkdir tmpdir 0o700;
-  Fun.protect
-    ~finally:(fun () -> ignore (Sys.command ("rm -rf " ^ Filename.quote tmpdir)))
-    (fun () ->
-      ignore (write_runtime_catalog ~deepseek_display_name:"Deep|Seek API" tmpdir);
-      let output, status =
-        run_install_status
-          [ "--dry-run"; "--provider"; "deepseek" ]
-          tmpdir
-      in
-      check bool "display name with pipe exits 0" true (status = Unix.WEXITED 0);
-      assert_contains
-        "dry-run default update logged"
-        output
-        "[dry-run] would set [runtime].default";
-      assert_not_contains
-        "display name pipe does not corrupt catalog"
-        output
-        "invalid provider wizard catalog";
-      assert_not_contains
-        "display name pipe does not truncate catalog"
-        output
-        "truncated provider wizard catalog record")
-;;
-
-let test_wizard_offers_subscription_runtime () =
-  let tmpdir = Filename.temp_file "masc-install-subscription-" "" in
-  Sys.remove tmpdir;
-  Unix.mkdir tmpdir 0o700;
-  Fun.protect
-    ~finally:(fun () -> ignore (Sys.command ("rm -rf " ^ Filename.quote tmpdir)))
-    (fun () ->
-      ignore (write_runtime_catalog_with_subscription tmpdir);
-      (* A subscription signs in through its own CLI and needs no key at all. *)
-      let output, status =
-        run_install_status [ "--dry-run"; "--provider"; "claude_code" ] tmpdir
-      in
-      check bool "subscription provider exits 0" true (status = Unix.WEXITED 0);
-      assert_contains
-        "subscription default runtime is set"
-        output
-        {|[dry-run] would set [runtime].default = "claude_code.claude-sonnet-5"|};
-      assert_not_contains
-        "subscription does not ask to export an API credential"
-        output
-        "is not set; export it in the shell that starts masc";
-      assert_not_contains
-        "subscription record is not rejected as unknown kind"
-        output
-        "unknown provider wizard catalog record kind";
-      assert_not_contains
-        "subscription record does not truncate the catalog"
-        output
-        "truncated provider wizard catalog record")
-;;
-
-let test_wizard_dry_run_can_select_a_local_server () =
-  let tmpdir = Filename.temp_file "masc-install-detect-" "" in
-  Sys.remove tmpdir;
-  Unix.mkdir tmpdir 0o700;
-  Fun.protect
-    ~finally:(fun () -> ignore (Sys.command ("rm -rf " ^ Filename.quote tmpdir)))
-    (fun () ->
-      ignore (write_runtime_catalog_with_local_server tmpdir);
-      (* local_llama is keyless: it declares no credential env var. *)
-      let output, status =
-        run_install_status [ "--dry-run"; "--provider"; "local_llama" ] tmpdir
-      in
-      check bool "selecting a down local server still exits 0" true (status = Unix.WEXITED 0);
-      assert_contains
-        "the default runtime is still set to the chosen server"
-        output
-        {|[dry-run] would set [runtime].default = "local_llama.qwen"|})
-;;
-
-(* A non-dry default update validates AGENT_CORE capabilities, unlike catalog
-   display. Use a registered provider/model with a keyless closed-loopback
-   transport; fictional local_llama.qwen would fail before the ping is reached. *)
-let write_runtime_catalog_for_connectivity_probe ?(healthcheck = {|path = "/models"|})
-    base_path =
-  let config_dir = Filename.concat base_path ".masc/config" in
-  ignore (Sys.command ("mkdir -p " ^ Filename.quote config_dir));
-  write_file (Filename.concat config_dir "runtime.toml")
-    ({|
-[runtime]
-default = "deepseek.deepseek-v4-flash"
-
-[providers.deepseek]
-display-name = "Local connectivity fixture"
-protocol = "openai-compatible-http"
-endpoint = "http://127.0.0.1:1/v1"
-
-[providers.deepseek.healthcheck]
-|} ^ healthcheck ^ {|
-
-[models.deepseek-v4-flash]
-api-name = "deepseek-v4-flash"
-max-context = 1048576
-tools-support = true
-thinking-support = true
-streaming = true
-
-[deepseek.deepseek-v4-flash]
-wizard-default = true
-|})
-;;
-
-(* The interactive wizard offers a connectivity test and can retry or abort. The
-   non-TTY path (CI, scripted --provider, or the zero-config auto-select) used to
-   return blind after writing the default. It now runs the same check
-   report-only: the fixture is keyless and bound to a closed loopback port, so
-   the check fails instantly without any network, and the install must still
-   finish 0 -- a first-run install surfaces an unreachable provider, it does not
-   gate on it. This is not a --dry-run: the run reaches the post-write step. *)
-let test_wizard_nontty_runs_report_only_connectivity_check () =
-  let tmpdir = Filename.temp_file "masc-install-nontty-ping-" "" in
-  Sys.remove tmpdir;
-  Unix.mkdir tmpdir 0o700;
-  Fun.protect
-    ~finally:(fun () -> ignore (Sys.command ("rm -rf " ^ Filename.quote tmpdir)))
-    (fun () ->
-      write_runtime_catalog_for_connectivity_probe tmpdir;
-      let output, status =
-        run_install_status [ "--provider"; "deepseek" ] tmpdir
-      in
-      if status <> Unix.WEXITED 0 then
-        failf "connectivity probe installer failed:\n%s" output;
-      assert_contains
-        "the non-TTY wizard reports the connectivity result instead of returning blind"
-        output
-        "provider connectivity check did not pass")
-;;
-
-(* MASC_INSTALL_NO_PING=1 is the air-gapped/offline opt-out: the non-TTY wizard
-   skips the connectivity check entirely, so neither the ok nor the failed
-   report line appears. *)
-let test_wizard_nontty_connectivity_check_opt_out () =
-  let tmpdir = Filename.temp_file "masc-install-nontty-noping-" "" in
-  Sys.remove tmpdir;
-  Unix.mkdir tmpdir 0o700;
-  Fun.protect
-    ~finally:(fun () -> ignore (Sys.command ("rm -rf " ^ Filename.quote tmpdir)))
-    (fun () ->
-      write_runtime_catalog_for_connectivity_probe tmpdir;
-      let output, status =
-        run_install_status
-          ~extra_env:"MASC_INSTALL_NO_PING=1"
-          [ "--provider"; "deepseek" ]
-          tmpdir
-      in
-      if status <> Unix.WEXITED 0 then
-        failf "connectivity opt-out installer failed:\n%s" output;
-      assert_not_contains
-        "the opt-out skips the post-write connectivity check"
-        output
-        "provider connectivity")
-;;
-
-(* The healthcheck points to a closed loopback port. The wizard reports the
-   failed probe using the provider name while keeping the URL private. *)
-let test_wizard_keeps_the_healthcheck_url_private () =
-  let tmpdir = Filename.temp_file "masc-install-ping-url-" "" in
-  Sys.remove tmpdir;
-  Unix.mkdir tmpdir 0o700;
-  Fun.protect
-    ~finally:(fun () -> ignore (Sys.command ("rm -rf " ^ Filename.quote tmpdir)))
-    (fun () ->
-      write_runtime_catalog_for_connectivity_probe
-        ~healthcheck:{|url = "https://127.0.0.1:1/ready?signature=fixture-healthcheck-marker"|}
-        tmpdir;
-      let output, status =
-        run_install_status [ "--provider"; "deepseek" ] tmpdir
-      in
-      if status <> Unix.WEXITED 0 then
-        failf "healthcheck url installer failed:\n%s" output;
-      assert_contains
-        "the wizard diagnoses the failed healthcheck"
-        output
-        "could not reach the healthcheck endpoint";
-      assert_not_contains
-        "the probe warning keeps the configured URL private"
-        output
-        "fixture-healthcheck-marker")
-;;
-
-let test_wizard_zero_config_auto_selects_single_ready_source () =
-  let tmpdir = Filename.temp_file "masc-install-zeroconf-" "" in
-  Sys.remove tmpdir;
-  Unix.mkdir tmpdir 0o700;
-  Fun.protect
-    ~finally:(fun () -> ignore (Sys.command ("rm -rf " ^ Filename.quote tmpdir)))
-    (fun () ->
-      ignore (write_runtime_catalog_with_local_server tmpdir);
-      (* The fixture already has a config root, so --reset-config requests a
-         fresh default selection. Non-TTY and no --provider: the local server is
-         down and only the cloud provider has its key, so exactly one source is
-         ready and the wizard uses it without being told to. *)
-      let output, status =
-        run_install_status ~extra_env:"DEEPSEEK_API_KEY=fake-key"
-          [ "--dry-run"; "--reset-config" ]
-          tmpdir
-      in
-      check bool "zero-config auto-select exits 0" true (status = Unix.WEXITED 0);
-      assert_contains
-        "the one ready source is selected without a prompt"
-        output
-        "using the only ready source: DeepSeek";
-      assert_contains
-        "the selected source becomes the default"
-        output
-        {|[dry-run] would set [runtime].default = "deepseek.qwen"|})
-;;
-
-let test_wizard_skips_when_no_single_ready_source () =
-  let tmpdir = Filename.temp_file "masc-install-zeroconf-" "" in
-  Sys.remove tmpdir;
-  Unix.mkdir tmpdir 0o700;
-  Fun.protect
-    ~finally:(fun () -> ignore (Sys.command ("rm -rf " ^ Filename.quote tmpdir)))
-    (fun () ->
-      ignore (write_runtime_catalog_with_local_server tmpdir);
-      (* Request a fresh default selection for the existing fixture config.
-         With no key the cloud provider is not ready either, so
-         no source is unambiguously ready. Without a terminal the wizard leaves
-         the choice to the operator rather than guess. *)
-      let output, status =
-        run_install_status ~extra_env:"env -u DEEPSEEK_API_KEY"
-          [ "--dry-run"; "--reset-config" ]
-          tmpdir
-      in
-      check bool "no-ready-source skip exits 0" true (status = Unix.WEXITED 0);
-      assert_contains
-        "the wizard says it will not choose"
-        output
-        "no single ready source";
-      assert_not_contains
-        "and does not seed a default"
-        output
-        "would set [runtime].default")
-;;
-
-let test_wizard_names_the_missing_key_variable () =
-  let tmpdir = Filename.temp_file "masc-install-wizard-" "" in
-  Sys.remove tmpdir;
-  Unix.mkdir tmpdir 0o700;
-  Fun.protect
-    ~finally:(fun () -> ignore (Sys.command ("rm -rf " ^ Filename.quote tmpdir)))
-    (fun () ->
-       ignore (write_runtime_catalog tmpdir);
-       let output, status =
-         run_install_status
-           ~extra_env:"env -u DEEPSEEK_API_KEY"
-           [ "--provider"; "deepseek" ]
-           tmpdir
-       in
-       (* A key it cannot store is not a reason to fail an install. *)
-       check bool "missing key still exits zero" true (status = Unix.WEXITED 0);
-       assert_contains "names the variable" output "DEEPSEEK_API_KEY is not set";
-       assert_contains "prints the export line" output "export DEEPSEEK_API_KEY=")
-;;
-
-(* A ping with no key tests nothing, and must be reported as neither a pass nor
-   a failure. *)
-let test_wizard_skips_the_ping_without_a_key () =
-  let tmpdir = Filename.temp_file "masc-install-wizard-" "" in
-  Sys.remove tmpdir;
-  Unix.mkdir tmpdir 0o700;
-  Fun.protect
-    ~finally:(fun () -> ignore (Sys.command ("rm -rf " ^ Filename.quote tmpdir)))
-    (fun () ->
-       ignore (write_runtime_catalog tmpdir);
-       let output, _status =
-         run_install_status
-           ~extra_env:"env -u DEEPSEEK_API_KEY"
-           [ "--provider"; "deepseek" ]
-           tmpdir
-       in
-       assert_contains
-         "says the check was skipped"
-         output
-         "skipping the connectivity check";
-       assert_not_contains "claims no connectivity pass" output "provider connectivity: ok")
-;;
-
-(* The installer writes no secret anywhere under the base path. Asserted over the
-   whole tree rather than one filename, so a future writer under a different name
-   is caught too. *)
-let test_wizard_writes_no_secret_file () =
-  let tmpdir = Filename.temp_file "masc-install-wizard-" "" in
-  Sys.remove tmpdir;
-  Unix.mkdir tmpdir 0o700;
-  Fun.protect
-    ~finally:(fun () -> ignore (Sys.command ("rm -rf " ^ Filename.quote tmpdir)))
-    (fun () ->
-       ignore (write_runtime_catalog tmpdir);
-       let _output, _status =
-         run_install_status
-           ~extra_env:"DEEPSEEK_API_KEY=supersecret123"
-           [ "--provider"; "deepseek" ]
-           tmpdir
-       in
-       let hits =
-         Filename.quote tmpdir
-         |> Printf.sprintf "grep -rl supersecret123 %s 2>/dev/null | head -5"
-       in
-       let ic = Unix.open_process_in hits in
-       let found = In_channel.input_all ic in
-       ignore (Unix.close_process_in ic);
-       check string "no file under the base path holds the key" "" found)
-;;
-
-let test_wizard_updates_runtime_default () =
-  let tmpdir = Filename.temp_file "masc-install-wizard-" "" in
-  Sys.remove tmpdir;
-  Unix.mkdir tmpdir 0o700;
-  Fun.protect
-    ~finally:(fun () -> ignore (Sys.command ("rm -rf " ^ Filename.quote tmpdir)))
-    (fun () ->
-      let runtime_file = write_runtime_catalog tmpdir in
-      let _output = run_install [ "--provider"; "deepseek" ] tmpdir in
-      let content = read_file runtime_file in
-      assert_contains
-        "default updated to concrete deepseek runtime"
-        content
-        "default = \"deepseek.deepseek-v4-flash\"")
-;;
-
-let test_unknown_provider_aborts () =
-  let tmpdir = Filename.temp_file "masc-install-wizard-" "" in
-  Sys.remove tmpdir;
-  Unix.mkdir tmpdir 0o700;
-  Fun.protect
-    ~finally:(fun () -> ignore (Sys.command ("rm -rf " ^ Filename.quote tmpdir)))
-    (fun () ->
-      ignore (write_runtime_catalog tmpdir);
-      let output, status = run_install_status [ "--provider"; "not-a-real-provider" ] tmpdir in
-      check bool "script fails for unknown provider" true (status <> Unix.WEXITED 0);
-      assert_contains "unknown provider message" output "unknown provider")
-;;
-
-let test_unknown_default_provider_aborts () =
-  let tmpdir = Filename.temp_file "masc-install-wizard-" "" in
-  Sys.remove tmpdir;
-  Unix.mkdir tmpdir 0o700;
-  Fun.protect
-    ~finally:(fun () -> ignore (Sys.command ("rm -rf " ^ Filename.quote tmpdir)))
-    (fun () ->
-      ignore (write_runtime_catalog ~default:"missing.deepseek-v4-flash" tmpdir);
-      let output, status =
-        run_install_status [ "--dry-run"; "--provider"; "deepseek" ] tmpdir
-      in
-      check bool "script fails for unknown default provider" true (status <> Unix.WEXITED 0);
-      assert_contains
-        "unknown default provider message"
-        output
-        "default runtime id is not present in provider bindings")
-;;
-
-let runtime_toml_or_fail path =
-  match Otoml.Parser.from_file_result path with
-  | Ok toml -> toml
-  | Error msg -> failf "runtime TOML parse failed: %s" msg
-;;
-
-let provider_entries_in_runtime_toml path =
-  let toml = runtime_toml_or_fail path in
-  match Otoml.find_opt toml Fun.id [ "providers" ] with
-  | None -> fail "runtime.toml should define [providers]"
-  | Some providers -> Otoml.get_table providers
-;;
-
-let provider_ids_in_runtime_toml path =
-  provider_entries_in_runtime_toml path |> List.map fst |> List.sort String.compare
-;;
-
-let test_wizard_dry_run_no_seed_skips () =
-  let tmpdir = Filename.temp_file "masc-install-wizard-" "" in
-  Sys.remove tmpdir;
-  Unix.mkdir tmpdir 0o700;
-  Fun.protect
-    ~finally:(fun () -> ignore (Sys.command ("rm -rf " ^ Filename.quote tmpdir)))
-    (fun () ->
-      let output, status = run_install_status [ "--dry-run"; "--no-seed" ] tmpdir in
-      check bool "dry-run + no-seed exits 0" true (status = Unix.WEXITED 0);
-      assert_contains "skip message" output "runtime.toml not found; skipping")
-;;
-
-let test_wizard_forced_without_catalog_errors () =
-  let tmpdir = Filename.temp_file "masc-install-wizard-" "" in
-  Sys.remove tmpdir;
-  Unix.mkdir tmpdir 0o700;
-  Fun.protect
-    ~finally:(fun () -> ignore (Sys.command ("rm -rf " ^ Filename.quote tmpdir)))
-    (fun () ->
-      let output, status = run_install_status [ "--dry-run"; "--no-seed"; "--wizard" ] tmpdir in
-      check bool "forced wizard without catalog fails" true (status <> Unix.WEXITED 0);
-      assert_contains "catalog missing message" output "runtime.toml not found")
-;;
-
-let test_invalid_provider_key_env_name_errors () =
-  let tmpdir = Filename.temp_file "masc-install-wizard-" "" in
-  Sys.remove tmpdir;
-  Unix.mkdir tmpdir 0o700;
-  Fun.protect
-    ~finally:(fun () -> ignore (Sys.command ("rm -rf " ^ Filename.quote tmpdir)))
-    (fun () ->
-      ignore (write_runtime_catalog_with_invalid_key tmpdir);
-      let output, status =
-        run_install_status [ "--dry-run"; "--provider"; "deepseek" ] tmpdir
-      in
-      check bool "invalid credential key exits nonzero" true (status <> Unix.WEXITED 0);
-      assert_contains
-        "invalid credential key message"
-        output
-        "credential key must be a valid environment variable name")
-;;
-
-let test_wizard_parses_real_runtime_toml () =
-  let root = source_root () in
-  let real_runtime = Filename.concat root "config/runtime.toml" in
-  let ids = provider_ids_in_runtime_toml real_runtime in
-  check bool "real runtime.toml has providers" true (ids <> []);
-  List.iter
-    (fun id ->
-       let tmpdir = Filename.temp_file "masc-install-ratchet-" "" in
-       Sys.remove tmpdir;
-       Unix.mkdir tmpdir 0o700;
-       Fun.protect
-         ~finally:(fun () -> ignore (Sys.command ("rm -rf " ^ Filename.quote tmpdir)))
-         (fun () ->
-            let config_dir = Filename.concat tmpdir ".masc/config" in
-            ignore (Sys.command ("mkdir -p " ^ Filename.quote config_dir));
-            ignore
-              (Sys.command
-                 (Printf.sprintf
-                    "cp %s %s"
-                    (Filename.quote real_runtime)
-                    (Filename.quote (Filename.concat config_dir "runtime.toml"))));
-            let output, status =
-              run_install_status
-                [ "--dry-run"; "--provider"; id ]
-                tmpdir
-            in
-            check bool ("dry-run succeeds for provider " ^ id) true (status = Unix.WEXITED 0);
-            assert_contains
-              ("dry-run default update logged for provider " ^ id)
-              output
-              "[dry-run] would set [runtime].default"))
-    ids
+(* The whole road of --provider: the installer, the binary it placed, the setup
+   program inside it and the settings. The key is made up, so no model is asked. *)
+let test_provider_connects_the_service_whose_key_is_here () =
+  let base_path = Filename.temp_dir "masc-install-provider-" "" in
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) (fun () ->
+    let key = "not-a-real-key-of-a-test" in
+    let extra_env =
+      Printf.sprintf
+        "HOME=%s MASC_INSTALL_NO_PING=1 DEEPSEEK_API_KEY=%s"
+        (Filename.quote base_path)
+        key
+    in
+    let output, status =
+      run_install_status
+        ~extra_env
+        ~seed_config:true
+        [ "--provider"; "deepseek"; "--no-guest-shim" ]
+        base_path
+    in
+    expect_install_exit0 ~label:"--provider connects" output status;
+    let settings = read_file (Filename.concat base_path ".masc/config/runtime.toml") in
+    assert_not_contains "the settings hold no key" settings key;
+    let toml = Otoml.Parser.from_string settings in
+    let order = Otoml.find toml Otoml.get_string [ "runtime"; "default" ] in
+    let steps =
+      Otoml.find toml (Otoml.get_array Fun.id) [ "runtime"; "orders"; order; "steps" ]
+    in
+    check
+      (list string)
+      "Keepers call that service alone"
+      [ "deepseek" ]
+      (List.map (fun step -> Otoml.find step Otoml.get_string [ "service" ]) steps))
 ;;
 
 let test_missing_provider_flag_value_errors () =
@@ -1427,97 +805,20 @@ let test_local_sandbox_profile_rejected () =
         "not a loadable profile")
 ;;
 
-let test_runtime_default_update_preserves_comments_and_leaves_no_temp () =
-  let tmpdir = Filename.temp_file "masc-install-wizard-" "" in
-  Sys.remove tmpdir;
-  Unix.mkdir tmpdir 0o700;
-  Fun.protect
-    ~finally:(fun () -> ignore (Sys.command ("rm -rf " ^ Filename.quote tmpdir)))
-    (fun () ->
-      let config_dir = Filename.concat tmpdir ".masc/config" in
-      let runtime_file = Filename.concat config_dir "runtime.toml" in
-      ignore (Sys.command ("mkdir -p " ^ Filename.quote config_dir));
-      write_file
-        runtime_file
-        {|
-# top comment
-[runtime]
-default = "ollama_cloud.deepseek-v4-flash"
-# keep this comment
-
-[providers.deepseek]
-display-name = "DeepSeek API"
-protocol = "openai-compatible-http"
-endpoint = "https://api.deepseek.com"
-
-[providers.deepseek.healthcheck]
-path = "/models"
-
-[providers.deepseek.credentials]
-type = "env"
-key = "DEEPSEEK_API_KEY"
-
-[models.deepseek-v4-flash]
-api-name = "deepseek-v4-flash"
-max-context = 1048576
-tools-support = true
-thinking-support = true
-streaming = true
-
-[deepseek.deepseek-v4-flash]
-wizard-default = true
-|};
-      let _output =
-        run_install [ "--provider"; "deepseek" ] tmpdir
-      in
-      let updated = read_file runtime_file in
-      assert_contains
-        "default updated to concrete deepseek runtime"
-        updated
-        "default = \"deepseek.deepseek-v4-flash\"";
-      assert_contains "pre-existing comment preserved" updated "# keep this comment";
-      assert_contains "top comment preserved" updated "# top comment";
-      check bool "no runtime.toml.bak file" false (Sys.file_exists (runtime_file ^ ".bak"));
-      let stale_atomic_tmps =
-        Sys.readdir (Filename.dirname runtime_file)
-        |> Array.to_list
-        |> List.filter Fs_compat.is_atomic_orphan_name
-      in
-      check (list string) "no stale atomic tmp files" [] stale_atomic_tmps)
-;;
-
 let () =
   run "install_script"
     [ ( "config_seed"
       , [ test_case "an upgrade keeps config and installs missing builtin Skills" `Quick test_config_seed_skips_each_existing_file_without_force
         ; test_case "--force refreshes same-version existing binary" `Quick test_force_refreshes_same_version_existing_binary
         ] )
-    ; ( "wizard"
-      , [ test_case "provider display names with pipes round-trip" `Quick test_provider_display_name_with_pipe_round_trips
-        ; test_case "wizard names the missing key variable" `Quick test_wizard_names_the_missing_key_variable
-        ; test_case "wizard skips the ping without a key" `Quick test_wizard_skips_the_ping_without_a_key
-        ; test_case "wizard writes no secret file" `Quick test_wizard_writes_no_secret_file
-        ; test_case "wizard updates runtime.toml default" `Quick test_wizard_updates_runtime_default
-        ; test_case "unknown provider aborts" `Quick test_unknown_provider_aborts
-        ; test_case "unknown default provider aborts" `Quick test_unknown_default_provider_aborts
-        ; test_case "dry-run + no-seed skips wizard when catalog is absent" `Quick test_wizard_dry_run_no_seed_skips
-        ; test_case "dry-run preserves and force replaces an older unrelated install" `Quick test_existing_release_upgrade_preserves_workspace
+    ; ( "options"
+      , [ test_case "dry-run preserves and force replaces an older unrelated install" `Quick test_existing_release_upgrade_preserves_workspace
         ; test_case "downgrades and unrecognized versions need force" `Quick test_downgrade_and_unknown_version_require_force
         ; test_case "unrelated existing binary is only replaced with force" `Quick test_unrelated_existing_binary_requires_force
-        ; test_case "forced wizard without catalog errors" `Quick test_wizard_forced_without_catalog_errors
-        ; test_case "invalid provider key env name errors" `Quick test_invalid_provider_key_env_name_errors
-        ; test_case "wizard offers a subscription runtime with no api key" `Quick test_wizard_offers_subscription_runtime
-        ; test_case "wizard can select a local server in dry-run" `Quick test_wizard_dry_run_can_select_a_local_server
-        ; test_case "non-TTY wizard runs a report-only connectivity check without gating" `Quick test_wizard_nontty_runs_report_only_connectivity_check
-        ; test_case "non-TTY connectivity check honors the MASC_INSTALL_NO_PING opt-out" `Quick test_wizard_nontty_connectivity_check_opt_out
-        ; test_case "the wizard keeps the healthcheck URL private" `Quick test_wizard_keeps_the_healthcheck_url_private
-        ; test_case "wizard auto-selects the single ready source without a terminal" `Quick test_wizard_zero_config_auto_selects_single_ready_source
-        ; test_case "wizard skips when no single source is ready" `Quick test_wizard_skips_when_no_single_ready_source
-        ; test_case "wizard parses the real runtime.toml catalog" `Quick test_wizard_parses_real_runtime_toml
         ; test_case "--provider requires a value" `Quick test_missing_provider_flag_value_errors
+        ; test_case "--provider connects the service whose key is here" `Quick test_provider_connects_the_service_whose_key_is_here
         ; test_case "invalid --sandbox is rejected" `Quick test_invalid_sandbox_profile_rejected
         ; test_case "--sandbox local is rejected" `Quick test_local_sandbox_profile_rejected
-        ; test_case "runtime default update preserves comments and leaves no temp/bak files" `Quick test_runtime_default_update_preserves_comments_and_leaves_no_temp
         ] )
     ; ( "team"
       , [ test_case "presets carry their own instructions" `Quick test_presets_carry_their_own_instructions

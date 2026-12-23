@@ -51,7 +51,6 @@ type resolver_catalog_input =
   | Embedded_default
   | Embedded_with_targets of declared_target list
   | Full_replacement of catalog_document
-  | Full_replacement_file of string
 
 type target_ref_error =
   | Empty_target_ref
@@ -89,10 +88,6 @@ type resolver_endpoint_error = Binding.endpoint_error =
   | Invalid_gemini_model_path
 
 type resolver_snapshot_error =
-  | Catalog_read_failed of
-      { path : string
-      ; detail : string
-      }
   | Catalog_parse_failed of
       { source : resolver_catalog_source
       ; detail : string
@@ -256,6 +251,14 @@ let catalog_evidence_sha256 (Catalog_evidence value) = value
 let resolver_catalog_generation (snapshot : resolver_snapshot) = snapshot.generation
 let resolver_catalog_evidence (snapshot : resolver_snapshot) = snapshot.evidence
 let resolver_rejected_target_bindings snapshot = snapshot.rejected_target_bindings
+
+let missing_catalog_row catalog ~provider_ref ~model_id =
+  match Binding.resolve_exact ~catalog ~provider_ref ~model_id with
+  | Ok (_ : Model_catalog.provider_entry * Model_catalog.model_entry) -> None
+  | Error Binding.Provider_missing -> Some Target_provider
+  | Error (Binding.Model_missing (_ : Model_catalog.provider_entry)) -> Some Target_model
+;;
+
 let target_identity_fingerprint identity = identity.fingerprint
 let selected_target_with_admission_class (target : selected_target) admission_class =
   { target with config = { target.config with admission_class } }
@@ -452,12 +455,20 @@ let endpoint_result ~target_ref =
     Target_endpoint_invalid { target_ref = target_ref_id target_ref; cause })
 ;;
 
-let validate_base_url ~target_ref value =
-  Binding.validate_base_url value |> endpoint_result ~target_ref
+let validate_address ~kind ~base_url ~request_path =
+  let* () = Binding.validate_base_url base_url in
+  Binding.validate_request_path ~kind request_path
 ;;
 
-let validate_request_path ~target_ref ~kind value =
-  Binding.validate_request_path ~kind value |> endpoint_result ~target_ref
+let binding_address_error (binding : PC.t) =
+  match
+    validate_address
+      ~kind:binding.PC.kind
+      ~base_url:binding.PC.base_url
+      ~request_path:binding.PC.request_path
+  with
+  | Ok () -> None
+  | Error cause -> Some cause
 ;;
 
 let validate_model_path ~target_ref kind model_id =
@@ -601,19 +612,6 @@ let canonical_catalog_evidence catalog model_entries target_declarations =
   ("agent_core-exact-output-catalog-evidence-v5" :: providers) @ models @ targets
 ;;
 
-let read_full_replacement_file path =
-  let path = String.trim path in
-  if String.equal path ""
-  then Error (Catalog_read_failed { path; detail = "catalog path is empty" })
-  else (
-    try
-      Ok { source = path; contents = In_channel.with_open_bin path In_channel.input_all }
-    with
-    | exn ->
-      Reserved_exn.reraise_if_reserved exn;
-      Error (Catalog_read_failed { path; detail = Printexc.to_string exn }))
-;;
-
 let load_resolver_snapshot
       ?(target_binding_policy = Require_all_target_bindings)
       ?(catalog = Embedded_default)
@@ -707,9 +705,6 @@ let load_resolver_snapshot
       in
       Ok (Embedded_catalog, embedded_document, targets)
     | Full_replacement document -> Ok (Full_replacement_catalog, document, [])
-    | Full_replacement_file path ->
-      let* document = read_full_replacement_file path in
-      Ok (Full_replacement_catalog, document, [])
   in
   let* base =
     parse_model_catalog
@@ -725,16 +720,13 @@ let load_resolver_snapshot
   let catalog = base in
   let model_entries = Model_catalog.model_entries base in
   let target_declarations = base_targets @ declared_targets in
+  (* A target is asked for by its id as written, and the ids a caller declares
+     are names somebody chose. Two of them that differ only in case are two. *)
   let* () =
-    let rec unique seen = function
-      | [] -> Ok ()
-      | (target : target_declaration) :: rest ->
-        let identity = target_ref_id target.target_ref |> String.lowercase_ascii in
-        if String_set.mem identity seen
-        then Error (Catalog_collision Duplicate_target_identity)
-        else unique (String_set.add identity seen) rest
-    in
-    unique String_set.empty target_declarations
+    ensure_unique
+      ~collision:Duplicate_target_identity
+      ~key:(fun (target : target_declaration) -> target_ref_id target.target_ref)
+      target_declarations
   in
 
   let* structural, rejected_target_bindings =
@@ -825,9 +817,9 @@ let load_resolver_snapshot
                   boundary failure this change is about. *)
                binding.PC.reasoning_uncontrolled )
          in
-         let* () = validate_base_url ~target_ref:target.target_ref base_url in
          let* () =
-           validate_request_path ~target_ref:target.target_ref ~kind request_path
+           validate_address ~kind ~base_url ~request_path
+           |> endpoint_result ~target_ref:target.target_ref
          in
          let* () =
            validate_model_path ~target_ref:target.target_ref kind target.model_id
@@ -868,6 +860,14 @@ let load_resolver_snapshot
            | Catalog_provider_wire -> false
            | Binding_wire { config = binding; _ } -> binding.PC.cache_system_prompt
          in
+         (* Which hosts behind a router may see the prompt is for the binding to
+            say, whoever sends the request. *)
+         let provider_only, provider_ignore =
+           match target.wire with
+           | Catalog_provider_wire -> [], []
+           | Binding_wire { config = binding; _ } ->
+             binding.PC.provider_only, binding.PC.provider_ignore
+         in
          let projection_config =
            PC.make
              ~kind
@@ -878,6 +878,8 @@ let load_resolver_snapshot
              ~request_path
              ?max_context:capabilities.max_context_tokens
              ~cache_system_prompt
+             ~provider_only
+             ~provider_ignore
              ?enable_thinking:target.enable_thinking
              ?reasoning_effort:target.reasoning_effort
              ~model_capabilities_override:capabilities
@@ -925,6 +927,8 @@ let load_resolver_snapshot
               @ List.map
                   (fun (name, value) -> "declared-header\000" ^ name ^ "\000" ^ value)
                   (Exact_output_declared_headers.to_list declared_headers)
+              @ List.map (fun host -> "provider-only\000" ^ host) provider_only
+              @ List.map (fun host -> "provider-ignore\000" ^ host) provider_ignore
               @ Binding.functional_capability_projection
                   capabilities
                   ~anthropic_thinking_control)

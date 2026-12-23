@@ -198,34 +198,28 @@ type post_kind =
   | System_post
 
 (* Typed provenance of a board post — which keeper turn produced
-   it and through which channel. Replaces the fusion [meta_json] [run_id]
-   smuggle with a first-class field that a real index can key on (no
-   meta_json substring scan).
+   it and through which channel. A first-class field that a real index can
+   key on (no meta_json substring scan).
 
    [source] is the channel's [Surface_ref.lane_label] string, NOT a typed
    [Surface_ref.t]: Surface_ref lives in the [masc] umbrella, which depends on
    [masc_board], so referencing the typed variant here would form a cycle.
 
-   [turn_ref] and [fusion_run_id] are distinct: turn_ref is the turn-level
-   join key, fusion_run_id correlates a fusion deliberation run.
+   [turn_ref] is the turn-level join key.
    All sub-fields optional; an all-[None] origin is represented as [origin = None]. *)
 type post_origin = {
   turn_ref: Ids.Turn_ref.t option;
   source: string option;
-  fusion_run_id: string option;
-  fusion_producer: Agent_id.t option;
 }
 
 (* Constructor for a keeper-authored post's origin. A keeper post
    is the output of a specific keeper turn, so [turn_ref] is the turn-level join
    key and [source] names the producing channel (e.g. "keeper_speech",
-   "keeper_alert"). [fusion_run_id] is always [None] here: fusion's
-   server-root-switch fork has its own constructor at the fusion sink. [turn_ref]
-   stays optional so callers that cannot reach a mint-once-safe turn reference
-   still set [source] (origin present, turn_ref absent) rather than fabricating
-   one. *)
+   "keeper_alert"). [turn_ref] stays optional so callers that cannot reach a
+   mint-once-safe turn reference still set [source] (origin present, turn_ref
+   absent) rather than fabricating one. *)
 let keeper_authored_origin ?turn_ref ~source () : post_origin =
-  { turn_ref; source = Some source; fusion_run_id = None; fusion_producer = None }
+  { turn_ref; source = Some source }
 
 type post_close_state = {
   closed_by: Agent_id.t;
@@ -270,7 +264,6 @@ type post = {
 type comment_intake =
   | Takes_comments
   | Closed_to_comments of post_close_state
-  | Comment_cap_reached of { cap : int }
 
 type comment = {
   patchbay_work : work_publication option;
@@ -423,10 +416,6 @@ module Limits = struct
   let default_ttl_hours = 0    (* 0 = permanent (no expiry) *)
   let sweeper_interval_sec = 10
   let sweeper_batch_size = 100
-  (* task-1758/#39356 scope extension: once a thread holds this many
-     comments, the next one is refused at the write boundary so a hot
-     thread becomes a chain of successor posts instead of one endless row. *)
-  let comment_count_cap = 100
 end
 
 module Comment_page = struct
@@ -630,6 +619,12 @@ module Comment_page = struct
         { comment_id : Comment_id.t
         ; total : int
         }
+
+  let newest items : _ page =
+    let total = List.length items in
+    let offset = max 0 (total - Limits.max_comment_page_limit) in
+    { offset; items = List.drop offset items; total; next_offset = None }
+  ;;
 
   let accept_every_page (_ : 'a page) = true
 
@@ -968,7 +963,6 @@ type posts_source_failure =
   | Posts_missing
   | Posts_source_binding_mismatch
   | Posts_policy_source_is_posts_source
-  | Posts_snapshot_stale
   | Posts_workspace_binding_refused of Board_workspace_binding.rejection
   | Posts_raised of { exception_ : exn; backtrace : Printexc.raw_backtrace }
 
@@ -986,6 +980,7 @@ type posts_source_state =
   | Posts_unobserved
   | Posts_readable of {
       observation : posts_source_observation;
+      rows : post Board_row_index.t;
       diagnostics : posts_source_diagnostic list;
     }
   | Posts_refused of {
@@ -1016,6 +1011,7 @@ type posts_source_read =
   | Posts_complete of {
       observation : posts_source_observation;
       posts : post list;
+      rows : post Board_row_index.t;
       diagnostics : posts_source_diagnostic list;
       entries : Source_file.entries;
     }
@@ -1103,6 +1099,7 @@ type comments_recovery_receipt = {
 
 type comments_publication = {
   observation : comments_source_observation;
+  rows : comment Board_row_index.t;
   diagnostics : comments_source_diagnostic list;
 }
 (** The actual successful append receipt, retained before model publication.
@@ -1331,8 +1328,8 @@ type deletion_progress =
   | Sources_written
 (** Sources_uncertain retains an unknown source effect and requires fresh-store
     recovery. Same-store reload and ordinary flush do not replay that effect.
-    Sources_written means all sources selected by the recorded operation have
-    known durable receipts: four for a post, Posts and Policy for a sub-board. *)
+    Sources_written means no file still holds a row the recorded operation
+    removed: every file that did has a known durable rewrite. *)
 
 type deletion_work = {
   decision_receipt : deletion_receipt;
@@ -1443,9 +1440,15 @@ type votes_source_state =
     until model publication is acknowledged. Unknown writes and unfinished
     publication require a fresh store; an ordinary reload cannot clear them. *)
 
+module Rewrites = struct
+  type file = Posts | Comments | Votes | Reactions | Sub_boards
+  include Set.Make (struct type t = file let compare = Stdlib.compare end)
+end
+
 type store = {
   (** Canonical posts observation/refusal/uncertainty, owned by persist_mutex.
-      Successful loads and writes advance it; dirty cards need not equal its bytes. *)
+      Successful loads and writes advance it. A post in memory can be ahead of
+      its row in the counts and the activity time, which loading works out. *)
   mutable posts_source : posts_source_state;
   posts_source_io : posts_source_io;
   (** Source authority is owned by persist_mutex. *)
@@ -1463,9 +1466,9 @@ type store = {
   mutable workspace_binding: Board_workspace_binding.t;
   posts: (string, post) Hashtbl.t;
   comments: (string, comment) Hashtbl.t;
-  (* #10086: value carries [(direction, cast_ts)] so
-     [rewrite_vote_log] persists the original vote timestamp on
-     every flush instead of overwriting it with the wall clock.
+  (* #10086: value carries [(direction, cast_ts)] so a rewrite of
+     the ledger persists the original vote timestamp
+     instead of overwriting it with the wall clock.
      The float is Unix seconds at which the vote was first cast,
      or the flip time on a direction change. *)
   vote_log: (string, vote_direction * float) Hashtbl.t;
@@ -1473,7 +1476,6 @@ type store = {
   mutable last_sweep: float;
   mutex: Eio.Mutex.t;
   persist_mutex: Eio.Mutex.t;
-  origin_create_mutex: Eio.Mutex.t;
   (* Phase 2 caches *)
   mutable karma_cache: ((string * int) list * (string * (string * int) list) list) option;       (** None = stale *)
   mutable hot_post_index: Hot_post_set.t;                 (** Incremental immutable Hot index *)
@@ -1481,19 +1483,15 @@ type store = {
   mutable recent_post_index: Recent_post_set.t;           (** Incremental immutable Recent index *)
   comments_by_post: (string, string list) Hashtbl.t;      (** post_id -> comment_id list *)
   reactions: (string, reaction) Hashtbl.t;                 (** unique target/user/emoji reactions *)
-  mutable dirty_posts: bool;                               (** Deferred flush flag *)
-  mutable dirty_comments: bool;                            (** Deferred flush flag *)
+  mutable rewrites_due: Rewrites.t;                        (** Files that hold a row that has to go *)
   mutable deletion_state: deletion_state;
-  dirty_post_ids: (string, unit) Hashtbl.t;                 (** Deferred post snapshots *)
-  dirty_comment_ids: (string, unit) Hashtbl.t;              (** Deferred comment snapshots *)
-  mutable last_flush: float;                               (** Last deferred flush time *)
+  mutable last_flush: float;                               (** When a flush was last asked for *)
   flusher_inbox: flusher_msg Eio.Stream.t;
   flusher_inbox_capacity: int;
   sub_boards: (string, sub_board) Hashtbl.t;               (** sub_board_id -> sub_board *)
   sub_boards_by_slug: (string, string) Hashtbl.t;          (** slug -> sub_board_id *)
-  (* Real secondary indexes for origin lookup, mirroring
+  (* Real secondary index for origin lookup, mirroring
      [sub_boards_by_slug]. Maintained on create and rebuilt on load (derive-on-
      load, no separately-persisted SSOT). Never a meta_json substring scan. *)
   posts_by_turn_ref: (string, string) Hashtbl.t;           (** Turn_ref.to_string -> post_id *)
-  posts_by_run_id: (string, string) Hashtbl.t;             (** fusion_run_id -> post_id *)
 }

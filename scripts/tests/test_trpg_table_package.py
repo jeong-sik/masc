@@ -51,13 +51,13 @@ def keywords_outside(schema: object, allowed: frozenset[str], path: str) -> list
 class Install(InstallCase):
     def test_the_package_is_its_tree_and_the_shared_modules_its_worker_imports(self):
         files = package_files(ADDONS)
-        self.assertEqual(sorted(name for name in files if "/" not in name),
-                         ["action_input.py", "answers.py", "asks.py", "campaign_folders.py", "campaigns.py", "designs.py",
-                          "draws.py", "endings.py", "events.py", "exports.py", "flow.py", "frames.py",
-                          "lane.toml", "narrate.py", "pictures.py", "projection.py", "protocol.py", "records.py",
-                          "rounds.py", "rules.py",
-                          "rulesets.py", "scenes.py", "schemas.py", "screen.py", "server.py", "strict.py", "table.py", "tally.py",
-                          "themes.py", "watch.py"])
+        package = ADDONS / "trpg-table"
+        sources = {path.name: path.read_bytes() for path in package.glob("*.py")}
+        sources.update({name: (ADDONS / name).read_bytes() for name in ("protocol.py", "records.py", "lane_worker_wire.py")})
+        sources["lane.toml"] = (package / "lane.toml").read_bytes()
+        self.assertEqual({name for name in files if "/" not in name}, set(sources))
+        for name, expected in sources.items():
+            self.assertEqual(files[name], expected, name)
         self.assertIn(f"skills/{PLAYER_SKILL}/SKILL.md", files)
         self.assertIn("prompts/narrate.md", files)
         self.assertIn("schemas/narrate.json", files)

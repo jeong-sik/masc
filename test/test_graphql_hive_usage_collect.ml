@@ -148,6 +148,7 @@ let test_which_requests_count () =
             ~query:"{ __typename }" ());
        ignore
          (Graphql_api.handle_request_http ~config ~caller ~usage_client:client
+            ~find_document:(fun id -> Alcotest.failf "this request names no document id: %s" id)
             {|{"query":"{ __typename }"}|});
        ask "{ __typename }";
        let clients =
@@ -166,6 +167,12 @@ let test_which_requests_count () =
        Alcotest.(check (list int)) "weight"
          [ 14 + 8 + 12; 14 + 8 + 12; 14 ]
          (List.rev_map Graphql_api.usage_weight !observations);
+       observations := [];
+       ignore
+         (Graphql_api.handle_query_http ~config ~caller ~document_id:"app~v~hash"
+            ~allow_mutations:false ~query:"{ __typename }" ());
+       Alcotest.(check (list int)) "weight with a document id" [ 14 + 10 ]
+         (List.map Graphql_api.usage_weight !observations);
        observations := [];
        Graphql_api.remove_usage_sink ();
        ask "{ __typename }";

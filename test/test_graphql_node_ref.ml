@@ -18,6 +18,11 @@ let sub_board_id = board_id Board_types.Sub_board_id.of_string
 (* The one shape the store gives a comment id. *)
 let a_comment_id = "c-0123456789abcdef0123456789abcdef"
 
+let keeper_name text =
+  match Keeper_id.Keeper_name.of_string text with
+  | Ok name -> name
+  | Error reason -> Alcotest.failf "fixture Keeper name %S: %s" text reason
+
 let describe (node_ref : Graphql_node_ref.node_ref) =
   let open Graphql_node_ref in
   let field =
@@ -30,7 +35,8 @@ let describe (node_ref : Graphql_node_ref.node_ref) =
     | Keeper_tool_approval id
     | Wiki_page id
     | Attachment id
-    | Repository id -> id
+    | Repository id
+    | Published_artifact id -> id
     | Keeper_group group -> Keeper_group_ref.to_field group
     | Board (Post id) -> Board_types.Post_id.to_string id
     | Board (Comment id) -> Board_types.Comment_id.to_string id
@@ -38,6 +44,9 @@ let describe (node_ref : Graphql_node_ref.node_ref) =
     | Keeper_ask { keeper_name; ask_id } -> keeper_name ^ " | " ^ ask_id
     | Lane_addon (Ask { declaration_id; ask_id }) ->
         declaration_id ^ " | " ^ ask_id
+    | Keeper name -> Keeper_id.Keeper_name.to_string name
+    | Keeper_turn { keeper_name; turn_ref } ->
+        keeper_name ^ " | " ^ Ids.Turn_ref.to_string turn_ref
   in
   Printf.sprintf "%s %S" (type_name (type_of_ref node_ref)) field
 
@@ -46,6 +55,7 @@ let node_ref =
     (fun ppf node_ref -> Format.pp_print_string ppf (describe node_ref))
     ( = )
 
+let an_artifact_id = "artifact-" ^ String.make 32 'a'
 let an_attachment_id = "att_" ^ String.make 64 'a'
 
 (* One object of every Node type, with the text its global id decodes to. *)
@@ -67,10 +77,17 @@ let written_ids : (Graphql_node_ref.node_ref * string) list =
     ; (Board (Sub_board (sub_board_id "sb-1")), "BoardSubBoard:sb-1")
     ; (Attachment an_attachment_id, "Attachment:" ^ an_attachment_id)
     ; (Repository "masc", "Repository:masc")
+    ; (Published_artifact an_artifact_id, "PublishedArtifact:" ^ an_artifact_id)
     ; ( Keeper_ask { keeper_name = "alpha"; ask_id = "ask_01" }
       , "KeeperAsk:alpha/ask_01" )
     ; ( Lane_addon (Ask { declaration_id = "radio"; ask_id = "req-1" })
       , "LaneAddonAsk:radio/req-1" )
+    ; (Keeper (keeper_name "alpha"), "Keeper:alpha")
+    ; ( Keeper_turn
+          { keeper_name = "alpha"
+          ; turn_ref = Ids.Turn_ref.make ~trace_id:"trace-1-00000" ~absolute_turn:7
+          }
+      , "KeeperTurn:alpha/trace-1-00000%237" )
     ]
 
 let test_samples_cover_every_node_type () =
@@ -146,6 +163,9 @@ let test_decode_reads_back_every_constructor () =
                 ])
             columns)
         columns
+    @ List.map
+        (fun name -> Graphql_node_ref.Keeper (keeper_name name))
+        [ "plain"; "a.b-c_d"; "0" ]
   in
   List.iter
     (fun r ->
@@ -232,6 +252,10 @@ let test_decode_refuses_other_text () =
     ; ( "KeeperAsk with a space that is not escaped"
       , Base64.encode_string "KeeperAsk:a/b c" )
     ; ("LaneAddonAsk with one column", Base64.encode_string "LaneAddonAsk:radio")
+    ; ("Keeper with a capital letter", Base64.encode_string "Keeper:Foo")
+    ; ("Keeper named ..", Base64.encode_string "Keeper:..")
+    ; ("Keeper with an empty name", Base64.encode_string "Keeper:")
+    ; ("Keeper with a slash", Base64.encode_string "Keeper:a/b")
     ]
 
 let test_keeper_group_field_is_the_group_id () =
@@ -264,7 +288,10 @@ let test_answer_one_maps_each_case () =
     [ ("Found is the object", Found 7, "Ok 7")
     ; ("Hidden is null", Hidden, "Ok null")
     ; ("Forbidden is a Forbidden error", Forbidden "no", "Forbidden no")
-    ; ("Failed is a Failed error", Failed "down", "Failed down")
+    ; ("Failed is its own error", Failed (Gql_field_error.Failed "down"), "Failed down")
+    ; ( "a roster failure keeps its kind"
+      , Failed (Gql_field_error.Keeper_roster_unavailable "down")
+      , "Keeper_roster_unavailable down" )
     ]
 
 let test_answer_each_keeps_found_and_stops_at_failed () =
@@ -273,7 +300,7 @@ let test_answer_each_keeps_found_and_stops_at_failed () =
   let loaded_of = function
     | 0 -> Hidden
     | n when n < 0 -> Forbidden "no"
-    | n when n >= 100 -> Failed (Printf.sprintf "item %d" n)
+    | n when n >= 100 -> Failed (Gql_field_error.Failed (Printf.sprintf "item %d" n))
     | n -> Found (n * 10)
   in
   let loads = ref [] in

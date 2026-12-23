@@ -1,335 +1,487 @@
-/**
- * Keeper Config → Slack 손님 카드: the Slack people and channels the Keeper's owner lets talk to the Keeper with
- * no masc account, a button that makes a one-time guest code to hand to a Slack person, a channel picked by name
- * among those the Keeper's Slack app is in, a form that grants one by ids, and a confirmed revocation per grant. The config tab shows the card
- * only to the person who may change the Keeper (`canAccessKeeperPrivateContent`), the rule the server checks
- * again (`lib/auth/slack_guest_routes.mli`).
- */
-
+import { copyToClipboard } from '../../components/common/copyable-code'
+import { registerSlackOwner, takeSlackOwnerCode, type SlackLinkCode } from '../account/slack-links-wire'
 import { html } from '../../lib/html'
 import { type ReactElement, useCallback, useEffect, useRef, useState } from 'react'
-import { currentSessionEpoch, isEpochCurrent } from '../../core/auth'
+import { currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
+import { followReads } from '../../core/observer-notice'
 import type { ApiError } from '../../core/transport'
+import { patchbayPath } from '../../routes/paths'
 import { pushShellToast } from '../../shell/shell-state'
 import {
-  grantSlackGuest,
   listSlackGuests,
   revokeSlackGuest,
   takeSlackGuestCode,
+  withdrawSlackInvitation,
+  type SlackFormerGuest,
+  type SlackInvitation,
   type SlackGuestCode,
   type SlackGuestGrant,
   type SlackGuests,
-  type SlackGuestSubject,
 } from './slack-guests-wire'
-import { SLACK_GUEST_WORDS as words, slackGuestFailureWords } from './slack-guests-words'
+import './slack-guests-card.css'
+import { slackGuestStatus } from './slack-guests-status'
+import { SLACK_GUEST_WORDS as words, slackGuestFailureWords, guestChangeFailure, type SlackGuestAct } from './slack-guests-words'
 
 export interface SlackGuestsCardProps {
   readonly keeperName: string
 }
 
 type Read =
-  /** `previous` is the answer before this read, which still fills the workspace and the picker meanwhile. */
-  | { readonly kind: 'loading'; readonly previous: SlackGuests | null }
+  | { readonly kind: 'loading' }
   | { readonly kind: 'failed'; readonly words: string }
   | { readonly kind: 'loaded'; readonly guests: SlackGuests }
+
+type Removal = { readonly kind: 'withdraw' | 'revoke'; readonly id: string }
+type Change = Exclude<SlackGuestAct, 'read'>
 
 /** At most one change of the card is out at a time. */
 type Busy =
   | { readonly kind: 'taking-code' }
-  | { readonly kind: 'granting' }
-  | { readonly kind: 'revoking'; readonly grantId: string }
-
-/** `teamId: null` stands for the workspace of the Keeper's Slack app until the owner types another. */
-type Draft = { readonly kind: SlackGuestSubject['kind']; readonly teamId: string | null; readonly memberId: string }
-
-const EMPTY_DRAFT: Draft = Object.freeze({ kind: 'person', teamId: null, memberId: '' })
+  | { readonly kind: 'taking-owner-code' }
+  | { readonly kind: 'registering' }
+  | Removal
 
 /** An answer that a newer read or another session made moot: nothing to tell the person. */
 function isMoot(error: ApiError): boolean {
   return error.kind === 'aborted' || error.kind === 'epoch_stale'
 }
 
-function subjectOfDraft(draft: Draft, keeperTeamId: string | null): SlackGuestSubject | null {
-  const teamId = (draft.teamId ?? keeperTeamId ?? '').trim()
-  const memberId = draft.memberId.trim()
-  if (teamId === '' || memberId === '') return null
-  return draft.kind === 'person'
-    ? { kind: 'person', teamId, slackUserId: memberId }
-    : { kind: 'channel', teamId, channelId: memberId }
-}
+const invitationReference = (id: string) => html`
+  <div className="kp-wrap-text">${words.invitationId} <span className="mono">${id}</span></div>
+`
 
-function subjectWords(subject: SlackGuestSubject): { readonly kindLabel: string; readonly label: string; readonly id: string } {
-  return subject.kind === 'person'
-    ? { kindLabel: words.person, label: words.slackUser, id: subject.slackUserId }
-    : { kindLabel: words.channel, label: words.channelId, id: subject.channelId }
+const account = ({ teamId, slackUserId }: { readonly teamId: string; readonly slackUserId: string }) => html`
+  <code className="mono" title=${words.slackUser}>${slackUserId}</code>
+  <code className="mono sg-team" title=${words.workspace}>${teamId}</code>
+`
+
+// A list never contains the secret. Only a still-pending reference from the
+// issuing response may keep it visible through an unrelated connector notice.
+function stillPending(guests: SlackGuests, code: SlackGuestCode | null): boolean {
+  const ref = code?.invitation
+  return guests.owner.state === 'active' && !!ref && ref.expiresAtMs > Date.now()
+    && guests.invitations.some(invitation => invitation.invitationId === ref.invitationId
+      && invitation.issuedAtMs === ref.issuedAtMs && invitation.expiresAtMs === ref.expiresAtMs)
 }
 
 export function SlackGuestsCard({ keeperName }: SlackGuestsCardProps): ReactElement {
-  const [read, setRead] = useState<Read>({ kind: 'loading', previous: null })
+  return html`<${OwnerPanel} key=${JSON.stringify([sessionEpoch.value, keeperName])} keeperName=${keeperName} />`
+}
+
+function OwnerPanel({ keeperName }: SlackGuestsCardProps): ReactElement {
+  const [read, setRead] = useState<Read>({ kind: 'loading' })
   const [busy, setBusy] = useState<Busy | null>(null)
-  const [draft, setDraft] = useState<Draft>(EMPTY_DRAFT)
-  const [confirming, setConfirming] = useState<string | null>(null)
+  const [confirming, setConfirming] = useState<Removal | null>(null)
   const [code, setCode] = useState<SlackGuestCode | null>(null)
-  const [picked, setPicked] = useState('')
-  const [banner, setBanner] = useState<string | null>(null)
+  const [ownerCode, setOwnerCode] = useState<SlackLinkCode | null>(null)
+  const [banner, setBanner] = useState<{ action: Change; message: string } | null>(null)
   const mountedRef = useRef(true)
   const loadAbortRef = useRef<AbortController | null>(null)
+  const write = useRef<'idle' | 'writing' | 'refresh-after-write'>('idle')
+  const guests = read.kind === 'loaded' ? read.guests : null
 
-  const reload = useCallback(async () => {
+  const reload = useCallback(async (mode: 'replace' | 'refresh' = 'replace') => {
+    if (write.current !== 'idle') {
+      write.current = 'refresh-after-write'
+      return
+    }
     loadAbortRef.current?.abort()
     const ctrl = new AbortController()
     loadAbortRef.current = ctrl
     const startEpoch = currentSessionEpoch()
-    setRead((current) => ({
-      kind: 'loading',
-      previous: current.kind === 'loaded' ? current.guests : current.kind === 'loading' ? current.previous : null,
-    }))
+    if (mode === 'replace') {
+      setRead({ kind: 'loading' })
+      setCode(null)
+      setOwnerCode(null)
+      setConfirming(null)
+    }
     const res = await listSlackGuests(keeperName, ctrl.signal)
     if (!mountedRef.current || ctrl.signal.aborted || !isEpochCurrent(startEpoch)) return
-    if (res.ok) setRead({ kind: 'loaded', guests: res.value })
-    else if (!isMoot(res.error)) setRead({ kind: 'failed', words: slackGuestFailureWords('read', res.error) })
+    loadAbortRef.current = null
+    if (res.ok) {
+      setRead({ kind: 'loaded', guests: res.value })
+      if (res.value.owner.state === 'active' || res.value.owner.state === 'another') {
+        setOwnerCode(null)
+        setBanner(current => current?.action === 'register' || current?.action === 'owner-code' ? null : current)
+      }
+      setCode(current => stillPending(res.value, current) ? current : null)
+      setConfirming(current => {
+        if (!current) return null
+        const present = current.kind === 'withdraw'
+          ? res.value.invitations.some(i => i.invitationId === current.id)
+          : [...res.value.grants, ...res.value.formerGuests].some(g => g.grantId === current.id)
+        return present ? current : null
+      })
+    } else if (!isMoot(res.error)) {
+      setCode(null)
+      setOwnerCode(null)
+      setConfirming(null)
+      if (res.error.kind === 'forbidden') setBanner(null)
+      setRead({ kind: 'failed', words: slackGuestFailureWords('read', res.error) })
+    }
   }, [keeperName])
 
-  // The config tab keys this card by the Keeper, so another Keeper mounts a new card and reads again.
   useEffect(() => {
     mountedRef.current = true
+    let queued = false
+    const stop = followReads(['gate_connectors', 'patchbay'], () => {
+      if (queued) return
+      queued = true
+      queueMicrotask(() => {
+        if (!queued) return
+        queued = false
+        void reload('refresh')
+      })
+    })
     void reload()
     return () => {
+      stop()
+      queued = false
       mountedRef.current = false
       loadAbortRef.current?.abort()
     }
   }, [reload])
 
-  const takeCode = async () => {
-    if (busy !== null) return
-    const startEpoch = currentSessionEpoch()
-    setBusy({ kind: 'taking-code' })
+  // The server ends the owner code by its own clock. This only hides it.
+  useEffect(() => {
+    if (!ownerCode) return
+    const timer = setTimeout(() => setOwnerCode(null), Math.max(0, ownerCode.expiresAtMs - Date.now()))
+    return () => clearTimeout(timer)
+  }, [ownerCode])
+
+  // A hidden code still has a pending invitation. Retire both at the first
+  // deadline, including all deadlines crossed while this tab was suspended.
+  useEffect(() => {
+    if (!guests) return
+    const next = guests.invitations.reduce((at, item) => Math.min(at, item.expiresAtMs), code?.expiresAtMs ?? Infinity)
+    if (!Number.isFinite(next)) return
+    const timer = setTimeout(() => {
+      const now = Math.max(next, Date.now())
+      setCode(current => current && current.expiresAtMs > now ? current : null)
+      setConfirming(current => current?.kind === 'withdraw'
+        && guests.invitations.some(i => i.invitationId === current.id && i.expiresAtMs <= now) ? null : current)
+      setRead(current => {
+        if (current.kind !== 'loaded') return current
+        const invitations = current.guests.invitations.filter(i => i.expiresAtMs > now)
+        return { kind: 'loaded', guests: { ...current.guests, invitations } }
+      })
+    }, Math.max(0, next - Date.now()))
+    return () => clearTimeout(timer)
+  }, [code, guests])
+
+  // A notification can precede the HTTP response to our own write. Discard
+  // reads begun before it and reconcile once after the write has settled.
+  const beginWrite = (operation: Busy) => {
+    if (write.current !== 'idle') return false
+    write.current = loadAbortRef.current ? 'refresh-after-write' : 'writing'
+    loadAbortRef.current?.abort()
+    loadAbortRef.current = null
+    setBusy(operation)
     setBanner(null)
+    return true
+  }
+  const finishWrite = (after: 'reload' | 'if-changed' | 'stop') => {
+    const refresh = write.current === 'refresh-after-write'
+    write.current = 'idle'
+    setBusy(null)
+    if (after === 'reload') void reload()
+    else if (refresh && after === 'if-changed') void reload('refresh')
+  }
+
+  const mutationFailed = (action: Change, error: ApiError) => {
+    if (isMoot(error)) return finishWrite('stop')
+    const { message, reload: stale } = guestChangeFailure(action, error)
+    if (error.kind === 'unauthorized') {
+      finishWrite('stop')
+      setCode(null)
+      setOwnerCode(null)
+      setConfirming(null)
+      setRead({ kind: 'failed', words: message })
+      return
+    }
+    setBanner({ action, message })
+    finishWrite(stale ? 'reload' : 'if-changed')
+  }
+
+  const takeCode = async () => {
+    if (!beginWrite({ kind: 'taking-code' })) return
+    const startEpoch = currentSessionEpoch()
+    setCode(null)
+    setConfirming(null)
     const res = await takeSlackGuestCode(keeperName)
     if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
-    setBusy(null)
-    if (res.ok) setCode(res.value)
-    else if (!isMoot(res.error)) setBanner(slackGuestFailureWords('code', res.error))
-  }
-
-  const guests = read.kind === 'loaded' ? read.guests : null
-  const grants = guests ? guests.grants : null
-  const known = guests ?? (read.kind === 'loading' ? read.previous : null)
-  const reach = known ? known.reach : null
-  const keeperTeamId = reach?.state === 'reached' ? reach.teamId : null
-  const channelNames = new Map(reach?.state === 'reached' ? reach.channels.map((c) => [c.channelId, c.name]) : [])
-  const nameOf = (subject: SlackGuestSubject): string | undefined =>
-    subject.kind === 'channel' && subject.teamId === keeperTeamId ? channelNames.get(subject.channelId) : undefined
-  // A channel already granted in the Keeper's workspace, a held revocation included, is not offered again: the
-  // server would answer that it is granted.
-  const grantedHere = new Set(
-    (known ? known.grants : []).flatMap((g) =>
-      g.subject.kind === 'channel' && g.subject.teamId === keeperTeamId ? [g.subject.channelId] : []),
-  )
-  const pickable = reach?.state === 'reached' ? reach.channels.filter((c) => !grantedHere.has(c.channelId)) : []
-  const pickedChannel = pickable.some((c) => c.channelId === picked) ? picked : ''
-
-  /** Grants one guest and says whether it was granted. */
-  const grantSubject = async (subject: SlackGuestSubject): Promise<boolean> => {
-    const startEpoch = currentSessionEpoch()
-    setBusy({ kind: 'granting' })
-    setBanner(null)
-    const res = await grantSlackGuest(keeperName, subject)
-    if (!mountedRef.current || !isEpochCurrent(startEpoch)) return false
-    setBusy(null)
     if (res.ok) {
-      pushShellToast(words.granted, 'success')
-      void reload()
-      return true
-    }
-    if (!isMoot(res.error)) setBanner(slackGuestFailureWords('grant', res.error))
-    return false
+      setCode(res.value)
+      const invitation = res.value.invitation
+      setRead(current => {
+        if (current.kind !== 'loaded') return current
+        const older = current.guests.invitations.filter(i => i.invitationId !== invitation.invitationId)
+        return { kind: 'loaded', guests: { ...current.guests, invitations: [invitation, ...older] } }
+      })
+      finishWrite('if-changed')
+    } else mutationFailed('code', res.error)
   }
 
-  const grant = async () => {
-    if (busy !== null) return
-    const subject = subjectOfDraft(draft, keeperTeamId)
-    if (subject === null) {
-      setBanner(draft.kind === 'person' ? words.missingPerson : words.missingChannel)
+  const copyCode = async (shown: SlackLinkCode, hide: () => void, text = shown.code, done: string = words.copied) => {
+    if (shown.expiresAtMs <= Date.now()) {
+      hide()
       return
     }
-    if (await grantSubject(subject)) setDraft({ ...EMPTY_DRAFT, kind: draft.kind })
-  }
-
-  const grantPicked = async () => {
-    if (busy !== null || keeperTeamId === null) return
-    if (pickedChannel === '') {
-      setBanner(words.missingPick)
-      return
-    }
-    if (await grantSubject({ kind: 'channel', teamId: keeperTeamId, channelId: pickedChannel })) setPicked('')
-  }
-
-  const revoke = async (grantId: string) => {
-    if (busy !== null) return
     const startEpoch = currentSessionEpoch()
-    setBusy({ kind: 'revoking', grantId })
-    setBanner(null)
-    const res = await revokeSlackGuest(keeperName, grantId)
+    const copied = await copyToClipboard(text)
     if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
-    setBusy(null)
+    pushShellToast(copied ? done : words.copyFailed, copied ? 'success' : 'warning')
+  }
+
+  const copyInvitation = (shown: SlackGuestCode) => copyCode(shown, () => setCode(null),
+    words.invitationText(keeperName, shown.code, new Date(shown.expiresAtMs).toLocaleString()), words.invitationCopied)
+
+  const oneTimeCode = (
+    shown: SlackLinkCode, hide: () => void, label: string, below: unknown, first: unknown = null,
+  ) => html`
+    <div>${label} <code className="mono">${shown.code}</code></div>
+    <div className="ap-acct-actions">
+      ${first}
+      <button type="button" className="btn-ghost" data-action="copy-code" disabled=${busy !== null}
+        onClick=${() => { void copyCode(shown, hide) }}>${words.copy}</button>
+      <button type="button" className="btn-ghost" data-action="hide-code" onClick=${hide}>${words.hide}</button>
+    </div>
+    ${below}
+  `
+
+  const owner = guests?.owner
+  const grants = guests && 'teamId' in guests.owner ? guests.grants : null
+
+  const register = async () => {
+    if (!beginWrite({ kind: 'registering' })) return
+    const epoch = currentSessionEpoch()
+    const res = await registerSlackOwner(keeperName)
+    if (!mountedRef.current || !isEpochCurrent(epoch)) return
+    if (res.ok) {
+      finishWrite('stop')
+      window.location.assign(res.value)
+    } else mutationFailed('register', res.error)
+  }
+
+  const takeOwnerCode = async () => {
+    if (!beginWrite({ kind: 'taking-owner-code' })) return
+    const epoch = currentSessionEpoch()
+    setOwnerCode(null)
+    const res = await takeSlackOwnerCode(keeperName)
+    if (!mountedRef.current || !isEpochCurrent(epoch)) return
+    if (res.ok) {
+      setOwnerCode(res.value)
+      finishWrite('if-changed')
+    } else mutationFailed('owner-code', res.error)
+  }
+
+  const remove = async (target: Removal) => {
+    if (!beginWrite(target)) return
+    const startEpoch = currentSessionEpoch()
+    const withdrawing = target.kind === 'withdraw'
+    const res = withdrawing
+      ? await withdrawSlackInvitation(keeperName, target.id)
+      : await revokeSlackGuest(keeperName, target.id)
+    if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
     setConfirming(null)
     if (res.ok) {
-      pushShellToast(words.revoked, 'success')
-      void reload()
+      pushShellToast(withdrawing ? words.withdrawn : words.revoked, 'success')
+      finishWrite('reload')
       return
     }
-    if (isMoot(res.error)) return
-    setBanner(slackGuestFailureWords('revoke', res.error))
-    if (res.error.kind === 'not_found') void reload()
+    mutationFailed(target.kind, res.error)
   }
 
-  const row = (grant: SlackGuestGrant) => {
-    const { kindLabel, label, id } = subjectWords(grant.subject)
-    const name = nameOf(grant.subject)
-    const revokingHere = busy?.kind === 'revoking' && busy.grantId === grant.grantId
-    return html`
-      <li key=${grant.grantId} className="ap-acct-row ap-acct-row--col" data-slack-guest-grant-id=${grant.grantId}>
-        <div className="ap-acct-row-split">
-          <div className="ap-acct-row-top">
-            <span className="rack-wh-pill">${kindLabel}</span>
-            <span>${words.workspace} <code className="mono">${grant.subject.teamId}</code></span>
-            ${name !== undefined && html`<strong data-testid="slack-guest-channel-name">${words.channelName(name)}</strong>`}
-            <span>${label} <code className="mono">${id}</code></span>
-            ${grant.revocationPending && html`
-              <span className="rack-wh-pill" data-tone="warn" title=${words.pendingHint} data-testid="slack-guest-pending">
-                ${words.pending}
-              </span>
-            `}
-          </div>
-          ${confirming !== grant.grantId && html`
+  const removal = ({ kind, id }: Removal, open: string = kind === 'withdraw' ? words.withdraw : words.revoke) => {
+    const active = confirming?.kind === kind && confirming.id === id
+    const changing = busy?.kind === kind && busy.id === id
+    const withdrawing = kind === 'withdraw'
+    const label = withdrawing ? words.withdrawConfirm : words.revokeConfirm
+    const progress = withdrawing ? words.withdrawing : words.revoking
+    return active
+      ? html`
+          <div className="ap-inline-panel ap-inline-panel--err" data-testid=${`slack-guest-${kind}-confirm`}>
+            ${withdrawing && invitationReference(id)}
+            <span>${withdrawing ? words.withdrawWarning : words.revokeWarning}</span>
             <div className="ap-acct-actions">
-              <button type="button" className="btn-ghost" data-action="revoke" disabled=${busy !== null}
-                onClick=${() => setConfirming(grant.grantId)}>
-                ${words.revoke}
-              </button>
-            </div>
-          `}
-        </div>
-        ${confirming === grant.grantId && html`
-          <div className="ap-inline-panel ap-inline-panel--err" data-testid="slack-guest-revoke-confirm">
-            <span>${words.revokeWarning}</span>
-            <div className="ap-acct-actions">
-              <button type="button" className="btn-primary ap-danger-solid" data-action="confirm-revoke"
-                disabled=${busy !== null} onClick=${() => { void revoke(grant.grantId) }}>
-                ${revokingHere ? words.revoking : words.revokeConfirm}
+              <button type="button" className="btn-primary ap-danger-solid" data-action=${`confirm-${kind}`}
+                disabled=${busy !== null} onClick=${() => { void remove({ kind, id }) }}>
+                ${changing ? progress : label}
               </button>
               <button type="button" className="btn-ghost" disabled=${busy !== null} onClick=${() => setConfirming(null)}>
                 ${words.close}
               </button>
             </div>
           </div>
-        `}
-      </li>
-    `
-  }
-
-  const isPerson = draft.kind === 'person'
-
-  const reachPanel = () => {
-    if (reach === null) return null
-    switch (reach.state) {
-      case 'not_reached':
-        return html`<p className="kp-roster-sub kp-wrap-text" data-testid="slack-guest-not-reached">${words.notReached}</p>`
-      case 'unreadable':
-        return html`
-          <div className="ap-inline-alert ap-inline-alert--err" role="alert" data-testid="slack-guest-reach-unreadable">
-            ${words.reachUnreadable}
+        `
+      : html`
+          <div className="ap-acct-actions">
+            <button type="button" className="btn-ghost" data-action=${kind} disabled=${busy !== null}
+              onClick=${() => setConfirming({ kind, id })}>
+              ${open}
+            </button>
           </div>
         `
-      case 'reached':
-        return html`
-          <div className="ap-inline-panel" data-testid="slack-guest-channel-picker">
-            <span className="kp-wrap-text">${words.pickLead}</span>
-            ${pickable.length === 0
-              ? html`<p className="kp-roster-sub kp-wrap-text" data-testid="slack-guest-pick-none">${words.pickNone}</p>`
-              : html`
-                <form className="kp-field-row" onSubmit=${(event: Event) => { event.preventDefault(); void grantPicked() }}>
-                  <select className="kp-input" aria-label=${words.pickChannel} value=${pickedChannel} disabled=${busy !== null}
-                    onChange=${(event: { currentTarget: HTMLSelectElement }) => setPicked(event.currentTarget.value)}>
-                    <option value="">${words.pickPlaceholder}</option>
-                    ${pickable.map((channel) => html`
-                      <option key=${channel.channelId} value=${channel.channelId}>${words.channelName(channel.name)}</option>
-                    `)}
-                  </select>
-                  <button type="submit" className="btn-primary" data-action="grant-channel" disabled=${busy !== null}>
-                    ${busy?.kind === 'granting' ? words.granting : words.grantChannel}
-                  </button>
-                </form>
-              `}
-          </div>
-        `
-    }
   }
+
+  const row = (grant: SlackGuestGrant) => html`
+    <li key=${grant.grantId} className="ap-acct-row ap-acct-row--col" data-slack-guest-grant-id=${grant.grantId}>
+      <div className="ap-acct-row-split">
+        <div className="ap-acct-row-top">
+          ${grant.displayName !== null && html`<strong className="kp-wrap-text" data-testid="slack-guest-name"><bdi>${grant.displayName}</bdi></strong>`}
+          ${account(grant)}
+          ${grant.revocationPending && html`
+            <span className="rack-wh-pill" data-tone="warn" title=${words.pendingHint} data-testid="slack-guest-pending">
+              ${words.pending}
+            </span>
+          `}
+        </div>
+        ${removal({ kind: 'revoke', id: grant.grantId })}
+      </div>
+    </li>
+  `
+
+  const formerRow = ({ grantId, teamId, slackUserId }: SlackFormerGuest) => html`
+    <li key=${grantId} className="ap-acct-row ap-acct-row--col" data-testid="slack-former-guest">
+      <div className="ap-acct-row-split">
+        <div className="ap-acct-row-top">
+          ${account({ teamId, slackUserId })}
+          <span className="rack-wh-pill" data-tone="warn">${words.formerPill}</span>
+        </div>
+        ${removal({ kind: 'revoke', id: grantId }, words.formerRemove)}
+      </div>
+    </li>
+  `
+
+  const invitationRow = ({ invitationId, issuedAtMs, expiresAtMs }: SlackInvitation) => html`
+    <li key=${invitationId} className="ap-acct-row ap-acct-row--col" data-testid="slack-invitation">
+      <div className="ap-acct-row-split">
+        <div className="kp-wrap-text">
+          ${code?.invitation.invitationId === invitationId && html`<strong>${words.newest}</strong>`}
+          ${invitationReference(invitationId)}
+          <div>${words.issued} <time dateTime=${new Date(issuedAtMs).toISOString()}>${new Date(issuedAtMs).toLocaleString()}</time></div>
+          <div>${words.expires} <time dateTime=${new Date(expiresAtMs).toISOString()}>${new Date(expiresAtMs).toLocaleString()}</time></div>
+        </div>
+        ${removal({ kind: 'withdraw', id: invitationId })}
+      </div>
+    </li>
+  `
+
+  const status = guests ? slackGuestStatus(guests) : null
+  const path = guests?.guestPath?.state
+  const pathShut = path !== undefined && path !== 'open' && path !== 'not_wired'
+  const patchbayLink = html`
+    <a className="btn-ghost btn-sm" href=${`#${patchbayPath()}`} target="_blank" rel="noopener noreferrer">${words.reviewTools}</a>
+  `
 
   return html`
-    <section className="kp-card" data-testid="keeper-slack-guests-card">
+    <section className="kp-card sg-guests" data-testid="keeper-slack-guests-card">
       <div className="kp-card-head">
         <h3>${grants ? `${words.title} (${grants.length})` : words.title}</h3>
-        <button type="button" className="btn-ghost" data-action="reload" onClick=${() => { void reload() }}>
+        <button type="button" className="btn-ghost btn-sm" data-action="reload" disabled=${busy !== null} onClick=${() => { void reload() }}>
           ${words.reload}
         </button>
       </div>
-      <p className="kp-roster-sub kp-wrap-text">${words.lead}</p>
+      ${status && html`
+        <div className="sg-status" role="status" data-testid="slack-guest-status" data-tone=${status.tone}>
+          <strong className="sg-now kp-wrap-text">${status.now}</strong>
+          ${status.next !== null && html`<p className="kp-wrap-text">${status.next}</p>`}
+          ${pathShut && patchbayLink}
+        </div>
+      `}
 
-      <div className="ap-inline-panel" data-testid="slack-guest-code-panel">
-        <span className="kp-wrap-text">${words.codeLead}</span>
+      ${banner !== null && html`
+        <div className="ap-inline-alert ap-inline-alert--err" role="alert" data-testid="slack-guest-banner">${banner.message}</div>
+      `}
+
+      ${(owner?.state === 'unregistered' || owner?.state === 'suspended' || owner?.state === 'app_changed') && html`
+        <div className="ap-acct-actions">
+          <button type="button" className="btn-primary" data-action="take-owner-code"
+            disabled=${busy !== null} onClick=${() => { void takeOwnerCode() }}>
+            ${busy?.kind === 'taking-owner-code' ? words.takingOwnerCode : ownerCode ? words.takeAnotherCode : words.takeOwnerCode}
+          </button>
+          <button type="button" className="btn-ghost" data-action="register-owner"
+            disabled=${busy !== null} onClick=${() => { void register() }}>
+            ${busy?.kind === 'registering' ? 'Slack으로 이동 중…' : 'Slack으로 주인 인증'}
+          </button>
+        </div>
+        ${owner.state === 'unregistered' && html`<p className="kp-roster-sub kp-wrap-text">${words.ownerForGood}</p>`}
+        ${ownerCode && html`
+          <div className="ap-inline-panel ap-inline-panel--col kp-wrap-text" data-testid="slack-owner-code">
+            ${oneTimeCode(ownerCode, () => setOwnerCode(null), words.ownerCode, html`
+              <ol>${words.ownerCodeSteps.map(step => html`<li key=${step}>${step}</li>`)}</ol>
+              <p className="kp-roster-sub kp-wrap-text">
+                ${words.ownerCodeUntil(new Date(ownerCode.expiresAtMs).toLocaleString())}
+              </p>
+              <p className="kp-roster-sub kp-wrap-text">${words.ownerCodeWarning}</p>
+            `)}
+          </div>
+        `}
+        <details className="ap-advanced">
+          <summary>${words.ownerMore}</summary>
+          <p className="kp-roster-sub kp-wrap-text">${words.ownerCodeLead}</p>
+        </details>
+      `}
+
+      ${read.kind === 'failed' && html`
+        <div className="ap-inline-alert ap-inline-alert--err" role="alert" data-testid="slack-guest-read-failed">${read.words}</div>
+      `}
+      ${read.kind === 'loading' && html`<div className="kp-empty" role="status">${words.loading}</div>`}
+
+      ${owner && grants && 'teamId' in owner && html`
+        <ul className="ap-acct-list">
+          <li className="ap-acct-row" data-testid="slack-owner">
+            <div className="ap-acct-row-top">
+              <span className="rack-wh-pill" data-tone="ok">${words.ownerPill}</span>
+              ${account(owner)}
+            </div>
+          </li>
+          ${grants.map(row)}
+        </ul>
+        ${grants.length === 0 && html`<p className="kp-roster-sub" data-testid="slack-guest-empty">${words.empty}</p>`}
+      `}
+
+      ${owner?.state === 'active' && html`
         <div className="ap-acct-actions">
           <button type="button" className="btn-primary" data-action="take-code" disabled=${busy !== null}
             onClick=${() => { void takeCode() }}>
             ${busy?.kind === 'taking-code' ? words.takingCode : code ? words.takeAnotherCode : words.takeCode}
           </button>
+          <span className="kp-roster-sub kp-wrap-text">${words.sharedMemory}</span>
         </div>
         ${code && html`
-          <div data-testid="slack-guest-code">
-            <code className="mono">${code.code}</code>
-            <p className="kp-roster-sub kp-wrap-text">${words.codeUntil(new Date(code.expiresAtMs).toLocaleString())}</p>
-            <p className="kp-roster-sub kp-wrap-text">${words.codeWarning}</p>
+          <div className="ap-inline-panel ap-inline-panel--col kp-wrap-text" data-testid="slack-guest-code">
+            ${oneTimeCode(code, () => setCode(null), words.code, html`
+              ${invitationReference(code.invitation.invitationId)}
+              <p className="kp-roster-sub kp-wrap-text">${words.codeUntil(new Date(code.expiresAtMs).toLocaleString())}</p>
+              <p className="kp-roster-sub kp-wrap-text">${words.codeWarning}</p>
+            `, html`
+              <button type="button" className="btn-primary" data-action="copy-invitation" disabled=${busy !== null}
+                onClick=${() => { void copyInvitation(code) }}>${words.copyInvitation}</button>
+            `)}
           </div>
         `}
-      </div>
-
-      ${reachPanel()}
-
-      <p className="kp-roster-sub kp-wrap-text">${words.formLead}</p>
-      <form className="kp-field-row" data-testid="slack-guest-form"
-        onSubmit=${(event: Event) => { event.preventDefault(); void grant() }}>
-        <select className="kp-input" aria-label=${words.kind} value=${draft.kind} disabled=${busy !== null}
-          onChange=${(event: { currentTarget: HTMLSelectElement }) => {
-            const kind = event.currentTarget.value === 'channel' ? 'channel' : 'person'
-            setDraft({ ...draft, kind })
-          }}>
-          <option value="person">${words.person}</option>
-          <option value="channel">${words.channel}</option>
-        </select>
-        <input className="kp-input" aria-label=${words.workspace} placeholder=${words.workspacePlaceholder}
-          value=${draft.teamId ?? keeperTeamId ?? ''} disabled=${busy !== null}
-          onChange=${(event: { currentTarget: HTMLInputElement }) => setDraft({ ...draft, teamId: event.currentTarget.value })} />
-        <input className="kp-input" aria-label=${isPerson ? words.slackUser : words.channelId}
-          placeholder=${isPerson ? words.slackUserPlaceholder : words.channelPlaceholder}
-          value=${draft.memberId} disabled=${busy !== null}
-          onChange=${(event: { currentTarget: HTMLInputElement }) => setDraft({ ...draft, memberId: event.currentTarget.value })} />
-        <button type="submit" className="btn-primary" data-action="grant" disabled=${busy !== null}>
-          ${busy?.kind === 'granting' ? words.granting : words.grant}
-        </button>
-      </form>
-      <p className="kp-roster-sub kp-wrap-text">${isPerson ? words.personHint : words.channelHint}</p>
-
-      ${banner !== null && html`
-        <div className="ap-inline-alert ap-inline-alert--err" role="alert" data-testid="slack-guest-banner">${banner}</div>
       `}
-      ${read.kind === 'failed' && html`
-        <div className="ap-inline-alert ap-inline-alert--err" role="alert" data-testid="slack-guest-read-failed">${read.words}</div>
+
+      ${guests && guests.formerGuests.length > 0 && html`
+        <h4>${words.formerGuests} (${guests.formerGuests.length})</h4>
+        <ul className="ap-acct-list">${guests.formerGuests.map(formerRow)}</ul>
       `}
-      ${read.kind === 'loading' && html`<div className="kp-empty" role="status">${words.loading}</div>`}
-      ${grants && (grants.length === 0
-        ? html`<p className="kp-empty" data-testid="slack-guest-empty">${words.empty}</p>`
-        : html`<ul className="ap-acct-list">${grants.map(row)}</ul>`)}
+      ${guests && guests.invitations.length > 0 && html`
+        <details className="ap-advanced">
+          <summary>${words.invitations} (${guests.invitations.length})</summary>
+          <ul className="ap-acct-list">${guests.invitations.map(invitationRow)}</ul>
+        </details>
+      `}
+      ${owner?.state === 'active' && html`
+        <details className="ap-advanced">
+          <summary>${words.guestMore}</summary>
+          <p className="kp-roster-sub kp-wrap-text">${words.codeLead}</p>
+          <p className="kp-roster-sub kp-wrap-text">${words.invitationLead}</p>
+          <p className="kp-roster-sub kp-wrap-text">${words.personalRules}</p>
+          ${!pathShut && patchbayLink}
+        </details>
+      `}
     </section>
   `
 }

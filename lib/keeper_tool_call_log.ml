@@ -775,9 +775,8 @@ let take_queued_append () =
    counts, and the flush daemon's [Cancelled -> ()] arm then swallowed it: one
    row lost per cancellation, with no counter and no log line (masc#30619).
 
-   Putting the entry back at the front preserves order. This is the shape
-   [Board_votes.flush_dirty] settled on in #26168 — re-mark on failure,
-   because the counter and the log line are not the whole response.
+   Putting the entry back at the front preserves order: the counter and the
+   log line are not the whole response to a failed write.
 
    The requeue does not take the capacity check [enqueue_append] takes, and
    that is deliberate: refusing here would drop the entry this function
@@ -1459,6 +1458,8 @@ let log_call
         | Some evidence -> [ "route_evidence", evidence ]
         | None -> []
       in
+      (* The tool's name stays before the long fields: a reader that wants the
+         rows of some tools parses the others no further than their name. *)
       let json =
         `Assoc
           ([ "ts", `Float (Time_compat.now ())
@@ -1597,6 +1598,15 @@ let read_between ?keeper_name ~from ~until ~limit () =
   | None -> Ok { Keeper_tool_call_index.entries = []; truncated = false; ledger_from = None }
   | Some store ->
     Keeper_tool_call_index.rows_between ~store ?keeper_name ~from ~until ~limit ()
+    |> Result.map_error (fun detail -> Index_unavailable detail)
+
+let fold_spans ~start ~wants ~f =
+  match store () with
+  | None ->
+    let (_ : Keeper_tool_call_index.span list), init = start ~ledger_from:None in
+    Ok init
+  | Some store ->
+    Keeper_tool_call_index.fold_spans ~store ~start ~wants ~f
     |> Result.map_error (fun detail -> Index_unavailable detail)
 
 

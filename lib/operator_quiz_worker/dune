@@ -10,6 +10,8 @@
  (name operator_quiz_worker)
  (public_name masc.operator_quiz_worker)
  (libraries
+  masc.lane_worker_reply
+  masc.lane_worker_server
   base64
   digestif
   eio
@@ -17,10 +19,12 @@
   masc.addon_records
   masc.addon_worker
   masc.iana_zone
+  masc.lane_action_wire
   masc.operator_quiz
   mcp_protocol
   mcp_protocol.eio
   otoml
+  unix
   yojson))
 
 ; -m plain produces

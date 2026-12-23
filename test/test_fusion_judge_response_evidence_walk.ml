@@ -31,31 +31,25 @@ for _ in sys.stdin:pass
 |}
 
 let runtime_fixture cli = Printf.sprintf {|[runtime]
-default="claude_code.claude-opus-5-5"
+default="main"
 [providers.claude_code]
 display-name="Isolated Claude protocol fixture"
 protocol="claude-code"
 command="%s"
-[models."claude-opus-5-5"]
-api-name="claude-opus-5-5"
+[runtime.orders.main]
+steps = [{ service = "claude-code", model = "claude-opus-5-5" }]
+[runtime.orders.evidence-judge]
+steps = [
+  { service = "claude-code", model = "claude-opus-5-5" },
+  { service = "claude-code", model = "claude-sonnet-5" },
+  { service = "claude-code", model = "claude-haiku-4-5" },
+]
+[runtime.services.claude-code.models.claude-opus-5-5]
 max-context=200000
-tools-support=true
-streaming=true
-[claude_code."claude-opus-5-5"]
-[models."claude-sonnet-5"]
-api-name="claude-sonnet-5"
+[runtime.services.claude-code.models.claude-sonnet-5]
 max-context=200000
-tools-support=true
-streaming=true
-[claude_code."claude-sonnet-5"]
-[models."claude-haiku-4-5"]
-api-name="claude-haiku-4-5"
+[runtime.services.claude-code.models.claude-haiku-4-5]
 max-context=200000
-tools-support=true
-streaming=true
-[claude_code."claude-haiku-4-5"]
-[runtime.lanes.evidence-judge]
-candidates=["claude_code.claude-opus-5-5","claude_code.claude-sonnet-5","claude_code.claude-haiku-4-5"]
 |} cli
 
 let write_file ~perm path contents =
@@ -125,5 +119,5 @@ let scenario () = with_workspace (fun work ->
     (String_util.contains_substring detail(field "evidence_id"row|>Yojson.Safe.Util.to_string));
    check bool "seat failure never exposes response bytes"false(String.contains detail '~')
   |Panel_attempt_failed _
-  |Judge_attempt_failed(Timeout|Provider_error _|Empty_response _|Empty_result|Build_error _|Panels_unavailable _|Unknown_route _|Route_unavailable _|Internal_error _)->fail "actual parser failure was reclassified")route.failed_attempts records)
+  |Judge_attempt_failed(Timeout|Provider_error _|Empty_response _|Empty_result|Build_error _|Panels_unavailable _|Unknown_route _|Route_unavailable _)->fail "actual parser failure was reclassified")route.failed_attempts records)
 let ()=run "actual Fusion judge evidence"["controlled official candidate walk",[test_case "two failures survive third success" `Quick scenario]]

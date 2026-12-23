@@ -32,15 +32,24 @@ type order =
   ; answers_now : position option
   ; resumes_at : float option
   ; fusion_seats : string list
+  ; goes_on_to_spare : bool
   ; spare_unreached : int list
   }
+
+type job_lack =
+  | Output_limit
+  | Model
+  | Able_account
+[@@deriving enumerate]
 
 type job =
   { name : string
   ; required : bool
   ; enabled : bool
   ; max_output_tokens : int option
+  ; follows_default : bool
   ; steps : step list
+  ; lacks : job_lack option
   ; answers_now : position option
   ; resumes_at : float option
   }
@@ -76,20 +85,33 @@ type answer =
 type turn_start =
   { order : string
   ; next : place option
+  ; next_after : place list
+  ; leaves_orders : bool
   ; resumes_at : float option
   ; skipped : skip list
   }
 
+type given =
+  | Order of turn_start
+  | Outside_orders
+  | Nothing
+
 type keeper =
   { name : string
   ; follows_default : bool
-  ; start : turn_start option
+  ; given : given
   ; last_answered : answer option
   }
 
+type file =
+  | Runs
+  | Runs_another of Runtime.config_source_revision
+  | Would_run of Runtime.config_source_revision
+  | Refused of string
+
 type t =
   { revision : Runtime.config_source_revision
-  ; changed_revision : Runtime.config_source_revision option
+  ; file : file
   ; context_cap : int option
   ; default_order : string option
   ; spare_order : string option
@@ -108,7 +130,7 @@ type path =
   | Held_until of float
   | Needs_a_person
     (** It is called and refused, until someone gives the account a key, logs it
-        in or pays for it. *)
+        in or pays for it. The walk goes on to the next one. *)
 
 let path_of ~now (runtime : Runtime_instance.t) (standing : Standing.standing) =
   match standing.st_state, standing.st_cause with
@@ -140,12 +162,10 @@ let read_runtimes ~now runtimes =
   let readings = Hashtbl.create (List.length runtimes) in
   List.iter
     (fun (runtime : Runtime_instance.t) ->
-       let key_missing =
-         Runtime_credential_state.(key_missing (of_runtime runtime))
-       in
        let reading =
          read
-           ~key_missing
+           ~credential:
+             Runtime_credential_state.(for_standing (of_runtime runtime) [ runtime ])
            ~scope:(Runtime_instance.quota_scope_of_runtime runtime)
            runtime.candidate_backpressure
        in
@@ -165,31 +185,15 @@ let standing_of readings id =
   Option.map (fun reading -> reading.now.Standing.standing) (Hashtbl.find_opt readings id)
 ;;
 
-let paths readings ids =
+(* A stated time that has passed by [now] holds nobody back. *)
+let paths ~now readings ids =
+  let by_now = function
+    | Held_until until when until <= now -> Callable
+    | (Held_until _ | Callable | Needs_a_person) as path -> path
+  in
   List.filter_map
-    (fun id -> Option.map (fun { path; _ } -> id, path) (Hashtbl.find_opt readings id))
+    (fun id -> Option.map (fun { path; _ } -> id, by_now path) (Hashtbl.find_opt readings id))
     ids
-;;
-
-(* The first of [ids], as a walk takes them, that it calls and that may answer. *)
-let answering readings ids =
-  List.find_map
-    (function
-      | id, Callable -> Some id
-      | _, (Held_until _ | Needs_a_person) -> None)
-    (paths readings ids)
-;;
-
-(* When nobody of [ids] answers, the first time one is called again. *)
-let resumption readings ids =
-  List.filter_map
-    (function
-      | _, Held_until until -> Some until
-      | _, (Callable | Needs_a_person) -> None)
-    (paths readings ids)
-  |> function
-  | [] -> None
-  | first :: rest -> Some (List.fold_left Float.min first rest)
 ;;
 
 let quota_scope_of { runtime; _ } = Some (Runtime_instance.quota_scope_of_runtime runtime)
@@ -207,30 +211,68 @@ let walk_from_the_first ~now readings ids =
   |> List.map (fun { runtime; _ } -> runtime.id)
 ;;
 
-(* An internal job reads no failure, and does not call an account before the
-   time its provider stated. *)
-let walk_of_a_job ~now readings ids =
-  let { Runtime_candidate_standing.walk; held = _ } =
-    List.filter_map (Hashtbl.find_opt readings) ids
-    |> Runtime_candidate_standing.order_exact ~now ~quota_scope_of ~candidate_backpressure_of
+(* An internal job reads no failure and does not call an account before the time
+   its provider stated. A completion review takes the accounts as its steps list
+   them, and the other jobs leave the ones at rest for last. *)
+let walk_of_a_job ~now readings (owner : Runtime_schema.exact_lane_owner) ids =
+  let taken = List.filter_map (Hashtbl.find_opt readings) ids in
+  let walk =
+    match owner with
+    | Builtin Verifier -> taken
+    | Builtin
+        ( Librarian | Hitl_auto_judge | Board_attention | Candle_appraiser | Librarian_memory
+        | Workspace_memory_curator )
+    | Addon (_ : Runtime_schema.addon_lane) ->
+      let { Runtime_candidate_standing.walk; held = _ } =
+        Runtime_candidate_standing.order_exact ~now ~quota_scope_of ~candidate_backpressure_of taken
+      in
+      walk
   in
   List.map (fun { runtime; _ } -> runtime.id) walk
 ;;
 
-(* Which of [positions] a walk that starts now is answered at, and when nobody
-   answers, the first time one of them is called again. *)
-let answer_of readings ~walk positions =
-  let ids = List.map (fun (position : position) -> position.runtime_id) positions in
-  let answers_now =
-    Option.bind
-      (answering readings (walk ids))
-      (fun id ->
-         List.find_opt (fun (position : position) -> String.equal position.runtime_id id) positions)
+(* Whom a walk that takes [ids] in this order gets an answer from: the first of
+   these, or when that one fails it the next, and so on. An account that fails or
+   refuses the walk makes it put the rest in order with [again]. An account it
+   waits for is not called, so it changes nothing. *)
+let rec answerers ~now readings ~again ids =
+  match paths ~now readings ids with
+  | [] -> []
+  | (id, Callable) :: rest ->
+    id :: answerers ~now readings ~again (again ~now (List.map fst rest))
+  | (_, Held_until _) :: rest -> answerers ~now readings ~again (List.map fst rest)
+  | (_, Needs_a_person) :: rest ->
+    answerers ~now readings ~again (again ~now (List.map fst rest))
+;;
+
+(* Those of [ids] for a walk that starts now, or when there are none, the first
+   of the stated times at which there is one. [start] is the order a walk that
+   starts then takes them in. *)
+let answered ~now readings ~start ~again ids =
+  let at now = answerers ~now readings ~again (start ~now ids) in
+  match at now with
+  | _ :: _ as ids -> ids, None
+  | [] ->
+    let stated =
+      List.filter_map
+        (function
+          | _, Held_until until -> Some until
+          | _, (Callable | Needs_a_person) -> None)
+        (paths ~now readings ids)
+      |> List.sort_uniq Float.compare
+    in
+    [], List.find_opt (fun until -> not (List.is_empty (at until))) stated
+;;
+
+(* The first of [positions] to answer, and otherwise when one does. *)
+let answer_of ~now readings ~walk positions =
+  let answerers, resumes_at =
+    List.map (fun (position : position) -> position.runtime_id) positions
+    |> answered ~now readings ~start:walk ~again:walk
   in
-  ( answers_now
-  , match answers_now with
-    | Some _ -> None
-    | None -> resumption readings ids )
+  ( Option.bind (List.nth_opt answerers 0) (fun id ->
+      List.find_opt (fun (position : position) -> String.equal position.runtime_id id) positions)
+  , resumes_at )
 ;;
 
 let refusal_in refusals ~place ~step =
@@ -309,7 +351,7 @@ let order_view ~now ~step_of ~fusion_seats_of readings (order : Runtime_schema.o
   let steps = List.mapi (step_of ~place:(Runtime_schema.Order order.id)) order.steps in
   let positions = positions_of steps in
   let answers_now, resumes_at =
-    answer_of readings ~walk:(walk_from_the_first ~now readings) positions
+    answer_of ~now readings ~walk:(walk_from_the_first readings) positions
   in
   ( { name = order.id
     ; context_limit = order.max_context
@@ -321,6 +363,7 @@ let order_view ~now ~step_of ~fusion_seats_of readings (order : Runtime_schema.o
     ; answers_now
     ; resumes_at
     ; fusion_seats = fusion_seats_of order.id
+    ; goes_on_to_spare = false
     ; spare_unreached = []
     }
   , positions )
@@ -343,20 +386,67 @@ let steps_shown (models : Runtime_schema.named_models) =
   | Runtime_ids _ -> None
 ;;
 
-let job_view ~now ~step_of ~called readings (job : Runtime_schema.exact_output_lane_decl) steps =
+let waits_for_a_limit (job : Runtime_schema.exact_output_lane_decl) =
+  match job.owner with
+  | Builtin lane -> Standalone_lane.states_output_limit lane && Option.is_none job.max_output_tokens
+  | Addon (_ : Runtime_schema.addon_lane) -> false
+;;
+
+(* The order the jobs that name no model follow. *)
+let default_order (settings : Runtime_schema.config) =
+  Option.bind settings.default_runtime_id (fun id ->
+    List.find_opt
+      (fun (order : Runtime_schema.order) -> String.equal order.id id)
+      settings.orders.declared)
+;;
+
+(* [called] is [None] while MASC cannot say whom the job calls. *)
+let lack_of settings (job : Runtime_schema.exact_output_lane_decl) ~steps ~called =
+  if not job.enabled
+  then None
+  else (
+    match steps, called with
+    | [], (Some (_ : string list) | None) ->
+      (* With a limit it would follow the default order. *)
+      Some
+        (if waits_for_a_limit job && Option.is_some (default_order settings)
+         then Output_limit
+         else Model)
+    | _ :: _, (Some _ | None) when waits_for_a_limit job -> Some Output_limit
+    | _ :: _, Some [] -> Some Able_account
+    | _ :: _, (Some (_ :: _) | None) -> None)
+;;
+
+let job_view
+      ~now
+      ~step_of
+      ~called
+      readings
+      settings
+      (job : Runtime_schema.exact_output_lane_decl)
+      steps
+  =
   let name = Runtime_schema.exact_lane_key job.owner in
-  let steps = List.mapi (step_of ~place:(Runtime_schema.Job job.owner)) steps in
-  let called = Option.value (List.assoc_opt name called) ~default:[] in
+  let place : Runtime_schema.step_place =
+    match job.steps with
+    | Own _ -> Job job.owner
+    | Follows_default order -> Order order.id
+  in
+  let steps = List.mapi (step_of ~place) steps in
+  let called = List.assoc_opt name called in
   let answers_now, resumes_at =
     positions_of steps
-    |> List.filter (fun (position : position) -> List.mem position.runtime_id called)
-    |> answer_of readings ~walk:(walk_of_a_job ~now readings)
+    |> List.filter (fun (position : position) ->
+      Option.fold called ~none:false ~some:(List.mem position.runtime_id))
+    |> answer_of ~now readings ~walk:(fun ~now -> walk_of_a_job ~now readings job.owner)
   in
   { name
   ; required = is_required job.owner
   ; enabled = job.enabled
   ; max_output_tokens = job.max_output_tokens
+  ; follows_default = Runtime_schema.follows_default job
   ; steps
+  ; lacks = lack_of settings job ~steps ~called
   ; answers_now
   ; resumes_at
   }
@@ -366,23 +456,12 @@ let job_view ~now ~step_of ~called readings (job : Runtime_schema.exact_output_l
    the add-ons. *)
 let jobs_of (settings : Runtime_schema.config) =
   let declared = settings.exact_output_lane_decls in
-  let builtin lane : Runtime_schema.exact_output_lane_decl =
-    let owner = Runtime_schema.Builtin lane in
-    match
-      List.find_opt
-        (fun (job : Runtime_schema.exact_output_lane_decl) ->
-           Runtime_schema.equal_exact_lane_owner job.owner owner)
-        declared
-    with
-    | Some job -> job
-    | None ->
-      { owner
-      ; enabled = true
-      ; steps = []
-      ; slot_ids = []
-      ; max_output_tokens = None
-      ; thinking = None
-      }
+  let builtin lane =
+    List.find_opt
+      (fun (job : Runtime_schema.exact_output_lane_decl) ->
+         Runtime_schema.equal_exact_lane_owner job.owner (Builtin lane))
+      declared
+    |> Option.value ~default:(Runtime_schema.unstated_job lane)
   in
   let is_of_an_addon (job : Runtime_schema.exact_output_lane_decl) =
     match job.owner with
@@ -390,6 +469,15 @@ let jobs_of (settings : Runtime_schema.config) =
     | Builtin _ -> false
   in
   List.map builtin Standalone_lane.all @ List.filter is_of_an_addon declared
+;;
+
+let job_lacks settings ~called =
+  List.filter_map
+    (fun (job : Runtime_schema.exact_output_lane_decl) ->
+       let called = List.assoc_opt (Runtime_schema.exact_lane_key job.owner) called in
+       steps_shown (Runtime_schema.models_of_job job)
+       |> Option.map (fun steps -> job, lack_of settings job ~steps ~called))
+    (jobs_of settings)
 ;;
 
 let job_views ~now ~step_of readings settings =
@@ -404,8 +492,17 @@ let job_views ~now ~step_of readings settings =
   List.filter_map
     (fun job ->
        steps_shown (Runtime_schema.models_of_job job)
-       |> Option.map (job_view ~now ~step_of ~called readings job))
+       |> Option.map (job_view ~now ~step_of ~called readings settings job))
     (jobs_of settings)
+;;
+
+(* A seat calls the first account that is on, and no other after it. The ones
+   that are off are shown, as in an order. *)
+let without_uncalled runtime_id (step : step) =
+  let is_shown (call : call) =
+    (not call.enabled) || Option.equal String.equal runtime_id (Some call.runtime_id)
+  in
+  { step with calls = List.filter is_shown step.calls }
 ;;
 
 let seat_views ~step_of (media : Runtime_schema.media_overrides) =
@@ -413,8 +510,11 @@ let seat_views ~step_of (media : Runtime_schema.media_overrides) =
     (fun seat ->
        steps_shown (Runtime_schema.models_of_seat media seat)
        |> Option.map (fun steps ->
-         let steps = List.mapi (step_of ~place:(Runtime_schema.Seat seat)) steps in
-         { seat; step = List.nth_opt steps 0 }))
+         { seat
+         ; step =
+             List.nth_opt (List.mapi (step_of ~place:(Runtime_schema.Seat seat)) steps) 0
+             |> Option.map (without_uncalled (Runtime_schema.runtime_of_seat media seat))
+         }))
     Runtime_schema.all_of_media_seat
 ;;
 
@@ -449,7 +549,7 @@ let place_in positions ~order ~spare id =
 let turn_start ~now ~snapshot ~spare ~readings ~positions ~keeper_name order =
   let spill = Runtime.spill_of_keeper ~keeper_name in
   let place = place_in positions ~order ~spare in
-  let walked, declared =
+  let walk ~now =
     match
       Keeper_turn_driver.assignment_walk_order
         ~now
@@ -464,40 +564,48 @@ let turn_start ~now ~snapshot ~spare ~readings ~positions ~keeper_name order =
          | `Lane lane -> Runtime_lane.walk_ids (Runtime.lane_walk ~keeper_name ~spill lane)
          | `Unavailable _ | `Missing -> walk.declared) )
   in
-  let next = answering readings walked in
-  let rec before = function
-    | [] -> []
-    | id :: rest ->
-      if Option.fold next ~none:false ~some:(String.equal id) then [] else id :: before rest
+  let _, declared = walk ~now in
+  let answerers, resumes_at =
+    answered
+      ~now
+      readings
+      ~start:(fun ~now (_ : string list) -> fst (walk ~now))
+      (* After a refusal every mark sends its account back, the Keeper's own too. *)
+      ~again:(walk_from_the_first readings)
+      declared
+  in
+  let next = List.nth_opt answerers 0 in
+  let passed_over =
+    List.take_while (fun id -> not (Option.equal String.equal next (Some id))) declared
   in
   { order
   ; next = Option.bind next place
-  ; resumes_at =
-      (match next with
-       | Some _ -> None
-       | None -> resumption readings walked)
+  ; next_after = List.filter_map place (List.drop 1 answerers)
+  ; leaves_orders = List.exists (fun id -> Option.is_none (place id)) answerers
+  ; resumes_at
   ; skipped =
       List.filter_map
         (fun id ->
            match place id, standing_of readings id with
            | Some place, Some standing -> Some { place; standing }
            | None, (Some _ | None) | Some _, None -> None)
-        (before declared)
+        passed_over
   }
 ;;
 
-let keeper_view ~now ~base_path ~snapshot ~spare ~readings ~positions name =
-  let source, target = Runtime_dispatch_lanes.assignment_target snapshot name in
+let keeper_view ~now ~base_path ~snapshot ~target_of ~spare ~readings ~positions name =
+  let source, target = target_of name in
   { name
   ; follows_default =
       (match source with
        | Runtime_dispatch_lanes.Default -> true
-       | Explicit -> false)
-  ; start =
+       | Runtime_dispatch_lanes.Explicit -> false)
+  ; given =
       (match target with
+       | None -> Nothing
        | Some order when List.mem_assoc order positions ->
-         Some (turn_start ~now ~snapshot ~spare ~readings ~positions ~keeper_name:name order)
-       | Some _ | None -> None)
+         Order (turn_start ~now ~snapshot ~spare ~readings ~positions ~keeper_name:name order)
+       | Some (_ : string) -> Outside_orders)
   ; last_answered = last_answer ~readings ~base_path ~keeper_name:name
   }
 ;;
@@ -510,34 +618,56 @@ let is_operators reading name =
   | Registered_operator_keeper | Unregistered_keeper | Authz_uncertain -> true
 ;;
 
-(* Fusion reads its seats from the file at each call. A file or a section it
-   cannot read names no seat here, and Fusion says so itself. *)
-let fusion_seats (on_disk : (Runtime.config_observation, string) result) =
-  let toml =
-    Result.bind on_disk (fun { source_text; _ } -> Runtime_config_text.lane_edit_toml source_text)
-  in
-  fun lane_id ->
-    match Result.bind toml (Runtime_config_text.lane_fusion_seats ~lane_id) with
-    | Ok seats -> List.map (fun (path, (_ : Fusion_policy.seat_kind), (_ : string)) -> path) seats
-    | Error (_ : string) -> []
+(* The Fusion seats of the text last read, with the route each names. To read
+   them takes a parse of the whole file, and a screen reads this view again
+   whenever an account's usage moves. *)
+type seat_routes =
+  { of_revision : Runtime.config_source_revision
+  ; routes : ((string * Fusion_policy.seat_kind * string) list, string) result
+  }
+
+let last_seat_routes : seat_routes option Atomic.t = Atomic.make None
+
+let seat_routes_of ({ source_text; source_revision; path = _ } : Runtime.config_observation) =
+  match Atomic.get last_seat_routes with
+  | Some { of_revision; routes } when of_revision = source_revision -> routes
+  | Some _ | None ->
+    let routes =
+      let* toml = Runtime_config_text.lane_edit_toml source_text in
+      Fusion_config.seat_routes_of_toml toml
+      |> Result.map_error Fusion_config.config_error_message
+    in
+    Atomic.set last_seat_routes (Some { of_revision = source_revision; routes });
+    routes
 ;;
 
+(* The Fusion seats that name an order. Fusion reads its seats from the file at
+   each call. A file or a section it cannot read names no seat here, and Fusion
+   says so itself. *)
+let fusion_seats settings (on_disk : (Runtime.config_observation, string) result) =
+  match Result.bind on_disk seat_routes_of with
+  | Error (_ : string) -> fun (_ : string) -> []
+  | Ok routes ->
+    fun order ->
+      Runtime_config_text.lane_references settings routes ~lane_id:order
+      |> Runtime_config_text.fusion_seats
+;;
+
+(* The settings a screen shows, and the text they were read from. *)
 let source
       (snapshot : Runtime.dashboard_runtime_resolved_snapshot)
       (on_disk : (Runtime.config_observation, string) result)
   =
   match snapshot.rs_source, on_disk with
-  | Some (revision, config), Ok { source_revision; _ } when source_revision <> revision ->
-    Ok (revision, Some source_revision, config)
-  | Some (revision, config), (Ok _ | Error _) -> Ok (revision, None, config)
+  | Some source, (Ok _ | Error _) -> Ok source
   | None, Error detail -> Error detail
   | None, Ok { source_text; source_revision; path } ->
     Runtime_toml.parse_string source_text
-    |> Result.map (fun config -> source_revision, None, config)
+    |> Result.map (fun config -> source_revision, config)
     |> Result.map_error (fun errors ->
       Printf.sprintf
         "%s: %s"
-        path
+        (Filename.basename path)
         (String.concat
            "; "
            (List.map
@@ -545,11 +675,38 @@ let source
               errors)))
 ;;
 
+let settings () =
+  source (Runtime.dashboard_runtime_resolved_snapshot ()) (Runtime.load_config_observation ())
+  |> Result.map snd
+;;
+
+(* Both screens let nobody change anything until a text the server would run is
+   read in. One it refuses stays open to the change that corrects it. *)
+let file_of
+      (snapshot : Runtime.dashboard_runtime_resolved_snapshot)
+      (on_disk : (Runtime.config_observation, string) result)
+  =
+  match snapshot.rs_source, on_disk with
+  | Some (revision, (_ : Runtime_schema.config)), Ok { source_revision; _ } ->
+    if source_revision <> revision then Runs_another source_revision else Runs
+  | Some _, Error (_ : string) -> Runs
+  | None, Ok { source_text; source_revision; path } ->
+    (match
+       Runtime.validate_config_text
+         ~runtime_config_path:path
+         ~called:(Filename.basename path)
+         source_text
+     with
+     | Ok () -> Would_run source_revision
+     | Error why -> Refused why)
+  | None, Error why -> Refused why
+;;
+
 let load ~now ~(config : Workspace.config) =
   let snapshot = Runtime.dashboard_runtime_resolved_snapshot () in
   let on_disk = Runtime.load_config_observation () in
-  let* revision, changed_revision, settings = source snapshot on_disk in
-  let fusion_seats_of = fusion_seats on_disk in
+  let* revision, settings = source snapshot on_disk in
+  let fusion_seats_of = fusion_seats settings on_disk in
   let readings = read_runtimes ~now snapshot.rs_runtimes in
   let is_on account =
     Option.fold
@@ -558,7 +715,7 @@ let load ~now ~(config : Workspace.config) =
       ~some:(fun (provider : Runtime_schema.provider) -> provider.enabled)
   in
   let step_of ~place index step =
-    step_view ~is_on ~refusals:snapshot.rs_steps_passed_over readings ~place index step
+    step_view ~is_on ~refusals:snapshot.rs_order_refusals readings ~place index step
   in
   let drawn =
     List.map (order_view ~now ~step_of ~fusion_seats_of readings) settings.orders.declared
@@ -574,24 +731,42 @@ let load ~now ~(config : Workspace.config) =
     | Some places, `Lane lane ->
       let walk = Runtime.lane_walk ~spill:Operator_keeper_spill lane in
       { order with
-        spare_unreached = unreached readings ~walked:(Runtime_lane.walk_ids walk) places
+        goes_on_to_spare = not (List.is_empty walk.spare)
+      ; spare_unreached = unreached readings ~walked:(Runtime_lane.walk_ids walk) places
       }
     | Some _, (`Unavailable _ | `Missing) | None, (`Lane _ | `Unavailable _ | `Missing) -> order
   in
   let access = Runtime_account_access.read_once () in
+  (* A server that waits for settings gives nobody a route. These have them. *)
+  let assignments, target_of =
+    match snapshot.rs_source with
+    | Some _ -> snapshot.rs_assignments, Runtime_dispatch_lanes.assignment_target snapshot
+    | None ->
+      ( settings.keeper_assignments
+      , Runtime_dispatch_lanes.target
+          ~assignments:settings.keeper_assignments
+          ~default:settings.default_runtime_id )
+  in
   Ok
     { revision
-    ; changed_revision
+    ; file = file_of snapshot on_disk
     ; context_cap = settings.orders.context_cap
     ; default_order = Option.bind settings.default_runtime_id named
     ; spare_order = spare
     ; orders = List.map (fun (order, _) -> with_spare order) drawn
     ; services = Models_account_view.load ~now settings
     ; keepers =
-        Runtime_dispatch_lanes.all_keeper_names ~snapshot ~config
+        Runtime_dispatch_lanes.all_keeper_names ~assignments ~config
         |> List.filter (is_operators access)
         |> List.map
-             (keeper_view ~now ~base_path:config.base_path ~snapshot ~spare ~readings ~positions)
+             (keeper_view
+                ~now
+                ~base_path:config.base_path
+                ~snapshot
+                ~target_of
+                ~spare
+                ~readings
+                ~positions)
     ; jobs = job_views ~now ~step_of readings settings
     ; media = seat_views ~step_of settings.media
     }

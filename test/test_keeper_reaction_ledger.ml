@@ -48,18 +48,15 @@ let board_stimulus ?(post_id = "post-42") ?updated_at () :
   }
 ;;
 
-let fusion_completed_stimulus ?(run_id = "fus-ledger-1") () :
-  Keeper_event_queue.stimulus
-  =
-  { post_id = "fusion-run:" ^ run_id
+let delegate_completed_stimulus : Keeper_event_queue.stimulus =
+  { post_id = "keeper-delegate:operation-ledger-1"
   ; urgency = Keeper_event_queue.Normal
   ; arrived_at = 1234.5
   ; payload =
-      Keeper_event_queue.Fusion_completed
-        { run_id
-        ; terminal = Keeper_event_queue.Fusion_succeeded "use approach B"
-        ; board_post_id = "post-fus"
-        ; channel = Keeper_continuation_channel.unrouted "test fixture"
+      Keeper_event_queue.Delegate_completed
+        { dc_operation_id = "operation-ledger-1"
+        ; dc_keeper = "delegate"
+        ; dc_terminal = Keeper_event_queue.Delegate_replied "use approach B"
         }
   }
 ;;
@@ -777,7 +774,7 @@ let test_fleet_other_queued_payload_does_not_explain_pending () =
   with_temp_base @@ fun base_path ->
   let keeper_name = "different-payload-identity" in
   let pending = board_stimulus ~post_id:"shared-post-id" () in
-  let other = { (fusion_completed_stimulus ()) with post_id = pending.post_id } in
+  let other = { delegate_completed_stimulus with post_id = pending.post_id } in
   Keeper_reaction_ledger.record_event_queue_stimulus ~base_path ~keeper_name pending;
   Keeper_registry_event_queue.enqueue ~base_path keeper_name other;
   let fleet = Keeper_reaction_ledger.fleet_summary_json
@@ -801,11 +798,11 @@ let test_fleet_board_pending_is_not_certified_by_same_post () =
     | Keeper_event_queue.Board_signal board ->
       { stimulus with payload = Board_signal
           { board with kind = Comment_added { comment_id = id; parent_id = None } } }
-    | Board_routing_pending _ | Board_attention _ | Bootstrap | Fusion_completed _ | Schedule_due _
+    | Board_routing_pending _ | Board_attention _ | Bootstrap | Schedule_due _
     | Connector_attention _ | Hitl_resolved _ | Ask_answered _
     | Completion_authority_rejected _ | Task_outcome _ | Task_cancelled _
     | Workspace_message _ | Delegate_completed _ | Composition_completed _
-    | Tool_result_ready _ | Owned_job_completed _ | Check_run_finished _ | Fork_completed _ | Patchbay_event _ ->
+    | Tool_result_ready _ | Check_run_finished _ | Fork_completed _ | Patchbay_event _ ->
       fail "board fixture has a non-board payload" in
   let original = comment "comment-a" and other = comment "comment-b" in
   check bool "different comments are different queue identities" false
@@ -852,11 +849,11 @@ let test_fleet_schedule_occurrence_payload_identity () =
     let queued = match original.payload with
       | Keeper_event_queue.Schedule_due wake ->
         { original with payload = Schedule_due { wake with occurrence_id = queued_occurrence } }
-      | Board_signal _ | Board_routing_pending _ | Board_attention _ | Bootstrap | Fusion_completed _
+      | Board_signal _ | Board_routing_pending _ | Board_attention _ | Bootstrap
       | Connector_attention _ | Hitl_resolved _ | Ask_answered _
       | Completion_authority_rejected _ | Task_outcome _ | Task_cancelled _
       | Workspace_message _ | Delegate_completed _ | Composition_completed _
-      | Tool_result_ready _ | Owned_job_completed _ | Check_run_finished _ | Fork_completed _ | Patchbay_event _ ->
+      | Tool_result_ready _ | Check_run_finished _ | Fork_completed _ | Patchbay_event _ ->
         fail "schedule fixture has a non-schedule payload" in
     Keeper_reaction_ledger.record_event_queue_stimulus ~base_path ~keeper_name original;
     let module P = Keeper_event_queue_persistence in
@@ -914,11 +911,11 @@ let test_fleet_duplicate_scheduled_queue_entries_require_attention () =
   let malformed_occurrence (stimulus : Keeper_event_queue.stimulus) = match stimulus.payload with
     | Keeper_event_queue.Schedule_due wake ->
       { stimulus with payload = Schedule_due { wake with occurrence_id = "different-occurrence" } }
-    | Board_signal _ | Board_routing_pending _ | Board_attention _ | Bootstrap | Fusion_completed _
+    | Board_signal _ | Board_routing_pending _ | Board_attention _ | Bootstrap
     | Connector_attention _ | Hitl_resolved _ | Ask_answered _
     | Completion_authority_rejected _ | Task_outcome _ | Task_cancelled _
     | Workspace_message _ | Delegate_completed _ | Composition_completed _
-    | Tool_result_ready _ | Owned_job_completed _ | Check_run_finished _ | Fork_completed _ | Patchbay_event _ ->
+    | Tool_result_ready _ | Check_run_finished _ | Fork_completed _ | Patchbay_event _ ->
       fail "schedule fixture has a non-schedule payload" in
   let malformed_immediate = malformed_occurrence original in
   let malformed_low = malformed_occurrence other in
@@ -960,11 +957,11 @@ let test_fleet_ambiguous_ledger_id_requires_attention () =
     | Keeper_event_queue.Schedule_due wake ->
       { initial with post_id = "board:shared-post";
         payload = Schedule_due { wake with occurrence_id = "board:shared-post" } }
-    | Board_signal _ | Board_routing_pending _ | Board_attention _ | Bootstrap | Fusion_completed _
+    | Board_signal _ | Board_routing_pending _ | Board_attention _ | Bootstrap
     | Connector_attention _ | Hitl_resolved _ | Ask_answered _
     | Completion_authority_rejected _ | Task_outcome _ | Task_cancelled _
     | Workspace_message _ | Delegate_completed _ | Composition_completed _
-    | Tool_result_ready _ | Owned_job_completed _ | Check_run_finished _ | Fork_completed _ | Patchbay_event _ ->
+    | Tool_result_ready _ | Check_run_finished _ | Fork_completed _ | Patchbay_event _ ->
       fail "schedule fixture has a non-schedule payload" in
   let board = board_stimulus ~post_id:"shared-post" () in
   List.iter (fun (label, stimuli, expected_attention) ->
@@ -1072,7 +1069,7 @@ let test_fleet_summary_surfaces_durable_event_queue_backlog () =
   Keeper_registry_event_queue.enqueue
     ~base_path
     keeper_name
-    (fusion_completed_stimulus ());
+    delegate_completed_stimulus;
   let fleet =
     Keeper_reaction_ledger.fleet_summary_json
       ~owner_lifecycle:owner_not_observed
@@ -1120,10 +1117,10 @@ let test_fleet_summary_surfaces_durable_event_queue_backlog () =
          String.equal (json |> member "payload_kind" |> to_string) "board_signal"
          && json |> member "count" |> to_int = 2)
        payload_counts);
-  check bool "fusion_completed durable payload count is surfaced" true
+  check bool "keeper_delegate_completed durable payload count is surfaced" true
     (List.exists
        (fun json ->
-         String.equal (json |> member "payload_kind" |> to_string) "fusion_completed"
+         String.equal (json |> member "payload_kind" |> to_string) "keeper_delegate_completed"
          && json |> member "count" |> to_int = 1)
        payload_counts)
 ;;
@@ -1561,25 +1558,6 @@ let test_repeated_turn_reactions_advance_recorded_at_timestamps () =
    payload is unrepresentable — the prior [test_malformed_typed_payload_degrades_summary]
    covered a parse-error path that can no longer occur and was removed. *)
 
-(* Regression: a recorded [Fusion_completed] stimulus is a recognized
-   closed-sum kind and must NOT be quarantined by the closed row decoder,
-   which would degrade the summary on every async fusion wake.  (We assert
-   only the quarantine counter: with no reaction row the stimulus is still
-   legitimately pending.) *)
-let test_fusion_completed_stimulus_is_supported () =
-  with_temp_base @@ fun base_path ->
-  let keeper_name = "fusion-keeper" in
-  Keeper_reaction_ledger.record_event_queue_stimulus
-    ~base_path
-    ~keeper_name
-    (fusion_completed_stimulus ());
-  let summary =
-    Keeper_reaction_ledger.summary_for_keeper ~base_path ~keeper_name ~limit:10
-  in
-  check int "fusion_completed survives the closed row decoder" 0
-    (summary |> member "quarantined_row_count" |> to_int)
-;;
-
 (* Drift guard: [stimulus_kind_of_string] must stay the inverse of
    [stimulus_kind_to_string] for every closed-sum variant, and reject unknowns. *)
 let test_stimulus_kind_string_roundtrip () =
@@ -1599,7 +1577,6 @@ let test_stimulus_kind_string_roundtrip () =
       check bool "stimulus_kind round-trips through string" true (roundtrips k))
     [ Keeper_reaction_ledger.Board_signal
     ; Keeper_reaction_ledger.Bootstrap
-    ; Keeper_reaction_ledger.Fusion_completed
     ; Keeper_reaction_ledger.Schedule_due
     ; Keeper_reaction_ledger.Connector_attention
     ; Keeper_reaction_ledger.Hitl_resolved
@@ -2575,8 +2552,7 @@ let test_repeated_evidence_reads_do_not_double_count () =
     check bool "the turn start appended after the first read is seen" true
       third.turn_started_seen;
     check int "the appended row is counted once" 2 third.matched_record_count;
-    (* A ledger asked about a second stimulus rereads from zero, and the first
-       stimulus's answer must survive that unchanged. *)
+    (* Asking about a second stimulus leaves the first one's answer as it was. *)
     let other = board_stimulus ~post_id:"post-repeat-other" () in
     let other_id = Keeper_reaction_ledger.stimulus_id_of_event_queue other in
     Keeper_reaction_ledger.record_event_queue_stimulus ~base_path ~keeper_name other;
@@ -2624,6 +2600,27 @@ let with_warm_evidence f =
     let initial = require_complete_evidence "warm" (read ()) in
     check int "initial source present" 1 initial.matched_record_count;
     f ~base_path ~keeper_name ~stimulus ~path ~read)
+;;
+
+(* The row read before is blanked in place, which an append-only ledger never
+   does, so an answer that still holds it did not read the row again. *)
+let test_a_new_stimulus_reads_only_what_was_appended () =
+  with_warm_evidence (fun ~base_path ~keeper_name ~stimulus:_ ~path ~read ->
+    let length = (Unix.stat path).st_size in
+    let channel = open_out_gen [ Open_wronly; Open_binary ] 0o600 path in
+    Fun.protect ~finally:(fun () -> close_out channel) (fun () ->
+      output_string channel ("{}" ^ String.make (length - 3) ' ' ^ "\n"));
+    let other = board_stimulus ~post_id:"cursor-later" () in
+    Keeper_reaction_ledger.record_event_queue_stimulus ~base_path ~keeper_name other;
+    let later =
+      require_complete_evidence "later stimulus"
+        (Keeper_reaction_ledger.event_queue_reaction_evidence_result
+           ~base_path ~keeper_name
+           ~stimulus_id:(Keeper_reaction_ledger.stimulus_id_of_event_queue other))
+    in
+    check int "the appended stimulus is found" 1 later.matched_record_count;
+    let first = require_complete_evidence "first stimulus" (read ()) in
+    check int "the earlier row was not read again" 1 first.matched_record_count)
 ;;
 
 let test_evidence_prune_invalidates_and_readmission_survives () =
@@ -2701,6 +2698,8 @@ let () =
     [ ( "ledger"
       , [ test_case "valid replay survives a damaged event identity" `Quick
             test_valid_replay_survives_damaged_event_identity
+        ; test_case "a new stimulus reads only what was appended" `Quick
+            test_a_new_stimulus_reads_only_what_was_appended
         ; test_case "pruned evidence is invalidated and can return" `Quick
             test_evidence_prune_invalidates_and_readmission_survives
         ; test_case "same-length replacement invalidates evidence" `Quick
@@ -2883,10 +2882,6 @@ let () =
             "unknown reaction is quarantined without clearing pending"
             `Quick
             test_unknown_reaction_is_quarantined_without_clearing_pending
-        ; test_case
-            "fusion_completed stimulus is supported (RFC-0266)"
-            `Quick
-            test_fusion_completed_stimulus_is_supported
         ; test_case
             "stimulus_kind string round-trip drift guard"
             `Quick

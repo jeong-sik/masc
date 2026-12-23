@@ -5,6 +5,7 @@ open Runtime_toml_providers
 
 let thinking_control_format_key = "thinking-control-format"
 let accepted_reasoning_efforts_key = "accepted-reasoning-efforts"
+let anthropic_thinking_control_key = "anthropic-thinking-control"
 let thinking_control_token_key = "thinking-control-token"
 
 let exact_non_empty_string_opt_field ~(path : string) (tbl : Otoml.t) (key : string)
@@ -18,6 +19,12 @@ let exact_non_empty_string_opt_field ~(path : string) (tbl : Otoml.t) (key : str
   | Ok (Some value) when value <> String.trim value ->
     Error (error (path ^ "." ^ key) (key ^ " must not have leading or trailing whitespace"))
   | Ok (Some value) -> Ok (Some value)
+;;
+
+let hyphenated = String.map (function '_' -> '-' | c -> c)
+
+let thinking_control_format_name format =
+  hyphenated (Llm_provider.Capability_vocab.canonical_label_of_thinking_control_format format)
 ;;
 
 let parse_thinking_control_format ~(path : string) ~(token : string option) (raw : string)
@@ -38,10 +45,8 @@ let parse_thinking_control_format ~(path : string) ~(token : string option) (raw
   match Llm_provider.Capability_vocab.decode_thinking_control_format { label; token } with
   | Ok format -> Ok format
   | Error (Llm_provider.Capability_vocab.Unknown_label _) ->
-    let kebab_values =
-      List.map
-        (String.map (function '_' -> '-' | c -> c))
-        Llm_provider.Capability_vocab.thinking_control_format_values
+    let names =
+      List.map hyphenated Llm_provider.Capability_vocab.thinking_control_format_values
     in
     Error
       (error
@@ -49,7 +54,7 @@ let parse_thinking_control_format ~(path : string) ~(token : string option) (raw
          (Printf.sprintf
             "unknown thinking-control-format %S — expected one of %s"
             raw
-            (String.concat "|" kebab_values)))
+            (String.concat "|" names)))
   | Error Llm_provider.Capability_vocab.Token_required ->
     Error
       (error
@@ -78,6 +83,9 @@ let parse_thinking_control_format ~(path : string) ~(token : string option) (raw
    matching keeps the misspelt-key typo guard whole. The value is ignored. *)
 let legacy_model_capability_keys = [ "supports-reasoning-budget" ]
 
+let supports_image_input_key = "supports-image-input"
+let supports_image_output_key = "supports-image-output"
+
 let parse_model_capabilities ~(path : string) (tbl : Otoml.t)
   : (Runtime_schema.model_capabilities, parse_error list) result
   =
@@ -85,15 +93,15 @@ let parse_model_capabilities ~(path : string) (tbl : Otoml.t)
     [ Runtime_number_key.(name Max_output_tokens)
     ; thinking_control_format_key
     ; thinking_control_token_key
-    ; "anthropic-thinking-control"
+    ; anthropic_thinking_control_key
     ; accepted_reasoning_efforts_key
     ; "reasoning-streaming-format"
     ; "supports-tool-choice"
     ; "supports-required-tool-choice"
     ; "supports-named-tool-choice"
     ; "supports-parallel-tool-calls"
-    ; "supports-image-input"
-    ; "supports-image-output"
+    ; supports_image_input_key
+    ; supports_image_output_key
     ; "supports-document-input"
     ; "supports-audio-input"
     ; "supports-video-input"
@@ -158,7 +166,7 @@ let parse_model_capabilities ~(path : string) (tbl : Otoml.t)
                  Llm_provider.Capability_vocab.reasoning_streaming_format_syntax)))
   in
   let anthropic_thinking_control_result =
-    match typed_find "a string" path tbl "anthropic-thinking-control" Otoml.get_string with
+    match typed_find "a string" path tbl anthropic_thinking_control_key Otoml.get_string with
     | Error errors -> Error errors
     | Ok None -> Ok None
     | Ok (Some raw) ->
@@ -172,9 +180,10 @@ let parse_model_capabilities ~(path : string) (tbl : Otoml.t)
        | None ->
          Error
            (error
-              (path ^ ".anthropic-thinking-control")
+              (path ^ "." ^ anthropic_thinking_control_key)
               (Printf.sprintf
-                 "unknown anthropic-thinking-control %S — expected %s"
+                 "unknown %s %S — expected %s"
+                 anthropic_thinking_control_key
                  raw
                  (String.concat
                     "|"
@@ -269,8 +278,8 @@ let parse_model_capabilities ~(path : string) (tbl : Otoml.t)
   let* supports_required_tool_choice = b "supports-required-tool-choice" in
   let* supports_named_tool_choice = b "supports-named-tool-choice" in
   let* supports_parallel_tool_calls = b "supports-parallel-tool-calls" in
-  let* supports_image_input = b "supports-image-input" in
-  let* supports_image_output = b "supports-image-output" in
+  let* supports_image_input = b supports_image_input_key in
+  let* supports_image_output = b supports_image_output_key in
   let* supports_document_input = b "supports-document-input" in
   let* supports_audio_input = b "supports-audio-input" in
   let* supports_video_input = b "supports-video-input" in

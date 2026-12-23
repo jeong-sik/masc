@@ -179,9 +179,23 @@ export async function bindMusicStudio(signal?: AbortSignal) {
   // The private operator route addresses one exact incarnation. Tie that
   // identity to the workspace whose saved project is open in this editor.
   const scope = capability?.workspace
-  const operator = capability && scope?.base_path === expected_workspace.base_path && scope.masc_root === expected_workspace.masc_root
-    ? bindMusicOperator(capability.lane, lifetime) : undefined
-  return { command, keeperAccess: operator?.keeperAccess, recordDiagnostic: operator?.recordDiagnostic }
+  const lane = scope?.base_path === expected_workspace.base_path && scope.masc_root === expected_workspace.masc_root ? capability?.lane : undefined
+  const operator = lane && bindMusicOperator(lane, lifetime)
+  const follow = lane && ((changed: () => void) => followMusicLane(lane, changed))
+  return { command, keeperAccess: operator?.keeperAccess, recordDiagnostic: operator?.recordDiagnostic, follow }
+}
+
+// The server announces each observation of a lane, and it observes the lane
+// after every action that can change it, such as a Keeper's edit of a song.
+function followMusicLane(lane: MusicLane, changed: () => void): () => void {
+  const stops = [
+    subscribeObserverFrames(({ data }) => {
+      if (isRecord(data) && data.dataset === 'lane_addons' && data.instance_id === lane.instance_id) changed()
+    }),
+    subscribeObserverReconnect(changed),
+    subscribeObserverResync(changed),
+  ]
+  return () => stops.forEach((stop) => stop())
 }
 
 export async function bindMusicCommands(signal?: AbortSignal) {

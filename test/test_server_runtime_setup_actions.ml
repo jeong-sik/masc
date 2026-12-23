@@ -120,7 +120,7 @@ let test_config_observation_and_parse_settled_cache () = Eio_main.run (fun _env 
   Unix.mkdir config_dir 0o700;
   let runtime = Filename.concat config_dir "runtime.toml" in
   let valid_toml = {|[runtime]
-default = "agy.gemini"
+default = "main"
 
 [providers.agy]
 protocol = "acp"
@@ -129,11 +129,11 @@ command = "/usr/bin/true"
 args = ["acp"]
 credentials = { type = "file", path = "~/acct.json" }
 
-[models.gemini]
-api-name = "gemini-fixture"
-max-context = 128000
+[runtime.orders.main]
+steps = [{ service = "antigravity", model = "gemini-fixture" }]
 
-[agy.gemini]
+[runtime.services.antigravity.models.gemini-fixture]
+max-context = 128000
 |} in
   save runtime valid_toml;
   Unix.sleepf 0.07;
@@ -327,7 +327,7 @@ base = "openai_chat"
    | Ok current -> Snapshot.publish current
    | Error e -> Alcotest.fail (Snapshot.error_to_string e));
   let module Inventory = Runtime_wizard_inventory in
-  let rows = Inventory.integrations ~include_credential_references:false config in
+  let rows = Inventory.integrations config in
   let ids = List.map (fun (r : Inventory.integration) -> r.id) rows in
   Alcotest.(check bool) "external catalog occupies both alternatives" true
     (List.mem "client.kimi_acp" ids && List.mem "client.kimi_acp.2" ids);

@@ -390,13 +390,7 @@ let update ~refresh (config : Workspace.config) (request : Update.request) =
 let install () =
   Atomic.set Workspace_hooks.keeper_skill_update_fn (fun config request ->
     let refresh () =
-      match Runtime.load_config_observation () with
-      | Error message -> Error message
-      | Ok observation ->
-        Server_skill_snapshot_runtime.refresh_from_observation
-          ~base_path:config.Workspace.base_path
-          observation
-        |> Result.map_error Server_skill_snapshot_runtime.error_to_string
+      Server_skill_snapshot_runtime.refresh ~base_path:config.Workspace.base_path
     in
     update ~refresh config request)
 ;;

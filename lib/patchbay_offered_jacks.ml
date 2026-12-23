@@ -13,7 +13,6 @@ type out_jack_view = {
 type tool_category =
   | Toolcat_plan
   | Toolcat_operator
-  | Toolcat_runtime
   | Toolcat_run
   | Toolcat_agent
   | Toolcat_task
@@ -83,19 +82,19 @@ let offered_out_jack_view ?utilities ~rings owner port =
         }
   | Error _ -> None
 
-(* [Guest_inbox] is the source of [out.guest_message] alone. The walk laws
-   ([Patchbay_walks]) let it go only to a walk's [in.run]. *)
-let out_jack_operator_only jack =
+(* The walk laws ([Patchbay_walks]) let [out.connector_message] go only to the
+   same Keeper's [in.connector_turn], and [out.connector_answer] only to its
+   [in.connector_reply]. A patch holds both cables or neither. *)
+let out_jack_authority jack =
   match Patchbay_jack_rings.source jack with
-  | Patchbay_jack_rings.Guest_inbox ->
-      Patchbay_first_class.requires_operator_authority_in_port
-        Patchbay_first_class.In_walk_run
+  | Patchbay_jack_rings.Connector_path ->
+      Patchbay_first_class.port_authority Patchbay_first_class.In_connector_turn
   | Patchbay_jack_rings.Observer
   | Patchbay_jack_rings.Utility_output
   | Patchbay_jack_rings.Addon_output (_ : string)
   | Patchbay_jack_rings.Addon_action (_ : string)
   | Patchbay_jack_rings.Addon_any ->
-      false
+      Patchbay_first_class.Any_patch
 
 (* How a jack outside any patch rings, for the add-ons in [installed]. *)
 let rings_outside_patch ~installed =
@@ -121,7 +120,8 @@ let static_out_ports =
     Patchbay_first_class.Out_check_failed;
     Patchbay_first_class.Out_check_stopped;
     Patchbay_first_class.Out_check_invalid;
-    Patchbay_first_class.Out_guest_message;
+    Patchbay_first_class.Out_connector_message;
+    Patchbay_first_class.Out_connector_answer { review = None };
     Patchbay_first_class.Out_goal_phase_changed;
     Patchbay_first_class.Out_goal_executing;
     Patchbay_first_class.Out_goal_verifying;
@@ -156,7 +156,6 @@ let offered_out_jacks_of_owner ~rings owner =
 let category_of_module_tag = function
   | Tool_dispatch.Mod_plan -> Toolcat_plan
   | Tool_dispatch.Mod_operator -> Toolcat_operator
-  | Tool_dispatch.Mod_local_runtime -> Toolcat_runtime
   | Tool_dispatch.Mod_run -> Toolcat_run
   | Tool_dispatch.Mod_agent -> Toolcat_agent
   | Tool_dispatch.Mod_task -> Toolcat_task

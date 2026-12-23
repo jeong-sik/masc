@@ -53,3 +53,18 @@ val bot_token_opt : unit -> string option
 (** Resolved Discord bot token for REST and gateway auth. Returns [None] when
     the connector is disabled/invalid or when neither the protected file nor
     [DISCORD_BOT_TOKEN] provides a non-blank token. *)
+
+val download_deadline_store_name : string
+val download_deadline_toml_key : string
+
+(** Seconds all the files of one message that starts a turn may take to be
+    found and downloaded, from [discord_files.download_deadline_sec] in
+    runtime.toml (more than zero). *)
+val download_deadline_sec : unit -> float
+
+val upload_timeout_store_name : string
+val upload_timeout_toml_key : string
+
+(** Seconds each multipart Create Message request may take, from
+    [discord_files.upload_timeout_sec] in runtime.toml (more than zero). *)
+val upload_timeout_sec : unit -> float

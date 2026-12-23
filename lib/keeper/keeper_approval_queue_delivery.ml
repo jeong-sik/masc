@@ -119,43 +119,49 @@ type continuation_projection_result =
   | Continuation_projection_recorded
   | Continuation_projection_not_ready
 
-let settled_continuation_readiness
-      ~base_path ~(resolution : Keeper_event_queue.hitl_resolution) =
+type delivery_mode = Host_turn | Native_input
+
+let settled_continuation_readiness mode
+      ~base_path ~keeper_name ~(resolution : Keeper_event_queue.hitl_resolution) =
   match resolution.decision with
   | Keeper_event_queue.Hitl_rejected _ -> Ok (Continuation_ready None)
   | Keeper_event_queue.Hitl_approved ->
     (match approved_resolution_delivery ~base_path ~id:resolution.approval_id with
-     | Ok delivery -> Ok (continuation_readiness_of_delivery delivery)
+     | Ok { request; _ } when Keeper_gate_types.is_scoped_review request.tool_name ->
+       (* Only the receiving turn may spend this decision. Close any unused
+          review before writing its receipt. A retry can finish the receipt
+          after a crash without giving the next turn an executable grant. *)
+       (match close_review ~base_path ~keeper_name
+                ~id:resolution.approval_id ~channel:resolution.channel with
+        | Error error -> Error (grant_error_to_string error)
+        | Ok Consumption_not_matching -> Error "human review does not match its continuation"
+        | Ok (Consumption_committed _ | Consumption_already_committed) ->
+          Ok (Continuation_ready (Some request.tool_name)))
+     | Ok delivery ->
+       (match mode with
+        | Host_turn -> Ok (continuation_readiness_of_delivery delivery)
+        | Native_input ->
+          if String.equal delivery.request.keeper_name keeper_name
+          then Ok (Continuation_ready (Some delivery.request.tool_name))
+          else Error "native continuation belongs to another Keeper")
      | Error error -> Error (grant_error_to_string error))
 ;;
 
-let ensure_settled_continuation_chat_projection
+let record_delivery mode
       ~base_path ~keeper_name ~(resolution : Keeper_event_queue.hitl_resolution) =
-  Result.bind (settled_continuation_readiness ~base_path ~resolution)
+  Result.bind (settled_continuation_readiness mode ~base_path ~keeper_name ~resolution)
     (fun readiness ->
       Keeper_approval_queue_projection.record_settled_continuation
         ~base_path ~keeper_name ~approval_id:resolution.approval_id ~readiness)
 ;;
 
-let record_native_continuation_delivery ~base_path ~keeper_name
-    ~(resolution : Keeper_event_queue.hitl_resolution) =
-  let tool_name = match resolution.decision with
-    | Keeper_event_queue.Hitl_rejected _ -> Ok None
-    | Keeper_event_queue.Hitl_approved ->
-      (match approved_resolution_delivery ~base_path ~id:resolution.approval_id with
-       | Ok {request; _} when request.keeper_name = keeper_name -> Ok (Some request.tool_name)
-       | Ok _ -> Error "native continuation belongs to another Keeper"
-       | Error error -> Error (grant_error_to_string error)) in
-  Result.bind tool_name (fun tool_name ->
-    Keeper_approval_queue_projection.record_settled_continuation
-      ~base_path ~keeper_name ~approval_id:resolution.approval_id
-      ~readiness:(Continuation_ready tool_name))
-;;
+let ensure_settled_continuation_chat_projection = record_delivery Host_turn
+let record_native_continuation_delivery = record_delivery Native_input
 
 let ensure_failed_continuation_chat_projection
       ~base_path ~keeper_name ~(resolution : Keeper_event_queue.hitl_resolution)
       ~(route : Keeper_runtime_failure_route.route) =
-  Result.bind (settled_continuation_readiness ~base_path ~resolution)
+  Result.bind (settled_continuation_readiness Host_turn ~base_path ~keeper_name ~resolution)
     (fun readiness ->
       Keeper_approval_queue_projection.record_failed_continuation
         ~base_path ~keeper_name ~approval_id:resolution.approval_id ~readiness ~route)

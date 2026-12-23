@@ -2,8 +2,8 @@
     catalog suggests for Codex or Claude Code. A row is a suggestion, not proof
     that an account may use the model; nothing here asks the client.
 
-    [runtime-model-list], [runtime-model-info] and the setup routes that
-    declare an account read the same rule from here. *)
+    The list of a service on the models screens and the setup routes that
+    declare an account read the rule from here. *)
 
 type client =
   | Claude_code
@@ -29,13 +29,17 @@ val context_in_snapshot :
     Client suggestions, when requested, further narrow that same selection. *)
 
 val efforts_in_snapshot :
-  ?client:client ->
-  ?provider:string ->
+  client:client ->
   Llm_provider.Catalog_snapshot.t ->
   string ->
   Llm_provider.Reasoning_effort.t list option
 (** The efforts the same rows accept. [None] when they disagree or do not
     say. *)
+
+val recommended_temperature_in_snapshot :
+  provider:string -> Llm_provider.Catalog_snapshot.t -> string -> float option
+(** The temperature the same rows recommend. [None] when they disagree or do
+    not say. *)
 
 val models_for_snapshot :
   client -> Llm_provider.Catalog_snapshot.t -> (model list, string) result

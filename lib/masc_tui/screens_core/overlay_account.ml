@@ -34,10 +34,11 @@ let put_kv grid ~clip ~x ~y ~key_st ~val_st ~key value =
   let adv2 = put_clipped grid ~clip ~x:(x + adv) ~y ~style:val_st value in
   adv + adv2
 
-let format_integration_line (it : Wire_account.person_integration) =
+let format_integration_line ~lang (it : Wire_account.person_integration) =
+  let tr ko en = Say.resolve lang (Say.make ~ko ~en) in
   let methods =
     match it.connect with
-    | [] -> "none"
+    | [] -> tr "연결 방법 없음" "no way to connect"
     | xs ->
         String.concat ","
           (List.map Wire_account.connect_method_to_string xs)
@@ -46,37 +47,24 @@ let format_integration_line (it : Wire_account.person_integration) =
     match it.calls with
     | Wire_account.Calls_allowed -> "OK"
     | Wire_account.Calls_refused r ->
-        "refused: " ^ Wire_account.integration_refusal_to_string r
+        tr "거절됨: " "refused: " ^ Wire_account.integration_refusal_to_string r
   in
   let models_str =
     match it.models with
-    | [] -> "models=none"
+    | [] -> tr "부를 수 있는 모델 없음" "no model to call"
     | xs ->
-        let preview =
-          if List.length xs <= 3 then String.concat ", " xs
-          else
-            Printf.sprintf "%s, %s (+%d)" (List.nth xs 0) (List.nth xs 1)
-              (List.length xs - 2)
-        in
-        "models=" ^ preview
+        let names = List.map (fun (m : Wire_account.person_model) -> m.model) xs in
+        let shown = 2 in
+        if List.length names <= shown + 1 then String.concat ", " names
+        else
+          Printf.sprintf "%s (+%d)"
+            (String.concat ", " (List.take shown names))
+            (List.length names - shown)
   in
   Printf.sprintf "%s (%s) [%s] %s · %s" it.integration_id it.display_name
     methods calls_str models_str
 
-let format_withheld_line (it : Wire_account.person_integration) =
-  match it.withheld with
-  | [] -> None
-  | xs ->
-      let items =
-        xs
-        |> List.map (fun (w : Wire_account.withheld_model) ->
-               Printf.sprintf "%s(%s)" w.model
-                 (Wire_account.withheld_reason_to_string w.reason))
-        |> String.concat ", "
-      in
-      Some ("    withheld:" ^ items)
-
-let format_account_line ~(acct_store : Account_store.t)
+let format_account_line ~lang ~(acct_store : Account_store.t)
     (acc : Wire_account.provider_account) =
   let kind_str =
     match acc.kind with
@@ -95,16 +83,16 @@ let format_account_line ~(acct_store : Account_store.t)
   in
   let rt_str =
     match runtimes with
-    | [] -> "no runtime"
+    | [] -> Say.resolve lang (Say.make ~ko:"검증한 모델 없음" ~en:"no checked model")
     | rs ->
         rs
         |> List.map (fun (r : Wire_account.provider_runtime) ->
-               match r.model with
-               | Wire_account.Runtime_model m ->
-                   Printf.sprintf "%s(%s)" r.runtime_id m
-               | Wire_account.Runtime_model_unread u ->
-                   Printf.sprintf "%s(unread:%s)" r.runtime_id
-                     (Wire_account.runtime_unread_reason_to_string u))
+               let name = Say.resolve lang (Account_store.runtime_name r) in
+               match r.unread with
+               | None -> name
+               | Some reason ->
+                   Printf.sprintf "%s (%s)" name
+                     (Say.resolve lang (Account_store.unread_reason reason)))
         |> String.concat ", "
   in
   Printf.sprintf "%s  [%s · %s]%s  -> %s" acc.provider_account_id
@@ -309,7 +297,7 @@ let render grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t) =
       if line_ok () then begin
         let hdr =
           Say.resolve lang
-            (Say.make ~ko:"다중 계정 개인 프로바이더" ~en:"Multi-Account Own Providers")
+            (Say.make ~ko:"내 모델 계정" ~en:"My model accounts")
         in
         Card.draw_hairline ~pad_x ~label:hdr ~focused:false ~bg grid ~rect:inner
           ~y:!y ~theme;
@@ -343,7 +331,10 @@ let render grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t) =
             | Observed.Loading _ ->
                 ignore
                   (put_clipped grid ~clip:body_clip ~x:content_x ~y:!y
-                     ~style:whisper_st "Integrations: loading...");
+                     ~style:whisper_st
+                     (Say.resolve lang
+                        (Say.make ~ko:"연결할 수 있는 서비스를 읽는 중..."
+                           ~en:"Reading the services you can connect...")));
                 next_line ()
             | Observed.Failed { reason; _ } ->
                 let clean =
@@ -352,18 +343,28 @@ let render grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t) =
                 in
                 ignore
                   (put_clipped grid ~clip:body_clip ~x:content_x ~y:!y
-                     ~style:warn_st ("Integrations error: " ^ clean));
+                     ~style:warn_st
+                     (Say.resolve lang
+                        (Say.make ~ko:"연결할 수 있는 서비스를 읽지 못했습니다: "
+                           ~en:"The services you can connect could not be read: ")
+                      ^ clean));
                 next_line ()
             | Observed.Unreported | Observed.Absent ->
                 ignore
                   (put_clipped grid ~clip:body_clip ~x:content_x ~y:!y
-                     ~style:whisper_st "Integrations: not loaded ([r] refresh)");
+                     ~style:whisper_st
+                     (Say.resolve lang
+                        (Say.make ~ko:"연결할 수 있는 서비스를 아직 읽지 않았습니다 ([r] 새로고침)"
+                           ~en:"The services you can connect are not read yet ([r] refresh)")));
                 next_line ()
             | Observed.Value { data; _ } ->
                 if data.integrations = [] then begin
                   ignore
                     (put_clipped grid ~clip:body_clip ~x:content_x ~y:!y
-                       ~style:whisper_st "Integrations: none reported");
+                       ~style:whisper_st
+                       (Say.resolve lang
+                          (Say.make ~ko:"이 서버에는 연결할 수 있는 서비스가 없습니다"
+                             ~en:"This server has no service to connect")));
                   next_line ()
                 end
                 else
@@ -377,15 +378,8 @@ let render grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t) =
                         in
                         ignore
                           (put_clipped grid ~clip:body_clip ~x:content_x ~y:!y
-                             ~style:st (format_integration_line it));
-                        next_line ();
-                        (match format_withheld_line it with
-                        | Some wline when line_ok () ->
-                            ignore
-                              (put_clipped grid ~clip:body_clip ~x:content_x
-                                 ~y:!y ~style:whisper_st wline);
-                            next_line ()
-                        | Some _ | None -> ())
+                             ~style:st (format_integration_line ~lang it));
+                        next_line ()
                       end)
                     data.integrations
           end;
@@ -458,7 +452,9 @@ let render grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t) =
             | Observed.Loading _ ->
                 ignore
                   (put_clipped grid ~clip:body_clip ~x:content_x ~y:!y
-                     ~style:whisper_st "Provider accounts: loading...");
+                     ~style:whisper_st
+                     (Say.resolve lang
+                        (Say.make ~ko:"내 계정을 읽는 중..." ~en:"Reading your accounts...")));
                 next_line ()
             | Observed.Failed { reason; _ } ->
                 let clean =
@@ -467,20 +463,28 @@ let render grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t) =
                 in
                 ignore
                   (put_clipped grid ~clip:body_clip ~x:content_x ~y:!y
-                     ~style:warn_st ("Provider accounts error: " ^ clean));
+                     ~style:warn_st
+                     (Say.resolve lang
+                        (Say.make ~ko:"내 계정을 읽지 못했습니다: "
+                           ~en:"Your accounts could not be read: ")
+                      ^ clean));
                 next_line ()
             | Observed.Unreported | Observed.Absent ->
                 ignore
                   (put_clipped grid ~clip:body_clip ~x:content_x ~y:!y
                      ~style:whisper_st
-                     "Provider accounts: not loaded ([r] refresh)");
+                     (Say.resolve lang
+                        (Say.make ~ko:"내 계정을 아직 읽지 않았습니다 ([r] 새로고침)"
+                           ~en:"Your accounts are not read yet ([r] refresh)")));
                 next_line ()
             | Observed.Value { data; _ } ->
                 if data.provider_accounts = [] then begin
                   ignore
                     (put_clipped grid ~clip:body_clip ~x:content_x ~y:!y
                        ~style:whisper_st
-                       "Provider accounts: none connected ([l] CLI login · [K] add API key)");
+                       (Say.resolve lang
+                          (Say.make ~ko:"연결한 계정이 없습니다 ([l] 로그인 · [K] API 키 등록)"
+                             ~en:"No account is connected ([l] sign in · [K] add an API key)")));
                   next_line ()
                 end
                 else
@@ -516,7 +520,7 @@ let render grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t) =
                         in
                         let txt =
                           prefix
-                          ^ format_account_line ~acct_store:model.account acc
+                          ^ format_account_line ~lang ~acct_store:model.account acc
                         in
                         ignore
                           (put_clipped grid ~clip:row_r ~x:content_x ~y:!y

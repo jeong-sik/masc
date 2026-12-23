@@ -88,21 +88,21 @@ let runtime_toml allowance endpoint =
     | Declared -> "max-concurrent = 1\n"
     | Undeclared -> "" in
   Printf.sprintf {|[runtime]
-default = "openai.chat"
+default = "main"
 [providers.openai]
 display-name = "Controlled endpoint fixture"
 protocol = "openai-compatible-http"
 endpoint = "%s"
-[providers.openai.credentials]
+%s[providers.openai.credentials]
 type = "env"
 key = "OPENAI_API_KEY"
-[models.chat]
-api-name = "gpt-4o"
+[runtime.orders.main]
+steps = [{ service = "openai", model = "gpt-4o" }]
+[runtime.services.openai.models.gpt-4o]
 max-context = 128000
 tools-support = false
 streaming = false
-[openai.chat]
-%s|} endpoint declaration
+|} endpoint declaration
 
 let fork ~sw f =
   let result, resolve = Eio.Promise.create () in
@@ -129,7 +129,7 @@ let ordinary ~sw ~net config =
 
 let exact_flow config =
   let declaration : EO.declared_target =
-    {target_ref="openai.chat"; binding=config;
+    {target_ref="openai.gpt-4o"; binding=config;
      credential=EO.Credential_resolved config.LP.Provider_config.api_key;
      (* The public exact API requires an explicit transport deadline. It is
         not used as the synchronization/assertion boundary in this fixture. *)
@@ -138,7 +138,7 @@ let exact_flow config =
   let snapshot = EO.load_resolver_snapshot
       ~catalog:(EO.Embedded_with_targets [declaration]) ()
       |> get_ok "exact snapshot must use the original runtime binding" in
-  let admitted_target = EO.admit_target_ref snapshot "openai.chat"
+  let admitted_target = EO.admit_target_ref snapshot "openai.gpt-4o"
       |> get_ok "exact runtime target must be admitted" in
   let candidate = EO.make_flow_candidate ~id:"controlled" ~admitted_target
       |> get_ok "exact flow candidate must be constructed" in
@@ -166,7 +166,7 @@ let execute_exact ?(on_receipt=(fun _ -> ())) ~net ~clock flow =
 let judge ~work ~sw ~net () =
   Fusion_judge.run ~base_dir:work ~sw ~net
     ~judge_system_prompt:"Return the requested synthesis."
-    ~judge_model:"openai.chat" ~question:"controlled endpoint concurrency"
+    ~judge_model:"openai.gpt-4o" ~question:"controlled endpoint concurrency"
     ~panel:[] ~web_tools:false ()
 
 let assert_released config =
@@ -217,7 +217,7 @@ let with_fixture allowance f =
                 |> get_ok "controlled runtime fixture must persist";
               Runtime.init_default ~config_path:path |> get_ok "controlled runtime must initialize";
               let configs = Runtime_agent_core_runner.resolve_runtime_providers_for_turn
-                  ~runtime_id:"openai.chat" () |> get_ok "HTTP runtime must resolve" in
+                  ~runtime_id:"openai.gpt-4o" () |> get_ok "HTTP runtime must resolve" in
               let config = match configs with
                 | [config] -> config | _ -> fail "fixture must resolve one original binding" in
               check (option int) "actual runtime carries the allowance declaration"
@@ -286,7 +286,7 @@ let test_mixed_declared () = with_fixture Declared (fun ~work ~sw ~net ~clock ~a
      (match failure with
       | Fusion_types.Provider_error _ -> ()
       | Timeout | Empty_response _ | Empty_result | Build_error _ | Parse_error _
-      | Panels_unavailable _ | Unknown_route _ | Route_unavailable _ | Internal_error _ ->
+      | Panels_unavailable _ | Unknown_route _ | Route_unavailable _ ->
         fail "actual Fusion 429 must remain a provider failure"));
   assert_released config;
   judge ~work ~sw ~net () |> get_ok "Fusion succeeds after 429" |> ignore;

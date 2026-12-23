@@ -1,5 +1,6 @@
 (** Export the finite readiness decision to the browser. Each row is
-    evaluated by the same extracted predicate used by runtime-verify. *)
+    evaluated by the same extracted predicate used by runtime-verify.
+    [efforts] is every effort a check can ask for. *)
 module C = Runtime_verification_contract
 module A = Runtime_verification_account
 
@@ -31,7 +32,8 @@ let () =
     [ "schema", `String C.schema
     ; "path", `String A.path
     ; "waitMs", `Int (int_of_float (A.reply_timeout_s *. 1000.))
-    ; "bindingSeparator", `String Runtime_binding_key.separator
+    ; "efforts", `List (List.map (fun effort -> `String effort)
+                          Llm_provider.Reasoning_effort.all_wire_values)
     ; "records", `Assoc records
     ; "success", rule None
     ; "failures", `Assoc failures ]

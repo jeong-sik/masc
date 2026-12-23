@@ -103,7 +103,6 @@ let codex_config ~runtime ~system_prompt ~output_schema
   ; model = execution.model
   ; context_window = Some (Runtime_instance.max_context_of_runtime runtime)
   ; native = Runtime_native_tools.codex_default
-  ; pre_tool_hook = None
   ; developer_instructions = system_prompt
   ; admission_timeout_s = execution.timeout_s
   ; output_schema
@@ -157,6 +156,10 @@ type media_output =
   { mime_type : string
   ; data_bytes : string
   }
+
+type model_refusal = Runtime_codex_app_server.model_refusal =
+  | Selection_unavailable
+  | Turn_rerouted
 
 type response =
   { text : string
@@ -232,7 +235,7 @@ let panel_failure ~runtime_id = function
       (( Runtime_codex_app_server.Invalid_config _
        | Runtime_codex_app_server.Spawn_refused _
        | Runtime_codex_app_server.Reasoning_effort_admission_failed _
-       | Runtime_codex_app_server.Pre_tool_hook_not_in_force _
+       | Runtime_codex_app_server.Thread_not_isolated
        | Runtime_codex_app_server.Account_read_failed _
        | Runtime_codex_app_server.Turn_input_write_failed _
        | Runtime_codex_app_server.Protocol_error _
@@ -282,6 +285,7 @@ let panel_failure ~runtime_id = function
   | Acp_failure (Runtime_acp_client.Timeout _) -> Fusion_types.Timeout
   | Acp_failure
       (( Runtime_acp_client.Invalid_config _
+       | Runtime_acp_client.Login_missing
        | Runtime_acp_client.Spawn_refused _
        | Runtime_acp_client.Protocol_error _
        | Runtime_acp_client.Rpc_error _
@@ -297,11 +301,11 @@ type caller =
   | Operator
 
 (* A host client starts on an account of the host. A Fusion seat does not
-   carry who started it, and the owner of a Keeper may start a fusion run on
-   that Keeper, so it names no request: only a single-user process shares the
-   host with it (plan D3b). A one-shot answer of an exact-output lane is a
-   call of the operator for whichever Keeper it serves, a person's too, the
-   request its HTTP, Claude Code and Codex slots make. *)
+   carry the operator whose patch opened it, so it names no request: only a
+   single-user process shares the host with it (plan D3b). A one-shot answer
+   of an exact-output lane is a call of the operator for whichever Keeper it
+   serves, a person's too, the request its HTTP, Claude Code and Codex slots
+   make. *)
 let host_account ~caller client =
   match caller with
   | Unnamed -> Runtime_account_access.authorize_host_without_request client
@@ -330,11 +334,17 @@ let claude_quota_standing : Runtime_claude_code.quota_block -> Runtime_candidate
 ;;
 
 let standing_of_signal_refusal ~now = function
-  | Some (Llm_provider.Retry.Signal_hard_quota { retry_after; _ }) ->
+  | Some (Llm_provider.Retry.Signal_hard_quota { retry_after; resets_at; _ }) ->
+    (* The rule a Keeper turn's refusal is dated by, too. *)
     Some
       (Runtime_candidate_standing.Hard_quota
          { source = Runtime_quota_window.Provider_quota_refused
-         ; resets_at = Option.map (fun s -> now +. s) retry_after
+         ; resets_at =
+             Runtime_standing_laws.Publication.quota_deadline
+               (fun a b -> Float.compare a b < 0)
+               now
+               resets_at
+               (Option.map (fun s -> now +. s) retry_after)
          })
   | Some (Llm_provider.Retry.Signal_rate_limited { retry_after; _ }) ->
     Some (Runtime_candidate_standing.Rate_limited { retry_after })
@@ -353,6 +363,8 @@ let acp_standing_of_error ~now :
   = function
   | Runtime_acp_client.Rpc_error { refusal; _ }
   | Runtime_acp_client.Host_turn_failed { refusal; _ } -> standing_of_signal_refusal ~now refusal
+  | Runtime_acp_client.Login_missing ->
+    Some (Runtime_candidate_standing.Credential_refused { noted_at = now })
   | Runtime_acp_client.Invalid_config _
   | Runtime_acp_client.Spawn_refused _
   | Runtime_acp_client.Protocol_error _
@@ -362,7 +374,8 @@ let acp_standing_of_error ~now :
   | Runtime_acp_client.Message_over_client_limit _ -> None
 ;;
 
-let run_with_images ?(on_usage = fun _ -> ()) ?(host_tools = No_host_tool) ~caller ~images ~base_dir ~(runtime : Runtime_instance.t) ~system_prompt ?timeout_s ?output_schema ~prompt () =
+let run_with_images ?(on_usage = fun _ -> ()) ?(host_tools = No_host_tool) ?model_guard
+    ~caller ~images ~base_dir ~(runtime : Runtime_instance.t) ~system_prompt ?timeout_s ?output_schema ~prompt () =
   let open Result.Syntax in
   (* The Codex and Claude adapters take the system prompt as an option and
      treat [None] as "client default"; the ACP hosts get it
@@ -523,7 +536,7 @@ let run_with_images ?(on_usage = fun _ -> ()) ?(host_tools = No_host_tool) ~call
       | Runtime_codex_app_server.Turn_failed {codex_error_info=None; _}
       | Runtime_codex_app_server.Invalid_config _ | Spawn_refused _
       | Reasoning_effort_admission_failed _
-      | Pre_tool_hook_not_in_force _
+      | Thread_not_isolated
       | Turn_input_write_failed _
       | Protocol_error _ | Rpc_error _
       | Unsupported_server_request _ | Context_window_exceeded _ | Stopped_by_host _
@@ -667,6 +680,7 @@ let run_with_images ?(on_usage = fun _ -> ()) ?(host_tools = No_host_tool) ~call
     @@ fun () ->
     (match Runtime_codex_app_server.run_turn
        ~on_protocol_result:codex_result
+       ?on_model_refusal:model_guard
        ~thread:Runtime_codex_app_server.Ephemeral
        ~on_context_submission:(function
          | Runtime_codex_app_server.Turn_start -> turn_written := true
@@ -682,7 +696,6 @@ let run_with_images ?(on_usage = fun _ -> ()) ?(host_tools = No_host_tool) ~call
            on_usage !observed_usage
          | Usage_reported {frame=Context_window_filled _; _} -> counter_replaced := true
          | Runtime_codex_app_server.Compaction_observed | Runtime_codex_app_server.Turn_started _
-         | Runtime_codex_app_server.Pre_tool_hook_run_finished _
          | Runtime_codex_app_server.Text_delta _ | Runtime_codex_app_server.Thinking_delta _
          | Runtime_codex_app_server.Text_completed _ | Runtime_codex_app_server.Thinking_completed _
          | Runtime_codex_app_server.Media_output _
@@ -709,6 +722,7 @@ let run_with_images ?(on_usage = fun _ -> ()) ?(host_tools = No_host_tool) ~call
     let observe_acp_failure err =
       let now = Time_compat.now () in
       Option.iter (observe_at ~now) (acp_standing_of_error ~now err) in
+    let model_guard = Option.map (fun notify () -> notify Selection_unavailable) model_guard in
     let acp_failed err =
       observe_acp_failure err;
       Error (Acp_failure err)
@@ -808,14 +822,48 @@ let run_with_images ?(on_usage = fun _ -> ()) ?(host_tools = No_host_tool) ~call
                      ?system_prompt_append
                      ~mode
                      ~model:execution.model
+                     ~require_model:(Option.is_some model_guard)
+                     ?on_model_unavailable:model_guard
                      ?effort:execution.effort
                      ()
                  with
                  | Error err -> acp_failed err
                  | Ok session ->
+                   let observed = Atomic.make session in
+                   let keep = Runtime_acp_client.keeps_named_model
+                       ~driver:execution.driver ~model:execution.model in
+                   let changed = Atomic.make false in
+                   let on_event = Option.map (fun _ event ->
+                     let before = Atomic.get observed in
+                     let after = Runtime_acp_client.session_after_event
+                         ~driver:execution.driver before event in
+                     if before != after then (
+                       if not (keep after) then Atomic.set changed true;
+                       Atomic.set observed after))
+                     model_guard
+                   in
+                   let unavailable notify =
+                     notify ();
+                     acp_failed (Runtime_acp_client.Protocol_error {
+                       stage = "session/model";
+                       detail = "the session did not keep the selected model" })
+                   in
+                   let* () = match model_guard with
+                     | Some notify when not (keep session) -> unavailable notify
+                     | None | Some _ -> Ok ()
+                   in
+                   (* The active observer is registered before the client
+                      can acquire its writer. Honor a change during that wait. *)
+                   let before_send = Option.map (fun notify () ->
+                     if Atomic.get changed then (
+                       notify ();
+                       Error "the session changed its selection before the prompt")
+                     else Ok ()) model_guard in
                    (match
                       Runtime_acp_client.prompt
                         client
+                        ?before_send
+                        ?on_event
                         ~session_id:session.session_id
                         ~blocks
                         ~permission_policy:host.permission_policy
@@ -836,11 +884,15 @@ let run_with_images ?(on_usage = fun _ -> ()) ?(host_tools = No_host_tool) ~call
                              client
                              ~session_id:session.session_id
                            : (unit, Runtime_acp_client.error) result);
-                      let observed_model =
-                        match session.current_model_id with
-                        | Some m when String.trim m <> "" -> m
-                        | Some _ | None ->
-                          Runtime_acp_client.model_selection_to_string execution.model
+                      let* observed_model =
+                        match model_guard with
+                        | Some notify when Atomic.get changed -> unavailable notify
+                        | Some _ -> Ok (Runtime_acp_client.model_selection_to_string execution.model)
+                        | None ->
+                          match session.current_model_id with
+                          | Some m when String.trim m <> "" -> Ok m
+                          | Some _ | None ->
+                            Ok (Runtime_acp_client.model_selection_to_string execution.model)
                       in
                       (* The panel answer is the last message; what the host said
                          before a tool call is not part of it. *)

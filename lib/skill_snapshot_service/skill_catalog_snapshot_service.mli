@@ -43,25 +43,30 @@ val refresh :
   read_config:(unit -> config_observation) ->
   publication
 (** Serialize the complete config observation, scan, reduction, and publish
-    transaction for one workspace. [read_config] runs after the workspace lock
-    is acquired, so an older observation cannot arrive after and replace a
-    newer one. Cancellation abandons the transaction and releases
-    the lock without publishing.
+    transaction for one workspace. It is one job of the domain pool, when the
+    process has a pool. [read_config] runs in that job after the workspace lock
+    is acquired: when it reads the file there, an older reading never replaces
+    a newer one. A cancelled caller waits for a job that has started. The job
+    publishes everything or nothing, and that caller does not learn which.
 
     Every publication, from here or from [update_additional_sources], is
     logged by one rule: the first one logs the config state it publishes, and
     a later one logs only a change of config state, judged against the
     snapshot it replaced. *)
 
+val refresh_reading :
+  workspace:workspace ->
+  user_home:string option ->
+  read_config:(unit -> (config_observation, 'error) result) ->
+  (publication, 'error) result
+(** {!refresh} with a reading that can fail. Nothing is published then. *)
+
 val install_publication_observer : (unit -> unit) -> unit
 (** Install the process-wide observer called after every [Published]
     publication, whichever call made it. An [Unchanged] one does not call it.
-    The server installs the full-health invalidation and the
-    [skill_catalog_published] announcement here
-    ([Server_skill_catalog_broadcast]), so [/health?full=1] reads the new
-    catalog without waiting for its periodic refresh and observers read the
-    skills again. An
-    observer failure is logged and never changes the publication. *)
+    The server installs the [skill_catalog_published] announcement here
+    ([Server_skill_catalog_broadcast]), so observers read the skills again. It runs on the domain that published, a pool worker in the
+    server. An observer failure is logged and never changes the publication. *)
 
 val additional_source_diagnostics :
   workspace:workspace -> additional_source_diagnostic list

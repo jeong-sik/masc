@@ -8,13 +8,11 @@ protocol = "codex-app-server"
 command = "codex"
 account-home = "/srv/accounts/codex-1"
 
-[models."gpt-6.2-sol"]
-api-name = "gpt-6.2-sol"
-max-context = 272000
-tools-support = true
+[runtime.orders.gpt-6-2-sol]
+steps = [{ service = "codex", model = "gpt-6.2-sol" }]
 
-[codex_acct1."gpt-6.2-sol"]
-wizard-default = true
+[runtime.services.codex.models."gpt-6.2-sol"]
+max-context = 272000
 |}
 ;;
 
@@ -171,7 +169,7 @@ request-path = "/responses"
 
 let test_inventory_http_catalog_flag () =
   let flag_of config id =
-    let rows = Runtime_wizard_inventory.integrations ~include_credential_references:false config in
+    let rows = Runtime_wizard_inventory.integrations config in
     match List.find_opt (fun (r : Runtime_wizard_inventory.integration) -> String.equal r.id id) rows with
     | Some row -> row.http_catalog_models_available
     | None -> Alcotest.failf "expected inventory row %s" id

@@ -18,9 +18,9 @@ from string import Formatter
 import reserve_desk
 from audio_files import AudioStamp
 from models import (AIR_TICK_SECONDS, LIVE_QUEUE, PanelQueue, PlaybackMode, SegmentKind, ShiftStatus, SlotFormat,
-                    TrackSource, handle, plain, read_private_file, slug, speech_label, spoken)
+                    TrackSource, handle, identity, plain, read_private_file, slug, speech_label, spoken)
 from song_rotation import expand, used_in_rotation
-from station_breaks import Rotation, StationClip
+from station_breaks import Rotation, StationClip, StationRoom, StationService
 from voice import voice_stamp
 
 LOG = logging.getLogger("radio.reserve")
@@ -119,7 +119,6 @@ class PanelProbe:
     question: dict
     remaining: float
     view: PanelQueue
-    policy: Policy | None
 
 
 @dataclass(frozen=True)
@@ -209,16 +208,13 @@ class MusicReserve:
             self.aside.clear()
             self.retry.clear()
 
-    def probe_panel(self, question: dict, remaining: float, view: PanelQueue) -> PanelProbe:
-        return PanelProbe(question, remaining, view, self._read_policy())
-
     def _opening(self, air, ch, now, *, booking=False, probe: PanelProbe | None = None) -> Window | None:
-        plan = probe.policy if probe else self.plan
+        plan = self.plan
         view = probe.view if probe else LIVE_QUEUE
         st = air.config.station
-        # Timed spots fit a return even when the station does not select songs.
-        music = st.auto_dj_enabled and plan is not None and ch.id in plan.channels
-        if not music and not (booking and st.buffer_panel_after_song):
+        # A scheduled clip gets its channel and minute from the station reel.
+        # The music policy owns only reserve introductions and songs.
+        if not booking and not (st.auto_dj_enabled and plan and ch.id in plan.channels):
             return None
         if (not ch.enabled or air.config.last_error
                 or not air.breaks or air.breaks.suspended or air.store.mode() != PlaybackMode.LIVE):
@@ -238,16 +234,22 @@ class MusicReserve:
             turn = air._host_turns.get(ch.id)
             if ((not booking and air.store.announcement_seconds(ch.id, key, now) < plan.after_seconds)
                     or (turn and turn.lock.locked())
-                    or (st.one_song_ahead and air.scripts.next_song_reserved(ch.id, excluding=view.skipped))):
+                    or (st.one_song_ahead and air.scripts.next_song_reserved(ch.id, excluding=view.skipped,
+                                                                             for_fill=True))):
                 return None
         if ((air.stage_active_fn and air.stage_active_fn(ch.id, now))
                 or air.listener_has_priority(ch, now, for_fill=True, view=view)
                 or air.pickup_holds_floor(ch.id, key, now)):
             return None
         day, midnight = st.broadcast_day(now)
-        deadline = min(end if ch.shows else midnight, midnight)
-        if timed := air.breaks.next_timed_at(ch.id, now, tz, st.timed_window_seconds):
-            deadline = min(deadline, timed)
+        deadline = min(end, midnight) if ch.shows else midnight
+        if not booking:
+            # Only reserve songs wait behind the next booking or a whole
+            # presenter pick. A campaign uses the same room as playout.
+            approved = air.scripts.fill_deadline(ch.id, now, whole_picks=not st.rests_notices)
+            deadline = min(deadline, approved)
+            if timed := air.breaks.next_timed_at(ch.id, now, tz, st.timed_window_seconds):
+                deadline = min(deadline, timed)
         head = probe.question if probe else air.store.next_queued(ch.id)
         if head:
             if (not head["thread_id"]
@@ -256,19 +258,10 @@ class MusicReserve:
             ask = air.store.question_for_segment(head["id"])
             if not ask or head["started_at"] is not None:
                 return None
-            # Returning from a song may leave room for a timed booking, but
-            # never makes a second song eligible within the same discussion.
-            # With timed notices, any song that ends inside the wait may cover it,
-            # and the booking due at that minute takes the wait first. `expired`
-            # cuts a reserve song while a booking is due, so a wait that admits
-            # songs but refuses the booking repeats introductions without music.
-            # WORKAROUND: production-blocking on the Python clock, which RFC #60381
-            # removes in its third stage. Root fix: one Rocq-proved decision for
-            # the whole wait (the extracted model already airs the booking here).
-            if ask["turn_index"] == 1 or (st.timed_minutes and not booking):
-                if not music or not plan.before_panel:
+            if booking:
+                if not st.timed_minutes and not air._discussion_opening(st, ask):
                     return None
-            elif not booking or not (st.timed_minutes or air._discussion_opening(st, ask)):
+            elif not plan.before_panel or (not st.timed_minutes and ask["turn_index"] != 1):
                 return None
             # Only the private opening batch can wait. Live questions, a
             # separate conversation and the presenter's close keep the floor.
@@ -445,7 +438,10 @@ class MusicReserve:
             credit = plan.credits.get(song.track_id)
             if credit and credit.match != f"{song.artist} - {song.title}":
                 credit = None
-            text = secrets.choice(plan.introductions).format(
+            # Most openings close before the song can start. The same words under the same name are
+            # recorded once. A stand-in voice may have made that file, so the next day records again.
+            wording = int(identity("reserve-introduction", song.script, day)[:8], 16) % len(plan.introductions)
+            text = plan.introductions[wording].format(
                 artist=credit.artist if credit else speech_label(song.artist),
                 title=credit.title if credit else speech_label(song.title, maximum=180),
                 month=when.month, day=when.day,
@@ -461,7 +457,7 @@ class MusicReserve:
 
             name, duration = await air.render_speech(
                 air.speaker_voice("station") or air.voice, "station", text, station=st,
-                key=f"reserve:{ch.id}:{song.script}:{now}", eligible=eligible,
+                key=f"reserve:{ch.id}:{song.script}:{day}", eligible=eligible,
             )
             if (not name or not math.isfinite(duration) or duration <= 0 or not eligible()
                     or air.clock() + duration + song.seconds + AIR_TICK_SECONDS > deadline
@@ -487,41 +483,33 @@ class MusicReserve:
             return pick.clip
         return None
 
-    def panel_booking(self, air, ch, now, remaining, *, probe: PanelProbe | None = None):
+    def panel_booking(self, air, ch, now, room: StationRoom, *, probe: PanelProbe | None = None):
         """A due spot has first claim on the same private opening window."""
-        # The first cut can precede the asynchronous reserve voice loop.
-        if probe is None:
-            self._configure()
         window = self._opening(air, ch, now, booking=True, probe=probe)
         if not window or not window.question:
             return None
-        spots = self._spots(air, ch, now, remaining)
+        service = StationService(air.store, ch.id, air.config.station, now)
+        spots = service.playable(air.breaks, room.material, observe=bool(probe))
         if probe:
-            return next((clip for clip in spots if air.breaks.can_supply(clip.filename)), None)
+            first = next(spots, None)
+            return first.clip if first is not None else None
         return air.breaks.choose_spot(ch.id, spots)
 
     def panel_song(self, air, ch, key, now, *, probe: PanelProbe | None = None):
         """A hint is tentative until take() checks it. A probe must check it without taking it."""
+        if probe is None:
+            self._configure()
         clip = self.hint(air, ch.id, now)
         if clip is None or probe is None:
             return clip
         pick = self.prepared[ch.id]
-        if self.plan == probe.policy and self._can_start(air, ch, key, pick, now, now, probe=probe):
+        if self.plan == self._read_policy() and self._can_start(air, ch, key, pick, now, now, probe=probe):
             return clip
         return None
 
-    @staticmethod
-    def _spots(air, ch, now, remaining):
-        st = air.config.station
-        return air.breaks.due_spots(
-            ch.id, remaining=remaining, now=now, tz=st.tz(), window=st.timed_window_seconds,
-            last_slot=air.store.last_station_slot(ch.id),
-            recent=air.store.recent_timed_starts(ch.id, now - st.timed_rest_seconds),
-        )
-
-    def has_due_spot(self, air, ch, now, remaining, *, observe=False):
-        supply = air.breaks.can_supply if observe else air.breaks.available
-        return any(supply(c.filename) for c in self._spots(air, ch, now, remaining))
+    def has_due_spot(self, air, ch, now, remaining, *, observe=False, service: StationService | None = None):
+        service = service or StationService(air.store, ch.id, air.config.station, now)
+        return next(service.playable(air.breaks, remaining, observe=observe), None) is not None
 
     @staticmethod
     def _fits(air, ch, now, duration, deadline):
@@ -532,11 +520,11 @@ class MusicReserve:
         end = ch.current_show(now, tz)[2] if ch.shows else st.broadcast_day(now)[1]
         if not air.breaks or deadline is None or now + duration > min(end, deadline):
             return False
+        service = StationService(air.store, ch.id, st, now)
         return not air.breaks.missed_opening(
             StationClip("", "", "", duration, None), channel=ch.id, now=now, tz=tz,
             window=st.timed_window_seconds, rest=st.timed_rest_seconds, remaining=end - now,
-            last_slot=air.store.last_station_slot(ch.id),
-            recent_timed=air.store.recent_timed_starts(ch.id, now - st.timed_rest_seconds),
+            last_slot=service.served, recent_timed=service.recent,
         )
 
     def expired(self, air, ch, seg, now, *, observe=False):

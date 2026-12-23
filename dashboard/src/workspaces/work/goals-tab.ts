@@ -3,7 +3,7 @@
  *
  * - `MasterDetail` (42%/58%) + `VirtualList` for bounded DOM (<1,200 nodes).
  * - Strict closed-sum `goal_phase` badges (rejecting legacy `status` field).
- * - Strict `decodeGoalConfirmation()` reading `verification.completion.verdict` + `/health?full=1` `runtime_instance_id`.
+ * - Strict `decodeGoalConfirmation()` reading `verification.completion.verdict` + `/health` `runtime_instance_id`.
  * - Goal writes require both a matching RBAC role and a server that supports the operation.
  * - Per-effect `AbortController` guards detail confirmation fetches against selection races.
  * - Verification verdicts strictly scoped to the selected Goal's linked tasks (zero unrelated fallback).
@@ -78,7 +78,7 @@ import {
   type GoalPhase,
   type VerificationRequestItem,
 } from './types'
-import { ROUTE, connectorTimelinePath, entityPath } from '../../routes/paths'
+import { ROUTE, entityPath } from '../../routes/paths'
 import { TASK_STATUS_COPY } from '../../lib/copy'
 import {
   GOAL_READS,
@@ -164,16 +164,16 @@ const goalsTabWorkGoalFragment = graphql`
       lifecycle {
         __typename
         ... on TaskAwaitingVerification {
-          assignee
+          assigneeName
         }
         ... on TaskClaimed {
-          assignee
+          assigneeName
         }
         ... on TaskDone {
-          assignee
+          assigneeName
         }
         ... on TaskInProgress {
-          assignee
+          assigneeName
         }
       }
     }
@@ -1198,12 +1198,6 @@ export function GoalsTab(props: GoalsTabProps) {
                 popoverTestId="goal-detail-actions-menu"
                 ariaLabel="목표 추가 작업"
                 items=${[
-                  {
-                    id: 'connectors',
-                    label: '커넥터 타임라인',
-                    description: '연결한 작업의 활동과 결정 보기',
-                    onSelect: () => props.onNavigate(connectorTimelinePath({ kind: 'goal', id: selectedGoal.id })),
-                  },
                   {
                     id: 'copy-id',
                     testId: 'goal-action-copy-id',

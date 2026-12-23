@@ -1,12 +1,17 @@
 (** Gate_keeper_backend -- adapter between the Channel Gate and the keeper subsystem.
     See [gate_keeper_backend.mli] for the full contract. *)
 
+type mention_source =
+  | Message_body
+  | Recorded_mentions of Keeper_identity.Keeper_id.t list
+
 type connector_delivery =
   { continuation_channel : Keeper_continuation_channel.t
   ; surface : Surface_ref.t
   ; conversation_id : string option
   ; external_message_id : string option
   ; workspace_id : string option
+  ; mention_source : mention_source
   ; attachments : Keeper_chat_operation_payload.connector_attachment list
   ; fork_candidate : Keeper_fork_dialogue.address option
   }
@@ -75,16 +80,14 @@ let context_paragraph key =
 let reply_delivery_paragraph () =
   context_paragraph Prompt_names.keeper_context_reply_delivery
 
-(* What the surface draws beyond text. Only Slack has a paragraph: it names
-   the Block Kit blocks and the slack-keeper Skill, and a Keeper that answered
-   Slack without them sent section lists until a person asked for a table
-   twice (docs/rfc/RFC-a-keeper-uses-slack-to-the-full.md §3.9). *)
+(* Keep channel-specific controls and media instructions on their own route. *)
 let surface_paragraphs ~channel =
   match Keeper_continuation_channel.kind_of_channel_word channel with
   | Keeper_continuation_channel.Kind_slack ->
     [ ""; context_paragraph Prompt_names.keeper_context_slack_drawing ]
+  | Keeper_continuation_channel.Kind_discord ->
+    [ ""; context_paragraph Prompt_names.keeper_context_discord_drawing ]
   | Keeper_continuation_channel.Kind_dashboard
-  | Keeper_continuation_channel.Kind_discord
   | Keeper_continuation_channel.Kind_telegram
   | Keeper_continuation_channel.Kind_imessage
   | Keeper_continuation_channel.Kind_keeper
@@ -395,7 +398,18 @@ let accept_connector_source ~model_choice ~delivery ~clock:_ ~config ~channel ~c
      | Error detail ->
        Gate_protocol.Keeper_error_result (redact_text detail)
      | Ok operation_id ->
-       let extra_mentions = extra_mentions_for_metadata ~keeper_name metadata in
+       let extra_mentions =
+         let extra_mentions = extra_mentions_for_metadata ~keeper_name metadata in
+         match Keeper_chat_operation_payload.mention_policy delivery.surface with
+         | Keeper_chat_store.Supplied_mentions ->
+           (match delivery.mention_source with
+            | Recorded_mentions ids ->
+              List.sort_uniq Keeper_identity.Keeper_id.compare (ids @ extra_mentions)
+            | Message_body ->
+              Keeper_chat_store_turn_append.user_line_mentions ~extra_mentions (redact_text content))
+         | Parse_mentions -> extra_mentions
+         | Passive_context -> []
+       in
        let submitted_by =
          agent_name_for_channel_actor
            ~channel
@@ -494,9 +508,6 @@ let accept_connector_with_model ~model_choice ~delivery =
   accept_connector_source ~model_choice:(Some model_choice)
     ~delivery:{ delivery with fork_candidate = None }
 
-(* [Channel_gate.handle_inbound_with] records every dispatch outcome and
-   duration through [Channel_gate_metrics.record_attempt]. TEL-OK: recording
-   again in this adapter would double-count the same connector attempt. *)
 let dispatch ~clock ~config ~channel
     ~channel_user_id ~channel_user_name ~channel_workspace_id ~keeper_name
     ~idempotency_key ~metadata ~content =
@@ -543,6 +554,7 @@ let dispatch ~clock ~config ~channel
       ~delivery:
         { continuation_channel
         ; fork_candidate = None
+        ; mention_source = Message_body
         ; surface
         ; conversation_id
         ; external_message_id

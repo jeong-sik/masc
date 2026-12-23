@@ -386,8 +386,7 @@ let test_observe_names_the_front_by_the_message_that_opens_it () =
   let openings = Window.openings offset_history in
   let observed dropped_atoms =
     match
-      Window.observe ~witness_at:(Window.opening_witness openings) ~history_atom_count:4
-        { Window.messages = []; dropped_atoms; atom_count = 4 }
+      Window.observe openings { Window.messages = []; dropped_atoms; atom_count = 4 }
     with
     | Some observation -> observation.Window.model_input_front
     | None -> fail "the history has every witness"
@@ -398,6 +397,7 @@ let test_observe_names_the_front_by_the_message_that_opens_it () =
     | Model_input_front.Stored.After_history { message; digest = _ } -> "after_history", message
     | Model_input_front.Stored.Empty_history -> "empty_history", -1
     | Model_input_front.Stored.Floor -> "floor", -1
+    | Model_input_front.Stored.Handoff_list -> "handoff_list", -1
   in
   check (pair string int) "a window that skipped atoms 0 and 1 opens at message 3"
     ("at_atom", 3) (message (observed 2));
@@ -408,11 +408,32 @@ let test_observe_names_the_front_by_the_message_that_opens_it () =
   check (pair string int) "a history with no atom is empty" ("empty_history", -1)
     (message
        (match
-          Window.observe ~witness_at:(fun _ -> None) ~history_atom_count:0
+          Window.observe (Window.openings [])
             { Window.messages = []; dropped_atoms = 0; atom_count = 0 }
         with
         | Some observation -> observation.Window.model_input_front
         | None -> fail "an empty history needs no witness"))
+;;
+
+(* A tail from message 3 on holds atoms 2 and 3 of the history. *)
+let test_a_tail_carried_whole_names_its_first_atom_as_a_later_one () =
+  let tail = List.filteri (fun index _ -> index >= 3) offset_history in
+  match
+    Window.observe
+      (Window.openings_from ~first_message:3 tail)
+      { Window.messages = tail; dropped_atoms = 0; atom_count = 2 }
+  with
+  | Some { Window.model_input_front = Model_input_front.Stored.At_atom witness; transmitted_atoms } ->
+    check int "both atoms went" 2 transmitted_atoms;
+    check bool "named as the whole history names atom 2" true
+      (witness = witness_of offset_history 2)
+  | Some
+      { Window.model_input_front =
+          Model_input_front.Stored.(
+            From_first_atom _ | After_history _ | Empty_history | Floor | Handoff_list)
+      ; _
+      }
+  | None -> fail "the request left out the messages before the tail"
 ;;
 
 let test_a_recorded_front_reads_as_the_atom_its_message_opens () =
@@ -480,6 +501,23 @@ let test_a_floor_record_drops_the_seed () =
   check dropped_t "and drops no position" [] (dropped_reasons read)
 ;;
 
+let test_a_handoff_list_record_names_no_place_in_the_history () =
+  let rows ~refused =
+    [ recorded ~turn:4 ~transmitted_atoms:3
+        (Model_input_front.Stored.At_atom (witness_of offset_history 1))
+    ; recorded ~turn:5 ~refused ~transmitted_atoms:2 Model_input_front.Stored.Handoff_list
+    ]
+  in
+  let answered = read_rows offset_history (rows ~refused:false) in
+  check bool "the newest answer went to a handoff list, so no older front seeds" true
+    (Option.is_none answered.seed);
+  check dropped_t "and no position was lost" [] (dropped_reasons answered);
+  let refused = read_rows offset_history (rows ~refused:true) in
+  check bool "a refused handoff list refuses no place either" true
+    (Option.is_none refused.refused_start);
+  check dropped_t "and drops nothing" [] (dropped_reasons refused)
+;;
+
 let test_a_refused_whole_history_starts_at_the_first_atom () =
   let read =
     read_rows offset_history
@@ -523,6 +561,8 @@ let () =
     ; ( "recorded front"
       , [ test_case "observe names the front by its message" `Quick
             test_observe_names_the_front_by_the_message_that_opens_it
+        ; test_case "a tail carried whole names its first atom as a later one" `Quick
+            test_a_tail_carried_whole_names_its_first_atom_as_a_later_one
         ; test_case "a recorded front reads as the atom its message opens" `Quick
             test_a_recorded_front_reads_as_the_atom_its_message_opens
         ; test_case "a recorded front the history does not open is dropped" `Quick
@@ -530,6 +570,8 @@ let () =
         ; test_case "a whole-history record leaves the older front" `Quick
             test_a_whole_history_record_leaves_the_older_front
         ; test_case "a floor record drops the seed" `Quick test_a_floor_record_drops_the_seed
+        ; test_case "a handoff list record names no place in the history" `Quick
+            test_a_handoff_list_record_names_no_place_in_the_history
         ; test_case "a refused whole history starts at the first atom" `Quick
             test_a_refused_whole_history_starts_at_the_first_atom
         ; test_case "a record with the old window keys does not decode" `Quick

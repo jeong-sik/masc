@@ -25,7 +25,6 @@ let f_operation = "operation"
 let f_keeper = "keeper"
 let f_tool = "tool"
 let f_fork = "fork"
-let f_job = "job"
 let f_run = "run"
 
 type kind =
@@ -34,7 +33,6 @@ type kind =
   | Kind_board_attention
   | Kind_bootstrap
   | Kind_tool_result
-  | Kind_fusion
   | Kind_schedule
   | Kind_connector
   | Kind_hitl
@@ -46,7 +44,6 @@ type kind =
   | Kind_delegate
   | Kind_composition
   | Kind_fork
-  | Kind_owned_job
   | Kind_check_run
   | Kind_patchbay_event
 
@@ -56,7 +53,6 @@ let kind_token = function
   | Kind_board_attention -> "board_attention"
   | Kind_bootstrap -> "bootstrap"
   | Kind_tool_result -> "tool_result"
-  | Kind_fusion -> "fusion"
   | Kind_schedule -> "schedule"
   | Kind_connector -> "connector"
   | Kind_hitl -> "hitl"
@@ -68,7 +64,6 @@ let kind_token = function
   | Kind_delegate -> "delegate"
   | Kind_composition -> "composition"
   | Kind_fork -> "fork"
-  | Kind_owned_job -> "owned_job"
   | Kind_check_run -> "check_run"
   | Kind_patchbay_event -> "patchbay_event"
 ;;
@@ -79,7 +74,6 @@ let kinds =
   ; Kind_board_attention
   ; Kind_bootstrap
   ; Kind_tool_result
-  ; Kind_fusion
   ; Kind_schedule
   ; Kind_connector
   ; Kind_hitl
@@ -91,7 +85,6 @@ let kinds =
   ; Kind_delegate
   ; Kind_composition
   ; Kind_fork
-  ; Kind_owned_job
   ; Kind_check_run
   ; Kind_patchbay_event
   ]
@@ -158,7 +151,6 @@ let fields = function
     Kind_board_attention, (f_candidate, candidate) :: board_fields item
   | Bootstrap -> Kind_bootstrap, []
   | Tool_result { receipt } -> Kind_tool_result, [ f_receipt, receipt ]
-  | Fusion { run } -> Kind_fusion, [ f_run, run ]
   | Schedule { schedule; occurrence } ->
     Kind_schedule, [ f_schedule, schedule; f_occurrence, occurrence ]
   | Connector { attention } -> Kind_connector, [ f_attention, attention ]
@@ -176,7 +168,6 @@ let fields = function
   | Delegate { operation; keeper } -> Kind_delegate, [ f_operation, operation; f_keeper, keeper ]
   | Composition { request; tool } -> Kind_composition, [ f_request, request; f_tool, tool ]
   | Fork { fork; receipt } -> Kind_fork, [ f_fork, fork; f_receipt, receipt ]
-  | Owned_job { job } -> Kind_owned_job, [ f_job, job ]
   | Check_run { run } -> Kind_check_run, [ f_run, run ]
   | Patchbay_event { event } -> Kind_patchbay_event, [ f_event, event ]
 ;;
@@ -266,10 +257,6 @@ let of_json json =
     let* () = exact [ f_receipt ] in
     let* receipt = text f_receipt in
     Ok (Tool_result { receipt })
-  | Kind_fusion ->
-    let* () = exact [ f_run ] in
-    let* run = text f_run in
-    Ok (Fusion { run })
   | Kind_schedule ->
     let* () = exact [ f_schedule; f_occurrence ] in
     let* schedule = text f_schedule in
@@ -318,10 +305,6 @@ let of_json json =
     let* fork = text f_fork in
     let* receipt = text f_receipt in
     Ok (Fork { fork; receipt })
-  | Kind_owned_job ->
-    let* () = exact [ f_job ] in
-    let* job = text f_job in
-    Ok (Owned_job { job })
   | Kind_check_run ->
     let* () = exact [ f_run ] in
     let* run = text f_run in

@@ -2,7 +2,7 @@
    - source.v3 person_caller encoding/decoding and strict source.v2 hard-cut
    - batch non-coalescing across operator vs person, distinct users, and distinct stored_scopes
    - PAT checked at admit vs per-attempt stored_scope/owner/assignment recheck
-   - exhaustive channel & caller routing via Keeper_agent_run.resolve_turn_walk_owner ~continuation_channel:None
+   - exhaustive channel & caller routing via Keeper_agent_run.resolve_turn_walk_owner with no chat writer
    - Runtime_account_call.call_in_turn_of acquired before authorize_account + cancellation safety. *)
 
 open Authz_types
@@ -105,6 +105,7 @@ let setup_person zone ~name ~hex =
        ~user_id
        ~provider_account_id:account
        ~runtime_id
+       ~asked:{ Authz_runtime_event.model = "claude-sonnet-5"; effort = None; thinking = None }
        ~self_effects:Effect.(Set.of_list [ Read_state; Invoke_model; Use_tool ])
        ~draw:(fun () -> "grant-" ^ name)
    with
@@ -143,7 +144,7 @@ let write_runtime_toml path ~cli_script ~operator_home =
     Printf.sprintf
       {|
 [runtime]
-default = "operator_cli.first"
+default = "main"
 
 [providers.operator_cli]
 display-name = "Operator"
@@ -157,21 +158,17 @@ protocol = "claude-code"
 command = %S
 account-home = %S
 
-[models.first]
-api-name = "first-model"
+[runtime.orders.main]
+steps = [{ service = "claude-code", model = "first-model", accounts = ["operator_cli"] }]
+
+[runtime.orders.claude-sonnet-5]
+steps = [{ service = "claude-code", model = "claude-sonnet-5", accounts = ["claude_code"] }]
+
+[runtime.services.claude-code.models.first-model]
 max-context = 200000
-tools-support = true
-streaming = true
 
-[models."claude-sonnet-5"]
-api-name = "claude-sonnet-5"
+[runtime.services.claude-code.models.claude-sonnet-5]
 max-context = 200000
-tools-support = true
-streaming = true
-
-[operator_cli.first]
-
-[claude_code."claude-sonnet-5"]
 |}
       cli_script
       operator_home
@@ -249,14 +246,14 @@ let test_a2_2_person_turn_seams () =
   in
   expect_operator_turn_refused
     "operator caller before publish"
-    (Masc.Keeper_agent_run.resolve_turn_walk_owner ~continuation_channel:None
+    (Masc.Keeper_agent_run.resolve_turn_walk_owner ~chat_writer:(lazy Masc.Slack_turn_admission_laws.Not_slack)
        ~keeper_name:"kp-any"
        ~turn_kind:Turn_record.Direct
        ~wake_reason:(Some Keeper_registry.Chat_request)
        ~person_caller:None);
   expect_operator_turn_refused
     "person caller before publish"
-    (Masc.Keeper_agent_run.resolve_turn_walk_owner ~continuation_channel:None
+    (Masc.Keeper_agent_run.resolve_turn_walk_owner ~chat_writer:(lazy Masc.Slack_turn_admission_laws.Not_slack)
        ~keeper_name:"kp-any"
        ~turn_kind:Turn_record.Direct
        ~wake_reason:(Some Keeper_registry.Chat_request)
@@ -618,7 +615,7 @@ let test_a2_2_person_turn_seams () =
           let check_walk label ~keeper_name ~turn_kind ~wake_reason ~person_caller check_fn =
             check_fn
               label
-              (Masc.Keeper_agent_run.resolve_turn_walk_owner ~continuation_channel:None
+              (Masc.Keeper_agent_run.resolve_turn_walk_owner ~chat_writer:(lazy Masc.Slack_turn_admission_laws.Not_slack)
                  ~keeper_name
                  ~turn_kind
                  ~wake_reason
@@ -1101,13 +1098,14 @@ let test_a2_2_person_turn_seams () =
                  with
                  | Ok () -> ()
                  | Error _ -> Alcotest.fail "fixture person key write failed");
-                let rt_id = get (Runtime_id.of_string (acct_name ^ ".first")) in
+                let rt_id = get (Runtime_id.of_string (acct_name ^ ".first-model")) in
                 (match
                    Authz_runtime.make
                      zone
                      ~user_id:alice.user_id
                      ~provider_account_id:acct
                      ~runtime_id:rt_id
+                     ~asked:{ Authz_runtime_event.model = "first-model"; effort = None; thinking = None }
                      ~self_effects:Effect.(Set.of_list [ Read_state; Invoke_model; Use_tool ])
                      ~draw:(fun () -> "grant-" ^ acct_name)
                  with
@@ -1149,7 +1147,7 @@ let test_a2_2_person_turn_seams () =
                 Printf.sprintf
                   {|
 [runtime]
-default = "operator_cli.first"
+default = "main"
 
 [providers.operator_cli]
 display-name = "Operator"
@@ -1175,15 +1173,27 @@ endpoint = "http://127.0.0.1:%d/v1"
 type = "inline"
 value = "op-unused"
 
-[models.first]
-api-name = "first-model"
+[runtime.orders.main]
+steps = [{ service = "claude-code", model = "first-model" }]
+
+[runtime.orders.http_401]
+steps = [{ service = "http_401", model = "first-model" }]
+
+[runtime.orders.http_403]
+steps = [{ service = "http_403", model = "first-model" }]
+
+[runtime.services.claude-code.models.first-model]
+max-context = 200000
+
+[runtime.services.http_401.models.first-model]
 max-context = 200000
 tools-support = true
 streaming = true
 
-[operator_cli.first]
-[http_401.first]
-[http_403.first]
+[runtime.services.http_403.models.first-model]
+max-context = 200000
+tools-support = true
+streaming = true
 |}
                   cli_script
                   operator_home
@@ -1403,6 +1413,51 @@ streaming = true
                 true
                 (Masc.Keeper_runtime.autoboot_exclusion_reason cfg "unregistered-keeper"
                  = Some Masc.Keeper_runtime.Autoboot_disabled);
+              (* Which MASC tools a turn gets comes from who owns the Keeper;
+                 the definition cannot widen it. *)
+              let masc_tools ?masc_tools_enabled keeper_name =
+                Masc.Keeper_meta_contract.masc_tools_for ~keeper_name ~masc_tools_enabled
+              in
+              Alcotest.(check bool) "a person's Keeper gets the Board reads" true
+                (masc_tools alice.engine_name = Masc.Keeper_masc_tools.Board_reads
+                 && masc_tools ~masc_tools_enabled:true alice.engine_name
+                    = Masc.Keeper_masc_tools.Board_reads);
+              let delivered ?(effects = Effect_scope.all) tools =
+                Driver.delivers_masc_tools
+                  (Driver.Person_keeper_turn
+                     { owner = alice.user_id
+                     ; keeper_id = alice.keeper_id
+                     ; engine_name = alice.engine_name
+                     ; channel = Channel.Direct
+                     ; stored_scope =
+                         { Authorization_scope.all with allowed_effects = effects }
+                     ; pat = Pat_binding.Not_pat
+                     })
+                  tools
+              in
+              Alcotest.(check (list bool))
+                "her turn gets the Board reads, never a wider set, and none for a \
+                 token that may not read state"
+                [ true; false; false ]
+                [ delivered Masc.Keeper_masc_tools.Board_reads
+                ; delivered Masc.Keeper_masc_tools.Full
+                ; delivered
+                    ~effects:(Effect_scope.only (Effect.Set.singleton Effect.Invoke_model))
+                    Masc.Keeper_masc_tools.Board_reads
+                ];
+              Alcotest.(check (list bool))
+                "a guest's turn of her Keeper gets none of them"
+                [ false; false; false ]
+                (List.map
+                   (Driver.delivers_masc_tools
+                      (Driver.Person_keeper_guest_turn
+                         { owner = alice.user_id
+                         ; keeper_id = alice.keeper_id
+                         ; engine_name = alice.engine_name
+                         }))
+                   Masc.Keeper_masc_tools.[ Full; Board_reads; No_tools ]);
+              Alcotest.(check bool) "a Keeper the log does not hold gets none" true
+                (masc_tools "unregistered-keeper" = Masc.Keeper_masc_tools.No_tools);
               let standing reading (person : person_fixture) =
                 match
                   Access.patch_owner_standing_of reading (User_id.to_string person.user_id)
@@ -1541,6 +1596,8 @@ streaming = true
                  Alcotest.(check bool) "disabled keeper matches bob" true
                    (Keeper_id.equal keeper_id bob.keeper_id)
                | _ -> Alcotest.fail "expected Owner_disabled after disabling bob");
+              Alcotest.(check bool) "a disabled person's Keeper gets none" true
+                (masc_tools bob.engine_name = Masc.Keeper_masc_tools.No_tools);
               let after = Access.read_once () in
               Alcotest.(check (list string))
                 "a disabled person's patches send no rows; an earlier reading still \

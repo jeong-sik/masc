@@ -2,7 +2,7 @@ type t =
   | Closed
   | Reply of Keeper_chat_events.reply_details
   | Finished
-  | Failed of string
+  | Failed of Keeper_chat_events.terminal_failure
   | Progress
 
 let of_event (event : Keeper_chat_events.keeper_chat_event) =
@@ -10,7 +10,7 @@ let of_event (event : Keeper_chat_events.keeper_chat_event) =
   match event with
   | Reply_details details -> Reply details
   | Run_finished _ -> Finished
-  | Event_error { message } -> Failed message
+  | Event_error failure -> Failed failure
   | Run_started _
   | Batch_bound _
   | Text_message_start _
@@ -50,7 +50,21 @@ let of_event (event : Keeper_chat_events.keeper_chat_event) =
   | Audio_block _
   | Tool_context_block _ -> Progress
 
-let failure_notice message = "Keeper error: " ^ message
+type reply_stage = Intermediate | Final_answer
+
+(* Use the selected projection before review hides its status. Only a
+   checkpoint can carry media while waiting (ConnectorLaws.reply_plan). *)
+let reply_stage = function
+  | Some (Keeper_chat_blocks.Connector_status _) -> Intermediate
+  | None | Some (Keeper_chat_blocks.Connector_text _ | Connector_no_visible_reply) -> Final_answer
+
+let answer_not_sent_notice = "최종 답변을 보내지 못했어요."
+
+let withheld_notice = function
+  | Intermediate -> "중간 자료를 보내지 못했어요."
+  | Final_answer -> answer_not_sent_notice
+
+let failure_notice issue = "Keeper error: " ^ Keeper_chat_notice.message issue
 
 let is_terminal event =
   match of_event event with

@@ -32,8 +32,31 @@ let snapshot_execution_of_response result response =
   | Tool_result.Deferred () | Tool_result.Failed _ -> result
 ;;
 
+let cut_note total =
+  Printf.sprintf
+    "\n\n[cut here: the whole answer is %d bytes. Ask for fewer posts or fewer comments; a \
+     post longer than this cannot be read further.]"
+    total
+;;
+
+(* A result over the projection's ceiling becomes a stored file the model opens
+   with keeper_artifact_read. A turn with the Board reads alone does not have
+   that tool, so it gets the start of the text and is told the rest is cut. *)
+let cut_to_inline ~result_projection (execution : Keeper_tool_execution.t) =
+  let ceiling = Tool_output.inline_ceiling_bytes result_projection in
+  let total = String.length execution.raw_output in
+  match execution.disposition with
+  | Tool_result.Completed () when total > ceiling ->
+    let note = cut_note total in
+    Keeper_tool_execution.success
+      (String_util.utf8_prefix ~max_bytes:(ceiling - String.length note) execution.raw_output
+       ^ note)
+  | Tool_result.Completed () | Tool_result.Deferred () | Tool_result.Failed _ -> execution
+;;
+
 module For_testing = struct
   let snapshot_execution_of_response = snapshot_execution_of_response
+  let cut_to_inline = cut_to_inline
 end
 
 let string_arg key = function
@@ -186,7 +209,7 @@ let handle_board_name_with_outcome
             "masc_board_post_get requires post_id (format: p-xxxx). \
              You sent empty or missing post_id."))
   | Tool_name.Board_name.Board_list -> dispatch_board_list args
-  | (Tool_name.Board_name.Board_post_update | Tool_name.Board_name.Board_comment | Tool_name.Board_name.Board_vote | Tool_name.Board_name.Board_stats | Tool_name.Board_name.Board_search | Tool_name.Board_name.Board_comment_vote | Tool_name.Board_name.Board_reaction | Tool_name.Board_name.Board_profile | Tool_name.Board_name.Board_hearths | Tool_name.Board_name.Board_curation_read | Tool_name.Board_name.Board_curation_submit | Tool_name.Board_name.Board_delete | Tool_name.Board_name.Board_cleanup | Tool_name.Board_name.Board_close | Tool_name.Board_name.Board_reopen | Tool_name.Board_name.Board_sub_board_create | Tool_name.Board_name.Board_sub_board_list | Tool_name.Board_name.Board_sub_board_get | Tool_name.Board_name.Board_sub_board_update | Tool_name.Board_name.Board_sub_board_delete) as board_name -> dispatch_board
+  | (Tool_name.Board_name.Board_post_update | Tool_name.Board_name.Board_comment | Tool_name.Board_name.Board_vote | Tool_name.Board_name.Board_stats | Tool_name.Board_name.Board_search | Tool_name.Board_name.Board_comment_vote | Tool_name.Board_name.Board_reaction | Tool_name.Board_name.Board_hearths | Tool_name.Board_name.Board_delete | Tool_name.Board_name.Board_cleanup | Tool_name.Board_name.Board_close | Tool_name.Board_name.Board_reopen | Tool_name.Board_name.Board_sub_board_create | Tool_name.Board_name.Board_sub_board_list | Tool_name.Board_name.Board_sub_board_get | Tool_name.Board_name.Board_sub_board_update | Tool_name.Board_name.Board_sub_board_delete) as board_name -> dispatch_board
       board_name
       (bind_board_identity ~keeper_name:meta.name board_name args)
 ;;
@@ -200,7 +223,12 @@ let handle_board_tool_with_outcome
   =
   match Tool_name.Board_name.of_string name with
   | Some board_name ->
-    handle_board_name_with_outcome ~meta ~turn_ref ~result_projection ~board_name ~args
+    let execution =
+      handle_board_name_with_outcome ~meta ~turn_ref ~result_projection ~board_name ~args
+    in
+    (match Keeper_meta_contract.masc_tools meta with
+     | Keeper_masc_tools.Board_reads -> cut_to_inline ~result_projection execution
+     | Keeper_masc_tools.Full | Keeper_masc_tools.No_tools -> execution)
   | None ->
     Keeper_tool_execution.failure
       ~class_:Tool_result.Policy_rejection

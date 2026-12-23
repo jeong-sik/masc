@@ -200,29 +200,29 @@ let parse_json_doc ~context content =
     |> Result.map Option.some
     |> Result.map_error (fun detail -> Json_doc_unparsable detail)
 
-let read_json_doc_local path =
-  match Safe_ops.read_file_result path with
-  | Error (Safe_ops.File_not_found _) -> Ok None
-  | Error (Safe_ops.Read_failed _ as error) ->
-      Error (Json_doc_unreadable (Safe_ops.read_file_error_to_string error))
-  | Ok content -> parse_json_doc ~context:path content
+(* [Sys.file_exists] and some readers collapse inaccessible names and
+   missing targets. Only an absent directory entry is a missing document.
+   A Memory key never borrows the local mirror's presence. *)
+let confirm_document_absence config path =
+  match config.backend with
+  | Memory _ when Option.is_some (key_of_path config path) -> Ok None
+  | Memory _ | FileSystem _ ->
+      match Workspace_document_presence.local_presence path with
+      | Absent -> Ok None
+      | Present -> Error "document entry present but content unavailable"
+      | Unavailable detail -> Error detail
 
 let read_json_doc config path =
-  match key_of_path config path with
-  | Some key -> begin
-      match config.backend with
-      | FileSystem _ when Sys.file_exists path -> read_json_doc_local path
-      | Memory _ | FileSystem _ ->
-          (match backend_get config ~key with
-           | Error e ->
-               Error
-                 (Json_doc_unreadable
-                    (Printf.sprintf "backend_get failed for %s: %s"
-                       key (Backend_types.show_error e)))
-           | Ok None -> Ok None
-           | Ok (Some content) -> parse_json_doc ~context:path content)
-    end
-  | None -> read_json_doc_local path
+  let raw = match config.backend, key_of_path config path with
+    | Memory _, Some key ->
+        backend_get config ~key
+        |> Result.map_error (fun error ->
+            Printf.sprintf "backend_get failed for %s: %s" key (Backend_types.show_error error))
+    | FileSystem _, _ | Memory _, None -> Workspace_document_presence.local_contents path in
+  match raw with
+  | Error detail -> Error (Json_doc_unreadable detail)
+  | Ok None -> Ok None
+  | Ok (Some content) -> parse_json_doc ~context:path content
 
 let read_text config path =
   match key_of_path config path with
@@ -406,35 +406,43 @@ let read_agent_json_from_backend config key =
   match content_opt with
   | Some content ->
       parse_json_content_result ~context:"read_agent" content
+      |> Result.map Option.some
       |> Result.map_error (fun msg -> Json_read_error msg)
-  | None -> Ok (`Assoc [])
+  | None -> Ok None
 
 let read_agent_json_result config path =
-  match key_of_path config path with
-  | Some key ->
-      (match config.backend with
-       | FileSystem _ ->
-           let* local = read_agent_json_file_opt path in
-           (match local with
-            | Some json -> Ok json
-            | None -> read_agent_json_from_backend config key)
-       | Memory _ -> read_agent_json_from_backend config key)
-  | None ->
-      let* local = read_agent_json_file_opt path in
-      (match local with
-       | Some json -> Ok json
-       | None -> Error (Json_read_error (Printf.sprintf "File not found: %s" path)))
+  (* For a physical listing the directory entry is the authority. Converting
+     a failed read to a backend key can turn a literal colon into a slash
+     and silently substitute a different agent. *)
+  match config.backend with
+  | FileSystem _ -> read_agent_json_file_opt path
+  | Memory _ ->
+      match key_of_path config path with
+      | Some key -> read_agent_json_from_backend config key
+      | None -> read_agent_json_file_opt path
 
-let read_agent_result config path =
-  let* json =
+let read_agent_if_present config path =
+  let* document =
     read_agent_json_result config path
     |> Result.map_error (function
          | Json_read_exn exn when is_fd_pressure_exn exn -> Agent_fd_pressure exn
          | Json_read_exn exn -> Agent_read_error (Printexc.to_string exn)
          | Json_read_error msg -> Agent_read_error msg)
   in
-  Masc_domain.agent_of_yojson json
-  |> Result.map_error (fun msg -> Agent_read_error msg)
+  match document with
+  | None ->
+      confirm_document_absence config path
+      |> Result.map_error (fun detail -> Agent_read_error detail)
+  | Some json ->
+      Masc_domain.agent_of_yojson json
+      |> Result.map Option.some
+      |> Result.map_error (fun msg -> Agent_read_error msg)
+
+let read_agent_result config path =
+  let* agent = read_agent_if_present config path in
+  match agent with
+  | Some agent -> Ok agent
+  | None -> Error (Agent_read_error (Printf.sprintf "File not found: %s" path))
 
 let read_agent config path =
   read_agent_result config path
@@ -804,9 +812,8 @@ let log_event config event_json =
       (Dated_jsonl.Store.at (dated_store_root config) Dated_jsonl.Store.Root.Events)
   in
   let path = dated.Dated_jsonl.Store.path in
-  (* [Fusion_decision.record] appends to the same day file. A server that
-     died inside an append leaves bytes after the last newline; this append
-     cuts them under the writers' shared locks, so the new row never joins
+  (* A server that died inside an append leaves bytes after the last newline;
+     this append cuts them under the file's lock, so the new row never joins
      onto them. *)
   match
     Fs_compat.append_private_jsonl_durable_locked_result

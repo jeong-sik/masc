@@ -478,6 +478,114 @@ let test_decoded_rows_keep_their_offsets () =
   | Error error -> failf "scan: %s" (Scan.error_to_string error)
 ;;
 
+(* The window that reaches the last complete row ends the scan: the file is
+   not read again to learn that nothing follows. A row appended before that
+   window is read is in it. *)
+let test_a_scan_ends_with_the_window_that_reaches_the_end () =
+  let scan path ~rows_per_read ~at_first =
+    match
+      Scan.fold_decoded path ~rows_per_read ~decode:(fun ~at:(_ : int) row -> row) ~init:[]
+        ~f:(fun seen row ->
+          if List.is_empty seen then at_first ();
+          row :: seen)
+    with
+    | Ok seen -> List.rev seen
+    | Error error -> failf "scan: %s" (Scan.error_to_string error)
+  in
+  let rows = [ "a"; "b"; "c" ] in
+  let whole = rows_file rows in
+  check (list string) "one window held every row" rows
+    (scan whole ~rows_per_read:3 ~at_first:(fun () -> Sys.remove whole));
+  let growing = rows_file rows in
+  check (list string) "a row appended before the last window" (rows @ [ "d" ])
+    (scan growing ~rows_per_read:2 ~at_first:(fun () -> write_raw growing "d\n"))
+;;
+
+(* The scan back hands over what a forward scan does, the last row first,
+   between the two ends it is given and however many rows a locked read takes. *)
+let test_a_scan_back_is_the_scan_reversed () =
+  let lines = [ "a"; "bb"; ""; "dddd"; String.make 70_000 'e'; "f"; "gggggggg" ] in
+  let path = rows_file lines in
+  let row_end, rows_rev =
+    List.fold_left
+      (fun (at, rows_rev) line -> at + String.length line + 1, (at, line) :: rows_rev)
+      (0, [])
+      lines
+  in
+  let rows = List.rev rows_rev in
+  let back ~from ~row_end ~rows_per_read ~f =
+    match
+      Scan.fold_back_decoded ~from path ~prefix:"a\n" ~row_end ~rows_per_read
+        ~decode:(fun ~at row -> at, row) ~init:[] ~f
+    with
+    | Ok folded -> folded
+    | Error error -> failf "scan back: %s" (Scan.error_to_string error)
+  in
+  let starts = List.map fst rows in
+  let inside_a_row = 1 + fst (List.find (fun (_, line) -> String.equal line "dddd") rows) in
+  List.iter
+    (fun rows_per_read ->
+       List.iter
+         (fun (from, row_end) ->
+            match
+              back ~from ~row_end ~rows_per_read ~f:(fun later row ->
+                (Scan.Continue (row :: later) : (_, unit) Scan.step))
+            with
+            | Scan.Reached_end found ->
+              check bool
+                (Printf.sprintf "every row from %d to %d, %d a read" from row_end rows_per_read)
+                true
+                (found
+                 = List.filter
+                     (fun (at, line) -> at < row_end && at + String.length line + 1 > from)
+                     rows)
+            | Scan.Stopped () -> fail "nothing stopped the scan")
+         (List.concat_map
+            (fun from -> List.map (fun row_end -> from, row_end) (row_end :: starts))
+            (inside_a_row :: starts));
+       match
+         back ~from:0 ~row_end ~rows_per_read ~f:(fun later ((_, line) as row) ->
+           if String.equal line "dddd" then Scan.Stop (row :: later) else Scan.Continue (row :: later))
+       with
+       | Scan.Stopped found ->
+         check int (Printf.sprintf "stopped at its row, %d a read" rows_per_read) 4 (List.length found)
+       | Scan.Reached_end (_ : (int * string) list) -> fail "the scan went past the row that stops it")
+    [ 1; 2; 3; 256 ]
+;;
+
+(* A reader names one file and one end. Lines appended since are not read,
+   and a file cut below that end, put in its place or gone is a move. *)
+let test_a_scan_back_reads_the_file_its_reader_saw () =
+  let path = new_path () in
+  let first_end = appended path ~at_end:0 (started, []) in
+  let at_end = appended path ~at_end:first_end (reset 4 0, []) in
+  let source = reader path in
+  let back () =
+    Store.scan_back source ~init:[] ~f:(fun later row ->
+      (Scan.Continue (row.at :: later) : (_, unit) Scan.step))
+  in
+  let moved what =
+    match back () with
+    | Error Scan.Moved -> ()
+    | Error (Scan.Read_failed { detail; _ }) -> failf "%s: %s" what detail
+    | Ok (Scan.Reached_end _ | Scan.Stopped ()) -> failf "%s was read" what
+  in
+  let (_ : int) = appended path ~at_end (reset 4 0, []) in
+  (match back () with
+   | Ok (Scan.Reached_end offsets) ->
+     check (list int) "the lines the reader saw" [ 0; first_end ] offsets
+   | Ok (Scan.Stopped ()) -> fail "nothing stopped the scan"
+   | Error error -> failf "scan back: %s" (Scan.error_to_string error));
+  Unix.truncate path first_end;
+  moved "a log cut below the reader's end";
+  Sys.remove path;
+  let other = Log.Log_started { id = Log.Log_id.fresh (); at = 100.0; mark = mark 4 } in
+  check int "the replacement's length" at_end (appended path ~at_end:0 (other, [ reset 4 0 ]));
+  moved "another log of the same length";
+  Sys.remove path;
+  moved "no log"
+;;
+
 let test_a_stop_decodes_one_chunk () =
   let width = 1000 in
   let path = rows_file (wide_rows ~count:300 ~width) in
@@ -576,6 +684,11 @@ let () =
         ; test_case "a refused close survives revalidation" `Quick test_a_refused_close_must_still_exist
         ; test_case "never continue into another file" `Quick test_scan_across_windows
         ; test_case "decoded rows keep their offsets" `Quick test_decoded_rows_keep_their_offsets
+        ; test_case "a scan ends with the window that reaches the end" `Quick
+            test_a_scan_ends_with_the_window_that_reaches_the_end
+        ; test_case "a scan back is the scan reversed" `Quick test_a_scan_back_is_the_scan_reversed
+        ; test_case "a scan back reads the file its reader saw" `Quick
+            test_a_scan_back_reads_the_file_its_reader_saw
         ; test_case "a stop decodes one chunk" `Quick test_a_stop_decodes_one_chunk
         ; test_case "larger chunks decode in the pool" `Quick test_large_chunks_decode_in_the_pool
         ; test_case "oversize rows and windows in the pool" `Quick

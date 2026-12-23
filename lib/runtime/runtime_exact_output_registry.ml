@@ -806,20 +806,7 @@ let binding_component_to_string = function
   | Exact_output.Target_model -> "model"
 ;;
 
-let endpoint_error_to_string = function
-  | Exact_output.Malformed_base_url -> "malformed base URL"
-  | Exact_output.Base_url_userinfo_not_allowed -> "base URL userinfo is not allowed"
-  | Exact_output.Base_url_query_not_allowed -> "base URL query is not allowed"
-  | Exact_output.Base_url_fragment_not_allowed -> "base URL fragment is not allowed"
-  | Exact_output.Invalid_request_path -> "invalid request path"
-  | Exact_output.Unsupported_gemini_request_path ->
-    "Gemini exact targets require the generated endpoint surface"
-  | Exact_output.Invalid_gemini_model_path -> "invalid Gemini model path"
-;;
-
 let resolver_snapshot_error_to_string = function
-  | Exact_output.Catalog_read_failed { path; detail } ->
-    Printf.sprintf "catalog read failed (%s): %s" path detail
   | Exact_output.Catalog_parse_failed { source; detail } ->
     Printf.sprintf "%s catalog parse failed: %s" (catalog_source_to_string source) detail
   | Exact_output.Target_catalog_invalid { source; detail } ->
@@ -837,7 +824,7 @@ let resolver_snapshot_error_to_string = function
     Printf.sprintf
       "target %S endpoint is invalid: %s"
       target_ref
-      (endpoint_error_to_string cause)
+      (Runtime_account_fault.address_error_to_string cause)
 ;;
 
 let publication_error_to_string = function
@@ -895,7 +882,8 @@ let publication_error_to_string = function
     Printf.sprintf "required exact-output lane %S cannot be disabled" lane_id
   | Required_lane_unavailable { lane_id } ->
     Printf.sprintf
-      "required exact-output lane %S has no admitted target in the frozen catalog"
+      "required exact-output lane %S has no admitted target in the frozen catalog; a lane \
+       without a table runs only while [runtime].default names an order"
       lane_id
   | Resolver_snapshot_rejected error ->
     "exact-output resolver snapshot: " ^ resolver_snapshot_error_to_string error

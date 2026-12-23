@@ -174,6 +174,20 @@ let test_canonical_payload_carries_delivery_target () =
     |> Yojson.Safe.to_string
   in
   let body_with = body_for TO.Terminal_effect_settled in
+  let receipt =
+    [ Masc.Keeper_surface_post.delivery_target_wire_key, `Assoc [ "kind", `String "dashboard" ] ]
+  in
+  List.iter (fun (outcome, target, expected) ->
+    match Stream.For_testing.canonical_reply_payload_of_body ~redact_text:Fun.id
+            (body_for outcome target) with
+    | Error error -> fail (Stream.canonical_reply_payload_error_to_string error)
+    | Ok reply ->
+      check string "persistence and projection preserve a confirmed effect"
+        expected (Masc.Keeper_chat_notice.to_wire (Stream.For_testing.projection_failure_issue reply)))
+    [ TO.Terminal_effect_settled, receipt, "effect_committed"
+    ; TO.Continuation_checkpoint, receipt, "effect_committed"
+    ; TO.Continuation_checkpoint, [], "check_effect"
+    ; TO.Visible_reply, [], "check_effect" ];
   (match
      Stream.For_testing.canonical_reply_payload_of_body ~redact_text:Fun.id
        (body_with

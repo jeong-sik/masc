@@ -70,17 +70,15 @@ display-name = "RunPod"
 protocol = "openai-compatible-http"
 endpoint = "https://runpod.example/v1"
 
-[models.qwen]
-api-name = "qwen"
-max-context = 128000
-
-[runpod_mtp.qwen]
-
 [runtime]
 default = "runpod_mtp.qwen"
 
-[runtime.lanes."runpod_mtp.qwen"]
-candidates = ["runpod_mtp.qwen"]
+[runtime.orders."runpod_mtp.qwen"]
+steps = [{ service = "runpod_mtp", model = "qwen" }]
+
+[runtime.services.runpod_mtp.models.qwen]
+max-context = 128000
+tools-support = false
 |}
       ;
       (match Runtime.init_default ~config_path:path with

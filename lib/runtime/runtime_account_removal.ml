@@ -69,20 +69,6 @@ let error_message = function
    one segment. *)
 let spell segments = String.concat "." (List.map E.render_key segments)
 
-(* The standard tables the text opens, in file order. A header inside a
-   multi-line string is data, not a table. *)
-let table_paths text =
-  let lines, _ = E.split_lines text in
-  List.concat
-    (List.map2
-       (fun line structural ->
-          match structural, E.header_of_line line with
-          | true, Some (E.Table path) -> [ path ]
-          | true, Some (E.Table_array _) | true, None | false, _ -> [])
-       lines
-       (E.structural_lines lines))
-;;
-
 let cannot_reach id what =
   Unsupported_layout
     (Printf.sprintf
@@ -113,7 +99,7 @@ let closed_edit result = Result.map_error (fun refusal -> Line_edit_refused refu
 
 let edit_list text ~table ~key ~values ~what =
   let path = spell table in
-  if List.mem table (table_paths text)
+  if List.mem table (E.table_paths text)
   then E.edit_table_multiline_array text ~path ~key ~values |> closed_edit
   else
     Error
@@ -328,10 +314,10 @@ let remove text ~id =
          (function
            | [ "models"; key ] -> Some key
            | _ -> None)
-         (table_paths text))
+         (E.table_paths text))
   in
   let provider_paths =
-    List.filter (List_util.is_prefix ~equal:String.equal [ "providers"; id ]) (table_paths text)
+    List.filter (List_util.is_prefix ~equal:String.equal [ "providers"; id ]) (E.table_paths text)
   in
   let* () =
     if provider_paths = [] then Error (cannot_reach id "the provider table") else Ok ()
@@ -354,7 +340,7 @@ let remove text ~id =
          (fun (key, _) ->
             List.filter
               (List_util.is_prefix ~equal:String.equal [ "models"; key ])
-              (table_paths edited))
+              (E.table_paths edited))
          model_tables)
   in
   let* edited =
@@ -377,7 +363,7 @@ let remove text ~id =
   in
   let* edited =
     if media_gone = [] then Ok edited
-    else if List.mem [ "runtime"; "media" ] (table_paths edited)
+    else if List.mem [ "runtime"; "media" ] (E.table_paths edited)
     then
       fold_result
         (fun text (key, _) ->
@@ -437,19 +423,34 @@ let remove text ~id =
     }
   in
   let expected_exact (lane : S.exact_output_lane_decl) =
+    let without_its_calls =
+      List.map (fun (answered : S.answered_step) ->
+        { answered with
+          calls =
+            List.filter
+              (fun (call : S.step_call) -> not (String.equal call.account id))
+              answered.calls
+        })
+    in
     { lane with
       slot_ids = others lane.slot_ids
     ; steps =
-        List.map
-          (fun (answered : S.answered_step) ->
-             { answered with
-               calls =
-                 List.filter
-                   (fun (call : S.step_call) -> not (String.equal call.account id))
-                   answered.calls
-             })
-          lane.steps
+        (match lane.steps with
+         | Own steps -> Own (without_its_calls steps)
+         | Follows_default order ->
+           Follows_default { order with steps = without_its_calls order.steps })
     }
+  in
+  (* A job that is off and has lost its last runtime id names no model, and one
+     of those follows the default order where there is one. *)
+  let is_expected (expected : S.exact_output_lane_decl) (found : S.exact_output_lane_decl) =
+    let found =
+      match S.models_of_job expected, found.steps with
+      | No_model, Follows_default _ ->
+        { found with steps = expected.steps; slot_ids = expected.slot_ids }
+      | (No_model | Steps _ | Runtime_ids _), (Own _ | Follows_default _) -> found
+    in
+    S.equal_exact_output_lane_decl expected found
   in
   let expected_media =
     let kept seat runtime =
@@ -475,7 +476,7 @@ let remove text ~id =
     && Option.equal String.equal after.spare_lane_id config.spare_lane_id
     && List.equal S.equal_lane_decl (List.map expected_lane config.lane_decls) after.lane_decls
     && List.equal
-         S.equal_exact_output_lane_decl
+         is_expected
          (List.map expected_exact config.exact_output_lane_decls)
          after.exact_output_lane_decls
     && S.equal_media_overrides after.media expected_media

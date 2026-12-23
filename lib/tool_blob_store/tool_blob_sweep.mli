@@ -180,6 +180,12 @@ val scan_attachment_reachability :
     unreadable directory, consumer file, ephemeral pin dir, or blob shard.
     Deletes nothing. *)
 
+val names_stored_bytes : base_path:string -> path:string -> Yojson.Safe.t -> bool
+(** Whether [json], stored in the file at [path] of an in-scope store, keeps a
+    blob or an attachment from being reclaimed. Without a file that keeps none,
+    the blob and attachment scans answer the same. A bare digest keeps neither:
+    only the [vision-kept-maintenance] command looks for one. *)
+
 val sweep_attachments :
   ?min_age_seconds:float ->
   ?now:float ->

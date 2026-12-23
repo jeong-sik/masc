@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { graphqlOperation, parseGraphqlRequest } from '../test-support/graphql-request'
 import { toolSeriesGqlBody } from '../test-support/tool-series-graphql'
 import {
   isKeepersRosterGqlUrl,
@@ -79,11 +80,6 @@ function jsonResponse(body: unknown, status = 200): Response {
     status,
     headers: { 'Content-Type': 'application/json' },
   })
-}
-
-function graphqlOp(url: string): string | null {
-  if (!url.includes('/graphql?')) return null
-  return new URL(url, 'http://localhost').searchParams.get('operationName')
 }
 
 function emptyProbeGql() {
@@ -174,7 +170,9 @@ function laneCommitResponse(path: string, text: string, revision: string, partia
       provider_fields: [], required_provider_fields: [] }],
   }, {
     durability: partial ? 'unconfirmed' : 'durable',
-    exactOutputRegistry: partial ? { status: 'unpublished', requires_restart: true } : undefined,
+    exactOutputRegistry: partial
+      ? { status: 'unpublished', requires_restart: false, reason: 'verifier_exact has no usable slot' }
+      : undefined,
     skills: { state: 'unchanged', input_source_revision: revision,
       snapshot_revision: 'snapshot', catalog_revision: 'catalog', config_state: 'configured' },
   })
@@ -284,7 +282,7 @@ describe('Layer 8 — Visual Lane CRUD, Chat 3-Block Toggles & Zero-Manual Web O
         requests.push(url)
         return jsonResponse({ error: 'runtime write fixture' }, status)
       }
-      const op = graphqlOp(url)
+      const op = graphqlOperation(url, init)
       if (op === 'LanesTabRuntimeConfigRawQuery') {
         return jsonResponse(configRawGql('/fixture/runtime.toml', revision, SAMPLE_RUNTIME_TOML))
       }
@@ -377,7 +375,7 @@ describe('Layer 8 — Visual Lane CRUD, Chat 3-Block Toggles & Zero-Manual Web O
           assignments: [],
         }))
       }
-      const op = graphqlOp(url)
+      const op = graphqlOperation(url, init)
       if (op === 'LanesTabRuntimeProbeQuery') {
         return jsonResponse(emptyProbeGql())
       }
@@ -517,7 +515,7 @@ describe('Layer 8 — Visual Lane CRUD, Chat 3-Block Toggles & Zero-Manual Web O
       expect(runtimeTomlSourceGeneration.peek()).toBe(sourceGenerationBefore + 2)
       const warning = container.querySelector('[role="status"]')?.textContent
       expect(warning).toContain('디스크 기록을 확인하지 못했습니다')
-      expect(warning).toContain('Exact Output 레인은 서버를 다시 시작해야 적용됩니다')
+      expect(warning).toContain('내부 작업은 아직 돌지 않습니다: verifier_exact has no usable slot')
     })
   })
 
@@ -561,7 +559,7 @@ candidates = ["safe.model"]
       if (isRuntimeResolvedGqlUrl(url)) {
         return jsonResponse(runtimeResolvedGqlBody({ default_route: 'coding', lanes: [], runtimes: [], assignments: [] }))
       }
-      const op = graphqlOp(url)
+      const op = graphqlOperation(url, init)
       if (op === 'LanesTabRuntimeProbeQuery') {
         return jsonResponse(emptyProbeGql())
       }
@@ -625,7 +623,7 @@ candidates = ["safe.model"]
     let readUnavailable = false
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      const op = graphqlOp(url)
+      const op = graphqlOperation(url, init)
       if (url === '/api/v1/runtime/config/raw/preview') {
         return new Promise<Response>((resolve) => { previewResponses.push(resolve) })
       }
@@ -742,7 +740,7 @@ candidates = ["safe.model"]
 
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      const op = graphqlOp(url)
+      const op = graphqlOperation(url, init)
       if (url === '/api/v1/runtime/config/raw' && init?.method === 'POST') {
         saves.push(JSON.parse(String(init.body)))
         return jsonResponse({ error: 'stale write dispatched' }, 409)
@@ -891,7 +889,7 @@ candidates = ["safe.model"]
     const priorToast = shellToasts.peek().at(-1)?.id
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      const op = graphqlOp(url)
+      const op = graphqlOperation(url, init)
       if (op === 'LanesTabRuntimeConfigRawQuery') {
         return jsonResponse(configRawGql('/fixture/runtime.toml', source_revision, SAMPLE_RUNTIME_TOML))
       }
@@ -1135,11 +1133,12 @@ candidates = ["safe.model"]
           assignments: [],
         }))
       }
-      const op = graphqlOp(url)
+      const operation = graphqlOperation(url, init)
+      const op = operation
       if (op === 'SetupInventoryReadQuery') {
         return jsonResponse(setupInventoryCodexGql('Codex Subscription'))
       }
-      if (url.startsWith('/graphql') && url.includes('ProviderAccountsReadQuery')) {
+      if (operation === 'ProviderAccountsReadQuery') {
         return jsonResponse({
           data: {
             providerAccounts: {
@@ -1149,7 +1148,7 @@ candidates = ["safe.model"]
           },
         })
       }
-      if (url.startsWith('/graphql') && url.includes('IntegrationsReadQuery')) {
+      if (operation === 'IntegrationsReadQuery') {
         // The model an account is checked against is one the server lists for the integration.
         return jsonResponse({
           data: {
@@ -1157,7 +1156,7 @@ candidates = ["safe.model"]
               integrationId: 'codex_subscription',
               displayName: 'Codex Subscription',
               connect: ['LOGIN'],
-              models: ['gpt-5-codex'],
+              models: [{ model: 'gpt-5-codex', efforts: [], thinkingSwitch: false }],
               calls: { __typename: 'PersonIntegrationCallsAllowed', allowed: true },
             }],
           },
@@ -1238,7 +1237,7 @@ candidates = ["safe.model"]
     expect(verifyBodies).toEqual([])
     expect([...container.querySelectorAll('button')].some((b) => b.textContent?.trim() === '계정 검증')).toBe(false)
 
-    // 2) Personal CLI OAuth (Re-auth): routes through /api/v1/setup/accounts/login* and auto-verifies via POST /api/v1/setup/accounts/verify on complete
+    // 2) Personal CLI OAuth (sign in again): routes through /api/v1/setup/accounts/login* and auto-verifies via POST /api/v1/setup/accounts/verify on complete
     render(null, { container })
     resourceCache.clearAll()
     streamGate = Promise.resolve()
@@ -1254,12 +1253,12 @@ candidates = ["safe.model"]
     await flushUi(50)
 
     const reAuthBtn = [...container.querySelectorAll('button')].find((b) =>
-      b.textContent?.trim() === 'Re-auth',
+      b.textContent?.trim() === '다시 로그인',
     ) as HTMLButtonElement
     expect(reAuthBtn).toBeDefined()
     reAuthBtn.click()
     await flushUi(60)
-    expect(verifyBodies).toEqual([{ provider_account_id: 'acct-ref-77', model: 'gpt-5-codex' }])
+    expect(verifyBodies).toEqual([{ provider_account_id: 'acct-ref-77', model: 'gpt-5-codex', effort: null, thinking: null }])
 
     // 3) Premature EOF on setup login SSE invokes onError instead of silently stopping,
     //    and typed `auth_url`/`device_code` hints opt in via `?auth_hints=1`.
@@ -1388,7 +1387,7 @@ candidates = ["safe.model"]
       if (isRuntimeResolvedGqlUrl(url)) {
         return jsonResponse(runtimeResolvedGqlBody({ default_route: 'default', runtimes: [], lanes: [], assignments: [] }))
       }
-      const op = graphqlOp(url)
+      const op = graphqlOperation(url, init)
       if (op === 'SetupInventoryReadQuery') {
         return jsonResponse(setupInventoryCodexGql('Codex'))
       }
@@ -1472,7 +1471,7 @@ candidates = ["safe.model"]
       if (isRuntimeResolvedGqlUrl(url)) {
         return jsonResponse(runtimeResolvedGqlBody({ default_route: 'default', runtimes: [], lanes: [], assignments: [] }))
       }
-      const op = graphqlOp(url)
+      const op = graphqlOperation(url, init)
       if (op === 'SetupInventoryReadQuery') {
         return jsonResponse(setupInventoryCodexGql('Codex'))
       }
@@ -1556,10 +1555,12 @@ candidates = ["safe.model"]
 
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      if (graphqlOp(url) === 'RuntimeToolSeriesQuery') {
-        return jsonResponse(toolSeriesGqlBody(url))
+      const relay = parseGraphqlRequest(url, init)
+      const operation = relay?.op ?? null
+      if (operation === 'RuntimeToolSeriesQuery') {
+        return jsonResponse(toolSeriesGqlBody(relay?.vars))
       }
-      if (graphqlOp(url) === 'ToolsTabDashboardToolsQuery') return jsonResponse(emptyDashboardToolsGql())
+      if (operation === 'ToolsTabDashboardToolsQuery') return jsonResponse(emptyDashboardToolsGql())
       if (isKeepersRosterGqlUrl(url)) {
         return jsonResponse(makeKeepersRosterGqlEnvelope({ keepers: [{ name: 'sangsu' }, { name: 'code-reviewer-sister' }] }))
       }
@@ -1708,7 +1709,7 @@ candidates = ["safe.model"]
     const localCb = 'http://127.0.0.1:8935/api/v1/keepers/oauth/callback'
     const httpsCb = 'https://masc.example/api/v1/keepers/oauth/callback'
     const missingHttpsProblem = 'this provider requires an https:// callback; set transport.http_base_url'
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       if (isKeepersRosterGqlUrl(url)) return jsonResponse(makeKeepersRosterGqlEnvelope({ keepers: [{ name: 'sangsu' }] }))
       if (url.startsWith('/api/v1/keepers/oauth/attached-tools?')) {
@@ -1736,8 +1737,10 @@ candidates = ["safe.model"]
           ],
         })
       }
-      if (graphqlOp(url) === 'RuntimeToolSeriesQuery') return jsonResponse(toolSeriesGqlBody(url))
-      if (graphqlOp(url) === 'ToolsTabDashboardToolsQuery') return jsonResponse(emptyDashboardToolsGql())
+      const relay = parseGraphqlRequest(url, init)
+      const operation = relay?.op ?? null
+      if (operation === 'RuntimeToolSeriesQuery') return jsonResponse(toolSeriesGqlBody(relay?.vars))
+      if (operation === 'ToolsTabDashboardToolsQuery') return jsonResponse(emptyDashboardToolsGql())
       return jsonResponse({})
     }) as typeof fetch
 
@@ -1790,8 +1793,10 @@ candidates = ["safe.model"]
         requests.push(JSON.parse(String(init.body)))
         return jsonResponse({ authorize_url: 'https://example.invalid/authorize', attempt_id: 'attempt-1', expires_in: 600 })
       }
-      if (graphqlOp(url) === 'RuntimeToolSeriesQuery') return jsonResponse(toolSeriesGqlBody(url))
-      if (graphqlOp(url) === 'ToolsTabDashboardToolsQuery') return jsonResponse(emptyDashboardToolsGql())
+      const relay = parseGraphqlRequest(url, init)
+      const operation = relay?.op ?? null
+      if (operation === 'RuntimeToolSeriesQuery') return jsonResponse(toolSeriesGqlBody(relay?.vars))
+      if (operation === 'ToolsTabDashboardToolsQuery') return jsonResponse(emptyDashboardToolsGql())
       return jsonResponse({})
     }) as typeof fetch
     async function connect() {
@@ -1840,7 +1845,7 @@ candidates = ["safe.model"]
 
   it('OAuth app setup drawers show the steps a provider declares for making its app', async () => {
     const setupPage = 'https://console.cloud.google.com/auth/overview/personal'
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       if (isKeepersRosterGqlUrl(url)) return jsonResponse(makeKeepersRosterGqlEnvelope({ keepers: [{ name: 'sangsu' }] }))
       if (url.startsWith('/api/v1/keepers/oauth/attached-tools?')) {
@@ -1873,8 +1878,10 @@ candidates = ["safe.model"]
           ],
         })
       }
-      if (graphqlOp(url) === 'RuntimeToolSeriesQuery') return jsonResponse(toolSeriesGqlBody(url))
-      if (graphqlOp(url) === 'ToolsTabDashboardToolsQuery') return jsonResponse(emptyDashboardToolsGql())
+      const relay = parseGraphqlRequest(url, init)
+      const operation = relay?.op ?? null
+      if (operation === 'RuntimeToolSeriesQuery') return jsonResponse(toolSeriesGqlBody(relay?.vars))
+      if (operation === 'ToolsTabDashboardToolsQuery') return jsonResponse(emptyDashboardToolsGql())
       return jsonResponse({})
     }) as typeof fetch
 
@@ -1932,8 +1939,10 @@ candidates = ["safe.model"]
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       if (isKeepersRosterGqlUrl(url)) return jsonResponse(makeKeepersRosterGqlEnvelope({ keepers: [{ name: 'sangsu' }] }))
-      if (graphqlOp(url) === 'RuntimeToolSeriesQuery') return jsonResponse(toolSeriesGqlBody(url))
-      if (graphqlOp(url) === 'ToolsTabDashboardToolsQuery') return jsonResponse(emptyDashboardToolsGql())
+      const relay = parseGraphqlRequest(url, init)
+      const operation = relay?.op ?? null
+      if (operation === 'RuntimeToolSeriesQuery') return jsonResponse(toolSeriesGqlBody(relay?.vars))
+      if (operation === 'ToolsTabDashboardToolsQuery') return jsonResponse(emptyDashboardToolsGql())
       if (url.startsWith('/api/v1/keepers/oauth/attached-tools?')) {
         return jsonResponse({ keeper: 'sangsu', callback: { url: callback }, providers: [{
           provider: 'gmail', provider_label: 'Gmail', client_group: 'google', attached: false,
@@ -2021,15 +2030,17 @@ candidates = ["safe.model"]
   it('retires a failed OAuth lookup on a successful retry for the same Keeper', async () => {
     let reads = 0
     let answer!: (reply: Response) => void
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = new URL(String(input), window.location.origin)
       if (isKeepersRosterGqlUrl(url.toString())) return jsonResponse(makeKeepersRosterGqlEnvelope({ keepers: [{ name: 'studio' }] }))
       if (url.pathname === '/api/v1/keepers/oauth/attached-tools') {
         if (++reads === 1) return jsonResponse({ error: { message: 'service unavailable' } }, 503)
         return new Promise<Response>(resolve => { answer = resolve })
       }
-      if (graphqlOp(url.toString()) === 'RuntimeToolSeriesQuery') return jsonResponse(toolSeriesGqlBody(url))
-      if (graphqlOp(url.toString()) === 'ToolsTabDashboardToolsQuery') return jsonResponse(emptyDashboardToolsGql())
+      const relay = parseGraphqlRequest(url, init)
+      const operation = relay?.op ?? null
+      if (operation === 'RuntimeToolSeriesQuery') return jsonResponse(toolSeriesGqlBody(relay?.vars))
+      if (operation === 'ToolsTabDashboardToolsQuery') return jsonResponse(emptyDashboardToolsGql())
       return jsonResponse({})
     }) as typeof fetch
     render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
@@ -2050,7 +2061,7 @@ candidates = ["safe.model"]
 
   it('sends a service held under another account to Keeper settings rather than acting on default', async () => {
     const held = (account: string) => ({ account, tool_count: 2, discovered_at: 1 })
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = new URL(String(input), window.location.origin)
       if (isKeepersRosterGqlUrl(url.toString())) return jsonResponse(makeKeepersRosterGqlEnvelope({ keepers: [{ name: 'studio' }] }))
       if (url.pathname === '/api/v1/keepers/oauth/attached-tools') {
@@ -2060,8 +2071,10 @@ candidates = ["safe.model"]
           { provider: 'notion', provider_label: 'Notion', attached: true, enabled: true, tools: ['a'], accounts: [held('default')] },
         ] })
       }
-      if (graphqlOp(url.toString()) === 'RuntimeToolSeriesQuery') return jsonResponse(toolSeriesGqlBody(url))
-      if (graphqlOp(url.toString()) === 'ToolsTabDashboardToolsQuery') return jsonResponse(emptyDashboardToolsGql())
+      const relay = parseGraphqlRequest(url, init)
+      const operation = relay?.op ?? null
+      if (operation === 'RuntimeToolSeriesQuery') return jsonResponse(toolSeriesGqlBody(relay?.vars))
+      if (operation === 'ToolsTabDashboardToolsQuery') return jsonResponse(emptyDashboardToolsGql())
       return jsonResponse({})
     }) as typeof fetch
     render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
@@ -2086,7 +2099,7 @@ candidates = ["safe.model"]
   it('reloads the Keeper list and the new default when Tools stays open across a session change', async () => {
     let roster = ['first-session']
     const reads: string[] = []
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = new URL(String(input), window.location.origin)
       if (isKeepersRosterGqlUrl(url.toString())) {
         return jsonResponse(makeKeepersRosterGqlEnvelope({ keepers: roster.map(name => ({ name })) }))
@@ -2095,8 +2108,10 @@ candidates = ["safe.model"]
         reads.push(url.searchParams.get('keeper')!)
         return jsonResponse({ providers: [] })
       }
-      if (graphqlOp(url.toString()) === 'RuntimeToolSeriesQuery') return jsonResponse(toolSeriesGqlBody(url))
-      if (graphqlOp(url.toString()) === 'ToolsTabDashboardToolsQuery') return jsonResponse(emptyDashboardToolsGql())
+      const relay = parseGraphqlRequest(url, init)
+      const operation = relay?.op ?? null
+      if (operation === 'RuntimeToolSeriesQuery') return jsonResponse(toolSeriesGqlBody(relay?.vars))
+      if (operation === 'ToolsTabDashboardToolsQuery') return jsonResponse(emptyDashboardToolsGql())
       return jsonResponse({})
     }) as typeof fetch
     // Keep the same workspace instance so its own epoch handling is exercised.
@@ -2119,7 +2134,7 @@ candidates = ["safe.model"]
     let answer!: (names: string[]) => void
     const pending = new Promise<string[]>(resolve => { answer = resolve })
     const reads: string[] = []
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = new URL(String(input), window.location.origin)
       if (isKeepersRosterGqlUrl(url.toString())) {
         return jsonResponse(makeKeepersRosterGqlEnvelope({ keepers: (await pending).map(name => ({ name })) }))
@@ -2128,8 +2143,10 @@ candidates = ["safe.model"]
         reads.push(url.searchParams.get('keeper')!)
         return jsonResponse({ providers: [] })
       }
-      if (graphqlOp(url.toString()) === 'RuntimeToolSeriesQuery') return jsonResponse(toolSeriesGqlBody(url))
-      if (graphqlOp(url.toString()) === 'ToolsTabDashboardToolsQuery') return jsonResponse(emptyDashboardToolsGql())
+      const relay = parseGraphqlRequest(url, init)
+      const operation = relay?.op ?? null
+      if (operation === 'RuntimeToolSeriesQuery') return jsonResponse(toolSeriesGqlBody(relay?.vars))
+      if (operation === 'ToolsTabDashboardToolsQuery') return jsonResponse(emptyDashboardToolsGql())
       return jsonResponse({})
     }) as typeof fetch
     render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
@@ -2214,8 +2231,10 @@ candidates = ["safe.model"]
       }
       if (url.endsWith('/identity-switch')) switches.push(url)
       if (url === '/api/v1/keepers/oauth/disconnect') disconnected.push(JSON.parse(String(init?.body)).keeper)
-      if (graphqlOp(url) === 'RuntimeToolSeriesQuery') return jsonResponse(toolSeriesGqlBody(url))
-      if (graphqlOp(url) === 'ToolsTabDashboardToolsQuery') return jsonResponse(emptyDashboardToolsGql())
+      const relay = parseGraphqlRequest(url, init)
+      const operation = relay?.op ?? null
+      if (operation === 'RuntimeToolSeriesQuery') return jsonResponse(toolSeriesGqlBody(relay?.vars))
+      if (operation === 'ToolsTabDashboardToolsQuery') return jsonResponse(emptyDashboardToolsGql())
       return jsonResponse({})
     }) as typeof fetch
     render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
@@ -2243,7 +2262,7 @@ candidates = ["safe.model"]
     let finishAlpha: ((response: Response) => void) | undefined
     const reads: string[] = []
     const provider = (name: string) => ({ provider: 'slack', provider_label: name, attached: false, enabled: true })
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       if (isKeepersRosterGqlUrl(url)) return jsonResponse(makeKeepersRosterGqlEnvelope({ keepers: [{ name: 'alpha' }, { name: 'beta' }] }))
       if (url.startsWith('/api/v1/keepers/oauth/attached-tools?')) {
@@ -2255,8 +2274,10 @@ candidates = ["safe.model"]
       if (url === '/api/v1/keepers/alpha/oauth-login') {
         return jsonResponse({ authorize_url: 'https://example.invalid/authorize', attempt_id: 'attempt-alpha' })
       }
-      if (graphqlOp(url) === 'RuntimeToolSeriesQuery') return jsonResponse(toolSeriesGqlBody(url))
-      if (graphqlOp(url) === 'ToolsTabDashboardToolsQuery') return jsonResponse(emptyDashboardToolsGql())
+      const relay = parseGraphqlRequest(url, init)
+      const operation = relay?.op ?? null
+      if (operation === 'RuntimeToolSeriesQuery') return jsonResponse(toolSeriesGqlBody(relay?.vars))
+      if (operation === 'ToolsTabDashboardToolsQuery') return jsonResponse(emptyDashboardToolsGql())
       return jsonResponse({})
     }) as typeof fetch
     const click = (text: string) => {
@@ -2304,14 +2325,16 @@ candidates = ["safe.model"]
     let popupStatusReads = 0
 
     // 1) Configured Keepers with unreadable groups can still appear in the picker.
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      if (graphqlOp(url) === 'RuntimeToolSeriesQuery') {
-        return jsonResponse(toolSeriesGqlBody(url))
+      const relay = parseGraphqlRequest(url, init)
+      const operation = relay?.op ?? null
+      if (operation === 'RuntimeToolSeriesQuery') {
+        return jsonResponse(toolSeriesGqlBody(relay?.vars))
       }
-      if (graphqlOp(url) === 'ToolsTabDashboardToolsQuery') return jsonResponse(emptyDashboardToolsGql())
+      if (operation === 'ToolsTabDashboardToolsQuery') return jsonResponse(emptyDashboardToolsGql())
       if (isKeepersRosterGqlUrl(url)) return jsonResponse(makeKeepersRosterGqlEnvelope({ keepers: [] }))
-      if (url.startsWith('/graphql?query=') && url.includes('operationName=DashboardShellGroupsQuery')) {
+      if (url.startsWith('/graphql?query=') && operation === 'DashboardShellGroupsQuery') {
         return jsonResponse({
           data: {
             keeperGroups: {

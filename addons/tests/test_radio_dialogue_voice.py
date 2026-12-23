@@ -104,12 +104,12 @@ class RuntimeWithoutFFmpegTests(unittest.IsolatedAsyncioTestCase):
                 with (
                     patch.object(synth, "_elevenlabs_key", return_value=None) as key,
                     patch.object(synth, "_resolve_runtime_tts_bin", return_value="masc"),
-                    patch("voice.subprocess.run", return_value=MagicMock(returncode=0, stdout=runtime_mp3)) as run,
+                    patch("voice.run_fed", return_value=MagicMock(returncode=0, stdout=runtime_mp3)) as run,
                 ):
                     filename, _ = await synth.synthesize("guest", LINE)
                     self.assertEqual((root / filename).read_bytes(), runtime_mp3)
                     self.assertEqual(run.call_args.args[0][-2:], ["--agent", "guest"])
-                    self.assertEqual(run.call_args.kwargs["input"], LINE.encode())
+                    self.assertEqual(run.call_args.args[1], LINE.encode())
                     if model == DialogueModel.RUNTIME:
                         key.assert_not_called()
                 for data in (runtime_mp3[:-1], b"ID3" + b"x" * 150):
@@ -221,7 +221,10 @@ dialect = "경남"
             patch.object(VoiceSynthesizer, "_synth_runtime_tts_sync", renderer),
             patch.object(VoiceSynthesizer, "_synth_macos_say_sync") as system,
         ):
-            self.assertIsNone((await self.voices.synthesize("guest-c", LINE))[0])
+            with self.assertLogs("radio.voice", "ERROR") as unvoiced:
+                self.assertIsNone((await self.voices.synthesize("guest-c", LINE))[0])
+            self.assertEqual(unvoiced.output, ["ERROR:radio.voice:No voice could read a line for guest-c"])
+            self.assertIsNotNone(self.voices.last_unvoiced_at)
             self.assertEqual(attempts, [
                 ("eleven_flash_v2_5", None, "guest-c", LINE),
                 ("runtime", None, "guest-c", LINE),

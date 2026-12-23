@@ -41,6 +41,7 @@ type record =
   ; duration_ns : int
   ; errors_total : int
   ; client : client option
+  ; document_id : string option
   }
 
 (* usage.js:180 names an operation with no name this way. *)
@@ -74,7 +75,15 @@ let client_json { name; version } : Yojson.Safe.t =
   `Assoc [ "name", `String name; "version", `String version ]
 ;;
 
-let operation_json ~key ~timestamp_ms ~duration_ns ~errors_total ~client : Yojson.Safe.t =
+let operation_json ~key ~timestamp_ms ~duration_ns ~errors_total ~client ~document_id : Yojson.Safe.t =
+  (* usage.js:260-267: an operation with a document id carries no client. *)
+  let sender =
+    match document_id with
+    | Some id -> [ "persistedDocumentHash", `String id ]
+    | None ->
+      Option.fold client ~none:[] ~some:(fun client ->
+        [ "metadata", `Assoc [ "client", client_json client ] ])
+  in
   `Assoc
     ([ "operationMapKey", `String key
      ; "timestamp", `Int timestamp_ms
@@ -85,8 +94,7 @@ let operation_json ~key ~timestamp_ms ~duration_ns ~errors_total ~client : Yojso
            ; "errorsTotal", `Int (Int.min errors_total max_errors_total)
            ] )
      ]
-     @ Option.fold client ~none:[] ~some:(fun client ->
-       [ "metadata", `Assoc [ "client", client_json client ] ]))
+     @ sender)
 ;;
 
 (* Two quotes, a colon and a comma around a map key; one comma after an
@@ -116,14 +124,15 @@ let entry ~request_operation_name ~document ~coordinates =
     Some { key; operation; operation_name; fields; entry_bytes }
 ;;
 
-let record entry ~timestamp_ms ~duration_ns ~errors_total ~client =
+let record entry ~timestamp_ms ~duration_ns ~errors_total ~client ~document_id =
   let operation_bytes =
     operation_separator_bytes
     + String.length
         (Yojson.Safe.to_string
-           (operation_json ~key:entry.key ~timestamp_ms ~duration_ns ~errors_total ~client))
+           (operation_json ~key:entry.key ~timestamp_ms ~duration_ns ~errors_total ~client
+              ~document_id))
   in
-  { entry; operation_bytes; timestamp_ms; duration_ns; errors_total; client }
+  { entry; operation_bytes; timestamp_ms; duration_ns; errors_total; client; document_id }
 ;;
 
 let key record = record.entry.key
@@ -158,7 +167,8 @@ let body records =
               (List.map
                  (fun r ->
                    operation_json ~key:r.entry.key ~timestamp_ms:r.timestamp_ms
-                     ~duration_ns:r.duration_ns ~errors_total:r.errors_total ~client:r.client)
+                     ~duration_ns:r.duration_ns ~errors_total:r.errors_total ~client:r.client
+                     ~document_id:r.document_id)
                  records) )
         ])
 ;;

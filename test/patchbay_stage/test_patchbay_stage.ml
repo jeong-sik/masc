@@ -1052,14 +1052,20 @@ let test_walk_jacks () =
   (* A guest message carries no pointer: the guest inbox gives the walk the
      conversation. *)
   (match
-     FC.validate_cable_payload_refs (out_exn "keeper:k.out.guest_message") run
+     FC.validate_cable_payload_refs (out_exn "keeper:k.out.connector_message") run
    with
   | Ok () -> ()
   | Error err ->
-      Alcotest.failf "guest_message -> walk in.run: %s" (FC.jack_error_to_string err));
-  Alcotest.(check bool)
-    "in.guest_reply requires operator authority" true
-    (FC.requires_operator_authority_in_port FC.In_guest_reply);
+      Alcotest.failf "connector_message -> walk in.run: %s" (FC.jack_error_to_string err));
+  (* A guest path is for the Keeper's owner to wire as well. *)
+  List.iter
+    (fun port ->
+      match FC.port_authority port with
+      | FC.Vouching_patch -> ()
+      | FC.Any_patch | FC.Operator_patch ->
+          Alcotest.failf "in.%s must take a patch that vouches for the Keeper"
+            (FC.in_port_to_string port))
+    [ FC.In_connector_turn; FC.In_connector_reply ];
   (* A walk runs no Keeper turn the patch can see, so a cycle through walks
      alone fires with no turn in between. *)
   (match FC.cycle_boundary_of_addr (FC.Mod_walk imp) with

@@ -76,16 +76,16 @@ const feedTasksQuery = graphql`
               todo
             }
             ... on TaskClaimed {
-              assignee
+              assigneeName
             }
             ... on TaskInProgress {
-              assignee
+              assigneeName
             }
             ... on TaskAwaitingVerification {
-              assignee
+              assigneeName
             }
             ... on TaskDone {
-              assignee
+              assigneeName
             }
             ... on TaskCancelled {
               cancelledBy
@@ -214,7 +214,8 @@ export async function readOpenAsksFeed(reason: FetchReason): Promise<readonly Op
 }
 
 function isRuntimeAccountCause(value: unknown): value is RuntimeAccountCause {
-  return value === 'credential_rejected' || value === 'every_request_refused' || value === 'key_unreadable'
+  return value === 'credential_rejected' || value === 'every_request_refused'
+    || value === 'key_unreadable' || value === 'home_unusable'
 }
 
 function isNames(value: unknown): value is NonEmptyNames {
@@ -275,6 +276,11 @@ function decodeRuntimeAlert(raw: unknown): RuntimeAlertRow {
       releaseRuntimeId: releaseRuntimeIdRaw,
     }
   }
+  if (raw.kind === 'outside_mac_login') {
+    const runtimeIds = raw.runtime_ids
+    if (!isNames(runtimeIds)) throw new Error('a Mac login alert is unreadable')
+    return { kind: 'outside_mac_login', runtimeIds }
+  }
   throw new Error('a runtime alert names a kind this dashboard does not know')
 }
 
@@ -321,13 +327,13 @@ function mapTaskLifecycle(lifecycle: RelayTaskRow['lifecycle']): {
     case 'TaskTodo':
       return { status: 'Todo', assignee: null }
     case 'TaskClaimed':
-      return { status: 'Claimed', assignee: lifecycle.assignee.trim() || null }
+      return { status: 'Claimed', assignee: lifecycle.assigneeName.trim() || null }
     case 'TaskInProgress':
-      return { status: 'InProgress', assignee: lifecycle.assignee.trim() || null }
+      return { status: 'InProgress', assignee: lifecycle.assigneeName.trim() || null }
     case 'TaskAwaitingVerification':
-      return { status: 'AwaitingVerification', assignee: lifecycle.assignee.trim() || null }
+      return { status: 'AwaitingVerification', assignee: lifecycle.assigneeName.trim() || null }
     case 'TaskDone':
-      return { status: 'Done', assignee: lifecycle.assignee.trim() || null }
+      return { status: 'Done', assignee: lifecycle.assigneeName.trim() || null }
     case 'TaskCancelled':
       return { status: 'Cancelled', assignee: null }
     default: {

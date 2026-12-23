@@ -241,7 +241,8 @@ let subject_of (event : S.trigger_envelope) =
   | S.Goal_phase_changed _ | S.Goal_criterion_reviewed
   | S.Verification_verdict _ | S.Schedule_tick _ | S.Group_all_idle
   | S.Board_post_published | S.Board_comment_published | S.Board_upvoted
-  | S.Fusion_settled | S.Fusion_degraded | S.Walk_ended _ | S.Check_ended _ ->
+  | S.Fusion_settled | S.Fusion_degraded | S.Walk_ended _ | S.Check_ended _
+  | S.Connector_message _ | S.Connector_answer _ ->
       Other_event
 
 let offload read =

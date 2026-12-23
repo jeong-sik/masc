@@ -36,7 +36,6 @@ import {
 import type { ApiError } from '../core/transport'
 import { err, ok, type Result } from '../lib/result'
 import { decodeChannelConnection } from './schemas/gate-connectors'
-import type { GateConnectorNameMapping } from './schemas/gate-connector-names'
 import type {
   ConnectorConfigState,
   ConnectorCredentialSource,
@@ -168,6 +167,11 @@ export const gateConnectorNamesReadQuery = graphql`
 
 export type GateConnectorNameScopeWire = 'channel' | 'server' | 'person'
 
+export interface GateConnectorNameMapping {
+  readonly id: string
+  readonly name: string
+}
+
 export interface GateConnectorNamesPage {
   readonly mappings: readonly GateConnectorNameMapping[]
   readonly next: string | null
@@ -188,6 +192,15 @@ function asNonBlank(value: unknown): string | null {
   if (typeof value !== 'string') return null
   const trimmed = value.trim()
   return trimmed.length > 0 ? trimmed : null
+}
+
+// Channel_gate_discord_binding.canonical_string rejects OCaml String.trim
+// padding. Other whitespace (including NBSP) is part of the stored key and
+// must survive the round trip to unbind, even for a non-snowflake target.
+function storedDiscordField(value: unknown): string | null {
+  return typeof value === 'string' && value !== '' && !/^[ \t\n\f\r]|[ \t\n\f\r]$/.test(value)
+    ? value
+    : null
 }
 
 function asNullableNonBlank(value: string | null | undefined, label: string): Result<string | null, ApiError> {
@@ -399,8 +412,9 @@ function decodeGateway(
 ): Result<GateConnectorGateway, ApiError> {
   const state = mapGatewayState(gateway.state, connectorId)
   if (!state.ok) return state
-  const triggerPolicy = asNonBlank(gateway.triggerPolicy)
-  if (triggerPolicy === null) {
+  // The gateway matches the stored user_only suffix verbatim.
+  const triggerPolicy = gateway.triggerPolicy
+  if (asNonBlank(triggerPolicy) === null) {
     return err(decodeError(`${connectorId}: gateway.triggerPolicy must be non-blank`))
   }
 
@@ -529,13 +543,14 @@ function decodeBindings(
     case 'GateConnectorBindingsRead': {
       const channelRows: GateConnectorBinding[] = []
       const stancedRows: GateConnectorTarget[] = []
+      const bindingField = shape.value === 'stanced_targets' ? storedDiscordField : asNonBlank
       for (const t of rawBindings.targets) {
         const targetKind = mapTargetKind(t.kind, connectorId)
         if (!targetKind.ok) return targetKind
-        const target_id = asNonBlank(t.targetId)
-        const keeper_name = asNonBlank(t.keeperName)
+        const target_id = bindingField(t.targetId)
+        const keeper_name = bindingField(t.keeperName)
         if (target_id === null || keeper_name === null) {
-          return err(decodeError(`${connectorId}: binding target has blank id or keeperName`))
+          return err(decodeError(`${connectorId}: binding target has invalid id or keeperName`))
         }
 
         if (shape.value === 'stanced_targets') {
@@ -544,13 +559,15 @@ function decodeBindings(
           }
           const unmentioned = mapUnmentioned(t.stance.unmentioned, connectorId)
           if (!unmentioned.ok) return unmentioned
-          const trigger = asNullableNonBlank(t.stance.trigger, `${connectorId}.stance.trigger`)
-          if (!trigger.ok) return trigger
+          const trigger = t.stance.trigger ?? null
+          if (trigger !== null && storedDiscordField(trigger) === null) {
+            return err(decodeError(`${connectorId}: invalid stored stance trigger`))
+          }
           stancedRows.push({
             target_kind: targetKind.value,
             target_id,
             keeper_name,
-            trigger: trigger.value,
+            trigger,
             unmentioned: unmentioned.value,
           })
           if (targetKind.value === 'channel') {

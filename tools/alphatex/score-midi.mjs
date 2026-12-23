@@ -9,15 +9,12 @@ import { readScore } from './engine.mjs'
 import { meterBytes, midiSourceFromTracks, tempoBytes } from './midi-source.mjs'
 
 const legatoSlide = alphaTab.model.SlideOutType.Legato
-const instrumentChange = alphaTab.model.AutomationType.Instrument
 const ticksPerQuarter = 960
 // A brush longer than its beat gives notes that end before they start, and
 // some players drop a note that ends as it starts. This is about 5 ms.
 const shortestNote = 10
 const drumChannel = 9
 const melodicChannels = [0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 14, 15]
-const alphaTexProgram = 25
-const standardKit = 0
 const wheelCenter = 8192
 const wheelMax = 16383
 // alphaTab counts 512 steps to a semitone and sets every channel to a bend range
@@ -93,7 +90,7 @@ function performance(score, settings) {
       noteNow = undefined
     }
   }
-  new Generator(score, settings, {
+  const generator = new Generator(score, settings, {
     addTickShift(ticks) { shift = ticks },
     addTimeSignature(tick, numerator, denominator) { conductor.push(meta(at(tick), 0x58, meterBytes({ numerator, denominator }))) },
     addTempo(tick, bpm) { conductor.push(meta(at(tick), 0x51, tempoBytes(bpm))) },
@@ -130,8 +127,12 @@ function performance(score, settings) {
       tracks[track].controls.push({ tick: at(tick), channel, type: type.program, data: [program] })
     },
     finishTrack(track, tick) { end = Math.max(end, at(tick)) },
-  }).generate()
-  return { tracks, conductor, end }
+  })
+  generator.generate()
+  // Grace notes before the first beat sound in the first bar.
+  const bars = generator.tickLookup.masterBars.map((bar, index) =>
+    ({ tick: index ? at(bar.start) : 0, end: at(bar.end), index: bar.masterBar.index }))
+  return { tracks, conductor, end, bars }
 }
 
 // The pitch wheel a note hears while it sounds, as [tick, value] steps; none
@@ -201,13 +202,6 @@ function trackEvents({ controls, lanes, routes }) {
   })
 }
 
-// alphaTex starts every track as the steel guitar, and hands that number to the
-// first beat of the drums too. There it would pick a TR-808 kit.
-function startOnStandardKit(track) {
-  const start = track.staves[0].bars[0].voices[0].beats[0].automations.find(({ type }) => type === instrumentChange)
-  if (start.value === alphaTexProgram) start.value = standardKit
-}
-
 function selected(tracks, count) {
   if (tracks === undefined) return () => true
   if (!Array.isArray(tracks) || tracks.length === 0 || tracks.some(index => !Number.isInteger(index) || index < 0 || index >= count)) {
@@ -219,11 +213,13 @@ function selected(tracks, count) {
 // The MIDI source document of a score, alphaTex or a Guitar Pro file. `tracks`
 // keeps only those tracks' notes: the whole score is still played through, as a
 // pickup or a grace note of one part moves the others.
-export function scoreMidi(source, { tracks, notation } = {}) {
+export const scoreMidi = (source, options) => playScore(source, options).midi
+
+// The score with its MIDI source document, and its bars in the order they play.
+export function playScore(source, { tracks, notation } = {}) {
   const { score, settings } = readScore(source)
   const sounds = selected(tracks, score.tracks.length)
   const isDrums = track => track.staves.some(staff => staff.isPercussion)
-  if (!(source instanceof Uint8Array)) score.tracks.filter(isDrums).forEach(startOnStandardKit)
   const played = performance(score, settings)
   const parts = played.tracks.map((track, index) => {
     const drums = isDrums(score.tracks[index])
@@ -253,8 +249,9 @@ export function scoreMidi(source, { tracks, notation } = {}) {
   const lists = parts.map(({ controls }, index) => trackEvents({ controls, lanes: lanes[index], routes: routes[index] }))
   lists[0] = [...played.conductor, ...lists[0]].sort((a, b) => a.tick - b.tick)
   const end = parts.flatMap(part => part.notes).reduce((end, note) => Math.max(end, note.off), played.end)
-  return midiSourceFromTracks(lists.map((events, index) => {
+  const midi = midiSourceFromTracks(lists.map((events, index) => {
     const name = score.tracks[index].name
     return [...(name ? [meta(0, 0x03, [...Buffer.from(name)])] : []), ...events, meta(end, 0x2f, [])]
   }), { ppq: ticksPerQuarter, name: score.title.trim() || 'Score', notation })
+  return { score, midi, bars: played.bars }
 }

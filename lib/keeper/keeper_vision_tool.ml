@@ -7,20 +7,23 @@ type complete_fn = Keeper_provider_subcall.complete_fn
    lanes — reasoning-capable models with no wire field to disable thinking.
    Requesting enable_thinking=false there is fail-closed by the agent_core
    guard (Disable_not_encodable), which broke all image analysis (2026-08).
-   So we leave thinking uncontrolled (enable_thinking=None below — the guard
-   admits it) and rely on preserve_thinking = Some false to keep the reply
+   So a model's own row says nothing of thinking here (enable_thinking=None —
+   the guard admits it), and preserve_thinking = Some false keeps the reply
    clean; on /v1 the model's reasoning lands in a separate response field and
    never enters the JSON content. The budget must cover the answer PLUS any
    reasoning the model spends first, since that phase can no longer be
    suppressed; structured response inspection still flags a MaxTokens cut. The value
    is the [Env_config_keeper.KeeperVision.max_output_tokens] knob — one /v1 pool
    shared by reasoning and answer, defaulting generous so reasoning cannot
-   truncate the reply the way the former 4096 did (2026-08-27 MiniMax M3). *)
+   truncate the reply the way the former 4096 did (2026-08-27 MiniMax M3).
+
+   A step that turns thinking on or off is sent as it says: the loader takes one
+   only where the request can carry it. *)
 let vision_default_max_tokens () = Env_config_keeper.KeeperVision.max_output_tokens ()
 
 let max_image_bytes () = Env_config_keeper.KeeperVision.max_image_bytes ()
 
-let provider_for_vision (provider_cfg : Llm_provider.Provider_config.t) =
+let provider_for_vision ~stated_thinking (provider_cfg : Llm_provider.Provider_config.t) =
   { provider_cfg with
     max_tokens =
       (match provider_cfg.max_tokens with
@@ -28,7 +31,7 @@ let provider_for_vision (provider_cfg : Llm_provider.Provider_config.t) =
        | None -> Some (vision_default_max_tokens ()))
   ; tool_choice = None
   ; disable_parallel_tool_use = true
-  ; enable_thinking = None
+  ; enable_thinking = stated_thinking
   ; preserve_thinking = Some false
   }
   |> Keeper_structured_output_schema.without_response_format
@@ -63,8 +66,9 @@ type vision_backend =
 let vision_runtime_candidates ~now =
   (* Derive vision-reader candidates from [Runtime_agent.vision_reader_candidates]:
      optional [runtime.media].vision_reader override first, then auto-discovered
-     healthy [Native_vision_input] runtimes. A runtime whose provider stated a
-     time not to call it before is held, not walked. *)
+     healthy [Native_vision_input] runtimes, none of an account nothing can call.
+     A runtime whose provider stated a time not to call it before is held, not
+     walked. *)
   Runtime_agent.vision_reader_candidates ()
   |> List.filter_map (fun (rt : Runtime_instance.t) ->
        let caps = Runtime_agent.input_capabilities_of_runtime rt in
@@ -90,6 +94,23 @@ let held_detail until =
   "image runtimes not called: their provider asked to wait until "
   ^ Runtime_candidate_standing.provider_hold_until_text until
 
+(* No other model is called in place of the one chosen for the seat. *)
+let nobody_reads_images () =
+  let (_ : Runtime_instance.t list), media = Runtime.runtimes_and_media () in
+  let not_callable = Runtime_agent.vision_readers_not_callable () in
+  match media.Runtime_schema.vision_reader, not_callable with
+  | None, [] -> "no image-capable runtime configured"
+  | None, _ :: _ ->
+    "no account that reads images can be called: " ^ Runtime_agent.not_callable_text not_callable
+  | Some runtime_id, _ ->
+    Printf.sprintf
+      "%s is chosen to read images and cannot%s; choose another model for [runtime.media], or none \
+       to let MASC find one"
+      runtime_id
+      (match List.assoc_opt runtime_id not_callable with
+       | Some why -> ": " ^ why
+       | None -> "")
+
 let vision_runtime_ids ~now : string list =
   List.map (fun (runtime_id, _, _) -> runtime_id)
     (vision_runtime_candidates ~now).Runtime_candidate_standing.walk
@@ -101,7 +122,7 @@ let first_vision_runtime_id ~now : (string, string) result =
   | [] ->
     Error (match earliest_hold held with
       | Some until -> held_detail until
-      | None -> "no image-capable runtime configured")
+      | None -> nobody_reads_images ())
 
 (* Per-keeper content-addressed storage. Workspace callers keep publication,
    read and promotion on the same explicit config-root resolution. *)
@@ -677,6 +698,7 @@ let official_failure_can_advance : Fusion_official_client.failure -> bool = func
   | Acp_failure
       ( Runtime_acp_client.Spawn_refused _
       | Runtime_acp_client.Invalid_config _
+      | Runtime_acp_client.Login_missing
       | Runtime_acp_client.Protocol_error _
       | Runtime_acp_client.Timeout _
       | Runtime_acp_client.Process_exited _
@@ -704,7 +726,7 @@ let official_failure_can_advance : Fusion_official_client.failure -> bool = func
     (match error with
      | Subscription_required _ | Spawn_refused _ | Invalid_config _
      | Reasoning_effort_admission_failed _
-     | Pre_tool_hook_not_in_force _
+     | Thread_not_isolated
      | Account_read_failed _
      | Timeout { turn_accepted = (Some false | None); _ }
      (* [None] is unreachable for Codex producers and maps like [Some false].
@@ -760,7 +782,7 @@ let official_failure_effect : Fusion_official_client.failure -> Tool_result.fail
   | Claude_admission_failure (Runtime_claude_code.Timeout _) -> Proven_pre_effect
   | Codex_failure (Invalid_config _ | Subscription_required _ | Spawn_refused _
       | Reasoning_effort_admission_failed _
-      | Pre_tool_hook_not_in_force _
+      | Thread_not_isolated
       | Account_read_failed _
       | Timeout { turn_accepted = (Some false | None); _ }
       | Context_window_exceeded { tool_effect_attempted = false; _ }) -> Proven_pre_effect
@@ -770,6 +792,7 @@ let official_failure_effect : Fusion_official_client.failure -> Tool_result.fail
       | Turn_failed_with_observation { tool_effect_attempted = false; response_emitted = false; _ }) -> Proven_pre_effect
   | Acp_failure
       ( Runtime_acp_client.Invalid_config _
+      | Runtime_acp_client.Login_missing
       | Runtime_acp_client.Spawn_refused _
       | Runtime_acp_client.Message_over_client_limit _ ) -> Proven_pre_effect
   | Missing_reply
@@ -842,7 +865,7 @@ let run_candidates_outcome
        | None ->
          (match held_until with
           | Some until -> Vo_runtimes_held { until }
-          | None -> Vo_no_runtime "no image-capable runtime configured")
+          | None -> Vo_no_runtime (nobody_reads_images ()))
        | Some (Candidate_official_failure { runtime_id; failure }) ->
          outcome_of_official_failure ~runtime_id failure
        | Some Candidate_timeout -> Vo_timeout
@@ -932,7 +955,11 @@ let run_candidates_outcome
           ~reason:"account_refused" ~duration_ms:0.0 ~success:false ();
         continue_with (Candidate_refused { runtime_id; refusal })
       | Ok provider_config ->
-      let config = provider_for_vision provider_config in
+      let config =
+        provider_for_vision
+          ~stated_thinking:(Runtime_schema.stated_thinking rt.Runtime_instance.model)
+          provider_config
+      in
       let started_at = Runtime_candidate_backpressure.mark_attempt_started () in
         (match
            (try
@@ -1126,7 +1153,12 @@ let run_vision
                    | (_ :: _ as matching), _ -> Ok (matching, None)
                    | [], (_ :: _ as waiting) -> Ok ([], earliest_hold waiting)
                    | [], [] ->
-                     Error "requested runtime is not a configured capable image candidate")
+                     Error
+                       (match
+                          List.assoc_opt requested (Runtime_agent.vision_readers_not_callable ())
+                        with
+                        | Some why -> "requested runtime cannot be called: " ^ why
+                        | None -> "requested runtime is not a configured capable image candidate"))
               in
               match selected with
               | Error detail -> Vo_invalid_request detail
@@ -1205,7 +1237,8 @@ let execution_of_vision_outcome ?handle = function
         Tool_result.Dependency_unavailable, "timeout"
       | Codex_failure (Subscription_required _)
       | Claude_failure (Subscription_required _)
-      | Claude_admission_failure (Subscription_required _) ->
+      | Claude_admission_failure (Subscription_required _)
+      | Acp_failure Runtime_acp_client.Login_missing ->
         Tool_result.Policy_rejection, "provider_error"
       | Acp_failure (Runtime_acp_client.Invalid_config _)
       | Codex_failure (Invalid_config _)
@@ -1223,7 +1256,7 @@ let execution_of_vision_outcome ?handle = function
           | Runtime_acp_client.Message_over_client_limit _ )
       | Codex_failure
           ( Spawn_refused _ | Reasoning_effort_admission_failed _
-          | Pre_tool_hook_not_in_force _
+          | Thread_not_isolated
           | Account_read_failed _
           | Turn_input_write_failed _ | Protocol_error _ | Rpc_error _
           | Unsupported_server_request _ | Context_window_exceeded _ | Turn_failed _

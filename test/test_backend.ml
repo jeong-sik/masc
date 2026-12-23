@@ -271,6 +271,180 @@ let test_observer_preserves_outcome () =
   | exception Not_found -> ()
   | _ -> Alcotest.fail "body failure was lost"
 
+let test_invalid_lease_cannot_publish () =
+  let module Store = Backend.FileSystem in
+  with_eio_env @@ fun db ->
+  let key = "job" in
+  let attempt json =
+    require (Store.set db (Backend_file_key.lease key) json);
+    match require (Store.commit_under_lease db ~key ~owner:"a" ~ttl_seconds:60
+                     (fun () -> Alcotest.fail "ambiguous or invalid owner published")) with
+    | Error { holder = None } -> ()
+    | Error { holder = Some _ } | Ok () -> Alcotest.fail "attributed an invalid lease"
+  in
+  List.iter attempt [
+    {|{"owner":"a","owner":"b","acquired_at":1,"expires_at":12}|};
+    {|{"owner":"a","acquired_at":1,"acquired_at":2,"expires_at":12}|};
+    {|{"owner":"a","acquired_at":1,"expires_at":12,"expires_at":13}|};
+    {|{"owner":"a","acquired_at":"NaN","expires_at":12}|};
+    {|{"owner":"a","acquired_at":1,"expires_at":"-Infinity"}|};
+  ]
+
+let test_nonfinite_lease_recovery () =
+  let module Store = Backend.FileSystem in
+  with_eio_env @@ fun db ->
+  let key = "job" in
+  List.iter (fun json ->
+    require (Store.set db (Backend_file_key.lease key) json);
+    Alcotest.(check bool) "a broken deadline cannot exclude another owner" true
+      (require (Store.try_acquire_lock db ~key ~owner:"b" ~ttl_seconds:60));
+    Alcotest.(check bool) "ordinary exclusion resumes" false
+      (require (Store.acquire_lock db ~key ~owner:"a" ~ttl_seconds:60)))
+    [ {|{"owner":"a","acquired_at":1,"expires_at":"Infinity"}|};
+      {|{"owner":"a","acquired_at":1,"expires_at":1e999}|} ]
+
+let test_legacy_lease_metadata () =
+  let module Store = Backend.FileSystem in
+  let json = {|{"owner":"a","acquired_at":"1.5","expires_at":2,"extension":true}|} in
+  match Store.lock_info_of_json json with
+  | Some { owner = "a"; acquired_at = 1.5; expires_at = 2. } -> ()
+  | _ -> Alcotest.fail "lost a finite legacy record"
+
+let test_lease_observation () =
+  let module Store = Backend.FileSystem in
+  with_store @@ fun ~fs:_ ~config db ->
+  let path = Filename.concat config.backend_config.base_path in
+  let counts now expected =
+    let { Store.held; expired; malformed } = require (Store.observe_leases db ~now) in
+    Alcotest.(check (triple int int int)) "held, expired, malformed"
+      expected (held, expired, malformed)
+  in
+  let write key json = Store.set db (Backend_file_key.lease key) json |> require in
+  let current = {|{"owner":"worker","acquired_at":1,"expires_at":10}|} in
+  counts 10. (0, 0, 0);
+  Alcotest.(check bool) "acquired" true
+    (require (Store.acquire_lock db ~key:"released" ~ttl_seconds:60 ~owner:"owner"));
+  Alcotest.(check bool) "released" true
+    (require (Store.release_lock db ~key:"released" ~owner:"owner"));
+  write "group:job.lock" current;
+  write "job.flock" current;
+  write "expired" {|{"owner":"old","acquired_at":1,"expires_at":9}|};
+  write "unreadable" {|{"owner":"x","owner":"y","acquired_at":1,"expires_at":20}|};
+  List.iter (fun name ->
+    Out_channel.with_open_bin (path ("locks/" ^ name)) (fun ch -> output_string ch current))
+    [ "config-patch.lock"; "private.fence"; "..slot.tmp-atomic"; "group:job.lock" ];
+  Unix.symlink "group" (path "locks/linked");
+  Unix.symlink "." (path "locks/loop");
+  Unix.symlink "group/job.lock" (path "locks/alias");
+  Unix.symlink "../" (path "locks/outside");
+  counts 9. (3, 0, 1);
+  counts 10. (2, 1, 1);
+  counts 11. (0, 3, 1);
+  Alcotest.(check string) "observation preserves malformed evidence"
+    {|{"owner":"x","owner":"y","acquired_at":1,"expires_at":20}|}
+    (require (Store.get db (Backend_file_key.lease "unreadable")));
+  Alcotest.(check (option string)) "reading did not create a fence" None
+    (let fence = require (Store.lease_fence_path db ~key:"expired") in
+     if Sys.file_exists fence then Some fence else None)
+
+let test_lease_observation_read_failure () =
+  let module Store = Backend.FileSystem in
+  with_store @@ fun ~fs ~config db ->
+  let key = Backend_file_key.lease "unavailable" in
+  require (Store.set db key {|{"owner":"x","acquired_at":0,"expires_at":1}|});
+  let observe f =
+    let input path =
+      (* Refuse directory descriptors to exercise the portable path. *)
+      if Filename.basename path = "unavailable" then (f (); path)
+      else Filename.concat path "no-directory-descriptor"
+    in
+    let reader = Store.create ~fs:(observe_fs ~input fs) config.backend_config in
+    Store.observe_leases reader ~now:1.
+  in
+  (match observe (fun () -> raise (Sys_error "fixture read failed")) with
+   | Error (Backend.IOError _) -> ()
+   | Error error -> Alcotest.fail (Backend.show_error error)
+   | Ok _ -> Alcotest.fail "a read error was counted as an empty store");
+  let { Store.held; expired; malformed } =
+    require (observe (fun () -> require (Store.delete db key))) in
+  Alcotest.(check (triple int int int)) "a concurrent release is not corruption"
+    (0, 0, 0) (held, expired, malformed)
+
+let test_lease_observation_raced_link () =
+  let module Store = Backend.FileSystem in
+  with_store @@ fun ~fs ~config db ->
+  let write key = Store.set db (Backend_file_key.lease key)
+      {|{"owner":"worker","acquired_at":1,"expires_at":10}|} |> require in
+  write "first";
+  write "second";
+  let redirected = ref false in
+  let input path =
+    match Filename.basename path with
+    | "second" ->
+        Unix.unlink path;
+        Unix.symlink "first" path;
+        redirected := true;
+        path
+    | "first" -> path
+    | _ -> Filename.concat path "no-directory-descriptor"
+  in
+  let reader = Store.create ~fs:(observe_fs ~input fs) config.backend_config in
+  let result = Store.observe_leases reader ~now:10. in
+  Alcotest.(check bool) "replaced the second name before open" true !redirected;
+  match result with
+  | Error (Backend.IOError _) -> ()
+  | Error error -> Alcotest.fail (Backend.show_error error)
+  | Ok counts ->
+      Alcotest.(check int) "the redirected name cannot duplicate the first record" 1 counts.held
+
+let test_lease_observation_raced_directory () =
+  let module Store = Backend.FileSystem in
+  with_store @@ fun ~fs ~config db ->
+  let write key = Store.set db (Backend_file_key.lease key)
+      {|{"owner":"worker","acquired_at":1,"expires_at":10}|} |> require in
+  write "first:job";
+  write "second:job";
+  let redirected = ref false in
+  let input path =
+    if Filename.basename path = "job" then path
+    else Filename.concat path "no-directory-descriptor"
+  in
+  let opening_dir path =
+    if Filename.basename path = "second" then (
+      Unix.rename path (Filename.concat config.backend_config.base_path "previous");
+      Unix.symlink "first" path;
+      redirected := true)
+  in
+  let reader = Store.create ~fs:(observe_fs ~input ~opening_dir fs) config.backend_config in
+  let result = Store.observe_leases reader ~now:10. in
+  Alcotest.(check bool) "replaced a group before open" true !redirected;
+  match result with
+  | Error (Backend.IOError _) -> ()
+  | Error error -> Alcotest.fail (Backend.show_error error)
+  | Ok counts -> Alcotest.(check int) "the redirected group cannot duplicate a lease" 1 counts.held
+
+let test_lease_observation_linked_parent () =
+  let module Store = Backend.FileSystem in
+  with_store @@ fun ~fs:_ ~config db ->
+  let path = Filename.concat config.backend_config.base_path in
+  Unix.mkdir (path "locks") 0o700;
+  Unix.mkdir (path "locks/group:1") 0o700;
+  Unix.symlink "group:1" (path "locks/alias");
+  Alcotest.(check bool) "nested alias acquired" true
+    (require (Store.acquire_lock db ~key:"alias:job" ~owner:"working" ~ttl_seconds:60));
+  let counts = require (Store.observe_leases db ~now:0.) in
+  Alcotest.(check int) "a physical group reachable through a valid alias" 1 counts.held
+
+let test_lease_observation_invalid_root () =
+  let module Store = Backend.FileSystem in
+  with_store @@ fun ~fs:_ ~config db ->
+  let root = Filename.concat config.backend_config.base_path Storage_lock_path.directory_name in
+  Out_channel.with_open_bin root (fun ch -> output_string ch "not a directory");
+  match Store.observe_leases db ~now:0. with
+  | Error (Backend.IOError _) -> ()
+  | Error error -> Alcotest.fail (Backend.show_error error)
+  | Ok _ -> Alcotest.fail "an invalid root was reported as an empty store"
+
 let test_lease_keys () =
   let module Store = Backend.FileSystem in
   with_eio_env @@ fun db ->
@@ -516,6 +690,27 @@ let test_nested_lease_parent () =
   Alcotest.(check bool) "same holder through the original spelling" true
     (require (Store.release_lock db ~key:"group:build" ~owner:"holder"))
 
+(* A caller starts over from an empty record when the store says there is
+   none, so the store may say it only when nothing has the name. *)
+let test_folder_is_not_a_missing_record () =
+  let module Store = Backend.FileSystem in
+  with_store @@ fun ~fs:_ ~config db ->
+  let path = Filename.concat config.backend_config.base_path in
+  Unix.mkdir (path "folder") 0o700;
+  Unix.symlink "folder" (path "link");
+  Unix.symlink "nowhere" (path "dangling");
+  List.iter (fun key ->
+    (match Store.get db key with
+     | Error (Backend.IOError _) -> ()
+     | Error error -> Alcotest.fail (Backend.show_error error)
+     | Ok _ -> Alcotest.fail "read a folder as a record");
+    Alcotest.(check bool) "a folder is not a record" false (Store.exists db key))
+    ["folder"; "link"];
+  match Store.get db "dangling" with
+  | Error (Backend.NotFound _) -> ()
+  | Error error -> Alcotest.fail (Backend.show_error error)
+  | Ok _ -> Alcotest.fail "read a link that leads nowhere"
+
 let test_directory_descriptors () =
   let module Store = Backend.FileSystem in
   with_store @@ fun ~fs ~config first ->
@@ -646,6 +841,7 @@ let () =
       Alcotest.test_case "set and get" `Quick test_set_get;
       Alcotest.test_case "exists" `Quick test_exists;
       Alcotest.test_case "delete" `Quick test_delete;
+      Alcotest.test_case "a folder is not a missing record" `Quick test_folder_is_not_a_missing_record;
     ];
     "validation", [
       Alcotest.test_case "key validation" `Quick test_key_validation;
@@ -657,6 +853,15 @@ let () =
       Alcotest.test_case "partial then complete view" `Quick test_partial_view_then_all;
       Alcotest.test_case "updated records and sidecars" `Quick test_full_read_after_update;
       Alcotest.test_case "directory alias replacement" `Quick test_redirected_store;
+      Alcotest.test_case "invalid leases cannot publish" `Quick test_invalid_lease_cannot_publish;
+      Alcotest.test_case "nonfinite deadline recovery" `Quick test_nonfinite_lease_recovery;
+      Alcotest.test_case "finite legacy lease" `Quick test_legacy_lease_metadata;
+      Alcotest.test_case "stored lease observations" `Quick test_lease_observation;
+      Alcotest.test_case "lease read faults and releases" `Quick test_lease_observation_read_failure;
+      Alcotest.test_case "lease swap before open" `Quick test_lease_observation_raced_link;
+      Alcotest.test_case "lease group swap before open" `Quick test_lease_observation_raced_directory;
+      Alcotest.test_case "lease in physically named group" `Quick test_lease_observation_linked_parent;
+      Alcotest.test_case "lease inventory root" `Quick test_lease_observation_invalid_root;
       Alcotest.test_case "leases and private fence files" `Quick test_lease_keys;
       Alcotest.test_case "linked private reads" `Quick test_linked_private_lookup;
       Alcotest.test_case "linked private listings" `Quick test_linked_private_list;

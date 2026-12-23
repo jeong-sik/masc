@@ -110,7 +110,6 @@ let project
     ~tool_delivery:Keeper_effective_tool_surface.Tools_delivered
     ~native_posture:(Some native_posture)
     ~tool_deny:[]
-    ~sandbox_profile:Masc.Keeper_types_profile.Docker
     ~skill_names
     ~current_task_id:(Some "task-001")
     ~skills_left_out
@@ -351,7 +350,6 @@ let test_every_tool_row_writes_its_origin_kind () =
         ~official_client_kind:"codex"
         ~tool_delivery:Keeper_effective_tool_surface.Tools_delivered
         ~tool_deny:[]
-        ~sandbox_profile:Masc.Keeper_types_profile.Docker
         ~native_posture:None
         ~skill_names:None
         ~current_task_id:None
@@ -609,7 +607,6 @@ let test_runtime_capability_suppression_is_explicit_and_empty () =
       ~tool_delivery:
         Keeper_effective_tool_surface.Tools_suppressed_runtime_unsupported
             ~tool_deny:[]
-            ~sandbox_profile:Masc.Keeper_types_profile.Docker
 ~native_posture:None
       ~skill_names:None
       ~current_task_id:(Some "task-001")
@@ -715,24 +712,24 @@ let test_masc_disabled_withholds_all_tools_and_skills () =
       ~path:"/srv/masc-disabled-skills"
       [ "guide", instruction_skill "guide" ]
   in
-  let project_with masc_enabled =
+  let project_with masc_tools =
     match
-      Keeper_effective_tool_surface.For_testing.project_with_masc_enabled
-        ~masc_enabled
+      Keeper_effective_tool_surface.For_testing.project_with_masc_tools
+        ~masc_tools
         ~keeper_name:"person-keeper" ~runtime_id:"account.claude" ~skills_left_out:[]
         ~official_client_kind:"agent_core"
         ~tool_delivery:Keeper_effective_tool_surface.Tools_delivered
-        ~native_posture:None ~tool_deny:[] ~sandbox_profile:Keeper_types_profile.Docker
+        ~native_posture:None ~tool_deny:[]
         ~skill_names:None ~current_task_id:None
         ~tool_authority:None ~skill_snapshot:snapshot
     with
     | Ok surface -> surface
     | Error error -> fail (Keeper_effective_tool_surface.projection_error_to_string error)
   in
-  let enabled_surface = project_with true in
+  let enabled_surface = project_with Keeper_masc_tools.Full in
   check bool "masc_enabled=true marks masc_enabled true" true enabled_surface.masc_enabled;
   check bool "masc_enabled=true exposes tools" true (enabled_surface.tools <> []);
-  let disabled_surface = project_with false in
+  let disabled_surface = project_with Keeper_masc_tools.No_tools in
   check bool "masc_enabled=false marks masc_enabled false" false disabled_surface.masc_enabled;
   check (list string) "masc_enabled=false exposes zero tools" []
     (names disabled_surface);
@@ -740,7 +737,51 @@ let test_masc_disabled_withholds_all_tools_and_skills () =
     (List.length disabled_surface.instruction_skills);
   check int "masc_enabled=false yields zero tool_surface_bytes" 0 disabled_surface.tool_surface_bytes;
   check int "masc_enabled=false yields zero skill_tool_surface_bytes" 0
-    disabled_surface.skill_tool_surface_bytes
+    disabled_surface.skill_tool_surface_bytes;
+  (* A person's Keeper: the three Board reads, and no Skill although the
+     snapshot has one. *)
+  let board_surface = project_with Keeper_masc_tools.Board_reads in
+  check (list string) "Board_reads is exactly the three reads"
+    [ "masc_board_list"; "masc_board_post_get"; "masc_board_search" ]
+    (List.sort String.compare (names board_surface));
+  check int "Board_reads offers no instruction skill" 0
+    (List.length board_surface.instruction_skills)
+;;
+
+let test_lane_approval_posture () =
+  let open Runtime_native_tools in
+  let project = function
+    | "reader" -> Some Native_read
+    | "writer" -> Some Native_full
+    | "disabled" -> Some Native_none
+    | "api" -> None
+    | id -> failf "unexpected projection of %s" id
+  in
+  let expect label first rest expected =
+    let surface = Keeper_effective_tool_surface.For_testing.lane_approval_surface
+        ~declared_servers:false ~first:(first, false) ~project:(fun id -> project id, false) rest in
+    check string label (to_string expected) (to_string surface.strongest_posture)
+  in
+  expect "API first, official spare" None ["reader"; "writer"; "unused"] Native_full;
+  expect "read first, official spare" (Some Native_read) ["api"; "writer"] Native_full;
+  expect "full first" (Some Native_full) ["unused"] Native_full;
+  expect "read survives disabled spare" (Some Native_read) ["disabled"; "api"] Native_read;
+  expect "only API" None ["api"] Native_none;
+  let direct ~declared_servers first rest =
+    let surface = Keeper_effective_tool_surface.For_testing.lane_approval_surface
+        ~declared_servers ~first ~project:(fun id -> project id, id = "reader") rest in
+    surface.direct_mcp
+  in
+  check bool "direct servers on the current client" true
+    (direct ~declared_servers:true (Some Native_none, true) []);
+  check bool "direct servers on a runnable spare" true
+    (direct ~declared_servers:true (None, false) ["disabled"; "reader"]);
+  check bool "a full head still checks a spare for direct servers" true
+    (direct ~declared_servers:true (Some Native_full, false) ["reader"; "unused"]);
+  check bool "no eligible client takes the servers" false
+    (direct ~declared_servers:true (None, false) ["api"; "disabled"]);
+  check bool "a declared client alone does not invent a server" false
+    (direct ~declared_servers:false (Some Native_none, true) ["reader"])
 ;;
 
 let () =
@@ -769,6 +810,7 @@ let () =
         ; test_case "listing needs the setting" `Quick test_listing_needs_the_setting
         ; test_case "global instruction is present in receipt" `Quick
             test_global_instruction_is_present_in_receipt
+        ; test_case "approval covers every runnable spare" `Quick test_lane_approval_posture
         ; test_case "runtime capability suppression is explicit and empty" `Quick
             test_runtime_capability_suppression_is_explicit_and_empty
         ; test_case "fresh projection reports one retained surface" `Quick

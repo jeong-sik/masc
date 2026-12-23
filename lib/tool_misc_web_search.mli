@@ -26,9 +26,7 @@
     [provider_response] / [cache_entry] (cache + provider data
     types kept internal so callers cannot construct half-formed
     state),
-    the pre-compiled whitespace normalizer,
-    text cleaning helpers ([normalize_spaces],
-    [clean_search_text], [trim_nonempty]),
+    the snippet cleaner [clean_search_text],
     [valid_search_result_url],
     [parse_json_search_results] (the generic JSON parser
     behind the per-provider parsers), [provider_to_string] /
@@ -180,15 +178,6 @@ val parse_brave_llm_context_json : string -> ((string * string * string list) li
     into (url, title, snippets) entries.  Malformed JSON or an unexpected shape returns [Error (Parse _)].
     Entries without a valid http(s) url or with zero snippets are
     dropped; a missing title falls back to the url. *)
-
-(** {1 HTML cleaning} *)
-
-val clean_search_text : string -> string
-(** [clean_search_text html] strips HTML tags, CDATA sections, decodes
-    common HTML entities, and normalizes whitespace.  Reusable for any
-    HTML snippet — not limited to search result cleaning.  Exposed so
-    [Tool_misc_web_fetch] can share the same pipeline without
-    duplicating regexes and entity tables. *)
 
 (** {1 Tool dispatch + simulation} *)
 

@@ -1,11 +1,14 @@
 /**
- * @generated SignedSource<<5ceadc22c0fc912d69f41bd36a70febd>>
+ * @generated SignedSource<<acbafb8f086496a8273b3b0633bf638d>>
+ * @relayHash 7b8818fc31b60d245d4e771210eda304
  * @lightSyntaxTransform
  */
 
 /* tslint:disable */
 /* eslint-disable */
 // @ts-nocheck
+
+// @relayRequestID 9773511ecf008beffd18cc9d34945a5a8189ac2c5408ebe70eb1139df4edeb81
 
 import { ConcreteRequest } from 'relay-runtime';
 export type QuotasTabKeeperGatewaySpendQuery$variables = {
@@ -143,7 +146,7 @@ return {
   },
   "params": {
     "cacheID": "7b8818fc31b60d245d4e771210eda304",
-    "id": null,
+    "id": "9773511ecf008beffd18cc9d34945a5a8189ac2c5408ebe70eb1139df4edeb81",
     "metadata": {},
     "name": "QuotasTabKeeperGatewaySpendQuery",
     "operationKind": "query",

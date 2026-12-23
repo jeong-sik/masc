@@ -9,7 +9,6 @@ type model =
   { id : string
   ; label : string
   ; max_context : int
-  ; default_reasoning_effort : string option
   ; supports_tools : bool
   ; supports_image_input : bool option
   ; supports_streaming : bool
@@ -87,6 +86,7 @@ let display_name_of_catalog_id = function
   | "xai" -> "xAI"
   | "deepseek" -> "DeepSeek API"
   | "deepseek-anthropic" -> "DeepSeek (Anthropic Messages)"
+  | "deepseek-responses" -> "DeepSeek (Responses)"
   | "openrouter" -> "OpenRouter"
   | "glm-coding" -> "GLM Coding Plan"
   | "zai" -> "Z.AI"
@@ -96,6 +96,11 @@ let display_name_of_catalog_id = function
   | "together" -> "Together AI"
   | "perplexity" -> "Perplexity"
   | "kimi" -> "Kimi"
+  | "kimi_coding_anthropic" -> "Kimi For Coding (Anthropic Messages)"
+  | "minimax_responses" -> "MiniMax (Responses)"
+  | "mimo" -> "Xiaomi MiMo"
+  | "nous" -> "Nous Research"
+  | "siliconflow" -> "SiliconFlow"
   | "qwen" -> "Qwen"
   | id -> id
 ;;
@@ -135,13 +140,14 @@ let catalog_models ~provider_id =
     |> Result.map_error (fun detail -> Catalog_unavailable detail)
   in
   let tool_model (row : Runtime_setup_catalog.row) =
-    if not row.supports_tools then None
-    else Some
-      { id = row.id; label = row.id; max_context = row.max_context
-      ; default_reasoning_effort = Option.map Llm_provider.Reasoning_effort.to_string row.default_effort
-      ; supports_tools = row.supports_tools
-      ; supports_image_input = row.supports_image_input
-      ; supports_streaming = row.supports_streaming }
+    match row.max_context with
+    | Some max_context when row.supports_tools ->
+      Some
+        { id = row.id; label = row.id; max_context
+        ; supports_tools = row.supports_tools
+        ; supports_image_input = row.supports_image_input
+        ; supports_streaming = row.supports_streaming }
+    | Some _ | None -> None
   in
   let entries = List.filter_map tool_model rows |> Index.make ~key:(fun m -> m.id) in
   Ok (display_name_of_catalog_id binding.id, {publication; source=binding; entries})
@@ -229,11 +235,6 @@ let build_spec ~binding ~provider_declared ~credential_path (model : model) =
     | Some path -> [ "credential_file", `String path ]
     | None -> []
   in
-  let effort_field =
-    match model.default_reasoning_effort with
-    | Some effort -> [ "reasoning_effort", `String effort ]
-    | None -> []
-  in
   let image_field =
     match model.supports_image_input with
     | Some value -> [ "supports_image_input", `Bool value ]
@@ -255,7 +256,6 @@ let build_spec ~binding ~provider_declared ~credential_path (model : model) =
      ]
      @ request_path_field
      @ credential_field
-     @ effort_field
      @ image_field)
   |> Runtime_setup_spec.of_json ~declarations:binding.declarations
   |> Result.map_error (fun error ->

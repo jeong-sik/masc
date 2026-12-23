@@ -25,22 +25,6 @@ val driver_label : driver -> string
 
 val driver_of_string : string -> driver option
 
-(** Where a host of a driver keeps the sessions it saves. *)
-type session_home =
-  | Server_home
-      (** Under the masc server's own home: Kimi Code under [KIMI_CODE_HOME]
-          or [~/.kimi-code], Mistral Vibe under [VIBE_HOME] or [~/.vibe].
-          Every host of the driver, whoever it ran for, saves there. *)
-  | Home_of_the_host
-      (** In a folder made for the one host and removed with it: Grok
-          Build's [HOME], Antigravity's [--gemini-dir]. *)
-  | Home_from_the_caller
-      (** In the HOME the caller of {!start} passes, else in a folder made
-          for the host (Muse Code). A Keeper's comes from its base path and
-          name. *)
-
-val session_home : driver -> session_home
-
 (** Whether the host may use the content of its sessions to train future
     models. Only [Muse_code] has the setting; the host reads it from the
     operator's settings unless the process is started with
@@ -481,6 +465,9 @@ type session_info =
   ; reported_model_id : string option
       (** A model identified by the session itself. An acknowledgement
           without an updated identity cannot supply this field. *)
+  ; reported_effort : string option
+      (** Last explicit effort in this selection. A model-only update does
+          not retract it. A new selection starts without a reported level. *)
   ; available_models : string list
   ; config_options : config_option list
   ; antigravity_tier : string option
@@ -819,6 +806,9 @@ val activity_trace_to_string : activity_trace -> string
 
 type error =
   | Invalid_config of string
+  | Login_missing
+      (** The login file the account names is not on this host: nobody logged in
+          to the client, or somebody logged out. Nothing was started. *)
   | Spawn_refused of Process_eio.spawn_refusal
   | Protocol_error of
       { stage : string
@@ -897,8 +887,9 @@ val image_input_unsupported_detail : driver -> string
     [agentCapabilities.promptCapabilities.image = false]. *)
 
 val prompt_text_bytes : prompt_block list -> int
-(** The bytes of the [Text_block]s: the size {!validate_prompt_blocks} checks
-    against the driver's {!message_limit}. *)
+(** The bytes of the [Text_block]s as they are sent, broken UTF-8 replaced:
+    the size {!validate_prompt_blocks} checks against the driver's
+    {!message_limit}. *)
 
 val validate_prompt_blocks
   :  driver:driver
@@ -966,6 +957,7 @@ val start
   -> ?native_posture:Runtime_native_tools.posture
   -> ?grok_host_use:Runtime_grok_home.host_use
   -> ?muse_home:string
+  -> ?keeps_session:bool
   -> ?remove_with_host:string list
   -> ?on_host_event:(host_event -> unit)
   -> unit
@@ -1013,10 +1005,17 @@ val start
     [Invalid_config] with nothing spawned. Other drivers ignore
     [muse_home].
 
+    A Kimi Code or Mistral Vibe host saves its session in a folder made for
+    this host ({!Runtime_acp_home}), so the session ends with the host. A
+    folder that cannot be prepared returns [Invalid_config] with nothing
+    spawned. With [keeps_session] (default [false]) it saves in the operator's
+    own folder, where a later start can load it. Other drivers ignore
+    [keeps_session].
+
     The folders made for one host are its [--gemini-dir] (Antigravity), the
     [HOME] made for a Grok Build host or a Muse Code host given no
-    [muse_home], and [remove_with_host], folders the caller made for this
-    host alone. Once the host's fiber has reaped the child (or never spawned
+    [muse_home], the folder a session that is not kept is saved in, and [remove_with_host],
+    folders the caller made for this host alone. Once the host's fiber has reaped the child (or never spawned
     it), they are removed, the result goes to [on_host_event] as
     [Host_ended], and only then can {!close_awaiting_reap} return it. A host
     whose child is never reaped keeps them. A start that fails before it
@@ -1060,6 +1059,14 @@ val stderr_tail : t -> string
     With [require_model], a requested explicit model must already be active
     or the driver must accept the selection. Readiness checks use this
     before sending their challenge. CLI defaults need no selection.
+    Supplying [on_model_unavailable] for a required selection pins the
+    active model across option updates. It observes an unavailable model
+    or conflicting choice, including a retained choice after a menu change.
+    A guarded session also watches for contradictory option updates
+    between the session reply and its first prompt. Submitting that prompt
+    checks the watch before writing any input. A strength encoded in the
+    model ID cannot be silently lowered to match the advertised menu.
+    Transport failures and rejected RPCs do not establish this condition.
 
     [effort] is what the session is to run at. An {!Effort_in_session} driver
     sets it on the session. An {!Effort_at_start} host runs every session at
@@ -1076,6 +1083,7 @@ val new_session
   -> ?mode:string
   -> ?model:model_selection
   -> ?require_model:bool
+  -> ?on_model_unavailable:(unit -> unit)
   -> ?effort:Llm_provider.Reasoning_effort.t
   -> unit
   -> (session_info, error) result
@@ -1149,6 +1157,11 @@ val session_after_event : driver:driver -> session_info -> stream_event -> sessi
     An options notification replaces the selectable options. A model field
     updates both identities, including an explicitly cleared value. *)
 
+val keeps_named_model : driver:driver -> model:model_selection -> session_info -> bool
+(** Check a selected model against a session snapshot and its latest report.
+    A short Antigravity model name can identify an advertised full protocol
+    ID when its reported effort agrees. Clearing the model loses the pin. *)
+
 val prompt
   :  t
   -> session_id:string
@@ -1168,7 +1181,9 @@ val prompt
     [session/request_permission] requests according to [permission_policy].
     The prompt has no silence deadline: an agent that is thinking, running its
     own tool or waiting on its provider may send nothing for a long time. It
-    ends when the agent answers, when the agent's stdout closes
+    ends when the agent answers, when the agent refuses a line it could not
+    read (an error whose id is null ends every request that waits), when the
+    agent's stdout closes
     ([Process_exited] carrying the {!activity_trace} at that moment), or when
     the calling fiber is cancelled, which sends [session/cancel]. No other
     request ([initialize], [session/new], [session/load], [session/resume],

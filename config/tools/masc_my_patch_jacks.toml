@@ -11,10 +11,12 @@ Without module, modules holds groups of modules that have the same \
 ports: addresses lists the modules of a group, and its ports are given \
 once. A jack is an address, a dot and a port of its group: keeper:alpha \
 and in.inbox make keeper:alpha.in.inbox. out_ports are for a cable's \
-from, each with port, produced, true when something sends on it, and \
-operator_only, true when only an operator's patch may name it. in_ports \
-are for a cable's to, each with port and operator_only. in_port_forms \
-are in ports that take a number, each with form and operator_only: in \
+from, each with port, produced, true when something sends on it, \
+operator_only, true when only an operator's patch may name it, and \
+own_keeper_only, true when a person's patch may name it only at that \
+person's own Keeper. in_ports are for a cable's to, each with port, \
+operator_only and own_keeper_only. in_port_forms are in ports that take \
+a number, each with form, operator_only and own_keeper_only: in \
 in.quorum:<k>, write in place of <k> how many members of the group get \
 the event, at least 1.
 
@@ -32,6 +34,11 @@ an add-on's jacks are listed while it is turned off too.
 
 A save still checks the cable as a whole: route_owner needs a task the \
 event points at, and a schedule's output goes only to a Keeper's inbox. \
+A connector path pairs out.connector_message with in.connector_turn and \
+out.connector_answer with in.connector_reply on the same Keeper. Set when \
+to "any" or "writer:guest,linked_person" and optionally add a gate to each \
+cable. The answer needs review = "" or the name of a review walk. A cable \
+does not grant access to the Keeper. \
 A module address that does not parse, or a module the server does not \
 offer you, is an error."""
 defer_loading = true

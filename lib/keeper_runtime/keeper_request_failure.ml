@@ -636,7 +636,8 @@ let failure_kind_of_account_refusal = function
   | Keeper_account_refusal.Account_home_unresolved
   | Keeper_account_refusal.Client_needs_native_tools
   | Keeper_account_refusal.Native_posture_not_permitted
-  | Keeper_account_refusal.Account_home_invalid -> Failure_kind.Configuration_refused
+  | Keeper_account_refusal.Account_home_invalid
+  | Keeper_account_refusal.Account_home_unusable -> Failure_kind.Configuration_refused
   | Keeper_account_refusal.Unknown_keeper
   | Keeper_account_refusal.Access_not_published
   | Keeper_account_refusal.Operator_turn_refused
@@ -698,8 +699,7 @@ let failure_kind_of_cause = function
   | User_row_unpersisted _ -> Failure_kind.Server_unavailable
   | Masc (Keeper_internal_error.Accept_rejected _) -> Failure_kind.No_visible_reply
   | Masc
-      ( Keeper_internal_error.Official_client_recovery_required _
-      | Keeper_internal_error.Runtime_exhausted _
+      ( Keeper_internal_error.Runtime_exhausted _
       | Keeper_internal_error.Resumable_cli_session _
       | Keeper_internal_error.Internal_unhandled_exception _
       | Keeper_internal_error.Internal_bridge_exception _

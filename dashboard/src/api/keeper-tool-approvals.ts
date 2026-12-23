@@ -13,12 +13,23 @@ import { fetchRelaySnapshot, type FetchRelayQueryOptions } from '../core/relay-e
 import type { ApiError } from '../core/transport'
 import { err, ok, type Result } from '../lib/result'
 
+/** A review refusal leaves the question unanswered. Other failures may have no receipt. */
+export function toolApprovalRefusalMessage({ status, code }: ApiError): string | null {
+  if (status === 403 && code === 'tool_approval_reviewer_unauthorized') {
+    return '이 도구 요청을 승인하거나 거절할 권한이 없습니다.'
+  }
+  if (status === 503 && code === 'tool_approval_review_pending') {
+    return '권한을 확인할 수 없어 결정을 적용하지 않았습니다. 잠시 후 다시 시도해 주세요.'
+  }
+  return null
+}
+
 const keeperToolApprovalsQuery = graphql`
   query KeeperToolApprovalsQuery {
     keeperToolApprovals {
       approvalId
       toolCallId
-      keeper
+      keeperName
       tool
       args
       question
@@ -71,7 +82,7 @@ export async function readKeeperToolApprovals(
     res.value.keeperToolApprovals.map((wait) => ({
       approvalId: wait.approvalId,
       toolCallId: wait.toolCallId,
-      keeper: wait.keeper,
+      keeper: wait.keeperName,
       tool: wait.tool,
       args: wait.args,
       question: wait.question,

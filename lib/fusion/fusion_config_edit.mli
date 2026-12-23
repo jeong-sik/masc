@@ -22,8 +22,8 @@ type operation =
       }
 
 val operation_of_yojson : Yojson.Safe.t -> (operation, string) result
-(** [{"kind": "set_settings", "enabled", "default_preset",
-    "staged_judge_group_size"}], [{"kind": "upsert_preset", "preset": {...}}]
+(** [{"kind": "set_settings", "enabled"}],
+    [{"kind": "upsert_preset", "preset": {...}}]
     ({!Fusion_config_json.preset_of_yojson}), [{"kind": "delete_preset", "name"}],
     [{"kind": "rename_preset", "from", "to"}]. 모르는 kind 나 키는 거절한다. *)
 
@@ -50,8 +50,6 @@ type error =
       }
   | Name_invalid of string
       (** preset 이름이 비었거나 앞뒤 공백이 있다. *)
-  | Default_preset_deleted of string
-      (** [\[fusion\]] 이 켜져 있는데 기본 preset 을 지우려 했다. 기본을 먼저 바꾼다. *)
   | Edit_refused of Fusion_config_writer.error
   | Fusion_invalid of Fusion_config.config_error list
       (** 고친 파일의 [\[fusion\]] 이 로드되지 않는다. *)

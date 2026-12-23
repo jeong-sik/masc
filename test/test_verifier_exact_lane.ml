@@ -265,19 +265,24 @@ let with_rest_runtimes f =
       Sys.remove path)
     (fun () ->
        Out_channel.with_open_bin path (fun out -> output_string out {|[runtime]
-default = "quota_slot.test_model"
+default = "main"
+[runtime.orders.main]
+steps = [
+  { service = "quota_slot", model = "test_model" },
+  { service = "serving_slot", model = "test_model" },
+]
 [providers.quota_slot]
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:1/v1"
 [providers.serving_slot]
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:2/v1"
-[models.test_model]
-api-name = "test-model"
+[runtime.services.quota_slot.models.test_model]
 max-context = 200000
 tools-support = true
-[quota_slot.test_model]
-[serving_slot.test_model]
+[runtime.services.serving_slot.models.test_model]
+max-context = 200000
+tools-support = true
 |});
        (match Runtime.init_default ~config_path:path with
         | Ok () -> ()
@@ -749,30 +754,29 @@ let with_configured_verifier_cli f =
     Out_channel.with_open_bin path (fun out -> output_string out {|[providers.official]
 protocol = "claude-code"
 command = "fixture-not-executed"
-[models.verifier]
-api-name = "verifier-fixture"
-max-context = 400000
-tools-support = true
-[official.verifier]
 [providers.http]
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:1/v1"
-[models.verifier-a]
-api-name = "verifier-model"
-max-context = 8192
-tools-support = true
-[models.verifier-a.capabilities]
-supports-system-prompt = true
-[models.verifier-b]
-api-name = "verifier-model"
-max-context = 8192
-tools-support = true
-[models.verifier-b.capabilities]
-supports-system-prompt = true
-[http.verifier-a]
-[http.verifier-b]
 [runtime]
-default = "official.verifier"
+default = "main"
+[runtime.orders.main]
+steps = [
+  { service = "claude-code", model = "verifier" },
+  { service = "http", model = "verifier-a" },
+  { service = "http", model = "verifier-b" },
+]
+[runtime.services.claude-code.models.verifier]
+max-context = 400000
+[runtime.services.http.models.verifier-a]
+max-context = 8192
+tools-support = true
+[runtime.services.http.models.verifier-a.capabilities]
+supports-system-prompt = true
+[runtime.services.http.models.verifier-b]
+max-context = 8192
+tools-support = true
+[runtime.services.http.models.verifier-b.capabilities]
+supports-system-prompt = true
 |});
     (match Runtime.init_default ~config_path:path with
      | Ok () -> () | Error detail -> Alcotest.fail detail);
@@ -787,14 +791,14 @@ let test_lane_resolution_preserves_frozen_order_and_drops_rejected_slots () =
        ~lanes:
          [ { Runtime_schema.owner = Runtime_schema.Builtin Standalone_lane.Verifier
            ; enabled = true
-           ; steps = []
+           ; steps = Own []
            ; slot_ids =
                [ "http.verifier-b"; "verifier-missing"; "http.verifier-a"; "official.verifier" ]
            ; max_output_tokens = Some 4_096; thinking = None
            }
          ; { Runtime_schema.owner = Runtime_schema.Builtin Standalone_lane.Librarian
            ; enabled = true
-           ; steps = []
+           ; steps = Own []
            ; slot_ids = [ "http.verifier-a" ]
            ; max_output_tokens = Some 4_096; thinking = None
            }
@@ -859,7 +863,7 @@ let test_rejected_slot_diagnosis_names_a_runtime_id () =
        ~lanes:
          [ { Runtime_schema.owner = Runtime_schema.Builtin Standalone_lane.Verifier
            ; enabled = true
-           ; steps = []
+           ; steps = Own []
            ; slot_ids = [ "http.verifier-a"; "verifier-missing" ]
            ; max_output_tokens = Some 4_096; thinking = None
            }
@@ -906,7 +910,7 @@ let test_rejected_slot_diagnosis_names_a_runtime_id () =
 (* ------------------------------------------------------------ *)
 
 (* [verifier_exact] dispatches each slot as a judge, so a cli slot naming a
-   client that cannot suppress native tools is unusable there. It used to load
+   model that takes no tools is unusable there. Such a slot used to load
    and then fail every review with Evaluator_unavailable, one per attempt,
    because the first rejected id failed the whole lane — and first-run setup
    in v0.35.15-20 wrote exactly such a slot. *)
@@ -914,29 +918,29 @@ let mixed_client_config =
   {|[providers.official]
 protocol = "claude-code"
 command = "fixture-not-executed"
-[providers.native_only]
-protocol = "codex-app-server"
-command = "fixture-not-executed"
-[models.verifier]
-api-name = "verifier-fixture"
-max-context = 400000
-tools-support = true
-[official.verifier]
-max-concurrent = 2
-[native_only.verifier]
 max-concurrent = 2
 [providers.http]
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:1/v1"
-[models.verifier-a]
-api-name = "verifier-model"
+[runtime]
+default = "main"
+[runtime.orders.main]
+steps = [
+  { service = "claude-code", model = "verifier" },
+  { service = "http", model = "verifier-a" },
+]
+[runtime.services.claude-code.models.verifier]
+max-context = 400000
+[runtime.services.http.models.verifier-a]
 max-context = 8192
 tools-support = true
-[models.verifier-a.capabilities]
+[runtime.services.http.models.verifier-a.capabilities]
 supports-system-prompt = true
-[http.verifier-a]
-[runtime]
-default = "official.verifier"
+[models.no_tools]
+api-name = "verifier"
+max-context = 400000
+tools-support = false
+[official.no_tools]
 |}
 ;;
 
@@ -947,7 +951,7 @@ let judging_catalog_slot = "http.verifier-a"
 let target_only_catalog_slot = "http.target-only"
 
 let judging_client = "official.verifier"
-let native_only_client = "native_only.verifier"
+let client_without_tools = "official.no_tools"
 
 let with_mixed_verifier_clients ?(config = mixed_client_config) f =
   let saved = Runtime.For_testing.snapshot () in
@@ -972,7 +976,7 @@ let publish_verifier_lane ~slot_ids ~official_clients =
       ~lanes:
         [ { Runtime_schema.owner = Runtime_schema.Builtin Standalone_lane.Verifier
           ; enabled = true
-          ; steps = []
+          ; steps = Own []
           ; slot_ids = slot_ids @ official_clients
           ; max_output_tokens = Some 4_096; thinking = None
           }
@@ -1019,7 +1023,7 @@ let test_rejected_cli_slot_leaves_the_lane_usable () =
   @@ fun _path ->
   publish_verifier_lane
     ~slot_ids:[ judging_catalog_slot ]
-    ~official_clients:[ native_only_client; judging_client ];
+    ~official_clients:[ client_without_tools; judging_client ];
   Alcotest.(check bool) "retained CLI kind cannot admit an HTTP runtime" true
     (Result.is_error (Runtime.verifier_exact_slot_admission
       ~candidate_kind:Types_core.Cli_slot ~runtime_id:judging_catalog_slot));
@@ -1038,7 +1042,7 @@ let test_rejected_cli_slot_leaves_the_lane_usable () =
     (admitted_cli_slots lane);
   Alcotest.(check (list string))
     "the unusable cli slot is shown as dropped"
-    [ native_only_client ]
+    [ client_without_tools ]
     (projected_strings lane "dropped_slots");
   Alcotest.(check string)
     "a lane with a usable slot stays ready"
@@ -1051,7 +1055,7 @@ let test_readiness_names_the_cli_slot_that_cannot_judge () =
   @@ fun _path ->
   publish_verifier_lane
     ~slot_ids:[ judging_catalog_slot ]
-    ~official_clients:[ native_only_client; judging_client ];
+    ~official_clients:[ client_without_tools; judging_client ];
   Alcotest.(check bool) "retained CLI kind cannot admit an HTTP runtime" true
     (Result.is_error (Runtime.verifier_exact_slot_admission
       ~candidate_kind:Types_core.Cli_slot ~runtime_id:judging_catalog_slot));
@@ -1062,18 +1066,18 @@ let test_readiness_names_the_cli_slot_that_cannot_judge () =
   | Ok [ rejection ] ->
     Alcotest.(check string)
       "readiness names the slot"
-      native_only_client
+      client_without_tools
       rejection.Runtime.slot_id;
     Alcotest.(check int)
       "the position counts across the whole lane declaration"
       2
       rejection.Runtime.position;
     Alcotest.(check bool)
-      "the reason names native-tool suppression"
+      "the reason names the model's tools"
       true
       (String_util.contains_substring
          rejection.Runtime.detail
-         "native-tool suppression")
+         "tools-support")
   | Ok rejections ->
     Alcotest.failf "expected one rejection, got %d" (List.length rejections)
 ;;
@@ -1081,7 +1085,7 @@ let test_readiness_names_the_cli_slot_that_cannot_judge () =
 let test_lane_with_no_judge_refuses_before_dispatch () =
   with_mixed_verifier_clients
   @@ fun _path ->
-  publish_verifier_lane ~slot_ids:[] ~official_clients:[ native_only_client ];
+  publish_verifier_lane ~slot_ids:[] ~official_clients:[ client_without_tools ];
   (match Result.map (List.map fst) (Runtime.verifier_exact_lane_slots ()) with
    | Ok slots ->
      Alcotest.failf
@@ -1091,7 +1095,7 @@ let test_lane_with_no_judge_refuses_before_dispatch () =
      Alcotest.(check bool)
        "the refusal names the slot that cannot judge"
        true
-       (String_util.contains_substring detail native_only_client));
+       (String_util.contains_substring detail client_without_tools));
   (match Runtime.verifier_exact_lane_readiness () with
    | Ok _ -> Alcotest.fail "readiness accepted a lane with no judge"
    | Error _ -> ());
@@ -1102,7 +1106,7 @@ let test_lane_with_no_judge_refuses_before_dispatch () =
     (admitted_cli_slots lane);
   Alcotest.(check (list string))
     "the declared slot is shown as dropped"
-    [ native_only_client ]
+    [ client_without_tools ]
     (projected_strings lane "dropped_slots");
   Alcotest.(check string)
     "the lane reads as degraded"
@@ -1112,7 +1116,7 @@ let test_lane_with_no_judge_refuses_before_dispatch () =
     "the projection says why"
     true
     (match Yojson.Safe.Util.(lane |> member "admission_error") with
-     | `String detail -> String_util.contains_substring detail native_only_client
+     | `String detail -> String_util.contains_substring detail client_without_tools
      | `Null
      | `Bool _
      | `Int _
@@ -1123,21 +1127,21 @@ let test_lane_with_no_judge_refuses_before_dispatch () =
 ;;
 
 (* First-run setup used to write the chosen client into every lane that takes
-   a cli tail. For a Codex-only or Antigravity-only install that wrote a
-   verifier_exact the operator could not repair from inside MASC. *)
+   a cli tail. For a client that cannot judge that wrote a verifier_exact the
+   operator could not repair from inside MASC. *)
 let setup_config =
   mixed_client_config
   ^ Printf.sprintf
       "[runtime.exact_output_lanes.verifier_exact]\nslots = [%S, %S]\n"
       judging_client
-      native_only_client
+      client_without_tools
 ;;
 
 let test_setup_never_writes_a_verifier_slot_that_cannot_judge () =
   with_mixed_verifier_clients ~config:setup_config
   @@ fun path ->
   (match
-     Runtime.set_first_run_runtime ~runtime_config_path:path ~runtime_id:native_only_client ()
+     Runtime.set_first_run_runtime ~runtime_config_path:path ~runtime_id:client_without_tools ()
    with
    | Ok _ -> ()
    | Error detail -> Alcotest.failf "first-run setup failed: %s" detail);
@@ -1158,14 +1162,15 @@ let test_setup_never_writes_a_verifier_slot_that_cannot_judge () =
          lane.slot_ids)
 ;;
 
-(* [--setup-lanes] also runs against a copy of an operator's existing config
-   (Runtime_setup_batch), not only a fresh install. The live shape declares a
-   working Claude Code cli slot; selecting a Codex runtime must not delete it. *)
+(* [--setup-lanes] also runs against an operator's existing config, not only a
+   fresh install. The live shape declares a
+   working Claude Code cli slot; selecting a runtime that cannot judge must not
+   delete it. *)
 let setup_config_with_declared_cli_slots =
   mixed_client_config
   ^ Printf.sprintf
       "[runtime.exact_output_lanes.verifier_exact]\nslots = [%S, %S]\n"
-      native_only_client
+      client_without_tools
       judging_client
 ;;
 
@@ -1173,7 +1178,7 @@ let test_setup_keeps_a_declared_cli_slot_that_can_judge () =
   with_mixed_verifier_clients ~config:setup_config_with_declared_cli_slots
   @@ fun path ->
   (match
-     Runtime.set_first_run_runtime ~runtime_config_path:path ~runtime_id:native_only_client ()
+     Runtime.set_first_run_runtime ~runtime_config_path:path ~runtime_id:client_without_tools ()
    with
    | Ok _ -> ()
    | Error detail -> Alcotest.failf "first-run setup failed: %s" detail);
@@ -1203,13 +1208,13 @@ let test_positions_count_catalog_slots_the_registry_rejected () =
   @@ fun _path ->
   publish_verifier_lane
     ~slot_ids:[ judging_catalog_slot; "verifier-missing" ]
-    ~official_clients:[ native_only_client; judging_client ];
+    ~official_clients:[ client_without_tools; judging_client ];
   (match Runtime.verifier_exact_lane_readiness () with
    | Error detail -> Alcotest.failf "readiness refused a lane that still has a judge: %s" detail
    | Ok [ rejection ] ->
      Alcotest.(check string)
        "readiness names the slot"
-       native_only_client
+       client_without_tools
        rejection.Runtime.slot_id;
      Alcotest.(check int)
        "the rejected catalog slot still holds its position"
@@ -1220,7 +1225,7 @@ let test_positions_count_catalog_slots_the_registry_rejected () =
   let lane = verifier_lane_projection () in
   Alcotest.(check (list string))
     "both the catalog slot the registry dropped and the cli slot that cannot judge"
-    [ "verifier-missing"; native_only_client ]
+    [ "verifier-missing"; client_without_tools ]
     (projected_strings lane "dropped_slots")
 ;;
 

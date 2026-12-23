@@ -12,12 +12,6 @@ type prompts = { author : string; grade : string }
 let ( let* ) = Result.bind
 let refusef format = Printf.ksprintf (fun text -> Error (`Log_error text)) format
 
-let all read items =
-  let rec go done_ = function
-    | [] -> Ok (List.rev done_)
-    | item :: rest -> let* item = read item in go (item :: done_) rest in
-  go [] items
-
 let sha256_hex text = Digestif.SHA256.(to_hex (digest_string text))
 let session_id_of action_request_id = "s-" ^ String.sub (sha256_hex action_request_id) 0 16
 
@@ -49,9 +43,7 @@ let author_request_id (session : Session.t) =
     (List.length session.requests)
 
 let author_body ~prompt (session : Session.t) ~history ~scope records =
-  let history = match scope with
-    | History_scope.All -> history
-    | History_scope.Open_debt_only -> List.filter Grading.open_debt history in
+  let history = Quiz_course_laws.told Grading.open_debt scope history in
   let payload =
     `Assoc [ "language", `String session.language; "questions", `Int session.questions;
              "history_scope", `String (History_scope.to_string scope);
@@ -80,7 +72,7 @@ let author_payload body =
     | Ok (`Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _) -> unkept "not an object"
     | Error problem -> unkept problem in
   let* material = match List.assoc_opt "material" payload with
-    | Some (`List records) -> all Material.of_json records
+    | Some (`List records) -> Masc_result_list.map Material.of_json records
     | Some (`Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `Null | `String _) | None -> unkept "no material" in
   let* history_scope = match List.assoc_opt "history_scope" payload with
     | Some (`String name) ->
@@ -89,6 +81,11 @@ let author_payload body =
   Ok { material; history_scope }
 
 type dispute = { note : string; prior : Grading.verdict; records : Material.t list }
+
+let same_record (record : Material.t) (source : Source.t) =
+  Pin.Kind.to_string (Material.kind record) = Pin.Kind.to_string (Source.kind source)
+  && String.equal record.source_id source.source_id
+  && String.equal (Pin.to_text record.pin) (Pin.to_text source.pin)
 
 let record_text (record : Material.t) =
   `Assoc [ "kind", `String (Pin.Kind.to_string (Material.kind record)); "source_id", `String record.source_id;
@@ -116,7 +113,7 @@ let expected (posed : Event.Posed.t) choices =
   match posed.key with
   | Key.Choices choice_ids ->
     let* labels = labels posed choices in
-    let* named = all (fun choice_id -> match List.assoc_opt choice_id labels with
+    let* named = Masc_result_list.map (fun choice_id -> match List.assoc_opt choice_id labels with
         | Some label -> Ok label
         | None -> refusef "the key of %s/%s names %s, which is not a choice" posed.ask_id posed.question_id choice_id)
         choice_ids in
@@ -144,8 +141,13 @@ let grade_body ~prompt (session : Session.t) (posed : Event.Posed.t) response ~d
   let dispute = match dispute with
     | None -> `Null
     | Some { note; prior; records } ->
-      `Assoc [ "note", `String note; "prior_verdict", verdict_json prior;
-               "records", `List (List.map record_text records) ] in
+      let missing = List.filter (fun source ->
+          not (List.exists (fun record -> same_record record source) records)) posed.sources in
+      let missing_records = match missing with
+        | [] -> []
+        | _ :: _ -> [ "missing_records", `List (List.map Source.to_json missing) ] in
+      `Assoc ([ "note", `String note; "prior_verdict", verdict_json prior;
+                "records", `List (List.map record_text records) ] @ missing_records) in
   let payload =
     `Assoc [ "language", `String session.language;
              "question", `Assoc [ "header", header; "prompt", question_prompt; "mode", mode; "choices", choices ];

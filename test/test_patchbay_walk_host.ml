@@ -168,17 +168,32 @@ let ground ?(calls = []) ?(memory = no_memory) ?(recalled = ref [])
           Run.For_testing.run ~drive ~review_drive ?memory ?reviewer ~pool
             ~base_path ~config_dir:None ~patch_id ~host walk ~event
             ~record_tool_call)
+    ; review_connector_answer =
+        (fun ~patch_id ~reviewer ~event ~draft ~record_tool_call ->
+          given := event :: !given;
+          reviewers := Some reviewer :: !reviewers;
+          List.iter record_tool_call calls;
+          Run.For_testing.review_connector_answer ~review_drive ~reviewer
+            ~reviewer_host:host ~pool ~base_path ~config_dir:None ~patch_id
+            ~event ~draft ~record_tool_call)
     }
 
-(* The server's run when a walk raises, with [first] done just before. *)
+(* The server's run when a walk or a review raises, with [first] done just
+   before. *)
 let raising ?memory ~base_path first () =
+  let raise_gone () =
+    first ();
+    failwith "the lane is gone"
+  in
   Result.map
     (fun (ground : Host.ground) ->
       { ground with
         Host.run =
           (fun ~patch_id:_ _ ~memory:_ ~reviewer:_ ~event:_ ~record_tool_call:_ ->
-            first ();
-            failwith "the lane is gone")
+            raise_gone ())
+      ; review_connector_answer =
+          (fun ~patch_id:_ ~reviewer:_ ~event:_ ~draft:_ ~record_tool_call:_ ->
+            raise_gone ())
       })
     (ground ?memory ~base_path ~given:(ref []) No_answer ())
 
@@ -541,6 +556,9 @@ let stopped ~memory () =
     ; run =
         (fun ~patch_id:_ _ ~memory:_ ~reviewer:_ ~event:_ ~record_tool_call:_ ->
           Alcotest.fail "a stopped server runs nothing")
+    ; review_connector_answer =
+        (fun ~patch_id:_ ~reviewer:_ ~event:_ ~draft:_ ~record_tool_call:_ ->
+          Alcotest.fail "a stopped server reviews nothing")
     }
 
 (* A start takes up the three walks a stopped server left: one whose answer
@@ -875,86 +893,64 @@ let test_a_reviewed_walk_sends_only_a_passed_answer () =
     ]
     (List.sort compare !sent)
 
-(* A caller that keeps its own record of the event gets the passed answer and
-   no receipt is written. A block and a failure ring their own cables once,
-   with the id the event's receipt would have given, and a walk that names no
-   reviewer gives its answer to nobody. *)
-let test_a_caller_is_given_only_a_reviewed_answer () =
+(* A guest answer goes as its cable says: as the turn wrote it when the cable
+   names no reviewer, and otherwise only when that reviewer passed it. A
+   review that could not run or raised lets nothing go. *)
+let test_a_guest_answer_goes_as_its_cable_says () =
   with_workspace @@ fun ~base_path ~config ->
   let masc_dir = Workspace.masc_dir config in
-  let patch =
-    read_patch
-      (patch_text ~checker:"Check."
-         [ ("held", "walk:lookup.out.blocked", "keeper:alpha.in.inbox", "now")
-         ; ("sorry", "walk:lookup.out.failed", "keeper:alpha.in.inbox", "now")
-         ; ("sorry-too", "walk:second.out.failed", "keeper:alpha.in.inbox", "now")
-         ])
-  in
-  let walk = walk_named patch "lookup" in
-  let reviewed = Patchbay_walks.Reviewed_by (walk_named patch "checker") in
-  let sent = ref [] in
-  let send ~cable_ids ~happened_at:_ ~outcome envelope =
-    sent := (envelope.S.event_id, cable_ids, outcome) :: !sent;
-    Ok (List.map (fun cable_id -> (cable_id, Laws.Send_retry_later)) cable_ids)
-  in
-  let exits ~patch_id:_ = Ok { Host.patch = Some patch; send } in
-  let memory ~keeper:(_ : string) = Ok (Memory.render ~facts:[]) in
+  let patch = read_patch (patch_text ~checker:"Check." []) in
+  let checker = walk_named patch "checker" in
+  let block = Memory.render ~facts:[] in
+  let memory ~keeper:(_ : string) = Ok block in
   let given = ref [] in
-  let key event_id =
-    match K.of_strings ~patch_id ~walk_id:"lookup" ~event_id with
+  let reviewers = ref [] in
+  let fate = function
+    | Laws.Answered body -> "goes: " ^ body
+    | Laws.Answered_reviewed body -> "goes, reviewed: " ^ body
+    | Laws.Blocked reason -> "blocked: " ^ Patch_walk_names.block_reason_name reason
+    | Laws.Failed failure -> "failed: " ^ Patch_walk_names.failure_name failure
+  in
+  let check_fate label expected ?(reviewer = Patchbay_walks.Reviewed_by checker)
+      ?(operation_id = "op-guest") ground =
+    Alcotest.(check string) label expected
+      (fate
+         (Host.connector_answer ~ground ~config ~patch_id ~reviewer ~operation_id
+            ~event:"what the guest wrote" ~draft:"on Monday"))
+  in
+  let reviewed ?calls ?(memory = memory) runs =
+    ground ?calls ~memory ~reviewers ~base_path ~given runs
+  in
+  check_fate "a cable that names no reviewer" "goes: on Monday"
+    ~reviewer:Patchbay_walks.Not_reviewed (fun () ->
+      Alcotest.fail "no review is asked for");
+  check_fate "a pass" "goes, reviewed: on Monday" ~operation_id:"op-pass"
+    (reviewed ~calls:[ a_search ] (Passed ""));
+  Alcotest.(check (list string)) "the reviewer is told what the guest wrote"
+    [ "what the guest wrote" ] !given;
+  Alcotest.(check bool) "it is the walk the cable names, with its host's memory" true
+    (!reviewers = [ Some { Run.walk = checker; memory = Some block } ]);
+  let key =
+    match K.of_strings ~patch_id ~walk_id:"checker" ~event_id:"op-pass" with
     | Ok key -> key
     | Error detail -> Alcotest.fail detail
   in
-  let answer ?(walk = walk) ?(reviewer = reviewed) ?(calls = []) event_id runs =
-    Host.reviewed_answer
-      ~ground:(ground ~calls ~memory ~base_path ~given runs)
-      ~config ~exits ~patch_id ~walk ~reviewer ~event_id ~event:("text of " ^ event_id)
-  in
-  let check_answer label expected got =
-    Alcotest.(check (result string string)) label expected got
-  in
-  check_answer "a passed answer" (Ok "ship it")
-    (answer ~calls:[ a_search ] "ev-pass" (Passed "ship it"));
-  Alcotest.(check (list string)) "the walk was given the text" [ "text of ev-pass" ] !given;
-  Alcotest.(check bool) "its search is on record" true
+  Alcotest.(check bool) "its lookup is on record" true
     (Sys.file_exists
        (Filename.concat
-          (Patch_walk_answer_store.key_dir ~masc_dir ~key_hex:(K.hex (key "ev-pass")))
+          (Patch_walk_answer_store.key_dir ~masc_dir ~key_hex:(K.hex key))
           "calls.jsonl"));
-  check_answer "a blocked draft stays behind"
-    (Error "the reviewer blocked the answer: secret")
-    (answer "ev-block" (Blocked "secret"));
-  check_answer "a walk that said nothing" (Error "the walk failed: walk_error")
-    (answer "ev-fail" No_answer);
-  check_answer "an answer nobody reviewed" (Error "no reviewer read the walk's answer")
-    (answer ~walk:(walk_named patch "second") ~reviewer:Patchbay_walks.Not_reviewed "ev-plain"
-       (Answers "unread"));
-  Alcotest.(check (list (triple string (list string) (option string))))
-    "each end went out once, on its own cable, with no text"
-    [ (K.output_event_id (key "ev-block"), [ "held" ], None)
-    ; (K.output_event_id (key "ev-fail"), [ "sorry" ], None)
-    ]
-    (List.rev !sent);
-  List.iter
-    (fun event_id ->
-      match Rc.read ~masc_dir (key event_id) with
-      | Ok None -> ()
-      | Ok (Some (_ : R.t)) -> Alcotest.failf "a receipt for %s" event_id
-      | Error error -> Alcotest.fail (Patch_walk_store_error.to_string error))
-    [ "ev-pass"; "ev-block"; "ev-fail" ];
-  check_answer "a run that raised" (Error "the walk raised: Failure(\"the lane is gone\")")
-    (Host.reviewed_answer
-       ~ground:(raising ~memory ~base_path ignore)
-       ~config ~exits ~patch_id ~walk ~reviewer:reviewed ~event_id:"ev-raised" ~event:"text");
-  Alcotest.(check (list (triple string (list string) (option string))))
-    "it rings the failed cable too"
-    [ (K.output_event_id (key "ev-raised"), [ "sorry" ], None) ]
-    (List.filteri (fun index _ -> index = 0) !sent);
-  check_answer "nothing runs without a ground" (Error "no server switch")
-    (Host.reviewed_answer
-       ~ground:(fun () -> Error "no server switch")
-       ~config ~exits ~patch_id ~walk ~reviewer:reviewed ~event_id:"ev-none" ~event:"text");
-  Alcotest.(check int) "and rings nothing" 3 (List.length !sent)
+  (match Rc.read ~masc_dir key with
+   | Ok None -> ()
+   | Ok (Some (_ : R.t)) -> Alcotest.fail "a guest answer leaves a receipt"
+   | Error error -> Alcotest.fail (Patch_walk_store_error.to_string error));
+  check_fate "a block" "blocked: secret" (reviewed (Blocked "secret"));
+  check_fate "a memory that does not read" "failed: review_error"
+    (reviewed ~memory:(fun ~keeper:(_ : string) -> Error "not today") (Passed ""));
+  check_fate "no server switch" "failed: review_error" (fun () ->
+      Error "no server switch");
+  check_fate "a review that raised" "failed: review_error"
+    (raising ~memory ~base_path ignore)
 
 let test_a_walk_that_raises_at_a_stop_has_no_end () =
   with_workspace @@ fun ~base_path ~config ->
@@ -972,12 +968,14 @@ let test_a_walk_that_raises_at_a_stop_has_no_end () =
   let exits ~patch_id:_ = Ok { Host.patch = Some patch; send } in
   while_stopping ~base_path (fun ground ->
       match
-        Host.reviewed_answer ~ground ~config ~exits ~patch_id ~walk
-          ~reviewer:Patchbay_walks.Not_reviewed ~event_id:"ev-guest" ~event:"text"
+        Host.connector_answer ~ground ~config ~patch_id
+          ~reviewer:(Patchbay_walks.Reviewed_by walk) ~operation_id:"op-guest"
+          ~event:"text" ~draft:"answer"
       with
       | exception Failure raised ->
-          Alcotest.(check string) "raised on to the caller" "the lane is gone" raised
-      | Ok (_ : string) | Error (_ : string) -> Alcotest.fail "the walk was given an end");
+          Alcotest.(check string) "a review raises on to the caller" "the lane is gone"
+            raised
+      | (_ : string Laws.outcome) -> Alcotest.fail "the review was given an end");
   let task_id = create_task config "Ship the importer" in
   while_stopping ~base_path (fun ground ->
       ignore
@@ -1009,7 +1007,7 @@ let () =
     ; ( "review"
       , [ Alcotest.test_case "a reviewed walk sends only a passed answer" `Quick
             test_a_reviewed_walk_sends_only_a_passed_answer
-        ; Alcotest.test_case "a caller is given only a reviewed answer" `Quick
-            test_a_caller_is_given_only_a_reviewed_answer
+        ; Alcotest.test_case "a guest answer goes as its cable says" `Quick
+            test_a_guest_answer_goes_as_its_cable_says
         ] )
     ]

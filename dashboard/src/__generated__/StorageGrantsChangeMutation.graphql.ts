@@ -1,11 +1,14 @@
 /**
- * @generated SignedSource<<0cccad5610a0fbb2ebcd52fefd05a68c>>
+ * @generated SignedSource<<4b6311e8d553cf79e06c5fbf3ddf3351>>
+ * @relayHash 034fb3869d41258ebd183394b094bc7b
  * @lightSyntaxTransform
  */
 
 /* tslint:disable */
 /* eslint-disable */
 // @ts-nocheck
+
+// @relayRequestID 588a1bf4d3d5f86f6ddeb99512ab8fe8c463f16e343d57bab5776c16cdbda6e2
 
 import { ConcreteRequest } from 'relay-runtime';
 export type SharedStorageGrantAction = "ALLOW_READ" | "ALLOW_READ_WRITE" | "REVOKE" | "%future added value";
@@ -117,7 +120,7 @@ return {
   },
   "params": {
     "cacheID": "034fb3869d41258ebd183394b094bc7b",
-    "id": null,
+    "id": "588a1bf4d3d5f86f6ddeb99512ab8fe8c463f16e343d57bab5776c16cdbda6e2",
     "metadata": {},
     "name": "StorageGrantsChangeMutation",
     "operationKind": "mutation",

@@ -67,8 +67,8 @@ export const KEEPER_DEFAULT_OUT_PORTS: readonly string[] = [
 /** How a walk ends: with an answer, with its reviewer's refusal, or without either. */
 export const WALK_OUT_PORTS: readonly string[] = ['answered', 'blocked', 'failed']
 
-/** A Keeper sends this when a Slack guest writes to it. A Keeper lists it once a cable plugs either of its guest jacks. */
-export const GUEST_MESSAGE_PORT = 'guest_message'
+/** A channel message and the Keeper's answer to it. */
+export const CONNECTOR_OUT_PORTS: readonly string[] = ['connector_message', 'connector_answer']
 
 /** A check's endings. Only a group with check definitions, and its members, list these: a run starts nowhere else. */
 export const CHECK_OUT_PORTS: readonly string[] = ['check_passed', 'check_failed', 'check_stopped', 'check_invalid']
@@ -188,10 +188,11 @@ export type PendingMove =
 
 /** What the reader is asked before `move`, about the patch whose edits it
  *  would replace. */
-export function pendingMoveQuestion(move: PendingMove, patchName: string): string {
+export function pendingMoveQuestion(move: PendingMove, patch: Pick<PatchbayPatch, 'id' | 'name'>): string {
+  const patchName = patch.name || patch.id
   switch (move.kind) {
     case 'revert':
-      return `${patchName} 의 변경을 버리고 저장된 패치로 되돌리시겠습니까?`
+      return `서버에서 목록을 다시 읽고 ‘${patch.id}’의 초안을 버릴까요? 서버에 없는 내용은 먼저 복사해 두세요.`
     case 'open':
       return `${patchName} 에 저장하지 않은 변경이 있습니다. 다른 패치를 열기 전에 어떻게 하시겠습니까?`
     case 'new':
@@ -371,6 +372,7 @@ export function extractQuorumPorts(groupId: string, cables: readonly PatchbayCab
 export function clonePatch(patch: PatchbayPatch): PatchbayPatch {
   return {
     ...patch,
+    editBase: patch.editBase ?? { current: patch.revision ? patch : null },
     archetype: patch.archetype ?? null,
     cover: patch.cover ?? null,
     mounted: [...(patch.mounted ?? [])],

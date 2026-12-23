@@ -33,6 +33,7 @@ type t =
   ; tool_delivery : tool_delivery
   ; native_posture : Runtime_native_tools.posture option
   ; masc_enabled : bool
+        (** Whether the turn gets any MASC tool; {!tools} says which. *)
   ; skill_names : string list option
         (** [None] means all; [Some []] means the profile explicitly selects none. *)
   ; tool_deny : string list
@@ -80,11 +81,33 @@ type projection_error =
 
 val projection_error_to_string : projection_error -> string
 
+type approval_surface = private
+  { strongest_posture : Runtime_native_tools.posture
+  ; direct_mcp : bool
+  }
+
+val approval_surface :
+  base_path:string -> keeper_name:string -> (approval_surface, string) result
+(** The declared surface of the eligible head and its spares. [direct_mcp]
+    identifies a client whose profile servers the review policy omits. *)
+
+val approval_posture :
+  base_path:string -> keeper_name:string -> (Runtime_native_tools.posture, string) result
+(** Strongest native posture among eligible clients on the current route.
+    Agent Core has no built-in tools. A missing route is a separate error. *)
+
 val resolve : config:Workspace.config -> keeper_name:string -> outcome
 val to_yojson : outcome -> Yojson.Safe.t
 
 module For_testing : sig
   val candidate_ids : keeper_name:string -> string -> string list
+
+  val lane_approval_surface :
+    declared_servers:bool ->
+    first:(Runtime_native_tools.posture option * bool) ->
+    project:(string -> Runtime_native_tools.posture option * bool) ->
+    string list ->
+    approval_surface
 
   val project :
     keeper_name:string ->
@@ -94,7 +117,6 @@ module For_testing : sig
     tool_delivery:tool_delivery ->
     native_posture:Runtime_native_tools.posture option ->
     tool_deny:string list ->
-    sandbox_profile:Keeper_types_profile_sandbox.sandbox_profile ->
     skill_names:string list option ->
     current_task_id:string option ->
     tool_authority:Keeper_turn_tool_authority.t option ->
@@ -102,8 +124,8 @@ module For_testing : sig
     (t, projection_error) result
   (** Pure projection seam over one captured turn authority and snapshot. *)
 
-  val project_with_masc_enabled :
-    masc_enabled:bool ->
+  val project_with_masc_tools :
+    masc_tools:Keeper_masc_tools.t ->
     keeper_name:string ->
     runtime_id:string ->
     skills_left_out:string list ->
@@ -111,7 +133,6 @@ module For_testing : sig
     tool_delivery:tool_delivery ->
     native_posture:Runtime_native_tools.posture option ->
     tool_deny:string list ->
-    sandbox_profile:Keeper_types_profile_sandbox.sandbox_profile ->
     skill_names:string list option ->
     current_task_id:string option ->
     tool_authority:Keeper_turn_tool_authority.t option ->

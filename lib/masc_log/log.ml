@@ -152,6 +152,19 @@ let protect ~default f =
   | Eio.Cancel.Cancelled _ as e -> raise e
   | _ -> default
 
+(* What the log says about itself goes to stderr, which can be a file on the
+   disk that just refused the log's own write. As with the console mirror, a
+   failure to print it stays here and the log call returns. *)
+let notice fmt =
+  Printf.ksprintf
+    (fun line ->
+      try
+        prerr_string line;
+        flush stderr
+      with
+      | Sys_error _ -> ())
+    fmt
+
 let source_to_string = function
   | Structured -> "structured"
   | Legacy_stderr -> "legacy_stderr"
@@ -190,8 +203,8 @@ let routine_level () =
             match routine_level_of_string_opt s with
             | Some level -> level
             | None ->
-                Printf.eprintf
-                  "[masc_log] WARN: %s=%S is not a valid level/off; defaulting to Debug\n%!"
+                notice
+                  "[masc_log] WARN: %s=%S is not a valid level/off; defaulting to Debug\n"
                   routine_level_env_key s;
                 Some Debug)
       in
@@ -208,8 +221,8 @@ let init_from_env () =
       match level_of_string_opt s with
       | Some lvl -> Atomic.set current_level (level_to_int lvl)
       | None ->
-          Printf.eprintf
-            "[masc_log] WARN: unrecognised log level %S, defaulting to Info\n%!"
+          notice
+            "[masc_log] WARN: unrecognised log level %S, defaulting to Info\n"
             s;
           Atomic.set current_level (level_to_int Info))
 
@@ -605,9 +618,9 @@ module Ring = struct
             (* open_out_gen raised. Keep the existing channel (if any)
                so emits continue landing in the previous day's file
                until the next rotation attempt succeeds. *)
-            Printf.eprintf
+            notice
               "[%s] [WARN] [Log] file-sink rotate failed (target %s); \
-               retaining previous channel\n%!"
+               retaining previous channel\n"
               (timestamp ())
               (log_file_path !file_base_dir today)
       end
@@ -627,9 +640,9 @@ module Ring = struct
              with
              | Eio.Cancel.Cancelled _ as exn -> close_sink (); raise exn
              | exn ->
-               Printf.eprintf
+               notice
                  "[%s] [ERROR] [Log] file-sink write failed: %s; \
-                  dropping channel for next-emit re-open\n%!"
+                  dropping channel for next-emit re-open\n"
                  (timestamp ())
                  (Printexc.to_string exn);
                close_sink ())
@@ -734,9 +747,9 @@ module Ring = struct
             Condition.broadcast writer_nonfull;
             residue)
         in
-        Printf.eprintf
+        notice
           "[%s] [ERROR] [Log] file-sink writer stopped: %s; producers write \
-           synchronously again\n%!"
+           synchronously again\n"
           (timestamp ()) (Printexc.to_string exn);
         (match residue with
          | [] -> ()
@@ -1182,8 +1195,8 @@ module Ring = struct
                file_channel := Some oc;
                file_current_date := date;
                if loaded > 0 then
-                 Printf.eprintf
-                   "[%s] [INFO] [Log] Restored %d log entries from disk\n%!"
+                 notice
+                   "[%s] [INFO] [Log] Restored %d log entries from disk\n"
                    (timestamp ()) loaded;
                Ok ()))
 
@@ -1590,8 +1603,8 @@ module Make (M : sig val name : string end) = struct
       match level_of_string_opt s with
       | Some lvl -> Some (level_to_int lvl)
       | None ->
-        Printf.eprintf
-          "[masc_log] WARN: %s=%S is not a valid level; ignoring override\n%!"
+        notice
+          "[masc_log] WARN: %s=%S is not a valid level; ignoring override\n"
           env_key s;
         None
 
@@ -1695,7 +1708,6 @@ module LaneAddon = Make(struct let name = "LaneAddon" end)
    string is the original [~ctx] value verbatim; the module identifier is its
    Capitalized form. See docs/LOGGING.md. *)
 module Otel = Make(struct let name = "otel" end)
-module Runtime_verify = Make(struct let name = "runtime_verify" end)
 module Mcp_transport = Make(struct let name = "mcp_transport" end)
 module Startup = Make(struct let name = "startup" end)
 module Model_inference_metrics = Make(struct let name = "model_inference_metrics" end)

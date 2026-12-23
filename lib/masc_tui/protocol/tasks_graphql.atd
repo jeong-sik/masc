@@ -25,24 +25,24 @@ type task_todo = {
 }
 
 type task_claimed = {
-  assignee : string;
+  assignee <json name="assigneeName"> : string;
   claimed_at <json name="claimedAt"> : string;
 }
 
 type task_in_progress = {
-  assignee : string;
+  assignee <json name="assigneeName"> : string;
   started_at <json name="startedAt"> : string;
 }
 
 type task_awaiting_verification = {
-  assignee : string;
+  assignee <json name="assigneeName"> : string;
   started_at <json name="startedAt"> : string;
   submitted_at <json name="submittedAt"> : string;
   verification_id <json name="verificationId"> : string;
 }
 
 type task_done = {
-  assignee : string;
+  assignee <json name="assigneeName"> : string;
   completed_at <json name="completedAt"> : string;
   notes : string nullable;
 }

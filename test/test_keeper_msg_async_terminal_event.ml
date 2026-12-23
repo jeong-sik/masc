@@ -26,7 +26,6 @@ module Keeper_types_profile = Masc.Keeper_types_profile
 let () = Mirage_crypto_rng_unix.use_default ()
 let caller = "terminal-event-test-caller"
 exception Synthetic_background_switch_closed
-exception Synthetic_settlement_switch_closed
 
 let accepted_request_id = function
   | Ok
@@ -112,7 +111,6 @@ let test_operator_cancel_running_worker_invokes_on_worker_aborted () =
       Eio.Switch.run (fun sw ->
         let clock = Eio.Stdenv.clock env in
         let aborted = ref [] in
-        let settled = ref [] in
         let f_was_called = ref false in
         let worker_started, worker_started_resolver = Eio.Promise.create () in
         let never, _never_resolver = Eio.Promise.create () in
@@ -121,8 +119,6 @@ let test_operator_cancel_running_worker_invokes_on_worker_aborted () =
             ~on_worker_aborted:(fun reason ->
               aborted := reason :: !aborted;
               Ok ())
-            ~on_worker_settled:(fun settlement ->
-              settled := settlement :: !settled)
             ~background_sw:sw
             ~base_path
             ~caller
@@ -147,11 +143,6 @@ let test_operator_cancel_running_worker_invokes_on_worker_aborted () =
             not (List.is_empty !aborted))
         in
         check bool "on_worker_aborted fired for an operator cancel" true fired;
-        let settlement_fired =
-          wait_until ~clock ~max_iterations:300 ~interval_sec:0.01 (fun () ->
-            not (List.is_empty !settled))
-        in
-        check bool "durable settlement callback fired" true settlement_fired;
         Eio.Time.sleep clock 0.05;
         (match !aborted with
          | [ Keeper_msg_async.Worker_cancelled { cancelled_by; _ } ] ->
@@ -162,34 +153,6 @@ let test_operator_cancel_running_worker_invokes_on_worker_aborted () =
            fail
              (Printf.sprintf "on_worker_aborted fired %d times, expected 1"
              (List.length reasons)));
-        (match !settled with
-         | [ Keeper_msg_async.Status_settlement
-               { entry
-               ; durability = Keeper_msg_async.Durable
-               ; origin = Keeper_msg_async.Transition_commit
-               }
-           ] ->
-           (match entry.status with
-            | Keeper_msg_async.Cancelled _ -> ()
-            | status ->
-              failf
-                "unexpected settlement status=%s"
-                (Keeper_msg_async.status_to_string status));
-           check string "settlement carries request identity" request_id entry.request_id;
-           check string
-             "settlement carries Keeper identity"
-             "terminal-event-operator-cancel"
-             entry.keeper_name;
-           check string "settlement carries BasePath identity" base_path entry.base_path;
-           check string "settlement carries owner identity" caller entry.submitted_by
-         | [ Keeper_msg_async.Status_settlement { entry; _ } ] ->
-           failf
-             "unexpected settlement status=%s"
-             (Keeper_msg_async.status_to_string entry.status)
-         | [ Keeper_msg_async.Settlement_projection_error _ ] ->
-           fail "unexpected settlement projection error"
-         | settlements ->
-           failf "settlement callback count=%d, expected 1" (List.length settlements));
         check bool "f was running before cancellation" true !f_was_called)))
 ;;
 
@@ -242,99 +205,6 @@ let test_abort_callback_failure_does_not_fail_server_switch () =
           "callback failure releases the request switch"
           true
           released)))
-;;
-
-let test_settlement_cancellation_preserves_completed_request_and_retires_switch () =
-  with_temp_base (fun base_path ->
-    Eio_main.run (fun _env ->
-      let accepted = ref None in
-      let settled = ref None in
-      let aborted = ref None in
-      let physical_scope_released = ref false in
-      let released_before_notification = ref false in
-      let background_cancelled = ref false in
-      let keeper_name = "terminal-event-settlement-cancellation" in
-      (try
-         Eio.Switch.run (fun sw ->
-           let release_worker, resolve_worker = Eio.Promise.create () in
-           let never, _resolve_never = Eio.Promise.create () in
-           let request_id =
-             Keeper_msg_async.submit
-               ~on_worker_aborted:(fun reason ->
-                 aborted := Some reason;
-                 Ok ())
-               ~on_worker_settled:(fun settlement ->
-                 settled := Some settlement;
-                 released_before_notification := !physical_scope_released;
-                 Eio.Switch.fail sw Synthetic_settlement_switch_closed;
-                 (* Explicitly check the owning switch: the callback itself
-                    is protected from ambient cancellation. *)
-                 Eio.Switch.check sw)
-               ~background_sw:sw
-               ~base_path
-               ~caller
-               ~keeper_name
-               ~f:(fun request_sw ->
-                 Eio.Switch.on_release request_sw (fun () ->
-                   physical_scope_released := true);
-                 Eio.Promise.await release_worker;
-                 Keeper_types_profile.tool_result_ok "original-completed")
-               ()
-             |> accepted_request_id
-           in
-           accepted := Some request_id;
-           Eio.Promise.resolve resolve_worker ();
-           Eio.Promise.await never)
-       with
-       | Synthetic_settlement_switch_closed
-       | Eio.Cancel.Cancelled Synthetic_settlement_switch_closed ->
-         background_cancelled := true);
-      check bool "structural cancellation propagates" true !background_cancelled;
-      check bool "request scope physically released" true !physical_scope_released;
-      check bool "release precedes terminal notification" true !released_before_notification;
-      (match !aborted with
-       | None -> ()
-       | Some _ -> fail "completed worker was reclassified as aborted");
-      let request_id =
-        match !accepted with
-        | Some request_id -> request_id
-        | None -> fail "original request was not durably accepted"
-      in
-      let canonical =
-        match Keeper_msg_async.load_canonical_durable_terminal ~base_path ~caller request_id with
-        | Ok proof -> Keeper_msg_async.durable_terminal_entry proof
-        | Error error ->
-          fail (Keeper_msg_async.canonical_terminal_error_to_string error)
-      in
-      check string "canonical original request" request_id canonical.request_id;
-      check string "canonical original Keeper" keeper_name canonical.keeper_name;
-      check string "canonical original BasePath" base_path canonical.base_path;
-      check string "canonical original caller" caller canonical.submitted_by;
-      (match canonical.status with
-       | Keeper_msg_async.Done { ok; body; _ } ->
-         check bool "original result remains successful" true ok;
-         check string "completed result survives notification cancellation"
-           "original-completed" body
-       | (Keeper_msg_async.Queued | Running | Cancelling _ | Lost _ | Cancelled _
-         | Persistence_failed _) as status ->
-         failf "canonical result changed to %s"
-           (Keeper_msg_async.status_to_string status));
-      (match !settled with
-       | Some (Keeper_msg_async.Status_settlement
-           { entry; durability; _ }) ->
-         (match durability with
-          | Keeper_msg_async.Durable -> ()
-          | Keeper_msg_async.Volatile_persistence_failure ->
-            fail "original settlement lost durable truth");
-         check bool "notification retains exact durable result" true
-           (Keeper_msg_async.same_entry_record canonical entry)
-       | Some (Keeper_msg_async.Settlement_projection_error _)
-       | None -> fail "missing original durable terminal notification");
-      (* This is physical request-switch registry occupancy after its owning
-         scope joined, alongside the original durable result and release
-         boundary above; it is not a callback invocation counter. *)
-      check int "closed request has no active switch registration" 0
-        (Keeper_msg_async.For_testing.active_switch_count ())))
 ;;
 
 let test_normal_completion_never_invokes_on_worker_aborted () =
@@ -394,13 +264,7 @@ let test_acceptance_failure_prevents_worker_start () =
           (match Keeper_msg_async.poll ~base_path ~caller request_id with
            | Keeper_msg_async.Found
                { status = Keeper_msg_async.Persistence_failed
-                   {attempted_status=Keeper_msg_async.Acceptance_callback;_}; _ } ->
-             (match Keeper_msg_async.load_canonical_durable_terminal ~base_path ~caller request_id with
-              | Ok proof ->
-                (match (Keeper_msg_async.durable_terminal_entry proof).status with
-                 | Persistence_failed {attempted_status=Acceptance_callback;_} -> ()
-                 | _ -> fail "canonical persistence lost its acceptance-callback target")
-              | Error error -> fail (Keeper_msg_async.canonical_terminal_error_to_string error))
+                   {attempted_status=Keeper_msg_async.Acceptance_callback;_}; _ } -> ()
            | Keeper_msg_async.Found { status; _ } ->
              failf
                "expected persistence_failed, got %s"
@@ -420,7 +284,6 @@ let test_closed_background_switch_rejects_worker_acceptance () =
     Eio_main.run (fun _env ->
       let submit_result = ref None in
       let aborted = ref [] in
-      let settled = ref [] in
       (try
          Eio.Switch.run (fun sw ->
            Eio.Switch.fail sw Synthetic_background_switch_closed;
@@ -431,8 +294,6 @@ let test_closed_background_switch_rejects_worker_acceptance () =
                     ~on_worker_aborted:(fun reason ->
                       aborted := reason :: !aborted;
                       Ok ())
-                    ~on_worker_settled:(fun settlement ->
-                      settled := settlement :: !settled)
                     ~background_sw:sw
                     ~base_path
                     ~caller
@@ -449,8 +310,6 @@ let test_closed_background_switch_rejects_worker_acceptance () =
              (Keeper_msg_async.Background_fork_failed
                 { request_id; reason = _ })) ->
         check int "never-started worker emits no abort callback" 0 (List.length !aborted);
-        check int "never-started worker emits no settlement callback" 0
-          (List.length !settled);
         (match Keeper_msg_async.poll ~base_path ~caller request_id with
          | Keeper_msg_async.Found { status = Keeper_msg_async.Lost _; _ } -> ()
          | Keeper_msg_async.Found { status; _ } ->
@@ -525,8 +384,6 @@ let () =
             test_abort_callback_failure_does_not_fail_server_switch
         ; test_case "normal completion never invokes on_worker_aborted" `Quick
             test_normal_completion_never_invokes_on_worker_aborted
-        ; test_case "settlement cancellation preserves result and retires switch" `Quick
-            test_settlement_cancellation_preserves_completed_request_and_retires_switch
         ; test_case
             "acceptance failure prevents worker start"
             `Quick

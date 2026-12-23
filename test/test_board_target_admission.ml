@@ -262,24 +262,27 @@ let test_unknown_reaction_retained base =
      Alcotest.fail "guarded rewrite lost actual unknown effect");
   let before = !calls in
   expect_io (apply Post_reaction store ~reader:Access.Operator ~actor:"new" parent comment);
+  store.rewrites_due <- Board.Rewrites.singleton Reactions;
   Board.flush_dirty store;
   Alcotest.(check int) "ordinary requests do not replay unknown effect" before !calls
 
 let test_unknown_posts_refuse_leaf_mutations base =
   let armed = ref false in
   let io : Fs_compat.private_jsonl_transaction_io_for_testing = {
-    before_sync_parent = (fun _ -> if !armed then (armed := false; raise (Sys_error "ownership sync")));
+    before_sync_parent = (fun _ -> if !armed then (armed := false; raise (Sys_error "posts sync")));
     close_fd = Unix.close } in
   let store = loaded (Board.create_store_with_source_io_for_testing ~base_path:base ~io:{posts=Some io} ()) in
   let parent = post store () in
   let comment = reply store parent in
+  ignore (require (Board.update_post_with_outcome store ~lookup:Recipient_lookup.none_declared
+    ~post_id:(Board.Post_id.to_string parent.id) ~editor:"owner" ~content:parent.body ~new_author:"next-owner" ()));
+  (* The rewrite that takes the old owner's row out. *)
   armed := true;
-  expect_io (Board.update_post_with_outcome store ~lookup:Recipient_lookup.none_declared
-    ~post_id:(Board.Post_id.to_string parent.id) ~editor:"owner" ~content:parent.body ~new_author:"next-owner" ());
+  Board.flush_dirty store;
   (match store.posts_source with
    | Board.Posts_unsettled _ -> ()
    | Posts_unobserved | Posts_readable _ | Posts_refused _ ->
-     Alcotest.fail "real ownership sync failure lost its unknown source");
+     Alcotest.fail "real posts sync failure lost its unknown source");
   let before = capture_leaves store in
   List.iter (fun kind -> expect_io (apply kind store ~reader:Access.Operator ~actor:"refused" parent comment)) all;
   unchanged_leaves before;

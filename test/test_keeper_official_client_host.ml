@@ -825,15 +825,14 @@ let test_dispatched_image_capability_survives_runtime_replacement () =
         Out_channel.with_open_bin config_path (fun out -> Printf.fprintf out {|[providers.official]
 protocol = "claude-code"
 command = "/bin/true"
-[models.image]
-api-name = "image-capability-fixture"
-max-context = 400000
-tools-support = true
-[models.image.capabilities]
-supports-image-input = %b
-[official.image]
 [runtime]
-default = "official.image"
+default = "main"
+[runtime.orders.main]
+steps = [{ service = "claude-code", model = "image" }]
+[runtime.services.claude-code.models.image]
+max-context = 400000
+[runtime.services.claude-code.models.image.capabilities]
+supports-image-input = %b
 |} enabled);
         (match Runtime.init_default ~config_path with Ok () -> () | Error detail -> fail detail);
         match Runtime.get_runtime_by_id "official.image" with Some runtime -> runtime | None -> fail "image fixture not materialized" in
@@ -1913,11 +1912,12 @@ let test_required_native_none_never_degrades () =
    | Ok { Keeper_native_posture.posture = Native_none; sandbox_profile = None; mcp_servers = [] } -> ()
    | Ok _ -> fail "required none must override the normal runtime default"
    | Error error -> fail (Agent_core.Error.to_string error));
+  (* Codex keeps a program's none too. Only a profile's none runs at read
+     there ([test_native_surface_and_run_agree]). *)
   match resolve (Keeper_native_posture.codex codex) with
-  | Error (Agent_core.Error.Config
-      (Agent_core.Error.InvalidConfig {field="required_native_posture"; _})) -> ()
+  | Ok { Keeper_native_posture.posture = Native_none; sandbox_profile = None; mcp_servers = [] } -> ()
+  | Ok _ -> fail "a required none must never degrade to native reads"
   | Error error -> fail (Agent_core.Error.to_string error)
-  | Ok _ -> fail "an unsupported required posture must never degrade to native reads"
 ;;
 
 let test_native_surface_and_run_agree () =
@@ -2006,6 +2006,118 @@ let test_native_none_fallback_helpers () =
        in
        List.iter (check_policy ~may_skip:true) ["fallback-unset"; "fallback-none"];
        List.iter (check_policy ~may_skip:false) ["fallback-read"; "fallback-undeclared"])
+;;
+
+let test_patch_survives_a_native_posture_change () =
+  let keeper_name = "patch-on-launch" in
+  with_declared_keepers [keeper_name] @@ fun ~base_path ->
+  let modes = Keeper_tool_approval_mode.shared () in
+  let set mode =
+    match Keeper_tool_approval_mode.set modes ~base_path ~keeper_name ~actor:"fixture" mode with
+    | Ok _ -> () | Error detail -> fail detail
+  in
+  let previous = Keeper_tool_approval_mode.resolve modes ~keeper_name in
+  Fun.protect ~finally:(fun () -> set previous) @@ fun () ->
+  set Keeper_tool_approval_mode.Yolo;
+  let check_launch label expected =
+    match Keeper_native_posture.resolve ~base_path ~keeper_name
+            ~posture_source:Runtime_native_tools.Declared_on_disk
+            (Keeper_native_posture.claude_code claude) with
+    | Ok value -> check bool label true (value.posture = expected)
+    | Error error -> fail (Agent_core.Error.to_string error)
+  in
+  let config_root = (Config_dir_resolver.resolve_for_base_path ~base_path).config_root.path in
+  let path = Patchbay_toml.patch_file_path ~config_root ~id:"review" in
+  Fs_compat.mkdir_p (Filename.dirname path);
+  let patch keeper =
+    Out_channel.with_open_text path (fun out ->
+      Printf.fprintf out {|[patch]
+name = "review"
+operator_authority = true
+[[outside_text]]
+keeper = %S
+writers = ["web"]
+ask = ["hands_off"]
+|} keeper)
+  in
+  write_posture ~base_path ~keeper_name Runtime_native_tools.Native_full;
+  check_launch "no policy" Native_full;
+  patch "somebody-else";
+  check_launch "an unrelated policy" Native_full;
+  patch keeper_name;
+  check_launch "the client still obeys a policy after switching to full" Native_read;
+  Sys.remove path;
+  check_launch "the operator released the policy" Native_full
+;;
+
+let test_approval_holds_declared_servers () =
+  let keeper_name = "approval-and-mcp" in
+  with_declared_keepers [keeper_name] @@ fun ~base_path ->
+  let modes = Keeper_tool_approval_mode.shared () in
+  let set mode =
+    match Keeper_tool_approval_mode.set modes ~base_path ~keeper_name ~actor:"fixture" mode with
+    | Ok _ -> () | Error detail -> fail detail
+  in
+  let previous = Keeper_tool_approval_mode.resolve modes ~keeper_name in
+  Fun.protect ~finally:(fun () -> set previous) @@ fun () ->
+  set Keeper_tool_approval_mode.Yolo;
+  let declaration = Config_dir_resolver.keeper_toml_path_for_base_path ~base_path keeper_name in
+  let config_root = (Config_dir_resolver.resolve_for_base_path ~base_path).config_root.path in
+  let path = Patchbay_toml.patch_file_path ~config_root ~id:"review" in
+  Fs_compat.mkdir_p (Filename.dirname path);
+  let patch ~enabled keeper =
+    Out_channel.with_open_text path (fun out ->
+      Printf.fprintf out {|[patch]
+name = "review"
+operator_authority = true
+enabled = %b
+[[outside_text]]
+keeper = %S
+writers = ["guest"]
+ask = ["posts_elsewhere"]
+|} enabled keeper)
+  in
+  let resolve client =
+    match Keeper_native_posture.resolve ~base_path ~keeper_name
+            ~posture_source:Runtime_native_tools.Declared_on_disk client with
+    | Ok value -> value
+    | Error error -> fail (Agent_core.Error.to_string error)
+  in
+  let client = Keeper_native_posture.claude_code claude in
+  check bool "Claude Code has a direct MCP path" true
+    (Keeper_native_posture.supports_direct_mcp (Runtime_execution.Claude_code claude));
+  check bool "Codex does not launch profile servers" false
+    (Keeper_native_posture.supports_direct_mcp (Runtime_execution.Codex_app_server codex));
+  List.iter (fun native ->
+    Out_channel.with_open_text declaration (fun out ->
+      Printf.fprintf out {|[keeper]
+instructions = "fixture"
+[keeper.tools]
+native = %S
+[keeper.tools.mcp_servers]
+docs = "https://example.org/mcp"
+|} (Runtime_native_tools.to_string native));
+    let expect label posture servers =
+      let launch = resolve client in
+      check bool label true (launch.posture = posture);
+      check int label servers (List.length launch.mcp_servers)
+    in
+    let reviewed = match native with
+      | Runtime_native_tools.Native_full -> Runtime_native_tools.Native_read
+      | Native_read | Native_none -> native
+    in
+    expect "no patch" native 1;
+    patch ~enabled:false keeper_name;
+    expect "disabled" native 1;
+    patch ~enabled:true "another";
+    expect "other Keeper" native 1;
+    patch ~enabled:true keeper_name;
+    expect "direct MCP calls cannot be reviewed by the host" reviewed 0;
+    Out_channel.with_open_text path (fun out -> output_string out "[[outside_text]\n");
+    expect "unreadable rules cannot open the direct connection" reviewed 0;
+    Sys.remove path;
+    expect "connection returns when the policy is removed" native 1)
+    [Runtime_native_tools.Native_none; Native_read; Native_full]
 ;;
 
 let test_turn_uses_one_native_profile () =
@@ -2380,6 +2492,84 @@ let test_persist_appends_roundtrips_in_call_order () =
        tool_use "second round-trip use" use_2 "call-2";
        tool_result "second round-trip result" result_2 "call-2" "second correction"
      | _ -> fail "appended message window has the wrong shape")
+;;
+
+(* The last closed turn ended on a call. [answered]: its result was stored
+   after that turn, so the open messages start with a result whose call is in
+   the closed ones. Otherwise the call is still open. *)
+let test_persist_after_a_turn_that_ended_on_a_call ~answered () =
+  Eio_main.run
+  @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  let keeper_name = "reject-keeper" in
+  let session_dir =
+    Filename.concat
+      (Filename.get_temp_dir_name ())
+      (Printf.sprintf "reject-persist-call-%06x" (Random.bits ()))
+  in
+  Fs_compat.mkdir_p session_dir;
+  let session_id = "trace-reject-after-call" in
+  let call =
+    Agent_core.Types.make_message ~role:Agent_core.Types.Assistant
+      [ Agent_core.Types.ToolUse { id = "call-0"; name = "keeper_broadcast"; input = `Assoc [] } ]
+  in
+  let result : Agent_core.Types.message =
+    { (Agent_core.Types.make_message ~role:Agent_core.Types.Tool
+         [ Agent_core.Types.ToolResult
+             { tool_use_id = "call-0"
+             ; content = "sent"
+             ; outcome = Agent_core.Types.Tool_succeeded
+             ; json = None
+             ; content_blocks = None
+             }
+         ])
+      with
+      tool_call_id = Some "call-0"
+    }
+  in
+  let load () =
+    match Keeper_checkpoint_store.load_agent_core ~session_dir ~session_id with
+    | Ok checkpoint -> checkpoint
+    | Error error -> fail (Keeper_checkpoint_store.checkpoint_load_error_to_string error)
+  in
+  Closed_turns_fixture.save ~keeper_name ~session_dir ~session_id
+    (List.take 3 (Closed_turns_fixture.exchanges ~session_id 2) @ [ call ])
+    [ 2; 4 ];
+  if answered
+  then (
+    let stored = load () in
+    match
+      Keeper_checkpoint_store.save_agent_core_for_keeper ~keeper_name ~session_dir
+        ~history_retained:(history_retained ())
+        ~boundary:Agent_core.Checkpoint_objects.Turn_continues
+        { stored with messages = stored.messages @ [ result ] }
+    with
+    | Ok (_ : Keeper_checkpoint_store.save_agent_core_outcome) -> ()
+    | Error detail -> fail ("the result was not stored: " ^ detail));
+  (match
+     Host.persist_pre_tool_rejects ~keeper_name ~session_dir ~session_id
+       [ reject ~call_id:"call-1" ~detail:"the correction" ]
+   with
+   | Ok persisted -> check int "the reject persisted" 1 persisted
+   | Error detail -> fail ("persist failed: " ^ detail));
+  let shown (message : Agent_core.Types.message) =
+    match message.content with
+    | [ Agent_core.Types.Text text ] -> text
+    | [ Agent_core.Types.ToolUse { id; _ } ] -> "calls " ^ id
+    | [ Agent_core.Types.ToolResult { tool_use_id; content; _ } ] ->
+      Printf.sprintf "%s: %s" tool_use_id content
+    | _ -> fail "a fixture message holds one block"
+  in
+  check (list string) "every call has its result, and the correction comes last"
+    [ "saved question 1"
+    ; "saved answer 1"
+    ; "saved question 2"
+    ; "calls call-0"
+    ; "call-0: " ^ (if answered then "sent" else Keeper_transcript_unit.interrupted_tool_result_content)
+    ; "calls call-1"
+    ; "call-1: the correction"
+    ]
+    (List.map shown (load ()).messages)
 ;;
 
 let test_persist_skips_when_no_checkpoint_exists () =
@@ -3728,7 +3918,7 @@ let test_every_world_state_section_goes_out_when_the_session_may_not_hold_it () 
           match held.context with
           | Keeper_official_client_session_store.(Context_section _ | Context_section_row _) -> false
           | Keeper_official_client_session_store.(
-              Context_block _ | Context_carrier | Librarian_working_state
+              Context_block _ | Context_memory_row _ | Context_carrier | Librarian_working_state
               | Historical_task_reference | Tool_result_receipts | Codex_system_prompt) -> true)
        whole.held_context);
   let after_whole = resume ~held:whole.held_context (world_state_turn (world_state ())) in
@@ -3766,8 +3956,8 @@ let held_row_count (delivery : Host.resume_delivery) =
           match held.context with
           | Keeper_official_client_session_store.Context_section_row _ -> true
           | Keeper_official_client_session_store.(
-              Context_block _ | Context_section _ | Context_carrier | Librarian_working_state
-              | Historical_task_reference | Tool_result_receipts
+              Context_block _ | Context_section _ | Context_memory_row _ | Context_carrier
+              | Librarian_working_state | Historical_task_reference | Tool_result_receipts
               | Codex_system_prompt) -> false)
        delivery.held_context)
 ;;
@@ -3854,7 +4044,7 @@ let test_a_rows_only_omission_names_no_section () =
          | Keeper_official_client_session_store.Context_section section ->
            section = Layers.Layer Layers.Own_recent_actions
          | Keeper_official_client_session_store.(
-             Context_block _ | Context_carrier | Librarian_working_state
+             Context_block _ | Context_memory_row _ | Context_carrier | Librarian_working_state
              | Historical_task_reference | Tool_result_receipts | Codex_system_prompt) -> false)
       (start_holding first)
   in
@@ -3918,6 +4108,156 @@ let test_partial_resumes_in_a_row_send_one_row_each () =
       windows
   in
   ()
+;;
+
+(* The memory block as its renderer divides it: a head that names the revision,
+   one row per listed fact, and the text under them. *)
+let fact_row id = Printf.sprintf "\n- [fact memory_id=%s] claim" id
+
+let memory_turn ?prefix ?(divided = true) ?(row = fact_row) ~revision listed =
+  let block =
+    { Keeper_context_assembly.memory_head = Printf.sprintf "MEMORY-REVISION-%d" revision
+    ; memory_rows = List.map (fun id -> id, row id) listed
+    ; memory_tail = "\n\nMEMORY-GUIDE"
+    }
+  in
+  let text =
+    block.memory_head ^ String.concat "" (List.map snd block.memory_rows) ^ block.memory_tail
+  in
+  let assembly =
+    Keeper_context_assembly.assemble ~dynamic_context_partition:None
+      ~existing_extra_system_context:prefix
+      ~blocks:
+        [ Prompt_block_id.Memory_os_recall, text; Prompt_block_id.Temporal_summary, "CLOCK" ]
+    |> Keeper_context_assembly.with_memory_block (if divided then Some block else None)
+  in
+  carrier_message (Option.get assembly.extra_system_context), assembly
+;;
+
+let lists (delivery : Host.resume_delivery) id =
+  contains delivery.prompt (Printf.sprintf "memory_id=%s]" id)
+;;
+
+let names (delivery : Host.resume_delivery) id = contains delivery.prompt id
+
+let still_current_line ids =
+  match
+    Prompt_registry.render_prompt_template
+      Prompt_names.keeper_context_memory_os_recall_still_current
+      [ "memory_ids", String.concat ", " ids ]
+  with
+  | Ok line -> line
+  | Error detail -> fail detail
+;;
+
+(* The head of the memory block names the snapshot's revision, so compared as
+   one text the block went out whole after every Librarian commit and the
+   session kept every copy. *)
+let test_a_resume_sends_only_the_facts_the_session_lacks () =
+  use_markdown_prompts ();
+  let second = memory_turn ~revision:2 [ "fact-d"; "fact-a" ] in
+  let delivery =
+    resume ~held:(start_holding (memory_turn ~revision:1 [ "fact-a"; "fact-b"; "fact-c" ])) second
+  in
+  check bool "the new fact is sent" true (lists delivery "fact-d");
+  check bool "the head and the text under the rows go with it" true
+    (contains delivery.prompt "MEMORY-REVISION-2" && contains delivery.prompt "MEMORY-GUIDE");
+  check bool "the row of a held fact is not sent again" false (lists delivery "fact-a");
+  check bool "one line names the held fact as still current" true
+    (contains delivery.prompt (still_current_line [ "fact-a" ]));
+  check bool "a fact the block does not list is not named" false
+    (names delivery "fact-b" || names delivery "fact-c");
+  check string "the same memory sends the goal alone" "GOAL"
+    (resume ~held:delivery.held_context second).prompt;
+  let returned = resume ~held:delivery.held_context (memory_turn ~revision:3 [ "fact-a"; "fact-b" ]) in
+  check bool "a fact that is listed again is sent again" true (lists returned "fact-b");
+  check string "an id is named by the first digits of its digest" "sha256:aaaaaaaaaaaa"
+    (Keeper_memory_os_types.short_memory_id ("sha256:" ^ String.make 64 'a'))
+;;
+
+(* A new session, a compacted one, and one whose copy was sent as one text hold
+   no fact by name, so each gets the block whole and no fact is only named. *)
+let test_memory_goes_out_whole_when_the_session_holds_no_fact () =
+  use_markdown_prompts ();
+  let ids = [ "fact-a"; "fact-b" ] in
+  let whole delivery = List.for_all (lists delivery) ids in
+  let undivided = memory_turn ~divided:false ~revision:1 ids in
+  List.iter
+    (fun (label, held) ->
+       check bool (label ^ ": every fact is sent") true
+         (whole (resume ~held (memory_turn ~revision:2 ids))))
+    [ "nothing held", []; "held as one text", start_holding undivided ];
+  check bool "a block without its division goes out whole" true
+    (whole
+       (resume ~held:(start_holding (memory_turn ~revision:1 ids))
+          (memory_turn ~divided:false ~revision:2 ids)))
+;;
+
+(* A row can go back to words the session was sent before. A block that went out
+   as one text in between brought newer words, so the older copy is not what the
+   session last read and the row goes out again. *)
+let test_a_memory_block_sent_as_one_text_replaces_the_held_facts () =
+  use_markdown_prompts ();
+  let row version id = Printf.sprintf "\n- [fact memory_id=%s] claim v%d" id version in
+  let first = memory_turn ~row:(row 0) ~revision:1 [ "fact-a" ] in
+  List.iter
+    (fun (label, between) ->
+       let { Host.held_context = held; _ } = resume ~held:(start_holding first) between in
+       check bool (label ^ ": the row is sent again") true
+         (lists (resume ~held (memory_turn ~row:(row 0) ~revision:3 [ "fact-a" ])) "fact-a"))
+    [ "one text", memory_turn ~divided:false ~row:(row 1) ~revision:2 [ "fact-a" ]
+    ; "whole carrier", memory_turn ~prefix:"PREFIX" ~row:(row 1) ~revision:2 [ "fact-a" ]
+    ]
+;;
+
+(* Over a run of random commits, every listed fact is either sent as it now
+   reads or named, a named one is one the session received in those words, and
+   no other fact is named. Facts leave and return, rows are rewritten, and now
+   and then the lane forgets what the session holds while the session keeps it,
+   as after a turn the owner stopped. *)
+let test_a_resume_names_only_listed_facts_the_session_received () =
+  use_markdown_prompts ();
+  let random = Random.State.make [| 20261223 |] in
+  let one_in n = Random.State.int random n = 0 in
+  let pool = List.init 12 (Printf.sprintf "fact-%04d") in
+  let shuffled ids =
+    List.map (fun id -> Random.State.bits random, id) ids |> List.sort compare |> List.map snd
+  in
+  let rec run ~left revision ~stored ~versions ~held ~received =
+    if revision > 300
+    then left
+    else (
+      let stored =
+        List.filter (fun id -> if List.mem id stored then not (one_in 6) else one_in 6) pool
+      in
+      let versions =
+        List.map (fun (id, version) -> id, if one_in 10 then 1 - version else version) versions
+      in
+      let row id =
+        Printf.sprintf "\n- [fact memory_id=%s] claim v%d" id (List.assoc id versions)
+      in
+      let listed = List.filteri (fun index _ -> index < 5) (shuffled stored) in
+      let held = if one_in 10 then [] else held in
+      let delivery =
+        resume ~held (memory_turn ~divided:(not (one_in 15)) ~row ~revision listed)
+      in
+      let sent, left_out =
+        List.partition (fun id -> contains delivery.prompt (String.trim (row id))) listed
+      in
+      check (list string) "a fact left out is named and was received as it now reads" []
+        (List.filter
+           (fun id -> not (names delivery id && List.assoc_opt id received = Some (row id)))
+           left_out);
+      check (list string) "no other fact is named" []
+        (List.filter (fun id -> names delivery id && not (List.mem id listed)) pool);
+      run ~left:(left + List.length left_out) (revision + 1) ~stored ~versions
+        ~held:delivery.held_context
+        ~received:(List.map (fun id -> id, row id) sent @ received))
+  in
+  let left =
+    run ~left:0 1 ~stored:[] ~versions:(List.map (fun id -> id, 0) pool) ~held:[] ~received:[]
+  in
+  check bool "the run left rows out" true (left > 0)
 ;;
 
 let test_extra_outside_context_is_rejected_fail_closed () =
@@ -4114,6 +4454,14 @@ let () =
             "partial resumes in a row send one row each"
             `Quick
             test_partial_resumes_in_a_row_send_one_row_each
+        ; test_case "a resume sends only the facts the session lacks" `Quick
+            test_a_resume_sends_only_the_facts_the_session_lacks
+        ; test_case "memory goes out whole when the session holds no fact" `Quick
+            test_memory_goes_out_whole_when_the_session_holds_no_fact
+        ; test_case "a memory block sent as one text replaces the held facts" `Quick
+            test_a_memory_block_sent_as_one_text_replaces_the_held_facts
+        ; test_case "a resume names only listed facts the session received" `Quick
+            test_a_resume_names_only_listed_facts_the_session_received
         ] )
     ; ( "native posture admission (RFC-0390)"
       , [ test_case
@@ -4136,6 +4484,10 @@ let () =
             "native posture follows the profile and execution owner"
             `Quick
             test_native_surface_and_run_agree
+        ; test_case "a patch still holds after a profile change" `Quick
+            test_patch_survives_a_native_posture_change
+        ; test_case "direct MCP follows the active Keeper review policy" `Quick
+            test_approval_holds_declared_servers
         ; test_case "one declaration for native posture, sandbox and MCP" `Quick
             test_turn_uses_one_native_profile
         ; test_case
@@ -4342,6 +4694,14 @@ let () =
             "dead-turn rejects append to the checkpoint in call order"
             `Quick
             test_persist_appends_roundtrips_in_call_order
+        ; test_case
+            "dead-turn rejects follow a result whose call is in a closed turn"
+            `Quick
+            (test_persist_after_a_turn_that_ended_on_a_call ~answered:true)
+        ; test_case
+            "dead-turn rejects close a call that got no result"
+            `Quick
+            (test_persist_after_a_turn_that_ended_on_a_call ~answered:false)
         ; test_case
             "missing checkpoint skips persistence"
             `Quick

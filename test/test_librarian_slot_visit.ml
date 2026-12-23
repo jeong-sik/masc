@@ -17,6 +17,8 @@ module Client = Masc.Fusion_official_client
 module Codex = Runtime_codex_app_server
 module Info = Runtime_codex_app_server.Codex_error_info
 module Claude = Runtime_claude_code
+module Acp = Runtime_acp_client
+module Retry = Llm_provider.Retry
 module Visit = Masc.Librarian_slot_visit
 
 let folder = "test/fixtures/librarian_slot_outcome"
@@ -188,6 +190,31 @@ let claude_admission =
   below client "Claude_admission_failure" ~file:claude_file ~type_:"error" (fun e ->
     Client.Claude_admission_failure e)
 
+let acp =
+  below client "Acp_failure" ~file:"runtime_acp_client.mli" ~type_:"error" (fun e -> Client.Acp_failure e)
+
+(* The error of a turn the host ran: JSON-RPC's internal error. *)
+let acp_refused =
+  below acp "Rpc_error" ~case:"refusal = Some signal" ~file:"retry.mli" ~type_:"signal_refusal" (fun signal ->
+    Acp.Rpc_error { method_name = ""; code = -32603; message = ""; data = None; refusal = Some signal })
+
+let acp_turn_refused =
+  below acp "Host_turn_failed" ~case:"refusal = Some signal" ~file:"retry.mli" ~type_:"signal_refusal"
+    (fun signal -> Acp.Host_turn_failed { code = ""; message = ""; refusal = Some signal })
+
+(* The two ways Muse Code 1.5.1 refused a question for its size on 2026-12-23,
+   as its answer to [session/prompt] arrives: over its frame limit, typed in
+   [data], and over the model's window, told in the message alone. *)
+let muse_over_frame_limit =
+  Acp.rpc_error ~method_name:"session/prompt" ~code:(-32602)
+    ~message:"Invalid params: the prompt does not fit the host's 10485760-byte frame limit"
+    ~data:(Some (`Assoc [ "kind", `String "inputTooLarge"; "limitBytes", `Int 10485760 ]))
+
+let muse_over_window =
+  Acp.rpc_error ~method_name:"session/prompt" ~code:(-32603)
+    ~message:"model failed after 4 attempts: The conversation no longer fits the model's context window"
+    ~data:None
+
 let host_stop = Codex.Terminal_tool_boundary { tool_name = ""; outcome = Terminal_completed }
 
 let claude_overflow ~tool_effect_attempted ~response_emitted =
@@ -339,7 +366,7 @@ let samples =
   ; at codex "Spawn_refused" (Codex.Spawn_refused Process_eio.Empty_argv)
   ; at codex "Reasoning_effort_admission_failed"
       (Codex.Reasoning_effort_admission_failed { model = ""; detail = "" })
-  ; at codex "Pre_tool_hook_not_in_force" (Codex.Pre_tool_hook_not_in_force Codex.No_hook_listed)
+  ; at codex "Thread_not_isolated" Codex.Thread_not_isolated
   ; at codex "Turn_input_write_failed" (Codex.Turn_input_write_failed "")
   ; at codex "Protocol_error" (Codex.Protocol_error { stage = ""; detail = "" })
   ; at codex "Rpc_error" (Codex.Rpc_error { method_ = ""; code = None; message = ""; data = None })
@@ -416,6 +443,32 @@ let samples =
   ; at claude "Process_exited" (Claude.Process_exited { detail = ""; turn_admitted = false })
   ; at claude "Unhandled_exception" (Claude.Unhandled_exception "")
   ; at claude "Timeout" (Claude.Timeout (Runtime_timeout_payload.of_seconds 0.))
+  ; at acp "Invalid_config" (Acp.Invalid_config "")
+  ; at acp "Login_missing" Acp.Login_missing
+  ; at acp "Spawn_refused" (Acp.Spawn_refused Process_eio.Empty_argv)
+  ; at acp "Protocol_error" (Acp.Protocol_error { stage = ""; detail = "" })
+  ; at acp "Rpc_error" ~case:"refusal = None" muse_over_window
+  ; { (at acp_refused "Signal_context_overflow" ~case:"the host did not run the request"
+         (Retry.Signal_context_overflow { message = ""; limit = None })) with
+      visit = acp.make muse_over_frame_limit
+    }
+  ; at acp "Timeout" (Acp.Timeout (Runtime_timeout_payload.of_acp ~stage:"" ~timeout_s:0.))
+  ; at acp "Process_exited" (Acp.Process_exited { detail = ""; stderr_tail = ""; last_activity = None })
+  ; at acp "Host_turn_failed" ~case:"refusal = None"
+      (Acp.Host_turn_failed { code = ""; message = ""; refusal = None })
+  ; at acp "Client_closed" Acp.Client_closed
+  ; at acp "Message_over_client_limit" (Acp.Message_over_client_limit { message_bytes = 1; max_bytes = 0 })
+  ; at acp_refused "Signal_context_overflow" ~case:"a turn failed"
+      (Retry.Signal_context_overflow { message = ""; limit = None })
+  ; at acp_turn_refused "Signal_context_overflow" ~case:"a turn failed"
+      (Retry.Signal_context_overflow { message = ""; limit = None })
+  ; at acp_refused "Signal_request_body_too_large" (Retry.Signal_request_body_too_large { message = "" })
+  ; at acp_refused "Signal_hard_quota"
+      (Retry.Signal_hard_quota { message = ""; retry_after = None; resets_at = None })
+  ; at acp_refused "Signal_rate_limited" (Retry.Signal_rate_limited { message = ""; retry_after = None })
+  ; at acp_refused "Signal_auth_error" (Retry.Signal_auth_error { message = "" })
+  ; at acp_refused "Signal_authorization_error" (Retry.Signal_authorization_error { message = "" })
+  ; at acp_refused "Signal_provider_unavailable" (Retry.Signal_provider_unavailable { message = "" })
   ; plain "the ask's own fold" "a declared slot with no visit" (Visit.Unanswered Not_visited)
   ; plain "Exact_lane_walk.walk" "an HTTP slot passed as Held" (Visit.Unanswered (Http Held))
   ; plain "Exact_lane_walk.walk" "a CLI slot passed as Seats_full" (Visit.Unanswered (Cli Cli_seats_full))

@@ -1,5 +1,6 @@
 module Exact = Agent_core.Exact_output
 module Http = Agent_core.Llm_provider.Http_client
+module Retry = Agent_core.Llm_provider.Retry
 
 type input_refusal =
   | Request_body
@@ -112,8 +113,8 @@ let spawn_refusal refusal =
 
 let codex_error = function
   | Runtime_codex_app_server.Invalid_config _
-  (* The same client started the same way lists its hook the same way. *)
-  | Runtime_codex_app_server.Pre_tool_hook_not_in_force _
+  (* The same Codex answers the same thread/start the same way. *)
+  | Runtime_codex_app_server.Thread_not_isolated
   | Runtime_codex_app_server.Subscription_required _
   | Runtime_codex_app_server.Unsupported_server_request _ -> Configuration_refused
   | Runtime_codex_app_server.Context_window_exceeded _ -> Input_refused Context_overflow
@@ -171,6 +172,20 @@ let claude_error = function
   | Runtime_claude_code.Timeout _ -> Transient
   | Runtime_claude_code.Spawn_refused refusal -> spawn_refusal refusal
 
+(* What an ACP host typed about its refusal. [None]: it typed nothing. A size
+   and the credentials are named as Codex's are; a quota, a rate or the
+   provider's load may pass. *)
+let acp_refusal (refusal : Retry.signal_refusal option) =
+  match refusal with
+  | Some (Retry.Signal_context_overflow _) -> Input_refused Context_overflow
+  | Some (Retry.Signal_request_body_too_large _) -> Input_refused Request_body
+  | Some (Retry.Signal_auth_error _ | Retry.Signal_authorization_error _) -> Auth_refused
+  | Some
+      ( Retry.Signal_hard_quota _
+      | Retry.Signal_rate_limited _
+      | Retry.Signal_provider_unavailable _ )
+  | None -> Transient
+
 let cli_failure = function
   (* Not called before the time its provider stated. The same request may
      pass after it with nothing changed: the class the account's own rest
@@ -187,16 +202,18 @@ let cli_failure = function
      | Fusion_official_client.Codex_failure error -> codex_error error
      | Fusion_official_client.Claude_failure error
      | Fusion_official_client.Claude_admission_failure error -> claude_error error
-     | Fusion_official_client.Acp_failure (Runtime_acp_client.Invalid_config _) ->
+     | Fusion_official_client.Acp_failure
+         (Runtime_acp_client.Invalid_config _ | Runtime_acp_client.Login_missing) ->
        Configuration_refused
      | Fusion_official_client.Acp_failure (Runtime_acp_client.Spawn_refused refusal) ->
        spawn_refusal refusal
      | Fusion_official_client.Acp_failure (Runtime_acp_client.Message_over_client_limit _) ->
        Input_refused Request_body
      | Fusion_official_client.Acp_failure
+         ( Runtime_acp_client.Rpc_error { refusal; _ }
+         | Runtime_acp_client.Host_turn_failed { refusal; _ } ) -> acp_refusal refusal
+     | Fusion_official_client.Acp_failure
          ( Runtime_acp_client.Timeout _
          | Runtime_acp_client.Protocol_error _
-         | Runtime_acp_client.Rpc_error _
-         | Runtime_acp_client.Host_turn_failed _
          | Runtime_acp_client.Process_exited _
          | Runtime_acp_client.Client_closed ) -> Transient)

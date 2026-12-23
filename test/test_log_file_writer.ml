@@ -23,7 +23,9 @@ let bounded seconds what f =
           then
             if left <= 0.
             then (
-              Printf.eprintf "FAIL %s did not finish within %.0f s\n%!" what seconds;
+              (* A case can leave stderr unwritable. The run still ends. *)
+              (try Printf.eprintf "FAIL %s did not finish within %.0f s\n%!" what seconds with
+               | Sys_error _ -> ());
               Unix._exit 3)
             else (
               Unix.sleepf 0.05;
@@ -232,7 +234,24 @@ let test_synchronous_after_stop () =
   check (list string) "the record is in the file when emit returns" [ "after-stop" ] (file_messages dir)
 ;;
 
-let test_later_emit_reopens_after_write_failure ~queued ~large_message ~partial_tail () =
+(* Runs [fn] while stderr refuses every write, as a file on a full disk does:
+   descriptor 2 is a pipe without a reader. The caller ignores SIGPIPE. *)
+let with_unwritable_stderr fn =
+  flush stderr;
+  let kept = Unix.dup ~cloexec:true Unix.stderr in
+  let reader, writer = Unix.pipe ~cloexec:true () in
+  Unix.close reader;
+  Unix.dup2 writer Unix.stderr;
+  Unix.close writer;
+  Fun.protect fn ~finally:(fun () ->
+    Unix.dup2 kept Unix.stderr;
+    Unix.close kept)
+;;
+
+(* With [stderr_refuses], the notice about the failed append cannot be printed
+   either. The log call returns all the same. *)
+let test_later_emit_reopens_after_write_failure
+    ~queued ~large_message ~partial_tail ~stderr_refuses () =
   silence_console ();
   let previous_sigpipe = Sys.signal Sys.sigpipe Sys.Signal_ignore in
   let reader = ref None in
@@ -257,16 +276,17 @@ let test_later_emit_reopens_after_write_failure ~queued ~large_message ~partial_
       Unix.close pipe_reader;
       reader := None;
       if queued then Log.Ring.start_writer ();
-      (* A large message fails in [output_string]; a small one reaches the
-         channel buffer and fails in [flush]. Both must retire the sink. *)
-      emit (if large_message then String.make (1024 * 1024) 'x' else "flush-failure");
-      bounded 20.0 "the failed append closes its channel" (fun () ->
-        let rec await_close () =
-          let sink = Yojson.Safe.Util.member "file_sink" (Log.Ring.summary_json ()) in
-          if Yojson.Safe.Util.(member "enabled" sink |> to_bool)
-          then (Thread.yield (); await_close ())
-        in
-        await_close ());
+      (if stderr_refuses then with_unwritable_stderr else fun fn -> fn ()) (fun () ->
+        (* A large message fails in [output_string]; a small one reaches the
+           channel buffer and fails in [flush]. Both must retire the sink. *)
+        emit (if large_message then String.make (1024 * 1024) 'x' else "flush-failure");
+        bounded 20.0 "the failed append closes its channel" (fun () ->
+          let rec await_close () =
+            let sink = Yojson.Safe.Util.member "file_sink" (Log.Ring.summary_json ()) in
+            if Yojson.Safe.Util.(member "enabled" sink |> to_bool)
+            then (Thread.yield (); await_close ())
+          in
+          await_close ()));
       (* The filesystem is healthy again while the queued writer, if any,
          remains running. Only the later emit may cause it to reopen. *)
       Unix.unlink path;
@@ -425,17 +445,29 @@ let () =
             test_a_stalled_file_makes_producers_wait_and_drops_nothing
         ; test_case "synchronous after stop" `Quick test_synchronous_after_stop
         ; test_case "synchronous later emit reopens after write failure" `Quick
-            (test_later_emit_reopens_after_write_failure ~queued:false ~large_message:true ~partial_tail:false)
+            (test_later_emit_reopens_after_write_failure ~queued:false ~large_message:true
+               ~partial_tail:false ~stderr_refuses:false)
         ; test_case "queued later emit reopens after write failure" `Quick
-            (test_later_emit_reopens_after_write_failure ~queued:true ~large_message:true ~partial_tail:false)
+            (test_later_emit_reopens_after_write_failure ~queued:true ~large_message:true
+               ~partial_tail:false ~stderr_refuses:false)
         ; test_case "synchronous later emit reopens after flush failure" `Quick
-            (test_later_emit_reopens_after_write_failure ~queued:false ~large_message:false ~partial_tail:false)
+            (test_later_emit_reopens_after_write_failure ~queued:false ~large_message:false
+               ~partial_tail:false ~stderr_refuses:false)
         ; test_case "queued later emit reopens after flush failure" `Quick
-            (test_later_emit_reopens_after_write_failure ~queued:true ~large_message:false ~partial_tail:false)
+            (test_later_emit_reopens_after_write_failure ~queued:true ~large_message:false
+               ~partial_tail:false ~stderr_refuses:false)
         ; test_case "synchronous reopen preserves and seals a partial tail" `Quick
-            (test_later_emit_reopens_after_write_failure ~queued:false ~large_message:true ~partial_tail:true)
+            (test_later_emit_reopens_after_write_failure ~queued:false ~large_message:true
+               ~partial_tail:true ~stderr_refuses:false)
         ; test_case "queued reopen preserves and seals a partial tail" `Quick
-            (test_later_emit_reopens_after_write_failure ~queued:true ~large_message:true ~partial_tail:true)
+            (test_later_emit_reopens_after_write_failure ~queued:true ~large_message:true
+               ~partial_tail:true ~stderr_refuses:false)
+        ; test_case "synchronous emit returns when stderr refuses the notice too" `Quick
+            (test_later_emit_reopens_after_write_failure ~queued:false ~large_message:false
+               ~partial_tail:false ~stderr_refuses:true)
+        ; test_case "queued writer goes on when stderr refuses the notice too" `Quick
+            (test_later_emit_reopens_after_write_failure ~queued:true ~large_message:false
+               ~partial_tail:false ~stderr_refuses:true)
         ; test_case "synchronous readerless FIFO does not block the next open" `Quick
             (test_readerless_fifo_does_not_block_the_next_open ~queued:false)
         ; test_case "queued readerless FIFO does not block the next open" `Quick

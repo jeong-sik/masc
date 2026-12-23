@@ -110,10 +110,11 @@ fusion_official_client.mli	failure	Setup_failure	-	Silent Unavailable	the client
 fusion_official_client.mli	failure	Codex_failure	-	> runtime_codex_app_server.mli error	read the error
 fusion_official_client.mli	failure	Claude_failure	-	> runtime_claude_code.mli error	read the error
 fusion_official_client.mli	failure	Claude_admission_failure	-	> runtime_claude_code.mli error	the login-only preflight; same type
+fusion_official_client.mli	failure	Acp_failure	-	> runtime_acp_client.mli error	read the error
 runtime_codex_app_server.mli	error	Invalid_config	-	Silent Unavailable	setup
 runtime_codex_app_server.mli	error	Spawn_refused	-	Silent Unavailable	the process did not start
 runtime_codex_app_server.mli	error	Reasoning_effort_admission_failed	-	Silent Unavailable	the account refused the declared effort before any turn input
-runtime_codex_app_server.mli	error	Pre_tool_hook_not_in_force	-	Silent Unavailable	the client does not list its pre-tool hook as the one in force; no thread was started
+runtime_codex_app_server.mli	error	Thread_not_isolated	-	Silent Unavailable	the client did not start the thread with the caller's tools only; no turn was sent
 runtime_codex_app_server.mli	error	Turn_input_write_failed	-	Silent Lost	delivery of the turn input is not confirmed
 runtime_codex_app_server.mli	error	Protocol_error	-	Silent Lost	the client broke its protocol
 runtime_codex_app_server.mli	error	Rpc_error	-	Silent Lost	a code and a message; neither is read
@@ -128,7 +129,7 @@ runtime_codex_app_server.mli	error	Stopped_by_host	-	Silent Lost	masc stopped th
 runtime_codex_app_server.mli	error	Turn_interrupted	-	Silent Lost	interrupted
 runtime_codex_app_server.mli	error	Runtime_shutting_down	-	Silent Lost	masc is shutting down
 runtime_codex_app_server.mli	error	Process_exited	-	Silent Lost	the client died
-runtime_codex_app_server.mli	error	Timeout	-	Silent Lost	the client went silent
+runtime_codex_app_server.mli	error	Timeout	-	Silent Lost	masc's limit on one step of the client passed
 runtime_codex_app_server.mli	Codex_error_info.t	Session_budget_exceeded	-	Silent Unavailable	the session's budget is spent; not about this request
 runtime_codex_app_server.mli	Codex_error_info.t	Usage_limit_exceeded	-	Silent Busy	the account's usage limit
 runtime_codex_app_server.mli	Codex_error_info.t	Rate_limit_exceeded	-	Silent Busy	the account's rate
@@ -165,4 +166,24 @@ runtime_claude_code.mli	error	Stopped_by_host	-	Silent Lost	masc stopped the tur
 runtime_claude_code.mli	error	Quota_blocked	-	Silent Busy	the account's quota
 runtime_claude_code.mli	error	Process_exited	-	Silent Lost	the client died
 runtime_claude_code.mli	error	Unhandled_exception	-	Silent Lost	a host-side exception
-runtime_claude_code.mli	error	Timeout	-	Silent Lost	the client went silent
+runtime_claude_code.mli	error	Timeout	-	Silent Lost	masc's limit on one step of the client passed
+runtime_acp_client.mli	error	Invalid_config	-	Silent Unavailable	setup
+runtime_acp_client.mli	error	Login_missing	-	Silent Unavailable	nobody is logged in to the client; nothing was started
+runtime_acp_client.mli	error	Spawn_refused	-	Silent Unavailable	the process did not start
+runtime_acp_client.mli	error	Protocol_error	-	Silent Lost	the client broke its protocol
+runtime_acp_client.mli	error	Rpc_error	refusal = None	Silent Lost	a code and a message; neither is read
+runtime_acp_client.mli	error	Rpc_error	refusal = Some signal	> retry.mli signal_refusal	read the signal
+runtime_acp_client.mli	error	Timeout	-	Silent Lost	masc's limit on one step of the client passed
+runtime_acp_client.mli	error	Process_exited	-	Silent Lost	the client died
+runtime_acp_client.mli	error	Host_turn_failed	refusal = None	Silent Lost	a code and a message in the host's record; neither is read
+runtime_acp_client.mli	error	Host_turn_failed	refusal = Some signal	> retry.mli signal_refusal	read the signal
+runtime_acp_client.mli	error	Client_closed	-	Silent Lost	masc closed the client
+runtime_acp_client.mli	error	Message_over_client_limit	-	Refused (Sized Input_too_large)	masc measured the message and did not send it
+retry.mli	signal_refusal	Signal_context_overflow	the host did not run the request	Refused (Sized Input_too_large)	JSON-RPC's own refusal of the request, so nothing was generated
+retry.mli	signal_refusal	Signal_context_overflow	a turn failed	Refused (Sized Window_reached)	the error does not say whether the answer had begun
+retry.mli	signal_refusal	Signal_request_body_too_large	-	Refused (Sized Input_too_large)	HTTP 413
+retry.mli	signal_refusal	Signal_hard_quota	-	Silent Busy	the account's quota
+retry.mli	signal_refusal	Signal_rate_limited	-	Silent Busy	the account's rate
+retry.mli	signal_refusal	Signal_auth_error	-	Silent Unavailable	the same fact as Auth_failed
+retry.mli	signal_refusal	Signal_authorization_error	-	Silent Unavailable	the account may not do this
+retry.mli	signal_refusal	Signal_provider_unavailable	-	Silent Busy	the provider's load or a server error

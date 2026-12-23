@@ -2,9 +2,9 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** MASC의 응답 admission, 병렬 Tool 계획, owned-job 비동기 판정을 Rocq에서 추출한 실제 실행 결정기로 대체하고, dangling ToolUse와 무제한 동시 실행 가능성을 줄인다.
+**Goal:** MASC의 응답 admission, 병렬 Tool 계획, owned-job 비동기 판정을 Rocq에서 추출한 실제 실행 결정기로 대체하고, dangling ToolUse를 줄인다.
 
-**Architecture:** 순수 결정은 Rocq suite가 소유하고 기존 OCaml 모듈은 total adapter와 효과 실행을 담당한다. 응답은 `stage_collect`에서 좁히고, 병렬 실행은 추출 DAG와 `Eio.Fiber.List.map ?max_fibers`를 사용하며, owned-job은 기존 durable journal 위에서 추출 상태 판정만 사용한다.
+**Architecture:** 순수 결정은 Rocq suite가 소유하고 기존 OCaml 모듈은 total adapter와 효과 실행을 담당한다. 응답은 `stage_collect`에서 좁히고, 병렬 실행은 추출 DAG를 사용하며, owned-job은 기존 durable journal 위에서 추출 상태 판정만 사용한다.
 
 **Tech Stack:** Rocq/Coq 8.20.1, OCaml 5.5.2, Eio, Dune, Alcotest, 기존 `proofs/verify.sh` pinned Docker verifier.
 
@@ -17,7 +17,6 @@
 - `planned_index`, `batch_index`, `batch_size`, execution mode, journal wire schema와 raw trace 계약을 보존한다.
 - non-executable ToolUse에 fake ToolResult를 만들지 않는다.
 - `Resource_scoped.prepare`의 eager 의미와 Keeper Gate 권한 모델은 이번 스택에서 바꾸지 않는다.
-- 미선언 Tool은 legacy unbounded이며, 모든 Tool이 bounded라고 보고하지 않는다.
 - 로컬 full Dune build와 CI watch/poll은 하지 않는다. 짧은 대상 테스트와 pinned Rocq verifier만 실행한다.
 - 사용자가 `go pr`로 승인했으므로 Task별 commit과 `gh stack` PR 생성까지 수행한다. merge와 main 통합은 별도 승인 절차를 따른다.
 - 기준 브랜치는 `54c88c07b29`이며 작성 시 `origin/main`보다 11 commits behind다.
@@ -26,8 +25,6 @@
 
 - **기존 의도적 terminal ToolUse 보존 계약:** 새 계약에서는 raw trace와 no-effect recovery는 유지하되 canonical content와 다음 요청에는 ToolUse가 없어야 한다. Task 1 Step 1/6에서 기존 fixture를 migration하고 후속 직렬화를 검사한다.
 - **같은 container의 다른 exit code:** `Exited(id, 0) -> Exited(id, 1)`은 거부하고 exact self-transition만 허용해야 한다. Task 3 Step 1/4에서 고정한다.
-- **`max_concurrency=1`과 predecessor 대기:** 뒤 node가 앞 node를 가로질러 실행하거나 deadlock이 생기면 안 된다. Task 2 Step 1/7에서 최대 동시 effect와 완료 순서를 검사한다.
-- **미선언 Tool과 mixed limits:** 선언값은 최소 한계를 적용하되 전부 미선언이면 기존 호출 형태를 유지해야 한다. Task 2 Step 1/6에서 `None`, mixed, invalid 0/-1을 검사한다.
 - **Deferred readiness와 continuation의 차이:** ready가 success를 뜻하면 안 되며, false readiness는 receipt-wait를 resolve하지 않아야 한다. Task 3 Step 2/5에서 cross-suite 정리와 Read_result 테스트로 고정한다.
 
 ---
@@ -112,7 +109,7 @@ Expected: PASS for all Task 1 tests; raw response identity and terminal recovery
 
 Run `git diff --check` and inspect only Task 1 files. Confirm no parser-local divergent filter was introduced and no durable schema changed. Record the exact theorem count and commands actually run; do not commit.
 
-### Task 2: Extracted Batch Planner and Declared Concurrency Limits
+### Task 2: Extracted Batch Planner
 
 **Files:**
 - Create: `proofs/tool_batch/ToolBatchLaws.v`
@@ -126,26 +123,20 @@ Run `git diff --check` and inspect only Task 1 files. Confirm no parser-local di
 - Modify: `proofs/suites.tsv`
 - Modify: `packages/agent_core/lib/dune`
 - Modify: `packages/agent_core/lib/agent/agent_tool_batch_plan.ml`
-- Modify: `packages/agent_core/lib/base/tool.ml{,i}`
-- Modify: `packages/agent_core/lib/agent/agent_tools.ml:1537-1591`
 - Test: `packages/agent_core/test/test_resource_scoped_execution.ml`
 - Test: `packages/agent_core/test/test_tool_execution.ml`
 
 **Interfaces:**
 - Consumes: Task 1 `Tool_dispatch_laws.tool_execution_admitted`, existing `Tool_contract.execution_mode`, `Resource_scope.conflicts`, `completion`, `scheduled_tool_use`.
 - Produces:
-  - `masc.tool_batch_laws` with extracted plan types and `create`, `scoped_group`, `execution_batches`, `effective_limit`.
+  - `masc.tool_batch_laws` with extracted plan types and `create`, `scoped_group`, `execution_batches`.
   - Existing `Agent_tool_batch_plan.create` signature remains unchanged.
-  - `Tool.max_concurrency : Tool.t -> int option`; descriptor constructors accept optional `?max_concurrency:int` and reject non-positive values.
-  - `Agent_tools` applies `?max_fibers` without changing plan coordinates.
 
-- [ ] **Step 1: Write planner equivalence and bounded-execution tests**
+- [ ] **Step 1: Write planner equivalence tests**
 
 Pin the current planner on empty, serial, concurrent, scoped, terminal-single and terminal-mix inputs. Include disjoint nodes, ancestor/descendant conflicts and transitive conflicts; assert original values, predecessor indices and `[0;1;2;0]`-style offsets.
 
-Add concurrency fixtures where handlers increment an atomic active count and wait on promises. Assert `max_concurrency=1` completes a DAG without overlap/deadlock, `2` is never exceeded, mixed limits choose the minimum, all-`None` preserves unbounded behavior, and 0/-1 are rejected. Assert schedule coordinates and result order are unchanged.
-
-- [ ] **Step 2: Run the focused tests to establish the red limit case**
+- [ ] **Step 2: Run the focused tests on the current planner**
 
 Run:
 
@@ -154,17 +145,17 @@ dune exec packages/agent_core/test/test_resource_scoped_execution.exe
 dune exec packages/agent_core/test/test_tool_execution.exe
 ```
 
-Expected: current planner equivalence fixtures PASS; new `max_concurrency` API/limit tests FAIL because the API and bound are absent.
+Expected: current planner equivalence fixtures PASS.
 
 - [ ] **Step 3: Implement and prove the pure planner**
 
-Model the existing generic planner in `ToolBatchLaws.v`. Use `nat` for indices/offsets and `list (option nat)` for `effective_limit`; extraction follows the repository's checked `nat => int` pattern with `Nat.max`, `Nat.min`, `Nat.eqb`, `Nat.leb` and `List.length` mappings. Counts originate from OCaml lists and positive limits are validated before this boundary.
+Model the existing generic planner in `ToolBatchLaws.v`. Use `nat` for indices/offsets; extraction follows the repository's checked `nat => int` pattern with `Nat.max`, `Nat.eqb`, `Nat.leb` and `List.length` mappings. Counts originate from OCaml lists.
 
-Prove terminal admission, value-order preservation, predecessor decreasing indices/acyclicity, conflict-edge completeness, offset/batch-size correctness, and `effective_limit` selecting the least declared limit or `None`. Add `Composition.v` combining `ToolDispatchLaws.tool_execution_admitted` with `ToolBatchLaws.create`: non-executable responses produce no admitted execution plan; `StopToolUse` returns exactly the underlying planner result.
+Prove terminal admission, value-order preservation, predecessor decreasing indices/acyclicity, conflict-edge completeness and offset/batch-size correctness. Add `Composition.v` combining `ToolDispatchLaws.tool_execution_admitted` with `ToolBatchLaws.create`: non-executable responses produce no admitted execution plan; `StopToolUse` returns exactly the underlying planner result.
 
 - [ ] **Step 4: Register and verify the new suite**
 
-Create the zero-dependency `masc.tool_batch_laws` library and exhaustive extracted-law tests for the planner truth tables and limit selection. Add the suite to `proofs/suites.tsv` with the exact theorem count and `agent_core` dependency.
+Create the zero-dependency `masc.tool_batch_laws` library and exhaustive extracted-law tests for the planner truth tables. Add the suite to `proofs/suites.tsv` with the exact theorem count and `agent_core` dependency.
 
 Run:
 
@@ -186,27 +177,9 @@ Run the planner equivalence portion of `test_resource_scoped_execution` and `tes
 
 Expected: existing plan values, offsets and terminal outcomes are unchanged.
 
-- [ ] **Step 6: Add producer-owned limit metadata**
+- [ ] **Step 6: Review Task 2 evidence**
 
-Change `tool.mli` before `tool.ml`. Add optional `?max_concurrency:int` to ordinary descriptor constructors and `ordinary_descriptor_scoped_with_limit`, reject values `<= 0`, preserve the field through `map_handler` and `with_defaults`, and expose `Tool.max_concurrency`. Keep `ordinary_descriptor_scoped` as the compatibility wrapper with its original calling convention. Add direct constructor, compatibility and wrapper tests, including all-`None` and mixed-limit selection through extracted `effective_limit`.
-
-- [ ] **Step 7: Apply the limit in real Eio execution**
-
-Compute the minimum declared limit for each plain/scoped batch from the registered Tools and pass it as `Eio.Fiber.List.map ?max_fibers`. Keep root cohort, known-failure successor gate, observer settlement and schedule construction unchanged. Do not pass the limit to `hook_schedule_of_tool_use` or recompute `batch_size`.
-
-Run:
-
-```sh
-dune exec packages/agent_core/test/test_resource_scoped_execution.exe
-dune exec packages/agent_core/test/test_tool_execution.exe
-dune exec packages/agent_core/test/test_agent_race.exe
-```
-
-Expected: active handlers never exceed the declared limit; no deadlock; original result order, conflict order, observer completion and replay coordinates PASS.
-
-- [ ] **Step 8: Review Task 2 evidence**
-
-Run `git diff --check`, inspect the planner for duplicate logic and report which Tools still have `None`. Do not claim global boundedness or commit.
+Run `git diff --check`, and inspect the planner for duplicate logic. Do not commit.
 
 ### Task 3: Extracted Owned-job Decisions, Async Metadata and Receipt Composition
 
@@ -304,4 +277,4 @@ Expected: all executed checks PASS; every registered suite participates in compo
 
 - [ ] **Step 7: Whole-branch adversarial self-review and final report**
 
-Re-read the complete diff against the spec and Review Focus. Confirm extracted functions are called at each named production site, no old planner/state decision duplicate remains, no terminal exit-code relaxation exists, and legacy unbounded Tools are explicitly listed. Report changed files, exact theorem counts, executed/unexecuted checks and remaining external-effect assumptions. Do not commit or claim CI passed.
+Re-read the complete diff against the spec and Review Focus. Confirm extracted functions are called at each named production site, no old planner/state decision duplicate remains, and no terminal exit-code relaxation exists. Report changed files, exact theorem counts, executed/unexecuted checks and remaining external-effect assumptions. Do not commit or claim CI passed.

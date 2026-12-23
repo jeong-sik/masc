@@ -3,20 +3,9 @@ open Result.Syntax
 type id =
   | Candle_appraiser | Dos_machine_host | Msx_machine_host | Webhook | Camera | Operator_quiz
   | Signal_triggers
+[@@deriving enumerate]
 
-let all =
-  [Candle_appraiser; Dos_machine_host; Msx_machine_host; Webhook; Camera; Operator_quiz; Signal_triggers]
-
-let name = function
-  | Candle_appraiser -> "candle-appraiser"
-  | Dos_machine_host -> "dos-machine-host"
-  | Msx_machine_host -> "msx-machine-host"
-  | Webhook -> "webhook"
-  | Camera -> "camera"
-  | Operator_quiz -> "operator-quiz"
-  | Signal_triggers -> "signal-triggers"
-
-let of_name value = List.find_opt (fun id -> String.equal (name id) value) all
+let all = all_of_id
 
 type file = { path : string; contents : string }
 
@@ -27,65 +16,41 @@ let files_of file_list read =
   List.filter_map (fun path -> Option.map (fun contents -> { path; contents }) (read path)) file_list
   |> List.sort by_path
 
-let package_files = function
-  | Candle_appraiser -> files_of Embedded_candle_appraiser.file_list Embedded_candle_appraiser.read
-  | Dos_machine_host -> files_of Embedded_dos_machine_host.file_list Embedded_dos_machine_host.read
-  | Msx_machine_host -> files_of Embedded_msx_machine_host.file_list Embedded_msx_machine_host.read
-  | Webhook -> files_of Embedded_webhook.file_list Embedded_webhook.read
-  | Camera -> files_of Embedded_camera.file_list Embedded_camera.read
-  | Operator_quiz -> files_of Embedded_operator_quiz.file_list Embedded_operator_quiz.read
-  | Signal_triggers -> files_of Embedded_signal_triggers.file_list Embedded_signal_triggers.read
+(* The wire name and the selected embedded files belong together. The
+   separately delivered host workers use the host manifest in their source
+   tree. All other packages ship with the regular installation. *)
+type delivery = Standard | Host_package
+
+let embedded id =
+  let bundle name kind entries read = name, kind, files_of entries read in
+  match id with
+  | Candle_appraiser -> Embedded_candle_appraiser.(bundle "candle-appraiser" Standard file_list read)
+  | Dos_machine_host -> Embedded_dos_machine_host.(bundle "dos-machine-host" Host_package file_list read)
+  | Msx_machine_host -> Embedded_msx_machine_host.(bundle "msx-machine-host" Host_package file_list read)
+  | Webhook -> Embedded_webhook.(bundle "webhook" Standard file_list read)
+  | Camera -> Embedded_camera.(bundle "camera" Standard file_list read)
+  | Operator_quiz -> Embedded_operator_quiz.(bundle "operator-quiz" Standard file_list read)
+  | Signal_triggers -> Embedded_signal_triggers.(bundle "signal-triggers" Standard file_list read)
 
 let shared_files = files_of Embedded_exact_worker_shared.file_list Embedded_exact_worker_shared.read
 
 (* Length-prefixed, so no two different file lists encode alike. *)
 let digest files =
-  let buffer = Buffer.create 65536 in
-  List.iter (fun file ->
-      Buffer.add_string buffer file.path;
-      Buffer.add_char buffer '\000';
-      Buffer.add_string buffer (string_of_int (String.length file.contents));
-      Buffer.add_char buffer '\000';
-      Buffer.add_string buffer file.contents)
-    files;
-  Agent_core_sha256.(to_hex (digest_string (Buffer.contents buffer)))
-
-let candle_appraiser_package_digest = digest (package_files Candle_appraiser)
-let dos_machine_host_package_digest = digest (package_files Dos_machine_host)
-let msx_machine_host_package_digest = digest (package_files Msx_machine_host)
-let webhook_package_digest = digest (package_files Webhook)
-let camera_package_digest = digest (package_files Camera)
-let operator_quiz_package_digest = digest (package_files Operator_quiz)
-let signal_triggers_package_digest = digest (package_files Signal_triggers)
-
-let package_digest = function
-  | Candle_appraiser -> candle_appraiser_package_digest
-  | Dos_machine_host -> dos_machine_host_package_digest
-  | Msx_machine_host -> msx_machine_host_package_digest
-  | Webhook -> webhook_package_digest
-  | Camera -> camera_package_digest
-  | Operator_quiz -> operator_quiz_package_digest
-  | Signal_triggers -> signal_triggers_package_digest
+  let parts = List.concat_map (fun file ->
+    [file.path; "\000"; string_of_int (String.length file.contents); "\000"; file.contents]) files in
+  Agent_core_sha256.(to_hex (digest_string (String.concat "" parts)))
 
 (* How many hex digits of {!package_digest} a folder name keeps. *)
 let folder_digest_length = 12
 
-(* The DOS and MSX source folders also hold a container manifest, lane.toml,
-   that this server does not carry. *)
-let manifest_name = function
-  | Candle_appraiser | Webhook | Camera | Operator_quiz | Signal_triggers -> "lane.toml"
-  | Dos_machine_host | Msx_machine_host -> "lane.host.toml"
+let one_segment = Fs_compat_internal.Capability_leaf.is_valid
 
-let one_segment value =
-  value <> "" && value <> Filename.current_dir_name && value <> Filename.parent_dir_name
-  && not (String.contains value '/') && not (String.contains value '\000')
-
-let manifest id =
-  let manifest_name = manifest_name id in
-  match List.find_opt (fun file -> String.equal file.path manifest_name) (package_files id) with
-  | None -> Error (name id ^ " carries no " ^ manifest_name)
+let read_manifest ~name ~manifest_name files =
+  match List.find_opt (fun file -> String.equal file.path manifest_name) files with
+  | None -> Error (name ^ " carries no " ^ manifest_name)
   | Some manifest ->
     match Otoml.Parser.from_string_result manifest.contents with
+    | exception Otoml.Duplicate_key message -> Error message
     | Error message -> Error message
     | Ok (Otoml.TomlTable fields as document) -> Ok (document, fields)
     | Ok ( Otoml.TomlString _ | Otoml.TomlInteger _ | Otoml.TomlFloat _ | Otoml.TomlBoolean _
@@ -93,8 +58,8 @@ let manifest id =
          | Otoml.TomlLocalTime _ | Otoml.TomlArray _ | Otoml.TomlInlineTable _
          | Otoml.TomlTableArray _ ) -> Error (manifest_name ^ " requires a TOML table")
 
-let revision id =
-  let* _, fields = manifest id in
+let read_revision parsed =
+  let* _, fields = parsed in
   match List.assoc_opt "revision" fields with
   | Some (Otoml.TomlString revision) when one_segment revision -> Ok revision
   | Some (Otoml.TomlString revision) -> Error (Printf.sprintf "revision %S is not one path segment" revision)
@@ -104,151 +69,132 @@ let revision id =
                 | Otoml.TomlTable _ | Otoml.TomlInlineTable _ | Otoml.TomlTableArray _ ) ->
     Error "revision requires a string"
 
-let runs_on_host id =
-  let* document, _ = manifest id in
+let read_host_runtime parsed =
+  let* document, _ = parsed in
   let+ kind = Lane_addon_manifest.execution_kind document in
   match kind with
   | Lane_addon_manifest.Host_runtime -> true
   | Lane_addon_manifest.Container_runtime _ -> false
 
-(* Every install puts masc-addon-worker beside masc, from the same build
-   (add-on OCaml RFC #60623 §3), so a package it runs never meets an older
-   worker. The DOS and MSX workers are installed only on request. Candle
-   Appraiser runs in a container. *)
-let needs_host_packages = function
-  | Dos_machine_host | Msx_machine_host -> true
-  | Candle_appraiser | Webhook | Camera | Operator_quiz | Signal_triggers -> false
+let image_label = "masc.lane.carried.digest"
+
+let dockerfile_name = "Dockerfile"
+
+type image = { inputs : file list; image_digest : string }
+
+let image_of files =
+  match List.filter (fun file -> String.equal file.path dockerfile_name) files with
+  | [] -> None
+  | dockerfile ->
+    let inputs = List.sort by_path (dockerfile @ shared_files) in
+    Some { inputs; image_digest = digest inputs }
+
+type descriptor = {
+  name : string;
+  delivery : delivery;
+  files : file list;
+  digest : string;
+  manifest : string;
+  revision : (string, string) result;
+  host : (bool, string) result;
+  folder_name : (string, string) result;
+  image : image option;
+}
+
+(* These files are part of the executable. Keep parse errors local to the
+   package that owns them. Installed files are checked separately on use. *)
+let describe id =
+  let name, delivery, files = embedded id in
+  let manifest = match delivery with Standard -> "lane.toml" | Host_package -> "lane.host.toml" in
+  let parsed = read_manifest ~name ~manifest_name:manifest files in
+  let revision = read_revision parsed in
+  let digest = digest files in
+  let folder_name =
+    let+ revision = revision in
+    String.concat "-" [name; revision; String.sub digest 0 folder_digest_length] in
+  {name; delivery; files; digest; manifest; revision; folder_name;
+   host = read_host_runtime parsed; image = image_of files}
+
+let catalog = List.map (fun id -> id, describe id) all
+let descriptor id = List.assoc id catalog
+let name id = (descriptor id).name
+let of_name value = List.find_opt (fun id -> String.equal (name id) value) all
+let package_files id = (descriptor id).files
+let package_digest id = (descriptor id).digest
+let manifest_name id = (descriptor id).manifest
+let image id = (descriptor id).image
+let revision id = (descriptor id).revision
+let runs_on_host id = (descriptor id).host
+let needs_host_packages id = (descriptor id).delivery = Host_package
+
+let package_of_folder entry =
+  if not (one_segment entry) then None
+  else match String.rindex_opt entry '-' with
+  | Some dash when String.length entry - dash - 1 = folder_digest_length ->
+      let hex = String.sub entry (dash + 1) folder_digest_length in
+      if not (String.for_all (function '0' .. '9' | 'a' .. 'f' -> true | _ -> false) hex)
+      then None
+      else
+        let matches id =
+          let prefix = name id ^ "-" in
+          let start = String.length prefix in
+          dash > start && String.starts_with ~prefix entry
+          && one_segment (String.sub entry start (dash - start)) in
+        (match List.filter matches all with [id] -> Some id | [] | _ :: _ :: _ -> None)
+  | Some _ | None -> None
 
 let folder ~packages id =
-  let+ revision = revision id in
-  Filename.concat packages
-    (String.concat "-" [name id; revision; String.sub (package_digest id) 0 folder_digest_length])
+  let+ leaf = (descriptor id).folder_name in
+  Filename.concat packages leaf
 
 type installation_error =
   | Not_installed of { folder : string }
   | Differs of { folder : string; detail : string }
+  | Unverified of { folder : string; detail : string }
   | Carried_package_invalid of string
 
-type placed = Absent | Unusable of string | Files of file list
+module Files = Lane_addon_package_files
+
+type installation = {
+  manifest_path : string;
+  inputs : Files.t list;
+}
 
 let io_detail = function
   | Unix.Unix_error (error, call, arg) -> call ^ " " ^ arg ^ ": " ^ Unix.error_message error
   | Sys_error message -> message
   | exn -> raise exn
 
-(* Every regular file under [folder], relative to it, in path order. *)
-let read_placed_tracked folder =
-  let tracked = ref [] in
-  let rec walk relative files =
-    let path = if relative = "" then folder else Filename.concat folder relative in
-    let* stat = try Ok (Unix.lstat path) with Unix.Unix_error _ as exn -> Error (io_detail exn) in
-    tracked := (path, File_version_cache.Strict.version_of_stats stat) :: !tracked;
-    match stat.Unix.st_kind with
-    | Unix.S_REG ->
-      let+ contents =
-        try Ok (In_channel.with_open_bin path In_channel.input_all)
-        with (Sys_error _ | Unix.Unix_error _) as exn -> Error (io_detail exn) in
-      { path = relative; contents } :: files
-    | Unix.S_DIR ->
-      let* entries = try Ok (Sys.readdir path) with Sys_error _ as exn -> Error (io_detail exn) in
-      Array.sort String.compare entries;
-      Array.fold_left (fun files entry ->
-          let* files = files in
-          walk (if relative = "" then entry else Filename.concat relative entry) files)
-        (Ok files) entries
-    | Unix.S_LNK | Unix.S_CHR | Unix.S_BLK | Unix.S_FIFO | Unix.S_SOCK ->
-      Error ((if relative = "" then folder else relative) ^ " is not a regular file or directory")
-  in
-  match (Unix.lstat folder).Unix.st_kind with
-  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Absent, []
-  | exception (Unix.Unix_error _ as exn) -> Unusable (io_detail exn), []
-  | Unix.S_DIR ->
-    (match walk "" [] with
-     | Ok files -> Files (List.sort by_path files), List.rev !tracked
-     | Error detail -> Unusable detail, [])
-  | Unix.S_REG | Unix.S_LNK | Unix.S_CHR | Unix.S_BLK | Unix.S_FIFO | Unix.S_SOCK ->
-    Unusable (folder ^ " is not a directory"), []
+let inspect folder id =
+  let expected = List.map (fun file -> file.path, file.contents) (package_files id) in
+  match Files.verify_tree ~path:folder expected with
+  | Error (reason, inputs) ->
+      let error = match reason with
+        | Files.Missing -> Not_installed {folder}
+        | Files.Differs detail -> Differs {folder; detail}
+        | Files.Unreadable detail -> Unverified {folder; detail} in
+      Error (error, inputs)
+  | Ok inputs when Files.current inputs ->
+      Ok {manifest_path = Filename.concat folder (manifest_name id); inputs}
+  | Ok inputs -> Error (Unverified {folder; detail = "package changed while reading"}, inputs)
 
-let read_placed folder = fst (read_placed_tracked folder)
+let installations =
+  List.map (fun id -> id, Files.Cache.create ()) all
 
-type cached_installed = {
-  tracked : (string * File_version_cache.Strict.version) list;
-  manifest_path : string;
-}
-
-let installed_cache_max_entries = 16
-let installed_cache_mu = Stdlib.Mutex.create ()
-let installed_cache : (string * id, cached_installed) Hashtbl.t = Hashtbl.create 4
-let installed_cache_gen = Atomic.make 0
-
-let forget_installed_cache ~folder ~id =
-  Stdlib.Mutex.protect installed_cache_mu (fun () ->
-    Atomic.incr installed_cache_gen;
-    Hashtbl.remove installed_cache (folder, id))
-
-let tracked_entries_match tracked =
-  List.for_all
-    (fun (path, expected) ->
-       match File_version_cache.Strict.lstat_any path with
-       | Some current -> File_version_cache.Strict.same_version expected current
-       | None -> false)
-    tracked
-
-let rec first_difference carried placed =
-  match carried, placed with
-  | [], [] -> None
-  | file :: _, [] -> Some ("missing " ^ file.path)
-  | [], file :: _ -> Some ("unexpected " ^ file.path)
-  | carried_file :: carried_rest, placed_file :: placed_rest ->
-    let order = String.compare carried_file.path placed_file.path in
-    if order < 0 then Some ("missing " ^ carried_file.path)
-    else if order > 0 then Some ("unexpected " ^ placed_file.path)
-    else if not (String.equal carried_file.contents placed_file.contents)
-    then Some (carried_file.path ^ " has other bytes")
-    else first_difference carried_rest placed_rest
+let observe_installed ~packages id =
+  let cache = List.assoc id installations in
+  match Files.Cache.find cache packages () with
+  | Some (inputs, manifest_path) -> Ok {inputs; manifest_path}
+  | None ->
+      let* folder = folder ~packages id
+        |> Result.map_error (fun detail -> Carried_package_invalid detail, []) in
+      let+ verified = inspect folder id in
+      Files.Cache.remember cache packages ~inputs:verified.inputs verified.manifest_path;
+      verified
 
 let installed_manifest ~packages id =
-  match folder ~packages id with
-  | Error detail -> Error (Carried_package_invalid detail)
-  | Ok folder ->
-    let key = folder, id in
-    let cached =
-      Stdlib.Mutex.protect installed_cache_mu (fun () ->
-        Hashtbl.find_opt installed_cache key)
-    in
-    (match cached with
-     | Some entry when tracked_entries_match entry.tracked -> Ok entry.manifest_path
-     | Some _ | None ->
-       let gen_before = Atomic.get installed_cache_gen in
-       match read_placed_tracked folder with
-       | Absent, _ ->
-         Stdlib.Mutex.protect installed_cache_mu (fun () ->
-           Hashtbl.remove installed_cache key);
-         Error (Not_installed { folder })
-       | Unusable detail, _ ->
-         Stdlib.Mutex.protect installed_cache_mu (fun () ->
-           Hashtbl.remove installed_cache key);
-         Error (Differs { folder; detail })
-       | Files placed, tracked ->
-         match first_difference (package_files id) placed with
-         | None ->
-           let manifest_path = Filename.concat folder (manifest_name id) in
-           if Int.equal (Atomic.get installed_cache_gen) gen_before
-              && tracked <> []
-              && tracked_entries_match tracked
-           then
-             Stdlib.Mutex.protect installed_cache_mu (fun () ->
-               if Int.equal (Atomic.get installed_cache_gen) gen_before
-               then (
-                 if not (Hashtbl.mem installed_cache key)
-                    && Hashtbl.length installed_cache >= installed_cache_max_entries
-                 then Hashtbl.clear installed_cache;
-                 Hashtbl.replace installed_cache key { tracked; manifest_path }));
-           Ok manifest_path
-         | Some detail ->
-           Stdlib.Mutex.protect installed_cache_mu (fun () ->
-             Hashtbl.remove installed_cache key);
-           Error (Differs { folder; detail }))
+  let+ verified = observe_installed ~packages id |> Result.map_error fst in
+  verified.manifest_path
 
 (* A package that runs on the host is written only by an install that put its
    worker beside MASC (RFC server-carries-its-machine-addon-packages 3.4). *)
@@ -263,8 +209,21 @@ let installation_error_to_string id = function
       (name id) folder (setup_command id)
   | Differs { folder; detail } ->
     Printf.sprintf "%s is not the %s package this server carries: %s" folder (name id) detail
+  | Unverified {folder; detail} ->
+    Printf.sprintf "cannot confirm the installed %s package in %s: %s" (name id) folder detail
   | Carried_package_invalid detail ->
     Printf.sprintf "the %s package this server carries has no usable revision: %s" (name id) detail
+
+let observe_manifest ~packages id =
+  let* installed = observe_installed ~packages id
+    |> Result.map_error (fun (error, inputs) ->
+        let detail = installation_error_to_string id error in
+        let error = match error with
+          | Unverified _ -> Lane_addon_manifest.Io_failure detail
+          | Not_installed _ | Differs _ | Carried_package_invalid _ ->
+              Lane_addon_manifest.Invalid_manifest detail in
+        {Lane_addon_manifest.error; inputs}) in
+  Lane_addon_manifest.observe_with ~inputs:installed.inputs ~path:installed.manifest_path
 
 type folder_outcome = Written | Already_installed
 
@@ -323,43 +282,45 @@ let install ~packages id =
   match folder ~packages id with
   | Error detail -> Error (No_usable_revision detail)
   | Ok folder ->
-    forget_installed_cache ~folder ~id;
-    Fun.protect
-      ~finally:(fun () -> forget_installed_cache ~folder ~id)
-      (fun () ->
-        let manifest = Filename.concat folder (manifest_name id) in
-        let placed () = match read_placed folder with
-          | Absent -> Error (Folder_unwritable { folder; reason = "it does not exist after it was written" })
-          | Unusable detail -> Error (Folder_differs { folder; detail })
-          | Files files ->
-            (match first_difference (package_files id) files with
-             | None -> Ok (manifest, Already_installed)
-             | Some detail -> Error (Folder_differs { folder; detail })) in
-        match read_placed folder with
-        | Unusable _ | Files _ -> placed ()
-        | Absent ->
-          (* Written beside the folder and renamed into place: rename does not
-             replace a folder that holds files, so a folder written meanwhile
-             is compared instead. *)
-          let staged = Filename.concat packages
-              (Printf.sprintf ".%s.%s.staged" (Filename.basename folder) (Random_id.uuid_v7 ())) in
-          match
-            Fs_compat.mkdir_p packages;
-            Unix.mkdir staged folder_permissions;
+    let confirm outcome =
+      match inspect folder id |> Result.map_error fst with
+      | Error (Not_installed _) ->
+          Error (Folder_unwritable {folder; reason = "it does not exist after it was written"})
+      | Error (Differs {detail; _}) -> Error (Folder_differs {folder; detail})
+      | Error (Unverified {detail; _}) -> Error (Folder_unwritable {folder; reason = detail})
+      | Error (Carried_package_invalid detail) -> Error (No_usable_revision detail)
+      | Ok verified -> Ok (verified.manifest_path, outcome) in
+    match Unix.lstat folder with
+    | _ -> confirm Already_installed
+    | exception Unix.Unix_error (Unix.ENOENT, _, _) ->
+        (* Never replace an existing folder, even an empty one created by
+           another installer while we prepared the worker. *)
+        let staged = Filename.concat packages
+          (Printf.sprintf ".%s.%s.staged" (Filename.basename folder) (Random_id.uuid_v7 ())) in
+        let* () =
+          try Fs_compat.mkdir_p packages; Unix.mkdir staged folder_permissions; Ok ()
+          with (Unix.Unix_error _ | Sys_error _) as exn ->
+            Error (Folder_unwritable {folder; reason = io_detail exn}) in
+        let failed exn =
+          let reason = match leave_behind staged with
+            | None -> io_detail exn
+            | Some left -> io_detail exn ^ "; " ^ left in
+          Error (Folder_unwritable {folder; reason}) in
+        let* () =
+          try
             Unix.chmod staged folder_permissions;
             write_files staged (package_files id);
-            Unix.rename staged folder
-          with
-          | () -> Ok (manifest, Written)
-          | exception Unix.Unix_error ((Unix.EEXIST | Unix.ENOTEMPTY), "rename", _) ->
-            (match leave_behind staged with
-             | None -> placed ()
-             | Some reason -> Error (Folder_unwritable { folder; reason }))
-          | exception ((Unix.Unix_error _ | Sys_error _) as exn) ->
-            let reason = match leave_behind staged with
-              | None -> io_detail exn
-              | Some left -> io_detail exn ^ "; " ^ left in
-            Error (Folder_unwritable { folder; reason }))
+            Ok ()
+          with (Unix.Unix_error _ | Sys_error _) as exn -> failed exn in
+        (match Fs_compat.rename_noreplace staged folder with
+         | () -> confirm Written
+         | exception Unix.Unix_error ((Unix.EEXIST | Unix.ENOTEMPTY), _, _) ->
+             (match leave_behind staged with
+              | None -> confirm Already_installed
+              | Some reason -> Error (Folder_unwritable {folder; reason}))
+         | exception ((Unix.Unix_error _ | Sys_error _) as exn) -> failed exn)
+    | exception (Unix.Unix_error _ as exn) ->
+        Error (Folder_unwritable {folder; reason = io_detail exn})
 
 let install_error_to_string id = function
   | Folder_differs { folder; detail } ->
@@ -369,33 +330,3 @@ let install_error_to_string id = function
     Printf.sprintf "the %s package was not written to %s: %s" (name id) folder reason
   | No_usable_revision detail ->
     Printf.sprintf "the %s package this server carries has no usable revision: %s" (name id) detail
-
-let image_label = "masc.lane.carried.digest"
-
-let dockerfile_name = "Dockerfile"
-
-type image = { inputs : file list; image_digest : string }
-
-let image_of id =
-  match List.filter (fun file -> String.equal file.path dockerfile_name) (package_files id) with
-  | [] -> None
-  | dockerfile ->
-    let inputs = List.sort by_path (dockerfile @ shared_files) in
-    Some { inputs; image_digest = digest inputs }
-
-let candle_appraiser_image = image_of Candle_appraiser
-let dos_machine_host_image = image_of Dos_machine_host
-let msx_machine_host_image = image_of Msx_machine_host
-let webhook_image = image_of Webhook
-let camera_image = image_of Camera
-let operator_quiz_image = image_of Operator_quiz
-let signal_triggers_image = image_of Signal_triggers
-
-let image = function
-  | Candle_appraiser -> candle_appraiser_image
-  | Dos_machine_host -> dos_machine_host_image
-  | Msx_machine_host -> msx_machine_host_image
-  | Webhook -> webhook_image
-  | Camera -> camera_image
-  | Operator_quiz -> operator_quiz_image
-  | Signal_triggers -> signal_triggers_image

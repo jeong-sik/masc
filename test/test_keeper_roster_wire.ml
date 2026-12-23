@@ -40,22 +40,21 @@ let require_ok error = function Ok value -> value | Error value -> fail (error v
 let runtime_toml =
   {|
 [runtime]
-default = "test_provider.test_model"
+default = "main"
 
 [providers.test_provider]
 display-name = "Test Provider"
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:1"
+max-concurrent = 1
 
-[models.test_model]
-api-name = "test-model"
+[runtime.orders.main]
+steps = [{ service = "test_provider", model = "test_model" }]
+
+[runtime.services.test_provider.models.test_model]
 max-context = 8192
 tools-support = true
 streaming = true
-
-[test_provider.test_model]
-is-default = true
-max-concurrent = 1
 |}
 
 let ensure_runtime () =
@@ -277,7 +276,7 @@ let graphql_query =
       ... on KeeperCandleReady { status issuedMilli burnedMilli circulatingMilli }
     }
     candleDecay { issuedMilli burnedMilli halfLifeHours keepers { keeper since amountMilli } }
-    keepers {
+    members { observation {
       __typename
       ... on KeeperRosterReady {
         name runtimeClass group
@@ -289,7 +288,9 @@ let graphql_query =
         attention { state summary }
         runtimeLaneObservationJson
         runtimePathRest { status runtimeId releaseAt releaseBasis }
-        operatorDisposition operatorDispositionReason failingSince
+        operatorDisposition operatorDispositionReason
+        receiptDisposition { kind reason }
+        failingSince
         turnFailureStreak { count since }
         recentTurns { knownSince slots { startsAt ok rested failed scheduled reacted chat own unknown } }
         keepaliveRunning activationMode runtimeId createdAt updatedAt
@@ -331,7 +332,7 @@ let graphql_query =
         }
         candleBalanceMilli candleAccountRevision
       }
-    }
+    } }
   }
 }|}
 
@@ -409,6 +410,10 @@ let assoc_list key json =
   match Yojson.Safe.Util.member key json with
   | `List items -> items
   | other -> failf "%s is not a list: %s" key (Yojson.Safe.to_string other)
+
+(* What the GraphQL page observed of each listed Keeper. *)
+let observations page =
+  List.map (Yojson.Safe.Util.member "observation") (assoc_list "members" page)
 
 let row_named rows name =
   match List.filter (fun row -> Yojson.Safe.Util.(member "name" row) = `String name) rows with
@@ -496,18 +501,18 @@ let test_stored_name_differs () =
   let resp =
     Graphql_api.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
       ~authz_state ~observer_instance_id:instance ~allow_mutations:false
-      ~query:{|{ keepers(fresh: true) { count keepers { __typename
+      ~query:{|{ keepers(fresh: true) { count members { observation { __typename
         ... on KeeperRosterReady { name }
         ... on KeeperRosterDeclared { name }
         ... on KeeperRosterUnreadable {
-          name keepaliveRunning effectiveMetaError { message } persistedMeta { name } } } } }|}
+          name keepaliveRunning effectiveMetaError { message } persistedMeta { name } } } } } }|}
       ()
   in
   (match resp.status with
    | `OK -> ()
    | `Bad_request -> failf "graphql keepers answered 400: %s" resp.body);
   let page = Yojson.Safe.Util.(Yojson.Safe.from_string resp.body |> member "data" |> member "keepers") in
-  let members = assoc_list "keepers" page in
+  let members = observations page in
   check int "GraphQL count is the member count"
     (List.length members) Yojson.Safe.Util.(page |> member "count" |> to_int);
   check int "GraphQL has no member for the refused name" 0
@@ -538,8 +543,7 @@ let seeded_names = [ "alpha"; "beta"; "delta"; "gamma" ]
 let row_names rows =
   List.map (fun row -> Yojson.Safe.Util.(member "name" row |> to_string)) rows
 
-let check_listed surface page =
-  let rows = assoc_list "keepers" page in
+let check_listed surface ~rows page =
   check (list string) (surface ^ " lists the Keepers alone") seeded_names (row_names rows);
   check int (surface ^ " count") (List.length rows) Yojson.Safe.Util.(page |> member "count" |> to_int);
   check int (surface ^ " total") (List.length rows) Yojson.Safe.Util.(page |> member "total" |> to_int)
@@ -550,7 +554,8 @@ let test_not_a_keeper_file_has_no_row () =
   let admin = Masc_test_rbac_fixture.admin_headers fx in
   let reply = request ~router ~headers:admin "/api/v1/gate/keepers?detailed=true&fresh=true" in
   check int "REST status" 200 reply.status;
-  check_listed "REST" (Yojson.Safe.from_string reply.body);
+  let rest = Yojson.Safe.from_string reply.body in
+  check_listed "REST" ~rows:(assoc_list "keepers" rest) rest;
   let ctx : _ Keeper_tool_surface.context =
     { config
     ; agent_name = "roster-wire-test"
@@ -565,7 +570,8 @@ let test_not_a_keeper_file_has_no_row () =
   (match Keeper_tool_surface.dispatch ctx ~name:"masc_keeper_list"
            ~args:(`Assoc [ "detailed", `Bool true; "fresh", `Bool true ]) with
    | Some result when Tool_result.is_success result ->
-     check_listed "MCP" (Yojson.Safe.from_string (Tool_result.message result))
+     let listed = Yojson.Safe.from_string (Tool_result.message result) in
+     check_listed "MCP" ~rows:(assoc_list "keepers" listed) listed
    | Some result -> failf "masc_keeper_list failed: %s" (Tool_result.message result)
    | None -> fail "masc_keeper_list is not a Keeper tool");
   let authz_state =
@@ -576,17 +582,17 @@ let test_not_a_keeper_file_has_no_row () =
   let resp =
     Graphql_api.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
       ~authz_state ~observer_instance_id:instance ~allow_mutations:false
-      ~query:{|{ keepers(fresh: true) { count total keepers { __typename
+      ~query:{|{ keepers(fresh: true) { count total members { observation { __typename
         ... on KeeperRosterReady { name }
         ... on KeeperRosterDeclared { name }
-        ... on KeeperRosterUnreadable { name } } } }|}
+        ... on KeeperRosterUnreadable { name } } } } }|}
       ()
   in
   (match resp.status with
    | `OK -> ()
    | `Bad_request -> failf "graphql keepers answered 400: %s" resp.body);
-  check_listed "GraphQL"
-    Yojson.Safe.Util.(Yojson.Safe.from_string resp.body |> member "data" |> member "keepers")
+  let page = Yojson.Safe.Util.(Yojson.Safe.from_string resp.body |> member "data" |> member "keepers") in
+  check_listed "GraphQL" ~rows:(observations page) page
 
 (* --- Readings that are not finite numbers ------------------------------ *)
 
@@ -667,8 +673,8 @@ let test_non_finite_pulse () =
   let resp =
     Graphql_api.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
       ~authz_state ~observer_instance_id:instance ~allow_mutations:false
-      ~query:{|{ keepers(fresh: true) { keepers { __typename
-        ... on KeeperRosterReady { name recentTurns { knownSince } } } } }|}
+      ~query:{|{ keepers(fresh: true) { members { observation { __typename
+        ... on KeeperRosterReady { name recentTurns { knownSince } } } } } }|}
       ()
   in
   (match resp.status with
@@ -676,7 +682,7 @@ let test_non_finite_pulse () =
    | `Bad_request -> failf "graphql keepers answered 400: %s" resp.body);
   let members =
     Yojson.Safe.Util.(Yojson.Safe.from_string resp.body |> member "data" |> member "keepers")
-    |> assoc_list "keepers"
+    |> observations
   in
   check bool "GraphQL beta has no pulse" true
     (Yojson.Safe.Util.member "recentTurns" (row_named members "beta") = `Null)
@@ -882,6 +888,696 @@ let test_filled_ready_row_bytes () =
   check_golden ~base_path ~instance "graphql_keepers_filled" resp.body;
   check (list string) "every filled answer matches its golden bytes" [] (List.rev !mismatches)
 
+(* --- Keeper Node --------------------------------------------------------- *)
+
+(* [alpha] has a Uid. [zeta]'s stored metadata is a copy of [alpha]'s, so
+   [zeta] is unreadable and its stored Uid is [alpha]'s. The fixture also
+   has [gamma], declared only, and [delta], unreadable. *)
+let alpha_uid = "keeper-123e4567-e89b-42d3-a456-426614174000"
+
+let seed_node_cases ~base_path ~config =
+  let alpha = require_ok Fun.id
+    (Masc_test_deps.meta_of_json_fixture (`Assoc [ "name", `String "alpha" ])) in
+  let uid = require_ok Fun.id (Keeper_id.Uid.of_string alpha_uid) in
+  let alpha = { alpha with Keeper_meta_contract.keeper_id = Some uid } in
+  require_ok Fun.id (Keeper_meta_store.replace_snapshot config alpha);
+  seed_declaration ~base_path "zeta";
+  write_file (Keeper_types_profile.keeper_meta_path config "zeta")
+    (Yojson.Safe.to_string (Keeper_meta_json.meta_to_json alpha))
+
+(* A Candle policy and an empty ledger: every Keeper has a balance of 0 and
+   an account revision, so both candle fields of a row hold a value. *)
+let enable_candle ~base_path =
+  write_file (Config_dir_resolver.candle_toml_path_for_base_path ~base_path)
+    {|half_life = "off"
+[payout]
+weight_max = 10
+deduction_rate = 10
+deduction_floor = 200
+share_rounding = "largest_remainder"
+remainder_tie_break = "name_ascending"
+deduction_rounding = "down"
+[payout.grade_criteria]
+trivial = "Minor adjustment"
+small = "Bounded change"
+medium = "Connected feature"
+large = "Cross-feature work"
+epic = "System outcome"
+[payout.grades_milli]
+trivial = 1000
+small = 2000
+medium = 3000
+large = 4000
+epic = 5000
+|}
+
+let graphql_json ~config ~fx ~instance ~caller ?(reads_keeper = Some (Fun.const true))
+    ?keeper_turn_census ?variables_json query =
+  let authz_state =
+    match Authz_zone.read fx.Masc_test_rbac_fixture.zone with
+    | Ok snapshot -> (snapshot :> Authz_zone.snapshot).Authz_zone.state
+    | Error _ -> fail "Authz_zone.read failed"
+  in
+  let resp =
+    Graphql_api.handle_query ~config ~caller ~authz_state ~observer_instance_id:instance
+      ?reads_keeper ?keeper_turn_census ~allow_mutations:false ?variables_json ~query ()
+  in
+  match resp.status with
+  | `OK -> Yojson.Safe.from_string resp.body
+  | `Bad_request -> failf "graphql answered 400: %s" resp.body
+
+(* Every field of a type, read from the SDL the server serves, so a field
+   added to a roster row is compared without editing this test. A field that
+   takes arguments is left out; the roster rows have none. *)
+type sdl_type =
+  | Sdl_object of (string * string) list  (** field name, named type *)
+  | Sdl_union of string list
+
+let sdl_types =
+  lazy
+    (let types = Hashtbl.create 1024 in
+     let named_type text =
+       String.trim text
+       |> String.to_seq
+       |> Seq.filter (fun c -> not (List.mem c [ '!'; '['; ']' ]))
+       |> String.of_seq
+     in
+     let block_name line =
+       match String.split_on_char ' ' line with
+       | _keyword :: name :: _ -> name
+       | [] | [ _ ] -> failf "no type name in %S" line
+     in
+     let starts_with prefix line = String.starts_with ~prefix line in
+     let object_fields = ref None in
+     List.iter
+       (fun line ->
+          match !object_fields with
+          | Some (name, fields) when String.equal line "}" ->
+              Hashtbl.replace types name (Sdl_object (List.rev fields));
+              object_fields := None
+          | Some (name, fields) ->
+              (match String.index_opt line ':', String.index_opt line '(' with
+               | Some colon, None ->
+                   let field = String.trim (String.sub line 0 colon) in
+                   let typ =
+                     named_type (String.sub line (colon + 1) (String.length line - colon - 1))
+                   in
+                   object_fields := Some (name, (field, typ) :: fields)
+               | Some _, Some _ | None, (Some _ | None) -> ())
+          | None ->
+              if starts_with "type " line then object_fields := Some (block_name line, [])
+              else if starts_with "union " line then
+                match String.split_on_char '=' line with
+                | [ head; members ] ->
+                    Hashtbl.replace types (block_name head)
+                      (Sdl_union
+                         (String.split_on_char '|' members |> List.map String.trim))
+                | _ -> failf "unexpected union line %S" line)
+       (String.split_on_char '\n' (Graphql_api.sdl ()));
+     types)
+
+let rec every_field ~depth type_name =
+  if depth > 8 then failf "%s nests deeper than a roster row" type_name;
+  match Hashtbl.find_opt (Lazy.force sdl_types) type_name with
+  | None -> failf "%s is not an object or union of the served SDL" type_name
+  | Some (Sdl_object fields) ->
+      "{ "
+      ^ String.concat " "
+          (List.map
+             (fun (field, typ) ->
+                match Hashtbl.find_opt (Lazy.force sdl_types) typ with
+                | None -> field
+                | Some (Sdl_object _ | Sdl_union _) ->
+                    field ^ " " ^ every_field ~depth:(depth + 1) typ)
+             fields)
+      ^ " }"
+  | Some (Sdl_union members) ->
+      "{ __typename "
+      ^ String.concat " "
+          (List.map
+             (fun member -> "... on " ^ member ^ " " ^ every_field ~depth:(depth + 1) member)
+             members)
+      ^ " }"
+
+let keeper_selection = "id name keeperId observation " ^ every_field ~depth:0 "KeeperRosterRow"
+
+let node_query = "query Q($id: ID!) { node(id: $id) { ... on Keeper { " ^ keeper_selection ^ " } } }"
+
+let node_json ~config ~fx ~instance ~caller id =
+  graphql_json ~config ~fx ~instance ~caller
+    ~variables_json:(`Assoc [ "id", `String id ]) node_query
+
+let data_member key json = Yojson.Safe.Util.(json |> member "data" |> member key)
+
+let keeper_id_of name =
+  Graphql_node_ref.encode
+    (Graphql_node_ref.Keeper (require_ok Fun.id (Keeper_id.Keeper_name.of_string name)))
+
+(* Each Keeper in [members] has the observation of its own name; [node(id:)]
+   gives each with the same values, and the three observations stay three
+   union members. *)
+let test_keeper_node_reads_like_the_list () =
+  with_workspace
+    ~seed:(fun ~base_path ~config ->
+      seed_node_cases ~base_path ~config;
+      enable_candle ~base_path)
+  @@ fun ~env:_ ~sw:_ ~config ~fx ~instance ~router:_ ->
+  let caller = Masc_test_deps.operator_caller () in
+  let page =
+    data_member "keepers"
+      (graphql_json ~config ~fx ~instance ~caller
+         ("{ keepers(fresh: true) { count members { " ^ keeper_selection ^ " } } }"))
+  in
+  let members = assoc_list "members" page in
+  let open Yojson.Safe.Util in
+  let typename_of keeper = keeper |> member "observation" |> member "__typename" |> to_string in
+  check (list string) "the three observations are three members"
+    [ "KeeperRosterDeclared"; "KeeperRosterReady"; "KeeperRosterUnreadable" ]
+    (List.sort_uniq String.compare (List.map typename_of members));
+  List.iter (fun keeper ->
+    let name = keeper |> member "name" |> to_string in
+    let id = keeper |> member "id" |> to_string in
+    check string (name ^ " id") (keeper_id_of name) id;
+    check string (name ^ " node is the listed Keeper") (Yojson.Safe.to_string keeper)
+      (Yojson.Safe.to_string (data_member "node" (node_json ~config ~fx ~instance ~caller id))))
+    members;
+  let named name = row_named members name in
+  check string "alpha is ready" "KeeperRosterReady" (typename_of (named "alpha"));
+  check (option string) "a ready Keeper has its Uid" (Some alpha_uid)
+    (named "alpha" |> member "keeperId" |> to_string_option);
+  check string "zeta is unreadable" "KeeperRosterUnreadable" (typename_of (named "zeta"));
+  check (option string) "an unreadable Keeper has no Uid" None
+    (named "zeta" |> member "keeperId" |> to_string_option);
+  (* The comparison above holds for these two only when they have values. *)
+  let candle_of name field =
+    named name |> member "observation" |> member field |> to_string_option
+  in
+  check (option string) "a row has its candle balance" (Some "0")
+    (candle_of "alpha" "candleBalanceMilli");
+  check bool "a row has its candle account revision" true
+    (Option.is_some (candle_of "alpha" "candleAccountRevision"));
+  check string "gamma is declared" "KeeperRosterDeclared" (typename_of (named "gamma"));
+  check (option string) "a declared Keeper has no Uid" None
+    (named "gamma" |> member "keeperId" |> to_string_option);
+  let names rows = List.map (fun row -> row |> member "name" |> to_string) rows in
+  check (list string) "each Keeper has the observation of its own name"
+    (names members) (names (observations page));
+  check int "count is the member count" (page |> member "count" |> to_int) (List.length members);
+  let missing = node_json ~config ~fx ~instance ~caller (keeper_id_of "no-such-keeper") in
+  check bool "a missing Keeper is null" true (data_member "node" missing = `Null);
+  check bool "a missing Keeper has no error" true (member "errors" missing = `Null);
+  (* A Keeper name is at most 128 bytes, so a longer one names no Keeper: its
+     id decodes to nothing and [node] answers null without reading. *)
+  let id_of_field field = Base64.encode_string ("Keeper:" ^ field) in
+  check string "the id of a 128-byte name is the Keeper id"
+    (keeper_id_of (String.make 128 'a')) (id_of_field (String.make 128 'a'));
+  check bool "a 129-byte name decodes to no Node" true
+    (Option.is_none (Graphql_node_ref.decode (id_of_field (String.make 129 'a'))));
+  let too_long = node_json ~config ~fx ~instance ~caller (id_of_field (String.make 129 'a')) in
+  check bool "a 129-byte name is null" true (data_member "node" too_long = `Null);
+  check bool "a 129-byte name has no error" true (member "errors" too_long = `Null)
+
+(* --- Callers ------------------------------------------------------------- *)
+
+let pat_caller ~trusted ~(fx : Masc_test_rbac_fixture.t) pat =
+  let req : Auth_gate.request =
+    { credentials =
+        { authorization = [ "Bearer " ^ Authz_credential_token.Pat.to_string pat ]
+        ; internal_token = []
+        ; session_cookies = []
+        ; query_credential = false
+        }
+    ; method_ = Authz_browser_request.Safe
+    ; origin = Authz_browser_request.No_origin
+    ; csrf = None
+    }
+  in
+  match Auth_gate.decide trusted ~now_ms:(fx.now_ms ()) Route_access.Read_auth req with
+  | Ok (Auth_gate.Authenticated caller) -> caller
+  | Ok (Auth_gate.Anonymous | Auth_gate.Judged_by_route) | Error _ ->
+      fail "fixture PAT refused by Auth_gate"
+
+let session_caller ~trusted ~(fx : Masc_test_rbac_fixture.t) ~access cookie =
+  let req : Auth_gate.request =
+    { credentials =
+        { authorization = []
+        ; internal_token = []
+        ; session_cookies = [ Authz_browser_session.Cookie.to_value cookie ]
+        ; query_credential = false
+        }
+    ; method_ = Authz_browser_request.Safe
+    ; origin = Authz_browser_request.No_origin
+    ; csrf = None
+    }
+  in
+  match Auth_gate.decide trusted ~now_ms:(fx.now_ms ()) access req with
+  | Ok (Auth_gate.Authenticated caller) -> caller
+  | Ok (Auth_gate.Anonymous | Auth_gate.Judged_by_route) | Error _ ->
+      fail "fixture session refused by Auth_gate"
+
+let with_effects (caller : Auth_gate.authenticated) effects =
+  { caller with
+    Auth_gate.pat_binding =
+      Authz_types.Pat_binding.Pat
+        { Authz_types.Pat_scope.scope =
+            { Authz_types.Authorization_scope.runtimes = Authz_types.Runtime_scope.all
+            ; channels = Authz_types.Channel_scope.all
+            ; allowed_effects =
+                Authz_types.Effect_scope.only (Authz_types.Effect.Set.of_list effects)
+            }
+        ; expires_at = None
+        }
+  }
+
+let forbidden_messages json =
+  match Yojson.Safe.Util.member "errors" json with
+  | `List errors ->
+      List.filter_map (fun error ->
+        let open Yojson.Safe.Util in
+        match error |> member "extensions" |> member "code" with
+        | `String "FORBIDDEN" -> Some (error |> member "message" |> to_string)
+        | _ -> None)
+        errors
+  | _ -> []
+
+(* [node(id:)] lets in and refuses whom [Query.keepers] does: a PAT without
+   Use_tool and a session without CanBroadcast are refused by both with the
+   same message, and a PAT with Use_tool and an admin session read the
+   Keeper. *)
+let test_keeper_node_permission_is_the_roster_root () =
+  with_workspace @@ fun ~env:_ ~sw:_ ~config ~fx ~instance ~router:_ ->
+  let trusted =
+    match Authz_zone.read fx.zone with
+    | Ok snapshot -> snapshot
+    | Error _ -> fail "Authz_zone.read failed"
+  in
+  let worker_pat = pat_caller ~trusted ~fx fx.worker_pat in
+  let callers =
+    [ "Read_state PAT", with_effects worker_pat [ Authz_types.Effect.Read_state ], false
+    ; "Use_tool PAT", with_effects worker_pat [ Authz_types.Effect.Use_tool ], true
+    ; ( "session without CanBroadcast"
+      , session_caller ~trusted ~fx
+          ~access:(Route_access.Permission Masc_domain.CanPlayMachine) fx.player_session
+      , false )
+    ; ( "admin session"
+      , session_caller ~trusted ~fx
+          ~access:(Route_access.Permission Masc_domain.CanBroadcast) fx.admin_session
+      , true )
+    ]
+  in
+  let id = keeper_id_of "alpha" in
+  List.iter (fun (label, caller, allowed) ->
+    let root =
+      graphql_json ~config ~fx ~instance ~caller "{ keepers { members { id } } }" in
+    let node = node_json ~config ~fx ~instance ~caller id in
+    check bool (label ^ ": the root lets it in") allowed (forbidden_messages root = []);
+    check (list string) (label ^ ": node answers as the root does")
+      (forbidden_messages root) (forbidden_messages node);
+    let read_id =
+      match data_member "node" node with
+      | `Assoc fields -> List.assoc_opt "id" fields
+      | _ -> None
+    in
+    check bool (label ^ ": node reads alpha when allowed") allowed
+      (read_id = Some (`String id)))
+    callers
+
+(* --- Keeper.activeTurn ---------------------------------------------------- *)
+
+let waiting_error_selection = "{ source waitingOn what wakeProducer nextAction }"
+
+let turn_selection =
+  {|__typename
+    ... on KeeperTurnReady {
+      keeperName chatControlToken
+      turn { lane turnRef startedAtUnix interruptToken ownerKey previewObservedThrough }
+      waiting { keeperName state waitingCount stateHoldingCount sources { source count }
+        since dueAt waitingHeads { source waitingOn what wakeProducer since dueAt nextAction } }
+      waitingErrors |} ^ waiting_error_selection ^ {| }
+    ... on KeeperTurnUnavailable {
+      keeperName detail waiting { keeperName state waitingCount }
+      waitingErrors |} ^ waiting_error_selection ^ {| }
+    ... on KeeperTurnRefused { keeperName }|}
+
+let members_turn_query =
+  "{ keepers(fresh: true) { members { name activeTurn { " ^ turn_selection ^ " } } } }"
+
+let node_turn_query =
+  "query Q($id: ID!) { node(id: $id) { ... on Keeper { activeTurn { " ^ turn_selection ^ " } } } }"
+
+let counting_census calls config =
+  incr calls;
+  Server_keeper_waiting_inventory.keeper_turns_by_name config
+
+(* The server connects the pending-confirm reader when the operator tools
+   load; this suite does not load them, so the waiting census would report the
+   reader as unconnected and every waiting summary would be [null]. An empty
+   store gives each Keeper its summary, as test_graphql_keepers does. *)
+let with_pending_confirms result f =
+  let previous = Atomic.get Workspace_hooks.operator_pending_confirm_read_result_fn in
+  Atomic.set Workspace_hooks.operator_pending_confirm_read_result_fn (fun _ -> result);
+  Fun.protect
+    ~finally:(fun () ->
+      Atomic.set Workspace_hooks.operator_pending_confirm_read_result_fn previous)
+    f
+
+let with_no_pending_confirms f = with_pending_confirms (Ok []) f
+
+let install_owners ~sw config =
+  match Keeper_owner_registry.install_from_store ~sw ~operation_runner:None config with
+  | Ok (_ : int) -> ()
+  | Error error -> fail (Keeper_owner_registry.install_error_to_string error)
+
+let active_turns page =
+  List.map
+    (fun keeper ->
+       let open Yojson.Safe.Util in
+       (keeper |> member "name" |> to_string, keeper |> member "activeTurn"))
+    (assoc_list "members" (data_member "keepers" page))
+
+let error_messages json =
+  match Yojson.Safe.Util.member "errors" json with
+  | `List errors ->
+      List.map (fun error -> Yojson.Safe.Util.(error |> member "message" |> to_string)) errors
+  | _ -> []
+
+let typename_of_turn turn = Yojson.Safe.Util.(turn |> member "__typename" |> to_string)
+
+(* A readable Keeper's [activeTurn] is the entry [keeperTurns] gives it; a
+   declared Keeper, which the census does not name, is unavailable. One page
+   of several Keepers reads the census once, a page that does not select
+   [activeTurn] reads it never, and [node(id:)] answers what the page does. *)
+let test_active_turn_is_the_turns_entry () =
+  with_workspace ~seed:seed_node_cases @@ fun ~env:_ ~sw ~config ~fx ~instance ~router:_ ->
+  with_no_pending_confirms @@ fun () ->
+  let caller = Masc_test_deps.operator_caller () in
+  install_owners ~sw config;
+  let calls = ref 0 in
+  let keeper_turn_census = counting_census calls in
+  let page = graphql_json ~config ~fx ~instance ~caller ~keeper_turn_census members_turn_query in
+  check (list string) "no errors" [] (error_messages page);
+  let turns = active_turns page in
+  check bool "the page has several Keepers" true (List.length turns > 1);
+  check int "a page of Keepers reads the census once" 1 !calls;
+  let entries =
+    assoc_list "keepers"
+      (data_member "keeperTurns"
+         (graphql_json ~config ~fx ~instance ~caller
+            ("{ keeperTurns { keepers { " ^ turn_selection ^ " } } }")))
+  in
+  let entry_named name =
+    List.find_opt
+      (fun entry -> Yojson.Safe.Util.member "keeperName" entry = `String name)
+      entries
+  in
+  List.iter
+    (fun (name, turn) ->
+       match entry_named name with
+       | Some entry ->
+           check string (name ^ " activeTurn is its keeperTurns entry")
+             (Yojson.Safe.to_string entry) (Yojson.Safe.to_string turn)
+       | None ->
+           check string (name ^ " outside the census is unavailable")
+             "KeeperTurnUnavailable" (typename_of_turn turn);
+           check bool (name ^ " outside the census has no waiting summary") true
+             (Yojson.Safe.Util.member "waiting" turn = `Null);
+           check bool (name ^ " outside the census is no waiting error") true
+             (Yojson.Safe.Util.member "waitingErrors" turn = `List []))
+    turns;
+  let turn_of name = List.assoc name turns in
+  check string "alpha has an owner" "KeeperTurnReady" (typename_of_turn (turn_of "alpha"));
+  check bool "no turn in flight is a null turn" true
+    (Yojson.Safe.Util.member "turn" (turn_of "alpha") = `Null);
+  check string "alpha's waiting summary is read" "IDLE"
+    Yojson.Safe.Util.(turn_of "alpha" |> member "waiting" |> member "state" |> to_string);
+  check string "declared gamma is unavailable" "KeeperTurnUnavailable"
+    (typename_of_turn (turn_of "gamma"));
+  check bool "gamma is not in keeperTurns" true (Option.is_none (entry_named "gamma"));
+  calls := 0;
+  ignore
+    (graphql_json ~config ~fx ~instance ~caller ~keeper_turn_census
+       "{ keepers(fresh: true) { members { name } } }");
+  check int "a page without activeTurn reads no census" 0 !calls;
+  List.iter
+    (fun (name, turn) ->
+       calls := 0;
+       let node =
+         graphql_json ~config ~fx ~instance ~caller ~keeper_turn_census
+           ~variables_json:(`Assoc [ "id", `String (keeper_id_of name) ])
+           node_turn_query
+       in
+       check string (name ^ " node activeTurn is the page's")
+         (Yojson.Safe.to_string turn)
+         (Yojson.Safe.to_string (Yojson.Safe.Util.member "activeTurn" (data_member "node" node)));
+       check int (name ^ " node reads the census once") 1 !calls)
+    turns
+
+(* A Keeper [reads_keeper] refuses answers [KeeperTurnRefused] with its name
+   alone and no error, and its turn is not read. No judge, or a census that
+   cannot be read, is a field error on each [activeTurn], and the Keepers
+   are still listed. *)
+let test_active_turn_refusal_and_failures () =
+  with_workspace ~seed:seed_node_cases @@ fun ~env:_ ~sw ~config ~fx ~instance ~router:_ ->
+  let caller = Masc_test_deps.operator_caller () in
+  install_owners ~sw config;
+  let calls = ref 0 in
+  let keeper_turn_census = counting_census calls in
+  let refused name =
+    `Assoc [ "__typename", `String "KeeperTurnRefused"; "keeperName", `String name ]
+  in
+  let not_alpha name = not (String.equal name "alpha") in
+  let page =
+    graphql_json ~config ~fx ~instance ~caller ~reads_keeper:(Some not_alpha)
+      ~keeper_turn_census members_turn_query
+  in
+  check (list string) "a refusal is no error" [] (error_messages page);
+  let turns = active_turns page in
+  check string "refused alpha shows its name alone"
+    (Yojson.Safe.to_string (refused "alpha"))
+    (Yojson.Safe.to_string (List.assoc "alpha" turns));
+  List.iter
+    (fun (name, turn) ->
+       if not_alpha name then
+         check bool (name ^ " is read") true
+           (not (String.equal (typename_of_turn turn) "KeeperTurnRefused")))
+    turns;
+  let node =
+    graphql_json ~config ~fx ~instance ~caller ~reads_keeper:(Some not_alpha)
+      ~variables_json:(`Assoc [ "id", `String (keeper_id_of "alpha") ])
+      node_turn_query
+  in
+  check string "node refuses alpha the same way"
+    (Yojson.Safe.to_string (refused "alpha"))
+    (Yojson.Safe.to_string (Yojson.Safe.Util.member "activeTurn" (data_member "node" node)));
+  calls := 0;
+  let all_refused =
+    graphql_json ~config ~fx ~instance ~caller ~reads_keeper:(Some (Fun.const false))
+      ~keeper_turn_census members_turn_query
+  in
+  List.iter
+    (fun (name, turn) ->
+       check string (name ^ " refused") (Yojson.Safe.to_string (refused name))
+         (Yojson.Safe.to_string turn))
+    (active_turns all_refused);
+  check int "refused Keepers read no census" 0 !calls;
+  let check_field_errors label ~expected page =
+    let turns = active_turns page in
+    check bool (label ^ ": the Keepers are still listed") true (List.length turns > 1);
+    List.iter
+      (fun (name, turn) -> check bool (label ^ ": " ^ name ^ " is null") true (turn = `Null))
+      turns;
+    check (list string) (label ^ ": one error for each Keeper")
+      (List.map (fun _ -> expected) turns) (error_messages page)
+  in
+  check_field_errors "no judge" ~expected:"Keeper read policy is not configured"
+    (graphql_json ~config ~fx ~instance ~caller ~reads_keeper:None members_turn_query);
+  calls := 0;
+  let failing_census (_ : Workspace.config) = incr calls; Error "census offline" in
+  check_field_errors "unreadable census" ~expected:"keeper name census failed: census offline"
+    (graphql_json ~config ~fx ~instance ~caller ~keeper_turn_census:failing_census
+       members_turn_query);
+  check int "a failed census is read once" 1 !calls
+
+(* A waiting read that failed is not an empty wait: an owner in place
+   ([alpha]) and none ([gamma]) both answer no summary and the errors
+   [keeperTurns] gives for the fleet. The turn itself is still read. *)
+let test_active_turn_says_why_waiting_is_missing () =
+  with_workspace ~seed:seed_node_cases @@ fun ~env:_ ~sw ~config ~fx ~instance ~router:_ ->
+  with_pending_confirms (Error "confirm store offline") @@ fun () ->
+  let caller = Masc_test_deps.operator_caller () in
+  install_owners ~sw config;
+  let answer =
+    graphql_json ~config ~fx ~instance ~caller
+      ("{ keepers(fresh: true) { members { name activeTurn { " ^ turn_selection
+       ^ " } } } keeperTurns { waitingErrors " ^ waiting_error_selection ^ " } }")
+  in
+  check (list string) "no field error" [] (error_messages answer);
+  let open Yojson.Safe.Util in
+  let fleet_errors = data_member "keeperTurns" answer |> member "waitingErrors" in
+  check (list string) "the fleet names the store it could not read"
+    [ "operator_pending_confirm_store" ]
+    (fleet_errors |> to_list |> List.map (fun row -> row |> member "waitingOn" |> to_string));
+  let turns = active_turns answer in
+  List.iter
+    (fun (name, typename) ->
+       let turn = List.assoc name turns in
+       check string (name ^ " answers for its owner") typename (typename_of_turn turn);
+       check bool (name ^ " has no waiting summary") true (member "waiting" turn = `Null);
+       check string (name ^ " says why") (Yojson.Safe.to_string fleet_errors)
+         (Yojson.Safe.to_string (member "waitingErrors" turn)))
+    [ "alpha", "KeeperTurnReady"; "gamma", "KeeperTurnUnavailable" ]
+
+(* The judge of the [/graphql] route refuses a Keeper no authorization record
+   names, whoever asks. The fixture registers [alpha]; [gamma] is a
+   declaration file nobody registered, and answers for its missing owner once
+   it is. *)
+let test_active_turn_of_an_unregistered_keeper () =
+  with_workspace @@ fun ~env:_ ~sw ~config ~fx ~instance ~router:_ ->
+  install_owners ~sw config;
+  let turns_for_admin () =
+    let trusted =
+      match Authz_zone.read fx.zone with
+      | Ok snapshot -> snapshot
+      | Error _ -> fail "Authz_zone.read failed"
+    in
+    let caller =
+      session_caller ~trusted ~fx
+        ~access:(Route_access.Permission Masc_domain.CanBroadcast) fx.admin_session
+    in
+    let state = (trusted :> Authz_zone.snapshot).Authz_zone.state in
+    let reads_keeper keeper =
+      Server_auth_context.can_read_keeper_private ~state caller ~keeper in
+    let page =
+      graphql_json ~config ~fx ~instance ~caller ~reads_keeper:(Some reads_keeper)
+        members_turn_query
+    in
+    check (list string) "no field error" [] (error_messages page);
+    active_turns page
+  in
+  let turn_of name turns = typename_of_turn (List.assoc name turns) in
+  let before = turns_for_admin () in
+  check string "registered alpha" "KeeperTurnReady" (turn_of "alpha" before);
+  check string "unregistered gamma" "KeeperTurnRefused" (turn_of "gamma" before);
+  Masc_test_rbac_fixture.register_operator_keeper fx "gamma";
+  check string "registered gamma" "KeeperTurnUnavailable" (turn_of "gamma" (turns_for_admin ()))
+
+(* The roster page may come from the roster cache; its [activeTurn] is read
+   for the request. A Keeper declared after the first read is not on the
+   cached page, and an owner installed after it is. *)
+let test_active_turn_is_read_live () =
+  with_workspace ~seed:seed_node_cases @@ fun ~env:_ ~sw ~config ~fx ~instance ~router:_ ->
+  let caller = Masc_test_deps.operator_caller () in
+  let query = "{ keepers { members { name activeTurn { __typename } } } }" in
+  let before = active_turns (graphql_json ~config ~fx ~instance ~caller query) in
+  check string "before owners alpha is unavailable" "KeeperTurnUnavailable"
+    (typename_of_turn (List.assoc "alpha" before));
+  seed_declaration ~base_path:config.Workspace.base_path "eta";
+  install_owners ~sw config;
+  let after = active_turns (graphql_json ~config ~fx ~instance ~caller query) in
+  check (list string) "the second page is the cached one" (List.map fst before)
+    (List.map fst after);
+  check string "after owners alpha is ready" "KeeperTurnReady"
+    (typename_of_turn (List.assoc "alpha" after))
+
+(* [activeTurn] follows the owner, not the row. [delta]'s row is Unreadable,
+   yet its owner is installed and holds a turn, so it answers Ready with that
+   turn. [gamma] is declared and has no owner: Unavailable. [zeta]'s stored
+   metadata names [alpha]: zeta's owner is fenced, so zeta is Unavailable
+   under its own name, and alpha's owner, which holds a turn too, is never
+   read for it. The field's description says this rule. *)
+let test_active_turn_follows_the_owner () =
+  with_workspace ~seed:seed_node_cases @@ fun ~env:_ ~sw ~config ~fx ~instance ~router:_ ->
+  with_no_pending_confirms @@ fun () ->
+  let caller = Masc_test_deps.operator_caller () in
+  install_owners ~sw config;
+  let base_path = config.Workspace.base_path in
+  let release, allow_release = Eio.Promise.create () in
+  let hold_turn keeper_name =
+    let owner =
+      match Keeper_owner_registry.get ~base_path ~keeper_name with
+      | Ok owner -> owner
+      | Error error -> fail (Keeper_owner_registry.lookup_error_to_string error)
+    in
+    let entered, enter = Eio.Promise.create () in
+    Eio.Fiber.fork ~sw (fun () ->
+      match
+        Keeper_owner.run_maintenance_if_idle owner (fun () ->
+          Eio.Promise.resolve enter ();
+          Eio.Promise.await release)
+      with
+      | Ok (`Ran ()) -> ()
+      | Ok (`Busy _) -> fail (keeper_name ^ " owner was busy")
+      | Error error -> fail (Keeper_owner.error_to_string error));
+    Eio.Promise.await entered;
+    match Keeper_owner.turn_in_flight owner with
+    | Some turn ->
+        (Keeper_owner.chat_control_token owner,
+         Keeper_interrupt_token.to_string turn.interrupt_token)
+    | None -> fail (keeper_name ^ " holds no turn")
+  in
+  let delta_token, delta_turn = hold_turn "delta" in
+  let alpha_token, alpha_turn = hold_turn "alpha" in
+  Fun.protect ~finally:(fun () -> Eio.Promise.resolve allow_release ()) @@ fun () ->
+  let page =
+    graphql_json ~config ~fx ~instance ~caller
+      ("{ keepers(fresh: true) { members { name observation { __typename } activeTurn { "
+       ^ turn_selection ^ " } } } }")
+  in
+  check (list string) "no errors" [] (error_messages page);
+  let members = assoc_list "members" (data_member "keepers" page) in
+  let open Yojson.Safe.Util in
+  let member_named name = row_named members name in
+  let row_of name = member_named name |> member "observation" |> member "__typename" |> to_string in
+  let turn_of name = member_named name |> member "activeTurn" in
+  check string "delta's row is unreadable" "KeeperRosterUnreadable" (row_of "delta");
+  check string "delta's owner answers" "KeeperTurnReady" (typename_of_turn (turn_of "delta"));
+  check (option string) "with delta's chat control" (Some delta_token)
+    (turn_of "delta" |> member "chatControlToken" |> to_string_option);
+  check (option string) "and delta's turn" (Some delta_turn)
+    (turn_of "delta" |> member "turn" |> member "interruptToken" |> to_string_option);
+  check string "gamma is declared" "KeeperRosterDeclared" (row_of "gamma");
+  check string "gamma has no owner" "Keeper owner not found: gamma"
+    (turn_of "gamma" |> member "detail" |> to_string);
+  check string "zeta's row is unreadable" "KeeperRosterUnreadable" (row_of "zeta");
+  check string "zeta answers under its own name, without an owner"
+    (Yojson.Safe.to_string
+       (`Assoc
+         [ "keeperName", `String "zeta"
+         ; "detail", `String "Keeper owner unavailable: zeta"
+         ]))
+    (Yojson.Safe.to_string
+       (`Assoc
+         [ "keeperName", turn_of "zeta" |> member "keeperName"
+         ; "detail", turn_of "zeta" |> member "detail"
+         ]));
+  let zeta = Yojson.Safe.to_string (turn_of "zeta") in
+  List.iter
+    (fun (label, text) ->
+       check bool ("zeta does not carry alpha's " ^ label) false (mentions ~sub:text zeta))
+    [ "chat control", alpha_token; "turn", alpha_turn ];
+  check (option string) "alpha keeps its own turn" (Some alpha_turn)
+    (turn_of "alpha" |> member "turn" |> member "interruptToken" |> to_string_option);
+  List.iter
+    (fun name ->
+       let node =
+         graphql_json ~config ~fx ~instance ~caller
+           ~variables_json:(`Assoc [ "id", `String (keeper_id_of name) ])
+           node_turn_query
+       in
+       check string (name ^ " node answers as the page")
+         (Yojson.Safe.to_string (turn_of name))
+         (Yojson.Safe.to_string (data_member "node" node |> member "activeTurn")))
+    [ "delta"; "gamma"; "zeta" ];
+  let description =
+    graphql_json ~config ~fx ~instance ~caller
+      {|{ __type(name: "Keeper") { fields { name description } } }|}
+    |> data_member "__type" |> member "fields" |> to_list
+    |> List.find (fun field -> member "name" field = `String "activeTurn")
+    |> member "description" |> to_string
+  in
+  check bool "the description says the turn follows the owner" true
+    (mentions ~sub:"follows the Keeper's owner, not its roster row" description)
+
 let () =
   run "keeper_roster_wire"
     [ "wire", [ test_case "REST, MCP and GraphQL roster bytes" `Quick test_wire_bytes ]
@@ -898,4 +1594,22 @@ let () =
     ; "finite readings",
       [ test_case "a rest with an infinite release has no release time" `Quick
           test_infinite_release_time
-      ; test_case "a pulse known since NaN is absent everywhere" `Quick test_non_finite_pulse ] ]
+      ; test_case "a pulse known since NaN is absent everywhere" `Quick test_non_finite_pulse ]
+    ; "keeper node",
+      [ test_case "node gives every listed Keeper the list's values" `Quick
+          test_keeper_node_reads_like_the_list
+      ; test_case "node refuses and admits as keepers does" `Quick
+          test_keeper_node_permission_is_the_roster_root ]
+    ; "active turn",
+      [ test_case "activeTurn is the keeperTurns entry, read once per page" `Quick
+          test_active_turn_is_the_turns_entry
+      ; test_case "a refusal is a member, no judge or census is an error" `Quick
+          test_active_turn_refusal_and_failures
+      ; test_case "a failed waiting read says why on every turn" `Quick
+          test_active_turn_says_why_waiting_is_missing
+      ; test_case "the route's judge refuses a Keeper nobody registered" `Quick
+          test_active_turn_of_an_unregistered_keeper
+      ; test_case "activeTurn is read for the request, not the cached page" `Quick
+          test_active_turn_is_read_live
+      ; test_case "activeTurn follows the owner, not the row" `Quick
+          test_active_turn_follows_the_owner ] ]

@@ -205,7 +205,7 @@ let exact_lane_editable ~content config lane =
   in
   match exact_lane_decl config lane with
   | None -> Ok ()
-  | Some _ when has_header -> Ok ()
+  | Some decl when has_header || Runtime_schema.follows_default decl -> Ok ()
   | Some _ -> Error (Exact_lane_unaddressable lane)
 
 (* The slot's kind is not edit input: it comes from the runtime the id names

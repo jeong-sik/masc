@@ -167,34 +167,45 @@ let accept_empty_no_progress_error scope =
 let runtime_toml_with_lane =
   {|
 [runtime]
-default = "primary.test_model"
-
-[runtime.lanes.resilient]
-candidates = [ "primary.test_model", "fallback.test_model" ]
+default = "main"
 
 [providers.primary]
 display-name = "Primary Provider"
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:1"
+max-concurrent = 1
 
 [providers.fallback]
 display-name = "Fallback Provider"
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:2"
+max-concurrent = 1
 
-[models.test_model]
-api-name = "test-model"
+[runtime.orders.main]
+steps = [{ service = "primary", model = "test_model" }]
+
+[runtime.orders.resilient]
+steps = [
+  { service = "primary", model = "test_model" },
+  { service = "fallback", model = "test_model" },
+]
+
+[runtime.services.primary.models.test_model]
 max-context = 200000
 tools-support = true
 streaming = true
 
-[primary.test_model]
-is-default = true
-max-concurrent = 1
-
-[fallback.test_model]
-max-concurrent = 1
+[runtime.services.fallback.models.test_model]
+max-context = 200000
+tools-support = true
+streaming = true
 |}
+
+(* The step of an order that makes a runtime of these tests. *)
+let step_of_runtime_id runtime_id =
+  match String.split_on_char '.' runtime_id with
+  | [ account; model ] -> Printf.sprintf "{ service = %S, model = %S }" account model
+  | _ -> Alcotest.failf "%S is not an account and a model" runtime_id
 
 let runtime_toml_quota_lane_with_shared_credential
     ?(candidate_ids = ["shared_a.test_model"; "shared_b.test_model"; "other.test_model"])
@@ -202,10 +213,19 @@ let runtime_toml_quota_lane_with_shared_credential
   Printf.sprintf
     {|
 [runtime]
-default = "shared_a.test_model"
+default = "shared_a"
 
-[runtime.lanes.quota_lane]
-candidates = [ %s ]
+[runtime.orders.quota_lane]
+steps = [ %s ]
+
+[runtime.orders.shared_a]
+steps = [{ service = "shared_a", model = "test_model" }]
+
+[runtime.orders.shared_b]
+steps = [{ service = "shared_b", model = "test_model" }]
+
+[runtime.orders.other]
+steps = [{ service = "other", model = "test_model" }]
 
 [providers.shared_a]
 display-name = "Shared account A"
@@ -234,20 +254,22 @@ endpoint = "http://127.0.0.1:3"
 type = "env"
 key = "OTHER_QUOTA_TEST_KEY"
 
-[models.test_model]
-api-name = "test-model"
+[runtime.services.shared_a.models.test_model]
 max-context = 200000
 tools-support = true
 streaming = true
 
-[shared_a.test_model]
-is-default = true
+[runtime.services.shared_b.models.test_model]
+max-context = 200000
+tools-support = true
+streaming = true
 
-[shared_b.test_model]
-
-[other.test_model]
+[runtime.services.other.models.test_model]
+max-context = 200000
+tools-support = true
+streaming = true
 |}
-    (String.concat ", " (List.map (Printf.sprintf "%S") candidate_ids))
+    (String.concat ", " (List.map step_of_runtime_id candidate_ids))
     shared_credential
     shared_credential
 ;;
@@ -266,103 +288,98 @@ let runtime_toml_quota_lane_of candidate_ids =
 let runtime_toml_official_provider_named_like_registry =
   {|
 [runtime]
-default = "openai.official_model"
+default = "main"
 
 [providers.openai]
 protocol = "codex-app-server"
 command = "/definitely/missing/masc-codex-app-server"
 
-[models.official_model]
-api-name = "gpt-fixture"
-max-context = 400000
+[runtime.orders.main]
+steps = [{ service = "codex", model = "official_model" }]
 
-[openai.official_model]
+[runtime.services.codex.models.official_model]
+max-context = 400000
 |}
 
 let runtime_toml_checkpoint_lane =
   {|
 [runtime]
-default = "codex.codex"
-
-[runtime.lanes.checkpoint_lane]
-candidates = [ "codex.codex", "primary.test_model" ]
+default = "main"
 
 [providers.codex]
 protocol = "codex-app-server"
 command = "/definitely/missing/masc-codex-app-server"
 
-[models.codex]
-api-name = "gpt-fixture"
-max-context = 400000
-
-[codex.codex]
-
 [providers.primary]
 display-name = "Primary Provider"
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:1"
+max-concurrent = 1
 
-[models.test_model]
-api-name = "test-model"
+[runtime.orders.main]
+steps = [{ service = "codex", model = "codex" }]
+
+[runtime.orders.checkpoint_lane]
+steps = [
+  { service = "codex", model = "codex" },
+  { service = "primary", model = "test_model" },
+]
+
+[runtime.services.codex.models.codex]
+max-context = 400000
+
+[runtime.services.primary.models.test_model]
 max-context = 200000
 tools-support = true
 streaming = true
-
-[primary.test_model]
-is-default = true
-max-concurrent = 1
 |}
 
 let runtime_toml_thinking_lane =
   {|
 [runtime]
-default = "thinking.reasoning_big"
-
-[runtime.lanes.mixed]
-candidates = [ "thinking.reasoning_big", "plain.non_reasoning" ]
+default = "main"
 
 [providers.thinking]
 display-name = "Thinking Provider"
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:1"
+max-concurrent = 1
 
 [providers.plain]
 display-name = "Plain Provider"
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:2"
+max-concurrent = 1
 
-[models.reasoning_big]
-api-name = "reasoning-big-out"
+[runtime.orders.main]
+steps = [{ service = "thinking", model = "reasoning_big", thinking = true, preserve-thinking = true, temperature = 1.0 }]
+
+[runtime.orders.mixed]
+steps = [
+  { service = "thinking", model = "reasoning_big", thinking = true, preserve-thinking = true, temperature = 1.0 },
+  { service = "plain", model = "non_reasoning", thinking = false, preserve-thinking = false },
+]
+
+[runtime.services.thinking.models.reasoning_big]
 max-context = 1000000
-temperature = 1.0
 tools-support = true
 thinking-support = true
-preserve-thinking = true
 streaming = true
 
-[models.reasoning_big.capabilities]
+[runtime.services.thinking.models.reasoning_big.capabilities]
 thinking-control-format = "reasoning-enabled"
 
-[models.non_reasoning]
-api-name = "non-reasoning"
+[runtime.services.plain.models.non_reasoning]
 max-context = 200000
 tools-support = true
 thinking-support = false
-preserve-thinking = false
 streaming = true
-
-[thinking.reasoning_big]
-is-default = true
-max-concurrent = 1
-
-[plain.non_reasoning]
-max-concurrent = 1
 |}
 
 let runtime_thinking_lane_model_catalog =
   {|
 [[models]]
-model_id = "reasoning-big-out"
+model_id = "reasoning_big"
 provider_name = "thinking"
 base = "openai_chat"
 max_context_tokens = 1000000
@@ -374,53 +391,58 @@ supports_reasoning = true
 let runtime_toml_media_lane_with_global_outside =
   {|
 [runtime]
-default = "primary.text_model"
+default = "main"
 
 [runtime.media]
-vision_reader = "outsidevision.vision_model"
-
-[runtime.lanes.resilient]
-candidates = [ "primary.text_model", "lanevision.vision_model" ]
+vision_reader = { service = "outsidevision", model = "vision_model" }
 
 [providers.primary]
 display-name = "Primary Provider"
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:1"
+max-concurrent = 1
 
 [providers.lanevision]
 display-name = "Lane Vision Provider"
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:2"
+max-concurrent = 1
 
 [providers.outsidevision]
 display-name = "Outside Vision Provider"
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:3"
+max-concurrent = 1
 
-[models.text_model]
-api-name = "text-model"
+[runtime.orders.main]
+steps = [{ service = "primary", model = "text_model" }]
+
+[runtime.orders.resilient]
+steps = [
+  { service = "primary", model = "text_model" },
+  { service = "lanevision", model = "vision_model" },
+]
+
+[runtime.services.primary.models.text_model]
 max-context = 200000
 tools-support = true
 streaming = true
 
-[models.vision_model]
-api-name = "vision-model"
+[runtime.services.lanevision.models.vision_model]
 max-context = 200000
 tools-support = true
 streaming = true
 
-[models.vision_model.capabilities]
+[runtime.services.lanevision.models.vision_model.capabilities]
 supports-image-input = true
 
-[primary.text_model]
-is-default = true
-max-concurrent = 1
+[runtime.services.outsidevision.models.vision_model]
+max-context = 200000
+tools-support = true
+streaming = true
 
-[lanevision.vision_model]
-max-concurrent = 1
-
-[outsidevision.vision_model]
-max-concurrent = 1
+[runtime.services.outsidevision.models.vision_model.capabilities]
+supports-image-input = true
 |}
 
 (* A lane that holds two image-capable candidates, with the vision runtimes
@@ -428,61 +450,73 @@ max-concurrent = 1
 let runtime_toml_media_lane_with_two_vision_candidates =
   {|
 [runtime]
-default = "primary.text_model"
+default = "main"
 
 [runtime.media]
-vision_reader = "outsidevision.vision_model"
-
-[runtime.lanes.resilient]
-candidates = [ "primary.text_model", "lanevision.vision_model", "backupvision.vision_model" ]
+vision_reader = { service = "outsidevision", model = "vision_model" }
 
 [providers.primary]
 display-name = "Primary Provider"
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:1"
+max-concurrent = 1
 
 [providers.lanevision]
 display-name = "Lane Vision Provider"
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:2"
+max-concurrent = 1
 
 [providers.backupvision]
 display-name = "Backup Vision Provider"
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:4"
+max-concurrent = 1
 
 [providers.outsidevision]
 display-name = "Outside Vision Provider"
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:3"
+max-concurrent = 1
 
-[models.text_model]
-api-name = "text-model"
+[runtime.orders.main]
+steps = [{ service = "primary", model = "text_model" }]
+
+[runtime.orders.resilient]
+steps = [
+  { service = "primary", model = "text_model" },
+  { service = "lanevision", model = "vision_model" },
+  { service = "backupvision", model = "vision_model" },
+]
+
+[runtime.services.primary.models.text_model]
 max-context = 200000
 tools-support = true
 streaming = true
 
-[models.vision_model]
-api-name = "vision-model"
+[runtime.services.lanevision.models.vision_model]
 max-context = 200000
 tools-support = true
 streaming = true
 
-[models.vision_model.capabilities]
+[runtime.services.lanevision.models.vision_model.capabilities]
 supports-image-input = true
 
-[primary.text_model]
-is-default = true
-max-concurrent = 1
+[runtime.services.backupvision.models.vision_model]
+max-context = 200000
+tools-support = true
+streaming = true
 
-[lanevision.vision_model]
-max-concurrent = 1
+[runtime.services.backupvision.models.vision_model.capabilities]
+supports-image-input = true
 
-[backupvision.vision_model]
-max-concurrent = 1
+[runtime.services.outsidevision.models.vision_model]
+max-context = 200000
+tools-support = true
+streaming = true
 
-[outsidevision.vision_model]
-max-concurrent = 1
+[runtime.services.outsidevision.models.vision_model.capabilities]
+supports-image-input = true
 |}
 
 let runtime_toml_unknown_lane_candidate =
@@ -512,33 +546,35 @@ max-concurrent = 1
 let runtime_toml_lane_shadows_runtime =
   {|
 [runtime]
-default = "primary.test_model"
+default = "main"
 
-[runtime.lanes."primary.test_model"]
-candidates = [ "fallback.test_model" ]
+[runtime.orders.main]
+steps = [{ service = "primary", model = "test_model" }]
+
+[runtime.orders."primary.test_model"]
+steps = [{ service = "fallback", model = "test_model" }]
 
 [providers.primary]
 display-name = "Primary Provider"
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:1"
+max-concurrent = 1
 
 [providers.fallback]
 display-name = "Fallback Provider"
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:2"
+max-concurrent = 1
 
-[models.test_model]
-api-name = "test-model"
+[runtime.services.primary.models.test_model]
 max-context = 200000
 tools-support = true
 streaming = true
 
-[primary.test_model]
-is-default = true
-max-concurrent = 1
-
-[fallback.test_model]
-max-concurrent = 1
+[runtime.services.fallback.models.test_model]
+max-context = 200000
+tools-support = true
+streaming = true
 |}
 
 let with_runtime_config toml f =
@@ -587,7 +623,7 @@ let test_one_question_changes_the_first_request_basis () =
   with_runtime_config toml (fun () ->
     let choice =
       Masc.Keeper_model_choice.available ~keeper_name:"failover-test"
-      |> List.find (fun c -> String.equal (Masc.Keeper_model_choice.label c) "vision-model")
+      |> List.find (fun c -> String.equal (Masc.Keeper_model_choice.label c) "vision_model")
     in
     let first model_choice =
       Driver.first_request_head ~now:(Unix.gettimeofday ()) ~walk:(Driver.Fresh_walk_by test_recorder)
@@ -603,15 +639,10 @@ let test_one_question_changes_the_first_request_basis () =
 
 let test_lanes_accessor_returns_declared_lanes () =
   with_runtime_config runtime_toml_with_lane (fun () ->
-    let lanes = Runtime.lanes () in
-    Alcotest.(check int) "one lane declared" 1 (List.length lanes);
-    match lanes with
-    | [ lane ] ->
-      Alcotest.(check string)
-        "lane id via lanes ()"
-        "resilient"
-        (Runtime_lane.id lane)
-    | _ -> Alcotest.fail "expected exactly one lane")
+    Alcotest.(check (list string))
+      "every order, as declared"
+      [ "main"; "resilient" ]
+      (List.map Runtime_lane.id (Runtime.lanes ())))
 
 (* [runtime].spare: an operator Keeper's turn walks the spare lane's candidates
    after its own (RFC a-stuck-keeper-spills-to-a-spare-lane-and-the-operator-is-told,
@@ -621,14 +652,8 @@ let test_lanes_accessor_returns_declared_lanes () =
 let spare_lane_toml ~spare =
   {|
 [runtime]
-default = "own_a.wide_model"
+default = "own_a"
 |} ^ spare ^ {|
-
-[runtime.lanes.mine]
-candidates = [ "own_a.wide_model", "own_b.wide_model" ]
-
-[runtime.lanes.reserve]
-candidates = [ "own_b.wide_model", "spare_c.wide_model", "spare_d.narrow_model" ]
 
 [providers.own_a]
 display-name = "Own A"
@@ -650,26 +675,44 @@ display-name = "Spare D"
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:4"
 
-[models.wide_model]
-api-name = "wide-model"
+[runtime.orders.own_a]
+steps = [{ service = "own_a", model = "wide_model" }]
+
+[runtime.orders.own_b]
+steps = [{ service = "own_b", model = "wide_model" }]
+
+[runtime.orders.mine]
+steps = [
+  { service = "own_a", model = "wide_model" },
+  { service = "own_b", model = "wide_model" },
+]
+
+[runtime.orders.reserve]
+steps = [
+  { service = "own_b", model = "wide_model" },
+  { service = "spare_c", model = "wide_model" },
+  { service = "spare_d", model = "narrow_model" },
+]
+
+[runtime.services.own_a.models.wide_model]
 max-context = 200000
 tools-support = true
 streaming = true
 
-[models.narrow_model]
-api-name = "narrow-model"
-max-context = 100000
+[runtime.services.own_b.models.wide_model]
+max-context = 200000
 tools-support = true
 streaming = true
 
-[own_a.wide_model]
-is-default = true
+[runtime.services.spare_c.models.wide_model]
+max-context = 200000
+tools-support = true
+streaming = true
 
-[own_b.wide_model]
-
-[spare_c.wide_model]
-
-[spare_d.narrow_model]
+[runtime.services.spare_d.models.narrow_model]
+max-context = 100000
+tools-support = true
+streaming = true
 |}
 
 let runtime_toml_spare_lane = spare_lane_toml ~spare:{|spare = "reserve"|}
@@ -779,23 +822,20 @@ let test_only_an_operator_turn_spills () =
           ; stored_scope = Authz_types.Authorization_scope.all
           ; pat = Authz_types.Pat_binding.Not_pat
           }));
-  Alcotest.(check string) "a guest walk a person's Keeper hosts" "own_assignment_only"
+  Alcotest.(check string) "a guest's turn of a person's Keeper" "own_assignment_only"
     (spill_name
-       (Driver.Guest_walk
-          (Driver.Person_host { owner; keeper_id; engine_name = "person-keeper" })));
-  Alcotest.(check string) "a guest walk the operator Keeper hosts" "own_assignment_only"
-    (spill_name (Driver.Guest_walk (Driver.Operator_host { keeper_name = "failover-test" })));
+       (Driver.Person_keeper_guest_turn { owner; keeper_id; engine_name = "person-keeper" }));
   Alcotest.(check string) "a one-shot walk" "own_assignment_only"
     (spill_name Driver.One_shot_walk)
 
-(* The walk [run_named] takes is the one its owner allows. The assignment is a
-   runtime named directly, whose only candidate rests until a time its provider
-   stated; the spare lane holds a live listener. An operator Keeper's turn goes
+(* The walk [run_named] takes is the one its owner allows. The assignment is an
+   order of one account, which rests until a time its provider stated; the
+   spare lane holds a live listener. An operator Keeper's turn goes
    on into the spare lane and is answered there; a one-shot walk on the same
    assignment waits for the stated release and never reaches the listener. *)
 let spare_run_catalog =
   {|[[models]]
-model_id = "wide-model"
+model_id = "wide_model"
 provider_name = "own_a"
 base = "openai_chat"
 max_context_tokens = 200000
@@ -804,7 +844,7 @@ supports_tools = true
 supports_native_streaming = false
 
 [[models]]
-model_id = "wide-model"
+model_id = "wide_model"
 provider_name = "spare_c"
 base = "openai_chat"
 max_context_tokens = 200000
@@ -817,11 +857,8 @@ let spare_run_toml ~spare_endpoint =
   Printf.sprintf
     {|
 [runtime]
-default = "own_a.wide_model"
+default = "main"
 spare = "reserve"
-
-[runtime.lanes.reserve]
-candidates = [ "spare_c.wide_model" ]
 
 [providers.own_a]
 display-name = "Own A"
@@ -833,16 +870,21 @@ display-name = "Spare C"
 protocol = "openai-compatible-http"
 endpoint = %S
 
-[models.wide_model]
-api-name = "wide-model"
+[runtime.orders.main]
+steps = [{ service = "own_a", model = "wide_model" }]
+
+[runtime.orders.reserve]
+steps = [{ service = "spare_c", model = "wide_model" }]
+
+[runtime.services.own_a.models.wide_model]
 max-context = 200000
 tools-support = true
 streaming = false
 
-[own_a.wide_model]
-is-default = true
-
-[spare_c.wide_model]
+[runtime.services.spare_c.models.wide_model]
+max-context = 200000
+tools-support = true
+streaming = false
 |}
     spare_endpoint
 
@@ -876,7 +918,7 @@ let test_run_named_spills_only_for_an_operator_turn () =
                ~input_source:(Masc.Keeper_request_source.Keeper_history { trace_id = "spare-run" })
                ~raw_trace:None ~walk_owner
                ~system_prompt:"You are the runtime failover test Keeper."
-               ~runtime_id:"own_a.wide_model" ~keeper_name:"failover-test"
+               ~runtime_id:"main" ~keeper_name:"failover-test"
                ~base_path:(Filename.get_temp_dir_name ())
                ~media_store:(Tool_blob_media_store.of_base_path ~base_path:(Filename.get_temp_dir_name ()))
                ~agent_core_tools:[] ~goal:"answer from the spare" ~sw ~net:env#net ()
@@ -934,26 +976,27 @@ let test_native_isolation_in_run_named () =
 protocol = "codex-app-server"
 command = %S
 %s
-[models.codex]
-api-name = "gpt-fixture"
-max-context = 200000
-[models.wide_primary]
-api-name = "large-fixture"
+[runtime.orders.wide_primary]
+steps = [{ service = "codex", model = "wide_primary" }]
+[runtime.orders.codex]
+steps = [{ service = "codex", model = "codex" }]
+[runtime.services.codex.models.wide_primary]
 max-context = 400000
-[codex.wide_primary]
-[codex.codex]
+[runtime.services.codex.models.codex]
+max-context = 200000
 |} command account
   in
   with_model_catalog_content spare_run_catalog @@ fun () ->
   with_runtime_config (toml ()) @@ fun () ->
   let run ?official_client_continuation ?on_request_execution_ready ?(held = [])
-        ~walk_owner ~runtime_id ~expected ~answered () =
+        ~walk_owner ~order ~expected ~answered () =
+    let runtime_id = "codex." ^ order in
     let errors = ref [] and terminal = ref None in
     let before = Exact_output_fixture.post_count server in
     let result =
       Driver.run_named
         ~input_source:(Masc.Keeper_request_source.Keeper_history { trace_id = "native-probe" })
-        ~raw_trace:None ~walk_owner ~runtime_id ~keeper_name ~base_path
+        ~raw_trace:None ~walk_owner ~runtime_id:order ~keeper_name ~base_path
         ?official_client_continuation ?on_request_execution_ready
         ~runtime_retry_deferral:
           { Driver.continuation = Driver.Restart_cycle
@@ -995,8 +1038,8 @@ max-context = 400000
   let walk_owner = Driver.Fleet_keeper_turn test_fleet_turn in
   let expected = Keeper_account_refusal.Client_needs_native_tools in
   (* A spare with a smaller context than the assignment remains ineligible. *)
-  run ~walk_owner ~runtime_id:"codex.wide_primary" ~expected ~answered:false ();
-  let run = run ~runtime_id:"codex.codex" in
+  run ~walk_owner ~order:"wide_primary" ~expected ~answered:false ();
+  let run = run ~order:"codex" in
   run ~walk_owner:Driver.One_shot_walk ~expected ~answered:false ();
   (* A continuation belongs to this client alone. Even a callable spare
      cannot replace its refusal or carry the retained checkpoint. *)
@@ -1011,7 +1054,7 @@ max-context = 400000
   let absent = {official_client_continuation with runtime_id = "unassigned.client"} in
   (match Driver.run_named
            ~input_source:(Masc.Keeper_request_source.Keeper_history { trace_id = "absent" })
-           ~walk_owner ~runtime_id:"codex.codex" ~keeper_name ~base_path
+           ~walk_owner ~runtime_id:"codex" ~keeper_name ~base_path
            ~official_client_continuation:absent
            ~on_runtime_attempt_error:(fun ~runtime_id:_ ~attempt:_ ~dispatch:_ _ ->
              Alcotest.fail "a missing retained runtime must not probe a different one")
@@ -1224,9 +1267,9 @@ let test_a_gate_retry_follows_the_keepers_current_assignment () =
     let frozen = resume () in
     Alcotest.(check (list string)) "no saved candidate survives, failed one stays last"
       [ "own_b.wide_model"; "own_a.wide_model" ] (Driver.resumed_walk_ids frozen);
-    reload_runtime_config (assign "own_b.wide_model");
+    reload_runtime_config (assign "own_b");
     let changed = resume () in
-    Alcotest.(check string) "Gate follows the new assignment" "own_b.wide_model"
+    Alcotest.(check string) "Gate follows the new assignment" "own_b"
       changed.assignment_id;
     Alcotest.(check (list string)) "old lane still exists but no longer participates"
       [ "own_b.wide_model" ] (Driver.resumed_walk_ids changed);
@@ -1293,44 +1336,45 @@ let test_entry_runtime_id_resolves_a_route_to_the_binding_it_opens () =
       true
       (Option.is_none (Runtime.get_runtime_by_id "resilient")))
 
-let runtime_toml_with_spread_lane ~order =
+(* The accounts of one service: [start] says which of them a Keeper's walk
+   enters at. *)
+let runtime_toml_with_spread_lane ~start =
   Printf.sprintf
     {|
 [runtime]
-default = "primary.test_model"
+default = "spread_pool"
 
 [runtime.assignments]
 alpha = "spread_pool"
 gamma = "spread_pool"
 
-[runtime.lanes.spread_pool]
-order = %S
-candidates = [ "primary.test_model", "fallback.test_model" ]
+[runtime.orders.spread_pool]
+steps = [{ service = "openrouter", model = "test_model" }]
+
+[runtime.services.openrouter]
+accounts = ["primary", "fallback"]
+start = %S
+
+[runtime.services.openrouter.models.test_model]
+max-context = 200000
+tools-support = true
+streaming = true
 
 [providers.primary]
 display-name = "Primary Provider"
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:1"
+catalog-provider = "openrouter"
+max-concurrent = 1
 
 [providers.fallback]
 display-name = "Fallback Provider"
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:2"
-
-[models.test_model]
-api-name = "test-model"
-max-context = 200000
-tools-support = true
-streaming = true
-
-[primary.test_model]
-is-default = true
-max-concurrent = 1
-
-[fallback.test_model]
+catalog-provider = "openrouter"
 max-concurrent = 1
 |}
-    order
+    start
 
 let test_lane_spread_by_keeper_rotates_and_composes_with_backpressure () =
   let order_testable =
@@ -1379,7 +1423,7 @@ let test_lane_spread_by_keeper_rotates_and_composes_with_backpressure () =
     "keeper-d rotates to index 2"
     [ "c"; "a"; "b" ]
     (Runtime_lane.ordered_candidates_for ~keeper_name:"keeper-d" spread_three);
-  with_runtime_config (runtime_toml_with_spread_lane ~order:"spread_by_keeper") (fun () ->
+  with_runtime_config (runtime_toml_with_spread_lane ~start:"by_keeper") (fun () ->
     (match Runtime.resolve_assignment "spread_pool" with
      | `Lane lane ->
        Alcotest.(check order_testable)
@@ -1455,41 +1499,39 @@ let test_lane_spread_by_keeper_rotates_and_composes_with_backpressure () =
   let spread_three_toml =
     {|
 [runtime]
-default = "primary.test_model"
+default = "spread_three"
 
-[runtime.lanes.spread_three]
-order = "spread_by_keeper"
-candidates = [ "primary.test_model", "fallback.test_model", "third.test_model" ]
+[runtime.orders.spread_three]
+steps = [{ service = "openrouter", model = "test_model" }]
+
+[runtime.services.openrouter]
+accounts = ["primary", "fallback", "third"]
+start = "by_keeper"
+
+[runtime.services.openrouter.models.test_model]
+max-context = 200000
+tools-support = true
+streaming = true
 
 [providers.primary]
 display-name = "Primary Provider"
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:1"
+catalog-provider = "openrouter"
+max-concurrent = 1
 
 [providers.fallback]
 display-name = "Fallback Provider"
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:2"
+catalog-provider = "openrouter"
+max-concurrent = 1
 
 [providers.third]
 display-name = "Third Provider"
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:3"
-
-[models.test_model]
-api-name = "test-model"
-max-context = 200000
-tools-support = true
-streaming = true
-
-[primary.test_model]
-is-default = true
-max-concurrent = 1
-
-[fallback.test_model]
-max-concurrent = 1
-
-[third.test_model]
+catalog-provider = "openrouter"
 max-concurrent = 1
 |}
   in
@@ -1524,10 +1566,10 @@ max-concurrent = 1
       (Driver.resumed_walk_ids resumed_resting))
 
 let test_keeper_dispatch_snapshot_detects_lane_order_change () =
-  with_runtime_config (runtime_toml_with_spread_lane ~order:"fixed") (fun () ->
+  with_runtime_config (runtime_toml_with_spread_lane ~start:"first") (fun () ->
     let alpha_before = Runtime.keeper_dispatch_snapshot ~keeper_name:"alpha" in
     let gamma_before = Runtime.keeper_dispatch_snapshot ~keeper_name:"gamma" in
-    reload_runtime_config (runtime_toml_with_spread_lane ~order:"spread_by_keeper");
+    reload_runtime_config (runtime_toml_with_spread_lane ~start:"by_keeper");
     let alpha_after = Runtime.keeper_dispatch_snapshot ~keeper_name:"alpha" in
     let gamma_after = Runtime.keeper_dispatch_snapshot ~keeper_name:"gamma" in
     Alcotest.(check bool)
@@ -1589,7 +1631,7 @@ let test_attempt_inference_policy_uses_attempt_runtime () =
       lane_policy.Driver.attempt_preserve_thinking;
     let thinking_policy =
       Driver.For_testing.attempt_inference_policy
-        ~runtime_id:"thinking.reasoning_big"
+        ~runtime_id:"thinking.reasoning_big-thinking-true-preserve-thinking-true-temperature-1"
         ~fallback_enable_thinking:(Some false)
         ()
     in
@@ -1603,7 +1645,7 @@ let test_attempt_inference_policy_uses_attempt_runtime () =
       thinking_policy.Driver.attempt_preserve_thinking;
     let non_thinking_policy =
       Driver.For_testing.attempt_inference_policy
-        ~runtime_id:"plain.non_reasoning"
+        ~runtime_id:"plain.non_reasoning-thinking-false-preserve-thinking-false"
         ~fallback_enable_thinking:(Some true)
         ()
     in
@@ -1616,6 +1658,133 @@ let test_attempt_inference_policy_uses_attempt_runtime () =
       (Some false)
       non_thinking_policy.Driver.attempt_preserve_thinking)
 
+let advised_catalog =
+  {|[[providers]]
+id = "own"
+kind = "openai_compat"
+base_url = "http://127.0.0.1:9"
+request_path = "/v1/chat/completions"
+auth = "none"
+capabilities_base = "openai_chat"
+
+[[models]]
+model_id = "advised"
+provider_name = "own"
+base = "openai_chat"
+max_context_tokens = 200000
+max_output_tokens = 128
+supports_tools = true
+supports_native_streaming = false
+recommended_temperature = 1.0
+
+[[models]]
+model_id = "plain"
+provider_name = "own"
+base = "openai_chat"
+max_context_tokens = 200000
+max_output_tokens = 128
+supports_tools = true
+supports_native_streaming = false
+|}
+
+let advised_toml ~endpoint =
+  Printf.sprintf
+    {|
+[runtime]
+default = "silent"
+
+[providers.own]
+display-name = "Own"
+protocol = "openai-compatible-http"
+endpoint = %S
+
+[runtime.orders.silent]
+steps = [{ service = "own", model = "advised" }]
+
+[runtime.orders.stated]
+steps = [{ service = "own", model = "advised", temperature = 0.2 }]
+
+[runtime.orders.unadvised]
+steps = [{ service = "own", model = "plain" }]
+
+[runtime.services.own.models.advised]
+max-context = 200000
+tools-support = true
+streaming = false
+
+[runtime.services.own.models.plain]
+max-context = 200000
+tools-support = true
+streaming = false
+|}
+    endpoint
+
+(* The Keeper's default is one number for every model, and the card of a model
+   can ask for another. A turn names its order, so the number is the step's to
+   say and not the turn's. *)
+let test_a_silent_step_is_sent_what_its_model_recommends () =
+  Eio_main.run
+  @@ fun env ->
+  Eio.Switch.run
+  @@ fun sw ->
+  Masc_test_deps.init_eio_clock ~sw env;
+  let server =
+    Exact_output_fixture.start_server ~sw ~net:env#net ~clock:env#clock
+      (Exact_output_fixture.Reply
+         (Exact_output_fixture.openai_response (`Assoc [ "answer", `String "asked" ])))
+  in
+  with_model_catalog_content advised_catalog (fun () ->
+    with_runtime_config
+      (advised_toml ~endpoint:server.Exact_output_fixture.base_url)
+      (fun () ->
+         let keeper_name = "advised-test" and trace_id = "advised-run" in
+         let base_path = Filename.get_temp_dir_name () in
+         let keeper_default = Masc.Keeper_config.keeper_unified_temperature () in
+         let meta =
+           match
+             Masc_test_deps.meta_of_json_fixture
+               (`Assoc [ "name", `String keeper_name; "trace_id", `String trace_id ])
+           with
+           | Ok meta -> meta
+           | Error detail -> Alcotest.fail detail
+         in
+         let announced order =
+           match
+             Masc.Keeper_unified_turn_pre_dispatch.build_runtime_execution
+               ~meta ~runtime_id:order ~deferred_runtime_lane:None
+           with
+           | Ok execution -> execution.temperature
+           | Error error -> Alcotest.fail (Agent_core.Error.to_string error)
+         in
+         let sent order =
+           match
+             Driver.run_named
+               ~input_source:(Masc.Keeper_request_source.Keeper_history { trace_id })
+               ~raw_trace:None ~walk_owner:Driver.One_shot_walk
+               ~system_prompt:"You are the runtime failover test Keeper."
+               ~runtime_id:order ~keeper_name ~base_path
+               ~media_store:(Tool_blob_media_store.of_base_path ~base_path)
+               ~temperature:keeper_default ~agent_core_tools:[] ~goal:"answer once"
+               ~sw ~net:env#net ()
+           with
+           | Error error ->
+             Alcotest.failf "%s was not answered: %s" order (Agent_core.Error.to_string error)
+           | Ok _ ->
+             (match List.rev (Exact_output_fixture.request_bodies server) with
+              | [] -> Alcotest.failf "%s asked nobody" order
+              | body :: _ ->
+                Yojson.Safe.Util.(
+                  Yojson.Safe.from_string body |> member "temperature" |> to_number))
+         in
+         List.iter
+           (fun (label, order, expected) ->
+              Alcotest.(check (float 1e-9)) label expected (sent order);
+              Alcotest.(check (float 1e-9)) (label ^ ", as announced") expected (announced order))
+           [ "a step that says nothing", "silent", 1.0
+           ; "a step that states one keeps it", "stated", 0.2
+           ; "a model no card speaks for", "unadvised", keeper_default
+           ]))
+
 let test_resolve_assignment_missing () =
   with_runtime_config runtime_toml_with_lane (fun () ->
     match Runtime.resolve_assignment "not.configured" with
@@ -1625,10 +1794,7 @@ let test_resolve_assignment_missing () =
 let runtime_toml_assignment_to_lane =
   {|
 [runtime]
-default = "primary.test_model"
-
-[runtime.lanes.resilient]
-candidates = [ "primary.test_model", "fallback.test_model" ]
+default = "main"
 
 [runtime.assignments]
 canary = "resilient"
@@ -1637,29 +1803,37 @@ canary = "resilient"
 display-name = "Primary Provider"
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:1"
+max-concurrent = 1
 
 [providers.fallback]
 display-name = "Fallback Provider"
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:2"
+max-concurrent = 1
 
-[models.test_model]
-api-name = "test-model"
+[runtime.orders.main]
+steps = [{ service = "primary", model = "test_model" }]
+
+[runtime.orders.resilient]
+steps = [
+  { service = "primary", model = "test_model" },
+  { service = "fallback", model = "test_model" },
+]
+
+[runtime.services.primary.models.test_model]
 max-context = 200000
 tools-support = true
 streaming = true
 
-[primary.test_model]
-is-default = true
-max-concurrent = 1
-
-[fallback.test_model]
-max-concurrent = 1
+[runtime.services.fallback.models.test_model]
+max-context = 200000
+tools-support = true
+streaming = true
 |}
 
-(* [runtime.assignments] targets name a declared lane or a runtime.
-   A lane target loads, and the pre-dispatch context budget resolves through
-   the lane's entry binding ([entry_runtime_id_of_route]) — the failure the
+(* [runtime.assignments] targets name an order.
+   Such a target loads, and the pre-dispatch context budget resolves through
+   the order's entry binding ([entry_runtime_id_of_route]) — the failure the
    old contract refused this config for rather than hit at every turn. *)
 let test_assignment_to_lane_id_loads () =
   let path = Filename.temp_file "runtime_failover_lane_assign_" ".toml" in
@@ -2359,23 +2533,22 @@ let synthetic_image () =
 let h5_runtime_with_document_capabilities ~document ~multimodal =
   Printf.sprintf {|
 [runtime]
-default = "media.test_model"
+default = "main"
 [providers.media]
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:1"
-[models.test_model]
-api-name = "media-test"
+max-concurrent = 1
+[runtime.orders.main]
+steps = [{ service = "media", model = "test_model" }]
+[runtime.services.media.models.test_model]
 max-context = 200000
 tools-support = true
 streaming = true
-[models.test_model.capabilities]
+[runtime.services.media.models.test_model.capabilities]
 supports-image-input = true
 supports-audio-input = true
 supports-document-input = %b
 supports-multimodal-inputs = %b
-[media.test_model]
-is-default = true
-max-concurrent = 1
 |} document multimodal
 
 let h5_nested_media blocks =
@@ -7701,7 +7874,7 @@ let test_direct_retry_owner_revalidates_recovery_and_reassignment () =
     let keeper_name = "direct-wait-recovery" in
     let config route = runtime_toml_quota_lane
       ^ Printf.sprintf "\n[runtime.assignments]\n%S = %S\n" keeper_name route in
-    with_runtime_config (config "shared_a.test_model") (fun () ->
+    with_runtime_config (config "shared_a") (fun () ->
       reset_quota_lane_rests ();
       Fun.protect ~finally:reset_quota_lane_rests (fun () ->
       Eio_main.run @@ fun env -> Eio.Switch.run @@ fun sw ->
@@ -7747,12 +7920,12 @@ let test_direct_retry_owner_revalidates_recovery_and_reassignment () =
       Runtime_candidate_backpressure.note_rate_limit
         ~candidate:(quota_lane_candidate "shared_a.test_model") ~retry_after:(Some 3600.);
       let snapshot = Runtime.keeper_dispatch_snapshot ~keeper_name in
-      let lane = Driver.restore_deferred_runtime_lane ~assignment_id:"shared_a.test_model"
+      let lane = Driver.restore_deferred_runtime_lane ~assignment_id:"shared_a"
         ~failed_runtime_id:"shared_a.test_model" ~next_runtime_id:"shared_a.test_model"
         ~later_runtime_ids:[] ~failure:(Agent_core.Error.Internal "refused") in
       let old_deadline = now () +. 3600. in
       let continuation = Semantic.runtime_retry ~not_before:(Some old_deadline) ~checkpoint
-        ~assignment_id:"shared_a.test_model" ~failed_runtime_id:"shared_a.test_model"
+        ~assignment_id:"shared_a" ~failed_runtime_id:"shared_a.test_model"
         ~next_runtime_id:"shared_a.test_model" ~later_runtime_ids:[] |> string_ok in
       let retry_wait = Continuation.For_testing.retry_wait ~keeper_name ~dispatch_snapshot:snapshot ~lane in
       Owner.defer_direct_runtime_retry ~retry_wait owner ~operation_id
@@ -7760,14 +7933,15 @@ let test_direct_retry_owner_revalidates_recovery_and_reassignment () =
       Owner.wake_operation_drain owner |> ok;
       Alcotest.(check bool) "unrelated wake cannot bypass old rest" false
         (Owner.operation_projection owner).has_claimable_queued;
-      let next = if reassign then "other.test_model" else "shared_a.test_model" in
+      let next_order = if reassign then "other" else "shared_a" in
+      let next = next_order ^ ".test_model" in
       let refused_at = Float.ceil (now ()) in
       Runtime_candidate_backpressure.note_rate_limit_at ~noted_at:refused_at
         ~candidate:(quota_lane_candidate next) ~retry_after:(Some 7200.);
-      if reassign then reload_runtime_config (config next);
+      if reassign then reload_runtime_config (config next_order);
       Owner.wake_operation_drain owner |> ok;
       let replaced = Owner.direct_runtime_retry owner ~operation_id |> ok |> Option.get in
-      Alcotest.(check string) "current route persisted while resting" next replaced.assignment_id;
+      Alcotest.(check string) "current route persisted while resting" next_order replaced.assignment_id;
       Alcotest.(check bool) "extension preserves the saved checkpoint" true
         (Keeper_checkpoint_ref.equal checkpoint replaced.checkpoint);
       Alcotest.(check (option (float 0.))) "later release survives the first deadline"
@@ -7965,13 +8139,14 @@ let test_retry_floor_distinguishes_expiry_from_recovery () =
   let module B = Runtime_candidate_backpressure in
   let module Loop = Masc.Keeper_heartbeat_loop in
   let module Route = Keeper_runtime_failure_route in
-  let keeper_name = "short-hint" and assignment_id = "other.test_model" in
+  let keeper_name = "short-hint" and assignment_id = "other" in
+  let runtime_id = "other.test_model" in
   let config = runtime_toml_quota_lane
     ^ Printf.sprintf "\n[runtime.assignments]\n%S = %S\n" keeper_name assignment_id in
   with_runtime_config config (fun () ->
     reset_quota_lane_rests ();
     Fun.protect ~finally:reset_quota_lane_rests (fun () ->
-      let candidate = quota_lane_candidate assignment_id in
+      let candidate = quota_lane_candidate runtime_id in
       let dispatch_snapshot = Runtime.keeper_dispatch_snapshot ~keeper_name in
       let err = rate_limit_error_from_a_429
           ~body:{|{"error":{"message":"slow down"},"retry_after":0.25}|} () in
@@ -7984,7 +8159,7 @@ let test_retry_floor_distinguishes_expiry_from_recovery () =
             mark := (fst (B.standing_evidence ~candidate ~now:0.)).rate_limit)
           ~on_lane_terminal_error:(fun t -> terminal := Some t)
           ~run_attempt:(fun ~idx:_ ~runtime_id:_ _ -> attempt_without_effect (Error err) None)
-          [assignment_id] in
+          [runtime_id] in
       Alcotest.(check bool) "an actual refusal reached the caller" true (Result.is_error result);
       let noted_at, failure_release_at, route = match !mark, !terminal with
         | Some (B.Unknown_scope_rate_limit {noted_at; retry_after = Some hint}),
@@ -8026,9 +8201,9 @@ let test_retry_floor_distinguishes_expiry_from_recovery () =
 let test_a_short_429_on_a_lone_candidate_sends_an_operator_turn_to_the_spare () =
   let module B = Runtime_candidate_backpressure in
   let module Route = Keeper_runtime_failure_route in
-  let assignment_id = "own_a.wide_model" in
+  let assignment_id = "own_a" and runtime_id = "own_a.wide_model" in
   with_spare_lane (fun () ->
-    let candidate = spare_lane_candidate assignment_id in
+    let candidate = spare_lane_candidate runtime_id in
     let err = rate_limit_error_from_a_429
         ~body:{|{"error":{"message":"slow down"},"retry_after":0.25}|} () in
     let terminal = ref None and mark = ref None in
@@ -8040,7 +8215,7 @@ let test_a_short_429_on_a_lone_candidate_sends_an_operator_turn_to_the_spare () 
           mark := (fst (B.standing_evidence ~candidate ~now:0.)).rate_limit)
         ~on_lane_terminal_error:(fun t -> terminal := Some t)
         ~run_attempt:(fun ~idx:_ ~runtime_id:_ _ -> attempt_without_effect (Error err) None)
-        [assignment_id] in
+        [runtime_id] in
     Alcotest.(check bool) "the refusal reached the caller" true (Result.is_error result);
     let noted_at, failure_release_at, route = match !mark, !terminal with
       | Some (B.Unknown_scope_rate_limit { noted_at; retry_after = Some _ }),
@@ -8074,7 +8249,7 @@ let test_provider_wait_follows_dispatch_changes_and_path_recovery () =
     runtime_toml_quota_lane
     ^ Printf.sprintf "\n[runtime.assignments]\n%S = %S\n" keeper_name route
   in
-  with_runtime_config (config "shared_a.test_model") (fun () ->
+  with_runtime_config (config "shared_a") (fun () ->
     reset_quota_lane_rests ();
     Fun.protect ~finally:reset_quota_lane_rests (fun () ->
       let now = Unix.gettimeofday () in
@@ -8084,29 +8259,29 @@ let test_provider_wait_follows_dispatch_changes_and_path_recovery () =
       let original = snapshot () in
       let basis =
         match Driver.next_dispatch_after_failure ~spill:Runtime.Own_assignment_only ~now ~route:rate_limited_route
-                ~assignment_id:"shared_a.test_model" None with
+                ~assignment_id:"shared_a" None with
         | Some (Driver.Wait_until { basis; _ }) -> basis
         | Some (Driver.Dispatch_now _) | None -> Alcotest.fail "a refused path must wait"
       in
       let interrupt =
         Masc.Keeper_heartbeat_loop.For_testing.provider_wait_interrupt
-          ~keeper_name ~dispatch_snapshot:original ~assignment_id:"shared_a.test_model"
+          ~keeper_name ~dispatch_snapshot:original ~assignment_id:"shared_a"
           ~deferred_runtime_lane:None ~basis
       in
       Alcotest.(check bool) "the same refusal keeps its wait" false (interrupt ~now);
-      reload_runtime_config (config "shared_a.test_model");
+      reload_runtime_config (config "shared_a");
       Alcotest.(check bool) "an unchanged reload keeps its wait" false (interrupt ~now);
       Runtime_candidate_backpressure.note_candidate_success ~started_at:Float.infinity
         ~candidate:(quota_lane_candidate "shared_a.test_model");
       Alcotest.(check bool) "an observed recovery ends the old wait" true (interrupt ~now);
       let prepared_after_recovery =
         Masc.Keeper_heartbeat_loop.For_testing.provider_wait_interrupt
-          ~keeper_name ~dispatch_snapshot:original ~assignment_id:"shared_a.test_model"
+          ~keeper_name ~dispatch_snapshot:original ~assignment_id:"shared_a"
           ~deferred_runtime_lane:None ~basis
       in
       Alcotest.(check bool) "recovery between the wait decision and sleep also releases it"
         true (prepared_after_recovery ~now);
-      reload_runtime_config (config "other.test_model");
+      reload_runtime_config (config "other");
       Alcotest.(check bool) "reassignment invalidates the old dispatch" false
         (Runtime.same_keeper_dispatch original (snapshot ()));
       reload_runtime_config (config "quota_lane");
@@ -8142,7 +8317,7 @@ let test_reassignment_releases_an_actual_provider_sleep () =
     runtime_toml_quota_lane
     ^ Printf.sprintf "\n[runtime.assignments]\n%S = %S\n" keeper_name route
   in
-  with_runtime_config (config "shared_a.test_model") (fun () ->
+  with_runtime_config (config "shared_a") (fun () ->
     reset_quota_lane_rests ();
     Fun.protect ~finally:reset_quota_lane_rests (fun () ->
       Runtime_candidate_backpressure.note_rate_limit
@@ -8151,7 +8326,7 @@ let test_reassignment_releases_an_actual_provider_sleep () =
         Masc.Keeper_heartbeat_loop.For_testing.provider_wait_interrupt
           ~keeper_name
           ~dispatch_snapshot:(Runtime.keeper_dispatch_snapshot ~keeper_name)
-          ~assignment_id:"shared_a.test_model" ~deferred_runtime_lane:None
+          ~assignment_id:"shared_a" ~deferred_runtime_lane:None
           ~basis:Driver.Observed_path_rest
       in
       Eio_main.run (fun env ->
@@ -8176,7 +8351,7 @@ let test_reassignment_releases_an_actual_provider_sleep () =
               Eio.Promise.await sleeping;
               Alcotest.(check bool) "a Board hint alone kept the refusal waiting" true
                 (Masc.Keeper_wake_flag.get wakeup);
-              reload_runtime_config (config "other.test_model"))))))
+              reload_runtime_config (config "other"))))))
 ;;
 
 (* An official client (Codex app server here) has no HTTP identity. A reload
@@ -8454,10 +8629,7 @@ let test_deferred_dispatch_leaves_a_stated_reset_uncalled () =
 let runtime_toml_three_account_lane =
   {|
 [runtime]
-default = "acct_a.test_model"
-
-[runtime.lanes.three_accounts]
-candidates = [ "acct_a.test_model", "acct_c.test_model", "acct_b.test_model" ]
+default = "main"
 
 [providers.acct_a]
 display-name = "Account A"
@@ -8474,18 +8646,30 @@ display-name = "Account C"
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:3"
 
-[models.test_model]
-api-name = "test-model"
+[runtime.orders.main]
+steps = [{ service = "acct_a", model = "test_model" }]
+
+[runtime.orders.three_accounts]
+steps = [
+  { service = "acct_a", model = "test_model" },
+  { service = "acct_c", model = "test_model" },
+  { service = "acct_b", model = "test_model" },
+]
+
+[runtime.services.acct_a.models.test_model]
 max-context = 200000
 tools-support = true
 streaming = true
 
-[acct_a.test_model]
-is-default = true
+[runtime.services.acct_b.models.test_model]
+max-context = 200000
+tools-support = true
+streaming = true
 
-[acct_b.test_model]
-
-[acct_c.test_model]
+[runtime.services.acct_c.models.test_model]
+max-context = 200000
+tools-support = true
+streaming = true
 |}
 
 (* A failed after its walk could no longer retry, and the walk left B alone:
@@ -10167,13 +10351,13 @@ let test_k3_walk_whose_every_candidate_waits_calls_nothing () =
       in
       Alcotest.(check bool) "Stated_walk_wait ignores serving wider sibling while dispatch unchanged"
         false (interrupt ~now);
-      reload_runtime_config (config "other.test_model");
+      reload_runtime_config (config "other");
       Alcotest.(check bool) "reassignment interrupts Stated_walk_wait immediately"
         true (interrupt ~now);
       (match retry_wait ~now:(now +. 10.0) ~observed with
        | Ok (Owner.Update_retry_wait { replacement; next_wait = _ }) ->
          Alcotest.(check string) "reassignment rebases K3 retry_wait to new assignment"
-           "other.test_model" replacement.assignment_id
+           "other" replacement.assignment_id
        | Ok Owner.Keep_retry_wait | Error _ ->
          Alcotest.fail "reassignment must rebase K3 retry_wait immediately")));
   (* Direct chat retry preservation under K3: From_runtime_retry keeps its
@@ -10255,7 +10439,7 @@ let test_issue_58306_k3_stated_wait_and_k4_undated_budget_fallback () =
   (* (a) Single-runtime lane with a provider-stated reset (429 Retry-After or
      dated usage limit): K3 makes 0 provider calls and sleeps via
      Serve_wakeup_after_duration ignoring Board/schedule wakeups. *)
-  with_runtime_config (config "other.test_model") (fun () ->
+  with_runtime_config (config "other") (fun () ->
     reset_quota_lane_rests ();
     Fun.protect ~finally:reset_quota_lane_rests (fun () ->
       let now = Unix.gettimeofday () in
@@ -10277,7 +10461,7 @@ let test_issue_58306_k3_stated_wait_and_k4_undated_budget_fallback () =
           err
       in
       let rest_release_at, rest_basis =
-        match Driver.provider_rest_of_failure ~spill:Runtime.Own_assignment_only ~now ~route ~assignment_id:"other.test_model" None with
+        match Driver.provider_rest_of_failure ~spill:Runtime.Own_assignment_only ~now ~route ~assignment_id:"other" None with
         | Some { Driver.release_at; waiting_on; basis = Driver.Stated_walk_wait _ } ->
           Alcotest.(check string) "K3 rest names waiting runtime" "other.test_model" waiting_on;
           Alcotest.(check (float 0.5)) "K3 rest matches stated reset" (now +. 1800.0) release_at;
@@ -10289,7 +10473,7 @@ let test_issue_58306_k3_stated_wait_and_k4_undated_budget_fallback () =
         Masc.Keeper_heartbeat_loop.For_testing.provider_wait_interrupt
           ~keeper_name
           ~dispatch_snapshot:(Runtime.keeper_dispatch_snapshot ~keeper_name)
-          ~assignment_id:"other.test_model"
+          ~assignment_id:"other"
           ~deferred_runtime_lane:None
           ~basis:rest_basis
       in
@@ -10316,11 +10500,11 @@ let test_issue_58306_k3_stated_wait_and_k4_undated_budget_fallback () =
               Eio.Promise.await sleeping;
               Alcotest.(check bool) "Board/schedule wake alone does not cut K3 rest short" true
                 (Masc.Keeper_wake_flag.get wakeup);
-              reload_runtime_config (config "shared_a.test_model"))))));
+              reload_runtime_config (config "shared_a"))))));
   (* (b) K4 preservation on single-candidate lane with undated budget
      exhaustion: attempt_runtime_candidates does not silently exclude it;
      the refusal stays visible and next_dispatch_after_failure waits until cap. *)
-  with_runtime_config (config "other.test_model") (fun () ->
+  with_runtime_config (config "other") (fun () ->
     reset_quota_lane_rests ();
     Fun.protect ~finally:reset_quota_lane_rests (fun () ->
       let now = Unix.gettimeofday () in
@@ -10355,8 +10539,8 @@ let test_issue_58306_k3_stated_wait_and_k4_undated_budget_fallback () =
       Alcotest.(check bool) "undated PaymentRequired is a visible failure, not silent rest (#31958)"
         true
         (Option.is_none
-           (Driver.provider_rest_of_failure ~spill:Runtime.Own_assignment_only ~now ~route ~assignment_id:"other.test_model" None));
-      match Driver.next_dispatch_after_failure ~spill:Runtime.Own_assignment_only ~now ~route ~assignment_id:"other.test_model" None with
+           (Driver.provider_rest_of_failure ~spill:Runtime.Own_assignment_only ~now ~route ~assignment_id:"other" None));
+      match Driver.next_dispatch_after_failure ~spill:Runtime.Own_assignment_only ~now ~route ~assignment_id:"other" None with
       | Some (Driver.Wait_until { release_at; waiting_on = _; basis = Driver.Observed_path_rest }) ->
         Alcotest.(check bool) "after refusal, heartbeat sleeps until fallback cap" true
           (Float.compare release_at (now +. 59.0) > 0)
@@ -10489,68 +10673,6 @@ let test_attempt_loop_input_capacity_advances_to_measurable_candidate () =
 (* A typed ContextOverflow is a per-candidate capacity bound: a later lane
    candidate with a larger context window can still serve the same turn, so
    the walk must continue instead of treating the 400 mapping as terminal. *)
-(* P0-4: per-candidate Official_client_recovery_required rotates to backup
-   candidates in the lane, and stays terminal only on the last candidate. *)
-let test_attempt_loop_official_client_recovery_rotates_to_backup () =
-  let recovery_err runtime_id =
-    Keeper_internal_error.core_error_of_masc_internal_error
-      (Keeper_internal_error.Official_client_recovery_required
-         { runtime_id
-         ; recovery_id = "rec-lane-failover"
-         ; reason = Keeper_internal_error.Effect_fenced
-         })
-  in
-  let attempts = ref [] in
-  let events = ref [] in
-  let result =
-    Driver.For_testing.attempt_runtime_candidates
-      ~walk_owner:(Driver.Fleet_keeper_turn test_fleet_turn)
-      ~runtime_id:"resilient"
-      ~runtime_id_of:(fun runtime_id -> runtime_id)
-      ~emit_runtime_manifest:(emit_manifest_collector events)
-      ~run_attempt:(fun ~idx:_ ~runtime_id candidate ->
-        attempts := !attempts @ [ runtime_id ];
-        match candidate with
-        | "official.fenced" ->
-          attempt_without_effect (Error (recovery_err runtime_id)) None
-        | "backup.healthy" -> attempt_without_effect (Ok runtime_id) None
-        | other -> Alcotest.failf "unexpected candidate %s" other)
-      [ "official.fenced"; "backup.healthy" ]
-  in
-  (match result with
-   | Ok runtime_id ->
-     Alcotest.(check string) "backup candidate serves the turn" "backup.healthy" runtime_id
-   | Error e ->
-     Alcotest.failf "expected backup failover success, got %s" (Agent_core.Error.to_string e));
-  Alcotest.(check (list string))
-    "official-client recovery rotated to backup candidate"
-    [ "official.fenced"; "backup.healthy" ]
-    !attempts;
-  (* When no backup candidates remain, Official_client_recovery_required stays preserved. *)
-  let last_attempts = ref [] in
-  let last_result =
-    Driver.For_testing.attempt_runtime_candidates
-      ~walk_owner:(Driver.Fleet_keeper_turn test_fleet_turn)
-      ~runtime_id:"resilient"
-      ~runtime_id_of:(fun runtime_id -> runtime_id)
-      ~emit_runtime_manifest:(emit_manifest_collector (ref []))
-      ~run_attempt:(fun ~idx:_ ~runtime_id _ ->
-        last_attempts := !last_attempts @ [ runtime_id ];
-        attempt_without_effect (Error (recovery_err runtime_id)) None)
-      [ "official.only" ]
-  in
-  (match last_result with
-   | Ok _ -> Alcotest.fail "last-candidate recovery refusal unexpectedly succeeded"
-   | Error err ->
-     (match Keeper_internal_error.classify_masc_internal_error err with
-      | Some (Keeper_internal_error.Official_client_recovery_required { runtime_id; _ }) ->
-        Alcotest.(check string) "last-candidate recovery identity preserved"
-          "official.only" runtime_id
-      | _ ->
-        Alcotest.failf "expected Official_client_recovery_required, got %s"
-          (Agent_core.Error.to_string err)));
-  Alcotest.(check (list string)) "single candidate attempted once" [ "official.only" ] !last_attempts
-
 let test_attempt_loop_overflow_tries_next_candidate () =
   let attempts = ref [] in
   let events = ref [] in
@@ -11694,25 +11816,24 @@ let test_missing_deferred_successor_is_typed_error () =
 let runtime_toml_lane_head_removed =
   {|
 [runtime]
-default = "fallback.test_model"
-
-[runtime.lanes.resilient]
-candidates = [ "fallback.test_model" ]
+default = "main"
 
 [providers.fallback]
 display-name = "Fallback Provider"
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:2"
+max-concurrent = 1
 
-[models.test_model]
-api-name = "test-model"
+[runtime.orders.main]
+steps = [{ service = "fallback", model = "test_model" }]
+
+[runtime.orders.resilient]
+steps = [{ service = "fallback", model = "test_model" }]
+
+[runtime.services.fallback.models.test_model]
 max-context = 200000
 tools-support = true
 streaming = true
-
-[fallback.test_model]
-is-default = true
-max-concurrent = 1
 |}
 
 (* A reload between cycles can remove the id a deferred suffix still names
@@ -11810,7 +11931,7 @@ let candidate_access_errors =
       (Llm_provider.Error.AuthorizationError
          { provider = "claude_code"; detail = "access denied" })
   ; "Codex subscription",
-    Masc.Keeper_codex_runtime.For_testing.codex_error_to_core_error
+    Masc.Keeper_codex_runtime.For_testing.codex_error_to_core_error ~runtime_id:"first"
       (Runtime_codex_app_server.Subscription_required "login required")
   ]
 ;;
@@ -11896,7 +12017,7 @@ let test_exhausted_access_errors_rotate_and_deterministic_requests_remain_termin
     (* HTTP 400 carries no machine-readable reason, so the lane walk advances to
        the next declared candidate (attempt_rejected_should_try_next). *)
     :: (access_error_from_http 400, ["first"; "last"])
-    :: (Masc.Keeper_codex_runtime.For_testing.codex_error_to_core_error
+    :: (Masc.Keeper_codex_runtime.For_testing.codex_error_to_core_error ~runtime_id:"first"
           (Runtime_codex_app_server.Invalid_config "bad path"), ["first"])
     :: List.map (fun (_, error) -> error, ["first"; "last"])
          candidate_access_errors
@@ -12060,60 +12181,61 @@ data: [DONE]
       ~on_error:(fun _ -> ()));
   let toml = Printf.sprintf {|
 [runtime]
-default = "primary.test_model"
-
-[runtime.lanes.retry_lane]
-candidates = ["primary.test_model", "other.other_model", "primary.without_tools", "primary.next_model"]
+default = "main"
 
 [providers.primary]
 display-name = "Loopback Provider"
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:%d"
-
-[models.test_model]
-api-name = "test-model"
-max-context = 200000
-tools-support = true
-streaming = true
-
-[models.without_tools]
-api-name = "test-without-tools"
-max-context = 200000
-tools-support = false
-streaming = true
+max-concurrent = 1
 
 [providers.other]
 display-name = "Other Loopback Provider"
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:%d"
 request-path = "/other/chat/completions"
+max-concurrent = 1
 
-[models.other_model]
-api-name = "test-other"
+[runtime.orders.main]
+steps = [{ service = "primary", model = "test-model" }]
+
+[runtime.orders.retry_lane]
+steps = [
+  { service = "primary", model = "test-model" },
+  { service = "other", model = "test-other" },
+  { service = "primary", model = "test-without-tools" },
+  { service = "primary", model = "test-next" },
+]
+
+[runtime.services.primary.models.test-model]
 max-context = 200000
 tools-support = true
 streaming = true
 
-[models.next_model]
-api-name = "test-next"
+[runtime.services.primary.models.test-without-tools]
+max-context = 200000
+tools-support = false
+streaming = true
+
+[runtime.services.primary.models.test-next]
 max-context = 200000
 tools-support = true
 streaming = true
 
-[primary.test_model]
-is-default = true
-max-concurrent = 1
-
-[primary.without_tools]
-max-concurrent = 1
-
-[primary.next_model]
-max-concurrent = 1
-
-[other.other_model]
-max-concurrent = 1
+[runtime.services.other.models.test-other]
+max-context = 200000
+tools-support = true
+streaming = true
 |} port port in
   let catalog = {|
+[[providers]]
+id = "primary"
+kind = "openai_compat"
+base_url = "http://127.0.0.1:9"
+request_path = "/v1/chat/completions"
+auth = "none"
+capabilities_base = "openai_chat"
+
 [[models]]
 model_id = "test-model"
 provider_name = "primary"
@@ -12149,6 +12271,7 @@ max_context_tokens = 200000
 max_output_tokens = 4096
 supports_native_streaming = true
 supports_tools = true
+recommended_temperature = 1.0
 |} in
   let reset_timeouts = Masc.Keeper_runtime_resolved.reset_for_tests in
   with_model_catalog_content catalog (fun () ->
@@ -12157,9 +12280,9 @@ supports_tools = true
   with_runtime_config toml (fun () ->
     reset_timeouts ();
     Alcotest.(check bool) "other provider is installed in the runtime registry" true
-      (Option.is_some (Runtime.get_runtime_by_id "other.other_model"));
-    let primary = Option.get (Runtime.get_runtime_by_id "primary.test_model") in
-    let next = Option.get (Runtime.get_runtime_by_id "primary.next_model") in
+      (Option.is_some (Runtime.get_runtime_by_id "other.test-other"));
+    let primary = Option.get (Runtime.get_runtime_by_id "primary.test-model") in
+    let next = Option.get (Runtime.get_runtime_by_id "primary.test-next") in
     Alcotest.(check bool) "same provider and quota scope" true
       (Driver.For_testing.model_retry_same_account primary next);
     let distinct_quota =
@@ -12201,7 +12324,7 @@ supports_tools = true
           incr tool_calls;
           Ok { Core.Types.content = "saved-tool-value"; content_blocks = None; _meta = None })
     in
-    let result = Masc.Keeper_turn_log_turn.around ~place ~turn_ref ~runtime:"primary.test_model"
+    let result = Masc.Keeper_turn_log_turn.around ~place ~turn_ref ~runtime:primary.id
         ~task:Masc.Keeper_turn_log.No_task ~stimuli:[] ~succeeded:Result.is_ok
         (fun turn_log ->
           let checkpoints =
@@ -12232,6 +12355,13 @@ supports_tools = true
     let models = List.rev_map (fun body ->
       Yojson.Safe.from_string body |> Yojson.Safe.Util.member "model" |> Yojson.Safe.Util.to_string)
         !requests in
+    List.iter (fun body ->
+      let json = Yojson.Safe.from_string body in
+      let field name = Yojson.Safe.Util.member name json in
+      Alcotest.(check (option (float 1e-9))) "each model is sent its own temperature"
+        (if field "model" = `String "test-next" then Some 1.0 else None)
+        (Yojson.Safe.Util.to_number_option (field "temperature")))
+      !requests;
     let sent = ["test-model"; "test-model"; "test-model"; "test-next"] in
     let owners = [primary.id; primary.id; primary.id; next.id] in
     Alcotest.(check (list string)) "invocation journal retains the original owner"
@@ -12444,25 +12574,24 @@ let with_non_rejecting_400k_provider f =
     Printf.sprintf
       {|
 [runtime]
-default = "glm.glm_400k"
-
-[runtime.lanes.glm_lane]
-candidates = ["glm.glm_400k"]
+default = "main"
 
 [providers.glm]
 display-name = "Loopback Non-Rejecting Provider"
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:%d"
+max-concurrent = 1
 
-[models.glm_400k]
-api-name = "glm-400k"
+[runtime.orders.main]
+steps = [{ service = "glm", model = "glm-400k" }]
+
+[runtime.orders.glm_lane]
+steps = [{ service = "glm", model = "glm-400k" }]
+
+[runtime.services.glm.models.glm-400k]
 max-context = 400000
 tools-support = true
 streaming = false
-
-[glm.glm_400k]
-is-default = true
-max-concurrent = 1
 |}
       port
   in
@@ -12531,7 +12660,7 @@ let test_message_op_rolls_over_and_continues_on_non_rejecting_provider () =
       ];
     let ckpt1 =
       let turn1_ref = Ids.Turn_ref.make ~trace_id:session_id ~absolute_turn:1 in
-      Masc.Keeper_turn_log_turn.around ~place ~turn_ref:turn1_ref ~runtime:"glm.glm_400k"
+      Masc.Keeper_turn_log_turn.around ~place ~turn_ref:turn1_ref ~runtime:"glm.glm-400k"
         ~task:Masc.Keeper_turn_log.No_task ~stimuli:[] ~succeeded:(fun _ -> true)
         (fun turn_log ->
            let checkpoints =
@@ -13045,6 +13174,10 @@ let () =
             `Quick
             test_attempt_inference_policy_uses_attempt_runtime;
           Alcotest.test_case
+            "a silent step is sent what its model recommends"
+            `Quick
+            test_a_silent_step_is_sent_what_its_model_recommends;
+          Alcotest.test_case
             "prior checkpoint appends current goal once"
             `Quick
             test_prior_checkpoint_appends_current_goal_once;
@@ -13420,10 +13553,6 @@ let () =
             "attempt loop preserves last Agent Core error"
             `Quick
             test_attempt_loop_preserves_last_core_error;
-          Alcotest.test_case
-            "P0-4 official-client recovery refusal rotates to backup lane candidate"
-            `Quick
-            test_attempt_loop_official_client_recovery_rotates_to_backup;
           Alcotest.test_case
             "context overflow tries next lane candidate"
             `Quick

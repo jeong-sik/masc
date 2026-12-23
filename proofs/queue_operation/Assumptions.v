@@ -80,3 +80,17 @@ Print Assumptions Composition.Cancellation.Retained.displaced.
 Print Assumptions Composition.Cancellation.Retained.skip_unrelated.
 Print Assumptions Composition.Cancellation.Retained.across_history.
 Print Assumptions Composition.Cancellation.Retained.shadowed.
+
+Print Assumptions Fifo.view_parts.
+Print Assumptions Fifo.find_parts.
+Print Assumptions Fifo.find_back_spec.
+Print Assumptions Fifo.find_first_spec.
+Print Assumptions Fifo.normalize_view.
+Print Assumptions Fifo.normalize_valid.
+Print Assumptions Fifo.of_list_spec.
+Print Assumptions Fifo.push_view.
+Print Assumptions Fifo.enqueue_spec.
+Print Assumptions Fifo.peek_spec.
+Print Assumptions Fifo.dequeue_spec.
+Print Assumptions Fifo.peek_dequeue.
+Print Assumptions Fifo.append_preserves_head.

@@ -24,6 +24,8 @@ type outcome =
 
 type error =
   | Invalid_request of string
+  | Source_conflict
+  | Source_unavailable of string
   | Resume_rejected of Resume.error
   | Cancellation_rejected of Cancellation.error
   | Transfer_rejected of Transfer.error
@@ -44,21 +46,116 @@ type inventory_error =
 open Result.Syntax
 let request_of_yojson = Request.of_yojson
 
+(* An operator echoes the public source, never a credential for a new
+   route. Restore only the private fields from the exact queue occurrence
+   or the same disposition's durable receipt. The transaction still checks
+   that full source under its normal admission and persistence locks. *)
+let restore_slack_source config ~keeper_name ~operator_operation_id ~source_incarnation source =
+  let base_path = config.Workspace.base_path in
+  let read result = Result.map_error (fun detail -> Source_unavailable detail) result in
+  let matches (stored : Queue.stimulus) incarnation =
+    Int64.equal incarnation source_incarnation
+    && String.equal stored.post_id source.Queue.post_id
+    && match Queue.stimulus_of_yojson (Keeper_event_queue_public.stimulus stored) with
+       | Ok visible -> Keeper_event_queue_time.exact source visible
+       | Error _ -> false
+  in
+  let restore stored incarnation =
+    if matches stored incarnation then Ok stored else Error Source_conflict
+  in
+  let transition receipt =
+    let action = receipt.Queue_state.transition in
+    restore (Queue_state.transition_source action)
+      (Queue_state.transition_source_incarnation action)
+  in
+  let* receipt = read (Disposition.load config ~keeper_name ~operator_operation_id) in
+  match receipt with
+  | Some { operation = Disposition.Transfer_owner intent; _ } ->
+    restore intent.source intent.source_incarnation
+  | Some { operation = Disposition.Ack_source_terminal intent; _ } ->
+    restore intent.source intent.source_incarnation
+  | Some { operation = Disposition.Resume_owner; _ } -> Error Source_conflict
+  | None ->
+    let* state = read (Keeper_event_queue_persistence.load_state_result ~base_path ~keeper_name) in
+    match Queue_state.prior_disposition_by_operation_id operator_operation_id state with
+    | Some (Queue_state.Current_receipt receipt) -> transition receipt
+    | Some (Queue_state.Projected_witness
+              { kind = (Projected_transfer _ | Projected_hitl_terminal
+                       | Projected_turn_completed); _ }) ->
+      Error Source_conflict
+    | Some (Queue_state.Projected_witness ({ kind = Projected_cancel _; _ } as witness)) ->
+      (* A cancellation has no separate intent. An older source without
+         a private field already matches the witness. Otherwise restore
+         the full source from the corresponding projected reaction. *)
+      if not (Int64.equal witness.source_incarnation source_incarnation
+              && String.equal witness.post_id source.post_id)
+      then Error Source_conflict
+      else if String.equal witness.source_ref (Queue_state.source_snapshot_ref source)
+      then Ok source
+      else
+        let* projected =
+          Eio_guard.run_in_systhread ~label:"paused-cancellation-replay" (fun () ->
+            Keeper_reaction_ledger.projected_cancellation ~base_path ~keeper_name
+              ~transition_id:witness.transition_id)
+          |> Result.map_error (fun error -> Source_unavailable (Dated_jsonl.read_error_to_string error))
+        in
+        (match projected with
+         | Some receipt when Queue_state.transition_receipt_is_projected receipt state ->
+           transition receipt
+         | Some _ | None -> Error Source_conflict)
+    | None ->
+      match List.filter (fun (entry : Queue_state.pending_selection) ->
+        matches entry.source entry.admitted_revision) (Queue_state.pending_selections state) with
+      | [ entry ] -> Ok entry.source
+      | [] | _ :: _ :: _ -> Error Source_conflict
+;;
+
+let restore_source config ~keeper_name ~operator_operation_id ~source_incarnation source =
+  match Queue.continuation_channel_of_payload source.Queue.payload with
+  | Some (Keeper_continuation_channel.Slack { registration = Some _; _ }) ->
+    Error (Invalid_request "use the public paused-work source")
+  | Some (Keeper_continuation_channel.Slack { registration = None; _ }) ->
+    restore_slack_source config ~keeper_name ~operator_operation_id ~source_incarnation source
+  | None | Some (Keeper_continuation_channel.Dashboard _ | Discord _ | Telegram _
+               | Imessage _ | Gate _ | Keeper _ | Unrouted _) -> Ok source
+;;
+
 let execute config ~keeper_name = function
   | Resume_owner request ->
     Resume.resume config ~keeper_name request
     |> Result.map (fun success -> Resumed success)
     |> Result.map_error (fun error -> Resume_rejected error)
   | Cancel_pending request ->
-    Cancellation.cancel_pending config ~keeper_name request
+    let* source = restore_source config ~keeper_name
+        ~operator_operation_id:request.operator_operation_id
+        ~source_incarnation:request.source_incarnation request.source in
+    Cancellation.cancel_pending config ~keeper_name { request with source }
     |> Result.map (fun success -> Cancelled success)
     |> Result.map_error (fun error -> Cancellation_rejected error)
   | Transfer_owner { to_keeper; request } ->
-    Transfer.transfer_pending config ~from_keeper:keeper_name ~to_keeper request
+    let* () =
+      if request.continuation_binding = Disposition.continuation_binding_of_source request.source
+      then Ok () else Error (Invalid_request "continuation_binding disagrees with the source")
+    in
+    let* source = restore_source config ~keeper_name
+        ~operator_operation_id:request.operator_operation_id
+        ~source_incarnation:request.source_incarnation request.source in
+    let continuation_binding = Disposition.continuation_binding_of_source source in
+    Transfer.transfer_pending config ~from_keeper:keeper_name ~to_keeper
+      { request with source; continuation_binding }
     |> Result.map (fun success -> Transferred success)
     |> Result.map_error (fun error -> Transfer_rejected error)
   | Ack_source_terminal request ->
-    Source_terminal.ack_pending config ~keeper_name request
+    let* () =
+      if Queue_state.source_terminal_receipt_of_stimulus request.source = Ok request.source_receipt
+      then Ok () else Error (Invalid_request "source receipt disagrees with the source")
+    in
+    let* source = restore_source config ~keeper_name
+        ~operator_operation_id:request.operator_operation_id
+        ~source_incarnation:request.source_incarnation request.source in
+    let* source_receipt = Queue_state.source_terminal_receipt_of_stimulus source
+      |> Result.map_error (fun detail -> Invalid_request detail) in
+    Source_terminal.ack_pending config ~keeper_name { request with source; source_receipt }
     |> Result.map (fun success -> Source_terminal_acked success)
     |> Result.map_error (fun error -> Source_terminal_rejected error)
 ;;
@@ -97,7 +194,8 @@ let cancellation_result_json (success : Cancellation.success) =
      ; "operation", `String "cancel_accepted"
      ; "commit_status", `String commit_status
      ; "projection", `String projection
-     ; "receipt", Queue_state.transition_receipt_to_yojson receipt
+     ; "receipt", Keeper_event_queue_public.project_at [ "transition"; "source" ]
+         (Queue_state.transition_receipt_to_yojson receipt)
      ]
      @ match error with None -> [] | Some detail -> [ "error", `String detail ])
 ;;
@@ -127,7 +225,7 @@ let outcome_to_yojson = function
        ; "operation", `String "resume_owner"
        ; "commit_status", `String commit_status
        ; "projection", `String projection
-       ; "receipt", Disposition.to_yojson success.receipt
+       ; "receipt", Disposition.public_yojson success.receipt
        ]
        @ match error with None -> [] | Some detail -> [ "error", `String detail ])
   | Transferred (success : Transfer.success) ->
@@ -158,7 +256,7 @@ let outcome_to_yojson = function
        ; "operation", `String "transfer_owner"
        ; "commit_status", `String commit_status
        ; "projection", `String projection
-       ; "receipt", Disposition.to_yojson success.receipt
+       ; "receipt", Disposition.public_yojson success.receipt
        ]
        @ match error with None -> [] | Some detail -> [ "error", `String detail ])
   | Source_terminal_acked (success : Source_terminal.success) ->
@@ -183,7 +281,7 @@ let outcome_to_yojson = function
        ; "operation", `String "ack_source_terminal"
        ; "commit_status", `String commit_status
        ; "projection", `String projection
-       ; "receipt", Disposition.to_yojson success.receipt
+       ; "receipt", Disposition.public_yojson success.receipt
        ]
        @ match error with None -> [] | Some detail -> [ "error", `String detail ])
 ;;
@@ -209,7 +307,8 @@ let outcome_projection_complete = function
 ;;
 
 let error_to_string = function
-  | Invalid_request detail -> detail
+  | Invalid_request detail | Source_unavailable detail -> detail
+  | Source_conflict -> "paused-work source no longer matches the selected occurrence"
   | Resume_rejected error -> Resume.error_to_string error
   | Cancellation_rejected error -> Cancellation.error_to_string error
   | Transfer_rejected error -> Transfer.error_to_string error
@@ -222,7 +321,7 @@ let admission_busy = function
   | Source_terminal_rejected
       { cause = Source_terminal.Admission_busy block; _ } ->
     Some block
-  | Invalid_request _
+  | Invalid_request _ | Source_conflict | Source_unavailable _
   | Resume_rejected _
   | Cancellation_rejected
       ( Cancellation.Owner_unavailable _
@@ -286,6 +385,8 @@ let error_to_yojson error =
 
 let error_class = function
   | Invalid_request _ -> `Bad_request
+  | Source_conflict -> `Conflict
+  | Source_unavailable _ -> `Unavailable
   | Resume_rejected { cause = Resume.Invalid_request _; _ }
   | Transfer_rejected { cause = Transfer.Invalid_request _; _ }
   | Source_terminal_rejected { cause = Source_terminal.Invalid_request _; _ } ->
@@ -396,11 +497,12 @@ let pending_item_to_yojson
     | Error _ -> `Null
   in
   `Assoc
-    [ "source", Queue.stimulus_to_yojson source
+    [ "source", Keeper_event_queue_public.stimulus source
     ; "source_incarnation", `Intlit (Int64.to_string selection.admitted_revision)
     ; ( "continuation_binding"
       , Disposition.continuation_binding_of_source source
-        |> Disposition.continuation_binding_to_yojson )
+        |> Disposition.continuation_binding_to_yojson
+        |> Keeper_continuation_channel.public_yojson_at [ "channel" ] )
     ; "source_terminal_receipt_kind", source_terminal_receipt_kind
     ]
 ;;

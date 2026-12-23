@@ -66,6 +66,11 @@ type verdict =
 | Run
 | Ask
 
+type answerer =
+| No_question
+| Asks_judge
+| Asks_person
+
 type ('p, 's) tool_ref =
 | Known of effect_kind * ('p, 's) identity list
 | Unresolved
@@ -94,6 +99,8 @@ type 'p speaker =
 | Schedule_tick of 'p principal
 | Resumed of 'p principal
 
+type 'p managers = { person_manages : ('p -> bool); console_manages : bool }
+
 type ('p, 's) grant = { granted_record : ('p, 's) identity list;
                         granted_principal : 'p principal }
 
@@ -103,6 +110,7 @@ type route =
 | Gate_park
 
 type posture =
+| No_client
 | Native_none
 | Native_read
 | Native_full
@@ -131,6 +139,10 @@ val standing_eqb : standing -> standing -> bool
 
 val effect_eqb : effect_kind -> effect_kind -> bool
 
+val target_matches :
+  ('a1 -> 'a1 -> bool) -> effect_kind -> 'a1 -> (effect_kind * 'a1) option ->
+  bool
+
 val outward : effect_kind -> bool
 
 val mem_standing : standing list -> standing -> bool
@@ -154,13 +166,21 @@ val same_as :
   ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> 'a1 account_fact) -> 'a1 principal
   -> ('a1, 'a2) identity -> bool
 
+val operator_identity :
+  'a1 managers -> ('a2 -> 'a2 -> 'a1 account_fact) -> ('a1, 'a2) identity ->
+  bool
+
+val own_words :
+  ('a1 -> 'a1 -> bool) -> 'a1 managers -> ('a2 -> 'a2 -> 'a1 account_fact) ->
+  'a1 principal -> ('a1, 'a2) identity -> bool
+
 val standing_of :
-  ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> 'a1 account_fact) -> 'a1 principal
-  -> ('a1, 'a2) identity -> standing option
+  ('a1 -> 'a1 -> bool) -> 'a1 managers -> ('a2 -> 'a2 -> 'a1 account_fact) ->
+  'a1 principal -> ('a1, 'a2) identity -> standing option
 
 val standings :
-  ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> 'a1 account_fact) -> 'a1 principal
-  -> ('a1, 'a2) identity list -> standing list
+  ('a1 -> 'a1 -> bool) -> 'a1 managers -> ('a2 -> 'a2 -> 'a1 account_fact) ->
+  'a1 principal -> ('a1, 'a2) identity list -> standing list
 
 val rules_for : ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 rule list -> 'a1 rule list
 
@@ -169,9 +189,27 @@ val rule_matches : standing list -> effect_kind -> 'a1 rule -> bool
 val rule_asks : effect_kind -> 'a1 rule -> bool
 
 val decide :
+  ('a1 -> 'a1 -> bool) -> ('a3 -> 'a3 -> bool) -> 'a1 managers -> 'a3 -> 'a3
+  rules_state -> ('a1, 'a2) record_state -> ('a2 -> 'a2 -> 'a1 account_fact)
+  -> 'a1 principal -> effect_kind -> verdict
+
+val unread_account :
+  ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> 'a1 account_fact) -> 'a1 principal
+  -> ('a1, 'a2) identity -> bool
+
+val needs_person :
+  ('a1 -> 'a1 -> bool) -> 'a3 rules_state -> ('a1, 'a2) record_state -> ('a2
+  -> 'a2 -> 'a1 account_fact) -> 'a1 principal -> bool
+
+val unread_account_asks :
   ('a1 -> 'a1 -> bool) -> ('a3 -> 'a3 -> bool) -> 'a3 -> 'a3 rules_state ->
   ('a1, 'a2) record_state -> ('a2 -> 'a2 -> 'a1 account_fact) -> 'a1
-  principal -> effect_kind -> verdict
+  principal -> effect_kind -> bool
+
+val answered_by :
+  ('a1 -> 'a1 -> bool) -> ('a3 -> 'a3 -> bool) -> 'a1 managers -> bool -> 'a3
+  -> 'a3 rules_state -> ('a1, 'a2) record_state -> ('a2 -> 'a2 -> 'a1
+  account_fact) -> 'a1 principal -> effect_kind -> answerer
 
 val session_step :
   ('a1, 'a2) identity list -> ('a1, 'a2) session_event -> ('a1, 'a2) identity
@@ -193,42 +231,18 @@ val entry_writers : ('a1, 'a2) entry -> ('a1, 'a2) identity list
 
 val principal_of : 'a1 speaker -> 'a1 principal
 
+val asking_writers :
+  ('a1 -> 'a1 -> bool) -> 'a1 managers -> ('a2 -> 'a2 -> 'a1 account_fact) ->
+  'a1 principal -> ('a1, 'a2) identity list -> ('a1, 'a2) identity list
+
 val grant_applies :
-  ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> bool) -> ('a1, 'a2) grant -> ('a1,
-  'a2) record_state -> 'a1 principal -> bool
-
-val operator_identity :
-  ('a1 -> bool) -> ('a2 -> 'a2 -> 'a1 account_fact) -> ('a1, 'a2) identity ->
-  bool
-
-val persons_of :
-  ('a2 -> 'a2 -> 'a1 account_fact) -> ('a1, 'a2) identity -> 'a1 list
-
-val team_may_match : ('a1 -> 'a1 -> bool) -> 'a1 option -> 'a1 option -> bool
-
-val same_account :
-  ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> bool) -> ('a1, 'a2) identity ->
-  ('a1, 'a2) identity -> bool
-
-val person_wrote :
-  ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> bool) -> ('a2 -> 'a2 -> 'a1
-  account_fact) -> ('a1 -> 'a2 list option) -> 'a1 -> ('a1, 'a2) identity ->
-  bool
-
-val same_person :
-  ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> bool) -> ('a2 -> 'a2 -> 'a1
-  account_fact) -> ('a1 -> 'a2 list option) -> ('a1, 'a2) identity -> ('a1,
-  'a2) identity -> bool
-
-val wrote_in :
-  ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> bool) -> ('a2 -> 'a2 -> 'a1
-  account_fact) -> ('a1 -> 'a2 list option) -> ('a1, 'a2) identity list ->
-  ('a1, 'a2) identity -> bool
+  ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> bool) -> 'a1 managers -> ('a2 -> 'a2
+  -> 'a1 account_fact) -> ('a1, 'a2) grant -> ('a1, 'a2) record_state -> 'a1
+  principal -> bool
 
 val answer_accepted :
-  ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> bool) -> ('a1 -> bool) -> ('a2 ->
-  'a2 -> 'a1 account_fact) -> ('a1 -> 'a2 list option) -> 'a1 principal ->
-  ('a1, 'a2) record_state -> ('a1, 'a2) identity -> bool
+  'a1 managers -> ('a2 -> 'a2 -> 'a1 account_fact) -> ('a1, 'a2) record_state
+  -> ('a1, 'a2) identity -> bool
 
 val save_check : bool -> posture -> 'a1 rule -> save_result
 
@@ -239,3 +253,40 @@ val read_tables : 'a1 table_read list -> 'a1 rules_state
 val read_rules : 'a1 folder_read -> 'a1 rules_state
 
 val route_of : bool -> verdict -> route
+
+type verification =
+| Slack_verification
+| Authority_snapshot
+
+type reviewer_status =
+| Authorized
+| Unauthorized
+| Verification_pending of verification
+| Obsolete
+
+type claim_purpose =
+| Answer_waiter
+| Retire_waiter
+
+type review_plan =
+| Decline_reviewer
+| Defer_review
+| Consult_timeout
+| Try_claim of claim_purpose
+
+val plan_review : reviewer_status option -> review_plan
+
+val may_take_waiter : review_plan -> bool -> bool
+
+type connector_selection =
+| No_connector_cable
+| All_channel_writers
+| Selected_writers of standing list
+
+type connector_choice =
+| Ordinary_route
+| Path_required
+| Test_gate
+
+val choose_connector :
+  bool -> connector_selection -> standing -> connector_choice

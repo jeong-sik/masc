@@ -51,8 +51,20 @@ val login_arguments : Runtime_official_cli_install.client -> string list
 (** The arguments following the resolved executable for a foreground sign-in.
     The installer's path lookup and the server login child use these together. *)
 
+val terminal_command : Runtime_official_cli_install.client -> string
+(** What a person types at a terminal of this computer to sign in to the
+    client. *)
+
 val of_choice : Runtime_setup_spec.choice -> client option
 (** The supported sign-in adapter for a setup choice. *)
+
+val of_service : Runtime_service.t -> client option
+(** The client masc signs in to for the service. [None] for one a person signs
+    in to at a terminal, and for a service that takes a key. *)
+
+val official_client : Runtime_service.t -> Runtime_official_cli_install.client option
+(** The client that answers for the service, whoever signs in to it. [None] for
+    a service called over HTTP. *)
 
 type operator_refusal = Inherited_home | Unsupported_connection
 
@@ -60,6 +72,12 @@ val operator_account :
   declared:Runtime_schema.provider option -> client -> (account, operator_refusal) result
 (** Decide where an operator login may write. The setup inventory projects
     this decision without exposing the selected account's directory. *)
+
+val terminal_sign_in : Runtime_schema.provider -> string option
+(** The {!terminal_command} of an account masc opens no login window for:
+    {!operator_account} answers [Inherited_home], or {!of_service} has no client
+    for its service. [None] for every other account, and for one called over
+    HTTP. *)
 
 val prepare : account_request:Runtime_account_access.request -> browser:browser ->
   runtime_root:string -> account_id:string -> client:client ->

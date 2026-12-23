@@ -34,10 +34,7 @@ let published_order =
   ; Tool_name.Board_name.Board_search
   ; Tool_name.Board_name.Board_comment_vote
   ; Tool_name.Board_name.Board_reaction
-  ; Tool_name.Board_name.Board_profile
   ; Tool_name.Board_name.Board_hearths
-  ; Tool_name.Board_name.Board_curation_read
-  ; Tool_name.Board_name.Board_curation_submit
   ; Tool_name.Board_name.Board_delete
   ; Tool_name.Board_name.Board_cleanup
   ; Tool_name.Board_name.Board_close
@@ -58,8 +55,6 @@ let curated_projections =
   ; "masc_board_vote"
   ; "masc_board_stats"
   ; "masc_board_search"
-  ; "masc_board_curation_read"
-  ; "masc_board_curation_submit"
   ]
 ;;
 
@@ -108,10 +103,7 @@ let declared_identity_fields : Tool_name.Board_name.t -> string list = function
   | Tool_name.Board_name.Board_search -> []
   | Tool_name.Board_name.Board_comment_vote -> [ "voter" ]
   | Tool_name.Board_name.Board_reaction -> [ "user_id" ]
-  | Tool_name.Board_name.Board_profile -> []
   | Tool_name.Board_name.Board_hearths -> []
-  | Tool_name.Board_name.Board_curation_read -> []
-  | Tool_name.Board_name.Board_curation_submit -> [ "submitted_by" ]
   | Tool_name.Board_name.Board_delete -> [ "author" ]
   | Tool_name.Board_name.Board_cleanup -> []
   | Tool_name.Board_name.Board_close -> [ "closed_by" ]
@@ -124,7 +116,7 @@ let declared_identity_fields : Tool_name.Board_name.t -> string list = function
 ;;
 
 let test_identity_fields_are_the_declared_literals () =
-  check int "every board tool is pinned" 23 (List.length Tool_name.Board_name.all);
+  check int "every board tool is pinned" 20 (List.length Tool_name.Board_name.all);
   List.iter
     (fun board ->
       check

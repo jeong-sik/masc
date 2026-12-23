@@ -1,0 +1,597 @@
+(* RFC keeper-checkpoint-cost-follows-what-a-turn-touches §4 S3f: a turn reads
+   its saved history back to where its requests start, not whole. A closed-turn
+   boundary that cannot start a tail gives way to an earlier one, what a turn
+   takes from the tail is what the whole history gives, and what the tail
+   cannot give reads the whole history. *)
+
+open Alcotest
+open Masc
+module T = Agent_core.Types
+module Window = Runtime_model_input_tail_window
+module Store = Keeper_checkpoint_store
+module History = Keeper_turn_history
+module Reach = Keeper_history_reach
+module Start = Keeper_turn_start
+module Ledger = Keeper_model_input_ledger
+module Front = Model_input_front.Stored
+
+let () = Server_startup_state.mark_state_ready () |> Result.get_ok
+let keeper_name = "turn-start-tail"
+let trace_id = "trace-" ^ keeper_name
+let runtime_id = "fixture.turn-start-model"
+let unwrap = function Ok value -> value | Error detail -> fail detail
+
+let message ?turn role content : T.message =
+  { origin = T.Conversation
+  ; role
+  ; content
+  ; name = None
+  ; tool_call_id = None
+  ; metadata =
+      Option.fold turn ~none:[] ~some:(fun turn ->
+        [ Keeper_turn_ref_metadata.canonical_key, `String (Printf.sprintf "%s#%d" trace_id turn) ])
+  }
+;;
+
+let asks ?turn text = message ?turn T.User [ T.Text text ]
+let says text = message T.Assistant [ T.Text text ]
+let calls id = message T.Assistant [ T.ToolUse { id; name = "masc_probe"; input = `Assoc [] } ]
+
+let answers id =
+  { (message
+       T.Tool
+       [ T.ToolResult
+           { tool_use_id = id
+           ; content = "ok"
+           ; outcome = T.Tool_succeeded
+           ; json = None
+           ; content_blocks = None
+           }
+       ])
+    with
+    tool_call_id = Some id
+  }
+;;
+
+let body (message : T.message) =
+  match message.content with
+  | [ T.Text text ] -> text
+  | [ T.ToolUse { id; _ } ] -> "calls " ^ id
+  | [ T.ToolResult { tool_use_id; _ } ] -> "answers " ^ tool_use_id
+  | _ -> fail "a fixture message holds one block"
+;;
+
+let bodies = List.map body
+
+let save_turns ~session_dir messages ends =
+  Closed_turns_fixture.save ~keeper_name ~session_dir ~session_id:trace_id messages ends
+;;
+
+let with_files f =
+  Eio_main.run
+  @@ fun env ->
+  Eio.Switch.run
+  @@ fun sw ->
+  Masc_test_deps.init_eio_clock ~sw env;
+  let previous_fs = Fs_compat.get_fs_opt () in
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  let base_path = Masc_test_deps.setup_test_workspace () in
+  Eio.Switch.on_release sw (fun () ->
+    Masc_test_deps.cleanup_test_workspace base_path;
+    match previous_fs with
+    | Some fs -> Fs_compat.set_fs fs
+    | None -> Fs_compat.clear_fs ());
+  f ~sw ~base_path
+;;
+
+(* --- the boundary a tail starts at ------------------------------------- *)
+
+type read_back =
+  { label : string
+  ; messages : T.message list
+  ; ends : int list
+  ; from : int
+  ; first_message : int  (** 0 for the whole history. *)
+  }
+
+(* Four turns of a question and its answer: messages 0 and 1, 2 and 3, and so
+   on. A turn of [unnamed] has a question that names no turn. *)
+let four_turns ?(unnamed = []) () =
+  List.concat_map
+    (fun turn ->
+       let text = Printf.sprintf "question %d" turn in
+       [ (if List.mem turn unnamed then asks text else asks ~turn text)
+       ; says (Printf.sprintf "answer %d" turn)
+       ])
+    [ 1; 2; 3; 4 ]
+;;
+
+let every_two = [ 2; 4; 6; 8 ]
+
+let read_backs =
+  [ { label = "the closed turn before the message starts it"
+    ; messages = four_turns ()
+    ; ends = every_two
+    ; from = 5
+    ; first_message = 4
+    }
+  ; { label = "past the closed messages the last closed turn is still read"
+    ; messages = four_turns ()
+    ; ends = every_two
+    ; from = 8
+    ; first_message = 6
+    }
+  ; { label = "before the first turn's end it is the whole history"
+    ; messages = four_turns ()
+    ; ends = every_two
+    ; from = 1
+    ; first_message = 0
+    }
+  ; { label = "message 0 is the whole history"
+    ; messages = four_turns ()
+    ; ends = every_two
+    ; from = 0
+    ; first_message = 0
+    }
+  ; { label = "a first message that names no turn is passed"
+    ; messages = four_turns ~unnamed:[ 3 ] ()
+    ; ends = every_two
+    ; from = 5
+    ; first_message = 2
+    }
+  ; { label = "boundaries that name no turn are passed down to message 0"
+    ; messages = four_turns ~unnamed:[ 2; 3 ] ()
+    ; ends = every_two
+    ; from = 5
+    ; first_message = 0
+    }
+  ; { label = "a first message that joins the atom before it is passed"
+    ; messages =
+        [ asks ~turn:1 "question 1"; says "answer 1"; asks ~turn:2 "question 2"; calls "c"
+        ; answers "c"; says "answer 2"; asks ~turn:3 "question 3"; says "answer 3"
+        ]
+    ; ends = every_two
+    ; from = 5
+    ; first_message = 2
+    }
+  ; { label = "a result whose call is before the tail is passed"
+    ; messages =
+        [ asks ~turn:1 "question 1"; says "answer 1"; asks ~turn:2 "question 2"; calls "c"
+        ; asks ~turn:3 "question 3"; answers "c"; says "answer 3"; asks ~turn:4 "question 4"
+        ; says "answer 4"
+        ]
+    ; ends = [ 2; 4; 7; 9 ]
+    ; from = 5
+    ; first_message = 2
+    }
+  ]
+;;
+
+let test_read_back { label; messages; ends; from; first_message } () =
+  with_files
+  @@ fun ~sw:_ ~base_path ->
+  let session_dir = Filename.concat base_path "session" in
+  save_turns ~session_dir messages ends;
+  match History.load ~keeper_name ~session_dir ~session_id:trace_id ~from with
+  | Error error -> fail (Store.checkpoint_load_error_to_string error)
+  | Ok history ->
+    check int "the first message read" first_message (History.first_message history);
+    check bool "the whole history is read as one" (first_message = 0)
+      (match history with
+       | History.Full _ -> true
+       | History.Tail _ -> false);
+    check (list string) label
+      (bodies (List.drop first_message messages))
+      (bodies (History.checkpoint history).messages)
+;;
+
+(* --- a turn's start ----------------------------------------------------- *)
+
+(* Five turns that end after messages 100, 236, 240, 250 and 260. The grid a
+   lane counts its capacity cut on has lines at 0, 120 and 240. *)
+let turn_ends = [ 100; 236; 240; 250; 260 ]
+
+let history =
+  let turn_from turn ~start ~stop =
+    asks ~turn (Printf.sprintf "question %d" turn)
+    :: List.init (stop - start - 1) (fun step -> says (Printf.sprintf "turn %d step %d" turn (step + 1)))
+  in
+  List.combine (0 :: List.take (List.length turn_ends - 1) turn_ends) turn_ends
+  |> List.mapi (fun index (start, stop) -> turn_from (index + 1) ~start ~stop)
+  |> List.concat
+;;
+
+let openings = Window.openings history
+
+type world =
+  { sw : Eio.Switch.t
+  ; config : Workspace.config
+  ; meta : Keeper_meta_contract.keeper_meta
+  }
+
+let runtime_toml ~own_grid =
+  Printf.sprintf
+    {|[runtime]
+default = "main"
+[providers.fixture]
+protocol = "openai-compatible-http"
+endpoint = "http://127.0.0.1:1/v1"
+[runtime.orders.main]
+steps = [{ service = "fixture", model = "turn-start-model"%s }]
+[runtime.services.fixture.models.turn-start-model]
+max-context = 4096
+tools-support = false
+|}
+    (Option.fold own_grid ~none:"" ~some:(Printf.sprintf ", tail-window-messages = %d"))
+;;
+
+let models_toml =
+  {|[[models]]
+model_id = "turn-start-model"
+provider_name = "fixture"
+base = "openai_chat"
+max_context_tokens = 4096
+max_output_tokens = 128
+supports_tools = true
+|}
+;;
+
+let write_file path contents =
+  Out_channel.with_open_bin path (fun out -> output_string out contents)
+;;
+
+(* A Keeper with [history] saved, and a turn log whose turns closed where the
+   saves did. [log_trace] is the trace the turn log names; [None] writes no
+   turn log. *)
+let with_world ?own_grid ?(log_trace = Some trace_id) f () =
+  with_files
+  @@ fun ~sw ~base_path ->
+  let runtime_snapshot = Runtime.For_testing.snapshot () in
+  let catalog_snapshot = Llm_provider.Catalog_snapshot.current () in
+  Ledger.Table.For_testing.reset ();
+  Eio.Switch.on_release sw (fun () ->
+    Ledger.Table.For_testing.reset ();
+    Llm_provider.Catalog_snapshot.publish catalog_snapshot;
+    Runtime.For_testing.restore runtime_snapshot);
+  let catalog_path = Filename.concat base_path "models.toml" in
+  write_file catalog_path models_toml;
+  let models = Llm_provider.Model_catalog.load_file catalog_path |> unwrap in
+  Llm_provider.Catalog_snapshot.publish
+    (Masc_test_deps.admit_catalogs ~models:(Some models) ~providers:None);
+  let config_path = Filename.concat base_path "runtime.toml" in
+  write_file config_path (runtime_toml ~own_grid);
+  (match Runtime.init_default_degraded_report ~config_path with
+   | Ok Runtime.Initialized -> ()
+   | Ok (Runtime.Initialized_degraded _) -> fail "the fixture runtime materializes"
+   | Error error -> fail (Runtime.strict_init_error_to_string error));
+  let config = Workspace.default_config base_path in
+  let meta =
+    Masc_test_deps.meta_of_json_fixture
+      (`Assoc [ "name", `String keeper_name; "trace_id", `String trace_id ])
+    |> unwrap
+  in
+  Keeper_meta_store.replace_snapshot config meta |> unwrap;
+  save_turns ~session_dir:(Keeper_types_support.keeper_session_dir config trace_id) history turn_ends;
+  let closings =
+    match log_trace with
+    | None -> []
+    | Some trace_id ->
+      Masc_test_deps.write_closed_turn_log
+        ~keepers_dir:(Workspace.keepers_runtime_dir config)
+        ~keeper_name ~trace_id turn_ends
+  in
+  f { sw; config; meta } closings
+;;
+
+(* The last request on [runtime_id] carried the history from the atom that
+   message [front] opens. *)
+let last_request_from ?(runtime_id = runtime_id) front =
+  let atom_count = Window.openings_atom_count openings in
+  let digest_at = Window.opening_digest openings in
+  let first_atom =
+    match Window.atom_opened_by openings ~message:front with
+    | Some atom -> atom
+    | None -> failf "message %d opens an atom" front
+  in
+  let ends =
+    match digest_at first_atom, digest_at (atom_count - 1) with
+    | Some front_digest, Some end_digest -> Ledger.Carried_atoms { front_digest; end_digest }
+    | None, (Some _ | None) | Some _, None -> fail "the fixture history opens both ends"
+  in
+  let request : Ledger.request =
+    { prefix_digest = "turn-start-prefix"
+    ; first_atom
+    ; atom_count
+    ; ends
+    ; tail_bytes = 100
+    ; turn_context = false
+    ; turn_boundary = None
+    ; finished_turn = Ledger.Carried_whole
+    ; demote_before = 0
+    ; working_state = None
+    }
+  in
+  ignore
+    (Ledger.Table.observe ~keeper_name ~runtime_id ~session_id:trace_id ~openings ~request
+       ~usage:(Some { Ledger.input_tokens = 1_000; cache_read_input_tokens = None })
+     : Ledger.observation)
+;;
+
+(* Another runtime of the same history that has to read it from message 0. *)
+let a_runtime_needs_the_whole_history () = last_request_from ~runtime_id:"fixture.other-model" 0
+
+let start world =
+  match
+    Start.read ~config:world.config ~meta:world.meta
+      ~base_dir:(Keeper_types_support.session_base_dir_ world.config)
+      ~runtime_id ~model_choice:None
+  with
+  | Ok start -> start
+  | Error error -> fail (Store.checkpoint_load_error_to_string error)
+;;
+
+let saved_history (start : Start.t) =
+  match start.saved with
+  | Start.Loaded history -> history
+  | Start.Absent | Start.Superseded -> fail "the turn's history is saved"
+;;
+
+let first_message_read start = History.first_message (saved_history start)
+
+let system_source (start : Start.t) =
+  match start.system_source with
+  | Start.Recorded _ -> "recorded"
+  | Start.Rendered_on Keeper_turn_system.Without_basis -> "no basis"
+  | Start.Rendered_on (Keeper_turn_system.Agent_core { runtime_id; front }) ->
+    Printf.sprintf "%s, %s" runtime_id
+      (match front with
+       | Keeper_turn_system.Same_front -> "same front"
+       | Keeper_turn_system.Moved_front -> "moved front"
+       | Keeper_turn_system.No_previous_request -> "no previous request")
+;;
+
+(* What a turn takes from the tail it read is what it takes from the whole
+   history. Reads the turn's start twice: as it is, and once another runtime
+   needs the whole history. *)
+let check_same_as_whole world =
+  let tail = start world in
+  let first_message = first_message_read tail in
+  a_runtime_needs_the_whole_history ();
+  let whole = start world in
+  check int "the other runtime has the whole history read" 0 (first_message_read whole);
+  check (list string) "the tail is the end of the whole history"
+    (bodies (List.drop first_message (History.checkpoint (saved_history whole)).messages))
+    (bodies (History.checkpoint (saved_history tail)).messages);
+  check (list string) "the turns after the last save are the same" (bodies whole.unsaved)
+    (bodies tail.unsaved);
+  check string "the first request opens the same way" (system_source whole) (system_source tail);
+  tail
+;;
+
+let test_a_turn_reads_back_to_the_line_before_its_requests front ~first_message ~opens =
+  with_world
+  @@ fun world _ ->
+  last_request_from front;
+  let tail = check_same_as_whole world in
+  check int "the turn reads back to there" first_message (first_message_read tail);
+  check string "its first request" (runtime_id ^ ", " ^ opens) (system_source tail)
+;;
+
+let test_the_newest_closed_turn_is_always_read =
+  with_world
+  @@ fun world _ ->
+  let tail = check_same_as_whole world in
+  check int "the turn's end is a place too" 240 (first_message_read tail)
+;;
+
+(* Memory read the first two turns, past the front of the last request: the
+   next range opens where it read to. *)
+let memory_read_two_turns world = function
+  | _ :: second :: _ ->
+    Masc_test_deps.commit_memory_read ~config:world.config ~keeper_name ~trace_id
+      ~working_state:Librarian_answer.Keep second
+  | _ -> fail "the fixture's turn log closes five turns"
+;;
+
+let check_reaches_the_memory_read_end world =
+  match Reach.read ~config:world.config ~keeper_name ~trace_id with
+  | Reach.Back_to { message; place = Reach.Memory_read_end } ->
+    check int "Memory read to the second turn's end" 236 message
+  | (Reach.Back_to _ | Reach.Whole_history _) as reach -> fail (Reach.to_string reach)
+;;
+
+let test_the_memory_read_end_is_read_past =
+  with_world
+  @@ fun world closings ->
+  memory_read_two_turns world closings;
+  let (_ : Librarian_writer.view) =
+    Masc_test_deps.booted_memory_writer_view ~sw:world.sw ~config:world.config keeper_name
+  in
+  check_reaches_the_memory_read_end world;
+  let tail = check_same_as_whole world in
+  check int "the turn reads back past it" 100 (first_message_read tail)
+;;
+
+(* The first turn after a server start: nothing has asked the Memory writer
+   yet, and it opens while the turn is on its way to its first request. *)
+let test_the_memory_read_end_is_known_before_its_writer_opens =
+  with_world
+  @@ fun world closings ->
+  memory_read_two_turns world closings;
+  Masc_test_deps.ensure_memory_writer ~sw:world.sw ~config:world.config keeper_name;
+  check_reaches_the_memory_read_end world;
+  let writers =
+    Option.get (Keeper_memory_writers.find ~base_path:world.config.Workspace.base_path)
+  in
+  check int "asking where it read to starts no writer" 0
+    (List.length (Librarian_writers.statuses writers));
+  check int "the turn reads back past it" 100 (first_message_read (start world))
+;;
+
+let test_the_newest_answered_front_is_read_past =
+  with_world
+  @@ fun world _ ->
+  let answered : Turn_record.t =
+    let front =
+      match Option.bind (Window.atom_opened_by openings ~message:238) (Window.opening_witness openings) with
+      | Some witness -> Front.At_atom witness
+      | None -> fail "message 238 opens an atom"
+    in
+    let window =
+      { Turn_record.transmitted_atoms = 22; measurement = Turn_record.Wire_shape
+      ; model_input_front = front }
+    in
+    { request_observations = []
+    ; execution_ids = []
+    ; keeper = keeper_name
+    ; agent_name = "turn-start-tail-agent"
+    ; turn_kind = Turn_record.Direct
+    ; trace_id
+    ; absolute_turn = 5
+    ; turn_ref = Ids.Turn_ref.make ~trace_id ~absolute_turn:5
+    ; blocks = []
+    ; input_components = None
+    ; tool_surface_ref = None
+    ; runtime_profile = runtime_id
+    ; selected_model = None
+    ; finish_reason = Some "completed"
+    ; context_window = None
+    ; provider_context_window = None
+    ; price_input_per_million = None
+    ; price_output_per_million = None
+    ; request_latency_ms = None
+    ; ttfrc_ms = None
+    ; request_wire_observation = None
+    ; model_input_window = Some window
+    ; response_observed_model_input = Some { runtime_profile = runtime_id; window }
+    ; refused_model_input = None
+    ; raw_trace_run_ref = None
+    ; sampling = { temperature = None; top_p = None; max_tokens = None; enable_thinking = None }
+    ; usage =
+        { input_tokens = None
+        ; output_tokens = None
+        ; cache_creation_input_tokens = None
+        ; cache_read_input_tokens = None
+        ; scope = Runtime_usage_scope.Per_request
+        ; input_provenance = None
+        }
+    ; turn_output_tokens = None
+    ; ts = 1_787_600_000.
+    }
+  in
+  let records = Keeper_types_support.keeper_turn_record_store world.config keeper_name in
+  Eio.Switch.on_release world.sw (fun () -> Dated_jsonl.prepare_for_directory_removal records);
+  Dated_jsonl.append records (Turn_record.to_json answered);
+  (match Reach.read ~config:world.config ~keeper_name ~trace_id with
+   | Reach.Back_to { message; place = Reach.Answered_front } ->
+     check int "the answered request opened there" 238 message
+   | (Reach.Back_to _ | Reach.Whole_history _) as reach -> fail (Reach.to_string reach));
+  let tail = check_same_as_whole world in
+  check int "the turn reads back past it" 100 (first_message_read tail)
+;;
+
+(* A runtime may count its capacity cut on a grid of its own: 250's line on a
+   grid of 50 is message 200, before the common grid's 240. *)
+let test_every_runtimes_grid_line_is_read_past =
+  with_world ~own_grid:50
+  @@ fun world _ ->
+  last_request_from 250;
+  let tail = check_same_as_whole world in
+  check int "the turn reads back past the line before both" 100 (first_message_read tail)
+;;
+
+let commit_stored_turn world turn ~asks ~says =
+  let keepers_dir =
+    Config_dir_resolver.keepers_dir_for_base_path ~base_path:world.config.Workspace.base_path
+  in
+  Fs_compat.mkdir_p keepers_dir;
+  match
+    Keeper_canonical_turn_store.commit_turn ~keepers_dir ~keeper_id:keeper_name
+      ~turn_id:(Ids.Turn_id.of_string (Printf.sprintf "%s#%d" trace_id turn))
+      ~runtime_kind:Keeper_canonical_turn_store.Agent_core_http ~runtime_id ~user_input:asks
+      ~input_speaker:None ~tool_calls_json:(`List []) ~assistant_output:says ~usage_json:(`Assoc [])
+      ~created_at:(float_of_int turn) ()
+  with
+  | Ok (_ : Keeper_canonical_turn_store.canonical_turn) -> ()
+  | Error error -> fail (Keeper_canonical_turn_store.store_error_to_string error)
+;;
+
+(* Turn 6 ran where no checkpoint was saved. The tail holds turn 5, so it
+   tells where the stored turns go on from. *)
+let test_a_stored_turn_goes_after_the_tail =
+  with_world
+  @@ fun world _ ->
+  commit_stored_turn world 5 ~asks:"question 5" ~says:"turn 5 step 9";
+  commit_stored_turn world 6 ~asks:"question 6" ~says:"answer 6";
+  let tail = check_same_as_whole world in
+  check int "the turn still reads its tail" 240 (first_message_read tail);
+  check (list string) "and takes the stored turn" [ "question 6"; "answer 6" ] (bodies tail.unsaved)
+;;
+
+(* The tail holds none of the stored turns, so only the whole history tells
+   that turn 1 is in it. *)
+let test_a_tail_that_cannot_tell_gives_way_to_the_whole_history =
+  with_world
+  @@ fun world _ ->
+  commit_stored_turn world 1 ~asks:"question 1" ~says:"turn 1 step 99";
+  commit_stored_turn world 6 ~asks:"question 6" ~says:"answer 6";
+  let whole = start world in
+  check int "the whole history is read" 0 (first_message_read whole);
+  check (list string) "and turn 1 is not taken again" [ "question 6"; "answer 6" ]
+    (bodies whole.unsaved)
+;;
+
+let check_reads_whole expected world =
+  check string "why nothing says where to start" expected
+    (Reach.to_string (Reach.read ~config:world.config ~keeper_name ~trace_id));
+  check int "the whole history is read" 0 (first_message_read (start world))
+;;
+
+let test_a_history_without_a_turn_log_is_read_whole =
+  with_world ~log_trace:None
+  @@ fun world _ -> check_reads_whole "whole history: the turn log has no line" world
+;;
+
+let test_a_history_whose_turn_log_ends_on_another_trace_is_read_whole =
+  with_world ~log_trace:(Some "another-trace")
+  @@ fun world _ ->
+  check_reads_whole "whole history: the turn log's last unit ends on trace another-trace" world
+;;
+
+let () =
+  run "keeper_turn_start_tail"
+    [ ( "the boundary a tail starts at"
+      , List.map (fun case -> test_case case.label `Quick (test_read_back case)) read_backs )
+    ; ( "how far back a turn reads"
+      , [ test_case "a request from message 250 is read from the line at 240" `Quick
+            (test_a_turn_reads_back_to_the_line_before_its_requests 250 ~first_message:240
+               ~opens:"same front")
+        ; test_case "a request from message 241 is read from the line at 240" `Quick
+            (test_a_turn_reads_back_to_the_line_before_its_requests 241 ~first_message:240
+               ~opens:"same front")
+        ; test_case "a request from the line is read from before the line at 120" `Quick
+            (test_a_turn_reads_back_to_the_line_before_its_requests 240 ~first_message:100
+               ~opens:"same front")
+        ; test_case "with no request the newest closed turn is read" `Quick
+            test_the_newest_closed_turn_is_always_read
+        ; test_case "the Memory read end is read past" `Quick test_the_memory_read_end_is_read_past
+        ; test_case "the Memory read end is known before its writer opens" `Quick
+            test_the_memory_read_end_is_known_before_its_writer_opens
+        ; test_case "the newest answered front is read past" `Quick
+            test_the_newest_answered_front_is_read_past
+        ; test_case "every runtime's grid line is read past" `Quick
+            test_every_runtimes_grid_line_is_read_past
+        ] )
+    ; ( "what a turn takes from the tail"
+      , [ test_case "a stored turn goes after the tail" `Quick test_a_stored_turn_goes_after_the_tail
+        ; test_case "a tail that cannot tell gives way to the whole history" `Quick
+            test_a_tail_that_cannot_tell_gives_way_to_the_whole_history
+        ] )
+    ; ( "the whole history"
+      , [ test_case "a history without a turn log" `Quick
+            test_a_history_without_a_turn_log_is_read_whole
+        ; test_case "a turn log that ends on another trace" `Quick
+            test_a_history_whose_turn_log_ends_on_another_trace_is_read_whole
+        ] )
+    ]
+;;

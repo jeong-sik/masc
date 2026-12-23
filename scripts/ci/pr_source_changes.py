@@ -83,7 +83,7 @@ CHECK_DEFINITIONS = (".github/workflows/pr-type-check.yml", "scripts/ci/pr_sourc
 # the endings it names. Each imports what those modules import.
 ROCQ_COMPARED = ("addons/trpg-table/rules.py", "addons/trpg-table/rulesets.py", "addons/trpg-table/strict.py",
                  "addons/trpg-table/campaigns.py", "addons/trpg-table/endings.py", "addons/trpg-table/rounds.py",
-                 "addons/records.py")
+                 "addons/records.py", "addons/protocol.py")
 ROCQ_COMPARED_RULESETS = "addons/trpg-table/rulesets/"
 # addons/tests/test_radio_web.py imports the radio package and the shared
 # protocol module, loads the installer and the operator CLI from scripts/, and
@@ -93,15 +93,21 @@ ROCQ_COMPARED_RULESETS = "addons/trpg-table/rulesets/"
 # packages they install come from addons/tests/radio_ci_requirements.txt. No
 # other workflow runs them (#60629), so a change to any of these, or to the
 # workflow or this script, runs them in `changes`.
+# test_radio_recording_decider.py and test_radio_canonical_recordings.py ask
+# masc-radio-recording, which `type-check` builds, so the program's own sources
+# count too.
 RADIO_PACKAGE = "addons/radio/"
-RADIO_TESTS = ("addons/tests/test_radio_web.py", "addons/tests/test_radio_receiver_version.py")
+RADIO_TESTS = ("addons/tests/test_radio_web.py", "addons/tests/test_radio_receiver_version.py",
+               "addons/tests/test_radio_recording_decider.py", "addons/tests/test_radio_canonical_recordings.py")
+RADIO_PROGRAMS = ("lib/radio_recording/", "lib/radio_recording_laws/", "lib/radio_recording_wire/",
+                  "bin/masc_radio_recording.ml")
 RADIO_TEST_FIXTURES = (
     "addons/tests/radio_player.test.cjs",
     "addons/tests/radio_report.test.cjs",
     "addons/tests/radio_ci_requirements.txt",
 )
 RADIO_READ = ("addons/protocol.py", "addons/tests/test_radio_addon.py",
-              "addons/tests/stdio_fixture.py",
+              "addons/tests/test_radio_script_desk.py", "addons/tests/stdio_fixture.py",
               "scripts/install-radio.py", "scripts/radio-ctl.py",
               "scripts/ci/run_tests_without_skips.py")
 
@@ -169,6 +175,7 @@ def needs_rocq_check(paths: Iterable[str]) -> bool:
 def is_radio_web_input(path: str) -> bool:
     return (
         path.startswith(RADIO_PACKAGE)
+        or path.startswith(RADIO_PROGRAMS)
         or path in RADIO_TESTS
         or path in RADIO_TEST_FIXTURES
         or path in RADIO_READ

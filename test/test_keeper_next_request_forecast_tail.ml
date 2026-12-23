@@ -216,7 +216,8 @@ let read_end ~closed_messages ~first_message =
   Driver.continuity_of_read
     (Ok
        (Point.of_view ~trace_id ~openings
-          ~unread_lines:(fun ~line:(_ : int) ~within:(_ : Librarian_log.within) -> Point.No_reset)
+          ~unread_lines:(fun ~line:(_ : int) ~within:(_ : Librarian_log.within) ->
+            Point.No_reset { read_through = None })
           view))
 ;;
 

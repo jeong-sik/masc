@@ -95,11 +95,30 @@ let api_error_code (err : Agent_core.Error.api_error) =
   | Agent_core.Retry.Timeout _ -> "api_error_timeout"
 ;;
 
+type effect_review_reason =
+  | Provider_attempt_effect_fenced
+  | Tool_correction_lost
+  | Terminal_effect_failed
+
+let effect_review_reason_to_wire = function
+  | Provider_attempt_effect_fenced -> Keeper_internal_error.provider_attempt_effect_fenced_kind
+  | Tool_correction_lost -> Keeper_internal_error.tool_correction_lost_kind
+  | Terminal_effect_failed -> Keeper_internal_error.terminal_effect_failed_kind
+;;
+
+let effect_review_reason_of_wire name =
+  List.find_opt (fun reason -> String.equal (effect_review_reason_to_wire reason) name)
+    [ Provider_attempt_effect_fenced; Tool_correction_lost; Terminal_effect_failed ]
+;;
+
 let terminal_effect_disposition_to_wire effect_disposition =
-  match Agent_core.Error.terminal_effect_disposition effect_disposition with
-  | Agent_core.Tool_contract.Proven_pre_effect -> "proven_pre_effect"
-  | Agent_core.Tool_contract.Proven_post_effect -> "proven_post_effect"
-  | Agent_core.Tool_contract.Effect_outcome_unknown -> "effect_outcome_unknown"
+  Keeper_internal_error.failure_effect_disposition_of_core effect_disposition
+  |> Tool_result.failure_effect_disposition_to_string
+;;
+
+let terminal_call_code kind id effect_disposition =
+  Printf.sprintf "%s:tool_use_id=%s,effect_disposition=%s"
+    kind id (terminal_effect_disposition_to_wire effect_disposition)
 ;;
 
 let agent_error_code = function
@@ -111,17 +130,12 @@ let agent_error_code = function
     Printf.sprintf "agent_error_hook_execution_failed:hook=%s,stage=%s" hook_name stage
   | Agent_core.Error.TerminalToolEffectFailed
       { tool_use_id; effect_disposition; detail = _ } ->
-    Printf.sprintf
-      "%s:tool_use_id=%s,effect_disposition=%s"
-      Keeper_internal_error.terminal_effect_failed_kind
-      tool_use_id
-      (terminal_effect_disposition_to_wire effect_disposition)
+    terminal_call_code (effect_review_reason_to_wire Terminal_effect_failed)
+      tool_use_id effect_disposition
   | Agent_core.Error.TerminalToolDurabilityFailed
       { invocation; effect_disposition; detail = _ } ->
-    Printf.sprintf
-      "agent_error_terminal_tool_durability_failed:tool_use_id=%s,effect_disposition=%s"
-      (Agent_core.Tool_contract.Invocation.tool_use_id invocation)
-      (terminal_effect_disposition_to_wire effect_disposition)
+    terminal_call_code "agent_error_terminal_tool_durability_failed"
+      (Agent_core.Tool_contract.Invocation.tool_use_id invocation) effect_disposition
   | Agent_core.Error.InputRequired { request_id; question = _; _ } ->
     Printf.sprintf "agent_error_input_required:request_id=%s" request_id
 ;;
@@ -228,12 +242,9 @@ type failure_class =
   | Authorization_refused
   | Provider_runtime_failure of provider_retry
   | Transcript_corruption
-  | Official_client_recovery_required
   | Official_client_session_refused of Keeper_official_client_session_refusal.t
-  | Provider_attempt_effect_fenced
-  | Tool_correction_lost
+  | Effect_review_required of effect_review_reason
   | Accept_rejected
-  | Terminal_effect_failed
   | Internal_error
   | No_failure_policy
 
@@ -246,6 +257,7 @@ let account_refusal_kind = function
   | Keeper_account_refusal.Client_needs_native_tools
   | Keeper_account_refusal.Native_posture_not_permitted
   | Keeper_account_refusal.Account_home_invalid
+  | Keeper_account_refusal.Account_home_unusable
   | Keeper_account_refusal.Key_unusable _
   | Keeper_account_refusal.Runtime_reassigned
   | Keeper_account_refusal.Unknown_keeper
@@ -264,11 +276,11 @@ let account_refusal_kind = function
 ;;
 
 let failure_class_of_agent_error = function
-  | Agent_core.Error.TerminalToolEffectFailed _ -> Terminal_effect_failed
+  | Agent_core.Error.TerminalToolEffectFailed _
+  | Agent_core.Error.TerminalToolDurabilityFailed _ -> Effect_review_required Terminal_effect_failed
   | Agent_core.Error.UnrecognizedStopReason _
   | Agent_core.Error.ToolRoundLimitExceeded _
   | Agent_core.Error.HookExecutionFailed _
-  | Agent_core.Error.TerminalToolDurabilityFailed _
   | Agent_core.Error.InputRequired _ -> No_failure_policy
 ;;
 
@@ -337,27 +349,37 @@ let failure_class_of_provider_error = function
    have never been observed — zero rows across 189 receipt files and every
    August log — so no disposition is named for them from the constructor name
    alone. *)
-let failure_class_of_masc_internal_error error =
-  match Keeper_internal_error.wire_kind_of_masc_internal_error error with
-  | Keeper_internal_error.Wire_runtime_exhausted -> Runtime_exhausted
-  | Keeper_internal_error.Wire_incomplete_tool_transcript -> Transcript_corruption
-  | Keeper_internal_error.Wire_provider_attempt_effect_fenced ->
-    Provider_attempt_effect_fenced
-  | Keeper_internal_error.Wire_tool_correction_lost -> Tool_correction_lost
-  | Keeper_internal_error.Wire_official_client_recovery_required ->
-    Official_client_recovery_required
-  | Keeper_internal_error.Wire_host_stopped_turn -> Internal_error
-  | Keeper_internal_error.Wire_runtime_connection_closed ->
-    Provider_runtime_failure Persistent
-  | Keeper_internal_error.Wire_accept_rejected -> Accept_rejected
-  | Keeper_internal_error.Wire_terminal_effect_failed -> Terminal_effect_failed
-  | Keeper_internal_error.Wire_internal_unhandled_exception
-  | Keeper_internal_error.Wire_internal_bridge_exception
-  | Keeper_internal_error.Wire_internal_contract_rejected -> Internal_error
-  | Keeper_internal_error.Wire_resumable_cli_session
-  | Keeper_internal_error.Wire_receipt_persistence_failed
-  | Keeper_internal_error.Wire_gate_replay_repair_required
-  | Keeper_internal_error.Wire_provider_paths_waiting -> No_failure_policy
+let fenced_empty_without_effect ~effect_disposition ~cause =
+  match effect_disposition with
+  | Keeper_provider_attempt_effect_core.No_effect_observed ->
+    Keeper_internal_error.fenced_cause_empty_no_progress cause = Some true
+  | Effect_attempted | Observation_unavailable -> false
+;;
+
+let failure_class_of_masc_internal_error (error : Keeper_internal_error.masc_internal_error) =
+  let fenced effect_disposition cause reason =
+    if fenced_empty_without_effect ~effect_disposition ~cause
+    then Provider_runtime_failure Transient
+    else Effect_review_required reason
+  in
+  match error with
+  | Runtime_exhausted _ -> Runtime_exhausted
+  | Incomplete_tool_transcript _ -> Transcript_corruption
+  | Provider_attempt_effect_fenced { effect_disposition; cause; _ } ->
+    fenced effect_disposition cause Provider_attempt_effect_fenced
+  | Tool_correction_lost { effect_disposition; cause; _ } ->
+    fenced effect_disposition cause Tool_correction_lost
+  | Runtime_connection_closed _ -> Provider_runtime_failure Persistent
+  | Accept_rejected _ -> Accept_rejected
+  | Terminal_effect_failed _ -> Effect_review_required Terminal_effect_failed
+  | Host_stopped_turn _
+  | Internal_unhandled_exception _
+  | Internal_bridge_exception _
+  | Internal_contract_rejected _ -> Internal_error
+  | Resumable_cli_session _
+  | Receipt_persistence_failed _
+  | Gate_replay_repair_required _
+  | Provider_paths_waiting _ -> No_failure_policy
 ;;
 
 let failure_class = function

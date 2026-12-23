@@ -35,9 +35,9 @@ let verdict_post (source : Q.stimulus) =
   | Completion_authority_rejected rejection ->
     Some (Q.completion_authority_rejection_post_id rejection)
   | Board_routing_pending _ | Board_signal _ | Board_attention _ | Bootstrap
-  | Tool_result_ready _ | Fusion_completed _ | Schedule_due _ | Connector_attention _
+  | Tool_result_ready _ | Schedule_due _ | Connector_attention _
   | Hitl_resolved _ | Ask_answered _ | Task_cancelled _ | Workspace_message _
-  | Delegate_completed _ | Composition_completed _ | Owned_job_completed _ | Check_run_finished _ | Fork_completed _
+  | Delegate_completed _ | Composition_completed _ | Check_run_finished _ | Fork_completed _
   | Patchbay_event _ -> None
 
 let belongs_to_owner ~keeper_name = function
@@ -168,6 +168,26 @@ let read_file ~f path prior =
     | Appended (day, cursor) -> Ok (day, cursor)
     | Cursor_invalidated -> from_start ()
 
+(* Whether [after] is [before] with rows appended. Rows can also start a day
+   file, which is then listed before every file already read. Like a row that
+   reached one of those files after it was read, it waits for the next read. *)
+let only_appended before after =
+  let rec same_files before after =
+    match before, after with
+    | [], [] -> Ok true
+    | (path, prior) :: before, (name, current) :: after when String.equal path name ->
+      (match Fs_compat.jsonl_appended_since path ~prior current with
+       | true -> same_files before after
+       | false -> Ok false
+       | exception Unix.Unix_error (error, _, _) -> Error (Unix.error_message error ^ ": " ^ path))
+    | [], _ :: _ | _ :: _, [] | _ :: _, _ :: _ -> Ok false
+  in
+  let rec skip_started = function
+    | (path, _) :: after when not (List.mem_assoc path before) -> skip_started after
+    | after -> after
+  in
+  same_files before (skip_started after)
+
 let read ~store ~keeper_name ~encode =
   let open Result.Syntax in
   let key = Dated_jsonl.base_dir store in
@@ -179,9 +199,8 @@ let read ~store ~keeper_name ~encode =
       Index.add path entry files)
     (Ok Index.empty) before in
   let* after = inventory store in
-  let stable (path, earlier) (name, later) =
-    String.equal path name && Fs_compat.jsonl_append_only_successor earlier later in
-  if not (List.equal stable before after) then Error "reaction ledger changed while reading verdicts"
+  let* stable = only_appended before after in
+  if not stable then Error "reaction ledger changed while reading verdicts"
   else (remember key files; Ok files)
 
 let merge_entry a b =

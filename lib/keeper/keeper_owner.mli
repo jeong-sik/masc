@@ -8,16 +8,6 @@
 
 val mailbox_capacity : int
 
-val install_state_change_observer : (unit -> unit) -> unit
-(** Install the process-wide non-yielding observer invoked after a
-    health-visible metadata, operation, turn, or shutdown projection changes.
-    A metadata persistence failure or exception also notifies: the file may
-    have changed before durability became uncertain. Observer failures, including a
-    callback-raised cancellation when the Owner fiber is still live, are
-    logged and do not change the accepted result. Cancellation of the Owner
-    fiber itself propagates; if a persistence exception is already unwinding,
-    that original exception takes precedence over an observer exception. *)
-
 type store =
   { replace : Keeper_meta_contract.keeper_meta -> (unit, string) result
   ; remove : Keeper_meta_contract.keeper_meta -> (unit, string) result
@@ -233,14 +223,12 @@ type error =
 type operation_execution =
   | Operation_deferred
   | Operation_succeeded of { outcome_ref : string }
-  | Operation_failed of
-      { kind : Chat_operation.failure_kind
-      ; detail : string
-      ; outcome_ref : string option
-          (** An existing producer reference is retained. When absent, Owner
-              preserves the unambiguous original turn observed by this actual
-              invocation, including exception/cancellation settlement. *)
-      }
+  | Operation_failed of Chat_operation.failure
+      (** The same facts are read back from the accepted operation on
+          settlement and recovery. Before committing them, the Owner fills
+          an absent outcome reference from this invocation's unambiguous
+          turn. The store considers native call evidence when recording the
+          public issue for this operation. *)
 
 type operation_executor =
   sw:Eio.Switch.t ->
@@ -281,7 +269,10 @@ type operation_runner =
     must not re-enter this Owner or look up a new
     admission capability. It projects retained facts idempotently; its failure
     cannot undo them. Failed operations are available through
-    {!failed_operations_at_start} for restart projection recovery. Deferred
+    {!failed_operations_at_start} for restart projection recovery. If a store
+    outage obscures the commit or its readback, availability recovery keeps
+    the leader's identity until it can read and project the accepted batch.
+    Deferred
     executions may have no terminal and must not be projected as completed.
 
     [on_queued_operation_cancelled] runs after {!cancel_queued_operation}
@@ -727,6 +718,29 @@ val cancel_queued_operation
     for that child to finish before committing cancellation. A caller can stop
     waiting after sending the command; the Owner still runs it. *)
 
+type operation_stop =
+  | Stopped_operations of { interrupted : bool; cancelled : int }
+  | Stop_unconfirmed of string
+
+type pending_stop
+
+val begin_operation_stop
+  :  t
+  -> matches:(Yojson.Safe.t -> bool)
+  -> authorize:(unit -> (bool, string) result)
+  -> (pending_stop, error) result
+(** Select queued and running executions in one mailbox step. [matches] must
+    accept every source of a shared execution. [authorize] runs immediately
+    before each effect, including a cancellation after child teardown. Loss
+    of authority ends the walk, uncertainty returns [Stop_unconfirmed].
+    Both callbacks must tolerate a store worker and never re-enter the Owner.
+    The admission lock covers this step, including any interrupt. *)
+
+val await_operation_stop : pending_stop -> (operation_stop, error) result
+(** Wait outside the admission lock. A publishing child may have requeued
+    its execution, including during interruption. The Owner settles that
+    cancellation before starting another child, even if the caller leaves. *)
+
 val batch_operations : t -> Chat_operation.Operation_id.t -> (Chat_operation.t list, error) result
 val claim_next_operation : t -> (Chat_operation.t option, error) result
 (** Manual claim on a free Owner. When a child holds the slot only that
@@ -751,10 +765,6 @@ module For_testing : sig
     base_path:string -> keeper_name:string -> store -> Keeper_owner_reducer.transition ->
     (Keeper_owner_reducer.state, error) result
   (** Exercise the Owner's persistence exception boundary without a mailbox. *)
-
-  val observe_state_changes : sw:Eio.Switch.t -> (unit -> unit) -> unit
-  (** Compose a non-yielding test observer with the installed observer until
-      switch release. For serial test scopes; preserves the prior observer. *)
 
   val mailbox_depth : t -> int
 

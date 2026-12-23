@@ -28,7 +28,7 @@ let without_team lab ~channel_id ~message =
   let continuation_channel = require (Channel.slack ~team_id:None ~channel_id ~thread_ts
       ~user_id ~sender_team_id:None) in
   let delivery : Gate_keeper_backend.connector_delivery =
-    { continuation_channel; fork_candidate=None; workspace_id=None; attachments=[]
+    { continuation_channel; fork_candidate=None; workspace_id=None; attachments=[]; mention_source = Gate_keeper_backend.Message_body
     ; surface=Surface_ref.Slack {team_id=None;channel_id;channel_name=None;thread_ts}
     ; conversation_id=Some (Keeper_fork_channel.slack_conversation_id ~channel_id)
     ; external_message_id=Some message } in
@@ -49,7 +49,7 @@ let settle lab ~confirmed =
     ~keeper ~trace ~now:(now ())) |> Option.get in
   let answer = "synthetic answer" in
   let draft : Keeper_fork.draft =
-    {text=answer;runtime=route;input_tokens=None;output_tokens=None} in
+    {text=answer;runtime=runtime_id;input_tokens=None;output_tokens=None} in
   let sending = require_db (S.change db ~now:(now ()) current (Begin_effect (draft, Authorized))) in
   let action = match current.input.source with
     | Dialogue d when confirmed -> S.Applied (require (D.receipt d ~answer ~posted:"202"))

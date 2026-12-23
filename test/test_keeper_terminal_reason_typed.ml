@@ -125,6 +125,107 @@ let terminal_effect_tool_failure =
        })
 ;;
 
+let () =
+  let module T = Masc.Keeper_turn_terminal in
+  let module D = Masc.Keeper_turn_disposition in
+  List.iter
+    (fun error ->
+       let wire = Tr.code_of_core_error error in
+       let terminal = T.of_failure ~raw_error:"no diagnostic text" error in
+       let row = T.to_json terminal in
+       check "the ledger keeps the typed error's original code"
+         (T.code terminal = wire && Json_util.get_string_nonempty row "code" = Some wire);
+       check "a turn with a possible tool effect asks for a check before another attempt"
+         (Json_util.get_string_nonempty row "next_action" = Some "review_effect_before_retry");
+       let decoded = Option.get (T.of_json row) in
+       check "review reason and diagnostic code survive the ledger"
+         (D.equal terminal.disposition decoded.disposition && T.code decoded = wire
+          && decoded.next_action = terminal.next_action);
+       let fields = Yojson.Safe.Util.to_assoc row in
+       check "duplicate review reason is not authoritative"
+         (T.of_json (`Assoc (("effect_review_reason", `String "unknown") :: fields)) = None);
+       check "a conflicting diagnostic is not a typed review"
+         (T.of_json (`Assoc (("code", `String "success") :: List.remove_assoc "code" fields)) = None);
+       let contradictory =
+         ("code", `String "success") :: ("disposition", `String "success")
+         :: (fields |> List.remove_assoc "code" |> List.remove_assoc "disposition")
+       in
+       check "a review cannot bless two matching success labels"
+         (T.of_json (`Assoc contradictory) = None);
+       check "an action on a success row cannot establish a review"
+         (T.of_json (`Assoc (List.remove_assoc "effect_review_reason" contradictory)) = None);
+       check "a persisted code alone cannot confer typed replay authority"
+         (not (D.equal terminal.disposition (D.of_wire wire))))
+    [ KIE.core_error_of_masc_internal_error fenced_error
+    ; KIE.core_error_of_masc_internal_error lost_error
+    ; terminal_effect_tool_failure
+    ];
+  List.iter (fun fields ->
+    check "an ambiguous legacy result has no verdict" (T.of_json (`Assoc fields) = None))
+    [ [ "code", `String "success"; "disposition", `String "checkpoint" ]
+    ; [ "code", `String "success"; "code", `String "checkpoint" ]
+    ; [ "disposition", `String "success"; "disposition", `String "checkpoint" ]
+    ];
+  let ordinary =
+    T.of_failure ~raw_error:KIE.terminal_effect_failed_kind
+      (Agent_core.Error.Api (Agent_core.Retry.Overloaded { message = "server busy" }))
+  in
+  check "a lookalike diagnostic cannot redirect a provider failure"
+    (ordinary.next_action = Some "inspect_latest_error")
+;;
+
+(* A failed tool can outlive the provider attempt. While the registry still
+   has the typed failure, its decision must survive an unavailable or older
+   receipt, including when the next turn will wake on its own. *)
+let check_effect_review error =
+  let module K = Masc.Keeper_unified_turn_types in
+  let module B = Masc.Keeper_status_bridge_blocker in
+  let module Status = Masc.Keeper_status_bridge in
+  let module A = Masc.Keeper_attention_reason in
+  let raw_error = Agent_core.Error.to_string error in
+  let terminal = Masc.Keeper_turn_terminal.of_failure ~raw_error error in
+  let reason =
+    K.registry_failure_reason_of_terminal_reason
+      ~core_error:error terminal ~raw_error
+      ~terminal_error_origin:(K.Terminal_error_from { runtime_id = "runtime-1"; attempt = 1 })
+    |> Option.get
+  in
+  let label = Tr.code_of_core_error error in
+  check ("the roster preserves the effect review for " ^ label)
+    (Masc.Keeper_tool_surface_ops.keeper_failure_cause reason = "effect_review_required");
+  let blocker =
+    B.runtime_blocker_surface_of_failure_reason
+      ~latest_receipt:(fun () -> failwith "a typed failure needs no receipt read") reason
+    |> Option.get
+  in
+  check ("the blocker preserves the effect review for " ^ label)
+    (B.runtime_blocker_class_to_string blocker.blocker_class = "effect_review_required");
+  let meta =
+    meta_fixture_exn
+      (`Assoc [ "name", `String "effect-fixture"; "trace_id", `String "effect-fixture" ])
+  in
+  List.iter
+    (fun disposition ->
+       let attention =
+         Status.attention_of_surface_reading
+           ~disposition ~keepalive_running:true ~meta (Some blocker)
+           (Status.Approval_queue_ready 0)
+       in
+       check ("a person checks the effect for " ^ label)
+         (Option.map A.to_wire attention = Some "effect_review_required"
+          && Option.map A.next_human_action attention = terminal.next_action))
+    [ None; Some (R.Disp_retry_later, R.Reason_provider_runtime_error)
+    ; Some (R.Disp_pass, R.Reason_healthy) ]
+;;
+
+let () =
+  List.iter check_effect_review
+    [ KIE.core_error_of_masc_internal_error fenced_error
+    ; KIE.core_error_of_masc_internal_error lost_error
+    ; terminal_effect_tool_failure
+    ]
+;;
+
 let corpus : (string * Tr.t) list =
   [ "success", Tr.Completed
   ; "checkpoint", Tr.Checkpoint
@@ -134,13 +235,6 @@ let corpus : (string * Tr.t) list =
   ; "non_executable_phase:paused", Tr.Phase_not_executable Keeper_state_machine.Paused
   ; "registry_phase_missing", Tr.Registry_phase_missing
     (* What [kind_of_masc_internal_error] emits, one per constructor. *)
-  ; ( "official_client_recovery_required"
-    , masc
-        (KIE.Official_client_recovery_required
-           { runtime_id = "claude_code"
-           ; recovery_id = "recovery-1"
-           ; reason = KIE.Bootstrap_floor_exceeded
-           }) )
   ; ( "runtime_exhausted"
     , masc (KIE.Runtime_exhausted { runtime_id = "lane"; reason = KIE.All_providers_failed })
     )
@@ -342,12 +436,9 @@ let () =
           | Tr.Config_invalid
           | Tr.Provider_runtime_failure _
           | Tr.Transcript_corruption
-          | Tr.Official_client_recovery_required
           | Tr.Official_client_session_refused _
-          | Tr.Provider_attempt_effect_fenced
-          | Tr.Tool_correction_lost
+          | Tr.Effect_review_required _
           | Tr.Accept_rejected
-          | Tr.Terminal_effect_failed
           | Tr.Internal_error
           | Tr.No_failure_policy -> false))
     [ "api_error_auth"
@@ -423,12 +514,6 @@ let frozen_operator_disposition (receipt : R.t)
   else if
     String.equal terminal_reason Keeper_internal_error.incomplete_tool_transcript_kind
   then R.Disp_operator_action_required, R.Reason_transcript_corruption
-  else if
-    String.equal
-      terminal_reason
-      Keeper_internal_error.official_client_recovery_required_kind
-  then
-    R.Disp_operator_action_required, R.Reason_official_client_recovery_required
   else if
     String.equal
       terminal_reason
@@ -542,6 +627,77 @@ let base_receipt : R.t =
   ; extra_system_context_injected_size = None
   ; extra_system_context_computed_size = None
   }
+;;
+
+let () =
+  let intervention = R.Review_effect Tr.Terminal_effect_failed in
+  let prior = R.intervention_disposition intervention in
+  let actions ?(active = true) (receipt : R.t) =
+    let trace_id = receipt.trace_id in
+    let trace = Result.get_ok (Keeper_id.Trace_id.of_string trace_id) in
+    let observation : R.latest_observation =
+      { row = Some (R.observe_row (R.to_json receipt))
+      ; diagnosis = Ok (lazy (failwith "action selection does not need a second read")) }
+    in
+    let result = R.operator_actions ~trace_id
+        ~turn:(During { number = 1; started_at = 0. })
+        ?failure_precedes_turn:(if active then Some (trace, 1) else None)
+        ~intervention:(if active then Some intervention else None) observation
+    in
+    check "history always keeps the writer's verdict"
+      (result.recorded = Some (R.operator_disposition receipt));
+    result
+  in
+  let failed error =
+    { base_receipt with terminal_reason = Tr.Failed error; runtime_outcome = R.Runtime_failed }
+  in
+  let quota = failed (Agent_core.Error.Api (Agent_core.Retry.RateLimited
+      { message = "quota"; retry_after = None })) in
+  let waiting = failed (KIE.core_error_of_masc_internal_error
+      (KIE.Provider_paths_waiting { runtime_id = "pending"; release_at = 1_700_000_300. })) in
+  let completed = { base_receipt with outcome = `Ok } in
+  List.iter (fun receipt ->
+    let decision = actions receipt in
+    check "receipts cannot acknowledge a live effect on their own"
+      (decision.receipt_current && decision.effective = Some prior
+       && decision.report = Active_report intervention))
+    [ quota; waiting
+    ; { waiting with degraded_retry_deferred =
+          Some { EC.next_runtime = "runtime-2"; fallback_reason = EC.Provider_release_wait } }
+    ; failed (Agent_core.Error.Config (Agent_core.Error.MissingEnvVar { var_name = "X" }))
+    ; completed; { completed with runtime_outcome = Runtime_not_dispatched } ];
+  let superseding = failed (KIE.core_error_of_masc_internal_error lost_error) in
+  let updated = actions superseding in
+  check "a later tool effect supplies its own cause"
+    (updated.report = Superseded_by_receipt
+     && updated.effective = Some (R.Disp_effect_review_required, R.Reason_tool_correction_lost));
+  check "a committed reset releases the earlier review"
+    ((actions ~active:false completed).effective = Some (R.Disp_pass, R.Reason_healthy))
+;;
+
+let () =
+  let scope = "empty-turn" in
+  let cause =
+    KIE.Fenced_masc
+      (KIE.Accept_rejected
+         { scope; model = None; reason_kind = Some KIE.Accept_no_usable_progress
+         ; response_shape = Some KIE.Accept_response_empty; stop_reason = None
+         ; reason = "empty assistant turn" })
+  in
+  List.iter (fun (effect_disposition, review) ->
+    let error = KIE.core_error_of_masc_internal_error
+      (KIE.Provider_attempt_effect_fenced { runtime_id = scope; effect_disposition; cause }) in
+    let terminal = Masc.Keeper_turn_terminal.of_failure ~raw_error:"" error in
+    let receipt = { base_receipt with terminal_reason = Tr.Failed error } in
+    let expected =
+      if review then R.Disp_effect_review_required, R.Reason_provider_attempt_effect_fenced
+      else R.Disp_retry_later, R.Reason_transient_runtime_retry
+    in
+    check "receipt and ledger share the empty-turn effect evidence"
+      (R.operator_disposition receipt = expected
+       && (terminal.next_action = Some Masc.Keeper_turn_disposition.effect_review_action) = review))
+    Keeper_provider_attempt_effect_core.[ No_effect_observed, false; Effect_attempted, true
+                                       ; Observation_unavailable, true ]
 ;;
 
 let () =
@@ -685,12 +841,9 @@ let () =
     | Tr.Runtime_exhausted
     | Tr.Provider_runtime_failure _
     | Tr.Transcript_corruption
-    | Tr.Official_client_recovery_required
     | Tr.Official_client_session_refused _
-    | Tr.Provider_attempt_effect_fenced
-    | Tr.Tool_correction_lost
+    | Tr.Effect_review_required _
     | Tr.Accept_rejected
-    | Tr.Terminal_effect_failed
     | Tr.Internal_error
     | Tr.No_failure_policy -> "neither"
   in
@@ -719,24 +872,6 @@ let () =
   check
     "transcript corruption emits operator broadcast"
     (R.needs_operator_broadcast (fst transcript_corruption));
-  let official_client_recovery =
-    disposition_of
-      ~runtime_outcome:R.Runtime_not_dispatched
-      Keeper_internal_error.official_client_recovery_required_kind
-  in
-  check
-    "official-client recovery requires operator action without a runtime claim"
-    (official_client_recovery
-     = ( R.Disp_operator_action_required
-       , R.Reason_official_client_recovery_required ));
-  check
-    "official-client recovery emits an operator broadcast"
-    (R.needs_operator_broadcast (fst official_client_recovery));
-  check
-    "official-client recovery reason keeps the producer's spelling"
-    (String.equal
-       (R.operator_disposition_reason_to_string (snd official_client_recovery))
-       Keeper_internal_error.official_client_recovery_required_kind);
   let fenced_json = Keeper_internal_error.masc_internal_error_to_json fenced_error in
   check
     "provider-attempt fence codec emits the canonical kind"
@@ -887,6 +1022,62 @@ let applied_lane =
   { EC.next_runtime = "runtime-2"; fallback_reason = EC.Rate_limit }
 ;;
 
+(* The terminal tool can succeed before the pipeline loses the durable
+   acknowledgement. A previous runtime switch says nothing about that write. *)
+let () =
+  let module E = Agent_core.Error in
+  let module T = Agent_core.Tool_contract in
+  List.iter
+    (fun (effect_disposition, expected_code) ->
+       let invocation =
+         T.Invocation.create
+           ~tool_use_id:"artifact-1"
+           ~turn:1
+           ~schedule:{ planned_index = 0; batch_index = 0; batch_size = 1; execution_mode = T.Serial }
+           ~completion:(T.Terminal_after_success (E.terminal_effect_disposition effect_disposition))
+       in
+       let error =
+         E.Agent
+           (E.TerminalToolDurabilityFailed
+              { invocation; effect_disposition; detail = "receipt persistence failed" })
+       in
+       check_effect_review error;
+       let terminal = Masc.Keeper_turn_terminal.of_failure ~raw_error:"" error in
+       check "the ledger directs a lost tool receipt to the same effect review"
+         (terminal.next_action = Some "review_effect_before_retry"
+          && Masc.Keeper_turn_terminal.code terminal = expected_code);
+       let module T = Masc.Keeper_turn_terminal in
+       check "durability errors use the same review codec"
+         (Option.exists (fun (read : T.t) ->
+            Masc.Keeper_turn_disposition.equal read.disposition terminal.disposition)
+            (T.of_json (T.to_json terminal)));
+       List.iter
+         (fun (degraded_retry_applied, runtime_fallback_applied) ->
+            let receipt =
+              { base_receipt with
+                terminal_reason = Tr.Failed error
+              ; runtime_outcome = R.Runtime_failed
+              ; degraded_retry_applied
+              ; runtime_fallback_applied
+              }
+            in
+            let row = R.to_json receipt in
+            check
+              "a lost terminal tool receipt requires checking the effect before another attempt"
+              (R.receipt_operator_disposition row
+               = Some (R.Disp_effect_review_required, R.Reason_terminal_effect_failed));
+            check
+              "the receipt keeps the failed invocation and its effect disposition"
+              (Json_util.get_string_nonempty row "terminal_reason_code"
+               = Some expected_code))
+         [ None, false; None, true; Some applied_lane, false ])
+    [ ( E.proven_post_terminal_effect
+      , "agent_error_terminal_tool_durability_failed:tool_use_id=artifact-1,effect_disposition=proven_post_effect" )
+    ; ( E.unknown_terminal_effect
+      , "agent_error_terminal_tool_durability_failed:tool_use_id=artifact-1,effect_disposition=effect_outcome_unknown" )
+    ]
+;;
+
 let deferred_lane =
   { EC.next_runtime = "runtime-3"; fallback_reason = EC.Deferred_runtime_lane }
 ;;
@@ -933,18 +1124,33 @@ let disp_pair_to_string (d, r) =
     (R.operator_disposition_reason_to_string r)
 ;;
 
-let operator_disposition_kinds =
-  [ R.Disp_pass
-  ; R.Disp_fail_open_next_runtime
-  ; R.Disp_retry_later
-  ; R.Disp_pass_next_model
-  ; R.Disp_operator_action_required
-  ; R.Disp_effect_review_required
-  ; R.Disp_user_cancelled
-  ; R.Disp_skipped
-  ; R.Disp_unknown
-  ]
+let test_receipt_pair kind reason extras =
+  R.receipt_operator_disposition
+    (`Assoc ([ "operator_disposition", `String kind
+             ; "operator_disposition_reason", `String reason ] @ extras))
 ;;
+
+let () =
+  List.iter (fun (kind, reason) ->
+    check ("inconsistent receipt: " ^ kind ^ "/" ^ reason)
+      (test_receipt_pair kind reason [] = None))
+    [ "pass", "terminal_effect_failed"
+    ; "effect_review_required", "healthy"
+    ; "operator_action_required", "tool_correction_lost"
+    ; "retry_later", "authorization_refused"
+    ; "unknown", "healthy" ];
+  List.iter (fun (field, duplicate) ->
+    check ("duplicate " ^ field ^ " is ambiguous")
+      (test_receipt_pair "pass" "healthy" [field, `String duplicate] = None))
+    [ "operator_disposition", "pass"
+    ; "operator_disposition", "effect_review_required"
+    ; "operator_disposition_reason", "healthy"
+    ; "operator_disposition_reason", "terminal_effect_failed" ]
+;;
+
+(* The frozen classifier and the separate session-refusal cases give
+   an independent set of attainable pairs for the receipt reader. *)
+let expected_pairs = Hashtbl.create (List.length R.all_of_operator_disposition_reason)
 
 let () =
   List.iter
@@ -959,7 +1165,7 @@ let () =
             "operator_disposition_kind_of_string round-trips %s"
             label)
          (parsed = Some label))
-    operator_disposition_kinds;
+    R.all_of_operator_disposition_kind;
   check
     "operator_disposition_kind_of_string rejects legacy blocked_runtime"
     (R.operator_disposition_kind_of_string "blocked_runtime" = None)
@@ -1007,6 +1213,7 @@ let () =
                                      let got =
                                        R.operator_disposition receipt
                                      in
+                                     Hashtbl.replace expected_pairs want ();
                                      if want <> got
                                      then (
                                        incr mismatches;
@@ -1143,11 +1350,8 @@ let () =
        | Tr.Authorization_refused
        | Tr.Provider_runtime_failure _
        | Tr.Transcript_corruption
-       | Tr.Official_client_recovery_required
-       | Tr.Provider_attempt_effect_fenced
-       | Tr.Tool_correction_lost
+       | Tr.Effect_review_required _
        | Tr.Accept_rejected
-       | Tr.Terminal_effect_failed
        | Tr.Internal_error
        | Tr.No_failure_policy -> false)
     | Tr.Completed
@@ -1231,12 +1435,11 @@ let class_label = function
   | Tr.Config_invalid -> "config invalid"
   | Tr.Authorization_refused -> "authorization refused"
   | Tr.Transcript_corruption -> "transcript corruption"
-  | Tr.Official_client_recovery_required -> "official-client recovery"
   | Tr.Official_client_session_refused _ -> "official-client session refused"
-  | Tr.Provider_attempt_effect_fenced -> "effect fenced"
-  | Tr.Tool_correction_lost -> "tool correction lost"
+  | Tr.Effect_review_required Tr.Provider_attempt_effect_fenced -> "effect fenced"
+  | Tr.Effect_review_required Tr.Tool_correction_lost -> "tool correction lost"
   | Tr.Accept_rejected -> "accept rejected"
-  | Tr.Terminal_effect_failed -> "terminal effect failed"
+  | Tr.Effect_review_required Tr.Terminal_effect_failed -> "terminal effect failed"
   | Tr.Internal_error -> "internal error"
   | Tr.No_failure_policy -> "no failure policy"
 ;;
@@ -1365,7 +1568,7 @@ let () =
   let blocker =
     { Blocker.blocker_class = Blocker.Blocked_by_provider_runtime_error
     ; summary = lazy "400 invalid_request"
-    ; signature = None
+    ; diagnostic = None
     }
   in
   check
@@ -1593,19 +1796,18 @@ let () =
       let runtime_path = Filename.concat workspace_dir "runtime.toml" in
       Fs_compat.save_file runtime_path {|
 [runtime]
-default = "test_provider.test_model"
+default = "main"
 [providers.test_provider]
 display-name = "Test Provider"
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:1"
-[models.test_model]
-api-name = "test-model"
+max-concurrent = 1
+[runtime.orders.main]
+steps = [{ service = "test_provider", model = "test-model" }]
+[runtime.services.test_provider.models.test-model]
 max-context = 8192
 tools-support = true
 streaming = true
-[test_provider.test_model]
-is-default = true
-max-concurrent = 1
 |};
       (match Runtime.init_default ~config_path:runtime_path with
        | Ok () -> () | Error detail -> failwith detail);
@@ -1633,7 +1835,7 @@ max-concurrent = 1
            let observation = Masc.Keeper_world_observation.observe
              ~pending_board_events:(Some []) ~config ~meta in
            let result = { (run_result ~stop_reason ()) with
-             runtime_id = "test_provider.test_model";
+             runtime_id = "test_provider.test-model";
              turn_outcome =
                Masc.Keeper_turn_outcome.of_result_surface
                  ~response_text:"done" stop_reason } in
@@ -1688,6 +1890,8 @@ max-concurrent = 1
            (* The fallback receipt projection must agree even if no decision
               row was retained. The full stop cause remains separately visible. *)
            let receipt = { base_receipt with keeper_name = name; outcome = `Ok;
+             trace_id = Keeper_id.Trace_id.to_string updated.runtime.trace_id;
+             turn_count = Some 1;
              runtime_outcome = R.Runtime_completed; stop_reason = Some stop_reason;
              terminal_reason = R.terminal_reason_of_stop_reason stop_reason } in
            let json = R.to_json receipt in
@@ -1776,7 +1980,7 @@ max-concurrent = 1
                             ; cost_usd = None
                             }
                       })
-                 ~runtime_attempt:("run-left", "test_provider.test_model", 0) ()
+                 ~runtime_attempt:("run-left", "test_provider.test-model", 0) ()
              with
              | Ok () -> ()
              | Error (_ : Masc.Keeper_hooks_agent_core.append_failure) ->
@@ -1791,7 +1995,7 @@ max-concurrent = 1
                match
                  Masc.Keeper_turn_spend.observe_agent_core_response
                    (Masc.Keeper_turn_spend.start_attempt Masc.Keeper_turn_spend.empty
-                      ~routing_run_id:"run-left" ~runtime_id:"test_provider.test_model"
+                      ~routing_run_id:"run-left" ~runtime_id:"test_provider.test-model"
                       ~lane_attempt_index:0)
                    ~response_id:"" ~ordinal:1 ~model:"test-model"
                    (Some
@@ -1810,7 +2014,7 @@ max-concurrent = 1
              ~pending_board_events:(Some []) ~config ~meta in
            let usage = { Agent_core.Types.zero_api_usage with input_tokens = 100; output_tokens = 10 } in
            let result = { (run_result ~stop_reason ~usage ()) with
-             runtime_id = "test_provider.test_model";
+             runtime_id = "test_provider.test-model";
              turn_outcome =
                Masc.Keeper_turn_outcome.of_result_surface
                  ~response_text:"done" stop_reason } in
@@ -2464,97 +2668,19 @@ max-concurrent = 1
           | Some _ | None -> false);
        check "recovered presence clears the heartbeat failure"
          (Masc.Keeper_registry.clear_heartbeat_failure_exact entry_after_success);
-       (* A resolved native session can complete without a Keeper restart.
-          Exercise the real store transitions and Completed success owner;
-          the completed provider result is synthetic, not a provider call. *)
-       let module Session = Masc.Keeper_official_client_session_store in
-       let runtime_id = "synthetic-native-recovery" in
-       let started =
-         Session.claim ~base_path:config.base_path ~keeper_name ~expected:None
-           ~client_kind:Session.Codex ~runtime_id
-           ~owner_epoch:(Session.process_epoch ())
-           ~tool_surface_sha256:(Session.tool_surface_sha256
-             ~native_posture:Runtime_native_tools.Native_read []) ~updated_at:1.
-         |> Result.get_ok
-       in
-       let held =
-         Session.require_recovery ~base_path:config.base_path ~keeper_name
-           ~expected:started ~failure:(Session.Input_rejected Session.Effect_fenced)
-           ~detail:"synthetic observed tool activity" ~required_at:2.
-         |> Result.get_ok
-       in
-       let recovery_id =
-         match held.phase with
-         | Session.Recovery_required required -> required.recovery_id
-         | Session.Ready | Session.Start _ | Session.Active _
-         | Session.Turn_inflight _ | Session.Settled _ ->
-           failwith "held recovery did not enter Recovery_required phase"
-       in
-       check "next-turn same-runtime claim auto-supersedes Input_rejected"
-         (Result.is_ok
-            (Session.plan_claim ~expected:(Some held)
-               ~client_kind:Session.Codex ~runtime_id));
-       check "superseded_input_rejection preserves Effect_fenced"
-         (Session.superseded_input_rejection
-            ~expected:(Some held)
-            ~client_kind:Session.Codex
-            ~runtime_id
-          = Session.Superseding_effect_fenced);
-       let claim_error =
-         Session.Input_recovery_required
-           { runtime_id; recovery_id; reason = Session.Effect_fenced }
-       in
-       let core_error = Session.core_error_of_claim_error claim_error in
-       let raw_error = Agent_core.Error.to_string core_error in
-       let terminal = Masc.Keeper_turn_terminal.of_failure ~raw_error core_error in
-       let reason =
-         Masc.Keeper_unified_turn_types.registry_failure_reason_of_terminal_reason
-           ~core_error terminal ~raw_error ~terminal_error_origin:Masc.Keeper_unified_turn_types.Terminal_error_not_from_a_candidate
-       in
-       Masc.Keeper_registry.set_failure_reason ~base_path:config.base_path
-         keeper_name reason;
-       check "native refusal increments failure debt"
-         (Masc.Keeper_turn_failure_streak.increment
-            ~base_path:config.base_path ~keeper_name = 1);
-       let public_before_recovery =
-         Option.bind (registered_entry ()).last_failure_reason
-           (Masc.Keeper_status_bridge.runtime_blocker_surface_of_failure_reason
-               ~latest_receipt:(fun () -> Masc.Keeper_execution_receipt.No_receipt))
-         |> Option.map (fun surface ->
-                Masc.Keeper_status_bridge.runtime_blocker_class_to_string
-                  surface.Masc.Keeper_status_bridge.blocker_class)
-       in
-       check "native refusal appears on the public status before recovery"
-         (public_before_recovery = Some "official_client_recovery_required");
-       let reopened, application =
-         Session.resolve_recovery ~base_path:config.base_path ~keeper_name
-           ~expected:held ~recovery_id ~resolution:Session.Restart_fresh
-           ~resolved_by:"synthetic-operator" ~resolved_at:3.
-         |> Result.get_ok
-       in
-       check "synthetic recovery resolution applied" (application = Session.Applied);
-       check "resolved native session admits the next same-runtime claim"
-         (Result.is_ok (Session.plan_claim ~expected:(Some reopened)
-            ~client_kind:Session.Codex ~runtime_id));
-       UTS.reset_turn_failures_for_stop_reason ~config ~updated_meta:meta (run_result ());
-       let entry_after_recovery = registered_entry () in
-       check "completed turn after recovery clears current failure"
-         (entry_after_recovery.last_failure_reason = None);
-       check "completed turn after recovery clears failure count"
-         (entry_after_recovery.turn_failure_streak = None);
        Masc.Keeper_heartbeat_loop.refresh_failure_reason_after_turn
-         ~registry_entry:entry_after_recovery
+         ~registry_entry:(registered_entry ())
          ~turn_fail_count:
            (Masc.Keeper_registry.get_turn_failures
               ~base_path:config.base_path keeper_name);
-       check "post-turn heartbeat refresh keeps the successful recovery clear"
+       check "post-turn heartbeat refresh leaves no failure reason"
          ((registered_entry ()).last_failure_reason = None);
-       let public_after_recovery =
+       let public =
          Masc.Keeper_status_bridge.runtime_blocker_fields_json config meta
        in
-       check "public current blocker is absent after recovery and completion"
-         (List.assoc_opt "runtime_blocker_class" public_after_recovery = Some `Null
-          && List.assoc_opt "runtime_blocker_summary" public_after_recovery = Some `Null))
+       check "no public blocker after the turn completes"
+         (List.assoc_opt "runtime_blocker_class" public = Some `Null
+          && List.assoc_opt "runtime_blocker_summary" public = Some `Null))
 ;;
 
 let () =
@@ -3438,8 +3564,8 @@ let () =
   with_temp_dir "keeper-decision-row-lane" @@ fun workspace_dir ->
   let keeper_name = "decision-row-lane" in
   let lane = "decision-lane" in
-  let head_runtime = "primary.test_model" in
-  let answering_runtime = "fallback.test_model" in
+  let head_runtime = "primary.test-model" in
+  let answering_runtime = "fallback.test-model" in
   let config = Masc.Workspace.default_config workspace_dir in
   let meta : KMC.keeper_meta =
     meta_fixture_exn
@@ -3462,31 +3588,33 @@ let () =
   Fs_compat.save_file runtime_path
     (Printf.sprintf {|
 [runtime]
-default = "%s"
-[runtime.lanes.%s]
-candidates = ["%s", "%s"]
+default = "main"
+[runtime.orders.main]
+steps = [{ service = "primary", model = "test-model" }]
+[runtime.orders.%s]
+steps = [{ service = "primary", model = "test-model" }, { service = "fallback", model = "test-model" }]
 [runtime.assignments]
 %s = "%s"
 [providers.primary]
 display-name = "Primary Provider"
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:1"
+max-concurrent = 1
 [providers.fallback]
 display-name = "Fallback Provider"
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:2"
-[models.test_model]
-api-name = "test-model"
+max-concurrent = 1
+[runtime.services.primary.models.test-model]
 max-context = 8192
 tools-support = true
 streaming = true
-[primary.test_model]
-is-default = true
-max-concurrent = 1
-[fallback.test_model]
-max-concurrent = 1
+[runtime.services.fallback.models.test-model]
+max-context = 8192
+tools-support = true
+streaming = true
 |}
-       head_runtime lane head_runtime answering_runtime keeper_name lane);
+       lane keeper_name lane);
   (match Runtime.init_default ~config_path:runtime_path with
    | Ok () -> () | Error detail -> failwith detail);
   let observation =
@@ -3748,7 +3876,7 @@ let () =
      Masc.Keeper_unified_turn_types.registry_failure_reason_of_terminal_reason
        ~core_error terminal ~raw_error ~terminal_error_origin:Masc.Keeper_unified_turn_types.Terminal_error_not_from_a_candidate
    with
-   | Some (Masc.Keeper_registry.Provider_runtime_error { detail; code; _ }) ->
+   | Some (Masc.Keeper_registry.Turn_effect_review { detail; code; _ }) ->
      check
        "a fenced attempt's registry detail is its typed summary"
        (String.equal detail (Masc.Keeper_types_profile.short_preview expected_summary));
@@ -3758,7 +3886,7 @@ let () =
      check
        "a fenced attempt keeps its typed code"
        (String.equal code "provider_attempt_effect_fenced")
-   | Some _ | None -> check "a fenced attempt maps to a provider runtime error" false);
+   | Some _ | None -> check "a fenced attempt calls for effect review" false);
   (* Only fences take the cause-first path: every other error keeps the
      preview of its raw error. *)
   check
@@ -3783,8 +3911,7 @@ let () =
       R.Disp_operator_action_required, R.Reason_official_client_session_refused
     | Refusal.Claim_held_by_this_process ->
       R.Disp_retry_later, R.Reason_official_client_session_refused
-    | Refusal.Task_reference_unsupported | Refusal.Continuation_on_other_runtime
-    | Refusal.Guest_sessions_in_server_home ->
+    | Refusal.Task_reference_unsupported | Refusal.Continuation_on_other_runtime ->
       R.Disp_fail_open_next_runtime, R.Reason_official_client_session_refused
   in
   List.iter
@@ -3800,8 +3927,8 @@ let () =
           | Tr.Official_client_session_refused decoded -> decoded = refusal
           | Tr.Runtime_exhausted | Tr.Config_invalid | Tr.Authorization_refused
           | Tr.Provider_runtime_failure _ | Tr.Transcript_corruption
-          | Tr.Official_client_recovery_required | Tr.Provider_attempt_effect_fenced
-          | Tr.Tool_correction_lost | Tr.Accept_rejected | Tr.Terminal_effect_failed
+          | Tr.Effect_review_required _
+          | Tr.Accept_rejected
           | Tr.Internal_error | Tr.No_failure_policy -> false);
        let disposition =
          R.operator_disposition
@@ -3810,6 +3937,7 @@ let () =
            ; runtime_outcome = R.Runtime_not_dispatched
            }
        in
+       Hashtbl.replace expected_pairs (expected_disposition refusal) ();
        check
          (Printf.sprintf "%s takes its own receipt pair" code)
          (disposition = expected_disposition refusal);
@@ -3821,6 +3949,23 @@ let () =
     "every refusal has its own code"
     (List.length (List.sort_uniq String.compare (List.map Refusal.code Refusal.all))
      = List.length Refusal.all)
+;;
+
+let () =
+  List.iter (fun kind ->
+    List.iter (fun reason ->
+      let pair = kind, reason in
+      let read =
+        test_receipt_pair (R.operator_disposition_kind_to_string kind)
+          (R.operator_disposition_reason_to_string reason) []
+      in
+      let expected = if Hashtbl.mem expected_pairs pair then Some pair else None in
+      check ("receipt round trip " ^ disp_pair_to_string pair) (read = expected))
+      R.all_of_operator_disposition_reason)
+    R.all_of_operator_disposition_kind;
+  Printf.printf "receipt pairs checked=%d attainable=%d\n"
+    (List.length R.all_of_operator_disposition_kind * List.length R.all_of_operator_disposition_reason)
+    (Hashtbl.length expected_pairs)
 ;;
 
 let () =

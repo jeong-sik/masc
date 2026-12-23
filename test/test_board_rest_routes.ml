@@ -31,22 +31,21 @@ let () = Masc.Server_startup_state.mark_state_ready () |> Result.get_ok
 let runtime_toml =
   {|
 [runtime]
-default = "test_provider.test_model"
+default = "main"
 
 [providers.test_provider]
 display-name = "Test Provider"
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:1"
+max-concurrent = 1
 
-[models.test_model]
-api-name = "test-model"
+[runtime.orders.main]
+steps = [{ service = "test_provider", model = "test_model" }]
+
+[runtime.services.test_provider.models.test_model]
 max-context = 8192
 tools-support = true
 streaming = true
-
-[test_provider.test_model]
-is-default = true
-max-concurrent = 1
 |}
 ;;
 
@@ -766,6 +765,17 @@ let test_dashboard_delete_preserves_applied_pending_and_refused () =
       ~body:(Yojson.Safe.to_string (`Assoc ["post_id", `String post_id])) ()
   in
   let post_id = create "delete with a failed snapshot" in
+  (* The deletion writes the reactions again only when one of them goes. *)
+  (match
+     Masc.Board_dispatch.toggle_reaction
+       ~reader:Masc_board_handlers.Board_access.Operator
+       ~target_type:Masc.Board.Reaction_post
+       ~target_id:post_id
+       ~user_id:"board-delete-author"
+       ~emoji:"👍"
+   with
+   | Ok _ -> ()
+   | Error error -> fail (Masc.Board.show_board_error error));
   (* [create] leaves the visibility at its default, Internal. A change to a
      post that is not Public is announced as [Board_changed], which names no
      post. *)

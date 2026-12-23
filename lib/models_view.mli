@@ -24,8 +24,9 @@ type step =
   ; window : int option  (** [None] when no account that is on runs it. *)
   ; calls : call list  (** In the order they are called. *)
   ; refusal : string option
-    (** Why the server goes past the step it loaded: its catalog says the step
-        cannot run. *)
+    (** What is wrong with the step it loaded, so that the server goes past it.
+        One of a job that is off has it too: a job that no step of its own can
+        answer is not turned on. *)
   }
 
 type order =
@@ -41,19 +42,44 @@ type order =
         for a time its provider stated or for a person. *)
   ; resumes_at : float option
     (** When [answers_now] is [None], the first of the times the providers
-        stated. [None] too when every account waits for a person. *)
+        stated at which a turn is answered. [None] too when that takes a
+        person. *)
   ; fusion_seats : string list
+  ; goes_on_to_spare : bool
+    (** Whether a turn that nobody here answers goes on in the spare order.
+        [false] when there is none, for the spare order itself, when it has
+        nobody for this one but those already called here, and while the server
+        runs none of these settings ({!file}). *)
   ; spare_unreached : int list
     (** The steps of the spare order, from 0, that a turn of this one does not
         go on into: a model there has a narrower window than those here. *)
   }
+
+(** What a job that is on goes without. No account coming back brings it. *)
+type job_lack =
+  | Output_limit
+    (** It runs only with an output limit of its own. With one it calls the
+        model it names, or the default order. *)
+  | Model
+    (** Nobody chose one, and the default is no order to follow. An output limit
+        it goes without too is told once it has a model. *)
+  | Able_account
+    (** No account of its steps does this job: it is off, it does not say how
+        many calls it takes at once or how long an answer may take, or its
+        model cannot do the job. *)
+[@@deriving enumerate]
 
 type job =
   { name : string  (** As {!Runtime_schema.exact_lane_key}. *)
   ; required : bool  (** MASC does not run without it. *)
   ; enabled : bool
   ; max_output_tokens : int option
+  ; follows_default : bool
+    (** The file names no model for it, and [steps] are those of the default
+        order. *)
   ; steps : step list  (** Empty when nobody chose a model: the job does not run. *)
+  ; lacks : job_lack option
+    (** [None] for a job that is off, and while MASC cannot say who does it. *)
   ; answers_now : position option
     (** Where the job is answered when it runs now. It passes over the accounts
         that cannot do the job. A failure does not put one last, unlike in an
@@ -93,26 +119,60 @@ type answer =
 type turn_start =
   { order : string
   ; next : place option
-    (** Where a new turn is answered, in the spare order when nobody of its own
-        can be called. As {!order.answers_now}. *)
+    (** Who answers a new turn: in the spare order when nobody of its own can be
+        called. As {!order.answers_now}. [None] when nobody can be called, or
+        when the first one called is in no order of these. *)
+  ; next_after : place list
+    (** Whom the turn calls when [next] fails it, and then when each of these
+        does, in turn and in the spare order too. An account that waits for a
+        time its provider stated or for a person is not among them. A failure
+        can say more than that it failed: when it is of an account that has used
+        up what it may, the other steps on that account are not called before the
+        time it states, or are called last when it states none. *)
+  ; leaves_orders : bool
+    (** Whether the turn also calls what no order of these has, first or later:
+        the spare is then a lane or one runtime. Nothing is said of who that is. *)
   ; resumes_at : float option  (** As {!order.resumes_at}. *)
-  ; skipped : skip list  (** What it passes over to get to [next]. *)
+  ; skipped : skip list
+    (** What it passes over to get to the one it calls first, and every account
+        when it calls nobody. One it only calls last, for what this Keeper or MASC saw of it, is
+        in [next_after] too. *)
   }
+
+(** What a Keeper calls, by its own assignment or the default of these
+    settings. *)
+type given =
+  | Order of turn_start
+  | Outside_orders
+    (** No order of these: a lane or one runtime. It may well be answered;
+        nothing is said of who does. In a text the server refuses it can be a
+        name that nothing has. *)
+  | Nothing  (** There is no default either, so nobody answers it. *)
 
 type keeper =
   { name : string
   ; follows_default : bool
-  ; start : turn_start option
-    (** [None] when it is given something that is not an order: a lane or one
-        runtime. It may well be answered; nothing is said of who does. *)
+  ; given : given
   ; last_answered : answer option
   }
+
+(** What the server does with the text on disk. *)
+type file =
+  | Runs  (** It runs it. So too when the disk does not answer. *)
+  | Runs_another of Runtime.config_source_revision
+    (** This is the one it would run. A save with no change reads it in. *)
+  | Would_run of Runtime.config_source_revision
+    (** It runs none, so no Keeper and no job runs. It would run this one, and a
+        save with no change reads it in. *)
+  | Refused of string
+    (** It runs none, and this is why not this one either: a save has to correct
+        it. Of a text that does not parse there is nothing
+        to show, and {!load} says why instead. *)
 
 type t =
   { revision : Runtime.config_source_revision
     (** The text these settings were read from. *)
-  ; changed_revision : Runtime.config_source_revision option
-    (** The text on disk, when it is another one. *)
+  ; file : file
   ; context_cap : int option
   ; default_order : string option
   ; spare_order : string option
@@ -125,6 +185,17 @@ type t =
   ; media : seat list  (** Every seat, but one that names a runtime id. *)
   }
 
+val job_lacks :
+  Runtime_schema.config ->
+  called:(string * string list) list ->
+  (Runtime_schema.exact_output_lane_decl * job_lack option) list
+(** Each of {!t.jobs} for the settings, with what it goes without
+    ({!job.lacks}) when it calls the runtimes [called] has by its
+    {!Runtime_schema.exact_lane_key}. *)
+
+val settings : unit -> (Runtime_schema.config, string) result
+(** What {!load} shows: the settings the server runs, or before it runs any,
+    the ones on disk. [Error] says why neither can be read. *)
+
 val load : now:float -> config:Workspace.config -> (t, string) result
-(** The settings the server runs, or before it runs any, the ones on disk.
-    [Error] says why neither can be read. *)
+(** {!settings}, with who answers now. *)

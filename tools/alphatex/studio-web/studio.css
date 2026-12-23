@@ -20,7 +20,7 @@
 .music-studio label {display:inline-flex;align-items:center;gap:5px;color:var(--fg-3);font-size:12px}
 .music-studio button.ms-primary {background:var(--button-primary-bg);border-color:var(--button-primary-bg);color:var(--button-primary-fg);font-weight:650}
 .music-studio button.ms-primary:hover:not(:disabled){background:var(--button-primary-bg-hover)}
-.ms-appbar,.ms-transport,.ms-editor-bar,.ms-inspector,.ms-group,.ms-loop,.ms-controls,.ms-tools,.ms-view-tabs {display:flex;align-items:center}
+.ms-appbar,.ms-transport,.ms-editor-bar,.ms-inspector,.ms-group,.ms-practice,.ms-loop,.ms-controls,.ms-tools,.ms-view-tabs {display:flex;align-items:center}
 .ms-appbar {gap:7px;min-height:47px;padding:6px 12px;background:var(--bg-1);border-radius:4px 4px 0 0;border-bottom:1px solid var(--line-1)}
 .ms-appbar h2 {font-size:15px;font-weight:650;white-space:nowrap}
 .ms-appbar h3 {font-size:14px;color:var(--fg-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -74,9 +74,11 @@
 .ms-tempo,.ms-loop input,.ms-note-name {font-family:var(--font-mono,monospace);font-variant-numeric:tabular-nums}
 .ms-tempo {font-size:12px;color:var(--fg-3);white-space:nowrap}
 .ms-transport [data-el=seek] {margin:0;flex:1;min-width:4rem;max-width:25rem;padding:0;accent-color:var(--brass-1);background:transparent}
-.ms-loop {gap:6px;margin-left:auto;white-space:nowrap;color:var(--fg-3);font-size:11px}
+.ms-practice,.ms-loop {gap:6px;white-space:nowrap;color:var(--fg-3);font-size:11px}
+.ms-practice {margin-left:auto}
+.ms-practice select {margin-left:6px;min-height:25px}
 .ms-loop input {width:4em;min-height:25px}
-.ms-loop [aria-pressed=true] {color:var(--brass-1);border-color:var(--selection-border);background:var(--selection-bg)}
+.ms-practice [aria-pressed=true],.ms-loop [aria-pressed=true] {color:var(--brass-1);border-color:var(--selection-border);background:var(--selection-bg)}
 .ms-arrangement {display:grid;grid-template-columns:var(--track-width) minmax(0,1fr);background:var(--bg-1);border-bottom:1px solid var(--line-2);flex:none}
 .ms-arr-title,.ms-arr-ruler {height:32px;background:var(--bg-2);position:relative}
 .ms-arr-title {display:flex;align-items:center;gap:7px;border-right:1px solid var(--line-2);padding:0 8px 0 11px}
@@ -103,11 +105,16 @@
 .ms-arr-head::before {content:'';display:block;border-top:7px solid var(--fg-1);border-left:4px solid transparent;border-right:4px solid transparent;transform:translateX(-4px)}
 .ms-arr-loop {position:absolute;top:0;height:4px;background:var(--brass-1);pointer-events:none}
 .ms-edit-zone {flex:1 0 15rem;min-height:0;display:flex;flex-direction:column}
-.ms-editor-bar {gap:10px;min-height:39px;background:var(--bg-2);border-top:1px solid var(--line-2);border-bottom:1px solid var(--line-1);padding:4px 9px}
-.ms-editor-bar h3 {display:flex;align-items:center;gap:7px;font-size:13px;min-width:0;max-width:14rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ms-editor-bar {flex-wrap:wrap;gap:4px 10px;min-height:39px;background:var(--bg-2);border-top:1px solid var(--line-2);border-bottom:1px solid var(--line-1);padding:4px 9px}
+.ms-editor-bar h3 {display:flex;align-items:center;gap:7px;font-size:13px;flex:none;max-width:14rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ms-editor-bar h3::before {content:'';width:3px;height:16px;background:var(--track);flex:none}
-.ms-view-tabs button,.ms-tools button,.ms-tools select,.ms-editor-bar > select {min-height:23px;font-size:11px}
-.ms-view-tabs button {background:transparent;border-color:transparent}
+.ms-view-tabs button,.ms-tools button,.ms-tools select,.ms-sound select,.ms-editor-bar > select {min-height:23px;font-size:11px}
+.ms-sound {display:flex;align-items:center;gap:4px 9px}
+.ms-sound select {width:11rem;padding-block:2px}
+.ms-sound label {font-size:11px;white-space:nowrap}
+.ms-sound input {width:5rem;min-height:0;padding:0}
+.ms-sound output {min-width:4em;color:var(--fg-2);font-variant-numeric:tabular-nums}
+.ms-view-tabs button {background:transparent;border-color:transparent;white-space:nowrap}
 .ms-view-tabs button[aria-pressed=true] {background:var(--selection-bg);border-color:var(--selection-border);color:var(--fg-1)}
 .ms-tools {margin-left:auto;gap:10px;flex-wrap:wrap}
 .ms-tools :is(select,input) {padding-block:2px}
@@ -117,6 +124,7 @@
 .ms-roll {flex:1 0 16rem;min-height:0;position:relative;overflow:hidden}
 .ms-roll canvas {display:block;width:100%;height:100%;position:absolute;inset:0;touch-action:none}
 .ms-entry-cursor {position:absolute;box-sizing:border-box;border:2px dashed var(--fg-1);pointer-events:none}
+.ms-roll-frame {position:absolute;box-sizing:border-box;border:1px solid var(--selection-border);background:color-mix(in srgb,var(--selection-border) 18%,transparent);pointer-events:none}
 .ms-roll-head {top:25px;bottom:0;background:var(--fg-1);box-shadow:0 0 0 1px var(--bg-1)}
 .ms-inspector {gap:10px;padding:5px 9px;flex-wrap:wrap;border-top:1px solid var(--line-1);background:var(--bg-2);min-height:36px}
 .ms-inspector label {font-size:11px}
@@ -167,9 +175,9 @@
 .ms-cpr .ms-primary {justify-self:start}
 @media(max-width:780px){
   .music-studio {--track-width:145px}
-  .ms-appbar,.ms-transport,.ms-editor-bar {flex-wrap:wrap}
+  .ms-appbar,.ms-transport {flex-wrap:wrap}
   .ms-transport {gap:5px}
-  .ms-loop {margin-left:0}
+  .ms-practice {margin-left:0}
   .ms-tools {gap:5px}
   .ms-editor-bar h3 {max-width:10rem}
   .ms-library>div,.ms-files>div {right:0}
@@ -182,7 +190,7 @@
   .ms-appbar h2 {font-size:13px}
   .ms-appbar h3 {max-width:8rem}
   .ms-start {grid-template-columns:1fr;align-content:start}
-  .ms-transport [data-el=seek] {min-width:3rem}
+  .ms-transport [data-el=seek] {min-width:8rem}
   .ms-editor-bar {gap:4px}
   .ms-tools {width:100%;margin:0;justify-content:space-between}
   .ms-track-number {display:none}
@@ -254,6 +262,10 @@
   .ms-appbar:has(.ms-keeper[open]) {position:relative}
   .ms-keeper {position:static}
   .ms-keeper > div {right:4px;max-width:calc(100% - 8px)}
+  .ms-sound {order:1;width:100%;flex-wrap:wrap}
+  .ms-sound select {flex:1 1 9rem;width:auto}
+  .ms-sound input {width:4rem}
+  .ms-tools {order:2}
 }
 .ms-lane-selection {position:absolute;inset-block:0;pointer-events:none;background:var(--selection-bg);border-inline:1px solid var(--selection-border)}
 .ms-track-lane canvas[data-range]{touch-action:pan-y}

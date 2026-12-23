@@ -1,6 +1,29 @@
-import { Chord, Note } from 'tonal'
-import { validateSound } from './project-sound.mjs'
 import { expressionMessage, expressionEvent } from './midi-expression.mjs'
+
+// Studio's page plays the bytes this module writes, so nothing here needs Node
+// or a package.
+const utf8 = text => new TextEncoder().encode(text)
+const viewOf = bytes => new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+function join(parts) {
+  const bytes = new Uint8Array(parts.reduce((length, part) => length + part.length, 0))
+  let offset = 0
+  for (const part of parts) { bytes.set(part, offset); offset += part.length }
+  return bytes
+}
+function toBase64(bytes) {
+  let binary = ''
+  for (const byte of bytes) binary += String.fromCharCode(byte)
+  return btoa(binary)
+}
+function fromBase64(text) {
+  let binary
+  // atob also reads spaces and missing padding. A document keeps one spelling.
+  try { binary = atob(text) } catch { throw new Error('Invalid canonical MIDI source bytes') }
+  if (btoa(binary) !== text) throw new Error('Invalid canonical MIDI source bytes')
+  const bytes = new Uint8Array(binary.length)
+  for (let index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index)
+  return bytes
+}
 
 // The original file is immutable provenance. Edits address source events, rather
 // than reducing a MIDI performance to the phrase editor's note-only schema.
@@ -62,13 +85,13 @@ function editableMetadata(type, data) {
     default: throw new Error('Only Set Tempo and Time Signature metadata can be edited')
   }
 }
-const tag = (bytes, offset) => bytes.toString('latin1', offset, offset + 4)
+const tag = (bytes, offset) => String.fromCharCode(...bytes.subarray(offset, offset + 4))
 function chunks(bytes, start, end, littleEndian = false, padded = false) {
   const result = []
   let offset = start
   while (offset < end) {
     if (offset + 8 > end) throw new Error('Truncated MIDI container chunk header')
-    const length = littleEndian ? bytes.readUInt32LE(offset + 4) : bytes.readUInt32BE(offset + 4)
+    const length = viewOf(bytes).getUint32(offset + 4, littleEndian)
     const finish = offset + 8 + length, next = finish + (padded ? length % 2 : 0)
     if (next > end) throw new Error('Truncated MIDI container chunk')
     result.push({ type: tag(bytes, offset), bytes: bytes.subarray(offset, next), data: bytes.subarray(offset + 8, finish) })
@@ -135,7 +158,7 @@ function trackEvents(data, track) {
 function parse(bytes) {
   let container = null, data = bytes
   if (tag(bytes, 0) === 'RIFF') {
-    if (bytes.length < 12 || bytes.readUInt32LE(4) !== bytes.length - 8 || tag(bytes, 8) !== 'RMID') throw new Error('Invalid RIFF MIDI container')
+    if (bytes.length < 12 || viewOf(bytes).getUint32(4, true) !== bytes.length - 8 || tag(bytes, 8) !== 'RMID') throw new Error('Invalid RIFF MIDI container')
     container = chunks(bytes, 12, bytes.length, true, true)
     const sources = container.filter(chunk => chunk.type === 'data')
     if (sources.length !== 1) throw new Error('RIFF MIDI requires one data chunk')
@@ -144,7 +167,7 @@ function parse(bytes) {
   const parts = chunks(data, 0, data.length)
   const header = parts[0]
   if (header?.type !== 'MThd' || header.data.length < 6) throw new Error('Invalid MIDI header')
-  const format = header.data.readUInt16BE(0), count = header.data.readUInt16BE(2), division = header.data.readUInt16BE(4)
+  const fields = viewOf(header.data), format = fields.getUint16(0), count = fields.getUint16(2), division = fields.getUint16(4)
   if (![0, 1, 2].includes(format) || !count || format === 0 && count !== 1) throw new Error('Invalid MIDI format or track count')
   let timing
   if (division & 0x8000) {
@@ -161,7 +184,6 @@ function parse(bytes) {
   return { bytes, container, parts, format, timing, tracks }
 }
 function original(source) {
-  if (source?.sound !== undefined) validateSound(source.sound)
   if (source?.schemaVersion !== 1 || source.kind !== 'midi-source' || typeof source.name !== 'string' || !source.name.trim()
       || typeof source.original !== 'string' || !Array.isArray(source.changes) || !Array.isArray(source.insertions)) throw new Error('Invalid MIDI source document')
   if (source.notation !== undefined) {
@@ -172,11 +194,42 @@ function original(source) {
         || new Set(notation.tracks).size !== notation.tracks.length
         || notation.tracks.some(index => !Number.isSafeInteger(index) || index < 0))) throw new Error('Invalid original score track selection')
   }
-  const bytes = Buffer.from(source.original, 'base64')
-  if (bytes.toString('base64') !== source.original) throw new Error('Invalid canonical MIDI source bytes')
-  return parse(bytes)
+  return parse(fromBase64(source.original))
 }
-function materialize(source) {
+const struckKey = ({ kind, bytes }) => kind === 'channel' && [0x80, 0x90].includes(bytes[0] & 0xf0)
+  ? (bytes[0] & 15) * 128 + bytes[1] : undefined
+const strikes = ([status, , velocity]) => (status & 0xf0) === 0x90 && velocity > 0
+
+const isPort = event => event.kind === 'meta' && event.type === 0x21
+
+// An edit can end a note on the tick its key is struck again. A release written
+// after that attack ends the new note too, in most synthesizers. Where an edit
+// touched one of them, the releases of the notes that sound go before the attack.
+// They keep their order, and so every note its release.
+function releaseFirst(track, edited) {
+  const sounding = new Map()
+  let port = 0
+  for (let index = 0; index < track.length; index++) {
+    const event = track[index], key = struckKey(event)
+    if (isPort(event)) port = event.data[0]
+    if (key === undefined) continue
+    const lane = port + ' ' + key, held = sounding.get(lane) ?? 0
+    if (held && strikes(event.bytes)) {
+      const releases = []
+      let next = index + 1
+      for (; releases.length < held && track[next]?.tick === event.tick && !isPort(track[next]); next++) {
+        if (struckKey(track[next]) === key && !strikes(track[next].bytes)) releases.push(track[next])
+      }
+      if (releases.length && [event, ...releases].some(edited)) {
+        const others = track.slice(index, next).filter(other => !releases.includes(other))
+        for (const [place, moved] of [...releases, ...others].entries()) track[index + place] = moved
+      }
+    }
+    sounding.set(lane, strikes(track[index].bytes) ? held + 1 : Math.max(0, held - 1))
+  }
+}
+// `asStored` leaves the events of a tick in the order a document stores.
+function materialize(source, { asStored = false } = {}) {
   const parsed = original(source)
   const orders = source.orders === undefined ? [] : source.orders
   if (!Array.isArray(orders)) throw new Error('Invalid MIDI event orders')
@@ -246,6 +299,7 @@ function materialize(source) {
       } else for (const event of group) ordered.push(event)
       start = finish
     }
+    if (!asStored && (changed.size || source.insertions.length)) releaseFirst(ordered, event => changed.has(event.id) || !byID.has(event.id))
     tracks[trackIndex] = ordered
     let port = 0
     for (const event of ordered) {
@@ -262,7 +316,7 @@ function materialize(source) {
 }
 export function importMidiSource(bytes, { name = 'Imported MIDI', notation, sound } = {}) {
   if (!(bytes instanceof Uint8Array)) throw new Error('MIDI import requires bytes')
-  const source = { schemaVersion: 1, kind: 'midi-source', name, original: Buffer.from(bytes).toString('base64'), changes: [], insertions: [], ...(notation === undefined ? {} : { notation: structuredClone(notation) }), ...(sound === undefined ? {} : { sound: structuredClone(sound) }) }
+  const source = { schemaVersion: 1, kind: 'midi-source', name, original: toBase64(bytes), changes: [], insertions: [], ...(notation === undefined ? {} : { notation: structuredClone(notation) }), ...(sound === undefined ? {} : { sound: structuredClone(sound) }) }
   materialize(source)
   return source
 }
@@ -274,12 +328,15 @@ function vlq(value) {
   return bytes
 }
 function chunk(type, data, littleEndian = false, padded = false) {
-  const header = Buffer.alloc(8)
-  header.write(type, 0, 4, 'latin1')
-  integer(data.length, 'MIDI chunk length', 0, 0xffffffff)
-  if (littleEndian) header.writeUInt32LE(data.length, 4)
-  else header.writeUInt32BE(data.length, 4)
-  return Buffer.concat([header, data, ...(padded && data.length % 2 ? [Buffer.from([0])] : [])])
+  const header = new Uint8Array(8)
+  header.set(utf8(type))
+  viewOf(header).setUint32(4, integer(data.length, 'MIDI chunk length', 0, 0xffffffff), littleEndian)
+  return join([header, data, ...(padded && data.length % 2 ? [Uint8Array.of(0)] : [])])
+}
+function headerChunk(format, tracks, division) {
+  const data = new Uint8Array(6), fields = viewOf(data)
+  fields.setUint16(0, format); fields.setUint16(2, tracks); fields.setUint16(4, division)
+  return chunk('MThd', data)
 }
 function* encodedEvents(events) {
   let previous = 0
@@ -288,20 +345,19 @@ function* encodedEvents(events) {
     // SMF deltas are 28-bit VLQs, not absolute tick limits. Empty sequencer
     // metadata preserves longer gaps without a wire message or tempo change.
     while (delta > MAX_DELTA) {
-      yield Buffer.from([...vlq(MAX_DELTA), 0xff, 0x7f, 0]); delta -= MAX_DELTA
+      yield Uint8Array.from([...vlq(MAX_DELTA), 0xff, 0x7f, 0]); delta -= MAX_DELTA
     }
-    const bytes = [Buffer.from(vlq(delta))]; previous = event.tick
-    if (event.kind === 'channel') bytes.push(Buffer.from(event.bytes))
-    else if (event.kind === 'meta') bytes.push(Buffer.from([0xff, event.type, ...vlq(event.data.length)]), Buffer.from(event.data))
-    else bytes.push(Buffer.from([event.status, ...vlq(event.data.length)]), Buffer.from(event.data))
-    yield Buffer.concat(bytes)
+    previous = event.tick
+    const message = event.kind === 'channel' ? event.bytes
+      : [...(event.kind === 'meta' ? [0xff, event.type] : [event.status]), ...vlq(event.data.length), ...event.data]
+    yield Uint8Array.from([...vlq(delta), ...message])
   }
 }
-function encodeTrack(events) { return chunk('MTrk', Buffer.concat(Array.from(encodedEvents(events)))) }
+function encodeTrack(events) { return chunk('MTrk', join([...encodedEvents(events)])) }
 function fallbackTrackNamePrefix(events, name) {
   if (typeof name !== 'string' || !name || events.some(event => event.kind === 'meta' && event.type === 3)) return null
-  const label = { kind: 'meta', tick: 0, type: 3, data: Buffer.from(name) }
-  return Buffer.concat(Array.from(encodedEvents([label])))
+  const label = { kind: 'meta', tick: 0, type: 3, data: utf8(name) }
+  return join([...encodedEvents([label])])
 }
 
 export function midiSourceFromEvents(events, { ppq, ...options } = {}) {
@@ -326,8 +382,7 @@ export function midiSourceFromTracks(tracks, { ppq, ...options } = {}) {
       } else throw new Error('Unknown MIDI source event')
     }
   }
-  const header = Buffer.alloc(6); header.writeUInt16BE(tracks.length === 1 ? 0 : 1); header.writeUInt16BE(tracks.length, 2); header.writeUInt16BE(ppq, 4)
-  return importMidiSource(Buffer.concat([chunk('MThd', header), ...tracks.map(encodeTrack)]), options)
+  return importMidiSource(join([headerChunk(tracks.length === 1 ? 0 : 1, tracks.length, ppq), ...tracks.map(encodeTrack)]), options)
 }
 
 
@@ -336,16 +391,14 @@ export function midiSourceFromTracks(tracks, { ppq, ...options } = {}) {
 export async function encodeMidiFile({ division, tracks, extraChunks = [], fallbackTrackNames }, { checkpoint } = {}) {
   integer(division, 'MIDI PPQ division', 1, 0x7fff)
   integer(tracks.length, 'MIDI track count', 1, 0xffff)
-  const header = Buffer.alloc(6)
-  header.writeUInt16BE(1); header.writeUInt16BE(tracks.length, 2); header.writeUInt16BE(division, 4)
-  const parts = [chunk('MThd', header)]
+  const parts = [headerChunk(1, tracks.length, division)]
   for (const [index, events] of tracks.entries()) {
     const prefix = fallbackTrackNamePrefix(events, fallbackTrackNames?.[index])
     const bytes = prefix ? [prefix] : []
     for (const event of encodedEvents(events)) { await checkpoint?.(); bytes.push(event) }
-    parts.push(chunk('MTrk', Buffer.concat(bytes)))
+    parts.push(chunk('MTrk', join(bytes)))
   }
-  return Buffer.concat([...parts, ...extraChunks.map(value => chunk(value.type, value.data))])
+  return join([...parts, ...extraChunks.map(value => chunk(value.type, value.data))])
 }
 export function exportMidiSource(source, { additionalTracks = [], fallbackTrackNames } = {}) {
   const parsed = materialize(source)
@@ -359,22 +412,20 @@ export function exportMidiSource(source, { additionalTracks = [], fallbackTrackN
     const events = parsed.tracks[track]
     const prefix = fallbackTrackNamePrefix(events, fallbackTrackNames?.[track])
     if (!touched.has(track) && !prefix) return part.bytes
-    const data = touched.has(track) ? Buffer.concat(Array.from(encodedEvents(events))) : part.data
-    return chunk('MTrk', prefix ? Buffer.concat([prefix, data]) : data)
+    const data = touched.has(track) ? join([...encodedEvents(events)]) : part.data
+    return chunk('MTrk', prefix ? join([prefix, data]) : data)
   })
   if (additionalTracks.length) {
     if (parsed.format === 2 && parsed.tracks.length > 1) throw new Error('Choose a single performance before adding parts')
     const count = integer(parsed.tracks.length + additionalTracks.length, 'MIDI track count', 1, 65535)
-    const header = Buffer.from(parsed.parts[0].data)
-    header.writeUInt16BE(1, 0); header.writeUInt16BE(count, 2)
+    const header = parsed.parts[0].data.slice(), fields = viewOf(header)
+    fields.setUint16(0, 1); fields.setUint16(2, count)
     parts[0] = chunk('MThd', header)
     for (const track of additionalTracks) parts.push(encodeTrack(track))
   }
-  const smf = Buffer.concat(parts)
-  if (!parsed.container) return Uint8Array.from(smf)
-  const wrapped = Buffer.concat([Buffer.from('RMID'), ...parsed.container.map(part => part.type === 'data' ? chunk('data', smf, true, true) : part.bytes)])
-  const header = Buffer.alloc(8); header.write('RIFF'); header.writeUInt32LE(integer(wrapped.length, 'RIFF MIDI length', 0, 0xffffffff), 4)
-  return Uint8Array.from(Buffer.concat([header, wrapped]))
+  const smf = join(parts)
+  if (!parsed.container) return smf
+  return chunk('RIFF', join([utf8('RMID'), ...parsed.container.map(part => part.type === 'data' ? chunk('data', smf, true, true) : part.bytes)]), true)
 }
 // A selected performance for synchronous PPQ hosts. Original bytes and
 // provenance remain in the document and exportMidiSource().
@@ -392,10 +443,7 @@ export function exportMidiSourcePattern(source, options = {}) {
     tracks = [[{ tick: 0, kind: 'meta', type: 0x51, data: [tempo >> 16, (tempo >> 8) & 255, tempo & 255] },
       { tick: performance.ticks, kind: 'meta', type: 0x2f, data: [] }], ...tracks]
   }
-  const header = Buffer.alloc(6)
-  header.writeUInt16BE(tracks.length === 1 ? 0 : 1)
-  header.writeUInt16BE(tracks.length, 2); header.writeUInt16BE(division, 4)
-  return Uint8Array.from(Buffer.concat([chunk('MThd', header), ...tracks.map(encodeTrack)]))
+  return join([headerChunk(tracks.length === 1 ? 0 : 1, tracks.length, division), ...tracks.map(encodeTrack)])
 }
 export function midiSourcePattern(source, { pattern } = {}) {
   const parsed = materialize(source)
@@ -429,25 +477,30 @@ export function midiSourcePattern(source, { pattern } = {}) {
   return { format: parsed.format, timing: parsed.timing, patterns: parsed.format === 2 ? parsed.tracks.length : 1,
     pattern: selected, events, notes, diagnostics, ticks: tick, seconds }
 }
-export function midiSourceHarmony(source, seconds, options = {}) {
-  if (!Number.isFinite(seconds) || seconds < 0) throw new Error('Invalid MIDI analysis position')
-  const { notes } = midiSourcePattern(source, options)
-  const pitches = [...new Set(notes.filter(note => note.seconds <= seconds && seconds < note.seconds + note.durationSeconds)
-    .filter(note => options.channel === undefined || note.channel === options.channel).map(note => note.pitch))].sort((a, b) => a - b)
-  return { pitches, notes: pitches.map(Note.fromMidi), candidates: Chord.detect(pitches.map(Note.fromMidi)) }
+const trackName = new TextDecoder('utf-8', { ignoreBOM: true })
+// Each track and channel the file came with events on, in the order they play,
+// whatever has been edited since.
+export function midiSourceLanes(source) {
+  const events = original(source).tracks.flat().filter(({ kind }) => kind === 'channel')
+  const lanes = new Map()
+  for (const { track, bytes } of events.sort((a, b) => a.tick - b.tick || a.track - b.track)) {
+    const lane = { track, channel: bytes[0] & 15 }
+    lanes.set(lane.track + ' ' + lane.channel, lane)
+  }
+  return [...lanes.values()]
 }
 export function midiSourceInfo(source) {
   const parsed = materialize(source)
   return { format: parsed.format, timing: parsed.timing, patterns: parsed.format === 2 ? parsed.tracks.length : 1,
     tracks: parsed.tracks.map((events, index) => ({ index,
-      name: Buffer.from(events.find(event => event.kind === 'meta' && event.type === 3)?.data ?? []).toString('utf8') || `Track ${index + 1}` })) }
+      name: trackName.decode(Uint8Array.from(events.find(event => event.kind === 'meta' && event.type === 3)?.data ?? [])) || `Track ${index + 1}` })) }
 }
 export function editMidiSourceNote(source, edit = {}) { return editMidiSourceNotes(source, [edit], { pattern: edit.pattern }) }
 export function editMidiSourceNotes(source, edits, { pattern } = {}) {
   const performance = midiSourcePattern(source, { pattern }), info = midiSourceInfo(source)
   const notes = new Map(performance.notes.map(note => [note.id, note]))
   const { next, insert, place, finish } = sourcePatch(source)
-  const events = new Map(performance.events.map(event => [event.id, event]))
+  const events = new Map(performance.events.map(event => [event.id, event])), ports = performance.events.filter(isPort)
   const targets = new Map()
   for (const edit of edits) {
     const { id, kind = 'change', pitch, velocity, start, duration } = edit
@@ -467,8 +520,7 @@ export function editMidiSourceNotes(source, edits, { pattern } = {}) {
       const on = insert(track, at, [0x90 | channel, key, vel], id), off = insert(track, end, releaseBytes)
       // Insertions follow existing same-tick metadata, so the active port at
       // their start is the source route they must retain through their note-off.
-      const port = performance.events.filter(event => event.track === track && event.tick <= at
-        && event.kind === 'meta' && event.type === 0x21).at(-1)?.data[0] ?? 0
+      const port = ports.findLast(event => event.track === track && event.tick <= at)?.data[0] ?? 0
       targets.set(on, { off, port }); continue
     }
     const note = notes.get(id)
@@ -557,7 +609,7 @@ function sourcePatch(source) {
     if (!next.orders) return
     // Retimed/inserted notes and metadata retain their natural mutual order.
     // Expressions keep the explicit slots in the reconciled permutation.
-    const natural = materialize({ ...next, orders: undefined })
+    const natural = materialize({ ...next, orders: undefined }, { asStored: true })
     for (const order of next.orders) {
       const group = natural.tracks[order.track].filter(event => event.tick === order.tick && !(event.kind === 'meta' && event.type === 0x2f))
       const byID = new Map(group.map(event => [event.id, event]))
@@ -613,13 +665,16 @@ export function editMidiSourceMeters(source, edits, { pattern } = {}) {
 export function orderMidiSourceExpression(source, { id, before }, { pattern } = {}) {
   const performance = midiSourcePattern(source, { pattern }), selected = performance.events.find(event => event.id === id)
   if (!expressionEvent(selected)) throw new Error('Select an expression event in this MIDI pattern')
-  const group = performance.events.filter(event => event.track === selected.track && event.tick === selected.tick && !(event.kind === 'meta' && event.type === 0x2f))
+  const beside = event => event.track === selected.track && event.tick === selected.tick && !(event.kind === 'meta' && event.type === 0x2f)
+  const group = performance.events.filter(beside)
   const next = structuredClone(source), remaining = (next.orders ?? []).filter(order => order.track !== selected.track || order.tick !== selected.tick)
   if (before !== null) {
     const target = group.find(event => event.id === before)
     if (!target || target.id === id) throw new Error('Choose another non-end event at the same track and tick')
-    const events = group.filter(event => event.id !== id).map(event => event.id)
-    events.splice(events.indexOf(before), 0, id)
+    // A release that plays before the attack of its key can be stored after it.
+    const after = new Set(group.slice(group.indexOf(target)).map(event => event.id))
+    const events = materialize(source, { asStored: true }).tracks[selected.track].filter(event => beside(event) && event.id !== id).map(event => event.id)
+    events.splice(events.findIndex(event => after.has(event)), 0, id)
     remaining.push({ track: selected.track, tick: selected.tick, events })
   }
   if (remaining.length) next.orders = remaining

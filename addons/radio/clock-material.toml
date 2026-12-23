@@ -4,8 +4,8 @@
 bumper   = { kind = "spot", air = "timed", material = "id" }
 promo    = { kind = "spot", air = "timed", material = "id" }
 handover = { kind = "spot", air = "timed", material = "id" }
-ad       = { kind = "spot", air = "timed", reading = "unslotted" }
-campaign = { kind = "spot", air = "timed", reading = "unslotted" }
+ad       = { kind = "spot", air = "timed", material = "booking", reading = "unslotted" }
+campaign = { kind = "spot", air = "timed", material = "booking", reading = "unslotted" }
 weather  = { kind = "spot", air = "report" }
 traffic  = { kind = "spot", air = "report" }
 opening  = { kind = "spot", air = "opening" }

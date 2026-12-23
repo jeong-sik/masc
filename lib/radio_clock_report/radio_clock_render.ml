@@ -4,6 +4,13 @@ module L = Radio_clock_log
 
 let action = Radio_clock_wire.action_name
 
+let material = function
+  | M_booking -> "booking"
+  | M_id -> "id"
+  | M_interlude -> "interlude"
+  | M_news -> "news"
+  | M_other -> "other"
+
 let reason_name = function
   | Notice_fills -> "notice-fills"
   | Interlude_at_notice -> "interlude-at-notice"
@@ -31,11 +38,13 @@ let code = function
   | Drift -> "drift"
   | Refused -> "refused"
   | Unanswered why -> L.unavailable_name why
+  | Unexplained_unanswered -> "unexplained_unanswered"
   | Fault -> "state_error"
   | Between -> "between_ticks"
   | Unreadable -> "unreadable"
 
-let categories = [ Matched; Explained; Unexplained; Drift; Refused; Fault; Between; Unreadable ]
+let categories =
+  [ Matched; Explained; Unexplained; Unexplained_unanswered; Drift; Refused; Fault; Between; Unreadable ]
 
 let counts_json counts =
   let named = List.map (fun key -> code key, `Int (count counts key)) categories in
@@ -67,9 +76,18 @@ let issue_json (line, issue) =
   | Unavailable (name, time, why) -> fields (Unanswered why) (at name time)
   | Refusal (name, time, why) -> fields Refused (("reason", `String why) :: at name time)
   | Disagreement (name, time, d) ->
+      let details =
+        match d.material with
+        | None -> at name time
+        | Some m ->
+            ("expected_material", `String (material m.expected_material))
+            :: ("observed_material", `String (material m.observed_material))
+            :: at name time
+      in
       fields d.status
-        (("observed", `String (action d.observed)) :: ("recorded", `String (action d.recorded))
-         :: ("current", `String (action d.current)) :: at name time)
+        (("observed", `String (action d.observed))
+         :: ("recorded", Option.fold ~none:`Null ~some:(fun a -> `String (action a)) d.recorded)
+         :: ("current", `String (action d.current)) :: details)
 
 let failure_json = function
   | No_answers -> `Assoc [ "code", `String "no_answers" ]
@@ -105,8 +123,8 @@ let text report =
   line "Radio clock  /  stage 1  /  %s" (if report.failures = [] then "met" else "not met");
   line "%d events  ·  %d reproduced  ·  %d matched  ·  %d explained  ·  %d unexplained  ·  %d drift"
     (total report.counts) (reproduced report.counts) (n Matched) (n Explained) (n Unexplained) (n Drift);
-  line "%d refused  ·  %d state errors  ·  %d unreadable  ·  %d between ticks"
-    (n Refused) (n Fault) (n Unreadable) (n Between);
+  line "%d unexplained without an answer  ·  %d refused  ·  %d state errors  ·  %d unreadable  ·  %d between ticks"
+    (n Unexplained_unanswered) (n Refused) (n Fault) (n Unreadable) (n Between);
   List.iter (function
     | No_answers -> line "  • No reproducible model answers."
     | Missing_channel name -> line "  • %s has no reproducible answer." name
@@ -114,8 +132,9 @@ let text report =
     | Rejected (key, count) -> line "  • %s  %d" (code key) count) report.failures;
   line "\nObserved channels  /  First to last reproduced answer. Changes cannot prove uptime.";
   List.iter (fun (c : channel) ->
-    line "  %s  ·  %d answers  ·  %d unexplained  ·  %d drift"
-      c.name (reproduced c.counts) (count c.counts Unexplained) (count c.counts Drift);
+    line "  %s  ·  %d answers  ·  %d unexplained  ·  %d unexplained without an answer  ·  %d drift"
+      c.name (reproduced c.counts) (count c.counts Unexplained) (count c.counts Unexplained_unanswered)
+      (count c.counts Drift);
     Option.iter (fun s -> line "    %s  →  %s  (%s)" (timestamp s.first) (timestamp s.last) (duration s)) c.span;
     List.iter (fun (reason, count) ->
       line "    unanswered  %-16s  %d" (L.unavailable_name reason) count) (missing c.counts))
@@ -135,7 +154,14 @@ let text report =
         line "  %d  %s  %s  %s" number (timestamp time) name (L.unavailable_name why)
     | Refusal (name, time, why) -> line "  %d  %s  %s  refusal  %S" number (timestamp time) name why
     | Disagreement (name, time, d) ->
-        line "  %d  %s  %s  %s  observed=%s  recorded=%s  current=%s" number (timestamp time) name
-          (code d.status) (action d.observed) (action d.recorded) (action d.current))
+        let detail =
+          match d.material with
+          | None -> ""
+          | Some m -> Printf.sprintf "  expected_material=%s  observed_material=%s"
+                        (material m.expected_material) (material m.observed_material)
+        in
+        line "  %d  %s  %s  %s  observed=%s  recorded=%s  current=%s%s" number (timestamp time) name
+          (code d.status) (action d.observed) (Option.fold ~none:"none" ~some:action d.recorded)
+          (action d.current) detail)
     report.issues;
   Buffer.contents out

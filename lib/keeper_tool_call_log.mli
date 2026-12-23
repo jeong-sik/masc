@@ -549,6 +549,15 @@ val read_between :
     {!read_recent}, with the same failure. An unconfigured store is a window
     with no rows and no [ledger_from]. *)
 
+val fold_spans :
+  start:(ledger_from:float option -> Keeper_tool_call_index.span list * 'a) ->
+  wants:(keeper_name:string -> tool:string -> bool) ->
+  f:('a -> keeper_name:string -> Yojson.Safe.t -> 'a) ->
+  ('a, index_error) result
+(** Fold rows by {!Keeper_tool_call_index.fold_spans}, whose rules for [start],
+    [wants] and [f] hold here. An unconfigured store has no [ledger_from] and
+    folds nothing. *)
+
 val file_change_tally :
   ?keeper_name:string ->
   window_hours:float ->

@@ -3,7 +3,7 @@
 (using menhir 3.0)
 
 (name masc)
-(version 0.88.0)
+(version 0.89.0)
 
 ; Local-sandbox-only: vendor/ocaml-msx carries a copy of the pinned
 ; ocaml-msx package so sandboxes whose opam switch lacks the pin can still
@@ -159,6 +159,7 @@
   (mirage-crypto-rng (>= 2.4.1))
   (mirage-crypto-pk (>= 2.4.1))
   (mirage-crypto-ec (>= 2.4.1))
+  (kdf (>= 1.0.0))
   ; tls 2.1.4 and later need x509 1.2.0. Its CN constructor takes a
   ; Common_name.t where 1.1.1 and earlier took a string, so the sources that
   ; build a name (lib/server/server_tls_material.ml) compile against 1.2 only.
@@ -214,6 +215,9 @@
   ; generated _j module.  The typed SSE library is production-required.
   (atdgen (and :build (>= 4.2.0)))
   (atdgen-runtime (>= 4.2.0))
+  ; The page's audio thread runs the proved music rules as JavaScript
+  ; (tools/music-rules).
+  (js_of_ocaml-compiler (and :build (>= 6.4)))
   ; tools/atd-native-gen reads keeper_chat_wire.atd with the atd library
   ; and writes the native clients' wire types under apps/ (Swift and Kotlin).
   ; Build-time only; the drift rule runs in @check.

@@ -580,9 +580,11 @@ let project_event ?base_path ~seq ~timestamp ~redact_text state event =
   | Status_block _
   | Audio_block _
   | Tool_context_block _ -> state, []
-  | Event_error { message } ->
+  | Event_error { message; issue } ->
       let state, closed = close_open_items ~timestamp state in
-      let value = `Assoc [ "message", `String message; "code", `String public_error_code ] in
+      let value =
+        `Assoc [ "message", `String message; "code", `String (Keeper_chat_notice.to_wire issue) ]
+      in
       ( { state with open_turn = None }
       , closed @ [ custom ~timestamp state Keeper_chat_wire_t.Keeper_turn_failed value ] )
   | Run_finished { run_id } ->

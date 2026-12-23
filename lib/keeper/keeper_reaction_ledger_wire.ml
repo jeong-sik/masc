@@ -4,7 +4,6 @@
 type stimulus_kind =
   | Board_signal
   | Bootstrap
-  | Fusion_completed  (* Async masc_fusion completion wake *)
   | Schedule_due  (* Scheduled automation due wake for a specific keeper *)
   | Connector_attention
       (* Ambient connector message wake *)
@@ -17,7 +16,6 @@ type stimulus_kind =
   | Delegate_completed  (* One Keeper's answer to a turn another asked it to run *)
   | Composition_completed  (* An async composition this Keeper submitted has settled *)
   | Fork_completed
-  | Owned_job_completed
   | Check_run_finished
   | Tool_result_ready
   | Patchbay_event  (* An event a patchbay cable delivered to this Keeper *)
@@ -41,7 +39,6 @@ let schema = "keeper.reaction_ledger." ^ storage_generation
 let stimulus_kind_to_string = function
   | Board_signal -> "board_signal"
   | Bootstrap -> "bootstrap"
-  | Fusion_completed -> "fusion_completed"
   | Schedule_due -> "schedule_due"
   | Connector_attention -> "connector_attention"
   | Hitl_resolved -> "hitl_resolved"
@@ -53,7 +50,6 @@ let stimulus_kind_to_string = function
   | Delegate_completed -> "keeper_delegate_completed"
   | Composition_completed -> "keeper_composition_completed"
   | Fork_completed -> "fork_completed"
-  | Owned_job_completed -> "owned_job_completed"
   | Check_run_finished -> "check_run_finished"
   | Tool_result_ready -> "tool_result_ready"
   | Patchbay_event -> "patchbay_event"
@@ -539,14 +535,14 @@ let decode_current_row ~keeper_name row =
       | Board_signal, Some value when not (Float.is_finite value) ->
         Error Non_finite_board_updated_at
       | Board_signal, (Some _ | None)
-      | ( Bootstrap | Fusion_completed | Schedule_due
+      | ( Bootstrap | Schedule_due
         | Connector_attention | Hitl_resolved | Ask_answered
         | Completion_authority_rejected
         | Task_outcome
         | Task_cancelled
         | Workspace_message
         | Delegate_completed
-        | Composition_completed | Fork_completed | Owned_job_completed | Check_run_finished
+        | Composition_completed | Fork_completed | Check_run_finished
         | Tool_result_ready | Patchbay_event ),
         _ -> Ok ()
     in

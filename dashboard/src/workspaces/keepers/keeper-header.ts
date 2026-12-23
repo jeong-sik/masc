@@ -58,6 +58,7 @@ import {
   updateKeeperActivationModeAction,
 } from './keepers-api'
 import { KEEPER_RETRYING_LABEL } from '../../api/keeper-diagnostics'
+import { keeperToolsPath } from '../../routes/paths'
 import type { KeeperEntityTab } from '../../routes/router'
 import { isMobileViewport, isPhoneOnItsSide, keeperBarSlot, pushShellToast } from '../../shell/shell-state'
 import { formatTurnLaneLabel } from './chat-blocks'
@@ -101,7 +102,9 @@ export interface KeeperHeaderProps {
 // Include the time and the runtime of that request, even after reassignment.
 function LastProviderRequest({ keeper }: { readonly keeper: KeeperRosterItem }) {
   const last = keeper.last_terminal_failure
-  if (!last || (keeper.operator_disposition !== 'retry_later' && keeper.operator_disposition !== 'fail_open_next_runtime')) return null
+  const recorded = keeper.receipt_disposition
+  const kind = recorded === undefined ? keeper.operator_disposition : recorded?.kind
+  if (!last || (kind !== 'retry_later' && kind !== 'fail_open_next_runtime')) return null
   const reason = providerFailureLabel(last.kind)
   if (reason === null) return null
   return html`
@@ -640,6 +643,13 @@ export function KeeperHeader(props: KeeperHeaderProps) {
                       ${keeper.operator_disposition ? ` · disposition=${keeper.operator_disposition}` : ''}
                       ${keeper.operator_disposition_reason ? ` (${keeper.operator_disposition_reason})` : ''}
                     </div>
+                    ${keeper.receipt_disposition &&
+                      (keeper.receipt_disposition.kind !== keeper.operator_disposition ||
+                        keeper.receipt_disposition.reason !== keeper.operator_disposition_reason) && html`
+                      <div className="kp-diag-row">
+                        <strong>직전 영수증</strong> · ${keeper.receipt_disposition.kind} (${keeper.receipt_disposition.reason})
+                      </div>
+                    `}
                     ${keeper.directory_issue && html`
                       <div className="kp-diag-row"><strong>설정 오류</strong>: ${keeper.directory_issue}</div>
                     `}
@@ -688,6 +698,7 @@ export function KeeperHeader(props: KeeperHeaderProps) {
                   connections=${identityConnectionsOf(identityConnections, keeper.name)}
                   slots=${HEADER_IDENTITY_SLOTS}
                   size="md"
+                  href=${isMobileViewport.value ? undefined : `#${keeperToolsPath(keeper.name)}`}
                 />
                 <${KeeperAddonChips}
                   addons=${addonMarksOf(addonSubscriptions, keeper.name, addonDeclarations)}

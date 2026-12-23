@@ -17,5 +17,9 @@ val repository_json :
 (** One row of [GET /api/v1/repositories]. [resolved_local_path] is
     [local_path] resolved against [base_path]. *)
 
+val validate_http_local_path : base_path:string -> string -> (string, string) result
+(** A checkout path as a request may give it: below [base_path], also after
+    its links are followed. *)
+
 val add_routes :
   Http_server_eio.Router.t -> Http_server_eio.Router.t

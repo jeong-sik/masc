@@ -12,9 +12,10 @@ type answer = string
 
 type outcome = private answer Patch_walk_laws.outcome
 (** How a run ended. Only this module makes one, and only from
-    {!Patch_walk_laws.after_walk} and {!Patch_walk_laws.after_review}: an
-    [Answered_reviewed] read from a {!finished} is an answer its review
-    passed (§3.11). Read it with [(outcome :> answer Patch_walk_laws.outcome)]. *)
+    {!Patch_walk_laws.after_walk}, {!Patch_walk_laws.after_review} and
+    {!Patch_walk_laws.connector_answer_outcome}: an [Answered_reviewed] read from
+    a {!finished} is an answer its review passed (§3.11). Read it with
+    [(outcome :> answer Patch_walk_laws.outcome)]. *)
 
 type reviewer =
   { walk : Patchbay_walks.walk
@@ -113,6 +114,23 @@ val run :
       not name; a verdict tool or a message that could not be made.
     Must run in an Eio fiber. *)
 
+val review_connector_answer :
+  pool:pool ->
+  config:Workspace.config ->
+  patch_id:string ->
+  reviewer:reviewer ->
+  event:string ->
+  draft:answer ->
+  record_tool_call:(Keeper_patch_walk_tools.call -> unit) ->
+  finished
+(** Reviews [draft], the answer a Keeper's turn wrote to a connector user (RFC
+    connector-requests-and-human-approval §3.6). [reviewer] is the
+    walk the Keeper's connector answer cable names in the patch [patch_id], and
+    [event] is what the guest wrote. The reviewer runs once, as {!run} runs
+    the reviewer of a walk's answer, on a slot of [pool] of its own.
+    {!Patch_walk_laws.connector_answer_outcome} decides on its end: only
+    [Answered_reviewed] lets [draft] go. Must run in an Eio fiber. *)
+
 val sweep : base_path:string -> (unit, string) result
 (** Removes the run bases a previous server left under [base_path], with
     their client folders. For startup, before any walk runs. *)
@@ -157,4 +175,24 @@ module For_testing : sig
       for the reviewer's model run the same way, and [reviewer_host] for
       reading the reviewer's Keeper; without it the reviewer runs on
       [host]. *)
+
+  val review_connector_answer :
+    review_drive:
+      (workspace:Keeper_isolated_walk.resolved_walk_base ->
+       system_prompt:string ->
+       goal:string ->
+       tools:Agent_core.Tool.t list ->
+       (Keeper_patch_walk_ending.review_turn, Keeper_turn_driver.patch_walk_failure) result) ->
+    reviewer:reviewer ->
+    reviewer_host:(unit -> host) ->
+    pool:pool ->
+    base_path:string ->
+    config_dir:string option ->
+    patch_id:string ->
+    event:string ->
+    draft:answer ->
+    record_tool_call:(Keeper_patch_walk_tools.call -> unit) ->
+    finished
+  (** {!review_connector_answer} with [review_drive] in place of the reviewer's
+      model run and [reviewer_host] for reading its Keeper. *)
 end

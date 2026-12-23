@@ -378,6 +378,10 @@ type turn_submission =
           (** The mark the rendered input's host lines open with
               ({!Keeper_input_entry.render}). The turn names it in the
               Admitted Request Source. *)
+      ; chat_writer : Keeper_chat_writer.t
+          (** Who wrote the message, read once when the turn was prepared.
+              The input speaker, the turn owner and the principal all read
+              this judgment. *)
       }
 
 val process_single_turn :
@@ -456,6 +460,19 @@ type translated_keeper_stream_event =
 (** Result of translating one typed AGENT_CORE stream event into keeper chat events. *)
 
 module For_testing : sig
+  val connector_turn_payload :
+    base_path:string ->
+    clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
+    keeper_name:string ->
+    operation_id:Keeper_chat_operation.Operation_id.t ->
+    received_at:float ->
+    source:Yojson.Safe.t ->
+    input:Yojson.Safe.t ->
+    (keeper_chat_stream_request * Keeper_chat_store.user_row_origin,
+     Keeper_chat_operation.failure_kind * string) result
+  (** The request and append decision, or the same failure classification
+      the durable executor records. *)
+
   (** The prompt a connector operation runs with, the passive quote its user
       row records, the writers its turn records and the mark its host lines
       open with, built as the executor builds them. *)
@@ -474,6 +491,7 @@ module For_testing : sig
     , string )
     result
   val operation_execution_of_outcome :
+    failure_issue:Keeper_chat_notice.t option ->
     operation_state:(unit -> (Keeper_chat_operation.state, string) result) ->
     pending_continuation:(unit -> (Keeper_direct_gate_continuation.pending option, string) result) ->
     outcome:queued_turn_outcome option -> delivery:(unit, string) result ->
@@ -550,7 +568,12 @@ module For_testing : sig
   (** The tool approval gate a turn gets from who started it: [create ()]
       for the operator, for a person on a connector and for an agent session,
       [None] for a request a Keeper sent. *)
-  val input_speaker_of_request : keeper_chat_stream_request -> Keeper_input_speaker.t
+  val input_speaker_of_request :
+    chat_writer:Keeper_chat_writer.t ->
+    keeper_chat_stream_request ->
+    Keeper_input_speaker.t
+  (** The speaker the turn stamps on its input: a guest when [chat_writer]
+      names one, else the four cases of {!chat_speaker_of_request}. *)
   val turn_instructions_for_request : keeper_chat_stream_request -> string option
   val direct_message_of_request :
     keeper_chat_stream_request -> Keeper_invocation_contract.direct_message
@@ -558,6 +581,10 @@ module For_testing : sig
     redact_text:(string -> string) ->
     string ->
     (canonical_reply_payload, canonical_reply_payload_error) result
+  val projection_failure_issue : canonical_reply_payload -> Keeper_chat_notice.t
+  val publish_turn_failure :
+    Keeper_chat_events.t -> issue:Keeper_chat_notice.t -> message:string ->
+    queued_turn_outcome option -> queued_turn_outcome option * Keeper_chat_notice.t option
   val direct_reply_terminal_error :
     ?has_visible_blocks:bool ->
     Yojson.Safe.t option ->

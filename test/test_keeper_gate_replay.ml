@@ -852,12 +852,14 @@ let test_large_connector_post_preserves_exact_durable_request () =
   | Ok
       (Replay_slack_post
          { input = decoded_input
+         ; ask_id = _
          ; channel_id
          ; thread_ts
          ; content = decoded_content
          ; blocks = decoded_blocks
          ; mention_user_ids
          ; files
+         ; approved = _
          }) ->
     Alcotest.check json "exact durable request retained" input decoded_input;
     Alcotest.check Alcotest.string "channel retained" "C-exact" channel_id;
@@ -1385,10 +1387,10 @@ module Media_replay_tests = struct
        | Keeper_event_queue.Hitl_resolved value ->
          if String.equal value.approval_id approval_id then Some value else None
        | Board_routing_pending _ | Board_signal _ | Board_attention _ | Bootstrap
-       | Fusion_completed _ | Schedule_due _ | Connector_attention _ | Ask_answered _
+       | Schedule_due _ | Connector_attention _ | Ask_answered _
        | Completion_authority_rejected _ | Task_cancelled _ | Workspace_message _
        | Delegate_completed _ | Composition_completed _ | Tool_result_ready _
-       | Owned_job_completed _ | Check_run_finished _ | Fork_completed _ | Task_outcome _ | Patchbay_event _ -> None) in
+       | Check_run_finished _ | Fork_completed _ | Task_outcome _ | Patchbay_event _ -> None) in
     match found with Some value -> value | None -> Alcotest.fail "actual approval wake missing"
 
   let with_fixture f =

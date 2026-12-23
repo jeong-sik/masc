@@ -168,6 +168,34 @@ let () =
       (Yojson.Safe.to_string cleared.new_value)
   in
 
+  let test_keyed_change_only_of_the_expected_override () =
+    let key = "test.expected_override_param" in
+    let param =
+      Runtime_params.register
+        ~key
+        ~default:(fun () -> 300)
+        ~validate:(fun _ -> Ok ())
+        ~serialize:(fun value -> `Int value)
+        ~deserialize:(function
+          | `Int value -> Ok value
+          | _ -> Error "expected int")
+        ()
+    in
+    let set ~expected value =
+      match Runtime_params.set_by_key_if_current ~expected key (`Int value) with
+      | Ok change -> Option.is_some change
+      | Error message -> Alcotest.fail message
+    in
+    Alcotest.(check bool) "the default is no override" false
+      (set ~expected:(Some (`Int 300)) 30);
+    Alcotest.(check int) "nothing was set" 300 (Runtime_params.get param);
+    Alcotest.(check bool) "no override, as expected" true (set ~expected:None 30);
+    Alcotest.(check bool) "an override is there now" false (set ~expected:None 60);
+    Alcotest.(check int) "it stays" 30 (Runtime_params.get param);
+    Alcotest.(check bool) "the expected override" true (set ~expected:(Some (`Int 30)) 60);
+    Alcotest.(check int) "it is replaced" 60 (Runtime_params.get param)
+  in
+
   let test_clear () =
     let p =
       Runtime_params.register
@@ -946,6 +974,8 @@ let () =
           Alcotest.test_case "set_by_key" `Quick test_set_by_key;
           Alcotest.test_case "keyed mutation returns atomic change" `Quick
             test_keyed_mutation_returns_atomic_change;
+          Alcotest.test_case "keyed change only of the expected override" `Quick
+            test_keyed_change_only_of_the_expected_override;
           Alcotest.test_case "set_by_key_unknown" `Quick test_set_by_key_unknown;
           Alcotest.test_case "clear" `Quick test_clear;
           Alcotest.test_case "clear_by_key" `Quick test_clear_by_key;

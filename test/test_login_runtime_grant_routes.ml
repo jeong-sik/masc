@@ -188,7 +188,8 @@ let make_runtime zone ~user_id ~account_id ~runtime_id ~effects =
    | Ok () -> ()
    | Error err -> Alcotest.failf "link account failed: %s" (Pa.error_to_string err));
   let self_effects = Effect.Set.of_list effects in
-  match Rt.make zone ~user_id ~provider_account_id ~runtime_id ~self_effects ~draw with
+  let asked = { Authz_runtime_event.model = "claude-sonnet-5"; effort = None; thinking = None } in
+  match Rt.make zone ~user_id ~provider_account_id ~runtime_id ~asked ~self_effects ~draw with
   | Ok grant_id -> provider_account_id, runtime_id, grant_id
   | Error err -> Alcotest.failf "make runtime failed: %s" (Rt.error_detail err)
 ;;

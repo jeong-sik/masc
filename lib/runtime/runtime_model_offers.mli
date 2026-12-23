@@ -1,20 +1,30 @@
 (** The models a step may name at a service, for a screen to offer.
 
     The catalog lists the models of an HTTP service and those it suggests to
-    Claude Code and Codex. It says nothing of what the clients spoken to over
-    ACP carry, so those offer what the file describes. *)
+    Claude Code and Codex. {!Runtime_model_services} lists those of the clients
+    spoken to over ACP. *)
 
 type t =
   { model : string
   ; window : int option  (** [None]: whoever picks it has to say. *)
-  ; efforts : Llm_provider.Reasoning_effort.t list option
-    (** [Some []] takes no level. [None]: nobody says which it takes. *)
-  ; thinking_switch : bool  (** It turns on and off and has no levels. *)
+  ; efforts : Runtime_model_thinking.levels
+  ; thinking_switch : bool
+    (** As {!Runtime_model_thinking.t} says of the service. An ACP client's
+        levels are those {!Runtime_model_services} lists. *)
   ; takes_tools : bool
   ; takes_images : bool option
   ; makes_images : bool option  (** [None]: the catalog does not say. *)
   ; described : bool  (** The service's own table has a row for it. *)
   }
 
-val of_service : Llm_provider.Catalog_snapshot.t -> Runtime_schema.service -> t list
-(** In the catalog's order, then what only the file describes. *)
+type service =
+  { models : t list
+    (** In the order they are listed, then what only runtime.toml describes. *)
+  ; unknown_model_efforts : Runtime_model_thinking.levels
+    (** The levels to offer for a name that [models] does not have
+        ({!Runtime_model_thinking.efforts_of_unknown_model}). *)
+  }
+
+val of_service :
+  Llm_provider.Catalog_snapshot.t -> Runtime_schema.config -> Runtime_service.t -> service
+(** The accounts of the config say what an HTTP model takes. *)

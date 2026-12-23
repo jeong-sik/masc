@@ -257,8 +257,6 @@ val create :
   ('a2 -> 'a2 -> bool) -> ('a1 -> bool) -> ('a1 -> 'a2 list option) -> ('a1
   -> execution_mode) -> 'a1 list -> ('a1, 'a2) plan
 
-val effective_limit : int option list -> int option
-
 val batch_values : ('a1, 'a2) execution_batch -> 'a1 list
 
 val plan_values : ('a1, 'a2) plan -> 'a1 list

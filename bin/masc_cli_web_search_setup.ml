@@ -383,7 +383,7 @@ let run
      | real_base_path ->
        let route =
          Masc_cli_runtime_config_remote.with_client (fun ~clock ->
-           match Masc_cli_runtime_config_remote.find ~clock ~base_path:real_base_path ~port with
+           match Masc_cli_runtime_config_remote.find_to_save ~clock ~base_path:real_base_path ~port with
            | Error message -> `Refused message
            | Ok Masc_cli_runtime_config_remote.No_server -> `Local
            | Ok (Masc_cli_runtime_config_remote.Running_server server) ->

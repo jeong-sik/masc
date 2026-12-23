@@ -1,3 +1,4 @@
+import { graphqlOperation } from '../../test-support/graphql-request'
 import { html } from '../../lib/html'
 import { render } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -23,7 +24,7 @@ function jsonResponse(body: unknown, status = 200): Response {
 }
 
 function isHiveStatusUrl(url: string): boolean {
-  return url.includes('/graphql') && url.includes(OP)
+  return graphqlOperation(url) === OP
 }
 
 const USAGE_OFF = { __typename: 'GraphqlHiveUsageOff', offReason: 'SETTINGS' } as const
@@ -36,6 +37,7 @@ function hiveBody(publish: Record<string, unknown>, usage: Record<string, unknow
         target: 'b7e1c3f0-0000-4000-8000-000000000001',
         settingsProblems: [],
         publish,
+        deployment: null,
         usage,
       },
     },
@@ -88,6 +90,7 @@ describe('graphql-hive-status-read (Query.graphqlHiveStatus via Relay)', () => {
         httpStatus: 401,
         detail: 'HTTP 401: Invalid token provided',
       },
+      deployment: null,
       usage: { kind: 'off', reason: 'settings' },
     })
     expect(calls).toHaveLength(1)
@@ -134,7 +137,7 @@ describe('graphql-hive-status-read (Query.graphqlHiveStatus via Relay)', () => {
   })
 
   it('fails closed on an unknown enum or union member', () => {
-    const base = { settings: 'CONFIGURED', target: null, settingsProblems: [], usage: USAGE_OFF } as const
+    const base = { settings: 'CONFIGURED', target: null, settingsProblems: [], deployment: null, usage: USAGE_OFF } as const
     const unknownMember = mapGraphqlHiveStatusData({ ...base, publish: { __typename: '%other' } })
     expect(unknownMember.ok).toBe(false)
     if (!unknownMember.ok) expect(unknownMember.error.kind).toBe('decode')
@@ -157,6 +160,7 @@ describe('graphql-hive-status-read (Query.graphqlHiveStatus via Relay)', () => {
       target: null,
       settingsProblems: [],
       publish: { __typename: 'GraphqlHivePublishOff', offReason: 'SETTINGS' },
+      deployment: null,
       usage: USAGE_OFF,
     })
     expect(unknownSettings.ok).toBe(false)
@@ -193,6 +197,7 @@ describe('GraphqlHiveStatusCard', () => {
       settings: 'configured',
       target: 'target-1',
       settingsProblems: [],
+      deployment: null,
       usage: { kind: 'off', reason: 'settings' },
       publish: { kind: 'stopped', at: 1_700_000_000, reason: 'refused_status', httpStatus: 401, detail: 'HTTP 401: Invalid token provided' },
     })} />`)
@@ -209,6 +214,7 @@ describe('GraphqlHiveStatusCard', () => {
       settings: 'refused',
       target: null,
       settingsProblems: ['graphql_hive.target: not a UUID'],
+      deployment: null,
       usage: { kind: 'off', reason: 'settings' },
       publish: { kind: 'off', reason: 'settings' },
     })} />`)
@@ -223,6 +229,7 @@ describe('GraphqlHiveStatusCard', () => {
       settings: 'configured',
       target: 't',
       settingsProblems: [],
+      deployment: null,
       usage: { kind: 'off', reason: 'settings' },
       publish: { kind: 'published', at: 1_700_000_000, initial: true, valid: false, link: null, pairWriteError: null },
     })} />`)
@@ -233,6 +240,7 @@ describe('GraphqlHiveStatusCard', () => {
       settings: 'configured',
       target: 't',
       settingsProblems: [],
+      deployment: null,
       usage: { kind: 'off', reason: 'settings' },
       publish: { kind: 'retrying', at: 1_700_000_000, reason: 'server_error', httpStatus: 503, nextInSeconds: 60, detail: 'HTTP 503' },
     })} />`)
@@ -240,11 +248,26 @@ describe('GraphqlHiveStatusCard', () => {
     expect(cardText(retry.container, 'graphql-hive-status')).toContain('60초 뒤')
   })
 
+  it('shows the upload of the Dashboard documents beside the publish', () => {
+    const { container } = render(html`<${GraphqlHiveStatusCard} read=${value({
+      settings: 'configured',
+      target: 't',
+      settingsProblems: [],
+      publish: { kind: 'skipped', sdlSha256: 'sdl' },
+      deployment: { kind: 'stopped', at: 1_700_000_000, reason: 'rejected', httpStatus: null, detail: 'Invalid input' },
+      usage: { kind: 'off', reason: 'settings' },
+    })} />`)
+    expect(cardText(container, 'graphql-hive-publish')).toBe('이미 등록한 스키마라 건너뜀')
+    expect(cardText(container, 'graphql-hive-deployment')).toBe('멈춤 · Hive 가 등록을 거절함')
+    expect(cardText(container, 'graphql-hive-deployment-detail')).toBe('Invalid input')
+  })
+
   it('shows the usage report: counts, the oldest unsent record and the stop with its answer', () => {
     const { container } = render(html`<${GraphqlHiveStatusCard} read=${value({
       settings: 'configured',
       target: 't',
       settingsProblems: [],
+      deployment: null,
       publish: { kind: 'off', reason: 'settings' },
       usage: {
         kind: 'running',

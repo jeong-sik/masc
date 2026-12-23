@@ -7,11 +7,11 @@ that is not seeded fails here. Every case works in a scratch workspace under a
 scratch HOME.
 
 RFC-0482 §3.2: while a server holds the workspace, the keys go through it,
-and so do web-search-setup's section, voice-local-setup's changes and
-runtime-default-set's edit. Which process that server is, the kernel says: a
-helper holds the lease of the workspace and announces the port, and a stand-in
-answers readiness and runtime.toml on that port the way the real server does.
-So the command's side of that exchange is checked here.
+and so do web-search-setup's section and voice-local-setup's changes. Which
+process that server is, the kernel says: a helper holds the lease of the
+workspace and announces the port, and a stand-in answers readiness and
+runtime.toml on that port the way the real server does. So the command's side
+of that exchange is checked here.
 """
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -38,11 +38,13 @@ endpoint = "https://fixture.invalid/v1"
 [providers."deepseek".credentials]
 type = "inline"
 value = "previous-fixture-key"
-[models.chat]
-api-name = "deepseek-v4-pro"
-["deepseek".chat]
 [runtime]
-default = "deepseek.chat"
+default = "main"
+[runtime.orders.main]
+steps = [{ service = "deepseek", model = "chat" }]
+[runtime.services.deepseek.models.chat]
+max-context = 1000000
+tools-support = true
 """
 
 
@@ -404,33 +406,6 @@ class ConfigSetCommand(unittest.TestCase):
         self.assertEqual(server.saves, [])
         self.assertEqual(runtime_toml(base).read_text(), RUNTIME_TOML)
 
-    # runtime-setup-batch decides its save against the text the server holds
-    # and publishes it through the server. The server here withdraws its
-    # announcement after it answered that text: the publication is not sent.
-    def test_setup_batch_publishes_nothing_to_a_server_that_withdrew_its_announcement(self):
-        root = self.scratch()
-        base = workspace(root)
-        sign_in(base)
-        server = self.stand_in(root, base)
-        port = ("--base-path", str(base), "--port", str(server.port))
-        inventory = masc_command(root, "runtime-setup-inventory", *port)
-        self.assertEqual(inventory.returncode, 0, inventory.stderr)
-        request = root / "request.json"
-        request.write_text(json.dumps({
-            "connections": [], "runtime_ids": ["deepseek.chat"], "default_runtime_id": "deepseek.chat",
-            "expected_revision": json.loads(inventory.stdout)["setup_revision"], "verify": False}))
-        os.chmod(request, 0o600)
-        del server.requests[:]
-        server.before_source = server.holder.withdraw
-        result = masc_command(root, "runtime-setup-batch", *port, "--request", str(request))
-        self.assertEqual(result.returncode, 1, result.stdout)
-        receipt = json.loads(result.stdout)
-        self.assertEqual(receipt["kind"], "commit_refused", receipt)
-        self.assertIn("(pid %d) withdrew its announcement" % server.holder.pid, receipt["detail"])
-        self.assertEqual(server.requests, [("GET", "/health/ready"), ("GET", "/api/v1/runtime/config/raw")])
-        self.assertEqual(server.saves, [])
-        self.assertEqual(runtime_toml(base).read_text(), RUNTIME_TOML)
-
     # Whether a server holds the workspace is not known then, so the command
     # neither writes the file itself nor asks the port anything.
     def test_an_owner_that_cannot_be_read_stops_the_command(self):
@@ -637,23 +612,6 @@ class ConfigSetCommand(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("HTTP 409", result.stderr)
         self.assertEqual(runtime_toml(base).read_text(), RUNTIME_TOML)
-
-    # runtime-default-set makes the edit its local write commits, to the text
-    # the server holds, and saves it through the text route.
-    def test_runtime_default_set_saves_through_a_running_server(self):
-        root = self.scratch()
-        base = workspace(root)
-        sign_in(base)
-        server = self.stand_in(root, base)
-        result = masc_command(root, "runtime-default-set", "--base-path", str(base),
-                              "--port", str(server.port), "other.chat")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("through the running server", result.stdout)
-        self.assertEqual(server.save_paths, ["/api/v1/runtime/config/raw"])
-        self.assertIn('default = "other.chat"', server.saves[0]["source_text"])
-        self.assertEqual(server.saves[0]["expected_source_revision"], REVISION)
-        self.assertEqual(runtime_toml(base).read_text(), RUNTIME_TOML,
-                         "the command wrote the file under a running server")
 
     def test_a_file_changed_on_the_server_is_not_overwritten(self):
         root = self.scratch()

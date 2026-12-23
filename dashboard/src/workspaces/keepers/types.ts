@@ -263,6 +263,8 @@ export interface KeeperRosterItem {
   readonly runtime_path_rest?: KeeperPathRest | null
   readonly operator_disposition?: string | null
   readonly operator_disposition_reason?: string | null
+  /** Null means no usable receipt. Older roster servers omit this field. */
+  readonly receipt_disposition?: { readonly kind: string; readonly reason: string } | null
   readonly failing_since?: number | null
   readonly next_action?: string | null
   readonly runtime_lane_failures?: readonly KeeperLaneFailure[]
@@ -506,7 +508,7 @@ export interface KeeperToolCallsData extends KeeperToolSource {
   readonly count: number
   readonly entries: readonly KeeperToolCallEntry[]
   // Present when a period was asked: whether the period held more rows than came back.
-  readonly window?: { readonly truncated: boolean }
+  readonly window?: { readonly truncated: boolean; readonly clockReversed?: boolean }
 }
 
 export interface KeeperToolStatsData extends KeeperToolSource {

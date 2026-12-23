@@ -13,14 +13,11 @@ type line =
   | Fact of string
   | More of string
 
-let line_text = function
-  | Fact claim -> "- " ^ claim
-  | More text -> text
-;;
+let bullet = "- "
 
-(* The bound is measured on the claims as they are, before escaping. The
-   overflow line keeps room for itself while a later fact is left: the
-   longest it can be is with every fact counted. *)
+(* The bound is measured on the claims as they are, before escaping, and is
+   filled as a digest is. The longest the overflow line can be is with every
+   fact counted. *)
 let lines ~max_bytes ~header claims =
   let values omitted = [ "omitted", string_of_int omitted ] in
   let wording =
@@ -36,27 +33,24 @@ let lines ~max_bytes ~header claims =
     with
     | Ok line | Error line -> line
   in
-  let reserve = 1 + String.length longest in
-  let rec loop acc used = function
-    | [] -> List.rev acc
-    | claim :: rest ->
-      let next = used + 1 + String.length (line_text (Fact claim)) in
-      let needed = if rest = [] then 0 else reserve in
-      if next + needed <= max_bytes
-      then loop (Fact claim :: acc) next rest
-      else
-        List.rev
-          (More
-             (Keeper_memory_os_render.render_resolved_fragment
-                wording
-                (values (1 + List.length rest)))
-           :: acc)
+  let shown, omitted =
+    Keeper_memory_digest.rows_that_fit
+      ~max_bytes
+      ~reserve:(1 + String.length longest)
+      ~header_bytes:(String.length header)
+      ~row_bytes:(fun claim -> String.length bullet + String.length claim)
+      claims
   in
-  loop [] (String.length header) claims
+  let facts = List.map (fun claim -> Fact claim) shown in
+  if omitted = 0
+  then facts
+  else
+    facts
+    @ [ More (Keeper_memory_os_render.render_resolved_fragment wording (values omitted)) ]
 ;;
 
 let escaped = function
-  | Fact claim -> "- " ^ String_util.escape_xml claim
+  | Fact claim -> bullet ^ String_util.escape_xml claim
   | More text -> text
 ;;
 
@@ -73,7 +67,7 @@ let render ~facts =
         fragment Prompt_names.keeper_patch_walk_memory_header
           [ "fact_count", string_of_int (List.length claims) ]
       in
-      lines ~max_bytes:Keeper_memory_digest.default_max_rendered_bytes ~header claims
+      lines ~max_bytes:(Keeper_memory_digest.max_rendered_bytes ()) ~header claims
       |> List.map escaped
       |> String.concat "\n"
       |> Printf.sprintf "%s\n%s" header

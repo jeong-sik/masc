@@ -12,7 +12,6 @@ type t =
   | Keeper_clear
   | Keeper_delegate
   | Keeper_delegate_cancel
-  | Keeper_delegate_list
   | Keeper_delegate_status
   | Keeper_delegate_status_many
   | Keeper_delegate_targets

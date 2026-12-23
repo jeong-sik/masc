@@ -16,7 +16,7 @@ let event topic =
 let test_invalidation_uses_typed_topic () =
   Alcotest.(check bool) "metric writer accepted" true (Stream.is_invalidation (event `Tool_metrics));
   Alcotest.(check bool) "catalog-derived public names accepted" true (Stream.is_invalidation (event `Tools));
-  Alcotest.(check bool) "unrelated health does not scan series" false (Stream.is_invalidation (event `Health));
+  Alcotest.(check bool) "an unrelated topic does not scan series" false (Stream.is_invalidation (event `Logs));
   let malformed = { (event `Tool_metrics) with ext_payload =
     `Assoc ["type", `String Masc.Workspace_dataset_event.event_type;
       "dataset", `String "dashboard_observation"; "topic", `String "tool_metrics";

@@ -165,7 +165,7 @@ let settled case ~completed_at : Op.state =
   | Failed_in_turn ->
     Failed
       { completed_at
-      ; failure = { kind = Turn_exception; detail = "provider stream ended early"; outcome_ref = None }
+      ; failure = { kind = Turn_exception; detail = "provider stream ended early"; issue = None; outcome_ref = None }
       }
 
 let wire_state : Op.state -> W.operation_state = function

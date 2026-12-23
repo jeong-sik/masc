@@ -4,17 +4,19 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import os
 from collections.abc import Callable
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 from datetime import datetime
 from typing import assert_never
 
 import reserve_desk
 from air_playback import _Booth, _safe_unlink
 from chapter_break import ChapterAd, ChapterSignal
-from inputs import Refusal
+from inputs import NoAirtime, Refusal, SpeechUnavailable
 from models import (
+    PRIVATE_NOTE_MAX,
     AskState,
     ChannelConfig,
     ControlCommand,
@@ -80,8 +82,13 @@ class AirLiveActionsMixin:
                 turn.ad_lib_programme = None
                 turn.fill_id = None
 
+    def _side_turn(self, channel: str) -> _Booth:
+        """Prepare beside the presenter, who keeps the booth. STOP still ends both."""
+        return _Booth(session=self._host_turns.setdefault(channel, _Booth()).session)
+
     def _check_turn(self, channel: str, turn: _Booth):
-        if self._shutting_down or self._host_turns.get(channel) is not turn:
+        booth = self._host_turns.get(channel)
+        if self._shutting_down or booth is None or booth.session is not turn.session:
             raise ValueError("Channel stopped while preparing the broadcast")
 
     def _check_presenter_opening(self, ch: ChannelConfig, now: float, *, duration: float | None = 0.0,
@@ -109,6 +116,7 @@ class AirLiveActionsMixin:
         # Before synthesis the length is unknown. Keep the one-second
         # minimum for queued speech, but allow a possible immediate sign-off.
         may_sign_off = not current and handoff and (duration is None or now + duration >= end)
+        recorded = bool(duration)  # Neither a first look (0) nor a pending recording (None) has a length.
         if duration is None:
             duration = 1.0
         latest = end - duration - requested_seconds
@@ -154,7 +162,7 @@ class AirLiveActionsMixin:
             # song never starts, so the request stays pending.
             return
         if not fits(start):
-            raise Refusal("no_airtime", "There is no room for this turn before handover.")
+            raise NoAirtime("There is no room for this turn before handover.", too_long=recorded and not fits(now))
 
     async def speak(
         self,
@@ -181,10 +189,11 @@ class AirLiveActionsMixin:
         queue_revision: str | None = None,
         now: float | None = None,
         mark_effect=None,
+        turn: _Booth | None = None,
     ) -> dict:
         ts = float(self.clock()) if now is None else now
         cid = self._resolve_channel(channel, actor, ts).id
-        async with self._host_turn(cid, track_id) as turn:
+        async with nullcontext(turn) if turn else self._host_turn(cid, track_id) as turn:
             return await self._speak_in_turn(
                 turn=turn, actor=actor, text=text, consent=consent, channel=cid,
                 delivery=delivery, approval=approval, excerpt_id=excerpt_id,
@@ -429,7 +438,7 @@ class AirLiveActionsMixin:
                 **({"panel_report": report} if report else {}),
                 **({"allow_station_music": allow_station_music}
                    if track and not request_id and allow_station_music is not None else {}),
-                **({"break_note": plain(break_note, 600)} if break_note is not None else {}),
+                **({"break_note": plain(break_note, PRIVATE_NOTE_MAX)} if break_note is not None else {}),
                 **({"self_review": self_review} if self_review is not None else {}),
                 **({"excerpt_id": excerpt_id} if excerpt_id is not None else {}),
                 **({"previous_segment_id": previous_id} if previous_id is not None else {}),
@@ -452,6 +461,10 @@ class AirLiveActionsMixin:
         if draft := submit_if_needed(st, ch, ts):
             return draft
 
+        def reclaimable() -> str | None:
+            # The clock marks a song only on the presenter's booth. Beside it, look at the deck.
+            return turn.fill_id or self._reading_song_on_air(ch.id)
+
         def check_inputs(current: ChannelConfig, at: float, *, duration: float | None = None):
             self.check_queue(actor, ch.id, at, queue_revision)
             if panel_reply_id is not None:
@@ -463,6 +476,8 @@ class AirLiveActionsMixin:
                 self.store.check_listener_request(req_row["id"], ch.id, track_id)
             if approval is not None:
                 self.scripts.check_approval(approval, at)
+                if clean_guest and self.config.station.review_prepared_replies and not self._preparation_wired(clean_guest):
+                    raise ValueError("A prepared answer requires the guest's direct panel output and --prepare-panel")
             else:
                 if actor and track and reserve_desk.origin(self, current, actor, track, at):
                     raise ValueError("An offered recording requires a scripted introduction and independent review")
@@ -475,7 +490,7 @@ class AirLiveActionsMixin:
             self._check_presenter_opening(
                 current, at, duration=duration, handoff=track is not None or clean_guest is not None,
                 requested_seconds=track["seconds"] if track and req_row else 0.0,
-                approved=approval is not None, reclaim=turn.fill_id,
+                approved=approval is not None, reclaim=reclaimable(),
             )
 
         check_inputs(ch, ts)
@@ -523,7 +538,7 @@ class AirLiveActionsMixin:
             # Re-verify invariants after async TTS synthesis before committing DB side effects
             st_post, ch_post = check_presenter(post_ts)
             if not audio_file:
-                raise ValueError("Speech synthesis unavailable. The introduction and track were not queued.")
+                raise SpeechUnavailable("Speech synthesis unavailable. The introduction and track were not queued.")
             if self.store.mode() == PlaybackMode.REHEARSAL:
                 if audio_file:
                     _safe_unlink(self.store.audio_dir / audio_file)
@@ -576,18 +591,16 @@ class AirLiveActionsMixin:
                     self.store.attach_intro(track_seg["id"], voice_seg["id"])
                 if (clean_guest and ch_post.shows and
                         post_ts + dur + self._air_tick_seconds() >= ch_post.current_show(post_ts, st_post.tz())[2]):
-                    raise ValueError("Not enough airtime to ask a question before handover")
+                    raise NoAirtime("Not enough airtime to ask a question before handover", too_long=True)
                 if approval is not None:
                     self.scripts.commit(approval, voice_seg, track_seg, post_ts)
                 review_reply = bool(approval and clean_guest and st_post.review_prepared_replies)
-                if review_reply and not self._preparation_wired(clean_guest):
-                    raise ValueError("A prepared answer requires the guest's direct panel output and --prepare-panel")
                 if approval is None or (clean_guest and self._preparation_wired(clean_guest)):
                     created_ask = self._announce(voice_seg, clean_guest, clean_prompt, post_ts,
                                                  review_before_air=review_reply)
                 if req_row:
                     self.store.attach_listener_request(req_row["id"], track_seg or voice_seg)
-                takeover = None if review_reply else self._reclaim_fill(ch_post, turn.fill_id, post_ts)
+                takeover = None if review_reply else self._reclaim_fill(ch_post, reclaimable(), post_ts)
         except BaseException:
             if audio_file:
                 _safe_unlink(self.store.audio_dir / audio_file)
@@ -636,7 +649,7 @@ class AirLiveActionsMixin:
         host, _, start, end = self.effective_host(ch, now, self.config.station.tz())
         started, _ = self._next_air(ch, self._programme_key(ch, now), now, end, host, start)
         if not started:
-            raise ValueError("The new item cannot take over the live channel")
+            raise NoAirtime("The new item cannot take over the live channel", too_long=True)
         return started
 
     def _queued_start(self, started: dict, host: str | None, start: int, now: float):
@@ -986,7 +999,9 @@ class AirLiveActionsMixin:
 
         try:
             if not audio_file:
-                raise ValueError("Speech synthesis failed. The panel reply was not queued.")
+                if not eligible():
+                    raise ValueError("Panel ask changed, expired or closed while synthesizing")
+                raise SpeechUnavailable("Speech synthesis failed. The panel reply was not queued.")
             # Verify channel still exists and is enabled after async TTS
             st_post = self.config.station
             ch_post = st_post.channel(ch_id)
@@ -1282,20 +1297,18 @@ class AirLiveActionsMixin:
             ch_post = st_post.channel(ch_id)
             if not ch_post.enabled or self.store.mode() != PlaybackMode.LIVE:
                 raise ValueError(f"Channel '{ch_id}' is no longer live")
-            if not audio_file:
-                raise ValueError("No audio for standby introduction")
             latest = self.store.get_standby_offer(oid)
             if not latest or not self.standby_current(latest, post_ts):
                 raise ValueError("Standby offer is no longer open for this programme or host")
             with self.store.transaction():
                 if not audio_file:
-                    raise ValueError("Standby speech synthesis failed. The offer remains open.")
+                    raise SpeechUnavailable("Standby speech synthesis failed. The offer remains open.")
                 check_music(ch_post, post_ts)
                 self._check_intro(ch_id, track, previous_id, now=post_ts)
                 _, _, end = ch_post.current_show(post_ts, st_post.tz())
                 if not self._relief_fits(ch_post, self.current_air(ch_post, post_ts), post_ts, end,
                                          duration=dur, handoff=track is not None):
-                    raise Refusal("no_airtime", "There is no room for this relief break before the handover.")
+                    raise NoAirtime("There is no room for this relief break before the handover.")
                 voice_seg = self.store.enqueue_segment(
                     channel=ch_id,
                     kind=SegmentKind.VOICE,
@@ -1420,9 +1433,8 @@ class AirLiveActionsMixin:
                 return draft
             if item:
                 self.scripts.check_newsroom_available(item["id"])
-            # Direct news can render alongside the host. Share the booth's
-            # lifetime without taking its lock, so STOP invalidates both.
-            turn = self._host_turns.setdefault(ch.id, _Booth())
+            # Direct news can render alongside the host.
+            turn = self._side_turn(ch.id)
         elif turn is None:
             raise ValueError("The reviewed newsroom recording is unavailable")
 
@@ -1460,18 +1472,20 @@ class AirLiveActionsMixin:
             reclaim = turn.fill_id if approval is not None else None
             if deadline is not None or channel.shows:
                 active = self.current_air(channel, at)
-                # Direct bulletins share the booth with the host. Recheck the
-                # actual song at admission without changing the host's turn.
+                # Bulletins can render beside the host. Recheck the actual song
+                # at admission without changing the host's turn.
                 if (actor and kind == NewsroomKind.BULLETIN and active and self._is_reading_song(active)
                         and (slot := channel.current_show(at, station.tz())[0]) and slot.format is SlotFormat.HOSTED
                         and not self.store.next_queued(channel.id)):
                     reclaim = active["id"]
                     active = None
                 earliest = self.music.next_handoff(active, at)
-                finish = earliest + self.store.reserved_seconds(ch.id) + max(1.0, duration or 0)
-                if ((deadline is not None and finish > deadline)
-                        or (channel.shows and finish > channel.current_show(at, station.tz())[2])):
-                    raise ValueError("Bulletin cannot finish before its deadline")
+                length = max(1.0, duration or 0)
+                limit = min(math.inf if deadline is None else deadline,
+                            channel.current_show(at, station.tz())[2] if channel.shows else math.inf)
+                if earliest + self.store.reserved_seconds(ch.id) + length > limit:
+                    raise NoAirtime("Bulletin cannot finish before its deadline",
+                                    too_long=duration is not None and at + length > limit)
             return channel, credit, reclaim
 
         def eligible():
@@ -1502,9 +1516,7 @@ class AirLiveActionsMixin:
 
         try:
             if not audio_file:
-                if approval is not None:
-                    raise ValueError("The reviewed newsroom recording is unavailable")
-                raise ValueError("Missing newsroom audio or programme changed during synthesis")
+                raise SpeechUnavailable("Speech synthesis unavailable. The bulletin was not queued.")
             with self.store.transaction():
                 ch_post, source, reclaim = check_bulletin(post_ts, duration=dur)
                 seg = self.store.enqueue_segment(

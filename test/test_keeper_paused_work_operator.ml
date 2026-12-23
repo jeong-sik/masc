@@ -60,10 +60,13 @@ let board_source : Queue.stimulus =
   }
 ;;
 
-let terminal_source () =
+let terminal_source ?channel () =
   let channel =
-    Keeper_continuation_channel.dashboard ~thread_id:"operator-thread"
-    |> require_ok "construct terminal channel"
+    match channel with
+    | Some channel -> channel
+    | None ->
+      Keeper_continuation_channel.dashboard ~thread_id:"operator-thread"
+      |> require_ok "construct terminal channel"
   in
   let resolution : Queue.hitl_resolution =
     { approval_id = "operator-approval"
@@ -96,10 +99,10 @@ let select_ready ~now ~ready state =
       (Keeper_event_queue_state.pending_selections state))
 ;;
 
-let with_source_terminal_lane f =
+let with_source_terminal_lane ?channel f =
   let base_path = Filename.temp_dir "keeper-paused-work-operator-terminal" "" in
   Fun.protect
-    ~finally:(fun () -> remove_tree base_path)
+    ~finally:(fun () -> Keeper_registry.For_testing.clear (); remove_tree base_path)
     (fun () ->
        let config = Workspace.default_config base_path in
        ignore (Workspace.init config ~agent_name:(Some "operator"));
@@ -132,7 +135,7 @@ let with_source_terminal_lane f =
         | Ok count -> Alcotest.(check int) "installed owner count" 1 count
         | Error error ->
           Alcotest.fail (Keeper_owner_registry.install_error_to_string error));
-       let source, _channel = terminal_source () in
+       let source, _channel = terminal_source ?channel () in
        Persistence.update_result ~base_path ~keeper_name (fun pending ->
          Queue.enqueue pending source)
        |> require_ok "seed source-terminal event";
@@ -282,7 +285,7 @@ let test_strict_request_codec () =
         (List.map
            (function
              | "source_receipt_kind", _ ->
-               "source_receipt_kind", `String "fusion_terminal"
+               "source_receipt_kind", `String "turn_completed"
              | field -> field)
            fields)
     | _ -> assert false
@@ -391,6 +394,129 @@ let test_inventory_exposes_exact_durable_fences () =
          |> to_int))
 ;;
 
+let registered_channel ?(key = 'b') () =
+  let module Channel = Keeper_continuation_channel in
+  let channel =
+    Channel.slack ~sender_team_id:(Some "T") ~team_id:(Some "T")
+      ~channel_id:"C1" ~thread_ts:(Some "1.0") ~user_id:"U1"
+    |> require_ok "Slack route"
+  in
+  Channel.with_slack_registration channel (String.make 64 key)
+  |> require_ok "registered Slack route"
+;;
+
+let pending_row config ~keeper_name =
+  let open Yojson.Safe.Util in
+  let inventory =
+    Operator.inventory_json config ~keeper_name |> require_inventory_ok "inventory"
+  in
+  match inventory |> member "queue" |> member "pending" |> to_list with
+  | [ row ] -> row
+  | _ -> Alcotest.fail "expected a single pending source"
+;;
+
+let run_operator config ~keeper_name request =
+  Operator.execute config ~keeper_name request
+  |> Result.map_error Operator.error_to_string
+  |> require_ok "operator request"
+  |> Operator.outcome_to_yojson
+;;
+
+let test_registered_ack () =
+  let channel = registered_channel () in
+  with_source_terminal_lane ~channel @@ fun config keeper_name original ->
+  let open Yojson.Safe.Util in
+  let row = pending_row config ~keeper_name in
+  let source = member "source" row in
+  let public = Keeper_continuation_channel.public_yojson channel in
+  Alcotest.(check bool) "public source channel" true
+    (Yojson.Safe.equal public (source |> member "payload" |> member "channel"));
+  Alcotest.(check bool) "public continuation binding" true
+    (Yojson.Safe.equal public (row |> member "continuation_binding" |> member "channel"));
+  let operator_operation_id = original.operator_operation_id in
+  let request =
+    common "ack_source_terminal"
+      [ "operator_operation_id", `String operator_operation_id
+      ; "source", source
+      ; "source_incarnation", member "source_incarnation" row
+      ; "source_receipt_kind", member "source_terminal_receipt_kind" row
+      ]
+    |> Operator.request_of_yojson |> require_ok "echo inventory for ACK"
+  in
+  List.iter (fun status ->
+    let result = run_operator config ~keeper_name request in
+    Alcotest.(check string) "ACK status" status (member "commit_status" result |> to_string);
+    Alcotest.(check bool) "ACK receipt keeps the public source" true
+      (Yojson.Safe.equal source
+         (result |> member "receipt" |> member "source_terminal" |> member "source")))
+    [ "committed"; "already_committed" ];
+  let receipt =
+    Disposition.load config ~keeper_name ~operator_operation_id
+    |> require_ok "load ACK" |> require_some "persisted ACK"
+  in
+  match receipt.operation with
+  | Disposition.Ack_source_terminal ack ->
+    Alcotest.(check bool) "private ACK retained the registration" true
+      (Keeper_event_queue_time.exact ack.source original.source)
+  | _ -> Alcotest.fail "wrong durable operation"
+;;
+
+let test_registered_cancellation () =
+  with_source_terminal_lane ~channel:(registered_channel ()) @@ fun config keeper_name original ->
+  let base_path = config.Workspace.base_path in
+  let open Yojson.Safe.Util in
+  let row = pending_row config ~keeper_name in
+  let cancel ?(reason = "retire") ?source id row =
+    common "cancel_accepted"
+      [ "operator_operation_id", `String id
+      ; "source", Option.value ~default:(member "source" row) source
+      ; "source_incarnation", member "source_incarnation" row
+      ; "source_state", `String "pending"
+      ; "reason", `String reason
+      ]
+    |> Operator.request_of_yojson |> require_ok "echo inventory to cancel"
+  in
+  let rejected label request =
+    Alcotest.(check bool) label true (Result.is_error (Operator.execute config ~keeper_name request))
+  in
+  let original_id = "cancel-original" in
+  let request = cancel original_id row in
+  rejected "operator cannot supply the private route"
+    (cancel ~source:(Queue.stimulus_to_yojson original.source) original_id row);
+  let changed =
+    member "source" row |> Queue.stimulus_of_yojson |> require_ok "public source"
+    |> fun source -> Queue.stimulus_to_yojson { source with arrived_at = 3.0 }
+  in
+  rejected "changed timestamp cannot borrow the registration"
+    (cancel ~source:changed original_id row);
+  let run row request expected =
+    let result = run_operator config ~keeper_name request in
+    Alcotest.(check string) "cancellation status" expected
+      (member "commit_status" result |> to_string);
+    Alcotest.(check bool) "cancellation receipt contains only the public source" true
+      (Yojson.Safe.equal (member "source" row)
+         (result |> member "receipt" |> member "transition" |> member "source"))
+  in
+  run row request "committed";
+  run row request "already_committed";
+  rejected "operation ID binds the reason" (cancel ~reason:"changed" original_id row);
+  let next_source, _ = terminal_source ~channel:(registered_channel ~key:'c' ()) () in
+  Persistence.update_result ~base_path ~keeper_name (fun pending ->
+    Queue.enqueue pending next_source) |> require_ok "readmit after registration change";
+  let replacement = pending_row config ~keeper_name in
+  Alcotest.(check bool) "only the private registration changed" true
+    (Yojson.Safe.equal (member "source" row) (member "source" replacement));
+  rejected "operation ID cannot cancel a new occurrence" (cancel original_id replacement);
+  rejected "old occurrence is not the newly admitted one" (cancel "new-id" row);
+  run replacement (cancel "cancel-replacement" replacement) "committed";
+  let state = Persistence.load_state_result ~base_path ~keeper_name |> require_ok "state" in
+  (match State.prior_disposition_by_operation_id original_id state with
+   | Some (State.Projected_witness _) -> ()
+   | _ -> Alcotest.fail "expected only a compact witness for the first cancellation");
+  run row request "already_committed";
+  rejected "a compacted ID still binds the reason" (cancel ~reason:"changed" original_id row)
+;;
+
 let admission_error_json block =
   Operator.error_to_yojson
     (Operator.Cancellation_rejected (Cancellation.Admission_busy block))
@@ -455,6 +581,9 @@ let () =
             "durable exact identity and revision"
             `Quick
             test_inventory_exposes_exact_durable_fences
+        ; Alcotest.test_case "registered Slack ACK and replay" `Quick test_registered_ack
+        ; Alcotest.test_case "registered Slack cancellation and replay" `Quick
+            test_registered_cancellation
         ] )
     ; ( "admission"
       , [ Alcotest.test_case

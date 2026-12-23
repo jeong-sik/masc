@@ -92,20 +92,41 @@ let deliver ~base_path (row : Store.row) ~receipt =
   | Thought _ | Panel _ | Panel_delivery _ -> deliver_parent ~base_path row ~receipt
 ;;
 
-let compute ~walk ~base_path ~(owner : Runner.owner) ~same_station (row : Store.row) ~authorize =
+(* Verify the immutable journal envelope once. Retain only the coordinates
+   for the live check, never the app token or a previous owner's decision. *)
+let input_authority (input : Keeper_fork.input) =
+  match input.source with
+  | Dialogue ({ address = { route = Slack _; receiver; _ }; _ } as dialogue) ->
+    let keeper = input.keeper in
+    let* source = Keeper_fork_channel.validate ~keeper ~message:input.context dialogue
+      |> Result.map_error (fun why -> Runner.Rejected why) in
+    let route = source.continuation_channel in
+    Ok (fun () ->
+      match Slack_apps.open_keeper_bot ~keeper_name:keeper with
+      | Some (bot, _) when String.equal bot.bot_user_id receiver
+          && Slack_sender_access.may_post_reply (Runtime_account_access.keeper_access_environment ())
+               ~keeper ~app_workspace:(Some bot.team_id) route -> Ok ()
+      | Some _ | None -> Error (Runner.Rejected "Slack channel input no longer authorized"))
+  | Dialogue { address = { route = Discord _; _ }; _ }
+  | Thought _ | Panel _ | Panel_delivery _ -> Ok (fun () -> Ok ())
+;;
+
+let compute ~walk ~base_path ~(owner : Runner.owner) ~same_station ~authorize_station
+    (row : Store.row) =
   let* runner = Keeper_fork_workspace.find ~base_path
       |> Option.to_result ~none:(Runner.Rejected "fork supervisor unavailable") in
+  let* authorize_input = input_authority row.input in
   let recheck () =
     let permissions () =
       let* access = Access.recheck ~base_path row.input |> Result.map_error (fun why -> Runner.Rejected why) in
-      let* () = authorize () in
+      let* () = authorize_station () in
       Ok access in
     let* access =
       permissions () |> Result.map_error (fun why ->
         if owner.current () && same_station () then why
         else Runner.Revalidate_before_model) in
     (* Looking up the original delivery can yield for I/O. A stop may
-       commit during that lookup. Check the live reservation last. *)
+       commit during that lookup. Check the reservation after it. *)
     let* allowed = Eio_guard.run_in_systhread ~label:"keeper-fork-model-reservation" (fun () ->
         Store.can_compute (Runner.store runner) row)
       |> Result.map_error (function
@@ -113,8 +134,9 @@ let compute ~walk ~base_path ~(owner : Runner.owner) ~same_station (row : Store.
         | (Invalid _ | Corrupt _ | Input_conflict | Stale_revision | Invalid_transition | Receipt_mismatch) as e ->
           Runner.Rejected (Store.describe e)) in
     let valid = owner.current () && access.same_owner () in
+    (* An unlink or app change can commit during the reservation read. *)
     match Keeper_fork.Laws.model_admission allowed valid (same_station ()) with
-    | Run -> Ok ()
+    | Run -> authorize_input ()
     | Revalidate -> Error Runner.Revalidate_before_model
     | Released -> Error Runner.Reservation_released in
   walk ~base_path ~recheck row.input
@@ -132,7 +154,8 @@ let after_earlier_messages ~base_path (row : Store.row) (d : Keeper_fork_dialogu
 
 let prepare ~walk ~base_path ~(channel : channel) ~owner (row : Store.row) =
   let compute () =
-    compute ~walk ~base_path ~owner ~same_station:(fun () -> true) row ~authorize:(fun () -> Ok ()) in
+    compute ~walk ~base_path ~owner ~same_station:(fun () -> true)
+      ~authorize_station:(fun () -> Ok ()) row in
   match row.input.source with
   | Dialogue d ->
     let plan =
@@ -203,7 +226,8 @@ let start_with ~walk ~sw ~base_path ~instance ~(panel : panel) ~(channel : chann
   let hooks : Runner.hooks =
     { now=Time_compat.now; io; active_owner; capture=panel.capture
     ; panel=(fun ~owner ~same_station row -> panel.prepare row
-          ~compute:(fun ~running ~authorize -> compute ~walk ~base_path ~owner ~same_station running ~authorize))
+          ~compute:(fun ~running ~authorize ->
+            compute ~walk ~base_path ~owner ~same_station ~authorize_station:authorize running))
     ; prepare=prepare ~walk ~base_path ~channel
     ; deliver=(fun row ~receipt ->
         let* accepted = deliver ~base_path row ~receipt in

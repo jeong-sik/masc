@@ -16,14 +16,14 @@ let runtime_toml ?credential ?(transport = "command = \"claude\"")
      protocol = \"claude-code\"\n\
      %s\n\
      %s\n\
-     [models.claude-code-sonnet]\n\
-     api-name = \"claude-sonnet-4-5\"\n\
-     max-context = %d\n\
-     \n\
-     [claude_code.claude-code-sonnet]\n\
-     \n\
      [runtime]\n\
-     default = \"claude_code.claude-code-sonnet\"\n"
+     default = \"main\"\n\
+     \n\
+     [runtime.orders.main]\n\
+     steps = [{ service = \"claude-code\", model = \"claude-sonnet-4-5\" }]\n\
+     \n\
+     [runtime.services.claude-code.models.claude-sonnet-4-5]\n\
+     max-context = %d\n"
     transport
     credential
     max_context
@@ -76,19 +76,28 @@ let init_default_isolated content =
            before_ids, result, Runtime.get_runtime_ids (), Runtime.get_default_runtime ())))
 ;;
 
-let assert_below_floor ~expected_id ~expected_window content =
+let assert_below_floor ~expected_order ~expected_model ~expected_window content =
   let floor = Runtime_claude_code.autocompact_window_floor_tokens in
   let path, loaded = load_typed content in
   match loaded with
   | Error
-      (Runtime_config_error.Client_compact_window_below_floor
-         { runtime_id; declared_window; client_floor }) ->
-    check string "rejected runtime id" expected_id runtime_id;
-    check int "declared window" expected_window declared_window;
+      (Runtime_config_error.Orders_refused
+         [ Runtime_config_error.Step_refused
+             { place = Runtime_schema.Order order
+             ; index = _
+             ; step
+             ; fault =
+                 Runtime_config_error.Window_below_client_floor
+                   { window; floor = client_floor }
+             }
+         ]) ->
+    check string "refused order" expected_order order;
+    check string "refused model" expected_model step.Runtime_schema.model;
+    check int "declared window" expected_window window;
     check int "client floor matches constant" floor client_floor
   | Error failure ->
     failf
-      "expected Client_compact_window_below_floor, got: %s"
+      "expected one step refused for its window, got: %s"
       (Runtime_config_error.to_diagnostic_text ~config_path:path failure)
   | Ok (runtimes, _, _, _, _) ->
     failf
@@ -102,7 +111,7 @@ let test_materializes_official_client_owner () =
   | Error error -> failf "claude-code runtime should load: %s" error
   | Ok (runtimes, default, _, _, _) ->
     check int "one runtime" 1 (List.length runtimes);
-    check string "default" "claude_code.claude-code-sonnet" default.id;
+    check string "default" "claude_code.claude-sonnet-4-5" default.id;
     (match default.execution with
      | Runtime_execution.Claude_code config ->
        check string "CLI, as configured when no client is installed" "claude" config.cli_path;
@@ -140,12 +149,63 @@ let test_protocol_name_is_exact () =
   | Ok _ -> fail "underscore protocol alias was silently accepted"
 ;;
 
-(* A file with one claude_code binding below the autocompact floor (8192, the
+(* A file with one Claude Code step below the autocompact floor (8192, the
    window test_install_runtime_setup.py used to emit) is refused as a whole:
    even a valid default sibling in the same file must not load. *)
 let test_below_floor_window_rejects_the_whole_file () =
   let floor = Runtime_claude_code.autocompact_window_floor_tokens in
   let multi_binding_toml sonnet_window =
+    Printf.sprintf
+      "[providers.claude_code]\n\
+       protocol = \"claude-code\"\n\
+       command = \"claude\"\n\
+       \n\
+       [runtime]\n\
+       default = \"main\"\n\
+       \n\
+       [runtime.orders.main]\n\
+       steps = [{ service = \"claude-code\", model = \"claude-code-valid\" }]\n\
+       \n\
+       [runtime.orders.claude-code-sonnet]\n\
+       steps = [{ service = \"claude-code\", model = \"claude-sonnet-4-5\" }]\n\
+       \n\
+       [runtime.services.claude-code.models.claude-code-valid]\n\
+       max-context = %d\n\
+       \n\
+       [runtime.services.claude-code.models.claude-sonnet-4-5]\n\
+       max-context = %d\n"
+      floor
+      sonnet_window
+  in
+  (let path, loaded = load_typed (multi_binding_toml floor) in
+   match loaded with
+   | Error failure ->
+     failf
+       "multi-binding config at the floor must load: %s"
+       (Runtime_config_error.to_diagnostic_text ~config_path:path failure)
+   | Ok (runtimes, default, _, _, _) ->
+     check int "both bindings load at the floor" 2 (List.length runtimes);
+     check string "default is the valid sibling" "claude_code.claude-code-valid" default.id);
+  let below_floor_toml = multi_binding_toml 8192 in
+  assert_below_floor
+    ~expected_order:"claude-code-sonnet"
+    ~expected_model:"claude-sonnet-4-5"
+    ~expected_window:8192
+    below_floor_toml;
+  let before_ids, init_result, after_ids, after_default =
+    init_default_isolated below_floor_toml
+  in
+  check (list string) "initial state has no bindings" [] before_ids;
+  check bool "init_default refuses the whole file" true (Result.is_error init_result);
+  check (list string) "no bindings are loaded after refusal" [] after_ids;
+  check bool "no default runtime is published" true (Option.is_none after_default)
+;;
+
+(* The old tables state the window on the model's row, and a binding below the
+   floor has a refusal of its own. *)
+let test_below_floor_binding_rejects_the_whole_file () =
+  let floor = Runtime_claude_code.autocompact_window_floor_tokens in
+  let binding_tables sonnet_window =
     Printf.sprintf
       "[providers.claude_code]\n\
        protocol = \"claude-code\"\n\
@@ -168,7 +228,7 @@ let test_below_floor_window_rejects_the_whole_file () =
       floor
       sonnet_window
   in
-  (let path, loaded = load_typed (multi_binding_toml floor) in
+  (let path, loaded = load_typed (binding_tables floor) in
    match loaded with
    | Error failure ->
      failf
@@ -177,15 +237,29 @@ let test_below_floor_window_rejects_the_whole_file () =
    | Ok (runtimes, default, _, _, _) ->
      check int "both bindings load at the floor" 2 (List.length runtimes);
      check string "default is the valid sibling" "claude_code.claude-code-valid" default.id);
-  let below_floor_toml = multi_binding_toml 8192 in
-  assert_below_floor
-    ~expected_id:"claude_code.claude-code-sonnet"
-    ~expected_window:8192
-    below_floor_toml;
-  let before_ids, init_result, after_ids, after_default =
-    init_default_isolated below_floor_toml
+  List.iter
+    (fun window ->
+       let path, loaded = load_typed (binding_tables window) in
+       match loaded with
+       | Error
+           (Runtime_config_error.Client_compact_window_below_floor
+              { runtime_id; declared_window; client_floor }) ->
+         check string "rejected runtime id" "claude_code.claude-code-sonnet" runtime_id;
+         check int "declared window" window declared_window;
+         check int "client floor matches constant" floor client_floor
+       | Error failure ->
+         failf
+           "expected Client_compact_window_below_floor, got: %s"
+           (Runtime_config_error.to_diagnostic_text ~config_path:path failure)
+       | Ok (runtimes, _, _, _, _) ->
+         failf
+           "below-floor claude_code window (%d) must reject the whole file, but loaded %d binding(s)"
+           window
+           (List.length runtimes))
+    [ 8192; floor - 1 ];
+  let _, init_result, after_ids, after_default =
+    init_default_isolated (binding_tables 8192)
   in
-  check (list string) "initial state has no bindings" [] before_ids;
   check bool "init_default refuses the whole file" true (Result.is_error init_result);
   check (list string) "no bindings are loaded after refusal" [] after_ids;
   check bool "no default runtime is published" true (Option.is_none after_default)
@@ -202,9 +276,10 @@ let test_window_floor_boundary_accepts_floor_and_rejects_one_below () =
        (Runtime_config_error.to_diagnostic_text ~config_path:path failure)
    | Ok (runtimes, default, _, _, _) ->
      check int "one runtime loads at the exact floor" 1 (List.length runtimes);
-     check string "default runtime" "claude_code.claude-code-sonnet" default.id);
+     check string "default runtime" "claude_code.claude-sonnet-4-5" default.id);
   assert_below_floor
-    ~expected_id:"claude_code.claude-code-sonnet"
+    ~expected_order:"main"
+    ~expected_model:"claude-sonnet-4-5"
     ~expected_window:(floor - 1)
     (runtime_toml ~max_context:(floor - 1) ())
 ;;
@@ -227,6 +302,10 @@ let () =
             "below-floor window (8192) rejects the whole file"
             `Quick
             test_below_floor_window_rejects_the_whole_file
+        ; test_case
+            "a binding below the floor rejects the whole file"
+            `Quick
+            test_below_floor_binding_rejects_the_whole_file
         ; test_case
             "window floor boundary accepts floor and rejects floor - 1"
             `Quick

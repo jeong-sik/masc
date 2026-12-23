@@ -754,16 +754,12 @@ let missing_deadline_provider_label = function
 ;;
 
 (* What a deadline refusal tells an operator to do. The target's body
-   deadline has two spellings, one per surface that declares targets: a
-   runtime.toml provider's [exact-body-timeout-s], and a replacement
-   catalog's [[targets]] row [body_timeout_s]. Which one built this target
-   is not known here, so both are named. The connect deadline is named
-   because it is what an operator who set one expects to have been enough. *)
+   deadline is the runtime.toml provider's [exact-body-timeout-s]. The connect
+   deadline is named because it is what an operator who set one expects to have been enough. *)
 let missing_deadline_detail provider_id =
   Printf.sprintf
     "provider %s declares no whole-request deadline: set exact-body-timeout-s \
-     on that provider in runtime.toml, or body_timeout_s on its \
-     AGENT_CORE_MODEL_CATALOG [[targets]] row. connect-timeout-s ends when the \
+     on that provider in runtime.toml. connect-timeout-s ends when the \
      response headers arrive and does not bound the response body"
     (missing_deadline_provider_label provider_id)
 ;;

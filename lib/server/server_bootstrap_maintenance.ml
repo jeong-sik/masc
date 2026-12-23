@@ -900,10 +900,6 @@ let start_background_maintenance ~sw ~clock ~net ~env (state : Mcp_server.server
       Server_maintenance_delivery_recovery.pulse ~sw
         ~config:(Mcp_server.workspace_config state) delivery_recovery Goal_effects
     in
-    let owned_job_completions = Keeper_owned_job_completion_wake.create ~config () in
-    let reconcile_owned_job_completions () =
-      Keeper_owned_job_completion_wake.pulse ~sw owned_job_completions
-    in
     let settle_check_runs () =
       match Keeper_check_run_service.global () with
       | None -> ()
@@ -923,20 +919,6 @@ let start_background_maintenance ~sw ~clock ~net ~env (state : Mcp_server.server
     let reconcile_unread_tool_results () =
       Keeper_client_tool_outbox_wake.pulse ~sw unread_tool_results
     in
-    (* Every registered Keeper has its Memory writer, and the writer of a
-       Keeper that left the registry is retired (RFC
-       librarian-call-only-proposes §9.5). *)
-    let pulse_memory_writers () =
-      if Runtime_account_access.is_multi_account ()
-      then ()
-      else
-        Option.iter
-          (fun writers ->
-             Librarian_writers.pulse
-               writers
-               (Keeper_memory_writers.registered ~base_path:config.base_path))
-          (Keeper_memory_writers.find ~base_path:config.base_path)
-    in
     (* Each step of a pass has its own boundary. The steps do not depend on
        one another, so a step that raises is logged as that step's failure
        and the steps after it, and the next tick, still run. Without the
@@ -948,7 +930,6 @@ let start_background_maintenance ~sw ~clock ~net ~env (state : Mcp_server.server
     in
     run_steps
       [ "goal_events", reconcile_goal_events
-      ; "owned_job_completions", reconcile_owned_job_completions
       ; "discord_passive_replay", replay_discord_passive
       ; "unread_tool_results", reconcile_unread_tool_results
       ; ( "transition_outboxes"
@@ -969,12 +950,14 @@ let start_background_maintenance ~sw ~clock ~net ~env (state : Mcp_server.server
           , fun () -> project_transition_outboxes Server_transition_outbox_recovery.Maintenance )
         ; "broadcast_mentions", reconcile_broadcast_mentions
         ; "goal_events", reconcile_goal_events
-        ; "owned_job_completions", reconcile_owned_job_completions
         ; "check_runs", settle_check_runs
         ; "keeper_forks", reconcile_forks
         ; "discord_passive_replay", replay_discord_passive
         ; "unread_tool_results", reconcile_unread_tool_results
-        ; "memory_writers", pulse_memory_writers
+        ; (* Every server sends it: the server of several people runs the
+             operator's Keepers too, and a reader that rests waits for it
+             (RFC librarian-call-only-proposes §9.5). *)
+          "memory_writers", (fun () -> Keeper_memory_writers.pulse ~base_path:config.base_path)
         ; (* A Task move or a webhook delivery whose routing pass did not
              finish is still in its store, and is routed again on this
              tick. With both stores empty this reads each once. The end of

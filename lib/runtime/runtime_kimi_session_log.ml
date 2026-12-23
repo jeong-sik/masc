@@ -76,27 +76,10 @@ let error_to_string = function
 
 (* ── Where the record is ─────────────────────────────────────────────────── *)
 
-let env_value env key =
-  let prefix = key ^ "=" in
-  let prefix_length = String.length prefix in
-  Array.find_map
-    (fun entry ->
-       if String.starts_with ~prefix entry
-       then Some (String.sub entry prefix_length (String.length entry - prefix_length))
-       else None)
-    env
-;;
-
 let root_of_environment env =
-  let sessions_under home = Filename.concat home "sessions" in
-  match env_value env "KIMI_CODE_HOME" with
-  | Some home when home <> "" ->
-    if Filename.is_relative home then Error Home_unavailable else Ok (sessions_under home)
-  | Some _ | None ->
-    (match env_value env "HOME" with
-     | Some home when home <> "" && not (Filename.is_relative home) ->
-       Ok (sessions_under (Filename.concat home ".kimi-code"))
-     | Some _ | None -> Error Home_unavailable)
+  match Runtime_acp_home.folder ~env Runtime_acp_home.Kimi_code with
+  | Ok home -> Ok (Filename.concat home "sessions")
+  | Error (_ : string) -> Error Home_unavailable
 ;;
 
 let root_directory root = root
@@ -543,10 +526,8 @@ let recover_open_turns m ~before =
   let finish history open_turns = Ok { m with history; open_turns } in
   if before > max_slice_bytes then finish Incomplete m.open_turns
   else
-    Eio_guard.run_in_systhread_with_cancel_check ~label:__FUNCTION__ @@ fun ~check ->
     with_marked_record m (fun ic _ ->
       let rec read history open_turns =
-        check ();
         let byte_offset = pos_in ic in
         if byte_offset = before then finish history open_turns
         else if byte_offset > before then finish Incomplete open_turns

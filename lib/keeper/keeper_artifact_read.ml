@@ -72,7 +72,13 @@ type invalid_request =
   | Ignore_case_not_a_boolean of { kind : string }
   | Max_matches_invalid of invalid_integer_field
   | Search_field_without_contains of { field : string }
-  | Max_bytes_with_contains
+  | Filter_not_a_string of { kind : string }
+  | Filter_empty
+  | Filter_too_long of
+      { bytes : int
+      ; maximum : int
+      }
+  | Field_with_filter of { field : string }
 
 let invalid_integer_field_to_string ~field = function
   | Not_an_integer { kind } ->
@@ -116,9 +122,14 @@ let invalid_request_to_string = function
     invalid_integer_field_to_string ~field:"max_matches" detail
   | Search_field_without_contains { field } ->
     Printf.sprintf "%s only applies together with contains" field
-  | Max_bytes_with_contains ->
-    "max_bytes sets the page size and cannot be combined with contains; a search \
-     returns at most max_matches lines"
+  | Filter_not_a_string { kind } -> Printf.sprintf "filter must be a string, got %s" kind
+  | Filter_empty -> "filter must not be empty"
+  | Filter_too_long { bytes; maximum } ->
+    Printf.sprintf "filter is %d bytes, over the maximum %d" bytes maximum
+  | Field_with_filter { field } ->
+    Printf.sprintf
+      "%s cannot be combined with filter, which always reads the whole result"
+      field
 ;;
 
 let sha256_of_fields fields =
@@ -152,6 +163,16 @@ let bounded_integer_of_fields fields ~field ~default ~minimum ~maximum =
   | Some other -> Error (Not_an_integer { kind = Json_util.kind_name other })
 ;;
 
+let max_bytes_of_fields fields =
+  bounded_integer_of_fields
+    fields
+    ~field:"max_bytes"
+    ~default:default_max_bytes
+    ~minimum:minimum_max_bytes
+    ~maximum:maximum_max_bytes
+  |> Result.map_error (fun detail -> Max_bytes_invalid detail)
+;;
+
 let request_of_json = function
   | `Assoc fields ->
     let open Result.Syntax in
@@ -165,15 +186,7 @@ let request_of_json = function
         ~maximum:max_int
       |> Result.map_error (fun detail -> Offset_invalid detail)
     in
-    let* max_bytes =
-      bounded_integer_of_fields
-        fields
-        ~field:"max_bytes"
-        ~default:default_max_bytes
-        ~minimum:minimum_max_bytes
-        ~maximum:maximum_max_bytes
-      |> Result.map_error (fun detail -> Max_bytes_invalid detail)
-    in
+    let* max_bytes = max_bytes_of_fields fields in
     Ok { sha256; offset; max_bytes }
   | other -> Error (Not_an_object { kind = Json_util.kind_name other })
 ;;
@@ -321,11 +334,18 @@ type search =
   ; needle : string
   ; ignore_case : bool
   ; max_matches : int
+  ; max_bytes : int
+  }
+
+type filter =
+  { sha256 : string
+  ; program : string
   }
 
 type operation =
   | Read_page of request
   | Search_text of search
+  | Filter_whole of filter
 
 let needle_of_json = function
   | `String "" -> Error Contains_empty
@@ -348,7 +368,6 @@ let ignore_case_of_fields fields =
 
 let search_of_fields fields ~contains =
   let open Result.Syntax in
-  let* () = if List.mem_assoc "max_bytes" fields then Error Max_bytes_with_contains else Ok () in
   let* sha256 = sha256_of_fields fields in
   let* offset =
     bounded_integer_of_fields
@@ -370,19 +389,44 @@ let search_of_fields fields ~contains =
       ~maximum:Keeper_artifact_search.maximum_max_matches
     |> Result.map_error (fun detail -> Max_matches_invalid detail)
   in
-  Ok (Search_text { sha256; offset; needle; ignore_case; max_matches })
+  let* max_bytes = max_bytes_of_fields fields in
+  Ok (Search_text { sha256; offset; needle; ignore_case; max_matches; max_bytes })
 ;;
 
-(* [contains] makes the request a search. Its companions without it, and
-   [max_bytes] with it, are refused by name: a field that is accepted and then
-   has no effect would read as an answer to a question it did not ask. *)
+let filter_of_fields fields ~program =
+  let open Result.Syntax in
+  let* () =
+    match
+      List.find_opt
+        (fun field -> List.mem_assoc field fields)
+        [ "offset"; "max_bytes"; "contains"; "ignore_case"; "max_matches" ]
+    with
+    | Some field -> Error (Field_with_filter { field })
+    | None -> Ok ()
+  in
+  let* sha256 = sha256_of_fields fields in
+  match program with
+  | `String "" -> Error Filter_empty
+  | `String program ->
+    let bytes = String.length program in
+    let maximum = Keeper_artifact_filter.maximum_filter_bytes in
+    if bytes > maximum
+    then Error (Filter_too_long { bytes; maximum })
+    else Ok (Filter_whole { sha256; program })
+  | other -> Error (Filter_not_a_string { kind = Json_util.kind_name other })
+;;
+
+(* [filter] makes the request a filter. [contains] makes the request a search. Its companions without it
+   are refused by name: a field that is accepted and then has no effect would
+   read as an answer to a question it did not ask. *)
 let operation_of_json json =
   let page_request () = Result.map (fun request -> Read_page request) (request_of_json json) in
   match json with
   | `Assoc fields ->
-    (match List.assoc_opt "contains" fields with
-     | Some contains -> search_of_fields fields ~contains
-     | None ->
+    (match List.assoc_opt "filter" fields, List.assoc_opt "contains" fields with
+     | Some program, (Some _ | None) -> filter_of_fields fields ~program
+     | None, Some contains -> search_of_fields fields ~contains
+     | None, None ->
        (match
           List.find_opt (fun field -> List.mem_assoc field fields) [ "ignore_case"; "max_matches" ]
         with
@@ -399,6 +443,10 @@ let search_hit_line (hit : Keeper_artifact_search.hit) =
   if cut > 0
   then Printf.sprintf "%d\t%s …(+%d bytes)" hit.offset hit.text cut
   else Printf.sprintf "%d\t%s" hit.offset hit.text
+;;
+
+let search_content (hits : Keeper_artifact_search.hit list) =
+  String.concat "\n" (List.map search_hit_line hits)
 ;;
 
 (* Same fields as a page, so a search result reads like one. [match_count] and
@@ -418,21 +466,23 @@ let search_to_json
      ; "total_bytes", `Int total_bytes
      ; "eof", `Bool (next_offset >= total_bytes)
      ; "encoding", `String "utf-8"
-     ; "content", `String (String.concat "\n" (List.map search_hit_line hits))
+     ; "content", `String (search_content hits)
      ; "match_count", `Int (List.length hits)
      ]
      @ (if skipped_lines > 0 then [ "skipped_lines", `Int skipped_lines ] else []))
 ;;
 
-(* The result must stay under the wire ceiling or it would itself spill into a
-   file the Keeper cannot open. When the hits do not fit, the last ones are
-   dropped and [next_offset] moves back to the first dropped line, so the next
-   call finds it again and nothing is skipped. *)
+(* [content] stays within the caller's [max_bytes], and the whole result under
+   the wire ceiling, or it would itself spill into a file the Keeper cannot
+   open. When the hits do not fit, the last ones are dropped and [next_offset]
+   moves back to the first dropped line, so the next call finds it again and
+   nothing is skipped. A first hit that does not fit alone has its text cut,
+   and its line says how much: dropping it would answer with the same
+   [next_offset] for ever. *)
 let search_page (search : search) (outcome : Keeper_artifact_search.outcome) =
-  let render kept_count =
-    let kept = List.filteri (fun index _ -> index < kept_count) outcome.hits in
+  let render kept =
     let next_offset =
-      match List.nth_opt outcome.hits kept_count with
+      match List.nth_opt outcome.hits (List.length kept) with
       | Some (dropped : Keeper_artifact_search.hit) -> dropped.offset
       | None -> outcome.next_offset
     in
@@ -443,16 +493,40 @@ let search_page (search : search) (outcome : Keeper_artifact_search.outcome) =
       ~next_offset
       kept
   in
-  let fits json =
-    String.length (Yojson.Safe.to_string json) <= Common.max_tool_result_wire_bytes
+  let fits kept =
+    String.length (search_content kept) <= search.max_bytes
+    && String.length (Yojson.Safe.to_string (render kept))
+       <= Common.max_tool_result_wire_bytes
+  in
+  let with_text_bytes (hit : Keeper_artifact_search.hit) bytes =
+    let head = String.sub hit.text 0 bytes in
+    { hit with
+      Keeper_artifact_search.text = String.sub head 0 (valid_utf8_prefix_length head)
+    }
+  in
+  let content_bytes hit = String.length (search_content [ hit ]) in
+  let rec cut_to_fit (hit : Keeper_artifact_search.hit) bytes =
+    let cut = with_text_bytes hit bytes in
+    if fits [ cut ]
+    then Ok (render [ cut ])
+    else if bytes = 0
+    then
+      Error
+        (Printf.sprintf
+           "max_bytes %d cannot hold one matching line; the next one needs at least %d"
+           search.max_bytes
+           (min (content_bytes hit) (content_bytes cut)))
+    else cut_to_fit hit (bytes - 1)
   in
   let rec fit kept_count =
-    let json = render kept_count in
-    if fits json
-    then Ok json
-    else if kept_count = 0
-    then Error "search result metadata exceeds the model-output budget"
-    else fit (kept_count - 1)
+    let kept = List.filteri (fun index _ -> index < kept_count) outcome.hits in
+    if fits kept
+    then Ok (render kept)
+    else (
+      match kept with
+      | [] -> Error "search result metadata exceeds the model-output budget"
+      | [ hit ] -> cut_to_fit hit (String.length hit.text)
+      | _ :: _ :: _ -> fit (kept_count - 1))
   in
   fit (List.length outcome.hits)
 ;;
@@ -557,11 +631,105 @@ let search_artifact ~base_path (search : search) =
      | Error message -> invalid_input message)
 ;;
 
+let filter_refused ?(class_ = Tool_result.Policy_rejection) error message =
+  Keeper_tool_execution.failure
+    ~class_
+    (Yojson.Safe.to_string
+       (`Assoc [ "ok", `Bool false; "error", `String error; "message", `String message ]))
+;;
+
+let answer_too_long =
+  Printf.sprintf
+    "The answer is over the %d bytes one result can hold. Make the filter answer \
+     less: count, group, or take a slice."
+    Common.max_tool_result_wire_bytes
+;;
+
+let filter_refusal : Keeper_artifact_filter.refusal -> Keeper_tool_execution.t = function
+  | Not_compiled reason -> filter_refused "filter_not_compiled" reason
+  | Failed reason -> filter_refused "filter_failed" reason
+  | Answer_too_long -> filter_refused "filter_answer_too_long" answer_too_long
+  | Memory_exceeded ->
+    filter_refused
+      "filter_memory_exceeded"
+      "The filter needed more memory than one run may use. The result is too \
+       large to filter whole or the filter builds too much; read the part you \
+       need with contains or offset."
+  | Fuel_exceeded ->
+    filter_refused
+      "filter_work_exceeded"
+      "The filter did more work than one run may do. Select before you sort, \
+       group or combine."
+  | Stopped ->
+    filter_refused
+      "filter_stopped"
+      "The filter was stopped. The usual causes are a definition that calls \
+       itself without an end, a result nested thousands of levels deep, and \
+       halt."
+;;
+
+let filter_artifact ~base_path ({ sha256; program } : filter) =
+  Keeper_artifact_filter.with_slot (fun () ->
+    match
+      (* The whole result is read and hashed: a host thread's work. *)
+      Systhread_host.run ~label:"artifact-filter-read" (fun () ->
+        Tool_blob_store.fetch_bounded
+          (Tool_blob_store.create ~base_path)
+          ~sha256
+          ~max_bytes:(Env_config_keeper.KeeperResultFilter.memory_bytes ()))
+    with
+    | Ok None -> artifact_missing artifact_missing_message
+    | Error (Tool_blob_store.Too_large _) -> filter_refusal Memory_exceeded
+    | Error
+        (( Tool_blob_store.Invalid_sha256 _
+         | Tool_blob_store.Owned_read_failed _
+         | Tool_blob_store.Invalid_max_bytes _
+         | Tool_blob_store.Integrity_mismatch _ ) as error) ->
+      storage_failure
+        ~class_:(Keeper_blob_lookup_failure.failure_class_of_blob_store_error error)
+        (Tool_blob_store.fetch_error_to_string error)
+    | Ok (Some content) ->
+      (match
+         Keeper_artifact_filter.run
+           ~base_path
+           ~answer_bytes:Common.max_tool_result_wire_bytes
+           ~filter:program
+           content
+       with
+       | Error (Not_installed reason) ->
+         filter_refused
+           ~class_:Tool_result.Runtime_failure
+           "filter_unavailable"
+           (reason
+            ^ ". Pass the sha256 to Execute as stdin_result instead, or read it \
+               with contains or offset.")
+       | Error (Program_failed reason) ->
+         filter_refused
+           ~class_:Tool_result.Runtime_failure
+           "filter_unavailable"
+           (Keeper_artifact_filter.program_name ^ " failed: " ^ reason)
+       | Ok (Refused refusal) -> filter_refusal refusal
+       | Ok (Answer { input; content = answer }) ->
+         let json =
+           `Assoc
+             [ "ok", `Bool true
+             ; "sha256", `String sha256
+             ; "total_bytes", `Int (String.length content)
+             ; "read_as", `String (Keeper_artifact_filter.input_to_string input)
+             ; "content", `String answer
+             ]
+         in
+         if String.length (Yojson.Safe.to_string json) > Common.max_tool_result_wire_bytes
+         then filter_refusal Answer_too_long
+         else Keeper_tool_execution.success_data json))
+;;
+
 let handle_with_page ~base_path ~args =
   match operation_of_json args with
   | Error invalid -> invalid_input (invalid_request_to_string invalid), None
   | Ok (Read_page request) -> read_page ~base_path request
   | Ok (Search_text search) -> search_artifact ~base_path search, None
+  | Ok (Filter_whole filter) -> filter_artifact ~base_path filter, None
 ;;
 
 let handle ~base_path ~args = fst (handle_with_page ~base_path ~args)

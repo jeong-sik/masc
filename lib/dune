@@ -22,7 +22,6 @@
   keeper_message_wire_value
   keeper_checkpoint_read_observation
   keeper_turn_checkpoint
-  fusion_decision_event
   hitl_summary_flow_outcome
   hitl_summary_flow_prepare
   hitl_summary_exact_queue
@@ -158,6 +157,7 @@
   keeper_chat_store_turn_transcript
   keeper_runtime_trust_snapshot_core
   graphql_execution
+  graphql_goal_activity
   graphql_relay_fields
   graphql_runtime_observables
   graphql_rocq
@@ -186,6 +186,7 @@
   graphql
   graphql_parser
   masc.graphql_hive_usage
+  masc.graphql_persisted_documents
   bigstringaf
   unix
   threads
@@ -201,6 +202,10 @@
   ; Lane_webhook_config's protocols and the key each reads; the
   ; signal-triggers bridge signs with the same definitions.
   masc.webhook_protocol
+  ; Settings_secrets: the key and the seal of the second file of a move.
+  kdf.scrypt
+  mirage-crypto
+  masc.crypto_rng
   mirage-crypto-pk
   digestif
   eqaf
@@ -217,7 +222,6 @@
   domain-name
   fmt
   masc.agent_core
-  masc.tool_async_laws
   masc.agent_core.base
   masc.agent_core.llm_provider
   ; Tool_args / Tool_result live in a (wrapped false) leaf and are referenced
@@ -230,11 +234,15 @@
   masc.keeper_client_tool_outbox_codec
   masc.browser_lane
   masc.machine_configuration
+  masc.lane_worker_reply
   masc.lane_addon_tool_result masc.lane_addon_call_context
   masc.native_addon_lease
   masc.resource_requirement
   masc.tool_input_contract
-  masc.machine_input_history masc.machine_controller_contract masc.msx_tool
+  masc.machine_input_history masc.machine_controller_contract masc.machine_pad_laws
+  masc.browser_input_laws masc.browser_space_laws masc.browser_outcome_laws
+  masc.browser_opening_laws
+  masc.msx_tool
   masc.machine_observation_packet
   masc.tool_metrics_store
   masc.time_codec
@@ -255,7 +263,6 @@
   masc.voice_config
   masc.voice_runtime_overlay
   masc.voice_bridge_core
-  masc.discovery_cache
   masc.attribution
   masc.exec_policy
   masc.keeper_registry
@@ -286,6 +293,7 @@
   masc.keeper_efficiency
   masc.event_bus_slots
   masc.keeper_chat_delivery_identity
+  masc.discord_wire
   masc.keeper_operation_identity
   masc.keeper_chat_operations
   masc.keeper_execution_scope
@@ -293,6 +301,7 @@
   masc.runtime_verification_contract
   masc.sandbox_tenancy
   masc.runtime_standing_laws
+  masc.result_list
   masc.lane_action_laws
   masc.lane_action_wire
   masc.runtime_toml_namespace
@@ -332,6 +341,7 @@
   masc.build_version
   time_compat
   fs_compat
+  fs_compat_internal
   fd_read_exact
   dated_jsonl
   masc_http_client

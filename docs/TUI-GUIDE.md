@@ -571,8 +571,9 @@ Six 1st-class sub-tabs (`[` / `]`, and Left Navigation Sidebar `b`):
      (GraphQL `Query.gateToolEvents`), and per-keeper waiting inventory
      (GraphQL `Query.keeperWaitingInventory`).
    - **Prompts & Presets**: 4-section manager (`< / >`) for system
-     **Prompts** (`e` override, `x` reset), **Presets** (`n` create, `a`
-     restore, `x` delete), **Runtime Params** (`e` set, `x` clear; the list is
+     **Prompts** (`e` override, `x` reset), **Presets** (`n` create, `x`
+     delete, `a` opens the detail and asks, a second `a` there restores),
+     **Runtime Params** (`e` set, `x` clear; the list is
      GraphQL `Query.runtimeParams`), and live
      **Async Requests** (GraphQL `Query.asyncRequests`).
 5. **Connectors**: dedicated 3-pane screen (`Tab` switches panes). Left top:
@@ -850,8 +851,8 @@ reflects the **actual** data mode of the active view in the top bar and footer:
   1. `Stream_observer`: `GET /api/v1/auth/events` (dataset invalidations,
      heartbeats, turn completions, tool calls, approvals, board/memory/config
      notifications).
-  2. `Stream_fleet`: `GET /api/v1/stream/fleet` (live fleet roster/status
-     updates).
+  2. `Stream_fleet`: `GET /api/v1/stream/fleet` (live fleet counts, and
+     whether an operator has to act).
 - **At Most 1 View-Scoped SSE Stream (`max_view_scoped_streams = 1`, total cap
   `max_streams = 3`)** — reconciled automatically whenever you switch workspace
   or sub-tab:

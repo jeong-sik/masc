@@ -60,6 +60,20 @@ let of_choice choice =
   Option.bind (Runtime_setup_spec.official_client choice) (fun selected ->
     List.find_opt (fun client -> installation client = selected) all_of_client)
 
+let of_service : Runtime_service.t -> client option = function
+  | Codex -> Some Codex
+  | Claude_code -> Some Claude
+  | Acp Mistral_vibe -> Some Mistral_vibe
+  | Acp Kimi_code -> Some Kimi_code
+  | Acp Antigravity -> Some Antigravity_acp
+  | Acp (Muse_code | Grok_build) | Http _ -> None
+
+let official_client : Runtime_service.t -> Runtime_official_cli_install.client option = function
+  | Codex -> Some Codex
+  | Claude_code -> Some Claude
+  | Acp driver -> Some (Runtime_acp_client.install_client_of_driver driver)
+  | Http _ -> None
+
 type operator_refusal = Inherited_home | Unsupported_connection
 
 let operator_account ~declared client =
@@ -132,6 +146,18 @@ let login_arguments : Runtime_official_cli_install.client -> string list = funct
   | Mistral_vibe -> ["--setup"]
   | Kimi_code | Muse_code | Grok_build -> ["login"]
   | Antigravity -> []
+
+let terminal_command client =
+  String.concat " " (Runtime_official_cli_install.name client :: login_arguments client)
+
+let terminal_sign_in (provider : Runtime_schema.provider) =
+  let service = Runtime_schema.service_of_provider provider in
+  let left_to_a_terminal =
+    match Option.map (operator_account ~declared:(Some provider)) (of_service service) with
+    | None | Some (Error Inherited_home) -> true
+    | Some (Ok (New_home | Declared_home _ | Host_store) | Error Unsupported_connection) -> false
+  in
+  if left_to_a_terminal then Option.map terminal_command (official_client service) else None
 
 let argv ~cli_path t =
   let client = match t.login with
@@ -228,7 +254,7 @@ let codex_account : (Runtime_codex_app_server.probe_result, Runtime_codex_app_se
     Ok (Not_signed_in (Runtime_codex_app_server.error_to_string error))
   | Error
       (( Invalid_config _ | Spawn_refused _ | Reasoning_effort_admission_failed _
-       | Pre_tool_hook_not_in_force _ | Turn_input_write_failed _ | Protocol_error _ | Rpc_error _
+       | Thread_not_isolated | Turn_input_write_failed _ | Protocol_error _ | Rpc_error _
        | Account_read_failed _ | Unsupported_server_request _ | Context_window_exceeded _
        | Turn_failed _ | Stopped_by_host _ | Turn_interrupted | Runtime_shutting_down
        | Process_exited _ | Timeout _ ) as error) ->

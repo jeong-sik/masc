@@ -2,8 +2,8 @@
 
    [Fusion_judge.attach_usage]는 심판이 토큰을 소비한 뒤의 파싱 결과에 그 usage를
    성공·실패 양 분기 모두에 묶는 단일 지점이다. 회귀 위험은 파싱 실패 시 usage를
-   버리는 것 — 그러면 refine degrade 경로(fusion_orchestrator)가 소비 토큰을 0으로
-   집계해 비용을 undercount한다. 이 테스트는 Error 분기가 usage를 보존함을 핀한다. *)
+   버리는 것 — 그러면 그 심판이 쓴 토큰이 실행 합계에서 빠진다. 이 테스트는 Error
+   분기가 usage를 보존함을 핀한다. *)
 
 open Alcotest
 open Masc
@@ -140,8 +140,7 @@ let test_panel_outcome_types_per_agent_timeout () =
 (* provider-level 타임아웃도 typed [Timeout]으로 분류된다. connect_timeout(비스트리밍 sync
    경로가 본문 전체를 바운드, detail "timeout phase=http_operation")은
    [Provider (Llm_provider.Error.Timeout _)] variant로 나오는데, [Api (Retry.Timeout _)]
-   외곽 래퍼와 다른 arm이라 이전엔 [Provider_error] catch-all로 오귀속됐다. reason_code가
-   board/대시보드에 "timeout"으로 나가는지 함께 핀한다. *)
+   외곽 래퍼와 다른 arm이라 이전엔 [Provider_error] catch-all로 오귀속됐다. *)
 let test_panel_outcome_types_provider_timeout () =
   let timeout_error =
     Agent_core.Error.Provider
@@ -154,9 +153,7 @@ let test_panel_outcome_types_provider_timeout () =
   match
     Fusion_panel.For_testing.attempt_of_result ~model:"provider.model" (Error timeout_error)
   with
-  | Error ((Fusion_types.Timeout as reason), _usage) ->
-    check string "reason_code surfaces as timeout" "timeout"
-      (Fusion_agent_core.panel_failure_code reason)
+  | Error (Fusion_types.Timeout, _usage) -> ()
   | Error (other, _usage) ->
     fail ("expected typed Timeout, got: " ^ Fusion_types.show_panel_failure other)
   | Ok (answer, _usage) -> fail ("expected typed Timeout, got answer: " ^ answer)
@@ -211,76 +208,8 @@ let test_attach_usage_on_parse_failure () =
       usage
   | Ok _ -> fail "expected Error with usage"
 
-let test_sum_error_usage_folds_all_failures () =
-  (* 적대 리뷰 #22093 all-fail: judge-of-judges 전원 실패 시 첫 에러의 usage만 전파하면
-     나머지 심판이 (병렬로) 태운 토큰을 잃어 비용을 undercount한다. sum_error_usage는
-     모든 Error usage를 합산하고 Ok는 무시함을 핀한다. *)
-  let u input_tokens output_tokens : Fusion_types.usage =
-    { Fusion_types.input_tokens; output_tokens }
-  in
-  let results =
-    [ ("j1", Error ("boom1", u 100 10))
-    ; ("j2", Ok (sample_synthesis, u 999 999)) (* Ok 원소는 무시되어야 함 *)
-    ; ("j3", Error ("boom3", u 25 5))
-    ]
-  in
-  check usage_t "sums every failed judge's usage and ignores Ok" (u 125 15)
-    (Fusion_types.sum_error_usage results)
-
-let test_sum_error_usage_empty_is_zero () =
-  check usage_t "no results -> zero usage" Fusion_types.zero_usage
-    (Fusion_types.sum_error_usage [])
-
-let test_all_fail_error_sums_usage_and_first_msg () =
-  (* 적대 리뷰 #22099 P2: all_fail_error는 sum_error_usage 합산 + 첫 Error 메시지 pick을
-     한 번에 계산. 인라인이던 회계 wiring을 분리해 firsts만으로 검증한다. Ok 원소는
-     무시, 첫 Error 메시지가 대표, 모든 실패 usage가 합산됨을 핀. *)
-  let u input_tokens output_tokens : Fusion_types.usage =
-    { Fusion_types.input_tokens; output_tokens }
-  in
-  let results =
-    [ ("j1", Error ("boom1", u 100 10))
-    ; ("j2", Ok (sample_synthesis, u 999 999)) (* Ok 원소는 무시 *)
-    ; ("j3", Error ("boom3", u 25 5))
-    ]
-  in
-  let msg, usage =
-    Fusion_types.all_fail_error ~fallback:"FALLBACK" results
-  in
-  check string "first error's message is the representative" "boom1" msg;
-  check usage_t "sums every failed judge's usage, ignores Ok" (u 125 15) usage
-
-let test_all_fail_error_no_errors_uses_fallback () =
-  (* 도달불가 분기 핀: ok_priors=[]이면 firsts는 전부 Error이므로 실제로는 안 온다.
-     [Error]가 하나도 없으면 fallback 메시지 + 합산 usage(빈이면 zero)를 반환. *)
-  let msg, usage = Fusion_types.all_fail_error ~fallback:"FALLBACK" [] in
-  check string "no errors -> fallback message" "FALLBACK" msg;
-  check usage_t "empty results -> zero usage" Fusion_types.zero_usage usage
-
-let test_sum_all_usage_folds_ok_and_error () =
-  (* 적대 리뷰 #22134 partial-fail: 1차 일부 성공/일부 실패 시 meta가 성공하면 *모든* 1차
-     심판이 태운 토큰(성공분 + 실패분)을 비용에 실어야 한다. sum_all_usage는 Ok와 Error를
-     모두 합산함을 핀한다 — sum_error_usage(실패분만, 위 테스트)와 대비된다. *)
-  let u input_tokens output_tokens : Fusion_types.usage =
-    { Fusion_types.input_tokens; output_tokens }
-  in
-  let results =
-    [ ("j1", Error ("boom1", u 100 10))
-    ; ("j2", Ok (sample_synthesis, u 999 999)) (* Ok도 합산되어야 함 *)
-    ; ("j3", Error ("boom3", u 25 5))
-    ]
-  in
-  check usage_t "sums every judge's usage, Ok and Error alike" (u 1124 1014)
-    (Fusion_types.sum_all_usage results)
-
-let test_sum_all_usage_empty_is_zero () =
-  check usage_t "no results -> zero usage" Fusion_types.zero_usage
-    (Fusion_types.sum_all_usage [])
-
-(* 1차 심판(JOJ)의 예산·도구 표면 결정. 두 값 모두 이전에는 [run_first_judge]가
-   통째로 버려서, 같은 요청 안에서 single/refine/meta 심판과 1차 심판의 설정이
-   조용히 갈라졌다: [judge_max_output_tokens]는 1차 심판에만 미적용,
-   [web_tools=true] 요청은 1차 심판에만 미주입. 결정을 순수 함수로 분리해 핀한다. *)
+(* 1차 심판의 예산·데드라인·도구 표면. 자기 설정이 먼저고, 없으면 preset 의 심판
+   설정이다. 패널 그룹이 켠 web tools 는 1차 심판에도 닿는다. *)
 
 let judge_spec ?(label = "") ?(web_tools = false) ?max_output_tokens ?timeout_s model
   : Fusion_policy.judge_spec
@@ -355,14 +284,14 @@ let test_first_judge_deadline_absent_stays_none () =
   check float_opt_t "no deadline anywhere stays None (runtime/provider owns it)" None
     (Fusion_orchestrator_judge_wave.first_judge_timeout_s ~preset j)
 
-let test_first_judge_web_tools_from_request () =
+let test_first_judge_web_tools_from_groups () =
   let j = judge_spec ~web_tools:false "p.a" in
-  check bool "request/panel-derived web tools reach a judge that did not ask" true
+  check bool "panel-derived web tools reach a judge that did not ask" true
     (Fusion_orchestrator_judge_wave.first_judge_web_tools ~judge_web_tools:true j)
 
 let test_first_judge_web_tools_from_own_spec () =
   let j = judge_spec ~web_tools:true "p.a" in
-  check bool "a judge's own web_tools survives a request that did not ask" true
+  check bool "a judge's own web_tools survives groups that did not ask" true
     (Fusion_orchestrator_judge_wave.first_judge_web_tools ~judge_web_tools:false j)
 
 let test_first_judge_web_tools_absent_stays_off () =
@@ -370,172 +299,9 @@ let test_first_judge_web_tools_absent_stays_off () =
   check bool "neither side asks -> no web tools" false
     (Fusion_orchestrator_judge_wave.first_judge_web_tools ~judge_web_tools:false j)
 
-let conditional_first_usage : Fusion_types.usage =
-  { input_tokens = 42; output_tokens = 7 }
-
-let conditional_refine_usage : Fusion_types.usage =
-  { input_tokens = 19; output_tokens = 5 }
-
-let with_conditional_compute ~first ~refinement check_evidence =
-  let panel_rows =
-    [ Fusion_types.Answered
-        { model = "p.one"
-        ; answer = "Panel evidence"
-        ; usage = { input_tokens = 17; output_tokens = 3 }
-        }
-    ]
-  in
-  let calls = ref [] in
-  let panel_t = testable Fusion_types.pp_panel_outcome Fusion_types.equal_panel_outcome in
-  let synthesis_t =
-    testable Fusion_types.pp_judge_synthesis Fusion_types.equal_judge_synthesis
-  in
-  let module Panel = struct
-    let run ~base_dir:_ ~sw:_ ~net:_ ~groups ~prompt
-        ?on_tool_trace:_ ?on_seat_routes:_ () =
-      calls := "panel" :: !calls;
-      check string "panel receives admitted question" "Conditional question" prompt;
-      check int "effective preset reaches panel execution" 1 (List.length groups);
-      panel_rows
-  end in
-  let module Judge = struct
-    let run ~base_dir:_ ~sw:_ ~net:_ ?max_tokens:_ ?timeout_s:_
-        ~judge_system_prompt:_ ~judge_model ~question ~panel ~web_tools:_
-        ?tool_trace:_ ?seat_route:_ () =
-      calls := "single" :: !calls;
-      check string "first judge receives preset model" "p.meta" judge_model;
-      check string "judge receives admitted question" "Conditional question" question;
-      check (list panel_t) "panel evidence reaches first judge" panel_rows panel;
-      Ok (first, conditional_first_usage)
-
-    let run_refine ~base_dir:_ ~sw:_ ~net:_ ?max_tokens:_ ?timeout_s:_
-        ~judge_system_prompt:_ ~judge_model:_ ~question ~panel ~prior ~web_tools:_
-        ?tool_trace:_ ?seat_route:_ () =
-      calls := "refine" :: !calls;
-      check string "refine receives admitted question" "Conditional question" question;
-      check (list panel_t) "panel evidence reaches refinement" panel_rows panel;
-      check synthesis_t "actual first synthesis is the refine prior" first prior;
-      refinement
-
-    let run_meta ~base_dir:_ ~sw:_ ~net:_ ?max_tokens:_ ?timeout_s:_
-        ~judge_system_prompt:_ ~judge_model:_ ~question:_ ~panel:_ ~priors:_
-        ~web_tools:_ ?tool_trace:_ ?seat_route:_ () =
-      fail "Conditional computation entered a meta judge"
-  end in
-  let module Orchestrator = Fusion_orchestrator.For_testing.Make (Panel) (Judge) in
-  let preset = preset_with [] in
-  let validated =
-    match Fusion_policy.Validated_preset.of_preset preset with
-    | Ok validated -> validated
-    | Error _ -> fail "conditional preset fixture did not validate"
-  in
-  let policy : Fusion_policy.t =
-    { enabled = true
-    ; default_preset = preset.name
-    ; staged_judge_group_size = Fusion_policy.default_staged_judge_group_size
-    ; presets = [ validated ]
-    }
-  in
-  let request : Fusion_types.fusion_request =
-    { run_id = "conditional-assembly"
-    ; keeper = "conditional-keeper"
-    ; prompt = "Conditional question"
-    ; preset = preset.name
-    ; web_tools = false
-    ; roster = Fusion_types.preset_roster
-    ; depth = Fusion_types.Fusion_depth.Top
-    ; trigger = Fusion_types.Explicit_tool_call
-    }
-  in
-  let progress = ref [] in
-  Eio_main.run @@ fun environment ->
-  Eio.Switch.run @@ fun sw ->
-  match Orchestrator.compute
-          ~base_dir:"." ~sw ~net:environment#net ~policy
-          ~topology:Fusion_types.Conditional ~request
-          ~on_progress:(fun stage -> progress := stage :: !progress) () with
-  | Fusion_orchestrator.Compute_denied reason ->
-    fail (Fusion_types.show_deny_reason reason)
-  | Fusion_orchestrator.Computed evidence ->
-    check string "evidence retains the request question" request.prompt evidence.question;
-    check (list panel_t) "evidence preserves panel usage independently" panel_rows evidence.panel;
-    (match List.rev !progress with
-     | [ Fusion_run_registry.Progress_panel_running { expected = 1 }
-       ; Fusion_run_registry.Progress_judge_running { expected = 1; answered = 1; failed = 0 }
-       ; Fusion_run_registry.Progress_computed { expected = 1; answered = 1; failed = 0 }
-       ] -> ()
-     | _ -> fail "Conditional execution did not publish its actual computation stages");
-    check_evidence (List.rev !calls) evidence
-
-let insufficient_synthesis =
-  { sample_synthesis with
-    Fusion_types.resolved_answer = "Need additional evidence"
-  ; decision = Fusion_types.Insufficient { missing_for_decision = [ "counterexample" ] }
-  }
-
-let test_conditional_escalates_and_assembles_usage () =
-  let refined = { sample_synthesis with Fusion_types.resolved_answer = "Refined answer" } in
-  with_conditional_compute ~first:insufficient_synthesis
-    ~refinement:(Ok (refined, conditional_refine_usage))
-    (fun calls evidence ->
-       check (list string) "insufficient decision invokes actual refine pass"
-         [ "panel"; "single"; "refine" ] calls;
-       check usage_t "judge usage contains both executed passes"
-         { input_tokens = 61; output_tokens = 12 } evidence.Fusion_types.judge_usage;
-       (match evidence.judge, evidence.judges with
-        | Ok synthesis,
-          [ Fusion_types.Synthesized { role = Single; usage = first_usage; _ }
-          ; Fusion_types.Synthesized { role = Refine_pass; usage = refined_usage; _ }
-          ] ->
-          check string "refinement is the final synthesis" refined.resolved_answer synthesis.resolved_answer;
-          check usage_t "first node retains its usage" conditional_first_usage first_usage;
-          check usage_t "refine node retains its usage" conditional_refine_usage refined_usage
-        | _ -> fail "Conditional evidence omitted an executed judge pass"))
-
-let test_conditional_answer_skips_refinement () =
-  with_conditional_compute ~first:sample_synthesis
-    ~refinement:(Error (Fusion_types.Parse_error "must not run", conditional_refine_usage))
-    (fun calls evidence ->
-       check (list string) "sufficient first answer skips refinement"
-         [ "panel"; "single" ] calls;
-       check usage_t "skipped refinement contributes no usage"
-         conditional_first_usage evidence.Fusion_types.judge_usage;
-       match evidence.judge, evidence.judges with
-       | Ok synthesis, [ Fusion_types.Synthesized { role = Single; usage; _ } ] ->
-         check string "first answer is retained" sample_synthesis.resolved_answer synthesis.resolved_answer;
-         check usage_t "single judge node usage survives" conditional_first_usage usage
-       | _ -> fail "skip path fabricated a refinement node")
-
-let test_conditional_failed_refinement_preserves_consumed_usage () =
-  with_conditional_compute ~first:insufficient_synthesis
-    ~refinement:(Error (Fusion_types.Parse_error "malformed refinement", conditional_refine_usage))
-    (fun calls evidence ->
-       check (list string) "failed refine still executed"
-         [ "panel"; "single"; "refine" ] calls;
-       check usage_t "failed refinement usage is counted"
-         { input_tokens = 61; output_tokens = 12 } evidence.Fusion_types.judge_usage;
-       match evidence.judge, evidence.judges with
-       | Ok synthesis,
-         [ Fusion_types.Synthesized { role = Single; _ }
-         ; Fusion_types.Judge_failed { failed_role = Refine_pass; failure = Parse_error detail; usage; _ }
-         ] ->
-         check string "first synthesis survives refinement failure"
-           insufficient_synthesis.resolved_answer synthesis.resolved_answer;
-         check string "typed refinement failure survives" "malformed refinement" detail;
-         check usage_t "failed refine node retains consumed usage" conditional_refine_usage usage
-       | _ -> fail "failed refine lost its typed outcome or first synthesis")
-
 let () =
   run "fusion_judge_usage"
-    [ ( "conditional_orchestrator"
-      , [ test_case "insufficient decision refines and sums usage" `Quick
-            test_conditional_escalates_and_assembles_usage
-        ; test_case "sufficient answer skips refinement" `Quick
-            test_conditional_answer_skips_refinement
-        ; test_case "failed refinement preserves consumed usage" `Quick
-            test_conditional_failed_refinement_preserves_consumed_usage
-        ] )
-    ; ( "output_contract"
+    [ ( "output_contract"
       , [ test_case
             "clears wire response format"
             `Quick
@@ -565,22 +331,6 @@ let () =
         ; test_case "parse failure carries usage" `Quick
             test_attach_usage_on_parse_failure
         ] )
-    ; ( "sum_error_usage"
-      , [ test_case "folds all failures, ignores Ok" `Quick
-            test_sum_error_usage_folds_all_failures
-        ; test_case "empty is zero" `Quick test_sum_error_usage_empty_is_zero
-        ] )
-    ; ( "all_fail_error"
-      , [ test_case "sums usage, picks first error message" `Quick
-            test_all_fail_error_sums_usage_and_first_msg
-        ; test_case "no errors -> fallback + zero usage" `Quick
-            test_all_fail_error_no_errors_uses_fallback
-        ] )
-    ; ( "sum_all_usage"
-      , [ test_case "folds Ok and Error usage alike" `Quick
-            test_sum_all_usage_folds_ok_and_error
-        ; test_case "empty is zero" `Quick test_sum_all_usage_empty_is_zero
-        ] )
     ; ( "first_judge_budget"
       , [ test_case "per-judge budget wins" `Quick
             test_first_judge_budget_prefers_own
@@ -598,9 +348,9 @@ let () =
             test_first_judge_deadline_absent_stays_none
         ] )
     ; ( "first_judge_web_tools"
-      , [ test_case "request-derived setting reaches the judge" `Quick
-            test_first_judge_web_tools_from_request
-        ; test_case "own spec survives a request that did not ask" `Quick
+      , [ test_case "panel-derived setting reaches the judge" `Quick
+            test_first_judge_web_tools_from_groups
+        ; test_case "own spec survives groups that did not ask" `Quick
             test_first_judge_web_tools_from_own_spec
         ; test_case "neither side asks -> off" `Quick
             test_first_judge_web_tools_absent_stays_off

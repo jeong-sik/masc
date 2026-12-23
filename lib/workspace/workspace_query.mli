@@ -68,6 +68,7 @@ val read_task_inspection_r :
     Retained deletion evidence is reported only after both stores have no
     observed Task. No fallback, repair or mutation. These are observations,
     not an atomic cross-store snapshot or completion verdict. *)
+
 type task_status_reading = {
   location : task_status_location;
   status : Masc_domain.task_status;
@@ -128,18 +129,26 @@ type agent_source =
       (** A Keeper of the live registry. Its [session_bound_at] and
           [last_seen] are the time of the read, not facts about the Keeper. *)
 
+val recorded_agent : Masc_domain.agent * agent_source -> Masc_domain.agent option
+(** Only an agent record supplies its own session and last-seen timestamps.
+    A row derived from membership or the runtime registry has a name, but
+    its synthetic times do not establish liveness. *)
+
 val get_active_agent_sources_observed :
   config -> (Masc_domain.agent * agent_source) list * string list
 (** {!get_active_agents_observed} with each row's source beside it; the first
-    source to name an agent keeps the row. *)
+    source to name an agent keeps the row. Failure messages for this public
+    projection summarize the affected sources without paths or exception text. *)
 
-val get_active_agents_observed : config -> Masc_domain.agent list * string list
+val get_active_agents_observed :
+  ?known_state:Masc_domain.workspace_state -> config -> Masc_domain.agent list * string list
 (** The roster together with the reads that failed while building it. The
     roster is merged from three sources, so one can fail while the others
     answer and the shorter list that results says nothing about it. A caller
     that shows the roster to a person should use this and report what is
     missing; {!get_active_agents} keeps the plain list for callers that only
-    consume the names. *)
+    consume the names. A caller already reporting its own state observation
+    can pass [known_state] to reuse that membership without a second read. *)
 
 (** Like {!get_agents_raw} but returns [[]] when not initialized
     instead of raising.  Includes inactive agents.
@@ -192,6 +201,21 @@ val is_agent_session_bound : config -> agent_name:string -> bool
     and rows with no recorded origin remain available in the full log. *)
 val is_posted_message : Masc_domain.message -> bool
 
+type workspace_overview =
+  | Workspace_absent of string list
+  | Workspace_observed of
+      { agent_sources : (Masc_domain.agent * agent_source) list
+      ; roster_failures : string list
+      ; backlog : (Workspace_backlog.backlog_observation, string) result
+      ; recent_messages : Masc_domain.message list
+      }
+
+val observe_overview : ?message_limit:int -> config -> workspace_overview
+(** Read a roster and backlog using one observation of membership, also
+    reading messages when [message_limit] is positive. An absent workspace
+    may carry a membership read error. This is a read-only view, not a
+    transaction across files. *)
+
 (** Return raw messages since [since_seq], up to [limit]. *)
 val get_messages_raw :
   config -> since_seq:int -> limit:int -> Masc_domain.message list
@@ -240,6 +264,11 @@ val is_valid_filename : string -> bool
 
 (** Clear the in-process settled-stat message directory listing cache. *)
 val clear_message_dir_cache : unit -> unit
+
+(** Total yields performed by full message-directory scans so far, for
+    tests only. Lets a test count the yields a scan actually performs
+    instead of measuring a rival fiber's turns. *)
+val message_scan_yield_count_for_testing : unit -> int
 
 (** Return [(hits, misses, cached_dir_count)] for the settled-stat message
     directory listing cache. *)

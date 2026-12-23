@@ -16,8 +16,27 @@ val legacy_model_keys : string list
 val thinking_control_format_key : string
 (** The capability that says how a wire switches reasoning on and off. *)
 
+val thinking_control_format_name : Runtime_schema.thinking_control_format -> string
+(** The word a file writes for it. *)
+
+val thinking_control_token_key : string
+(** The word of the chat template that turns reasoning on, for the control that
+    needs one. *)
+
 val accepted_reasoning_efforts_key : string
 (** The capability that lists the efforts the model takes. *)
+
+val anthropic_thinking_control_key : string
+(** The capability that says how Claude's API is told to think, for a model the
+    catalog does not say it of. *)
+
+val supports_image_input_key : string
+val supports_image_output_key : string
+(** The capabilities that say a model reads or makes images. *)
+
+val parse_model_capabilities :
+  path:string -> Otoml.t -> (Runtime_schema.model_capabilities, parse_error list) result
+(** Read the capabilities table of a model. *)
 
 val sampling_capability_errors :
   path:string ->

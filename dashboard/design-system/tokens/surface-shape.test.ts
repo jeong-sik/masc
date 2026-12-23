@@ -32,7 +32,7 @@ const NOTHING_ELSE: Shape = [
 ]
 
 /** Cards: set off by their own fill. */
-const CARDS: readonly string[] = ['kp-msg', 'kp-activity-group', 'kp-live-turn-card', 'kp-waiting-group']
+const CARDS: readonly string[] = ['kp-msg', 'kp-activity-group', 'kp-live-turn-card', 'kp-waiting-group', 'mdl-card']
 const CARD_SHAPE: Shape = [
   [BORDER_RADIUS, [tokenVar('card-radius')]],
   [BORDER_COLOR, []],
@@ -157,7 +157,7 @@ const TONED_BUTTON_SHAPE: Shape = [
 /** Card classes that still draw their own shape. */
 const PENDING_CARDS: ReadonlySet<string> = new Set([
   'ap-card', 'ap-inc-card', 'ap-qpeek-card', 'att-card', 'att-video-card', 'att-youtube-card',
-  'capprove-card', 'conn-oauth-card', 'ctool-card', 'dpv-card', 'hem-state-card', 'hst-card',
+  'conn-oauth-card', 'ctool-card', 'dpv-card', 'hem-state-card', 'hst-card',
   'kgb-chip-card', 'kn-conflict-card', 'kn-draft-conflict-card', 'kp-card', 'kp-config-card',
   'kp-schedule-card', 'kpt-card', 'kpt-diff-card', 'ln-spot-card', 'masc-card', 'masc-embed-card',
   'media-hotspot-card', 'mg-diff-card', 'pb-keeper-card', 'pb-sig-card', 'pb-stage-card',
@@ -165,7 +165,7 @@ const PENDING_CARDS: ReadonlySet<string> = new Set([
   'set-change-card', 'set-field-card', 'storage-preset-card', 'up-preview-card',
   'wk-ask-choice-card', 'wka-card',
 ])
-const PENDING_CARDS_COUNT = 40
+const PENDING_CARDS_COUNT = 39
 
 /** Input-field classes (and their wrappers) that still draw their own shape. */
 const PENDING_FIELDS: ReadonlySet<string> = new Set([

@@ -35,7 +35,6 @@ let cleanup () =
   end;
   Board.reset_global_for_test ();
   Board_dispatch.reset_for_test ();
-  Board_curation.reset_for_test ();
   Fs_compat.reset_fd_cache_for_testing ();
   remove_path (Filename.concat _test_base_path Common.masc_dirname);
   Fs_compat.mkdir_p _test_base_path;
@@ -1869,163 +1868,7 @@ let test_keeper_board_dispatch_uses_typed_tool_names () =
   Alcotest.(check bool) "typed comment vote reaches board handler" true
     (String_util.contains_substring comment_vote "comment_id required");
   Alcotest.(check bool) "typed comment vote is not unknown" false
-    (String_util.contains_substring comment_vote "unknown_board_tool");
-  let curation =
-    Keeper_tool_board_runtime.handle_board_tool
-      ~meta:keeper_meta
-      ~result_projection:Tool_output.default_model_projection
-      ~name:"masc_board_curation_read"
-      ~args:(make_args [])
-  in
-  let curation_error body =
-    Yojson.Safe.Util.(Yojson.Safe.from_string body |> member "error_code" |> to_string)
-  in
-  Alcotest.(check string) "Keeper curation read is refused before submission"
-    "permission_denied" (curation_error curation);
-  let curation_submit =
-    Keeper_tool_board_runtime.handle_board_tool
-      ~meta:keeper_meta
-      ~result_projection:Tool_output.default_model_projection
-      ~name:"masc_board_curation_submit"
-      ~args:
-        (make_args
-           [
-             ("summary", `String "Two active threads need routing.");
-             ("ordering", `List [ `String "p-1"; `String "p-2" ]);
-             ("highlights", `List [ `String "p-1" ]);
-             ("tag_suggestions",
-              `List
-                [
-                  `Assoc
-                    [
-                      ("post_id", `String "p-1");
-                      ("tags", `List [ `String "ops" ]);
-                      ("rationale", `String "Operational thread");
-                    ];
-                ]);
-             ("answer_matches",
-              `List
-                [
-                  `Assoc
-                    [
-                      ("question_post_id", `String "p-1");
-                      ("answer_post_id", `String "p-2");
-                      ("score", `Float 0.8);
-                      ("rationale", `String "Same issue");
-                    ];
-                ]);
-             ("rationale", `String "Summarize active board activity");
-             ("provenance", `Assoc [ ("source", `String "test") ]);
-           ])
-  in
-  Alcotest.(check bool) "typed curation submit is not unknown" false
-    (String_util.contains_substring curation_submit "unknown_board_tool");
-  let submit_json = Yojson.Safe.from_string curation_submit in
-  Alcotest.(check string) "keeper source injected for curation" "typed-keeper"
-    Yojson.Safe.Util.(submit_json |> member "submitted_by" |> to_string);
-  Alcotest.(check string) "curation summary persisted"
-    "Two active threads need routing."
-    Yojson.Safe.Util.(submit_json |> member "summary" |> to_string);
-  let after_submission =
-    Keeper_tool_board_runtime.handle_board_tool
-      ~meta:keeper_meta
-      ~result_projection:Tool_output.default_model_projection
-      ~name:"masc_board_curation_read"
-      ~args:(make_args [])
-  in
-  Alcotest.(check string) "Keeper gets the same refusal after its own submission"
-    curation after_submission
-
-let test_board_curation_read_empty_returns_json_null () =
-  with_eio @@ fun env ->
-  Fs_compat.set_fs (Eio.Stdenv.fs env);
-  cleanup ();
-  let ok, body = dispatch "masc_board_curation_read" (make_args []) in
-  Alcotest.(check bool) "curation read ok" true ok;
-  Alcotest.(check string) "empty curation snapshot is JSON null" "null" body
-
-let test_board_curation_submit_roundtrips_to_read () =
-  with_eio @@ fun env ->
-  Fs_compat.set_fs (Eio.Stdenv.fs env);
-  cleanup ();
-  let missing_ok, missing_body =
-    dispatch "masc_board_curation_submit"
-      (make_args [ ("rationale", `String "missing submitted_by") ])
-  in
-  Alcotest.(check bool) "raw submit requires submitted_by" false missing_ok;
-  Alcotest.(check string) "missing submitted_by error" "submitted_by required"
-    missing_body;
-  let invalid_provenance_ok, invalid_provenance_body =
-    dispatch "masc_board_curation_submit"
-      (make_args
-         [
-           ("submitted_by", `String "curator");
-           ("rationale", `String "provenance shape");
-           ("provenance", `String "not-an-object");
-         ])
-  in
-  Alcotest.(check bool) "raw submit rejects non-object provenance" false
-    invalid_provenance_ok;
-  Alcotest.(check bool) "invalid provenance error mentions object" true
-    (String_util.contains_substring invalid_provenance_body "object");
-  let ok, body =
-    dispatch "masc_board_curation_submit"
-      (make_args
-         [
-           ("submitted_by", `String "curator");
-           ("summary", `String " Board has one high-priority routing item. ");
-           ("ordering", `List [ `String " p-7 "; `String " "; `String "" ]);
-           ("highlights", `List [ `String " p-7 "; `String " " ]);
-           ("tag_suggestions",
-            `List
-              [
-                `Assoc
-                  [
-                    ("post_id", `String "p-7");
-                    ("tags", `List [ `String "routing"; `String "ops" ]);
-                    ("rationale", `String "Needs owner routing");
-                  ];
-              ]);
-           ("answer_matches",
-            `List
-              [
-                `Assoc
-                  [
-                    ("question_post_id", `String "p-7");
-                    ("answer_post_id", `String "p-8");
-                    ("score", `String " 0.9 ");
-                    ("rationale", `String "Direct answer candidate");
-                  ];
-              ]);
-           ("rationale", `String "Useful routing snapshot");
-           ("provenance", `Assoc [ ("source", `String "unit-test") ]);
-         ])
-  in
-  Alcotest.(check bool) "curation submit ok" true ok;
-  let submitted = Yojson.Safe.from_string body in
-  Alcotest.(check string) "submitted_by persisted" "curator"
-    Yojson.Safe.Util.(submitted |> member "submitted_by" |> to_string);
-  Alcotest.(check string) "summary persisted"
-    "Board has one high-priority routing item."
-    Yojson.Safe.Util.(submitted |> member "summary" |> to_string);
-  Alcotest.(check (list string)) "ordering trims and drops blanks" [ "p-7" ]
-    Yojson.Safe.Util.(submitted |> member "ordering" |> to_list |> List.map to_string);
-  Alcotest.(check (list string)) "highlights trim and drop blanks" [ "p-7" ]
-    Yojson.Safe.Util.(submitted |> member "highlights" |> to_list |> List.map to_string);
-  let answer_match =
-    Yojson.Safe.Util.(submitted |> member "answer_matches" |> to_list |> List.hd)
-  in
-  Alcotest.(check (float 0.0001)) "string answer score parsed" 0.9
-    Yojson.Safe.Util.(answer_match |> member "score" |> to_float);
-  let read_ok, read_body = dispatch "masc_board_curation_read" (make_args []) in
-  Alcotest.(check bool) "curation read after submit ok" true read_ok;
-  let read_json = Yojson.Safe.from_string read_body in
-  Alcotest.(check string) "read returns latest id"
-    Yojson.Safe.Util.(submitted |> member "id" |> to_string)
-    Yojson.Safe.Util.(read_json |> member "id" |> to_string);
-  Alcotest.(check string) "read returns latest summary"
-    "Board has one high-priority routing item."
-    Yojson.Safe.Util.(read_json |> member "summary" |> to_string)
+    (String_util.contains_substring comment_vote "unknown_board_tool")
 
 (* A post or comment sent in [body] is stored, and the SSE notification and the
    activity record that follow the write carry the stored text. They used to
@@ -2086,7 +1929,7 @@ let test_body_text_reaches_notification_and_activity () =
 let mcp_runtime_board_dispatch name args =
   let state = Mcp_server.For_testing.create_state ~base_path:_test_base_path in
   Mcp_tool_runtime_board.dispatch ~reader:Masc_board_handlers.Board_access.Operator ~config:(Mcp_server.workspace_config state)
-    ~agent_name:"mcp-runtime-curator" ~arguments:args ~state ~name
+    ~agent_name:"mcp-runtime-reader" ~arguments:args ~state ~name
 
 let require_mcp_runtime_result name args =
   match mcp_runtime_board_dispatch name args with
@@ -2227,42 +2070,15 @@ let test_board_activity_does_not_complete_tasks () =
       (List.exists (fun (event : Activity_graph.event) -> event.kind = kind
         && event.subject = Some (Activity_graph.entity ~kind:subject_kind subject_id)) events)) expected
 
-let test_board_curation_mcp_runtime_routes_read_and_submit () =
+let test_board_reads_are_routed_by_mcp_runtime () =
   with_eio @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   cleanup ();
-  (* The switch stays: [with_eio] scopes the fibers this test runs under. The
-     clock binding existed only to reach [dispatch], which never read it. *)
-  Eio.Switch.run @@ fun _sw ->
-  let read_ok, read_body =
-    require_mcp_runtime_result "masc_board_curation_read" (make_args [])
-  in
-  Alcotest.(check bool) "MCP runtime curation read ok" true read_ok;
-  Alcotest.(check string) "MCP runtime curation read empty" "null" read_body;
-  let submit_ok, submit_body =
-    require_mcp_runtime_result "masc_board_curation_submit"
-      (make_args
-         [
-           ("submitted_by", `String "mcp-runtime-curator");
-           ("summary", `String "MCP runtime curation route works.");
-           ("rationale", `String "Pin schema-to-dispatch curation routing");
-         ])
-  in
-  Alcotest.(check bool) "MCP runtime curation submit ok" true submit_ok;
-  let submitted = Yojson.Safe.from_string submit_body in
-  (* #23489 routes curation_submit through [enforce_caller_identity]; the
-     caller's name is stored verbatim — nothing is recovered from its shape. *)
-  Alcotest.(check string) "MCP runtime submitted_by persisted"
-    "mcp-runtime-curator"
-    Yojson.Safe.Util.(submitted |> member "submitted_by" |> to_string);
-  let read2_ok, read2_body =
-    require_mcp_runtime_result "masc_board_curation_read" (make_args [])
-  in
-  Alcotest.(check bool) "MCP runtime curation read after submit ok" true read2_ok;
-  Alcotest.(check string) "MCP runtime curation read after submit summary"
-    "MCP runtime curation route works."
-    Yojson.Safe.Util.(
-      Yojson.Safe.from_string read2_body |> member "summary" |> to_string)
+  List.iter
+    (fun name ->
+       let ok, _body = require_mcp_runtime_result name (make_args []) in
+       Alcotest.(check bool) (name ^ " through the MCP runtime") true ok)
+    [ "masc_board_hearths"; "masc_board_stats" ]
 
 let test_post_create_accepts_automation_rejects_system () =
   with_eio @@ fun env ->
@@ -2713,37 +2529,23 @@ let test_post_get_continued_read_shows_closed_state () =
   Alcotest.(check bool) "continued-read compact header names the closer" true
     (String_util.contains_substring body "closed by post-get-closer")
 
-let test_comment_intake_markers_differ () =
-  let id_exn = function
-    | Ok id -> id
-    | Error e -> Alcotest.fail (Board.show_board_error e)
-  in
-  let closed =
-    Board_tool_format.comment_intake_marker
-      (Board.Closed_to_comments
-         { closed_by = id_exn (Board.Agent_id.of_string "marker-closer")
-         ; closed_at = 0.0
-         ; successor_id = None
-         ; summary = None
-         })
-  in
-  let full =
-    Board_tool_format.comment_intake_marker
-      (Board.Comment_cap_reached { cap = Board.Limits.comment_count_cap })
-  in
-  Alcotest.(check string)
-    "an open post carries no marker"
-    ""
-    (Board_tool_format.comment_intake_marker Board.Takes_comments);
-  Alcotest.(check bool) "a closed post carries one" false (String.equal closed "");
-  Alcotest.(check bool) "a full post carries one" false (String.equal full "");
-  Alcotest.(check bool) "the two differ" false (String.equal closed full)
+(* Closes [post_id] and answers the marker its header carries from then on. *)
+let close_and_marker ~closed_by post_id =
+  (match
+     Board_votes.set_closed (Board.global ()) ~post_id ~closed_by
+       ~successor:Board.No_successor ~summary:"closing this thread" ()
+   with
+   | Ok () -> ()
+   | Error e -> Alcotest.fail (Board.show_board_error e));
+  match
+    Board_dispatch.get_post ~reader:Masc_board_handlers.Board_access.Operator ~post_id
+  with
+  | Ok post -> Board_tool_format.comment_intake_marker (Board.comment_intake post)
+  | Error e -> Alcotest.fail (Board.show_board_error e)
 
-(* A full post is not closed, so nothing on the stored row says it refuses the
-   next comment. Each read a Keeper takes before writing carries the marker the
-   formatter gives the store's answer, in both header shapes, and none of them
-   does one comment under the cap. *)
-let test_board_reads_mark_a_post_at_the_comment_cap () =
+(* Each read a Keeper takes before writing says that a closed post takes no
+   more comments, in both header shapes. *)
+let test_board_reads_mark_a_closed_post () =
   with_eio @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   cleanup ();
@@ -2757,21 +2559,12 @@ let test_board_reads_mark_a_post_at_the_comment_cap () =
     | Error e -> Alcotest.fail (Board.Post_publication_failure.to_string e)
   in
   let post_id = Board.Post_id.to_string post.id in
-  let add n =
-    match
-      Board_dispatch.add_comment ~reader:Masc_board_handlers.Board_access.Operator
-        ~post_id ~author:"commenter" ~content:(Printf.sprintf "comment %d" n) ()
-    with
-    | Ok _ -> ()
-    | Error e -> Alcotest.fail (Board.show_board_error e)
-  in
-  let cap = Board.Limits.comment_count_cap in
-  for n = 1 to cap - 1 do
-    add n
-  done;
-  let marker =
-    Board_tool_format.comment_intake_marker (Board.Comment_cap_reached { cap })
-  in
+  (match
+     Board_dispatch.add_comment ~reader:Masc_board_handlers.Board_access.Operator
+       ~post_id ~author:"commenter" ~content:"a comment" ()
+   with
+   | Ok _ -> ()
+   | Error e -> Alcotest.fail (Board.show_board_error e));
   let reads =
     [ "get, newest page", "masc_board_post_get", [ "post_id", `String post_id ]
     ; ( "get, continued page"
@@ -2787,20 +2580,15 @@ let test_board_reads_mark_a_post_at_the_comment_cap () =
       , [ "query", `String query; "compact", `Bool false ] )
     ]
   in
-  let check_reads ~marked =
-    List.iter
-      (fun (label, name, args) ->
-         let ok, body = dispatch name (make_args args) in
-         Alcotest.(check bool) (label ^ " ok") true ok;
-         Alcotest.(check bool) (label ^ " lists the post") true
-           (String_util.contains_substring body post_id);
-         Alcotest.(check bool) (label ^ " carries the cap marker") marked
-           (String_util.contains_substring body marker))
-      reads
-  in
-  check_reads ~marked:false;
-  add cap;
-  check_reads ~marked:true
+  let marker = close_and_marker ~closed_by:"intake-reader" post_id in
+  Alcotest.(check bool) "a closed post has a marker" false (String.equal marker "");
+  List.iter
+    (fun (label, name, args) ->
+       let ok, body = dispatch name (make_args args) in
+       Alcotest.(check bool) (label ^ " ok") true ok;
+       Alcotest.(check bool) (label ^ " carries the closed marker") true
+         (String_util.contains_substring body marker))
+    reads
 
 let create_post_with_comments ~count =
   let ok, body =
@@ -2976,11 +2764,6 @@ let test_post_get_comment_pages_carry_their_range () =
   with_eio @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   cleanup ();
-  (* 99, not 105: task-1758/#39356 scope extension caps a post at
-     [Board.Limits.comment_count_cap] (100) live comments, so this fixture
-     stays one comment under the cap while keeping the same shape -- two
-     full 50-item pages would overrun it, a small tail page past them,
-     and an explicit end-of-thread read past the last comment. *)
   let post_id = create_post_with_comments ~count:99 in
   let read ~label args =
     read_page ~result_boundary:Tool_output.Sent_to_client ~label post_id args
@@ -3624,19 +3407,12 @@ let test_post_get_a_sweep_between_pages_shows_in_the_next_page () =
   let comment_key = Board.Comment_id.to_string oldest.Board.id in
   (* Expired at epoch + 1s, then swept, the way the sweeper finds it. *)
   Hashtbl.replace store.Board.comments comment_key { oldest with Board.expires_at = 1.0 };
-  store.Board.dirty_posts <- false;
-  store.Board.dirty_comments <- false;
-  Hashtbl.reset store.Board.dirty_post_ids;
-  Hashtbl.reset store.Board.dirty_comment_ids;
   let _ : int * int = Board.sweep store in
   Alcotest.(check bool)
-    "the sweep schedules the post for the next flush"
+    "the comments file and the post's row are due at the next flush"
     true
-    (store.Board.dirty_posts && Hashtbl.mem store.Board.dirty_post_ids post_id);
-  Alcotest.(check bool)
-    "and the removed comment"
-    true
-    (store.Board.dirty_comments && Hashtbl.mem store.Board.dirty_comment_ids comment_key);
+    (Board.Rewrites.equal store.Board.rewrites_due
+       (Board.Rewrites.of_list [ Posts; Comments ]));
   let remaining = comment_count - 1 in
   let next =
     read_page
@@ -4409,7 +4185,7 @@ let test_search_full_bodies_stop_at_the_call_ceiling () =
    does not fit the call's ceiling. The handler builds that row apart from the
    full shape, so it needs the store's answer for the post as well. One body
    over the ceiling makes the hit a row wherever it sorts. *)
-let test_full_search_row_marks_a_post_at_the_comment_cap () =
+let test_full_search_row_marks_a_closed_post () =
   with_eio @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   cleanup ();
@@ -4428,43 +4204,25 @@ let test_full_search_row_marks_a_post_at_the_comment_cap () =
     | Error e -> Alcotest.fail (Board.Post_publication_failure.to_string e)
   in
   let post_id = Board.Post_id.to_string post.id in
-  let add n =
-    match
-      Board_dispatch.add_comment ~reader:Masc_board_handlers.Board_access.Operator
-        ~post_id ~author:"commenter" ~content:(Printf.sprintf "comment %d" n) ()
-    with
-    | Ok _ -> ()
-    | Error e -> Alcotest.fail (Board.show_board_error e)
+  let marker = close_and_marker ~closed_by:"intake-reader" post_id in
+  Alcotest.(check bool) "a closed post has a marker" false (String.equal marker "");
+  let text =
+    search_on_lane
+      official_client_lane
+      [ "query", `String query; "compact", `Bool false ]
   in
-  let cap = Board.Limits.comment_count_cap in
-  for n = 1 to cap - 1 do
-    add n
-  done;
-  let marker =
-    Board_tool_format.comment_intake_marker (Board.Comment_cap_reached { cap })
-  in
-  let check_row ~marked =
-    let text =
-      search_on_lane
-        official_client_lane
-        [ "query", `String query; "compact", `Bool false ]
-    in
-    Alcotest.(check bool) "the body did not fit" false
-      (String_util.contains_substring text body_only);
-    (* A one-line row starts with the post id; the full shape does not. *)
-    match
-      List.filter
-        (String.starts_with ~prefix:post_id)
-        (String.split_on_char '\n' text)
-    with
-    | [ row ] ->
-      Alcotest.(check bool) "the row carries the cap marker" marked
-        (String_util.contains_substring row marker)
-    | rows -> Alcotest.failf "expected one row for the post, got %d" (List.length rows)
-  in
-  check_row ~marked:false;
-  add cap;
-  check_row ~marked:true
+  Alcotest.(check bool) "the body did not fit" false
+    (String_util.contains_substring text body_only);
+  (* A one-line row starts with the post id; the full shape does not. *)
+  match
+    List.filter
+      (String.starts_with ~prefix:post_id)
+      (String.split_on_char '\n' text)
+  with
+  | [ row ] ->
+    Alcotest.(check bool) "the row carries the closed marker" true
+      (String_util.contains_substring row marker)
+  | rows -> Alcotest.failf "expected one row for the post, got %d" (List.length rows)
 
 let test_stats () =
   with_eio @@ fun env ->
@@ -4473,72 +4231,6 @@ let test_stats () =
   let ok, body = dispatch "masc_board_stats" (make_args []) in
   Alcotest.(check bool) "stats ok" true ok;
   Alcotest.(check bool) "stats has content" true (String.length body > 0)
-
-let test_profile_empty_agent () =
-  with_eio @@ fun env ->
-  Fs_compat.set_fs (Eio.Stdenv.fs env);
-  cleanup ();
-  let ok, body = dispatch "masc_board_profile"
-    (make_args [("agent", `String "")]) in
-  Alcotest.(check bool) "empty agent fails" false ok;
-  Alcotest.(check bool) "has error" true (String.length body > 0)
-
-let test_profile_with_posts () =
-  with_eio @@ fun env ->
-  Fs_compat.set_fs (Eio.Stdenv.fs env);
-  cleanup ();
-  ignore (dispatch "masc_board_post"
-    (make_args [("content", `String "profiled"); ("author", `String "profiler")]));
-  let ok, body = dispatch "masc_board_profile"
-    (make_args [("agent", `String "profiler")]) in
-  Alcotest.(check bool) "profile ok" true ok;
-  Alcotest.(check bool) "has profiler name" true
-    (try ignore (Str.search_forward (Str.regexp_string "profiler") body 0); true
-     with Not_found -> false)
-
-let test_profile_counts_beyond_feed_windows () =
-  with_eio @@ fun env ->
-  Fs_compat.set_fs (Eio.Stdenv.fs env);
-  cleanup ();
-  let operator = Masc_board_handlers.Board_access.Operator in
-  let post_id = create_post_with_comments ~count:0 in
-  let post = Result.get_ok (Board_dispatch.read_post_unchecked ~post_id) in
-  let comment = Result.get_ok (Board_dispatch.add_comment ~reader:operator ~post_id
-    ~author:"profiler" ~content:"older comment" ()) in
-  let profiler = Result.get_ok (Board.Agent_id.parse "profiler") in
-  let other = Result.get_ok (Board.Agent_id.parse "another-author") in
-  let private_id = Result.get_ok (Board.Post_id.of_string "private-profile-fixture") in
-  let store = Board_dispatch.backend () in
-  Board.with_lock store (fun () ->
-    let put_post = Masc_board_handlers.Board_core_persist.put_post store in
-    let put_comment (comment : Board.comment) =
-      Hashtbl.replace store.Board.comments (Board.Comment_id.to_string comment.id) comment
-    in
-    put_post { post with author = profiler; votes_up = 2; votes_down = 1 };
-    put_comment { comment with votes_up = 4; votes_down = 2 };
-    put_post { post with id = private_id; author = profiler; visibility = Board.Direct;
-                         audience = None; votes_up = 7; votes_down = 0 };
-    put_comment { comment with id = Board.Comment_id.generate (); post_id = private_id;
-                               votes_up = 8; votes_down = 0 };
-    for index = 1 to 1000 do
-      let id = Result.get_ok (Board.Post_id.of_string (Printf.sprintf "hot-post-%04d" index)) in
-      put_post { post with id; author = other; votes_up = 3; votes_down = 0 };
-      put_comment { comment with id = Board.Comment_id.generate (); author = other;
-                                 created_at = comment.created_at +. 1.0 }
-    done);
-  let check_profile reader post_line comment_line total_line =
-    let result = Board_tool.handle_tool ~reader ~result_boundary:Tool_output.Sent_to_client
-        "masc_board_profile" (make_args ["agent", `String " PROFiLER "])
-    in
-    Alcotest.(check bool) "profile succeeds" true (Tool_result.is_success result);
-    let data = Yojson.Safe.Util.to_string (Tool_result.data result) in
-    List.iter (fun line -> Alcotest.(check bool) line true (contains data line))
-      [post_line; comment_line; total_line]
-  in
-  check_profile (Masc_board_handlers.Board_access.named "stranger")
-    "게시물: 1개 (+1점)" "코멘트: 1개 (+2점)" "총: +3점";
-  check_profile operator "게시물: 2개 (+8점)" "코멘트: 2개 (+10점)" "총: +18점"
-;;
 
 let test_hearth_list_empty () =
   with_eio @@ fun env ->
@@ -4564,7 +4256,7 @@ let test_dispatch_unknown_tool () =
 
 let test_tools_count () =
   let names = List.map (fun (t : Masc_domain.tool_schema) -> t.name) Board_tool.tools in
-  Alcotest.(check int) "23 tool schemas" 23 (List.length names);
+  Alcotest.(check int) "20 tool schemas" 20 (List.length names);
   Alcotest.(check bool)
     "cleanup schema advertised"
     true
@@ -4581,7 +4273,7 @@ let test_tools_all_have_descriptions () =
       (String.length t.description > 0)
   ) Board_tool.tools
 
-let curation_schema_properties (tool : Masc_domain.tool_schema) =
+let tool_schema_properties (tool : Masc_domain.tool_schema) =
   match tool.input_schema with
   | `Assoc fields ->
     (match List.assoc_opt "properties" fields with
@@ -4596,11 +4288,11 @@ let find_tool name tools =
 
 let test_post_update_schema_exposes_new_author () =
   let update_properties =
-    curation_schema_properties
+    tool_schema_properties
       (find_tool "masc_board_post_update" Board_tool.tools)
   in
   let create_properties =
-    curation_schema_properties (find_tool "masc_board_post" Board_tool.tools)
+    tool_schema_properties (find_tool "masc_board_post" Board_tool.tools)
   in
   Alcotest.(check bool) "update exposes new_author" true
     (Option.is_some (List.assoc_opt "new_author" update_properties));
@@ -4801,14 +4493,10 @@ let () =
             test_masc_board_reopen_requires_the_post_author;
           Alcotest.test_case "keeper board dispatch uses typed names" `Quick
             test_keeper_board_dispatch_uses_typed_tool_names;
-          Alcotest.test_case "curation read empty returns JSON null" `Quick
-            test_board_curation_read_empty_returns_json_null;
-          Alcotest.test_case "curation submit roundtrips to read" `Quick
-            test_board_curation_submit_roundtrips_to_read;
-          Alcotest.test_case "curation MCP runtime routes read and submit" `Quick
-            test_board_curation_mcp_runtime_routes_read_and_submit;
           Alcotest.test_case "Board activity does not complete Tasks" `Quick
             test_board_activity_does_not_complete_tasks;
+          Alcotest.test_case "MCP runtime routes Board reads" `Quick
+            test_board_reads_are_routed_by_mcp_runtime;
           Alcotest.test_case "accept automation reject system" `Quick
             test_post_create_accepts_automation_rejects_system;
           Alcotest.test_case "create empty content" `Quick test_post_create_empty_content;
@@ -4833,10 +4521,8 @@ let () =
             test_post_get_shows_closed_state_and_successor;
           Alcotest.test_case "get continued read shows closed state" `Quick
             test_post_get_continued_read_shows_closed_state;
-          Alcotest.test_case "comment intake markers differ" `Quick
-            test_comment_intake_markers_differ;
-          Alcotest.test_case "reads mark a post at the comment cap" `Quick
-            test_board_reads_mark_a_post_at_the_comment_cap;
+          Alcotest.test_case "reads mark a closed post" `Quick
+            test_board_reads_mark_a_closed_post;
           Alcotest.test_case
             "get comment pages carry their range"
             `Quick
@@ -4942,13 +4628,9 @@ let () =
           Alcotest.test_case "search no results" `Quick test_search_no_results;
           Alcotest.test_case "search full bodies stop at the call ceiling" `Quick
             test_search_full_bodies_stop_at_the_call_ceiling;
-          Alcotest.test_case "full search row marks a post at the comment cap" `Quick
-            test_full_search_row_marks_a_post_at_the_comment_cap;
+          Alcotest.test_case "full search row marks a closed post" `Quick
+            test_full_search_row_marks_a_closed_post;
           Alcotest.test_case "stats" `Quick test_stats;
-          Alcotest.test_case "profile empty agent" `Quick test_profile_empty_agent;
-          Alcotest.test_case "profile with posts" `Quick test_profile_with_posts;
-          Alcotest.test_case "profile counts beyond feed windows" `Quick
-            test_profile_counts_beyond_feed_windows;
           Alcotest.test_case "hearth list empty" `Quick test_hearth_list_empty;
         ] );
       ( "dispatch",

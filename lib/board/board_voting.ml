@@ -66,8 +66,8 @@ let vote_log_jsonl store =
     store.vote_log;
   Buffer.contents buf
 
-(* The captured deletion/flush model is already installed under this same
-   persistence interval. Acknowledge only the exact successful file receipt. *)
+(* The rewrite copied the installed model in this persistence interval.
+   Acknowledge only the exact successful file receipt. *)
 let save_vote_log_jsonl store content : (unit, board_error) Result.t =
   publish_vote_write store (Board_votes_source.rewrite store content) (fun () -> Ok ())
 
@@ -86,7 +86,7 @@ type 'a content = {
   missing : string -> board_error;
   author : 'a -> Agent_id.t;
   publish : store -> string -> 'a -> Board_vote_transition.t -> ts:float -> int;
-  changed : store -> string -> unit;
+  changed : store -> unit;
 }
 
 let posts : post content =
@@ -109,7 +109,7 @@ let posts : post content =
       Hashtbl.replace store.posts id updated;
       reindex_hot_post store ~previous:post ~updated;
       votes_up - votes_down)
-  ; changed = (fun store id -> mark_dirty_post store id; invalidate_post_caches store)
+  ; changed = invalidate_post_caches
   }
 
 let comments : comment content =
@@ -127,7 +127,7 @@ let comments : comment content =
       in
       Hashtbl.replace store.comments id { comment with votes_up; votes_down };
       votes_up - votes_down)
-  ; changed = (fun store id -> mark_dirty_comment store id; invalidate_comment_caches store)
+  ; changed = invalidate_comment_caches
   }
 
 let[@inline] with_vote store content ~voter ~id f =
@@ -189,13 +189,11 @@ let parent_locked store target ~id =
   | None -> Error (missing target id)
   | Some post -> Ok post
 
-let current_for_reader store ~reader ~voter ~target_type ~target_id =
-  maybe_sweep store;
-  let* target = reaction_target_of_string target_type target_id in
-  (* Parse without reporting on a potentially hidden target. A custom
-     audience predicate can yield, raise or re-enter the store. Capture the
-     immutable parent and vote together, then authorize outside both locks. *)
-  let lookup =
+(* Parse without reporting on a potentially hidden target: a bad voter is held
+   back until the reader is known to see the target. *)
+let vote_lookup ~voter (target_type, id) =
+  let* target = reaction_target_of_string target_type id in
+  let key =
     let* voter = Agent_id.parse voter in
     let vote = match target with
       | Reaction_post_target post_id -> Board_vote_key.post ~post_id ~voter
@@ -203,19 +201,40 @@ let current_for_reader store ~reader ~voter ~target_type ~target_id =
     in
     Ok (Board_vote_key.to_string vote)
   in
-  let* post, observed =
-    with_persist_lock store @@ fun () ->
-    with_lock store @@ fun () ->
-    let* post = parent_locked store target ~id:target_id in
-    let observed =
-      let* key = lookup in
-      let* () = Board_votes_source.require_readable store in
-      Ok (previous store key)
-    in
-    Ok (post, observed)
+  Ok (target, id, key)
+
+let observe_vote_locked store lookup =
+  let* target, id, key = lookup in
+  let* post = parent_locked store target ~id in
+  let vote =
+    let* key = key in
+    let* () = Board_votes_source.require_readable store in
+    Ok (previous store key)
   in
-  if Board_access.can_read ~reader post then observed
-  else Error (missing target target_id)
+  Ok (target, id, post, vote)
+
+let admitted_vote ~reader observation =
+  let* target, id, post, vote = observation in
+  if Board_access.can_read ~reader post then vote else Error (missing target id)
+
+(* A custom audience predicate can yield, raise or re-enter the store. Capture
+   the immutable parents and the votes together, then authorize outside both
+   locks. *)
+let current_for_reader store ~reader ~voter ~target =
+  maybe_sweep store;
+  let* lookup = Result.map Result.ok (vote_lookup ~voter target) in
+  with_persist_lock store (fun () ->
+    with_lock store (fun () -> observe_vote_locked store lookup))
+  |> admitted_vote ~reader
+
+let current_for_reader_batch store ~reader ~voter ~targets =
+  maybe_sweep store;
+  match List.map (vote_lookup ~voter) targets with
+  | [] -> []
+  | lookups ->
+    with_persist_lock store (fun () ->
+      with_lock store (fun () -> List.map (observe_vote_locked store) lookups))
+    |> List.map (admitted_vote ~reader)
 
 let public_after_hooks store receipt =
   match receipt.parent with
@@ -263,7 +282,12 @@ let cast store content ~reader ~voter ~id ~direction =
     match inspect () with
     | Error _ as error -> error
     | Ok (_, Board_vote_transition.Already_cast) -> Ok (admission, Duplicate_cast (duplicate ()))
-    | Ok (_, Board_vote_transition.Cast _) -> Ok (admission, Cast_at (Time_compat.now ()))
+    | Ok (_, Board_vote_transition.Cast _) ->
+      (* The row of the vote it replaces goes. An earlier time than that one's,
+         after the clock was set back, would move the post's activity time back
+         at the next start. *)
+      let replaced = Option.fold ~none:0. ~some:snd (Hashtbl.find_opt store.vote_log vote_key) in
+      Ok (admission, Cast_at (Float.max replaced (Time_compat.now ())))
   in
   match with_lock store stage with
   | Error _ as error -> error
@@ -278,8 +302,10 @@ let cast store content ~reader ~voter ~id ~direction =
     | Ok (_, Board_vote_transition.Already_cast) -> Error (duplicate ())
     | Ok (row, Board_vote_transition.Cast transition) ->
       let score = content.publish store key row transition ~ts in
+      (* The ledger keeps one row for each vote: the one this replaces has to go. *)
+      if Hashtbl.mem store.vote_log vote_key then mark_rewrite store Rewrites.Votes;
       Hashtbl.replace store.vote_log vote_key (direction, ts);
-      content.changed store key;
+      content.changed store;
       let parent = Hashtbl.find_opt store.posts (Post_id.to_string admission.post_id) in
       Ok { score; vote; direction; target_author = content.author row; parent }
 

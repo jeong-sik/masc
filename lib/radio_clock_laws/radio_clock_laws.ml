@@ -293,9 +293,58 @@ type material =
 | M_id
 | M_interlude
 | M_news
+| M_booking
 
 type observation = { started : material; cut : bool; asked_ahead : bool;
-                     timed_deadline : bool }
+                     turn_held : bool; timed_deadline : bool }
+
+(** val required_material : minute_due -> action -> material option **)
+
+let required_material minute0 = function
+| A_continue -> None
+| A_stop -> None
+| A_silence -> None
+| A_ambience -> None
+| A_opening -> None
+| A_timed ->
+  (match minute0 with
+   | MD_none -> None
+   | MD_notice -> Some M_id
+   | MD_paid -> Some M_booking)
+| A_queue -> None
+| A_panel -> None
+| A_report -> None
+| A_song -> None
+| A_news -> None
+| A_read -> None
+
+(** val material_mismatch :
+    int -> world -> observation -> action -> material option **)
+
+let material_mismatch served w obs aired =
+  match required_material (due_of served w.w_occurrence) aired with
+  | Some m ->
+    (match m with
+     | M_other -> Some M_other
+     | M_id ->
+       let expected = Some M_id in
+       (match obs.started with
+        | M_other -> expected
+        | M_id -> None
+        | M_interlude -> expected
+        | M_news -> expected
+        | M_booking -> expected)
+     | M_interlude -> Some M_interlude
+     | M_news -> Some M_news
+     | M_booking ->
+       let expected = Some M_booking in
+       (match obs.started with
+        | M_other -> expected
+        | M_id -> expected
+        | M_interlude -> expected
+        | M_news -> expected
+        | M_booking -> None))
+  | None -> None
 
 type reason =
 | Notice_fills
@@ -365,7 +414,7 @@ let aired_length w = function
 | A_timed -> None
 | A_queue -> None
 | A_panel -> None
-| A_report -> None
+| A_report -> w.w_report
 | A_song -> w.w_song
 | A_news -> None
 | A_read -> w.w_part
@@ -394,7 +443,8 @@ let describes minute0 w obs aired candidate row =
        | M_other -> false
        | M_id -> true
        | M_interlude -> false
-       | M_news -> false)
+       | M_news -> false
+       | M_booking -> false)
     | A_queue -> false
     | A_panel -> false
     | A_report -> false
@@ -467,7 +517,8 @@ let describes minute0 w obs aired candidate row =
             | A_song -> fill_or_hold
             | A_news -> fill_or_hold
             | A_read -> fill_or_hold)
-         | M_news -> false)
+         | M_news -> false
+         | M_booking -> false)
       | A_news -> false
       | A_read -> false)
    | Free_timed_minute ->
@@ -621,9 +672,9 @@ let describes minute0 w obs aired candidate row =
       | A_opening -> false
       | A_timed ->
         (match w.w_panel with
-         | PA_none -> w.w_listener
+         | PA_none -> (||) w.w_listener obs.turn_held
          | PA_waiting -> true
-         | PA_answer_ready -> w.w_listener
+         | PA_answer_ready -> (||) w.w_listener obs.turn_held
          | PA_pickup -> true)
       | A_queue -> false
       | A_panel -> false
@@ -633,9 +684,23 @@ let describes minute0 w obs aired candidate row =
       | A_read -> false)
    | Station_audio_for_listener ->
      (&&)
-       ((&&) w.w_listener
-         ((||) notice
-           (match aired with
+       ((||) notice
+         (match aired with
+          | A_continue -> false
+          | A_stop -> false
+          | A_silence -> false
+          | A_ambience -> false
+          | A_opening -> false
+          | A_timed -> false
+          | A_queue -> false
+          | A_panel -> false
+          | A_report -> false
+          | A_song -> true
+          | A_news -> false
+          | A_read -> false))
+       ((||) ((&&) w.w_listener (holds candidate))
+         ((&&) obs.turn_held
+           (match candidate with
             | A_continue -> false
             | A_stop -> false
             | A_silence -> false
@@ -644,11 +709,10 @@ let describes minute0 w obs aired candidate row =
             | A_timed -> false
             | A_queue -> false
             | A_panel -> false
-            | A_report -> false
-            | A_song -> true
+            | A_report -> true
+            | A_song -> false
             | A_news -> false
             | A_read -> false)))
-       (holds candidate)
    | Timed_waits_for_news ->
      (match candidate with
       | A_continue -> false
@@ -672,7 +736,8 @@ let describes minute0 w obs aired candidate row =
                | M_other -> false
                | M_id -> false
                | M_interlude -> false
-               | M_news -> true)
+               | M_news -> true
+               | M_booking -> false)
             | HD_continues -> false)
          | A_panel -> false
          | A_report -> false

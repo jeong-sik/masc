@@ -137,12 +137,20 @@ let dashboard_board_payload
       in
       let karma_map = Board_dispatch.get_all_karma ~reader () in
       let get_karma author = Option.value ~default:0 (List.assoc_opt author karma_map) in
+      let current_vote_for =
+        board_current_vote_lookup ~reader ~voter
+          ~targets:
+            (List.map
+               (fun (post : Board.post) ->
+                  (Board.Reaction_post, Board.Post_id.to_string post.id))
+               paged)
+      in
       let posts_json =
         List.map
           (fun (post : Board.post) ->
              let author = Board.Agent_id.to_string post.author in
              let post_id = Board.Post_id.to_string post.id in
-             let current_vote = board_current_vote_for_post ~reader ~voter ~post_id in
+             let current_vote = current_vote_for (Board.Reaction_post, post_id) in
              board_post_dashboard_json
                ?current_vote
                ~author_karma:(get_karma author)
@@ -420,7 +428,7 @@ let approval_resolve_http_error_to_string = function
   | Unavailable err -> Keeper_approval_queue.resolve_error_to_string err
 ;;
 
-let dashboard_gate_resolve_http_json ?workspace_config ~base_path ~created_by ~(args : Yojson.Safe.t) ()
+let dashboard_gate_resolve_http_json ?workspace_config ~base_path ~reviewer ~(args : Yojson.Safe.t) ()
   : (Yojson.Safe.t, approval_resolve_http_error) result
   =
   let admitted =
@@ -478,14 +486,13 @@ let dashboard_gate_resolve_http_json ?workspace_config ~base_path ~created_by ~(
        let decision_name = approval_resolve_decision_name decision in
        let decision = approval_resolve_decision_to_queue_decision decision in
        (match
-          Keeper_approval_queue.resolve_with_policy
+          Keeper_approval_queue.resolve_as_reviewer
             ~base_path
             ~id
             ~decision
-            ~source:Keeper_approval_queue_rules_types.Human_operator
+            ~reviewer
             ~remember_rule
             ?rule_expires_at
-            ~created_by
             ()
         with
         | Ok result ->
@@ -508,6 +515,8 @@ let dashboard_gate_resolve_http_json ?workspace_config ~base_path ~created_by ~(
                          Keeper_approval.Audit.receipt_to_yojson
                          result.audit_receipts) )
                 ])
+        | Error (Keeper_approval_queue.Human_resolution_required _ as err) ->
+          Error (Bad_request (Keeper_approval_queue.resolve_error_to_string err))
         | Error (Keeper_approval_queue.Delivery_failed _ as err) ->
           Error (Unavailable err)
         | Error (Keeper_approval_queue.Persistence_failed _ as err) ->

@@ -936,6 +936,37 @@ let test_a_request_listed_again_after_delivery_ends_the_cycle () =
       check string "for that request" "r3" (text "request_id" issue)
     | _ -> fail "a relisted delivered request must end the cycle with an issue")
 
+(* A refused listing sends no request to a model and is refused again on every
+   cycle. One warning says so, and one line says when it is over. *)
+let test_a_refused_listing_is_logged_once_and_when_it_is_over () =
+  let unknown_key = match exact "r4" with
+    | `Assoc fields -> `Assoc (("not_a_key", `String "private worker input") :: fields)
+    | _ -> fail "an exact request is an object" in
+  with_installation ~listing:[ unknown_key ] (fun clock config worker state _root ->
+    await clock (fun () -> cycles config >= 1);
+    let instance = match snapshot config |> member "instances" |> Yojson.Safe.Util.to_list with
+      | [ live ] -> text "instance_id" live
+      | [] | _ :: _ :: _ -> fail "one live instance was expected" in
+    let lines () =
+      Log.Ring.recent ~limit:Log.Ring.capacity ~module_filter:"LaneAddon" ~order:`Oldest_first ()
+      |> List.filter (fun (entry : Log.Ring.entry) ->
+        member "event" entry.details = `String "host_requests"
+        && member "instance_id" entry.details = `String instance)
+      |> List.map (fun (entry : Log.Ring.entry) -> entry.level = Log.Warn, entry.message) in
+    let named text = Printf.sprintf "quiz-package instance %s: %s" instance text in
+    let refused = true, named "its requests to MASC are not all handled: listing_refused" in
+    check string "the instance shows it" "listing_refused" (text "kind" (member "issue" (host_requests config)));
+    check (list (pair bool string)) "one warning, without the worker's input" [ refused ] (lines ());
+    publish_lane_change ();
+    await clock (fun () -> cycles config >= 2);
+    check (list (pair bool string)) "the next refused cycle adds no line" [ refused ] (lines ());
+    check int "no request reached a model" 0 !(state.resolutions);
+    worker.listing := [];
+    publish_lane_change ();
+    await clock (fun () -> member "issue" (host_requests config) = `Null);
+    check (list (pair bool string)) "a line says when it is over"
+      [ refused; false, named "its requests to MASC are handled again after listing_refused" ] (lines ()))
+
 (* One pass walks every page of the listing. *)
 let paged_manifest = manifest_with_world "host_request_pages=true\n"
 
@@ -1147,7 +1178,7 @@ let test_action_before_repeat_walk ~sampling () =
   let perform arguments =
     events := `Action (text "request_id" arguments) :: !events;
     Ok { Lane_addon_action.status = Package_confirmed; result = `Assoc []
-       ; output = {rows = []; coverage = []} }
+       ; output = Some {rows = []; coverage = []} }
   in
   with_installation ~manifest ~before_listing ~action:(schema, perform)
     ~make_runner ~declaration:side_by_side_declaration ~listing:[exact "a"; exact "b"]
@@ -1640,6 +1671,41 @@ let test_retained_result_recovery_does_not_reopen_its_source () =
       (List.length (List.filter (fun arguments -> text "request_id" arguments="recover-without-source") !(worker.delivered)));
     check bool "recovery uses exactly the first retained result" true
       (result_of "recover-without-source" worker = first))
+
+(* A worker is replaced between the marker of a large result and the request for
+   its bytes, as a server restart does. [answer] is what the replacement gets. *)
+let rest_of_a_retained_result_after_replacement ~manifest answer =
+  with_installation ~manifest ~declaration:board_granted (fun clock config worker _ root ->
+    let directory = Filename.concat root ".masc/config/lane-addons" in
+    let live () = snapshot config |> member "instances" |> Yojson.Safe.Util.to_list
+      |> List.filter (fun item -> text "runtime_presence" item = "live")
+      |> List.map (text "instance_id") in
+    ignore (post ~body:(String.make 12000 'g') "giant");
+    worker.listing := [read "giant-page" "board"];
+    publish_lane_change ();
+    await clock (fun () -> delivered "giant-page" worker);
+    let marker = result_of "giant-page" worker in
+    check string "the page is larger than the frame" "result_exceeds_frame" (text "status" marker);
+    let first = match live () with [id] -> id | [] | _ :: _ :: _ -> fail "one worker" in
+    ignore (Runtime.dispatch ~access:Lane_addon_sources.Operator_configuration ~config
+      ~operation:Runtime.Restart (`Assoc ["instance_id", `String first])
+      |> Result.map_error Runtime.error_to_string |> unwrap);
+    await clock (fun () ->
+      ignore (Runtime.reconcile_configuration ~config ~directory |> unwrap);
+      match live () with [id] -> id <> first && cycles config >= 1 | [] | _ :: _ :: _ -> false);
+    worker.listing := [Lane_addon_host_request.to_json
+      (Read_result {request_id="rest"; original_request_id="giant-page"; source_id=Some "board";
+        sha256=text "retained_sha256" marker; offset=0})];
+    publish_lane_change ();
+    await clock (fun () -> delivered "rest" worker);
+    check string "the replacement's answer" answer (text "status" (result_of "rest" worker)))
+
+let test_a_replacement_worker_reads_the_rest_of_a_retained_result () =
+  rest_of_a_retained_result_after_replacement "result_chunk"
+    ~manifest:(manifest ^ "\n[world.state]\nmode=\"persistent\"\n")
+
+let test_a_worker_that_starts_empty_does_not_inherit_a_retained_result () =
+  rest_of_a_retained_result_after_replacement "not_allowed" ~manifest
 
 let test_a_repository_is_read_by_first_parent_commits () =
   with_installation ~declaration:repository_granted (fun clock _config worker _ root ->
@@ -2351,16 +2417,12 @@ let test_private_state_cannot_become_shared () =
 let test_storage_with_keeper_sources () =
   with_installation (fun _ config _ _ root ->
     let directory = Filename.concat root ".masc/config/lane-addons" in
-    List.iter (fun (run_id, keeper) ->
-      Fusion_run_registry.register_running (Fusion_run_registry.global ()) ~run_id ~keeper
-        ~preset:"default" ~roster:Fusion_types.preset_roster ~topology:Fusion_types.Simple ~started_at:1.)
-      ["storage-a", "editor"; "storage-b", "listener"];
     let access = Lane_addon_sources.Keeper "editor" in
     let bytes = {|id="private-transfer"
 run_id="editor-world"
 manifest_path="../../package.toml"
 [binding]
-sources=[{kind="fusion_run",source_id="a",run_id="storage-a"}]
+sources=[]
 |} in
     let save mode extra = Runtime.save_declaration ~access ~config
       (`Assoc (["mode",`String mode; "file_name",`String "private.toml"; "source_text",`String bytes] @ extra))
@@ -2375,14 +2437,45 @@ sources=[{kind="fusion_run",source_id="a",run_id="storage-a"}]
       | Error {Lane_addon_declaration.current=None;_} -> true
       | Ok _ | Error {current=Some _;_} -> false in
     check bool "a matching old source revision cannot authorize a different manifest" true (denied (read ()));
-    check bool "old repair authority supplies no declaration text" true
+    check bool "a save at that revision supplies no declaration text" true
       (denied (save "save" ["expected_source_revision",member "source_revision" before]));
+    (* Each of these is private to the Keeper whose identity its webhook
+       carries. Both are off, so neither needs a signing key. *)
+    write (Filename.concat root ".masc/inbox.toml") {|id="inbox"
+revision="1"
+title="Inbox"
+image="fixture/image"
+command=["fixture"]
+contributions=["observe"]
+[resources]
+cpus=0.5
+memory_bytes=67108864
+pids=16
+max_reply_bytes=4096
+[world.outputs.received]
+all_lanes=true
+|};
+    List.iter (fun keeper ->
+      write (Filename.concat directory (keeper ^ ".toml")) (Printf.sprintf {|id=%S
+enabled=false
+run_id="editor-world"
+manifest_path="../../inbox.toml"
+[binding]
+sources=[]
+[[webhooks]]
+id="receive"
+direction="inbound"
+protocol="masc_v1"
+identity={kind="keeper",keeper=%S}
+output_id="received"
+secret_name="signing"
+|} keeper keeper)) ["editor"; "listener"];
     write (Filename.concat directory "private.toml") {|id="private-transfer"
 operator_authority=true
 run_id="editor-world"
 manifest_path="../../package.toml"
 [binding]
-sources=[{kind="fusion_run",source_id="a",run_id="storage-a"},{kind="fusion_run",source_id="b",run_id="storage-b"}]
+sources=[{kind="lane_output",source_id="a",installation_id="editor",selection="latest_completed"},{kind="lane_output",source_id="b",installation_id="listener",selection="latest_completed"}]
 |};
     let report = Runtime.reconcile_configuration ~config ~directory |> unwrap in
     check bool "combining Keeper inputs does not hide their owners" true
@@ -2618,6 +2711,8 @@ let () =
             test_export_reading_retains_typed_provider_wait_without_dispatch
         ; test_case "a request listed again after delivery ends the cycle" `Quick
             test_a_request_listed_again_after_delivery_ends_the_cycle
+        ; test_case "a refused listing is logged once and when it is over" `Quick
+            test_a_refused_listing_is_logged_once_and_when_it_is_over
         ; test_case "a paged listing is read to an empty page" `Quick
             test_a_paged_listing_is_read_to_an_empty_page
         ; test_case "a one-answer worker is asked without a cursor" `Quick
@@ -2695,7 +2790,11 @@ let () =
         ; test_case "retention failure advertises no oversized result" `Quick
             test_retention_failure_never_advertises_an_oversized_result
         ; test_case "retained recovery does not reopen its unavailable source" `Quick
-            test_retained_result_recovery_does_not_reopen_its_source ] )
+            test_retained_result_recovery_does_not_reopen_its_source
+        ; test_case "a replacement worker reads the rest of a retained result" `Quick
+            test_a_replacement_worker_reads_the_rest_of_a_retained_result
+        ; test_case "a worker that starts empty inherits no retained result" `Quick
+            test_a_worker_that_starts_empty_does_not_inherit_a_retained_result ] )
     ; ( "wiki reads"
       , [ test_case "a wiki grant has no other key" `Quick test_a_wiki_grant_has_no_other_key
         ; test_case "a granted wiki is read by each page's latest log line" `Quick

@@ -5,6 +5,7 @@ from collections.abc import Iterator
 from typing import TYPE_CHECKING
 
 from models import LIVE_QUEUE, ChannelConfig, PanelQueue, ReportUse, StationConfig
+from reserve_music import PanelProbe
 from station_breaks import StationClip
 
 if TYPE_CHECKING:
@@ -12,7 +13,8 @@ if TYPE_CHECKING:
 
 
 def offers(air: AirEngine, ch: ChannelConfig, st: StationConfig, now: float, key: str,
-           question: dict | None, remaining: float, *, timed_only: bool = False, reading: bool = False,
+           question: dict | None, remaining: float, *, slot_end: int,
+           timed_only: bool = False, reading: bool = False,
            view: PanelQueue = LIVE_QUEUE) -> Iterator[StationClip]:
     """Stop at the first usable option. A failed reserve take may fall through to a notice."""
     reel = air.breaks
@@ -22,21 +24,23 @@ def offers(air: AirEngine, ch: ChannelConfig, st: StationConfig, now: float, key
     if view.observe:
         if question is None:
             return
-        probe = air.reserve.probe_panel(question, remaining, view)
+        probe = PanelProbe(question, remaining, view)
+    room = air._booking_room(ch, now, slot_end, queued=question is not None,
+                             skipped=view.skipped, panel_lead=remaining)
     if (question and not reading and not reel.suspended
             and not air.listener_has_priority(ch, now, for_fill=True, view=view)):
-        if booked := air.reserve.panel_booking(air, ch, now, remaining, probe=probe):
+        if booked := air.reserve.panel_booking(air, ch, now, room, probe=probe):
             yield booked
             return
         if not timed_only and air._late_panel_report(ch, key, now, preparing=question):
-            report = air._report(ch, now, remaining, use=ReportUse.OBSERVE if view.observe else ReportUse.PLAYOUT)
-            if report and report.duration <= remaining:
+            report = air._report(ch, now, room.material, use=ReportUse.OBSERVE if view.observe else ReportUse.PLAYOUT)
+            if report:
                 yield report
                 return
     if timed_only:
         return
 
-    recent = air._recent_notices(ch, st, now, observe=view.observe)
+    recent = air._recent_notices(ch, st, now, observe=view.observe, room=room)
 
     def notice() -> StationClip | None:
         whole = reel.notices(ch.id, now, st.tz(), remaining=remaining, recent=recent, observe=view.observe)
@@ -57,5 +61,5 @@ def can_cover(air: AirEngine, ch: ChannelConfig, st: StationConfig, now: float, 
     """Observe the same offers without drawing, repairing, reserving or starting a clip."""
     if not view.observe:
         raise ValueError("A panel forecast requires an observed queue")
-    return (next(offers(air, ch, st, now, key, question, remaining, view=view), None) is not None
+    return (next(offers(air, ch, st, now, key, question, remaining, slot_end=end, view=view), None) is not None
             or bool(air.music.library and air._signal_plan(ch, st, now, end, key, remaining)))

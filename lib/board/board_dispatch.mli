@@ -87,11 +87,10 @@ type addressed_board_signal = {
 (** Signal payload paired with the audience fixed before the originating Board
     mutation. The hook must consume this authority, not parse mutable text. *)
 
-(** What an edit, a thread change, a pin, a close, a reopen or a delete did to
-    one post. [Post_changed] carries it. *)
+(** What an edit, a pin, a close, a reopen or a delete did to one post.
+    [Post_changed] carries it. *)
 type post_change =
   | Post_edited
-  | Post_thread_set
   | Post_pinned
   | Post_unpinned
   | Post_closed
@@ -151,13 +150,13 @@ val set_board_signal_hook : (addressed_board_signal -> unit) -> unit
 
 val set_board_sse_hook : (board_sse_event -> unit) -> unit
 (** Replace the in-process SSE hook invoked from every mutating
-    operation. {!update_post}, {!set_thread_id}, {!set_pinned},
-    {!set_closed}, {!reopen} and {!delete_post} raise [Post_changed] once the
-    store took the write, including an applied deletion whose snapshot
-    persistence remains pending. A write the store refuses or a deletion whose
-    decision has not established model removal raises nothing. An exception
-    from the hook does not change the operation's result or stop its Keeper
-    signal; it is logged as an error. *)
+    operation. {!update_post}, {!set_pinned}, {!set_closed}, {!reopen} and
+    {!delete_post} raise [Post_changed] once the store took the write,
+    including an applied deletion whose files are not all rewritten yet. A
+    write the store refuses or a deletion whose decision has not established
+    model removal raises nothing. An exception from the hook does not change
+    the operation's result or stop its Keeper signal; it is logged as an
+    error. *)
 
 val emit_board_sse_event : visibility:Board.visibility option -> board_sse_event -> unit
 (** Publish a public event, or a payload-free [Board_changed] invalidation for
@@ -266,22 +265,6 @@ val create_post_with_unresolved :
     caller timeout and fatal exceptions; the installed signal/SSE hooks retain
     their existing exception isolation. *)
 
-val create_post_once_by_fusion_run_id :
-  fusion_run_id:string ->
-  author:string ->
-  content:string ->
-  post_kind:Board.post_kind ->
-  ?meta_json:Yojson.Safe.t ->
-  visibility:Board.visibility ->
-  ttl_hours:int ->
-  origin:Board.post_origin ->
-  unit ->
-  (Board.create_post_once_result, Board.Post_publication_failure.t) Result.t
-(** Emit post-created hooks only for the first committed creation. Exact replays
-    return the existing typed-origin post without a duplicate Board signal;
-    conflicting replays carry [Already_exists] in the publication failure.
-    Uncaught notification failures retain the committed first-creation receipt. *)
-
 (** Owner-gated in-place edit of an existing post's title/body.  Returns
     [Unauthorized] when [editor] does not own the post, [Post_not_found] for a
     missing id, and [Validation_error] for empty/oversized content or invalid
@@ -333,10 +316,6 @@ val get_comment : reader:Board_access.reader -> comment_id:string -> (Board.comm
     answer [Comment_not_found]. While the comments or the posts were not all
     read, every id answers [Io_error]. *)
 
-val find_post_by_run_id : reader:Board_access.reader -> run_id:string -> Board.post option
-(** Exact O(1) lookup through the Board typed-origin [fusion_run_id] index.
-    Returns [None] on a miss; does not scan post text or [meta_json]. *)
-
 val list_posts : reader:Board_access.reader ->
   ?visibility_filter:Board.visibility option ->
   ?hearth:string ->
@@ -384,11 +363,6 @@ val current_post_cursor : unit -> float * string option
 val delete_post :
   authorization:Board.deletion_authorization ->
   post_id:string -> (Board.deletion_outcome, Board.board_error) Result.t
-
-val set_thread_id :
-  post_id:string ->
-  thread_id:string ->
-  (unit, Board.board_error) Result.t
 
 val set_pinned :
   post_id:string ->
@@ -476,10 +450,6 @@ val get_post_and_comments : reader:Board_access.reader ->
   post_id:string ->
   (Board.post * Board.comment list, Board.board_error) Result.t
 
-val comment_intake : Board.post -> Board.comment_intake
-(** {!Board.comment_intake} on the live store, for a post the caller already
-    read through a path that applied its reader. *)
-
 val list_comments : reader:Board_access.reader -> ?limit:int -> unit -> Board.comment list
 
 (** {1 Votes} *)
@@ -499,6 +469,13 @@ val current_vote_for_comment : reader:Board_access.reader ->
   voter:string ->
   comment_id:string ->
   (Board.vote_direction option, Board.board_error) Result.t
+
+val current_votes : reader:Board_access.reader ->
+  voter:string ->
+  targets:(Board.reaction_target_type * string) list ->
+  (Board.vote_direction option, Board.board_error) Result.t list
+(** One answer for each target, in the order given, from one reading of the
+    Board. *)
 
 val vote_comment :
   reader:Board_access.reader -> voter:string ->
@@ -578,18 +555,6 @@ val list_hearths
     [list_posts]: it runs under the Board lock and must neither call the Board
     nor raise. *)
 
-type author_profile_totals =
-  { post_count : int
-  ; post_score : int
-  ; comment_count : int
-  ; comment_score : int
-  }
-
-val author_profile_totals : reader:Board_access.reader -> author:string -> author_profile_totals
-(** Aggregate current stored posts and comments for the exact normalized
-    author in one snapshot. Only include posts visible to the reader and
-    comments whose parent post is visible. *)
-
 val stats : reader:Board_access.reader -> unit -> Yojson.Safe.t
 (** Board snapshot ([post_count] / [comment_count] / per-author /
     per-hearth aggregates) projected to JSON. *)
@@ -597,31 +562,8 @@ val stats : reader:Board_access.reader -> unit -> Yojson.Safe.t
 (** {1 Persistence} *)
 
 val flush : unit -> unit
-(** Force-flush dirty posts/comments to disk. *)
-
-(** {1 AI curation} *)
-
-val submit_curation_snapshot :
-  submitted_by:string ->
-  ?summary:string ->
-  ordering:string list ->
-  highlights:string list ->
-  ?tag_suggestions:Board_curation.curation_tag_suggestion list ->
-  ?answer_matches:Board_curation.curation_answer_match list ->
-  rationale:string ->
-  ?provenance:Yojson.Safe.t ->
-  unit ->
-  Board_curation.curation_snapshot
-(** Create a fresh {!Board_curation.curation_snapshot} and make it the
-    current latest snapshot.  Returns the snapshot (including its
-    generated ID and timestamp) so callers can log or forward it. *)
-
-type curation_read_error = Curation_operator_required
-
-val latest_curation_snapshot : reader:Board_access.reader ->
-  unit -> (Board_curation.curation_snapshot option, curation_read_error) result
-(** An operator can read the latest snapshot, with [Ok None] indicating that
-    this process has no snapshot. Refuse other readers without inspecting it. *)
+(** Rewrite now the files that hold a row that has to go. A new post, comment
+    or vote is in its file already. *)
 
 (** {1 SubBoard operations} *)
 
@@ -669,8 +611,6 @@ val get_comment_parent_for_evidence_unchecked :
   comment_id:string -> (Board.post, Board.board_error) Result.t
 (** Internal projection lookup. Resolves the actual comment parent and applies
     the primary posts-source gate before returning it. *)
-
-val find_post_by_run_id_unchecked : run_id:string -> Board.post option
 
 val list_posts_unchecked :
   ?visibility_filter:Board.visibility option ->

@@ -474,13 +474,13 @@ type model_spec =
   ; preserve_thinking : bool option
   ; streaming : bool
   ; temperature : float option
-    (** [temperature] — per-model sampling temperature for keeper turns. [None]
-        keeps the caller fallback ([turn] temperature, then the AGENT_CORE
-        [agent_default] profile). [Some t] overrides it for every turn on this
-        model. A model whose endpoint fixes the value declares that on its
-        AGENT_CORE catalog row ([ignored_sampling_parameters]) instead. Resolved via
-        {!Runtime.temperature_of_runtime_id} → {!Runtime_inference.resolve_temperature},
-        symmetric to the [max-output-tokens]/[max_tokens] path. *)
+    (** [temperature] — the sampling temperature the file states for this model.
+        [None] leaves a keeper turn to what the catalog row of the model
+        recommends, then to the caller's own ([turn] temperature). A model whose
+        endpoint fixes the value declares that on its row
+        ([ignored_sampling_parameters]) instead. Resolved via
+        {!Runtime_instance.temperature_of_runtime} →
+        {!Runtime_inference.resolve_temperature}. *)
   ; top_p : float option
     (** [top_p] — per-model nucleus sampling probability forwarded through the
         materialized AGENT_CORE [Provider_config]. [None] leaves the caller/AGENT_CORE profile
@@ -558,29 +558,24 @@ let thinking_request (model : model_spec) =
   | As_supported -> model.thinking_support
 ;;
 
+let stated_thinking (model : model_spec) =
+  match model.thinking_control with
+  | Switched on -> Some on
+  | Uncontrolled | As_supported -> None
+;;
+
 (** {1 Layer 3: Binding — provider × model} *)
 
 type cache_retention =
+  Llm_provider.Capability_vocab.cache_retention =
   | Five_minutes
   | One_hour
   | In_memory
   | Twenty_four_hours
 [@@deriving show, eq, enumerate]
 
-let cache_retention_to_string = function
-  | Five_minutes -> "5m"
-  | One_hour -> "1h"
-  | In_memory -> "in_memory"
-  | Twenty_four_hours -> "24h"
-;;
-
-let cache_retention_of_string = function
-  | "5m" -> Some Five_minutes
-  | "1h" -> Some One_hour
-  | "in_memory" -> Some In_memory
-  | "24h" -> Some Twenty_four_hours
-  | _ -> None
-;;
+let cache_retention_to_string = Llm_provider.Capability_vocab.cache_retention_to_string
+let cache_retention_of_string = Llm_provider.Capability_vocab.cache_retention_of_string
 
 type binding =
   { provider_id : string
@@ -870,10 +865,15 @@ type step_place =
   | Seat of media_seat
 [@@deriving show, eq]
 
+type job_steps =
+  | Own of answered_step list
+  | Follows_default of order
+[@@deriving show, eq]
+
 type exact_output_lane_decl =
   { owner : exact_lane_owner
   ; enabled : bool
-  ; steps : answered_step list
+  ; steps : job_steps
   ; slot_ids : string list
   ; max_output_tokens : int option
   ; thinking : bool option
@@ -882,6 +882,16 @@ type exact_output_lane_decl =
   }
 [@@deriving show, eq]
 
+let unstated_job lane =
+  { owner = Builtin lane
+  ; enabled = true
+  ; steps = Own []
+  ; slot_ids = []
+  ; max_output_tokens = None
+  ; thinking = None
+  }
+;;
+
 type named_models =
   | Steps of answered_step list
   | Runtime_ids of string list
@@ -889,9 +899,15 @@ type named_models =
 
 let models_of_job (job : exact_output_lane_decl) =
   match job.steps, job.slot_ids with
-  | (_ :: _ as steps), _ -> Steps steps
-  | [], (_ :: _ as ids) -> Runtime_ids ids
-  | [], [] -> No_model
+  | (Own (_ :: _ as steps) | Follows_default { steps; _ }), _ -> Steps steps
+  | Own [], (_ :: _ as ids) -> Runtime_ids ids
+  | Own [], [] -> No_model
+;;
+
+let follows_default (job : exact_output_lane_decl) =
+  match job.steps with
+  | Follows_default (_ : order) -> true
+  | Own (_ : answered_step list) -> false
 ;;
 
 (** {1 Top-level config}
@@ -967,18 +983,18 @@ let empty_media_overrides =
   }
 ;;
 
+let runtime_of_seat (media : media_overrides) = function
+  | Reads_images -> media.vision_reader
+  | Makes_images -> media.image_generator
+;;
+
 let models_of_seat (media : media_overrides) seat =
   let step =
     List.find_map
       (fun (known, step) -> if equal_media_seat known seat then Some step else None)
       media.steps
   in
-  let runtime_id =
-    match seat with
-    | Reads_images -> media.vision_reader
-    | Makes_images -> media.image_generator
-  in
-  match step, runtime_id with
+  match step, runtime_of_seat media seat with
   | Some step, (Some _ | None) -> Steps [ step ]
   | None, Some id -> Runtime_ids [ id ]
   | None, None -> No_model
@@ -1052,12 +1068,28 @@ type config =
 
 (** {1 Lookups} *)
 
+let same_question (left : order_step) (right : order_step) =
+  equal_order_step { left with accounts = None } { right with accounts = None }
+;;
+
 let steps_by_place (cfg : config) =
   List.map (fun (order : order) -> Order order.id, order.steps) cfg.orders.declared
-  @ List.map
-      (fun (job : exact_output_lane_decl) -> Job job.owner, job.steps)
+  @ List.filter_map
+      (fun (job : exact_output_lane_decl) ->
+         match job.steps with
+         | Own steps -> Some (Job job.owner, steps)
+         | Follows_default (_ : order) -> None)
       cfg.exact_output_lane_decls
   @ List.map (fun (seat, step) -> Seat seat, [ step ]) cfg.media.steps
+;;
+
+let is_job_turned_off jobs = function
+  | Job owner ->
+    List.exists
+      (fun (job : exact_output_lane_decl) ->
+         (not job.enabled) && equal_exact_lane_owner job.owner owner)
+      jobs
+  | Order _ | Seat _ -> false
 ;;
 
 let provider_of_id (cfg : config) (id : string) : provider option =
@@ -1088,4 +1120,18 @@ let exec_ssh_endpoint_note (cfg : config) (name : string) : string option =
     writer and account verification clients. *)
 let binding_key (b : binding) : string =
   Runtime_binding_key.make ~provider_id:b.provider_id ~model_id:b.model_id
+;;
+
+let alone (config : config) provider binding : config =
+  { config with
+    providers = [ provider ]
+  ; bindings = [ binding ]
+  ; default_runtime_id = Some (binding_key binding)
+  ; spare_lane_id = None
+  ; keeper_assignments = []
+  ; media = empty_media_overrides
+  ; orders = no_orders
+  ; lane_decls = []
+  ; exact_output_lane_decls = []
+  }
 ;;

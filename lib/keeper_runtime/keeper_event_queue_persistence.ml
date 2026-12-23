@@ -73,7 +73,6 @@ type accepted_transfer = State.accepted_transfer =
   }
 
 type source_terminal_receipt = State.source_terminal_receipt =
-  | Fusion_terminal of Keeper_event_queue.fusion_completion
   | Hitl_terminal of Keeper_event_queue.hitl_resolution
   | Turn_completed
 
@@ -321,11 +320,10 @@ let remember_snapshot ~stat path state =
    [after_commit] has returned, so a publication that raised is published by
    the next replay.
 
-   The maintenance tick delivers answered Asks, finished compositions and
-   owned job results through [enqueue_stimulus_once_result], and its Ask pass
-   replays every answered Ask whose Keeper is not running, on every tick. A
-   replay that finds its source queued changes nothing, but the strict path
-   could not tell bytes this process confirmed from bytes that followed a
+   The maintenance tick delivers answered Asks and finished compositions
+   through [enqueue_stimulus_once_result], and its Ask pass replays every
+   answered Ask whose Keeper is not running, on every tick. A replay that
+   finds its source queued changes nothing, but the strict path could not tell bytes this process confirmed from bytes that followed a
    failed parent fsync. So it rewrote the snapshot with both fsyncs and
    published the pending queue to the SSE clients and the Librarian once per
    source per tick: 94 sources of twelve stopped Keepers on 2026-10-16, 940
@@ -382,7 +380,7 @@ let durable_identity owner =
   | (Ok None | Error ()), (Ok _ | Error ()) | Ok (Some _), Error () -> None
 ;;
 
-let same_wal_identity recorded current =
+let same_file_identity recorded current =
   match recorded, current with
   | None, None -> true
   | Some recorded, Some current -> same_snapshot_file recorded current
@@ -419,7 +417,7 @@ let durably_confirmed owner state =
      | None -> false
      | Some (snapshot, wal) ->
        same_snapshot_file confirmation.dc_snapshot snapshot
-       && same_wal_identity confirmation.dc_wal wal)
+       && same_file_identity confirmation.dc_wal wal)
 ;;
 
 let save_state_unlocked_with ?(notify = true) ~save_snapshot owner state =
@@ -1024,13 +1022,45 @@ let read_state_read_only_unlocked ~require_existing owner =
   |> Result.map_error state_failure_to_string
 ;;
 
-let validate_existing_state_read_only_classified_result ~base_path ~keeper_name =
+(* The owner lock orders the readers and writers of one process. [masc restart]
+   and the deployment preflight read the queue of a server that still writes
+   it, and that server can replace the snapshot, or extend and retire the WAL,
+   between the reads below. A failure over files that moved meanwhile compares
+   two states and is a verdict on neither, so the files are read again. Each
+   further read needs another write by that server; a failure over files that
+   stayed as they were is returned. So is a descriptor cleanup failure, which
+   a later successful read would drop. *)
+let rec read_existing_settled_unlocked ?after_read ~before_reread owner =
+  let sample () =
+    regular_file_identity (snapshot_path_of_owner owner),
+    regular_file_identity (transition_wal_path_of_owner owner)
+  in
+  let same_file before after =
+    match before, after with
+    | Ok before, Ok after -> same_file_identity before after
+    | Error (), Error () -> true
+    | Ok _, Error () | Error (), Ok _ -> false
+  in
+  let snapshot_before, wal_before = sample () in
+  match read_state_read_only_classified_unlocked ?after_read ~require_existing:true owner with
+  | Ok _ as read -> read
+  | Error (File_rejected { cleanup_failure = Some _; _ }) as failed -> failed
+  | Error (State_missing _ | File_rejected { cleanup_failure = None; _ }) as failed ->
+    let snapshot_after, wal_after = sample () in
+    if same_file snapshot_before snapshot_after && same_file wal_before wal_after
+    then failed
+    else (
+      before_reread ();
+      read_existing_settled_unlocked ?after_read ~before_reread owner)
+;;
+
+let validate_existing_state_with ?after_read ~before_reread ~base_path ~keeper_name () =
   match resolve_owner ~base_path ~keeper_name with
   | Error detail -> Error (Owner_unresolved detail)
   | Ok owner ->
     (try
        Owner_lock.with_durable_lock owner (fun () ->
-         read_state_read_only_classified_unlocked ~require_existing:true owner
+         read_existing_settled_unlocked ?after_read ~before_reread owner
          |> Result.map_error (fun failure -> State_failed failure))
      with
      | Eio.Cancel.Cancelled _ as exn -> raise exn
@@ -1042,6 +1072,10 @@ let validate_existing_state_read_only_classified_result ~base_path ~keeper_name 
                (keeper_name_of_owner owner)
                (snapshot_path_of_owner owner)
                (Printexc.to_string exn))))
+;;
+
+let validate_existing_state_read_only_classified_result ~base_path ~keeper_name =
+  validate_existing_state_with ~before_reread:ignore ~base_path ~keeper_name ()
 ;;
 
 let validate_existing_state_read_only_result ~base_path ~keeper_name =
@@ -1754,6 +1788,14 @@ let enqueue_stimulus_if_absent_result
         next, Enqueued)
 ;;
 
+let enqueue_tool_results ~after_commit ~base_path ~keeper_name results =
+  let open Result.Syntax in
+  let arrived_at = Time_compat.now () in
+  let* owner = resolve_owner ~base_path ~keeper_name in
+  commit_transform_for_owner ~strict_snapshot_durability:true owner ~after_commit (fun state ->
+    State.admit_tool_results ~arrived_at ~admitted_at:(Unix.gettimeofday ()) results state)
+;;
+
 module Admission = Keeper_event_queue_transition_laws.Admission
 
 (* Both group routing and intake consult the same pending entries,
@@ -2021,9 +2063,9 @@ let plan_first_projection ~owner ~history ~current ~next ~result (transfer : acc
     Keeper_verdict_receipt.plan_incoming ~owner ~directory:(keeper_runtime_dir_of_owner owner)
       ~retained_verdict:history.retained_verdict ~current ~next ~inserted transfer
   | Board_signal _ | Board_routing_pending _ | Board_attention _ | Bootstrap
-  | Tool_result_ready _ | Fusion_completed _ | Connector_attention _ | Hitl_resolved _
+  | Tool_result_ready _ | Connector_attention _ | Hitl_resolved _
   | Ask_answered _ | Task_cancelled _ | Workspace_message _ | Delegate_completed _
-  | Composition_completed _ | Owned_job_completed _ | Check_run_finished _ | Fork_completed _ -> Ok (fun () -> Ok ())
+  | Composition_completed _ | Check_run_finished _ | Fork_completed _ -> Ok (fun () -> Ok ())
 ;;
 
 let check_fresh_transfer_result ~history ~base_path ~keeper_name ~transfer =
@@ -2674,6 +2716,11 @@ module For_testing = struct
       ~rename:Fs_compat.rename_noreplace ~before_clear:ignore
       ~base_path ~keeper_name ~rejected_path_of
     |> Result.map (fun _ -> ())
+  ;;
+
+  let validate_existing_state_with_interleave ~after_read ~before_reread ~base_path ~keeper_name =
+    validate_existing_state_with ~after_read ~before_reread ~base_path ~keeper_name ()
+    |> Result.map_error read_only_failure_to_string
   ;;
 
   let enqueue_verdict_with_confirmation ~confirm_snapshot ~base_path ~keeper_name stimulus =

@@ -70,14 +70,17 @@ let measure_gate_history_message (message : Agent_core.Types.message) =
 (* Returns the newest messages that fit the budget, plus how many were left
    out. The count is carried into the bundle: a judge that cannot tell it was
    handed a partial view weighs partial evidence as if it were complete, and
-   the prompt already asks it to name absent context in its rationale.
+   the prompt already asks it to name absent context in its rationale. A turn
+   may hold only the end of the stored history, so the [first_message] stored
+   messages before the list are left out too.
 
    The walk starts at the newest message and encodes one message at a time
    until the first that does not fit, so the work is the window's size, not
    the history's. Before this the whole history was encoded first and then
    cut: tens of thousands of messages per gate decision on a live keeper,
    all on the main domain (RFC main-domain-scheduler-latency section 8.7). *)
-let gate_history_slice_measured ~measure (messages : Agent_core.Types.message list) =
+let gate_history_slice_measured ~first_message ~measure
+      (messages : Agent_core.Types.message list) =
   let rec newest_within budget kept = function
     | [] -> kept
     | message :: older ->
@@ -96,11 +99,11 @@ let gate_history_slice_measured ~measure (messages : Agent_core.Types.message li
          |> List.for_all (fun id -> List.mem id visible_calls))
       kept
   in
-  List.map snd kept, List.length messages - List.length kept
+  List.map snd kept, first_message + List.length messages - List.length kept
 ;;
 
-let gate_history_slice messages =
-  gate_history_slice_measured ~measure:measure_gate_history_message messages
+let gate_history_slice ~first_message messages =
+  gate_history_slice_measured ~first_message ~measure:measure_gate_history_message messages
 ;;
 
 let gate_causal_initial
@@ -214,6 +217,7 @@ let deferred_names_absent_from ~declared_names ~actual_names =
 ;;
 
 let prepare_agent_setup
+      ~outside_text
       ?preview
       ?observation_token
       ?(answer_source_ids = [])
@@ -308,7 +312,9 @@ let prepare_agent_setup
       on_tool_result_ready
   in
   let ctx_snapshot = ctx_work in
-  let gate_history, gate_history_omitted = gate_history_slice history_messages in
+  let gate_history, gate_history_omitted =
+    gate_history_slice ~first_message:ctx_work.first_message history_messages
+  in
   let skill_turn_ref = Ids.Turn_ref.make
     ~trace_id:(Keeper_id.Trace_id.to_string meta.runtime.trace_id)
     ~absolute_turn:keeper_turn_id in
@@ -360,13 +366,12 @@ let prepare_agent_setup
             (Skill_catalog_snapshot.identity_to_yojson diagnostic.identity))
          (Keeper_skill_catalog.error_to_string diagnostic.error))
     preparation.diagnostics;
-  let masc_enabled = Keeper_meta_contract.effective_masc_tools_enabled meta in
+  let masc_tools = Keeper_meta_contract.masc_tools meta in
   let capability_surface =
     Keeper_capability_surface.create_with_descriptors_policy
-      ~masc_enabled
+      ~masc_tools
       ~tool_descriptors
       ~tool_deny:profile_defaults.Keeper_types_profile.tool_deny
-      ~sandbox_profile:meta.sandbox_profile
       ~skill_names
       ~global_skill_catalog:preparation.catalog
       ~skill_inventory:preparation.inventory
@@ -440,7 +445,7 @@ let prepare_agent_setup
      Atlassian before it could start would fail whenever Atlassian was slow,
      for a question whose answer changes about never. *)
   let identity_offering =
-    if masc_enabled
+    if Keeper_masc_tools.is_full masc_tools
     then
       Keeper_identity_tools.for_turn
         ~base_path:config.Workspace.base_path
@@ -495,6 +500,7 @@ let prepare_agent_setup
     ; cleanup = keeper_tools_cleanup
     ; terminal_effect_state
     ; gate_replay_inputs
+    ; gate_outside_text
     ; turn_sandbox_factory
     }
     =
@@ -897,7 +903,7 @@ let prepare_agent_setup
     ; result_bounds
     }
   in
-  Keeper_run_tools_hooks.assemble_hooks
+  let* setup = Keeper_run_tools_hooks.assemble_hooks
     ?preview
     ?observation_token
     ?dynamic_context_for_tools
@@ -910,3 +916,13 @@ let prepare_agent_setup
     ~trajectory_acc
     ~skill_projection_diagnostics:preparation.diagnostics
     ?runtime_manifest_context ?runtime_manifest_append ()
+  in
+  (* Official clients invoke the host with no chat approval callback.
+     A chat gate on Agent Core runs first and settles its own question.
+     Only a call that has not been held can reach this durable path. *)
+  let pre_tool_use = Keeper_outside_text.before_call outside_text
+    ~identity_tool_index:setup.Keeper_run_tools_hooks.identity_tool_index
+    ~on_review:gate_outside_text in
+  let outer = { Agent_core.Hooks.empty with pre_tool_use = Some pre_tool_use } in
+  let hooks = Agent_core.Hooks.compose ~outer ~inner:setup.hooks in
+  Ok { setup with hooks }

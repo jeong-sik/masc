@@ -57,8 +57,8 @@ let binding_value_keys =
   Number.
     [ "disable-parallel-tool-use"
     ; "cache-retention"
-    ; "provider-only"
-    ; "provider-ignore"
+    ; Runtime_toml_bindings.provider_only_key
+    ; Runtime_toml_bindings.provider_ignore_key
     ; name Max_tokens
     ; "keep-alive"
     ; name Num_ctx
@@ -82,22 +82,45 @@ let client_value_keys =
     ]
 ;;
 
-let request_value_refusals ~path (service : Runtime_service.t) fields =
-  match service with
-  | Http _ -> []
-  | Claude_code | Codex | Acp _ ->
-    List.concat_map
-      (fun (key, _) ->
-         if List.mem key request_keys && not (List.mem key client_value_keys)
-         then
-           error
-             (dotted [ path; key ])
-             (Printf.sprintf
-                "%s writes its own requests and takes no %s; leave it out of the step"
-                (Runtime_service.name service)
-                key)
-         else [])
-      fields
+(* The request of an internal job is written for its one question. Of the values
+   of a step it carries which hosts behind a router may see the prompt. *)
+let job_value_keys = Runtime_toml_bindings.[ provider_only_key; provider_ignore_key ]
+
+(* A completion review goes out like a turn of a Keeper. *)
+let values_sent (place : Schema.step_place) (service : Runtime_service.t) =
+  match place, service with
+  | (Order _ | Seat _ | Job (Builtin Verifier)), Http _ -> request_keys
+  | (Order _ | Seat _), (Claude_code | Codex | Acp _) -> client_value_keys
+  | ( Job
+        ( Builtin
+            ( Librarian | Hitl_auto_judge | Board_attention | Candle_appraiser | Librarian_memory
+            | Workspace_memory_curator )
+        | Addon _ )
+    , Http _ ) -> job_value_keys
+  | Job (Builtin _ | Addon _), (Claude_code | Codex | Acp _) -> []
+;;
+
+let request_value_refusals ~path (place : Schema.step_place) service fields =
+  let sent = values_sent place service in
+  let why key =
+    match place with
+    | Order _ | Seat _ ->
+      Printf.sprintf
+        "%s writes its own requests and takes no %s; leave it out of the step"
+        (Runtime_service.name service)
+        key
+    | Job _ ->
+      Printf.sprintf
+        "the request of an internal job is written for its one question and carries no %s; leave it \
+         out of the step"
+        key
+  in
+  List.concat_map
+    (fun (key, _) ->
+       if List.mem key request_keys && not (List.mem key sent)
+       then error (dotted [ path; key ]) (why key)
+       else [])
+    fields
 ;;
 
 let request_value ~path : Otoml.t -> (Schema.request_value, parse_error list) result = function
@@ -143,7 +166,43 @@ let reasoning_contradiction ~effort ~thinking =
   | None, (Some _ | None) -> false
 ;;
 
-let parse_step ~providers ~path value =
+(* What a step may not say of thinking, whatever its model is. *)
+let thinking_refusals ~path (service : Runtime_service.t) ~effort ~thinking =
+  let refuse = error (dotted [ path; thinking_key ]) in
+  match service, thinking with
+  | (Claude_code | Codex | Acp _), Some (_ : bool) ->
+    refuse
+      (Printf.sprintf
+         "%s takes no thinking switch; state its effort instead"
+         (Runtime_service.name service))
+  | (Claude_code | Codex | Acp _), None | Http _, (Some _ | None) ->
+    if reasoning_contradiction ~effort ~thinking
+    then refuse "one of effort and thinking turns reasoning on and the other turns it off; keep one"
+    else []
+;;
+
+(* The values of a step, by the record that carries each to a request. *)
+let carried_values ~path (service : Runtime_service.t) model fields =
+  let valued keys = Otoml.TomlTable (List.filter (fun (key, _) -> List.mem key keys) fields) in
+  let* model_values =
+    Result.bind
+      (Runtime_toml_models.parse_model_row ~path model (valued model_value_keys))
+      (single_row ~path)
+  in
+  let* binding_values =
+    Result.bind
+      (Runtime_toml_bindings.parse_binding_row
+         ~path
+         ~table_key:None
+         (Runtime_service.name service)
+         model
+         (valued binding_value_keys))
+      (single_row ~path)
+  in
+  Ok (model_values, binding_values)
+;;
+
+let parse_step ~providers ~path place value =
   let* fields = table_fields ~path ~what:"a step" value in
   let* () = only_keys ~path (step_keys @ request_keys) fields in
   let text key message = required_non_empty_string value ~path ~key ~message in
@@ -158,27 +217,8 @@ let parse_step ~providers ~path value =
       Result.map Option.some (Runtime_toml_bindings.parse_effort_string ~path ~key:effort_key raw)
   in
   let* thinking = typed_find "a boolean" path value thinking_key Otoml.get_boolean in
-  let* () =
-    match service, thinking with
-    | (Claude_code | Codex | Acp _), Some _ ->
-      Error
-        (error
-           (dotted [ path; thinking_key ])
-           (Printf.sprintf
-              "%s takes no thinking switch; state its effort instead"
-              (Runtime_service.name service)))
-    | (Claude_code | Codex | Acp _), None | Http _, (Some _ | None) -> Ok ()
-  in
-  let* () = no_errors (request_value_refusals ~path service fields) in
-  let* () =
-    if reasoning_contradiction ~effort ~thinking
-    then
-      Error
-        (error
-           (dotted [ path; thinking_key ])
-           "one of effort and thinking turns reasoning on and the other turns it off; keep one")
-    else Ok ()
-  in
+  let* () = no_errors (thinking_refusals ~path service ~effort ~thinking) in
+  let* () = no_errors (request_value_refusals ~path place service fields) in
   let* accounts = Services.account_names ~path ~providers ~service value in
   let* () =
     match accounts with
@@ -190,7 +230,6 @@ let parse_step ~providers ~path value =
             of the service")
     | Some (_ :: _) | None -> Ok ()
   in
-  let valued keys = List.filter (fun (key, _) -> List.mem key keys) fields in
   let* request =
     partition_results
       (List.map
@@ -198,23 +237,9 @@ let parse_step ~providers ~path value =
             Result.map
               (fun value -> key, as_taken ~key value)
               (request_value ~path:(dotted [ path; key ]) value))
-         (valued request_keys))
+         (List.filter (fun (key, _) -> List.mem key request_keys) fields))
   in
-  let* model_values =
-    Result.bind
-      (Runtime_toml_models.parse_model_row ~path model (Otoml.TomlTable (valued model_value_keys)))
-      (single_row ~path)
-  in
-  let* binding_values =
-    Result.bind
-      (Runtime_toml_bindings.parse_binding_row
-         ~path
-         ~table_key:None
-         (Runtime_service.name service)
-         model
-         (Otoml.TomlTable (valued binding_value_keys)))
-      (single_row ~path)
-  in
+  let* model_values, binding_values = carried_values ~path service model fields in
   Ok
     { path
     ; step =
@@ -259,7 +284,9 @@ let parse_steps ~providers place table =
   | None | Some [] -> Error (error (dotted [ path; steps_key ]) "list the steps, one at least")
   | Some (_ :: _ as steps) ->
     partition_results
-      (List.mapi (fun index step -> parse_step ~providers ~path:(step_path place index) step) steps)
+      (List.mapi
+         (fun index step -> parse_step ~providers ~path:(step_path place index) place step)
+         steps)
 ;;
 
 (* --- Orders --- *)
@@ -310,7 +337,7 @@ let parse_seat ~providers toml seat =
     Some
       (Result.map
          (fun step -> seat, step)
-         (parse_step ~providers ~path:(place_path (Seat seat)) step))
+         (parse_step ~providers ~path:(place_path (Seat seat)) (Seat seat) step))
   | Some
       ( TomlString _ | TomlInteger _ | TomlFloat _ | TomlBoolean _ | TomlOffsetDateTime _
       | TomlLocalDateTime _ | TomlLocalDate _ | TomlLocalTime _ | TomlArray _ | TomlTableArray _ )
@@ -409,15 +436,37 @@ let binding_of_account ~cap ~described ~model_id stated (provider : Schema.provi
     }
   in
   Ok
-    { binding_values with
-      provider_id = provider.id
-    ; model_id
-    ; max_context = narrower cap (narrower provider.max_context facts.max_context)
-    ; price_input = Option.bind described (fun model -> model.price_input)
-    ; price_output = Option.bind described (fun model -> model.price_output)
-    ; effort
-    ; spec = Some spec
-    }
+    ( { binding_values with
+        provider_id = provider.id
+      ; model_id
+      ; max_context = narrower cap (narrower provider.max_context facts.max_context)
+      ; price_input = Option.bind described (fun model -> model.price_input)
+      ; price_output = Option.bind described (fun model -> model.price_output)
+      ; effort
+      ; spec = Some spec
+      }
+    , spec )
+;;
+
+let ask_account ~(orders : Schema.orders) ~service (account : Schema.provider) ~model ~effort ~thinking =
+  let path = account.id in
+  let* () = no_errors (thinking_refusals ~path service ~effort ~thinking) in
+  let* model_values, binding_values = carried_values ~path service model [] in
+  let step : Schema.order_step =
+    { service; model; effort; thinking; accounts = None; request = [] }
+  in
+  let described =
+    List.find_opt
+      (fun (table : Schema.service) -> Runtime_service.equal table.name service)
+      orders.services
+    |> Fun.flip Option.bind (fun table -> Schema.described_model table model)
+  in
+  binding_of_account
+    ~cap:orders.context_cap
+    ~described
+    ~model_id:(model_id_of_step ~window:None step)
+    { path; step; model_values; binding_values }
+    account
 ;;
 
 (* The runtimes made so far, newest first, and by id the step that made each. *)
@@ -493,7 +542,9 @@ let expand_step ~providers ~services ~declared_ids ~window ~cap (made, walked) s
     |> List.fold_left
          (fun made provider ->
             let* made = made in
-            let* binding = binding_of_account ~cap ~described ~model_id stated provider in
+            let* binding, (_ : Schema.model_spec) =
+              binding_of_account ~cap ~described ~model_id stated provider
+            in
             add_binding ~declared_ids ~path made binding)
          (Ok made)
   in
@@ -543,19 +594,19 @@ let first_call ~providers steps =
   List.find_map (fun (answered : Schema.answered_step) -> List.find_opt is_on answered.calls) steps
 ;;
 
-let nobody_answers steps =
+let nobody_answers services =
   Printf.sprintf
     "no account that is on answers any step; connect or turn on one of %s"
-    (List.map
-       (fun (answered : Schema.answered_step) -> Runtime_service.name answered.step.service)
-       steps
+    (List.map Runtime_service.name services
      |> List.sort_uniq String.compare
      |> String.concat ", ")
 ;;
 
 let call_or_refuse ~providers place steps =
+  let service_of (answered : Schema.answered_step) = answered.step.service in
   first_call ~providers steps
-  |> Option.to_result ~none:(error (place_path place) (nobody_answers steps))
+  |> Option.to_result
+       ~none:(error (place_path place) (nobody_answers (List.map service_of steps)))
 ;;
 
 let unanswered_jobs (config : Schema.config) =
@@ -575,18 +626,85 @@ let expand_order ~providers ~expand_steps made { id; steps; max_context } =
   Ok (made, { Schema.id; steps; max_context })
 ;;
 
-let expand_job ~expand_steps made ((job : Schema.exact_output_lane_decl), steps) =
-  match steps with
-  | [] -> Ok (made, job)
-  | _ :: _ ->
+(* Whether the account is on and takes jobs. Each call of a client starts a
+   process here, so its account says how many run at once; an HTTP account says
+   how long a whole request may take. *)
+let takes_jobs ~providers (call : Schema.step_call) =
+  let takes (provider : Schema.provider) =
+    match Schema.exact_slot_kind_of_api_format provider.api_format with
+    | Exact_cli -> Option.is_some provider.max_concurrent
+    | Exact_http -> Option.is_some provider.exact_body_timeout_s
+  in
+  List.exists
+    (fun (provider : Schema.provider) ->
+       provider.enabled && String.equal provider.id call.account && takes provider)
+    providers
+;;
+
+let runtime_ids = List.map (fun (call : Schema.step_call) -> call.runtime_id)
+let calls_of = List.concat_map (fun (answered : Schema.answered_step) -> answered.calls)
+
+(* The accounts of a step that names none are those of its service that take
+   jobs. When none does all stay, and the load says what each lacks. *)
+let job_calls ~providers (answered : Schema.answered_step) =
+  match answered.step.accounts, List.filter (takes_jobs ~providers) answered.calls with
+  | None, (_ :: _ as able) -> able
+  | None, [] | Some _, _ -> answered.calls
+;;
+
+(* Nobody chose the accounts of the default order for this job, so the ones that
+   take none are left out of it and not refused. *)
+let follow ~providers (job : Schema.exact_output_lane_decl) (order : Schema.order) =
+  match job.thinking with
+  | Some (_ : bool) when job.enabled ->
+    Error
+      (error
+         (dotted [ place_path (Job job.owner); thinking_key ])
+         "the table names no model, and a step of the default order says itself how its model \
+          thinks; remove thinking")
+  | Some (_ : bool) | None ->
+    Ok
+      { job with
+        steps = Follows_default order
+      ; slot_ids = runtime_ids (List.filter (takes_jobs ~providers) (calls_of order.steps))
+      }
+;;
+
+let expand_job
+      ~providers
+      ~expand_steps
+      ~default_order
+      made
+      ((job : Schema.exact_output_lane_decl), steps)
+  =
+  match steps, job.slot_ids, default_order with
+  | _ :: _, _, _ ->
     let* made, steps = expand_steps ~window:None made steps in
-    let slot_ids =
-      List.concat_map
-        (fun (answered : Schema.answered_step) ->
-           List.map (fun (call : Schema.step_call) -> call.runtime_id) answered.calls)
-        steps
-    in
-    Ok (made, { job with steps; slot_ids })
+    let slot_ids = runtime_ids (List.concat_map (job_calls ~providers) steps) in
+    Ok (made, { job with steps = Own steps; slot_ids })
+  | [], _ :: _, _ -> Ok (made, job)
+  | [], [], Some order -> Result.map (fun job -> made, job) (follow ~providers job order)
+  | [], [], None when job.enabled ->
+    Error
+      (error
+         (place_path (Job job.owner))
+         "exact-output lane must list steps or at least one slot, unless [runtime].default names \
+          an order for it to follow")
+  | [], [], None -> Ok (made, job)
+;;
+
+(* The jobs of MASC the file says nothing of. One that has to state an output
+   limit does not run until its table does. *)
+let unlisted_jobs jobs =
+  let is_listed lane =
+    List.exists
+      (fun ((job : Schema.exact_output_lane_decl), _) ->
+         Schema.equal_exact_lane_owner job.owner (Builtin lane))
+      jobs
+  in
+  Standalone_lane.all
+  |> List.filter (fun lane -> not (is_listed lane || Standalone_lane.states_output_limit lane))
+  |> List.map (fun lane -> Schema.unstated_job lane, [])
 ;;
 
 let expand_seat ~providers ~expand_steps made (seat, step) =
@@ -609,7 +727,7 @@ type expansion =
   ; bindings : Schema.binding list
   }
 
-let expand ~providers ~declared_bindings ~jobs ~media toml =
+let expand ~providers ~declared_bindings ~default ~jobs ~media toml =
   let orders = parse_orders ~providers toml in
   let jobs = partition_results (List.map (parse_job ~providers toml) jobs) in
   let seats =
@@ -661,7 +779,18 @@ let expand ~providers ~declared_bindings ~jobs ~media toml =
       []
       orders
   in
-  let* made, jobs = in_turn (expand_job ~expand_steps) made [] jobs in
+  let default_order =
+    Option.bind default (fun name ->
+      List.find_opt (fun (order : Schema.order) -> String.equal order.id name) declared)
+  in
+  let jobs =
+    match default_order with
+    | Some (_ : Schema.order) -> jobs @ unlisted_jobs jobs
+    | None -> jobs
+  in
+  let* made, jobs =
+    in_turn (expand_job ~providers ~expand_steps ~default_order) made [] jobs
+  in
   let* made, seats = in_turn (expand_seat ~providers ~expand_steps) made [] seats in
   Ok
     { orders = { declared; services; context_cap }

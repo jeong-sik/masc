@@ -32,7 +32,10 @@ const runtimeResolvedRuntimeFragment = graphql`
     providerId
     model
     modelTableId
+    bindingTableKey
+    declaredReasoningEffort
     exactSlotKind
+    exactBodyDeadlineMissing
     effectiveMaxContext
     maxContextSource
     maxOutputTokens
@@ -394,6 +397,9 @@ function mapRuntimeResolution(
     provider_id: raw.providerId,
     model: raw.model,
     model_table_id: raw.modelTableId,
+    binding_table_key: raw.bindingTableKey,
+    declared_reasoning_effort: raw.declaredReasoningEffort,
+    exact_body_deadline_missing: raw.exactBodyDeadlineMissing,
     effective_max_context: requireFiniteNumber(raw.effectiveMaxContext, 'effectiveMaxContext'),
     max_context_source: mapMaxContextSource(raw.maxContextSource),
     api_max_concurrent: admission ? admission.declared_max : null,

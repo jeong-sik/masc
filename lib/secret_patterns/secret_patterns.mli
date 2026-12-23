@@ -59,7 +59,9 @@ val redact_pieces_with_lookbehind :
     a word split across incremental stream releases (e.g. ["ta"] + ["sk-1234"]). *)
 
 val is_word_char : char -> bool
-(** Whether [Re.bow]/[Re.eow] classifies this byte as a word character. *)
+(** Whether the byte is a word character to the structural patterns: an ASCII
+    letter, an ASCII digit or [_]. A byte of a character outside ASCII is not,
+    so a token written right against such a character has a boundary there. *)
 
 val has_unclosed_pem_block : string -> bool
 (** [true] when the string has a complete PEM private-key [BEGIN] header with no
@@ -76,9 +78,10 @@ val safe_stream_prefix_len : prev_ended_word:bool -> string -> int
     preceding emitted output byte was a word character. *)
 
 type stream_owner =
-  | Sk_token_body  (** [sk-] and Slack token bodies: alnum and [-] *)
-  | Stripe_token_body  (** Stripe key bodies: alnum and [_] *)
-  | Dotted_token_body  (** GitHub and MASC credential bodies: alnum, [_], [-], [.] *)
+  | Sk_token_body  (** [sk-] and Slack token bodies: ASCII alnum, [-] and [_] *)
+  | Stripe_token_body  (** Stripe key bodies: ASCII alnum and [_] *)
+  | Dotted_token_body
+      (** GitHub and MASC credential bodies: ASCII alnum, [_], [-], [.] *)
   | Url_userinfo  (** a URL credential's userinfo, up to its last [@] *)
   | Header_value  (** a sensitive header's value, up to the line end *)
 (** The unbounded body a structural pattern continues with. A stream that has
@@ -104,7 +107,8 @@ val cut_before_straddling_match : prev_ended_word:bool -> string -> int -> int
 val mask_matches : Re.re -> source_piece list -> source_piece list
 (** Replace nonempty matches with [[REDACTED]], preserving mapped provenance.
     This shares the replacement engine with structural masking; Keeper exact
-    values supply their existing compiled patterns in the existing order. *)
+    values supply their existing compiled patterns in the existing order. The
+    pattern is matched on the text's own bytes, so a value may hold any. *)
 
 val is_sensitive_key : string -> bool
 (** Case-insensitive exact match against the sensitive JSON key list

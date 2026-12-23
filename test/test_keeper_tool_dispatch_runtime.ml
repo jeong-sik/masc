@@ -290,6 +290,7 @@ let is_sandbox_available =
   )
 
 let with_exec_fixture
+      ?keeper_id
       ?(process = false)
       ?(always_allow = false)
       ?(bind_eio_context = false)
@@ -334,6 +335,7 @@ let with_exec_fixture
             ^ Masc.Keeper_approval_queue_result.install_error_to_string error));
       let meta =
         let meta = make_meta () in
+        let meta = { meta with keeper_id } in
         if always_allow then { meta with always_allow = Some true } else meta
       in
       create_keeper_meta_exn ~sw ~config meta;
@@ -682,14 +684,16 @@ let test_discord_surface_read_remains_available_during_inbox_failure () =
       in
       let retain message_id content =
         Inbox.retain ~base_path ~keeper_name:meta.name ~current_owner:(fun () -> true)
-          ~record_attention:(fun ~content:_ -> ())
+          ~attention:{ author_is_user_message = true; prepare = (fun ~redact:_ message ~refresh:_ -> Ok message)
+                     ; reauthorize = (fun () -> Ok ()); confirm = (fun () -> Ok ()) }
           ~conversation_id ~message_id ~surface ~author_id:"500000000000000005"
           ~display_name:None ~content
       in
       let handled () =
         let result =
           Masc.Keeper_tool_in_process_runtime.handle_surface_read_with_outcome
-            ~config ~meta ~principal:Outside_text_laws.Nobody ~args:(`Assoc [ "surface", `String "discord"; "mode", `String "local" ])
+            ~continuation_channel:None ~config ~meta ~principal:Outside_text_laws.Nobody
+            ~args:(`Assoc [ "surface", `String "discord"; "mode", `String "local" ])
         in
         (match result.disposition with
          | Tool_result.Completed () -> ()
@@ -790,7 +794,7 @@ let test_discord_surface_read_channel_selection_causes () =
       let path = discord_bindings_file ~base_path:config.base_path in
       let run fields =
         Masc.Keeper_tool_in_process_runtime.handle_surface_read_with_outcome
-          ~config ~meta ~principal:Outside_text_laws.Nobody
+          ~continuation_channel:None ~config ~meta ~principal:Outside_text_laws.Nobody
           ~args:(`Assoc (("surface", `String "discord") :: ("mode", `String "channel") :: fields))
       in
       let check_failure label fields expected_code expected_class =
@@ -834,7 +838,8 @@ let test_slack_thread_read_refuses_bad_input_before_any_io () =
     (fun ~config ~meta ~publication_recovery:_ ~ctx_work:_ ->
       let run fields =
         Masc.Keeper_tool_in_process_runtime.handle_surface_read_with_outcome
-          ~config ~meta ~principal:Outside_text_laws.Nobody ~args:(`Assoc (("mode", `String "thread") :: fields))
+          ~continuation_channel:None ~config ~meta ~principal:Outside_text_laws.Nobody
+          ~args:(`Assoc (("mode", `String "thread") :: fields))
       in
       let check_refused label fields =
         let result = run fields in
@@ -866,7 +871,8 @@ let test_emoji_read_goes_to_the_surface_it_names () =
     (fun ~config ~meta ~publication_recovery:_ ~ctx_work:_ ->
       let refusal surface =
         let result =
-          Masc.Keeper_tool_in_process_runtime.handle_surface_read_with_outcome ~config ~meta ~principal:Outside_text_laws.Nobody
+          Masc.Keeper_tool_in_process_runtime.handle_surface_read_with_outcome
+            ~continuation_channel:None ~config ~meta ~principal:Outside_text_laws.Nobody
             ~args:
               (`Assoc [ "mode", `String "emojis"; "surface", `String surface; "query", `Int 1 ])
         in
@@ -886,7 +892,8 @@ let test_messages_read_goes_to_the_surface_it_names () =
     (fun ~config ~meta ~publication_recovery:_ ~ctx_work:_ ->
       let refusal fields =
         let result =
-          Masc.Keeper_tool_in_process_runtime.handle_surface_read_with_outcome ~config ~meta
+          Masc.Keeper_tool_in_process_runtime.handle_surface_read_with_outcome
+            ~continuation_channel:None ~config ~meta
             ~principal:Outside_text_laws.Nobody
             ~args:(`Assoc (("mode", `String "messages") :: fields))
         in
@@ -915,6 +922,7 @@ let test_slack_thread_read_rest_errors_map_to_codes () =
       , "external_service_unavailable" )
     ; "HTTP 429", Rest.Http_status { code = 429; body = "" }, "rate_limited"
     ; "HTTP 500", Rest.Http_status { code = 500; body = "" }, "external_service_unavailable"
+    ; "access withdrawn", Rest.Delivery_withdrawn, "precondition_failed"
     ; "Slack refusal", Rest.refusal_of_code "not_in_channel", "precondition_failed"
     ; "unusable response", Rest.Other "body", "internal_error"
     ]
@@ -4703,7 +4711,7 @@ let background_command_input ~config ~meta command =
 ;;
 
 let test_approved_background_execute_refused_start_settles_failed () =
-  with_exec_fixture "keeper_gate_replay_background_refused"
+  with_exec_fixture ~keeper_id:(Keeper_id.Uid.generate ()) "keeper_gate_replay_background_refused"
     (fun ~config ~meta ~publication_recovery ~ctx_work:_ ->
       check bool "this fixture's route cannot receive tool-result receipts" false
         (Masc.Keeper_client_tool_outbox_wake.route_can_consume meta);
@@ -4760,16 +4768,17 @@ let test_approved_background_execute_refused_start_settles_failed () =
 let receipt_route_toml = {|[providers.codex]
 protocol = "codex-app-server"
 command = "/bin/false"
-[models.codex]
-api-name = "gpt-fixture"
-max-context = 400000
-[codex.codex]
 [runtime]
-default = "codex.codex"
+default = "main"
+[runtime.orders.main]
+steps = [{ service = "codex", model = "codex" }]
+[runtime.services.codex.models.codex]
+max-context = 400000
 |}
 
 let test_approved_background_execute_starts_on_a_worker () =
   with_exec_fixture
+    ~keeper_id:(Keeper_id.Uid.generate ())
     ~require_sandbox:true
     ~process:true
     ~bind_eio_context:true
@@ -6912,23 +6921,76 @@ let test_frozen_surface_direct_dispatch_rejects_registered_only_tool () =
    Keeper's meta sets masc_tools_enabled to false (e.g. person Keepers). Either
    way dispatch fails closed with a masc_tools_disabled Policy_rejection before
    any execution effect. *)
+let masc_surface ~detail masc_tools =
+  Masc.Keeper_capability_surface.create_with_policy
+    ~masc_tools
+    ~tool_deny:[]
+    ~skill_names:None
+    ~global_skill_catalog:Masc.Keeper_skill_catalog.empty
+    ~skill_inventory:
+      (Masc.Keeper_skill_inventory.of_snapshot
+         (Skill_catalog_snapshot.config_unreadable ~detail))
+;;
+
+(* A turn with the Board reads runs those and refuses every other name before
+   any effect, a Board write included. *)
+let test_board_reads_surface_runs_reads_only () =
+  with_exec_fixture "board-reads-surface"
+  @@ fun ~config ~meta ~publication_recovery ~ctx_work ->
+  let capability_surface =
+    masc_surface ~detail:"Board_reads test snapshot" Masc.Keeper_masc_tools.Board_reads
+  in
+  let call name input =
+    KET.execute_keeper_tool_call_for_capability_surface_with_outcome ~principal:None
+      ~capability_surface
+      ~config
+      ~meta
+      ~publication_recovery
+      ~ctx_work
+      ~name
+      ~input
+      ()
+  in
+  let listed = call "masc_board_list" (`Assoc []) in
+  check string "the Board list runs" "success" (outcome_label listed.disposition);
+  List.iter
+    (fun name ->
+       let refused = call name (`Assoc []) in
+       check_frozen_surface_rejection name refused;
+       check bool (name ^ " is proven pre-effect") true
+         (refused.failure_effect_disposition = Tool_result.Proven_pre_effect))
+    [ "masc_board_comment"; "masc_board_post"; "keeper_lane_status" ];
+  let module M = Masc.Keeper_masc_tools in
+  check bool "a wider surface than the Keeper may have runs nothing" false
+    (M.covers ~keeper:M.Board_reads ~surface:M.Full);
+  check bool "nor does any surface once the Keeper may have none" false
+    (M.covers ~keeper:M.No_tools ~surface:M.Board_reads)
+;;
+
+let test_long_board_answer_is_cut_inline () =
+  let maximum_bytes = 400 in
+  let cut raw =
+    (Masc.Keeper_tool_board_runtime.For_testing.cut_to_inline
+       ~result_projection:(Tool_output.Inline_up_to { maximum_bytes })
+       (KTE.success raw)).raw_output
+  in
+  check string "an answer that fits is untouched" "short" (cut "short");
+  let whole = String.concat "" (List.init 400 (fun _ -> "가")) in
+  let shown = cut whole in
+  check bool "a longer one fits the ceiling" true (String.length shown <= maximum_bytes);
+  check bool "it is still UTF-8" true (String.is_valid_utf_8 shown);
+  check bool "it says how long the whole is" true
+    (String_util.contains_substring shown "the whole answer is 1200 bytes")
+;;
+
 let test_masc_tools_disabled_rejects_dispatch () =
   with_exec_fixture "masc-tools-disabled"
   @@ fun ~config ~meta ~publication_recovery ~ctx_work ->
   let disabled_surface =
-    Masc.Keeper_capability_surface.create_with_policy
-      ~masc_enabled:false
-      ~tool_deny:[]
-      ~sandbox_profile:Masc.Keeper_types_profile.Docker
-      ~skill_names:None
-      ~global_skill_catalog:Masc.Keeper_skill_catalog.empty
-      ~skill_inventory:
-        (Masc.Keeper_skill_inventory.of_snapshot
-           (Skill_catalog_snapshot.config_unreadable
-              ~detail:"masc_enabled=false test snapshot"))
+    masc_surface ~detail:"No_tools test snapshot" Masc.Keeper_masc_tools.No_tools
   in
-  check bool "disabled surface reports masc_enabled = false" false
-    (Masc.Keeper_capability_surface.masc_enabled disabled_surface);
+  check bool "disabled surface has no MASC tool" false
+    (Masc.Keeper_masc_tools.any (Masc.Keeper_capability_surface.masc_tools disabled_surface));
   check int "disabled surface exposes zero descriptors" 0
     (List.length (Masc.Keeper_capability_surface.descriptors disabled_surface));
   let check_disabled label (result : KET.executed_tool_result) =
@@ -6973,9 +7035,9 @@ let test_masc_tools_disabled_rejects_dispatch () =
        ())
 ;;
 
-(* A Tool the profile denies or the sandbox refuses keeps an inventory row, and
-   calling it by name answers with that row's reason, the same words
-   [keeper_tools_list] shows for it. *)
+(* A Tool the profile denies keeps an inventory row, and calling it by name
+   answers with that row's reason, the same words [keeper_tools_list] shows for
+   it. *)
 let test_frozen_surface_rejection_names_the_inventory_reason () =
   with_exec_fixture "frozen-surface-rejection-reason"
   @@ fun ~config ~meta ~publication_recovery ~ctx_work ->
@@ -6998,20 +7060,7 @@ let test_frozen_surface_rejection_names_the_inventory_reason () =
   check_frozen_surface_rejection "denied Tool" denied;
   check string "a denied call names the deny" "denied_by_profile"
     Yojson.Safe.Util.(
-      execution_data_exn "denied Tool" denied |> member "availability" |> to_string);
-  let refused =
-    call
-      ~capability_surface:
-        (Masc_test_deps.keeper_capability_surface ~sandbox_profile:Masc.Keeper_types_profile.Micro_vm ())
-      "keeper_job_start"
-  in
-  check_frozen_surface_rejection "sandbox-refused Tool" refused;
-  let refused_data = execution_data_exn "sandbox-refused Tool" refused in
-  check string "a refused call names the sandbox" "refused_by_sandbox"
-    Yojson.Safe.Util.(refused_data |> member "availability" |> to_string);
-  check bool "a refused call carries the start refusal" true
-    (Option.is_some
-       Yojson.Safe.Util.(refused_data |> member "sandbox_refusal" |> to_string_option))
+      execution_data_exn "denied Tool" denied |> member "availability" |> to_string)
 ;;
 
 (* The name entry resolves a call name by the names the model is offered. A
@@ -7719,12 +7768,6 @@ let test_metric_observation_through_dispatch () =
          | None -> fail "metric producer returned no data"
          | Some data -> data in
        let open Yojson.Safe.Util in
-       let missing = success_data "masc_agent_fitness" in
-       let row = missing |> member "agents" |> to_list |> function
-         | [ row ] -> row | _ -> fail "missing named observation lost its exact row" in
-       check string "unobserved exact identity" name (row |> member "agent_id" |> to_string);
-       check bool "missing observation keeps both nested values null" true
-         (member "metrics" row = `Null && member "components" row = `Null);
        let missing_metrics = invoke "masc_get_metrics" in
        check bool "missing metrics is a tool failure, not a success-schema value" true
          (outcome_label missing_metrics.KTE.disposition <> "success");
@@ -7737,13 +7780,7 @@ let test_metric_observation_through_dispatch () =
        check int "actual pending observation emitted" 1 (observed |> member "record_count" |> to_int);
        List.iter (fun field -> check bool (field ^ " remains null without an outcome") true
          (member field observed = `Null))
-         [ "avg_completion_time_s"; "task_success_rate"; "error_rate"; "handoff_task_success_rate" ];
-       let fitness = success_data "masc_agent_fitness" in
-       let row = fitness |> member "agents" |> to_list |> function
-         | [ row ] -> row | _ -> fail "observed named pool changed cardinality" in
-       check bool "recorded fitness uses an object rather than missing observation" true
-         (match member "metrics" row, member "components" row with
-          | `Assoc _, `Assoc _ -> true | _ -> false))
+         [ "avg_completion_time_s"; "task_success_rate"; "error_rate"; "handoff_task_success_rate" ])
 ;;
 
 let test_native_filesystem_approval_preserves_producer_boundary () =
@@ -7891,17 +7928,16 @@ for line in sys.stdin:
 [providers.official]
 protocol = "codex-app-server"
 command = %S
-[models.gate]
-api-name = "gate-fixture"
-max-context = 400000
-tools-support = true
-[models.primary]
-api-name = "unused-primary-fixture"
-max-context = 400000
-[official.gate]
-[official.primary]
 [runtime]
-default = "official.primary"
+default = "main"
+[runtime.orders.main]
+steps = [{ service = "codex", model = "primary" }]
+[runtime.orders.gate]
+steps = [{ service = "codex", model = "gate-fixture" }]
+[runtime.services.codex.models.gate-fixture]
+max-context = 400000
+[runtime.services.codex.models.primary]
+max-context = 400000
 |} command);
   let executions = ref 0 in
   let tool = Agent_core.Tool.create ~name:"WebSearch" ~description:"Actual deferred Gate receipt" ~parameters:[]
@@ -7914,7 +7950,7 @@ default = "official.primary"
     Fun.protect ~finally:(fun () -> Runtime.For_testing.restore saved) (fun () ->
       (match Runtime.init_default ~config_path with Ok () -> () | Error detail -> fail detail);
       on_runtime_ready ();
-      let native_runtime = match Runtime.get_runtime_by_id "official.gate" with
+      let native_runtime = match Runtime.get_runtime_by_id "official.gate-fixture" with
         | Some runtime -> runtime
         | None -> fail "native Gate fixture runtime missing" in
       let native_config = match native_runtime.Runtime_instance.execution with
@@ -7926,7 +7962,7 @@ default = "official.primary"
         ~configured_reasoning_effort:native_runtime.model.reasoning_effort
         ~accepts_image_input:(Runtime_agent.runtime_accepts_image_input
           ~runtime:native_runtime) ?official_client_continuation:continuation
-        ~runtime_id:"official.gate" ~keeper_name:meta.Masc.Keeper_meta_contract.name
+        ~runtime_id:"official.gate-fixture" ~keeper_name:meta.Masc.Keeper_meta_contract.name
         ~turn_start:(Masc.Keeper_carried_front.Turn_boundary { end_atom = 0 }) ~history_front:Masc.Keeper_turn_history.starts_whole
         ~pre_tool_rejects:(ref []) ~base_path:config.base_path ~media_store:(Tool_blob_media_store.of_base_path ~base_path:config.base_path) ~goal ~goal_blocks
         ~system_prompt:"Inspect the exact Gate result and continue the original operation after its resolution."
@@ -7937,7 +7973,7 @@ default = "official.primary"
         ~config:native_config ()) in
   run, capture, executions
 
-let test_direct_gate_current_history_resume ?(through_cycle=false) ?(failed_producer=false) ?(source_unavailable=false) ?(retention_rollover=false) ?(advance_native=false) ?(recover_binding=false) ?(recover_retention=false) ?(one_shot=false) ?(native_output_rejected=false) ?(native_resume_refused=false) ?(native_blocks=false) ?(native=false) ?(checkpoint_failure=false) ?(runtime_failure=false) ?(binding_failure=false) decision () =
+let test_direct_gate_current_history_resume ?(through_cycle=false) ?(failed_producer=false) ?(source_unavailable=false) ?(retention_rollover=false) ?(advance_native=false) ?(recover_binding=false) ?(recover_retention=false) ?one_shot ?(native_output_rejected=false) ?(native_resume_refused=false) ?(native_blocks=false) ?(native=false) ?(checkpoint_failure=false) ?(runtime_failure=false) ?(binding_failure=false) decision () =
   with_exec_fixture ~process:native ~bind_eio_context:native "direct_gate_current_history"
     (fun ~config ~meta ~publication_recovery ~ctx_work ->
       let require label = function Ok value -> value | Error _ -> fail (label ^ " failed") in
@@ -7960,13 +7996,23 @@ let test_direct_gate_current_history_resume ?(through_cycle=false) ?(failed_prod
       check bool "non-Gate errors do not require a fabricated producer receipt" false
         (Gate.suspend ~source:(Error "no checkpoint was produced") ~config ~keeper_name ~operation_id
           ~session_dir:"unused-with-no-gate" ~session_id:"unused-with-no-gate" ~approval_ids:[] () |> require "no Gate transition");
+      let human_review = match one_shot with Some `Human_review -> true | Some `Ordinary | None -> false in
+      let one_shot = Option.is_some one_shot in
+      let operation = if human_review then Masc.Keeper_gate.(scoped_review_operation Person_only) else "unreplayed_operation" in
       let one_shot_request : Masc.Keeper_gate.request =
-        {keeper_name; operation="unreplayed_operation"; call_summary=None;
+        {keeper_name; operation; call_summary=None;
          input=`Assoc ["message", `String "Exact one-shot input"];
          base_path; sandbox_profile=None; causal_context=None; task_id=None;
          continuation_channel=None} in
+      let request_review () =
+        let authorize ~answer ~approved_input =
+          if answer = Masc.Keeper_approval_queue_grant.Answered_by_person "reviewer"
+             && Yojson.Safe.equal approved_input one_shot_request.input
+          then Masc.Keeper_gate.Eligible else Masc.Keeper_gate.Ineligible in
+        Masc.Keeper_gate.decide_review ~authorize one_shot_request |> require "request human review" in
       let deferred = if one_shot then (
-        let decision = Masc.Keeper_gate.decide ~keeper_always_allow:false one_shot_request in
+        let decision = if human_review then request_review ()
+          else Masc.Keeper_gate.decide ~keeper_always_allow:false one_shot_request in
         match decision with
         | Masc.Keeper_gate.Deferred {approval_id; _} ->
           Masc.Keeper_tool_execution.deferred_external_effect_data ~approval_id
@@ -7978,7 +8024,6 @@ let test_direct_gate_current_history_resume ?(through_cycle=false) ?(failed_prod
       let approval_id = match deferred.deferred_kind with
         | Some (Masc.Keeper_tool_execution.External_effect_deferred {approval_id=Some id}) -> id
         | None | Some Masc.Keeper_tool_execution.Generic_deferred
-        | Some (Masc.Keeper_tool_execution.Owned_job_result_wait _)
         | Some (Masc.Keeper_tool_execution.External_effect_deferred {approval_id=None}) -> fail "producer lost typed Gate identity" in
       let native_settlement = ref None in
       let native_fixture = if native then Some (native_gate_fixture ~refuse_resumed_input:native_resume_refused ~config ~meta ~deferred ()) else None in
@@ -8150,8 +8195,14 @@ let test_direct_gate_current_history_resume ?(through_cycle=false) ?(failed_prod
       if not recover_retention && not recover_binding then (
         check bool "no resolution invented" true
           ((Masc.Keeper_owner.claim_next_operation owner |> require "still pending") = None);
-        Masc.Keeper_approval_queue.resolve_with_policy ~base_path ~id:approval_id ~decision
-          ~source:Keeper_approval_queue_rules_types.Auto_judge () |> require "authoritative resolution" |> ignore)
+        (if human_review then
+           let reviewer ~keeper =
+             check string "review names the suspended Keeper" keeper_name keeper;
+             Some (Authz_types.User_id.of_string "reviewer" |> require "reviewer identity") in
+           Masc.Keeper_approval_queue.resolve_as_reviewer ~base_path ~id:approval_id ~decision ~reviewer ()
+         else Masc.Keeper_approval_queue.resolve_with_policy ~base_path ~id:approval_id ~decision
+           ~source:Keeper_approval_queue_rules_types.Auto_judge ())
+        |> require "authoritative resolution" |> ignore)
       else if recover_retention then (
         check bool "confirmed recovery leaves unresolved binding state" true
           ((Registry.direct_gate_binding ~base_path ~keeper_name ~operation_id |> require "reconciled binding") = None);
@@ -8215,13 +8266,10 @@ let test_direct_gate_current_history_resume ?(through_cycle=false) ?(failed_prod
           Out_channel.with_open_text runtime_config (fun channel ->
             Printf.fprintf channel {|
 [runtime]
-default = "primary.fixture"
+default = "main"
 
 [runtime.assignments]
 %S = "frozen-direct-assignment"
-
-[runtime.lanes.frozen-direct-assignment]
-candidates = ["primary.fixture", "alternate.fixture", "final.fixture"]
 
 [providers.primary]
 protocol = "openai-compatible-http"
@@ -8235,16 +8283,27 @@ endpoint = "http://127.0.0.1:2"
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:3"
 
-[models.fixture]
-api-name = "fixture"
+[runtime.orders.main]
+steps = [{ service = "primary", model = "fixture" }]
+
+[runtime.orders.frozen-direct-assignment]
+steps = [
+  { service = "primary", model = "fixture" },
+  { service = "alternate", model = "fixture" },
+  { service = "final", model = "fixture" },
+]
+
+[runtime.services.primary.models.fixture]
 max-context = 200000
+tools-support = false
 
-[primary.fixture]
-is-default = true
+[runtime.services.alternate.models.fixture]
+max-context = 200000
+tools-support = false
 
-[alternate.fixture]
-
-[final.fixture]
+[runtime.services.final.models.fixture]
+max-context = 200000
+tools-support = false
 |} keeper_name);
           let saved = Runtime.For_testing.snapshot () in
           Fun.protect ~finally:(fun () -> Runtime.For_testing.restore saved) (fun () ->
@@ -8300,13 +8359,14 @@ is-default = true
               | [] | _ :: _ :: _ -> fail "replay evidence is not singular" in
             let identity, message = Masc.Keeper_gate_replay.approval_input evidence |> require "evidence identity" in
             if native then checkpoint else
-            Masc.Keeper_approval_input_checkpoint.admit ~session_dir ~identity ~message checkpoint |> require "durable model evidence" in
+            Masc.Keeper_approval_input_checkpoint.admit ~keeper_name:meta.name ~session_dir ~identity ~message
+              (Masc.Keeper_turn_history.Full checkpoint) |> require "durable model evidence" in
       (match native_fixture with
        | Some (run, capture, executions) ->
          let check_runtime_selection () =
-           check string "fixture primary differs from the runtime that actually yielded" "official.primary"
+           check string "fixture primary differs from the runtime that actually yielded" "main"
              (Masc.Keeper_meta_contract.runtime_id_of_meta meta);
-           check string "production direct-turn selection resumes actual fallback runtime" "official.gate"
+           check string "production direct-turn selection resumes actual fallback runtime" "official.gate-fixture"
              (Masc.Keeper_turn.For_testing.resolve_direct_turn_runtime_id ~meta ~resume_lane:None
                 ~gate_resume:(Some admission) |> require "native resume runtime selection") in
          let continuation = Gate.official_client admission |> Option.get in
@@ -8422,9 +8482,16 @@ is-default = true
            | Error _ -> ()
            | Ok () -> fail "structured input repeating the original was admitted");
          let goal_blocks = if native_blocks then Some (original_blocks @ model.resolution_blocks) else None in
+         let check_review label expected =
+           if human_review then (
+             let delivery = Masc.Keeper_approval_queue.approved_resolution_delivery ~base_path ~id:approval_id
+               |> require label in
+             check bool label true (delivery.state = expected && delivery.replay_outcome = None)) in
          let resumed = run ~continuation ~goal_blocks ~goal:model.text ~on_transmitted:(fun _ ->
            Gate.observe_native_input ?blocks:goal_blocks ~prepared:model ~config ~user_message:"Finish the original research" admission ~transmitted:model.text
-             |> require "actual native input transmission") () in
+             |> require "actual native input transmission";
+           check_review "transmission leaves the review usable in the resumed turn"
+             Masc.Keeper_approval_queue_result.Resolution_unconsumed) () in
          if native_resume_refused then (
            (* The app-server refuses the resumed Gate input for size (#50398).
               Nothing can carry the continuation, so the operation ends with
@@ -8459,6 +8526,8 @@ is-default = true
              (Gate.finish_run ~config ~keeper_name ~operation_id admission rejected = rejected))
          else Gate.finish_run ~config ~keeper_name ~operation_id admission (Ok ())
            |> require "settled native replay evidence";
+         check_review "the settled turn closes its unused review without a host replay"
+           Masc.Keeper_approval_queue_result.Resolution_consumed;
          check int "original deferred effect call is never rerun" 1 !executions;
          let requests = In_channel.with_open_bin capture In_channel.input_lines |> List.map Yojson.Safe.from_string in
          let request name = List.filter (fun row -> Yojson.Safe.Util.member "method" row = `String name) requests in
@@ -8514,7 +8583,12 @@ is-default = true
          | Masc.Keeper_heartbeat_stimulus_intake.Spent_grant_replay_acknowledged -> ()
          | Masc.Keeper_heartbeat_stimulus_intake.Selection_actionable
          | Masc.Keeper_heartbeat_stimulus_intake.Absent_grant_retired _ -> fail "completed Gate requested another model turn");
-      if one_shot then (
+      if human_review then (
+        match request_review () with
+        | Masc.Keeper_gate.Deferred {approval_id=next; reason=Human_requested; _} ->
+          check bool "the next identical call asks for a new review" true (next <> approval_id)
+        | _ -> fail "the next call reused approval from a completed turn")
+      else if one_shot then (
         (match Masc.Keeper_approval_queue.approved_resolution_delivery ~base_path ~id:approval_id
            |> require "one-shot grant after delivery" with
          | {state=Masc.Keeper_approval_queue_result.Resolution_unconsumed; replay_outcome=None; _} -> ()
@@ -8981,7 +9055,9 @@ let () =
       test_case "retention IO repair recovers exact original history before replay" `Quick
         (test_direct_gate_current_history_resume ~checkpoint_failure:true ~recover_retention:true Keeper_approval_queue_rules_types.Decision.Approve);
       test_case "native one-shot approval delivers input and preserves exact grant" `Quick
-        (test_direct_gate_current_history_resume ~native:true ~one_shot:true Keeper_approval_queue_rules_types.Decision.Approve);
+        (test_direct_gate_current_history_resume ~native:true ~one_shot:`Ordinary Keeper_approval_queue_rules_types.Decision.Approve);
+      test_case "native Gate expires an unused human review only when the resumed turn settles" `Quick
+        (test_direct_gate_current_history_resume ~native:true ~one_shot:`Human_review Keeper_approval_queue_rules_types.Decision.Approve);
       test_case "native Gate input settles despite rejected output" `Quick
         (test_direct_gate_current_history_resume ~native:true ~native_output_rejected:true Keeper_approval_queue_rules_types.Decision.Approve);
       test_case "official-client Gate resume refused for input size ends with that refusal" `Quick
@@ -9224,6 +9300,10 @@ let () =
         test_tools_search_error_reaches_agent_core_as_typed_payload;
       test_case "descriptor route miss is typed runtime failure" `Quick
         test_descriptor_route_miss_payload_is_typed_runtime_failure;
+      test_case "Board reads run and everything else is refused" `Quick
+        test_board_reads_surface_runs_reads_only;
+      test_case "a long Board answer is cut inline" `Quick
+        test_long_board_answer_is_cut_inline;
       test_case "masc_tools_enabled false fails closed from the surface and from meta" `Quick
         test_masc_tools_disabled_rejects_dispatch;
     ]);

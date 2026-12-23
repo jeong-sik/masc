@@ -337,22 +337,23 @@ let payload ?config ~reader ~reaction_actor request
          | None -> 0
        in
        let paged = page.paged in
-       let reaction_rows =
-         board_reactions_batch ~reader
-           ~targets:
-             (List.map
-                (fun (p : Board.post) ->
-                   (Board.Reaction_post, Board.Post_id.to_string p.id))
-                paged)
-           ~voter:reaction_actor
+       let targets =
+         List.map
+           (fun (p : Board.post) ->
+              (Board.Reaction_post, Board.Post_id.to_string p.id))
+           paged
        in
+       let reaction_rows =
+         board_reactions_batch ~reader ~targets ~voter:reaction_actor
+       in
+       let current_vote_for = board_current_vote_lookup ~reader ~voter ~targets in
        let reactions_for = board_reactions_lookup reaction_rows in
        let posts_json =
          List.map
            (fun (p : Board.post) ->
               let author = Board.Agent_id.to_string p.author in
               let post_id = Board.Post_id.to_string p.id in
-              let current_vote = board_current_vote_for_post ~reader ~voter ~post_id in
+              let current_vote = current_vote_for (Board.Reaction_post, post_id) in
               let reactions = reactions_for (Board.Reaction_post, post_id) in
               board_post_dashboard_json
                 ?base_path

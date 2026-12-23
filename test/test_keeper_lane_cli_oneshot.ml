@@ -9,8 +9,8 @@ open Alcotest
 
    The runtime fixture is the fusion panel one: a stub HTTP binding and a
    claude-code binding whose CLI is /usr/bin/true, enough to classify ids
-   without executing a client. Each official-client binding declares
-   [max-concurrent], as a binding in an exact lane must, so a walk over
+   without executing a client. Each official-client account declares
+   [max-concurrent], as an account in an exact lane must, so a walk over
    {!Masc.Exact_lane_slots} takes a seat and runs the client. *)
 
 module Exact_output = Agent_core.Exact_output
@@ -21,7 +21,13 @@ module Walk = Masc.Exact_lane_walk
 let fixture ?(claude_cli = "/usr/bin/true") () =
   Printf.sprintf {|
 [runtime]
-default = "stub-http.stub-model"
+default = "main"
+
+[runtime.orders.main]
+steps = [
+  { service = "stub-http", model = "gpt-5.4" },
+  { service = "claude-code", model = "claude-sonnet-5" },
+]
 
 [providers.stub-http]
 display-name = "Stub HTTP"
@@ -32,28 +38,19 @@ endpoint = "http://127.0.0.1:9/v1"
 display-name = "Claude Code Max Subscription"
 protocol = "claude-code"
 command = %S
+max-concurrent = 1
 
-[models.stub-model]
-api-name = "gpt-5.4"
+[runtime.services.stub-http.models."gpt-5.4"]
 max-context = 200000
 tools-support = true
-streaming = true
 
-[stub-http.stub-model]
-
-[models."claude-sonnet-5"]
-api-name = "claude-sonnet-5"
+[runtime.services.claude-code.models.claude-sonnet-5]
 max-context = 1000000
-tools-support = true
-streaming = true
-
-[claude_code."claude-sonnet-5"]
-max-concurrent = 1
 |} claude_cli
 ;;
 
 let official_client_runtime = "claude_code.claude-sonnet-5"
-let agent_core_runtime = "stub-http.stub-model"
+let agent_core_runtime = "stub-http.gpt-5.4"
 
 let write_file ~path ~perm contents =
   let channel = open_out_gen [ Open_creat; Open_trunc; Open_wronly ] perm path in
@@ -370,36 +367,35 @@ let shell_quote text =
 
 let a1 = official_client_runtime
 let a2 = "claude_code.claude-opus-5-5"
-let b = "agy.gemini"
-let c = "codex.codex-fixture"
+let b = "agy.gemini-fixture"
+let c = "codex.gpt-fixture"
 
 let quota_fixture ~claude_cli ~agy_cli ~codex_cli ~oauth_source =
   let base = fixture ~claude_cli () in
   base ^ Printf.sprintf {|
-[models."claude-opus-5-5"]
-api-name = "claude-opus-5-5"
-max-context = 1000000
-[claude_code."claude-opus-5-5"]
-max-concurrent = 1
+[runtime.orders.quota]
+steps = [
+  { service = "claude-code", model = "claude-opus-5-5" },
+  { service = "antigravity", model = "gemini-fixture" },
+  { service = "codex", model = "gpt-fixture" },
+]
 [providers.agy]
 protocol = "acp"
 driver = "antigravity"
 command = %S
 args = ["acp"]
 credentials = { type = "file", path = %S }
-[models.gemini]
-api-name = "gemini-fixture"
-max-context = 128000
-[agy.gemini]
 max-concurrent = 1
 [providers.codex]
 protocol = "codex-app-server"
 command = %S
-[models.codex-fixture]
-api-name = "gpt-fixture"
-max-context = 400000
-[codex.codex-fixture]
 max-concurrent = 1
+[runtime.services.claude-code.models.claude-opus-5-5]
+max-context = 1000000
+[runtime.services.antigravity.models.gemini-fixture]
+max-context = 128000
+[runtime.services.codex.models.gpt-fixture]
+max-context = 400000
 |} agy_cli oauth_source codex_cli
 ;;
 
@@ -560,7 +556,9 @@ for line in sys.stdin:
             "protocolVersion": 1, "agentCapabilities": {}}})
     elif method == "session/new":
         send({"jsonrpc": "2.0", "id": req_id, "result": {
-            "sessionId": "quota-b", "configOptions": []}})
+            "sessionId": "quota-b", "configOptions": [],
+            "models": {"currentModelId": "gemini-fixture",
+                       "availableModels": [{"modelId": "gemini-fixture", "name": "Gemini Fixture"}]}}})
     elif method == "session/prompt":
         with open(%s, "a") as calls:
             calls.write("B\n")
@@ -978,6 +976,30 @@ let seed_claude_answer ~claude_cli ~marker original =
   write_file ~path:claude_cli ~perm:0o700 (claude_script ~marker ~body:(claude_answer "not JSON"))
 ;;
 
+let test_guarded_measured_model () =
+  with_quota_fixture (fun ~dir ~path:_ ~marker ~claude_cli ~load_config:_ ~env:_ ->
+    let runtime = runtime_exn a1 in
+    let rejected = ref [] in
+    let run body =
+      write_file ~path:claude_cli ~perm:0o700 (claude_script ~marker ~body);
+      Cli_oneshot.guarded_runner ~base_dir:dir ~images:[] ~model:runtime.model.api_name
+        ~on_refusal:(fun id reason ->
+          check bool "client identity mismatch" true
+            (reason = Masc.Fusion_official_client.Selection_unavailable);
+          rejected := id :: !rejected) ~runtime
+        ~system_prompt:"fixture" ~output_schema:(`Assoc ["type", `String "object"]) ~prompt:"check"
+    in
+    let answer = claude_answer "{}" in
+    (match run answer with
+     | Ok "{}" -> ()
+     | Ok _ | Error _ -> fail "the selected model can answer");
+    check (list string) "matching model" [] !rejected;
+    (match run ("model=unexpected-model\n" ^ answer) with
+     | Error (Masc.Fusion_official_client.Setup_failure _) -> ()
+     | Ok _ | Error _ -> fail "a different measured model must not get a vote");
+    check (list string) "only the mismatched model is refused" [a1] !rejected)
+;;
+
 let test_success_observation_precedes_json () =
   with_quota_fixture (fun ~dir ~path:_ ~marker ~claude_cli ~load_config:_ ~env ->
     let original = runtime_exn a1 in
@@ -1117,14 +1139,15 @@ let test_catalog_reload_does_not_move_inflight_quota () =
           await_ready ();
           load_config {|
 [runtime]
-default = "stub-http.stub-model"
+default = "main"
+[runtime.orders.main]
+steps = [{ service = "stub-http", model = "gpt-5.4" }]
 [providers.stub-http]
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:9/v1"
-[models.stub-model]
-api-name = "gpt-5.4"
+[runtime.services.stub-http.models."gpt-5.4"]
 max-context = 200000
-[stub-http.stub-model]
+tools-support = true
 |};
           write_file ~path:proceed ~perm:0o600 ""));
     check bool "removed runtime cannot be resolved after reload" true
@@ -1353,6 +1376,7 @@ let () =
         ; test_case "Claude quota without a measured model" `Quick
             (test_claude_refusal_usage ~measured:false ~broken:false)
         ; test_case "success clears before usage rebind" `Quick test_success_observation_precedes_usage_rebind
+        ; test_case "guarded client checks measured assistant model" `Quick test_guarded_measured_model
         ; test_case "success clears before JSON rejection" `Quick test_success_observation_precedes_json
         ; test_case "catalog reload keeps in-flight scope" `Quick test_catalog_reload_does_not_move_inflight_quota ])
     ; ( "cli one-shot"

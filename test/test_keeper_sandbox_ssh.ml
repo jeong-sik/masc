@@ -894,17 +894,17 @@ let test_the_endpoint_a_keeper_alone_names () =
     Keeper_types_profile.load_keeper_declaration_for_base_path
       ~existing_file:(fun _ -> true) ~base_path
   in
-  (* Model a case-insensitive existence check while reading the real listing. *)
-  (match load "alpha" with
-   | Error { kind = Declaration_not_found "alpha"; _ } -> ()
-   | Error error -> fail (Keeper_types_profile.keeper_toml_load_error_to_string error)
-   | Ok _ -> fail "a differently cased file cannot declare alpha");
   let detail = "cannot list Keeper declarations" in
   (match load ~list_dir:(fun _ -> Error detail) "alpha" with
    | Error { kind = Read_error; detail = actual; _ } ->
      check string "directory listing error is preserved" detail actual
    | Error error -> fail (Keeper_types_profile.keeper_toml_load_error_to_string error)
    | Ok _ -> fail "a declaration cannot load without its directory listing");
+  (* Model a case-insensitive existence check while reading the real listing. *)
+  (match load "alpha" with
+   | Error { kind = Declaration_not_found "alpha"; _ } -> ()
+   | Error error -> fail (Keeper_types_profile.keeper_toml_load_error_to_string error)
+   | Ok _ -> fail "a differently cased file cannot declare alpha");
   check string "an omitted declaration blocks deletion of a possibly shared endpoint"
     "build-box maybe named by Alpha" (claim ~keeper_name:"keeper-a")
 ;;

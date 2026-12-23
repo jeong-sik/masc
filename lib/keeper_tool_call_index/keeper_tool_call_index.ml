@@ -86,7 +86,20 @@ type continuity =
   ; inode : int
   }
 
-(* [on_record] says whether the observation is also written beside its
+(* Where a line of a proved prefix starts, and the chain's link before it. *)
+type line_start =
+  { at : int
+  ; link : string
+  }
+
+(* What this process last proved of a day file: while it reads as [stamp],
+   [continuity]'s prefix is in it and no whole line lies past it. [stamp] is
+   from before the scan: one from after it would also cover a row that landed
+   between the two, and that row would not be read until the file changed
+   again. [last_row] is
+   the last row of that prefix this process scanned, or the start of the file
+   when it scanned none.
+   [on_record] says whether the observation is also written beside its
    continuity record, so a write that failed is tried again by
    the next read rather than left out until the file changes.
    [continuity] and [continuity_stamp] tie the cached observation to the
@@ -96,6 +109,7 @@ type continuity =
 type observed =
   { stamp : Unix.stats
   ; continuity : continuity
+  ; last_row : line_start
   ; continuity_stamp : Unix.stats
   ; on_record : bool
   }
@@ -113,11 +127,11 @@ let stores : (string, store) Hashtbl.t = Hashtbl.create 4
    take their synchronous fallback even when the server installed global_fs.
 
    The thread belongs to the system-thread host's domain, not the caller's.
-   A system thread shares its domain's runtime lock, and verifying a changed
-   ledger hashes its whole prefix, so a thread of the main domain would hold
-   that lock for most of the hash and keep the main scheduler, and every
-   request it serves, waiting for its turn. A pool job keeps the thread on
-   its own domain; outside Eio the work runs in place. *)
+   A system thread shares its domain's runtime lock, and verifying a ledger
+   this process has not read hashes all of it, so a thread of the main domain
+   would hold that lock for most of the hash and keep the main scheduler, and
+   every request it serves, waiting for its turn. A pool job keeps the thread
+   on its own domain; outside Eio the work runs in place. *)
 let blocking f = Systhread_host.run ~label:"keeper tool-call read index" f
 
 (* One reader at a time works on the stores. The turn is waited for here, on
@@ -132,8 +146,8 @@ let blocking f = Systhread_host.run ~label:"keeper tool-call read index" f
 let with_store f = Cross_context_mutex.with_lock store_lock (fun () -> blocking f)
 
 (* [generation] names one continuous append run of a file. A rewrite or
-   shrink that keeps the same path and inode starts a new run, so a position
-   held from the old run never covers a row of the new one. *)
+   shrink that a read finds under the same path and inode starts a new run, so
+   a position held from the old run never covers a row of the new one. *)
 type position =
   { path : string; device : int; inode : int; generation : string; offset : int }
 type frontier = position list
@@ -431,6 +445,14 @@ let keeper_of_row json =
   | _ -> None
 ;;
 
+let tool_of_row = function
+  | `Assoc fields ->
+    (match List.assoc_opt "tool" fields with
+     | Some (`String value) -> Some value
+     | Some _ | None -> None)
+  | _ -> None
+;;
+
 let execution_id_of_row = function
   | `Assoc fields ->
     (match List.assoc_opt "execution_id" fields with
@@ -640,7 +662,15 @@ let with_ledger_file ~(before : Unix.stats) path f =
         | (_ : Unix.stats) -> Left_its_path))
 ;;
 
-exception Continuity_unavailable of string
+(* Rebuilding SQLite cannot repair the authoritative ledger. Unwind any
+   partial advance and retain the last committed index for a later retry. *)
+exception Ledger_unavailable of string
+
+(* A rebuild would meet the same file system: the read fails and the index
+   stays. *)
+let two_identities path =
+  Ledger_unavailable ("ledger path and its opened file differ in identity: " ^ path)
+;;
 
 let continuity_dir ledger_dir = Filename.concat ledger_dir ".continuity"
 let ledger_dir_of_day_path path = Filename.dirname (Filename.dirname path)
@@ -678,6 +708,7 @@ let same_observed_file (left : Unix.stats) (right : Unix.stats) =
   && left.st_kind = right.st_kind && left.st_size = right.st_size
   && left.st_mtime = right.st_mtime && left.st_ctime = right.st_ctime
 let empty_digest = Agent_core_sha256.(to_hex (digest_string ""))
+let file_start = { at = 0; link = empty_digest }
 
 (* The witness is a chain over complete lines: a line's link is SHA-256 of the
    previous link's hex, the line, and its newline. The hash takes the three
@@ -782,6 +813,7 @@ let prefix_read_bytes = 65536
 (* Prefix verification runs in the index's blocking worker. Changed files
    require content evidence even for ordinary appends; filesystem timestamps
    alone cannot distinguish an append from a rewritten prefix plus growth.
+   {!reread_start} says how much of it a file needs.
 
    The ledger is read through one buffer, and each line's bytes go to its link
    as they arrive, so the chain [extend_digest] defines comes out without a
@@ -841,21 +873,39 @@ let fold_indexed_lines channel ~from ~init ~f =
     | exception End_of_file -> acc, offset in
   loop init
 
-let prefix_matches ~before path (held : continuity) =
+(* Whether the lines from [start] on still lead to [digest] at [until]. *)
+let still_reads ~before path ~start ~until digest =
   match
     with_ledger_file ~before path (fun channel ->
-      digest_prefix channel ~from:0 ~until:held.boundary empty_digest)
+      digest_prefix channel ~from:start.at ~until start.link)
   with
-  | Read digest -> Read (Option.equal String.equal digest (Some held.prefix_digest))
+  | Read found -> Read (Option.equal String.equal found (Some digest))
   | Left_its_path -> Left_its_path
   | Two_identities -> Two_identities
+
+(* Where to read a file from to see that it still holds what was proved at
+   [earlier]. The ledger is append-only, so a file that grew is read from the
+   last row proved: one that was cut and grew again does not hold that row
+   there. A file that changed without growing was not appended to, and is read
+   from its first byte.
+
+   On 2026-12-22 every read after an append read the whole file again, up to
+   the 16 MiB it rotates at: in 120 s of the live server 76 reads took 57.9 s,
+   the slowest tenth 2.7 s or more each, and every other read waited. *)
+let reread_start ~(earlier : Unix.stats) ~(now : Unix.stats) last_row =
+  if now.st_size > earlier.st_size then last_row else file_start
 
 (* Where the evidence that [held]'s prefix is still the file's came from. *)
 type prefix_proof =
   | Observed_here of { on_record : bool }
       (* this process saw the file read so after proving it *)
   | Recorded  (* the observation a process recorded beside [held] *)
-  | Read_again  (* the prefix itself, hashed now *)
+  | Read_again  (* the prefix, or its last row and on, hashed now *)
+
+(* Where a test acts on a file while a read of it is under way. *)
+type scan_edge =
+  | Scan_starts
+  | Scan_ended
 
 let cursor_matches_continuity ~(before : Unix.stats) ~(cursor : cursor option) (held : continuity) =
   match cursor with
@@ -867,38 +917,37 @@ let cursor_matches_continuity ~(before : Unix.stats) ~(cursor : cursor option) (
   | None -> false
 ;;
 
-let advance_file store ~(before_scan : (path:string -> unit) option) ~path ~(cursor : cursor option) =
+let advance_file
+      store
+      ~(on_scan : (scan_edge -> path:string -> unit) option)
+      ~path
+      ~(cursor : cursor option)
+  =
   let still = function
     | Read value -> value
     | Left_its_path -> raise Ledger_moved
     | Two_identities ->
-      (* A rebuild would meet the same file system: this read fails and the
-         index stays. *)
       Hashtbl.remove store.observations path;
-      raise
-        (Continuity_unavailable ("ledger path and its opened file differ in identity: " ^ path))
+      raise (two_identities path)
   in
   let regular_now () =
     match inspect_file path with
     | Ok (Regular stat) -> Ok stat
     | Ok Nothing -> raise Ledger_moved
-    | Error detail -> raise (Continuity_unavailable detail)
+    | Error detail -> raise (Ledger_unavailable detail)
   in
   let* before = regular_now () in
   let record_path = continuity_path_cached store path in
-  let observed_match =
-    match Hashtbl.find_opt store.observations path with
-    | Some observed when same_observed_file observed.stamp before -> Some observed
-    | Some _ | None -> None
-  in
+  let last_observed = Hashtbl.find_opt store.observations path in
   (* Warm fast path: when no test hook needs a scan callback, the day file,
      its SQLite cursor, and its continuity record file all carry the exact
      identity and stats already verified in this process. Skip continuity JSON
      parsing, day-file opens, and the SQLite write transaction. *)
   let warm_fast_path =
-    match before_scan, observed_match with
+    match on_scan, last_observed with
     | None, Some observed
-      when cursor_matches_continuity ~before ~cursor observed.continuity
+      when same_observed_file observed.stamp before
+           && cursor_matches_continuity ~before ~cursor observed.continuity
            && Option.fold ~none:false ~some:(same_observed_file observed.continuity_stamp)
                 (lstat_opt record_path) ->
       Some observed
@@ -910,14 +959,12 @@ let advance_file store ~(before_scan : (path:string -> unit) option) ~path ~(cur
       Hashtbl.replace store.observations path { observed with on_record = true };
     Ok before
   | None ->
-  let verified_observation = ref None in
-  let verified_continuity = ref None in
   let result =
     let saved_with_stamp = match load_continuity_with_stamp ~record_path path with
       | Ok saved -> saved
       | Error detail ->
         Hashtbl.remove store.observations path;
-        raise (Continuity_unavailable detail) in
+        raise (Ledger_unavailable detail) in
     let saved = Option.map fst saved_with_stamp in
     let saved_stamp = Option.map snd saved_with_stamp in
     let cursor_continues held = cursor_matches_continuity ~before ~cursor held in
@@ -928,52 +975,58 @@ let advance_file store ~(before_scan : (path:string -> unit) option) ~path ~(cur
        read: the retry would trust the record again instead of starting a new
        generation. *)
     let proof_of (held : continuity) =
+      let reads_from start =
+        still (still_reads ~before path ~start ~until:held.boundary held.prefix_digest) in
       if not (held.device = before.st_dev && held.inode = before.st_ino
               && held.boundary <= before.st_size) then None
-      else match observed_match with
+      else match last_observed with
         | Some observed when observed.continuity = held ->
-          Some (Observed_here { on_record = observed.on_record })
+          if same_observed_file observed.stamp before then
+            Some (Observed_here { on_record = observed.on_record }, observed.last_row)
+          else if reads_from (reread_start ~earlier:observed.stamp ~now:before observed.last_row)
+          then Some (Read_again, observed.last_row)
+          else None
         | Some _ | None ->
-          if cursor_continues held && recorded_observation_matches path held before then Some Recorded
-          else if still (prefix_matches ~before path held) then Some Read_again
+          if cursor_continues held && recorded_observation_matches path held before
+          then Some (Recorded, file_start)
+          else if reads_from file_start then Some (Read_again, file_start)
           else None in
     let fresh () =
       { generation = new_generation (); boundary = 0; prefix_digest = empty_digest
       ; device = before.st_dev; inode = before.st_ino } in
-    let* held, proof = match saved with
+    let* held, proof, proved_last_row = match saved with
       | None when Option.is_some cursor ->
         Hashtbl.remove store.observations path;
-        raise (Continuity_unavailable ("authoritative ledger continuity is missing: " ^ path))
+        raise (Ledger_unavailable ("authoritative ledger continuity is missing: " ^ path))
       | Some held ->
         (match proof_of held with
-         | Some proof -> Ok (held, Some proof)
-         | None -> Ok (fresh (), None))
-      | None -> Ok (fresh (), None) in
+         | Some (proof, last_row) -> Ok (held, Some proof, last_row)
+         | None -> Ok (fresh (), None, file_start))
+      | None -> Ok (fresh (), None, file_start) in
     (* Cold/revalidated fast path: an unchanged closed file whose prefix is
        already proved, whose byte size equals [held.boundary], and whose
        SQLite cursor already matches [held] has zero bytes to scan. Confirm
        [before] did not move and cache it without a SQLite write transaction. *)
     let unchanged_at_boundary =
-      match before_scan, proof, saved_stamp with
+      match on_scan, proof, saved_stamp with
       | None, Some proof_kind, Some continuity_stamp
         when cursor_continues held && before.st_size = held.boundary ->
         (match regular_now () with
          | Ok after when same_observed_file before after ->
-           let already_recorded =
+           let on_record =
              match proof_kind with
              | Observed_here { on_record } -> on_record
              | Recorded -> true
              | Read_again -> false
            in
-           Some (after, continuity_stamp, already_recorded)
+           Some
+             { stamp = before; continuity = held; last_row = proved_last_row; continuity_stamp
+             ; on_record }
          | Ok _ | Error _ -> None)
       | (Some _ | None), (Some _ | None), (Some _ | None) -> None
     in
     match unchanged_at_boundary with
-    | Some (after, continuity_stamp, already_recorded) ->
-      verified_observation := Some after;
-      verified_continuity := Some (held, Some continuity_stamp, already_recorded);
-      Ok ()
+    | Some _ as unchanged -> Ok unchanged
     | None ->
     let from, invalidate = match cursor with
       | Some cursor when cursor_continues held -> cursor.boundary, false
@@ -983,22 +1036,30 @@ let advance_file store ~(before_scan : (path:string -> unit) option) ~path ~(cur
       let* () = if invalidate then delete_path store ~table:"rows" ~path else Ok () in
       let scan_digest = ref (if from = held.boundary then held.prefix_digest else empty_digest) in
       let captured_prefix = ref (if from = held.boundary then Some held.prefix_digest else None) in
+      let last_row = ref proved_last_row in
       let* boundary =
         with_stmt store.db ~operation:"insert row" insert_sql (fun insert ->
         with_stmt store.db ~operation:"insert answer source" insert_answer_source_sql (fun insert_source ->
-          Option.iter (fun hook -> hook ~path) before_scan;
+          Option.iter (fun act -> act Scan_starts ~path) on_scan;
           let pending, boundary =
             still (with_ledger_file ~before path (fun channel ->
             fold_indexed_lines
               channel ~from ~init:(Ok ())
               ~f:(fun acc ~offset ~next line ->
                 let* () = acc in
+                let here = { at = offset; link = !scan_digest } in
                 scan_digest := extend_digest !scan_digest line;
                 if next = held.boundary then captured_prefix := Some !scan_digest;
-                let* row = indexable line in
+                let row =
+                  match indexable line with
+                  | Ok row -> row
+                  | Error detail ->
+                    raise (Ledger_unavailable (Printf.sprintf "%s at %s:%d" detail path offset))
+                in
                 match row with
                 | None -> Ok ()
                 | Some (keeper, ts, execution_id, codebase, file_path, observation_invalid, answer_sources) ->
+                  last_row := here;
                   reset_stmt insert;
                   let* () = bind_text store.db ~operation:"bind row" insert 1 path in
                   let* () = bind_int store.db ~operation:"bind row" insert 2 offset in
@@ -1024,6 +1085,7 @@ let advance_file store ~(before_scan : (path:string -> unit) option) ~path ~(cur
                       step_done store.db ~operation:"insert answer source" insert_source)
                       (Ok ()) sources)))
           in
+          Option.iter (fun act -> act Scan_ended ~path) on_scan;
           let* () = pending in
           Ok boundary))
       in
@@ -1040,25 +1102,24 @@ let advance_file store ~(before_scan : (path:string -> unit) option) ~path ~(cur
          rests on. Every write sets mtime and ctime and no call sets ctime
          back, so a write this misses keeps the size and lands in the same
          clock tick as the change [before] already shows; the interface
-         states that limit. The same file reading otherwise has its exact
-         prefix read again. A different file at the path is a rotation that
-         landed during the scan. *)
+         states that limit. The same file reading otherwise is read again
+         from the row the proof before the scan stood on, or from its first
+         byte ([reread_start]). A different file at the path is a rotation
+         that landed during the scan. *)
       let changed = Error ("ledger changed during indexing: " ^ path) in
       let* () =
         if not (same_file before after) then raise Ledger_moved
         else if boundary > after.st_size then changed
         else if same_observed_file before after then Ok ()
         else
-          let digest =
-            still (with_ledger_file ~before path (fun channel ->
-              digest_prefix channel ~from:0 ~until:boundary empty_digest)) in
-          if Option.equal String.equal digest (Some prefix_digest) then Ok () else changed in
-      verified_observation := Some after;
+          let start = reread_start ~earlier:before ~now:after proved_last_row in
+          if still (still_reads ~before path ~start ~until:boundary prefix_digest) then Ok ()
+          else changed in
       let next = { held with boundary; prefix_digest } in
       (* The record already says this when the prefix was proved by an
          observation that is on record and the read moved nothing: same
          continuity, and the file still reads as [before]. *)
-      let already_recorded =
+      let on_record =
         (match proof with
          | Some (Observed_here { on_record }) -> on_record
          | Some Recorded -> true
@@ -1072,30 +1133,34 @@ let advance_file store ~(before_scan : (path:string -> unit) option) ~path ~(cur
           | Ok () -> lstat_opt record_path
           | Error detail ->
             Hashtbl.remove store.observations path;
-            raise (Continuity_unavailable detail))
+            raise (Ledger_unavailable detail))
         else saved_stamp
       in
-      verified_continuity := Some (next, continuity_stamp, already_recorded);
-      with_stmt store.db ~operation:"write cursor" cursor_sql (fun stmt ->
-        let* () = bind_text store.db ~operation:"bind cursor" stmt 1 path in
-        let* () = bind_int store.db ~operation:"bind cursor" stmt 2 boundary in
-        let* () = bind_int store.db ~operation:"bind cursor" stmt 3 after.st_dev in
-        let* () = bind_int store.db ~operation:"bind cursor" stmt 4 after.st_ino in
-        let* () = bind_text store.db ~operation:"bind cursor" stmt 5 held.generation in
-        step_done store.db ~operation:"write cursor" stmt)) in
+      let+ () =
+        with_stmt store.db ~operation:"write cursor" cursor_sql (fun stmt ->
+          let* () = bind_text store.db ~operation:"bind cursor" stmt 1 path in
+          let* () = bind_int store.db ~operation:"bind cursor" stmt 2 boundary in
+          let* () = bind_int store.db ~operation:"bind cursor" stmt 3 after.st_dev in
+          let* () = bind_int store.db ~operation:"bind cursor" stmt 4 after.st_ino in
+          let* () = bind_text store.db ~operation:"bind cursor" stmt 5 held.generation in
+          step_done store.db ~operation:"write cursor" stmt)
+      in
+      Option.map
+        (fun continuity_stamp ->
+           { stamp = before; continuity = next; last_row = !last_row; continuity_stamp; on_record })
+        continuity_stamp) in
   (match result with
-   | Ok () ->
-     (match !verified_observation, !verified_continuity with
-      | Some stamp, Some (next, Some continuity_stamp, already_recorded)
-        when Option.fold ~none:false ~some:(same_observed_file stamp) (lstat_opt path)
-             && Option.fold ~none:false ~some:(same_observed_file continuity_stamp)
-                  (lstat_opt record_path) ->
-        let on_record = already_recorded || record_observation path next stamp in
-        Hashtbl.replace store.observations path
-          { stamp; continuity = next; continuity_stamp; on_record }
-      | Some _, _ | None, _ -> Hashtbl.remove store.observations path)
-   | Error _ -> Hashtbl.remove store.observations path);
-  Result.map (fun () -> before) result
+   | Ok (Some observed) ->
+     (* An append can have landed since [stamp]. The observation is kept: the
+        next read starts from its [last_row]. It is recorded for a later
+        process only while the file still reads as [stamp]. *)
+     let on_record =
+       observed.on_record
+       || (Option.fold ~none:false ~some:(same_observed_file observed.stamp) (lstat_opt path)
+           && record_observation path observed.continuity observed.stamp) in
+     Hashtbl.replace store.observations path { observed with on_record }
+   | Ok None | Error _ -> Hashtbl.remove store.observations path);
+  Result.map (fun (_ : observed option) -> before) result
 ;;
 
 let retire_missing_continuities ~ledger_dir ~expected_names =
@@ -1103,7 +1168,7 @@ let retire_missing_continuities ~ledger_dir ~expected_names =
   let entries =
     match Unix.lstat directory with
     | stat when stat.st_kind = Unix.S_DIR -> Sys.readdir directory |> Array.to_list
-    | _ -> raise (Continuity_unavailable "continuity directory is not a directory")
+    | _ -> raise (Ledger_unavailable "continuity directory is not a directory")
     | exception Unix.Unix_error (Unix.ENOENT, _, _) -> [] in
   let managed_name name =
     match Filename.extension name with
@@ -1122,15 +1187,15 @@ let retire_missing_continuities ~ledger_dir ~expected_names =
     let record_path = Filename.concat directory name in
     let json =
       try Yojson.Safe.from_string (Fs_compat.load_file record_path) with
-      | Yojson.Json_error detail -> raise (Continuity_unavailable detail) in
+      | Yojson.Json_error detail -> raise (Ledger_unavailable detail) in
     let path = match json with
       | `Assoc fields ->
         (match List.assoc_opt "ledger_path" fields with
          | Some (`String path)
            when String.equal (ledger_dir_of_day_path path) ledger_dir
                 && String.equal (continuity_path path) record_path -> path
-         | _ -> raise (Continuity_unavailable "invalid continuity owner during retirement"))
-      | _ -> raise (Continuity_unavailable "invalid continuity record during retirement") in
+         | _ -> raise (Ledger_unavailable "invalid continuity owner during retirement"))
+      | _ -> raise (Ledger_unavailable "invalid continuity record during retirement") in
     match Unix.lstat path with
     | _ -> ()
     | exception Unix.Unix_error (Unix.ENOENT, _, _) ->
@@ -1141,7 +1206,7 @@ let retire_missing_continuities ~ledger_dir ~expected_names =
     (List.filter managed_name entries)
 ;;
 
-let advance store ~before_scan ~paths ~cursors =
+let advance store ~on_scan ~paths ~cursors =
   let path_set =
     List.fold_left (fun acc path -> String_set.add path acc) String_set.empty paths
   in
@@ -1185,11 +1250,11 @@ let advance store ~before_scan ~paths ~cursors =
     | path :: rest ->
       let cursor = String_map.find_opt path cursor_map in
       let* file =
-        match advance_file store ~before_scan ~path ~cursor with
+        match advance_file store ~on_scan ~path ~cursor with
         | result -> result
-        | exception Ledger_moved ->
+        | exception ((Ledger_moved | Ledger_unavailable _) as exn) ->
           Hashtbl.remove store.observations path;
-          raise Ledger_moved
+          raise exn
       in
       advance_paths (String_map.add path file files) rest
   in
@@ -1214,7 +1279,7 @@ let select_between_sql ~filtered =
 (* Steps a statement over the six location columns. The query is newest
    first so a limit keeps the newest rows; the accumulator reverses it back
    to oldest first, which is the order the ledger readers return. *)
-let collect_locations store stmt =
+let collect_locations ?(require_execution = false) store stmt =
   let rec loop acc =
     match Sqlite3.step stmt with
     | Sqlite3.Rc.ROW ->
@@ -1229,7 +1294,8 @@ let collect_locations store stmt =
            , float_cell (Sqlite3.column stmt 4)
            , nullable_text_cell (Sqlite3.column stmt 5) )
          with
-         | Some path, Some offset, Some length, Some keeper, Some ts, Some execution_id ->
+         | Some path, Some offset, Some length, Some keeper, Some ts, Some execution_id
+           when not require_execution || Option.is_some execution_id ->
            loop ((path, Int64.to_int offset, Int64.to_int length, keeper, ts,
                   execution_id) :: acc)
          | _ -> Error "select rows: unexpected column types")
@@ -1239,17 +1305,21 @@ let collect_locations store stmt =
   loop []
 ;;
 
+let select_with_stmt store stmt ~keeper_name ~n =
+  let* () =
+    match keeper_name with
+    | Some name ->
+      let* () = bind_text store.db ~operation:"bind select" stmt 1 name in
+      bind_int store.db ~operation:"bind select" stmt 2 n
+    | None -> bind_int store.db ~operation:"bind select" stmt 1 n
+  in
+  collect_locations store stmt
+;;
+
 let select_locations store ~keeper_name ~n =
   let filtered = Option.is_some keeper_name in
   with_stmt store.db ~operation:"select rows" (select_sql ~filtered) (fun stmt ->
-    let* () =
-      match keeper_name with
-      | Some name ->
-        let* () = bind_text store.db ~operation:"bind select" stmt 1 name in
-        bind_int store.db ~operation:"bind select" stmt 2 n
-      | None -> bind_int store.db ~operation:"bind select" stmt 1 n
-    in
-    collect_locations store stmt)
+    select_with_stmt store stmt ~keeper_name ~n)
 ;;
 
 (* The oldest row the index still holds, across every Keeper: retention
@@ -1302,27 +1372,6 @@ let compare_execution_location
 let select_identity_locations ~sql store ~keeper_name ~identities =
   with_stmt store.db ~operation:"select execution rows" sql
     (fun stmt ->
-      let rec collect acc =
-        match Sqlite3.step stmt with
-        | Sqlite3.Rc.ROW ->
-          if Sqlite3.column_count stmt <> 6 then
-            Error "select execution rows: unexpected column types"
-          else
-            (match
-               ( text_cell (Sqlite3.column stmt 0)
-               , int_cell (Sqlite3.column stmt 1)
-               , int_cell (Sqlite3.column stmt 2)
-               , text_cell (Sqlite3.column stmt 3)
-               , float_cell (Sqlite3.column stmt 4)
-               , text_cell (Sqlite3.column stmt 5) )
-             with
-             | Some path, Some offset, Some length, Some keeper, Some ts, Some execution_id ->
-               collect ((path, Int64.to_int offset, Int64.to_int length, keeper, ts,
-                         Some execution_id) :: acc)
-             | _ -> Error "select execution rows: unexpected column types")
-        | Sqlite3.Rc.DONE -> Ok acc
-        | (Sqlite3.Rc.OK | Sqlite3.Rc.ERROR | Sqlite3.Rc.INTERNAL | Sqlite3.Rc.PERM | Sqlite3.Rc.ABORT | Sqlite3.Rc.BUSY | Sqlite3.Rc.LOCKED | Sqlite3.Rc.NOMEM | Sqlite3.Rc.READONLY | Sqlite3.Rc.INTERRUPT | Sqlite3.Rc.IOERR | Sqlite3.Rc.CORRUPT | Sqlite3.Rc.NOTFOUND | Sqlite3.Rc.FULL | Sqlite3.Rc.CANTOPEN | Sqlite3.Rc.PROTOCOL | Sqlite3.Rc.EMPTY | Sqlite3.Rc.SCHEMA | Sqlite3.Rc.TOOBIG | Sqlite3.Rc.CONSTRAINT | Sqlite3.Rc.MISMATCH | Sqlite3.Rc.MISUSE | Sqlite3.Rc.NOFLS | Sqlite3.Rc.AUTH | Sqlite3.Rc.FORMAT | Sqlite3.Rc.RANGE | Sqlite3.Rc.NOTADB | Sqlite3.Rc.UNKNOWN _) as rc -> Error (sqlite_error store.db "select execution rows" rc)
-      in
       let* batches =
         List.fold_left
           (fun acc execution_id ->
@@ -1330,44 +1379,123 @@ let select_identity_locations ~sql store ~keeper_name ~identities =
             reset_stmt stmt;
             let* () = bind_text store.db ~operation:"bind execution identity" stmt 1 keeper_name in
             let* () = bind_text store.db ~operation:"bind execution identity" stmt 2 execution_id in
-            let* locations = collect [] in
+            let* locations = collect_locations store stmt in
             Ok (List.sort compare_execution_location locations :: batches))
           (Ok []) (List.sort_uniq String.compare identities)
       in
       Ok (List.concat (List.rev batches)))
 ;;
 
+let row_changed path = Error ("indexed ledger row no longer matches its identity: " ^ path)
+
+(* The index names complete rows only, so a file too short for one is no
+   longer the file it read. *)
+let read_bytes channel ~path ~from ~len =
+  seek_in channel from;
+  match In_channel.really_input_string channel len with
+  | Some bytes -> Ok bytes
+  | None -> row_changed path
+;;
+
+let read_row channel (path, offset, length, keeper, ts, execution_id) =
+  let* line = read_bytes channel ~path ~from:offset ~len:length in
+  let* json =
+    try Ok (Yojson.Safe.from_string line) with
+    | Yojson.Json_error _ -> Error ("indexed ledger row is no longer readable: " ^ path)
+  in
+  if keeper_of_row json = Some keeper && ts_of_row json = Some ts
+     && execution_id_of_row json = execution_id
+  then Ok json
+  else row_changed path
+;;
+
+(* Enough of a row to name its tool. The writer puts the name before the
+   call's input and output, which are nearly all of a row: in 41,006 rows of
+   17 day files read on 2026-12-23 the name ended by byte 133, and a row was
+   6.6 KB on average. *)
+let row_start_bytes = 256
+
+(* The tool a row names, read from the start of the row. [None] when the start
+   ends before the name does: then only the whole row can tell. *)
+let tool_in_row_start start =
+  let exception Named of string in
+  let field () name lexer lexbuf =
+    if String.equal name "tool"
+    then raise_notrace (Named (Yojson.Safe.read_string lexer lexbuf))
+    else Yojson.Safe.skip_json lexer lexbuf
+  in
+  match Yojson.Safe.read_fields field () (Yojson.init_lexer ()) (Lexing.from_string start) with
+  | () -> None
+  | exception Named tool -> Some tool
+  | exception Yojson.Json_error _ -> None
+;;
+
+(* Failures in the caller's initializer, selector or projection say
+   nothing about the ledger and must never trigger an index rebuild. *)
+exception Projection_raised of exn * Printexc.raw_backtrace
+
+let[@inline] project f =
+  match f () with
+  | value -> value
+  | exception ((Unix.Unix_error _ | Sys_error _ | Sqlite3.Error _) as exn) ->
+    let trace = Printexc.get_raw_backtrace () in
+    raise_notrace (Projection_raised (exn, trace))
+;;
+
 (* Each row is read, checked and handed to [f] before the next one is read,
    so a caller that keeps only a small projection never holds the parsed
-   bodies of the whole selection at once. *)
-let map_locations ~files ~f locations =
-  let rec loop acc = function
-    | [] -> Ok (List.rev acc)
-    | ((path, offset, length, keeper, ts, execution_id) as location) :: rest ->
-      let* line =
-        match String_map.find_opt path files with
-        | None -> Error ("no indexed day file for row: " ^ path)
-        | Some file ->
-          (match Fs_compat.read_slice_for_file ~file ~path ~from:offset ~len:length with
-           | None -> raise Ledger_moved
-           | Some line -> Ok line)
-      in
-      let* json =
-        try Ok (Yojson.Safe.from_string line) with
-        | Yojson.Json_error _ -> Error ("indexed ledger row is no longer readable: " ^ path)
-      in
-      if String.length line = length
-         && keeper_of_row json = Some keeper && ts_of_row json = Some ts
-         && execution_id_of_row json = execution_id
-      then loop (match f location json with Some value -> value :: acc | None -> acc) rest
-      else Error ("indexed ledger row no longer matches its identity: " ^ path)
+   bodies of the whole selection at once. Rows that follow each other in one
+   day file are read through one open of it.
+
+   The rows of a tool [wants] refuses do not reach [f], and are parsed no
+   further than the tool's name. On 2026-12-23 a page of the connector feed
+   wanted 184 of 4,973 rows. Parsing every one of them whole, each through its
+   own open, kept the other readers of the ledger waiting for up to 4.6 s. *)
+let map_locations ?(wants = Fun.const true) ~files ~f locations =
+  let refused = Option.fold ~none:false ~some:(fun tool -> not (project (fun () -> wants tool))) in
+  let rec rows_of_file channel ~path acc = function
+    | ((row_path, offset, length, _, _, _) as location) :: rest
+      when String.equal row_path path ->
+      let* start = read_bytes channel ~path ~from:offset ~len:(Int.min length row_start_bytes) in
+      if refused (tool_in_row_start start)
+      then rows_of_file channel ~path acc rest
+      else
+        let* json = read_row channel location in
+        if refused (tool_of_row json)
+        then rows_of_file channel ~path acc rest
+        else (
+          match project (fun () -> f location json) with
+          | Some value -> rows_of_file channel ~path (value :: acc) rest
+          | None -> rows_of_file channel ~path acc rest)
+    | ([] | _ :: _) as rest -> Ok (acc, rest)
   in
-  loop [] locations
+  let rec by_file acc = function
+    | [] -> Ok (List.rev acc)
+    | (path, _, _, _, _, _) :: _ as locations ->
+      (match String_map.find_opt path files with
+       | None -> Error ("no indexed day file for row: " ^ path)
+       | Some before ->
+         (match
+            with_ledger_file ~before path (fun channel ->
+              let read = rows_of_file channel ~path acc locations in
+              (* A day file only grows. One that is shorter now was cut under
+                 this read, and a row passed over by its tool may have lost
+                 its end. *)
+              if in_channel_length channel < before.Unix.st_size then raise Ledger_moved;
+              read)
+          with
+          | Read read ->
+            let* acc, rest = read in
+            by_file acc rest
+          | Left_its_path -> raise Ledger_moved
+          | Two_identities -> raise (two_identities path)))
+  in
+  by_file [] locations
 ;;
 
 let rows_of_locations ~files locations = map_locations ~files ~f:(fun _ json -> Some json) locations
 
-let with_index_opt ~before_scan ~store:ledger ~read =
+let with_index_opt ~on_scan ~store:ledger ~read =
   with_store (fun () ->
     let ledger_dir = Dated_jsonl.base_dir ledger in
     let attempt () =
@@ -1381,25 +1509,25 @@ let with_index_opt ~before_scan ~store:ledger ~read =
             Dated_jsonl.range_day_file_paths_result ~refresh ledger ~since:"1970-01-01"
               ~until:(Jsonl_writer.day_key ~ts:(Unix.gettimeofday ()))
           with
-          | Ok paths -> Ok paths
+          | Ok paths -> paths
           | Error (Dated_jsonl.Io_error
                     { operation = Dated_jsonl.Inspect | Dated_jsonl.List_directory; path; _ } as error) ->
             (match Unix.lstat path with
              | exception Unix.Unix_error (Unix.ENOENT, _, _) -> raise Ledger_moved
-             | exception Unix.Unix_error _ -> Error (Dated_jsonl.read_error_to_string error)
-             | (_ : Unix.stats) -> Error (Dated_jsonl.read_error_to_string error))
+             | exception Unix.Unix_error _ -> raise (Ledger_unavailable (Dated_jsonl.read_error_to_string error))
+             | (_ : Unix.stats) -> raise (Ledger_unavailable (Dated_jsonl.read_error_to_string error)))
           | Error
               (( Dated_jsonl.Io_error { operation = Dated_jsonl.Open_file | Dated_jsonl.Read_file
                                 | Dated_jsonl.Check_selection | Dated_jsonl.Check_terminator; _ }
                | Dated_jsonl.Invalid_offset _ | Dated_jsonl.Invalid_date_range _
                | Dated_jsonl.Not_a_directory _ | Dated_jsonl.Invalid_layout_entry _
                | Dated_jsonl.Non_regular_file _ ) as error) ->
-            Error (Dated_jsonl.read_error_to_string error)
+            raise (Ledger_unavailable (Dated_jsonl.read_error_to_string error))
         in
         File_lock_eio.with_durable_lock
           ~lock_path:(Filename.concat ledger_dir ".continuity.lock") (fun () ->
             let advance_snapshot ~refresh =
-              let* paths = paths_now ~refresh in
+              let paths = paths_now ~refresh in
               let* cursors = read_cursors store in
               let expected_names =
                 List.fold_left
@@ -1408,12 +1536,12 @@ let with_index_opt ~before_scan ~store:ledger ~read =
                   paths
               in
               retire_missing_continuities ~ledger_dir ~expected_names;
-              let* files = advance store ~before_scan ~paths ~cursors in
+              let* files = advance store ~on_scan ~paths ~cursors in
               let reading = read ~files store in
               (* A previous read can finish after a rename and before the
                  writer recreates the current file. Every known inode may
                  still match, so only a fresh listing can reveal that name. *)
-              let* after = paths_now ~refresh:true in
+              let after = paths_now ~refresh:true in
               if List.equal String.equal paths after then reading else raise Ledger_moved
             in
             (* Give a concurrent rotation a fresh snapshot. If that snapshot
@@ -1424,9 +1552,10 @@ let with_index_opt ~before_scan ~store:ledger ~read =
               (match advance_snapshot ~refresh:true with
                | result -> result
                | exception Ledger_moved ->
-                 raise (Continuity_unavailable "ledger moved again during a fresh read")))
-        |> Result.map_error File_lock_eio.durable_lock_error_to_string
-        |> Result.join
+                 raise (Ledger_unavailable "ledger moved again during a fresh read")))
+        |> function
+        | Ok reading -> reading
+        | Error error -> raise (Ledger_unavailable (File_lock_eio.durable_lock_error_to_string error))
       with
       | Sys_error detail -> Error ("read index: " ^ detail)
       | Unix.Unix_error (error, operation, path) ->
@@ -1449,20 +1578,44 @@ let with_index_opt ~before_scan ~store:ledger ~read =
         match attempt () with
         | Ok _ as result -> result
         | Error detail as error -> discard ~because:detail; error
-    with Continuity_unavailable detail -> Error detail)
+    with
+    | Ledger_unavailable detail -> Error detail
+    | Projection_raised (exn, trace) -> Printexc.raise_with_backtrace exn trace)
 ;;
 
-let with_index ~store ~read = with_index_opt ~before_scan:None ~store ~read
+let with_index ~store ~read = with_index_opt ~on_scan:None ~store ~read
 
-let recent_rows_with ~before_scan ~store ?keeper_name ~n () =
+let latest_by_keeper ~store ~keeper_names ~project =
+  match List.sort_uniq String.compare keeper_names with
+  | [] -> Ok (fun ~keeper_name:_ -> None)
+  | names ->
+    with_index ~store ~read:(fun ~files index ->
+      with_stmt index.db ~operation:"select latest calls" (select_sql ~filtered:true)
+        (fun stmt ->
+          let rec collect rows = function
+            | [] -> Ok (fun ~keeper_name -> String_map.find_opt keeper_name rows)
+            | name :: rest ->
+              reset_stmt stmt;
+              let* locations = select_with_stmt index stmt ~keeper_name:(Some name) ~n:1 in
+              let* values = map_locations ~files ~f:(fun _ row -> Some (project row)) locations in
+              let rows = match values with
+                | [] -> rows
+                | value :: _ -> String_map.add name value rows
+              in
+              collect rows rest
+          in
+          collect String_map.empty names))
+;;
+
+let recent_rows_with ~on_scan ~store ?keeper_name ~n () =
   if n <= 0 then Ok []
-  else with_index_opt ~before_scan ~store ~read:(fun ~files index ->
+  else with_index_opt ~on_scan ~store ~read:(fun ~files index ->
     let* locations = select_locations index ~keeper_name ~n in
     rows_of_locations ~files locations)
 ;;
 
 let recent_rows ~store ?keeper_name ~n () =
-  recent_rows_with ~before_scan:None ~store ?keeper_name ~n ()
+  recent_rows_with ~on_scan:None ~store ?keeper_name ~n ()
 ;;
 
 type window =
@@ -1493,6 +1646,51 @@ let rows_between ~store ?keeper_name ~from ~until ~limit () =
         in
         let* entries = rows_of_locations ~files kept in
         Ok { entries; truncated; ledger_from })
+;;
+
+type span =
+  { keeper_name : string
+  ; from : float
+  ; until : float
+  }
+
+(* SQLite reads a negative LIMIT as no limit. *)
+let no_row_limit = -1
+
+let fold_spans ~store ~start ~wants ~f =
+  let refused { from; until; keeper_name = _ } =
+    if not (Float.is_finite from && Float.is_finite until) then
+      Some "fold_spans: the window bounds must be finite"
+    else if until < from then Some "fold_spans: the window ends before it starts"
+    else None
+  in
+  let* folded = with_index ~store ~read:(fun ~files index ->
+    let* ledger_from = select_oldest_ts index in
+    let spans, init = project (fun () -> start ~ledger_from) in
+    match List.find_map refused spans with
+    (* A window that cannot be read says nothing about the index, and an
+       [Error] of this read would delete it. *)
+    | Some refusal -> Ok (Error refusal)
+    | None ->
+      List.fold_left
+        (fun folded { keeper_name; from; until } ->
+          let* folded = folded in
+          let* locations =
+            select_locations_between index ~keeper_name:(Some keeper_name) ~from ~until
+              ~n:no_row_limit
+          in
+          let accumulated = ref folded in
+          let* (_ : unit list) =
+            map_locations ~files locations
+              ~wants:(fun tool -> wants ~keeper_name ~tool)
+              ~f:(fun _ row ->
+                accumulated := f !accumulated ~keeper_name row;
+                None)
+          in
+          Ok !accumulated)
+        (Ok init) spans
+      |> Result.map Result.ok) in
+  folded
 ;;
 
 let by_execution_ids ~store ~keeper_name ~execution_ids =
@@ -1527,8 +1725,8 @@ let addressed_rows ~store ~codebase ?keeper_name ~limit ~offset () =
         "SELECT EXISTS(SELECT 1 FROM rows WHERE observation_invalid = 1)" in
     let* ambiguous = single_int index.db ~operation:"check observation execution identity"
         "SELECT EXISTS(SELECT 1 FROM execution_identities WHERE row_count > 1)" in
-    if invalid <> 0 then Error "canonical tool observation metadata is invalid"
-    else if ambiguous <> 0 then Error "canonical tool observation execution identity is ambiguous"
+    if invalid <> 0 then raise (Ledger_unavailable "canonical tool observation metadata is invalid")
+    else if ambiguous <> 0 then raise (Ledger_unavailable "canonical tool observation execution identity is ambiguous")
     else
       let sql =
         "SELECT ledger_path, ledger_offset, ledger_length, keeper_name, ts, execution_id \
@@ -1546,27 +1744,7 @@ let addressed_rows ~store ~codebase ?keeper_name ~limit ~offset () =
         in
         let* () = bind_int index.db ~operation:"bind observation query" stmt next_idx limit in
         let* () = bind_int index.db ~operation:"bind observation query" stmt (next_idx + 1) offset in
-        let rec loop acc =
-          match Sqlite3.step stmt with
-          | Sqlite3.Rc.ROW ->
-            if Sqlite3.column_count stmt <> 6 then
-              Error "addressed observation query has invalid columns"
-            else
-              (match
-                 ( text_cell (Sqlite3.column stmt 0)
-                 , int_cell (Sqlite3.column stmt 1)
-                 , int_cell (Sqlite3.column stmt 2)
-                 , text_cell (Sqlite3.column stmt 3)
-                 , float_cell (Sqlite3.column stmt 4)
-                 , text_cell (Sqlite3.column stmt 5) )
-               with
-               | Some path, Some offset, Some length, Some keeper, Some ts, Some execution ->
-                 loop ((path, Int64.to_int offset, Int64.to_int length, keeper, ts, Some execution) :: acc)
-               | _ -> Error "addressed observation query has invalid columns")
-          | Sqlite3.Rc.DONE -> Ok (List.rev acc)
-          | (Sqlite3.Rc.OK | Sqlite3.Rc.ERROR | Sqlite3.Rc.INTERNAL | Sqlite3.Rc.PERM | Sqlite3.Rc.ABORT | Sqlite3.Rc.BUSY | Sqlite3.Rc.LOCKED | Sqlite3.Rc.NOMEM | Sqlite3.Rc.READONLY | Sqlite3.Rc.INTERRUPT | Sqlite3.Rc.IOERR | Sqlite3.Rc.CORRUPT | Sqlite3.Rc.NOTFOUND | Sqlite3.Rc.FULL | Sqlite3.Rc.CANTOPEN | Sqlite3.Rc.PROTOCOL | Sqlite3.Rc.EMPTY | Sqlite3.Rc.SCHEMA | Sqlite3.Rc.TOOBIG | Sqlite3.Rc.CONSTRAINT | Sqlite3.Rc.MISMATCH | Sqlite3.Rc.MISUSE | Sqlite3.Rc.NOFLS | Sqlite3.Rc.AUTH | Sqlite3.Rc.FORMAT | Sqlite3.Rc.RANGE | Sqlite3.Rc.NOTADB | Sqlite3.Rc.UNKNOWN _) as rc -> Error (sqlite_error index.db "select addressed observations" rc)
-        in
-        loop []) in
+        Result.map List.rev (collect_locations ~require_execution:true index stmt)) in
       let* rows = rows_of_locations ~files locations in
       let* () = List.fold_left (fun acc row ->
         let* () = acc in
@@ -1656,31 +1834,8 @@ let rows_after ~store ~keeper_name ~after ~project =
           let* () = bind_text index.db ~operation:"bind frontier range" stmt 2 head.path in
           let* () = bind_int index.db ~operation:"bind frontier range" stmt 3 from in
           let* () = bind_int index.db ~operation:"bind frontier range" stmt 4 head.offset in
-          let rec loop acc =
-            match Sqlite3.step stmt with
-            | Sqlite3.Rc.ROW ->
-              if Sqlite3.column_count stmt <> 6 then
-                Error "select after frontier: unexpected column types"
-              else
-                (match
-                   ( text_cell (Sqlite3.column stmt 0)
-                   , int_cell (Sqlite3.column stmt 1)
-                   , int_cell (Sqlite3.column stmt 2)
-                   , text_cell (Sqlite3.column stmt 3)
-                   , float_cell (Sqlite3.column stmt 4) )
-                 with
-                 | Some path, Some offset, Some length, Some keeper, Some ts ->
-                   let* execution_id = match Sqlite3.column stmt 5 with
-                     | Sqlite3.Data.TEXT value -> Ok (Some value)
-                     | Sqlite3.Data.NULL -> Ok None
-                     | Sqlite3.Data.NONE | Sqlite3.Data.INT _ | Sqlite3.Data.FLOAT _
-                     | Sqlite3.Data.BLOB _ -> Error "select after frontier: invalid execution identity" in
-                   loop ((path, Int64.to_int offset, Int64.to_int length, keeper, ts, execution_id) :: acc)
-                 | _ -> Error "select after frontier: unexpected column types")
-            | Sqlite3.Rc.DONE -> Ok (List.rev acc)
-            | (Sqlite3.Rc.OK | Sqlite3.Rc.ERROR | Sqlite3.Rc.INTERNAL | Sqlite3.Rc.PERM | Sqlite3.Rc.ABORT | Sqlite3.Rc.BUSY | Sqlite3.Rc.LOCKED | Sqlite3.Rc.NOMEM | Sqlite3.Rc.READONLY | Sqlite3.Rc.INTERRUPT | Sqlite3.Rc.IOERR | Sqlite3.Rc.CORRUPT | Sqlite3.Rc.NOTFOUND | Sqlite3.Rc.FULL | Sqlite3.Rc.CANTOPEN | Sqlite3.Rc.PROTOCOL | Sqlite3.Rc.EMPTY | Sqlite3.Rc.SCHEMA | Sqlite3.Rc.TOOBIG | Sqlite3.Rc.CONSTRAINT | Sqlite3.Rc.MISMATCH | Sqlite3.Rc.MISUSE | Sqlite3.Rc.NOFLS | Sqlite3.Rc.AUTH | Sqlite3.Rc.FORMAT | Sqlite3.Rc.RANGE | Sqlite3.Rc.NOTADB | Sqlite3.Rc.UNKNOWN _) as rc -> Error (sqlite_error index.db "select after frontier" rc)
-          in
-          let* locations = loop [] in
+          let* locations = collect_locations index stmt in
+          let locations = List.rev locations in
           let* positioned = map_locations ~files locations ~f:(fun (_, offset, _, _, _, _) row ->
             Option.map (fun value -> { position = {head with offset}; value }) (project row)) in
           Ok (positioned :: batches)) (Ok []) frontier) in
@@ -1690,8 +1845,13 @@ let rows_after ~store ~keeper_name ~after ~project =
 
 module For_testing = struct
   let select_execution_sql = select_execution_sql
-  let recent_rows ~before_scan ~store ?keeper_name ~n () =
-    recent_rows_with ~before_scan:(Some before_scan) ~store ?keeper_name ~n ()
+  let recent_rows ?(after_scan = fun ~path:_ -> ()) ~before_scan ~store ?keeper_name ~n () =
+    let on_scan edge ~path =
+      match edge with
+      | Scan_starts -> before_scan ~path
+      | Scan_ended -> after_scan ~path
+    in
+    recent_rows_with ~on_scan:(Some on_scan) ~store ?keeper_name ~n ()
   let empty_digest = empty_digest
   let extend_digest = extend_digest
   let digest_prefix ~path ~from ~until digest =

@@ -102,14 +102,6 @@ let init_tool = with_required_permission Masc_domain.CanInit mutating_tool
 let reset_tool = with_required_permission Masc_domain.CanReset mutating_tool
 let admin_tool = with_required_permission Masc_domain.CanAdmin mutating_tool
 
-let local_runtime_tool operation =
-  let policy = Local_runtime_tool_policy.execution_policy operation in
-  with_execution_policy
-    ~readonly:policy.read_only
-    ~idempotent:policy.idempotent
-    (default_metadata ~required_permission:policy.required_permission)
-;;
-
 let hidden_runtime_tool reason meta =
   {
     meta with
@@ -189,14 +181,10 @@ let route_auth_rows : (string * metadata) list =
 let catalog_rows : (string * Keeper_access_scope.column * metadata) list =
   let open Keeper_access_scope in
   [
-    ( "masc_operator_judgment_write", No_keeper,
-      hidden_active
-        ~required_permission:Masc_domain.CanAdmin
-        "Internal operator-judge write path hidden from the default tool list; use for operator judgment experiments and automation." );
     (* Physically removed: masc_interrupt, masc_approve, masc_reject,
        masc_pending_interrupts, masc_branch (masc-checkpoint CLI removed,
-       #4709/#4734), operator_judgment_latest, hat_wear, hat_status,
-       encryption_*, generate_key, tempo*, cost_log, cost_report (#4709/#4757). *)
+       #4709/#4734), hat_wear, hat_status, encryption_*,
+       generate_key, tempo*, cost_log, cost_report (#4709/#4757). *)
     (* Explicit execution metadata for registered tools. *)
     ("masc_status", No_keeper, read_state_tool);
     ("masc_tasks", No_keeper, read_state_tool);
@@ -237,9 +225,6 @@ let catalog_rows : (string * Keeper_access_scope.column * metadata) list =
     ("masc_dashboard", No_keeper, read_state_tool);
     ("masc_board_list", No_keeper, read_state_tool);
     ("masc_board_post_get", No_keeper, read_state_tool);
-    ("masc_board_curation_read", No_keeper, read_state_tool);
-    ( "masc_board_curation_submit", No_keeper,
-      broadcast_tool );
     ("masc_tool_help", No_keeper, read_state_tool);
     ("masc_transition", No_keeper, complete_task_tool);
     ("masc_plan_set_task", No_keeper, broadcast_tool);
@@ -288,7 +273,6 @@ let catalog_rows : (string * Keeper_access_scope.column * metadata) list =
        outcome. *)
     ("masc_keeper_msg", Names_keeper { argument = "name"; scope = Private_mutate }, broadcast_tool);
     ("masc_keeper_delegate_cancel", Names_keeper { argument = "target"; scope = Private_mutate }, broadcast_tool);
-    ("masc_keeper_delegate_list", Names_keeper { argument = "target"; scope = Private_read }, read_state_tool);
     ("masc_keeper_delegate_targets", No_keeper, read_state_tool);
     ("masc_keeper_audit", Carries_keepers, read_state_tool);
     ("masc_keeper_waiting_inventory", Carries_keepers, read_state_tool);
@@ -304,7 +288,6 @@ let catalog_rows : (string * Keeper_access_scope.column * metadata) list =
     ("masc_plan_clear_task", No_keeper, broadcast_tool);
     ("masc_config", No_keeper, read_state_tool);
     ("masc_check", No_keeper, read_state_tool);
-    ("masc_agent_fitness", No_keeper, read_state_tool);
     ("masc_agent_timeline", Names_keeper { argument = "agent_name"; scope = Private_read }, read_state_tool);
     ("masc_get_metrics", No_keeper, read_state_tool);
     ("masc_operator_snapshot", No_keeper, read_state_tool);
@@ -312,13 +295,8 @@ let catalog_rows : (string * Keeper_access_scope.column * metadata) list =
     (* Confirming runs the staged action without checking its permission
        again, so it takes the permission staging did. *)
     ("masc_operator_confirm", Resolves_keeper, with_required_permission Masc_domain.CanAdmin broadcast_tool);
-    ("masc_runtime_verify", No_keeper, local_runtime_tool Local_runtime_tool_policy.Verify);
-    ( "masc_runtime_ollama_probe"
-    , No_keeper, local_runtime_tool Local_runtime_tool_policy.Ollama_probe );
-    ("masc_decide", No_keeper, local_runtime_tool Local_runtime_tool_policy.Systemone_decide);
     ("masc_board_hearths", No_keeper, read_state_tool);
     ("masc_board_search", No_keeper, read_state_tool);
-    ("masc_board_profile", No_keeper, read_state_tool);
     ("masc_board_stats", No_keeper, read_state_tool);
     ("masc_board_sub_board_list", No_keeper, read_state_tool);
     ("masc_board_sub_board_get", No_keeper, read_state_tool);
@@ -371,9 +349,6 @@ let catalog_rows : (string * Keeper_access_scope.column * metadata) list =
         "Keeper code-query runtime tool; it asks the turn's language server, so it is \
          callable from a keeper and hidden from the public MCP schema surface."
         read_state_tool );
-    ("masc_fusion", Own_keepers, broadcast_tool);
-    ("masc_fusion_status", Own_keepers, read_state_tool);
-    ("masc_fusion_decision", Own_keepers, broadcast_tool);
     ("masc_wiki_list", No_keeper, read_state_tool);
     ("masc_wiki_read", No_keeper, read_state_tool);
     ("masc_wiki_create", No_keeper, broadcast_tool);
@@ -427,13 +402,6 @@ let catalog_rows : (string * Keeper_access_scope.column * metadata) list =
     ("keeper_check_start", Own_keepers, keeper_shard_write);
     ("keeper_check_status", Own_keepers, keeper_shard_read);
     ("keeper_check_cancel", Own_keepers, keeper_shard_write);
-    (* Owned isolated jobs. [keeper_job_result] only reads stored records;
-       start and cancel create or change a job, and status persists reconciled
-       evidence, so those three are writes. *)
-    ("keeper_job_result", Own_keepers, keeper_shard_read);
-    ("keeper_job_start", Own_keepers, keeper_shard_write);
-    ("keeper_job_status", Own_keepers, keeper_shard_write);
-    ("keeper_job_cancel", Own_keepers, keeper_shard_write);
     (* Ending the turn on a background receipt records the wait in the
        conversation's execution record, so the call is a write. *)
     ("keeper_receipt_wait", Own_keepers, keeper_shard_write);
@@ -474,8 +442,6 @@ let catalog_rows : (string * Keeper_access_scope.column * metadata) list =
     ("masc_web_search", No_keeper, keeper_shard_read);
     ("masc_web_fetch", No_keeper, keeper_shard_read);
     ("masc_file_list", Own_keepers, keeper_shard_read);
-    ("masc_file_upload", Own_keepers, keeper_shard_write);
-    ("masc_file_delete", Own_keepers, keeper_shard_write);
     ("keeper_workspace_memory_read", No_keeper, keeper_shard_read);
     ("keeper_memory_search", Own_keepers, keeper_shard_read);
     ("keeper_memory_select", Own_keepers, keeper_shard_read);

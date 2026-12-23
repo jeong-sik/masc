@@ -110,9 +110,9 @@ type resolver_catalog_input =
   | Embedded_with_targets of declared_target list
       (** The embedded catalog for provider and model facts, plus the slots the
           caller declares. The embedded catalog carries no [[targets]] rows of
-          its own, so these are the whole target set. *)
+          its own, so these are the whole target set. Their ids are told apart
+          as written, upper and lower case included. *)
   | Full_replacement of catalog_document
-  | Full_replacement_file of string
 
 type target_ref_error =
   | Empty_target_ref
@@ -150,10 +150,6 @@ type resolver_endpoint_error =
   | Invalid_gemini_model_path
 
 type resolver_snapshot_error =
-  | Catalog_read_failed of
-      { path : string
-      ; detail : string
-      }
   | Catalog_parse_failed of
       { source : resolver_catalog_source
       ; detail : string
@@ -574,11 +570,26 @@ val load_resolver_snapshot
   -> unit
   -> (resolver_snapshot, resolver_snapshot_error) result
 
+(** What [load_resolver_snapshot] refuses in the base URL and the request path
+    of a binding. One such target costs the caller the whole snapshot, so a
+    deployment asks this of a binding before it declares it. A model name that
+    makes no Gemini path is refused there too and not said here. *)
+val binding_address_error : Provider_config.t -> resolver_endpoint_error option
+
 val resolver_catalog_generation : resolver_snapshot -> catalog_generation
 val resolver_catalog_evidence : resolver_snapshot -> catalog_evidence
 val resolver_rejected_target_bindings
   :  resolver_snapshot
   -> rejected_target_binding list
+
+(** The row the catalog does not have for a target. One without a model row is
+    still bound when it brings a [Declared_model]. *)
+val missing_catalog_row
+  :  Model_catalog.t
+  -> provider_ref:string
+  -> model_id:string
+  -> resolver_binding_component option
+
 val catalog_generation_fingerprint : catalog_generation -> string
 val catalog_evidence_sha256 : catalog_evidence -> string
 val target_identity_fingerprint : target_identity -> string

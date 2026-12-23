@@ -14,6 +14,7 @@ type runtime =
   ; provider_id : string
   ; model : string
   ; model_table_id : string
+  ; binding_table_key : string option
   ; declared_reasoning_effort : string option
   ; transport : transport
   ; exact_slot_kind : exact_slot_kind
@@ -85,7 +86,7 @@ type 'registry projection =
 
 type t = exact_lanes projection
 
-let read_runtime ~target_source ~read_standing ~admission_of (rt : Runtime_instance.t) : runtime =
+let read_runtime ~read_standing ~admission_of (rt : Runtime_instance.t) : runtime =
   let effective_max_context, max_context_source =
     match Runtime_instance.resolve_max_context_of_runtime rt with
     | Some resolution -> resolution
@@ -98,7 +99,7 @@ let read_runtime ~target_source ~read_standing ~admission_of (rt : Runtime_insta
   let media_caps = Runtime_instance.effective_media_capabilities rt in
   let credential_state = Runtime_credential_state.of_runtime rt in
   let evidence : Runtime_standing.runtime_reading =
-    read_standing ~key_missing:(Runtime_credential_state.key_missing credential_state)
+    read_standing ~credential:(Runtime_credential_state.for_standing credential_state [ rt ])
       ~scope:(Runtime_instance.quota_scope_of_runtime rt) rt.candidate_backpressure
   in
   { runtime_id = rt.id
@@ -106,6 +107,7 @@ let read_runtime ~target_source ~read_standing ~admission_of (rt : Runtime_insta
   ; provider_id = rt.provider.id
   ; model = rt.model.api_name
   ; model_table_id = rt.model.table_id
+  ; binding_table_key = rt.binding.table_key
   ; declared_reasoning_effort =
       Option.map Llm_provider.Reasoning_effort.to_string rt.model.reasoning_effort
   ; transport =
@@ -128,7 +130,7 @@ let read_runtime ~target_source ~read_standing ~admission_of (rt : Runtime_insta
       (match rt.execution with
        | Runtime_execution.Agent_core _ -> rt.binding.max_concurrent
        | Codex_app_server _ | Claude_code _ | Acp _ -> None)
-  ; exact_body_deadline_missing = Runtime.exact_slot_lacks_body_deadline ~target_source rt
+  ; exact_body_deadline_missing = Runtime.exact_slot_lacks_body_deadline rt
   ; standing = evidence.standing
   ; last_answered = evidence.last_answered
   ; admission = admission_of rt
@@ -145,8 +147,7 @@ let read_runtime ~target_source ~read_standing ~admission_of (rt : Runtime_insta
 
 let runtime_reader ~now ~admission_of =
   let read_standing = Runtime_standing.reader ~now ~rest_sec:Keeper_turn_driver.rate_limit_rest_sec in
-  let target_source = Runtime.exact_output_target_source () in
-  read_runtime ~target_source ~read_standing ~admission_of
+  read_runtime ~read_standing ~admission_of
 ;;
 
 let runtime_of ~now rt = runtime_reader ~now ~admission_of:Runtime_admission.of_runtime rt
@@ -188,7 +189,9 @@ let read_exact_lanes () =
 
 let project ~now ~(config : Workspace.config) ~admission_of ~registry =
   let snapshot = Runtime.dashboard_runtime_resolved_snapshot () in
-  let keeper_names = Runtime_dispatch_lanes.all_keeper_names ~snapshot ~config in
+  let keeper_names =
+    Runtime_dispatch_lanes.all_keeper_names ~assignments:snapshot.rs_assignments ~config
+  in
   let read = runtime_reader ~now ~admission_of in
   let runtimes = List.map read snapshot.rs_runtimes in
   (* The configured route may be a lane. Match its materialized entry

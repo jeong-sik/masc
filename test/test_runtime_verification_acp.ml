@@ -4,23 +4,26 @@ open Alcotest
 module Verify = Runtime_verification
 
 let test_acp_verification_identity () =
+  (* A Muse host keeps what it unpacks in the user's config folder. *)
+  let config_home = Filename.temp_dir "acp-model-check-config-" "" |> Unix.realpath in
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree config_home)
+  @@ fun () ->
+  Unix.putenv "XDG_CONFIG_HOME" config_home;
   let script = Unix.realpath "fixtures/verification_acp.py" in
   let probe ?(driver = "kimi_code") ?(effort = "") api_name scenario =
     let source = Printf.sprintf {|
 [runtime]
-default = "local.requested"
+default = "main"
 [providers.local]
 protocol = "acp"
 driver = %S
 command = "python3"
 args = [%S, %S]
-[models.requested]
-api-name = %S
+[runtime.orders.main]
+steps = [{ service = %S, model = %S%s }]
+[runtime.services.%s.models.%S]
 max-context = 65536
-tools-support = true
-%s
-[local.requested]
-|} driver script scenario api_name effort in
+|} driver script scenario driver api_name effort driver api_name in
     let config = match Runtime_toml.parse_string source with
       | Ok config -> config
       | Error errors ->
@@ -59,6 +62,9 @@ tools-support = true
       (not unsupported.Verify.tool_called &&
        match unsupported.failure with Some (Verify.Provider_rejected _) -> true | _ -> false)
   in
+  let spent = probe "chosen" "spent" in
+  check bool "a plan that is used up is told as one" true
+    (match spent.failure with Some (Verify.Quota_exhausted _) -> true | _ -> false);
   refused (probe "chosen" "options");
   refused (probe "chosen" "empty");
   let accepted = probe "chosen" "accepted" in
@@ -66,7 +72,7 @@ tools-support = true
     (accepted.failure = None && accepted.observed_model = Some "chosen");
   refused (probe "chosen" "declined");
   refused (probe "chosen" "revoked");
-  let check_effort = probe ~effort:{|reasoning-effort = "high"|} "chosen" in
+  let check_effort = probe ~effort:{|, effort = "high"|} "chosen" in
   let stable = check_effort "effort-kept" in
   check bool "effort kept the selected choice" true
     (stable.failure = None && stable.observed_model = Some "chosen");
@@ -75,7 +81,7 @@ tools-support = true
     (alias.failure = None && alias.observed_model = Some "qualified");
   (* The host refuses an effort it did not start with, and this scenario
      refuses an effort option. *)
-  let started = probe ~driver:"muse_code" ~effort:{|reasoning-effort = "high"|} "chosen" "accepted" in
+  let started = probe ~driver:"muse_code" ~effort:{|, effort = "high"|} "chosen" "accepted" in
   check bool "a host that takes effort at its start is verified at it" true
     (started.failure = None && started.observed_model = Some "chosen");
   refused (check_effort "effort-changed");

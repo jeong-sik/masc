@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { graphqlOperation } from '../../test-support/graphql-request'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, waitFor } from '@testing-library/react'
 import { h } from '../../lib/html'
@@ -28,7 +29,7 @@ describe('KeeperForksFleetStrip', () => {
     const requests: Record<string, unknown>[] = []
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input)
-      if (!url.includes('KeeperForksFleetRelayQuery')) return jsonResponse({})
+      if (graphqlOperation(url, init) !== 'KeeperForksFleetRelayQuery') return jsonResponse({})
       const parsedUrl = new URL(url, 'http://localhost')
       const queryVars = parsedUrl.searchParams.get('variables')
       const vars =

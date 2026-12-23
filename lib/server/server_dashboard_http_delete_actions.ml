@@ -1106,7 +1106,10 @@ let purge_keeper_artifacts config ~keeper_name ~remove_configuration context =
                (match
                   Keeper_discord_passive_inbox.purge ~base_path:config.Workspace.base_path
                     ~keeper_name ~remove_transcript:(fun () ->
-                      Keeper_chat_store.purge_transcript path ~remove:remove_path_strict)
+                      Fun.protect
+                        ~finally:(fun () -> Keeper_world_observation_message_scope.forget path)
+                        (fun () ->
+                          Keeper_chat_store.purge_transcript path ~remove:remove_path_strict))
                 with
                 | Error _ as error -> error
                 | Ok outcome ->
@@ -1168,14 +1171,16 @@ let purge_keeper_artifacts config ~keeper_name ~remove_configuration context =
                  | Path_removed -> "removed");
               remove rest))
     in
-    match remove artifacts with
-    | Error _ as error -> error
+    let keepers_dir =
+      Config_dir_resolver.keepers_dir_for_base_path ~base_path:config.Workspace.base_path
+    in
+    (* Before the plan, whose last entry takes the record of who wrote these
+       turns. *)
+    match Keeper_canonical_turn_store.delete_store ~keepers_dir ~keeper_id:keeper_name with
+    | Error err -> Error (Keeper_canonical_turn_store.store_error_to_string err)
     | Ok () ->
-      let keepers_dir =
-        Config_dir_resolver.keepers_dir_for_base_path ~base_path:config.Workspace.base_path
-      in
-      (match Keeper_canonical_turn_store.delete_store ~keepers_dir ~keeper_id:keeper_name with
-       | Error err -> Error (Keeper_canonical_turn_store.store_error_to_string err)
+      (match remove artifacts with
+       | Error _ as error -> error
        | Ok () -> cleanup_keeper_config_sidecars ~keepers_dir ~keeper_name)
   in
   let keepers_dir =

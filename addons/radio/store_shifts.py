@@ -21,9 +21,10 @@ from models import (
     slug,
 )
 from reading_clock import ReadingRole
+from store_session import StoreSession
 
 
-class ShiftsStoreMixin:
+class ShiftsStoreMixin(StoreSession):
     # ---- DJ Shift Commitments (2-Hour Booth Continuity) ----
 
     def _row_to_shift(self, row: sqlite3.Row | None) -> dict | None:
@@ -717,8 +718,8 @@ class ShiftsStoreMixin:
         active_at: float | None = None,
         limit: int = 20,
     ) -> list[dict]:
-        clauses = ["state = ?"]
-        params: list = [StandbyState.OPEN.value]
+        clauses = ["state = 'open'"]
+        params: list = []
         if channel is not None:
             clauses.append("channel = ?")
             params.append(slug(channel, "channel"))
@@ -730,7 +731,8 @@ class ShiftsStoreMixin:
             params.append(float(active_at))
         params.append(max(1, min(int(limit), 50)))
         rows = self.db.execute(
-            f"SELECT * FROM standby_offers WHERE {' AND '.join(clauses)} ORDER BY created_at ASC LIMIT ?",
+            "SELECT * FROM standby_offers INDEXED BY idx_standby_open "
+            f"WHERE {' AND '.join(clauses)} ORDER BY created_at ASC LIMIT ?",
             params,
         ).fetchall()
         return [dict(r) for r in rows]
@@ -854,10 +856,10 @@ class ShiftsStoreMixin:
         with self.transaction():
             cur = self.db.execute(
                 """
-                UPDATE standby_offers SET state = ?, decline_reason = ?, updated_at = ?
-                WHERE state = ? AND expires_at <= ?
+                UPDATE standby_offers INDEXED BY idx_standby_open SET state = ?, decline_reason = ?, updated_at = ?
+                WHERE state = 'open' AND expires_at <= ?
                 """,
-                (StandbyState.EXPIRED.value, "timeout", float(now), StandbyState.OPEN.value, float(now)),
+                (StandbyState.EXPIRED.value, "timeout", float(now), float(now)),
             )
             return cur.rowcount
 
@@ -885,12 +887,12 @@ class ShiftsStoreMixin:
     def open_standby_relief_hosts(self, now: float | None = None) -> set[str]:
         if now is not None:
             rows = self.db.execute(
-                "SELECT DISTINCT relief_host FROM standby_offers WHERE state = ? AND expires_at > ?",
-                (StandbyState.OPEN.value, float(now)),
+                "SELECT DISTINCT relief_host FROM standby_offers INDEXED BY idx_standby_open "
+                "WHERE state = 'open' AND expires_at > ?",
+                (float(now),),
             ).fetchall()
         else:
             rows = self.db.execute(
-                "SELECT DISTINCT relief_host FROM standby_offers WHERE state = ?",
-                (StandbyState.OPEN.value,),
+                "SELECT DISTINCT relief_host FROM standby_offers INDEXED BY idx_standby_open WHERE state = 'open'",
             ).fetchall()
         return {str(r["relief_host"]) for r in rows if r["relief_host"]}

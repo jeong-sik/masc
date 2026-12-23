@@ -64,6 +64,9 @@ let apply_commit ~base_path (receipt : Runtime.config_commit_receipt) =
   Result.map
     (fun workspace ->
        let slot = application_slot workspace in
+       (* The refresh is a pool job, so this lock is taken on the worker too:
+          nothing holds it while waiting for one. *)
+       Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ @@ fun () ->
        Cross_context_mutex.with_lock slot.lock (fun () ->
          match slot.applied_order with
          | Some applied_order
@@ -104,6 +107,16 @@ let lookup ~base_path =
 let error_to_string = function
   | Invalid_workspace error ->
     Config_dir_resolver.canonical_base_path_error_to_string error
+;;
+
+let refresh ~base_path =
+  let open Result.Syntax in
+  let* workspace = workspace base_path |> Result.map_error error_to_string in
+  Skill_catalog_snapshot_service.refresh_reading
+    ~workspace
+    ~user_home:Config_dir_resolver.initial_env_home
+    ~read_config:(fun () ->
+      Runtime.load_config_observation () |> Result.map observation_input)
 ;;
 
 let publish_lane_skills ~config exports =

@@ -1,4 +1,4 @@
-(** Record an operator's answer together with the Keeper's queue pointer to
+(** Record an answer together with the Keeper's queue pointer to
     it, and observe what followed. Queue delivery is distinct from a Keeper
     consuming the answer. *)
 
@@ -13,12 +13,22 @@ type answer_failure =
       (** The Keeper's queue owner did not resolve or its lock raised. Nothing
           was appended to the ask log. *)
 
+val answer_when :
+  authorize:(Keeper_ask.ask -> (unit, Keeper_ask_store.admission_failure) result) ->
+  base_path:string -> keeper_name:string -> ask_id:string ->
+  submissions:(string * Keeper_ask.response) list ->
+  responder:Keeper_ask.responder -> now:float ->
+  (Keeper_ask.answer list, answer_failure) result
+(** Recheck the current responder and delivery under queue ownership,
+    after validating the stored ask and immediately before the durable
+    pointer. A failed check admits neither the pointer nor the answer. *)
+
 val answer :
   base_path:string -> keeper_name:string -> ask_id:string ->
   submissions:(string * Keeper_ask.response) list ->
   responder:Keeper_ask.responder -> now:float ->
   (Keeper_ask.answer list, answer_failure) result
-(** Record an operator's answer and tell the Keeper. Inside the Keeper's
+(** Record an answer and tell the Keeper. Inside the Keeper's
     intake fence and queue owner lock, the ask is validated, its
     [keeper-ask:<ask_id>] pointer is committed with strict durability, and
     then [Answered] is appended. An answer therefore never exists without its

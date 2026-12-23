@@ -1,13 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { runtimeReservedProviderIdsFixture } from '../lib/runtime-config-receipt.test-fixture'
 
+import { parseGraphqlRequest } from '../test-support/graphql-request'
 import {
   gqlDashboardGateData,
   gqlDashboardGateHitl,
   gqlDashboardGatePendingItem,
   gqlDashboardGateResolvedItem,
   gqlDashboardGateRule,
-  parseGateGraphqlRequest,
 } from '../test-support/gate-graphql'
 
 import { fetchDashboardExecutionTrust } from './dashboard-execution'
@@ -27,7 +27,6 @@ import {
   fetchTelemetrySummary,
 } from './dashboard-telemetry'
 import {
-  fetchOfficialClientSession,
   fetchRuntimeDefaults,
   fetchRuntimeModelMetrics,
   fetchRuntimeProviders,
@@ -39,7 +38,6 @@ import {
   patchRuntimeSpare,
   previewRuntimeTomlConfig,
   probeOfficialClientLogin,
-  resolveOfficialClientSession,
   saveRuntimeTomlConfig,
 } from './dashboard-runtime'
 
@@ -661,7 +659,7 @@ describe('fetchDashboardGate', () => {
     await fetchDashboardGate({ force: true })
 
     expect(fetchMock).toHaveBeenCalledTimes(1)
-    const parsed = parseGateGraphqlRequest(
+    const parsed = parseGraphqlRequest(
       fetchMock.mock.calls[0]![0] as RequestInfo | URL,
       fetchMock.mock.calls[0]![1] as RequestInit | undefined,
     )
@@ -1468,7 +1466,12 @@ describe('setGateMode', () => {
       },
     },
     {
-      label: 'non-auto mode without recovery',
+      label: 'always allow with a waiting outside-text review',
+      requestedMode: 'always_allow' as const,
+      response: { ...completedResponse, mode: 'always_allow' },
+    },
+    {
+      label: 'manual mode without recovery',
       requestedMode: 'manual' as const,
       response: {
         ...completedResponse,
@@ -1632,7 +1635,7 @@ describe('runtime.toml raw config API', () => {
           applied_keys: [],
           preempted_keys: [],
         },
-        exact_output_registry: { status: 'applied', requires_restart: false, targets: 'runtime_bindings' },
+        exact_output_registry: { status: 'applied', requires_restart: false },
         ...application,
         skills: {
           state: 'published',
@@ -1820,13 +1823,14 @@ describe('runtime.toml raw config API', () => {
   })
 
   it.each([
-    [{ status: 'unpublished', requires_restart: true }, 'unpublished'],
+    [{ status: 'unpublished', requires_restart: false, reason: 'verifier_exact has no usable slot' }, 'unpublished'],
+    [{ status: 'unpublished', requires_restart: false, reason: null }, 'unpublished'],
     [{ status: 'kept', requires_restart: false, next_boot_publishes: false, reason: 'catalog read failed' }, 'kept'],
     [{ status: 'kept', requires_restart: false, reason: 'catalog read failed' }, undefined],
-    [{ status: 'applied', requires_restart: false, targets: 'replacement_catalog' }, 'applied'],
-    [{ status: 'applied', requires_restart: false }, undefined],
+    [{ status: 'applied', requires_restart: false }, 'applied'],
+    [{ status: 'applied', requires_restart: false, targets: 'runtime_bindings' }, undefined],
     [{ status: 'kept', requires_restart: false }, undefined],
-    [{ status: 'applied', requires_restart: true, targets: 'runtime_bindings' }, undefined],
+    [{ status: 'applied', requires_restart: true }, undefined],
     [{ status: 'unpublished', requires_restart: false }, undefined],
     [{ status: 'future', requires_restart: false }, undefined],
   ] as const)(
@@ -2717,403 +2721,6 @@ describe('fetchRuntimeDefaults', () => {
     vi.stubGlobal('fetch', fetchMock)
 
     await expect(fetchRuntimeDefaults()).rejects.toThrow('Permission denied')
-  })
-})
-
-describe('official-client session API', () => {
-  const recoveryPayload = {
-    schema: 'masc.dashboard.official-client-session.v2',
-    ok: true,
-    keeper_name: 'sangsu',
-    session: {
-      client_kind: 'codex',
-      runtime_id: 'codex.codex',
-      phase: {
-        kind: 'recovery_required',
-        recovery_id: '018f3a4a-27f4-7c9a-8fd8-330c2a3845aa',
-        failure: 'protocol_failed',
-        detail: 'malformed app-server event',
-        required_at: 1_786_230_000,
-        owner_epoch: '018f3a4a-27f4-7c9a-8fd8-330c2a3845ab',
-        observed_session_id: 'thread-1',
-        observed_turn_id: null,
-        previous_settlement: null,
-      },
-      turn_count: 1,
-      session_binding_sha256: 'a'.repeat(64),
-      last_recovery_resolution: null,
-      last_transient_release: null,
-      updated_at: 1_786_230_000,
-    },
-  }
-
-  it.each(['codex', 'claude_code', 'antigravity'])(
-    'decodes %s recovery and settled session evidence', async (client_kind) => {
-      for (const phase of [recoveryPayload.session.phase, {
-        kind: 'settled', session_id: 'session-1', turn_id: 'turn-1',
-      }]) {
-        vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({
-          ...recoveryPayload,
-          session: { ...recoveryPayload.session, client_kind, runtime_id: `${client_kind}.fixture`, phase },
-        }), { status: 200, headers: { 'Content-Type': 'application/json' } })))
-        const result = await fetchOfficialClientSession('sangsu')
-        expect(result.session?.client_kind).toBe(client_kind)
-        expect(result.session?.phase.kind).toBe(phase.kind)
-      }
-    },
-  )
-
-  it.each(['spawn_resources_busy', 'owner_stopped_turn', 'retryable_turn_failed'])(
-    'retains official client session evidence after %s', async (failure) => {
-      const release = { failure, owner_epoch: recoveryPayload.session.phase.owner_epoch, released_at: 1_786_230_001 }
-      vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({
-        ...recoveryPayload,
-        session: { ...recoveryPayload.session, client_kind: 'antigravity',
-          phase: { kind: 'settled', session_id: 'ag-session', turn_id: 'ag-turn' },
-          last_transient_release: release },
-      }), { status: 200, headers: { 'Content-Type': 'application/json' } })))
-      const result = await fetchOfficialClientSession('sangsu')
-      expect(result.session?.client_kind).toBe('antigravity')
-      expect(result.session?.last_transient_release).toEqual(release)
-    },
-  )
-
-  it.each(['owner_stopped_turn', 'input_rejected_bootstrap_floor_exceeded', 'input_rejected_effect_fenced'])(
-    'preserves %s in current recovery and resolution history', async (failure) => {
-      const resolution = {
-        recovery_id: recoveryPayload.session.phase.recovery_id,
-        failure,
-        resolution: { kind: 'retry_previous' },
-        resolved_by: 'operator',
-        resolved_at: 1_786_230_001,
-      }
-      vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({
-        ...recoveryPayload,
-        session: { ...recoveryPayload.session,
-          phase: { ...recoveryPayload.session.phase, failure },
-          last_recovery_resolution: resolution },
-      }), { status: 200, headers: { 'Content-Type': 'application/json' } })))
-      const result = await fetchOfficialClientSession('sangsu')
-      expect(result.session?.phase).toEqual({ ...recoveryPayload.session.phase, failure })
-      expect(result.session?.last_recovery_resolution).toEqual(resolution)
-    },
-  )
-
-  it('reads exact measured recovery evidence for one Keeper', async () => {
-    const fetchMock = vi.fn().mockResolvedValue(
-      new Response(JSON.stringify(recoveryPayload), {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' },
-      }),
-    )
-    vi.stubGlobal('fetch', fetchMock)
-
-    const result = await fetchOfficialClientSession('sangsu')
-
-    expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/v1/runtime/sessions/official-client?keeper_name=sangsu')
-    const phase = result.session?.phase
-    expect(phase?.kind).toBe('recovery_required')
-    if (phase?.kind !== 'recovery_required') throw new Error('expected recovery-required phase')
-    expect(phase.failure).toBe('protocol_failed')
-    expect(phase.observed_session_id).toBe('thread-1')
-  })
-
-  it.each([
-    {
-      kind: 'start',
-      phase: {
-        kind: 'start',
-        owner_epoch: recoveryPayload.session.phase.owner_epoch,
-        previous_settlement: null,
-      },
-    },
-    {
-      kind: 'active',
-      phase: {
-        kind: 'active',
-        owner_epoch: recoveryPayload.session.phase.owner_epoch,
-        session_id: 'thread-active',
-        previous_settlement: null,
-      },
-    },
-    {
-      kind: 'turn_inflight',
-      phase: {
-        kind: 'turn_inflight',
-        owner_epoch: recoveryPayload.session.phase.owner_epoch,
-        session_id: 'thread-active',
-        turn_id: null,
-        previous_settlement: null,
-      },
-    },
-    {
-      kind: 'settled',
-      phase: {
-        kind: 'settled',
-        session_id: 'thread-settled',
-        turn_id: 'turn-settled',
-      },
-    },
-  ])('accepts exact $kind phase', async ({ phase }) => {
-    const payload = {
-      ...recoveryPayload,
-      session: { ...recoveryPayload.session, phase },
-    }
-    const fetchMock = vi.fn().mockResolvedValue(
-      new Response(JSON.stringify(payload), {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' },
-      }),
-    )
-    vi.stubGlobal('fetch', fetchMock)
-
-    const result = await fetchOfficialClientSession('sangsu')
-
-    expect(result.session?.phase.kind).toBe(phase.kind)
-  })
-
-  // #28072: a spawn whose cause is unknown is recorded as a recovery, never
-  // released as transient, so release evidence carrying it is drift.
-  it.each(['spawn_failed_cause_unknown', 'spawn_refused_same_input'])('rejects %s as release evidence', async failure => {
-    const payload = { ...recoveryPayload, session: { ...recoveryPayload.session,
-      phase: { kind: 'ready' }, turn_count: 0,
-      last_transient_release: { failure, owner_epoch: recoveryPayload.session.phase.owner_epoch,
-        released_at: 1_786_230_010 },
-    } }
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify(payload), { status: 200 })))
-    await expect(fetchOfficialClientSession('sangsu'))
-      .rejects.toThrow('유효하지 않은 official-client session payload')
-  })
-
-  it.each(['pre_dispatch_failed', 'spawn_resources_busy'])('accepts exact %s release evidence', async failure => {
-    const payload = { ...recoveryPayload, session: { ...recoveryPayload.session,
-      phase: { kind: 'ready' }, turn_count: 0,
-      last_transient_release: { failure, owner_epoch: recoveryPayload.session.phase.owner_epoch,
-        released_at: 1_786_230_010 },
-    } }
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify(payload), { status: 200 })))
-    const result = await fetchOfficialClientSession('sangsu')
-    expect(result.session?.last_transient_release?.failure).toBe(failure)
-  })
-
-  it('rejects phase, record, identity, and nullable-field drift', async () => {
-    const malformedPayloads: Array<{ name: string; payload: unknown }> = [
-      {
-        name: 'old v1 session schema',
-        payload: { ...recoveryPayload, schema: 'masc.dashboard.official-client-session.v1' },
-      },
-      {
-        name: 'unknown response field',
-        payload: { ...recoveryPayload, extra: true },
-      },
-      {
-        name: 'unknown session field',
-        payload: {
-          ...recoveryPayload,
-          session: { ...recoveryPayload.session, extra: true },
-        },
-      },
-      {
-        name: 'unknown phase field',
-        payload: {
-          ...recoveryPayload,
-          session: {
-            ...recoveryPayload.session,
-            phase: { ...recoveryPayload.session.phase, extra: true },
-          },
-        },
-      },
-      {
-        name: 'missing required nullable phase field',
-        payload: {
-          ...recoveryPayload,
-          session: {
-            ...recoveryPayload.session,
-            phase: Object.fromEntries(
-              Object.entries(recoveryPayload.session.phase)
-                .filter(([key]) => key !== 'observed_turn_id'),
-            ),
-          },
-        },
-      },
-      {
-        name: 'invalid recovery UUID',
-        payload: {
-          ...recoveryPayload,
-          session: {
-            ...recoveryPayload.session,
-            phase: { ...recoveryPayload.session.phase, recovery_id: 'not-a-uuid' },
-          },
-        },
-      },
-      {
-        name: 'observed turn without observed session',
-        payload: {
-          ...recoveryPayload,
-          session: {
-            ...recoveryPayload.session,
-            phase: {
-              ...recoveryPayload.session.phase,
-              observed_session_id: null,
-              observed_turn_id: 'turn-without-session',
-            },
-          },
-        },
-      },
-      {
-        name: 'surface digest cannot masquerade as a session binding',
-        payload: {
-          ...recoveryPayload,
-          session: {
-            ...Object.fromEntries(Object.entries(recoveryPayload.session)
-              .filter(([key]) => key !== 'session_binding_sha256')),
-            tool_surface_sha256: 'a'.repeat(64),
-          },
-        },
-      },
-      {
-        name: 'invalid lowercase SHA-256',
-        payload: {
-          ...recoveryPayload,
-          session: { ...recoveryPayload.session, session_binding_sha256: 'A'.repeat(64) },
-        },
-      },
-      {
-        name: 'zero completed turns outside ready',
-        payload: {
-          ...recoveryPayload,
-          session: { ...recoveryPayload.session, turn_count: 0 },
-        },
-      },
-      {
-        name: 'ready phase carrying another phase field',
-        payload: {
-          ...recoveryPayload,
-          session: {
-            ...recoveryPayload.session,
-            phase: { kind: 'ready', owner_epoch: recoveryPayload.session.phase.owner_epoch },
-          },
-        },
-      },
-      {
-        name: 'settlement with an unknown field',
-        payload: {
-          ...recoveryPayload,
-          session: {
-            ...recoveryPayload.session,
-            phase: {
-              ...recoveryPayload.session.phase,
-              previous_settlement: {
-                session_id: 'thread-previous',
-                turn_id: 'turn-previous',
-                extra: true,
-              },
-            },
-          },
-        },
-      },
-    ]
-
-    for (const { name, payload } of malformedPayloads) {
-      const fetchMock = vi.fn().mockResolvedValue(
-        new Response(JSON.stringify(payload), {
-          status: 200,
-          headers: { 'Content-Type': 'application/json' },
-        }),
-      )
-      vi.stubGlobal('fetch', fetchMock)
-
-      await expect(fetchOfficialClientSession('sangsu'), name)
-        .rejects.toThrow('유효하지 않은 official-client session payload')
-    }
-  })
-
-  it('posts the exact recovery fence and selected resolution', async () => {
-    const resolvedPayload = {
-      ...recoveryPayload,
-      resolution_application: 'applied',
-      audit: { recorded: true },
-      session: {
-        ...recoveryPayload.session,
-        phase: { kind: 'ready' },
-        // restart_fresh abandons the conversation, so the server resets the
-        // completed-turn count with it. Spreading recoveryPayload's turn_count: 1
-        // would mock a response the server cannot emit.
-        turn_count: 0,
-        last_recovery_resolution: {
-          recovery_id: recoveryPayload.session.phase.recovery_id,
-          failure: 'protocol_failed',
-          resolution: { kind: 'restart_fresh' },
-          resolved_by: 'dashboard',
-          resolved_at: 1_786_230_010,
-        },
-      },
-    }
-    const fetchMock = vi.fn().mockResolvedValue(
-      new Response(JSON.stringify(resolvedPayload), {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' },
-      }),
-    )
-    vi.stubGlobal('fetch', fetchMock)
-
-    const result = await resolveOfficialClientSession(
-      'sangsu',
-      recoveryPayload.session.phase.recovery_id,
-      { resolution: 'restart_fresh' },
-    )
-
-    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit]
-    expect(url).toBe('/api/v1/runtime/sessions/official-client/resolve')
-    expect(JSON.parse(init.body as string)).toEqual({
-      keeper_name: 'sangsu',
-      recovery_id: recoveryPayload.session.phase.recovery_id,
-      resolution: 'restart_fresh',
-    })
-    expect(result.session?.phase.kind).toBe('ready')
-    expect(result.session?.last_recovery_resolution?.resolved_by).toBe('dashboard')
-    expect(result.resolution_application).toBe('applied')
-    expect(result.audit).toEqual({ recorded: true })
-  })
-
-  it.each([
-    {
-      name: 'missing application',
-      payload: {
-        ...recoveryPayload,
-        audit: { recorded: true },
-      },
-    },
-    {
-      name: 'unknown application',
-      payload: {
-        ...recoveryPayload,
-        resolution_application: 'guessed',
-        audit: { recorded: true },
-      },
-    },
-    {
-      name: 'malformed audit receipt',
-      payload: {
-        ...recoveryPayload,
-        resolution_application: 'replayed',
-        audit: { recorded: false },
-      },
-    },
-  ])('rejects recovery operation drift: $name', async ({ payload }) => {
-    const fetchMock = vi.fn().mockResolvedValue(
-      new Response(JSON.stringify(payload), {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' },
-      }),
-    )
-    vi.stubGlobal('fetch', fetchMock)
-
-    await expect(resolveOfficialClientSession(
-      'sangsu',
-      recoveryPayload.session.phase.recovery_id,
-      { resolution: 'restart_fresh' },
-    )).rejects.toThrow('유효하지 않은 official-client recovery payload')
   })
 })
 

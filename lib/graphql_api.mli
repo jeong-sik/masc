@@ -194,7 +194,7 @@ val usage_query : usage_observation -> string
 
 val usage_weight : usage_observation -> int
 (** The bytes of text it holds: the document, the operation name, the names
-    of the set variables, and the client's name and version. A buffer of
+    of the set variables, the document id, and the client's name and version. A buffer of
     observations is bounded by the sum. *)
 
 val install_usage_sink : client_max_bytes:int -> (usage_observation -> unit) -> unit
@@ -239,6 +239,9 @@ val handle_query :
      bucket_minutes:int ->
      (Model_inference_metrics.aggregate, string) result) ->
   ?reads_keeper:(string -> bool) ->
+  ?keeper_turn_census:
+    (Workspace.config ->
+     (Server_keeper_waiting_inventory.turns_waiting_typed, string) result) ->
   ?board_reader:Masc_board_handlers.Board_access.reader ->
   ?reads_attachment:(Attachment_store.t -> Attachment_store.meta -> bool) ->
   ?authz_state:Authz_state.t ->
@@ -283,6 +286,9 @@ val handle_query :
     [Mutation.registerSharedStoragePreset] and [Mutation.removeSharedStorage]
     operate on workspace installations and server-approved host presets
     independently of Keepers.
+    [keeper_turn_census] reads the Keeper census with waiting summaries that
+    [Query.keeperTurns] and [Keeper.activeTurn] answer from; it defaults to
+    {!Server_keeper_waiting_inventory.keeper_turns_by_name}.
     [board_reader] is the caller's Board reader;
     when it is omitted, queries selecting [Query.boardHearths],
     [Query.boardSubBoards], [Query.boardPost], or [Query.boardPosts] fail
@@ -296,6 +302,28 @@ val handle_query :
     [observer_instance_id] identifies the captured workspace scope instance
     ([Server_observer_scope.instance_id]); it defaults to
     {!Build_identity.runtime_instance_id} when omitted. *)
+
+(** RFC the-registry-knows-who-reads-each-field §3.5 「받기」: the document a
+    request names, by its text or by a persisted document id. *)
+type request_document = Query_text of string | Document_id of string
+
+val request_document :
+  query:string option ->
+  document_id:string option ->
+  (request_document, http_response) result option
+(** [None] when the request names neither; a 400 when it names both. *)
+
+val document_query :
+  find_document:(string -> (string, Dashboard_graphql_documents.lookup_error) result) ->
+  request_document ->
+  (string, http_response) result
+(** The text to run. An id [find_document] does not answer is a 400 whose
+    error has [extensions.code] [UNKNOWN_DOCUMENT], or
+    [DOCUMENTS_UNAVAILABLE] when the server has no usable document file;
+    nothing runs. *)
+
+val document_id_of : request_document -> string option
+(** The id, when the request named its document by one. *)
 
 val handle_query_http :
   config:Workspace.config ->
@@ -315,11 +343,15 @@ val handle_query_http :
      bucket_minutes:int ->
      (Model_inference_metrics.aggregate, string) result) ->
   ?reads_keeper:(string -> bool) ->
+  ?keeper_turn_census:
+    (Workspace.config ->
+     (Server_keeper_waiting_inventory.turns_waiting_typed, string) result) ->
   ?board_reader:Masc_board_handlers.Board_access.reader ->
   ?reads_attachment:(Attachment_store.t -> Attachment_store.meta -> bool) ->
   ?authz_state:Authz_state.t ->
   ?observer_instance_id:string ->
   ?usage_client:Graphql_hive_usage_report.client ->
+  ?document_id:string ->
   ?allow_mutations:bool ->
   ?variables_json:Yojson.Safe.t ->
   ?operation_name:string ->
@@ -331,7 +363,8 @@ val handle_query_http :
     handlers can serialize, hash, and compress in a single CPU-pool job without
     re-parsing the encoded JSON string. [usage_client] is the client the
     request's headers name ({!usage_client_of_headers}); the usage record
-    carries it when layer 3 is on. *)
+    carries it when layer 3 is on. [document_id] is the id [query] was found
+    by ({!document_id_of}), for the same record. *)
 
 val handle_request_http :
   config:Workspace.config ->
@@ -351,11 +384,15 @@ val handle_request_http :
      bucket_minutes:int ->
      (Model_inference_metrics.aggregate, string) result) ->
   ?reads_keeper:(string -> bool) ->
+  ?keeper_turn_census:
+    (Workspace.config ->
+     (Server_keeper_waiting_inventory.turns_waiting_typed, string) result) ->
   ?board_reader:Masc_board_handlers.Board_access.reader ->
   ?reads_attachment:(Attachment_store.t -> Attachment_store.meta -> bool) ->
   ?authz_state:Authz_state.t ->
   ?observer_instance_id:string ->
   ?usage_client:Graphql_hive_usage_report.client ->
+  find_document:(string -> (string, Dashboard_graphql_documents.lookup_error) result) ->
   string ->
   http_response
 (** Like {!handle_request}, returning {!http_response} for HTTP handlers.
@@ -379,21 +416,28 @@ val handle_request :
      bucket_minutes:int ->
      (Model_inference_metrics.aggregate, string) result) ->
   ?reads_keeper:(string -> bool) ->
+  ?keeper_turn_census:
+    (Workspace.config ->
+     (Server_keeper_waiting_inventory.turns_waiting_typed, string) result) ->
   ?board_reader:Masc_board_handlers.Board_access.reader ->
   ?reads_attachment:(Attachment_store.t -> Attachment_store.meta -> bool) ->
   ?authz_state:Authz_state.t ->
   ?observer_instance_id:string ->
+  find_document:(string -> (string, Dashboard_graphql_documents.lookup_error) result) ->
   string ->
   response
-(** Parse a JSON HTTP POST body ([\{ "query": ..., "variables"?, "operationName"? \}])
-    and dispatch to {!handle_query}. Rejects non-object [variables]. *)
+(** Parse a JSON HTTP POST body ([\{ "query": ..., "variables"?, "operationName"? \}]
+    or [\{ "documentId": ..., ... \}]) and dispatch to {!handle_query}. A
+    [documentId] is looked up with [find_document] ({!document_query});
+    both fields together are refused ({!request_document}). Rejects
+    non-object [variables]. *)
 
 module For_testing : sig
   val with_memo_load_observer : (string -> unit) -> (unit -> 'a) -> 'a
   (** Observe per-request memoization cache misses ([label] is one of
       ["goals"], ["tasks"], ["task_goal_map"], ["verification_runs"],
-      ["goal_verification_runs"], ["keeper_groups"]). Production never installs
-      an observer. *)
+      ["goal_verification_runs"], ["keeper_groups"], ["keeper_reader"]).
+      Production never installs an observer. *)
 
   val response_cache_hit_count : unit -> int
   (** Total number of generation-stamped response cache hits since process

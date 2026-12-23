@@ -6,6 +6,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import AsyncMock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_radio_addon import FakeVoice, MULTI_CHANNEL_TOML, _kst_ts
@@ -14,6 +15,7 @@ from clock_decider import Decider
 from clock_model import Action, Request
 from clock_shadow import LOG_NAME, ClockShadow
 from models import ControlCommand, LiveConfig, ReplyDecision, SegmentKind, SegmentStatus, TrackSource
+from script_desk import Verdict
 from station_breaks import Rotation, StationBreaks, StationClip
 from store import RadioStore
 
@@ -165,6 +167,39 @@ bpm = 120
         self.assertEqual((await self.at(t))["title"], "Usual")
         self.assertEqual((await self.at(t + 9))["title"], "First")
         self.assertEqual(self.store.count_pending_requests("cinema"), 1)
+
+    async def gap_beside_an_unrecorded_song(self, seconds, *, requested):
+        """What airs once the presenter's song is approved and no engine can record its introduction."""
+        t = await self.gap_reel()
+        self.limit_songs("one_song_ahead = true", "request_hold_seconds = 30")
+        self.air.wired_outputs |= {"script_review", "script-host-b"}
+        self.store.upsert_track(track_id="ABCDEFGHIJK", source=TrackSource.YOUTUBE, artist="하늘", title="먼 바다",
+                                seconds=seconds)
+        request = (self.store.add_listener_request(channel="cinema", listener_name="Listener", query_text="바다",
+                                                   track_id="ABCDEFGHIJK", now=t - 45)["id"] if requested else None)
+        draft = await self.talk(track_id="ABCDEFGHIJK", listen_for="첫 소절을 들어 보세요.", delivery="scripted",
+                                request_id=request)
+        self.assertEqual((await self.at(t))["title"], "Usual")
+        event, = self.store.db.execute("SELECT review_event_id FROM radio_script_versions WHERE script_id=?",
+                                       (draft["script_id"],)).fetchone()
+        self.air.voice.synthesize = AsyncMock(return_value=(None, 0.0))
+        await self.air.scripts.review("editor", draft["script_id"], 1, Verdict.APPROVE, None, None, event, lambda: None)
+        return (await self.at(t + 9))["title"]
+
+    async def test_gap_covers_an_approved_next_song_that_has_no_audio_yet(self):
+        self.assertEqual(await self.gap_beside_an_unrecorded_song(221, requested=False), "First")
+
+    async def test_gap_makes_way_for_an_approved_request_that_barely_fits(self):
+        # When the gap opens at 16:12:27, the requested song leaves 30 seconds of the programme.
+        opens, end, speak = _kst_ts(16, 12) + 27, _kst_ts(18, 0), self.air.voice.synthesize
+        self.assertEqual(await self.gap_beside_an_unrecorded_song(int(end - opens) - 30, requested=True), "First")
+        self.air.voice.synthesize = speak
+        for second in range(1, 31):
+            await self.at(opens + second)
+            await asyncio.gather(*self.air.scripts.recordings.values())
+        song = self.store.current_segment("cinema")
+        self.assertEqual(song["track_id"], "ABCDEFGHIJK")
+        self.assertLessEqual(song["ends_at"], end)
 
     async def test_elapsed_request_hold_does_not_spend_the_requested_master(self):
         t = await self.gap_reel()
@@ -434,13 +469,12 @@ sha256 = "{self.master(500)}"
 
     def shadow(self) -> None:
         class Continues(Decider):
-            async def ask(self, request: Request, timeout: float):
+            def ask(self, request: Request, timeout: float):
                 return Action.CONTINUE
 
         self.air.shadow = ClockShadow(Continues("unused"), self.home / "state")
 
-    async def last_shadow_line(self) -> dict:
-        await self.air.shadow.settled()
+    def last_shadow_line(self) -> dict:
         rows = [json.loads(text) for text in (self.home / "state" / LOG_NAME).read_text().splitlines()]
         return [row for row in rows if row.get("channel") == "cinema" and "python" in row][-1]
 
@@ -458,7 +492,7 @@ sha256 = "{self.master(500)}"
         guest = await self.at(self.store.current_segment("cinema")["ends_at"])
         self.assertTrue(guest["is_panel"])
         # The opening and the signal end at a beat under the model too (RFC #60381 §3.5).
-        last = await self.last_shadow_line()
+        last = self.last_shadow_line()
         self.assertEqual((last["python"], last["world"]["air"], "cut" in last), ("panel", "nothing", False))
 
     async def test_the_clock_shadow_keeps_a_gap_song_cut_for_a_line_on_air_for_the_model(self):
@@ -469,7 +503,7 @@ sha256 = "{self.master(500)}"
         await self.talk(ask_guest="guest-c", question="첫 음이 들렸나요?")
         self.assertEqual((await self.at(t + 4))["speaker"], "host-b")
         # The model plays a station song to its end (RFC #60381 §6.1, B6).
-        last = await self.last_shadow_line()
+        last = self.last_shadow_line()
         self.assertEqual((last["python"], last["world"]["air"], last["cut"]), ("queue", "song", song["id"]))
 
     async def test_panel_gets_the_next_beat_without_waiting_for_the_signal_to_end(self):

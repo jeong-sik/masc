@@ -28,8 +28,7 @@ let can_wake : Input.t -> bool = function
   | Every_keeper_row | Dataset _ | Chat_operation _ | Gate _ | Connector _
   | Store _ | Board | Board_attention _ | Execution_invalidated | Agent_core _
   | Telemetry_sample | Transport_state | Telemetry_gap _ | Keeper_tool_call _
-  | Keeper_approval_audit _ | Workspace_agent_signal _ | Workspace_messages _
-  | Operator_judgment _ ->
+  | Keeper_approval_audit _ | Workspace_agent_signal _ | Workspace_messages _ ->
       false
 
 type reading = {
@@ -115,7 +114,7 @@ let offer t reading ~announce : Last_announced.outcome =
 
 let queue_of ~base_path keeper =
   Result.map
-    (List.map (fun (_keeper, event_id, _arrived_at) -> event_id))
+    (List.map (fun (row : Patchbay_passage.queued_row) -> row.event_id))
     (Graphql_patchbay.pending_patchbay_rows ~base_path keeper)
 
 (* The first computation after the server starts reads every day file of the

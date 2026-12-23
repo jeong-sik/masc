@@ -53,7 +53,7 @@ let health_json () =
     "status_reasons", `List (List.map (fun reason -> `String reason) reasons) ]
 ;;
 
-let start ~sw ~mono_clock ~report =
+let start ~sw ~mono_clock =
   let announce () = Dashboard_observation_commit.process_written `Verification_rocq in
   let filesystem error = Filesystem error in
   let scan () = Result.map_error filesystem (Plan.scan ()) in
@@ -74,11 +74,9 @@ let start ~sw ~mono_clock ~report =
     match publish worker next with
     | None -> false
     | Some prior ->
-      if prior <> next then (
-        report next;
-        match next with
-        | Unavailable _ -> if current () then announce ()
-        | Starting | Available | Stopped -> ());
+      (match next with
+       | Unavailable _ when prior <> next -> announce ()
+       | Unavailable _ | Starting | Available | Stopped -> ());
       current ()
   in
   Eio.Fiber.fork_daemon ~sw (fun () ->
@@ -139,6 +137,5 @@ let start ~sw ~mono_clock ~report =
         Eio.Fiber.first
           (fun () -> Eio.Promise.await retired; `Stop_daemon)
           (fun () ->
-            if previous.coverage <> Starting then report Starting;
             if current () then establish Retry.initial_delay_s else `Stop_daemon)))
 ;;

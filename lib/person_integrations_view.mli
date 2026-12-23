@@ -1,8 +1,7 @@
 (** What a person may connect, as typed values: the answer of
     [GET /api/v1/auth/integrations] without its JSON. [Query.personIntegrations]
     reads it. The codes of the REST answer are these constructors in lower
-    case ([connect], [refusal] and [reason]), so the two answers say the same
-    words. *)
+    case ([connect] and [refusal]), so the two answers say the same words. *)
 
 (** How a person connects an integration. *)
 type connect =
@@ -21,39 +20,21 @@ type refusal =
 
 val all_refusal : refusal list
 
-(** Why a binding of a provider names no model a person may call:
-    {!Server_person_integrations.withheld}, with the refusal of a verification
-    of the row ({!Runtime_verification.unavailable}) as a constructor of its
-    own and without the diagnostic that some of them carry. *)
-type reason =
-  | Model_undeclared
-  | Runtime_declaration_invalid
-  | Missing_credential
-  | Invalid_credential
-  | Unsupported_runtime
-  | Tools_not_declared
-  | Invalid_configuration
-  | Client_not_authenticated
-  | Client_not_started
-  | Account_not_authorized
-
-val all_reason : reason list
-
 type calls =
   | Allowed
   | Refused of refusal
 
-type withheld_model =
+type model = Server_person_integrations.model =
   { model : string
-  ; reason : reason
+  ; efforts : Llm_provider.Reasoning_effort.t list option
+  ; thinking_switch : bool
   }
 
 type integration =
   { integration_id : string
   ; display_name : string
   ; connect : connect list  (** Login first, then key, as the REST answer lists them. *)
-  ; models : string list
-  ; withheld : withheld_model list
+  ; models : model list  (** The one to ask first comes first. *)
   ; calls : calls
   }
 

@@ -15,13 +15,6 @@ let ( let* ) = Result.bind
 (* An absent key reads as null, as Python's [dict.get] does. *)
 let field fields key = Option.value (List.assoc_opt key fields) ~default:`Null
 
-(* Left to right, so the first refusal names the first bad item. *)
-let all parse items =
-  let rec go parsed = function
-    | [] -> Ok (List.rev parsed)
-    | item :: rest -> let* value = parse item in go (value :: parsed) rest in
-  go [] items
-
 let object_value name = function
   | `Assoc fields -> Ok fields
   | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ ->
@@ -73,13 +66,13 @@ let evidence_item item =
   Ok (`Assoc [ "uri", `String uri; "sha256", json_string sha256 ])
 
 let evidence = function
-  | `List items -> all evidence_item items
+  | `List items -> Masc_result_list.map evidence_item items
   | `Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `Null | `String _ ->
     Error "evidence must be an array"
 
 let sources_of_json = function
   | `List items ->
-    all (fun item ->
+    Masc_result_list.map (fun item ->
       let* fields = object_value "source" item in
       let* observations = match field fields "observations" with
         | `List observations -> Ok observations
@@ -90,7 +83,7 @@ let sources_of_json = function
       let* cursor = optional "cursor" (field fields "cursor") in
       let* complete = boolean "complete" (field fields "complete") in
       let* detail = optional "detail" (field fields "detail") in
-      let* observations = all (object_value "observation") observations in
+      let* observations = Masc_result_list.map (object_value "observation") observations in
       Ok { source_id; incarnation; cursor; complete; detail; observations }) items
   | `Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `Null | `String _ ->
     Error "sources must be an array"
@@ -279,15 +272,15 @@ let context_of_json value =
   Ok { instance_id; incarnation }
 
 type answer = {
-  status : Lane_action_wire.package_status;
-  result : Yojson.Safe.t;
+  transfer : Lane_action_wire.transfer;
+  result : (Yojson.Safe.t, Yojson.Safe.t) result;
   rows : Yojson.Safe.t list;
   coverage : Yojson.Safe.t list;
 }
 
 let answer_json answer =
-  `Assoc [ "status", Lane_action_wire.status_json answer.status; "result", answer.result;
-           "output", `Assoc [ "rows", `List answer.rows; "coverage", `List answer.coverage ] ]
+  Lane_action_wire.worker_answer answer.transfer ~result:answer.result
+    ~output:(`Assoc [ "rows", `List answer.rows; "coverage", `List answer.coverage ])
 
 type action = {
   tool : string;

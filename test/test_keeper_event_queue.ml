@@ -854,54 +854,39 @@ let () =
           } )
     ];
 
-  (* Fusion_completed is a non-board stimulus with its own label. *)
-  let fusion_payload () =
-    Fusion_completed
-      { run_id = "fus-1"
-      ; terminal = Fusion_succeeded "ok"
-      ; board_post_id = "post-1"
-      ; channel = Keeper_continuation_channel.unrouted "test fixture"
+  let delegate_payload () =
+    Delegate_completed
+      { dc_operation_id = "operation-1"
+      ; dc_keeper = "delegate"
+      ; dc_terminal = Delegate_replied "ok"
       }
   in
-  assert (String.equal (payload_kind_label (fusion_payload ())) "fusion_completed");
-  assert (
-    String.equal
-      (fusion_completion_post_id
-         { run_id = "fus-1"
-         ; terminal = Fusion_succeeded "ok"
-         ; board_post_id = "post-1"
-         ; channel = Keeper_continuation_channel.unrouted "test fixture"
-         })
-      "fusion-run:fus-1");
   (* Reply-route parity: every continuation-bearing wake serializes its exact
      originating channel. A missing route is malformed durable state, not an
      implicit [Unrouted] destination. *)
-  (let routed : Keeper_event_queue.fusion_completion =
-     { run_id = "fus-routed"
-     ; terminal = Fusion_succeeded "answer"
-     ; board_post_id = "post-9"
-     ; channel =
-         (Keeper_continuation_channel.discord
-            ~guild_id:None
-            ~channel_id:"chan-42"
-            ~parent_channel_id:None
-            ~thread_id:(Some "th-1")
-            ~user_id:"u-7"
-            ()
-          |> Result.get_ok)
-     }
+  (let channel =
+     Keeper_continuation_channel.discord
+       ~guild_id:None
+       ~channel_id:"chan-42"
+       ~parent_channel_id:None
+       ~thread_id:(Some "th-1")
+       ~user_id:"u-7"
+       ()
+     |> Result.get_ok
    in
    let stim : Keeper_event_queue.stimulus =
-     { post_id = "post-9"
+     { post_id = "hitl:approval-route"
      ; urgency = Normal
      ; arrived_at = 42.0
-     ; payload = Fusion_completed routed
+     ; payload =
+         Hitl_resolved
+           { approval_id = "approval-route"; decision = Hitl_approved; channel }
      }
    in
    (match stimulus_of_yojson (stimulus_to_yojson stim) with
-    | Ok { payload = Fusion_completed fc; _ } ->
+    | Ok { payload = Hitl_resolved resolution; _ } ->
       assert (
-        match fc.channel with
+        match resolution.channel with
         | Keeper_continuation_channel.Discord
             { channel_id = "chan-42"; thread_id = Some "th-1"; user_id = "u-7"; _ } ->
           true
@@ -933,34 +918,13 @@ let () =
         match stimulus_of_yojson (without_payload_channel stimulus) with
         | Error _ -> ()
         | Ok _ -> failwith (label ^ " without channel must fail explicitly"))
-     [ "fusion completion", stim
+     [ "HITL resolution", stim
      ; ( "connector attention"
        , { stim with
            post_id = "connector-route"
-         ; payload =
-             Connector_attention
-               { event_id = "connector-route"; channel = routed.channel }
-         } )
-     ; ( "HITL resolution"
-       , { stim with
-           post_id = "hitl:approval-route"
-         ; payload =
-             Hitl_resolved
-               { approval_id = "approval-route"
-               ; decision = Hitl_approved
-               ; channel = routed.channel
-               }
+         ; payload = Connector_attention { event_id = "connector-route"; channel }
          } )
      ]);
-  assert (
-    String.equal
-      (fusion_completion_post_id
-         { run_id = "fus-2"
-         ; terminal = Fusion_failed "sink_failed"
-         ; board_post_id = ""
-         ; channel = Keeper_continuation_channel.unrouted "test fixture"
-         })
-      "fusion-run:fus-2");
 
   (* Scheduled wake is a non-board stimulus whose enclosing occurrence id and
      payload both survive restart replay. *)
@@ -1414,11 +1378,10 @@ let () =
          ; urgency = Low
          ; arrived_at = 2.5
          ; payload =
-             Fusion_completed
-               { run_id = "fus-3"
-               ; terminal = Fusion_failed "denied"
-               ; board_post_id = ""
-               ; channel = Keeper_continuation_channel.unrouted "test fixture"
+             Delegate_completed
+               { dc_operation_id = "operation-2"
+               ; dc_keeper = "delegate"
+               ; dc_terminal = Delegate_failed "denied"
                }
          }
   in
@@ -1467,10 +1430,8 @@ let () =
   assert (String.equal fourth.post_id "fp1");
   assert (
     match fourth.payload with
-    | Fusion_completed { run_id; terminal = Fusion_failed detail; board_post_id; _ } ->
-      String.equal run_id "fus-3"
-      && String.equal detail "denied"
-      && String.equal board_post_id ""
+    | Delegate_completed { dc_operation_id; dc_terminal = Delegate_failed detail; _ } ->
+      String.equal dc_operation_id "operation-2" && String.equal detail "denied"
     | _ -> false);
   let fifth, restored =
     match dequeue restored with
@@ -2108,7 +2069,7 @@ let () =
        { post_id = "duplicate-payload"
        ; urgency = Normal
        ; arrived_at = 9.0
-       ; payload = fusion_payload ()
+       ; payload = delegate_payload ()
        }
    with
    | `Assoc fields ->
@@ -2126,7 +2087,7 @@ let () =
       { post_id = "duplicate-discriminator"
       ; urgency = Normal
       ; arrived_at = 9.5
-      ; payload = fusion_payload ()
+      ; payload = delegate_payload ()
       }
     |> function
     | `Assoc stimulus_fields ->
@@ -2147,10 +2108,10 @@ let () =
     |> fun queue ->
     enqueue
       queue
-      { post_id = "strict-persisted-fusion"
+      { post_id = "strict-persisted-delegate"
       ; urgency = Normal
       ; arrived_at = 10.0
-      ; payload = fusion_payload ()
+      ; payload = delegate_payload ()
       }
   in
   let assert_strict_persisted_rejected ~label ~rewrite ~expected_detail =
@@ -2207,10 +2168,10 @@ let () =
     ~expected_detail:(Some "schema");
   assert_strict_persisted_rejected
     ~label:"missing-terminal"
-    ~rewrite:(remove_payload_field ~kind:"fusion_completed" ~field:"terminal")
+    ~rewrite:(remove_payload_field ~kind:"keeper_delegate_completed" ~field:"terminal")
     ~expected_detail:(Some "terminal");
-  let rewrite_fusion_payload ~label rewrite_fields =
-    rewrite_payload_fields ~kind:"fusion_completed" ~label rewrite_fields
+  let rewrite_delegate_payload ~label rewrite_fields =
+    rewrite_payload_fields ~kind:"keeper_delegate_completed" ~label rewrite_fields
   in
   let rewrite_terminal rewrite_fields fields =
     List.map
@@ -2221,33 +2182,31 @@ let () =
       fields
   in
   assert_strict_persisted_rejected
-    ~label:"fusion-output-fields"
+    ~label:"payload-extra-fields"
     ~rewrite:
-      (rewrite_fusion_payload
-         ~label:"unexpected output fields"
+      (rewrite_delegate_payload
+         ~label:"payload extra fields"
          (fun fields ->
-            ("ok", `Bool true)
-            :: ("resolved_answer", `String "conflicting answer")
-            :: fields))
+            ("ok", `Bool true) :: ("answer", `String "conflicting answer") :: fields))
     ~expected_detail:None;
   assert_strict_persisted_rejected
-    ~label:"fusion-terminal-extra-field"
+    ~label:"terminal-extra-field"
     ~rewrite:
-      (rewrite_fusion_payload
+      (rewrite_delegate_payload
          ~label:"terminal extra field"
          (rewrite_terminal (fun fields -> ("unexpected", `String "value") :: fields)))
     ~expected_detail:None;
   assert_strict_persisted_rejected
-    ~label:"fusion-terminal-duplicate-kind"
+    ~label:"terminal-duplicate-kind"
     ~rewrite:
-      (rewrite_fusion_payload
+      (rewrite_delegate_payload
          ~label:"terminal duplicate kind"
          (rewrite_terminal (fun fields -> ("kind", `String "failed") :: fields)))
     ~expected_detail:None;
   assert_strict_persisted_rejected
-    ~label:"fusion-terminal-duplicate-message"
+    ~label:"terminal-duplicate-message"
     ~rewrite:
-      (rewrite_fusion_payload
+      (rewrite_delegate_payload
          ~label:"terminal duplicate message"
          (rewrite_terminal (fun fields ->
             ("message", `String "conflicting message") :: fields)))

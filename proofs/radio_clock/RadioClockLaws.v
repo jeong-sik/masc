@@ -502,16 +502,63 @@ Proof. split; reflexivity. Qed.
 
     These rows describe a difference only after the recorded choice
     has been replayed successfully. Station labels and the deadline
-    that won a tie are known to the host, not to [clock]. *)
+    that won a tie are known to the host, not to [clock]. So is
+    [turn_held]: the station keeps the turn for a listener request
+    whose hold is over in the world the model was asked about. *)
 
-Inductive material := M_other | M_id | M_interlude | M_news.
+Inductive material := M_other | M_id | M_interlude | M_news | M_booking.
 
 Record observation := {
   started : material;
   cut : bool;
   asked_ahead : bool;
+  turn_held : bool;
   timed_deadline : bool
 }.
+
+(** The same [A_timed] decision can require different station material.
+    A booked campaign or ad and an ordinary ID are not interchangeable.
+    Other decisions carry no additional start requirement here. *)
+Definition required_material (minute : minute_due) (aired : action) : option material :=
+  match aired, minute with
+  | A_timed, MD_paid => Some M_booking
+  | A_timed, MD_notice => Some M_id
+  | _, _ => None
+  end.
+
+Definition material_mismatch (served : nat) (w : world) (obs : observation) (aired : action)
+    : option material :=
+  match required_material (due_of served (w_occurrence w)) aired, started obs with
+  | Some M_booking, M_booking | Some M_id, M_id => None
+  | expected, _ => expected
+  end.
+
+Theorem material_mismatch_iff served w obs aired expected :
+  material_mismatch served w obs aired = Some expected <->
+    required_material (due_of served (w_occurrence w)) aired = Some expected /\
+    started obs <> expected.
+Proof.
+  unfold material_mismatch, required_material.
+  destruct aired; try (simpl; intuition discriminate).
+  destruct (due_of served (w_occurrence w)), (started obs); simpl; intuition congruence.
+Qed.
+
+Theorem material_compatible_iff served w obs aired :
+  material_mismatch served w obs aired = None <->
+    forall expected, required_material (due_of served (w_occurrence w)) aired = Some expected ->
+                     started obs = expected.
+Proof.
+  split.
+  - intros ok expected needed.
+    assert (eq : started obs = expected \/ started obs <> expected).
+    { destruct (started obs), expected; intuition discriminate. }
+    destruct eq as [yes|no]; [exact yes|].
+    pose proof (proj2 (material_mismatch_iff served w obs aired expected) (conj needed no)).
+    congruence.
+  - intros agrees. destruct (material_mismatch served w obs aired) as [expected|] eqn:E.
+    + apply material_mismatch_iff in E as [needed wrong]. exfalso. exact (wrong (agrees expected needed)).
+    + reflexivity.
+Qed.
 
 Inductive reason :=
 | Notice_fills | Interlude_at_notice | Free_timed_minute | Reserve_deferred
@@ -535,7 +582,9 @@ Definition holds a :=
   match a with A_ambience | A_silence => true | _ => false end.
 
 Definition aired_length (w : world) (aired : action) : option nat :=
-  match aired with A_song => w_song w | A_read => w_part w | _ => None end.
+  match aired with
+  | A_report => w_report w | A_song => w_song w | A_read => w_part w | _ => None
+  end.
 
 Definition crosses_minute (w : world) (obs : observation) aired :=
   timed_deadline obs &&
@@ -600,12 +649,13 @@ Definition describes (minute : minute_due) (w : world) (obs : observation)
   | Timed_waits_for_turn =>
       match candidate, w_panel w with
       | A_timed, (PA_waiting | PA_pickup) => true
-      | A_timed, _ => w_listener w
+      | A_timed, _ => w_listener w || turn_held obs
       | _, _ => false
       end
   | Station_audio_for_listener =>
-      w_listener w && (notice || match aired with A_song => true | _ => false end)
-        && holds candidate
+      (notice || match aired with A_song => true | _ => false end) &&
+      (w_listener w && holds candidate ||
+       turn_held obs && match candidate with A_report => true | _ => false end)
   | Timed_waits_for_news =>
       match candidate, aired, w_head w, started obs with
       | A_timed, A_queue, HD_ready, M_news => true
@@ -676,6 +726,29 @@ Theorem report_requires_window served w obs aired candidate :
 Proof.
   rewrite explanations_iff. unfold describes.
   destruct candidate; try discriminate. destruct aired; intuition discriminate.
+Qed.
+
+Theorem timed_wait_requires_a_held_turn served w obs aired candidate :
+  In Timed_waits_for_turn (explanations served w obs aired candidate) ->
+  candidate = A_timed /\
+  (w_panel w = PA_waiting \/ w_panel w = PA_pickup \/
+   w_listener w = true \/ turn_held obs = true).
+Proof.
+  rewrite explanations_iff. unfold describes.
+  destruct candidate; try discriminate.
+  destruct (w_panel w), (w_listener w), (turn_held obs); intuition discriminate.
+Qed.
+
+(** A turn held too long explains a station song in place of a report.
+    It never explains one that the model had no material for. *)
+Theorem station_audio_requires_a_held_turn served w obs aired candidate :
+  In Station_audio_for_listener (explanations served w obs aired candidate) ->
+  (w_listener w = true /\ holds candidate = true) \/
+  (turn_held obs = true /\ candidate = A_report).
+Proof.
+  rewrite explanations_iff. unfold describes. intro H.
+  apply andb_true_iff in H. destruct H as [_ H].
+  destruct (w_listener w), (turn_held obs), candidate; cbn in *; intuition discriminate.
 Qed.
 
 Theorem paid_due_is_not_free served w obs aired :

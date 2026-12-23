@@ -97,7 +97,7 @@ let render_for_owner ~render ~base_path ~keeper ~reserve_dispatch ~read_claim
     Runtime_account_call.one_call_of account ~busy:Provider_account_busy (fun in_call ->
       let* prepared =
         Server_setup_account_login.person_runtime in_call person ~base_path
-          ~binding:(Runtime_account_runtime.Runtime id)
+          (Server_setup_account_login.Recorded runtime_id)
         |> Result.map_error (fun _ -> Personal_generator_unavailable)
       in
       match render (Renderer.Personal (request, prepared.runtime)) with

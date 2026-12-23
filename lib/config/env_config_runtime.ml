@@ -231,6 +231,20 @@ module Voice = struct
          audio_test_tone_timeout_env)
 end
 
+let positive_float ~env_name ~toml_key =
+  let value = get_float ~default:(Shipped_runtime_toml.float toml_key) env_name in
+  if Float.is_finite value && value > 0.0
+  then value
+  else
+    raise
+      (Config_error
+         (Printf.sprintf
+            "invalid config %s (%s)=%g (expected positive finite float)"
+            env_name
+            toml_key
+            value))
+;;
+
 let positive_int ~env_name ~toml_key =
   let value = get_int ~default:(Shipped_runtime_toml.int toml_key) env_name in
   if value > 0
@@ -436,6 +450,14 @@ module Transport = struct
     | None -> Shipped_runtime_toml.string host_toml_key
   ;;
 
+  let connector_preview_interval_store_name = "MASC_CONNECTOR_PREVIEW_INTERVAL_SEC"
+  let connector_preview_interval_toml_key = Runtime_toml_namespace.path Transport "connector_preview_interval_sec"
+
+  let connector_preview_interval_sec () =
+    positive_float ~env_name:connector_preview_interval_store_name
+      ~toml_key:connector_preview_interval_toml_key
+  ;;
+
   let max_body_bytes_env = "MASC_MAX_BODY_BYTES"
   let max_body_bytes_toml_key = "transport.max_body_bytes"
 
@@ -483,20 +505,6 @@ end
 (** {1 Shutdown} *)
 
 module Shutdown = struct
-  let positive_float ~env_name ~toml_key =
-    let value = get_float ~default:(Shipped_runtime_toml.float toml_key) env_name in
-    if Float.is_finite value && value > 0.0
-    then value
-    else
-      raise
-        (Config_error
-           (Printf.sprintf
-              "invalid config %s (%s)=%g (expected positive finite float)"
-              env_name
-              toml_key
-              value))
-  ;;
-
   let notify_delay_sec_env = "MASC_SHUTDOWN_NOTIFY_DELAY"
   let notify_delay_sec_toml_key = "shutdown.notify_delay_sec"
 
@@ -866,43 +874,6 @@ module Dashboard = struct
       (get_float
          ~default:(Shipped_runtime_toml.float shell_light_timeout_toml_key)
          shell_light_timeout_env)
-
-  (** Full-health snapshot proactive refresh timeout (seconds).
-
-      Caps a single [/health?full=1] cache refresh attempt in
-      [Server_routes_http_runtime.start_full_health_snapshot_refresh_loop].
-      Default 20s (bumped from 8s) reduces F-6 fan-in tail: make_health_json
-      synchronously fans 17 components, and Team BBBB2 observed 27% tail
-      at 16s live override (307/24h timeouts). Bumping the floor default
-      to 20s is the bridge expected to drop tail to <10% (<50/24h).
-      Floor 1s prevents degenerate operator overrides.
-
-      WORKAROUND: This is a cap raise (§4 anti-pattern signature) accepted
-      as bridge until structural RFC lands (per-component health cache so
-      make_health_json no longer fans 17 sync calls per refresh).
-      Removal target: issue #26875 — the replacement RFC does not exist yet,
-      so the issue is what carries the obligation. A cap raise whose removal
-      target is unnamed does not expire, and the next one cites it as
-      precedent. *)
-  let full_health_refresh_timeout_sec_live () =
-    Float.max 1.0 (Env_setting.Float_knob.get Full_health_refresh_timeout_sec)
-
-  let full_health_refresh_timeout_sec =
-    full_health_refresh_timeout_sec_live ()
-
-  (** Number of consecutive [/health?full=1] cache-refresh failures
-      that must accumulate before
-      [masc_full_health_refresh_critical_total] is incremented exactly
-      once (the counter fires on the edge, not on every subsequent
-      failure).  Default 5 matches the observed "still warming"
-      threshold in production logs where 1-4 transient timeouts
-      typically self-recover.  Floor 1 keeps the counter at least
-      reachable.  *)
-  let full_health_critical_failure_threshold_live () =
-    Stdlib.max 1 (Env_setting.Int_knob.get Full_health_critical_failure_threshold)
-
-  let full_health_critical_failure_threshold =
-    full_health_critical_failure_threshold_live ()
 end
 
 (** {1 Internal Timers and TTLs}

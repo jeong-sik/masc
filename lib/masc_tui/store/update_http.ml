@@ -5,6 +5,26 @@ include Update_session
 
 include Update_incident
 
+(* What a restore may have changed is read again: the prompts, the list, which
+   holds its [_autosave], and the detail, which compares the preset with the
+   settings as they are. The answer of the list reads the detail. *)
+let after_preset_restore ~name restore (m : Model.t) =
+  let runtime =
+    {
+      m.runtime with
+      prompts_catalog = Observed.invalidate m.runtime.prompts_catalog;
+      presets_listing = Observed.invalidate m.runtime.presets_listing;
+      preset_detail = Observed.absent;
+      preset_restore = Some (name, restore);
+      runtime_resolved = Observed.invalidate m.runtime.runtime_resolved;
+    }
+  in
+  ( { m with runtime }
+  , [
+      Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_prompts };
+      Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_presets };
+    ] )
+
 let personal_setup_login_forbidden ~owner session (err : Msg.http_error) =
   Wire_runtime.equal_setup_login_owner owner Wire_runtime.Setup_login_person
   && Rbac.is_allowed session Rbac.Manage_own_provider
@@ -510,13 +530,13 @@ let apply_http_reply ~now (m : Model.t) reply =
       (_, Error (Msg.Http_error { status = 403; _ } as err)) ->
       handle_ma_own_provider_forbidden ~now
         ~source:(Health.Source_runtime "provider_accounts")
-        ~context:(Say.make ~ko:"프로바이더 계정 조회" ~en:"Provider accounts fetch")
+        ~context:(Say.make ~ko:"내 계정 조회" ~en:"Your accounts fetch")
         ~toast:
           (Some
              ( Model.Toast_warning
              , Say.make
-                 ~ko:"프로바이더 조회 권한 부족 (HTTP 403) — read_state 스코프가 필요합니다"
-                 ~en:"Own-provider read denied (HTTP 403) — PAT lacks read_state scope"
+                 ~ko:"내 계정을 읽을 권한이 없습니다 (HTTP 403) — read_state 스코프가 필요합니다"
+                 ~en:"Your accounts cannot be read (HTTP 403) — PAT lacks read_state scope"
              ))
         err m
   | Msg.Reply_auth_provider_accounts (_, Error err) ->
@@ -532,7 +552,7 @@ let apply_http_reply ~now (m : Model.t) reply =
               };
           })
         ~source:(Health.Source_runtime "provider_accounts")
-        ~ko:"프로바이더 계정 조회" ~en:"Provider accounts fetch" err
+        ~ko:"내 계정 조회" ~en:"Your accounts fetch" err
   | Msg.Reply_auth_integrations (generation, _) when generation <> m.account.integrations_generation ->
       m, []
   | Msg.Reply_auth_integrations (_, Ok snap) ->
@@ -597,8 +617,8 @@ let apply_http_reply ~now (m : Model.t) reply =
               ~source:(Health.Source_runtime "provider_verify")
               ~context:
                 (Say.make
-                   ~ko:("프로바이더 검증: " ^ provider_account_id)
-                   ~en:("Verify provider account: " ^ provider_account_id))
+                   ~ko:("계정 검증: " ^ provider_account_id)
+                   ~en:("Check account: " ^ provider_account_id))
               ~toast:(Some (Model.Toast_error, Msg.http_error_summary err))
               err m
         | Error ((Msg.Http_error _ | Msg.Transport _ | Msg.Decode_error _
@@ -607,8 +627,8 @@ let apply_http_reply ~now (m : Model.t) reply =
               record_http_incident ~now ~source:(Health.Source_runtime "provider_verify")
                 ~context:
                   (Say.make
-                     ~ko:("프로바이더 검증: " ^ provider_account_id)
-                     ~en:("Verify provider account: " ^ provider_account_id))
+                     ~ko:("계정 검증: " ^ provider_account_id)
+                     ~en:("Check account: " ^ provider_account_id))
                 err m
             in
             ( Model.with_toast ~now ~level:Model.Toast_error
@@ -845,18 +865,18 @@ let apply_http_reply ~now (m : Model.t) reply =
         | Wire_personal_keepers.Record_assigned ->
             Say.make
               ~ko:
-                (Printf.sprintf "런타임 배정됨: %s -> %s" assigned.keeper_id
+                (Printf.sprintf "모델 연결됨: %s -> %s" assigned.keeper_id
                    assigned.runtime_id)
               ~en:
-                (Printf.sprintf "Runtime assigned: %s -> %s" assigned.keeper_id
+                (Printf.sprintf "Model connected: %s -> %s" assigned.keeper_id
                    assigned.runtime_id)
         | Wire_personal_keepers.Record_assign_existing ->
             Say.make
               ~ko:
-                (Printf.sprintf "이미 배정된 런타임: %s -> %s" assigned.keeper_id
+                (Printf.sprintf "이미 연결된 모델: %s -> %s" assigned.keeper_id
                    assigned.runtime_id)
               ~en:
-                (Printf.sprintf "Runtime already assigned: %s -> %s"
+                (Printf.sprintf "Model already connected: %s -> %s"
                    assigned.keeper_id assigned.runtime_id)
       in
       let personal_keepers =
@@ -880,8 +900,8 @@ let apply_http_reply ~now (m : Model.t) reply =
         ~source:(Health.Source_runtime "personal_keepers")
         ~context:
           (Say.make
-             ~ko:("런타임 배정: " ^ keeper_id)
-             ~en:("Assign runtime: " ^ keeper_id))
+             ~ko:("모델 연결: " ^ keeper_id)
+             ~en:("Connect model: " ^ keeper_id))
         ~toast:(Some (Model.Toast_error, Msg.http_error_summary err))
         err m
   | Msg.Reply_auth_keeper_assign
@@ -891,8 +911,8 @@ let apply_http_reply ~now (m : Model.t) reply =
           ~source:(Health.Source_runtime "personal_keepers")
           ~context:
             (Say.make
-               ~ko:("런타임 배정: " ^ keeper_id)
-               ~en:("Assign runtime: " ^ keeper_id))
+               ~ko:("모델 연결: " ^ keeper_id)
+               ~en:("Connect model: " ^ keeper_id))
           err m
       in
       let refresh_cmds =
@@ -4754,31 +4774,36 @@ let apply_http_reply ~now (m : Model.t) reply =
               ~ko:("프리셋 상세 조회: " ^ name)
               ~en:("Preset detail fetch: " ^ name) err)
   | Msg.Reply_preset_restore { name; result = Ok rep } ->
-      let runtime =
-        {
-          m.runtime with
-          prompts_catalog = Observed.invalidate m.runtime.prompts_catalog;
-          presets_listing = Observed.invalidate m.runtime.presets_listing;
-          preset_detail = Observed.absent;
-          runtime_resolved = Observed.invalidate m.runtime.runtime_resolved;
-        }
+      let next, reads =
+        after_preset_restore ~name (Runtime_store.Restore_done rep) m
       in
+      let comments =
+        match rep.runtime_outcome with
+        | Wire_runtime.Preset_runtime_committed { comments_lost = true } ->
+            [ Say.make ~ko:"주석 사라짐" ~en:"comments gone" ]
+        | Wire_runtime.Preset_runtime_committed { comments_lost = false }
+        | Wire_runtime.Preset_runtime_unchanged ->
+            []
+      in
+      let notes =
+        match List.length rep.skipped with
+        | 0 -> comments
+        | skipped ->
+            Say.make
+              ~ko:(Printf.sprintf "건너뜀 %d" skipped)
+              ~en:(Printf.sprintf "%d skipped" skipped)
+            :: comments
+      in
+      let level =
+        if notes = [] then Model.Toast_success else Model.Toast_warning
+      in
+      (* The end of a long toast is cut. The detail of the preset says it all. *)
       let toast =
-        Say.make
-          ~ko:
-            (Printf.sprintf "프리셋 복원 완료: %s (백업=%s, 오버라이드=%d, 지침=%d, 런타임=%s)"
-               name rep.autosave rep.overrides_applied_count
-               rep.instructions_applied_count rep.runtime_status)
-          ~en:
-            (Printf.sprintf "Preset restored: %s (autosave=%s, overrides=%d, instructions=%d, runtime=%s)"
-               name rep.autosave rep.overrides_applied_count
-               rep.instructions_applied_count rep.runtime_status)
+        Say.concat ~sep:" · "
+          (notes
+          @ [ Say.make ~ko:("프리셋 복원: " ^ name) ~en:("Preset restored: " ^ name) ])
       in
-      ( { m with runtime } |> Model.with_toast ~now ~level:Model.Toast_success toast
-      , [
-          Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_prompts };
-          Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_presets };
-        ] )
+      (Model.with_toast ~now ~level toast next, reads)
   | Msg.Reply_preset_restore { name; result = Error err } ->
       let next, cmds =
         record_http_incident ~now ~source:Health.Source_client_http
@@ -4786,9 +4811,45 @@ let apply_http_reply ~now (m : Model.t) reply =
             (Say.make ~ko:("프리셋 복원: " ^ name) ~en:("Preset restore: " ^ name))
           err m
       in
-      ( Model.with_toast ~now ~level:Model.Toast_error
-          (Msg.http_error_summary err) next
-      , cmds )
+      let reason = Msg.http_error_detail err in
+      (match Msg.write_outcome err with
+      | Msg.Write_refused ->
+          let runtime =
+            {
+              next.runtime with
+              preset_restore = Some (name, Runtime_store.Restore_failed reason);
+            }
+          in
+          (* A name the list does not hold has no detail to say it. *)
+          ( Model.with_toast ~now ~level:Model.Toast_error
+              (Say.concat ~sep:" · "
+                 [
+                   Say.make ~ko:("복원 실패: " ^ name)
+                     ~en:("Restore failed: " ^ name);
+                   Msg.http_error_summary err;
+                 ])
+              { next with runtime }
+          , cmds )
+      | Msg.Write_unknown ->
+          let next, reads =
+            after_preset_restore ~name (Runtime_store.Restore_unknown reason) next
+          in
+          ( Model.with_toast ~now ~level:Model.Toast_warning
+              (Say.make
+                 ~ko:("복원 결과 미확인: " ^ name ^ " · 프리셋 상세를 보세요")
+                 ~en:("Restore not confirmed: " ^ name ^ " · see its detail"))
+              next
+          , cmds @ reads )
+      | Msg.Write_applied ->
+          let next, reads =
+            after_preset_restore ~name (Runtime_store.Restore_unread reason) next
+          in
+          ( Model.with_toast ~now ~level:Model.Toast_warning
+              (Say.make
+                 ~ko:("복원함, 답은 읽지 못함: " ^ name ^ " · 프리셋 상세를 보세요")
+                 ~en:("Restored, answer not read: " ^ name ^ " · see its detail"))
+              next
+          , cmds @ reads ))
   | Msg.Reply_preset_mutation { label; result } ->
       Update_reply_runtime.preset ~now ~label result m
   | Msg.Reply_runtime_params (Ok rp) ->

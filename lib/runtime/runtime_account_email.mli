@@ -105,6 +105,11 @@ val of_provider : Runtime_schema.provider -> (t, missing) result option
     login is not documented (checked 2026-09-28), so a Codex row names the
     login file's email whatever the environment holds. *)
 
+val has_no_login_file : Runtime_schema.provider -> bool
+(** Whether the file {!of_provider} reads is known not to exist. Both a missing
+    file and one that cannot be read are [Source_unavailable] there; only the
+    first says that nobody is signed in. *)
+
 val read_home : Runtime_account_home_layout.client -> account_home:string -> (account, missing) result
 (** {!read_account} of the login file a provider declaring [account_home]
     would read, as {!of_provider} finds it: Codex's [auth.json] in the home,

@@ -56,6 +56,17 @@ class Rulesets(unittest.TestCase):
         self.assertIs(DEFAULT, RULESETS[DEFAULT_NAME])
         self.assertEqual(DEFAULT_NAME, "basic")
 
+    def test_a_modifier_range_requires_each_decimal_key_before_it_can_be_played(self):
+        sparse = changed(("score", "high"), 8192)
+        wrong = changed(("modifiers", "10"), ...)
+        wrong["modifiers"]["9" * 5000] = 1
+        for malformed in (sparse, wrong):
+            with self.assertRaisesRegex(LogError, "basic.modifiers must hold exactly the scores"):
+                ruleset_of("basic", malformed)
+        # The object order on disk does not determine a modifier's score.
+        reversed_keys = dict(reversed(BASIC["modifiers"].items()))
+        self.assertEqual(ruleset_of("basic", changed(("modifiers",), reversed_keys)), RULESETS["basic"])
+
     def test_basic_keeps_the_rules_the_table_played_by_before_rulesets(self):
         basic = RULESETS["basic"]
         self.assertEqual([ability.id for ability in basic.abilities], ["str", "dex", "con", "int", "wis", "cha"])
@@ -295,12 +306,12 @@ class ByTheRuleset(unittest.TestCase):
             first = opened[0]
             assert isinstance(first, e.CampaignOpened)
             self.assertEqual(first.ruleset, DEFAULT)
-        # The tool and the operator's action offer the package's rulesets, and name the default.
+        # The tool and the operator's action offer the package's rulesets.
         tool = next(tool for tool in exports.TOOLS if tool["name"] == exports.OPEN)
         by_tool, by_action = (obj(schema["properties"], "properties")["ruleset"]
                               for schema in (obj(tool["inputSchema"], "inputSchema"), schemas.ACTIONS[schemas.Action.OPEN]))
-        self.assertEqual(by_tool, by_action)
         offered = obj(by_tool, "ruleset")
+        self.assertEqual([choice["const"] for choice in obj(by_action, "ruleset")["oneOf"]], list(RULESETS))
         self.assertEqual(offered["enum"], list(RULESETS))
         self.assertIn(DEFAULT_NAME, text(offered["description"], "description"))
 

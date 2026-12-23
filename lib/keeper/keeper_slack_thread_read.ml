@@ -6,7 +6,7 @@ let error_code_of_rest_error (error : Rest.error) : Tool_args.error_code =
   | Rest.Http_status { code; _ } when code = Rest.http_too_many_requests ->
     Tool_args.Rate_limited
   | Rest.Http_status _ -> Tool_args.External_service_unavailable
-  | Rest.Slack_api _ -> Tool_args.Precondition_failed
+  | Rest.Delivery_withdrawn | Rest.Slack_api _ -> Tool_args.Precondition_failed
   | Rest.Other _ -> Tool_args.Internal_error
 ;;
 
@@ -41,15 +41,31 @@ let reaction_json (reaction : Rest.message_reaction) : Yojson.Safe.t =
     ]
 ;;
 
-let with_writer_teams ~team_of (page : Rest.conversations_replies_ok) =
-  let asked = Hashtbl.create 8 in
+(* Slack history also includes control messages skipped by the live gateway.
+   Omit their authors, mentions, files and reactions along with the text. *)
+let conversation_messages (page : Rest.conversations_replies_ok) =
+  List.filter
+    (fun ({ message; _ } : Rest.thread_message) ->
+      not (Slack_control_code.is_control message.text))
+    page.Rest.messages
+;;
+
+(* Slack is asked at most once for each user in [kinds]. *)
+let kind_of_user kinds ~kind_of user_id =
+  match Hashtbl.find_opt kinds user_id with
+  | Some kind -> kind
+  | None ->
+    let kind = kind_of ~user_id in
+    Hashtbl.replace kinds user_id kind;
+    kind
+;;
+
+let with_writer_teams ~kind_of (page : Rest.conversations_replies_ok) =
+  let kinds = Hashtbl.create 8 in
   let team_of_writer user_id =
-    match Hashtbl.find_opt asked user_id with
-    | Some team -> team
-    | None ->
-      let team = team_of ~user_id in
-      Hashtbl.replace asked user_id team;
-      team
+    match kind_of_user kinds ~kind_of user_id with
+    | Slack_user_kind.Person { team_id } -> Some team_id
+    | Slack_user_kind.Bot | Slack_user_kind.Unknown -> None
   in
   let fill ({ Rest.message; _ } as item : Rest.thread_message) =
     match message.Rest.user_id, message.Rest.bot_id, message.Rest.team_id with
@@ -58,47 +74,53 @@ let with_writer_teams ~team_of (page : Rest.conversations_replies_ok) =
     | Some _, None, None | None, (Some _ | None), (Some _ | None)
     | Some _, Some _, (Some _ | None) | Some _, None, Some _ -> item
   in
-  { page with Rest.messages = List.map fill page.Rest.messages }
+  { page with Rest.messages = List.map fill (conversation_messages page) }
 ;;
 
-let message_writer (message : Rest.history_message) =
-  Outside_text_writer.slack_writer
-    ~team_id:message.Rest.team_id
-    ~user_id:message.Rest.user_id
-    ~bot_id:message.Rest.bot_id
+(* A bot has a user id as well, and reacts under it. Without [Bot] here it
+   would be on record as a person whose workspace nobody knows. *)
+let user_writer ~user_id kind =
+  let team_id, bot_id =
+    match kind with
+    | Slack_user_kind.Person { team_id } -> Some team_id, None
+    | Slack_user_kind.Bot -> None, Some user_id
+    | Slack_user_kind.Unknown -> None, None
+  in
+  Outside_text_writer.slack_writer ~team_id ~user_id:(Some user_id) ~bot_id
 ;;
 
-let page_writers ~team_of (page : Rest.conversations_replies_ok) =
-  let teams = Hashtbl.create 8 in
+let message_writer ~kind_of (message : Rest.history_message) =
+  match message.Rest.user_id, message.Rest.bot_id, message.Rest.team_id with
+  | Some user_id, None, None when not (String.equal (String.trim user_id) "") ->
+    user_writer ~user_id (kind_of ~user_id)
+  | Some _, None, None | None, (Some _ | None), (Some _ | None)
+  | Some _, Some _, (Some _ | None) | Some _, None, Some _ ->
+    Outside_text_writer.slack_writer
+      ~team_id:message.Rest.team_id
+      ~user_id:message.Rest.user_id
+      ~bot_id:message.Rest.bot_id
+;;
+
+let page_writers ~kind_of (page : Rest.conversations_replies_ok) =
+  let messages = conversation_messages page in
+  let kinds = Hashtbl.create 8 in
+  let kind_of ~user_id = kind_of_user kinds ~kind_of user_id in
   List.iter
     (fun ({ Rest.message; _ } : Rest.thread_message) ->
        match message.Rest.user_id, message.Rest.bot_id, message.Rest.team_id with
-       | Some user_id, None, Some team -> Hashtbl.replace teams user_id (Some team)
+       | Some user_id, None, Some team_id ->
+         Hashtbl.replace kinds user_id (Slack_user_kind.Person { team_id })
        | Some _, None, None | Some _, Some _, (Some _ | None) | None, (Some _ | None), (Some _ | None)
          -> ())
-    page.Rest.messages;
-  let team_of_reactor user_id =
-    match Hashtbl.find_opt teams user_id with
-    | Some team -> team
-    | None ->
-      let team = team_of ~user_id in
-      Hashtbl.replace teams user_id team;
-      team
-  in
+    messages;
   let reactors (reaction : Rest.message_reaction) =
-    List.map
-      (fun user_id ->
-         Outside_text_writer.slack_writer
-           ~team_id:(team_of_reactor user_id)
-           ~user_id:(Some user_id)
-           ~bot_id:None)
-      reaction.Rest.users
+    List.map (fun user_id -> user_writer ~user_id (kind_of ~user_id)) reaction.Rest.users
     @ if reaction.Rest.count > List.length reaction.Rest.users then [ Outside_text_laws.Unknown_writer ] else []
   in
   List.concat_map
     (fun ({ Rest.message; reactions; files = (_ : Slack_file_object.t list) } : Rest.thread_message) ->
-       message_writer message :: List.concat_map reactors reactions)
-    page.Rest.messages
+       message_writer ~kind_of message :: List.concat_map reactors reactions)
+    messages
 ;;
 
 let subteam_ids text =
@@ -150,7 +172,7 @@ let observed_user_ids (page : Rest.conversations_replies_ok) =
        in
        List.fold_left add acc (Slack_wire_text.user_ids message.Rest.text))
     []
-    page.Rest.messages
+    (conversation_messages page)
   |> List.rev
 ;;
 
@@ -195,7 +217,8 @@ let message_json ~writer ~user_name ~channel ~usergroup { Rest.message; files; r
                   | None -> user_name ~user_id)
                 ~channel
                 ~usergroup
-                message.Rest.text) ) ]
+                message.Rest.text
+              |> Keeper_chat_slack.with_figures ~figures:message.Rest.figures) ) ]
      @ string_list_field "mentioned_user_ids" mentioned_users
      @ string_list_field "subteam_ids" mentioned_groups
      @ list_field "files" file_json files
@@ -206,10 +229,11 @@ let message_json ~writer ~user_name ~channel ~usergroup { Rest.message; files; r
    the thread. *)
 let page_fields ~mode ~channel_id ~read_of ~writer ~user_name ~channel ~usergroup
     (page : Rest.conversations_replies_ok) =
+  let messages = conversation_messages page in
   [ "surface", `String "slack"; "mode", `String mode; "channel_id", `String channel_id ]
   @ read_of
-  @ [ "data", `List (List.map (message_json ~writer ~user_name ~channel ~usergroup) page.Rest.messages)
-    ; "data_count", `Int (List.length page.Rest.messages)
+  @ [ "data", `List (List.map (message_json ~writer ~user_name ~channel ~usergroup) messages)
+    ; "data_count", `Int (List.length messages)
     ; "has_more", `Bool page.Rest.has_more
     ; ( "next_cursor"
       , match page.Rest.next_cursor with

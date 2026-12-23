@@ -1,11 +1,14 @@
 /**
- * @generated SignedSource<<601fa9e564ba37683554da14d0baf644>>
+ * @generated SignedSource<<409c891e6451b92b5f0b32ab03121e01>>
+ * @relayHash d90d9de0e2fc59dd95ee5604d2ba2e19
  * @lightSyntaxTransform
  */
 
 /* tslint:disable */
 /* eslint-disable */
 // @ts-nocheck
+
+// @relayRequestID 924fc62385d329efa76314e41c712adcb63c1f1b09d7e607706efdbc8f110b3f
 
 import { ConcreteRequest } from 'relay-runtime';
 export type CandleConfigurationState = "DISABLED" | "ENABLED" | "OFF" | "%future added value";
@@ -255,7 +258,7 @@ return {
   },
   "params": {
     "cacheID": "d90d9de0e2fc59dd95ee5604d2ba2e19",
-    "id": null,
+    "id": "924fc62385d329efa76314e41c712adcb63c1f1b09d7e607706efdbc8f110b3f",
     "metadata": {},
     "name": "GoalCandleObservationQuery",
     "operationKind": "query",

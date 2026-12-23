@@ -1884,11 +1884,13 @@ let runtime_record ~author event =
 ;;
 
 let fixture_self_effects = Authz_types.Effect.(Set.of_list [ Invoke_model; Use_tool ])
+let only_a_model = { Re.model = "claude-sonnet-5-5"; effort = None; thinking = None }
 
-let made ?(runtime_id = first_runtime) ?(grant_id = first_grant) ~by () =
+let made ?(runtime_id = first_runtime) ?(asked = only_a_model) ?(grant_id = first_grant) ~by () =
   Re.Made
     { runtime_id
     ; provider_account_id = first_account
+    ; asked
     ; user_id = by
     ; grant_id
     ; self_effects = fixture_self_effects
@@ -1925,6 +1927,51 @@ let test_runtimes () =
        (fun (_, (runtime : Rs.runtime)) ->
          List.map Authz_types.Effect.to_string (Authz_types.Effect.Set.elements runtime.Rs.self_effects))
        (Rs.owned_by state.S.runtimes user));
+  List.iter
+    (fun asked ->
+      let state =
+        applied_change
+          "a Runtime that asks"
+          linked_state
+          (runtime_record ~author:(human user) (made ~asked ~by:user ()))
+          None
+      in
+      Alcotest.(check (option bool))
+        "it asks for what its record says"
+        (Some true)
+        (Option.map
+           (fun (runtime : Rs.runtime) -> Re.equal_asked asked runtime.Rs.asked)
+           (Rs.find state.S.runtimes first_runtime)))
+    [ only_a_model
+    ; { only_a_model with Re.effort = Some Llm_provider.Reasoning_effort.High }
+    ; { only_a_model with Re.thinking = Some false }
+    ];
+  let written asked =
+    record_by
+      ~author:(human user)
+      K.Runtime
+      (body_of_json
+         (`Assoc
+             ([ "event", `String "made"
+              ; "runtime_id", `String (Authz_types.Runtime_id.to_string first_runtime)
+              ; "provider_account_id", `String (Authz_types.Provider_account_id.to_string first_account)
+              ]
+              @ asked
+              @ [ "user_id", `String (Authz_types.User_id.to_string user)
+                ; "grant_id", `String (Authz_types.Grant_id.to_string first_grant)
+                ; "self_effects", `List [ `String "invoke_model" ]
+                ])))
+  in
+  refused_as
+    "a record that does not say what it asks for"
+    linked_state
+    (written [])
+    (S.Runtime_unreadable Re.Wrong_members);
+  refused_as
+    "an effort nobody takes"
+    linked_state
+    (written [ "model", `String "claude-sonnet-5-5"; "effort", `String "very"; "thinking", `Null ])
+    (S.Runtime_unreadable (Re.Unknown_effort "very"));
   Alcotest.(check int) "another person owns none" 0 (List.length (Rs.owned_by state.S.runtimes bob));
   refused_as
     "made twice"
@@ -2271,6 +2318,7 @@ let test_keepers () =
             (Re.Made
                { runtime_id = bob_runtime
                ; provider_account_id = second_account
+               ; asked = only_a_model
                ; user_id = bob
                ; grant_id = second_grant
                ; self_effects = fixture_self_effects

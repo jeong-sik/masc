@@ -18,13 +18,16 @@ type drop_reason =
           checked, as an unused [providers.x] row is not. *)
   | Execution_unbuildable of string
   | Passed_over
+  | Account_unread of Runtime_account_fault.unread
       (** Why a binding did not become a runtime. Closed so consumers decide per
           case instead of matching the rendered text: the [*_not_declared] pair
           is a dangling reference (an operator typo, fatal at
           {!Runtime.load_list}), while a disabled binding or provider is a choice the
           operator wrote down and [Execution_unbuildable] is an adapter
           capability limit — both non-fatal. [Passed_over] is a step that a save
-          refuses and a server that comes up goes past. *)
+          refuses and a server that comes up goes past. [Account_unread] is a
+          binding of an account nothing can call that the table can do without
+          ({!Runtime_account_admission.left_out}). *)
 
 val string_of_drop_reason : drop_reason -> string
 (** Operator-facing rendering. Single source for the wording, so a reason read
@@ -53,7 +56,7 @@ type exact_slot_body_deadline_gap =
   }
 (** One [\[runtime.exact_output_lanes.<lane>\]] [slots] entry that names an
     HTTP runtime whose provider declares no [exact-body-timeout-s] (rule 3,
-    #38779). Not collected under {!Runtime.Replacement_catalog_targets}. *)
+    #38779). *)
 
 type exact_slot_degradation =
   { gaps : exact_slot_body_deadline_gap list
@@ -93,6 +96,9 @@ val error_of_undeclared_seats :
   exact_lane_cli_slot_seats_undeclared -> Runtime_toml.parse_error
 (** The gap at the key to add: the account's own [max-concurrent]. *)
 
+val error_of_absent_deadline : exact_slot_body_deadline_gap -> Runtime_toml.parse_error
+(** The gap at the key to add: the account's own [exact-body-timeout-s]. *)
+
 (** Why [\[runtime\].spare] names nothing an operator Keeper turn can walk.
     The spare is looked up among the declared [\[runtime.lanes\]] first, so
     each case below is an id no conversation lane has. *)
@@ -104,6 +110,21 @@ type spare_lane_refusal =
   | Spare_names_runtime
       (** A runtime's id. Unlike [\[runtime\].default], the spare names a lane,
           so its candidates and their order are written in one place. *)
+
+(** What the work of an internal job or a media seat needs, and the model of
+    its step does not give. An order needs none of it. *)
+type unfit =
+  | Answer_form_unstated of string list
+    (** An internal job takes its answer in a stated form. The catalog does not
+        list the model, and the file leaves out these keys of its table. *)
+  | Service_does_no_jobs
+    (** The same for a service: no provider of the catalog says how it takes a
+        form. *)
+  | Cannot_judge of string  (** It answers, and a completion review needs more. *)
+  | Reads_no_images
+    (** The catalog, the model's table or the client says so, or an HTTP model
+        nobody describes. *)
+  | Makes_no_images  (** The same for making one. *)
 
 (** What a step asks for that its service cannot do. *)
 type step_fault =
@@ -122,11 +143,18 @@ type step_fault =
   | Request_refused of string
       (** Why no request can carry the thinking the step states, and the key
           that would let it. *)
+  | Unfit of unfit
+      (** The step could answer a Keeper, and does not do the work of the place
+          it stands in. *)
 
 type order_refusal =
   | Service_table_unknown of Runtime_service.t
-  | Job_unanswered of Runtime_schema.exact_output_lane_decl
-      (** The job is on, and no account that is on answers any of its steps. *)
+  | Job_unanswered of
+      { owner : Runtime_schema.exact_lane_owner
+      ; waiting : Runtime_service.t list
+      }
+      (** The job is on, and none of its steps answers. An account of the
+          [waiting] services would. *)
   | Step_refused of
       { place : Runtime_schema.step_place
       ; index : int  (** From 0. A path and a screen count from 1. *)
@@ -136,6 +164,9 @@ type order_refusal =
 
 val error_of_order_refusal : order_refusal -> Runtime_toml.parse_error
 (** The refusal at the key to repair. *)
+
+val error_of_account_fault : string * Runtime_account_fault.t -> Runtime_toml.parse_error
+(** The fault of the account of that provider id, at the key to repair. *)
 
 type load_failure =
   | Toml_unparsable of Runtime_toml.parse_error list
@@ -189,6 +220,15 @@ type load_failure =
           A gap the file already has does not refuse the save; a load keeps
           every gap as degraded state ({!exact_slot_degradation}) and the
           exact-output registry leaves those slots out. *)
+  | Accounts_unusable of (string * Runtime_account_fault.t) list
+      (** By their provider ids, the accounts at fault that a save would have
+          called ({!Runtime_account_admission.added}), and the ones a strict load
+          finds that nothing can call and that more than a seat of Fusion names.
+          A server that comes up goes past them
+          ({!Runtime.accounts_passed_over}). *)
+  | Names_differ_only_in_case of Runtime_name_case.t list
+      (** The names a save would add ({!Runtime_name_case.added}). A load takes
+          them. *)
   | Exact_lane_cli_slot_seats_undeclared of exact_lane_cli_slot_seats_undeclared
       (** Why {!Runtime.load_list} refused a configuration. Closed, so a consumer
           decides per case instead of matching rendered text — the contract

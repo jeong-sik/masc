@@ -886,6 +886,16 @@
   overflow-wrap: anywhere;
 }
 
+/* What the open patch does, in the words saved with it. */
+.pb-patch-desc {
+  margin: 0;
+  max-width: 80ch;
+  overflow-wrap: anywhere;
+  font-size: var(--fs-13);
+  line-height: var(--lh-body);
+  color: var(--pb-ink);
+}
+
 .pb-status-line[data-blocked="true"] .pb-status-rest {
   color: var(--pb-ochre);
 }
@@ -2349,6 +2359,24 @@
 .pb-activity-label [data-activity="preview"] {
   border-color: var(--pb-orange);
   border-bottom-style: dashed;
+}
+
+/* At work: a running turn took a row this cable added. The band and the ring at the receiving end stay still
+   until that turn ends. They wear the colour of a busy Keeper's dot. */
+.pb-wire-work {
+  fill: none;
+  stroke: var(--pb-orange);
+  stroke-width: 15;
+  stroke-linecap: round;
+  opacity: 0.24;
+  pointer-events: none;
+}
+
+.pb-wire-work-end {
+  fill: none;
+  stroke: var(--pb-orange);
+  stroke-width: 2;
+  pointer-events: none;
 }
 
 .pb-pulse-packet {

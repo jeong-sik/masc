@@ -74,8 +74,8 @@ arpeggiator or effect transport. See `tools/vst/README.md` for the render contra
 
 The explicit SoundFont entry synthesizes a private temporary PCM WAV by the official engine,
 including its repeat order, instrument changes and note effects. It uses
-the existing `[tui] midi_soundfont` when configured, otherwise the alphaTab
-package's Sonivox SoundFont. Playback uses afplay, ffplay, aplay or SoX play
+the SoundFont given as `--soundfont`, otherwise the alphaTab package's
+Sonivox SoundFont. Playback uses afplay, ffplay, aplay or SoX play
 from PATH, in that order. A player failure is reported in the view. Playback
 stops when the view closes. VST renders and their exact MIDI inputs remain in
 the native state directory with SHA-256 metadata for later comparison; temporary
@@ -104,6 +104,7 @@ To validate or export a file without a terminal:
 node viewer.mjs example.atex --check
 node viewer.mjs example.atex --render score.png --audio score.wav
 node viewer.mjs example.atex --export-midi score.mid
+node viewer.mjs example.atex --audio score.wav --soundfont FluidR3_GM.sf2
 pnpm test
 ```
 
@@ -113,13 +114,26 @@ unbent notes and further ones for notes that bend, slide or shake apart from
 the others. A score that needs more than fifteen beside the drums goes on to
 the next MIDI port, and a player that passes over ports mixes those parts up.
 `--audio` plays the same performance and writes 44.1 kHz stereo WAV, about
-10 MB a minute. `--audio-max-bytes N` stops the WAV before it passes N bytes,
-header included: the partial file is removed and the export exits 73. Each
-prints one JSON line: engine, version, title, tracks and bars. Source that
-does not parse exits 65 with alphaTab's diagnostics on stderr; any other
-failure exits 1. MASC's
-`keeper_music_render` tool runs these exports on the server host and passes
-the largest WAV the attachment store could keep as `--audio-max-bytes`.
+10 MB a minute.
+
+With `--soundfont PATH` the host's `fluidsynth` plays `--audio` with that
+SoundFont: the last note rings out past the last bar, and the loudest sample
+sits at -1 dB. An instrument the SoundFont lacks is played by another one, as
+`fluidsynth` chooses. A note its instrument has no sample for is silent, and
+`unplayed` in the printed line names it, except for a MIDI file with SysEx, which
+can change what its bank numbers mean. Without `--soundfont` alphaTab plays its
+small Sonivox SoundFont and stops at the last bar. `--audio-max-bytes N` stops the WAV
+before the files of the export pass N bytes together: a score that plays longer
+leaves no WAV and exits 73, and a FluidSynth WAV keeps as much of the ring as
+fits.
+
+Each export prints one JSON line: engine, version, title, tracks and bars, and
+after `--audio` what played it. Source that does not parse exits 65 with
+alphaTab's diagnostics on stderr, a SoundFont this host cannot play exits 69,
+and any other failure exits 1. MASC's `keeper_music_render` tool runs these
+exports on the server host. It passes the largest WAV the attachment store
+could keep as `--audio-max-bytes`, and runtime.toml's `[tui] midi_soundfont`
+as `--soundfont`.
 
 Exports refuse to overwrite an existing file. Rendering and synthesis in the
 interactive view run on workers. Only the active generation may replace the
@@ -366,6 +380,39 @@ beat and enter notes in the piano roll. `:bass Bass` and `:drums Drums` create
 those parts in the TUI. The Dashboard supports pointer and keyboard entry,
 and sounds through the browser's SoundFont output.
 
+To practise in the Dashboard, **빠르기** plays the song at 50 to 100 percent of
+its tempo and at its written pitch, **메트로놈** adds a click on every beat, and
+**한 마디 세기** counts one bar before the song starts, at the tempo and meter of
+the place it starts from and in time with its beats. The three can be changed
+while it plays, which is heard about half a second later, and are not saved
+with the project.
+
+In the Dashboard, the bar above the piano roll sets the selected track's
+instrument, volume and pan, for the tracks of an opened file as well as for
+added parts. **원본** keeps the instrument the file names. Volume 100 and pan
+**가운데** keep the levels it sets; other values raise, lower or shift them over
+the whole song. The settings are saved with the project, play on both surfaces
+and are written into the exported MIDI. Tracks that share a MIDI channel would
+change together, so one with a setting of its own moves to a free channel.
+Putting a Cubase project in again keeps the settings of each track whose name
+is still there.
+
+In the Key Editor, drag over an empty place to pick every note inside the frame,
+Shift+click to add or drop one, or press ⌘A (Ctrl+A) for the whole track. Picked
+notes change together, as one edit: drag one of them or use the arrows to move
+them, drag the end of one to change their lengths, drag a velocity handle to
+change them all by as much, or type a length or velocity for all. Its field is
+empty while they differ. A click on a velocity handle sets that note alone. **Q**
+(격자 맞춤) moves their starts to the grid. A note that would run into the next
+one of its key ends there, and one whose place is taken by its key stays and is
+counted.
+⌘C, ⌘X and ⌘V copy, cut and paste, also out of a score that cannot be edited and
+into another song. ⌘D (반복) puts the notes once more right after themselves. A
+copy keeps its place in the beat: it is pasted at the entry cursor, or else at
+the beat nearest the playhead. A click beside several picked notes lets go of
+them. An edit that would make two notes of one key sound at once is refused
+whole.
+
 For step entry in the Dashboard Key Editor, choose a note value and **리듬**.
 Focus the piano roll and press **Enter** to write a note and advance. **R**
 rests for one step in an empty position. With a note selected, it silences
@@ -387,11 +434,25 @@ resolution. A rest leaves a gap in the MIDI notes. A tie keeps the first attack
 and the last release, including across a bar line. Notes from a Guitar Pro
 score remain available as backing while you enter the MIDI part.
 
-Save the project to reopen the same edits on either surface. A stale save
-reports a conflict; save a separate copy to keep your version. Studio keeps
-the original score bytes. MIDI export contains the performed repeat order,
-tempo and time-signature events and the added MIDI tracks. Use **MIDI** in
-the browser or `:midi PATH` in the terminal to take the arrangement to a DAW.
+Save the project to reopen the same edits on either surface. In the browser a
+save keeps the undo history, and an open song follows the saves of other
+editors, such as a Keeper or a second window: the page shows and plays them at
+once, with your unsaved edits on top. A save that came just before yours is put
+under your edits too; save once more to keep both.
+
+Undo takes back what came in, and then your edits from before it. What you undid
+stays undone when the next save comes in, unless that one changes the same notes
+again: when you ask a Keeper for another line, it takes the place of the one that
+you undid. Where an edit of yours does not go together with a save, the page
+keeps your version and says so. Undo that edit to take the save in, and redo it
+to have your version back. A new source file that was put in elsewhere waits
+until you undo your edits, and clears the history.
+
+In the terminal a stale save reports a conflict. On either surface you can save a
+separate copy to keep your version. Studio keeps the original score bytes. MIDI
+export contains the performed repeat order, tempo and time-signature events and
+the added MIDI tracks. Use **MIDI** in the browser or `:midi PATH` in the terminal
+to take the arrangement to a DAW.
 
 ### Edit a WAV recording
 
@@ -1435,7 +1496,8 @@ Original SMF/RMID bytes, source edits, tempo maps, SMPTE/drop-frame clocks and
 explicit format-2 pattern choice remain the source authority. Independent MIDI
 ports own independent synth instances. Notes, CC, program/bank, pitch bend,
 channel/poly pressure and engine-supported complete SysEx are passed to the
-actual synth; fragmented/system wire and unhandled SysEx are refused. MIDI2
+actual synth; fragmented/system wire and unhandled SysEx are refused. Bank
+numbers on channel 10 are left out, since they take it off the drum kit. MIDI2
 UMP synthesis is not added here. Engine support does not imply every SF2
 modulator or vendor protocol has an audible implementation.
 

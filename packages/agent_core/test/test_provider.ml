@@ -15,28 +15,6 @@ let require_estimated_cost = function
   | Llm_provider.Pricing.Incomplete _ -> Alcotest.fail "expected an exact cost estimate"
 ;;
 
-let test_multipart_body_shape () =
-  let boundary = "probe-boundary" in
-  let body =
-    Llm_provider.Provider_files.multipart_upload_body ~boundary
-      ~filename:"probe.png" ~purpose:"user_data" ~content:"PNGDATA"
-  in
-  let has needle =
-    let open Stdlib in
-    let rec find haystack_start =
-      if String.length body - haystack_start < String.length needle then false
-      else if String.sub body haystack_start (String.length needle) = needle
-      then true
-      else find (haystack_start + 1)
-    in
-    find 0
-  in
-  Alcotest.(check bool) "file part" true (has "name=\"file\"; filename=\"probe.png\"");
-  Alcotest.(check bool) "purpose part" true (has "name=\"purpose\"");
-  Alcotest.(check bool) "purpose value after blank line" true (has "\r\n\r\nuser_data\r\n");
-  Alcotest.(check bool) "closing boundary" true (has "--probe-boundary--\r\n")
-;;
-
 let test_file_object_decode () =
   match
     Llm_provider.Provider_files.file_object_of_yojson
@@ -243,9 +221,6 @@ let () =
         ] )
     ; ( "provider_files"
       , [ Alcotest.test_case
-            "multipart body carries both form parts and the closing boundary"
-            `Quick test_multipart_body_shape
-        ; Alcotest.test_case
             "file object decodes id/bytes/filename/purpose"
             `Quick test_file_object_decode
         ] )

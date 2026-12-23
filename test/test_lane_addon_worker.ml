@@ -165,6 +165,7 @@ elif action == "start":
     if mode == "stderr":
         sys.stderr.write("container stderr line\r\n")
         sys.stderr.write("x" * 5000 + "\n\n")
+        sys.stderr.write("<3>an error\n<4>a warning\n<6>information\n<8>not a priority\nERROR in words only\n")
         sys.stderr.write("last line without newline")
         sys.stderr.flush()
     for line in sys.stdin:
@@ -550,20 +551,28 @@ let test_container_stderr_is_kept_per_installation () = with_fixture (fun env sw
   let worker = unwrap (start ~installation_id:"stderr-installation" ~instance_id:"stderr-instance"
     env sw dir docker "stderr") in
   let clock = Eio.Stdenv.clock env in
-  let running = stderr_entries clock ~installation_id:"stderr-installation" ~count:2 in
-  check int "a line still open while the worker runs is not logged yet" 2 (List.length running);
+  let running = stderr_entries clock ~installation_id:"stderr-installation" ~count:7 in
+  check int "a line still open while the worker runs is not logged yet" 7 (List.length running);
   unwrap (Worker.stop worker);
   ignore (Worker.await_exit worker : Eio.Process.exit_status);
-  let logged = stderr_entries clock ~installation_id:"stderr-installation" ~count:3 in
+  let logged = stderr_entries clock ~installation_id:"stderr-installation" ~count:8 in
   let detail name (entry : Log.Ring.entry) =
     Yojson.Safe.Util.(member name entry.details) in
   check (list string) "each stderr line is one entry, after its installation"
     ["stderr-installation: container stderr line";
      "stderr-installation: " ^ String.make Masc.Lane_addon_worker_output.max_line_bytes 'x';
+     "stderr-installation: an error";
+     "stderr-installation: a warning";
+     "stderr-installation: information";
+     "stderr-installation: <8>not a priority";
+     "stderr-installation: ERROR in words only";
      "stderr-installation: last line without newline"]
     (List.map (fun (entry : Log.Ring.entry) -> entry.message) logged);
+  check (list string) "a line's level is the priority it names, never its wording"
+    ["INFO"; "INFO"; "ERROR"; "WARN"; "INFO"; "INFO"; "INFO"; "INFO"]
+    (List.map (fun (entry : Log.Ring.entry) -> Log.level_to_string entry.level) logged);
   check (list int) "bytes past the line bound are counted, not kept"
-    [0; 5000 - Masc.Lane_addon_worker_output.max_line_bytes; 0]
+    [0; 5000 - Masc.Lane_addon_worker_output.max_line_bytes; 0; 0; 0; 0; 0; 0]
     (List.map (fun entry -> Yojson.Safe.Util.to_int (detail "dropped_bytes" entry)) logged);
   check bool "every entry names the instance, the engine and the stream" true
     (List.for_all (fun entry ->
@@ -605,7 +614,7 @@ let test_host_result_continuations_cross_the_real_worker_port () = with_fixture 
     (Result.is_error (start_host "host_missing" "missing-host-port"));
   let worker = unwrap (start_host "host" "host-owner") in
   let store = Store.create ~root:(Filename.concat dir "store") in
-  let owner : Delivery.owner = {instance_id="host-owner";
+  let owner : Delivery.owner = {holder=Delivery.Instance "host-owner";
     authority=`Assoc ["grant", `String "original-operator-board-grant"]} in
   let member = Yojson.Safe.Util.member in
   let text key json = member key json |> Yojson.Safe.Util.to_string in
@@ -649,7 +658,7 @@ let test_host_result_continuations_cross_the_real_worker_port () = with_fixture 
       check bool "each nonterminal read progresses" true (next>offset); read next) in
   read 0;
   check string "worker path reassembles the whole original result" bytes (Buffer.contents captured);
-  let other_owner = {owner with instance_id="same-content-owner"} in
+  let other_owner = {owner with holder=Delivery.Instance "same-content-owner"} in
   ignore (decode (Delivery.arguments ~store ~owner:other_owner ~request ~max_bytes:4096 ~result));
   Buffer.clear captured;
   read 0;
@@ -660,7 +669,7 @@ let test_host_result_continuations_cross_the_real_worker_port () = with_fixture 
     Delivery.read ~store ~owner ~request_id:"refused" ~original_request_id ~source_id
       ~sha256:digest ~offset:0 ~max_bytes:4096 in
   check bool "another instance cannot use the digest" true
-    (refused (continuation ~owner:{owner with instance_id="another-instance"} ()));
+    (refused (continuation ~owner:{owner with holder=Delivery.Instance "another-instance"} ()));
   check bool "changed grant authority cannot use the original result" true
     (refused (continuation ~owner:{owner with authority=`Assoc []} ()));
   check bool "another source cannot borrow the original request" true
@@ -669,6 +678,14 @@ let test_host_result_continuations_cross_the_real_worker_port () = with_fixture 
     (refused (continuation ~digest:(String.make 64 '0') ()));
   check bool "an unretained request grants no hash access" true
     (refused (continuation ~original_request_id:"unknown" ()));
+  let kept grant : Delivery.owner = {holder=Delivery.Installation "kept"; authority=`String grant} in
+  let deliver_kept grant = Delivery.arguments ~store ~owner:(kept grant) ~request ~max_bytes:4096 ~result in
+  ignore (decode (deliver_kept "first"));
+  check bool "an installation reads its own result" false (refused (continuation ~owner:(kept "first") ()));
+  check bool "changed grants of one installation cannot use its earlier result" true
+    (refused (continuation ~owner:(kept "second") ()));
+  check bool "the same request is answered again under the changed grants" true
+    (Result.is_ok (deliver_kept "second"));
   let changed : Host.t = Read_records {request_id="page"; source_id="private-board"; start=Masc.Lane_addon_records.From_beginning} in
   check bool "request-id reuse cannot replace its original source" true
     (refused (Delivery.arguments ~store ~owner ~request:changed ~max_bytes:4096 ~result));
@@ -1347,7 +1364,9 @@ let test_world_action_artifact_ingress () = with_fixture (fun env sw dir docker 
   let result = unwrap (Worker.act worker ~arguments:(args "increment")) in
   check bool "package confirmation remains explicit" true
     (result.status = Masc.Lane_addon_action.Package_confirmed);
-  check int "action result retains its artifact row" 1 (List.length result.output.rows);
+  (match result.output with
+   | Some packet -> check int "action result retains its artifact row" 1 (List.length packet.rows)
+   | None -> fail "confirmed action has no observation");
   unwrap (Worker.stop worker);
   check bool "detach preserves retained artifact bytes" true
     (Masc.Lane_addon_store.read_blob store reference = Ok bytes))

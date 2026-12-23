@@ -5,11 +5,9 @@
 type component =
   | Ready_notification
   | Scheduler_probe
-  | Full_health_refresh
   | Heap_roots
   | Owner_lanes
   | Discord_gateway
-  | Slack_guest_runner
   | Slack_gateway
   | Imessage_gateway
   | Telegram_gateway
@@ -24,11 +22,9 @@ type component =
 type starts =
   { ready_notification : unit -> unit
   ; scheduler_probe : unit -> unit
-  ; full_health_refresh : unit -> unit
   ; heap_roots : unit -> unit
   ; owner_lanes : unit -> unit
   ; discord_gateway : unit -> unit
-  ; slack_guest_runner : unit -> unit
   ; slack_gateway : unit -> unit
   ; imessage_gateway : unit -> unit
   ; telegram_gateway : unit -> unit

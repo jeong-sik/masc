@@ -5,12 +5,22 @@
 (** A Slack account that a signed-in person links to themselves with Sign in
     with Slack (user decision 2026-12-14), from the start to the record.
 
-    {!Slack_link_routes} calls it: {!start} for [POST /auth/slack/link/start]
+    {!Slack_link_routes} calls {!start} for [POST /auth/slack/link/start]
     and {!callback} for [GET /auth/slack/link/callback]. The routes carry the
-    sealed transaction in a cookie; this module never sees the cookie.
+    sealed transaction in a cookie; this module never sees the cookie. The
+    Slack gateway calls {!register_by_code} for an owner code.
 
     The transport, the clock and the draws are arguments. This module does no
     I/O of its own; the zone writes the link. *)
+
+(** [shared] serves personal links only. Owner registration requires a
+    client in [apps] keyed by the Keeper's verified Slack app ID. *)
+type clients =
+  { shared : Login_client.t option
+  ; apps : (string * Login_client.t) list
+  }
+
+type start_error = Client_unavailable | Cookie_error of Oidc_login_transaction.start_error
 
 (** What a start gives the route: the sealed transaction for the cookie, and
     where to send the browser. *)
@@ -23,12 +33,12 @@ type started =
     account that is linked is the one the ID token names. *)
 val start
   :  Oidc_login_transaction.t
-  -> Login_client.t
+  -> clients
   -> now:(unit -> Ptime.t)
   -> person:Authz_types.User_id.t
   -> session:Authz_types.Session_id.t
   -> return_to:Oidc_login_transaction.Slack_link.return_to
-  -> (started, Oidc_login_transaction.start_error) result
+  -> (started, start_error) result
 
 (** Why the browser that came back does not act for the person who started
     the link. *)
@@ -55,6 +65,8 @@ type answer =
 
 type callback_error =
   | Refused_at_slack
+  | Installation_changed
+  | Workspace_differs
   | Zone_uncertain of Authz_zone.uncertain
   | Not_bound of unbound
   | Exchange_failed of Oidc_slack_exchange.error
@@ -70,21 +82,44 @@ type opened =
   ; linked : (unit, callback_error) result
   }
 
-(** Opens the transaction with [state] first. For a code, it then checks on
+(** Registers the account that sent an owner code as the owner of
+    [engine_name] ({!Authz_slack_link.register_owner}). The session that took
+    the code must still act for its manager when the record is written, with
+    the checks {!callback} makes of the session that started a sign-in: a
+    code outlives neither a sign-out nor a revocation. An app that changed is
+    {!Installation_changed}. The code is spent whatever this answers.
+    [installation_matches] is a nonblocking local read, as [installation] of
+    {!callback} is. *)
+val register_by_code
+  :  Authz_zone.t
+  -> engine_name:Authz_types.Engine_name.t
+  -> installation_matches:(unit -> bool)
+  -> draw:(unit -> string)
+  -> Slack_account.Owner_codes.redeemed
+  -> (Authz_types.Slack_link_id.t, callback_error) result
+
+(** The Keeper registration is valid only if the same verified app
+    still serves the Keeper and the Slack identity belongs to its workspace.
+    Opens the transaction with [state] first. For a code, it then checks on
     a trusted snapshot of the zone that the sealed session still acts for
     the sealed person, with the checks a browser session passes
     ({!Authz_browser_session.authenticate}) except the secret, which the
-    callback cannot read. It exchanges the code for the Slack account
+    callback cannot read. It checks the original installation, client
+    selection, client ID and redirect URI before exchanging a code. The
+    callback exchanges the code for the Slack account
     ({!Oidc_slack_exchange.identity}), checks the session again on a new
-    snapshot, and links the account to the sealed person
-    ({!Authz_slack_link.link}).
+    snapshot, and links the account to the sealed person only if the
+    session is still active at the record time.
 
-    The first check comes before the exchange, so a session that ended
-    spends no code. The second comes after it, because the zone checks the
-    person when it writes the link and not the session: a session that ended
-    during the exchange writes no link. A Slack account with a live link,
-    the person's own included, is refused by the state and nothing is
-    written.
+    The first check avoids spending a code after logout. A second check
+    catches changes during the exchange. The final guard runs with the
+    writer locks held so that a session that ended while waiting for the
+    writer cannot create a link or reserve a Keeper. An ordinary link
+    refuses a duplicate. A Keeper registration may reuse this person's
+    own live link after the dedicated sign-in. The zone checks the manager
+    and first-owner constraints again while committing the record.
+    [installation] must be a local read without blocking, yielding or
+    taking locks because it too runs in the final guard.
 
     [browser] is the person whose session cookie came with the callback, if
     one came and acts; another person is {!Browser_of_another}. Slack sends
@@ -92,12 +127,13 @@ type opened =
     [SameSite=Strict] cookie, so this is [None] in every browser that keeps
     that rule. *)
 val callback
-  :  get:Login_transport.get
+  :  installation:(Authz_types.Engine_name.t -> Oidc_login_transaction.Slack_link.installation option)
+  -> get:Login_transport.get
   -> post:Login_transport.post
   -> Oidc_slack_exchange.cache
   -> Oidc_login_transaction.t
   -> Authz_zone.t
-  -> Login_client.t
+  -> clients
   -> now:(unit -> Ptime.t)
   -> draw:(unit -> string)
   -> browser:Authz_types.User_id.t option

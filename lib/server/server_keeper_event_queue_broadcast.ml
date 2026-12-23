@@ -30,7 +30,6 @@ let install ~sw =
     Dashboard_observation_commit.written ~base_path ~scope:`Workspace `Scheduled_automation
   in
   let observer ~base_path ~keeper_name =
-    Server_routes_http_runtime.invalidate_full_health_snapshot ();
     (* Each schedule row carries its target Keeper's queue and reaction
        evidence; a reader woken by the announcement must not get the list
        cached before this write (RFC-0480 §3.4). *)

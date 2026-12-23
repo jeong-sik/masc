@@ -30,6 +30,7 @@ val slack_api_error_of_string : string -> slack_api_error
     here. *)
 
 type slack_call_error =
+  | Call_withdrawn (** The caller lost permission before sending. *)
   | Network of string
   | Rate_limited  (** HTTP 429 *)
   | Server_error of int  (** HTTP 5xx *)
@@ -53,8 +54,9 @@ val call_error_to_string : slack_call_error -> string
 type identity_rejection =
   | App_id_mismatch
       (** The app-level token and the bot token belong to different apps. *)
-  | Same_app_as of { keeper_name : string }
-      (** The app of Keeper [keeper_name] is open with the same app id. *)
+  | Same_app_as of { keeper_name : string; app_id : string }
+      (** The verified [app_id] is also configured for [keeper_name].
+          The ID remains claimed while a conflicting file is still loaded. *)
   | Hello_without_app_id  (** The [hello] carried no [connection_info.app_id]. *)
 
 type close_reason =

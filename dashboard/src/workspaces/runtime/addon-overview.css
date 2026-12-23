@@ -103,6 +103,30 @@
 .la-command pre { overflow: auto; max-height: 320px; overflow-wrap: anywhere; }
 .la-command details button { margin-top: var(--sp-2); }
 
+.la-row-actions { display: grid; gap: var(--sp-2); font-size: var(--fs-13); }
+.la-row-actions h3 { margin: 0; font-size: var(--fs-14); font-weight: 600; }
+.la-row-actions > p { margin: 0; }
+.la-row-actions > .btn-ghost { justify-self: start; }
+.la-row-actions ul { margin: 0; padding: 0; list-style: none; }
+.la-row-actions li {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: var(--sp-2); padding-block: var(--sp-2); border-top: 1px solid var(--line-1);
+}
+.la-row-actions li > :first-child { display: grid; flex: 1 1 225px; min-width: 0; overflow-wrap: anywhere; }
+.la-row-actions small { color: var(--fg-2); font-size: var(--fs-12); }
+.la-row-form {
+  display: grid; gap: var(--sp-3); width: 100%; max-width: 520px; max-height: 90dvh; box-sizing: border-box;
+  overflow: auto; overflow-wrap: anywhere; padding: var(--sp-4); border: 1px solid var(--line-2);
+  border-radius: var(--radius-lg); background: var(--bg-2); color: var(--fg-1); font-size: var(--fs-13);
+}
+.la-row-form h2 { margin: 0; font-size: var(--fs-16); font-weight: 600; }
+.la-row-form p { margin: 0; color: var(--fg-2); }
+.la-row-form dl { display: grid; gap: var(--sp-1); margin: 0; }
+.la-row-form dl > div { display: flex; flex-wrap: wrap; gap: 0 var(--sp-2); }
+.la-row-form dt { color: var(--fg-2); }
+.la-row-form dd { margin: 0; min-width: 0; }
+.la-row-form summary { color: var(--fg-2); font-size: var(--fs-12); cursor: pointer; }
+
 .la-detail {
   display: flex;
   flex-direction: column;
@@ -138,6 +162,12 @@
 .la-topline { font-size: var(--fs-12); color: var(--fg-2); font-weight: 570; }
 .la-toolbar { justify-content: flex-start; margin-top: var(--sp-1); }
 .la-toolbar > button { white-space: normal; min-height: 34px; }
+.la-host-status { overflow-wrap: anywhere; }
+.la-host-status[data-attention] { border-inline-start: 3px solid var(--warn-fg); }
+.la-host-status[data-attention] strong { color: var(--warn-fg); }
+.la-host-status p { line-height: 1.6; }
+.la-host-status summary { cursor: pointer; padding-block: var(--sp-2); }
+.la-host-status code { white-space: normal; }
 .la-overview h2 { margin: 0; font-size: clamp(20px, 5cqi, 28px); line-height: 1.25; letter-spacing: -.035em; }
 .la-overview p, .la-body > p { margin: 0; color: var(--fg-2); max-width: 76ch; }
 .la-state {

@@ -487,7 +487,7 @@ Exact lane   확인된 계정 없음 x
   - 값은 둘 중 하나다. `{ "state": "read", "lanes": [...] }` 이거나 `{ "state": "unavailable", "reason": "..." }` 이다.
   - `lanes` 의 한 줄은 Exact 출력 레지스트리가 지금 받아들인 lane 하나다. built-in 과 Lane Add-on 을 모두 싣는다. 줄은 `{ "id", "runtime_ids" }` 다.
   - `runtime_ids` 는 lane 이 걷는 순서다. 받아들인 HTTP slot 다음에 CLI slot 이 온다.
-  - slot id 는 런타임 id 와 같다(`runtime.ml` `exact_output_targets` 의 `target_ref = rt.id`). 런타임 binding 을 target 으로 쓰는 기본 길에서 그렇다. `AGENT_CORE_MODEL_CATALOG` 로 catalog 를 바꾸면 slot id 는 그 catalog 의 target id 라서 런타임과 맞지 않는다. 그때는 모든 Exact lane 이 「확인된 계정 없음」으로 세어진다. 이 결정은 기본 길만 다룬다.
+  - slot id 는 런타임 id 와 같다(`runtime.ml` `exact_output_targets` 의 `target_ref = rt.id`). target 은 런타임 binding 에서 만든다.
   - 꺼진 lane(`enabled = false`)과 표가 없는 lane 은 싣지 않는다. 새 일을 받지 않기 때문이다. 받아들인 slot 이 하나도 없는 lane 은 빈 `runtime_ids` 로 싣는다.
   - 레지스트리를 읽지 못하면 `unavailable` 이다. 화면은 이것을 빈 목록으로 읽지 않는다. 「Exact lane 을 읽지 못했어요」와 이유를 적는다.
   - standing 비교(`Standing_comparison`)에는 넣지 않는다. lane 구성은 standing 이 아니다. 교체 중인 레지스트리는 잠시 `unavailable` 로 읽혀 바뀌지 않은 standing 을 방송하게 된다. 설정이 바뀌면 화면은 `Runtime_config` 사건으로 이 문서를 다시 읽는다.

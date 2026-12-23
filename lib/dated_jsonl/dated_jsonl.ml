@@ -650,14 +650,28 @@ let path_error source operation path error =
       Io_error { operation; path; detail = Unix.error_message error }
 ;;
 
+let path_inspection_probe = Atomic.make None
+
+let observe_path_inspection path =
+  match Atomic.get path_inspection_probe with
+  | Some (target, notify) when String.equal path target -> notify ()
+  | Some _ | None -> ()
+;;
+
 let inspect_path_result ?(source = Direct) path =
   match Unix.lstat path with
-  | stats -> Ok stats
+  | stats -> observe_path_inspection path; Ok stats
   | exception Unix.Unix_error (error, _, _) -> Error (path_error source Inspect path error)
 ;;
 
 let same_file_identity left right =
   left.Unix.st_dev = right.Unix.st_dev && left.Unix.st_ino = right.Unix.st_ino
+;;
+
+let appended_since ?(source = Direct) path ~prior current =
+  match Fs_compat.jsonl_appended_since path ~prior current with
+  | appended -> Ok appended
+  | exception Unix.Unix_error (error, _, _) -> Error (path_error source Inspect path error)
 ;;
 
 let open_checked_input source path =
@@ -2535,7 +2549,8 @@ let rec check_append_cursor = function
     match non_regular_file_kind_of_stats current with
     | Some kind -> Error (Non_regular_file { path; kind })
     | None ->
-      if Fs_compat.jsonl_append_only_successor captured current
+      let* appended = appended_since ~source:Selected path ~prior:captured current in
+      if appended
       then check_append_cursor rest
       else Error (appended_read_changed ~source:Selected path)
 ;;
@@ -2645,7 +2660,8 @@ let with_captured_input_result path ~captured f =
       | exception Unix.Unix_error (error, _, _) ->
         Error (Io_error { operation = Inspect; path; detail = Unix.error_message error })
     in
-    if not (Fs_compat.jsonl_append_only_successor captured opened)
+    let* appended = appended_since ~source:Selected path ~prior:captured opened in
+    if not appended
     then Error (appended_read_changed path)
     else f channel)
 ;;
@@ -2685,7 +2701,8 @@ let read_captured_file_entries path ~captured ~from ~incomplete_tail ~init ~f =
 let confirm_file_snapshot path ~captured value =
   let open Result.Syntax in
   let* after = inspect_path_result ~source:Selected path in
-  if Fs_compat.jsonl_append_only_successor captured after then Ok value
+  let* appended = appended_since ~source:Selected path ~prior:captured after in
+  if appended then Ok value
   else Error (appended_read_changed path)
 ;;
 
@@ -2718,19 +2735,33 @@ let read_file_snapshot_tail_result ?before path ~captured ~max_lines =
   confirm_file_snapshot path ~captured rows
 ;;
 
+let rec cursor_reaches snapshot = function
+  | [] -> Ok true
+  | (path, prior, _) :: rest ->
+    match List.assoc_opt path snapshot with
+    | None -> Ok false
+    | Some current ->
+      let open Result.Syntax in
+      let* appended = appended_since ~source:Selected path ~prior current in
+      if appended then cursor_reaches snapshot rest else Ok false
+;;
+
+let rec same_files_appended before after =
+  match before, after with
+  | [], [] -> Ok true
+  | (path, captured) :: before, (name, current) :: after when String.equal path name ->
+    let open Result.Syntax in
+    let* appended = appended_since ~source:Selected path ~prior:captured current in
+    if appended then same_files_appended before after else Ok false
+  | [], _ :: _ | _ :: _, [] | _ :: _, _ :: _ -> Ok false
+;;
+
 let fold_snapshot_entries_result t ~snapshot_files ~incomplete_tail ~cursor ~init ~f =
   let open Result.Syntax in
   let* snapshot = snapshot_files () in
   let previous = match cursor with Some cursor -> cursor | None -> [] in
-  let invalidated =
-    List.exists
-      (fun (path, prior, _) ->
-         match List.assoc_opt path snapshot with
-         | None -> true
-         | Some current -> not (Fs_compat.jsonl_append_only_successor prior current))
-      previous
-  in
-  if invalidated then Ok Cursor_invalidated
+  let* reached = cursor_reaches snapshot previous in
+  if not reached then Ok Cursor_invalidated
   else
     let read_file acc (path, captured) =
       let from =
@@ -2752,12 +2783,7 @@ let fold_snapshot_entries_result t ~snapshot_files ~incomplete_tail ~cursor ~ini
     in
     let* value, next = read_all init [] snapshot in
     let* after = snapshot_files () in
-    let stable =
-      List.equal
-        (fun (path, captured) (name, current) ->
-           String.equal path name && Fs_compat.jsonl_append_only_successor captured current)
-        snapshot after
-    in
+    let* stable = same_files_appended snapshot after in
     if stable then Ok (Appended (value, next))
     else Error (appended_read_changed t.base_dir)
 ;;
@@ -2839,10 +2865,10 @@ let fold_file_appended source path ~incomplete_tail ~cursor ~init ~f =
   let previous = match cursor with None -> [] | Some cursor -> cursor in
   let previous_matches captured =
     match previous with
-    | [] -> true
-    | [(prior_path, prior, _)] -> String.equal prior_path path
-      && Fs_compat.jsonl_append_only_successor prior captured
-    | _ :: _ :: _ -> false
+    | [] -> Ok true
+    | [(prior_path, prior, _)] when String.equal prior_path path ->
+      appended_since ~source path ~prior captured
+    | [_] | _ :: _ :: _ -> Ok false
   in
   let already_read =
     match previous with
@@ -2853,9 +2879,12 @@ let fold_file_appended source path ~incomplete_tail ~cursor ~init ~f =
   in
   if already_read then
     Ok (Appended ((init, None), previous))
-  else if incomplete_tail <> Include_final_line && not (previous_matches inspected) then
-    Ok Cursor_invalidated
   else
+    let* reached =
+      if incomplete_tail = Include_final_line then Ok true else previous_matches inspected
+    in
+    if not reached then Ok Cursor_invalidated
+    else
     let () = observe_file_open path in
     let captured = ref inspected in
     let open_input path =
@@ -2873,13 +2902,15 @@ let fold_file_appended source path ~incomplete_tail ~cursor ~init ~f =
     in
     Fs_compat.Input.with_open_result ~path ~open_input (fun channel ->
       let captured = !captured in
-      if not (previous_matches captured) then Ok Cursor_invalidated
+      let* reached = previous_matches captured in
+      if not reached then Ok Cursor_invalidated
       else
       let* opened = match Unix.fstat (Unix.descr_of_in_channel channel) with
         | stats -> Ok stats
         | exception Unix.Unix_error (error, _, _) ->
             Error (Io_error {operation=Inspect;path;detail=Unix.error_message error}) in
-      if not (Fs_compat.jsonl_append_only_successor captured opened)
+      let* appended = appended_since ~source path ~prior:captured opened in
+      if not appended
       then Error (appended_read_changed ~source path)
       else
         let from = match previous with [] -> 0 | (_,_,offset) :: _ -> offset in
@@ -2887,7 +2918,8 @@ let fold_file_appended source path ~incomplete_tail ~cursor ~init ~f =
           ~until:captured.Unix.st_size ~init ~f in
         let* tail = finish_line ~source ~incomplete_tail ~path ~line_number fragment in
         let* after = inspect_path_result ~source path in
-        if Fs_compat.jsonl_append_only_successor captured after then
+        let* appended = appended_since ~source path ~prior:captured after in
+        if appended then
           Ok (Appended ((value, tail), [(path,captured,boundary)]))
         else Error (appended_read_changed ~source path))
 ;;
@@ -3290,6 +3322,10 @@ module For_testing = struct
       ~finally:(fun () -> ignore (Atomic.compare_and_set file_open_probe probe None))
       f
   ;;
+
+  let with_after_inspection ~path ~inspected f =
+    let previous = Atomic.exchange path_inspection_probe (Some (path, inspected)) in
+    Fun.protect ~finally:(fun () -> Atomic.set path_inspection_probe previous) f
 
   let with_settled_read_contention ~path ~contended ~acquired f =
     let previous = Atomic.exchange settled_lock_probe (Some (path,contended,acquired)) in

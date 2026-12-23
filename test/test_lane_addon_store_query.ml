@@ -183,6 +183,36 @@ let single_binding_reading_reads_one_file () = with_store (fun root store ->
   let damaged = unwrap (Store.read_binding store ~instance_id) in
   check int "a damaged binding is unreadable, not absent" 1 (List.length damaged.unreadable))
 
+(* The same value, not an equal one: an unchanged file was not parsed again. *)
+let same_values left right =
+  List.length left = List.length right && List.for_all2 (fun a b -> a == b) left right
+let unchanged_bindings_are_not_parsed_again () = with_store (fun root store ->
+  let path id = Filename.concat root (Printf.sprintf "bindings/%s.json" (Store.digest id)) in
+  let bytes id seq = Printf.sprintf {|{"instance_id":"%s","observation_seq":%d}|} id seq in
+  (* More than the 256 entries a cache holds by default. *)
+  let ids = List.init 300 (Printf.sprintf "binding-%d") in
+  List.iter (fun id -> write (path id) (bytes id 1)) ids;
+  let reading () = (unwrap (Store.read_bindings store)).readable in
+  let inventory () = List.map snd (Store.binding_inventory ~root).records in
+  let first = reading () and first_inventory = inventory () in
+  check int "every binding is read" 300 (List.length first);
+  check int "the inventory reads every binding" 300 (List.length first_inventory);
+  check bool "the reading takes the values it has" true (same_values first (reading ()));
+  check bool "the inventory takes the values it has" true (same_values first_inventory (inventory ()));
+  let changed = List.hd ids in
+  unwrap (Store.save_binding store ~instance_id:changed (Yojson.Safe.from_string (bytes changed 2)));
+  let sequences values = List.filter (fun json ->
+    Yojson.Safe.Util.member "observation_seq" json = `Int 2) values |> List.length in
+  check int "a replaced binding is read again" 1 (sequences (reading ()));
+  check int "the inventory reads the replaced binding again" 1 (sequences (inventory ()));
+  write (path changed) "{damaged";
+  check int "a binding damaged later is reported" 1
+    (List.length (unwrap (Store.read_bindings store)).unreadable);
+  check int "the inventory reports it too" 1 (List.length (Store.binding_inventory ~root).issues);
+  Unix.unlink (path changed);
+  check int "a removed binding is absent" 299 (List.length (reading ()));
+  check int "the inventory drops it" 299 (List.length (inventory ())))
+
 let targeted_evidence () = with_store (fun root store ->
   append store 1 "unrelated"; append store 2 "selected";
   write (record root 1) "{broken unrelated observation";
@@ -710,6 +740,7 @@ let () = run "bounded Lane history" ["queries", [
   test_case "source absence survives a query with no rows" `Quick coverage_without_rows;
   test_case "uncommitted records are not read" `Quick uncommitted_records_are_not_read;
   test_case "a single binding reading reads one file" `Quick single_binding_reading_reads_one_file;
+  test_case "unchanged bindings are not parsed again" `Quick unchanged_bindings_are_not_parsed_again;
   test_case "targeted bounded evidence" `Quick targeted_evidence;
   test_case "separate ingress and egress envelopes remain preservable" `Quick separate_source_and_output_envelopes;
   test_case "selected evidence crosses the existing Keeper artifact boundary" `Quick published_evidence_is_readable_by_keeper;

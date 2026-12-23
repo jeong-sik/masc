@@ -169,8 +169,6 @@ end
            [Direct_user] when omitted
     @param history_assistant_source Source of the reply in history;
            [Direct_assistant] when omitted
-    @param temperature Subsystem temperature fallback; a selected runtime model
-           declaration takes precedence
     @param on_event Optional event callback
     @param trajectory_acc Optional trajectory accumulator for recording
     @param shared_context Optional shared AGENT_CORE context for cross-turn state
@@ -226,7 +224,6 @@ val run_turn
   -> ?history_user_source:Keeper_types_support.history_source
   -> ?user_turn_record:Keeper_run_prompt.user_turn_record
   -> ?history_assistant_source:Keeper_types_support.history_source
-  -> ?temperature:float
   -> ?on_event:(Agent_core.Types.sse_event -> unit)
   -> ?on_tool_stream_observation:
        (Keeper_hooks_agent_core.tool_stream_observation -> unit)
@@ -273,6 +270,11 @@ val run_turn
   -> ?event_bus:Agent_core.Event_bus.t
   -> ?trace_link:string * string
   -> ?continuation_channel:Keeper_continuation_channel.t
+  -> chat_writer:Keeper_chat_writer.t Lazy.t
+       (** Who wrote the turn's chat message, judged once: the value the
+           server read when it prepared a direct turn's input, or a read of
+           [continuation_channel] the turn forces at most once. The turn
+           owner and the principal read this one judgment. *)
   -> ?hitl_resolutions:Keeper_hitl_resolution_batch.t
   -> ?on_gate_inputs_prepared:
        (turn_ref:Ids.Turn_ref.t -> Keeper_gate_replay.model_message -> unit)
@@ -299,11 +301,13 @@ val resolve_turn_walk_owner
   -> turn_kind:Turn_record.turn_kind
   -> wake_reason:Keeper_registry.wake_reason option
   -> person_caller:Keeper_chat_operation_payload.person_caller option
-  -> continuation_channel:Keeper_continuation_channel.t option
+  -> chat_writer:Keeper_chat_writer.t Lazy.t
   -> (Keeper_turn_driver.walk_owner, Agent_core.Error.t) result
 (** Resolves the typed turn walk owner and channel in single-user or
     multi-account mode. Disallowed channels and missing/mismatched person
-    callers fail closed without constructing a fleet walk owner. *)
+    callers fail closed without constructing a fleet walk owner. A direct
+    turn with no dashboard person is judged from [chat_writer]
+    ({!Slack_turn_admission_laws}); it is forced only then. *)
 
 val prompt_context_presence_for_owner
   :  checkpoint_owner:Runtime_execution.checkpoint_owner option

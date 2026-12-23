@@ -1,5 +1,6 @@
 module A = External_activity
 module Attention = Keeper_external_attention
+module Rich = External_activity_rich
 module By_keeper = Map.Make (String)
 module By_event = Map.Make (String)
 
@@ -21,6 +22,7 @@ type message =
       truncated : bool;
       attachments : attachment list option;
       writer : writer;
+      rich : (string * Yojson.Safe.t) list;
     }
   | Missing
   | Withheld
@@ -57,22 +59,41 @@ let same_place row (item : Attention.item) =
   && External_activity_capture.room item.conversation.surface = row.room
 
 (* Redact before cutting: half a secret no longer matches its pattern. *)
-let preview ~redact raw =
-  let whole = String.trim (redact raw) in
+let preview raw =
+  let whole = String.trim raw in
   let text = String_util.utf8_prefix ~max_bytes:preview_bytes whole in
   text, String.length text < String.length whole
 
-let message ~redact row items =
-  match List.find_opt (same_place row) items with
-  | None -> if items = [] then Missing else Withheld
-  | Some item ->
-    let text, truncated = preview ~redact (Attention.activity_text item) in
-    let attachments = Option.map (List.map (fun (file : Attention.attachment) ->
-      { name = Option.map redact file.name; media_type = Option.map redact file.media_type;
-        bytes = file.bytes }))
-      item.attachments in
+type presentation = Feed | Full_text
+
+let present mode raw =
+  let shown = Rich.display_text raw in
+  match mode with Feed -> preview shown | Full_text -> shown, false
+
+let message ~mode ~redact ~media row items =
+  match List.filter (same_place row) items with
+  | [] -> if items = [] then Missing else Withheld
+  | _ :: _ :: _ -> Withheld
+  | [ item ] ->
+    let content = redact (Attention.activity_text item) in
+    let text, truncated = present mode content in
+    let attachments = match mode with
+      | Full_text -> None
+      | Feed ->
+        Option.map (List.map (fun (file : Attention.attachment) ->
+          { name = Option.map redact file.name; media_type = Option.map redact file.media_type;
+            bytes = file.bytes }))
+          item.attachments in
+    let context =
+      match item.external_message with
+      | None -> []
+      | Some original -> Rich.context ~keeper:row.keeper ~message_id:original.message_id
+          item.conversation.surface in
+    let rich = match mode with
+      | Full_text -> context
+      | Feed -> context @ Rich.document ~content None @ media item in
     Shown { author = Option.map redact item.actor.display_name; author_id = item.actor.actor_id;
-            text; truncated; attachments; writer = Sender }
+            text; truncated; attachments; writer = Sender; rich }
 
 (* Only the operation's terminal answer is the Keeper's reply. A request
    failure shares that slot and a settled failure has its own; neither is
@@ -83,7 +104,7 @@ let is_assistant = function
 
 let operation_answered = function
   | Keeper_chat_delivery_identity.Operation operation_id -> Some operation_id
-  | Operation_checkpoint _ | Operation_native _ | Fusion_run _ | Workspace_message _
+  | Operation_checkpoint _ | Operation_native _ | Workspace_message _
   | Connector_message _ | Approval_lifecycle _ | Autonomous_turn _ | Operator_reply _ -> None
 
 (* The Discord reply route writes an operator's reply under its own key. *)
@@ -92,7 +113,7 @@ let sent_by (row : Keeper_chat_store.chat_message) =
   | Some { delivery_key = Keeper_chat_delivery_identity.Operator_reply _; _ } -> Operator
   | Some
       { delivery_key =
-          ( Operation _ | Operation_checkpoint _ | Operation_native _ | Fusion_run _
+          ( Operation _ | Operation_checkpoint _ | Operation_native _
           | Workspace_message _ | Connector_message _ | Approval_lifecycle _ | Autonomous_turn _ );
         _ }
   | None -> Keeper
@@ -117,36 +138,61 @@ let addressed_by (row : Keeper_chat_store.chat_message) = function
   | Answer _ as wanted -> answer_of row = Some wanted
   | Sent_row id -> row.role = Keeper_chat_store.Role.Assistant && String.equal row.id id
 
-let surface_service = function
-  | Some (Surface_ref.Discord _) -> Some "discord"
-  | Some (Surface_ref.Slack _) -> Some "slack"
-  | Some (Surface_ref.Dashboard _ | Webhook _ | Agent | Broadcast | Gate _) | None -> None
+(* A post to another channel can have no tenant on the receipt. When
+   both sides give one they must agree, even for a unique chat row id. *)
+let belongs_to row surface =
+  let matches service tenant = String.equal row.service service &&
+    match row.tenant, tenant with
+    | Some observed, Some original -> String.equal observed original
+    | None, _ -> true
+    | Some _, None -> false
+  in
+  match surface with
+  | Surface_ref.Discord { guild_id; _ } -> matches "discord" guild_id
+  | Slack { team_id; _ } -> matches "slack" team_id
+  | Dashboard _ | Webhook _ | Agent | Broadcast | Gate _ -> false
 
-(* A row that its own send wrote, a post's or a fork reply's, records the
-   files that went out as Attach blocks without a source; a turn's reply
-   blocks can differ from what the channel received. *)
-let sent_files ~redact (row : Keeper_chat_store.chat_message) =
+(* A sent row lists the files the provider accepted. A reply's source
+   attachments, when available, are separately labelled as media. *)
+let sent_files (row : Keeper_chat_store.chat_message) =
   List.filter_map (fun block ->
     match block with
     | Keeper_chat_blocks.Attach { name; mime_type; size_bytes; _ } ->
-        Some { name = Some (redact name); media_type = Option.map redact mime_type;
+        Some { name = Some name; media_type = mime_type;
                bytes = size_bytes }
     | Text _ | Heading _ | Unordered_list _ | Callout _ | Table _ | Code _ | Mermaid _
-    | Chart _ | Svg _ | Voice _ | Image _ | Link _ | Fusion _ | Status _ | Trace _
+    | Chart _ | Svg _ | Voice _ | Image _ | Link _ | Status _ | Trace _
     | Thinking _ -> None)
     (Option.value row.blocks ~default:[])
 
-let outgoing ~redact row wanted conversation =
+let outgoing ~mode ~base_path ~redaction row wanted conversation =
   match List.filter (fun message -> addressed_by message wanted) conversation with
   | [] -> Missing
-  | [ message ] when surface_service message.surface = Some row.service ->
-      let text, truncated = preview ~redact message.content in
-      let attachments = match wanted with
-        | Answer _ -> None
-        | Sent_row _ -> Some (sent_files ~redact message) in
+  | [ ({ surface = Some surface; _ } as message) ] when belongs_to row surface ->
+      let message =
+        match mode with
+        | Feed -> message
+        | Full_text ->
+          { message with blocks = None; attachments = None; audio = None; approval_lifecycle = None }
+      in
+      let message = Keeper_chat_store_redaction.redact_message redaction message in
+      let text, truncated = present mode message.content in
+      let attachments = match mode, wanted with
+        | Full_text, _ | Feed, Answer _ -> None
+        | Feed, Sent_row _ -> Some (sent_files message) in
+      let context =
+        match message.conversation_id, surface with
+        | None, Surface_ref.Discord { thread_id = None; _ }
+        | None, Slack { thread_ts = None; _ } -> []
+        | (None | Some _), (Discord _ | Slack _ | Dashboard _ | Webhook _ | Agent | Broadcast | Gate _) ->
+          Rich.context ~keeper:row.keeper surface
+      in
+      let rich = match mode with
+      | Full_text -> context
+      | Feed -> context @ Rich.document ~content:message.content message.blocks
+        @ Rich.media ~base_path ~keeper:row.keeper message in
       Shown { author = None; author_id = None; text; truncated; attachments;
-              writer = sent_by message }
-  (* Another service's row, or two rows under one id from two processes. *)
+              writer = sent_by message; rich }
   | [ _ ] | _ :: _ :: _ -> Withheld
 
 let attachment_json { name; media_type; bytes } =
@@ -159,30 +205,25 @@ let to_json message =
   match message with
   | Missing -> `Assoc ["status", `String "missing"]
   | Withheld -> `Assoc ["status", `String "withheld"]
-  | Shown { author; author_id; text; truncated; attachments; writer } ->
+  | Shown { author; author_id; text; truncated; attachments; writer; rich } ->
       let files = match attachments with
         | None -> []
         | Some files -> ["attachments", `List (List.map attachment_json files)] in
       let writer = match writer with
         | Sender -> "sender" | Keeper -> "keeper" | Operator -> "operator" in
       `Assoc (["status", `String "shown"; "author", optional author; "author_id", optional author_id;
-               "text", `String text; "truncated", `Bool truncated; "writer", `String writer] @ files)
+               "text", `String text; "truncated", `Bool truncated; "writer", `String writer] @ files @ rich)
 
-let redactor ~base_path keeper =
-  let redaction = Keeper_chat_store_redaction.redaction_for ~base_dir:base_path ~keeper_name:keeper in
-  Keeper_secret_redaction.redact_text redaction
-
-(* One read of the record for all of a Keeper's inbound rows on the page. *)
+(* The attention index holds only requested event ids. Do not resolve a
+   duplicate id by recency, even when the page includes multiple workspaces. *)
 let inbound_of_keeper ~base_path keeper wanted =
+  if wanted = [] then [] else
   match Attention.load_events_result ~base_path ~keeper_name:keeper with
   | Error error ->
       Log.Keeper.warn "activity messages left out for keeper %s: %s" keeper
         (Attention.read_error_to_string error);
       []
   | Ok events ->
-      (* The routing lookup keeps the first event id globally. For display
-         retain the first matching place, even when two workspaces share
-         that id. Index only the ids requested by this page. *)
       let selected = List.fold_left (fun index (_, id) ->
         By_event.add id [] index) By_event.empty wanted in
       let items = List.fold_left (fun index (Attention.Recorded item) ->
@@ -190,29 +231,55 @@ let inbound_of_keeper ~base_path keeper wanted =
         | None -> index
         | Some prior -> By_event.add item.event_id (item :: prior) index) selected events
         |> By_event.map List.rev in
-      let redact = redactor ~base_path keeper in
-      List.map (fun (row, event_id) ->
-        row.id, message ~redact row (By_event.find event_id items)) wanted
+      List.map (fun (row, event_id) -> row, By_event.find event_id items) wanted
 
-(* One scan of the conversation for all of a Keeper's outgoing rows. It reads
-   without the transcript's write lock and keeps only the addressed rows; the
-   delivery-key index would take that lock and may build its sidecar. *)
-let outbound_of_keeper ~base_path keeper wanted =
-  let select message = List.exists (fun (_, address) -> addressed_by message address) wanted in
-  match Keeper_chat_store.load_captured_result ~select ~base_dir:base_path ~keeper_name:keeper with
-  | Error error ->
-      Log.Keeper.warn "activity messages left out for keeper %s: %s" keeper
-        (Keeper_chat_store.strict_decode_error_to_string error);
-      []
-  | Ok captured ->
-      let conversation = List.map Keeper_chat_store.captured_row_message captured in
-      let redact = redactor ~base_path keeper in
-      List.map (fun (row, address) -> row.id, outgoing ~redact row address conversation) wanted
+(* Select the whole page in one scan per Keeper, including incoming files.
+   An attention entry is still readable if the conversation has been removed.
+   In that case it has no canonical media, and never falls back to a remote
+   URL or to a guessed filename. *)
+let per_keeper ~mode ~base_path keeper incoming outgoing_rows =
+  let records = inbound_of_keeper ~base_path keeper incoming in
+  let with_files = match mode with
+    | Full_text -> []
+    | Feed -> List.filter_map (fun (row, items) ->
+      match List.filter (same_place row) items with
+      | [ ({ attachments = Some (_ :: _); external_message = Some _; _ } as item) ] -> Some item
+      | _ -> None) records in
+  let select chat =
+    List.exists (fun (_, address) -> addressed_by chat address) outgoing_rows
+    || List.exists (fun item -> Rich.origin_matches item chat) with_files in
+  let history =
+    if with_files = [] && outgoing_rows = [] then Some []
+    else
+      match Keeper_chat_store.load_captured_result ~select ~base_dir:base_path ~keeper_name:keeper with
+      | Error error ->
+          Log.Keeper.warn "activity conversation unavailable for keeper %s: %s" keeper
+            (Keeper_chat_store.strict_decode_error_to_string error);
+          None
+      | Ok captured -> Some (List.map Keeper_chat_store.captured_row_message captured)
+  in
+  let redaction = Keeper_chat_store_redaction.redaction_for ~base_dir:base_path ~keeper_name:keeper in
+  let redact = Keeper_secret_redaction.redact_text redaction in
+  let media (item : Attention.item) =
+    match item.attachments, history with
+    | Some (_ :: _), Some chat ->
+      (match List.filter (Rich.origin_matches item) chat with
+       | [canonical] -> Rich.media ~base_path ~keeper
+           (Keeper_chat_store_redaction.redact_message redaction canonical)
+       | [] | _ :: _ :: _ -> [])
+    | (None | Some []), _ | Some (_ :: _), None -> [] in
+  let incoming = List.map (fun (row, items) ->
+    row.id, message ~mode ~redact ~media row items) records in
+  match history with
+  | None -> incoming
+  | Some conversation ->
+    List.rev_append incoming (List.map (fun (row, address) ->
+      row.id, outgoing ~mode ~base_path ~redaction row address conversation) outgoing_rows)
 
 let group key row groups =
   By_keeper.update row.keeper (fun known -> Some ((row, key) :: Option.value known ~default:[])) groups
 
-let messages ~base_path rows sources =
+let messages ~mode ~base_path rows sources =
   let inbound, outbound = List.fold_left (fun (inbound, outbound) row ->
     match List.assoc_opt row.id sources with
     | Some (A.Attention { event_id }) -> group event_id row inbound, outbound
@@ -225,12 +292,15 @@ let messages ~base_path rows sources =
     (* A record grows with the Keeper's history and is decoded whole. The
        redaction snapshot belongs to one domain, so it is taken there too. *)
     Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-      By_keeper.fold (fun keeper wanted found -> inbound_of_keeper ~base_path keeper wanted @ found)
-        inbound []
-      @ By_keeper.fold (fun keeper wanted found -> outbound_of_keeper ~base_path keeper wanted @ found)
-        outbound [])
+      let outgoing keeper = Option.value ~default:[] (By_keeper.find_opt keeper outbound) in
+      let all = By_keeper.union (fun _ () () -> Some ())
+        (By_keeper.map (fun _ -> ()) inbound) (By_keeper.map (fun _ -> ()) outbound) in
+      By_keeper.fold (fun keeper () found ->
+        let incoming = Option.value ~default:[] (By_keeper.find_opt keeper inbound) in
+        List.rev_append (per_keeper ~mode ~base_path keeper incoming (outgoing keeper)) found)
+        all [])
 
-let enrich_page ~base_path page =
+let enrich ~mode ~base_path page =
   match page with
   | `Assoc fields ->
       (match List.assoc_opt "entries" fields with
@@ -241,7 +311,7 @@ let enrich_page ~base_path page =
                 Log.Keeper.warn "activity messages left out: chat sources unavailable"; page
             | Ok [] -> page
             | Ok sources ->
-                let found = messages ~base_path rows sources in
+                let found = messages ~mode ~base_path rows sources in
                 let enrich entry =
                   match entry, Option.bind (chat_row entry) (fun row -> List.assoc_opt row.id found) with
                   | `Assoc values, Some message -> `Assoc (("message", to_json message) :: values)
@@ -251,3 +321,9 @@ let enrich_page ~base_path page =
                   | pair -> pair) fields))
        | _ -> page)
   | _ -> page
+
+let enrich_page ~base_path page = enrich ~mode:Feed ~base_path page
+
+let full_message ~id ~base_path ~readers =
+  A.chat_receipt ~id ~base_path ~readers
+  |> Result.map (enrich ~mode:Full_text ~base_path)

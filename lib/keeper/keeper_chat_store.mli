@@ -271,9 +271,8 @@ type chat_message = Keeper_chat_types.chat_message = {
           reads return them to the dashboard and the terminal UI. [None] on
           rows written before this field and on non-assistant rows. *)
   mentions : Keeper_identity.Keeper_id.t list;
-      (** Mention ids parsed once at append from the
-          persisted user content (plus connector-supplied explicit
-          mentions), unless the writer explicitly selected passive context.
+      (** Mention ids derived from the redacted authored text and explicit
+          connector mentions. Display-only additions are excluded.
           [[]] on passive context, tool/assistant lines, mention-free lines,
           and rows written before this field.  Malformed persisted entries
           are reported as persistence read drops and skipped; the row stays
@@ -348,25 +347,14 @@ val reconcile_approval_replay_lifecycle_once :
   lifecycle:approval_lifecycle ->
   (append_once_result, string) result
 
-val approval_lifecycle_phase_present :
-  base_dir:string ->
-  keeper_name:string ->
-  approval_id:string ->
-  phase:Keeper_approval_lifecycle.approval_lifecycle_phase ->
-  bool
-
-val approval_lifecycle_is_continuation :
-  Keeper_approval_lifecycle.approval_lifecycle_phase -> bool
-(** The two settlements of the continuation slot,
-    [Approval_continuation_recorded] and [Approval_continuation_failed]. *)
-
 val approval_continuation_settled :
   base_dir:string ->
   keeper_name:string ->
   approval_id:string ->
   bool
-(** Whether a continuation settlement row exists for the approval, in
-    either phase. One scan of the store. *)
+(** Whether the approval's continuation slot has its row, recorded or failed.
+    The append-once index answers. [false] when the index was not read, which
+    is logged. *)
 
 val approval_request_call_summary :
   base_dir:string ->
@@ -377,7 +365,8 @@ val approval_request_call_summary :
     (redacted). The request row is the one row written with the producer's
     statement in hand; every later phase row of the same approval copies
     this so each reads the same line on its own. [None] when no request row
-    exists for the approval or the producer stated nothing. *)
+    exists for the approval, the producer stated nothing, or the row was not
+    read, which is logged. *)
 
 (** {1 I/O} *)
 
@@ -443,8 +432,7 @@ val append_tool_calls_result :
 (** [append_assistant_message_result] is {!append_assistant_message} that
     returns [Error msg] on a write failure instead of swallowing it (the failure
     is still counted + warn-logged). For callers whose own contract requires
-    surfacing a chat-append failure — e.g. {!Fusion_sink.emit}. [Ok] carries the
-    new row's id, the [id] a later read returns for it. *)
+    surfacing a chat-append failure. [Ok] carries the new row's id, the [id] a later read returns for it. *)
 val append_assistant_message_result :
   base_dir:string ->
   keeper_name:string ->
@@ -607,12 +595,18 @@ val append_assistant_message :
   unit ->
   unit
 
+val project_user_input :
+  base_dir:string -> keeper_name:string ->
+  content:string -> attachments:attachment list ->
+  string * attachment list
+(** Apply the user-row writer's current redaction to a caption and file
+    names before constructing connector model blocks. Writes no row. *)
+
 (** [append_user_message ~base_dir ~keeper_name ~content ?attachments
     ?surface ?conversation_id ?external_message_id ?speaker ()] appends one
     inbound user line with no paired assistant turn. Written at delivery time by the inbound
-    recorder — the Discord gateway's ambient arm and the gate dispatch
-    boundary — so the line lands whether or not a turn starts or
-    replies. Same failure policy as {!append_turn}. *)
+    recorder. Same failure policy as {!append_turn}. Connector gateways
+    use {!append_user_message_once} for rows with a delivery key. *)
 val append_user_message :
   base_dir:string ->
   keeper_name:string ->
@@ -626,8 +620,9 @@ val append_user_message :
   unit ->
   unit
 
-type mention_policy = Parse_mentions | Passive_context
+type mention_policy = Parse_mentions | Supplied_mentions | Passive_context
 (** [Parse_mentions] parses persisted content and includes explicit mentions.
+    [Supplied_mentions] uses only the IDs supplied in [extra_mentions].
     [Passive_context] persists an empty mention list, even for literal @names or
     supplied extra mentions. A row written with disposition [Passive_row] also
     persists an empty mention list, whichever policy is given. An
@@ -646,7 +641,7 @@ type user_row_delivery = Keeper_chat_store_provenance_index.user_row_delivery =
   (** The row is the accepted user row of this delivery. *)
   | No_accepted_delivery
   (** The row has no provenance: its writer records no delivery, as for an
-      ambient connector message. A user row in any other slot poisons its
+      older ambient connector message. A user row in any other slot poisons its
       key instead. *)
 
 type user_row = Keeper_chat_store_provenance_index.user_row =
@@ -700,6 +695,15 @@ val append_user_message_once :
   unit ->
   (append_once_result, string) result
 
+val confirm_user_append :
+  base_dir:string ->
+  keeper_name:string ->
+  delivery_key:Keeper_chat_delivery_identity.delivery_key ->
+  append_once_result -> (unit, string) result
+(** [Appended] is already durable. For [Already_present], check under the
+    transcript lock that the same row ID still names a unique user row of
+    this delivery, then sync it before acting on the connector receipt. *)
+
 (** [chat_dir base_dir] is the directory holding one transcript file per
     keeper. *)
 val chat_dir : string -> string
@@ -718,14 +722,10 @@ val transcript_provenance_readable : string -> (unit, string) result
 val chat_path : base_dir:string -> keeper_name:string -> string
 
 (** [purge_transcript path ~remove] runs [remove path] for the transcript at
-    [path] while no append-once delivery to it is in flight, and forgets what
-    this process keeps from reading that file, whatever [remove] answers or
-    raises: the [load_all] cache, and the provenance index of the append-once
-    writers with its file at {!chat_index_path}. The [load_all] cache reads
-    only the rows after the ones it has read while the file keeps its device
-    and inode, is at least as long, and starts a row where its reading ended,
-    so a transcript removed any other way leaves it behind, and a new file at
-    the same path can match it by its inode number. The index file keeps
+    [path] while no append-once delivery to it is in flight, and forgets the
+    provenance index of the append-once writers with its file at
+    {!chat_index_path}, whatever [remove] answers or raises. A transcript
+    removed any other way leaves the index behind. The index file keeps
     the sha256 of the bytes it folded, and the first update of each process
     compares it, so a later process reads a new file there from its first
     row. *)
@@ -749,9 +749,10 @@ val load_result :
     or exact-snapshot claim is made for this transcript projection. *)
 
 (** [load_all ~base_dir ~keeper_name] returns every valid persisted row in
-    source order. It is intentionally uncapped and is reserved for readers
-    whose correctness cannot tolerate a tail window: durable acknowledgement
-    scans, and a preview that leaves rows out before applying its own limit. *)
+    source order. It reads and parses the whole file, which took 2.4 s at the
+    median for files of 50 to 80 MB (2026-12-23), so it is for a reader that has
+    to see every row. One whose answer lies near the end asks {!fold_back} or
+    {!find_back}. *)
 val load_all :
   base_dir:string -> keeper_name:string -> chat_message list
 
@@ -761,15 +762,42 @@ val load_all_or_read_error :
     be read, which [load_all] shows as an empty transcript. A row that does not
     decode is left out of both. *)
 
-val load_observation :
-  base_dir:string -> keeper_name:string -> Keeper_chat_observation_index.t
-(** Shares [load_all]'s parsed prefix and invalidation rules, updating the
-    immutable observation indexes only for newly parsed rows. An unchanged
-    transcript returns the same snapshot without traversing its history.
-    Rows retain the redaction policy from their load. A policy change rebuilds
-    the next loaded snapshot; it does not rewrite snapshots already retained
-    by callers. Index update/rebuild costs are documented in
-    {!Keeper_chat_observation_index}; parsing and redaction are separate. *)
+(** One transcript file as it stood when it was opened: its first row, which
+    names the file, the end of its complete rows, and the policy its rows are
+    redacted under. *)
+type transcript = private
+  { path : string
+  ; first_row : string
+  ; rows_end : int
+  ; redaction : Keeper_secret_redaction.t
+  }
+
+val open_transcript :
+  base_dir:string -> keeper_name:string -> (transcript option, string) result
+(** [None] when the file has no complete row, or is missing. *)
+
+val continues : transcript -> earlier:transcript -> bool
+(** Whether the two openings are of one file, under one redaction policy, with
+    every row of [earlier] still there. Rows are only added at the end, so what
+    a reader took from the rows of [earlier] then still holds. *)
+
+val fold_back :
+  ?from:int ->
+  transcript ->
+  init:'acc ->
+  f:('acc -> at:int -> chat_message -> ('acc, 'stop) Private_jsonl_scan.step) ->
+  (('acc, 'stop) Private_jsonl_scan.folded, string) result
+(** The rows of [transcript], the last one first, until [f] stops. [at] is the
+    byte a row starts at. With [from], the [rows_end] of an earlier opening that
+    [transcript] continues, only the rows added since then. A row that does not
+    decode is reported and left out, as in {!load_all}. [Error] when a read
+    failed, or the file was cut or replaced since it was opened. *)
+
+val find_back :
+  base_dir:string -> keeper_name:string -> (chat_message -> 'a option) ->
+  ('a option, string) result
+(** What the function answers for the newest row it answers for. A question no
+    row answers reads the whole file. *)
 
 type strict_decode_cause =
   | Invalid_surface of string

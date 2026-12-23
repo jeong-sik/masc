@@ -78,18 +78,67 @@ let test_duplicate_during_send () =
       check string "terminal replay" "delivered" (submit ~sw ~root ~send " 한글\n" |> state 200));
     check int "one network effect" 1 !calls)
 
-let test_unknown_does_not_resend () =
+let test_operator_chart_follows_its_receipt () =
+  with_root (fun root ->
+    let source = "```chart\n{\"title\":\"응답 시간\",\"series\":[{\"label\":\"p95\",\"values\":[1,2]}]}\n```" in
+    let calls = ref [] in
+    let send ~channel_id:_ ~message_id:_ ~content ~attachments =
+      calls := (content, attachments) :: !calls;
+      Ok "330"
+    in
+    Eio.Switch.run (fun sw -> check_status 202 (submit ~sw ~root ~send source));
+    Eio.Switch.run (fun sw ->
+      check string "same source reuses the receipt" "delivered" (submit ~sw ~root ~send source |> state 200));
+    match !calls with
+    | [ (content, Some (Channel_gate_discord_state.Uploads (file, []))) ] ->
+      check bool "preserve the chart label" true (String.starts_with ~prefix:"응답 시간" content);
+      check string "chart file" "image/png" (Discord_rest_client.upload_media_type file);
+      (match Keeper_chat_store.load_all_result ~base_dir:root ~keeper_name:keeper with
+       | Ok [ (row : Keeper_chat_store.chat_message) ] ->
+         check string "operator history preserves the approved source" source row.content;
+         (match row.blocks with
+          | Some [ Chart _; Attach attachment ] ->
+            check string "history includes the uploaded chart" (Discord_rest_client.upload_filename file)
+              attachment.name;
+            check (option int) "history includes its wire size"
+              (Some (Discord_rest_client.upload_byte_size file)) attachment.size_bytes
+          | _ -> fail "missing chart or sent file metadata")
+       | Ok _ | Error _ -> fail "expected one operator history entry")
+    | _ -> fail "expected just one image post")
+;;
+
+let replay_after result =
   with_root (fun root ->
     let calls = ref 0 in
     let send ~channel_id:_ ~message_id:_ ~content:_ ~attachments:_ =
       incr calls;
-      Error (Discord_rest_client.Network "response lost")
+      result
     in
     check_status 404 (Reply.status ~root ~actor:"operator" status_json);
     Eio.Switch.run (fun sw -> check_status 202 (submit ~sw ~root ~send "one message"));
+    let receipt = Reply.status ~root ~actor:"operator" status_json in
     Eio.Switch.run (fun sw ->
-      check string "unknown replay" "outcome_unknown" (submit ~sw ~root ~send "one message" |> state 200));
-    check int "no second send" 1 !calls)
+      check bool "the same operation reuses the settled receipt" true
+        (submit ~sw ~root ~send "one message" = receipt));
+    check int "no second send" 1 !calls;
+    receipt)
+
+let test_unknown_does_not_resend () =
+  List.iter (fun result ->
+    check string "unknown replay" "outcome_unknown" (state 200 (replay_after result)))
+    [ Error (Discord_rest_client.Network "response lost"); Ok "0"; Ok "0123"; Ok "18446744073709551616" ]
+
+let test_refusal_origin () =
+  let check_refusal reason error =
+    let receipt = replay_after (Error error) in
+    check string "terminal refusal" "refused" (state 200 receipt);
+    check string "who refused the request" reason
+      Yojson.Safe.Util.(snd receipt |> member "reason" |> to_string)
+  in
+  check_refusal "local_request_refused" (Discord_rest_client.Request_refused "invalid upload");
+  check_refusal "local_request_refused" Discord_rest_client.Delivery_unverified;
+  check_refusal "discord_rejected"
+    (Discord_rest_client.Http_status { request_id = "reply"; code = 403; body_bytes = 0 })
 
 let test_rebinding_before_dispatch () =
   with_root (fun root ->
@@ -131,9 +180,10 @@ let tiny_png =
 
 (* One stored file. The default is a durable upload, as
    [POST /api/v1/attachments] stores it. *)
-let store_png ?(retention = Attachment_store.Durable) ?(bytes = tiny_png) ~base_path () =
+let store_png ?(retention = Attachment_store.Durable) ?(bytes = tiny_png)
+    ?max_bytes ?(filename = "cat.png") ~base_path () =
   match
-    Attachment_store.put ~declared_mime:"image/png" ~filename:"cat.png"
+    Attachment_store.put ?max_bytes ~declared_mime:"image/png" ~filename
       ~origin:Attachment_store.User_upload ~created_by:"operator" ~retention
       (Attachment_store.create ~base_path) ~bytes
   with
@@ -150,6 +200,22 @@ let attachment_ids ids = "attachment_ids", `List (List.map (fun id -> `String id
 let as_voice = "as_voice_message", `Bool true
 
 let error_text (_, json) = Yojson.Safe.Util.(json |> member "error" |> to_string)
+
+let file_receipts ~base_path =
+  let readers = Option.to_list (External_activity.keeper keeper) in
+  match External_activity.page ~base_path ~readers ~before:None with
+  | Error _ -> fail "operator reply activity is unavailable"
+  | Ok page ->
+    let open Yojson.Safe.Util in
+    page |> member "entries" |> to_list |> List.concat_map (fun row ->
+      row |> member "uploads" |> to_list |> List.map (fun group ->
+        let state = member "state" group |> to_string in
+        check bool "operator post and files share the same result" true
+          (member "state" row = `String state);
+        check bool "the whole single request is required" true (member "required" group = `Bool true);
+        state, member "count" group |> to_int,
+        (member "remote_ids" group |> function `Null -> [] | ids -> ids |> to_list |> List.map to_string)))
+;;
 
 let test_files_reply () =
   with_root (fun root ->
@@ -193,7 +259,85 @@ let test_files_reply () =
       check string "replayed without the file" "delivered"
         (submit_json ~sw ~root ~send body |> state 200));
     check (list (pair string (list string))) "one send, with the file"
-      [ "", [ "cat.png" ] ] !sent)
+      [ "", [ "cat.png" ] ] !sent;
+    check (list (triple string int (list string))) "one confirmation even after replay"
+      ["confirmed", 1, ["330"]] (file_receipts ~base_path:root));
+  List.iter (fun (failure, expected) ->
+    with_root (fun root ->
+      let send ~channel_id:_ ~message_id:_ ~content:_ ~attachments:_ = Error failure in
+      let first = store_png ~base_path:root () in
+      let second = store_png ~base_path:root ~bytes:(tiny_png ^ "another") () in
+      let body = reply_with [text_field "content" ""; attachment_ids [first.id; second.id]] in
+      Eio.Switch.run (fun sw -> check_status 202 (submit_json ~sw ~root ~send body));
+      check (list (triple string int (list string))) "no invented remote id"
+        [expected, 2, []] (file_receipts ~base_path:root)))
+    [Discord_rest_client.Delivery_withdrawn, "not_sent";
+     Discord_rest_client.Delivery_unverified, "not_sent";
+     Discord_rest_client.Network "lost response", "unconfirmed"]
+
+let test_operator_filename_redaction () =
+  with_root (fun root ->
+    let value = "orchard-fixture" in
+    check (result unit string) "project a synthetic value" (Ok ())
+      (Keeper_secret_projection.set_env_entry ~base_path:root ~keeper_name:keeper
+         ~scope:Keeper_secret ~name:"REPORT_CODE" ~value);
+    let stored = store_png ~base_path:root ~filename:("report-" ^ value ^ ".png") () in
+    let sent = ref None in
+    let send ~channel_id:_ ~message_id:_ ~content:_ ~attachments =
+      (match (attachments : Channel_gate_discord_state.post_attachments option) with
+       | Some (Uploads (file, [])) -> sent := Some (Discord_rest_client.upload_filename file)
+       | _ -> fail "expected one operator upload");
+      Ok "330"
+    in
+    let body = reply_with [ text_field "content" ""; attachment_ids [stored.id] ] in
+    Eio.Switch.run (fun sw -> check_status 202 (submit_json ~sw ~root ~send body));
+    check (option string) "Discord gets the masked name" (Some "report-[REDACTED].png") !sent;
+    match Keeper_chat_store.load_all_result ~base_dir:root ~keeper_name:keeper with
+    | Ok [ { blocks = Some [ Attach file ]; _ } ] ->
+      check (option string) "history keeps the same name" !sent (Some file.name)
+    | Ok _ | Error _ -> fail "expected a single recorded upload")
+
+let test_inline_table_at_upload_limit () =
+  let module R = Discord_rest_client in
+  let ok = function Ok value -> value | Error detail -> fail detail in
+  with_root (fun root ->
+    let source = "| Product | Qty |\n| --- | --- |\n| A | 1 |\n| Long product name | 2 |" in
+    let filename = "cat.png" and media_type = "image/png" in
+    let reply_to_message_id = "220" in
+    (* Measure the framing with an empty file, then size both candidate
+       captions from metadata. Only the actual reply needs a stored file. *)
+    let empty = ok (R.upload ~filename ~media_type "") in
+    let request = ok (R.prepare_files ~channel_id:"110" ~reply_to_message_id
+      ~content:source ~files:(empty, []) ()) in
+    let _, _, body = R.build_document_request ~token:"unused" request in
+    let size = R.max_message_request_bytes - String.length body in
+    let meta = ok (R.upload_metadata ~filename ~media_type size) in
+    let fits content = R.preflight_files ~reply_to_message_id ~content ~files:(meta, []) () in
+    ok (fits source);
+    let projected = Keeper_chat_discord_visuals.project ~filenames:[filename]
+      ~available_bytes:0 source in
+    check bool "the table is inline" true (projected.files = []);
+    check bool "padding alone overflows the request" true (Result.is_error (fits projected.content));
+    let stored = store_png ~base_path:root ~max_bytes:size
+      ~bytes:(tiny_png ^ String.make (size - String.length tiny_png) '\000') () in
+    let json = reply_with [ text_field "content" source; attachment_ids [stored.id] ] in
+    let calls = ref [] in
+    let send ~channel_id:_ ~message_id ~content ~attachments =
+      match (attachments : Channel_gate_discord_state.post_attachments option) with
+      | Some (Uploads (file, [])) ->
+        calls := (content, R.upload_filename file, R.upload_byte_size file) :: !calls;
+        R.preflight_files ~reply_to_message_id:message_id ~content
+          ~files:(R.metadata_of_upload file, []) ()
+        |> Result.map (fun () -> "330")
+        |> Result.map_error (fun detail -> R.Request_refused detail)
+      | Some (Uploads (_, _ :: _) | Voice _) | None -> fail "expected the original file"
+    in
+    Eio.Switch.run (fun sw -> check_status 202 (submit_json ~sw ~root ~send json));
+    Eio.Switch.run (fun sw ->
+      check string "the successful receipt is reused" "delivered"
+        (submit_json ~sw ~root ~send json |> state 200));
+    check (list (triple string string int)) "one send with the source and explicit file"
+      [source, filename, size] !calls)
 
 let test_refused_files_record_nothing () =
   with_root (fun root ->
@@ -209,6 +353,13 @@ let test_refused_files_record_nothing () =
         check bool (label ^ " says why") true (error_text response <> "")
       in
       refused "an absent file" [ text_field "content" ""; attachment_ids [ absent ] ];
+      let max_bytes = Discord_rest_client.max_message_request_bytes in
+      let big =
+        store_png ~base_path:root ~max_bytes
+          ~bytes:(tiny_png ^ String.make (max_bytes - String.length tiny_png) '\000') ()
+      in
+      refused "an upload whose framing cannot fit"
+        [ text_field "content" ""; attachment_ids [ big.id ] ];
       refused "an image as a voice message"
         [ text_field "content" ""; attachment_ids [ id ]; as_voice ];
       refused "blank text beside a file" [ text_field "content" " "; attachment_ids [ id ] ];
@@ -258,9 +409,9 @@ let test_stored_origin () =
       Surface_ref.Discord { guild_id = Some "42"; channel_id = "110"; channel_name = None;
                             parent_channel_id = Some "100"; thread_id = Some "110" }
     in
-    let persist channel_id parent_channel_id thread_id speaker_authority =
+    let persist ?(guild_id = "42") channel_id parent_channel_id thread_id speaker_authority =
       let surface =
-        Surface_ref.Discord { guild_id = Some "42"; channel_id; channel_name = None;
+        Surface_ref.Discord { guild_id = Some guild_id; channel_id; channel_name = None;
                               parent_channel_id; thread_id }
       in
       let speaker = Keeper_chat_store.{ speaker_authority; speaker_id = Some "43"; speaker_name = Some "same" } in
@@ -270,6 +421,8 @@ let test_stored_origin () =
     persist "110" (Some "100") (Some "110") External;
     persist "111" (Some "100") (Some "999") External;
     persist "112" None None Owner;
+    persist ~guild_id:"18446744073709551616" "113" None None External;
+    persist "00" None None External;
     let rows =
       match Keeper_chat_store.load_captured_result ~base_dir ~keeper_name:keeper ~select:(fun _ -> true) with
       | Ok rows -> List.map Keeper_chat_store.captured_row_message rows
@@ -424,15 +577,21 @@ let () =
     [ "delivery",
       [ test_case "equivalent in-flight and terminal retries" `Quick test_duplicate_during_send
       ; test_case "ambiguous response stays unknown" `Quick test_unknown_does_not_resend
+      ; test_case "local refusal and Discord rejection stay distinct" `Quick test_refusal_origin
       ; test_case "binding changes before dispatch" `Quick test_rebinding_before_dispatch
       ; test_case "invalid text and forged route" `Quick test_invalid_payload
       ; test_case "a file reply is one send" `Quick test_files_reply
+      ; test_case "a reply masks the Keeper's projected value in filenames" `Quick
+          test_operator_filename_redaction
+      ; test_case "inline table fits only as source beside the upload" `Quick
+          test_inline_table_at_upload_limit
       ; test_case "a refused file records nothing" `Quick test_refused_files_record_nothing
       ; test_case "another keeper's ephemeral file is refused" `Quick
           test_ephemeral_file_of_another_keeper
       ; test_case "persisted external row establishes route" `Quick test_stored_origin
       ; test_case "stopped switch rejects with 503" `Quick
           test_cancelled_switch_returns_503_without_stranding_sending
+      ; test_case "operator chart reuses the receipt" `Quick test_operator_chart_follows_its_receipt
       ; test_case "a settled reply is announced" `Quick test_settlement_is_announced
       ; test_case "a delivered reply joins the conversation" `Quick
           test_delivered_reply_joins_the_conversation ] ]

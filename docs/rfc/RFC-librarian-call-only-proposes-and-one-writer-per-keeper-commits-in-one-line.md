@@ -3,7 +3,7 @@ rfc: "librarian-call-only-proposes-and-one-writer-per-keeper-commits-in-one-line
 title: "Librarian 의 모델 호출은 제안만 하고, 반영은 Keeper 마다 하나인 쓰는 쪽이 기록 한 줄로 한다"
 status: Draft
 created: 2026-11-18
-updated: 2026-12-19
+updated: 2026-12-23
 author: vincent + claude
 supersedes: []
 superseded_by: null
@@ -21,7 +21,7 @@ durable Librarian 을 지우고 다시 만든다. 옛 Librarian 의 파일은 �
 - Memory 를 바꾸는 일은 Keeper 마다 하나인 쓰는 쪽이 한다. 반영은 반영 기록에 fsync 한 한 줄이다. 그 줄에 Memory 변화, 읽은 자리, 하던 일, 출처가 같이 들어간다(§8).
 - Librarian 의 모델 호출은 제안만 한다. 결과를 모르면 버리고 다시 묻는다. 보낸 요청을 기억하는 장치(원본, fence, 계보, resolution)가 없어진다(§3).
 - 입력은 새 턴 기록이다. 턴 경로가 받아들일 때와 끝날 때 줄을 쓴다. 내용은 두 끝자리의 차라서 빠지는 턴이 없다. 오류로 끝난 턴과 죽은 턴도 닫힌다(§5).
-- 질문은 slot 이 거절했을 때만, 거절이 말한 만큼만 줄인다. Memory 를 바꾸거나 내용을 지나치는 일은 선언한 slot 전부의 타입 있는 크기 사실이 있을 때만 한다(§7).
+- 질문 하나는 안 읽은 턴을 운영자가 선언한 수까지만 싣는다(§7.6). 그 안에서는 slot 이 거절했을 때만, 거절이 말한 만큼만 줄인다. Memory 를 바꾸거나 내용을 지나치는 일은 선언한 slot 전부의 타입 있는 크기 사실이 있을 때만 한다(§7).
 - Keeper 의 쓰기는 모델을 기다리지 않는다. 답을 기다리는 사이의 쓰기는 답 전체가 아니라 닿는 op 만 뺀다. 지금은 표본의 42% 를 통째로 버렸다(§8.3).
 - 묻기는 턴 도착을 따라간다. 재생에서 턴이 닫힌 뒤 반영까지 p50 5~12분이다. 지금은 시간당 98개가 닫히고 4.9개가 반영된다(§15).
 - 새로 들어온 것이 없으면 아무것도 읽지 않는다. tick 의 값은 앞선 기록의 길이와 무관하다(§16).
@@ -471,6 +471,9 @@ type input_fault =
 - 상대가 보낸 행은 저마다 자기 보낸 이를 타입으로 싣는다. 턴을 깨운 것(stimulus)은 갈래와 id, 그리고 queue 항목이 실은 이름을 싣는다(§5.1).
 - 단위마다 턴 id, 닫힌 시각, runtime, outcome, 그리고 자기 `Opened` 의 Task 를 싣는다. Goal 은 `shown` 의 글 그대로다.
 - `Opened` 를 읽지 못하고 지나간 턴(§5.4)은 runtime, Task, stimulus 대신 `opened` 칸에 `"unreadable"` 을 싣는다. 항목은 모두 `unattributed` 에 든다. `Opened` 를 읽은 턴에는 이 칸이 없다.
+- 항목도 없고 빠진 부분도 없는 턴은 싣지 않는다. 그 단위에는 답이 근거로 댈 것이 없다. 거의 모두 모델 호출이 실패한 턴이다. 이 턴은 다음 반영과 같이 지나간다.
+  - 폭은 항목이 든 단위의 수로 줄인다(§7.6). 이런 턴을 실으면 실패가 이어질 때 깨운 것의 목록이 턴마다 쌓인다. 그러면 가장 좁은 폭으로 물어도 질문이 줄지 않아 읽기가 그 자리에서 멈춘다.
+  - `Save_failed` 와 `Stale_save` 는 항목이 없어도 싣는다. 그 턴의 메시지가 어떻게 됐는지를 이 줄이 말한다(§5.2).
 
 ### 5.6 purge 는 Librarian 을 기다리지 않는다
 
@@ -603,7 +606,7 @@ type rejection = Not_json | Schema_violation of wire_error | Echo_mismatch | Emp
 
 들어가는 조건은 `input_tokens(q, s) + R ≤ W(s)` 다. 미리 세는 slot 에서 Agent-Core 가 하는 비교가 이것이다(`prepared_completion_request.ml:377-381`). 그래서 R 을 키우면 「입력이 크다」가 되는 항목과 Memory 가 늘어난다. R 이 창보다 크면 그 slot 은 모든 질문을 입력 크기로 거절한다.
 
-이 경로에는 바이트 수, 비율, 바닥값, 배워서 정한 한도가 없다. 바이트 크기는 화면에만 나온다.
+이 경로에는 바이트 수, 비율, 바닥값, 실행 중에 배워서 정한 한도가 없다. 바이트 크기는 화면에만 나온다. 선언한 수는 하나다. 한 질문이 싣는 턴 수다(§7.6).
 같이 지우는 것은 `facts_max_bytes` 와 `check_facts_budget`, admission 큐의 바이트 상한이다. Keeper 와 운영자의 쓰기는 크기로 거절되지 않는다.
 
 「크기가 묶여 있다」는 말은 정확히 이것이다.
@@ -693,13 +696,13 @@ type slot_outcome = Slot_answered | Unanswered of unanswered
 
 | 갈래 | HTTP (Agent-Core) | CLI |
 |---|---|---|
-| `Refused (Sized Input_too_large)` | `Context_window_exceeded`, `Capacity_input_rejected`, 오류 봉투의 `Context_overflow`, 413 | Claude 와 Codex 의 `Context_window_exceeded` 가운데 생성이 시작되지 않은 것 |
+| `Refused (Sized Input_too_large)` | `Context_window_exceeded`, `Capacity_input_rejected`, 오류 봉투의 `Context_overflow`, 413 | Claude 와 Codex 의 `Context_window_exceeded` 가운데 생성이 시작되지 않은 것, ACP host 가 돌리지 않은 요청에 타입으로 알린 넘침, ACP host 가 넘겨준 413, masc 가 보내기 전에 잰 크기(`Message_over_client_limit`) |
 | `Refused (Sized Output_over_reserve)` | `Output_limit_reached` | – |
-| `Refused (Sized Window_reached)` | 창에서 멈춘 응답(새 생성자) | Claude 와 Codex 의 `Context_window_exceeded` 가운데 생성이 시작된 것 |
+| `Refused (Sized Window_reached)` | 창에서 멈춘 응답(새 생성자) | Claude 와 Codex 의 `Context_window_exceeded` 가운데 생성이 시작된 것, ACP host 가 돌린 턴에 타입으로 알린 넘침 |
 | `Refused Unsized` | `Invalid_request`(400, 422), stop reason 이 `Refusal` 이나 `ContentFilter` | Codex 가 타입으로 알린 요청 거절(`Bad_request`, `Cyber_policy`, `Misalignment_policy_violation`) |
 | `Silent Not_called` | 걷기의 정렬이 잡고 있다(`Held`), `Seats_full`, 방문이 없다 | `Held`(걷기의 정렬이 잡고 있다), 계정 자리가 꽉 차 뒤 slot 이 먼저 받음(`Cli_seats_full`), Antigravity 의 `Spawn_capacity_busy`, 방문이 없다 |
-| `Silent Unavailable` | slot 이나 runtime 을 선언대로 쓸 수 없다. 계약, 준비, 인증, 결제(402), 측정 불가, 어느 갈래에도 들지 않은 status | 모르는 runtime, official client 아님, 계정이 자리를 발행하지 않음(`Cli_unservable`), client 를 띄우지 못함(`Setup_failure`, 설정 오류, 로그인 없음) |
-| `Silent Busy` | rate limit, 과부하, 서버 오류, quota | `refused_for_binding_rest` |
+| `Silent Unavailable` | slot 이나 runtime 을 선언대로 쓸 수 없다. 계약, 준비, 인증, 결제(402), 측정 불가, 어느 갈래에도 들지 않은 status | 모르는 runtime, official client 아님, 계정이 자리를 발행하지 않음(`Cli_unservable`), client 를 띄우지 못함(`Setup_failure`, 설정 오류, 로그인 없음), ACP host 가 타입으로 알린 인증 거절 |
+| `Silent Busy` | rate limit, 과부하, 서버 오류, quota | `refused_for_binding_rest`, ACP host 가 타입으로 알린 quota·rate limit·서버 장애 |
 | `Silent Lost` | 네트워크, 연결, 본문 시한, 본문을 못 받음, provider 가 끊음, 원인을 타입으로 알 수 없는 provider 오류 | 원인을 타입으로 알 수 없는 실행 실패 |
 | `Silent (Unusable _)` | 본문이 왔는데 쓸 수 없다. JSON 아님, schema 어김, 되돌려 적기 틀림, 비었거나 잘림, 받은 본문이 masc 의 읽기 경계를 넘음(`Response_body_too_large`) | JSON 아님, schema 어김, 답 없이 끝난 턴(`Missing_reply`) |
 
@@ -713,7 +716,9 @@ type slot_outcome = Slot_answered | Unanswered of unanswered
 - `Unsized` 는 크기를 말하지 않은 거절이다. HTTP 400 과 422, 모델이 내용을 거절한 stop reason, Codex 의 타입 있는 요청 거절이 여기다. provider 가 받은 요청을 두고 한 판정이라 거절이다. 크기 사실이라고 부르지 않고, 크기 사실이 필요한 곳에 쓰지 않는다.
 - 선언이나 probe 로 알아낸 경계를 넘는 입력(`Capacity_input_rejected`)은 `Input_too_large` 다. 보내기 전에 token 수와 견준 것이다.
 - CLI 의 창 넘침은 client 가 준 타입 있는 칸으로 가른다. Claude 는 tool 을 쓰지 않았고 응답을 내지 않았을 때만 `Input_too_large` 다. Codex 는 tool 을 쓰지 않았을 때다. 그 밖은 `Window_reached` 다. 생성을 쓴 것을 「생성하지 않았다」로 읽지 않으려는 것이다. HTTP 의 둘째 변경과 같은 이유다.
-- Antigravity 와 Muse 는 판정을 타입으로 알리지 않는다. 그 client 의 실패는 모두 말 없음이다. 그래서 그 client 에서는 너무 큰 질문이 폭을 줄이지 못한다.
+- ACP host 의 오류는 타입 있는 칸만 읽는다(`Runtime_acp_client` 가 `Retry.signal_refusal` 로 푼다). 넘침은 host 가 요청을 돌리지 않았다고 JSON-RPC code 로 알렸을 때만 `Input_too_large` 다. 돌린 턴의 오류는 답이 시작됐는지 말하지 않으므로 `Window_reached` 다.
+- Muse Code 1.5.1 은 한 메시지 한도(10,485,760바이트)를 넘은 질문을 그렇게 거절한다(code `-32602`, `data` 의 `kind` 가 `inputTooLarge`). 모델의 창을 넘은 질문은 2026-12-23 에 글로만 알렸다. 그때는 말 없음이고, 크기를 타입으로 알리는 다른 slot 이 불려야 폭이 줄어든다.
+- Antigravity 가 거절을 타입으로 알리는지는 재지 않았다. 한 메시지 한도는 masc 가 보내기 전에 잰다.
 - Claude CLI 는 실패한 턴에 HTTP status 를 실어 준다. 분류는 그것을 읽지 않는다. 읽으면 HTTP 의 status 분류가 CLI 경로에 하나 더 생긴다. 그래서 Claude CLI 의 400 은 말 없음이고 폭을 줄이지 않는다.
 - quota 를 타입으로 알리는 provider(429, 402)는 말 없음이다. 폭을 줄이지 않는다. quota 를 맨 400 으로 알리는 provider 는 `Refused Unsized` 가 되어 폭을 줄인다. 그 slot 은 이유를 다르게 말한 것이다. 값은 §7.7 에 있다.
 - 본문 시한은 `Silent Lost` 다. POST 하나에 부분 본문이 없으면 느린 provider 와 긴 답을 가를 수 없다.
@@ -836,31 +841,60 @@ type narrowing = { units : entry list; items : entry list }   (* 안쪽부터 *)
   - 「남은 양이 n 이면 올리지 않는다」로 쓰면 틀린다. 일부를 읽은 범위의 나머지가 다시 거절됐을 때 같은 폭을 쉬지 않고 되묻게 된다. 모델이 여덟 상태로 보였다(§21 의 `skip-push-when-left-is-n`).
 - **반영.** 반영한 수를 그 층 모든 범위의 `left` 에서 뺀다. 0 이 된 범위는 버린다. 단위 하나가 끝나면 항목 층을 비운다. 건너뜀과 항목만 읽은 반영도 반영으로 센다.
 - **다음 폭.** 가장 안쪽 범위 e 를 본다. 항목 층이 단위 층보다 먼저다. `e.left = e.size` 이고 `e.size ≥ 2` 면 `e.size / 2`(내림)다. 그 범위에서 반영한 것이 있으면 `e.left` 다. 범위가 없으면 `All` 이다.
+- **한 번에 읽는 턴 수.** 묻는 폭은 다음 폭과 `[memory_os] read_max_turns` 가운데 작은 쪽이다. `All` 은 앞에서부터 그 수만큼이 된다. 남은 턴은 반영한 뒤 바로 다시 묻는다. 잃는 턴도, 건너뛰는 턴도 없다.
 - **비움.** boot, 다른 값으로 바뀐 선언, `Restart_reading`, `Adopt`. 건너뜀과 자리 내기 반영은 비우지 않는다.
 - 항목이 없는 단위는 따로 묻지 않는다. 다음 반영과 같이 지나간다.
 
-안 읽은 단위가 16개이고 넷까지만 들어가는 경우다.
+안 읽은 단위가 16개이고 넷까지만 들어가는 경우다. `read_max_turns` 는 16 보다 크다.
 
 | 걸음 | 폭 기억(안쪽부터, 크기/남은 양) | 묻는 폭 | 결과 |
 |---|---|---|---|
-| 1 | – | 전부(16) | 거절 |
+| 1 | – | 16 | 거절 |
 | 2 | 16/16 | 8 | 거절 |
 | 3 | 8/8, 16/16 | 4 | 답. 넷을 반영한다 |
 | 4 | 8/4, 16/12 | 4 | 답. 넷을 반영한다 |
 | 5 | 16/8 | 8 | 거절 |
 | 6 | 8/8, 16/8 | 4 | 답 |
 | 7 | 8/4, 16/4 | 4 | 답 |
-| 8 | – | 전부 | |
+| 8 | – | 남은 것 | |
 
 지키는 것은 다섯이다(§21 의 `LibrarianWidth`).
 
 - 거절된 범위 안에서 시작한 묻기는 그 범위의 끝을 넘지 않는다.
 - 거절된 범위 전체를 다시 묻지 않는다. 같은 자리에서 거절된 범위를 그대로 다시 묻지도 않는다.
 - 거절 한 번은 절반(내림)까지만 줄인다.
-- 말 없음은 폭을 바꾸지 않는다. 거절된 범위가 없으면 안 읽은 것 전부를 묻는다.
+- 말 없음은 폭을 바꾸지 않는다. 거절된 범위가 없으면 안 읽은 것을 앞에서부터 `read_max_turns` 까지 묻는다.
 - 턴이 더 들어오지 않으면 안 읽은 것이 빈다.
 
 폭 기억은 직접 쓰기를 넘어 남는다. Memory 가 줄었는데도 범위를 작게 나눠 읽을 수 있다. 「반영한 것이 있으면 남은 전부」 규칙이 그 값을 묶는다.
+
+**턴 수를 왜 묶나.** 처음에는 묶지 않았다. 창에 들어가면 모델이 다 읽는다고 보았다. 2026-12-23 에 운영 기록을 세어 보니 읽기는 되는데 적지 않았다.
+
+| 한 번에 읽은 턴 | 읽기 | 턴 | 100턴마다 새로 적은 fact | 같은 Keeper 의 10턴 이하 읽기와 견준 비 |
+|---|---|---|---|---|
+| 1 | 5,628 | 5,628 | 16.8 | 0.94 |
+| 2~5 | 475 | 1,257 | 20.8 | 1.25 |
+| 6~10 | 79 | 577 | 17.9 | 1.14 |
+| 11~20 | 50 | 746 | 17.2 | 0.84 |
+| 21~30 | 22 | 537 | 11.5 | 0.49 |
+| 31~45 | 19 | 713 | 11.2 | 0.51 |
+| 46~80 | 18 | 1,133 | 8.8 | 0.43 |
+| 81~150 | 14 | 1,440 | 4.7 | 0.29 |
+| 151 이상 | 23 | 6,555 | 1.2 | 0.15 |
+
+- 11-25 부터 12-23 까지 Keeper 50 의 읽기 6,328번이다. 마지막 열은 10턴 이하 읽기로 30턴 이상을 읽은 Keeper 만 셌다.
+- 양쪽에 50턴 이상이 있는 Keeper 17 가운데 16 에서 20턴을 넘긴 읽기가 턴마다 덜 적었다. 많이 쓰인 slot 셋에서 모두 그랬다.
+- 답 하나가 새로 적는 fact 는 20턴을 넘으면 평균 3~6개에서 더 늘지 않는다. 그래서 많이 실을수록 턴마다 덜 남는다.
+- 전체 턴의 56% 가 20턴을 넘긴 읽기로 지나갔다. 가장 오래된 턴이 사흘 넘게 기다린 읽기를 빼면 46% 다.
+- 늦게 읽어서 적을 것이 없던 것은 아니다. 가장 오래된 턴이 3시간 넘게 기다린 읽기끼리만 보면, 20턴까지 읽은 82번은 100턴에 18.1개를, 넘긴 86번은 3.7개를 적었다.
+- 뒤의 턴에 필요했는데 어디에도 적히지 않은 지식이 있다. 그 근거 턴 가운데 어느 읽기였는지 아는 9개가 모두 49턴 이상을 읽은 읽기였다. 읽기로는 다섯 번, Keeper 로는 둘이다. 그 두 Keeper 는 턴의 65%, 68% 가 그런 읽기로 지나갔다. 적힌 지식의 근거 턴은 13개 가운데 3개만 그랬다.
+- 관측한 수라 원인을 증명하지는 않는다. 더 적힌 fact 가 쓸모 있는지도 재지 않았다.
+
+**묶는 값.**
+
+- 앞의 14일에 대면 읽기 6,085번이 474번(8%) 는다. 나눈 답마다 Memory 가 `facts_max_bytes` 를 넘어 커지면 다음 부분 앞에 molt 가 하나 들어간다. 그 수는 여기에 넣지 않았다.
+- 밀린 것을 따라잡는 데 오래 걸린다. 20턴 넘게 밀린 날 33번(Keeper 마다 하루를 하나로 센다)의 중앙값은 67턴이라 네 번에 읽는다. 90% 는 254턴 안이다. 가장 길게는 3,342턴이 밀렸고, 이것은 168번이다. slot 의 답 하나는 중앙값이 30~154초라, 자리를 기다리지 않아도 1시간 반에서 7시간이 걸린다.
+- 오래된 턴부터 읽으므로 그동안 하던 일은 읽은 데까지만 적혀 있다.
 
 ### 7.7 치르는 값
 
@@ -1226,7 +1260,7 @@ and ended =
 
 읽는 쪽은 이 함수가 참인 바이트에서 `Nothing_to_ask` 를 돌려주지 않는다. 알리지 않은 reset 이나 해석되지 않는 줄 앞에 항목이 든 단위가 없으면, 읽는 쪽은 그 줄을 `Span_unknown` 이나 `Line_unreadable` 로 알린다. 앞에 놓인 항목 없는 단위는 그 건너뜀 반영과 같이 지나간다. 「그 줄이 첫 안 읽은 줄일 때만 알린다」로 쓰면, 항목 없는 단위 하나가 앞에 있을 때 읽는 쪽은 물을 것이 없다고 하고 이 함수는 있다고 한다. 그러면 pulse 도 없이 같은 묻기가 되풀이된다.
 
-**다음 묻기.** lane 이 켜져 있고 안 읽은 것이 있으면 `Read_range (폭 기억이 정한 폭)` 을 시작하고 `Asking` 으로 간다. 아니면 `Idle` 이다. 읽기 직전의 턴 기록 버전을 적어 둔다. 장치·inode·길이·수정 시각·상태 변경 시각을 한 번에 얻는다.
+**다음 묻기.** lane 이 켜져 있고 안 읽은 것이 있으면 `Read_range (폭 기억이 정한 폭, 최대 read_max_turns 턴)` 을 시작하고 `Asking` 으로 간다. 아니면 `Idle` 이다. 읽기 직전의 턴 기록 버전을 적어 둔다. 장치·inode·길이·수정 시각·상태 변경 시각을 한 번에 얻는다.
 바닥의 질문을 따로 기억하지 않는다. 판정이 끝난 바닥에서는 이 묻기가 아무 slot 도 부르지 않고 크기 사실로 끝난다(§7.4).
 
 **늦은 답.** 지금 묻기의 티켓과 다른 `Ask_ended` 는 어느 상태에서든 버린다. 답을 실은 것이었으면 센다. 표시 번호는 정수 한계 뒤에 다시 1부터 시작한다. 티켓은 묻기마다 새로 발급한다.
@@ -1501,10 +1535,13 @@ val view : Keeper_name.t -> (view, [ `Booting | `Stopped of store_stop | `No_wri
 runtime 다섯이 함수 하나를 쓴다. 날것 이력의 창은 아래 둘 가운데 뒤쪽에서 시작한다.
 RFC #53307(§3.3)이 이 규칙을 고친다. 운영자가 2026-11-19 에 그 RFC 의 D2 를 정했다. 읽은 곳의 끝이 앞으로 가도 창은 seed 에 두고, 그 RFC 의 신호가 올 때 읽은 곳의 끝으로 옮긴다. L8 은 그 RFC 가 정한 규칙으로 짓는다.
 
-- **읽은 곳의 끝.** `covered.trace` 에서 닫힌 메시지 `covered.closed_messages` 개 다음이다. 그 앞은 Memory 에 있다. official-client lane 에서는 `covered` 의 fragment offset 이다. `covers_through = Before_first` 면 없다.
+- **읽은 곳의 끝.** `covered.trace` 에서 닫힌 메시지 `covered.closed_messages` 개 다음이다. 그 앞은 Memory 에 있다. `covers_through = Before_first` 면 없다.
+  - official client 가 답한 턴은 메시지를 닫지 않아서 이 수에 들지 않는다. 손에 든 목록에는 그 턴이 저장된 이력 뒤에 행으로 붙는다(§11.8). 행은 `Keeper_turn_bridge` 가 세션의 이력 파일에서 만들고 자기 턴을 이름으로 단다. 쓰는 쪽도 그 턴을 같은 파일에서 읽는다(§5.3). 그래서 읽은 턴의 행도 읽은 곳의 끝 앞에 둔다. lane 은 가리지 않는다.
+  - 어디까지 읽었는지는 턴 번호로 안다. `covers_through` 의 줄이 닫은 턴이 마지막으로 읽은 턴이다. 그 단위를 일부만 읽었으면 그 앞 번호까지다. 번호는 trace 가 바뀌어도 커지기만 한다.
+  - 턴을 이름으로 다는 다른 메시지는 지나지 않는다. Agent Core 턴의 입력은 그 턴의 메시지가 아직 열려 있어도 이름을 단다. 입력만 저장하고 다음 턴에 일을 넘긴 턴이면, 이어받는 턴은 그 입력을 이력으로만 보낸다. 정식 턴 저장소에서 되돌린 행은 이력 파일에 없는 턴일 수 있다.
 - **seed.** 이 이력에서 provider 가 마지막으로 받아 준 범위의 시작이다. 지금의 `Keeper_carried_front` seed 이고, Keeper 쪽 코드라 그대로 둔다.
 
-메시지 수를 atom 번호로 바꾸는 일은 지금 있는 `first_atom_at_or_after` 가 한다. 읽은 곳의 끝과 아래 세 단계는 digest 를 견주지 않는다. purge 가 읽은 곳의 메시지를 고쳐 써도 번호는 그대로다(§5.6). seed 는 지금처럼 digest 를 견준다. purge 가 seed 의 atom 을 여는 메시지를 고쳐 쓰면 seed 가 버려지고 요청은 읽은 곳의 끝에서 열린다. 지금도 그렇다.
+메시지 수를 atom 번호로 바꾸는 일은 지금 있는 `first_atom_at_or_after` 가 하고, 그 뒤의 행은 `Keeper_turn_rows` 가 지난다. 읽은 곳의 끝과 아래 세 단계는 digest 를 견주지 않는다. purge 가 읽은 곳의 메시지를 고쳐 써도 번호는 그대로다(§5.6). seed 는 지금처럼 digest 를 견준다. purge 가 seed 의 atom 을 여는 메시지를 고쳐 쓰면 seed 가 버려지고 요청은 읽은 곳의 끝에서 열린다. 지금도 그렇다.
 
 seed 의 세대 경계도 턴 기록에서 읽는다(L3d).
 
@@ -1547,6 +1584,7 @@ provider 가 범위를 크다고 거절하면 Keeper 쪽에서 시작점을 당�
 Keeper 요청이 읽은 곳의 끝보다 뒤에서 시작하면, Memory 에도 없고 요청에도 없는 단위가 생긴다.
 builder 는 요청을 만들 때 자기 시작점을 메모리에 적어 둔다. 화면이 그것을 읽은 곳의 끝과 견준다.
 
+- 시작점은 메시지 번호와, 그 바로 앞에서 끝나는 턴 행의 구간이다. 구간은 시작하는 메시지 번호와 가장 큰 턴 번호로 적는다. 행은 닫힌 메시지 수에 들지 않으므로 턴 번호로 견준다. 구간 앞까지 읽었고 그 턴까지 읽었으면 요청이 뺀 것은 모두 Memory 에 있다.
 - 디스크에 쓰지 않는다. 턴 기록(turn record)에도 더하지 않는다. 다음 요청이 덮어쓴다.
 - 재시작 뒤 첫 요청 전에는 값이 없다. 그때는 「모름」(`Unknown_until_next_request`)으로 보인다. 「틈 없음」으로 보이지 않는다.
 - 쓰는 쪽은 이 일로 따로 깨어나지 않는다. 안 읽은 단위가 있으면 어차피 묻는다.
@@ -1611,25 +1649,29 @@ builder 는 요청을 만들 때 자기 시작점을 메모리에 적어 둔다.
 - 해석되지 않는 줄은 거절한다. 덧붙임이 남긴 끊긴 꼬리는 줄이 아니다. 다음 덧붙임이 잘라 낸다.
 - session 을 지워도(`clear_then`) 장부는 남는다. 지나간 턴의 사실이다. 지운 session 의 열쇠는 다시 오지 않는다.
 
-**Agent Core 가 이어받을 때 붙이는 턴.** 턴 기록을 처음부터 읽는다. 턴의 trace 는 `Opened.turn_ref` 의 trace 이고, 이 trace 의 턴만 본다.
+**Agent Core 가 이어받을 때 붙이는 턴.** 턴의 trace 는 `Opened.turn_ref` 의 trace 이고, 이 trace 의 턴만 본다. 닫힌 차례대로 아래 규칙을 따른다.
 
 - 장부에 있는 턴이 닫히면 목록 끝에 넣는다. outcome 은 가리지 않는다. 오류로 끝난 턴의 입력과 이미 부른 tool 도 붙는다.
-- 장부에 없는 턴이 `Completed` 로 닫히거나 `own` 이 메시지를 가리키면 목록을 비운다. Agent Core 의 저장이 head 를 썼고, 그 저장은 앞서 붙인 메시지까지 담았다. 옛 규칙의 `Atom_history` 와 `Empty_atom_history` 다.
+- 장부에 없는 턴이 `Completed` 나 `Rolled_over` 로 닫히거나 `own` 이 메시지를 가리키면 목록을 비운다. Agent Core 의 저장이 head 를 썼고, 그 저장은 앞서 붙인 메시지까지 담았다. 옛 규칙의 `Atom_history` 와 `Empty_atom_history` 다.
 - 장부에 없는 턴이 다른 outcome 으로 닫히면 목록을 그대로 둔다. 닫는 저장 전에 끝난 Agent Core 턴이다. 옛 색인은 이 턴에 줄을 쓰지 않았다. `Stale_save` 도 여기 든다. 옛 규칙의 `Stale_noop` 이다.
 - 센 `Reset`(§11.2 의 셈)은 목록을 비운다. `Reset` 의 trace 는 `after.trace` 다. 옛 규칙의 `History_restarted` 다.
 - 지금 이력에 그 턴의 표시(`masc.bridged_turn_ref`)가 있으면 넣지 않는다. 같은 턴은 한 번만 넣는다.
 - 닫히지 않은 턴은 넣지 않는다. 다리를 부르는 턴은 아직 `Opened` 를 쓰기 전이다.
 
+목록을 비우는 턴이나 `Reset` 앞에 무엇이 있었는지는 답을 바꾸지 않는다. 그래서 턴 기록을 끝에서부터 거꾸로 읽고, 목록을 비우는 일이 있던 턴의 `Opened` 줄에서 멈춘다. 답은 처음부터 읽은 것과 같다.
+
 **official client 가 session 을 다시 열 때 넘기는 턴.**
 
 - 그 열쇠의 마지막 장부 줄이 가리키는 턴이 cursor 턴이다.
-- 턴 기록에서 `Opened.turn_ref` 가 cursor 턴인 마지막 줄을 찾는다. 그 뒤에 닫힌 이 trace 의 턴을 모은다. cursor 턴은 뺀다.
-- 넘기는 턴은 장부에 있는 턴, `Completed` 나 `Stale_save` 로 닫힌 턴, `own` 이 메시지를 가리키는 턴이다. 옛 색인이 줄을 쓰던 턴이다. 닫는 저장 전에 끝난 Agent Core 턴은 넘기지 않는다.
+- 턴 기록에서 `Opened.turn_ref` 가 cursor 턴인 마지막 줄을 찾는다. 끝에서부터 거꾸로 읽고 그 줄에서 멈춘다. 그 뒤에 닫힌 이 trace 의 턴을 모은다. cursor 턴은 뺀다.
+- 넘기는 턴은 장부에 있는 턴, `Completed`·`Rolled_over`·`Stale_save` 로 닫힌 턴, `own` 이 메시지를 가리키는 턴이다. 옛 색인이 줄을 쓰던 턴이다. 닫는 저장 전에 끝난 Agent Core 턴은 넘기지 않는다.
 - 센 `Reset` 은 모은 것을 비운다.
 - 열쇠에 장부 줄이 없으면 넘기는 글이 없다. 그 session 이 무엇을 이미 갖고 있는지 모르니 trace 전체를 싣지 않는다.
 - cursor 턴이 턴 기록에 없으면 거절한다(`Cursor_turn_not_in_log`). 어디서부터 모을지 모른다. 그 턴은 글 없이 돌고 이유가 로그에 남는다.
 
-**읽지 못하는 줄.** 턴 기록에서 해석되지 않는 줄이나 순서(§5.2 끝)가 틀린 줄을 만나면 거절한다. 건너뛰지 않는다. 장부와 history 파일도 같다. 거절이면 다리는 아무것도 붙이지 않고 이유를 로그에 남긴다. 턴은 그대로 돈다.
+**history 파일은 어디부터 읽나.** 붙일 첫 턴의 `Opened` 줄이 적은 표시(`baseline`)의 `history_bytes` 와 `internal_bytes` 부터 읽는다. 턴은 `Opened` 를 쓴 뒤에 제 줄을 쓴다. 그래서 그 앞에는 붙일 턴의 줄이 없다. 표시의 `session` 이 이 trace 가 아니면 다른 파일을 잰 값이니 처음부터 읽는다. 턴이 열린 채 그 session 을 지우면 파일이 새로 시작한다. 그러면 `Reset` 의 `after` 와 견주어 더 앞선 자리부터 읽는다. 운영 디스크에서 Keeper 58 을 재면(2026-12-22) 턴 기록 134.6MB 가운데 11.5MB, history 파일 336.8MB 가운데 30.4MB 가 답에 쓰인다.
+
+**읽지 못하는 줄.** 읽은 턴 기록에 해석되지 않는 줄이나 순서(§5.2 끝)가 틀린 줄이 있으면 거절한다. 건너뛰지 않는다. 장부와 history 파일도 같다. 표시한 자리에서 history 줄이 시작하지 않아도 거절한다. 멈춘 자리 앞의 줄은 읽지 않으니 거기 깨진 줄은 다리를 막지 않는다. 거절이면 다리는 아무것도 붙이지 않고 이유를 로그에 남긴다. 턴은 그대로 돈다.
 
 **설치할 때.** 옛 cursor 파일은 읽지 않는다. 설치 앞의 official client 턴은 장부에 없다.
 
@@ -1711,8 +1753,8 @@ pulse 가 잠깐 만드는 `Asking` 은 답을 바꾸지 않는다. 함수가 �
 - `writer` 칸은 캐시된 Keeper 행에 두지 않는다. 응답을 쓸 때 쓰는 쪽이 가진 것에서 읽는다. `totals` 와 `alert_summary` 에는 들지 않는다.
 - 이 칸을 싣는 응답의 schema 이름은 `keeper.memory_os.current_health.v18` 이다.
 - 행의 `request` 는 가장 최근 요청의 시작을 읽은 곳의 끝과 견준 결과다. 생성자마다 `kind` 가 하나다. `unknown_until_next_request`, `view_unavailable`, `no_read_end`, `not_behind`, `behind`, `not_comparable` 이다.
-  - `not_behind` 와 `behind` 는 `sends_from` 과 `read_end` 를 싣는다.
-  - `not_comparable` 은 `cause` 를 싣는다. 그 `kind` 는 `other_trace`, `reset_between`(`offset`), `log_end_unread`, `lines_unread` 가운데 하나다.
+  - `not_behind` 와 `behind` 는 `sends_from` 과 `read_end` 를 싣는다. 메시지 수다. 시작점 바로 앞의 턴 행은 `rows_before`(`from`, `last_turn`), 쓰는 쪽이 끝까지 읽은 마지막 턴은 `read_through` 다. 없으면 `null` 이다.
+  - `not_comparable` 은 `cause` 를 싣는다. 그 `kind` 는 `other_trace`, `handoff_list`, `reset_between`(`offset`), `log_end_unread`, `lines_unread` 가운데 하나다. `handoff_list` 는 ACP 새 세션이 이력이 아니라 인계 목록에서 시작한 것이다.
   - W2 는 `behind` 일 때만 켜진다.
 - 행은 이 값을 자기가 보이는 view 로 계산한다. 그래서 행을 읽어도 쓰는 쪽이 생기지 않고, W2 가 행의 읽은 자리와 어긋나지 않는다.
 - 계산할 때 턴 기록을 읽는다. 읽은 단위와 요청의 log end 가운데 앞선 자리부터 끝까지다. 첫 `Reset` 이나 해석 안 되는 줄에서 멈춘다. 요청이 시작할 때마다 화면이 그 Keeper 의 행을 다시 읽는다.
@@ -1835,7 +1877,7 @@ pulse 가 잠깐 만드는 `Asking` 은 답을 바꾸지 않는다. 함수가 �
 | I5 | 모르는 것을 없음, 실패, 기본값으로 바꿔 쓰지 않는다 | slot 결과는 와일드카드 없는 `match` 하나다(§7.2). 해석되지 않는 반영 기록은 `Log_unreadable` 이다. 없는 반영 기록은 「읽었다는 기록이 없다」로만 읽는다(§8.6). 풀리지 않는 시작점은 `Front_unresolved` 다. 알리지 않은 reset 은 `Unknown_span` 이다 | `LibrarianTurnLog`: `UnknownRecorded`. `classify` 의 생성자별 시험(L2, L6) |
 | I6 | 잃는 것은 기록과 함께만 잃는다. 답에서 빠진 fact 는 지워지지 않는다. 합쳐진 원본은 찾을 수 있다 | 지운 fact 는 줄에 통째로 남는다. 컷 뒤로 그렇다. 컷 이전 기록은 지운다(§22.1) | F4 시험(L5) |
 | I7 | Keeper 는 Librarian 을 기다리지 않는다. 진행이 굶지 않는다. Keeper 끼리 떨어져 있다 | 쓰기에 모델이 필요 없다. Keeper 경로는 쓰는 쪽의 잠금을 잡지 않는다. 턴 기록 덧붙임이 실패해도 턴을 거절하지 않는다. 쓰는 쪽이 Keeper 마다 하나다. provider 자리를 Keeper 턴과 나누는 것은 §15.3 이 다룬다 | F7 시험(L6). 덧붙임 실패 시험(L3a) |
-| I8 | 밀린 것은 모두 운영자에게 보인다. 재시도가 헛돌지 않는다. 사람이 고르거나 맞춘 숫자가 없다 | §12. 거절은 폭을 줄인다. 그 밖의 실패는 pulse 에 다시 묻는다. 바닥에서 크기로 거절한 slot 에는 질문이 바뀔 때까지 다시 묻지 않는다. 창과 출력 몫은 선언이고, 절반은 찾는 걸음이다 | `LibrarianWriter`: `NoSilentPark`. `LibrarianWidth`: `HalfStep`, `SilenceChangesNothing` |
+| I8 | 밀린 것은 모두 운영자에게 보인다. 재시도가 헛돌지 않는다. 재서 정한 숫자는 하나이고 운영자가 선언한다. 한 질문이 싣는 턴 수다 | §12. 거절은 폭을 줄인다. 그 밖의 실패는 pulse 에 다시 묻는다. 바닥에서 크기로 거절한 slot 에는 질문이 바뀔 때까지 다시 묻지 않는다. 창, 출력 몫, 턴 수는 선언이고, 절반은 찾는 걸음이다. 턴 수는 읽기를 나눌 뿐 막지 않는다(§7.6) | `LibrarianWriter`: `NoSilentPark`. `LibrarianWidth`: `HalfStep`, `SilenceChangesNothing` |
 | I9 | 죽은 뒤 상태는 durable 기록에서 다시 만든다. 깨움과 신호는 귀띔이고, 할 일은 디스크에서 계산한다 | 상태는 반영 기록의 꼬리 줄과 턴 기록에서 나온다. 귀띔을 놓쳐도 `Idle` 의 pulse 가 턴 기록의 버전을 보고 찾는다(§9.5) | 두 번 복구 시험(L5). `LibrarianWriter` 의 boot 행 |
 | I10 | durable 기록은 들어온 일만큼 자란다. 패스 수나 장애 시간만큼 자라지 않는다 | §10 | F10 시험(L6) |
 | I11 | 보내는 것의 크기는 만들 때 묶인다 | §6.3 에 적은 뜻으로 지킨다. 미리 세는 slot 은 보내기 전에, 그 밖은 provider 자신의 창이 묶는다 | F6 시험(L7) |
@@ -1853,7 +1895,8 @@ Librarian 은 같이 도는 묻기 수를 정하지 않는다(운영자 결정 2
 ### 15.1 무엇이 묻기 수를 묶나
 
 - Keeper 는 안 읽은 단위가 있고 가는 묻기가 없으면 묻는다. Keeper 마다 하나라서 같이 도는 묻기는 Keeper 수를 넘지 않는다.
-- provider 로 나가는 요청은 binding 이 선언한 자리가 묶는다. 자리가 없으면 묻기는 자리를 기다리고, 기다리는 동안 닫힌 턴은 다음 답 하나에 같이 들어간다.
+- provider 로 나가는 요청은 binding 이 선언한 자리가 묶는다. 자리가 없으면 묻기는 자리를 기다리고, 기다리는 동안 닫힌 턴은 다음 질문에 `read_max_turns` 까지 같이 들어간다(§7.6).
+- 그래서 Keeper 하나는 한 번에 최대 20턴씩 따라간다. 답이 도착보다 느리면 새 턴이 뒤에 남는다. 지금까지 가장 바빴던 하루는 한 Keeper 가 1,067턴을 닫은 날이고, 27분에 한 번 답하면 따라간다. 자리가 하루에 몇 번밖에 나지 않으면 따라가지 못한다.
 - 지금은 한 시간에 약 4.9개를 반영하고 턴은 98.3개 닫힌다(§1.1). 지금 구조는 도착을 따라가지 못한다.
 
 ### 15.2 재생
@@ -2033,9 +2076,9 @@ Keeper 는 둘로 갈린다. 턴 기록이 이 설치에서 처음 생기는 Kee
 
 **밀린 턴이 있는 Keeper.**
 
-- 쓰는 쪽은 남은 범위 전부를 먼저 묻는다. 그 질문이 slot 의 창을 넘으면 slot 이 400 으로 거절한다. 그 거절은 크기 사실이 아니다(§7.4). 쓰는 쪽은 폭을 절반으로 줄여 다시 묻는다(§7.6).
-- 거절된 범위를 다 읽으면 다음 질문은 그 바깥 범위에 남은 것 전부다. 그것이 창을 넘으면 다시 거절되고 다시 절반이 된다. 그래서 따라잡는 동안에는 창 초과 거절이 되풀이된다. 다 따라잡으면 생기지 않는다.
-- 2026-11-21 에 운영 설치본의 사본에서 Keeper 하나의 기록으로 잰 값이다. 그 턴 기록은 2,200줄이다.
+- 쓰는 쪽은 남은 범위를 앞에서부터 `read_max_turns` 씩 묻는다(§7.6). 그 질문이 slot 의 창을 넘으면 slot 이 400 으로 거절한다. 그 거절은 크기 사실이 아니다(§7.4). 쓰는 쪽은 폭을 절반으로 줄여 다시 묻는다(§7.6).
+- 거절된 범위를 다 읽으면 다음 질문은 그 바깥 범위에 남은 것이다. 그것이 창을 넘으면 다시 거절되고 다시 절반이 된다. 그래서 따라잡는 동안에는 창 초과 거절이 되풀이된다. 다 따라잡으면 생기지 않는다.
+- 턴 수를 묶기 전인 2026-11-21 에 운영 설치본의 사본에서 Keeper 하나의 기록으로 잰 값이다. 그 턴 기록은 2,200줄이다.
 
   | 잰 것 | 값 |
   |---|---|
@@ -2386,7 +2429,9 @@ purge 규칙(§5.6, #54283)은 이 stack 에 들지 않는다. 컷 앞에 따로
 | `NotRefusedBefore` | 같은 자리에서 거절된 범위를 그대로 다시 묻지 않는다 |
 | `HalfStep` | 거절 한 번은 절반(내림)까지만 줄이고, 0 으로 줄이지 않는다 |
 | `SilenceChangesNothing` | 말 없음은 기억도 다음 폭도 바꾸지 않는다 |
-| `NoEntryOffersAll` | 기억한 범위가 없으면 안 읽은 것 전부를 묻는다 |
+| `NoEntryOffersAll` | 기억한 범위가 없으면 폭을 줄이지 않는다 |
+| `WithinExact` | 질문 하나가 싣는 단위는 폭이 정한 수와 선언한 수 가운데 작은 쪽이다. 첫 단위의 항목 수는 그대로다 |
+| `WithinNeverPassesRefusedEnd`, `WithinRefusalSound`, `WithinAnswerProgress` | 턴 수를 묶어도 거절된 범위를 넘지 않고, 거절은 절반으로 줄고, 답마다 안 읽은 것이 준다. 걸음 하나씩의 성질이다. `NotRefusedBefore` 와 `Drains` 는 묶지 않은 폭으로 증명한 것이다 |
 | `MemoryIsReference` | 쓰는 쪽의 기억이 기준 규칙의 기억과 같다 |
 | `Drains` | 답과 거절이 공정하게 오면 안 읽은 것이 빈다. 말 없음은 몇 번이든 올 수 있다 |
 

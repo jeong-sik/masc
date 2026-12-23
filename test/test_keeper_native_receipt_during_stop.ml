@@ -133,7 +133,8 @@ let stop_while_dispatching env ~root ~workspace ~session_dir ~cancel_hook ~settl
     let config = {config with context=Some (context_for_operation ())} in
     let agent_ref = ref None in
     let input = [Agent_core.Types.Text goal] in
-    let prepared = Native.prepare ~binding ~runtime_id ~config ~agent_core_checkpoint:None
+    let prepared = Native.prepare ~binding ~front:Keeper_turn_history.starts_whole ~runtime_id ~config
+        ~agent_core_checkpoint:None
         ~input:(Native.New_input {blocks=input; metadata=[]}) ~agent_ref ()
       |> require "prepare native call" in
     let config = Native.config prepared in
@@ -167,7 +168,7 @@ let stop_while_dispatching env ~root ~workspace ~session_dir ~cancel_hook ~settl
     | Error _ ->
       read_back ();
       Keeper_owner.Operation_failed
-        {kind=Keeper_chat_operation.Turn_exception; detail="dispatch failed"; outcome_ref=None}
+        {kind=Keeper_chat_operation.Turn_exception; detail="dispatch failed"; issue = None; outcome_ref=None}
     | exception exn ->
       read_back ();
       raise exn

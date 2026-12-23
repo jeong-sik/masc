@@ -11,9 +11,10 @@ val of_admitted_input :
   t
 (** Keeper identity was already matched against the registry by the producer.
     Owner becomes [local_request], never an authenticated operator claim.
-    External retains its host-known channel and speaker fields; an agent
-    session retains the name its caller gave, unverified; Host retains
-    only its cue kind. The caller retains this original operation source when
+    External and Guest retain their host-known channel and speaker fields,
+    and Guest keeps its kind so the model knows the writer is not the
+    owner; an agent session retains the name its caller gave, unverified;
+    Host retains only its cue kind. The caller retains this original operation source when
     a host-authored cue resumes the operation. [input_marker] is the mark
     every host line of the operation's rendered user message opens with
     ({!Keeper_input_entry.render}). No registry I/O occurs. *)

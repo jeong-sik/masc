@@ -772,40 +772,6 @@ let all =
       ~category:Turn
       "Maximum durable queue selections admitted into one turn; the rest stay pending for a later turn (#29365)"
   ; shipped_file_setting
-      ~range:(int_range ~min:Env_config_keeper.KeeperSlackGuests.value_floor ())
-      ~effective:
-        (Reader
-           (fun () -> display_int (Env_config_keeper.KeeperSlackGuests.history_exchanges ())))
-      ~env_name:Env_config_keeper.KeeperSlackGuests.history_exchanges_env_key
-      ~toml_key:Env_config_keeper.KeeperSlackGuests.history_exchanges_toml_key
-      ~value_kind:(Integer Number_unit.Count)
-      ~consumers:[ "Slack guest walk runner"; "Keeper_slack_guest_conversation.recent" ]
-      ~category:Turn
-      "Newest exchanges of a Slack guest conversation one guest walk receives"
-  ; shipped_file_setting
-      ~range:(int_range ~min:Env_config_keeper.KeeperSlackGuests.value_floor ())
-      ~effective:
-        (Reader
-           (fun () -> display_int (Env_config_keeper.KeeperSlackGuests.history_bytes ())))
-      ~env_name:Env_config_keeper.KeeperSlackGuests.history_bytes_env_key
-      ~toml_key:Env_config_keeper.KeeperSlackGuests.history_bytes_toml_key
-      ~value_kind:(Integer Number_unit.Bytes)
-      ~consumers:[ "Slack guest walk runner"; "Keeper_slack_guest_conversation.recent" ]
-      ~category:Turn
-      "Bytes of a Slack guest conversation's newest exchanges one guest walk receives"
-  ; shipped_file_setting
-      ~range:(int_range ~min:Env_config_keeper.KeeperSlackGuests.value_floor ())
-      ~effective:
-        (Reader
-           (fun () ->
-              display_int (Env_config_keeper.KeeperSlackGuests.max_concurrent_walks ())))
-      ~env_name:Env_config_keeper.KeeperSlackGuests.max_concurrent_walks_env_key
-      ~toml_key:Env_config_keeper.KeeperSlackGuests.max_concurrent_walks_toml_key
-      ~value_kind:(Integer Number_unit.Count)
-      ~consumers:[ "Slack guest walk runner" ]
-      ~category:Turn
-      "Slack guest walks that run at once in this server"
-  ; shipped_file_setting
       ~range:(int_range ~min:Env_config_keeper.KeeperPatchWalks.value_floor ())
       ~effective:
         (Reader (fun () -> display_int (Env_config_keeper.KeeperPatchWalks.max_concurrent ())))
@@ -931,6 +897,24 @@ let all =
       ~category:Memory
       "Rendered current facts size in bytes that triggers a Keeper memory molt"
   ; shipped_file_setting
+      ~range:(int_range ~min:1 ())
+      ~effective:(Reader (fun () -> display_int (Env_config_keeper.KeeperMemoryOs.read_max_turns ())))
+      ~env_name:Env_config_keeper.KeeperMemoryOs.read_max_turns_env_key
+      ~toml_key:Env_config_keeper.KeeperMemoryOs.read_max_turns_toml_key
+      ~value_kind:(Integer Number_unit.Count)
+      ~consumers:[ "Env_config_keeper.KeeperMemoryOs"; "Librarian questions" ]
+      ~category:Memory
+      "Most unread turns one Librarian question carries; the rest are asked right after"
+  ; shipped_file_setting
+      ~range:(int_range ~min:1 ())
+      ~effective:(Reader (fun () -> display_int (Env_config_keeper.KeeperMemoryOs.digest_max_bytes ())))
+      ~env_name:Env_config_keeper.KeeperMemoryOs.digest_max_bytes_env_key
+      ~toml_key:Env_config_keeper.KeeperMemoryOs.digest_max_bytes_toml_key
+      ~value_kind:(Integer Number_unit.Bytes)
+      ~consumers:[ "Env_config_keeper.KeeperMemoryOs"; "Keeper_memory_digest" ]
+      ~category:Memory
+      "Most bytes of a Keeper's own facts its turn is given; the rest are found by memory search"
+  ; shipped_file_setting
       ~effective:(Reader (fun () -> display_bool (Env_config_keeper.KeeperWikiContents.enabled ())))
       ~env_name:Env_config_keeper.KeeperWikiContents.enabled_env_key
       ~toml_key:Env_config_keeper.KeeperWikiContents.enabled_toml_key
@@ -1024,6 +1008,33 @@ let all =
       ~consumers:[ "Keeper peer artifact export" ]
       ~category:Media
       "Maximum bytes a Keeper may hand to a peer as one exported artifact"
+  ; shipped_file_setting
+      ~range:(int_range ~min:16777216 ~max:2147483648 ())
+      ~effective:(Reader (fun () -> display_int (Env_config_keeper.KeeperResultFilter.memory_bytes ())))
+      ~env_name:Env_config_keeper.KeeperResultFilter.memory_bytes_env
+      ~toml_key:Env_config_keeper.KeeperResultFilter.memory_bytes_toml_key
+      ~value_kind:(Integer Number_unit.Bytes)
+      ~consumers:[ "keeper_artifact_read filter" ]
+      ~category:Media
+      "Memory one stored-result filter run may use"
+  ; shipped_file_setting
+      ~range:(int_range ~min:1000000 ())
+      ~effective:(Reader (fun () -> display_int (Env_config_keeper.KeeperResultFilter.fuel ())))
+      ~env_name:Env_config_keeper.KeeperResultFilter.fuel_env
+      ~toml_key:Env_config_keeper.KeeperResultFilter.fuel_toml_key
+      ~value_kind:(Integer Number_unit.Count)
+      ~consumers:[ "keeper_artifact_read filter" ]
+      ~category:Media
+      "WebAssembly instructions one stored-result filter run may execute"
+  ; shipped_file_setting
+      ~range:(int_range ~min:1 ~max:256 ())
+      ~effective:(Reader (fun () -> display_int (Env_config_keeper.KeeperResultFilter.concurrent ())))
+      ~env_name:Env_config_keeper.KeeperResultFilter.concurrent_env
+      ~toml_key:Env_config_keeper.KeeperResultFilter.concurrent_toml_key
+      ~value_kind:(Integer Number_unit.Count)
+      ~consumers:[ "keeper_artifact_read filter" ]
+      ~category:Media
+      "Stored-result filter runs side by side; a further call waits"
   ; shipped_file_setting
       ~range:(int_range ~min:1 ())
       ~effective:(Reader (fun () -> display_int (Env_config_runtime.Attachments.max_bytes ())))
@@ -1149,10 +1160,28 @@ let all =
       ~value_kind:(Float Number_unit.Seconds)
       ~consumers:
         [ "Keeper_chat_slack files of a Keeper's reply"
-        ; "Keeper_tool_in_process_runtime files a Keeper posts to Slack"
+        ; "Keeper_tool_surface_runtime files a Keeper posts to Slack"
         ]
       ~category:Transport
       "Seconds each request of a Slack file upload may take"
+  ; shipped_file_setting
+      ~range:(float_above 0.0)
+      ~effective:(Reader (fun () -> display_file_float (Env_config_discord.download_deadline_sec ())))
+      ~env_name:Env_config_discord.download_deadline_store_name
+      ~toml_key:Env_config_discord.download_deadline_toml_key
+      ~value_kind:(Float Number_unit.Seconds)
+      ~consumers:[ "Server_discord_inbound_media files of an inbound Discord message" ]
+      ~category:Transport
+      "Seconds all the files of one inbound Discord message may take to be found and downloaded"
+  ; shipped_file_setting
+      ~range:(float_above 0.0)
+      ~effective:(Reader (fun () -> display_file_float (Env_config_discord.upload_timeout_sec ())))
+      ~env_name:Env_config_discord.upload_timeout_store_name
+      ~toml_key:Env_config_discord.upload_timeout_toml_key
+      ~value_kind:(Float Number_unit.Seconds)
+      ~consumers:[ "Discord_rest_client files and voice messages in replies and approved posts" ]
+      ~category:Transport
+      "Seconds each Discord file or voice message request may take"
   ; shipped_file_setting
       (* Slack sends an event again when no acknowledgement comes in 3 s. *)
       ~range:(float_above ~max:3.0 0.0)
@@ -1462,34 +1491,6 @@ let all =
         (Reader
            (fun () ->
               display_file_float
-                (Env_config_runtime.Dashboard.full_health_refresh_timeout_sec_live ())))
-      ~env_name:(Env_setting.Float_knob.env_name Env_setting.Float_knob.Full_health_refresh_timeout_sec)
-      ~toml_key:(Env_setting.Float_knob.toml_key Env_setting.Float_knob.Full_health_refresh_timeout_sec)
-      ~value_kind:(Float Number_unit.Seconds)
-      ~consumers:[ "Env_config_runtime.Dashboard"; "Server_routes_http_runtime" ]
-      ~category:Maintenance
-      "Timeout for a /health?full=1 cache refresh in seconds; floored at 1s"
-  ; shipped_file_setting
-      ~range:(int_range ~min:1 ())
-      ~effective:
-        (Reader
-           (fun () ->
-              display_int
-                (Env_config_runtime.Dashboard.full_health_critical_failure_threshold_live ())))
-      ~env_name:
-        (Env_setting.Int_knob.env_name Env_setting.Int_knob.Full_health_critical_failure_threshold)
-      ~toml_key:
-        (Env_setting.Int_knob.toml_key Env_setting.Int_knob.Full_health_critical_failure_threshold)
-      ~value_kind:(Integer Number_unit.Count)
-      ~consumers:[ "Env_config_runtime.Dashboard"; "Server_routes_http_runtime" ]
-      ~category:Maintenance
-      "Consecutive /health?full=1 refresh failures before the critical counter fires; floored at 1"
-  ; shipped_file_setting
-      ~range:(float_range ~min:1.0 ())
-      ~effective:
-        (Reader
-           (fun () ->
-              display_file_float
                 (Env_config_runtime_services.ScheduleRunner.interval_sec_live ())))
       ~env_name:Env_config_runtime_services.ScheduleRunner.interval_env
       ~toml_key:Env_config_runtime_services.ScheduleRunner.interval_toml_key
@@ -1624,6 +1625,17 @@ let all =
       ~consumers:[ "Channel_gate.max_content_length" ]
       ~category:Transport
       "Largest inbound connector message in bytes; floored at 1"
+  ; shipped_file_setting
+      ~range:(float_above 0.0)
+      ~effective:
+        (Reader (fun () ->
+           display_file_float (Env_config_runtime.Transport.connector_preview_interval_sec ())))
+      ~env_name:Env_config_runtime.Transport.connector_preview_interval_store_name
+      ~toml_key:Env_config_runtime.Transport.connector_preview_interval_toml_key
+      ~value_kind:(Float Number_unit.Seconds_between)
+      ~consumers:[ "Keeper_chat_discord"; "Keeper_chat_slack" ]
+      ~category:Transport
+      "Seconds between coalesced message previews on Slack and Discord"
   ; shipped_file_setting
       ~range:(int_range ~min:1 ())
       ~effective:(Reader (fun () -> display_int (Env_config_runtime.Transport.max_body_bytes ())))
@@ -1843,7 +1855,6 @@ let all =
       ~value_kind:(Integer Number_unit.Count)
       ~consumers:
         [ "Keeper_turn_sandbox_runtime_start"
-        ; "Keeper_owned_job_backend"
         ; "Keeper_sandbox_read_backend"
         ; "Keeper_sandbox_control"
         ]
@@ -1855,7 +1866,7 @@ let all =
       ~env_name:Env_config_sandbox.Hardening.nofile_limit_env
       ~toml_key:Env_config_sandbox.Hardening.nofile_limit_toml_key
       ~value_kind:(Integer Number_unit.Count)
-      ~consumers:[ "Keeper_sandbox_runtime_setup"; "Keeper_owned_job_backend" ]
+      ~consumers:[ "Keeper_sandbox_runtime_setup" ]
       ~category:Sandbox
       "Soft and hard nofile limit inside hardened keeper containers"
   ; shipped_file_setting
@@ -1865,7 +1876,6 @@ let all =
       ~value_kind:String
       ~consumers:
         [ "Keeper_turn_sandbox_runtime_start"
-        ; "Keeper_owned_job_backend"
         ; "Keeper_sandbox_read_backend"
         ; "Keeper_sandbox_control"
         ]
@@ -1878,7 +1888,6 @@ let all =
       ~value_kind:String
       ~consumers:
         [ "Keeper_turn_sandbox_runtime_start"
-        ; "Keeper_owned_job_backend"
         ; "Keeper_sandbox_read_backend"
         ; "Keeper_sandbox_control"
         ]

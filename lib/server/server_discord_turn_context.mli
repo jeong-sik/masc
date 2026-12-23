@@ -15,17 +15,20 @@ type unread =
   | Original_untyped
   | Deadline_exceeded
 
+type poster = This_bot | App | Account
+(** [This_bot] requires the configured bot's own user id. [App] requires
+    Discord's bot or webhook marker. *)
+
 type reply =
   | Not_a_reply
   | Reply of
       { message_id : string
       ; author_id : string
       ; author_name : string option
-      ; from_this_bot : bool option
-          (** Whether this bot account posted it; [None] while the bot's own
-              user id is not known. The account posts for every Keeper bound
-              to it, for operator replies and for notices. *)
+      ; poster : poster
       ; content : string
+      ; display : Discord_message_body.t
+      ; notes : string list
       ; attachment_names : string list
       }
   | Reply_target_unnamed
@@ -85,9 +88,9 @@ val message_lines : message_id:string -> message -> Keeper_input_entry.quoted li
     every line break, so it cannot be read as a header of the envelope.
     - The mention line restates the speaker's text: it adds ids to the names
       the stored text already carries.
-    - The reply target's lines are its author's: the Discord account, or the
-      bot account as an app when this bot posted it. A reply whose target
-      was not read is a host note. *)
+    - The author owns the message text. Only an app's displays are also
+      attributed to it. Other displays have an unknown writer. Omissions
+      and unread targets are host notes. *)
 
 val load :
   base_path:string ->

@@ -31,6 +31,10 @@ type t =
     (** What the catalog says the model takes in the official client that runs
         it, read at materialization. [None] for a model it does not list, and
         for an HTTP runtime, whose request policy carries its own. *)
+  ; recommended_temperature : float option
+    (** What the catalog recommends the model be sampled with, read at
+        materialization. The file did not say it: what it says is
+        [model.temperature]. *)
   ; media_capabilities : Llm_provider.Capabilities.media_capabilities
     (** Bidirectional media capabilities snapshot computed at materialization
         for both HTTP [Agent_core] and official-client bindings (catalog row ->
@@ -87,6 +91,12 @@ val validate_dispatch_credential :
     Registry, environment and File credentials are not read again. A nonempty
     transformed final credential remains sufficient. *)
 
+val unread : t -> Runtime_account_fault.unread option
+(** Why nothing can call this runtime's account, as its materialization found
+    it. The runtime is in the table all the same: a walk that comes to it goes
+    on to the next account, as it does past an account whose environment
+    variable holds no key. *)
+
 type max_context_source =
   | Override (** runtime.toml [model.max-context] override applies as-is. *)
   | Capability (** no override configured; the AGENT_CORE capability catalog cap applies. *)
@@ -140,6 +150,19 @@ val resolve_max_context_of_runtime : t -> (int * max_context_source) option
     materialized [t] obtained from {!Runtime.get_runtimes}/{!Runtime.get_runtime_by_id} never
     observes [None] here in practice. *)
 
+val client_window : Llm_provider.Catalog_snapshot.t -> provider -> model_spec -> int option
+(** The most tokens the catalog says the model takes at an official client. *)
+
+val window_within :
+  int option ->
+  binding:binding ->
+  provider:provider ->
+  model:model_spec ->
+  (int * max_context_source) option
+(** {!resolve_max_context_of_runtime} from its parts, for a binding no runtime is
+    made of yet. The first argument is the most tokens the catalog says the model
+    takes. *)
+
 val capabilities_for_runtime : t -> Llm_provider.Capabilities.capabilities option
 (** Project the HTTP execution's captured model policy, preserving a captured
     absence. Official-client executions have no AGENT_CORE model policy. *)
@@ -170,6 +193,11 @@ val quota_scope_of_runtime : t -> Runtime_quota_window.scope
 
 val distinct_quota_scopes : t list -> Runtime_quota_window.scope list
 (** Each quota scope the runtimes draw on, once, in first-appearance order. *)
+
+val temperature_of_runtime : t -> float option
+(** What a turn on [rt] is sampled with: the temperature its step states, else
+    the one the catalog recommends for its model. [None] leaves it to the
+    caller. *)
 
 val max_output_tokens_of_runtime : t -> int option
 (** Declared max output tokens (AGENT_CORE capability catalog) for the model bound to

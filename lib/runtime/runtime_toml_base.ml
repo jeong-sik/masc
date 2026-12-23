@@ -8,6 +8,10 @@ type parse_error =
 
 let error path message = [ { path; message } ]
 
+let text_of_errors errors =
+  String.concat "; " (List.map (fun { path; message } -> path ^ ": " ^ message) errors)
+;;
+
 let unknown_table_keys ~(path : string) ~(expected : string list) (entries : (string * Otoml.t) list) =
   List.concat_map
     (fun (key, _) ->

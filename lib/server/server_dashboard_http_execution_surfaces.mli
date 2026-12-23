@@ -102,12 +102,11 @@ val invalidate_execution_cache : unit -> unit
     through
     {!Keeper_metrics.(to_string LifecycleCallbackFailures)}. *)
 
-val install_task_mutation_cache_invalidation :
-  invalidate_full_health_snapshot:(unit -> unit) -> unit -> unit
-(** Connects task mutation commits to {!invalidate_execution_cache} and the
-    supplied full-health snapshot invalidator. Health is invalidated after the
-    execution caches and before the execution SSE broadcast. Server bootstrap
-    installs the callback before Workspace mutation hooks become available. *)
+val install_task_mutation_cache_invalidation : unit -> unit
+(** Connects task mutation commits to {!invalidate_execution_cache}. The
+    planning projection is dropped before the execution SSE broadcast. Server
+    bootstrap installs the callback before Workspace mutation hooks become
+    available. *)
 
 module For_testing : sig
   type owner

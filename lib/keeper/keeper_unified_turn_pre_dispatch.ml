@@ -154,7 +154,7 @@ let build_direct_runtime_execution
     in
     let temperature =
       Runtime_inference.temperature
-        ~declared:entry_runtime.model.temperature
+        ~declared:(Runtime_instance.temperature_of_runtime entry_runtime)
         ~fallback:Keeper_config.keeper_unified_temperature
     in
     Ok

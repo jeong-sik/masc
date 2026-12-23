@@ -48,13 +48,18 @@ let heartbeat config ~agent_name =
 
 exception Task_archive_failed of string
 
+type retention = { days : int; cutoff : float }
+
+let retention_window caller days =
+  if days < 1 then invalid_arg ("Workspace_gc." ^ caller ^ ": days must be >= 1");
+  { days; cutoff = Time_compat.now () -. (float_of_int days *. 24. *. 60. *. 60.) }
+
 (** Task-archive phase of {!gc} on its own: archive terminal tasks older than
     [days] and self-heal mis-archived non-terminal tasks, without deleting
     old messages or touching backend pubsub. Scheduled maintenance calls this;
     the manual [masc_gc] tool calls {!gc} for the full pass. Keep unresolved
     archive obligations separate from live tasks for message retention. *)
-let archive_task_phase config ~days () =
-  if days < 1 then invalid_arg "Workspace_gc.archive_terminal_tasks: days must be >= 1";
+let archive_task_phase config {days; cutoff} =
   ensure_initialized config;
 
   (* Archive terminal tasks (Done/Cancelled) that ended more than N days ago, and
@@ -75,12 +80,6 @@ let archive_task_phase config ~days () =
         exhaustive match over [task_status] with no [_] catch-all, so adding a
         new status forces a compile-time decision there rather than silently
         defaulting to "archive". *)
-  let cutoff_time =
-    let now = Time_compat.now () in
-    now -. (float_of_int days *. 24. *. 60. *. 60.)
-  in
-  let cutoff_iso = Masc_domain.iso8601_of_unix_seconds cutoff_time in
-
   let live_tasks_after_gc, archived_tasks, restored, withheld, blocked, archive_drop =
     let lock_path = backlog_lock_path config in
     with_file_lock config lock_path (fun () ->
@@ -104,16 +103,16 @@ let archive_task_phase config ~days () =
       let kept_tasks, archived_tasks =
         List.partition
           (fun task ->
-             let is_terminal =
-               Masc_domain.task_status_is_terminal task.task_status
-             in
-             (* Age is how long ago the task ended, not when it was made: a
-                task opened ten days ago and finished an hour ago is still
-                one of today's completions, and the Overview counts read the
-                live backlog. For a terminal task the last transition is its
-                Done or Cancelled time. *)
-             let is_old = Masc_domain.task_last_transition_at task < cutoff_iso in
-             not (is_old && is_terminal) || cannot_move task)
+             if not (task_status_is_terminal task.task_status) then true
+             else
+               (* The Task may have been opened days before its last
+                  transition. Compare instants even when offsets differ. *)
+               match parse_iso8601_opt (task_last_transition_at task) with
+               | Some ended_at -> ended_at >= cutoff || cannot_move task
+               | None ->
+                   (* Wire decoding rejects this too. An in-memory row
+                      without a transition instant cannot authorize a move. *)
+                   raise (Backlog_read_failed ("invalid transition time for " ^ task.id)))
           backlog.tasks
       in
 
@@ -222,23 +221,24 @@ let archive_task_phase config ~days () =
   live_tasks_after_gc, withheld, String.concat "\n" (List.rev !task_results)
 
 let archive_terminal_tasks config ~days () =
-  let live, _, summary = archive_task_phase config ~days () in
+  let window = retention_window "archive_terminal_tasks" days in
+  let live, _, summary = archive_task_phase config window in
   live, summary
+
+let observed_message ~path ~seq bytes =
+  let ( let* ) = Option.bind in
+  let* message = Workspace_message_store.decode ~context:path bytes |> Result.to_option in
+  let* time = Masc_domain.parse_iso8601_opt message.timestamp in
+  if message.seq = seq then Some (message, time) else None
 
 (** Explicit age-based garbage collection. The caller must choose the retention
     horizon; this layer has no default retention policy. Agent lifecycle is not
     part of GC and remains an explicit operator action. *)
 let gc config ~days () =
-  if days < 1 then invalid_arg "Workspace_gc.gc: days must be >= 1";
-  let live_tasks_after_gc, withheld, task_summary = archive_task_phase config ~days () in
+  let window = retention_window "gc" days in
+  let root = Fs_compat.realpath (masc_dir config) in
+  let live_tasks_after_gc, withheld, task_summary = archive_task_phase config window in
   let results = ref [ task_summary ] in
-  (* The message-retention cutoff is recomputed here rather than threaded
-     through: the archive pass owns its cutoff, and the two agree to well
-     within the day-granularity retention window. *)
-  let cutoff_iso =
-    let now = Time_compat.now () in
-    Masc_domain.iso8601_of_unix_seconds (now -. (float_of_int days *. 24. *. 60. *. 60.))
-  in
 
   (* 2. Cleanup old messages - but preserve messages referencing open tasks *)
   let messages_path = messages_dir config in
@@ -272,36 +272,53 @@ let gc config ~days () =
         fun content -> Re.execp re content
   in
 
-  if Sys.file_exists messages_path then begin
-    Sys.readdir messages_path |> Array.iter (fun name ->
-        Eio_guard.fair_yield ();
-      if Filename.check_suffix name ".json" then begin
+  let pending = ref 0 and uncertain = ref 0 in
+  let inspect read name =
+    match message_seq_of_filename name with
+    | None ->
+        if Filename.check_suffix name Workspace_message_store.capture_suffix then incr uncertain
+    | Some seq ->
         let path = Filename.concat messages_path name in
-        let json = read_json config path in
-        let ts = Json_util.get_string json "timestamp" in
-        let content = Json_util.get_string json "content"
-                      |> Option.value ~default:"" in
-        match ts with
-        | Some ts when ts < cutoff_iso ->
-            (* Preserve if message references an open task *)
-            if mentions_open_task content then
-              incr preserved_count
-            else begin
-              Sys.remove path;
-              incr old_msg_count
-            end
-        | None | Some _ -> ()
-      end
-    )
-  end;
+        match read name with
+        | None -> incr uncertain
+        | Some (bytes, remove) ->
+            match observed_message ~path ~seq bytes with
+            | None -> incr uncertain
+            | Some (_, time) when time >= window.cutoff -> ()
+            | Some (msg, _) when mentions_open_task msg.content -> incr preserved_count
+            | Some (msg, _) ->
+                match Workspace_broadcast.expire_if_settled config ~root ~name msg ~remove with
+                | `Removed -> incr old_msg_count
+                | `Delivery_pending -> incr pending
+                | `Unconfirmed -> incr uncertain
+  in
+  let visit read name =
+    Eio_guard.fair_yield ();
+    match inspect read name with
+    | () -> ()
+    | exception ((Unix.Unix_error _ | Sys_error _) as exn) ->
+        incr uncertain;
+        Log.Workspace.warn "message retention left %S unresolved (%s)" name (Printexc.to_string exn)
+  in
+  let names =
+    match list_dir_result config messages_path with
+    | Ok names -> names
+    | Error detail -> raise (Sys_error detail)
+  in
+  if names <> [] then
+    Workspace_message_store.with_messages config ~root (fun read -> List.iter (visit read) names);
 
-  if !old_msg_count > 0 || !preserved_count > 0 then begin
-    if !old_msg_count > 0 then
-      results := Printf.sprintf "Deleted %d old message(s) (older than %d days)" !old_msg_count days :: !results;
-    if !preserved_count > 0 then
-      results := Printf.sprintf "Preserved %d message(s) referencing open tasks" !preserved_count :: !results
-  end else
-    results := Printf.sprintf "No old messages (threshold: %d days)" days :: !results;
+  let record text = results := text :: !results in
+  if !old_msg_count > 0 then
+    record (Printf.sprintf "Deleted %d old message(s) (older than %d days)" !old_msg_count days);
+  if !preserved_count > 0 then
+    record (Printf.sprintf "Preserved %d message(s) referencing open tasks" !preserved_count);
+  if !pending > 0 then
+    record (Printf.sprintf "Preserved %d message(s) needed for delivery recovery" !pending);
+  if !uncertain > 0 then
+    record (Printf.sprintf "Could not confirm retention for %d message file(s)" !uncertain);
+  if !old_msg_count + !preserved_count + !pending + !uncertain = 0 then
+    record (Printf.sprintf "No old messages (threshold: %d days)" days);
 
   (* 3. Cleanup backend pubsub - no-op for filesystem backend *)
   let pubsub_cleanup_count = ref 0 in
@@ -316,6 +333,9 @@ let gc config ~days () =
   log_event config (`Assoc [
     ("type", `String "gc");
     ("preserved", `Int !preserved_count);
+    ("delivery_pending", `Int !pending);
+    ("unconfirmed", `Int !uncertain);
+    ("expired_messages", `Int !old_msg_count);
     ("days", `Int days);
     ("ts", `String (now_iso ()));
   ]);

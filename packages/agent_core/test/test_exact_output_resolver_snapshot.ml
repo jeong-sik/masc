@@ -14,8 +14,7 @@ let _load_resolver_snapshot_contract
 let _catalog_input_contract : EO.resolver_catalog_input -> unit = function
   | EO.Embedded_default
   | EO.Embedded_with_targets _
-  | EO.Full_replacement _
-  | EO.Full_replacement_file _ -> ()
+  | EO.Full_replacement _ -> ()
 [@@warning "+8"]
 ;;
 
@@ -388,17 +387,7 @@ let test_exact_target_id_has_no_alias_or_default () =
 
 
 
-let with_temp_catalog contents f =
-  let path = Filename.temp_file "exact-output-full-replacement-" ".toml" in
-  Fun.protect
-    ~finally:(fun () -> if Sys.file_exists path then Sys.remove path)
-    (fun () ->
-       Out_channel.with_open_bin path (fun channel ->
-         Out_channel.output_string channel contents);
-       f path)
-;;
-
-let test_full_replacement_path_is_frozen_and_suppresses_embedded () =
+let test_full_replacement_is_frozen_and_suppresses_embedded () =
   let first_contents =
     target_catalog
       ~provider:"replacement-a-provider"
@@ -415,45 +404,38 @@ let test_full_replacement_path_is_frozen_and_suppresses_embedded () =
       ~target:"replacement-b-target"
       ()
   in
-  with_temp_catalog first_contents
-  @@ fun path ->
-
-  let load () =
-    match EO.load_resolver_snapshot ~catalog:(EO.Full_replacement_file path) () with
+  let load contents =
+    match
+      EO.load_resolver_snapshot
+        ~catalog:(EO.Full_replacement { source = "replacement fixture"; contents })
+        ()
+    with
     | Ok snapshot -> snapshot
-    | Error _ -> fail "full replacement path should load"
+    | Error _ -> fail "full replacement should load"
   in
-  let first_snapshot = load () in
+  let first_snapshot = load first_contents in
   let first_handle = admit first_snapshot "replacement-a-target" in
   let first_expected =
     frozen_observation first_snapshot (resolve_admitted first_handle)
   in
-  Out_channel.with_open_bin path (fun channel ->
-    Out_channel.output_string channel second_contents);
-  check
-    bool
-    "first handle remains coherent after source overwrite"
-    true
-    (same_observation first_expected (frozen_observation first_snapshot (resolve_admitted first_handle)));
-  let second_snapshot = load () in
+  let second_snapshot = load second_contents in
   let second_handle = admit second_snapshot "replacement-b-target" in
   let second_expected =
     frozen_observation second_snapshot (resolve_admitted second_handle)
   in
-  Sys.remove path;
   check
     bool
-    "first handle remains coherent after source deletion"
+    "first handle remains coherent after a second load"
     true
     (same_observation first_expected (frozen_observation first_snapshot (resolve_admitted first_handle)));
   check
     bool
-    "second handle remains coherent after source deletion"
+    "second handle reads its own snapshot"
     true
     (same_observation second_expected (frozen_observation second_snapshot (resolve_admitted second_handle)));
   check
     bool
-    "separately loaded file snapshots remain distinct"
+    "separately loaded snapshots remain distinct"
     true
     (not (same_observation first_expected second_expected));
   let expect_absent snapshot id =
@@ -474,15 +456,7 @@ let test_invalid_full_replacement_inputs_fail_without_fallback () =
   in
   (match EO.load_resolver_snapshot ~catalog:(EO.Full_replacement invalid) () with
    | Error (EO.Catalog_parse_failed { source = EO.Full_replacement_catalog; _ }) -> ()
-   | Ok _ | Error _ -> fail "invalid replacement must not fall back to embedded");
-  let missing_path = Filename.temp_file "missing-exact-output-catalog-" ".toml" in
-  Sys.remove missing_path;
-  match
-    EO.load_resolver_snapshot ~catalog:(EO.Full_replacement_file missing_path) ()
-  with
-  | Error (EO.Catalog_read_failed { path; _ }) ->
-    check string "missing replacement path is preserved" missing_path path
-  | Ok _ | Error _ -> fail "missing replacement file must fail without fallback"
+   | Ok _ | Error _ -> fail "invalid replacement must not fall back to embedded")
 ;;
 
 let test_unbound_target_policy_is_explicit_and_observable () =
@@ -619,7 +593,7 @@ let test_model_preset_alias_evidence () =
        (mentions detail "field \"base\" has unknown value \"openai\"");
      check bool "the refusal lists the closed canonical vocabulary" true
        (mentions detail "openai_chat")
-   | EO.Catalog_read_failed _ | EO.Target_catalog_invalid _
+   | EO.Target_catalog_invalid _
    | EO.Catalog_collision _ | EO.Target_binding_missing _
    | EO.Target_endpoint_invalid _ ->
      fail "an unknown model preset must fail closed as a catalog parse error")
@@ -1026,7 +1000,7 @@ let () =
         ; test_case
             "full replacement path suppresses embedded"
             `Quick
-            test_full_replacement_path_is_frozen_and_suppresses_embedded
+            test_full_replacement_is_frozen_and_suppresses_embedded
         ; test_case
             "invalid full replacement has no fallback"
             `Quick

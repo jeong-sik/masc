@@ -24,22 +24,21 @@ let json = testable Yojson.Safe.pretty_print Yojson.Safe.equal
 let runtime_toml =
   {|
 [runtime]
-default = "test_provider.test_model"
+default = "main"
 
 [providers.test_provider]
 display-name = "Test Provider"
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:1"
+max-concurrent = 1
 
-[models.test_model]
-api-name = "test-model"
+[runtime.orders.main]
+steps = [{ service = "test_provider", model = "test_model" }]
+
+[runtime.services.test_provider.models.test_model]
 max-context = 8192
 tools-support = true
 streaming = true
-
-[test_provider.test_model]
-is-default = true
-max-concurrent = 1
 |}
 ;;
 
@@ -210,13 +209,6 @@ let operation_input text = `Assoc [ "message", `String text ]
    returns, the Owner holds the request behind the busy slot. *)
 let await_request_kept owner =
   ignore (owner_ok (Owner.list_queued_operations owner ~after_sequence:None ~limit:1))
-;;
-
-let with_state_change_observer observer f =
-  Owner.install_state_change_observer observer;
-  Fun.protect
-    ~finally:(fun () -> Owner.install_state_change_observer ignore)
-    f
 ;;
 
 let test_operation_payload_preserves_connector_route () =
@@ -1037,6 +1029,57 @@ let test_stopping_cancels_and_joins_active_child () =
   | None -> fail "settle hook did not fire before stop completed"
 ;;
 
+(* The runner had its result when the stop cancelled it. The operation keeps
+   that result: the one who asked may already hold the answer. *)
+let test_stopping_keeps_a_result_the_runner_returned () =
+  Eio_main.run @@ fun _env ->
+  Eio.Switch.run @@ fun sw ->
+  let child_started, resolve_child_started = Eio.Promise.create () in
+  let outcome_ref =
+    Ids.Turn_ref.to_string (Ids.Turn_ref.make ~trace_id:"stopping-answered" ~absolute_turn:1)
+  in
+  let settled = ref None in
+  let operation_executor ~sw:_ ~keeper_name:_ ~claim =
+    match claim () with
+    | Error error -> fail (Owner.error_to_string error)
+    | Ok None -> fail "answered-child test did not claim its operation"
+    | Ok (Some _) ->
+      Eio.Promise.resolve resolve_child_started ();
+      (match Eio.Fiber.await_cancel () with
+       | exception Eio.Cancel.Cancelled _ -> Owner.Operation_succeeded { outcome_ref }
+       | _ -> fail "the child was never cancelled")
+  in
+  let owner =
+    owner_ok
+      (start_owner_with_executor
+         ~on_execution_settled:(fun ~keeper_name:_ ~claimed_operation_id:_ ~operations:_ ~execution ->
+           settled := Some execution)
+         ~sw
+         ~store:{ replace = (fun _ -> Ok ()); remove = (fun _ -> Ok ()) }
+         ~operation_executor:(Some operation_executor)
+         ~keeper_name:"stopping-answered-child"
+         ~initial_meta:(Some (make_meta "stopping-answered-child"))
+         ())
+  in
+  let operation_id = operation_id "kmsg-stopping-answered-child" in
+  ignore
+    (owner_ok
+       (Owner.submit_operation owner ~operation_id ~source:operation_source
+          ~input:(operation_input "answer me")));
+  Eio.Promise.await child_started;
+  ignore (owner_ok (Owner.begin_stopping owner));
+  let operation = Option.get (owner_ok (Owner.exact_operation owner operation_id)) in
+  (match operation.state with
+   | Chat_operation.Succeeded { outcome_ref = recorded; _ } ->
+     check string "the operation keeps the answered turn" outcome_ref recorded
+   | state -> fail ("an answered operation was recorded as " ^ Chat_operation.state_to_string state));
+  match !settled with
+  | Some (Owner.Operation_succeeded _) -> ()
+  | Some (Owner.Operation_failed _ | Owner.Operation_deferred) ->
+    fail "the settle hook was told the answered operation did not succeed"
+  | None -> fail "settle hook did not fire before stop completed"
+;;
+
 let test_stopping_cancels_and_joins_autonomous_child () =
   Eio_main.run @@ fun _env ->
   Eio.Switch.run @@ fun sw ->
@@ -1230,237 +1273,6 @@ let test_operation_lifecycle_is_durable_and_projected () =
   | state -> fail ("terminal replay changed state: " ^ Chat_operation.state_to_string state)
 ;;
 
-let health_meta_reading =
-  Option.map (fun (meta : Keeper_meta_contract.keeper_meta) ->
-    meta.paused, Keeper_activation_mode.to_string meta.activation_mode,
-    Option.is_some meta.latched_reason, meta.updated_at)
-;;
-
-let test_health_observer_tracks_committed_metadata () =
-  Eio_main.run @@ fun _env ->
-  Eio.Switch.run @@ fun sw ->
-  let stored = ref None in
-  let store : Owner.store =
-    { replace = (fun meta -> stored := Some meta; Ok ())
-    ; remove = (fun _ -> stored := None; Ok ()) }
-  in
-  let owner = owner_ok (start_owner ~sw ~store ~keeper_name:"health-meta" ~initial_meta:None) in
-  let readings = ref [] in
-  let observe () =
-    readings :=
-      (health_meta_reading (Owner.projection owner).meta, health_meta_reading !stored)
-      :: !readings
-  in
-  let apply command = ignore (owner_ok (Owner.apply_meta owner command)) in
-  with_state_change_observer observe (fun () ->
-    apply (Reducer.Create (make_meta "health-meta"));
-    check int "creation notifies" 1 (List.length !readings);
-    apply (assign_task "unpaused-task-update");
-    check int "unpaused task changes do not notify fleet health" 1 (List.length !readings);
-    let reason = Keeper_latched_reason.Operator_paused { operator_actor = Directive } in
-    apply (Reducer.Pause { reason; updated_at = "pause-one" });
-    apply (Reducer.Pause { reason; updated_at = "pause-one" });
-    check int "same pause observation does not notify twice" 2 (List.length !readings);
-    apply (Reducer.Pause { reason; updated_at = "pause-two" });
-    check int "changed pause age origin notifies" 3 (List.length !readings);
-    apply (Reducer.Resume { updated_at = "resume" });
-    let current = Option.get (Owner.projection owner).meta in
-    let profile : Reducer.profile_update =
-      { instructions = current.instructions
-      ; sandbox_profile = current.sandbox_profile
-      ; sandbox_image = current.sandbox_image
-      ; microvm_backend = current.microvm_backend
-      ; microvm_memory = current.microvm_memory
-      ; microvm_cpus = current.microvm_cpus
-      ; network_mode = current.network_mode
-      ; mention_targets = current.mention_targets
-      ; board_interests = current.board_interests
-      ; max_context_override = current.max_context_override
-      ; activation_mode = Keeper_activation_mode.Autonomous
-      ; telemetry_feedback_enabled = current.telemetry_feedback_enabled
-      ; telemetry_feedback_window_hours = current.telemetry_feedback_window_hours
-      ; always_allow = current.always_allow
-      ; voice_always_allow = current.voice_always_allow
-      ; masc_tools_enabled = current.masc_tools_enabled
-      ; updated_at = "profile-update"
-      }
-    in
-    apply (Reducer.Update_profile profile);
-    check int "resume and activation mode change notify" 5 (List.length !readings);
-    let current = Option.get (Owner.projection owner).meta in
-    let stale_digest = Keeper_meta_json.Snapshot_digest.of_meta current in
-    apply (usage_commit current);
-    (match Owner.apply_meta owner (Reducer.Delete_if_snapshot stale_digest) with
-     | Error (Owner.Reducer_rejected Reducer.Snapshot_changed) -> ()
-     | _ -> fail "stale delete was not rejected");
-    check int "usage and rejected deletion do not notify" 5 (List.length !readings);
-    let digest = Keeper_meta_json.Snapshot_digest.of_meta
-        (Option.get (Owner.projection owner).meta) in
-    apply (Reducer.Delete_if_snapshot digest);
-    check int "committed deletion notifies" 6 (List.length !readings);
-    check bool "observer sees the committed Owner and store projections" true
-      (List.for_all (fun (owner, store) -> owner = store) !readings);
-    check bool "the final observation is a deletion" true
-      (List.hd !readings = (None, None)))
-;;
-
-let test_health_observer_wakes_for_uncertain_metadata_write () =
-  Eio_main.run @@ fun _env ->
-  Eio.Switch.run @@ fun sw ->
-  let initial = make_meta "health-meta-failure" in
-  let stored = ref (Some initial) in
-  let store : Owner.store =
-    { replace = (fun meta -> stored := Some meta; Error "sync unconfirmed")
-    ; remove = (fun _ -> Error "sync unconfirmed") }
-  in
-  let owner = owner_ok
-      (start_owner ~sw ~store ~keeper_name:initial.name ~initial_meta:(Some initial)) in
-  let readings = ref [] in
-  let observe () =
-    readings :=
-      (Option.map (fun (meta : Keeper_meta_contract.keeper_meta) -> meta.paused)
-         (Owner.projection owner).meta,
-       Option.map (fun (meta : Keeper_meta_contract.keeper_meta) -> meta.paused) !stored)
-      :: !readings
-  in
-  with_state_change_observer observe (fun () ->
-    let pause = Reducer.Pause
-        { reason = Keeper_latched_reason.Operator_paused { operator_actor = Directive }
-        ; updated_at = "uncertain" } in
-    (match Owner.apply_meta owner pause with
-     | Error (Owner.Store_unavailable _) -> ()
-     | _ -> fail "uncertain metadata write was accepted");
-    check bool "uncertain file change is observed without publishing Owner metadata" true
-      (!readings = [ Some false, Some true ]);
-    (match Owner.apply_meta owner pause with
-     | Error (Owner.Store_fenced _) -> ()
-     | _ -> fail "fenced metadata store accepted another write");
-    check int "the existing fence does not notify again" 1 (List.length !readings))
-;;
-
-let test_health_observer_tracks_pause_classification () =
-  Eio_main.run @@ fun _env ->
-  Eio.Switch.run @@ fun sw ->
-  let initial = { (make_meta "health-pause-classification") with
-    paused = true; latched_reason = None; updated_at = "same-time" } in
-  let owner = owner_ok (start_owner ~sw
-    ~store:{ replace = (fun _ -> Ok ()); remove = (fun _ -> Ok ()) }
-    ~keeper_name:initial.name ~initial_meta:(Some initial)) in
-  let calls = ref 0 in
-  with_state_change_observer (fun () -> incr calls) (fun () ->
-    ignore (owner_ok (Owner.apply_meta owner (Reducer.Pause
-      { reason = Keeper_latched_reason.Operator_paused { operator_actor = Directive }
-      ; updated_at = "same-time" })));
-    check int "classifying the same paused reading notifies" 1 !calls;
-    check bool "the pause is classified" true
-      (Option.is_some (Option.get (Owner.projection owner).meta).latched_reason))
-;;
-
-let test_health_observer_wakes_for_uncertain_metadata_removal () =
-  Eio_main.run @@ fun _env ->
-  Eio.Switch.run @@ fun sw ->
-  let initial = make_meta "health-meta-remove-failure" in
-  let stored = ref (Some initial) in
-  let owner = owner_ok (start_owner ~sw
-    ~store:{ replace = (fun meta -> stored := Some meta; Ok ())
-           ; remove = (fun _ -> stored := None; Error "remove sync unconfirmed") }
-    ~keeper_name:initial.name ~initial_meta:(Some initial)) in
-  let readings = ref [] in
-  with_state_change_observer
-    (fun () -> readings :=
-      (Option.is_some (Owner.projection owner).meta, Option.is_some !stored) :: !readings)
-    (fun () ->
-      let digest = Keeper_meta_json.Snapshot_digest.of_meta initial in
-      (match Owner.apply_meta owner (Reducer.Delete_if_snapshot digest) with
-       | Error (Owner.Store_unavailable _) -> ()
-       | _ -> fail "uncertain metadata removal was accepted");
-      check bool "uncertain removal wakes without deleting the Owner projection" true
-        (!readings = [ true, false ]))
-;;
-
-let test_health_observer_wakes_after_persistence_exception () =
-  Eio_main.run @@ fun _env ->
-  let initial = make_meta "health-meta-exception" in
-  let state = match Reducer.create ~keeper_name:initial.name (Some initial) with
-    | Ok state -> state | Error error -> fail (Reducer.error_to_string error) in
-  let transition command =
-    match Reducer.apply_meta state command with
-    | Ok transition -> transition | Error error -> fail (Reducer.error_to_string error)
-  in
-  let pause = transition (Reducer.Pause
-    { reason = Keeper_latched_reason.Operator_paused { operator_actor = Directive }
-    ; updated_at = "exception" }) in
-  let remove = transition (Reducer.Delete_if_snapshot
-    (Keeper_meta_json.Snapshot_digest.of_meta initial)) in
-  let stored = ref (Some initial) in
-  let observations = ref [] in
-  let cancel_observer = ref false in
-  let observe () =
-    observations := Option.map (fun (meta : Keeper_meta_contract.keeper_meta) -> meta.paused)
-      !stored :: !observations;
-    if !cancel_observer then raise (Eio.Cancel.Cancelled Not_found)
-  in
-  with_state_change_observer observe (fun () ->
-    let cancelled = Eio.Cancel.Cancelled Exit in
-    let replace_store : Owner.store =
-      { replace = (fun meta -> stored := Some meta; raise cancelled)
-      ; remove = (fun _ -> fail "unexpected remove") }
-    in
-    (match Owner.For_testing.commit_metadata_transition
-       ~base_path:(Filename.get_temp_dir_name ()) ~keeper_name:initial.name replace_store pause with
-     | _ -> fail "replace exception did not propagate"
-     | exception exn when exn == cancelled -> ()
-     | exception exn -> fail ("unexpected replace exception: " ^ Printexc.to_string exn));
-    check bool "replace effect was observed before its exception" true
-      (!observations = [ Some true ]);
-    let remove_error = Failure "uncertain removal" in
-    let remove_store : Owner.store =
-      { replace = (fun _ -> fail "unexpected replace")
-      ; remove = (fun _ -> stored := None; raise remove_error) }
-    in
-    cancel_observer := true;
-    (match Owner.For_testing.commit_metadata_transition
-       ~base_path:(Filename.get_temp_dir_name ()) ~keeper_name:initial.name remove_store remove with
-     | _ -> fail "remove exception did not propagate"
-     | exception exn when exn == remove_error -> ()
-     | exception exn -> fail ("unexpected remove exception: " ^ Printexc.to_string exn));
-    check bool "remove effect was observed despite observer cancellation" true
-      (!observations = [ None; Some true ]);
-    cancel_observer := false;
-    let error_store : Owner.store =
-      { replace = (fun _ -> Error "returned error")
-      ; remove = (fun _ -> fail "unexpected remove") }
-    in
-    (match Owner.For_testing.commit_metadata_transition
-       ~base_path:(Filename.get_temp_dir_name ()) ~keeper_name:initial.name error_store pause with
-     | Error (Owner.Store_unavailable _) -> ()
-     | _ -> fail "returned error did not remain a store error");
-    (match Owner.For_testing.commit_metadata_transition
-       ~base_path:(Filename.get_temp_dir_name ()) ~keeper_name:initial.name error_store (Reducer.begin_stopping state) with
-     | Ok _ -> ()
-     | Error error -> fail (Owner.error_to_string error));
-    check int "returned errors and no-persistence transitions do not notify here" 2
-      (List.length !observations);
-    let scope_cancel = Failure "owner scope cancelled during persistence" in
-    let store_error = Failure "persistence already failed" in
-    stored := Some initial;
-    cancel_observer := true;
-    (match Eio.Cancel.sub (fun context ->
-       let store : Owner.store =
-         { replace = (fun meta ->
-             stored := Some meta;
-             Eio.Cancel.cancel context scope_cancel;
-             raise store_error)
-         ; remove = (fun _ -> fail "unexpected remove") }
-       in
-       Owner.For_testing.commit_metadata_transition ~base_path:(Filename.get_temp_dir_name ()) ~keeper_name:initial.name store pause) with
-     | _ -> fail "persistence exception was lost during scope cancellation"
-     | exception exn when exn == store_error -> ()
-     | exception exn -> fail ("unexpected scope exception: " ^ Printexc.to_string exn));
-    check bool "the observer ran before preserving the persistence exception" true
-      (!observations = [ Some true; None; Some true ]))
-;;
-
 (* Every metadata write the Owner attempts tells the roster
    readers of its own workspace to reread that Keeper's row. *)
 let hearing_row_changes ~base_path ?(on_heard = fun _ -> ()) f =
@@ -1596,18 +1408,15 @@ let test_raised_metadata_write_announces_the_keeper_row () =
      | _ -> fail "the write exception did not propagate"
      | exception exn when exn == raised -> ());
     check (list string) "a write that raised announces its Keeper" [ initial.name ] !heard;
-    (* The health observer re-raises a cancellation of the Owner's scope; the
-       row is still announced. *)
     let scope_cancel = Failure "owner scope cancelled during persistence" in
-    with_state_change_observer (fun () -> raise (Eio.Cancel.Cancelled Exit)) (fun () ->
-      match Eio.Cancel.sub (fun context ->
-        let store : Owner.store =
-          { replace = (fun _ -> Eio.Cancel.cancel context scope_cancel; raise raised)
-          ; remove = (fun _ -> fail "unexpected remove") } in
-        Owner.For_testing.commit_metadata_transition ~base_path ~keeper_name:initial.name
-          store pause) with
-      | _ -> fail "the write exception was lost during scope cancellation"
-      | exception exn when exn == raised -> ());
+    (match Eio.Cancel.sub (fun context ->
+       let store : Owner.store =
+         { replace = (fun _ -> Eio.Cancel.cancel context scope_cancel; raise raised)
+         ; remove = (fun _ -> fail "unexpected remove") } in
+       Owner.For_testing.commit_metadata_transition ~base_path ~keeper_name:initial.name
+         store pause) with
+     | _ -> fail "the write exception was lost during scope cancellation"
+     | exception exn when exn == raised -> ());
     check (list string) "a cancelled scope still announces the row"
       [ initial.name; initial.name ] !heard))
 ;;
@@ -1660,225 +1469,6 @@ let test_creating_or_removing_the_meta_announces_the_roster () =
      | Error (Owner.Store_unavailable _) -> ()
      | _ -> fail "a refused create was accepted");
     check int "the failure that fences a create announces the roster" 4 !heard)
-;;
-
-let test_health_observer_callback_cancellation_is_isolated () =
-  Eio_main.run @@ fun _env ->
-  Eio.Switch.run @@ fun sw ->
-  let initial = make_meta "health-observer-cancel" in
-  let owner = owner_ok (start_owner ~sw
-    ~store:{ replace = (fun _ -> Ok ()); remove = (fun _ -> Ok ()) }
-    ~keeper_name:initial.name ~initial_meta:(Some initial)) in
-  let failing = make_meta "health-observer-cancel-failure" in
-  let fenced = owner_ok (start_owner ~sw
-    ~store:{ replace = (fun _ -> Error "unconfirmed"); remove = (fun _ -> Ok ()) }
-    ~keeper_name:failing.name ~initial_meta:(Some failing)) in
-  let calls = ref 0 in
-  with_state_change_observer
-    (fun () -> incr calls; raise (Eio.Cancel.Cancelled Exit))
-    (fun () ->
-      let pause = Reducer.Pause
-          { reason = Keeper_latched_reason.Operator_paused { operator_actor = Directive }
-          ; updated_at = "cancelled-callback" } in
-      ignore (owner_ok (Owner.apply_meta owner pause));
-      check bool "committed metadata remains visible" true
-        (Option.get (owner_ok (Owner.exact_projection owner)).meta).paused;
-      ignore (owner_ok (Owner.apply_meta owner (Reducer.Resume { updated_at = "resume" })));
-      let operation_id = operation_id "kmsg-health-observer-cancel" in
-      let accepted = owner_ok (Owner.submit_operation owner ~operation_id
-        ~source:operation_source ~input:(operation_input "observer failure")) in
-      check bool "operation remains accepted after observer cancellation" false accepted.existing;
-      check bool "accepted operation remains readable" true
-        (Option.is_some (owner_ok (Owner.exact_operation owner operation_id)));
-      (match Owner.apply_meta fenced pause with
-       | Error (Owner.Store_unavailable _) -> ()
-       | _ -> fail "metadata failure lost its store error");
-      (match Owner.apply_meta fenced pause with
-       | Error (Owner.Store_fenced _) -> ()
-       | _ -> fail "fenced owner did not remain available");
-      check int "each changed observation called the observer" 4 !calls)
-;;
-
-let test_health_observer_propagates_owner_scope_cancellation () =
-  Eio_main.run @@ fun env ->
-  Eio.Switch.run @@ fun sw ->
-  let ready, resolve_ready = Eio.Promise.create () in
-  let finished, resolve_finished = Eio.Promise.create () in
-  let never, _ = Eio.Promise.create () in
-  let stored = ref None in
-  let scope_cancel = Failure "owner scope cancelled" in
-  Eio.Fiber.fork ~sw (fun () ->
-    let outcome =
-      try
-        Eio.Cancel.sub (fun context ->
-          Eio.Switch.run (fun owner_sw ->
-            let initial = make_meta "health-owner-scope-cancel" in
-            stored := Some initial;
-            let owner = owner_ok (start_owner ~sw:owner_sw
-              ~store:{ replace = (fun meta -> stored := Some meta; Ok ()); remove = (fun _ -> Ok ()) }
-              ~keeper_name:initial.name ~initial_meta:(Some initial)) in
-            Eio.Promise.resolve resolve_ready (owner, context);
-            Eio.Promise.await never));
-        `Returned
-      with
-      | Eio.Cancel.Cancelled cause -> `Cancelled cause
-      | exn -> `Raised exn
-    in
-    Eio.Promise.resolve resolve_finished outcome);
-  let owner, context = Eio.Promise.await ready in
-  with_state_change_observer
-    (fun () ->
-      Eio.Cancel.cancel context scope_cancel;
-      raise (Eio.Cancel.Cancelled Exit))
-    (fun () ->
-      let pause = Reducer.Pause
-          { reason = Keeper_latched_reason.Operator_paused { operator_actor = Directive }
-          ; updated_at = "scope-cancel" } in
-      Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 10.0 (fun () ->
-        (match Owner.apply_meta owner pause with
-         | Error Owner.Owner_closed -> ()
-         | _ -> fail "cancelled Owner did not close its unanswered mailbox");
-        (match Eio.Promise.await finished with
-         | `Cancelled cause when cause == scope_cancel -> ()
-         | `Cancelled _ -> fail "observer cancellation replaced Owner scope cancellation"
-         | `Returned -> fail "Owner scope cancellation did not propagate"
-         | `Raised exn -> fail ("unexpected exception: " ^ Printexc.to_string exn));
-        check bool "committed metadata remains an observation" true
-          (Option.get !stored).paused;
-        (match Owner.exact_projection owner with
-         | Error Owner.Owner_closed -> ()
-         | _ -> fail "cancelled Owner remained available")))
-;;
-
-let test_health_state_change_observer_tracks_owner_projections () =
-  let notifications = ref 0 in
-  with_state_change_observer
-    (fun () -> incr notifications)
-    (fun () ->
-       Eio_main.run @@ fun _env ->
-       Eio.Switch.run @@ fun sw ->
-       let owner =
-         owner_ok
-           (start_owner
-              ~sw
-              ~store:{ replace = (fun _ -> Ok ()); remove = (fun _ -> Ok ()) }
-              ~keeper_name:"health-state-change"
-              ~initial_meta:(Some (make_meta "health-state-change")))
-       in
-       let operation_id = operation_id "kmsg-health-state-change" in
-       let accepted =
-         owner_ok
-           (Owner.submit_operation
-              owner
-              ~operation_id
-              ~source:operation_source
-              ~input:(operation_input "observe me"))
-       in
-       check bool "new submission is accepted" false accepted.existing;
-       check int "queued projection notifies once" 1 !notifications;
-       let replay =
-         owner_ok
-           (Owner.submit_operation
-              owner
-              ~operation_id
-              ~source:operation_source
-              ~input:(operation_input "observe me"))
-       in
-       check bool "same submission is an idempotent replay" true replay.existing;
-       check int "idempotent replay does not notify" 1 !notifications;
-       (match
-          Owner.submit_operation
-            owner
-            ~operation_id
-            ~source:operation_source
-            ~input:(operation_input "different input")
-        with
-        | Error (Owner.Operation_rejected _) -> ()
-        | Error error -> fail (Owner.error_to_string error)
-        | Ok _ -> fail "conflicting submission was accepted");
-       check int "rejected submission does not notify" 1 !notifications;
-       ignore (Option.get (owner_ok (Owner.claim_next_operation owner)));
-       check int "running projection notifies once" 2 !notifications;
-       check bool
-         "second claim is a no-op"
-         true
-         (Option.is_none (owner_ok (Owner.claim_next_operation owner)));
-       check int "no-op claim does not notify" 2 !notifications;
-       ignore
-         (owner_ok
-            (Owner.succeed_running_operation owner ~operation_id ~outcome_ref:"turn:health"));
-       check int "terminal projection notifies once" 3 !notifications;
-       let turn_result = Owner.run_autonomous_turn owner (fun () -> ()) in
-       (match turn_result with
-        | Ok (`Ran ()) -> ()
-        | Ok `Interrupted -> fail "the turn was reported interrupted"
-        | Ok (`Busy block) -> fail (Owner.autonomous_block_to_string block)
-        | Error error -> fail (Owner.error_to_string error));
-       check int "turn start and finish each notify" 5 !notifications;
-       let first = Keeper_shutdown_types.Operation_id.generate () in
-       let successor = Keeper_shutdown_types.Operation_id.generate () in
-       ignore (owner_ok (Owner.begin_shutdown owner ~operation_id:first));
-       check int "shutdown reservation notifies" 6 !notifications;
-       ignore (owner_ok (Owner.begin_shutdown owner ~operation_id:first));
-       check int "shutdown replay does not notify" 6 !notifications;
-       ignore
-         (owner_ok
-            (Owner.transition_shutdown
-               owner
-               ~from_operation_id:first
-               ~to_operation_id:(Some successor)));
-       check int "shutdown successor notifies" 7 !notifications;
-       ignore
-         (owner_ok
-            (Owner.transition_shutdown
-               owner
-               ~from_operation_id:first
-               ~to_operation_id:(Some successor)));
-       check int "shutdown transition replay does not notify" 7 !notifications;
-       ignore
-         (owner_ok
-            (Owner.transition_shutdown
-               owner
-               ~from_operation_id:successor
-               ~to_operation_id:None));
-       check int "shutdown release notifies" 8 !notifications)
-;;
-
-let test_health_state_change_observer_failure_is_isolated () =
-  with_state_change_observer
-    (fun () -> failwith "observer fault")
-    (fun () ->
-       Eio_main.run @@ fun _env ->
-       Eio.Switch.run @@ fun sw ->
-       let owner =
-         owner_ok
-           (start_owner
-              ~sw
-              ~store:{ replace = (fun _ -> Ok ()); remove = (fun _ -> Ok ()) }
-              ~keeper_name:"health-observer-failure"
-              ~initial_meta:(Some (make_meta "health-observer-failure")))
-       in
-       let operation_id = operation_id "kmsg-health-observer-failure" in
-       let accepted =
-         owner_ok
-           (Owner.submit_operation
-              owner
-              ~operation_id
-              ~source:operation_source
-              ~input:(operation_input "observer must not alter result"))
-       in
-       check bool "observer failure preserves acceptance" false accepted.existing;
-       ignore (Option.get (owner_ok (Owner.claim_next_operation owner)));
-       let terminal =
-         owner_ok
-           (Owner.succeed_running_operation owner ~operation_id ~outcome_ref:"turn:ok")
-       in
-       match terminal.state with
-       | Chat_operation.Succeeded _ -> ()
-       | state ->
-         fail
-           ("observer failure altered terminal result: "
-            ^ Chat_operation.state_to_string state))
 ;;
 
 let test_gate_wait_releases_owner_without_repeated_children () =
@@ -2309,12 +1899,16 @@ let test_retry_read_failure_recovers_and_rearms_after_deadline () =
   let retry_wait ~now:_ ~observed:_ = Ok Owner.Keep_retry_wait in
   Owner.defer_direct_runtime_retry ~retry_wait owner ~operation_id
     ~execution_digest:operation.execution_digest ~continuation |> owner_ok |> ignore;
-  Owner.For_testing.observe_state_changes ~sw (fun () ->
-    if (Owner.operation_projection owner).store_unavailable && Option.is_none !failed_at then (
-      failed_at := Some (Eio.Time.now env#clock);
-      (* The cached retry deadline expires during the failed observation.
-         Recovery must still wait a positive interval instead of busy looping. *)
-      now := 100.));
+  (* The Owner announces its waiting inventory when the store fence is raised. *)
+  let subscriber = "retry-read-recovery" in
+  Sse.subscribe_external ~may_read:(fun _ -> true) ~id:subscriber
+    ~callback:(fun (_ : Sse.external_event) ->
+      if (Owner.operation_projection owner).store_unavailable && Option.is_none !failed_at then (
+        failed_at := Some (Eio.Time.now env#clock);
+        (* The cached retry deadline expires during the failed observation.
+           Recovery must still wait a positive interval instead of busy looping. *)
+        now := 100.)) ();
+  Eio.Switch.on_release sw (fun () -> Sse.unsubscribe_external subscriber);
   Eio.Switch.on_release sw Keeper_chat_operation_store.For_testing.clear_runtime_retry_read_fault;
   ready := true;
   Keeper_chat_operation_store.For_testing.fail_next_runtime_retry_read ();
@@ -2515,7 +2109,7 @@ let test_only_current_chat_child_can_claim use_retired =
     | Ok (Some _) -> Owner.Operation_succeeded {outcome_ref="current-chat-child"}
     | Ok None | Error _ ->
       Owner.Operation_failed {kind=Chat_operation.No_queued_operation;
-        detail="lost the selected row";outcome_ref=None}
+        detail="lost the selected row";issue = None; outcome_ref=None}
   in
   let name = if use_retired then "retired-chat-child" else "manual-chat-claim" in
   let owner =
@@ -2562,13 +2156,13 @@ let test_operation_executor_claims_latest_input_and_drains_fifo () =
       Owner.Operation_failed
         { kind = Chat_operation.Store_unavailable
         ; detail = Owner.error_to_string error
-        ; outcome_ref = None
+        ; issue = None; outcome_ref = None
         }
     | Ok None ->
       Owner.Operation_failed
         { kind = Chat_operation.No_queued_operation
         ; detail = "missing FIFO head"
-        ; outcome_ref = None
+        ; issue = None; outcome_ref = None
         }
     | Ok (Some (operation : Chat_operation.t)) ->
       seen_inputs := operation.input :: !seen_inputs;
@@ -2786,7 +2380,7 @@ let test_operation_executor_exception_is_terminal_and_next_runs () =
       Owner.Operation_failed
         { kind = Chat_operation.Store_unavailable
         ; detail = Owner.error_to_string error
-        ; outcome_ref = None
+        ; issue = None; outcome_ref = None
         }
     | Ok None -> failwith "missing FIFO head"
     | Ok (Some (operation : Chat_operation.t)) ->
@@ -2849,7 +2443,7 @@ let test_operator_interrupt_settles_as_typed_cancel () =
       Owner.Operation_failed
         { kind = Chat_operation.Store_unavailable
         ; detail = Owner.error_to_string error
-        ; outcome_ref = None
+        ; issue = None; outcome_ref = None
         }
     | Ok None -> failwith "missing FIFO head"
     | Ok (Some (_ : Chat_operation.t)) ->
@@ -3440,7 +3034,7 @@ let test_second_stop_during_teardown_still_signals () =
     Owner.Operation_failed
       { kind = Chat_operation.Turn_cancelled
       ; detail = Keeper_registry_types.operator_interrupt_detail
-      ; outcome_ref = None
+      ; issue = None; outcome_ref = None
       }
   in
   let owner = owner_ok (start_owner_with_executor ~sw
@@ -3516,7 +3110,7 @@ let run_observed_control_with_request_owned_stalled_http ~interactive =
     (* Mirror execute_keeper_stream_tool_streaming: an inner interruption can
        become a returned failure while the outer request waits for children. *)
     Owner.Operation_failed {kind=Chat_operation.Turn_cancelled;
-      detail=Keeper_registry_types.operator_interrupt_detail;outcome_ref=None})
+      detail=Keeper_registry_types.operator_interrupt_detail;issue = None; outcome_ref=None})
   in
   let owner = owner_ok (start_owner_with_executor ~sw:outer
     ~store:{replace=(fun _ -> Ok ());remove=(fun _ -> Ok ())}
@@ -3596,7 +3190,7 @@ let test_operator_interrupt_combined_shape_settles_as_typed_cancel () =
       Owner.Operation_failed
         { kind = Chat_operation.Store_unavailable
         ; detail = Owner.error_to_string error
-        ; outcome_ref = None
+        ; issue = None; outcome_ref = None
         }
     | Ok None -> failwith "missing FIFO head"
     | Ok (Some (_ : Chat_operation.t)) ->
@@ -3722,7 +3316,7 @@ let test_pause_rechecks_pending_claim_admission () =
       Owner.Operation_failed
         { kind = Chat_operation.No_queued_operation
         ; detail = "pause closed chat-operation admission"
-        ; outcome_ref = None
+        ; issue = None; outcome_ref = None
         }
     | Ok (Some (operation : Chat_operation.t)) ->
       Owner.Operation_failed
@@ -3730,13 +3324,13 @@ let test_pause_rechecks_pending_claim_admission () =
         ; detail =
             "paused owner incorrectly claimed "
             ^ Chat_operation.Operation_id.to_string operation.operation_id
-        ; outcome_ref = None
+        ; issue = None; outcome_ref = None
         }
     | Error error ->
       Owner.Operation_failed
         { kind = Chat_operation.Store_unavailable
         ; detail = Owner.error_to_string error
-        ; outcome_ref = None
+        ; issue = None; outcome_ref = None
         }
   in
   let owner =
@@ -4097,12 +3691,12 @@ let test_a_failed_claim_closes_the_inherited_call_and_the_next_operation_runs ()
         Owner.Operation_failed
           { kind = Chat_operation.Turn_exception
           ; detail = "the inherited call's journal could not be read"
-          ; outcome_ref = None })
+          ; issue = None; outcome_ref = None })
       else Owner.Operation_succeeded { outcome_ref = "next" }
     | Ok (Some _), None | Ok None, _ | Error _, _ ->
       Owner.Operation_failed
         { kind = Chat_operation.Store_unavailable; detail = "claim did not yield an operation"
-        ; outcome_ref = None }
+        ; issue = None; outcome_ref = None }
   in
   let owner =
     Owner.start ~base_path:(Filename.dirname path) ~sw
@@ -4481,7 +4075,7 @@ let test_registry_start_leaves_a_failure_row_for_a_restart_interrupted_request (
        let member_journal = Keeper_chat_event_log.open_journal ~base_dir:base_path
            ~keeper_name ~operation_id:member_operation_id () in
        (match Keeper_chat_event_log.append_result member_journal ~seq:0 ~ts:9.0
-           (Keeper_chat_events.Event_error { message = "previous segment failure" }) with
+           (Keeper_chat_events.event_error "previous segment failure") with
         | Ok () -> () | Error detail -> fail detail);
        let member_path = Keeper_chat_event_log.journal_path ~base_dir:base_path
            ~keeper_name ~operation_id:member_operation_id in
@@ -4505,7 +4099,7 @@ let test_registry_start_leaves_a_failure_row_for_a_restart_interrupted_request (
         | Ok entries ->
           (match List.rev entries with
            | { Keeper_chat_event_log.event =
-                 Keeper_chat_events.Event_error { message }
+                 Keeper_chat_events.Event_error { message; _ }
              ; _ } :: _ ->
              check string "the journal ends with the restart cause"
                "the server restarted before this request finished." message;
@@ -6435,21 +6029,7 @@ let test_agent_delegate_submits_owner_operation_without_waiting ?(with_artifact=
                ~config
                ~caller:"agent-operation-caller"
                (`Assoc [ "operations", `List [] ])));
-       let listed =
-         Keeper_tool_surface_ops.keeper_delegate_list_body
-           ~config
-           ~caller:"agent-operation-caller"
-           (`Assoc [ "target", target ])
-       in
-       check bool "agent list reads queued operations" true
-         (Tool_result.is_success listed);
-       check int "agent list has one operation" 1
-         Yojson.Safe.Util.(Tool_result.data listed |> to_list |> List.length);
-       check bool "agent list keeps the queued input" true
-         (match Tool_result.data listed with
-          | `List [ `Assoc fields ] -> List.mem_assoc "input" fields
-          | _ -> false);
-       (* A caller that has not submitted yet reads the same queue first, and a
+       (* A caller that has not submitted yet reads the queue first, and a
           name the inventory does not hold answers with a reason, not facts. *)
        let read_targets extra =
          let args = `Assoc
@@ -6602,14 +6182,6 @@ let test_agent_delegate_submits_owner_operation_without_waiting ?(with_artifact=
        check string "agent cancel is terminal" "Cancelled"
          Yojson.Safe.Util.(Tool_result.data cancelled |> member "state" |> to_string);
        check_cancel_refused "Cancelled";
-       let listed_after_cancel =
-         Keeper_tool_surface_ops.keeper_delegate_list_body
-           ~config
-           ~caller:"agent-operation-caller"
-           (`Assoc [ "target", target ])
-       in
-       check int "cancelled operation leaves queued list" 0
-         Yojson.Safe.Util.(Tool_result.data listed_after_cancel |> to_list |> List.length);
        (* A Keeper that delegates is answered on its own event queue and woken
           for it, so a still-pending answer says so in the result it reads.
           The caller above watches a screen and is not told it. *)
@@ -6996,6 +6568,8 @@ let test_connector_submit_uses_owner_operation_idempotency () =
        let delivery : Gate_keeper_backend.connector_delivery =
          { continuation_channel = continuation
          ; fork_candidate = None
+         ; mention_source = Gate_keeper_backend.Recorded_mentions
+             (Keeper_lane_mentions.mention_ids_of_content "hello @teammate")
          ; surface =
              Surface_ref.Discord
                { guild_id = Some "guild-1"
@@ -7010,7 +6584,7 @@ let test_connector_submit_uses_owner_operation_idempotency () =
          ; workspace_id = Some "guild-1"
          }
        in
-       let submit content =
+       let submit ?(delivery = delivery) ?(key = "discord-msg-message-1") content =
          Gate_keeper_backend.accept_connector
            ~delivery
            ~clock
@@ -7020,8 +6594,8 @@ let test_connector_submit_uses_owner_operation_idempotency () =
            ~channel_user_name:"User One"
            ~channel_workspace_id:"guild-1"
            ~keeper_name:meta.name
-           ~idempotency_key:"discord-msg-message-1"
-           ~metadata:[]
+           ~idempotency_key:key
+           ~metadata:[ "mentions_bound_keeper", "true" ]
            ~content
        in
        let accepted_request_id = function
@@ -7030,24 +6604,54 @@ let test_connector_submit_uses_owner_operation_idempotency () =
          | Keeper_error_result detail -> fail detail
          | Unavailable_result -> fail "owner unexpectedly unavailable"
        in
+       let display = "hello @teammate\n\n@caption" in
        check string
          "connector request id is operation id"
          "discord-msg-message-1"
-         (accepted_request_id (submit "hello"));
+         (accepted_request_id (submit display));
        check string
          "same connector retry deduplicates"
          "discord-msg-message-1"
-         (accepted_request_id (submit "hello"));
+         (accepted_request_id (submit display));
        (match submit "different" with
         | Gate_protocol.Keeper_error_result _ -> ()
         | Reply _ | Unavailable_result -> fail "different payload reused operation id");
-       let id = operation_id "discord-msg-message-1" in
-       match Owner_registry.exact_operation ~base_path ~keeper_name:meta.name id with
-       | Ok (Some operation) ->
-         check bool "connector operation remains queued" true
-           (match operation.state with Chat_operation.Queued -> true | _ -> false)
-       | Ok None -> fail "connector operation disappeared"
-       | Error error -> fail (Owner_registry.command_error_to_string error))
+       let module Payload = Keeper_chat_operation_payload in
+       let queued_source key =
+         match Owner_registry.exact_operation ~base_path ~keeper_name:meta.name (operation_id key) with
+         | Ok (Some operation) ->
+           check bool "connector operation remains queued" true
+             (match operation.state with Chat_operation.Queued -> true | _ -> false);
+           (match Payload.source_of_json operation.source with
+            | Error detail -> fail detail
+            | Ok source -> source)
+         | Ok None -> fail "connector operation disappeared"
+         | Error error -> fail (Owner_registry.command_error_to_string error)
+       in
+       let key = "discord-msg-message-1" in
+       let source = queued_source key in
+       let names = List.map Keeper_identity.Keeper_id.to_string in
+       let expected = [ "connector-owner"; "teammate" ] in
+       check (list string) "queue carries authored and structured mentions" expected
+         (names source.extra_mentions);
+       let module Identity = Keeper_chat_delivery_identity in
+       let request = Identity.Request_id.of_string key |> Result.get_ok in
+       (match Keeper_chat_store.append_user_message_once ~base_dir:base_path ~keeper_name:meta.name
+                ~delivery_key:(Identity.Operation request) ~surface:source.surface ~content:display
+                ~mention_policy:(Payload.mention_policy source.surface) ~extra_mentions:source.extra_mentions () with
+        | Error detail -> fail detail
+        | Ok _ -> ());
+       (match Keeper_chat_store.load ~base_dir:base_path ~keeper_name:meta.name with
+        | [stored] ->
+          check string "queued rich content stays intact" display stored.content;
+          check (list string) "reading the row adds no caption mention" expected (names stored.mentions)
+        | _ -> fail "expected one persisted Discord message");
+       let key = "discord-msg-message-2" in
+       let delivery = { delivery with mention_source = Gate_keeper_backend.Message_body; external_message_id = Some "message-2" } in
+       check string "plain connector delivery accepted" key
+         (accepted_request_id (submit ~delivery ~key "hello @colleague"));
+       check (list string) "plain content still contributes mentions when no enrichment was provided"
+         [ "colleague"; "connector-owner" ] (names (queued_source key).extra_mentions))
 ;;
 
 let test_gate_dispatch_accepts_external_speaker_as_durable_operation () =
@@ -8099,7 +7703,7 @@ let test_run_next_revokes_an_unspent_claim () =
         Eio.Promise.await after_interrupt;
         Eio.Promise.resolve record_attempt (claim ()));
       Owner.Operation_failed {kind=Chat_operation.Turn_cancelled;
-        detail="interrupted before claim";outcome_ref=None})
+        detail="interrupted before claim";issue = None; outcome_ref=None})
     else (
       let row : Chat_operation.t = Option.get (owner_ok (claim ())) in
       order := Chat_operation.Operation_id.to_string row.operation_id :: !order;
@@ -8126,6 +7730,57 @@ let test_run_next_revokes_an_unspent_claim () =
   check (list string) "live children receive the priority and the original"
     ["kmsg-promoted";"kmsg-previous"] (List.rev !order)
 ;;
+
+(* The first executor has returned, but its adapter is still releasing.
+   A second ordinary chat must wait for that switch to finish. *)
+let test_next_chat_waits_for_child_release () =
+  Eio_main.run @@ fun _env ->
+  Eio.Switch.run @@ fun sw ->
+  let releasing, mark_releasing = Eio.Promise.create () in
+  let finish, allow_finish = Eio.Promise.create () in
+  let settled, mark_settled = Eio.Promise.create () in
+  let released = ref false and second_started = ref None in
+  let first = "kmsg-release-first" and second = "kmsg-release-second" in
+  let execute ~sw:child_sw ~keeper_name:_ ~claim =
+    let after_release = !released in
+    let operation : Chat_operation.t = claim () |> owner_ok |> Option.get in
+    let id = Chat_operation.Operation_id.to_string operation.operation_id in
+    if String.equal id first then
+      Eio.Switch.on_release child_sw (fun () ->
+        Eio.Promise.resolve mark_releasing ();
+        Eio.Promise.await finish;
+        released := true)
+    else second_started := Some after_release;
+    Owner.Operation_succeeded { outcome_ref = id }
+  in
+  let on_execution_settled ~keeper_name:_ ~claimed_operation_id ~operations:_ ~execution =
+    if Option.equal Chat_operation.Operation_id.equal claimed_operation_id (Some (operation_id second))
+    then Eio.Promise.resolve mark_settled execution
+  in
+  let name = "chat-release" in
+  let owner =
+    start_owner_with_executor ~sw ~on_execution_settled
+      ~store:{ replace = (fun _ -> Ok ()); remove = (fun _ -> Ok ()) }
+      ~operation_executor:(Some execute) ~keeper_name:name
+      ~initial_meta:(Some (make_meta name)) () |> owner_ok
+  in
+  submit_message owner first;
+  Fun.protect ~finally:(fun () -> Eio.Promise.resolve allow_finish ()) (fun () ->
+    Eio.Promise.await releasing;
+    submit_message owner second;
+    let state id =
+      let row = Owner.exact_operation owner (operation_id id) |> owner_ok |> Option.get in
+      row.Chat_operation.state
+    in
+    match state first, state second with
+    | Chat_operation.Running _, Chat_operation.Queued -> ()
+    | _ -> fail "the second chat must remain queued while the first adapter releases");
+  (match Eio.Promise.await settled with
+   | Owner.Operation_succeeded { outcome_ref } -> check string "the next chat runs" second outcome_ref
+   | _ -> fail "the next chat did not finish successfully");
+  check (option bool) "child release precedes entry to the next executor" (Some true) !second_started
+;;
+
 
 let test_teardown_cannot_claim_work () =
   Eio_main.run @@ fun env -> Eio.Switch.run @@ fun sw ->
@@ -8501,7 +8156,7 @@ let test_owner_preparation_wait_and_explicit_retry ?(generic_failure=false)
          | Error _ -> () | Ok _ -> fail "generic Config error gained preparation retry authority");
         if generic_failure then
           Owner.Operation_failed {kind=Chat_operation.Turn_exception;
-            detail=Agent_core.Error.to_string generic_config;outcome_ref=None}
+            detail=Agent_core.Error.to_string generic_config;issue = None; outcome_ref=None}
         else (
         Option.iter Keeper_chat_operation_store.For_testing.fail_next_commit fault;
         let retained = Owner.wait_direct_preparation owner ~operation_id:id
@@ -8521,6 +8176,7 @@ let test_owner_preparation_wait_and_explicit_retry ?(generic_failure=false)
         (* This is the real stream projection that used to turn the rolled-back
            preparation wait into Owner.Operation_failed and erase original input. *)
         Server_routes_http_keeper_stream.For_testing.operation_execution_of_outcome
+          ~failure_issue:None
           ~operation_state ~pending_continuation
           ~outcome:(Some (Server_routes_http_keeper_stream.Failed
             {kind=Turn_failed;detail="typed preparation could not commit its wait"}))
@@ -9183,6 +8839,10 @@ let () =
             `Quick
             test_stopping_cancels_and_joins_active_child
         ; test_case
+            "stopping keeps a result the runner returned"
+            `Quick
+            test_stopping_keeps_a_result_the_runner_returned
+        ; test_case
             "stopping cancels and joins autonomous child"
             `Quick
             test_stopping_cancels_and_joins_autonomous_child
@@ -9232,6 +8892,8 @@ let () =
             test_run_next_gives_chat_the_next_turn
         ; test_case "run-next revokes a protected claim before signaling" `Quick
             test_run_next_revokes_an_unspent_claim
+        ; test_case "a second chat waits for the first child switch to release" `Quick
+            test_next_chat_waits_for_child_release
         ; test_case "switch teardown cannot claim an operation" `Quick
             test_teardown_cannot_claim_work
         ; test_case
@@ -9251,30 +8913,6 @@ let () =
             `Quick
             test_operation_lifecycle_is_durable_and_projected
         ; test_case
-            "health observer tracks Owner projection mutations"
-            `Quick
-            test_health_state_change_observer_tracks_owner_projections
-        ; test_case
-            "health observer tracks committed metadata"
-            `Quick
-            test_health_observer_tracks_committed_metadata
-        ; test_case
-            "health observer wakes for uncertain metadata write"
-            `Quick
-            test_health_observer_wakes_for_uncertain_metadata_write
-        ; test_case
-            "health observer tracks pause classification"
-            `Quick
-            test_health_observer_tracks_pause_classification
-        ; test_case
-            "health observer wakes for uncertain metadata removal"
-            `Quick
-            test_health_observer_wakes_for_uncertain_metadata_removal
-        ; test_case
-            "health observer wakes after persistence exceptions"
-            `Quick
-            test_health_observer_wakes_after_persistence_exception
-        ; test_case
             "metadata writes announce the Keeper row"
             `Quick
             test_metadata_writes_announce_the_keeper_row
@@ -9290,18 +8928,6 @@ let () =
             "creating or removing the meta announces the roster"
             `Quick
             test_creating_or_removing_the_meta_announces_the_roster
-        ; test_case
-            "health observer isolates callback cancellation"
-            `Quick
-            test_health_observer_callback_cancellation_is_isolated
-        ; test_case
-            "health observer propagates Owner scope cancellation"
-            `Quick
-            test_health_observer_propagates_owner_scope_cancellation
-        ; test_case
-            "health observer failure is isolated"
-            `Quick
-            test_health_state_change_observer_failure_is_isolated
         ; test_case "a retired chat child cannot claim a later slot" `Quick
             (fun () -> test_only_current_chat_child_can_claim true)
         ; test_case "a manual claim cannot bypass a selected chat child" `Quick

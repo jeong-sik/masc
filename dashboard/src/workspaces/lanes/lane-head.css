@@ -343,6 +343,7 @@
 }
 
 .lh-ai-note {
+  overflow-wrap: anywhere;
   padding: 4px 8px;
   border-radius: 5px;
   background: color-mix(in srgb, #d99316 11%, var(--lh-pop-subtle));

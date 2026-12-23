@@ -46,8 +46,9 @@ val sign_in_browser : owner -> (Runtime_setup_login_client.browser, string) resu
 
 val start : owner:owner -> base_path:string -> body:string ->
   Httpun.Request.t -> Http_reqd.t -> unit
-(** Starts the account login stream. The body is [integration_id] and an
-    optional [terminal_size]. [auth_hints=1] in the start request opts into
+(** Starts the account login stream. The body is [integration_id], or for the
+    operator the [service] a new account is of ({!subject}), and an optional
+    [terminal_size]. [auth_hints=1] in the start request opts into
     [auth_url] and [device_code] events. The default stream retains the
     original set of events for existing clients. *)
 
@@ -58,26 +59,27 @@ val status : owner:owner -> base_path:string ->
   Httpun.Request.t -> Http_reqd.t -> unit
 
 (** Calls a person's own account once (plan D1-6a): the body is
-    [{"provider_account_id":...,"model":...}]. The account must be one the
+    {!Runtime_verification_account.request_json}. The account must be one the
     person owns in the authorization log; another person's is answered as one
     that does not exist (404), before the call of the account is taken, so
     whether a call of another person's account runs is not told. The runtime
-    is the workspace provider of the integration of the account
-    ({!person_runtime}), with the person's account home and that provider's
-    binding of [model] ({!Runtime_account_runtime}), and the call is
-    {!Runtime_verification.verify_as_command}, the readiness check of the
-    [runtime-verify] command: a model answer and a tool round trip, within 120
-    seconds.
+    asks the account for the model, the effort and the switch of the body
+    ({!person_runtime}). What the account cannot be asked for is a 400, and the
+    call is not made. The call is {!Runtime_verification.verify_as_command},
+    the readiness check of the [runtime-verify] command: a model answer and a
+    tool round trip, within 120 seconds.
 
     The answer is [{"verification": ..., "runtime": ...}].
     [verification] is {!Runtime_verification.to_member_json}: the detail of a
     failure goes to the server log, since it can name a path of the server.
-    When the call passes, the binding is a Runtime of the person: the first
+    When the call passes, what was asked is a Runtime of the person: the first
     pass writes its record with a Self grant to the authorization log
     ({!Authz_runtime.make}); the grant allows [read_state], [invoke_model]
     and [use_tool]. [runtime] is
     [{"runtime_id":...,"record":"made"}], or ["existing"] on a later pass.
     When it fails, [runtime] is [null]. Nothing is written to runtime.toml.
+    A Runtime with the same id that asks for something else is a 409, before
+    the call.
 
     One call of an account runs at a time ({!Runtime_account_call.one_call_of}): a request while a
     verification or a Keeper turn of the account runs is answered 409. A key
@@ -90,6 +92,14 @@ val status : owner:owner -> base_path:string ->
     [provider_auth_refused]. *)
 val verify : person:person -> base_path:string -> body:string ->
   Httpun.Request.t -> Http_reqd.t -> unit
+
+(** Which runtime of the account. *)
+type chosen =
+  | Asked_for of Authz_runtime_event.asked
+      (** One that a check is about to call for the first time, or again. *)
+  | Recorded of Authz_types.Runtime_id.t
+      (** The Runtime a record of the authorization log names (plan D2-8). It
+          asks for what the record says and keeps the id it was made with. *)
 
 (** The runtime of a person's own account. *)
 type prepared =
@@ -120,10 +130,9 @@ val person_image_identity :
     the binding cannot draw private memories. Checks the account template
     without opening a provider credential. *)
 
-(** The runtime of [binding] on the home of the account of the call, an
-    account of the person: a provider of the workspace with the home of the
-    account ({!Runtime_account_runtime}). {!verify} chooses a model, and a
-    turn of a Keeper the Runtime its owner gave it (plan D2-8).
+(** The chosen runtime on the home of the account of the call, an account of the
+    person: it runs as a provider of the workspace does, with the home of the
+    account ({!Runtime_account_runtime}).
 
     It takes the call of the account ({!Runtime_account_call.one_call_of}), so the records of the
     account and its key file are read inside that call. The files of an
@@ -142,7 +151,7 @@ val person_runtime
   :  Runtime_account_call.t
   -> person
   -> base_path:string
-  -> binding:Runtime_account_runtime.binding
+  -> chosen
   -> (prepared, runtime_error) result
 
 (** The runtime root of [person] under [base_path], made when it is not
@@ -172,18 +181,27 @@ val key_account_home_kind_at
   -> integration_id:Authz_types.Integration_id.t
   -> Runtime_key_account_files.home_kind
 
+(** Whom a login signs in. *)
+type subject =
+  | Row of { integration_id : string; expected_scope_id : string option }
+    (** The account a row of the setup inventory stands for. *)
+  | New_account of Runtime_service.t
+    (** An account of a model service that no provider declares yet, whatever
+        the names the declared ones have. Its receipt has the name of the
+        service as [integration_id]. *)
+
 module For_testing : sig
   val account_of
     :  owner
     -> Runtime_schema.config
-    -> integration_id:string
+    -> subject
     -> Runtime_setup_login_client.client
     -> (Runtime_setup_login_client.account, string) result
 
   val note_signed_in
     :  owner
     -> Runtime_schema.config
-    -> integration_id:string
+    -> subject
     -> asked_at:float
     -> Runtime_setup_login_client.observation
     -> unit

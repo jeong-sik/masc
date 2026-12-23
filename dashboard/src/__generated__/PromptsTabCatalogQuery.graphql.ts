@@ -1,11 +1,14 @@
 /**
- * @generated SignedSource<<7b0eb75b1ea42951745ec406130094f8>>
+ * @generated SignedSource<<37ca7840b6d6e08d67a0b153cdc9ae7b>>
+ * @relayHash ffddbd838087d416f4f8051ab92143a8
  * @lightSyntaxTransform
  */
 
 /* tslint:disable */
 /* eslint-disable */
 // @ts-nocheck
+
+// @relayRequestID a45513492d7e76723671b7f60f9fb853c40b721f2459fa4ff0317e92bfe60fbe
 
 import { ConcreteRequest } from 'relay-runtime';
 export type PromptAuthoringIssueCode = "INVALID_OPERATOR_SURFACE" | "%future added value";
@@ -264,7 +267,7 @@ return {
   },
   "params": {
     "cacheID": "ffddbd838087d416f4f8051ab92143a8",
-    "id": null,
+    "id": "a45513492d7e76723671b7f60f9fb853c40b721f2459fa4ff0317e92bfe60fbe",
     "metadata": {},
     "name": "PromptsTabCatalogQuery",
     "operationKind": "query",

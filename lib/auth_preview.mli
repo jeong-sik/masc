@@ -214,18 +214,14 @@ val keeper_conversation_reader
       that a turn would be let onto ({!Authz_provider_account.availability}),
       so none of an account with a removal or a replacement on it, as
       [{"runtime_id":...,"provider_account_id":...,"model":...}]: the model
-      of the binding of the account's template that makes the Runtime id
-      ({!Runtime_account_runtime.binding_of}), the binding a turn of the
-      Runtime finds. The model is the key of its [models.<id>] table, as
-      the integrations list names it; a turn sends the model's [api-name],
-      which may be another name. [config] is the runtime.toml of the
-      workspace, [None] when it could not be read.
+      its record says it asks for, by the name the service calls it. [config]
+      is the runtime.toml of the workspace, [None] when it could not be read.
 
     A model that is not read is [null], and ["unread"] says why:
     [configuration_unavailable],
     [template_not_declared] (runtime.toml no longer declares the account's
-    integration) or [runtime_not_bound] (no binding of it makes the Runtime
-    id). *)
+    integration) or [not_materialized] (the account can no longer be asked for
+    what the record says, {!Runtime_person_template.question}). *)
 val provider_accounts
   :  base_path:string
   -> config:Runtime_schema.config option

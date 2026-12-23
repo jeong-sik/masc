@@ -11,6 +11,21 @@ type package_status =
 | Package_failed_before_effect
 | Package_outcome_unknown
 
+type transfer =
+| Not_attempted
+| Started
+| Completed
+
+(** val worker_status : transfer -> bool -> package_status **)
+
+let worker_status io has_result =
+  match io with
+  | Not_attempted ->
+    if has_result then Package_confirmed else Package_failed_before_effect
+  | Started -> Package_outcome_unknown
+  | Completed ->
+    if has_result then Package_confirmed else Package_outcome_unknown
+
 type event =
 | Dispatch_recorded
 | Dispatch_record_failed

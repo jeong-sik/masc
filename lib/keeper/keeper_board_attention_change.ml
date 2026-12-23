@@ -17,10 +17,12 @@ let notify change = List.iter (fun listener ->
   | _ -> ignore (Atomic.fetch_and_add listener_failures 1)) (Atomic.get listeners)
 
 let with_attempt ~base_path ~keeper_name ~source f =
-  let canonical_masc_root = Fs_compat.realpath_lenient (Common.masc_dir_from_base_path ~base_path) in
-  let change = {canonical_masc_root; keeper_name; source} in
-  let attempted = Atomic.make false in
-  (* fun-protect-finally-ok: ownership was resolved before the operation;
-     notify only visits synchronous, non-I/O metadata callbacks. *)
-  Fun.protect ~finally:(fun () -> if Atomic.get attempted then notify change)
-    (fun () -> f (fun () -> Atomic.set attempted true))
+  let attempted = Atomic.make None in
+  let mark_attempt () =
+    let canonical_masc_root =
+      Fs_compat.realpath_lenient (Common.masc_dir_from_base_path ~base_path) in
+    Atomic.set attempted (Some {canonical_masc_root; keeper_name; source}) in
+  (* fun-protect-finally-ok: ownership was resolved when the attempt was
+     marked; notify only visits synchronous, non-I/O metadata callbacks. *)
+  Fun.protect ~finally:(fun () -> Option.iter notify (Atomic.get attempted))
+    (fun () -> f mark_attempt)

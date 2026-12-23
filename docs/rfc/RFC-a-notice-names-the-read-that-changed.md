@@ -429,7 +429,7 @@ TUI: `dashboard_observation` 프레임의 모르는 topic 을 다른 디코드 �
 | `Keeper Event_queue`, `Waiting_inventory (Event_queue \| Chat_operation)` | 같음 | `keeper_queue`(K) | 서버의 REST composite 캐시(§3.5). 대시보드는 예약 쪽·이력(`schedules`)이 따른다. 예약 쪽은 Workspace 읽기라 그 Keeper 를 읽을 수 없는 사람은 이 알림을 받지 않는다. 예약된 깨움이 큐에서 움직이면 서버가 Workspace `scheduled_automation` 도 낸다(`server_keeper_event_queue_broadcast.ml:29-41`). 그 알림이 예약 증거를 바꾸는 큐 변경을 모두 덮는지 확인한 뒤 이 줄을 뺀다(L7) |
 | `Keeper Waiting_inventory (Approval_count \| Approval_detail)` | 같음 | `gate_queue`(W) | ④ `DashboardGateQueueQuery` |
 | `Gate Approvals` (`approval:*`) | `gate`, `gate_tool_events` | `gate_queue`, `gate_tool_events` | ④ |
-| `Keeper_approval_audit` | `keeper_composite`(K), `gate`·`gate_tool_events`·`telemetry`(W) | `gate` 자리만 `gate_queue` | ④ |
+| `Keeper_approval_audit` | `keeper_composite`(K), `gate`·`gate_tool_events`·`telemetry`(W) | `gate` 자리만 `gate_queue`. `Gate_allowed` 는 `gate_queue` 를 내지 않는다 | ④ |
 | 외부 활동 Gate 라벨(직접 커밋, `external_activity_capture.ml:29`) | `gate` | `gate_queue` | ④ |
 | `Gate Rules` | `gate`, `gate_tool_events` | `gate_policy`, `gate_tool_events` | Gate 화면(`dashboard-gate-read.ts:170`) |
 | `Gate Mode`, `Gate External_mode` | `gate`, `gate_tool_events` | `gate_policy`, `gate_queue`, `gate_tool_events` | Gate 화면, ④ |
@@ -442,6 +442,7 @@ TUI: `dashboard_observation` 프레임의 모르는 topic 을 다른 디코드 �
 - `keeper_composite` 는 이 층에서 그대로 둔다. L3 이 정한다.
 - 규칙과 두 모드를 `gate_policy` 하나로 묶을지는 §9-5 다. 표는 묶는 쪽으로 적었다.
 - `keeper_queue` 는 만든다. composite 는 대기열 깊이를 담고, REST composite 캐시는 알림 이름으로 비운다(§3.5). 이름이 없으면 그 캐시가 대기열 변경 뒤 TTL 동안 낡는다.
+- `Gate_allowed` 는 기다림 없이 허용한 호출의 기록이다. 대기열에 들어가지 않고, 결정 이력은 `Resolved` 만 싣는다. 도구 호출마다 쓰이므로 `gate_queue` 를 내면 호출마다 대기열을 다시 읽는다.
 - `gate_queue` 는 Workspace 다. 대기열은 Keeper 를 가리지 않고 한 목록으로 읽는다(`dashboard-gate-read.ts:141-167`).
 - Keeper scope 이름은 그 Keeper 를 볼 수 없는 사람에게 가지 않는다(§2.1 의 3). 지금 `gate`(W)는 Workspace 사건이라 Keeper 가시성 검사를 받지 않는다(`workspace_dataset_event.ml:293-298`).
 - 같은 커밋이 `approval:*` 와 대기열 승인 종류를 함께 내면 둘 다 `gate_queue`(W) 가 된다. key 가 같아서 둘이 함께 대기 중이면 하나로 합쳐진다(`server_workspace_invalidation.ml:1-25`).
@@ -471,6 +472,7 @@ TUI:
   | Runtime → Tools 커넥터 캐시(`dashboard/src/workspaces/runtime/tools-tab.ts:1086`, 구독 `:1146-1159`) | `connectors`, `gate`, `gate_connector_changed` | 커넥터 변경 전부. 지금 살아 있는 길은 `Connector → gate` 하나다(`server_dashboard_observation_broadcast.ml:36`) | `gate_connector` |
   | Inbox 의 Channel Gate 대기열(`dashboard/src/workspaces/work/inbox-tab.ts:590`) | `gate`, `approval:*` | 승인 감사와 외부 활동 Gate 라벨. 둘은 `gate` 로만 온다 | `gate_queue` |
   | 커넥터 결정 패널의 Gate(`dashboard/src/workspaces/keepers/connector-decision-read.ts:23`) | `gate`, `approval:*` | 위와 같다 | `gate_queue` |
+  | 커넥터 결정 패널의 도구 승인과 결정 이력(`dashboard/src/workspaces/keepers/connector-decision-read.ts`) | `tool_approval`, 날 사건 둘 | 없다. `tool_approval` 은 `keeper_waiting_inventory_changed` 의 별칭이기도 해서 Keeper 대기열이 바뀔 때마다 헛되이 읽었다 | `tool_approval_waits` |
   | Inbox 의 도구 승인(`inbox-tab.ts:572`) | `approval`, `tool_approval`, 날 사건 둘 | 없다. `approval` 은 `gate` 별칭(`observer.ts:137`)에서도 나오지만 필요한 알림은 날 사건 별칭으로 온다 | `tool_approval_waits` |
 
   - 목록은 `a7c0ffdd42b` 에서 센 것이다. PR 은 `gate` 와 그 별칭 출력 `approval` 을 듣는 곳을 다시 센다.
@@ -725,6 +727,10 @@ TUI:
 - 바꿀 수 있는 입력: `Phase`, `Row`, `Composite`, `Turn`(그 Keeper), `Every_keeper_row`(모두), `Event_queue`·`Waiting_inventory Event_queue`(그 Keeper)다. turn 의 시작과 끝은 `Composite` 만 낸다(`keeper_registry_setup.ml` `mark_turn_started`, `keeper_registry.ml` `mark_turn_finished`). 램프는 phase, turn 관찰·전환, 사건 대기열을 읽기 때문이다(`lib/patchbay_runtime.ml:97-137`, 대기열 `:77-88`).
 - 그 Keeper 가 그룹 구성원이면 `keeper_status` 를 다시 계산한다. 구성원 목록은 라우팅이 쓰는 것을 그대로 읽는다(`patchbay_runtime.ml:387-388`).
 - 마지막으로 알린 램프와 다르면 dataset `patchbay` 를 알린다. 라우팅이 쓰는 길과 같다(`patchbay_runtime.ml:431`).
+- 케이블의 불도 같이 견준다. ① 은 케이블이 넣은 줄을 가져간 turn 이 도는 동안 그 케이블을 켠다(`PatchbayCableWaiting.turns`).
+  - 불은 Keeper 가 turn 에 들어간 때와 나온 때 바뀐다. 케이블 끝의 Keeper 가 그룹 구성원이 아니면 이때 바뀌는 램프가 없다. 케이블 줄 감시(서버 2)는 줄이 빠질 때만 알린다. 그래서 램프만 견주면 turn 의 시작을 놓친다.
+  - 견주는 값은 도는 turn 이 가져간 줄의 event id 와 turn 이 시작한 시각이다(`Patchbay_runtime.cable_turns`). registry 가 이미 들고 있는 turn 관찰의 `wake` 에서 읽는다. 새로 저장하는 값은 없다.
+  - 도는 중에 끼어든 사건은 `wake` 에 없다. 그 사건을 넣은 케이블은 켜지지 않는다.
 
 서버 2 — 케이블 줄 감시:
 

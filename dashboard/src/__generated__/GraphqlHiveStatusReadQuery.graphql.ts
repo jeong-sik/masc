@@ -1,11 +1,14 @@
 /**
- * @generated SignedSource<<af2c16c68f4c80fafd0cfe00245e0ecb>>
+ * @generated SignedSource<<0c48b9e57b01eb6b19665508a6d06077>>
+ * @relayHash 6ebad97538620a4b4e2210112ee1598d
  * @lightSyntaxTransform
  */
 
 /* tslint:disable */
 /* eslint-disable */
 // @ts-nocheck
+
+// @relayRequestID fdff2b70d340e33795e3e42791bc4a3d91f64270acf7fa22c8094c4198e879e9
 
 import { ConcreteRequest } from 'relay-runtime';
 export type GraphqlHivePublishOffReason = "NOT_STARTED" | "NO_STAMPED_COMMIT" | "SETTINGS" | "%future added value";
@@ -18,6 +21,44 @@ export type GraphqlHiveUsageOffReason = "NOT_STARTED" | "SETTINGS" | "%future ad
 export type GraphqlHiveStatusReadQuery$variables = Record<PropertyKey, never>;
 export type GraphqlHiveStatusReadQuery$data = {
   readonly graphqlHiveStatus: {
+    readonly deployment: {
+      readonly __typename: "GraphqlHiveDeploymentDeployed";
+      readonly appVersion: string;
+      readonly at: number;
+      readonly documents: number;
+      readonly pairWriteError: string | null | undefined;
+    } | {
+      readonly __typename: "GraphqlHiveDeploymentNoDocuments";
+      readonly detail: string;
+    } | {
+      readonly __typename: "GraphqlHiveDeploymentRetired";
+      readonly appVersion: string;
+      readonly at: number;
+    } | {
+      readonly __typename: "GraphqlHiveDeploymentRetrying";
+      readonly at: number;
+      readonly detail: string;
+      readonly httpStatus: number | null | undefined;
+      readonly nextInSeconds: number;
+      readonly retryReason: GraphqlHiveRetryReason;
+    } | {
+      readonly __typename: "GraphqlHiveDeploymentSkipped";
+      readonly appVersion: string;
+    } | {
+      readonly __typename: "GraphqlHiveDeploymentStopped";
+      readonly at: number;
+      readonly detail: string;
+      readonly httpStatus: number | null | undefined;
+      readonly stopReason: GraphqlHiveStopReason;
+    } | {
+      readonly __typename: "GraphqlHiveDeploymentWaiting";
+      readonly at: number;
+      readonly detail: string;
+    } | {
+      // This will never be '%other', but we need some
+      // value in case none of the concrete values match.
+      readonly __typename: "%other";
+    } | null | undefined;
     readonly publish: {
       readonly __typename: "GraphqlHivePublishEnded";
       readonly at: number;
@@ -139,10 +180,58 @@ v5 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
+  "name": "pairWriteError",
+  "storageKey": null
+},
+v6 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
   "name": "httpStatus",
   "storageKey": null
 },
-v6 = [
+v7 = [
+  (v2/*:: as any*/),
+  {
+    "alias": null,
+    "args": null,
+    "kind": "ScalarField",
+    "name": "retryReason",
+    "storageKey": null
+  },
+  (v6/*:: as any*/),
+  {
+    "alias": null,
+    "args": null,
+    "kind": "ScalarField",
+    "name": "nextInSeconds",
+    "storageKey": null
+  },
+  (v3/*:: as any*/)
+],
+v8 = [
+  (v2/*:: as any*/),
+  {
+    "alias": null,
+    "args": null,
+    "kind": "ScalarField",
+    "name": "stopReason",
+    "storageKey": null
+  },
+  (v6/*:: as any*/),
+  (v3/*:: as any*/)
+],
+v9 = [
+  (v3/*:: as any*/)
+],
+v10 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
+  "name": "appVersion",
+  "storageKey": null
+},
+v11 = [
   {
     "alias": null,
     "args": null,
@@ -232,55 +321,20 @@ v6 = [
                 "name": "link",
                 "storageKey": null
               },
-              {
-                "alias": null,
-                "args": null,
-                "kind": "ScalarField",
-                "name": "pairWriteError",
-                "storageKey": null
-              }
+              (v5/*:: as any*/)
             ],
             "type": "GraphqlHivePublishPublished",
             "abstractKey": null
           },
           {
             "kind": "InlineFragment",
-            "selections": [
-              (v2/*:: as any*/),
-              {
-                "alias": null,
-                "args": null,
-                "kind": "ScalarField",
-                "name": "retryReason",
-                "storageKey": null
-              },
-              (v5/*:: as any*/),
-              {
-                "alias": null,
-                "args": null,
-                "kind": "ScalarField",
-                "name": "nextInSeconds",
-                "storageKey": null
-              },
-              (v3/*:: as any*/)
-            ],
+            "selections": (v7/*:: as any*/),
             "type": "GraphqlHivePublishRetrying",
             "abstractKey": null
           },
           {
             "kind": "InlineFragment",
-            "selections": [
-              (v2/*:: as any*/),
-              {
-                "alias": null,
-                "args": null,
-                "kind": "ScalarField",
-                "name": "stopReason",
-                "storageKey": null
-              },
-              (v5/*:: as any*/),
-              (v3/*:: as any*/)
-            ],
+            "selections": (v8/*:: as any*/),
             "type": "GraphqlHivePublishStopped",
             "abstractKey": null
           },
@@ -288,6 +342,76 @@ v6 = [
             "kind": "InlineFragment",
             "selections": (v4/*:: as any*/),
             "type": "GraphqlHivePublishEnded",
+            "abstractKey": null
+          }
+        ],
+        "storageKey": null
+      },
+      {
+        "alias": null,
+        "args": null,
+        "concreteType": null,
+        "kind": "LinkedField",
+        "name": "deployment",
+        "plural": false,
+        "selections": [
+          (v0/*:: as any*/),
+          {
+            "kind": "InlineFragment",
+            "selections": (v9/*:: as any*/),
+            "type": "GraphqlHiveDeploymentNoDocuments",
+            "abstractKey": null
+          },
+          {
+            "kind": "InlineFragment",
+            "selections": (v4/*:: as any*/),
+            "type": "GraphqlHiveDeploymentWaiting",
+            "abstractKey": null
+          },
+          {
+            "kind": "InlineFragment",
+            "selections": [
+              (v10/*:: as any*/)
+            ],
+            "type": "GraphqlHiveDeploymentSkipped",
+            "abstractKey": null
+          },
+          {
+            "kind": "InlineFragment",
+            "selections": [
+              (v2/*:: as any*/),
+              (v10/*:: as any*/),
+              {
+                "alias": null,
+                "args": null,
+                "kind": "ScalarField",
+                "name": "documents",
+                "storageKey": null
+              },
+              (v5/*:: as any*/)
+            ],
+            "type": "GraphqlHiveDeploymentDeployed",
+            "abstractKey": null
+          },
+          {
+            "kind": "InlineFragment",
+            "selections": [
+              (v2/*:: as any*/),
+              (v10/*:: as any*/)
+            ],
+            "type": "GraphqlHiveDeploymentRetired",
+            "abstractKey": null
+          },
+          {
+            "kind": "InlineFragment",
+            "selections": (v7/*:: as any*/),
+            "type": "GraphqlHiveDeploymentRetrying",
+            "abstractKey": null
+          },
+          {
+            "kind": "InlineFragment",
+            "selections": (v8/*:: as any*/),
+            "type": "GraphqlHiveDeploymentStopped",
             "abstractKey": null
           }
         ],
@@ -310,9 +434,7 @@ v6 = [
           },
           {
             "kind": "InlineFragment",
-            "selections": [
-              (v3/*:: as any*/)
-            ],
+            "selections": (v9/*:: as any*/),
             "type": "GraphqlHiveUsageTokenUnread",
             "abstractKey": null
           },
@@ -405,7 +527,7 @@ v6 = [
                     "name": "failureReason",
                     "storageKey": null
                   },
-                  (v5/*:: as any*/),
+                  (v6/*:: as any*/),
                   (v3/*:: as any*/)
                 ],
                 "storageKey": null
@@ -433,7 +555,7 @@ return {
     "kind": "Fragment",
     "metadata": null,
     "name": "GraphqlHiveStatusReadQuery",
-    "selections": (v6/*:: as any*/),
+    "selections": (v11/*:: as any*/),
     "type": "Query",
     "abstractKey": null
   },
@@ -442,19 +564,19 @@ return {
     "argumentDefinitions": [],
     "kind": "Operation",
     "name": "GraphqlHiveStatusReadQuery",
-    "selections": (v6/*:: as any*/)
+    "selections": (v11/*:: as any*/)
   },
   "params": {
-    "cacheID": "84aea636678acddaa95b9fef1353b2a0",
-    "id": null,
+    "cacheID": "6ebad97538620a4b4e2210112ee1598d",
+    "id": "fdff2b70d340e33795e3e42791bc4a3d91f64270acf7fa22c8094c4198e879e9",
     "metadata": {},
     "name": "GraphqlHiveStatusReadQuery",
     "operationKind": "query",
-    "text": "query GraphqlHiveStatusReadQuery {\n  graphqlHiveStatus {\n    settings\n    target\n    settingsProblems\n    publish {\n      __typename\n      ... on GraphqlHivePublishOff {\n        offReason\n      }\n      ... on GraphqlHivePublishWaiting {\n        at\n        detail\n      }\n      ... on GraphqlHivePublishSkipped {\n        sdlSha256\n      }\n      ... on GraphqlHivePublishPublished {\n        at\n        initial\n        valid\n        link\n        pairWriteError\n      }\n      ... on GraphqlHivePublishRetrying {\n        at\n        retryReason\n        httpStatus\n        nextInSeconds\n        detail\n      }\n      ... on GraphqlHivePublishStopped {\n        at\n        stopReason\n        httpStatus\n        detail\n      }\n      ... on GraphqlHivePublishEnded {\n        at\n        detail\n      }\n    }\n    usage {\n      __typename\n      ... on GraphqlHiveUsageOff {\n        offReason\n      }\n      ... on GraphqlHiveUsageTokenUnread {\n        detail\n      }\n      ... on GraphqlHiveUsageRunning {\n        startedAt\n        mode\n        waitingReason\n        sent\n        bufferFull\n        hiveRejected\n        resultUnknown\n        buffered\n        oldestUnsentAt\n        lastSuccessAt\n        lastFailure {\n          at\n          failureReason\n          httpStatus\n          detail\n        }\n      }\n      ... on GraphqlHiveUsageEnded {\n        at\n        detail\n      }\n    }\n  }\n}\n"
+    "text": "query GraphqlHiveStatusReadQuery {\n  graphqlHiveStatus {\n    settings\n    target\n    settingsProblems\n    publish {\n      __typename\n      ... on GraphqlHivePublishOff {\n        offReason\n      }\n      ... on GraphqlHivePublishWaiting {\n        at\n        detail\n      }\n      ... on GraphqlHivePublishSkipped {\n        sdlSha256\n      }\n      ... on GraphqlHivePublishPublished {\n        at\n        initial\n        valid\n        link\n        pairWriteError\n      }\n      ... on GraphqlHivePublishRetrying {\n        at\n        retryReason\n        httpStatus\n        nextInSeconds\n        detail\n      }\n      ... on GraphqlHivePublishStopped {\n        at\n        stopReason\n        httpStatus\n        detail\n      }\n      ... on GraphqlHivePublishEnded {\n        at\n        detail\n      }\n    }\n    deployment {\n      __typename\n      ... on GraphqlHiveDeploymentNoDocuments {\n        detail\n      }\n      ... on GraphqlHiveDeploymentWaiting {\n        at\n        detail\n      }\n      ... on GraphqlHiveDeploymentSkipped {\n        appVersion\n      }\n      ... on GraphqlHiveDeploymentDeployed {\n        at\n        appVersion\n        documents\n        pairWriteError\n      }\n      ... on GraphqlHiveDeploymentRetired {\n        at\n        appVersion\n      }\n      ... on GraphqlHiveDeploymentRetrying {\n        at\n        retryReason\n        httpStatus\n        nextInSeconds\n        detail\n      }\n      ... on GraphqlHiveDeploymentStopped {\n        at\n        stopReason\n        httpStatus\n        detail\n      }\n    }\n    usage {\n      __typename\n      ... on GraphqlHiveUsageOff {\n        offReason\n      }\n      ... on GraphqlHiveUsageTokenUnread {\n        detail\n      }\n      ... on GraphqlHiveUsageRunning {\n        startedAt\n        mode\n        waitingReason\n        sent\n        bufferFull\n        hiveRejected\n        resultUnknown\n        buffered\n        oldestUnsentAt\n        lastSuccessAt\n        lastFailure {\n          at\n          failureReason\n          httpStatus\n          detail\n        }\n      }\n      ... on GraphqlHiveUsageEnded {\n        at\n        detail\n      }\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "1bd8df312539c1e1b025b018bdec2f00";
+(node as any).hash = "01170a48e94c5f21e6ff7277552cf203";
 
 export default node;

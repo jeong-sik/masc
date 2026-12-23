@@ -44,6 +44,17 @@ val observe_state : Workspace_utils_backend_setup.config -> state_observation
     stays as it is, so this is safe where the store's write lock is not, such
     as a system thread. {!update_state} is what replaces such a document. *)
 
+type membership =
+  { members : string list
+  ; workspace_started_at : string
+  ; recovered : bool
+  }
+
+val observe_membership : Workspace_utils_backend_setup.config -> membership option
+(** Use the same document and cache as [observe_state]. An absent state has
+    no members. A damaged state contributes only recoverable names, marked as
+    such. This projection never enumerates message files to recover a counter. *)
+
 val read_state : Workspace_utils_backend_setup.config -> Masc_domain.workspace_state
 (** {!observe_state} without the fault, which is logged. Never writes. *)
 
@@ -54,10 +65,14 @@ val update_state :
   Workspace_utils_backend_setup.config ->
   (Masc_domain.workspace_state -> Masc_domain.workspace_state) ->
   Masc_domain.workspace_state
-(** Under the state lock, apply the function and write the result. An
-    undecodable document is replaced: the function sees its recovered value.
-    Call from a fiber. *)
+(** Under the state lock, apply the function to the decoded or recovered
+    state and commit the result. A repeated counter or a failed read or
+    primary write raises [Sys_error]. An unreadable document is left
+    untouched. A mirror failure after a Memory commit is logged. Call
+    from a fiber. *)
 
 val next_seq : Workspace_utils_backend_setup.config -> int
+(** Return a committed positive sequence. Exhaustion raises [Sys_error]
+    without changing the counter. *)
 
 val take : int -> 'a list -> 'a list

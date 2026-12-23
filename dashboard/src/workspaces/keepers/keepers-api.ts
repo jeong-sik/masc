@@ -1,4 +1,5 @@
 import { computed } from '@preact/signals-react'
+import { callWindowParams, readCallWindow, type TimelinePeriod } from './connector-call-window'
 import { graphql } from 'relay-runtime'
 import type {
   KeepersApiLinkedTasksQuery,
@@ -211,6 +212,14 @@ function asStr(v: unknown): string | null {
   return typeof v === 'string' && v.trim().length > 0 ? v.trim() : null
 }
 
+function recordedDisposition(raw: unknown): KeeperRosterItem['receipt_disposition'] {
+  if (raw === undefined) return undefined
+  if (!isRecord(raw)) return null
+  const kind = asStr(raw.kind)
+  const reason = asStr(raw.reason)
+  return kind && reason ? { kind, reason } : null
+}
+
 function asNum(v: unknown): number | null {
   return typeof v === 'number' && Number.isFinite(v) ? v : null
 }
@@ -401,154 +410,158 @@ const keepersApiRosterQuery = graphql`
           status
         }
       }
-      keepers {
-        __typename
-        ... on KeeperRosterReady {
-          name
-          group
-          ownership {
-            kind
-            ownerAccountId
-          }
-          meta {
-            sandboxProfile
-          }
-          status
-          phase
-          health
-          paused
-          keepaliveRunning
-          activationMode
-          runtimeId
-          context {
-            contextRatio
-            contextTokens
-            contextMax
-            provenance
-            estimatedContextRatio
-            metricsUnavailableReason
-          }
-          attention {
-            state
-            summary
-          }
-          runtimeBlockerSummary
-          runtimeBlockerSignature
-          runtimePathRest {
+      members {
+        name
+        observation {
+          __typename
+          ... on KeeperRosterReady {
+            group
+            ownership {
+              kind
+              ownerAccountId
+            }
+            meta {
+              sandboxProfile
+            }
             status
+            phase
+            health
+            paused
+            keepaliveRunning
+            activationMode
             runtimeId
-            releaseAt
-            releaseBasis
-          }
-          operatorDisposition
-          operatorDispositionReason
-          failingSince
-          nextAction
-          runtimeLaneObservationJson
-          lastFailure {
-            cause
-            atUnix
-          }
-          recentTurns {
-            knownSince
-            slots {
-              startsAt
-              ok
-              rested
-              failed
-              scheduled
-              reacted
-              chat
-              own
-              unknown
+            context {
+              contextRatio
+              contextTokens
+              contextMax
+              provenance
+              estimatedContextRatio
+              metricsUnavailableReason
             }
-          }
-          portrait {
-            __typename
-            ... on KeeperPortraitReady {
-              equipment {
-                face
-                neck
-                head
-                hand
-                base
-                back
-              }
+            attention {
+              state
+              summary
             }
-            ... on KeeperPortraitUnavailable {
+            runtimeBlockerSummary
+            runtimeBlockerSignature
+            runtimePathRest {
+              status
+              runtimeId
+              releaseAt
+              releaseBasis
+            }
+            operatorDisposition
+            operatorDispositionReason
+            receiptDisposition {
+              kind
               reason
             }
-          }
-          candleBalanceMilli
-          candleAccountRevision
-        }
-        ... on KeeperRosterDeclared {
-          name
-          group
-          ownership {
-            kind
-            ownerAccountId
-          }
-          status
-          phase
-          keepaliveRunning
-          attention {
-            state
-            summary
-          }
-          preparationRequirements
-          portrait {
-            __typename
-            ... on KeeperPortraitReady {
-              equipment {
-                face
-                neck
-                head
-                hand
-                base
-                back
+            failingSince
+            nextAction
+            runtimeLaneObservationJson
+            lastFailure {
+              cause
+              atUnix
+            }
+            recentTurns {
+              knownSince
+              slots {
+                startsAt
+                ok
+                rested
+                failed
+                scheduled
+                reacted
+                chat
+                own
+                unknown
               }
             }
-            ... on KeeperPortraitUnavailable {
-              reason
-            }
-          }
-          candleBalanceMilli
-          candleAccountRevision
-        }
-        ... on KeeperRosterUnreadable {
-          name
-          group
-          ownership {
-            kind
-            ownerAccountId
-          }
-          keepaliveRunning
-          effectiveMetaError {
-            message
-          }
-          persistedMeta {
-            sandboxProfile
-          }
-          persistedActivationMode
-          portrait {
-            __typename
-            ... on KeeperPortraitReady {
-              equipment {
-                face
-                neck
-                head
-                hand
-                base
-                back
+            portrait {
+              __typename
+              ... on KeeperPortraitReady {
+                equipment {
+                  face
+                  neck
+                  head
+                  hand
+                  base
+                  back
+                }
+              }
+              ... on KeeperPortraitUnavailable {
+                reason
               }
             }
-            ... on KeeperPortraitUnavailable {
-              reason
-            }
+            candleBalanceMilli
+            candleAccountRevision
           }
-          candleBalanceMilli
-          candleAccountRevision
+          ... on KeeperRosterDeclared {
+            group
+            ownership {
+              kind
+              ownerAccountId
+            }
+            status
+            phase
+            keepaliveRunning
+            attention {
+              state
+              summary
+            }
+            preparationRequirements
+            portrait {
+              __typename
+              ... on KeeperPortraitReady {
+                equipment {
+                  face
+                  neck
+                  head
+                  hand
+                  base
+                  back
+                }
+              }
+              ... on KeeperPortraitUnavailable {
+                reason
+              }
+            }
+            candleBalanceMilli
+            candleAccountRevision
+          }
+          ... on KeeperRosterUnreadable {
+            group
+            ownership {
+              kind
+              ownerAccountId
+            }
+            keepaliveRunning
+            effectiveMetaError {
+              message
+            }
+            persistedMeta {
+              sandboxProfile
+            }
+            persistedActivationMode
+            portrait {
+              __typename
+              ... on KeeperPortraitReady {
+                equipment {
+                  face
+                  neck
+                  head
+                  hand
+                  base
+                  back
+                }
+              }
+              ... on KeeperPortraitUnavailable {
+                reason
+              }
+            }
+            candleBalanceMilli
+            candleAccountRevision
+          }
         }
       }
     }
@@ -1134,7 +1147,7 @@ export function mapRelayKeeperRosterPage(
   page: KeepersApiRosterQuery$data['keepers'] | null | undefined,
   readOrder: number,
 ): Result<KeeperRosterPageSlice, ApiError> {
-  if (!page || !Array.isArray(page.keepers as unknown)) {
+  if (!page || !Array.isArray(page.members as unknown)) {
     return err(decodeError('invalid_keeper_roster', 'Query.keepers 응답 형식이 잘못되었습니다.'))
   }
   let hasCandleProjection = false
@@ -1153,14 +1166,13 @@ export function mapRelayKeeperRosterPage(
   }
 
   const rows: KeeperRosterItem[] = []
-  for (const row of page.keepers) {
-    if (!isRecord(row)) {
+  for (const keeper of page.members) {
+    if (!isRecord(keeper) || !isRecord(keeper.observation)) {
       return err(decodeError('invalid_keeper_roster', 'Query.keepers: Keeper 행 형식이 잘못되었습니다.'))
     }
+    const { name, observation: row } = keeper
     switch (row.__typename) {
       case 'KeeperRosterReady': {
-        const name = asStr(row.name)
-        if (!name) continue
         const ownershipRes = mapRelayOwnership(row.ownership)
         if (!ownershipRes.ok) return ownershipRes
         const provRes = mapRelayContextProvenance(row.context.provenance)
@@ -1225,6 +1237,10 @@ export function mapRelayKeeperRosterPage(
           }),
           operator_disposition: asStr(row.operatorDisposition),
           operator_disposition_reason: asStr(row.operatorDispositionReason),
+          receipt_disposition: row.receiptDisposition == null ? null : {
+            kind: row.receiptDisposition.kind.toLowerCase(),
+            reason: row.receiptDisposition.reason.toLowerCase(),
+          },
           failing_since: asNum(row.failingSince),
           next_action: asStr(row.nextAction),
           runtime_lane_failures: decodeLaneFailures(laneObs),
@@ -1243,8 +1259,6 @@ export function mapRelayKeeperRosterPage(
         break
       }
       case 'KeeperRosterDeclared': {
-        const name = asStr(row.name)
-        if (!name) continue
         const ownershipRes = mapRelayOwnership(row.ownership)
         if (!ownershipRes.ok) return ownershipRes
         const attRes = mapRelayAttention(row.attention)
@@ -1301,8 +1315,6 @@ export function mapRelayKeeperRosterPage(
         break
       }
       case 'KeeperRosterUnreadable': {
-        const name = asStr(row.name)
-        if (!name) continue
         const ownershipRes = mapRelayOwnership(row.ownership)
         if (!ownershipRes.ok) return ownershipRes
         const portraitRes = mapRelayPortrait(row.portrait)
@@ -1498,6 +1510,7 @@ export function decodeKeeperRoster(gateRaw: unknown): KeeperRosterItem[] {
       runtime_path_rest: pathRest,
       operator_disposition: asStr(raw.operator_disposition),
       operator_disposition_reason: asStr(raw.operator_disposition_reason),
+      receipt_disposition: recordedDisposition(raw.receipt_disposition),
       failing_since: asNum(raw.failing_since),
       next_action: asStr(raw.next_action),
       runtime_lane_failures: laneFailures,
@@ -3962,11 +3975,11 @@ function decodeToolSource(raw: Record<string, unknown>): KeeperToolSource {
 
 export function fetchKeeperToolCallsApi(
   keeper: string, limit = 50, signal?: AbortSignal, scope: 'single' | 'workspace' = 'single',
-  period?: { readonly from: number; readonly until: number },
+  period?: TimelinePeriod,
 ): Promise<Result<KeeperToolCallsData, ApiError>> {
-  const bounds = period ? `&from=${period.from}&until=${period.until}` : ''
+  const query = new URLSearchParams({ limit: String(limit), ...callWindowParams(keeper, period) })
   return apiGet<KeeperToolCallsData>(
-    `/api/v1/keepers/${encodeURIComponent(keeper)}/tool-calls?limit=${limit}${bounds}`,
+    `/api/v1/keepers/${encodeURIComponent(keeper)}/tool-calls?${query}`,
     {
       signal,
       timeoutMs: DEFAULT_GET_TIMEOUT_MS,
@@ -4015,11 +4028,7 @@ export function fetchKeeperToolCallsApi(
             output: item.output,
           })
         }
-        // A server that does not read periods answers its recent list without
-        // a window. Those rows are not the period's.
-        const window = isRecord(rec.window) && typeof rec.window.truncated === 'boolean'
-          ? { truncated: rec.window.truncated } : undefined
-        if (period && !window) throw new Error('도구 호출 응답이 기간을 읽지 않았습니다.')
+        const window = readCallWindow(rec.window, period)
         return {
           keeper: asStr(rec.keeper) ?? keeper,
           count: asNum(rec.count) ?? entries.length,
@@ -4363,16 +4372,16 @@ const keepersApiLinkedTasksQuery = graphql`
               todo
             }
             ... on TaskClaimed {
-              assignee
+              assigneeName
             }
             ... on TaskInProgress {
-              assignee
+              assigneeName
             }
             ... on TaskAwaitingVerification {
-              assignee
+              assigneeName
             }
             ... on TaskDone {
-              assignee
+              assigneeName
             }
             ... on TaskCancelled {
               cancelledBy
@@ -4401,13 +4410,13 @@ function mapLinkedTaskLifecycle(
     case 'TaskTodo':
       return ok({ status: 'Todo', assignee: null })
     case 'TaskClaimed':
-      return ok({ status: 'Claimed', assignee: asStr(lifecycle.assignee) })
+      return ok({ status: 'Claimed', assignee: asStr(lifecycle.assigneeName) })
     case 'TaskInProgress':
-      return ok({ status: 'InProgress', assignee: asStr(lifecycle.assignee) })
+      return ok({ status: 'InProgress', assignee: asStr(lifecycle.assigneeName) })
     case 'TaskAwaitingVerification':
-      return ok({ status: 'AwaitingVerification', assignee: asStr(lifecycle.assignee) })
+      return ok({ status: 'AwaitingVerification', assignee: asStr(lifecycle.assigneeName) })
     case 'TaskDone':
-      return ok({ status: 'Done', assignee: asStr(lifecycle.assignee) })
+      return ok({ status: 'Done', assignee: asStr(lifecycle.assigneeName) })
     case 'TaskCancelled':
       return ok({ status: 'Cancelled', assignee: null })
     default: {

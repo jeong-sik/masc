@@ -838,7 +838,8 @@ def run(args):
             url = f'http://127.0.0.1:{port}'
             # The offline login bootstraps the workspace and saves the local
             # operator's session, which the server accepts once it runs. The
-            # approval mode and /health?full=1 need CanAdmin, which no PAT has.
+            # approval mode needs CanAdmin, which no PAT has, and /health names
+            # the workspace and the build only to a signed-in caller.
             command([binary, 'login', '--base-path', str(base), '--port', str(port)], env)
             credential = {'Cookie': '__Host-masc_session='
                           + (base / '.masc/auth/local-operator.session').read_text().strip()}
@@ -848,7 +849,7 @@ def run(args):
                 try:
                     def health(remaining):
                         try:
-                            snapshot = json.loads(request(url + '/health?full=1', credential,
+                            snapshot = json.loads(request(url + '/health', credential,
                                                           timeout=min(2, remaining)))
                             return snapshot if snapshot.get('startup', {}).get('state_ready') is True else None
                         except (urllib.error.URLError, TimeoutError):

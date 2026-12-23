@@ -7,9 +7,10 @@ come from their live calls. Nothing here searches the ordinary song catalog.
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Callable, Collection, Iterable, Iterator
+from collections.abc import Callable, Collection, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime
+from functools import cached_property
 import hashlib
 import json
 import math
@@ -17,10 +18,17 @@ from pathlib import Path
 import re
 import secrets
 import shutil
+from typing import TYPE_CHECKING
 
 from models import AIR_TICK_SECONDS, plain, read_private_file, scheduled_minute, slug, spoken
 from spot_mix import probe_audio_duration
 from voice import HandoverTone, MAX_MP3_BYTES, _atomic_write_mp3, voice_stamp
+
+
+if TYPE_CHECKING:
+    from models import ChannelConfig, StationConfig
+    from script_desk import ScriptDesk
+    from store import RadioStore
 
 
 def timed_slot(minutes: tuple[int, ...], now: float, tz, window: int) -> int | None:
@@ -29,6 +37,91 @@ def timed_slot(minutes: tuple[int, ...], now: float, tz, window: int) -> int | N
     day = datetime.fromtimestamp(second, tz).date()
     slot = max((scheduled_minute(m, second, day, tz, following=False) for m in minutes), default=None)
     return slot if slot is not None and second - slot < window else None
+
+
+@dataclass(frozen=True, slots=True)
+class StationRoom:
+    """A whole campaign or report must also leave airtime for unrecorded copy."""
+    material: float | None
+    notice: float | None
+
+
+class StationTiming:
+    """Both the break selector and music handoff use the engine's script and queue reservations."""
+    store: RadioStore
+    scripts: ScriptDesk
+
+    def _booking_room(self, ch: ChannelConfig, now: float, slot_end: int, *, queued: bool,
+                      skipped: Sequence[str] = (), panel_lead: float | None = None) -> StationRoom:
+        """Reserve queued airtime once before applying the independent panel limit.
+
+        The panel lead already accounts for its queue and handover. A short ID
+        can cover the recording wait. A booking or report must leave the
+        approved copy enough time to follow the queue.
+        """
+        end = slot_end if ch.shows else math.inf
+        approved = min(end, self.scripts.fill_deadline(ch.id, now))
+        reserved = self.store.reserved_seconds(ch.id, excluding=skipped) if queued and approved < math.inf else 0
+        room = approved - now - reserved
+        if panel_lead is not None:
+            return StationRoom(min(room, panel_lead), panel_lead)
+        return StationRoom(None if room == math.inf else room,
+                           None if end == math.inf else end - now - reserved)
+
+
+class StationService:
+    """Read each piece of station history at most once per selection.
+
+    The shadow, a preview and the actual start each make their own selection.
+    A start must see any play recorded since the preview.
+    """
+
+    def __init__(self, store: RadioStore, channel: str, station: StationConfig, now: float):
+        self._store = store
+        self._channel = channel
+        self._station = station
+        self._now = now
+
+    @cached_property
+    def slot(self) -> int | None:
+        st = self._station
+        if not st.timed_minutes:
+            return None
+        return timed_slot(st.timed_minutes, self._now, st.tz(), st.timed_window_seconds)
+
+    @cached_property
+    def following(self) -> int | None:
+        st = self._station
+        if not st.timed_minutes:
+            return None
+        return next_timed_minute(st.timed_minutes, self._now, st.tz())
+
+    @cached_property
+    def served(self) -> float | None:
+        window = None
+        if self.slot is not None:
+            st = self._station
+            end = self.slot + st.timed_window_seconds
+            # Real minutes can be closer than the wall schedule at a DST jump.
+            following = self.following
+            window = (self.slot, min(end, following) if following is not None else end)
+        return self._store.last_station_slot(self._channel, window=window)
+
+    @cached_property
+    def recent(self) -> dict[str, float]:
+        return self._store.recent_timed_starts(self._channel, self._now - self._station.timed_rest_seconds)
+
+    def bookings(self, reel: StationBreaks) -> Iterator[Booking]:
+        st = self._station
+        return reel.bookings(self._channel, self._now, st.tz(), st.timed_window_seconds)
+
+    def playable(self, reel: StationBreaks, remaining: float | None, *, observe: bool = False) -> Iterator[Booking]:
+        return reel.playable_bookings(self.bookings(reel), station_slot=self.slot, remaining=remaining,
+                                      last_slot=self.served, recent=self.recent, observe=observe)
+
+    @property
+    def open(self) -> bool:
+        return self.slot is not None and (self.served is None or self.served < self.slot)
 
 
 def next_timed_minute(minutes: tuple[int, ...], now: float, tz) -> int | None:
@@ -106,12 +199,25 @@ class Rotation:
             return False
         if self.start is not None and now < self.start:
             return False
-        if self.end is not None and (now >= self.end or now + seconds > self.end):
+        end = now + seconds
+        if self.end is not None and (now >= self.end or end > self.end):
             return False
-        if self.months:
-            first = datetime.fromtimestamp(now, tz)
-            last = datetime.fromtimestamp(now + seconds - 0.0001, tz)
-            if first.month not in self.months or last.month not in self.months:
+        if not self.months:
+            return True
+
+        # Calendar changes in ZoneInfo occur at whole seconds. The occupied
+        # seconds of [now, end) are floor(now) through ceil(end) - 1.
+        # Feeding a fractional timestamp to datetime could round into tomorrow.
+        first = datetime.fromtimestamp(math.floor(now), tz)
+        if first.month not in self.months:
+            return False
+        last = datetime.fromtimestamp(math.ceil(end) - 1, tz)
+        if last.month not in self.months:
+            return False
+        # A full year covers every possible month, including on long replays.
+        span = (last.year - first.year) * 12 + last.month - first.month
+        for offset in range(1, min(span, 12)):
+            if (first.month - 1 + offset) % 12 + 1 not in self.months:
                 return False
         return True
 
@@ -281,15 +387,30 @@ class StationBreaks:
                 if slot is not None and clip.rotation.eligible(channel, now, tz, clip.duration):
                     yield Booking(slot, clip)
 
-    def due_spots(self, channel: str, *, remaining: float | None, now: float, tz, window: int,
-                  last_slot: float | None, recent: Collection[str]) -> Iterator[StationClip]:
-        for booking in self.bookings(channel, now, tz, window):
-            if booking.due(remaining=remaining, last_slot=last_slot, recent=recent):
-                yield booking.clip
+    def playable_bookings(self, bookings: Iterable[Booking], *, station_slot: int | None,
+                          remaining: float | None, last_slot: float | None, recent: Collection[str],
+                          observe: bool = False) -> Iterator[Booking]:
+        """Rotate within the first playable minute, keeping reel order on ties.
 
-    def choose_spot(self, channel: str, spots: Iterable[StationClip],
+        Playing a later individual booking first would fence out all earlier
+        minutes. In a station window every start serves that single window,
+        even when a clock change has left two physical minutes open.
+        """
+        supply = self.can_supply if observe else self.available
+        due = (b for b in bookings if b.due(remaining=remaining, last_slot=last_slot, recent=recent))
+        ordered = sorted(due, key=lambda b: b.slot) if station_slot is None else due
+        first = None
+        for booking in ordered:
+            if first is not None and booking.slot != first:
+                return
+            if supply(booking.clip.filename):
+                if station_slot is None:
+                    first = booking.slot
+                yield booking
+
+    def choose_spot(self, channel: str, spots: Iterable[Booking],
                     preferred: StationClip | None = None) -> StationClip | None:
-        valid = [clip for clip in spots if self.available(clip.filename)]
+        valid = [booking.clip for booking in spots]
         return self._rotate(channel, False, valid, preferred) if valid else None
 
     def notices(self, channel: str, now: float, tz, *, remaining: float | None = None,

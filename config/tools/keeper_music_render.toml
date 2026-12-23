@@ -5,7 +5,10 @@ domain = "media"
 description = """
 Render a score written in alphaTex into files: a PNG of the notation \
 (standard staff and tab, as the score declares), a Standard MIDI File, and \
-WAV audio played with alphaTab's built-in soundfont. Each file is stored as \
+WAV audio. FluidSynth plays the audio with the SoundFont this host is set up \
+with, or alphaTab with its small built-in one; the result's audio field says \
+which. audio.unplayed lists notes that SoundFont has no sample for: they are \
+silent in the WAV, so move them or choose another instrument. Each file is stored as \
 this Keeper's attachment and returned with its attachment_id and url, in \
 score, midi, audio order. For a revisioned workspace handoff, save each attachment_id \
 in a Media block with keeper_artifact_draft edit, then publish that draft. Saving \

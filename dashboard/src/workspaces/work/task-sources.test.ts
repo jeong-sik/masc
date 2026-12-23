@@ -4,7 +4,8 @@ import { extractObserverTopics, observerFrame } from '../../core/observer'
 import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { resourceCache } from '../../core/resource-cache'
 import { makeSignedInSession } from '../../test-support/auth-session'
-import { gqlScheduledAutomationPageData, parseGateGraphqlRequest } from '../../test-support/gate-graphql'
+import { graphqlOperation, parseGraphqlRequest } from '../../test-support/graphql-request'
+import { gqlScheduledAutomationPageData } from '../../test-support/gate-graphql'
 import { schedulePagePath } from './schedule-observation'
 import { loadSchedulePage } from './schedule-read'
 import { executionKey, loadTaskSources, type ExecutionTasks } from './task-sources'
@@ -22,17 +23,18 @@ function countTaskAndScheduleReads() {
   const reads = { planning: 0, execution: 0, schedules: 0 }
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
-    const gql = parseGateGraphqlRequest(input, init)
+    const gql = parseGraphqlRequest(input, init)
     if (gql?.op === 'ScheduledAutomationPageQuery') {
       expect(gql.vars).toEqual({ activeOnly: true, payloadTarget: 'keeper:reviewer', cursor: null })
       reads.schedules++
       return Response.json({ data: gqlScheduledAutomationPageData([]) })
     }
-    if (url.startsWith('/graphql') && url.includes('operationName=TaskSourcesPlanningQuery')) {
+    const operation = graphqlOperation(url, init)
+    if (operation === 'TaskSourcesPlanningQuery') {
       reads.planning++
       return Response.json({ data: { planning: { __typename: 'PlanningSnapshot', goals: [] } } })
     }
-    if (url.startsWith('/graphql') && url.includes('operationName=TaskSourcesExecutionQuery')) {
+    if (operation === 'TaskSourcesExecutionQuery') {
       reads.execution++
       return Response.json({
         data: {
@@ -95,12 +97,13 @@ it('reads the planning list again for a Goal notice and both Task lists for a ba
 it('decodes Query.tasks lifecycles, TaskHandoff variants, unansweredRejection, backlog omitted count, and TasksBacklogUnavailable', async () => {
   authSession.value = makeSignedInSession({ role: 'worker' })
   let unavailable = false
-  vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
+  vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
-    if (url.startsWith('/graphql') && url.includes('operationName=TaskSourcesPlanningQuery')) {
+    const operation = graphqlOperation(url, init)
+    if (operation === 'TaskSourcesPlanningQuery') {
       return Response.json({ data: { planning: { __typename: 'PlanningSnapshot', goals: [] } } })
     }
-    if (url.startsWith('/graphql') && url.includes('operationName=TaskSourcesExecutionQuery')) {
+    if (operation === 'TaskSourcesExecutionQuery') {
       if (unavailable) {
         return Response.json({
           data: {
@@ -125,7 +128,7 @@ it('decodes Query.tasks lifecycles, TaskHandoff variants, unansweredRejection, b
                 createdAt: '2026-12-07T00:00:00Z',
                 lastTransitionAt: '2026-12-07T01:00:00Z',
                 goalId: 'goal-1',
-                lifecycle: { __typename: 'TaskAwaitingVerification', assignee: 'sangsu', verificationId: 'vr-1' },
+                lifecycle: { __typename: 'TaskAwaitingVerification', assigneeName: 'sangsu', verificationId: 'vr-1' },
                 unansweredRejection: { committedAt: '2026-12-07T02:00:00Z', delivery: 'DELIVERED' },
                 flawRejections: [
                   {

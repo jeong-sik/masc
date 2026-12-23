@@ -463,11 +463,12 @@ read the helper's state and mounts and investigate its owner and other
 workspace users. Preserve the helper and volume if the inventory, ownership,
 or operation completion cannot be established.
 
-The TUI sandbox status separately asks the configured Kata runtime whether the
-current network mode's expected guest name appears in its listing. It shows an
-unavailable listing, a name not seen, a name reported with a different runtime,
-and a name whose runtime was not reported as distinct observations. A name
-reported with the expected runtime is also not proof of ownership: the scoped
+`masc_keeper_status` with `include_kata_name_observation=true` separately asks
+the configured Kata runtime whether the current network mode's expected guest
+name appears in its listing. It reports an unavailable listing, a name not
+seen, a name reported with a different runtime, and a name whose runtime was
+not reported as distinct observations. A name reported with the expected
+runtime is also not proof of ownership: the scoped
 instance list and name listing are separate reads, and their labels can change
 or describe another owner. The result does not fence a later start or cleanup.
 The Kata status inventory, name observation, and local log inventory and log
@@ -484,20 +485,8 @@ When the process cwd is unavailable, these reads use the turn runner's
 base-path, HOME or temp fallback; an unobservable or non-directory fallback
 is unavailable. A directory check does not prove which directory an earlier
 turn used. These are separate reads, not an atomic fence around other processes.
-The TUI requests the scoped inventory and the name observation independently,
-using separate workspace-bound routes. Either result can appear while the other
-is still loading or after it fails. Each request is subject to the existing TUI
-HTTP timeout; the server's per-command timeout is not an endpoint-wide deadline.
-An older server without either route is reported as unavailable for that reading;
-the TUI does not fall back to the ordinary status route, which can inspect guest
-checkouts. The existing container-log auto-refresh is a separate, pre-existing
-read and this change does not alter its workspace binding. The ordinary Keeper
-status and checkout inspection retain their defaults. Operators can request the
-additional observation from `masc_keeper_status` with
-`include_kata_name_observation=true`; that tool returns its observations together
-and its per-command timeout is not a limit on their combined duration.
-The new observation GETs preserve tool authorization and do not consume the
-per-agent operation bucket. The separate per-IP request limiter still applies.
+The tool returns its observations together, and its per-command timeout is not a
+limit on their combined duration.
 
 ### `mention_targets` is a list, and each entry is one name
 
@@ -792,7 +781,7 @@ the model runtime separately in `[runtime.assignments]`.
 | Need | Profile | What runs the tools |
 |---|---|---|
 | Conversation, research, or light review with a trusted Linux environment already available | `remote_ssh` | An operator-managed Linux machine, VM, or container. One endpoint has one Unix account. Use separate accounts and endpoints when Keepers need separate account access. |
-| Repeatable builds and tests with a pinned toolchain, or work queued through `keeper_job_start` | `docker` | A container per Keeper. With Docker Engine on Linux, containers share the host kernel. On macOS, Docker Desktop's Linux containers share its VM's kernel and resource budget. |
+| Repeatable builds and tests with a pinned toolchain | `docker` | A container per Keeper. With Docker Engine on Linux, containers share the host kernel. On macOS, Docker Desktop's Linux containers share its VM's kernel and resource budget. |
 | One guest kernel per Keeper, for example when executing code the host does not trust | `microvm` | MASC starts a guest per Keeper through `nerdctl_kata` on Linux or `apple_container` on compatible Macs. The guests still use the same physical host's CPU, memory, and storage. |
 
 To move build load off the MASC machine, point `remote_ssh` at a separate
@@ -802,9 +791,8 @@ command opens a fresh connection. If a Linux cloud instance lacks the
 virtualization support Kata needs, use Docker when a shared kernel is
 acceptable or connect by SSH to a separately provisioned Linux VM.
 
-For setup, see the [installation guide](INSTALL.md#images-and-the-linuxmicrovm-boundary),
-[SSH endpoint runbook](operations/ssh-endpoints-runbook.md), and
-[isolated jobs guide](guides/keeper-owned-jobs.md).
+For setup, see the [installation guide](INSTALL.md#images-and-the-linuxmicrovm-boundary) and
+[SSH endpoint runbook](operations/ssh-endpoints-runbook.md).
 For the underlying runtime boundaries, see [Docker's container and VM comparison](https://docs.docker.com/learn/content/what-is-a-container/#containers-versus-virtual-machines)
 and [Docker Desktop's VM resources](https://docs.docker.com/desktop/settings-and-maintenance/settings/#vm-resources).
 
@@ -1038,13 +1026,13 @@ and whose scope names `use_tool`, `manage_operator_keeper` and
 run on is refused with the ids it can take, and nothing is written. A person's
 Keeper takes its runtime through `masc_my_keeper_assign`.
 
-The seed includes an opt-in `reviewer-failover` lane with Codex, Z.AI and
-Antigravity candidates on separate providers. Existing workspaces retain their
-own configuration: adding the lane to the seed does not change a running
-Keeper's assignment. Any keyed HTTP provider declared in `runtime.toml` must
-include an explicit `[providers.<id>.credentials]` block (`type = "env", key = "..."`);
-omitting it fails runtime config load at startup. See
-[reviewer quota recovery](operations/reviewer-quota-recovery.md)
+A new workspace has one order of models, `main`, and a Keeper without a line in
+that table follows it. To have some Keepers call other models, make another order
+and name it as their assignment. Any keyed HTTP provider declared in
+`runtime.toml` must include an explicit `[providers.<id>.credentials]` block
+(`type = "env", key = "..."`). Without one the account gets no call: a turn goes
+on to the next account of its order, and an alert names the account.
+See [reviewer quota recovery](operations/reviewer-quota-recovery.md)
 for safe application and verification.
 
 ### Give a lane more than one candidate
@@ -1136,7 +1124,7 @@ verification sends it back to `in_progress`.
 1. Someone creates a task — an MCP client or Keeper through `masc_add_task`,
    or you by asking a Keeper in TUI chat.
 2. A Keeper claims it and starts taking turns.
-3. Work lands as file edits, commands, and board posts (plus optional isolated Docker background jobs via `keeper_job_*`).
+3. Work lands as file edits, commands, and board posts.
 4. Verification decides whether it is finished. On the runtime measured here
    that was a separate actor, not the Keeper that did the work: the two most
    frequent board authors were `system` and `verifier_exact`.
@@ -1150,7 +1138,7 @@ it is why the board has sub-boards and search rather than one feed.
 Use `keeper_task_release` with the Task ID, a summary of completed and remaining
 work, and the next step. Optional `evidence_refs` retains the sources with that
 handoff: `artifact:<producer-root-relative-path>`, `note:<text>`,
-`board:<post-id>`, `fusion:<run-id>`, `task:<task-id>`, or `check:<run-id>`. The
+`board:<post-id>`, `task:<task-id>`, or `check:<run-id>`. The
 next owner's claim and auto-start
 preserve the outgoing author's handoff and attribution. The recipient can read
 it through `keeper_tasks_list` with `task_ids` and `projection="full"`.
@@ -1244,7 +1232,7 @@ absolute turn together — rather than joining nearby timestamps.
   snapshot references, admission revisions and first-admission clocks. This
   records intake. Queue outcomes are joined from the reaction ledger by the
   exact stimulus ID, snapshot reference and admission revision. The view keeps
-  completed-turn ACK, Fusion/HITL terminal ACK, cancellation and transfer distinct.
+  completed-turn ACK, HITL terminal ACK, cancellation and transfer distinct.
   It shows when the ledger was read and any damaged rows or storage failures.
   No matching receipt means only that none was observed in that read; it does
   not establish current queue status. An ACK is not proof of PR approval or
@@ -1295,6 +1283,27 @@ Skill receiving-turn evidence is read through
 Its coverage describes the retained trace snapshot, not all historical activity.
 Original invocation and later receipt or action remain separate facts.
 
+## Use a Keeper from Slack or Discord
+
+Follow [the Slack installation and guest guide](guides/slack-keeper-app.ko.md)
+to connect one Slack app to one Keeper and register its owner. An unused
+invitation and an active guest grant are different entries. Withdraw a code
+before redemption or revoke the grant afterward. On Discord, check the
+[server or channel binding](CONNECTOR-CONFIG-SCHEMA.md#discord-in-process-gateway).
+
+| Task | Slack | Discord |
+|---|---|---|
+| Answer one supported question from an operator Keeper | The registered owner uses a button or dropdown. Confirm multiple choices with **답 보내기**. | The person who made the request uses buttons, an overflow menu, a select or a text modal. |
+| Approve an operation | Only an operator Keeper can ask in its registered owner's DM. The Dashboard and TUI also handle approval. | Review on the Dashboard or TUI. |
+| Compare values | Ask for a table and chart. Slack can display native tables and plots. | The reply can contain aligned rows, a chart image with text values, or a text file for large tables. |
+| Inspect a long thread | Open **기록** in the connector timeline and select **원문 전체 보기** on a message. | Use the same control. A missing record is left unavailable. |
+
+Ordinary channel members may see questions, choices and answers. Keep
+private decisions in a private conversation. Check the original message
+when a delivery is incomplete. A timeout can occur after an action has
+taken effect. See [delivery status](CONNECTOR-CONFIG-SCHEMA.md#delivery-status-and-the-connector-timeline)
+before asking the Keeper to repeat it.
+
 ## Pick a model for one Discord question
 
 A regular mention still starts a question as usual. To choose a model first,
@@ -1333,12 +1342,25 @@ and the [subscription guide](guides/lane-subscriptions.md).
 
 | What you see | What it usually means |
 |---|---|
+| Background Execute returns `request_id` but no final result arrives | Find `execute background` and that request ID in the server log. Check the files or service the command could have changed before running it again. |
 | Keeper missing from the roster | Its TOML failed to load. Empty `instructions` and unknown keys both fail closed |
 | Mentions never reach a Keeper | A `mention_targets` entry that is one string containing separators |
 | Turns fail in bursts with the same reason code | A provider-side state — quota, key, rate limit. Check the lane's other candidates |
 | `running` and `stale` together | Process alive, heartbeat late. Not a dead process |
 | A field shows `—`, loading, or failed instead of `0` in the TUI | The read has not settled or failed (`Observed.t` never fabricates `0`). Press `I` to check the Incidents drawer and `r` to refresh |
-| Everything looks stale after an edit | Two roots. Check `effective_base_path` and `effective_masc_root` in `/health?full=1` |
+| Everything looks stale after an edit | Two roots. Check `effective_base_path` and `effective_masc_root` in a signed-in `/health` |
+
+If `receipt not written` appears with `cannot verify the background run's Keeper`,
+the server could not verify the original Keeper's identity when it tried
+to save the receipt. Restoring access to the Keeper's metadata does not
+resend the original result.
+A conversation already waiting for it may receive `unfinished`. The command
+may still have changed files or a service.
+
+`wake deferred` or `wake held by shutdown` means the server saved the result.
+It retries notification for unread receipts when intake is available again.
+After permanent deletion from the dashboard, a Keeper created with the
+same name cannot receive the previous Keeper's result.
 
 For a typed rate-limit failure, the execution receipt's
 `runtime.lane_evidence.failures[].failure.cause` and the candidate terminal's
@@ -1494,11 +1516,15 @@ send it. A Keeper's unposted attachments share one temporary budget and the
 oldest is dropped when it overflows, so the Keeper attaches right before
 posting.
 
-In a Slack reply, the images, voice clips and music a Keeper makes in that
-turn go with its reply without a post. A turn that ends with
+In Slack and Discord, eligible media generated in the selected response
+can accompany the final answer. `keeper_voice_clip` creates an attachment
+without playing it on the host. A turn that ends with
 `keeper_surface_post` has no reply, so that post must name them in
 `attachment_ids`. Screenshots, sandbox files and files people sent stay behind
-until the Keeper posts them with `keeper_surface_post`.
+until the Keeper posts them with `keeper_surface_post`. Keep the
+attachment ID and request only the destination you intend to share it with.
+See the [Slack](../skills/slack-keeper/SKILL.md) and
+[Discord](../skills/discord-keeper/SKILL.md) examples.
 
 ## Publish a report as an artifact
 

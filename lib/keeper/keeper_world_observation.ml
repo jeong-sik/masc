@@ -35,7 +35,6 @@ type pending_board_event_kind =
   | Board_comment_added of attention_mark * Board_dispatch.board_comment_identity
   | Board_reaction_changed of attention_mark * board_reaction_event
   | Board_vote_cast of attention_mark * Board_dispatch.board_vote_change
-  | Fusion_completed
   | Delegate_completed of Keeper_event_queue.delegate_terminal
   | Ask_answered_row of {
       answered_by : Keeper_input_speaker.person;
@@ -48,7 +47,6 @@ type pending_board_event_kind =
           content is a wake it cannot act on. *)
   | Composition_completed
   | Fork_completed of Keeper_event_queue.fork_completion
-  | Owned_job_completed of Keeper_event_queue.owned_job_completion
   | Schedule_due of Keeper_event_queue.scheduled_wake
   | External_attention of Keeper_counterpart_observation.t
   | Completion_authority_rejected of Keeper_event_queue.completion_authority_rejection
@@ -108,15 +106,15 @@ let same_board_event_identity (left : pending_board_event) (right : pending_boar
         is the cable's choice; neither tells two events apart. *)
      | Work_event _, Work_event _ -> true
      | ( ( Board_post_created _ | Board_post_updated _ | Board_comment_added _
-         | Board_reaction_changed _ | Board_vote_cast _ | Fusion_completed
+         | Board_reaction_changed _ | Board_vote_cast _
          | Delegate_completed _ | Ask_answered_row _ | Composition_completed
-         | Owned_job_completed _ | Fork_completed _
+         | Fork_completed _
          | Schedule_due _ | External_attention _ | Completion_authority_rejected _
          | Task_outcome _ | Task_cancelled _ | Work_event _ )
        , ( Board_post_created _ | Board_post_updated _ | Board_comment_added _
-         | Board_reaction_changed _ | Board_vote_cast _ | Fusion_completed
+         | Board_reaction_changed _ | Board_vote_cast _
          | Delegate_completed _ | Ask_answered_row _ | Composition_completed
-         | Owned_job_completed _ | Fork_completed _
+         | Fork_completed _
          | Schedule_due _ | External_attention _ | Completion_authority_rejected _
          | Task_outcome _ | Task_cancelled _ | Work_event _ ) ) -> left.event_kind = right.event_kind
 ;;
@@ -129,17 +127,16 @@ let is_board_activity_event (event : pending_board_event) =
   | Board_comment_added _
   | Board_reaction_changed _
   | Board_vote_cast _
-  | Fusion_completed
-  (* Like [Fusion_completed] this has no Board post behind its id, and for the
-     same reason it is still counted here: this block is the only one that
-     renders the row's title and preview, and the answer is the whole point of
-     the wake. Excluded, the Keeper would be woken with nothing to read. *)
+  (* No Board post is behind this row's id. It is still counted here: this
+     block is the only one that renders the row's title and preview, and the
+     answer is the whole point of the wake. Excluded, the Keeper would be woken
+     with nothing to read. *)
   | Delegate_completed _
   (* Same shape: no Board post behind the id, and this block is the only one
      that renders the row, so leaving it out would wake the Keeper with an
      empty pending-events list. *)
   | Composition_completed
-  | Owned_job_completed _ | Fork_completed _
+  | Fork_completed _
   (* Ask stays reactive activity for intake/decision classification. Its typed
      payload is rendered once as ordinary user input rather than Board context. *)
   | Ask_answered_row _
@@ -157,8 +154,8 @@ let is_answered_ask_event (event : pending_board_event) =
   match event.event_kind with
   | Ask_answered_row _ -> true
   | Board_post_created _ | Board_post_updated _ | Board_comment_added _
-  | Board_reaction_changed _ | Board_vote_cast _ | Fusion_completed
-  | Delegate_completed _ | Composition_completed | Owned_job_completed _ | Fork_completed _
+  | Board_reaction_changed _ | Board_vote_cast _
+  | Delegate_completed _ | Composition_completed | Fork_completed _
   | Schedule_due _ | External_attention _ | Completion_authority_rejected _
   | Task_outcome _ | Task_cancelled _ | Work_event _ -> false
 ;;
@@ -171,9 +168,9 @@ let webhook_received (event : pending_board_event) =
   match event.event_kind with
   | Work_event { received; _ } -> received
   | Board_post_created _ | Board_post_updated _ | Board_comment_added _
-  | Board_reaction_changed _ | Board_vote_cast _ | Fusion_completed
+  | Board_reaction_changed _ | Board_vote_cast _
   | Delegate_completed _ | Ask_answered_row _ | Composition_completed
-  | Fork_completed _ | Owned_job_completed _ | Schedule_due _ | External_attention _
+  | Fork_completed _ | Schedule_due _ | External_attention _
   | Completion_authority_rejected _ | Task_outcome _ | Task_cancelled _ -> None
 ;;
 
@@ -185,10 +182,9 @@ let is_scheduled_automation_event (event : pending_board_event) =
   | Board_comment_added _
   | Board_reaction_changed _
   | Board_vote_cast _
-  | Fusion_completed
   | Delegate_completed _
   | Composition_completed
-  | Owned_job_completed _ | Fork_completed _
+  | Fork_completed _
   | Ask_answered_row _
   | External_attention _
   | Completion_authority_rejected _
@@ -205,10 +201,9 @@ let is_completion_authority_rejection_event (event : pending_board_event) =
   | Board_comment_added _
   | Board_reaction_changed _
   | Board_vote_cast _
-  | Fusion_completed
   | Delegate_completed _
   | Composition_completed
-  | Owned_job_completed _ | Fork_completed _
+  | Fork_completed _
   | Ask_answered_row _
   | Schedule_due _
   | External_attention _
@@ -227,10 +222,9 @@ let is_task_outcome_event (event : pending_board_event) =
   | Board_comment_added _
   | Board_reaction_changed _
   | Board_vote_cast _
-  | Fusion_completed
   | Delegate_completed _
   | Composition_completed
-  | Owned_job_completed _ | Fork_completed _
+  | Fork_completed _
   | Ask_answered_row _
   | Schedule_due _
   | External_attention _
@@ -247,14 +241,13 @@ let is_task_cancellation_event (event : pending_board_event) =
   | Task_cancelled _ -> true
   | Delegate_completed _
   | Composition_completed
-  | Owned_job_completed _ | Fork_completed _
+  | Fork_completed _
   | Ask_answered_row _
   | Board_post_created _
   | Board_post_updated _
   | Board_comment_added _
   | Board_reaction_changed _
   | Board_vote_cast _
-  | Fusion_completed
   | Schedule_due _
   | External_attention _
   | Completion_authority_rejected _
@@ -734,10 +727,9 @@ let pending_board_event_of_board_observation
       ; latest_external_author; latest_external_preview })
 ;;
 
-(* Fusion answers are the deliberation result the keeper requested,
-   so the in-prompt preview is longer than a board headline preview (80). The
-   full answer also persists in the sink's board post + chat lane. *)
-let fusion_result_preview_max_len = 480
+(* What an event row says is what the Keeper acts on, so its preview is longer
+   than a Board headline preview (80). *)
+let event_row_preview_max_len = 480
 
 (* Event-row wording renders through the prompt registry at observation-
    creation time: the row carries finished text, so the template must render
@@ -753,74 +745,6 @@ let event_row_text key vars ~fallback =
     Log.Keeper.warn "keeper world event row prompt %s did not render: %s" key detail;
     fallback
 ;;
-
-(* Turn a completed async fusion deliberation into actionable turn
-   input. The sink already created a System_post board record carrying the
-   panel/judge detail; here we surface that result as a just-arrived
-   [pending_board_event]. When the sink failed to create the board post
-   ([board_post_id = ""]) we still deliver the answer under a synthetic
-   [fusion-run:<id>] id so it is never silently dropped. *)
-let pending_board_event_of_fusion_completion
-      ~(meta : keeper_meta)
-      ~(arrived_at : float)
-      (fc : Keeper_event_queue.fusion_completion)
-  : pending_board_event
-  =
-  let post_id = Keeper_event_queue.fusion_completion_post_id fc in
-  let title, message =
-    match fc.terminal with
-    | Keeper_event_queue.Fusion_succeeded answer ->
-      ( event_row_text
-          Prompt_names.keeper_world_event_rows_fusion_title_succeeded
-          [ "run_id", fc.run_id ]
-          ~fallback:fc.run_id
-      , answer )
-    | Keeper_event_queue.Fusion_failed detail ->
-      ( event_row_text
-          Prompt_names.keeper_world_event_rows_fusion_title_failed
-          [ "run_id", fc.run_id ]
-          ~fallback:fc.run_id
-      , detail )
-    | Keeper_event_queue.Fusion_cancelled ->
-      ( event_row_text
-          Prompt_names.keeper_world_event_rows_fusion_title_cancelled
-          [ "run_id", fc.run_id ]
-          ~fallback:fc.run_id
-      , event_row_text
-          Prompt_names.keeper_world_event_rows_fusion_cancelled_preview
-          []
-          ~fallback:"" )
-  in
-  (* The lookup line is offered only when the sink actually wrote an evidence
-     post. A terminal failure or a cancellation wakes with board_post_id = "",
-     and masc_fusion_status has nothing to answer for such a run -- sending the
-     Keeper there spends a turn to be told the evidence is unavailable. *)
-  let lookup =
-    if String.equal fc.board_post_id "" then ""
-    else
-      event_row_text Prompt_names.keeper_world_event_rows_fusion_result_lookup
-        [ "run_id", fc.run_id ]
-        ~fallback:(Yojson.Safe.to_string
-          (`Assoc [ "tool", `String "masc_fusion_status"
-                  ; "arguments", `Assoc [ "run_id", `String fc.run_id ] ]))
-  in
-  { event_kind = Fusion_completed
-  ; post_id
-  ; author = meta.name
-  ; title = Some title
-  ; preview =
-      Some (let body = short_preview ~max_len:fusion_result_preview_max_len message in
-            if String.equal lookup "" then body else body ^ "\n" ^ lookup)
-  ; hearth = None
-  ; post_kind = Board.System_post
-  ; updated_at = arrived_at
-  ; explicit_mention = false
-  ; matched_targets = []
-  ; latest_external_author = None
-  ; latest_external_preview = None
-  }
-;;
-
 
 let delegate_reply_preview_max_len = 480
 
@@ -886,29 +810,11 @@ let pending_board_event_of_fork ~keeper_name ~arrived_at completion ~pocket =
   ; latest_external_preview = None }
 ;;
 
-let pending_board_event_of_owned_job_completion ~base_path ~keeper_name ~arrived_at completion =
-  let result = Keeper_owned_job_completion_result.read ~base_path ~keeper_name completion in
-  Result.map (fun () ->
-    { event_kind = Owned_job_completed completion
-    ; post_id = Keeper_event_queue.owned_job_completion_post_id completion
-    ; author = keeper_name
-    ; title = Some ("job " ^ Keeper_owned_job_identity.Job_id.to_string completion.Keeper_event_queue.oj_job_id)
-    ; preview = Some (Yojson.Safe.to_string (Keeper_owned_job_completion_result.to_json result))
-    ; hearth = None
-    ; post_kind = Board.System_post
-    ; updated_at = arrived_at
-    ; explicit_mention = false
-    ; matched_targets = []
-    ; latest_external_author = None
-    ; latest_external_preview = None })
-    (Keeper_owned_job_completion_result.check result)
-;;
-
 (* The answer to a turn this Keeper asked another Keeper to run. It arrives as
-   a just-arrived board event for the same reason a Fusion result does: the
-   asker is mid-cycle and reads its pending events, not a request store. The
-   Keeper that ran the turn is named as the author so the row reads as an
-   answer from someone rather than a note this Keeper wrote to itself. *)
+   a just-arrived board event because the asker is mid-cycle and reads its
+   pending events, not a request store. The Keeper that ran the turn is named as
+   the author so the row reads as an answer from someone rather than a note this
+   Keeper wrote to itself. *)
 let pending_board_event_of_delegate_completion
       ~(arrived_at : float)
       (dc : Keeper_event_queue.delegate_completion)
@@ -1042,7 +948,7 @@ let pending_board_event_of_external_attention
         ; "conversation_id", item.conversation.conversation_id
         ]
         ~fallback:item.conversation.conversation_id)
-  ; preview = Some (short_preview ~max_len:fusion_result_preview_max_len item.content_preview)
+  ; preview = Some (short_preview ~max_len:event_row_preview_max_len item.content_preview)
   ; hearth = None
   ; post_kind = Board.Human_post
   ; updated_at = item.received_at
@@ -1160,7 +1066,7 @@ let pending_board_event_of_completion_authority_rejection
         ~fallback:rejection.car_task_id)
   ; preview =
       Some (short_preview
-        ~max_len:fusion_result_preview_max_len
+        ~max_len:event_row_preview_max_len
         (event_row_text
            Prompt_names.keeper_world_event_rows_completion_authority_preview
            [ "task_id", rejection.car_task_id
@@ -1209,7 +1115,7 @@ let pending_board_event_of_task_cancellation
         ~fallback:cancellation.tc_task_id)
   ; preview =
       Some (short_preview
-        ~max_len:fusion_result_preview_max_len
+        ~max_len:event_row_preview_max_len
         (event_row_text
            Prompt_names.keeper_world_event_rows_task_cancelled_preview
            [ "task_id", cancellation.tc_task_id
@@ -1246,7 +1152,7 @@ let pending_board_event_of_task_outcome
         ~fallback:outcome.to_task_id)
   ; preview =
       Some (short_preview
-        ~max_len:fusion_result_preview_max_len
+        ~max_len:event_row_preview_max_len
         (event_row_text
            Prompt_names.keeper_world_event_rows_task_outcome_preview
            [ "task_id", outcome.to_task_id
@@ -1344,7 +1250,7 @@ let pending_board_event_of_patchbay_event
 ;;
 
 (* The Keeper started the check and waits for its end, so the row opens a turn
-   whatever urgency an operator gave it, as an owned job's result does. *)
+   whatever urgency an operator gave it. *)
 let pending_board_event_of_check_run_finish
       ~arrived_at
       (finish : Keeper_event_queue.check_run_finish)
@@ -1413,8 +1319,6 @@ let pending_board_event_of_stimulus
          ~mark:(attention_mark_of_admission attention.admission)
          ~meta
          ~arrived_at:stimulus.arrived_at)
-  | Keeper_event_queue.Fusion_completed fc ->
-    Ok (Some (pending_board_event_of_fusion_completion ~meta ~arrived_at:stimulus.arrived_at fc))
   | Keeper_event_queue.Schedule_due sw ->
     Ok
       (Some
@@ -1475,8 +1379,8 @@ let pending_board_event_of_stimulus
      [Keeper_ask_store], which the keeper reads with masc_ask_status, so
      nothing is injected here and the text lives in one place. *)
   | Keeper_event_queue.Ask_answered _
-  (* Job authority has its own typed retry contract in stimulus intake. *)
-  | Keeper_event_queue.Tool_result_ready _ | Keeper_event_queue.Owned_job_completed _
+  (* Fork results have their own typed retry contract in stimulus intake. *)
+  | Keeper_event_queue.Tool_result_ready _
   | Keeper_event_queue.Fork_completed _
   | Keeper_event_queue.Workspace_message _ ->
     (* Not a board event. The wake
@@ -1980,10 +1884,9 @@ let observe_direct_keeper_msg ~(config : Workspace.config) ~(meta : keeper_meta)
   ; own_recent_board_posts = collect_own_recent_board_posts ~meta
     (* No fleet layer here. This path answers a direct keeper message and
        empties the reactive lanes because the triggering message is the point,
-       and collecting fleet rows would mean a full transcript read
-       ([Keeper_chat_store.load_all], 1.8 MB in production) on a path that
-       performs no transcript I/O at all. The keeper sees fleet context on its
-       next [observe] turn, where the same load already happens. *)
+       and collecting fleet rows would mean reading the transcript on a path
+       that performs no transcript I/O at all. The keeper sees fleet context on
+       its next [observe] turn, which reads the transcript anyway. *)
   ; fleet_messages = []
   ; own_recent_actions = Ok []
   }
@@ -2073,9 +1976,9 @@ let keeper_cycle_decision
          | Keeper_stimulus_wake_policy.Carry -> wakes, true
          | Keeper_stimulus_wake_policy.Now | Keeper_stimulus_wake_policy.At_tick -> true, carried)
       | Board_post_created _ | Board_post_updated _ | Board_comment_added _
-      | Board_reaction_changed _ | Board_vote_cast _ | Fusion_completed
+      | Board_reaction_changed _ | Board_vote_cast _
       | Delegate_completed _ | Ask_answered_row _ | Composition_completed
-      | Owned_job_completed _ | Fork_completed _ | Schedule_due _ | External_attention _
+      | Fork_completed _ | Schedule_due _ | External_attention _
       | Completion_authority_rejected _ | Task_cancelled _ | Work_event _ -> wakes, carried)
       (false, false) observation.pending_board_events
   in
@@ -2091,9 +1994,9 @@ let keeper_cycle_decision
           { wake = Keeper_stimulus_wake_policy.Now | Keeper_stimulus_wake_policy.At_tick; _ } ->
         true, carried
       | Board_post_created _ | Board_post_updated _ | Board_comment_added _
-      | Board_reaction_changed _ | Board_vote_cast _ | Fusion_completed
+      | Board_reaction_changed _ | Board_vote_cast _
       | Delegate_completed _ | Ask_answered_row _ | Composition_completed
-      | Owned_job_completed _ | Fork_completed _ | Schedule_due _ | External_attention _
+      | Fork_completed _ | Schedule_due _ | External_attention _
       | Completion_authority_rejected _ | Task_outcome _ | Task_cancelled _ -> wakes, carried)
       (false, false) observation.pending_board_events
   in

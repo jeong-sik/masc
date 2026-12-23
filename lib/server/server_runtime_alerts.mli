@@ -13,7 +13,11 @@ type account_cause =
   | Every_request_refused
       (** the smallest request was refused too: a spend-limit 400 lands here,
           a single malformed request does not *)
-  | Key_unreadable  (** the account's configured key cannot be read *)
+  | Key_unreadable
+      (** there is no key for the account: the settings declare none, or the one
+          they declare cannot be read *)
+  | Home_unusable
+      (** MASC cannot use the [config.toml] of the account's Codex home *)
 
 type alert =
   | Account_needs_person of
@@ -45,6 +49,13 @@ type alert =
           at admission, resting/exhausted, or holding an unreadable/refused
           account, or the most recent review walk exhausted every attempted
           slot without a reply. *)
+  | Outside_mac_login of { runtime_ids : string list }
+      (** Official clients that keep their sign-in in the keychain report that
+          they are not signed in while no open Mac login holds the server
+          ({!Mac_login_session}), so what they report says nothing about their
+          accounts. One alert for all of them, in place of an
+          [Account_needs_person] each. [runtime_ids] are the runtimes that use
+          those accounts, sorted. *)
 
 (** The list cannot be read: the authorization zone cannot say which running
     Keepers are the operator's, so which assignments their walks hold is
@@ -52,21 +63,32 @@ type alert =
 type unread = Authorization_unreadable
 
 val current : config:Workspace.config -> now:float -> (alert list, unread) result
-(** The alerts that hold at [now]: account alerts by scope id, then
-    assignment alerts by assignment id.
+(** The alerts that hold at [now]: [Outside_mac_login], then account alerts by
+    scope id, then assignment alerts by assignment id.
 
-    An account is configured when a runtime uses it. Its key counts as
-    unreadable when {!Runtime_credential_state.key_missing} says so; otherwise
-    {!Runtime_credential_refusal.held_for_person} names its cause. A missing
-    key is named first: a refusal held from before is about the key that is
-    gone, and it still clears only when a call is answered.
+    An account is configured when a runtime uses it. What the configuration
+    says of its credential
+    ({!Runtime_accounts_view.account.declared_credential}) is named first; for
+    a usable one {!Runtime_credential_refusal.held_for_person} names the cause.
+    A refusal held from before is about the key that is gone, and it still
+    clears only when a call is answered.
 
     An assignment is read for the operator Keepers the server is running
     ({!Keeper_registry.is_running}); a stopped Keeper does not dispatch. A
     Keeper's start, stop or restart wakes no reader: the list a reader reads
     then counts it, and the server's notice of the change waits for the next
-    rest, commit or stated release. A key file removed or restored with no
-    commit is read the same way. *)
+    rest, commit or stated release. A key file and a Codex home are read when
+    the runtime table is loaded, so one repaired with no commit counts from the
+    next load on. *)
+
+val accounts_needing_a_person :
+  mac_login:(unit -> Mac_login_session.standing) ->
+  accounts:Runtime_accounts_view.account list ->
+  now:float ->
+  alert list
+(** The account part of {!current}: [Outside_mac_login] and
+    [Account_needs_person]. [mac_login] is asked only when an official client
+    that keeps its sign-in in the keychain reported that it is not signed in. *)
 
 val equal : alert -> alert -> bool
 
@@ -90,7 +112,8 @@ type change =
 val changes : before:alert list -> after:alert list -> change list
 (** [Raised] for each alert of [after] whose subject [before] lacks, in
     [after]'s order, then [Cleared] for each alert of [before] whose subject
-    [after] lacks, in [before]'s order. *)
+    [after] lacks, in [before]'s order. An account that an [Outside_mac_login]
+    of [after] names is not cleared: its refusal still holds. *)
 
 val tell_operator : change -> unit
 (** Post the change as a desktop notice through {!Notify.notify_operator}.

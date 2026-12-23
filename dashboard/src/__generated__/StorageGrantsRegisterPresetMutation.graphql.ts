@@ -1,11 +1,14 @@
 /**
- * @generated SignedSource<<98bd7af795c9755eee9486269cf25024>>
+ * @generated SignedSource<<c21d76bd18a2dba8e44065bf76532edd>>
+ * @relayHash 66e5911c9c5006a9512f42ed16b69e8c
  * @lightSyntaxTransform
  */
 
 /* tslint:disable */
 /* eslint-disable */
 // @ts-nocheck
+
+// @relayRequestID 9c67ce572b0c387fcb8a2798d09f334ad74c12d19a0a7ce79e9ca75fb0fd4660
 
 import { ConcreteRequest } from 'relay-runtime';
 export type SharedStorageRegistrationOutcome = "ALREADY_REGISTERED" | "DIRECTORY_UNAVAILABLE" | "INVALID_NAME" | "INVALID_SUBFOLDER" | "PRESET_UNAVAILABLE" | "REGISTERED" | "UNCONFIRMED" | "%future added value";
@@ -90,7 +93,7 @@ return {
   },
   "params": {
     "cacheID": "66e5911c9c5006a9512f42ed16b69e8c",
-    "id": null,
+    "id": "9c67ce572b0c387fcb8a2798d09f334ad74c12d19a0a7ce79e9ca75fb0fd4660",
     "metadata": {},
     "name": "StorageGrantsRegisterPresetMutation",
     "operationKind": "mutation",

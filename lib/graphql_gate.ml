@@ -144,7 +144,7 @@ let project_ask_rows ~include_resolved ~keeper_name
 let load_keeper_ask (auth : authorized)
     ({ keeper_name; ask_id } : Graphql_node_ref.keeper_ask) =
   match auth.reads_keeper with
-  | None -> Graphql_node_ref.Failed read_judge_missing
+  | None -> Graphql_node_ref.Failed (Gql_field_error.Failed read_judge_missing)
   | Some reads_keeper -> (
       if not (reads_keeper keeper_name) then
         Graphql_node_ref.Forbidden keeper_not_readable
@@ -152,7 +152,8 @@ let load_keeper_ask (auth : authorized)
         let base_path = auth.config.Workspace.base_path in
         match read_keeper_ask_rows ~base_path keeper_name with
         | Single_unavailable err ->
-            Graphql_node_ref.Failed (sanitize_ask_read_error err)
+            Graphql_node_ref.Failed
+              (Gql_field_error.Failed (sanitize_ask_read_error err))
         | Single_not_found -> Graphql_node_ref.Hidden
         | Single_rows rows -> (
             match List.assoc_opt ask_id rows with
@@ -1390,7 +1391,7 @@ let project_payload_definition (request : Schedule_domain.schedule_request) =
   let opaque () =
     Def_opaque
       { op_kind = Schedule_payload_projection.kind request
-      ; op_payload_json = Yojson.Safe.to_string payload_json
+      ; op_payload_json = Yojson.Safe.to_string (Schedule_payload_projection.public_payload_json payload_json)
       }
   in
   match Schedule_payload_projection.dispatch_view_detailed request with
@@ -1756,7 +1757,8 @@ let load_scheduled_automation_detail ~config ~schedule_id =
 
 let make_bundle (type ctx)
     ~(authorize :
-       ctx -> parent:string -> field:string -> (authorized, Gql_field_error.t) result) =
+       ctx -> parent:string -> field:string -> (authorized, Gql_field_error.t) result)
+    ~(keeper : (ctx, _) Graphql_node_ref.pointed) =
   (* --- Keeper Asks types --- *)
   let keeper_ask_scope_enum =
     Schema.enum "KeeperAskScope"
@@ -1904,7 +1906,9 @@ let make_bundle (type ctx)
         ; Schema.field "askId" ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]
             ~resolve:(fun _ (r : ask_row_view) -> r.ask_id)
-        ; Schema.field "keeper" ~typ:(Schema.non_null Schema.string)
+        ; Graphql_node_ref.keeper_field keeper
+            (fun (r : ask_row_view) -> Some r.ask_keeper)
+        ; Schema.field "keeperName" ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]
             ~resolve:(fun _ (r : ask_row_view) -> r.ask_keeper)
         ; Schema.field "askedAt" ~typ:(Schema.non_null Schema.float)
@@ -3164,7 +3168,7 @@ let make_bundle (type ctx)
                        raw)
             in
             (match parsed_cursor with
-            | Error detail -> Ok (sa_as_invalid_cursor detail)
+            | Error detail -> Ok (wrap_outcome (Outcome_invalid_cursor detail))
             | Ok after ->
                 let outcome =
                   Domain_pool_ref.submit_io_or_inline

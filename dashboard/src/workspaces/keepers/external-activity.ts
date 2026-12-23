@@ -4,6 +4,8 @@ import { isSecretJsonValue } from '../../components/primitives/structured-payloa
 import { isCloudEventProtocol } from '../runtime/webhook-protocols'
 import { parseDisplayJson } from '../../lib/display-json'
 import { isRecord } from '../../lib/type-guards'
+import { decodeReceiptDocument, receiptLines, type ReceiptDocument } from './connector-message-data'
+import { decodeUploads, type UploadReport, type DeliveryState } from './connector-upload-report'
 import { slackText } from './connector-slack-text'
 import { sanitizeConnectorLabel, sanitizeConnectorText } from './keepers-api'
 
@@ -43,7 +45,7 @@ export function receiptLabel(receipt: Receipt): string {
 }
 
 type Inbound = { readonly kind: 'message' | 'ambient' | 'webhook_in'; readonly state: 'received' }
-type Outbound = { readonly kind: 'post' | 'reply' | 'webhook_out'; readonly state: 'confirmed' | 'not_sent' | 'unconfirmed' }
+type Outbound = { readonly kind: 'post' | 'reply' | 'webhook_out'; readonly state: DeliveryState }
 
 export const ACTIVITY_DETAIL_LABELS = {
   signature_invalid: '서명 불일치',
@@ -75,7 +77,7 @@ export type ChatWriter = 'sender' | 'keeper' | 'operator'
  * the record no longer holds it. `withheld`: the record names another place.
  * `files` is present only where the record lists what was sent. */
 export type ChatMessage =
-  | { readonly status: 'shown'; readonly author: string | null; readonly authorId: string | null
+  | ReceiptDocument & { readonly status: 'shown'; readonly author: string | null; readonly authorId: string | null
       readonly text: string; readonly truncated: boolean; readonly writer: ChatWriter
       readonly files?: readonly ChatFile[] }
   | { readonly status: 'missing' | 'withheld' }
@@ -85,6 +87,10 @@ interface Common {
   readonly ts: number
   readonly label: string | null
 }
+
+type UploadEvidence =
+  | { readonly uploads?: UploadReport; readonly uploadsUnreadable?: never }
+  | { readonly uploads?: never; readonly uploadsUnreadable: true }
 
 export type Receipt = Common & (
   | { readonly service: 'webhook'; readonly installation: string; readonly keeper: string | null
@@ -96,8 +102,31 @@ export type Receipt = Common & (
     )
   | { readonly service: Channel; readonly keeper: string; readonly http: null; readonly tenantId: string | null
       readonly message?: ChatMessage }
-    & ((Inbound & { kind: 'message' | 'ambient' }) | (Outbound & { kind: 'post' | 'reply' }))
+    & ((Inbound & { kind: 'message' | 'ambient' }) | (Outbound & { kind: 'post' | 'reply' } & UploadEvidence))
 )
+
+// A confirmed answer can have an unconfirmed or missing file. Keep the
+// provider's message verdict intact while projecting all delivery evidence
+// into the same status for Settings, timeline filters and folded threads.
+export function receiptDelivery(receipt: Receipt) {
+  const evidence = receipt.kind === 'reply' || receipt.kind === 'post' ? receipt : undefined
+  const uploads = evidence?.uploads
+  const unreadable = evidence?.uploadsUnreadable === true
+  const uncertain = (uploads?.counts.unconfirmed ?? 0) > 0
+  const missing = (uploads?.counts.not_sent ?? 0) > 0
+  const hasFileIssues = unreadable || uncertain || missing
+  const outcome = receipt.state === 'unconfirmed' || uncertain
+    || (unreadable && receipt.state === 'confirmed') ? 'unsettled'
+    : receipt.state === 'not_sent' || receipt.state === 'rejected' || missing ? 'failed'
+    : 'succeeded'
+  const status = hasFileIssues && receipt.state === 'confirmed'
+    ? receipt.kind === 'post' ? '본문 확인' : '답변 확인'
+    : receiptLabel(receipt)
+  const headline = unreadable ? status + ' · 첨부 기록을 읽지 못했습니다'
+    : hasFileIssues ? status + ' · 첨부 ' + [uncertain && '미확인', missing && '누락'].filter(Boolean).join('·')
+    : status
+  return { uploads, hasFileIssues, outcome, headline } as const
+}
 
 export interface WebhookDelivery {
   readonly count: number
@@ -240,9 +269,16 @@ function decodeFiles(raw: unknown): { readonly files?: readonly ChatFile[] } {
   return { files: raw.map(decodeFile) }
 }
 
-// One line of plain text: the row has room for two wrapped lines, and the
-// conversation keeps the message's own line breaks and formatting.
-function decodeMessage(raw: unknown, service: Channel): ChatMessage {
+type Presentation = 'feed' | 'full'
+
+function displayText(raw: string, service: Channel, presentation: Presentation) {
+  if (presentation === 'full') return receiptLines(raw.replaceAll(colour, ''))
+  const plain = service === 'slack' ? slackText({ text: raw }, false).excerpt ?? raw : raw
+  const line = sanitizeConnectorText(plain.replaceAll(colour, '').replaceAll(/\s+/g, ' ')).trim()
+  return line.replaceAll(invisible, '') ? line : ''
+}
+
+function decodeMessage(raw: unknown, service: Channel, presentation: Presentation): ChatMessage {
   if (!isRecord(raw)) return invalid()
   if (raw.status === 'missing' || raw.status === 'withheld') return { status: raw.status }
   if (raw.status !== 'shown' || typeof raw.text !== 'string' || typeof raw.truncated !== 'boolean') return invalid()
@@ -250,18 +286,17 @@ function decodeMessage(raw: unknown, service: Channel): ChatMessage {
   if (writer !== 'sender' && writer !== 'keeper' && writer !== 'operator') return invalid()
   const name = sender(raw.author)
   const authorId = sender(raw.author_id)
-  const plain = service === 'slack' ? slackText({ text: raw.text }, false).excerpt ?? raw.text : raw.text
-  // A line break is a control character too: turn it into a space first.
-  const line = sanitizeConnectorText(plain.replaceAll(colour, '').replaceAll(/\s+/g, ' ')).trim()
-  const text = line.replaceAll(invisible, '') ? line : ''
+  const text = displayText(raw.text, service, presentation)
   return { status: 'shown', author: name ?? authorId, authorId, text, truncated: raw.truncated, writer,
-    ...decodeFiles(raw.attachments) }
+    ...decodeFiles(raw.attachments), ...decodeReceiptDocument(raw, isActivityId) }
 }
 
-function decodeReceipt(value: unknown): Receipt {
+function decodeReceipt(value: unknown, presentation: Presentation): Receipt {
   if (!isRecord(value)) return invalid()
   const { ts, service, kind, keeper, state, installation, http_status: http } = value
   if (typeof ts !== 'number' || seconds(ts) <= 0) return invalid()
+  const hasUploads = value.uploads !== undefined || value.uploads_unreadable !== undefined
+  if (hasUploads && kind !== 'reply' && kind !== 'post') return invalid()
   if (value.delivery !== undefined && (service !== 'webhook' || kind !== 'webhook_in')) return invalid()
   if (value.kept !== undefined && (value.kept !== true || kind !== 'webhook_in')) return invalid()
   if (keeper !== null && (typeof keeper !== 'string' || !keeper.trim())) return invalid()
@@ -299,10 +334,16 @@ function decodeReceipt(value: unknown): Receipt {
   if (!isChannel(service)) return invalid()
   if (keeper === null || installation !== null || http !== null) return invalid()
   const chat = { ...base, keeper, service, http, tenantId,
-    ...(value.message === undefined ? {} : { message: decodeMessage(value.message, service) }) }
+    ...(value.message === undefined ? {} : { message: decodeMessage(value.message, service, presentation) }) }
   if ((kind === 'message' || kind === 'ambient') && state === 'received') return { ...chat, kind, state }
   if ((kind === 'post' || kind === 'reply') && (state === 'confirmed' || state === 'not_sent' || state === 'unconfirmed')) {
-    return { ...chat, kind, state }
+    if (!hasUploads) return { ...chat, kind, state }
+    if (service !== 'slack' && service !== 'discord') return invalid()
+    if (value.uploads_unreadable !== undefined) {
+      if (value.uploads_unreadable !== true || value.uploads !== undefined) return invalid()
+      return { ...chat, kind, state, uploadsUnreadable: true }
+    }
+    return { ...chat, kind, state, uploads: decodeUploads(service, value.uploads) ?? invalid() }
   }
   return invalid()
 }
@@ -365,10 +406,12 @@ export interface ActivityPage {
   readonly next: string | null
 }
 
-function decodePage(raw: unknown, schema: string): ActivityPage {
+const historySchema = 'masc.external_activity.v1'
+
+function decodePage(raw: unknown, schema: string, presentation: Presentation = 'feed'): ActivityPage {
   if (!isRecord(raw) || raw.schema !== schema || !Array.isArray(raw.entries)
     || raw.entries.length > ACTIVITY_PAGE_SIZE) return invalid()
-  const entries = raw.entries.map(decodeReceipt)
+  const entries = raw.entries.map(row => decodeReceipt(row, presentation))
   const next = raw.next === null ? null : id(raw.next)
   if (next !== null && next !== entries.at(-1)?.id) return invalid()
   if (new Set(entries.map(row => row.id)).size !== entries.length
@@ -377,7 +420,26 @@ function decodePage(raw: unknown, schema: string): ActivityPage {
 }
 
 export function decodeActivity(raw: unknown): ActivityPage {
-  return decodePage(raw, 'masc.external_activity.v1')
+  return decodePage(raw, historySchema)
+}
+
+type ChatReceipt = Exclude<Receipt, { service: 'webhook' }>
+
+export function decodeFullMessage(raw: unknown, expected: ChatReceipt): string | null {
+  const page = decodePage(raw, historySchema, 'full')
+  const row = page.entries[0]
+  if (page.next !== null || page.entries.length !== 1 || !row
+    || !isTenantChannel(row.service)
+    || row.id !== expected.id || row.ts !== expected.ts || row.keeper !== expected.keeper
+    || row.service !== expected.service || row.tenantId !== expected.tenantId || row.label !== expected.label
+    || row.kind !== expected.kind || expected.message?.status !== 'shown') return invalid()
+  const body = row.message
+  if (body?.status !== 'shown') return null
+  if (body.truncated || body.writer !== expected.message.writer || body.authorId !== expected.message.authorId
+    || body.context?.kind !== expected.message.context?.kind || body.context?.id !== expected.message.context?.id) {
+    return invalid()
+  }
+  return body.text
 }
 
 export function decodeLatest(raw: unknown): readonly Receipt[] {

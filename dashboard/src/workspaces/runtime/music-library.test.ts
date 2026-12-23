@@ -49,7 +49,8 @@ describe('Music Studio workspace', () => {
       menu.open = true
       menu.dispatchEvent(new Event('toggle'))
     }
-    await vi.waitFor(() => expect(menu.hidden).toBe(false))
+    // The first recording also loads the module that edits it.
+    await vi.waitFor(() => expect(menu.hidden).toBe(false), { timeout: 10_000 })
     openMenu()
     await vi.waitFor(() => expect(list).toHaveBeenCalledWith(a.id, 0, expect.anything()))
     const library = host.querySelector<HTMLSelectElement>('[data-el=library]')!
@@ -199,7 +200,7 @@ describe('Music Studio workspace', () => {
 it('auditions the full written gate across tempo changes at the source MIDI resolution', async () => {
   const engine = await import('@coderline/alphatab')
   const { studioNotePreview } = await import('./music-preview')
-  const preview = studioNotePreview(engine, 2, 33, 52, 90, {
+  const preview = studioNotePreview(engine, 2, { program: 33, level: 100, pan: 64 }, 52, 90, {
     ppq: 480, tick: 480, duration: 720,
     tempos: [{ tick: 0, bpm: 120 }, { tick: 480, bpm: 100 }, { tick: 960, bpm: 60 }, { tick: 1200, bpm: 80 }],
   })

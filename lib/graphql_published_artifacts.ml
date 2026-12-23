@@ -106,6 +106,20 @@ let require_human_member (auth : authorized) =
       (Gql_field_error.Forbidden
          "service and player credentials do not read member artifacts")
 
+let load_published_artifact (auth : authorized) id =
+  match
+    Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+        Store.read_latest ~base_path:auth.config.base_path ~id)
+  with
+  | Ok revision -> Graphql_node_ref.Found (artifact_view_of_latest (id, revision))
+  | Error Store.Missing -> Graphql_node_ref.Hidden
+  | Error
+      ((Store.Invalid _ | Store.Unavailable _ | Store.Conflict _
+       | Store.Commit_uncertain _) as error) ->
+      Graphql_node_ref.Failed
+        (Gql_field_error.Failed
+           (sanitize_store_error ~host_detail:(host_detail_of_caller auth.caller) error))
+
 let read_published_artifacts ~(auth : authorized) =
   let* () = require_human_member auth in
   let host_detail = host_detail_of_caller auth.caller in
@@ -242,7 +256,12 @@ let read_published_artifact ~(auth : authorized) ~artifact_id ~revision
 (* GraphQL schema builders (polymorphic in ['ctx])                           *)
 (* ------------------------------------------------------------------------- *)
 
-let make_fields ~authorize =
+type 'ctx bundle =
+  { query_fields : ('ctx, unit) Schema.field list
+  ; artifact_typ : ('ctx, artifact_view option) Schema.typ
+  }
+
+let make_bundle ~authorize =
   let format_enum =
     Schema.enum "PublishedArtifactFormat"
       ~values:
@@ -318,7 +337,13 @@ let make_fields ~authorize =
         "One published artifact: its id and URL, which do not change, and \
          its latest revision. Every path gives the same values."
       ~fields:
-        [ Schema.field "artifactId"
+        [ Schema.field "id"
+            ~typ:(Schema.non_null Schema.guid)
+            ~args:Arg.[]
+            ~resolve:(fun _ (a : artifact_view) ->
+              Graphql_node_ref.encode
+                (Graphql_node_ref.Published_artifact a.av_artifact_id))
+        ; Schema.field "artifactId"
             ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]
             ~resolve:(fun _ (a : artifact_view) -> a.av_artifact_id)
@@ -472,30 +497,33 @@ let make_fields ~authorize =
     | Doc_workspace_mismatch msg -> doc_as_workspace_mismatch msg
     | Doc_unavailable msg -> doc_as_unavailable msg
   in
-  [ Schema.io_field "publishedArtifacts"
-      ~typ:(Schema.non_null listing_result_union)
-      ~args:Arg.[]
-      ~resolve:(fun info () ->
-        match
-          authorize info.ctx ~parent:"Query" ~field:"publishedArtifacts"
-        with
-        | Error msg -> Error msg
-        | Ok auth -> Result.map inject_listing (read_published_artifacts ~auth))
-  ; Schema.io_field "publishedArtifact"
-      ~typ:(Schema.non_null doc_result_union)
-      ~args:
-        Arg.
-          [ Arg.arg "artifactId" ~typ:(Arg.non_null Arg.string)
-          ; Arg.arg "revision" ~typ:Arg.int
-          ; Arg.arg "expectedBasePath" ~typ:Arg.string
-          ; Arg.arg "expectedMascRoot" ~typ:Arg.string
-          ]
-      ~resolve:(fun info () artifact_id revision expected_base_path
-          expected_masc_root ->
-        match authorize info.ctx ~parent:"Query" ~field:"publishedArtifact" with
-        | Error msg -> Error msg
-        | Ok auth ->
-            Result.map inject_document
-              (read_published_artifact ~auth ~artifact_id ~revision
-                 ~expected_base_path ~expected_masc_root))
-  ]
+  let query_fields =
+    [ Schema.io_field "publishedArtifacts"
+        ~typ:(Schema.non_null listing_result_union)
+        ~args:Arg.[]
+        ~resolve:(fun info () ->
+          match
+            authorize info.ctx ~parent:"Query" ~field:"publishedArtifacts"
+          with
+          | Error msg -> Error msg
+          | Ok auth -> Result.map inject_listing (read_published_artifacts ~auth))
+    ; Schema.io_field "publishedArtifact"
+        ~typ:(Schema.non_null doc_result_union)
+        ~args:
+          Arg.
+            [ Arg.arg "artifactId" ~typ:(Arg.non_null Arg.string)
+            ; Arg.arg "revision" ~typ:Arg.int
+            ; Arg.arg "expectedBasePath" ~typ:Arg.string
+            ; Arg.arg "expectedMascRoot" ~typ:Arg.string
+            ]
+        ~resolve:(fun info () artifact_id revision expected_base_path
+            expected_masc_root ->
+          match authorize info.ctx ~parent:"Query" ~field:"publishedArtifact" with
+          | Error msg -> Error msg
+          | Ok auth ->
+              Result.map inject_document
+                (read_published_artifact ~auth ~artifact_id ~revision
+                   ~expected_base_path ~expected_masc_root))
+    ]
+  in
+  { query_fields; artifact_typ }

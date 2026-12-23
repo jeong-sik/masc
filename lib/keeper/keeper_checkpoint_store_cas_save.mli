@@ -3,7 +3,9 @@
 
     [save_agent_core_if_source] installs a candidate over an expected source
     reference, and [save_agent_core_if_absent] installs one only when no
-    canonical exists; both return a [checkpoint_installation].
+    canonical exists; both return a [checkpoint_installation]. With
+    [keeper_name] an installed candidate's proof is kept for that Keeper's
+    turn, which goes on from it.
     [save_agent_core_if_source_with] is the first with the lock and the head
     writer passed in. [plan_for_session] plans a save that follows the
     canonical on disk and writes again the objects the session does not hold.
@@ -50,6 +52,7 @@ val plan_tail_for_session :
 
 val save_agent_core_if_source_with :
   ?require_absent:bool ->
+  ?keeper_name:string ->
   with_checkpoint_cas_lock:(session_dir:string ->
                             (string ->
                              checkpoint_installation) ->
@@ -76,6 +79,7 @@ val write_checkpoint_bytes :
   (Keeper_fs.durable_commit_outcome, Keeper_fs.durable_write_error) result
 
 val save_agent_core_if_source :
+  ?keeper_name:string ->
   session_dir:string ->
   expected_source_ref:Keeper_checkpoint_ref.t ->
   boundary:Agent_core.Checkpoint_objects.boundary ->
@@ -83,6 +87,7 @@ val save_agent_core_if_source :
   checkpoint_installation
 
 val save_agent_core_if_absent :
+  ?keeper_name:string ->
   session_dir:string ->
   boundary:Agent_core.Checkpoint_objects.boundary ->
   Agent_core.Checkpoint.t ->

@@ -24,22 +24,21 @@ let with_temp_dir prefix f =
 let test_runtime_toml =
   {|
 [runtime]
-default = "test_provider.test_model"
+default = "main"
 
 [providers.test_provider]
 display-name = "Test Provider"
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:1"
+max-concurrent = 1
 
-[models.test_model]
-api-name = "test-model"
+[runtime.orders.main]
+steps = [{ service = "test_provider", model = "test_model" }]
+
+[runtime.services.test_provider.models.test_model]
 max-context = 8192
 tools-support = true
 streaming = true
-
-[test_provider.test_model]
-is-default = true
-max-concurrent = 1
 |}
 ;;
 
@@ -790,6 +789,109 @@ let failure_roster ?before_list ?after_list f =
     ~args:(`Assoc [ "detailed", `Bool true ]) f
 ;;
 
+let test_receipt_scope () =
+  failure_roster ~before_list:register_failed_keeper
+    ~after_list:(fun config read ->
+      let store = Keeper_types_support.keeper_execution_receipt_store config "alpha" in
+      let check_trace fields applicable =
+        Dated_jsonl.append store
+          (`Assoc (fields @ [ "turn_count", `Int 42; "ended_at", `String "2026-10-20T00:00:00Z"
+                          ; "operator_disposition", `String "effect_review_required"
+                          ; "operator_disposition_reason", `String "terminal_effect_failed"
+                          ; "runtime", `Assoc [ "lane_evidence", `Null ] ]));
+        Keeper_tool_surface.For_testing.invalidate_keeper_list_cache ();
+        let open Yojson.Safe.Util in
+        let row = read () |> member "keepers" |> index 0 in
+        check (option string) "current action only applies to the same trace"
+          (if applicable then Some "effect_review_required" else None)
+          (row |> member "operator_disposition" |> to_string_option);
+        check string "a retiring trace cannot stop automatic recovery"
+          (if applicable then "blocked" else "retrying")
+          (row |> member "attention" |> member "state" |> to_string);
+        check string "history always retains the action" "effect_review_required"
+          (row |> member "receipt_disposition" |> member "kind" |> to_string)
+      in
+      let id trace = "trace_id", `String trace in
+      check_trace [ id "retired" ] false;
+      check_trace [ id "trace-alpha" ] true;
+      check_trace [] true;
+      check_trace [ "trace_id", `Null ] false;
+      check_trace [ id "trace-alpha"; id "trace-alpha" ] false)
+    (fun _ -> ())
+;;
+
+let check_registered_action reason previous expected_cause expected_action () =
+  failure_roster
+    ~before_list:(fun config ->
+      let base_path = config.Workspace.base_path in
+      ignore (Keeper_registry.For_testing.register ~base_path "alpha" (make_meta "alpha"));
+      Option.iter
+        (fun (kind, cause) ->
+          let store = Keeper_types_support.keeper_execution_receipt_store config "alpha" in
+          Dated_jsonl.append store
+            (`Assoc
+               [ "trace_id", `String "prior-trace"
+               ; "turn_count", `Int 42
+               ; "ended_at", `String "2026-10-20T00:00:00Z"
+               ; "operator_disposition", `String kind
+               ; "operator_disposition_reason", `String cause
+               ; "runtime", `Assoc [ "lane_evidence", `Null ]
+               ]))
+        previous;
+      Keeper_registry.set_failure_reason ~base_path "alpha" (Some reason))
+    (fun json ->
+      let open Yojson.Safe.Util in
+      let row = json |> member "keepers" |> index 0 in
+      check string "the live cause" expected_cause
+        (row |> member "last_failure" |> member "cause" |> to_string);
+      check (pair (option string) (option string)) "the live action"
+        (Some (fst expected_action), Some (snd expected_action))
+        (row |> member "operator_disposition" |> to_string_option,
+         row |> member "operator_disposition_reason" |> to_string_option);
+      let recorded = match member "receipt_disposition" row with
+        | `Null -> None
+        | receipt -> Some (member "kind" receipt |> to_string, member "reason" receipt |> to_string)
+      in
+      check (option (pair string string)) "the disposition recorded with the lane" previous recorded;
+      match previous with
+      | None -> check bool "no fabricated lane" true (member "runtime_lane_observation" row = `Null)
+      | Some _ ->
+        match Keeper_execution_receipt.runtime_lane_observation_of_yojson
+                (member "runtime_lane_observation" row) with
+        | Some (Runtime_lane_not_observed turn) ->
+          check string "the lane still describes its source receipt" "prior-trace"
+            turn.receipt_trace_id
+        | _ -> fail "lost earlier receipt history")
+;;
+
+let current_action_cases =
+  let review = "effect_review_required", "terminal_effect_failed" in
+  let config = "operator_action_required", "config_invalid" in
+  let execution =
+    Keeper_registry.Turn_effect_review
+      { reason = Terminal_effect_failed; code = "opaque"; runtime_id = None; detail = "fixture" }
+  in
+  let invalid =
+    Keeper_registry.Turn_configuration_error
+      { code = "missing_env_var"; field = Some "FIELD"; detail = "fixture" }
+  in
+  [ test_case "historical receipts retain only historical authority" `Quick test_receipt_scope
+  ; test_case "current effect, no receipt" `Quick
+      (check_registered_action execution None "effect_review_required" review)
+  ; test_case "current effect, earlier retry" `Quick
+      (check_registered_action execution (Some ("retry_later", "provider_runtime_error"))
+         "effect_review_required" review)
+  ; test_case "current effect, earlier setup" `Quick
+      (check_registered_action execution (Some config) "effect_review_required" review)
+  ; test_case "current setup, earlier effect" `Quick
+      (check_registered_action invalid (Some review) "configuration" config)
+  ; test_case "current effect, earlier pass" `Quick
+      (check_registered_action execution (Some ("pass", "healthy")) "effect_review_required" review)
+  ; test_case "current setup, earlier pass" `Quick
+      (check_registered_action invalid (Some ("pass", "healthy")) "configuration" config)
+  ]
+;;
+
 let test_current_failure_without_last_error () =
   failure_roster ~before_list:register_failed_keeper
     (check_roster_failure (Some (timeout_summary ())))
@@ -854,7 +956,7 @@ let test_fenced_empty_turn_row_carries_its_signature () =
   let summary, signature =
     match (Keeper_status_bridge.runtime_blocker_surface_of_failure_reason
         ~latest_receipt:(fun () -> Masc.Keeper_execution_receipt.No_receipt)) reason with
-    | Some surface -> Lazy.force surface.summary, surface.signature
+    | Some surface -> Lazy.force surface.summary, Keeper_status_bridge.runtime_blocker_signature surface
     | None -> fail "a fenced empty turn must produce a status surface"
   in
   check bool "the fenced surface has a machine wire to carry" true
@@ -1308,6 +1410,7 @@ let () =
         ; test_case "detailed row surfaces declared keeper group" `Quick
             test_detailed_row_surfaces_declared_group
         ] )
+    ; "current action", current_action_cases
     ; ( "current failure"
       , [ test_case "runtime walk store to typed TUI boundary" `Quick test_runtime_walk_store_to_tui
         ; test_case "timeout without last_error" `Quick test_current_failure_without_last_error

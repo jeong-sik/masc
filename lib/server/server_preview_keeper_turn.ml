@@ -79,6 +79,7 @@ let assigned_named (person : Login.person) keeper_id =
      | Some
          { Authz_runtime_state.provider_account_id
          ; owner = runtime_owner
+         ; asked = _
          ; self_grant = _
          ; self_effects = _
          } -> Ok (runtime_id, provider_account_id, engine_name, runtime_owner)
@@ -89,7 +90,7 @@ let assigned_named (person : Login.person) keeper_id =
          "Keeper %s has the Runtime %s, which the log does not have"
          (Authz_types.Keeper_id.to_string keeper_id)
          (Authz_types.Runtime_id.to_string runtime_id);
-       Error (E.Internal "The Runtime of this Keeper is not in the log."))
+       Error (E.Internal "The model of this Keeper is not in the log."))
 ;;
 
 let person_of_runtime_owner (person : Login.person) runtime_owner =
@@ -163,19 +164,22 @@ let refusal_error (refusal : Runtime_account_access.refusal) =
   | Runtime_account_access.No_membership _
   | Runtime_account_access.Not_a_declared_home
   | Runtime_account_access.Account_unavailable _
+  | Runtime_account_access.Account_unread _
   | Runtime_account_access.Host_account _
   | Runtime_account_access.Runtime_lent
   | Runtime_account_access.Turn_refused Authz_keeper_turn.Not_bootstrapped ->
     (* None of these reaches a turn of the preview:
        - it publishes its access before it listens;
        - a turn is no operator call and no turn of an operator Keeper;
-       - [Runtime_lent] answers a guest walk, and the preview runs Keeper
-         turns;
+       - [Runtime_lent] answers a guest's turn, and the preview runs the
+         owner's Keeper turns;
        - an admission makes the membership;
        - the runtime declares its home;
        - [Account_unavailable] answers a check of a person's own account. A
          turn on such an account is denied by its decision, and comes back
          as [Turn_refused (Denied _)];
+       - [Login.person_runtime] makes no runtime of an account that gave
+         nothing to start a client with, and says why itself;
        - the preview starts no host client;
        - its access is multi-account, and not a single user after Off;
        - the zone opened on a bootstrapped log. *)
@@ -243,7 +247,7 @@ let codex_failure (failure : Runtime_codex_app_server.error) : Conversation.fail
     | Runtime_codex_app_server.Timeout _ -> Conversation.Silent
     | Runtime_codex_app_server.Spawn_refused _ -> Conversation.Not_started
     | Runtime_codex_app_server.Invalid_config _
-    | Runtime_codex_app_server.Pre_tool_hook_not_in_force _ ->
+    | Runtime_codex_app_server.Thread_not_isolated ->
       Conversation.Configuration_refused
     | Runtime_codex_app_server.Reasoning_effort_admission_failed _
     | Runtime_codex_app_server.Turn_input_write_failed _
@@ -337,8 +341,8 @@ let call_claude
   let now_ms () = Int.of_float (Eio.Time.now clock *. ms_per_second) in
   let draw = Auth.generate_token in
   let recorded result = Result.map_error (record_error ~keeper_id) result in
-  (* Runtime load refuses a window the client cannot take
-     ([Runtime_config_validation.validate_runtime_max_context]). *)
+  (* A person's account is not asked for a model whose window the client cannot
+     take ([Runtime_person_template.question]). *)
   let* autocompact_window =
     Runtime_claude_code.autocompact_window (Runtime_instance.max_context_of_runtime runtime)
     |> Result.map_error (fun detail -> E.Account_runtime_invalid detail)
@@ -397,6 +401,10 @@ let call_claude
       ~clock
       ~cwd:Eio.Path.(Eio.Stdenv.fs env / cwd)
       ~account
+      ?reasoning_effort:
+        (Option.map
+           Runtime_claude_code.cli_admitted_reasoning_effort
+           runtime.Runtime_instance.model.reasoning_effort)
       ~session_mode
       ~on_stream_event:(Server_preview_keeper_turn_progress.observe progress)
       config
@@ -450,8 +458,8 @@ let call_claude
 
 (* An ephemeral thread: Codex writes no rollout and no history for it, as
    the turn writes nothing to the log. The posture is the default of the
-   client, its least one (Native_read): Codex has no Native_none, so the
-   multi-account preview refuses the turn before Codex starts (plan D3c). *)
+   client (Native_read), so the multi-account preview refuses the turn before
+   Codex starts (plan D3c). *)
 let call_codex
       ~env
       ~keeper_id
@@ -472,6 +480,7 @@ let call_codex
     let* () = native_error config.native in
     Runtime_codex_app_server.run_turn
       ~thread:Runtime_codex_app_server.Ephemeral
+      ?reasoning_effort:runtime.Runtime_instance.model.reasoning_effort
       ~mgr
       ~clock
       ~cwd
@@ -517,15 +526,15 @@ let run ~env ~(person : Login.person) ~pat ~base_path ~body =
         provider_account_id
         ~busy:(E.Account_call_running E.Runtime_account)
         (fun in_call ->
-           (* The binding is chosen by the Runtime id, so
-              [prepared.runtime_id] is [runtime_id], the one of [request]. *)
+           (* A recorded Runtime keeps its id, so [prepared.runtime_id] is
+              [runtime_id], the one of [request]. *)
            let* runtime_owner_person = person_of_runtime_owner person runtime_owner in
            let* prepared =
              Login.person_runtime
                in_call
                runtime_owner_person
                ~base_path
-               ~binding:(Runtime_account_runtime.Runtime (Authz_types.Runtime_id.to_string runtime_id))
+               (Login.Recorded runtime_id)
              |> Result.map_error login_error
            in
            let authorize account =

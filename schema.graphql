@@ -187,11 +187,7 @@ type BoardCommentContextItem {
   comment: BoardComment!
 }
 
-union BoardCommentIntake = BoardCommentIntakeCapReached | BoardCommentIntakeClosed | BoardCommentIntakeOpen
-
-type BoardCommentIntakeCapReached {
-  cap: Int!
-}
+union BoardCommentIntake = BoardCommentIntakeClosed | BoardCommentIntakeOpen
 
 type BoardCommentIntakeClosed {
   closed: BoardPostCloseState!
@@ -292,8 +288,6 @@ type BoardPostNotFound {
 type BoardPostOrigin {
   turnRef: String
   source: String
-  fusionRunId: String
-  fusionProducer: String
 }
 
 union BoardPostResult = BoardPostFound | BoardPostInvalidPage | BoardPostNotFound | BoardPostUnavailable
@@ -744,6 +738,24 @@ enum ConfigValueState {
   WRITTEN_UNSHIPPED
 }
 
+type ConnectorTurnsConnection {
+  edges: [ConnectorTurnsEdge!]!
+  pageInfo: PageInfo!
+  lookedBackTo: Float
+  unread: [ConnectorTurnsUnread!]!
+  hiddenKeepers: Int!
+}
+
+type ConnectorTurnsEdge {
+  cursor: String!
+  node: KeeperTurn!
+}
+
+type ConnectorTurnsUnread {
+  keeperName: String!
+  detail: String!
+}
+
 type DashboardCacheComputingEntry {
   key: String!
   computingForMs: Int!
@@ -866,6 +878,7 @@ type DashboardGateApprovalQueueUnavailable {
 type DashboardGateApprovalRule {
   ruleId: String!
   keeperName: String!
+  keeper: Keeper
   toolName: String!
   requestFingerprint: String!
   createdAt: Float!
@@ -917,6 +930,7 @@ type DashboardGateChannelImessage {
 
 type DashboardGateChannelKeeper {
   keeperName: String!
+  keeper: Keeper
 }
 
 type DashboardGateChannelSlack {
@@ -1090,6 +1104,7 @@ union DashboardGateOriginSource = DashboardGateOriginAdmittedSources | Dashboard
 type DashboardGatePendingApproval {
   approvalId: String!
   keeperName: String!
+  keeper: Keeper
   toolName: String!
   inputHash: String!
   sequence: Int!
@@ -1132,7 +1147,9 @@ type DashboardGateResolvedApproval {
   approvalId: String!
   event: String!
   keeperName: String!
+  keeper: Keeper
   toolName: String!
+  heldTool: String
   decision: String!
   decisionKind: DashboardGateDecisionKind!
   decisionReason: String
@@ -1518,17 +1535,12 @@ type EvidenceBoardPost {
   postId: String!
 }
 
-type EvidenceFusionRun {
-  reference: String!
-  runId: String!
-}
-
 type EvidenceNote {
   reference: String!
   text: String!
 }
 
-union EvidenceReference = EvidenceArtifact | EvidenceBoardPost | EvidenceFusionRun | EvidenceNote | EvidenceTask | EvidenceUnresolvable
+union EvidenceReference = EvidenceArtifact | EvidenceBoardPost | EvidenceNote | EvidenceTask | EvidenceUnresolvable
 
 type EvidenceTask {
   reference: String!
@@ -1802,6 +1814,7 @@ type Goal implements Node {
   linkedTaskSummary: GoalLinkedTaskSummary!
   pendingApprovalCount: Int!
   linkedKeeperNames: [String!]!
+  linkedKeepers: [Keeper!]
   activity: GoalActivity!
   tasks: [Task!]!
   tasksConnection(after: String, before: String, first: Int, last: Int): TaskConnection!
@@ -2430,6 +2443,48 @@ type GoalsSnapshot {
   rollup: GoalRollup!
 }
 
+union GraphqlHiveDeployment = GraphqlHiveDeploymentDeployed | GraphqlHiveDeploymentNoDocuments | GraphqlHiveDeploymentRetired | GraphqlHiveDeploymentRetrying | GraphqlHiveDeploymentSkipped | GraphqlHiveDeploymentStopped | GraphqlHiveDeploymentWaiting
+
+type GraphqlHiveDeploymentDeployed {
+  at: Float!
+  appVersion: String!
+  documents: Int!
+  pairWriteError: String
+}
+
+type GraphqlHiveDeploymentNoDocuments {
+  detail: String!
+}
+
+type GraphqlHiveDeploymentRetired {
+  at: Float!
+  appVersion: String!
+}
+
+type GraphqlHiveDeploymentRetrying {
+  at: Float!
+  retryReason: GraphqlHiveRetryReason!
+  httpStatus: Int
+  nextInSeconds: Float!
+  detail: String!
+}
+
+type GraphqlHiveDeploymentSkipped {
+  appVersion: String!
+}
+
+type GraphqlHiveDeploymentStopped {
+  at: Float!
+  stopReason: GraphqlHiveStopReason!
+  httpStatus: Int
+  detail: String!
+}
+
+type GraphqlHiveDeploymentWaiting {
+  at: Float!
+  detail: String!
+}
+
 union GraphqlHivePublish = GraphqlHivePublishEnded | GraphqlHivePublishOff | GraphqlHivePublishPublished | GraphqlHivePublishRetrying | GraphqlHivePublishSkipped | GraphqlHivePublishStopped | GraphqlHivePublishWaiting
 
 type GraphqlHivePublishEnded {
@@ -2498,6 +2553,7 @@ type GraphqlHiveStatus {
   target: String
   settingsProblems: [String!]!
   publish: GraphqlHivePublish!
+  deployment: GraphqlHiveDeployment
   usage: GraphqlHiveUsage!
 }
 
@@ -2674,6 +2730,14 @@ type HarnessVerdictRow {
   notesHash: String!
 }
 
+type Keeper implements Node {
+  id: ID!
+  name: String!
+  keeperId: String
+  observation: KeeperRosterRow!
+  activeTurn: KeeperTurnEntry
+}
+
 type KeeperActiveTurn {
   lane: KeeperTurnLane!
   turnRef: String
@@ -2695,7 +2759,8 @@ type KeeperAddonSubscription {
 type KeeperAsk implements Node {
   id: ID!
   askId: String!
-  keeper: String!
+  keeper: Keeper
+  keeperName: String!
   askedAt: Float!
   sourceTurnRef: KeeperAskSourceTurnRef
   context: String
@@ -3944,6 +4009,45 @@ type KeeperProfileNotFound {
   keeperName: String!
 }
 
+type KeeperReceiptDisposition {
+  kind: KeeperReceiptDispositionKind!
+  reason: KeeperReceiptDispositionReason!
+}
+
+enum KeeperReceiptDispositionKind {
+  PASS
+  FAIL_OPEN_NEXT_RUNTIME
+  RETRY_LATER
+  PASS_NEXT_MODEL
+  OPERATOR_ACTION_REQUIRED
+  EFFECT_REVIEW_REQUIRED
+  USER_CANCELLED
+  SKIPPED
+  UNKNOWN
+}
+
+enum KeeperReceiptDispositionReason {
+  HEALTHY
+  RUNTIME_EXHAUSTED
+  CONFIG_INVALID
+  AUTHORIZATION_REFUSED
+  DEGRADED_RETRY
+  RUNTIME_FALLBACK
+  TRANSIENT_RUNTIME_RETRY
+  PROVIDER_RUNTIME_ERROR
+  INTERNAL_ERROR
+  INPUT_REQUIRED
+  CANCELLED
+  PHASE_SKIPPED
+  TRANSCRIPT_CORRUPTION
+  OFFICIAL_CLIENT_SESSION_REFUSED
+  PROVIDER_ATTEMPT_EFFECT_FENCED
+  TOOL_CORRECTION_LOST
+  ACCEPT_REJECTED
+  TERMINAL_EFFECT_FAILED
+  UNMAPPED_RUNTIME_STATE
+}
+
 type KeeperRecentTurnSlot {
   startsAt: Int!
   ok: Int!
@@ -3978,7 +4082,7 @@ type KeeperRosterDeclared {
 
 type KeeperRosterPage {
   observerInstanceId: String!
-  keepers: [KeeperRosterRow!]!
+  members: [Keeper!]!
   count: Int!
   total: Int!
   limit: Int!
@@ -4011,6 +4115,7 @@ type KeeperRosterReady {
   runtimePathRest: KeeperPathRest!
   operatorDisposition: String
   operatorDispositionReason: String
+  receiptDisposition: KeeperReceiptDisposition
   failingSince: Float
   turnFailureStreak: KeeperTurnFailureStreak
   recentTurns: KeeperRecentTurns
@@ -4124,7 +4229,8 @@ type KeeperSandboxUnavailable {
 type KeeperToolApproval implements Node {
   id: ID!
   approvalId: String!
-  keeper: String!
+  keeper: Keeper
+  keeperName: String!
   toolCallId: String!
   tool: String!
   args: String!
@@ -4237,6 +4343,21 @@ type KeeperToolStats {
   timeline: [KeeperToolHourlyBucket!]!
 }
 
+type KeeperTurn implements Node {
+  id: ID!
+  keeperName: String!
+  keeper: Keeper
+  turnRef: String!
+  openedAt: Float!
+  closedAt: Float!
+  callsUntil: Float!
+  outcome: KeeperTurnOutcome!
+  cause: KeeperTurnCause!
+  services: [KeeperTurnService!]!
+  subjects: [KeeperTurnSubject!]!
+  closing: KeeperTurnClosing!
+}
+
 enum KeeperTurnActivity {
   PREPARING
   AWAITING_RESPONSE
@@ -4245,7 +4366,33 @@ enum KeeperTurnActivity {
   FAILED
 }
 
-union KeeperTurnEntry = KeeperTurnReady | KeeperTurnUnavailable
+type KeeperTurnBoardCause {
+  postId: String!
+  post: BoardPost
+}
+
+union KeeperTurnCause = KeeperTurnBoardCause | KeeperTurnOtherCause | KeeperTurnScheduleCause | KeeperTurnTaskCause
+
+union KeeperTurnClosing = KeeperTurnClosingAbsent | KeeperTurnClosingText | KeeperTurnClosingUnavailable
+
+enum KeeperTurnClosingAbsence {
+  NOTHING_WRITTEN
+  NO_JOURNAL
+}
+
+type KeeperTurnClosingAbsent {
+  reason: KeeperTurnClosingAbsence!
+}
+
+type KeeperTurnClosingText {
+  text: String!
+}
+
+type KeeperTurnClosingUnavailable {
+  detail: String!
+}
+
+union KeeperTurnEntry = KeeperTurnReady | KeeperTurnRefused | KeeperTurnUnavailable
 
 enum KeeperTurnFailureCause {
   AUTHORIZATION_REFUSED
@@ -4299,6 +4446,35 @@ type KeeperTurnOpenTool {
   sinceUnix: Float!
   cohort: KeeperTurnToolCohort
   reach: String
+}
+
+type KeeperTurnOtherCause {
+  kind: KeeperTurnOtherCauseKind!
+  sender: String
+}
+
+enum KeeperTurnOtherCauseKind {
+  KEEPER_ANSWER
+  WORKSPACE_MESSAGE
+  ROOM_MESSAGE
+  ASK_ANSWER
+  APPROVAL
+  TOOL_RESULT
+  PATCHBAY_EVENT
+  CHECK_RUN
+  BOOTSTRAP
+  NOT_RECORDED
+}
+
+enum KeeperTurnOutcome {
+  COMPLETED
+  ERRORED
+  CANCELLED
+  SAVE_FAILED
+  STALE_SAVE
+  CLOSE_MISSING
+  PROCESS_EXITED
+  ROLLED_OVER
 }
 
 type KeeperTurnPrefillProgress {
@@ -4363,6 +4539,7 @@ type KeeperTurnReady {
   chatControlToken: String!
   turn: KeeperActiveTurn
   waiting: KeeperTurnWaiting
+  waitingErrors: [KeeperTurnWaitingError!]!
 }
 
 type KeeperTurnRecordRow {
@@ -4380,6 +4557,10 @@ type KeeperTurnRecords {
   rows: [KeeperTurnRecordRow!]!
 }
 
+type KeeperTurnRefused {
+  keeperName: String!
+}
+
 enum KeeperTurnResponseChannel {
   NO_CONTENT
   PREFILL
@@ -4387,9 +4568,35 @@ enum KeeperTurnResponseChannel {
   TEXT
 }
 
+type KeeperTurnScheduleCause {
+  scheduleId: String!
+  title: String
+}
+
+type KeeperTurnService {
+  providerId: String!
+  label: String!
+  calls: Int!
+  failed: Int!
+  held: Int!
+}
+
 type KeeperTurnSourcePosition {
   generation: Int!
   startByte: Int!
+}
+
+type KeeperTurnSubject {
+  providerId: String!
+  label: String!
+  reference: String!
+  opaque: Boolean!
+  url: String
+}
+
+type KeeperTurnTaskCause {
+  taskId: String!
+  task: Task
 }
 
 type KeeperTurnToolCohort {
@@ -4407,6 +4614,7 @@ type KeeperTurnUnavailable {
   keeperName: String!
   detail: String!
   waiting: KeeperTurnWaiting
+  waitingErrors: [KeeperTurnWaitingError!]!
 }
 
 type KeeperTurnWaiting {
@@ -5044,6 +5252,7 @@ type McpClient implements Node {
   name: String!
   agentType: String!
   keeperName: String
+  keeper: Keeper
   keeperId: String
   status: AgentStatus!
   source: McpClientSource!
@@ -5171,10 +5380,13 @@ type ModelAccount {
   enabled: Boolean!
   billing: ModelBilling!
   login: String
+  loginCommand: String
   sameLoginAs: [String!]!
   standing: RuntimeStanding
+  accountFactNotedAt: Float
   usage: [ModelUsage!]!
   maxConcurrent: Int
+  listsModels: Boolean!
 }
 
 enum ModelBilling {
@@ -5192,21 +5404,76 @@ type ModelCall {
   failedAttempt: RuntimeFailedAttempt
 }
 
+enum ModelConnectBy {
+  LOGIN
+  TERMINAL
+  KEY
+  ADDRESS
+  OPEN
+}
+
+type ModelConnectableService {
+  service: String
+  label: String!
+  billing: ModelBilling!
+  by: ModelConnectBy!
+  command: String
+  installed: Boolean
+  page: String
+  connected: Int!
+  takesAnother: Boolean!
+  suggested: ModelSuggestion
+  offers: [ModelOffer!]!
+  unknownModelEfforts: [String!]
+}
+
+type ModelConnections {
+  found: [ModelFoundAccount!]!
+  services: [ModelConnectableService!]!
+}
+
+type ModelFoundAccount {
+  service: String!
+  label: String!
+  source: ModelFoundSource!
+  keptLogin: String
+  variable: String
+  login: String
+  sameLoginAs: [String!]!
+}
+
+enum ModelFoundSource {
+  OWN_LOGIN
+  KEPT_LOGIN
+  ENVIRONMENT
+  LOCAL_SERVER
+}
+
 type ModelJob {
   name: String!
   required: Boolean!
   enabled: Boolean!
   maxOutputTokens: Int
+  followsDefault: Boolean!
   steps: [ModelStep!]!
+  lacks: ModelJobLack
   answersNow: ModelPosition
   resumesAt: Float
+}
+
+enum ModelJobLack {
+  OUTPUT_LIMIT
+  MODEL
+  ABLE_ACCOUNT
 }
 
 type ModelKeeper {
   name: String!
   order: String
   followsDefault: Boolean!
+  outsideOrders: Boolean!
   next: ModelKeeperPosition
+  nextAfter: [ModelKeeperPosition!]!
   resumesAt: Float
   skipped: [ModelSkip!]!
   lastAnswered: ModelLastAnswer
@@ -5257,6 +5524,7 @@ type ModelOrder {
   answersNow: ModelPosition
   resumesAt: Float
   fusionSeats: [String!]!
+  goesOnToSpare: Boolean!
   spareUnreached: [Int!]!
 }
 
@@ -5279,6 +5547,7 @@ type ModelService {
   accounts: [ModelAccount!]!
   undecided: Boolean!
   offers: [ModelOffer!]!
+  unknownModelEfforts: [String!]
 }
 
 enum ModelServiceKind {
@@ -5294,7 +5563,9 @@ enum ModelServiceStart {
 type ModelSettings {
   generatedAt: String!
   revision: String!
+  running: Boolean!
   changedRevision: String
+  refusal: String
   contextCap: Int
   defaultOrder: String
   spareOrder: String
@@ -5322,6 +5593,11 @@ type ModelStep {
   window: Int
   calls: [ModelCall!]!
   refusal: String
+}
+
+type ModelSuggestion {
+  model: String!
+  effort: String
 }
 
 type ModelUsage {
@@ -5369,8 +5645,8 @@ type ModelsMetricsModel {
 }
 
 type Mutation {
-  savePatch(createOnly: Boolean, id: String!, toml: String!): SavePatchResult!
-  deletePatch(id: String!): DeletePatchResult!
+  savePatch(createOnly: Boolean, expectedRevision: String, id: String!, toml: String!): SavePatchResult!
+  deletePatch(expectedRevision: String, id: String!): DeletePatchResult!
   saveKeeperGroup(checks: [PatchbayGroupCheckInput!], createOnly: Boolean, description: String!, goals: [String!]!, id: String!, instructions: String!, name: String!, requiredIdentities: [String!]): SaveKeeperGroupResult!
   deleteKeeperGroup(id: String!): DeleteKeeperGroupResult!
   uploadCheckHarness(contentBase64: String!): CheckHarnessUpload!
@@ -5453,6 +5729,7 @@ type PatchbayCable {
   whenFilter: String!
   excludeActor: Boolean!
   gate: String
+  review: String
   lastSubjectKey: String
   lastFiredAt: Float
   passage: PatchbayCablePassage
@@ -5494,9 +5771,15 @@ type PatchbayCablePassageLinesUnreadable {
   detail: String!
 }
 
+type PatchbayCableTurn {
+  keeperName: String!
+  startedAt: Float!
+}
+
 type PatchbayCableWaiting {
   rowCount: Int!
   oldestAt: Float
+  turns: [PatchbayCableTurn!]!
 }
 
 type PatchbayCheckRun {
@@ -5777,7 +6060,8 @@ enum PatchbayInPort {
   ADDON_ACT
   UTILITY_TRIGGER
   WALK_RUN
-  GUEST_REPLY
+  CONNECTOR_TURN
+  CONNECTOR_REPLY
 }
 
 enum PatchbayLaneArchetype {
@@ -5896,7 +6180,14 @@ enum PatchbayOutPort {
   CHECK_FAILED
   CHECK_STOPPED
   CHECK_INVALID
-  GUEST_MESSAGE
+  CONNECTOR_MESSAGE
+  CONNECTOR_ANSWER
+}
+
+type PatchbayOutsideTextRule {
+  keeper: String!
+  writers: [String!]!
+  ask: [String!]!
 }
 
 type PatchbayOwnedPatch implements PatchbayPatchAuthority {
@@ -5920,6 +6211,7 @@ type PatchbayPassageRecord {
 
 type PatchbayPatch {
   id: String!
+  revision: String!
   name: String!
   description: String!
   enabled: Boolean!
@@ -5927,6 +6219,7 @@ type PatchbayPatch {
   toml: String!
   utilities: [PatchbayUtility!]!
   walks: [PatchbayWalk!]!
+  outsideText: [PatchbayOutsideTextRule!]!
   cables: [PatchbayCable!]!
   archetype: PatchbayLaneArchetype
   cover: String
@@ -5970,12 +6263,26 @@ type PatchbaySharedPatch implements PatchbayPatchAuthority {
   editable: Boolean!
 }
 
+type PatchbayShutGuestPath {
+  keeperName: String!
+  reason: PatchbayShutGuestPathReason!
+  patchId: String
+}
+
+enum PatchbayShutGuestPathReason {
+  NOT_WIRED
+  TURNED_OFF
+  NOT_VOUCHED
+  WRITER_FILTERED
+}
+
 type PatchbaySnapshot {
   groups: [PatchbayGroup!]!
   refusedGroups: [PatchbayRefusedFile!]!
   unresolvedKeepers: [PatchbayUnresolvedKeeper!]!
   patches: [PatchbayPatch!]!
   refusedPatches: [PatchbayRefusedFile!]!
+  shutGuestPaths: [PatchbayShutGuestPath!]!
   templates: [PatchbayTemplate!]!
   refusedTemplates: [PatchbayRefusedFile!]!
   availableTools: [PatchbayToolPort!]!
@@ -5985,6 +6292,10 @@ type PatchbaySnapshot {
   goalThroughput: PatchbayGoalThroughput!
   goalProducerHold: PatchbayGoalProducerHold
   configuredKeeperNames: [String!]!
+  outsideTextWriters: [String!]!
+  outsideTextEffects: [String!]!
+  outsideTextReadable: Boolean!
+  outsideTextProblems: [String!]!
   walkToolNames: [String!]!
   walkMemoryNames: [String!]!
   walkHostKeeperNames: [String!]!
@@ -6044,7 +6355,6 @@ enum PatchbayTemplateOutputBinding {
 enum PatchbayToolCategory {
   PLAN
   OPERATOR
-  RUNTIME
   RUN
   AGENT
   TASK
@@ -6095,6 +6405,7 @@ enum PatchbayUndeliveredReason {
   QUORUM_SHORT
   GATE_UNREAD
   GATE_SHUT
+  WRITER_FILTERED
 }
 
 type PatchbayUnresolvedKeeper {
@@ -6156,14 +6467,14 @@ enum PatchbayWalkLaw {
   REVIEWER_SENDS_OUTSIDE
   REVIEWER_WIRED
   UNKNOWN_WALK
-  GUEST_MESSAGE_NOT_TO_WALK
-  GUEST_MESSAGE_TWICE
-  GUEST_WALK_UNREVIEWED
-  GUEST_WALK_OTHER_INPUT
-  GUEST_ANSWER_TWICE
-  GUEST_WALK_UNANSWERED
-  GUEST_ANSWER_ELSEWHERE
-  REPLY_NOT_FROM_GUEST_WALK
+  CONNECTOR_MESSAGE_ELSEWHERE
+  CONNECTOR_TURN_OTHER_INPUT
+  CONNECTOR_ANSWER_ELSEWHERE
+  CONNECTOR_REPLY_OTHER_INPUT
+  CONNECTOR_REVIEWER_ELSEWHERE
+  CONNECTOR_MESSAGE_TWICE
+  CONNECTOR_ANSWER_TWICE
+  CONNECTOR_PATH_UNPAIRED
 }
 
 type PatchbayWalkRefusal {
@@ -6181,8 +6492,7 @@ type PersonIntegration {
   integrationId: String!
   displayName: String!
   connect: [PersonConnectMethod!]!
-  models: [String!]!
-  withheld: [PersonWithheldModel!]!
+  models: [PersonModel!]!
   calls: PersonIntegrationCalls!
 }
 
@@ -6203,22 +6513,10 @@ enum PersonIntegrationRefusal {
   PERSON_HOMES_UNREAD
 }
 
-type PersonWithheldModel {
+type PersonModel {
   model: String!
-  reason: PersonWithheldReason!
-}
-
-enum PersonWithheldReason {
-  MODEL_UNDECLARED
-  RUNTIME_DECLARATION_INVALID
-  MISSING_CREDENTIAL
-  INVALID_CREDENTIAL
-  UNSUPPORTED_RUNTIME
-  TOOLS_NOT_DECLARED
-  INVALID_CONFIGURATION
-  CLIENT_NOT_AUTHENTICATED
-  CLIENT_NOT_STARTED
-  ACCOUNT_NOT_AUTHORIZED
+  efforts: [String!]
+  thinkingSwitch: Boolean!
 }
 
 type PersonalKeeper {
@@ -6247,11 +6545,6 @@ type PresetAssignment {
   runtime: String!
 }
 
-type PresetBoolSetting {
-  state: PresetSavedSettingState!
-  value: Boolean
-}
-
 type PresetDefaultPromptChange {
   key: String!
   savedSha256: String
@@ -6273,6 +6566,7 @@ type PresetDetailFound {
   preset: PresetSnapshot!
   directory: String!
   savedSettings: PresetSavedSettings!
+  jobsBackToDefault: [PresetJobBackToDefault!]
   promptFiles: [PresetPromptFile!]!
   defaultPrompts: PresetDefaultPrompts!
 }
@@ -6294,18 +6588,17 @@ type PresetInstruction {
   text: String!
 }
 
-type PresetIntSetting {
-  state: PresetSavedSettingState!
-  value: Int
+type PresetJobBackToDefault {
+  job: String!
+  onNow: Boolean!
+  lacks: ModelJobLack
 }
 
 type PresetLane {
   laneId: String!
-  available: Boolean!
   enabled: Boolean!
-  slots: [String!]!
-  maxOutputTokens: PresetIntSetting!
-  thinking: PresetBoolSetting!
+  steps: [PresetStep!]
+  maxOutputTokens: Int
 }
 
 type PresetManifest {
@@ -6317,11 +6610,6 @@ type PresetManifest {
   keepers: [String!]!
   assignmentCount: Int!
   laneCount: Int!
-}
-
-type PresetPreservedLaneSetting {
-  lane: String!
-  setting: String!
 }
 
 type PresetPromptFile {
@@ -6338,12 +6626,6 @@ type PresetPromptOverride {
   templateVariables: [String!]!
 }
 
-enum PresetSavedSettingState {
-  UNRECORDED
-  CLEARED
-  VALUE
-}
-
 type PresetSavedSettings {
   status: PresetSavedSettingsStatus!
   reason: String
@@ -6355,21 +6637,23 @@ enum PresetSavedSettingsStatus {
   UNAVAILABLE
 }
 
-type PresetSkippedLane {
-  lane: String!
-  reason: String!
-}
-
 type PresetSnapshot {
   name: String!
   description: String!
   createdAt: String!
-  preservedLaneSettings: [PresetPreservedLaneSetting!]!
-  skippedLanes: [PresetSkippedLane!]!
   promptOverrides: [PresetPromptOverride!]!
   instructions: [PresetInstruction!]!
   assignments: [PresetAssignment!]!
   lanes: [PresetLane!]!
+}
+
+type PresetStep {
+  service: String!
+  model: String!
+  effort: String
+  thinking: Boolean
+  ownAccounts: [String!]
+  request: [ModelRequestValue!]!
 }
 
 type PresetUnreadable {
@@ -6496,27 +6780,16 @@ type ProviderAccounts {
 type ProviderRuntime {
   runtimeId: String!
   providerAccountId: String!
-  model: ProviderRuntimeModel!
-}
-
-union ProviderRuntimeModel = ProviderRuntimeModelKnown | ProviderRuntimeModelUnread
-
-type ProviderRuntimeModelKnown {
   model: String!
-}
-
-type ProviderRuntimeModelUnread {
-  reason: ProviderRuntimeUnread!
+  effort: String
+  thinking: Boolean
+  unread: ProviderRuntimeUnread
 }
 
 enum ProviderRuntimeUnread {
   CONFIGURATION_UNAVAILABLE
   TEMPLATE_NOT_DECLARED
-  MODEL_NOT_BOUND
-  RUNTIME_NOT_BOUND
   NOT_MATERIALIZED
-  KEY_MISSING
-  KEY_UNREADABLE
 }
 
 type ProviderUsageHistoryPoint {
@@ -6564,7 +6837,8 @@ enum ProviderUsageUtilizationUnit {
   CREDIT_OVERAGE
 }
 
-type PublishedArtifact {
+type PublishedArtifact implements Node {
+  id: ID!
   artifactId: String!
   url: String!
   latestRevision: PublishedArtifactRevision!
@@ -6804,6 +7078,7 @@ type Query {
   runtimeDefaults: RuntimeDefaultsSnapshot!
   runtimeResolved: RuntimeResolved!
   modelSettings: ModelSettings!
+  modelConnections: ModelConnections!
   personIntegrations: [PersonIntegration!]!
   personalKeepers: [PersonalKeeper!]!
   providerAccounts: ProviderAccounts!
@@ -6902,6 +7177,7 @@ type Query {
   laneAddonActionStatus(instanceId: String!, requestId: String!): LaneAddonActionStatusResult!
   mergedActivityConnection(after: String, first: Int, keeper: String, search: String, sources: [MergedActivitySource!]): MergedActivityConnection!
   keeperForksFleet(keeper: String, limitPerKeeper: Int, view: KeeperForkView): KeeperForksFleetSnapshot!
+  connectorTurns(after: String, before: String, first: Int, keepers: [String!], last: Int): ConnectorTurnsConnection!
   webPushKey: String!
   webPushSubscriptions: [WebPushSubscription!]!
 }
@@ -7050,6 +7326,7 @@ type RuntimeConfigRaw {
   path: String!
   sourceRevision: String!
   sourceText: String!
+  matchesLoadedConfig: Boolean!
 }
 
 type RuntimeConsoleSinkMetrics {
@@ -7394,9 +7671,11 @@ type RuntimeResolvedRuntime {
   providerId: String!
   model: String!
   modelTableId: String!
+  bindingTableKey: String
   declaredReasoningEffort: String
   transport: RuntimeTransport!
   exactSlotKind: ExactSlotKind!
+  exactBodyDeadlineMissing: Boolean!
   isLocal: Boolean!
   credentialState: RuntimeCredentialState!
   supportsImageInput: Boolean!
@@ -8578,7 +8857,8 @@ type Task implements Node {
 }
 
 type TaskAwaitingVerification {
-  assignee: String!
+  assignee: Keeper
+  assigneeName: String!
   startedAt: String!
   submittedAt: String!
   verificationId: String!
@@ -8601,7 +8881,8 @@ type TaskCancelled {
 }
 
 type TaskClaimed {
-  assignee: String!
+  assignee: Keeper
+  assigneeName: String!
   claimedAt: String!
 }
 
@@ -8624,7 +8905,8 @@ enum TaskDeletionCleanupState {
 }
 
 type TaskDone {
-  assignee: String!
+  assignee: Keeper
+  assigneeName: String!
   completedAt: String!
   notes: String
 }
@@ -8723,7 +9005,8 @@ type TaskHistoryUnavailable {
 }
 
 type TaskInProgress {
-  assignee: String!
+  assignee: Keeper
+  assigneeName: String!
   startedAt: String!
 }
 

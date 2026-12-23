@@ -179,7 +179,7 @@ val decode : string -> node_ref option
 | BoardComment | `commentId` (작업공간) | `Board_dispatch.get_comment ~reader`. 댓글과 부모 글을 한 번에 읽고(`Board.read_comment_and_post`), reader 가 부모 글을 읽을 수 있을 때만 준다 | 부모 글의 `boardPost` 검사 | |
 | BoardSubBoard | `subBoardId` (작업공간) | `list_sub_boards` 에서 id 로 고른다. `get_sub_board` (`board_dispatch.ml:1480`)는 slug 도 받아서, 한 하위 게시판을 두 id 로 부르게 된다 | `boardSubBoards` | |
 | Attachment | `att_` + sha256 (작업공간, 내용 주소) | `get_meta` (`attachment_store.ml:1058`) | `boardPost` 검사를 먼저 하고, REST 와 같은 `Server_auth_context.may_read_attachment` 로 첨부마다 다시 묻는다 | Keeper 대화와 저장소를 같이 써서 이름은 `BoardAttachment` 가 아니라 `Attachment` 다. 글·댓글의 `attachments` 는 읽지 못한 첨부를 뺀 목록이다. 첨부마다 파일이 따로라서, 하나를 못 읽었다고 필드를 실패시키면 Board 페이지 전체가 오류가 된다. 빠진 첨부는 `attachmentIds` 에 남고, 그 까닭은 `node(id:)` 가 답한다 |
-| PublishedArtifact | `artifactId` (작업공간) | `read` (`published_artifact_store.ml:82`) | `publishedArtifact` | ② 뒤 |
+| PublishedArtifact | `artifactId` (작업공간) | `read_latest` (`published_artifact_store.ml`). `read` 는 판의 본문까지 읽어서, 본문을 못 읽으면 목록에는 있는 산출물이 Node 로는 실패한다 | `publishedArtifact` 와 사람 회원 검사 | ② 뒤 |
 | Repository | `repositoryId` (작업공간) | `Repo_store.load_all` 이 읽은 목록에서 고른다. `find` 는 없는 id 와 읽지 못한 파일을 같은 오류로 답한다 | `repositories` | §3.6 |
 | KeeperAsk | `askId` (Keeper 마다) | `rows_result` 가 읽은 Keeper 로그에서 고른다 (`keeper_ask_store.ml:193`) | `keeperAsks` 와 `reads_keeper` | 칸: Keeper 이름, ask id |
 | LaneAddonAsk | 요청 id (declaration 마다) | `installation_questions` 가 읽은 declaration 전부의 로그에서 고른다 (`lane_addon_runtime.ml:6875`). 하나라도 깨지면 루트처럼 오류다 | `laneAddonAsks` | 칸: declaration id, ask id. KeeperAsk 와 저장소가 다른 별개 실체 |
@@ -223,7 +223,7 @@ val decode : string -> node_ref option
 | ArtifactCheck | 판 하나에 대한 사람 확인. `id` 필드는 실은 artifact id 라서 `artifact` 필드로 바꾼다 |
 | RepositoryPullsEntry | 저장소에 대한 PR 관측. `repository` 필드를 단다 |
 | MergedActivityEntry | 다섯 저장소 위의 피드 투영 |
-| EvidenceBoardPost, EvidenceTask, EvidenceFusionRun | 판정 안의 포인터. nullable `post`, `task` 필드를 단다 |
+| EvidenceBoardPost, EvidenceTask | 판정 안의 포인터. nullable `post`, `task` 필드를 단다 |
 | PatchbayCable, PatchbayUtility, PatchbayWalk | 패치 문서의 한 줄. walk 는 실행 기록을 읽게 되면 다시 본다. `id: String!` 은 §3.6 대로 이름을 바꾼다 |
 | KeeperAddonSubscription, SharedStorageGrant, SharedStorageAddonGrant | 관계 행. `keeper`, `declaration` 필드를 단다 |
 | SharedStorageCandidate | Keeper 의 투영 |
@@ -247,7 +247,7 @@ val decode : string -> node_ref option
   - 약점이 있다. 지우고 같은 이름으로 다시 만들면 같은 id 라서, Relay store 가 새 Keeper 를 옛 레코드에 합친다. 합친 레코드는 다시 읽을 때 응답 값으로 덮인다. 지운 Keeper 는 `node(id:)` 가 `null` 이다.
   - Uid 는 `keeperId: String` 필드다. 시작한 Keeper 에만 값이 있다. `McpClient.keeperId` 와 같은 값이라 화면이 두 레코드를 견줄 수 있다.
 - **관측은 셋이다.** 시작함, 선언만 있음, 읽지 못함을 union 으로 가른다.
-- **진행 중인 턴**(`active_turn`, `waiting_summary`)은 `reads_keeper` 판정을 따로 받는다.
+- **진행 중인 턴**은 `reads_keeper` 판정을 따로 받는다. 서버에서는 `Query.keeperTurns` 의 `KeeperTurnReady.turn` 과 `.waiting` 이다. `active_turn`, `waiting_summary` 는 Dashboard 와 TUI 가 목록 행에 붙여 부르는 이름이다.
   - 판정이 거절하면 `null` 이 아니라 읽기 실패 union 멤버로 답한다. `null` 은 「진행 중인 턴이 없다」는 뜻이라서, 가려진 것과 섞으면 안 된다.
   - 판정이 없으면 오류다.
 - **필드를 고른 만큼만 읽는다.** 지금 서버에는 싼 행(`Roster_row`)과 상세 행(`Detail_row`)이 있고, `detailed` 인자가 행 전체의 모양을 정한다. GraphQL 에서는 고른 필드가 읽을 것을 정한다. 이렇게 하려면 부모 RFC §3.7 의 요청 단위 값 공유가 먼저 있어야 한다.
@@ -275,19 +275,21 @@ type Keeper implements Node {
   name: String!
   keeperId: String
   observation: KeeperRosterRow!
+  activeTurn: KeeperTurnEntry    # 진행 중인 턴. reads_keeper 를 따로 받는다
 }
 
 type KeeperRosterPage {
-  keepers: [KeeperRosterRow!]!   # 지금 필드. 읽는 곳을 옮긴 뒤 지운다
-  keeperNodes: [Keeper!]!        # 새 필드. 이름은 층 2 가 정한다
+  members: [Keeper!]!
   …
 }
 ```
 
 - `KeeperRosterRow` 의 세 멤버는 그대로 `observation` 이 된다. 목록과 `node(id:)` 가 같은 `Keeper` 레코드를 준다. 감싸는 타입을 두는 까닭은 §4 의 마지막 대안에 있다.
-- `keepers` 를 제자리에서 `[Keeper!]!` 로 바꾸지 않는다. TUI(`keepers_roster_graphql_query.ml`)와 Dashboard(`keepers-api.ts`, `pulse-data.ts`, `keeper-roster-names.ts`)의 query 가 `... on KeeperRosterReady` 로 이 필드를 고르기 때문이다. §3.6 의 순서를 따른다.
 - 행은 서버의 타입 있는 레코드에서 나온다. REST JSON 과 GraphQL 이 그 레코드를 읽는다. `roster_row_of_json` 은 지운다. 모르는 값은 기본값이 아니라 `KeeperRosterUnreadable` 이나 오류다.
-- 권한은 `keepers` 와 같다(`CanBroadcast`). 진행 중인 턴은 위 결정대로 `reads_keeper` 를 따로 받는다.
+- 권한은 `Query.keepers` 를 따른다(`CanBroadcast`). 진행 중인 턴은 위 결정대로 `reads_keeper` 를 따로 받는다.
+  - `activeTurn` 은 `keeperTurns` 의 union 을 그대로 쓴다. 이 union 에 `KeeperTurnRefused` 멤버를 더한다. `keeperTurns` 는 거절된 Keeper 를 빼므로 이 멤버를 내지 않는다.
+  - 나머지 두 멤버에는 `waitingErrors` 를 더한다. `waiting` 을 읽지 못한 까닭이다. `keeperTurns` 는 이 까닭을 목록 전체에 한 번 적지만, `activeTurn` 하나만 읽는 쪽은 그 목록을 보지 못한다.
+  - 턴 census 는 한 요청의 페이지 하나나 `node(id:)` 하나가 많아야 한 번 읽는다. `activeTurn` 을 고르지 않으면 읽지 않고, 로스터 캐시에 두지 않는다. 요청 단위 값 공유(부모 RFC §3.7)가 생기면 그리로 옮긴다.
 - `chatControlToken` 은 §6 의 1번이다.
 
 **간선.** 문자열 115개는 두 갈래다.
@@ -300,7 +302,7 @@ type KeeperRosterPage {
 - 문자열 필드가 이미 다른 이름이면(`McpClient.keeperName`, `Goal.linkedKeeperNames`) 간선을 더하기만 한다. PR 하나다.
 - 문자열 필드가 간선의 이름을 차지하고 있으면 §3.6 의 세 단계다. 1 에서 같은 값의 `keeperName` 을 더하고, 2 에서 읽는 곳을 옮기고, 3 에서 `keeper` 를 간선으로 뒤집는다. 12-09 RFC 의 「먼저 `keeperName` 으로」를 모든 필드에 넓힌 것이다.
   - 예: `KeeperToolApproval.keeper`(`schema.graphql:3977`), `KeeperAsk.keeper`(`:2548`), `PatchbayCheckRun.keeper`, `PatchbayWalk.keeper`, `PresetAssignment.keeper`, `WorldMemoryWriter.keeper`, Task 상태 넷의 `assignee`(문자열은 `assigneeName`). 전체 목록은 아래 층 2 의 표다.
-  - 복수형도 같다. `KeeperGroup.keepers: [String!]!` 같은 필드는 `keeperNames` 를 더한 뒤 `keepers: [Keeper!]!` 로 뒤집는다.
+  - 복수형도 같다. `KeeperGroup.keepers: [String!]!` 같은 필드는 `keeperNames` 를 더한 뒤 `keepers: [Keeper!]` 로 뒤집는다.
   - `KeeperMemoryHealth.keeper` 와 `KeeperMemoryHealth.keepers` 는 이미 Keeper 가 아닌 객체(`KeeperMemoryHealthRow`, `schema.graphql:3336-3337`)다. 층 2 의 표가 이 둘을 다른 이름으로 옮길지 정한다.
 
 층 2 의 첫 PR 이 115개를 이 두 갈래와 「빼는 필드」로 나눈 표를 PR 본문에 적는다. 표에는 이름을 비워야 하는 필드인지도 적는다. 간선은 Dashboard 가 읽는 것부터 묶어서 단다.
@@ -310,7 +312,7 @@ type KeeperRosterPage {
 3. 승인과 질문: `KeeperToolApproval.keeper`, `KeeperAsk.keeper`, `McpClient.keeperName`, DashboardGate 넷
 4. 그 밖: Patchbay, Schedule, Candle, WorldMemory, Sandbox, Gate 커넥터, 저장소
 
-하나를 가리키는 간선은 nullable 이다. 이름이 Keeper 가 아닐 수 있고(`assignee`), Keeper 가 지워졌을 수 있다. 목록 간선(`[Keeper!]!`)은 그런 이름을 뺀다. 이름 전부는 `keeperNames` 에 남는다.
+하나를 가리키는 간선은 nullable 이다. 이름이 Keeper 가 아닐 수 있고(`assignee`), Keeper 가 지워졌을 수 있다. 목록 간선(`[Keeper!]`)은 그런 이름을 뺀다. 이름 전부는 `keeperNames` 에 남는다. 목록 간선도 nullable 이다. 읽을 권한이 없거나, Keeper 목록이나 그 안의 Keeper 하나를 읽지 못하거나, 한 요청의 간선 한도를 넘으면 그 간선만 `null` 이 되고, 그 객체와 같은 요청의 다른 필드는 남는다(#62020).
 
 ### 3.6 스키마를 바꾸는 순서
 
@@ -375,7 +377,7 @@ Dashboard 가 새 Node 를 쓰는 일(refetchable fragment, 투영 타입 지우
 4. **PersonIntegration 과 SetupIntegration 은 같은 실체인가.** 같다면 한 타입으로 합친 뒤 Node 로 올린다. 다르면 둘 다 Node 가 아닌 것(§3.4)에 더한다. SetupIntegration 은 층 5 에서 다른 다섯과 같이 `id` 이름을 바꾼다. PersonIntegration 은 runtime.toml provider 를 사람에게 보이는 꼴로 옮긴 것이다(`lib/person_integrations_view.ml:107-111`). 그래서 `integrationId` 는 provider id 를 가리키는 값으로 그대로 둔다.
 5. **턴의 id.** `KeeperFailedTurn` 의 `traceId`·`turnId` 는 nullable 이고 `KeeperTurnRecords` 는 `absoluteTurn` 을 쓴다. 턴은 실체지만 id 가 하나가 아니다.
 6. **AsyncRequest 를 누가 읽나.** 루트는 관리자, 저장소는 제출자만 허용한다.
-7. **FusionRun.** 실체지만 GraphQL 타입과 읽기 권한이 없다. `EvidenceFusionRun.runId`, `BoardPostOrigin.fusionRunId` 가 가리킨다.
+7. **FusionRun.** 실체지만 GraphQL 타입과 읽기 권한이 없다. Patchbay 사건의 `fusion_run` 포인터가 가리킨다.
 8. **KeeperToolCall, 메모리 fact, Skill, LaneAddonPackage.** `executionId` 가 nullable 이다. fact 는 아홉 타입에 흩어져 있다. Skill 은 id 가 세 칸이다. Package 의 id 에는 호스트 절대 경로가 들어간다.
 9. **DashboardGate 승인은 KeeperToolApproval 과 같은 승인인가.** `DashboardGatePendingApproval` 과 `DashboardGateResolvedApproval` 은 `approvalId` 를 쓴다. 출처는 `Rules_types.pending_approval` 과 결정 기록이다(`lib/graphql_dashboard_gate.ml:118-119,434`). `KeeperToolApproval` 은 `Keeper_tool_approval_registry.pending` 에서 온다(`lib/graphql_api.ml:7027-7093`). 같은 승인이면 §3.2 의 여섯째다. 지금 보이는 고장이면 층 1 에, 아니면 그 실체를 Node 로 올리는 층에 넣는다(§3.2 표 아래). `DashboardGateApprovalRule`(`ruleId`)을 Node 로 올릴지도 같이 정한다.
 10. **재지 않은 실체.** `VerificationRequest`(`requestId`)와 `WorldMemoryClaim`(`claimId`, `revision`)은 id 로 찾는 함수와 권한을 재지 않았다.

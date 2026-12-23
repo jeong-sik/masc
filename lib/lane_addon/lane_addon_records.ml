@@ -2,15 +2,6 @@ open Result.Syntax
 
 module String_map = Map.Make (String)
 
-let map_result f values =
-  let rec loop acc = function
-    | [] -> Ok (List.rev acc)
-    | value :: rest ->
-      let* mapped = f value in
-      loop (mapped :: acc) rest
-  in
-  loop [] values
-
 type grant =
   | Board of { source_id : string; visibilities : Board_types.visibility list }
   | Repository of { source_id : string; repository_id : string; paths : string list }
@@ -36,7 +27,7 @@ let strings fields key =
   match List.assoc_opt key fields with
   | Some (`List (_ :: _ as values)) ->
     let* values =
-      map_result
+      Masc_result_list.map
         (function
           | `String text -> Ok text
           | _ -> Error (key ^ " holds strings"))
@@ -60,7 +51,7 @@ let grant_of_json = function
        let* () = exact_keys [ "source_id"; "kind"; "visibilities" ] fields in
        let* names = strings fields "visibilities" in
        let* visibilities =
-         map_result
+         Masc_result_list.map
            (fun name ->
               match Masc_board_handlers.Board_core_classify.visibility_of_string name with
               | Some visibility -> Ok visibility
@@ -91,7 +82,7 @@ let grants_of_binding = function
     (match List.assoc_opt "records" fields with
      | None -> Ok []
      | Some (`List values) ->
-       let* grants = map_result grant_of_json values in
+       let* grants = Masc_result_list.map grant_of_json values in
        let ids = List.map source_id grants in
        if List.length (List.sort_uniq String.compare ids) = List.length ids then Ok grants
        else Error "records names the same source_id twice"
@@ -669,7 +660,7 @@ let review_record ~session node =
     rest_of ~session ~query:review_comments_query ~variables:[ "id", `String node_id ]
       ~extract:(in_data [ "node"; "comments" ]) first
   in
-  let* comments = map_result comment_record comments in
+  let* comments = Masc_result_list.map comment_record comments in
   Ok
     (`Assoc
        [ "id", `Int id; "author", author; "submitted_at", submitted_at; "state", `String state
@@ -686,7 +677,7 @@ let pull_record ~session ~sha node =
     all_nodes ~session ~query:reviews_query ~variables:[ "id", `String node_id ]
       ~extract:(in_data [ "node"; "reviews" ])
   in
-  let* reviews = map_result (review_record ~session) reviews in
+  let* reviews = Masc_result_list.map (review_record ~session) reviews in
   Ok
     (`Assoc
        [ "kind", `String "pull_request"; "number", `Int number; "title", `String title; "body", `String body

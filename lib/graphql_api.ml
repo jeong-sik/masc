@@ -112,6 +112,7 @@ let field_permissions : (string * string * field_gate) list =
   (* The accounts, their logins and the limits they have used, as
      runtimeAccounts is. *)
   ; ("Query", "modelSettings", Holds Masc_domain.CanAdmin)
+  ; ("Query", "modelConnections", Holds Masc_domain.CanAdmin)
   ; ("Query", "runtimeAccounts", Holds Masc_domain.CanAdmin)
   (* The operator's Hive settings, schema publish and usage report state (RFC
      the-registry-knows-who-reads-each-field stages 1c and 3b): the
@@ -229,6 +230,7 @@ let field_permissions : (string * string * field_gate) list =
   ; ("Query", "laneAddonSlice", Holds Masc_domain.CanReadState)
   ; ("Query", "laneAddonActionStatus", Holds Masc_domain.CanReadState)
   ; ("Query", "mergedActivityConnection", Holds Masc_domain.CanReadState)
+  ; ("Query", "connectorTurns", Holds Masc_domain.CanReadState)
   ; ("Query", "keeperForksFleet", Holds Masc_domain.CanReadState)
   ; ("Query", "personIntegrations", Owns_provider)
   ; ("Query", "personalKeepers", Owns_keeper)
@@ -382,20 +384,7 @@ let graphql_measure_direction_name = function
   | Gmd_at_least -> "AT_LEAST"
   | Gmd_at_most -> "AT_MOST"
 
-type goal_activity_source =
-  | Gas_task
-  | Gas_approval
-  | Gas_runtime
-  | Gas_goal_metadata
-  | Gas_multiple
-[@@deriving enumerate]
-
-let goal_activity_source_name = function
-  | Gas_task -> "TASK"
-  | Gas_approval -> "APPROVAL"
-  | Gas_runtime -> "RUNTIME"
-  | Gas_goal_metadata -> "GOAL_METADATA"
-  | Gas_multiple -> "MULTIPLE"
+open Graphql_goal_activity
 
 type verification_tool_disposition =
   | Vtd_completed
@@ -674,21 +663,11 @@ type goal_links_entry = {
 }
 
 type goal_links_table = {
-  keeper_metas : Keeper_meta_contract.keeper_meta list;
+  (* Why the Keeper names could not be read. Every [linked_keeper_names] is
+     empty then. *)
+  keeper_names_unread : string option;
   entries : goal_links_entry StringMap.t;
 }
-
-type goal_activity_observed_view = {
-  source : goal_activity_source;
-  last_activity_at : string;
-  stagnation_seconds : int;
-  latest_keeper_ref : string option;
-  latest_turn_ref : int option;
-}
-
-type goal_activity_view =
-  | Activity_observed of goal_activity_observed_view
-  | Activity_unavailable of string
 
 type goal_task_links_unavailable_view = {
   detail : string;
@@ -847,6 +826,11 @@ type live_ctx = {
      entry point did not supply a judge; a field that lists per-Keeper rows
      then fails instead of listing every Keeper's. *)
   reads_keeper : (string -> bool) option;
+  (* The Keeper census with waiting summaries that [Query.keeperTurns] and
+     [Keeper.activeTurn] read. *)
+  keeper_turn_census :
+    Workspace.config ->
+    (Server_keeper_waiting_inventory.turns_waiting_typed, string) result;
   (* The Board reader of the caller: which posts the caller may read. [None]
      when the entry point did not supply one; a field that reads the Board
      then fails instead of reading it as anyone. *)
@@ -880,6 +864,7 @@ type live_ctx = {
   goal_verification_runs_cache : memoized_goal_verification_runs option ref;
   lane_runs_cache : memoized_lane_runs option ref;
   keeper_groups_cache : memoized_keeper_groups option ref;
+  keeper_reader_cache : Graphql_keepers.keeper_reader option ref;
   entity_edge_resolutions : int ref;
   response_cache_stamps : backing_cache_stamp list ref;
   response_cache_taint : bool ref;
@@ -1221,23 +1206,6 @@ let project_goal_links config pending_approvals_lookup load_tasks =
                   let task_goal_index =
                     Workspace_goal_index.build_task_goal_index ~goal_task_links ()
                   in
-                  let keeper_metas =
-                    (match Keeper_meta_store.keeper_names_result config with
-                     | Ok names -> names
-                     | Error detail ->
-                         Log.Keeper.warn "graphql goals: keeper names unread: %s" detail;
-                         [])
-                    |> List.filter_map (fun keeper_name ->
-                           match Keeper_meta_store.read_meta config keeper_name with
-                           | Ok (Some meta) -> Some meta
-                           | Ok None | Error _ -> None)
-                  in
-                  let keeper_name_set =
-                    List.fold_left
-                      (fun acc (meta : Keeper_meta_contract.keeper_meta) ->
-                        StringSet.add meta.name acc)
-                      StringSet.empty keeper_metas
-                  in
                   let tasks_by_goal_id =
                     List.fold_left
                       (fun acc (task : Masc_domain.task) ->
@@ -1256,6 +1224,14 @@ let project_goal_links config pending_approvals_lookup load_tasks =
                       StringMap.empty tasks
                     |> StringMap.map List.rev
                   in
+                  let keeper_names, keeper_names_unread =
+                    match Keeper_meta_store.keeper_names_result config with
+                    | Ok names -> (names, None)
+                    | Error detail ->
+                        Log.Keeper.warn "graphql goals: keeper names unread: %s" detail;
+                        ([], Some detail)
+                  in
+                  let keeper_name_set = StringSet.of_list keeper_names in
                   let approvals_by_goal_id =
                     List.fold_left
                       (fun acc approval_json ->
@@ -1313,35 +1289,15 @@ let project_goal_links config pending_approvals_lookup load_tasks =
                           acc)
                       all_goal_ids StringMap.empty
                   in
-                  Ok { keeper_metas; entries }))
-
-let read_keeper_runtime_trust_safe ~config
-    ~(meta : Keeper_meta_contract.keeper_meta) =
-  try Keeper_runtime_trust_snapshot.snapshot_json ~config ~meta with
-  | Eio.Cancel.Cancelled _ as exn -> raise exn
-  | exn ->
-      `Assoc
-        [ ("snapshot_status", `String "unavailable")
-        ; ("snapshot_error", `String (Printexc.to_string exn))
-        ; ("latest_causal_event", `Null)
-        ; ("causal_timeline", `List [])
-        ]
+                  Ok { keeper_names_unread; entries }))
 
 let project_goal_activity config goal_links_lookup =
   match Lazy.force goal_links_lookup with
   | Error detail -> Ok (fun _goal -> Activity_unavailable detail)
   | Ok table ->
       let now_ts = Time_compat.now () in
-      let keeper_metas_by_name =
-        List.fold_left
-          (fun acc (meta : Keeper_meta_contract.keeper_meta) ->
-            StringMap.update meta.name
-              (function Some _ as existing -> existing | None -> Some meta)
-              acc)
-          StringMap.empty table.keeper_metas
-      in
       (* Only Keepers linked to at least one Goal can contribute to any Goal's
-         activity lookup; load their latest receipt and runtime trust snapshot
+         activity lookup; load their latest receipt and decision event
          together off the main Eio domain. *)
       let linked_keeper_names =
         StringMap.fold
@@ -1350,163 +1306,38 @@ let project_goal_activity config goal_links_lookup =
           table.entries StringSet.empty
         |> StringSet.elements
       in
-      let latest_receipts_by_keeper, runtime_trust_by_keeper =
+      let activity_by_keeper =
         match linked_keeper_names with
-        | [] -> (StringMap.empty, StringMap.empty)
+        | [] -> StringMap.empty
         | _ :: _ ->
             Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-                let receipts =
-                  Keeper_execution_receipt.latest_json_by_keeper config
-                    linked_keeper_names
-                  |> List.fold_left
-                       (fun acc (keeper_name, receipt) ->
-                         StringMap.update keeper_name
-                           (function Some _ as existing -> existing | None -> Some receipt)
-                           acc)
-                       StringMap.empty
-                in
-                let trusts =
-                  List.fold_left
-                    (fun acc keeper_name ->
-                      match StringMap.find_opt keeper_name keeper_metas_by_name with
-                      | None -> acc
-                      | Some meta ->
-                          let trust = read_keeper_runtime_trust_safe ~config ~meta in
-                          StringMap.add keeper_name trust acc)
-                    StringMap.empty linked_keeper_names
-                in
-                (receipts, trusts))
+                List.fold_left
+                  (fun acc keeper_name ->
+                    let receipt = Keeper_execution_receipt.latest_json config keeper_name in
+                    let decision =
+                      Keeper_runtime_trust_snapshot.latest_activity ~config ~keeper_name
+                    in
+                    match keeper_event ~keeper_name ~receipt ~decision with
+                    | Some event -> StringMap.add keeper_name event acc
+                    | None -> acc)
+                  StringMap.empty linked_keeper_names)
       in
-      let runtime_trust_of keeper_name =
-        StringMap.find_opt keeper_name runtime_trust_by_keeper
-      in
-      let trust_latest_event json =
-        match Json_util.assoc_member_opt "latest_causal_event" json with
-        | Some (`Assoc _ as event) -> Some event
-        | Some _ | None -> None
-      in
-      let timestamped source values =
-        values
-        |> List.filter_map (fun raw ->
-               Masc_domain.parse_iso8601_opt raw
-               |> Option.map (fun ts -> (ts, raw, source)))
-      in
-      let lookup (goal : Goal_store.goal) : goal_activity_view =
+      let lookup (goal : Goal_store.goal) =
         let entry = links_for_goal table goal.id in
-        let direct_receipt_refs =
-          entry.linked_keeper_names
-          |> List.filter_map (fun keeper_name ->
-                 StringMap.find_opt keeper_name latest_receipts_by_keeper
-                 |> Option.map (fun receipt -> (keeper_name, receipt)))
+        let runtime =
+          List.filter_map
+            (fun name -> StringMap.find_opt name activity_by_keeper)
+            entry.linked_keeper_names
         in
-        let direct_runtime_trusts =
-          entry.linked_keeper_names
-          |> List.filter_map (fun keeper_name ->
-                 runtime_trust_of keeper_name
-                 |> Option.map (fun trust -> (keeper_name, trust)))
-        in
-        let task_values =
-          List.map Masc_domain.task_last_transition_at entry.linked_tasks
-        in
-        let approval_values =
-          entry.linked_approvals
-          |> List.filter_map (fun json ->
-                 Json_util.get_float json "requested_at"
-                 |> Option.map Masc_domain.iso8601_of_unix_seconds)
-        in
-        let receipt_values =
-          direct_receipt_refs
-          |> List.filter_map (fun (_, receipt) ->
-                 Json_util.get_string receipt "ended_at")
-        in
-        let runtime_values =
-          direct_runtime_trusts
-          |> List.filter_map (fun (_, trust) ->
-                 Option.bind (trust_latest_event trust) (fun ev ->
-                     Json_util.get_string ev "ts"))
-        in
-        let candidates =
-          timestamped Gas_task task_values
-          @ timestamped Gas_approval approval_values
-          @ timestamped Gas_runtime (receipt_values @ runtime_values)
-          @ timestamped Gas_goal_metadata [ goal.updated_at ]
-          |> List.sort (fun (l, _, _) (r, _, _) -> Float.compare r l)
-        in
-        match candidates with
-        | [] ->
-            Activity_unavailable "No timestamp candidate parsed for this goal"
-        | (latest_ts, raw, src) :: rest ->
-            let latest_sources =
-              src
-              :: (rest
-                  |> List.filter_map (fun (ts, _, cand_src) ->
-                         if Float.equal ts latest_ts then Some cand_src else None))
-              |> List.sort_uniq (fun a b ->
-                     String.compare
-                       (goal_activity_source_name a)
-                       (goal_activity_source_name b))
-            in
-            let source =
-              match latest_sources with
-              | [ single ] -> single
-              | [] | _ :: _ :: _ -> Gas_multiple
-            in
-            let stagnation_seconds =
-              int_of_float (max 0.0 (now_ts -. latest_ts))
-            in
-            let receipt_refs =
-              direct_receipt_refs
-              |> List.filter_map (fun (keeper_name, receipt) ->
-                     Option.bind (Json_util.get_string receipt "ended_at")
-                       Masc_domain.parse_iso8601_opt
-                     |> Option.map (fun ts ->
-                            ( ts
-                            , keeper_name
-                            , Json_util.get_int receipt "turn_count" )))
-            in
-            let runtime_refs =
-              direct_runtime_trusts
-              |> List.filter_map (fun (keeper_name, trust) ->
-                     Option.bind (trust_latest_event trust) (fun ev ->
-                         Json_util.get_float ev "ts_unix")
-                     |> Option.map (fun ts ->
-                            (ts, keeper_name, Json_util.get_int trust "turn_id")))
-            in
-            let latest_keeper_ref, latest_turn_ref =
-              match
-                receipt_refs @ runtime_refs
-                |> List.sort (fun (l, _, _) (r, _, _) -> Float.compare r l)
-              with
-              | [] -> (None, None)
-              | (top_ts, top_keeper, top_turn) :: more ->
-                  let winners =
-                    (top_keeper, top_turn)
-                    :: (more
-                        |> List.filter_map (fun (ts, k, turn) ->
-                               if Float.equal ts top_ts then Some (k, turn)
-                               else None))
-                    |> List.sort_uniq (fun (lk, lt) (rk, rt) ->
-                           let cmp = String.compare lk rk in
-                           if cmp <> 0 then cmp
-                           else Option.compare Int.compare lt rt)
-                  in
-                  (match winners with
-                   | [ (k, turn) ] -> (Some k, turn)
-                   | [] | _ :: _ :: _ -> (None, None))
-            in
-            Activity_observed
-              {
-                source;
-                last_activity_at = raw;
-                stagnation_seconds;
-                latest_keeper_ref;
-                latest_turn_ref;
-              }
+        project_activity ~now_ts ~updated_at:goal.updated_at
+          ~tasks:(List.map Masc_domain.task_last_transition_at entry.linked_tasks)
+          ~approvals:entry.linked_approvals ~runtime
       in
       Ok lookup
 
 let make_live_ctx ~(config : Workspace_utils.config) ~caller ?read_cache_stats
     ?keeper_costs ?runtime_probe ?tool_series ?models_metrics ?reads_keeper
+    ?(keeper_turn_census = Server_keeper_waiting_inventory.keeper_turns_by_name)
     ?board_reader ?reads_attachment ?authz_state
     ?(observer_instance_id = Build_identity.runtime_instance_id) () =
   let tasks_cache = ref None in
@@ -1535,6 +1366,7 @@ let make_live_ctx ~(config : Workspace_utils.config) ~caller ?read_cache_stats
       tool_series;
       models_metrics;
       reads_keeper;
+      keeper_turn_census;
       board_reader;
       reads_attachment;
       authz_state;
@@ -1565,6 +1397,7 @@ let make_live_ctx ~(config : Workspace_utils.config) ~caller ?read_cache_stats
       goal_verification_runs_cache = ref None;
       lane_runs_cache = ref None;
       keeper_groups_cache = ref None;
+      keeper_reader_cache = ref None;
       entity_edge_resolutions = ref 0;
       response_cache_stamps = ref [];
       response_cache_taint = ref false;
@@ -1792,13 +1625,26 @@ let node_root_field = function
       "boardPost"
   | Graphql_node_ref.Board_sub_board_node -> "boardSubBoards"
   | Graphql_node_ref.Repository_node -> "repositories"
+  | Graphql_node_ref.Published_artifact_node -> "publishedArtifact"
   | Graphql_node_ref.Keeper_ask_node -> "keeperAsks"
   | Graphql_node_ref.Lane_addon_ask_node -> "laneAddonAsks"
+  | Graphql_node_ref.Keeper_node -> "keepers"
+  | Graphql_node_ref.Keeper_turn_node -> "connectorTurns"
 
 (* The type check of a Node type whose read context is the request itself:
    the permission row of its root field. *)
 let authorize_node_type ctx node_type =
   authorize_entry ctx ~parent:"Query" ~field:(node_root_field node_type)
+
+(* The read context [Query.keepers] and the Keeper Node share. *)
+let keepers_reader (live : live_ctx) : Graphql_keepers.authorized =
+  { Graphql_keepers.config = live.workspace_config
+  ; caller = live.caller
+  ; reads_keeper = live.reads_keeper
+  ; authz_state = live.authz_state
+  ; observer_instance_id = live.observer_instance_id
+  ; read_turn_census = live.keeper_turn_census
+  }
 
 let require_live = function
   | Introspection_only -> failwith "unreachable in introspection context"
@@ -1822,7 +1668,16 @@ let load_goal_node live goal_id =
   match load_goals_memoized live with
   | Ok mg -> loaded_of_option (StringMap.find_opt goal_id mg.mg_by_id)
   | Error unavailable ->
-      Graphql_node_ref.Failed (Goal_store.unavailable_to_string unavailable)
+      Graphql_node_ref.Failed
+        (Gql_field_error.Failed (Goal_store.unavailable_to_string unavailable))
+
+(* [node(id:)] and every edge of the request share one reader, so the roster's
+   names are listed once. The response cache never holds a Keeper: the fields
+   it admits ([prepare_operation]) reach none. *)
+let load_keeper_node (live : live_ctx) keeper_name =
+  (memoize "keeper_reader" live.keeper_reader_cache (fun () ->
+       Graphql_keepers.keeper_reader ~auth:(keepers_reader live)))
+    keeper_name
 
 let load_mcp_client_node (live : live_ctx) name =
   let rows, read_failures =
@@ -1838,11 +1693,12 @@ let load_mcp_client_node (live : live_ctx) name =
   | None ->
       (match read_failures with
        | [] -> Graphql_node_ref.Hidden
-       | failures -> Graphql_node_ref.Failed (String.concat "; " failures))
+       | failures ->
+           Graphql_node_ref.Failed (Gql_field_error.Failed (String.concat "; " failures)))
 
 let load_task_node (live : live_ctx) task_id =
   match load_tasks_memoized live with
-  | Error detail -> Graphql_node_ref.Failed detail
+  | Error detail -> Graphql_node_ref.Failed (Gql_field_error.Failed detail)
   | Ok mt ->
       (match StringMap.find_opt task_id mt.mt_by_id with
        | Some task -> Graphql_node_ref.Found task
@@ -1863,7 +1719,7 @@ let load_task_node (live : live_ctx) task_id =
                 ( Workspace_query.Task_unobserved
                 | Workspace_query.Task_deletion_recorded _ ) ->
                 Graphql_node_ref.Hidden
-            | Error detail -> Graphql_node_ref.Failed detail))
+            | Error detail -> Graphql_node_ref.Failed (Gql_field_error.Failed detail)))
 
 (* [verificationRuns] and [keeperGroups] answer [Unavailable] and [node(id:)]
    answers [Failed] for what these two readers catch. Both fields call the
@@ -1881,12 +1737,12 @@ let read_keeper_groups live =
 
 let load_verification_run_node live verification_id =
   match read_verification_runs live with
-  | Error detail -> Graphql_node_ref.Failed detail
+  | Error detail -> Graphql_node_ref.Failed (Gql_field_error.Failed detail)
   | Ok mvr -> loaded_of_option (StringMap.find_opt verification_id mvr.mvr_by_id)
 
 let load_keeper_group_node live group =
   match read_keeper_groups live with
-  | Error detail -> Graphql_node_ref.Failed detail
+  | Error detail -> Graphql_node_ref.Failed (Gql_field_error.Failed detail)
   | Ok kg ->
       loaded_of_option
         (match group with
@@ -2520,7 +2376,7 @@ let activity_as_unavailable =
 (* ------------------------------------------------------------------------- *)
 
 (* [evt_target] is the reference without its prefix: the artifact path, the
-   note text, or the board post, fusion run, or task id. *)
+   note text, or the board post or task id. *)
 type evidence_reference_target = {
   evt_reference : string;
   evt_target : string;
@@ -2530,7 +2386,6 @@ type evidence_reference_form =
   | Evidence_artifact of evidence_reference_target
   | Evidence_note of evidence_reference_target
   | Evidence_board_post of evidence_reference_target
-  | Evidence_fusion_run of evidence_reference_target
   | Evidence_task of evidence_reference_target
   | Evidence_unresolvable of evidence_reference_target
 
@@ -2558,9 +2413,6 @@ let classify_evidence_reference reference =
   | Workspace_verification_store.Collaboration_reference
       (Workspace_verification_store.Board_source, post_id) ->
       Ok (Evidence_board_post (target post_id))
-  | Workspace_verification_store.Collaboration_reference
-      (Workspace_verification_store.Fusion_source, run_id) ->
-      Ok (Evidence_fusion_run (target run_id))
   | Workspace_verification_store.Collaboration_reference
       (Workspace_verification_store.Task_source, task_id) ->
       Ok (Evidence_task (target task_id))
@@ -2595,10 +2447,6 @@ let evidence_as_board_post =
   Schema.add_type evidence_reference_typ
     (evidence_reference_target_typ "EvidenceBoardPost" ~target_field:"postId")
 
-let evidence_as_fusion_run =
-  Schema.add_type evidence_reference_typ
-    (evidence_reference_target_typ "EvidenceFusionRun" ~target_field:"runId")
-
 (* The Task is named by id only. A [Task] edge here would fail the whole
    answer when the Task store cannot be read. *)
 let evidence_as_task =
@@ -2613,7 +2461,6 @@ let wrap_evidence_reference = function
   | Evidence_artifact target -> evidence_as_artifact target
   | Evidence_note target -> evidence_as_note target
   | Evidence_board_post target -> evidence_as_board_post target
-  | Evidence_fusion_run target -> evidence_as_fusion_run target
   | Evidence_task target -> evidence_as_task target
   | Evidence_unresolvable target -> evidence_as_unresolvable target
 
@@ -3452,49 +3299,6 @@ let task_todo_typ =
           ~resolve:(fun _ () -> true)
       ]
 
-let task_claimed_typ =
-  Schema.obj "TaskClaimed"
-    ~fields:
-      [ Schema.field "assignee"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (v : task_claimed_view) -> v.tc_assignee)
-      ; Schema.field "claimedAt"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (v : task_claimed_view) -> v.tc_claimed_at)
-      ]
-
-let task_in_progress_typ =
-  Schema.obj "TaskInProgress"
-    ~fields:
-      [ Schema.field "assignee"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (v : task_in_progress_view) -> v.tip_assignee)
-      ; Schema.field "startedAt"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (v : task_in_progress_view) -> v.tip_started_at)
-      ]
-
-let task_done_typ =
-  Schema.obj "TaskDone"
-    ~fields:
-      [ Schema.field "assignee"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (v : task_done_view) -> v.td_assignee)
-      ; Schema.field "completedAt"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (v : task_done_view) -> v.td_completed_at)
-      ; Schema.field "notes"
-          ~typ:Schema.string
-          ~args:Arg.[]
-          ~resolve:(fun _ (v : task_done_view) -> v.td_notes)
-      ]
-
 let task_cancelled_typ =
   Schema.obj "TaskCancelled"
     ~fields:
@@ -3516,12 +3320,6 @@ let task_lifecycle_typ : (ctx, [ `TaskLifecycle ]) Schema.abstract_typ =
   Schema.union "TaskLifecycle"
 
 let lifecycle_as_todo = Schema.add_type task_lifecycle_typ task_todo_typ
-let lifecycle_as_claimed = Schema.add_type task_lifecycle_typ task_claimed_typ
-
-let lifecycle_as_in_progress =
-  Schema.add_type task_lifecycle_typ task_in_progress_typ
-
-let lifecycle_as_done = Schema.add_type task_lifecycle_typ task_done_typ
 
 let lifecycle_as_cancelled =
   Schema.add_type task_lifecycle_typ task_cancelled_typ
@@ -3601,7 +3399,45 @@ type entity_graph_types = {
     Verification_run_registry.run option ->
     (ctx, [ `VerificationRunResult ]) Schema.abstract_value;
   eg_keeper_roster_page_typ : ctx Graphql_keepers.roster_page_typ;
+  eg_keeper :
+    (live_ctx, Keeper_id.Keeper_name.t, Graphql_keepers.keeper) node_entry;
 }
+
+(* The Keeper an edge names, or null when the roster lists none of that name.
+   The edge asks what [Query.keepers] asks and fails as it fails. *)
+let read_keeper_edge
+    (eg_keeper :
+      (live_ctx, Keeper_id.Keeper_name.t, Graphql_keepers.keeper) node_entry)
+    ctx keeper_name =
+  match eg_keeper.authorize ctx with
+  | Error error -> Error error
+  | Ok live ->
+      (match Keeper_id.Keeper_name.of_string keeper_name with
+       | Error (_ : string) -> Ok None
+       | Ok name ->
+           Result.bind (consume_entity_edge_budget live 1) (fun () ->
+               Graphql_node_ref.answer_one (eg_keeper.load live name)))
+
+(* The two fields that name who holds a Task. A holder can be a caller that is
+   no Keeper, and a Keeper can be deleted: the edge is null then, and
+   [assigneeName] still gives the name. *)
+let task_assignee_fields
+    (eg_keeper :
+      (live_ctx, Keeper_id.Keeper_name.t, Graphql_keepers.keeper) node_entry)
+    assignee_of =
+  [ Schema.io_field "assignee"
+      ~doc:
+        "The Keeper that holds the Task. Null when the roster lists no Keeper \
+         named assigneeName."
+      ~typ:eg_keeper.typ
+      ~args:Arg.[]
+      ~resolve:(fun info view ->
+        read_keeper_edge eg_keeper info.ctx (assignee_of view))
+  ; Schema.field "assigneeName"
+      ~typ:(Schema.non_null Schema.string)
+      ~args:Arg.[]
+      ~resolve:(fun _ view -> assignee_of view)
+  ]
 
 type task_rejection_delivery =
   | Task_rejection_awaiting_delivery
@@ -3797,14 +3633,50 @@ let wrap_task_handoff = function
    types and the completion states that hold them are built here too. *)
 let entity_graph : entity_graph_types =
   Schema.fix (fun recurse ->
-      let task_awaiting_verification_typ =
-        recurse.obj "TaskAwaitingVerification" ~fields:(fun self ->
-            [ Schema.field "assignee"
+      let task_claimed_typ =
+        recurse.obj "TaskClaimed" ~fields:(fun self ->
+            task_assignee_fields self.eg_keeper
+              (fun (v : task_claimed_view) -> v.tc_assignee)
+            @
+            [ Schema.field "claimedAt"
                 ~typ:(Schema.non_null Schema.string)
                 ~args:Arg.[]
-                ~resolve:(fun _ (v : task_awaiting_verification_view) ->
-                  v.tav_assignee)
-            ; Schema.field "startedAt"
+                ~resolve:(fun _ (v : task_claimed_view) -> v.tc_claimed_at)
+            ])
+      in
+      let task_in_progress_typ =
+        recurse.obj "TaskInProgress" ~fields:(fun self ->
+            task_assignee_fields self.eg_keeper
+              (fun (v : task_in_progress_view) -> v.tip_assignee)
+            @
+            [ Schema.field "startedAt"
+                ~typ:(Schema.non_null Schema.string)
+                ~args:Arg.[]
+                ~resolve:(fun _ (v : task_in_progress_view) ->
+                  v.tip_started_at)
+            ])
+      in
+      let task_done_typ =
+        recurse.obj "TaskDone" ~fields:(fun self ->
+            task_assignee_fields self.eg_keeper
+              (fun (v : task_done_view) -> v.td_assignee)
+            @
+            [ Schema.field "completedAt"
+                ~typ:(Schema.non_null Schema.string)
+                ~args:Arg.[]
+                ~resolve:(fun _ (v : task_done_view) -> v.td_completed_at)
+            ; Schema.field "notes"
+                ~typ:Schema.string
+                ~args:Arg.[]
+                ~resolve:(fun _ (v : task_done_view) -> v.td_notes)
+            ])
+      in
+      let task_awaiting_verification_typ =
+        recurse.obj "TaskAwaitingVerification" ~fields:(fun self ->
+            task_assignee_fields self.eg_keeper
+              (fun (v : task_awaiting_verification_view) -> v.tav_assignee)
+            @
+            [ Schema.field "startedAt"
                 ~typ:(Schema.non_null Schema.string)
                 ~args:Arg.[]
                 ~resolve:(fun _ (v : task_awaiting_verification_view) ->
@@ -3836,6 +3708,15 @@ let entity_graph : entity_graph_types =
                                 (self.eg_verification_run.load live
                                    v.tav_verification_id))))
             ])
+      in
+      let lifecycle_as_claimed =
+        Schema.add_type task_lifecycle_typ task_claimed_typ
+      in
+      let lifecycle_as_in_progress =
+        Schema.add_type task_lifecycle_typ task_in_progress_typ
+      in
+      let lifecycle_as_done =
+        Schema.add_type task_lifecycle_typ task_done_typ
       in
       let lifecycle_as_awaiting_verification =
         Schema.add_type task_lifecycle_typ task_awaiting_verification_typ
@@ -4462,6 +4343,35 @@ let entity_graph : entity_graph_types =
                   |> Result.map (fun table ->
                          (links_for_goal table g.id).linked_keeper_names)
                   |> Result.map_error Gql_field_error.failed)
+            ; Schema.io_field "linkedKeepers"
+                ~doc:
+                  "The Keepers of linkedKeeperNames, in that order. A name the \
+                   roster no longer lists is left out. Null when the edge cannot be read."
+                ~typ:(Schema.list (Schema.non_null self.eg_keeper.typ))
+                ~args:Arg.[]
+                ~resolve:(fun info (g : Goal_store.goal) ->
+                  match self.eg_keeper.authorize info.ctx with
+                  | Error error -> Error error
+                  | Ok live ->
+                      (match Lazy.force live.goal_links_lookup with
+                       | Error detail -> Error (Gql_field_error.Failed detail)
+                       | Ok { keeper_names_unread = Some detail; _ } ->
+                           Error (Gql_field_error.Keeper_roster_unavailable detail)
+                       | Ok ({ keeper_names_unread = None; _ } as table) ->
+                           let names =
+                             List.filter_map
+                               (fun name ->
+                                 Result.to_option
+                                   (Keeper_id.Keeper_name.of_string name))
+                               (links_for_goal table g.id).linked_keeper_names
+                           in
+                           Result.bind
+                             (consume_entity_edge_budget live
+                                (List.length names))
+                             (fun () ->
+                               Graphql_node_ref.answer_each
+                                 (self.eg_keeper.load live) names
+                               |> Result.map Option.some)))
             ; Schema.io_field "activity"
                 ~typ:(Schema.non_null goal_activity_typ)
                 ~args:Arg.[]
@@ -4688,6 +4598,18 @@ let entity_graph : entity_graph_types =
           ~load:load_goal_verification_review_run_node
           eg_goal_verification_review_run_typ
       in
+      let eg_keeper_roster_page_typ =
+        Graphql_keepers.make_roster_page_typ ~node_typ ()
+      in
+      let eg_keeper =
+        {
+          typ = Graphql_keepers.keeper_typ eg_keeper_roster_page_typ;
+          as_node = Graphql_keepers.keeper_as_node eg_keeper_roster_page_typ;
+          authorize =
+            (fun ctx -> authorize_node_type ctx Graphql_node_ref.Keeper_node);
+          load = load_keeper_node;
+        }
+      in
       {
         eg_goal;
         eg_task;
@@ -4696,7 +4618,8 @@ let entity_graph : entity_graph_types =
         eg_goal_verification_review_run;
         eg_verification_run_result_typ = verification_run_result_typ;
         wrap_verification_run_result;
-        eg_keeper_roster_page_typ = Graphql_keepers.make_roster_page_typ ();
+        eg_keeper_roster_page_typ;
+        eg_keeper;
       })
 
 let goal_typ = entity_graph.eg_goal.typ
@@ -6924,9 +6847,11 @@ let mcp_client_source_typ =
            Schema.enum_value (graphql_mcp_client_source_name v) ~value:v)
          all_of_graphql_mcp_client_source)
 
-(* Only an Agent_record carries session and observation timestamps of its own;
-   Workspace_state holds workspace start time and Keeper_registry holds the read
-   time, so both project null for sessionBoundAt and lastSeen. *)
+let keeper_edge : (ctx, Graphql_keepers.keeper) Graphql_node_ref.pointed =
+  { typ = entity_graph.eg_keeper.typ
+  ; read = read_keeper_edge entity_graph.eg_keeper
+  }
+
 let mcp_client_typ =
   Schema.obj (Graphql_node_ref.type_name Graphql_node_ref.Mcp_client_node)
     ~fields:
@@ -6947,6 +6872,9 @@ let mcp_client_typ =
           ~typ:Schema.string
           ~args:Arg.[]
           ~resolve:(fun _ ((a : Masc_domain.agent), _) ->
+            Option.bind a.meta (fun m -> m.keeper_name))
+      ; Graphql_node_ref.keeper_field keeper_edge
+          (fun ((a : Masc_domain.agent), _) ->
             Option.bind a.meta (fun m -> m.keeper_name))
       ; Schema.field "keeperId"
           ~typ:Schema.string
@@ -6970,17 +6898,13 @@ let mcp_client_typ =
       ; Schema.field "sessionBoundAt"
           ~typ:Schema.string
           ~args:Arg.[]
-          ~resolve:(fun _ ((a : Masc_domain.agent), (source : Workspace.agent_source)) ->
-            match source with
-            | Workspace.Agent_record -> Some a.session_bound_at
-            | Workspace.Workspace_state | Workspace.Keeper_registry -> None)
+          ~resolve:(fun _ row ->
+            Option.map (fun (agent : Masc_domain.agent) -> agent.session_bound_at) (Workspace.recorded_agent row))
       ; Schema.field "lastSeen"
           ~typ:Schema.string
           ~args:Arg.[]
-          ~resolve:(fun _ ((a : Masc_domain.agent), (source : Workspace.agent_source)) ->
-            match source with
-            | Workspace.Agent_record -> Some a.last_seen
-            | Workspace.Workspace_state | Workspace.Keeper_registry -> None)
+          ~resolve:(fun _ row ->
+            Option.map (fun (agent : Masc_domain.agent) -> agent.last_seen) (Workspace.recorded_agent row))
       ; Schema.field "capabilities"
           ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
           ~args:Arg.[]
@@ -7170,7 +7094,9 @@ let keeper_tool_approval_typ =
           ~args:Arg.[]
           ~resolve:(fun _ (p : Keeper_tool_approval_registry.pending) ->
             p.approval_id)
-      ; Schema.field "keeper"
+      ; Graphql_node_ref.keeper_field keeper_edge
+          (fun (p : Keeper_tool_approval_registry.pending) -> Some p.keeper_name)
+      ; Schema.field "keeperName"
           ~typ:(Schema.non_null Schema.string)
           ~args:Arg.[]
           ~resolve:(fun _ (p : Keeper_tool_approval_registry.pending) ->
@@ -8289,91 +8215,6 @@ let presets_listing_typ =
           ~resolve:(fun _ (l : Prompt_preset.listing) -> l.unreadable)
       ]
 
-type preset_saved_setting_state =
-  | Pss_unrecorded
-  | Pss_cleared
-  | Pss_value
-[@@deriving enumerate]
-
-let preset_saved_setting_state_name = function
-  | Pss_unrecorded -> "UNRECORDED"
-  | Pss_cleared -> "CLEARED"
-  | Pss_value -> "VALUE"
-
-let preset_saved_setting_state_typ =
-  Schema.enum "PresetSavedSettingState"
-    ~values:
-      (List.map
-         (fun v ->
-           Schema.enum_value (preset_saved_setting_state_name v) ~value:v)
-         all_of_preset_saved_setting_state)
-
-let preset_int_setting_typ =
-  Schema.obj "PresetIntSetting"
-    ~fields:
-      [ Schema.field "state"
-          ~typ:(Schema.non_null preset_saved_setting_state_typ)
-          ~args:Arg.[]
-          ~resolve:(fun _ (s : int Prompt_preset.saved_setting) ->
-            match s with
-            | Prompt_preset.Unrecorded -> Pss_unrecorded
-            | Prompt_preset.Recorded None -> Pss_cleared
-            | Prompt_preset.Recorded (Some _) -> Pss_value)
-      ; Schema.field "value"
-          ~typ:Schema.int
-          ~args:Arg.[]
-          ~resolve:(fun _ (s : int Prompt_preset.saved_setting) ->
-            match s with
-            | Prompt_preset.Recorded (Some v) -> Some v
-            | Prompt_preset.Unrecorded | Prompt_preset.Recorded None -> None)
-      ]
-
-let preset_bool_setting_typ =
-  Schema.obj "PresetBoolSetting"
-    ~fields:
-      [ Schema.field "state"
-          ~typ:(Schema.non_null preset_saved_setting_state_typ)
-          ~args:Arg.[]
-          ~resolve:(fun _ (s : bool Prompt_preset.saved_setting) ->
-            match s with
-            | Prompt_preset.Unrecorded -> Pss_unrecorded
-            | Prompt_preset.Recorded None -> Pss_cleared
-            | Prompt_preset.Recorded (Some _) -> Pss_value)
-      ; Schema.field "value"
-          ~typ:Schema.bool
-          ~args:Arg.[]
-          ~resolve:(fun _ (s : bool Prompt_preset.saved_setting) ->
-            match s with
-            | Prompt_preset.Recorded (Some v) -> Some v
-            | Prompt_preset.Unrecorded | Prompt_preset.Recorded None -> None)
-      ]
-
-let preset_preserved_lane_setting_typ =
-  Schema.obj "PresetPreservedLaneSetting"
-    ~fields:
-      [ Schema.field "lane"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ ((lane, _setting) : string * string) -> lane)
-      ; Schema.field "setting"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ ((_lane, setting) : string * string) -> setting)
-      ]
-
-let preset_skipped_lane_typ =
-  Schema.obj "PresetSkippedLane"
-    ~fields:
-      [ Schema.field "lane"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ ((lane, _reason) : string * string) -> lane)
-      ; Schema.field "reason"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ ((_lane, reason) : string * string) -> reason)
-      ]
-
 let preset_prompt_override_typ =
   Schema.obj "PresetPromptOverride"
     ~fields:
@@ -8433,37 +8274,37 @@ let preset_assignment_typ =
           ~resolve:(fun _ ((_keeper, runtime) : string * string) -> runtime)
       ]
 
+let model_request_value_typ = Graphql_models.request_value ()
+let model_job_lack_typ = Graphql_models.job_lack ()
+
+let preset_step_typ =
+  Schema.obj "PresetStep"
+    ~fields:
+      (Graphql_models.asked_fields
+         ~request_value:model_request_value_typ
+         (fun (step : Runtime_schema.order_step) -> step))
+
 let preset_lane_typ =
   Schema.obj "PresetLane"
     ~fields:
       [ Schema.field "laneId"
           ~typ:(Schema.non_null Schema.string)
           ~args:Arg.[]
-          ~resolve:(fun _ (l : Prompt_preset.lane) ->
-            Prompt_preset.lane_key l.owner)
-      ; Schema.field "available"
-          ~typ:(Schema.non_null Schema.bool)
-          ~args:Arg.[]
-          ~resolve:(fun _ (l : Prompt_preset.lane) ->
-            match l.owner with
-            | Prompt_preset.Current_lane _ -> true
-            | Prompt_preset.Unavailable_lane _ -> false)
+          ~resolve:(fun _ (l : Runtime_models_edit.job) ->
+            Runtime_schema.exact_lane_key l.owner)
       ; Schema.field "enabled"
           ~typ:(Schema.non_null Schema.bool)
           ~args:Arg.[]
-          ~resolve:(fun _ (l : Prompt_preset.lane) -> l.enabled)
-      ; Schema.field "slots"
-          ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
+          ~resolve:(fun _ (l : Runtime_models_edit.job) -> l.enabled)
+      ; (* Null for a job that follows the default order. *)
+        Schema.field "steps"
+          ~typ:(Schema.list (Schema.non_null preset_step_typ))
           ~args:Arg.[]
-          ~resolve:(fun _ (l : Prompt_preset.lane) -> l.slots)
+          ~resolve:(fun _ (l : Runtime_models_edit.job) -> l.steps)
       ; Schema.field "maxOutputTokens"
-          ~typ:(Schema.non_null preset_int_setting_typ)
+          ~typ:Schema.int
           ~args:Arg.[]
-          ~resolve:(fun _ (l : Prompt_preset.lane) -> l.max_output_tokens)
-      ; Schema.field "thinking"
-          ~typ:(Schema.non_null preset_bool_setting_typ)
-          ~args:Arg.[]
-          ~resolve:(fun _ (l : Prompt_preset.lane) -> l.thinking)
+          ~resolve:(fun _ (l : Runtime_models_edit.job) -> l.max_output_tokens)
       ]
 
 let preset_snapshot_typ =
@@ -8481,20 +8322,6 @@ let preset_snapshot_typ =
           ~typ:(Schema.non_null Schema.string)
           ~args:Arg.[]
           ~resolve:(fun _ (s : Prompt_preset.snapshot) -> s.created_at)
-      ; Schema.field "preservedLaneSettings"
-          ~typ:
-            (Schema.non_null
-               (Schema.list (Schema.non_null preset_preserved_lane_setting_typ)))
-          ~args:Arg.[]
-          ~resolve:(fun _ (s : Prompt_preset.snapshot) ->
-            Prompt_preset.preserved_lane_settings s.lanes)
-      ; Schema.field "skippedLanes"
-          ~typ:
-            (Schema.non_null
-               (Schema.list (Schema.non_null preset_skipped_lane_typ)))
-          ~args:Arg.[]
-          ~resolve:(fun _ (s : Prompt_preset.snapshot) ->
-            Prompt_preset.skipped_lanes s.lanes)
       ; Schema.field "promptOverrides"
           ~typ:
             (Schema.non_null
@@ -8642,10 +8469,30 @@ let preset_default_prompts_typ =
             | Prompt_preset.Defaults_differ changes -> changes)
       ]
 
+let preset_job_back_to_default_typ =
+  Schema.obj "PresetJobBackToDefault"
+    ~fields:
+      [ Schema.field "job"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Prompt_preset.back_to_default) ->
+            Standalone_lane.to_id r.job)
+      ; Schema.field "onNow"
+          ~typ:(Schema.non_null Schema.bool)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Prompt_preset.back_to_default) -> r.on_now)
+      ; (* As ModelJob.lacks, once the settings of the job are gone. *)
+        Schema.field "lacks"
+          ~typ:model_job_lack_typ
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Prompt_preset.back_to_default) -> r.lacks)
+      ]
+
 type preset_detail_found =
   { pdf_snapshot : Prompt_preset.snapshot
   ; pdf_directory : string
   ; pdf_saved_settings : (bool, string) result
+  ; pdf_jobs_back_to_default : Prompt_preset.back_to_default list option
   ; pdf_prompt_files : preset_prompt_file_row list
   ; pdf_default_prompts : Prompt_preset.default_comparison
   }
@@ -8665,6 +8512,12 @@ let preset_detail_found_typ =
           ~typ:(Schema.non_null preset_saved_settings_typ)
           ~args:Arg.[]
           ~resolve:(fun _ (d : preset_detail_found) -> d.pdf_saved_settings)
+      ; (* The jobs whose settings a restore takes out of runtime.toml. Null when
+           the file could not be read, or has a job in a form no save takes out. *)
+        Schema.field "jobsBackToDefault"
+          ~typ:(Schema.list (Schema.non_null preset_job_back_to_default_typ))
+          ~args:Arg.[]
+          ~resolve:(fun _ (d : preset_detail_found) -> d.pdf_jobs_back_to_default)
       ; Schema.field "promptFiles"
           ~typ:
             (Schema.non_null
@@ -10644,6 +10497,29 @@ let prompt_capture_index_typ =
             p.ip_entries)
       ]
 
+(* A role edit writes the entire raw document. Do not apply a pending change
+   to another account or model. The loaded revision covers the common case
+   without parsing TOML again. A comment-only edit may still match. *)
+let matches_loaded_config (observed : Runtime.config_observation) =
+  let revision = Runtime.catalogue_revision () in
+  let active = Runtime.dashboard_runtime_resolved_snapshot () in
+  match active.rs_config_path, active.rs_source with
+  | Some path, Some (loaded_revision, loaded) ->
+      String.equal path observed.path
+      && (loaded_revision = observed.source_revision
+          || (match Runtime_toml.parse_string observed.source_text with
+              | Error _ -> false
+              | Ok declared ->
+                (* Reload may reuse backpressure across a move to a new
+                   binding table. An editor must still target the same table. *)
+                Runtime_schema.equal_config loaded declared
+                && List.equal
+                     (fun (a : Runtime_schema.binding) (b : Runtime_schema.binding) ->
+                        Option.equal String.equal a.table_key b.table_key)
+                     loaded.bindings declared.bindings))
+      && Runtime.catalogue_revision () = revision
+  | None, _ | Some _, None -> false
+
 (* The runtime.toml the server reads now: where it is, the revision a save must
    name, and its text. [Runtime.load_config_observation] reads all three from one
    read, so the revision belongs to exactly that text. *)
@@ -10663,6 +10539,12 @@ let runtime_config_raw_typ =
           ~typ:(Schema.non_null Schema.string)
           ~args:Arg.[]
           ~resolve:(fun _ (o : Runtime.config_observation) -> o.source_text)
+      ; Schema.io_field "matchesLoadedConfig"
+          ~typ:(Schema.non_null Schema.bool)
+          ~args:Arg.[]
+          ~resolve:(fun _ observed ->
+            Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__
+              (fun () -> Ok (matches_loaded_config observed)))
       ]
 
 (* The window of one Keeper's newest metrics rows. The TUI trace screen reads
@@ -11121,6 +11003,13 @@ let runtime_failed_attempt_typ =
             Runtime_candidate_backpressure.recorder_keeper_name recorded_by)
       ]
 
+let model_types =
+  Graphql_models.types
+    ~standing:runtime_standing_typ
+    ~failed_attempt:runtime_failed_attempt_typ
+    ~request_value:model_request_value_typ
+    ~job_lack:model_job_lack_typ
+
 let runtime_resolved_runtime_typ =
   Schema.obj "RuntimeResolvedRuntime"
     ~fields:
@@ -11146,6 +11035,10 @@ let runtime_resolved_runtime_typ =
           ~typ:(Schema.non_null Schema.string)
           ~args:Arg.[]
           ~resolve:(fun _ (r : Runtime_resolved_view.runtime) -> r.model_table_id)
+      ; Schema.field "bindingTableKey"
+          ~typ:Schema.string
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Runtime_resolved_view.runtime) -> r.binding_table_key)
       ; Schema.field "declaredReasoningEffort"
           ~typ:Schema.string
           ~args:Arg.[]
@@ -11159,6 +11052,10 @@ let runtime_resolved_runtime_typ =
           ~typ:(Schema.non_null exact_slot_kind_typ)
           ~args:Arg.[]
           ~resolve:(fun _ (r : Runtime_resolved_view.runtime) -> r.exact_slot_kind)
+      ; Schema.field "exactBodyDeadlineMissing"
+          ~typ:(Schema.non_null Schema.bool)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Runtime_resolved_view.runtime) -> r.exact_body_deadline_missing)
       ; Schema.field "isLocal"
           ~typ:(Schema.non_null Schema.bool)
           ~args:Arg.[]
@@ -11486,7 +11383,7 @@ let runtime_resolved_typ =
 (*                                                                           *)
 (* What the Keeper editor and the Integrations tab read from                 *)
 (* [/api/v1/auth/integrations]: each integration a person may connect, the   *)
-(* models withheld from it and whether the runtime calls it. The caller must *)
+(* models to offer for it and whether the runtime calls it. The caller must  *)
 (* manage providers of their own, as the REST route requires.                *)
 (* ------------------------------------------------------------------------- *)
 
@@ -11516,43 +11413,6 @@ let person_refusal_typ =
          (fun v -> Schema.enum_value (person_refusal_name v) ~value:v)
          Person_integrations_view.all_refusal)
 
-let person_withheld_reason_name = function
-  | Person_integrations_view.Model_undeclared -> "MODEL_UNDECLARED"
-  | Person_integrations_view.Runtime_declaration_invalid ->
-      "RUNTIME_DECLARATION_INVALID"
-  | Person_integrations_view.Missing_credential -> "MISSING_CREDENTIAL"
-  | Person_integrations_view.Invalid_credential -> "INVALID_CREDENTIAL"
-  | Person_integrations_view.Unsupported_runtime -> "UNSUPPORTED_RUNTIME"
-  | Person_integrations_view.Tools_not_declared -> "TOOLS_NOT_DECLARED"
-  | Person_integrations_view.Invalid_configuration -> "INVALID_CONFIGURATION"
-  | Person_integrations_view.Client_not_authenticated ->
-      "CLIENT_NOT_AUTHENTICATED"
-  | Person_integrations_view.Client_not_started -> "CLIENT_NOT_STARTED"
-  | Person_integrations_view.Account_not_authorized ->
-      "ACCOUNT_NOT_AUTHORIZED"
-
-let person_withheld_reason_typ =
-  Schema.enum "PersonWithheldReason"
-    ~values:
-      (List.map
-         (fun v -> Schema.enum_value (person_withheld_reason_name v) ~value:v)
-         Person_integrations_view.all_reason)
-
-let person_withheld_model_typ =
-  Schema.obj "PersonWithheldModel"
-    ~fields:
-      [ Schema.field "model"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (w : Person_integrations_view.withheld_model) ->
-            w.Person_integrations_view.model)
-      ; Schema.field "reason"
-          ~typ:(Schema.non_null person_withheld_reason_typ)
-          ~args:Arg.[]
-          ~resolve:(fun _ (w : Person_integrations_view.withheld_model) ->
-            w.Person_integrations_view.reason)
-      ]
-
 let person_calls_typ : (ctx, [ `PersonIntegrationCalls ]) Schema.abstract_typ =
   Schema.union "PersonIntegrationCalls"
 
@@ -11577,6 +11437,28 @@ let person_calls_as_refused =
                refusal)
          ])
 
+let person_model_typ =
+  Schema.obj "PersonModel"
+    ~fields:
+      [ Schema.field "model"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (m : Person_integrations_view.model) ->
+            m.Person_integrations_view.model)
+      ; Schema.field "efforts"
+          ~typ:(Schema.list (Schema.non_null Schema.string))
+          ~args:Arg.[]
+          ~resolve:(fun _ (m : Person_integrations_view.model) ->
+            Option.map
+              (List.map Llm_provider.Reasoning_effort.to_string)
+              m.Person_integrations_view.efforts)
+      ; Schema.field "thinkingSwitch"
+          ~typ:(Schema.non_null Schema.bool)
+          ~args:Arg.[]
+          ~resolve:(fun _ (m : Person_integrations_view.model) ->
+            m.Person_integrations_view.thinking_switch)
+      ]
+
 let person_integration_typ =
   Schema.obj "PersonIntegration"
     ~fields:
@@ -11598,17 +11480,10 @@ let person_integration_typ =
             i.Person_integrations_view.connect)
       ; Schema.field "models"
           ~typ:
-            (Schema.non_null (Schema.list (Schema.non_null Schema.string)))
+            (Schema.non_null (Schema.list (Schema.non_null person_model_typ)))
           ~args:Arg.[]
           ~resolve:(fun _ (i : Person_integrations_view.integration) ->
             i.Person_integrations_view.models)
-      ; Schema.field "withheld"
-          ~typ:
-            (Schema.non_null
-               (Schema.list (Schema.non_null person_withheld_model_typ)))
-          ~args:Arg.[]
-          ~resolve:(fun _ (i : Person_integrations_view.integration) ->
-            i.Person_integrations_view.withheld)
       ; Schema.field "calls"
           ~typ:(Schema.non_null person_calls_typ)
           ~args:Arg.[]
@@ -12208,11 +12083,7 @@ let provider_unread_name = function
       "CONFIGURATION_UNAVAILABLE"
   | Provider_accounts_view.Unread_template_not_declared ->
       "TEMPLATE_NOT_DECLARED"
-  | Provider_accounts_view.Unread_model_not_bound -> "MODEL_NOT_BOUND"
-  | Provider_accounts_view.Unread_runtime_not_bound -> "RUNTIME_NOT_BOUND"
   | Provider_accounts_view.Unread_not_materialized -> "NOT_MATERIALIZED"
-  | Provider_accounts_view.Unread_key_missing -> "KEY_MISSING"
-  | Provider_accounts_view.Unread_key_unreadable -> "KEY_UNREADABLE"
 
 let provider_unread_typ =
   Schema.enum "ProviderRuntimeUnread"
@@ -12220,29 +12091,6 @@ let provider_unread_typ =
       (List.map
          (fun v -> Schema.enum_value (provider_unread_name v) ~value:v)
          Provider_accounts_view.all_unread)
-
-let provider_runtime_model_typ : (ctx, [ `ProviderRuntimeModel ]) Schema.abstract_typ =
-  Schema.union "ProviderRuntimeModel"
-
-let provider_runtime_model_as_known =
-  Schema.add_type provider_runtime_model_typ
-    (Schema.obj "ProviderRuntimeModelKnown"
-       ~fields:
-         [ Schema.field "model"
-             ~typ:(Schema.non_null Schema.string)
-             ~args:Arg.[]
-             ~resolve:(fun _ (model : string) -> model)
-         ])
-
-let provider_runtime_model_as_unread =
-  Schema.add_type provider_runtime_model_typ
-    (Schema.obj "ProviderRuntimeModelUnread"
-       ~fields:
-         [ Schema.field "reason"
-             ~typ:(Schema.non_null provider_unread_typ)
-             ~args:Arg.[]
-             ~resolve:(fun _ (reason : Provider_accounts_view.unread) -> reason)
-         ])
 
 let provider_runtime_typ =
   Schema.obj "ProviderRuntime"
@@ -12258,14 +12106,20 @@ let provider_runtime_typ =
           ~resolve:(fun _ (r : Provider_accounts_view.runtime) ->
             r.Provider_accounts_view.provider_account_id)
       ; Schema.field "model"
-          ~typ:(Schema.non_null provider_runtime_model_typ)
+          ~typ:(Schema.non_null Schema.string)
           ~args:Arg.[]
           ~resolve:(fun _ (r : Provider_accounts_view.runtime) ->
-            match r.Provider_accounts_view.model with
-            | Provider_accounts_view.Model model ->
-                provider_runtime_model_as_known model
-            | Provider_accounts_view.Unread reason ->
-                provider_runtime_model_as_unread reason)
+            r.Provider_accounts_view.asked.Authz_runtime_event.model)
+      ; Schema.field "effort" ~typ:Schema.string ~args:Arg.[]
+          ~resolve:(fun _ (r : Provider_accounts_view.runtime) ->
+            Option.map Llm_provider.Reasoning_effort.to_string
+              r.Provider_accounts_view.asked.Authz_runtime_event.effort)
+      ; Schema.field "thinking" ~typ:Schema.bool ~args:Arg.[]
+          ~resolve:(fun _ (r : Provider_accounts_view.runtime) ->
+            r.Provider_accounts_view.asked.Authz_runtime_event.thinking)
+      ; Schema.field "unread" ~typ:provider_unread_typ ~args:Arg.[]
+          ~resolve:(fun _ (r : Provider_accounts_view.runtime) ->
+            r.Provider_accounts_view.unread)
       ]
 
 let provider_accounts_typ =
@@ -15395,6 +15249,29 @@ let patchbay_read_access_of_live (live : live_ctx) : Lane_addon_sources.access =
 let patchbay_caller_of_live (live : live_ctx) : Patchbay_toml.caller =
   Patchbay_caller.writer live.caller
 
+(* Only an active OAuth owner can repair the path for a current guest. *)
+let guest_keepers_of_live (live : live_ctx) =
+  match Runtime_account_access.keeper_access_environment () with
+  | Runtime_account_access.Test_operator_access
+  | Runtime_account_access.No_keeper_access -> []
+  | Runtime_account_access.Multi_account_zone zone -> (
+      match Authz_zone.read zone with
+      | Error (_ : Authz_zone.uncertain) -> []
+      | Ok trusted ->
+          let state = (trusted :> Authz_zone.snapshot).Authz_zone.state in
+          let installation engine =
+            let keeper_name = Authz_types.Engine_name.to_string engine in
+            match Slack_apps.open_keeper_bot ~keeper_name with
+            | Some (bot, _) -> Some (bot.bot_app_id, bot.team_id)
+            | None -> None
+          in
+          Authz_slack_guest.current_keepers trusted ~principal:live.caller.principal ~installation
+          |> List.map Authz_types.Engine_name.to_string
+          |> List.filter (fun keeper ->
+                 Keeper_access.check ~state
+                   ~caller:(Keeper_access.Caller live.caller)
+                   ~scope:Keeper_access_scope.Private_mutate ~keeper))
+
 let patchbay_query_fields, patchbay_mutation_fields =
   Graphql_patchbay.make_fields
     ~authorize_read:(fun ctx ->
@@ -15402,7 +15279,8 @@ let patchbay_query_fields, patchbay_mutation_fields =
         (fun live ->
           ( live.workspace_config,
             patchbay_read_access_of_live live,
-            Keeper_access.Caller live.caller ))
+            Keeper_access.Caller live.caller,
+            guest_keepers_of_live live ))
         (authorize_entry ctx ~parent:"Query" ~field:"patchbay"))
     ~authorize_patch_write:(fun ctx ->
       Result.map
@@ -15647,7 +15525,7 @@ let authorize_gate ctx ~parent ~field =
         ; reads_keeper = live.reads_keeper
         }
 
-let gate_bundle = Graphql_gate.make_bundle ~authorize:authorize_gate
+let gate_bundle = Graphql_gate.make_bundle ~authorize:authorize_gate ~keeper:keeper_edge
 
 let keeper_ask_node =
   {
@@ -15660,36 +15538,54 @@ let keeper_ask_node =
     load = Graphql_gate.load_keeper_ask;
   }
 
-let published_artifacts_query_fields =
-  Graphql_published_artifacts.make_fields ~authorize:(fun ctx ~parent ~field ->
-    match authorize_entry ctx ~parent ~field with
-    | Error msg -> Error msg
-    | Ok live ->
-        Ok
-          { Graphql_published_artifacts.config = live.workspace_config
-          ; caller = live.caller
-          })
+let authorize_published_artifacts ctx ~parent ~field =
+  Result.map
+    (fun (live : live_ctx) ->
+      { Graphql_published_artifacts.config = live.workspace_config
+      ; caller = live.caller
+      })
+    (authorize_entry ctx ~parent ~field)
 
+let published_artifacts_bundle =
+  Graphql_published_artifacts.make_bundle
+    ~authorize:authorize_published_artifacts
+
+let published_artifact_node =
+  let typ = published_artifacts_bundle.artifact_typ in
+  {
+    typ;
+    as_node = Schema.add_type node_typ typ;
+    authorize =
+      (fun ctx ->
+        let field = node_root_field Graphql_node_ref.Published_artifact_node in
+        Result.bind (authorize_published_artifacts ctx ~parent:"Query" ~field)
+          (fun auth ->
+            Result.map (fun () -> auth)
+              (Graphql_published_artifacts.require_human_member auth)));
+    load = Graphql_published_artifacts.load_published_artifact;
+  }
+
+(* [CanAdmin] is what the resolve route asks. A caller without it is judged
+   Keeper by Keeper, as [visible_keeper_tool_approvals] judges its waits. *)
 let dashboard_gate_fields =
-  Graphql_dashboard_gate.make_fields ~authorize:(fun ctx ~parent ~field ->
-    match authorize_entry ctx ~parent ~field with
-    | Error msg -> Error msg
-    | Ok live -> Ok { Graphql_dashboard_gate.config = live.workspace_config })
+  Graphql_dashboard_gate.make_fields ~keeper:keeper_edge
+    ~authorize:(fun ctx ~parent ~field ->
+      let ( let* ) = Result.bind in
+      let* live = authorize_entry ctx ~parent ~field in
+      let* reader =
+        match Auth_gate.holds live.caller Masc_domain.CanAdmin, live.reads_keeper with
+        | Ok _, _ -> Ok Graphql_dashboard_gate.Decides_requests
+        | Error _, Some reads_keeper -> Ok (Graphql_dashboard_gate.Reads_keepers reads_keeper)
+        | Error _, None ->
+            Error (Gql_field_error.Failed "Keeper read judge is not configured")
+      in
+      Ok { Graphql_dashboard_gate.config = live.workspace_config; reader })
 
 let keepers_query_fields =
   Graphql_keepers.make_fields
     ~roster_page_typ:entity_graph.eg_keeper_roster_page_typ
     ~authorize:(fun ctx ~parent ~field ->
-    match authorize_entry ctx ~parent ~field with
-    | Error msg -> Error msg
-    | Ok live ->
-        Ok
-          { Graphql_keepers.config = live.workspace_config
-          ; caller = live.caller
-          ; reads_keeper = live.reads_keeper
-          ; authz_state = live.authz_state
-          ; observer_instance_id = live.observer_instance_id
-          })
+      Result.map keepers_reader (authorize_entry ctx ~parent ~field))
 
 let sandboxes_query_fields =
   Graphql_sandboxes.make_fields ~tool_series_stat_typ:tool_series_types.stat
@@ -15791,6 +15687,60 @@ let merged_activity_query_fields =
           ; authz_state = live.authz_state
           })
 
+let authorize_connector_turns ctx ~parent ~field =
+  Result.map
+    (fun (live : live_ctx) ->
+      { Graphql_connector_turns.config = live.workspace_config
+      ; reads_keeper = live.reads_keeper
+      })
+    (authorize_entry ctx ~parent ~field)
+
+(* What a turn points at, read through the record of that object's own type. A
+   refusal of the object is null here and not an error: the reader may read the
+   turn, and its page must not fail because one of its turns is about a post
+   this reader may not see. A store that could not be read stays an error. *)
+let pointed_from_turn (entry : (_, _, _) node_entry) ~id_of :
+    (ctx, _) Graphql_node_ref.pointed =
+  let visible = function
+    | Ok _ as value -> value
+    | Error (Gql_field_error.Forbidden _) -> Ok None
+    | Error (Gql_field_error.Keeper_roster_unavailable _ | Gql_field_error.Failed _) as
+      failure ->
+        failure
+  in
+  let read ctx raw_id =
+    match id_of raw_id with
+    | None -> Ok None
+    | Some id ->
+        visible
+          (Result.bind (entry.authorize ctx) (fun reader ->
+               Result.bind (consume_entity_edge_budget (require_live ctx) 1) (fun () ->
+                   Graphql_node_ref.answer_one (entry.load reader id))))
+  in
+  { typ = entry.typ; read }
+
+let connector_turns_bundle =
+  Graphql_connector_turns.make_bundle ~page_info_typ
+    ~authorize:authorize_connector_turns
+    ~keeper:
+      (pointed_from_turn entity_graph.eg_keeper ~id_of:(fun name ->
+           Result.to_option (Keeper_id.Keeper_name.of_string name)))
+    ~task:(pointed_from_turn entity_graph.eg_task ~id_of:Option.some)
+    ~board_post:
+      (pointed_from_turn board_post_node ~id_of:(fun post_id ->
+           Result.to_option (Board_types.Post_id.of_string post_id)))
+
+let keeper_turn_node =
+  {
+    typ = connector_turns_bundle.turn_typ;
+    as_node = Schema.add_type node_typ connector_turns_bundle.turn_typ;
+    authorize =
+      (fun ctx ->
+        authorize_connector_turns ctx ~parent:"Query"
+          ~field:(node_root_field Graphql_node_ref.Keeper_turn_node));
+    load = Graphql_connector_turns.load_turn;
+  }
+
 let with_lane_cover_generator_for_test ~is_available ~generate f =
   Graphql_patchbay.with_lane_cover_generator_for_test
     { is_available; generate } f
@@ -15833,7 +15783,7 @@ let repository_node =
   make_node_entry Graphql_node_ref.Repository_node
     ~load:(fun (live : live_ctx) id ->
       match read_repository_rows ~base_path:live.workspace_config.base_path with
-      | Error detail -> Graphql_node_ref.Failed detail
+      | Error detail -> Graphql_node_ref.Failed (Gql_field_error.Failed detail)
       | Ok rows ->
           (match
              List.find_opt
@@ -15877,6 +15827,10 @@ let refetch_node ctx = function
       answer_node ctx lane_addon_ask_node ask
   | Graphql_node_ref.Attachment id -> answer_node ctx attachment_node id
   | Graphql_node_ref.Repository id -> answer_node ctx repository_node id
+  | Graphql_node_ref.Published_artifact id ->
+      answer_node ctx published_artifact_node id
+  | Graphql_node_ref.Keeper name -> answer_node ctx entity_graph.eg_keeper name
+  | Graphql_node_ref.Keeper_turn turn -> answer_node ctx keeper_turn_node turn
 
 let execution =
   Graphql_execution.create ~introspection:Introspection_only
@@ -16451,11 +16405,7 @@ let execution =
                       ~config:live.workspace_config
                 })
     ; Schema.io_field "modelSettings"
-        ~typ:
-          (Schema.non_null
-             (Graphql_models.settings_type
-                ~standing:runtime_standing_typ
-                ~failed_attempt:runtime_failed_attempt_typ))
+        ~typ:(Schema.non_null model_types.settings)
         ~args:Arg.[]
         ~resolve:(fun info () ->
           match
@@ -16471,6 +16421,22 @@ let execution =
                   ~config:live.workspace_config)
               |> Result.map (fun view ->
                 Graphql_models.{ generated_at = Masc_domain.now_iso (); view })
+              |> Result.map_error Gql_field_error.failed)
+    ; Schema.io_field "modelConnections"
+        ~typ:(Schema.non_null model_types.connections)
+        ~args:Arg.[]
+        ~resolve:(fun info () ->
+          match
+            authorize_entry info.ctx ~parent:"Query" ~field:"modelConnections"
+          with
+          | Error msg -> Error msg
+          | Ok live ->
+              (* Reads login files on the I/O pool and asks the model servers
+                 of this computer for their lists. *)
+              Models_view.settings ()
+              |> Result.map
+                   (Models_connect_view.load
+                      ~base_path:live.workspace_config.base_path)
               |> Result.map_error Gql_field_error.failed)
     ; Schema.io_field "personIntegrations"
         ~typ:
@@ -16608,6 +16574,10 @@ let execution =
                           Prompt_preset.matches_saved_settings ~base_path
                             snapshot
                         in
+                        let pdf_jobs_back_to_default =
+                          Prompt_preset.jobs_back_to_default ~base_path snapshot
+                          |> Result.to_option
+                        in
                         let pdf_prompt_files =
                           List.map
                             (fun (entry : Prompt_override_persistence.entry) ->
@@ -16628,6 +16598,7 @@ let execution =
                              { pdf_snapshot = snapshot
                              ; pdf_directory
                              ; pdf_saved_settings
+                             ; pdf_jobs_back_to_default
                              ; pdf_prompt_files
                              ; pdf_default_prompts
                              })))
@@ -16720,7 +16691,7 @@ let execution =
                                Keeper_connector_names.page
                                  (Keeper_connector_names.entries ~base_dir
                                     ~connector ~scope:keeper_scope)
-                                 ~offset:0 ~after_id ~limit
+                                 ~after_id ~limit
                            }))))
     ; Schema.io_field "keeperBoardAttention"
         ~typ:(Schema.non_null keeper_board_attention_typ)
@@ -17135,30 +17106,22 @@ let execution =
               let base_path = live.workspace_config.base_path in
               (* Reads runtime.toml and the clients' login files. *)
               Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-                  match Runtime_setup_batch.observe_inventory ~base_path with
-                  | Error _ ->
+                  match Server_runtime_setup_actions.config ~base_path with
+                  | Error error ->
                       Error
                         (Gql_field_error.Failed
-                           "Runtime configuration is unavailable.")
-                  | Ok (_revision, observation) -> (
-                      match Runtime_toml.parse_string observation.source_text with
-                      | Error _ ->
-                          Error
-                            (Gql_field_error.Failed
-                               "Runtime configuration needs correction.")
-                      | Ok config ->
-                          Ok
-                            {
-                              setup_default_runtime_id =
-                                config.default_runtime_id;
-                              setup_integrations =
-                                Runtime_wizard_inventory.integrations
-                                  ~include_credential_references:false config;
-                              setup_account_emails =
-                                Runtime_account_email.observe_providers
-                                  ~read:Runtime_account_email.read_account
-                                  config.providers;
-                            })))
+                           (Server_runtime_setup_actions.error_message error))
+                  | Ok config ->
+                      Ok
+                        {
+                          setup_default_runtime_id = config.default_runtime_id;
+                          setup_integrations =
+                            Runtime_wizard_inventory.integrations config;
+                          setup_account_emails =
+                            Runtime_account_email.observe_providers
+                              ~read:Runtime_account_email.read_account
+                              config.providers;
+                        }))
     ; Schema.io_field "harnessHealth"
         ~typ:(Schema.non_null harness_health_snapshot_typ)
         ~args:
@@ -17471,7 +17434,7 @@ let execution =
     @ storage_candidate_fields
     @ board_bundle.query_fields
     @ gate_bundle.query_fields
-    @ published_artifacts_query_fields
+    @ published_artifacts_bundle.query_fields
     @ dashboard_gate_fields
     @ sandboxes_query_fields
     @ keepers_query_fields
@@ -17481,6 +17444,7 @@ let execution =
     @ ops_core_query_fields
     @ lane_addons_bundle.query_fields
     @ merged_activity_query_fields
+    @ connector_turns_bundle.query_fields
     @ web_push_query_fields)
 
 (* ------------------------------------------------------------------------- *)
@@ -18065,6 +18029,58 @@ let error_http_response status message : http_response =
     has_errors = true;
   }
 
+(* RFC the-registry-knows-who-reads-each-field §3.5 「받기」: a request names
+   its document by text or by id, never both. An id is only the key the text
+   is found by; the text then goes through what a [query] goes through. *)
+type request_document = Query_text of string | Document_id of string
+
+let request_document ~query ~document_id =
+  match (query, document_id) with
+  | None, None -> None
+  | Some text, None -> Some (Ok (Query_text text))
+  | None, Some id -> Some (Ok (Document_id id))
+  | Some _, Some _ ->
+      Some
+        (Error
+           (error_http_response `Bad_request
+              "Send either query or documentId, not both"))
+
+let document_error_code = function
+  | Dashboard_graphql_documents.Unknown _ -> "UNKNOWN_DOCUMENT"
+  | Dashboard_graphql_documents.Unavailable _ -> "DOCUMENTS_UNAVAILABLE"
+
+let document_error_response error : http_response =
+  {
+    http_status = `Bad_request;
+    http_payload =
+      Response_json
+        (`Assoc
+           [
+             ( "errors",
+               `List
+                 [
+                   `Assoc
+                     [
+                       ( "message",
+                         `String
+                           (Dashboard_graphql_documents.lookup_error_to_string
+                              error) );
+                       ( "extensions",
+                         `Assoc [ ("code", `String (document_error_code error)) ]
+                       );
+                     ];
+                 ] );
+           ]);
+    has_data = false;
+    has_errors = true;
+  }
+
+let document_query ~find_document = function
+  | Query_text text -> Ok text
+  | Document_id id -> Result.map_error document_error_response (find_document id)
+
+let document_id_of = function Query_text _ -> None | Document_id id -> Some id
+
 (* RFC the-registry-knows-who-reads-each-field §3.4: layer 3 usage. The
    server installs a sink only when layer 3 is on; without one a request does
    no usage work. A request only hands over what it already holds; the
@@ -18080,6 +18096,7 @@ type usage_observation = {
   usage_duration_ns : int;
   usage_errors_total : int;
   usage_client : Graphql_hive_usage_report.client option;
+  usage_document_id : string option;
 }
 
 let usage_query observation = observation.usage_query
@@ -18090,6 +18107,7 @@ let usage_weight observation =
     0
     (observation.usage_query
      :: (Option.to_list observation.usage_operation_name
+        @ Option.to_list observation.usage_document_id
         @ Graphql_hive_coordinates.set_names observation.usage_variables))
   + Option.fold ~none:0 ~some:Graphql_hive_usage_report.client_bytes observation.usage_client
 
@@ -18133,7 +18151,8 @@ let usage_record entries observation =
         (Graphql_hive_usage_report.record entry
            ~timestamp_ms:observation.usage_timestamp_ms
            ~duration_ns:observation.usage_duration_ns
-           ~errors_total:observation.usage_errors_total ~client:observation.usage_client)
+           ~errors_total:observation.usage_errors_total ~client:observation.usage_client
+           ~document_id:observation.usage_document_id)
   | Error
       ( Graphql_hive_usage_entries.Unparsable _
       | Graphql_hive_usage_entries.Collect_failed _
@@ -18157,7 +18176,7 @@ let response_errors_total (response : http_response) =
 
 let ms_per_second = 1000.
 
-let observe_usage ~started ~client ~query ~operation_name ~raw_vars response =
+let observe_usage ~started ~client ~document_id ~query ~operation_name ~raw_vars response =
   match Atomic.get usage_sink with
   | None -> ()
   | Some { add; client_max_bytes = _ } ->
@@ -18170,11 +18189,12 @@ let observe_usage ~started ~client ~query ~operation_name ~raw_vars response =
           usage_duration_ns = Int64.to_int (Mtime.Span.to_uint64_ns (Mtime_clock.count started));
           usage_errors_total = response_errors_total response;
           usage_client = client;
+          usage_document_id = document_id;
         }
 
 let handle_query_http ~config ~caller ?read_cache_stats ?keeper_costs ?runtime_probe
-    ?tool_series ?models_metrics ?reads_keeper
-    ?board_reader ?reads_attachment ?authz_state ?observer_instance_id ?usage_client ?(allow_mutations = true) ?variables_json ?operation_name ~query () :
+    ?tool_series ?models_metrics ?reads_keeper ?keeper_turn_census
+    ?board_reader ?reads_attachment ?authz_state ?observer_instance_id ?usage_client ?document_id ?(allow_mutations = true) ?variables_json ?operation_name ~query () :
     http_response =
   let started = Mtime_clock.counter () in
   let operation_name = normalize_operation_name operation_name in
@@ -18245,7 +18265,7 @@ let handle_query_http ~config ~caller ?read_cache_stats ?keeper_costs ?runtime_p
                      let ctx =
                        make_live_ctx ~config ~caller ?read_cache_stats
                          ?keeper_costs ?runtime_probe ?tool_series
-                         ?models_metrics ?reads_keeper ?board_reader
+                         ?models_metrics ?reads_keeper ?keeper_turn_census ?board_reader
                          ?reads_attachment ?authz_state ?observer_instance_id ()
                      in
                      let schema = Graphql_execution.schema_for_execution plan in
@@ -18296,7 +18316,7 @@ let handle_query_http ~config ~caller ?read_cache_stats ?keeper_costs ?runtime_p
                             has_errors = true;
                           })))
            in
-           observe_usage ~started ~client:usage_client ~query:source ~operation_name ~raw_vars response;
+           observe_usage ~started ~client:usage_client ~document_id ~query:source ~operation_name ~raw_vars response;
            response)
 
 let response_of_http (r : http_response) : response =
@@ -18309,25 +18329,40 @@ let response_of_http (r : http_response) : response =
   { status = r.http_status; body }
 
 let handle_query ~config ~caller ?read_cache_stats ?keeper_costs ?runtime_probe
-    ?tool_series ?models_metrics ?reads_keeper
+    ?tool_series ?models_metrics ?reads_keeper ?keeper_turn_census
     ?board_reader ?reads_attachment ?authz_state ?observer_instance_id ?allow_mutations ?variables_json ?operation_name ~query () :
     response =
   handle_query_http ~config ~caller ?read_cache_stats ?keeper_costs ?runtime_probe
-    ?tool_series ?models_metrics ?reads_keeper
+    ?tool_series ?models_metrics ?reads_keeper ?keeper_turn_census
     ?board_reader ?reads_attachment ?authz_state ?observer_instance_id ?allow_mutations ?variables_json ?operation_name ~query ()
   |> response_of_http
 
+let string_member fields name =
+  match List.assoc_opt name fields with
+  | None | Some `Null -> Ok None
+  | Some (`String value) -> Ok (Some value)
+  | Some (`Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _) ->
+      Error (Printf.sprintf "Field %S must be a string" name)
+
 let handle_request_http ~config ~caller ?read_cache_stats ?keeper_costs
-    ?runtime_probe ?tool_series ?models_metrics ?reads_keeper
-    ?board_reader ?reads_attachment ?authz_state ?observer_instance_id ?usage_client body_str :
-    http_response =
+    ?runtime_probe ?tool_series ?models_metrics ?reads_keeper ?keeper_turn_census
+    ?board_reader ?reads_attachment ?authz_state ?observer_instance_id ?usage_client
+    ~find_document body_str : http_response =
   match Safe_ops.parse_json_safe ~context:"graphql" body_str with
   | Error msg -> error_http_response `Bad_request msg
   | Ok (`Assoc fields) ->
-      (match List.assoc_opt "query" fields with
-       | None | Some `Null ->
-           error_http_response `Bad_request "Missing query field"
-       | Some (`String query) ->
+      (match (string_member fields "query", string_member fields "documentId") with
+       | Error msg, (Ok _ | Error _) | Ok _, Error msg ->
+           error_http_response `Bad_request msg
+       | Ok query, Ok document_id ->
+       match request_document ~query ~document_id with
+       | None ->
+           error_http_response `Bad_request "Missing query or documentId field"
+       | Some (Error response) -> response
+       | Some (Ok document) ->
+       match document_query ~find_document document with
+       | Error response -> response
+       | Ok query ->
            let op_name_res =
              match List.assoc_opt "operationName" fields with
              | None | Some `Null -> Ok None
@@ -18347,20 +18382,18 @@ let handle_request_http ~config ~caller ?read_cache_stats ?keeper_costs
             | Ok operation_name, Ok () ->
                 let variables_json = List.assoc_opt "variables" fields in
                 handle_query_http ~config ~caller ?read_cache_stats ?keeper_costs
-                  ?runtime_probe ?tool_series ?models_metrics ?reads_keeper ?board_reader ?reads_attachment ?authz_state ?observer_instance_id ?usage_client ~allow_mutations:true ?variables_json ?operation_name ~query
-                  ())
-       | Some _ ->
-           error_http_response `Bad_request "Field \"query\" must be a string")
+                  ?runtime_probe ?tool_series ?models_metrics ?reads_keeper ?keeper_turn_census ?board_reader ?reads_attachment ?authz_state ?observer_instance_id ?usage_client ?document_id:(document_id_of document) ~allow_mutations:true ?variables_json ?operation_name ~query
+                  ()))
   | Ok _ ->
       error_http_response `Bad_request "Request body must be a JSON object"
 
 let handle_request ~config ~caller ?read_cache_stats ?keeper_costs
-    ?runtime_probe ?tool_series ?models_metrics ?reads_keeper
-    ?board_reader ?reads_attachment ?authz_state ?observer_instance_id body_str :
+    ?runtime_probe ?tool_series ?models_metrics ?reads_keeper ?keeper_turn_census
+    ?board_reader ?reads_attachment ?authz_state ?observer_instance_id ~find_document body_str :
     response =
   handle_request_http ~config ~caller ?read_cache_stats ?keeper_costs
-    ?runtime_probe ?tool_series ?models_metrics ?reads_keeper
-    ?board_reader ?reads_attachment ?authz_state ?observer_instance_id body_str
+    ?runtime_probe ?tool_series ?models_metrics ?reads_keeper ?keeper_turn_census
+    ?board_reader ?reads_attachment ?authz_state ?observer_instance_id ~find_document body_str
   |> response_of_http
 
 module For_testing = struct

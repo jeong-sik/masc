@@ -38,10 +38,7 @@ module Board_name : sig
     | Board_search
     | Board_comment_vote
     | Board_reaction
-    | Board_profile
     | Board_hearths
-    | Board_curation_read
-    | Board_curation_submit
     | Board_delete
     | Board_cleanup
     | Board_close
@@ -86,7 +83,6 @@ module Operator_name : sig
     | Operator_action
     | Operator_confirm
     | Operator_digest
-    | Operator_judgment_write
     | Operator_snapshot
     | Operator_task_recovery_resolve
 
@@ -100,16 +96,12 @@ end
 
 module File_name : sig
   type t =
-    | File_delete
     | File_list
-    | File_upload
 
   val all : t list
   (** Exhaustive file operation vocabulary. *)
 
   val to_string : t -> string
   val of_string : string -> t option
-  val is_destructive : t -> bool
-  (** Irreversible deletes that require confirmation before execution. *)
   val pp : Stdlib.Format.formatter -> t -> unit
 end

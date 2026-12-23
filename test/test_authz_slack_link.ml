@@ -359,6 +359,27 @@ let reopen t =
   | Error error -> Alcotest.failf "zone not reopened: %s" (Z.open_error_to_string error)
 ;;
 
+let registration_cannot_disappear_on_restore () =
+  with_installation (fun t ->
+    let engine_name = get (Engine_name.of_string "luna") in
+    get (Authz_keeper.register_operator t.zone ~author:Author.Local_operator engine_name);
+    ignore (link t ~person:t.admin);
+    let before = read_file t.log_path in
+    let registration =
+      get (Sl.register_owner t.zone ~person:t.admin ~engine_name
+         ~app_id:(get (Slack_app_id.of_string "A1"))
+        ~guard:(fun _ ~at_ms:_ -> Ok ()) ~draw:(drawing []) (proof alice_account))
+    in
+    Alcotest.(check bool) "registered" true (Result.is_ok registration);
+    let after = reopen t in
+    Alcotest.(check bool) "registered after restart" true
+      (Option.is_some (Authz_state.slack_owner (Z.snapshot after.zone).state engine_name));
+    Out_channel.with_open_bin t.log_path (fun ch -> output_string ch before);
+    let restored = reopen t in
+    Alcotest.(check bool) "pre-registration history cannot be trusted" true
+      (Result.is_error (Z.read restored.zone)))
+;;
+
 (* An unlink whose record cannot be appended: the log is read-only while the
    zone writes it. The next start reads the given-up intent and holds the
    block of the link (design 8.3), which then acts as nobody though it is live
@@ -380,6 +401,16 @@ let a_blocked_link_acts_as_nobody () =
       1
       (List.length (Authz_state.slack_links_of (Z.snapshot t.zone).state t.admin));
     Alcotest.(check string) "blocked" (refused (Sl.Link_revocation_pending t.admin)) (acts t);
+    let engine_name = get (Engine_name.of_string "luna") in
+    get (Authz_keeper.register_operator t.zone ~author:Author.Local_operator engine_name);
+    (match Sl.register_owner t.zone ~person:t.admin ~engine_name
+         ~app_id:(get (Slack_app_id.of_string "A1"))
+       ~guard:(fun _ ~at_ms:_ -> Ok ()) ~draw:(drawing []) (proof alice_account) with
+     | Error (Sl.Commit_failed (Z.Refused (Authz_state.Revocation_pending (Subject.Slack_link id))))
+       when Slack_link_id.equal link_id id -> ()
+     | Ok _ | Error _ -> Alcotest.fail "pending unlink must block owner registration");
+    Alcotest.(check bool) "no permanent reservation" true
+      (Option.is_none (Authz_slack_link_state.registration (Z.snapshot t.zone).state.slack_links engine_name));
     unlink t ~person:t.admin link_id;
     Alcotest.(check string) "unlinked at last" (refused Sl.Not_linked) (acts t))
 ;;
@@ -462,6 +493,7 @@ let () =
         ; Alcotest.test_case "an unlink" `Quick an_unlink_frees_the_account
         ; Alcotest.test_case "an active owner" `Quick the_owner_must_be_active
         ; Alcotest.test_case "a taken id" `Quick a_taken_id_is_drawn_again
+        ; Alcotest.test_case "restore before registration" `Quick registration_cannot_disappear_on_restore
         ; Alcotest.test_case "a blocked link" `Quick a_blocked_link_acts_as_nobody
         ; Alcotest.test_case "a blocked owner" `Quick the_account_of_a_blocked_owner_acts_as_nobody
         ; Alcotest.test_case "a stopped zone" `Quick a_stopped_zone_lets_no_account_act

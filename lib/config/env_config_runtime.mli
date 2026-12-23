@@ -213,6 +213,12 @@ module Transport : sig
       address before that file is applied, so
       [Server_bootstrap_http.resolve_host] reads the workspace's key itself. *)
 
+  val connector_preview_interval_store_name : string
+  val connector_preview_interval_toml_key : string
+  val connector_preview_interval_sec : unit -> float
+  (** [transport.connector_preview_interval_sec] batches Slack and Discord
+      preview edits. Terminal delivery is independent of this interval. *)
+
   val max_body_bytes_env : string
   val max_body_bytes_toml_key : string
 
@@ -409,7 +415,8 @@ module Dashboard : sig
 
   val keeper_action_stale_sec : unit -> float
   (** [dashboard.keeper_action_stale_sec]: seconds without a Keeper action
-      before the execution surface reports it stale. *)
+      before the execution surface reports it stale or a waiting Keeper
+      with pending work warrants a diagnostic probe. *)
 
   val access_change_ring_entries_env : string
   val access_change_ring_entries_toml_key : string
@@ -466,16 +473,6 @@ module Dashboard : sig
   val shell_light_timeout_sec : unit -> float
   (** [dashboard.shell_light_timeout_sec]: the light shell render's compute
       budget, at least 0.5. *)
-
-  val full_health_refresh_timeout_sec_live : unit -> float
-  (** [maintenance.full_health_refresh_timeout_sec], floored at 1s. *)
-
-  val full_health_refresh_timeout_sec : float
-
-  val full_health_critical_failure_threshold_live : unit -> int
-  (** [maintenance.full_health_critical_failure_threshold], floored at 1. *)
-
-  val full_health_critical_failure_threshold : int
 end
 
 (** {1 Internal timers / cache TTLs} *)

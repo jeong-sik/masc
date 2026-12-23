@@ -16,7 +16,7 @@ let sender_team (ev : Gw.slack_event) =
   | Gw.Message_create { sender_team_id; _ } | Gw.App_mention { sender_team_id; _ } ->
     sender_team_id
   | Gw.Reaction_added _ | Gw.Agent_session_stopped _ | Gw.Feedback_given _
-  | Gw.Tool_approval_action _ | Gw.App_home_opened _ | Gw.App_context_changed _
+  | Gw.Question_submitted _ | Gw.Tool_approval_action _ | Gw.App_home_opened _ | Gw.App_context_changed _
   | Gw.Agent_session_title_changed _ | Gw.Ignored_event _ ->
     fail "not a person's message"
 ;;
@@ -46,7 +46,9 @@ let a_mention_that_names_no_workspace_gets_it_too () =
   Rig.with_rig @@ fun rig ->
   let mention =
     Gw.App_mention
-      { channel_id = Rig.channel; thread_ts = None; user_id = linked; text = "look at this"
+      { channel_id = Rig.channel; thread_ts = None; user_id = linked; user_name = None
+      ; text = "look at this"
+      ; figures = []
       ; ts = "1710000000.000403"; bot_id = None; files = []; team_id = Some Rig.host_team
       ; sender_team_id = None }
   in

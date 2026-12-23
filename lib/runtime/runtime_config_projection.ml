@@ -22,19 +22,9 @@ type config_commit_error =
   | Config_commit_refused of string
   | Config_commit_write_failed of Fs_compat.atomic_replace_failure
 
-(* Where the exact-output registry reads its targets. The server builds them
-   from runtime.toml's HTTP bindings, unless [AGENT_CORE_MODEL_CATALOG] names a
-   full replacement catalog, whose [[targets]] rows are then the whole set and
-   carry their own [body_timeout_s] ([Runtime.exact_output_resolver_catalog] reads
-   this same answer for boot and every config commit). An empty or blank
-   value names no file, as it always has for this variable. *)
-type exact_output_target_source =
-  | Runtime_binding_targets
-  | Replacement_catalog_targets of { path : string }
-
 type exact_output_registry_application =
-  | Exact_output_registry_replaced of { origin : exact_output_target_source }
-  | Exact_output_registry_unpublished
+  | Exact_output_registry_replaced
+  | Exact_output_registry_unpublished of { reason : string option }
   | Exact_output_registry_kept of
       { reason : Runtime_exact_output_registry.publication_error }
 
@@ -310,25 +300,22 @@ let config_commit_receipt_to_yojson receipt =
 ;;
 
 (* The exact-output registry is its own row, not part of [routing]: the
-   runtime cache and the registry are published by different code, and a
-   commit made while no registry is published leaves exact lanes unavailable
-   although routing applied (#38779). *)
+   runtime cache and the registry are published by different code, and a text
+   no registry can be built from leaves exact lanes unavailable although
+   routing applied (#38779). *)
 let exact_output_registry_application_to_yojson
       (application : exact_output_registry_application)
   =
   match application with
-  | Exact_output_registry_replaced { origin } ->
+  | Exact_output_registry_replaced ->
+    `Assoc [ "status", `String "applied"; "requires_restart", `Bool false ]
+  | Exact_output_registry_unpublished { reason } ->
+    (* A restart would not help: boot builds from the same file. *)
     `Assoc
-      [ "status", `String "applied"
+      [ "status", `String "unpublished"
       ; "requires_restart", `Bool false
-      ; ( "targets"
-        , `String
-            (match origin with
-             | Runtime_binding_targets -> "runtime_bindings"
-             | Replacement_catalog_targets _ -> "replacement_catalog") )
+      ; "reason", Json_util.string_opt_to_json reason
       ]
-  | Exact_output_registry_unpublished ->
-    `Assoc [ "status", `String "unpublished"; "requires_restart", `Bool true ]
   | Exact_output_registry_kept { reason } ->
     (* A restart would not help: boot rebuilds from the same file, which
        publishes no registry, so exact output would be unavailable until the
@@ -514,17 +501,20 @@ let missing_catalog_model_to_yojson (entry : missing_catalog_model) =
     ]
 ;;
 
-(* Rule 2 (catalog-missing bindings) and rule 3 (exact slots without a body
-   deadline) both leave the server running with less than the file declared,
-   so both are said here, the one report health, the runtime inventory and
-   the dashboard already read. The key set is the same in every case so a
-   reader never has to guess which shape it got. [status_reasons] and
-   [operator_action_reasons] name every cause present, so the health rollup
-   says both when both happen; [terminal_reason] keeps naming the catalog
-   when it is one of them. *)
+(* Rule 2 (catalog-missing bindings), rule 3 (exact slots without a body
+   deadline) and the accounts and the steps the server goes past leave it
+   running with less than the file declared, so all of them are said here, the
+   one report health, the runtime inventory and the dashboard already read. The
+   key set is the same in every case so a reader never has to guess which shape
+   it got. [status_reasons] and [operator_action_reasons] name every cause
+   present, so the health rollup says each one; [terminal_reason] keeps
+   naming the catalog when it is one of them. *)
 let catalog_degradation_reason = "missing_agent_core_catalog_models"
 let exact_slot_degradation_reason = "exact_slot_body_deadline_absent"
 let exact_registry_stale_reason = "exact_output_registry_stale"
+let accounts_passed_over_reason = "accounts_passed_over"
+let steps_passed_over_reason = "steps_passed_over"
+let service_tables_unread_reason = "service_tables_unread"
 
 let exact_output_registry_stale_message (stale : exact_output_registry_stale) =
   Printf.sprintf
@@ -546,11 +536,46 @@ let exact_output_registry_stale_to_yojson = function
       ]
 ;;
 
+let passed_over_fields ({ path; message } : Runtime_toml.parse_error) =
+  [ "path", `String path; "message", `String message ]
+;;
+
+let passed_over_to_yojson error = `Assoc (passed_over_fields error)
+
+let account_error at_fault =
+  error_of_account_fault (Runtime_account_admission.by_provider_id at_fault)
+;;
+
+let account_at_fault_to_yojson (at_fault : Runtime_account_admission.at_fault) =
+  `Assoc (passed_over_fields (account_error at_fault) @ [ "called", `Bool at_fault.called ])
+;;
+
+let passed_over_to_string ({ path; message } : Runtime_toml.parse_error) =
+  Printf.sprintf "%s: %s" path message
+;;
+
 let startup_degradation_to_yojson
     ~(exact_slots : exact_slot_degradation)
     ~(exact_registry_stale : exact_output_registry_stale option)
+    ~(passed_over : order_refusal list)
+    ~(accounts : Runtime_account_admission.at_fault list)
     (degradation : startup_degradation option)
   =
+  (* One nobody calls leaves the server running with all the file declared. *)
+  let accounts_passed_over =
+    List.filter (fun (at_fault : Runtime_account_admission.at_fault) -> at_fault.called) accounts
+    |> List.map account_error
+  in
+  let service_tables_unread, steps_passed_over =
+    List.partition
+      (fun (refusal : order_refusal) ->
+         match refusal with
+         | Service_table_unknown _ -> true
+         | Step_refused _ | Job_unanswered _ -> false)
+      passed_over
+  in
+  let service_tables_unread = List.map error_of_order_refusal service_tables_unread
+  and steps_passed_over = List.map error_of_order_refusal steps_passed_over in
   let gaps_json =
     [ ( "exact_slot_body_deadline_gaps"
       , `List (List.map exact_slot_body_deadline_gap_to_yojson exact_slots.gaps) )
@@ -579,30 +604,52 @@ let startup_degradation_to_yojson
     let json = `List (List.map (fun reason -> `String reason) reasons) in
     [ "status_reasons", json; "operator_action_reasons", json ]
   in
-  let exact_json =
+  let causes_json =
     gaps_json
-    @ [ "exact_output_registry_stale", exact_output_registry_stale_to_yojson exact_registry_stale ]
+    @ [ "exact_output_registry_stale", exact_output_registry_stale_to_yojson exact_registry_stale
+      ; accounts_passed_over_reason, `List (List.map account_at_fault_to_yojson accounts)
+      ; steps_passed_over_reason, `List (List.map passed_over_to_yojson steps_passed_over)
+      ; service_tables_unread_reason, `List (List.map passed_over_to_yojson service_tables_unread)
+      ]
   in
-  (* Each exact-output cause present, in the order its reason is listed:
+  let passed reason next_action = function
+    | [] -> []
+    | _ :: _ as past ->
+      [ reason, String.concat "; " (List.map passed_over_to_string past), next_action ]
+  in
+  (* Each cause present beside the catalog, in the order its reason is listed:
      (reason, message, next action). *)
-  let exact_parts =
+  let other_parts =
     (match exact_slots.gaps with
      | [] -> []
      | _ :: _ -> [ exact_slot_degradation_reason, gaps_message, gaps_next_action ])
-    @
-    match exact_registry_stale with
-    | None -> []
-    | Some stale ->
-      [ ( exact_registry_stale_reason
-        , exact_output_registry_stale_message stale
-        , "Fix runtime.toml so it rebuilds the exact-output registry and save it; \
-           a restart before that leaves exact output unavailable." )
-      ]
+    @ (match exact_registry_stale with
+       | None -> []
+       | Some stale ->
+         [ ( exact_registry_stale_reason
+           , exact_output_registry_stale_message stale
+           , "Fix runtime.toml so it rebuilds the exact-output registry and save it; \
+              a restart before that leaves exact output unavailable." )
+         ])
+    @ passed
+        accounts_passed_over_reason
+        "Repair the key, the home or the address each path names. The server reads them again \
+         when it starts and when runtime.toml is saved."
+        accounts_passed_over
+    @ passed
+        steps_passed_over_reason
+        "Change what each path names on the Models screen. Until then the server goes past it."
+        steps_passed_over
+    @ passed
+        service_tables_unread_reason
+        "Correct the name of the service in runtime.toml, or take the table out. Until then \
+         nothing reads it."
+        service_tables_unread
   in
   let reasons parts = List.map (fun (reason, _, _) -> reason) parts in
   let messages parts = List.map (fun (_, message, _) -> message) parts in
   let next_actions parts = List.map (fun (_, _, next_action) -> next_action) parts in
-  match degradation, exact_parts with
+  match degradation, other_parts with
   | None, [] ->
     `Assoc
       ([ "schema", `String "masc.runtime_startup_degradation.v1"
@@ -614,7 +661,7 @@ let startup_degradation_to_yojson
        ; "disabled_runtime_ids", `List []
        ]
        @ reasons_json []
-       @ exact_json)
+       @ causes_json)
   | None, ((terminal_reason, _, _) :: _ as parts) ->
     `Assoc
       ([ "schema", `String "masc.runtime_startup_degradation.v1"
@@ -627,7 +674,7 @@ let startup_degradation_to_yojson
        ; "disabled_runtime_ids", `List []
        ]
        @ reasons_json (reasons parts)
-       @ exact_json
+       @ causes_json
        @ [ "next_action", `String (String.concat " " (next_actions parts)) ])
   | Some degradation, parts ->
     let catalog_message = startup_degradation_to_string degradation in
@@ -657,6 +704,6 @@ let startup_degradation_to_yojson
          )
        ]
        @ reasons_json (catalog_degradation_reason :: reasons parts)
-       @ exact_json
+       @ causes_json
        @ [ "next_action", `String (String.concat " " (catalog_next_action :: next_actions parts)) ])
 ;;

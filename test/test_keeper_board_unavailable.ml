@@ -153,7 +153,6 @@ let test_poison_stimulus_intake_does_not_crash_and_stays_dropped () =
    | Keeper_heartbeat_stimulus_intake.Stimulus_ask_retry_later _
    | Keeper_heartbeat_stimulus_intake.Stimulus_ask_missing _
    | Keeper_heartbeat_stimulus_intake.Stimulus_fork_unavailable _
-   | Keeper_heartbeat_stimulus_intake.Stimulus_job_unavailable _
    | Keeper_heartbeat_stimulus_intake.Stimulus_invalid_verdict _
    | Keeper_heartbeat_stimulus_intake.Stimulus_completion_rejection_obsolete
    | Keeper_heartbeat_stimulus_intake.Stimulus_completion_rejection_retry_later _
@@ -178,7 +177,6 @@ let test_poison_stimulus_intake_does_not_crash_and_stays_dropped () =
    | Keeper_heartbeat_stimulus_intake.Stimulus_ask_retry_later _
    | Keeper_heartbeat_stimulus_intake.Stimulus_ask_missing _
    | Keeper_heartbeat_stimulus_intake.Stimulus_fork_unavailable _
-   | Keeper_heartbeat_stimulus_intake.Stimulus_job_unavailable _
    | Keeper_heartbeat_stimulus_intake.Stimulus_invalid_verdict _
    | Keeper_heartbeat_stimulus_intake.Stimulus_completion_rejection_obsolete
    | Keeper_heartbeat_stimulus_intake.Stimulus_completion_rejection_retry_later _
@@ -368,7 +366,8 @@ let test_a_board_row_does_not_hold_a_persons_patch_back () =
       (Keeper_agent_run.resolve_turn_walk_owner ~keeper_name:"intake-sources"
          ~turn_kind:Turn_record.Autonomous
          ~wake_reason:(Some (Keeper_registry.Woken payloads))
-         ~person_caller:None ~continuation_channel:None)
+         ~person_caller:None
+         ~chat_writer:(lazy Slack_turn_admission_laws.Not_slack))
   in
   let rows_of intake =
     Keeper_heartbeat_source_batch.stimuli intake.Keeper_heartbeat_stimulus_intake.source_batch
@@ -662,8 +661,7 @@ let test_unread_rejection_authority_retains_source_and_allows_siblings () =
       | Keeper_heartbeat_stimulus_intake.Connector_item_missing _
       | Keeper_heartbeat_stimulus_intake.Ask_read_failed _
       | Keeper_heartbeat_stimulus_intake.Invalid_verdict _
-      | Keeper_heartbeat_stimulus_intake.Fork_result_unavailable _
-      | Keeper_heartbeat_stimulus_intake.Job_result_unavailable _) ->
+      | Keeper_heartbeat_stimulus_intake.Fork_result_unavailable _) ->
     fail "unread canonical authority lost its typed retry outcome"
 ;;
 

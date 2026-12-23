@@ -51,11 +51,21 @@ let class_of (err : Agent_core.Error.t) =
         | Some (Keeper_provider_refusal.Spawn_refused _) -> "provider_refusal:spawn_refused"
         | Some (Keeper_provider_refusal.Key_refused _) -> "provider_refusal:key_refused"
         | Some (Keeper_provider_refusal.Account_busy _) -> "provider_refusal:account_busy"
-        | None -> "internal"))
+        | None ->
+          (match Masc.Keeper_required_tools.of_core_error carried with
+           | Some { reason = Installed_client_keeps_native_tools _; _ } ->
+             "required_tools:installed_client"
+           | Some
+               { reason =
+                   ( Native_tools_cannot_be_disabled | Model_tools_disabled
+                   | Binding_tools_unsupported | No_tools_supplied )
+               ; _
+               } -> "required_tools:other"
+           | None -> "internal")))
   | other -> "unexpected:" ^ Agent_core.Error.to_string other
 
 let check label error expected =
-  Alcotest.(check string) label expected (class_of (Map.codex_error_to_core_error error))
+  Alcotest.(check string) label expected (class_of (Map.codex_error_to_core_error ~runtime_id:"codex.fixture" error))
 
 (* Every constructor appears exactly once; a new variant fails to compile in
    [codex_error_to_core_error] (no catch-all) before it can be missed here. *)
@@ -78,9 +88,9 @@ let test_every_variant_lands_in_its_class () =
   check "reasoning effort admission failed"
     (Codex.Reasoning_effort_admission_failed {model="fixture";detail="no advertised tier"})
     "provider:unavailable";
-  check "pre-tool hook not in force"
-    (Codex.Pre_tool_hook_not_in_force Codex.No_hook_listed)
-    "provider:unavailable";
+  (* The lane asks its next candidate, as for any client that cannot hold a
+     run to MASC's tools. *)
+  check "thread not isolated" Codex.Thread_not_isolated "required_tools:installed_client";
   (* Split from [Spawn_failed]: a client that died after it
      started is a closed connection, and the pane needs to say so without
      reading the rendered sentence. Rotation is unchanged —
@@ -201,7 +211,7 @@ let test_codex_error_info_lands_in_its_class () =
    that records nothing. *)
 let test_usage_limit_routes_to_hard_quota () =
   let error =
-    Map.codex_error_to_core_error
+    Map.codex_error_to_core_error ~runtime_id:"codex.fixture"
       (Codex.Turn_failed
          { detail = "You've hit your usage limit."
          ; codex_error_info = Some Codex.Codex_error_info.Usage_limit_exceeded
@@ -227,7 +237,7 @@ let test_usage_limit_routes_to_hard_quota () =
 let test_host_stop_and_closed_connection_carry_their_fields () =
   let classify error =
     Keeper_internal_error.classify_masc_internal_error
-      (Map.codex_error_to_core_error error)
+      (Map.codex_error_to_core_error ~runtime_id:"codex.fixture" error)
   in
   (match classify Codex.Runtime_shutting_down with
    | Some (Keeper_internal_error.Host_stopped_turn { runtime_id; stop }) ->
@@ -260,33 +270,33 @@ let test_host_stop_and_closed_connection_carry_their_fields () =
    becomes [Input_rejected] so the session admission fence holds, everything
    else keeps its previous class. *)
 let test_context_overflow_maps_to_input_rejected_recovery () =
-  let recovery = Map.recovery_failure_of_client_error in
+  let recovery = Map.session_failure_of_client_error in
   Alcotest.(check bool)
     "pre-tool overflow is floor-exceeded"
     (recovery
        (Codex.Context_window_exceeded
           { message = "full"; tool_effect_attempted = false; response_emitted = false })
      = Masc.Keeper_official_client_session_store.(
-         Input_rejected Bootstrap_floor_exceeded))
+         Recovery (Input_rejected Bootstrap_floor_exceeded)))
     true;
   Alcotest.(check bool)
     "post-tool overflow is effect-fenced"
     (recovery
        (Codex.Context_window_exceeded
           { message = "full"; tool_effect_attempted = true; response_emitted = false })
-     = Masc.Keeper_official_client_session_store.(Input_rejected Effect_fenced))
+     = Masc.Keeper_official_client_session_store.(Recovery (Input_rejected Effect_fenced)))
     true;
   Alcotest.(check bool)
     "turn failures stay generic provider rejections"
     (recovery
        (Codex.Turn_failed { detail = "stream disconnected"; codex_error_info = None
                           ; tool_effect_attempted = false; response_emitted = false })
-     = Masc.Keeper_official_client_session_store.Provider_rejected)
+     = Masc.Keeper_official_client_session_store.(Recovery Provider_rejected))
     true
   ; Alcotest.(check bool)
       "runtime shutdown records transport interruption"
       (recovery Codex.Runtime_shutting_down
-       = Masc.Keeper_official_client_session_store.Transport_interrupted)
+       = Masc.Keeper_official_client_session_store.(Recovery Transport_interrupted))
       true
 ;;
 
@@ -294,29 +304,29 @@ let test_context_overflow_maps_to_input_rejected_recovery () =
    the same at every capacity and no fresh start may carry the continuation,
    so the Gate ends whether or not a tool effect came first. *)
 let test_gate_resume_overflow_is_session_full () =
-  let recovery = Map.recovery_failure_of_attempt in
+  let recovery = Map.session_failure_of_attempt in
   let overflow tool_effect_attempted =
     Codex.Context_window_exceeded { message = "full"; tool_effect_attempted; response_emitted = false } in
   let resume = Codex.Resume { thread_id = "thread-1" } in
   Alcotest.(check bool)
     "Gate resume after a tool effect is session-full"
     (recovery ~thread_mode:resume ~gate_continuation:true (overflow true)
-     = Masc.Keeper_official_client_session_store.(Vendor_session_full Activity_observed))
+     = Masc.Keeper_official_client_session_store.(Recovery (Vendor_session_full Activity_observed)))
     true;
   Alcotest.(check bool)
     "Gate resume without activity is session-full too"
     (recovery ~thread_mode:resume ~gate_continuation:true (overflow false)
-     = Masc.Keeper_official_client_session_store.(Vendor_session_full No_activity_observed))
+     = Masc.Keeper_official_client_session_store.(Recovery (Vendor_session_full No_activity_observed)))
     true;
   Alcotest.(check bool)
     "an ordinary resume without activity keeps the fresh-start shrink retry"
     (recovery ~thread_mode:resume ~gate_continuation:false (overflow false)
-     = Masc.Keeper_official_client_session_store.(Input_rejected Bootstrap_floor_exceeded))
+     = Masc.Keeper_official_client_session_store.(Recovery (Input_rejected Bootstrap_floor_exceeded)))
     true;
   Alcotest.(check bool)
     "an ordinary resume after a tool effect stays effect-fenced"
     (recovery ~thread_mode:resume ~gate_continuation:false (overflow true)
-     = Masc.Keeper_official_client_session_store.(Input_rejected Effect_fenced))
+     = Masc.Keeper_official_client_session_store.(Recovery (Input_rejected Effect_fenced)))
     true
 ;;
 
@@ -354,7 +364,7 @@ let test_accepted_transport_failure_fences_replay_but_routes_timeout () =
   let after_dispatch = Codex.Timeout (Runtime_timeout_payload.of_codex ~seconds:300. ~turn_accepted:true) in
   match Keeper_runtime_failure_route.route_of_error
           ~boundary:Keeper_runtime_failure_route.Agent_core_execution
-          (Map.codex_error_to_core_error after_dispatch) with
+          (Map.codex_error_to_core_error ~runtime_id:"codex.fixture" after_dispatch) with
   | Keeper_runtime_failure_route.Retry_after_observed
       {retry_class = Provider_timeout; _} -> ()
   | _ -> Alcotest.fail "accepted timeout lost its next-turn provider evidence"

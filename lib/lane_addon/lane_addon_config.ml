@@ -44,8 +44,17 @@ type manifest_scope = Within_workspace of string | Declared_authority of string
 
 open Result.Syntax
 
+(* The first declaration of a server is read before its directory is made. The
+   system cannot follow [..] out of a directory that is not there; the save
+   makes a plain one, whose [..] is its parent. *)
 let absolute_from ~directory path =
-  if Filename.is_relative path then Filename.concat directory path else path
+  let rec below directory segments =
+    match segments with
+    | ".." :: rest when not (Sys.file_exists directory) -> below (Filename.dirname directory) rest
+    | ("." | "") :: rest when not (Sys.file_exists directory) -> below directory rest
+    | segments -> Filename.concat directory (String.concat "/" segments)
+  in
+  if Filename.is_relative path then below directory (String.split_on_char '/' path) else path
 
 let absolute path = absolute_from ~directory:(Sys.getcwd ()) path
 
@@ -56,23 +65,13 @@ let io_message = function
   | End_of_file -> "declaration changed while reading"
   | exn -> raise exn
 
+module Files = Lane_addon_package_files
+
 let read_document path =
-  try
-    let fd = Unix.openfile path [Unix.O_RDONLY; Unix.O_NONBLOCK; Unix.O_CLOEXEC] 0 in
-    let channel = Unix.in_channel_of_descr fd in
-    Fun.protect ~finally:(fun () -> close_in_noerr channel) (fun () ->
-      let before = Unix.fstat fd in
-      if before.Unix.st_kind <> Unix.S_REG then
-        Error "declaration must be a regular file"
-      else
-        let bytes = really_input_string channel before.Unix.st_size in
-        let after = Unix.fstat fd in
-        if before.Unix.st_size <> after.Unix.st_size
-           || before.Unix.st_mtime <> after.Unix.st_mtime
-           || before.Unix.st_ctime <> after.Unix.st_ctime
-        then Error "declaration changed while reading"
-        else Ok bytes)
-  with (Sys_error _ | Unix.Unix_error _ | End_of_file) as exn -> Error (io_message exn)
+  try Ok (Files.read path)
+  with
+  | Unix.Unix_error (Unix.EINVAL, _, _) -> Error "declaration must be a regular file"
+  | (Sys_error _ | Unix.Unix_error _ | End_of_file) as exn -> Error (io_message exn)
 
 let rec json_of_toml ~path : Otoml.t -> (Yojson.Safe.t, string) result = function
   | Otoml.TomlString value -> Ok (`String value)
@@ -143,13 +142,13 @@ let select_exact_outputs declared = function
 
 (* RFC server-carries-its-exact-worker-packages 3.2: a declaration names
    either a package this server carries or a manifest path. *)
-let package_source_of_fields fields =
+let package_choice ~directory fields =
   match List.assoc_opt "package" fields, List.assoc_opt "manifest_path" fields with
   | Some _, Some _ -> Error "declaration names both package and manifest_path"
   | None, None -> Error "declaration requires package or manifest_path"
   | Some (Otoml.TomlString value), None ->
       (match Lane_addon_carried.of_name value with
-       | Some carried -> Ok (Carried carried)
+       | Some carried -> Ok (`Carried carried)
        | None ->
            Error (Printf.sprintf "package %S is not one this server carries: %s" value
              (String.concat ", " (List.map Lane_addon_carried.name Lane_addon_carried.all))))
@@ -158,7 +157,9 @@ let package_source_of_fields fields =
          | Otoml.TomlLocalTime _ | Otoml.TomlArray _ | Otoml.TomlTable _
          | Otoml.TomlInlineTable _ | Otoml.TomlTableArray _ ), None ->
       Error "package requires the name of a package this server carries"
-  | None, Some _ -> Ok Manifest_path
+  | None, Some _ ->
+      let+ path = text fields "manifest_path" in
+      `Manifest (absolute_from ~directory path)
 
 let authority_of_fields fields = match List.assoc_opt "operator_authority" fields with
   | None | Some (Otoml.TomlBoolean false) -> Ok Unmarked
@@ -169,18 +170,59 @@ let authority_of_fields fields = match List.assoc_opt "operator_authority" field
   | Some (Otoml.TomlTable _) | Some (Otoml.TomlInlineTable _) | Some (Otoml.TomlTableArray _) ->
       Error "operator_authority requires a boolean"
 
-let decode ?on_manifest_loaded ~packages ~manifest_scope ~source_path ~source_revision ~id fields =
-  let allowed = ["id"; "enabled"; "run_id"; "package"; "manifest_path"; "binding"; "tool_hooks"; "exact_outputs";
-    "max_exact_in_flight"; "operator_authority"; "webhooks"] in
-  let* () = match List.find_opt (fun (key, _) -> not (List.mem key allowed)) fields with
-    | None -> Ok () | Some (key, _) -> Error ("unknown declaration field: " ^ key) in
-  let* enabled = match List.assoc_opt "enabled" fields with
+type reference =
+  | Installed of Lane_addon_carried.id
+  | Operator_path of string
+  | Confined of {workspace : string; path : string}
+
+type resolved = {
+  files : Files.t list;
+  declaration : declaration;
+}
+
+let resolve_manifest ~packages = function
+  | Installed carried -> Lane_addon_carried.observe_manifest ~packages carried
+  | Operator_path path -> Lane_addon_manifest.observe_with ~inputs:[] ~path
+  | Confined {workspace; path} ->
+      let* approved, inputs =
+        match Lane_addon_manifest.observe_in_workspace ~workspace path with
+        | Some approved, inputs -> Ok (approved, inputs)
+        | None, inputs -> Error {Lane_addon_manifest.error = Invalid_manifest
+              Lane_addon_manifest.outside_workspace; inputs}
+        | exception Unix.Unix_error _ ->
+            Error {Lane_addon_manifest.error = Io_failure Lane_addon_manifest.outside_workspace;
+                   inputs = []} in
+      let inputs = if String.equal path approved then inputs
+        else Files.alias ~path ~resolved:approved :: inputs in
+      let* observed = Lane_addon_manifest.observe_with ~inputs ~path:approved in
+      if String.equal observed.manifest_path approved then Ok observed
+      else Error {Lane_addon_manifest.error = Io_failure "manifest path changed while reading";
+                  inputs = observed.files}
+
+type specification = {
+  reference : reference;
+  enabled : bool;
+  max_exact_in_flight : exact_in_flight;
+  authority : authority;
+  run_id : string;
+  package_source : package_source;
+}
+
+let enabled_of_fields fields =
+  match List.assoc_opt "enabled" fields with
     | None -> Ok true (* Accepting deployment stage; existing declarations still run. *)
     | Some (Otoml.TomlBoolean enabled) -> Ok enabled
     | Some (Otoml.TomlString _) | Some (Otoml.TomlInteger _) | Some (Otoml.TomlFloat _)
     | Some (Otoml.TomlOffsetDateTime _) | Some (Otoml.TomlLocalDateTime _)
     | Some (Otoml.TomlLocalDate _) | Some (Otoml.TomlLocalTime _) | Some (Otoml.TomlArray _)
-    | Some (Otoml.TomlTable _) | Some (Otoml.TomlInlineTable _) | Some (Otoml.TomlTableArray _) -> Error "enabled requires a boolean" in
+    | Some (Otoml.TomlTable _) | Some (Otoml.TomlInlineTable _) | Some (Otoml.TomlTableArray _) -> Error "enabled requires a boolean"
+
+let specification ~manifest_scope ~source_path fields =
+  let allowed = ["id"; "enabled"; "run_id"; "package"; "manifest_path"; "binding"; "tool_hooks"; "exact_outputs";
+    "max_exact_in_flight"; "operator_authority"; "webhooks"] in
+  let* () = match List.find_opt (fun (key, _) -> not (List.mem key allowed)) fields with
+    | None -> Ok () | Some (key, _) -> Error ("unknown declaration field: " ^ key) in
+  let* enabled = enabled_of_fields fields in
   let* max_exact_in_flight =
     let refused = Error "max_exact_in_flight requires an integer of 1 or more" in
     match List.assoc_opt "max_exact_in_flight" fields with
@@ -195,32 +237,27 @@ let decode ?on_manifest_loaded ~packages ~manifest_scope ~source_path ~source_re
   let directory = Filename.dirname source_path in
   (* A carried package resolves only to the folder holding exactly this
      binary's copy, so its worker speaks this server's Exact protocol. *)
-  let* package_source = package_source_of_fields fields in
-  let* raw_manifest_path, load_path = match package_source with
-    | Carried carried ->
-        let+ path =
-          Lane_addon_carried.installed_manifest ~packages carried
-          |> Result.map_error (Lane_addon_carried.installation_error_to_string carried)
-        in
-        path, path
-    | Manifest_path ->
-        let* raw_path = text fields "manifest_path" in
-        let raw_manifest_path = absolute_from ~directory raw_path in
-        (* RFC lane-declaration-operator-authority 6.3: only the operator's
-           line lets a declaration file point outside the workspace. *)
-        let+ load_path =
-          match manifest_scope, authority with
-          | Declared_authority _, Operator_marked -> Ok raw_manifest_path
-          | Declared_authority workspace, Unmarked
-          | Within_workspace workspace, (Operator_marked | Unmarked) ->
-              Lane_addon_manifest.resolve_in_workspace ~workspace raw_manifest_path
-              |> Option.to_result ~none:Lane_addon_manifest.outside_workspace
-        in
-        raw_manifest_path, load_path in
-  let* package = Lane_addon_manifest.load ~path:load_path
-    |> Result.map_error Lane_addon_manifest.error_to_string in
-  Option.iter (fun f -> f ~raw_manifest_path ~raw_package:package) on_manifest_loaded;
-  let manifest_path = load_path in
+  let* choice = package_choice ~directory fields in
+  let package_source, reference = match choice with
+    | `Carried carried -> Carried carried, Installed carried
+    | `Manifest path ->
+        Manifest_path,
+        (* RFC lane-declaration-operator-authority 6.3. The caller may
+           restrict even an operator-authored declaration to its workspace. *)
+        match manifest_scope, authority with
+        | Declared_authority _, Operator_marked -> Operator_path path
+        | Declared_authority workspace, Unmarked
+        | Within_workspace workspace, (Operator_marked | Unmarked) ->
+            Confined {workspace; path}
+  in
+  Ok {reference; enabled; max_exact_in_flight; authority; run_id; package_source}
+
+let bind_package ~source_path ~source_revision ~id fields
+    {reference = _; enabled; max_exact_in_flight; authority; run_id; package_source}
+    (observed : Lane_addon_manifest.observation) =
+  let directory = Filename.dirname source_path in
+  let manifest_path = observed.manifest_path and files = observed.files in
+  let package = observed.package in
   (* The worker of a carried package is the one this server's install
      provides: a container starts only from an image built from this server's
      own copy of the image inputs (RFC server-carries-its-exact-worker-packages
@@ -277,7 +314,6 @@ let decode ?on_manifest_loaded ~packages ~manifest_scope ~source_path ~source_re
       ~allow_dynamic_ports:(Lane_webhook_config.is_dynamic_port_package package.id)
       ~run_id ~installation_id:id ~outputs:package.outputs
       ~action_ids:(Option.to_list package.action_tool @ package.exported_tools) webhooks in
-  let manifest_path = Unix.realpath manifest_path in
   (* This revision names worker inputs. Desired activity is separate, so an
      accepting deployment does not replace unchanged workers and on/off does
      not change the identity of preserved inputs or their document owner.
@@ -290,174 +326,10 @@ let decode ?on_manifest_loaded ~packages ~manifest_scope ~source_path ~source_re
     |> Yojson.Safe.sort |> Yojson.Safe.to_string
   in
   let revision = Agent_core_sha256.(to_hex (digest_string canonical)) in
-  Ok { id; enabled; run_id; package_source; manifest_path; package; binding; revision; source_revision; source_path;
-       max_exact_in_flight; authority; webhooks }
-
-let parse_declaration ?on_manifest_loaded ~packages ~manifest_scope ~source_path bytes =
-  let failure ?id kind message = Error { source_path; id; kind; message } in
-  try
-      (match Otoml.Parser.from_string_result bytes with
-       | Error message -> failure Invalid_declaration message
-       | Ok (Otoml.TomlTable fields) ->
-           (match text fields "id" with
-            | Error message -> failure Invalid_declaration message
-            | Ok id ->
-                try
-                  let source_revision = Agent_core_sha256.(to_hex (digest_string bytes)) in
-                  match decode ?on_manifest_loaded ~packages ~manifest_scope ~source_path ~source_revision ~id fields with
-                  | Ok declaration -> Ok declaration
-                  | Error message -> failure ~id Invalid_declaration message
-                with (Sys_error _ | Unix.Unix_error _) as exn ->
-                  failure ~id Unreadable (io_message exn))
-       | Ok (Otoml.TomlString _) | Ok (Otoml.TomlInteger _) | Ok (Otoml.TomlFloat _)
-       | Ok (Otoml.TomlBoolean _) | Ok (Otoml.TomlOffsetDateTime _) | Ok (Otoml.TomlLocalDateTime _)
-       | Ok (Otoml.TomlLocalDate _) | Ok (Otoml.TomlLocalTime _) | Ok (Otoml.TomlArray _)
-       | Ok (Otoml.TomlInlineTable _) | Ok (Otoml.TomlTableArray _) -> failure Invalid_declaration "declaration requires a TOML table")
-  with Otoml.Duplicate_key message -> failure Invalid_declaration message
-
-type cached_declaration = {
-  source_version : File_version_cache.Strict.version;
-  raw_manifest_path : string;
-  raw_package : Lane_addon_types.package;
-  declaration : declaration;
-}
-
-let declaration_cache_max_entries = 64
-let declaration_cache_mu = Stdlib.Mutex.create ()
-let declaration_cache : (string * string * string, cached_declaration) Hashtbl.t =
-  Hashtbl.create 16
-
-let cached_declaration_valid ~packages ~workspace ~source_path (entry : cached_declaration) =
-  let source_ok =
-    match File_version_cache.Strict.stat_regular source_path with
-    | Some current -> File_version_cache.Strict.same_version entry.source_version current
-    | None -> false
-  in
-  if not source_ok then false
-  else
-    let resolved_load_path =
-      match entry.declaration.package_source with
-      | Carried carried ->
-          (match Lane_addon_carried.installed_manifest ~packages carried with
-           | Ok path when String.equal path entry.raw_manifest_path -> Some path
-           | Ok _ | Error _ -> None)
-      | Manifest_path ->
-          (match entry.declaration.authority with
-           | Operator_marked ->
-               (match Unix.realpath entry.raw_manifest_path with
-                | resolved when String.equal resolved entry.declaration.manifest_path ->
-                    Some entry.raw_manifest_path
-                | _ -> None
-                | exception Unix.Unix_error _ -> None)
-           | Unmarked ->
-               (match Lane_addon_manifest.resolve_in_workspace ~workspace entry.raw_manifest_path with
-                | Some resolved when String.equal resolved entry.declaration.manifest_path ->
-                    Some resolved
-                | Some _ | None -> None))
-    in
-    match resolved_load_path with
-    | None -> false
-    | Some load_path ->
-        match Lane_addon_manifest.load ~path:load_path with
-        | Ok pkg -> pkg == entry.raw_package
-        | Error _ -> false
-
-let load_source ~packages ~manifest_scope ~source_path ~source_text =
-  parse_declaration ~packages ~manifest_scope ~source_path:(absolute source_path) source_text
-  |> Result.map_error (fun issue -> issue.message)
-
-let read_declaration ~packages ~workspace ~path =
-  let source_path = absolute path in
-  let key = packages, workspace, source_path in
-  let cached =
-    Stdlib.Mutex.protect declaration_cache_mu (fun () ->
-      Hashtbl.find_opt declaration_cache key)
-  in
-  match cached with
-  | Some entry when cached_declaration_valid ~packages ~workspace ~source_path entry ->
-      Ok entry.declaration
-  | Some _ | None ->
-      let source_before = File_version_cache.Strict.stat_regular source_path in
-      let loaded_manifest = ref None in
-      let result =
-        match read_document source_path with
-        | Error message -> Error { source_path; id = None; kind = Unreadable; message }
-        | Ok bytes ->
-            parse_declaration
-              ~on_manifest_loaded:(fun ~raw_manifest_path ~raw_package ->
-                loaded_manifest := Some (raw_manifest_path, raw_package))
-              ~packages
-              ~manifest_scope:(Declared_authority workspace)
-              ~source_path
-              bytes
-      in
-      (match result, source_before, !loaded_manifest with
-       | Ok declaration, Some source_version, Some (raw_manifest_path, raw_package) ->
-           let entry = { source_version; raw_manifest_path; raw_package; declaration } in
-           if cached_declaration_valid ~packages ~workspace ~source_path entry then
-             Stdlib.Mutex.protect declaration_cache_mu (fun () ->
-               if not (Hashtbl.mem declaration_cache key)
-                  && Hashtbl.length declaration_cache >= declaration_cache_max_entries
-               then Hashtbl.clear declaration_cache;
-               Hashtbl.replace declaration_cache key entry)
-           else
-             Stdlib.Mutex.protect declaration_cache_mu (fun () ->
-               Hashtbl.remove declaration_cache key)
-       | Ok _, (Some _ | None), (Some _ | None)
-       | Error _, (Some _ | None), (Some _ | None) ->
-           Stdlib.Mutex.protect declaration_cache_mu (fun () ->
-             Hashtbl.remove declaration_cache key));
-      result
-
-let load_file ~packages ~workspace ~path =
-  read_declaration ~packages ~workspace ~path |> Result.map_error (fun issue -> issue.message)
-
-(* The declaration files of [directory], in name order. *)
-let declaration_paths directory =
-  try
-    Ok (Sys.readdir directory |> Array.to_list
-      |> List.filter (fun name -> Filename.check_suffix name Declaration_file.suffix)
-      |> List.sort String.compare
-      |> List.map (Filename.concat directory))
-  with
-  | Sys_error message ->
-      (* [Sys.readdir] loses the errno. [stat] distinguishes a missing directory
-         from a failed directory read; neither an empty default nor a string
-         match may authorize removal of an existing installation. *)
-      (match (Unix.stat directory).Unix.st_kind with
-       | Unix.S_DIR -> Error message
-       | Unix.S_REG | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK -> Error "configuration path is not a directory"
-       | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok []
-       | exception Unix.Unix_error _ -> Error message)
-
-let load ~packages ~workspace ~directory =
-  let directory = absolute directory in
-  match declaration_paths directory with
-  | Error message ->
-      { declarations = []; issues = [{source_path = directory; id = None; kind = Unreadable; message}];
-        paths = []; complete = false }
-  | Ok paths ->
-      let results = List.map (fun path -> path, read_declaration ~packages ~workspace ~path) paths in
-      let id_of_result = function
-        | Ok (declaration : declaration) -> Some declaration.id
-        | Error issue -> issue.id in
-      let ids = List.filter_map (fun (_, result) -> id_of_result result) results in
-      let duplicates = ids |> List.sort String.compare |> List.fold_left
-        (fun (previous, duplicates) id ->
-           if previous = Some id then Some id, id :: duplicates
-           else Some id, duplicates) (None, []) |> snd |> List.sort_uniq String.compare in
-      let declarations, issues, complete = List.fold_left
-        (fun (declarations, issues, complete) (source_path, result) ->
-           let id = id_of_result result in
-           let duplicate = Option.exists (fun id -> List.mem id duplicates) id in
-           let issues = if duplicate then
-               {source_path; id; kind = Duplicate_id; message = "duplicate declaration id"} :: issues else issues in
-           match result with
-           | Ok declaration when not duplicate -> declaration :: declarations, issues, complete
-           | Ok _ -> declarations, issues, complete
-           | Error issue -> declarations, issue :: issues, complete && issue.kind <> Unreadable)
-        ([], [], true) results in
-      {declarations = List.rev declarations; issues = List.rev issues; paths; complete}
+  let declaration =
+    { id; enabled; run_id; package_source; manifest_path; package; binding; revision;
+      source_revision; source_path; max_exact_in_flight; authority; webhooks } in
+  Ok {files; declaration}
 
 let toml_table bytes =
   match Otoml.Parser.from_string_result bytes with
@@ -469,24 +341,188 @@ let toml_table bytes =
        | Otoml.TomlTableArray _ ) -> Error "declaration requires a TOML table"
   | exception Otoml.Duplicate_key message -> Error message
 
+(* Workspace confinement is itself an observed input. The workspace
+   binding and the approved path are checked together with the bytes. *)
+(* Rejection is an input to reconciliation too. Keep every dependency even
+   if the failure occurs inside a schema, or while binding a declaration to
+   an otherwise valid package. Only a validated deployment enters the cache. *)
+let parse_declaration ?source ~packages ~manifest_scope ~source_path bytes =
+  let issue ?id ?(inputs=[]) kind message = {source_path; id; kind; message}, inputs in
+  let invalid detail = issue Invalid_declaration detail in
+  let* fields = toml_table bytes |> Result.map_error invalid in
+  let* id = text fields "id" |> Result.map_error invalid in
+  let* spec = specification ~manifest_scope ~source_path fields
+    |> Result.map_error (issue ~id Invalid_declaration) in
+  try
+    let* observed = resolve_manifest ~packages spec.reference
+      |> Result.map_error (fun ({error; inputs} : Lane_addon_manifest.refusal) ->
+        match error with
+        | Invalid_manifest detail -> issue ~id ~inputs Invalid_declaration detail
+        | Io_failure detail -> issue ~id ~inputs Unreadable detail) in
+    let source_revision = Agent_core_sha256.(to_hex (digest_string bytes)) in
+    let* entry = bind_package ~source_path ~source_revision ~id fields spec observed
+      |> Result.map_error (issue ~id ~inputs:observed.files Invalid_declaration) in
+    let entry = match source with
+      | None -> entry
+      | Some file -> {entry with files = file :: entry.files} in
+    if Files.current entry.files then Ok entry
+    else Error (issue ~id ~inputs:observed.files Unreadable "declaration or package changed while reading")
+  with (Sys_error _ | Unix.Unix_error _ | End_of_file) as exn ->
+    Error (issue ~id Unreadable (io_message exn))
+
+let declarations = Files.Cache.create ()
+let snapshots = Files.Cache.create ()
+
+let load_source ~packages ~manifest_scope ~source_path ~source_text =
+  parse_declaration ~packages ~manifest_scope ~source_path:(absolute source_path) source_text
+  |> Result.map (fun entry -> entry.declaration)
+  |> Result.map_error (fun (issue, _) -> issue.message)
+
+type 'a reading = {
+  inputs : Files.t list;
+  result : ('a, issue) result;
+}
+
+let issue source_path kind message = {source_path; id = None; kind; message}
+
+let read_input path parse =
+  match read_document path with
+  | Error detail -> {inputs = []; result = Error (issue path Unreadable detail)}
+  | Ok (source, bytes) ->
+      match parse source bytes with
+      | Error (detail, inputs) -> {inputs = source :: inputs; result = Error detail}
+      | Ok (inputs, value) -> {inputs; result = Ok value}
+
+let declaration_scope ~packages ~workspace = [packages; workspace]
+
+let read_uncached ~packages ~workspace source_path =
+  read_input source_path (fun source bytes ->
+    let+ entry =
+      parse_declaration ~source ~packages ~manifest_scope:(Declared_authority workspace)
+        ~source_path bytes in
+    let scope = declaration_scope ~packages ~workspace in
+    Files.Cache.remember declarations source_path ~scope ~inputs:entry.files entry.declaration;
+    entry.files, entry.declaration)
+
+let read_declaration ~packages ~workspace source_path =
+  let scope = declaration_scope ~packages ~workspace in
+  match Files.Cache.find declarations source_path ~scope () with
+  | Some (inputs, declaration) -> {inputs; result = Ok declaration}
+  | None -> read_uncached ~packages ~workspace source_path
+
+let load_file ~packages ~workspace ~path =
+  let source_path = absolute path in
+  let scope = declaration_scope ~packages ~workspace in
+  match Files.Cache.find_value declarations source_path ~scope () with
+  | Some declaration -> Ok declaration
+  | None ->
+      (read_uncached ~packages ~workspace source_path).result
+      |> Result.map_error (fun issue -> issue.message)
+
+(* A listing can drive detachment of a worker. Retain the evidence even for
+   an invalid declaration, since an invalid duplicate also prevents a valid
+   declaration from taking ownership of that id. *)
+let inventory directory read =
+  let directory = absolute directory in
+  let unavailable = issue directory Unreadable in
+  let* listing = Files.list_directory ~suffix:Declaration_file.suffix directory |> Result.map_error unavailable in
+  match listing with
+  | None -> Ok ([], [], [])
+  | Some (folder_inputs, names) ->
+      let paths = List.map (Filename.concat directory) names in
+      let inputs, results = List.fold_left (fun (inputs, results) path ->
+        let item = read path in
+        List.rev_append item.inputs inputs, (path, item.result) :: results)
+        (folder_inputs, []) paths in
+      if Files.current inputs then Ok (paths, List.rev results, inputs)
+      else Error (unavailable "configuration changed while reading")
+
+let load_inventory ~packages ~workspace ~directory ~scope =
+  match inventory directory (read_declaration ~packages ~workspace) with
+  | Error problem -> {declarations = []; issues = [problem]; paths = []; complete = false}
+  | Ok (paths, results, inputs) ->
+      let id_of_result = function
+        | Ok (declaration : declaration) -> Some declaration.id
+        | Error issue -> issue.id in
+      let repeated = Hashtbl.create (List.length paths) in
+      List.iter (fun (_, result) ->
+        Option.iter (fun id -> Hashtbl.replace repeated id (Hashtbl.mem repeated id))
+          (id_of_result result)) results;
+      let declarations, issues, complete = List.fold_left
+        (fun (declarations, issues, complete) (source_path, result) ->
+           let id = id_of_result result in
+           let duplicate = Option.exists (Hashtbl.find repeated) id in
+           let issues = if duplicate then
+               {source_path; id; kind = Duplicate_id; message = "duplicate declaration id"} :: issues else issues in
+           match result with
+           | Ok declaration when not duplicate -> declaration :: declarations, issues, complete
+           | Ok _ -> declarations, issues, complete
+           | Error issue -> declarations, issue :: issues, complete && issue.kind <> Unreadable)
+        ([], [], true) results in
+      let snapshot = {declarations = List.rev declarations; issues = List.rev issues; paths; complete} in
+      (* Only positive complete observations can be reused. A missing
+         directory, invalid file or temporary refusal must get a fresh read. *)
+      if complete && issues = [] && inputs <> [] then
+        Files.Cache.remember snapshots workspace ~scope ~inputs snapshot;
+      snapshot
+
+let load ~packages ~workspace ~directory =
+  let directory = absolute directory in
+  let scope = [packages; directory] in
+  match Files.Cache.find_value snapshots workspace ~scope () with
+  | Some snapshot -> snapshot
+  | None -> load_inventory ~packages ~workspace ~directory ~scope
+
 let source_authority source_text = Result.bind (toml_table source_text) authority_of_fields
+let source_enabled source_text = Result.bind (toml_table source_text) enabled_of_fields
+let source_manifest ~directory source_text =
+  let+ choice = Result.bind (toml_table source_text) (package_choice ~directory) in
+  match choice with
+  | `Manifest path -> Some path
+  | `Carried (_ : Lane_addon_carried.id) -> None
+
+type package_references = {
+  carried : Lane_addon_carried.id list;
+  manifests : string list;
+  unread : issue list;
+  current : unit -> bool;
+}
+
+let package_references ~directory =
+  let directory = absolute directory in
+  let read path = read_input path (fun file bytes ->
+    let+ choice =
+      Result.bind (toml_table bytes) (package_choice ~directory)
+      |> Result.map_error (fun detail -> issue path Invalid_declaration detail, []) in
+    [file], choice) in
+  match inventory directory read with
+  | Error problem ->
+      {carried = []; manifests = []; unread = [problem]; current = (fun () -> false)}
+  | Ok (paths, results, inputs) ->
+      let named, manifests, problems =
+        List.fold_left (fun (named, manifests, issues) (_, result) ->
+          match result with
+          | Ok (`Carried carried) -> carried :: named, manifests, issues
+          | Ok (`Manifest path) -> named, path :: manifests, issues
+          | Error problem -> named, manifests, problem :: issues)
+          ([], [], []) results in
+      let current () =
+        problems = [] &&
+        match inputs with
+        | [] -> Files.list_directory ~suffix:Declaration_file.suffix directory = Ok None
+        | _ ->
+            try
+              (Unix.lstat directory).st_kind = Unix.S_DIR
+              && List.for_all (fun path -> (Unix.lstat path).st_kind = Unix.S_REG) paths
+              && Files.current inputs
+            with Unix.Unix_error _ -> false
+      in
+      { carried = List.filter (fun id -> List.mem id named) Lane_addon_carried.all;
+        manifests = List.rev manifests; unread = List.rev problems; current }
 
 let declared_carried ~directory =
-  let directory = absolute directory in
-  match declaration_paths directory with
-  | Error message -> [], [{ source_path = directory; id = None; kind = Unreadable; message }]
-  | Ok paths ->
-      let named, issues = List.fold_left (fun (named, issues) source_path ->
-          match read_document source_path with
-          | Error message -> named, { source_path; id = None; kind = Unreadable; message } :: issues
-          | Ok bytes ->
-              (match Result.bind (toml_table bytes) package_source_of_fields with
-               | Ok (Carried carried) -> carried :: named, issues
-               | Ok Manifest_path -> named, issues
-               | Error message ->
-                   named, { source_path; id = None; kind = Invalid_declaration; message } :: issues))
-        ([], []) paths in
-      List.filter (fun carried -> List.mem carried named) Lane_addon_carried.all, List.rev issues
+  let references = package_references ~directory in
+  references.carried, references.unread
 
 let browser_source (d : declaration) = match d.package.worker_service with
   | Lane_addon_types.Browser_service served -> Some served

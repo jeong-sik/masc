@@ -79,20 +79,20 @@ Silent failure 없음. 쓰기와 단건 조회는 실패를 `(T, board_error) re
 
 Post/comment count, content bytes, write latency, and disk use are observed and
 reported. Fixed counts, age windows, author classes, or content similarity do
-not reject a Board mutation, except explicit per-post comment capacity limits
-when configured (`comment_count_cap`, default 100). Typed ids, valid encoding,
-exact expected version, and persistence success remain objective write
-invariants.
+not reject a Board mutation, except a comment that repeats the same author's
+text byte for byte under the same parent. Typed ids, valid encoding, exact
+expected version, and persistence success remain objective write invariants.
 
 | 설정 항목 | 기본값 | 설명 |
 |-----------|--------|------|
 | `sweeper_interval_sec` | 10 | 스위퍼 실행 주기 (초) |
 | `sweeper_batch_size` | 100 | 스위퍼 배치 크기 |
-| `comment_count_cap` | 100 | 게시물당 최대 댓글 수 상한 |
 
-댓글 쓰기와 `masc_board_post_get`·`masc_board_list`·`masc_board_search`의 글 머리는
-한도를 같은 술어로 판정한다. 머리는 닫힌 글과 한도에 닿은 글을 `comment_intake`로
-갈라 표시한다. 한도에 닿은 글은 닫힌 글이 아니며, 이 값은 읽을 때 계산하고 저장하지 않는다.
+한 글에 다는 댓글 수에는 한도가 없다. 읽기는 한 번에 최대 100개씩 나눠 준다. 글과 댓글을
+모델에게 통째로 넘기는 두 곳(Patchbay 가 시작한 심의·walk, 글 맥락 추론)은 가장 새로운
+100개만 싣고 앞의 몇 개를 뺐는지 적는다.
+`masc_board_post_get`·`masc_board_list`·`masc_board_search`의 글 머리는 닫힌 글을
+`comment_intake`로 표시한다. 이 값은 읽을 때 `closed`에서 계산하고 저장하지 않는다.
 
 ---
 
@@ -122,11 +122,16 @@ Store mutation은 `Board_dispatch.*`를 경유하고, 타입/직렬화 접근은
 | `.masc/board_deletion.jsonl` | 진행 중인 삭제 결정과 원래 대상 ID |
 
 **저장 전략:**
-- 각 원본의 쓰기는 관측한 파일 버전과 바이트를 검사한다. 추가 기록과 스냅샷 재기록은 해당 원본의 저장 경로를 따른다.
-- `delete_post`는 요청자의 권한과 부모 글 원본을 확인하고, 댓글 원본의 각 ID에 대한 마지막 행으로 원래 자식 ID를 정한다. 글→댓글 순서로 정확한 원본 snapshot을 잠그고 이 결정을 기록할 때까지 유지한다. 결정 전에 수락된 댓글은 대상에 포함하거나 오래된 요청을 기록 전에 거절한다. 이후 글·댓글·투표·리액션을 순서대로 저장하고 네 쓰기가 확인된 뒤 결정 파일을 정리한다.
+- 각 원본의 쓰기는 관측한 파일 버전과 바이트를 검사한다.
+- 새 글·댓글·투표와 글 고치기·고정·닫기는 파일 끝에 한 줄을 덧붙인다. 같은 ID가 여러 줄이면 마지막 줄이 유효하다.
+- 파일 전체는 없어져야 할 줄이 있을 때만 다시 쓴다. 지워지거나 만료된 것의 줄, 고친 글의 옛 줄, 뒤집은 투표의 옛 줄이 그렇다. 해당 파일 이름은 `rewrites_due`에 남고, flush는 거기 있는 파일만 쓴다. 실패한 파일은 다음 flush까지 남는다.
+- 댓글이 만료되면 글 파일도 다시 쓴다. 그 댓글이 준 활동 시각을 글 줄에 남기기 위해서다. 글 파일을 쓰지 못했으면 댓글 파일도 그대로 둔다.
+- 확정된 댓글의 임시 줄은 다시 쓸 이유로 세지 않는다. 다른 이유로 댓글 파일을 다시 쓸 때 없어진다.
+- 글 줄에 적힌 댓글 수·투표 수·`updated_at`은 그 줄을 쓴 때의 값이다. 지금 값은 켤 때 댓글과 투표 원본에서 다시 센다. 그래서 투표와 댓글은 글 파일을 쓰지 않는다.
+- `delete_post`는 요청자의 권한과 부모 글 원본을 확인하고, 댓글 원본의 각 ID에 대한 마지막 행으로 원래 자식 ID를 정한다. 글→댓글 순서로 정확한 원본 snapshot을 잠그고 이 결정을 기록할 때까지 유지한다. 결정 전에 수락된 댓글은 대상에 포함하거나 오래된 요청을 기록 전에 거절한다. 이후 글·댓글·투표·리액션 중 지울 줄이 있는 파일을 순서대로 다시 쓰고, 그 쓰기가 모두 확인된 뒤 결정 파일을 정리한다.
 - Posts 쓰기 결과가 불확실하면 원래 관측과 의도한 바이트를 보존하고 같은 store의 원본 재조회·변경 승인을 거절한다. 새 store가 실제 원본을 읽는다. 파일만 readable로 바꾸는 별도 공개 settlement는 제공하지 않는다.
 - 결정이 기록되기 전 거절은 모델을 바꾸지 않는다. 결과가 불확실한 결정은 일반 요청이나 flush가 재실행하지 않는다. fresh store 초기화는 남아 있는 결정을 다시 확인하고 원래 ID의 삭제만 이어간다. 나중에 추가된 댓글과 그 표·리액션은 이 결정에 포함하지 않는다.
-- `delete_sub_board`도 같은 결정 파일을 소유한다. 원 요청자의 권한을 현재 정책에 다시 검사하고, 게시글→정책 원본을 잠근 채 원래 소게시판 ID·slug와 그때 속한 게시글 ID를 기록한다. 모델에서 정책과 해당 소속을 해제한 뒤 게시글→정책 두 원본만 저장한다. 댓글·투표·리액션과 그 미완료 저장 작업은 이 삭제가 정리하지 않는다.
+- `delete_sub_board`도 같은 결정 파일을 소유한다. 원 요청자의 권한을 현재 정책에 다시 검사하고, 게시글→정책 원본을 잠근 채 원래 소게시판 ID·slug와 그때 속한 게시글 ID를 기록한다. 모델에서 정책과 해당 소속을 해제한 뒤 게시글→정책 순서로 바뀐 원본만 저장한다. 댓글·투표·리액션과 그 미완료 저장 작업은 이 삭제가 정리하지 않는다.
 - 재시작 복구는 기록한 소게시판 ID만 지우고, 기록한 게시글 중 여전히 원래 hearth에 속한 글만 해제한다. 같은 slug의 새 소게시판, 나중에 추가된 글, 다른 hearth로 옮긴 글은 보존한다. 선택한 원본의 저장 결과가 불확실하면 같은 store의 reload나 일반 flush로 삭제를 재실행하지 않는다. fresh store가 원래 결정을 복구해야 한다.
 
 Dashboard 삭제 응답은 다음 세 조합을 구분한다. `decision_pending`에서는 행·선택·상세를 유지하고 경고한다. 두 pending 응답 모두 같은 삭제 POST를 반복하지 않는다.
@@ -166,8 +171,7 @@ Compaction/archive가 필요하면 별도 explicit persistence operation으로 �
 
 정렬 종류는 `Board_dispatch.sort_order`이고 Hot과 Trending 공식은
 `lib/board/board_sort.ml` 한 곳에 있다. Trending은 reply_count를 점수에 더하지
-않는다. semantic 추천 순서는 AI curation snapshot의 configured LLM 결과와
-provenance로 별도 표시한다.
+않는다.
 
 ---
 
@@ -294,15 +298,12 @@ configured LLM with provenance.
 | `masc_board_reopen` | 닫힌 게시물 다시 열기 |
 | `masc_board_search` | 전문 검색 |
 | `masc_board_stats` | 통계 (post/comment count, backend) |
-| `masc_board_profile` | 에이전트 한 명의 Board 활동 요약 (글·댓글 수, 투표 활동) |
 | `masc_board_hearths` | 활성 hearth 목록 |
 | `masc_board_sub_board_list` | 하위 게시판(SubBoard) 목록 조회 |
 | `masc_board_sub_board_get` | 단일 SubBoard 상세 조회 |
 | `masc_board_sub_board_create` | SubBoard 생성 |
 | `masc_board_sub_board_update` | SubBoard 설정/멤버 수정 |
 | `masc_board_sub_board_delete` | SubBoard 삭제 |
-| `masc_board_curation_read` | 최신 AI curation snapshot 조회 |
-| `masc_board_curation_submit` | AI curation snapshot 제출: summary/order/highlights/tag suggestions/answer matches/provenance 기록. 게시글/댓글/투표는 수정하지 않음 |
 | `masc_board_delete` | 게시물 삭제 (연관 댓글/투표 포함) |
 | `masc_board_cleanup` | 최신 글 500개에서 조건에 맞는 글을 찾아 보고하거나 삭제 (기본 `dry_run=true`) |
 
@@ -371,38 +372,6 @@ slug 중복 생성 시 `Already_exists` 에러.
 
 ---
 
-## 11a. AI Curation Snapshot
-
-AI curation은 board post/comment/vote mutation과 분리된 projection 계약이다. Keeper/agent는 최신 board window를 읽고 다음 projection snapshot을 제출할 수 있으며, board post/comment/vote state는 변경하지 않는다.
-
-### 11a.1 Snapshot Fields
-
-| Field | 의미 |
-|-------|------|
-| `id` | 서버가 만든 snapshot id. `cu-`로 시작한다 |
-| `generated_at` | 서버가 snapshot을 받은 시각(Unix 초) |
-| `submitted_by` | 제출한 이름. 비어 있으면 제출을 거절한다 |
-| `summary` | 현재 board window의 TL;DR |
-| `ordering` | 추천 읽기 순서의 post id 목록 |
-| `highlights` | 특히 중요하게 표시할 post id 목록 |
-| `tag_suggestions` | post별 추천 태그와 근거 |
-| `answer_matches` | 질문 post와 후보 답변 post의 매칭, score, 근거 |
-| `rationale` | snapshot 전체의 근거. 비어 있으면 제출을 거절한다 |
-| `provenance` | model, prompt/run id, source window 등 감사 가능한 메타데이터 |
-
-Board curation output never changes Keeper cadence, priority, lifecycle, or
-authorization. It is model-authored projection data with provenance only.
-
-### 11a.2 Invariants
-
-1. Curation read path는 board content mutation을 수행하지 않는다.
-2. Empty snapshot은 JSON `null`로 반환한다.
-3. Snapshot은 operator-auditable provenance를 포함할 수 있어야 한다.
-4. Summary/tag/match fields는 missing 시 empty/null로 안전하게 normalize한다.
-5. 서버는 마지막 snapshot 하나만 메모리에 둔다. 서버를 다시 시작하면 읽기 결과가 `null`이다.
-
----
-
 ## 12. 불변식 (Invariants)
 
 1. **ID 안전성:** `Post_id.of_string`, `Comment_id.of_string`, `Agent_id.of_string`을 통과한 값만 사용. Path traversal 불가.
@@ -416,7 +385,7 @@ authorization. It is model-authored projection data with provenance only.
 
 ## 13. Storage maintenance
 
-Filesystem/JSONL maintenance는 compaction 과 replay 안정화를 다룬다. 글·댓글·투표 파일은 메모리 상태를 통째로 적은 스냅숏이라 크기로 잘라 내지 않는다.
+글·댓글·투표 파일은 크기로 잘라 내지 않는다. 없어져야 할 줄이 있는 파일만 메모리 상태로 다시 쓴다(4.2 저장 전략).
 
 ---
 

@@ -191,43 +191,6 @@ let attach_gate_authorization_to_tool_result authorization result =
     result
 ;;
 
-let with_external_gate_tool_result
-      ~config
-      ~(meta : keeper_meta)
-      ?continuation_channel
-      ?gate_context
-      ?gate_grant
-      ~operation
-      ~input
-      ~call_summary
-      continue
-  =
-  match
-    external_gate_decision
-      ~config
-      ~meta
-      ?continuation_channel
-      ?gate_context
-      ?gate_grant
-      ~operation
-      ~input
-      ~call_summary
-      ()
-  with
-  | Ok authorization ->
-    continue () |> attach_gate_authorization_to_tool_result authorization
-  | Error (Gate_deferred deferred) ->
-    Keeper_gate_deferred_payload.to_tool_result
-      ~tool_name:operation
-      ~start_time:(Tool_timing.start ())
-      deferred
-  | Error (Gate_unavailable blocked) ->
-    tool_result_error
-      ~tool_name:operation
-      ~class_:blocked.failure_class
-      blocked.payload
-;;
-
 let with_external_gate_tool_result_option
       ~config
       ~(meta : keeper_meta)
@@ -295,7 +258,7 @@ let with_gate_execution
       ()
   with
   | Ok authorization ->
-    continue () |> Keeper_tool_execution.with_gate_authorization authorization
+    continue authorization.source |> Keeper_tool_execution.with_gate_authorization authorization
   | Error (Gate_deferred deferred) ->
     Keeper_gate_deferred_payload.to_execution deferred
   | Error (Gate_unavailable blocked) ->
@@ -313,11 +276,11 @@ type network_read_replay =
   | Replay_web_search of Yojson.Safe.t
   | Replay_web_fetch of Yojson.Safe.t
 
-let unique_field key fields =
-  match List.filter_map (fun (name, value) -> if String.equal name key then Some value else None) fields with
-  | [ value ] -> Ok value
-  | [] -> Error (Printf.sprintf "approved network_read input is missing %S" key)
-  | _ -> Error (Printf.sprintf "approved network_read input repeats %S" key)
+let required_network_field key fields =
+  match String_assoc.find key fields with
+  | One value -> Ok value
+  | Missing -> Error (Printf.sprintf "approved network_read input is missing %S" key)
+  | Duplicate -> Error (Printf.sprintf "approved network_read input repeats %S" key)
 ;;
 
 let reject_unknown_network_read_fields fields =
@@ -342,8 +305,8 @@ let network_read_replay_of_gate_input = function
   | `Assoc fields ->
     let open Result.Syntax in
     let* () = reject_unknown_network_read_fields fields in
-    let* capability = unique_field "capability" fields in
-    let* input = unique_field "input" fields in
+    let* capability = required_network_field "capability" fields in
+    let* input = required_network_field "input" fields in
     (match capability with
      | `String "web_search" -> Ok (Replay_web_search input)
      | `String "web_fetch" -> Ok (Replay_web_fetch input)
@@ -398,7 +361,7 @@ let handle_web_search_with_outcome
     ~operation:network_read_gate_operation
     ~input:(network_read_gate_input replay)
     ~call_summary:(network_read_call_summary replay)
-  @@ fun () ->
+  @@ fun _ ->
   let tool_name = "masc_web_search" in
   let start_time = Tool_timing.start () in
   Tool_misc_web_enrichment.handle
@@ -432,7 +395,7 @@ let handle_web_fetch_with_outcome
     ~operation:network_read_gate_operation
     ~input:(network_read_gate_input replay)
     ~call_summary:(network_read_call_summary replay)
-  @@ fun () ->
+  @@ fun _ ->
   Tool_misc_web_fetch.handle
     ~base_path:config.Workspace_utils.base_path
     ~tool_name:"masc_web_fetch"
@@ -587,7 +550,9 @@ type connector_post_replay = Keeper_connector_post_replay.connector_post_replay 
       ; channel_id : string
       ; content : string
       ; mention_user_ids : string list
+      ; document : Discord_document.t option
       ; files : Keeper_surface_post.discord_files
+      ; approved : Keeper_post_uploads.t
       ; reply_to_message_id : string option
       }
   | Replay_discord_ask_post of
@@ -599,12 +564,14 @@ type connector_post_replay = Keeper_connector_post_replay.connector_post_replay 
       }
   | Replay_slack_post of
       { input : Yojson.Safe.t
+      ; ask_id : string option
       ; channel_id : string
       ; thread_ts : string option
       ; content : string
       ; blocks : Yojson.Safe.t list
       ; mention_user_ids : string list
       ; files : Keeper_surface_post.slack_files
+      ; approved : Keeper_post_uploads.t
       }
 
 include
@@ -617,6 +584,7 @@ module Surface = Keeper_tool_surface_runtime.Make (struct
 end)
 
 let handle_surface_read_with_outcome = Surface.handle_surface_read_with_outcome
+let surface_target = Surface.surface_target
 let discord_rest_error = Surface.discord_rest_error
 let replay_connector_post_with_outcome = Surface.replay_connector_post_with_outcome
 let replay_connector_reaction_with_outcome = Surface.replay_connector_reaction_with_outcome
@@ -648,7 +616,7 @@ let handle_voice_with_outcome
       ~operation
       ~input
       ~call_summary
-      continue
+      (fun _ -> continue ())
   in
   Keeper_tool_voice_runtime.handle_voice_tool_with_outcome
     ~config
@@ -742,9 +710,10 @@ let handle_masc_workspace_with_outcome ~(config : Workspace.config) ~(meta : kee
 let post_ask_to_slack ~config ~meta ?turn_ref ?gate_context ?gate_grant (ask : Keeper_ask.ask) =
   Keeper_ask_slack_message.post_args ask
   |> Option.map (fun args ->
-    handle_surface_post_with_outcome
+    surface_post_with_outcome
       ~config
       ~meta
+      ~ask
       ?turn_ref
       ~continuation_channel:ask.continuation
       ?gate_context
@@ -768,7 +737,7 @@ let post_ask_to_discord ~config ~meta ?turn_ref ?gate_context ?gate_grant
       ~continuation_channel:ask.continuation
       ?gate_context
       ?gate_grant
-      ~ask_id:ask.ask_id
+      ~ask
       ~args
       ()
     |> Keeper_ask_discord_message.outcome_json)
@@ -928,7 +897,7 @@ let code_query_authorize
     ~operation:Keeper_gate.code_query_gate_operation
     ~input
     ~call_summary
-    continue
+    (fun _ -> continue ())
 ;;
 
 let handle_keeper_code_query_with_outcome
@@ -989,76 +958,17 @@ let handle_masc_schedule_with_outcome
     |> dispatch_option_to_execution ~name
 ;;
 
-(* masc_fusion out-of-band panel+judge deliberation.  The
-   gate -> fiber fork -> orchestrator logic lives in [Fusion_tool.handle];
-   this handler only gathers the keeper context and loads the [fusion] policy
-   from runtime.toml. The common async lifecycle owns the canonical run id.
-
-   Switch: fusion forks a background fiber that MUST outlive this keeper turn
-   (out-of-band, ~7x latency).  So it forks on the server ROOT switch
-   ([Eio_context.get_root_switch_opt], documented for exactly this case —
-   "work that must survive a single keeper turn"), NOT the turn-scoped
-   [ctx.sw], which would cancel the deliberation when the turn ends.  Net is
-   the server net capability (not turn-scoped) from the same context.  When
-   either is unavailable we return an explicit error JSON rather than
-   silently dropping the request (CLAUDE.md Silent-Failure avoidance). *)
-let handle_masc_fusion_with_outcome ~(config : Workspace.config) ~(meta : keeper_meta)
-      ?gate_context ?continuation_channel ~args () =
-  match Eio_context.get_root_switch_opt (), Eio_context.get_net_opt () with
-  | Some sw, Some net ->
-    (match Fusion_config_loader.load ~base_path:config.Workspace.base_path with
-     | Error msg ->
-       Keeper_tool_execution.failure
-         ~class_:Tool_result.Runtime_failure
-         (Yojson.Safe.to_string
-            (`Assoc [ "ok", `Bool false; "error", `String msg ]))
-     | Ok policy ->
-       let now_unix = Time_compat.now () in
-       let turn_ref = Option.bind gate_context (fun context ->
-         Option.map (fun turn -> Ids.Turn_ref.make
-           ~trace_id:(Keeper_id.Trace_id.to_string meta.runtime.trace_id) ~absolute_turn:turn)
-           (context ()).Keeper_gate.turn_id) in
-       let current_task () =
-         Keeper_current_task_reconcile.owned_active_task_id_result_for_meta ~config ~meta in
-       (match Fusion_request_context.capture ~current_task:(Some current_task) ~config ~keeper:meta.name ~turn_ref ~args with
-        | Error error -> Keeper_tool_execution.failure ~class_:(Fusion_request_context.failure_class error)
-            (Fusion_request_context.error_to_string error)
-        | Ok source_context ->
-       Fusion_tool.handle_result
-         ~source_context
-         ~sw
-         ~net
-         ~base_dir:config.Workspace.base_path
-         ~keeper:meta.name
-         ~now_unix
-         ~policy
-         ?continuation_channel
-         ~args
-         ()
-       |> Keeper_tool_execution.of_tool_result))
-  | _ ->
-    Keeper_tool_execution.failure
-      ~class_:Tool_result.Runtime_failure
-      (Yojson.Safe.to_string
-         (`Assoc
-            [ "ok", `Bool false
-            ; ( "error"
-              , `String "fusion requires the server root switch + net (unavailable)" )
-            ]))
-;;
-
-(* masc_file_* provider Files tools. Same root-switch+net
-   gate as fusion (the upload posts over provider HTTP), and the API key comes
-   from the same env the direct provider binding declares. Results are the
-   client's typed decode rendered as JSON — a tool result, never a silent
-   fallback. *)
+(* The provider Files tool masc_file_list. The listing goes over provider HTTP,
+   so it runs on the server ROOT switch + net. The API key comes from the same
+   env the direct provider binding declares. Results are the client's typed
+   decode rendered as JSON — a tool result, never a silent fallback. *)
 let masc_file_failure message =
   Keeper_tool_execution.failure
     ~class_:Tool_result.Runtime_failure
     (Yojson.Safe.to_string (`Assoc [ "ok", `Bool false; "error", `String message ]))
 ;;
 
-let handle_masc_file_with_outcome ~account_request ~name ~args () =
+let handle_masc_file_with_outcome ~account_request ~name () =
   let start_time = Tool_timing.start () in
   (* The Files API is called with DEEPSEEK_API_KEY, an
      account of the host, which a multi-account process shares with no person
@@ -1086,74 +996,16 @@ let handle_masc_file_with_outcome ~account_request ~name ~args () =
       match Env_config_core.raw_value_opt "DEEPSEEK_BASE_URL" with
       | Some url when String.trim url <> "" -> Ok (String.trim url)
       | Some _ | None ->
-        (match Runtime.source_config () with
-         | Some cfg ->
-           (match
-              List.find_opt
-                (fun (p : Runtime_schema.provider) -> String.equal p.id "deepseek")
-                cfg.providers
-            with
-            | Some { transport = Runtime_schema.Http url; _ }
-              when String.trim url <> "" -> Ok (String.trim url)
-            | Some { transport = Runtime_schema.Http _ | Runtime_schema.Cli _; _ } | None ->
-              Error
-                "masc_file requires an HTTP endpoint on [providers.deepseek] in runtime.toml (or DEEPSEEK_BASE_URL)")
-         | None ->
-           Error
-             "masc_file requires runtime.toml [providers.deepseek] endpoint (or DEEPSEEK_BASE_URL)")
+        Runtime.source_config ()
+        |> Option.to_result ~none:"no runtime configuration is loaded"
+        |> Fun.flip Result.bind (fun config ->
+          Runtime_new_account.address_of_service config (Runtime_service.Http "deepseek"))
+        |> Result.map_error (fun detail ->
+          Printf.sprintf "masc_file has no address to call (DEEPSEEK_BASE_URL sets one): %s" detail)
     in
     (* The name is parsed once into the closed file vocabulary, so a file
        operation added to [Tool_name.File_name] is a compile error here. *)
     match Tool_name.File_name.of_string name with
-    | Some Tool_name.File_name.File_upload -> (
-      match require_env "DEEPSEEK_API_KEY", resolve_files_base_url () with
-      | Error msg, _ | _, Error msg -> masc_file_failure msg
-      | Ok api_key, Ok base_url ->
-        let filename = Tool_args.get_string args "filename" "" in
-        let content_base64 = Tool_args.get_string args "content_base64" "" in
-        let purpose = Tool_args.get_string args "purpose" "user_data" in
-        if filename = "" || content_base64 = "" then
-          masc_file_failure "filename and content_base64 are required"
-        else (
-          (* The boundary only needs to be unique within one request body. *)
-          let boundary = "masc-file-" ^ string_of_int (int_of_float (Unix.time ())) in
-          match
-            Llm_provider.Provider_files.upload ~sw ~net ~base_url ~api_key ~boundary
-              ~filename ~purpose ~content:content_base64 ()
-          with
-          | Error msg -> masc_file_failure msg
-          | Ok file ->
-            Keeper_tool_execution.of_tool_result
-              (Tool_result.make_ok
-                 ~tool_name:name
-                 ~start_time
-                 ~data:
-                   (`Assoc
-                      [ ("ok", `Bool true)
-                      ; ("file_id", `String file.Llm_provider.Provider_files.id)
-                      ; ("filename", `String file.Llm_provider.Provider_files.filename)
-                      ; ("bytes", `Int file.Llm_provider.Provider_files.bytes)
-                      ])
-                 ()))
-        )
-    | Some Tool_name.File_name.File_delete -> (
-      match require_env "DEEPSEEK_API_KEY", resolve_files_base_url () with
-      | Error msg, _ | _, Error msg -> masc_file_failure msg
-      | Ok api_key, Ok base_url ->
-        let file_id = Tool_args.get_string args "file_id" "" in
-        if file_id = "" then masc_file_failure "file_id is required"
-        else
-          match Llm_provider.Provider_files.delete ~sw ~net ~base_url ~api_key ~file_id () with
-          | Error msg -> masc_file_failure msg
-          | Ok true ->
-            Keeper_tool_execution.of_tool_result
-              (Tool_result.make_ok
-                 ~tool_name:name
-                 ~start_time
-                 ~data:(`Assoc [ ("ok", `Bool true); ("file_id", `String file_id) ])
-                 ())
-          | Ok false -> masc_file_failure "deletion not confirmed"
-      )
     | Some Tool_name.File_name.File_list -> (
       match require_env "DEEPSEEK_API_KEY", resolve_files_base_url () with
       | Error msg, _ | _, Error msg -> masc_file_failure msg
@@ -1181,91 +1033,6 @@ let handle_masc_file_with_outcome ~account_request ~name ~args () =
   | None, _, Ok (_ : Runtime_account_access.host_account)
   | _, None, Ok (_ : Runtime_account_access.host_account) ->
     masc_file_failure "masc_file requires the server root switch + net (unavailable)"
-;;
-
-
-(* masc_fusion_status: read-only view of the caller's
-   fusion runs (in-progress + recently completed). [fusion_status_json] is the
-   pure projection over any registry instance, so tests exercise it on an
-   isolated [Fusion_run_registry.create ()]; [handle_masc_fusion_status] binds
-   the process-wide [global] the fusion tool/sink write to and scopes by the
-   calling keeper. *)
-let fusion_status_json ~(registry : Fusion_run_registry.t) ~keeper ~run_id : string =
-  (* Per-run serialization (field set + status vocabulary) is owned by
-     Fusion_run_registry.run_to_yojson — the single serializer shared with the
-     Phase 4 dashboard HTTP route and the fusion_run_status SSE event, so the
-     shape never drifts between the tool and the dashboard. This function only
-     adds the tool envelope + per-keeper scoping. *)
-  let run_to_yojson = Fusion_run_registry.run_to_yojson in
-  let belongs_to_keeper (r : Fusion_run_registry.run) =
-    String.equal r.keeper keeper
-  in
-  let not_found () =
-    Yojson.Safe.to_string
-      (`Assoc
-         [ "ok", `Bool true
-         ; "found", `Bool false
-         ; "run_id", `String run_id
-         ; "status", `String "not_found"
-         ])
-  in
-  if String.equal run_id ""
-  then begin
-    let runs =
-      Fusion_run_registry.list_runs registry |> List.filter belongs_to_keeper
-    in
-    Yojson.Safe.to_string
-      (`Assoc
-         [ "ok", `Bool true
-         ; "count", `Int (List.length runs)
-         ; "runs", `List (List.map run_to_yojson runs)
-         ])
-  end
-  else (
-    match Fusion_run_registry.get registry ~run_id with
-    | Some run when belongs_to_keeper run ->
-      Yojson.Safe.to_string
-        (`Assoc [ "ok", `Bool true; "found", `Bool true; "run", run_to_yojson run ])
-    | Some _ | None -> not_found ())
-;;
-
-let handle_masc_fusion_status ~config ~(meta : keeper_meta) ~args () =
-  let run_id = Safe_ops.json_string ~default:"" "run_id" args |> String.trim in
-  let registry = Fusion_run_registry.global () in
-  if run_id = "" then fusion_status_json ~registry ~keeper:meta.name ~run_id else
-    let run =
-      match Fusion_run_registry.get registry ~run_id with
-      | Some run when String.equal run.keeper meta.name -> Some run
-      | Some _ | None -> None
-    in
-    let source = Fusion_decision.source ~keeper:meta.name ~run_id in
-    let evidence = match source with
-      | Ok post ->
-        `Assoc
-          [ "state", `String "available"
-          ; "run_id", `String run_id
-          ; "evidence_sha256", `String (Fusion_decision.evidence_sha256 post)
-          ; "post", Board.post_to_yojson post
-          ]
-      | Error error ->
-        `Assoc
-          [ "state", `String "unavailable"
-          ; "detail", `String (Fusion_decision.error_to_string error)
-          ]
-    in
-    Yojson.Safe.to_string
-      (`Assoc
-         [ "ok", `Bool true
-         ; "found", `Bool (Option.is_some run || Result.is_ok source)
-         ; "run_id", `String run_id
-         ; "run", (match run with
-             | Some run -> Fusion_run_registry.run_to_yojson run
-             | None -> `Null)
-         ; "evidence", evidence
-         ; "keeper_decisions",
-           (Fusion_decision.read_for_keeper ~config ~keeper:meta.name ~run_id
-            |> Fusion_decision.read_to_yojson)
-         ])
 ;;
 
 (* Image files use the existing sandbox Read boundary before entering the
@@ -1343,42 +1110,6 @@ let handle_analyze_image_with_outcome ?complete ?config ?turn_sandbox_factory
   | _ -> invalid "Image analysis arguments must be an object."
 ;;
 
-let handle_masc_local_runtime_with_outcome
-      ~(config : Workspace.config)
-      ~(meta : keeper_meta)
-      ?continuation_channel
-      ?gate_context
-      ?gate_grant
-      ~name
-      ~args
-      ()
-  =
-  (* The local-runtime leaves behind this authorizer (runtime verify, the
-     Ollama probe) are not host-replayed and declare no call summary, so their
-     approval rows name the tool and nothing else. *)
-  let authorize_external_effect ~operation ~input ~continue =
-    with_external_gate_tool_result
-      ~config
-      ~meta
-      ?continuation_channel
-      ?gate_context
-      ?gate_grant
-      ~operation
-      ~input
-      ~call_summary:None
-      continue
-  in
-  Tool_local_runtime.dispatch
-    { Tool_local_runtime_core.config
-    ; agent_name = meta.name
-    ; caller = Lane_addon_sources.Keeper meta.name
-    ; authorize_external_effect = Some authorize_external_effect
-    }
-    ~name
-    ~args
-  |> dispatch_option_to_execution ~name
-;;
-
 (* masc_keeper cluster.  [Keeper_tool_surface] lives in lib/
    (late) but exposes keeper workspace tools.  A direct import here
    closes a cycle, so we dispatch through [Keeper_dispatch_ref], forwarding
@@ -1439,6 +1170,7 @@ let handle_masc_keeper_with_outcome
 ;;
 
 module For_testing = struct
+  let replay_connector_reaction_with_sender = Surface.For_testing.replay_connector_reaction_with_sender
   let discord_live_read_view = Surface.For_testing.discord_live_read_view
   let discord_files_held = Keeper_discord_post_files.held
   let discord_files_promoted = Keeper_discord_post_files.promoted

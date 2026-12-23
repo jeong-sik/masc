@@ -30,15 +30,6 @@ val file_changes_max_window_hours : float
 
 (** {1 Trajectory projection} *)
 
-val handle_keeper_fusion_post :
-  Mcp_server.server_state ->
-  Httpun.Request.t -> Http_reqd.t -> string -> unit
-(** Handle [POST /fusion] by starting an out-of-band deliberation owned by the
-    keeper in the route, with the prompt, preset and topology supplied by the
-    operator. This is the only HTTP surface that can reach the judge-of-judges
-    and staged topologies; before it only a keeper deciding to call the tool
-    itself could run them. *)
-
 val handle_keeper_operator_note_post :
   Mcp_server.server_state ->
   string ->

@@ -2,7 +2,9 @@
     principal and candidate. Runtime_account_access owns authorization. *)
 
 val account_refused : Runtime_account_access.refusal -> Agent_core.Error.t
-(** Translate an admission refusal to a non-rotating turn error. *)
+(** Translate an admission refusal to a non-rotating turn error. An account
+    that gave nothing to start a client with is the one refusal the walk goes
+    past: it is the error of an API account whose key is unavailable. *)
 
 val authorize :
   Runtime_account_access.request -> 'client Runtime_account_access.sealed ->

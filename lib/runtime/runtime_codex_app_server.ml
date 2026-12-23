@@ -22,24 +22,6 @@ type probe_result =
 type authorized_account =
   Runtime_official_account.codex Runtime_account_access.authorized
 
-type pre_tool_hook =
-  { hook_command : string
-  ; hook_timeout_s : int
-  }
-
-type trusted_pre_tool_hook =
-  { hook : pre_tool_hook
-  ; hook_key : string
-  ; trusted_hash : string
-  }
-
-type probe_mcp_server =
-  { probe_command : string
-  ; probe_args : string list
-  }
-
-let probe_mcp_server_name = "masc_probe"
-
 type full_shell_boundary =
   { refused : string list
   ; reopened : string list
@@ -52,7 +34,6 @@ type config =
   ; context_window : int option
   ; developer_instructions : string option
   ; native : Runtime_native_tools.posture
-  ; pre_tool_hook : trusted_pre_tool_hook option
   ; admission_timeout_s : float
   ; output_schema : Yojson.Safe.t option
   ; git_author_environment : (string * string) list
@@ -79,7 +60,6 @@ let default_config () =
   ; context_window = None
   ; developer_instructions = None
   ; native = Runtime_native_tools.codex_default
-  ; pre_tool_hook = None
   ; admission_timeout_s = default_admission_timeout_s
   ; output_schema = None
   ; git_author_environment = []
@@ -269,13 +249,6 @@ type undelivered_tool_result =
   ; response : Yojson.Safe.t
   }
 
-type hook_run_end =
-  | Hook_run_completed
-  | Hook_run_blocked
-  | Hook_run_failed
-  | Hook_run_stopped
-  | Hook_run_end_unrecognized of string
-
 type stream_event =
   | Turn_started of
       { turn_id : string
@@ -304,7 +277,6 @@ type stream_event =
   | Native_tool_finished of Runtime_native_tools.finished
   | Native_tool_progress of { item_id : string; progress : Runtime_native_tools.progress }
   | Compaction_observed
-  | Pre_tool_hook_run_finished of hook_run_end
   | Elicitation_cancelled of
       { server_name : string
       ; mode : elicitation_mode
@@ -379,39 +351,14 @@ module Codex_error_info = struct
     | Unrecognized of Yojson.Safe.t
 end
 
-type hook_distrust =
-  | Hook_untrusted
-  | Hook_modified
-  | Hook_managed
-  | Hook_trust_unrecognized of string
-
-(* Why a [hooks/list] answer does not hold a client's pre-tool hook as the
-   one hook before its tool calls. An event, source or handler name is the
-   one Codex gave, carried whole. *)
-type pre_tool_hook_refusal =
-  | Hook_problems_reported of string list
-  | No_hook_listed
-  | Several_hooks_listed
-  | Hook_on_another_event of string
-  | Hook_from_another_source of string
-  | Hook_with_another_handler of string
-  | Hook_command_differs
-  | Hook_runs_async
-  | Hook_disabled
-  | Hook_has_matcher
-  | Hook_time_limit_differs
-  | Hook_key_differs
-  | Hook_hash_differs
-  | Hook_not_trusted of hook_distrust
-
 type error =
   | Invalid_config of string
   | Spawn_refused of Process_eio.spawn_refusal
   | Reasoning_effort_admission_failed of { model : string; detail : string }
-  | Pre_tool_hook_not_in_force of pre_tool_hook_refusal
-      (* [hooks/list] was read and does not hold the client's hook as the one
-         hook before its tool calls. Found before thread/start: no thread
-         exists and nothing of the turn was sent. *)
+  | Thread_not_isolated
+      (* The thread/start answer does not say that Codex took the thread as an
+         isolated one. A client that does not know the field ignores it, and
+         its own tools would be on. No turn was sent. *)
   | Turn_input_write_failed of string
       (* The client and thread were initialized, but complete turn-input
          transmission is unconfirmed. Partial delivery must not be replayed
@@ -473,27 +420,20 @@ type error =
    codex-cli 0.179.0 app-server: a profile defined with [-c] and named in
    [thread/start] is the one the OS sandbox holds the tools to.
 
-   Codex cannot disable its built-in tools, so [Native_none] alone is refused
-   as config. With a pre-tool hook it is the client that asks first: the hook
-   stands before each tool call, and the read profile still refuses a write
-   the hook let through. [Native_full] names its profile only with the folders
+   [Native_none] names the read profile too, though its thread holds no tool
+   of Codex's own ([isolated_thread_field]): [thread/start] states a profile
+   under every posture. [Native_full] names its profile only with the folders
    its shell may not read. *)
 let read_profile_id = "masc-keeper-read"
 let full_profile_id = "masc-keeper-full"
 let full_shell_boundary_missing = "Codex native full needs the folders its shell may not read"
 
-let permissions_profile_of_posture ~pre_tool_hook ~full_shell_boundary posture =
-  match posture, pre_tool_hook, full_shell_boundary with
-  | Runtime_native_tools.Native_read, (Some _ | None), (Some _ | None) -> Ok read_profile_id
-  | Runtime_native_tools.Native_full, (Some _ | None), Some (_ : full_shell_boundary) ->
-    Ok full_profile_id
-  | Runtime_native_tools.Native_full, (Some _ | None), None ->
-    Error (Invalid_config full_shell_boundary_missing)
-  | Runtime_native_tools.Native_none, Some _, (Some _ | None) -> Ok read_profile_id
-  | Runtime_native_tools.Native_none, None, (Some _ | None) ->
-    Error
-      (Invalid_config
-         "Codex cannot disable its built-in tools; use native read or full")
+let permissions_profile_of_posture ~full_shell_boundary posture =
+  match posture, full_shell_boundary with
+  | (Runtime_native_tools.Native_read | Runtime_native_tools.Native_none), (Some _ | None) ->
+    Ok read_profile_id
+  | Runtime_native_tools.Native_full, Some (_ : full_shell_boundary) -> Ok full_profile_id
+  | Runtime_native_tools.Native_full, None -> Error (Invalid_config full_shell_boundary_missing)
 ;;
 
 (* Match Codex UserInput::Text.text.chars().count(), not UTF-8 bytes or
@@ -533,39 +473,11 @@ let input_capacity_refusal = function
      | _ -> None)
   | Account_read_failed _
   | Invalid_config _ | Spawn_refused _ | Reasoning_effort_admission_failed _
-  | Pre_tool_hook_not_in_force _
+  | Thread_not_isolated
   | Turn_input_write_failed _ | Protocol_error _ | Rpc_error _ | Subscription_required _
   | Unsupported_server_request _ | Context_window_exceeded _ | Turn_failed _
   | Stopped_by_host _ | Turn_interrupted | Runtime_shutting_down | Process_exited _
   | Timeout _ -> None
-;;
-
-let hook_distrust_to_string = function
-  | Hook_untrusted -> "untrusted"
-  | Hook_modified -> "modified since its hash was recorded"
-  | Hook_managed -> "managed"
-  | Hook_trust_unrecognized status -> Printf.sprintf "in trust state %S" status
-;;
-
-let pre_tool_hook_refusal_to_string = function
-  | Hook_problems_reported problems ->
-    "Codex reported a problem with its hooks: " ^ String.concat "; " problems
-  | No_hook_listed -> "Codex lists no hook"
-  | Several_hooks_listed -> "Codex lists more than one hook"
-  | Hook_on_another_event event ->
-    Printf.sprintf "the listed hook runs on %S, not before a tool call" event
-  | Hook_from_another_source source ->
-    Printf.sprintf "the listed hook comes from %S, not from this client's own flags" source
-  | Hook_with_another_handler handler ->
-    Printf.sprintf "the listed hook is handled by %S, not by a command" handler
-  | Hook_command_differs -> "the listed hook runs another command"
-  | Hook_runs_async -> "the listed hook does not hold the call until it answers"
-  | Hook_disabled -> "the listed hook is disabled"
-  | Hook_has_matcher -> "the listed hook has a matcher"
-  | Hook_time_limit_differs -> "the listed hook has another time limit"
-  | Hook_key_differs -> "the listed hook has another key"
-  | Hook_hash_differs -> "the listed hook has another hash"
-  | Hook_not_trusted distrust -> "the listed hook is " ^ hook_distrust_to_string distrust
 ;;
 
 let error_to_string = function
@@ -575,9 +487,9 @@ let error_to_string = function
   | Turn_input_write_failed detail -> "Codex turn/start input write failed: " ^ detail
   | Reasoning_effort_admission_failed { model; detail } ->
     Printf.sprintf "Codex reasoning effort admission failed for %s: %s" model detail
-  | Pre_tool_hook_not_in_force refusal ->
-    "Codex does not hold the pre-tool hook in force: "
-    ^ pre_tool_hook_refusal_to_string refusal
+  | Thread_not_isolated ->
+    "this Codex keeps its own tools on: it did not start the thread with MASC's tools only. \
+     Update Codex; codex-cli 0.179.0 and later start such a thread"
   | Protocol_error { stage; detail } ->
     Printf.sprintf "Codex app-server protocol error during %s: %s" stage detail
   | Rpc_error { method_; code; message; _ } ->
@@ -643,7 +555,7 @@ let refused_for_spent_usage = function
   | Invalid_config _
   | Spawn_refused _
   | Reasoning_effort_admission_failed _
-  | Pre_tool_hook_not_in_force _
+  | Thread_not_isolated
   | Turn_input_write_failed _
   | Protocol_error _
   | Rpc_error _
@@ -662,7 +574,7 @@ let error_kind = function
   | Invalid_config _ -> "invalid_config"
   | Spawn_refused _ -> "spawn_refused"
   | Reasoning_effort_admission_failed _ -> "reasoning_effort_admission_failed"
-  | Pre_tool_hook_not_in_force _ -> "pre_tool_hook_not_in_force"
+  | Thread_not_isolated -> "thread_not_isolated"
   | Turn_input_write_failed _ -> "turn_input_write_failed"
   | Protocol_error _ -> "protocol_error"
   | Rpc_error _ -> "rpc_error"
@@ -789,6 +701,9 @@ let parse_wire_line line =
        Ok (Response { id; result }))
   | Some _, None -> protocol_error stage "response id must be an integer"
   | None, Some (`String method_) ->
+    (* Malformed notifications are still errors for ordinary clients.
+       A guarded turn also needs to know which method was malformed. *)
+    let stage = if String.equal method_ "model/rerouted" then method_ else stage in
     let* params = required_member stage "params" fields in
     Ok (Notification { method_; params })
   | Some _, Some _ | None, Some _ -> protocol_error stage "method must be a string"
@@ -891,19 +806,27 @@ let reject_server_request io id =
    [handle_dynamic_tool_call], and giving every tool its own word was
    measured to change nothing. It is not a grouping axis, and masc keeps no
    concept behind it. *)
-let dynamic_tool_spec (tool : dynamic_tool) =
+let dynamic_tool_spec ~isolated (tool : dynamic_tool) =
   `Assoc
-    [ "name", `String tool.name
-    ; "description", `String tool.description
-    ; "inputSchema", tool.input_schema
-    ; "namespace", `String "masc"
-    ; ( "deferLoading"
-      , `Bool
-          (match tool.loading with
-           | Runtime_official_client_tool.On_demand -> true
-           | Runtime_official_client_tool.Upfront -> false) )
-    ]
+    ([ "name", `String tool.name
+     ; "description", `String tool.description
+     ; "inputSchema", tool.input_schema
+     ]
+     @
+     (* An isolated thread takes tools without a namespace only, so none of
+        them can be deferred: every schema goes with the first request. *)
+     if isolated
+     then []
+     else
+       [ "namespace", `String "masc"
+       ; ( "deferLoading"
+         , `Bool
+             (match tool.loading with
+              | Runtime_official_client_tool.On_demand -> true
+              | Runtime_official_client_tool.Upfront -> false) )
+       ])
 ;;
+
 let find_dynamic_tool tools name =
   List.find_opt (fun (tool : dynamic_tool) -> String.equal tool.name name) tools
 ;;
@@ -1080,19 +1003,16 @@ let probe_protocol io =
 ;;
 
 type listed_model = {
-  id : string; model : string; display_name : string; is_default : bool;
+  id : string; model : string; is_default : bool;
   supported_reasoning_efforts : string list;
-  default_reasoning_effort : string;
 }
 
-let read_model_pages io ~include_hidden ~request_id =
+let read_model_pages io ~request_id =
   let stage = "model/list" in
   let parse_model json =
     let* fields = assoc_at stage json in
     let* id = required_string stage "id" fields in
     let* model = required_string stage "model" fields in
-    let* display_name = required_string stage "displayName" fields in
-    let* default_reasoning_effort = required_string stage "defaultReasoningEffort" fields in
     let* supported_reasoning_efforts =
       match List.assoc_opt "supportedReasoningEfforts" fields with
       | Some (`List items) ->
@@ -1107,11 +1027,11 @@ let read_model_pages io ~include_hidden ~request_id =
     in
     match List.assoc_opt "isDefault" fields with
     | Some (`Bool is_default) ->
-      Ok {id; model; display_name; is_default; supported_reasoning_efforts; default_reasoning_effort}
+      Ok {id; model; is_default; supported_reasoning_efforts}
     | _ -> protocol_error stage "invalid default marker"
   in
   let rec page request_id cursor seen rows =
-    let params = ["includeHidden", `Bool include_hidden] @
+    let params = ["includeHidden", `Bool true] @
       (match cursor with None -> [] | Some value -> ["cursor", `String value]) in
     send_control_request io ~id:request_id ~method_:stage ~params:(`Assoc params);
     let* response = await_response io ~id:request_id ~method_:stage in
@@ -1129,216 +1049,6 @@ let read_model_pages io ~include_hidden ~request_id =
     | _ -> protocol_error stage "invalid or repeated model cursor"
   in
   page request_id None [] []
-;;
-
-type hook_event =
-  | Pre_tool_use
-  | Other_hook_event of string
-
-type hook_source =
-  | Session_flags
-  | Other_hook_source of string
-
-type hook_handler =
-  | Command_handler of string
-  | Other_hook_handler of string
-
-type hook_trust_status =
-  | Hook_trusted
-  | Hook_distrusted of hook_distrust
-
-type listed_hook =
-  { listed_key : string
-  ; listed_event : hook_event
-  ; listed_source : hook_source
-  ; listed_handler : hook_handler
-  ; listed_async : bool
-  ; listed_trust : hook_trust_status
-  ; listed_enabled : bool
-  ; listed_timeout_s : int
-  ; listed_hash : string
-  ; listed_matcher : string option
-  }
-
-type hook_listing =
-  { hooks : listed_hook list
-  ; hook_problems : string list
-  }
-
-let hooks_list_method = "hooks/list"
-
-let hook_event_of_name = function
-  | "preToolUse" -> Pre_tool_use
-  | other -> Other_hook_event other
-;;
-
-(* [hooks/list] as codex-cli 0.179.0 answers it: [data] holds one entry per
-   asked cwd, each with [hooks], [errors] ([path], [message]) and [warnings]
-   (strings). A hook says how it is handled ([handlerType], and [command]
-   for a command), whether the call waits for it ([async]), and its key,
-   hash and trust. Event, source, handler and trust names this client does
-   not act on are carried whole, never read as one it knows. *)
-let parse_listed_hook stage json =
-  let* fields = assoc_at stage json in
-  let* listed_key = required_string stage "key" fields in
-  let* event = required_string stage "eventName" fields in
-  let* source = required_string stage "source" fields in
-  let* trust = required_string stage "trustStatus" fields in
-  let* handler = required_string stage "handlerType" fields in
-  let* listed_handler =
-    match handler with
-    | "command" ->
-      let* command = required_string_any stage "command" fields in
-      Ok (Command_handler command)
-    | other -> Ok (Other_hook_handler other)
-  in
-  let* listed_async = required_bool stage "async" fields in
-  let* listed_enabled = required_bool stage "enabled" fields in
-  let* listed_timeout_s = required_int stage "timeoutSec" fields in
-  let* listed_hash = required_string stage "currentHash" fields in
-  let* listed_matcher = optional_string stage "matcher" fields in
-  Ok
-    { listed_key
-    ; listed_event = hook_event_of_name event
-    ; listed_source =
-        (match source with
-         | "sessionFlags" -> Session_flags
-         | other -> Other_hook_source other)
-    ; listed_handler
-    ; listed_async
-    ; listed_trust =
-        (match trust with
-         | "trusted" -> Hook_trusted
-         | "untrusted" -> Hook_distrusted Hook_untrusted
-         | "modified" -> Hook_distrusted Hook_modified
-         | "managed" -> Hook_distrusted Hook_managed
-         | other -> Hook_distrusted (Hook_trust_unrecognized other))
-    ; listed_enabled
-    ; listed_timeout_s
-    ; listed_hash
-    ; listed_matcher
-    }
-;;
-
-let hook_listing_of_json result =
-  let stage = hooks_list_method in
-  let list_member name fields =
-    match List.assoc_opt name fields with
-    | Some (`List items) -> Ok items
-    | Some _ -> protocol_error stage (Printf.sprintf "field %S must be an array" name)
-    | None -> protocol_error stage (Printf.sprintf "missing field %S" name)
-  in
-  let collect parse items =
-    List.fold_left
-      (fun acc item ->
-         let* parsed = acc in
-         let* value = parse item in
-         Ok (value :: parsed))
-      (Ok [])
-      items
-    |> Result.map List.rev
-  in
-  let* fields = assoc_at stage result in
-  let* entries = list_member "data" fields in
-  match entries with
-  | [ entry ] ->
-    let* entry_fields = assoc_at stage entry in
-    let* hook_items = list_member "hooks" entry_fields in
-    let* error_items = list_member "errors" entry_fields in
-    let* warning_items = list_member "warnings" entry_fields in
-    let* hooks = collect (parse_listed_hook stage) hook_items in
-    let* errors =
-      collect
-        (fun item ->
-           let* error_fields = assoc_at stage item in
-           let* path = required_string_any stage "path" error_fields in
-           let* message = required_string_any stage "message" error_fields in
-           Ok (path ^ ": " ^ message))
-        error_items
-    in
-    let* warnings =
-      collect
-        (function
-          | `String warning -> Ok warning
-          | _ -> protocol_error stage "a warning must be a string")
-        warning_items
-    in
-    Ok { hooks; hook_problems = errors @ warnings }
-  | [] | _ :: _ :: _ ->
-    (* One cwd was asked, so one entry answers it. *)
-    protocol_error stage "expected exactly one entry for the one cwd asked"
-;;
-
-let request_hook_listing io ~id ~cwd =
-  send_control_request io ~id ~method_:hooks_list_method
-    ~params:(`Assoc [ "cwds", `List [ `String cwd ] ]);
-  let* result = await_response io ~id ~method_:hooks_list_method in
-  hook_listing_of_json result
-;;
-
-(* The one hook a client started with [hook] lists: nothing else is listed,
-   Codex reported no problem, and the listed hook is the command given, run
-   before a tool call, holding the call until it answers, under the time
-   limit given. *)
-let own_listed_hook hook listing =
-  match listing.hook_problems, listing.hooks with
-  | (_ :: _ as problems), ([] | _ :: _) -> Error (Hook_problems_reported problems)
-  | [], [] -> Error No_hook_listed
-  | [], _ :: _ :: _ -> Error Several_hooks_listed
-  | [], [ listed ] ->
-    (match listed.listed_event, listed.listed_source, listed.listed_handler with
-     | Other_hook_event event, (Session_flags | Other_hook_source _),
-       (Command_handler _ | Other_hook_handler _) -> Error (Hook_on_another_event event)
-     | Pre_tool_use, Other_hook_source source, (Command_handler _ | Other_hook_handler _) ->
-       Error (Hook_from_another_source source)
-     | Pre_tool_use, Session_flags, Other_hook_handler handler ->
-       Error (Hook_with_another_handler handler)
-     | Pre_tool_use, Session_flags, Command_handler command ->
-       if not (String.equal command hook.hook_command)
-       then Error Hook_command_differs
-       else if listed.listed_async
-       then Error Hook_runs_async
-       else if not listed.listed_enabled
-       then Error Hook_disabled
-       else if Option.is_some listed.listed_matcher
-       then Error Hook_has_matcher
-       else if listed.listed_timeout_s <> hook.hook_timeout_s
-       then Error Hook_time_limit_differs
-       else Ok listed)
-;;
-
-let trust_pre_tool_hook hook listing =
-  let* listed = own_listed_hook hook listing in
-  Ok { hook; hook_key = listed.listed_key; trusted_hash = listed.listed_hash }
-;;
-
-let pre_tool_hook_in_force trusted listing =
-  let* listed = own_listed_hook trusted.hook listing in
-  if not (String.equal listed.listed_key trusted.hook_key)
-  then Error Hook_key_differs
-  else if not (String.equal listed.listed_hash trusted.trusted_hash)
-  then Error Hook_hash_differs
-  else (
-    match listed.listed_trust with
-    | Hook_trusted -> Ok ()
-    | Hook_distrusted distrust -> Error (Hook_not_trusted distrust))
-;;
-
-(* [hooks/list] needs no account and no thread: codex-cli 0.177.4 and 0.179.0
-   answer it right after [initialize] with the hooks of the cwd, a hook given
-   by a session flag included, and each hook's key and current hash. *)
-let read_hook_protocol ~cwd hook io =
-  let* _user_agent = initialize_protocol io in
-  let* listing = request_hook_listing io ~id:2 ~cwd in
-  Result.map_error
-    (fun refusal -> Pre_tool_hook_not_in_force refusal)
-    (trust_pre_tool_hook hook listing)
-;;
-
-let model_list_protocol io =
-  let* _ = probe_protocol io in
-  let* rows, _ = read_model_pages io ~include_hidden:false ~request_id:3 in
-  Ok rows
 ;;
 
 let resolve_reasoning_effort row effort =
@@ -1362,7 +1072,7 @@ let admit_reasoning_effort io ~model ~requested ~request_id =
   match requested with
   | None -> Ok (None, request_id)
   | Some effort ->
-    let* rows, next_request_id = read_model_pages io ~include_hidden:true ~request_id in
+    let* rows, next_request_id = read_model_pages io ~request_id in
     let* row = match List.find_opt (fun row -> String.equal row.model model) rows with
       | Some row -> Ok row
       | None -> protocol_error "model/list" "selected model has no advertised reasoning metadata" in
@@ -1389,8 +1099,21 @@ let rate_limits_read_protocol io =
     protocol_error stage (Runtime_provider_usage_window.decode_error_to_string error)
 ;;
 
-let parse_thread_response ~stage result =
+(* [thread/start]'s request and response both have this field. In a request it
+   asks for a thread that holds the caller's dynamic tools and nothing else:
+   no built-in tool, MCP server, hook, skill or AGENTS.md. The response has it
+   as [true] only when Codex applied that. codex-cli 0.179.0 is the first with
+   it, and an older one ignores the field in the request, so the response is
+   what says the tools are off. *)
+let isolated_thread_field = "isolatedDynamicTools"
+
+let parse_thread_response ~stage ~isolated result =
   let* fields = assoc_at stage result in
+  let* () =
+    match isolated, List.assoc_opt isolated_thread_field fields with
+    | false, _ | true, Some (`Bool true) -> Ok ()
+    | true, (Some _ | None) -> Error Thread_not_isolated
+  in
   let* thread_json = required_member stage "thread" fields in
   let* thread_fields = assoc_at stage thread_json in
   let* thread_id = required_string stage "id" thread_fields in
@@ -2258,7 +1981,7 @@ let host_stop_of_error = function
   | Stopped_by_host stop -> Some stop
   | Account_read_failed _
   | Invalid_config _ | Spawn_refused _ | Reasoning_effort_admission_failed _
-  | Pre_tool_hook_not_in_force _
+  | Thread_not_isolated
   | Turn_input_write_failed _ | Protocol_error _ | Rpc_error _
   | Subscription_required _ | Unsupported_server_request _
   | Context_window_exceeded _ | Turn_failed _ | Turn_interrupted
@@ -2585,36 +2308,6 @@ let complete_reasoning_item ~stage ~on_stream_event streamed_texts item =
        end);
   Hashtbl.replace streamed_texts.completed_reasoning_items item_id ();
   Ok ()
-;;
-
-(* [hook/completed] as codex-cli 0.179.0 sends it: [threadId] and a [run] that
-   names its event ([eventName]) and how it ended ([status]: [completed] when
-   the hook let the call through, [blocked] when it refused the call, exited
-   with another status, was missing or ran past its time limit). [None] for a
-   run of another thread or of another event. A status this client does not
-   know is carried by the name Codex gave it. *)
-let pre_tool_hook_run_of_notification ~thread_id params =
-  let stage = "hook/completed" in
-  let* fields = assoc_at stage params in
-  let* notified_thread = required_string stage "threadId" fields in
-  let* run = required_member stage "run" fields in
-  let* run_fields = assoc_at stage run in
-  let* event = required_string stage "eventName" run_fields in
-  let* status = required_string stage "status" run_fields in
-  if not (String.equal notified_thread thread_id)
-  then Ok None
-  else (
-    match hook_event_of_name event with
-    | Other_hook_event _ -> Ok None
-    | Pre_tool_use ->
-      Ok
-        (Some
-           (match status with
-            | "completed" -> Hook_run_completed
-            | "blocked" -> Hook_run_blocked
-            | "failed" -> Hook_run_failed
-            | "stopped" -> Hook_run_stopped
-            | other -> Hook_run_end_unrecognized other)))
 ;;
 
 let rec await_turn_terminal io ~terminal_tools_closed ~tools ~tool_call_count ~tool_effect_attempted ~model_context_window ~thread_id ~turn_id ~model ~seen_final
@@ -2966,20 +2659,6 @@ let rec await_turn_terminal io ~terminal_tools_closed ~tools ~tool_call_count ~t
       ~seen_fallback
       ~seen_usage
       ~streamed_texts ~on_stream_event
-  (* How one run of the hook before a tool call ended, for a caller that
-     counts them. A frame this client cannot read is logged and does not fail
-     the turn: a home that holds an operator's own hooks sends these on an
-     ordinary turn too. *)
-  | Notification { method_ = "hook/completed"; params } ->
-    (match pre_tool_hook_run_of_notification ~thread_id params with
-     | Ok (Some run_end) ->
-       emit_stream_event on_stream_event (Pre_tool_hook_run_finished run_end)
-     | Ok None -> ()
-     | Error error ->
-       Log.Runtime_agent.warn
-         "Codex app-server hook run not read: %s"
-         (error_to_string error));
-    continue ()
   (* App-server progress and account notifications are observational. Protocol
      evolution must not turn them into a computation failure. *)
   | Notification _ ->
@@ -3033,10 +2712,77 @@ let history_item (message : history_message) =
     ]
 ;;
 
+type model_refusal = Selection_unavailable | Turn_rerouted
+
+(* Notifications can precede the response that assigns the turn ID.
+   Track only IDs on this thread. A turn without an acknowledgement cannot
+   disprove that an observed reroute was its own. Never forward the reason,
+   the alternate model or the answer as a vote. *)
+let await_selected_turn io ~thread_id ~turn_request_id ~on_model_refusal =
+  let start io =
+    let* turn = await_response io ~id:turn_request_id ~method_:"turn/start" in
+    parse_turn_start turn
+  in
+  match on_model_refusal with
+  | None ->
+    let* turn_id = start io in
+    Ok (turn_id, io)
+  | Some notify ->
+    let module Ids = Set.Make (String) in
+    let pending = ref Ids.empty in
+    let refused = ref false in
+    let refuse () =
+      if not !refused then (refused := true; notify Turn_rerouted)
+    in
+    let rerouted () =
+      refuse ();
+      protocol_error "model/rerouted" "the selected turn cannot supply this review"
+    in
+    let watch observe =
+      let receive () =
+        let* message = match io.receive () with
+          | Error (Protocol_error { stage = "model/rerouted"; _ }) -> rerouted ()
+          | (Ok _ | Error
+             ( Invalid_config _ | Spawn_refused _ | Reasoning_effort_admission_failed _
+             | Thread_not_isolated | Turn_input_write_failed _ | Protocol_error _
+             | Rpc_error _ | Account_read_failed _ | Subscription_required _
+             | Unsupported_server_request _ | Context_window_exceeded _ | Turn_failed _
+             | Stopped_by_host _ | Turn_interrupted | Runtime_shutting_down
+             | Process_exited _ | Timeout _ )) as result -> result
+        in
+        match message with
+        | Notification {method_ = "model/rerouted" as stage; params} ->
+          let target =
+            let* fields = assoc_at stage params in
+            let* thread = required_string stage "threadId" fields in
+            if not (String.equal thread thread_id) then Ok None
+            else Result.map Option.some (required_string stage "turnId" fields)
+          in
+          (match target with
+           | Ok None -> Ok message
+           | Ok (Some id) -> let* () = observe id in Ok message
+           | Error _ -> rerouted ())
+        | Response _ | Response_error _ | Server_request _ | Notification _ -> Ok message
+      in
+      {io with receive}
+    in
+    Fun.protect
+      ~finally:(fun () -> if not (Ids.is_empty !pending) then refuse ())
+      (fun () ->
+        let remember id = pending := Ids.add id !pending; Ok () in
+        let* turn_id = start (watch remember) in
+        let matched = Ids.mem turn_id !pending in
+        pending := Ids.empty;
+        if matched then rerouted ()
+        else
+          let check id = if String.equal id turn_id then rerouted () else Ok () in
+          Ok (turn_id, watch check))
+;;
+
 let run_protocol io (config : config) ~on_undelivered_tool_result ~on_tool_response_confirmed ~protocol_cwd ~dynamic_tools ~reasoning_effort
     ~thread ~history ~developer_context ~prompt ~images ~on_thread_ready ~on_turn_starting ~on_turn_dispatched ~on_prompt_sent
     ~on_terminal_http_failure
-    ~on_turn_started ~on_stream_event ~on_reasoning_effort_resolved =
+    ~on_turn_started ~on_stream_event ~on_reasoning_effort_resolved ~on_model_refusal =
   send_control_request io ~id:1 ~method_:"initialize"
     ~params:
       (`Assoc
@@ -3062,7 +2808,7 @@ let run_protocol io (config : config) ~on_undelivered_tool_result ~on_tool_respo
             Account_read_failed { code; message; data }
         | ( Invalid_config _ | Spawn_refused _
           | Reasoning_effort_admission_failed _ | Account_read_failed _
-          | Pre_tool_hook_not_in_force _
+          | Thread_not_isolated
           | Turn_input_write_failed _ | Protocol_error _
           | Subscription_required _ | Unsupported_server_request _
           | Context_window_exceeded _ | Turn_failed _
@@ -3072,21 +2818,10 @@ let run_protocol io (config : config) ~on_undelivered_tool_result ~on_tool_respo
   in
   let* subscription = parse_subscription account in
   let* permissions_profile =
-    permissions_profile_of_posture ~pre_tool_hook:config.pre_tool_hook
-      ~full_shell_boundary:config.full_shell_boundary config.native
+    permissions_profile_of_posture ~full_shell_boundary:config.full_shell_boundary
+      config.native
   in
-  (* A client with a hook starts no thread until Codex itself lists the hook
-     as the one in force. Codex skips a hook it does not trust without saying
-     so, and then every tool would run unasked. *)
-  let* first_free_request_id =
-    match config.pre_tool_hook with
-    | None -> Ok 4
-    | Some trusted ->
-      let* listing = request_hook_listing io ~id:4 ~cwd:protocol_cwd in
-      (match pre_tool_hook_in_force trusted listing with
-       | Ok () -> Ok 5
-       | Error refusal -> Error (Pre_tool_hook_not_in_force refusal))
-  in
+  let first_free_request_id = 4 in
   let requested = reasoning_effort in
   let admission ~model f =
     (try
@@ -3095,7 +2830,18 @@ let run_protocol io (config : config) ~on_undelivered_tool_result ~on_tool_respo
        Error (Timeout (Runtime_timeout_payload.of_codex ~seconds ~turn_accepted:false)))
     |> Result.map_error (function
       | (Runtime_shutting_down | Turn_interrupted | Stopped_by_host _) as stop -> stop
-      | (Invalid_config _ | Spawn_refused _ | Reasoning_effort_admission_failed _ | Pre_tool_hook_not_in_force _ | Turn_input_write_failed _ | Protocol_error _ | Rpc_error _ | Account_read_failed _ | Subscription_required _ | Unsupported_server_request _ | Context_window_exceeded _ | Turn_failed _ | Process_exited _ | Timeout _) as error -> Reasoning_effort_admission_failed {model;detail=error_to_string error}) in
+      | (Invalid_config _ | Spawn_refused _ | Reasoning_effort_admission_failed _ | Thread_not_isolated | Turn_input_write_failed _ | Protocol_error _ | Rpc_error _ | Account_read_failed _ | Subscription_required _ | Unsupported_server_request _ | Context_window_exceeded _ | Turn_failed _ | Process_exited _ | Timeout _) as error -> Reasoning_effort_admission_failed {model;detail=error_to_string error}) in
+  (* Guarded votes have a fixed API model. The advertised row's [id] can
+     name a different [model], and without an effort request the thread
+     reply is our first observation of what the client selected. *)
+  let require_model stage observed =
+    match on_model_refusal, config.model, observed with
+    | None, _, _ -> Ok ()
+    | Some _, Some expected, Some actual when String.equal expected actual -> Ok ()
+    | Some notify, _, _ ->
+      notify Selection_unavailable;
+      protocol_error stage "the client did not select the required model"
+  in
   (* New persistent threads are created only after explicit effort is admitted.
      Pin the advertised default when no model was configured, so thread/start
      and the admitted account metadata name the same model. Resume creates no
@@ -3104,18 +2850,43 @@ let run_protocol io (config : config) ~on_undelivered_tool_result ~on_tool_respo
     | (Ephemeral | Persistent Start), Some effort ->
         admission ~model:(Option.value ~default:"<account default>" config.model) (fun () ->
           let* rows, next_request_id =
-            read_model_pages io ~include_hidden:true ~request_id:first_free_request_id in
+            read_model_pages io ~request_id:first_free_request_id in
           let selected = List.filter (fun row -> match config.model with
             | Some model -> String.equal row.model model || String.equal row.id model
             | None -> row.is_default) rows in
           let* row = match selected with
-            | [row] -> Ok row
-            | [] | _::_ -> protocol_error "model/list" "selected model has no unique advertised reasoning metadata" in
+            | [row] ->
+              let* () = require_model "model/list" (Some row.model) in
+              Ok row
+            | [] ->
+              let* () = require_model "model/list" None in
+              protocol_error "model/list" "selected model has no unique advertised reasoning metadata"
+            | _ :: _ -> protocol_error "model/list" "selected model has no unique advertised reasoning metadata" in
           let* effective = resolve_reasoning_effort row effort in
           Ok (Some (row.model, effective, next_request_id)))
     | (Ephemeral | Persistent Start), None | Persistent (Resume _), _ -> Ok None in
   let selected_model = match start_admission with
     | Some (model,_,_) -> Some model | None -> config.model in
+  let isolated =
+    match config.native with
+    | Runtime_native_tools.Native_none -> true
+    | Runtime_native_tools.Native_read | Runtime_native_tools.Native_full -> false
+  in
+  let instruction_fields =
+    if isolated
+    then
+      (* Codex refuses an isolated thread that does not state both. The base
+         instructions are the ones Codex would otherwise write itself. *)
+      [ "baseInstructions", `String (Option.value ~default:"" config.developer_instructions)
+      ; "developerInstructions", `String ""
+      ]
+    else optional_field "developerInstructions" config.developer_instructions
+  in
+  let tool_fields =
+    match dynamic_tools with
+    | [] -> []
+    | tools -> [ "dynamicTools", `List (List.map (dynamic_tool_spec ~isolated) tools) ]
+  in
   let thread_request, thread_fields, resumed =
     match thread with
     | Ephemeral | Persistent Start ->
@@ -3125,12 +2896,13 @@ let run_protocol io (config : config) ~on_undelivered_tool_result ~on_tool_respo
          ; "permissions", `String permissions_profile
          ; "ephemeral", `Bool (thread_is_ephemeral thread)
          ]
+         (* No execution environment: an isolated thread is refused with one. *)
+         @ (if isolated
+            then [ isolated_thread_field, `Bool true; "environments", `List [] ]
+            else [])
          @ optional_field "model" selected_model
-         @ optional_field "developerInstructions" config.developer_instructions
-         @
-         match dynamic_tools with
-         | [] -> []
-         | tools -> [ "dynamicTools", `List (List.map dynamic_tool_spec tools) ])
+         @ instruction_fields
+         @ tool_fields)
       , false )
     | Persistent (Resume { thread_id }) ->
       ( Resume_thread
@@ -3147,17 +2919,14 @@ let run_protocol io (config : config) ~on_undelivered_tool_result ~on_tool_respo
         ; "excludeTurns", `Bool true
         ]
         @ optional_field "model" selected_model
-        @ optional_field "developerInstructions" config.developer_instructions
-        @
-        (match dynamic_tools with
-         | [] -> []
-         | tools -> [ "dynamicTools", `List (List.map dynamic_tool_spec tools) ])
+        @ instruction_fields
+        @ tool_fields
       , true )
   in
   let thread_method = context_submission_method_label (context_request_method thread_request) in
   send_context_request io thread_request ~id:3 ~params:(`Assoc thread_fields);
   let* thread_reply = await_response io ~id:3 ~method_:thread_method in
-  let* thread_id, model = parse_thread_response ~stage:thread_method thread_reply in
+  let* thread_id, model = parse_thread_response ~stage:thread_method ~isolated thread_reply in
   let* () =
     match thread with
     | Ephemeral | Persistent Start -> Ok ()
@@ -3177,6 +2946,7 @@ let run_protocol io (config : config) ~on_undelivered_tool_result ~on_tool_respo
     invoke_state_callback ~stage:"thread ready callback" (fun () ->
       on_thread_ready ~thread_id)
   in
+  let* () = require_model thread_method (Some model) in
   let* reasoning_effort, next_request_id = match start_admission with
     | Some (admitted_model,effective,next_request_id) when String.equal admitted_model model ->
         Ok (Some effective,next_request_id)
@@ -3247,8 +3017,7 @@ let run_protocol io (config : config) ~on_undelivered_tool_result ~on_tool_respo
      here. No read after it waits under a window, the [turn/start] reply
      included. *)
   io.set_receive_phase Turn_dispatched;
-  let* turn = await_response io ~id:turn_request_id ~method_:"turn/start" in
-  let* turn_id = parse_turn_start turn in
+  let* turn_id, io = await_selected_turn io ~thread_id ~turn_request_id ~on_model_refusal in
   let* () =
     invoke_state_callback ~stage:"turn started callback" (fun () ->
       on_turn_started ~thread_id ~turn_id)
@@ -3421,46 +3190,7 @@ let project_root_overrides = [ "-c"; "project_root_markers=[]" ]
 let account_apps_overrides = [ "-c"; "features.apps=false" ]
 ;;
 
-(* The hook and the record of its hash are session flags, not lines in a
-   home's config.toml: nothing is written to the home, and the hook's key
-   does not depend on where the home is. On codex-cli 0.177.4,
-   [onFailure = "block"] makes a hook that exits with status 1, is missing
-   or runs past [timeout] refuse the call; without it a hook that exits with
-   status 1 lets the tool run. The time limit key is [timeout], in seconds,
-   and [timeoutSec] is ignored. *)
-(* A client with a hook turns the hooks feature on itself and does not leave
-   it to the other configuration layers. On codex-cli 0.179.0, with the
-   feature off [hooks/list] lists no hook and no hook is asked, and this flag
-   outranks a home whose config.toml turns the feature off. *)
-let hooks_feature_override = "features.hooks=true"
-
 let toml_basic_string value = "\"" ^ Toml_line_editor.escape_string value ^ "\""
-
-let hook_definition_override hook =
-  Printf.sprintf
-    "hooks.PreToolUse=[{hooks=[{type=\"command\",command=%s,onFailure=\"block\",timeout=%d}]}]"
-    (toml_basic_string hook.hook_command)
-    hook.hook_timeout_s
-;;
-
-let hook_trust_override trusted =
-  Printf.sprintf
-    "hooks.state={%s={trusted_hash=%s}}"
-    (toml_basic_string trusted.hook_key)
-    (toml_basic_string trusted.trusted_hash)
-;;
-
-(* A dotted path, not a table: the overrides of the home already give
-   [mcp_servers] as one inline table that turns its servers off, and a second
-   table would replace that one. The CLI splits the path on dots, and the name
-   is this client's own and holds none. *)
-let probe_mcp_server_override probe =
-  Printf.sprintf
-    "mcp_servers.%s={command=%s,args=[%s]}"
-    probe_mcp_server_name
-    (toml_basic_string probe.probe_command)
-    (String.concat "," (List.map toml_basic_string probe.probe_args))
-;;
 
 (* The vendor's install layouts that {!executable_folder} reads. *)
 let standalone_release_manifest = "codex-package.json"
@@ -3721,26 +3451,13 @@ let permission_profile_overrides full_boundary =
     ]
 ;;
 
-(* The hook a client is started with: none, one whose key and hash are still
-   to be read from [hooks/list], or the one a turn runs under. *)
-type started_hook =
-  | No_hook
-  | Hook_to_read of pre_tool_hook
-  | Hook_in_force of trusted_pre_tool_hook
-
-let started_hook_of_config (config : config) =
-  match config.pre_tool_hook with
-  | None -> No_hook
-  | Some trusted -> Hook_in_force trusted
-;;
-
 (* A read posture keeps Codex's permissions read-only, but shell execution
    would still run in the host cwd rather than the Keeper's Docker sandbox.
    Supported app-server CLI overrides outrank inherited config. ShellTool=false
    suppresses both shell and unified exec registration; disable both explicitly.
    Native_full retains its explicitly selected vendor execution surface.
-   Native_none is started only with a hook, in a home that turns both off
-   itself ([with_spawned_client] checks the home), so it adds nothing here.
+   Native_none starts an isolated thread, which holds no tool of Codex's own,
+   so it adds nothing here.
    Upstream: codex-rs/core/src/tools/spec_plan.rs (register_shell_tools). *)
 (* The overrides that come from the client's home. A private home repeats what
    it turns off. A client on the account home turns off each MCP server the
@@ -3762,7 +3479,7 @@ let home_overrides ~account (config : config) =
       Invalid_config ("the account's Codex configuration cannot be read: " ^ detail))
 ;;
 
-let client_argv ~started_hook ~probe_mcp_server ~cli_path ~home_overrides ~full_boundary (config : config) =
+let client_argv ~cli_path ~home_overrides ~full_boundary (config : config) =
   [ cli_path; "app-server"; "--stdio" ]
   @ (match config.context_window with
      | None -> []
@@ -3772,17 +3489,6 @@ let client_argv ~started_hook ~probe_mcp_server ~cli_path ~home_overrides ~full_
      | Runtime_native_tools.Native_read ->
        [ "-c"; "features.shell_tool=false"; "-c"; "features.unified_exec=false" ]
      | Runtime_native_tools.Native_full | Runtime_native_tools.Native_none -> [])
-  @ (match started_hook with
-     | No_hook -> []
-     | Hook_to_read hook -> [ "-c"; hooks_feature_override; "-c"; hook_definition_override hook ]
-     | Hook_in_force trusted ->
-       [ "-c"; hooks_feature_override
-       ; "-c"; hook_definition_override trusted.hook
-       ; "-c"; hook_trust_override trusted ])
-  (* After the overrides of the home, whose [mcp_servers] table this adds to. *)
-  @ (match probe_mcp_server with
-     | None -> []
-     | Some probe -> [ "-c"; probe_mcp_server_override probe ])
   @ permission_profile_overrides full_boundary
   @ project_root_overrides
   @ sub_agent_overrides
@@ -3793,20 +3499,7 @@ let client_argv ~started_hook ~probe_mcp_server ~cli_path ~home_overrides ~full_
   @ account_apps_overrides
 ;;
 
-let with_spawned_client ?(on_context_submission = fun _ -> ()) ?started_hook ?probe_mcp_server ~mgr ~clock ~cwd ~account config run =
-  let started_hook = Option.value started_hook ~default:(started_hook_of_config config) in
-  let* () =
-    (* The home decides which features are off, hooks among them. A hook
-       given to a home that turns hooks off would never be asked. *)
-    match started_hook, config.isolated_home with
-    | No_hook, (Some _ | None) -> Ok ()
-    | (Hook_to_read _ | Hook_in_force _), Some home
-      when Runtime_verification_codex_home.prepared_as
-             Runtime_verification_codex_home.Asks_first
-             ~home -> Ok ()
-    | (Hook_to_read _ | Hook_in_force _), (Some _ | None) ->
-      Error (Invalid_config "a pre-tool hook needs a private home prepared to ask first")
-  in
+let with_spawned_client ?(on_context_submission = fun _ -> ()) ~mgr ~clock ~cwd ~account config run =
   (* Under a MASC permissions profile Codex's file-system sandbox helper runs
      the client again by the path it was started with. Started through a link
      (an installer's [~/.local/bin/codex]), the session does not start: "fs
@@ -3859,7 +3552,7 @@ let with_spawned_client ?(on_context_submission = fun _ -> ()) ?started_hook ?pr
     let stderr_tail = Stderr.create ~limit:stderr_tail_bytes in
     match
       Process_eio.spawn_streaming_child ~sw mgr ~cwd ~env:environment
-        (client_argv ~started_hook ~probe_mcp_server ~cli_path ~home_overrides ~full_boundary config)
+        (client_argv ~cli_path ~home_overrides ~full_boundary config)
     with
     | Error refusal -> Error (Spawn_refused refusal)
     | Ok { Process_eio.process = proc; to_stdin = stdin_w; from_stdout = stdout_r; from_stderr = stderr_r } ->
@@ -3952,8 +3645,8 @@ let run_spawned ~on_protocol_result ~mgr ~clock ~cwd ~account ~protocol_cwd conf
     ~reasoning_effort ~thread ~history ~developer_context ~prompt ~images ~on_thread_ready
     ~on_turn_starting ~on_turn_dispatched ~on_prompt_sent ~on_terminal_http_failure
     ~on_turn_started ~on_stream_event
-    ~on_reasoning_effort_resolved ~probe_mcp_server =
-  with_spawned_client ~on_context_submission ?probe_mcp_server
+    ~on_reasoning_effort_resolved ~on_model_refusal =
+  with_spawned_client ~on_context_submission
     ~mgr
     ~clock
     ~cwd
@@ -3972,6 +3665,7 @@ let run_spawned ~on_protocol_result ~mgr ~clock ~cwd ~account ~protocol_cwd conf
       ~dynamic_tools
       ~reasoning_effort
       ~on_reasoning_effort_resolved
+      ~on_model_refusal
       ~thread
       ~history
       ~developer_context
@@ -4007,25 +3701,6 @@ let native_cwd cwd =
          ("cwd must be a native filesystem path: " ^ Printexc.to_string exn))
 ;;
 
-(* A hook belongs to the posture that asks for no built-in tool, in a home of
-   its own: an account's own home carries that account's plugins, servers and
-   hooks. *)
-let validate_asks_first (config : config) hook =
-  if String.trim hook.hook_command = ""
-  then Error (Invalid_config "pre-tool hook command must not be empty")
-  else if hook.hook_timeout_s <= 0
-  then Error (Invalid_config "pre-tool hook timeout must be positive")
-  else (
-    match config.isolated_home, config.native with
-    | ( None
-      , ( Runtime_native_tools.Native_none | Runtime_native_tools.Native_read
-        | Runtime_native_tools.Native_full ) ) ->
-      Error (Invalid_config "a pre-tool hook needs a private home")
-    | Some _, Runtime_native_tools.Native_none -> Ok ()
-    | Some _, (Runtime_native_tools.Native_read | Runtime_native_tools.Native_full) ->
-      Error (Invalid_config "a pre-tool hook belongs to the native none posture"))
-;;
-
 let validate_process_config config =
   if String.trim config.cli_path = ""
   then Error (Invalid_config "cli_path must not be empty")
@@ -4036,13 +3711,6 @@ let validate_process_config config =
     | None -> Ok ()
     | Some home -> Runtime_account_home.of_string home
       |> Result.map (fun _ -> ()) |> Result.map_error (fun detail -> Invalid_config detail) in
-  let* () =
-    match config.pre_tool_hook with
-    | None -> Ok ()
-    | Some trusted -> validate_asks_first config trusted.hook
-  in
-  (* After the hook: a hook on a posture with built-in tools is refused for
-     the hook, whatever else that posture lacks. *)
   let* () =
     match config.native, config.full_shell_boundary with
     | Runtime_native_tools.Native_full, None -> Error (Invalid_config full_shell_boundary_missing)
@@ -4063,15 +3731,19 @@ let validate_config config ~cwd ~thread ~prompt =
   then Error (Invalid_config "prompt must not be empty")
   else
     let* cwd = native_cwd cwd in
-    match thread, config.pre_tool_hook with
-    | Persistent (Resume { thread_id }), (Some _ | None)
+    match thread, config.native with
+    | ( Persistent (Resume { thread_id })
+      , ( Runtime_native_tools.Native_none | Runtime_native_tools.Native_read
+        | Runtime_native_tools.Native_full ) )
       when String.equal (String.trim thread_id) "" ->
       Error (Invalid_config "resume thread_id must not be empty")
-    (* What a client that asks first reads and answers is not left in its
-       home for a later thread to resume. *)
-    | Persistent (Start | Resume _), Some _ ->
-      Error (Invalid_config "a client that asks first runs on an ephemeral thread")
-    | Ephemeral, (Some _ | None) | Persistent (Start | Resume _), None -> Ok cwd
+    (* Codex isolates a new ephemeral thread and no other. *)
+    | Persistent (Start | Resume _), Runtime_native_tools.Native_none ->
+      Error (Invalid_config "Codex keeps native none on an ephemeral thread only")
+    | Ephemeral, ( Runtime_native_tools.Native_none | Runtime_native_tools.Native_read
+                 | Runtime_native_tools.Native_full )
+    | Persistent (Start | Resume _), (Runtime_native_tools.Native_read | Runtime_native_tools.Native_full)
+      -> Ok cwd
 ;;
 
 let validate_dynamic_tools tools =
@@ -4107,13 +3779,12 @@ let validate_turn ?(dynamic_tools = []) ~thread ~cwd config ~prompt ~images =
 
 let subscription_probe_label = "subscription probe"
 
-let probe_metadata ?started_hook ~label ~mgr ~clock ~cwd ~account config protocol =
+let probe_metadata ~label ~mgr ~clock ~cwd ~account config protocol =
   let result =
     let* () = validate_process_config config in
     let* _ = native_cwd cwd in
     try
       with_spawned_client
-        ?started_hook
         ~mgr
         ~clock
         ~cwd
@@ -4150,27 +3821,8 @@ let probe_subscription ~mgr ~clock ~cwd ~account config =
   probe_metadata ~label:subscription_probe_label ~mgr ~clock ~cwd ~account config probe_protocol
 ;;
 
-let list_models ~mgr ~clock ~cwd ~account config =
-  probe_metadata ~label:subscription_probe_label ~mgr ~clock ~cwd ~account config model_list_protocol
-;;
-
 let read_rate_limits ~mgr ~clock ~cwd ~account config =
   probe_metadata ~label:subscription_probe_label ~mgr ~clock ~cwd ~account config rate_limits_read_protocol
-;;
-
-let read_pre_tool_hook ~mgr ~clock ~cwd ~account config hook =
-  let config = { config with pre_tool_hook = None } in
-  let* () = validate_asks_first config hook in
-  let* protocol_cwd = native_cwd cwd in
-  probe_metadata
-    ~started_hook:(Hook_to_read hook)
-    ~label:"pre-tool hook read"
-    ~mgr
-    ~clock
-    ~cwd
-    ~account
-    config
-    (read_hook_protocol ~cwd:protocol_cwd hook)
 ;;
 
 let run_turn ?(on_protocol_result = ignore) ?(dynamic_tools = []) ?(on_undelivered_tool_result = fun _ -> Error "No durable owner is configured for the undelivered tool result") ?(on_tool_response_confirmed = fun ~call_id:_ -> ()) ?reasoning_effort ~thread ~mgr ~clock ~cwd
@@ -4180,10 +3832,10 @@ let run_turn ?(on_protocol_result = ignore) ?(dynamic_tools = []) ?(on_undeliver
     ?(on_prompt_sent = fun () -> ())
     ?(on_terminal_http_failure = fun ~status:_ ~received_at:_ -> ())
     ?(on_reasoning_effort_resolved = fun ~model:_ ~requested:_ ~effective:_ -> ())
+    ?on_model_refusal
     ?(on_thread_ready = fun ~thread_id:_ -> Ok ())
     ?(on_turn_starting = fun ~thread_id:_ -> Ok ())
     ?(on_turn_started = fun ~thread_id:_ ~turn_id:_ -> Ok ()) ?on_stream_event
-    ?probe_mcp_server
     ~account config ~prompt ~images =
   (* A complete [turn/start] write already makes a later timeout ambiguous:
      the upstream may accept and execute it without returning an acknowledgement.
@@ -4219,16 +3871,10 @@ let run_turn ?(on_protocol_result = ignore) ?(dynamic_tools = []) ?(on_undeliver
            { detail
            ; turn_accepted = dispatch_ambiguous || !turn_accepted
            })
-    | (Error (Turn_interrupted | (Runtime_shutting_down | (Invalid_config _ | (Spawn_refused _ | (Reasoning_effort_admission_failed _ | (Pre_tool_hook_not_in_force _ | (Account_read_failed _ | (Turn_input_write_failed _ | (Protocol_error _ | (Rpc_error _ | (Subscription_required _ | (Unsupported_server_request _ | (Context_window_exceeded _ | (Turn_failed _ | Stopped_by_host _)))))))))))))) | Ok _) as other -> other
+    | (Error (Turn_interrupted | (Runtime_shutting_down | (Invalid_config _ | (Spawn_refused _ | (Reasoning_effort_admission_failed _ | (Thread_not_isolated | (Account_read_failed _ | (Turn_input_write_failed _ | (Protocol_error _ | (Rpc_error _ | (Subscription_required _ | (Unsupported_server_request _ | (Context_window_exceeded _ | (Turn_failed _ | Stopped_by_host _)))))))))))))) | Ok _) as other -> other
   in
   let on_protocol_result result = on_protocol_result (with_dispatch result) in
   let result =
-    (* Without a hook in force nothing is asked before a tool of the attached
-       server runs. *)
-    match probe_mcp_server, config.pre_tool_hook with
-    | Some _, None ->
-      Error (Invalid_config "a probe MCP server is attached only under a pre-tool hook")
-    | (Some _ | None), Some _ | None, None ->
     (* The native tools of a turn reach what the user of
        the server process can read, and a multi-account process allows none
        (plan D3c). Judged before anything starts. *)
@@ -4268,6 +3914,7 @@ let run_turn ?(on_protocol_result = ignore) ?(dynamic_tools = []) ?(on_undeliver
               ~on_context_submission
               ~reasoning_effort
               ~on_reasoning_effort_resolved
+              ~on_model_refusal
               ~thread
               ~history
               ~developer_context
@@ -4280,7 +3927,6 @@ let run_turn ?(on_protocol_result = ignore) ?(dynamic_tools = []) ?(on_undeliver
               ~on_terminal_http_failure
               ~on_turn_started
               ~on_stream_event
-              ~probe_mcp_server
           with
           | exn when Keeper_operator_interrupt.is_operator_interrupt exn -> raise exn
           | Eio.Cancel.Cancelled _ as exn -> raise exn
@@ -4313,7 +3959,7 @@ let run_turn ?(on_protocol_result = ignore) ?(dynamic_tools = []) ?(on_undeliver
        (error_to_string stopped)
    | Error
        (( Invalid_config _ | Spawn_refused _ | Reasoning_effort_admission_failed _
-        | Pre_tool_hook_not_in_force _
+        | Thread_not_isolated
         | Account_read_failed _
         | Turn_input_write_failed _ | Protocol_error _ | Rpc_error _
         | Subscription_required _ | Unsupported_server_request _

@@ -6,6 +6,7 @@ import { defineConfig, type HtmlTagDescriptor, type Plugin } from 'vite'
 import tailwindcss from '@tailwindcss/vite'
 import { sourceContextPlugin } from './dev/source-context-plugin'
 import { dashboardRelayPlugin } from './dev/relay-plugin'
+import { persistedDocumentsPlugin } from './dev/persisted-documents-plugin'
 import { remoteMcpPlugin } from './dev/remote-mcp'
 import { serviceWorkerPlugin } from './dev/service-worker-plugin'
 import { visualizer } from 'rollup-plugin-visualizer'
@@ -220,6 +221,7 @@ export default defineConfig(({ command }) => {
       ...reportPlugins,
       dashboardModulePreloadContractPlugin(),
       dashboardBuildStampPlugin(),
+      persistedDocumentsPlugin(),
       serviceWorkerPlugin(),
     ],
     base: dashboardBasePath,

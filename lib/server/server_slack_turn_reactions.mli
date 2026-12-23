@@ -4,7 +4,10 @@
     Each message a Keeper's queue took is one chat operation, whose [source]
     names the Slack channel and the message's [ts]. The reaction is a
     projection of the operation's state: it never changes the state, and a
-    reaction Slack refuses is logged and counted, not retried. *)
+    reaction Slack refuses is logged and counted, not retried.
+
+    The host's own texts to the same conversations go through the same fiber
+    ({!tell}), so they keep their order with the reactions. *)
 
 (** What the message shows. *)
 type mark =
@@ -35,27 +38,72 @@ val superseded : mark -> mark list
     ends takes off both [Received] and [Working]. *)
 
 (** Where the reactions go. *)
-type target =
+type target = private
   { channel_id : string
   ; message_ts : string
+  ; route : Keeper_continuation_channel.t
   }
+
+val target : message_ts:string -> Keeper_continuation_channel.t -> target option
+(** Derive the channel and the speaker to recheck from the same Slack source. *)
 
 val target_of_source : Yojson.Safe.t -> target option
 (** [None] for a source that does not decode, that is not a Slack turn, or
     that carries no message [ts]. *)
 
+type audience = Direct_message | Ephemeral of string
+
+(** A refusal goes to the original writer. Outside a one-to-one DM,
+    [Ephemeral user_id] keeps the notice private even in a shared thread. *)
+type conversation = private
+  { channel_id : string
+  ; audience : audience
+  ; route : Keeper_continuation_channel.t
+  ; thread_ts : string option
+    (** The notice destination. A private channel notice on a root has
+        no thread yet. [route] always keeps the original registration and root. *)
+  }
+
+val conversation_of_source : Yojson.Safe.t -> conversation option
+(** [None] for a source that does not decode or that is not a Slack turn. *)
+
+type post =
+  keeper_name:string -> token:string -> authorize:(unit -> bool) ->
+  conversation -> text:string -> (unit, Slack_rest_client.error) result
+(** Posts a fixed host notice. Check [authorize] before every attempt,
+    including retries after a rate limit. Return [Delivery_withdrawn] when
+    authorization lapses so the worker can distinguish that from a failed send. *)
+
 type t
 
 val start : sw:Eio.Switch.t -> clock:[> float Eio.Time.clock_ty ] Eio.Resource.t -> t
-(** One fiber on [sw] applies projections in the order they were asked for,
+(** One fiber on [sw] applies what is asked in the order it was asked for,
     so a turn's [Working] lands before its end. *)
+
+val start_with :
+  post:post -> sw:Eio.Switch.t -> clock:[> float Eio.Time.clock_ty ] Eio.Resource.t -> t
+(** {!start} with the call that posts what {!tell} queues. *)
 
 val show : t -> keeper_name:string -> target -> mark -> unit
 (** Queues one mark for a message that no chat operation answers, such as
     one that a channel fork answered. Never waits on Slack. *)
 
-val project : t -> keeper_name:string -> Keeper_chat_operation.t list -> unit
-(** Queues the {!marks_of_batch} of one batch, as its rows stand now. Never
+val project :
+  ?settled:Keeper_chat_operation.Operation_id.t ->
+  t -> keeper_name:string -> Keeper_chat_operation.t list -> unit
+(** Only the Owner's accepted settlement supplies [settled]. Its leader can
+    receive a private failure notice when it cannot receive reactions. A
+    queue snapshot, cancellation or restart never requests one.
+
+    Queues the {!marks_of_batch} of one batch, as its rows stand now. Never
     waits on Slack: the Keeper's Owner calls this while it settles a turn.
     The new mark goes on before the old ones come off; when Slack refuses
     the new mark, the old ones stay. *)
+
+val tell : t -> keeper_name:string -> Keeper_chat_operation.t -> string -> unit
+(** Queues a text of the host for the conversation the operation came from,
+    behind what was asked before it: what the writer of a turn that does not
+    run is told lands before the message's [Failed]. Posted once at most: a
+    text Slack refuses is logged, and one still queued when the server stops
+    is lost. Delivery requires the original owner's link or the original
+    guest grant. Never waits on Slack. *)

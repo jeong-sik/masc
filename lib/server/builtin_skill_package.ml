@@ -477,7 +477,13 @@ type previous_tree = { backup : string; revision : string }
    leaves the new tree with an absent or stale receipt; the next reconcile
    compares that tree with the bundle byte for byte and never guesses. The
    move note goes once the backup entry is verified to hold the tree it names. *)
-let record_publication paths package ~previous =
+type publisher =
+  | Release  (** The receipt says this binary put the tree there. *)
+  | Operator
+      (** No receipt is written, so every later reconciliation takes the tree
+          for the operator's and leaves it alone. *)
+
+let record_publication ~publisher paths package ~previous =
   let target = package_target paths package.name in
   let recorded = protect (fun () ->
     sync_dir paths.skills;
@@ -490,7 +496,9 @@ let record_publication paths package ~previous =
        if tree_revision ~root:paths.root backup <> Some revision then
          raise (Rejected (Invalid_path backup));
        remove_move_note paths package.name);
-    write_receipt paths package.name ~revision:expected) in
+    match publisher with
+    | Release -> write_receipt paths package.name ~revision:expected
+    | Operator -> ()) in
   match recorded with
   | Ok () -> ()
   | Error error ->
@@ -501,7 +509,7 @@ let require_unchanged paths package before =
   let current = observe paths package in
   if current <> before then raise (Rejected (Revision_conflict current))
 
-let publish_missing paths package =
+let publish_missing ~publisher paths package =
   ensure_dir paths.skills;
   let holder, tree = stage_in_holder paths package in
   let published = protect (fun () ->
@@ -509,7 +517,7 @@ let publish_missing paths package =
     Fs_compat.rename_noreplace tree (package_target paths package.name)) in
   remove_quietly holder;
   match published with
-  | Ok () -> record_publication paths package ~previous:None
+  | Ok () -> record_publication ~publisher paths package ~previous:None
   | Error error -> raise (Rejected error)
 
 (* Points between the steps of a replacement or retirement, where a test can
@@ -525,7 +533,7 @@ let no_interruption (_ : interruption) = ()
    backup entry is not touched until the installed tree has left the Skill
    source, so it never holds a release that was not installed. Returns the
    backup entry. *)
-let publish_over ~interrupt paths package ~revision ~ownership =
+let publish_over ~interrupt ~publisher paths package ~revision ~ownership =
   let target = package_target paths package.name in
   let holder, tree = stage_in_holder paths package in
   (match protect (fun () ->
@@ -550,7 +558,7 @@ let publish_over ~interrupt paths package ~revision ~ownership =
   in
   interrupt After_backup_placed;
   remove_quietly holder;
-  record_publication paths package ~previous:(Some { backup; revision });
+  record_publication ~publisher paths package ~previous:(Some { backup; revision });
   backup
 
 (* Change one entry's mode through a descriptor, never through the path. The
@@ -702,12 +710,12 @@ let changes_anything plan =
 
 let apply_bundled ~interrupt paths package = function
   | Judgement.Settled verdict -> verdict
-  | Judgement.Publish -> publish_missing paths package; Install_missing
+  | Judgement.Publish -> publish_missing ~publisher:Release paths package; Install_missing
   | Judgement.Record { revision } -> write_receipt paths package.name ~revision; Adopt_identical
   | Judgement.Record_with_release_permissions { revision; entries } ->
     set_release_permissions paths package ~revision ~entries; Adopt_with_release_permissions
   | Judgement.Exchange { revision } ->
-    Replace_recorded { backup = publish_over ~interrupt paths package ~revision ~ownership:Recorded }
+    Replace_recorded { backup = publish_over ~interrupt ~publisher:Release paths package ~revision ~ownership:Recorded }
 
 let apply_retired ~interrupt paths name = function
   | Judgement.Settled_retired verdict -> verdict
@@ -836,7 +844,19 @@ let replace_reviewed ~on_wait ~base_path ~installed_revision ~bundled_revision:r
           raise (Rejected (Revision_conflict before))
         | true, Recorded, true -> Already_current
         | true, (Untracked | Modified), true | true, (Recorded | Untracked | Modified), false ->
-          Replaced { backup = publish_over ~interrupt:no_interruption paths package ~revision ~ownership }))
+          Replaced { backup = publish_over ~interrupt:no_interruption ~publisher:Release paths package ~revision ~ownership }))
+
+let publish_operators ~on_wait ~base_path ~installed_revision package =
+  protect (fun () ->
+    let paths = locations ~base_path in
+    with_installer_lock ~on_wait paths (fun () ->
+      match observe paths package, installed_revision with
+      | Missing, None -> publish_missing ~publisher:Operator paths package; None
+      | Present { revision; bundled_revision = _; ownership }, Some expected
+        when String.equal revision expected ->
+        Some (publish_over ~interrupt:no_interruption ~publisher:Operator paths package ~revision ~ownership)
+      | (Missing | Present _) as actual, (None | Some _) ->
+        raise (Rejected (Revision_conflict actual))))
 
 module For_testing = struct
   type nonrec interruption = interruption =

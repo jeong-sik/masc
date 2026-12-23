@@ -21,11 +21,10 @@ Extraction "patch_walk_laws.ml"
   after_review
   outcome_port
   outcome_draft
-  reply_accepts
+  connector_answer_outcome
+  review_tools
   receipt_next
   on_restart
   decide_send
   status_after_send
-  all_settled
-  walk_hook
-  admits_walk.
+  all_settled.

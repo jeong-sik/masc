@@ -189,7 +189,7 @@ val of_wire : string -> t option    (* 모르는 값은 None *)
 | `knowledge` | 함께 읽는 지식: Wiki, artifact, Skill | 14 | 15 | `masc_wiki_read`, `keeper_artifact_publish`, `keeper_skill_publish` |
 | `memory` | Keeper 자신의 memory 와 constitution | 8 | 8 | `keeper_memory_write`, `keeper_constitution_read` |
 | `files` | 파일 읽기·쓰기·찾기, 코드 질의, 파일 메모 | 13 | 13 | `Read`, `tool_search_files`, `keeper_code_query` |
-| `execution` | 명령 실행과 백그라운드 job | 7 | 7 | `Execute`, `keeper_job_start`, `keeper_receipt_wait` |
+| `execution` | 명령 실행과 백그라운드 job | 7 | 7 | `Execute`, `keeper_receipt_wait` |
 | `web` | 웹 검색·가져오기와 브라우저 | 16 | 8 | `masc_web_search`, `WebSearch`, `masc_browser_act` |
 | `messaging` | broadcast, 메시지, 운영자에게 묻기, Slack·Discord surface, voice | 13 | 13 | `masc_broadcast`, `masc_ask`, `keeper_surface_post` |
 | `keepers` | Keeper 와 에이전트를 띄우고 멈추고 보고 맡긴다 | 24 | 32 | `masc_keeper_up`, `masc_keeper_delegate`, `masc_agent_card` |

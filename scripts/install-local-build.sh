@@ -101,7 +101,8 @@
 #                   masc_addon_worker.exe, deployment_preflight_helper.exe,
 #                   and masc_exec_ssh_bootstrap.exe; with --machine-workers,
 #                   or a machine worker already in the prefix, also
-#                   masc_dos_addon_worker.exe and masc_msx_addon_worker.exe
+#                   masc_dos_addon_worker.exe and masc_msx_addon_worker.exe.
+#                   masc_result_filter.exe is installed when it is there
 #                   (default <repo>/_build/default/bin)
 #   --base-path     workspace whose runtime.toml the new build must accept, and
 #                   whose browser Add-on is declared
@@ -323,6 +324,17 @@ if [ "$skip_build" = false ]; then
   # parent checkout's dune project, which excludes that directory.
   (cd "$repo" && scripts/dune-local.sh build --root "$repo" "${build_targets[@]}")
   step_done build
+  # The program keeper_artifact_read's filter runs in is Rust. Without a cargo
+  # that can build it the install goes on, and a filter call says the program
+  # is missing. An earlier build's copy is not installed in its place.
+  rm -f "$build_dir/masc_result_filter.exe"
+  if command -v cargo >/dev/null 2>&1 &&
+     (cd "$repo/tools/result-filter" && cargo build --release --locked --target-dir target) &&
+     install -m 755 "$repo/tools/result-filter/target/release/masc-result-filter" "$build_dir/masc_result_filter.exe"; then
+    step_done "result filter build"
+  else
+    echo "install-local-build: masc-result-filter was not built; it needs cargo and the toolchain tools/result-filter/rust-toolchain.toml names" >&2
+  fi
 fi
 
 # Validate the browser Add-on programs before preflight, guest-shim replacement
@@ -937,6 +949,12 @@ fi
 install -m 755 "$build_dir/deployment_preflight_helper.exe" "$prefix/masc-deployment-preflight-helper"
 install -m 755 "$build_dir/masc_exec_ssh_bootstrap.exe" "$prefix/masc-exec-ssh-bootstrap"
 install -m 755 "$build_dir/masc_addon_worker.exe" "$prefix/masc-addon-worker"
+if [ -x "$build_dir/masc_result_filter.exe" ]; then
+  install -m 755 "$build_dir/masc_result_filter.exe" "$prefix/masc-result-filter"
+  echo "installed masc-result-filter into $prefix"
+else
+  echo "install-local-build: WARN $build_dir has no masc_result_filter.exe, so keeper_artifact_read's filter is unavailable or stays at an earlier build" >&2
+fi
 install -m 755 "$repo/scripts/check-runtime-deployment-preflight.sh" "$prefix/masc-check-runtime-deployment-preflight"
 if [ "$browser_addon" = true ]; then
   echo "installed masc, masc-tui, masc-native-addon-launcher, masc-browser-addon-worker, masc-addon-worker, masc-deployment-preflight-helper, masc-check-runtime-deployment-preflight, masc-exec-ssh-bootstrap into $prefix"

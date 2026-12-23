@@ -1668,6 +1668,13 @@ let prune_ephemeral_keeper_unlocked
 
 let opaque_binary_mime = "application/octet-stream"
 
+let is_canonical_mime mime_type =
+  String.equal mime_type opaque_binary_mime
+  || match supported_mime_of_normalized mime_type with
+     | Some mime -> String.equal mime_type (mime_to_string mime)
+     | None -> false
+;;
+
 (* Bytes no signature names are text only when the body is UTF-8 without
    binary control bytes and the declaration is absent, opaque, or one of the
    closed text types. Any other declaration is refused (RFC

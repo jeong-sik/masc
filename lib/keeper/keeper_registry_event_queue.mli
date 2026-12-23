@@ -23,7 +23,6 @@ type accepted_transfer = Keeper_event_queue_persistence.accepted_transfer =
   }
 
 type source_terminal_receipt = Keeper_event_queue_persistence.source_terminal_receipt =
-  | Fusion_terminal of Keeper_event_queue.fusion_completion
   | Hitl_terminal of Keeper_event_queue.hitl_resolution
   | Turn_completed
 
@@ -202,12 +201,10 @@ val enqueue_durable_result :
   -> string
   -> Keeper_event_queue.stimulus
   -> (unit, string) result
-(** Identity-deduplicated enqueue with an explicit durable-commit result.
-    Unlike {!enqueue}, this first commits the pending snapshot and only then
-    updates the live queue. Use it when the stimulus is the sole carrier of an
-    external decision and the caller must not acknowledge delivery on a failed
-    write. An existing identical [post_id] is idempotent; the same [post_id]
-    with a different typed payload is an explicit conflict. *)
+(** Commit an external decision and publish the committed pending order to
+    the live Keeper. An identical [post_id] and decision are idempotent.
+    A different typed payload for the same [post_id] is a conflict.
+    A failed commit must not acknowledge delivery. *)
 
 type enqueue_if_missing_durable_result =
   | Enqueued
@@ -292,7 +289,7 @@ val enqueue_stimulus_durable_result :
   -> Keeper_event_queue.stimulus
   -> enqueue_stimulus_durable_result
 (** Durably enqueue an already-typed deterministic stimulus only when its
-    {!Keeper_event_queue.stimulus_identity_equal} identity is absent from
+    {!Keeper_event_queue.admission_identity_equal} identity is absent from
     pending and the transition outbox. This explicit-result
     path is for structurally addressed signals whose delivery must commit
     before a wake hint. Board-attention judgments use the stricter
@@ -306,6 +303,14 @@ type 'a stimulus_admission_result =
   | Admission_storage_error of string
       (** The owner did not resolve, or the lock or [f] raised. A stimulus [f]
           admitted before a raise stays committed. *)
+
+val enqueue_tool_results :
+  intake_token:Keeper_shutdown_intake_fence.intake_token ->
+  base_path:string -> string -> Keeper_event_queue.tool_result_ready list ->
+  (Keeper_event_queue_state.result_wakes, string) result
+(** Commit and publish one discovered batch in the caller's intake. The
+    caller read the batch in that same intake, so a purge cannot fall between
+    the two. No input can be a scheduled occurrence or a fork result. *)
 
 val with_stimulus_admission :
   base_path:string ->

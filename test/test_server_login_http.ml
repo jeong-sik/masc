@@ -830,9 +830,15 @@ let whoami_provider router browser ?(headers = []) () =
 (* The localhost preview (plan, preview scope P3) as a browser uses it: the
    pages, a GitHub login from the invitation, who-am-I, and the sign-out. *)
 (* A provider a person may connect and one they may not (plan L2a). *)
-let declared_toml_with_model model_declaration =
+let declared_toml =
   {|[runtime]
-default = "claude_code.claude-sonnet-5"
+default = "main"
+
+[runtime.orders.main]
+steps = [{ service = "claude-code", model = "claude-sonnet-5", accounts = ["claude_code"] }]
+
+[runtime.orders.agy-only]
+steps = [{ service = "antigravity", model = "agy-only" }]
 
 [providers.claude_code]
 display-name = "Claude Code"
@@ -851,31 +857,32 @@ display-name = "Local server"
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:1"
 
-|}
-  ^ model_declaration
-  ^ {|
-[claude_code."claude-sonnet-5"]
-
-[models.agy-only]
-api-name = "agy-only"
-max-context = 200000
-tools-support = true
-
-[agy.agy-only]
-|}
-;;
-
-let declared_toml =
-  declared_toml_with_model
-    {|[models."claude-sonnet-5"]
-api-name = "claude-sonnet-5"
+[runtime.services.claude-code.models.claude-sonnet-5]
 max-context = 1000000
-tools-support = true
-streaming = true
+
+[runtime.services.antigravity.models.agy-only]
+max-context = 200000
 |}
 ;;
 
-(* The workspace of [t] declares the providers of [declared_toml]. *)
+(* The order states a window of its own past the cap, so its step is served. *)
+let capped_toml =
+  {|[runtime]
+default = "main"
+max-context = 64000
+
+[runtime.orders.main]
+max-context = 200000
+steps = [{ service = "claude-code", model = "claude-sonnet-5" }]
+
+[providers.claude_code]
+display-name = "Claude Code"
+protocol = "claude-code"
+command = "claude"
+|}
+;;
+
+(* The workspace of [t] declares the providers of [toml]. *)
 let declare_providers ?(toml = declared_toml) t =
   let config = Filename.concat (Common.masc_dir_from_base_path ~base_path:t.base) "config" in
   Fs_compat.mkdir_p config;
@@ -884,71 +891,7 @@ let declare_providers ?(toml = declared_toml) t =
     (fun out -> output_string out toml)
 ;;
 
-(* [claude_code] withholds a binding that asks to suppress parallel tool calls
-   and a model that declares an Anthropic thinking control: an official client
-   carries neither. [claude_uninstalled] names a command this host does not
-   have and still offers its model: the declaration check does not look up the
-   client executable, and a claude-code provider needs only its command. *)
-let subscription_models_pass_execution_declarations () =
-  with_installation (fun t ->
-    declare_providers t ~toml:(declared_toml ^ {|
-[providers.claude_uninstalled]
-display-name = "Uninstalled Claude"
-protocol = "claude-code"
-command = "deliberately-uninstalled-claude"
-
-[models.claude-tool-model]
-api-name = "claude-tool-model"
-max-context = 200000
-tools-support = true
-streaming = true
-
-[models.claude-thinking-policy]
-api-name = "claude-thinking-policy"
-max-context = 200000
-tools-support = true
-streaming = true
-
-[models.claude-thinking-policy.capabilities]
-anthropic-thinking-control = "always_adaptive"
-
-[claude_uninstalled.claude-tool-model]
-
-[claude_code.claude-tool-model]
-disable-parallel-tool-use = true
-
-[claude_code.claude-thinking-policy]
-|});
-    let router = Server_login_http.add_person_routes t.routes ~sw:t.sw ~env:t.env ~base_path:t.base
-      ~observer_cursor:no_observer_position t.router in
-    let admin = fresh_browser () in
-    Alcotest.(check int)
-      "the Admin joins" 200
-      (sign_in t admin ~fields:[ "invite", admin_token ] ~user_id:583231).status;
-    let reply = send admin router ~meth:"GET" ~path:Masc.Server_person_integrations.path in
-    Alcotest.(check int) ("integrations: " ^ reply.body) 200 reply.status;
-    let open Yojson.Safe.Util in
-    let rows = Yojson.Safe.from_string reply.body |> member "integrations" |> to_list in
-    let read id field =
-      List.find (fun row -> member "integration_id" row = `String id) rows
-      |> member field |> to_list
-    in
-    let check_models id expected =
-      Alcotest.(check (list string)) id expected (List.map to_string (read id "models"))
-    in
-    let check_refusals id expected =
-      let rows = read id "withheld" in
-      Alcotest.(check (list (pair string string)))
-        id
-        (List.map (fun model -> model, "runtime_declaration_invalid") expected |> List.sort compare)
-        (List.map (fun row -> (member "model" row |> to_string), (member "reason" row |> to_string)) rows
-         |> List.sort compare)
-    in
-    check_models "claude_code" [ "claude-sonnet-5" ];
-    check_refusals "claude_code" [ "claude-tool-model"; "claude-thinking-policy" ];
-    check_models "claude_uninstalled" [ "claude-tool-model" ];
-    check_refusals "claude_uninstalled" [])
-;;
+let asks_for model = { Authz_runtime_event.model; effort = None; thinking = None }
 
 (* An account [login_id] of the person whose login of [integration] left its
    receipt, as the connect route leaves it, with a Runtime of each of
@@ -983,6 +926,7 @@ let connect t ~user_id ~login_id ~integration models =
           ~user_id
           ~provider_account_id:account
           ~runtime_id:(get_ok (Runtime_id.of_string (login_id ^ "." ^ model)))
+          ~asked:(asks_for model)
           ~self_effects:Effect.(Set.of_list [ Invoke_model; Use_tool ])
           ~draw:(fun () -> "grant-" ^ login_id ^ "-" ^ model)
       with
@@ -1240,6 +1184,7 @@ let the_preview_follows_a_login () =
          ~user_id
          ~provider_account_id:account
          ~runtime_id
+         ~asked:(asks_for "claude-sonnet-5-5")
          ~self_effects:Effect.(Set.of_list [ Invoke_model; Use_tool ])
          ~draw:(fun () -> "grant-1")
      with
@@ -1277,10 +1222,13 @@ let the_preview_follows_a_login () =
     assert_refused [ "X-MASC-Expected-User-Id", "another-user" ];
     assert_refused [ expected_user; expected_user ];
     let account id fact = Printf.sprintf {|{"provider_account_id":"%s","kind":"login",%s}|} id fact in
-    let runtime account model fact =
-      Printf.sprintf {|{"runtime_id":"%s.%s","provider_account_id":"%s",%s}|} account model account fact
+    let runtime account model unread =
+      Printf.sprintf
+        {|{"runtime_id":"%s.%s","provider_account_id":"%s","model":"%s","effort":null,"thinking":null,"unread":%s}|}
+        account model account model unread
     in
-    let unread code = Printf.sprintf {|"model":null,"unread":"%s"|} code in
+    let callable = "null" in
+    let unread code = Printf.sprintf "%S" code in
     let answer ~account_1_model ~codex_model ~spoiled_model connected_models =
       Printf.sprintf
         {|{"provider_accounts":[%s],"runtimes":[%s]}|}
@@ -1296,7 +1244,7 @@ let the_preview_follows_a_login () =
            (runtime "account-1" "claude-sonnet-5-5" account_1_model
             :: runtime codex "gpt-5.5" codex_model
             :: runtime spoiled "claude-sonnet-5" spoiled_model
-            :: List.map (fun (model, fact) -> runtime connected model fact) connected_models))
+            :: List.map (fun (model, unread) -> runtime connected model unread) connected_models))
     in
     (* This workspace has no runtime.toml yet. *)
     Alcotest.(check (pair int string))
@@ -1371,7 +1319,7 @@ let the_preview_follows_a_login () =
             (String.concat "" (List.init 12289 (fun _ -> {|\u0061|})))));
     check_reply
       "a Runtime no one made"
-      (404, {|{"error":"No Runtime of yours has this id."}|})
+      (404, {|{"error":"No model of yours has this id."}|})
       (keeper_post assign {|{"keeper_id":"keeper-1","runtime_id":"account-2.claude-sonnet-5-5"}|});
     check_reply
       "its owner's Runtime"
@@ -1424,12 +1372,16 @@ let the_preview_follows_a_login () =
        Claude Code one, and not the Antigravity one, which the connect route
        refuses a person by the same rule. *)
     declare_providers t;
-    check_reply
-      "the integrations of the workspace"
-      ( 200
-      , {|{"integrations":[{"integration_id":"claude_code","display_name":"Claude Code","connect":["login","key"],"models":["claude-sonnet-5"],"withheld":[],"calls":"allowed"}]}|}
-      )
-      (integrations ());
+    (let status, body = integrations () in
+     let open Yojson.Safe.Util in
+     Alcotest.(check int) ("the integrations of the workspace: " ^ body) 200 status;
+     Alcotest.(check (list string))
+       "the provider the person may connect"
+       [ "claude_code" ]
+       (Yojson.Safe.from_string body
+        |> member "integrations"
+        |> to_list
+        |> List.map (fun row -> to_string (member "integration_id" row))));
     let refused sentence = 400, Yojson.Safe.to_string (`Assoc [ "error", `String sentence ]) in
     check_reply
       "a connect of what a person may not connect"
@@ -1441,9 +1393,7 @@ let the_preview_follows_a_login () =
        account of it could not be used, so its login does not start. *)
     check_reply
       "a connect of a client the workspace does not declare"
-      (refused
-         "In multi-account mode a login is of a provider this workspace declares, and it declares none of \
-          this id.")
+      (refused "This workspace has no service of this id to sign in to.")
       (keeper_post Masc.Auth_preview.connect_path {|{"integration_id":"codex"}|});
     check_reply
       "a connect of a declared server over HTTP"
@@ -1453,34 +1403,35 @@ let the_preview_follows_a_login () =
       "a connect of a malformed integration id fails before starting login"
       (refused "In multi-account mode a login requires a valid integration id.")
       (keeper_post Masc.Auth_preview.connect_path {|{"integration_id":"Bad/Id"}|});
-    (* With the runtime.toml, a Runtime has the model of the binding of its
-       own account's provider that makes its id. The workspace does not
-       declare Codex. Claude Code has no binding of claude-opus-9, and only
-       Antigravity binds agy-only. *)
+    (* With the runtime.toml, a Runtime has the model its record says, whether
+       or not the workspace asks for that model itself. The workspace does not
+       declare Codex, and nobody says how much agy-only and claude-opus-9 take
+       on Claude Code. *)
     check_reply
       "the models of the Runtimes"
       ( 200
       , answer
-          ~account_1_model:(unread "runtime_not_bound")
+          ~account_1_model:callable
           ~codex_model:(unread "template_not_declared")
-          ~spoiled_model:{|"model":"claude-sonnet-5"|}
-          [ "agy-only", unread "runtime_not_bound"
-          ; "claude-opus-9", unread "runtime_not_bound"
-          ; "claude-sonnet-5", {|"model":"claude-sonnet-5"|}
+          ~spoiled_model:callable
+          [ "agy-only", unread "not_materialized"
+          ; "claude-opus-9", unread "not_materialized"
+          ; "claude-sonnet-5", callable
           ] )
       (accounts ());
-    declare_providers ~toml:(declared_toml_with_model "") t;
+    (* The operator caps every window under the least Claude Code takes. No turn
+       runs on these Runtimes any more, and the list says so. *)
+    declare_providers t ~toml:capped_toml;
     check_reply
-      "an account binding whose model declaration was removed is unavailable"
+      "the Runtimes under a cap their client does not take"
       ( 200
       , answer
-          ~account_1_model:(unread "runtime_not_bound")
+          ~account_1_model:(unread "not_materialized")
           ~codex_model:(unread "template_not_declared")
           ~spoiled_model:(unread "not_materialized")
-          [ "agy-only", unread "runtime_not_bound"
-          ; "claude-opus-9", unread "runtime_not_bound"
-          ; "claude-sonnet-5", unread "not_materialized"
-          ] )
+          (List.map
+             (fun model -> model, unread "not_materialized")
+             [ "agy-only"; "claude-opus-9"; "claude-sonnet-5" ]) )
       (accounts ());
     let out = send admin router ~meth:"POST" ~path:"/auth/logout" ~headers:(changing ~csrf ()) in
     Alcotest.(check int) ("signed out: " ^ out.body) 204 out.status;
@@ -1902,6 +1853,7 @@ let a_person_keeps_keepers_over_mcp () =
          ~user_id
          ~provider_account_id:account
          ~runtime_id:(get_ok (Runtime_id.of_string "account-1.claude-sonnet-5-5"))
+         ~asked:(asks_for "claude-sonnet-5-5")
          ~self_effects:Effect.(Set.of_list [ Invoke_model; Use_tool ])
          ~draw:(fun () -> "grant-1")
      with
@@ -1934,7 +1886,7 @@ let a_person_keeps_keepers_over_mcp () =
       "the Runtimes of the person"
       ( "false"
       , Printf.sprintf
-          {|{"provider_accounts":[{"provider_account_id":"account-1","kind":"login","integration_id":"claude_code"},{"provider_account_id":"%s","kind":"login","integration_id":"claude_code"}],"runtimes":[{"runtime_id":"account-1.claude-sonnet-5-5","provider_account_id":"account-1","model":null,"unread":"runtime_not_bound"},{"runtime_id":"%s.claude-sonnet-5","provider_account_id":"%s","model":"claude-sonnet-5"}]}|}
+          {|{"provider_accounts":[{"provider_account_id":"account-1","kind":"login","integration_id":"claude_code"},{"provider_account_id":"%s","kind":"login","integration_id":"claude_code"}],"runtimes":[{"runtime_id":"account-1.claude-sonnet-5-5","provider_account_id":"account-1","model":"claude-sonnet-5-5","effort":null,"thinking":null,"unread":null},{"runtime_id":"%s.claude-sonnet-5","provider_account_id":"%s","model":"claude-sonnet-5","effort":null,"thinking":null,"unread":null}]}|}
           connected
           connected
           connected )
@@ -2058,7 +2010,7 @@ let a_person_keeps_keepers_over_mcp () =
       (result owner "masc_my_keeper_create" ~arguments:(chosen "autonomous"));
     check
       "a Runtime no one made"
-      ("true", error_json "No Runtime of yours has this id.")
+      ("true", error_json "No model of yours has this id.")
       (result
          owner
          "masc_my_keeper_assign"
@@ -2139,7 +2091,7 @@ let a_person_keeps_keepers_over_mcp () =
       (result theirs "masc_my_keepers");
     check
       "a Runtime of the first person is not theirs to give it"
-      ("true", error_json "No Runtime of yours has this id.")
+      ("true", error_json "No model of yours has this id.")
       (result theirs "masc_my_keeper_assign" ~arguments:give_the_first_runtime);
     check "the first person's Keeper is as it was" ("false", listed) (result owner "masc_my_keepers");
     (* Plan S1b-1c: one turn of a Keeper. The tool stops where the route
@@ -2156,7 +2108,7 @@ let a_person_keeps_keepers_over_mcp () =
     check
       "a turn of their Keeper of that name does not run on the first person's Runtime"
       ( "true"
-      , route_error ~code:"keeper_has_no_runtime" "The Keeper has no Runtime. Give it one of yours first."
+      , route_error ~code:"keeper_has_no_runtime" "The Keeper has no model. Give it one of yours first."
       )
       (result theirs "masc_my_keeper_turn" ~arguments:(turn "keeper-1" "hello"));
     check
@@ -2180,7 +2132,7 @@ let a_person_keeps_keepers_over_mcp () =
     check
       "a conversation of their Keeper of that name does not start on the first person's account"
       ( "true"
-      , route_error ~code:"keeper_has_no_runtime" "The Keeper has no Runtime. Give it one of yours first."
+      , route_error ~code:"keeper_has_no_runtime" "The Keeper has no model. Give it one of yours first."
       )
       (result theirs "masc_my_keeper_conversation_new" ~arguments:(keeper "keeper-1"));
     Alcotest.(check string)
@@ -2497,7 +2449,17 @@ let a_person_keeps_patches_over_mcp () =
       "create_only is a boolean"
       "true"
       (fst (save writer ~create_only:(`String "true")));
-    check "the person deletes it" ("false", {|{"patch_id":"mine"}|}) (result writer "masc_my_patch_delete" ~arguments:mine);
+    let delete revision =
+      result writer "masc_my_patch_delete"
+        ~arguments:(`Assoc [ "patch_id", `String "mine"; "expected_revision", revision ])
+    in
+    let revision = Yojson.Safe.Util.member "revision" (saved_patch (save writer)) in
+    Alcotest.(check string) "a different revision is refused" "true"
+      (fst (delete (`String (String.make 64 '0'))));
+    Alcotest.(check string) "the saved file survives the conflict"
+      (owned ~mine:true ~editable:true) (as_read writer);
+    check "the person deletes the version they read"
+      ("false", {|{"patch_id":"mine"}|}) (delete revision);
     Alcotest.(check string) "and it is gone" "none" (as_read writer);
     check
       "a deletion of a patch that is not stored"
@@ -2753,17 +2715,21 @@ let a_person_reads_the_jacks_over_mcp () =
            (made_of_ports address))
       addresses;
     Alcotest.(check (list string))
-      "a Keeper's jacks, with what only an operator's patch may name"
-      [ {|{"jack":"keeper:alpha.out.turn_closed","produced":true,"operator_only":false}|}
-      ; {|{"jack":"keeper:alpha.out.guest_message","produced":true,"operator_only":true}|}
-      ; {|{"jack":"keeper:alpha.in.inbox","operator_only":false}|}
-      ; {|{"jack":"keeper:alpha.in.guest_reply","operator_only":true}|}
+      "a Keeper's jacks, with whose patch may name each"
+      [ {|{"jack":"keeper:alpha.out.turn_closed","produced":true,"operator_only":false,"own_keeper_only":false}|}
+      ; {|{"jack":"keeper:alpha.out.connector_message","produced":true,"operator_only":false,"own_keeper_only":true}|}
+      ; {|{"jack":"keeper:alpha.out.connector_answer","produced":true,"operator_only":false,"own_keeper_only":true}|}
+      ; {|{"jack":"keeper:alpha.in.inbox","operator_only":false,"own_keeper_only":false}|}
+      ; {|{"jack":"keeper:alpha.in.connector_turn","operator_only":false,"own_keeper_only":true}|}
+      ; {|{"jack":"keeper:alpha.in.connector_reply","operator_only":false,"own_keeper_only":true}|}
       ]
       (let alpha = jacks ~module_:"keeper:alpha" () in
        [ row "out_jacks" "keeper:alpha.out.turn_closed" alpha
-       ; row "out_jacks" "keeper:alpha.out.guest_message" alpha
+       ; row "out_jacks" "keeper:alpha.out.connector_message" alpha
+       ; row "out_jacks" "keeper:alpha.out.connector_answer" alpha
        ; row "in_jacks" "keeper:alpha.in.inbox" alpha
-       ; row "in_jacks" "keeper:alpha.in.guest_reply" alpha
+       ; row "in_jacks" "keeper:alpha.in.connector_turn" alpha
+       ; row "in_jacks" "keeper:alpha.in.connector_reply" alpha
        ]);
     let group = jacks ~module_:"group:review" () in
     Alcotest.(check (list string))
@@ -2921,8 +2887,8 @@ let the_jack_list_names_goals_sub_boards_and_schedules () =
         (List.map with_ports_of [ "goal:goal-open"; "board:releases"; digest ]);
       Alcotest.(check (list string))
         "a schedule's ports"
-        [ {|{"port":"out.tick","produced":true,"operator_only":false}|}
-        ; {|{"port":"out.all","produced":true,"operator_only":false}|}
+        [ {|{"port":"out.tick","produced":true,"operator_only":false,"own_keeper_only":false}|}
+        ; {|{"port":"out.all","produced":true,"operator_only":false,"own_keeper_only":false}|}
         ]
         (List.map Yojson.Safe.to_string (U.to_list (U.member "out_ports" (group_of every digest))));
       Alcotest.(check (pair (list string) (list string)))
@@ -3196,7 +3162,10 @@ let an_http_provider_key_over_the_routes () =
         output_string
           out
           {|[runtime]
-default = "claude_code.claude-sonnet-5"
+default = "main"
+
+[runtime.orders.main]
+steps = [{ service = "claude-code", model = "claude-sonnet-5" }]
 
 [providers.claude_code]
 display-name = "Claude Code"
@@ -3234,40 +3203,13 @@ display-name = "Vertex Gemini"
 protocol = "vertex-gemini"
 endpoint = "https://us-central1-aiplatform.googleapis.com/v1"
 
-[models."claude-sonnet-5"]
-api-name = "claude-sonnet-5"
-max-context = 1000000
-tools-support = true
-streaming = true
-
-[models.or-sonnet]
-api-name = "anthropic/claude-sonnet-5"
-max-context = 200000
-tools-support = false
-streaming = true
-
-[models.custom-tool-model]
-api-name = "custom-tool-model"
+[runtime.services.custom_http.models.custom-tool-model]
 max-context = 128000
 tools-support = true
-streaming = true
 
-[models.custom-tool-model.capabilities]
-supports-tool-choice = true
-
-[models.custom-notools]
-api-name = "custom-notools"
+[runtime.services.custom_http.models.custom-notools]
 max-context = 128000
 tools-support = false
-streaming = true
-
-[claude_code."claude-sonnet-5"]
-
-[openrouter.or-sonnet]
-
-[custom_http.custom-tool-model]
-
-[custom_http.custom-notools]
 |});
     let router = Server_login_http.add_person_routes t.routes ~sw:t.sw ~env:t.env ~base_path:t.base
       ~observer_cursor:no_observer_position t.router in
@@ -3303,9 +3245,15 @@ streaming = true
          true
          (List.assoc_opt "connect" fields = Some (`List [ `String "key" ]));
        Alcotest.(check bool)
-         "openrouter resolves catalog model tools-support=true despite TOML false"
+         "openrouter offers a model of the catalog the file does not name"
          true
-         (List.assoc_opt "models" fields = Some (`List [ `String "or-sonnet" ]));
+         (match List.assoc_opt "models" fields with
+          | Some (`List models) ->
+            List.exists
+              (fun model ->
+                Yojson.Safe.Util.member "model" model = `String "anthropic/claude-sonnet-5")
+              models
+          | Some _ | None -> false);
        Alcotest.(check bool)
          "openrouter calls allowed"
          true
@@ -3318,14 +3266,17 @@ streaming = true
          true
          (List.assoc_opt "connect" fields = Some (`List [ `String "key" ]));
        Alcotest.(check bool)
-         "custom_http offers tool-capable model"
+         "custom_http offers only the model that calls tools"
          true
-         (List.assoc_opt "models" fields = Some (`List [ `String "custom-tool-model" ]));
-       Alcotest.(check bool)
-         "custom_http withholds toolless model"
-         true
-         (List.assoc_opt "withheld" fields
-          = Some (`List [ `Assoc [ "model", `String "custom-notools"; "reason", `String "tools_not_declared" ] ]))
+         (List.assoc_opt "models" fields
+          = Some
+              (`List
+                 [ `Assoc
+                     [ "model", `String "custom-tool-model"
+                     ; "efforts", `List []
+                     ; "thinking_switch", `Bool false
+                     ]
+                 ]))
      | _ -> Alcotest.failf "missing custom_http in %S" integrations.body);
     let connect_http =
       send
@@ -4505,12 +4456,6 @@ let dashboard_bridge_rbac_and_sse_matrix () =
             ~worker_sees:true payload)
         [ ( "keeper_row_changed reaches the Keeper's readers"
           , `Assoc [ "type", `String "keeper_row_changed"; "name", `String "member-owned-keeper" ] )
-        ; ( "fusion_run_status reaches the Keeper's readers"
-          , `Assoc
-              [ "type", `String "fusion_run_status"
-              ; "keeper", `String "member-owned-keeper"
-              ; "summary", `String "private fusion answer"
-              ] )
         ; ( "a Keeper-scoped dataset change reaches the Keeper's readers"
           , `Assoc
               [ "type", `String "workspace_dataset_changed"
@@ -7776,16 +7721,6 @@ let hub_keeper_events_reach_only_their_readers () =
                ; exact_attempt = Keeper_approval_queue_rules_types.Exact_unbound
                ; summary_attempt_disposition = Keeper_approval_queue_rules_types.Summary_attempt_ready
                });
-          let registry = Fusion_run_registry.create () in
-          Fusion_run_registry.register_running
-            registry
-            ~run_id:"hub-topic-fusion"
-            ~keeper:owned_name
-            ~preset:"default"
-            ~roster:Fusion_types.preset_roster
-            ~topology:Fusion_types.Simple
-            ~started_at:1.0;
-          Masc.Fusion_sink.broadcast_run_status ~registry ~run_id:"hub-topic-fusion";
           Masc.Workspace_dataset_event.announce
             (Masc.Workspace_dataset_event.Keeper_metrics { keeper = owned_name });
           Masc.Keeper_registry_broadcast.composite_changed ~base_path:t.base ~name:owned_name ~ts_unix:1.0;
@@ -7798,7 +7733,6 @@ let hub_keeper_events_reach_only_their_readers () =
           let owned_events =
             [ "the owner's Keeper chat row", [ "keeper_chat_appended"; owned_name ]
             ; "the owner's Keeper approval", [ "approval:pending"; owned_name ]
-            ; "the owner's Keeper fusion status", [ "fusion_run_status"; owned_name ]
             ; "the owner's Keeper metrics dataset", [ "workspace_dataset_changed"; owned_name ]
             ; "the owner's Keeper composite", [ "keeper_composite_changed"; owned_name ]
             ]
@@ -7902,10 +7836,6 @@ let () =
     [ ( "login"
       , [ Alcotest.test_case "a browser signs in, acts and signs out" `Quick a_browser_signs_in_acts_and_signs_out
         ; Alcotest.test_case "the preview follows a login" `Quick the_preview_follows_a_login
-        ; Alcotest.test_case
-            "subscription models pass the execution declaration checks"
-            `Quick
-            subscription_models_pass_execution_declarations
         ; Alcotest.test_case
             "preview return_to validation and loopback HTTP diagnostic"
             `Quick

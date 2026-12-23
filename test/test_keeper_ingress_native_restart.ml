@@ -20,13 +20,21 @@ let exit_code = function Settled_result -> 86 | Returned_turn -> 87
 let keeper_name = "ingress-native-proof"
 let session_id = "ingress-native-session"
 let model_id = "ingress-native-model"
-let runtime_id = "fixture.native"
+let runtime_id = "fixture." ^ model_id
 let tool_name = "keeper_constitution_write"
 let target_id = "ingress-article-call"
 let goal = "Write the fixture norm into the constitution, then confirm it."
 let article_text = "The original request owns this norm."
 let speaker = Keeper_input_speaker.Person Keeper_input_speaker.Owner
 let require label = function Ok value -> value | Error _ -> fail (label ^ " failed")
+(* What the Keeper had saved when the message came: more than its turn reads.
+   The turns closed after messages 100, 240 and 260, and the turn holds its
+   history from message 240 on. *)
+let saved_history = Closed_turns_fixture.exchanges ~session_id 130
+let saved_turn_ends = [100; 240; 260]
+let turn_reads_from = 240
+let texts messages = List.map (fun (message : Agent_core.Types.message) ->
+  Agent_core.Types.text_of_content message.content) messages
 let operation_id = Keeper_chat_operation.Operation_id.of_string "ingress-native-operation"
   |> require "operation ID"
 let source =
@@ -310,20 +318,19 @@ let run_phase ?(empty_terminal = false) ~child ~cut root =
           `OK, final_response))) in
   let runtime_path = Filename.concat root "runtime.toml" in
   write runtime_path (Printf.sprintf {|[runtime]
-default = "fixture.native"
+default = "main"
 [runtime.assignments]
-ingress-native-proof = "fixture.native"
+ingress-native-proof = "main"
 [providers.fixture]
 protocol = "openai-compatible-http"
 endpoint = %S
-[models.native]
-api-name = %S
+[runtime.orders.main]
+steps = [{ service = "fixture", model = %S }]
+[runtime.services.fixture.models.%S]
 max-context = 400000
 tools-support = true
 streaming = false
-[fixture.native]
-is-default = true
-|} server.base_url model_id);
+|} server.base_url model_id model_id);
   Runtime.init_default ~config_path:runtime_path |> require "runtime";
   let config = Workspace.default_config root in
   if fresh then (
@@ -346,7 +353,19 @@ is-default = true
     let meta = Masc_test_deps.meta_of_json_fixture (`Assoc ["name", `String keeper_name;
       "trace_id", `String session_id; "activation_mode", `String "manual"])
       |> require "meta" in
-    Keeper_meta_store.replace_snapshot config meta |> require "persist meta");
+    Keeper_meta_store.replace_snapshot config meta |> require "persist meta";
+    Closed_turns_fixture.save ~keeper_name ~session_dir:(Keeper_fs.keeper_session_dir config session_id)
+      ~session_id saved_history saved_turn_ends;
+    ignore (Masc_test_deps.write_closed_turn_log ~keepers_dir:(Workspace.keepers_runtime_dir config)
+        ~keeper_name ~trace_id:session_id saved_turn_ends : Masc_test_deps.turn_log_closing list);
+    match Keeper_turn_start.read ~config ~meta ~base_dir:(Keeper_types_support.session_base_dir_ config)
+            ~runtime_id ~model_choice:None with
+    | Ok {Keeper_turn_start.saved = Loaded (Keeper_turn_history.Tail _ as history); _} ->
+      check int "the turn reads the end of its history" turn_reads_from
+        (Keeper_turn_history.first_message history)
+    | Ok {Keeper_turn_start.saved = (Loaded (Keeper_turn_history.Full _) | Absent | Superseded); _} ->
+      fail "the turn does not read the end of its history"
+    | Error error -> fail (Checkpoint.checkpoint_load_error_to_string error));
   let meta = Keeper_meta_store.read_meta config keeper_name |> require "load meta" |> Option.get in
   ignore (Keeper_registry.For_testing.register ~base_path:root keeper_name meta);
   Eio.Switch.on_release sw (fun () -> Keeper_registry.For_testing.unregister ~base_path:root keeper_name);
@@ -370,7 +389,7 @@ is-default = true
     let binding : Native.binding = {base_path=root;keeper_name;operation_id;
       execution_digest=operation.execution_digest;session_dir;session_id} in
     if not fresh then resumed_proof := Some (check_resume_authority ~env ~root binding);
-    let gate = Keeper_tool_approval_gate.create
+    let gate = Keeper_tool_approval_gate.create ~origin:Keeper_tool_approval_gate.Non_slack
         ~registry:(Keeper_tool_approval_registry.create ())
         ~late_approvals:(Keeper_late_approval.create ()) ~publish:(fun _ -> ())
         ~redact_text:Fun.id ~clock:env#clock ~base_path:root ~keeper_name
@@ -393,8 +412,14 @@ is-default = true
     let message = Keeper_invocation_contract.direct_message ~media_store:(Agent_core.History.Memory_store.create ()) ~keeper_name ~prompt:goal ~direct_reply:false
         ~turn_instructions:"Preserve this original task." ~channel:"fixture" ~user_blocks:[] ~attachments:[] ()
       |> require "direct message" in
+    (* The resumed conversation is older than its writer record. *)
+    let writer_record =
+      Keeper_session_record.place ~base_path:config.base_path ~keeper_name
+    in
+    if not fresh then Sys.remove (Keeper_session_record.path writer_record);
     let dispatched = Keeper_turn_dispatch_authority.run (fun admission_token ->
       Keeper_turn.handle_keeper_msg_admitted ~operation_id ~admission_token ~input_speaker:speaker
+        ~chat_writer:Slack_turn_admission_laws.Not_slack
         ~input_writers:[]
         ~input_marker:
           (match Keeper_input_marker.load_or_create ~dir:(Workspace.masc_dir config) with
@@ -405,6 +430,10 @@ is-default = true
      | Keeper_turn.Turn_failed {failure; _} -> fail (Keeper_request_failure.summary failure)
      | Keeper_turn.Turn_settled { result; _ } ->
        if not (Tool_result.is_success result) then fail (Tool_result.message result));
+    check bool "a turn without a writer record starts one midway" true
+      (match Keeper_session_record.read_lines writer_record with
+       | Ok ((_, Ok Keeper_session_record.Started_midway) :: _) -> true
+       | Ok _ | Error _ -> false);
     (match Keeper_transition_audit.recent_completed_turns ~keeper_name ~limit:1 with
      | [ turn ] ->
        check bool "accepted direct turn is substantive in the audit" true
@@ -425,6 +454,8 @@ is-default = true
         call
       | No_native_call | Active _ | Terminal_unacknowledged _ -> fail "real ingress omitted its retirable native terminal receipt" in
     let checkpoint = retained ~session_dir terminal_call.checkpoint in
+    check (list string) "the call's checkpoint holds the messages the turn did not read"
+      (texts saved_history) (texts (List.take (List.length saved_history) checkpoint.messages));
     check_original_input checkpoint;
     check int "final checkpoint includes target result once" 1 (List.length (target_results checkpoint));
     (match !resumed_proof with

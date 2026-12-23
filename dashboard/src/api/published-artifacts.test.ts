@@ -351,7 +351,7 @@ describe('published artifact native wire contract', () => {
     expect(fetchMock.mock.calls.length).toBe(callsBeforeInvalidRev)
   })
 
-  it('keeps Relay GET query URLs well under GRAPHQL_GET_URL_LIMIT without bare id fields', () => {
+  it('keeps Relay GET query URLs well under GRAPHQL_GET_URL_LIMIT', () => {
     const listText = (publishedArtifactsListQuery as { params: { text: string; name: string } }).params.text
     const detailText = (publishedArtifactDetailQuery as { params: { text: string; name: string } }).params.text
     expect(buildGraphqlGetPath(listText, {}, 'PublishedArtifactsListQuery').length).toBeLessThanOrEqual(GRAPHQL_GET_URL_LIMIT)
@@ -361,8 +361,6 @@ describe('published artifact native wire contract', () => {
       expectedBasePath: '/workspace',
       expectedMascRoot: '/workspace/.masc',
     }, 'PublishedArtifactDetailQuery').length).toBeLessThanOrEqual(GRAPHQL_GET_URL_LIMIT)
-    expect(listText).not.toMatch(/\bid\b/)
-    expect(detailText).not.toMatch(/\bid\b/)
   })
 
   it('keeps cancellation while refusing an unauthenticated static fallback', async () => {

@@ -25,15 +25,15 @@ let add_routes router =
   router
   |> Server_route.get (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/setup/inventory" (fun state _agent_name req reqd ->
            let base_path=(Mcp_server.workspace_config state).base_path in
-           match Runtime_setup_batch.observe_inventory ~base_path with
-           | Ok (revision,observation) ->
+           match Runtime.load_config_observation
+                   ~runtime_config_path:(Server_runtime_setup_actions.config_path ~base_path) () with
+           | Ok observation ->
              (match Runtime_toml.parse_string observation.source_text with
               | Error _ -> Http.Response.json_value ~status:`Bad_request ~request:req
                   (`Assoc ["error", `String "Runtime configuration needs correction."]) reqd
               | Ok config -> Http.Response.json_value ~request:req
                   (match Runtime_wizard_inventory.to_json config with
-                   | `Assoc fields -> `Assoc (("setup_revision",`String (Runtime_setup_batch.revision_to_string revision))
-                       ::("source_revision",`String (Runtime.config_source_revision_to_string observation.source_revision))
+                   | `Assoc fields -> `Assoc (("source_revision",`String (Runtime.config_source_revision_to_string observation.source_revision))
                        ::("account_emails",Runtime_account_email.inventory_json config)::fields)
                    | value -> value) reqd)
            | Error _ -> Http.Response.json_value ~status:`Service_unavailable ~request:req

@@ -287,8 +287,7 @@ let test_unmodeled_empty_completion_is_visible_terminal () =
 let test_official_client_session_refusal_route_and_walk () =
   let module Refusal = Keeper_official_client_session_refusal in
   let expected = function
-    | Refusal.Task_reference_unsupported | Refusal.Continuation_on_other_runtime
-    | Refusal.Guest_sessions_in_server_home ->
+    | Refusal.Task_reference_unsupported | Refusal.Continuation_on_other_runtime ->
       KFR.Rotate_now { rotate = KFR.Admission }, true
     | Refusal.Gate_continuation_unresumable
     | Refusal.Gate_context_frontier_missing
@@ -334,7 +333,9 @@ let test_native_admission_route_and_walk () =
   List.iter (fun refusal ->
     let label = Account.to_wire refusal in
     let error = Account.core_error refusal in
-    let candidate = Account.equal refusal Account.Client_needs_native_tools in
+    let candidate =
+      List.exists (Account.equal refusal)
+        [ Account.Client_needs_native_tools; Account.Account_home_unusable ] in
     let expected =
       if candidate then KFR.Rotate_now { rotate = KFR.Admission }
       else KFR.Exhausted_visible_alive { terminal = KFR.Config_mismatch }
@@ -1101,28 +1102,36 @@ let test_model_absent_classifier () =
        (Agent_core.Error.Api (Llm_provider.Retry.PaymentRequired
            { status = 402; retry_after = None; message = "402" })))
 
-(* P0-4: Official_client_recovery_required rotates to backup candidates when
-   the lane has them, and exhausts visible-alive only on the last candidate. *)
-let test_official_client_recovery_required_failover_vs_last_candidate () =
-  let err =
-    internal_err
-      (Keeper_internal_error.Official_client_recovery_required
-         { runtime_id = "codex.default"
-         ; recovery_id = "rec-1"
-         ; reason = Keeper_internal_error.Effect_fenced
-         })
+(* No request goes out without a key, whether this host lacks the one the
+   account declares or the account declares none, and the next candidate has an
+   account of its own. *)
+let test_missing_key_failover_vs_last_candidate () =
+  let missing =
+    Agent_core.Error.Config (Agent_core.Error.MissingEnvVar { var_name = "PROVIDER_KEY" })
+  in
+  let undeclared =
+    Agent_core.Error.Config
+      (Agent_core.Error.CredentialUnavailable
+         { provider_id = "keyed"; carrier = Agent_core.Error.UndeclaredCredential })
   in
   List.iter
-    (fun (label, boundary) ->
+    (fun (label, boundary, error) ->
+       let routes ~has_backup_candidates =
+         KFR.route_of_error ~has_backup_candidates ~boundary error
+       in
        Alcotest.check route
          (label ^ ": with backup candidates -> Rotate_now Admission")
          (KFR.Rotate_now { rotate = KFR.Admission })
-         (KFR.route_of_error ~has_backup_candidates:true ~boundary err);
+         (routes ~has_backup_candidates:true);
        Alcotest.check route
-         (label ^ ": last candidate -> Exhausted_visible_alive Session_claim_refused")
-         (KFR.Exhausted_visible_alive { terminal = KFR.Session_claim_refused })
-         (KFR.route_of_error ~has_backup_candidates:false ~boundary err))
-    [ "agent_core", KFR.Agent_core_execution; "masc", KFR.Masc_execution ]
+         (label ^ ": last candidate -> Exhausted_visible_alive Config_mismatch")
+         (KFR.Exhausted_visible_alive { terminal = KFR.Config_mismatch })
+         (routes ~has_backup_candidates:false))
+    [ "agent_core, a key that is not here", KFR.Agent_core_execution, missing
+    ; "agent_core, no key declared", KFR.Agent_core_execution, undeclared
+    ; "masc, a key that is not here", KFR.Masc_execution, missing
+    ; "masc, no key declared", KFR.Masc_execution, undeclared
+    ]
 ;;
 
 (* P1-5: Retry-After hints above max_retry_after_s (including misparsed Unix
@@ -1202,9 +1211,9 @@ let () =
         ] )
     ; ( "immortal_circulation_f1"
       , [ Alcotest.test_case
-            "P0-4 official_client_recovery_required rotates only with backup candidates"
+            "a missing key rotates only with backup candidates"
             `Quick
-            test_official_client_recovery_required_failover_vs_last_candidate
+            test_missing_key_failover_vs_last_candidate
         ; Alcotest.test_case
             "P1-5 retry_after_hint clamps to max_retry_after_s"
             `Quick

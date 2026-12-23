@@ -20,12 +20,11 @@ let dashboard_runtime_probe_force_min_refresh_sec = 10.0
    declared healthcheck or a protocol-specific metadata endpoint. It never
    sends a completion request, so there
    is no warm-KV inference to wait for. A dead/dropping runtime therefore fails
-   fast (RST) and a slow one is bounded here. 15s matched the completion-probe
-   timeout and let one unreachable runtime stall the whole dashboard for the
+   fast (RST) and a slow one is bounded here. A 15s
+   timeout let one unreachable runtime stall the whole dashboard for the
    full window ("runtime-probe 한 번 잡히면 모든 게 다 느려짐"); 5s is a ~10x margin
    over observed metadata latency (<500ms) while cutting the worst-case stall
-   by 3x. The completion-probe ([tool_local_runtime_probe]) keeps its own
-   longer timeout because it does run inference.
+   by 3x.
 
    Caveat: this 5s is a total-request cap that also bounds remote provider
    [/models] endpoints (Messages/Chat APIs reached over the public internet),
@@ -1661,11 +1660,7 @@ let runtime_inventory_json () =
     [ "updated_at", `String (Masc_domain.now_iso ())
     ; "source", `String runtime_inventory_source
     ; "config_path", Json_util.string_opt_to_json (Runtime.config_path ())
-    ; ( "startup_degradation"
-      , Runtime.startup_degradation_to_yojson
-         ~exact_slots:(Runtime.exact_slot_degradation ())
-         ~exact_registry_stale:(Runtime.exact_output_registry_stale ())
-         (Runtime.startup_degradation ()) )
+    ; "startup_degradation", Runtime.startup_report_to_yojson ()
     ; ( "summary"
       , `Assoc
           [ "providers", `Int (runtime_unique_count provider_ids)

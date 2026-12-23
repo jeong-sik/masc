@@ -1,61 +1,37 @@
 open Alcotest
-module F = Masc.Fleet_stream
-module Hub = Masc.Fleet_stream_hub
-module Grade = Masc.Keeper_fleet_grade
 module Pump = Server_sse_pump
 module Sse = Server_sse_response
 
 let queue_bound = 3
 
-let proactive_interval =
-  match F.Proactive_interval.of_seconds 300 with
-  | Some interval -> interval
-  | None -> failwith "300 seconds is a proactive interval"
-;;
+(* A stream that gives a new reader the last event and then every one that
+   follows, numbered from 1. *)
+module Hub = struct
+  type event =
+    { number : int
+    ; text : string
+    }
 
-let fleet ?(running = 1) () : F.fleet =
-  { F.fs_status = Grade.Fleet_ok
-  ; fs_blocker = None
-  ; fs_operator_action_required = false
-  ; fs_bootable_count = 0
-  ; fs_running_count = running
-  ; fs_executable_count = 0
-  ; fs_failing_count = 0
-  ; fs_recovering_count = 0
-  ; fs_turn_configuration_error_count = 0
-  ; fs_official_client_recovery_required_count = 0
-  ; fs_paused_count = 0
-  ; fs_target_reaction_capacity = 0
-  ; fs_reaction_capacity_shortfall = 0
-  ; fs_bootable_names = F.Names.empty
-  ; fs_running_names = F.Names.empty
-  ; fs_executable_names = F.Names.empty
-  ; fs_turn_configuration_error_names = F.Names.empty
-  ; fs_official_client_recovery_required_names = F.Names.empty
-  ; fs_active_task_owner_without_fiber_count = 0
-  ; fs_completion_authority_pending_count = 0
-  ; fs_active_task_owner_scan_error_count = 0
-  ; fs_proactive_interval = proactive_interval
-  }
-;;
+  type t =
+    { mutable last : event option
+    ; mutable readers : (event -> unit) list
+    }
 
-let revision n =
-  match F.Revision.of_int n with
-  | Some revision -> revision
-  | None -> failf "revision %d" n
-;;
+  let create () = { last = None; readers = [] }
 
-let snapshot ~revision:n ~measured_at fleet =
-  F.Snapshot { revision = revision n; measured_at; fleet; degraded = None }
-;;
+  let publish hub text =
+    let before = Option.fold ~none:0 ~some:(fun event -> event.number) hub.last in
+    let event = { number = before + 1; text } in
+    hub.last <- Some event;
+    List.iter (fun on_event -> on_event event) hub.readers
+  ;;
 
-let changed ~revision:n ~measured_at fleet =
-  F.Changed { revision = revision n; measured_at; fleet }
-;;
-
-let degraded ~revision:n ~since reason =
-  F.Degraded { revision = revision n; degradation = { F.since; reason } }
-;;
+  let subscribe hub ~on_event =
+    Option.iter on_event hub.last;
+    hub.readers <- on_event :: hub.readers;
+    fun () -> hub.readers <- List.filter (fun reader -> reader != on_event) hub.readers
+  ;;
+end
 
 let ending_t =
   testable
@@ -70,45 +46,31 @@ let ending_t =
     ( = )
 ;;
 
-(* A frame as the client sees it: the id the SSE decoder reads, and the event
-   the strict codec makes of the data. *)
-let frame_t =
-  testable
-    (fun fmt (id, event) ->
-       Format.fprintf
-         fmt
-         "id=%s %s"
-         (Option.value id ~default:"-")
-         (Yojson.Safe.to_string (F.encode event)))
-    ( = )
-;;
+(* A frame as the client sees it: the id the SSE decoder reads, and the data. *)
+let frame_t = pair (option string) string
 
 let read_frames bytes =
   Sse_wire.feed (Sse_wire.create_decoder ()) bytes
-  |> List.map (fun (frame : Sse_wire.frame) ->
-    match F.decode (Yojson.Safe.from_string frame.data) with
-    | Ok event -> frame.id, event
-    | Error error -> failf "a frame does not decode: %s" (F.decode_error_to_string error))
+  |> List.map (fun (frame : Sse_wire.frame) -> frame.id, frame.data)
 ;;
 
-let new_hub () =
-  Hub.create ~on_subscriber_error:(fun exn -> failf "subscriber raised %s" (Printexc.to_string exn))
-;;
-
-(* The pump in a fiber of its own, with the fleet stream's frames. [frames]
+(* The pump in a fiber of its own, over the events of a [Hub]. [frames]
    receives every frame [send] is given, and [send] answers [Written] until
    [stop_after] frames were sent, then [refusal]. With a [gate], [send] does not
    return until the gate opens, from the [gate_from]th frame on, which is a
    client that stopped reading. The harness subscribes the hub to the queue as
    a route does: before [run], with the removal on the stream's switch. [live]
-   counts the subscriptions it holds. [step] defaults to the fleet
-   stream's. *)
+   counts the subscriptions it holds. [step] sends every event by default. *)
 type served =
   { frames : string Eio.Stream.t
   ; ending : Pump.ending Eio.Promise.t
   }
 
-let fleet_step event = Pump.Send (Server_routes_http_routes_fleet_stream.frame event)
+let frame (event : Hub.event) =
+  Printf.sprintf "id: %d\ndata: %s\n\n" event.number event.text
+;;
+
+let send_each event = Pump.Send (frame event)
 
 (* A stub response that never closes: the stream ends through [send]. *)
 let never_closes () : unit = Eio.Fiber.await_cancel ()
@@ -138,7 +100,7 @@ let split_frames bytes =
 ;;
 
 let serve ~sw ~live ?(stop_after = max_int) ?(refusal = Sse.Closed) ?gate ?(gate_from = 1)
-    ?(step = fleet_step) ?(closed = never_closes) hub =
+    ?(step = send_each) ?(closed = never_closes) hub =
   let frames = Eio.Stream.create max_int in
   let ending, resolve_ending = Eio.Promise.create () in
   let sent = ref 0 in
@@ -166,94 +128,58 @@ let take_frames served count =
   |> read_frames
 ;;
 
-let test_the_first_frame_is_the_snapshot_the_hub_holds () =
+let test_the_first_frame_is_the_event_the_hub_holds () =
   Eio_mock.Backend.run (fun () ->
-    let hub = new_hub () in
+    let hub = Hub.create () in
     let live = ref 0 in
-    Hub.observe hub ~measured_at:10.0 (fleet ());
+    Hub.publish hub "first";
     Eio.Switch.run (fun sw ->
       let served = serve ~sw ~live ~stop_after:1 hub in
       check ending_t "the client left after one frame" Pump.Client_gone (Eio.Promise.await served.ending);
       check
         (list frame_t)
-        "the Snapshot, numbered by its revision"
-        [ Some "1", snapshot ~revision:1 ~measured_at:10.0 (fleet ()) ]
+        "the event the hub held"
+        [ Some "1", "first" ]
         (take_frames served 1);
       check int "the subscription is removed" 0 !live))
 ;;
 
-let test_events_follow_in_order_numbered_by_revision () =
+let test_events_follow_in_order () =
   Eio_mock.Backend.run (fun () ->
-    let hub = new_hub () in
+    let hub = Hub.create () in
     let live = ref 0 in
-    Hub.observe hub ~measured_at:10.0 (fleet ~running:1 ());
+    Hub.publish hub "first";
     Eio.Switch.run (fun sw ->
       let served = serve ~sw ~live ~stop_after:4 hub in
       let first = take_frames served 1 in
-      Hub.observe hub ~measured_at:20.0 (fleet ~running:2 ());
-      Hub.note_degraded hub ~since:25.0 F.Scan_failed;
-      Hub.observe hub ~measured_at:40.0 (fleet ~running:2 ());
+      List.iter (Hub.publish hub) [ "second"; "third"; "fourth" ];
       let rest = take_frames served 3 in
       check
         (list frame_t)
-        "snapshot, change, outage, recovery"
-        [ Some "1", snapshot ~revision:1 ~measured_at:10.0 (fleet ~running:1 ())
-        ; Some "2", changed ~revision:2 ~measured_at:20.0 (fleet ~running:2 ())
-        ; Some "3", degraded ~revision:3 ~since:25.0 F.Scan_failed
-        ; Some "4", changed ~revision:4 ~measured_at:40.0 (fleet ~running:2 ())
-        ]
+        "every event once, in order"
+        [ Some "1", "first"; Some "2", "second"; Some "3", "third"; Some "4", "fourth" ]
         (first @ rest);
       check ending_t "the client left after four frames" Pump.Client_gone (Eio.Promise.await served.ending);
       check int "the subscription is removed" 0 !live))
 ;;
 
-let test_initial_failure_frame_and_first_reading_are_ordered () =
+let test_a_client_that_connects_before_the_first_event_gets_it () =
   Eio_mock.Backend.run (fun () ->
-    let hub = new_hub () in
-    let live = ref 0 in
-    Hub.note_degraded hub ~since:5.0 F.Scan_failed;
-    Eio.Switch.run (fun sw ->
-      let served = serve ~sw ~live ~stop_after:2 hub in
-      let first_bytes = Eio.Stream.take served.frames in
-      (match Sse_wire.feed (Sse_wire.create_decoder ()) first_bytes with
-       | [ frame ] ->
-         let json = Yojson.Safe.from_string frame.Sse_wire.data in
-         check (option int) "first state carries the wire schema"
-           (Some F.schema_version)
-           (match Yojson.Safe.Util.member "schema" json with `Int n -> Some n | _ -> None)
-       | _ -> fail "first send must contain one SSE frame");
-      Hub.observe hub ~measured_at:10.0 (fleet ());
-      let second_bytes = Eio.Stream.take served.frames in
-      check (list frame_t) "unavailable snapshot then first reading with consecutive ids"
-        [ Some "1", F.Unavailable_snapshot
-            { revision = revision 1; degradation = { F.since = 5.0; reason = F.Scan_failed } }
-        ; Some "2", changed ~revision:2 ~measured_at:10.0 (fleet ()) ]
-        (read_frames (first_bytes ^ second_bytes));
-      check ending_t "the client left" Pump.Client_gone (Eio.Promise.await served.ending);
-      check int "the subscription is removed" 0 !live))
-;;
-
-let test_a_client_that_connects_before_the_first_reading_gets_it_as_the_snapshot () =
-  Eio_mock.Backend.run (fun () ->
-    let hub = new_hub () in
+    let hub = Hub.create () in
     let live = ref 0 in
     Eio.Switch.run (fun sw ->
       let served = serve ~sw ~live ~stop_after:1 hub in
       Eio.Fiber.yield ();
       check int "subscribed and waiting" 1 !live;
-      check bool "nothing is sent before a reading" true (Eio.Stream.is_empty served.frames);
-      Hub.observe hub ~measured_at:10.0 (fleet ());
-      check
-        (list frame_t)
-        "the first reading is the Snapshot"
-        [ Some "1", snapshot ~revision:1 ~measured_at:10.0 (fleet ()) ]
-        (take_frames served 1);
+      check bool "nothing is sent before an event" true (Eio.Stream.is_empty served.frames);
+      Hub.publish hub "first";
+      check (list frame_t) "the first event" [ Some "1", "first" ] (take_frames served 1);
       check ending_t "the client left" Pump.Client_gone (Eio.Promise.await served.ending);
       check int "the subscription is removed" 0 !live))
 ;;
 
-(* The response writes the keepalive (Server_sse_response.respond). A fleet
-   reader takes it as no event. *)
+(* The response writes the keepalive (Server_sse_response.respond). A reader
+   takes it as no event. *)
 let test_the_keepalive_frame_is_no_event_for_a_reader () =
   check
     (list frame_t)
@@ -265,14 +191,14 @@ let test_the_keepalive_frame_is_no_event_for_a_reader () =
 let stalled_client ~hub ~changes =
   Eio_mock.Backend.run (fun () ->
     let live = ref 0 in
-    Hub.observe hub ~measured_at:10.0 (fleet ~running:1 ());
+    Hub.publish hub "first";
     Eio.Switch.run (fun sw ->
       let gate, open_gate = Eio.Promise.create () in
       let served = serve ~sw ~live ~stop_after:(1 + queue_bound) ~gate hub in
-      (* The Snapshot is in [send], which has not returned. *)
+      (* The first event is in [send], which has not returned. *)
       ignore (take_frames served 1 : _ list);
       for index = 1 to changes do
-        Hub.observe hub ~measured_at:(10.0 +. float_of_int index) (fleet ~running:(1 + index) ())
+        Hub.publish hub (string_of_int index)
       done;
       Eio.Promise.resolve open_gate ();
       let ending = Eio.Promise.await served.ending in
@@ -280,16 +206,16 @@ let stalled_client ~hub ~changes =
 ;;
 
 let test_a_client_that_stops_reading_is_closed_once_the_queue_is_full () =
-  let ending, sent, live = stalled_client ~hub:(new_hub ()) ~changes:(queue_bound + 1) in
+  let ending, sent, live = stalled_client ~hub:(Hub.create ()) ~changes:(queue_bound + 1) in
   check ending_t "closed" Pump.Source_stopped ending;
-  check int "only the Snapshot was sent, the queued events were dropped" 1 sent;
+  check int "only the first event was sent, the queued ones were dropped" 1 sent;
   check int "the subscription is removed" 0 live
 ;;
 
 let test_a_client_exactly_at_the_bound_keeps_every_event () =
-  let ending, sent, live = stalled_client ~hub:(new_hub ()) ~changes:queue_bound in
+  let ending, sent, live = stalled_client ~hub:(Hub.create ()) ~changes:queue_bound in
   check ending_t "not closed; it left after the last event" Pump.Client_gone ending;
-  check int "the Snapshot and every queued event were sent" (1 + queue_bound) sent;
+  check int "the first event and every queued one were sent" (1 + queue_bound) sent;
   check int "the subscription is removed" 0 live
 ;;
 
@@ -297,9 +223,9 @@ let test_a_client_exactly_at_the_bound_keeps_every_event () =
    A [Stalled] answer ends the pump. *)
 let test_a_send_answered_stalled_ends_the_pump () =
   Eio_mock.Backend.run (fun () ->
-    let hub = new_hub () in
+    let hub = Hub.create () in
     let live = ref 0 in
-    Hub.observe hub ~measured_at:10.0 (fleet ());
+    Hub.publish hub "first";
     Eio.Switch.run (fun sw ->
       let served = serve ~sw ~live ~stop_after:1 ~refusal:Sse.Stalled hub in
       ignore (take_frames served 1 : _ list);
@@ -311,75 +237,73 @@ let test_a_send_answered_stalled_ends_the_pump () =
    until [send] returns. Its answer is what ends this connection. *)
 let test_a_pile_up_behind_a_stalled_send_ends_as_stalled () =
   Eio_mock.Backend.run (fun () ->
-    let hub = new_hub () in
+    let hub = Hub.create () in
     let live = ref 0 in
-    Hub.observe hub ~measured_at:10.0 (fleet ~running:1 ());
+    Hub.publish hub "first";
     Eio.Switch.run (fun sw ->
       let gate, open_gate = Eio.Promise.create () in
       let served = serve ~sw ~live ~stop_after:1 ~refusal:Sse.Stalled ~gate hub in
       ignore (take_frames served 1 : _ list);
       for index = 1 to queue_bound + 1 do
-        Hub.observe hub ~measured_at:(10.0 +. float_of_int index) (fleet ~running:(1 + index) ())
+        Hub.publish hub (string_of_int index)
       done;
       Eio.Fiber.yield ();
       check bool "the pile-up alone does not end it" false (Eio.Promise.is_resolved served.ending);
       Eio.Promise.resolve open_gate ();
       check ending_t "the send's answer ends it" Pump.Stalled (Eio.Promise.await served.ending);
-      check int "nothing was written after the Snapshot" 0 (Eio.Stream.length served.frames);
+      check int "nothing was written after the first event" 0 (Eio.Stream.length served.frames);
       check int "the subscription is removed" 0 !live))
 ;;
 
-let revision_is n event = F.Revision.to_int (F.revision_of_event event) = n
+let numbered_as n (event : Hub.event) = event.number = n
 
 let test_a_skipped_event_writes_nothing () =
   Eio_mock.Backend.run (fun () ->
-    let hub = new_hub () in
+    let hub = Hub.create () in
     let live = ref 0 in
-    Hub.observe hub ~measured_at:10.0 (fleet ~running:1 ());
+    Hub.publish hub "first";
     Eio.Switch.run (fun sw ->
-      let step event = if revision_is 2 event then Pump.Skip else fleet_step event in
+      let step event = if numbered_as 2 event then Pump.Skip else send_each event in
       let served = serve ~sw ~live ~stop_after:2 ~step hub in
-      Hub.observe hub ~measured_at:20.0 (fleet ~running:2 ());
-      Hub.observe hub ~measured_at:30.0 (fleet ~running:3 ());
-      check (list frame_t) "the Snapshot, then the change after the skipped one"
-        [ Some "1", snapshot ~revision:1 ~measured_at:10.0 (fleet ~running:1 ())
-        ; Some "3", changed ~revision:3 ~measured_at:30.0 (fleet ~running:3 ())
-        ]
+      Hub.publish hub "second";
+      Hub.publish hub "third";
+      check (list frame_t) "the first event, then the one after the skipped one"
+        [ Some "1", "first"; Some "3", "third" ]
         (take_frames served 2);
       check ending_t "the client left" Pump.Client_gone (Eio.Promise.await served.ending)))
 ;;
 
 let test_a_last_frame_ends_the_stream_once_written () =
   Eio_mock.Backend.run (fun () ->
-    let hub = new_hub () in
+    let hub = Hub.create () in
     let live = ref 0 in
-    Hub.observe hub ~measured_at:10.0 (fleet ~running:1 ());
+    Hub.publish hub "first";
     Eio.Switch.run (fun sw ->
       let step event =
-        if revision_is 2 event
-        then Pump.Send_last (Server_routes_http_routes_fleet_stream.frame event)
-        else fleet_step event
+        if numbered_as 2 event
+        then Pump.Send_last (frame event)
+        else send_each event
       in
       let served = serve ~sw ~live ~step hub in
-      Hub.observe hub ~measured_at:20.0 (fleet ~running:2 ());
-      Hub.observe hub ~measured_at:30.0 (fleet ~running:3 ());
+      Hub.publish hub "second";
+      Hub.publish hub "third";
       check ending_t "finished" Pump.Finished (Eio.Promise.await served.ending);
-      check int "the Snapshot and the last frame, nothing after" 2 (Eio.Stream.length served.frames);
+      check int "the first event and the last frame, nothing after" 2 (Eio.Stream.length served.frames);
       check int "the subscription is removed" 0 !live))
 ;;
 
 let test_a_stop_ends_the_stream_without_a_frame () =
   Eio_mock.Backend.run (fun () ->
-    let hub = new_hub () in
+    let hub = Hub.create () in
     let live = ref 0 in
-    Hub.observe hub ~measured_at:10.0 (fleet ~running:1 ());
+    Hub.publish hub "first";
     Eio.Switch.run (fun sw ->
-      let step event = if revision_is 2 event then Pump.Stop else fleet_step event in
+      let step event = if numbered_as 2 event then Pump.Stop else send_each event in
       let served = serve ~sw ~live ~step hub in
-      Hub.observe hub ~measured_at:20.0 (fleet ~running:2 ());
-      Hub.observe hub ~measured_at:30.0 (fleet ~running:3 ());
+      Hub.publish hub "second";
+      Hub.publish hub "third";
       check ending_t "finished" Pump.Finished (Eio.Promise.await served.ending);
-      check int "only the Snapshot, nothing for the stop or after it" 1
+      check int "only the first event, nothing for the stop or after it" 1
         (Eio.Stream.length served.frames);
       check int "the subscription is removed" 0 !live))
 ;;
@@ -520,9 +444,9 @@ let test_producers_on_several_domains_lose_no_event () =
 
 let test_cancelling_a_connection_removes_its_subscription () =
   Eio_mock.Backend.run (fun () ->
-    let hub = new_hub () in
+    let hub = Hub.create () in
     let live = ref 0 in
-    Hub.observe hub ~measured_at:10.0 (fleet ());
+    Hub.publish hub "first";
     (match
        Eio.Switch.run (fun sw ->
          let served = serve ~sw ~live hub in
@@ -537,12 +461,12 @@ let test_cancelling_a_connection_removes_its_subscription () =
 
 let test_a_send_that_raises_removes_the_subscription_and_propagates () =
   Eio_mock.Backend.run (fun () ->
-    let hub = new_hub () in
+    let hub = Hub.create () in
     let live = ref 0 in
-    Hub.observe hub ~measured_at:10.0 (fleet ());
+    Hub.publish hub "first";
     (match
        with_subscribed_queue ~live hub (fun queue ->
-         Pump.run ~source:(Pump.Queue.source queue) ~step:fleet_step
+         Pump.run ~source:(Pump.Queue.source queue) ~step:send_each
            ~closed:never_closes
            ~send:(fun _ -> failwith "socket write failed"))
      with
@@ -556,9 +480,9 @@ let test_a_send_that_raises_removes_the_subscription_and_propagates () =
    was waiting for an event and ends without a frame. *)
 let test_a_response_that_closes_while_the_pump_waits_ends_it () =
   Eio_mock.Backend.run (fun () ->
-    let hub = new_hub () in
+    let hub = Hub.create () in
     let live = ref 0 in
-    Hub.observe hub ~measured_at:10.0 (fleet ());
+    Hub.publish hub "first";
     let closed, close = Eio.Promise.create () in
     Eio.Switch.run (fun sw ->
       let served = serve ~sw ~live ~closed:(fun () -> Eio.Promise.await closed) hub in
@@ -574,14 +498,11 @@ let () =
   run
     "server_sse_pump"
     [ ( "frames"
-      , [ test_case "the first frame is the snapshot the hub holds" `Quick
-            test_the_first_frame_is_the_snapshot_the_hub_holds
-        ; test_case "events follow in order, numbered by revision" `Quick
-            test_events_follow_in_order_numbered_by_revision
-        ; test_case "initial failure and first reading are ordered" `Quick
-            test_initial_failure_frame_and_first_reading_are_ordered
-        ; test_case "a client that connects before the first reading gets it" `Quick
-            test_a_client_that_connects_before_the_first_reading_gets_it_as_the_snapshot
+      , [ test_case "the first frame is the event the hub holds" `Quick
+            test_the_first_frame_is_the_event_the_hub_holds
+        ; test_case "events follow in order" `Quick test_events_follow_in_order
+        ; test_case "a client that connects before the first event gets it" `Quick
+            test_a_client_that_connects_before_the_first_event_gets_it
         ] )
     ; ( "keepalive"
       , [ test_case "the keepalive frame is no event for a reader" `Quick

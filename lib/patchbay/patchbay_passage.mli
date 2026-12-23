@@ -17,6 +17,14 @@ type receiver =
       (** A deliberation of the Fusion preset. *)
   | Walk of { walk_id : Patchbay_first_class.slug }
       (** A run of the walk the line's patch declares. *)
+  | Connector_turn of { keeper : string }
+      (** The Keeper's turn for a connector user's message. The host followed the
+          cable when the turn opened. The message is a row of the Keeper's chat
+          queue, not of its event queue, so it is no row that waits here. *)
+  | Connector_reply of { keeper : string }
+      (** The originating conversation the Keeper's answer was for. The host
+          followed the cable when the answer was about to leave, and wrote the
+          line once it was settled whether it may. *)
   | Cable_end of Patchbay_first_class.in_jack
       (** The jack the cable ends at. The patchbay stopped before it chose
           who receives there, or the jack is a Gate's or a Switch's, which
@@ -68,13 +76,17 @@ type not_delivered =
           came, or the Gate the cable leads into was. The event is not held
           for when the condition opens. *)
 
+  | Writer_filtered  (** This channel writer needs a path and falls outside its selection. *)
+
 val not_delivered_to_string : not_delivered -> string
 (** The reason as a line of the record writes it, e.g. [keeper_absent]. *)
 
 type outcome =
   | Delivered of { row_id : string option }
       (** The receiver took it. [row_id] is the Keeper queue row, the
-          add-on act request or the Fusion run. A refresh makes none, and
+          add-on act request or the Fusion run, and for a connector turn or a
+          connector reply the operation of the chat queue. Whether Slack then took
+          the reply is that operation's to say. A refresh makes none, and
           neither does an event that went on through a Gate or a Switch. *)
   | Already_held of { row_id : string }
       (** The Keeper's queue already held this event, or a turn had taken
@@ -83,7 +95,9 @@ type outcome =
   | Refused of { detail : string }
       (** The receiver's store refused the delivery, the call to the receiver
           failed, or the Keeper could not be given the webhook body the event
-          points at. *)
+          points at. A connector reply is refused when the review its cable names
+          did not pass the answer, or the guest may no longer hear the
+          Keeper. *)
   | Not_delivered of not_delivered
 
 type t = {
@@ -196,9 +210,31 @@ val fold_delivered_rows :
 (** Every row the index holds, once, by the Keeper's name and the event id,
     whatever cables added it. *)
 
+type queued_row = {
+  keeper : string;  (** The Keeper whose queue holds the row. *)
+  event_id : string;
+  arrived_at : float;
+  turn_started_at : float option;
+      (** When the Keeper's running turn began, if that turn took the row. A
+          row leaves the queue only when the turn that took it ends. [None]:
+          no running turn took it. *)
+}
+(** A row a Keeper's queue holds that a cable can have added. *)
+
+type turn = {
+  worker : string;  (** The Keeper whose turn it is. *)
+  started_at : float;
+}
+(** A running turn that took a row a cable added. *)
+
 type waiting = {
-  rows : int;  (** Rows the cable added that no turn has taken. Above zero. *)
+  rows : int;
+      (** Rows the cable added that a queue still holds, the ones a running
+          turn took too. Above zero. *)
   oldest_at : float;  (** When the oldest of them was added. *)
+  turns : turn list;
+      (** The running turns that took one of the rows, one for each Keeper,
+          by name. *)
 }
 
 type waitings
@@ -208,9 +244,8 @@ type waitings
 val no_waiting : waitings
 
 val waiting_by_cable :
-  delivered_rows -> pending:(string * string) list -> waitings
-(** [pending] names the rows the Keepers' queues still hold, each as Keeper
-    name and event id. *)
+  delivered_rows -> pending:queued_row list -> waitings
+(** [pending] names the rows the Keepers' queues still hold. *)
 
 val waiting_at :
   waitings ->

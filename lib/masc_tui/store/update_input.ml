@@ -1263,8 +1263,8 @@ let dispatch_account_overlay_key ~now (m : Model.t)
                        , [] )
                    | None ->
                        ( Model.with_toast ~now ~level:Model.Toast_warning
-                           (Say.make ~ko:"선택된 프로바이더 계정이 없습니다"
-                              ~en:"No provider account selected")
+                           (Say.make ~ko:"선택한 계정이 없습니다"
+                              ~en:"No account selected")
                            m
                        , [] ))))
     | Keymap.Input.Char "d" when is_printable_key norm -> (
@@ -1285,13 +1285,13 @@ let dispatch_account_overlay_key ~now (m : Model.t)
                        ( Model.with_toast ~now ~level:Model.Toast_warning
                            (Say.make
                               ~ko:"API 키 계정만 삭제할 수 있습니다"
-                              ~en:"Only API-key provider accounts can be removed here")
+                              ~en:"Only API-key accounts can be removed here")
                            m
                        , [] )
                    | None ->
                        ( Model.with_toast ~now ~level:Model.Toast_warning
-                           (Say.make ~ko:"선택된 프로바이더 계정이 없습니다"
-                              ~en:"No provider account selected")
+                           (Say.make ~ko:"선택한 계정이 없습니다"
+                              ~en:"No account selected")
                            m
                        , [] ))))
     | Keymap.Input.Char "v" when is_printable_key norm ->
@@ -1301,14 +1301,21 @@ let dispatch_account_overlay_key ~now (m : Model.t)
                  Account_store.selected_provider_account
                    ~rows:(Operator_accounts.visible_rows m) m.account
                with
-               | Some { provider_account_id; integration_id; _ } ->
-                   Update_nav.open_inline_modal m
-                     (Nav.Ma_provider_verify_form
-                        { provider_account_id; integration_id })
+               | Some { provider_account_id; integration_id; _ } -> (
+                   match
+                     Account_check_form.to_choose
+                       (Account_store.offer_of ~integration_id m.account)
+                   with
+                   | Ok (_ : Wire_account.person_model list) ->
+                       Update_nav.open_inline_modal m
+                         (Nav.Ma_provider_verify_form
+                            { provider_account_id; integration_id })
+                   | Error why ->
+                       (Model.with_toast ~now ~level:Model.Toast_warning why m, []))
                | None ->
                    ( Model.with_toast ~now ~level:Model.Toast_warning
-                       (Say.make ~ko:"검증할 프로바이더 계정을 선택하세요"
-                          ~en:"Select a provider account to verify")
+                       (Say.make ~ko:"검증할 계정을 선택하세요"
+                          ~en:"Select an account to check")
                        m
                    , [] )))
     | Keymap.Input.Char "e" when is_printable_key norm ->
@@ -1945,10 +1952,10 @@ let dispatch_contextual_hotkey ~now (m : Model.t)
                     | Rbac.Denied reason ->
                         (Model.with_toast ~now ~level:Model.Toast_warning (Rbac.deny_reason_say reason) m, [])
                     | Rbac.Allowed ->
-                    let lane_id =
+                    let instance_id =
                       Option.map
                         (fun (inst : Wire_runtime.addon_instance) ->
-                          inst.addon_id)
+                          inst.instance_id)
                         (Runtime_store.selected_addon_instance m.runtime)
                     in
                     ( Model.with_toast ~now ~level:Model.Toast_info
@@ -1961,7 +1968,7 @@ let dispatch_contextual_hotkey ~now (m : Model.t)
                             epoch = m.epoch;
                             req =
                               Cmd.Get_lane_addon_slice
-                                { run_id = None; lane_id };
+                                { run_id = None; instance_id; lane_id = None };
                           };
                       ] ))
                 | Some "W"
@@ -2281,11 +2288,11 @@ let dispatch_ma_personal_keepers_key ~now (m : Model.t)
                     (Say.make
                        ~ko:
                          (Printf.sprintf
-                            "%s에 배정된 런타임이 없습니다 ([a] 배정)"
+                            "%s에 연결된 모델이 없습니다 ([a] 연결)"
                             keeper_id)
                        ~en:
                          (Printf.sprintf
-                            "No runtime assigned to %s (press [a] to assign)"
+                            "%s has no model (press [a] to connect one)"
                             keeper_id))
                     m
                 , [] )
@@ -2350,11 +2357,11 @@ let dispatch_ma_personal_keepers_key ~now (m : Model.t)
                     (Say.make
                        ~ko:
                          (Printf.sprintf
-                            "%s에 배정된 런타임이 없습니다 ([a] 배정)"
+                            "%s에 연결된 모델이 없습니다 ([a] 연결)"
                             keeper_id)
                        ~en:
                          (Printf.sprintf
-                            "No runtime assigned to %s (press [a] to assign)"
+                            "%s has no model (press [a] to connect one)"
                             keeper_id))
                     m
                 , [] )
@@ -2719,13 +2726,16 @@ let dispatch_keymap_on_screen (m : Model.t) norm =
   | (Some _ | None) as dispatched -> dispatched
 
 let edit_modal_field (m : Model.t) (modal : Model.inline_modal_state) (value, cursor) =
-  let runtime =
-    if Nav.equal_inline_action_kind modal.kind Nav.Skill_create_form then
-      { m.runtime with skill_editor_preview = Observed.absent }
-    else m.runtime
-  in
-  let inline_modal = Some (Model.modal_update_active_field (fun _ -> value) modal) in
-  { m with runtime; inline_modal; nav = { m.nav with modal_edit_cursor = cursor } }, []
+  match List.nth_opt modal.fields modal.active_field with
+  | Some field when Account_check_form.is_field field.key -> (m, [])
+  | Some _ | None ->
+      let runtime =
+        if Nav.equal_inline_action_kind modal.kind Nav.Skill_create_form then
+          { m.runtime with skill_editor_preview = Observed.absent }
+        else m.runtime
+      in
+      let inline_modal = Some (Model.modal_update_active_field (fun _ -> value) modal) in
+      { m with runtime; inline_modal; nav = { m.nav with modal_edit_cursor = cursor } }, []
 
 let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
   let norm = Keymap.normalize_key_event ev in
@@ -3351,6 +3361,22 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                                   , [] ))
                         | Some Discord_reply_store.Content | None -> None)
                     | Nav.Discord_reply_form _, None -> None
+                    | Nav.Ma_provider_verify_form { integration_id; _ }, Some { key; value; _ } -> (
+                        match
+                          Account_check_form.to_choose
+                            (Account_store.offer_of ~integration_id m.account)
+                        with
+                        | Error (_ : Say.t) -> None
+                        | Ok models ->
+                            cycle_in
+                              (Account_check_form.choices ~models ~key modal)
+                              (String.trim value)
+                            |> Option.map (fun next ->
+                                   let inline_modal =
+                                     Some (Account_check_form.choose ~models ~key next modal)
+                                   in
+                                   ({ m with inline_modal }, [])))
+                    | Nav.Ma_provider_verify_form _, None -> None
                     | ( Nav.Ma_keeper_assign_form _
                       , Some { key = "ma_runtime_id"; value; _ } ) -> (
                         let runtimes =
@@ -3395,7 +3421,6 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                         | Nav.Ma_provider_key_add_form
                         | Nav.Ma_provider_key_replace_form _
                         | Nav.Ma_provider_key_remove_confirm _
-                        | Nav.Ma_provider_verify_form _
                         | Nav.Ma_keeper_create_form
                         | Nav.Ma_keeper_turn_form _
                         | Nav.Board_comment _

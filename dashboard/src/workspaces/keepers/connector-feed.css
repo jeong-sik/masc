@@ -1,0 +1,227 @@
+/* The connector timeline's tabs, and its first one: posts on the left, what a post opens on the right. */
+
+.cf-tabs {
+  display: flex;
+  gap: var(--sp-5);
+  padding-inline: var(--sp-4);
+  border-bottom: 1px solid var(--line-1);
+}
+/* The tabs sit on the screen below them. */
+.ct-pane:has(> .cf-tabs) { gap: 0; }
+.cf-tabs a {
+  padding-block: var(--sp-3) var(--sp-2);
+  border-bottom: 3px solid transparent;
+  color: var(--fg-3);
+  font-size: var(--fs-14);
+  font-weight: 600;
+  text-decoration: none;
+}
+.cf-tabs a:hover { color: var(--fg-1); }
+.cf-tabs a[aria-current="page"] { color: var(--fg-1); border-bottom-color: var(--info); }
+
+.cf-view {
+  flex: 1 1 0;
+  min-height: 0;
+  color: var(--fg-1);
+  font-size: var(--fs-14);
+  line-height: 1.6;
+}
+.cf-view :is(button, a) { font-family: inherit; }
+.cf-view :is(.md-master, .md-detail) { border-block: 0; border-radius: 0; overscroll-behavior-y: contain; }
+.cf-view .md-detail { background: var(--bg-0); }
+
+/* The bar and an opened thread's name stay while the posts go by. They start
+   1px above the pane: at a fractional zoom the posts would show over them. */
+.cf-bar, .cf-head {
+  position: sticky;
+  top: -1px;
+  z-index: 2;
+  border-top: 1px solid transparent;
+}
+.cf-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-3) var(--sp-4);
+  background: var(--bg-1);
+  border-bottom: 1px solid var(--line-1);
+}
+.cf-bar h2 { margin: 0; font-size: var(--fs-16); font-weight: 700; letter-spacing: -.02em; }
+.cf-controls { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1); margin-inline-start: auto; }
+.cf-controls button { display: inline-flex; align-items: center; gap: var(--sp-1); color: var(--fg-2); font-size: var(--fs-13); }
+.cf-controls .ct-scope-switch button { border: 0; border-radius: var(--radius-sm); background: none; cursor: pointer; }
+.cf-controls .ct-scope-switch button[aria-pressed="true"] { background: var(--bg-3); color: var(--fg-1); }
+/* It hangs on the bar's lower edge and takes no room, so the list stays where it is when it comes. */
+.cf-view .cf-waiting {
+  position: absolute;
+  top: 100%;
+  left: 50%;
+  translate: -50% -40%;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  padding: var(--sp-1) var(--sp-3);
+  border: 1px solid var(--info-border);
+  border-radius: var(--radius-pill);
+  background: var(--bg-2);
+  color: var(--info-fg);
+  font-size: var(--fs-13);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: pointer;
+  box-shadow: var(--shadow-2);
+  animation: cf-waiting-in .24s var(--ease);
+}
+.cf-view .cf-waiting:hover { background: var(--bg-3); }
+.cf-waiting :is(.kb-portrait, .kb-sigil) { width: 20px; height: 20px; border-radius: var(--radius-circle); }
+.cf-waiting .kb-root + .kb-root { margin-inline-start: -8px; }
+@keyframes cf-waiting-in { from { opacity: 0; transform: translateY(-6px); } }
+@media (prefers-reduced-motion: reduce) { .cf-view .cf-waiting { animation: none; } }
+.cf-news { color: var(--info-fg); font-size: var(--fs-12); font-weight: 700; font-variant-numeric: tabular-nums; }
+
+.cf-faces { display: flex; gap: var(--sp-1); overflow-x: auto; padding: var(--sp-3); border-bottom: 1px solid var(--line-1); }
+.cf-faces button {
+  flex: none;
+  width: 76px;
+  padding: var(--sp-1);
+  border: 0;
+  border-radius: var(--radius-lg);
+  background: none;
+  color: var(--fg-3);
+  cursor: pointer;
+}
+.cf-faces button:hover { background: var(--bg-2); }
+.cf-faces button[aria-pressed="true"] { background: var(--bg-3); color: var(--fg-1); }
+.cf-faces .kb-persona { display: grid; justify-items: center; gap: var(--sp-1); }
+.cf-faces .kb-name {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: inherit;
+  font-size: var(--fs-11);
+}
+.cf-faces :is(.kb-portrait, .kb-sigil) { width: 44px; height: 44px; border-radius: var(--radius-circle); }
+.cf-faces button[data-news="true"] :is(.kb-portrait, .kb-sigil) { outline: 2px solid var(--info); outline-offset: 2px; }
+
+.cf-post {
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr);
+  gap: var(--sp-3);
+  padding: var(--sp-4);
+  border-bottom: 1px solid var(--line-1);
+}
+.cf-post > .kb-root :is(.kb-portrait, .kb-sigil) { width: 40px; height: 40px; border-radius: var(--radius-circle); }
+.cf-body { display: grid; gap: var(--sp-2); min-width: 0; }
+.cf-who { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--sp-2); min-width: 0; }
+.cf-who time { color: var(--fg-3); font-size: var(--fs-13); font-variant-numeric: tabular-nums; }
+.cf-who .cf-news { margin-inline-start: auto; }
+.cf-ending { color: var(--warn-fg); font-size: var(--fs-12); }
+
+/* Buttons that read as text. `:where` leaves each its own colour and size below. */
+.cf-view :where(.cf-post, .cf-kind, .cf-head, .cf-notice) :where(button) {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font-size: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.cf-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 700; }
+.cf-view button:is(.cf-name, .cf-cause, .cf-more, .cf-thread):hover { text-decoration: underline; }
+.cf-view .cf-cause { display: flex; align-items: center; gap: var(--sp-1); min-width: 0; color: var(--fg-3); font-size: var(--fs-13); }
+.cf-cause svg { flex: none; }
+.cf-cause span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* The Keeper's words. */
+.cf-text { min-width: 0; max-height: 9.6em; overflow: hidden; }
+.cf-text[data-open="true"] { max-height: none; }
+.cf-text .cp-prose { line-height: 1.6; }
+.cf-text .cp-prose p { margin: .4em 0; }
+.cf-text .cp-prose .cp-heading { margin: .7em 0 .2em; font-weight: 660; }
+.cf-text .cp-prose :is(ul, ol) { margin: .3em 0; padding-inline-start: 1.5em; list-style: revert; }
+.cf-text .cp-prose > :first-child { margin-block-start: 0; }
+.cf-view :is(.ct-clamp-toggle, .cf-more) { justify-self: start; color: var(--info-fg); font-size: var(--fs-13); }
+.cf-view .cf-notice button { color: var(--info-fg); text-decoration: underline; }
+.cf-quiet { margin: 0; color: var(--fg-3); }
+
+.cf-subjects { display: grid; margin: 0; padding: 0; border: 1px solid var(--line-1); border-radius: var(--radius-lg); list-style: none; }
+.cf-subjects li { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; padding: var(--sp-2) var(--sp-3); font-size: var(--fs-13); }
+.cf-subjects li + li { border-top: 1px solid var(--line-1); }
+.cf-view .cf-subject { display: flex; flex: 1; align-items: baseline; gap: var(--sp-2); min-width: 0; }
+.cf-subject b { flex: none; color: var(--fg-3); font-weight: 500; }
+.cf-subject span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cf-subject small { flex: none; margin-inline-start: auto; color: var(--info-fg); font-size: var(--fs-12); }
+.cf-subjects li:has(button):hover { background: var(--bg-2); }
+.cf-subjects a { display: inline-flex; color: var(--fg-3); }
+
+.cf-view .cf-thread { display: flex; align-items: center; gap: var(--sp-2); color: var(--info-fg); font-size: var(--fs-13); }
+.cf-strip { width: 120px; height: 16px; flex: none; }
+.cf-strip line { stroke: var(--line-2); }
+.cf-strip rect { fill: var(--info); opacity: .72; }
+
+.cf-foot { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-3); color: var(--fg-3); font-size: var(--fs-12); font-variant-numeric: tabular-nums; }
+.cf-foot a { margin-inline-start: auto; color: var(--fg-3); }
+.cf-service { --identity-mark-size: 14px; display: inline-flex; align-items: center; gap: var(--sp-1); }
+.cf-failed { color: var(--err-fg); }
+
+/* Where the reader stopped. */
+.cf-line { display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-3) var(--sp-4); color: var(--info-fg); font-size: var(--fs-13); font-weight: 600; scroll-margin-top: 96px; }
+.cf-line::before, .cf-line::after { content: ""; flex: 1; border-top: 1px solid var(--info-border); }
+
+.cf-head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: var(--sp-3) var(--sp-4);
+  background: var(--bg-0);
+  border-bottom: 1px solid var(--line-1);
+}
+.cf-head > div { min-width: 0; }
+.cf-head h3, .cf-head a { display: flex; align-items: center; gap: var(--sp-2); }
+.cf-head h3 { margin: 0; font-size: var(--fs-16); font-weight: 700; overflow-wrap: anywhere; }
+.cf-head h3 svg { flex: none; }
+.cf-head a { color: inherit; text-decoration: none; }
+.cf-head a:hover { text-decoration: underline; }
+.cf-head p { margin: 0; color: var(--fg-3); font-size: var(--fs-13); }
+.cf-view .cf-back { display: grid; flex: none; place-items: center; width: 32px; height: 32px; border-radius: var(--radius-circle); }
+.cf-view .cf-back:hover { background: var(--bg-2); }
+.cf-day { margin: 0; padding: var(--sp-3) var(--sp-4) 0; color: var(--fg-2); font-size: var(--fs-13); font-weight: 650; }
+
+.cf-kind { --identity-mark-size: 16px; padding-block: var(--sp-3); }
+.cf-kind h4 { display: flex; align-items: center; gap: var(--sp-2); margin: 0; padding: 0 var(--sp-4) var(--sp-1); font-size: var(--fs-14); font-weight: 700; }
+.cf-kind h4 small { color: var(--fg-3); font-size: var(--fs-12); font-weight: 500; }
+.cf-kind ul { margin: 0; padding: 0; list-style: none; }
+.cf-view .cf-kind li button { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 var(--sp-3); align-items: center; width: 100%; padding: var(--sp-2) var(--sp-4); }
+.cf-kind li button:hover { background: var(--bg-1); }
+.cf-kind li button > :is(span, small) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cf-kind li button small { color: var(--fg-3); font-size: var(--fs-12); }
+.cf-kind li .cf-strip { grid-area: 1 / 2 / span 2; }
+.cf-kind > .cf-more { margin-inline-start: var(--sp-4); }
+.cf-unnamed { margin: 0; padding: var(--sp-3) var(--sp-4); color: var(--fg-3); font-size: var(--fs-13); }
+
+.cf-older { position: relative; display: grid; justify-items: center; gap: var(--sp-2); margin: 0; padding: var(--sp-4); color: var(--fg-3); font-size: var(--fs-13); text-align: center; }
+.cf-older p { margin: 0; }
+/* Reaches up over the last posts, so the page before is read before the reader is through them. */
+.cf-near-end { position: absolute; inset: auto auto 0 0; width: 1px; height: 150vh; pointer-events: none; }
+.cf-empty { margin: 0; padding: var(--sp-6) var(--sp-4); color: var(--fg-3); text-align: center; }
+.cf-notice { margin: 0; padding: var(--sp-2) var(--sp-4); color: var(--fg-2); background: var(--bg-2); font-size: var(--fs-12); }
+.cf-notice p { margin: 0; overflow-wrap: anywhere; }
+div.cf-notice { display: flex; flex-wrap: wrap; gap: 0 var(--sp-4); }
+.cf-view .cf-notice span > button { margin-inline-start: var(--sp-1); }
+
+/* On a phone every control is a 44px target, which already keeps the lines of a post apart.
+   What the list opened goes back to the list by the pane's own button. */
+:where(:root:has(.ap-shell[data-mobile="true"])) {
+  .cf-tabs a,
+  .cf-view :is(button, .cf-foot a, .cf-subjects a, .cf-head a) { min-height: var(--mobile-touch-target-min); }
+  .cf-tabs a, .cf-view .cf-foot a { display: inline-flex; align-items: center; }
+  .cf-subjects a, .cf-controls button { min-width: var(--mobile-touch-target-min); align-items: center; justify-content: center; }
+  .cf-body { gap: 0; }
+  .cf-line { scroll-margin-top: 144px; }
+  .cf-subjects li { padding-block: 0; }
+  .cf-bar h2, .cf-view .cf-head[data-from="list"] .cf-back, .cf-controls .ct-add span { display: none; }
+}

@@ -162,6 +162,97 @@ let test_plain_text_preserves_angle_brackets () =
       check bool "literal brackets preserved" true
         (String_util.contains_substring text "<literal>"))
 
+let fetched_text ?extract_mode ~content_type url body =
+  Masc.Tool_misc_web_fetch.with_http_fetch_for_test
+    (fun ~timeout_sec:_ ~headers:_ ~max_response_bytes:_ _url ->
+      Ok
+        { Masc.Tool_misc_web_fetch.http_status = Some 200
+        ; final_url = url
+        ; redirect_count = 0
+        ; content_type = Some content_type
+        ; downloaded_bytes = Some (String.length body)
+        ; body
+        })
+    (fun () ->
+      success_json (handle ?extract_mode url)
+      |> Yojson.Safe.Util.member "text"
+      |> Yojson.Safe.Util.to_string)
+
+let test_a_page_reads_as_it_is_shown () =
+  let html =
+    {|<article>
+<h1>&lt;div&gt;: the
+    element</h1>
+<p>Write a &amp;lt; b, or see
+<a href="https://example.com/map"><b>List&lt;int&gt;</b>.map</a>.</p>
+<ul><li><p>first</p></li><li>second</li><li></li></ul>
+<pre><code>def f(x):
+    if x:
+
+        return 1
+</code></pre>
+<table>
+  <tr><th>Name</th> <th>Size</th></tr>
+  <tr><td><p>int</p></td> <td>
+    8 bytes</td></tr>
+  <tr><td></td><td></td></tr>
+  <tr><td>a cell<br>of two lines</td><td>beside it</td></tr>
+</table>
+<dl><dt>Term</dt><dd>Meaning</dd></dl>
+</article>|}
+  in
+  let read extract_mode =
+    fetched_text ~extract_mode ~content_type:"text/html" "https://example.com/shown" html
+  in
+  check string "markdown"
+    {|# <div>: the element
+Write a &lt; b, or see [List<int>.map](https://example.com/map).
+- first
+- second
+```
+def f(x):
+    if x:
+
+        return 1
+```
+| Name | Size
+| int | 8 bytes
+a cell
+of two lines
+beside it
+Term
+Meaning|}
+    (read "markdown");
+  check string "text"
+    "<div>: the element Write a &lt; b, or see List<int>.map. first second def f(x): if x: \
+     return 1 Name Size int 8 bytes a cell of two lines beside it Term Meaning"
+    (read "text")
+
+let test_code_is_read_as_its_page_shows_it () =
+  (* A page of its own for each case: the tool answers a URL it has just read
+     from its cache. *)
+  let read page html =
+    fetched_text ~content_type:"text/html" ("https://example.com/code/" ^ page)
+      ("<article>" ^ html ^ "</article>")
+  in
+  check string "a line in a block element of its own" "```\nnpm create app\n  cd app\nnpm start\n```"
+    (read "blocks" "<pre><code><div>npm create app</div><div>  cd app</div>npm <b>start</b></code></pre>");
+  check string "a heading between two blocks of code" "```\nRFC 1\n```\n## 1. Introduction\n```\n   Text\n```"
+    (read "headings" "<pre>RFC 1\n\n    <h2>1. Introduction</h2>\n   Text\n</pre>");
+  check string "code in a heading, a link and a list item"
+    "## The f x call\n[f x](https://example.com/f)\n```\nf\n```"
+    (read "inline"
+       {|<h2>The <pre>f
+x</pre> call</h2><div><a href="https://example.com/f"><pre>f
+x</pre></a></div><ul><li><pre>f</pre></li></ul>|});
+  check string "a heading in a table cell" "# Posts\n| first"
+    (read "cells" "<table><tr><td></td><td><h1>Posts</h1></td></tr><tr><td>first</td></tr></table>")
+
+let test_a_source_file_keeps_its_lines () =
+  check string "indentation and blank lines" "jobs:\n  build:\n\n    steps: 1"
+    (fetched_text ~content_type:"text/plain" "https://example.com/ci.yml"
+       "jobs:\r\n  build:\r\n\r\n    steps: 1\r\n")
+
 let test_invalid_redirect_is_workflow_rejection () =
   Masc.Tool_misc_web_fetch.with_http_fetch_for_test
     (fun ~timeout_sec:_ ~headers:_ ~max_response_bytes:_ _url ->
@@ -327,7 +418,11 @@ let test_truncation_outline_maps_headings () =
       "## section %02d\npadding %02d alpha filler text\npadding %02d beta filler text"
       index index index
   in
-  let preamble = [ "# Doc Title"; "```"; "# not a heading"; "```" ] in
+  let preamble =
+    [ "# Doc Title"; "```"; "# not a heading"; "```"
+    ; "````"; "```sh"; "# a fence inside a longer one"; "```"; "# still code"; "````"
+    ]
+  in
   let body =
     String.concat "\n" (preamble @ List.init 40 (fun i -> section (i + 1)))
   in
@@ -606,6 +701,12 @@ let () =
             test_html_metadata_and_article_extraction;
           test_case "plain text preserves angle brackets" `Quick
             test_plain_text_preserves_angle_brackets;
+          test_case "a page reads as it is shown" `Quick
+            test_a_page_reads_as_it_is_shown;
+          test_case "code is read as its page shows it" `Quick
+            test_code_is_read_as_its_page_shows_it;
+          test_case "a source file keeps its lines" `Quick
+            test_a_source_file_keeps_its_lines;
           test_case "extraction matches on the pool" `Quick
             (test_extraction_matches_on_the_pool ~env);
           test_case "invalid redirect class" `Quick

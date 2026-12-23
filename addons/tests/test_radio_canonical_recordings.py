@@ -3,15 +3,17 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import nullcontext
 import io
 import json
 from pathlib import Path
+import shutil
 import sqlite3
 import sys
 import tempfile
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 import urllib.error
 
 from aiohttp.test_utils import TestClient, TestServer
@@ -23,28 +25,15 @@ from test_radio_addon import FakeVoice, _kst_ts
 from test_radio_script_desk import STATION
 from air import AirEngine
 from models import LiveConfig, PlaybackMode, SegmentKind, TrackSource, normalize_isrc
+from recording_decider import Pair, names_line
 from reserve_music import MusicReserve
 from search import (
     RESOLUTION_OK_TTL,
     RESOLUTION_SINGLE_SOURCE_TTL,
     TrackSearcher,
-    _artist_aliases,
-    _artist_matches,
-    _clean_artist_label,
-    _core_title_key,
-    _duration_close,
-    _editions_compatible,
-    _extract_bilingual_inner_title,
-    _extract_feat_artist,
-    _extract_youtube_meta,
-    _is_cross_script_alias,
-    _is_pure_title_noise,
-    _matches_cross_service,
-    _split_artist_title,
-    _split_artist_tokens,
-    _strip_leading_artist,
-    _strip_title_noise,
-    _unwrap_leading_quoted_title,
+    Upload,
+    Videos,
+    _read_upload,
 )
 from store import RadioStore
 from web import build_app
@@ -58,6 +47,39 @@ YT_ID = "ABCDEFGHIJK"
 ISRC = "KRA382400001"
 LOCAL_ID = "local:" + "1" * 64
 VAULT_ID = "vault:" + "2" * 64
+
+
+needs_the_program = unittest.skipUnless(
+    shutil.which("masc-radio-recording"), "masc-radio-recording is not on PATH, and nothing else judges a recording")
+
+
+class ScriptedProgram:
+    """Answers as masc-radio-recording would, for the songs named in `same`, and None once `silent`."""
+
+    def __init__(self, same: dict[str, str], *, queries: tuple[str, ...] = ("q",), us_bridge_query: str | None = None,
+                 pair: Pair = Pair.BOTH):
+        self.same, self.queries, self.us_bridge_query, self.stays = same, queries, us_bridge_query, pair
+        self.silent = False
+        self.asked: list[tuple[str | None, str | None]] = []
+
+    async def plan(self, _reference):
+        return None if self.silent else {"plan": {"queries": list(self.queries), "us_bridge_query": self.us_bridge_query}}
+
+    async def select(self, reference, candidates, *, excluded_ids=(), preferred_isrc=None):
+        self.asked.append((reference["isrc"], preferred_isrc))
+        if self.silent:
+            return None
+        found = next((c["id"] for c in candidates if c["id"] in self.same and c["id"] not in excluded_ids), None)
+        return {"winner": None if found is None else {"id": found, "tier": self.same[found]}, "evaluations": []}
+
+    async def pair(self, _duration_s, _first, _second):
+        return None if self.silent else self.stays
+
+    async def split(self, uploads):
+        return None if self.silent else [("Artist", title) for title, _uploader in uploads]
+
+    async def close(self):
+        pass
 
 
 class _FakeHTTPResp:
@@ -83,53 +105,19 @@ class MatchingHelpersTests(unittest.TestCase):
         self.assertIsNone(normalize_isrc("KRA38240000!"))
         self.assertIsNone(normalize_isrc(None))
 
-    def test_duration_guard_5s_inclusive(self):
-        self.assertTrue(_duration_close(200, 205))
-        self.assertTrue(_duration_close(205, 200))
-        self.assertFalse(_duration_close(200, 206))
-        self.assertFalse(_duration_close(None, 200))
-
-    def test_edition_markers_exclude_live_cover_remix_karaoke_acoustic_instrumental(self):
-        self.assertTrue(
-            _matches_cross_service("IU", "Palette", 217, "IU", "Palette (Official Audio)", 218)
-        )
-        for variant in (
-            "Palette (Live)",
-            "Palette (라이브)",
-            "Palette (Cover)",
-            "Palette (커버)",
-            "Palette (Karaoke)",
-            "Palette (노래방)",
-            "Palette (Remix)",
-            "Palette (Acoustic)",
-            "Palette (Instrumental)",
-            "Palette (Inst.)",
-            "Palette (Sped Up)",
-        ):
-            with self.subTest(variant=variant):
-                self.assertFalse(
-                    _matches_cross_service("IU", "Palette", 217, "IU", variant, 217)
-                )
-
-    def test_extract_youtube_structured_metadata(self):
-        meta = _extract_youtube_meta({
-            "title": "IU - Palette (Official Audio)",
-            "track": "Palette",
-            "artist": "IU",
-            "album": "Palette",
-            "release_year": 2017,
-            "channel": "IU - Topic",
-        })
-        self.assertEqual(meta, ("IU", "Palette", "Palette", 2017, "IU - Topic"))
-
-        meta_artists = _extract_youtube_meta({
-            "title": "Ignored Title",
-            "track": "Good Day",
-            "artists": ["IU", "Guest"],
-            "release_date": "20101209",
+    def test_what_yt_dlp_says_of_a_video(self):
+        self.assertEqual(_read_upload({
+            "title": "IU - Palette (Official Audio)", "track": "Palette", "artist": "IU", "album": "Palette",
+            "release_year": 2017, "channel": "IU - Topic",
+        }), Upload("IU - Palette (Official Audio)", "IU - Topic", ("IU", "Palette"), "Palette", 2017))
+        self.assertEqual(_read_upload({
+            "title": "Ignored Title", "track": "Good Day", "artists": ["IU", "Guest"], "release_date": "20101209",
             "uploader": "IU - Topic",
-        })
-        self.assertEqual(meta_artists, ("IU, Guest", "Good Day", "", 2010, "IU - Topic"))
+        }), Upload("Ignored Title", "IU - Topic", ("IU, Guest", "Good Day"), "", 2010))
+        # Without both names, the title is still to be read.
+        self.assertEqual(_read_upload({"title": "IU - Palette", "track": "Palette", "channel": "Fan"}),
+                         Upload("IU - Palette", "Fan", None, "", None))
+        self.assertIsNone(_read_upload({"artist": "IU"}))
 
 
 class SchemaAndStoreTests(unittest.TestCase):
@@ -404,6 +392,7 @@ class ProviderResolutionTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(any("/v1/tracks/" in u for u in seen_urls))
         self.assertTrue(any("isrc%3A" in u for u in seen_urls))
 
+    @needs_the_program
     async def test_bundle_resolution_links_apple_spotify_youtube_and_collapses_search(self):
         self.store.upsert_track(
             track_id=APPLE_TRACK, source=TrackSource.APPLE_MUSIC, artist="IU", title="Palette",
@@ -434,7 +423,7 @@ class ProviderResolutionTests(unittest.IsolatedAsyncioTestCase):
         ]
 
         async def fake_yt(_query, _count, *, mixed=False):
-            return yt_cands
+            return Videos(yt_cands)
 
         with (
             patch.object(self.search, "_lookup_spotify_by_isrc_sync", return_value=[sp_cand]),
@@ -479,6 +468,7 @@ class ProviderResolutionTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("url", row)
         self.assertIn("recently_played", row)
 
+    @needs_the_program
     async def test_live_youtube_seed_marked_single_source(self):
         self.store.upsert_track(
             track_id=YT_ID, source=TrackSource.YOUTUBE, artist="IU", title="Palette (Live)", seconds=217
@@ -491,6 +481,7 @@ class ProviderResolutionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([t["id"] for t in res], [YT_ID])
         self.assertEqual(self.store.get_resolution(YT_ID)["status"], "single_source")
 
+    @needs_the_program
     async def test_cover_youtube_seed_skips_catalog_search_and_is_single_source(self):
         cover_id = "COVER000001"
         self.store.upsert_track(
@@ -506,6 +497,7 @@ class ProviderResolutionTests(unittest.IsolatedAsyncioTestCase):
         ap_mock.assert_not_called()
         sp_mock.assert_not_called()
 
+    @needs_the_program
     async def test_wave6_live_failed_youtube_tracks_resolve_correctly(self):
         # 1. uXymCnWk9LI: 188s vs 178s (10s MV end-card tolerance in Tier 1)
         self.store.upsert_track(
@@ -548,16 +540,6 @@ class ProviderResolutionTests(unittest.IsolatedAsyncioTestCase):
         self.store.upsert_track(
             track_id="39Qdzx_Ge-g", source=TrackSource.YOUTUBE,
             artist="Shigeru Umebayashi", title="Yumeji's Theme (화양연화)", seconds=142,
-        )
-        self.assertEqual(_core_title_key("Yumeji's Theme (화양연화)"), "yumeji s theme")
-        self.assertEqual(
-            _core_title_key("Yumeji's Theme - Theme from 'In the Mood for Love'"),
-            "yumeji s theme",
-        )
-        # Word-boundary regression: "A B" and "AB" must never collide.
-        self.assertFalse(_matches_cross_service("Artist", "A B", 200, "Artist", "AB", 200))
-        self.assertIsNone(
-            TrackSearcher._match_tier_rank("Artist", "A B", 200, "Artist", "AB", 200)
         )
         ap_c = {
             "id": "apple:100000003", "apple_song": "100000003", "source": "apple_music",
@@ -621,24 +603,6 @@ class ProviderResolutionTests(unittest.IsolatedAsyncioTestCase):
 
         # 5. fregObNcHC8: MTV Unplugged <-> Live Acoustic Tier-2 (43s applause tail <= 45s)
         # while studio vs live and cover vs original still reject.
-        self.assertTrue(
-            _editions_compatible(
-                "The Man Who Sold The World (MTV Unplugged)",
-                "The Man Who Sold the World (Live Acoustic)",
-            )
-        )
-        self.assertFalse(
-            _editions_compatible(
-                "The Man Who Sold The World",
-                "The Man Who Sold The World (MTV Unplugged)",
-            )
-        )
-        self.assertFalse(
-            _editions_compatible(
-                "The Man Who Sold The World",
-                "The Man Who Sold The World (Cover)",
-            )
-        )
         self.store.upsert_track(
             track_id="fregObNcHC8", source=TrackSource.YOUTUBE,
             artist="Nirvana", title="The Man Who Sold The World (MTV Unplugged)", seconds=218,
@@ -671,6 +635,7 @@ class ProviderResolutionTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("apple:100000099", [t["id"] for t in res])
         self.assertNotIn("apple:100000098", [t["id"] for t in res])
 
+    @needs_the_program
     async def test_youtube_seed_resolves_isrc_bundle_with_conflict_guard(self):
         self.store.upsert_track(
             track_id=YT_ID, source=TrackSource.YOUTUBE, artist="IU", title="Palette",
@@ -722,55 +687,8 @@ class ProviderResolutionTests(unittest.IsolatedAsyncioTestCase):
             res_far = await self.search.resolve_track_bundle_async(yt_far, country="KR")
         self.assertEqual([t["id"] for t in res_far], [f"apple:{apple_far_id}", yt_far])
 
+    @needs_the_program
     async def test_catalog_normalization_v2_overnight_cases_and_guards(self):
-        # Pure helper checks (2A, 2B, 2C, 2E)
-        self.assertEqual(_clean_artist_label("Slowdive Official"), "Slowdive")
-        self.assertEqual(_clean_artist_label("IU - Topic"), "IU")
-        self.assertEqual(_clean_artist_label("Artist VEVO"), "Artist")
-        self.assertEqual(_artist_aliases("이지금 [IU Official]"), ["IU"])
-        self.assertTrue(_artist_matches("Slowdive Official", "Slowdive"))
-        self.assertTrue(_artist_matches("이지금 [IU Official]", "IU"))
-        self.assertFalse(_artist_matches("Artist [Official]", "Official"))
-        self.assertEqual(
-            _strip_leading_artist("Henry Mancini", 'Henry Mancini "Moon River" (Official Visualizer)'),
-            "Moon River",
-        )
-        self.assertEqual(
-            _strip_leading_artist("Henry Mancini", 'Henry Mancini "Moon River" (Live)'),
-            "Moon River (Live)",
-        )
-        self.assertEqual(_strip_leading_artist("Bad Company", "Bad Company"), "Bad Company")
-        self.assertEqual(
-            _strip_leading_artist("Bad Company", "Bad Company (Official Audio)"),
-            "Bad Company (Official Audio)",
-        )
-        self.assertEqual(_strip_leading_artist("Henry Mancini", "Henry Mancini 'Don't'"), "Don't")
-        self.assertEqual(
-            _strip_leading_artist("Henry Mancini", "Henry Mancini 'Don't' (Official Audio)"),
-            "Don't",
-        )
-        self.assertEqual(_strip_leading_artist("Henry Mancini", "Henry Mancini 'Don't"), "'Don't")
-        self.assertEqual(
-            _extract_bilingual_inner_title("Meaning of you (너의 의미 (feat. 김창완))"),
-            "너의 의미",
-        )
-        self.assertEqual(
-            _extract_bilingual_inner_title("Song (너의 의미 (feat. A (B)))"),
-            "너의 의미",
-        )
-        self.assertIsNone(_extract_bilingual_inner_title("Palette (라이브)"))
-        # Linear-time regression guards against adversarial artist noise strings.
-        for bad, expected in (
-            ("a" * 5000 + " " * 5000 + "x", "a" * 5000 + " " * 5000 + "x"),
-            ("A" + " " * 2000 + "Official" + " " * 2000 + "x", "A" + " " * 2000 + "Official" + " " * 2000 + "x"),
-            ("a" + " Official" * 2000, "a"),
-            ("[" * 5000 + "a", "[" * 5000 + "a"),
-        ):
-            t0 = time.perf_counter()
-            self.assertEqual(_clean_artist_label(bad), expected)
-            self.assertEqual(_artist_aliases(bad), [])
-            self.assertLess(time.perf_counter() - t0, 0.2)
-
         # 1. GAFwrXOsL68: Reversed <Title> - <Artist> YouTube fallback (321s vs 320.5s)
         self.store.upsert_track(
             track_id="GAFwrXOsL68", source=TrackSource.YOUTUBE,
@@ -958,78 +876,9 @@ class ProviderResolutionTests(unittest.IsolatedAsyncioTestCase):
             res_badco = await self.search.resolve_track_bundle_async("BADCO000001", country="KR")
         self.assertIn("apple:200000006", [t["id"] for t in res_badco])
 
+    @needs_the_program
     async def test_catalog_normalization_v3_cases_and_guards(self):
-        # 1. Portuguese/Spanish "oficial" artist noise (YacrKDzDJo4)
-        self.assertEqual(_clean_artist_label("Tom Jobim Oficial"), "Tom Jobim")
-        self.assertEqual(_clean_artist_label("Tom Jobim Oficial Music"), "Tom Jobim")
-        self.assertEqual(_clean_artist_label("Tom Jobim Oficial Channel"), "Tom Jobim")
-        self.assertEqual(_clean_artist_label("Tom Jobim Oficial YouTube"), "Tom Jobim")
-        self.assertEqual(_clean_artist_label("Tom Jobim Oficial Artist Channel"), "Tom Jobim")
-        self.assertEqual(_clean_artist_label("Oficial"), "")
-        self.assertTrue(_artist_matches("Tom Jobim Oficial", "Tom Jobim"))
-
-        # 2. (Single Version / Mono) / (Album Version / Stereo) noise (wdHYbyik-p4)
-        # Also guards against false-matching "Mr." or period-less "Mr" (sKmGWPb5N3I) as karaoke.
-        for karaoke_title in (
-            "(MR)",
-            "[MR]",
-            "{MR}",
-            "Palette (MR)",
-            "Palette [MR]",
-            "Palette {MR}",
-            "Palette MR",
-            "Palette - MR",
-            "Palette (MR Version)",
-            "Palette (MR Ver.)",
-            "Palette (Live MR)",
-            "Palette (mr/inst)",
-            "Palette (MR 반주)",
-            "Palette (MR제거)",
-            "Palette MR 제거",
-            "Palette MR 포함",
-        ):
-            with self.subTest(karaoke_title=karaoke_title):
-                self.assertFalse(
-                    _matches_cross_service("IU", "Palette", 217, "IU", karaoke_title, 217)
-                )
-        for non_karaoke_title in (
-            "Me & Mr Jones",
-            "Amy Winehouse - Me & Mr Jones",
-            "AMY WINEHOUSE - ME & MR JONES",
-            "Mr Jones",
-            "Mr Blue Sky",
-            "Mr. Brightside",
-            "Mr. Tambourine Man",
-            "MR. BIG",
-        ):
-            with self.subTest(non_karaoke_title=non_karaoke_title):
-                self.assertTrue(
-                    _matches_cross_service("Artist", non_karaoke_title, 210, "Artist", non_karaoke_title, 210)
-                )
-        self.assertEqual(
-            _split_artist_tokens("Nile Rodgers x CHIC & Friends, Foo / Bar feat. Baz ft. Qux"),
-            ["Nile Rodgers", "CHIC", "Friends", "Foo", "Bar", "Baz", "Qux"],
-        )
-        self.assertEqual(_split_artist_tokens("Malcolm X"), ["Malcolm X"])
-        self.assertEqual(_split_artist_tokens("X Ambassadors"), ["X Ambassadors"])
-        self.assertTrue(
-            _matches_cross_service(
-                "The Marvelettes", "Please Mr. Postman (Remastered)", 149,
-                "The Marvelettes", "Please Mr. Postman (Single Version / Mono)", 149,
-            )
-        )
-        self.assertEqual(
-            _strip_title_noise("Please Mr. Postman (Remastered)"),
-            _strip_title_noise("Please Mr. Postman (Single Version / Mono)"),
-        )
-        self.assertEqual(
-            _strip_title_noise("Please Mr. Postman"),
-            _strip_title_noise("Please Mr. Postman (Album Version / Stereo)"),
-        )
-        self.assertEqual(
-            _strip_title_noise("Please Mr. Postman"),
-            _strip_title_noise("Please Mr. Postman - Radio Version / Mono"),
-        )
+        # 1. (Single Version / Mono) / (Album Version / Stereo) noise (wdHYbyik-p4)
         self.store.upsert_track(
             track_id="wdHYbyik-p4", source=TrackSource.YOUTUBE,
             artist="The Marvelettes", title="Please Mr. Postman (Remastered)",
@@ -1049,70 +898,7 @@ class ProviderResolutionTests(unittest.IsolatedAsyncioTestCase):
             res_postman = await self.search.resolve_track_bundle_async("wdHYbyik-p4", country="KR")
         self.assertIn("apple:300000001", [t["id"] for t in res_postman])
 
-        # 3. Iterative artist-part leading-prefix stripping + 『...』 quotes (U3e4AOd-DzE)
-        self.assertEqual(
-            _strip_leading_artist("옥상달빛 / Okdal", "옥상달빛 OKDAL 「수고했어, 오늘도」"),
-            "수고했어, 오늘도",
-        )
-        self.assertEqual(
-            _strip_leading_artist("옥상달빛 / Okdal", "옥상달빛 / OKDAL 「수고했어, 오늘도」"),
-            "수고했어, 오늘도",
-        )
-        self.assertEqual(
-            _strip_leading_artist("옥상달빛 / Okdal", "옥상달빛/OKDAL『수고했어, 오늘도』"),
-            "수고했어, 오늘도",
-        )
-        self.assertEqual(
-            _strip_leading_artist("옥상달빛 / Okdal", "옥상달빛 - OKDAL 『수고했어, 오늘도』 (Official Video)"),
-            "수고했어, 오늘도",
-        )
-        # Preservation guards
-        self.assertEqual(_strip_leading_artist("Okdal / 옥상달빛", "Okdal / 옥상달빛"), "Okdal / 옥상달빛")
-        self.assertEqual(_strip_leading_artist("Okdal", "Okdal-ish Song"), "Okdal-ish Song")
-        self.assertEqual(
-            _strip_leading_artist("옥상달빛 / Okdal", "옥상달빛 OKDAL - (Official Audio)"),
-            "옥상달빛 OKDAL - (Official Audio)",
-        )
-        self.assertEqual(_strip_leading_artist("Foo Bar", "Foo Bar - ..."), "Foo Bar - ...")
-
-        # 4. Pure-noise right-hand title recovery (etSbOs3aUqI) + negative guards
-        self.assertTrue(_is_pure_title_noise("Official Music Video"))
-        self.assertTrue(_is_pure_title_noise("Single Version / Mono"))
-        self.assertTrue(_is_pure_title_noise("Remastered"))
-        self.assertFalse(_is_pure_title_noise("My Song"))
-        self.assertFalse(_is_pure_title_noise("From Me to You"))
-        self.assertFalse(_is_pure_title_noise("From Yesterday"))
-        self.assertFalse(_is_pure_title_noise("Theme from New York"))
-        self.assertFalse(_is_pure_title_noise("feat. Gary Jules"))
-        self.assertFalse(_is_pure_title_noise("(From Yesterday)"))
-        self.assertEqual(_extract_feat_artist('"Mad World" (feat. Gary Jules)'), "Gary Jules")
-        self.assertEqual(_extract_feat_artist('"Mad World" ft. Gary Jules Official'), "Gary Jules")
-        self.assertEqual(_extract_feat_artist("Defeat. Enemy"), "")
-        self.assertEqual(
-            _unwrap_leading_quoted_title('"Mad World" (feat. Gary Jules)'),
-            "Mad World (feat. Gary Jules)",
-        )
-        self.assertEqual(
-            _split_artist_title('"Mad World" (feat. Gary Jules) - Official Music Video', "Gary Jules Official"),
-            ("Gary Jules", "Mad World (feat. Gary Jules)"),
-        )
-        self.assertEqual(
-            _split_artist_title('"Mad World" (feat. Gary Jules) - Official Music Video', ""),
-            ("Gary Jules", "Mad World (feat. Gary Jules)"),
-        )
-        # Negative guards: no channel and no feat -> leave untouched; "From ..." and Spotify sentinel stay intact
-        self.assertEqual(
-            _split_artist_title("Some Song - Official Music Video", ""),
-            ("Some Song", "Official Music Video"),
-        )
-        self.assertEqual(
-            _split_artist_title("The Beatles - From Me to You", "ClassicRock"),
-            ("The Beatles", "From Me to You"),
-        )
-        self.assertEqual(
-            _split_artist_title("Some Song - Remastered", "Spotify"),
-            ("Some Song", "Remastered"),
-        )
+        # 2. Pure-noise right-hand title recovery (etSbOs3aUqI) + negative guards
         self.store.upsert_track(
             track_id="etSbOs3aUqI", source=TrackSource.YOUTUBE,
             artist='"Mad World" (feat. Gary Jules)', title="Official Music Video",
@@ -1132,10 +918,6 @@ class ProviderResolutionTests(unittest.IsolatedAsyncioTestCase):
             res_mad = await self.search.resolve_track_bundle_async("etSbOs3aUqI", country="KR")
         self.assertIn("apple:208118932", [t["id"] for t in res_mad])
 
-        self.assertEqual(
-            _split_artist_title('"Mad World" (feat. Gary Jules) - Official Music Video', "Some Random Channel"),
-            ("Gary Jules", "Mad World (feat. Gary Jules)"),
-        )
         self.store.upsert_track(
             track_id="FEATPRIO001", source=TrackSource.YOUTUBE,
             artist='"Mad World" (feat. Gary Jules)', title="Official Music Video",
@@ -1214,34 +996,12 @@ class ProviderResolutionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([t["id"] for t in res_nerd_far], ["CHANTIER201"])
 
         # Negative guard: same-script third-party channel alias must NOT match even at delta 0s.
-        self.assertTrue(_is_cross_script_alias("너드커넥션", "NERD CONNECTION"))
-        self.assertTrue(_is_cross_script_alias("NERD CONNECTION", "너드커넥션"))
-        self.assertFalse(_is_cross_script_alias("Mad World", "ThirdPartyChannel"))
-        self.assertFalse(_is_cross_script_alias("가나다", "라마바"))
         cand_third_party = {
             "id": "apple:1738889899", "apple_song": "1738889899", "source": "apple_music",
             "artist": "ThirdPartyChannel", "title": "Mad World",
             "seconds": 190, "album": "Single", "release_year": 2020, "isrc": "US3RD2000099",
             "url": "https://music.apple.com/kr/song/1738889899", "duration_measured": True,
         }
-        self.assertIsNone(
-            TrackSearcher._pick_catalog_match(
-                "Mad World", "Mad World", 190, [cand_third_party], alt_artist="ThirdPartyChannel"
-            )
-        )
-        # Cross-script alias is capped at tier2 so primary-artist tier1 always wins.
-        cand_alias_exact = {**ap_nerd, "id": "apple:1738889881", "apple_song": "1738889881", "seconds": 258}
-        cand_primary_t1 = {
-            **ap_nerd, "id": "apple:1738889882", "apple_song": "1738889882",
-            "artist": "너드커넥션", "seconds": 263,
-        }
-        self.assertEqual(
-            TrackSearcher._pick_catalog_match(
-                "너드커넥션", "좋은 밤 좋은 꿈", 258,
-                [cand_alias_exact, cand_primary_t1], alt_artist="NERD CONNECTION",
-            )["id"],
-            "apple:1738889882",
-        )
         self.store.upsert_track(
             track_id="THIRDPARTY1", source=TrackSource.YOUTUBE,
             artist="Mad World", title="Mad World",
@@ -1366,26 +1126,6 @@ class ProviderResolutionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([t["id"] for t in res_us_only], ["USONLY00001"])
         self.assertFalse(any("/v1/catalog/us/songs" in u for u in us_only_urls))
 
-        # Adversarial O(n) linear-time guards (< 50ms each)
-        adv_artist = "/".join(f"p{i}" for i in range(400))
-        adv_cases = [
-            ("clean_oficial", lambda: _clean_artist_label("a" + " Oficial" * 2000)),
-            ("strip_many_parts", lambda: _strip_leading_artist(adv_artist, " ".join(f"p{i}" for i in range(20)) + " song")),
-            ("strip_repeated", lambda: _strip_leading_artist("aa/" * 500, "aa " * 500 + "song")),
-            ("pure_noise_spaces", lambda: _is_pure_title_noise("Single Version" + " " * 5000 + "x")),
-            ("feat_spaces", lambda: _extract_feat_artist(" " * 5000 + "feat. " + "(" * 5000)),
-            ("noise_bracket_spaces", lambda: _strip_title_noise("(Single Version" + " " * 5000 + "x")),
-            ("dash_qual_spaces", lambda: _strip_title_noise("Song - Single Version" + " " * 5000 + "/ mono")),
-            ("artist_split_spaces", lambda: _artist_matches("a" + " " * 5000 + "x", "b")),
-            ("trailing_spaces_x", lambda: _strip_title_noise("a" + " " * 5000 + "x")),
-            ("core_unclosed_parens_10k", lambda: _core_title_key("(" * 10000 + "a")),
-        ]
-        for label, fn in adv_cases:
-            t0 = time.perf_counter()
-            fn()
-            elapsed_ms = (time.perf_counter() - t0) * 1000.0
-            self.assertLess(elapsed_ms, 50.0, f"{label} took {elapsed_ms:.2f}ms")
-
     async def test_same_recording_arg_rejected_and_legacy_draft_revises_cleanly(self):
         self.store.upsert_track(
             track_id=YT_ID, source=TrackSource.YOUTUBE, artist="IU", title="Palette", seconds=217
@@ -1452,7 +1192,8 @@ class ProviderResolutionTests(unittest.IsolatedAsyncioTestCase):
             artist="Henry Mancini", title='Henry Mancini "Moon River" (Official Visualizer)',
             seconds=164, channel="Henry Mancini Official",
         )
-        # Ensure we test Python fallback path deterministically even if binary exists on PATH
+        program = ScriptedProgram({"999000111": "tier_1", "306677750": "tier_isrc"},
+                                  us_bridge_query="Henry Mancini Moon River")
         search = TrackSearcher(
             self.store,
             yt_dlp="yt-dlp",
@@ -1460,9 +1201,8 @@ class ProviderResolutionTests(unittest.IsolatedAsyncioTestCase):
             allow_live_network=True,
             apple_token_file=self.apple_file,
             apple_origin="https://radio.example.org",
-            recording_decider=None,
+            recording_decider=program,
         )
-        search._recording_decider = None
 
         calls: list[str] = []
 
@@ -1566,13 +1306,14 @@ class ProviderResolutionTests(unittest.IsolatedAsyncioTestCase):
 
             async def select(self, _ref, candidates, *, excluded_ids=(), preferred_isrc=None):
                 self.select_calls += 1
-                assert "111" not in [c["id"] for c in candidates]
+                assert [c["id"] for c in candidates] == ["111", "222"]
                 assert list(excluded_ids) == ["111"]
+                winner_id = "111" if self.select_calls == 1 else "222"
                 m = {
-                    "id": "222", "tier": "tier_1", "rank": 0, "duration_delta_s": 0,
+                    "id": winner_id, "tier": "tier_1", "rank": 0, "duration_delta_s": 0,
                     "artist_evidence": "primary_artist", "title_evidence": "exact_normalized", "isrc": None,
                 }
-                return {"winner": m, "evaluations": [{"id": "222", "accepted": m}]}
+                return {"winner": m, "evaluations": [{"id": winner_id, "accepted": m}]}
 
             async def close(self):
                 self.closed = True
@@ -1591,12 +1332,46 @@ class ProviderResolutionTests(unittest.IsolatedAsyncioTestCase):
             {"apple_song": "222", "artist": "IU", "title": "Palette", "seconds": 217, "isrc": None, "duration_measured": True},
         ]
         with patch.object(search, "_search_apple_catalog_sync", return_value=rows):
+            self.assertIsNone(await search.resolve_apple_song_for_storefront_async(track, country="KR", exclude_song_id="111"))
             res = await search.resolve_apple_song_for_storefront_async(track, country="KR", exclude_song_id="111")
         self.assertEqual(res, {"apple_song": "222", "seconds": 217, "storefront": "kr"})
-        self.assertEqual(decider.plan_calls, 1)
-        self.assertEqual(decider.select_calls, 1)
+        self.assertEqual(decider.plan_calls, 2)
+        self.assertEqual(decider.select_calls, 2)
         await search.cancel_background_tasks()
         self.assertTrue(decider.closed)
+
+    async def test_storefront_plan_rejection_does_not_cache_failed_isrc_lookup(self):
+        program = ScriptedProgram({"556677": "tier_isrc"})
+        search = TrackSearcher(
+            self.store,
+            allow_youtube=False,
+            allow_live_network=True,
+            apple_token_file=self.apple_file,
+            apple_origin="https://radio.example.org",
+            recording_decider=program,
+        )
+        track = {
+            "id": "spotify:track:2222222222222222222222",
+            "source": TrackSource.SPOTIFY,
+            "artist": "Artist",
+            "title": "TransientSong",
+            "seconds": 0,
+            "isrc": "KRA382400088",
+        }
+        recovered = [{
+            "apple_song": "556677", "seconds": 200, "isrc": track["isrc"],
+            "duration_measured": True,
+        }]
+        with (
+            patch.object(program, "plan", return_value={"rejected": "Unmeasured_reference_duration"}) as plan,
+            patch.object(search, "_lookup_apple_by_isrc_checked_sync", side_effect=[None, recovered]) as lookup,
+        ):
+            self.assertIsNone(await search.resolve_apple_song_for_storefront_async(track, country="KR"))
+            plan.assert_awaited_once()
+            self.assertEqual(plan.await_args.args[0]["duration_s"], 0)
+            hit = await search.resolve_apple_song_for_storefront_async({**track, "seconds": 200}, country="KR")
+            self.assertEqual(hit, {"apple_song": "556677", "seconds": 200, "storefront": "kr"})
+            self.assertEqual(lookup.call_count, 2)
 
     async def test_storefront_apple_song_unmeasured_and_isrc_error_not_cached(self):
         search = TrackSearcher(
@@ -1605,9 +1380,9 @@ class ProviderResolutionTests(unittest.IsolatedAsyncioTestCase):
             allow_live_network=True,
             apple_token_file=self.apple_file,
             apple_origin="https://radio.example.org",
-            recording_decider=None,
+            recording_decider=ScriptedProgram({"556677": "tier_isrc", "889900": "tier_isrc", "999000": "tier_1"},
+                                              us_bridge_query="BridgeErr Song"),
         )
-        search._recording_decider = None
 
         # P2-2: Unmeasured track with placeholder duration must NOT match via Step 1 ISRC.
         unmeasured = self.store.upsert_track(
@@ -1670,53 +1445,287 @@ class ProviderResolutionTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(hit2, {"apple_song": "889900", "seconds": 180, "storefront": "kr"})
             self.assertEqual(bridge_calls, 2)
 
-    async def test_storefront_apple_song_falls_through_on_decider_select_none(self):
-        track = self.store.upsert_track(
-            track_id="FALLTHRU001", source=TrackSource.YOUTUBE,
-            artist="IU", title="Palette", seconds=217, channel="IU - Topic",
-        )
+    async def test_storefront_apple_song_sold_under_another_recording_code(self):
+        code = "KRA382400077"
+        reissue = {
+            "apple_song": "777001", "artist": "IU", "title": "Palette", "seconds": 217,
+            "isrc": "KRA382400099", "duration_measured": True,
+        }
+        live = {**reissue, "apple_song": "777002", "title": "Palette (Live)", "isrc": "KRA382400100"}
+        longer = {**reissue, "apple_song": "777003", "seconds": 260, "isrc": "KRA382400101"}
 
-        class DropSelectDecider:
-            async def plan(self, _ref):
-                return {"plan": {
-                    "effective_artist": "IU",
-                    "effective_title": "Palette",
-                    "channel_alias": None,
-                    "swapped_credit": None,
-                    "queries": ["IU Palette", "IU Palette Fallback"],
-                    "us_bridge_query": None,
-                }}
+        def searcher(decider):
+            search = TrackSearcher(
+                self.store,
+                allow_youtube=False,
+                allow_live_network=True,
+                apple_token_file=self.apple_file,
+                apple_origin="https://radio.example.org",
+                recording_decider=decider,
+            )
+            return search
 
-            async def select(self, _ref, _cands, **_kw):
-                return None
+        async def resolve(search, track_id, sold_under_the_code):
+            track = self.store.upsert_track(
+                track_id=track_id, source=TrackSource.SPOTIFY,
+                artist="IU", title="Palette", seconds=217, isrc=code,
+            )
+            with (
+                patch.object(search, "_lookup_apple_by_isrc_checked_sync", return_value=sold_under_the_code),
+                patch.object(search, "_search_apple_catalog_sync", return_value=[live, longer, reissue]),
+            ):
+                return await search.resolve_apple_song_for_storefront_async(track, country="KR")
 
-            async def close(self):
-                pass
+        found = {"apple_song": "777001", "seconds": 217, "storefront": "kr"}
+        program = ScriptedProgram({"777001": "tier_1"})
+        self.assertEqual(await resolve(searcher(program), "spotify:track:3333333333333333333331", []), found)
+        self.assertEqual(program.asked, [(None, code)])
+        # No answer about the code is not an answer that the storefront lacks it.
+        program = ScriptedProgram({"777001": "tier_1"})
+        await resolve(searcher(program), "spotify:track:3333333333333333333332", None)
+        self.assertEqual({isrc for isrc, _ in program.asked}, {code})
 
-        search = TrackSearcher(
-            self.store,
-            allow_youtube=False,
-            allow_live_network=True,
-            apple_token_file=self.apple_file,
-            apple_origin="https://radio.example.org",
-            recording_decider=DropSelectDecider(),
-        )
-        rows = [{"apple_song": "222", "artist": "IU", "title": "Palette", "seconds": 217, "isrc": None, "duration_measured": True}]
-        with patch.object(search, "_search_apple_catalog_sync", return_value=rows) as mock_search:
-            res = await search.resolve_apple_song_for_storefront_async(track, country="KR")
-        self.assertEqual(res, {"apple_song": "222", "seconds": 217, "storefront": "kr"})
-        self.assertEqual(mock_search.call_count, 1)
+    async def test_nothing_is_chosen_without_an_answer_and_the_track_is_asked_about_again(self):
+        found = {"id": "apple:222", "apple_song": "222", "source": "apple_music", "artist": "IU", "title": "Palette",
+                 "seconds": 217, "isrc": None, "url": "https://music.apple.com/kr/song/222", "duration_measured": True}
+        for n, (missing, spotify) in enumerate((("plan", False), ("select", False), ("select", True), ("program", False))):
+            with self.subTest(missing=missing, spotify=spotify):
+                track = self.store.upsert_track(track_id=f"NOANSWER{n:03d}", source=TrackSource.YOUTUBE, artist="IU",
+                                                title="Palette", seconds=217, channel="IU - Topic")
+                program = ScriptedProgram({"222": "tier_1", "apple:222": "tier_1"})
+                search = TrackSearcher(self.store, allow_youtube=False, allow_live_network=True,
+                                       apple_token_file=self.apple_file, apple_origin="https://radio.example.org",
+                                       spotify_toml=self.spotify_file if spotify else None, recording_decider=program)
+                if missing == "program":
+                    search._recording_decider = None
+                silent = patch.object(program, missing, AsyncMock(return_value=None)) if missing != "program" else nullcontext()
+                with (
+                    patch.object(search, "_search_apple_catalog_sync", return_value=[found]) as apple,
+                    patch.object(search, "_search_spotify_api_sync", return_value=[]),
+                    patch.object(search, "_lookup_spotify_by_isrc_sync", return_value=[]),
+                ):
+                    with silent:
+                        self.assertIsNone(await search.resolve_apple_song_for_storefront_async(track, country="KR"))
+                        self.assertEqual(
+                            [t["id"] for t in await search.resolve_track_bundle_async(track["id"], country="KR")], [track["id"]])
+                        self.assertEqual(self.store.get_resolution(track["id"])["status"], "error")
+                        # At most one search each: a program that does not answer is not asked the next question.
+                        self.assertLessEqual(apple.call_count, 2)
+                    search._recording_decider = program
+                    self.assertEqual(await search.resolve_apple_song_for_storefront_async(track, country="KR"),
+                                     {"apple_song": "222", "seconds": 217, "storefront": "kr"})
+                    bundle = await search.resolve_track_bundle_async(track["id"], country="KR", force=True)
+                    self.assertEqual({t["id"] for t in bundle}, {track["id"], "apple:222"})
 
-    def test_editions_compatible_equivalence_laws(self):
-        self.assertTrue(_editions_compatible("Song (Live)", "Song (Live Acoustic)"))
-        self.assertTrue(_editions_compatible("Song (Live Acoustic)", "Song (Live)"))
-        self.assertTrue(_editions_compatible("Song (Live)", "Song (Unplugged)"))
-        self.assertTrue(_editions_compatible("Song (Unplugged)", "Song (Live)"))
-        self.assertTrue(_editions_compatible("Song (Live Acoustic)", "Song (Unplugged)"))
-        self.assertFalse(_editions_compatible("Song (Live)", "Song"))
-        self.assertFalse(_editions_compatible("Song (Live)", "Song (Acoustic)"))
-        self.assertFalse(_editions_compatible("Song (Live Remix)", "Song (Live)"))
-        self.assertFalse(_editions_compatible("Song (Live Cover)", "Song (Live)"))
+    def bundle_search(self, program) -> TrackSearcher:
+        return TrackSearcher(self.store, allow_youtube=False, allow_live_network=True, apple_token_file=self.apple_file,
+                             apple_origin="https://radio.example.org", spotify_toml=self.spotify_file,
+                             recording_decider=program)
+
+    async def test_a_recording_found_before_a_lost_answer_is_not_kept(self):
+        apple = {"id": "apple:222", "apple_song": "222", "source": "apple_music", "artist": "IU", "title": "Palette",
+                 "seconds": 225, "isrc": "KRA381700222", "url": "https://music.apple.com/kr/song/222",
+                 "duration_measured": True}
+        spotify = {"id": SPOTIFY_TRACK, "source": "spotify", "artist": "IU", "title": "Palette", "seconds": 216,
+                   "isrc": "KRA381700333", "url": "https://open.spotify.com/track/3333333333333333333333",
+                   "duration_measured": True}
+        track = self.store.upsert_track(track_id="LOSTANSWER1", source=TrackSource.YOUTUBE, artist="IU",
+                                        title="Palette", seconds=217, channel="IU - Topic")
+        program = ScriptedProgram({"apple:222": "tier_1", SPOTIFY_TRACK: "tier_1"}, pair=Pair.SECOND)
+        search, answer = self.bundle_search(program), program.select
+
+        async def silent_about_spotify(*args, **kwargs):
+            found = await answer(*args, **kwargs)
+            return found if len(program.asked) == 1 else None
+
+        async def linked() -> set[str]:
+            return {t["id"] for t in await search.resolve_track_bundle_async(track["id"], country="KR", force=True)}
+
+        with (
+            patch.object(search, "_search_apple_catalog_sync", return_value=[apple]),
+            patch.object(search, "_search_spotify_api_sync", return_value=[spotify]),
+            patch.object(search, "_lookup_spotify_by_isrc_sync", return_value=[]),
+        ):
+            with patch.object(program, "select", side_effect=silent_about_spotify):
+                self.assertEqual(await linked(), {track["id"]})
+            self.assertEqual(self.store.get_resolution(track["id"])["status"], "error")
+            with patch.object(program, "pair", AsyncMock(return_value=None)):
+                self.assertEqual(await linked(), {track["id"]})
+            self.assertEqual(self.store.get_resolution(track["id"])["status"], "error")
+            # The two are different releases, and the program keeps the Spotify one.
+            self.assertEqual(await linked(), {track["id"], SPOTIFY_TRACK})
+            self.assertEqual(self.store.get_resolution(track["id"])["status"], "resolved")
+            # What was linked stays, but a later lookup without an answer is not a finished one.
+            program.silent = True
+            self.assertEqual(await linked(), {track["id"], SPOTIFY_TRACK})
+        self.assertEqual(self.store.get_resolution(track["id"])["status"], "error")
+
+    async def test_the_program_says_which_of_two_services_stays(self):
+        for n, (stays, kept) in enumerate(((Pair.BOTH, {0, 1}), (Pair.FIRST, {0}), (Pair.SECOND, {1}))):
+            with self.subTest(stays=stays):
+                track = self.store.upsert_track(track_id=f"PAIRSTAYS{n:02d}", source=TrackSource.YOUTUBE, artist="IU",
+                                                title="Palette", seconds=217, channel="IU - Topic")
+                apple = {"id": f"apple:22{n}", "apple_song": f"22{n}", "source": "apple_music", "artist": "IU",
+                         "title": "Palette", "seconds": 216, "isrc": f"KRA38170022{n}",
+                         "url": f"https://music.apple.com/kr/song/22{n}", "duration_measured": True}
+                spotify_id = f"spotify:track:{str(n + 4) * 22}"
+                spotify = {**apple, "id": spotify_id, "source": "spotify", "seconds": 218, "isrc": f"KRA38170033{n}",
+                           "url": f"https://open.spotify.com/track/{str(n + 4) * 22}"}
+                program = ScriptedProgram({apple["id"]: "tier_1", spotify_id: "tier_1"}, pair=stays)
+                search = self.bundle_search(program)
+                with (
+                    patch.object(search, "_search_apple_catalog_sync", return_value=[apple]),
+                    patch.object(search, "_search_spotify_api_sync", return_value=[spotify]),
+                    patch.object(program, "pair", AsyncMock(wraps=program.pair)) as pair,
+                ):
+                    linked = {t["id"] for t in await search.resolve_track_bundle_async(track["id"], country="KR")}
+                self.assertEqual(linked, {track["id"]} | {(apple["id"], spotify_id)[side] for side in kept})
+                seconds, first, second = pair.await_args.args
+                self.assertEqual((seconds, first["id"], second["id"]), (217, apple["id"], spotify_id))
+
+    async def test_a_catalogue_song_is_linked_only_by_the_programs_answer(self):
+        self.store.upsert_track(track_id=APPLE_TRACK, source=TrackSource.APPLE_MUSIC, artist="IU", title="Palette",
+                                seconds=217, isrc=ISRC)
+        spotify = {"id": SPOTIFY_TRACK, "source": "spotify", "artist": "IU", "title": "Palette", "seconds": 218,
+                   "isrc": ISRC, "url": "https://open.spotify.com/track/3333333333333333333333",
+                   "duration_measured": True}
+        video = {"id": YT_ID, "artist": "IU", "title": "Palette", "raw_title": "IU - Palette (Official Audio)",
+                 "channel": "IU - Topic", "seconds": 219, "album": "", "release_year": 2017, "duration_measured": True}
+        program = ScriptedProgram({SPOTIFY_TRACK: "tier_isrc", YT_ID: "tier_1"})
+        search = TrackSearcher(self.store, yt_dlp="yt-dlp", allow_youtube=True, allow_live_network=True,
+                               apple_token_file=self.apple_file, apple_origin="https://radio.example.org",
+                               spotify_toml=self.spotify_file, recording_decider=program)
+
+        async def linked() -> set[str]:
+            return {t["id"] for t in await search.resolve_track_bundle_async(APPLE_TRACK, country="KR", force=True)}
+
+        with (
+            patch.object(search, "_lookup_spotify_by_isrc_sync", return_value=[spotify]) as by_code,
+            patch.object(search, "_fetch_youtube_candidates", AsyncMock(return_value=Videos([video]))) as videos,
+        ):
+            program.silent = True
+            self.assertEqual(await linked(), {APPLE_TRACK})
+            self.assertEqual(self.store.get_resolution(APPLE_TRACK)["status"], "error")
+            by_code.assert_not_called()
+            videos.assert_not_called()
+            program.silent = False
+            with patch.object(program, "select", AsyncMock(wraps=program.select)) as select:
+                self.assertEqual(await linked(), {APPLE_TRACK, SPOTIFY_TRACK, YT_ID})
+        self.assertEqual(self.store.get_resolution(APPLE_TRACK)["status"], "resolved")
+        # The channel and the full title of a video reach the program, which reads them.
+        asked = [(call.args[0]["isrc"], [(c["id"], c["channel"], c["raw_title"]) for c in call.args[1]])
+                 for call in select.call_args_list]
+        self.assertEqual(asked, [
+            (ISRC, [(SPOTIFY_TRACK, None, None)]),
+            (ISRC, [(YT_ID, "IU - Topic", "IU - Palette (Official Audio)")]),
+        ])
+
+    def video_search(self, program, printed: list[dict]) -> TrackSearcher:
+        """A search whose yt-dlp prints these descriptions of videos."""
+        yt_dlp = self.root / "yt-dlp"
+        yt_dlp.write_text("#!/bin/sh\ncat <<'EOF'\n" + "\n".join(map(json.dumps, printed)) + "\nEOF\n", encoding="utf-8")
+        yt_dlp.chmod(0o700)
+        return TrackSearcher(self.store, yt_dlp=str(yt_dlp), allow_youtube=True, allow_live_network=True,
+                             recording_decider=program)
+
+    async def test_a_video_that_nobody_named_is_not_a_finished_search(self):
+        self.store.upsert_track(track_id=APPLE_TRACK, source=TrackSource.APPLE_MUSIC, artist="IU", title="Palette", seconds=217)
+        program = ScriptedProgram({"namedByTube": "tier_1"})
+        search = self.video_search(program, [
+            {"id": "namedByTube", "title": "Any title", "track": "Palette", "artist": "IU", "channel": "IU - Topic",
+             "duration": 217.4},
+            {"id": "readByOcaml", "title": "IU - Good Day", "channel": "Fan", "duration": 234},
+            {"id": "readByOcaml", "title": "The same video", "duration": 234},
+            {"id": "tenHours001", "title": "Rain", "duration": 36000},
+            {"id": "onAirNow001", "title": "Live", "duration": None},
+        ])
+        with patch.object(program, "split", AsyncMock(return_value=None)):
+            # YouTube names the song of one video, so only the other video is left out.
+            videos = await search._fetch_youtube_candidates("IU", 5)
+            self.assertEqual(([video["id"] for video in videos.rows], videos.unread), (["namedByTube"], 1))
+            self.assertEqual([t["id"] for t in await search.search("IU", source="youtube")], ["namedByTube"])
+            await search.resolve_track_bundle_async(APPLE_TRACK, country="KR")
+            self.assertEqual(self.store.get_resolution(APPLE_TRACK)["status"], "error")
+        await search.resolve_track_bundle_async(APPLE_TRACK, country="KR", force=True)
+        self.assertEqual(self.store.get_resolution(APPLE_TRACK)["status"], "resolved")
+        found = await search.search("IU", source="youtube")
+        self.assertEqual([(t["id"], t["artist"], t["title"], t["seconds"]) for t in found],
+                         [("namedByTube", "IU", "Palette", 217), ("readByOcaml", "Artist", "IU - Good Day", 234)])
+
+    async def test_a_looked_up_video_takes_the_first_names_that_fit(self):
+        everyone = {"title": "Together", "track": "Together", "artists": [f"Singer {n}" for n in range(20)],
+                    "channel": "Label", "duration": 300}
+        search = self.video_search(ScriptedProgram({}), [everyone])
+        with patch("search.youtube_metadata", return_value={"title": "Everyone - Together", "author_name": "Label"}):
+            row, = (await search._look_up_youtube(YT_ID, measure=True)).rows
+            self.assertEqual((row["id"], row["artist"], row["title"], row["seconds"], row["duration_measured"]),
+                             (YT_ID, "Artist", "Everyone - Together", 300, True))
+            address = f"https://www.youtube.com/watch?v={YT_ID}"
+            with patch.object(search._recording_decider, "split", AsyncMock(return_value=None)):
+                self.assertEqual(await search.discover_public(address), [])
+            shown, = await search.discover_public(address)
+        self.assertEqual((shown["artist"], shown["title"]), ("Artist", "Everyone - Together"))
+        # YouTube names the song of this video, so nobody has to read a title.
+        search = self.video_search(ScriptedProgram({}), [{"title": "Any title", "track": "Palette", "artist": "IU", "duration": 217}])
+        with (
+            patch("search.youtube_metadata", return_value={"title": "Any title", "author_name": "Label"}),
+            patch.object(search._recording_decider, "split", AsyncMock(return_value=None)) as split,
+        ):
+            row, = await search.search(address)
+        self.assertEqual((row["artist"], row["title"]), ("IU", "Palette"))
+        split.assert_not_awaited()
+
+    @needs_the_program
+    async def test_a_video_titled_like_a_cover_finds_the_song_its_code_names(self):
+        track = self.store.upsert_track(track_id="COVERME0001", source=TrackSource.YOUTUBE, artist="Björk",
+                                        title="Cover Me", seconds=127, channel="Björk - Topic")
+        sold = {"apple_song": "1440857781", "artist": "Björk", "title": "Cover Me", "seconds": 126, "isrc": ISRC,
+                "duration_measured": True}
+        with patch.object(self.search, "_lookup_apple_by_isrc_checked_sync", return_value=[sold]):
+            found = await self.search.resolve_apple_song_for_storefront_async(track, country="JP", isrc_hint=ISRC)
+        self.assertEqual(found, {"apple_song": "1440857781", "seconds": 126, "storefront": "jp"})
+
+    async def test_a_storefront_that_cannot_be_reached_is_tried_again(self):
+        spotify = {"id": SPOTIFY_TRACK, "source": "spotify", "artist": "IU", "title": "Palette", "seconds": 217,
+                   "isrc": None, "url": "https://open.spotify.com/track/3333333333333333333333",
+                   "duration_measured": True}
+        # The query, or the storefront, that the network loses. `kr` is the station's own.
+        for n, (lost, found, status) in enumerate((
+            (None, [spotify], "resolved"), (None, [], "single_source"),
+            (("q", "KR"), [spotify], "error"), (("IU Palette", "KR"), [spotify], "error"),
+            (("us", "US"), [spotify], "error"), (("us", "US"), [], "error"),
+        )):
+            with self.subTest(lost=lost, spotify=bool(found)):
+                track = self.store.upsert_track(track_id=f"UNREACHED{n:02d}", source=TrackSource.YOUTUBE, artist="IU",
+                                                title="Palette", seconds=217, channel="IU - Topic")
+                program = ScriptedProgram({SPOTIFY_TRACK: "tier_1"}, us_bridge_query="us")
+                search = self.bundle_search(program)
+
+                def apple(query, _limit, country, *, exact_storefront):
+                    return None if (query, country) == lost else []
+
+                with (
+                    patch.object(search, "_search_apple_catalog_sync", side_effect=apple),
+                    patch.object(search, "_search_spotify_api_sync", return_value=found),
+                ):
+                    bundle = await search.resolve_track_bundle_async(track["id"], country="KR")
+                # What the working service found is used at once.
+                self.assertEqual({t["id"] for t in bundle} >= {track["id"], *(t["id"] for t in found)}, True)
+                self.assertEqual(self.store.get_resolution(track["id"])["status"], status)
+
+    async def test_health_says_whether_the_program_runs(self):
+        program = self.root / "matcher"
+        program.write_text(f"#!/bin/sh\necho '{names_line()}'\ncat >/dev/null\n", encoding="utf-8")
+        program.chmod(0o700)
+        for path, runs in ((program, True), (self.root / "missing", False)):
+            with self.subTest(runs=runs):
+                search = TrackSearcher(self.store, allow_youtube=False, recording_bin=str(path))
+                self.addAsyncCleanup(search.cancel_background_tasks)
+                self.assertFalse(search.has_recording_decider())
+                with nullcontext() if runs else self.assertLogs("radio.recording", "ERROR"):
+                    search.start_recording_decider()
+                    await search._recording_decider._transition
+                self.assertEqual(search.has_recording_decider(), runs)
 
     async def test_bundle_delegates_to_recording_decider_and_handles_errors(self):
         def _match(cid: str, tier: str = "tier_1", isrc_val: str | None = None) -> dict:
@@ -1726,10 +1735,9 @@ class ProviderResolutionTests(unittest.IsolatedAsyncioTestCase):
             }
 
         class BundleDecider:
-            def __init__(self, *, plan_resp, select_fn, refused: str | None = None):
+            def __init__(self, *, plan_resp, select_fn):
                 self._plan_resp = plan_resp
                 self._select_fn = select_fn
-                self.refused = refused
                 self.plan_refs: list[dict] = []
                 self.select_calls: list[tuple[dict, list[dict], str | None]] = []
 
@@ -1740,6 +1748,9 @@ class ProviderResolutionTests(unittest.IsolatedAsyncioTestCase):
             async def select(self, ref, candidates, *, excluded_ids=(), preferred_isrc=None):
                 self.select_calls.append((ref, candidates, preferred_isrc))
                 return self._select_fn(ref, candidates, preferred_isrc)
+
+            async def pair(self, _duration_s, _first, _second):
+                return Pair.BOTH
 
             async def close(self):
                 pass
@@ -1758,7 +1769,6 @@ class ProviderResolutionTests(unittest.IsolatedAsyncioTestCase):
             apple_token_file=self.apple_file, spotify_toml=self.spotify_file,
             apple_origin="https://radio.example.org", recording_decider=deriv_decider,
         )
-        self.assertTrue(s_deriv.has_recording_decider())
         with (
             patch.object(s_deriv, "_search_apple_catalog_sync") as mock_ap,
             patch.object(s_deriv, "_search_spotify_api_sync") as mock_sp,
@@ -1976,39 +1986,7 @@ class ProviderResolutionTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertIn("spotify", [call[0]["source"] for call in rev_decider.select_calls])
 
-        # 4. Graceful Python fallback when decider.select returns None mid-batch (no extra API call).
-        fb_track = self.store.upsert_track(
-            track_id="BNDFALL0001", source=TrackSource.YOUTUBE,
-            artist="FallbackArt", title="FallbackSong", seconds=210, channel="FallbackArt - Topic",
-        )
-        fb_ap = {
-            "id": "apple:801", "apple_song": "801", "source": "apple_music",
-            "artist": "FallbackArt", "title": "FallbackSong", "seconds": 210, "isrc": "USFBL2400801",
-            "url": "https://music.apple.com/kr/song/801", "duration_measured": True,
-        }
-        fb_decider = BundleDecider(
-            plan_resp={"plan": {
-                "effective_artist": "FallbackArt", "effective_title": "FallbackSong",
-                "channel_alias": None, "swapped_credit": None,
-                "queries": ["FallbackArt FallbackSong", "FallbackArt FallbackSong Alt"], "us_bridge_query": None,
-            }},
-            select_fn=lambda *_a: None,
-        )
-        s_fb = TrackSearcher(
-            self.store, allow_youtube=False, allow_live_network=True,
-            apple_token_file=self.apple_file, spotify_toml=self.spotify_file,
-            apple_origin="https://radio.example.org", recording_decider=fb_decider,
-        )
-        with (
-            patch.object(s_fb, "_search_apple_catalog_sync", return_value=[fb_ap]) as mock_fb_ap,
-            patch.object(s_fb, "_search_spotify_api_sync", return_value=[]),
-            patch.object(s_fb, "_lookup_spotify_by_isrc_sync", return_value=[]),
-        ):
-            res_fb = await s_fb.resolve_track_bundle_async(fb_track["id"], country="KR")
-        self.assertEqual({t["id"] for t in res_fb}, {fb_track["id"], "apple:801"})
-        self.assertEqual(mock_fb_ap.call_count, 1)
-
-        # 5. Empty queries from decider.plan does not raise, and refused decider reports False.
+        # 4. Empty queries from decider.plan does not raise.
         empty_track = self.store.upsert_track(
             track_id="BNDEMPTY001", source=TrackSource.YOUTUBE,
             artist="Empty", title="Song", seconds=180,
@@ -2027,49 +2005,23 @@ class ProviderResolutionTests(unittest.IsolatedAsyncioTestCase):
             apple_origin="https://radio.example.org", recording_decider=empty_decider,
         )
         self.assertEqual([t["id"] for t in await s_empty.resolve_track_bundle_async(empty_track["id"], country="KR")], [empty_track["id"]])
-        empty_decider.refused = "not_runnable"
-        self.assertFalse(s_empty.has_recording_decider())
 
-        # 6. SPOTIFY seed transient _lookup_apple_by_isrc_checked_sync None records "error" not "single_source".
+        # 5. SPOTIFY seed transient _lookup_apple_by_isrc_checked_sync None records "error" not "single_source".
         sp_seed = self.store.upsert_track(
             track_id="spotify:track:9999999999999999999999", source=TrackSource.SPOTIFY,
             artist="ErrSeed", title="ErrSong", seconds=205, isrc="USERR2400999",
         )
         with (
-            patch.object(s_fb, "_lookup_apple_by_isrc_checked_sync", return_value=None) as mock_seed_checked,
-            patch.object(s_fb, "_lookup_spotify_by_isrc_sync", return_value=[]),
+            patch.object(s_empty, "_lookup_apple_by_isrc_checked_sync", return_value=None) as mock_seed_checked,
+            patch.object(s_empty, "_lookup_spotify_by_isrc_sync", return_value=[]),
         ):
-            res_seed = await s_fb.resolve_track_bundle_async(sp_seed["id"], country="KR")
+            res_seed = await s_empty.resolve_track_bundle_async(sp_seed["id"], country="KR")
         self.assertEqual([t["id"] for t in res_seed], [sp_seed["id"]])
         mock_seed_checked.assert_called_once()
         self.assertEqual(self.store.get_resolution(sp_seed["id"])["status"], "error")
 
-    async def test_python_fallback_isrc_and_tier_order_parity(self):
-        # 1. Matching ref_isrc exceeding ISRC_MAX_DELTA_SECONDS (15s) is strictly rejected (no Tier-2 fallthrough).
-        cand_same_isrc_far = {
-            "id": "apple:901", "apple_song": "901", "source": "apple_music",
-            "artist": "IU", "title": "Palette", "seconds": 240, "isrc": "KRA381700001",
-            "duration_measured": True,
-        }
-        self.assertIsNone(
-            TrackSearcher._pick_catalog_match(
-                "IU", "Palette", 217, [cand_same_isrc_far], ref_isrc="KRA381700001"
-            )
-        )
-
-        # 2. Swapped fallback enforces ref_isrc conflict rejection.
-        cand_swapped_conflict = {
-            "id": "apple:902", "apple_song": "902", "source": "apple_music",
-            "artist": "Beach House", "title": "Space Song", "seconds": 321,
-            "isrc": "USWRONG00001", "duration_measured": True,
-        }
-        self.assertIsNone(
-            TrackSearcher._pick_swapped_catalog_match(
-                "Beach House", "Space Song", 321, [cand_swapped_conflict], ref_isrc="USRIGHT00001"
-            )
-        )
-
-        # 3. Per-query Python fallback must NOT short-circuit on Tier_2 before a later query returns Tier_1.
+    @needs_the_program
+    async def test_a_later_query_can_find_a_better_match(self):
         t_tier = self.store.upsert_track(
             track_id="TIERORD0001", source=TrackSource.YOUTUBE,
             artist="IU", title="Palette (Official MV)", seconds=240, channel="IU Official",

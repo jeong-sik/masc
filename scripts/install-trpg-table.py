@@ -33,17 +33,17 @@ import trpg_table_patch as patch_module  # noqa: E402
 INSTALLATION = package.INSTALLATION
 SLUG = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
 # The models the package asks: the narrator of each scene, and the painter of
-# its picture in a campaign opened with pictures. Without a draw slot the host
+# its picture in a campaign opened with pictures. Without the draw table the host
 # keeps trying the oldest picture, one record per try. The same model may do both.
 # A model that thinks before it answers spent 8,570 to 13,964 tokens on each
 # picture it answered, and one in ten ran out at 16384 before answering (RFC
 # §6.1): draw takes twice that.
-MODEL_SLOTS = """[runtime.addon_exact_lanes.trpg-table.narrate]
-slots = ["<runtime id>.<model id>"]
+MODEL_TABLES = """[runtime.addon_exact_lanes.trpg-table.narrate]
+steps = [{ service = "<service>", model = "<model>" }]
 max_output_tokens = 8192
 
 [runtime.addon_exact_lanes.trpg-table.draw]
-slots = ["<runtime id>.<model id>"]
+steps = [{ service = "<service>", model = "<model>" }]
 max_output_tokens = 32768
 """
 # A picture is asked beside the next narration, so the host runs two model
@@ -290,7 +290,7 @@ def install(args: argparse.Namespace, addons: Path) -> int:
             print(f"# {NO_PATCH}\n")
         else:
             print(f"# {patch_path}{' (changed)' if patch != old_patch else ''}\n{patch}")
-        print(f"# Add to {config / 'runtime.toml'}; this script does not edit it:\n{MODEL_SLOTS}")
+        print(f"# Add to {config / 'runtime.toml'}; this script does not edit it:\n{MODEL_TABLES}")
         return 1 if refused else 0
     if refused:
         raise ValueError("\n".join(refused))
@@ -307,7 +307,7 @@ def install(args: argparse.Namespace, addons: Path) -> int:
         report.append(NO_PATCH)
     else:
         report.append(f"Patch {patch_path}" if write_atomic(patch_path, patch) else f"Patch {patch_path} (unchanged)")
-    report.append(f"Add to {config / 'runtime.toml'}:\n{MODEL_SLOTS}")
+    report.append(f"Add to {config / 'runtime.toml'}:\n{MODEL_TABLES}")
     print("\n".join(report), file=sys.stderr)
     return 0
 

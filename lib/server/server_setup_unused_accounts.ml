@@ -5,39 +5,9 @@ module Setup_actions = Server_runtime_setup_actions
 
 open Result.Syntax
 
-let respond ~status ~request reqd message =
-  Http.Response.json_value ~status ~request ~extra_headers:[ "cache-control", "no-store" ]
-    (Server_refusal.json message) reqd
-
-let answer ~request reqd json =
-  Http.Response.json_value ~request ~extra_headers:[ "cache-control", "no-store" ] json reqd
+(* --- Removing a login --- *)
 
 let runtime_root ~base_path = Common.masc_dir_from_base_path ~base_path
-
-(* The homes the providers of runtime.toml run on: each [account-home], and
-   for a Codex or Claude Code provider the home its client resolves, which is
-   the inherited CODEX_HOME or CLAUDE_CONFIG_DIR when it declares none. *)
-let declared_homes (config : Runtime_schema.config) =
-  List.concat_map
-    (fun (provider : Runtime_schema.provider) ->
-       let declaration = provider.account_home in
-       let resolved =
-         match Runtime_setup_spec.choice_of_provider provider with
-         | Some Runtime_setup_spec.Codex ->
-           Runtime_official_account.resolve_home ~client:Runtime_official_account.Codex ~declaration
-           |> Result.to_list
-         | Some Runtime_setup_spec.Claude_code ->
-           Runtime_official_account.resolve_home ~client:Runtime_official_account.Claude_code
-             ~declaration
-           |> Result.to_list
-         | Some
-             Runtime_setup_spec.(
-               ( Ollama | Llama_cpp | Vllm | Openai_compatible | Messages | Gemini | Vertex_gemini
-               | Mistral_vibe | Kimi_acp | Antigravity_acp ))
-         | None -> []
-       in
-       Option.to_list declaration @ resolved)
-    config.providers
 
 (* The account homes are read and removed on a system thread, as their
    folder functions ask of a caller in a fiber. *)
@@ -53,56 +23,6 @@ let refused refusal =
    | Homes.Unreadable detail -> Log.Server.warn "The account homes could not be read: %s" detail
    | Homes.Not_a_home | Homes.Declared -> ());
   refusal_status refusal, Homes.refusal_message refusal
-
-let entry_json ~row_of (entry : Homes.entry) =
-  `Assoc
-    [ "client", `String (Homes.client_to_string entry.client)
-    ; "account_id", `String entry.account_id
-    ; "modified_at", `String (Time_codec.rfc3339_of_unix entry.modified)
-    ; ( "integration_id"
-      , match row_of entry.client with
-        | Some id -> `String id
-        | None -> `Null )
-    ; ( "account"
-      , Runtime_account_email.account_json
-          (Runtime_account_email.read_home entry.client ~account_home:entry.home) )
-    ]
-
-(* The client row of each client, read from the inventory once a list. *)
-let rows_of config =
-  let codex = lazy (Setup_actions.client_row_of_config config Runtime_account_home_layout.Codex_home) in
-  let claude = lazy (Setup_actions.client_row_of_config config Runtime_account_home_layout.Claude_home) in
-  function
-  | Runtime_account_home_layout.Codex_home -> Lazy.force codex
-  | Runtime_account_home_layout.Claude_home -> Lazy.force claude
-
-let list ~base_path request reqd =
-  let listed =
-    let* config = Setup_actions.config ~base_path
-      |> Result.map_error Server_setup_account_addition.setup_error in
-    on_system_thread (fun () ->
-      Homes.list ~runtime_root:(runtime_root ~base_path) ~declared:(declared_homes config))
-    |> Result.map (fun entries -> config, entries)
-    |> Result.map_error (fun detail -> refused (Homes.Unreadable detail))
-  in
-  match listed with
-  | Ok (config, entries) ->
-    let row_of = rows_of config in
-    answer ~request reqd (`Assoc [ "accounts", `List (List.map (entry_json ~row_of) entries) ])
-  | Error (status, message) -> respond ~status ~request reqd message
-
-let parse_home body =
-  let expected = "Expected exactly client (codex or claude) and account_id." in
-  match Yojson.Safe.from_string body with
-  | exception Yojson.Json_error _ -> Error expected
-  | `Assoc fields
-    when List.sort String.compare (List.map fst fields) = [ "account_id"; "client" ] ->
-    (match List.assoc_opt "client" fields, List.assoc_opt "account_id" fields with
-     | Some (`String client), Some (`String account_id) ->
-       Option.to_result ~none:expected (Homes.client_of_string client)
-       |> Result.map (fun client -> client, account_id)
-     | _ -> Error expected)
-  | _ -> Error expected
 
 (* The home's login key is held by a login on it, or by a check or removal
    of it, which hold the key the same way. *)
@@ -123,7 +43,7 @@ let home_key ~runtime_root client ~account_id =
    text declares, its references are forgotten, and it is removed. The text
    comes back as it was, so nothing is written. *)
 let remove_under_lock ~runtime_root ~runtime_config_path client ~account_id =
-  let outcome = ref (Error (refused (Homes.Unreadable "the config lock was not taken"))) in
+  let outcome = ref (Error (`Service_unavailable, "runtime.toml could not be locked or read.")) in
   let edit text =
     outcome :=
       (let* config =
@@ -133,7 +53,7 @@ let remove_under_lock ~runtime_root ~runtime_config_path client ~account_id =
        in
        let* home =
          on_system_thread (fun () ->
-           Homes.unused_home ~runtime_root ~declared:(declared_homes config) client ~account_id)
+           Homes.unused_home ~runtime_root ~declared:(Homes.declared config) client ~account_id)
          |> Result.map_error refused
        in
        let* () =
@@ -150,11 +70,11 @@ let remove_under_lock ~runtime_root ~runtime_config_path client ~account_id =
             , "The account home could not be removed completely. Remove it again." )));
     Ok text
   in
-  match Runtime.edit_config_text_if_changed ~runtime_config_path edit with
-  | Ok (Runtime.Config_text_unchanged _ | Runtime.Config_text_committed _) -> !outcome
-  | Error detail ->
-    Log.Server.warn "The config lock for an account home removal failed: %s" detail;
-    Error (`Service_unavailable, "runtime.toml could not be locked or read.")
+  (match Runtime.edit_config_text_if_changed ~runtime_config_path edit with
+   | Ok (Runtime.Config_text_unchanged _ | Runtime.Config_text_committed _) -> ()
+   | Error detail ->
+     Log.Server.warn "The config lock for an account home removal failed: %s" detail);
+  !outcome
 
 let audit state ~actor ~client ~account_id outcome =
   try
@@ -183,17 +103,81 @@ let remove_home ~base_path ~actor client ~account_id =
   | Ok outcome -> outcome
   | Error (_ : Session.error) -> Error home_busy
 
-let remove state ~actor ~body request reqd =
+(* The audit row follows the home even when the request is cut off meanwhile. *)
+let remove_login state ~actor client ~account_id =
   let base_path = (Mcp_server.workspace_config state).Workspace.base_path in
-  let removed =
-    let* client, account_id =
-      parse_home body |> Result.map_error (fun message -> `Bad_request, message) in
-    let outcome = remove_home ~base_path ~actor client ~account_id in
+  let outcome = remove_home ~base_path ~actor client ~account_id in
+  Eio.Cancel.protect (fun () ->
     audit state ~actor ~client ~account_id
       (match outcome with
        | Ok () -> Audit_log.Success
-       | Error ((_ : Httpun.Status.t), message) -> Audit_log.Failure message);
-    outcome
+       | Error ((_ : Httpun.Status.t), message) -> Audit_log.Failure message));
+  outcome
+
+(* --- The routes of the setup screen --- *)
+
+let respond ~status ~request reqd message =
+  Http.Response.json_value ~status ~request ~extra_headers:[ "cache-control", "no-store" ]
+    (Server_refusal.json message) reqd
+
+let answer ~request reqd json =
+  Http.Response.json_value ~request ~extra_headers:[ "cache-control", "no-store" ] json reqd
+
+let entry_json ~row_of (entry : Homes.entry) =
+  `Assoc
+    [ "client", `String (Homes.client_to_string entry.client)
+    ; "account_id", `String entry.account_id
+    ; "modified_at", `String (Time_codec.rfc3339_of_unix entry.modified)
+    ; ( "integration_id"
+      , match row_of entry.client with
+        | Some id -> `String id
+        | None -> `Null )
+    ; ( "account"
+      , Runtime_account_email.account_json
+          (Runtime_account_email.read_home entry.client ~account_home:entry.home) )
+    ]
+
+(* The client row of each client, read from the inventory once a list. *)
+let rows_of config =
+  let codex = lazy (Setup_actions.client_row_of_config config Runtime_account_home_layout.Codex_home) in
+  let claude = lazy (Setup_actions.client_row_of_config config Runtime_account_home_layout.Claude_home) in
+  function
+  | Runtime_account_home_layout.Codex_home -> Lazy.force codex
+  | Runtime_account_home_layout.Claude_home -> Lazy.force claude
+
+let list ~base_path request reqd =
+  let listed =
+    let* config = Setup_actions.config ~base_path
+      |> Result.map_error Server_setup_account_addition.setup_error in
+    on_system_thread (fun () ->
+      Homes.list ~runtime_root:(runtime_root ~base_path) ~declared:(Homes.declared config))
+    |> Result.map (fun entries -> config, entries)
+    |> Result.map_error (fun detail -> refused (Homes.Unreadable detail))
+  in
+  match listed with
+  | Ok (config, entries) ->
+    let row_of = rows_of config in
+    answer ~request reqd (`Assoc [ "accounts", `List (List.map (entry_json ~row_of) entries) ])
+  | Error (status, message) -> respond ~status ~request reqd message
+
+let parse_home body =
+  let expected = "Expected exactly client (codex or claude) and account_id." in
+  match Yojson.Safe.from_string body with
+  | exception Yojson.Json_error _ -> Error expected
+  | `Assoc fields
+    when List.sort String.compare (List.map fst fields) = [ "account_id"; "client" ] ->
+    (match List.assoc_opt "client" fields, List.assoc_opt "account_id" fields with
+     | Some (`String client), Some (`String account_id) ->
+       Option.to_result ~none:expected (Homes.client_of_string client)
+       |> Result.map (fun client -> client, account_id)
+     | _ -> Error expected)
+  | _ -> Error expected
+
+let remove state ~actor ~body request reqd =
+  let removed =
+    let* client, account_id =
+      parse_home body |> Result.map_error (fun message -> `Bad_request, message) in
+    remove_login state ~actor client ~account_id
   in
   match removed with
   | Ok () -> answer ~request reqd (`Assoc [ "ok", `Bool true ])
@@ -208,7 +192,7 @@ let models_client : Runtime_account_home_layout.client -> Runtime_client_models.
 
 let unused_home ~base_path config client ~account_id =
   on_system_thread (fun () ->
-    Homes.unused_home ~runtime_root:(runtime_root ~base_path) ~declared:(declared_homes config) client
+    Homes.unused_home ~runtime_root:(runtime_root ~base_path) ~declared:(Homes.declared config) client
       ~account_id)
   |> Result.map_error refused
 

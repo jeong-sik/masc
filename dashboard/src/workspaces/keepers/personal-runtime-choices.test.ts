@@ -2,6 +2,7 @@
 import { render } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import { html } from '../../lib/html'
+import { checkOffer } from '../account/account-check-offer'
 import { ProviderAccountList } from '../account/provider-account-list'
 import { accountNumberWord } from '../provider-credentials/account-facts'
 import type { MultiAccountIntegration, MultiAccountProviderAccount } from '../runtime/types'
@@ -13,9 +14,18 @@ const CLAUDE: MultiAccountIntegration = {
   integration_id: 'claude_code',
   display_name: 'Claude Code',
   connect: ['login', 'key'],
-  models: ['sonnet'],
+  models: [{ model: 'sonnet', efforts: [], thinkingSwitch: false }],
   calls: 'allowed',
 }
+
+type RuntimeRow = Parameters<typeof decodePersonalProviderAccounts>[0]['runtimes'][number]
+
+const runtime = (
+  runtimeId: string,
+  providerAccountId: string,
+  model: string,
+  asked: Partial<Pick<RuntimeRow, 'effort' | 'thinking' | 'unread'>> = {},
+): RuntimeRow => ({ runtimeId, providerAccountId, model, effort: null, thinking: null, unread: null, ...asked })
 
 describe('personal runtime choices', () => {
   it('offers only runtimes that can start, tells two of the same model apart, and keeps an unoffered held runtime as what it is', () => {
@@ -27,16 +37,16 @@ describe('personal runtime choices', () => {
         { providerAccountId: 'pa-codex', kind: 'LOGIN', integrationId: 'codex', blocked: null },
       ],
       runtimes: [
-        { runtimeId: 'pa-login.sonnet', providerAccountId: 'pa-login', model: { __typename: 'ProviderRuntimeModelKnown', model: 'sonnet' } },
-        { runtimeId: 'pa-key.sonnet', providerAccountId: 'pa-key', model: { __typename: 'ProviderRuntimeModelKnown', model: 'sonnet' } },
-        { runtimeId: 'pa-login.gone', providerAccountId: 'pa-login', model: { __typename: 'ProviderRuntimeModelUnread', reason: 'MODEL_NOT_BOUND' } },
-        { runtimeId: 'pa-nokey.sonnet', providerAccountId: 'pa-nokey', model: { __typename: 'ProviderRuntimeModelKnown', model: 'sonnet' } },
-        { runtimeId: 'pa-codex.gpt', providerAccountId: 'pa-codex', model: { __typename: 'ProviderRuntimeModelKnown', model: 'gpt' } },
+        runtime('pa-login.sonnet', 'pa-login', 'sonnet'),
+        runtime('pa-key.sonnet', 'pa-key', 'sonnet'),
+        runtime('pa-login.gone', 'pa-login', 'gone', { unread: 'NOT_MATERIALIZED' }),
+        runtime('pa-nokey.sonnet', 'pa-nokey', 'sonnet'),
+        runtime('pa-codex.gpt', 'pa-codex', 'gpt'),
       ],
     })
     const list = runtimeList(data, [
       CLAUDE,
-      { integration_id: 'codex', display_name: 'Codex', connect: ['login'], models: ['gpt'], calls: 'refused' },
+      { integration_id: 'codex', display_name: 'Codex', connect: ['login'], models: [{ model: 'gpt', efforts: [], thinkingSwitch: false }], calls: 'refused' },
     ])
     const offered = menuChoices(list.menu)
     expect(offered.map((c) => c.runtimeId)).toEqual(['pa-login.sonnet', 'pa-key.sonnet'])
@@ -45,7 +55,7 @@ describe('personal runtime choices', () => {
 
     expect(heldRuntime('pa-login.sonnet', list)).toMatchObject({ kind: 'offered' })
     expect(heldRuntime('pa-login.gone', list))
-      .toEqual({ kind: 'not_offered', runtimeId: 'pa-login.gone', provider: 'Claude Code', why: 'model_unknown' })
+      .toMatchObject({ kind: 'not_offered', why: 'model_refused', label: expect.stringContaining('gone') })
     expect(heldRuntime('pa-nokey.sonnet', list)).toMatchObject({ kind: 'not_offered', why: 'key_missing' })
     expect(heldRuntime('pa-codex.gpt', list)).toMatchObject({ kind: 'not_offered', why: 'calls_refused' })
     expect(heldRuntime('pa-removed.sonnet', list)).toMatchObject({ kind: 'not_offered', why: 'not_listed' })
@@ -54,6 +64,22 @@ describe('personal runtime choices', () => {
     // The hero and the roster read one set of words, so neither calls an unoffered runtime fine.
     expect(heldWords(heldRuntime('pa-login.gone', list)).tone).toBe('warn')
     expect(heldWords(heldRuntime('pa-login.sonnet', runtimeList(null, null))).tone).toBe('info')
+  })
+
+  it('tells the efforts of one model on one account apart', () => {
+    const data = decodePersonalProviderAccounts({
+      accounts: [{ providerAccountId: 'pa-login', kind: 'LOGIN', integrationId: 'claude_code', blocked: null }],
+      runtimes: [
+        runtime('pa-login.sonnet', 'pa-login', 'sonnet'),
+        runtime('pa-login.sonnet-low', 'pa-login', 'sonnet', { effort: 'low' }),
+        runtime('pa-login.sonnet-high', 'pa-login', 'sonnet', { effort: 'high' }),
+        runtime('pa-login.sonnet-thinking', 'pa-login', 'sonnet', { thinking: true }),
+        runtime('pa-login.sonnet-no-thinking', 'pa-login', 'sonnet', { thinking: false }),
+      ],
+    })
+    const choices = menuChoices(runtimeList(data, [CLAUDE]).menu)
+    expect(choices).toHaveLength(5)
+    expect(new Set(choices.map(({ label }) => label)).size).toBe(choices.length)
   })
 
   it('numbers an account the same in the runtime select and on its Account row', () => {
@@ -69,10 +95,10 @@ describe('personal runtime choices', () => {
         { providerAccountId: 'pa-c', kind: 'KEY_READABLE', integrationId: 'claude_code', blocked: null },
       ],
       runtimes: [
-        { runtimeId: 'pa-b.sonnet', providerAccountId: 'pa-b', model: { __typename: 'ProviderRuntimeModelKnown', model: 'sonnet' } },
-        { runtimeId: 'pa-a.sonnet', providerAccountId: 'pa-a', model: { __typename: 'ProviderRuntimeModelKnown', model: 'sonnet' } },
-        { runtimeId: 'pa-a.opus', providerAccountId: 'pa-a', model: { __typename: 'ProviderRuntimeModelKnown', model: 'opus' } },
-        { runtimeId: 'pa-c.opus', providerAccountId: 'pa-c', model: { __typename: 'ProviderRuntimeModelKnown', model: 'opus' } },
+        runtime('pa-b.sonnet', 'pa-b', 'sonnet'),
+        runtime('pa-a.sonnet', 'pa-a', 'sonnet'),
+        runtime('pa-a.opus', 'pa-a', 'opus'),
+        runtime('pa-c.opus', 'pa-c', 'opus'),
       ],
     })
     const labels = new Map(menuChoices(runtimeList(data, [CLAUDE]).menu).map((c) => [c.runtimeId, c.label]))
@@ -85,6 +111,7 @@ describe('personal runtime choices', () => {
       <${ProviderAccountList}
         accounts=${accounts}
         integrations=${[CLAUDE]}
+        offerOf=${(id: string) => checkOffer(id, [CLAUDE])}
         onVerify=${() => undefined}
         onLogin=${() => undefined}
         onRemove=${() => undefined}
@@ -98,9 +125,9 @@ describe('personal runtime choices', () => {
 
   it('says the runtime settings are unreadable, not that every runtime is broken, when the server cannot read them', () => {
     const accounts = [{ providerAccountId: 'pa-login', kind: 'LOGIN' as const, integrationId: 'claude_code', blocked: null }]
-    const unread = (reason: 'CONFIGURATION_UNAVAILABLE' | 'MODEL_NOT_BOUND') => runtimeList(decodePersonalProviderAccounts({
+    const unread = (reason: 'CONFIGURATION_UNAVAILABLE' | 'NOT_MATERIALIZED') => runtimeList(decodePersonalProviderAccounts({
       accounts,
-      runtimes: [{ runtimeId: 'pa-login.sonnet', providerAccountId: 'pa-login', model: { __typename: 'ProviderRuntimeModelUnread', reason } }],
+      runtimes: [runtime('pa-login.sonnet', 'pa-login', 'sonnet', { unread: reason })],
     }), null)
 
     const settings = unread('CONFIGURATION_UNAVAILABLE')
@@ -108,10 +135,10 @@ describe('personal runtime choices', () => {
     expect(menuWords(settings.menu).connect).toBe(false)
     expect(heldRuntime('pa-login.sonnet', settings)).toMatchObject({ kind: 'not_offered', why: 'settings_unread' })
 
-    const unbound = unread('MODEL_NOT_BOUND')
-    expect(unbound.menu).toEqual({ kind: 'empty', why: 'nothing_ready' })
-    expect(menuWords(unbound.menu).connect).toBe(true)
+    const unmade = unread('NOT_MATERIALIZED')
+    expect(unmade.menu).toEqual({ kind: 'empty', why: 'nothing_ready' })
+    expect(menuWords(unmade.menu).connect).toBe(true)
     expect(heldWords(heldRuntime('pa-login.sonnet', settings)).reason)
-      .not.toBe(heldWords(heldRuntime('pa-login.sonnet', unbound)).reason)
+      .not.toBe(heldWords(heldRuntime('pa-login.sonnet', unmade)).reason)
   })
 })

@@ -18,23 +18,26 @@ let error_to_string = function
 
 let attempts = 3
 
-let commit zone ~person event =
+let draft ~person event =
   let* body =
     Result.map_error (fun error -> Body_not_built error) (Authz_slack_link_event.to_body event)
   in
-  let draft =
+  Ok
     { Authz_zone.author = Author.Authenticated (Principal.Human person)
     ; kind = Authz_record.Kind.Slack_link
     ; body
     }
-  in
+;;
+
+let commit zone ~person event =
+  let* draft = draft ~person event in
   Result.map_error (fun error -> Commit_failed error) (Authz_zone.commit zone draft)
 ;;
 
 (* An id that the snapshot already names, live or unlinked, is drawn again. On
    the last attempt it goes to the zone all the same, which refuses it as
    used. *)
-let link zone ~person ~draw account =
+let prepare_link zone ~person ~draw account =
   let team_id = Slack_account.team_id account in
   let slack_user_id = Slack_account.slack_user_id account in
   let rec go left =
@@ -45,14 +48,47 @@ let link zone ~person ~draw account =
     if Authz_slack_link_state.mem slack_links link_id && left > 1
     then go (left - 1)
     else
-      Result.map
-        (fun (_ : Authz_zone.committed) -> link_id)
-        (commit
-           zone
-           ~person
-           (Authz_slack_link_event.Linked { link_id; user_id = person; team_id; slack_user_id }))
+      Ok (link_id, Authz_slack_link_event.Linked { link_id; user_id = person; team_id; slack_user_id })
   in
   go attempts
+;;
+
+let link zone ~person ~draw account =
+  let* link_id, event = prepare_link zone ~person ~draw account in
+  let* (_ : Authz_zone.committed) = commit zone ~person event in
+  Ok link_id
+;;
+
+let record_if zone ~person ~guard link_id event =
+  let* draft = draft ~person event in
+  let* checked =
+    Authz_zone.commit_if zone ~guard draft
+    |> Result.map_error (fun error -> Commit_failed error)
+  in
+  Ok (Result.map (fun (_ : Authz_zone.committed) -> link_id) checked)
+;;
+
+let link_if zone ~person ~guard ~draw account =
+  let* link_id, event = prepare_link zone ~person ~draw account in
+  record_if zone ~person ~guard link_id event
+;;
+
+let register_owner zone ~person ~engine_name ~app_id ~guard ~draw account =
+  let team_id = Slack_account.team_id account in
+  let slack_user_id = Slack_account.slack_user_id account in
+  (* A prior account link can be reused only by the same verified author.
+     The writer compares the current account and the first registration
+     under its lock, including if this snapshot was superseded. *)
+  let links = (Authz_zone.snapshot zone).state.slack_links in
+  let* link_id =
+    match Authz_slack_link_state.link_of_account links ~team_id ~slack_user_id with
+    | Some (id, _) -> Ok id
+    | None -> Result.map_error (fun e -> Id_not_drawn e) (Slack_link_id.of_string (draw ()))
+  in
+  let event =
+    Authz_slack_link_event.Registered { engine_name; app_id; link_id; user_id = person; team_id; slack_user_id }
+  in
+  record_if zone ~person ~guard link_id event
 ;;
 
 let unlink zone ~person link_id =
@@ -82,7 +118,7 @@ let owner_refusal_to_string = function
       (User_id.to_string user_id)
 ;;
 
-let owner (trusted : Authz_zone.trusted) ~team_id ~slack_user_id =
+let active_link (trusted : Authz_zone.trusted) ~team_id ~slack_user_id =
   let state = (trusted :> Authz_zone.snapshot).state in
   match Authz_slack_link_state.link_of_account state.slack_links ~team_id ~slack_user_id with
   | None -> Error Not_linked
@@ -95,5 +131,9 @@ let owner (trusted : Authz_zone.trusted) ~team_id ~slack_user_id =
        else (
          match Authz_state.revocation state (Subject.Principal (Principal.Human user_id)) with
          | Revocation_state.Pending -> Error (Principal_revocation_pending user_id)
-         | Revocation_state.Not_pending -> Ok user_id))
+         | Revocation_state.Not_pending -> Ok (link_id, user_id)))
+;;
+
+let owner trusted ~team_id ~slack_user_id =
+  Result.map snd (active_link trusted ~team_id ~slack_user_id)
 ;;

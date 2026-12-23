@@ -1,6 +1,6 @@
 (** One encoding of the existing transition_ref.v1 digest shared by
     writers and replay checks. *)
-type terminal_kind = Fusion | Hitl | Turn
+type terminal_kind = Hitl | Turn
 
 val terminal :
   source_ref:string -> source_incarnation:int64 -> operator_operation_id:string ->

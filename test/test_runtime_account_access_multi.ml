@@ -51,6 +51,8 @@ type person =
   ; home : string  (** The Claude Code home of [account], as the layout spells it. *)
   }
 
+let asks model = { Authz_runtime_event.model; effort = None; thinking = None }
+
 (* A Runtime of the person on [account] and a Keeper on that Runtime, each
    through its writer. *)
 let runtime_and_keeper zone ~user_id ~account ~name =
@@ -61,6 +63,7 @@ let runtime_and_keeper zone ~user_id ~account ~name =
        ~user_id
        ~provider_account_id:account
        ~runtime_id:runtime
+       ~asked:(asks "model")
        ~self_effects:Effect.(Set.of_list [ Read_state; Invoke_model; Use_tool ])
        ~draw:(fun () -> "grant-" ^ name)
    with
@@ -320,7 +323,7 @@ let api_runtime ~port =
     Printf.sprintf
       {|
 [runtime]
-default = "operator_api.first"
+default = "main"
 [providers.operator_api]
 display-name = "Operator endpoint"
 protocol = "openai-compatible-http"
@@ -328,16 +331,17 @@ endpoint = "http://127.0.0.1:%d/v1"
 [providers.operator_api.credentials]
 type = "inline"
 value = "operator-key"
-[models.first]
-api-name = "first-model"
+
+[runtime.orders.main]
+steps = [{ service = "operator_api", model = "first" }]
+
+[runtime.services.operator_api.models.first]
 max-context = 4096
 tools-support = true
 streaming = true
 
-[models.first.capabilities]
+[runtime.services.operator_api.models.first.capabilities]
 supports-tool-choice = true
-
-[operator_api.first]
 |}
       port
   in
@@ -866,9 +870,7 @@ let test_multi_account () =
            @ Access.
                [ Api_provider
                ; Files_api
-               ; Replacement_catalog
                ; Web_search
-               ; Systemone_cloud
                ; Voice_endpoint
                ]);
         List.iter
@@ -962,7 +964,7 @@ let test_multi_account () =
           (* Outside the table (plan D4b). Request-blind host-key callers stay
              closed in Multi_account so no Person Keeper turn can reach host
              credentials through them. *)
-          (* The Files API of masc_file_* is called with DEEPSEEK_API_KEY. A
+          (* The Files API of masc_file_list is called with DEEPSEEK_API_KEY. A
              person's Keeper is refused before the key is read; a registered
              Operator Keeper reads it, and an empty key ends the call before
              any request. *)
@@ -978,7 +980,6 @@ let test_multi_account () =
                     Masc.Keeper_tool_in_process_runtime.handle_masc_file_with_outcome
                       ~account_request:(Access.keeper_tool_request ~keeper_name)
                       ~name:"masc_file_list"
-                      ~args:(`Assoc [])
                       ()))
             in
             match Yojson.Safe.from_string files.Masc.Keeper_tool_execution.raw_output with
@@ -996,22 +997,6 @@ let test_multi_account () =
             "the Files API reads the key for an Operator Keeper"
             (Some "masc_file requires the DEEPSEEK_API_KEY environment variable")
             (files_error ~keeper_name:op_keeper_name);
-          (* A full replacement catalog carries its own providers and their
-             credentials, so its request-blind registry build stays refused. *)
-          let replacement =
-            with_env
-              Runtime.agent_core_model_catalog_env_var_name
-              (Filename.concat root "replacement-catalog.json")
-              (fun () -> Runtime.exact_output_resolver_catalog ~turned_off_ids:[] ~exact_output_lane_decls:[] [])
-          in
-          (match replacement with
-           | Error (Access.Host_account Access.Replacement_catalog) -> ()
-           | Error refusal ->
-             Alcotest.failf
-               "the replacement catalog was refused for another reason: %s"
-               (Access.refusal_to_string refusal)
-           | Ok (_ : Runtime.exact_output_catalog) ->
-             Alcotest.fail "the replacement catalog was allowed");
           (* TypeSafe AI: a person's turn and Person Keepers' gates are refused
              with Host_account_not_shared; the operator's view of the lane and
              registered Operator Keepers are admitted via host_access_for. *)
@@ -1083,7 +1068,7 @@ let test_multi_account () =
           (* MASC tools that send with a key of the host (plan D4d). Web
              search (direct handle, keeper enrichment path, and Lane Add-on
              runner) refuses host-key providers to a person before any network
-             request; SystemOne cloud and Voice endpoints do the same. *)
+             request; Voice endpoints do the same. *)
           let person_keeper = Masc.Lane_addon_sources.Keeper alice.keeper in
           let web_search, keeper_web_search, addon_search =
             with_env "MASC_WEB_SEARCH_PROVIDER_ORDER" "brave" (fun () ->
@@ -1209,54 +1194,6 @@ let test_multi_account () =
             (searched_title
                ~host:(Error (Access.No_operator_keeper alice.keeper))
                ~title:"never-asked-row");
-          let module Systemone = Masc.Tool_local_runtime_systemone in
-          let systemone_cloud caller =
-            with_env Systemone.cloud_key_env "cloud-key" (fun () ->
-              Systemone.decide
-                ~caller
-                ~timeout_sec:5
-                { Systemone.model = "clef:cloud"
-                ; state = "a multi-account process"
-                ; questions =
-                    [ ( "risk"
-                      , Systemone.Noul
-                          { instructions = "Is it risky?"
-                          ; true_description = None
-                          ; false_description = None
-                          } )
-                    ]
-                }
-                Systemone.Cloud)
-          in
-          let systemone_refusal = Access.refusal_to_string (Access.Host_account Access.Systemone_cloud) in
-          List.iter
-            (fun (label, caller, expected) ->
-              match systemone_cloud caller with
-              | Error message -> Alcotest.(check string) label expected message
-              | Ok (_ : Yojson.Safe.t) -> Alcotest.failf "%s: SystemOne answered" label)
-            [ ( "the cloud backend of SystemOne is refused to an unknown caller"
-              , Masc.Lane_addon_sources.Unauthenticated
-              , systemone_refusal )
-            ; ( "the cloud backend of SystemOne is refused to a person's Keeper"
-              , person_keeper
-              , keeper_web_refusal )
-            ];
-          (* The Operator Keeper passes the account check and reads the key;
-             no address of the cloud backend is declared here, so it stops
-             before any request. *)
-          (match systemone_cloud (Masc.Lane_addon_sources.Keeper op_keeper_name) with
-           | Error message ->
-             Alcotest.(check bool)
-               "the cloud backend of SystemOne stops at its address for an Operator Keeper"
-               true
-               (String.equal
-                  message
-                  "no runtime configuration is loaded, so no Ollama address is known"
-                || String.starts_with
-                     ~prefix:"runtime.toml declares no [providers.ollama_cloud]"
-                     message)
-           | Ok (_ : Yojson.Safe.t) ->
-             Alcotest.fail "the cloud backend of SystemOne answered without an address");
           let voice_endpoint =
             { Voice_config.id = "voice-d4d"
             ; kind = Voice_config.Elevenlabs_direct
@@ -1360,7 +1297,8 @@ let test_multi_account () =
           Alcotest.(check bool) "operator at capture" true
             (Access.authorize_native_for_account account Runtime_native_tools.Native_read = Ok ());
           (match Authz_runtime.make zone ~user_id:alice.user_id ~provider_account_id:alice.account
-                   ~runtime_id ~self_effects:Effect.(Set.of_list [Read_state; Invoke_model; Use_tool])
+                   ~runtime_id ~asked:(asks "model")
+                   ~self_effects:Effect.(Set.of_list [Read_state; Invoke_model; Use_tool])
                    ~draw:(fun () -> "grant-later-private") with
            | Ok _ -> ()
            | Error error -> Alcotest.fail (Authz_runtime.error_detail error));
@@ -1665,7 +1603,7 @@ let test_multi_account () =
         allowed "a turn on an account no purge names" (turn erin ()) erin_account;
         allowed "the own account no purge names" (own erin ()) erin_account;
         (* RFC §3.4: credential-free person seals ([seal_person] /
-           [Runtime_account_runtime.of_person_template]) carry no key or env
+           [Runtime_person_template.of_person_template]) carry no key or env
            at table-build time; [authorize] resolves namespace, home,
            integration, and current-generation key on demand. *)
         let grace = person zone ~base_path ~name:"grace" ~hex:'9' in
@@ -1716,24 +1654,6 @@ let test_multi_account () =
         in
         let template_toml =
           {|
-[models.sonnet]
-api-name = "claude-sonnet-4"
-max-context = 200000
-tools-support = true
-streaming = true
-
-[models.codex]
-api-name = "gpt-5-codex"
-max-context = 128000
-tools-support = true
-streaming = true
-
-[models.muse]
-api-name = "muse-1"
-max-context = 128000
-tools-support = true
-streaming = true
-
 [providers.claude_code]
 display-name = "Claude Code"
 protocol = "claude-code"
@@ -1750,12 +1670,28 @@ display-name = "Local HTTP"
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:1"
 
-[claude_code.sonnet]
-[codex.codex]
-[local.sonnet]
-
 [runtime]
-default = "claude_code.sonnet"
+default = "main"
+
+[runtime.orders.main]
+steps = [{ service = "claude-code", model = "sonnet" }]
+
+[runtime.orders.codex]
+steps = [{ service = "codex", model = "codex" }]
+
+[runtime.orders.local]
+steps = [{ service = "local", model = "sonnet" }]
+
+[runtime.services.claude-code.models.sonnet]
+max-context = 200000
+
+[runtime.services.codex.models.codex]
+max-context = 128000
+
+[runtime.services.local.models.sonnet]
+max-context = 200000
+tools-support = true
+streaming = true
 |}
         in
         let template_cfg =
@@ -1775,7 +1711,7 @@ default = "claude_code.sonnet"
              ~provider_id:(Provider_account_id.to_string frank_key.account)
              ~account_home:(Some frank_key.home)
              ~account:(Runtime_account_runtime.Key { key_file = key_of_frank })
-             ~binding:(Runtime_account_runtime.Model "sonnet")
+             (asks "sonnet")
          with
          | Error error ->
            Alcotest.failf
@@ -1816,16 +1752,17 @@ default = "claude_code.sonnet"
             in
             let runtime =
               match
-                Runtime_account_runtime.of_person_template
+                Runtime_person_template.of_person_template
                   template_cfg
                   ~template:"claude_code"
                   ~provider_account_id:grace_key.account
                   ~integration_id:claude_integration
                   ~account_home:(Some grace_key.home)
-                  ~binding:(Runtime_account_runtime.Model "sonnet")
+                  ~runtime_id:grace_key.runtime
+                  (asks "sonnet")
               with
               | Ok rt -> rt
-              | Error error -> Alcotest.fail (Runtime_account_runtime.error_to_string error)
+              | Error error -> Alcotest.fail (Runtime_person_template.error_to_string error)
             in
             sealed, runtime)
         in
@@ -1899,18 +1836,19 @@ default = "claude_code.sonnet"
                  key it was, so [record] could not refuse it. *)
               let person_http account =
                 match
-                  Runtime_account_runtime.of_person_template
+                  Runtime_person_template.of_person_template
                     template_cfg
                     ~template:"local"
                     ~provider_account_id:account
                     ~integration_id:claude_integration
                     ~account_home:None
-                    ~binding:(Runtime_account_runtime.Model "sonnet")
+                    ~runtime_id:grace_key.runtime
+                    (asks "sonnet")
                 with
                 | Ok rt -> Runtime_instance.quota_scope_of_runtime rt
                 | Error error ->
                   Alcotest.failf "person HTTP runtime from the template: %s"
-                    (Runtime_account_runtime.error_to_string error)
+                    (Runtime_person_template.error_to_string error)
               in
               let person_scope = person_http grace_key.account in
               (match Runtime_quota_window.owner person_scope with
@@ -1972,13 +1910,14 @@ default = "claude_code.sonnet"
                | Runtime_account_call.Account_busy _ -> Alcotest.fail "fixture could not hold Grace's account");
               attempt ~on_busy:(fun _ -> Alcotest.fail "released account still busy") (fun () -> ())));
         (match
-           Runtime_account_runtime.of_person_template
+           Runtime_person_template.of_person_template
              template_cfg
              ~template:"claude_code"
              ~provider_account_id:grace_key.account
              ~integration_id:claude_integration
              ~account_home:None
-             ~binding:(Runtime_account_runtime.Model "sonnet")
+             ~runtime_id:grace_key.runtime
+             (asks "sonnet")
          with
          | Ok (_ : Runtime_instance.t) ->
            Alcotest.fail "of_person_template must refuse official CLI binding with account_home=None"
@@ -2165,13 +2104,14 @@ default = "claude_code.sonnet"
         (* Codex person seal captures login when clean, refuses config.toml env_key. *)
         let sealed_grace_codex =
           match
-            Runtime_account_runtime.of_person_template
+            Runtime_person_template.of_person_template
               template_cfg
               ~template:"codex"
               ~provider_account_id:grace_codex.account
               ~integration_id:codex_integration
               ~account_home:(Some grace_codex.home)
-              ~binding:(Runtime_account_runtime.Model "codex")
+              ~runtime_id:grace_codex.runtime
+              (asks "codex")
           with
           | Ok rt ->
             (match rt.Runtime_instance.execution with
@@ -2180,7 +2120,7 @@ default = "claude_code.sonnet"
              | Runtime_execution.Claude_code _
              | Runtime_execution.Acp _ ->
                Alcotest.fail "expected Codex_app_server execution")
-          | Error error -> Alcotest.fail (Runtime_account_runtime.error_to_string error)
+          | Error error -> Alcotest.fail (Runtime_person_template.error_to_string error)
         in
         (match Access.authorize (turn grace_codex ()) sealed_grace_codex with
          | Ok _ -> ()
@@ -2452,7 +2392,7 @@ default = "claude_code.sonnet"
             Printf.sprintf
               {|
 [runtime]
-default = "operator_api.first"
+default = "main"
 [providers.operator_api]
 display-name = "Operator endpoint"
 protocol = "openai-compatible-http"
@@ -2462,14 +2402,14 @@ type = "inline"
 value = "sk-operator-must-not-leak"
 [providers.operator_api.headers]
 x-operator-secret = "op-header-must-not-leak"
-[models.first]
-api-name = "first-model"
+[runtime.orders.main]
+steps = [{ service = "operator_api", model = "first" }]
+[runtime.services.operator_api.models.first]
 max-context = 4096
 tools-support = true
 streaming = true
-[models.first.capabilities]
+[runtime.services.operator_api.models.first.capabilities]
 supports-tool-choice = true
-[operator_api.first]
 |}
               port
           in
@@ -2481,16 +2421,17 @@ supports-tool-choice = true
           let operator_integration = get (Integration_id.of_string "operator") in
           let person_runtime =
             match
-              Runtime_account_runtime.of_person_template
+              Runtime_person_template.of_person_template
                 http_config
                 ~template:"operator_api"
                 ~provider_account_id:frank_key.account
                 ~integration_id:operator_integration
                 ~account_home:None
-                ~binding:(Runtime_account_runtime.Model "first")
+                ~runtime_id:frank_key.runtime
+                (asks "first")
             with
             | Ok rt -> rt
-            | Error err -> Alcotest.fail (Runtime_account_runtime.error_to_string err)
+            | Error err -> Alcotest.fail (Runtime_person_template.error_to_string err)
           in
           let verify_op =
             Runtime_verification.verify_as_command
@@ -2615,60 +2556,38 @@ supports-tool-choice = true
             }
         in
         allowed "bob turn on alice delegated CLI runtime" bob_on_alice alice_account;
-        (* A guest walk borrows a person's Keeper and its Runtime. It runs on
-           the owner's own Runtime, and on one another person lent the owner
-           it is refused: the grant serves the owner, not their guests. It
-           starts no host client and no native tools. *)
-        let guest_walk (who : person) ~keeper_id ~runtime =
-          Access.Guest_walk
+        (* A guest's turn of a person's Keeper runs on the owner's own
+           Runtime, and on one another person lent the owner it is refused:
+           the grant serves the owner, not their guests. It starts no host
+           client. *)
+        let guest_turn (who : person) ~keeper_id ~runtime =
+          Access.Guest_turn
             { owner = who.user_id; keeper_id; runtime_id = Runtime_id.to_string runtime }
         in
         let alice_guest =
-          guest_walk alice ~keeper_id:(get (Keeper_id.of_string alice.keeper)) ~runtime:alice.runtime
+          guest_turn alice ~keeper_id:(get (Keeper_id.of_string alice.keeper)) ~runtime:alice.runtime
         in
-        admitted "a guest walk on the owner's own Runtime" alice_guest;
-        allowed "a guest walk on the owner's own Runtime" alice_guest alice_account;
-        (* The walk names its host by the engine name it answers as. The owner
-           and the Keeper id come from the zone, not from the caller. *)
-        (match Masc.Keeper_slack_guest_walk_parts.person_host ~engine_name:"kp-alice" with
-         | Ok (Masc.Keeper_turn_driver.Person_host { owner; keeper_id; engine_name }) ->
-           Alcotest.(check bool)
-             "the host of kp-alice is alice's Keeper"
-             true
-             (User_id.equal owner alice.user_id
-              && Keeper_id.equal keeper_id (get (Keeper_id.of_string alice.keeper))
-              && String.equal engine_name "kp-alice")
-         | Ok (Masc.Keeper_turn_driver.Operator_host _) ->
-           Alcotest.fail "a person's Keeper was named as the operator's"
-         | Error refusal ->
-           Alcotest.failf "kp-alice has no host: %s" (Access.refusal_to_string refusal));
-        (* The same admission names a person's Keeper: its walk keeps to the
-           owner's assignment and takes no spare candidate. *)
+        admitted "a guest turn on the owner's own Runtime" alice_guest;
+        allowed "a guest turn on the owner's own Runtime" alice_guest alice_account;
+        (* A person's Keeper keeps to the owner's assignment and takes no
+           spare candidate. *)
         Alcotest.(check bool) "kp-alice walks its own assignment only" true
           (match Runtime.spill_of_keeper ~keeper_name:"kp-alice" with
            | Runtime.Own_assignment_only -> true
            | Runtime.Operator_keeper_spill -> false);
-        (match Masc.Keeper_slack_guest_walk_parts.person_host ~engine_name:"kp-nobody" with
-         | Error (Access.No_operator_keeper _) -> ()
-         | Error refusal ->
-           Alcotest.failf
-             "an unknown engine name refused for another reason: %s"
-             (Access.refusal_to_string refusal)
-         | Ok (_ : Masc.Keeper_turn_driver.guest_host) ->
-           Alcotest.fail "an unknown engine name got a host");
         let bob_guest_on_alice =
-          guest_walk bob ~keeper_id:delegated_keeper ~runtime:alice.runtime
+          guest_turn bob ~keeper_id:delegated_keeper ~runtime:alice.runtime
         in
         let lent = function
           | Access.Runtime_lent -> true
           | _ -> false
         in
-        not_admitted "a guest walk on a lent Runtime" bob_guest_on_alice lent;
-        refused "a guest walk on a lent Runtime" bob_guest_on_alice alice_account lent;
+        not_admitted "a guest turn on a lent Runtime" bob_guest_on_alice lent;
+        refused "a guest turn on a lent Runtime" bob_guest_on_alice alice_account lent;
         (* The same walk on a person seal of the lender's account: the seal
            a turn of bob's Keeper on this Runtime would run on. *)
         refused_sealed
-          "a guest walk on a lent Runtime, on a person seal"
+          "a guest turn on a lent Runtime, on a person seal"
           bob_guest_on_alice
           (Access.seal_person
              ~client:Account.Claude_code
@@ -2680,32 +2599,32 @@ supports-tool-choice = true
          | Error (Access.Host_account Access.Api_provider) -> ()
          | Error refusal ->
            Alcotest.failf
-             "a guest walk's host client refused for another reason: %s"
+             "a guest turn's host client refused for another reason: %s"
              (Access.refusal_to_string refusal)
-         | Ok (_ : Access.host_account) -> Alcotest.fail "a guest walk was given a host client");
+         | Ok (_ : Access.host_account) -> Alcotest.fail "a guest turn was given a host client");
         (match Access.host_access_for alice_guest with
          | Error Access.Host_not_shared -> ()
          | Error Access.Host_unpublished -> Alcotest.fail "the access was not published"
-         | Ok (_ : Access.host_account) -> Alcotest.fail "a guest walk was shared the host");
+         | Ok (_ : Access.host_account) -> Alcotest.fail "a guest turn was shared the host");
         (match Access.authorize_native_for alice_guest Runtime_native_tools.Native_read with
          | Error (Access.Native_tools_reach_other_homes Runtime_native_tools.Native_read) -> ()
          | Error refusal ->
            Alcotest.failf
-             "a guest walk's native read refused for another reason: %s"
+             "a guest turn's native read refused for another reason: %s"
              (Access.native_refusal_to_string refusal)
-         | Ok () -> Alcotest.fail "a guest walk was allowed native read");
+         | Ok () -> Alcotest.fail "a guest turn was allowed native read");
         (match Access.authorize_native_for alice_guest Runtime_native_tools.Native_full with
          | Error (Access.Native_tools_reach_other_homes Runtime_native_tools.Native_full) -> ()
          | Error refusal ->
            Alcotest.failf
-             "a guest walk's native full refused for another reason: %s"
+             "a guest turn's native full refused for another reason: %s"
              (Access.native_refusal_to_string refusal)
-         | Ok () -> Alcotest.fail "a guest walk was allowed native full");
+         | Ok () -> Alcotest.fail "a guest turn was allowed native full");
         (match Access.authorize_native_for alice_guest Runtime_native_tools.Native_none with
          | Ok () -> ()
          | Error refusal ->
            Alcotest.failf
-             "a guest walk without native tools was refused: %s"
+             "a guest turn without native tools was refused: %s"
              (Access.native_refusal_to_string refusal));
         (match
            Authz_runtime_grant.revoke zone ~user_id:alice.user_id ~grant_id:delegated_grant_cli
@@ -2758,11 +2677,11 @@ supports-tool-choice = true
            Alcotest.failf
              "bob turn on frank delegated API runtime refused: %s"
              (Access.refusal_to_string refusal));
-        (* A guest walk of the same Keeper on the same lent API Runtime gets
+        (* A guest turn of the same Keeper on the same lent API Runtime gets
            no key: the grant serves bob, not bob's guests. *)
         refuse_api
-          "bob guest walk on frank delegated API runtime"
-          (guest_walk bob ~keeper_id:delegated_keeper ~runtime:frank_key.runtime)
+          "bob guest turn on frank delegated API runtime"
+          (guest_turn bob ~keeper_id:delegated_keeper ~runtime:frank_key.runtime)
           person_sealed
           lent;
         (* Bytes another writer added to the log: the next commit finds the

@@ -3,8 +3,8 @@ import { restoreSummary } from './preset-restore-report'
 import { decodePresetRestored, type RestoreReport } from './presets-wire'
 import { committedRuntime, restored } from './presets-wire.test-fixture'
 
-// The fixture's report skips one keeper and one assignment; these start from
-// a report with nothing skipped and change one thing at a time.
+// The fixture's report skips one keeper; these start from a report with
+// nothing skipped and change one thing at a time.
 function report(runtime: unknown): RestoreReport {
   const base = restored('default', runtime)
   return decodePresetRestored({
@@ -12,7 +12,6 @@ function report(runtime: unknown): RestoreReport {
     report: {
       ...base.report,
       instructions: { ...base.report.instructions, skipped: [] },
-      skipped_assignments: [],
     },
   }).report
 }
@@ -21,7 +20,7 @@ const commitFields = committedRuntime.commit
 const settledCommit = {
   ...committedRuntime,
   commit: { ...commitFields, durability: 'durable', durability_detail: null, warnings: [] },
-  exact_output_registry: { status: 'applied', requires_restart: false, targets: 'runtime_bindings' },
+  exact_output_registry: { status: 'applied', requires_restart: false },
 }
 
 describe('restoreSummary', () => {
@@ -39,8 +38,15 @@ describe('restoreSummary', () => {
     expect(summary.text).toBe('복원 결과를 확인해 주세요')
   })
 
-  it('asks the operator to check when the exact-output lanes were not applied', () => {
-    const summary = restoreSummary(report({ ...settledCommit, exact_output_registry: { status: 'unpublished', requires_restart: true } }))
-    expect(summary.text).toBe('복원 결과를 확인해 주세요')
+  it('asks the operator to check when comments went with what was rewritten', () => {
+    expect(restoreSummary(report({ ...settledCommit, comments_lost: true })).text).toBe('복원 결과를 확인해 주세요')
+  })
+
+  it('asks the operator to check when the internal jobs do not run, not when the file has none', () => {
+    const unpublished = (reason: string | null) => restoreSummary(report({
+      ...settledCommit, exact_output_registry: { status: 'unpublished', requires_restart: false, reason },
+    }))
+    expect(unpublished('verifier_exact has no usable slot').text).toBe('복원 결과를 확인해 주세요')
+    expect(unpublished(null).tone).toBe('success')
   })
 })

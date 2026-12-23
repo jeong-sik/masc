@@ -13,14 +13,19 @@ type delivery_authority =
       ; loaded_owners : Receipt_store.receipt_owners
       }
 
+(* All validated filenames in one snapshot have the same suffix. Keying by
+   the stem preserves directory order at load and on the host frontier. *)
+module Receipts = Map.Make (String)
+let id_of_entry entry = Filename.remove_extension (Filename.basename entry.path)
+let add_receipt entry entries = Receipts.add (id_of_entry entry) entry entries
+
 type snapshot =
   { directory : string
   ; consumed_directory : string
   ; ownership_root : string
   ; authority : delivery_authority
-  ; entries : entry list
+  ; entries : entry Receipts.t
   }
-module Producer_map = Map.Make(String)
 module Producer_set = Set.Make(String)
 
 type arguments = Keeper_client_tool_outbox_codec.arguments =
@@ -47,7 +52,7 @@ let receipt_visible viewer ~owner =
   | Unowned_only -> Keeper_receipt_wait_state.visible_to ~viewer:None ~owner
   | Owner_and_unowned scope -> Keeper_receipt_wait_state.visible_to ~viewer:(Some scope) ~owner
 
-type delivery_frontier = Open of entry Producer_map.t | Closed of entry Producer_map.t
+type delivery_frontier = Open of entry Receipts.t | Closed of entry Receipts.t
 
 type host_producer =
   { producer_id : string; runtime_label : string; turn_count : int
@@ -82,7 +87,7 @@ let host_producer ~base_path ~keeper_name ~runtime_label ~turn_count ~origin =
       Keeper_official_client_paths.consumed_results_dir ~base_path ~keeper_name in
     Ok {producer_id = Random_id.uuid_v7 ();runtime_label;turn_count;origin;base_path;keeper_name;
         outbox_directory;consumed_directory;
-        delivery=Atomic.make (Open Producer_map.empty)}
+        delivery=Atomic.make (Open Receipts.empty)}
 
 let to_json ~origin result =
   Keeper_client_tool_outbox_codec.to_json
@@ -333,7 +338,7 @@ let rec mark_response_sent delivery =
   match current with
   | Closed _ -> ()
   | Open entries ->
-    let next = Open (Producer_map.add delivery.entry.path delivery.entry entries) in
+    let next = Open (add_receipt delivery.entry entries) in
     if not (Atomic.compare_and_set delivery.producer.delivery current next)
     then mark_response_sent delivery
 
@@ -343,7 +348,7 @@ let rec close_delivery_frontier producer =
      consumed_directory=producer.consumed_directory;
      ownership_root=producer.base_path;
      authority=Host_frontier;
-     entries=Producer_map.bindings entries |> List.map snd} in
+     entries} in
   let current = Atomic.get producer.delivery in
   match current with
   | Open entries ->
@@ -360,7 +365,7 @@ let retain_confirmed_calls snapshot ~call_ids =
        | Some (`String _), Some (`String id) -> Calls.mem id confirmed
        | _ -> false)
     | _ -> false in
-  { snapshot with entries = List.filter is_confirmed snapshot.entries }
+  { snapshot with entries = Receipts.filter (fun _ -> is_confirmed) snapshot.entries }
 
 (* Every entry of the outbox directory is a receipt: staging lives in a
    sibling directory. *)
@@ -427,9 +432,9 @@ let load_committed ~base_path ~keeper_name =
     let* acc = acc in
     let* json = read_committed path in
     let* inactive = producer_inactive json in
-    if inactive then Ok ({path; json} :: acc) else Ok acc) (Ok []) paths in
+    if inactive then Ok (add_receipt {path; json} acc) else Ok acc) (Ok Receipts.empty) paths in
   Ok {directory; consumed_directory; ownership_root=base_path;
-      authority=Inspection; entries = List.rev entries}
+      authority=Inspection; entries}
 
 (* A receipt with no [call_id] names no request, so no execution owns it. *)
 let call_id_of_entry entry =
@@ -465,29 +470,21 @@ let load ~base_path ~keeper_name ~viewer =
     let* loaded_owners = read_receipt_owners ~path:journal in
     let visible entry = receipt_visible viewer ~owner:(entry_owner loaded_owners entry) in
     Ok { snapshot with authority = Turn {journal; viewer = scope; loaded_owners};
-                       entries = List.filter visible snapshot.entries }
+                       entries = Receipts.filter (fun _ -> visible) snapshot.entries }
   in
-  match viewer, snapshot.entries with
-  | Every_receipt, _ | (Unowned_only | Owner_and_unowned _), [] -> Ok snapshot
-  | Unowned_only, _ :: _ -> load_turn None
-  | Owner_and_unowned scope, _ :: _ -> load_turn (Some scope)
+  match viewer, Receipts.is_empty snapshot.entries with
+  | Every_receipt, _ | (Unowned_only | Owner_and_unowned _), true -> Ok snapshot
+  | Unowned_only, false -> load_turn None
+  | Owner_and_unowned scope, false -> load_turn (Some scope)
 
-let id_of_entry entry = Filename.remove_extension (Filename.basename entry.path)
+let receipt_ids snapshot =
+  Receipts.fold (fun id _ acc -> id :: acc) snapshot.entries [] |> List.rev
 
-let receipt_ids snapshot = List.map id_of_entry snapshot.entries
-
-let contains_receipt snapshot ~receipt_id =
-  List.exists (fun entry -> String.equal receipt_id (id_of_entry entry)) snapshot.entries
+let contains_receipt snapshot ~receipt_id = Receipts.mem receipt_id snapshot.entries
 
 let contains_call snapshot ~call_id =
-  List.exists
-    (fun entry ->
-       match entry.json with
-       | `Assoc fields ->
-         (match List.assoc_opt "call_id" fields with
-          | Some (`String id) -> String.equal id call_id
-          | Some _ | None -> false)
-       | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ -> false)
+  Receipts.exists
+    (fun _ entry -> Option.equal String.equal (Some call_id) (call_id_of_entry entry))
     snapshot.entries
 
 module Summary = struct
@@ -507,9 +504,7 @@ let string_field name fields =
 (* Every loaded entry passed [validate], so [call_id] and [tool_name] are there;
    the [None] arms keep the function total without claiming that. *)
 let receipt_summary snapshot ~receipt_id =
-  match
-    List.find_opt (fun entry -> String.equal receipt_id (id_of_entry entry)) snapshot.entries
-  with
+  match Receipts.find_opt receipt_id snapshot.entries with
   | None -> None
   | Some entry ->
     (match entry.json with
@@ -528,9 +523,7 @@ let receipt_summary snapshot ~receipt_id =
 ;;
 
 let receipt_origin snapshot ~receipt_id =
-  match
-    List.find_opt (fun entry -> String.equal receipt_id (id_of_entry entry)) snapshot.entries
-  with
+  match Receipts.find_opt receipt_id snapshot.entries with
   | None -> Error ("tool outbox holds no receipt " ^ receipt_id)
   | Some entry -> origin_of_json entry.json
 ;;
@@ -558,10 +551,9 @@ let receipts_prefix = "MASC dynamic-tool receipts retained after the previous ve
   content_sha256, not its bytes.\n"
 
 let developer_context snapshot =
-  match snapshot.entries with
-  | [] -> []
-  | entries ->
-    let rows = List.map (fun entry -> entry.json) entries in
+  if Receipts.is_empty snapshot.entries then []
+  else
+    let rows = Receipts.fold (fun _ entry acc -> entry.json :: acc) snapshot.entries [] |> List.rev in
     let encoded = Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
       Keeper_client_tool_outbox_encoding.encode
         (List.map Keeper_client_tool_outbox_media.carrier_row rows)) in
@@ -625,7 +617,9 @@ let prepared_context ~(read_media : media_reader option) snapshot =
       | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ -> [] in
     (* The reader can yield: prepare its results on this fiber, before any
        CPU-only encoding and before caching or measuring the carrier. *)
-    let rows = List.concat_map readings snapshot.entries in
+    let rows = Receipts.fold
+        (fun _ entry acc -> List.rev_append (readings entry) acc) snapshot.entries []
+      |> List.rev in
     match rows with
     | [] -> context
     | _ :: _ ->
@@ -647,7 +641,7 @@ type carried =
 type carrier =
   { carrier_store : Tool_blob_store.t
   ; artifact_reader_available : bool
-  ; carried_entries : entry list
+  ; carried_entries : entry Receipts.t
   ; inline_context : string list
   ; carried : carried Atomic.t
   }
@@ -724,6 +718,32 @@ let by_address_text ~receipt_count ~tool_counts ~artifact_reader_available refer
     ; "\n"
     ; reading ]
 
+let receipt_tool_names carrier =
+  Receipts.fold (fun _ entry names ->
+    let* names = names in
+    let* name = tool_name_of entry in
+    Ok (name :: names)) carrier.carried_entries (Ok [])
+  |> Result.map List.rev
+
+(* It names no receipt to read back. The text outlives every compaction, so an
+   instruction to read the receipts again would refill the window each time. *)
+let standing_notice carrier =
+  if Receipts.is_empty carrier.carried_entries then Ok None
+  else
+    let* names = receipt_tool_names carrier in
+    Ok (Some (String.concat ""
+      [ Printf.sprintf "MASC notice on earlier tool calls. Results of earlier tool calls \
+          waiting for this conversation when this system prompt was written: %d. A result may \
+          be a failure, a refusal before execution, or a command that may not have started. A \
+          compacted conversation may no longer hold them.\n"
+          (Receipts.cardinal carrier.carried_entries)
+      ; "Results per tool, in order of first appearance: "
+      ; Yojson.Safe.to_string
+          (`Assoc (List.map (fun (name, count) -> name, `Int count) (tool_counts names)))
+      ; "\nA count does not say which call did what. Before a call that would repeat an earlier \
+         effect, check the current state, and do not repeat a completed effect. This notice \
+         does not forbid new calls and does not cover calls made later.\n" ]))
+
 (* The address form carries the inline text behind one blob, labelled plain
    text: blob maintenance opens only artifact-manifest blobs, so it never
    parses this one. Its length is measured with a planned marker, which is as
@@ -744,12 +764,9 @@ let switch_to_address carrier =
     Ok Keeper_memory_delivery_reprojection.Unchanged
   | Keeper_scheduling_laws.Csd_reproject_to_address ->
     let inline = String.concat "\n\n" carrier.inline_context in
-    let* tool_names = List.fold_left (fun names entry ->
-        let* names = names in
-        let* name = tool_name_of entry in
-        Ok (name :: names)) (Ok []) carrier.carried_entries in
-    let text = by_address_text ~receipt_count:(List.length carrier.carried_entries)
-        ~tool_counts:(tool_counts (List.rev tool_names))
+    let* tool_names = receipt_tool_names carrier in
+    let text = by_address_text ~receipt_count:(Receipts.cardinal carrier.carried_entries)
+        ~tool_counts:(tool_counts tool_names)
         ~artifact_reader_available:carrier.artifact_reader_available in
     let* planned = Tool_output.make_artifact_ref ~sha256:planned_sha256
         ~bytes:(String.length inline) ~preview:carrier_preview ~mime:host_text_mime
@@ -851,8 +868,11 @@ let pending_matches entry =
   | Some json when json = entry.json -> Ok ()
   | Some _ -> Error "tool outbox receipt changed before acknowledgement"
 
+let consumed_path (snapshot : snapshot) entry =
+  Filename.concat snapshot.consumed_directory (Filename.basename entry.path)
+
 let publish_consumed (snapshot : snapshot) entry =
-  let path = Filename.concat snapshot.consumed_directory (Filename.basename entry.path) in
+  let path = consumed_path snapshot entry in
   let* () = validate path entry.json in
   let* existing = read path in
   let* () = match existing with
@@ -876,28 +896,40 @@ let publish_consumed (snapshot : snapshot) entry =
   | Some json when json = entry.json -> validate path json
   | None | Some _ -> Error "consumed tool outbox receipt readback differs from the original"
 
+(* Only cleanup reads a consumed receipt back, for the files it names. *)
+let with_stored_bytes_named snapshot entries =
+  Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+    Receipts.map (fun entry ->
+      ( entry
+      , Tool_blob_sweep.names_stored_bytes ~base_path:snapshot.ownership_root
+          ~path:(consumed_path snapshot entry) entry.json )) entries)
+
 let retire_entries snapshot entries =
-  List.fold_left (fun acc entry ->
+  Receipts.fold (fun _ (entry, names_stored_bytes) acc ->
     let* () = acc in
     let* () = pending_matches entry in
-    let* () = publish_consumed snapshot entry in
-    (* Publication yields. Re-read the pending identity before unlinking it.
-       A concurrent ACK may already have removed it; the strict writer above
-       still confirmed its original owner, and the idempotent unlink fsyncs
-       the pending directory even after a prior removal failed its fsync. *)
-    let* () = pending_matches entry in
+    let* () =
+      if not names_stored_bytes then Ok ()
+      else
+        let* () = publish_consumed snapshot entry in
+        (* Publication yields. Re-read the pending identity before unlinking it.
+           A concurrent ACK may already have removed it; the strict writer above
+           still confirmed its original owner, and the idempotent unlink fsyncs
+           the pending directory even after a prior removal failed its fsync. *)
+        pending_matches entry in
     Keeper_fs.remove_file_durable ~ownership_root:snapshot.directory entry.path
     |> Result.map_error (fun (error : Keeper_fs.durable_remove_error) ->
       Printf.sprintf "tool outbox pending retirement failed: removed=%b %s"
         error.removed (Keeper_fs.durable_remove_error_to_string error)))
-    (Ok ()) entries
+    (with_stored_bytes_named snapshot entries) (Ok ())
 
 let acknowledge snapshot =
-  match snapshot.authority, snapshot.entries with
-  | (Inspection | Host_frontier | Turn _), [] -> Ok ()
-  | Inspection, _ :: _ -> Error "an outbox inspection cannot acknowledge delivery"
-  | Host_frontier, entries -> retire_entries snapshot entries
-  | Turn {journal; viewer; loaded_owners}, entries ->
+  let entries = snapshot.entries in
+  match snapshot.authority with
+  | _ when Receipts.is_empty entries -> Ok ()
+  | Inspection -> Error "an outbox inspection cannot acknowledge delivery"
+  | Host_frontier -> retire_entries snapshot entries
+  | Turn {journal; viewer; loaded_owners} ->
     (* The read transaction ends before publication. Serialize new grants
        through the durable unlink, without retaining a SQLite lock during
        file I/O. Cancellation and settlement can only release ownership. *)
@@ -907,7 +939,7 @@ let acknowledge snapshot =
         Receipt_laws.may_retire Keeper_execution_scope_id.equal (Receipt_laws.Carry viewer)
           (entry_owner loaded_owners entry) (entry_owner current entry)
       in
-      retire_entries snapshot (List.filter allowed entries))
+      retire_entries snapshot (Receipts.filter (fun _ -> allowed) entries))
 
 let settle_after_turn snapshot ~(stop_reason : Runtime_agent_context.stop_reason) =
   match stop_reason with

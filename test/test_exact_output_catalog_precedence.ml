@@ -1,26 +1,21 @@
 include Test_exact_output_catalog_precedence_fixture
 
-let with_saved_model_catalog f =
-  let previous = Llm_provider.Catalog_snapshot.current () in
-  Fun.protect
-    ~finally:(fun () ->
-      Llm_provider.Catalog_snapshot.publish previous)
-    f
-;;
-
-let test_offline_runtime_save_converges_by_write_stage () =
-  with_saved_model_catalog @@ fun () ->
-  with_temp_dir "exact-output-offline-capabilities" @@ fun root ->
-  (* Offline means no published exact registry, not an uncatalogued model.
-     Install the capability row for the synthetic runtime used by the save
-     fixture, leaving its registry and durability assertions unchanged. *)
-  let catalog_path = Filename.concat root "models.toml" in
-  write_file catalog_path replacement_catalog;
-  (match Llm_provider.Model_catalog.load_file catalog_path with
-   | Error detail -> Alcotest.failf "offline capability fixture failed: %s" detail
-   | Ok catalog -> (Llm_provider.Catalog_snapshot.publish (Masc_test_deps.admit_catalogs ~models:(Some (catalog)) ~providers:(None))));
-  Test_exact_output_catalog_precedence_fixture
-    .test_offline_runtime_save_converges_by_write_stage ()
+(* The resolver snapshot a boot builds from the loaded bindings. *)
+let load_binding_snapshot lanes =
+  match
+    Runtime.exact_output_resolver_catalog
+      ~turned_off_ids:[]
+      ~exact_output_lane_decls:lanes
+      (Runtime.get_runtimes ())
+  with
+  | Error refusal ->
+    Alcotest.failf
+      "the loaded bindings were refused: %s"
+      (Runtime_account_access.refusal_to_string refusal)
+  | Ok catalog ->
+    (match Runtime.load_exact_output_resolver_snapshot catalog.catalog_input with
+     | Ok snapshot -> snapshot
+     | Error _ -> Alcotest.fail "the snapshot of the loaded bindings must load")
 ;;
 
 let require_lane_slots label ~lane_id ~expected registry =
@@ -45,7 +40,8 @@ let with_server_state_dir prefix f =
     Fun.protect ~finally:unbind (fun () -> f dir))
 ;;
 
-let test_full_replacement_precedence ~clock ~mono_clock ~net ~proc_mgr ~fs () =
+let test_mandatory_lanes_and_publication_fences ~clock ~mono_clock ~net ~proc_mgr ~fs () =
+  with_openai_key @@ fun () ->
   with_server_state_dir "exact-output-catalog-precedence" @@ fun root ->
   let base_path = Filename.concat root "workspace" in
   let config_root = Filename.concat (Filename.concat base_path ".masc") "config" in
@@ -53,27 +49,7 @@ let test_full_replacement_precedence ~clock ~mono_clock ~net ~proc_mgr ~fs () =
   List.iter
     (fun name -> mkdir_p (Filename.concat config_root name))
     [ "keepers"; "prompts" ];
-  let deployment_path = Filename.concat config_root "deployment-models.toml" in
-  let replacement_path = Filename.concat root "replacement-models.toml" in
   let runtime_path = Filename.concat config_root "runtime.toml" in
-  write_file deployment_path deployment_catalog;
-  write_file replacement_path replacement_catalog;
-
-  let deployment_snapshot =
-    load_control_snapshot
-      (Exact_output.Full_replacement
-         { source = deployment_path; contents = deployment_catalog })
-  in
-  require_admitted deployment_snapshot deployment_target;
-  let replacement_snapshot =
-    load_control_snapshot
-      (Exact_output.Full_replacement
-         { source = replacement_path; contents = replacement_catalog })
-  in
-  require_admitted replacement_snapshot replacement_target;
-  require_not_admitted replacement_snapshot deployment_target;
-
-  Unix.putenv "AGENT_CORE_MODEL_CATALOG" replacement_path;
   let create_server_state () =
     Eio.Switch.run @@ fun sw ->
     ignore
@@ -89,21 +65,7 @@ let test_full_replacement_precedence ~clock ~mono_clock ~net ~proc_mgr ~fs () =
     (match Runtime.init_default ~config_path:runtime_path with
      | Ok () -> ()
      | Error detail -> Alcotest.failf "runtime initialization failed: %s" detail);
-    Server_runtime_bootstrap.For_testing.configure_exact_output_registry
-      ~config_root
-      ()
-  in
-  let require_bootstrap_rejected label target_id =
-    write_file runtime_path (runtime_toml target_id);
-    let rejected =
-      try
-        create_server_state ();
-        false
-      with
-      | Env_config_core.Config_error _ -> true
-    in
-    Alcotest.(check bool) label true rejected;
-    require_registry_unpublished label
+    Server_runtime_bootstrap.publish_exact_output_registry ()
   in
   require_registry_unpublished "fresh process";
   let require_missing_mandatory_lane_rejected ~lane_id content =
@@ -129,25 +91,25 @@ let test_full_replacement_precedence ~clock ~mono_clock ~net ~proc_mgr ~fs () =
   in
   require_missing_mandatory_lane_rejected
     ~lane_id:"hitl_auto_judge"
-    (runtime_toml ~include_hitl_auto_judge:false replacement_target);
+    (runtime_toml ~default:binding_slot ~include_hitl_auto_judge:false binding_step);
   require_missing_mandatory_lane_rejected
     ~lane_id:"board_attention_exact"
-    (runtime_toml ~include_board_attention:false replacement_target);
-  require_bootstrap_rejected "deployment target is suppressed" deployment_target;
+    (runtime_toml ~default:binding_slot ~include_board_attention:false binding_step);
 
-  write_file runtime_path (runtime_toml replacement_target);
+  write_file runtime_path (runtime_toml binding_step);
   create_server_state ();
   match Registry.current () with
-  | Error _ -> Alcotest.fail "replacement-only target must publish the registry"
+  | Error _ -> Alcotest.fail "a binding slot must publish the registry"
   | Ok registry ->
     let lanes =
       match Runtime_toml.parse_file runtime_path with
       | Ok (config : Runtime_schema.config) -> config.exact_output_lane_decls
       | Error errors ->
         Alcotest.failf
-          "replacement runtime failed to parse for exact lanes: %d error(s)"
+          "runtime fixture failed to parse for exact lanes: %d error(s)"
           (List.length errors)
     in
+    let binding_snapshot = load_binding_snapshot lanes in
     let require_slots label registry =
       match Registry.resolve_lane registry ~lane_id:"librarian_exact" with
       | Error error ->
@@ -156,15 +118,15 @@ let test_full_replacement_precedence ~clock ~mono_clock ~net ~proc_mgr ~fs () =
           label
           (Registry.lane_resolution_error_to_string error)
       | Ok resolved ->
-        Alcotest.(check (list string)) label [ replacement_target ] (Registry.slot_ids resolved)
+        Alcotest.(check (list string)) label [ binding_slot ] (Registry.slot_ids resolved)
     in
-    require_slots "replacement-only lane" registry;
+    require_slots "binding lane" registry;
     let stable_registry_snapshot = registry in
     let prepared =
       match Registry.prepare_replacement ~runtime_observations:[]
               ~lanes
               ~excused_lane_ids:[]
-              ~load_resolver_snapshot:(fun () -> Ok replacement_snapshot)
+              ~load_resolver_snapshot:(fun () -> Ok binding_snapshot)
       with
       | Ok prepared -> prepared
       | Error error ->
@@ -195,7 +157,7 @@ let test_full_replacement_precedence ~clock ~mono_clock ~net ~proc_mgr ~fs () =
       match Registry.prepare_replacement ~runtime_observations:[]
               ~lanes
               ~excused_lane_ids:[]
-              ~load_resolver_snapshot:(fun () -> Ok replacement_snapshot)
+              ~load_resolver_snapshot:(fun () -> Ok binding_snapshot)
       with
       | Ok prepared -> prepared
       | Error error ->
@@ -205,7 +167,7 @@ let test_full_replacement_precedence ~clock ~mono_clock ~net ~proc_mgr ~fs () =
     in
     Registry.reserve_replacement concurrently_prepared
     |> require_publication_busy "published second reservation";
-    Registry.publish ~lanes replacement_snapshot
+    Registry.publish ~lanes binding_snapshot
     |> require_publication_busy "published direct write fence";
     (match Registry.finish_replacement reservation with
      | Ok () -> ()
@@ -234,7 +196,7 @@ let test_full_replacement_precedence ~clock ~mono_clock ~net ~proc_mgr ~fs () =
       match Registry.prepare_replacement ~runtime_observations:[]
               ~lanes
               ~excused_lane_ids:[]
-              ~load_resolver_snapshot:(fun () -> Ok replacement_snapshot)
+              ~load_resolver_snapshot:(fun () -> Ok binding_snapshot)
       with
       | Ok prepared -> prepared
       | Error error ->
@@ -315,7 +277,7 @@ let test_full_replacement_precedence ~clock ~mono_clock ~net ~proc_mgr ~fs () =
       match Registry.prepare_replacement ~runtime_observations:[]
               ~lanes
               ~excused_lane_ids:[]
-              ~load_resolver_snapshot:(fun () -> Ok replacement_snapshot)
+              ~load_resolver_snapshot:(fun () -> Ok binding_snapshot)
       with
       | Ok prepared -> prepared
       | Error error ->
@@ -324,7 +286,7 @@ let test_full_replacement_precedence ~clock ~mono_clock ~net ~proc_mgr ~fs () =
           (Registry.publication_error_to_string error)
     in
     let (_ : Registry.t) =
-      match Registry.publish ~lanes replacement_snapshot with
+      match Registry.publish ~lanes binding_snapshot with
       | Ok registry -> registry
       | Error error ->
         Alcotest.failf
@@ -338,7 +300,7 @@ let test_full_replacement_precedence ~clock ~mono_clock ~net ~proc_mgr ~fs () =
       match Registry.prepare_replacement ~runtime_observations:[]
               ~lanes
               ~excused_lane_ids:[]
-              ~load_resolver_snapshot:(fun () -> Ok replacement_snapshot)
+              ~load_resolver_snapshot:(fun () -> Ok binding_snapshot)
       with
       | Ok prepared -> prepared
       | Error error ->
@@ -406,7 +368,7 @@ let test_registry_preserves_admitted_slots_without_resolving_credentials () =
   let lanes : Runtime_schema.exact_output_lane_decl list =
     [ { owner = Runtime_schema.Builtin Standalone_lane.Librarian
       ; enabled = true
-      ; steps = []
+      ; steps = Own []
       ; slot_ids =
           [ "credential-missing"
           ; "credential-available"
@@ -417,7 +379,7 @@ let test_registry_preserves_admitted_slots_without_resolving_credentials () =
       }
     ; { owner = Runtime_schema.Builtin Standalone_lane.Board_attention
       ; enabled = true
-      ; steps = []
+      ; steps = Own []
       ; slot_ids = credential_constrained
       ; max_output_tokens = Some 4_096; thinking = None
       }
@@ -455,13 +417,12 @@ let with_configured_verifier_cli f =
     Out_channel.with_open_bin path (fun out -> output_string out {|[providers.official]
 protocol = "claude-code"
 command = "fixture-not-executed"
-[models.verifier]
-api-name = "verifier-fixture"
-max-context = 400000
-tools-support = true
-[official.verifier]
 [runtime]
-default = "official.verifier"
+default = "main"
+[runtime.orders.main]
+steps = [{ service = "claude-code", model = "verifier-fixture" }]
+[runtime.services.claude-code.models.verifier-fixture]
+max-context = 400000
 |});
     (match Runtime.init_default ~config_path:path with
      | Ok () -> () | Error detail -> Alcotest.fail detail);
@@ -473,8 +434,8 @@ let test_lane_activity_publication_preserves_acquired_work () =
   let snapshot = load_control_snapshot (Exact_output.Full_replacement
       {source="activity";contents=replacement_catalog}) in
   let lane : Runtime_schema.exact_output_lane_decl =
-    {owner = Runtime_schema.Builtin Standalone_lane.Verifier;enabled=true;steps=[];
-     slot_ids=[replacement_target; "official.verifier"];max_output_tokens=None;thinking=None} in
+    {owner = Runtime_schema.Builtin Standalone_lane.Verifier;enabled=true;steps=Own [];
+     slot_ids=[replacement_target; "official.verifier-fixture"];max_output_tokens=None;thinking=None} in
   let unwrap = function Ok value -> value
     | Error error -> Alcotest.fail (Registry.publication_error_to_string error) in
   let original = unwrap (Registry.publish ~lanes:[lane] snapshot) in
@@ -501,15 +462,15 @@ let test_lane_activity_publication_preserves_acquired_work () =
    | Ok _ -> Alcotest.fail "disabled lane accepted new work");
   Alcotest.(check bool) "implicit verifier refuses a new review" true
     (Result.is_error (Runtime.verifier_exact_lane_slots ()));
-  Alcotest.(check bool) "accepted review had a CLI candidate" true (List.mem ("official.verifier", Types_core.Cli_slot) accepted);
+  Alcotest.(check bool) "accepted review had a CLI candidate" true (List.mem ("official.verifier-fixture", Types_core.Cli_slot) accepted);
   Alcotest.(check bool) "accepted CLI candidate retains its execution constraint" true
-    (Result.is_ok (Runtime.verifier_exact_slot_admission ~candidate_kind:Types_core.Cli_slot ~runtime_id:"official.verifier"));
+    (Result.is_ok (Runtime.verifier_exact_slot_admission ~candidate_kind:Types_core.Cli_slot ~runtime_id:"official.verifier-fixture"));
   require_lane_slots "previous acquired snapshot remains usable" ~lane_id:(Runtime_schema.exact_lane_key lane.owner)
     ~expected:lane.slot_ids original;
   Alcotest.(check bool) "all configured candidates remain stored" true
     (Registry.declared_lane current ~lane_id:(Runtime_schema.exact_lane_key lane.owner) = Some off);
   replace {off with slot_ids=[replacement_target]};
-  let runtime_id, candidate_kind = List.find (fun (id, _) -> id = "official.verifier") accepted in
+  let runtime_id, candidate_kind = List.find (fun (id, _) -> id = "official.verifier-fixture") accepted in
   Alcotest.(check bool) "accepted CLI kind survives completed declaration replacement" true
     (candidate_kind = Types_core.Cli_slot &&
      Result.is_ok (Runtime.verifier_exact_slot_admission ~candidate_kind ~runtime_id));
@@ -533,9 +494,9 @@ let test_cli_slots_survive_resolution_and_keep_a_lane_alive () =
       (Exact_output.Full_replacement
          { source = "cli-slot-carry"; contents = replacement_catalog })
   in
-  let cli = [ "official.verifier" ] in
+  let cli = [ "official.verifier-fixture" ] in
   (match Registry.publish
-     ~lanes:[{owner = Runtime_schema.Builtin Standalone_lane.Librarian;enabled = true; steps = []; slot_ids=[replacement_target; replacement_target];max_output_tokens=Some 4_096; thinking = None}]
+     ~lanes:[{owner = Runtime_schema.Builtin Standalone_lane.Librarian;enabled = true; steps = Own []; slot_ids=[replacement_target; replacement_target];max_output_tokens=Some 4_096; thinking = None}]
      snapshot with
    | Error (Registry.Duplicate_lane_slot {slot_id; _}) ->
      Alcotest.(check string) "an id is written once in the one list" replacement_target slot_id
@@ -543,7 +504,7 @@ let test_cli_slots_survive_resolution_and_keep_a_lane_alive () =
    | Ok _ -> Alcotest.fail "a duplicate slot was admitted");
   (match
      Registry.publish
-       ~lanes:[ { owner = Runtime_schema.Builtin Standalone_lane.Librarian; enabled = true; steps = []; slot_ids = replacement_target :: cli; max_output_tokens = Some 4_096; thinking = None } ]
+       ~lanes:[ { owner = Runtime_schema.Builtin Standalone_lane.Librarian; enabled = true; steps = Own []; slot_ids = replacement_target :: cli; max_output_tokens = Some 4_096; thinking = None } ]
        snapshot
    with
    | Error error ->
@@ -567,7 +528,7 @@ let test_cli_slots_survive_resolution_and_keep_a_lane_alive () =
           (Registry.lane_resolution_error_to_string error)));
   (match Registry.publish
       ~required_lane_ids:[ "verifier_exact" ]
-      ~lanes:[ { owner = Runtime_schema.Builtin Standalone_lane.Verifier; enabled = true; steps = []; slot_ids = cli; max_output_tokens = None; thinking = None } ]
+      ~lanes:[ { owner = Runtime_schema.Builtin Standalone_lane.Verifier; enabled = true; steps = Own []; slot_ids = cli; max_output_tokens = None; thinking = None } ]
       snapshot with
    | Error error -> Alcotest.failf "CLI-only required lane must publish: %s"
        (Registry.publication_error_to_string error)
@@ -578,7 +539,7 @@ let test_cli_slots_survive_resolution_and_keep_a_lane_alive () =
       | _ -> Alcotest.fail "required CLI-only lane must resolve"));
   (match Registry.publish
       ~required_lane_ids:[ "verifier_exact" ]
-      ~lanes:[ { owner = Runtime_schema.Builtin Standalone_lane.Verifier; enabled = true; steps = []; slot_ids = cli; max_output_tokens = None; thinking = None } ]
+      ~lanes:[ { owner = Runtime_schema.Builtin Standalone_lane.Verifier; enabled = true; steps = Own []; slot_ids = cli; max_output_tokens = None; thinking = None } ]
       snapshot with
    | Error error -> Alcotest.fail (Registry.publication_error_to_string error)
    | Ok _ ->
@@ -601,7 +562,7 @@ let test_cli_slots_survive_resolution_and_keep_a_lane_alive () =
      none, and drops it; the lane has nothing left to judge with. *)
   let unmaterialized = "official.unmaterialized" in
   (match Registry.publish
-      ~lanes:[ { owner = Runtime_schema.Builtin Standalone_lane.Verifier; enabled = true; steps = []; slot_ids = [ unmaterialized ]; max_output_tokens = None; thinking = None } ]
+      ~lanes:[ { owner = Runtime_schema.Builtin Standalone_lane.Verifier; enabled = true; steps = Own []; slot_ids = [ unmaterialized ]; max_output_tokens = None; thinking = None } ]
       snapshot with
    | Error error -> Alcotest.fail (Registry.publication_error_to_string error)
    | Ok registry ->
@@ -613,13 +574,13 @@ let test_cli_slots_survive_resolution_and_keep_a_lane_alive () =
      Alcotest.(check bool) "readiness refuses a lane with nothing to judge with" true
        (Result.is_error (Runtime.verifier_exact_lane_readiness ())));
   (match Registry.publish
-      ~lanes:[ { owner = Runtime_schema.Builtin Standalone_lane.Librarian; enabled = true; steps = []; slot_ids = []; max_output_tokens = None; thinking = None } ] snapshot with
+      ~lanes:[ { owner = Runtime_schema.Builtin Standalone_lane.Librarian; enabled = true; steps = Own []; slot_ids = []; max_output_tokens = None; thinking = None } ] snapshot with
    | Error (Registry.Empty_lane _) -> ()
    | _ -> Alcotest.fail "a lane with no slot must remain invalid");
   match
     Registry.publish
       ~lanes:
-        [ { owner = Runtime_schema.Builtin Standalone_lane.Librarian; enabled = true; steps = []; slot_ids = "not-in-frozen-catalog" :: cli; max_output_tokens = Some 4_096; thinking = None } ]
+        [ { owner = Runtime_schema.Builtin Standalone_lane.Librarian; enabled = true; steps = Own []; slot_ids = "not-in-frozen-catalog" :: cli; max_output_tokens = Some 4_096; thinking = None } ]
       snapshot
   with
   | Error error ->
@@ -652,7 +613,7 @@ let test_addon_lanes_publish_beside_builtin_lanes () =
   let author = Runtime_schema.Addon (Result.get_ok (Runtime_schema.addon_lane ~declaration_id:"operator-quiz" ~output:"author")) in
   let grade = Runtime_schema.Addon (Result.get_ok (Runtime_schema.addon_lane ~declaration_id:"operator-quiz" ~output:"grade")) in
   let lane owner enabled : Runtime_schema.exact_output_lane_decl =
-    { owner; enabled; steps = []; slot_ids = [ replacement_target ]
+    { owner; enabled; steps = Own []; slot_ids = [ replacement_target ]
     ; max_output_tokens = Some 4_096; thinking = None }
   in
   match
@@ -696,7 +657,7 @@ let test_addon_lane_serves_required_service () =
     | Error detail -> Alcotest.fail detail
   in
   let lane owner slot_ids : Runtime_schema.exact_output_lane_decl =
-    { owner; enabled = true; steps = []; slot_ids; max_output_tokens = Some 4_096; thinking = None }
+    { owner; enabled = true; steps = Own []; slot_ids; max_output_tokens = Some 4_096; thinking = None }
   in
   let admission ?(served = [ required ]) lanes =
     Registry.check_publication ~required_lane_ids:[ required ] ~addon_served_lane_ids:served ~lanes snapshot
@@ -801,7 +762,7 @@ let test_unknown_slots_degrade_locally_and_preserve_required_lane_atomicity () =
   let optional_registry =
     match
       Registry.publish
-        ~lanes:[ { owner = Option.get (Runtime_schema.exact_lane_owner_of_key (optional_lane)); enabled = true; steps = []; slot_ids = [ unknown_target ]; max_output_tokens = Some 4_096; thinking = None } ]
+        ~lanes:[ { owner = Option.get (Runtime_schema.exact_lane_owner_of_key (optional_lane)); enabled = true; steps = Own []; slot_ids = [ unknown_target ]; max_output_tokens = Some 4_096; thinking = None } ]
         snapshot
     with
     | Ok registry -> registry
@@ -830,7 +791,7 @@ let test_unknown_slots_degrade_locally_and_preserve_required_lane_atomicity () =
     match
       Registry.publish
         ~required_lane_ids:[ required_lane ]
-        ~lanes:[ { owner = Option.get (Runtime_schema.exact_lane_owner_of_key (required_lane)); enabled = true; steps = []; slot_ids = [ replacement_target ]; max_output_tokens = Some 4_096; thinking = None } ]
+        ~lanes:[ { owner = Option.get (Runtime_schema.exact_lane_owner_of_key (required_lane)); enabled = true; steps = Own []; slot_ids = [ replacement_target ]; max_output_tokens = Some 4_096; thinking = None } ]
         snapshot
     with
     | Ok registry -> registry
@@ -843,7 +804,7 @@ let test_unknown_slots_degrade_locally_and_preserve_required_lane_atomicity () =
   (match
      Registry.publish
        ~required_lane_ids:[ required_lane ]
-       ~lanes:[ { owner = Option.get (Runtime_schema.exact_lane_owner_of_key (required_lane)); enabled = true; steps = []; slot_ids = [ unknown_target ]; max_output_tokens = Some 4_096; thinking = None } ]
+       ~lanes:[ { owner = Option.get (Runtime_schema.exact_lane_owner_of_key (required_lane)); enabled = true; steps = Own []; slot_ids = [ unknown_target ]; max_output_tokens = Some 4_096; thinking = None } ]
        snapshot
    with
    | Error (Registry.Required_lane_unavailable { lane_id }) ->
@@ -866,6 +827,7 @@ let test_unknown_slots_degrade_locally_and_preserve_required_lane_atomicity () =
 ;;
 
 let test_hitl_auto_judge_lane_bootstrap ~clock ~mono_clock ~net ~proc_mgr ~fs () =
+  with_openai_key @@ fun () ->
   with_server_state_dir "exact-output-hitl-lane-bootstrap" @@ fun root ->
   let base_path = Filename.concat root "workspace" in
   let config_root = Filename.concat (Filename.concat base_path ".masc") "config" in
@@ -873,10 +835,7 @@ let test_hitl_auto_judge_lane_bootstrap ~clock ~mono_clock ~net ~proc_mgr ~fs ()
   List.iter
     (fun name -> mkdir_p (Filename.concat config_root name))
     [ "keepers"; "prompts" ];
-  let replacement_path = Filename.concat root "replacement-models.toml" in
   let runtime_path = Filename.concat config_root "runtime.toml" in
-  write_file replacement_path replacement_catalog;
-  Unix.putenv "AGENT_CORE_MODEL_CATALOG" replacement_path;
   let create_server_state () =
     Eio.Switch.run @@ fun sw ->
     ignore
@@ -892,13 +851,11 @@ let test_hitl_auto_judge_lane_bootstrap ~clock ~mono_clock ~net ~proc_mgr ~fs ()
     (match Runtime.init_default ~config_path:runtime_path with
      | Ok () -> ()
      | Error detail -> Alcotest.failf "runtime initialization failed: %s" detail);
-    Server_runtime_bootstrap.For_testing.configure_exact_output_registry
-      ~config_root
-      ()
+    Server_runtime_bootstrap.publish_exact_output_registry ()
   in
   write_file
     runtime_path
-    (runtime_toml ~include_hitl_auto_judge:false replacement_target);
+    (runtime_toml ~default:binding_slot ~include_hitl_auto_judge:false binding_step);
   let explicit_lanes =
     match Runtime_toml.parse_file runtime_path with
     | Error errors ->
@@ -908,12 +865,10 @@ let test_hitl_auto_judge_lane_bootstrap ~clock ~mono_clock ~net ~proc_mgr ~fs ()
     | Ok (config : Runtime_schema.config) -> config.exact_output_lane_decls
   in
   let missing_registry =
-    let snapshot =
-      load_control_snapshot
-        (Exact_output.Full_replacement
-           { source = replacement_path; contents = replacement_catalog })
-    in
-    match Registry.publish ~lanes:explicit_lanes snapshot with
+    (match Runtime.init_default ~config_path:runtime_path with
+     | Ok () -> ()
+     | Error detail -> Alcotest.failf "runtime initialization failed: %s" detail);
+    match Registry.publish ~lanes:explicit_lanes (load_binding_snapshot explicit_lanes) with
     | Ok registry -> registry
     | Error error ->
       Alcotest.failf
@@ -931,46 +886,19 @@ let test_hitl_auto_judge_lane_bootstrap ~clock ~mono_clock ~net ~proc_mgr ~fs ()
        "missing HITL returned the wrong typed error: %s"
        (Registry.lane_resolution_error_to_string error)
    | Ok _ -> Alcotest.fail "missing HITL exact lane was synthesized");
-  write_file runtime_path (runtime_toml replacement_target);
+  write_file runtime_path (runtime_toml binding_step);
   create_server_state ();
   let default_registry = current_registry "default HITL lane bootstrap" in
   require_lane_slots
     "explicit default HITL lane keeps its configured slot"
     ~lane_id:"hitl_auto_judge"
-    ~expected:[ replacement_target ]
+    ~expected:[ binding_slot ]
     default_registry;
   write_file
     runtime_path
     (runtime_toml
-       ~auxiliary_slots:[ deployment_target; replacement_target ]
-       replacement_target);
-  create_server_state ();
-  let degraded_optional_registry =
-    current_registry "unknown optional exact-output slot bootstrap"
-  in
-  require_lane_slots
-    "unknown optional slot is excluded while admitted fallback remains"
-    ~lane_id:"librarian_exact"
-    ~expected:[ replacement_target ]
-    degraded_optional_registry;
-  (match Registry.rejected_slots degraded_optional_registry with
-   | [ rejected ] ->
-     Alcotest.(check string)
-       "rejected lane"
-       "librarian_exact"
-       rejected.lane_id;
-     Alcotest.(check int) "rejected position" 1 rejected.position;
-     Alcotest.(check string) "rejected slot" deployment_target rejected.slot_id
-   | rejected ->
-     Alcotest.failf
-       "expected one typed rejected slot, got %d"
-       (List.length rejected));
-  write_file replacement_path replacement_catalog_with_unbound_target;
-  write_file
-    runtime_path
-    (runtime_toml
-       ~auxiliary_slots:[ unbound_target; replacement_target ]
-       replacement_target);
+       ~librarian:(slots [ unlisted_slot; binding_slot ])
+       binding_step);
   create_server_state ();
   let unbound_optional_registry =
     current_registry "unbound optional exact-output target bootstrap"
@@ -978,11 +906,13 @@ let test_hitl_auto_judge_lane_bootstrap ~clock ~mono_clock ~net ~proc_mgr ~fs ()
   require_lane_slots
     "unbound optional target is excluded while admitted fallback remains"
     ~lane_id:"librarian_exact"
-    ~expected:[ replacement_target ]
+    ~expected:[ binding_slot ]
     unbound_optional_registry;
   (match Registry.rejected_slots unbound_optional_registry with
    | [ rejected ] ->
-     Alcotest.(check string) "unbound rejected slot" unbound_target rejected.slot_id
+     Alcotest.(check string) "rejected lane" "librarian_exact" rejected.lane_id;
+     Alcotest.(check int) "rejected position" 1 rejected.position;
+     Alcotest.(check string) "unbound rejected slot" unlisted_slot rejected.slot_id
    | rejected ->
      Alcotest.failf
        "expected one unbound rejected slot, got %d"
@@ -991,8 +921,8 @@ let test_hitl_auto_judge_lane_bootstrap ~clock ~mono_clock ~net ~proc_mgr ~fs ()
   write_file
     runtime_path
     (runtime_toml
-       ~hitl_slots:[ unbound_target ]
-       replacement_target);
+       ~hitl:(slots [ unlisted_slot ])
+       binding_step);
   (match create_server_state () with
    | exception Env_config_core.Config_error _ -> ()
    | () -> Alcotest.fail "an entirely unbound mandatory lane must block startup"
@@ -1010,48 +940,50 @@ let test_hitl_auto_judge_lane_bootstrap ~clock ~mono_clock ~net ~proc_mgr ~fs ()
      Alcotest.failf
        "failed mandatory admission lost the published registry: %s"
        (Registry.publication_error_to_string error));
-  write_file replacement_path replacement_catalog;
-  let runtime_lane_candidates =
-    [ replacement_runtime_target
-    ; replacement_secondary_runtime_target
-    ]
-  in
   write_file
     runtime_path
     (runtime_toml
-       ~runtime_lane_candidates
-       replacement_target);
+       ~include_verifiers_order:true
+       binding_step);
   create_server_state ();
 require_lane_slots
-  "runtime lane does not rewrite the explicit exact lane"
+  "an order does not rewrite the explicit exact lane"
     ~lane_id:"hitl_auto_judge"
-~expected:[ replacement_target ]
-    (current_registry "runtime-lane HITL bootstrap");
-  let explicit_slots = [ replacement_secondary_target; replacement_target ] in
+~expected:[ binding_slot ]
+    (current_registry "HITL bootstrap beside an order");
   write_file
     runtime_path
     (runtime_toml
-       ~hitl_slots:explicit_slots
-       ~runtime_lane_candidates
-       replacement_target);
+       ~hitl:(steps [ "gpt-5.6-terra"; "gpt-5.6-luna" ])
+       ~include_verifiers_order:true
+       binding_step);
   create_server_state ();
   require_lane_slots
     "explicit HITL lane preserves configured slot order"
     ~lane_id:"hitl_auto_judge"
-    ~expected:explicit_slots
+    ~expected:[ secondary_binding_slot; binding_slot ]
     (current_registry "explicit HITL lane bootstrap");
   (* Exercise the first-install writer and actual server admission. Each CLI
-     binding declares a seat so setup can select it for exact-output lanes.
+     account declares a seat so setup can select it for exact-output lanes.
      Authentication is a separate setup check. *)
   List.iter
-    (fun (protocol, command) ->
+    (fun (protocol, service, command) ->
        write_file runtime_path
-         (runtime_toml replacement_target
+         (runtime_toml ~default:binding_slot (slots [ binding_slot ])
           ^ Printf.sprintf
-              "\n[providers.first_cli]\nprotocol = %S\ncommand = %S\n[models.verifier]\napi-name = \"verifier-fixture\"\nmax-context = 400000\ntools-support = true\n[first_cli.verifier]\nmax-concurrent = 1\n"
-              protocol command);
+              {|
+[providers.first_cli]
+protocol = %S
+command = %S
+max-concurrent = 1
+[runtime.orders.first_cli]
+steps = [{ service = %S, model = "verifier-fixture" }]
+[runtime.services.%s.models.verifier-fixture]
+max-context = 400000
+|}
+              protocol command service service);
        create_server_state ();
-       let runtime_id = "first_cli.verifier" in
+       let runtime_id = "first_cli.verifier-fixture" in
        (match Runtime.set_first_run_runtime ~runtime_config_path:runtime_path
                 ~runtime_id () with
         | Ok _ -> ()
@@ -1067,35 +999,13 @@ require_lane_slots
             | Ok _ -> Alcotest.failf "%s %s retained an HTTP slot" protocol lane_id
             | Error error -> Alcotest.failf "CLI bootstrap lane failed: %s"
                 (Registry.lane_resolution_error_to_string error))
-         [ "hitl_auto_judge"; "board_attention_exact"; "librarian_exact" ];
-       (* verifier_exact dispatches each slot as a judge. Codex cannot, and
-          this fixture declares no verifier_exact lane for setup to keep, so
-          the lane stays unwritten rather than carrying a slot that would
-          refuse every review (#37179). *)
-       (match protocol, Registry.resolve_lane registry ~lane_id:"verifier_exact" with
-        | "codex-app-server", Error (Registry.Exact_lane_unconfigured _) -> ()
-        | "codex-app-server", Ok _ ->
-          Alcotest.fail "setup provisioned a verifier lane Codex can never judge on"
-        | "codex-app-server", Error error ->
-          Alcotest.failf "unexpected verifier lane failure: %s"
-            (Registry.lane_resolution_error_to_string error)
-        | _, Ok ({ slots = [ Registry.Cli _ ] } as resolved) ->
-          Alcotest.(check (list string)) (protocol ^ " verifier_exact")
-            [ runtime_id ] (Registry.slot_ids resolved)
-        | _, Ok _ -> Alcotest.failf "%s verifier_exact retained an HTTP slot" protocol
-        | _, Error error -> Alcotest.failf "CLI bootstrap lane failed: %s"
-            (Registry.lane_resolution_error_to_string error));
-       (match protocol, Runtime.verifier_exact_lane_slots () with
-        | "codex-app-server", Error detail ->
-          Alcotest.(check string) "an unwritten verifier lane reads as unconfigured"
-            (Registry.lane_resolution_error_to_string
-               (Registry.Exact_lane_unconfigured { lane_id = "verifier_exact" }))
-            detail
-        | "codex-app-server", Ok _ -> Alcotest.fail "unsafe Codex verifier was admitted"
-        | _, Error detail -> Alcotest.fail detail
-        | _, Ok slots -> Alcotest.(check (list string))
-            "configured Claude direct binding supplies completion authority" [runtime_id] (List.map fst slots)))
-    [ "codex-app-server", "codex"; "claude-code", "claude" ]
+         [ "hitl_auto_judge"; "board_attention_exact"; "librarian_exact"; "verifier_exact" ];
+       (match Runtime.verifier_exact_lane_slots () with
+        | Error detail -> Alcotest.fail detail
+        | Ok slots -> Alcotest.(check (list string))
+            (protocol ^ " direct binding supplies completion authority") [ runtime_id ]
+            (List.map fst slots)))
+    [ "codex-app-server", "codex", "codex"; "claude-code", "claude-code", "claude" ]
 ;;
 
 let test_published_registry_value_is_generation_stable () =
@@ -1108,7 +1018,7 @@ let test_published_registry_value_is_generation_stable () =
   let publish slot_ids =
     match
       Runtime.publish_exact_output_registry ~cli_runtime_ids:Registry.cli_runtime_ids
-        ~lanes:[ Runtime_schema.{ owner = Option.get (Runtime_schema.exact_lane_owner_of_key (lane_id)); enabled = true; steps = []; slot_ids; max_output_tokens = Some 4_096; thinking = None } ]
+        ~lanes:[ Runtime_schema.{ owner = Option.get (Runtime_schema.exact_lane_owner_of_key (lane_id)); enabled = true; steps = Own []; slot_ids; max_output_tokens = Some 4_096; thinking = None } ]
         resolver_snapshot
     with
     | Ok registry -> registry
@@ -1136,87 +1046,6 @@ let test_published_registry_value_is_generation_stable () =
       true
       (current == second)
   | Error _ -> Alcotest.fail "latest publication must be globally installed"
-;;
-
-let test_repo_seed_board_attention_lane_admits () =
-  with_saved_model_catalog @@ fun () ->
-  with_temp_dir "exact-output-repo-seed-admission" @@ fun root ->
-  let config_root = Filename.concat (Filename.concat root ".masc") "config" in
-  mkdir_p config_root;
-  let repo_root = Masc_test_deps.find_project_root () in
-  let source_config = Filename.concat repo_root "config" in
-  let runtime_path = Filename.concat config_root "runtime.toml" in
-  write_file
-    runtime_path
-    (Fs_compat.load_file (Filename.concat source_config "runtime.toml"));
-  Masc_test_deps.with_workspace root @@ fun () ->
-  Unix.putenv "AGENT_CORE_MODEL_CATALOG" "";
-  (* This case represents a fresh process. Earlier bootstrap cases install
-     explicit global replacements, which unsetting the environment does not
-     clear. Follow production startup: embedded catalog, then runtime
-     loading. *)
-  (Llm_provider.Catalog_snapshot.reset ());
-  ignore (Runtime_model_catalog_boot.configure_agent_core_model_catalog_env ());
-  (match Runtime.init_default ~config_path:runtime_path with
-   | Ok () -> ()
-   | Error detail -> Alcotest.failf "repo runtime seed failed to load: %s" detail);
-  let lanes =
-    match Runtime_toml.parse_file runtime_path with
-    | Error errors ->
-      Alcotest.failf
-        "repo runtime seed failed to parse for exact lanes: %d error(s)"
-        (List.length errors)
-    | Ok (config : Runtime_schema.config) -> config.exact_output_lane_decls
-  in
-  let board_lane =
-    List.find_opt
-      (fun (lane : Runtime_schema.exact_output_lane_decl) ->
-         String.equal (Runtime_schema.exact_lane_key lane.owner) Masc.Keeper_board_attention_exact_flow.lane_id)
-      lanes
-  in
-  (match board_lane with
-   | None -> Alcotest.fail "repo runtime seed is missing the Board attention lane"
-   | Some lane ->
-     Alcotest.(check bool)
-       "repo Board attention lane has configured slots"
-       true
-       (lane.slot_ids <> []));
-  let credential_envs = [ "ZAI_API_KEY"; "DEEPSEEK_API_KEY" ] in
-  let previous_credentials =
-    List.map
-      (fun credential_env -> credential_env, Sys.getenv_opt credential_env)
-      credential_envs
-  in
-  Fun.protect
-    ~finally:(fun () ->
-      List.iter
-        (fun (credential_env, previous_credential) ->
-           Unix.putenv
-             credential_env
-             (Option.value ~default:"" previous_credential))
-        previous_credentials)
-    (fun () ->
-       let require_published_seed label =
-         Server_runtime_bootstrap.For_testing.configure_exact_output_registry
-           ~config_root
-           ();
-         let registry = current_registry label in
-         List.iter
-           (fun (lane : Runtime_schema.exact_output_lane_decl) ->
-              require_lane_slots
-                (label ^ " " ^ (Runtime_schema.exact_lane_key lane.owner))
-                ~lane_id:(Runtime_schema.exact_lane_key lane.owner)
-                ~expected:lane.slot_ids
-                registry)
-           lanes
-       in
-       List.iter (fun credential_env -> Unix.putenv credential_env "") credential_envs;
-       require_published_seed "credential-free repo config";
-       List.iter
-         (fun credential_env ->
-            Unix.putenv credential_env "exact-output-seed-test")
-         credential_envs;
-       require_published_seed "credential-populated repo config")
 ;;
 
 (* An assignment whose target left the frozen catalog does not fail a lane
@@ -1249,7 +1078,7 @@ let test_catalog_absent_assignments_names_only_retired_targets () =
    losing it from the file. *)
 let test_an_append_keeps_a_slot_the_registry_dropped () =
   with_temp_dir "exact-append-dropped" @@ fun root ->
-  with_replacement_catalog_file root @@ fun () ->
+  with_openai_key @@ fun () ->
   let saved = Runtime.For_testing.snapshot () in
   Fun.protect
     ~finally:(fun () ->
@@ -1257,13 +1086,10 @@ let test_an_append_keeps_a_slot_the_registry_dropped () =
       ignore (Registry.unpublish ()))
   @@ fun () ->
   let path = Filename.concat root "runtime.toml" in
-  let dropped = "not-in-frozen-catalog" in
+  let dropped = unlisted_slot in
   write_file path
-    (runtime_toml ~include_board_attention:false replacement_target
-     ^ Printf.sprintf
-         "\n[runtime.exact_output_lanes.board_attention_exact]\nslots = [%S, %S]\nmax_output_tokens = 4096\n"
-         dropped
-         replacement_target);
+    (runtime_toml ~include_board_attention:false binding_step
+     ^ lane_table "board_attention_exact" (slots [ dropped; binding_slot ]));
   (match Runtime.init_default ~config_path:path with
    | Ok () -> ()
    | Error detail -> Alcotest.failf "runtime initialization failed: %s" detail);
@@ -1272,11 +1098,7 @@ let test_an_append_keeps_a_slot_the_registry_dropped () =
     | Error _ -> Alcotest.fail "the written runtime.toml does not parse"
     | Ok config -> config.Runtime_schema.exact_output_lane_decls
   in
-  let snapshot =
-    load_control_snapshot
-      (Exact_output.Full_replacement
-         { source = "append-dropped"; contents = replacement_catalog })
-  in
+  let snapshot = load_binding_snapshot (declared ()) in
   let dropped_on_board registry =
     Registry.rejected_slots registry
     |> List.filter_map (fun (slot : Registry.rejected_slot) ->
@@ -1289,7 +1111,7 @@ let test_an_append_keeps_a_slot_the_registry_dropped () =
    | Error detail -> Alcotest.failf "publication failed: %s" detail);
   (match
      Runtime.append_exact_output_lane_slot ~runtime_config_path:path
-       ~lane:Runtime.Board_attention ~slot:replacement_secondary_target ()
+       ~lane:Runtime.Board_attention ~slot:secondary_binding_slot ()
    with
    | Ok _ -> ()
    | Error detail -> Alcotest.failf "append failed: %s" detail);
@@ -1301,7 +1123,7 @@ let test_an_append_keeps_a_slot_the_registry_dropped () =
    with
    | Some lane ->
      Alcotest.(check (list string)) "the dropped slot is still declared, in front"
-       [ dropped; replacement_target; replacement_secondary_target ] lane.slot_ids
+       [ dropped; binding_slot; secondary_binding_slot ] lane.slot_ids
    | None -> Alcotest.fail "the append lost the lane");
   match Registry.current () with
   | Error error -> Alcotest.failf "no registry after the append: %s"
@@ -1312,7 +1134,7 @@ let test_an_append_keeps_a_slot_the_registry_dropped () =
     (match Registry.resolve_lane registry ~lane_id:"board_attention_exact" with
      | Ok resolved ->
        Alcotest.(check (list string)) "the appended slot is admitted after the kept one"
-         [ replacement_target; replacement_secondary_target ]
+         [ binding_slot; secondary_binding_slot ]
          (Registry.slot_ids resolved)
      | Error error -> Alcotest.failf "the lane does not resolve: %s"
                         (Registry.lane_resolution_error_to_string error))
@@ -1337,7 +1159,7 @@ let test_lane_output_budget_is_optional_and_never_the_catalog_ceiling () =
             [ Runtime_schema.
                 { owner = Option.get (Runtime_schema.exact_lane_owner_of_key (lane_id))
                 ; enabled = true
-                ; steps = []
+                ; steps = Own []
                 ; slot_ids = [ replacement_target ]
                 ; max_output_tokens; thinking = None
                 }
@@ -1381,9 +1203,9 @@ let () =
             `Quick
             test_offline_runtime_save_converges_by_write_stage
         ; Alcotest.test_case
-            "full replacement suppresses deployment targets"
+            "mandatory lanes and publication fences at bootstrap"
             `Quick
-            (test_full_replacement_precedence
+            (test_mandatory_lanes_and_publication_fences
                ~clock
                ~mono_clock
                ~net
@@ -1425,10 +1247,6 @@ let () =
             "after-rename runtime save converges file, registry, and cache"
             `Quick
             test_runtime_after_rename_converges_state
-        ; Alcotest.test_case
-            "repo config admits the Board attention seed lane"
-            `Quick
-            test_repo_seed_board_attention_lane_admits
         ; Alcotest.test_case
             "cli slots survive resolution and keep a lane alive"
             `Quick

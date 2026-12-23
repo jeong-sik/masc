@@ -132,14 +132,23 @@ let verify_shadow () =
     let verdict = W.assess request ~recorded ~observed ~evidence in
     Alcotest.(check bool) name true (verdict = expected)
   in
-  let plain = { started = M_other; cut = false; asked_ahead = false; timed_deadline = false } in
+  let plain = { started = M_other; cut = false; asked_ahead = false; turn_held = false; timed_deadline = false } in
   let id = { plain with started = M_id } in
   let due = set [ ("occurrence", notice 5 true) ] in
   compare "false agreement" quiet A_queue A_queue plain (Drift A_song);
   compare "a notice cannot mask drift" quiet A_queue A_timed id (Drift A_song);
-  compare "new occurrence" due A_timed A_timed plain Matched;
+  let booking = { plain with started = M_booking } in
+  let free = set [ ("occurrence", notice 5 false) ] in
+  compare "a campaign starts as booked" due A_timed A_timed booking Matched;
+  compare "no evidence of the booking" due A_timed A_timed plain Unexplained;
+  compare "an ID cannot satisfy the booking" due A_timed A_timed id Unexplained;
+  compare "a booking cannot replace the ID" free A_timed A_timed booking Unexplained;
+  compare "the station ID starts" free A_timed A_timed id Matched;
   compare "same occurrence already served" ~served:5 due A_timed A_timed plain (Drift A_song);
   compare "paid occurrence cannot be free" due A_timed A_queue plain Unexplained;
+  compare "a due clip left out" due A_timed A_silence plain Unexplained;
+  compare "a turn kept for a request" due A_timed A_silence { plain with turn_held = true }
+    (Explained (Timed_waits_for_turn, []));
   compare "preserve all matching rows" quiet A_song A_silence plain
     (Explained (Notice_fills, [ Reserve_deferred; Turn_kept_for_request ]));
   compare "an ID when a song fits" quiet A_song A_timed id (Explained (Notice_fills, []));
@@ -154,6 +163,10 @@ let verify_shadow () =
   compare "no question" weather A_report A_song plain Unexplained;
   compare "question asked in advance" weather A_report A_song { plain with asked_ahead = true }
     (Explained (Report_waits, []));
+  compare "a song while the turn is kept for a request" weather A_report A_song { plain with turn_held = true }
+    (Explained (Station_audio_for_listener, []));
+  compare "a kept turn cannot explain a song the clock did not have" (set [ ("left", `Int 10) ])
+    A_ambience A_song { plain with turn_held = true } Unexplained;
   compare "a timed deadline alone cannot explain a song that fits"
     weather A_report A_song { plain with timed_deadline = true } Unexplained;
   let minute = { plain with timed_deadline = true } in
@@ -164,6 +177,10 @@ let verify_shadow () =
   compare "one second over" (set [ ("report", `Int 40); ("song", `Int 301) ])
     A_report A_song minute (Explained (Free_timed_minute, []));
   compare "queue playback cannot claim song overrun" quiet A_song A_queue minute Unexplained;
+  let before_the_minute report = set [ ("left", `Int 12); ("song", `Null); ("report", `Int report) ] in
+  compare "a report beyond the minute" (before_the_minute 17) A_ambience A_report minute
+    (Explained (Free_timed_minute, []));
+  compare "a report beyond another deadline" (before_the_minute 17) A_ambience A_report plain Unexplained;
   compare "reading beyond the minute" (set [ ("part", `Int max_int); ("song", `Null) ])
     A_ambience A_read minute (Explained (Free_timed_minute, []));
   let tight = set [ ("left", `Int 10) ] in

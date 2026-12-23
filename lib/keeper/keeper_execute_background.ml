@@ -9,13 +9,35 @@ let tool_name = "tool_execute"
 let producer_label = "execute_background"
 
 (* Key of the producer context kept in the request record. *)
-let context_key = "execute_background"
+let context_key = Keeper_msg_async_record.background_context_key
 
 let arguments_field = "arguments"
 
 (* The channel of the turn that started the run, kept in the request record so
    a receipt written after a restart names it too. *)
-let origin_field = "origin"
+let origin_field = Keeper_msg_async_record.background_origin_field
+
+let keeper_id_field = "keeper_id"
+
+type request =
+  { keeper_id : Keeper_id.Uid.t
+  ; arguments : Yojson.Safe.t
+  ; origin : Keeper_continuation_channel.t
+  }
+
+let request_context { keeper_id; arguments; origin } =
+  [ ( context_key
+    , `Assoc
+        [ keeper_id_field, Keeper_id.uid_to_yojson keeper_id
+        ; arguments_field, arguments
+        ; origin_field, Keeper_continuation_channel.to_yojson origin
+        ] )
+  ]
+;;
+
+let belongs_to (meta : Keeper_meta_contract.keeper_meta) request =
+  Option.exists (Keeper_id.Uid.equal request.keeper_id) meta.keeper_id
+;;
 
 let origin_of_call = function
   | Some channel -> channel
@@ -100,18 +122,65 @@ let started_json ~request_id ~elapsed_ms =
     ]
 ;;
 
-(* The receipt is committed even when the wake cannot be: the maintenance
-   pulse finds a retained receipt on its next pass. *)
-let deliver ~base_path ~keeper_name ~origin ~request_id ~arguments ending =
-  match
-    Outbox.retain
-      ~base_path
-      ~keeper_name
-      ~origin
-      (receipt ~request_id ~arguments:(Outbox.Known arguments) ending)
-  with
+(* The Keeper holds a receipt for the run when the end of the command was
+   written before the request was settled. An [unfinished] receipt after that
+   would tell the model the command ended and also that it may not have
+   started. An execution that owns the receipt still holds it, so the read
+   sees every receipt. *)
+let holds_receipt ~base_path ~keeper_name ~request_id =
+  Result.map
+    (fun snapshot -> Outbox.contains_call snapshot ~call_id:request_id)
+    (Outbox.load ~base_path ~keeper_name ~viewer:Outbox.Every_receipt)
+;;
+
+(* The durable identity survives an ordinary stop and a new conversation.
+   Metadata deletion and creation take the same per-Keeper lifecycle lock
+   as the check and write below. A read here must never create the Keeper. *)
+let read_recipient ~base_path ~keeper_name =
+  let path =
+    Filename.concat
+      (Common.keepers_runtime_dir_of_base ~base_path)
+      (Keeper_runtime_root_entry.keeper_basename ~keeper_name Metadata)
+  in
+  match Keeper_meta_store.read_meta_file_path_read_only ~ownership_root:base_path path with
+  | Ok None -> Ok None
+  | Ok (Some meta) when String.equal meta.name keeper_name -> Ok (Some meta)
+  | Ok (Some _) -> Error "the stored Keeper name does not match the receipt recipient"
+  | Error (Unreadable detail | Invalid_json detail | Not_current detail) ->
+    Error ("cannot verify the background run's Keeper: " ^ detail)
+;;
+
+let retain ~base_path ~keeper_name ~request_id ~request ending =
+  let open Result.Syntax in
+  Keeper_lifecycle_reservation.with_key_lock ~base_path ~keeper_name (fun () ->
+    let* current = read_recipient ~base_path ~keeper_name in
+    if not (Option.exists (fun meta -> belongs_to meta request) current) then Ok `Retired
+    else
+      let* held =
+        match ending with
+        | Finished _ -> Ok false
+        | Unfinished _ -> holds_receipt ~base_path ~keeper_name ~request_id
+      in
+      if held then Ok `Held
+      else
+        let* () =
+          Outbox.retain ~base_path ~keeper_name ~origin:request.origin
+            (receipt ~request_id ~arguments:(Outbox.Known request.arguments) ending)
+        in
+        Ok `Stored)
+;;
+
+(* Release the lifecycle lock before notifying the Owner. The maintenance
+   pulse finds a retained receipt when the wake cannot be committed. *)
+let deliver ~base_path ~keeper_name ~request_id ~request ending =
+  match retain ~base_path ~keeper_name ~request_id ~request ending with
   | Error detail -> Error detail
-  | Ok () ->
+  | Ok `Held -> Ok ()
+  | Ok `Retired ->
+    Log.Keeper.routine ~keeper_name
+      "execute background %s: original Keeper no longer present" request_id;
+    Ok ()
+  | Ok `Stored ->
     (match Keeper_client_tool_outbox_wake.notify ~base_path ~keeper_name with
      | Ok () -> ()
      | Error (Keeper_client_tool_outbox_wake.Intake_shutdown_reserved operation_id) ->
@@ -156,29 +225,8 @@ let async_result ~start_time (execution : Keeper_tool_execution.t) =
       execution.Keeper_tool_execution.raw_output
 ;;
 
-(* The Keeper holds a receipt for the run when the end of the command was
-   written before the request was settled. An [unfinished] receipt after that
-   would tell the model the command ended and also that it may not have
-   started. An execution that owns the receipt still holds it, so the read
-   sees every receipt. *)
-let holds_receipt ~base_path ~keeper_name ~request_id =
-  Result.map
-    (fun snapshot -> Outbox.contains_call snapshot ~call_id:request_id)
-    (Outbox.load ~base_path ~keeper_name ~viewer:Outbox.Every_receipt)
-;;
-
-let deliver_unfinished_unless_held ~base_path ~keeper_name ~origin ~request_id ~arguments ~cause =
-  match holds_receipt ~base_path ~keeper_name ~request_id with
-  | Error detail -> Error detail
-  | Ok true -> Ok ()
-  | Ok false ->
-    deliver ~base_path ~keeper_name ~origin ~request_id ~arguments (Unfinished { cause })
-;;
-
-let record_unfinished ~base_path ~keeper_name ~origin ~request_id ~arguments ~cause =
-  match
-    deliver_unfinished_unless_held ~base_path ~keeper_name ~origin ~request_id ~arguments ~cause
-  with
+let record_unfinished ~base_path ~keeper_name ~request ~request_id ~cause =
+  match deliver ~base_path ~keeper_name ~request_id ~request (Unfinished { cause }) with
   | Ok () -> ()
   | Error detail ->
     Log.Keeper.warn
@@ -194,7 +242,7 @@ let record_unfinished ~base_path ~keeper_name ~origin ~request_id ~arguments ~ca
    The two writes below happen after the command's end is known, so each is
    protected: a cancellation that arrives during them must not drop the
    receipt. *)
-let worker ~config ~meta ~origin ~arguments ~run ~request_id request_sw =
+let worker ~config ~meta ~request ~run ~request_id request_sw =
   let start_time = Tool_timing.start () in
   let keeper_name = meta.Keeper_meta_contract.name in
   let base_path = config.Workspace.base_path in
@@ -206,7 +254,7 @@ let worker ~config ~meta ~origin ~arguments ~run ~request_id request_sw =
   | execution ->
     (match
        Eio.Cancel.protect (fun () ->
-         deliver ~base_path ~keeper_name ~origin ~request_id ~arguments (Finished execution))
+         deliver ~base_path ~keeper_name ~request_id ~request (Finished execution))
      with
      | Ok () -> async_result ~start_time execution
      | Error detail ->
@@ -225,7 +273,7 @@ let worker ~config ~meta ~origin ~arguments ~run ~request_id request_sw =
   | exception exn ->
     let cause = raised_cause ~detail:(Printexc.to_string exn) in
     Eio.Cancel.protect (fun () ->
-      record_unfinished ~base_path ~keeper_name ~origin ~request_id ~arguments ~cause);
+      record_unfinished ~base_path ~keeper_name ~request_id ~request ~cause);
     Tool_result.make_err
       ~tool_name
       ~class_:Tool_result.Runtime_failure
@@ -237,19 +285,14 @@ let worker ~config ~meta ~origin ~arguments ~run ~request_id request_sw =
 (* [Keeper_msg_async] calls this inside its own cancellation guard for a worker
    it cut off, whether the command was running or had not started. The request
    id is the one [on_accepted] stored. *)
-let abort_receipt ~base_path ~keeper_name ~origin ~arguments ~accepted
+let abort_receipt ~base_path ~keeper_name ~request ~accepted
   (Keeper_msg_async.Worker_cancelled { cancelled_by; reason = _ })
   =
   match Atomic.get accepted with
   | None -> Error "the request id of the background run was not recorded at acceptance"
   | Some request_id ->
-    deliver_unfinished_unless_held
-      ~base_path
-      ~keeper_name
-      ~origin
-      ~request_id
-      ~arguments
-      ~cause:(cancelled_cause cancelled_by)
+    deliver ~base_path ~keeper_name ~request_id ~request
+      (Unfinished { cause = cancelled_cause cancelled_by })
 ;;
 
 let refusal ~class_ ?(effect_disposition = Tool_result.Proven_pre_effect) fields message =
@@ -265,15 +308,21 @@ let defer ?continuation_channel ~config ~meta ~args run =
   let origin = origin_of_call continuation_channel in
   let keeper_name = meta.Keeper_meta_contract.name in
   let base_path = config.Workspace.base_path in
-  if not (Keeper_client_tool_outbox_wake.route_can_consume meta)
-  then
+  match meta.keeper_id with
+  | None ->
+    refusal
+      ~class_:Tool_result.Dependency_unavailable
+      []
+      "run_in_background needs a permanent Keeper identity to deliver the result. \
+       Use foreground Execute. Nothing was started."
+  | Some _ when not (Keeper_client_tool_outbox_wake.route_can_consume meta) ->
     refusal
       ~class_:Tool_result.Dependency_unavailable
       []
       "run_in_background needs a runtime route that can receive tool-result \
        receipts, and this Keeper's route cannot. Nothing was started."
-  else (
-    match Keeper_msg_async.server_background_switch () with
+  | Some keeper_id ->
+    (match Keeper_msg_async.server_background_switch () with
     | Error error ->
       refusal
         ~class_:Tool_result.Dependency_unavailable
@@ -283,27 +332,21 @@ let defer ?continuation_channel ~config ~meta ~args run =
       (* The request record and the receipts are files on disk. They keep the
          arguments with credential patterns masked, as the tool-call ledger
          does; [run] has the arguments as the model sent them. *)
-      let shown = Observability_redact.redact_json_value args in
+      let request = { keeper_id; arguments = Observability_redact.redact_json_value args; origin } in
       let accepted = Atomic.make None in
       (match
          Keeper_msg_async.submit_with_request_id
-           ~request_context:
-             [ ( context_key
-               , `Assoc
-                   [ arguments_field, shown
-                   ; origin_field, Keeper_continuation_channel.to_yojson origin
-                   ] )
-             ]
+           ~request_context:(request_context request)
            ~on_accepted:(fun request_id ->
              Atomic.set accepted (Some request_id);
              Ok ())
            ~on_worker_aborted:
-             (abort_receipt ~base_path ~keeper_name ~origin ~arguments:shown ~accepted)
+             (abort_receipt ~base_path ~keeper_name ~request ~accepted)
            ~background_sw
            ~base_path
            ~caller:keeper_name
            ~f:(fun ~request_id request_sw ->
-             worker ~config ~meta ~origin ~arguments:shown ~run ~request_id request_sw)
+             worker ~config ~meta ~request ~run ~request_id request_sw)
            ~keeper_name
            ()
        with
@@ -336,11 +379,6 @@ let defer ?continuation_channel ~config ~meta ~args run =
             again."))
 ;;
 
-type request =
-  { arguments : Yojson.Safe.t
-  ; origin : Keeper_continuation_channel.t
-  }
-
 (* A record without a decodable origin names no channel, so its receipt says
    why rather than borrowing one. *)
 let request_origin fields =
@@ -355,19 +393,19 @@ let request_origin fields =
          ("the origin in the request record of this run does not decode: " ^ detail))
 ;;
 
-let unfinished_entry (entry : Keeper_msg_async.entry) =
-  match entry.Keeper_msg_async.request_context with
-  | None -> None
-  | Some context ->
-    (match List.assoc_opt context_key context with
-     | Some (`Assoc fields) ->
-       Option.map
-         (fun arguments -> entry, { arguments; origin = request_origin fields })
-         (List.assoc_opt arguments_field fields)
-     | Some _ | None -> None)
+let request (entry : Keeper_msg_async.entry) =
+  let open Option.Syntax in
+  let* context = entry.request_context in
+  match List.assoc_opt context_key context with
+  | Some (`Assoc fields) ->
+    let* arguments = List.assoc_opt arguments_field fields in
+    (match List.assoc_opt keeper_id_field fields with
+     | Some (`String id) ->
+       let* keeper_id = Result.to_option (Keeper_id.Uid.of_string id) in
+       Some { keeper_id; arguments; origin = request_origin fields }
+     | _ -> None)
+  | _ -> None
 ;;
-
-let request entry = Option.map snd (unfinished_entry entry)
 
 let source_lost_cause = function
   | Outbox.Known _ -> "The run has no worker and left no receipt. " ^ effect_unknown
@@ -380,19 +418,35 @@ let source_lost_cause = function
 (* The wait that asked for this run is resolved by the caller afterwards, so
    this does not wake the Keeper: a wake before the wait is resolved would
    find the receipt owned and read nothing. *)
-let retain_source_lost_receipt ~base_path ~keeper_name ~origin ~request_id ~arguments =
-  match holds_receipt ~base_path ~keeper_name ~request_id with
-  | Error detail -> Error detail
-  | Ok true -> Ok ()
-  | Ok false ->
-    Outbox.retain
-      ~base_path
-      ~keeper_name
-      ~origin
-      (receipt
-         ~request_id
-         ~arguments
-         (Unfinished { cause = source_lost_cause arguments }))
+let retain_source_lost_receipt ~base_path ~keeper_name ~request_id ~request =
+  let open Result.Syntax in
+  (* The Owner serializes this write with metadata removal. A stale
+     inspection must not recreate a directory, even for an unknown run. *)
+  let* current = read_recipient ~base_path ~keeper_name in
+  match current with
+  | None -> Error "no Keeper remains to receive the lost run"
+  | Some meta ->
+    let* held = holds_receipt ~base_path ~keeper_name ~request_id in
+    if held then Ok ()
+    else
+      let arguments, origin =
+        match request with
+        | Some run when belongs_to meta run -> Outbox.Known run.arguments, run.origin
+        | Some _ | None ->
+          Outbox.Unknown,
+          Keeper_continuation_channel.unrouted
+            "no background Execute record of this Keeper names the origin"
+      in
+      Outbox.retain ~base_path ~keeper_name ~origin
+        (receipt ~request_id ~arguments (Unfinished { cause = source_lost_cause arguments }))
+;;
+
+let recover ~base_path (entry : Keeper_msg_async.entry) =
+  match request entry with
+  | None -> ()
+  | Some request ->
+    record_unfinished ~base_path ~keeper_name:entry.keeper_name
+      ~request_id:entry.request_id ~request ~cause:restart_cause
 ;;
 
 let deliver_unfinished_runs ~base_path =
@@ -402,22 +456,15 @@ let deliver_unfinished_runs ~base_path =
       "execute background: active request inventory not readable; unfinished runs \
        get no receipt"
   | Ok inventory ->
-    List.iter
-      (fun (entry : Keeper_msg_async.entry) ->
-         match unfinished_entry entry with
-         | None -> ()
-         | Some (entry, { arguments; origin }) ->
-           record_unfinished
-             ~base_path
-             ~keeper_name:entry.Keeper_msg_async.keeper_name
-             ~origin
-             ~request_id:entry.Keeper_msg_async.request_id
-             ~arguments
-             ~cause:restart_cause)
-      inventory.Keeper_msg_async.entries
+    List.iter (recover ~base_path) inventory.Keeper_msg_async.entries
 ;;
 
 module For_testing = struct
+  let request_context = request_context
+  let recover = recover
+  let deliver ~base_path ~keeper_name ~request_id ~request execution =
+    deliver ~base_path ~keeper_name ~request_id ~request (Finished execution)
+  ;;
   let receipt_of_unfinished ~request_id ~arguments ~cause =
     receipt ~request_id ~arguments:(Outbox.Known arguments) (Unfinished { cause })
   ;;

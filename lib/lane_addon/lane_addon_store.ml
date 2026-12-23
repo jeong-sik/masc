@@ -746,6 +746,19 @@ let issue_detail (error : Fs_compat.owned_regular_file_read_error) =
     | Fs_compat.Owned_file_operation_failed _ -> "unreadable" in
   "[" ^ tag ^ "] " ^ Fs_compat.owned_regular_file_read_error_to_string error
 
+(* Every listing reads each binding, and nearly all of them belong to detached
+   instances whose file never changes again. A listing takes the value it read
+   last for a file whose metadata is the same, so it parses only what changed.
+   The cache empties itself when it is full, so the bound stays well above the
+   number of bindings a workspace keeps: past it every listing parses again. *)
+let kept_bindings = 8192
+let read_binding_cache : Yojson.Safe.t File_version_cache.Strict.t =
+  File_version_cache.Strict.create ~max_entries:kept_bindings ()
+(* The inventory refuses a symbolic link, which [read_binding_file] follows,
+   so neither takes the other's value. *)
+let inventory_binding_cache : Yojson.Safe.t File_version_cache.Strict.t =
+  File_version_cache.Strict.create ~max_entries:kept_bindings ()
+
 let binding_inventory_with ~sync_parent ~root =
   let directory = Filename.concat root bindings_directory in
   let listed = protect (fun () ->
@@ -763,7 +776,7 @@ let binding_inventory_with ~sync_parent ~root =
          one bounded retry takes either the published bytes or a confirmed
          absence; only a failure that repeats without any writer finishing is
          an issue that makes the reading incomplete. *)
-      let read_record path =
+      let read_changed_record path =
         let attempt () =
           match Fs_compat.load_owned_regular_file_range
                   ~ownership_root:root ~offset:0 ~max_bytes:max_int path with
@@ -792,6 +805,24 @@ let binding_inventory_with ~sync_parent ~root =
              | Fs_compat.Exact_unknown | Fs_compat.Exact_kind _ ->
                Error "[absent-unconfirmed] binding disappeared during inventory read")
         | Error _ as failure -> failure in
+      (* A kept value stands for the file alone. The read of a changed file
+         also checks the directories above it, so check them here once; when
+         they are refused every file is read again and reports it. *)
+      let directory_owned =
+        match protect (fun () -> Ok (Fs_compat.inspect_owned_directory_chain ~ownership_root:root directory)) with
+        | Ok (Ok (Fs_compat.Owned_directory _)) -> true
+        | Ok (Ok Fs_compat.Owned_directory_missing) | Ok (Error _) | Error _ -> false in
+      let read_record path =
+        if not directory_owned then read_changed_record path
+        else
+          match File_version_cache.Strict.load_lstat_regular inventory_binding_cache path
+                  ~decode:(fun () -> match read_changed_record path with
+                    | Ok (Some value) -> Ok value
+                    | Ok None -> Error None
+                    | Error detail -> Error (Some detail)) with
+          | Ok value -> Ok (Some value)
+          | Error None -> Ok None
+          | Error (Some detail) -> Error detail in
       let records,issues = List.fold_left (fun (records,issues) name ->
         if not (Filename.check_suffix name ".json") then records,issues
         else
@@ -1262,31 +1293,27 @@ let tool_request_owner_inventory_with ~after_listing ~sync_file ~sync_parent t ~
 let tool_request_owner_inventory = tool_request_owner_inventory_with
   ~after_listing:(fun _ -> ()) ~sync_file:Unix.fsync ~sync_parent:Unix.fsync
 
-(* Every record of a scope with the body it names, under one hold of the
-   scope's serializer: a settle moves a record and its body under that hold,
-   so an original is read whole or found gone. Each file is read as
-   [load_tool_request] reads it. Each directory is inventoried once for the
-   whole scope; [load_tool_request] inventories both again for every record it
-   reads, which is what a whole scope cost one record at a time. A record whose
-   body is not there comes back with [None]; what that means is the reader's
-   to decide. *)
-let tool_request_scope_with_bodies t ~scope ~request_digest_of =
+(* The records [choose] names out of a scope's directory, each with the body it
+   names, under one hold of the scope's serializer: a settle moves a record and
+   its body under that hold, so an original is read whole or found gone. Each
+   file is read as [load_tool_request] reads it. Each directory is inventoried
+   once for the whole read; [load_tool_request] inventories both again for
+   every record. A record whose body is not there comes back with [None]; what
+   that means is the reader's to decide. *)
+let tool_requests_with_bodies t ~scope ~request_digest_of ~choose =
   let scratch = Bytes.create Sys.io_buffer_size in
   let read_records ~owner_uid held names =
+    let* chosen = choose names in
     let rec read acc = function
       | [] -> Ok (List.rev acc)
-      | name :: rest -> (
-          match tool_request_owner_entry name with
-          | Staged_entry -> read acc rest
-          | Unknown_entry -> Error "unknown entry in original request namespace"
-          | Record_entry ->
-            let* json =
-              read_owned_tool_request ~scratch ~sync_file:Unix.fsync ~sync_parent:Unix.fsync ~owner_uid held name
-            in
-            let* request_digest = request_digest_of json in
-            read ((name, json, request_digest) :: acc) rest)
+      | name :: rest ->
+        let* json =
+          read_owned_tool_request ~scratch ~sync_file:Unix.fsync ~sync_parent:Unix.fsync ~owner_uid held name
+        in
+        let* request_digest = request_digest_of json in
+        read ((name, json, request_digest) :: acc) rest
     in
-    read [] names
+    read [] chosen
   in
   let read_bodies ~owner_uid held names records =
     let present = Hashtbl.create (List.length names) in
@@ -1323,6 +1350,26 @@ let tool_request_scope_with_bodies t ~scope ~request_digest_of =
         | (Error _ as error) -> error
       in
       Ok (Some (List.map2 (fun (name, json, _) body -> name, json, body) records bodies)))
+
+let tool_request_scope_with_bodies t ~scope ~request_digest_of =
+  let choose names = List.fold_right (fun name records ->
+    let* records = records in
+    match tool_request_owner_entry name with
+    | Record_entry -> Ok (name :: records)
+    | Staged_entry -> Ok records
+    | Unknown_entry -> Error "unknown entry in original request namespace") names (Ok [])
+  in
+  tool_requests_with_bodies t ~scope ~request_digest_of ~choose
+
+let tool_request_chain_with_bodies t ~scope ~request_id_at ~request_digest_of =
+  let choose names =
+    let rec links number =
+      let name = digest (request_id_at number) ^ ".json" in
+      if List.mem name names then name :: links (number + 1) else []
+    in
+    Ok (links 0)
+  in
+  tool_requests_with_bodies t ~scope ~request_digest_of ~choose
 
 type owner_metadata_observation =
   | Published_owner_metadata of string * Yojson.Safe.t
@@ -1646,17 +1693,21 @@ let binding_sequence = function
    single-instance reading. A binding removed between a listing and this read
    is absent, the same as one never listed. *)
 let read_binding_file path =
-  let unreadable ?contents detail = Some (Error { path; detail; contents }) in
-  match protect (fun () -> Ok (Fs_compat.load_file_opt path)) with
-  | Error detail -> unreadable detail
-  | Ok None -> None
-  | Ok (Some bytes) ->
-      (match Yojson.Safe.from_string bytes with
-       | exception Yojson.Json_error detail -> unreadable detail
-       | json ->
-           (match binding_sequence json with
-            | Ok (_, _, _) -> Some (Ok json)
-            | Error detail -> unreadable ~contents:json detail))
+  let unreadable ?contents detail = Error (Some { path; detail; contents }) in
+  match File_version_cache.Strict.load_regular read_binding_cache path ~decode:(fun () ->
+    match protect (fun () -> Ok (Fs_compat.load_file_opt path)) with
+    | Error detail -> unreadable detail
+    | Ok None -> Error None
+    | Ok (Some bytes) ->
+        (match Yojson.Safe.from_string bytes with
+         | exception Yojson.Json_error detail -> unreadable detail
+         | json ->
+             (match binding_sequence json with
+              | Ok (_, _, _) -> Ok json
+              | Error detail -> unreadable ~contents:json detail))) with
+  | Ok json -> Some (Ok json)
+  | Error None -> None
+  | Error (Some issue) -> Some (Error issue)
 (* A reading also authorizes reconciliation. On a cold process, confirm the
    publication of terminal records/absence before admitting replacement. *)
 let confirm_bindings_directory t =

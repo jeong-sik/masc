@@ -11,6 +11,9 @@ let client_mode = function
 let client_protocol = function
   | Claude -> "claude-code" | Codex -> "codex-app-server"
 
+let client_service = function
+  | Claude -> "claude-code" | Codex -> "codex"
+
 let write_file ~path ~perm contents =
   let channel = open_out_gen [Open_creat; Open_trunc; Open_wronly] perm path in
   Fun.protect ~finally:(fun () -> close_out channel)
@@ -96,20 +99,19 @@ for line in sys.stdin:
 let runtime_fixture ~client ~cli_path ~account_home =
   let credential = match client with
     | Claude | Codex -> Printf.sprintf "account-home = %S" account_home in
+  let service = client_service client in
   Printf.sprintf {|
 [runtime]
-default = "native.fixture"
+default = "main"
 [providers.native]
 protocol = %S
 command = %S
 %s
-[models.fixture]
-api-name = "timeout-fixture"
+[runtime.orders.main]
+steps = [{ service = %S, model = "timeout-fixture" }]
+[runtime.services.%s.models.timeout-fixture]
 max-context = 200000
-tools-support = true
-streaming = true
-[native.fixture]
-|} (client_protocol client) cli_path credential
+|} (client_protocol client) cli_path credential service service
 ;;
 
 let in_eio_context f =
@@ -131,7 +133,7 @@ let check_cancelled_after_input ~client failure =
          { Runtime_timeout_payload.turn_accepted = Some true; _ }) -> ()
   | (Claude | Codex), _ ->
     fail ("the deadline must cancel the call after the input: "
-          ^ Masc.Fusion_official_client.failure_detail ~runtime_id:"native.fixture" failure)
+          ^ Masc.Fusion_official_client.failure_detail ~runtime_id:"native.timeout-fixture" failure)
 ;;
 
 let test_preset_deadline ~client ~pause_s ~override_s ~expect_timeout () =
@@ -155,20 +157,20 @@ let test_preset_deadline ~client ~pause_s ~override_s ~expect_timeout () =
   write_file ~path:config_path ~perm:0o600 (runtime_fixture ~client ~cli_path ~account_home);
   (match Runtime.init_default ~config_path with
    | Ok () -> () | Error detail -> failf "native fixture must initialize: %s" detail);
-  let selected : Runtime_instance.t = match Runtime.get_runtime_by_id "native.fixture" with
+  let selected : Runtime_instance.t = match Runtime.get_runtime_by_id "native.timeout-fixture" with
     | Some runtime -> runtime | None -> fail "selected native runtime must exist" in
   let result = in_eio_context (fun () -> Masc.Fusion_official_client.run_with_images
     ~caller:Masc.Fusion_official_client.Unnamed ~images:[] ~base_dir:root ~runtime:selected ~system_prompt:""
     ?timeout_s:override_s ~prompt:"Return the fixture marker." ()) in
   (match result with
    | Error failure when expect_timeout ->
-     (match Masc.Fusion_official_client.panel_failure ~runtime_id:"native.fixture" failure with
+     (match Masc.Fusion_official_client.panel_failure ~runtime_id:"native.timeout-fixture" failure with
       | Fusion_types.Timeout -> check_cancelled_after_input ~client failure
-      | _ -> fail (Masc.Fusion_official_client.failure_detail ~runtime_id:"native.fixture" failure))
+      | _ -> fail (Masc.Fusion_official_client.failure_detail ~runtime_id:"native.timeout-fixture" failure))
    | Ok response when not expect_timeout ->
      check string "native terminal marker" "FUSION_SELECTED_TIMEOUT" response.text
    | Ok _ -> fail "a preset deadline shorter than the call did not cancel it"
-   | Error failure -> fail (Masc.Fusion_official_client.failure_detail ~runtime_id:"native.fixture" failure))
+   | Error failure -> fail (Masc.Fusion_official_client.failure_detail ~runtime_id:"native.timeout-fixture" failure))
 ;;
 
 (* The short deadline sits above two child starts and below the host's

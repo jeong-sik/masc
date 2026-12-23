@@ -565,7 +565,7 @@ describe('worker-less declared module placement and wiring (#57822)', () => {
         run_id: 'r1',
         package: pkgSummary({ outputs: { out: {} }, exported_tools: [] }),
         visibility: { kind: 'keeper', keeper: 'k1' },
-        binding: { sources: [{ source_id: 'f', kind: 'fusion_run' }] },
+        binding: { sources: [{ source_id: 'file', kind: 'snapshot_file' }] },
       }),
       declaration('down', {
         run_id: 'r1',
@@ -586,7 +586,7 @@ describe('worker-less declared module placement and wiring (#57822)', () => {
 
     expect(built.shared[0]?.modules.map((m) => m.id)).toEqual(['up', 'down'])
     expect(built.cables).toEqual([
-      { kind: 'source', toModuleId: 'up', sourceId: 'f', source: 'fusion_run' },
+      { kind: 'source', toModuleId: 'up', sourceId: 'file', source: 'snapshot_file' },
       { kind: 'lane_output', toModuleId: 'down', sourceId: 'all', installationId: 'up', outputId: null, fromModuleId: 'up', state: 'producer_stopped' },
       { kind: 'lane_output', toModuleId: 'down', sourceId: 'port', installationId: 'up', outputId: 'out', fromModuleId: 'up', state: 'producer_stopped' },
       { kind: 'source', toModuleId: 'down', sourceId: 'msx', source: 'msx_capture' },

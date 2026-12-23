@@ -19,7 +19,7 @@ module Digest = Agent_core.Checkpoint_objects
 
 let keeper_id = "keeper-a"
 let session = "session-1"
-let slot_id = "openrouter.fast"
+let slot_id = "openrouter.z-ai-glm-5.3-flash"
 let prompt = "You keep one Keeper's Memory."
 let schema = `Assoc [ "type", `String "object" ]
 let schemas = { Librarian_memory_lane.range = schema; item_alone = schema; room = schema }
@@ -40,52 +40,47 @@ let boot_at = 100.0
 let write_at = 101.0
 
 let runtime_toml ~endpoint ~binding ~cli =
-  let memory_slots, client =
+  let client_step, client =
     match cli with
-    | None -> "\"openrouter.fast\"", ""
+    | None -> "", ""
     | Some command ->
-      ( "\"openrouter.fast\", \"claude_code.claude-sonnet-5\""
+      ( {|  { service = "claude-code", model = "claude-sonnet-5" },
+|}
       , Printf.sprintf
           {|[providers.claude_code]
 protocol = "claude-code"
 command = "%s"
-[models."claude-sonnet-5"]
-api-name = "claude-sonnet-5"
-max-context = 200000
-tools-support = true
-streaming = true
-[claude_code."claude-sonnet-5"]
 max-concurrent = 1
+[runtime.services.claude-code.models.claude-sonnet-5]
+max-context = 200000
 |}
           command )
   in
   Printf.sprintf
     {|[runtime]
-default = "openrouter.fast"
+default = "main"
 [runtime.exact_output_lanes.librarian_memory]
-slots = [%s]
+steps = [
+  { service = "openrouter", model = "z-ai/glm-5.3-flash" },
+%s]
 max_output_tokens = 1024
-[runtime.exact_output_lanes.board_attention_exact]
-slots = ["openrouter.fast"]
-[runtime.exact_output_lanes.hitl_auto_judge]
-slots = ["openrouter.fast"]
 [providers.openrouter]
 protocol = "openai-compatible-http"
 endpoint = "%s"
 connect-timeout-s = %.1f
 exact-body-timeout-s = %.1f
+%s
 [providers.openrouter.credentials]
 type = "env"
 key = "OPENROUTER_API_KEY"
-[models.fast]
-api-name = "z-ai/glm-5.3-flash"
+[runtime.orders.main]
+steps = [{ service = "openrouter", model = "z-ai/glm-5.3-flash" }]
+[runtime.services.openrouter.models."z-ai/glm-5.3-flash"]
 tools-support = true
 max-context = 128000
-[openrouter.fast]
-%s
 %s
 |}
-    memory_slots
+    client_step
     endpoint
     body_deadline_s
     body_deadline_s
@@ -170,7 +165,6 @@ let with_fixture ?(binding = "") ?cli reply f =
   let net = Eio.Stdenv.net stdenv in
   let clock = Eio.Stdenv.clock stdenv in
   Adopted_workspace.with_adopted None @@ fun () ->
-  Masc_test_deps.with_process_env "AGENT_CORE_MODEL_CATALOG" None @@ fun () ->
   Masc_test_deps.with_process_env "OPENROUTER_API_KEY" (Some "synthetic-loopback") @@ fun () ->
   let root = Filename.temp_dir "librarian-ask-" "" in
   let previous_runtime = Runtime.For_testing.snapshot () in
@@ -193,7 +187,7 @@ let with_fixture ?(binding = "") ?cli reply f =
   (match Runtime.init_default ~config_path with
    | Ok () -> ()
    | Error detail -> failf "runtime initialization: %s" detail);
-  Server_runtime_bootstrap.For_testing.configure_exact_output_registry ~config_root:root ();
+  Server_runtime_bootstrap.publish_exact_output_registry ();
   let registry =
     match Registry.current () with
     | Ok registry -> registry

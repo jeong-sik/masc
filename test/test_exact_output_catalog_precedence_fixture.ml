@@ -4,8 +4,8 @@ module Registry = struct
   include Runtime_exact_output_registry.For_testing
 
   (* Boot passes every configured official client; these fixtures configure
-     one, [official.verifier] ([with_configured_verifier_cli]). *)
-  let cli_runtime_ids = [ "official.verifier" ]
+     one, [official.verifier-fixture] ([with_configured_verifier_cli]). *)
+  let cli_runtime_ids = [ "official.verifier-fixture" ]
   let publish = publish ~cli_runtime_ids
   let check_publication = check_publication ~cli_runtime_ids
   let prepare_replacement = prepare_replacement ~cli_runtime_ids
@@ -54,10 +54,55 @@ let with_temp_dir prefix f =
 
 let deployment_target = "deployment-only-target"
 let replacement_target = "replacement-only-target"
-let replacement_runtime_target = "replacement_provider.replacement"
-let replacement_secondary_runtime_target = "replacement_provider.secondary"
 let replacement_secondary_target = "replacement-secondary-target"
-let unbound_target = "unbound-target"
+
+(* The slots the runtime.toml fixtures come to. The registry builds its targets
+   from the bindings, so each one names a binding. [unlisted_slot]'s provider has
+   no row in the model catalog: the file loads and the registry leaves the slot
+   out. *)
+let binding_slot = "openai-responses.gpt-5.6-luna"
+let secondary_binding_slot = "openai-responses.gpt-5.6-terra"
+let unlisted_slot = "unlisted.unlisted-model"
+
+(* What a lane names: models [openai-responses] answers with, or runtime ids. *)
+let steps models =
+  Printf.sprintf
+    "steps = [%s]"
+    (String.concat
+       ", "
+       (List.map
+          (Printf.sprintf "{ service = \"openai-responses\", model = %S }")
+          models))
+;;
+
+let slots ids =
+  Printf.sprintf "slots = [%s]" (String.concat ", " (List.map (Printf.sprintf "%S") ids))
+;;
+
+let binding_step = steps [ "gpt-5.6-luna" ]
+
+let lane_table lane_id models =
+  Printf.sprintf
+    "\n[runtime.exact_output_lanes.%s]\n%s\nmax_output_tokens = 4096\n"
+    lane_id
+    models
+;;
+
+let with_openai_key f =
+  Masc_test_deps.with_process_env "OPENAI_API_KEY" (Some "synthetic-no-network") f
+;;
+
+let openai_provider_toml =
+  {|[providers.openai-responses]
+protocol = "openai-compatible-http"
+endpoint = "https://api.openai.com"
+exact-body-timeout-s = 120.0
+
+[providers.openai-responses.credentials]
+type = "env"
+key = "OPENAI_API_KEY"
+|}
+;;
 
 let catalog_toml
       ?(requires_api_key = false)
@@ -127,116 +172,91 @@ let deployment_catalog =
 let replacement_catalog =
   catalog_toml
     ~additional_target_ids:
-      [ replacement_runtime_target
-      ; replacement_secondary_runtime_target
-      ; replacement_secondary_target
-      ]
+      [ replacement_secondary_target ]
     ~provider_id:"replacement_provider"
     ~model_id:"replacement-model"
     ~target_id:replacement_target
     ()
 ;;
 
-let replacement_catalog_with_unbound_target =
-  replacement_catalog
-  ^ Printf.sprintf
-      "\n[[targets]]\nid = %S\nprovider_ref = \"replacement_provider\"\nmodel_id = \"missing-model\"\n"
-      unbound_target
-;;
-
+(* A job without a table follows the default when that names an order. The
+   others name [models], unless [hitl] or [librarian] says otherwise. *)
 let runtime_toml
-      ?hitl_slots
-      ?auxiliary_slots
-      ?runtime_lane_candidates
+      ?(default = "primary")
+      ?hitl
+      ?librarian
+      ?(include_verifiers_order = false)
       ?(include_board_attention = true)
       ?(include_hitl_auto_judge = true)
-      lane_target
+      models
   =
-  (* The lane declaration alone is what this fixture exercises; no [runtime]
-     scalar key points at it. *)
-  let runtime_lane =
-    match runtime_lane_candidates with
-    | None -> ""
-    | Some candidates ->
-      Printf.sprintf
-        "\n[runtime.lanes.verifiers]\ncandidates = [%s]\n"
-        (candidates |> List.map (Printf.sprintf "%S") |> String.concat ", ")
+  (* The order alone is what this fixture exercises; no [runtime] scalar key
+     points at it. *)
+  let verifiers_order =
+    if include_verifiers_order
+    then
+      {|
+[runtime.orders.verifiers]
+steps = [
+  { service = "openai-responses", model = "gpt-5.6-luna" },
+  { service = "openai-responses", model = "gpt-5.6-terra" },
+]
+|}
+    else ""
   in
   let board_attention_lane =
-    if include_board_attention
-    then
-      Printf.sprintf
-        "\n[runtime.exact_output_lanes.board_attention_exact]\nslots = [%S]\nmax_output_tokens = 4096\n"
-        lane_target
-    else ""
+    if include_board_attention then lane_table "board_attention_exact" models else ""
   in
   let hitl_auto_judge_lane =
     if include_hitl_auto_judge
-    then
-      let slot_ids = Option.value ~default:[ lane_target ] hitl_slots in
-      Printf.sprintf
-        "\n[runtime.exact_output_lanes.hitl_auto_judge]\nslots = [%s]\nmax_output_tokens = 4096\n"
-        (slot_ids |> List.map (Printf.sprintf "%S") |> String.concat ", ")
+    then lane_table "hitl_auto_judge" (Option.value ~default:models hitl)
     else ""
   in
   let base =
-    let auxiliary_slots = Option.value ~default:[ lane_target ] auxiliary_slots in
-    (Printf.sprintf
-       {|[providers.replacement_provider]
+    openai_provider_toml
+    ^ (Printf.sprintf
+       {|
+[providers.unlisted]
 protocol = "openai-compatible-http"
-endpoint = "http://127.0.0.1:1/v1"
-# Lanes below may name this provider's runtimes as slots; without a body
-# deadline such a slot is left out under the embedded catalog (#38779).
+endpoint = "http://127.0.0.1:9/v1"
 exact-body-timeout-s = 120.0
 
-[models.replacement]
-api-name = "replacement-model"
-max-context = 8192
-
-[models.replacement.capabilities]
-supports-response-format-json = true
-supports-structured-output = true
-
-[models.secondary]
-api-name = "replacement-model"
-max-context = 8192
-
-[models.secondary.capabilities]
-supports-response-format-json = true
-supports-structured-output = true
-
-[replacement_provider.replacement]
-
-[replacement_provider.secondary]
-
 [runtime]
-default = "replacement_provider.replacement"
+default = %S
 
-[runtime.exact_output_lanes.librarian_exact]
-slots = [%s]
-max_output_tokens = 4096
+[runtime.orders.primary]
+steps = [{ service = "openai-responses", model = "gpt-5.6-luna" }]
+
+[runtime.orders.secondary]
+steps = [{ service = "openai-responses", model = "gpt-5.6-terra" }]
+
+[runtime.orders.unlisted]
+steps = [{ service = "unlisted", model = "unlisted-model" }]
+
+[runtime.services.unlisted.models.unlisted-model]
+max-context = 8192
+tools-support = false
+
+[runtime.services.unlisted.models.unlisted-model.capabilities]
+supports-response-format-json = true
 |}
-       (auxiliary_slots |> List.map (Printf.sprintf "%S") |> String.concat ", "))
+       default)
+    ^ lane_table "librarian_exact" (Option.value ~default:models librarian)
     ^ board_attention_lane
-    ^ runtime_lane
+    ^ verifiers_order
     ^ hitl_auto_judge_lane
   in
   base
 ;;
 
 let failed_runtime_toml =
-  {|[providers.replacement_provider]
-protocol = "openai-compatible-http"
-endpoint = "http://127.0.0.1:1/v1"
-
-[models.alternate]
-api-name = "replacement-model"
-max-context = 8192
-
-[replacement_provider.alternate]
-
+  openai_provider_toml
+  ^ {|
 [runtime]
-default = "replacement_provider.alternate"
+default = "alternate"
+
+[runtime.orders.alternate]
+steps = [{ service = "openai-responses", model = "gpt-5.6-luna" }]
 |}
 ;;
 
@@ -253,14 +273,6 @@ let require_admitted snapshot target_id =
   match Exact_output.admit_target_ref snapshot target_id with
   | Ok _ -> ()
   | Error _ -> Alcotest.failf "AGENT_CORE control target %S must be admitted" target_id
-;;
-
-let require_not_admitted snapshot target_id =
-  match Exact_output.admit_target_ref snapshot target_id with
-  | Error (Exact_output.Target_not_in_catalog actual) ->
-    Alcotest.(check string) "excluded target identity" target_id actual
-  | Error _ -> Alcotest.failf "target %S returned the wrong exclusion" target_id
-  | Ok _ -> Alcotest.failf "target %S survived full replacement" target_id
 ;;
 
 let require_registry_unpublished label =
@@ -302,7 +314,7 @@ let require_replacement_base_changed label = function
 let transaction_lanes lane_id : Runtime_schema.exact_output_lane_decl list =
   [ { owner = Option.get (Runtime_schema.exact_lane_owner_of_key (lane_id))
     ; enabled = true
-    ; steps = []
+    ; steps = Own []
     ; slot_ids = [ replacement_target ]
     ; max_output_tokens = Some 4_096; thinking = None
     }
@@ -320,41 +332,18 @@ let require_transaction_lane label ~lane_id registry =
     Alcotest.(check (list string)) label [ replacement_target ] (Registry.slot_ids resolved)
 ;;
 
-let transaction_runtime_toml ~runtime_name ~lane_id =
-  Printf.sprintf
-    {|[providers.replacement_provider]
-protocol = "openai-compatible-http"
-endpoint = "http://127.0.0.1:1/v1"
-
-[models.%s]
-api-name = "replacement-model"
-max-context = 8192
-
-[replacement_provider.%s]
-
+let transaction_runtime_toml ~model ~lane_id =
+  openai_provider_toml
+  ^ Printf.sprintf
+      {|
 [runtime]
-default = %S
+default = "main"
 
-[runtime.exact_output_lanes.%s]
-slots = [%S]
-max_output_tokens = 4096
+[runtime.orders.main]
+%s
 |}
-    runtime_name
-    runtime_name
-    ("replacement_provider." ^ runtime_name)
-    lane_id
-    replacement_target
-;;
-
-(* A config commit rebuilds the exact-output resolver snapshot from what the
-   process reads: the full replacement [AGENT_CORE_MODEL_CATALOG] names, or
-   the bindings in the committed text. A registry a case publishes by hand
-   from [replacement_catalog] therefore needs that catalog on disk and named,
-   or the commit rebuilds against a catalog the case never meant. *)
-let with_replacement_catalog_file root f =
-  let path = Filename.concat root "replacement-models.toml" in
-  write_file path replacement_catalog;
-  Masc_test_deps.with_process_env Runtime.agent_core_model_catalog_env_var_name (Some path) f
+      (steps [ model ])
+  ^ lane_table lane_id (steps [ model ])
 ;;
 
 let current_registry label =
@@ -496,18 +485,16 @@ let test_offline_runtime_save_converges_by_write_stage () =
     ~finally:(fun () -> Runtime.For_testing.restore runtime_snapshot)
     (fun () ->
        with_temp_dir "exact-output-offline-runtime-save" @@ fun root ->
-       (* The saved lanes name [replacement_target], a catalog target and no
-          runtime: only a replacement catalog lets such a slot load (Q4). *)
-       with_replacement_catalog_file root @@ fun () ->
+       with_openai_key @@ fun () ->
        let path = Filename.concat root "runtime.toml" in
        let config_a =
          transaction_runtime_toml
-           ~runtime_name:"replacement"
+           ~model:"gpt-5.6-luna"
            ~lane_id:"librarian_exact"
        in
        let config_b =
          transaction_runtime_toml
-           ~runtime_name:"alternate"
+           ~model:"gpt-5.6-terra"
            ~lane_id:"candle_appraiser"
        in
        require_registry_unpublished "offline baseline";
@@ -520,7 +507,7 @@ let test_offline_runtime_save_converges_by_write_stage () =
          (Fs_compat.load_file path);
        Alcotest.(check string)
          "offline durable cache converges to A"
-         "replacement_provider.replacement"
+         "openai-responses.gpt-5.6-luna"
          (Runtime.get_default_runtime_id ());
        require_registry_unpublished "offline durable save";
        let parent_sync_observed_unpublished = ref false in
@@ -552,7 +539,7 @@ let test_offline_runtime_save_converges_by_write_stage () =
          (Fs_compat.load_file path);
        Alcotest.(check string)
          "offline after-rename cache converges to B"
-         "replacement_provider.alternate"
+         "openai-responses.gpt-5.6-terra"
          (Runtime.get_default_runtime_id ());
        require_registry_unpublished "offline after-rename save";
        let failed_path = Filename.concat root "before-rename-directory" in
@@ -562,7 +549,7 @@ let test_offline_runtime_save_converges_by_write_stage () =
         | Ok _receipt -> Alcotest.fail "offline before-rename failure returned success");
        Alcotest.(check string)
          "offline before-rename preserves cache B"
-         "replacement_provider.alternate"
+         "openai-responses.gpt-5.6-terra"
          (Runtime.get_default_runtime_id ());
        require_registry_unpublished "offline before-rename failure")
 ;;
@@ -573,7 +560,7 @@ let test_runtime_after_rename_converges_state () =
     ~finally:(fun () -> Runtime.For_testing.restore runtime_snapshot)
     (fun () ->
        with_temp_dir "exact-output-runtime-after-rename" @@ fun root ->
-       with_replacement_catalog_file root @@ fun () ->
+       with_openai_key @@ fun () ->
        let path = Filename.concat root "runtime.toml" in
        let snapshot =
          load_control_snapshot
@@ -584,12 +571,12 @@ let test_runtime_after_rename_converges_state () =
        in
        let config_a =
          transaction_runtime_toml
-           ~runtime_name:"replacement"
+           ~model:"gpt-5.6-luna"
            ~lane_id:"librarian_exact"
        in
        let config_b =
          transaction_runtime_toml
-           ~runtime_name:"alternate"
+           ~model:"gpt-5.6-terra"
            ~lane_id:"candle_appraiser"
        in
        (match Registry.publish ~lanes:(transaction_lanes "librarian_exact") snapshot with
@@ -604,7 +591,7 @@ let test_runtime_after_rename_converges_state () =
        let baseline = current_registry "runtime baseline registry unavailable" in
        Alcotest.(check string)
          "runtime baseline cache"
-         "replacement_provider.replacement"
+         "openai-responses.gpt-5.6-luna"
          (Runtime.get_default_runtime_id ());
        let parent_sync_observed_registry_fence = ref false in
        (match
@@ -635,15 +622,21 @@ let test_runtime_after_rename_converges_state () =
          (Fs_compat.load_file path);
        Alcotest.(check string)
          "after-rename runtime cache converges to B"
-         "replacement_provider.alternate"
+         "openai-responses.gpt-5.6-terra"
          (Runtime.get_default_runtime_id ());
        let converged = current_registry "after-rename transaction fence leaked" in
        Alcotest.(check bool)
          "after-rename registry replaces the published one"
          true
          (not (baseline == converged));
-       require_transaction_lane
-         "after-rename registry converges to B"
-         ~lane_id:"candle_appraiser"
-         converged)
+       match Registry.resolve_lane converged ~lane_id:"candle_appraiser" with
+       | Error error ->
+         Alcotest.failf
+           "after-rename registry converges to B: %s"
+           (Registry.lane_resolution_error_to_string error)
+       | Ok resolved ->
+         Alcotest.(check (list string))
+           "after-rename registry converges to B"
+           [ "openai-responses.gpt-5.6-terra" ]
+           (Registry.slot_ids resolved))
 ;;

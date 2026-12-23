@@ -13,9 +13,6 @@
     usage_buffer_bytes = 67108864
     usage_client_max_bytes = 256
     usage_timeout_seconds = 10
-    cdn_timeout_seconds = 5
-    cdn_found_entries = 256
-    cdn_missing_entries = 1024
     v}
 
     No key has a default; the numbers above are examples. The server reads
@@ -27,8 +24,8 @@
       URL key, not an https URL, or an http URL to a loopback host): that feature alone is
       off, and its state names the key.
 
-    The tokens and the CDN key are not here. They are records of the install
-    store ([Install_secret_store]). *)
+    The tokens are not here. They are records of the install store
+    ([Install_secret_store]). *)
 
 val table : string
 (** ["graphql_hive"], from {!Runtime_toml_namespace}. *)
@@ -37,9 +34,9 @@ module Target : sig
   type t = private string
 
   val parse : string -> t option
-  (** Hex digits in the 8-4-4-4-12 groups of a UUID, either case. Hive puts
-      the value into CDN addresses as it is, so the [<org>/<project>/<target>]
-      form that the CLI also takes is refused. *)
+  (** Hex digits in the 8-4-4-4-12 groups of a UUID, either case. The
+      mutations send it as [target: {byId}] and the usage URL ends with it, so
+      the [<org>/<project>/<target>] form that the CLI also takes is refused. *)
 
   val to_string : t -> string
 end
@@ -64,9 +61,6 @@ type key =
   | Usage_buffer_bytes
   | Usage_client_max_bytes
   | Usage_timeout_seconds
-  | Cdn_timeout_seconds
-  | Cdn_found_entries
-  | Cdn_missing_entries
 
 val key_name : key -> string
 (** The key as runtime.toml spells it inside the table. *)
@@ -116,18 +110,10 @@ type usage =
   ; send_timeout_seconds : int
   }
 
-(** Layer 4: finding a persisted document on the CDN. *)
-type cdn_lookup =
-  { fetch_timeout_seconds : int
-  ; found_entries : int
-  ; missing_entries : int
-  }
-
 type configured =
   { target : Target.t
   ; publish : publish feature
   ; usage : usage feature
-  ; cdn_lookup : cdn_lookup feature
   ; ignored_keys : string list
         (** Keys of the table that are none of the above, in file order. They
             change nothing; a misspelt feature key also shows as that

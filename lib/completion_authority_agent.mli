@@ -94,7 +94,7 @@ module For_testing : sig
 
   val recover_original_publications :
     registry:Verification_run_registry.t -> config:Workspace_utils_backend_setup.config ->
-    sw:Eio.Switch.t -> clock:float Eio.Time.clock_ty Eio.Resource.t -> (int * string list, string) result
+    sw:Eio.Switch.t -> clock:float Eio.Time.clock_ty Eio.Resource.t -> int * string list
   (** Actual production terminal-publication discovery and consumption, without
       relying on a current Task row or dispatching another reviewer. *)
 

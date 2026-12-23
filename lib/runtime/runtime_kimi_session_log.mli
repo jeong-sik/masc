@@ -67,8 +67,7 @@ val error_to_string : error -> string
 (** The directory that holds the host's sessions. *)
 type root
 
-(** [root_of_environment env] mirrors the rule the host states for its home:
-    [$KIMI_CODE_HOME] when it is set and not empty, else [$HOME/.kimi-code].
+(** The [sessions] of the host's folder ({!Runtime_acp_home.folder}).
     [env] is the [KEY=value] array the host was started with. *)
 val root_of_environment : string array -> (root, error) result
 
@@ -161,5 +160,8 @@ type prompt_record =
     next mark. A record that was half written at [mark] belongs to earlier
     activity and is skipped. A [turn.ended] record with a reason other than
     [completed], [cancelled] or [failed], or a [failed] one without
-    [error.code] and [error.message], is a {!Malformed_record}. *)
+    [error.code] and [error.message], is a {!Malformed_record}.
+
+    It reads and decodes on the calling domain, up to the whole record at the
+    first new start, so a server calls it from the pool. *)
 val read_prompt : mark -> (prompt_record * mark, error) result

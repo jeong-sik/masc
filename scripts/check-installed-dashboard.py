@@ -31,7 +31,7 @@ parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--binary", type=Path, required=True)
 parser.add_argument("--base-url", dest="port", type=loopback_port, metavar="HTTP_URL", required=True)
 parser.add_argument("--base-path", type=Path, required=True,
-                    help="Workspace of the running server; its local operator reads /health?full=1")
+                    help="Workspace of the running server; its local operator reads /health")
 parser.add_argument("--expected-source", help="Require the installed and running source commit")
 parser.add_argument("--exercise-corruption", action="store_true",
                     help="Corrupt and restore files; use only on an isolated install-smoke fixture")
@@ -51,21 +51,21 @@ def get(route):
 
 
 def operator_session():
-    """`/health?full=1` needs CanAdmin, which no PAT has: sign in as the local
-    operator with `masc login`. A GET needs no CSRF token."""
+    """`/health` names the build only to a signed-in caller: sign in as the
+    local operator with `masc login`. A GET needs no CSRF token."""
     subprocess.run([str(binary), "login", "--base-path", str(args.base_path), "--port", str(port)],
                    check=True, stdout=subprocess.DEVNULL, timeout=90)
     session = (args.base_path / ".masc/auth/local-operator.session").read_text().strip()
     return {"Cookie": "__Host-masc_session=" + session}
 
 
-def full_health():
+def signed_in_health():
     # The operator session stays on the same loopback origin as masc login.
     with closing(HTTPConnection("127.0.0.1", port, timeout=10)) as connection:
-        connection.request("GET", "/health?full=1", headers=operator)
+        connection.request("GET", "/health", headers=operator)
         with connection.getresponse() as response:
             if response.status != 200:
-                raise SystemExit(f"installed server refused full health (HTTP {response.status})")
+                raise SystemExit(f"installed server refused its health (HTTP {response.status})")
             return json.load(response)
 
 
@@ -94,7 +94,7 @@ readiness = json.loads(get("/health/ready"))
 if not isinstance(readiness, dict) or readiness.get("ready") is not True:
     raise SystemExit("installed server is not ready for dashboard verification")
 operator = operator_session()
-health = full_health()
+health = signed_in_health()
 if not isinstance(health, dict) or "build" not in health:
     raise SystemExit("server answered the public health probe, which names no build")
 if health["build"]["binary_commit"] != receipt["source_commit"]:
@@ -181,7 +181,7 @@ def primed():
     # restored files settle enough to be cached.
     time.sleep(0.2)
     for _ in range(2):
-        surface = full_health()["dashboard_surface"]
+        surface = signed_in_health()["dashboard_surface"]
         if surface["status"] != "ok":
             raise SystemExit("intact installed release health is not ok: " + json.dumps(surface, sort_keys=True))
 
@@ -194,7 +194,7 @@ def unavailable(case):
             raise SystemExit("invalid installed binding did not return 503")
     else:
         raise SystemExit("invalid installed binding served dashboard bytes")
-    surface = full_health()["dashboard_surface"]
+    surface = signed_in_health()["dashboard_surface"]
     if surface["status"] != "unavailable" or surface["installed_release"]["status"] != "unavailable":
         print(f"dashboard_surface after {case}: {json.dumps(surface, sort_keys=True)}", file=sys.stderr)
         raise SystemExit(f"invalid installed binding lacks unavailable evidence ({case})")

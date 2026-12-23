@@ -11,7 +11,7 @@ let lane_id = "librarian_exact"
 
 let runtime_toml () =
   Printf.sprintf {|[runtime]
-default = "openai-responses.probe"
+default = "main"
 %s
 [providers.openai-responses]
 protocol = "openai-compatible-http"
@@ -19,13 +19,12 @@ endpoint = "https://api.openai.com"
 [providers.openai-responses.credentials]
 type = "env"
 key = "OPENAI_API_KEY"
-[models.probe]
-api-name = "gpt-5.6-luna"
-[openai-responses.probe]
+[runtime.orders.main]
+steps = [{ service = "openai-responses", model = "gpt-5.6-luna" }]
 |}
     (String.concat "\n"
        (List.map
-          (fun lane -> Printf.sprintf "[runtime.exact_output_lanes.%s]\nslots = [\"openai-responses.probe\"]\nmax_output_tokens = 4096" lane)
+          (fun lane -> Printf.sprintf "[runtime.exact_output_lanes.%s]\nsteps = [{ service = \"openai-responses\", model = \"gpt-5.6-luna\" }]\nmax_output_tokens = 4096" lane)
           (List.sort_uniq String.compare (lane_id :: Standalone_lane.required_ids))))
 
 (* Long enough for the daemon to wake on an idle machine; a signal that does
@@ -37,7 +36,6 @@ let quiet_wait_s = 0.3
 
 let test_committed_text_announces_and_publications_do_not () =
   Adopted_workspace.with_adopted None @@ fun () ->
-  Masc_test_deps.with_process_env "AGENT_CORE_MODEL_CATALOG" None @@ fun () ->
   Masc_test_deps.with_process_env "OPENAI_API_KEY" (Some "synthetic-no-network") @@ fun () ->
   let root = Filename.temp_dir "runtime-config-announce-" "" in
   let config_root = Config_dir_resolver.base_path_config_root ~cwd:root root in
@@ -82,7 +80,7 @@ let test_committed_text_announces_and_publications_do_not () =
   (match Runtime.init_default ~config_path:path with
    | Ok () -> ()
    | Error detail -> failf "runtime initialization: %s" detail);
-  Server_runtime_bootstrap.For_testing.configure_exact_output_registry ~config_root ();
+  Server_runtime_bootstrap.publish_exact_output_registry ();
   expect_quiet "a startup load writes no text";
   (match Runtime.save_config_text ~runtime_config_path:path (runtime_toml ()) with
    | Ok _ -> ()

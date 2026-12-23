@@ -1,3 +1,5 @@
+import { receiptDocumentSearch } from './connector-message-data'
+import type { TimelinePeriod } from './connector-call-window'
 import { accountNameProblem } from '../../lib/oauth-account'
 import type { TimelineDecision } from './connector-decision-model'
 import { canAccessAdmin, type AuthSession } from '../../core/auth'
@@ -8,7 +10,7 @@ import { argumentScopes, callScopes, connectionAccountScope, receiptScopes, type
 import { serviceName } from './connector-model'
 import { isSlackPost } from './connector-slack-text'
 import { connectorOperation, connectorTemplate } from './connector-results'
-import { ACTIVITY_DETAIL_LABELS, providerAliases, providers, receiptActions, receiptLabel, receiptStatus, type Receipt } from './external-activity'
+import { ACTIVITY_DETAIL_LABELS, providerAliases, providers, receiptActions, receiptDelivery, receiptLabel, receiptStatus, type Receipt } from './external-activity'
 import type { KeeperRosterItem, KeeperToolCallEntry } from './types'
 
 export interface TimelineSource extends Pick<KeeperRosterItem, 'name' | 'ownership'> {
@@ -53,7 +55,6 @@ export interface TimelineCall {
   readonly search: string
 }
 
-export { receiptStatus }
 
 export interface TimelineReceipt {
   readonly flow: 'in' | 'out'
@@ -164,17 +165,21 @@ export function receiptRow(receipt: Receipt): TimelineReceipt {
   const githubEvent = receipt.kind === 'webhook_in' ? receipt.delivery?.githubEvent : undefined
   const message = service !== 'webhook' && receipt.message?.status === 'shown' ? receipt.message : undefined
   const detailLabel = service === 'webhook' && receipt.detail ? ACTIVITY_DETAIL_LABELS[receipt.detail] : ''
+  const { uploads, headline, outcome, hasFileIssues } = receiptDelivery(receipt)
   const search = [providerLabel, providerAliases[service], event && 'CloudEvents', event?.type, event?.source,
     githubEvent && 'GitHub', githubEvent, keeper ?? '공용 워크스페이스', label, operation, message?.author,
     message?.writer === 'operator' ? '운영자 operator' : undefined, message?.text,
     ...(message?.files ?? []).map(file => file.name),
+    ...(message ? receiptDocumentSearch(message) : []),
+    ...(uploads ? ['첨부', headline, ...uploads.groups.flatMap(group =>
+      [receiptStatus[group.state], ...(group.state === 'confirmed' ? group.remoteIds ?? [] : [])])] : hasFileIssues ? [headline] : []),
     receiptLabel(receipt), detailLabel, direction === 'in' ? '수신 inbound' : '발신 outbound',
     service === 'webhook' ? receipt.installation : receipt.tenantId, http === null ? '' : 'HTTP ' + http]
   return {
     id: 'receipt:' + receipt.id, receipt, ts, flow: direction, instant, day: calendarDay(instant),
     scopes: receiptScopes(receipt),
     connection: { providerId: service, providerLabel }, operation, search: normalizeActivity(search.join(' ')),
-    outcome: state === 'unconfirmed' ? 'unsettled' : (state === 'not_sent' || state === 'rejected') ? 'failed' : 'succeeded',
+    outcome,
   }
 }
 
@@ -306,7 +311,7 @@ export interface TimelineFilters {
   readonly period?: TimelinePeriod
 }
 
-export interface TimelinePeriod { readonly from: number; readonly until: number }
+export type { TimelinePeriod } from './connector-call-window'
 
 export function newestFirst(a: TimelineRow, b: TimelineRow) {
   if (!a.instant || !b.instant) return Number(!!b.instant) - Number(!!a.instant)

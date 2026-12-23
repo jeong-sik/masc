@@ -45,7 +45,6 @@ type stimulus_intake_result =
   | Stimulus_ask_missing of string (** Missing Ask ID. *)
   | Stimulus_ask_not_answered of string (** Open or withdrawn Ask ID. *)
   | Stimulus_fork_unavailable of string * string
-  | Stimulus_job_unavailable of Keeper_owned_job_identity.Job_id.t * Keeper_owned_job_store.error
   | Stimulus_completion_rejection_obsolete
   | Stimulus_completion_rejection_retry_later of string
   | Stimulus_invalid_verdict of string
@@ -60,9 +59,7 @@ val classify_pending_board_event_result
     renders [stim] into zero-or-one pending board events, reading every store
     through the intake's own [config]. An unavailable posts source
     returns [Stimulus_board_unavailable]; established absence is logged,
-    counted and returned as an empty observation. Original job
-    completions instead require the canonical owner and return
-    [Stimulus_job_unavailable] for retention on any source read failure. *)
+    counted and returned as an empty observation. *)
 val pending_board_events_of_stimulus_result
   :  config:Workspace_utils.config
   -> meta_after_triage:keeper_meta
@@ -76,7 +73,6 @@ type event_queue_intake_error =
   | Connector_item_missing of string (** Missing event ID, not a whole-store failure. *)
   | Ask_read_failed of Keeper_ask_store.read_error
   | Fork_result_unavailable of string * string
-  | Job_result_unavailable of Keeper_owned_job_identity.Job_id.t * Keeper_owned_job_store.error
   | Completion_rejection_read_failed of string
   | Invalid_verdict of string
 
@@ -132,6 +128,8 @@ type heartbeat_event_intake = {
   diagnostic_selection : Keeper_event_queue_state.pending_selection option;
   event_queue_intake_error : event_queue_intake_error option;
   event_queue_triggers : Keeper_world_observation.event_queue_trigger list;
+  waiting_for_slack : bool;
+      (** This snapshot held work pending app verification. *)
 }
 
 (** [observe_single_heartbeat_stimulus ~ctx ~meta_after_triage stim]
@@ -166,6 +164,13 @@ val observe_single_heartbeat_stimulus
   -> Keeper_event_queue.stimulus
   -> stimulus_intake_result
 
+val available_selections
+  :  base_path:string
+  -> keeper_name:string
+  -> (Keeper_event_queue_state.pending_selection list * bool, string) result
+(** A stable subsequence of the ranked delivery snapshot and whether Slack
+    verification held any conversation. No queue entry is consumed. *)
+
 val stimulus_ready_for_intake
   :  base_path:string
   -> Keeper_event_queue.stimulus
@@ -193,9 +198,9 @@ type spent_selection_reconciliation =
   | Selection_actionable
   | Spent_grant_replay_acknowledged
   | Tool_result_hint_retired
-      (** Retire only the queue hint because its exact receipt was ACKed or
-          the current route cannot consume Codex receipts. In the latter case
-          the result remains unread and is rediscovered if Codex returns. *)
+      (** Retire just the hint when the receipt was ACKed, a fenced
+          attempt disabled its wake, or the route cannot consume it.
+          An unread result remains available to an eligible client. *)
   | Absent_grant_retired of
       { approval_id : string
       ; absence : Keeper_approval_queue_result.resolution_absence
@@ -238,10 +243,11 @@ val reconcile_spent_selection
     store answer that says nothing stands behind the entry
     ([Keeper_approval_queue_result.resolution_absence]) retires it as
     [Absent_grant_retired]: reading again cannot change that answer, and a
-    turn spent on it fails at the same replay lookup every cycle. *)
-(** Tool-result hints check the current route before reading the outbox. An
+    turn spent on it fails at the same replay lookup every cycle.
+
+    Tool-result hints check the current route before reading the outbox. An
     unreadable Codex receipt retains its selection. A receipt ACKed elsewhere,
-    or a route unable to consume Codex receipts, retires just the hint without
+    a held wake, or an unsupported route retires just the hint without
     a model turn or receipt ACK; unsupported routes never read its body. *)
 
 (** [heartbeat_event_intake ~ctx ~meta_after_triage

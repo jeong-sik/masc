@@ -24,6 +24,36 @@ Definition accepted {Choice Reason} (result : outcome Choice Reason) : bool :=
   | Drift _ | Unexplained => false
   end.
 
+(** A host can require more than equality of the actions. A missing
+    witness changes only a provisional match. In particular, it cannot
+    hide drift or change the reasons for an observed difference. *)
+Definition validate_match {Choice Reason Evidence} (missing : option Evidence)
+    (result : outcome Choice Reason) : outcome Choice Reason :=
+  match result, missing with
+  | Matched, Some _ => Unexplained
+  | _, _ => result
+  end.
+
+Section Evidence.
+Context {Choice Reason Witness : Type}.
+Variable missing : option Witness.
+Variable result : outcome Choice Reason.
+
+Theorem validated_iff :
+  accepted (validate_match missing result) = true <->
+  accepted result = true /\ (result = Matched -> missing = None).
+Proof. destruct result, missing; simpl; intuition congruence. Qed.
+
+Theorem validated_unexplained_iff :
+  validate_match missing result = Unexplained <->
+  result = Unexplained \/ (result = Matched /\ missing <> None).
+Proof. destruct result, missing; simpl; intuition congruence. Qed.
+
+Theorem preserve_nonmatch :
+  result <> Matched -> validate_match missing result = result.
+Proof. destruct result, missing; congruence || reflexivity. Qed.
+End Evidence.
+
 Section Comparison.
 Context {Choice Reason : Type} (same : Choice -> Choice -> bool).
 Variable current recorded observed : Choice.

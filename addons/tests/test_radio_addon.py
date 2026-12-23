@@ -8,6 +8,7 @@ from datetime import datetime
 import json
 import os
 from pathlib import Path
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -44,10 +45,10 @@ from models import (
 )
 import radio_mcp
 from protocol import webhook_event_id
-from search import TrackSearcher
+from search import TrackSearcher, Videos
 from stdio_fixture import run_stdio
 from station_breaks import Rotation, StationBreaks, StationClip, load_breaks
-from store import MAX_SIGNAL_ATTEMPTS, RadioStore
+from store import MAX_SIGNAL_ATTEMPTS, RadioStore, UnreadReview
 from voice import DialogueChime, SpeechTiming, VoiceSynthesizer
 from worker import OPERATOR_ONLY_TOOLS, READ_TOOLS, RadioWorker
 
@@ -292,6 +293,178 @@ class RadioStoreLookupTests(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.store = RadioStore(Path(tmp.name) / "state")
         self.addCleanup(self.store.close)
+
+    def fail_savepoint(self, operation):
+        # Refuse one statement on the real connection. Subsequent cleanup
+        # statements and the outer transaction are free to run.
+        failures = []
+
+        def refuse(action, op, name, db, source):
+            if action == sqlite3.SQLITE_SAVEPOINT and op == operation and not failures:
+                failures.append(name)
+                return sqlite3.SQLITE_DENY
+            return sqlite3.SQLITE_OK
+
+        self.store.db.set_authorizer(refuse)
+        self.addCleanup(self.store.db.set_authorizer, None)
+        return failures
+
+    def test_rejected_snapshot_release_does_not_wedge_the_store(self):
+        store = self.store
+        errors = self.fail_savepoint("RELEASE")
+        with self.assertRaises(sqlite3.DatabaseError):
+            with store.observe_queue("main") as (ids, rows):
+                self.assertFalse(ids)
+                self.assertEqual(list(rows), [])
+        self.assertEqual(len(errors), 1)
+        self.assertFalse(store.db.in_transaction)
+        store.set_meta("probe", "available")
+        self.assertEqual(store.get_meta("probe"), "available")
+
+    def test_failed_release_cannot_publish_a_nested_change(self):
+        store = self.store
+        original = UnreadReview("main", 1, "first")
+        with store.transaction():
+            store.unread_reviews["draft"] = original
+            failures = self.fail_savepoint("RELEASE")
+            with self.assertRaises(sqlite3.DatabaseError):
+                with store.transaction():
+                    store.db.execute("INSERT INTO meta(key,value) VALUES('child','uncommitted')")
+                    store.unread_reviews.clear()
+            self.assertEqual(len(failures), 1)
+            self.assertEqual(store.unread_reviews["draft"], original)
+            store.set_meta("parent", "survived")
+        self.assertIsNone(store.get_meta("child"))
+        self.assertEqual(store.get_meta("parent"), "survived")
+        self.assertFalse(store.db.in_transaction)
+
+    def test_failed_savepoint_rollback_requires_an_outer_rollback(self):
+        store = self.store
+        failures = self.fail_savepoint("ROLLBACK")
+        with self.assertRaises(sqlite3.Error):
+            with store.transaction():
+                store.set_meta("parent", "uncommitted")
+                store.unread_reviews["draft"] = UnreadReview("main", 1, "first")
+                try:
+                    with store.transaction():
+                        store.db.execute("INSERT INTO meta(key,value) VALUES('child','uncommitted')")
+                        raise ValueError("withdraw")
+                except (ValueError, sqlite3.Error):
+                    pass
+        self.assertEqual(len(failures), 1)
+        self.assertFalse(store.db.in_transaction)
+        self.assertIsNone(store.get_meta("parent"))
+        self.assertIsNone(store.get_meta("child"))
+        self.assertFalse(store.unread_reviews)
+        store.set_meta("next", "ok")
+        self.assertEqual(store.get_meta("next"), "ok")
+
+    def test_outer_rollback_failure_does_not_expose_uncommitted_state(self):
+        store = self.store
+        original = UnreadReview("main", 1, "aired")
+        store.unread_reviews["invitation"] = original
+        store.set_meta("current", "original")
+        refused = []
+
+        def deny_once(action, op, name, db, source):
+            if action == sqlite3.SQLITE_TRANSACTION and op == "ROLLBACK" and not refused:
+                refused.append(op)
+                return sqlite3.SQLITE_DENY
+            return sqlite3.SQLITE_OK
+
+        store.db.set_authorizer(deny_once)
+        try:
+            with self.assertRaisesRegex(ValueError, "withdraw"):
+                with store.transaction():
+                    store.unread_reviews.clear()
+                    store.set_meta("current", "withdrawn")
+                    raise ValueError("withdraw")
+        finally:
+            store.db.set_authorizer(None)
+        self.assertEqual(refused, ["ROLLBACK"])
+        self.assertEqual(store.unread_reviews, {"invitation": original})
+        self.assertEqual(store.get_meta("current"), "original")
+        self.assertFalse(store.db.in_transaction)
+        store.set_meta("current", "next")
+        self.assertEqual(store.get_meta("current"), "next")
+
+    def test_a_permanently_failed_rollback_retires_the_connection(self):
+        db = self.store.db
+
+        def deny(action, op, name, database, source):
+            if action == sqlite3.SQLITE_TRANSACTION and op == "ROLLBACK":
+                return sqlite3.SQLITE_DENY
+            return sqlite3.SQLITE_OK
+
+        db.set_authorizer(deny)
+        with self.assertRaisesRegex(ValueError, "withdraw"):
+            with self.store.transaction():
+                self.store.set_meta("temporary", "uncommitted")
+                raise ValueError("withdraw")
+        with self.assertRaises(sqlite3.ProgrammingError):
+            db.execute("SELECT value FROM meta")
+        with sqlite3.connect(self.store.db_path) as observer:
+            self.addCleanup(observer.close)
+            self.assertIsNone(observer.execute("SELECT 1 FROM meta WHERE key='temporary'").fetchone())
+
+    def test_automatic_rollback_cannot_turn_followup_sql_into_autocommit(self):
+        store = self.store
+        db = store.db
+        cursor = db.cursor()
+        shortcut = db.execute("SELECT 1")
+        self.addCleanup(cursor.close)
+        self.addCleanup(shortcut.close)
+        for name, change in (
+                ("store", lambda: store.clear_mic_wait("main")),
+                ("connection", lambda: db.execute("DELETE FROM meta WHERE key='mic_wait:main'")),
+                ("batch", lambda: db.executemany("DELETE FROM meta WHERE key=?", [("mic_wait:main",)])),
+                ("cursor", lambda: cursor.execute("DELETE FROM meta WHERE key='mic_wait:main'")),
+                ("returned", lambda: shortcut.execute("DELETE FROM meta WHERE key='mic_wait:main'")),
+                ("script", lambda: db.executescript("DELETE FROM meta WHERE key='mic_wait:main';"))):
+            with self.subTest(route=name):
+                store.save_mic_wait("main", "morning", "speech", 5.0)
+                with self.assertRaises(sqlite3.Error):
+                    with store.transaction():
+                        try:
+                            with store.transaction():
+                                db.execute("INSERT OR ROLLBACK INTO meta(key,value) VALUES('mic_wait:main','x')")
+                        except sqlite3.IntegrityError:
+                            change()
+                self.assertIsNotNone(store.get_meta("mic_wait:main"))
+                self.assertFalse(db.in_transaction)
+
+    def test_an_inner_commit_cannot_publish_the_outer_scope(self):
+        db = self.store.db
+        for commit in (db.commit, lambda: db.executescript("SELECT 1;")):
+            with self.subTest(commit=commit):
+                with self.assertRaises(sqlite3.ProgrammingError):
+                    with self.store.transaction():
+                        self.store.set_meta("temporary", "still private")
+                        commit()
+                self.assertIsNone(self.store.get_meta("temporary"))
+
+    def test_connection_context_cannot_publish_the_parent_early(self):
+        store = self.store
+        with self.assertRaisesRegex(ValueError, "withdraw"):
+            with store.transaction():
+                with store.db:
+                    store.set_meta("temporary", "pending")
+                raise ValueError("withdraw")
+        self.assertIsNone(store.get_meta("temporary"))
+        self.assertFalse(store.db.in_transaction)
+
+    def test_caught_connection_error_cannot_publish_an_incomplete_scope(self):
+        store = self.store
+        with self.assertRaises(sqlite3.Error):
+            with store.transaction():
+                try:
+                    with store.db:
+                        store.set_meta("temporary", "pending")
+                        raise ValueError("withdraw")
+                except ValueError:
+                    pass
+        self.assertIsNone(store.get_meta("temporary"))
+        self.assertFalse(store.db.in_transaction)
 
     def test_playout_identity_retains_only_the_last_insertion_after_drain(self):
         store = self.store
@@ -544,7 +717,7 @@ class StoreAndVoiceSecurityTests(unittest.TestCase):
                     listing = "English voice  en_US # Hi\nA (한국어)  ko_KR # 안녕\nUK voice  en_GB # Hello"
                     return subprocess.CompletedProcess(cmd, 0, listing, "")
                 if cmd[0].endswith("say"):
-                    chosen.append((cmd[cmd.index("-v") + 1], kwargs["input"]))
+                    chosen.append((cmd[cmd.index("-v") + 1], kwargs["stdin"].read().decode()))
                     Path(cmd[cmd.index("-o") + 1]).write_bytes(b"AIFF")
                 else:
                     Path(cmd[-1]).write_bytes(b"MP3DATA")
@@ -569,7 +742,7 @@ class StoreAndVoiceSecurityTests(unittest.TestCase):
             captured_cmds: list[tuple[list[str], str | None]] = []
 
             def fake_run(cmd, **kwargs):
-                captured_cmds.append((list(cmd), kwargs.get("input")))
+                captured_cmds.append((list(cmd), kwargs["stdin"].read().decode() if "stdin" in kwargs else None))
                 # Simulate creating output file
                 if cmd[0].endswith("say"):
                     Path(cmd[cmd.index("-o") + 1]).write_bytes(b"AIFF")
@@ -9752,12 +9925,12 @@ direction = "Take the side of the sound engineer."
         self.assertEqual([t["id"] for t in hits_offline], ["tchTrack999"])
 
         # 2. search() with allow_live_youtube=True misses oEmbed for bare word and falls through
-        with patch.object(self.search, "_verify_youtube_url_sync", return_value=None):
+        with patch.object(self.search, "_look_up_youtube", return_value=Videos([])):
             hits_online = await self.search.search("Tchaikovsky", allow_live_youtube=True)
         self.assertEqual([t["id"] for t in hits_online], ["tchTrack999"])
 
         # 3. discover_public() also falls through for bare 11-char word on oEmbed miss
-        with patch.object(self.search, "_verify_youtube_oembed_sync", return_value=None), \
+        with patch.object(self.search, "_look_up_youtube", return_value=Videos([])), \
              patch.object(self.search, "_discover_itunes_sync", return_value=[]):
             pub_hits = await self.search.discover_public("Tchaikovsky")
             # Second call hits negative cache and still falls through to local catalog
@@ -9767,8 +9940,7 @@ direction = "Take the side of the sound engineer."
         self.assertEqual(len(pub_hits_cached), 1)
 
         # 4. Explicit https:// YouTube URL short-circuits to [] on miss (does NOT fall through)
-        with patch.object(self.search, "_verify_youtube_url_sync", return_value=None), \
-             patch.object(self.search, "_verify_youtube_oembed_sync", return_value=None), \
+        with patch.object(self.search, "_look_up_youtube", return_value=Videos([])), \
              patch.object(self.search, "_discover_itunes_sync", return_value=[]):
             self.assertEqual(await self.search.search("https://www.youtube.com/watch?v=deadbeef123", allow_live_youtube=True), [])
             self.assertEqual(await self.search.discover_public("https://www.youtube.com/watch?v=deadbeef123"), [])
@@ -9925,37 +10097,28 @@ direction = "Take the side of the sound engineer."
             self.assertEqual(terminal, expected_terminal, f"status {status_code!r}")
 
     def test_failed_commit_rolls_back_and_unwedges_store(self):
-        import sqlite3
-
-        class CommitFailProxy:
-            def __init__(self, conn):
-                self._conn = conn
-                self.fail_next_commit = True
-            @property
-            def in_transaction(self):
-                return self._conn.in_transaction
-            def execute(self, sql, *args, **kwargs):
-                if sql == "COMMIT" and self.fail_next_commit:
-                    self.fail_next_commit = False
-                    raise sqlite3.OperationalError("database is locked")
-                return self._conn.execute(sql, *args, **kwargs)
-            def __getattr__(self, name):
-                return getattr(self._conn, name)
-
-        proxy = CommitFailProxy(self.store.db)
-        real_db = self.store.db
-        self.store.db = proxy
+        db = self.store.db
+        # A rollback-journal reader lets the writer begin and change a row,
+        # then prevents it from upgrading to an exclusive lock at COMMIT.
+        self.assertEqual(db.execute("PRAGMA journal_mode=DELETE").fetchone()[0], "delete")
+        db.execute("PRAGMA busy_timeout=0")
+        reader = sqlite3.connect(self.store.db_path)
         try:
-            with self.assertRaises(sqlite3.OperationalError):
+            reader.execute("BEGIN")
+            reader.execute("SELECT key FROM meta").fetchall()
+            wrote = False
+            with self.assertRaises(sqlite3.OperationalError) as error:
                 with self.store.transaction():
-                    self.store.db.execute("INSERT OR REPLACE INTO meta(key, value) VALUES('probe', '1')")
-            # Transaction MUST have been rolled back so in_transaction is False and next tx succeeds!
-            self.assertFalse(real_db.in_transaction)
-            with self.store.transaction():
-                self.store.db.execute("INSERT OR REPLACE INTO meta(key, value) VALUES('probe', '2')")
-            self.assertEqual(self.store.get_meta("probe"), "2")
+                    db.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('probe', '1')")
+                    wrote = True
+            self.assertTrue(wrote)
+            self.assertEqual(error.exception.sqlite_errorcode, sqlite3.SQLITE_BUSY)
+            self.assertFalse(db.in_transaction)
+            self.assertIsNone(self.store.get_meta("probe"))
         finally:
-            self.store.db = real_db
+            reader.close()
+        self.store.set_meta("probe", "2")
+        self.assertEqual(self.store.get_meta("probe"), "2")
 
         # Nested savepoint when inner failure already ended SQLite transaction must not mask error
         with self.assertRaisesRegex(RuntimeError, "inner boom"):
@@ -10052,6 +10215,50 @@ class McpFramingAndBackpressureTests(unittest.IsolatedAsyncioTestCase):
         finally:
             os.close(r_fd)
             os.close(w_fd)
+
+    async def test_a_keeper_is_called_only_once_the_host_has_the_tools(self):
+        """Called earlier, a presenter spent the first turn after a start without a radio tool."""
+        import worker as radio_worker
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / ".masc").mkdir(mode=0o700)
+            store = RadioStore(root / "state")
+            waiting = store.enqueue_signal(binding="mic-host-a", kind=SignalKind.HUMAN_REPLY,
+                                           payload={"request_id": "r1"}, dedup_key="r1")
+            store.close()
+            host, answers, called = asyncio.StreamReader(), asyncio.Queue(), asyncio.Queue()
+
+            async def stdio(worker, limit, name, version):
+                async def send(frame):
+                    answers.put_nowait(json.loads(frame))
+                await radio_mcp.serve_frames(host, send, worker, limit, name, version)
+
+            async def deliver(_workspace, _port, _installation, _binding, sig, _kind, **_options):
+                called.put_nowait(sig)
+                return "webhook:received", False
+
+            async def ask(method, **params):
+                host.feed_data(json.dumps(
+                    {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).encode() + b"\n")
+                self.assertIn("result", await asyncio.wait_for(answers.get(), 10))
+
+            args = radio_worker.build_parser().parse_args([
+                "--state-dir", str(root / "state"), "--no-youtube",
+                "--base-path", str(root), "--masc-port", "8935",
+            ])
+            with patch("worker.requests", new=stdio), patch("worker.deliver", new=deliver):
+                station = asyncio.create_task(radio_worker.serve(args))
+                try:
+                    await ask("initialize")
+                    await ask("tools/list")
+                    await asyncio.sleep(3 * radio_worker.SIGNAL_POLL_SECONDS)
+                    self.assertTrue(called.empty())
+                    await ask("tools/call", name="lane_tool_effects", arguments={})
+                    self.assertEqual(await asyncio.wait_for(called.get(), 10), waiting)
+                finally:
+                    host.feed_eof()
+                    await station
 
     def test_subprocess_stdio_worker_handshake_and_observe(self):
         with tempfile.TemporaryDirectory() as tmp:

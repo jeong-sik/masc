@@ -22,11 +22,10 @@ endpoint = "https://fixture.invalid/v1"
 [providers."deepseek".credentials]
 type = "inline"
 value = "previous-fixture-key"
-[models.chat]
-api-name = "deepseek-v4-pro"
-["deepseek".chat]
 [runtime]
-default = "deepseek.chat" # the default stays
+default = "main" # the default stays
+[runtime.orders.main]
+steps = [{ service = "deepseek", model = "deepseek-v4-pro" }]
 |}
 
 let with_directory f =
@@ -151,7 +150,7 @@ let test_the_ego_found_and_no_space_written () =
     let text = read fixture.runtime in
     check bool "no Space table is written" false (contains text "browser.live.ego.space");
     check bool "the operator's notes stay" true (contains text "# Operator notes: kept as they are.");
-    check bool "the default stays" true (contains text "default = \"deepseek.chat\" # the default stays");
+    check bool "the default stays" true (contains text "default = \"main\" # the default stays");
     let once = read fixture.runtime in
     apply_ok (plan_ok ~find:(found fixture) (request fixture));
     check string "applying again writes the same file" once (read fixture.runtime))

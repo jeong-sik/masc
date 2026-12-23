@@ -1,11 +1,14 @@
 /**
- * @generated SignedSource<<bee909777bba8de1a9fe5fcdd223d925>>
+ * @generated SignedSource<<274d9b12a437cee78505f06ac4537bd8>>
+ * @relayHash 7213cca18ac93978bdcf96c42f109974
  * @lightSyntaxTransform
  */
 
 /* tslint:disable */
 /* eslint-disable */
 // @ts-nocheck
+
+// @relayRequestID b5f37adddb43cef9756b1ac93889fbde85b3fc6e3d03c7222c9d8540edbff7fb
 
 import { ConcreteRequest } from 'relay-runtime';
 import { FragmentRefs } from "relay-runtime";
@@ -309,7 +312,7 @@ return {
   },
   "params": {
     "cacheID": "7213cca18ac93978bdcf96c42f109974",
-    "id": null,
+    "id": "b5f37adddb43cef9756b1ac93889fbde85b3fc6e3d03c7222c9d8540edbff7fb",
     "metadata": {},
     "name": "WikiPageDetailQuery",
     "operationKind": "query",

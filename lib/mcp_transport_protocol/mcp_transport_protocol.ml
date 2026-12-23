@@ -590,33 +590,75 @@ module Http_negotiation = struct
     else Rejected
 end
 
-let decode_http_response ~id ~headers body =
-  let matching json =
-    is_jsonrpc_response json && has_unique_jsonrpc_fields json
-    && Json_util.assoc_member_opt "id" json = Some id
-    && (match json with
-        | `Assoc fields ->
-            List.length (List.filter (fun (key, _) ->
-              String.equal key "result" || String.equal key "error") fields) = 1
-        | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> false)
+type http_reply =
+  | No_reply of string
+  | Conflicting_reply of string
+  | Selected of Yojson.Safe.t
+
+let select_http_reply ?discovery_version ~id ~headers body =
+  let unrelated = No_reply "the JSON-RPC response does not match the request" in
+  let conflict = Conflicting_reply "ambiguous or malformed JSON-RPC response" in
+  let matched fields json =
+    let one_payload =
+      match String_assoc.find "result" fields, String_assoc.find "error" fields with
+      | One _, Missing | Missing, One _ -> true
+      | (One _ | Missing | Duplicate), (One _ | Missing | Duplicate) -> false
+    in
+    if is_jsonrpc_response json && has_unique_jsonrpc_fields json && one_payload
+    then Selected json
+    else conflict
+  in
+  let before_body fields json =
+    let version_refusal = function
+      | "error", `Assoc error -> List.mem ("code", `Int (-32022)) error
+      | _ -> false
+    in
+    match discovery_version with
+    | Some version when List.mem ("id", `Null) fields && List.exists version_refusal fields ->
+      (match String_assoc.unique "error" fields with
+       | Some (`Assoc error) ->
+         (match String_assoc.unique "data" error with
+          | Some (`Assoc data) when String_assoc.unique "requested" data = Some (`String version) ->
+            matched fields json
+          | Some _ | None -> conflict)
+       | Some _ | None -> conflict)
+    | Some _ | None -> unrelated
+  in
+  let matching = function
+    | `Assoc fields as json when has_field "result" json || has_field "error" json ->
+      if List.exists (fun (key, value) -> String.equal key "id" && value = id) fields
+      then matched fields json
+      else before_body fields json
+    | _ -> unrelated
+  in
+  let parse payload =
+    match Yojson.Safe.from_string payload with
+    | json -> matching json
+    | exception Yojson.Json_error detail -> No_reply detail
+  in
+  let rec select previous = function
+    | [] -> previous
+    | payload :: rest ->
+      (match parse payload with
+       | No_reply _ -> select previous rest
+       | Conflicting_reply _ as error -> error
+       | Selected _ as reply ->
+         match previous with
+         | No_reply _ -> select reply rest
+         | Selected _ | Conflicting_reply _ ->
+           Conflicting_reply "the event stream carried multiple responses for the request")
   in
   match Http_negotiation.response_media headers with
-  | Some Json ->
-      (match Yojson.Safe.from_string body with
-       | json when matching json -> Ok json
-       | _ -> Error "the JSON-RPC response does not match the request"
-       | exception Yojson.Json_error detail -> Error detail)
+  | Some Json -> parse body
   | Some Event_stream ->
-      let replies = Sse_wire.data_payloads_of_stream body
-        |> List.filter_map (fun payload ->
-          match Yojson.Safe.from_string payload with
-          | json when matching json -> Some json
-          | _ | exception Yojson.Json_error _ -> None) in
-      (match replies with
-       | [reply] -> Ok reply
-       | [] -> Error "the event stream carried no matching response"
-       | _ :: _ :: _ -> Error "the event stream carried multiple responses for the request")
-  | None -> Error "expected a JSON or event-stream MCP response Content-Type"
+      select (No_reply "the event stream carried no matching response")
+        (Sse_wire.data_payloads_of_stream body)
+  | None -> No_reply "expected a JSON or event-stream MCP response Content-Type"
+
+let decode_http_response ~id ~headers body =
+  match select_http_reply ~id ~headers body with
+  | Selected reply -> Ok reply
+  | No_reply detail | Conflicting_reply detail -> Error detail
 
 let protocol_version_2026_07_28 = "2026-07-28"
 

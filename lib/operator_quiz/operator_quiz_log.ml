@@ -11,6 +11,7 @@ type t = Lines.t
 let create state = Lines.create (Filename.concat state folder)
 let path = Lines.path
 let read = Lines.read
+let confirm = Lines.confirm
 let append = Lines.append
 let unreadable = Lines.unreadable
 

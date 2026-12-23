@@ -72,22 +72,21 @@ let dedupe_tool_schemas (schemas : Masc_domain.tool_schema list) =
 let test_runtime_toml =
   {|
 [runtime]
-default = "test_provider.test_model"
+default = "main"
 
 [providers.test_provider]
 display-name = "Test Provider"
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:1"
+max-concurrent = 1
 
-[models.test_model]
-api-name = "test-model"
+[runtime.orders.main]
+steps = [{ service = "test_provider", model = "test_model" }]
+
+[runtime.services.test_provider.models.test_model]
 max-context = 8192
 tools-support = true
 streaming = true
-
-[test_provider.test_model]
-is-default = true
-max-concurrent = 1
 |}
 
 let init_keeper_bridge =
@@ -404,9 +403,6 @@ let keeper_arguments fixture (schema : Masc_domain.tool_schema) =
   | "masc_board_post_get" ->
       `Assoc [ ("post_id", `String (Generic.ensure_board_post fixture.generic)) ]
   | "masc_board_list" -> `Assoc [ ("limit", `Int 5) ]
-  | "masc_board_curation_read" -> `Assoc []
-  | "masc_board_curation_submit" ->
-      `Assoc [ ("rationale", `String "tool matrix curation") ]
   | "masc_board_comment" ->
       `Assoc
         [
@@ -562,16 +558,6 @@ let keeper_arguments fixture (schema : Masc_domain.tool_schema) =
           ("line", `Int 1);
           ("symbol", `String "sample");
         ]
-  | "keeper_job_start" ->
-      (* An empty argv breaks the schema's min_items, so the case refuses the
-         same way on every host. A well-formed argv would reach the Docker
-         backend: it starts a real job where Docker exists and fails as a
-         runtime failure, neither success nor refusal, where it does not. *)
-      `Assoc [ ("argv", `List []) ]
-  | "keeper_job_status" | "keeper_job_result" | "keeper_job_cancel" ->
-      (* A job id that was never issued: the reader has to look it up and
-         refuse, which says more than an argument-parse rejection would. *)
-      `Assoc [ ("job_id", `String "matrix-no-such-job") ]
   | "keeper_receipt_wait" ->
       (* The matrix bundle serves no chat execution, so the call is refused
          before anything is read, whatever it names. The id keeps the
@@ -692,7 +678,7 @@ let keeper_expectation_for_name name =
   match name with
   | "keeper_analyze_image" | "keeper_skill_validate" | "keeper_skill_publish"
   | "keeper_skill_update"
-  | "keeper_job_start" | "keeper_receipt_wait" ->
+  | "keeper_receipt_wait" ->
     Expect_refusal
   | "keeper_voice_listen" -> Expect_no_audio
   | "keeper_identity_resource" ->
@@ -725,7 +711,7 @@ let case_for_name name =
                { schema with name = runtime_name });
          expectation =
            (match runtime_name with
-            | "masc_file_upload" | "masc_file_delete" | "masc_file_list" ->
+            | "masc_file_list" ->
               Expect_missing_file_credentials
             | _ -> of_generic_expectation generic_case.expectation);
        }
@@ -740,7 +726,7 @@ let case_for_name name =
                { schema with name = runtime_name });
          expectation =
            (match runtime_name with
-            | "masc_file_upload" | "masc_file_delete" | "masc_file_list" ->
+            | "masc_file_list" ->
               Expect_missing_file_credentials
             | _ -> Expect_success_or_refusal);
        })

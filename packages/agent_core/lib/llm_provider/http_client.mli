@@ -633,23 +633,8 @@ type raw_sync_response =
     not as a response. A response that declares neither ends where the
     server closes the connection (RFC 9112 §6.3). The peer's close before any
     response is the same [NetworkError], with or without [cache].
-    {!delete_sync}, {!post_sync} and {!post_sync_once} read a response the
-    same way. *)
+    {!post_sync} and {!post_sync_once} read a response the same way. *)
 val get_sync
-  :  ?cache:cache
-  -> ?clock:_ Eio.Time.clock
-  -> ?timeout_s:float
-  -> sw:Eio.Switch.t
-  -> net:[ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t
-  -> url:string
-  -> headers:(string * string) list
-  -> unit
-  -> (raw_sync_response, http_error) result
-
-(** DELETE synchronously, returning the full response — same receipt shape
-    and deadline semantics as {!get_sync} over the DELETE verb. The Files API
-    answers deletion with a JSON body even on 2xx. *)
-val delete_sync
   :  ?cache:cache
   -> ?clock:_ Eio.Time.clock
   -> ?timeout_s:float

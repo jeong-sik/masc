@@ -29,22 +29,24 @@ let attachment_media_kind_of (kind : Attachment_store.media_kind) :
 
 type post_row = {
   pr_post : Board.post;
-  pr_author_karma : int;
-  pr_current_vote : Board.vote_direction option;
-  pr_reactions : Board.reaction_summary list;
-  pr_attachments : Attachment_store.meta list;
+  pr_author_karma : int Lazy.t;
+  pr_current_vote : Board.vote_direction option Lazy.t;
+  pr_reactions : Board.reaction_summary list Lazy.t;
+  pr_attachments : Attachment_store.meta list Lazy.t;
+      (** Lazy like [pr_chain], and shared by the rows of one page: a query that
+          selects none of them does not wait for the Board's write lock. *)
   pr_chain : (string * int) option Lazy.t;
       (** The post's succession chain root and its depth from that root, from
           [read_succession_chains] for the reader. [None] when the post is in
-          no chain. Lazy: a single post reads the chains only when a chain
-          field is selected. *)
+          no chain. The chains are read only when a chain field is
+          selected. *)
 }
 
 type comment_row = {
   cr_comment : Board.comment;
-  cr_current_vote : Board.vote_direction option;
-  cr_reactions : Board.reaction_summary list;
-  cr_attachments : Attachment_store.meta list;
+  cr_current_vote : Board.vote_direction option Lazy.t;
+  cr_reactions : Board.reaction_summary list Lazy.t;
+  cr_attachments : Attachment_store.meta list Lazy.t;
 }
 
 type comment_context_row = {
@@ -72,7 +74,7 @@ type posts_page = {
   pp_signal_only : bool;
   pp_filtered_out_count : int;
   pp_signal_scan_truncated : bool;
-  pp_succession_chain_scope : succession_chain_scope;
+  pp_succession_chain_scope : succession_chain_scope Lazy.t;
 }
 
 type signal_page = {
@@ -305,7 +307,8 @@ let resolve_hearth_filter ~reader ~hearth ~sub_board :
    has no such object. *)
 let loaded_of_board_error = function
   | Board.Io_error _ as err ->
-      Graphql_node_ref.Failed (Board_tool_format.board_error_to_string err)
+      Graphql_node_ref.Failed
+        (Gql_field_error.Failed (Board_tool_format.board_error_to_string err))
   | Board.Invalid_id _
   | Board.Post_not_found _
   | Board.Comment_not_found _
@@ -316,63 +319,91 @@ let loaded_of_board_error = function
   | Board.Recipient_lookup_failed _ ->
       Graphql_node_ref.Hidden
 
-let reactions_lookup ~(auth : authorized) targets =
-  Server_utils.board_reactions_batch ~reader:auth.reader ~targets
-    ~voter:auth.actor
-  |> Server_utils.board_reactions_lookup
+(* A value read when the first field that needs it is resolved. A query's
+   fields are resolved one after another, so nothing forces it twice at once. *)
+let on_demand ~name read =
+  lazy (Domain_pool_ref.submit_io_or_inline ~name read)
+
+(* What a page's rows say about the reader, each read once for the whole
+   page. *)
+type page_marks = {
+  pm_reactions :
+    (Board.reaction_target_type * string ->
+     Board.reaction_summary list option)
+    Lazy.t;
+  pm_votes :
+    (Board.reaction_target_type * string ->
+     Board.vote_direction option option)
+    Lazy.t;
+}
+
+let page_marks ~(auth : authorized) targets =
+  {
+    pm_reactions =
+      on_demand ~name:"Graphql_board.reactions" (fun () ->
+          Server_utils.board_reactions_batch ~reader:auth.reader ~targets
+            ~voter:auth.actor
+          |> Server_utils.board_reactions_lookup);
+    pm_votes =
+      on_demand ~name:"Graphql_board.votes" (fun () ->
+          Server_utils.board_current_vote_lookup ~reader:auth.reader
+            ~voter:auth.actor ~targets);
+  }
+
+let current_vote_of marks target =
+  lazy (unwrap_current_vote (Lazy.force marks.pm_votes target))
+
+let reactions_of marks target =
+  lazy (Option.value ~default:[] (Lazy.force marks.pm_reactions target))
+
+let attachments_of ~(auth : authorized) = function
+  | [] -> Lazy.from_val []
+  | attachment_ids ->
+      on_demand ~name:"Graphql_board.attachments" (fun () ->
+          resolve_attachments ~base_path:auth.base_path attachment_ids)
 
 (* [boardPosts], [boardPost] and the [BoardPost] Node all make their row here,
    so one post has the same values wherever a query meets it. *)
-let post_row ~(auth : authorized) ~author_karma ~reactions_for ~chain
+let post_row ~(auth : authorized) ~author_karma ~marks ~chain
     (post : Board.post) =
-  let post_id = Board.Post_id.to_string post.id in
+  let target = (Board.Reaction_post, Board.Post_id.to_string post.id) in
   {
     pr_post = post;
     pr_author_karma = author_karma;
-    pr_current_vote =
-      Server_utils.board_current_vote_for_post ~reader:auth.reader
-        ~voter:auth.actor ~post_id
-      |> unwrap_current_vote;
-    pr_reactions =
-      Option.value ~default:[] (reactions_for (Board.Reaction_post, post_id));
-    pr_attachments =
-      resolve_attachments ~base_path:auth.base_path post.attachment_ids;
+    pr_current_vote = current_vote_of marks target;
+    pr_reactions = reactions_of marks target;
+    pr_attachments = attachments_of ~auth post.attachment_ids;
     pr_chain = chain;
   }
 
 (* The row of a post read without the list. Its chain is read only when a
    query asks for it, because that reads as many posts as the list does. *)
-let single_post_row ~(auth : authorized) ~reactions_for (post : Board.post) =
+let single_post_row ~(auth : authorized) ~marks (post : Board.post) =
   let post_id = Board.Post_id.to_string post.id in
   post_row ~auth
     ~author_karma:
-      (Board_dispatch.get_agent_karma ~reader:auth.reader
-         ~agent_name:(Board.Agent_id.to_string post.author))
-    ~reactions_for
+      (on_demand ~name:"Graphql_board.boardPost.karma" (fun () ->
+           Board_dispatch.get_agent_karma ~reader:auth.reader
+             ~agent_name:(Board.Agent_id.to_string post.author)))
+    ~marks
     ~chain:
-      (lazy
-        (Domain_pool_ref.submit_io_or_inline
-           ~name:"Graphql_board.boardPost.chain" (fun () ->
-             Hashtbl.find_opt
-               (snd (read_succession_chains ~reader:auth.reader))
-               post_id)))
+      (on_demand ~name:"Graphql_board.boardPost.chain" (fun () ->
+           Hashtbl.find_opt
+             (snd (read_succession_chains ~reader:auth.reader))
+             post_id))
     post
 
 (* The thread of [boardPost] and the [BoardComment] Node make their rows
    here. *)
-let comment_row ~(auth : authorized) ~reactions_for (comment : Board.comment) =
-  let comment_id = Board.Comment_id.to_string comment.id in
+let comment_row ~(auth : authorized) ~marks (comment : Board.comment) =
+  let target =
+    (Board.Reaction_comment, Board.Comment_id.to_string comment.id)
+  in
   {
     cr_comment = comment;
-    cr_current_vote =
-      Server_utils.board_current_vote_for_comment ~reader:auth.reader
-        ~voter:auth.actor ~comment_id
-      |> unwrap_current_vote;
-    cr_reactions =
-      Option.value ~default:[]
-        (reactions_for (Board.Reaction_comment, comment_id));
-    cr_attachments =
-      resolve_attachments ~base_path:auth.base_path comment.attachment_ids;
+    cr_current_vote = current_vote_of marks target;
+    cr_reactions = reactions_of marks target;
+    cr_attachments = attachments_of ~auth comment.attachment_ids;
   }
 
 (* The lookup refuses posts that were not all read, as [boardPost] does: a
@@ -386,10 +417,8 @@ let load_post (auth : authorized) post_id =
       | Error error ->
           loaded_of_board_error (Board.board_error_of_read_error error)
       | Ok post ->
-          let reactions_for =
-            reactions_lookup ~auth [ (Board.Reaction_post, post_id) ]
-          in
-          Graphql_node_ref.Found (single_post_row ~auth ~reactions_for post))
+          let marks = page_marks ~auth [ (Board.Reaction_post, post_id) ] in
+          Graphql_node_ref.Found (single_post_row ~auth ~marks post))
 
 let load_comment (auth : authorized) comment_id =
   let comment_id = Board.Comment_id.to_string comment_id in
@@ -397,10 +426,10 @@ let load_comment (auth : authorized) comment_id =
       match Board_dispatch.get_comment ~reader:auth.reader ~comment_id with
       | Error error -> loaded_of_board_error error
       | Ok comment ->
-          let reactions_for =
-            reactions_lookup ~auth [ (Board.Reaction_comment, comment_id) ]
+          let marks =
+            page_marks ~auth [ (Board.Reaction_comment, comment_id) ]
           in
-          Graphql_node_ref.Found (comment_row ~auth ~reactions_for comment))
+          Graphql_node_ref.Found (comment_row ~auth ~marks comment))
 
 (* [boardSubBoards] and the [BoardSubBoard] Node read the same list, so both
    give a sub-board the same post count and name the same failure. *)
@@ -415,7 +444,7 @@ let read_sub_boards (auth : authorized) =
 let load_sub_board auth sub_board_id =
   let wanted = Board.Sub_board_id.to_string sub_board_id in
   match read_sub_boards auth with
-  | Error detail -> Graphql_node_ref.Failed detail
+  | Error detail -> Graphql_node_ref.Failed (Gql_field_error.Failed detail)
   | Ok sub_boards -> (
       match
         List.find_opt
@@ -441,7 +470,7 @@ let load_attachment { store; reads_attachment } id =
   | Error error ->
       Log.Misc.error "attachment read failed: %s"
         (Attachment_store.get_error_to_string error);
-      Graphql_node_ref.Failed "attachment unreadable"
+      Graphql_node_ref.Failed (Gql_field_error.Failed "attachment unreadable")
 
 let make_bundle ~authorize =
   let sub_board_access_typ =
@@ -585,15 +614,6 @@ let make_bundle ~authorize =
             ~typ:Schema.string
             ~args:Arg.[]
             ~resolve:(fun _ (o : Board.post_origin) -> o.source)
-        ; Schema.field "fusionRunId"
-            ~typ:Schema.string
-            ~args:Arg.[]
-            ~resolve:(fun _ (o : Board.post_origin) -> o.fusion_run_id)
-        ; Schema.field "fusionProducer"
-            ~typ:Schema.string
-            ~args:Arg.[]
-            ~resolve:(fun _ (o : Board.post_origin) ->
-              Option.map Board.Agent_id.to_string o.fusion_producer)
         ]
   in
   let post_close_state_typ =
@@ -745,7 +765,7 @@ let make_bundle ~authorize =
         ; Schema.field "authorKarma"
             ~typ:(Schema.non_null Schema.int)
             ~args:Arg.[]
-            ~resolve:(fun _ (r : post_row) -> r.pr_author_karma)
+            ~resolve:(fun _ (r : post_row) -> Lazy.force r.pr_author_karma)
         ; Schema.field "title"
             ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]
@@ -804,7 +824,7 @@ let make_bundle ~authorize =
         ; Schema.field "currentVote"
             ~typ:vote_direction_typ
             ~args:Arg.[]
-            ~resolve:(fun _ (r : post_row) -> r.pr_current_vote)
+            ~resolve:(fun _ (r : post_row) -> Lazy.force r.pr_current_vote)
         ; Schema.field "replyCount"
             ~typ:(Schema.non_null Schema.int)
             ~args:Arg.[]
@@ -850,7 +870,7 @@ let make_bundle ~authorize =
         ; Schema.field "reactions"
             ~typ:(Schema.non_null (Schema.list (Schema.non_null reaction_summary_typ)))
             ~args:Arg.[]
-            ~resolve:(fun _ (r : post_row) -> r.pr_reactions)
+            ~resolve:(fun _ (r : post_row) -> Lazy.force r.pr_reactions)
         ; Schema.field "supportedReactionEmojis"
             ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
             ~args:Arg.[]
@@ -862,7 +882,7 @@ let make_bundle ~authorize =
         ; Schema.field "attachments"
             ~typ:(Schema.non_null (Schema.list (Schema.non_null attachment_typ)))
             ~args:Arg.[]
-            ~resolve:(fun _ (r : post_row) -> r.pr_attachments)
+            ~resolve:(fun _ (r : post_row) -> Lazy.force r.pr_attachments)
         ; Schema.field "metaJson"
             ~typ:Schema.string
             ~args:Arg.[]
@@ -948,11 +968,11 @@ let make_bundle ~authorize =
         ; Schema.field "currentVote"
             ~typ:vote_direction_typ
             ~args:Arg.[]
-            ~resolve:(fun _ (r : comment_row) -> r.cr_current_vote)
+            ~resolve:(fun _ (r : comment_row) -> Lazy.force r.cr_current_vote)
         ; Schema.field "reactions"
             ~typ:(Schema.non_null (Schema.list (Schema.non_null reaction_summary_typ)))
             ~args:Arg.[]
-            ~resolve:(fun _ (r : comment_row) -> r.cr_reactions)
+            ~resolve:(fun _ (r : comment_row) -> Lazy.force r.cr_reactions)
         ; Schema.field "supportedReactionEmojis"
             ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
             ~args:Arg.[]
@@ -964,7 +984,7 @@ let make_bundle ~authorize =
         ; Schema.field "attachments"
             ~typ:(Schema.non_null (Schema.list (Schema.non_null attachment_typ)))
             ~args:Arg.[]
-            ~resolve:(fun _ (r : comment_row) -> r.cr_attachments)
+            ~resolve:(fun _ (r : comment_row) -> Lazy.force r.cr_attachments)
         ]
   in
   let comment_context_item_typ =
@@ -1024,15 +1044,6 @@ let make_bundle ~authorize =
             ~resolve:(fun _ (state : Board.post_close_state) -> state)
         ]
   in
-  let comment_intake_cap_reached_typ =
-    Schema.obj "BoardCommentIntakeCapReached"
-      ~fields:
-        [ Schema.field "cap"
-            ~typ:(Schema.non_null Schema.int)
-            ~args:Arg.[]
-            ~resolve:(fun _ (cap : int) -> cap)
-        ]
-  in
   let comment_intake_typ : (_, [ `BoardCommentIntake ]) Schema.abstract_typ =
     Schema.union "BoardCommentIntake"
   in
@@ -1042,13 +1053,9 @@ let make_bundle ~authorize =
   let comment_intake_as_closed =
     Schema.add_type comment_intake_typ comment_intake_closed_typ
   in
-  let comment_intake_as_cap_reached =
-    Schema.add_type comment_intake_typ comment_intake_cap_reached_typ
-  in
   let wrap_comment_intake = function
     | Board.Takes_comments -> comment_intake_as_open ()
     | Board.Closed_to_comments state -> comment_intake_as_closed state
-    | Board.Comment_cap_reached { cap } -> comment_intake_as_cap_reached cap
   in
   let post_found_typ =
     Schema.obj "BoardPostFound"
@@ -1247,7 +1254,8 @@ let make_bundle ~authorize =
         ; Schema.field "successionChainScope"
             ~typ:(Schema.non_null succession_chain_scope_typ)
             ~args:Arg.[]
-            ~resolve:(fun _ (p : posts_page) -> p.pp_succession_chain_scope)
+            ~resolve:(fun _ (p : posts_page) ->
+              Lazy.force p.pp_succession_chain_scope)
         ]
   in
   let board_sub_boards_field =
@@ -1349,21 +1357,14 @@ let make_bundle ~authorize =
                                         , Board.Comment_id.to_string c.id ))
                                       context_comments
                                in
-                               let reactions_for =
-                                 reactions_lookup ~auth reaction_targets
-                               in
-                               (* Read before the comment rows, so the post's
-                                  vote stays close to the counts it is shown
-                                  with. *)
-                               let post_row =
-                                 single_post_row ~auth ~reactions_for post
-                               in
+                               let marks = page_marks ~auth reaction_targets in
+                               let post_row = single_post_row ~auth ~marks post in
                                let context_rows_rev, context_by_id =
                                  List.fold_left
                                    (fun (acc_rows, acc_map) (c : Board.comment) ->
                                      let cid = Board.Comment_id.to_string c.id in
                                      let row =
-                                       comment_row ~auth ~reactions_for c
+                                       comment_row ~auth ~marks c
                                      in
                                      let thread_offset =
                                        match
@@ -1391,11 +1392,11 @@ let make_bundle ~authorize =
                                      with
                                      | Some row -> row
                                      | None ->
-                                         comment_row ~auth ~reactions_for c)
+                                         comment_row ~auth ~marks c)
                                    page.items
                                in
                                let comment_intake =
-                                 Board_dispatch.comment_intake post
+                                 Board.comment_intake post
                                in
                                post_result_as_found
                                  {
@@ -1499,16 +1500,18 @@ let make_bundle ~authorize =
                       , 0
                       , false )
                   in
-                  let chain_scope, chains =
-                    read_succession_chains ~reader:auth.reader
+                  let chains =
+                    on_demand ~name:"Graphql_board.boardPosts.chains" (fun () ->
+                        read_succession_chains ~reader:auth.reader)
                   in
                   let karma_map =
-                    Board_dispatch.get_all_karma ~reader:auth.reader ()
+                    on_demand ~name:"Graphql_board.boardPosts.karma" (fun () ->
+                        Board_dispatch.get_all_karma ~reader:auth.reader ())
                   in
-                  let get_karma author_name =
-                    match List.assoc_opt author_name karma_map with
-                    | Some k -> k
-                    | None -> 0
+                  let karma_of author_name =
+                    lazy
+                      (Option.value ~default:0
+                         (List.assoc_opt author_name (Lazy.force karma_map)))
                   in
                   let reaction_targets =
                     List.map
@@ -1516,18 +1519,19 @@ let make_bundle ~authorize =
                         (Board.Reaction_post, Board.Post_id.to_string p.id))
                       paged
                   in
-                  let reactions_for = reactions_lookup ~auth reaction_targets in
+                  let marks = page_marks ~auth reaction_targets in
                   let post_rows =
                     List.map
                       (fun (p : Board.post) ->
                         post_row ~auth
                           ~author_karma:
-                            (get_karma (Board.Agent_id.to_string p.author))
-                          ~reactions_for
+                            (karma_of (Board.Agent_id.to_string p.author))
+                          ~marks
                           ~chain:
-                            (Lazy.from_val
-                               (Hashtbl.find_opt chains
-                                  (Board.Post_id.to_string p.id)))
+                            (lazy
+                              (Hashtbl.find_opt
+                                 (snd (Lazy.force chains))
+                                 (Board.Post_id.to_string p.id)))
                           p)
                       paged
                   in
@@ -1542,7 +1546,7 @@ let make_bundle ~authorize =
                     pp_signal_only = signal_only;
                     pp_filtered_out_count = filtered_out_count;
                     pp_signal_scan_truncated = signal_scan_truncated;
-                    pp_succession_chain_scope = chain_scope;
+                    pp_succession_chain_scope = lazy (fst (Lazy.force chains));
                   }
                 in
                 match
@@ -1562,7 +1566,7 @@ let make_bundle ~authorize =
                         pp_signal_only = signal_only;
                         pp_filtered_out_count = 0;
                         pp_signal_scan_truncated = false;
-                        pp_succession_chain_scope = Chain_scope_full;
+                        pp_succession_chain_scope = Lazy.from_val Chain_scope_full;
                       }
                 | Ok Filter_none -> Ok (build_page ~effective_hearth:None)
                 | Ok (Filter_hearth h) ->

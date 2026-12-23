@@ -99,15 +99,6 @@ let req_list key json =
   | None ->
       Error (Printf.sprintf "expected list field %S" key)
 
-let map_result f xs =
-  let rec go acc = function
-    | [] -> Ok (List.rev acc)
-    | x :: rest ->
-        let* y = f x in
-        go (y :: acc) rest
-  in
-  go [] xs
-
 (* ------------------------------------------------------------------------- *)
 (* Shared Keeper authorization helpers (fail closed on missing judge/state)  *)
 (* ------------------------------------------------------------------------- *)
@@ -545,7 +536,7 @@ let decode_sandbox_logs_snapshot json =
   let* sl_kata_alignment = decode_sandbox_kata_alignment raw_alignment in
   let* sl_tail = req_int "tail" json in
   let* raw_instances = req_list "instances" json in
-  let* sl_instances = map_result decode_sandbox_log_instance raw_instances in
+  let* sl_instances = Masc_result_list.map decode_sandbox_log_instance raw_instances in
   Ok
     { sl_keeper
     ; sl_backend
@@ -1701,7 +1692,7 @@ let decode_age_bins json =
   | None | Some `Null -> Ok None
   | Some (`List xs) ->
       let* bins =
-        map_result
+        Masc_result_list.map
           (function
             | `Int n -> Ok n
             | `Null | `Bool _ | `Intlit _ | `Float _ | `String _ | `List _
@@ -1744,7 +1735,7 @@ let decode_memory_health_row json =
   let* mhr_snapshot_present = req_bool "snapshot_present" json in
   let* mhr_age_bins = decode_age_bins json in
   let* raw_fbh = req_list "facts_by_hour" json in
-  let* mhr_facts_by_hour = map_result decode_facts_at_hour raw_fbh in
+  let* mhr_facts_by_hour = Masc_result_list.map decode_facts_at_hour raw_fbh in
   let* mhr_changes_since_start =
     match assoc_member "changes_since_start" json with
     | Some v -> decode_changes_since_start v
@@ -1761,7 +1752,7 @@ let decode_memory_health_row json =
   let* mhr_vision_ingest_errors = req_int "vision_ingest_errors" json in
   let* raw_reasons = req_list "vision_ingest_error_reasons" json in
   let* mhr_vision_ingest_error_reasons =
-    map_result decode_vision_error_reason raw_reasons
+    Masc_result_list.map decode_vision_error_reason raw_reasons
   in
   let* mhr_read_error = opt_string "read_error" json in
   let* mhr_source_revision = req_int "source_revision" json in
@@ -1771,7 +1762,7 @@ let decode_memory_health_row json =
   let* mhr_source_snapshot_present = req_bool "source_snapshot_present" json in
   let* mhr_source_read_error = opt_string "source_read_error" json in
   let* raw_alerts = req_list "alerts" json in
-  let* mhr_alerts = map_result decode_health_alert raw_alerts in
+  let* mhr_alerts = Masc_result_list.map decode_health_alert raw_alerts in
   Ok
     { mhr_keeper_id
     ; mhr_revision
@@ -1806,7 +1797,7 @@ let decode_server_fleet_json json =
   let* schema = req_string "schema" json in
   let* generated_at = req_float "generated_at" json in
   let* raw_keepers = req_list "keepers" json in
-  let* keepers = map_result decode_memory_health_row raw_keepers in
+  let* keepers = Masc_result_list.map decode_memory_health_row raw_keepers in
   Ok (schema, generated_at, keepers)
 
 let decode_server_row_json json =

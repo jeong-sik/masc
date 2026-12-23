@@ -1,5 +1,5 @@
-(** Tells patchbay readers when a group member's lamp changes (RFC
-    a-notice-names-the-read-that-changed §3.8, server 1).
+(** Tells patchbay readers when a group member's lamp or a cable's light
+    changes (RFC a-notice-names-the-read-that-changed §3.8, server 1).
 
     A lamp is what {!Patchbay_runtime.keeper_status} answers for a member:
     idle, busy or stopped. It moves with the Keeper's registry entry (phase,
@@ -7,6 +7,13 @@
     announces none of these. One worker per workspace reads every group's
     lamps after an input that can move one, and announces the [patchbay]
     dataset when they differ from the lamps it last announced.
+
+    A cable is lit while a turn that took a row the cable added runs
+    ({!Patchbay_runtime.cable_turns}). The Keeper at the end of a cable need
+    not be in a group, and then no lamp says that its turn began. The turns
+    of every Keeper are compared along with the lamps. A turn a schedule woke
+    counts whether or not a cable wakes on that schedule's tick, so such a
+    turn can announce a read that draws the same rack.
 
     The heartbeat's wake flags ([fiber_wakeup], [cycle_before_turn]) also move
     a lamp, and no input reports them. The worker hears their writes in the
@@ -32,14 +39,20 @@ val follow_wake_flags :
     workspace [base_path], until [sw] is released. The function runs on the
     writer's fiber and must not block or yield. *)
 
-val equal_lamps :
-  Patchbay_engine.group_roster list -> Patchbay_engine.group_roster list -> bool
+type lamps = {
+  rosters : Patchbay_engine.group_roster list;
+      (** Each group's members with their lamps. *)
+  cable_turns : (string * Patchbay_runtime.cable_turn) list;
+      (** The running turns that took a row a cable can have added. *)
+}
+
+val equal_lamps : lamps -> lamps -> bool
 
 val watch :
   sw:Eio.Switch.t ->
   clock:float Eio.Time.clock_ty Eio.Resource.t ->
   changes:unit Eio.Stream.t ->
-  read:(unit -> Patchbay_engine.group_roster list) ->
+  read:(unit -> lamps) ->
   announce:(unit -> (unit, exn) result) ->
   unit
 (** Read the lamps once, then again after a signal on [changes], and call

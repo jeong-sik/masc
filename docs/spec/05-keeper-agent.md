@@ -305,9 +305,6 @@ agent core Agent.run의 hook lifecycle에 keeper 동작을 주입:
 
 - **Deferred tool loading (`keeper_tool_search`)**: 지연 로드 대상 도구를 검색해
   현재 턴/세션의 모델 가시 도구 표면에 추가.
-- **Keeper-owned isolated job tools (`keeper_job_start`, `keeper_job_status`,
-  `keeper_job_result`, `keeper_job_cancel`)**: Keeper 소유의
-  장기 실행 격리 Docker 잡 제어.
 - **Group check tools (`keeper_check_start`, `keeper_check_status`,
   `keeper_check_cancel`)**: 그룹 구성원이 그룹이 정한 검사를 그 검사의 검사 상자에서
   돌리고, 시작한 Keeper 가 실행을 읽거나 끊는다. 같은 Task·정의·경로의 실행은 한 번에
@@ -374,8 +371,18 @@ slot을 점유하지 않는다.
 조절한다. 이 값은
 owner별 fan-out 한도이고, runtime/provider의 전역 concurrency 제한은 그대로 최종
 backpressure다. 이미 provider 응답이 끝났지만 durable completion이 확정되지 않은
-exact-output 행은 예외다. 이 persistence finalization barrier는 먼저 fsync-confirm한
-뒤 같은 owner의 뒤 작업을 시작한다.
+exact-output 행은 예외다. 이 persistence finalization barrier 뒤의 작업은 서버를 켤
+때 시작하지 않는다. barrier 앞에 시작할 승인이 없으면 barrier의 판정만 fsync-confirm해
+적용한다. 뒤 작업은 그 owner의 다음 drain이 시작한다. 새 승인 요청과 다른 판정의 정상
+완료가 drain을 부른다.
+
+판정 worker는 서버 switch에서 띄운 fiber다. worker의 실패는 그 승인에서 끝나고 서버
+switch로 올라가지 않는다. 취소나 메모리 부족처럼 예약된 예외만 올라간다. fsync가
+확정되지 않은 판정의 승인은 `persistence_uncertain`으로 남아 사람이 정할 수 있고,
+그 worker는 drain을 부르지 않는다.
+
+승인 저장소가 쓰기를 거절하면 저장소가 닫힌다. 서버를 다시 켤 때까지 모든 Keeper의
+새 승인 요청과 사람의 결정이 거절된다.
 
 ## 9. Configuration
 

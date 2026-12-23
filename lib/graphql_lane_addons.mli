@@ -25,9 +25,9 @@ val install_image_inspector :
 
 type request
 val create_request : Workspace.config -> request
-(** Create once per GraphQL request. Memoizes an unfiltered
-    [Query.laneAddons] snapshot within the request and performs no I/O until a
-    field executes. *)
+(** Create once per GraphQL request. Memoizes the last [Query.laneAddons]
+    snapshot that names no instance, whole or live only, within the request and
+    performs no I/O until a field executes. *)
 
 type authorized =
   { request : request

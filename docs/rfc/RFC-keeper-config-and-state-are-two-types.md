@@ -117,7 +117,7 @@ decoder 주석은 아직 "eleven" 이라고 적는다(`keeper_meta_json_parse.ml
 | `board_interests` | 없음 | `[]` (:285) | TOML `board_interests` | `keeper_board_audience.ml`, `keeper_status_bridge.ml` 등 5 |
 | `always_allow` | 없음 | `None` (:286) | TOML `always_allow` | `keeper_tool_execute_runtime.ml`, `keeper_identity_gate.ml` 등 8 |
 | `voice_always_allow` | 없음 | `None` (:287) | TOML `voice_always_allow` | `keeper_tool_voice_runtime.ml` 등 3 |
-| `masc_tools_enabled` | 없음 | `None` (:288) | TOML `tools.masc_enabled` | `keeper_runtime.ml`, `effective_masc_tools_enabled` |
+| `masc_tools_enabled` | 없음 | `None` (:288) | TOML `tools.masc_enabled` | `keeper_runtime.ml`, `masc_tools` |
 | `activation_mode` | 없음 | `Keeper_activation_mode.default` (:293) | TOML `activation_mode` | `operator_control_snapshot.ml`, `keeper_activation_readiness.ml`, `keeper_meta_store.ml:564-575` 등 13 |
 | `max_context_override` | 없음 | `None` (:295) | TOML `max_context_override` | `keeper_unified_turn_pre_dispatch.ml`, `keeper_status_detail.ml` 등 5 |
 | `telemetry_feedback_enabled` | 없음 | `None` (:296) | TOML 같은 이름 | `keeper_turn.ml`, `keeper_runtime.ml` |
@@ -208,7 +208,7 @@ type t = private
 - `option` 칸은 자리 채움이 아니다. TOML 이 그 key 를 적지 않았다는 뜻이다. `None` 의 뜻은 지금과 같다.
 - TOML 이 `activation_mode` 를 적지 않으면 `Keeper_activation_mode.default` 다. 이 기본값은 `of_profile` 한 곳에만 적는다.
 - 지금은 decoder 의 자리 채움 값과 `effective_autoboot_enabled`(`keeper_meta_store.ml:564-575`)가 이 기본값을 따로 쓴다.
-- `effective_masc_tools_enabled` 는 이 타입 위로 옮긴다. 다계정이면 `false` 인 규칙은 그대로다.
+- `masc_tools` 는 이 타입 위로 옮긴다. 주인이 사람이면 설정과 상관없이 보드 읽기 셋인 규칙은 그대로다.
 
 ### D2. `keeper_meta` 는 Owner 가 쓰는 실행 상태만 든다
 

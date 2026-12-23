@@ -6,18 +6,18 @@ module Lane = Runtime_exact_lane_backpressure
 
 let require_ok label = function Ok x -> x | Error _ -> fail label
 
-let primary = "openrouter.primary"
-let secondary = "openrouter.secondary"
+let primary = "openrouter.z-ai-glm-5.3-flash"
+let secondary = "openrouter.deepseek-deepseek-v4-flash"
 
 (* Two HTTP slots on one lane, each its own runtime and therefore its own
-   backpressure cell. HITL is declared too because bootstrap refuses a
-   runtime.toml without both mandatory lanes. No request leaves the process. *)
+   backpressure cell. No request leaves the process. *)
 let runtime_toml = {|[runtime]
-default = "openrouter.primary"
+default = "main"
 [runtime.exact_output_lanes.board_attention_exact]
-slots = ["openrouter.primary", "openrouter.secondary"]
-[runtime.exact_output_lanes.hitl_auto_judge]
-slots = ["openrouter.primary", "openrouter.secondary"]
+steps = [
+  { service = "openrouter", model = "z-ai/glm-5.3-flash" },
+  { service = "openrouter", model = "deepseek/deepseek-v4-flash" },
+]
 [providers.openrouter]
 protocol = "openai-compatible-http"
 endpoint = "https://openrouter.ai/api/v1"
@@ -26,14 +26,8 @@ exact-body-timeout-s = 180.0
 [providers.openrouter.credentials]
 type = "env"
 key = "OPENROUTER_API_KEY"
-[models.primary]
-api-name = "z-ai/glm-5.3-flash"
-tools-support = true
-[models.secondary]
-api-name = "deepseek/deepseek-v4-flash"
-tools-support = true
-[openrouter.primary]
-[openrouter.secondary]
+[runtime.orders.main]
+steps = [{ service = "openrouter", model = "z-ai/glm-5.3-flash" }]
 |}
 
 let candidate runtime_id =
@@ -43,7 +37,6 @@ let candidate runtime_id =
 
 let with_lane_config ?(runtime_text = runtime_toml) f =
   Adopted_workspace.with_adopted None @@ fun () ->
-  Masc_test_deps.with_process_env "AGENT_CORE_MODEL_CATALOG" None @@ fun () ->
   Masc_test_deps.with_process_env "OPENROUTER_API_KEY" (Some "synthetic-no-network") @@ fun () ->
   let root = Filename.temp_dir "exact-lane-backpressure-" "" in
   let previous_runtime = Runtime.For_testing.snapshot () in
@@ -59,7 +52,7 @@ let with_lane_config ?(runtime_text = runtime_toml) f =
   let path = Filename.concat root "runtime.toml" in
   Fs_compat.save_file path runtime_text;
   Runtime.init_default ~config_path:path |> require_ok "runtime initialization";
-  Server_runtime_bootstrap.For_testing.configure_exact_output_registry ~config_root:root ();
+  Server_runtime_bootstrap.publish_exact_output_registry ();
   let registry = Registry.current () |> require_ok "published registry" in
   let resolved =
     Registry.resolve_lane registry ~lane_id:"board_attention_exact"
@@ -252,11 +245,7 @@ let test_unchanged_save_shares_pressure_cell () =
     | Some (_ : Runtime_instance.t) | None -> fail "the primary runtime is not an HTTP one"
   in
   check (option int) "the slot's window is the one its requests are admitted against" admitted
-    observation.window;
-  check int "full replacement catalog cannot inherit runtime cells" 0
-    (List.length (Runtime.exact_output_runtime_observations
-      ~origin:(Runtime.Replacement_catalog_targets { path = "fixture" })
-      (Runtime.get_runtimes ())))
+    observation.window
 
 (* A job that gets steps in one request has them called by the lane that is
    running, whether a client or an API answers a step. *)

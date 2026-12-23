@@ -1,0 +1,9 @@
+(include_subdirs no)
+
+;; Pure Rocq-extracted rules for browser input: whether everything a command
+;; pressed was let go (proofs/browser_input/BrowserInputLaws.v).
+
+(library
+ (name masc_browser_input_laws)
+ (public_name masc.browser_input_laws)
+ (wrapped false))

@@ -58,10 +58,9 @@ type execution =
     call is itself a multi-call execution unit. [Atomic_tool] runs
     one capability per call. [Composition_tool] runs one fixed, validated
     catalog plan inline. [Async_composition_tool] covers durable async
-    composition submissions and their status/cancel controls, plus owned-job
-    Start/Status/Cancel/Read_result actions. This axis is orthogonal to
-    {!execution}: kind classifies what a call contains, execution classifies
-    how that call runs. *)
+    composition submissions and their status/cancel controls. This
+    axis is orthogonal to {!execution}: kind classifies what a call contains,
+    execution classifies how that call runs. *)
 type tool_kind =
   | Atomic_tool
   | Composition_tool
@@ -137,16 +136,11 @@ type runtime_handler =
   | Tool_masc_schedule_dispatch
   | Tool_keeper_fork_dispatch
   | Tool_keeper_check_dispatch
-  | Tool_keeper_job_dispatch
   | Tool_keeper_code_query_dispatch
   | Tool_receipt_wait
   | Tool_masc_keeper_dispatch
-  | Tool_masc_fusion_dispatch
-  | Tool_masc_fusion_status
-  | Tool_masc_fusion_decision
   | Tool_masc_file_dispatch
   | Tool_masc_wiki_dispatch
-  | Tool_masc_local_runtime_dispatch
   | Tool_analyze_image
   | Tool_read_image
   | Tool_generate_image
@@ -230,6 +224,9 @@ val public_descriptors : t list
     resolve [internal_name] for any descriptor-backed tool, regardless of
     LLM-native vs workspace origin. *)
 val all_descriptors : unit -> t list
+
+val board_name : t -> Tool_name.Board_name.t option
+(** The Board operation this descriptor runs, or [None] for any other tool. *)
 
 (** Resolve the process-owned canonical descriptor for [id]. Callers that
     accept descriptor records from another layer must resolve through this

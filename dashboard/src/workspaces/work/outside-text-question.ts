@@ -1,0 +1,53 @@
+import { asNonEmptyString, isRecord } from './types'
+
+/** A call an `[[outside_text]]` rule of the Patchbay holds. The Gate queues it
+ *  under an operation of its own; the tool it holds is inside the request. */
+export interface OutsideTextQuestion {
+  /** Null when the request could not be read. */
+  readonly tool: string | null
+  readonly effect: string | null
+  /** The held call's own arguments, as the JSON text the request carries. */
+  readonly args: string | null
+  /** Where the text in the conversation came from, in the reader's words. */
+  readonly sources: readonly string[]
+}
+
+const sourceLabels: Readonly<Record<string, string>> = {
+  slack_account: 'Slack',
+  discord_account: 'Discord',
+  masc_person: 'masc 사용자',
+  operator_console: '운영자 화면',
+  bot_app: '봇',
+  web_domain: '웹',
+  addon_output: '애드온',
+  workspace: '작업 공간 파일',
+  unknown: '글쓴이 미확인',
+}
+
+const operations: ReadonlySet<string> = new Set(['outside_text', 'outside_text_auto'])
+
+function parse(inputJson: string | null): unknown {
+  if (inputJson === null) return null
+  try {
+    return JSON.parse(inputJson)
+  } catch {
+    return null
+  }
+}
+
+export function outsideTextQuestion(operation: string, inputJson: string | null): OutsideTextQuestion | null {
+  if (!operations.has(operation)) return null
+  const input = parse(inputJson)
+  if (!isRecord(input)) return { tool: null, effect: null, args: null, sources: [] }
+  return {
+    tool: asNonEmptyString(input.tool),
+    effect: asNonEmptyString(input.effect),
+    args: asNonEmptyString(input.arguments),
+    sources: Array.isArray(input.sources)
+      ? input.sources.flatMap((source: unknown) => {
+        const kind = asNonEmptyString(source)
+        return kind === null ? [] : [sourceLabels[kind] ?? kind]
+      })
+      : [],
+  }
+}

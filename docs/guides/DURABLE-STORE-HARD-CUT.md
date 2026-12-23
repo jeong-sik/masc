@@ -186,8 +186,9 @@ recovery and request observation start from the turn records that remain.
 ### Official-client turn fragments
 
 The files are `.masc/traces/<trace>/history.jsonl` and
-`history.internal.jsonl`. The first refusal names the file and line. The pair
-is the trace's conversation history and the Librarian's named-turn input.
+`history.internal.jsonl`. The first refusal names the file and the byte its
+line starts at. The pair is the trace's conversation history and the
+Librarian's named-turn input.
 
 ### Keeper queue operations
 
@@ -297,8 +298,8 @@ such an input needs separate inspection before restarting its writer.
 
 The ledger records which once-only wakes were delivered. While a refused
 ledger row is on disk, a wake the ledger does not show delivered is not
-queued. Connector attention and owned job completions read the whole
-ledger. Ask answers and composition completions read it from the UTC day
+queued. Connector attention reads the whole ledger. Ask answers and
+composition completions read it from the UTC day
 of the answer or submission on. Choosing fresh state for a Keeper's ledger
 loses that record. The next ask answer pass can queue every answered ask
 the Keeper's ask store holds.
@@ -316,7 +317,9 @@ under `.masc/lane-addons/tool-request-bodies/<scope digest>/`. The check
 decodes each record with its body and the consumer's payload decoder. It does
 not run a provider. Discovery reads a scope as a whole and fails it on one
 record it cannot read, so the `fresh state` line names the scope's owner
-records and request bodies that exist. A scope that no consumer of the build
+records and request bodies that exist. A completion review reads its own
+attempts by name instead, so a record it cannot read stops that review and no
+other. A scope that no consumer of the build
 reads is refused the same way, unless it is a retired scope
 `Server_tool_request_consumer` names; a record of a retired scope passes when
 its body restores.
@@ -390,7 +393,7 @@ Deleting the binding forgets that instance:
 
 ### Run registries
 
-The exact-lane, fusion, verification and Goal verification run registries drop
+The exact-lane, verification and Goal verification run registries drop
 unreadable rows only through compaction, and replay refuses to compact while
 one is on disk. The group check run record (`.masc/keeper-check-runs.jsonl`)
 is never compacted, and while it holds an unreadable row the server removes no

@@ -62,10 +62,11 @@ let test_durable_unlink_and_unselected_work base =
     ~target_id:(Board.Post_id.to_string parent.id) ~user_id:"room-reactor" ~emoji:"👍"));
   let untouched = List.map (fun path -> path, bytes path)
     [Board.comments_path store; Board.vote_log_path store; Board.reactions_path store] in
-  Alcotest.(check bool) "actual append leaves deferred comment work" true store.dirty_comments;
+  store.rewrites_due <- Board.Rewrites.singleton Comments;
   durable (require (delete store board));
   absent store board;
-  Alcotest.(check bool) "unselected comment work remains owned" true store.dirty_comments;
+  Alcotest.(check bool) "a file the deletion does not touch stays due" true
+    (Board.Rewrites.equal store.rewrites_due (Board.Rewrites.singleton Comments));
   List.iter (fun (path, before) -> Alcotest.(check (option string)) "unselected source is not rewritten"
     before (bytes path)) untouched;
   ignore (comment ~content:"accepted reply once more" store parent);

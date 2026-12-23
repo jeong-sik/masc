@@ -204,13 +204,8 @@ let to_json t = `Assoc
    "published", option_json publication_json t.published;
    "building", option_json building_json t.building]
 
-let traverse decode rows =
-  let rec loop acc = function
-    | [] -> Ok (List.rev acc)
-    | row :: rest -> let* value = decode row in loop (value :: acc) rest in
-  loop [] rows
 let array decode = function
-  | `List values -> traverse decode values
+  | `List values -> Masc_result_list.map decode values
   | _ -> Error "briefing state expects an array"
 let option decode = function `Null -> Ok None | json -> Result.map Option.some (decode json)
 let decode_source json =

@@ -64,6 +64,8 @@ export interface PatchbayCablesSvgProps {
   readonly unsavedCableIds: ReadonlySet<string>
   readonly ghostWire: GhostWireState | null
   readonly activity: CableActivity
+  /** What each cable at work says, by cable id. */
+  readonly workByCable: ReadonlyMap<string, string>
   readonly layoutSignature: string
   readonly onSelectCable: (cableId: string) => void
   readonly onHoverCable: (cableId: string | null) => void
@@ -425,9 +427,10 @@ export function PatchbayCablesSvg(props: PatchbayCablesSvgProps) {
         const tagText = delivery?.kind === 'port' ? delivery.label : wake ?? '잘못된 연결'
         const tagW = Math.max(54, tagText.replace(/\s+/g, '').length * 11 + 20)
         const silentReason = flowState === 'silent' ? SILENT_JACK_REASON : null
+        const work = props.workByCable.get(item.cable.id) ?? null
         // The human label already includes the destination operation.
-        const summary = wake === null ? stateLabel : `${wake}, ${stateLabel}`
-        const titleParts = [humanLabel, wake, stateLabel, silentReason, activityText]
+        const summary = [wake, stateLabel, work].filter((s) => s !== null).join(', ')
+        const titleParts = [humanLabel, wake, stateLabel, silentReason, work, activityText]
           .filter((s): s is string => s !== null && s.length > 0)
 
         return html`
@@ -440,9 +443,11 @@ export function PatchbayCablesSvg(props: PatchbayCablesSvgProps) {
             data-flow-state=${flowState}
             data-unsaved=${item.isUnsaved ? 'true' : 'false'}
             data-pulsing=${isPulsing ? 'true' : 'false'}
+            data-at-work=${work === null ? 'false' : 'true'}
             data-activity=${item.pulses?.[0]?.kind}
             data-hop=${item.pulses?.[0]?.hopIndex}
           >
+            ${work !== null && html`<path className="pb-wire-work" d=${item.pathD} />`}
             <path className="pb-cable-shadow" d=${item.pathD} />
             ${(isLive || isWarm || isStandby || highlighted) && html`
               <path className="pb-cable-glow" d=${item.pathD} />
@@ -486,6 +491,9 @@ export function PatchbayCablesSvg(props: PatchbayCablesSvgProps) {
             <circle className="pb-plug-dot" cx=${fmt(item.from.x)} cy=${fmt(item.from.y)} r="3.2" />
             <circle className="pb-plug-ring" cx=${fmt(item.to.x)} cy=${fmt(item.to.y)} r="5.2" />
             <circle className="pb-plug-dot" cx=${fmt(item.to.x)} cy=${fmt(item.to.y)} r="3.2" />
+            ${work !== null && html`
+              <circle className="pb-wire-work-end" cx=${fmt(item.to.x)} cy=${fmt(item.to.y)} r="8.5" />
+            `}
 
             ${(item.isSelected || item.isHovered) && html`
               <g className="pb-cable-label" transform=${`translate(${fmt(item.mid.x)}, ${fmt(item.mid.y)})`}>

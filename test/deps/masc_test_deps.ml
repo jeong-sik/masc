@@ -317,12 +317,11 @@ let init_unified_tool_registry () =
      Masc.Unified_tool_registry.enforce_visible_tag_coverage ())
 
 (** The frozen Tool authority a Keeper turn hands dispatch, built for a test.
-    With no [tool_deny] and the Docker profile, which refuses no Tool, it holds
-    every model-visible descriptor. It has no Skill sources. Built per call, so
-    it reads the descriptors registered by then. *)
+    With no [tool_deny] it holds every model-visible descriptor. It has no
+    Skill sources. Built per call, so it reads the descriptors registered by
+    then. *)
 let keeper_capability_surface
       ?(tool_deny = [])
-      ?(sandbox_profile = Masc.Keeper_types_profile.Docker)
       ()
   =
   let snapshot =
@@ -331,7 +330,6 @@ let keeper_capability_surface
   in
   Masc.Keeper_capability_surface.create
     ~tool_deny
-    ~sandbox_profile
     ~skill_names:None
     ~global_skill_catalog:Masc.Keeper_skill_catalog.empty
     ~skill_inventory:(Masc.Keeper_skill_inventory.of_snapshot snapshot)
@@ -524,7 +522,6 @@ let queued_patchbay_events ~base_path ~keeper_name =
       | Keeper_event_queue.Board_attention _
       | Keeper_event_queue.Bootstrap
       | Keeper_event_queue.Tool_result_ready _
-      | Keeper_event_queue.Fusion_completed _
       | Keeper_event_queue.Schedule_due _
       | Keeper_event_queue.Connector_attention _
       | Keeper_event_queue.Hitl_resolved _
@@ -534,7 +531,7 @@ let queued_patchbay_events ~base_path ~keeper_name =
       | Keeper_event_queue.Workspace_message _
       | Keeper_event_queue.Delegate_completed _
       | Keeper_event_queue.Composition_completed _
-      | Keeper_event_queue.Owned_job_completed _ | Keeper_event_queue.Check_run_finished _ | Keeper_event_queue.Fork_completed _
+      | Keeper_event_queue.Check_run_finished _ | Keeper_event_queue.Fork_completed _
       | Keeper_event_queue.Task_outcome _ -> None)
 
 (** Walk up the directory tree from [Sys.getcwd()] until [dune-project] is

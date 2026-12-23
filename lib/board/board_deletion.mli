@@ -36,11 +36,13 @@ val delete_sub_board :
   (deletion_outcome, board_error) result
 (** Resolve ID/slug from canonical policy, verify the current owner and complete
     model/source correspondence, then record the exact affected Posts IDs while
-    guarding Posts -> Policy -> decision. Persist only Posts and Policy. Fresh
+    guarding Posts -> Policy -> decision. Rewrite only Posts, when a post was
+    unlinked, and Policy. Fresh
     recovery unlinks those IDs still in the original hearth and preserves later
     rows, moved posts and a new board with the same slug but another ID. *)
 val flush_dirty : store -> unit
-(** Resume owned known work; never replay a marker-unknown store. *)
+(** Resume owned known work, then rewrite the files that are due
+    ({!Board_types.Rewrites}); never replay a marker-unknown store. *)
 val recover_on_initialize : store -> (unit, board_error) result
 (** Fresh initialization only: durably fence a strict observed plan, then filter
     its fixed IDs from complete fresh sources through their own CAS writers. *)

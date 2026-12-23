@@ -41,7 +41,6 @@ type read_error =
   | Malformed of Keeper_memory_os_types.wire_error
   | Message_rejected of string
       (** The message decoder refused the line's message fields. *)
-  | Incomplete_line
 
 val read_error_to_string : read_error -> string
 
@@ -54,10 +53,16 @@ type file =
 
 val path : session_dir:string -> file -> string
 
-(** Every newline-terminated line of [file], numbered from 1, decoded. A
-    missing file is [Ok []]. A store that cannot be read is [Error]. *)
+(** Every newline-terminated line of [file] from byte [from] on, decoded, each
+    with the offset it starts at. The lines before [from] are not read: a
+    turn's lines lie after the mark its [Opened] line took
+    ({!Keeper_turn_log.mark}). What follows the last line break is an append
+    that never completed, and no line. From 0, a missing file is [Ok []]. A
+    store that cannot be read, or in which no line starts at [from], is
+    [Error]. *)
 val read
   :  session_dir:string
+  -> from:int
   -> file
   -> ((int * (line, read_error) result) list, string) result
 
@@ -91,11 +96,9 @@ val group_by_turn : (int * (line, read_error) result) list -> by_turn
     Empty when no line names the turn. *)
 val fragments_of_turn : by_turn -> Ids.Turn_ref.t -> fragment list
 
-(** The first refused line that follows the first line naming a turn, if
-    any. A round that meets one stops (RFC §4.4 row 2c) rather than read past
-    a line it cannot name: the line may be a fragment of the very turn it is
-    reading. Lines before the first named one predate turn-named history and
-    belong to no turn, so a refusal among them stops nothing. *)
+(** The first refused line, if any, with the offset it starts at. Who reads a
+    turn's fragments stops at one rather than read past a line it cannot name:
+    the line may be a fragment of that very turn. *)
 val first_refused
   :  (int * (line, read_error) result) list
   -> (int * read_error) option

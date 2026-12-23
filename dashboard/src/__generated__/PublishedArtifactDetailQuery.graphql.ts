@@ -1,11 +1,14 @@
 /**
- * @generated SignedSource<<0fb68f3b06daddf985ef0b0457ee3cda>>
+ * @generated SignedSource<<a9c804247b73f33a8abd81851bace785>>
+ * @relayHash 3b266fc56add3ba8d66948f3b0f1cb99
  * @lightSyntaxTransform
  */
 
 /* tslint:disable */
 /* eslint-disable */
 // @ts-nocheck
+
+// @relayRequestID 7349b6646f9b683b3eaed2fd3fe0d08d7c0a77fdc3cbe94329c4117a6bbf8462
 
 import { ConcreteRequest } from 'relay-runtime';
 export type PublishedArtifactFormat = "HTML" | "MARKDOWN" | "%future added value";
@@ -99,14 +102,50 @@ v3 = {
   "kind": "LocalArgument",
   "name": "revision"
 },
-v4 = {
+v4 = [
+  {
+    "kind": "Variable",
+    "name": "artifactId",
+    "variableName": "artifactId"
+  },
+  {
+    "kind": "Variable",
+    "name": "expectedBasePath",
+    "variableName": "expectedBasePath"
+  },
+  {
+    "kind": "Variable",
+    "name": "expectedMascRoot",
+    "variableName": "expectedMascRoot"
+  },
+  {
+    "kind": "Variable",
+    "name": "revision",
+    "variableName": "revision"
+  }
+],
+v5 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
+  "name": "__typename",
+  "storageKey": null
+},
+v6 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
   "name": "artifactId",
   "storageKey": null
 },
-v5 = [
+v7 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
+  "name": "url",
+  "storageKey": null
+},
+v8 = [
   {
     "alias": null,
     "args": null,
@@ -189,7 +228,70 @@ v5 = [
     "storageKey": null
   }
 ],
-v6 = [
+v9 = {
+  "alias": null,
+  "args": null,
+  "concreteType": "PublishedArtifactRevision",
+  "kind": "LinkedField",
+  "name": "selectedRevision",
+  "plural": false,
+  "selections": (v8/*:: as any*/),
+  "storageKey": null
+},
+v10 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
+  "name": "content",
+  "storageKey": null
+},
+v11 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
+  "name": "mediaRefs",
+  "storageKey": null
+},
+v12 = {
+  "alias": null,
+  "args": null,
+  "concreteType": "PublishedArtifactRevision",
+  "kind": "LinkedField",
+  "name": "revisions",
+  "plural": true,
+  "selections": (v8/*:: as any*/),
+  "storageKey": null
+},
+v13 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
+  "name": "shared",
+  "storageKey": null
+},
+v14 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
+  "name": "shareVersion",
+  "storageKey": null
+},
+v15 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
+  "name": "workspaceMatched",
+  "storageKey": null
+},
+v16 = {
+  "kind": "InlineFragment",
+  "selections": [
+    (v6/*:: as any*/)
+  ],
+  "type": "PublishedArtifactNotFound",
+  "abstractKey": null
+},
+v17 = [
   {
     "alias": null,
     "args": null,
@@ -198,154 +300,24 @@ v6 = [
     "storageKey": null
   }
 ],
-v7 = [
-  {
-    "alias": null,
-    "args": [
-      {
-        "kind": "Variable",
-        "name": "artifactId",
-        "variableName": "artifactId"
-      },
-      {
-        "kind": "Variable",
-        "name": "expectedBasePath",
-        "variableName": "expectedBasePath"
-      },
-      {
-        "kind": "Variable",
-        "name": "expectedMascRoot",
-        "variableName": "expectedMascRoot"
-      },
-      {
-        "kind": "Variable",
-        "name": "revision",
-        "variableName": "revision"
-      }
-    ],
-    "concreteType": null,
-    "kind": "LinkedField",
-    "name": "publishedArtifact",
-    "plural": false,
-    "selections": [
-      {
-        "alias": null,
-        "args": null,
-        "kind": "ScalarField",
-        "name": "__typename",
-        "storageKey": null
-      },
-      {
-        "kind": "InlineFragment",
-        "selections": [
-          {
-            "alias": null,
-            "args": null,
-            "concreteType": "PublishedArtifact",
-            "kind": "LinkedField",
-            "name": "publishedArtifact",
-            "plural": false,
-            "selections": [
-              (v4/*:: as any*/),
-              {
-                "alias": null,
-                "args": null,
-                "kind": "ScalarField",
-                "name": "url",
-                "storageKey": null
-              }
-            ],
-            "storageKey": null
-          },
-          {
-            "alias": null,
-            "args": null,
-            "concreteType": "PublishedArtifactRevision",
-            "kind": "LinkedField",
-            "name": "selectedRevision",
-            "plural": false,
-            "selections": (v5/*:: as any*/),
-            "storageKey": null
-          },
-          {
-            "alias": null,
-            "args": null,
-            "kind": "ScalarField",
-            "name": "content",
-            "storageKey": null
-          },
-          {
-            "alias": null,
-            "args": null,
-            "kind": "ScalarField",
-            "name": "mediaRefs",
-            "storageKey": null
-          },
-          {
-            "alias": null,
-            "args": null,
-            "concreteType": "PublishedArtifactRevision",
-            "kind": "LinkedField",
-            "name": "revisions",
-            "plural": true,
-            "selections": (v5/*:: as any*/),
-            "storageKey": null
-          },
-          {
-            "alias": null,
-            "args": null,
-            "kind": "ScalarField",
-            "name": "shared",
-            "storageKey": null
-          },
-          {
-            "alias": null,
-            "args": null,
-            "kind": "ScalarField",
-            "name": "shareVersion",
-            "storageKey": null
-          },
-          {
-            "alias": null,
-            "args": null,
-            "kind": "ScalarField",
-            "name": "workspaceMatched",
-            "storageKey": null
-          }
-        ],
-        "type": "PublishedArtifactDocument",
-        "abstractKey": null
-      },
-      {
-        "kind": "InlineFragment",
-        "selections": [
-          (v4/*:: as any*/)
-        ],
-        "type": "PublishedArtifactNotFound",
-        "abstractKey": null
-      },
-      {
-        "kind": "InlineFragment",
-        "selections": (v6/*:: as any*/),
-        "type": "PublishedArtifactInvalidRequest",
-        "abstractKey": null
-      },
-      {
-        "kind": "InlineFragment",
-        "selections": (v6/*:: as any*/),
-        "type": "PublishedArtifactWorkspaceMismatch",
-        "abstractKey": null
-      },
-      {
-        "kind": "InlineFragment",
-        "selections": (v6/*:: as any*/),
-        "type": "PublishedArtifactUnavailable",
-        "abstractKey": null
-      }
-    ],
-    "storageKey": null
-  }
-];
+v18 = {
+  "kind": "InlineFragment",
+  "selections": (v17/*:: as any*/),
+  "type": "PublishedArtifactInvalidRequest",
+  "abstractKey": null
+},
+v19 = {
+  "kind": "InlineFragment",
+  "selections": (v17/*:: as any*/),
+  "type": "PublishedArtifactWorkspaceMismatch",
+  "abstractKey": null
+},
+v20 = {
+  "kind": "InlineFragment",
+  "selections": (v17/*:: as any*/),
+  "type": "PublishedArtifactUnavailable",
+  "abstractKey": null
+};
 return {
   "fragment": {
     "argumentDefinitions": [
@@ -357,7 +329,51 @@ return {
     "kind": "Fragment",
     "metadata": null,
     "name": "PublishedArtifactDetailQuery",
-    "selections": (v7/*:: as any*/),
+    "selections": [
+      {
+        "alias": null,
+        "args": (v4/*:: as any*/),
+        "concreteType": null,
+        "kind": "LinkedField",
+        "name": "publishedArtifact",
+        "plural": false,
+        "selections": [
+          (v5/*:: as any*/),
+          {
+            "kind": "InlineFragment",
+            "selections": [
+              {
+                "alias": null,
+                "args": null,
+                "concreteType": "PublishedArtifact",
+                "kind": "LinkedField",
+                "name": "publishedArtifact",
+                "plural": false,
+                "selections": [
+                  (v6/*:: as any*/),
+                  (v7/*:: as any*/)
+                ],
+                "storageKey": null
+              },
+              (v9/*:: as any*/),
+              (v10/*:: as any*/),
+              (v11/*:: as any*/),
+              (v12/*:: as any*/),
+              (v13/*:: as any*/),
+              (v14/*:: as any*/),
+              (v15/*:: as any*/)
+            ],
+            "type": "PublishedArtifactDocument",
+            "abstractKey": null
+          },
+          (v16/*:: as any*/),
+          (v18/*:: as any*/),
+          (v19/*:: as any*/),
+          (v20/*:: as any*/)
+        ],
+        "storageKey": null
+      }
+    ],
     "type": "Query",
     "abstractKey": null
   },
@@ -371,15 +387,66 @@ return {
     ],
     "kind": "Operation",
     "name": "PublishedArtifactDetailQuery",
-    "selections": (v7/*:: as any*/)
+    "selections": [
+      {
+        "alias": null,
+        "args": (v4/*:: as any*/),
+        "concreteType": null,
+        "kind": "LinkedField",
+        "name": "publishedArtifact",
+        "plural": false,
+        "selections": [
+          (v5/*:: as any*/),
+          {
+            "kind": "InlineFragment",
+            "selections": [
+              {
+                "alias": null,
+                "args": null,
+                "concreteType": "PublishedArtifact",
+                "kind": "LinkedField",
+                "name": "publishedArtifact",
+                "plural": false,
+                "selections": [
+                  (v6/*:: as any*/),
+                  (v7/*:: as any*/),
+                  {
+                    "alias": null,
+                    "args": null,
+                    "kind": "ScalarField",
+                    "name": "id",
+                    "storageKey": null
+                  }
+                ],
+                "storageKey": null
+              },
+              (v9/*:: as any*/),
+              (v10/*:: as any*/),
+              (v11/*:: as any*/),
+              (v12/*:: as any*/),
+              (v13/*:: as any*/),
+              (v14/*:: as any*/),
+              (v15/*:: as any*/)
+            ],
+            "type": "PublishedArtifactDocument",
+            "abstractKey": null
+          },
+          (v16/*:: as any*/),
+          (v18/*:: as any*/),
+          (v19/*:: as any*/),
+          (v20/*:: as any*/)
+        ],
+        "storageKey": null
+      }
+    ]
   },
   "params": {
-    "cacheID": "30cdfda89970e047e9ef60951eff385e",
-    "id": null,
+    "cacheID": "3b266fc56add3ba8d66948f3b0f1cb99",
+    "id": "7349b6646f9b683b3eaed2fd3fe0d08d7c0a77fdc3cbe94329c4117a6bbf8462",
     "metadata": {},
     "name": "PublishedArtifactDetailQuery",
     "operationKind": "query",
-    "text": "query PublishedArtifactDetailQuery(\n  $artifactId: String!\n  $revision: Int\n  $expectedBasePath: String\n  $expectedMascRoot: String\n) {\n  publishedArtifact(artifactId: $artifactId, revision: $revision, expectedBasePath: $expectedBasePath, expectedMascRoot: $expectedMascRoot) {\n    __typename\n    ... on PublishedArtifactDocument {\n      publishedArtifact {\n        artifactId\n        url\n      }\n      selectedRevision {\n        revision\n        title\n        summary\n        format\n        author\n        createdAt\n        body {\n          sha256\n          bytes\n        }\n        taskId\n        goalId\n      }\n      content\n      mediaRefs\n      revisions {\n        revision\n        title\n        summary\n        format\n        author\n        createdAt\n        body {\n          sha256\n          bytes\n        }\n        taskId\n        goalId\n      }\n      shared\n      shareVersion\n      workspaceMatched\n    }\n    ... on PublishedArtifactNotFound {\n      artifactId\n    }\n    ... on PublishedArtifactInvalidRequest {\n      message\n    }\n    ... on PublishedArtifactWorkspaceMismatch {\n      message\n    }\n    ... on PublishedArtifactUnavailable {\n      message\n    }\n  }\n}\n"
+    "text": "query PublishedArtifactDetailQuery(\n  $artifactId: String!\n  $revision: Int\n  $expectedBasePath: String\n  $expectedMascRoot: String\n) {\n  publishedArtifact(artifactId: $artifactId, revision: $revision, expectedBasePath: $expectedBasePath, expectedMascRoot: $expectedMascRoot) {\n    __typename\n    ... on PublishedArtifactDocument {\n      publishedArtifact {\n        artifactId\n        url\n        id\n      }\n      selectedRevision {\n        revision\n        title\n        summary\n        format\n        author\n        createdAt\n        body {\n          sha256\n          bytes\n        }\n        taskId\n        goalId\n      }\n      content\n      mediaRefs\n      revisions {\n        revision\n        title\n        summary\n        format\n        author\n        createdAt\n        body {\n          sha256\n          bytes\n        }\n        taskId\n        goalId\n      }\n      shared\n      shareVersion\n      workspaceMatched\n    }\n    ... on PublishedArtifactNotFound {\n      artifactId\n    }\n    ... on PublishedArtifactInvalidRequest {\n      message\n    }\n    ... on PublishedArtifactWorkspaceMismatch {\n      message\n    }\n    ... on PublishedArtifactUnavailable {\n      message\n    }\n  }\n}\n"
   }
 };
 })();

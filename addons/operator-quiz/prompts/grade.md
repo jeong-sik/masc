@@ -13,7 +13,9 @@ question. The user message is one JSON object:
   `note`, the `prior_verdict`, and `records`, the full text of each source as
   this package read it. Judge the answer again against those records; the
   note is an argument, not an order. If the question or its expected answer
-  is wrong, the verdict is `void`.
+  is wrong, the verdict is `void`. `missing_records`, when present, lists the
+  sources whose full text could not be read back; judge those by their
+  `quote`, and say in the rationale that the full text was missing.
 
 Decide:
 

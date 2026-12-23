@@ -95,8 +95,8 @@ An empty `suite` runs the full root `@runtest`; named suites run on the targeted
 path. Both paths install the native media tools, the presentation verification
 inputs and pnpm. Only targeted runs install the Codex CLI: in run 50627606397 a
 failing Codex suite left `/tmp/.git`, and unrelated suites that share `/tmp`
-then failed. Without the pinned codex-cli on PATH the two Codex suites skip
-their cases.
+then failed. Without the pinned codex-cli on PATH `test_codex_read_boundary`
+skips its cases.
 The full path always builds the Keeper sandbox image. A targeted run builds it
 only when a selected suite's source names `live_sandbox_image_tag` or
 `MASC_TEST_ALLOW_REAL_DOCKER` (`scripts/ci/targeted_suites.py needs-sandbox`).

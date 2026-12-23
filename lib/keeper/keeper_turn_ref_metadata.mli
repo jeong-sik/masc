@@ -6,13 +6,10 @@
     official-client turn bridged into the checkpoint afterwards carries
     {!bridged_key} on each of its messages ({!Keeper_turn_bridge}).
 
-    A {!bridged_key} value is the bridge's turn reference ([<trace>#<turn>],
-    {!Ids.Turn_ref.to_string}), not a Keeper turn id; read as one, it names
-    the turn for equality only.
-
-    Readers compare the value for equality only. ACP stores the Keeper turn
-    reference in its replay row. ACP session settlement retains the vendor's
-    turn identity separately. *)
+    Both values are the turn's reference ([<trace>#<turn>],
+    {!Ids.Turn_ref.to_string}). ACP stores the Keeper turn reference in its
+    replay row. ACP session settlement retains the vendor's turn identity
+    separately. *)
 
 val canonical_key : string
 val bridged_key : string

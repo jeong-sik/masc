@@ -107,12 +107,10 @@ let read ?(audit_limit = 10) () : Channel_gate_connector.snapshot * Channel_gate
   ; imessage_config = None
   ; runtime = Channel_gate_connector.Polling config_state
   ; details =
-      [ "capabilities", Channel_gate_connector_capability.all_json
-      ; "status_source", `String "in_process_gateway"
+      [ "status_source", `String "in_process_gateway"
       ; "bot_user_id", bot_user_id
       ; "next_offset", next_offset
       ]
-  ; descriptor_details = []
   }
   , { binding_read
     ; target_rows = Channel_gate_connector.Channel_rows
@@ -127,24 +125,22 @@ let status_json () =
   let snapshot, rows = read () in
   Channel_gate_connector.snapshot_status_json ~channel ~rows snapshot
 
-let connector_json () =
-  let snapshot, rows = read () in
-  Channel_gate_connector.snapshot_connector_json ~connector_id ~display_name ~channel ~rows
-    snapshot
-
 let resolve_keeper_for_channel_result ~channel_id =
   Result.map (fun bindings -> Option.map (fun (binding:Store.binding) -> binding.keeper_name)
     (Store.find_binding_by_channel_id bindings ~channel_id)) (Store.read_bindings_result store)
 let bound_channels ~keeper_name = Store.bound_channels_result store ~keeper_name
 
 type mutation = Bind of string | Unbind of string option
-let mutate mutation ~channel_id ~actor_name =
+let mutate_row ?still mutation ~channel_id ~actor_name =
   let channel_id=String.trim channel_id in
   match Int64.of_string_opt channel_id with
-  | None -> Error "Telegram binding requires a numeric chat ID"
-  | Some id when id=0L || Int64.to_string id<>channel_id -> Error "Telegram binding requires the canonical numeric chat ID"
+  | None -> Error (Store.Mutation_rejected "Telegram binding requires a numeric chat ID")
+  | Some id when id=0L || Int64.to_string id<>channel_id ->
+    Error (Store.Mutation_rejected "Telegram binding requires the canonical numeric chat ID")
   | Some _ ->
-    Store.mutate_bindings store ~decide:(fun bindings ->
+    let still=Option.map (fun still bindings ->
+      still (Store.find_binding_by_channel_id bindings ~channel_id)) still in
+    Store.mutate_bindings ?still store ~decide:(fun bindings ->
       let previous=Store.find_binding_by_channel_id bindings ~channel_id in
       let previous_keeper=Option.fold ~none:"" ~some:(fun (b:Store.binding) -> b.keeper_name) previous in
       let rest=List.filter(fun (b:Store.binding)->b.channel_id<>channel_id) bindings in
@@ -156,7 +152,11 @@ let mutate mutation ~channel_id ~actor_name =
       let event=Store.{timestamp=Gate_time_util.iso8601_of_unix(Unix.gettimeofday());action;
         channel_id;keeper_name;actor_id=actor_name;actor_name;previous_keeper} in
       Ok(List.sort(fun (a:Store.binding) b->String.compare a.channel_id b.channel_id) updated,event,()))
-    |> Result.map_error Store.mutation_error_to_string |> Result.map(fun ()->status_json ())
+let mutate mutation ~channel_id ~actor_name =
+  mutate_row mutation ~channel_id ~actor_name
+  |> Result.map_error Store.mutation_error_to_string |> Result.map(fun ()->status_json ())
+let bind_if ~still ~channel_id ~keeper_name ~actor_name =
+  mutate_row ~still (Bind(String.trim keeper_name)) ~channel_id ~actor_name
 let bind ~channel_id ~keeper_name ~actor_name = mutate (Bind(String.trim keeper_name)) ~channel_id ~actor_name
 let unbind ~channel_id ~actor_name = mutate (Unbind None) ~channel_id ~actor_name
 let unbind_if_keeper ~channel_id ~expected_keeper_name ~actor_name = mutate (Unbind(Some expected_keeper_name)) ~channel_id ~actor_name

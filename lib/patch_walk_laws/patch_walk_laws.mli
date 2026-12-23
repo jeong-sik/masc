@@ -13,8 +13,6 @@ val forallb : ('a1 -> bool) -> 'a1 list -> bool
 
 val filter : ('a1 -> bool) -> 'a1 list -> 'a1 list
 
-val two_or_more : ('a1 -> bool) -> bool -> 'a1 list -> bool
-
 val repeated : ('a1 -> 'a1 -> bool) -> 'a1 list -> 'a1 list -> 'a1 list
 
 type walk_tool =
@@ -42,9 +40,10 @@ type memory_mode =
 | Memory_none
 | Memory_digest
 
-type 'w walk_decl = { wd_id : 'w; wd_host_is_operator : bool;
-                      wd_tools : walk_tool list; wd_memory : memory_mode;
-                      wd_review : 'w option }
+type ('w, 'a) walk_decl = { wd_id : 'w; wd_keeper : 'a;
+                            wd_host_is_operator : bool;
+                            wd_tools : walk_tool list;
+                            wd_memory : memory_mode; wd_review : 'w option }
 
 type walk_out =
 | Walk_answered
@@ -59,12 +58,14 @@ module Fanout :
 
 type ('w, 'a) cable_source =
 | From_walk of 'w * walk_out
-| From_guest_message of 'a
+| From_connector_message of 'a
+| From_connector_answer of 'a * 'w option
 | From_other
 
 type ('w, 'a) cable_target =
 | To_walk_run of 'w
-| To_guest_reply of 'a
+| To_connector_turn of 'a
+| To_connector_reply of 'a
 | To_host_inbox
 | To_other
 
@@ -81,14 +82,14 @@ type ('w, 'a) refusal =
 | Reviewer_sends_outside of 'w
 | Reviewer_wired of 'w
 | Unknown_walk of 'w
-| Guest_message_not_to_walk of 'a
-| Guest_message_twice of 'a
-| Guest_walk_unreviewed of 'w
-| Guest_walk_other_input of 'w
-| Guest_answer_twice of 'w
-| Guest_walk_unanswered of 'w
-| Guest_answer_elsewhere of 'w
-| Reply_not_from_guest_walk of 'a
+| Connector_message_elsewhere of 'a
+| Connector_turn_other_input of 'a
+| Connector_answer_elsewhere of 'a
+| Connector_reply_other_input of 'a
+| Connector_reviewer_elsewhere of 'a
+| Connector_message_twice of 'a
+| Connector_answer_twice of 'a
+| Connector_path_unpaired of 'a
 
 type wiring_rule =
 | Rule_unique_walks
@@ -97,25 +98,32 @@ type wiring_rule =
 | Rule_digest_answer
 | Rule_review_target
 | Rule_reviewer
-| Rule_guest_reviewed
-| Rule_guest_one_input
-| Rule_guest_one_answer
 | Rule_endpoint
-| Rule_guest_target
-| Rule_answer
-| Rule_reply
-| Rule_unique_guest_keepers
+| Rule_connector_message_target
+| Rule_connector_turn_input
+| Rule_connector_answer_target
+| Rule_connector_reply_input
+| Rule_connector_reviewer
+| Rule_one_connector_message
+| Rule_one_connector_answer
+| Rule_connector_pair
 
 val all_rules : wiring_rule -> bool
 
-val declares : ('a1 -> 'a1 -> bool) -> 'a1 walk_decl list -> 'a1 -> bool
+val declares :
+  ('a1 -> 'a1 -> bool) -> ('a1, 'a2) walk_decl list -> 'a1 -> bool
 
 val find_walk :
-  ('a1 -> 'a1 -> bool) -> 'a1 walk_decl list -> 'a1 -> 'a1 walk_decl option
+  ('a1 -> 'a1 -> bool) -> ('a1, 'a2) walk_decl list -> 'a1 -> ('a1, 'a2)
+  walk_decl option
 
-val reviews : ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 walk_decl -> bool
+val reviews : ('a1 -> 'a1 -> bool) -> 'a1 -> ('a1, 'a2) walk_decl -> bool
 
-val is_digest : 'a1 walk_decl -> bool
+val cable_review : ('a1, 'a2) cable -> 'a1 option
+
+val cable_reviews : ('a1 -> 'a1 -> bool) -> 'a1 -> ('a1, 'a2) cable -> bool
+
+val is_digest : ('a1, 'a2) walk_decl -> bool
 
 val plugs_run : ('a1 -> 'a1 -> bool) -> 'a1 -> ('a1, 'a2) cable -> bool
 
@@ -125,81 +133,82 @@ val answers_from : ('a1 -> 'a1 -> bool) -> 'a1 -> ('a1, 'a2) cable -> bool
 
 val answer_stays : ('a1, 'a2) cable -> bool
 
-val guest_input :
-  ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> bool) -> 'a2 -> 'a1 -> ('a1, 'a2)
-  cable -> bool
+val message_keeper : ('a1, 'a2) cable -> 'a2 option
 
-val is_guest_walk :
-  ('a1 -> 'a1 -> bool) -> ('a1, 'a2) cable list -> 'a1 -> bool
+val answer_keeper : ('a1, 'a2) cable -> 'a2 option
 
-val host_rule : 'a1 walk_decl -> ('a1, 'a2) refusal list
+val keepers :
+  (('a1, 'a2) cable -> 'a2 option) -> ('a1, 'a2) cable list -> 'a2 list
 
-val digest_tools_rule : 'a1 walk_decl -> ('a1, 'a2) refusal list
+val holds : ('a1 -> 'a1 -> bool) -> 'a1 list -> 'a1 -> bool
+
+val host_rule : ('a1, 'a2) walk_decl -> ('a1, 'a2) refusal list
+
+val digest_tools_rule : ('a1, 'a2) walk_decl -> ('a1, 'a2) refusal list
 
 val digest_answer_rule :
-  ('a1 -> 'a1 -> bool) -> ('a1, 'a2) cable list -> 'a1 walk_decl -> ('a1,
-  'a2) refusal list
+  ('a1 -> 'a1 -> bool) -> ('a1, 'a2) cable list -> ('a1, 'a2) walk_decl ->
+  ('a1, 'a2) refusal list
 
 val review_target_rule :
-  ('a1 -> 'a1 -> bool) -> 'a1 walk_decl list -> 'a1 walk_decl -> ('a1, 'a2)
-  refusal list
+  ('a1 -> 'a1 -> bool) -> ('a1, 'a2) walk_decl list -> ('a1, 'a2) walk_decl
+  -> ('a1, 'a2) refusal list
 
 val reviewer_rule :
-  ('a1 -> 'a1 -> bool) -> 'a1 walk_decl list -> ('a1, 'a2) cable list -> 'a1
-  walk_decl -> ('a1, 'a2) refusal list
-
-val guest_reviewed_rule :
-  ('a1 -> 'a1 -> bool) -> ('a1, 'a2) cable list -> 'a1 walk_decl -> ('a1,
-  'a2) refusal list
-
-val guest_one_input_rule :
-  ('a1 -> 'a1 -> bool) -> ('a1, 'a2) cable list -> 'a1 walk_decl -> ('a1,
-  'a2) refusal list
-
-val guest_one_answer_rule :
-  ('a1 -> 'a1 -> bool) -> ('a1, 'a2) cable list -> 'a1 walk_decl -> ('a1,
-  'a2) refusal list
+  ('a1 -> 'a1 -> bool) -> ('a1, 'a2) walk_decl list -> ('a1, 'a2) cable list
+  -> ('a1, 'a2) walk_decl -> ('a1, 'a2) refusal list
 
 val endpoint_rule :
-  ('a1 -> 'a1 -> bool) -> 'a1 walk_decl list -> ('a1, 'a2) cable -> ('a1,
-  'a2) refusal list
+  ('a1 -> 'a1 -> bool) -> ('a1, 'a2) walk_decl list -> ('a1, 'a2) cable ->
+  ('a1, 'a2) refusal list
 
-val guest_target_rule : ('a1, 'a2) cable -> ('a1, 'a2) refusal list
+val connector_message_target_rule :
+  ('a2 -> 'a2 -> bool) -> ('a1, 'a2) cable -> ('a1, 'a2) refusal list
 
-val answer_rule :
-  ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> bool) -> ('a1, 'a2) cable list ->
-  ('a1, 'a2) cable -> ('a1, 'a2) refusal list
+val connector_turn_input_rule :
+  ('a2 -> 'a2 -> bool) -> ('a1, 'a2) cable -> ('a1, 'a2) refusal list
 
-val reply_rule :
-  ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> bool) -> ('a1, 'a2) cable list ->
-  ('a1, 'a2) cable -> ('a1, 'a2) refusal list
+val connector_answer_target_rule :
+  ('a2 -> 'a2 -> bool) -> ('a1, 'a2) cable -> ('a1, 'a2) refusal list
 
-val guest_keepers : ('a1, 'a2) cable list -> 'a2 list
+val connector_reply_input_rule :
+  ('a2 -> 'a2 -> bool) -> ('a1, 'a2) cable -> ('a1, 'a2) refusal list
+
+val connector_reviewer_rule :
+  ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> bool) -> ('a1, 'a2) walk_decl list
+  -> ('a1, 'a2) cable -> ('a1, 'a2) refusal list
+
+val connector_pair_rule :
+  ('a2 -> 'a2 -> bool) -> ('a1, 'a2) cable list -> ('a1, 'a2) refusal list
 
 val gate :
   (wiring_rule -> bool) -> wiring_rule -> ('a1, 'a2) refusal list -> ('a1,
   'a2) refusal list
 
 val walk_refusals_with :
-  ('a1 -> 'a1 -> bool) -> (wiring_rule -> bool) -> 'a1 walk_decl list ->
-  ('a1, 'a2) cable list -> 'a1 walk_decl -> ('a1, 'a2) refusal list
+  ('a1 -> 'a1 -> bool) -> (wiring_rule -> bool) -> ('a1, 'a2) walk_decl list
+  -> ('a1, 'a2) cable list -> ('a1, 'a2) walk_decl -> ('a1, 'a2) refusal list
 
 val cable_refusals_with :
   ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> bool) -> (wiring_rule -> bool) ->
-  'a1 walk_decl list -> ('a1, 'a2) cable list -> ('a1, 'a2) cable -> ('a1,
-  'a2) refusal list
+  ('a1, 'a2) walk_decl list -> ('a1, 'a2) cable -> ('a1, 'a2) refusal list
 
 val check_with :
   ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> bool) -> (wiring_rule -> bool) ->
-  'a1 walk_decl list -> ('a1, 'a2) cable list -> ('a1, 'a2) refusal list
+  ('a1, 'a2) walk_decl list -> ('a1, 'a2) cable list -> ('a1, 'a2) refusal
+  list
 
 val check :
-  ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> bool) -> 'a1 walk_decl list -> ('a1,
-  'a2) cable list -> ('a1, 'a2) refusal list
+  ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> bool) -> ('a1, 'a2) walk_decl list
+  -> ('a1, 'a2) cable list -> ('a1, 'a2) refusal list
+
+val review_tools :
+  ('a1 -> 'a1 -> bool) -> ('a1, 'a2) walk_decl list -> 'a1 -> offered_tool
+  list option
 
 val stage_tools :
-  ('a1 -> 'a1 -> bool) -> 'a1 walk_decl list -> 'a1 walk_decl -> stage ->
-  offered_tool list option
+  ('a1 -> 'a1 -> bool) -> ('a1, 'a2) walk_decl list -> ('a1, 'a2) walk_decl
+  -> stage -> offered_tool list option
 
 type block_reason =
 | Private_record
@@ -240,7 +249,7 @@ type 'd walk_step =
 | Decided of 'd outcome
 | Needs_review of 'd
 
-val after_walk : 'a1 walk_decl -> 'a2 walk_end -> 'a2 walk_step
+val after_walk : ('a1, 'a2) walk_decl -> 'a3 walk_end -> 'a3 walk_step
 
 val verdict_outcome : 'a1 -> verdict list -> 'a1 outcome
 
@@ -250,7 +259,8 @@ val outcome_port : 'a1 outcome -> walk_out
 
 val outcome_draft : 'a1 outcome -> 'a1 option
 
-val reply_accepts : 'a1 outcome -> bool
+val connector_answer_outcome :
+  'a1 option -> 'a2 -> ('a2 -> review_end) -> 'a2 outcome
 
 type recipient_status =
 | Recipient_pending
@@ -293,31 +303,3 @@ type restart_decision =
 | Restart_resend
 
 val on_restart : receipt -> bool -> restart_decision
-
-type surface_state =
-| Surface_off
-| Surface_asked
-| Surface_session
-| Surface_unasked
-
-val surface_closed : surface_state -> bool
-
-type hook_reply =
-| Hook_allow
-| Hook_deny
-| Hook_silent
-
-val offered_tool_eqb : offered_tool -> offered_tool -> bool
-
-val stage_holds : offered_tool list -> offered_tool -> bool
-
-type 'v call =
-| Call_supplied of offered_tool
-| Call_own of 'v
-
-val walk_hook : offered_tool list -> 'a1 call -> hook_reply
-
-val admits_with :
-  (surface_state -> bool) -> 'a1 list -> ('a1 -> surface_state) -> bool
-
-val admits_walk : 'a1 list -> ('a1 -> surface_state) -> bool

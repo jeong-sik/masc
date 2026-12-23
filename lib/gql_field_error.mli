@@ -15,8 +15,9 @@ type t =
       (** The caller's role, capability set, principal class, or per-Keeper
           read/ownership check rejected the field. *)
   | Keeper_roster_unavailable of string
-      (** [Query.keepers] could not read the Keeper census. Only the typed
-          runtime failure of the roster tool produces this code. *)
+      (** [Query.keepers], [Query.node] on a Keeper id, or an edge to a Keeper
+          could not read the Keeper census. Only the typed runtime failure of the roster tool
+          produces this code. *)
   | Failed of string
       (** Server misconfiguration, input validation, query budget, or backing
           store/I/O failure. *)

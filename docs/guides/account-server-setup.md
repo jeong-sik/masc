@@ -172,7 +172,8 @@ Paste the secret, then press Ctrl-D, so it stays out of the shell history:
 chmod 600 /<absolute path>/github-client-secret
 ```
 
-- Any other member stops the boot.
+- The server accepts the top-level members `github`, `google`, `slack` and
+  `slack_apps`. An unknown member stops the boot.
 - A client names its secret with exactly one of two members.
   `client_secret_file` is the absolute path of a file that holds the secret
   alone. `client_secret_env` is the name of an environment variable of the
@@ -184,12 +185,33 @@ chmod 600 /<absolute path>/github-client-secret
   JSON document. Blanks and line breaks around the secret are taken off.
 - `google` takes the same members, with the redirect
   `https://<host>/auth/oidc/callback`.
-- `slack` takes the same members, with the redirect
-  `https://<host>/auth/slack/link/callback`. It signs no one in: a
-  signed-in person links their Slack account with it, and a Keeper's
-  Slack app answers only linked people
-  ([slack-keeper-app.ko.md](slack-keeper-app.ko.md)). A build before
-  Slack links refuses the member, so add it after the upgrade.
+- For Slack, register `https://<host>/auth/slack/link/callback` on each
+  app used for authentication. A person already signed in to MASC gives
+  separate consent for `openid profile` when linking a Slack account.
+- `slack_apps` maps each exact Slack **App ID** to a client with the three
+  fields shown above. Use that app's OAuth **Client ID** in `client_id`.
+  Each Keeper uses one app, including when several Keepers share a
+  workspace. Two app entries with the same Client ID prevent startup.
+  Owner registration with a Slack sign-in requires an entry for the
+  verified app. If it is missing, the server returns
+  `slack_keeper_login_unavailable` before starting OAuth. Add the entry and
+  restart the account server, or register the owner with a one-time code.
+- The optional `slack` member serves personal OAuth links only. An app
+  can also provide personal sign-in if you explicitly configure it here.
+  A manager starts owner registration in the Keeper's settings, with the
+  sign-in of the Keeper's app or with a one-time owner code sent to that app
+  by DM. The code needs no Slack client. Account link codes and guest codes
+  cannot register an owner.
+  Existing personal Slack links and person or channel grants remain readable.
+  They give no ownership or invitation rights. Register each Keeper from its
+  settings and invite its guests again. Only development builds wrote
+  `keeper_owner` records without an App ID. Such a record cannot be replayed
+  as authority for any app and prevents the authorization log from loading.
+  Before testing an unreleased build, back up the complete authorization
+  store and log together. Keep test data separate from the live account
+  server. Never edit an authorization log to supply a missing App ID.
+  Upgrade the server before adding `slack_apps`. See the
+  [Slack app setup guide](slack-keeper-app.ko.md) for a configuration example.
 - The server does not start when `client_id` is empty, when the variable
   that `client_secret_env` names is unset or empty, when the file that
   `client_secret_file` names is missing, empty, a link, owned by another
@@ -367,10 +389,9 @@ signed in: its Invites, Allowlist and Members tabs
 ## 6. Declare what people connect
 
 - `<base>/.masc/config/runtime.toml` declares what people may connect: a
-  provider for each client, with the models of each. It is the file you
-  copied from `config/runtime.toml` of this release and wrote the address
-  into before `masc auth bootstrap` (step 2). The command does not write
-  it.
+  provider for each client. It is the file you copied from
+  `config/runtime.toml` of this release and wrote the address into before
+  `masc auth bootstrap` (step 2). The command does not write it.
 - Edit the file to change what people connect. The server reads it at each
   request, so an edit needs no restart, and the
   [runtime.toml reference](../RUNTIME-TOML-REFERENCE.md) lists its rows.
@@ -394,23 +415,34 @@ signed in: its Invites, Allowlist and Members tabs
   an absolute directory answers the sign-in of a person with 503 and makes
   no directory for it.
 - `GET /api/v1/auth/integrations` tells a signed-in person which
-  subscriptions and models they may connect. A multi-account process calls
-  the models of Claude Code. It refuses those of Codex for its
-  native tools. It leaves out a model whose runtime.toml row declares no
-  tool calling, and names it under `withheld` with the reason.
-- A subscription that is left with no model has none to check, so no new
-  Runtime is made on it, and the console does not name it among the
-  subscriptions to connect now for a Keeper. For a provider whose models are
-  called, the console says so, with the reason, where the subscription is
-  picked and on the card of an account of it, and the account server writes
-  the same to its log once at its start, as `masc auth preview` prints it.
-  A provider whose models are refused says that refusal instead. The reasons
-  are that runtime.toml binds no model to the provider
-  (`[<provider>."<model>"]`), that the bound model has no row, and that its
-  row does not set `tools-support = true`.
+  subscriptions they may connect and which models to offer for each. A
+  multi-account process calls the models of Claude Code. It refuses those of
+  Codex for its native tools.
+- The models are the ones the catalog lists for the service of the provider,
+  and the ones the table of that service describes
+  (`[runtime.services.<service>.models."<model>"]`). A model that only
+  `[models.<id>]` describes is not offered.
+- A model that a check would refuse is left out: one that calls no tools, one
+  whose context window nobody states or is smaller than its client takes, and
+  one whose table states what its client never reads. The `max-context` of the
+  provider and `[runtime].max-context` bound the window. An order can state its
+  own in place of the second, and a person has no order. The orders of the
+  operator do not change this list.
+- Each model comes with `efforts`, how hard it can think: the ones it takes,
+  an empty list where there is none to pick, and `null` where nobody says which
+  it takes. A `null` is only for an official client, which is handed whatever
+  the person picks. Over HTTP a check refuses an effort until the table of the
+  service lists it (`accepted-reasoning-efforts`), so the list is empty until
+  then. `thinking_switch` says whether thinking can be turned on and off.
+- A check that passes records the model the person asked for, with its
+  effort, as a Runtime of theirs. That Runtime keeps its model when the
+  operator edits an order.
+- When a provider whose models are called has none to offer, the account
+  server writes that to its log once at its start, as `masc auth preview`
+  prints it.
 - The person makes Keepers on their own Runtimes, from the console or from
   an MCP client. See [The MCP endpoint of a person](account-server-mcp.md).
-- Account → 제공자 계정 (`/dashboard#/account/providers`) lists the
+- Account → 모델 계정 (`/dashboard#/account/providers`) lists the
   subscriptions a signed-in person may connect, with a button for each way
   the server offers (a login through the official client, an API key), above
   the accounts the person holds.
@@ -456,6 +488,16 @@ signed in: its Invites, Allowlist and Members tabs
   and no list shows the account.
 - Once a key was replaced, 0.73.1 and earlier builds do not read the
   records.
+- Once a check recorded a model (step 6), 0.88.0 and earlier builds do not
+  read the records. A Runtime those builds recorded names no model, and this
+  release does not start while the log holds one. Such a record stays in the
+  log after its person or account is gone, so count them there before the
+  upgrade. This prints the number, which must be 0:
+
+  ```sh
+  jq -r 'select(.kind == "runtime" and (.body | has("model") | not)) | .kind' \
+    <base>/.masc/auth/authz.jsonl | wc -l
+  ```
 
 ## Try it on this machine first
 

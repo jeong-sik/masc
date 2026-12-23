@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import { graphqlOperation } from '../../test-support/graphql-request'
 import { html } from '../../lib/html'
 import { render } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -19,11 +20,6 @@ function jsonResponse(body: unknown, status = 200): Response {
 
 async function flushUi(ms = 25): Promise<void> {
   await new Promise(resolve => setTimeout(resolve, ms))
-}
-
-function graphqlOp(url: string): string | null {
-  if (!url.includes('/graphql?')) return null
-  return new URL(url, 'http://localhost').searchParams.get('operationName')
 }
 
 function prompt(key: string, effective: string, source: 'FILE' | 'OVERRIDE' = 'FILE') {
@@ -74,10 +70,6 @@ function gqlPresetsListing(names: readonly string[], unreadable: readonly unknow
 
 function gqlPresetDetail(raw: ReturnType<typeof show>) {
   const rest = decodePresetShow(raw)
-  const mapOptInt = (v: number | null | undefined) =>
-    v === undefined ? { state: 'UNRECORDED', value: null } : v === null ? { state: 'CLEARED', value: null } : { state: 'VALUE', value: v }
-  const mapOptBool = (v: boolean | null | undefined) =>
-    v === undefined ? { state: 'UNRECORDED', value: null } : v === null ? { state: 'CLEARED', value: null } : { state: 'VALUE', value: v }
   return {
     __typename: 'PresetDetailFound',
     directory: rest.directory,
@@ -85,8 +77,6 @@ function gqlPresetDetail(raw: ReturnType<typeof show>) {
       name: rest.preset.name,
       description: rest.preset.description,
       createdAt: rest.preset.created_at,
-      preservedLaneSettings: rest.preset.preserved_lane_settings,
-      skippedLanes: rest.preset.skipped_lanes,
       promptOverrides: rest.preset.prompt_overrides.map(o => ({
         key: o.key,
         value: o.value,
@@ -100,17 +90,23 @@ function gqlPresetDetail(raw: ReturnType<typeof show>) {
       })),
       assignments: rest.preset.assignments,
       lanes: rest.preset.lanes.map(l => ({
-        laneId: l.id,
-        available: l.available,
+        laneId: l.job,
         enabled: l.enabled,
-        slots: l.slots,
-        maxOutputTokens: mapOptInt(l.max_output_tokens),
-        thinking: mapOptBool(l.thinking),
+        steps: l.steps?.map(step => ({
+          service: step.service,
+          model: step.model,
+          effort: step.effort ?? null,
+          thinking: step.thinking ?? null,
+          ownAccounts: step.accounts ?? null,
+          request: Object.entries(step.request ?? {}).map(([key, value]) => ({ key, valueJson: JSON.stringify(value) })),
+        })) ?? null,
+        maxOutputTokens: l.max_output_tokens,
       })),
     },
     savedSettings: rest.saved_settings.status === 'unavailable'
       ? { status: 'UNAVAILABLE', reason: rest.saved_settings.reason }
       : { status: rest.saved_settings.status.toUpperCase(), reason: null },
+    jobsBackToDefault: rest.jobs_back_to_default?.map(({ job, on_now, lacks }) => ({ job, onNow: on_now, lacks })) ?? null,
     defaultPrompts: rest.default_prompts.status === 'differs'
       ? {
           status: 'DIFFERS',
@@ -130,7 +126,7 @@ interface Serve {
   readonly answer: (url: string, body: unknown) => Response | Promise<Response>
   readonly catalog?: unknown
   readonly unreadable?: readonly unknown[]
-  readonly showOf?: (name: string) => Response
+  readonly showOf?: (name: string) => Response | Promise<Response>
 }
 
 function serve(options: Serve | Serve['answer']) {
@@ -149,7 +145,7 @@ function serve(options: Serve | Serve['answer']) {
       posts.push({ url, body })
       return answer(url, body)
     }
-    const op = graphqlOp(url)
+    const op = graphqlOperation(url, init)
     if (op === 'PromptsTabCatalogQuery') {
       reads.push('/api/v1/prompts')
       return jsonResponse({ data: { prompts: catalog } })
@@ -177,7 +173,7 @@ function failReadsAfterWrite(url: string) {
   globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     if (init?.method === 'POST') wrote = true
     const raw = String(input)
-    const op = graphqlOp(raw)
+    const op = graphqlOperation(raw)
     const presetShowName = op === 'PresetDetailQuery'
       ? (JSON.parse(new URL(raw, 'http://localhost').searchParams.get('variables') ?? '{}') as { name?: string }).name
       : undefined
@@ -262,8 +258,11 @@ describe('Runtime → Prompts → 프리셋', () => {
     expect(clears).toContain('judge.board')
     expect(clears).not.toContain('keeper.worldview')
     expect(text()).toContain('지금 설정과 다름')
-    expect(text()).toContain('max_output_tokens: 4096 · thinking: 지금 값 유지')
-    expect(text()).toContain('max_output_tokens: 지움 · thinking: 지움')
+    expect(Array.from(container.querySelectorAll('[data-testid="preset-job"] li'), step => step.textContent)).toEqual([
+      'claude-opus-5-6 high · claude-code · 계정 second',
+      'glm-5.3-flash 생각 끔 · zai · temperature 0.2',
+    ])
+    expect(text()).toContain('기본 순서를 따릅니다')
   })
 
   it('says why when the preset on the list is absent or cannot be read', async () => {
@@ -501,9 +500,18 @@ describe('Runtime → Prompts → 프리셋', () => {
     const server = serve(() => jsonResponse(restored('default')))
     const generation = runtimeTomlSourceGeneration.peek()
     await open('default')
+    const openedReads = server.reads(SHOW_DEFAULT)
     click('[data-testid="preset-restore"]')
     await flushUi()
+    expect(server.reads(SHOW_DEFAULT)).toBe(openedReads + 1)
     expect(container.querySelector('[data-testid="preset-restore-confirm"]')?.textContent).toContain('_autosave')
+    const jobs = [...container.querySelectorAll('[data-testid="preset-jobs-back-to-default"] li')].map(li => li.textContent?.trim())
+    expect(jobs).toEqual([
+      'hitl_auto_judge: 기본 순서를 따릅니다.',
+      'candle_appraiser: 지금 꺼져 있고, 복원하면 다시 켜집니다.',
+      'librarian_memory: 답 길이 한도가 없어 돌지 않습니다.',
+      'verifier_exact: 기본 순서에 이 일을 할 수 있는 계정이 없어 돌지 않습니다.',
+    ])
     expect(server.posts).toEqual([])
     const catalogReads = server.reads('/api/v1/prompts')
     const showReads = server.reads(SHOW_DEFAULT)
@@ -513,7 +521,6 @@ describe('Runtime → Prompts → 프리셋', () => {
     expect(runtimeTomlSourceGeneration.peek()).toBe(generation)
     const report = container.querySelector('[data-testid="preset-restore-report"]')!.textContent!
     expect(report).toContain('keeper TOML not found')
-    expect(report).toContain('capability catalog')
     expect(report).toContain('일부만 복원했습니다')
     expect(shellToasts.value.at(-1)?.tone).toBe('warning')
     await vi.waitFor(() => expect(server.reads('/api/v1/prompts')).toBe(catalogReads + 1))
@@ -526,7 +533,27 @@ describe('Runtime → Prompts → 프리셋', () => {
     await vi.waitFor(() => expect(container.querySelector('[data-testid="preset-restore-report"]')).toBeNull())
   })
 
-  it('prevents another preset write after selection or view changes and shows runtime failure', async () => {
+  it('takes no answer to the question before the preset is read again', async () => {
+    let asked = false
+    let answerRead = () => {}
+    serve({
+      answer: () => jsonResponse(restored('default')),
+      showOf: (name) => {
+        const shown = jsonResponse({ data: { preset: gqlPresetDetail(show(name)) } })
+        return asked ? new Promise<Response>(resolve => { answerRead = () => resolve(shown) }) : shown
+      },
+    })
+    await open('default')
+    asked = true
+    click('[data-testid="preset-restore"]')
+    await flushUi()
+    const go = () => container.querySelector<HTMLButtonElement>('[data-testid="preset-restore-go"]')
+    expect(go()?.disabled).toBe(true)
+    answerRead()
+    await vi.waitFor(() => expect(go()?.disabled).toBe(false))
+  })
+
+  it('prevents another preset write after selection or view changes and shows why a restore was refused', async () => {
     let release: (r: Response) => void = () => {}
     const server = serve(() => new Promise<Response>(resolve => { release = resolve }))
     await open('default')
@@ -540,8 +567,8 @@ describe('Runtime → Prompts → 프리셋', () => {
     expect(server.posts).toHaveLength(1)
     click('[data-section="prompts"]')
     await vi.waitFor(() => expect(container.querySelector('[data-testid="preset-write-pending"]')?.textContent).toContain('default'))
-    release(jsonResponse(restored('default', { status: 'failed', error: 'runtime write failed' })))
-    await vi.waitFor(() => expect(container.querySelector('[data-testid="preset-restore-report"]')?.textContent).toContain('runtime write failed'))
+    release(jsonResponse({ error: 'no order is called "gone"', code: 'model_settings_refused', refusals: [] }, 422))
+    await vi.waitFor(() => expect(container.querySelector('[data-testid="preset-refusal"]')?.textContent).toContain('no order is called "gone"'))
     expect(shellToasts.value.at(-1)?.tone).toBe('error')
     expect(container.querySelector('[data-testid="preset-write-pending"]')).toBeNull()
   })

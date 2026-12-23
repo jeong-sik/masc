@@ -1,11 +1,14 @@
 /**
- * @generated SignedSource<<e78d595e0fdb7cb19e3db5852967d36d>>
+ * @generated SignedSource<<8dd9c50cfba2d4e6bdf105e4b22bdabc>>
+ * @relayHash 550c8d8993db132db2adf3718a2d39ea
  * @lightSyntaxTransform
  */
 
 /* tslint:disable */
 /* eslint-disable */
 // @ts-nocheck
+
+// @relayRequestID 1b6bfb5fbe9df23924cd57bbaad759c275b71b6346ec921068447f2cb35c90d2
 
 import { ConcreteRequest } from 'relay-runtime';
 export type BoardPostKind = "AUTOMATION" | "HUMAN" | "SYSTEM" | "%future added value";
@@ -186,7 +189,7 @@ return {
   },
   "params": {
     "cacheID": "550c8d8993db132db2adf3718a2d39ea",
-    "id": null,
+    "id": "1b6bfb5fbe9df23924cd57bbaad759c275b71b6346ec921068447f2cb35c90d2",
     "metadata": {},
     "name": "FeedBoardPostsQuery",
     "operationKind": "query",

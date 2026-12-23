@@ -9,6 +9,10 @@ val reject_obsolete_top_level_namespaces :
 
 val is_toml_table : Otoml.t -> bool
 
+val provider_only_key : string
+val provider_ignore_key : string
+(** Which hosts behind a router may answer. *)
+
 val parse_binding_row :
   path:string -> table_key:string option -> string -> string -> Otoml.t ->
   (Runtime_schema.binding list, parse_error list) result
@@ -41,11 +45,19 @@ val ollama_only_refusals :
 (** The [repeat-penalty] and [repeat-last-n] of a binding whose provider speaks
     another wire than Ollama's, each refused under [path]. *)
 
+val parse_antigravity_pool :
+  path:string ->
+  key:string ->
+  string ->
+  (Runtime_schema.Antigravity_pool.t, parse_error list) result
+
 val resolve_antigravity_pools :
+  shipped:(unit -> (string * Runtime_schema.Antigravity_pool.t) list) ->
   providers:Runtime_schema.provider list ->
   models:Runtime_schema.model_spec list ->
   Runtime_schema.binding list ->
   (Runtime_schema.binding list, parse_error list) result
-(** Resolve the exact API names of Antigravity bindings once. The
-    workspace overrides the embedded catalog across aliases. A conflicting
-    declaration or a declaration on a different driver fails the load. *)
+(** Give each Antigravity binding the pool its model spends. [shipped] is what
+    this build knows, by the name the client takes; a pool the workspace states
+    wins over it for every binding of that name. A conflicting declaration or a
+    declaration on a different driver fails the load. *)

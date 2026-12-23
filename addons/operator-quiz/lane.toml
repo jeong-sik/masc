@@ -1,5 +1,5 @@
 id = "operator-quiz"
-revision = "0.7.0"
+revision = "0.7.2"
 title = "Operator quiz"
 ui_category = "memory_judgment"
 runtime = "host_process"
@@ -113,7 +113,7 @@ presentation = '''{
     {"lane_id": "quiz/items", "path": ["attempts"], "label": "Attempts", "unit": null, "format": "json"}
   ],
   "actions": [
-    {"lane_id": "quiz/questions", "label": "Dispute this grade", "fixed": {"kind": "dispute"},
+    {"lane_id": "quiz/questions", "label": "채점 이의 제기", "fixed": {"kind": "dispute"},
      "from_row": {"ask_id": ["dispute", "ask_id"], "question_id": ["dispute", "question_id"]}}
   ]
 }'''

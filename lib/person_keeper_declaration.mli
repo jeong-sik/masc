@@ -21,13 +21,14 @@
     - [instructions]: the owner's, or {!default_instructions}, after a line
       with the name the owner gave the Keeper (RFC §3.2).
     - [tools.native = "none"], [tools.masc_enabled = false]: a person's Keeper
-      runs without tools (RFC §2, "사람의 Keeper 는 도구 없이 돈다"). Both are
-      written out. The engine adds a missing one to the file when it first
+      does not get the operator's tool set. It gets the Board reads
+      ({!Keeper_masc_tools.Board_reads}, RFC §3.8), which come from who owns it
+      and not from this file. Both are written out. The engine adds a missing one to the file when it first
       starts the Keeper ([Keeper_turn_up_args]), and a reader of the file
       should see the two.
     - [sandbox_profile], [sandbox_image], [network_mode]: the values the
       fresh-install Keeper declaration shipped with when this was written. The
-      RFC does not read what a tool-less Keeper needs here (§4, "sandbox"), so
+      RFC does not read what a Keeper without file tools needs here (§4, "sandbox"), so
       this follows that declaration rather than inventing a value. Changing
       it changes where a person's Keeper runs, and that is a decision, not a
       detail. *)

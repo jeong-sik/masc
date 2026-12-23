@@ -1,13 +1,13 @@
-(** Voting, statistics, post mutations, snapshot settlement, karma and flair.
+(** Voting, statistics, post mutations, karma and flair.
 
     Extends {!Board_core} with canonical Board types. The {!Board} facade in
     [lib/board/board.ml] includes this module and re-exports its public API.
 
     Private [Board_voting] owns vote queries, casts and vote-log writes.
     Its constructor witness, append helper, renderer and snapshot saver stay
-    hidden at this public boundary. [Board_store_load] owns persistence
-    loading and count rebuilding; [Board_store_lifecycle] owns the global
-    lazy cell. Snapshot selection and retry settlement remain here. *)
+    hidden at this public boundary. [Board_deletion] owns deletion and the
+    rewrites that are due; [Board_store_load] owns persistence loading and
+    count rebuilding; [Board_store_lifecycle] owns the global lazy cell. *)
 
 include module type of struct
   include Board_core
@@ -134,23 +134,13 @@ val comment_of_yojson : Yojson.Safe.t -> comment option
 
 (** {1 Mutation helpers} *)
 
-val set_thread_id :
-  store ->
-  post_id:string ->
-  thread_id:string ->
-  (unit, board_error) Result.t
-(** Pins [thread_id] onto the post.  Used by the
-    Conversation linker to bridge a Board post to a
-    persisted Conversation thread. *)
-
 val set_pinned :
   store ->
   post_id:string ->
   pinned:bool ->
   (unit, board_error) Result.t
-(** Sets the post's [pinned] flag (operator-curated pin).
-    Marks the post dirty so the change persists to
-    posts.jsonl and survives restart. *)
+(** Sets the post's [pinned] flag (operator-curated pin). [Ok] means the
+    post's new row is in the file. *)
 
 type close_successor =
   | No_successor
@@ -210,8 +200,9 @@ val delete_post :
     that supplies the canonical child set. Cleanup rechecks its fixed conditions
     using canonical children and post votes, retaining a Votes guard only when
     its no-votes condition requires one. Four complete source
-    observations are required. Each snapshot uses
-    its own exact CAS, and the decision is retired only after four known writes.
+    observations are required. Only the files that hold a removed row are
+    rewritten, each by its own exact CAS, and the decision is retired once none
+    of them holds one.
     [Error] is a pre-decision refusal. [Deletion_decision_pending] does not
     establish model removal; [Deletion_persistence_pending] does. Neither is
     durable completion. Do not retry the delete request to flush work.
@@ -238,16 +229,18 @@ val reset_global_for_test : unit -> unit
     from test setup before concurrent fibers exist. *)
 
 val flush_dirty : store -> unit
-(** Atomically replaces each dirty post/comment snapshot independently, or
-    retries all sources in deletion order while deletion work remains pending.
-    Captures data under the state lock and serializes snapshot writers with
-    the persistence lock. Independent flushes compact readable vote/reaction
-    ledgers when either table is dirty. Deletion retries retain all four
-    obligations, leaving later compaction pending after a failed prerequisite.
-    This does not pause every other writer. Source refusals remain refused;
-    retrying does not refresh their authority. Posts write failures, including
-    retained refusals, are recorded by the source writer's persist-error path.
-    Stamps [last_flush] with the wall clock. *)
+(** Rewrites each file that holds a row that has to go: one whose content was
+    removed, or one that a later row replaced. A file without such a row is not
+    touched; votes and new comments therefore write only their own row, and the
+    counts they change on a post are derived again when the Board is loaded.
+
+    A pending deletion is resumed first, in its order, and the rest waits for
+    it. Each rewrite is an exact CAS under the persistence lock. A file whose
+    rewrite failed stays due for the next flush, and the others are still
+    rewritten; only the comments wait for the posts
+    ({!Board_core_persist.rewrite_comments}). Source refusals remain refused;
+    retrying does not refresh their authority. A failed write is recorded as a
+    persist error, and so is the first failure of the flush. *)
 
 (** {1 Karma} *)
 

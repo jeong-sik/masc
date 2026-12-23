@@ -133,9 +133,10 @@ type rotate_class =
           [InputCapacity], [Json_parse_error] and a [Retry.Attempt_rejected]
           policy refusal — a reasoning-effort ladder, an explicit disable —
           are all [Admission], a fact about this candidate's binding, not the
-          request), as is an official-client task reference this candidate's
-          client cannot carry, or a continuation bound to another candidate's
-          runtime ({!Keeper_official_client_session_refusal.Next_candidate}); the
+          request), as is an account there is no key for, an official-client task
+          reference this candidate's client cannot carry, or a continuation bound
+          to another candidate's runtime
+          ({!Keeper_official_client_session_refusal.Next_candidate}); the
           driver's [attempt_rejected_should_try_next] /
           [candidate_access_should_try_next] /
           {!Keeper_official_client_session_refusal.should_try_next} move the
@@ -197,8 +198,7 @@ type terminal_class =
           serving bound; no candidate accepts it *)
   | Session_claim_refused
       (** an official client refused its durable session before provider
-          dispatch: a held recovery that requires explicit operator
-          resolution, a claim another turn of this process still holds, or a
+          dispatch: a claim another turn of this process still holds, or a
           Gate continuation or task reference bound to a vendor session that
           no longer matches
           ({!Keeper_official_client_session_refusal.Stop_lane}). Every
@@ -257,16 +257,13 @@ val route_of_error
   -> Agent_core.Error.t
   -> route
 (** Total over every [core_error] class. The caller supplies the actual execution
-    boundary. When [has_backup_candidates = true] (default [false]), a
-    per-candidate [Official_client_recovery_required] refusal routes to
+    boundary. When [has_backup_candidates = true] (default [false]), a key that
+    a candidate's account declares and this host does not have routes to
     [Rotate_now { rotate = Admission }] so the lane walk can try backup
-    candidates, falling back to
-    [Exhausted_visible_alive { terminal = Session_claim_refused }] when no
-    backup candidates remain. MASC-internal typed envelopes are decoded only at
+    candidates, and is [Config_mismatch] on the last candidate. MASC-internal typed envelopes are decoded only at
     [Masc_execution], except [Terminal_effect_failed], the two effect fences
     ([Provider_attempt_effect_fenced], [Tool_correction_lost]),
     [Runtime_connection_closed],
-    [Official_client_recovery_required],
     [Provider_paths_waiting],
     and a process-local MASC-carried [Accept_rejected] with no usable progress,
     an empty response shape, and [MaxTokens]. Those exact MASC-owned observations cross the live

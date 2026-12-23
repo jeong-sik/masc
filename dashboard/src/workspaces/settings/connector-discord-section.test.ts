@@ -3,7 +3,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import type { GateConnectorRow } from '../../api/schemas/gate-connectors'
-import type { GateConnectorNameMapping } from '../../api/schemas/gate-connector-names'
+import type { GateConnectorNameMapping } from '../../api/gate-connectors-read'
 import { bumpSessionEpoch } from '../../core/auth'
 import { html } from '../../lib/html'
 
@@ -111,7 +111,7 @@ function mockTriggerPolicyLabelKo(raw: string | null | undefined): string {
   if (value === 'mention_or_thread') return '@멘션 + 스레드'
   if (value === 'mention_only') return '@멘션만'
   if (value === 'all') return '모든 글'
-  if (value.startsWith('user_only:')) return `지정 관리자만 (${value.slice('user_only:'.length)})`
+  if (value.startsWith('user_only:')) return `지정 사용자만 (${value.slice('user_only:'.length)})`
   return value || '@멘션 + 스레드'
 }
 
@@ -416,21 +416,21 @@ describe('DiscordConnectorSection', () => {
     expect(targetRows[0]?.textContent).toContain('#dev-masc')
     expect(targetRows[0]?.textContent).toContain('1001')
     expect(targetRows[0]?.textContent).toContain('sangsu')
-    expect(targetRows[0]?.textContent).toContain('멘션 없는 글: 맥락만 기억')
-    expect(targetRows[0]?.textContent).toContain('응답 조건: 위 기본 설정 따름')
+    expect(targetRows[0]?.textContent).toContain('조건에 맞지 않는 글은 맥락만 기억')
+    expect(targetRows[0]?.textContent).toContain('응답 조건: 기본 설정 따름')
 
     // Server 2001 resolves via server directory to MASC Lab with wake stance pill & trigger override
     expect(targetRows[1]?.textContent).toContain('서버 전체')
     expect(targetRows[1]?.textContent).toContain('MASC Lab')
     expect(targetRows[1]?.textContent).toContain('2001')
-    expect(targetRows[1]?.textContent).toContain('멘션 없는 글: 중요하면 스스로 깨어남')
+    expect(targetRows[1]?.textContent).toContain('조건에 맞지 않는 글은 중요하면 스스로 깨어남')
     expect(targetRows[1]?.textContent).toContain('응답 조건: @멘션만')
 
     // Unresolved channel 9999 keeps numeric ID cleanly without duplicating it
     expect(targetRows[2]?.textContent).toContain('채널 9999')
     expect(targetRows[2]?.textContent).not.toContain('채널 99999999')
-    expect(targetRows[2]?.textContent).toContain('멘션 없는 글: 무시하기')
-    expect(targetRows[2]?.textContent).toContain('응답 조건: 지정 관리자만 (555000)')
+    expect(targetRows[2]?.textContent).toContain('조건에 맞지 않는 글은 무시하기')
+    expect(targetRows[2]?.textContent).toContain('응답 조건: 지정 사용자만 (555000)')
   })
 
   it('filters directory targets by search, supports loadMore and manual ID fallback, and submits bind payloads', async () => {
@@ -480,6 +480,11 @@ describe('DiscordConnectorSection', () => {
     // user_only without user ID keeps submit disabled
     expect(submitBtn.disabled).toBe(true)
 
+    fireEvent.change(view.getByTestId('discord-trigger-user-id'), { target: { value: '0' } })
+    expect(submitBtn.disabled).toBe(true)
+    fireEvent.submit(view.getByTestId('discord-bind-form'))
+    expect(calls).toHaveLength(0)
+
     fireEvent.change(view.getByTestId('discord-trigger-user-id'), { target: { value: '777888999' } })
     expect(submitBtn.disabled).toBe(false)
 
@@ -503,6 +508,10 @@ describe('DiscordConnectorSection', () => {
     // Switch scope to server + toggle manual ID fallback
     fireEvent.change(view.getByTestId('discord-scope-select'), { target: { value: 'server' } })
     fireEvent.click(view.getByTestId('discord-manual-toggle'))
+    fireEvent.change(view.getByTestId('discord-target-id-input'), { target: { value: '18446744073709551616' } })
+    expect(submitBtn.disabled).toBe(true)
+    fireEvent.submit(view.getByTestId('discord-bind-form'))
+    expect(calls).toHaveLength(1)
     fireEvent.change(view.getByTestId('discord-target-id-input'), { target: { value: '888777666' } })
     fireEvent.change(view.getByTestId('discord-keeper-select'), { target: { value: 'sol' } })
     fireEvent.change(view.getByTestId('discord-stance-select'), { target: { value: 'ignore' } })
@@ -659,7 +668,12 @@ describe('DiscordConnectorSection', () => {
     expect(onMutated).not.toHaveBeenCalled()
   })
   it('builds & copies Agent 7-permission invite URL, blocks search Enter submit, reloads ready directory, and clears stale custom keeper', async () => {
-    expect(buildDiscordInviteUrl('12345')).toBeNull()
+    for (const id of ['', '0', '0123456789012345678', '12345x', '18446744073709551616', '9'.repeat(22)]) {
+      expect(buildDiscordInviteUrl(id)).toBeNull()
+    }
+    for (const id of ['12345', '18446744073709551615']) {
+      expect(buildDiscordInviteUrl(`  ${id}  `)).toContain(`client_id=${id}&`)
+    }
     expect(buildDiscordInviteUrl('123456789012345678')).toBe(
       `https://discord.com/oauth2/authorize?client_id=123456789012345678&scope=bot&permissions=${DISCORD_AGENT_PERMISSIONS_INT}`,
     )

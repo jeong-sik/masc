@@ -1,6 +1,6 @@
 (* The keys a [capabilities] block may declare for a model the catalog knows
-   that the adapter drops on the floor for it (#37435). The diagnostic points
-   at the only fix: replace the catalog with AGENT_CORE_MODEL_CATALOG. *)
+   that the adapter drops on the floor for it (#37435). The diagnostic says
+   to delete them from runtime.toml. *)
 
 open Alcotest
 

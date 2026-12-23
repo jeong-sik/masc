@@ -664,6 +664,53 @@ auth = "none"
      = Error "provider entry \"fixture-provider\" field \"default_cache_ttl_s\" expected float")
 ;;
 
+let test_provider_default_cache_retention () =
+  let given catalog =
+    Model_catalog.provider_entries catalog
+    |> List.filter_map (fun (entry : Model_catalog.provider_entry) ->
+      Option.map
+        (fun retention -> entry.id, Capability_vocab.cache_retention_to_string retention)
+        entry.default_cache_retention)
+    |> List.sort compare
+  in
+  check (list (pair string string)) "Kimi Code is asked to keep its cache for an hour"
+    [ "kimi_coding", "1h"; "kimi_coding_anthropic", "1h" ]
+    (given
+       (Model_catalog_test_support.load_repo_model_catalog ~suite:"default cache retention"));
+  let row label expected fields =
+    check (result (list (pair string string)) string) label expected
+      (Model_catalog.of_toml_string ~source:"default cache retention fixture"
+         (Printf.sprintf {|[[providers]]
+id = "fixture"
+kind = "openai_compat"
+capabilities_base = "openai_chat"
+base_url = "https://fixture.invalid"
+request_path = "/v1/chat/completions"
+auth = "none"
+%s
+|} (String.concat "\n" fields))
+       |> Result.map given)
+  in
+  let extended = "supports_extended_cache_ttl = true" in
+  let responses = "supports_prompt_cache_retention = true" in
+  let default value = Printf.sprintf "default_cache_retention = %S" value in
+  row "a row that gives none" (Ok []) [ extended ];
+  row "an hour" (Ok [ "fixture", "1h" ]) [ extended; default "1h" ];
+  row "a day" (Ok [ "fixture", "24h" ]) [ responses; default "24h" ];
+  row "an hour from a provider that documents only the other kind"
+    (Error
+       "provider entry \"fixture\" field \"default_cache_retention\" is \"1h\", which needs supports_extended_cache_ttl = true")
+    [ responses; default "1h" ];
+  row "a day from a provider that documents only the other kind"
+    (Error
+       "provider entry \"fixture\" field \"default_cache_retention\" is \"24h\", which needs supports_prompt_cache_retention = true")
+    [ extended; default "24h" ];
+  row "a lifetime no provider has"
+    (Error
+       "provider entry \"fixture\" field \"default_cache_retention\" has unknown value \"2h\" (canonical: 5m, 1h, in_memory, 24h)")
+    [ extended; default "2h" ]
+;;
+
 (* What the Messages API answered for each model on 2026-10-08, except
    claude-fable-5-2: no call was made for it, so its row follows its model page
    and thinking guide (checked 2026-11-13). A sampling parameter with a
@@ -1058,7 +1105,7 @@ let test_kimi_coding_rows_leave_temperature_out () =
                    ~enable_thinking
                    Capabilities.Temperature))
             [ None; Some true; Some false ])
-      [ "kimi-for-coding"; "k3"; "k3-256k" ])
+      [ "kimi-for-coding"; "k3"; "k3-256k"; "k3.2-flash" ])
 ;;
 
 (* Expected declarations from the admitted OpenRouter rows. Historical wire
@@ -1772,7 +1819,8 @@ let test_vendor_docs_ssot_catalog_alignment () =
            check bool (model_id ^ " ignores top_p") true
              (Llm_provider.Reasoning_dialect.ignores_sampling_param
                 dialect ~enable_thinking:None Capabilities.Top_p))
-      [ "kimi-for-coding"; "kimi-for-coding-highspeed"; "k3.1-pro"; "k3.1-pro-highspeed" ];
+      [ "kimi-for-coding"; "kimi-for-coding-highspeed"; "k3.1-pro"; "k3.1-pro-highspeed"
+      ; "k3.2-flash" ];
     (* Reconciled bare model SSOT rows. *)
     (match
        Model_catalog.lookup catalog
@@ -1988,6 +2036,10 @@ let () =
             "providers declare a positive default cache lifetime"
             `Quick
             test_provider_default_cache_lifetime
+        ; test_case
+            "providers give the cache lifetime to ask for"
+            `Quick
+            test_provider_default_cache_retention
         ; test_case
             "Claude rows keep sampling parameters off the wire"
             `Quick

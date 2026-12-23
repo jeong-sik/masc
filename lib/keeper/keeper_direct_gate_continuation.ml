@@ -340,7 +340,7 @@ let load_ready ~config ~(meta : Keeper_meta_contract.keeper_meta) ~operation_id 
     let* runtime_lane = match waiting.runtime_retry with
       | None -> Ok None
       | Some retry -> resume_runtime_lane ~keeper_name retry |> Result.map Option.some in
-    let* () = Checkpoint.save_agent_core_if_source ~session_dir
+    let* () = Checkpoint.save_agent_core_if_source ~keeper_name ~session_dir
         ~expected_source_ref:(Checkpoint.exact_snapshot_reference source)
         ~boundary:Agent_core.Checkpoint_objects.Turn_continues checkpoint
       |> Checkpoint.require_confirmed_installation
@@ -350,7 +350,8 @@ let load_ready ~config ~(meta : Keeper_meta_contract.keeper_meta) ~operation_id 
       | Semantic.Gate_approved -> Ok checkpoint
       | Semantic.Gate_denied _ ->
         let* identity, message = denial_input selected in
-        Keeper_approval_input_checkpoint.admit ~session_dir ~identity ~message checkpoint in
+        Keeper_approval_input_checkpoint.admit ~keeper_name ~session_dir ~identity ~message
+          (Keeper_turn_history.Full checkpoint) in
     Ok (Agent_core {checkpoint; source_reference=reference}, runtime_lane) in
     let* () = Owner.resume_direct_gate ~base_path ~keeper_name ~operation_id ~waiting ~resolution:selected |> owner in
     let resolution =
@@ -534,8 +535,7 @@ let session_full_cause ~(checkpoint : Semantic.official_client_checkpoint) ~appr
           ( Native.Ready | Native.Start _ | Native.Active _ | Native.Turn_inflight _
           | Native.Recovery_required
               { Native.failure =
-                  ( Native.Pre_dispatch_failed | Native.Spawn_resources_busy | Native.Spawn_refused_same_input | Native.Spawn_failed_cause_unknown
-                  | Native.Owner_stopped_turn | Native.Retryable_turn_failed
+                  ( Native.Spawn_refused_same_input | Native.Spawn_failed_cause_unknown
                   | Native.Transport_interrupted | Native.Protocol_failed
                   | Native.Provider_rejected | Native.Input_rejected _
                   | Native.Host_hook_failed | Native.State_persistence_failed

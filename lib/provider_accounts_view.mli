@@ -32,24 +32,20 @@ type account =
   ; blocked : blocked option
   }
 
-(** Why the model of a Runtime is not known. *)
+(** Why the account of a Runtime cannot be asked now for what its record says. *)
 type unread =
-  | Unread_configuration_unavailable
+  | Unread_configuration_unavailable  (** The runtime.toml could not be read. *)
   | Unread_template_not_declared
-  | Unread_model_not_bound
-  | Unread_runtime_not_bound
+      (** It no longer declares the integration of the account. *)
   | Unread_not_materialized
-  | Unread_key_missing
-  | Unread_key_unreadable
-
-type model =
-  | Model of string
-  | Unread of unread
+      (** {!Runtime_person_template.question} refuses what the record says. *)
 
 type runtime =
   { runtime_id : string
   ; provider_account_id : string
-  ; model : model
+  ; asked : Authz_runtime_event.asked
+      (** The model, the effort and the thinking switch of its record. *)
+  ; unread : unread option  (** [None]: the account can be asked for it. *)
   }
 
 type t =
@@ -85,7 +81,7 @@ val error_message : error -> string
 (** {!load} for the person [user_id] the way the REST list reads it: the
     namespace of their admission names the runtime root under [base_path],
     and the runtime.toml of the workspace is read from [base_path] ([None]
-    when it could not be read, so every model is unread). *)
+    when it could not be read, so every Runtime is unread). *)
 val load_of_person
   :  base_path:string
   -> Authz_state.t
@@ -105,9 +101,10 @@ val changes_the_list : Authz_zone.publication -> bool
 
 (** [subscribe_changed changed] calls [changed] after each zone publication
     for which {!changes_the_list} holds, and after each change of a key file
-    ({!Runtime_key_account_files.subscribe_written}). The model a Runtime
-    shows comes from the runtime.toml, whose change the server announces
-    already. It returns the removal of both subscriptions.
+    ({!Runtime_key_account_files.subscribe_written}). Whether an account can
+    still be asked for the model of its Runtime is up to the runtime.toml, whose
+    change the server announces already. It returns the removal of both
+    subscriptions.
 
     [changed] runs on the writer, inside the zone or on the fiber of the
     key file, so it must not block or suspend. *)

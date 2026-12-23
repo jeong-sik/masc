@@ -19,15 +19,17 @@
 #   --purge-data       Also remove <base-path>/.masc; requires --uninstall and
 #                      an explicit --base-path. External runtime installations remain.
 #   --allow-unverified Continue if SHA256SUMS cannot be fetched (unsafe)
-#   --wizard           Always run the first-time provider setup wizard
+#   --wizard           Open the setup screens, also in an existing workspace
 #   --no-wizard        Skip interactive setup and shell PATH prompts
 #   --shell-path SHELL Enable PATH in zsh or bash startup files (or none);
 #                      default: ask in an interactive wizard
 #   --no-guest-shim    Do not place the guest exec shim (masc-exec-shim) and its
 #                      sha256 sidecar under <base-path>/.masc/microvm/shim; a
 #                      host that boots no microvm keeper needs neither
-#   --provider ID      Select a provider, including on an existing workspace
-#                      (e.g. deepseek; incompatible with --no-wizard)
+#   --provider SERVICE Connect this model service without a screen, with the
+#                      login or key this computer has, also in an existing
+#                      workspace (e.g. claude-code, deepseek; incompatible
+#                      with --no-wizard)
 #   --team PRESET      Seed a keeper team preset (e.g. classic) into the config
 #   --sandbox PROFILE  Set the seeded team keepers' sandbox_profile
 #                        (docker|microvm|remote_ssh; use with --team)
@@ -46,18 +48,15 @@
 #   MASC_PRESETS_BASE_URL  Override where --team fetches presets/<PRESET>/ from
 #                  (mirror or air-gapped install). Defaults to
 #                  https://raw.githubusercontent.com/<repo>/<version>/presets
-#   AGENT_CORE_MODEL_CATALOG  Explicit full model catalog override, owning every
-#                  row. When unset, AGENT_CORE's embedded catalog is the only one.
 #   MASC_RUNTIME_EVENTS=0/1  Override OCaml Runtime_events. When unset, the
 #                  generated server command keeps the binary's default.
 #   MASC_WIZARD=0/1  Same as --no-wizard / --wizard
-#   MASC_INSTALL_NO_PING=1  Skip the non-interactive wizard's connectivity check
-#                  (air-gapped/offline installs). The check is report-only and
-#                  never fails the install; this only silences it.
-#   <PROVIDER_API_KEY>  Provider key env declared by runtime.toml credentials.key.
-#                  Read, never written: the wizard reports whether it is set and
-#                  pings with it, and the key stays in your shell. This script
-#                  writes no secret to disk.
+#   MASC_INSTALL_NO_PING=1  Do not ask the model that --provider connects a
+#                  first question (offline installs). Its answer is only
+#                  reported; none fails the install.
+#   <SERVICE_API_KEY>  The variable a service's own tools read its key from,
+#                  such as DEEPSEEK_API_KEY. The settings keep the name of the
+#                  variable; this script writes no secret to disk.
 
 set -euo pipefail
 
@@ -80,470 +79,31 @@ ALLOW_UNVERIFIED="${MASC_ALLOW_UNVERIFIED:-0}"
 WIZARD="${MASC_WIZARD:-auto}"
 WIZARD_PROVIDER=""
 SHELL_PATH_MODE=auto
-RUN_SETUP_JOURNEY=0
+# What is left to do about models once the bundle is committed: `screens` opens
+# setup in the terminal, `connect` connects one service without a screen, and
+# `connected` leaves nothing to do.
+MODEL_STEP=none
 # Whether the config root was already here before this run. This is what makes
-# the setup wizard a first-time step rather than one that runs on every install.
+# setup a first-time step rather than one that runs on every install.
 CONFIG_PREEXISTING=0
 TEAM="${MASC_TEAM_PRESET:-}"
 WIZARD_SANDBOX="${MASC_SANDBOX_PROFILE:-}"
 
 # Installer network budgets are script-local SSOTs. Keep them explicit instead
-# of scattering bare curl numbers across release lookup, config seeding, and
-# provider pings.
-readonly MASC_INSTALL_PUBLIC_PING_TIMEOUT_S=5
-readonly MASC_INSTALL_AUTH_PING_TIMEOUT_S=10
-# The wizard probes every local model server up front to report which are
-# running, so this ceiling is kept short: a closed loopback port refuses
-# instantly, and a hung one should not stall the whole detection sweep.
-readonly MASC_INSTALL_LOCAL_PROBE_TIMEOUT_S=2
+# of scattering bare curl numbers across release lookup and config seeding.
 readonly MASC_INSTALL_RELEASE_METADATA_TIMEOUT_S=30
 readonly MASC_INSTALL_CONFIG_FETCH_TIMEOUT_S=60
 readonly MASC_INSTALL_BINARY_DOWNLOAD_TIMEOUT_S=300
 readonly MASC_INSTALL_CURL_RETRIES=3
+# The exit status of `masc setup --connect` when the service is connected and no
+# model answered.
+readonly MASC_SETUP_NO_ANSWER=3
 
-# --- provider catalog ---------------------------------------------------------
-# The catalog is a flat list of NUL-delimited records with no record separator,
-# so every reader must know each record kind's field count. Two menu kinds
-# share these parallel arrays: a "provider" reaches an HTTP endpoint with an
-# env-var API key; a "subscription" is reached through its own CLI (Claude Code
-# / Codex / Antigravity) and needs no key and no endpoint. PROVIDER_KINDS keeps
-# them apart so the endpoint/key steps stay off the subscription path.
-PROVIDER_IDS=()
-PROVIDER_NAMES=()
-PROVIDER_KEYS=()
-PROVIDER_ENDPOINTS=()
-PROVIDER_PING_URLS=()
-PROVIDER_DEFAULT_RUNTIME_IDS=()
-PROVIDER_KINDS=()
-PROVIDER_COMMANDS=()
-# Availability label per provider, computed once so the report and the default
-# preference below do not each re-run the (subprocess) probes.
-PROVIDER_AVAIL=()
-PROVIDER_INDEX_RESULT=""
-CATALOG_FILE=""
 PARTIAL_FILES=()
 COMPANION_ARGS=()
 BUNDLE_HELPER=""
 BUNDLE_TRANSACTION_ACTIVE=0
 DASHBOARD_ASSETS_DIR=""
-
-provider_index_by_id() {
-  local id="$1" i
-  for i in "${!PROVIDER_IDS[@]}"; do
-    if [ "${PROVIDER_IDS[$i]}" = "$id" ]; then
-      echo "$i"
-      return 0
-    fi
-  done
-  return 1
-}
-
-runtime_id_in_catalog() {
-  local runtime_id="$1" i
-  for i in "${!PROVIDER_DEFAULT_RUNTIME_IDS[@]}"; do
-    if [ "${PROVIDER_DEFAULT_RUNTIME_IDS[$i]}" = "$runtime_id" ]; then
-      return 0
-    fi
-  done
-  return 1
-}
-
-read_catalog_field() {
-  local __field_name="$1"
-  if ! IFS= read -r -d '' "$__field_name"; then
-    die "truncated provider wizard catalog record"
-  fi
-}
-
-load_provider_catalog() {
-  local base_path="$1"
-  local runtime_file="$base_path/.masc/config/runtime.toml"
-  if [ ! -e "$runtime_file" ]; then
-    die "runtime.toml not found; cannot derive provider wizard catalog"
-  fi
-  if [ ! -x "${DEST:-}" ]; then
-    die "installed masc binary not found; cannot derive provider wizard catalog"
-  fi
-
-  PROVIDER_IDS=()
-  PROVIDER_NAMES=()
-  PROVIDER_KEYS=()
-  PROVIDER_ENDPOINTS=()
-  PROVIDER_PING_URLS=()
-  PROVIDER_DEFAULT_RUNTIME_IDS=()
-  PROVIDER_KINDS=()
-  PROVIDER_COMMANDS=()
-  PROVIDER_AVAIL=()
-
-  local kind id name key endpoint ping_url runtime_id command default_provider_id="" missing_default_runtime_id=""
-  [ -z "$CATALOG_FILE" ] || rm -f "$CATALOG_FILE"
-  CATALOG_FILE="$(mktemp)" || die "could not create provider wizard catalog temp file"
-  "$DEST" runtime-wizard-catalog --base-path "$base_path" >"$CATALOG_FILE" \
-    || die "failed to derive provider wizard catalog from $runtime_file"
-  while IFS= read -r -d '' kind; do
-    case "$kind" in
-      provider)
-        read_catalog_field id
-        read_catalog_field name
-        read_catalog_field key
-        read_catalog_field endpoint
-        read_catalog_field ping_url
-        read_catalog_field runtime_id
-        [ -n "${id:-}" ] || die "provider wizard catalog has empty provider id"
-        [ -n "${name:-}" ] || die "provider wizard catalog has empty display name for $id"
-        [ -n "${endpoint:-}" ] || die "provider wizard catalog has empty endpoint for $id"
-        [ -n "${runtime_id:-}" ] || die "provider wizard catalog has empty runtime id for $id"
-        PROVIDER_IDS+=("$id")
-        PROVIDER_NAMES+=("$name")
-        PROVIDER_KEYS+=("${key:-}")
-        PROVIDER_ENDPOINTS+=("$endpoint")
-        PROVIDER_PING_URLS+=("${ping_url:-}")
-        PROVIDER_DEFAULT_RUNTIME_IDS+=("$runtime_id")
-        PROVIDER_KINDS+=("provider")
-        PROVIDER_COMMANDS+=("")
-        ;;
-      subscription)
-        # A subscription runtime signs in through its own CLI, so it carries no
-        # API key and no endpoint. It joins the same menu as a keyless entry;
-        # the empty key and endpoint keep it off the key and ping paths,
-        # and $command is what the wizard probes with `command -v`.
-        read_catalog_field id
-        read_catalog_field name
-        read_catalog_field command
-        read_catalog_field runtime_id
-        [ -n "${id:-}" ] || die "provider wizard catalog has empty subscription id"
-        [ -n "${name:-}" ] || die "provider wizard catalog has empty display name for $id"
-        [ -n "${runtime_id:-}" ] || die "provider wizard catalog has empty runtime id for $id"
-        PROVIDER_IDS+=("$id")
-        PROVIDER_NAMES+=("$name")
-        PROVIDER_KEYS+=("")
-        PROVIDER_ENDPOINTS+=("")
-        PROVIDER_PING_URLS+=("")
-        PROVIDER_DEFAULT_RUNTIME_IDS+=("$runtime_id")
-        PROVIDER_KINDS+=("subscription")
-        PROVIDER_COMMANDS+=("${command:-}")
-        ;;
-      default-provider)
-        read_catalog_field id
-        default_provider_id="${id:-}"
-        ;;
-      default-runtime-missing)
-        read_catalog_field runtime_id
-        missing_default_runtime_id="${runtime_id:-}"
-        ;;
-      *)
-        die "unknown provider wizard catalog record kind: $kind"
-        ;;
-    esac
-  done <"$CATALOG_FILE"
-  rm -f "$CATALOG_FILE"
-  CATALOG_FILE=""
-
-  if [ "${#PROVIDER_IDS[@]}" -eq 0 ]; then
-    die "runtime.toml has no typed provider catalog entries for the setup wizard"
-  fi
-
-  if [ -n "$missing_default_runtime_id" ]; then
-    if [ "$DRY_RUN" -eq 1 ]; then
-      die "runtime.toml default runtime id is not present in provider bindings: $missing_default_runtime_id"
-    fi
-    warn "configured default runtime '$missing_default_runtime_id' is not in the runtime catalog; choose a runtime to replace it"
-  fi
-
-  for idx in "${!PROVIDER_IDS[@]}"; do
-    # A subscription has no endpoint by design; only HTTP providers must carry one.
-    if [ "${PROVIDER_KINDS[$idx]}" = "provider" ]; then
-      [ -n "${PROVIDER_ENDPOINTS[$idx]}" ] \
-        || die "provider ${PROVIDER_IDS[$idx]} in runtime.toml has no endpoint"
-    fi
-    [ -n "${PROVIDER_DEFAULT_RUNTIME_IDS[$idx]}" ] \
-      || die "provider ${PROVIDER_IDS[$idx]} in runtime.toml has no concrete runtime binding"
-    if [ -n "${PROVIDER_KEYS[$idx]}" ] && ! [[ "${PROVIDER_KEYS[$idx]}" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then
-      die "provider ${PROVIDER_IDS[$idx]} credential key must be a valid environment variable name"
-    fi
-  done
-
-  if [ -n "$default_provider_id" ] && ! provider_index_by_id "$default_provider_id" >/dev/null; then
-    if [ "$DRY_RUN" -eq 1 ]; then
-      # --dry-run does not write, so it cannot repair a stale [runtime].default
-      # (see the [dry-run] guard in the runtime-default writer). Surface the
-      # broken default as an error rather than pretend the wizard proceeded.
-      die "provider wizard catalog default-provider is not present in provider entries: $default_provider_id"
-    else
-      # The seeded [runtime].default names a provider with no catalog entry
-      # (renamed/removed provider, or a hand-edited runtime.toml). Let setup
-      # replace the stale default with a selected provider.
-      warn "configured default provider '$default_provider_id' is not in the runtime catalog; choose a provider to replace it"
-    fi
-  fi
-}
-
-provider_key_var() {
-  echo "${PROVIDER_KEYS[$1]}"
-}
-
-provider_name() {
-  echo "${PROVIDER_NAMES[$1]}"
-}
-
-provider_env_key() {
-  local key_var="$1"
-  if [ -n "$key_var" ] && [ -n "${!key_var:-}" ]; then
-    echo "${!key_var}"
-    return 0
-  fi
-  return 1
-}
-
-# A loopback endpoint is a model server running on this machine, so "is it up?"
-# is a meaningful question. A remote/cloud endpoint is always routable and its
-# gate is the API key instead, so the wizard does not probe those for liveness.
-endpoint_is_local() {
-  case "$1" in
-    *://localhost:* | *://localhost/* | *://localhost \
-    | *://127.0.0.1:* | *://127.0.0.1/* | *://127.0.0.1 \
-    | *://0.0.0.0:* | *://0.0.0.0/* | *://0.0.0.0 \
-    | *://\[::1\]:* | *://\[::1\]/* | *://\[::1\]) return 0 ;;
-    *) return 1 ;;
-  esac
-}
-
-# One word describing whether this entry is ready to use right now:
-#   reachable / authentication required / unreachable -- local HTTP endpoint
-#   installed / not installed -- a subscription CLI, checked with command -v
-#   cloud                     -- a remote provider, gated by its API key
-#   local                     -- a local server with no healthcheck to probe
-provider_availability_label() {
-  local idx="$1"
-  case "${PROVIDER_KINDS[$idx]}" in
-    subscription)
-      local cmd="${PROVIDER_COMMANDS[$idx]}"
-      if [ -z "$cmd" ] || ! command -v "$cmd" >/dev/null 2>&1; then
-        echo "not installed"
-      else
-        # Installed -- also ask its own CLI whether it is signed in. A login
-        # check has no drift-safe shell form, so it goes through the masc
-        # runtime-probe subcommand, which reuses the server's official-client
-        # login probe. 0=signed in, 1=not signed in; anything else (probe not
-        # applicable) leaves it at the plain "installed" the CLI presence proved.
-        local probe_status=0
-        "$DEST" runtime-probe --base-path "$BASE_PATH" \
-          "${PROVIDER_DEFAULT_RUNTIME_IDS[$idx]}" >/dev/null 2>&1 || probe_status=$?
-        case "$probe_status" in
-          0) echo "installed, signed in" ;;
-          1) echo "installed, not signed in" ;;
-          *) echo "installed" ;;
-        esac
-      fi
-      ;;
-    *)
-      if endpoint_is_local "${PROVIDER_ENDPOINTS[$idx]}"; then
-        if [ -z "${PROVIDER_PING_URLS[$idx]}" ]; then
-          echo "local"
-        else
-          local status
-          if status=$(curl --globoff -sS --max-time "$MASC_INSTALL_LOCAL_PROBE_TIMEOUT_S" \
-            -o /dev/null -w '%{http_code}' \
-            "${PROVIDER_PING_URLS[$idx]}" 2>/dev/null); then
-            case "$status" in
-              2??) echo "reachable" ;;
-              401|403) echo "authentication required" ;;
-              *) echo "responding, HTTP $status" ;;
-            esac
-          else
-            echo "unreachable"
-          fi
-        fi
-      else
-        echo "cloud"
-      fi
-      ;;
-  esac
-}
-
-# The "detect" half of detect-then-skip: before choosing, print what is ready.
-# Automatic selection shares one observation pass with its report.
-compute_provider_availability() {
-  PROVIDER_AVAIL=()
-  local i
-  for i in "${!PROVIDER_IDS[@]}"; do
-    PROVIDER_AVAIL[i]="$(provider_availability_label "$i")"
-  done
-}
-
-provider_connection_observed() {
-  case "$1" in
-    reachable | "installed, signed in") return 0 ;;
-    *) return 1 ;;
-  esac
-}
-
-# A successful observation makes a candidate ready for automatic selection.
-# Cloud providers qualify when the credentials they require are present.
-provider_is_green() {
-  local idx="$1"
-  local status="${PROVIDER_AVAIL[$idx]}"
-  provider_connection_observed "$status" && return 0
-  [ "$status" = cloud ] || return 1
-  local key_var="${PROVIDER_KEYS[$idx]}"
-  [ -z "$key_var" ] || provider_env_key "$key_var" >/dev/null 2>&1
-}
-
-report_provider_availability() {
-  log "detected model sources:"
-  local i
-  for i in "${!PROVIDER_IDS[@]}"; do
-    log "  - ${PROVIDER_NAMES[$i]}: ${PROVIDER_AVAIL[$i]}"
-  done
-}
-
-# Prints the index of the one ready ("green") source, or nothing when zero or
-# more than one are ready. "Exactly one" is the only unambiguous choice, so it is
-# the only case the wizard makes for the operator without a terminal or a
-# --provider. Zero or several stays a question.
-single_green_index() {
-  local found="" i
-  for i in "${!PROVIDER_IDS[@]}"; do
-    if provider_is_green "$i"; then
-      [ -n "$found" ] && return 0
-      found="$i"
-    fi
-  done
-  printf '%s' "$found"
-}
-
-# The key the server will use, read from this shell's environment. The installer
-# never asks for one and never stores one: the server resolves its credential
-# from the environment it is started in, so that environment is the only place a
-# key can be checked and the only place it needs to be.
-wizard_env_key() {
-  local idx="$1"
-  local key_var
-  key_var=$(provider_key_var "$idx")
-  [ -n "$key_var" ] || return 0
-  printf '%s' "${!key_var:-}"
-}
-
-update_runtime_default() {
-  local base_path="$1" runtime_id="$2"
-  local runtime_file="$base_path/.masc/config/runtime.toml"
-
-  if ! runtime_id_in_catalog "$runtime_id"; then
-    warn "unknown runtime id '$runtime_id'; skipping runtime.toml update"
-    return 1
-  fi
-
-  if [ "$DRY_RUN" -eq 1 ]; then
-    log "[dry-run] would set [runtime].default = \"$runtime_id\" in $runtime_file"
-    return 0
-  fi
-
-  if [ ! -e "$runtime_file" ]; then
-    warn "runtime.toml not found; cannot update default provider"
-    return 1
-  fi
-
-  if [ ! -x "${DEST:-}" ]; then
-    warn "installed masc binary not found; cannot update runtime.toml default"
-    return 1
-  fi
-
-  local lane_args=()
-  [ "$CONFIG_PREEXISTING" -eq 1 ] || lane_args=(--setup-lanes)
-  # macOS ships bash 3.2, where `set -u` treats an empty array's expansion as
-  # unbound. This array is empty on exactly the path an existing workspace
-  # takes, so the plain form aborts the installer there. Same guard as the
-  # companion/runtime args below.
-  if ! "$DEST" runtime-default-set --base-path "$base_path" "$runtime_id" \
-    ${lane_args[@]+"${lane_args[@]}"} >/dev/null; then
-    warn "failed to update $runtime_file through masc runtime-default-set"
-    return 1
-  fi
-  log "set [runtime].default = \"$runtime_id\" in $runtime_file"
-}
-
-# Whether a ping would test anything. A provider with no key variable has a
-# public healthcheck; one with a key variable can only be reached with the key,
-# and the installer only has it when the operator exported it.
-provider_ping_possible() {
-  local idx="$1" key="$2" key_var
-  key_var=$(provider_key_var "$idx")
-  if [ "${PROVIDER_KINDS[$idx]}" = "subscription" ]; then
-    return 0
-  fi
-  [ -n "${PROVIDER_PING_URLS[$idx]}" ] && { [ -z "$key_var" ] || [ -n "$key" ]; }
-}
-
-ping_provider() {
-  local idx="$1" key="$2"
-  local ping_url="${PROVIDER_PING_URLS[$idx]}"
-  local key_var
-  key_var=$(provider_key_var "$idx")
-
-  # CLI presence alone does not prove that the subscription is signed in.
-  if [ "${PROVIDER_KINDS[$idx]}" = "subscription" ]; then
-    local cli_command="${PROVIDER_COMMANDS[$idx]}"
-    if [ -z "$cli_command" ] || ! command -v "$cli_command" >/dev/null 2>&1; then
-      warn "$(provider_name "$idx") CLI is not installed; install and sign in before using it"
-      return 1
-    fi
-    local probe_status=0
-    "$DEST" runtime-probe --base-path "$BASE_PATH" \
-      "${PROVIDER_DEFAULT_RUNTIME_IDS[$idx]}" >/dev/null 2>&1 || probe_status=$?
-    case "$probe_status" in
-      0) return 0 ;;
-      3) return 3 ;; # runtime-probe explicitly reports unsupported
-      *) warn "$(provider_name "$idx") sign-in check did not pass; authenticate with its CLI"
-         return 1 ;;
-    esac
-  fi
-
-  if [ -z "$ping_url" ]; then
-    warn "provider $(provider_name "$idx") has no healthcheck in runtime.toml; skipping ping"
-    return 0
-  fi
-
-  # Best-effort connectivity probe. The URL comes from the provider's
-  # runtime.toml healthcheck, so the installer does not guess
-  # protocol-specific probe URLs.
-  local http_status
-  if [ -z "$key_var" ]; then
-    # A transfer cut off by --max-time after a 2xx header did not answer.
-    http_status=$(curl --globoff -sS -o /dev/null -w '%{http_code}' \
-      --max-time "$MASC_INSTALL_PUBLIC_PING_TIMEOUT_S" \
-      "$ping_url" 2>/dev/null) || http_status=000
-  else
-    # Callers decide whether a ping is possible ([provider_ping_possible]).
-    [ -n "$key" ] || die "internal: authenticated ping for $key_var without a key"
-
-    # Feed the bearer header through an anonymous fd so the key is not written
-    # to disk and does not appear in curl's process arguments.
-    http_status=$(curl --globoff -sS -o /dev/null -w '%{http_code}' \
-      --max-time "$MASC_INSTALL_AUTH_PING_TIMEOUT_S" \
-      -H @<(printf 'Authorization: Bearer %s\n' "$key") \
-      "$ping_url" 2>/dev/null) || http_status=000
-  fi
-  report_ping_status "$idx" "${http_status:-000}" "$key_var"
-}
-
-# Name the cause of a failed ping from its HTTP status, so a rate limit (wait
-# and retry) is never mistaken for a refused key or a server that is down.
-# The URL can contain credentials. Diagnose the probe using its provider name.
-# A failed ping never stops the install.
-report_ping_status() {
-  local idx="$1" status="$2" key_var="$3" name
-  name=$(provider_name "$idx")
-  case "$status" in
-    2??|3??) return 0 ;;
-    429) warn "$name: rate limit or quota (HTTP 429) -- if a retry in a minute still fails, check credits and spend limits" ;;
-    401|403) warn "$name: credential refused (HTTP $status) -- not a rate limit; check ${key_var:-access to the endpoint}" ;;
-    402) warn "$name: quota or balance used up (HTTP 402) -- not a rate limit; check the plan or billing" ;;
-    5??) warn "$name: provider-side error (HTTP $status) -- usually temporary; retry shortly" ;;
-    000) warn "$name: could not reach the healthcheck endpoint -- check its URL, the proxy and network (or start the local server)" ;;
-    *) warn "$name: healthcheck returned HTTP $status" ;;
-  esac
-  return 1
-}
 
 print_workspace_command() {
   # Quote whole argv words for Bash/zsh, including env assignments. A custom
@@ -553,9 +113,6 @@ print_workspace_command() {
   if [ "${MASC_RUNTIME_EVENTS+x}" = x ]; then
     printf ' %q' "MASC_RUNTIME_EVENTS=$MASC_RUNTIME_EVENTS"
   fi
-  if [ -n "${AGENT_CORE_MODEL_CATALOG:-}" ]; then
-    printf ' %q' "AGENT_CORE_MODEL_CATALOG=$AGENT_CORE_MODEL_CATALOG"
-  fi
   printf ' %q' "$DEST" "$@" --base-path "$BASE_PATH" --port "$MASC_PORT"
   printf '\n'
 }
@@ -564,180 +121,108 @@ print_install_summary() {
   printf '\n%smasc %s installed.%s\n' "$c_grn" "$VERSION" "$c_off"
   printf 'Installed: server, TUI, dashboard and preflight tools\n'
   printf 'Workspace: %s\n\n' "$BASE_PATH"
-  if [ "$RUN_SETUP_JOURNEY" -eq 1 ]; then
+  if [ "$MODEL_STEP" = screens ]; then
     printf 'Open this workspace or continue setup:\n  '
     print_workspace_command
   else
-    printf 'Next: choose a model and sandbox, then open the Patchbay:\n  '
+    printf 'Next: choose a %ssandbox, then open the Patchbay:\n  ' "$([ "$MODEL_STEP" = connected ] || echo 'model and ')"
     print_workspace_command setup
   fi
   printf '\nSetup guides CLI sign-in or API credentials and sandbox preparation.\n'
   printf 'Install, upgrade and optional MCP/browser setup:\n  https://github.com/%s/blob/%s/docs/INSTALL.md\n\n' "$REPO" "$VERSION"
 }
 
-finish_setup_journey() {
-  [ "$RUN_SETUP_JOURNEY" -eq 1 ] || return 0
-  if [ "$DRY_RUN" -eq 1 ]; then
-    log "[dry-run] would open the installed workspace, model and sandbox setup journey"
-    return 0
-  fi
-  # The journey asks for a model and a sandbox, so it needs the terminal the
-  # workspace check already borrows: an installer read from a pipe leaves this
-  # child reading the pipe, and the wizard reports a cancellation nobody asked for.
-  local status=0
-  with_terminal_input "$DEST" setup --base-path "$BASE_PATH" --port "$MASC_PORT" >&2 || status=$?
-  case "$status" in
-    0) ;;
-    *)
-      warn "MASC is installed; setup did not finish. Resume with:"
-      printf '  ' >&2
-      print_workspace_command setup >&2
-      return 1
-      ;;
-  esac
-}
-
-run_wizard() {
-  local base_path="$1"
-  local provider_idx key observed=""
-  if [ -z "$WIZARD_PROVIDER" ] && is_tty; then
-    RUN_SETUP_JOURNEY=1
-    return
-  fi
-  load_provider_catalog "$base_path"
-  if [ -n "$WIZARD_PROVIDER" ]; then
-    provider_idx=$(provider_index_by_id "$WIZARD_PROVIDER") \
-      || die "unknown provider: $WIZARD_PROVIDER"
+# A workspace that was here before keeps the models its Keepers call, unless
+# this run asks for one.
+plan_model_step() {
+  [ "$WIZARD" != 0 ] || return 0
+  local asked=0
+  if [ "$WIZARD" = 1 ] || [ -n "$WIZARD_PROVIDER" ]; then asked=1; fi
+  if [ "$SEED_CONFIG" -eq 0 ] && [ ! -e "$BASE_PATH/.masc/config/runtime.toml" ]; then
+    [ "$asked" -eq 0 ] || die "$BASE_PATH has no settings to connect a model in; leave out --no-seed"
+    log "$BASE_PATH has no settings; leaving out the models"
+  elif [ "$asked" -eq 0 ] && [ "$CONFIG_PREEXISTING" -eq 1 ] && [ "$RESET_CONFIG" -eq 0 ]; then
+    log "the workspace was here before; its Keepers call the models they called"
+    log "run with --wizard to open the setup screens"
+  elif [ -z "$WIZARD_PROVIDER" ] && is_tty; then
+    MODEL_STEP=screens
   else
-    # No terminal and no --provider. Make the choice only when it is not a
-    # choice at all -- exactly one ready source; otherwise leave it to the
-    # operator rather than guess between several or seed a dead default.
-    compute_provider_availability
-    report_provider_availability
-    local green_idx
-    green_idx="$(single_green_index)"
-    if [ -n "$green_idx" ]; then
-      provider_idx="$green_idx"
-      observed="${PROVIDER_AVAIL[$provider_idx]}"
-      log "no terminal and no --provider; using the only ready source: ${PROVIDER_NAMES[$provider_idx]}"
-    elif [ "$WIZARD" = "1" ]; then
-      die "no terminal, no --provider, and not exactly one ready source; pass --provider or --no-wizard"
-    else
-      log "non-interactive shell and no single ready source; skipping first-time setup wizard"
-      log "set [runtime].default in .masc/config/runtime.toml to finish setup"
-      return 0
-    fi
+    MODEL_STEP=connect
   fi
-
-  key=$(wizard_env_key "$provider_idx")
-
-  update_runtime_default "$base_path" "${PROVIDER_DEFAULT_RUNTIME_IDS[$provider_idx]}" \
-    || die "could not update runtime.toml default"
-
-  # The one thing left for the operator, said once and named exactly. The
-  # server reads this variable from its own environment, so a key that is not
-  # there yet has to be exported where the server will be started.
-  local key_var
-  key_var=$(provider_key_var "$provider_idx")
-  if [ -n "$key_var" ] && [ -z "$key" ]; then
-    warn "$key_var is not set; export it in the shell that starts masc:"
-    printf '    export %s=...\n' "$key_var" >&2
-  fi
-
-  if [ "$DRY_RUN" -eq 1 ]; then
-    return 0
-  fi
-
-  if ! is_tty; then
-    # A connectivity check failure is report-only on scripted installs.
-    if [ "${MASC_INSTALL_NO_PING:-0}" = "1" ]; then
-      return 0
-    fi
-    # Automatic selection already checked the CLI login or the public URL.
-    # An authenticated check still needs to send the selected provider's key.
-    if provider_connection_observed "$observed" &&
-       { [ "${PROVIDER_KINDS[$provider_idx]}" = subscription ] || [ -z "$key_var" ]; }; then
-      log "provider connectivity: ok"
-      return 0
-    fi
-    if ! provider_ping_possible "$provider_idx" "$key"; then
-      log "missing credential or healthcheck for $(provider_name "$provider_idx"); skipping the connectivity check"
-    else
-      local ping_status=0
-      ping_provider "$provider_idx" "$key" || ping_status=$?
-      case "$ping_status" in
-        0) log "provider connectivity: ok" ;;
-        3) log "login probe unavailable for $(provider_name "$provider_idx"); verify sign-in with its CLI" ;;
-        *) warn "provider connectivity check did not pass; masc will retry at first turn" ;;
-      esac
-    fi
-    return 0
-  fi
-
-  if ! provider_ping_possible "$provider_idx" "$key"; then
-    log "missing credential or healthcheck for $(provider_name "$provider_idx"); skipping the connectivity check"
-    return 0
-  fi
-
-  echo >&2
-  printf '? Test connectivity to provider? [Y/n] ' >&2
-  local answer
-  read_terminal_line answer || true
-  case "$answer" in
-    [Nn]*) ;;
-    *)
-      local ping_status=0
-      ping_provider "$provider_idx" "$key" || ping_status=$?
-      case "$ping_status" in
-        0) log "provider ping: ok" ;;
-        3) log "login probe unavailable for $(provider_name "$provider_idx"); verify sign-in with its CLI" ;;
-        *)
-          echo >&2
-          printf '? Connectivity check failed. [retry/skip/abort] ' >&2
-          local action
-          read_terminal_line action || true
-          case "$action" in
-            retry|Retry|r) run_wizard "$base_path" ;;
-            skip|Skip|s) ;;
-            *) die "aborted by user" ;;
-          esac
-          ;;
-      esac
-      ;;
+  [ "$DRY_RUN" -eq 1 ] || return 0
+  case "$MODEL_STEP" in
+    none) ;;
+    screens) log "[dry-run] would open the setup screens" ;;
+    connect) log "[dry-run] would connect ${WIZARD_PROVIDER:-the login or key this computer has, if it is the only one}" ;;
   esac
 }
 
-maybe_run_wizard() {
-  local base_path="$1"
-  local runtime_file="$base_path/.masc/config/runtime.toml"
-
-  if [ "$WIZARD" = "0" ]; then
-    return 0
-  fi
-
-  if [ ! -e "$runtime_file" ]; then
-    if [ "$WIZARD" = "1" ] || [ -n "$WIZARD_PROVIDER" ]; then
-      die "runtime.toml not found; cannot run wizard (did you mean to seed config?)"
+# Connects the service of --provider. Without one, the only login or key of this
+# computer needs no choice; with none or several the choice is a person's. A key
+# that a client here runs on is found for its API too, and is one choice. Where
+# Keepers call one of several already, as in a new workspace, nothing has to be
+# connected: one account that answers is enough.
+connect_model() {
+  local service="$WIZARD_PROVIDER" status=0 found called here
+  if [ -z "$service" ]; then
+    # A refusal is JSON as well, and says why.
+    found=$("$DEST" models found --base-path "$BASE_PATH" --port "$MASC_PORT") || true
+    found=$(printf '%s' "$found" | python3 -c '
+import json, sys
+answer = json.load(sys.stdin)
+if "error" in answer:
+    sys.exit("warn: " + answer["error"])
+rows = [row for row in answer["found"] if row["source"] != "LOCAL_SERVER"]
+accounts = {row["account"] for row in rows}
+here = [row for row in rows if not accounts.intersection(row["sameLoginAs"])]
+labels = {row["name"]: row["label"] for row in answer["accounts"]}
+calls = answer["default"]["calls"] if answer["default"] else []
+called = dict.fromkeys(step["accounts"][0] for step in calls if step["accounts"][0] in accounts)
+print(here[0]["service"] if len(here) == 1 else "")
+print(", then ".join(labels[account] for account in called))
+print(", ".join(row["label"] for row in here) or "no login and no key")') || return 1
+    { IFS= read -r service; IFS= read -r called; IFS= read -r here; } <<<"$found"
+    log "found here: $here"
+    if [ -z "$service" ] && [ -n "$called" ]; then
+      log "Keepers already call $called; connect another with --provider, or in a terminal with masc setup"
+      if [ "${MASC_INSTALL_NO_PING:-}" != 1 ]; then
+        "$DEST" models check-default --base-path "$BASE_PATH" --port "$MASC_PORT" </dev/null || return 1
+      fi
+      MODEL_STEP=connected
+      return 0
+    elif [ -z "$service" ]; then
+      log "nothing was connected: name a service with --provider, or choose in a terminal with masc setup"
+      return 1
     fi
-    log "runtime.toml not found; skipping first-time setup wizard"
-    log "set [runtime].default in .masc/config/runtime.toml to finish setup"
-    return 0
   fi
-
-  # "First-time" means the config root was not already here. A workspace that was
-  # already configured keeps the [runtime].default it has; --wizard or --reset-config
-  # asks for the choice again.
-  if [ "$CONFIG_PREEXISTING" -eq 1 ] && [ "$RESET_CONFIG" -eq 0 ] && [ "$WIZARD" != "1" ] && [ -z "$WIZARD_PROVIDER" ]; then
-    log "config root was already here; skipping first-time setup wizard"
-    log "run with --wizard to choose a provider again"
-    return 0
+  # An installer read from a pipe is this program's standard input.
+  "$DEST" setup --connect "$service" --base-path "$BASE_PATH" --port "$MASC_PORT" </dev/null || status=$?
+  if [ "$status" -eq "$MASC_SETUP_NO_ANSWER" ]; then
+    warn "$service is connected and gave no answer yet; Keepers ask it again at their first turn"
+    status=0
   fi
+  [ "$status" -ne 0 ] || MODEL_STEP=connected
+  return "$status"
+}
 
-  # The non-TTY, no --provider case is decided inside run_wizard now: it can
-  # auto-select when exactly one source is ready (zero-config), and otherwise
-  # skips or, under --wizard, errors -- the same outcomes as before, but only
-  # after checking whether a choice was even needed.
-  run_wizard "$base_path"
+finish_model_step() {
+  case "$MODEL_STEP" in
+    none) return 0 ;;
+    # The screens need the terminal the workspace check already borrows: an
+    # installer read from a pipe leaves this child reading the pipe, and setup
+    # reports a cancellation nobody asked for.
+    screens) if with_terminal_input "$DEST" setup --base-path "$BASE_PATH" --port "$MASC_PORT" >&2; then return 0; fi ;;
+    connect)
+      if connect_model; then return 0; fi
+      # Nobody asked this run for a model. The summary names the command that
+      # connects one.
+      if [ "$WIZARD" != 1 ] && [ -z "$WIZARD_PROVIDER" ]; then return 0; fi
+      ;;
+  esac
+  warn "MASC is installed; setup did not finish. Resume with:"
+  printf '  ' >&2
+  print_workspace_command setup >&2
+  return 1
 }
 
 is_tty() { [ -t 2 ] && { [ -t 0 ] || ( : </dev/tty ) 2>/dev/null; }; }
@@ -959,7 +444,7 @@ uninstall_masc() {
     die "unfinished installation transaction at $uninstall_prefix/.masc-install-transaction; recover or roll back that installation before uninstalling"
   fi
   local targets=()
-  for name in masc masc-tui masc-deployment-preflight-helper masc-check-runtime-deployment-preflight masc-exec-ssh-bootstrap masc-native-addon-launcher masc-browser-addon-worker masc-addon-worker; do
+  for name in masc masc-tui masc-deployment-preflight-helper masc-check-runtime-deployment-preflight masc-exec-ssh-bootstrap masc-native-addon-launcher masc-browser-addon-worker masc-addon-worker masc-result-filter; do
     target="$uninstall_prefix/$name"
     [ ! -d "$target" ] || [ -L "$target" ] || die "refusing to remove unexpected executable directory: $target"
     targets+=("$target")
@@ -1158,6 +643,7 @@ SSH_BOOTSTRAP_ASSET="masc-exec-ssh-bootstrap-$PLATFORM_SUFFIX"
 ADDON_LAUNCHER_ASSET="masc-native-addon-launcher-$PLATFORM_SUFFIX"
 BROWSER_ADDON_WORKER_ASSET="masc-browser-addon-worker-$PLATFORM_SUFFIX"
 ADDON_WORKER_ASSET="masc-addon-worker-$PLATFORM_SUFFIX"
+RESULT_FILTER_ASSET="masc-result-filter-$PLATFORM_SUFFIX"
 DASHBOARD_ASSET="masc-dashboard-$PLATFORM_SUFFIX.tar.gz"
 BUNDLE_HELPER_ASSET="masc-release-dashboard-bundle-$PLATFORM_SUFFIX.py"
 log "platform: $ASSET"
@@ -1203,7 +689,6 @@ cleanup_install_temp_files() {
   fi
   [ -z "$RUNTIME_STAGE" ] || rm -rf "$RUNTIME_STAGE"
   rm -f "$CHECKSUMS_FILE"
-  [ -z "${CATALOG_FILE:-}" ] || rm -f "$CATALOG_FILE"
   local partial
   if [ "${#PARTIAL_FILES[@]}" -gt 0 ]; then
     for partial in "${PARTIAL_FILES[@]}"; do
@@ -1294,26 +779,10 @@ SSH_BOOTSTRAP_DEST="$PREFIX/masc-exec-ssh-bootstrap"
 ADDON_LAUNCHER_DEST="$PREFIX/masc-native-addon-launcher"
 BROWSER_ADDON_WORKER_DEST="$PREFIX/masc-browser-addon-worker"
 ADDON_WORKER_DEST="$PREFIX/masc-addon-worker"
-
-model_catalog_env_value() {
-  if [ -n "${AGENT_CORE_MODEL_CATALOG:-}" ]; then
-    echo "$AGENT_CORE_MODEL_CATALOG"
-  else
-    echo ""
-  fi
-}
+RESULT_FILTER_DEST="$PREFIX/masc-result-filter"
 
 run_masc_with_install_env() {
-  local catalog
-  catalog=$(model_catalog_env_value)
-  if [ -n "$catalog" ]; then
-    AGENT_CORE_MODEL_CATALOG="$catalog" \
-      MASC_RUNTIME_EVENTS="${MASC_RUNTIME_EVENTS:-0}" \
-      "$@"
-  else
-    MASC_RUNTIME_EVENTS="${MASC_RUNTIME_EVENTS:-0}" \
-      "$@"
-  fi
+  MASC_RUNTIME_EVENTS="${MASC_RUNTIME_EVENTS:-0}" "$@"
 }
 
 masc_responds_to_version() {
@@ -1420,6 +889,8 @@ install_release_companion "$BROWSER_ADDON_WORKER_ASSET" "$BROWSER_ADDON_WORKER_D
 # finds it only beside the real masc, never on PATH, so it lands in the
 # release directory with masc.
 install_release_companion "$ADDON_WORKER_ASSET" "$ADDON_WORKER_DEST"
+# The program keeper_artifact_read's filter runs in, found the same way.
+install_release_companion "$RESULT_FILTER_ASSET" "$RESULT_FILTER_DEST"
 
 # The guest exec shim. The release ships one static Linux
 # binary per guest architecture; the guest is arm64 on an Apple Silicon host
@@ -1480,7 +951,7 @@ install_guest_shim() {
 
 # Fetch and verify both halves before publishing the new runtime. The helper
 # installs an immutable release directory and one atomic executable pointer;
-# EXIT rolls it back if later seeding/wizard/smoke fails.
+# EXIT rolls it back if later seeding/smoke fails.
 fetch_bundle_asset() {
   local asset="$1" target="$2"
   fetch_release_checksums
@@ -1547,7 +1018,6 @@ if [ "$SEED_CONFIG" -eq 1 ]; then
   RUNTIME_FILE="$CONFIG_DIR/runtime.toml"
 
   # Package publication waits until the binary/dashboard transaction commits.
-  # Config seeding is needed by the wizard before that boundary.
   if [ -e "$RUNTIME_FILE" ] && [ "$RESET_CONFIG" -eq 0 ]; then
     CONFIG_PREEXISTING=1
     log "preserving existing config at $CONFIG_DIR; builtin Skills refresh after bundle commit"
@@ -1580,16 +1050,8 @@ fi
 
 case ":$PATH:" in *":$PREFIX:"*) ;; *) PATH="$PREFIX:$PATH"; export PATH; hash -r ;; esac
 
-# --- 4b. first-run wizard ------------------------------------------------------
-if [ "$DRY_RUN_WITHOUT_PYTHON" -eq 1 ]; then
-  if [ -n "$WIZARD_PROVIDER" ]; then
-    log "[dry-run] requested provider: $WIZARD_PROVIDER; catalog validation and runtime selection require the planned bundled Python and installed binary"
-  elif [ "$WIZARD" != 0 ]; then
-    log "[dry-run] provider wizard requires the planned bundled Python and installed binary"
-  fi
-else
-  maybe_run_wizard "$BASE_PATH"
-fi
+# --- 4b. models ----------------------------------------------------------------
+plan_model_step
 
 # --- 4c. keeper team preset ----------------------------------------------------
 # Seeds presets/<preset>/keepers into the config root (verified via
@@ -1768,5 +1230,5 @@ if [ "$DRY_RUN" -eq 0 ] && [ "$SEED_CONFIG" -eq 1 ]; then
 fi
 # Setup can start a runtime and write workspace state. Run it only after the
 # installed bundle is committed, so cancelling setup cannot roll the binary back.
-finish_setup_journey
+finish_model_step
 print_install_summary

@@ -26,7 +26,7 @@ TUI Config 화면은 2초마다 `GET /api/v1/runtime/config/raw` 로 runtime.tom
 
 ### 1.1 서버 프로세스
 
-모두 `commit_config_text_locked` 를 지난다. `edit_config_text`, `save_config_text*`, `commit_runtime_config_text`, `Runtime_setup_batch` 가 그 함수를 부른다. 대시보드 원문 저장(`POST /api/v1/runtime/config/raw`), keeper 배정, prompt preset, web search·voice·credential·account 설정 route, lane 편집이 여기에 든다. #48036 의 독립 리뷰가 호출처를 하나씩 확인했다.
+모두 `commit_config_text_locked` 를 지난다. `edit_config_text`, `save_config_text*`, `commit_runtime_config_text` 가 그 함수를 부른다. 대시보드 원문 저장(`POST /api/v1/runtime/config/raw`), keeper 배정, prompt preset, web search·voice·credential·account 설정 route, lane 편집이 여기에 든다. #48036 의 독립 리뷰가 호출처를 하나씩 확인했다.
 
 시작할 때의 rollback 과 config-root 시드는 이 함수를 지나지 않는다. 둘 다 알림 fiber 와 listener 가 서기 전에 돌아서, 그 쓰기를 놓치는 reader 는 없다.
 
@@ -40,18 +40,17 @@ Keeper 목록의 정렬과 보기(`submit_keeper_preference`)는 runtime.toml �
 
 ### 1.3 CLI 프로세스
 
-여섯 명령은 쓸 곳을 커널에 묻는다(3.2). lease 를 쥔 프로세스가 이 port 를 한 사용자 서버로 알리면 서버로 보낸다. lease 를 쥔 프로세스가 없으면 직접 쓴다. 그 밖의 주인이면 쓰지 않고 멈춘다.
+다섯 명령은 쓸 곳을 커널에 묻는다(3.2). lease 를 쥔 프로세스가 이 port 를 한 사용자 서버로 알리면 서버로 보낸다. lease 를 쥔 프로세스가 없으면 직접 쓴다. 그 밖의 주인이면 쓰지 않고 멈춘다.
 
 | 명령 | 커널이 서버를 말할 때 | lease 를 쥔 프로세스가 없을 때 |
 |---|---|---|
 | `masc config set` | 원문 route (`Masc_cli_runtime_config_remote.save`) | `Runtime_setting_set.apply` |
 | `masc web-search-setup` | 원문 route (`Masc_cli_runtime_config_remote.save`) | `Web_search_setup.apply` |
 | `masc voice-local-setup` | voice setup route (`Masc_cli_runtime_config_remote.apply_voice_setup`) | `Voice_setup.apply` |
-| `masc runtime-default-set` | 원문 route (`Runtime.runtime_default_text`, `--setup-lanes` 면 `Runtime.first_run_runtime_text`) | `Runtime.set_runtime_default`, `Runtime.set_first_run_runtime` |
 | `masc browser-lane-setup` | 원문 route. bidi·automation·ego 표를 서버 원문에 계획하고 저장한다(`Masc_cli_runtime_config_remote.table_store`) | 같은 계획을 파일에 쓴다(`Runtime_table_edit.file_store`) |
-| `masc runtime-setup-batch` | 서버 원문으로 정하고 임시 사본에서 검증한 뒤, 저장만 원문 route 로(`Runtime_setup_batch.configure_text`, `Masc_cli_runtime_config_remote.publish_setup_text`) | `Runtime_setup_batch.configure`. 임시 사본에 `runtime-default-set` 을 돌려 검증한 뒤 원래 파일에 쓴다 |
+| `masc models connect` | 받은 요청을 그대로 `POST /api/v1/runtime/models/accounts` 로 보낸다(`Masc_cli_runtime_config_remote.post_json`) | `Server_model_connection.connect`. 서버의 그 route 가 부르는 함수와 같다 |
 
-`runtime-setup-batch` 는 `scripts/install-runtime-setup.py` 가 `runtime-setup-inventory` 다음에 부른다. inventory 도 같은 커널 읽기로 읽을 곳을 정한다. 커널이 말한 서버가 있으면 서버 원문을 읽는다. 그래서 batch 가 비교하는 revision 과 같은 원문에서 나온다. lease 를 쥔 프로세스가 없으면 파일을 읽고, 그 밖의 주인이면 읽지 않고 멈춘다. batch 가 임시 사본에 부르는 `runtime-default-set` 은 그 사본의 lease 를 쥔 프로세스가 없어서 사본에 직접 쓴다.
+`masc models connect` 는 `scripts/install-runtime-setup.py` 가 `masc models found` 다음에 부른다. `found` 도 같은 커널 읽기로 읽을 곳을 정한다. 커널이 말한 서버가 있으면 서버 원문을 읽는다. 그래서 `connect` 가 비교하는 revision 과 같은 원문에서 나온다. lease 를 쥔 프로세스가 없으면 파일을 읽고, 그 밖의 주인이면 읽지 않고 멈춘다.
 
 ## 2. 문제
 
@@ -93,8 +92,6 @@ TUI 는 서버에 붙어서만 돈다. 그러니 화면 설정을 쓸 때 서버
 
 전제가 하나 있다. 명령과 서버가 같은 lease root 를 읽어야 한다. lease root 는 `<base>/.masc-owner` 이거나 `MASC_BASE_PATH_LEASE_DIR` 이 가리키는 디렉터리다. 서버를 띄운 셸과 명령을 실행하는 셸에서 이 값이 다르면 명령은 lease 를 찾지 못하고, 서버가 도는데도 파일을 직접 쓴다. 이때 port 에 물어 서버를 찾는 길은 두지 않는다. port 의 답으로는 그 프로세스가 이 워크스페이스의 서버인지 알 수 없기 때문이다.
 
-`runtime-default-set --setup-lanes` 의 편집은 CLI 가 읽은 모델 카탈로그로 정한다(어느 runtime 이 만들어지는지, 판정 lane 에 넣을 수 있는지). CLI 는 서버 시작과 같은 카탈로그 원본을 읽지만, 셸에서 `AGENT_CORE_MODEL_CATALOG` 를 서버와 다르게 내보내면 서버의 저장 검사가 거절하거나(400), 서버였다면 고르지 않았을 판정 slot 이 저장될 수 있다. `runtime-setup-batch` 의 임시 사본 검증과 probe 도 CLI 의 카탈로그로 하고, 저장할 때 서버가 다시 검사한다. 이 차이를 없애려면 서버 route 로 선택만 보내야 한다.
-
 재시작이 필요한 설정은 서버로 저장해도 바로 쓰이지 않는다. 서버는 부팅 때 적용한 값과 저장된 값을 비교하고, 다르면 그 키를 `pending_restart` 로 보여 준다(`lib/keeper_runtime/keeper_runtime_config.ml` `application_status`). 그래서 CLI 의 "실행 중인 서버는 재시작할 때 읽는다" 안내는 서버로 쓸 때도 맞다.
 
 ### 3.3 고르지 않은 길
@@ -115,7 +112,7 @@ TUI 는 서버에 붙어서만 돈다. 그러니 화면 설정을 쓸 때 서버
 | L2c | TUI: 1.2 의 쓰기를 순서를 지키는 writer 하나로 L1 route 에 보낸다(`Masc_tui_preference_writer`). Worker TUI 는 저장하지 못했다고 한 번 알린다 | 빠르게 두 번 고른 값이 고른 순서대로 저장되는지 |
 | L2d | TUI: `[tui]` 는 L2a·L1 로만 읽고 쓴다. 언어·candle·opening 은 `Tui_preference` 타입을 쓴다 | bin/ 에 `Runtime.edit_config_text` 가 남지 않는지 |
 | L3 | CLI: 3.2 의 세 명령이 서버가 답하면 서버로 쓴다. L3a 는 서버 찾기와 원문 저장 client, `masc config set`. L3b 는 `masc web-search-setup`, L3c 는 `masc voice-local-setup` | 서버가 떠 있을 때 쓰면 알림이 나가고 서버 설정이 바로 바뀌는지, 서버가 없을 때는 지금처럼 쓰는지 |
-| L3d | CLI: `masc runtime-default-set`, `masc runtime-setup-batch`, `masc browser-lane-setup` 도 서버가 답하면 서버로 쓴다. L3a 처럼 각 쓰기를 원문 편집으로 나누고 원문 route 로 저장한다(사용자 결정 2026-11-04). 명령마다 PR 하나: L3d-1 `runtime-default-set`, L3d-2 `browser-lane-setup`, L3d-3 `runtime-setup-batch` | L3 과 같다 |
+| L3d | CLI: `masc browser-lane-setup` 도 서버가 답하면 서버로 쓴다. L3a 처럼 쓰기를 원문 편집으로 나누고 원문 route 로 저장한다(사용자 결정 2026-11-04) | L3 과 같다 |
 | L4 | TUI Config 화면이 `runtime_config_changed` 에 읽고 실패하면 다시 읽는다. 2초 분기를 지운다 | 알림 하나에 읽기 하나, 주기에는 읽지 않는지(PTY) |
 
 L2b·L2c·L2d 는 PR 하나로 들어간다. 읽기만 서버로 옮기면, 쓰기를 옮길 때까지 TUI 는 서버 파일을 읽고 자기 파일에 쓴다. 두 프로세스가 runtime.toml 을 서로 다른 경로로 찾는 경우 바로 그 기간에 설정을 잃는다. 쓰기만 먼저 옮겨도 같다.

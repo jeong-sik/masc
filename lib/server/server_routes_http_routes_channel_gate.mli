@@ -1,9 +1,7 @@
-(** Server_routes_http_routes_channel_gate — HTTP routes for the
-    channel-gate connector dashboard surface.
-
-    Wires read-only operator endpoints exposing the state of every
-    registered connector. Daemon-side fetch fibers are spawned under
-    [~sw]; periodic refresh uses [~clock]. *)
+(** HTTP routes under [/api/v1/gate]: an inbound message from an external
+    channel, one connector's status, bindings, switches and credentials, the
+    Keeper Slack apps, a Keeper's sandbox logs and shims, and the Keeper
+    roster the native clients read. *)
 
 val add_routes :
   sw:Eio.Switch.t ->
@@ -20,36 +18,19 @@ val add_routes_with :
 (** {!add_routes} with the Slack that the Keeper-app save route asks before
     it changes anything, given by the caller. {!add_routes} passes {!Server_slack_app_token_check.slack_api}. *)
 
-val record_validation_error_metric :
-  duration_ms:int -> string -> string -> unit
+val with_slack_apps_crud_lock : (unit -> 'a) -> 'a
+(** Held while a Slack app file is judged and written. *)
+
+val with_discord_config_crud_lock : (unit -> 'a) -> 'a
+val with_telegram_config_crud_lock : (unit -> 'a) -> 'a
 
 val resolve_connector_status_name : ?name:string -> unit -> string option
 
-(** Dispatch a Keeper list/status read and prepare its projected response on
-    the shared read-only executor when available. Authentication belongs to
-    the calling route; the HTTP response is written on the caller's domain.
-    This helper is not for mutating Keeper tools. *)
-val respond_keeper_tool_json :
-  ?config:Workspace.config ->
-  ?project:(Yojson.Safe.t -> Yojson.Safe.t) ->
-  ?kind:Pool_work.kind ->
-  sw:Eio.Switch.t ->
-  clock:float Eio.Time.clock_ty Eio.Resource.t ->
-  Mcp_server.server_state ->
-  Httpun.Request.t ->
-  Http_reqd.t ->
-  tool_name:string ->
-  args:Yojson.Safe.t ->
-  unit
+val http_status_of_outbound : Channel_gate.outbound_message -> Httpun.Status.t
+(** What [POST /api/v1/gate/message] answers an accepted message with: 202
+    while its turn is still to come, 200 once there is a reply or an end. *)
 
-module Sandbox_read_for_testing : sig
-  val work_kind : Pool_work.kind
-  val capture_workspace :
-    Mcp_server.server_state -> Httpun.Request.t ->
-    (Workspace.config, Workspace.expected_workspace_error) result
-  val http_status_code_of_outbound : Channel_gate.outbound_message -> int
-  val http_status_code_of_gate_error : Channel_gate.gate_error -> int
-end
+val http_status_of_gate_error : Channel_gate.gate_error -> Httpun.Status.t
 
 module Gate_roster_for_testing : sig
   val add_route :

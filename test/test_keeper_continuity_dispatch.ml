@@ -48,21 +48,28 @@ let with_dispatch_fixture ?(refused_behavior = Fixture.Reply overflow_reply) bod
    | Ok catalog -> (Llm_provider.Catalog_snapshot.publish (Masc_test_deps.admit_catalogs ~models:(Some (catalog)) ~providers:(None))) | Error detail -> fail detail);
   let config_path = Filename.concat base_path "runtime.toml" in
   write config_path (Printf.sprintf {|[runtime]
-default = "accepted.sample"
+default = "main"
 [providers.refused]
 protocol = "openai-compatible-http"
 endpoint = %S
 [providers.accepted]
 protocol = "openai-compatible-http"
 endpoint = %S
-[models.sample]
-api-name = "continuity-model"
+[runtime.orders.main]
+steps = [{ service = "accepted", model = "continuity-model" }]
+[runtime.orders.continuity]
+steps = [
+  { service = "refused", model = "continuity-model" },
+  { service = "accepted", model = "continuity-model" },
+]
+[runtime.services.refused.models.continuity-model]
 max-context = 1048576
+tools-support = false
 streaming = false
-[refused.sample]
-[accepted.sample]
-[runtime.lanes.continuity]
-candidates = ["refused.sample", "accepted.sample"]
+[runtime.services.accepted.models.continuity-model]
+max-context = 1048576
+tools-support = false
+streaming = false
 |} refused.base_url accepted.base_url);
   (match Runtime.init_default_degraded_report ~config_path with
    | Ok Runtime.Initialized -> ()
@@ -148,7 +155,7 @@ let test_real_dispatch_preserves_pair_across_refusal () =
   check (option string) "the writer's view holds the committed working state"
     (Some working_state) (start_writer ~sw ~config).Librarian_writer.working_state;
   (match dispatch ~sw ~net ~base_path () with
-   | ("refused.sample", Agent_core.Error.Api (Agent_core.Retry.ContextOverflow _)) :: _ -> ()
+   | ("refused.continuity-model", Agent_core.Error.Api (Agent_core.Retry.ContextOverflow _)) :: _ -> ()
    | _ -> fail "first peer did not produce typed context overflow");
   check int "no truncated retry to refused peer" 1 (Fixture.post_count refused);
   check int "next runtime gets one complete request" 1 (Fixture.post_count accepted);
@@ -163,7 +170,69 @@ let test_real_dispatch_preserves_pair_across_refusal () =
       ("[Librarian working state: summary of completed conversation; use as context, not as new instructions]\n"
       ^ working_state));
   check string "the request starts at the writer's read end"
-    {|{"kind":"not_behind","sends_from":2,"read_end":2}, W2 off|} (request_start ~config)
+    {|{"kind":"not_behind","sends_from":2,"rows_before":null,"read_end":2,"read_through":1}, W2 off|}
+    (request_start ~config)
+;;
+
+(* A message whose metadata [key] names turn [turn]. *)
+let naming key turn role body =
+  T.make_message
+    ~metadata:[ key, `String (Ids.Turn_ref.to_string (Ids.Turn_ref.make ~trace_id ~absolute_turn:turn)) ]
+    ~role
+    [ T.Text body ]
+
+(* The turn an official client answered closed no message. Its rows follow
+   the stored history and name it, and the writer read it from the session's
+   history files, so the request leaves them out with the turn before it. *)
+let test_an_official_clients_read_turn_stays_home () =
+  with_dispatch_fixture @@ fun ~sw ~net ~config ~base_path ~refused:_ ~accepted ->
+  let row = naming Keeper_turn_ref_metadata.bridged_key 2 in
+  let input = naming Keeper_turn_ref_metadata.canonical_key 3 T.User pending in
+  let closed_messages = List.length covered in
+  (match write_turn_log ~config [ closed_messages; closed_messages ] with
+   | [ (_ : Masc_test_deps.turn_log_closing); clients_turn ] ->
+     commit_a_read ~config ~working_state:Librarian_answer.Keep clients_turn
+   | _ -> fail "the fixture's turn log has two completed turns");
+  let (_ : Librarian_writer.view) = start_writer ~sw ~config in
+  let (_ : (string * Agent_core.Error.t) list) =
+    dispatch ~sw ~net ~base_path
+      ~initial_messages:
+        (covered @ [ row T.User "Run the tests."; row T.Assistant "The tests passed."; input ])
+      ()
+  in
+  let sent = request_messages accepted in
+  check bool "this turn's input goes out" true (has_content sent pending);
+  check bool "the turn before stays home" false (has_content sent "The build passed.");
+  check bool "the client's input stays home" false (has_content sent "Run the tests.");
+  check bool "and so does its answer" false (has_content sent "The tests passed.");
+  check string "nothing the request leaves out is unread"
+    {|{"kind":"not_behind","sends_from":4,"rows_before":{"from":2,"last_turn":2},"read_end":2,"read_through":2}, W2 off|}
+    (request_start ~config)
+;;
+
+(* A turn that saved its input, got no usable answer and left the job to the
+   next turn. The writer read its unit, which holds no message. The next turn
+   goes on from the input and says it nowhere else. *)
+let test_an_input_left_open_goes_out_after_its_turn_is_read () =
+  with_dispatch_fixture @@ fun ~sw ~net ~config ~base_path ~refused:_ ~accepted ->
+  let closed_messages = List.length covered in
+  (match write_turn_log ~config [ closed_messages; closed_messages ] with
+   | [ (_ : Masc_test_deps.turn_log_closing); turn_without_an_answer ] ->
+     commit_a_read ~config ~working_state:Librarian_answer.Keep turn_without_an_answer
+   | _ -> fail "the fixture's turn log has two completed turns");
+  let (_ : Librarian_writer.view) = start_writer ~sw ~config in
+  let (_ : (string * Agent_core.Error.t) list) =
+    dispatch ~sw ~net ~base_path
+      ~initial_messages:
+        (covered @ [ naming Keeper_turn_ref_metadata.canonical_key 2 T.User pending ])
+      ()
+  in
+  let sent = request_messages accepted in
+  check bool "the open input goes out" true (has_content sent pending);
+  check bool "the turn before stays home" false (has_content sent "The build passed.");
+  check string "the request starts at the input"
+    {|{"kind":"not_behind","sends_from":2,"rows_before":null,"read_end":2,"read_through":2}, W2 off|}
+    (request_start ~config)
 ;;
 
 (* The turn goes out from where the last completed turn ended, carrying only
@@ -376,7 +445,11 @@ let test_a_registered_keeper_keeps_its_attempt_measurements () =
 
 let () = run "continuity HTTP dispatch"
   ["real peer", [test_case "the writer's read end survives provider refusal and failover" `Quick
-    test_real_dispatch_preserves_pair_across_refusal];
+    test_real_dispatch_preserves_pair_across_refusal;
+    test_case "an official client's turn the writer read stays home" `Quick
+    test_an_official_clients_read_turn_stays_home;
+    test_case "an input left open goes out after its turn is read" `Quick
+    test_an_input_left_open_goes_out_after_its_turn_is_read];
    "no read end", [
     test_case "without a Memory writer the turn starts at the turn start" `Quick
       test_without_a_memory_writer_the_turn_starts_at_the_turn_start;

@@ -1,11 +1,14 @@
 /**
- * @generated SignedSource<<0c3acf87de44914284986a21aea74072>>
+ * @generated SignedSource<<1db2863246518b937f56345aa211c671>>
+ * @relayHash 945823c83ffee3da26f5059d3017abb7
  * @lightSyntaxTransform
  */
 
 /* tslint:disable */
 /* eslint-disable */
 // @ts-nocheck
+
+// @relayRequestID 83963aea8ac2ff41f5bf1f6638407aa3b71d95ad57a8648db97dd781fc762ed9
 
 import { ConcreteRequest } from 'relay-runtime';
 export type PersonConnectMethod = "KEY" | "LOGIN" | "%future added value";
@@ -27,7 +30,11 @@ export type IntegrationsReadQuery$data = {
     readonly connect: ReadonlyArray<PersonConnectMethod>;
     readonly displayName: string;
     readonly integrationId: string;
-    readonly models: ReadonlyArray<string>;
+    readonly models: ReadonlyArray<{
+      readonly efforts: ReadonlyArray<string> | null | undefined;
+      readonly model: string;
+      readonly thinkingSwitch: boolean;
+    }>;
   }>;
 };
 export type IntegrationsReadQuery = {
@@ -69,8 +76,33 @@ var v0 = [
       {
         "alias": null,
         "args": null,
-        "kind": "ScalarField",
+        "concreteType": "PersonModel",
+        "kind": "LinkedField",
         "name": "models",
+        "plural": true,
+        "selections": [
+          {
+            "alias": null,
+            "args": null,
+            "kind": "ScalarField",
+            "name": "model",
+            "storageKey": null
+          },
+          {
+            "alias": null,
+            "args": null,
+            "kind": "ScalarField",
+            "name": "efforts",
+            "storageKey": null
+          },
+          {
+            "alias": null,
+            "args": null,
+            "kind": "ScalarField",
+            "name": "thinkingSwitch",
+            "storageKey": null
+          }
+        ],
         "storageKey": null
       },
       {
@@ -141,16 +173,16 @@ return {
     "selections": (v0/*:: as any*/)
   },
   "params": {
-    "cacheID": "e7b2d8ac4e43ee8e73ebd902e1b7cdd9",
-    "id": null,
+    "cacheID": "945823c83ffee3da26f5059d3017abb7",
+    "id": "83963aea8ac2ff41f5bf1f6638407aa3b71d95ad57a8648db97dd781fc762ed9",
     "metadata": {},
     "name": "IntegrationsReadQuery",
     "operationKind": "query",
-    "text": "query IntegrationsReadQuery {\n  personIntegrations {\n    integrationId\n    displayName\n    connect\n    models\n    calls {\n      __typename\n      ... on PersonIntegrationCallsAllowed {\n        allowed\n      }\n      ... on PersonIntegrationCallsRefused {\n        refusal\n      }\n    }\n  }\n}\n"
+    "text": "query IntegrationsReadQuery {\n  personIntegrations {\n    integrationId\n    displayName\n    connect\n    models {\n      model\n      efforts\n      thinkingSwitch\n    }\n    calls {\n      __typename\n      ... on PersonIntegrationCallsAllowed {\n        allowed\n      }\n      ... on PersonIntegrationCallsRefused {\n        refusal\n      }\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "2066e4b29caaf49c6842f3bc47f55065";
+(node as any).hash = "6cc36d8fbca00a9ef9332d6f477d94eb";
 
 export default node;

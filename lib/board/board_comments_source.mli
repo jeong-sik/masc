@@ -6,6 +6,7 @@ type read =
   | Complete of {
       observation : comments_source_observation;
       comments : comment list;
+      rows : comment Board_row_index.t;
       diagnostics : comments_source_diagnostic list;
       entries : Source_file.entries;
     }
@@ -76,15 +77,14 @@ val read_rejections : store -> (Board_work_ref.t list, string) result
 
 val publish_append : store -> append_receipt -> unit write_outcome
 (** Acknowledge the exact store-owned receipt after a normal state callback.
-    Rejected publication must first record the owned row's cleanup as dirty.
+    Rejected publication must first mark the file for the owned row's cleanup.
     Projection exceptions leave publishing evidence and deny ordinary writes. *)
 
-type snapshot
-val capture : store -> snapshot
-(** Capture rows and their exact source expectation under persist then state. *)
-val rewrite : store -> snapshot -> unit write_outcome
-(** Stale captures, source identity/bytes changes and failed loads never grant
-    rewrite authority. Proven transient nonwrites retain the prior expectation. *)
+val rewrite : store -> comment list -> unit write_outcome
+(** Make the file hold exactly these comments, one row each. The caller copied
+    them from the table in this persistence interval. Their rows are encoded on
+    the pool. A changed file and a failed load never grant rewrite authority.
+    Proven transient nonwrites retain the prior expectation. *)
 
 val require_readable : store -> (unit, board_error) result
 val refusal : store -> Board_source_file.refusal
@@ -114,14 +114,3 @@ val settle : store -> comments_recovery_receipt option write_outcome
 val acknowledge_recovery : store -> comments_recovery_receipt -> (unit, board_error) result
 (** Consume only the exact store-owned completed receipt once. The caller has
     received and retains the receipt; source authority still needs full reload. *)
-
-val find_in_snapshot :
-  comment_id:string -> Fs_compat.private_jsonl_snapshot -> (comment, board_error) result
-(** Pure physical-order lookup of a comment in [snapshot]. Every row must
-    decode, and the last row for each ID wins. Uses the weak snapshot cache on
-    hit. *)
-
-val children_in_snapshot :
-  post_id:string -> Fs_compat.private_jsonl_snapshot -> (Comment_id.t list, board_error) result
-(** Pure physical-order list of comment IDs belonging to [post_id] in
-    [snapshot], ordered by comment ID. Uses the weak snapshot cache on hit. *)

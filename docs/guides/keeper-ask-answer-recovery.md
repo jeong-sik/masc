@@ -134,10 +134,8 @@ Authored, unexecuted scenarios exercise the real SDK handler with a carrier
 change during preparation, actual persistence and answer projection, forged
 client provenance, partial source evidence, malformed stored references,
 workspace-bound HTTP and prepared async resume with complete/partial/absent
-original observations. An existing durable job-completion scenario now asks a
-new question after resuming under another Task and trace. No model, backend
-Docker process, TUI frame, installed binary, latency or token improvement is
-proved by this source change. Parser-only checks do not establish typing or
+original observations. No model, TUI frame, installed binary, latency or token
+improvement is proved by this source change. Parser-only checks do not establish typing or
 behavior.
 
 ## Independent follow-up sources
@@ -366,7 +364,6 @@ artifacts, node admission and effect-replay rules still decide execution.
 | --- | --- | --- |
 | Internal inline leaf | Answer-input membership omitted from its Tool row | The leaf logs its own captured run input |
 | Fresh async continuation | Original Task restored, original answer frame not retained | Original answer, trace, session and Keeper turn restored from the producer journal |
-| New job after a saved result wait | Current trace can conflict with the original launch frame | The worker restores its original trace before the unchanged identity checks |
 | Result recheck | Stable logical ID can look like ambiguous duplicate execution | New physical invocation IDs distinguish fresh rechecks from duplicate rows |
 | Compiled pure operand | A logical Tool row can be mistaken for a physical call | No physical call is counted without a dispatched invocation |
 
@@ -379,11 +376,8 @@ unknown in the Tool observation and cannot borrow current answer membership.
 
 The comparison baseline for this continuation change is #43462 at
 `c4f606876a328f11e3f2f082018e26489054abd5`. Authored public prepare/run/resume
-scenarios change the current Task, trace and answer before resuming. The
-synthetic owned-job scenario checks both reuse of the original completed job
-and a distinct job first launched after its saved result wait; it checks two
-physical result reads under one original logical wait. Ask/Tool-store scenarios
-separate fresh rechecks, logical-only rows and duplicate physical records.
+scenarios change the current Task, trace and answer before resuming.
+Ask/Tool-store scenarios separate fresh rechecks, logical-only rows and duplicate physical records.
 Protocol cases require both identities without testing TUI wording or layout.
 These cases are authored, not executed here. Parser and whitespace checks do
 not prove types, behavior, native TUI output, real Docker or model latency.

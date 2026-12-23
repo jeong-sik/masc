@@ -53,6 +53,12 @@ module Reaction_ledger = Masc.Keeper_reaction_ledger
 module Chat_store = Masc.Keeper_chat_store
 module World_observation = Masc.Keeper_world_observation
 
+let dashboard_reviewer name ~keeper:_ =
+  match Authz_types.User_id.of_string name with
+  | Ok user -> Some user
+  | Error detail -> Alcotest.fail (Authz_id.error_to_string detail)
+;;
+
 (* Test-local shim for the excised [Keeper_approval_queue.resolve] wrapper:
    reproduces its unit projection over [resolve_with_policy] so these
    assertions keep exercising the production resolution path. *)
@@ -147,6 +153,16 @@ let require_ok message = function
 
 let pending_entry_exn id =
   AQ.For_testing.get_pending_entry_unchecked ~id |> require_some ("pending approval not found: " ^ id)
+;;
+
+let chat_holds_approval_phase ~base_dir ~keeper_name ~approval_id ~phase =
+  Chat_store.load_all ~base_dir ~keeper_name
+  |> List.exists (fun (message : Chat_store.chat_message) ->
+    match message.approval_lifecycle with
+    | Some lifecycle ->
+      String.equal lifecycle.Chat_store.approval_id approval_id
+      && lifecycle.Chat_store.phase = phase
+    | None -> false)
 ;;
 
 let drop_resolution ~base_path ~keeper_name resolution =
@@ -549,7 +565,8 @@ let test_mixed_hitl_board_origin_keeps_exact_grant_separate () =
        AQ.For_testing.reset_runtime_state ();
        (match decide (current 2) input_a with
         | Gate.Unavailable (Gate.Approval_grant_unavailable _) -> ()
-        | Gate.Unavailable ((Gate.Queue_storage_unavailable _ | Gate.Approval_grant_consumption_in_progress _) as error) ->
+        | Gate.Unavailable ((Gate.Human_review_required | Gate.Queue_storage_unavailable _
+                             | Gate.Approval_grant_consumption_in_progress _) as error) ->
           Alcotest.fail (Gate.unavailable_reason_to_string error)
         | Gate.Allow _ | Gate.Deferred _ -> Alcotest.fail "store failure spent grant or submitted again");
        ignore (install_exn ~base_path);
@@ -2297,7 +2314,7 @@ let test_expired_rule_reapproval_reaches_gate_and_http_readback () =
        in
        let approve ~created_by ~id expires_at =
          match Server_dashboard_http.dashboard_gate_resolve_http_json
-           ~base_path ~created_by
+           ~base_path ~reviewer:(dashboard_reviewer created_by)
            ~args:(`Assoc [ "id", `String id; "decision", `String "approve"
                         ; "remember_rule", `Bool true; "rule_expires_at", `Float expires_at ]) ()
          with
@@ -2324,7 +2341,7 @@ let test_expired_rule_reapproval_reaches_gate_and_http_readback () =
        Alcotest.(check bool) "expired rule produces a new approval" true
          (not (String.equal first_id renewed_id));
        (match Server_dashboard_http.dashboard_gate_resolve_http_json
-          ~base_path ~created_by:"renewing-operator"
+          ~base_path ~reviewer:(dashboard_reviewer "renewing-operator")
           ~args:(`Assoc [ "id", `String renewed_id; "decision", `String "approve"
                        ; "remember_rule", `Bool true
                        ; "rule_expires_at", `String "tomorrow" ]) () with
@@ -2391,7 +2408,7 @@ let test_retained_rule_deliveries_are_idempotent_after_restart_and_delete () =
     let until = Unix.gettimeofday () +. 600.0 in
     let resolve_result id expires_at =
       Server_dashboard_http.dashboard_gate_resolve_http_json
-        ~base_path ~created_by:"same-operator"
+        ~base_path ~reviewer:(dashboard_reviewer "same-operator")
         ~args:(`Assoc [ "id", `String id; "decision", `String "approve"
                      ; "remember_rule", `Bool true; "rule_expires_at", `Float expires_at ]) ()
     in
@@ -3718,7 +3735,7 @@ let test_pre_effect_replay_failure_retires_grant_and_unblocks_continuation () =
        Alcotest.(check bool)
          "failed replay is visible in chat"
          true
-         (Chat_store.approval_lifecycle_phase_present
+         (chat_holds_approval_phase
             ~base_dir:base_path
             ~keeper_name
             ~approval_id
@@ -3746,7 +3763,7 @@ let test_pre_effect_replay_failure_retires_grant_and_unblocks_continuation () =
        Alcotest.(check bool)
          "continuation receipt survives restart"
          true
-         (Chat_store.approval_lifecycle_phase_present
+         (chat_holds_approval_phase
             ~base_dir:base_path
             ~keeper_name
             ~approval_id
@@ -3822,7 +3839,7 @@ let test_failed_continuation_receipt_settles_once_after_the_grant_is_spent () =
        Alcotest.(check bool)
          "the failed receipt is visible in chat"
          true
-         (Chat_store.approval_lifecycle_phase_present
+         (chat_holds_approval_phase
             ~base_dir:base_path
             ~keeper_name
             ~approval_id
@@ -3830,7 +3847,7 @@ let test_failed_continuation_receipt_settles_once_after_the_grant_is_spent () =
        Alcotest.(check bool)
          "the failed receipt is not a recorded receipt"
          false
-         (Chat_store.approval_lifecycle_phase_present
+         (chat_holds_approval_phase
             ~base_dir:base_path
             ~keeper_name
             ~approval_id
@@ -3853,7 +3870,10 @@ let test_failed_continuation_receipt_settles_once_after_the_grant_is_spent () =
          |> List.filter (fun (message : Chat_store.chat_message) ->
            match message.approval_lifecycle with
            | Some lifecycle ->
-             Chat_store.approval_lifecycle_is_continuation lifecycle.Chat_store.phase
+             (match lifecycle.Chat_store.phase with
+              | Keeper_approval_lifecycle.Approval_continuation_recorded
+              | Approval_continuation_failed -> true
+              | _ -> false)
            | None -> false)
        in
        Alcotest.(check int) "one continuation row" 1 (List.length continuation_rows);
@@ -5355,7 +5375,7 @@ let test_dashboard_resolve_rejects_cross_workspace_approval () =
        let resolve ~decision ~remember_rule =
          Server_dashboard_http.dashboard_gate_resolve_http_json
            ~base_path:base_b
-           ~created_by:"operator-b"
+           ~reviewer:(dashboard_reviewer "operator-b")
            ~args:
              (`Assoc
                  [ "id", `String approval_id
@@ -7304,7 +7324,7 @@ let test_http_success_exposes_failed_resolution_and_rule_delete_audit () =
          match
            Server_dashboard_http.dashboard_gate_resolve_http_json
              ~base_path
-             ~created_by:"http-test-operator"
+             ~reviewer:(dashboard_reviewer "http-test-operator")
              ~args:
                (`Assoc
                   [ "id", `String approval_id
@@ -7380,7 +7400,7 @@ let test_rule_audit_rows_name_creator_and_deleter () =
          match
            Server_dashboard_http.dashboard_gate_resolve_http_json
              ~base_path
-             ~created_by:"rule-author"
+             ~reviewer:(dashboard_reviewer "rule-author")
              ~args:
                (`Assoc
                   [ "id", `String approval_id
@@ -7818,11 +7838,10 @@ let test_incomplete_tail_predicate_matches_the_recovered_errors () =
 ;;
 
 let test_approval_waiting_invalidation_follows_committed_state () =
-  let module Waiting = Masc.Keeper_waiting_inventory_broadcast in
   let module Sse = Masc.Sse in
   let base_path = temp_dir () in
   let keeper_name = "waiting-approval" in
-  let events = ref [] and health_counts = ref [] in
+  let events = ref [] in
   let subscriber = "approval-waiting-observer" in
   let collect sink (event : Sse.external_event) =
     let open Yojson.Safe.Util in
@@ -7831,11 +7850,17 @@ let test_approval_waiting_invalidation_follows_committed_state () =
     if member "type" payload = `String "keeper_waiting_inventory_changed"
        && member "keeper_name" payload = `String keeper_name
        && (kind = `String "approval_count" || kind = `String "approval_detail")
-    then sink := kind :: !sink in
+    then (
+      let pending =
+        match AQ.list_pending_entries_for_workspace ~base_path with
+        | Ok entries -> List.length entries
+        | Error error ->
+          Alcotest.fail (Masc.Keeper_approval_queue_result.storage_error_to_string error)
+      in
+      sink := (to_string kind, pending) :: !sink) in
   AQ.For_testing.reset_runtime_state ();
   Fun.protect
     ~finally:(fun () ->
-      Waiting.install_health_change_observer (fun ~base_path:_ -> ());
       Sse.unsubscribe_external subscriber;
       Sse.unsubscribe_external "approval-waiting-cancel";
       AQ.For_testing.reset_runtime_state ();
@@ -7843,12 +7868,6 @@ let test_approval_waiting_invalidation_follows_committed_state () =
       cleanup_dir base_path)
     (fun () ->
       ignore (install_exn ~base_path);
-      Waiting.install_health_change_observer (fun ~base_path ->
-        let entries = match AQ.list_pending_entries_for_workspace ~base_path with
-          | Ok entries -> entries
-          | Error error -> Alcotest.fail
-              (Masc.Keeper_approval_queue_result.storage_error_to_string error) in
-        health_counts := List.length entries :: !health_counts);
       Sse.subscribe_external ~may_read:(fun _ -> true) ~id:subscriber
         ~callback:(collect events) ();
       let input = `Assoc [ "target", `String "observe" ] in
@@ -7860,13 +7879,10 @@ let test_approval_waiting_invalidation_follows_committed_state () =
        | Ok false -> Alcotest.fail "summary did not change"
        | Error _ -> Alcotest.fail "summary transition failed");
       reject_and_cleanup ~base_path approval_id;
-      Alcotest.(check (list int)) "health sees committed pending counts" [ 1; 0 ]
-        (List.rev !health_counts);
-      Alcotest.(check (list string)) "only committed approval changes notify the TUI"
-        [ "approval_count"; "approval_detail"; "approval_count" ]
-        (List.rev !events |> List.map Yojson.Safe.Util.to_string);
-      Waiting.install_health_change_observer (fun ~base_path:_ ->
-        raise (Eio.Cancel.Cancelled Exit));
+      Alcotest.(check (list (pair string int)))
+        "each notice goes out after the pending list it announces is stored"
+        [ "approval_count", 1; "approval_detail", 1; "approval_count", 0 ]
+        (List.rev !events);
       Sse.subscribe_external ~may_read:(fun _ -> true) ~id:"approval-waiting-cancel"
         ~callback:(fun (event : Sse.external_event) ->
           if Yojson.Safe.Util.member "type" event.ext_payload

@@ -10,14 +10,14 @@ let runtime_toml =
    protocol = \"claude-code\"\n\
    command = \"/usr/bin/true\"\n\
    \n\
-   [models.sonnet]\n\
-   api-name = \"sonnet\"\n\
-   max-context = 200000\n\
-   \n\
-   [exact_lanes_cli.sonnet]\n\
-   \n\
    [runtime]\n\
-   default = \"exact_lanes_cli.sonnet\"\n"
+   default = \"main\"\n\
+   \n\
+   [runtime.orders.main]\n\
+   steps = [{ service = \"claude-code\", model = \"sonnet\" }]\n\
+   \n\
+   [runtime.services.claude-code.models.sonnet]\n\
+   max-context = 200000\n"
 ;;
 
 let with_runtimes f =
@@ -41,7 +41,7 @@ let unpublish () =
 ;;
 
 let lane ?(enabled = true) owner slot_ids : Runtime_schema.exact_output_lane_decl =
-  { owner; enabled; steps = []; slot_ids; max_output_tokens = None; thinking = None }
+  { owner; enabled; steps = Own []; slot_ids; max_output_tokens = None; thinking = None }
 ;;
 
 let librarian = Runtime_schema.Builtin Standalone_lane.Librarian

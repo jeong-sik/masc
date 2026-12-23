@@ -26,20 +26,13 @@ type account =
 type unread =
   | Unread_configuration_unavailable
   | Unread_template_not_declared
-  | Unread_model_not_bound
-  | Unread_runtime_not_bound
   | Unread_not_materialized
-  | Unread_key_missing
-  | Unread_key_unreadable
-
-type model =
-  | Model of string
-  | Unread of unread
 
 type runtime =
   { runtime_id : string
   ; provider_account_id : string
-  ; model : model
+  ; asked : Authz_runtime_event.asked
+  ; unread : unread option
   }
 
 type t =
@@ -58,45 +51,28 @@ let all_blocked =
 let all_unread =
   [ Unread_configuration_unavailable
   ; Unread_template_not_declared
-  ; Unread_model_not_bound
-  ; Unread_runtime_not_bound
   ; Unread_not_materialized
-  ; Unread_key_missing
-  ; Unread_key_unreadable
   ]
 ;;
 
-let unread_of_error = function
-  | Runtime_account_runtime.Template_not_declared (_ : string) -> Unread_template_not_declared
-  | Runtime_account_runtime.Model_not_bound _ -> Unread_model_not_bound
-  | Runtime_account_runtime.Runtime_not_bound _ -> Unread_runtime_not_bound
-  | Runtime_account_runtime.Key_missing -> Unread_key_missing
-  | Runtime_account_runtime.Key_unreadable (_ : Runtime_api_key_file.unreadable) ->
-    Unread_key_unreadable
-  | Runtime_account_runtime.Not_materialized (_ : string) -> Unread_not_materialized
-;;
-
-(* The model of the binding of the account's template that makes the Runtime
-   id, the binding a turn of the Runtime finds: the key of its [models.<id>]
-   table, as the integrations list names it and a verification takes it. A
-   binding may remain after the operator removes its model, so the model
-   declaration is looked up as well. *)
-let model_of ~config ~integration id (runtime : Authz_runtime_state.runtime) =
+let unread_of ~config ~integration (runtime : Authz_runtime_state.runtime) =
   match config with
-  | None -> Unread Unread_configuration_unavailable
+  | None -> Some Unread_configuration_unavailable
   | Some config ->
     (match
-       Runtime_account_runtime.binding_of
+       Runtime_person_template.question
          config
          ~template:integration
          ~provider_id:(Provider_account_id.to_string runtime.provider_account_id)
-         ~binding:(Runtime_account_runtime.Runtime (Runtime_id.to_string id))
+         runtime.asked
      with
-     | Error error -> Unread (unread_of_error error)
-     | Ok binding ->
-       (match Runtime_schema.model_of_binding config binding with
-        | Some _ -> Model binding.model_id
-        | None -> Unread Unread_not_materialized))
+     | Ok (_ : Runtime_person_template.question) -> None
+     | Error (Runtime_person_template.Template_not_declared (_ : string)) ->
+       Some Unread_template_not_declared
+     | Error
+         ( Runtime_person_template.Refused (_ : string)
+         | Runtime_person_template.Not_materialized (_ : string) ) ->
+       Some Unread_not_materialized)
 ;;
 
 (* What the list says of the key of a key account. A place that was not
@@ -175,7 +151,8 @@ let load ~runtime_root ~config state user_id =
               Some
                 { runtime_id = Runtime_id.to_string id
                 ; provider_account_id = Provider_account_id.to_string runtime.provider_account_id
-                ; model = model_of ~config ~integration:shown.integration_id id runtime
+                ; asked = runtime.asked
+                ; unread = unread_of ~config ~integration:shown.integration_id runtime
                 }
             else None)
           shown)

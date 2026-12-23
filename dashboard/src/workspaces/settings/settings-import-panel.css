@@ -1,0 +1,48 @@
+.set-import-wrap,
+.set-import-plan {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  overflow-wrap: anywhere;
+}
+
+.set-import-wrap p,
+.set-import-plan h3 {
+  margin: 0;
+}
+
+.set-import-file {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+}
+
+.set-import-rows {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  margin: var(--sp-2) 0;
+  padding: 0;
+  list-style: none;
+}
+
+.set-import-head {
+  display: flex;
+  gap: var(--sp-2);
+}
+
+.set-import-standing {
+  flex-shrink: 0;
+  margin-left: auto;
+  color: var(--fg-3);
+}
+
+.set-import-change {
+  color: var(--fg-3);
+  font-size: var(--fs-12);
+}
+
+.set-import-warning {
+  color: var(--warn);
+  font-size: var(--fs-12);
+}

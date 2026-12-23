@@ -32,6 +32,10 @@ Print Assumptions explanations_iff.
 Print Assumptions explanations_distinct.
 Print Assumptions cut_requires_music.
 Print Assumptions report_requires_window.
+Print Assumptions timed_wait_requires_a_held_turn.
+Print Assumptions station_audio_requires_a_held_turn.
 Print Assumptions paid_due_is_not_free.
 Print Assumptions crosses_minute_iff.
 Print Assumptions untimed_free_row_requires_overrun.
+Print Assumptions material_mismatch_iff.
+Print Assumptions material_compatible_iff.

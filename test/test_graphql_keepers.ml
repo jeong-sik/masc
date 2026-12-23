@@ -43,22 +43,21 @@ let id_or_fail label = function
 let test_runtime_toml =
   {|
 [runtime]
-default = "test_provider.test_model"
+default = "main"
 
 [providers.test_provider]
 display-name = "Test Provider"
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:1"
+max-concurrent = 1
 
-[models.test_model]
-api-name = "test-model"
+[runtime.orders.main]
+steps = [{ service = "test_provider", model = "test_model" }]
+
+[runtime.services.test_provider.models.test_model]
 max-context = 8192
 tools-support = true
 streaming = true
-
-[test_provider.test_model]
-is-default = true
-max-concurrent = 1
 |}
 
 let runtime_initialized = ref false
@@ -84,7 +83,7 @@ let with_pending_confirm_read_result value f =
       Atomic.set Workspace_hooks.operator_pending_confirm_read_result_fn previous)
     f
 
-let with_workspace f =
+let with_workspace_clock f =
   Config_dir_resolver.reset ();
   Keeper_tool_surface.For_testing.reset_keeper_list_cache ();
   let base_path = temp_dir () in
@@ -102,12 +101,16 @@ let with_workspace f =
       Config_dir_resolver.reset ();
       Fs_compat.clear_fs ();
       cleanup_dir base_path)
-    (fun () -> f ~base_path ~config)
+    (fun () -> f ~clock:(Eio.Stdenv.clock env) ~base_path ~config)
+
+let with_workspace f = with_workspace_clock (fun ~clock:_ -> f)
 
 let exec_ok ~config ?(caller = Masc_test_deps.operator_caller ())
-    ?reads_keeper ?authz_state ?observer_instance_id ?variables_json query =
+    ?reads_keeper ?keeper_turn_census ?authz_state ?observer_instance_id
+    ?variables_json query =
   let resp =
-    Graphql_api.handle_query ~config ~caller ?reads_keeper ?authz_state
+    Graphql_api.handle_query ~config ~caller ?reads_keeper ?keeper_turn_census
+      ?authz_state
       ?observer_instance_id ?variables_json ~allow_mutations:false ~query ()
   in
   (match resp.status with
@@ -150,6 +153,78 @@ let seed_persisted_snapshot ~config name =
 let seed_persisted_keeper ~base_path ~config ?group name =
   seed_declaration ~base_path ?group name;
   seed_persisted_snapshot ~config name
+
+let test_roster_receipt_and_live_action () =
+  with_workspace @@ fun ~base_path ~config ->
+  let name = "receipt-action" in
+  seed_persisted_keeper ~base_path ~config name;
+  let meta = ok_or_fail "roster meta"
+      (Masc_test_deps.meta_of_json_fixture (`Assoc ["name", `String name])) in
+  ignore (Keeper_registry.For_testing.register ~base_path name meta);
+  Keeper_registry.set_failure_reason ~base_path name
+    (Some (Keeper_registry.Turn_effect_review
+       { reason = Terminal_effect_failed; code = "opaque"; runtime_id = None; detail = "fixture" }));
+  let receipt = Keeper_types_support.keeper_execution_receipt_store config name in
+  let append reason =
+    Dated_jsonl.append receipt
+      (`Assoc [ "trace_id", `String "prior"; "turn_count", `Int 42
+              ; "ended_at", `String "2026-10-20T00:00:00Z"
+              ; "operator_disposition", `String "retry_later"
+              ; "operator_disposition_reason", `String reason
+              ; "runtime", `Assoc [ "lane_evidence", `Null ] ])
+  in
+  let open Yojson.Safe.Util in
+  let observation () =
+    let result = exec_ok ~config
+      {|query { keepers(fresh: true, name: "receipt-action") {
+           members { observation { ... on KeeperRosterReady {
+             operatorDisposition operatorDispositionReason receiptDisposition { kind reason }
+             attention { state summary }
+           } } }
+         } }|} in
+    Alcotest.(check (list string)) "query resolves" [] (error_messages result);
+    result |> member "data" |> member "keepers" |> member "members" |> index 0
+      |> member "observation"
+  in
+  let read ~review () =
+    let row = observation () in
+    Alcotest.(check (option string)) "current review"
+      (if review then Some "effect_review_required" else None)
+      (row |> member "operatorDisposition" |> to_string_option);
+    Alcotest.(check (option string)) "current reason"
+      (if review then Some "terminal_effect_failed" else None)
+      (row |> member "operatorDispositionReason" |> to_string_option);
+    row |> member "receiptDisposition"
+  in
+  Alcotest.(check bool) "no recorded action" true (read ~review:true () = `Null);
+  append "provider_runtime_error";
+  let recorded = read ~review:true () in
+  Alcotest.(check string) "recorded kind" "RETRY_LATER" (member "kind" recorded |> to_string);
+  Alcotest.(check string) "recorded reason" "PROVIDER_RUNTIME_ERROR"
+    (member "reason" recorded |> to_string);
+  Keeper_registry.set_failure_reason ~base_path name None;
+  Alcotest.(check bool) "the old receipt remains history when the current failure clears"
+    true (read ~review:false () = recorded);
+  append "healthy";
+  Alcotest.(check bool) "contradictory evidence" true (read ~review:false () = `Null);
+  Dated_jsonl.append receipt
+    (`Assoc [ "trace_id", `String (Keeper_id.Trace_id.to_string meta.runtime.trace_id)
+            ; "turn_count", `Int 43; "ended_at", `String "2026-10-20T00:00:01Z"
+            ; "operator_disposition", `String "pass"; "operator_disposition_reason", `String "healthy" ]);
+  let action row = row |> member "operatorDisposition" |> to_string_option in
+  Alcotest.(check (option string)) "verified pass" (Some "pass") (action (observation ()));
+  let decisions = Keeper_types_support.keeper_decision_log_path config name in
+  mkdir_p decisions;
+  let partial = observation () in
+  Alcotest.(check (option string)) "unverified pass" None (action partial);
+  Alcotest.(check string) "receipt history stays intact" "PASS"
+    (partial |> member "receiptDisposition" |> member "kind" |> to_string);
+  Alcotest.(check string) "attention distinguishes a read failure" "BLOCKED"
+    (partial |> member "attention" |> member "state" |> to_string);
+  Alcotest.(check bool) "the read failure has a summary" true
+    (Option.is_some (partial |> member "attention" |> member "summary" |> to_string_option));
+  Unix.rmdir decisions;
+  Alcotest.(check (option string)) "verified on repair" (Some "pass") (action (observation ()))
 
 let test_field_permissions_and_denied_callers () =
   with_workspace @@ fun ~base_path:_ ~config ->
@@ -257,16 +332,29 @@ let test_field_permissions_and_denied_callers () =
   Alcotest.(check bool) "a missing policy omits permission extensions" true
     (Yojson.Safe.Util.member "extensions" (only_error no_policy) = `Null)
 
+(* [node(id:)] for a Keeper reads the same roster, so it fails as
+   [Query.keepers] does: same message, same [KEEPER_ROSTER_UNAVAILABLE] code,
+   which a client reads to keep the Keeper it has. *)
 let test_keeper_roster_read_error () =
   with_workspace @@ fun ~base_path:_ ~config ->
   let open Yojson.Safe.Util in
   let read () = exec_ok ~config "{ keepers { total } }" in
+  let alpha_id =
+    match Keeper_id.Keeper_name.of_string "alpha" with
+    | Ok name -> Graphql_node_ref.encode (Graphql_node_ref.Keeper name)
+    | Error reason -> Alcotest.fail reason
+  in
+  let read_node () =
+    exec_ok ~config ~variables_json:(`Assoc [ ("id", `String alpha_id) ])
+      "query Q($id: ID!) { node(id: $id) { id } }"
+  in
   let only_error json =
     match json |> member "errors" |> to_list with
     | [ error ] -> error
     | _ -> Alcotest.fail "expected one roster error"
   in
   Alcotest.(check (list string)) "initial roster" [] (error_messages (read ()));
+  Alcotest.(check (list string)) "initial node" [] (error_messages (read_node ()));
   let path = Workspace.keepers_runtime_dir config in
   let saved = path ^ ".fixture-retained" in
   Unix.rename path saved;
@@ -282,8 +370,22 @@ let test_keeper_roster_read_error () =
       Alcotest.(check (list string)) "root field" [ "keepers" ]
         (error |> member "path" |> to_list |> List.map to_string);
       Alcotest.(check string) "typed census failure" "KEEPER_ROSTER_UNAVAILABLE"
-        (error |> member "extensions" |> member "code" |> to_string));
-  Alcotest.(check (list string)) "roster recovers" [] (error_messages (read ()))
+        (error |> member "extensions" |> member "code" |> to_string);
+      let node_error = only_error (read_node ()) in
+      Alcotest.(check (list string)) "node field" [ "node" ]
+        (node_error |> member "path" |> to_list |> List.map to_string);
+      Alcotest.(check string) "node fails with the root's message"
+        (error |> member "message" |> to_string)
+        (node_error |> member "message" |> to_string);
+      Alcotest.(check string) "node fails with the root's code" "KEEPER_ROSTER_UNAVAILABLE"
+        (node_error |> member "extensions" |> member "code" |> to_string));
+  Alcotest.(check (list string)) "roster recovers" [] (error_messages (read ()));
+  Alcotest.(check (list string)) "node recovers" [] (error_messages (read_node ()))
+
+(* What the roster observed of each listed Keeper. *)
+let observations page =
+  Yojson.Safe.Util.(
+    page |> member "members" |> to_list |> List.map (member "observation"))
 
 let test_keepers_roster_rows_ownership_pagination_and_admin_candle_gate () =
   with_workspace @@ fun ~base_path ~config ->
@@ -353,7 +455,7 @@ let test_keepers_roster_rows_ownership_pagination_and_admin_candle_gate () =
             halfLifeHours
             keepers { keeper since amountMilli }
           }
-          keepers {
+          members { observation {
             __typename
             ... on KeeperRosterReady {
               name
@@ -400,7 +502,7 @@ let test_keepers_roster_rows_ownership_pagination_and_admin_candle_gate () =
               candleBalanceMilli
               candleAccountRevision
             }
-          }
+          } }
         }
       }|}
   in
@@ -423,7 +525,7 @@ let test_keepers_roster_rows_ownership_pagination_and_admin_candle_gate () =
   Alcotest.(check string) "admin session receives Candle observation"
     "KeeperCandleOff"
     (page |> member "candle" |> member "__typename" |> to_string);
-  let rows = page |> member "keepers" |> to_list in
+  let rows = observations page in
   let find_row name =
     match
       List.find_opt (fun r -> String.equal (r |> member "name" |> to_string) name)
@@ -493,7 +595,7 @@ let test_keepers_roster_rows_ownership_pagination_and_admin_candle_gate () =
           Alcotest.(check bool) (label ^ " row candleAccountRevision is null")
             true
             (r |> member "candleAccountRevision" = `Null))
-        (cpage |> member "keepers" |> to_list))
+        (observations cpage))
     [ ("worker", worker); ("admin PAT", admin_pat_caller) ];
   (* Pagination, observer-instance epoch binding, and authz_head binding *)
   let page1 =
@@ -808,7 +910,7 @@ let test_keeper_context_observation_measured_estimated_and_missing () =
   let query =
     {|{
         keepers(fresh: true) {
-          keepers {
+          members { observation {
             __typename
             ... on KeeperRosterReady {
               name
@@ -824,13 +926,13 @@ let test_keeper_context_observation_measured_estimated_and_missing () =
                 absoluteTurn
               }
             }
-          }
+          } }
         }
       }|}
   in
   let resp = exec_ok ~config query in
   Alcotest.(check (list string)) "no GraphQL errors" [] (error_messages resp);
-  let rows = resp |> member "data" |> member "keepers" |> member "keepers" |> to_list in
+  let rows = resp |> member "data" |> member "keepers" |> observations in
   let context_of name =
     match
       List.find_opt
@@ -883,11 +985,480 @@ let test_keeper_context_observation_measured_estimated_and_missing () =
   Alcotest.(check (option int)) "gamma absoluteTurn null" None
     (gamma |> member "absoluteTurn" |> to_int_option)
 
+(* --- Edges to a Keeper: Task holders and Goal.linkedKeepers ---------------- *)
+
+let keeper_global_id name =
+  match Keeper_id.Keeper_name.of_string name with
+  | Ok name -> Graphql_node_ref.encode (Graphql_node_ref.Keeper name)
+  | Error reason -> Alcotest.fail reason
+
+(* One Goal whose Tasks are held by two Keepers, a caller with a Keeper-shaped
+   name that is no Keeper, and a caller whose name no Keeper can have. *)
+let seed_held_tasks ~base_path ~config =
+  List.iter (seed_persisted_keeper ~base_path ~config) [ "alpha"; "beta"; "idle" ];
+  let measure =
+    Goal_measure.done_when
+      ~condition:(ok_or_fail "condition" (Goal_measure.make_label "Holders resolve"))
+  in
+  (match
+     Goal_store.upsert_goal_with_events config
+       ~actor:(Goal_event_row.Person "tester") ~id:"goal-held" ~title:"Held Goal"
+       ~measure ~procedure:"Hold tasks" ~priority:1 ()
+   with
+   | Ok _ -> ()
+   | Error error -> Alcotest.fail (Goal_store.write_error_to_string error));
+  let at = "2026-01-01T00:00:00Z" in
+  let task id task_status : Masc_domain.task =
+    { id
+    ; title = id
+    ; description = ""
+    ; task_status
+    ; priority = 2
+    ; files = []
+    ; created_at = at
+    ; created_by = None
+    ; predecessor_task_id = None
+    ; contract = None
+    ; execution_links = Masc_domain.no_execution_links
+    ; handoff_context = None
+    ; cycle_count = 0
+    ; flaw_rejections = []
+    }
+  in
+  let tasks =
+    [ task "claimed" (Masc_domain.Claimed { assignee = "alpha"; claimed_at = at })
+    ; task "in-progress"
+        (Masc_domain.InProgress { assignee = "alpha"; started_at = at })
+    ; task "awaiting"
+        (Masc_domain.AwaitingVerification
+           { assignee = "beta"
+           ; started_at = at
+           ; submitted_at = at
+           ; verification_id = "vr-held"
+           })
+    ; task "done"
+        (Masc_domain.Done { assignee = "visitor"; completed_at = at; notes = None })
+    ; task "odd-name"
+        (Masc_domain.Claimed { assignee = "Some Visitor"; claimed_at = at })
+    ]
+  in
+  let backlog = Workspace_backlog.read_backlog config in
+  Workspace_backlog.write_backlog config { backlog with tasks };
+  List.iter
+    (fun (task : Masc_domain.task) ->
+      ok_or_fail ("link " ^ task.id)
+        (Workspace_goal_index.link_task_to_goal_result config ~goal_id:"goal-held"
+           ~task_id:task.id))
+    tasks
+
+let held_tasks_query ~keeper_fields =
+  Printf.sprintf
+    {|{ goals { ... on GoalsSnapshot { goals {
+          linkedKeeperNames
+          linkedKeepers { %s }
+          tasks { taskId lifecycle {
+            ... on TaskClaimed { assignee { %s } assigneeName }
+            ... on TaskInProgress { assignee { %s } assigneeName }
+            ... on TaskAwaitingVerification { assignee { %s } assigneeName }
+            ... on TaskDone { assignee { %s } assigneeName }
+          } } } } } }|}
+    keeper_fields keeper_fields keeper_fields keeper_fields keeper_fields
+
+(* taskId, assigneeName and the assignee edge, by taskId. *)
+let holders goal =
+  let open Yojson.Safe.Util in
+  goal |> member "tasks" |> to_list
+  |> List.map (fun task ->
+       let lifecycle = member "lifecycle" task in
+       ( task |> member "taskId" |> to_string
+       , lifecycle |> member "assigneeName" |> to_string
+       , member "assignee" lifecycle ))
+  |> List.sort (fun (left, _, _) (right, _, _) -> String.compare left right)
+
+let the_goal json =
+  match
+    Yojson.Safe.Util.(
+      json |> member "data" |> member "goals" |> member "goals" |> to_list)
+  with
+  | [ goal ] -> goal
+  | goals -> Alcotest.failf "expected one Goal, got %d" (List.length goals)
+
+(* Every edge of one request goes through one reader, and its Keepers read the
+   turn census once, however many Tasks name a Keeper. *)
+let test_holder_edges_answer_keepers () =
+  with_workspace @@ fun ~base_path ~config ->
+  seed_held_tasks ~base_path ~config;
+  with_pending_confirm_read_result (Ok []) @@ fun () ->
+  let open Yojson.Safe.Util in
+  let readers = ref 0 in
+  let censuses = ref 0 in
+  let json =
+    Graphql_api.For_testing.with_memo_load_observer
+      (fun label -> if String.equal label "keeper_reader" then incr readers)
+      (fun () ->
+        exec_ok ~config ~reads_keeper:(fun _ -> true)
+          ~keeper_turn_census:(fun config ->
+            incr censuses;
+            Server_keeper_waiting_inventory.keeper_turns_by_name config)
+          (held_tasks_query ~keeper_fields:"id name activeTurn { __typename }"))
+  in
+  Alcotest.(check (list string)) "no errors" [] (error_messages json);
+  let goal = the_goal json in
+  let name_of keeper = keeper |> member "name" |> to_string_option in
+  Alcotest.(check (list (triple string string (option string))))
+    "a holder is its Keeper, and null when no Keeper has the name"
+    [ ("awaiting", "beta", Some "beta")
+    ; ("claimed", "alpha", Some "alpha")
+    ; ("done", "visitor", None)
+    ; ("in-progress", "alpha", Some "alpha")
+    ; ("odd-name", "Some Visitor", None)
+    ]
+    (List.map
+       (fun (task_id, holder, keeper) ->
+         (task_id, holder, if keeper = `Null then None else name_of keeper))
+       (holders goal));
+  let linked = goal |> member "linkedKeepers" |> to_list in
+  Alcotest.(check (list string)) "linkedKeepers are linkedKeeperNames, in order"
+    (goal |> member "linkedKeeperNames" |> to_list |> List.map to_string)
+    (List.map (fun keeper -> keeper |> member "name" |> to_string) linked);
+  Alcotest.(check (list string)) "an edge gives the id node(id:) reads"
+    [ keeper_global_id "alpha"; keeper_global_id "beta" ]
+    (List.map (fun keeper -> keeper |> member "id" |> to_string) linked);
+  Alcotest.(check int) "every edge shares one reader" 1 !readers;
+  Alcotest.(check int) "the turn census is read once" 1 !censuses
+
+let narrowed_caller ~role permissions =
+  { (Masc_test_deps.operator_caller ()) with
+    Auth_gate.role
+  ; narrowing =
+      Auth.Narrowed_by
+        { permission_set_id =
+            id_or_fail "permission set"
+              (Authz_types.Permission_set_id.of_string "ps-holder-edges")
+        ; name = "read-state"
+        ; permissions = Authz_permission_set_event.Permissions.of_list permissions
+        }
+  }
+
+let read_state_only_caller () =
+  narrowed_caller ~role:Masc_domain.Worker [ Masc_domain.CanReadState ]
+
+let error_codes json =
+  Yojson.Safe.Util.(
+    json |> member "errors" |> to_list
+    |> List.map (fun error ->
+         error |> member "extensions" |> member "code" |> to_string)
+    |> List.sort_uniq String.compare)
+
+(* The edges ask what [Query.keepers] asks and fail as it fails. The Task and
+   the holder's name are still answered. *)
+let test_holder_edges_refuse_and_fail_as_the_roster_does () =
+  with_workspace @@ fun ~base_path ~config ->
+  seed_held_tasks ~base_path ~config;
+  let query =
+    {|{ goals { ... on GoalsSnapshot { goals { tasks { taskId lifecycle {
+          ... on TaskInProgress { assignee { name } assigneeName }
+        } } } } } }|}
+  in
+  let in_progress json =
+    let open Yojson.Safe.Util in
+    the_goal json |> member "tasks" |> to_list
+    |> List.find (fun task -> member "taskId" task = `String "in-progress")
+    |> member "lifecycle"
+  in
+  let check_named_without_keeper label code json =
+    Alcotest.(check (list string)) (label ^ ": error code") [ code ]
+      (error_codes json);
+    let lifecycle = in_progress json in
+    Alcotest.(check bool) (label ^ ": no Keeper") true
+      (Yojson.Safe.Util.member "assignee" lifecycle = `Null);
+    Alcotest.(check bool) (label ^ ": the name stays") true
+      (Yojson.Safe.Util.member "assigneeName" lifecycle = `String "alpha")
+  in
+  let linked_query =
+    {|{ tasks { __typename }
+        goals { ... on GoalsSnapshot { goals { id linkedKeeperNames linkedKeepers { name } } } } }|}
+  in
+  let check_no_linked_keepers label code names json =
+    let open Yojson.Safe.Util in
+    Alcotest.(check (list string)) (label ^ ": linkedKeepers error code") [ code ]
+      (error_codes json);
+    let goal = the_goal json in
+    Alcotest.(check string) (label ^ ": goal stays")
+      (Graphql_node_ref.encode (Graphql_node_ref.Goal "goal-held"))
+      (goal |> member "id" |> to_string);
+    Alcotest.(check (list string)) (label ^ ": names from the goal projection") names
+      (goal |> member "linkedKeeperNames" |> to_list |> List.map to_string);
+    Alcotest.(check bool) (label ^ ": only the edge is null") true
+      (member "linkedKeepers" goal = `Null);
+    Alcotest.(check string) (label ^ ": independent tasks query stays") "TasksSnapshot"
+      (json |> member "data" |> member "tasks" |> member "__typename" |> to_string)
+  in
+  let refused = read_state_only_caller () in
+  check_named_without_keeper "a caller the roster refuses" "FORBIDDEN"
+    (exec_ok ~config ~caller:refused query);
+  check_no_linked_keepers "a caller the roster refuses" "FORBIDDEN" [ "alpha"; "beta" ]
+    (exec_ok ~config ~caller:refused linked_query);
+  let path = Workspace.keepers_runtime_dir config in
+  let saved = path ^ ".fixture-retained" in
+  Unix.rename path saved;
+  Fun.protect
+    ~finally:(fun () ->
+      if Sys.file_exists path then Sys.remove path;
+      Unix.rename saved path)
+    (fun () ->
+      Out_channel.with_open_bin path (fun out ->
+        output_string out "not a directory");
+      check_named_without_keeper "an unreadable roster" "KEEPER_ROSTER_UNAVAILABLE"
+        (exec_ok ~config query);
+      check_no_linked_keepers "an unreadable roster" "KEEPER_ROSTER_UNAVAILABLE" []
+        (exec_ok ~config linked_query))
+
+(* --- Edges to a Keeper: approvals, questions, clients and the Gate -------- *)
+
+module Gate_audit = Keeper_approval.Audit
+module Gate_rules_types = Keeper_approval_queue_rules_types
+
+(* The Keeper the roster lists, and a name it does not list. *)
+let edge_names = [ "alpha"; "visitor" ]
+
+(* Opens one tool approval for each name and runs [body] while they wait. *)
+let with_open_tool_approvals ~clock ~base_path body =
+  let registry = Keeper_tool_approval_registry.shared () in
+  let approval_id name = "edge-" ^ name in
+  let wait name () =
+    ignore
+      (Keeper_tool_approval_registry.await registry ~clock ~base_path
+         ~on_registered:Fun.id ~keeper_name:name ~tool_call_id:(approval_id name)
+         ~approval_id:(approval_id name) ~tool_name:"Execute" ~args:"{}"
+         ~question:"Run Execute?" ~because:"" ~timeout_sec:30.0
+        : Keeper_tool_approval_registry.outcome)
+  in
+  let settle_all () =
+    List.iter
+      (fun name ->
+        ignore
+          (Keeper_tool_approval_registry.settle registry ~keeper_name:name
+             ~tool_call_id:(approval_id name) ~approval_id:(approval_id name)
+             Keeper_tool_approval_registry.Approve
+            : bool))
+      edge_names
+  in
+  let drive () =
+    let rec until_listed attempts =
+      if
+        attempts > 0
+        && List.length (Keeper_tool_approval_registry.pending ~base_path registry)
+           < List.length edge_names
+      then begin
+        Eio.Time.sleep clock 0.005;
+        until_listed (attempts - 1)
+      end
+    in
+    until_listed 200;
+    Fun.protect ~finally:settle_all body
+  in
+  Eio.Fiber.all (drive :: List.map wait edge_names)
+
+let with_gate_state f =
+  let reset () =
+    Graphql_dashboard_gate.For_testing.clear_caches ();
+    Keeper_approval_queue.For_testing.reset_runtime_state ();
+    Gate_audit.For_testing.reset_store ()
+  in
+  reset ();
+  Fun.protect ~finally:reset f
+
+let seed_question ~base_path name =
+  let question =
+    match
+      Keeper_ask.question ~question_id:"q1" ~header:"Go" ~prompt:"Go on?"
+        ~choices:[] ~mode:Keeper_ask.Single
+        ~free_text:(Keeper_ask.Free_text_allowed { hint = None })
+    with
+    | Ok question -> question
+    | Error error -> Alcotest.fail (Keeper_ask.invalid_question_to_string error)
+  in
+  match
+    Keeper_ask.ask ~ask_id:("ask-" ^ name) ~keeper_name:name
+      ~questions:[ question ]
+      ~continuation:
+        (ok_or_fail "continuation"
+           (Keeper_continuation_channel.dashboard ~thread_id:"thread-edge"))
+      ~asked_at:1000.0 ()
+  with
+  | Error error -> Alcotest.fail (Keeper_ask.invalid_ask_to_string error)
+  | Ok ask -> ok_or_fail "record_ask" (Keeper_ask_store.record_ask ~base_path ask)
+
+let seed_client ~config name =
+  let agent : Masc_domain.agent =
+    { id = None
+    ; name = "client-" ^ name
+    ; agent_type = "mcp"
+    ; status = Masc_domain.Busy
+    ; capabilities = []
+    ; current_task = None
+    ; session_bound_at = "2026-12-07T09:00:00Z"
+    ; last_seen = "2026-12-07T09:05:00Z"
+    ; meta =
+        Some
+          { session_id = "sess-" ^ name
+          ; agent_type = "mcp"
+          ; pid = None
+          ; hostname = None
+          ; tty = None
+          ; parent_task = None
+          ; keeper_name = Some name
+          ; keeper_id = None
+          }
+    }
+  in
+  (* Through the workspace: this fixture's backend keeps agents in memory. *)
+  ok_or_fail "write client"
+    (Workspace.write_json_result config
+       (Filename.concat (Workspace.agents_dir config) (agent.name ^ ".json"))
+       (Masc_domain.agent_to_yojson agent))
+
+(* A pending approval that continues at the same Keeper, a decided approval and
+   an always-allowed rule. *)
+let seed_gate ~base_path ~resolution_sequence name =
+  let operation_id =
+    ok_or_fail "operation" (Keeper_operation_id.of_string ("op-" ^ name))
+  in
+  let turn_ref =
+    match Ids.Turn_ref.of_string "trace-edge#5" with
+    | Some turn_ref -> turn_ref
+    | None -> Alcotest.fail "invalid turn_ref fixture"
+  in
+  (match
+     Keeper_approval_queue.submit_pending ~keeper_name:name ~tool_name:"deploy"
+       ~input:(`Assoc [ ("target", `String name) ])
+       ~call_summary:None ~base_path ~turn_id:5
+       ~origin:(Keeper_approval_origin.direct_operation ~operation_id ~turn_ref)
+       ~continuation_channel:
+         (ok_or_fail "keeper channel"
+            (Keeper_continuation_channel.keeper ~keeper_name:name))
+       ()
+   with
+   | Ok _ -> ()
+   | Error error ->
+       Alcotest.fail (Keeper_approval_queue_result.storage_error_to_string error));
+  (match
+     Keeper_approval_queue_rules.upsert_rule ~base_path ~keeper_name:name
+       ~tool_name:"deploy"
+       ~input:(`Assoc [ ("target", `String name) ])
+       ~created_by:"operator" ~source_approval_id:("ap-" ^ name)
+       ~resolution_sequence ~expires_at:None ()
+   with
+   | Ok _ -> ()
+   | Error error -> Alcotest.fail (Gate_rules_types.rule_store_error_to_string error));
+  ignore
+    (Gate_audit.record_resolved ~base_path
+       ~attempt:Gate_audit.First_resolved_append
+       ~resolved_at:(Unix.gettimeofday () -. 10.0)
+       ~id:("ap-" ^ name) ~keeper_name:name ~tool_name:"deploy" ~turn_id:5
+       ~task_id:"task-edge" ~goal_id:"goal-edge" ~actor:"operator"
+       ~decision_source:Gate_rules_types.Human_operator
+       ~decision:Gate_rules_types.Decision.Approve
+       ~summary_status:Gate_rules_types.Summary_not_requested
+       ~exact_attempt:Gate_rules_types.Exact_unbound ~extra_fields:[] ()
+      : Gate_audit.resolved_receipt)
+
+let named_edges_query =
+  let edge = "keeperName keeper { id name }" in
+  Printf.sprintf
+    {|{ keeperToolApprovals { %s }
+        keeperAsks { ... on KeeperAsksList { asks { %s } } }
+        mcpClients { clients { %s } }
+        dashboardGate {
+          approvalQueue { ... on DashboardGateApprovalQueueReady { items {
+            %s continuationChannel { ... on DashboardGateChannelKeeper { %s } } } } }
+          approvalRules { ... on DashboardGateApprovalRulesReady { rules { %s } } }
+          recentResolved { ... on DashboardGateRecentResolvedReady { items { %s } } }
+        } }|}
+    edge edge edge edge edge edge edge
+
+(* Every place of [named_edges_query], as (keeperName, keeper) by name. *)
+let named_edges json =
+  let open Yojson.Safe.Util in
+  let data = member "data" json in
+  let gate = member "dashboardGate" data in
+  let queue = gate |> member "approvalQueue" |> member "items" |> to_list in
+  List.map
+    (fun (place, rows) ->
+      ( place
+      , rows
+        |> List.map (fun row -> (row |> member "keeperName" |> to_string, member "keeper" row))
+        |> List.sort (fun (left, _) (right, _) -> String.compare left right) ))
+    [ ("KeeperToolApproval", data |> member "keeperToolApprovals" |> to_list)
+    ; ("KeeperAsk", data |> member "keeperAsks" |> member "asks" |> to_list)
+    ; ("McpClient", data |> member "mcpClients" |> member "clients" |> to_list)
+    ; ("DashboardGatePendingApproval", queue)
+    ; ("DashboardGateChannelKeeper", List.map (member "continuationChannel") queue)
+    ; ( "DashboardGateApprovalRule"
+      , gate |> member "approvalRules" |> member "rules" |> to_list )
+    ; ( "DashboardGateResolvedApproval"
+      , gate |> member "recentResolved" |> member "items" |> to_list )
+    ]
+
+(* A row that names a Keeper points at it. A name the roster does not list is
+   null without an error, and a caller the roster refuses still reads the row
+   and the name: here an admin's token that names no roster permission, since
+   the approval rows are an admin's to read whole. *)
+let test_named_keeper_edges () =
+  with_workspace_clock @@ fun ~clock ~base_path ~config ->
+  with_gate_state @@ fun () ->
+  seed_persisted_keeper ~base_path ~config "alpha";
+  (match Keeper_approval_queue.install_persistence ~base_path with
+   | Ok _ -> ()
+   | Error error ->
+       Alcotest.fail (Keeper_approval_queue_result.install_error_to_string error));
+  List.iteri
+    (fun index name ->
+      seed_question ~base_path name;
+      seed_client ~config name;
+      seed_gate ~base_path ~resolution_sequence:(index + 1) name)
+    edge_names;
+  with_open_tool_approvals ~clock ~base_path:config.Workspace.base_path @@ fun () ->
+  let check label expected json =
+    List.iter
+      (fun (place, rows) ->
+        Alcotest.(check (list (pair string string))) (label ^ ": " ^ place) expected
+          (List.map (fun (name, keeper) -> (name, Yojson.Safe.to_string keeper)) rows))
+      (named_edges json)
+  in
+  let read ?caller () =
+    exec_ok ~config ?caller ~reads_keeper:(fun _ -> true) named_edges_query
+  in
+  let json = read () in
+  Alcotest.(check (list string)) "no errors" [] (error_messages json);
+  let alpha =
+    Yojson.Safe.to_string
+      (`Assoc [ ("id", `String (keeper_global_id "alpha")); ("name", `String "alpha") ])
+  in
+  check "the roster lists alpha only" [ ("alpha", alpha); ("visitor", "null") ] json;
+  let refused =
+    read
+      ~caller:
+        (narrowed_caller ~role:Masc_domain.Admin
+           [ Masc_domain.CanReadState; Masc_domain.CanAdmin ])
+      ()
+  in
+  Alcotest.(check (list string)) "a refused edge is FORBIDDEN" [ "FORBIDDEN" ]
+    (error_codes refused);
+  Alcotest.(check int) "every edge of every row says so"
+    (List.fold_left (fun count (_, rows) -> count + List.length rows) 0
+       (named_edges refused))
+    (List.length (error_messages refused));
+  check "the rows stay" [ ("alpha", "null"); ("visitor", "null") ] refused
+
 let () =
   Alcotest.run "GraphQL keepers (B2d)"
     [ ( "keepers"
       , [ Alcotest.test_case "field_permissions, narrowing, and missing reads_keeper"
             `Quick test_field_permissions_and_denied_callers
+        ; Alcotest.test_case "receipt disposition and current action"
+            `Quick test_roster_receipt_and_live_action
         ; Alcotest.test_case "only census errors mark the roster unavailable"
             `Quick test_keeper_roster_read_error
         ; Alcotest.test_case
@@ -898,5 +1469,11 @@ let () =
             `Quick test_keeper_context_observation_measured_estimated_and_missing
         ; Alcotest.test_case "Query.keeperTurns reads_keeper filter and owner states"
             `Quick test_keeper_turns_filtering_and_owner_states
+        ; Alcotest.test_case "Task holders and Goal.linkedKeepers are Keepers"
+            `Quick test_holder_edges_answer_keepers
+        ; Alcotest.test_case "holder edges refuse and fail as the roster does"
+            `Quick test_holder_edges_refuse_and_fail_as_the_roster_does
+        ; Alcotest.test_case "approvals, questions, clients and the Gate name Keepers"
+            `Quick test_named_keeper_edges
         ] )
     ]

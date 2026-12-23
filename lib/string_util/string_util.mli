@@ -144,6 +144,11 @@ val is_blank : string -> bool
 (** [is_blank s] is [String.trim s = ""] without building the trimmed copy:
     every byte is one of those [String.trim] removes. *)
 
+val collapse_whitespace : string -> string
+(** [collapse_whitespace s] is the words of [s] with one space between them:
+    every run of the bytes [String.trim] removes becomes one space, and none
+    is left at either end. *)
+
 val trim_nonempty : string -> string option
 (** [trim_nonempty s] trims whitespace and returns [Some s] if non-empty,
     [None] otherwise. SSOT for the per-module [trim_nonempty] helpers. *)

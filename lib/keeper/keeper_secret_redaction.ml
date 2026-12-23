@@ -321,18 +321,17 @@ let values_of_source ~(redact_identity_scalars : bool) { source_path; extraction
    its code point, a slash behind a backslash). *)
 let json_string_spelling value =
   let printed = Yojson.Safe.to_string (`String value) in
-  let spelling = String.sub printed 1 (String.length printed - 2) in
-  if String.equal spelling value || String.length spelling > max_secret_file_bytes
-  then None
-  else Some spelling
+  String.sub printed 1 (String.length printed - 2)
 
-let with_json_string_spellings values =
-  List.concat_map
-    (fun value ->
-       match json_string_spelling value with
-       | None -> [ value ]
-       | Some spelling -> [ value; spelling ])
-    values
+(* A Slack or Discord table is written as Markdown while the message is
+   decoded, before the message has a Keeper whose values to look for. *)
+let spellings value =
+  List.filter
+    (fun spelling ->
+       not (String.equal spelling value) && String.length spelling <= max_secret_file_bytes)
+    [ json_string_spelling value; Connector_markdown.spell_cell value ]
+
+let with_spellings values = List.concat_map (fun value -> value :: spellings value) values
 
 let dedupe values =
   List.sort_uniq
@@ -372,7 +371,7 @@ let build ~redact_identity_scalars ~ref_values sources =
       (fun acc source -> values_of_source ~redact_identity_scalars source acc)
       (List.fold_left (fun acc value -> add_value value acc) [] ref_values)
       sources
-    |> with_json_string_spellings
+    |> with_spellings
     |> dedupe
   in
   compile_exact_values values
@@ -381,8 +380,7 @@ let build ~redact_identity_scalars ~ref_values sources =
    the returned snapshot never shares mutable [Re.re] DFA state with the source
    snapshot or with another domain, while worker domains reuse warmed DFAs
    across repeated jobs for identical exact-value sets. Bounded to 64 entries
-   (matching [Keeper_chat_store_transcript_rows] default cache capacity) so
-   rotated secret sets age out LRU-style rather than staying resident. *)
+   so rotated secret sets age out LRU-style rather than staying resident. *)
 let max_copy_memo_entries = 64
 
 type copy_memo_entry =

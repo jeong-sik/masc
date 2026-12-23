@@ -33,6 +33,8 @@ export type ServerRead =
   | 'shell'
   /** The runtime document, `Query.runtimeResolved`: runtime.toml, the quota cells in memory and the Keeper names. */
   | 'runtime_resolved'
+  /** What the Models screen shows, `Query.modelSettings`: runtime.toml, the standing of its accounts and the Keeper names. */
+  | 'model_settings'
   /** A person's provider accounts and the Runtimes on them, `Query.providerAccounts`. */
   | 'provider_accounts'
   /**
@@ -43,23 +45,24 @@ export type ServerRead =
   | 'candle_ledger'
   /** A Keeper's purchase receipts, from the index the receipt worker publishes once it reaches the ledger's tip. */
   | 'candle_shop_receipts'
+  /** The finished turns that used a connected service, `Query.connectorTurns`. */
+  | 'connector_turns'
 
 type ReadsByName = Readonly<Record<string, readonly ServerRead[]>>
 
 /** `dashboard_observation_topic`: what a commit on the server changed for its readers. */
 export const TOPIC_READS: ReadsByName = {
   logs: [],
-  health: [],
   runtime_probe: [],
   attribution: [],
   keeper_row: ['pulse_keepers'],
   keeper_runtime_trace: [],
   keeper_sandbox: [],
-  keeper_turns: [],
+  keeper_turns: ['connector_turns'],
   keeper_memory_health: [],
   // A runtime input or the Keeper roster changed. The account list names the model of each Runtime
   // from runtime.toml.
-  runtime_resolved: ['runtime_resolved', 'provider_accounts'],
+  runtime_resolved: ['runtime_resolved', 'model_settings', 'provider_accounts'],
   model_metrics: [],
   runtime_observables: [],
   scheduled_automation: ['schedules'],

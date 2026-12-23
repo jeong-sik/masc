@@ -92,7 +92,11 @@ val run :
     (Runtime_model_input_tail_window.window_observation -> unit) ->
   ?carried_front_seed:Keeper_carried_front.seed_reader ->
   ?librarian_front:Keeper_turn_driver_try_provider.continuity ->
-  ?on_carried_front:Keeper_official_client_host.carried_front_observer ->
+  ?on_carried_front:
+    (Keeper_official_client_host.carried_start_front ->
+     transmitted_bytes:int ->
+     sends_from:Keeper_request_start.start ->
+     unit) ->
   turn_start:Keeper_carried_front.turn_start ->
   history_front:Keeper_turn_history.front ->
   ?on_official_client_tool_boundary:
@@ -140,18 +144,29 @@ module For_testing : sig
     after_append:(unit -> unit) ->
     history_update
 
-  val acp_error_to_core_error : Runtime_acp_client.error -> Agent_core.Error.t
+  val acp_error_to_core_error
+    :  ?response_clock:Keeper_official_client_attempt.Response_clock.t
+    -> Runtime_acp_client.error
+    -> Agent_core.Error.t
+  (** A quota the host dates also records that moment on [response_clock]. *)
+
   val should_evict_persistent_child_on_error : Runtime_acp_client.error -> bool
 
   val native_cwd_of_posture
     :  config_dir:string option
+    -> temp_dir:string
     -> base_path:string
     -> keeper_name:string
     -> sandbox_profile:Keeper_types_profile_sandbox.sandbox_profile option
+    -> driver:Runtime_acp_client.driver
+    -> posture_source:Runtime_native_tools.posture_source
     -> Runtime_native_tools.posture
     -> (Keeper_acp_pool.host_cwd, Agent_core.Error.t) result
-  (** [Native_none] is [Isolated_per_spawn]. [Native_read] and [Native_full]
-      are the [Keeper_folder] {!Keeper_native_cwd.resolve} gives for [Acp]. *)
+  (** [Native_none] is [Isolated_per_spawn], and on [Muse_code] with a posture
+      [Declared_on_disk] the [Keeper_folder]
+      {!Keeper_native_cwd.muse_empty_workspace} gives.
+      [Native_read] and [Native_full] are the [Keeper_folder]
+      {!Keeper_native_cwd.resolve} gives for [Acp]. *)
 
   val declared_skills_dirs
     :  config_dir:string option
@@ -161,15 +176,16 @@ module For_testing : sig
   (** The [skills-dirs] that exist, sorted once each. Error when one sits
       inside [<base-path>/.masc] or [config_dir], or holds one of them. *)
 
-  val recovery_failure_of_acp_error
+  val session_failure_of_acp_error
     :  Runtime_acp_client.error
-    -> Keeper_official_client_session_store.recovery_failure
+    -> Keeper_official_client_session_store.failure
 
   val classify_prompt_error
-    :  is_gate_continuation:bool
+    :  ?response_clock:Keeper_official_client_attempt.Response_clock.t
+    -> is_gate_continuation:bool
     -> activity_observed:bool
     -> Runtime_acp_client.error
-    -> Keeper_official_client_session_store.recovery_failure * Agent_core.Error.t
+    -> Keeper_official_client_session_store.failure * Agent_core.Error.t
 
   val api_usage_of_acp_usage
     :  driver:Runtime_acp_client.driver
@@ -257,21 +273,32 @@ module For_testing : sig
       after a rollover or an overflow retry starts from. *)
   type next_start
 
+  (** Why no epoch committed. *)
+  type compaction_refusal =
+    | Store_failed of Keeper_compaction.store_error
+    | Earlier_history_unread of Keeper_checkpoint_store.before_base_error
+
   (** The handoff list, kept to its most recent atoms, when a summary applies,
-      when its rows reach back to the first atom of [history], or when
-      [history] has no atom. Else [history] through the last atom before the
+      when its rows reach back to the first atom of the history, or when the
+      history has no atom. Else the history through the last atom before the
       first atom whose turn has a row under its id, then the handoff list kept
-      to its most recent atoms; or all of [history], with every row left
-      whole, when no turn of [history] has a row under its id: nothing tells
-      which turns those rows are. When the canonical turn store cannot be
-      read, [history] kept to its most recent atoms, which the start sends
-      while the store stays unreadable. [Error] when the compaction store
-      cannot be read, which the compaction would hit too. *)
+      to its most recent atoms; or all of the history, with every row left
+      whole, when no turn of it has a row under its id: nothing tells which
+      turns those rows are. When the canonical turn store cannot be read, the
+      history kept to its most recent atoms, which the start sends while the
+      store stays unreadable.
+
+      The history is [initial_messages] with the stored messages before
+      [history_front], which are read only when the answer needs the history.
+      A summary that applies does not need it. [Error] when they cannot be
+      read, or when the compaction store cannot be, which the compaction would
+      hit too. *)
   val next_start_list
     :  keepers_dir:string
     -> keeper_id:string
-    -> history:Agent_core.Types.message list
-    -> (next_start, Keeper_compaction.store_error) result
+    -> history_front:Keeper_turn_history.front
+    -> initial_messages:Agent_core.Types.message list
+    -> (next_start, compaction_refusal) result
 
   (** What compacting the list the next fresh session starts from did. *)
   type start_compaction =
@@ -321,14 +348,6 @@ module For_testing : sig
     :  stop:unit Eio.Promise.t
     -> (unit -> (Runtime_acp_client.t, Runtime_acp_client.error) result)
     -> (Runtime_acp_client.t, Runtime_acp_client.error) result
-
-  val hydrate_start_messages
-    :  ?appended_nudges:Agent_core.Types.message list
-    -> keepers_dir:string
-    -> keeper_id:string
-    -> prefer_handoff:bool
-    -> Agent_core.Types.message list
-    -> Agent_core.Types.message list
 
   val compact_once_for_overflow
     :  already_compacted:bool ref

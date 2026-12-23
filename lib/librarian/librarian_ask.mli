@@ -44,7 +44,8 @@ type room_input =
   ; asked : Librarian_room_result.asked
   }
 
-(** Asks once about every unit not yet read (§7.1, steps 1 to 6).
+(** Asks once about the units not yet read, as many as the width it is given
+    carries (§7.1, steps 1 to 6).
 
     + Reads the tail, the snapshot bytes it names, and the tail again. A tail
       that changed starts over, so a direct write that lands between the two
@@ -56,8 +57,9 @@ type room_input =
       unit holds an item before where reading stopped, the ask ends there:
       [Nothing_to_ask] at the log's end, [Span_unknown] at an
       [Unannounced] reset, [Input_fault (Line_unreadable _)] at a line that
-      cannot be read, whatever its reason. Otherwise every unit read is
-      asked about.
+      cannot be read, whatever its reason. Otherwise one question is asked
+      about the units read. It passes a turn whose unit holds nothing
+      without showing it ({!Librarian_question}).
     + Reads each unit's content and makes the question. [Items k] reads the
       first [k] items of the first unit with items; every other unit is
       read to its end. The question carries what was read

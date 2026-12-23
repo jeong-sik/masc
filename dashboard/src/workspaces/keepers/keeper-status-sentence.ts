@@ -9,6 +9,7 @@
  * word outside that set reads as unknown, never as fine.
  */
 
+import { EFFECT_REVIEW, EFFECT_REVIEW_STEP, keeperOperatorAction } from '../../api/keeper-diagnostics'
 import type { Observed } from '../../core/resource-cache'
 import type { KeeperDeclaration, KeeperPreparationRequirement, KeeperRosterItem } from './types'
 import { parseKeeperHealth, type KeeperHealth } from './keeper-health'
@@ -38,6 +39,7 @@ export interface KeeperStatusReading {
     | 'directory_issue'
     | 'runtime_blocker_summary'
     | 'runtime_path_rest'
+    | 'last_failure'
     | 'operator_disposition'
     | 'operator_disposition_reason'
     | 'active_turn'
@@ -58,7 +60,7 @@ const DISPOSITIONS = [
   'retry_later',
   'pass_next_model',
   'operator_action_required',
-  'effect_review_required',
+  EFFECT_REVIEW,
   'user_cancelled',
   'skipped',
   'unknown',
@@ -70,7 +72,6 @@ const ACTION_REASONS = [
   'config_invalid',
   'authorization_refused',
   'transcript_corruption',
-  'official_client_recovery_required',
   'official_client_session_refused',
 ] as const
 type ActionReason = (typeof ACTION_REASONS)[number]
@@ -144,15 +145,13 @@ function actionRequired(reason: ActionReason | null): KeeperStatusSentence {
       return sentence('bad', '모델 제공자가 권한을 이유로 요청을 거절했습니다.', '다른 런타임으로 바꿔 주세요.')
     case 'transcript_corruption':
       return sentence('bad', '대화 기록이 깨져서 다음 턴도 같은 곳에서 실패합니다.', '저장된 대화 기록 체크포인트를 지워 주세요.')
-    case 'official_client_recovery_required':
-      return sentence('bad', '공식 클라이언트 세션이 복구를 기다리고 있습니다.', '그 세션의 복구를 끝내 주세요.')
     case 'official_client_session_refused':
       return sentence('bad', '공식 클라이언트 세션이 바뀌어서 이어 하던 작업을 계속할 수 없습니다.', '그 작업을 어떻게 할지 정해 주세요.')
   }
 }
 
-/** What the latest turn's receipt asks of a person, if anything. */
-function receiptFault(
+/** A current effect review takes precedence over an older receipt. */
+function operatorFault(
   disposition: Disposition | null,
   reasonRaw: string | null | undefined,
 ): KeeperStatusSentence | null {
@@ -160,8 +159,8 @@ function receiptFault(
   switch (disposition) {
     case 'operator_action_required':
       return actionRequired(oneOf(ACTION_REASONS, reasonRaw))
-    case 'effect_review_required':
-      return sentence('bad', '마지막 턴이 바깥에 무엇을 바꿨는지 알 수 없습니다.', '마지막 턴이 한 일을 직접 확인해 주세요.')
+    case EFFECT_REVIEW:
+      return sentence('bad', '이전 턴의 도구 실행 결과를 확인해야 합니다.', EFFECT_REVIEW_STEP)
     case 'pass':
     case 'fail_open_next_runtime':
     case 'retry_later':
@@ -203,10 +202,9 @@ function ready(reading: KeeperStatusReading, health: 'healthy' | 'idle'): Keeper
 
 function running(reading: KeeperStatusReading): KeeperStatusSentence {
   const { keeper } = reading
-  const rawDisposition = keeper.operator_disposition
-  // A receipt word outside the closed set reads as the server's own `unknown`.
-  const disposition = rawDisposition == null ? null : (oneOf(DISPOSITIONS, rawDisposition) ?? 'unknown')
-  const fault = receiptFault(disposition, keeper.operator_disposition_reason)
+  const action = keeperOperatorAction(keeper)
+  const disposition = action === null ? null : (oneOf(DISPOSITIONS, action.kind) ?? 'unknown')
+  const fault = operatorFault(disposition, action?.reason)
   if (fault !== null) return fault
   const health: KeeperHealth | null = parseKeeperHealth(keeper.health)
   if (health === 'failing' || keeper.runtime_blocker_summary !== null) {

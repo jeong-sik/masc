@@ -9,13 +9,11 @@ type settlement =
   ; turn_id : string
   }
 
-(* A same-runtime input
-   rejection stays held for explicit recovery. [Bootstrap_floor_exceeded]
-   means the provider rejected even the minimum bootstrap input.
-   [Effect_fenced] means an input-capacity retry was stopped after observed
-   response/tool activity; it does not assert that the minimum input was
-   rejected. *)
-type input_rejection_reason = Keeper_internal_error.official_client_input_rejection =
+(* [Bootstrap_floor_exceeded]: the provider refused even the least input a
+   start can send. [Effect_fenced]: a retry with less input was stopped after
+   the client had answered or run a tool, so nothing says the least input
+   would have been refused. *)
+type input_rejection_reason =
   | Bootstrap_floor_exceeded
   | Effect_fenced
 
@@ -23,13 +21,14 @@ type vendor_session_activity = Keeper_internal_error.vendor_session_activity =
   | No_activity_observed
   | Activity_observed
 
-type recovery_failure =
+type transient_failure =
   | Pre_dispatch_failed
   | Spawn_resources_busy
+  | Owner_stopped_turn
+
+type recovery_failure =
   | Spawn_refused_same_input
   | Spawn_failed_cause_unknown
-  | Owner_stopped_turn
-  | Retryable_turn_failed
   | Transport_interrupted
   | Protocol_failed
   | Provider_rejected
@@ -39,47 +38,16 @@ type recovery_failure =
   | Process_restarted
   | Vendor_session_full of vendor_session_activity
 
-(* Which recovery failure a refused spawn is, from whether the same request
-   can succeed later on its own. *)
-let recovery_failure_of_spawn_refusal refusal =
+type failure =
+  | Transient of transient_failure
+  | Recovery of recovery_failure
+
+(* Whether the same request can succeed later on its own. *)
+let failure_of_spawn_refusal refusal =
   match Process_eio.spawn_refusal_outlook refusal with
-  | Process_eio.Same_input_fails_again -> Spawn_refused_same_input
-  | Process_eio.Resources_may_free -> Spawn_resources_busy
-  | Process_eio.Cause_unknown -> Spawn_failed_cause_unknown
-;;
-
-type failure_disposition =
-  | Transient
-  | Ambiguous
-  | Fatal
-
-(* [Owner_stopped_turn] is transient because it is not an ambiguity: the owner
-   raised the stop itself and already classifies the operation as
-   Turn_cancelled. Recovery exists to get an operator's judgement on what a
-   crash left behind; a stop we made with a known reason has nothing to
-   adjudicate, and routing it to Recovery_required blocked every later turn for
-   that keeper until someone resolved it by hand (#28012). *)
-let failure_disposition = function
-  | Pre_dispatch_failed | Spawn_resources_busy | Owner_stopped_turn | Retryable_turn_failed -> Transient
-  (* The child reported its setup failure only as text, so nothing says the
-     same request can pass either. A transient release would rewind the turn
-     as if a retry were known to be safe and leave only
-     [last_transient_release] behind; the 2026-08-10 E2BIG execve ran 237
-     times that way. Recorded as a recovery instead, with the child's text as
-     its detail, for an operator to read (#28072). *)
-  | Spawn_failed_cause_unknown -> Ambiguous
-  (* The same argv, env and cwd fail the same way again: retrying spends a
-     turn per attempt and changes nothing until an operator does (#28072). *)
-  | Spawn_refused_same_input -> Fatal
-  | Transport_interrupted
-  | Protocol_failed
-  | Host_hook_failed
-  | State_persistence_failed
-  | Process_restarted ->
-    Ambiguous
-  | Provider_rejected -> Fatal
-  | Input_rejected _ -> Fatal
-  | Vendor_session_full _ -> Fatal
+  | Process_eio.Same_input_fails_again -> Recovery Spawn_refused_same_input
+  | Process_eio.Resources_may_free -> Transient Spawn_resources_busy
+  | Process_eio.Cause_unknown -> Recovery Spawn_failed_cause_unknown
 ;;
 
 type recovery_required =
@@ -113,28 +81,7 @@ type phase =
   | Recovery_required of recovery_required
   | Settled of settlement
 
-type recovery_resolution =
-  | Retry_previous
-  | Restart_fresh
-
-type recovery_resolution_application =
-  | Applied
-  | Replayed
-
-type recovery_commit =
-  | Committed
-  | Recovery_already_resolved
-
-type recovery_resolution_error =
-  | Invalid_resolved_by
-  | Invalid_resolved_at
-  | Session_missing
-  | Session_changed
-  | Recovery_id_changed
-  | Recovery_not_required
-  | Retry_previous_unavailable
-  | Resolution_conflict
-  | Store_unavailable of string
+type recovery_resolution = Restart_fresh
 
 type recovery_resolution_record =
   { recovery_id : string
@@ -145,7 +92,7 @@ type recovery_resolution_record =
   }
 
 type transient_release_record =
-  { failure : recovery_failure
+  { failure : transient_failure
   ; owner_epoch : string
   ; released_at : float
   }
@@ -159,6 +106,7 @@ type carried_context =
   | Context_block of Prompt_block_id.t
   | Context_section of Keeper_context_layers.source
   | Context_section_row of { section : Keeper_context_layers.source; row_sha256 : string }
+  | Context_memory_row of { memory_id : string }
   | Context_carrier
   | Librarian_working_state
   | Tool_result_receipts
@@ -199,7 +147,6 @@ type claim_plan =
 
 type claim_error =
   | Invalid_runtime_id
-  | Input_recovery_required of Keeper_internal_error.official_client_recovery
   | Turn_count_exhausted
   | Start_incomplete
   | Active_unsettled
@@ -355,13 +302,8 @@ let validate_recovery (recovery : recovery_required) =
   else Error "official-client recovery required_at must be finite"
 ;;
 
-let validate_recovery_resolution = function
-  | Retry_previous | Restart_fresh -> Ok ()
-;;
-
 let validate_recovery_resolution_record (record : recovery_resolution_record) =
   let* () = validate_uuid "resolved recovery_id" record.recovery_id in
-  let* () = validate_recovery_resolution record.resolution in
   let* () = non_empty "resolved_by" record.resolved_by in
   if Float.is_finite record.resolved_at
   then Ok ()
@@ -369,12 +311,6 @@ let validate_recovery_resolution_record (record : recovery_resolution_record) =
 ;;
 
 let validate_transient_release_record (record : transient_release_record) =
-  let* () =
-    match failure_disposition record.failure with
-    | Transient -> Ok ()
-    | Ambiguous | Fatal ->
-      Error "official-client transient release must contain a transient failure"
-  in
   let* () = validate_uuid "transient owner_epoch" record.owner_epoch in
   if Float.is_finite record.released_at
   then Ok ()
@@ -415,6 +351,7 @@ let carried_context_rank = function
   | Tool_result_receipts -> 5
   | Historical_task_reference -> 6
   | Codex_system_prompt -> 7
+  | Context_memory_row _ -> 8
 ;;
 
 let compare_carried_context a b =
@@ -430,6 +367,7 @@ let compare_carried_context a b =
         (Keeper_context_layers.source_name b.section)
     in
     if c <> 0 then c else String.compare a.row_sha256 b.row_sha256
+  | Context_memory_row a, Context_memory_row b -> String.compare a.memory_id b.memory_id
   | Context_carrier, Context_carrier
   | Librarian_working_state, Librarian_working_state
   | Tool_result_receipts, Tool_result_receipts
@@ -438,6 +376,7 @@ let compare_carried_context a b =
   | ( Context_block _
     | Context_section _
     | Context_section_row _
+    | Context_memory_row _
     | Context_carrier
     | Librarian_working_state
     | Tool_result_receipts
@@ -446,6 +385,7 @@ let compare_carried_context a b =
     ( Context_block _
     | Context_section _
     | Context_section_row _
+    | Context_memory_row _
     | Context_carrier
     | Librarian_working_state
     | Tool_result_receipts
@@ -483,7 +423,7 @@ let validate binding =
                 (fun held -> match held.context with
                    | Context_section_row { row_sha256; _ } ->
                      not (String.equal row_sha256 held.sha256)
-                   | Context_block _ | Context_section _ | Context_carrier
+                   | Context_block _ | Context_section _ | Context_memory_row _ | Context_carrier
                    | Librarian_working_state
                    | Historical_task_reference | Tool_result_receipts | Codex_system_prompt -> false)
                 frontier.held_context
@@ -536,13 +476,22 @@ let settlement_opt_of_yojson = function
   | json -> Result.map Option.some (settlement_of_yojson json)
 ;;
 
-let recovery_failure_to_string = function
+let transient_failure_to_string = function
   | Pre_dispatch_failed -> "pre_dispatch_failed"
   | Spawn_resources_busy -> "spawn_resources_busy"
+  | Owner_stopped_turn -> "owner_stopped_turn"
+;;
+
+let transient_failure_of_string = function
+  | "pre_dispatch_failed" -> Ok Pre_dispatch_failed
+  | "spawn_resources_busy" -> Ok Spawn_resources_busy
+  | "owner_stopped_turn" -> Ok Owner_stopped_turn
+  | _ -> Error "unknown official-client transient failure"
+;;
+
+let recovery_failure_to_string = function
   | Spawn_refused_same_input -> "spawn_refused_same_input"
   | Spawn_failed_cause_unknown -> "spawn_failed_cause_unknown"
-  | Owner_stopped_turn -> "owner_stopped_turn"
-  | Retryable_turn_failed -> "retryable_turn_failed"
   | Transport_interrupted -> "transport_interrupted"
   | Protocol_failed -> "protocol_failed"
   | Provider_rejected -> "provider_rejected"
@@ -557,12 +506,8 @@ let recovery_failure_to_string = function
 ;;
 
 let recovery_failure_of_string = function
-  | "pre_dispatch_failed" -> Ok Pre_dispatch_failed
-  | "spawn_resources_busy" -> Ok Spawn_resources_busy
   | "spawn_refused_same_input" -> Ok Spawn_refused_same_input
   | "spawn_failed_cause_unknown" -> Ok Spawn_failed_cause_unknown
-  | "owner_stopped_turn" -> Ok Owner_stopped_turn
-  | "retryable_turn_failed" -> Ok Retryable_turn_failed
   | "transport_interrupted" -> Ok Transport_interrupted
   | "protocol_failed" -> Ok Protocol_failed
   | "provider_rejected" -> Ok Provider_rejected
@@ -578,12 +523,10 @@ let recovery_failure_of_string = function
 ;;
 
 let recovery_resolution_to_yojson = function
-  | Retry_previous -> `Assoc [ "kind", `String "retry_previous" ]
   | Restart_fresh -> `Assoc [ "kind", `String "restart_fresh" ]
 ;;
 
 let recovery_resolution_of_yojson = function
-  | `Assoc [ "kind", `String "retry_previous" ] -> Ok Retry_previous
   | `Assoc [ "kind", `String "restart_fresh" ] -> Ok Restart_fresh
   | `Assoc _ -> Error "official-client recovery resolution fields are not exact"
   | _ -> Error "official-client recovery resolution must be a JSON object"
@@ -630,7 +573,7 @@ let recovery_resolution_record_opt_of_yojson = function
 
 let transient_release_record_to_yojson (record : transient_release_record) =
   `Assoc
-    [ "failure", `String (recovery_failure_to_string record.failure)
+    [ "failure", `String (transient_failure_to_string record.failure)
     ; "owner_epoch", `String record.owner_epoch
     ; "released_at", `Float record.released_at
     ]
@@ -641,7 +584,7 @@ let transient_release_record_of_yojson = function
     (match List.sort (fun (left, _) (right, _) -> String.compare left right) fields with
      | [ "failure", `String failure; "owner_epoch", `String owner_epoch
        ; "released_at", `Float released_at ] ->
-       let* failure = recovery_failure_of_string failure in
+       let* failure = transient_failure_of_string failure in
        let record = { failure; owner_epoch; released_at } in
        let* () = validate_transient_release_record record in
        Ok record
@@ -783,6 +726,8 @@ let held_context_to_yojson { context; sha256 } =
       [ "context", `String "section_row"
       ; "section", `String (Keeper_context_layers.source_name section)
       ; "row_sha256", `String row_sha256 ]
+    | Context_memory_row { memory_id } ->
+      [ "context", `String "memory_row"; "memory_id", `String memory_id ]
     | Context_carrier -> [ "context", `String "carrier" ]
     | Librarian_working_state -> [ "context", `String "working_state" ]
     | Tool_result_receipts -> [ "context", `String "tool_result_receipts" ]
@@ -808,6 +753,9 @@ let held_context_of_yojson = function
            Ok (Context_section_row { section; row_sha256 })
          | Some _ -> Error "invalid held section row digest"
          | None -> Error ("unknown held context section " ^ section))
+      | [ "context", `String "memory_row"; "memory_id", `String memory_id; "sha256", _ ] ->
+        let* () = non_empty "memory_id" memory_id in
+        Ok (Context_memory_row { memory_id })
       | [ "context", `String "carrier"; "sha256", _ ] -> Ok Context_carrier
       | [ "context", `String "working_state"; "sha256", _ ] -> Ok Librarian_working_state
       | [ "context", `String "tool_result_receipts"; "sha256", _ ] -> Ok Tool_result_receipts
@@ -1556,45 +1504,6 @@ module For_testing = struct
   ;;
 end
 
-let commit_if_input_recovery_current
-      ~base_path
-      ~keeper_name
-      ~(expected : Keeper_internal_error.official_client_recovery)
-      ~commit
-  =
-  with_store_lock ~base_path ~keeper_name (fun directory ->
-    let* current =
-      load_path (Filename.concat directory filename)
-      |> Result.map_error read_error_to_string
-    in
-    match current with
-    | Some
-        { runtime_id
-        ; phase = Recovery_required { recovery_id; failure = Input_rejected reason; _ }
-        ; _
-        }
-      when String.equal runtime_id expected.runtime_id
-           && String.equal recovery_id expected.recovery_id
-           && reason = expected.reason ->
-      commit ();
-      Ok Committed
-    | Some { phase = Ready | Start _ | Active _ | Turn_inflight _ | Settled _; _ }
-    | Some
-        { phase =
-            Recovery_required
-              { failure =
-                  ( Pre_dispatch_failed | Spawn_resources_busy | Spawn_refused_same_input | Spawn_failed_cause_unknown
-                  | Owner_stopped_turn | Retryable_turn_failed
-                  | Transport_interrupted | Protocol_failed | Provider_rejected
-                  | Input_rejected _ | Host_hook_failed | State_persistence_failed
-                  | Process_restarted | Vendor_session_full _ )
-              ; _
-              }
-        ; _
-        }
-    | None -> Ok Recovery_already_resolved)
-;;
-
 let transition ~base_path ~keeper_name ~expected next =
   let* () = validate next in
   with_store_lock ~base_path ~keeper_name (fun directory ->
@@ -1609,8 +1518,6 @@ let transition ~base_path ~keeper_name ~expected next =
 
 let claim_error_to_string = function
   | Invalid_runtime_id -> "official-client session runtime_id must not be empty"
-  | Input_recovery_required recovery ->
-    Keeper_internal_error.official_client_recovery_summary recovery
   | Turn_count_exhausted ->
     "settled official-client session turn count cannot be incremented"
   | Start_incomplete ->
@@ -1621,17 +1528,10 @@ let claim_error_to_string = function
     "official-client session has an in-flight turn; refusing duplicate execution"
 ;;
 
-let core_error_of_claim_error = function
-  | Input_recovery_required recovery ->
-    Keeper_internal_error.core_error_of_masc_internal_error
-      (Keeper_internal_error.Official_client_recovery_required recovery)
-  | (Invalid_runtime_id | Turn_count_exhausted | Start_incomplete
-    | Active_unsettled | Turn_already_inflight) as error ->
-    Agent_core.Error.Config
-      (Agent_core.Error.InvalidConfig
-         { field = "official_client_session.claim"
-         ; detail = claim_error_to_string error
-         })
+let core_error_of_claim_error error =
+  Agent_core.Error.Config
+    (Agent_core.Error.InvalidConfig
+       { field = "official_client_session.claim"; detail = claim_error_to_string error })
 ;;
 
 type superseded_input_rejection =
@@ -1654,8 +1554,7 @@ let superseded_input_rejection ~expected ~client_kind ~runtime_id =
         Superseding_bootstrap_floor_exceeded
       | Recovery_required
           { failure =
-              ( Pre_dispatch_failed | Spawn_resources_busy | Spawn_refused_same_input
-              | Spawn_failed_cause_unknown | Owner_stopped_turn | Retryable_turn_failed
+              ( Spawn_refused_same_input | Spawn_failed_cause_unknown
               | Transport_interrupted | Protocol_failed | Provider_rejected
               | Host_hook_failed | State_persistence_failed | Process_restarted
               | Vendor_session_full _ )
@@ -1686,8 +1585,7 @@ let superseded_size_refusal ~expected ~client_kind ~runtime_id =
           } -> Supersedes_size_refusal
       | Recovery_required
           { failure =
-              ( Pre_dispatch_failed | Spawn_resources_busy | Spawn_refused_same_input
-              | Spawn_failed_cause_unknown | Owner_stopped_turn | Retryable_turn_failed
+              ( Spawn_refused_same_input | Spawn_failed_cause_unknown
               | Transport_interrupted | Protocol_failed | Provider_rejected
               | Host_hook_failed | State_persistence_failed | Process_restarted )
           ; _
@@ -1714,10 +1612,8 @@ let plan_claim ~expected ~client_kind ~runtime_id =
       when binding.client_kind <> client_kind
            || not (String.equal binding.runtime_id runtime_id) ->
       Ok (None, 1, None)
-    | Some ({ phase = Recovery_required _; _ } as binding)
-      when binding.client_kind <> client_kind
-           || not (String.equal binding.runtime_id runtime_id) ->
-      Ok (None, 1, None)
+    (* Whatever is left of a session that ended this way is not resumed. *)
+    | Some { phase = Recovery_required _; _ } -> Ok (None, 1, None)
     | Some
         { phase = Settled settlement
         ; turn_count
@@ -1734,33 +1630,13 @@ let plan_claim ~expected ~client_kind ~runtime_id =
       Error Active_unsettled
     | Some { phase = Turn_inflight _; _ } ->
       Error Turn_already_inflight
-    (* On the next turn, both [Input_rejected Effect_fenced] (no same-turn
-       duplicate-effect hazard) and [Input_rejected Bootstrap_floor_exceeded]
-       (rolled over into a minimal anchor-only fresh start via
-       {!superseded_input_rejection}) auto-supersede into a fresh session
-       instead of permanently bricking the binding. *)
-    | Some
-        { phase =
-            Recovery_required
-              { failure =
-                  ( Pre_dispatch_failed | Spawn_resources_busy | Spawn_refused_same_input | Spawn_failed_cause_unknown
-                  | Owner_stopped_turn | Retryable_turn_failed
-                  | Transport_interrupted | Protocol_failed | Provider_rejected
-                  | Input_rejected (Effect_fenced | Bootstrap_floor_exceeded)
-                  | Host_hook_failed | State_persistence_failed
-                  | Process_restarted | Vendor_session_full _ )
-              ; _
-              }
-        ; _
-        } -> Ok (None, 1, None)
   in
   Ok { previous_settlement; turn_count; required_tool_surface_sha256 }
 ;;
 
-(* A settled session whose tool surface has moved is not resumable, and it was
-   not recoverable either: [Settled] is a healthy phase, so nothing marks it
-   [Recovery_required], and the resolve endpoint has no id to act on. Every
-   turn ended in config_error until an operator deleted the durable file.
+(* A settled session whose tool surface has moved is not resumable, and
+   refusing it ended every turn in config_error until an operator deleted the
+   durable file.
 
    [plan_claim] already treats a changed [client_kind] or [runtime_id] as a
    fresh session rather than a refusal, on the same reasoning: what the prior
@@ -2110,12 +1986,6 @@ let settle_holding ~held_context ~base_path ~keeper_name ~expected ~session_id ~
 let require_recovery ~base_path ~keeper_name ~expected ~failure ~detail
     ~required_at =
   let* () = non_empty "recovery detail" detail in
-  let* () =
-    match failure_disposition failure with
-    | Ambiguous | Fatal -> Ok ()
-    | Transient ->
-      Error "transient official-client failures must use release_transient"
-  in
   let* owner_epoch, previous_settlement, observed_session_id, observed_turn_id =
     match expected.phase with
     | Start { owner_epoch; previous_settlement } ->
@@ -2183,38 +2053,11 @@ let frontier_restored_to previous_settlement frontier =
 ;;
 
 let release_transient ~base_path ~keeper_name ~expected ~failure ~released_at =
-  let not_transient = "only transient official-client failures may release automatically" in
-  let* () =
-    match failure_disposition failure with
-    | Transient -> Ok ()
-    | Ambiguous | Fatal -> Error not_transient
-  in
   let* owner_epoch, previous_settlement =
     match incomplete_claim expected.phase with
     | Some claim -> Ok claim
     | None -> Error "official-client session has no incomplete claim to release"
   in
-  let* previous_settlement, turn_count =
-    match failure, expected.phase with
-    | Retryable_turn_failed, Turn_inflight {session_id; turn_id=Some turn_id; _} ->
-      (* The host observed a terminal, reusable turn, not a successful answer.
-         Retain its durable history even when this was the first failed turn;
-         the release record preserves the failure while the caller returns it. *)
-      Ok (Some {session_id; turn_id}, expected.turn_count)
-    | Retryable_turn_failed,
-      ( Ready | Start _ | Active _ | Recovery_required _ | Settled _
-      | Turn_inflight { turn_id = None; _ } ) ->
-      Error "retryable official-client terminal requires an acknowledged turn identity"
-    | ( ( Pre_dispatch_failed | Spawn_resources_busy | Owner_stopped_turn )
-      , _ ) -> Ok (previous_settlement, max 0 (expected.turn_count - 1))
-    (* Refused above by [failure_disposition]; refused here as well, so no
-       arm of this match writes a transient release record for a failure the
-       stored-record decoders reject as transient (#28072). *)
-    | ( ( Spawn_refused_same_input | Spawn_failed_cause_unknown
-        | Transport_interrupted | Protocol_failed
-        | Provider_rejected | Input_rejected _ | Host_hook_failed
-        | State_persistence_failed | Process_restarted | Vendor_session_full _ )
-      , _ ) -> Error not_transient in
   let* released =
     transition
       ~base_path
@@ -2224,7 +2067,7 @@ let release_transient ~base_path ~keeper_name ~expected ~failure ~released_at =
         phase = restored_phase previous_settlement
       ; context_frontier =
           Option.map (frontier_restored_to previous_settlement) expected.context_frontier
-      ; turn_count
+      ; turn_count = max 0 (expected.turn_count - 1)
       ; last_transient_release = Some { failure; owner_epoch; released_at }
       ; updated_at = released_at
       }
@@ -2233,7 +2076,7 @@ let release_transient ~base_path ~keeper_name ~expected ~failure ~released_at =
     ~keeper_name
     "auto-released transient official-client claim owner_epoch=%s failure=%s"
     owner_epoch
-    (recovery_failure_to_string failure);
+    (transient_failure_to_string failure);
   Ok released
 ;;
 
@@ -2344,122 +2187,36 @@ let load_reconciled_for_runtime
     Ok stored_session
 ;;
 
-let resolve_recovery ~base_path ~keeper_name ~expected ~recovery_id ~resolution
-    ~resolved_by ~resolved_at =
-  let open Result.Syntax in
-  let* () =
-    match non_empty "resolved_by" resolved_by with
-    | Ok () -> Ok ()
-    | Error _ -> Error Invalid_resolved_by
-  in
-  let* () =
-    if Float.is_finite resolved_at then Ok () else Error Invalid_resolved_at
-  in
-  let replay (current : t) =
-    match current.last_recovery_resolution with
-    | Some record when String.equal record.recovery_id recovery_id ->
-      if record.resolution = resolution
-      then Ok (current, Replayed)
-      else Error Resolution_conflict
-    | Some _ | None -> Error Recovery_not_required
-  in
-  let apply directory (current : t) (recovery : recovery_required) =
-    let* restored_settlement, turn_count =
-      match resolution with
-      | Retry_previous ->
-        (* The conversation is kept, so only the turn that failed is dropped and
-           the next claim re-attempts the same ordinal against it. *)
-        (* A full vendor session refuses the same resume again, so there is
-           no previous settlement worth returning to. *)
-        (match recovery.failure, recovery.previous_settlement with
-         | Vendor_session_full _, (Some _ | None) -> Error Retry_previous_unavailable
-         | ( ( Pre_dispatch_failed | Spawn_resources_busy | Spawn_refused_same_input | Spawn_failed_cause_unknown | Owner_stopped_turn | Retryable_turn_failed | Transport_interrupted
-             | Protocol_failed | Provider_rejected | Input_rejected _ | Host_hook_failed
-             | State_persistence_failed | Process_restarted )
-           , None ) -> Error Retry_previous_unavailable
-         | ( ( Pre_dispatch_failed | Spawn_resources_busy | Spawn_refused_same_input | Spawn_failed_cause_unknown | Owner_stopped_turn | Retryable_turn_failed | Transport_interrupted
-             | Protocol_failed | Provider_rejected | Input_rejected _ | Host_hook_failed
-             | State_persistence_failed | Process_restarted )
-           , Some settlement ) -> Ok (Some settlement, current.turn_count - 1))
-      | Restart_fresh ->
-        (* Restart abandons the conversation, so the ordinal restarts with it and
-           the next claim asks for ordinal 1 -- what a fresh provider conversation
-           reports. This is the same reset the automatic supersede already does
-           ([plan_claim]'s [Recovery_required] arm). Carrying
-           [current.turn_count - 1] across the discard left the operator's
-           explicit restart counting from a conversation that no longer exists,
-           and since the observed provider count became authoritative it also
-           made the next turn fail [mark_turn_started]'s regression guard. *)
-        Ok (None, 0)
-    in
-    let resolved =
-      { current with
-        phase = restored_phase restored_settlement
-        (* Retry_previous continues the settled conversation, so its frontier
-           acknowledgement comes back with it, as in [release_transient]. *)
-      ; context_frontier =
-          Option.map (frontier_restored_to restored_settlement) current.context_frontier
-      ; turn_count
-      ; last_recovery_resolution =
-          Some
-            { recovery_id
-            ; failure = recovery.failure
-            ; resolution
-            ; resolved_by
-            ; resolved_at
-            }
-      ; updated_at = resolved_at
-      }
-    in
-    let* () =
-      match save_path ~state_dir:directory resolved with
-      | Ok () -> Ok ()
-      | Error detail -> Error (Store_unavailable detail)
+let restart_fresh ~base_path ~keeper_name ~expected ~resolved_by ~resolved_at =
+  match expected.phase with
+  | Ready | Start _ | Active _ | Turn_inflight _ | Settled _ ->
+    Error "official-client session waits for no recovery"
+  | Recovery_required { recovery_id; failure; _ } ->
+    let* restarted =
+      transition
+        ~base_path
+        ~keeper_name
+        ~expected:(Some expected)
+        { expected with
+          phase = Ready
+        ; turn_count = 0
+        ; context_frontier =
+            Option.map (frontier_restored_to None) expected.context_frontier
+        ; last_recovery_resolution =
+            Some
+              { recovery_id
+              ; failure
+              ; resolution = Restart_fresh
+              ; resolved_by
+              ; resolved_at
+              }
+        ; updated_at = resolved_at
+        }
     in
     Log.Keeper.info
       ~keeper_name
-      "resolved official-client session recovery=%s actor=%s decision=%s"
+      "official-client session restarts fresh recovery=%s by=%s"
       recovery_id
-      resolved_by
-      (match resolution with
-       | Retry_previous -> "retry_previous"
-       | Restart_fresh -> "restart_fresh");
-    Ok (resolved, Applied)
-  in
-  match prepare_state_dir ~base_path ~keeper_name with
-  | Error detail -> Error (Store_unavailable detail)
-  | Ok directory ->
-    (match
-       File_lock_eio.with_durable_lock
-         ~lock_path:(store_lock_path directory)
-         (fun () ->
-      let* current =
-        match load_path (Filename.concat directory filename) with
-        | Ok current -> Ok current
-        | Error detail -> Error (Store_unavailable (read_error_to_string detail))
-      in
-      match current with
-      | None -> Error Session_missing
-      | Some current when not (equal current expected) ->
-        (match replay current with
-         | Ok replayed -> Ok replayed
-         | Error Recovery_not_required -> Error Session_changed
-         | Error
-             (( Invalid_resolved_by | Invalid_resolved_at | Session_missing
-              | Session_changed | Recovery_id_changed
-              | Retry_previous_unavailable | Resolution_conflict
-              | Store_unavailable _ ) as error) -> Error error)
-      | Some current ->
-        (match current.phase with
-         | Recovery_required recovery
-           when String.equal recovery.recovery_id recovery_id ->
-           apply directory current recovery
-         | Recovery_required _ -> Error Recovery_id_changed
-         | Ready | Start _ | Active _ | Turn_inflight _ | Settled _ -> replay current))
-     with
-     | Ok result -> result
-     | Error detail ->
-       Error
-         (Store_unavailable
-            (File_lock_eio.durable_lock_error_to_string detail)))
+      resolved_by;
+    Ok restarted
 ;;

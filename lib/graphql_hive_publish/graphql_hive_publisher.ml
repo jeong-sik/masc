@@ -32,7 +32,7 @@ type status =
       }
   | Stopped of
       { at : float
-      ; reason : Wire.stop_reason
+      ; reason : Wire.result Wire.stop_reason
       }
 
 let status_to_string = function
@@ -99,8 +99,7 @@ let dirname = "graphql-hive"
 let sdl_sha256 sdl = Digestif.SHA256.(to_hex (digest_string sdl))
 
 let pair_to_json { target; sdl_sha256 } =
-  Yojson.Safe.to_string
-    (`Assoc [ "target", `String target; "sdl_sha256", `String sdl_sha256 ])
+  `Assoc [ "target", `String target; "sdl_sha256", `String sdl_sha256 ]
 ;;
 
 let pair_of_json = function
@@ -111,24 +110,11 @@ let pair_of_json = function
   | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> None
 ;;
 
-(* A pair file that is missing, unreadable or of another shape names no
-   publish. The cost is one more publish of a schema Hive may already have,
-   which Hive answers with success; the pair is then written again. *)
-let load_pair path =
-  if not (Sys.file_exists path)
-  then None
-  else (
-    match Yojson.Safe.from_string (Fs_compat.load_file path) with
-    | json -> pair_of_json json
-    | exception (Sys_error _ | Yojson.Json_error _) -> None)
-;;
-
-let save_pair path pair =
-  match Fs_compat.mkdir_p (Filename.dirname path) with
-  | () -> Fs_compat.save_file_atomic path (pair_to_json pair)
-  | exception Sys_error reason -> Error reason
-  | exception Unix.Unix_error (error, _, _) -> Error (Unix.error_message error)
-;;
+(* A pair file that names no publish costs one more publish of a schema Hive
+   may already have, which Hive answers with success; the pair is then
+   written again. *)
+let load_pair path = Option.bind (Graphql_hive_pair_file.load path) pair_of_json
+let save_pair path pair = Graphql_hive_pair_file.save path (pair_to_json pair)
 
 let equal_pair a b =
   String.equal a.target b.target && String.equal a.sdl_sha256 b.sdl_sha256
@@ -222,11 +208,11 @@ let status t = t.status
 (* [seen] is the status [on_status] saw last, compared by identity: a tick
    that keeps the status keeps the same value. It starts at [None], so a
    skip found by {!create} is reported too. *)
-let run ~sleep ~on_status t =
+let drive ~sleep ~on_status ~status ~tick =
   let rec go seen =
-    let next = tick t in
+    let next = tick () in
     let seen =
-      match t.status with
+      match status () with
       | Some status when not (Option.equal ( == ) seen (Some status)) ->
         on_status status;
         Some status
@@ -239,4 +225,8 @@ let run ~sleep ~on_status t =
       go seen
   in
   go None
+;;
+
+let run ~sleep ~on_status t =
+  drive ~sleep ~on_status ~status:(fun () -> status t) ~tick:(fun () -> tick t)
 ;;

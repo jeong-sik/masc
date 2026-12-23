@@ -23,8 +23,9 @@ val log_loaded :
     the outcome is [Error]. *)
 
 val replace_loaded_posts : store -> post list -> unit
-(** Replace the posts model and its origin/hot indexes with a complete read.
-    Caller holds the state lock. *)
+(** Replace the posts model and its origin/hot indexes with a complete read,
+    and mark the file when it still holds rows that later ones replaced.
+    Caller holds persistence and the state lock. *)
 
 val load_persisted_posts : store -> (int, string * exn) result
 (** Explicit startup/quiescent reload under persist then state locks. Success

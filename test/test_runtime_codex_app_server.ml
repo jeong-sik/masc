@@ -1,21 +1,6 @@
 open Alcotest
 open Masc
 
-(* The production peek, read back as the exact pending selection. *)
-let select_ready ~now ~ready state =
-  Option.bind (Keeper_event_queue_state.peek_when ~now ~ready state) (fun source ->
-    List.find_opt
-      (fun (selection : Keeper_event_queue_state.pending_selection) ->
-         Keeper_event_queue.stimulus_identity_equal selection.source source)
-      (Keeper_event_queue_state.pending_selections state))
-;;
-
-(* The production loader with the production peek. *)
-let select_queue_entry ~base_path ~keeper_name ~now ~ready =
-  Keeper_event_queue_persistence.load_state_result ~base_path ~keeper_name
-  |> Result.map (select_ready ~now ~ready)
-;;
-
 let init_result =
   {|{"id":1,"result":{"userAgent":"fixture/0.147.0","codexHome":"/tmp/codex","platformFamily":"unix","platformOs":"linux"}}|}
 ;;
@@ -26,6 +11,11 @@ let account_chatgpt =
 
 let thread_result =
   {|{"id":3,"result":{"thread":{"id":"thread-1"},"model":"gpt-fixture"}}|}
+;;
+
+(* The answer of a Codex that took the thread as an isolated one. *)
+let isolated_thread_result =
+  {|{"id":3,"result":{"thread":{"id":"thread-1"},"model":"gpt-fixture","isolatedDynamicTools":true}}|}
 ;;
 
 let turn_result = {|{"id":4,"result":{"turn":{"id":"turn-1"}}}|}
@@ -1927,8 +1917,8 @@ let test_prompt_transmission_boundary ?(worker_pool = false) () =
     (match run_fixture ~prompt:(String.make 1_100_000 'x') ~on_prompt_sent:report path with
      | Error (Runtime_codex_app_server.Turn_input_write_failed _ as error) ->
        check bool "write interruption retains transport recovery phase" true
-         (Keeper_codex_runtime.For_testing.recovery_failure_of_client_error error
-          = Keeper_official_client_session_store.Transport_interrupted)
+         (Keeper_codex_runtime.For_testing.session_failure_of_client_error error
+          = Keeper_official_client_session_store.(Recovery Transport_interrupted))
      | Error error -> fail (Runtime_codex_app_server.error_to_string error)
      | Ok _ -> fail "incomplete turn input completed");
     check int "incomplete write emits no input" 0 !sent);
@@ -2004,8 +1994,8 @@ let test_stalled_turn_write_is_not_a_pre_turn_timeout () =
         match result with
         | Error (Runtime_codex_app_server.Turn_input_write_failed _ as error) ->
           check bool "stalled write keeps the transport-uncertain phase" true
-            (Keeper_codex_runtime.For_testing.recovery_failure_of_client_error error
-             = Keeper_official_client_session_store.Transport_interrupted)
+            (Keeper_codex_runtime.For_testing.session_failure_of_client_error error
+             = Keeper_official_client_session_store.(Recovery Transport_interrupted))
         | Error (Runtime_codex_app_server.Timeout { seconds; _ } as error) ->
           fail (Printf.sprintf "stalled write surfaced as a %.3fs timeout: %s" seconds
                   (Runtime_codex_app_server.error_to_string error))
@@ -2262,8 +2252,8 @@ let test_reasoning_metadata_refusal_precedes_input () =
             ~on_prompt_sent:(fun () -> observed := true) path with
           | Error (Runtime_codex_app_server.Reasoning_effort_admission_failed _ as error) ->
             check bool "refusal is retryable before dispatch" true
-              (Keeper_codex_runtime.For_testing.recovery_failure_of_client_error error
-               = Keeper_official_client_session_store.Pre_dispatch_failed)
+              (Keeper_codex_runtime.For_testing.session_failure_of_client_error error
+               = Keeper_official_client_session_store.(Transient Pre_dispatch_failed))
           | Error error -> fail (Runtime_codex_app_server.error_to_string error)
           | Ok _ -> fail "unsupported effort was sent");
       check bool "no admission or prompt observation" false !observed;
@@ -2278,39 +2268,6 @@ let test_reasoning_metadata_refusal_precedes_input () =
   with_fixture [init_result; account_chatgpt; thread_result; turn_result; item_completed; turn_completed]
     (fun path -> check bool "default turn still runs after explicit refusal" true
       (Result.is_ok (run_fixture path)))
-;;
-
-let test_metadata_listing_pages_without_turn () =
-  let capture = Filename.temp_file "masc-model-list-capture-" ".jsonl" in
-  Fun.protect ~finally:(fun () -> Sys.remove capture) (fun () ->
-    with_fixture ~capture_path:capture [init_result; account_chatgpt;
-      {|{"id":3,"result":{"data":[{"id":"first-ui","model":"exact-first","displayName":"First","isDefault":true,"defaultReasoningEffort":"ultra","supportedReasoningEfforts":[{"reasoningEffort":"high","description":"High"},{"reasoningEffort":"ultra","description":"Ultra"},{"reasoningEffort":"future-effort","description":"Future"}]}],"nextCursor":"page-two"}}|};
-      {|{"id":4,"result":{"data":[{"id":"second-ui","model":"exact-second","displayName":"Second","isDefault":false,"defaultReasoningEffort":"medium","supportedReasoningEfforts":[]}],"nextCursor":null}}|}]
-      (fun path ->
-        let outcome = Eio_main.run (fun env ->
-          let config = { (Runtime_codex_app_server.default_config ()) with cli_path=path; admission_timeout_s=2. } in
-          Runtime_codex_app_server.list_models ~mgr:(Eio.Stdenv.process_mgr env)
-            ~clock:(Eio.Stdenv.clock env) ~cwd:Eio.Path.(Eio.Stdenv.fs env / "/tmp")
-            ~account:(fixture_account ()) config) in
-        let rows = match outcome with Ok rows -> rows | Error error -> fail (Runtime_codex_app_server.error_to_string error) in
-        check (list string) "exact models across pages" ["exact-first";"exact-second"]
-          (List.map (fun (row : Runtime_codex_app_server.listed_model) -> row.model) rows);
-        check (list string) "open upstream effort strings retained" ["high";"ultra";"future-effort"]
-          (List.hd rows).supported_reasoning_efforts;
-        check string "advertised default retained" "ultra" (List.hd rows).default_reasoning_effort;
-        check (list string) "empty advertised ladder retained" []
-          (List.nth rows 1).supported_reasoning_efforts;
-        let channel = open_in capture in
-        let requests = Fun.protect ~finally:(fun () -> close_in channel) (fun () ->
-          let rec read acc = match input_line channel with
-            | line -> read (Yojson.Safe.from_string line :: acc)
-            | exception End_of_file -> List.rev acc in read []) in
-        let open Yojson.Safe.Util in
-        check (list string) "no thread or turn request"
-          ["initialize";"initialized";"account/read";"model/list";"model/list"]
-          (List.map (fun json -> json |> member "method" |> to_string) requests);
-        let last = List.nth requests 4 in
-        check string "opaque cursor forwarded" "page-two" (last |> member "params" |> member "cursor" |> to_string)))
 ;;
 
 (* An exhausted account runs no turn, so no [account/rateLimits/updated] ever
@@ -2967,6 +2924,12 @@ let test_invalid_elicitation_keeps_protocol_error () =
    started with. The fixture writes "$@" before it reads its first frame, so a
    turn refused after the spawn still leaves the argv behind. *)
 let run_capturing_client_argv ?account_home ?isolated_home ?context_window ?full_shell_boundary ~native () =
+  let thread, thread_result =
+    match native with
+    | Runtime_native_tools.Native_none -> Runtime_codex_app_server.Ephemeral, isolated_thread_result
+    | Runtime_native_tools.Native_read | Runtime_native_tools.Native_full ->
+      Runtime_codex_app_server.(Persistent Start), thread_result
+  in
   let argv_path = Filename.temp_file "codex-native-argv-" ".txt" in
   Fun.protect ~finally:(fun () -> Sys.remove argv_path) (fun () ->
     let result =
@@ -2980,20 +2943,13 @@ let run_capturing_client_argv ?account_home ?isolated_home ?context_window ?full
                 ("printf '%s\\n' \"$@\" > " ^ shell_quote argv_path) :: rest)
             | _ -> fail "invalid fixture script" in
           Out_channel.with_open_bin path (fun output -> output_string output instrumented);
-          run_fixture ?account_home ?isolated_home ~native ?context_window ?full_shell_boundary path) in
+          run_fixture ~thread ?account_home ?isolated_home ~native ?context_window ?full_shell_boundary path) in
     result, In_channel.with_open_bin argv_path In_channel.input_lines)
 ;;
 
-(* Codex cannot turn its built-in tools off. A none posture is refused after
-   the client has started, so its argv is still the one this posture builds. *)
-let check_posture_admission native result =
-  match native, result with
-  | (Runtime_native_tools.Native_read | Runtime_native_tools.Native_full), Ok _ -> ()
-  | Runtime_native_tools.Native_none, Error (Runtime_codex_app_server.Invalid_config _) -> ()
-  | Runtime_native_tools.Native_none, Ok _ -> fail "Codex accepted a none posture"
-  | ( Runtime_native_tools.Native_read | Runtime_native_tools.Native_full
-    | Runtime_native_tools.Native_none ), Error error ->
-    fail (Runtime_codex_app_server.error_to_string error)
+let check_admitted = function
+  | Ok _ -> ()
+  | Error error -> fail (Runtime_codex_app_server.error_to_string error)
 ;;
 
 let apps_override = "features.apps=false"
@@ -3043,7 +2999,7 @@ let test_client_argv_carries_posture_and_sub_agent_overrides () =
   with_account_home @@ fun account_home ->
   List.iter (fun (native, context_window) ->
     let result, argv = run_capturing_client_argv ~account_home ~native ?context_window () in
-    check_posture_admission native result;
+    check_admitted result;
     let expected = ["app-server"; "--stdio"] @
       (match context_window with
        | None -> []
@@ -3068,6 +3024,102 @@ let test_client_argv_carries_posture_and_sub_agent_overrides () =
     [Runtime_native_tools.Native_read, None;
      Runtime_native_tools.Native_full, Some 872000;
      Runtime_native_tools.Native_none, None]
+;;
+
+(* [thread/start] under a none posture asks for the turn's tools and nothing
+   else. Codex refuses such a start with an execution environment, without
+   both instruction fields, or with a tool that has a namespace. *)
+let test_native_none_starts_an_isolated_thread () =
+  let tool : Runtime_codex_app_server.dynamic_tool =
+    { name = "masc_probe"
+    ; description = "Return a deterministic fixture marker"
+    ; input_schema = `Assoc [ "type", `String "object" ]
+    ; loading = Runtime_official_client_tool.On_demand
+    ; result_bound = Runtime_official_client_tool.Unbounded
+    ; execution_mode = (fun _ -> Agent_core.Tool_contract.Serial)
+    ; call_effect = Agent_core.Tool.(Always Effect_possible)
+    ; call =
+        (fun ~call_id:_ _ ->
+          { success = true; content = "unused"; content_blocks = None; abort_turn = None
+          ; on_response_sent = None })
+    }
+  in
+  let capture_path = Filename.temp_file "masc-codex-isolated-" ".jsonl" in
+  Fun.protect ~finally:(fun () -> Sys.remove capture_path) (fun () ->
+    with_fixture ~capture_path
+      [ init_result; account_chatgpt; isolated_thread_result; turn_result; item_completed
+      ; turn_completed ]
+      (fun path ->
+         check_admitted
+           (run_fixture ~native:Runtime_native_tools.Native_none
+              ~thread:Runtime_codex_app_server.Ephemeral ~dynamic_tools:[ tool ]
+              ~developer_instructions:"the run's policy" path));
+    let open Yojson.Safe.Util in
+    let sent =
+      captured_requests capture_path
+      |> List.find (fun request -> member "method" request = `String "thread/start")
+      |> member "params"
+    in
+    let field name expected =
+      check string name expected (Yojson.Safe.to_string (member name sent))
+    in
+    field "isolatedDynamicTools" "true";
+    field "ephemeral" "true";
+    field "environments" "[]";
+    field "baseInstructions" {|"the run's policy"|};
+    field "developerInstructions" {|""|};
+    check (list (list string)) "a tool is its name, its description and its schema"
+      [ [ "description"; "inputSchema"; "name" ] ]
+      (member "dynamicTools" sent |> to_list
+       |> List.map (fun tool -> List.sort String.compare (keys tool))))
+;;
+
+(* A Codex that does not know the field ignores it and answers without it. Its
+   own tools are on, so no turn is sent. *)
+let test_a_thread_that_is_not_isolated_gets_no_turn () =
+  let refused what thread_answer =
+    let capture_path = Filename.temp_file "masc-codex-not-isolated-" ".jsonl" in
+    Fun.protect ~finally:(fun () -> Sys.remove capture_path) (fun () ->
+      with_fixture ~capture_path
+        [ init_result; account_chatgpt; thread_answer; turn_result; item_completed; turn_completed ]
+        (fun path ->
+           match
+             run_fixture ~native:Runtime_native_tools.Native_none
+               ~thread:Runtime_codex_app_server.Ephemeral path
+           with
+           | Error Runtime_codex_app_server.Thread_not_isolated -> ()
+           | Error error -> fail (Runtime_codex_app_server.error_to_string error)
+           | Ok _ -> failf "%s: a turn ran beside Codex's own tools" what);
+      check bool (what ^ ": no turn was sent") false
+        (List.exists
+           (fun request -> Yojson.Safe.Util.member "method" request = `String "turn/start")
+           (captured_requests capture_path)))
+  in
+  let answers value =
+    Printf.sprintf
+      {|{"id":3,"result":{"thread":{"id":"thread-1"},"model":"gpt-fixture","isolatedDynamicTools":%s}}|}
+      value
+  in
+  refused "no answer" thread_result;
+  List.iter (fun value -> refused value (answers value)) [ "false"; "null" ]
+;;
+
+(* Codex isolates a new ephemeral thread only. *)
+let test_native_none_is_refused_on_a_kept_thread () =
+  with_fixture
+    [ init_result; account_chatgpt; isolated_thread_result; turn_result; item_completed
+    ; turn_completed ]
+    (fun path ->
+       List.iter
+         (fun mode ->
+            match
+              run_fixture ~native:Runtime_native_tools.Native_none
+                ~thread:(Runtime_codex_app_server.Persistent mode) path
+            with
+            | Error (Runtime_codex_app_server.Invalid_config _) -> ()
+            | Error error -> fail (Runtime_codex_app_server.error_to_string error)
+            | Ok _ -> fail "a kept thread ran under none")
+         [ Runtime_codex_app_server.Start; Resume { thread_id = "thread-1" } ])
 ;;
 
 (* The folder of the client's install that the full profile reads again
@@ -3189,10 +3241,10 @@ let test_full_profile_reads_a_refused_executable_folder_again () =
   let run_ok ~account_home ~cli_path refused reopened =
     match run_at ~account_home ~cli_path refused reopened with
     | result, Some argv ->
-      check_posture_admission Runtime_native_tools.Native_full result;
+      check_admitted result;
       profile_entries argv
     | result, None ->
-      check_posture_admission Runtime_native_tools.Native_full result;
+      check_admitted result;
       fail "expected client argv to be captured"
   in
   let run_refused ~label ~account_home ~cli_path refused =
@@ -3256,7 +3308,7 @@ let test_account_mcp_servers_are_turned_off () =
     let result, argv =
       run_capturing_client_argv ~account_home ~native:Runtime_native_tools.Native_read ()
     in
-    check_posture_admission Runtime_native_tools.Native_read result;
+    check_admitted result;
     check bool "each declared server is turned off by name" true
       (List.mem {|mcp_servers={"alpha"={enabled=false},"dotted.name"={enabled=false}}|} argv));
   with_account_home (fun account_home ->
@@ -3288,7 +3340,7 @@ let test_readiness_home_turns_account_apps_off_once () =
     Unix.rmdir isolated_home; Unix.rmdir directory; Unix.rmdir account_home) (fun () ->
     List.iter (fun native ->
       let result, argv = run_capturing_client_argv ~account_home ~isolated_home ~native () in
-      check_posture_admission native result;
+      check_admitted result;
       check bool "the readiness home's own overrides arrive" true
         (List.mem "features.plugins=false" argv);
       check int "account apps are turned off exactly once with a readiness home" 1
@@ -3431,7 +3483,7 @@ let test_usage_frames_report_the_thread_count_before_a_usage_limit_ends_the_turn
       fail "a counted frame was read as a fill"
     | Turn_started _ | Text_delta _ | Thinking_delta _ | Text_completed _ | Thinking_completed _ | Media_output _ | Dynamic_tool_started _ | Dynamic_tool_finished _ | Tool_delivery_closed _
     | Native_tool_started _ | Native_tool_finished _ | Native_tool_progress _ | Elicitation_cancelled _
-    | Usage_windows_reported _ | Compaction_observed | Pre_tool_hook_run_finished _
+    | Usage_windows_reported _ | Compaction_observed
     | Turn_finished _ -> ()
   in
   with_fixture
@@ -4159,7 +4211,7 @@ let test_rate_limit_updates_are_reported_without_changing_the_turn () =
     | Runtime_codex_app_server.Usage_windows_reported report -> reports := report :: !reports
     | Turn_started _ | Text_delta _ | Thinking_delta _ | Text_completed _ | Thinking_completed _ | Media_output _ | Dynamic_tool_started _ | Dynamic_tool_finished _ | Tool_delivery_closed _
     | Native_tool_started _ | Native_tool_finished _ | Native_tool_progress _ | Elicitation_cancelled _
-    | Usage_reported _ | Compaction_observed | Pre_tool_hook_run_finished _
+    | Usage_reported _ | Compaction_observed
     | Turn_finished _ -> ()
   in
   with_fixture
@@ -4302,15 +4354,16 @@ let codex_runtime_toml ~model cli_path =
      protocol = \"codex-app-server\"\n\
      command = %S\n\
      \n\
-     [models.codex]\n\
-     api-name = %S\n\
-     max-context = 400000\n\
-     \n\
-     [codex.codex]\n\
-     \n\
      [runtime]\n\
-     default = \"codex.codex\"\n"
+     default = \"main\"\n\
+     \n\
+     [runtime.orders.main]\n\
+     steps = [{ service = \"codex\", model = %S }]\n\
+     \n\
+     [runtime.services.codex.models.%S]\n\
+     max-context = 400000\n"
     cli_path
+    model
     model
 ;;
 
@@ -4732,13 +4785,20 @@ let production_keeper_meta ~base_path ~trace_id =
   | Error detail -> fail ("production Keeper meta fixture failed: " ^ detail)
 ;;
 
+(* The steps a turn walks, each a service and the model asked of it. An account
+   here has the name of its service, so a step's runtime is the two joined. *)
 type production_http_fixture =
-  { candidates : string list
+  { candidates : (string * string) list
   ; respond : Yojson.Safe.t -> Cohttp.Code.status_code * string
   }
 
+let first_http = "projection", "projection-http-fixture"
+let last_http = "projection", "projection-last-fixture"
+let codex_step = "codex", "gpt-fixture"
+let runtime_of_step (service, model) = service ^ "." ^ model
+
 let projection_http_fixture requests =
-  { candidates=["projection.http";"codex.codex"]
+  { candidates=[first_http;codex_step]
   ; respond=(fun _ ->
       incr requests;
       (* Empty HTTP completion is rejected before AfterTurn. *)
@@ -4803,7 +4863,7 @@ let run_production_keeper_turn_as ?on_produced_checkpoint ?(with_turn = fun run 
                     ~sw
                     (fun () ->
                        let runtime_id = match http_fixture with
-                         | None -> "codex.codex"
+                         | None -> "main"
                          | Some fixture ->
                            let callback _connection _request body =
                              let request=Eio.Buf_read.(of_flow ~max_size:max_int body |> take_all)
@@ -4819,28 +4879,24 @@ let run_production_keeper_turn_as ?on_produced_checkpoint ?(with_turn = fun run 
                            Eio.Fiber.fork_daemon ~sw (fun () ->
                              Cohttp_eio.Server.run socket
                                (Cohttp_eio.Server.make ~callback ()) ~on_error:raise);
-                           let last_model =
-                             if List.mem "projection.http_last" fixture.candidates then {|
-[models.http_last]
-api-name = "projection-last-fixture"
-max-context = 400000
-streaming = false
-[projection.http_last]
-|} else "" in
+                           let step (service, model) =
+                             Printf.sprintf "{ service = %S, model = %S }" service model in
                            write_fixture_file runtime_path
                              (codex_runtime_toml ~model cli_path ^ Printf.sprintf {|
 [providers.projection]
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:%d"
-[models.http]
-api-name = "projection-http-fixture"
+[runtime.services.projection.models.projection-http-fixture]
 max-context = 400000
+tools-support = true
 streaming = false
-[projection.http]
-%s
-[runtime.lanes.projection_then_codex]
-candidates = [%s]
-|} port last_model (String.concat ", " (List.map (Printf.sprintf "%S") fixture.candidates)));
+[runtime.services.projection.models.projection-last-fixture]
+max-context = 400000
+tools-support = true
+streaming = false
+[runtime.orders.projection_then_codex]
+steps = [%s]
+|} port (String.concat ", " (List.map step fixture.candidates)));
                            "projection_then_codex"
                        in
                        match Runtime.init_default ~config_path:runtime_path with
@@ -4894,7 +4950,7 @@ candidates = [%s]
                                        ())
                                 else None
                               in
-                              let run () = Keeper_agent_run.run_turn ~keeper_turn_id
+                              let run () = Keeper_agent_run.run_turn ~keeper_turn_id ~chat_writer:(Lazy.from_val Slack_turn_admission_laws.Not_slack)
                                 ~history_user_source ~history_assistant_source
                                 ?on_produced_checkpoint
                                 ~approval_admission:Keeper_approval_origin.Unavailable
@@ -5061,7 +5117,7 @@ let test_production_tool_result_durable_at_handoff () =
   let result = run_production_keeper_turn_as ~on_produced_checkpoint ~with_turn:with_interval ~keeper_turn_id:1
     ~history:direct_history ~input_speaker:(Keeper_input_speaker.Person Keeper_input_speaker.Owner)
     ~turn_kind:Turn_record.Direct ~write_cost_ledger:false ~after_turn:ignore
-    ~dynamic_context_for_tools:None ~http_fixture:(Some { candidates = ["projection.http"]; respond })
+    ~dynamic_context_for_tools:None ~http_fixture:(Some { candidates = [first_http]; respond })
     ~base_path ~trace_id ~user_message:"Post the result to the dashboard."
     ~cli_path ~model:"gpt-fixture" ~turn_instructions:None () in
   (match result with
@@ -5073,6 +5129,128 @@ let test_production_tool_result_durable_at_handoff () =
   check (option (pair (list string) (list string)))
     "the produced and canonical checkpoints both contain the two results before finalization"
     (Some (results, results)) !handoff
+;;
+
+(* RFC keeper-checkpoint-cost-follows-what-a-turn-touches, S3f: a turn that
+   reads only the end of its saved history sends the messages it sends when it
+   reads the whole, and its save keeps the ones it did not read. The Keeper's
+   three turns closed after messages 100, 240 and 260, and its last request
+   opened at message 250. With [cut_off] the server stopped while the last
+   turn's tool ran, so the turn also closes that call. *)
+let test_a_production_turn_reads_the_end_of_its_history ~cut_off () =
+  let module Types = Agent_core.Types in
+  let module Window = Runtime_model_input_tail_window in
+  let module Ledger = Keeper_model_input_ledger in
+  let trace_id = "production-history-tail" in
+  let keeper_name = "codex-production-fixture" in
+  let turn_ends = [ 100; 240; 260 ] in
+  let history =
+    let cut_call : Types.message =
+      { origin = Types.Conversation; role = Types.Assistant; name = None; tool_call_id = None
+      ; content =
+          [ Types.ToolUse { id = "cut-off"; name = "keeper_tool_search"; input = `Assoc [] } ]
+      ; metadata = [] }
+    in
+    let exchanges = Closed_turns_fixture.exchanges ~session_id:trace_id 130 in
+    if cut_off then List.take 259 exchanges @ [ cut_call ] else exchanges
+  in
+  let last_request_from ~runtime_id front =
+    let openings = Window.openings history in
+    let atom_count = Window.openings_atom_count openings in
+    let first_atom = Window.atom_opened_by openings ~message:front |> Option.get in
+    let digest_at atom = Window.opening_digest openings atom |> Option.get in
+    let request : Ledger.request =
+      { prefix_digest = "production-history-tail-prefix"; first_atom; atom_count
+      ; ends =
+          Ledger.Carried_atoms
+            { front_digest = digest_at first_atom; end_digest = digest_at (atom_count - 1) }
+      ; tail_bytes = 100; turn_context = false; turn_boundary = None
+      ; finished_turn = Ledger.Carried_whole; demote_before = 0; working_state = None }
+    in
+    ignore
+      (Ledger.Table.observe ~keeper_name ~runtime_id ~session_id:trace_id ~openings ~request
+         ~usage:(Some { Ledger.input_tokens = 1_000; cache_read_input_tokens = None })
+       : Ledger.observation)
+  in
+  let outline (message : Types.message) =
+    let block = function
+      | Types.Text text when String.starts_with ~prefix:"saved " text -> text
+      | Types.Text _ -> "text"
+      | Types.ToolUse { id; _ } -> "calls " ^ id
+      | Types.ToolResult { tool_use_id; _ } -> "answers " ^ tool_use_id
+      | _ -> "another block"
+    in
+    String.concat ", " (Types.role_to_string message.role :: List.map block message.content)
+  in
+  let rec saved_texts = function
+    | `String text when String.starts_with ~prefix:"saved " text -> [ text ]
+    | `Assoc fields -> List.concat_map (fun (_, value) -> saved_texts value) fields
+    | `List values -> List.concat_map saved_texts values
+    | _ -> []
+  in
+  (* The history the turn read from, the saved texts it sent and what it left
+     in the store. *)
+  let run ~reads_whole =
+    let base_path = temp_workspace "masc-production-history-tail-" in
+    Fun.protect ~finally:(fun () -> cleanup_tree base_path)
+    @@ fun () ->
+    with_projection_models [ "projection-http-fixture" ]
+    @@ fun () ->
+    let session_dir = Filename.concat (production_fixture_session_base ~base_path) trace_id in
+    let sent = ref [] in
+    let stored = ref [] in
+    let respond request =
+      sent := !sent @ [ saved_texts request ];
+      ( `OK
+      , {|{"id":"tail","model":"projection-http-fixture","choices":[{"index":0,"message":{"role":"assistant","content":"Read."},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}|} )
+    in
+    let with_turn run =
+      Fun.protect ~finally:Ledger.Table.For_testing.reset
+      @@ fun () ->
+      Closed_turns_fixture.save ~keeper_name ~session_dir ~session_id:trace_id history turn_ends;
+      ignore
+        (Masc_test_deps.write_closed_turn_log
+           ~keepers_dir:(Workspace.keepers_runtime_dir (Workspace.default_config base_path))
+           ~keeper_name ~trace_id turn_ends
+         : Masc_test_deps.turn_log_closing list);
+      last_request_from ~runtime_id:(runtime_of_step first_http) 250;
+      if reads_whole then last_request_from ~runtime_id:"projection.another-model" 0;
+      run ()
+    in
+    let after_turn _settlement =
+      match Keeper_checkpoint_store.load_agent_core ~session_dir ~session_id:trace_id with
+      | Ok checkpoint -> stored := List.map outline checkpoint.messages
+      | Error error -> fail (Keeper_checkpoint_store.checkpoint_load_error_to_string error)
+    in
+    with_fixture ~close_before_turn:true [ init_result; account_chatgpt; thread_result ]
+    @@ fun cli_path ->
+    match
+      run_production_keeper_turn_as ~with_turn ~keeper_turn_id:4 ~history:direct_history
+        ~input_speaker:(Keeper_input_speaker.Person Keeper_input_speaker.Owner)
+        ~turn_kind:Turn_record.Direct ~write_cost_ledger:false ~after_turn
+        ~dynamic_context_for_tools:None
+        ~http_fixture:(Some { candidates = [ first_http ]; respond })
+        ~base_path ~trace_id ~user_message:"Read the history." ~cli_path ~model:"gpt-fixture"
+        ~turn_instructions:None ()
+    with
+    | Error error -> fail (Agent_core.Error.to_string error)
+    | Ok turn -> Option.map Keeper_turn_history.first_message turn.history, !sent, !stored
+  in
+  let tail_read, tail_sent, tail_stored = run ~reads_whole:false in
+  let whole_read, whole_sent, whole_stored = run ~reads_whole:true in
+  check (option int) "the turn read back to the grid line before its last request" (Some 240) tail_read;
+  check (option int) "another runtime's request at message 0 has the whole read" (Some 0) whole_read;
+  let carried =
+    List.concat_map (fun (message : Types.message) -> List.filter_map (function
+      | Types.Text text -> Some text
+      | _ -> None) message.content) (List.drop 250 history)
+  in
+  check (list (list string)) "the request goes on from the last one" [ carried ] tail_sent;
+  check (list (list string)) "as it does over the whole history" whole_sent tail_sent;
+  check (list string) "the save keeps every message before this turn's" (List.map outline history)
+    (List.take (List.length history) tail_stored);
+  check bool "and adds this turn's" true (List.length tail_stored > List.length history);
+  check (list string) "as a save of the whole history does" whole_stored tail_stored
 ;;
 
 (* #37963: enter the actual production collector/finalizer and read its
@@ -5088,7 +5266,7 @@ let test_production_runtime_walk_receipt ~recover () =
     let requests=ref [] in
     let receipt_seen=ref false in
     let http_fixture=
-      { candidates=["projection.http";(if recover then "codex.codex" else "projection.http_last")]
+      { candidates=[first_http;(if recover then codex_step else last_http)]
       ; respond=(fun request ->
           let requested_model=Yojson.Safe.Util.(request |> member "model" |> to_string) in
           requests:=requested_model::!requests;
@@ -5115,8 +5293,8 @@ let test_production_runtime_walk_receipt ~recover () =
               evidence
             | Receipt.Runtime_lane_not_observed _ | Receipt.Runtime_lane_unreadable _ ->
               fail "actual candidate callbacks did not reach the stored receipt" in
-          let expected_ids=if recover then [0,"projection.http"]
-            else [0,"projection.http";1,"projection.http_last"] in
+          let expected_ids=if recover then [0,runtime_of_step first_http]
+            else [0,runtime_of_step first_http;1,runtime_of_step last_http] in
           check (list (pair int string)) "candidate order and ordinals reach the actual receipt"
             expected_ids (List.map (fun (failure:Evidence.failure) ->
               failure.attempt,failure.runtime_id) evidence.failures);
@@ -5139,7 +5317,7 @@ let test_production_runtime_walk_receipt ~recover () =
            | Evidence.Terminal_not_observed -> check bool "successful fallback has no terminal callback" true recover
            | Evidence.Candidate_terminal {runtime_id;attempt;failure;held=_} ->
              check bool "only failed lane has a terminal origin" false recover;
-             check string "terminal keeps its actual candidate" "projection.http_last" runtime_id;
+             check string "terminal keeps its actual candidate" (runtime_of_step last_http) runtime_id;
              check int "terminal has the last candidate ordinal" 1 attempt;
              check string "actual terminal error survives"
                (Keeper_request_failure.summary
@@ -5182,7 +5360,7 @@ let test_production_turn_records_its_keeper_as_the_failure_recorder () =
   Fun.protect ~finally:(fun () -> cleanup_tree base_path) (fun () ->
     let recorded_by = ref None in
     let read_mark () =
-      let runtime = match Runtime.get_runtime_by_id "codex.codex" with
+      let runtime = match Runtime.get_runtime_by_id "codex.gpt-fixture" with
         | Some runtime -> runtime | None -> fail "the Codex runtime resolves" in
       recorded_by :=
         (match Runtime_candidate_backpressure.candidate_backpressure
@@ -5285,7 +5463,7 @@ let run_keeper_turn ?(tools = []) ?hooks ?context_injector ?model_input_projecti
                       | _ :: _ -> Some (Agent_core.Context.create ())
                     in
                     Keeper_turn_driver.run_named ~input_source ~walk_owner:Masc.Keeper_turn_driver.One_shot_walk
-                      ~runtime_id:"codex.codex"
+                      ~runtime_id:"main"
                       ~keeper_name
                       ~base_path ~media_store:(Tool_blob_media_store.of_base_path ~base_path)
                       ~goal
@@ -5501,7 +5679,7 @@ let test_blank_completion_completes_and_keeps_session () =
          | Store.Settled {session_id = "thread-1"; turn_id = "turn-1"} -> ()
          | _ -> fail "blank response was misclassified as protocol recovery");
         match Store.plan_claim ~expected:(Some binding) ~client_kind:Codex
-                ~runtime_id:"codex.codex" with
+                ~runtime_id:"codex.gpt-fixture" with
         | Ok {previous_settlement = Some {session_id = "thread-1"; _}; _} -> ()
         | _ -> fail "next turn would abandon the resumable thread")))
     [[blank_terminal]; [blank_item; empty_terminal]; [narration; empty_terminal]];
@@ -6949,7 +7127,8 @@ let test_keeper_context_lifecycle_three_settled_turns () =
       match held.context with
       | Store.Context_block block -> Some (Prompt_block_id.to_string block, held.sha256)
       | Store.Codex_system_prompt -> None
-      | Store.Context_section _ | Store.Context_section_row _ | Store.Context_carrier
+      | Store.Context_section _ | Store.Context_section_row _ | Store.Context_memory_row _
+      | Store.Context_carrier
       | Store.Librarian_working_state | Store.Historical_task_reference | Store.Tool_result_receipts ->
         fail "unexpected non-issuer context in the fixture") frontier.held_context in
     check int "both issuer identities remain acknowledged" 2 (List.length acknowledged_blocks);
@@ -7256,309 +7435,6 @@ let test_keeper_protocol_failure_enters_recovery () =
                  (fun (settlement : Keeper_official_client_session_store.settlement) ->
                     settlement.session_id)
                  next_claim.previous_settlement)))
-;;
-
-let test_dashboard_official_client_recovery_projection_and_resolution () =
-  let base_path = temp_workspace "masc-official-client-dashboard-recovery-" in
-  let config = Workspace.default_config base_path in
-  let keeper_name = "codex-fixture" in
-  let success_capture = Filename.temp_file "masc-codex-recovery-retry-" ".jsonl" in
-  let meta =
-    match
-      Masc_test_deps.meta_of_json_fixture
-        (`Assoc
-           [ "name", `String keeper_name
-           ; "trace_id", `String "trace-official-client-recovery"
-           ])
-    with
-    | Ok meta -> meta
-    | Error detail -> fail detail
-  in
-  ignore (Keeper_registry.For_testing.register ~base_path keeper_name meta);
-  Fun.protect
-    ~finally:(fun () ->
-      Keeper_registry.For_testing.unregister ~base_path keeper_name;
-      cleanup_tree base_path;
-      Sys.remove success_capture)
-    (fun () ->
-       let stimulus : Keeper_event_queue.stimulus =
-         { post_id = "official-client-recovery-stimulus"
-         ; urgency = Keeper_event_queue.Normal
-         ; arrived_at = 1.0
-         ; payload = Keeper_event_queue.Bootstrap
-         }
-       in
-       (match
-          Keeper_registry_event_queue.enqueue_durable_result
-            ~base_path
-            keeper_name
-            stimulus
-        with
-        | Ok () -> ()
-        | Error detail -> fail detail);
-       let selection =
-         match
-           select_queue_entry
-             ~base_path
-             ~keeper_name
-             ~now:(Unix.gettimeofday ())
-             ~ready:(fun _ -> true)
-         with
-         | Ok (Some selection) -> selection
-         | Ok None -> fail "durable recovery stimulus was not selected"
-         | Error detail -> fail detail
-       in
-       with_fixture
-         [ init_result
-         ; account_chatgpt
-         ; thread_result
-         ; turn_result
-         ; turn_failed
-         ]
-         (fun cli_path ->
-            match run_keeper_turn ~base_path ~cli_path ~model:"gpt-fixture" () with
-            | Error _ -> ()
-            | Ok _ -> fail "provider-rejected official-client turn completed");
-       (match
-          Result.bind
-            (Keeper_event_queue_persistence.load_state_result ~base_path ~keeper_name)
-            (Keeper_event_queue_state.validate_pending_selection ~selection)
-        with
-        | Ok () -> ()
-        | Error detail -> fail detail);
-       let recovery =
-         match Keeper_official_client_session_store.load ~base_path ~keeper_name |> Result.map_error Keeper_official_client_session_store.read_error_to_string with
-         | Error detail -> fail detail
-         | Ok None -> fail "real Keeper failure left no recovery state"
-         | Ok (Some recovery) -> recovery
-       in
-       let recovery_id =
-         match recovery.phase with
-         | Recovery_required required ->
-           check bool
-             "recovery follows provider rejection"
-             true
-             (required.failure = Provider_rejected);
-           check (option string)
-             "recovery observed exact session"
-             (Some "thread-1")
-             required.observed_session_id;
-           check (option string)
-             "recovery observed exact turn"
-             (Some "turn-1")
-             required.observed_turn_id;
-           required.recovery_id
-         | Ready | Start _ | Active _ | Turn_inflight _ | Settled _ ->
-           fail "dashboard recovery fixture was not recovery-required"
-       in
-       Keeper_registry.set_failure_reason
-         ~base_path
-         keeper_name
-         (Some
-            (Keeper_registry.Official_client_recovery_required
-               { runtime_id = recovery.runtime_id
-               ; recovery_id
-               ; reason = Keeper_internal_error.Effect_fenced
-               }));
-       let snapshot =
-         Server_dashboard_official_client_session.snapshot ~base_path ~keeper_name
-         |> Result.get_ok
-       in
-       let open Yojson.Safe.Util in
-       check string
-         "dashboard schema"
-         "masc.dashboard.official-client-session.v2"
-         (snapshot |> member "schema" |> to_string);
-       check string "dashboard exposes the durable account/session binding"
-         recovery.tool_surface_sha256
-         (snapshot |> member "session" |> member "session_binding_sha256" |> to_string);
-       check bool "session binding is not labeled as the pure tool surface" false
-         (snapshot |> member "session" |> to_assoc |> List.mem_assoc "tool_surface_sha256");
-       check string
-         "dashboard client kind"
-         "codex"
-         (snapshot |> member "session" |> member "client_kind" |> to_string);
-       check string
-         "dashboard recovery phase"
-         "recovery_required"
-         (snapshot |> member "session" |> member "phase" |> member "kind" |> to_string);
-       check string
-         "dashboard recovery fence"
-         recovery_id
-         (snapshot
-          |> member "session"
-          |> member "phase"
-          |> member "recovery_id"
-          |> to_string);
-       let retry_body =
-         `Assoc
-           [ "keeper_name", `String keeper_name
-           ; "recovery_id", `String recovery_id
-           ; "resolution", `String "retry_previous"
-           ]
-         |> Yojson.Safe.to_string
-       in
-       (match
-          Server_dashboard_official_client_session.resolve_body
-            ~config
-            ~actor:"dashboard-admin"
-            ~body:retry_body
-        with
-        | Error { kind = Conflict; code = "retry_previous_unavailable"; _ } -> ()
-        | Error error ->
-          fail
-            (Printf.sprintf
-               "retry_previous had wrong rejection: %s: %s"
-               error.code
-               error.message)
-        | Ok _ -> fail "retry_previous silently restarted a fresh session");
-       let body =
-         `Assoc
-           [ "keeper_name", `String keeper_name
-           ; "recovery_id", `String recovery_id
-           ; "resolution", `String "restart_fresh"
-           ]
-         |> Yojson.Safe.to_string
-       in
-       let resolved =
-         Server_dashboard_official_client_session.resolve_body
-           ~config
-           ~actor:"dashboard-admin"
-           ~body
-         |> Result.get_ok
-       in
-       check string
-         "dashboard resolved phase"
-         "ready"
-         (resolved |> member "session" |> member "phase" |> member "kind" |> to_string);
-       check string
-         "dashboard resolution actor"
-         "dashboard-admin"
-         (resolved
-          |> member "session"
-          |> member "last_recovery_resolution"
-         |> member "resolved_by"
-         |> to_string);
-       check string
-         "dashboard resolution applied"
-         "applied"
-         (resolved |> member "resolution_application" |> to_string);
-       check bool
-         "dashboard resolution audit recorded"
-         true
-         (resolved |> member "audit" |> member "recorded" |> to_bool);
-       (match Keeper_registry.get ~base_path keeper_name with
-        | Some { last_failure_reason = None; _ } -> ()
-        | Some _ -> fail "resolution left the matching registry recovery cause"
-        | None -> fail "resolution lost the registered Keeper");
-       let replayed =
-         Server_dashboard_official_client_session.resolve_body
-           ~config
-           ~actor:"dashboard-admin-retry"
-           ~body
-         |> Result.get_ok
-       in
-       check string
-         "dashboard response loss replays committed resolution"
-         "replayed"
-         (replayed |> member "resolution_application" |> to_string);
-       check string
-         "replayed resolution preserves original actor"
-         "dashboard-admin"
-         (replayed
-          |> member "session"
-          |> member "last_recovery_resolution"
-          |> member "resolved_by"
-          |> to_string);
-       let selected_after_resolution =
-         match
-           select_queue_entry
-             ~base_path
-             ~keeper_name
-             ~now:(Unix.gettimeofday ())
-             ~ready:(fun _ -> true)
-         with
-         | Ok (Some selection) -> selection
-         | Ok None -> fail "resolution lost the retained durable stimulus"
-         | Error detail -> fail detail
-       in
-       check bool
-         "resolution reuses the exact durable stimulus"
-         true
-         (selected_after_resolution = selection);
-       with_fixture
-         ~capture_path:success_capture
-         [ init_result
-         ; account_chatgpt
-         ; thread_result
-         ; turn_result
-         ; item_completed
-         ; turn_completed
-         ]
-         (fun cli_path ->
-            match run_keeper_turn ~base_path ~cli_path ~model:"gpt-fixture" () with
-            | Error error -> fail (Agent_core.Error.to_string error)
-            | Ok result ->
-              check string
-                "post-resolution Keeper response"
-                "MASC_SUBSCRIPTION_OK"
-                (keeper_response_text result));
-       let success_requests =
-         In_channel.with_open_bin success_capture (fun input ->
-           In_channel.input_lines input |> List.map Yojson.Safe.from_string)
-       in
-       check int
-         "resolution admits exactly one provider turn"
-         1
-         (success_requests
-          |> List.filter (fun json ->
-            Yojson.Safe.Util.member "method" json = `String "turn/start")
-          |> List.length);
-       (match
-          Keeper_registry_event_queue.ack_pending_result
-            ~base_path
-            keeper_name
-            ~selection:selected_after_resolution
-        with
-        | Ok () -> ()
-        | Error detail -> fail detail);
-       let queue_after_success =
-         match Keeper_registry_event_queue.snapshot_result ~base_path keeper_name with
-         | Ok queue -> queue
-         | Error detail -> fail detail
-       in
-       check int
-         "successful retry acknowledges the durable stimulus"
-         0
-         (Keeper_event_queue.length queue_after_success);
-       let settled =
-         match Keeper_official_client_session_store.load ~base_path ~keeper_name |> Result.map_error Keeper_official_client_session_store.read_error_to_string with
-         | Error detail -> fail detail
-         | Ok None -> fail "post-resolution Keeper turn lost its durable state"
-         | Ok (Some settled) -> settled
-       in
-       (match settled.phase with
-        | Settled { session_id; turn_id } ->
-          check string "post-resolution session" "thread-1" session_id;
-          check string "post-resolution turn" "turn-1" turn_id
-        | Ready | Start _ | Active _ | Turn_inflight _ | Recovery_required _ ->
-          fail "post-resolution Keeper turn did not settle");
-       let duplicate_body =
-         Printf.sprintf
-           {|{"keeper_name":%S,"keeper_name":%S,"recovery_id":%S,"resolution":"restart_fresh"}|}
-           keeper_name
-           keeper_name
-           recovery_id
-       in
-       match
-         Server_dashboard_official_client_session.resolve_body
-           ~config
-           ~actor:"dashboard-admin"
-           ~body:duplicate_body
-       with
-       | Error { kind = Bad_request; _ } -> ()
-       | Error _ -> fail "duplicate dashboard request had the wrong error class"
-       | Ok _ -> fail "duplicate dashboard request fields were admitted")
 ;;
 
 let test_keeper_resumes_persisted_codex_thread () =
@@ -8255,55 +8131,42 @@ let turn_units lines =
   List.rev units
 ;;
 
-(* The byte offset at which each whole line of [raw] starts, by its number
-   from 1. *)
-let line_starts raw =
-  let rec go number offset starts =
-    match String.index_from_opt raw offset '\n' with
-    | None -> List.rev starts
-    | Some stop -> go (number + 1) (stop + 1) ((number, offset) :: starts)
-  in
-  go 1 0 []
-;;
-
 (* One official-client file against the units of the turn log. The bytes of a
    unit hold the lines that name its turn, every one of them and no other
    line, and the last unit ends where the file ends. Returns how many lines
    each unit holds. *)
 let official_client_lines_in_units ~session_dir file ~bytes units =
   let path = Keeper_turn_fragments.path ~session_dir file in
-  let raw = if Sys.file_exists path then Fs_compat.load_file path else "" in
-  let starts = line_starts raw in
+  let length = Option.value (Fs_compat.file_size path) ~default:0 in
   let lines =
-    match Keeper_turn_fragments.read ~session_dir file with
+    match Keeper_turn_fragments.read ~session_dir ~from:0 file with
     | Ok lines -> lines
     | Error detail -> fail detail
   in
   let by_turn = Keeper_turn_fragments.group_by_turn lines in
   (match List.rev units with
    | (_, _, last) :: _ ->
-     check int "the last unit ends where the file ends" (String.length raw) (bytes last)
+     check int "the last unit ends where the file ends" length (bytes last)
    | [] -> fail "the turn log ends no unit");
   List.map
     (fun (turn_ref, from, through) ->
        let named = Ids.Turn_ref.to_string turn_ref in
        let in_unit =
          List.filter
-           (fun (number, (_ : (Keeper_turn_fragments.line, Keeper_turn_fragments.read_error) result)) ->
-              let start = List.assoc number starts in
+           (fun (start, (_ : (Keeper_turn_fragments.line, Keeper_turn_fragments.read_error) result)) ->
               start >= bytes from && start < bytes through)
            lines
        in
        List.iter
-         (fun (number, line) ->
+         (fun (start, line) ->
             match line with
             | Ok (Keeper_turn_fragments.Fragment fragment) ->
               check string
-                (Printf.sprintf "line %d lies in the unit of the turn it names" number)
+                (Printf.sprintf "the line at %d lies in the unit of the turn it names" start)
                 named
                 (Ids.Turn_ref.to_string (Keeper_turn_fragments.fragment_turn_ref fragment))
             | Ok Keeper_turn_fragments.Untagged ->
-              fail (Printf.sprintf "line %d of the unit of %s names no turn" number named)
+              fail (Printf.sprintf "the line at %d of the unit of %s names no turn" start named)
             | Error error -> fail (Keeper_turn_fragments.read_error_to_string error))
          in_unit;
        check int
@@ -8690,14 +8553,14 @@ let test_production_keeper_carries_a_failed_turns_spend_out () =
              | Ok _ -> fail "usage limit did not fail the production turn");
             match !spend with
             | [ { Keeper_turn_spend.readings = [ reading ]; runtime_id; _ } ] ->
-              check string "the attempt's runtime" "codex.codex" runtime_id;
+              check string "the attempt's runtime" "codex.gpt-fixture" runtime_id;
               check (option int) "the thread's newest count" (Some 11000)
                 (Option.map
                    (fun (sample : Keeper_usage_resolution.sample) -> sample.input_tokens)
                    reading.observation);
               (match reading.basis with
                | Keeper_usage_resolution.Conversation_counter
-                   { conversation_id = "thread-1"; runtime_id = "codex.codex"; _ } -> ()
+                   { conversation_id = "thread-1"; runtime_id = "codex.gpt-fixture"; _ } -> ()
                | Keeper_usage_resolution.Conversation_counter _
                | Keeper_usage_resolution.Per_request
                | Keeper_usage_resolution.Turn_total
@@ -9711,7 +9574,6 @@ let () =
             "probe stops before thread"
             `Quick
             test_subscription_probe_stops_before_thread
-        ; test_case "metadata listing pages without turn" `Quick test_metadata_listing_pages_without_turn
         ; test_case "account reasoning effort admission" `Quick test_account_reasoning_effort_admission
         ; test_case "reasoning metadata refuses before input" `Quick test_reasoning_metadata_refusal_precedes_input
         ; test_case "rate limits read without turn" `Quick test_rate_limits_read_without_turn
@@ -9768,6 +9630,12 @@ let () =
             test_invalid_elicitation_keeps_protocol_error
         ; test_case "read posture disables native host shell; no posture allows sub-agents" `Quick
             test_client_argv_carries_posture_and_sub_agent_overrides
+        ; test_case "a none posture starts a thread with the turn's tools only" `Quick
+            test_native_none_starts_an_isolated_thread
+        ; test_case "a Codex that does not isolate the thread gets no turn" `Quick
+            test_a_thread_that_is_not_isolated_gets_no_turn
+        ; test_case "a none posture is refused on a thread that is kept" `Quick
+            test_native_none_is_refused_on_a_kept_thread
         ; test_case "the executable folder names the install" `Quick
             test_executable_folder_names_the_install
         ; test_case "the full profile carves a refused executable folder" `Quick
@@ -10045,10 +9913,6 @@ let () =
             `Quick
             test_keeper_protocol_failure_enters_recovery
         ; test_case
-            "dashboard official-client recovery projection and resolution"
-            `Quick
-            test_dashboard_official_client_recovery_projection_and_resolution
-        ; test_case
             "Keeper resumes persisted Codex thread"
             `Quick
             test_keeper_resumes_persisted_codex_thread
@@ -10159,6 +10023,12 @@ let () =
             (test_production_runtime_walk_receipt ~recover:true)
         ; test_case "terminal tool result is durable at the produced-checkpoint handoff" `Quick
             test_production_tool_result_durable_at_handoff
+        ] )
+    ; ( "production turn over the end of its history"
+      , [ test_case "it sends and saves what the whole history does" `Quick
+            (test_a_production_turn_reads_the_end_of_its_history ~cut_off:false)
+        ; test_case "and closes the call the last turn was cut off in" `Quick
+            (test_a_production_turn_reads_the_end_of_its_history ~cut_off:true)
         ] )
     ; ( "response delivery"
       , [ test_case "ordinary response writes once" `Quick

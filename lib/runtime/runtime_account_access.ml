@@ -10,9 +10,19 @@ type 'client person_sealed =
   ; account_home : string
   }
 
+type 'client unread_sealed =
+  { unread_client : 'client Runtime_official_account.client
+  ; provider_id : string
+  ; unread_home : string
+  ; home_is_declared : bool
+  ; unread_key_file : string option
+  ; why : Runtime_account_fault.unread
+  }
+
 type 'client sealed =
   | Captured of 'client Runtime_official_account.t
   | Person_account of 'client person_sealed
+  | Unread of 'client unread_sealed
 
 (* An unnamed call and a known person differ in a single-caller process.
    The host client only names a refusal. It cannot change this decision. *)
@@ -33,9 +43,26 @@ let seal_person ~client ~provider_account_id ~integration_id ~account_home =
   Person_account { person_client = client; provider_account_id; integration_id; account_home }
 ;;
 
+let seal_unread ~client ~provider_id ~home ~home_is_declared ~key_file why =
+  Unread
+    { unread_client = client
+    ; provider_id
+    ; unread_home = home
+    ; home_is_declared
+    ; unread_key_file = key_file
+    ; why
+    }
+;;
+
+let unread = function
+  | Unread { why; _ } -> Some why
+  | Captured _ | Person_account _ -> None
+;;
+
 let home = function
   | Captured sealed -> Runtime_official_account.home sealed
   | Person_account person -> person.account_home
+  | Unread unread -> unread.unread_home
 ;;
 
 (* Read only routing inputs frozen into the child environment. The same
@@ -54,6 +81,7 @@ let prompt_route_fingerprint (type c) (sealed : c sealed) =
         ; text (Authz_types.Integration_id.to_string p.integration_id)
         ; text p.account_home
         ]
+    | Unread u -> `List [ text "unread"; text u.provider_id; text u.unread_home ]
     | Captured account ->
       let source =
         match Account.source account with
@@ -110,7 +138,16 @@ let same left right =
     && Authz_types.Provider_account_id.equal a.provider_account_id b.provider_account_id
     && Authz_types.Integration_id.equal a.integration_id b.integration_id
     && String.equal a.account_home b.account_home
-  | Captured _, Person_account _ | Person_account _, Captured _ -> false
+  | Unread a, Unread b ->
+    same_client a.unread_client b.unread_client
+    && String.equal a.provider_id b.provider_id
+    && String.equal a.unread_home b.unread_home
+    && Bool.equal a.home_is_declared b.home_is_declared
+    && Option.equal String.equal a.unread_key_file b.unread_key_file
+    && a.why = b.why
+  | Captured _, (Person_account _ | Unread _)
+  | Person_account _, (Captured _ | Unread _)
+  | Unread _, (Captured _ | Person_account _) -> false
 ;;
 
 let account authorized = authorized.account
@@ -119,9 +156,7 @@ type host_client =
   | Acp_client of Runtime_acp_client.driver
   | Api_provider
   | Files_api
-  | Replacement_catalog
   | Web_search
-  | Systemone_cloud
   | Voice_endpoint
 
 type host_account = Shared_by_host of host_caller
@@ -129,10 +164,8 @@ type host_account = Shared_by_host of host_caller
 let host_client_name = function
   | Acp_client driver -> "ACP (" ^ Runtime_acp_client.driver_to_string driver ^ ")"
   | Api_provider -> "An API provider of the runtime table"
-  | Files_api -> "The Files API of masc_file_*"
-  | Replacement_catalog -> "A target of the replacement catalog AGENT_CORE_MODEL_CATALOG names"
+  | Files_api -> "The Files API of masc_file_list"
   | Web_search -> "A web search provider that masc_web_search calls with its key"
-  | Systemone_cloud -> "The cloud backend of SystemOne"
   | Voice_endpoint -> "A voice endpoint that names a key"
 ;;
 
@@ -229,11 +262,13 @@ let claude_quota_scope (sealed : Runtime_official_account.claude_code sealed) =
       ~key_file:(Runtime_official_account.key_file account)
   | Person_account person ->
     Runtime_quota_window.scope_of_claude_code_home (Some person.account_home)
+  | Unread { unread_home; unread_key_file; _ } ->
+    claude_quota_scope_of_location ~home:unread_home ~key_file:unread_key_file
 ;;
 
 let person_provider_account_id = function
   | Person_account person -> Some person.provider_account_id
-  | Captured _ -> None
+  | Captured _ | Unread _ -> None
 ;;
 
 let publish_host_tool ~base_path ~config_dir =
@@ -254,7 +289,7 @@ type request =
       ; pat : Authz_types.Pat_binding.t
       ; runtime_id : string
       }
-  | Guest_walk of
+  | Guest_turn of
       { owner : Authz_types.User_id.t
       ; keeper_id : Authz_types.Keeper_id.t
       ; runtime_id : string
@@ -302,6 +337,10 @@ type refusal =
       { provider_account_id : Authz_types.Provider_account_id.t
       ; reason : Authz_provider_account.unavailable
       }
+  | Account_unread of
+      { provider_id : string
+      ; why : Runtime_account_fault.unread
+      }
   | Host_account of host_client
 
 let refusal_to_string = function
@@ -328,7 +367,7 @@ let refusal_to_string = function
       requested
       (Authz_types.Runtime_id.to_string assigned)
   | Runtime_lent ->
-    "the Keeper runs on a Runtime another person lent its owner, and a guest walk runs \
+    "the Keeper runs on a Runtime another person lent its owner, and a guest's turn runs \
      only on the owner's own Runtime"
   | Not_active user_id ->
     Printf.sprintf "%s is not an active person of the log" (Authz_types.User_id.to_string user_id)
@@ -366,12 +405,15 @@ let refusal_to_string = function
       "the account %s is not read: %s"
       (Authz_types.Provider_account_id.to_string provider_account_id)
       (Authz_provider_account.unavailable_to_string reason)
+  | Account_unread { provider_id; why } ->
+    Printf.sprintf
+      "nothing can call the account %S: %s"
+      provider_id
+      (Runtime_account_fault.unread_to_string why)
   | Host_account
       (( Api_provider
        | Files_api
-       | Replacement_catalog
        | Web_search
-       | Systemone_cloud
        | Voice_endpoint ) as client) ->
     Printf.sprintf
       "%s sends with the credential its operator declared, which is an account of the \
@@ -509,11 +551,11 @@ let decided_turn trusted ~owner ~keeper_id ~channel ~stored_scope ~pat ~runtime_
            { requested = runtime_id; assigned = turn.Authz_keeper_turn.runtime_id })
 ;;
 
-(* The turn the log gives a guest walk of a person's Keeper. It is judged as
-   a Slack turn of that Keeper is: a direct turn with no token. A guest
+(* The turn the log gives a guest of a person's Keeper. It is judged as a
+   Slack turn of that Keeper is: a direct turn with no token. A guest
    borrows the Keeper and its Runtime, so the Runtime must be the owner's own:
    one another person lent the owner serves the owner, not their guests. *)
-let decided_guest_walk trusted ~owner ~keeper_id ~runtime_id ~now =
+let decided_guest_turn trusted ~owner ~keeper_id ~runtime_id ~now =
   let pat = Authz_types.Pat_binding.Not_pat in
   match
     decided_turn
@@ -767,10 +809,10 @@ let multi_account ~zone ~base_path ~now request claim =
       Result.bind
         (decided_turn trusted ~owner ~keeper_id ~channel ~stored_scope ~pat ~runtime_id ~now)
         (fun turn -> decided_turn_account ~base_path state turn claim))
-  | Guest_walk { owner; keeper_id; runtime_id } ->
+  | Guest_turn { owner; keeper_id; runtime_id } ->
     on_trusted (fun trusted state ->
       Result.bind
-        (decided_guest_walk trusted ~owner ~keeper_id ~runtime_id ~now)
+        (decided_guest_turn trusted ~owner ~keeper_id ~runtime_id ~now)
         (fun turn -> decided_turn_account ~base_path state turn claim))
 ;;
 
@@ -779,7 +821,7 @@ let judge request claim =
   | Unpublished -> Error Not_published
   | Test_operator { base_path } ->
     (match request with
-     | Keeper_turn _ | Guest_walk _ -> Error (Turn_refused Authz_keeper_turn.Not_bootstrapped)
+     | Keeper_turn _ | Guest_turn _ -> Error (Turn_refused Authz_keeper_turn.Not_bootstrapped)
      | Own_account { user_id; provider_account_id = _ } -> Error (Not_active user_id)
      | Operator_call ->
        if is_person_declared_home ~base_path claim then Error No_operator else Ok ()
@@ -789,7 +831,7 @@ let judge request claim =
        else Ok ())
   | Published (Host_tool { base_path }) ->
     (match request with
-     | Keeper_turn _ | Guest_walk _ -> Error (Turn_refused Authz_keeper_turn.Not_bootstrapped)
+     | Keeper_turn _ | Guest_turn _ -> Error (Turn_refused Authz_keeper_turn.Not_bootstrapped)
      | Own_account { user_id; provider_account_id = _ } -> Error (Not_active user_id)
      | Operator_keeper_turn { keeper_name; runtime_id = _ } ->
        Error (No_operator_keeper keeper_name)
@@ -805,7 +847,7 @@ let judge request claim =
 let admit request =
   match Atomic.get state, request with
   | ( Unpublished
-    , (Keeper_turn _ | Guest_walk _ | Operator_keeper_turn _ | Own_account _ | Operator_call) )
+    , (Keeper_turn _ | Guest_turn _ | Operator_keeper_turn _ | Own_account _ | Operator_call) )
     -> Error Not_published
   | ( Published (Multi_account { zone; base_path = _; now })
     , Keeper_turn { owner; keeper_id; channel; stored_scope; pat; runtime_id } ) ->
@@ -813,24 +855,32 @@ let admit request =
       decided_turn trusted ~owner ~keeper_id ~channel ~stored_scope ~pat ~runtime_id ~now
       |> Result.map (fun (_ : Authz_keeper_turn.turn) -> ()))
   | ( Published (Multi_account { zone; base_path = _; now })
-    , Guest_walk { owner; keeper_id; runtime_id } ) ->
+    , Guest_turn { owner; keeper_id; runtime_id } ) ->
     on_trusted zone (fun trusted (_ : Authz_state.t) ->
-      decided_guest_walk trusted ~owner ~keeper_id ~runtime_id ~now
+      decided_guest_turn trusted ~owner ~keeper_id ~runtime_id ~now
       |> Result.map (fun (_ : Authz_keeper_turn.turn) -> ()))
   | ( Published (Multi_account { zone; base_path = _; now = _ })
     , Operator_keeper_turn { keeper_name; runtime_id } ) ->
     check_operator_keeper ~keeper_name ~runtime_id zone
   | Published (Multi_account { zone = _; base_path = _; now = _ }), (Own_account _ | Operator_call)
   | ( Test_operator _
-    , (Keeper_turn _ | Guest_walk _ | Operator_keeper_turn _ | Own_account _ | Operator_call) )
+    , (Keeper_turn _ | Guest_turn _ | Operator_keeper_turn _ | Own_account _ | Operator_call) )
     -> Ok ()
   | Published (Host_tool _), Operator_call -> Ok ()
   | Published (Host_tool _), Operator_keeper_turn { keeper_name; runtime_id = _ } ->
     Error (No_operator_keeper keeper_name)
-  | Published (Host_tool _), (Keeper_turn _ | Guest_walk _) ->
+  | Published (Host_tool _), (Keeper_turn _ | Guest_turn _) ->
     Error (Turn_refused Authz_keeper_turn.Not_bootstrapped)
   | Published (Host_tool _), Own_account { user_id; provider_account_id = _ } ->
     Error (Not_active user_id)
+;;
+
+let unread_claim unread =
+  { client = layout_client unread.unread_client
+  ; declared_home = (if unread.home_is_declared then Some unread.unread_home else None)
+  ; key_file = unread.unread_key_file
+  ; asked_names = []
+  }
 ;;
 
 let official_claim sealed =
@@ -968,7 +1018,7 @@ let authorize_person request (person : _ person_sealed) =
          ; pat = _
          ; runtime_id = _
          }
-     | Guest_walk { owner = user_id; keeper_id = _; runtime_id = _ } ->
+     | Guest_turn { owner = user_id; keeper_id = _; runtime_id = _ } ->
        Error (No_membership user_id))
   | Published (Multi_account { zone; base_path; now }) ->
     (match request with
@@ -1006,15 +1056,15 @@ let authorize_person request (person : _ person_sealed) =
          Result.bind
            (decided_turn trusted ~owner ~keeper_id ~channel ~stored_scope ~pat ~runtime_id ~now)
            (fun turn -> decided_turn_person_account ~base_path state turn person))
-     | Guest_walk { owner; keeper_id; runtime_id } ->
+     | Guest_turn { owner; keeper_id; runtime_id } ->
        on_trusted zone (fun trusted state ->
          Result.bind
-           (decided_guest_walk trusted ~owner ~keeper_id ~runtime_id ~now)
+           (decided_guest_turn trusted ~owner ~keeper_id ~runtime_id ~now)
            (fun turn -> decided_turn_person_account ~base_path state turn person)))
 ;;
 
 let host_caller = function
-  | Keeper_turn _ | Guest_walk _ | Own_account _ -> Personal
+  | Keeper_turn _ | Guest_turn _ | Own_account _ -> Personal
   | Operator_call -> Operator
   | Operator_keeper_turn { keeper_name; runtime_id } -> Operator_keeper { keeper_name; runtime_id }
 ;;
@@ -1026,6 +1076,13 @@ let authorize request = function
   | Person_account person ->
     authorize_person request person
     |> Result.map (fun account -> { account; caller = Personal })
+  | Unread unread ->
+    (* Who asks is judged first, as for every account: a caller it is not for
+       is not told what is wrong with it. *)
+    Result.bind
+      (judge request (unread_claim unread))
+      (fun () ->
+         Error (Account_unread { provider_id = unread.provider_id; why = unread.why }))
 ;;
 
 type host_refusal =
@@ -1214,9 +1271,9 @@ let authorize_person_api_multi ~zone ~base_path ~now ~provider_account_id reques
     on_trusted zone (fun trusted state ->
       let* turn = decided_turn trusted ~owner ~keeper_id ~channel ~stored_scope ~pat ~runtime_id ~now in
       decided_turn_api_key ~base_path state turn ~provider_account_id)
-  | Guest_walk { owner; keeper_id; runtime_id } ->
+  | Guest_turn { owner; keeper_id; runtime_id } ->
     on_trusted zone (fun trusted state ->
-      let* turn = decided_guest_walk trusted ~owner ~keeper_id ~runtime_id ~now in
+      let* turn = decided_guest_turn trusted ~owner ~keeper_id ~runtime_id ~now in
       decided_turn_api_key ~base_path state turn ~provider_account_id)
 ;;
 
@@ -1230,7 +1287,7 @@ let authorize_person_api ~provider_account_id request =
      | Operator_call -> Error No_operator
      | Operator_keeper_turn { keeper_name; runtime_id = _ } -> Error (No_operator_keeper keeper_name)
      | Own_account { user_id; provider_account_id = _ } -> Error (Not_active user_id)
-     | Keeper_turn _ | Guest_walk _ -> Error (Turn_refused Authz_keeper_turn.Not_bootstrapped))
+     | Keeper_turn _ | Guest_turn _ -> Error (Turn_refused Authz_keeper_turn.Not_bootstrapped))
 ;;
 
 let authorize_api_for request = function
@@ -1249,9 +1306,22 @@ let api_binding_identity sealed =
     (raw_api_config sealed)
 ;;
 
+(* Admission knows the accounts of one service apart by their keys. The name of
+   an account stands for a key it has not got, or two such accounts would be one
+   that declares two numbers. Nothing is sent under it. *)
 let api_admission_allowances entries =
   Llm_provider.Provider_admission.allowances_of_configs
-    (List.map (fun (id, sealed) -> id, raw_api_config sealed) entries)
+    (List.map
+       (fun (id, sealed, without_its_key) ->
+          let config = raw_api_config sealed in
+          match without_its_key with
+          | None -> id, config
+          | Some account ->
+            ( id
+            , { config with
+                Llm_provider.Provider_config.api_key = Llm_provider.Secret.of_string account
+              } ))
+       entries)
 ;;
 
 let same_api_admission_endpoint left right =

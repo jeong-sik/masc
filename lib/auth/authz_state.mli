@@ -152,6 +152,16 @@ val provider_account_status
   -> Authz_types.Provider_account_id.t
   -> Authz_records.Resource_status.t option
 
+(** Only the existing manager of a Keeper can register its own Slack app.
+    An inactive or held manager cannot claim or exercise ownership. *)
+val slack_manager : t -> Authz_types.User_id.t -> Authz_types.Engine_name.t -> bool
+
+(** The active registration, including the exact live link. *)
+val slack_owner
+  :  t
+  -> Authz_types.Engine_name.t
+  -> (Authz_slack_link_state.binding * Authz_slack_link_state.link) option
+
 (** The live Slack links of a person, in the order of their ids, whether or
     not a reduction holds them: what the person's own account page shows. No
     gate reads it. The person a Slack account acts as is
@@ -170,6 +180,10 @@ val slack_guests_of
   :  t
   -> Authz_types.Engine_name.t
   -> (Authz_types.Slack_guest_grant_id.t * Authz_slack_guest_state.grant) list
+
+(** The Keepers {!slack_guests_of} gives a grant for, each once, in the order
+    of their names. *)
+val keepers_with_slack_guests : t -> Authz_types.Engine_name.t list
 
 (** Why a [Runtime_grant] record is refused. *)
 type runtime_grant_refusal =

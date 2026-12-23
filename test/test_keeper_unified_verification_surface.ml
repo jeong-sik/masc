@@ -178,22 +178,21 @@ let build_prompt ?workspace_memory ?scheduled_wake_prior_attempts
 let runtime_toml =
   {|
 [runtime]
-default = "test_provider.test_model"
+default = "main"
 
 [providers.test_provider]
 display-name = "Test Provider"
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:1"
+max-concurrent = 1
 
-[models.test_model]
-api-name = "test-model"
+[runtime.orders.main]
+steps = [{ service = "test_provider", model = "test_model" }]
+
+[runtime.services.test_provider.models.test_model]
 max-context = 8192
 tools-support = true
 streaming = true
-
-[test_provider.test_model]
-is-default = true
-max-concurrent = 1
 |}
 ;;
 
@@ -218,18 +217,18 @@ let test_no_task_verify_affordance_for_any_keeper () =
   check bool "no task_verify affordance" false
     (List.mem "task_verify" (UM.observed_affordances_of_observation base_observation))
 
-let test_board_activity_exposes_curation_affordance_without_threshold () =
+let test_board_activity_exposes_board_affordance_without_threshold () =
   let obs =
     { base_observation with pending_board_events = [ sample_board_event ] }
   in
   let affordances = UM.observed_affordances_of_observation obs in
-  check bool "board_curation present" true
-    (List.mem "board_curation" affordances)
+  check bool "board_post_or_comment present" true
+    (List.mem "board_post_or_comment" affordances)
 
-let test_no_board_activity_has_no_curation_affordance () =
+let test_no_board_activity_has_no_board_affordance () =
   let affordances = UM.observed_affordances_of_observation base_observation in
-  check bool "board_curation absent without Board activity" false
-    (List.mem "board_curation" affordances)
+  check bool "board_post_or_comment absent without Board activity" false
+    (List.mem "board_post_or_comment" affordances)
 
 let contains_sub sub s =
   let sub_len = String.length sub in
@@ -614,9 +613,7 @@ let test_scheduled_wake_is_not_rendered_as_board_activity () =
     UM.observed_affordances_of_observation schedule_only_observation
   in
   check bool "scheduled work emits no Board response affordance" false
-    (List.mem "board_post_or_comment" affordances);
-  check bool "scheduled work emits no Board curation affordance" false
-    (List.mem "board_curation" affordances)
+    (List.mem "board_post_or_comment" affordances)
 ;;
 
 let test_scheduled_wake_preserves_complete_message () =
@@ -915,14 +912,13 @@ let test_untitled_wake_keeps_pointer_out_of_prose () =
   | WO.Board_comment_added _
   | WO.Board_reaction_changed _
   | WO.Board_vote_cast _
-  | WO.Fusion_completed
   | WO.External_attention _
   | WO.Completion_authority_rejected _
   | WO.Task_outcome _
   | WO.Task_cancelled _
   | WO.Delegate_completed _
   | WO.Ask_answered_row _
-  | WO.Owned_job_completed _ | WO.Fork_completed _
+  | WO.Fork_completed _
   | WO.Composition_completed
   | WO.Work_event _ ->
     fail "scheduled wake must project to Schedule_due"
@@ -1433,7 +1429,7 @@ let test_answered_ask_survives_later_turns_and_checkpoint_reload () = Eio_main.r
     (WO.has_pending_board_activity ask_only);
   let affordances = UM.observed_affordances_of_observation ask_only in
   List.iter (fun name -> check bool "Ask alone supplies no Board action affordance" false
-    (List.mem name affordances)) ["board_post_or_comment";"board_curation"];
+    (List.mem name affordances)) ["board_post_or_comment"];
   let prompt = build_prompt ~meta
       ~current_task:(Masc.Keeper_world_observation_inputs.Current_task_missing
         {task_id=current_id;recovery=None})
@@ -1842,10 +1838,10 @@ let () =
             test_autonomous_wake_speaker_names_each_answer;
           test_case "affordance: no keeper is offered task_verify" `Quick
             test_no_task_verify_affordance_for_any_keeper;
-          test_case "affordance: Board activity exposes curation without threshold"
-            `Quick test_board_activity_exposes_curation_affordance_without_threshold;
-          test_case "affordance: no Board activity has no curation affordance" `Quick
-            test_no_board_activity_has_no_curation_affordance;
+          test_case "affordance: Board activity exposes a Board reply without threshold"
+            `Quick test_board_activity_exposes_board_affordance_without_threshold;
+          test_case "affordance: no Board activity has no Board affordance" `Quick
+            test_no_board_activity_has_no_board_affordance;
           test_case
             "prompt: all Board authors share one neutral observation boundary"
             `Quick test_board_authors_share_one_neutral_observation_boundary;

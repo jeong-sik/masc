@@ -263,6 +263,21 @@ let board_reactions_lookup = function
       Reaction_target_map.empty rows in
     fun target -> Some (Reaction_target_map.find_opt target table |> Option.value ~default:[])
 
+let board_current_vote_lookup ~reader ~voter ~targets =
+  match voter with
+  | None -> fun _ -> None
+  | Some voter ->
+    let votes =
+      List.fold_left2
+        (fun acc target answer ->
+           match answer with
+           | Ok vote -> Reaction_target_map.add target vote acc
+           | Error _ -> acc)
+        Reaction_target_map.empty targets
+        (Board_dispatch.current_votes ~reader ~voter ~targets)
+    in
+    fun target -> Reaction_target_map.find_opt target votes
+
 let board_reaction_fields = function
   | None -> []
   | Some summaries ->

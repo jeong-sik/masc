@@ -217,11 +217,24 @@ module KeeperMemoryOs : sig
   val librarian_toml_key : string
   val facts_max_bytes_env_key : string
   val facts_max_bytes_toml_key : string
+  val read_max_turns_env_key : string
+  val read_max_turns_toml_key : string
+  val digest_max_bytes_env_key : string
+  val digest_max_bytes_toml_key : string
 
   val facts_max_bytes : unit -> int
   (** Rendered-byte threshold for requesting a Keeper memory molt. Its default
       is in the runtime.toml this build carries, under [[memory_os]]. A
       malformed explicit value raises Config_error. *)
+
+  val read_max_turns : unit -> int
+  (** The most unread turns one Librarian question carries, a positive count.
+      The turns left are asked right after its commit. Default and malformed
+      values as {!facts_max_bytes}. *)
+
+  val digest_max_bytes : unit -> int
+  (** The most bytes of its own facts a Keeper turn is given without asking.
+      Default and malformed values as {!facts_max_bytes}. *)
 
   val librarian_config_state : unit -> librarian_config_state
   (** Typed projection of the effective librarian toggle. Blank or absent
@@ -309,41 +322,6 @@ module KeeperAdmissionBounds : sig
       never ran the loader still reads the environment variable of that name,
       and the clamp keeps what it returns inside the range. *)
   val max_events : unit -> int
-end
-
-(** {1 Slack guest walks} *)
-
-(** What a guest walk carries and how many run at once (RFC
-    a-keeper-answers-its-slack-guests §3.5, §3.6). Each value comes from the
-    runtime file alone: the [*_env_key] names are the keys the boot store
-    keeps the file's values under. *)
-module KeeperSlackGuests : sig
-  val history_exchanges_env_key : string
-  val history_exchanges_toml_key : string
-  val history_bytes_env_key : string
-  val history_bytes_toml_key : string
-  val max_concurrent_walks_env_key : string
-  val max_concurrent_walks_toml_key : string
-
-  (** The smallest value each of the three takes. The registry rows read it,
-      so the loader and the readers cannot disagree on the range. *)
-  val value_floor : int
-
-  (** How many of a guest conversation's newest exchanges one guest walk
-      receives, at least {!value_floor}. An exchange is a guest's message
-      with the Keeper's answer, so the walk receives up to twice as many
-      messages. *)
-  val history_exchanges : unit -> int
-
-  (** How many bytes of a guest conversation's newest exchanges one guest
-      walk receives, counted as the rows on disk, at least {!value_floor}. A
-      guest walk keeps no session, so an input over the provider's limit is
-      refused instead of compacted. *)
-  val history_bytes : unit -> int
-
-  (** How many guest walks run at once in this server, at least
-      {!value_floor}. *)
-  val max_concurrent_walks : unit -> int
 end
 
 (** {1 Patch walks} *)
@@ -576,6 +554,18 @@ module KeeperProactive : sig
 end
 
 (** {1 Peer artifact handoff} *)
+
+module KeeperResultFilter : sig
+  val memory_bytes_env : string
+  val memory_bytes_toml_key : string
+  val memory_bytes : unit -> int
+  val fuel_env : string
+  val fuel_toml_key : string
+  val fuel : unit -> int
+  val concurrent_env : string
+  val concurrent_toml_key : string
+  val concurrent : unit -> int
+end
 
 module KeeperPeerArtifact : sig
   val max_bytes_env : string

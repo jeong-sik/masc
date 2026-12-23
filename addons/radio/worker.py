@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+from collections.abc import Callable
 import contextlib
 from datetime import datetime
 import json
@@ -45,6 +46,7 @@ from programme_briefs import ACTIONS as BRIEF_ACTIONS
 from models import (
     AIR_TICK_SECONDS,
     LISTENER_REPORT_SECONDS_MIN,
+    PRIVATE_NOTE_MAX,
     AskState,
     BreakState,
     ChannelConfig,
@@ -115,6 +117,23 @@ from voice_desk import VoiceDesk
 
 LOG = logging.getLogger("radio.worker")
 
+
+class HostLogFormatter(logging.Formatter):
+    """Begin every line with its syslog priority, as sd-daemon(3) does.
+
+    MASC reads this worker's stderr line by line and takes the level of each
+    entry from that prefix. A traceback is several lines, so each has its own.
+    """
+
+    def format(self, record: logging.LogRecord) -> str:
+        if record.levelno >= logging.ERROR:
+            priority = 3
+        elif record.levelno >= logging.WARNING:
+            priority = 4
+        else:
+            priority = 6 if record.levelno >= logging.INFO else 7
+        return "\n".join(f"<{priority}>{line}" for line in super().format(record).splitlines())
+
 NAME = "radio"
 STR = {"type": "string", "minLength": 1}
 BOOL = {"type": "boolean"}
@@ -157,16 +176,17 @@ ALLOW_STATION_MUSIC = {
     ),
 }
 BREAK_NOTE = {
-    **STR, "maxLength": 600,
+    **STR, "maxLength": PRIVATE_NOTE_MAX,
     "description": "Private note to the script reviewer. What changed in the conversation, "
                    "what remains open, and why switch to music now? Explain if the panel is unavailable.",
 }
 SELF_REVIEW = closed({
     "voice_segment_id": {**STR, "description": "Use recent_host_lines.lines for a host, last_reply_review "
                          "for a guest or my_aircheck.lines for reflect."},
-    "observation": {**STR, "maxLength": 240, "description": "What did the actual aired line or reply reveal? "
+    "observation": {**STR, "maxLength": PRIVATE_NOTE_MAX,
+                    "description": "What did the actual aired line or reply reveal? "
                     "A strength counts. Do not confuse a draft with what you said."},
-    "change": {**STR, "maxLength": 240, "description": "What will you keep or change next time and why?"},
+    "change": {**STR, "maxLength": PRIVATE_NOTE_MAX, "description": "What will you keep or change next time and why?"},
 }, ("voice_segment_id", "observation", "change"))
 PANEL_REPORT = closed({
     "publisher": {**STR, "maxLength": 80},
@@ -225,7 +245,7 @@ TOOL_SPECS = {
         "to the author, redirect an unanswered question to a different offered role, or hold for the operator. "
         "A pass cannot be revised. Only approval accepts the proposal. Do not write dialogue.",
         closed({"webhook_event_id": STR, "proposal_id": STUDIO_CURSOR,
-                "feedback": {**STR, "maxLength": 600, "description": (
+                "feedback": {**STR, "maxLength": PRIVATE_NOTE_MAX, "description": (
                     "For approval explain what this turn adds or why it should be silent. For revise or hold "
                     "give a reason. For redirect explain the handoff privately. Only the selected source is shared.")},
                 "verdict": {**STR, "enum": list(StudioVerdict)},
@@ -302,11 +322,14 @@ TOOL_SPECS = {
         "For panel_report check the source and date, distinguish fact, attributed claim and commentary, "
         "then approve with verified_source=true and feedback, or return revise if unsupported. "
         "Check the revision against that feedback. On approval only, confirm an attached excerpt with its "
-        "verified_excerpt_id after verifying the source, timing and permission. Approval queues only this revision.",
+        "verified_excerpt_id after verifying the source, timing and permission. Approval queues only this revision. "
+        "If no speech engine answers, awaiting_recording=true means the approval stands and the station keeps "
+        "trying to record it. last_refusal tells why it is not queued yet. There is no need to approve it again. "
+        "Doing so skips the pause before the next attempt. New feedback then replaces the decision on record.",
         closed({**SCRIPT_REF, "webhook_event_id": STR, "decision": {"type": "string", "enum": list(Verdict)},
                 "verified_excerpt_id": {**STR, "maxLength": 64},
                 "verified_source": BOOL,
-                "feedback": {**STR, "maxLength": 600}, "suggestion": {**STR, "maxLength": 600}},
+                "feedback": {**STR, "maxLength": PRIVATE_NOTE_MAX}, "suggestion": {**STR, "maxLength": 600}},
                ("script_id", "revision", "decision", "webhook_event_id")),
     ),
     "radio_script_redispatch": (
@@ -940,6 +963,8 @@ class RadioWorker:
         self.briefs = air.briefs
         self.briefs.allow_youtube = search.allow_youtube
         self.max_reply_bytes = max_reply_bytes
+        # Set once the host has every answer it needs before it offers our tools.
+        self.host_has_tools = asyncio.Event()
 
     @property
     def hub(self) -> BroadcastHub:
@@ -1088,7 +1113,11 @@ class RadioWorker:
             "media_assets": media_sum["total"],
             "human_requests_pending": human_sum["pending"],
             "external_requests_pending": ext_sum["pending"],
+            "channels_quiet": self.air.quiet.reported,
         }
+        voices = self.air.dialogue_voice
+        if isinstance(voices, DialogueVoices) and voices.last_unvoiced_at is not None:
+            reading["last_unvoiced_line_at"] = int(voices.last_unvoiced_at)
         # Without a report period no tab reports, so the count is unknown, not zero.
         if (limits := st.listener_counts) is not None:
             heard = self.store.listeners.counts(now=now, period=limits.period)
@@ -2867,12 +2896,14 @@ class RadioWorker:
         schema = TOOL_SPECS[tool][1]
         fields(args, schema.get("required", ()), schema.get("properties", {}).keys())
         report = fields(args["panel_report"], PANEL_REPORT["required"]) if "panel_report" in args else None
-        break_note = require_str(args["break_note"], "break_note", max_len=600) if "break_note" in args else None
+        break_note = (require_str(args["break_note"], "break_note", max_len=PRIVATE_NOTE_MAX)
+                      if "break_note" in args else None)
         self_review = None
         if "self_review" in args:
             note = fields(args["self_review"], SELF_REVIEW["required"])
             self_review = {"voice_segment_id": token(note["voice_segment_id"]),
-                           "observation": plain(note["observation"]), "change": plain(note["change"])}
+                           **{key: plain(require_str(note[key], key, max_len=PRIVATE_NOTE_MAX), PRIVATE_NOTE_MAX)
+                              for key in ("observation", "change")}}
         allow_station_music: bool | None = (require_bool(args["allow_station_music"], "allow_station_music")
                                if "allow_station_music" in args else None)
         revision = require_str(args["queue_revision"], "queue_revision") if "queue_revision" in args else None
@@ -2914,7 +2945,7 @@ class RadioWorker:
                 verdict = Verdict(require_enum(args["decision"], "decision", set(Verdict)))
                 return await self.air.scripts.review(
                     actor, sid, revision, verdict,
-                    require_str(args["feedback"], "feedback", max_len=600) if "feedback" in args else None,
+                    require_str(args["feedback"], "feedback", max_len=PRIVATE_NOTE_MAX) if "feedback" in args else None,
                     require_str(args["suggestion"], "suggestion", max_len=600) if "suggestion" in args else None,
                     grant, mark_effect,
                     verified_excerpt_id=token(args["verified_excerpt_id"]) if "verified_excerpt_id" in args else None,
@@ -3406,7 +3437,8 @@ class RadioWorker:
 
         raise Refusal("unknown_tool", "Unhandled radio tool")
 
-    async def call(self, name: str, args: dict, *, previous_pending: bool = False) -> dict:
+    async def call(self, name: str, args: dict, *, previous_pending: bool = False,
+                   host_ready: Callable[[], None] | None = None) -> dict:
         operator = name == "lane_operator"
         effect_started = False
 
@@ -3420,6 +3452,8 @@ class RadioWorker:
                 return tool_result(self.snapshot(args), summary="Radio air state")
             if name == "lane_tool_effects":
                 fields(args)
+                # The host asks this last. With this answer it offers the tools.
+                after_send(self.host_has_tools.set if host_ready is None else host_ready)
                 return tool_result({"tools": {"radio_status": "reads_only"}})
             if operator:
                 fields(args, OPERATOR["required"])
@@ -3618,8 +3652,11 @@ async def pump_signals_once(
     limit: int = 20,
     max_concurrency: int = SIGNAL_BATCH_CONCURRENCY,
     deliveries: _SignalDeliveries | None = None,
+    host_has_tools: asyncio.Event | None = None,
 ) -> int:
     """Send one due signal per route, sharing slots across the live loop's iterations."""
+    if host_has_tools is not None and not host_has_tools.is_set():
+        return 0
     clock = air.clock if air is not None else time.time
     ts = float(clock()) if now is None else now
     if deliveries and air:
@@ -3643,6 +3680,8 @@ async def pump_signals_once(
 
     async def _run_one(item: dict) -> None:
         async with sem:
+            if host_has_tools is not None and not host_has_tools.is_set():
+                return
             # A queue can expire while another delivery holds the semaphore.
             # Retire stale notices before checking the return route and receipts.
             if air is not None and item["kind"] in (
@@ -3769,7 +3808,8 @@ async def deliver_signal(air: AirEngine, workspace: Path, port: int, installatio
     )
 
 
-async def signal_loop(air: AirEngine, workspace: Path | None, port: int | None, installation: str):
+async def signal_loop(air: AirEngine, workspace: Path | None, port: int | None, installation: str,
+                      *, host_has_tools: asyncio.Event | None = None):
     store = air.store
     if workspace is None or not port:
         return
@@ -3778,11 +3818,15 @@ async def signal_loop(air: AirEngine, workspace: Path | None, port: int | None, 
     deliveries = _SignalDeliveries(wake_event)
     try:
         while True:
+            if host_has_tools is not None:
+                await host_has_tools.wait()
+                if not host_has_tools.is_set():
+                    continue
             wake_event.clear()
             try:
                 deliveries.collect()
                 sent = await pump_signals_once(store, workspace, port, installation, air=air,
-                                               deliveries=deliveries)
+                                               deliveries=deliveries, host_has_tools=host_has_tools)
                 if sent > 0:
                     continue
             except asyncio.CancelledError:
@@ -4074,6 +4118,7 @@ async def run_station(args, sock):
             apple_origin=apple_origin,
             recording_bin=args.recording,
         )
+        search.start_recording_decider()
         if args.music_dir:
             await search.scan_local_music_async()
 
@@ -4210,7 +4255,8 @@ async def run_station(args, sock):
             asyncio.create_task(weather_loop(air, args.data_dir)),
             asyncio.create_task(traffic_loop(air, args.data_dir)),
             asyncio.create_task(reserve_loop(air, args.data_dir)),
-            asyncio.create_task(signal_loop(air, workspace, args.masc_port, args.installation)),
+            asyncio.create_task(signal_loop(air, workspace, args.masc_port, args.installation,
+                                            host_has_tools=worker.host_has_tools)),
             asyncio.create_task(listener_loop(air)),
         ]
         if getattr(args, "dialogue_chime", False):
@@ -4303,6 +4349,8 @@ def build_parser() -> argparse.ArgumentParser:
 
 if __name__ == "__main__":
     os.umask(0o077)
-    logging.basicConfig(format="%(asctime)s %(name)s %(message)s", level=logging.INFO)
+    host_log = logging.StreamHandler()
+    host_log.setFormatter(HostLogFormatter("%(asctime)s %(name)s %(message)s"))
+    logging.basicConfig(handlers=[host_log], level=logging.INFO)
     with contextlib.suppress(asyncio.CancelledError):
         asyncio.run(serve(build_parser().parse_args()))

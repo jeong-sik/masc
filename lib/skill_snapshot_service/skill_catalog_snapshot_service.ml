@@ -26,11 +26,20 @@ type slot_state =
   | Active of published option
   | Retired
 
+(* What the last refresh read. The configuration is kept parsed: its text is
+   the whole runtime.toml, and every change of package sources is composed
+   with it. *)
+type config_input =
+  { user_home : string option
+  ; observation : config_observation
+  ; config : (Skill_source_config.t, Skill_source_config.diagnostic list) result
+  }
+
 type slot =
   { refresh_lock : Cross_context_mutex.t
   ; state : slot_state Atomic.t
   ; mutable additional_sources : additional_source list
-  ; mutable config_input : (string option * config_observation) option
+  ; mutable config_input : config_input option
   ; additional_diagnostics : additional_source_diagnostic list Atomic.t
   }
 
@@ -279,11 +288,10 @@ let scan_additional_source ~base_path ~user_home addition =
   | Anchor_unavailable _ | Anchor_invalid _ | Path_rejected _ -> scan_resolved_source resolved
 ;;
 
-let build_snapshot ~base_path ~user_home ~additional_sources
-    ({ source_text = config_text; _ } : config_observation) =
-  match Skill_source_config.parse_text config_text with
+let build_snapshot ~base_path ~additional_sources { user_home; observation; config } =
+  match config with
   | Error diagnostics ->
-    Skill_catalog_snapshot.config_rejected ~source_text:config_text ~diagnostics,
+    Skill_catalog_snapshot.config_rejected ~source_text:observation.source_text ~diagnostics,
     List.map (fun addition -> {source_id = addition.source.id;
       message = "workspace Skill configuration is invalid: " ^
         String.concat "; " (List.map Skill_source_config.diagnostic_to_string diagnostics)}) additional_sources
@@ -412,20 +420,51 @@ let rec publish workspace ~config_path candidate =
     else publish workspace ~config_path candidate
 ;;
 
-let refresh ~workspace ~user_home ~read_config =
-  Cross_context_mutex.with_lock workspace.slot.refresh_lock (fun () ->
+(* A scan inspects and reads every package of every source, and the catalog is
+   decoded and digested from what it read. In one pool job all of that runs on
+   one worker. From the caller's domain each call queued for the one domain
+   that serves system threads. On 2026-12-22 a scan of 118 packages took from
+   28 ms to several seconds with the length of that queue, and a save of a
+   Skill or of runtime.toml waited for the lock behind it.
+
+   The lock is taken inside the job. A caller that held it while it waited for
+   a worker could wait for one whose job is waiting for the lock. *)
+let in_refresh_job ~name workspace f =
+  Domain_pool_ref.submit_cpu_or_inline ~name (fun () ->
+    Cross_context_mutex.with_lock workspace.slot.refresh_lock f)
+;;
+
+let refresh_reading ~workspace ~user_home ~read_config =
+  in_refresh_job ~name:__FUNCTION__ workspace (fun () ->
     match Atomic.get workspace.slot.state with
-    | Retired -> Workspace_retired
+    | Retired -> Ok Workspace_retired
     | Active _ ->
-      let observation = read_config () in
+      let open Result.Syntax in
+      let+ observation = read_config () in
+      let input =
+        { user_home
+        ; observation
+        ; config = Skill_source_config.parse_text observation.source_text
+        }
+      in
       let candidate, diagnostics = build_snapshot ~base_path:workspace.base_path
-          ~user_home ~additional_sources:workspace.slot.additional_sources observation in
+          ~additional_sources:workspace.slot.additional_sources input in
       (* Both scans have completed. Cancellation before this point publishes
          no partial catalog. *)
-      workspace.slot.config_input <- Some (user_home, observation);
+      workspace.slot.config_input <- Some input;
       Atomic.set workspace.slot.additional_diagnostics diagnostics;
       publish workspace ~config_path:observation.path candidate)
 ;;
+
+type no_read_error = |
+
+let refresh ~workspace ~user_home ~read_config =
+  let read_config () : (_, no_read_error) result = Ok (read_config ()) in
+  match refresh_reading ~workspace ~user_home ~read_config with
+  | Ok publication -> publication
+  | Error _ -> .
+;;
+
 let additional_source_diagnostics ~workspace = Atomic.get workspace.slot.additional_diagnostics
 
 let has_additional_sources ~workspace =
@@ -433,7 +472,7 @@ let has_additional_sources ~workspace =
 ;;
 
 let update_additional_sources ~workspace ~sources =
-  Cross_context_mutex.with_lock workspace.slot.refresh_lock (fun () ->
+  in_refresh_job ~name:__FUNCTION__ workspace (fun () ->
     match Atomic.get workspace.slot.state with
     | Retired -> Ok Workspace_retired
     | Active _ ->
@@ -441,10 +480,10 @@ let update_additional_sources ~workspace ~sources =
         | None ->
             workspace.slot.additional_sources <- sources;
             Error "workspace Skill configuration has not been published"
-        | Some (user_home, observation) ->
+        | Some input ->
             let candidate, diagnostics = build_snapshot ~base_path:workspace.base_path
-                ~user_home ~additional_sources:sources observation in
+                ~additional_sources:sources input in
             workspace.slot.additional_sources <- sources;
             Atomic.set workspace.slot.additional_diagnostics diagnostics;
-            Ok (publish workspace ~config_path:observation.path candidate))
+            Ok (publish workspace ~config_path:input.observation.path candidate))
 ;;

@@ -1265,12 +1265,13 @@ let with_attached_workspace f =
               Out_channel.with_open_bin runtime_path (fun channel -> output_string channel {|[providers.local]
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:1/v1"
-[models.sample]
-api-name = "sample"
-max-context = 1024
-[local.sample]
 [runtime]
-default = "local.sample"
+default = "main"
+[runtime.orders.main]
+steps = [{ service = "local", model = "sample" }]
+[runtime.services.local.models.sample]
+max-context = 1024
+tools-support = false
 |});
               (match Runtime.init_default ~config_path:runtime_path with
                | Ok () -> () | Error detail -> fail detail);
@@ -1335,7 +1336,7 @@ let test_a_removed_keeper_lets_its_controller_go () =
       boot ~agent:"cao-cao" ~base_path "hello.com";
       let departure =
         match Masc.Play_participation.with_lock ~base_path (fun lock ->
-          Keeper_machine_controller_authority.holder_left ~lock ~config "cao-cao") with
+          Machine_pad_laws.gone (Keeper_machine_controller_authority.eyes ~lock ~config) "cao-cao") with
         | Ok departure -> departure
         | Error error -> fail error
       in
@@ -1376,7 +1377,7 @@ let test_a_holder_departs_with_its_account () =
       let config = Workspace.default_config base_path in
       let departure name =
         match Masc.Play_participation.with_lock ~base_path (fun lock ->
-          Keeper_machine_controller_authority.holder_left ~lock ~config name) with
+          Machine_pad_laws.gone (Keeper_machine_controller_authority.eyes ~lock ~config) name) with
         | Ok departure -> departure
         | Error error -> fail error
       in
@@ -1403,7 +1404,7 @@ let test_a_holder_departs_with_its_account () =
 ;;
 
 (* A seat listing that fails is not an empty list: nobody can say who sits at
-   the machine, so a pass is refused as [Seats_unknown] and nothing raises out
+   the machine, so a pass is refused as [Not_known] and nothing raises out
    of the gate. The listing is made to fail on one seat, a directory where
    that invite's participation record belongs. *)
 let test_a_pass_is_refused_when_the_seats_do_not_list () =
@@ -1414,11 +1415,12 @@ let test_a_pass_is_refused_when_the_seats_do_not_list () =
         (Filename.concat (Filename.concat (Filename.concat base_path ".masc") "play")
            "participation-minsu.state");
       match Masc.Play_participation.with_lock ~base_path (fun lock ->
-        Keeper_machine_controller_authority.pass_refusal ~lock
-          ~config:(Workspace.default_config base_path) ~target:(Ok (Some "minsu"))) with
-      | Ok (Some (Keeper_machine_controller_authority.Seats_unknown _)) -> ()
-      | Ok (Some (Keeper_machine_controller_authority.Refused message)) ->
-          failf "a listing that failed is not the caller's fault: %s" message
+        Machine_pad_laws.recipient_refusal
+          (Keeper_machine_controller_authority.eyes ~lock
+             ~config:(Workspace.default_config base_path)) (Hand_to "minsu")) with
+      | Ok (Some (Not_known _)) -> ()
+      | Ok (Some (Unnamed | Caller_left | Recipient_misnamed _ | Recipient_absent _)) ->
+          fail "a listing that failed is not the caller's fault"
       | Ok None -> fail "handoff admission ignored an unreadable seat"
       | Error error -> fail error))
 ;;
@@ -2320,9 +2322,9 @@ let steps_in_slot ~base_path slot_name =
         | _ -> fail "the checkpoint's meta names no step count"))
 ;;
 
-(* A restart looks like a fresh [masc_dos_load]: a new incarnation in memory,
-   [previous_kept] starting false again, and the previous incarnation's
-   autosave still on disk at the one slot everything writes to. With nothing in
+(* A restart looks like a fresh [masc_dos_load]: a new incarnation in memory
+   that has kept nothing yet, and the previous incarnation's autosave still on
+   disk at the one slot everything writes to. With nothing in
    autosave-prev the new machine's first write moves that file there instead of
    overwriting it, and no consent is asked because nothing is discarded. *)
 let test_a_load_keeps_the_previous_incarnations_autosave_in_autosave_prev () =

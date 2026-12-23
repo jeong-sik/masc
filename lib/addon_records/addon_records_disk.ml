@@ -12,44 +12,43 @@ let using path flags permissions ~missing use =
       | result -> result
       | exception Unix.Unix_error (error, call, _) -> Error (io call path error))
 
-let fsync_directory path =
+let fsync_directory ~fsync path =
   using path [ Unix.O_RDONLY ] 0 ~missing:(fun () -> Error (io "open" path Unix.ENOENT)) (fun descriptor ->
-    Ok (Unix.fsync descriptor))
+    Ok (fsync descriptor))
+
+let rec sync_folders ~fsync = function
+  | [] -> Ok ()
+  | folder :: above ->
+    let* () = fsync_directory ~fsync folder in
+    sync_folders ~fsync above
+
+let sync_entry ~fsync directory = sync_folders ~fsync [ directory; Filename.dirname directory ]
 
 let is_directory path =
   match Unix.stat path with
   | stats -> stats.Unix.st_kind = Unix.S_DIR
   | exception Unix.Unix_error _ -> false
 
-let rec make_directory path =
+let rec make_directory ~fsync path =
   if is_directory path then Ok ()
   else begin
     let parent = Filename.dirname path in
-    let* () = make_directory parent in
+    let* () = make_directory ~fsync parent in
     match Unix.mkdir path 0o700 with
-    | () -> fsync_directory parent
+    | () -> fsync_directory ~fsync parent
     | exception Unix.Unix_error (error, _, _) -> Error (io "mkdir" path error)
   end
 
-let chunk = 65536
 
 let rec read_some descriptor bytes at length =
   match Unix.read descriptor bytes at length with
   | count -> count
   | exception Unix.Unix_error (Unix.EINTR, _, _) -> read_some descriptor bytes at length
 
-let read_from descriptor offset =
-  ignore (Unix.lseek descriptor offset Unix.SEEK_SET : int);
-  let buffer = Buffer.create chunk and bytes = Bytes.create chunk in
-  let rec loop () =
-    match read_some descriptor bytes 0 chunk with
-    | 0 -> Buffer.contents buffer
-    | count -> Buffer.add_subbytes buffer bytes 0 count; loop () in
-  loop ()
-
 let read_at descriptor offset length =
   let size = (Unix.fstat descriptor).Unix.st_size in
   let length = max 0 (min length (size - offset)) in
+  if length > Sys.max_string_length then raise (Unix.Unix_error (Unix.EFBIG, "read", ""));
   ignore (Unix.lseek descriptor offset Unix.SEEK_SET : int);
   let bytes = Bytes.create length in
   let rec loop filled =
@@ -58,7 +57,10 @@ let read_at descriptor offset length =
       match read_some descriptor bytes filled (length - filled) with
       | 0 -> filled
       | count -> loop (filled + count) in
-  Bytes.sub_string bytes 0 (loop 0)
+  let filled = loop 0 in
+  (* No alias to [bytes] escapes this read. A file shortened during the
+     read must not expose the unfilled tail. *)
+  if filled = length then Bytes.unsafe_to_string bytes else Bytes.sub_string bytes 0 filled
 
 let write_all descriptor text =
   let rec loop at =

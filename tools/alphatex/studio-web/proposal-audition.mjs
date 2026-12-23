@@ -1,4 +1,6 @@
 import { barAt, barSpan, meterSegments } from '../meter-bars.mjs'
+import { auditionMidi } from '../studio-audition-midi.mjs'
+import { performanceMidi, trackSounds, validatePartRoutes } from '../studio-performance.mjs'
 
 export function selectionBar(song, tick, horizon) {
   if (!Number.isSafeInteger(horizon) || horizon < 1 || !Number.isFinite(tick))
@@ -47,7 +49,6 @@ export function proposalAudition(bridge) {
     const previous = current
     current = null
     if (!previous) return
-    previous.abort.abort()
     try { previous.synth.stop() } finally { previous.synth.destroy() }
   }
   async function play({ song, proposal, proposed, audibleTracks: mix }) {
@@ -69,17 +70,16 @@ export function proposalAudition(bridge) {
       audibleTracks.add(id)
     }
     const auditionRange = { startTick: proposal.start_tick, endTick: proposal.end_tick }
-    const playback = { synth: bridge.createSynth(), abort: new AbortController() }
-    const { synth, abort } = playback
+    const playback = { synth: bridge.createSynth() }
+    const { synth } = playback
     current = playback
     try {
-      const [font, file] = await Promise.all([bridge.loadSoundFont(), bridge.command({
-        op: 'export', format: 'midi', id: song.id, revision: song.revision, parts, audibleTracks: [...audibleTracks], auditionRange,
-      }, abort.signal)])
+      validatePartRoutes(parts, song.tracks)
+      const [font, midi] = await Promise.all([bridge.loadSoundFont(),
+        performanceMidi(song, song.midi, parts, [...audibleTracks], trackSounds(song.tracks)).then(bytes => auditionMidi(bytes, auditionRange))])
       if (current !== playback || bridge.signal.aborted) return false
-      const bytes = Uint8Array.from(atob(file.data), char => char.charCodeAt(0))
       synth.loadSoundFont(font, false)
-      synth.loadMidiFile(bridge.readSmf(bytes))
+      synth.loadMidiFile(bridge.readSmf(midi))
       synth.playbackRange = { startTick: 0, endTick: auditionRange.endTick - auditionRange.startTick }
       synth.isLooping = true
       if (!synth.play()) throw new Error('선택한 구간을 재생할 수 없습니다.')

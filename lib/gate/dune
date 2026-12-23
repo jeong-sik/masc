@@ -8,18 +8,24 @@
   channel_gate
   channel_gate_binding_store
   channel_gate_connector
-  channel_gate_connector_capability
   channel_gate_discord_binding
   channel_gate_discord_guild_registry
   channel_gate_discord_state
   channel_gate_imessage_state
   channel_gate_slack_state
   channel_gate_telegram_state
-  channel_gate_metrics
+  connector_choice
+  connector_markdown
   connector_ingress_lane
   connector_self_mention
   connector_trigger_params
   discord_api_version
+  discord_attachment
+  discord_components
+  discord_document
+  discord_message_body
+  discord_question
+  discord_interaction
   discord_observability
   gate_connector_announce
   gate_connector_binding_request
@@ -37,11 +43,14 @@
   slack_web_method
   slack_ts
   slack_wire_text
+  slack_block_structure
+  slack_block_text
   slack_socket_client
   slack_rest_client
   slack_writer_team
   slack_user_kind
   slack_chat_stream
+  slack_session_turn
   slack_context_cache
   slack_ask_choice
   slack_feedback
@@ -85,6 +94,7 @@
   ; Health_status: channel health is published on the shared vocabulary, not
   ; on words this library spells for itself (#27560).
   masc.masc_types
+  masc.discord_wire
   masc_config
   masc_core
   masc.time_codec
@@ -93,6 +103,7 @@
   masc.masc_random_id
   ; Voice message waveforms travel as base64 in payload_json.
   base64
+  masc.watched_work
   masc.http_client
   masc.masc_log
   masc.secret_patterns

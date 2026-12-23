@@ -22,9 +22,7 @@ from __future__ import annotations
 import json
 import logging
 import os
-import sqlite3
 import time
-from contextlib import contextmanager
 from functools import lru_cache
 from pathlib import Path
 
@@ -36,7 +34,6 @@ from models import (
     SlotFormat,
     StationConfig,
     binding_id,
-    directory,
     handle,
     plain,
     slug,
@@ -95,15 +92,7 @@ class RadioStore(
     NewsroomSignalsStoreMixin,
 ):
     def __init__(self, state_dir: Path):
-        self.state_dir = directory(state_dir)
-        self.audio_dir = directory(self.state_dir / "audio")
-        self.db_path = self.state_dir / "radio.sqlite3"
-        self._tx_depth = 0
-        # Track each host or guest invitation independently, only for the
-        # lifetime of the station that observed it.
-        self.unread_reviews: dict[str, UnreadReview] = {}
-        self.db = sqlite3.connect(str(self.db_path), timeout=10.0, isolation_level=None)
-        self.db.row_factory = sqlite3.Row
+        super().__init__(state_dir)
         # A station checks the same credits on every tick. Keep the cache local to this catalog.
         self.db.create_function("radio_rotation_title", 1, lru_cache(maxsize=1024)(rotation_title), deterministic=True)
         try:
@@ -112,6 +101,7 @@ class RadioStore(
             pass
         self.db.executescript(SCHEMA)
         self._migrate_schema()
+        self._index_credits()
         self.listeners = ListenerTally(self.db, self.transaction)
         with self.transaction():
             briefs = {row["name"] for row in self.db.execute("PRAGMA table_info(programme_briefs)")}
@@ -292,6 +282,29 @@ class RadioStore(
             "CREATE INDEX IF NOT EXISTS idx_tracks_isrc ON tracks(isrc) WHERE isrc IS NOT NULL"
         )
 
+    def _index_credits(self):
+        """Derive a track's rotation credit once, when it is written, for the lookups of every tick.
+
+        The table lives with this connection, the only one that writes tracks, and
+        follows its commits and rollbacks. The database file never contains it.
+        """
+        self.db.executescript("""
+            CREATE TEMP TABLE rotation_credits(
+                track_id TEXT PRIMARY KEY,
+                artist TEXT NOT NULL COLLATE NOCASE,
+                title TEXT NOT NULL COLLATE NOCASE
+            ) WITHOUT ROWID;
+            INSERT INTO rotation_credits SELECT id, artist, radio_rotation_title(title) FROM tracks;
+            CREATE INDEX temp.idx_rotation_credits ON rotation_credits(artist, title);
+            CREATE TEMP TRIGGER rotation_credit_added AFTER INSERT ON main.tracks BEGIN
+                INSERT INTO rotation_credits VALUES (NEW.id, NEW.artist, radio_rotation_title(NEW.title));
+            END;
+            CREATE TEMP TRIGGER rotation_credit_changed AFTER UPDATE OF artist, title ON main.tracks BEGIN
+                UPDATE rotation_credits SET artist=NEW.artist, title=radio_rotation_title(NEW.title)
+                 WHERE track_id=NEW.id;
+            END;
+        """)
+
     def configure_returns(self, station: StationConfig, outputs: set[str]):
         """A named return line may be shared by a host and panelist with the same handle."""
         self._return_outputs.clear()
@@ -335,73 +348,7 @@ class RadioStore(
         self._close_callbacks.clear()
         self.db.close()
 
-    @contextmanager
-    def transaction(self):
-        # A channel stop can roll back after a nested cancellation succeeds.
-        # Keep observations in step with every savepoint and the outer COMMIT.
-        before = self.unread_reviews.copy() if self.unread_reviews else None
-        try:
-            with self._transaction():
-                yield
-        except BaseException:
-            self.unread_reviews = before or {}
-            raise
-
-    @contextmanager
-    def _transaction(self):
-        """Explicit atomic transaction supporting safe nesting via SAVEPOINT."""
-        if self._tx_depth == 0:
-            self.db.execute("BEGIN IMMEDIATE")
-            self._tx_depth = 1
-            try:
-                yield
-            except BaseException:
-                self._tx_depth = 0
-                if self.db.in_transaction:
-                    self.db.execute("ROLLBACK")
-                raise
-            else:
-                self._tx_depth = 0
-                if self.db.in_transaction:
-                    try:
-                        self.db.execute("COMMIT")
-                    except BaseException:
-                        if self.db.in_transaction:
-                            try:
-                                self.db.execute("ROLLBACK")
-                            except sqlite3.Error:
-                                pass
-                        raise
-        else:
-            sp = f"sp_{self._tx_depth}"
-            self.db.execute(f"SAVEPOINT {sp}")
-            self._tx_depth += 1
-            try:
-                yield
-            except BaseException:
-                self._tx_depth -= 1
-                if self.db.in_transaction:
-                    self.db.execute(f"ROLLBACK TO SAVEPOINT {sp}")
-                    self.db.execute(f"RELEASE SAVEPOINT {sp}")
-                raise
-            else:
-                self._tx_depth -= 1
-                if self.db.in_transaction:
-                    self.db.execute(f"RELEASE SAVEPOINT {sp}")
-
     # ---- Meta / Mode ----
-
-    def get_meta(self, key: str, default: str | None = None) -> str | None:
-        row = self.db.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
-        return row["value"] if row else default
-
-    def set_meta(self, key: str, value: str):
-        with self.transaction():
-            self.db.execute(
-                "INSERT INTO meta(key, value) VALUES(?, ?) "
-                "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-                (key, value),
-            )
 
     def save_mic_wait(self, channel: str, scope: str, segment: str, since: float):
         self.set_meta(f"mic_wait:{channel}", json.dumps([scope, segment, since]))

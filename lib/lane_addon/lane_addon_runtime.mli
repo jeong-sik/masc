@@ -1,7 +1,14 @@
 (** Optional observers run in independent server-owned fibers. No Keeper tool
     set, input queue, turn switch or environment owner is replaced. *)
-type operation = Attach | Inspect | Observe | Detach | Restart | Retain | Slice | Evidence | Act | Action_status
-(** [Restart] is the operator's alone. It records on a declared worker that the
+type operation = Attach | List_live | Inspect | Inspect_live | Observe | Detach | Restart | Retain | Slice | Evidence | Act | Action_status
+(** [List_live] names the instances that run now and the declarations, without
+    their packages, rows or detached predecessors: those are read one instance
+    at a time with [Inspect].
+
+    [Inspect_live] is [Inspect] without an instance id and without the retained
+    instances. It fails where [Inspect] fails.
+
+    [Restart] is the operator's alone. It records on a declared worker that the
     worker is to be replaced, wakes the configuration pass and returns without
     waiting. The pass stops the worker the way it stops one whose declaration
     changed, and a later pass attaches the replacement from the same
@@ -139,9 +146,6 @@ val dispatch_patchbay_act :
     [perform] can run. Other actions use the package's original schema. A stopped incarnation is recovered by {!retained_action}. *)
 
 val notify_activity : config:Workspace.config -> activity:Lane_addon_sources.activity -> unit
-val notify_fusion_run : run_id:string -> unit
-(** Capture hints for exact-run bindings against the process-wide Fusion registry.
-    No I/O or package callback; work is carried to the owner domain. *)
 val authorize_retained_read
   :  ?keeper_caller:Keeper_access.caller
   -> bindings:Yojson.Safe.t list
@@ -686,6 +690,9 @@ val read_declaration : ?access:Lane_addon_sources.access -> config:Workspace.con
   (Yojson.Safe.t, Lane_addon_declaration.error) result
 val save_declaration : ?access:Lane_addon_sources.access -> config:Workspace.config -> Yojson.Safe.t ->
   (Yojson.Safe.t, Lane_addon_declaration.error) result
+val save_declaration_receipt : ?access:Lane_addon_sources.access -> config:Workspace.config -> Yojson.Safe.t ->
+  (Lane_addon_declaration.receipt, Lane_addon_declaration.error) result
+(** {!save_declaration} before its receipt is turned into JSON. *)
 (** Declaration reads and writes use the same explicit authority boundary as
     [dispatch]; an omitted [access] grants no private authority. *)
 (** HTTP and Keeper editors share the configuration serializer with reconcile
@@ -929,6 +936,12 @@ module For_testing : sig
       (unit, string) result) -> (unit -> 'a) -> 'a
   (** Terminal historical cleanup persistence. [None] removes a never-started
       binding; [Some json] persists its final phase. Captured before offload. *)
+  val with_browser_cleanup :
+    (admission:Native_addon_lease.t -> directory:string -> kept_root:string ->
+      (Browser_addon_socket.cleanup_result, string) result) -> (unit -> 'a) -> 'a
+  (** What the fibers started by the thunk run in place of
+      {!Browser_addon_socket.cleanup}. An Attach binds it for the worker's
+      start and a Detach for the stop. Captured before offload. *)
   type host_port = {
     list_requests : after:string option -> (Yojson.Safe.t, string) result;
     deliver : arguments:Yojson.Safe.t -> (Yojson.Safe.t, string) result;

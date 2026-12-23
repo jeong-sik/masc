@@ -76,8 +76,8 @@ let board_error_failure_class = function
   (* The id itself has the wrong shape (a typed id parser refused it), so
      the same call can never succeed; the message names the accepted shape. *)
   | Board.Invalid_id _
-  (* The store refused the request itself: empty content, a closed thread, a
-     thread at its comment cap, an unsupported broadcast selector. The same
+  (* The store refused the request itself: empty content, a closed thread, an
+     unsupported broadcast selector. The same
      call cannot succeed, and the message names the correction (other text, a
      successor post). Reporting it as a runtime failure told the model to
      report a fault instead of correcting the call. Server configuration
@@ -231,8 +231,6 @@ let comment_intake_marker : Board.comment_intake -> string = function
     Printf.sprintf " [🔒 closed by %s%s]"
       (Board.Agent_id.to_string c.closed_by)
       successor_str
-  | Board.Comment_cap_reached { cap } ->
-    Printf.sprintf " [🔒 takes no more comments: comment cap %d reached, not closed]" cap
 ;;
 
 let format_post ?viewer_vote ~replies ~intake (p : Board.post) =
@@ -686,74 +684,6 @@ let merge_sources_into_meta meta_json sources =
   let fields = assoc_replace "sources" (`List sources) fields in
   let fields = assoc_replace "has_external_sources" (`Bool true) fields in
   Some (`Assoc fields)
-;;
-
-let assoc_field fields key = List.assoc_opt key fields
-
-let string_field fields key default =
-  match assoc_field fields key with
-  | Some (`String value) -> String.trim value
-  | _ -> default
-;;
-
-let float_field fields key default =
-  match assoc_field fields key with
-  | Some (`Float value) when Float.is_finite value -> value
-  | Some (`Int value) -> float_of_int value
-  | Some (`String value) ->
-    (match Float.of_string_opt (String.trim value) with
-     | Some parsed when Float.is_finite parsed -> parsed
-     | _ -> default)
-  | _ -> default
-;;
-
-let string_list_field fields key =
-  match assoc_field fields key with
-  | Some (`List values) ->
-    values
-    |> List.filter_map (function
-      | `String value ->
-        let trimmed = String.trim value in
-        if String.equal trimmed "" then None else Some trimmed
-      | _ -> None)
-  | _ -> []
-;;
-
-let trim_nonempty_string = String_util.trim_nonempty
-
-let string_opt_arg args key =
-  Option.bind (Tool_args.get_string_opt args key) trim_nonempty_string
-;;
-
-let string_list_arg args key =
-  Tool_args.get_string_list args key |> List.filter_map trim_nonempty_string
-;;
-
-let object_list_arg args key =
-  match args with
-  | `Assoc fields ->
-    (match assoc_field fields key with
-     | Some (`List values) ->
-       values
-       |> List.filter_map (function
-         | `Assoc fields -> Some fields
-         | _ -> None)
-     | _ -> [])
-  | _ -> []
-;;
-
-let provenance_arg args =
-  match args with
-  | `Assoc fields ->
-    (match assoc_field fields "provenance" with
-     | Some (`Assoc _ as json) -> Ok json
-     | Some other ->
-       Error
-         (Printf.sprintf
-            "provenance must be an object (received %s)"
-            (Json_util.kind_name other))
-     | _ -> Ok (`Assoc []))
-  | _ -> Ok (`Assoc [])
 ;;
 
 (** {1 Yojson-error boundary}

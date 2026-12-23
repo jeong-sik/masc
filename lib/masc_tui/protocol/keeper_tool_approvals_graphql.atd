@@ -8,7 +8,7 @@
 type keeper_tool_approval = {
   approval_id <json name="approvalId"> : string;
   tool_call_id <json name="toolCallId"> : string;
-  keeper : string;
+  keeper <json name="keeperName"> : string;
   tool : string;
   args : string;
   question : string;

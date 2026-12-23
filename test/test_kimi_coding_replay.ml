@@ -13,20 +13,26 @@ let media_result result =
   |> Result.map_error Agent_core.History.show_media_error
   |> expect_ok
 
-let runtime_config () =
-  let source = In_channel.with_open_bin (Sys.getenv "MASC_TEST_RUNTIME_SEED")
-      In_channel.input_all in
-  let config = Runtime_toml.parse_string source
-      |> Result.map_error (fun errors ->
-        errors |> List.map (fun (error : Runtime_toml.parse_error) ->
-          error.path ^ ": " ^ error.message) |> String.concat "\n")
-      |> expect_ok in
-  (* Use the shipped provider/model/binding declarations without resolving an
-     operator's credential or contacting its endpoint. *)
-  { config with providers = List.map (fun (provider : Runtime_schema.provider) ->
-      if provider.id = "kimi_coding"
-      then { provider with credentials = Some (Runtime_schema.Inline "fixture-key") }
-      else provider) config.providers }
+(* An order of one step, which is all a Coding Plan account needs. *)
+let runtime_config ?effort model =
+  let effort = Option.fold effort ~none:"" ~some:(fun effort ->
+      Printf.sprintf ", effort = %S" (Provider.Reasoning_effort.to_string effort)) in
+  Printf.sprintf {|[providers.kimi_coding]
+protocol = "openai-compatible-http"
+endpoint = "https://api.kimi.com/coding/v1"
+credentials = { type = "inline", value = "fixture-key" }
+
+[runtime]
+default = "main"
+
+[runtime.orders.main]
+steps = [{ service = "kimi_coding", model = %S%s }]
+|} model effort
+  |> Runtime_toml.parse_string
+  |> Result.map_error (fun errors ->
+    errors |> List.map (fun (error : Runtime_toml.parse_error) ->
+      error.path ^ ": " ^ error.message) |> String.concat "\n")
+  |> expect_ok
 
 let with_catalog f =
   let previous = Provider.Catalog_snapshot.current () in
@@ -37,15 +43,16 @@ let with_catalog f =
     Provider.Catalog_snapshot.publish (Masc_test_deps.admit_catalogs ~models:(Some catalog) ~providers);
     f ())
 
-let provider_config runtime model_id =
-  let binding = List.find (fun (binding : Runtime_schema.binding) ->
-    binding.provider_id = "kimi_coding" && binding.model_id = model_id)
-      runtime.Runtime_schema.bindings in
-  Runtime_adapter.materialize_provider_binding
-    ~construction:(Runtime_adapter.create_construction ()) runtime binding
-  |> Result.map (fun (selected : Runtime_adapter.provider_materialization) ->
-       selected.provider_config)
-  |> expect_ok
+let provider_config ?effort model =
+  let runtime = runtime_config ?effort model in
+  match runtime.Runtime_schema.bindings with
+  | [ binding ] ->
+    Runtime_adapter.materialize_provider_binding
+      ~construction:(Runtime_adapter.create_construction ()) runtime binding
+    |> Result.map (fun (selected : Runtime_adapter.provider_materialization) ->
+         selected.provider_config)
+    |> expect_ok
+  | bindings -> failf "one step made %d bindings" (List.length bindings)
 
 let checkpoint model messages =
   Agent_core.Checkpoint.
@@ -108,9 +115,9 @@ let assistant ~stream (config : Provider.Provider_config.t) ~tool ~reasoning ~co
   |> Result.map_error Provider.Types.show_assistant_message_error
   |> expect_ok
 
-let test_configured_replay model_id ~stream () =
+let test_configured_replay model ~stream () =
   with_catalog (fun () ->
-    let config = provider_config (runtime_config ()) model_id in
+    let config = provider_config model in
     check bool "Coding Plan uses Chat HTTP" true
       (config.kind = Provider.Provider_config.OpenAI_compat);
     check string "Coding provider scope" "kimi_coding" (Option.get config.provider_id);
@@ -175,9 +182,8 @@ let test_configured_replay model_id ~stream () =
       check bool "reasoning uses the declared field" true
         (J.member "reasoning" tool_assistant = `Null)))
 
-let test_configured_effort model_id () =
+let test_configured_effort model () =
   with_catalog (fun () ->
-    let runtime = runtime_config () in
     let request config =
       let serialized = Result.bind (Provider.Complete_common.validate_all config)
           (fun () -> Provider.Complete_common.serialize_http_request ~stream:false ~config
@@ -186,7 +192,7 @@ let test_configured_effort model_id () =
       | Ok artifact -> Yojson.Safe.from_string artifact.body
       | Error (Provider.Http_client.AcceptRejected {reason}) -> fail reason
       | Error _ -> fail "Kimi Coding request serialization failed" in
-    let default = provider_config runtime model_id in
+    let default = provider_config model in
     let check_effort label expected body =
       (match expected with
        | None -> check bool (label ^ " has no effort field") false
@@ -196,17 +202,11 @@ let test_configured_effort model_id () =
         (body |> J.member "reasoning_effort" |> J.to_string_option);
       check string "effort request retains the configured API ID" default.model_id
         (body |> J.member "model" |> J.to_string) in
-    check_effort "shipped default omits effort" None (request default);
+    check_effort "a step without an effort sends none" None (request default);
     check_effort "explicit enable uses the provider default without choosing a depth" None
       (request {default with enable_thinking = Some true});
     List.iter (fun effort ->
-      (* An operator's typed runtime model setting must reach the admitted
-         request, with the shipped provider and binding unchanged. *)
-      let configured = {runtime with models = List.map
-          (fun (model : Runtime_schema.model_spec) ->
-            if model.id = model_id then {model with reasoning_effort = Some effort}
-            else model) runtime.models} in
-      let config = provider_config configured model_id in
+      let config = provider_config ~effort model in
       check bool "runtime adapter carries the explicit effort" true
         (config.reasoning_effort = Some effort);
       check_effort "documented effort reaches the request"
@@ -220,11 +220,11 @@ let test_configured_effort model_id () =
     check_effort "explicit disable without a configured depth" (Some "none")
       (request {default with enable_thinking = Some false}))
 
-(* The Coding Plan model table, checked 2026-11-28T11:38Z
-   (https://www.kimi.com/code/docs/en/kimi-code/models.html): K3.1 Pro answers
-   a thinking-disabled request with HTTP 400, and K2.7 Code Highspeed takes no
-   thinking depth. The catalog ladder refuses both in admission, before the
-   request leaves. *)
+(* The Coding Plan model table, checked 2026-12-22
+   (https://www.kimi.com/code/docs/en/kimi-code/models.html): K3.1 Pro and
+   K3.2 Flash answer a thinking-disabled request with HTTP 400, and K2.7 Code
+   Highspeed takes no thinking depth. The catalog ladder refuses both in
+   admission, before the request leaves. *)
 let admitted_request config =
   Result.bind (Provider.Complete_common.validate_all config)
     (fun () -> Provider.Complete_common.serialize_http_request ~stream:false ~config
@@ -243,20 +243,13 @@ let refused_in_admission label config =
   | Ok _ -> failf "%s was admitted" label
   | Error _ -> failf "%s failed outside admission" label
 
-let with_configured_effort (runtime : Runtime_schema.config) model_id effort =
-  provider_config {runtime with models = List.map
-      (fun (model : Runtime_schema.model_spec) ->
-        if model.id = model_id then {model with reasoning_effort = Some effort}
-        else model) runtime.models} model_id
-
-let test_thinking_only_model_refuses_disable model_id () =
+let test_thinking_only_model_refuses_disable model () =
   with_catalog (fun () ->
-    let runtime = runtime_config () in
-    let default = provider_config runtime model_id in
-    check (option string) "shipped default omits effort" None
-      (request_effort "the shipped default" default);
+    let default = provider_config model in
+    check (option string) "a step without an effort sends none" None
+      (request_effort "a step without an effort" default);
     List.iter (fun effort ->
-      let config = with_configured_effort runtime model_id effort in
+      let config = provider_config ~effort model in
       check (option string) "documented effort reaches the request"
         (Some (Provider.Reasoning_effort.to_string effort))
         (request_effort "a documented effort" {config with enable_thinking = Some true});
@@ -265,17 +258,16 @@ let test_thinking_only_model_refuses_disable model_id () =
       Provider.Reasoning_effort.[Low; High; Max];
     refused_in_admission "an explicit disable" {default with enable_thinking = Some false})
 
-let test_fixed_depth_model_takes_no_effort model_id () =
+let test_fixed_depth_model_takes_no_effort model () =
   with_catalog (fun () ->
-    let runtime = runtime_config () in
-    let default = provider_config runtime model_id in
-    check (option string) "shipped default omits effort" None
-      (request_effort "the shipped default" default);
+    let default = provider_config model in
+    check (option string) "a step without an effort sends none" None
+      (request_effort "a step without an effort" default);
     check (option string) "explicit enable omits effort" None
       (request_effort "an explicit enable" {default with enable_thinking = Some true});
     List.iter (fun effort ->
       refused_in_admission ("effort " ^ Provider.Reasoning_effort.to_string effort)
-        (with_configured_effort runtime model_id effort))
+        (provider_config ~effort model))
       Provider.Reasoning_effort.[Low; High; Max];
     (* The plan serves this with K2.8 Preview without thinking, as on k3. *)
     check (option string) "explicit disable travels as none" (Some "none")
@@ -284,18 +276,18 @@ let test_fixed_depth_model_takes_no_effort model_id () =
 let () =
   Alcotest.run "Kimi Coding replay"
     [ "configured HTTP checkpoint replay",
-      List.concat_map (fun model_id ->
+      List.concat_map (fun model ->
         List.map (fun stream ->
-          test_case (model_id ^ if stream then " stream" else " sync") `Quick
-            (test_configured_replay model_id ~stream)) [false; true])
-        ["kimi-for-coding"; "kimi-k3"; "kimi-k3-256k"]
+          test_case (model ^ if stream then " stream" else " sync") `Quick
+            (test_configured_replay model ~stream)) [false; true])
+        ["kimi-for-coding"; "k3"; "k3-256k"]
     ; "configured HTTP effort contract",
-      List.map (fun model_id -> test_case model_id `Quick (test_configured_effort model_id))
-        ["kimi-for-coding"; "kimi-k3"; "kimi-k3-256k"]
+      List.map (fun model -> test_case model `Quick (test_configured_effort model))
+        ["kimi-for-coding"; "k3"; "k3-256k"]
     ; "thinking-only models refuse a disable",
-      List.map (fun model_id ->
-          test_case model_id `Quick (test_thinking_only_model_refuses_disable model_id))
-        ["kimi-k3-1-pro"; "kimi-k3-1-pro-highspeed"]
+      List.map (fun model ->
+          test_case model `Quick (test_thinking_only_model_refuses_disable model))
+        ["k3.1-pro"; "k3.1-pro-highspeed"; "k3.2-flash"]
     ; "fixed-depth model takes no effort",
       [ test_case "kimi-for-coding-highspeed" `Quick
           (test_fixed_depth_model_takes_no_effort "kimi-for-coding-highspeed") ] ]

@@ -42,6 +42,19 @@ test('Studio rejects invalid edits and blank forks before publishing', async t =
   assert.equal(Object.hasOwn(request(root, { op: 'open', id: 'bad' }), 'save_disposition'), false)
 })
 
+test('a new song that cannot be named is refused, and one that may be there already is not', async t => {
+  const root = await workspace(t)
+  assert.equal(request(root, { op: 'new', title: ' ' }).save_disposition, 'rejected')
+  const response = request(root, { op: 'new', title: 'Published' }, `
+    const rename = fs.rename;
+    fs.rename = async (src, dst) => {
+      await rename(src, dst);
+      throw Object.assign(new Error('Simulated failure'), {code:'EIO'});
+    };`)
+  assert.equal(response.save_disposition, 'unconfirmed')
+  assert.deepEqual((await studioCommand(root, { op: 'list' })).projects.map(({ title }) => title), ['Published'])
+})
+
 test('the successor remains published after the fast-path rename fails', async t => {
   const root = await workspace(t)
   const song = await studioCommand(root, { op: 'new', title: 'Published' })

@@ -47,6 +47,35 @@ manifest_path=%S
 sources=[]
 value=%S
 |} id manifest_path value
+(* A declaration only [keeper] may read: its webhook carries that Keeper's
+   identity. It is off, so it needs no signing key and runs no worker. What
+   reads its output is private to the same Keeper. *)
+let private_declaration ~root ~id keeper =
+  write (Filename.concat root ".masc/inbox.toml")
+    (manifest ^ "[world.outputs.received]\nall_lanes=true\n");
+  Printf.sprintf {|id=%S
+enabled=false
+run_id="editor-world"
+manifest_path="../../inbox.toml"
+[binding]
+sources=[]
+secret_token="keeper-secret"
+[[webhooks]]
+id="receive"
+direction="inbound"
+protocol="masc_v1"
+identity={kind="keeper",keeper=%S}
+output_id="received"
+secret_name="signing"
+|} id keeper
+(* A declaration that reads what these installations output. *)
+let reading ~id upstreams = Printf.sprintf {|id=%S
+run_id="editor-world"
+manifest_path="../../package.toml"
+[binding]
+sources=[%s]
+|} id (String.concat "," (List.map (fun upstream -> Printf.sprintf
+    {|{kind="lane_output",source_id=%S,installation_id=%S,selection="latest_completed"}|} upstream upstream) upstreams))
 let request ?revision ~mode ~file_name source_text =
   `Assoc (["mode",`String mode;"file_name",`String file_name;"source_text",`String source_text]
     @ Option.fold ~none:[] ~some:(fun value -> ["expected_source_revision",`String value]) revision)
@@ -202,37 +231,6 @@ let test_keeper_create_operator_read_and_edit () = with_fixture (fun clock confi
   await clock (fun () -> List.length !started=2);
   check bool "reconcile owns actual replacement" true (original_id <> (one_live config |> text "instance_id")))
 
-let test_keeper_declaration_cannot_capture_another_fusion_owner () =
-  with_fixture (fun _clock config directory _root started ->
-    let run_id = "editor-fusion-ownership" in
-    Fusion_run_registry.register_running (Fusion_run_registry.global ()) ~run_id
-      ~keeper:"another-keeper" ~preset:"default" ~roster:Fusion_types.preset_roster
-      ~topology:Fusion_types.Simple ~started_at:1.;
-    let source id = Printf.sprintf {|id=%S
-run_id="editor-world"
-manifest_path="../../package.toml"
-[binding]
-sources=[{kind="fusion_run", source_id="fusion", run_id=%S}]
-|} id run_id in
-    let bytes = source "foreign-fusion" in
-    let result = keeper_call config "masc_lane_declaration_save"
-      (request ~mode:"create" ~file_name:"foreign.toml" bytes) in
-    check bool "Keeper save rejects foreign Fusion capture" false (Tool_result.is_success result);
-    check bool "rejected configuration cannot be reconciled as operator-owned" false
-      (Sys.file_exists (Filename.concat directory "foreign.toml"));
-    check int "rejection starts no worker" 0 (List.length !started);
-    Fusion_run_registry.register_running (Fusion_run_registry.global ()) ~run_id
-      ~keeper:"editor-keeper" ~preset:"default" ~roster:Fusion_types.preset_roster
-      ~topology:Fusion_types.Simple ~started_at:1.;
-    let own = keeper_call config "masc_lane_declaration_save"
-      (request ~mode:"create" ~file_name:"own.toml" bytes) in
-    check bool "Keeper can save its own source without granting shared read authority" true
-      (Tool_result.is_success own);
-    match Runtime.save_declaration ~access:Lane_addon_sources.Operator_configuration ~config
-      (request ~mode:"create" ~file_name:"operator.toml" (source "operator-fusion")) with
-    | Ok _ -> ()
-    | Error error -> failf "operator declaration writer remains available: %s" error.Editor.message)
-
 let test_only_the_operator_saves_record_grants () =
   with_fixture (fun _clock config directory _root _started ->
     let with_records id = declaration ~id () ^ {|[[binding.records]]
@@ -261,79 +259,7 @@ visibilities = ["public"]
     check string "the operator's declaration is unchanged" operator_bytes
       (text "source_text" (read config directory "operator.toml")))
 
-let test_operator_reassignment_revokes_old_document_owner () =
-  with_fixture (fun _clock config directory _root _started ->
-    let registry = Fusion_run_registry.global () in
-    List.iter (fun (run_id, keeper) ->
-      Fusion_run_registry.register_running registry ~run_id ~keeper ~preset:"default"
-        ~roster:Fusion_types.preset_roster ~topology:Fusion_types.Simple ~started_at:1.)
-      ["editor-owner-a", "editor-keeper"; "editor-owner-b", "next-keeper"];
-    let bytes ?(manifest_path="../../package.toml") run_id = Printf.sprintf {|id="private-transfer"
-run_id="editor-world"
-manifest_path=%S
-[binding]
-sources=[{kind="fusion_run",source_id="fusion",run_id=%S}]
-|} manifest_path run_id in
-    ignore (unwrap (Runtime.save_declaration ~caller:"editor-keeper" ~config
-      (request ~mode:"create" ~file_name:"transfer.toml" (bytes "editor-owner-a"))));
-    ignore (reconcile config directory);
-    let path = Filename.concat directory "transfer.toml" in
-    let read_as caller = Runtime.read_declaration ~caller ~config
-      (`Assoc ["source_path", `String path]) in
-    let declaration_denial name = match Runtime.read_declaration ~caller:"foreign-keeper" ~config
-        (`Assoc ["source_path", `String (Filename.concat directory name)]) with
-      | Error error -> error.Editor.code, error.message, error.current
-      | Ok _ -> fail "foreign declaration read unexpectedly succeeded" in
-    check bool "private and absent declarations expose the same complete error" true
-      (declaration_denial "transfer.toml" = declaration_denial "absent.toml");
-    write path (bytes "editor-owner-b");
-    check bool "old owner cannot read reassigned bytes before reconciliation" true
-      (Result.is_error (read_as "editor-keeper"));
-    write path ((bytes "editor-owner-b") ^ "\n[unrelated]\nvalue = [");
-    check bool "malformed replacement cannot reuse stale owner authority" true
-      (Result.is_error (read_as "editor-keeper"));
-    write path (bytes ~manifest_path:"../../missing-package.toml" "editor-owner-b");
-    check bool "private replacement with missing package cannot disclose its source" true
-      (Result.is_error (read_as "editor-keeper"));
-    write path (bytes "editor-owner-b");
-    ignore (reconcile config directory);
-    check bool "old owner remains denied after journal reassignment" true
-      (Result.is_error (read_as "editor-keeper"));
-    check bool "new verified owner can read the reassigned document" true
-      (Result.is_ok (read_as "next-keeper"));
-    let current = read config directory "transfer.toml" in
-    ignore (save config (request ~revision:(text "source_revision" current) ~mode:"save"
-      ~file_name:"transfer.toml" ("enabled = false\n" ^ bytes "editor-owner-b")));
-    ignore (reconcile config directory);
-    await _clock (fun () -> live config = []);
-    ignore (reconcile config directory);
-    check bool "disabled preserved document remains readable to its Keeper" true
-      (Result.is_ok (read_as "next-keeper"));
-    check bool "disabled document remains private after worker cleanup" true
-      (Result.is_error (read_as "editor-keeper"));
-    let upstream_denial installation_id = Runtime.dispatch ~caller:"foreign-keeper" ~config
-        ~operation:Runtime.Attach (`Assoc [
-          "manifest_path", `String (Filename.concat _root ".masc/package.toml");
-          "run_id", `String "editor-world";
-          "binding", `Assoc ["sources", `List [`Assoc [
-            "source_id", `String "upstream"; "kind", `String "lane_output";
-            "installation_id", `String installation_id;
-            "selection", `String "latest_completed"]]]]) in
-    let private_denial = upstream_denial "private-transfer" in
-    check (result string string) "private upstream reaches the ownership denial"
-      (Error "upstream installation is unavailable to this caller")
-      (Result.map Yojson.Safe.to_string private_denial);
-    check bool "private and absent upstreams expose one denial" true
-      (private_denial = upstream_denial "absent-installation");
-    write path (declaration ~id:"private-transfer" ());
-    ignore (reconcile config directory);
-    check bool "private-to-shared reconciliation revokes exclusive Keeper authority" true
-      (runtime_result (Lane_addon_document_owner.read
-        ~root:(Filename.concat (Workspace.masc_dir config) "lane-addons") ~source_path:path) = None);
-    check bool "shared declaration remains readable by other Keepers" true
-      (Result.is_ok (read_as "another-keeper")))
-
-let test_revoke_and_complete_without_owner_do_not_create_empty_ledger () =
+let test_document_owner_ledger_starts_with_an_owner () =
   with_fixture (fun _clock config directory _root _started ->
     let store_root = Filename.concat (Workspace.masc_dir config) "lane-addons" in
     let owners_dir = Filename.concat store_root Lane_addon_document_owner.dirname in
@@ -352,16 +278,18 @@ let test_revoke_and_complete_without_owner_do_not_create_empty_ledger () =
       (Sys.file_exists owners_dir);
     check bool "revoking creates no empty ledger file" false
       (Sys.file_exists (ledger path_a));
-    check bool "completing without pending admission fails" true
-      (Result.is_error
-         (Lane_addon_document_owner.complete ~root:store_root ~source_path:path_a
-            ~keeper:"editor-keeper" ~source_revision:rev));
-    check bool "failed complete creates no directory" false
-      (Sys.file_exists owners_dir);
-    runtime_result
-      (Lane_addon_document_owner.prepare ~root:store_root ~source_path:path_c
-         ~keeper:"editor-keeper" ~prior_revision:None ~proposed_revision:rev);
-    check bool "prepare creates the owner ledger" true (Sys.file_exists (ledger path_c));
+    let assign keeper = runtime_result (Lane_addon_document_owner.assign ~root:store_root
+      ~source_path:path_c ~keeper ~source_revision:rev) in
+    let permitted keeper = match runtime_result
+        (Lane_addon_document_owner.read ~root:store_root ~source_path:path_c) with
+      | Some owner -> Lane_addon_document_owner.permits owner ~keeper ~source_revision:rev
+      | None -> false in
+    assign "editor-keeper";
+    check bool "assigning creates the owner ledger" true (Sys.file_exists (ledger path_c));
+    check bool "the assigned Keeper is the owner" true (permitted "editor-keeper");
+    assign "next-keeper";
+    check bool "a later assignment names its Keeper alone" true
+      (permitted "next-keeper" && not (permitted "editor-keeper"));
     runtime_result (Lane_addon_document_owner.revoke ~root:store_root ~source_path:path_b);
     check bool "revoking unowned path when owners dir exists creates no ledger" false
       (Sys.file_exists (ledger path_b));
@@ -393,19 +321,13 @@ let test_shared_saves_do_not_claim_keeper_ownership () =
 
 let test_unconfirmed_shared_save_withdraws_private_owner () =
   with_fixture (fun _clock config directory _root _started ->
-    let run_id = "unconfirmed-private-source" in
-    Fusion_run_registry.register_running (Fusion_run_registry.global ()) ~run_id
-      ~keeper:"editor-keeper" ~preset:"default" ~roster:Fusion_types.preset_roster
-      ~topology:Fusion_types.Simple ~started_at:1.;
-    let private_bytes = Printf.sprintf {|id="private-save"
-run_id="editor-world"
-manifest_path="../../package.toml"
-[binding]
-sources=[{kind="fusion_run",source_id="fusion",run_id=%S}]
-|} run_id in
-    let receipt = unwrap (Runtime.save_declaration ~caller:"editor-keeper" ~config
-      (request ~mode:"create" ~file_name:"private.toml" private_bytes)) in
-    let revision = text "source_revision" (member "document" receipt) in
+    let path = Filename.concat directory "private.toml" in
+    let owned_bytes = declaration ~id:"private-save" ~value:"owned" () in
+    let revision = Lane_addon_store.digest owned_bytes in
+    write path owned_bytes;
+    runtime_result (Lane_addon_document_owner.assign
+      ~root:(Filename.concat (Workspace.masc_dir config) "lane-addons") ~source_path:path
+      ~keeper:"editor-keeper" ~source_revision:revision);
     let shared = declaration ~id:"private-save" () in
     let replace_file path source = Fs_compat.Atomic_replace_for_testing.save_file_atomic_strict_staged
       ~sync_parent:(fun _ -> raise (Unix.Unix_error (Unix.EIO,"fsync",directory))) path source in
@@ -415,7 +337,6 @@ sources=[{kind="fusion_run",source_id="fusion",run_id=%S}]
         (request ~revision ~mode:"save" ~file_name:"private.toml" shared)) |> unwrap in
     check string "visible shared save returns its durability receipt" "unconfirmed"
       (member "write" saved |> text "durability");
-    let path = Filename.concat directory "private.toml" in
     let observed = Runtime.read_declaration ~caller:"another-keeper" ~config
       (`Assoc ["source_path",`String path]) |> unwrap in
     check string "shared bytes remain readable after private ownership withdrawal" shared
@@ -890,21 +811,13 @@ let test_only_the_operator_saves_operator_authority () =
       (text "source_text" (read config directory "operator.toml")))
 
 let test_unmarked_operator_only_binding_is_refused () =
-  with_fixture (fun _clock config directory _root started ->
-    let registry = Fusion_run_registry.global () in
-    List.iter (fun (run_id, keeper) ->
-      Fusion_run_registry.register_running registry ~run_id ~keeper ~preset:"default"
-        ~roster:Fusion_types.preset_roster ~topology:Fusion_types.Simple ~started_at:1.)
-      ["authority-run-a", "keeper-a"; "authority-run-b", "keeper-b"];
-    let bytes = {|id="two-owners"
-run_id="editor-world"
-manifest_path="../../package.toml"
-[binding]
-sources=[{kind="fusion_run",source_id="a",run_id="authority-run-a"},{kind="fusion_run",source_id="b",run_id="authority-run-b"}]
-|} in
+  with_fixture (fun _clock config directory root started ->
+    List.iter (fun keeper -> write (Filename.concat directory (keeper ^ ".toml"))
+      (private_declaration ~root ~id:keeper keeper)) ["keeper-a"; "keeper-b"];
+    let bytes = reading ~id:"two-owners" ["keeper-a"; "keeper-b"] in
     let path = Filename.concat directory "two-owners.toml" in
     write path bytes;
-    check bool "an unmarked binding of two Keepers' runs is refused" true
+    check bool "an unmarked binding of two Keepers' outputs is refused" true
       (List.mem "a binding that reads an operator-only source requires operator_authority = true"
         (issue_for (reconcile config directory) path));
     check int "nothing started" 0 (List.length !started);
@@ -913,45 +826,28 @@ sources=[{kind="fusion_run",source_id="a",run_id="authority-run-a"},{kind="fusio
     check string "the marked binding reads as the operator" "operator_configuration" (reads_as config))
 
 let test_inherited_visibility_does_not_grant_keeper_authority () =
-  with_fixture (fun _clock config directory _root _started ->
-    Fusion_run_registry.register_running (Fusion_run_registry.global ())
-      ~run_id:"direct-authority-run" ~keeper:"keeper-a" ~preset:"default"
-      ~roster:Fusion_types.preset_roster ~topology:Fusion_types.Simple ~started_at:1.;
-    write (Filename.concat directory "a-direct.toml") {|id="a-direct"
-run_id="editor-world"
-manifest_path="../../package.toml"
-[binding]
-sources=[{kind="fusion_run",source_id="a",run_id="direct-authority-run"}]
-|};
+  with_fixture (fun _clock config directory root started ->
+    write (Filename.concat directory "a-private.toml") (private_declaration ~root ~id:"a-private" "keeper-a");
     let inherited = Filename.concat directory "b-inherited.toml" in
-    write inherited {|id="b-inherited"
-run_id="editor-world"
-manifest_path="../../package.toml"
-[binding]
-sources=[{kind="lane_output",source_id="upstream",installation_id="a-direct",selection="latest_completed"}]
-|};
-    let result = reconcile config directory in
+    let bytes = reading ~id:"b-inherited" ["a-private"] in
+    write inherited bytes;
+    let needs_marker = "a declaration only one Keeper may read requires operator_authority = true" in
     check bool "inheritance does not supply Keeper authority" true
-      (List.mem "a binding that only inherits Keeper visibility requires operator_authority = true"
-        (issue_for result inherited));
-    check bool "the direct Fusion source still reads as its owner" true
-      (member "source_access" (one_live config) =
-       Lane_addon_sources.access_to_json (Lane_addon_sources.Keeper "keeper-a"));
+      (List.mem needs_marker (issue_for (reconcile config directory) inherited));
+    check int "nothing started" 0 (List.length !started);
     (* The save path refuses what reconcile would refuse, before writing. *)
-    let keeper_inherited = {|id="c-inherited"
-run_id="editor-world"
-manifest_path="../../package.toml"
-[binding]
-sources=[{kind="lane_output",source_id="upstream",installation_id="a-direct",selection="latest_completed"}]
-|} in
     (match Runtime.save_declaration ~caller:"keeper-a" ~config
-        (request ~mode:"create" ~file_name:"c-inherited.toml" keeper_inherited) with
+        (request ~mode:"create" ~file_name:"c-inherited.toml" (reading ~id:"c-inherited" ["a-private"])) with
      | Error {Editor.code = Editor.Invalid_request; message; _} ->
-         check string "the upstream's Keeper cannot save an inherited-only binding"
-           "a binding that only inherits Keeper visibility requires operator_authority = true" message
-     | Ok _ | Error _ -> fail "an inherited-only Keeper binding was saved");
+         check string "the upstream's Keeper cannot save an inherited binding" needs_marker message
+     | Ok _ | Error _ -> fail "an inherited Keeper binding was saved");
     check bool "the refused binding is not written" false
-      (Sys.file_exists (Filename.concat directory "c-inherited.toml")))
+      (Sys.file_exists (Filename.concat directory "c-inherited.toml"));
+    write inherited ("operator_authority = true\n" ^ bytes);
+    ignore (reconcile config directory);
+    check bool "the marked binding reads as that Keeper" true
+      (member "source_access" (one_live config) =
+       Lane_addon_sources.access_to_json (Lane_addon_sources.Keeper "keeper-a")))
 
 (* RFC lane-declaration-operator-authority 3.3: the line is outside the
    revision, so a pass that cannot apply the declaration still stops what
@@ -988,10 +884,8 @@ let test_removed_line_stops_a_host_process_the_pass_cannot_apply () =
    Keeper_only file still reads as its Keeper, so its record grant stays
    refused. *)
 let test_operator_line_is_named_only_where_it_lifts_the_refusal () =
-  with_fixture (fun _clock config directory _root started ->
-    Fusion_run_registry.register_running (Fusion_run_registry.global ())
-      ~run_id:"hint-run" ~keeper:"keeper-a" ~preset:"default"
-      ~roster:Fusion_types.preset_roster ~topology:Fusion_types.Simple ~started_at:1.;
+  with_fixture (fun _clock config directory root started ->
+    write (Filename.concat directory "inbox.toml") (private_declaration ~root ~id:"inbox" "keeper-a");
     let records = {|[[binding.records]]
 source_id = "notes"
 kind = "board"
@@ -1000,12 +894,7 @@ visibilities = ["public"]
     let shared = Filename.concat directory "shared-records.toml" in
     write shared (declaration ~id:"shared-records" () ^ records);
     let private_ = Filename.concat directory "private-records.toml" in
-    write private_ ({|id="private-records"
-run_id="editor-world"
-manifest_path="../../package.toml"
-[binding]
-sources=[{kind="fusion_run",source_id="a",run_id="hint-run"}]
-|} ^ records);
+    write private_ ("operator_authority = true\n" ^ reading ~id:"private-records" ["inbox"] ^ records);
     let result = reconcile config directory in
     let refused = "only an operator-owned declaration may hold record grants" in
     check (Alcotest.list Alcotest.string) "a Shared grant names the line that lifts it"
@@ -1055,12 +944,6 @@ let test_unmarked_manifest_outside_the_workspace_is_not_opened () =
 
 let test_declaration_list_wiring_and_read_scope () =
   with_fixture (fun _clock config directory root started ->
-    let register run_id keeper =
-      Fusion_run_registry.register_running (Fusion_run_registry.global ()) ~run_id
-        ~keeper ~preset:"default" ~roster:Fusion_types.preset_roster
-        ~topology:Fusion_types.Simple ~started_at:1. in
-    register "scope-run-a" "keeper-a";
-    register "scope-run-b" "keeper-b";
     let secret_snap = Filename.concat root "secret-snap.json" in
     let producer_toml = {|id = "producer"
 enabled = false
@@ -1135,39 +1018,16 @@ kind = "lane_output"
 installation_id = "ghost-producer"
 selection = "latest_completed"
 |} in
-    let keeper_a_toml = {|id = "keeper-a-only"
-enabled = false
-run_id = "editor-world"
-manifest_path = "../../package.toml"
-[binding]
-secret_token = "ka-secret"
-[[binding.sources]]
-source_id = "fusion"
-kind = "fusion_run"
-run_id = "scope-run-a"
-|} in
-    let operator_only_toml = {|id = "operator-only"
-enabled = false
-operator_authority = true
-run_id = "editor-world"
-manifest_path = "../../package.toml"
-[binding]
-secret_token = "both-secret"
-[[binding.sources]]
-source_id = "fa"
-kind = "fusion_run"
-run_id = "scope-run-a"
-[[binding.sources]]
-source_id = "fb"
-kind = "fusion_run"
-run_id = "scope-run-b"
-|} in
+    let keeper_only keeper = private_declaration ~root ~id:(keeper ^ "-only") keeper in
+    let operator_only_toml = "enabled = false\noperator_authority = true\n"
+      ^ reading ~id:"operator-only" ["keeper-a-only"; "keeper-b-only"] in
     List.iter (fun (name, bytes) ->
       ignore (save config (request ~mode:"create" ~file_name:name bytes)))
       [ "producer.toml", producer_toml
       ; "shared.toml", shared_toml
       ; "missing.toml", missing_upstream_toml
-      ; "keeper-a.toml", keeper_a_toml
+      ; "keeper-a.toml", keeper_only "keeper-a"
+      ; "keeper-b.toml", keeper_only "keeper-b"
       ; "operator.toml", operator_only_toml ];
     ignore (reconcile config directory);
     check int "disabled declarations start no workers" 0 (List.length !started);
@@ -1184,8 +1044,8 @@ run_id = "scope-run-b"
     (* Operator receives all declarations, including full unprojected binding
        and visibility = null when an upstream lane_output producer is absent. *)
     let op_decls = declarations_for ~access:Lane_addon_sources.Operator_configuration () in
-    check (Alcotest.list string) "operator sees all 5 disabled declarations"
-      [ "keeper-a-only"; "missing-upstream"; "operator-only"; "producer"; "shared-decl" ]
+    check (Alcotest.list string) "operator sees all 6 disabled declarations"
+      [ "keeper-a-only"; "keeper-b-only"; "missing-upstream"; "operator-only"; "producer"; "shared-decl" ]
       (decl_ids op_decls);
     let op_shared = find_decl "shared-decl" op_decls in
     check string "operator title" "Editor fixture" (text "title" op_shared);
@@ -1237,13 +1097,13 @@ run_id = "scope-run-b"
       [ "producer"; "shared-decl" ] (decl_ids anon_decls);
     assert_shared_projected "unauthenticated" anon_decls;
     (* Foreign keeper sees only shared declarations. *)
-    let kb_decls = declarations_for ~caller:"keeper-b" ~access:(Lane_addon_sources.Keeper "keeper-b") () in
-    check (Alcotest.list string) "keeper-b excludes keeper-a, operator-only, and missing-upstream"
-      [ "producer"; "shared-decl" ] (decl_ids kb_decls);
-    assert_shared_projected "keeper-b" kb_decls;
+    let kc_decls = declarations_for ~caller:"keeper-c" ~access:(Lane_addon_sources.Keeper "keeper-c") () in
+    check (Alcotest.list string) "keeper-c sees neither private, operator-only nor missing-upstream declarations"
+      [ "producer"; "shared-decl" ] (decl_ids kc_decls);
+    assert_shared_projected "keeper-c" kc_decls;
     (* Owning keeper sees shared + own Keeper_only declaration, both with
        declaration.binding projected to minimal rack-wiring fields
-       (fusion_run.run_id and package-specific binding keys omitted). *)
+       (package-specific binding keys omitted). *)
     let ka_decls = declarations_for ~caller:"keeper-a" ~access:(Lane_addon_sources.Keeper "keeper-a") () in
     check (Alcotest.list string) "keeper-a sees shared and own keeper-only declarations"
       [ "keeper-a-only"; "producer"; "shared-decl" ] (decl_ids ka_decls);
@@ -1251,9 +1111,8 @@ run_id = "scope-run-b"
     let ka_own = find_decl "keeper-a-only" ka_decls in
     check_json "keeper-a visibility"
       (`Assoc ["kind", `String "keeper"; "keeper", `String "keeper-a"]) (member "visibility" ka_own);
-    check_json "keeper-a omits fusion_run.run_id and custom binding keys"
-      (`Assoc ["sources", `List [`Assoc ["source_id", `String "fusion"; "kind", `String "fusion_run"]]])
-      (member "binding" ka_own))
+    check_json "keeper-a omits custom binding keys"
+      (`Assoc ["sources", `List []]) (member "binding" ka_own))
 
 let test_webhook_editor_ports () =
   let workspace = Filename.temp_dir "declaration-ports-" "" |> Unix.realpath in
@@ -1352,15 +1211,11 @@ let () = run "Lane declaration editing" ["webhook ingress",[
       test_keeper_manifest_outside_workspace_is_refused_unopened;
   test_case "invalid Ego Space never publishes or attaches" `Quick test_invalid_ego_space_never_publishes_or_attaches;
   test_case "shared and local saves do not claim private ownership" `Quick test_shared_saves_do_not_claim_keeper_ownership;
-  test_case "revoke and complete without an owner ledger create no empty files" `Quick
-      test_revoke_and_complete_without_owner_do_not_create_empty_ledger;
-  test_case "Keeper cannot save another owner's Fusion capture" `Quick
-      test_keeper_declaration_cannot_capture_another_fusion_owner;
+  test_case "a document owner ledger starts with an owner" `Quick
+      test_document_owner_ledger_starts_with_an_owner;
   test_case "only the operator saves record grants" `Quick test_only_the_operator_saves_record_grants;
   test_case "unconfirmed shared save withdraws private ownership" `Quick
       test_unconfirmed_shared_save_withdraws_private_owner;
-  test_case "operator reassignment replaces private document authority" `Quick
-      test_operator_reassignment_revokes_old_document_owner;
     test_case "Keeper creates and operator edits the same TOML" `Quick test_keeper_create_operator_read_and_edit;
   test_case "conflict and invalid candidate preserve active installation" `Quick test_conflicts_and_invalid_candidates_preserve_active;
   test_case "a changed declaration announces the patchbay" `Quick test_a_changed_declaration_announces_the_patchbay;

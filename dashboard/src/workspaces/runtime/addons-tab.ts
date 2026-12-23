@@ -8,9 +8,10 @@
  *           plus the rack's open asks, package catalog, preview and attach form.
  */
 
-import { html } from '../../lib/html'
+import { html, lazy } from '../../lib/html'
 import { isEditableTarget, isImeComposing } from '../../lib/keyboard'
 import {
+  Suspense,
   useEffect,
   useEffectEvent,
   useLayoutEffect,
@@ -110,9 +111,10 @@ import {
   type LaneSubscription,
   type SubscriptionConfig,
 } from './addon-subscriptions'
-import { actionSchemaOf, actionVariants, LaneAddonActionForm, LaneAddonReadings } from './addon-instance-detail'
-import { actionGuide } from './addon-action-guide'
+import { actionSchemaOf, actionTitle, actionVariants, LaneAddonActionForm, LaneAddonReadings } from './addon-instance-detail'
+import { AddonRowActions } from './addon-row-actions'
 import { AddonWorkshop } from './addon-workshop'
+import { AddonHostStatus } from './addon-host-status'
 import { AddonOverview, AddonSection, purposeOf } from './addon-overview'
 import { AddonSetup } from './addon-setup'
 import { canWriteWorkspaceContent } from '../../core/auth'
@@ -134,6 +136,8 @@ import { isServingWorker, KEEPER_ADDON_SUBSCRIPTIONS_KEY, LANE_ADDONS_CACHE_KEY,
 import { EMPTY_ASK_DRAFT, withAnswer, type AskAnswerDraft, type AskAnswers, type AskDraft } from '../work/ask-question-editor'
 import { installationAddressOf, readLaneAddons } from './addon-address'
 import { ADDON_SETTINGS_VIEW, addonSettingsPath, entityPath, musicStudioPath, ROUTE } from '../../routes/paths'
+
+const AddonRolePatch = lazy(async () => ({ default: (await import('./addon-role-panel')).AddonRolePatch }))
 
 function decodePackageCatalogPayload(raw: unknown): PackageCatalogPayload {
   const ctx = 'GET /api/v1/lane-addons/package-catalog'
@@ -250,6 +254,13 @@ function filterRack(rack: Rack, query: string): Rack {
   const cables = rack.cables.filter((cable) => visibleIds.has(cable.toModuleId))
   return { shared, solo, unplaced, refusedFiles, cables }
 }
+
+type ActionResult =
+  | { readonly kind: 'accepted'; readonly requestId: string; readonly receipt: unknown }
+  | { readonly kind: 'refused'; readonly reason: string }
+  | { readonly kind: 'unconfirmed'; readonly requestId: string }
+  /** The operator declined, or the screen moved to another session before the answer. */
+  | { readonly kind: 'dropped' }
 
 export function AddonsTab(props: WorkspaceViewProps) {
   const musicCap = musicCapability()
@@ -970,21 +981,22 @@ export function AddonsTab(props: WorkspaceViewProps) {
     void loadAddons('manual')
   }
 
-  const handleInvokeAction = async (inst: LaneAddonInstanceRow, action: Record<string, unknown>) => {
-    if (commandUnavailable || !canWriteWorkspaceContent(authSession.peek()) || !currentWorker(inst.instance_id)) return
+  const sendAction = async (inst: LaneAddonInstanceRow, action: Record<string, unknown>): Promise<ActionResult> => {
+    if (commandUnavailable) return { kind: 'refused', reason: commandUnavailable }
+    if (!canWriteWorkspaceContent(authSession.peek()) || !currentWorker(inst.instance_id)) {
+      return { kind: 'refused', reason: '실행할 플러그인이 바뀌었습니다. 목록에서 대상을 다시 확인하세요.' }
+    }
     if (unsupportedConsent || isReviewScope(action.confirm)) {
-      setBanner({ kind: 'err', text: '외부 검토와 제출은 질문 작업실에서 범위를 확인한 뒤 의뢰하세요.' })
-      return
+      return { kind: 'refused', reason: '외부 검토와 제출은 질문 작업실에서 범위를 확인한 뒤 의뢰하세요.' }
     }
     const scope = workshopOffer(actionSchemaOf(inst.action_schema))?.scope
     if (scope && action.kind === 'abandon'
-      && !window.confirm(`${inst.title} · ${String(action.run ?? '')} 작업을 중단하고 실패로 기록할까요?`)) return
+      && !window.confirm(`${inst.title} · ${String(action.run ?? '')} 작업을 중단하고 실패로 기록할까요?`)) return { kind: 'dropped' }
     if (scope && (action.kind === 'ask' || action.kind === 'open')) {
       if (action.kind === 'ask' || workshopUnavailable || !isEpochCurrent(epoch)) {
-        setBanner({ kind: 'err', text: '현재 플러그인의 질문 작업실에서 의뢰 범위를 확인해 주세요.' })
-        return
+        return { kind: 'refused', reason: '현재 플러그인의 질문 작업실에서 의뢰 범위를 확인해 주세요.' }
       }
-      if (!window.confirm(`${inst.title} · 새 작업을 열까요?\n${String(action.topic ?? '')}\n\n${costNote}\n${submissionNote(scope)}`)) return
+      if (!window.confirm(`${inst.title} · 새 작업을 열까요?\n${String(action.topic ?? '')}\n\n${costNote}\n${submissionNote(scope)}`)) return { kind: 'dropped' }
     }
     const startEpoch = currentSessionEpoch()
     const requestId = `req-${Date.now()}`
@@ -994,26 +1006,39 @@ export function AddonsTab(props: WorkspaceViewProps) {
       request_id: requestId,
       action,
     })
-    if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
+    if (!mountedRef.current || !isEpochCurrent(startEpoch)) return { kind: 'dropped' }
     if (!res.ok) {
-      setBanner({ kind: 'err', text: `요청을 보내지 못했습니다. ${res.error.message}` })
-      return
+      if (['unauthorized', 'forbidden', 'csrf_rejected', 'validation', 'not_found', 'conflict_cas'].includes(res.error.kind)) {
+        return { kind: 'refused', reason: `요청이 거절됐습니다. ${res.error.message}` }
+      }
+      setBanner({ kind: 'err', text: `요청 접수 여부를 확인하지 못했습니다. 요청 ID ${requestId}. 다시 제출하기 전에 플러그인 목록을 새로 읽어 작업 상태를 확인하세요.` })
+      return { kind: 'unconfirmed', requestId }
     }
     setBanner(null)
     pushShellToast(`${inst.title}에서 요청을 접수했습니다.`, 'success')
+    return { kind: 'accepted', requestId, receipt: res.value }
+  }
+  const handleInvokeAction = async (inst: LaneAddonInstanceRow, action: Record<string, unknown>) => {
+    const result = await sendAction(inst, action)
+    if (result.kind === 'refused') setBanner({ kind: 'err', text: result.reason })
+    if (result.kind !== 'accepted') return
     props.onInspect({
       title: `실행 내역 · ${inst.title}`,
-      subtitle: requestId,
+      subtitle: result.requestId,
       kind: 'addon_action_receipt',
-      data: res.value,
+      data: result.receipt,
       render: () => html`
         <${StructuredPayloadView}
-          value=${res.value}
+          value=${result.receipt}
           defaultCollapsed=${false}
           testId="addon-action-receipt-payload"
         />
       `,
     })
+  }
+  const handleRowAction = async (inst: LaneAddonInstanceRow, action: Record<string, unknown>) => {
+    const result = await sendAction(inst, action)
+    return result.kind === 'refused' ? result.reason : null
   }
 
   // The server reads the body with `decode_ask_answer` (server_routes_http_routes_lane_addons.ml) and requires CanAdmin.
@@ -1538,14 +1563,13 @@ export function AddonsTab(props: WorkspaceViewProps) {
     panel.scrollIntoView?.({ block: 'nearest' })
   }
   const examples = advancedSchema && selectedInstance && actionVariants(advancedSchema)
-    ?.map((item, i) => actionGuide(selectedInstance.addon_id, item, i, !!offer))
-    .filter(item => item.translated).slice(0, 3).map(item => item.title)
+    ?.map(actionTitle).filter(title => title !== null).slice(0, 3)
   const commands = !rackError && workshopTarget && selectedInstance && advancedSchema && html`
     <${AddonSection} key=${`commands:${selectedInstance.instance_id}`} title=${offer ? '제작 관리 명령' : '작업 실행'}
       hint=${offer ? '기존 작업의 배정과 검수를 관리하거나 세부 조건으로 의뢰합니다.'
         : examples?.length ? examples.join(' · ') : '플러그인에 보낼 요청을 작성합니다.'}>
       <${LaneAddonActionForm} key=${JSON.stringify([epoch, selectedInstance.instance_id, selectedInstance.incarnation])}
-        schema=${advancedSchema} addon=${selectedInstance.addon_id} workshop=${!!offer} unavailable=${commandUnavailable}
+        schema=${advancedSchema} unavailable=${commandUnavailable}
         onSubmit=${(action: Record<string, unknown>) => handleInvokeAction(selectedInstance, action)}
         onInvalid=${(message: string) => setBanner({ kind: 'err', text: `입력값을 확인하세요. ${message}` })} />
     <//>
@@ -1957,18 +1981,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
               ${musicDiagnostic}
             </p>
           `}
-          ${(selectedInstance.host_requests?.waiting?.length ?? 0) > 0 && html`
-            <div style=${{ borderTop: '1px solid var(--line-1)', paddingTop: 'var(--sp-2)' }}>
-              <div style=${{ fontSize: 'var(--fs-12)', fontWeight: 600, color: 'var(--warn-fg)', marginBottom: 'var(--sp-1)' }}>
-                대기 중인 호스트 요청 (${selectedInstance.host_requests!.waiting!.length})
-              </div>
-              ${selectedInstance.host_requests!.waiting!.map((w) => html`
-                <div key=${w.request_id} className="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-2)' }}>
-                  ${w.request_id} · ${String(w.reason?.reason ?? 'waiting')}
-                </div>
-              `)}
-            </div>
-          `}
+          <${AddonHostStatus} instance=${selectedInstance} refresh=${() => void loadAddons('manual')} />
       `}
       ${selectionMatches && asksObs.kind === 'value' && scopedAsks.visible.length > 0 && html`
         <div className="wka-card" data-testid="lane-addon-asks-panel" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', borderColor: 'var(--warn-border)' }}>
@@ -2010,6 +2023,13 @@ export function AddonsTab(props: WorkspaceViewProps) {
           instance=${selectedInstance} epoch=${epoch} offer=${offer} rows=${rows} coverage=${payload?.coverage}
           enabled=${canUseAddons && workshopUnavailable === null} unavailable=${workshopUnavailable}
           refresh=${() => void loadAddons('manual')} showSettings=${showSettings} />
+      `}
+      ${canAdminAddons && detailVisible && selectionMatches && selectedModule?.installationId && selectedModule.live
+        && selectedModule.wiring?.ok && (selectedModule.wiring.value.exactOutputs.length > 0
+          || selectedModule.wiring.value.outputs.length > 0 || selectedModule.webhookOutputs.length > 0) && html`
+        <${Suspense} fallback=${null}>
+          <${AddonRolePatch} module=${selectedModule} epoch=${epoch} expanded=${settingsFirst} />
+        <//>
       `}
       ${settingsFirst && preferences}
       ${canAdminAddons && detailVisible && playerTarget && selectedInstance && mediaCandidate(selectedInstance) && html`
@@ -2065,6 +2085,12 @@ export function AddonsTab(props: WorkspaceViewProps) {
       ${unsupportedConsent && !routesThroughHost && html`<p className="la-notice" role="alert">
         외부 검토와 제출에 필요한 동의 형식을 읽을 수 없어 직접 실행을 막았습니다. 워커 버전을 확인하세요.
       </p>`}
+      ${!offer && workshopTarget && selectedInstance && advancedSchema && html`
+        <${AddonRowActions} key=${`rows:${JSON.stringify([epoch, selectedInstance.instance_id, selectedInstance.incarnation])}`}
+          instance=${selectedInstance} schema=${advancedSchema} rows=${rows}
+          unavailable=${rackError ? '연결 상태를 새로 읽지 못했습니다. 목록을 새로고침하세요.' : commandUnavailable}
+          send=${(action: Record<string, unknown>) => handleRowAction(selectedInstance, action)} />
+      `}
       ${!offer && commands}
       ${!settingsFirst && preferences}
       ${!rackError && selectionMatches && selectedModule?.installationId && html`

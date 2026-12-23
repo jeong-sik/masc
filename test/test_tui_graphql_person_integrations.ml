@@ -45,20 +45,18 @@ let write_raw path content =
 
 let runtime_toml =
   {|[runtime]
-default = "claude_code.claude-sonnet-5"
+default = "main"
 
 [providers.claude_code]
 display-name = "Claude Code"
 protocol = "claude-code"
 command = "claude"
 
-[models."claude-sonnet-5"]
-api-name = "claude-sonnet-5"
-max-context = 1000000
-tools-support = true
-streaming = true
+[runtime.orders.main]
+steps = [{ service = "claude-code", model = "claude-sonnet-5" }]
 
-[claude_code."claude-sonnet-5"]
+[runtime.services.claude-code.models.claude-sonnet-5]
+max-context = 1000000
 |}
 
 let calls_kind = function
@@ -115,10 +113,22 @@ let test_live_roundtrip_via_atdgen () =
       Alcotest.(check (list string)) "connect: login first, then key"
         [ "login"; "key" ]
         (List.map Wire_account.connect_method_to_string it.connect);
-      Alcotest.(check (list string)) "models" expected.View.models it.models;
-      Alcotest.(check int) "withheld count"
-        (List.length expected.View.withheld)
-        (List.length it.withheld);
+      Alcotest.(check bool) "the fixture has a model to offer" true
+        (expected.View.models <> []);
+      Alcotest.(check (list (triple string (option (list string)) bool)))
+        "each model with what it takes of thinking"
+        (List.map
+           (fun (m : View.model) ->
+             ( m.model
+             , Option.map
+                 (List.map Llm_provider.Reasoning_effort.to_string)
+                 m.efforts
+             , m.thinking_switch ))
+           expected.View.models)
+        (List.map
+           (fun (m : Wire_account.person_model) ->
+             (m.model, m.efforts, m.thinking_switch))
+           it.models);
       Alcotest.(check string) "calls"
         (match expected.View.calls with
          | View.Allowed -> "allowed"
@@ -132,7 +142,7 @@ let test_unknown_enum_is_rejected () =
   let body connect =
     Yojson.Safe.from_string
       (Printf.sprintf
-         {|{"data":{"personIntegrations":[{"integrationId":"x","displayName":"X","connect":["%s"],"models":[],"withheld":[],"calls":{"__typename":"PersonIntegrationCallsAllowed","allowed":true}}]}}|}
+         {|{"data":{"personIntegrations":[{"integrationId":"x","displayName":"X","connect":["%s"],"models":[],"calls":{"__typename":"PersonIntegrationCallsAllowed","allowed":true}}]}}|}
          connect)
   in
   (match Wire_account.decode_person_integrations_snapshot (body "LOGIN") with

@@ -5,9 +5,11 @@ type t
 
 val prepare :
   ?on_scope_ready:(call_id:string -> (unit, string) result) ->
-  base_path:string -> keeper_name:string -> config:Runtime_agent.config ->
+  base_path:string -> keeper_name:string -> first_message:int ->
+  config:Runtime_agent.config ->
   unit -> (t * Runtime_agent.config, string) result
-(** Install a fresh execution store. Its scope callback durably publishes the
+(** Install a fresh execution store. [first_message] is where the caller's
+    messages start in the whole history. Its scope callback durably publishes the
     opaque locator before provider/tool effects. An existing explicit store is
     rejected instead of overwritten. [on_scope_ready], when supplied, must
     confirm the caller's durable ownership after locator publication; a failed

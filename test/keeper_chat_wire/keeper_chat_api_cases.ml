@@ -176,22 +176,21 @@ let roster_rows ~sw ~clock config =
   write runtime_path
     {|
 [runtime]
-default = "wire_fixture_provider.wire_fixture_model"
+default = "main"
 
 [providers.wire_fixture_provider]
 display-name = "Fixture Provider"
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:1"
+max-concurrent = 1
 
-[models.wire_fixture_model]
-api-name = "fixture-model"
+[runtime.orders.main]
+steps = [{ service = "wire_fixture_provider", model = "wire_fixture_model" }]
+
+[runtime.services.wire_fixture_provider.models.wire_fixture_model]
 max-context = 8192
 tools-support = true
 streaming = true
-
-[wire_fixture_provider.wire_fixture_model]
-is-default = true
-max-concurrent = 1
 |};
   or_fail (Runtime.init_default ~config_path:runtime_path);
   let profile_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
@@ -283,7 +282,7 @@ let responses () =
     in
     let failure =
       custom_value ~base_path Keeper_turn_failed
-        (Events.Event_error { message = "provider refused" })
+        (Events.event_error "provider refused")
     in
     let roster_rows, roster_mixed_items = roster_rows ~sw ~clock:(Eio.Stdenv.clock env) config in
     [ "history_pages", history_pages config image

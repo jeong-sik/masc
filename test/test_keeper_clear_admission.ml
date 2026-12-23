@@ -33,14 +33,14 @@ let with_keeper
   ignore (Workspace.init config ~agent_name:(Some "operator"));
   let runtime_path = Filename.concat base_path "runtime.toml" in
   Fs_compat.save_file runtime_path {|[runtime]
-default = "clear_fixture.model"
+default = "main"
 [providers.clear_fixture]
 protocol = "claude-code"
 command = "/fixture-must-not-run-a-model"
-[models.model]
-api-name = "clear-fixture"
+[runtime.orders.main]
+steps = [{ service = "claude-code", model = "model" }]
+[runtime.services.claude-code.models.model]
 max-context = 200000
-[clear_fixture.model]
 |};
   Runtime.init_default ~config_path:runtime_path |> require_ok;
   let meta =
@@ -242,6 +242,10 @@ let session_dir_of config (meta : Keeper_meta_contract.keeper_meta) =
     (Keeper_id.Trace_id.to_string meta.runtime.trace_id)
 ;;
 
+let writer_record (config : Workspace.config) (meta : Keeper_meta_contract.keeper_meta) =
+  Keeper_session_record.place ~base_path:config.base_path ~keeper_name:meta.name
+;;
+
 let is_absent path =
   match Unix.lstat path with
   | _ -> false
@@ -261,8 +265,8 @@ let as_newer_version path =
 
 (* A checkpoint no turn can decode fails every turn, so the operator's clear
    deletes it: the canonical is gone, nothing else in the session directory
-   changes (the history window included) except the session record the
-   clear starts, and the next turn starts from no checkpoint. *)
+   changes (the history window included), the Keeper's session record starts,
+   and the next turn starts from no checkpoint. *)
 let test_undecodable_checkpoint_is_removed () =
   with_keeper ~paused:false ~install_owner:true
   @@ fun ~config ~meta ~saved:_ ~save:_ ~load:_ ~clear ~official_session ~restart:_ ->
@@ -286,16 +290,15 @@ let test_undecodable_checkpoint_is_removed () =
   check bool "result carries the decode error" true
     (String.length Yojson.Safe.Util.(member "decode_error" removed |> to_string) > 0);
   check bool "the canonical checkpoint is gone" true (is_absent path);
-  (* The clear kept no message, so it starts the session record (#60723):
-     that file is the one new entry, and it holds only the [Started] line. *)
-  check (list string) "only the session record was added to the session directory"
-    (List.sort String.compare
-       (Filename.basename (Keeper_session_record.path ~session_dir) :: others_before))
+  check (list string) "nothing else changed in the session directory" others_before
     (session_entries session_dir);
+  (* The clear kept no message, so it starts the session record (#60723). *)
   check bool "the session record starts with Started and holds nothing else" true
-    (match Keeper_session_record.read_lines ~session_dir with
+    (match Keeper_session_record.read_lines (writer_record config meta) with
      | Ok [ (1, Ok Keeper_session_record.Started) ] -> true
      | _ -> false);
+  check bool "the answer says the record started" true
+    Yojson.Safe.Util.(Tool_result.data result |> member "session_record_started" |> to_bool);
   check bool "a removed checkpoint counts as found" true
     Yojson.Safe.Util.(Tool_result.data result |> member "checkpoint_found" |> to_bool);
   (* No message was counted and no system prompt was kept, so neither is
@@ -313,6 +316,7 @@ let test_undecodable_checkpoint_is_removed () =
     ~base_path:config.base_path ~keeper_name:meta.name (fun () ->
       match
         Context.load_context_from_checkpoint_classified ~keeper_name:meta.name ~trace_id ~base_dir
+          ~from:0
       with
       | _, Context.Checkpoint_absent -> ()
       | _, Context.Checkpoint_loaded _ -> fail "next turn loaded a checkpoint"
@@ -530,6 +534,26 @@ let test_absent_checkpoint_is_a_noop () =
     (Yojson.Safe.Util.member "cleared_message_count" data |> Yojson.Safe.Util.to_int);
   check bool "absence does not create a checkpoint" false (Sys.file_exists path);
   check_official_session_cleared official_session
+;;
+
+(* The clear's start line cannot mend a writer record with a line that does
+   not decode, so the answer does not say the record started. *)
+let test_a_damaged_writer_record_is_not_called_started () =
+  with_keeper ~paused:false ~install_owner:true
+  @@ fun ~config ~meta ~saved:_ ~save:_ ~load:_ ~clear ~official_session:_ ~restart:_ ->
+  Unix.unlink (checkpoint_path config meta);
+  let place = writer_record config meta in
+  Keeper_session_record.append place Keeper_session_record.Started |> require_ok;
+  Out_channel.with_open_gen
+    [ Open_append; Open_binary ]
+    0o600
+    (Keeper_session_record.path place)
+    (fun channel -> Out_channel.output_string channel "not a record line\n");
+  let result = clear () in
+  check bool (Tool_result.message result) true (Tool_result.is_success result);
+  check bool "a record that does not read did not start" false
+    Yojson.Safe.Util.(
+      Tool_result.data result |> member "session_record_started" |> to_bool)
 ;;
 
 let test_superseded_checkpoint_clears_like_an_absent_one () =
@@ -958,6 +982,8 @@ let () =
                    test_clear_reports_a_delete_that_did_not_happen
                ; test_case "absent checkpoint clears only the official session" `Quick
                    test_absent_checkpoint_is_a_noop
+               ; test_case "a damaged writer record is not called started" `Quick
+                   test_a_damaged_writer_record_is_not_called_started
                ; test_case "superseded checkpoint clears like an absent one" `Quick
                    test_superseded_checkpoint_clears_like_an_absent_one
                ; test_case "paused stale epoch clears without resume" `Quick

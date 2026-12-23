@@ -1,0 +1,8 @@
+;; Pure Rocq-extracted rules for what is said of a browser command that did not
+;; succeed (proofs/browser_outcome/BrowserOutcomeLaws.v).
+(include_subdirs no)
+
+(library
+ (name masc_browser_outcome_laws)
+ (public_name masc.browser_outcome_laws)
+ (wrapped false))

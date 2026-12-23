@@ -256,7 +256,7 @@ Definition admission {U} (same : U -> U -> bool) (standing_of : U -> standing)
 | `masc_my_patches` | 없음 | 저장된 패치(id, 이름, 켜짐, 권한, `editable`, `undelivered_cables`, `revision`, TOML), 읽지 못한 파일의 이름과 까닭 | `read_state` |
 | `masc_my_patch_jacks` | `module`(빼도 된다) | 꽂을 수 있는 잭 목록. `module` 이 없으면 모듈 주소와 그 포트, 있으면 그 모듈의 잭 | `read_state` |
 | `masc_my_patch_save` | `patch_id`, `toml`, `create_only`(bool), `expected_revision`(글자) | 저장한다. 답의 `patch` 는 `masc_my_patches` 의 패치 한 줄과 같다 | `use_tool` |
-| `masc_my_patch_delete` | `patch_id` | 지운다 | `use_tool` |
+| `masc_my_patch_delete` | `patch_id`, 선택 `expected_revision` | 읽은 버전을 지정하면 그 버전만 지운다 | `use_tool` |
 
 - 입구 판정은 GraphQL 과 같다. `Auth_preview.patch_reader` 는 `CanReadState` 를, `patch_writer` 는 `CanBroadcast` 를 본다.
   서비스 계정도 GraphQL 처럼 통과한다. 서비스의 새 패치는 `Shared` 다.
@@ -271,7 +271,11 @@ Definition admission {U} (same : U -> U -> bool) (standing_of : U -> standing)
   - Keeper 의 `in.inbox` 로 가는 케이블만 본다. 그룹으로 가는 케이블은 받을 구성원을 사건마다 고르므로 저장할 때 판정하지 않는다.
 - `revision` 은 저장된 문서의 SHA-256 이다. `expected_revision` 을 보내면 저장은 파일 잠금 안에서 저장된 문서와 견준다.
   그사이 누가 고치거나 지웠으면 쓰지 않고 거절한다. 같은 패치를 고치던 두 세션이 서로의 고침을 모르고 덮지 않는다.
-  `expected_revision` 을 안 보내면 저장된 것을 덮어쓴다. `create_only` 와 같이 보내면 거절한다. GraphQL `savePatch` 는 revision 을 받지 않는다.
+  `expected_revision` 을 안 보내면 저장된 것을 덮어쓴다. `create_only` 와 같이 보내면 거절한다. GraphQL `savePatch` 도 같은 저장소에서 이 조건을 검사한다.
+  Rack 은 편집을 시작한 시점의 `PatchbayPatch.revision` 을 `expectedRevision` 으로 보낸다.
+  저장 전에 패치가 바뀌거나 사라지면 파일을 건드리지 않고 `PatchValidationFailure` 로 돌려준다.
+  삭제 확인도 같은 버전에 묶는다. `deletePatch` 와 `masc_my_patch_delete` 는 지울 권한을 확인한 뒤 같은 잠금 안에서 버전을 비교한다.
+  변경분을 따로 복사하고 초안을 버린 뒤 새로 읽은 패치에 적용한다. 규칙을 읽을 수 없는 파일은 복구할 때도 규칙을 명시한다.
 - `with_body` 는 글자 인자만 받는다. `create_only` 는 bool 해석을 따로 둔다(`with_flag`). 빠지면 거짓이다.
 - 잭 목록은 `Patchbay_offered_jacks.load` 가 정한다. GraphQL `patchbay` 스냅샷도 이 함수를 부른다.
   둘 다 `Patchbay_caller.read_access` 의 접근 값과 부른 사람으로 부른다. 그래서 둘이 같으면 같은 out 잭을 읽는다.
@@ -302,9 +306,9 @@ Definition admission {U} (same : U -> U -> bool) (standing_of : U -> standing)
   그래서 깨진 `group:x` 와 없는 `group:x` 를 가를 수 있다.
 - `module` 은 `Patchbay_first_class.parse_module_addr` 로 읽는다.
   모듈을 고르는 일은 `Patchbay_offered_in_jacks.jacks_at` 이 한다. `module_addr` 값을 `equal_module_addr` 로 견준다.
-- `out_jacks` 는 케이블의 `from` 에 쓰는 잭이다. 줄마다 `jack`, `produced`, `operator_only` 가 있다.
+- `out_jacks` 는 케이블의 `from` 에 쓰는 잭이다. 줄마다 `jack`, `produced`, `operator_only`, `own_keeper_only` 가 있다.
   `produced` 는 패치 밖에서 그 잭으로 무언가 보내는지다.
-  Keeper 의 `out.guest_message` 는 `operator_only` 가 참이다. walk 의 `in.run` 으로만 가고, 그 포트는 운영자 패치만 쓴다.
+  Keeper 의 `out.connector_message` 와 `out.connector_answer` 는 `own_keeper_only` 가 참이다. 같은 Keeper 의 `in.connector_turn` 과 `in.connector_reply` 로만 가고, 사람의 패치는 그 포트를 자기 Keeper 에만 쓴다. 운영자 패치는 어느 Keeper 에나 쓴다.
 - `in_jacks` 는 모듈이 받는 잭이다. 케이블의 `to` 에 쓴다. 스냅샷에는 이 목록이 없어서 새로 만든다.
   패치 밖 모듈마다 매개변수 없는 in 포트를 문법(`validate_in_jack`)에 하나씩 묻는다. 문법이 받는 잭만 남긴다.
   유틸리티와 walk 는 패치 안에서만 선언되므로 묻지 않는다.
@@ -312,8 +316,9 @@ Definition admission {U} (same : U -> U -> bool) (standing_of : U -> standing)
 - 꺼진 Add-on 의 잭도 목록에 나온다.
 - Add-on 의 `refresh`·`act:<action>` 은 Add-on 보기가 고른 것을 쓴다.
   Add-on 보기는 `webhook` 패키지에 `refresh` 를 내지 않는다. 문법에만 물으면 그 잭이 나온다.
-- `in_jacks` 의 줄마다 `operator_only` 가 있다. 참이면 운영자 패치만 그 잭으로 케이블을 낸다.
-  값은 `requires_operator_authority_in_port` 가 정한다.
+- `in_jacks` 의 줄마다 `operator_only` 와 `own_keeper_only` 가 있다. `operator_only` 가 참이면 운영자 패치만 그 잭으로 케이블을 낸다.
+  `own_keeper_only` 가 참이면 사람의 패치는 자기 Keeper 의 그 잭으로만 케이블을 낸다.
+  값은 `Patchbay_first_class.port_authority` 가 정한다.
 - 수를 받는 in 포트는 `in_jack_forms` 에 꼴로 준다. 지금은 `group:<id>.in.quorum:<k>` 하나다.
 - in 포트는 매개변수 없는 종류 타입 `in_port_kind` 로 고른다. 목록은 `[@@deriving enumerate]` 가 만든다.
   `kind_of_in_port` 는 `in_port` 생성자마다 갈래가 있고 와일드카드가 없다.

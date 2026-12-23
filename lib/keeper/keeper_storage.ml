@@ -1282,7 +1282,7 @@ let assignable_uid ~base_path =
             ~name:Keeper_runtime_schemas_toml.peer_artifact.name in
         not (List.exists denied profile.tool_deny)
         && (match Keeper_meta_contract.effective_meta_of_profile_defaults profile meta with
-            | Ok effective -> Keeper_meta_contract.effective_masc_tools_enabled effective
+            | Ok effective -> Keeper_masc_tools.is_full (Keeper_meta_contract.masc_tools effective)
             | Error _ -> false)
   in
   read_uid ~base_path ~eligible

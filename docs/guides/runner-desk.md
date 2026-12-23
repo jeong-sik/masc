@@ -202,6 +202,10 @@ cannot learn a folder name from it; the id is how wait and status find the run.
    - a runner timeout or error: it writes the reason and asks the operator
      whether to run again.
 
+If a background result is missing or `unfinished`, check the same run with
+`<status> <run-id>` before starting another one. A page may already be live.
+See [missing results and delayed notifications](../KEEPER-USER-MANUAL.md#when-something-is-wrong).
+
 The Keeper reads the runner's output and decides. The engine does not compare
 runner output text.
 

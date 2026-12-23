@@ -50,6 +50,7 @@ type ending =
   | Summary
   | Source_error
   | Audio_too_long
+  | Soundfont_unplayable
   | Crash
 
 let write_file ?(perm = 0o644) path contents =
@@ -64,10 +65,12 @@ let fake_alphatex ~dir ending =
   let tail =
     match ending with
     | Summary ->
-      {|printf '%s\n' '{"engine":"alphaTab","version":"test","title":"Riff","tracks":1,"bars":2}'|}
+      {|printf '%s\n' '{"engine":"alphaTab","version":"test","title":"Riff","tracks":1,"bars":2'"$audio"'}'|}
     | Source_error -> "echo 'alphaTex: Error AT202(1,8)->(1,9): Unexpected token' >&2; exit 65"
     | Audio_too_long ->
       "echo 'alphaTex: the audio passes 20971520 bytes after 118.9 s; shorten the score' >&2; exit 73"
+    | Soundfont_unplayable ->
+      "echo 'alphaTex: fluidsynth, which plays the SoundFont, is not on PATH' >&2; exit 69"
     | Crash -> "echo 'node crashed' >&2; exit 1"
   in
   let script = Filename.concat dir "masc-alphatex" in
@@ -77,12 +80,14 @@ let fake_alphatex ~dir ending =
        ; "printf '%s\\n' \"$@\" > " ^ quoted "argv"
        ; "cat \"$1\" > " ^ quoted "source"
        ; "shift"
+       ; "audio="
        ; "while [ $# -gt 0 ]; do"
        ; "  fixture="
        ; "  case \"$1\" in"
        ; "    --render) fixture=" ^ quoted "score.png" ^ " ;;"
        ; "    --export-midi) fixture=" ^ quoted "score.mid" ^ " ;;"
-       ; "    --audio) fixture=" ^ quoted "score.wav" ^ " ;;"
+       ; "    --audio) fixture=" ^ quoted "score.wav"
+       ; {|      audio=',"audio":{"engine":"fluidsynth","soundfont":"host.sf2","unplayed":["Violin: 1 note at MIDI 94"]}' ;;|}
        ; "  esac"
        ; "  if [ -n \"$fixture\" ] && [ -f \"$fixture\" ]; then cp \"$fixture\" \"$2\"; fi"
        ; "  shift 2"
@@ -106,10 +111,11 @@ let with_render_env f =
       Fs_compat.remove_tree fixtures)
     (fun () -> f ~base_path ~fixtures)
 
-let run_with ~base_path ~fixtures ending json =
+let run_with ?soundfont ~base_path ~fixtures ending json =
   let executable = fake_alphatex ~dir:fixtures ending in
   match request json with
-  | Ok request -> MR.For_testing.run ~executable ~base_path ~keeper_name:"alice" request
+  | Ok request ->
+    MR.For_testing.run ~executable ~soundfont ~base_path ~keeper_name:"alice" request
   | Error reason -> fail reason
 
 let failure_of (result : Masc.Keeper_tool_execution.t) =
@@ -184,11 +190,62 @@ let test_failures_are_classified () =
    with
    | Some (Tool_result.Runtime_failure, _) -> ()
    | Some _ | None -> fail "a missing output file fails the call");
-  (* The WAV limit goes only with audio, so a masc-alphatex that predates the
-     option still renders score and MIDI. *)
-  check bool "no WAV limit without audio" false
-    (List.mem "--audio-max-bytes"
-       (String.split_on_char '\n' (read_file (Filename.concat fixtures "argv"))))
+  (match
+     failure_of
+       (run_with ~soundfont:"/fonts/host.sf2" ~base_path ~fixtures Soundfont_unplayable
+          {|{"source":":4 3.6","outputs":["audio"]}|})
+   with
+   | Some (Tool_result.Dependency_unavailable, Tool_result.Proven_pre_effect) -> ()
+   | Some _ | None ->
+     fail "a SoundFont the host cannot play is Dependency_unavailable before any effect")
+
+(* The SoundFont an operator sets in runtime.toml reaches masc-alphatex, and
+   the result names what played the WAV. A score alone does not depend on it. *)
+let test_the_configured_soundfont_plays_the_audio () =
+  with_render_env @@ fun ~base_path ~fixtures ->
+  write_file (Filename.concat fixtures "score.png") tiny_png;
+  write_file (Filename.concat fixtures "score.wav") tiny_wav;
+  let (_ : string) = fake_alphatex ~dir:fixtures Summary in
+  let config_dir = Filename.concat base_path ".masc/config" in
+  Fs_compat.mkdir_p config_dir;
+  let configure soundfont =
+    write_file (Filename.concat config_dir "runtime.toml")
+      (Printf.sprintf "[tui]\nmidi_soundfont = %S\n" soundfont)
+  in
+  Masc_test_deps.with_process_env "PATH" (Some (fixtures ^ ":" ^ Sys.getenv "PATH"))
+  @@ fun () ->
+  Masc_test_deps.with_process_env "HOME" (Some "/home/operator")
+  @@ fun () ->
+  let rendered output =
+    let result =
+      MR.handle ~base_path ~keeper_name:"alice"
+        ~args:
+          (`Assoc [ ("source", `String ":4 3.6"); ("outputs", `List [ `String output ]) ])
+    in
+    (match failure_of result with
+     | None -> ()
+     | Some _ -> failf "the %s render failed: %s" output result.raw_output);
+    ( String.split_on_char '\n' (String.trim (read_file (Filename.concat fixtures "argv")))
+    , Yojson.Safe.Util.member "audio" (Yojson.Safe.from_string result.raw_output) )
+  in
+  let options argv = List.filter (String.starts_with ~prefix:"--") argv in
+  configure "~/fonts/host.sf2";
+  let audio_argv, played = rendered "audio" in
+  (match List.rev audio_argv with
+   | path :: flag :: _ ->
+     check (pair string string) "the SoundFont on the command line"
+       ("--soundfont", "/home/operator/fonts/host.sf2") (flag, path)
+   | [] | [ _ ] -> fail "masc-alphatex was given too few arguments");
+  check string "the result names what played the WAV"
+    {|{"engine":"fluidsynth","soundfont":"host.sf2","unplayed":["Violin: 1 note at MIDI 94"]}|}
+    (Yojson.Safe.to_string played);
+  let score_argv, played = rendered "score" in
+  check (list string) "a score takes no audio option" [ "--render" ] (options score_argv);
+  check string "a score names no player" "null" (Yojson.Safe.to_string played);
+  configure " ";
+  let unset_argv, (_ : Yojson.Safe.t) = rendered "audio" in
+  check (list string) "a blank setting is no SoundFont" [ "--audio"; "--audio-max-bytes" ]
+    (options unset_argv)
 
 (* A sparse file: the size the store would see, without writing the bytes. *)
 let write_sized path ~header bytes =
@@ -284,6 +341,8 @@ let () =
     ; ( "render"
       , [ test_case "rendered files are stored" `Quick test_rendered_files_are_stored
         ; test_case "failures are classified" `Quick test_failures_are_classified
+        ; test_case "the configured SoundFont plays the audio" `Quick
+            test_the_configured_soundfont_plays_the_audio
         ; test_case "files too large to store" `Quick
             test_files_too_large_to_store_are_refused_before_storing
         ; test_case "the WAV limit is the smaller store limit" `Quick

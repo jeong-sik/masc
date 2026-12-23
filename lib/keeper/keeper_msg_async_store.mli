@@ -23,6 +23,9 @@ open Keeper_msg_async_types
 open Keeper_msg_async_locks
 open Keeper_msg_async_state
 
+val requests_dirname : string
+(** The asynchronous Keeper request directory below [<base>/.masc]. *)
+
 val request_dir : base_path:string -> string
 
 val active_request_dir : base_path:string -> string

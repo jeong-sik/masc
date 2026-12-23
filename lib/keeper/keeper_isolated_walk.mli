@@ -2,13 +2,12 @@
     Each walk creates a new private base. An ACP host must exit before any
     of its folders can be removed. Roots have separate startup sweeps. *)
 type root =
-  | Slack_guests of { base_path : string; keeper_name : string }
   | Forks of { base_path : string }
   | Patch_walks of { base_path : string }
       (** [<masc_dir>/patchbay/walk-runs/<run id>]: one base per run of a
           patch walk, under the workspace, never under a Keeper's folder. *)
 
-type kind = Guest | Fork | Patch
+type kind = Fork | Patch
 
 type walk_base = private string
 type resolved_walk_base
@@ -58,7 +57,8 @@ val remove_config_folders :
 val release_review_folders :
   config_dir:string option -> keeper_name:string -> canonical_base:string ->
   (unit, cleanup_failure) result
-(** For a completion review's temporary root. Closes every ACP host started
+(** For a completion review's root, kept for a later attempt or not: no later
+    run resumes the client's session. Closes every ACP host started
     under [keeper_name], then removes the folder
     {!Keeper_native_cwd.base_folder} names for [canonical_base] under
     [config_dir]: every official-client workspace and HOME made for that
@@ -72,19 +72,8 @@ val remove_walk_files :
 (** For startup recovery under exclusive workspace ownership, after any
     previous server and its workers have exited. *)
 
-val clean_up_with :
-  evict:(unit -> Runtime_acp_client.close_outcome) -> config_dir:string option ->
-  resolved_walk_base -> (unit, cleanup_failure) result
-
 val with_workspace :
   config_dir:string option -> kind -> walk_base -> (resolved_walk_base -> 'a) ->
   ('a * (unit, cleanup_failure) result, acquisition_error) result
 (** Protect creation and resolution together. Cancellation, including one
     during acquisition, cleans the workspace before leaving the caller. *)
-
-module For_testing : sig
-  val with_workspace :
-    after_create:(unit -> unit) -> config_dir:string option -> kind -> walk_base ->
-    (resolved_walk_base -> 'a) ->
-    ('a * (unit, cleanup_failure) result, acquisition_error) result
-end

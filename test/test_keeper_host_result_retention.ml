@@ -464,13 +464,18 @@ let test_carrier_names_media_by_identity () = with_workspace (fun base_path ->
 
 let test_ambiguous_receipt_shape_is_not_shared () =
   let payload = `String (String.make 4096 'x') in
-  let rows = List.init 4 (fun index ->
-    `Assoc ["call_id",`String "first"; "call_id",`String (string_of_int index); "response",payload]) in
-  match Keeper_client_tool_outbox_encoding.encode rows with
-  | Individual json ->
-    check bool "fallback preserves ambiguous fields" true
-      (Yojson.Safe.equal (`List rows) (Yojson.Safe.from_string json))
-  | Shared _ -> fail "ambiguous identities must not use shared encoding"
+  let unshared fields =
+    let rows = List.init 4 (fun index ->
+      `Assoc (("call_id", `String (string_of_int index)) :: fields @ ["response", payload])) in
+    match Keeper_client_tool_outbox_encoding.encode rows with
+    | Individual json ->
+      check bool "fallback preserves ambiguous fields" true
+        (Yojson.Safe.equal (`List rows) (Yojson.Safe.from_string json))
+    | Shared _ -> fail "ambiguous identities must not use shared encoding"
+  in
+  unshared [ "call_id", `String "second" ];
+  unshared [ "host_invocation_index", `Int 0; "host_invocation_index", `Int 0 ];
+  unshared [ "host_invocation_index", `Null ]
 
 let test_small_shared_json_does_not_expand_context () =
   let response = `String (String.make 50 'x') in
@@ -824,6 +829,26 @@ let test_address_form_carries_the_inline_text_by_one_blob () = with_workspace (f
    | None -> fail "a carrier with receipts has a message");
   check (list (pair string string)) "switching leaves the receipt files unchanged" before
     (receipt_files base_path))
+
+let test_standing_notice_counts_the_calls_and_holds_no_receipt () = with_workspace (fun base_path ->
+  let carrier () = Outbox.carrier ~base_path ~artifact_reader_available:true (load base_path) in
+  check (option string) "no receipts need no notice" None (get (Outbox.standing_notice (carrier ())));
+  retain_vendor_receipts base_path (List.init 3 (fun index ->
+    vendor_receipt ~call_id:(Printf.sprintf "notice-%d" index) ~tool_name:"Read"
+      (`String (String.concat "" ["NOTICE_RECEIPT_BODY"; String.make 2048 'n']))));
+  let carrier = carrier () in
+  let notice = match get (Outbox.standing_notice carrier) with
+    | Some notice -> notice | None -> fail "retained receipts have a notice" in
+  check form "the notice leaves the form alone" Outbox.Inline (Outbox.carrier_form carrier);
+  check bool "the notice counts the calls per tool" true
+    (String_util.contains_substring notice {|{"Read":3}|});
+  check bool "the notice holds no receipt" false
+    (String_util.contains_substring notice "NOTICE_RECEIPT_BODY");
+  check bool "the notice names no blob to read back" false
+    (String_util.contains_substring notice "[masc:blob ");
+  switch carrier;
+  check (option string) "the address form has the same notice" (Some notice)
+    (get (Outbox.standing_notice carrier)))
 
 let test_counts_follow_first_appearance () = with_workspace (fun base_path ->
   let tools = ["Screen"; "Key"; "Screen"; "Read"; "Key"; "Screen"] in
@@ -1622,6 +1647,8 @@ let () = run "Original official-client host result retention"
     test_case "address text differs only in numbers" `Quick test_address_text_differs_only_in_numbers;
     test_case "address form carries the inline text by one blob" `Quick
       test_address_form_carries_the_inline_text_by_one_blob;
+    test_case "the standing notice counts the calls and holds no receipt" `Quick
+      test_standing_notice_counts_the_calls_and_holds_no_receipt;
     test_case "counts follow first appearance" `Quick test_counts_follow_first_appearance;
     test_case "carrier step switches once and only when shorter" `Quick
       test_carrier_step_switches_once_and_only_when_shorter;

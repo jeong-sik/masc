@@ -31,6 +31,25 @@ let network_read_gate_operation = "network_read"
 
 let connector_post_gate_operation = "connector_post"
 
+(* These opaque operations survive persistence in the pending row's tool_name.
+   Their caller supplies the complete input and checks its meaning at use. *)
+type scoped_review =
+  | Person_only
+  | Judge_first
+
+let scoped_review_operation = function
+  | Person_only -> "outside_text"
+  | Judge_first -> "outside_text_auto"
+;;
+
+let scoped_review operation =
+  List.find_opt
+    (fun review -> String.equal operation (scoped_review_operation review))
+    [ Person_only; Judge_first ]
+;;
+
+let is_scoped_review operation = Option.is_some (scoped_review operation)
+
 let connector_reaction_gate_operation = "connector_reaction"
 
 let connector_thread_gate_operation = "connector_thread"
@@ -158,6 +177,7 @@ type deferred_reason =
   | Mode_state_invalid of string
 
 type unavailable_reason =
+  | Human_review_required
   | Queue_storage_unavailable of Keeper_approval_queue_result.storage_error
   | Approval_grant_unavailable of Keeper_approval_queue_result.grant_error
   | Approval_grant_consumption_in_progress of string

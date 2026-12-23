@@ -1,3 +1,4 @@
+import { graphqlOperation } from '../../test-support/graphql-request'
 import { observerHeaders } from '../../../fixtures/observer/headers'
 // @vitest-environment jsdom
 
@@ -18,6 +19,7 @@ import {
   isKeeperMemoryJournalGqlUrl,
   keeperMemoryFactsFromLegacy,
   keeperMemoryInternalsFromLegacy,
+  keeperMemoryKeeper,
   keeperMemoryJournalFromLegacy,
 } from '../../test-support/keeper-memory-graphql'
 import {
@@ -101,6 +103,17 @@ import { KeeperPromptTab } from './keeper-prompt-tab'
 import { KeepersWorkspace } from './index'
 import type { KeeperRosterItem, KeeperToolCallEntry, TurnActivity } from './types'
 import type { TurnRecordEntry } from '../../api/dashboard-turn-records'
+
+// EOF changes connection state and which turn the mounted views can display.
+async function finishObserver(
+  controller: ReadableStreamDefaultController<Uint8Array> | undefined,
+  stream: ReturnType<typeof startObserverStream>,
+): Promise<void> {
+  await act(async () => {
+    controller?.close()
+    await stream
+  })
+}
 
 const absentCompaction = {
   present: false,
@@ -638,8 +651,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       expect(reads).toHaveLength(before)
     } finally {
       finish()
-      observer.close()
-      await stream
+      await finishObserver(observer, stream)
     }
   })
 
@@ -1138,8 +1150,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       await waitFor(() => expect([...requests].sort()).toEqual(['alpha', 'fresh listing', 'turns']))
     } finally {
       release()
-      observer.close()
-      await stream
+      await finishObserver(observer, stream)
     }
   })
 
@@ -1209,8 +1220,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     } finally {
       release()
       releaseFull()
-      observer.close()
-      await stream
+      await finishObserver(observer, stream)
     }
   })
 
@@ -1621,13 +1631,14 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       })
       expect(status()).toBe('작업 중')
     } finally {
-      releaseTurns()
-      await read
+      await act(async () => {
+        releaseTurns()
+        await read
+      })
     }
 
     await waitFor(() => expect(status()).toBe('작업 중'))
-    observer.close()
-    await stream
+    await finishObserver(observer, stream)
     await waitFor(() => expect(status()).toBe('마지막 확인'))
     running = false
     await act(async () => { await loadKeeperRoster('sse') })
@@ -1700,8 +1711,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     } finally {
       reads.forEach(read => read.release())
       unsubscribe()
-      observer.close()
-      await stream
+      await finishObserver(observer, stream)
     }
   })
 
@@ -2322,7 +2332,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     const request = mockFetch.mock.calls.find(([input]) => String(input) === '/api/v1/keepers/discord/reply')?.[1]
     expect(new Headers(request?.headers).get('x-masc-csrf-token')).toBe('csrf-discord-admin')
     expect(new Headers(request?.headers).get('authorization')).toBeNull()
-    expect(mockFetch.mock.calls.some(([input]) => String(input).includes('/health?full=1'))).toBe(false)
+    expect(mockFetch.mock.calls.some(([input]) => String(input).includes('/health'))).toBe(false)
     expect(JSON.parse(request?.body as string)).toMatchObject({
       chat_id: 'discord-row', keeper_name: keeper.name, content: '답장',
       expected_workspace: { base_path: '/work', masc_root: '/work/.masc' },
@@ -2528,8 +2538,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       resolveSecondQueue(Response.json(queuedOperations()))
       await waitFor(() => expect(chat.container.querySelector('.kp-queue-strip')).toBeNull())
     } finally {
-      observerCtrl?.close()
-      await stream
+      await finishObserver(observerCtrl, stream)
     }
   })
 
@@ -2573,7 +2582,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       return json({ rows: [] })
     }))
 
-    const initialObserver = startObserverStream()
+    const initialObserver = startObserverStream({ autoReconnect: false })
     await waitFor(() => expect(observerConnected.value).toBe(true))
     const view = render(html`<${KeeperChatTab} keeper=${keeper} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
     await waitFor(() => expect(view.queryByText('Stored before opening')).toBeTruthy())
@@ -2655,18 +2664,16 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     expect(heldHistoryReads).toHaveLength(1)
 
     holdHistory = false
-    observer!.close()
-    await initialObserver
+    await finishObserver(observer, initialObserver)
     await waitFor(() => expect(observerConnected.value).toBe(false))
     messages.push({ id: 'missed-failure', role: 'request_failure', content: 'External request failed while disconnected', ts: 8 })
-    const recoveredObserver = startObserverStream()
+    const recoveredObserver = startObserverStream({ autoReconnect: false })
     await waitFor(() => expect(view.queryByText('External request failed while disconnected')).toBeTruthy())
     expect(heldHistoryReads[0]?.signal?.aborted).toBe(true)
     await act(async () => heldHistoryReads[0]?.release())
     expect(view.queryByText('External request failed while disconnected')).toBeTruthy()
     view.unmount()
-    observer!.close()
-    await recoveredObserver
+    await finishObserver(observer, recoveredObserver)
   })
 
   it('retains an owner preview as historical after a lifecycle edge, failed read and stream gap', async () => {
@@ -2724,8 +2731,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     await readRows([])
     expect(view.getByRole('timer')).toBeTruthy()
     expect(live()).toBe('false')
-    observer.close()
-    await stream
+    await finishObserver(observer, stream)
     await waitFor(() => expect(live()).toBe('false'))
     expect(view.container.textContent).toContain('seen 2')
     await readRows([{ keeper_name: keeper.name, status: 'ok', turn: null }])
@@ -2788,8 +2794,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     send({ revision: 6, status_text: 'rt · receiving reasoning', activity: 'streaming', last_tool: 'Grep', updated_at_unix: now,
       open_activities: [{ kind: 'response', channel: 'thinking', started_at_unix: now - 4, since_unix: now - 3 }] })
     await waitFor(() => expect(sentence()).toMatch(/^작업 중 · 추론 중/))
-    observer.close()
-    await stream
+    await finishObserver(observer, stream)
     await waitFor(() => expect(sentence()).toBe('마지막 확인 · 추론 중 · Keeper 턴'))
     expect(timers()).toEqual([])
   })
@@ -2839,8 +2844,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     send({ revision: 4, status_text: 'rt · tool', activity: 'tool', last_tool: 'Grep', text_tail: 'searching' })
     await waitFor(() => expect(toolPills()).toEqual(['도구 실행 중 · Grep']))
 
-    observer.close()
-    await stream
+    await finishObserver(observer, stream)
   })
 
   it("says the turn on its card in the dashboard's words once the open work is listed", async () => {
@@ -2906,8 +2910,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     send({ status_text: 'rt-2 · tool running: Execute · last failure: 429 from provider', activity: 'tool', last_failure: '429 from provider' })
     await waitFor(() => expect(view.container.querySelector('.kp-turn-progress-active')?.textContent).toContain('도구 실행 중'))
 
-    observer.close()
-    await stream
+    await finishObserver(observer, stream)
   })
 
   it('says which preparation step a turn is in, and that a step which did not finish stopped', async () => {
@@ -2956,8 +2959,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     await waitFor(() => expect(sentence()).toBe('작업 중 · 준비 중 · Keeper 턴'))
     expect(progress()?.getAttribute('data-tone')).toBe('info')
 
-    observer.close()
-    await stream
+    await finishObserver(observer, stream)
   })
 
   it('invalidates in-flight earlier-page prepend and resets pagination when reconnect observes an authoritative empty history', async () => {
@@ -3007,7 +3009,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       return json({ rows: [] })
     }))
 
-    const initialObserver = startObserverStream()
+    const initialObserver = startObserverStream({ autoReconnect: false })
     await waitFor(() => expect(observerConnected.value).toBe(true))
     const view = render(html`<${KeeperChatTab} keeper=${keeper} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
     await waitFor(() => expect(view.queryByText('Latest before clear')).toBeTruthy())
@@ -3021,11 +3023,10 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     await waitFor(() => expect(heldEarlierReads).toHaveLength(1))
 
     cleared = true
-    observer!.close()
-    await initialObserver
+    await finishObserver(observer, initialObserver)
     await waitFor(() => expect(observerConnected.value).toBe(false))
 
-    const recoveredObserver = startObserverStream()
+    const recoveredObserver = startObserverStream({ autoReconnect: false })
     await waitFor(() => {
       expect(view.queryByText('Latest before clear')).toBeNull()
       expect(view.queryByText('Loaded earlier page 1')).toBeNull()
@@ -3040,8 +3041,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     expect(view.queryByRole('button', { name: '이전 대화 불러오기' })).toBeNull()
 
     view.unmount()
-    observer!.close()
-    await recoveredObserver
+    await finishObserver(observer, recoveredObserver)
   })
 
   it('shows autonomous turns from the transcript route among direct rows only while 메모리·내부 is shown', async () => {
@@ -3326,11 +3326,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     expect((input as HTMLTextAreaElement).value).toBe('Urgent pivot')
     expect(container.textContent).toContain('Still working')
 
-    try {
-      firstController?.close()
-    } catch {
-      // stream already closed
-    }
+    await act(async () => { firstController!.close() })
   })
 
   it('loads Debug Companion traces only when opened, even in a wide chat', async ({ onTestFinished }) => {
@@ -4075,8 +4071,11 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       // The Config tab's schedules, webhooks, and messenger cards: this Keeper has none.
       if (isScheduledAutomationPageRead(url)) return json({ data: gqlScheduledAutomationPageData([]) })
       if (url.endsWith('/webhooks')) return json({ keeper: 'code-reviewer-sister', complete: true, connections: [] })
+      if (isKeeperMemoryInternalsGqlUrl(url)) {
+        return json(keeperMemoryInternalsFromLegacy({}, keeperMemoryKeeper(url)))
+      }
       if (url.includes('/graphql')) return json({ data: { gateConnectors: [] } })
-      if (url.includes('/auth/keepers/slack-guests')) return json({ grants: [], reach: { state: 'not_reached' } })
+      if (url.includes('/auth/keepers/slack-guests')) return json({ grants: [], invitations: [], owner: { state: 'unregistered' } })
       return json({ entries: [], turns: [] })
     })
     vi.stubGlobal('fetch', mockFetch)
@@ -4171,7 +4170,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
           ],
         })
       }
-      if (url.includes('/graphql') && url.includes('KeepersApiLinkedTasksQuery')) {
+      if (graphqlOperation(url, init) === 'KeepersApiLinkedTasksQuery') {
         return json({
           data: {
             tasks: {
@@ -4184,7 +4183,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
                 priority: 1,
                 goalId: 'g-1',
                 lastTransitionAt: '2026-12-15T00:00:00Z',
-                lifecycle: { __typename: 'TaskInProgress', assignee: 'code-reviewer-sister' },
+                lifecycle: { __typename: 'TaskInProgress', assigneeName: 'code-reviewer-sister' },
               }],
             },
           },
@@ -4253,7 +4252,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     const saves: unknown[] = []
     const mockFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      if (url.includes('/graphql') && url.includes('KeepersApiLinkedTasksQuery')) {
+      if (graphqlOperation(url, init) === 'KeepersApiLinkedTasksQuery') {
         return json({
           data: {
             tasks: {
@@ -4266,7 +4265,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
                 priority: 1,
                 goalId: null,
                 lastTransitionAt: '2026-12-15T00:00:00Z',
-                lifecycle: { __typename: 'TaskInProgress', assignee: keeper },
+                lifecycle: { __typename: 'TaskInProgress', assigneeName: keeper },
               }],
             },
           },
@@ -4323,7 +4322,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     fireEvent.click(view.getByRole('button', { name: '샌드박스 다시 읽기' }))
     await view.findByText('microvm')
     expect(sandboxReads).toBe(4)
-    expect(mockFetch.mock.calls.filter(([url]) => String(url).includes('KeepersApiLinkedTasksQuery'))).toHaveLength(1)
+    expect(mockFetch.mock.calls.filter(([url]) => graphqlOperation(String(url)) === 'KeepersApiLinkedTasksQuery')).toHaveLength(1)
 
     fireEvent.input(note, { target: { value: 'Save this draft' } })
     fireEvent.click(view.getByRole('button', { name: '운영자 노트 저장' }))
@@ -4347,9 +4346,9 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     { partial: false, matching: false },
   ])('qualifies Keeper matches in the workspace backlog sample (partial=$partial, match=$matching)', async ({ partial, matching }) => {
     const keeper = 'hermes'
-    vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      if (url.includes('/graphql') && url.includes('KeepersApiLinkedTasksQuery')) {
+      if (graphqlOperation(url, init) === 'KeepersApiLinkedTasksQuery') {
         return Response.json({
           data: {
             tasks: {
@@ -4369,7 +4368,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
                 priority: 1,
                 goalId: null,
                 lastTransitionAt: '2026-12-15T00:00:00Z',
-                lifecycle: { __typename: 'TaskClaimed', assignee: matching ? keeper : 'other' },
+                lifecycle: { __typename: 'TaskClaimed', assigneeName: matching ? keeper : 'other' },
               }],
             },
           },
@@ -4404,9 +4403,9 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
   it('filters KeepersApiLinkedTasksQuery across all TaskLifecycle variants and surfaces TasksBacklogUnavailable', async () => {
     const keeper = 'hermes'
     let unavailable = false
-    vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      if (url.includes('/graphql') && url.includes('KeepersApiLinkedTasksQuery')) {
+      if (graphqlOperation(url, init) === 'KeepersApiLinkedTasksQuery') {
         if (unavailable) {
           return Response.json({
             data: { tasks: { __typename: 'TasksBacklogUnavailable', detail: 'backlog store unreadable' } },
@@ -4419,9 +4418,9 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
               backlog: { todo: 1, claimed: 1, inProgress: 0, awaitingVerification: 1, done: 1, cancelled: 1 },
               currentTasks: [
                 { id: 'Task:t-todo', taskId: 't-todo', title: 'Unassigned todo', priority: 1, goalId: null, lastTransitionAt: '2026-12-15T00:00:00Z', lifecycle: { __typename: 'TaskTodo', todo: true } },
-                { id: 'Task:t-claimed', taskId: 't-claimed', title: 'Claimed by hermes', priority: 1, goalId: 'g-1', lastTransitionAt: '2026-12-15T00:01:00Z', lifecycle: { __typename: 'TaskClaimed', assignee: keeper } },
-                { id: 'Task:t-await', taskId: 't-await', title: 'Awaiting proof', priority: 2, goalId: null, lastTransitionAt: '2026-12-15T00:02:00Z', lifecycle: { __typename: 'TaskAwaitingVerification', assignee: keeper } },
-                { id: 'Task:t-done', taskId: 't-done', title: 'Done by other', priority: 1, goalId: null, lastTransitionAt: '2026-12-15T00:03:00Z', lifecycle: { __typename: 'TaskDone', assignee: 'other' } },
+                { id: 'Task:t-claimed', taskId: 't-claimed', title: 'Claimed by hermes', priority: 1, goalId: 'g-1', lastTransitionAt: '2026-12-15T00:01:00Z', lifecycle: { __typename: 'TaskClaimed', assigneeName: keeper } },
+                { id: 'Task:t-await', taskId: 't-await', title: 'Awaiting proof', priority: 2, goalId: null, lastTransitionAt: '2026-12-15T00:02:00Z', lifecycle: { __typename: 'TaskAwaitingVerification', assigneeName: keeper } },
+                { id: 'Task:t-done', taskId: 't-done', title: 'Done by other', priority: 1, goalId: null, lastTransitionAt: '2026-12-15T00:03:00Z', lifecycle: { __typename: 'TaskDone', assigneeName: 'other' } },
                 { id: 'Task:t-cancel', taskId: 't-cancel', title: 'Cancelled task', priority: 1, goalId: null, lastTransitionAt: '2026-12-15T00:04:00Z', lifecycle: { __typename: 'TaskCancelled', cancelledBy: keeper } },
               ],
             },
@@ -5211,11 +5210,11 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
         invalidated: [{ missing_premise_ids: [`sha256:${'d'.repeat(64)}`] }],
       },
     }))
-    const mockFetch = vi.fn(async (input: RequestInfo | URL) => {
+    const mockFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       const json = (data: unknown) =>
         new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } })
-      if (url.includes('/graphql') && url.includes('KeepersApiToolApprovalModesQuery')) {
+      if (graphqlOperation(url, init) === 'KeepersApiToolApprovalModesQuery') {
         return json({
           data: {
             keeperToolApprovalModes: {
@@ -5561,7 +5560,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       expect(schemaCalls).toBe(3)
       expect(cfg.getByRole('tab', { name: /Autonomy/ }).getAttribute('aria-selected')).toBe('true')
     } finally {
-      resetRouterForTests()
+      act(() => { resetRouterForTests() })
     }
   })
 
@@ -5589,7 +5588,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     const workerView = render(html`<${KeeperWorkSandboxTab} keeperName="wkbl/front" ownership=${{ kind: 'operator' }} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
     expect(workerView.queryByTestId('keeper-sandbox-config-btn')).toBeNull()
     expect(workerView.queryByTestId('keeper-sandbox-infra-btn')).toBeNull()
-    resetAuthStateForTests()
+    workerView.unmount()
   })
 
   it('keeps runtime diagnostics in the status popover until opened and closes them when switching Keepers', () => {
@@ -5861,8 +5860,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       })
     } finally {
       view.unmount()
-      observer.close()
-      await obsPromise
+      await finishObserver(observer, obsPromise)
     }
   })
 
@@ -6034,8 +6032,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       expect(fullText).not.toContain('discarded internal diagnostic prose')
     } finally {
       view.unmount()
-      observer.close()
-      await obsPromise
+      await finishObserver(observer, obsPromise)
     }
   })
 
@@ -6606,8 +6603,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       expect(chat.container.textContent).not.toContain('전송 확인 중')
     } finally {
       releaseMain?.()
-      observerCtrl?.close()
-      await observerStream
+      await finishObserver(observerCtrl, observerStream)
       chat?.unmount()
       bumpSessionEpoch()
     }
@@ -6771,16 +6767,17 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     authSession.value = adminSession
     expect(canFetchPortraitForSession(adminSession)).toBe(true)
 
-    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       seenUrls.push(url)
-      if (url.includes('/graphql') && url.includes('PersonalKeepersWireListQuery')) {
+      const operation = graphqlOperation(url, init)
+      if (operation === 'PersonalKeepersWireListQuery') {
         return new Response(JSON.stringify({ data: { personalKeepers: [] } }), { status: 200, headers: { 'Content-Type': 'application/json' } })
       }
-      if (url.includes('/graphql') && url.includes('PersonalKeepersWireProviderAccountsQuery')) {
+      if (operation === 'PersonalKeepersWireProviderAccountsQuery') {
         return new Response(JSON.stringify({ data: { providerAccounts: { accounts: [], runtimes: [] } } }), { status: 200, headers: { 'Content-Type': 'application/json' } })
       }
-      if (url.includes('/graphql') && url.includes('IntegrationsReadQuery')) {
+      if (operation === 'IntegrationsReadQuery') {
         return new Response(JSON.stringify({ data: { personIntegrations: [] } }), { status: 200, headers: { 'Content-Type': 'application/json' } })
       }
       if (isKeepersRosterGqlUrl(url)) {
@@ -6827,8 +6824,8 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     expect(document.activeElement).toBe(wsView.getByTestId('keepers-scope-personal'))
     await waitFor(() => {
       expect(wsView.getByTestId('ma-personal-keepers-workspace')).toBeTruthy()
-      expect(seenUrls.some((u) => u.includes('/graphql') && u.includes('PersonalKeepersWireListQuery'))).toBe(true)
-      expect(seenUrls.some((u) => u.includes('/graphql') && u.includes('PersonalKeepersWireProviderAccountsQuery'))).toBe(true)
+      expect(seenUrls.some((u) => graphqlOperation(u) === 'PersonalKeepersWireListQuery')).toBe(true)
+      expect(seenUrls.some((u) => graphqlOperation(u) === 'PersonalKeepersWireProviderAccountsQuery')).toBe(true)
     })
     wsView.unmount()
 
@@ -6836,9 +6833,8 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     for (const denied of [makeSignedOutSession(), makePlayerSession()]) {
       seenUrls.length = 0
       authSession.value = denied
-      const deniedView = render(html`<${RoutedScreen} screen=${KeepersWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+      const deniedView = await act(async () => render(html`<${RoutedScreen} screen=${KeepersWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`))
       expect(deniedView.getByTestId('keepers-mode-notice')).toBeTruthy()
-      await new Promise((r) => setTimeout(r, 20))
       expect(seenUrls).toEqual([])
       deniedView.unmount()
     }
@@ -6883,8 +6879,8 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     expect(hdrView.queryByRole('button', { name: 'Delete' })).toBeNull()
     hdrView.unmount()
 
-    const workView = render(html`<${KeeperWorkSandboxTab} keeperName="code-reviewer-sister" ownership=${{ kind: 'operator' }} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
-    await new Promise((r) => setTimeout(r, 20))
+    const workView = await act(async () => render(html`<${KeeperWorkSandboxTab} keeperName="code-reviewer-sister" ownership=${{ kind: 'operator' }} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`))
+    expect(workView.getByTestId('keeper-tool-calls-admin-locked')).toBeTruthy()
     expect(seenUrls.some((u) => u.includes('/tool-calls'))).toBe(false)
     workView.unmount()
 
@@ -6917,10 +6913,11 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     expect(canFetchPortraitForSession(authSession.value)).toBe(false)
     const playerCmp = render(html`<${KeeperDebugCompanion} keeperName="code-reviewer-sister" ownership=${{ kind: 'operator' }} onClose=${vi.fn()} onInspect=${vi.fn()} />`)
     expect(playerCmp.getByTestId('companion-turn-records-locked')).toBeTruthy()
-    fireEvent.click(playerCmp.getByRole('tab', { name: 'Context' }))
+    await act(async () => {
+      fireEvent.click(playerCmp.getByRole('tab', { name: 'Context' }))
+    })
     expect(playerCmp.getByTestId('companion-context-locked')).toBeTruthy()
     expect(playerCmp.getByTestId('companion-last-prompt-admin-locked')).toBeTruthy()
-    await new Promise((r) => setTimeout(r, 20))
     expect(seenUrls).toEqual([])
     playerCmp.unmount()
 
@@ -6936,7 +6933,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     const seenUrls: string[] = []
     const json = (data: unknown) =>
       new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } })
-    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       seenUrls.push(url)
       if (url.includes('/chat/history/page')) {
@@ -6963,7 +6960,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       if (url.includes('/api/v1/keepers/turn/interrupt')) {
         return json({ ok: true, interrupted: true })
       }
-      if (url.includes('/graphql') && url.includes('KeepersApiToolApprovalModesQuery')) {
+      if (graphqlOperation(url, init) === 'KeepersApiToolApprovalModesQuery') {
         return json({
           data: { keeperToolApprovalModes: { defaultMode: 'AUTO', overrides: [], restoreError: null } },
         })
@@ -7209,7 +7206,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       return Response.json({ rows: [] })
     }))
 
-    const observerStream = startObserverStream()
+    const observerStream = startObserverStream({ autoReconnect: false })
     const chat = render(html`<${KeeperChatTab} keeper=${keeper} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
     try {
       await chat.findByText(baseline.content)
@@ -7274,8 +7271,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       expect(document.activeElement).toBe(replacement)
     } finally {
       chat.unmount()
-      observer?.close()
-      await observerStream
+      await finishObserver(observer, observerStream)
     }
   })
 
@@ -7813,7 +7809,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
         priority: 1,
         goalId: 'g-1',
         lastTransitionAt: '2026-12-15T00:00:00Z',
-        lifecycle: { __typename: 'TaskClaimed', assignee: 'luna' },
+        lifecycle: { __typename: 'TaskClaimed', assigneeName: 'luna' },
       }],
     }, 'luna')
     expect(scoped).toEqual({

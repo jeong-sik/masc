@@ -65,18 +65,16 @@ type mention_kind =
     [Some] for user mentions when Discord's [mentions] array supplied a
     display name; role and channel mentions are currently recorded with
     [None] until a guild cache is wired in. *)
-type inbound_attachment =
+type inbound_attachment = Discord_attachment.metadata =
   { ia_id : string
   ; ia_filename : string
-  ; ia_size : int
-  ; ia_url : string
+  ; ia_size : int option
   ; ia_content_type : string option
   }
-(** A file Discord says came with a message. [id], [filename], [size] and
-    [url] are required by the Attachment object; [content_type] is optional and
-    is left absent rather than guessed from the filename. The bytes are not
-    here -- [url] is where they live, and fetching them is a separate decision
-    with its own size and trust questions. *)
+(** Metadata carried into a turn. Discord CDN URLs expire. The
+    attachment ID lets a bound turn fetch a fresh URL from the original
+    message without putting the signed URL in the prompt or the ledger.
+    Components may omit a size or a media type, represented as [None]. *)
 
 (* The readable body of a message: its text, plus one line per attachment.
    Discord sends [content] empty when a file is posted with no caption, so
@@ -85,9 +83,19 @@ type inbound_attachment =
 val content_with_attachments :
   content:string -> attachments:inbound_attachment list -> string
 
-val content_with_attachments_hiding_urls :
-  hide_urls_for:string list -> content:string -> attachments:inbound_attachment list -> string
-(** For attachments admitted by ID, keep the readable name and omit the signed URL. *)
+type inbound_body =
+  { text : string
+  ; content : string
+  ; rich_omitted : bool
+  }
+
+val inbound_body :
+  max_bytes:int -> authored_content:string -> rich_content:Discord_message_body.t ->
+  attachments:inbound_attachment list -> inbound_body
+(** Reserve the authored text and file lines first. Only the intervening
+    display data can be shortened. [text] omits the file lines for the
+    timeline. [rich_omitted] survives even when no marker can fit.
+    A mandatory body over budget still reaches the caller's validation. *)
 
 type resolved_mention =
   { mention_id : string
@@ -149,7 +157,8 @@ type dispatched_event =
         (** Nonblank [member.nick] observed in this guild. It is a label for
             this message's author in this guild. [author_id] is unchanged. *)
       ; attachments : inbound_attachment list
-        (** Files Discord says came with the message. Required fields per the
+        (** Visible files, excluding spoilers and unreferenced V2 uploads.
+            Required fields per the
             Attachment object are [id], [filename], [size], [url] and
             [proxy_url]; [content_type] is optional and stays [None] rather
             than being guessed from the name.
@@ -159,6 +168,7 @@ type dispatched_event =
             files" look the same here. MASC asks for that intent in
             [default_intents], which is what makes this field mean what it
             says. *)
+      ; rich_content : Discord_message_body.t
       ; raw_content : string
         (** The message text as Discord sent it, mentions still
             [<@snowflake>]. {!render_content} names them once the channel
@@ -314,6 +324,7 @@ type gateway_effect =
   | Send_frame of frame
   | Schedule_heartbeat of { interval_ms : int }
   | Schedule_backoff of { delay_ms : int }
+  | Respond_to_interaction of Discord_interaction.t
   | Emit_event of dispatched_event   (** Surface to caller's on_event. *)
   | Emit_ambient of dispatched_event
       (** Record-only delivery of what the bot did not do itself: a
@@ -340,13 +351,20 @@ and trigger_policy =
   | Mention_only
   | Mention_or_thread
       (** Mention in regular channels, auto-respond in Discord threads. *)
-  | User_only of string  (** Discord user snowflake. *)
+  | User_only of string  (** A stored invalid ID never matches an author. *)
   | All
 
 val parse_trigger_policy : string -> (trigger_policy, string) result
-(** Decodes [DISCORD_TRIGGER_POLICY] env value. Accepts exactly
+(** Validates new settings and bindings. Accepts exactly
     ["mention_only"], ["mention_or_thread"], ["user_only:<snowflake>"], ["all"]. Anything
     else returns [Error] — no string-classifier inference. *)
+
+val parse_stored_trigger_policy : string -> (trigger_policy, string) result
+(** Read runtime.toml, a binding or a saved override. Keep a nonempty [user_only]
+    ID verbatim even if malformed so the restriction can be seen and removed. *)
+
+val validate_trigger_policy : trigger_policy -> (unit, string) result
+(** Require a Discord user snowflake when writing a [User_only] policy. *)
 
 val message_starts_turn :
   trigger_policy ->
@@ -362,7 +380,7 @@ val message_starts_turn :
     again when the channel's binding sets its own. *)
 
 val trigger_policy_to_string : trigger_policy -> string
-(** Inverse of {!parse_trigger_policy}. Used for diagnostics and API exposure. *)
+(** Serialize the policy for storage, diagnostics and API exposure. *)
 
 (** {1 The state machine itself} *)
 

@@ -260,12 +260,13 @@ let await_unlisted clock config id = await clock (fun () ->
 let machine_runtime_config ~enabled = Printf.sprintf {|[providers.local]
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:1/v1"
-[models.sample]
-api-name = "sample"
-max-context = 1024
-[local.sample]
 [runtime]
-default = "local.sample"
+default = "main"
+[runtime.orders.main]
+steps = [{ service = "local", model = "sample" }]
+[runtime.services.local.models.sample]
+max-context = 1024
+tools-support = false
 [machines.msx]
 enabled = %b
 [machines.dos]
@@ -388,6 +389,12 @@ let test_start_and_cleanup_failures_remain_optional () = with_fixture (fun env _
   await_phase clock config initializing "detached";
   let startup_error = attach config dir "start-error" in
   await_phase clock config startup_error "failed";
+  let prefix = Printf.sprintf "start-error instance %s did not start: " startup_error in
+  check bool "a worker that did not start leaves a warning that names its instance" true
+    (Log.Ring.recent ~limit:Log.Ring.capacity ~order:`Oldest_first ()
+     |> List.exists (fun (entry : Log.Ring.entry) ->
+       entry.level = Log.Warn && String.equal entry.module_name "LaneAddon"
+       && String.starts_with ~prefix entry.message));
   (* Its worker fiber may still be closing the independent switch. *)
   await clock (fun () -> Result.is_error
     (dispatch config Runtime.Observe ["instance_id", `String startup_error]));
@@ -867,6 +874,18 @@ let test_unreadable_retained_bindings_are_isolated () = with_fixture (fun env _ 
     check bool "the operator is told why the record is unreadable" true
       (refusal Lane_addon_sources.Operator_configuration retained_id
        <> refusal Lane_addon_sources.Operator_configuration "absent-instance")) unreadable_ids;
+  let slice_refusal access instance_id =
+    match Runtime.dispatch ~config ~access ~operation:Runtime.Slice
+      (`Assoc ["instance_id", `String instance_id]) with
+    | Error message -> message
+    | Ok _ -> fail "an unreadable or absent instance has no slice" in
+  List.iter (fun retained_id ->
+    check string "another caller's slice does not tell an unreadable record from an absent one"
+      (slice_refusal (Lane_addon_sources.Keeper "someone") "absent-instance")
+      (slice_refusal (Lane_addon_sources.Keeper "someone") retained_id);
+    check bool "the operator's slice says the record is unreadable" true
+      (slice_refusal Lane_addon_sources.Operator_configuration retained_id
+       <> slice_refusal Lane_addon_sources.Operator_configuration "absent-instance")) unreadable_ids;
   let slice access = unwrap (Runtime.dispatch ~config ~access ~operation:Runtime.Slice (`Assoc [])) in
   let coverage_sources access =
     slice access |> member "coverage" |> Yojson.Safe.Util.to_list |> List.map (text "source_id") in
@@ -1195,6 +1214,45 @@ let test_activity_from_another_domain_reaches_the_owner () =
     detach config id;
     await_phase clock config id "detached")
 
+(* What makes an instance attached in run "world" private to [keeper]: its
+   binding reads a declaration whose webhook carries that Keeper's identity.
+   The declaration is off, so it needs no signing key and runs no worker. *)
+let private_source config dir keeper =
+  let directory = Filename.concat dir ".masc/config/lane-addons" in
+  Fs_compat.mkdir_p directory;
+  let package = Filename.concat dir "inbox.toml" in
+  write package {|id="inbox"
+revision="1"
+title="Inbox"
+image="fixture:1"
+command=["fixture"]
+contributions=["observe"]
+[resources]
+cpus=0.5
+memory_bytes=67108864
+pids=16
+max_reply_bytes=4096
+[world.outputs.received]
+all_lanes=true
+|};
+  write (Filename.concat directory "inbox.toml") (Printf.sprintf {|id="inbox"
+enabled=false
+run_id="world"
+manifest_path=%S
+[binding]
+sources=[]
+[[webhooks]]
+id="receive"
+direction="inbound"
+protocol="masc_v1"
+identity={kind="keeper",keeper=%S}
+output_id="received"
+secret_name="signing"
+|} package keeper);
+  ignore (unwrap (Runtime.reconcile_configuration ~config ~directory));
+  `Assoc ["sources",`List [`Assoc ["source_id",`String "inbox";"kind",`String "lane_output";
+    "installation_id",`String "inbox";"selection",`String "latest_completed"]]]
+
 let test_mcp_attribution_does_not_authorize_private_lane () =
   with_fixture (fun env sw config dir _state ->
     ignore (Workspace.init config ~agent_name:(Some "fixture-operator"));
@@ -1204,14 +1262,9 @@ let test_mcp_attribution_does_not_authorize_private_lane () =
     let meta_path = Keeper_types_profile.keeper_meta_path config owner in
     Fs_compat.mkdir_p (Filename.dirname meta_path);
     Fs_compat.save_file meta_path (Yojson.Safe.to_string (Keeper_meta_json.meta_to_json meta));
-    let run_id = "mcp-private-" ^ Store.digest dir in
-    Fusion_run_registry.register_running (Fusion_run_registry.global ()) ~run_id
-      ~keeper:owner ~preset:"default" ~roster:Fusion_types.preset_roster
-      ~topology:Fusion_types.Simple ~started_at:1.;
     let id = unwrap (Runtime.dispatch ~caller:owner ~config ~operation:Runtime.Attach
       (`Assoc ["manifest_path",`String (manifest dir "good");"run_id",`String "world";
-        "binding",`Assoc ["sources",`List [`Assoc ["source_id",`String "fusion";
-          "kind",`String "fusion_run";"run_id",`String run_id]]]])) |> text "instance_id" in
+        "binding",private_source config dir owner])) |> text "instance_id" in
     let clock = Eio.Stdenv.clock env in
     await clock (fun () -> int "observation_seq" (instance config id) = 1);
     let owner_view = unwrap (Runtime.dispatch ~caller:owner ~config
@@ -1253,75 +1306,34 @@ let test_mcp_attribution_does_not_authorize_private_lane () =
         detach config id;
         await_phase clock config id "detached"))
 
-let test_fusion_status_hint_wakes_only_its_bound_run () =
-  with_fixture (fun env _sw config dir _state ->
-    let watcher run_id =
-      Fusion_run_registry.register_running (Fusion_run_registry.global ()) ~run_id
-        ~keeper:"fixture-owner" ~preset:"default" ~roster:Fusion_types.preset_roster
-        ~topology:Fusion_types.Simple ~started_at:1.;
-      unwrap (Runtime.dispatch ~caller:"fixture-owner" ~config ~operation:Runtime.Attach (`Assoc [
-        "manifest_path",`String (manifest dir "good");"run_id",`String "world";
-        "binding",`Assoc ["sources",`List [`Assoc [
-          "source_id",`String "fusion";"kind",`String "fusion_run";
-          "run_id",`String run_id]]]])) |> text "instance_id" in
-    let one = watcher "fusion-one" and two = watcher "fusion-two" in
-    let clock = Eio.Stdenv.clock env in
-    let request caller operation fields = Runtime.dispatch ~caller ~config ~operation (`Assoc fields) in
-    let inspect_owned id = unwrap (request "fixture-owner" Runtime.Inspect ["instance_id",`String id])
-      |> member "instances" |> Yojson.Safe.Util.to_list |> List.hd in
-    let seq id = int "observation_seq" (inspect_owned id) in
-    await clock (fun () -> seq one=1 && seq two=1);
-    let foreign = unwrap (request "another-keeper" Runtime.Inspect []) in
-    check Alcotest.int "foreign inspect enumerates no private instances" 0
-      (member "instances" foreign |> Yojson.Safe.Util.to_list |> List.length);
-    check Alcotest.int "foreign inspect exposes no private rows" 0
-      (member "rows" foreign |> Yojson.Safe.Util.to_list |> List.length);
-    let foreign_slice = unwrap (request "another-keeper" Runtime.Slice ["run_id",`String "world"]) in
-    check Alcotest.int "foreign retained slice exposes no private rows" 0
-      (member "rows" foreign_slice |> Yojson.Safe.Util.to_list |> List.length);
-    let denied operation fields =
-      match Lane_addon_runtime.dispatch ~caller:"another-keeper"
-          ~access:(Lane_addon_sources.Keeper "another-keeper") ~config ~operation
-          (`Assoc (("instance_id",`String one)::fields)) with
-      | Error (Runtime.Request_rejected detail) ->
-          check string "private instance is denied before read or mutation"
-            "Lane instance is unavailable to this caller" detail
-      | Error (Runtime.Policy_rejected detail) ->
-          failf "access denial became policy rejection: %s" detail
-      | Error (Runtime_failed detail) -> failf "access denial became runtime failure: %s" detail
-      | Ok _ -> fail "another Keeper read or mutated private evidence" in
-    List.iter (fun (operation,fields) -> denied operation fields)
-      [Runtime.Evidence,["row_ids",`List []]; Runtime.Observe,[]; Runtime.Detach,[];
-       Runtime.Act,["expected_incarnation",`String one;"request_id",`String "foreign";"action",`Assoc []];
-       Runtime.Action_status,["request_id",`String "foreign"]];
-    Runtime.notify_fusion_run ~run_id:"fusion-one";
-    await clock (fun () -> seq one=2);
-    check Alcotest.int "another Fusion binding did not run" 1 (seq two);
-    List.iter (fun id -> ignore (unwrap (request "fixture-owner" Runtime.Detach ["instance_id",`String id]))) [one;two];
-    List.iter (fun id -> await clock (fun () -> phase (inspect_owned id) = "detached")) [one;two];
-    Runtime.For_testing.reset ();
-    let owner_slice = unwrap (request "fixture-owner" Runtime.Slice ["run_id",`String "world"]) in
-    check bool "owner can read durable evidence after restart" true
-      (member "rows" owner_slice |> Yojson.Safe.Util.to_list <> []);
-    let foreign_slice = unwrap (request "another-keeper" Runtime.Slice ["run_id",`String "world"]) in
-    check Alcotest.int "durable ownership still hides private rows after restart" 0
-      (member "rows" foreign_slice |> Yojson.Safe.Util.to_list |> List.length))
-
-let test_private_fusion_reads_survive_retirement () = with_fixture (fun env _sw config dir _state ->
+let test_private_reads_survive_retirement () = with_fixture (fun env _sw config dir _state ->
   let owner = "private-owner" and foreign = "private-reader" in
-  let run_id = "private-fusion-" ^ Store.digest dir in
-  Fusion_run_registry.register_running (Fusion_run_registry.global ()) ~run_id
-    ~keeper:owner ~preset:"default" ~roster:Fusion_types.preset_roster
-    ~topology:Fusion_types.Simple ~started_at:1.;
   let call caller operation fields = Runtime.dispatch ~caller ~config ~operation (`Assoc fields) in
   let id = unwrap (call owner Runtime.Attach ["manifest_path",`String (manifest dir "good");
-    "run_id",`String "private-world";"binding",`Assoc ["sources",`List [`Assoc [
-      "source_id",`String "fusion";"kind",`String "fusion_run";"run_id",`String run_id]]]])
+    "run_id",`String "world";"binding",private_source config dir owner])
     |> text "instance_id" in
   let clock = Eio.Stdenv.clock env in
   await clock (fun () -> int "observation_seq" (instance config id) = 1);
   let view = unwrap (call owner Runtime.Inspect ["instance_id",`String id]) in
   let row_id = member "rows" view |> Yojson.Safe.Util.to_list |> List.hd |> text "id" in
+  let lane_id = member "rows" view |> Yojson.Safe.Util.to_list |> List.hd |> text "lane_id" in
+  let package_lane = String.sub lane_id (String.length id + 1) (String.length lane_id - String.length id - 1) in
+  let slice_of caller lane = call caller Runtime.Slice ["lane_id",`String lane] in
+  check (Alcotest.list string) "a lane named as its row carries it answers that row" [row_id]
+    (unwrap (slice_of owner lane_id) |> member "rows" |> Yojson.Safe.Util.to_list |> List.map (text "id"));
+  check bool "the package's own lane name is refused" true (Result.is_error (slice_of owner package_lane));
+  check bool "an instance id alone is no lane" true (Result.is_error (slice_of owner id));
+  check bool "a package lane with a slash is told the form of a lane_id" true
+    (match slice_of owner "outputs/producer/count" with
+     | Error message -> String.ends_with ~suffix:"as a row carries it" message
+     | Ok _ -> false);
+  let slice_instance caller instance = call caller Runtime.Slice ["instance_id",`String instance] in
+  check (Alcotest.list string) "an instance answers its rows" [row_id]
+    (unwrap (slice_instance owner id) |> member "rows" |> Yojson.Safe.Util.to_list |> List.map (text "id"));
+  check bool "another Keeper's instance is refused in the words of an absent one" true
+    (match slice_instance foreign id, slice_instance owner "absent-instance" with
+     | Error hidden, Error absent -> hidden = absent
+     | (Ok _ | Error _), (Ok _ | Error _) -> false);
   let unverified = Lane_addon_runtime.dispatch ~caller:owner ~config ~operation:Runtime.Inspect (`Assoc [])
     |> Result.map_error Lane_addon_runtime.error_to_string |> unwrap in
   check Alcotest.int "bare caller attribution never grants private access" 0
@@ -1384,17 +1396,10 @@ let test_mcp_attributed_name_is_not_private_lane_authority () =
     Fun.protect ~finally:(fun () ->
       List.iter Client_registry_eio.unregister_mcp_session
         [anonymous_session; owner_session; foreign_session; operator_session]) (fun () ->
-      let run_id = "mcp-private-" ^ Store.digest dir in
-      Fusion_run_registry.register_running (Fusion_run_registry.global ()) ~run_id
-        ~keeper:owner ~preset:"default" ~roster:Fusion_types.preset_roster
-        ~topology:Fusion_types.Simple ~started_at:1.;
-      let binding = `Assoc ["sources", `List [`Assoc [
-        "source_id", `String "fusion"; "kind", `String "fusion_run";
-        "run_id", `String run_id]]] in
       let id = unwrap (Lane_addon_runtime.dispatch ~caller:owner
         ~access:(Lane_addon_sources.Keeper owner) ~config ~operation:Runtime.Attach
         (`Assoc ["manifest_path", `String (manifest dir "good");
-          "run_id", `String "mcp-private-world"; "binding", binding])
+          "run_id", `String "world"; "binding", private_source config dir owner])
         |> Result.map_error Lane_addon_runtime.error_to_string)
         |> text "instance_id" in
       let clock = Eio.Stdenv.clock env in
@@ -1418,8 +1423,6 @@ let test_mcp_attributed_name_is_not_private_lane_authority () =
         (Tool_result.is_success first);
       check Alcotest.int "first attributed call exposes no private instance" 0
         (member "instances" (Tool_result.data first) |> Yojson.Safe.Util.to_list |> List.length);
-      check Alcotest.int "first attributed call exposes no private rows" 0
-        (member "rows" (Tool_result.data first) |> Yojson.Safe.Util.to_list |> List.length);
       check bool "first call cached only an attributed name" true
         (match Client_registry_eio.get_resolved_name anonymous_session with
          | Some (name, false) -> String.equal name owner
@@ -1429,12 +1432,19 @@ let test_mcp_attributed_name_is_not_private_lane_authority () =
         (Tool_result.is_success anonymous);
       check Alcotest.int "cached attribution exposes no private instance" 0
         (member "instances" (Tool_result.data anonymous) |> Yojson.Safe.Util.to_list |> List.length);
-      check Alcotest.int "cached attribution exposes no private rows" 0
-        (member "rows" (Tool_result.data anonymous) |> Yojson.Safe.Util.to_list |> List.length);
+      check bool "cached attribution cannot read the private instance" false
+        (Tool_result.is_success (inspect anonymous_session (`Assoc ["instance_id", `String id])));
       let owned = inspect ~bearer:(Masc_test_deps.gate_principal owner) owner_session empty in
       check bool "valid Keeper credential reads its private instance" true
         (Tool_result.is_success owned);
-      let owned_rows = member "rows" (Tool_result.data owned) |> Yojson.Safe.Util.to_list in
+      check bool "a listing leaves the package and the rows to the instance's own read" true
+        (match member "instances" (Tool_result.data owned) |> Yojson.Safe.Util.to_list with
+         | [listed] -> text "instance_id" listed = id && int "rows_count" listed = 1
+             && member "package" listed = `Null && member "rows" (Tool_result.data owned) = `Null
+         | [] | _ :: _ :: _ -> false);
+      let owned_rows = inspect ~bearer:(Masc_test_deps.gate_principal owner) owner_session
+          (`Assoc ["instance_id", `String id])
+        |> Tool_result.data |> member "rows" |> Yojson.Safe.Util.to_list in
       check Alcotest.int "valid owner sees its private instance" 1
         (member "instances" (Tool_result.data owned) |> Yojson.Safe.Util.to_list |> List.length);
       check Alcotest.int "valid owner sees its private row" 1 (List.length owned_rows);
@@ -1466,14 +1476,9 @@ let test_mcp_attributed_name_is_not_private_lane_authority () =
 let test_private_broadcast_retry_uses_saved_visibility () = with_fixture (fun env _ config dir _ ->
   let owner = "private-broadcast-owner" in
   ignore (Workspace.init config ~agent_name:(Some owner));
-  let run_id = "private-broadcast-" ^ Store.digest dir in
-  Fusion_run_registry.register_running (Fusion_run_registry.global ()) ~run_id
-    ~keeper:owner ~preset:"default" ~roster:Fusion_types.preset_roster
-    ~topology:Fusion_types.Simple ~started_at:1.;
   let id = Runtime.dispatch ~caller:owner ~config ~operation:Runtime.Attach
-    (`Assoc ["manifest_path",`String (manifest dir "good");"run_id",`String "private-world";
-      "binding",`Assoc ["sources",`List [`Assoc ["source_id",`String "fusion";
-        "kind",`String "fusion_run";"run_id",`String run_id]]]]) |> unwrap |> text "instance_id" in
+    (`Assoc ["manifest_path",`String (manifest dir "good");"run_id",`String "world";
+      "binding",private_source config dir owner]) |> unwrap |> text "instance_id" in
   let clock = Eio.Stdenv.clock env in
   await clock (fun () -> int "observation_seq" (instance config id) = 1);
   let selected = Runtime.dispatch ~caller:owner ~config ~operation:Runtime.Inspect
@@ -2002,7 +2007,7 @@ sources = []
   let surface tools =
     Keeper_capability_surface.create_with_descriptors
       ~tool_descriptors:(List.map Keeper_lane_addon_descriptor.create tools)
-      ~tool_deny:[] ~sandbox_profile:Keeper_types_profile.Docker ~skill_names:None
+      ~tool_deny:[] ~skill_names:None
       ~global_skill_catalog:Keeper_skill_catalog.empty
       ~skill_inventory:(Keeper_skill_inventory.of_snapshot snapshot) in
   let admitted = surface frozen in
@@ -2820,7 +2825,7 @@ exclude_actor = false
   let descriptor = await_export () in
   let snapshot = Skill_catalog_snapshot.config_unreadable ~detail:"fixture has no Skill sources" in
   let capability_surface = Keeper_capability_surface.create_with_descriptors
-      ~tool_descriptors:[descriptor] ~tool_deny:[] ~sandbox_profile:Keeper_types_profile.Docker
+      ~tool_descriptors:[descriptor] ~tool_deny:[]
       ~skill_names:None ~global_skill_catalog:Keeper_skill_catalog.empty
       ~skill_inventory:(Keeper_skill_inventory.of_snapshot snapshot) in
   let meta = Masc_test_deps.meta_of_json_fixture
@@ -2906,11 +2911,9 @@ let () = run "Lane Add-on runtime" ["optional extension", [
     test_broadcast_retry_reconciles_receipt_during_slow_fanout;
   test_case "Broadcast intention and failed commit retain exact evidence" `Quick
     test_broadcast_pending_commit_recovers_same_identity;
-  test_case "Fusion read ownership survives retirement and restart" `Quick test_private_fusion_reads_survive_retirement;
+  test_case "private read ownership survives retirement and restart" `Quick test_private_reads_survive_retirement;
   test_case "MCP attribution never grants private Lane authority" `Quick
     test_mcp_attributed_name_is_not_private_lane_authority;
-  test_case "Fusion state hint wakes only the exact run binding" `Quick
-    test_fusion_status_hint_wakes_only_its_bound_run;
   test_case "a human MSX press wakes machine watchers exactly once" `Quick
     test_human_press_wakes_machine_watchers_once;
   test_case "a human MSX load wakes machine watchers exactly once" `Quick

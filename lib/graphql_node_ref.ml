@@ -14,6 +14,9 @@ type node_type =
   | Lane_addon_ask_node
   | Attachment_node
   | Repository_node
+  | Published_artifact_node
+  | Keeper_node
+  | Keeper_turn_node
 [@@deriving enumerate]
 
 let type_name = function
@@ -32,6 +35,9 @@ let type_name = function
   | Lane_addon_ask_node -> "LaneAddonAsk"
   | Attachment_node -> "Attachment"
   | Repository_node -> "Repository"
+  | Published_artifact_node -> "PublishedArtifact"
+  | Keeper_node -> "Keeper"
+  | Keeper_turn_node -> "KeeperTurn"
 
 module Keeper_group_ref = struct
   type t =
@@ -67,6 +73,7 @@ type board =
 type keeper_ask = { keeper_name : string; ask_id : string }
 type lane_addon_ask = { declaration_id : string; ask_id : string }
 type lane_addon = Ask of lane_addon_ask
+type keeper_turn = { keeper_name : string; turn_ref : Ids.Turn_ref.t }
 
 type node_ref =
   | Goal of string
@@ -82,6 +89,9 @@ type node_ref =
   | Lane_addon of lane_addon
   | Attachment of string
   | Repository of string
+  | Published_artifact of string
+  | Keeper of Keeper_id.Keeper_name.t
+  | Keeper_turn of keeper_turn
 
 let type_of_ref = function
   | Goal _ -> Goal_node
@@ -99,6 +109,9 @@ let type_of_ref = function
   | Lane_addon (Ask _) -> Lane_addon_ask_node
   | Attachment _ -> Attachment_node
   | Repository _ -> Repository_node
+  | Published_artifact _ -> Published_artifact_node
+  | Keeper _ -> Keeper_node
+  | Keeper_turn _ -> Keeper_turn_node
 
 (* A field of two columns. Each column is written as one RFC 3986 path segment,
    which holds no ['/'], so the ['/'] between them is the only one. *)
@@ -123,7 +136,8 @@ let field_of_ref = function
   | Keeper_tool_approval id
   | Wiki_page id
   | Attachment id
-  | Repository id -> id
+  | Repository id
+  | Published_artifact id -> id
   | Keeper_group group -> Keeper_group_ref.to_field group
   | Board (Post id) -> Board_types.Post_id.to_string id
   | Board (Comment id) -> Board_types.Comment_id.to_string id
@@ -131,6 +145,9 @@ let field_of_ref = function
   | Keeper_ask { keeper_name; ask_id } -> field_of_columns keeper_name ask_id
   | Lane_addon (Ask { declaration_id; ask_id }) ->
       field_of_columns declaration_id ask_id
+  | Keeper name -> Keeper_id.Keeper_name.to_string name
+  | Keeper_turn { keeper_name; turn_ref } ->
+      field_of_columns keeper_name (Ids.Turn_ref.to_string turn_ref)
 
 let separator = ':'
 
@@ -175,6 +192,17 @@ let ref_of_field node_type field =
       Option.map (fun (_sha256 : string) -> Attachment field)
         (Result.to_option (Attachment_store.parse_id field))
   | Repository_node -> Some (Repository field)
+  | Published_artifact_node ->
+      if Published_artifact.valid_id field then Some (Published_artifact field)
+      else None
+  | Keeper_node ->
+      Option.map (fun name -> Keeper name)
+        (Result.to_option (Keeper_id.Keeper_name.of_string field))
+  | Keeper_turn_node ->
+      Option.bind (columns_of_field field) (fun (keeper_name, turn_ref) ->
+          Option.map
+            (fun turn_ref -> Keeper_turn { keeper_name; turn_ref })
+            (Ids.Turn_ref.of_string turn_ref))
 
 let node_type_of_name name =
   List.find_opt
@@ -197,13 +225,13 @@ type 'a loaded =
   | Found of 'a
   | Hidden
   | Forbidden of string
-  | Failed of string
+  | Failed of Gql_field_error.t
 
 let answer_one = function
   | Found value -> Ok (Some value)
   | Hidden -> Ok None
   | Forbidden reason -> Error (Gql_field_error.Forbidden reason)
-  | Failed detail -> Error (Gql_field_error.Failed detail)
+  | Failed error -> Error error
 
 let answer_each load items =
   let rec keep kept = function
@@ -212,6 +240,24 @@ let answer_each load items =
         (match load item with
          | Found value -> keep (value :: kept) rest
          | Hidden | Forbidden _ -> keep kept rest
-         | Failed detail -> Error (Gql_field_error.Failed detail))
+         | Failed error -> Error error)
   in
   keep [] items
+
+type ('ctx, 'value) pointed =
+  { typ : ('ctx, 'value option) Gql_field_error.Schema.typ
+  ; read : 'ctx -> string -> ('value option, Gql_field_error.t) result
+  }
+
+let keeper_field keeper name_of =
+  let module Schema = Gql_field_error.Schema in
+  Schema.io_field "keeper"
+    ~doc:
+      "The Keeper that keeperName names. Null when there is no name, or the \
+       roster lists no Keeper of that name."
+    ~typ:keeper.typ
+    ~args:Schema.Arg.[]
+    ~resolve:(fun info source ->
+      match name_of source with
+      | None -> Ok None
+      | Some name -> keeper.read info.Schema.ctx name)

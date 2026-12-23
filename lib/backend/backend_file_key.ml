@@ -22,6 +22,26 @@ let relative_path = String.map (function ':' -> '/' | c -> c)
 let reserved_prefix = ".."
 let reserved_component = String.starts_with ~prefix:reserved_prefix
 
+let component_error seg =
+  if seg = "" then
+    Some "Consecutive colons not allowed"
+  else if seg = "." || reserved_component seg then
+    Some "Path traversal detected"
+  else
+    (* Blocklist: reject only dangerous characters, allow UTF-8 *)
+    let has_dangerous = String.exists (fun c ->
+      let code = Char.code c in
+      code = 0 || code < 32 ||       (* null/control chars *)
+      c = '/' || c = '\\' ||         (* path separators *)
+      c = ':' ||                     (* key separator *)
+      c = '*' || c = '?' ||          (* wildcards *)
+      c = '"' || c = '\'' ||         (* quotes *)
+      c = '<' || c = '>' || c = '|'  (* shell metacharacters *)
+    ) seg in
+    if has_dangerous then
+      Some (Printf.sprintf "Invalid character in key segment '%s'" seg)
+    else None
+
 let staging_leaf leaf ~slot =
   (* A hash collision only shares a slot. Exclusive creation and the
      descriptor lock decide ownership. *)
@@ -46,10 +66,14 @@ let directory ~root parent =
     let prefix = if String.ends_with ~suffix:"/" dir then dir else dir ^ "/" in
     if String.starts_with ~prefix parent then Lease_group else Ordinary
 
+let lease_entry ~at_root name =
+  classify_name ~lease:true
+    ~patch:(at_root && String.equal name Storage_lock_path.config_patch_name) name
+
 let entry directory name =
-  classify_name ~lease:(directory <> Ordinary)
-    ~patch:(directory = Lease_root && String.equal name Storage_lock_path.config_patch_name)
-    name
+  match directory with
+  | Ordinary -> classify_name ~lease:false ~patch:false name
+  | Lease_root | Lease_group -> lease_entry ~at_root:(directory = Lease_root) name
 
 let classify_native ~root path =
   entry (directory ~root (Filename.dirname path)) (Filename.basename path)

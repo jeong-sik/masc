@@ -12,6 +12,8 @@ type authorized =
   ; reads_keeper : (string -> bool) option
   ; authz_state : Authz_state.t option
   ; observer_instance_id : string
+  ; read_turn_census :
+      Workspace.config -> (Waiting.turns_waiting_typed, string) result
   }
 
 let keeper_list_max_limit = 200
@@ -140,6 +142,7 @@ type candle_decay_basis =
 
 type roster_ready_row =
   { rr_name : string
+  ; rr_keeper_id : string option
   ; rr_runtime_class : string
   ; rr_group : string option
   ; rr_ownership : ownership
@@ -155,8 +158,7 @@ type roster_ready_row =
   ; rr_attention : attention
   ; rr_runtime_lane_observation_json : string option
   ; rr_runtime_path_rest : path_rest
-  ; rr_operator_disposition : string option
-  ; rr_operator_disposition_reason : string option
+  ; rr_actions : Keeper_execution_receipt.operator_actions
   ; rr_failing_since : float option
   ; rr_turn_failure_streak : turn_failure_streak option
   ; rr_recent_turns : recent_turns option
@@ -207,21 +209,6 @@ type roster_row =
   | Row_declared of roster_declared_row
   | Row_unreadable of roster_unreadable_row
 
-type roster_page =
-  { rp_observer_instance_id : string
-  ; rp_keepers : roster_row list
-  ; rp_count : int
-  ; rp_total : int
-  ; rp_limit : int
-  ; rp_truncated : bool
-  ; rp_offset : int option
-  ; rp_next_offset : int option
-  ; rp_roster_revision : string option
-  ; rp_name : string option
-  ; rp_projection_cache_bypassed : bool
-  ; rp_candle : Candle_observation.t option
-  ; rp_candle_decay : candle_decay_basis option
-  }
 
 (* ------------------------------------------------------------------------- *)
 (* Internal carriers for Query.keeperTurns                                   *)
@@ -310,27 +297,71 @@ type active_turn_view =
   ; atv_preview : turn_preview_view option
   }
 
+(* What the waiting read says of one Keeper: its summary, [None] when the
+   census does not name the Keeper, or why the fleet's waiting read failed. *)
+type turn_waiting =
+  (Waiting.keeper_turn_waiting option, Waiting.waiting_row list) result
+
 type turn_ready_entry =
   { tre_keeper_name : string
   ; tre_chat_control_token : string
   ; tre_turn : active_turn_view option
-  ; tre_waiting : Waiting.keeper_turn_waiting option
+  ; tre_waiting : turn_waiting
   }
 
 type turn_unavailable_entry =
   { tue_keeper_name : string
   ; tue_detail : string
-  ; tue_waiting : Waiting.keeper_turn_waiting option
+  ; tue_waiting : turn_waiting
   }
 
-type turn_entry =
+(* The caller may not read this Keeper's turn ([reads_keeper] said no). It
+   carries the name alone: nothing read for the turn is in it. *)
+type turn_refused_entry = { trf_keeper_name : string }
+
+(* The turn of a Keeper the caller may read. [Query.keeperTurns] lists these
+   only: it leaves a refused Keeper out. *)
+type readable_turn =
   | Turn_ready of turn_ready_entry
   | Turn_unavailable of turn_unavailable_entry
 
+type turn_entry =
+  | Turn_readable of readable_turn
+  | Turn_refused of turn_refused_entry
+
 type turns_snapshot =
   { ts_observer_instance_id : string
-  ; ts_keepers : turn_entry list
+  ; ts_keepers : readable_turn list
   ; ts_waiting_errors : Waiting.waiting_row list
+  }
+
+(* The turn of one Keeper as one page or node reads it ([Keeper.activeTurn]).
+   [Error] is a field error: no read judge, or an unreadable census. *)
+type turn_reader = Keeper_id.Keeper_name.t -> (turn_entry, string) result
+
+(* A Keeper Node (RFC every-entity-is-a-node §3.5): the Keeper's name, what
+   the roster observed of it, and the reader of its turn that every Keeper of
+   the same page or node read shares. *)
+type keeper =
+  { keeper_name : Keeper_id.Keeper_name.t
+  ; observation : roster_row
+  ; turns : turn_reader
+  }
+
+type roster_page =
+  { rp_observer_instance_id : string
+  ; rp_keepers : keeper list
+  ; rp_count : int
+  ; rp_total : int
+  ; rp_limit : int
+  ; rp_truncated : bool
+  ; rp_offset : int option
+  ; rp_next_offset : int option
+  ; rp_roster_revision : string option
+  ; rp_name : string option
+  ; rp_projection_cache_bypassed : bool
+  ; rp_candle : Candle_observation.t option
+  ; rp_candle_decay : candle_decay_basis option
   }
 
 let ownership_of_name authz_state name =
@@ -528,6 +559,7 @@ let roster_row_of_reading ~authz_state ~portrait ~candle_balance ~candle_revisio
       let meta = ready.meta in
       Row_ready
         { rr_name = name
+        ; rr_keeper_id = Option.map Keeper_id.Uid.to_string meta.keeper_id
         ; rr_runtime_class = ready.runtime_class
         ; rr_group = ready.group
         ; rr_ownership = ownership
@@ -552,15 +584,7 @@ let roster_row_of_reading ~authz_state ~portrait ~candle_balance ~candle_revisio
                   (Keeper_execution_receipt.runtime_lane_observation_to_yojson observation))
               ready.runtime_lane
         ; rr_runtime_path_rest = path_rest_of_reading ready.path_rest
-        ; rr_operator_disposition =
-            Option.map
-              (fun (kind, _) -> Keeper_execution_receipt.operator_disposition_kind_to_string kind)
-              ready.disposition
-        ; rr_operator_disposition_reason =
-            Option.map
-              (fun (_, reason) ->
-                Keeper_execution_receipt.operator_disposition_reason_to_string reason)
-              ready.disposition
+        ; rr_actions = ready.actions
         ; rr_failing_since = Option.map finite ready.failing_since
         ; rr_turn_failure_streak =
             Option.map
@@ -579,6 +603,15 @@ let roster_row_of_reading ~authz_state ~portrait ~candle_balance ~candle_revisio
         ; rr_candle_account_revision = revision
         }
 
+(* Every roster row is listed under a Keeper name (Keeper_roster_row.row_name),
+   so every row is a Keeper. *)
+let keeper_of_row ~authz_state ~portrait ~candle_balance ~candle_revision ~turns row =
+  { keeper_name = Keeper_roster_row.row_name row
+  ; observation =
+      roster_row_of_reading ~authz_state ~portrait ~candle_balance ~candle_revision row
+  ; turns
+  }
+
 let current_authz_head authz_state =
   match authz_state with
   | None -> None
@@ -592,7 +625,17 @@ let current_authz_head authz_state =
               Some (Authz_record.next_seq snap.Authz_zone.head)
           | Error (_ : Authz_zone.uncertain) -> None))
 
-let read_keepers_page ~(auth : authorized) ~fresh ~limit ~name ~offset =
+(* Candle wallet observations go to active Admin browser sessions only. *)
+let candle_observation ~(auth : authorized) =
+  if Keeper_access.is_admin_session auth.caller then
+    Some (Candle_observe.read ~now:Time_compat.now ~base_path:auth.config.base_path)
+  else None
+
+let candle_readers = function
+  | None -> ((fun ~keeper:_ -> None), fun ~keeper:_ -> None)
+  | Some obs -> (Candle_observe.balance obs, Candle_observe.account_revision_reader obs)
+
+let read_keepers_page ~(auth : authorized) ~turns ~fresh ~limit ~name ~offset =
   let* named =
     match name with
     | None -> Ok None
@@ -625,13 +668,7 @@ let read_keepers_page ~(auth : authorized) ~fresh ~limit ~name ~offset =
   let instance = auth.observer_instance_id in
   let request : Keeper_tool_surface.list_request = { fresh; named; limit } in
   Domain_pool_ref.submit_io_or_inline ~name:"Graphql_keepers.keepers" (fun () ->
-    let candle_obs =
-      if is_admin then
-        Some
-          (Candle_observe.read ~now:Time_compat.now
-             ~base_path:auth.config.base_path)
-      else None
-    in
+    let candle_obs = candle_observation ~auth in
     let candle_lazy = Option.map Lazy.from_val candle_obs in
     match
       Keeper_tool_surface.observer_detailed_page ?candle:candle_lazy
@@ -646,22 +683,13 @@ let read_keepers_page ~(auth : authorized) ~fresh ~limit ~name ~offset =
           | Keeper_roster_row.Detailed_named name -> None, Some name
           | Detailed_listed window -> window, None
         in
-        let candle_balance =
-          match candle_obs with
-          | None -> fun ~keeper:_ -> None
-          | Some obs -> Candle_observe.balance obs
-        in
-        let candle_revision =
-          match candle_obs with
-          | None -> fun ~keeper:_ -> None
-          | Some obs -> Candle_observe.account_revision_reader obs
-        in
+        let candle_balance, candle_revision = candle_readers candle_obs in
         Ok
           { rp_observer_instance_id = instance
           ; rp_keepers =
               List.map
-                (roster_row_of_reading ~authz_state:auth.authz_state ~portrait
-                   ~candle_balance ~candle_revision)
+                (keeper_of_row ~authz_state:auth.authz_state ~portrait
+                   ~candle_balance ~candle_revision ~turns)
                 rows
           ; rp_count = List.length rows
           ; rp_total = page.total
@@ -796,98 +824,216 @@ let open_tool_view_of (t : Preview.open_tool) : open_tool_view =
   ; otv_reach = Option.map Keeper_tool_reach.to_wire t.reach
   }
 
+let keeper_read_policy_missing = "Keeper read policy is not configured"
+
+let read_turn_census ~(auth : authorized) =
+  auth.read_turn_census auth.config
+  |> Result.map_error (Printf.sprintf "keeper name census failed: %s")
+
+let census_names = function
+  | Waiting.Typed_waiting_by_name rows -> List.map fst rows
+  | Waiting.Typed_waiting_unavailable { keeper_names; errors = _ } -> keeper_names
+
+let census_waiting census name : turn_waiting =
+  match census with
+  | Waiting.Typed_waiting_by_name rows -> Ok (List.assoc_opt name rows)
+  | Waiting.Typed_waiting_unavailable { keeper_names = _; errors } -> Error errors
+
+let census_waiting_errors = function
+  | Waiting.Typed_waiting_by_name _ -> []
+  | Waiting.Typed_waiting_unavailable { keeper_names = _; errors } -> errors
+
+(* One Keeper's turn: its owner's turn in flight and chat token, or why the
+   owner cannot be read. It reads memory only. *)
+let readable_turn_of ~base_path ~preparation_details_for census keeper_name =
+  let waiting = census_waiting census keeper_name in
+  match Keeper_owner_registry.get ~base_path ~keeper_name with
+  | Error error ->
+      Turn_unavailable
+        { tue_keeper_name = keeper_name
+        ; tue_detail = Keeper_owner_registry.lookup_error_to_string error
+        ; tue_waiting = waiting
+        }
+  | Ok owner ->
+      let turn_opt =
+        match Keeper_owner.turn_in_flight owner with
+        | None -> None
+        | Some (turn : Keeper_owner.turn_in_flight) ->
+            let preview_observed_through, preview =
+              Preview.current_for_turn_with_revision ~base_path ~keeper_name
+                ~interrupt_token:turn.interrupt_token
+            in
+            let include_preparation_timeline =
+              Option.exists (String.equal keeper_name) preparation_details_for
+            in
+            let token_str = Keeper_interrupt_token.to_string turn.interrupt_token in
+            Some
+              { atv_lane = turn.lane
+              ; atv_turn_ref =
+                  Keeper_autonomous_stream.current ~base_path ~keeper_name
+                  |> Option.map Ids.Turn_ref.to_string
+              ; atv_started_at_unix = turn.started_at
+              ; atv_interrupt_token = token_str
+              ; atv_owner_key =
+                  Sse_wire.keeper_turn_observation_key ~interrupt_token:token_str
+              ; atv_preview_observed_through = preview_observed_through
+              ; atv_preview =
+                  Option.map (preview_view_of ~include_preparation_timeline) preview
+              }
+      in
+      Turn_ready
+        { tre_keeper_name = keeper_name
+        ; tre_chat_control_token = Keeper_owner.chat_control_token owner
+        ; tre_turn = turn_opt
+        ; tre_waiting = waiting
+        }
+
 let read_keeper_turns ~(auth : authorized) ~preparation_details_for =
   match auth.reads_keeper with
-  | None -> Error "Keeper read policy is not configured"
+  | None -> Error keeper_read_policy_missing
   | Some reads_keeper ->
       Domain_pool_ref.submit_io_or_inline ~name:"Graphql_keepers.keeper_turns"
         (fun () ->
-          match Waiting.keeper_turns_by_name auth.config with
-          | Error detail ->
-              Error (Printf.sprintf "keeper name census failed: %s" detail)
-          | Ok waiting ->
-              let rows, waiting_errors =
-                match waiting with
-                | Waiting.Typed_waiting_by_name rows ->
-                    (List.map (fun (name, w) -> (name, Some w)) rows, [])
-                | Waiting.Typed_waiting_unavailable { keeper_names; errors } ->
-                    (List.map (fun name -> (name, None)) keeper_names, errors)
-              in
-              let visible =
-                List.filter (fun (keeper, _) -> reads_keeper keeper) rows
-              in
-              let base_path = auth.config.base_path in
-              let entries =
-                List.map
-                  (fun (keeper_name, waiting_opt) ->
-                    match Keeper_owner_registry.get ~base_path ~keeper_name with
-                    | Error error ->
-                        Turn_unavailable
-                          { tue_keeper_name = keeper_name
-                          ; tue_detail =
-                              Keeper_owner_registry.lookup_error_to_string error
-                          ; tue_waiting = waiting_opt
-                          }
-                    | Ok owner ->
-                        let turn_opt =
-                          match Keeper_owner.turn_in_flight owner with
-                          | None -> None
-                          | Some (turn : Keeper_owner.turn_in_flight) ->
-                              let preview_observed_through, preview =
-                                Preview.current_for_turn_with_revision ~base_path
-                                  ~keeper_name
-                                  ~interrupt_token:turn.interrupt_token
-                              in
-                              let include_preparation_timeline =
-                                Option.exists (String.equal keeper_name)
-                                  preparation_details_for
-                              in
-                              let token_str =
-                                Keeper_interrupt_token.to_string
-                                  turn.interrupt_token
-                              in
-                              Some
-                                { atv_lane = turn.lane
-                                ; atv_turn_ref =
-                                    Keeper_autonomous_stream.current ~base_path
-                                      ~keeper_name
-                                    |> Option.map Ids.Turn_ref.to_string
-                                ; atv_started_at_unix = turn.started_at
-                                ; atv_interrupt_token = token_str
-                                ; atv_owner_key =
-                                    Sse_wire.keeper_turn_observation_key
-                                      ~interrupt_token:token_str
-                                ; atv_preview_observed_through =
-                                    preview_observed_through
-                                ; atv_preview =
-                                    Option.map
-                                      (preview_view_of
-                                         ~include_preparation_timeline)
-                                      preview
-                                }
-                        in
-                        Turn_ready
-                          { tre_keeper_name = keeper_name
-                          ; tre_chat_control_token =
-                              Keeper_owner.chat_control_token owner
-                          ; tre_turn = turn_opt
-                          ; tre_waiting = waiting_opt
-                          })
-                  visible
-              in
-              Ok
-                { ts_observer_instance_id = auth.observer_instance_id
-                ; ts_keepers = entries
-                ; ts_waiting_errors = waiting_errors
-                })
+          Result.map
+            (fun census ->
+              { ts_observer_instance_id = auth.observer_instance_id
+              ; ts_keepers =
+                  census_names census
+                  |> List.filter reads_keeper
+                  |> List.map
+                       (readable_turn_of ~base_path:auth.config.base_path
+                          ~preparation_details_for census)
+              ; ts_waiting_errors = census_waiting_errors census
+              })
+            (read_turn_census ~auth))
+
+(* The reader of [Keeper.activeTurn] for one page, whose Keepers share it, or
+   for one [keeper_reader], whose Keepers share it too. A request that asks for
+   two pages has two readers.
+
+   The judge comes first, so a refused Keeper reads nothing of its turn.
+   [Query.keeperTurns] also asks [CanReadState]; the [/graphql] route asks it
+   of every query, so here the judge is the only question left.
+
+   The census is read at most once, when the first readable Keeper's
+   [activeTurn] is resolved, and never when no [activeTurn] is selected. It is
+   not kept past the request: the roster cache holds
+   [Keeper_tool_surface] pages, not this reader, and the response cache holds
+   no Keeper.
+
+   The census is a plain [Lazy.t]. Two fibers never force it at once, so it
+   cannot raise [Lazy.Undefined]: the GraphQL Io is the identity monad
+   ([Gql_field_error.Schema]), so one query's fields resolve one after
+   another in the fiber that runs the query, and only that query's values
+   hold this reader. While the census waits on the domain pool, that fiber
+   is suspended and nothing else can reach the [Lazy.t].
+
+   A readable Keeper's entry is the one [Query.keeperTurns] gives it without
+   [preparationDetailsFor]. A Keeper the census does not name (a declared
+   Keeper) has no waiting summary, and its owner read decides the rest. *)
+let turn_reader ~(auth : authorized) : turn_reader =
+  let census =
+    lazy
+      (Domain_pool_ref.submit_io_or_inline ~name:"Graphql_keepers.turn_census"
+         (fun () -> read_turn_census ~auth))
+  in
+  fun keeper_name ->
+    match auth.reads_keeper with
+    | None -> Error keeper_read_policy_missing
+    | Some reads_keeper ->
+        let name = Keeper_id.Keeper_name.to_string keeper_name in
+        if not (reads_keeper name) then Ok (Turn_refused { trf_keeper_name = name })
+        else
+          Result.map
+            (fun census ->
+              Turn_readable
+                (readable_turn_of ~base_path:auth.config.base_path
+                   ~preparation_details_for:None census name))
+            (Lazy.force census)
+
+module Name_map = Map.Make (Keeper_id.Keeper_name)
+
+type keeper_reader = Keeper_id.Keeper_name.t -> keeper Graphql_node_ref.loaded
+
+(* The Keepers [node(id:)] and every edge of one request read. Many Tasks can
+   name one Keeper, so a name's row is read once and kept in [loaded]. Only the
+   request's fiber calls the reader, one field after another (see
+   [turn_reader]), so [loaded] needs no lock. *)
+let keeper_reader ~(auth : authorized) : keeper_reader =
+  let turns = turn_reader ~auth in
+  let roster =
+    Domain_pool_ref.submit_io_or_inline ~name:"Graphql_keepers.keeper_names"
+      (fun () ->
+        let candle_obs = candle_observation ~auth in
+        Result.map
+          (fun row_of -> row_of, candle_readers candle_obs)
+          (Keeper_tool_surface.observer_keepers
+             ?candle:(Option.map Lazy.from_val candle_obs)
+             ~config:auth.config ()))
+  in
+  match roster with
+  (* The failure [Query.keepers] answers, with its message and its
+     KEEPER_ROSTER_UNAVAILABLE code. *)
+  | Error message ->
+      fun (_ : Keeper_id.Keeper_name.t) ->
+        Graphql_node_ref.Failed (Gql_field_error.Keeper_roster_unavailable message)
+  | Ok (row_of, (candle_balance, candle_revision)) ->
+      let read keeper_name =
+        Domain_pool_ref.submit_io_or_inline ~name:"Graphql_keepers.keeper" (fun () ->
+          match row_of keeper_name with
+          | None -> Graphql_node_ref.Hidden
+          | Some { Keeper_tool_surface.keeper_row; keeper_portrait } ->
+              Graphql_node_ref.Found
+                (keeper_of_row ~authz_state:auth.authz_state ~portrait:keeper_portrait
+                   ~candle_balance ~candle_revision ~turns keeper_row))
+      in
+      let loaded = ref Name_map.empty in
+      fun keeper_name ->
+        (match Name_map.find_opt keeper_name !loaded with
+         | Some answer -> answer
+         | None ->
+             let answer = read keeper_name in
+             loaded := Name_map.add keeper_name answer !loaded;
+             answer)
 
 (* ------------------------------------------------------------------------- *)
 (* GraphQL schema builders (polymorphic in ['ctx])                           *)
 (* ------------------------------------------------------------------------- *)
 
-type 'ctx roster_page_typ = ('ctx, roster_page option) Schema.typ
+type 'ctx roster_page_typ =
+  { page_typ : ('ctx, roster_page option) Schema.typ
+  ; keeper_typ : ('ctx, keeper option) Schema.typ
+  ; keeper_as_node : keeper -> ('ctx, [ `Node ]) Schema.abstract_value
+  ; turns_snapshot_typ : ('ctx, turns_snapshot option) Schema.typ
+  }
 
-let make_roster_page_typ () =
+let keeper_typ types = types.keeper_typ
+let keeper_as_node types = types.keeper_as_node
+
+let make_roster_types ~node_typ ~turn_entry_union ~inject_turn_entry ~turns_snapshot_typ () =
+  let module Receipt = Keeper_execution_receipt in
+  let receipt_enum name wire values =
+    Schema.enum name
+      ~values:(List.map (fun value ->
+        Schema.enum_value (String.uppercase_ascii (wire value)) ~value) values)
+  in
+  let receipt_kind =
+    receipt_enum "KeeperReceiptDispositionKind"
+      Receipt.operator_disposition_kind_to_string Receipt.all_of_operator_disposition_kind
+  in
+  let receipt_reason =
+    receipt_enum "KeeperReceiptDispositionReason"
+      Receipt.operator_disposition_reason_to_string Receipt.all_of_operator_disposition_reason
+  in
+  let receipt_disposition =
+    Schema.obj "KeeperReceiptDisposition"
+      ~fields:
+        [ Schema.field "kind" ~typ:(Schema.non_null receipt_kind) ~args:Arg.[]
+            ~resolve:(fun _ (kind, _) -> kind)
+        ; Schema.field "reason" ~typ:(Schema.non_null receipt_reason) ~args:Arg.[]
+            ~resolve:(fun _ (_, reason) -> reason)
+        ]
+  in
   let ownership_kind_enum =
     Schema.enum "KeeperOwnershipKind"
       ~values:
@@ -1380,12 +1526,19 @@ let make_roster_page_typ () =
         ; Schema.field "operatorDisposition"
             ~typ:Schema.string
             ~args:Arg.[]
-            ~resolve:(fun _ (r : roster_ready_row) -> r.rr_operator_disposition)
+            ~resolve:(fun _ (r : roster_ready_row) ->
+              Option.map (fun (kind, _) -> Receipt.operator_disposition_kind_to_string kind)
+                r.rr_actions.effective)
         ; Schema.field "operatorDispositionReason"
             ~typ:Schema.string
             ~args:Arg.[]
             ~resolve:(fun _ (r : roster_ready_row) ->
-              r.rr_operator_disposition_reason)
+              Option.map (fun (_, reason) -> Receipt.operator_disposition_reason_to_string reason)
+                r.rr_actions.effective)
+        ; Schema.field "receiptDisposition"
+            ~typ:receipt_disposition
+            ~args:Arg.[]
+            ~resolve:(fun _ (r : roster_ready_row) -> r.rr_actions.recorded)
         ; Schema.field "failingSince"
             ~typ:Schema.float
             ~args:Arg.[]
@@ -1573,6 +1726,58 @@ let make_roster_page_typ () =
     | Row_declared r -> row_as_declared r
     | Row_unreadable r -> row_as_unreadable r
   in
+  let keeper_typ =
+    Schema.obj (Graphql_node_ref.type_name Graphql_node_ref.Keeper_node)
+      ~fields:
+        [ Schema.field "id"
+            ~typ:(Schema.non_null Schema.guid)
+            ~args:Arg.[]
+            ~resolve:(fun _ (k : keeper) ->
+              Graphql_node_ref.encode (Graphql_node_ref.Keeper k.keeper_name))
+        ; Schema.field "name"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (k : keeper) ->
+              Keeper_id.Keeper_name.to_string k.keeper_name)
+        ; Schema.field "keeperId"
+            ~typ:Schema.string
+            ~args:Arg.[]
+            ~resolve:(fun _ (k : keeper) ->
+              (* Only a started Keeper has a uid. An unreadable row's stored
+                 metadata may be another Keeper's, so its uid is not this
+                 Keeper's. *)
+              match k.observation with
+              | Row_ready r -> r.rr_keeper_id
+              | Row_declared _ | Row_unreadable _ -> None)
+        ; Schema.field "observation"
+            ~typ:(Schema.non_null roster_row_union)
+            ~args:Arg.[]
+            ~resolve:(fun _ (k : keeper) -> inject_roster_row k.observation)
+        ; Schema.io_field "activeTurn"
+            ~doc:
+              "This Keeper's turn, as Query.keeperTurns gives it. It follows \
+               the Keeper's owner, not its roster row: a Keeper whose owner is \
+               installed answers KeeperTurnReady even when its row is \
+               KeeperRosterUnreadable. KeeperTurnUnavailable means no owner \
+               answers for this name: none is installed, as for a Keeper only \
+               declared, or its stored metadata names another Keeper. \
+               KeeperTurnRefused means the caller may not read this Keeper's \
+               turns; nobody may until the Keeper is registered, as with a \
+               declaration file added by hand. A field error means the turn \
+               census could not be read."
+            ~typ:turn_entry_union
+            ~args:Arg.[]
+            ~resolve:(fun _ (k : keeper) ->
+              (* Nullable, so a field error stays on this Keeper and does not
+                 empty [members] (RFC every-entity-is-a-node §3.1-2). [null]
+                 with no error never happens: no turn in flight is
+                 [KeeperTurnReady.turn: null]. *)
+              k.turns k.keeper_name
+              |> Result.map (fun entry -> Some (inject_turn_entry entry))
+              |> Result.map_error Gql_field_error.failed)
+        ]
+  in
+  let keeper_as_node = Schema.add_type node_typ keeper_typ in
   let roster_page_typ =
     Schema.obj "KeeperRosterPage"
       ~fields:
@@ -1580,11 +1785,11 @@ let make_roster_page_typ () =
             ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]
             ~resolve:(fun _ (p : roster_page) -> p.rp_observer_instance_id)
-        ; Schema.field "keepers"
-            ~typ:(Schema.non_null (Schema.list (Schema.non_null roster_row_union)))
+        ; Schema.field "members"
+            ~typ:(Schema.non_null (Schema.list (Schema.non_null keeper_typ)))
             ~args:Arg.[]
             ~resolve:(fun _ (p : roster_page) ->
-              List.map inject_roster_row p.rp_keepers)
+              p.rp_keepers)
         ; Schema.field "count"
             ~typ:(Schema.non_null Schema.int)
             ~args:Arg.[]
@@ -1632,10 +1837,11 @@ let make_roster_page_typ () =
             ~resolve:(fun _ (p : roster_page) -> p.rp_candle_decay)
         ]
   in
-  roster_page_typ
+  { page_typ = roster_page_typ; keeper_typ; keeper_as_node; turns_snapshot_typ }
 
-let make_fields ~roster_page_typ ~authorize =
-  (* -- Query.keeperTurns types -- *)
+(* The [Query.keeperTurns] types. [Keeper.activeTurn] answers with the same
+   [KeeperTurnEntry] union. *)
+let make_turn_types () =
   let turn_lane_enum =
     Schema.enum "KeeperTurnLane"
       ~values:
@@ -2085,10 +2291,33 @@ let make_fields ~roster_page_typ ~authorize =
               Waiting.next_action_to_string r.next_action)
         ]
   in
+  let waiting_fields waiting_of =
+    [ Schema.field "waiting"
+        ~doc:
+          "null when the waiting read failed, which waitingErrors then \
+           explains, and when the census does not name this Keeper."
+        ~typ:waiting_typ
+        ~args:Arg.[]
+        ~resolve:(fun _ entry ->
+          match waiting_of entry with
+          | Ok waiting -> waiting
+          | Error _ -> None)
+    ; Schema.field "waitingErrors"
+        ~doc:
+          "Why the waiting read failed. The read is one for the whole fleet, \
+           so every Keeper of an answer carries the same errors."
+        ~typ:(Schema.non_null (Schema.list (Schema.non_null waiting_error_typ)))
+        ~args:Arg.[]
+        ~resolve:(fun _ entry ->
+          match waiting_of entry with
+          | Ok _ -> []
+          | Error errors -> errors)
+    ]
+  in
   let turn_ready_typ =
     Schema.obj "KeeperTurnReady"
       ~fields:
-        [ Schema.field "keeperName"
+        ([ Schema.field "keeperName"
             ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]
             ~resolve:(fun _ (e : turn_ready_entry) -> e.tre_keeper_name)
@@ -2100,16 +2329,13 @@ let make_fields ~roster_page_typ ~authorize =
             ~typ:active_turn_typ
             ~args:Arg.[]
             ~resolve:(fun _ (e : turn_ready_entry) -> e.tre_turn)
-        ; Schema.field "waiting"
-            ~typ:waiting_typ
-            ~args:Arg.[]
-            ~resolve:(fun _ (e : turn_ready_entry) -> e.tre_waiting)
         ]
+        @ waiting_fields (fun (e : turn_ready_entry) -> e.tre_waiting))
   in
   let turn_unavailable_typ =
     Schema.obj "KeeperTurnUnavailable"
       ~fields:
-        [ Schema.field "keeperName"
+        ([ Schema.field "keeperName"
             ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]
             ~resolve:(fun _ (e : turn_unavailable_entry) -> e.tue_keeper_name)
@@ -2117,10 +2343,16 @@ let make_fields ~roster_page_typ ~authorize =
             ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]
             ~resolve:(fun _ (e : turn_unavailable_entry) -> e.tue_detail)
-        ; Schema.field "waiting"
-            ~typ:waiting_typ
+        ]
+        @ waiting_fields (fun (e : turn_unavailable_entry) -> e.tue_waiting))
+  in
+  let turn_refused_typ =
+    Schema.obj "KeeperTurnRefused"
+      ~fields:
+        [ Schema.field "keeperName"
+            ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]
-            ~resolve:(fun _ (e : turn_unavailable_entry) -> e.tue_waiting)
+            ~resolve:(fun _ (e : turn_refused_entry) -> e.trf_keeper_name)
         ]
   in
   let turn_entry_union = Schema.union "KeeperTurnEntry" in
@@ -2128,9 +2360,14 @@ let make_fields ~roster_page_typ ~authorize =
   let turn_as_unavailable =
     Schema.add_type turn_entry_union turn_unavailable_typ
   in
-  let inject_turn_entry = function
+  let turn_as_refused = Schema.add_type turn_entry_union turn_refused_typ in
+  let inject_readable_turn = function
     | Turn_ready e -> turn_as_ready e
     | Turn_unavailable e -> turn_as_unavailable e
+  in
+  let inject_turn_entry = function
+    | Turn_readable turn -> inject_readable_turn turn
+    | Turn_refused e -> turn_as_refused e
   in
   let turns_snapshot_typ =
     Schema.obj "KeeperTurnsSnapshot"
@@ -2143,7 +2380,7 @@ let make_fields ~roster_page_typ ~authorize =
             ~typ:(Schema.non_null (Schema.list (Schema.non_null turn_entry_union)))
             ~args:Arg.[]
             ~resolve:(fun _ (s : turns_snapshot) ->
-              List.map inject_turn_entry s.ts_keepers)
+              List.map inject_readable_turn s.ts_keepers)
         ; Schema.field "waitingErrors"
             ~typ:
               (Schema.non_null (Schema.list (Schema.non_null waiting_error_typ)))
@@ -2151,8 +2388,15 @@ let make_fields ~roster_page_typ ~authorize =
             ~resolve:(fun _ (s : turns_snapshot) -> s.ts_waiting_errors)
         ]
   in
+  (turn_entry_union, inject_turn_entry, turns_snapshot_typ)
+
+let make_roster_page_typ ~node_typ () =
+  let turn_entry_union, inject_turn_entry, turns_snapshot_typ = make_turn_types () in
+  make_roster_types ~node_typ ~turn_entry_union ~inject_turn_entry ~turns_snapshot_typ ()
+
+let make_fields ~roster_page_typ ~authorize =
   [ Schema.io_field "keepers"
-      ~typ:(Schema.non_null roster_page_typ)
+      ~typ:(Schema.non_null roster_page_typ.page_typ)
       ~args:
         Arg.
           [ Arg.arg "limit" ~typ:Arg.int
@@ -2162,9 +2406,9 @@ let make_fields ~roster_page_typ ~authorize =
           ]
       ~resolve:(fun info () limit offset name fresh ->
         let* auth = authorize info.ctx ~parent:"Query" ~field:"keepers" in
-        read_keepers_page ~auth ~fresh ~limit ~name ~offset)
+        read_keepers_page ~auth ~turns:(turn_reader ~auth) ~fresh ~limit ~name ~offset)
   ; Schema.io_field "keeperTurns"
-      ~typ:(Schema.non_null turns_snapshot_typ)
+      ~typ:(Schema.non_null roster_page_typ.turns_snapshot_typ)
       ~args:Arg.[ Arg.arg "preparationDetailsFor" ~typ:Arg.string ]
       ~resolve:(fun info () preparation_details_for ->
         let* auth = authorize info.ctx ~parent:"Query" ~field:"keeperTurns" in

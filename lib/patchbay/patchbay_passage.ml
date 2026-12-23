@@ -11,6 +11,8 @@ type receiver =
     }
   | Fusion of { preset : Patchbay_first_class.slug }
   | Walk of { walk_id : Patchbay_first_class.slug }
+  | Connector_turn of { keeper : string }
+  | Connector_reply of { keeper : string }
   | Cable_end of Patchbay_first_class.in_jack
 
 type not_delivered =
@@ -29,6 +31,7 @@ type not_delivered =
   | Quorum_short
   | Gate_unread
   | Gate_shut
+  | Writer_filtered
 [@@deriving enumerate]
 
 type outcome =
@@ -86,6 +89,10 @@ let receiver_to_yojson : receiver -> Yojson.Safe.t = function
           kind "walk";
           ("walk_id", `String (Patchbay_first_class.slug_to_string walk_id));
         ]
+  | Connector_turn { keeper } ->
+      `Assoc [ kind "connector_turn"; ("keeper", `String keeper) ]
+  | Connector_reply { keeper } ->
+      `Assoc [ kind "connector_reply"; ("keeper", `String keeper) ]
   | Cable_end jack ->
       `Assoc
         [
@@ -94,6 +101,10 @@ let receiver_to_yojson : receiver -> Yojson.Safe.t = function
         ]
 
 let receiver_of_yojson ~ctx j =
+  let keeper_alone fields =
+    let* () = check_allowed_fields ~ctx ~allowed:[ "kind"; "keeper" ] fields in
+    require_non_blank_string ~ctx fields "keeper"
+  in
   let* fields = expect_json_assoc ~ctx j in
   let* kind = require_string ~ctx fields "kind" in
   match kind with
@@ -146,6 +157,12 @@ let receiver_of_yojson ~ctx j =
       match Patchbay_first_class.validate_slug raw with
       | Ok walk_id -> Ok (Walk { walk_id })
       | Error detail -> Error (Printf.sprintf "%s.walk_id: %s" ctx detail))
+  | "connector_turn" ->
+      let+ keeper = keeper_alone fields in
+      Connector_turn { keeper }
+  | "connector_reply" ->
+      let+ keeper = keeper_alone fields in
+      Connector_reply { keeper }
   | "cable_end" -> (
       let* () = check_allowed_fields ~ctx ~allowed:[ "kind"; "jack" ] fields in
       let* raw = require_string ~ctx fields "jack" in
@@ -170,6 +187,7 @@ let not_delivered_to_string = function
   | Quorum_short -> "quorum_short"
   | Gate_unread -> "gate_unread"
   | Gate_shut -> "gate_shut"
+  | Writer_filtered -> "writer_filtered"
 
 let not_delivered_of_string raw =
   List.find_opt
@@ -306,6 +324,7 @@ let undelivered_rank = function
   | Withheld Quorum_short -> 13
   | Withheld Gate_unread -> 14
   | Withheld Gate_shut -> 15
+  | Withheld Writer_filtered -> 16
 
 let equal_undelivered a b =
   Int.equal (undelivered_rank a) (undelivered_rank b)
@@ -406,7 +425,8 @@ let tally_of_line (line : t) =
         row_keepers =
           (match line.receiver with
           | Keeper { name; wake = _ } -> [ name ]
-          | Addon_refresh _ | Addon_act _ | Fusion _ | Walk _ | Cable_end _ ->
+          | Addon_refresh _ | Addon_act _ | Fusion _ | Walk _ | Connector_turn _
+          | Connector_reply _ | Cable_end _ ->
               []);
       }
   | Already_held _ -> { empty_tally with already_held = 1 }
@@ -522,7 +542,8 @@ let index_delivered_row rows (line : t) =
           | Some cables -> Some (cable :: cables))
         rows
   | Keeper _, (Already_held _ | Refused _ | Not_delivered _)
-  | ( (Addon_refresh _ | Addon_act _ | Fusion _ | Walk _ | Cable_end _),
+  | ( ( Addon_refresh _ | Addon_act _ | Fusion _ | Walk _ | Connector_turn _
+      | Connector_reply _ | Cable_end _ ),
       (Delivered _ | Already_held _ | Refused _ | Not_delivered _) ) ->
       rows
 
@@ -534,10 +555,29 @@ let fold_delivered_rows rows ~init ~f =
     (fun (keeper, event_id) (_ : row_cable list) acc -> f acc ~keeper ~event_id)
     rows init
 
-type waiting = { rows : int; oldest_at : float }
+type queued_row = {
+  keeper : string;
+  event_id : string;
+  arrived_at : float;
+  turn_started_at : float option;
+}
+
+type turn = { worker : string; started_at : float }
+type waiting = { rows : int; oldest_at : float; turns : turn list }
+
+(* A Keeper runs one turn at a time, so two rows one Keeper's turn took name
+   the same turn. *)
+let merge_turns (a : turn list) (b : turn list) =
+  List.sort_uniq
+    (fun (a : turn) (b : turn) -> String.compare a.worker b.worker)
+    (List.rev_append a b)
 
 let merge_waiting (a : waiting) (b : waiting) =
-  { rows = a.rows + b.rows; oldest_at = Float.min a.oldest_at b.oldest_at }
+  {
+    rows = a.rows + b.rows;
+    oldest_at = Float.min a.oldest_at b.oldest_at;
+    turns = merge_turns a.turns b.turns;
+  }
 
 (* One row counts once for a cable id, at the earliest line the id has for
    it. *)
@@ -560,11 +600,22 @@ type waitings = (Patchbay_signal.cable_ends * waiting) list Cable_map.t
 let no_waiting = Cable_map.empty
 
 let waiting_by_cable rows ~pending =
-  List.fold_left
-    (fun acc row ->
-      match Row_map.find_opt row rows with
+  let pending =
+    List.fold_left
+      (fun held (row : queued_row) ->
+        Row_map.add (row.keeper, row.event_id) row held)
+      Row_map.empty pending
+  in
+  Row_map.fold
+    (fun key (row : queued_row) acc ->
+      match Row_map.find_opt key rows with
       | None -> acc
       | Some cables ->
+          let turns =
+            match row.turn_started_at with
+            | None -> []
+            | Some started_at -> [ { worker = row.keeper; started_at } ]
+          in
           Cable_map.fold
             (fun cable (line : row_cable) acc ->
               Cable_map.update cable
@@ -573,11 +624,10 @@ let waiting_by_cable rows ~pending =
                     (add_at_ends ~merge:merge_waiting
                        (Option.value held ~default:[])
                        line.row_ends
-                       { rows = 1; oldest_at = line.row_at }))
+                       { rows = 1; oldest_at = line.row_at; turns }))
                 acc)
             (earliest_by_cable cables) acc)
-    Cable_map.empty
-    (List.sort_uniq Pair.compare pending)
+    pending Cable_map.empty
 
 let waiting_at waitings ~patch_id ~cable_id ~ends =
   find_at_ends (under waitings ~patch_id ~cable_id) ends

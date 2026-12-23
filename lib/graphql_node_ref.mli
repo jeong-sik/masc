@@ -24,6 +24,9 @@ type node_type =
   | Lane_addon_ask_node
   | Attachment_node
   | Repository_node
+  | Published_artifact_node
+  | Keeper_node
+  | Keeper_turn_node
 [@@deriving enumerate]
 
 val type_name : node_type -> string
@@ -65,6 +68,10 @@ type lane_addon_ask = { declaration_id : string; ask_id : string }
 (** One Lane Add-on object that implements [Node]. *)
 type lane_addon = Ask of lane_addon_ask
 
+(** One turn of a Keeper. [turn_ref] names it among that Keeper's turns, as the
+    Keeper's turn log does. *)
+type keeper_turn = { keeper_name : string; turn_ref : Ids.Turn_ref.t }
+
 (** One object that implements [Node]: its type and its domain id.
     [node(id:)] matches on this type, so a new constructor needs its refetch
     branch before it compiles. *)
@@ -82,6 +89,11 @@ type node_ref =
   | Lane_addon of lane_addon
   | Attachment of string  (** The attachment store's id, ["att_<sha256>"]. *)
   | Repository of string  (** The key of a [repositories.toml] entry. *)
+  | Published_artifact of string
+      (** An id {!Published_artifact.valid_id} accepts. *)
+  | Keeper of Keeper_id.Keeper_name.t
+      (** A Keeper is named by its name (RFC every-entity-is-a-node §3.5). *)
+  | Keeper_turn of keeper_turn
 
 val type_of_ref : node_ref -> node_type
 
@@ -95,15 +107,19 @@ val decode : string -> node_ref option
     The text decodes as Base64 to ["<TypeName>:<field>"]. [<TypeName>] is the
     text before the first [':'] and must be one {!type_name} gives. [<field>]
     is everything after that [':']: it may hold [':'] and ['/'], and nothing in
-    it is unescaped but the columns of a [KeeperAsk] or a [LaneAddonAsk]. An
+    it is unescaped but the columns of a [KeeperAsk], a [LaneAddonAsk] or a
+    [KeeperTurn]. An
     empty field is refused. A [KeeperGroup] field is
     ["ungrouped"] or ["named:<name>"] with a non-empty name; any other field
     is refused. The field of a Board object is an id the parser of its type
     accepts ({!Board_types.Post_id}, {!Board_types.Comment_id},
     {!Board_types.Sub_board_id}). The field of an [Attachment] is an id
-    {!Attachment_store.parse_id} accepts. The field of a [KeeperAsk] or a
+    {!Attachment_store.parse_id} accepts. The field of a [Keeper] is a name
+    {!Keeper_id.Keeper_name.of_string} accepts. The field of a [KeeperAsk] or a
     [LaneAddonAsk] is two columns that are not empty: the Keeper name or the
-    declaration id, then the question's id. An id {!encode} does not write is
+    declaration id, then the question's id. The field of a [KeeperTurn] is two
+    such columns: the Keeper name, then a reference {!Ids.Turn_ref.of_string}
+    accepts. An id {!encode} does not write is
     refused, such as one with unused Base64 padding bits set, or one that
     escapes a character a column holds as it is. *)
 
@@ -119,7 +135,10 @@ val decode : string -> node_ref option
     - A WikiPage whose file cannot be read is [Failed]. [wikiPages] reads the
       wiki index, which holds only readable pages, and answers [null].
     - A BoardPost whose comments cannot be read is [Found]. [boardPost] gives
-      the thread with the post, so it answers [BoardPostUnavailable]. *)
+      the thread with the post, so it answers [BoardPostUnavailable].
+    - A PublishedArtifact whose latest body or share record cannot be read is
+      [Found]. [publishedArtifact] gives the body and the sharing state too, so
+      it answers [PublishedArtifactUnavailable]. *)
 type 'a loaded =
   | Found of 'a  (** The object the id names. *)
   | Hidden
@@ -128,18 +147,37 @@ type 'a loaded =
   | Forbidden of string
       (** The root refuses this object with a [Forbidden] error carrying the
           message. *)
-  | Failed of string
-      (** The store could not be read. The message names what failed. *)
+  | Failed of Gql_field_error.t
+      (** The store could not be read. The error is the one the root gives
+          for the same failure, so its message and [extensions.code] are the
+          root's. A root that answers the failure as a value instead, such as
+          [tasks] with [TasksBacklogUnavailable] or [mcpClients] with
+          [readFailures], gives no error to repeat: the error here carries the
+          reason as its message and no code. *)
 
 (** What [node(id:)] or an edge that points at one object answers: [Found] is
-    the object, [Hidden] is [None], [Forbidden] and [Failed] are field errors
-    with their message. *)
+    the object, [Hidden] is [None], [Forbidden] is a [Forbidden] field error
+    with its message, and [Failed] is its own field error. *)
 val answer_one : 'a loaded -> ('a option, Gql_field_error.t) result
 
 (** What a list or connection edge answers: [load] runs on each item in
     order. [Found] objects stay in that order. [Hidden] and [Forbidden] items
     are left out, as the root's list leaves them out. The first [Failed] item
-    fails the field with its message, and [load] runs on no later item: an
+    fails the field with its error, and [load] runs on no later item: an
     object the store could not read is not dropped without a word. *)
 val answer_each :
   ('item -> 'a loaded) -> 'item list -> ('a list, Gql_field_error.t) result
+
+(** An object of another Node type that a value points at: its GraphQL type,
+    and how the object of one id is read for this request. *)
+type ('ctx, 'value) pointed =
+  { typ : ('ctx, 'value option) Gql_field_error.Schema.typ
+  ; read : 'ctx -> string -> ('value option, Gql_field_error.t) result
+  }
+
+val keeper_field :
+  ('ctx, 'keeper) pointed ->
+  ('source -> string option) ->
+  ('ctx, 'source) Gql_field_error.Schema.field
+(** The nullable [keeper] field beside a [keeperName]. The function gives the
+    name; [None] answers null without a read. *)

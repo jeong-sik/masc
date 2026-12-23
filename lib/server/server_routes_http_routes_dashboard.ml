@@ -11,7 +11,6 @@ open Server_routes_http_keeper_stream
 
 include Server_routes_http_routes_dashboard_setup
 
-module Official_client_session = Server_dashboard_official_client_session
 module Official_client_probe = Server_dashboard_official_client_probe
 module Keeper_api_types = Server_dashboard_http_keeper_api_types
 
@@ -27,41 +26,10 @@ let exact_lane_run_page_default = Retained_lane_runs.page_default
 let exact_lane_run_page_max = Retained_lane_runs.page_max
 let exact_lane_run_detail_prefix = "/api/v1/dashboard/exact-lane-runs/"
 
-let fusion_run_detail_response ~reader ~reads_keeper ~registry ~path =
-  Server_dashboard_fusion_run_projection.detail_response
-    ~reader
-    ~reads_keeper
-    ~generated_at:(Masc_domain.now_iso ())
-    ~registry
-    ~path
-;;
-
 let respond_dashboard_ok ?request reqd =
   Http.Response.json_value ?request ~compress:true
     (`Assoc [ ("ok", `Bool true) ])
     reqd
-
-let respond_official_client_session_result request reqd = function
-  | Ok json -> Http.Response.json_value ~compress:true ~request json reqd
-  | Error
-      ({ Official_client_session.kind; code; message } :
-        Official_client_session.error) ->
-    let status =
-      match kind with
-      | Bad_request -> `Bad_request
-      | Conflict -> `Conflict
-      | Service_unavailable -> `Service_unavailable
-    in
-    Http.Response.json_value
-      ~status
-      ~request
-      (`Assoc
-        [ "schema", `String "masc.dashboard.official-client-session.error.v1"
-        ; "ok", `Bool false
-        ; "error_code", `String code
-        ; "error", `String message
-        ])
-      reqd
 
 let respond_official_client_probe_result request reqd = function
   | Ok json -> Http.Response.json_value ~compress:true ~request json reqd
@@ -184,7 +152,6 @@ module For_testing = struct
 
   let exact_lane_run_permission = exact_lane_run_permission
   let runtime_probe_read_permission = runtime_probe_read_permission
-  let fusion_run_detail_response = fusion_run_detail_response
 end
 
 (* The tool-quality read index could not be read; carries the index's detail
@@ -304,25 +271,6 @@ let add_routes ~sw ~clock router =
            in
            Http.Response.json_value ~compress:true ~request:req ~extra_headers:(Server_timing.extra_header timing) json reqd
        )
-  (* Add-ons export an individual run with its original Board evidence. *)
-  |> Server_route.prefix_get Server_route.Ready_read_signed_in
-       Server_dashboard_fusion_run_projection.detail_prefix
-       (fun state req reqd ->
-         Server_auth.with_board_access (fun reader _actor ->
-         let status, json =
-           fusion_run_detail_response
-             ~reader
-             ~reads_keeper:(Server_auth_context.current_private_reader ())
-             ~registry:(Fusion_run_registry.global ())
-             ~path:(Http.Request.path req)
-         in
-         Http.Response.json_value
-           ~status:(status :> Httpun.Status.t)
-           ~compress:true
-           ~request:req
-           json
-           reqd
-       ))
   (* One bounded, read-only join of lane admission and retained observations.
      Unlike the paged run endpoint below this always names every standalone
      lanes, including configured lanes with no currently retained run. *)
@@ -484,17 +432,6 @@ let add_routes ~sw ~clock router =
            Http.Response.json_value ~status ~request:req
              (`Assoc [ Server_refusal.code_field code; "error", `String "observer generation unavailable" ])
              reqd)
-  |> Server_route.get (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/runtime/sessions/official-client" (fun state _agent_name req reqd ->
-           let keeper_name =
-             Option.value
-               (Server_utils.query_param req "keeper_name")
-               ~default:""
-           in
-           let base_path = (Mcp_server.workspace_config state).base_path in
-           respond_official_client_session_result
-             req
-             reqd
-             (Official_client_session.snapshot ~base_path ~keeper_name))
   |> Server_route.post (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/runtime/official-client/probe" (fun state _agent_name req reqd ->
            Http.Request.read_body_async reqd (fun body ->
              let base_path = (Mcp_server.workspace_config state).base_path in
@@ -502,15 +439,6 @@ let add_routes ~sw ~clock router =
                req
                reqd
                (Official_client_probe.probe_body ~base_path ~body)))
-  |> Server_route.post (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/runtime/sessions/official-client/resolve" (fun state agent_name req reqd ->
-           Http.Request.read_body_async reqd (fun body ->
-             respond_official_client_session_result
-               req
-               reqd
-               (Official_client_session.resolve_body
-                  ~config:(Mcp_server.workspace_config state)
-                  ~actor:agent_name
-                  ~body)))
   |> Server_routes_http_routes_skills.add_routes
   |> Server_route.get (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/async-requests" (fun state _agent_name req reqd ->
            Http.Response.json_value
@@ -531,7 +459,7 @@ let add_routes ~sw ~clock router =
                  "status",`String "rejected";"reason",`String "single_submitted_by_and_request_id_required"] in
            Http.Response.json_value ~compress:true ~request:req payload reqd)
   |> Server_routes_http_routes_runtime_config.add_routes
-  |> Server_routes_http_routes_runtime_models.add_routes
+  |> Server_routes_http_routes_runtime_models.add_routes ~sw ~clock
   |> Server_route.get (Server_route.Permission Masc_domain.CanAdmin) "/api/v1/dashboard/logs" (fun state req reqd ->
          match Server_logs_query.of_request req with
          | Error json ->

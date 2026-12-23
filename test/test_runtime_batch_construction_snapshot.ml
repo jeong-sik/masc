@@ -49,29 +49,31 @@ endpoint = "https://construction.invalid/v1"
 [providers.construction.credentials]
 type = "file"
 path = %S
-[models.first]
-api-name = "construction-model"
-max-context = 8192
-[models.second]
-api-name = "construction-model"
-max-context = 8192
-[construction.first]
-[construction.second]
 [runtime]
-default = "construction.first"
+default = "main"
+max-context = 8192
+[runtime.orders.main]
+steps = [
+  { service = "construction", model = "construction-model" },
+  { service = "construction", model = "construction-model", max-tokens = 1024 },
+]
 |} path)
+
+(* One account asked for one model in two ways. *)
+let first = "construction-model"
+let second = "construction-model-max-tokens-1024"
 
 let ordered_bindings cfg =
   List.map (fun model_id ->
     match List.find_opt (fun (binding : Runtime_schema.binding) ->
       String.equal binding.model_id model_id) cfg.Runtime_schema.bindings with
-    | Some binding -> binding | None -> fail "missing fixture binding") ["first"; "second"]
+    | Some binding -> binding | None -> fail "missing fixture binding") [first; second]
 
 let materialize cfg bindings =
   let runtimes, dropped = Runtime_instance.partition_bindings cfg bindings in
   check int "no configured binding was dropped" 0 (List.length dropped);
   check (list string) "batch preserves both binding identities and order"
-    ["construction.first"; "construction.second"]
+    ["construction." ^ first; "construction." ^ second]
     (List.map (fun runtime -> runtime.Runtime_instance.id) runtimes);
   match List.map (fun runtime -> match runtime.Runtime_instance.execution with
     | Runtime_execution.Agent_core sealed -> Masc_test_deps.api_config sealed
@@ -199,10 +201,10 @@ let test_native_only () =
 protocol = "claude-code"
 command = "masc-no-spawn-fixture"
 account-home = %S
-[models.native]
-api-name = "native-model"
+[runtime.orders.main]
+steps = [{ service = "claude-code", model = "native-model" }]
+[runtime.services.claude-code.models.native-model]
 max-context = 4096
-[native.native]
 |} (Filename.concat (Filename.get_temp_dir_name ()) "masc-native-home-fixture")) in
   with_rejected_http_catalog (fun () ->
     match Runtime_instance.partition_bindings cfg cfg.bindings with
@@ -242,7 +244,7 @@ let test_unresolved ~provider () =
   let cfg = unused_http_configuration () in
   let original = List.hd (ordered_bindings cfg) in
   let binding = if provider then {original with Runtime_schema.provider_id="missing-provider"}
-    else {original with Runtime_schema.model_id="missing-model"} in
+    else {original with Runtime_schema.model_id="missing-model"; spec=None} in
   with_rejected_http_catalog (fun () ->
     match provider, Runtime_instance.partition_bindings cfg [binding] with
     | true, ([], [_, Runtime_config_error.Provider_not_declared "missing-provider"])

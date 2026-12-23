@@ -186,7 +186,7 @@ export class ArtifactWorkspaceReadUnattested extends Error {
 
 export async function captureArtifactWorkspace(expectedBasePath: string, signal?: AbortSignal,
   opts?: { reportCredentialRefusal?: boolean }): Promise<ArtifactWorkspace> {
-  const health = await get<unknown>('/health?full=1', { ...(signal ? { signal } : {}), consumeWithinTimeout: true,
+  const health = await get<unknown>('/health', { ...(signal ? { signal } : {}), consumeWithinTimeout: true,
     reportCredentialRefusal: opts?.reportCredentialRefusal })
   const { paths } = Schema.decodeUnknownSync(ArtifactWorkspaceSchema)(health)
   if (paths.effective_base_path !== expectedBasePath) {

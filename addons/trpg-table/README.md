@@ -94,12 +94,22 @@ before it is written: the action's reply with the rows and the screen's row
 at its widest, `trpg_table` for every seat and for a Keeper not seated, and
 each request the host then lists. While the campaign is played, the write is
 also measured with each end that may follow it on its own: the operator's,
-and each broken one. A write that does not fit is refused and nothing is
+and each broken one. The worker measures the serialized end time and elapsed
+seconds at their widest independently. Neither reserved value is recorded.
+A write that does not fit is refused and nothing is
 written. An answer the host delivers that does not fit is kept as the lines
 that stand for it (a refused narration, or a seat that holds back), and
 else the campaign ends on that line alone, which the write before made sure
 fits. An export carries the whole log and is not measured: past the frame it
 is an error reply, and nothing is written.
+
+The worker measures the current UTF-8 reply with its actual JSON-RPC ID and
+trailing newline before appending a Keeper action, a proposal, a note or a
+host answer. Future host requests use the widest integer ID the host can
+issue. An ID that leaves no room for even a minimal error closes the stream
+without dispatch. On a tight frame a Keeper failure retains its effect
+metadata whenever it fits. A protocol error keeps its code and can drop
+its message. A tool list that cannot fit returns a protocol error.
 
 ### Two kinds of table
 
@@ -126,9 +136,21 @@ If the scene changed, read the new scene before deciding what to do.
 The operator acts through `masc_lane_act`: `open`, `sit`, `resolve`, `then`,
 `end`, `export`. `export` returns the log of the campaign opened last, or of
 the campaign its `campaign` names.
-A row action, **Next scene**, on the table's row sends `resolve` for the round
-the row shows, on a screen that draws row actions. The Dashboard draws no
-row actions; its Add-ons action form sends `resolve`.
+
+A refused action that never reached a write returns `failed_before_effect`.
+If an append or sync failed, `outcome_unknown` means that the log may already
+contain the turn. Read the table and its exported log before deciding whether
+to act again. The worker imports `lane_worker_wire.py`, generated from the same
+extracted decision as native workers by `test/emit_lane_worker_wire.ml`.
+The host already retains the action ID. When space is tight, the worker may
+omit its copy of that ID and the detailed error to keep the observation.
+If reading the table again fails or the new view cannot fit, the receipt
+carries `"output": null`. The host keeps its last observation at the same
+sequence. A later successful observation shows the table as recovered.
+
+A row action, **라운드 마감**, on the table's row sends `resolve` for the round
+the row shows. The Dashboard draws it on the Add-on's page, above the action
+form.
 
 ## The screen
 
@@ -283,12 +305,18 @@ without WebAssembly.
 ## State
 
 Each campaign has one strict log at `<state>/trpg-table/campaigns/<n>/log.jsonl`,
-numbered from 1, that holds every fact of it: the party, each scene, each
-declaration with its roll, each question and answer, and its ending. Nothing
-is written after the ending. The
-events that belong together are one line, so a write a crash cuts short
-leaves nothing of itself behind. The worker lists the same request with the
-same body after a restart. The dice of a declaration and the scores a seat
+numbered from 1. It records the party, each scene, each declaration with its
+roll, each question and answer, and the ending. Only answers to outstanding
+picture requests may follow an ending, even after the next campaign opens.
+
+Related events share a single line. Readers ignore an unfinished final line
+and the next append removes it. A complete line can be visible after a sync
+failure. On recovery the worker verifies the file and syncs its directory
+entries through the state directory before dispatching requests or treating a
+host answer as superseded. During a persistent I/O failure the host sees a
+request error and can retry the read. Recovery does not repeat the action.
+
+The dice of a declaration and the scores a seat
 is dealt are decided by the campaign, the round and the seat, so a restarted
 worker rolls nothing again.
 

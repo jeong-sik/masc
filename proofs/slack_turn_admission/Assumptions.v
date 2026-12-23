@@ -16,4 +16,5 @@ Print Assumptions Composition.Guest.resumed_writer_visible.
 Print Assumptions Composition.Guest.approval_bound.
 Print Assumptions Composition.Guest.unread_decision.
 Print Assumptions Composition.Guest.matching_rule.
-Print Assumptions Composition.Guest.writer_cannot_approve.
+Print Assumptions Composition.Guest.registered_owner_check.
+Print Assumptions Composition.Guest.guest_cannot_approve.

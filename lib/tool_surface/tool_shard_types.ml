@@ -45,8 +45,6 @@ let keeper_board_projections : Masc_domain.tool_schema list =
       ; Board_vote
       ; Board_stats
       ; Board_search
-      ; Board_curation_read
-      ; Board_curation_submit
       ]
 ;;
 

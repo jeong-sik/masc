@@ -642,7 +642,6 @@ let test_grouped_atom_receipts () =
 
 let test_transcript_evidence_survives_restart () =
   let module O = Keeper_compaction_observation in
-  let module W = Runtime_model_input_tail_window in
   let open Agent_core.Types in
   with_temp_dir
   @@ fun keepers_dir ->
@@ -825,29 +824,7 @@ let test_transcript_evidence_survives_restart () =
       refolded
   in
   check bool "a turn folded again drops its stale copy first and keeps the turn after it" true
-    (rolled_refold.observations = without_stale_copy);
-  let stale =
-    { (message User [ Text "stale claim" ]) with
-      origin = Agent_instruction
-    ; metadata = [ "masc.compaction_anchor.v1", `Bool true ]
-    }
-  in
-  let user = message User [ Text "stale claim" ] in
-  let request, _ =
-    W.project_from_atom ~first_message:0
-      ~measure_message_bytes:msg_bytes
-      ~first_atom:0
-      [ stale; C.anchor_to_message next; user ]
-  in
-  check bool "model replays safe history and preserves identical user-supplied text" true
-    (match request.messages with
-     | [ notice; current; original ] ->
-       notice.origin = Outside_context
-       && notice.content <> stale.content
-       && W.is_compaction_anchor current
-       && current.origin = Outside_context
-       && original = user
-     | _ -> false)
+    (rolled_refold.observations = without_stale_copy)
 ;;
 
 let test_leading_atoms_are_archived_once () =
@@ -1252,6 +1229,31 @@ let test_a_host_prompt_does_not_become_the_intent () =
   in
   let anchor = committed (compact ~keepers_dir ~keeper_id:"wake-intent" ~prefix:4 history) in
   check string "the intent is the person's request" "ask w#1" anchor.active_intent
+;;
+
+(* A guest's request is a person's request too (RFC
+   connector-requests-and-human-approval §3.2): a guest asking in
+   the middle of the owner's work becomes the intent, as a short word of the
+   owner's would. *)
+let test_a_guest_request_becomes_the_intent () =
+  with_pool
+  @@ fun () ->
+  with_keepers_dir
+  @@ fun keepers_dir ->
+  let guest =
+    Keeper_input_speaker.Person
+      (Keeper_input_speaker.Guest
+         { Keeper_input_speaker.channel = "slack"; user_id = Some "U042"; user_name = None })
+  in
+  let history =
+    agent_core_turn ~turn:"g#1" ~prompt:"ask g#1" ~answer:"answer g#1" ()
+    @ [ message ~metadata:(said_by guest "g#2") Agent_core.Types.User
+          [ Agent_core.Types.Text "guest asks g#2" ]
+      ; message Agent_core.Types.Assistant [ Agent_core.Types.Text "answer g#2" ]
+      ]
+  in
+  let anchor = committed (compact ~keepers_dir ~keeper_id:"guest-intent" ~prefix:4 history) in
+  check string "the guest's request is the intent" "guest asks g#2" anchor.active_intent
 ;;
 
 (* D2: a batch with no person request reads the archive, newest first,
@@ -1722,7 +1724,7 @@ let test_acp_rebuilt_list_cuts_the_checkpoint_history () =
   List.iteri
     (fun i turn -> ignore (commit_row ~keepers_dir ~keeper_id ~turn ~prompt:turn ~answer:"done" (float_of_int i) : Store.canonical_turn))
     [ "trace-r#1"; "trace-r#2"; "trace-r#3"; "trace-r#4" ];
-  let rebuilt = (ok_store (Store.load_handoff_context ~keepers_dir ~keeper_id)).messages in
+  let rebuilt = Store.handoff_messages (ok_store (Store.load_handoff_context ~keepers_dir ~keeper_id)) in
   let messages, prefix = Keeper_acp_runtime.For_testing.split_older_for_rollover rebuilt in
   check int "the rollover keeps the last turn" 6 prefix;
   let anchor = committed (compact ~frame:A.Canonical_turns ~keepers_dir ~keeper_id ~prefix messages) in
@@ -1795,7 +1797,7 @@ let test_only_accepted_acp_history_uses_keeper_turn_identity () =
   let rollover_observed = ref None in
   let after_append () =
     let rows_before_rollover = row_ids (ok_store (Store.list_turns ~keepers_dir ~keeper_id)) in
-    let rebuilt = (ok_store (Store.load_handoff_context ~keepers_dir ~keeper_id)).messages in
+    let rebuilt = Store.handoff_messages (ok_store (Store.load_handoff_context ~keepers_dir ~keeper_id)) in
     let messages, prefix = Keeper_acp_runtime.For_testing.split_older_for_rollover rebuilt in
     let anchor = committed (compact ~frame:A.Canonical_turns ~keepers_dir ~keeper_id ~prefix messages) in
     let settled_turn = Option.map Ids.Turn_id.to_string (A.settled_turn anchor.coverage) in
@@ -1900,7 +1902,7 @@ let test_acp_rollover_archives_a_turn_the_history_covered_in_part () =
             }));
   check (list string) "f#2's row stays" [ "f#2"; "f#3"; "f#4" ]
     (row_ids (ok_store (Store.list_turns ~keepers_dir ~keeper_id)));
-  let rebuilt = (ok_store (Store.load_handoff_context ~keepers_dir ~keeper_id)).messages in
+  let rebuilt = Store.handoff_messages (ok_store (Store.load_handoff_context ~keepers_dir ~keeper_id)) in
   let messages, prefix = Keeper_acp_runtime.For_testing.split_older_for_rollover rebuilt in
   let rollover =
     committed (compact ~frame:A.Canonical_turns ~keepers_dir ~keeper_id ~prefix messages)
@@ -1932,7 +1934,7 @@ let test_history_compaction_archives_what_a_rollover_did_not () =
   @@ fun keepers_dir ->
   let keeper_id = "rollover-then-history" in
   commit_rows ~keepers_dir ~keeper_id [ "g#1"; "g#2"; "g#3" ];
-  let rebuilt = (ok_store (Store.load_handoff_context ~keepers_dir ~keeper_id)).messages in
+  let rebuilt = Store.handoff_messages (ok_store (Store.load_handoff_context ~keepers_dir ~keeper_id)) in
   let messages, prefix = Keeper_acp_runtime.For_testing.split_older_for_rollover rebuilt in
   let rollover =
     committed (compact ~frame:A.Canonical_turns ~keepers_dir ~keeper_id ~prefix messages)
@@ -1974,7 +1976,7 @@ let test_a_lagging_kind_neither_rewinds_the_summary_nor_the_cut () =
   @@ fun keepers_dir ->
   let keeper_id = "lagging-history" in
   commit_rows ~keepers_dir ~keeper_id [ "l#1"; "l#2"; "l#3" ];
-  let rebuilt = (ok_store (Store.load_handoff_context ~keepers_dir ~keeper_id)).messages in
+  let rebuilt = Store.handoff_messages (ok_store (Store.load_handoff_context ~keepers_dir ~keeper_id)) in
   let messages, prefix = Keeper_acp_runtime.For_testing.split_older_for_rollover rebuilt in
   let rollover =
     committed (compact ~frame:A.Canonical_turns ~keepers_dir ~keeper_id ~prefix messages)
@@ -2041,7 +2043,7 @@ let test_a_turn_without_a_prompt_row_keeps_its_answer_in_the_summary () =
             { turn = Ids.Turn_id.of_string "b#2"
             ; extent = A.Up_to { ordinal = 1; settled = Some (Ids.Turn_id.of_string "b#1") }
             }));
-  let rebuilt = (ok_store (Store.load_handoff_context ~keepers_dir ~keeper_id)).messages in
+  let rebuilt = Store.handoff_messages (ok_store (Store.load_handoff_context ~keepers_dir ~keeper_id)) in
   let messages, prefix = Keeper_acp_runtime.For_testing.split_older_for_rollover rebuilt in
   check (list name_t) "the rollover evicts b#2's answer and b#3"
     [ turn_name "b#2" 0; turn_name "b#3" 0; turn_name "b#3" 1 ]
@@ -2082,7 +2084,7 @@ let test_a_boundary_turn_missing_from_the_rows_keeps_the_last_request () =
     [ "h#1"; "h#2"; "h#3"; "h#5"; "h#6" ]
     (row_ids (ok_store (Store.list_turns ~keepers_dir ~keeper_id)));
   let roll ?keep_ratio () =
-    let rebuilt = (ok_store (Store.load_handoff_context ~keepers_dir ~keeper_id)).messages in
+    let rebuilt = Store.handoff_messages (ok_store (Store.load_handoff_context ~keepers_dir ~keeper_id)) in
     let messages, prefix =
       Keeper_acp_runtime.For_testing.split_older_for_rollover ?keep_ratio rebuilt
     in
@@ -2108,7 +2110,7 @@ let test_a_boundary_turn_missing_from_the_rows_keeps_the_last_request () =
   in
   let settled = committed (compact ~keepers_dir ~keeper_id ~prefix:6 history) in
   check string "the history epoch's last request is u#4's" "ask u#4" settled.active_intent;
-  let rebuilt = (ok_store (Store.load_handoff_context ~keepers_dir ~keeper_id)).messages in
+  let rebuilt = Store.handoff_messages (ok_store (Store.load_handoff_context ~keepers_dir ~keeper_id)) in
   let messages, prefix =
     Keeper_acp_runtime.For_testing.split_older_for_rollover ~keep_ratio:0.5 rebuilt
   in
@@ -2210,11 +2212,14 @@ let test_acp_producers_compact_the_list_the_next_session_starts_from () =
   in
   let start_length keeper_id =
     List.length
-      (Keeper_acp_runtime.For_testing.hydrate_start_messages
+      (Keeper_acp_start_list.load
          ~keepers_dir
          ~keeper_id
          ~prefer_handoff:true
-         history)
+         ~history_front:Keeper_turn_history.starts_whole
+         ~initial:history
+         history
+       |> Keeper_acp_start_list.messages)
   in
   let latest_intent keeper_id =
     match ok_compaction (C.latest_anchor ~keepers_dir ~keeper_id) with
@@ -2338,8 +2343,16 @@ let test_acp_producers_compact_the_list_the_next_session_starts_from () =
        previous_epoch_id INTEGER)"
     ];
   check bool "an unreadable compaction store skips the compaction" true
-    (match Keeper_acp_runtime.For_testing.next_start_list ~keepers_dir ~keeper_id:broken ~history with
-     | Error (C.Schema_not_current { found = 0L; _ }) -> true
+    (match
+       Keeper_acp_runtime.For_testing.next_start_list
+         ~keepers_dir
+         ~keeper_id:broken
+         ~history_front:Keeper_turn_history.starts_whole
+         ~initial_messages:history
+     with
+     | Error
+         (Keeper_acp_runtime.For_testing.Store_failed (C.Schema_not_current { found = 0L; _ })) ->
+       true
      | Ok _ | Error _ -> false);
   let module R = Keeper_acp_runtime.For_testing in
   let trigger =
@@ -2370,7 +2383,7 @@ let test_acp_producers_compact_the_list_the_next_session_starts_from () =
   check string "after the summary, a summary that does not apply means a clear" "history cleared"
     (after_summary
        "after-summary-not-applied"
-       (Ok { Store.anchor = None; turns_after_anchor = []; messages = [] }));
+       (Ok { Store.anchor = None; turns_after_anchor = [] }));
   check (list bool) "an overflow run stops compacting after a compacted start or a clear"
     [ true; false; false; true ]
     (List.map
@@ -2441,7 +2454,7 @@ let test_canonical_turn_store_compaction_watermark_and_failover () =
     ]
   in
   let hydrated =
-    Store.hydrate_missing_turns ~keepers_dir ~keeper_id ~existing_messages:stale_http_checkpoint
+    Keeper_canonical_hydrate.missing_turns ~keepers_dir ~keeper_id ~existing_messages:stale_http_checkpoint
     |> ok_store
     |> List.concat_map (fun (m : Agent_core.Types.message) ->
       List.filter_map (function Agent_core.Types.Text s -> Some s | _ -> None) m.content)
@@ -2451,9 +2464,15 @@ let test_canonical_turn_store_compaction_watermark_and_failover () =
     (contains ~needle:"ACP Turn 4 must hydrate" hydrated);
   check bool "stale checkpoint does NOT duplicate already-present T3" false
     (contains ~needle:"HTTP Turn 3 stays retained verbatim." hydrated);
+  let started_cold = ok_store (Store.load_handoff_context ~keepers_dir ~keeper_id) in
+  check bool "a cold start follows a compaction" true (Option.is_some started_cold.anchor);
+  check (list string) "a cold start gets the anchor's message, then every turn after it"
+    (List.map Agent_core.Types.show_message (Store.handoff_messages started_cold))
+    (List.map Agent_core.Types.show_message
+       (ok_store (Keeper_canonical_hydrate.missing_turns ~keepers_dir ~keeper_id ~existing_messages:[])));
   ok_store (Store.record_history_reset ~keepers_dir ~keeper_id);
   check int "after history reset, empty checkpoint hydrates 0 messages" 0
-    (List.length (ok_store (Store.hydrate_missing_turns ~keepers_dir ~keeper_id ~existing_messages:[])));
+    (List.length (ok_store (Keeper_canonical_hydrate.missing_turns ~keepers_dir ~keeper_id ~existing_messages:[])));
   let system_only =
     [ message ~origin:Agent_core.Types.System_context Agent_core.Types.System
         [ Agent_core.Types.Text "standing system prompt" ]
@@ -2461,7 +2480,7 @@ let test_canonical_turn_store_compaction_watermark_and_failover () =
   in
   check int "after history reset, [System]-only checkpoint hydrates 0 messages" 0
     (List.length
-       (ok_store (Store.hydrate_missing_turns ~keepers_dir ~keeper_id ~existing_messages:system_only)));
+       (ok_store (Keeper_canonical_hydrate.missing_turns ~keepers_dir ~keeper_id ~existing_messages:system_only)));
   let t5 =
     commit_row ~keepers_dir ~keeper_id ~turn:"trace-post-reset#1"
       ~prompt:"Fresh turn after operator history clear" ~answer:"Post-reset continuity works cleanly."
@@ -2512,10 +2531,10 @@ let test_canonical_turn_hydration_edge_cases () =
   in
   check int "suppressed bridged turn hydrates 0 duplicates" 0
     (List.length
-       (ok_store (Store.hydrate_missing_turns ~keepers_dir ~keeper_id:k_sup ~existing_messages:bridged_messages)));
+       (ok_store (Keeper_canonical_hydrate.missing_turns ~keepers_dir ~keeper_id:k_sup ~existing_messages:bridged_messages)));
   check bool "suppressed prose never resurrected on cold start" false
     (contains ~needle:"Suppressed narration"
-       (extract_text (ok_store (Store.hydrate_missing_turns ~keepers_dir ~keeper_id:k_sup ~existing_messages:[]))));
+       (extract_text (ok_store (Keeper_canonical_hydrate.missing_turns ~keepers_dir ~keeper_id:k_sup ~existing_messages:[]))));
   let k_multi = "keeper-multiblock" in
   ignore
     (commit_row ~keepers_dir ~keeper_id:k_multi ~turn:"trace-multi#1" ~prompt:"Summarize two parts"
@@ -2529,7 +2548,7 @@ let test_canonical_turn_hydration_edge_cases () =
   in
   check int "multi-Text-block checkpoint matches joined assistant_output (0 duplicates)" 0
     (List.length
-       (ok_store (Store.hydrate_missing_turns ~keepers_dir ~keeper_id:k_multi ~existing_messages:multiblock)));
+       (ok_store (Keeper_canonical_hydrate.missing_turns ~keepers_dir ~keeper_id:k_multi ~existing_messages:multiblock)));
   let k_rep = "keeper-repeated-wake" in
   let wake_prompt = "Check inbox and board." in
   let wake_reply = "All clear." in
@@ -2548,7 +2567,7 @@ let test_canonical_turn_hydration_edge_cases () =
     ]
   in
   let hydrated_ids =
-    ok_store (Store.hydrate_missing_turns ~keepers_dir ~keeper_id:k_rep ~existing_messages:untagged_r1)
+    ok_store (Keeper_canonical_hydrate.missing_turns ~keepers_dir ~keeper_id:k_rep ~existing_messages:untagged_r1)
     |> List.filter_map (fun (m : Agent_core.Types.message) ->
       if m.role = Agent_core.Types.User
       then (
@@ -2582,7 +2601,7 @@ let test_canonical_turn_multi_epoch_watermark_monotonicity () =
   row ~kind:Store.Acp_cli "trace-me#2" "Fix queue backpressure" "Applied bounded queue" 20.0;
   row ~kind:Store.Acp_cli "trace-me#3" wake_prompt wake_reply 30.0;
   row "trace-me#4" "Live follow-up question" "Live answer" 40.0;
-  let rebuilt () = (ok_store (Store.load_handoff_context ~keepers_dir ~keeper_id)).messages in
+  let rebuilt () = Store.handoff_messages (ok_store (Store.load_handoff_context ~keepers_dir ~keeper_id)) in
   let remaining () = row_ids (ok_store (Store.load_handoff_context ~keepers_dir ~keeper_id)).turns_after_anchor in
   let a1 = committed (compact ~frame:A.Canonical_turns ~keepers_dir ~keeper_id ~prefix:4 (rebuilt ())) in
   check int "epoch 1" 1 a1.epoch_id;
@@ -2723,6 +2742,8 @@ let () =
             test_epoch_listener_receives_the_workspace
         ; test_case "a host prompt does not become the intent" `Quick
             test_a_host_prompt_does_not_become_the_intent
+        ; test_case "a guest request becomes the intent" `Quick
+            test_a_guest_request_becomes_the_intent
         ; test_case "the intent comes from the archive when a batch has none" `Quick
             test_the_intent_comes_from_the_archive_when_a_batch_has_none
         ; test_case "an unattributed input does not become the intent" `Quick

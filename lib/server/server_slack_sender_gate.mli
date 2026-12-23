@@ -3,13 +3,13 @@
     turns the decision into what the gateway does with the event, and words
     what the writer is told.
 
-    Where accounts are in force, only a Slack account linked to a masc
-    person who may send the Keeper a turn reaches it, by a turn or by the
-    ambient lane, and only such a person opening the app's Messages tab is
-    offered prompts that name the Keeper's work. A guest of the Keeper (RFC
-    a-keeper-answers-its-slack-guests §3.1) reaches it on the turn path
-    only, and not as a turn: the gateway writes the message to the guest
-    inbox. The ambient lane and the Messages tab take no guest. A writer
+    The registered owner can reach the Keeper through a turn or the
+    ambient lane. Only the owner opening the app's Messages tab is
+    offered prompts that name the Keeper's work. A code guest (RFC
+    connector-requests-and-human-approval §3.1) reaches it on the
+    turn path only, as a turn of the Keeper's chat queue. Writing a direct
+    message in the Messages tab is a turn. Opening the tab and the
+    ambient lane admit no guest. A writer
     turned away on the turn path is told why in an ephemeral only they see;
     on the other paths nothing is told, as nothing there is ever answered.
     Either way nothing of the event is kept and the envelope is ACKed. A
@@ -38,8 +38,9 @@ type _ path =
 type _ verdict =
   | Admitted : _ verdict
   | Guest_admitted : Authz_types.Slack_guest_grant_id.t -> takes_guests verdict
-      (** A guest of the Keeper, by this grant. The message goes to the
-          guest inbox, not to a turn. *)
+      (** A guest of the Keeper, by this grant. The message enters the
+          Keeper's chat queue as an admitted writer's does; no fork takes
+          it. *)
   | Turned_away :
       { notice : string option
             (** The ephemeral for the writer, on the turn path only. A
@@ -93,19 +94,54 @@ val verdict
   -> Slack_sender_access.decision
   -> 'paths verdict
 
+(** A successful redemption reports the specific record just written.
+    An explanation of a refusal needs no such record. *)
+type notice =
+  | Information of string
+  | Linked_by_code of { person : Authz_types.User_id.t; link_id : Authz_types.Slack_link_id.t }
+  | Owner_by_code of { person : Authz_types.User_id.t; link_id : Authz_types.Slack_link_id.t }
+  | Guest_by_code of Authz_types.Slack_guest_grant_id.t
+
+val notice_text : notice -> string
+
+(** Check the original account's link, the Keeper's owner or its guest grant
+    again for each send attempt. The gateway also checks the app installation. *)
+val notice_current
+  :  keeper_name:string
+  -> app_workspace:string
+  -> sender_team_id:string option
+  -> user_id:string
+  -> notice
+  -> bool
+
 (** Judges the writer of one event against the Keeper the event's channel
     is bound to, under the access the process published, logs a refusal
     with ids, codes and the authorization reason only, and hands a notice to
-    [tell]. [place] is where the event was written, for a guest grant of a
-    channel ({!Slack_sender_access.decide}). The people a refused writer is
+    [tell]. [place] determines whether this is a DM for code redemption. The people a refused writer is
     told to ask are looked up in the writer's own workspace
     [sender_team_id], where the writer can reach them.
 
-    [text] is the text of the message on the turn path, and [None] on the
-    others. On the turn path, a direct message from a writer whose account
-    no live link names, a guest's included, is first read as a link code
-    (RFC a-keeper-app-links-its-owners-slack-account, D6): when its trimmed
-    text is a live code of {!Server_slack_link_codes.store}, the code is
+    [text] is the raw message on the turn and ambient paths, and [None]
+    for events without message text. An uncertain zone requests a retry
+    before any code handling. A message through an app or a workspace other
+    than the owner's is acknowledged silently without consuming a code,
+    unless it holds an owner code: with one the owner registers the app that
+    replaced theirs. An owner code in a channel message is ended,
+    since anyone there can read it. On the turn path, the trimmed text of a
+    direct message is first read as an owner code (user decision 2026-12-22):
+    when it is a live
+    code of {!Server_slack_link_codes.owners} for
+    [keeper_name] and its app, and the writer is in the workspace that app is
+    installed in, the code is spent, the account is registered as the
+    Keeper's owner for the code's manager
+    ({!Slack_link_flow.register_by_code}), the writer is told whether it was,
+    and the verdict is [Turned_away] with
+    {!Slack_gateway_state.Owner_code_sent}.
+
+    Then a direct message from a writer whose account no live link names, a
+    guest's included, is read as a link code (RFC
+    a-keeper-app-links-its-owners-slack-account, D6): when it is a live code
+    of {!Server_slack_link_codes.store}, the code is
     spent, the account is linked to the code's person, the writer is told
     whether it was, and the verdict is [Turned_away] with
     {!Slack_gateway_state.Link_code_sent}, so no turn runs.
@@ -115,15 +151,18 @@ val verdict
     or [Guest_refused] with [Not_a_guest]), is read as a guest code (user
     decision 2026-12-18): when its trimmed text is a live code of
     {!Server_slack_guest_codes.store} for [keeper_name], the code is spent,
-    the writer's account is granted as a guest of the Keeper with the code's
+    the invitation must still name this owner registration before
+    the guest path can be opened under [base_path], and the writer's account is granted as a guest of the Keeper with the code's
     taker as the author ({!Authz_slack_guest.grant}), the writer is told
     whether it was, and the verdict is [Turned_away] with
     {!Slack_gateway_state.Guest_code_sent}. Their next message reaches the
-    Keeper as a guest's. Any other text is judged as before. Neither the
-    text nor a code is logged. *)
+    Keeper as a guest's. Reserved codes that cannot be
+    redeemed are ignored on every path, including channel replies and
+    ambient observations. Neither the text nor a code is logged. *)
 val gate
   :  path:'paths path
-  -> tell:(string -> unit)
+  -> base_path:string
+  -> tell:(notice -> unit)
   -> keeper_name:string
   -> channel_id:string
   -> event_id:string
@@ -131,7 +170,10 @@ val gate
   -> sender_team_id:string option
   -> place:Slack_sender_access.place
   -> text:string option
-  -> 'paths verdict
+  -> 'paths verdict * string option
+(** The registration belongs to the snapshot that admitted this writer.
+    Only the test operator may be admitted without one. A guest registration
+    identifies both the current owner and the specific invitation. *)
 
 (** The presser of a tool approval button, judged like the writer of a
     message on the Keeper the button names. A guest settles no tool

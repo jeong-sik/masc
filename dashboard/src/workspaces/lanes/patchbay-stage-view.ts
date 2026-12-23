@@ -80,6 +80,8 @@ export interface PatchbayStageViewProps {
   readonly onSelectCable: (cableId: string) => void
   readonly onHoverCable?: (cableId: string | null) => void
   readonly activity?: CableActivity
+  /** What each cable at work says, by cable id. */
+  readonly workByCable?: ReadonlyMap<string, string>
   /** Open the 3-step Trigger & Webhook Setup Wizard directly from the Stage toolbar. */
   readonly onOpenTriggerWizard?: () => void
   /** What the server is asked about a drop on the stages. With either absent,
@@ -153,6 +155,7 @@ export function PatchbayStageView(props: PatchbayStageViewProps) {
   const drawn = reading.kind === 'drawn' ? reading : null
   // During a draft read the diagram can still show the previous endpoints.
   const activity = drawn?.behind ? undefined : props.activity
+  const workByCable = drawn?.behind ? undefined : props.workByCable
   // The patch drawn is the document the server answered for, an edited one included, so its loop is that
   // document's.
   const drawnLoop = loopOf(drawn?.patch ?? null)
@@ -295,7 +298,7 @@ export function PatchbayStageView(props: PatchbayStageViewProps) {
   const walksOffStage = (() => {
     const onStage = new Set(model?.columns.flatMap((column) => column.cards.map((card) => card.address)) ?? [])
     return walks.filter(
-      (walk) => !onlyReviews(walk, walks) && !onStage.has(moduleAddrKey({ kind: 'walk', id: walk.id })),
+      (walk) => !onlyReviews(walk, walks, drawn?.patch.cables ?? []) && !onStage.has(moduleAddrKey({ kind: 'walk', id: walk.id })),
     )
   })()
   const carriesModule = held !== null && held.carried.kind !== 'cable'
@@ -816,6 +819,8 @@ export function PatchbayStageView(props: PatchbayStageViewProps) {
                       ? 'addon'
                       : 'default'
                 const label = `${shortJackLabel(wire.fromJack, props.groupNameById, utilById)} → ${shortJackLabel(wire.toJack, props.groupNameById, utilById)}`
+                const work = workByCable?.get(wire.cableId)
+                const said = work === undefined ? label : `${label} · ${work}`
                 return html`
                   <g
                     key=${wire.cableId}
@@ -827,11 +832,12 @@ export function PatchbayStageView(props: PatchbayStageViewProps) {
                     data-selected=${selected ? 'true' : 'false'}
                     data-hovered=${hovered ? 'true' : 'false'}
                     data-pulsing=${isPulsing ? 'true' : 'false'}
+                    data-at-work=${work === undefined ? 'false' : 'true'}
                     data-dimmed=${dimmed ? 'true' : 'false'}
                     role="button"
                     tabIndex=${0}
                     aria-pressed=${selected}
-                    aria-label=${`연결 ${label}`}
+                    aria-label=${`연결 ${said}`}
                     onMouseEnter=${() => props.onHoverCable?.(wire.cableId)}
                     onMouseLeave=${() => props.onHoverCable?.(null)}
                     onClick=${() => props.onSelectCable(wire.cableId)}
@@ -841,8 +847,9 @@ export function PatchbayStageView(props: PatchbayStageViewProps) {
                       props.onSelectCable(wire.cableId)
                     }}
                   >
-                    <title>${label}</title>
+                    <title>${said}</title>
                     <path className="pb-stage-wire-hit" d=${d} />
+                    ${work !== undefined && html`<path className="pb-wire-work" d=${d} />`}
                     <path className="pb-stage-wire-shadow" d=${d} />
                     <path className="pb-stage-wire-glow" d=${d} />
                     <path className="pb-stage-wire-line" d=${d} markerEnd=${`url(#${svgPrefix}-arrow-${tone})`} />
@@ -859,6 +866,7 @@ export function PatchbayStageView(props: PatchbayStageViewProps) {
                     <circle className="pb-stage-plug-dot" cx=${from.x} cy=${from.y} r="3" />
                     <circle className="pb-stage-plug-ring" cx=${to.x} cy=${to.y} r="5.2" />
                     <circle className="pb-stage-plug-dot" cx=${to.x} cy=${to.y} r="3" />
+                    ${work !== undefined && html`<circle className="pb-wire-work-end" cx=${to.x} cy=${to.y} r="8.5" />`}
                   </g>
                 `
               })}

@@ -9,7 +9,6 @@ type tool =
   | Search_files
   | Web_fetch
   | Board_source
-  | Fusion_source
   | Task_source
   | Artifact_source
 [@@deriving enumerate]
@@ -19,7 +18,6 @@ let tool_name = function
   | Search_files -> "tool_search_files"
   | Web_fetch -> "masc_web_fetch"
   | Board_source -> "masc_board_post_get"
-  | Fusion_source -> "masc_fusion_status"
   | Task_source -> "keeper_tasks_list"
   | Artifact_source -> "keeper_artifact_read"
 ;;
@@ -28,21 +26,21 @@ let of_tool_name name =
   List.find_opt (fun tool -> String.equal (tool_name tool) name) all_of_tool
 ;;
 
-(* The Board and Fusion readers are always offered. The Task reader comes only
-   when the submission froze a Task. The artifact reader is listed beside the
+(* The Board reader is always offered. The Task reader comes only when the
+   submission froze a Task. The artifact reader is listed beside the
    web fetch it continues, so each surface names it in its own tool list. *)
 let source_tools submitted_evidence =
   let has_task_source = List.exists (function
     | Workspace_verification_store.Evidence_collaboration {reference; _} ->
       (match Workspace_verification_store.collaboration_reference reference with
        | Some (Workspace_verification_store.Task_source, _) -> true
-       | Some ((Workspace_verification_store.Board_source | Workspace_verification_store.Fusion_source), _) | None -> false)
+       | Some (Workspace_verification_store.Board_source, _) | None -> false)
     | Evidence_note _ | Evidence_artifact _ | Evidence_artifact_body _
     | Evidence_check _
     | Evidence_invalid_reference
     | Evidence_artifact_unreadable _ | Evidence_artifact_binary _ -> false) submitted_evidence in
-  [Board_source; Fusion_source]
-  @ (if has_task_source then [Task_source] else [])
+  Board_source
+  :: (if has_task_source then [Task_source] else [])
 
 type t =
   { read_authority : Keeper_sandbox_remote_lane.read_authority option
@@ -57,30 +55,6 @@ and producer_scope =
   | Keeper_producer of {meta : Keeper_meta_contract.keeper_meta; root : string}
   | Workspace_producer of string
   | Recorded_only
-
-(* A Keeper's masc_fusion_status lists its tracked runs when run_id is omitted.
-   This reader has no listing: it reads one exact run. Reusing the Keeper schema
-   advertised {} as a valid call that the reader then refused, so the verifier
-   declares its own input. Dispatch validates against this same descriptor, so
-   the advertised schema is the accepted one. *)
-let exact_fusion_run_schema =
-  `Assoc
-    [ "type", `String "object"
-    ; ( "properties"
-      , `Assoc
-          [ ( "run_id"
-            , `Assoc
-                [ "type", `String "string"
-                ; ( "description"
-                  , `String
-                      "Exact Fusion run id (the run_id returned by masc_fusion) \
-                       whose submission-bound evidence to read." )
-                ] )
-          ] )
-    ; "required", `List [ `String "run_id" ]
-    ; "additionalProperties", `Bool false
-    ]
-;;
 
 let exact_task_source_schema =
   `Assoc ["type", `String "object";
@@ -219,9 +193,6 @@ let descriptor_of_tool tool =
   match Keeper_tool_descriptor.descriptors_for_internal (tool_name tool) with
   | [ descriptor ] ->
     (match tool with
-     | Fusion_source ->
-       Result.map (fun input_schema -> tool, { descriptor with input_schema })
-         (source_pagination_schema exact_fusion_run_schema)
      | Board_source ->
        Result.map (fun input_schema -> tool, { descriptor with input_schema })
          (source_pagination_schema descriptor.input_schema)
@@ -483,8 +454,8 @@ let root_kind root =
 (* Nothing creates a workspace producer's playground: no boot, no sandbox.
    So its absence is a fact about the producer, not an unavailable surface,
    and the judge is told so in its own lookup section and rules on the
-   evidence that is there (the snapshot's typed items, submitted Board and
-   Fusion sources, and URLs it opens).
+   evidence that is there (the snapshot's typed items, submitted Board
+   posts, and URLs it opens).
    Treating it as unavailable deferred the review on every sweep and left
    every Task submitted over MCP in AwaitingVerification with nobody told:
    nine Tasks, 131 identical warning lines on 2026-09-11. A Keeper's root is
@@ -568,8 +539,6 @@ let schema_of_tool (tool, (descriptor : Keeper_tool_descriptor.t)) : Types_core.
        | Read_file -> descriptor.description ^ " " ^ image_delivery_note
        | Board_source ->
          "Read a Board post and its paginated comments frozen in this verification submission, including identities and full metadata. Large sources return source_json_page content fragments under the bridge byte budget; follow next_cursor to null and concatenate exact JSON before reviewing. Task reviews can read shared posts and Direct posts their producer authored or is recorded as a recipient of; Goal reviews read shared workspace posts only. Read-only: no posting, voting or adoption."
-       | Fusion_source ->
-         "Read Fusion panel/judge/source-context evidence frozen in this verification submission and separately recorded Keeper decisions by required exact run_id. Task reviews read the actual producer's Fusion source; Goal reviews read shared workspace Fusion source. Large sources return source_json_page content fragments under the bridge byte budget; follow next_cursor to null and concatenate exact JSON before reviewing. This does not run Fusion or adopt advice."
        | Task_source ->
          "Read exactly one Task frozen by an explicit task:<id> reference in this verification submission. Supply task_ids with that one id. Includes the canonical Task state, completion timestamp and notes plus primary backlog revision; no live listing, recovery snapshot or other Task is read. A Done row is committed state, not complete approval history or external acceptance. Large sources return source_json_page fragments; follow next_cursor to null and concatenate the exact JSON. Read-only."
        | Artifact_source ->
@@ -721,8 +690,8 @@ let artifact_read_of_args = function
          Ok Submitted_artifact
        | Some (`String _) ->
          Error
-           "a submitted artifact continues with cursor. offset, max_bytes and \
-            contains read a stored text and need its sha256"
+           "a submitted artifact continues with cursor. offset, max_bytes, \
+            contains and filter read a stored result and need its sha256"
        | Some _ -> Error "reference is a string"
        | None -> Error neither_form)
   | (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _) ->
@@ -781,8 +750,6 @@ let run t tool ~args =
      continuation for a Gate to resume. *)
   | (Keeper_producer _ | Workspace_producer _ | Recorded_only), Board_source ->
     collaboration_read Verification_collaboration_evidence.read_board
-  | (Keeper_producer _ | Workspace_producer _ | Recorded_only), Fusion_source ->
-    collaboration_read Verification_collaboration_evidence.read_fusion
   | (Keeper_producer _ | Workspace_producer _ | Recorded_only), Task_source ->
     collaboration_read Verification_collaboration_evidence.read_task
   | (Keeper_producer _ | Workspace_producer _ | Recorded_only), Artifact_source ->
@@ -956,7 +923,7 @@ let media_result t tool ~name ~args ~start_time =
                    ; Llm_provider.Types.image_block ~media_type
                        ~source:(Llm_provider.Types.Base64 (Base64.encode_exn bytes)) ] ()) ))
      | _ -> None)
-  | (Read_file | Search_files | Web_fetch | Board_source | Fusion_source | Task_source | Artifact_source), _ -> None
+  | (Read_file | Search_files | Web_fetch | Board_source | Task_source | Artifact_source), _ -> None
 ;;
 
 let dispatch t ~name ~args =

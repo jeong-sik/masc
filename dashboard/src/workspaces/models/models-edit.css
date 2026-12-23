@@ -1,0 +1,226 @@
+/* The Models screen: where a step is chosen, and what is said about a change. */
+
+/* While a change is out nothing else can be changed. Most are over before that could be seen, so it shows late. */
+:is(.mdl, .mdl-dialog) button[aria-disabled="true"] { opacity: 0.45; cursor: not-allowed; transition: opacity 0s 0.3s; }
+/* Both words of the button lie in one place, so that it keeps its size while it says the other one. */
+.btn-primary.mdl-save { display: inline-grid; place-items: center; }
+.mdl-save > span { grid-area: 1 / 1; }
+.mdl-save > [aria-hidden="true"] { visibility: hidden; }
+
+.mdl-editor {
+  container: editor / inline-size;
+  padding: var(--sp-3);
+  border: 1px solid var(--card-border);
+  border-radius: var(--card-inset-radius);
+  background: var(--card-inset-bg);
+  scroll-margin-block: var(--sp-3) calc(var(--sp-3) + var(--mdl-foot, 0px));
+}
+/* The fields lie in the layout around them. What they hold is on its way, so they wait with it. */
+.mdl-fields { display: contents; }
+.mdl-fields[aria-disabled="true"] > * { opacity: 0.45; pointer-events: none; transition: opacity 0s 0.3s; }
+.mdl-editor-cols { display: grid; grid-template-columns: minmax(220px, 5fr) minmax(0, 7fr); gap: var(--sp-4); }
+.mdl-editor-side { display: flex; flex-direction: column; gap: var(--sp-3); min-inline-size: 0; }
+/* An editor can be taller than the window. The buttons stay in sight at its foot, and what takes the focus stops above them.
+   What scrolls under them must not show, so they paint again what is under the editor: the page, the card, the tint. */
+.mdl-editor-acts {
+  --edge: var(--sp-3);
+  position: sticky;
+  z-index: var(--z-base);
+  inset-block-end: var(--mdl-foot, 0px);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+  margin-block: auto calc(-1 * var(--edge));
+  padding-block: var(--sp-2) var(--edge);
+  background: linear-gradient(var(--card-inset-bg), var(--card-inset-bg)), linear-gradient(var(--card-fill), var(--card-fill)), var(--bg-0);
+}
+/* What scrolls here has a padding of its own, and sticking starts inside it. */
+.mdl-dialog .mdl-editor-acts { --edge: var(--sp-4); inset-block-end: calc(-1 * var(--edge)); background: var(--bg-2); }
+:is(.mdl-editor, .mdl-dialog) :is(button, input, .mdl-note):not(.mdl-editor-acts *) { scroll-margin-block-end: calc(var(--mobile-touch-target-min) + var(--sp-5) + var(--mdl-foot, 0px)); }
+/* Where one row is not enough, the two that end the edit go down together. */
+.mdl-acts-end { display: flex; gap: var(--sp-2); margin-inline-start: auto; }
+.mdl-reach { color: var(--fg-2); font-size: var(--fs-12); line-height: 1.5; }
+.mdl-reach[data-tone="rest"] { color: var(--warn-fg); }
+
+/* What is written so far is no size yet: the 2 of 200k. The place is kept, so that the button does not move when a press on it ends the writing. */
+form:has(.mdl-tokens:focus) .mdl-drop { visibility: hidden; }
+
+.mdl-new-name { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-3); padding-block-end: var(--sp-3); }
+.mdl-new-name label:not(.mdl-label) { font-size: var(--fs-14); font-weight: 650; }
+.mdl-new-name .ap-input { flex: 0 1 260px; }
+.mdl-new-name .mdl-tokens { flex: none; }
+.mdl-misfit { padding-block-end: var(--sp-3); }
+.mdl-check { display: flex; align-items: center; gap: var(--sp-2); font-size: var(--fs-13); cursor: pointer; }
+
+/* ── The models to choose from ── */
+.mdl-picker { display: flex; flex-direction: column; gap: var(--sp-2); min-inline-size: 0; }
+.mdl-search {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding-inline: var(--sp-2);
+  border: 1px solid var(--input-edge-border);
+  border-radius: var(--field-radius);
+  background: var(--field-bg);
+  color: var(--fg-3);
+}
+/* The box is the field: it shows the focus the way every field here does, and the input inside shows none. */
+.mdl-search:focus-within { border-color: var(--input-border-focus); background: var(--input-bg-focus); box-shadow: var(--focus-ring); }
+.mdl-search input, .mdl-search input:focus-visible {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  min-block-size: 30px;
+  border: 0;
+  outline: none;
+  background: none;
+  box-shadow: none;
+  color: var(--fg-1);
+  font: inherit;
+  font-size: var(--fs-13);
+}
+/* The list has a surface of its own: the shared scroll shadow is covered at the ends with one solid colour. */
+.mdl-options { --scroll-bg: var(--bg-1); max-block-size: 264px; overflow-y: auto; overscroll-behavior: contain; padding: var(--sp-1); border: 1px solid var(--card-border); border-radius: var(--card-inset-radius); background-color: var(--bg-1); }
+.mdl-options-head { padding: var(--sp-2) var(--sp-2) 2px; color: var(--fg-3); font-size: var(--fs-11); }
+.mdl-options-none { padding: var(--sp-3) var(--sp-2); color: var(--fg-3); font-size: var(--fs-12); }
+.mdl-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  inline-size: 100%;
+  min-block-size: 30px;
+  padding: var(--sp-1) var(--sp-2);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: none;
+  color: var(--fg-1);
+  font: inherit;
+  font-size: var(--fs-13);
+  text-align: start;
+  cursor: pointer;
+}
+/* The pointer moves the active row of a list that is searched, so there is never a second one that looks chosen. */
+.mdl-option[data-active="true"], button.mdl-option:hover { background: var(--button-ghost-bg-hover); }
+.mdl-option:is([aria-selected="true"], [aria-pressed="true"]) { background: var(--selection-bg); }
+.mdl-option-name { overflow-wrap: anywhere; }
+.mdl-option[data-more="true"] > .mdl-option-name { color: var(--info-fg); }
+.mdl-option-side { display: inline-flex; flex: none; align-items: center; gap: var(--sp-1); color: var(--fg-3); font-size: var(--fs-11); }
+
+/* ── The fields of a step ── */
+.mdl-labelled { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-1); min-inline-size: 0; }
+.mdl-label { color: var(--fg-3); font-size: var(--fs-12); }
+.mdl-labelled--ask { padding: var(--sp-3); border: 1px solid var(--card-border); border-radius: var(--card-inset-radius); background: var(--warn-soft); }
+.mdl-labelled--ask .mdl-label { color: var(--fg-1); font-weight: 600; }
+.mdl-labelled--ask > .mdl-hint + .mdl-label { margin-block-start: var(--sp-2); }
+.mdl .mdl-tokens, .mdl-dialog .mdl-tokens, .mdl-pop .mdl-tokens { inline-size: 96px; }
+.mdl-seg.ap-seg { border-radius: var(--radius-md); }
+/* One of several, as many as a model takes: chips that run on to the next line, like the accounts below them. */
+.mdl-choices.ap-seg { flex-wrap: wrap; gap: var(--sp-1); padding: 0; border: 0; border-radius: 0; background: none; }
+
+.mdl-toggles { display: flex; flex-wrap: wrap; gap: var(--sp-1); }
+.mdl-toggle, .mdl-value, .mdl-choices .ap-seg-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  min-block-size: 28px;
+  padding: 3px var(--sp-2);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: var(--button-ghost-bg);
+  color: var(--fg-2);
+  font: inherit;
+  font-size: var(--fs-12);
+}
+.mdl-toggle { cursor: pointer; }
+.mdl-toggle:hover { background: var(--button-ghost-bg-hover); color: var(--fg-1); }
+.mdl-toggle[aria-pressed="true"], .mdl-choices .ap-seg-btn[aria-checked="true"] { background: var(--selection-bg); box-shadow: inset 0 0 0 1px var(--selection-border); color: var(--fg-1); font-weight: 600; }
+.mdl-choices .ap-seg-btn:focus-visible { box-shadow: inset 0 0 0 2px var(--focus); }
+.mdl-toggle-no { min-inline-size: 1em; color: var(--info-fg); font-weight: 650; text-align: center; }
+.mdl-value-drop { display: inline-flex; padding: var(--sp-1); border: 0; border-radius: var(--radius-sm); background: none; color: var(--fg-3); cursor: pointer; }
+.mdl-value-drop:hover { background: var(--button-ghost-bg-hover); color: var(--fg-1); }
+
+.mdl-picked { display: flex; flex-wrap: wrap; gap: var(--sp-1); }
+.mdl-picked li { display: inline-flex; align-items: center; padding-inline-end: 2px; border-radius: var(--radius-md); background: var(--button-ghost-bg); }
+.mdl-picked li[data-on="true"] { background: var(--selection-bg); box-shadow: inset 0 0 0 1px var(--selection-border); }
+.mdl-picked-name { display: inline-flex; gap: var(--sp-1); min-block-size: 28px; align-items: center; padding: 3px var(--sp-1) 3px var(--sp-2); border: 0; background: none; color: var(--fg-1); font: inherit; font-size: var(--fs-12); text-align: start; cursor: pointer; }
+
+/* ── What is said about a change ── */
+.mdl-inline { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); font-size: var(--fs-12); }
+.mdl-inline .ap-input { flex: 1 1 140px; max-inline-size: 220px; }
+.mdl-inline .mdl-tokens { flex: none; }
+.mdl-inline > :is(p, .mdl-note) { flex-basis: 100%; }
+
+.mdl-pop { display: flex; flex-direction: column; gap: var(--sp-3); inline-size: 300px; }
+.mdl-pop.pm-popover { padding: var(--sp-3); }
+.mdl-pop-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); color: var(--fg-3); font-size: var(--fs-12); }
+
+/* These lines stand at the foot of the window, over whatever is scrolled there, and below the last card at the end.
+   While there are any, foot.ts states as --mdl-foot how much they take, and what is open keeps clear of them. */
+.mdl-foot {
+  position: sticky;
+  z-index: var(--z-sticky);
+  inset-block-end: 0;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  min-block-size: 72px;
+  margin-block-start: calc(-1 * var(--sp-3));
+  padding-block-end: var(--sp-3);
+  pointer-events: none;
+}
+.mdl-foot-lines { display: flex; flex-direction: column; align-items: center; gap: var(--sp-2); inline-size: min(560px, 100%); }
+.mdl-foot-lines > form { inline-size: 100%; }
+.mdl-foot .mdl-note {
+  border-color: var(--line-2);
+  border-radius: var(--radius-lg);
+  background: linear-gradient(var(--warn-soft), var(--warn-soft)), var(--bg-3);
+  box-shadow: var(--shadow-2);
+  pointer-events: auto;
+}
+.mdl-undo {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: var(--sp-2) var(--sp-2) var(--sp-2) var(--sp-4);
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-lg);
+  background: var(--bg-3);
+  box-shadow: var(--shadow-2);
+  font-size: var(--fs-13);
+  line-height: 1.45;
+  pointer-events: auto;
+}
+.mdl-undo .btn-ghost { flex: none; }
+/* Most saves are over before anybody could read this. It waits by a delay and not by a duration, which the dashboard takes away from whoever wants less motion. */
+.mdl-undo--late { padding-inline: var(--sp-4); animation: mdl-late 1ms 0.3s backwards; }
+@keyframes mdl-late { from, to { visibility: hidden; } }
+
+/* ── Replacing a model ── */
+/* It is held at the top: it grows as more is chosen, and what a person is about to press must not move away. */
+.mdl-overlay { position: fixed; z-index: var(--z-modal); inset: 0; display: grid; place-items: start center; padding: clamp(var(--sp-4), 8dvh, 96px) var(--sp-4) var(--sp-4); background: var(--scrim, rgb(0 0 0 / 50%)); }
+.mdl-dialog, .mdl-dialog > form { display: flex; flex-direction: column; gap: var(--sp-4); }
+.mdl-dialog { inline-size: min(760px, 100%); max-block-size: 100%; overflow-y: auto; padding: var(--sp-4); border: 1px solid var(--line-2); border-radius: var(--radius-lg); background: var(--bg-2); color: var(--fg-1); font-size: var(--fs-13); box-shadow: var(--shadow-2); }
+.mdl-dialog :is(h2, p, ul, ol) { margin: 0; }
+.mdl-dialog :is(ul, ol) { padding: 0; list-style: none; }
+.mdl-replace { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: var(--sp-3); align-items: center; }
+.mdl-replace > .mdl-labelled { align-self: start; align-items: stretch; }
+.mdl-places { display: flex; flex-wrap: wrap; gap: var(--sp-1); }
+.mdl-places li { display: inline-flex; flex-wrap: wrap; gap: 0 var(--sp-1); padding: 3px var(--sp-2); border-radius: var(--radius-md); background: var(--chip-bg); font-size: var(--fs-12); }
+.mdl-places li[data-tone="refused"] { background: var(--err-soft); color: var(--err-fg); }
+
+@container editor (max-width: 560px) {
+  .mdl-editor-cols { grid-template-columns: minmax(0, 1fr); }
+  .mdl-options { max-block-size: 220px; }
+}
+@media (max-width: 600px) {
+  .mdl-replace { grid-template-columns: minmax(0, 1fr); }
+  .mdl-replace > .mdl-then { justify-self: center; padding: 0; transform: none; }
+  .mdl-dialog .mdl-options { max-block-size: 180px; }
+}
+
+:where(:root:has(.ap-shell[data-mobile="true"])) :is(.mdl-option, .mdl-toggle, .mdl-picked-name, .mdl-value-drop) { min-block-size: var(--mobile-touch-target-min); }
+:where(:root:has(.ap-shell[data-mobile="true"])) .mdl-editor-acts button { min-inline-size: var(--mobile-touch-target-min); padding-inline: var(--sp-2); }
+:where(:root:has(.ap-shell[data-mobile="true"])) .mdl-value-drop { min-inline-size: var(--mobile-touch-target-min); align-items: center; justify-content: center; }
+:where(:root:has(.ap-shell[data-mobile="true"])) :is(.mdl-choices, .mdl-inline) > button { min-inline-size: var(--mobile-touch-target-min); }
+:where(:root:has(.ap-shell[data-mobile="true"])) .mdl-undo .ap-kbd { display: none; }

@@ -10,7 +10,7 @@ from dataclasses import replace
 from itertools import pairwise
 
 from air_playback import HeadCut, _PanelWindow, _safe_unlink
-from inputs import Refusal
+from inputs import NoAirtime, Refusal
 from models import (
     LIVE_QUEUE,
     AskState,
@@ -40,13 +40,13 @@ from programme_music import MusicKind
 from reading_clock import ReadingCue, ReadingEnd, next_cue
 from readings import Book, Readings
 from song_rotation import expand, used_in_rotation
-from station_breaks import PreparedBreak, StationClip
+from station_breaks import PreparedBreak, StationClip, StationService, StationTiming
 from voice import HandoverTone, voice_stamp
 
 LOG = logging.getLogger("radio.air")
 
 
-class AirPlayoutMixin:
+class AirPlayoutMixin(StationTiming):
     async def _tick_locked(self, now: float | None = None) -> tuple[str, dict | None] | None:
         self._next_boundary = None
         self._earlier_boundary.clear()
@@ -81,6 +81,7 @@ class AirPlayoutMixin:
         for retired in self._active_slot_state.keys() - enabled_ids:
             self._reset_host_wait(retired)
             self._active_slot_state.pop(retired)
+        self.quiet.keep(enabled_ids)
         # Sweep expired standby offers across ALL channels (including disabled/removed ones)
         self.store.expire_all_stale_standby_offers(ts)
         # Cancel lingering open standby offers / panel asks on disabled or removed channels
@@ -100,6 +101,7 @@ class AirPlayoutMixin:
         if self.local.playing_channel is not None and self.local.playing_channel not in enabled_ids:
             pending_action = ("stop", None)
         if self.store.mode() != PlaybackMode.LIVE:
+            self.quiet.clear()
             self._programme_tick_at.clear()
             await self._discard_standby(list(self._standby))
             return ("stop", None)
@@ -109,6 +111,7 @@ class AirPlayoutMixin:
                 continue
             with self.shadow.observing(self, ch.id, ts) if self.shadow is not None else nullcontext():
                 ch_action = await self._tick_channel(ch, st, ts)
+            self._observe_quiet(ch, ts)
             # Retiring the old channel must not override a new local start.
             if ch_action is not None and (pending_action is None or ch_action[0] == "play"):
                 pending_action = ch_action
@@ -116,6 +119,13 @@ class AirPlayoutMixin:
         # time actually evaluated, even when a tick straddles the hour.
         self._programme_tick_at = dict.fromkeys(enabled_ids, ts)
         return pending_action
+
+    def _observe_quiet(self, ch: ChannelConfig, now: float) -> None:
+        if ch.id not in self._programme_keys:
+            self.quiet.forget(ch.id)
+            return
+        staged = self.stage_active_fn is not None and self.stage_active_fn(ch.id, now)
+        self.quiet.observe(ch.id, now, on_air=staged or playing_at(self.store.current_segment(ch.id), now))
 
     def _panel_blocks_programming(self, channel: str) -> bool:
         cue = self.dialogue_chime
@@ -597,16 +607,17 @@ class AirPlayoutMixin:
                         return
                     if (cut > end and seg["kind"] == SegmentKind.TRACK
                             and self.scripts.has_pending_song_request(ch.id, seg["id"])):
-                        raise ValueError("The panel reply would cut short a listener request")
+                        raise NoAirtime("The panel reply would cut short a listener request")
                 if seg["id"] == line["id"]:
                     if cut + self._air_tick_seconds() >= end:
-                        raise ValueError("Not enough airtime for the panel turn before handover")
+                        raise NoAirtime("Not enough airtime for the panel turn before handover",
+                                        too_long=now + line["duration"] + self._air_tick_seconds() >= end)
                     if not seg["is_panel"]:
                         return
                     if reserve_guest and self._scheduled_conflict(
                         seg["speaker"], ch.id, int(cut - seg["duration"]), math.ceil(cut)
                     ):
-                        raise ValueError("The reply overlaps the guest's shift on another channel")
+                        raise NoAirtime("The reply overlaps the guest's shift on another channel")
                     inserted = seg["duration"]
         if inserted is None:
             raise ValueError("Panel turn is no longer queued")
@@ -942,13 +953,13 @@ class AirPlayoutMixin:
             limit = min(limit, now + panel_lead)
         # A late campaign can come off its repeat limit inside the current
         # booked window. The next hourly minute alone would miss that cut.
-        recent = self.store.recent_timed_starts(ch.id, now - st.timed_rest_seconds)
-        if recent:
+        service = StationService(self.store, ch.id, st, now)
+        if service.recent:
             missed = self.breaks.missed_opening(
                 StationClip("", "", cue.filename, min(cue.seconds, limit - now), None),
                 channel=ch.id, now=now, tz=st.tz(), window=st.timed_window_seconds, rest=st.timed_rest_seconds,
                 remaining=end - now if ch.shows else None,
-                last_slot=self.store.last_station_slot(ch.id), recent_timed=recent,
+                last_slot=service.served, recent_timed=service.recent,
             )
             if missed and now < missed.earliest < limit:
                 limit = missed.earliest
@@ -1001,7 +1012,10 @@ class AirPlayoutMixin:
         if not any(c.rotation.due_at(cut, tz, st.timed_window_seconds) is not None for c in reel.short):
             return False
         if panel_lead is not None:
-            return panel_lead > 0 and self.reserve.panel_booking(self, ch, cut, panel_lead) is not None
+            if panel_lead <= 0:
+                return False
+            room = self._booking_room(ch, cut, end, queued=True, panel_lead=panel_lead)
+            return self.reserve.panel_booking(self, ch, cut, room) is not None
         return (not self.listener_has_priority(ch, cut, for_fill=True)
                 and self._timed_spot_due(ch, st, cut, end, key))
 
@@ -1092,7 +1106,7 @@ class AirPlayoutMixin:
         elapsed = self.store.announcement_seconds(ch.id, key, now)
         if (not elapsed or self.listener_has_priority(ch, now, for_fill=True)
                 or self.store.count_open_panel_asks(ch.id) or self.pickup_holds_floor(ch.id, key, now)
-                or (st.one_song_ahead and self.scripts.next_song_reserved(ch.id))
+                or (st.one_song_ahead and self.scripts.next_song_reserved(ch.id, for_fill=True))
                 or (self.stage_active_fn and self.stage_active_fn(ch.id, now))):
             return None
         turn = self._host_turns.get(ch.id)
@@ -1123,6 +1137,7 @@ class AirPlayoutMixin:
         buffer = self._buffer(ch.id)
         ended = None
         reviewing_host = self.scripts.reconcile(ch.id, now)
+        self.scripts.record_approved(ch.id, now)
         tz = st.tz()
         show, slot_start, slot_end = ch.current_show(now, tz)
         stage_active = self.stage_active_fn is not None and self.stage_active_fn(ch.id, now)
@@ -1643,7 +1658,7 @@ class AirPlayoutMixin:
         if (in_fill and started_fill and previous_call and previous_call[0].startswith("idle:")
                 and self.store.reading_play(cur["id"]) and not self.store.signal_pending(previous_call[1])):
             new_break = True
-        if previous_fill and previous_fill["terminal_error"] != "superseded":
+        if active_host and previous_fill and previous_fill["terminal_error"] != "superseded":
             idle_start = self._idle_since[ch.id]
             if now - idle_start >= st.idle_spot_delay_seconds and self._notice_miss.get(ch.id) != idle_start:
                 self.store.record_shift_miss(ch.id, slot_start, now, after_notice=True)
@@ -1698,7 +1713,8 @@ class AirPlayoutMixin:
                             self.store.set_meta(f"fill_roster:{ch.id}", self._fill_roster(ch.id, called_at))
                     elif notice_wait:
                         self._reminder_sent_key[ch.id] = reminder_key
-                    elif self._standby_result_ready(ch.id, active_host, key, signal_id, called_at, cur["started_at"]):
+                    elif cur is not None and self._standby_result_ready(
+                            ch.id, active_host, key, signal_id, called_at, cur["started_at"]):
                         self.store.enqueue_signal(
                             binding=binding, kind=call_kind,
                             payload={**payload, "standby_unfilled": True, "reminder_id": signal_id},

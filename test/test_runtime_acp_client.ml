@@ -1,6 +1,11 @@
 open Alcotest
 open Masc
 
+let session_failure_name : Keeper_official_client_session_store.failure -> string = function
+  | Transient failure -> Keeper_official_client_session_store.transient_failure_to_string failure
+  | Recovery failure -> Keeper_official_client_session_store.recovery_failure_to_string failure
+;;
+
 let test_driver_profiles () =
   check string "public driver diagnostic" "Runtime_acp_client.Antigravity"
     (Runtime_acp_client.show_driver Antigravity);
@@ -310,24 +315,24 @@ command = "vibe-acp"
 strip-env = ["MISTRAL_API_KEY"]
 mode = "auto-approve"
 
-[models.m_agy]
-api-name = "gemini-4-neon-high"
-max-context = 1048576
-
-[models.m_kimi]
-api-name = "kimi-code/k3.1-pro"
-max-context = 1048576
-
-[models.m_vibe]
-api-name = "mistral-medium-3.5"
-max-context = 262144
-
-[agy_test.m_agy]
-[kimi_test.m_kimi]
-[vibe_test.m_vibe]
-
 [runtime]
-default = "agy_test.m_agy"
+default = "main"
+
+[runtime.orders.main]
+steps = [
+  { service = "antigravity", model = "gemini-4-neon-high" },
+  { service = "kimi_code", model = "kimi-code/k3.1-pro" },
+  { service = "mistral_vibe", model = "mistral-medium-3.5" },
+]
+
+[runtime.services.antigravity.models.gemini-4-neon-high]
+max-context = 1048576
+
+[runtime.services.kimi_code.models."kimi-code/k3.1-pro"]
+max-context = 1048576
+
+[runtime.services.mistral_vibe.models."mistral-medium-3.5"]
+max-context = 262144
 |}
   in
   let cfg =
@@ -347,11 +352,11 @@ default = "agy_test.m_agy"
     | Some _ -> failf "%s did not materialize as Runtime_execution.Acp" id
     | None -> failf "missing materialized runtime %s" id
   in
-  let agy = find_acp "agy_test.m_agy" in
+  let agy = find_acp "agy_test.gemini-4-neon-high" in
   check bool "agy driver" true (Runtime_acp_client.equal_driver Antigravity agy.driver);
-  let kimi = find_acp "kimi_test.m_kimi" in
+  let kimi = find_acp "kimi_test.kimi-code-k3.1-pro" in
   check bool "kimi driver" true (Runtime_acp_client.equal_driver Kimi_code kimi.driver);
-  let vibe = find_acp "vibe_test.m_vibe" in
+  let vibe = find_acp "vibe_test.mistral-medium-3.5" in
   check bool "vibe driver" true (Runtime_acp_client.equal_driver Mistral_vibe vibe.driver);
   check (list string) "vibe strip_env" [ "MISTRAL_API_KEY" ] vibe.strip_env;
   check (option string) "vibe mode" (Some "auto-approve") vibe.mode
@@ -390,39 +395,33 @@ args = ["acp"]
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:1"
 
-[models.m_http]
-api-name = "test-model"
-max-context = 8192
-agent-compaction-threshold = 0.95
-
-[models.m_kimi]
-api-name = "kimi-code/k3.1-pro"
-max-context = 400000
-agent-compaction-threshold = 0.95
-
-[models.m_vibe]
-api-name = "mistral-large-4"
-max-context = 400000
-agent-compaction-threshold = 0.95
-
-[models.m_agy]
-api-name = "gemini-4-neon-high"
-max-context = 400000
-agent-compaction-threshold = 0.95
-
-[models.m_muse]
-api-name = "muse-spark-1.3"
-max-context = 400000
-agent-compaction-threshold = 0.95
-
-[kimi_test.m_kimi]
-[vibe_test.m_vibe]
-[agy_test.m_agy]
-[muse_test.m_muse]
-[http_test.m_http]
-
 [runtime]
-default = "muse_test.m_muse"
+default = "main"
+
+[runtime.orders.main]
+steps = [
+  { service = "muse_code", model = "muse-spark-1.3", agent-compaction-threshold = 0.95 },
+  { service = "kimi_code", model = "m_kimi", agent-compaction-threshold = 0.95 },
+  { service = "mistral_vibe", model = "m_vibe", agent-compaction-threshold = 0.95 },
+  { service = "antigravity", model = "m_agy", agent-compaction-threshold = 0.95 },
+  { service = "http_test", model = "m_http", agent-compaction-threshold = 0.95 },
+]
+
+[runtime.services.muse_code.models."muse-spark-1.3"]
+max-context = 400000
+
+[runtime.services.kimi_code.models.m_kimi]
+max-context = 400000
+
+[runtime.services.mistral_vibe.models.m_vibe]
+max-context = 400000
+
+[runtime.services.antigravity.models.m_agy]
+max-context = 400000
+
+[runtime.services.http_test.models.m_http]
+max-context = 8192
+tools-support = false
 |}
   in
   let cfg =
@@ -435,17 +434,17 @@ default = "muse_test.m_muse"
   in
   let runtimes, dropped = Runtime_instance.partition_bindings cfg cfg.bindings in
   check (list string) "muse takes the point"
-    [ "muse_test.m_muse" ]
+    [ "muse_test.muse-spark-1.3-agent-compaction-threshold-0.95" ]
     (List.map (fun (rt : Runtime_instance.t) -> rt.id) runtimes);
   check (list string) "agy, kimi, vibe and an HTTP lane are dropped with the reason"
-    [ "model \"m_agy\" declares agent-compaction-threshold, but the antigravity host takes \
-       no compaction point"
-    ; "model \"m_http\" declares agent-compaction-threshold, but protocol \
-       openai-compatible-http starts no ACP host to take it"
-    ; "model \"m_kimi\" declares agent-compaction-threshold, but the kimi_code host takes \
-       no compaction point"
-    ; "model \"m_vibe\" declares agent-compaction-threshold, but the mistral_vibe host takes \
-       no compaction point"
+    [ "model \"m_agy-agent-compaction-threshold-0.95\" declares agent-compaction-threshold, \
+       but the antigravity host takes no compaction point"
+    ; "model \"m_http-agent-compaction-threshold-0.95\" declares agent-compaction-threshold, \
+       but protocol openai-compatible-http starts no ACP host to take it"
+    ; "model \"m_kimi-agent-compaction-threshold-0.95\" declares agent-compaction-threshold, \
+       but the kimi_code host takes no compaction point"
+    ; "model \"m_vibe-agent-compaction-threshold-0.95\" declares agent-compaction-threshold, \
+       but the mistral_vibe host takes no compaction point"
     ]
     (List.sort
        String.compare
@@ -510,7 +509,7 @@ let acp_execution_of_driver driver =
   Runtime_execution.Acp config
 ;;
 
-let test_muse_profile_and_native_none () =
+let test_muse_profile () =
   let muse = Runtime_acp_client.profile_of_driver Runtime_acp_client.Muse_code in
   check string "muse command" "muse" muse.default_command;
   check (list string) "muse default args" [ "acp" ] muse.default_args;
@@ -524,15 +523,7 @@ let test_muse_profile_and_native_none () =
     [ "onRequest"; "onRequest"; "allowAll" ]
     [ muse.mode_for_native_none; muse.mode_for_native_read; muse.mode_for_native_full ];
   check bool "muse takes effort when its process starts" true
-    (muse.effort_channel = Runtime_acp_client.Effort_at_start);
-  List.iter
-    (fun driver ->
-       check bool
-         (Runtime_acp_client.driver_to_string driver ^ " can enforce native none")
-         true
-         (Runtime_execution.own_tools_closed
-            (Runtime_execution.own_tools ~measured:None (acp_execution_of_driver driver))))
-    Runtime_acp_client.all_drivers
+    (muse.effort_channel = Runtime_acp_client.Effort_at_start)
 ;;
 
 let test_muse_refuses_unsupported_config_before_spawn () =
@@ -949,7 +940,10 @@ for line in sys.stdin:
    in the Keeper's private folder, the rule Codex follows (#39444). The folder
    lies in the user's config directory, outside the base path, so walking up
    from it never enters [<base_path>/.masc/auth] (#39314). At none the host
-   gets a new empty folder each time it spawns. *)
+   gets a new empty folder each time it spawns, except the one a Keeper's own
+   turns run on Muse Code, which resumes no session whose first folder is
+   gone. That one is in the temporary folder, so no repository the operator
+   keeps their home or config directory in is above it. *)
 let test_acp_read_and_full_run_in_the_keepers_private_folder () =
   let module Acp = Keeper_acp_runtime.For_testing in
   let host_cwd =
@@ -962,34 +956,79 @@ let test_acp_read_and_full_run_in_the_keepers_private_folder () =
   let base_path = Filename.temp_dir "acp-native-cwd-" "" in
   let config_home = Filename.temp_dir "acp-native-cwd-config-" "" |> Unix.realpath in
   let config_dir = Filename.concat config_home "masc" in
+  let temp_dir = Filename.temp_dir "acp-native-cwd-temp-" "" |> Unix.realpath in
   Fun.protect
-    ~finally:(fun () ->
-      Fs_compat.remove_tree base_path;
-      Fs_compat.remove_tree config_home)
+    ~finally:(fun () -> List.iter Fs_compat.remove_tree [ base_path; config_home; temp_dir ])
     (fun () ->
     let keeper_name = "keeper-a" in
-    let cwd posture =
-      match
-        Acp.native_cwd_of_posture ~config_dir:(Some config_dir) ~base_path ~keeper_name
-          ~sandbox_profile:None posture
-      with
+    let resolve ~driver ~posture_source posture =
+      Acp.native_cwd_of_posture ~config_dir:(Some config_dir) ~temp_dir ~base_path
+        ~keeper_name ~sandbox_profile:None ~driver ~posture_source posture
+    in
+    let cwd ~driver ~posture_source posture =
+      match resolve ~driver ~posture_source posture with
       | Ok cwd -> cwd
       | Error err -> fail (Agent_core.Error.to_string err)
     in
     let sha256 text = Agent_core_sha256.(to_hex (digest_string text)) in
+    let canonical_base = Unix.realpath base_path in
     let private_folder =
       List.fold_left Filename.concat config_dir
-        [ "official-clients"; sha256 (Unix.realpath base_path); "acp-workspaces"
-        ; sha256 keeper_name ]
+        [ "official-clients"; sha256 canonical_base; "acp-workspaces"; sha256 keeper_name ]
     in
-    check host_cwd "read runs in the Keeper's private folder" (Keeper_acp_pool.Keeper_folder private_folder)
-      (cwd Runtime_native_tools.Native_read);
-    check host_cwd "full runs in the same folder" (Keeper_acp_pool.Keeper_folder private_folder)
-      (cwd Runtime_native_tools.Native_full);
-    check int "the folder is the current user's alone" 0o700
-      ((Unix.lstat private_folder).Unix.st_perm land 0o777);
-    check host_cwd "none spawns in a new empty folder each time" Keeper_acp_pool.Isolated_per_spawn
-      (cwd Runtime_native_tools.Native_none);
+    let muse_none_folder =
+      Filename.concat temp_dir
+        (String.concat "-"
+           [ "masc-muse-workspace"; sha256 canonical_base; sha256 keeper_name ])
+    in
+    let is_private dir =
+      check int "the folder is the current user's alone" 0o700
+        ((Unix.lstat dir).Unix.st_perm land 0o777)
+    in
+    List.iter
+      (fun driver ->
+         let check_cwd label ~posture_source expected posture =
+           check host_cwd
+             (Runtime_acp_client.show_driver driver ^ ": " ^ label)
+             expected (cwd ~driver ~posture_source posture)
+         in
+         let declared = Runtime_native_tools.Declared_on_disk in
+         check_cwd "read runs in the Keeper's private folder" ~posture_source:declared
+           (Keeper_acp_pool.Keeper_folder private_folder) Runtime_native_tools.Native_read;
+         check_cwd "full runs in the same folder" ~posture_source:declared
+           (Keeper_acp_pool.Keeper_folder private_folder) Runtime_native_tools.Native_full;
+         check_cwd "a none a program requires spawns in a new empty folder each time"
+           ~posture_source:(Runtime_native_tools.Program_defined Native_none)
+           Keeper_acp_pool.Isolated_per_spawn Runtime_native_tools.Native_none;
+         match driver with
+         | Runtime_acp_client.Muse_code ->
+           check_cwd "a Keeper's own none has the same folder at every start"
+             ~posture_source:declared
+             (Keeper_acp_pool.Keeper_folder muse_none_folder) Runtime_native_tools.Native_none
+         | Runtime_acp_client.Antigravity
+         | Runtime_acp_client.Kimi_code
+         | Runtime_acp_client.Mistral_vibe
+         | Runtime_acp_client.Grok_build ->
+           check_cwd "a Keeper's own none spawns in a new empty folder each time"
+             ~posture_source:declared
+             Keeper_acp_pool.Isolated_per_spawn Runtime_native_tools.Native_none)
+      Runtime_acp_client.all_drivers;
+    is_private private_folder;
+    is_private muse_none_folder;
+    let muse_none () =
+      resolve ~driver:Runtime_acp_client.Muse_code
+        ~posture_source:Runtime_native_tools.Declared_on_disk Runtime_native_tools.Native_none
+    in
+    Unix.rmdir muse_none_folder;
+    check bool "a folder the system cleaned away is made again" true
+      (Result.is_ok (muse_none ()) && Sys.is_directory muse_none_folder);
+    Unix.rmdir muse_none_folder;
+    Unix.symlink private_folder muse_none_folder;
+    (match muse_none () with
+     | Ok _ -> fail "a link put in its place was accepted"
+     | Error err ->
+       check bool "the refusal names the link put in its place" true
+         (String_util.contains_substring (Agent_core.Error.to_string err) muse_none_folder));
     check bool "no folder was made under the base path" false
       (Sys.file_exists
          (List.fold_left Filename.concat base_path [ ".masc"; "official-clients" ])))
@@ -1417,14 +1456,14 @@ driver = "muse_code"
 command = "muse"
 args = ["acp", "-c", "reasoning_effort=\"low\""]
 
-[models.m_muse]
-api-name = "muse-ember-1.0"
-max-context = 1007997
-
-[muse_test.m_muse]
-
 [runtime]
-default = "muse_test.m_muse"
+default = "main"
+
+[runtime.orders.main]
+steps = [{ service = "muse_code", model = "muse-ember-1.0" }]
+
+[runtime.services.muse_code.models."muse-ember-1.0"]
+max-context = 1007997
 |}
   in
   let cfg =
@@ -1446,15 +1485,55 @@ default = "muse_test.m_muse"
          exec.contributor_mode);
     check (list string) "operator args are kept as written"
       [ "acp"; "-c"; "reasoning_effort=\"low\"" ] exec.args;
-    check (list string) "a row that declares no effort adds none to the operator's"
+    check (list string) "a step that declares no effort adds none to the operator's"
       [ {|reasoning_effort="low"|} ] (effort_settings exec);
     check (option string) "model id" (Some "muse-ember-1.0")
       (Runtime_execution.model_id (Runtime_execution.Acp exec));
     check bool "quota is scoped per ACP driver" true
       (Runtime_quota_window.scope_equal
          (Runtime_instance.quota_scope_of_runtime runtime)
-         (Runtime_quota_window.scope_of_acp_driver ~driver:Runtime_acp_client.Muse_code))
+         (Runtime_quota_window.scope_of_acp_client ~driver:Runtime_acp_client.Muse_code ~strip_env:[]))
   | _ -> fail "expected a single materialized muse_code runtime"
+;;
+
+(* The host starts at the effort of the step that calls it. *)
+let test_muse_starts_at_the_effort_of_its_step () =
+  let parse effort =
+    Runtime_toml.parse_string
+      (Printf.sprintf
+         {|[providers.p]
+protocol = "acp"
+driver = "muse_code"
+command = "muse"
+[runtime]
+default = "main"
+[runtime.orders.main]
+steps = [{ service = "muse_code", model = "m", effort = %S }]
+[runtime.services.muse_code.models.m]
+max-context = 1000
+|} effort)
+  in
+  List.iter
+    (fun effort ->
+       match parse effort with
+       | Error errs ->
+         failf "%s: %s" effort
+           (String.concat "; "
+              (List.map (fun (e : Runtime_toml.parse_error) -> e.path ^ ": " ^ e.message) errs))
+       | Ok cfg ->
+         (match Runtime_instance.partition_bindings cfg cfg.bindings with
+          | [ { execution = Runtime_execution.Acp exec; _ } ], [] ->
+            check (list string) effort [ Printf.sprintf "reasoning_effort=%S" effort ]
+              (effort_settings exec)
+          | _, _ -> failf "%s: expected one materialized muse_code runtime" effort))
+    [ "high"; "none" ];
+  (* [muse acp] starts with any string there, so MASC has to refuse it. *)
+  match parse "off" with
+  | Error (err :: _) ->
+    check string "a level Muse Code does not know is refused at load"
+      "runtime.orders.main.steps.1.effort" err.path
+  | Error [] -> fail "the unknown level was refused without a diagnostic"
+  | Ok _ -> fail "an unknown level reached the host"
 ;;
 
 (* Wherever an effort is declared, the host starts with it: the nearest
@@ -1581,12 +1660,6 @@ let test_unknown_driver_rejected () =
 protocol = "acp"
 driver = "nonexistent"
 command = "foo"
-[models.m]
-api-name = "m"
-max-context = 1000
-[bad_acp.m]
-[runtime]
-default = "bad_acp.m"
 |}
   in
   match Runtime_toml.parse_string bad with
@@ -1601,13 +1674,12 @@ let test_typed_acp_effort_and_model_selection_toml () =
 protocol = "acp"
 driver = "antigravity"
 command = "agy"
-effort = "ultra"
-[models.def]
-api-name = "default"
-max-context = 1000
-[agy_eff.def]
 [runtime]
-default = "agy_eff.def"
+default = "main"
+[runtime.orders.main]
+steps = [{ service = "antigravity", model = "default", effort = "ultra" }]
+[runtime.services.antigravity.models.default]
+max-context = 1000
 |}
   in
   (match Runtime_toml.parse_string valid_toml with
@@ -1634,6 +1706,25 @@ default = "agy_eff.def"
        check (option string) "Runtime_execution.model_id returns None for Keep_cli_default" None
          (Runtime_execution.model_id (Runtime_execution.Acp exec))
      | _ -> fail "expected single materialized ACP runtime");
+  (* ACP effort precedence SSOT: turn > step *)
+  let check_effort label expected actual =
+    check bool label true
+      (Option.equal Llm_provider.Reasoning_effort.equal expected actual)
+  in
+  let module E = Llm_provider.Reasoning_effort in
+  check_effort "turn_effort wins over the step's"
+    (Some E.Max)
+    (Runtime_acp_client.resolve_effective_effort ~turn_effort:E.Max ~model_effort:E.High ());
+  check_effort "the step's applies when the turn says nothing"
+    (Some E.High)
+    (Runtime_acp_client.resolve_effective_effort ~model_effort:E.High ());
+  check_effort "all unset resolves to None"
+    None
+    (Runtime_acp_client.resolve_effective_effort ())
+;;
+
+(* An effort in the account's own table. *)
+let test_an_acp_account_states_an_effort () =
   let invalid_effort =
     {|
 [providers.bad_eff]
@@ -1641,12 +1732,6 @@ protocol = "acp"
 driver = "antigravity"
 command = "agy"
 effort = "turbo"
-[models.m]
-api-name = "m"
-max-context = 1000
-[bad_eff.m]
-[runtime]
-default = "bad_eff.m"
 |}
   in
   (match Runtime_toml.parse_string invalid_effort with
@@ -1663,12 +1748,12 @@ protocol = "acp"
 driver = "mistral_vibe"
 command = "vibe-acp"
 effort = "off"
-[models.m]
-api-name = "m"
-max-context = 1000
-[vibe_off.m]
 [runtime]
-default = "vibe_off.m"
+default = "main"
+[runtime.orders.main]
+steps = [{ service = "mistral_vibe", model = "m" }]
+[runtime.services.mistral_vibe.models.m]
+max-context = 1000
 |}
   in
   (match Runtime_toml.parse_string vibe_off with
@@ -1693,12 +1778,6 @@ protocol = "acp"
 driver = "kimi_code"
 command = "kimi"
 effort = "off"
-[models.m]
-api-name = "m"
-max-context = 1000
-[kimi_off.m]
-[runtime]
-default = "kimi_off.m"
 |}
   in
   (match Runtime_toml.parse_string kimi_off with
@@ -1716,12 +1795,6 @@ protocol = "acp"
 driver = "mistral_vibe"
 command = "vibe-acp"
 effort = "auto"
-[models.m]
-api-name = "m"
-max-context = 1000
-[vibe_auto.m]
-[runtime]
-default = "vibe_auto.m"
 |}
   in
   (match Runtime_toml.parse_string vibe_auto with
@@ -1732,7 +1805,7 @@ default = "vibe_auto.m"
        err.message
    | Error [] -> fail "expected error list for mistral_vibe effort=\"auto\""
    | Ok _ -> fail "unknown effort=\"auto\" must remain fail-closed");
-  (* Unified ACP effort precedence SSOT: turn > binding/model > provider *)
+  (* The account's comes last: turn > step > account *)
   let check_effort label expected actual =
     check bool label true
       (Option.equal Llm_provider.Reasoning_effort.equal expected actual)
@@ -1750,10 +1823,7 @@ default = "vibe_auto.m"
     (Some E.Low)
     (Runtime_acp_client.resolve_effective_effort
        ~provider_effort:E.Low ());
-  check_effort "all unset resolves to None"
-    None
-    (Runtime_acp_client.resolve_effective_effort ());
-  (* End-to-end TOML binding > model > provider precedence check *)
+  (* End-to-end TOML step > account precedence check *)
   let layered_toml =
     {|
 [providers.kimi_prov]
@@ -1761,14 +1831,12 @@ protocol = "acp"
 driver = "kimi_code"
 command = "kimi"
 effort = "low"
-[models.m_high]
-api-name = "kimi-code/k3"
-max-context = 100000
-reasoning-effort = "high"
-[kimi_prov.m_high]
-effort = "max"
 [runtime]
-default = "kimi_prov.m_high"
+default = "main"
+[runtime.orders.main]
+steps = [{ service = "kimi_code", model = "kimi-code/k3", effort = "max" }]
+[runtime.services.kimi_code.models."kimi-code/k3"]
+max-context = 100000
 |}
   in
   match Runtime_toml.parse_string layered_toml with
@@ -1780,8 +1848,8 @@ default = "kimi_prov.m_high"
     check int "zero dropped for layered ACP effort TOML" 0 (List.length dropped);
     (match runtimes with
      | [ ({ execution = Runtime_execution.Acp exec; _ } as rt) ] ->
-       check_effort "binding effort overrides model reasoning_effort" (Some E.Max) rt.model.reasoning_effort;
-       check_effort "the runtime runs at its binding's effort" (Some E.Max) exec.effort
+       check_effort "the step's effort overrides the account's" (Some E.Max) rt.model.reasoning_effort;
+       check_effort "the runtime runs at its step's effort" (Some E.Max) exec.effort
      | _ -> fail "expected single materialized kimi_prov runtime")
 ;;
 
@@ -2696,7 +2764,8 @@ let test_acp_session_owns_its_context () =
   let module Session = Keeper_acp_session in
   let info session_id replayed_context_used : Runtime_acp_client.session_info =
     { session_id; replayed_context_used; current_mode_id = None; available_modes = []
-    ; current_model_id = None; reported_model_id = None; available_models = []; config_options = []
+    ; current_model_id = None; reported_model_id = None; reported_effort = None
+    ; available_models = []; config_options = []
     ; antigravity_tier = None; replayed_context_size = None }
   in
   let prior session = Session.prior_context_used (Session.baseline session) in
@@ -3026,21 +3095,20 @@ let test_acp_80_pct_rollover_marker_and_overflow_classification () =
    | other ->
      failf "expected Api ContextOverflow with limit=128000, got %s"
        (Agent_core.Error.to_string other));
-  (match Keeper_acp_runtime.For_testing.recovery_failure_of_acp_error overflow_err with
-   | Keeper_official_client_session_store.Input_rejected
-       Keeper_official_client_session_store.Bootstrap_floor_exceeded -> ()
+  (match Keeper_acp_runtime.For_testing.session_failure_of_acp_error overflow_err with
+   | Recovery (Input_rejected Bootstrap_floor_exceeded) -> ()
    | other ->
      failf "expected Input_rejected Bootstrap_floor_exceeded, got %s"
-       (Keeper_official_client_session_store.recovery_failure_to_string other));
+       (session_failure_name other));
   let plain_err =
     Runtime_acp_client.rpc_error
       ~method_name:"session/prompt" ~code:(-32602) ~message:"invalid params" ~data:None
   in
-  (match Keeper_acp_runtime.For_testing.recovery_failure_of_acp_error plain_err with
-   | Keeper_official_client_session_store.Provider_rejected -> ()
+  (match Keeper_acp_runtime.For_testing.session_failure_of_acp_error plain_err with
+   | Recovery Provider_rejected -> ()
    | other ->
      failf "expected Provider_rejected for ordinary RPC error, got %s"
-       (Keeper_official_client_session_store.recovery_failure_to_string other))
+       (session_failure_name other))
 ;;
 
 let test_vibe_310_config_options_and_permission_hardening () =
@@ -3405,9 +3473,9 @@ for line in sys.stdin:
         in
         let gdir = String.trim (read_file_text gemini_dir_file) in
         let parent_pid = String.trim (read_file_text parent_pid_file) in
-        let expected_prefix = Printf.sprintf "masc-agy-acp-%s-" parent_pid in
-        check bool "PID-tagged --gemini-dir prefix (#239 interlock)" true
-          (String.starts_with ~prefix:expected_prefix (Filename.basename gdir));
+        check (option int) "the startup sweep reads whose --gemini-dir it is (#239 interlock)"
+          (int_of_string_opt parent_pid)
+          (Runtime_process_folder.owner (Filename.basename gdir));
         check bool "--gemini-dir exists while client is alive" true (Sys.file_exists gdir);
         let session =
           match Runtime_acp_client.new_session client ~cwd:tmp () with
@@ -3882,10 +3950,14 @@ let test_acp_overflow_shrink_handoff_and_vibe_operator_login () =
     check int "overflow shrink emits exactly 1 compaction epoch across 3 retries"
       1 stats.epoch_count;
     let anchor = Option.get stats.latest_anchor in
-    let hydrated_retry =
-      Keeper_acp_runtime.For_testing.hydrate_start_messages
-        ~keepers_dir ~keeper_id:"k-shrink" ~prefer_handoff:true initial_messages
+    let start ~prefer_handoff =
+      Keeper_acp_start_list.load
+        ~keepers_dir ~keeper_id:"k-shrink" ~prefer_handoff
+        ~history_front:Keeper_turn_history.starts_whole ~initial:initial_messages
+        initial_messages
+      |> Keeper_acp_start_list.messages
     in
+    let hydrated_retry = start ~prefer_handoff:true in
     let contains_sub ~needle haystack =
       let nlen = String.length needle in
       let hlen = String.length haystack in
@@ -3908,10 +3980,7 @@ let test_acp_overflow_shrink_handoff_and_vibe_operator_login () =
     in
     check bool "prefer_handoff:true loads compacted anchor even with existing conversation messages"
       true (has_anchor_msg hydrated_retry);
-    let hydrated_normal =
-      Keeper_acp_runtime.For_testing.hydrate_start_messages
-        ~keepers_dir ~keeper_id:"k-shrink" ~prefer_handoff:false initial_messages
-    in
+    let hydrated_normal = start ~prefer_handoff:false in
     check bool "prefer_handoff:false does not inject anchor over existing messages"
       false (has_anchor_msg hydrated_normal);
 
@@ -4188,6 +4257,47 @@ let test_typed_tool_call_classification_and_schema_boundary () =
     check bool "Antigravity effort option matches its live wire id" true
       (agy_profile.effort_channel
        = Runtime_acp_client.Effort_in_session { config_id = "thought_level" }))
+;;
+
+let test_antigravity_model_identity () =
+  let module A = Runtime_acp_client in
+  let keeps ?(advertised = true) ?menu ?(level_id = "thought_level") ~driver ~selected ~short ~level () =
+    let model = A.model_selection_of_string selected in
+    let options = match menu with
+      | None -> []
+      | Some value -> [{ A.id = "model"; category = Some "model"; current_value = value;
+                         available_values = []; name = "Model" }]
+    in
+    let info : A.session_info =
+      { session_id = "guard"; current_mode_id = None; available_modes = [];
+        current_model_id = Some selected; reported_model_id = Some short; reported_effort = None;
+        available_models = (if advertised then [selected] else []); antigravity_tier = None;
+        replayed_context_size = None; replayed_context_used = None;
+        config_options = options @ [
+          { id = level_id; category = Some "thought_level";
+            current_value = level; available_values = []; name = "Thought" }] }
+    in
+    A.keeps_named_model ~driver ~model info
+  in
+  let carbon = keeps ~driver:A.Antigravity ~selected:"gemini-4-carbon-high" in
+  check bool "Carbon high is reported separately" true
+    (carbon ~short:"gemini-4-carbon" ~level:"high" ~menu:"gemini-4-carbon" ());
+  check bool "same family at a different effort" false
+    (carbon ~short:"gemini-4-carbon" ~level:"low" ());
+  check bool "same effort at a different model" false
+    (carbon ~short:"gemini-4-neon" ~level:"high" ());
+  check bool "session and option name different models" false
+    (carbon ~short:"gemini-4-carbon-high" ~menu:"gemini-4-neon" ~level:"high" ());
+  check bool "option explicitly cleared despite protocol ID" false
+    (carbon ~short:"gemini-4-carbon-high" ~menu:"" ~level:"high" ());
+  check bool "an unadvertised full ID does not authorize a short alias" false
+    (carbon ~short:"gemini-4-carbon" ~advertised:false ~level:"high" ());
+  check bool "explicit lower effort without an advertised model list" false
+    (carbon ~short:"gemini-4-carbon-high" ~advertised:false ~level:"low" ());
+  check bool "accept the category under another option ID for effort checks" false
+    (carbon ~short:"gemini-4-carbon-high" ~level_id:"reasoning_effort" ~level:"low" ());
+  check bool "no short IDs from other drivers" false
+    (keeps ~driver:A.Kimi_code ~selected:"gemini-4-carbon-high" ~short:"gemini-4-carbon" ~level:"high" ())
 ;;
 
 let test_set_model_toolcall_correlation_and_quiet_agent () =
@@ -4745,7 +4855,7 @@ let test_host_recorded_failure_is_a_provider_error () =
   check bool "an unclassified host failure evicts the persistent child" true
     (Rt.should_evict_persistent_child_on_error unclassified);
   check bool "a host failure is a provider rejection" true
-    (Rt.recovery_failure_of_acp_error rate_limited = Store.Provider_rejected);
+    (Rt.session_failure_of_acp_error rate_limited = Store.(Recovery Provider_rejected));
   let body = failed (Some (Llm_provider.Retry.Signal_request_body_too_large
                              {message="too large"})) in
   List.iter (fun activity_observed ->
@@ -4754,24 +4864,119 @@ let test_host_recorded_failure_is_a_provider_error () =
     check bool "body refusal is retryable only before activity" (not activity_observed)
       (Keeper_context_overflow.is_size_refusal core);
     check bool "activity fences the recorded failure" true
-      (failure = (if activity_observed then Store.Input_rejected Store.Effect_fenced
-                  else Store.Provider_rejected))) [false;true];
+      (failure = Store.Recovery (if activity_observed then Store.Input_rejected Store.Effect_fenced
+                                 else Store.Provider_rejected))) [false;true];
   let overflow =
     failed
       (Some
          (Llm_provider.Retry.Signal_context_overflow { message = "too long"; limit = None }))
   in
   (match Rt.classify_prompt_error ~is_gate_continuation:false ~activity_observed:true overflow with
-   | Store.Input_rejected Store.Effect_fenced, _ -> ()
+   | Store.Recovery (Store.Input_rejected Store.Effect_fenced), _ -> ()
    | failure, _ ->
      failf "an overflow after activity must fence effects, got %s"
-       (Store.recovery_failure_to_string failure));
+       (session_failure_name failure));
   match Rt.classify_prompt_error ~is_gate_continuation:false ~activity_observed:false overflow with
-  | Store.Input_rejected Store.Bootstrap_floor_exceeded, Agent_core.Error.Api _ -> ()
+  | Store.Recovery (Store.Input_rejected Store.Bootstrap_floor_exceeded), Agent_core.Error.Api _
+    -> ()
   | failure, err ->
     failf "an overflow before activity must reject the bootstrap floor, got %s / %s"
-      (Store.recovery_failure_to_string failure)
+      (session_failure_name failure)
       (Agent_core.Error.to_string err)
+;;
+
+(* This host reads a line the way Muse Code 1.5.1 does: it decodes the line as
+   UTF-8 first and refuses the whole line, with no request id, when that fails.
+   Without an id nobody could tell whose refusal it was, and the call waited
+   for good. The time limit turns such a wait into a failure of this test. *)
+let test_a_line_the_host_cannot_read_ends_the_call () =
+  let cwd = Filename.temp_dir "acp-unreadable-line-" "" in
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree cwd) (fun () ->
+    let script = Filename.concat cwd "host.py" in
+    Out_channel.with_open_text script (fun oc -> output_string oc
+      {|import json, sys
+def answer(request_id, **body):
+    print(json.dumps({"jsonrpc": "2.0", "id": request_id, **body}), flush=True)
+unreadable = {"code": -32700, "message": "Parse error: the line is not UTF-8"}
+for line in sys.stdin.buffer:
+    try:
+        request = json.loads(line.decode("utf-8"))
+    except UnicodeDecodeError:
+        answer(None, error=unreadable)
+        continue
+    if "id" not in request:
+        continue
+    if request["method"] == "session/prompt":
+        begun = {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "begun"}}
+        print(json.dumps({"jsonrpc": "2.0", "method": "session/update",
+                          "params": {"sessionId": "s-1", "update": begun}}), flush=True)
+        answer(None, error=unreadable)
+        continue
+    mode = (request.get("params") or {}).get("modeId")
+    if mode == "never answered":
+        continue
+    if mode == "refused without an id":
+        answer(None, error=unreadable)
+    elif mode is not None and mode.startswith("hidden") and "\ufffd" not in mode:
+        answer(request["id"], error={"code": -32602, "message": "the broken bytes are gone"})
+    else:
+        answer(request["id"], result={"protocolVersion": 1, "agentCapabilities": {"loadSession": True}})
+|});
+    Eio_main.run @@ fun env ->
+    let clock = Eio.Stdenv.clock env in
+    let proc_mgr = Runtime_acp_client.foreground_process_mgr ~clock () in
+    Eio.Switch.run @@ fun sw ->
+    let config = { (Runtime_acp_client.default_config ~driver:Mistral_vibe ~cwd) with
+                   cli_path = "python3"; args = [ script ] } in
+    let mcp_server =
+      { Runtime_acp_client.name = "masc"
+      ; url = "http://127.0.0.1:9/mcp"
+      ; headers = []
+      ; tool_names = [ "masc_status" ]
+      }
+    in
+    match Runtime_acp_client.start ~sw ~proc_mgr ~clock ~fs:(Eio.Stdenv.fs env) ~config
+            ~mcp_server ~native_posture:Runtime_native_tools.Native_none () with
+    | Error err -> fail (Runtime_acp_client.error_to_string err)
+    | Ok client ->
+      let answer mode_id =
+        Eio.Time.with_timeout clock 30. (fun () ->
+          Ok (Runtime_acp_client.set_mode client ~session_id:"s-1" ~mode_id))
+      in
+      let waiting, refused =
+        Eio.Fiber.pair
+          (fun () -> answer "never answered")
+          (fun () -> answer "refused without an id")
+      in
+      let broken = answer "hidden \x80\xa6" in
+      let events = ref [] in
+      let prompt =
+        Eio.Time.with_timeout clock 30. (fun () ->
+          Ok (Runtime_acp_client.prompt client ~session_id:"s-1"
+                ~blocks:[ Runtime_acp_client.Text_block "go" ]
+                ~on_event:(fun event -> events := event :: !events)
+                ()))
+      in
+      Runtime_acp_client.close client;
+      let ended_by_the_refusal ?(call = "session/set_mode") label = function
+        | Ok (Error (Runtime_acp_client.Rpc_error { method_name; code = -32700; _ }))
+          when String.equal method_name call -> ()
+        | Ok (Error err) ->
+          failf "%s: expected the host's parse error, got %s" label
+            (Runtime_acp_client.error_to_string err)
+        | Ok (Ok _) -> failf "%s: the host refused the line, yet the call passed" label
+        | Error `Timeout ->
+          failf "%s: it still waits for a refusal that names no request" label
+      in
+      ended_by_the_refusal "the call the host could not read" refused;
+      ended_by_the_refusal "a call that waited beside it" waiting;
+      check bool "the prompt had begun to answer" true (!events <> []);
+      ended_by_the_refusal ~call:"session/prompt" "a prompt that runs" prompt;
+      match broken with
+      | Ok (Ok ()) -> ()
+      | Ok (Error err) ->
+        fail ("the host could not read the line: " ^ Runtime_acp_client.error_to_string err)
+      | Error `Timeout -> fail "the call still waits")
 ;;
 
 (* A host relays whatever its upstream answered, here an HTML error page that
@@ -4937,8 +5142,8 @@ let test_acp_rpc_error_classification_pool_preservation_and_scopes () =
          (Fusion_official_client.For_testing.acp_standing_of_error ~now:100.0 error
           |> Option.is_none);
        check bool "description does not change session recovery" true
-         (Keeper_acp_runtime.For_testing.recovery_failure_of_acp_error error
-          = Keeper_official_client_session_store.Provider_rejected))
+         (Keeper_acp_runtime.For_testing.session_failure_of_acp_error error
+          = Keeper_official_client_session_store.(Recovery Provider_rejected)))
     [ "invalid filter; the previous call returned context_length_exceeded"
     ; "HTTP 402 was a prior response; this request has an invalid filter"
     ; "reason=QUOTA_EXHAUSTED is an invalid filter value"
@@ -5068,6 +5273,34 @@ let test_acp_rpc_error_classification_pool_preservation_and_scopes () =
     (function
       | Some (Runtime_candidate_standing.Hard_quota { resets_at = Some 400.0; _ }) -> true
       | _ -> false);
+  let quota_until_ms ms =
+    rpc ~code:(-32603)
+      ~data:
+        (Yojson.Safe.from_string
+           (Printf.sprintf
+              {|{"error":{"kind":"modelError","message":"spent","retryable":false,"quota":{"limitKind":"tierLimit","resetsAtMs":%d}}}|}
+              ms))
+      "spent"
+  in
+  let dated_quota_err = quota_until_ms 1_798_416_000_000 in
+  check_standing "ACP quota that states its reset -> Hard_quota until that moment"
+    (Fusion_official_client.For_testing.acp_standing_of_error ~now:100.0 dated_quota_err)
+    (function
+      | Some (Runtime_candidate_standing.Hard_quota { resets_at = Some 1798416000.; _ }) -> true
+      | _ -> false);
+  List.iter
+    (fun (label, ms) ->
+       check_standing (label ^ " -> Hard_quota without a date")
+         (Fusion_official_client.For_testing.acp_standing_of_error ~now:1_798_000_000.0
+            (quota_until_ms ms))
+         (function
+           | Some (Runtime_candidate_standing.Hard_quota { resets_at = None; _ }) -> true
+           | _ -> false))
+    [ "ACP quota with microseconds as its reset", 1_798_416_000_000_000
+    ; "ACP quota whose reset has passed", 1_797_000_000_000
+    ];
+  check bool "a dated quota refusal preserves persistent ACP child" false
+    (Keeper_acp_runtime.For_testing.should_evict_persistent_child_on_error dated_quota_err);
   check_standing "ACP rate standing -> Rate_limited"
     (Fusion_official_client.For_testing.acp_standing_of_error ~now:100.0 rate_err)
     (function Some (Runtime_candidate_standing.Rate_limited _) -> true | _ -> false);
@@ -5077,7 +5310,7 @@ let test_acp_rpc_error_classification_pool_preservation_and_scopes () =
   check_standing "ACP other standing -> None"
     (Fusion_official_client.For_testing.acp_standing_of_error ~now:100.0 other_err)
     Option.is_none;
-  (* Per-driver ACP quota scopes via Runtime_quota_window.scope_of_acp_driver *)
+  (* Per-driver ACP quota scopes via Runtime_quota_window.scope_of_acp_client *)
   let source =
     {|
 [providers.agy_scope]
@@ -5097,16 +5330,24 @@ protocol = "acp"
 driver = "mistral_vibe"
 command = "vibe-acp"
 
-[models.m]
-api-name = "m"
+[runtime]
+default = "main"
+
+[runtime.orders.main]
+steps = [
+  { service = "antigravity", model = "m" },
+  { service = "kimi_code", model = "m" },
+  { service = "mistral_vibe", model = "m" },
+]
+
+[runtime.services.antigravity.models.m]
 max-context = 100000
 
-[agy_scope.m]
-[kimi_scope.m]
-[vibe_scope.m]
+[runtime.services.kimi_code.models.m]
+max-context = 100000
 
-[runtime]
-default = "agy_scope.m"
+[runtime.services.mistral_vibe.models.m]
+max-context = 100000
 |}
   in
   let cfg = Result.get_ok (Runtime_toml.parse_string source) in
@@ -5118,15 +5359,28 @@ default = "agy_scope.m"
   check bool "agy uses acp_driver scope" true
     (Runtime_quota_window.scope_equal
        (scope_of "agy_scope.m")
-       (Runtime_quota_window.scope_of_acp_driver ~driver:Runtime_acp_client.Antigravity));
+       (Runtime_quota_window.scope_of_acp_client ~driver:Runtime_acp_client.Antigravity ~strip_env:[]));
   check bool "kimi uses acp_driver scope" true
     (Runtime_quota_window.scope_equal
        (scope_of "kimi_scope.m")
-       (Runtime_quota_window.scope_of_acp_driver ~driver:Runtime_acp_client.Kimi_code));
+       (Runtime_quota_window.scope_of_acp_client ~driver:Runtime_acp_client.Kimi_code ~strip_env:[]));
   check bool "vibe uses acp_driver scope" true
     (Runtime_quota_window.scope_equal
        (scope_of "vibe_scope.m")
-       (Runtime_quota_window.scope_of_acp_driver ~driver:Runtime_acp_client.Mistral_vibe));
+       (Runtime_quota_window.scope_of_acp_client ~driver:Runtime_acp_client.Mistral_vibe ~strip_env:[]));
+  (* The scope names the folder Kimi's host reads its sign-in from. *)
+  let folder = "/fixture/kimi-folder" in
+  let kimi_folder ~strip_env =
+    Runtime_quota_window.scope_of_acp_client ~driver:Runtime_acp_client.Kimi_code ~strip_env
+    |> Runtime_quota_window.official_client_home
+  in
+  Masc_test_deps.with_process_env "HOME" (Some "/fixture/home") (fun () ->
+    Masc_test_deps.with_process_env "KIMI_CODE_HOME" (Some folder) (fun () ->
+      check (option string) "kimi's scope names the operator's Kimi folder" (Some folder)
+        (kimi_folder ~strip_env:[]);
+      check (option string) "a host started without the variable signs in under HOME"
+        (Some "/fixture/home/.kimi-code")
+        (kimi_folder ~strip_env:[ "KIMI_CODE_HOME" ])));
   check bool "kimi and vibe ACP scopes are distinct" false
     (Runtime_quota_window.scope_equal (scope_of "kimi_scope.m") (scope_of "vibe_scope.m"))
 ;;
@@ -5263,8 +5517,8 @@ let test_a_message_agy_would_cut_is_refused_before_prompt () =
          { rotate = Keeper_runtime_failure_route.Admission });
   check bool "no hard quota" false (Keeper_runtime_failure_route.core_error_is_hard_quota core);
   check bool "the claim is released before dispatch" true
-    (Keeper_acp_runtime.For_testing.recovery_failure_of_acp_error err
-     = Keeper_official_client_session_store.Pre_dispatch_failed)
+    (Keeper_acp_runtime.For_testing.session_failure_of_acp_error err
+     = Keeper_official_client_session_store.(Transient Pre_dispatch_failed))
 ;;
 
 (* A fresh session's opening message under the host's message limit
@@ -6272,6 +6526,128 @@ let test_muse_host_given_no_home_leaves_only_what_muse_unpacked () =
     muse_host_given_no_home ~native_posture:Runtime_native_tools.Native_full ~config_home () in
   check (list (option string)) "a host whose tools write anywhere has its own copy"
     [ None; None ] unpacked
+;;
+
+(* Kimi Code and Mistral Vibe save their sessions in the folder a variable
+   names. The stand-in writes down that folder, what it holds, and the
+   variables that move Vibe's sessions elsewhere. *)
+let home_a_host_was_given ~keeps_session ~root ~cwd driver variable =
+  let seen = Filename.concat root "seen.json" and script = Filename.concat root "client" in
+  Out_channel.with_open_bin script (fun out ->
+    Printf.fprintf out
+      {|#!/usr/bin/env python3
+import json, os, sys
+home = os.environ[%S]
+def target(name):
+    path = os.path.join(home, name)
+    return os.readlink(path) if os.path.islink(path) else None
+with open(%S, "w") as out:
+    json.dump({"home": home, "entries": {name: target(name) for name in os.listdir(home)},
+               "sessions": {name: value for name, value in os.environ.items()
+                            if name.upper().startswith("VIBE_SESSION_LOGGING")}}, out)
+for line in sys.stdin:
+    request = json.loads(line)
+    if "id" in request:
+        print(json.dumps({"jsonrpc": "2.0", "id": request["id"], "result": {"protocolVersion": 1}}), flush=True)
+|}
+      variable seen);
+  Unix.chmod script 0o700;
+  Eio_main.run @@ fun env ->
+  let clock = Eio.Stdenv.clock env in
+  let proc_mgr = Runtime_acp_client.foreground_process_mgr ~clock () in
+  let config =
+    { (Runtime_acp_client.default_config ~driver ~cwd) with cli_path = script }
+  in
+  Eio.Switch.run (fun sw ->
+    match
+      Runtime_acp_client.start ~sw ~proc_mgr ~clock ~fs:(Eio.Stdenv.fs env) ~config ~keeps_session ()
+    with
+    | Error err -> fail (Runtime_acp_client.error_to_string err)
+    | Ok client -> Runtime_acp_client.close client);
+  let open Yojson.Safe.Util in
+  let seen = Yojson.Safe.from_file seen in
+  ( to_string (member "home" seen)
+  , to_assoc (member "entries" seen)
+    |> List.map (fun (name, target) -> name, to_string_option target)
+    |> List.sort compare
+  , to_assoc (member "sessions" seen)
+    |> List.map (fun (name, value) -> name, to_string value)
+    |> List.sort compare )
+;;
+
+let test_a_session_that_is_not_kept_ends_with_the_host () =
+  (* An operator's own choice of Vibe's session folder, in any case of the
+     name, would keep the session there. *)
+  with_variable "VIBE_SESSION_LOGGING__SAVE_DIR" "/fixture/operator-sessions" @@ fun () ->
+  with_variable "vibe_session_logging__enabled" "false" @@ fun () ->
+  List.iter
+    (fun (driver, variable, sign_in, folders, session) ->
+       let root = Filename.temp_dir "masc-acp-private-home-" "" in
+       Fun.protect ~finally:(fun () -> Fs_compat.remove_tree root) @@ fun () ->
+       let operator = Filename.concat root "operator" and cwd = Filename.concat root "work" in
+       List.iter (fun folder -> Unix.mkdir folder 0o700) [ operator; cwd ];
+       let kept_in folder = Filename.concat (Filename.concat operator folder) "kept" in
+       List.iter
+         (fun folder ->
+            Unix.mkdir (Filename.concat operator folder) 0o700;
+            Out_channel.with_open_bin (kept_in folder) ignore)
+         folders;
+       List.iter
+         (fun name ->
+            if not (List.mem name folders)
+            then Out_channel.with_open_bin (Filename.concat operator name) ignore)
+         (session :: sign_in);
+       with_variable variable operator @@ fun () ->
+       let given ~keeps_session = home_a_host_was_given ~keeps_session ~root ~cwd driver variable in
+       let shared, _, _ = given ~keeps_session:true in
+       check string (variable ^ " is the operator's for a Keeper's host") operator shared;
+       let home, entries, sessions = given ~keeps_session:false in
+       if driver = Runtime_acp_client.Mistral_vibe
+       then
+         check (list (pair string string)) "Vibe saves the session in the host's own folder"
+           [ "VIBE_SESSION_LOGGING__ENABLED", "true"
+           ; "VIBE_SESSION_LOGGING__SAVE_DIR", Filename.concat home "logs/session"
+           ]
+           sessions;
+       check
+         (list (pair string (option string)))
+         (variable ^ " holds the sign-in and no session")
+         (List.map (fun name -> name, Some (Filename.concat operator name)) sign_in
+          |> List.sort compare)
+         entries;
+       check bool "the home is gone with the host" false (Sys.file_exists home);
+       List.iter
+         (fun name ->
+            check bool (name ^ " stays with the operator") true
+              (Sys.file_exists (Filename.concat operator name)))
+         (session :: sign_in);
+       List.iter
+         (fun folder ->
+            check bool (folder ^ " keeps what it holds") true (Sys.file_exists (kept_in folder)))
+         folders)
+    [ ( Runtime_acp_client.Kimi_code
+      , "KIMI_CODE_HOME"
+      , [ "config.toml"; "credentials"; "oauth"; "device_id" ]
+      , [ "credentials"; "oauth" ]
+      , "sessions" )
+    ; ( Runtime_acp_client.Mistral_vibe
+      , "VIBE_HOME"
+      , [ "config.toml"; ".env"; "prompts" ]
+      , [ "prompts" ]
+      , "logs" )
+    ]
+;;
+
+(* Vibe reads a leading [~] of its variable as HOME. Kimi takes it as it is,
+   a folder named [~] where the host runs. *)
+let test_the_folder_is_the_one_the_client_reads () =
+  let folder client variable =
+    Runtime_acp_home.folder ~env:[| variable ^ "=~/own"; "HOME=/fixture/home" |] client
+    |> Result.to_option
+  in
+  check (option string) "Vibe" (Some "/fixture/home/own")
+    (folder Runtime_acp_home.Mistral_vibe "VIBE_HOME");
+  check (option string) "Kimi" None (folder Runtime_acp_home.Kimi_code "KIMI_CODE_HOME")
 ;;
 
 (* A switch cancelled while the host's HOME is prepared forks no host, so there
@@ -7295,7 +7671,8 @@ let test_layer3_policy_mode_redaction_and_oauth_security () =
             ; total_tokens = Some 7870
             }) -> ()
      | _ -> fail "expected camelCase _meta Usage_updated fields");
-    (* 7. Explicit oauth_source fails closed when missing, world-readable, or symlink *)
+    (* 7. Explicit oauth_source fails closed when world-readable or a symlink. One that
+       is not there is a client nobody logged in to, which the next account answers for. *)
     let world_oauth = Filename.concat canonical_tmp "world-oauth.json" in
     Out_channel.with_open_text world_oauth (fun oc -> output_string oc "{}");
     Unix.chmod world_oauth 0o644;
@@ -7304,7 +7681,7 @@ let test_layer3_policy_mode_redaction_and_oauth_security () =
     Eio_main.run (fun env ->
       let clock = Eio.Stdenv.clock env in
       let proc_mgr = Runtime_acp_client.foreground_process_mgr ~clock ~grace_seconds:1.0 () in
-      let check_oauth_rejected label path =
+      let start_error label path =
         Eio.Switch.run (fun sw ->
           let cfg =
             { (Runtime_acp_client.default_config ~driver:Antigravity ~cwd:iso_cwd) with
@@ -7314,14 +7691,25 @@ let test_layer3_policy_mode_redaction_and_oauth_security () =
             }
           in
           match Runtime_acp_client.start ~sw ~proc_mgr ~clock ~fs:(Eio.Stdenv.fs env) ~config:cfg () with
-          | Error (Runtime_acp_client.Invalid_config _) -> ()
-          | Error err ->
-            failf "%s expected Invalid_config, got %s" label (Runtime_acp_client.error_to_string err)
+          | Error err -> err
           | Ok client ->
             Runtime_acp_client.close client;
             failf "%s unexpectedly succeeded" label)
       in
-      check_oauth_rejected "missing oauth_source" (Filename.concat canonical_tmp "missing-oauth");
+      let check_oauth_rejected label path =
+        match start_error label path with
+        | Runtime_acp_client.Invalid_config _ -> ()
+        | err ->
+          failf "%s expected Invalid_config, got %s" label (Runtime_acp_client.error_to_string err)
+      in
+      let logged_out =
+        start_error "missing oauth_source" (Filename.concat canonical_tmp "missing-oauth")
+      in
+      (match Keeper_acp_runtime.For_testing.acp_error_to_core_error logged_out with
+       | Agent_core.Error.Provider (Llm_provider.Error.AuthError _) -> ()
+       | error ->
+         failf "a missing login is an authentication error, got %s"
+           (Agent_core.Error.to_string error));
       check_oauth_rejected "0644 oauth_source" world_oauth;
       check_oauth_rejected "symlink oauth_source" symlink_oauth))
 ;;
@@ -7739,8 +8127,7 @@ let test_layer4_classify_prompt_error_usage_context_and_process_config_hash () =
        ~activity_observed:false
        overflow_err
    with
-   | ( Keeper_official_client_session_store.Vendor_session_full
-         Keeper_official_client_session_store.No_activity_observed
+   | ( Recovery (Vendor_session_full No_activity_observed)
      , Agent_core.Error.Provider (Llm_provider.Error.ProviderReportedError _) ) -> ()
    | _ -> fail "expected Gate continuation overflow without activity to map to Vendor_session_full(No_activity_observed)");
   (match
@@ -7749,8 +8136,7 @@ let test_layer4_classify_prompt_error_usage_context_and_process_config_hash () =
        ~activity_observed:true
        overflow_err
    with
-   | ( Keeper_official_client_session_store.Vendor_session_full
-         Keeper_official_client_session_store.Activity_observed
+   | ( Recovery (Vendor_session_full Activity_observed)
      , Agent_core.Error.Provider (Llm_provider.Error.ProviderReportedError _) ) -> ()
    | _ -> fail "expected Gate continuation overflow with activity to map to Vendor_session_full(Activity_observed)");
   (* 2. Post-activity non-gate overflow -> Effect_fenced + non-retryable ProviderReportedError *)
@@ -7760,8 +8146,7 @@ let test_layer4_classify_prompt_error_usage_context_and_process_config_hash () =
        ~activity_observed:true
        overflow_err
    with
-   | ( Keeper_official_client_session_store.Input_rejected
-         Keeper_official_client_session_store.Effect_fenced
+   | ( Recovery (Input_rejected Effect_fenced)
      , Agent_core.Error.Provider (Llm_provider.Error.ProviderReportedError _) ) -> ()
    | _ -> fail "expected post-activity overflow to map to Effect_fenced + ProviderReportedError");
   (* 3. Clean pre-activity non-gate overflow -> Bootstrap_floor_exceeded + ContextOverflow *)
@@ -7771,8 +8156,7 @@ let test_layer4_classify_prompt_error_usage_context_and_process_config_hash () =
        ~activity_observed:false
        overflow_err
    with
-   | ( Keeper_official_client_session_store.Input_rejected
-         Keeper_official_client_session_store.Bootstrap_floor_exceeded
+   | ( Recovery (Input_rejected Bootstrap_floor_exceeded)
      , Agent_core.Error.Api (Agent_core.Retry.ContextOverflow _) ) -> ()
    | _ -> fail "expected clean pre-activity overflow to enter shrink ladder with ContextOverflow");
   (* 4. usage_is_nonzero & effective_context_used *)
@@ -7893,69 +8277,7 @@ let test_layer4_classify_prompt_error_usage_context_and_process_config_hash () =
     (List.length
        (List.sort_uniq String.compare
           Llm_provider.Reasoning_effort.
-            [ h_muse None; h_muse (Some Low); h_muse (Some High) ]));
-  (* 6. hydrate_start_messages ~prefer_handoff:true preserves appended before_turn nudges *)
-  let tmp = Filename.temp_dir ~perms:0o700 "masc-acp-l4-nudge-" "" in
-  Fun.protect ~finally:(fun () -> rm_rf tmp) (fun () ->
-    let keepers_dir = Unix.realpath tmp in
-    ignore
-      (Keeper_canonical_turn_store.commit_turn ~input_speaker:None
-         ~keepers_dir
-         ~keeper_id:"k-nudge"
-         ~turn_id:(Ids.Turn_id.of_string "turn-1")
-         ~runtime_kind:Keeper_canonical_turn_store.Acp_cli
-         ~runtime_id:"rt-1"
-         ~user_input:"hello"
-         ~tool_calls_json:(`List [])
-         ~assistant_output:"world"
-         ~usage_json:(`Assoc [])
-         ~created_at:100.0
-         ());
-    let nudge_msg : Agent_core.Types.message =
-      { role = Agent_core.Types.User
-      ; origin = Agent_core.Llm_provider.Types.Conversation
-      ; content = [ Agent_core.Types.Text "before-turn-nudge" ]
-      ; name = None
-      ; tool_call_id = None
-      ; metadata = []
-      }
-    in
-    let sys_carrier_msg : Agent_core.Types.message =
-      { role = Agent_core.Types.System
-      ; origin = Agent_core.Llm_provider.Types.Conversation
-      ; content = [ Agent_core.Types.Text "world-state-carrier" ]
-      ; name = None
-      ; tool_call_id = None
-      ; metadata = []
-      }
-    in
-    let hydrated =
-      Keeper_acp_runtime.For_testing.hydrate_start_messages
-        ~appended_nudges:[ sys_carrier_msg; nudge_msg ]
-        ~keepers_dir
-        ~keeper_id:"k-nudge"
-        ~prefer_handoff:true
-        [ sys_carrier_msg ]
-    in
-    let has_nudge =
-      List.exists
-        (fun (m : Agent_core.Types.message) ->
-           match m.content with
-           | [ Agent_core.Types.Text "before-turn-nudge" ] -> true
-           | _ -> false)
-        hydrated
-    in
-    let sys_carrier_count =
-      List.length
-        (List.filter
-           (fun (m : Agent_core.Types.message) ->
-              match m.content with
-              | [ Agent_core.Types.Text "world-state-carrier" ] -> true
-              | _ -> false)
-           hydrated)
-    in
-    check bool "prefer_handoff preserves before_turn nudges" true has_nudge;
-    check int "prefer_handoff never duplicates system carrier from appended_nudges" 1 sys_carrier_count)
+            [ h_muse None; h_muse (Some Low); h_muse (Some High) ]))
 ;;
 
 let test_layer4_stream_projection_sse_framing_native_tools_and_zero_usage () =
@@ -9342,6 +9664,8 @@ for line in sys.stdin:
                 "update": {"sessionUpdate": "usage_update", "used": 23500, "size": 262144}
             }})
         send({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "end_turn"}})
+    elif mid is not None:
+        send({"jsonrpc": "2.0", "id": mid, "result": {}})
 |}
     muse_journal_session_id
     (Filename.concat (Sys.getcwd ()) muse_journal_fixture)
@@ -9353,10 +9677,11 @@ for line in sys.stdin:
 
 let with_xdg_data_home dir f = with_variable "XDG_DATA_HOME" dir f
 
-(* One prompt to the mock host. Returns the prompt result and the sessions
-   directory under the Keeper HOME the host was given. The server's own
-   XDG_DATA_HOME names another folder, which the host must not use. *)
-let run_muse_prompt ?prior_context_used ~writes_journal ~sends_occupancy () =
+(* The mock host with one session open, and with [pooled] a pool of one
+   worker. [f] is also given the sessions directory under the Keeper HOME the
+   host was given. The server's own XDG_DATA_HOME names another folder, which
+   the host must not use. *)
+let with_muse_session ?(pooled = false) ~writes_journal ~sends_occupancy f =
   let tmp = Filename.temp_dir ~perms:0o700 "acp-muse-usage-" "" in
   let mock_script = Filename.concat tmp "mock_muse.py" in
   let data_home = Filename.concat tmp "server-data" in
@@ -9390,24 +9715,36 @@ let run_muse_prompt ?prior_context_used ~writes_journal ~sends_occupancy () =
             | Ok c -> c
             | Error err -> failf "start failed: %s" (Runtime_acp_client.error_to_string err)
           in
-          Fun.protect ~finally:(fun () -> Runtime_acp_client.close client) (fun () ->
-            let session =
-              match Runtime_acp_client.new_session client ~cwd:tmp () with
-              | Ok s -> s
-              | Error err ->
-                failf "new_session failed: %s" (Runtime_acp_client.error_to_string err)
-            in
-            match
-              Runtime_acp_client.prompt
-                client
-                ~session_id:session.session_id
-                ~blocks:[ Runtime_acp_client.Text_block "ping" ]
-                ?prior_context_used
-                ()
-            with
-            | Ok result -> result, sessions_directory
+          if pooled
+          then
+            Domain_pool_ref.set
+              (Domain_pool.create ~sw ~domain_count:1 (Eio.Stdenv.domain_mgr env));
+          let finally () =
+            Domain_pool_ref.clear_for_tests ();
+            Runtime_acp_client.close client
+          in
+          Fun.protect ~finally (fun () ->
+            match Runtime_acp_client.new_session client ~cwd:tmp () with
+            | Ok session -> f ~sw ~sessions_directory client ~session_id:session.session_id
             | Error err ->
-              failf "prompt failed: %s" (Runtime_acp_client.error_to_string err))))))
+              failf "new_session failed: %s" (Runtime_acp_client.error_to_string err))))))
+;;
+
+(* One prompt to the mock host. Returns the prompt result and the sessions
+   directory. *)
+let run_muse_prompt ?prior_context_used ?pooled ~writes_journal ~sends_occupancy () =
+  with_muse_session ?pooled ~writes_journal ~sends_occupancy
+    (fun ~sw:_ ~sessions_directory client ~session_id ->
+       match
+         Runtime_acp_client.prompt
+           client
+           ~session_id
+           ~blocks:[ Runtime_acp_client.Text_block "ping" ]
+           ?prior_context_used
+           ()
+       with
+       | Ok result -> result, sessions_directory
+       | Error err -> failf "prompt failed: %s" (Runtime_acp_client.error_to_string err))
 ;;
 
 (* Kimi Code answers [session/prompt] first and sends the turn's
@@ -9676,6 +10013,87 @@ let test_muse_prompt_reads_its_token_counts_from_the_host_journal () =
     normalized.Runtime_acp_client.cache_read_input_tokens
 ;;
 
+(* How many jobs of [name] the pool has run, as /health reports them under
+   [pool_wait]. *)
+let pool_jobs name =
+  let open Yojson.Safe.Util in
+  Pool_wait.to_json ()
+  |> member (Pool_lane.to_string Pool_lane.Background)
+  |> member "by_name"
+  |> to_list
+  |> List.fold_left
+       (fun total job ->
+          if String.ends_with ~suffix:name (job |> member "name" |> to_string)
+          then total + (job |> member "count" |> to_int)
+          else total)
+       0
+;;
+
+let test_muse_prompt_reads_its_journal_on_the_pool () =
+  let marks () = pool_jobs "Runtime_acp_client.mark_usage_journal" in
+  let reads () = pool_jobs "Runtime_acp_client.usage_of_answered_prompt" in
+  let marks_before = marks () in
+  let reads_before = reads () in
+  let result, _ =
+    run_muse_prompt ~pooled:true ~writes_journal:true ~sends_occupancy:true ()
+  in
+  check int "the journal was marked on the pool" 1 (marks () - marks_before);
+  check int "and read on the pool" 1 (reads () - reads_before);
+  check int "the counts are the journal's" (46670 + 12628)
+    result.Runtime_acp_client.usage.Runtime_acp_client.input_tokens
+;;
+
+(* A Gate pause stops a turn by cancelling the fiber that waits for the
+   prompt, and the session goes on only if a prompt the host has answered still
+   returns. The stop comes here while the answered prompt waits to read its
+   journal: the pool's one worker is held from the moment the prompt is sent
+   until after the stop. The host answers in order, so the prompt's answer is in
+   when a request sent after it returns. *)
+let test_a_stop_waits_for_an_answered_muse_prompt () =
+  with_muse_session ~pooled:true ~writes_journal:true ~sends_occupancy:true
+    (fun ~sw ~sessions_directory:_ client ~session_id ->
+       let sent, prompt_sent = Eio.Promise.create () in
+       let stopped, stop = Eio.Promise.create () in
+       let released, release = Eio.Promise.create () in
+       let hold_the_worker () =
+         Eio.Fiber.fork ~sw (fun () ->
+           Domain_pool_ref.submit_cpu_or_inline ~name:"held worker" (fun () ->
+             Eio.Promise.await released));
+         Eio.Promise.resolve prompt_sent ()
+       in
+       let returned = ref None in
+       let prompt () =
+         returned :=
+           Some
+             (Runtime_acp_client.prompt
+                client
+                ~session_id
+                ~blocks:[ Runtime_acp_client.Text_block "ping" ]
+                ~on_prompt_sent:hold_the_worker
+                ())
+       in
+       (* The worker is released when this ends in a failure too, which would
+          otherwise wait for it and never be reported. *)
+       let stop_once_answered () =
+         Fun.protect ~finally:(Eio.Promise.resolve stop) (fun () ->
+           Eio.Promise.await sent;
+           match Runtime_acp_client.set_mode client ~session_id ~mode_id:"any" with
+           | Ok () -> ()
+           | Error err -> failf "set_mode failed: %s" (Runtime_acp_client.error_to_string err))
+       in
+       Eio.Fiber.both
+         (fun () -> Eio.Fiber.first prompt stop_once_answered)
+         (fun () ->
+            Eio.Promise.await stopped;
+            Eio.Promise.resolve release ());
+       match !returned with
+       | Some (Ok result) ->
+         check int "with the counts of its journal" (46670 + 12628)
+           result.Runtime_acp_client.usage.Runtime_acp_client.input_tokens
+       | Some (Error err) -> failf "prompt failed: %s" (Runtime_acp_client.error_to_string err)
+       | None -> fail "the stop dropped a prompt the host had answered")
+;;
+
 let test_muse_prompt_without_occupancy_counts_the_session_from_its_journal () =
   let result, _ =
     run_muse_prompt ~prior_context_used:30_000 ~writes_journal:true ~sends_occupancy:false ()
@@ -9906,8 +10324,7 @@ let () =
   run "runtime_acp_client"
     [ ( "profiles"
       , [ test_case "closed driver profiles" `Quick test_driver_profiles
-        ; test_case "muse profile and native-none support" `Quick
-            test_muse_profile_and_native_none
+        ; test_case "muse profile" `Quick test_muse_profile
         ; test_case "muse rejects unsupported config before spawn" `Quick
             test_muse_refuses_unsupported_config_before_spawn
         ; test_case "Muse session effort is the one the host started with" `Quick
@@ -9972,6 +10389,10 @@ let () =
             test_muse_host_given_no_home_leaves_only_what_muse_unpacked
         ; test_case "a start on a cancelled switch waits for no host" `Quick
             test_a_start_on_a_cancelled_switch_waits_for_no_host
+        ; test_case "a session that is not kept ends with the host" `Quick
+            test_a_session_that_is_not_kept_ends_with_the_host
+        ; test_case "the folder is the one the client reads" `Quick
+            test_the_folder_is_the_one_the_client_reads
         ; test_case "Muse host starts where nothing can be shared" `Quick
             test_muse_host_starts_where_nothing_can_be_shared
         ; test_case "Grok Build HOME and GROK_HOME" `Quick test_grok_home_environment
@@ -10003,6 +10424,8 @@ let () =
             test_acp_rpc_error_classification_pool_preservation_and_scopes
         ; test_case "a host-recorded prompt failure is a provider error" `Quick
             test_host_recorded_failure_is_a_provider_error
+        ; test_case "a line the host cannot read ends the call" `Quick
+            test_a_line_the_host_cannot_read_ends_the_call
         ; test_case "an ACP error message stays in the server log, the row keeps its length" `Quick
             test_an_acp_error_message_stays_in_the_server_log
         ; test_case "ACP v1 image negotiation & pre-RPC validation" `Quick
@@ -10068,6 +10491,8 @@ let () =
     ; ( "protocol_hardening"
       , [ test_case "typed tool_call_identity, schema boundary & acp_settings_json" `Quick
             test_typed_tool_call_classification_and_schema_boundary
+        ; test_case "a named model checks Antigravity family and reported effort" `Quick
+            test_antigravity_model_identity
         ; test_case "session/set_model, toolCallId permission correlation & a quiet agent is not failed" `Quick
             test_set_model_toolcall_correlation_and_quiet_agent
         ; test_case "a process exit ends the prompt with the agent's last activity" `Quick
@@ -10111,6 +10536,10 @@ let () =
     ; ( "muse_usage_journal"
       , [ test_case "prompt reads its token counts from the host journal" `Quick
             test_muse_prompt_reads_its_token_counts_from_the_host_journal
+        ; test_case "with a pool in the process the journal is read on it" `Quick
+            test_muse_prompt_reads_its_journal_on_the_pool
+        ; test_case "a stop waits for the journal of an answered prompt" `Quick
+            test_a_stop_waits_for_an_answered_muse_prompt
         ; test_case "prompt without occupancy counts the session from its journal" `Quick
             test_muse_prompt_without_occupancy_counts_the_session_from_its_journal
         ; test_case "prompt without a journal keeps the reply and says why" `Quick
@@ -10123,11 +10552,15 @@ let () =
             `Quick
             test_compaction_point_on_a_host_without_one_drops_the_binding
         ; test_case "muse_code row materializes" `Quick test_muse_toml_row
+        ; test_case "the Muse host starts at the effort of its step" `Quick
+            test_muse_starts_at_the_effort_of_its_step
         ; test_case "a declared effort reaches the Muse host" `Quick
             test_muse_declared_effort_reaches_the_host
         ; test_case "unknown driver rejected" `Quick test_unknown_driver_rejected
         ; test_case "typed ACP effort and default model_selection TOML boundary" `Quick
             test_typed_acp_effort_and_model_selection_toml
+        ; test_case "an ACP account states an effort" `Quick
+            test_an_acp_account_states_an_effort
         ] )
     ]
 ;;

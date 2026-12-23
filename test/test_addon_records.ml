@@ -130,6 +130,15 @@ let peek_reads_the_request_from_the_head dir =
   let digest = ok "digest" (Result.map_error (fun _ -> `Log_error "digest") (Json.digest entry)) in
   ok "write" (R.Blobs.write blobs digest entry);
   Alcotest.(check bool) "the request" true (ok "peek" (R.Blobs.peek_request blobs digest) = Some request);
+  let file = ok "file" (R.Blobs.path blobs digest) in
+  let saved = read_file file in
+  Fun.protect ~finally:(fun () -> write_file file saved) (fun () ->
+    write_file file {|{"result":{"request":{"kind":"read_file"}}}|};
+    Alcotest.(check bool) "nested key cannot select a route" true
+      (ok "no leading request" (R.Blobs.peek_request blobs digest) = None);
+    write_file file ({|{"request": |} ^ Yojson.Safe.to_string request ^ {|, "result":"|} ^ "\234");
+    Alcotest.(check bool) "truncated result does not hide the request" true
+      (ok "UTF-8 boundary" (R.Blobs.peek_request blobs digest) = Some request));
   Alcotest.(check bool) "not in ten bytes" true (ok "peek" (R.Blobs.peek_request ~limit:10 blobs digest) = None);
   Alcotest.(check bool) "a limit past the file reads what is there" true
     (ok "peek" (R.Blobs.peek_request ~limit:max_int blobs digest) = Some request);
@@ -146,6 +155,8 @@ let kinds_filter_reads_whole_only_the_wanted_bodies dir =
   let record = List.nth (keep_session blobs) 2 in
   let pages = R.Pages.create blobs in
   let reads = ok "cursor reads" (R.Pages.summaries ~kinds:Read.cursor_reads pages [ file; record ] [ board ]) in
+  Alcotest.(check bool) "an unrelated log reference cannot claim a verified page" true
+    (Result.is_error (R.Pages.recorded pages [ "other", record ] [ board ]));
   Alcotest.(check (list string)) "the page" [ "r1" ]
     (List.map (fun (read : Read.t) -> Request.request_id read.request) reads);
   Alcotest.(check bool) "whole, the file read is not JSON" true
@@ -191,6 +202,19 @@ let a_torn_last_line_is_skipped_and_cut dir =
   Alcotest.check events "read again" [ first; second; third ] (ok "read" (Log.read log));
   Alcotest.check events "a fresh reader" [ first; second; third ] (ok "read" (Log.read (Log.create (Log.directory log))))
 
+(* A worker that stopped after it made a folder may not have synced the entry
+   of that folder, and the next worker cannot tell. *)
+let a_restarted_worker_syncs_every_folder dir =
+  let log () = Log.create_in ~state:dir [ "table"; "campaigns"; "1" ] in
+  ok "append" (Log.append (log ()) [ first ]);
+  let file (stat : Unix.stats) = stat.st_dev, stat.st_ino in
+  let synced = ref [] in
+  let fsync descriptor = synced := file (Unix.fstat descriptor) :: !synced; Unix.fsync descriptor in
+  ok "confirm" (snd (Addon_records.Writes.observe ~fsync (fun writes -> Log.confirm ~writes (log ()))));
+  List.iter (fun path ->
+      Alcotest.(check bool) path true (List.mem (file (Unix.stat (Filename.concat dir path))) !synced))
+    [ "table/campaigns/1/log.jsonl"; "table/campaigns/1"; "table/campaigns"; "table"; "." ]
+
 let an_undecodable_line_refuses_reads_and_writes dir =
   let log = Log.create dir in
   let text = first_line ^ "not json\n" ^ second_line ^ {|{"torn|} in
@@ -209,6 +233,11 @@ let a_log_changed_under_its_cache_is_read_again dir =
   let log = Log.create dir in
   ok "append" (Log.append log [ first; second ]);
   Alcotest.check events "decoded" [ first; second ] (ok "read" (Log.read log));
+  let other = Filename.concat dir "replacement" in
+  let changed = { first with name = String.map (function 'q' -> 'z' | c -> c) first.name } in
+  write_file other (String.map (function 'q' -> 'z' | c -> c) first_line ^ second_line);
+  Unix.rename other (Log.path log);
+  Alcotest.check events "a different file with the same last line" [ changed; second ] (ok "read" (Log.read log));
   write_file (Log.path log) (first_line ^ String.map (fun c -> if c = 'c' then 'k' else c) second_line);
   Alcotest.check events "the same length, another last line" [ first; { second with name = "sekond" } ]
     (ok "read" (Log.read log));
@@ -381,6 +410,19 @@ let a_body_file_is_what_python_writes dir =
   Alcotest.(check (result string string)) "read back, keys sorted" (Ok digest)
     (Result.map_error Json.describe (Json.digest (ok "read" (R.Blobs.read blobs digest))));
   Alcotest.(check string) "a digest is hex" "'../x' is not a digest" (refused "path" (R.Blobs.path blobs "../x"))
+
+let another_serialization_of_a_body_is_reused dir =
+  let blobs = R.Blobs.create dir in
+  let body = `Assoc [ "a", `Int 1; "b", `String "two" ] in
+  let digest = ok "digest" (Result.map_error (fun _ -> `Log_error "digest") (Json.digest body)) in
+  let file = ok "path" (R.Blobs.path blobs digest) in
+  let other = {|{"b":"two","a":1}|} in
+  Out_channel.with_open_bin file (fun channel -> output_string channel other);
+  ok "reuses the same value" (R.Blobs.write blobs digest body);
+  Alcotest.(check string) "preserved the bytes" other (read_file file);
+  Alcotest.(check bool) "different value is refused" true
+    (Result.is_error (R.Blobs.write blobs digest (`Assoc [])));
+  Alcotest.(check string) "preserved after refusal" other (read_file file)
 
 (* A body over the 64 KiB one write call takes goes out whole, through its
    temporary file, which the rename leaves behind no trace of. *)
@@ -747,6 +789,23 @@ let pieces_are_assembled_by_summaries dir =
   Alcotest.(check string) "its records, as records.py gives them"
     "board_post:p-1f board_comment:p-1f/c-2e | aae8258b59aca995"
     (show_material (ok "material" (R.Pages.material pages (List.hd every) [ board ])));
+  let held = List.hd every in
+  let current () = R.Pages.summaries pages (marker :: pieces) [ board ] in
+  let cursor () = R.Pages.summaries ~kinds:Read.cursor_reads pages (marker :: pieces) [ board ] in
+  List.iter (fun digest ->
+    let file = ok "body path" (R.Blobs.path blobs digest) in
+    let before = read_file file in
+    let changed = match Yojson.Safe.from_string before with
+      | `Assoc fields -> `Assoc (("extra", `Bool true) :: fields)
+      | _ -> Alcotest.fail "expected a page object" in
+    write_file file (Yojson.Safe.to_string changed);
+    Fun.protect ~finally:(fun () -> write_file file before) (fun () ->
+      Alcotest.(check bool) "changed piece or marker" true (Result.is_error (cursor ()));
+      Alcotest.(check bool) "do not reopen changed material" true
+        (Result.is_error (R.Pages.material pages held [ board ])));
+    Alcotest.(check bool) "whole restored" true (every = ok "restored" (current ()));
+    Alcotest.(check bool) "cursor verifies the restored bytes" true (every = ok "cursor" (cursor ())))
+    (marker :: pieces);
   Alcotest.(check bool) "a piece of a read never in pieces" true
     (contains (refused "piece alone" (summaries pieces)) "a piece of r1, which was not read in pieces")
 
@@ -801,6 +860,7 @@ let () =
             (with_dir kinds_filter_reads_whole_only_the_wanted_bodies) ] );
       ( "log",
         [ Alcotest.test_case "a torn last line is skipped and cut" `Quick (with_dir a_torn_last_line_is_skipped_and_cut);
+          Alcotest.test_case "a restarted worker syncs every folder" `Quick (with_dir a_restarted_worker_syncs_every_folder);
           Alcotest.test_case "an undecodable line refuses reads and writes" `Quick
             (with_dir an_undecodable_line_refuses_reads_and_writes);
           Alcotest.test_case "an event that would not read back is refused" `Quick
@@ -824,6 +884,8 @@ let () =
           Alcotest.test_case "pieces are assembled by summaries" `Quick (with_dir pieces_are_assembled_by_summaries) ] );
       ( "python bytes",
         [ Alcotest.test_case "digest equals Python's" `Quick digest_equals_python;
+          Alcotest.test_case "body reuse checks its canonical value" `Quick
+            (with_dir another_serialization_of_a_body_is_reused);
           Alcotest.test_case "a body file is what Python writes" `Quick (with_dir a_body_file_is_what_python_writes);
           Alcotest.test_case "a large body is written whole" `Quick (with_dir a_large_body_is_written_whole);
           Alcotest.test_case "a body directory is owner-only" `Quick (with_dir a_body_directory_is_owner_only) ] ) ]

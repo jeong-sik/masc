@@ -2382,6 +2382,36 @@ let detail_pane_focused ~detail_index m =
   if is_zoomed_active m then body_has_focus m
   else pane_focused m detail_index
 
+(* The preset whose detail the keys go to. *)
+let preset_detail_takes_keys m =
+  if
+    keys_reach_body m
+    && Option.is_none (active_inspector m)
+    && (m.nav.pane_index >= 1 || is_zoomed_active m)
+    && Nav.equal_workspace m.nav.workspace Nav.Runtime
+    && Nav.equal_runtime_tab m.runtime.active_tab Nav.Runtime_tools_usage
+    && Runtime_store.equal_tools_subview m.runtime.tools_subview
+         Runtime_store.Tools_prompts_presets
+    && Runtime_store.equal_prompts_presets_section m.runtime.pp_section
+         Runtime_store.Sec_presets
+  then Runtime_store.selected_preset_manifest m.runtime
+  else None
+
+let asks_to_restore_preset m =
+  match m.runtime.preset_restore with
+  | Some (asked, Runtime_store.Restore_asked) ->
+      Option.exists
+        (fun (preset : Wire_runtime.preset_manifest) ->
+          String.equal preset.name asked)
+        (preset_detail_takes_keys m)
+  | Some
+      ( _
+      , ( Runtime_store.Restore_sent | Runtime_store.Restore_failed _
+        | Runtime_store.Restore_unknown _ | Runtime_store.Restore_unread _
+        | Runtime_store.Restore_done _ ) )
+  | None ->
+      false
+
 let active_focus_label m =
   let pane_prefix ~ko ~en =
     let n = focusable_pane_count m in
@@ -3166,7 +3196,7 @@ let inline_modal_for kind =
         [
           {
             key = "ma_verify_model";
-            label = Say.make ~ko:"검증할 모델" ~en:"Model to verify";
+            label = Say.make ~ko:"검증할 모델" ~en:"Model to check";
             value = "";
             required = true;
             secret = false;
@@ -3186,7 +3216,7 @@ let inline_modal_for kind =
         [
           {
             key = "ma_runtime_id";
-            label = Say.make ~ko:"본인 런타임 ID" ~en:"Owned runtime ID";
+            label = Say.make ~ko:"내 모델" ~en:"My model";
             value = "";
             required = true;
             secret = false;
@@ -4080,8 +4110,13 @@ let modal_field_help ~key =
   | "ma_verify_model" ->
       Some
         (Say.make
-           ~ko:"연동이 허용하는 모델 이름 (서버 검증 최대 120초 소요)"
-           ~en:"Allowed model name for this integration (verification may take up to 120s)")
+           ~ko:"[←→]로 고르세요 (검증은 최대 120초 걸립니다)"
+           ~en:"Choose with [←→] (the check can take up to 120s)")
+  | "ma_verify_effort" | "ma_verify_thinking" ->
+      Some
+        (Say.make
+           ~ko:"[←→]로 고르세요. 비워 두면 서비스가 정합니다"
+           ~en:"Choose with [←→]. Left empty, the service decides")
   | "ma_keeper_id" ->
       Some
         (Say.make
@@ -4090,8 +4125,8 @@ let modal_field_help ~key =
   | "ma_runtime_id" ->
       Some
         (Say.make
-           ~ko:"본인 프로바이더 계정의 runtime_id 입력 또는 [←→]로 순환 선택"
-           ~en:"Owned runtime_id from your provider accounts ([←→] to cycle)")
+           ~ko:"[←→]로 내 계정의 모델을 고르세요"
+           ~en:"Choose a model of your accounts with [←→]")
   | "ma_turn_message" ->
       Some
         (Say.make

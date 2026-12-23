@@ -61,7 +61,7 @@ let observations = function
   | Execution_invalidated -> workspace [`Verification_requests; `Ide_presence]
   | Workspace_agent_signal _ -> workspace [`Ide_presence]
   | Workspace_messages _ -> []
-  | Board_attention _ | Transport_state | Operator_judgment _ -> []
+  | Board_attention _ | Transport_state -> []
   | Board -> []
   | Agent_core { keeper = name; change =
       Started | Completed | Failed | Cancelled | Yielded | Input_required | Tool_called
@@ -73,7 +73,17 @@ let observations = function
   | Keeper_tool_call { keeper = name } ->
       keeper name [`Keeper_runtime_trace]
       @ workspace [`Tool_metrics; `Gate_tool_events; `Ide_events; `Activity; `Telemetry]
-  | Keeper_approval_audit { keeper = _; event = _ } ->
+  (* A call the Gate allows at once never enters the queue, and the decision
+     history lists only [Resolved] records. Every allowed tool call writes this
+     record, so naming the queue here would read it again on each one. *)
+  | Keeper_approval_audit { keeper = _; event = Gate_allowed } ->
+      workspace [`Gate_tool_events; `Telemetry]
+  | Keeper_approval_audit { keeper = _; event =
+      ( Pending | Resolved | Summary_updated | Rule_created | Rule_renewed
+      | Rule_deleted | Grant_consumed | Gate_exact_rule_expired
+      | Gate_exact_rule_store_degraded | Gate_grant_unavailable
+      | Auto_judge_operator_retry_started | Auto_judge_block_observation_superseded
+      | Auto_judge_restart_worker_recovered | Auto_judge_restart_judgment_recovered ) } ->
       workspace [`Gate_queue; `Gate_tool_events; `Telemetry]
   | Dataset (Keeper_metrics { keeper = name }) ->
       keeper name [`Keeper_turns]

@@ -691,18 +691,19 @@ let test_memory_scenes () =
     let config_path = Filename.concat base_path "scene-runtime.toml" in
     Fs_compat.save_file config_path (Printf.sprintf {|
 [runtime]
-default = "fixture.scene"
+default = "main"
 [providers.fixture]
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:1/v1"
-[models.scene]
-api-name = %S
+[runtime.orders.main]
+steps = [{ service = "fixture", model = %S }]
+[runtime.services.fixture.models.%S]
 max-context = 32000
-[models.scene.capabilities]
+tools-support = false
+[runtime.services.fixture.models.%S.capabilities]
 supports-image-input = true
 supports-image-output = %b
-[fixture.scene]
-|} api_name image_output);
+|} api_name api_name api_name image_output);
     Runtime.init_default ~config_path |> require_ok Fun.id
   in
   let configure ~image_output =

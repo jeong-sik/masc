@@ -27,7 +27,8 @@ type searxng_address = private { host : Ipaddr.V4.t; port : int }
 (** Where a started container is published: an IPv4 loopback address of this
     computer (with ["localhost"] mapped to [127.0.0.1]) and a port, both from
     [web_search.searxng_url]. Made only by {!searxng_address_of_url}. *)
-type dependency = Sandbox of Sandbox_readiness.backend | Codex_cli | Claude_cli | Antigravity_cli | Vibe_cli | Kimi_cli
+type dependency = Sandbox of Sandbox_readiness.backend
+  | Official_cli of Runtime_official_cli_install.client
   | Pdf_tools | Presentation_tools of {base_path:string} | Whisper_cli
   | Ego_browser
   (** The program the browser lane starts: [\[browser.live.ego\]] names

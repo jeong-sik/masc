@@ -148,22 +148,22 @@ let history base_path =
     ~base_dir:(Keeper_fs.session_store_path_for_base_path base_path)
 ;;
 
-let ask history n =
+let ask ?text history n =
   Keeper_context_runtime.persist_message
     ~keeper_name
     ~turn_ref:(turn n)
     ~source:Keeper_types_support.Direct_user
     history
-    (Agent_core.Types.user_msg (Printf.sprintf "ask %d" n))
+    (Agent_core.Types.user_msg (Option.value text ~default:(Printf.sprintf "ask %d" n)))
 ;;
 
-let reply history n =
+let reply ?text history n =
   Keeper_context_runtime.persist_message
     ~keeper_name
     ~turn_ref:(turn n)
     ~source:Keeper_types_support.Direct_assistant
     history
-    (Agent_core.Types.assistant_msg (Printf.sprintf "reply %d" n))
+    (Agent_core.Types.assistant_msg (Option.value text ~default:(Printf.sprintf "reply %d" n)))
 ;;
 
 let answered ?session base_path n =
@@ -331,6 +331,78 @@ let test_counted_reset =
     (bridged_texts base_path ~existing_messages:[])
 ;;
 
+(* A turn that used tools is handed over as it was said: what was asked, then
+   the replies, with the tools under the last one. The tools of a turn that
+   never replied come after all that was asked. *)
+let test_a_turn_with_tools_keeps_its_order =
+  with_workspace
+  @@ fun base_path ->
+  let history = history base_path in
+  let use_a_tool n =
+    Keeper_context_runtime.persist_tool_observation
+      ~keeper_name
+      ~turn_ref:(turn n)
+      history
+      ~tool_name:"masc_tasks"
+      ~outcome:Tool_result.Ok
+  in
+  let note n =
+    Printf.sprintf
+      "[Official-client turn %s tool observations: masc_tasks (ok)]"
+      (Ids.Turn_ref.to_string (turn n))
+  in
+  let said (message : Agent_core.Types.message) =
+    ( Agent_core.Types.role_to_string message.role
+    , List.map
+        (fun block -> String.trim (Agent_core.Types.text_of_content [ block ]))
+        message.content )
+  in
+  start base_path;
+  ask history 1;
+  use_a_tool 1;
+  reply history 1;
+  answered base_path 1;
+  close_turn base_path 1 Turn_log.Completed;
+  ask history 2;
+  use_a_tool 2;
+  answered base_path 2;
+  close_turn base_path 2 Turn_log.Errored;
+  use_a_tool 3;
+  answered base_path 3;
+  close_turn base_path 3 Turn_log.Errored;
+  ask history 4;
+  reply history 4;
+  use_a_tool 4;
+  reply ~text:"last reply 4" history 4;
+  answered base_path 4;
+  close_turn base_path 4 Turn_log.Completed;
+  ask history 5;
+  ask ~text:"ask 5 again" history 5;
+  use_a_tool 5;
+  answered base_path 5;
+  close_turn base_path 5 Turn_log.Errored;
+  match bridged base_path ~existing_messages:[] with
+  | Error error -> fail (Bridge.bridge_load_error_to_string error)
+  | Ok messages ->
+    check
+      (list (pair string (list string)))
+      "each turn's question comes before its answer"
+      [ "user", [ "ask 1" ]
+      ; "assistant", [ "reply 1"; note 1 ]
+      ; "user", [ "ask 2" ]
+      ; "assistant", [ note 2 ]
+      ; "user", [ "[Official-client turn]" ]
+      ; "assistant", [ note 3 ]
+      ; "user", [ "ask 4" ]
+      ; "assistant", [ "reply 4" ]
+      ; "assistant", [ "last reply 4"; note 4 ]
+      ; "user", [ "ask 5" ]
+      ; "user", [ "ask 5 again" ]
+      ; "assistant", [ note 5 ]
+      ]
+      (List.map said messages)
+;;
+
 (* (d) A turn log line that does not decode refuses the bridge. It is not
    passed over. *)
 let test_undecodable_line =
@@ -421,6 +493,8 @@ let test_a_tail_bridges_as_the_whole_history =
   @@ fun base_path ->
   let history = history base_path in
   start base_path;
+  (* The log is read back to here. *)
+  close_turn ~own:saved_head ~after:(mark_at 2) base_path 90 Turn_log.Completed;
   ask history 1;
   reply history 1;
   answered base_path 1;
@@ -496,6 +570,7 @@ let test_a_recovering_purge_sends_a_tail_to_the_whole_history =
   @@ fun base_path ->
   let history = history base_path in
   start base_path;
+  close_turn ~own:saved_head ~after:(mark_at 2) base_path 90 Turn_log.Completed;
   ask history 1;
   reply history 1;
   answered base_path 1;
@@ -545,6 +620,426 @@ let test_a_turn_closed_after_a_purge_keeps_its_mark =
     fail "a tail past the mark bridged the turn"
 ;;
 
+(* ---- Records whose marks are where the files are ---- *)
+
+let session_dir base_path =
+  Filename.concat (Keeper_fs.session_store_path_for_base_path base_path) trace_id
+;;
+
+let history_path base_path file = Keeper_turn_fragments.path ~session_dir:(session_dir base_path) file
+let size path = Option.value (Fs_compat.file_size path) ~default:0
+
+let mark_now base_path : Turn_log.mark =
+  { mark with
+    history_bytes = size (history_path base_path Keeper_turn_fragments.Main)
+  ; internal_bytes = size (history_path base_path Keeper_turn_fragments.Internal)
+  }
+;;
+
+(* [json] as a line at the end of the file. Answers where it starts. *)
+let add_line path json =
+  let at = size path in
+  Fs_compat.mkdir_p (Filename.dirname path);
+  Out_channel.with_open_gen
+    [ Open_wronly; Open_append; Open_creat; Open_binary ]
+    0o600
+    path
+    (fun channel -> Out_channel.output_string channel (Yojson.Safe.to_string json ^ "\n"));
+  at
+;;
+
+let add_log_line base_path line = add_line (log_path base_path) (Keeper_turn_log_codec.to_json line)
+
+let say base_path file ~role n text =
+  add_line
+    (history_path base_path file)
+    (`Assoc
+        [ "ts_unix", `Float 1.0
+        ; "turn_ref", `String (Ids.Turn_ref.to_string (turn n))
+        ; "kind", `String "message"
+        ; "role", `String role
+        ; "origin", `String "conversation"
+        ; "content_blocks", `List [ `Assoc [ "type", `String "text"; "text", `String text ] ]
+        ])
+;;
+
+let opened_line ~turn_ref ~baseline =
+  Turn_log.Opened
+    { at = 2.0; turn_ref; runtime = "fixture"; task = Turn_log.No_task; stimuli = []; baseline }
+;;
+
+let closed_line ~opened ~after ~own outcome =
+  Turn_log.Closed { turn = opened; at = 3.0; outcome; after; unattributed = []; own }
+;;
+
+let start_record base_path =
+  add_log_line base_path (Turn_log.Log_started { id = Turn_log.Log_id.fresh (); at = 1.0; mark })
+;;
+
+(* Where a turn's lines start. *)
+type written =
+  { opened : int
+  ; closed : int
+  ; asked : int
+  ; replied : int
+  }
+
+(* A turn as it writes itself: [Opened], what was said, the ledger line when
+   an official client answered it, [Closed]. *)
+let write_turn ?baseline ?client ?(own = []) base_path n =
+  let baseline = Option.value baseline ~default:(mark_now base_path) in
+  let opened = add_log_line base_path (opened_line ~turn_ref:(turn n) ~baseline) in
+  let asked = say base_path Keeper_turn_fragments.Main ~role:"user" n (Printf.sprintf "ask %d" n) in
+  let replied =
+    say base_path Keeper_turn_fragments.Internal ~role:"assistant" n (Printf.sprintf "reply %d" n)
+  in
+  Option.iter (fun session -> answered ?session base_path n) client;
+  let closed =
+    add_log_line base_path
+      (closed_line ~opened ~after:(mark_now base_path) ~own Turn_log.Completed)
+  in
+  { opened; closed; asked; replied }
+;;
+
+let delete_session_files base_path =
+  List.iter
+    (fun file ->
+       let path = history_path base_path file in
+       if Sys.file_exists path then Sys.remove path)
+    [ Keeper_turn_fragments.Main; Keeper_turn_fragments.Internal ]
+;;
+
+(* The line that starts at [at], made one that does not decode. *)
+let spoil path ~at =
+  Out_channel.with_open_gen [ Open_wronly; Open_binary ] 0o600 path (fun channel ->
+    Out_channel.seek channel (Int64.of_int at);
+    Out_channel.output_char channel 'x')
+;;
+
+(* (g) The turn that settles an answer is the first one read. A line before it
+   that does not decode refuses nothing; one from it on refuses. The history
+   is read from where the first turn to carry opened, by the same rule. *)
+let test_only_a_line_that_is_read_refuses =
+  with_workspace
+  @@ fun base_path ->
+  let record name =
+    let base_path = Filename.concat base_path name in
+    let (_ : int) = start_record base_path in
+    let first = write_turn ~client:(Some session_a) base_path 1 in
+    let saved = write_turn ~own:saved_head base_path 2 in
+    let last = write_turn ~client:(Some session_b) base_path 3 in
+    base_path, first, saved, last
+  in
+  let log_line_refused what base_path ~at =
+    match bridged base_path ~existing_messages:[] with
+    | Error (Bridge.Turn_log_refused (Bridge.Line_undecodable { offset; _ })) -> check int what at offset
+    | Error error -> failf "%s: %s" what (Bridge.bridge_load_error_to_string error)
+    | Ok (_ : Agent_core.Types.message list) -> failf "%s was passed over" what
+  in
+  let carried = [ "ask 3"; "reply 3" ] in
+  let base_path, first, (_ : written), (_ : written) = record "before-the-save" in
+  spoil (log_path base_path) ~at:first.closed;
+  spoil (history_path base_path Keeper_turn_fragments.Main) ~at:first.asked;
+  spoil (history_path base_path Keeper_turn_fragments.Internal) ~at:first.replied;
+  check (list string) "broken lines before the last save" carried
+    (bridged_texts base_path ~existing_messages:[]);
+  let base_path, (_ : written), saved, (_ : written) = record "the-save" in
+  spoil (log_path base_path) ~at:saved.opened;
+  log_line_refused "the line that opened the last save" base_path ~at:saved.opened;
+  let base_path, (_ : written), (_ : written), last = record "after-the-save" in
+  spoil (log_path base_path) ~at:last.closed;
+  log_line_refused "a line after the last save" base_path ~at:last.closed;
+  let base_path, (_ : written), (_ : written), last = record "a-carried-line" in
+  spoil (history_path base_path Keeper_turn_fragments.Main) ~at:last.asked;
+  (match bridged base_path ~existing_messages:[] with
+   | Error (Bridge.Fragment_line_unreadable { file = Keeper_turn_fragments.Main; offset; _ }) ->
+     check int "the carried turn's broken line" last.asked offset
+   | Error error -> fail (Bridge.bridge_load_error_to_string error)
+   | Ok (_ : Agent_core.Types.message list) -> fail "a carried turn's broken line was passed over");
+  let base_path, first, (_ : written), (_ : written) = record "before-the-cursor" in
+  let (_ : written) = write_turn ~client:(Some session_a) base_path 4 in
+  let (_ : written) = write_turn ~client:(Some session_b) base_path 5 in
+  spoil (log_path base_path) ~at:first.opened;
+  match handoff_text base_path session_a with
+  | Some text ->
+    check (pair bool bool) "a broken line before the session's last turn" (true, false)
+      (contains text "ask 5", contains text "ask 3")
+  | None -> fail "session A was not told turn 5"
+;;
+
+(* (h) A mark that counts another session's files says nothing of this
+   trace's: they are read from the start. A mark no line of the file starts at
+   is refused. *)
+let test_a_mark_says_where_the_history_is_read_from =
+  with_workspace
+  @@ fun base_path ->
+  let (_ : int) = start_record base_path in
+  let (_ : written) = write_turn ~own:saved_head base_path 1 in
+  let far = 1_000_000 in
+  let (_ : written) =
+    write_turn ~client:None base_path 2
+      ~baseline:{ mark with session = "another-session"; history_bytes = far; internal_bytes = far }
+  in
+  check (list string) "another session's mark" [ "ask 2"; "reply 2" ]
+    (bridged_texts base_path ~existing_messages:[]);
+  let (_ : written) = write_turn ~own:saved_head base_path 3 in
+  let (_ : written) = write_turn ~client:None base_path 4 ~baseline:{ mark with history_bytes = far } in
+  match bridged base_path ~existing_messages:[] with
+  | Error (Bridge.Fragment_store_unreadable { file = Keeper_turn_fragments.Main; _ }) -> ()
+  | Error error -> fail (Bridge.bridge_load_error_to_string error)
+  | Ok (_ : Agent_core.Types.message list) -> fail "a mark past the end of the file was read"
+;;
+
+(* Deleting the session while a turn is open starts its files again: the turns
+   after it write where the open one's mark no longer says. *)
+let test_a_session_deleted_under_an_open_turn =
+  with_workspace
+  @@ fun base_path ->
+  let (_ : int) = start_record base_path in
+  let (_ : written) = write_turn ~own:saved_head base_path 1 in
+  let before = mark_now base_path in
+  let opened = add_log_line base_path (opened_line ~turn_ref:(turn 2) ~baseline:before) in
+  let (_ : int) = say base_path Keeper_turn_fragments.Main ~role:"user" 2 "ask 2" in
+  answered base_path 2;
+  delete_session_files base_path;
+  let after = mark_now base_path in
+  let (_ : int) =
+    add_log_line base_path
+      (Turn_log.Reset
+         { at = 4.0; cause = Turn_log.Announced Turn_log.Cleared; before; after; closed_before = [] })
+  in
+  let (_ : int) =
+    add_log_line base_path (closed_line ~opened ~after ~own:[] Turn_log.Close_missing)
+  in
+  let (_ : written) = write_turn ~client:(Some session_a) base_path 3 in
+  check (list string) "what the new files hold" [ "ask 3"; "reply 3" ]
+    (bridged_texts base_path ~existing_messages:[])
+;;
+
+(* (i) The turn that settles the answer can lie more lines back than one
+   locked read takes. *)
+let test_the_answer_lies_past_one_locked_read =
+  with_workspace
+  @@ fun base_path ->
+  let (_ : int) = start_record base_path in
+  let (_ : written) = write_turn ~client:(Some session_a) base_path 1 in
+  let (_ : written) = write_turn ~own:saved_head base_path 2 in
+  (* A turn writes two lines. *)
+  let since = List.init ((Keeper_turn_log_store.scan_window_rows / 2) + 1) (fun index -> index + 3) in
+  List.iter
+    (fun n ->
+       let (_ : written) = write_turn ~client:None base_path n in
+       ())
+    since;
+  check (list string) "every turn since the save"
+    (List.concat_map (fun n -> [ Printf.sprintf "ask %d" n; Printf.sprintf "reply %d" n ]) since)
+    (bridged_texts base_path ~existing_messages:[])
+;;
+
+(* ---- Records made at random ---- *)
+
+(* What a record holds, as the rules of §11.8 see it. Turns are numbered
+   across traces, and a restart is a counted reset of this trace. *)
+type happening =
+  | Opens of int
+  | Closes of
+      { n : int
+      ; mine : bool (* A turn of this trace. *)
+      ; official : bool (* The ledger names it. *)
+      ; outcome : Turn_log.outcome
+      ; owns : bool
+      }
+  | Restarts
+
+(* The rules, followed from the first line on. *)
+let pending_by_the_rule happenings =
+  List.fold_left
+    (fun pending happening ->
+       match happening with
+       | Restarts -> []
+       | Closes { n; mine = true; official = true; _ } -> pending @ [ n ]
+       | Closes { mine = true; official = false; owns; outcome; _ }
+         when owns || List.mem outcome Turn_log.[ Completed; Rolled_over ] -> []
+       | Closes _ | Opens (_ : int) -> pending)
+    []
+    happenings
+;;
+
+let told_by_the_rule ~cursor happenings =
+  List.fold_left
+    (fun told happening ->
+       match told, happening with
+       | (None | Some _), Opens n when n = cursor -> Some []
+       | Some _, Restarts -> Some []
+       | Some told, Closes { n; mine = true; official; owns; outcome }
+         when n <> cursor
+              && (official || owns
+                  || List.mem outcome Turn_log.[ Completed; Stale_save; Rolled_over ]) ->
+         Some (told @ [ n ])
+       | (None | Some _), (Opens _ | Restarts | Closes _) -> told)
+    None
+    happenings
+;;
+
+let outcomes =
+  Turn_log.
+    [| Completed; Rolled_over; Errored; Cancelled; Save_failed; Stale_save; Close_missing
+     ; Process_exited
+    |]
+;;
+
+(* A record of [turns] turns, one in [agent_core_in] of them not answered by
+   an official client. After every line of the log, what Agent Core is handed
+   and what each session is told are what the rules say. *)
+let check_random_record base_path ~seed ~turns ~agent_core_in =
+  let state = Random.State.make [| seed |] in
+  let one_in n = Random.State.int state n = 0 in
+  let happenings_rev = ref [] in
+  let happened happening = happenings_rev := happening :: !happenings_rev in
+  (* The last turn each session settled. *)
+  let cursors = ref [] in
+  (* What each turn said, the last line first, as a role and a text. *)
+  let said_rev = Hashtbl.create turns in
+  let said n = List.rev (Option.value (Hashtbl.find_opt said_rev n) ~default:[]) in
+  let lines = ref 0 in
+  let compare_answers () =
+    let happenings = List.rev !happenings_rev in
+    let what text = Printf.sprintf "seed %d, %d lines: %s" seed !lines text in
+    check (list string) (what "handed to Agent Core")
+      (List.concat_map (fun n -> List.map snd (said n)) (pending_by_the_rule happenings))
+      (bridged_texts base_path ~existing_messages:[]);
+    List.iter
+      (fun (name, session) ->
+         let expected =
+           match List.assoc_opt session !cursors with
+           | None -> []
+           | Some cursor ->
+             List.concat_map
+               (fun n ->
+                  match said n with
+                  | [] -> []
+                  | (_ : string * string) :: _ as said ->
+                    Printf.sprintf "[Turn %s]" (Ids.Turn_ref.to_string (turn n))
+                    :: List.map (fun (role, text) -> role ^ ": " ^ text) said)
+               (Option.get (told_by_the_rule ~cursor happenings))
+         in
+         let told =
+           match handoff_text base_path session with
+           | None -> []
+           | Some text ->
+             List.filter
+               (fun line ->
+                  List.exists
+                    (fun prefix -> String.starts_with ~prefix line)
+                    [ "[Turn "; "User: "; "Assistant: " ])
+               (String.split_on_char '\n' text)
+         in
+         check (list string) (what ("told to session " ^ name)) expected told)
+      [ "A", session_a; "B", session_b ]
+  in
+  let log line happening =
+    let at = add_log_line base_path line in
+    incr lines;
+    Option.iter happened happening;
+    compare_answers ();
+    at
+  in
+  let mark_of ~mine =
+    if mine
+    then mark_now base_path
+    else { mark with trace = "other-trace"; session = "other-trace"; history_bytes = 7 }
+  in
+  let maybe_reset () =
+    let reset = one_in 25 in
+    if reset
+    then (
+      let mine = not (one_in 4) in
+      let recovered = one_in 3 in
+      let before = mark_now base_path in
+      let deleted = mine && (not recovered) && one_in 2 in
+      if deleted
+      then (
+        delete_session_files base_path;
+        Hashtbl.reset said_rev);
+      let cause =
+        if recovered
+        then Turn_log.Announced Turn_log.Recovered
+        else if deleted
+        then Turn_log.Announced Turn_log.Cleared
+        else Turn_log.Unannounced
+      in
+      let (_ : int) =
+        log
+          (Turn_log.Reset { at = 4.0; cause; before; after = mark_of ~mine; closed_before = [] })
+          (if mine && not recovered then Some Restarts else None)
+      in
+      ());
+    reset
+  in
+  let speak n =
+    List.iter
+      (fun (file, role, label, word) ->
+         if not (one_in 4)
+         then (
+           let text = Printf.sprintf "%s %d" word n in
+           let (_ : int) = say base_path file ~role n text in
+           let earlier = Option.value (Hashtbl.find_opt said_rev n) ~default:[] in
+           Hashtbl.replace said_rev n ((label, text) :: earlier)))
+      [ Keeper_turn_fragments.Main, "user", "User", "ask"
+      ; Keeper_turn_fragments.Main, "assistant", "Assistant", "reply"
+      ; Keeper_turn_fragments.Internal, "assistant", "Assistant", "note"
+      ]
+  in
+  let answer_officially ~turn_ref n =
+    let session =
+      match Random.State.int state 12 with
+      | 0 -> Some session_a
+      | 1 | 2 | 3 -> Some session_b
+      | _ -> None
+    in
+    (match Bridge.record_client_turn ~base_path ~keeper_name { Bridge.turn_ref; session } with
+     | Ok () -> ()
+     | Error detail -> fail detail);
+    Option.iter
+      (fun session -> cursors := (session, n) :: List.remove_assoc session !cursors)
+      session
+  in
+  let (_ : int) = start_record base_path in
+  for n = 1 to turns do
+    let (_ : bool) = maybe_reset () in
+    let mine = not (one_in 8) in
+    let official = not (one_in agent_core_in) in
+    let turn_ref =
+      if mine then turn n else Ids.Turn_ref.make ~trace_id:"other-trace" ~absolute_turn:n
+    in
+    let opened = log (opened_line ~turn_ref ~baseline:(mark_of ~mine)) (Some (Opens n)) in
+    if mine then speak n;
+    if official then answer_officially ~turn_ref n;
+    let reset = maybe_reset () in
+    let owns = (not official) && (not reset) && one_in 2 in
+    let outcome = outcomes.(Random.State.int state (Array.length outcomes)) in
+    let (_ : int) =
+      log
+        (closed_line ~opened ~after:(mark_of ~mine) ~own:(if owns then saved_head else []) outcome)
+        (Some (Closes { n; mine; official; outcome; owns }))
+    in
+    ()
+  done
+;;
+
+(* (j) Read from the end, an answer is the one the rules give from the first
+   line on, at every line the record ends at. *)
+let test_an_answer_is_the_one_the_whole_record_gives =
+  with_workspace
+  @@ fun base_path ->
+  List.iter
+    (fun (seed, agent_core_in) ->
+       check_random_record
+         (Filename.concat base_path (string_of_int seed))
+         ~seed ~turns:100 ~agent_core_in)
+    [ 1, 2; 2, 5; 3, 15 ]
+;;
+
 let () =
   run
     "keeper_turn_bridge_turn_log"
@@ -553,6 +1048,8 @@ let () =
         ; test_case "a session resumes after another session" `Quick
             test_resume_after_another_session
         ; test_case "a counted reset drops earlier turns" `Quick test_counted_reset
+        ; test_case "a turn with tools keeps its order" `Quick
+            test_a_turn_with_tools_keeps_its_order
         ; test_case "an undecodable turn log line refuses" `Quick test_undecodable_line
         ; test_case "a session without a ledger line" `Quick test_session_without_a_ledger_line
         ; test_case "each turn once, in the order it first closed" `Quick
@@ -563,6 +1060,15 @@ let () =
             test_a_recovering_purge_sends_a_tail_to_the_whole_history
         ; test_case "a turn closed after a purge keeps its mark" `Quick
             test_a_turn_closed_after_a_purge_keeps_its_mark
+        ; test_case "only a line that is read refuses" `Quick test_only_a_line_that_is_read_refuses
+        ; test_case "a mark says where the history is read from" `Quick
+            test_a_mark_says_where_the_history_is_read_from
+        ; test_case "a session deleted under an open turn" `Quick
+            test_a_session_deleted_under_an_open_turn
+        ; test_case "the answer lies past one locked read" `Quick
+            test_the_answer_lies_past_one_locked_read
+        ; test_case "an answer is the one the whole record gives" `Quick
+            test_an_answer_is_the_one_the_whole_record_gives
         ] )
     ]
 ;;

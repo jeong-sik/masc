@@ -439,14 +439,14 @@ let rec tree_newest_mtime_nofollow ~expected_uid path =
        Some stat.Unix.st_mtime)
 ;;
 
-(* Remove an owned file or directory tree bottom-up without following symlinks.
+(* Remove an owned file or directory tree bottom-up without following symlinks:
+   a link is unlinked and what it names stays.
    Re-checks [lstat] ownership and file kind before every unlink/rmdir. *)
 let rec remove_owned_tree_nofollow ~expected_uid path =
   match Unix.lstat path with
   | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok ()
   | exception Unix.Unix_error (err, _, _) -> Error (Unix.error_message err)
   | stat when stat.Unix.st_uid <> expected_uid -> Error "entry is not owned by effective uid"
-  | { Unix.st_kind = Unix.S_LNK; _ } -> Error "refusing to remove symbolic link"
   | { Unix.st_kind = Unix.S_DIR; _ } ->
     (match Sys.readdir path with
      | exception Sys_error detail -> Error detail
@@ -468,7 +468,7 @@ let rec remove_owned_tree_nofollow ~expected_uid path =
           | () -> Ok ()
           | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok ()
           | exception Unix.Unix_error (err, _, _) -> Error (Unix.error_message err)))
-  | { Unix.st_kind = Unix.S_REG; _ } ->
+  | { Unix.st_kind = (Unix.S_REG | Unix.S_LNK); _ } ->
     (match Unix.unlink path with
      | () -> Ok ()
      | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok ()
@@ -492,16 +492,13 @@ let prune_settled_verifier_executions ?now ~base_path ~days () =
         Lane_addon_store.create ~root:(Lane_addon_store.directory ~masc_dir:masc_root)
       in
       (match
-         Lane_addon_tool_request_owner.load_scope ~store ~scope:Verifier_review_owner.scope
+         Lane_addon_tool_request_owner.discover ~store ~scope:Verifier_review_owner.scope
        with
        | Error err -> Error (Lane_addon_tool_request_owner.error_to_string err)
        | Ok records ->
          let live_digests =
-           List.fold_left
-             (fun acc (record : Lane_addon_tool_request_owner.retained) ->
-                Set_util.StringSet.add record.request_digest acc)
-             Set_util.StringSet.empty
-             records
+           Set_util.StringSet.of_list
+             (List.map Lane_addon_tool_request_owner.Record.request_digest records)
          in
          (* NDT-OK: settled verifier execution retention is wall-clock mtime based. *)
          let now = match now with Some ts -> ts | None -> Unix.gettimeofday () in
@@ -827,6 +824,19 @@ let sweep_stale_durable_locks ~base_path =
     let is_safe_leaf name =
       name <> "" && name <> "." && name <> ".." && not (String.contains name '/')
     in
+    (* Lease names are arbitrary valid keys, including names ending in
+       [.lock]. It is the fence, not the record, that carries the OS lock. *)
+    let sweep_fence ~parent_dir ~target_of acc name =
+      match Filename.chop_suffix_opt ~suffix:Backend_file_key.fence_suffix name with
+      | Some base when is_safe_leaf base ->
+        let target = target_of base in
+        let lease = Filename.concat parent_dir base in
+        let lock_path = Filename.concat parent_dir name in
+        record_lock_outcome acc
+          (File_lock_eio.unlink_if_unheld ~lock_path ~target_absent:(fun () ->
+             path_is_absent target && path_is_absent lease))
+      | Some _ | None -> acc
+    in
     (* 5. locks/agents/<target>.fence (File_lock_eio-owned durable lease fence) *)
     let report =
       let locks_agents_dir =
@@ -839,23 +849,7 @@ let sweep_stale_durable_locks ~base_path =
       | Error _ -> report
       | Ok entries ->
         List.fold_left
-          (fun acc name ->
-             if Filename.check_suffix name ".fence"
-             then (
-               let target_name = Filename.chop_suffix name ".fence" in
-               if not (is_safe_leaf target_name)
-               then acc
-               else
-                 let lock_path = Filename.concat locks_agents_dir name in
-                 let target_path = Filename.concat agents_dir target_name in
-                 let lease_path = Filename.concat locks_agents_dir target_name in
-                 record_lock_outcome
-                   acc
-                   (File_lock_eio.unlink_if_unheld
-                      ~lock_path
-                      ~target_absent:(fun () ->
-                        path_is_absent target_path && path_is_absent lease_path)))
-             else acc)
+          (sweep_fence ~parent_dir:locks_agents_dir ~target_of:(Filename.concat agents_dir))
           report
           entries
     in
@@ -863,30 +857,6 @@ let sweep_stale_durable_locks ~base_path =
           orphan directories when runs/<id> does not exist) *)
     let locks_runs_dir = Filename.concat locks_dir Run_eio.runs_dirname in
     let runs_dir = Filename.concat masc_root Run_eio.runs_dirname in
-    let sweep_run_lock_file ~target_run ~parent_dir acc child =
-      let suffix_opt =
-        if Filename.check_suffix child ".fence"
-        then Some ".fence"
-        else if Filename.check_suffix child ".lock"
-        then Some ".lock"
-        else None
-      in
-      match suffix_opt with
-      | None -> acc
-      | Some suffix ->
-        let base = Filename.chop_suffix child suffix in
-        if not (is_safe_leaf base)
-        then acc
-        else
-          let lock_path = Filename.concat parent_dir child in
-          let lease_path = Filename.concat parent_dir base in
-          record_lock_outcome
-            acc
-            (File_lock_eio.unlink_if_unheld
-               ~lock_path
-               ~target_absent:(fun () ->
-                 path_is_absent target_run && path_is_absent lease_path))
-    in
     match list_dir_entries_nofollow locks_runs_dir with
     | Error _ -> report
     | Ok entries ->
@@ -911,7 +881,7 @@ let sweep_stale_durable_locks ~base_path =
                     | Ok children ->
                       let acc =
                         List.fold_left
-                          (sweep_run_lock_file ~target_run ~parent_dir:lock_entry)
+                          (sweep_fence ~parent_dir:lock_entry ~target_of:(fun _ -> target_run))
                           acc
                           children
                       in
@@ -938,22 +908,8 @@ let sweep_stale_durable_locks ~base_path =
                         | Error _ -> { acc with failed = acc.failed + 1 })
                       else acc)
                 | Unix.S_REG ->
-                  let suffix_opt =
-                    if Filename.check_suffix entry_name ".fence"
-                    then Some ".fence"
-                    else if Filename.check_suffix entry_name ".lock"
-                    then Some ".lock"
-                    else None
-                  in
-                  (match suffix_opt with
-                   | None -> acc
-                   | Some suffix ->
-                     let base = Filename.chop_suffix entry_name suffix in
-                     if not (is_safe_leaf base)
-                     then acc
-                     else
-                       let target_run = Filename.concat runs_dir base in
-                       sweep_run_lock_file ~target_run ~parent_dir:locks_runs_dir acc entry_name)
+                  sweep_fence ~parent_dir:locks_runs_dir ~target_of:(Filename.concat runs_dir)
+                    acc entry_name
                 | Unix.S_LNK | Unix.S_CHR | Unix.S_BLK | Unix.S_FIFO | Unix.S_SOCK -> acc)))
         report
         entries)
@@ -969,7 +925,6 @@ type temp_orphan_sweep_report =
 type temp_entry_class =
   | Temp_pid_dir of int
   | Temp_pid_file of int
-  | Temp_aged_dir
   | Temp_aged_file
   | Temp_aged_any
   | Temp_unrelated
@@ -998,34 +953,26 @@ let parse_positive_pid_after ~prefix ~sep ~suffix name =
 ;;
 
 let classify_temp_entry name =
-  match parse_positive_pid_after ~prefix:"masc-completion-review-" ~sep:'-' ~suffix:"" name with
+  match Runtime_process_folder.owner name with
   | Some pid -> Temp_pid_dir pid
   | None ->
-    (match parse_positive_pid_after ~prefix:"masc-agy-acp-" ~sep:'-' ~suffix:"" name with
-     | Some pid -> Temp_pid_dir pid
+    (match parse_positive_pid_after ~prefix:"masc-claude-system-" ~sep:'-' ~suffix:".txt" name with
+     | Some pid -> Temp_pid_file pid
      | None ->
-       (match parse_positive_pid_after ~prefix:"masc-claude-system-" ~sep:'-' ~suffix:".txt" name with
+       (match
+          parse_positive_pid_after ~prefix:"masc_process_eio_stderr_" ~sep:'_' ~suffix:".tmp" name
+        with
         | Some pid -> Temp_pid_file pid
         | None ->
-          (match
-             parse_positive_pid_after ~prefix:"masc_process_eio_stderr_" ~sep:'_' ~suffix:".tmp" name
-           with
-           | Some pid -> Temp_pid_file pid
-           | None ->
-             (* Untagged [masc-agy-acp-*] dirs may belong to long-lived persistent
-                ACP children (>24h) whose static config files are never rewritten,
-                so only PID-tagged [masc-agy-acp-<pid>-*] dirs are reclaimed here. *)
-             if String.starts_with ~prefix:"masc-antigravity-usage-" name
-             then Temp_aged_any
-             else if String.starts_with ~prefix:"masc-completion-review-" name
-             then Temp_aged_dir
-             else if String.starts_with ~prefix:"masc-claude-system-" name
-                     && String.ends_with ~suffix:".txt" name
-             then Temp_aged_file
-             else if String.starts_with ~prefix:"masc_process_eio_stderr" name
-                     && String.ends_with ~suffix:".tmp" name
-             then Temp_aged_file
-             else Temp_unrelated)))
+          if String.starts_with ~prefix:"masc-antigravity-usage-" name
+          then Temp_aged_any
+          else if String.starts_with ~prefix:"masc-claude-system-" name
+                  && String.ends_with ~suffix:".txt" name
+          then Temp_aged_file
+          else if String.starts_with ~prefix:"masc_process_eio_stderr" name
+                  && String.ends_with ~suffix:".tmp" name
+          then Temp_aged_file
+          else Temp_unrelated))
 ;;
 
 let sweep_stale_temp_orphans
@@ -1067,10 +1014,10 @@ let sweep_stale_temp_orphans
                   (match remove_owned_tree_nofollow ~expected_uid path with
                    | Ok () -> { acc with removed_files = acc.removed_files + 1 }
                    | Error _ -> { acc with failed = acc.failed + 1 })
-                | (Temp_pid_dir _ | Temp_pid_file _ | Temp_aged_dir | Temp_aged_file | Temp_aged_any | Temp_unrelated),
+                | (Temp_pid_dir _ | Temp_pid_file _ | Temp_aged_file | Temp_aged_any | Temp_unrelated),
                   (Unix.S_REG | Unix.S_DIR | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK) ->
                   acc))
-         | Temp_aged_dir | Temp_aged_file | Temp_aged_any ->
+         | Temp_aged_file | Temp_aged_any ->
            let path = Filename.concat temp_dir name in
            (match Unix.lstat path with
             | exception Unix.Unix_error _ -> acc
@@ -1079,10 +1026,9 @@ let sweep_stale_temp_orphans
               let st_kind = stat.Unix.st_kind in
               let kind_matches =
                 match entry_class, st_kind with
-                | Temp_aged_dir, Unix.S_DIR -> true
                 | Temp_aged_file, Unix.S_REG -> true
                 | Temp_aged_any, (Unix.S_DIR | Unix.S_REG) -> true
-                | (Temp_aged_dir | Temp_aged_file | Temp_aged_any | Temp_pid_dir _ | Temp_pid_file _ | Temp_unrelated),
+                | (Temp_aged_file | Temp_aged_any | Temp_pid_dir _ | Temp_pid_file _ | Temp_unrelated),
                   (Unix.S_REG | Unix.S_DIR | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK) ->
                   false
               in

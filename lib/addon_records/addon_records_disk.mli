@@ -18,20 +18,23 @@ val using :
     function becomes an [`Io_error]; any other exception is raised again
     after the close. *)
 
-val fsync_directory : string -> (unit, [> Addon_records_errors.io_error ]) result
+val fsync_directory : fsync:(Unix.file_descr -> unit) -> string -> (unit, [> Addon_records_errors.io_error ]) result
 (** Syncs a folder, so an entry created or renamed in it survives a crash. *)
 
-val make_directory : string -> (unit, [> Addon_records_errors.io_error ]) result
+val sync_folders : fsync:(Unix.file_descr -> unit) -> string list -> (unit, [> Addon_records_errors.io_error ]) result
+(** Syncs each of these folders, in this order. *)
+
+val sync_entry : fsync:(Unix.file_descr -> unit) -> string -> (unit, [> Addon_records_errors.io_error ]) result
+(** Sync the directory holding an entry, then its own entry in the
+    worker state folder. Visibility after a restart proves neither. *)
+
+val make_directory : fsync:(Unix.file_descr -> unit) -> string -> (unit, [> Addon_records_errors.io_error ]) result
 (** Creates the folder and any missing parents, syncing each parent that
     gained an entry, so a new folder survives a crash with its contents. A
     folder that exists is left as it is. *)
 
-val read_from : Unix.file_descr -> int -> string
-(** The bytes from the offset to the end. A read interrupted by a signal is
-    retried. Raises [Unix.Unix_error]. *)
-
 val read_at : Unix.file_descr -> int -> int -> string
-(** At most [length] bytes from the offset: never more than the file holds
+(** At most [length] bytes from the offset as of [fstat], never more than the file holds
     past it, so a large [length] allocates only what is there. Raises
     [Unix.Unix_error]. *)
 

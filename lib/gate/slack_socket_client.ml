@@ -89,25 +89,26 @@ let reader_should_continue_after_input = function
 
 (* RFC a-keeper-has-its-own-slack-app §3.3: what this returns decides whether
    a Keeper's own app closes for good. *)
+(* RFC 6455 section 3. Keep the ticket and query byte-for-byte intact. *)
+let valid_opening url =
+  match Uri.of_string url with
+  | uri ->
+    Option.equal String.equal (Uri.scheme uri) (Some "wss")
+    && Option.exists (fun host -> not (String.equal host "")) (Uri.host uri)
+    && Option.is_none (Uri.userinfo uri) && Option.is_none (Uri.fragment uri)
+    && not (String.exists (fun ch -> Char.code ch <= 32 || Char.code ch = 127) url)
+  | exception (Invalid_argument _ | Failure _) -> false
+
 let wss_url_of_response ~status ~body : (string, Slack_app.slack_call_error) result =
-  match status with
-  | 200 -> (
-      match Yojson.Safe.from_string body with
-      | exception Yojson.Json_error msg -> Error (Slack_app.Malformed_response ("json: " ^ msg))
-      | `Assoc fields -> (
-        match List.assoc_opt "ok" fields with
-        | Some (`Bool true) -> (
-          match List.assoc_opt "url" fields with
-          | Some (`String u) -> Ok u
-          | _ -> Error (Slack_app.Malformed_response "ok=true without a url"))
-        | Some (`Bool false) -> (
-          match List.assoc_opt "error" fields with
-          | Some (`String name) ->
-            Error (Slack_app.Slack_api (Slack_app.slack_api_error_of_string name))
-          | _ -> Error (Slack_app.Malformed_response "ok=false without an error name"))
-        | _ -> Error (Slack_app.Malformed_response "no boolean ok"))
-      | _ -> Error (Slack_app.Malformed_response "not a JSON object"))
-  | code -> Error (Slack_app.call_error_of_rest (Slack_rest_client.Http_status { code; body }))
+  if status <> 200 then
+    Error (Slack_app.call_error_of_rest (Slack_rest_client.Http_status { code = status; body }))
+  else
+    match Slack_rest_client.parse_web_response ~status ~body with
+    | Error error -> Error (Slack_app.call_error_of_rest error)
+    | Ok json ->
+      (match Gate_rest_json.string_field "url" json with
+       | Some url when valid_opening url -> Ok url
+       | Some _ | None -> Error (Slack_app.Malformed_response "missing or invalid socket URL"))
 
 (* apps.connections.open → fresh WSS URL. POST with the app-level token
    ([xapp-...]). Returns [Ok url] on Slack [{ok:true,url:"..."}]. A failure is
@@ -193,32 +194,48 @@ let deliver ~admit ~send_ack (delivery : Slack_gateway_state.delivery) =
     Ok receipt
 ;;
 
-(* A reaction is taken only after Slack has told who put it on and on what,
-   so it gets its own fiber and the inputs behind it do not wait. Its ACK
-   still follows the host's acceptance. Every other event is taken in the
-   order it came. *)
-let hand_over ~sw ~admit ~send_ack ~refused (delivery : Slack_gateway_state.delivery) =
+(* Bound the mailbox and the concurrent callbacks of one socket separately
+   at the same capacity. Taking the slot before forking keeps a burst of
+   slow Slack reads from creating an unbounded queue of waiting fibers. *)
+let mailbox_capacity = 64
+
+let hand_over ~sw ~slots ~admit ~send_ack ~refused (delivery : Slack_gateway_state.delivery) =
   let take () =
     match deliver ~admit ~send_ack delivery with
     | Ok (Slack_gateway_state.Durable_accepted | Slack_gateway_state.Intentionally_ignored _) -> ()
     | Error (Slack_gateway_state.Retryable_refusal detail) -> refused detail
   in
   match delivery.event with
-  | Slack_gateway_state.Reaction_added _ ->
+  | Slack_gateway_state.Reaction_added _ | Slack_gateway_state.Agent_session_stopped _
+  | Slack_gateway_state.Question_submitted _ ->
+    (* The first two read from Slack and still owe their ACK. A question
+       arrives acknowledged and may write the answer log. All three stay
+       on the app's switch so shutdown waits for the callbacks. *)
+    Eio.Semaphore.acquire slots;
     Eio.Fiber.fork ~sw (fun () ->
+      Fun.protect ~finally:(fun () -> Eio.Semaphore.release slots) @@ fun () ->
       (* [deliver] answers for the host's exceptions, so what is caught here
          is a failed ACK. Left to rise, it would fail the gateway's switch. *)
       try take () with
       | Eio.Cancel.Cancelled _ as cancelled -> raise cancelled
       | exn -> refused (Printexc.to_string exn))
   | Slack_gateway_state.Message_create _ | Slack_gateway_state.App_mention _
-  | Slack_gateway_state.Agent_session_stopped _ | Slack_gateway_state.Feedback_given _
+  | Slack_gateway_state.Feedback_given _
   | Slack_gateway_state.Tool_approval_action _ | Slack_gateway_state.App_home_opened _
   | Slack_gateway_state.App_context_changed _ | Slack_gateway_state.Agent_session_title_changed _
   | Slack_gateway_state.Ignored_event _ -> take ()
 ;;
 
-let run ~sw ~env ~identity ~app_token ~ping_every_s ~reconnect_waits ~trigger_policy ~on_event
+type opening = string option Atomic.t
+
+let opening url = Atomic.make (Some url)
+
+let next_url initial ~fetch =
+  match Option.bind initial (fun one -> Atomic.exchange one None) with
+  | Some url -> Ok url
+  | None -> fetch ()
+
+let run ?initial ~sw ~env ~identity ~app_token ~ping_every_s ~reconnect_waits ~trigger_policy ~on_event
     ~on_ambient
     ~on_thread_message () =
   let { keeper_name; bot } = identity in
@@ -235,7 +252,8 @@ let run ~sw ~env ~identity ~app_token ~ping_every_s ~reconnect_waits ~trigger_po
     let state = ref (Slack_gateway_state.create ~config) in
     let conn_ref : Discord_wss_connection.conn option ref = ref None in
     let connect_gen = Atomic.make 0 in
-    let input_mailbox = Eio.Stream.create 64 in
+    let input_mailbox = Eio.Stream.create mailbox_capacity in
+    let slots = Eio.Semaphore.make mailbox_capacity in
     let clock = Eio.Stdenv.clock env in
 
     let connection_is_current conn =
@@ -280,7 +298,7 @@ let run ~sw ~env ~identity ~app_token ~ping_every_s ~reconnect_waits ~trigger_po
              let (_ : bool) =
                enqueue_if_current conn
                  (Slack_gateway_state.Wss_closed
-                    { reason = Printexc.to_string e })
+                    { reason = Printexc.exn_slot_name e })
              in
              ()
            | inbound ->
@@ -296,7 +314,7 @@ let run ~sw ~env ~identity ~app_token ~ping_every_s ~reconnect_waits ~trigger_po
     in
 
     let deliver_to_host admit delivery =
-      (* The connection may be replaced while a reaction is read. *)
+      (* A callback may outlive the connection that received the event. *)
       let received_on = !conn_ref in
       let send_ack envelope_id =
         match received_on with
@@ -305,7 +323,7 @@ let run ~sw ~env ~identity ~app_token ~ping_every_s ~reconnect_waits ~trigger_po
         | Some _ | None ->
           log_effect `Warn "host accepted Slack event; connection absent before ACK"
       in
-      hand_over ~sw ~admit ~send_ack
+      hand_over ~sw ~slots ~admit ~send_ack
         ~refused:(fun detail -> log_effect `Warn ("Slack event left without its ACK: " ^ detail))
         delivery
     in
@@ -317,7 +335,7 @@ let run ~sw ~env ~identity ~app_token ~ping_every_s ~reconnect_waits ~trigger_po
            (hundreds of ms), so run it in its own fiber and feed the result
            back as an input. Keeps the drive loop responsive for acks. *)
         Eio.Fiber.fork ~sw (fun () ->
-            match fetch_wss_url ~clock ~app_token () with
+            match next_url initial ~fetch:(fetch_wss_url ~clock ~app_token) with
             | Ok url ->
               Eio.Stream.add input_mailbox
                 (Slack_gateway_state.Apps_connections_open_succeeded { url })
@@ -350,7 +368,7 @@ let run ~sw ~env ~identity ~app_token ~ping_every_s ~reconnect_waits ~trigger_po
           | exception (Eio.Cancel.Cancelled _ as e) -> raise e
           | exception exn ->
             if Atomic.get connect_gen = gen then begin
-              let reason = Printexc.to_string exn in
+              let reason = Printexc.exn_slot_name exn in
               log_effect `Warn
                 (Printf.sprintf "slack wss connect failed: %s" reason);
               Eio.Stream.add input_mailbox
@@ -409,6 +427,7 @@ let run ~sw ~env ~identity ~app_token ~ping_every_s ~reconnect_waits ~trigger_po
 
 
 module For_testing = struct
+  let next_url = next_url
   let deliver = deliver
   let hand_over = hand_over
   let step_with_current_policy = step_with_current_policy

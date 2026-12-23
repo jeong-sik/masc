@@ -40,11 +40,13 @@ type group_goal_check =
   | Group_goals_unverifiable of Goal_store.unavailable
 
 val pending_patchbay_rows :
-  base_path:string -> string -> ((string * string * float) list, string) result
-(** The rows of the Keeper's queue a cable can have added, each as the passage
-    record names a row: the Keeper, the event id and when the row arrived.
-    [Error] when the queue was not read. The patchbay's waiting counts and
-    the server's cable line watch both read a queue with it. *)
+  base_path:string ->
+  string ->
+  (Patchbay_passage.queued_row list, string) result
+(** The rows of the Keeper's queue a cable can have added, each with the
+    running turn that took it. [Error] when the queue was not read. The
+    patchbay's waiting counts and the server's cable line watch both read a
+    queue with it. *)
 
 val check_group_goals : config:Workspace_utils.config -> string list -> group_goal_check
 (** RFC keeper-group-is-a-config-file-that-names-its-goals D4, for every write
@@ -65,7 +67,10 @@ val unknown_group_identities_message : string list -> string
 val make_fields :
   authorize_read:
     ('ctx ->
-    ( Workspace_utils.config * Lane_addon_sources.access * Keeper_access.caller,
+    ( Workspace_utils.config
+      * Lane_addon_sources.access
+      * Keeper_access.caller
+      * string list,
       Gql_field_error.t )
     result) ->
   authorize_patch_write:

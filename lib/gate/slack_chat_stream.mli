@@ -12,7 +12,7 @@
 
 (** The agent-session state a call leaves the thread in
     ([agents.sessions.setStatus], [chat.stopStream]'s [session_status]). *)
-type session_status =
+type session_status = Connector_laws.session_status =
   | Session_processing
   | Session_active
   | Session_suspended
@@ -72,6 +72,10 @@ type error =
       (** No Slack verdict: the request failed, the status was not 2xx, or
           the body was not Slack's JSON. *)
 
+val parse_response : Masc_http_client.response -> (Gate_rest_json.t, error) result
+(** A malformed response retains delivery uncertainty. Only an explicit
+    refusal can signal a stopped stream or permit another attempt. *)
+
 val pp_error : Format.formatter -> error -> unit
 
 val keeper_reason : error -> string
@@ -86,6 +90,8 @@ type rate_limit_wait = Slack_rest_client.rate_limit_wait =
   | Return_at_once
 
 val start :
+  ?on_post:(Slack_rest_client.post_state -> unit) ->
+  ?authorize:(unit -> bool) ->
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   ?timeout_sec:float ->
   wait:rate_limit_wait ->
@@ -102,6 +108,7 @@ val start :
     Returns the stream message's [ts]. *)
 
 val append :
+  ?authorize:(unit -> bool) ->
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   ?timeout_sec:float ->
   wait:rate_limit_wait ->
@@ -114,6 +121,8 @@ val append :
 (** [chat.appendStream] onto the stream message [ts]. *)
 
 val stop :
+  ?on_post:(Slack_rest_client.post_state -> unit) ->
+  ?authorize:(unit -> bool) ->
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   ?timeout_sec:float ->
   wait:rate_limit_wait ->
@@ -130,6 +139,7 @@ val stop :
     [session_status]. *)
 
 val set_session_status :
+  ?authorize:(unit -> bool) ->
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   ?timeout_sec:float ->
   wait:rate_limit_wait ->
@@ -144,6 +154,7 @@ val set_session_status :
     session to [status], optionally setting [title] when creating a session. *)
 
 val rename_session :
+  ?authorize:(unit -> bool) ->
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   ?timeout_sec:float ->
   wait:rate_limit_wait ->
@@ -168,6 +179,7 @@ val max_suggested_prompts : int
     [assistant.threads.setSuggestedPrompts] call (4). *)
 
 val set_suggested_prompts :
+  ?authorize:(unit -> bool) ->
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   ?timeout_sec:float ->
   wait:rate_limit_wait ->
@@ -182,10 +194,12 @@ val set_suggested_prompts :
     [agent_view] contract. Rejects an empty prompt list without making an HTTP
     request. *)
 
+val normalize_session_title : string -> (string, string) result
+(** Canonical single-line session title. Rejects an oversized rename. *)
+
 val session_title_of_prompt : string -> string option
-(** Derive a compact single-line agent session title (at most 80 UTF-8
-    codepoints) from an opening user message. [None] when the message has no
-    non-whitespace text. *)
+(** A single-line opening title up to {!Slack_limits.session_title_chars}.
+    An omitted suffix is marked with an ellipsis. *)
 
 val build_set_session_status_body :
   channel_id:string ->

@@ -650,20 +650,21 @@ let test_media_degrade_preserves_already_canonical_checkpoint () =
 let test_official_transport_caps_override_model_media_declarations () =
   let fixture =
     {|[runtime]
-default = "fixture.vision"
+default = "main"
 [providers.fixture]
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:1"
-[models.vision]
-api-name = "vision"
+[runtime.orders.main]
+steps = [{ service = "fixture", model = "vision" }]
+[runtime.services.fixture.models.vision]
 max-context = 4096
-[models.vision.capabilities]
+tools-support = false
+[runtime.services.fixture.models.vision.capabilities]
 supports-image-input = true
 supports-audio-input = true
 supports-video-input = true
 supports-document-input = true
 supports-multimodal-inputs = true
-[fixture.vision]
 |}
   in
   let path = Filename.temp_file "vision-transport-capabilities-" ".toml" in
@@ -721,16 +722,17 @@ supports-multimodal-inputs = true
 let test_media_candidates_are_the_vision_runtimes () =
   let fixture =
     {|[runtime]
-default = "fixture.vision"
+default = "main"
 [providers.fixture]
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:1"
-[models.vision]
-api-name = "vision"
+[runtime.orders.main]
+steps = [{ service = "fixture", model = "vision" }]
+[runtime.services.fixture.models.vision]
 max-context = 4096
-[models.vision.capabilities]
+tools-support = false
+[runtime.services.fixture.models.vision.capabilities]
 supports-image-input = true
-[fixture.vision]
 |}
   in
   let path = Filename.temp_file "media-candidates-" ".toml" in
@@ -766,16 +768,17 @@ supports-image-input = true
 let test_media_walk_holds_only_capable_candidates () =
   let fixture =
     {|[runtime]
-default = "fixture.vision"
+default = "main"
 [providers.fixture]
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:1"
-[models.vision]
-api-name = "vision"
+[runtime.orders.main]
+steps = [{ service = "fixture", model = "vision" }]
+[runtime.services.fixture.models.vision]
 max-context = 4096
-[models.vision.capabilities]
+tools-support = false
+[runtime.services.fixture.models.vision.capabilities]
 supports-image-input = true
-[fixture.vision]
 |}
   in
   let path = Filename.temp_file "media-walk-" ".toml" in
@@ -819,11 +822,20 @@ supports-image-input = true
       []
       (ids (Runtime_agent.media_walk ~candidates [ Agent_core.Types.Text "hi" ])))
 
+(* A service describes a model once, so what the file overrides is a second
+   file with the same steps. *)
 let test_catalog_model_row_inherits_vision_and_honors_toml_overrides () =
-  let fixture =
+  let settings overrides =
     {|
 [runtime]
-default = "claude.claude-default"
+default = "main"
+
+[runtime.orders.main]
+steps = [
+  { service = "claude", model = "claude-sonnet-5" },
+  { service = "deepseek", model = "deepseek-v4-flash" },
+  { service = "fixture_novel_endpoint", model = "unknown-novel-model" },
+]
 
 [providers.claude]
 protocol = "messages-http"
@@ -839,75 +851,70 @@ credentials = { type = "inline", value = "synthetic-no-network" }
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:1/v1"
 
-[models.claude-default]
-api-name = "claude-sonnet-5"
-
-[models.claude-blinded]
-api-name = "claude-sonnet-5"
-[models.claude-blinded.capabilities]
+[runtime.services.fixture_novel_endpoint.models.unknown-novel-model]
+max-context = 8192
+tools-support = false
+|}
+    ^ overrides
+  in
+  let with_runtimes settings f =
+    let path = Filename.temp_file "vision-split-brain-" ".toml" in
+    Out_channel.with_open_bin path (fun oc -> output_string oc settings);
+    Fun.protect ~finally:(fun () -> Sys.remove path) (fun () ->
+      match load_list_text ~config_path:path with
+      | Error detail -> fail detail
+      | Ok (runtimes, _, _, _, _) ->
+        f (fun id ->
+          match
+            List.find_opt (fun (rt : Runtime_instance.t) -> String.equal rt.id id) runtimes
+          with
+          | Some rt -> rt
+          | None -> failf "missing runtime %s" id))
+  in
+  let resolved_provider_caps rt =
+    match rt.Runtime_instance.execution with
+    | Runtime_execution.Agent_core sealed ->
+      Agent_core.Provider_runtime_binding.capabilities_for_provider_config
+        (Runtime_account_access.api_declaration sealed)
+    | _ -> failf "%s is not Agent_core" rt.id
+  in
+  (* P0 #1: catalog Model_row with omitted supports-image-input inherits catalog truth *)
+  with_runtimes (settings "") (fun find_rt ->
+    let claude = find_rt "claude.claude-sonnet-5" in
+    check bool "catalog vision row inherits supports_image_input=true" true
+      (Runtime_agent.runtime_accepts_image_input ~runtime:claude);
+    check bool "catalog vision row provider caps agree" true
+      (resolved_provider_caps claude).supports_image_input;
+    let deepseek = find_rt "deepseek.deepseek-v4-flash" in
+    check bool "catalog text-only row stays supports_image_input=false" false
+      (Runtime_agent.runtime_accepts_image_input ~runtime:deepseek);
+    check bool "catalog text-only row provider caps agree" false
+      (resolved_provider_caps deepseek).supports_image_input;
+    let uncatalogued = find_rt "fixture_novel_endpoint.unknown-novel-model" in
+    check bool "uncatalogued row stays fail-closed false" false
+      (Runtime_agent.runtime_accepts_image_input ~runtime:uncatalogued));
+  (* P0 #2: explicit runtime.toml overrides propagate onto catalog Model_row *)
+  let overrides =
+    {|
+[runtime.services.claude.models.claude-sonnet-5]
+tools-support = false
+[runtime.services.claude.models.claude-sonnet-5.capabilities]
 supports-image-input = false
 
-[models.deepseek-default]
-api-name = "deepseek-v4-flash"
-
-[models.deepseek-override]
-api-name = "deepseek-v4-flash"
-[models.deepseek-override.capabilities]
+[runtime.services.deepseek.models.deepseek-v4-flash]
+tools-support = false
+[runtime.services.deepseek.models.deepseek-v4-flash.capabilities]
 supports-image-input = true
 supports-multimodal-inputs = true
-
-[models.uncatalogued]
-api-name = "unknown-novel-model"
-max-context = 8192
-
-[claude.claude-default]
-[claude.claude-blinded]
-[deepseek.deepseek-default]
-[deepseek.deepseek-override]
-[fixture_novel_endpoint.uncatalogued]
 |}
   in
-  let path = Filename.temp_file "vision-split-brain-" ".toml" in
-  Out_channel.with_open_bin path (fun oc -> output_string oc fixture);
-  Fun.protect ~finally:(fun () -> Sys.remove path) (fun () ->
-    let runtimes =
-      match load_list_text ~config_path:path with
-      | Ok (runtimes, _, _, _, _) -> runtimes
-      | Error detail -> fail detail
-    in
-    let find_rt id =
-      match List.find_opt (fun (rt : Runtime_instance.t) -> String.equal rt.id id) runtimes with
-      | Some rt -> rt
-      | None -> failf "missing runtime %s" id
-    in
-    let resolved_provider_caps rt =
-      match rt.Runtime_instance.execution with
-      | Runtime_execution.Agent_core sealed ->
-        Agent_core.Provider_runtime_binding.capabilities_for_provider_config
-          (Runtime_account_access.api_declaration sealed)
-      | _ -> failf "%s is not Agent_core" rt.id
-    in
-    (* P0 #1: catalog Model_row with omitted supports-image-input inherits catalog truth *)
-    let claude_default = find_rt "claude.claude-default" in
-    check bool "catalog vision row inherits supports_image_input=true" true
-      (Runtime_agent.runtime_accepts_image_input ~runtime:claude_default);
-    check bool "catalog vision row provider caps agree" true
-      (resolved_provider_caps claude_default).supports_image_input;
-    let deepseek_default = find_rt "deepseek.deepseek-default" in
-    check bool "catalog text-only row stays supports_image_input=false" false
-      (Runtime_agent.runtime_accepts_image_input ~runtime:deepseek_default);
-    check bool "catalog text-only row provider caps agree" false
-      (resolved_provider_caps deepseek_default).supports_image_input;
-    let uncatalogued = find_rt "fixture_novel_endpoint.uncatalogued" in
-    check bool "uncatalogued row stays fail-closed false" false
-      (Runtime_agent.runtime_accepts_image_input ~runtime:uncatalogued);
-    (* P0 #2: explicit runtime.toml overrides propagate onto catalog Model_row *)
-    let claude_blinded = find_rt "claude.claude-blinded" in
+  with_runtimes (settings overrides) (fun find_rt ->
+    let claude_blinded = find_rt "claude.claude-sonnet-5" in
     check bool "explicit supports-image-input=false blinds runtime_agent" false
       (Runtime_agent.runtime_accepts_image_input ~runtime:claude_blinded);
     check bool "explicit supports-image-input=false propagates to Agent_core" false
       (resolved_provider_caps claude_blinded).supports_image_input;
-    let deepseek_override = find_rt "deepseek.deepseek-override" in
+    let deepseek_override = find_rt "deepseek.deepseek-v4-flash" in
     check bool "explicit supports-image-input=true enables runtime_agent" true
       (Runtime_agent.runtime_accepts_image_input ~runtime:deepseek_override);
     let ds_override_caps = resolved_provider_caps deepseek_override in

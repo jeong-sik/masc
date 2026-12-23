@@ -59,49 +59,24 @@ let exact_lane_reference ~owner ~key id =
 (* An exact-output lane writes every slot in one [slots] list, and each
    slot's kind comes from the runtime its id names
    ({!Runtime_schema.exact_slot_kind_of_api_format}): an Agent Core runtime is
-   an HTTP slot, an official client a CLI slot. Under the runtime bindings the
-   registry's targets are those bindings, so an id that names no runtime
-   would be admitted nowhere: it is refused here by name instead of vanishing
-   as a dropped slot (RFC exact-lane-walks-one-slot-list Q4).
-
-   Under a replacement catalog an id that names no runtime is a catalog
-   target the registry admits or drops at publish. Two lanes read their ids
-   as runtimes even then. [verifier_exact] admits each one through
-   [verifier_exact_slot_admission], which takes a configured runtime and
-   dispatches that id alone: on 2026-09-02 a slot that satisfied only the
-   catalog sent judgements to such an id 113 times, one failure each.
-   [librarian_memory] takes every slot's window from its runtime binding
-   (RFC librarian-call-only-proposes §9, §18.1).
+   an HTTP slot, an official client a CLI slot. The registry's targets are the
+   runtime bindings, so an id that names no runtime would be admitted nowhere:
+   it is refused here by name instead of vanishing as a dropped slot (RFC
+   exact-lane-walks-one-slot-list Q4).
 
    A slot whose binding or provider the operator turned off is left out and
    shown as dropped, whatever its kind (Q5): turning one provider off must
    not refuse the whole file. *)
-let slots_name_runtimes ~target_source (owner : Runtime_schema.exact_lane_owner) =
-  match target_source, owner with
-  | Runtime_binding_targets, (Runtime_schema.Builtin _ | Runtime_schema.Addon _) -> true
-  | Replacement_catalog_targets { path = _ }, Runtime_schema.Builtin (Verifier | Librarian_memory)
-    -> true
-  | ( Replacement_catalog_targets { path = _ }
-    , ( Runtime_schema.Builtin
-          ( Librarian | Hitl_auto_judge | Board_attention | Candle_appraiser
-          | Workspace_memory_curator )
-      | Runtime_schema.Addon _ ) ) -> false
-;;
-
 let exact_lane_slot_references
-    ~target_source
     ~dropped_bindings
     (decls : Runtime_schema.exact_output_lane_decl list)
   =
   List.concat_map
     (fun (lane : Runtime_schema.exact_output_lane_decl) ->
-       if slots_name_runtimes ~target_source lane.owner
-       then
-         lane.slot_ids
-         |> List.filter (fun id -> not (walked_past ~dropped_bindings id))
-         |> List.map
-              (exact_lane_reference ~owner:lane.owner ~key:Runtime_schema.exact_lane_slots_key)
-       else [])
+       lane.slot_ids
+       |> List.filter (fun id -> not (walked_past ~dropped_bindings id))
+       |> List.map
+            (exact_lane_reference ~owner:lane.owner ~key:Runtime_schema.exact_lane_slots_key))
     decls
 ;;
 
@@ -113,7 +88,7 @@ let exact_slot_kind_of_runtime (r : t) =
    a client process here and no provider stops an overflow, so the lane counts
    its seats (RFC exact-request-waits-only-for-a-seat §3.2). An HTTP slot
    without one is always free, as before. An id that names no runtime is
-   [Reference_unresolved] above, or a catalog target, never this. *)
+   [Reference_unresolved] above, never this. *)
 let exact_lane_cli_slot_seat_gaps
       ~(runtimes : t list)
       (decls : Runtime_schema.exact_output_lane_decl list)
@@ -143,28 +118,17 @@ let validate_exact_lane_cli_slot_seats ~runtimes decls : (unit, load_failure) re
   | gap :: _ -> Error (Exact_lane_cli_slot_seats_undeclared gap)
 ;;
 
-let agent_core_model_catalog_env_var_name = "AGENT_CORE_MODEL_CATALOG"
-
-let exact_output_target_source ?(env = Env_config_core.raw_value_opt) () =
-  match Env_config_core.trim_opt (env agent_core_model_catalog_env_var_name) with
-  | None -> Runtime_binding_targets
-  | Some path -> Replacement_catalog_targets { path }
-;;
-
 (* Whether [r], named as an HTTP slot of an exact-output lane, is a rule-3
    gap. This one predicate decides both the save refusal below and the
    runtime listing editors read, so a picker can refuse the candidate before
    anything is sent instead of learning it from the write's 400. *)
-let exact_slot_lacks_body_deadline ~(target_source : exact_output_target_source) (r : t) =
-  match target_source with
-  | Replacement_catalog_targets { path = _ } -> false
-  | Runtime_binding_targets ->
-    (match r.execution, r.provider.Runtime_schema.exact_body_timeout_s with
-     | Runtime_execution.Agent_core _, None -> true
-     | Runtime_execution.Agent_core _, Some (_ : float) -> false
-     | ( Runtime_execution.Codex_app_server _
-       | Runtime_execution.Claude_code _
-       | Runtime_execution.Acp _ ), (Some _ | None) -> false)
+let exact_slot_lacks_body_deadline (r : t) =
+  match r.execution, r.provider.Runtime_schema.exact_body_timeout_s with
+  | Runtime_execution.Agent_core _, None -> true
+  | Runtime_execution.Agent_core _, Some (_ : float) -> false
+  | ( Runtime_execution.Codex_app_server _
+    | Runtime_execution.Claude_code _
+    | Runtime_execution.Acp _ ), (Some _ | None) -> false
 ;;
 
 (* An HTTP slot of an exact-output lane is
@@ -177,12 +141,9 @@ let exact_slot_lacks_body_deadline ~(target_source : exact_output_target_source)
    at the response headers.
 
    Only a slot that names a configured HTTP runtime carries the rule. A slot
-   naming no runtime is a catalog id: the registry resolves or drops it, and
-   [exact_lane_slot_references] refuses one unless a replacement catalog
-   supplies it.
+   naming no runtime is refused by [exact_lane_slot_references].
    An official-client runtime is a CLI slot, not an HTTP target, so it never
-   carries the rule. Under a replacement catalog the bindings are not the
-   targets, so this file's providers say nothing about the deadline.
+   carries the rule.
 
    Every offending slot is returned, not the first: an operator fixing one
    provider per save or per restart is the round trip this report exists to
@@ -191,26 +152,22 @@ let exact_slot_lacks_body_deadline ~(target_source : exact_output_target_source)
    degraded state ([set_loaded]) and the exact-output registry leaves those
    slots out. *)
 let exact_slot_body_deadline_gaps_of
-    ~(target_source : exact_output_target_source)
     (runtimes : t list)
     (decls : Runtime_schema.exact_output_lane_decl list)
   : exact_slot_body_deadline_gap list
   =
   let gap_of (lane : Runtime_schema.exact_output_lane_decl) slot_id =
     match List.find_opt (fun (r : t) -> String.equal r.id slot_id) runtimes with
-    | Some r when exact_slot_lacks_body_deadline ~target_source r ->
+    | Some r when exact_slot_lacks_body_deadline r ->
       Some
         ({ owner = lane.owner; slot_id; provider_id = r.provider.Runtime_schema.id }
          : exact_slot_body_deadline_gap)
     | Some _ | None -> None
   in
-  match target_source with
-  | Replacement_catalog_targets { path = _ } -> []
-  | Runtime_binding_targets ->
-    List.concat_map
-      (fun (lane : Runtime_schema.exact_output_lane_decl) ->
-         if lane.enabled then List.filter_map (gap_of lane) lane.slot_ids else [])
-      decls
+  List.concat_map
+    (fun (lane : Runtime_schema.exact_output_lane_decl) ->
+       if lane.enabled then List.filter_map (gap_of lane) lane.slot_ids else [])
+    decls
 ;;
 
 let same_exact_slot_body_deadline_gap
@@ -223,9 +180,9 @@ let same_exact_slot_body_deadline_gap
 ;;
 
 (* A lane left empty: it is on, declares slots, and every one of them is a
-   gap or names a binding the file turns off. One that lists steps no account
-   answers has no slot and is empty as well. A CLI slot is never a gap, so a
-   lane holding one that is on keeps it to walk. The registry would have
+   gap or is in [turned_off_ids]. One that lists steps no account answers has no
+   slot and is empty as well. A CLI slot is never a gap, so a lane holding one
+   that is not turned off keeps it to walk. The registry would have
    nothing to admit for the lane, so boot publishes without requiring it and
    the startup report names it, while every other lane keeps working.
    Turning a provider off must not stop the file from loading (RFC
@@ -264,8 +221,8 @@ let exact_lanes_left_empty
    [exact_output_resolver_catalog] builds the registry's targets and excused
    lanes from it, so what health reports and what the registry leaves out
    are one answer. *)
-let exact_slot_degradation_of ~target_source ~turned_off_ids runtimes decls =
-  let gaps = exact_slot_body_deadline_gaps_of ~target_source runtimes decls in
+let exact_slot_degradation_of ~turned_off_ids runtimes decls =
+  let gaps = exact_slot_body_deadline_gaps_of runtimes decls in
   { gaps; emptied_lane_ids = exact_lanes_left_empty ~turned_off_ids decls gaps }
 ;;
 
@@ -405,14 +362,23 @@ type materialized_config =
   ; source_config : Runtime_schema.config
   ; turned_off_ids : string list
       (** The bindings the file declares and turns off ([enabled = false] on
-          the binding or its provider), and the ones of the steps this server
-          came up past. An exact-lane slot naming one is dropped, not refused
-          (RFC exact-lane-walks-one-slot-list §3.2 Q5). *)
-  ; steps_passed_over : order_refusal list
-      (** What the steps of the file ask for that this server goes past. *)
+          the binding or its provider), the ones of the steps this server came
+          up past, and the ones of [account_faults]. An exact-lane slot naming
+          one is dropped, not refused (RFC exact-lane-walks-one-slot-list §3.2
+          Q5). *)
+  ; order_refusals : order_refusal list
+      (** What the file says of models that this server cannot do. *)
+  ; account_faults : Runtime_account_admission.at_fault list
+      (** The accounts something is wrong with. The runtimes of one that is
+          called are in [runtimes], so an order made of it alone still loads and
+          every screen says what is wrong with it; no job calls them. *)
+  ; unread : t list
+      (** The runtimes [runtimes] goes without because nothing can call their
+          account ([Account_unread]). The file declares them all the same. *)
   }
 
 let degrade_loaded_for_missing_catalog
+    ~called
     (loaded : materialized_config)
     (report : missing_catalog_report)
   : (materialized_config * startup_degradation, string) result
@@ -503,11 +469,11 @@ let degrade_loaded_for_missing_catalog
       (Printf.sprintf
          "%s: all configured runtime models are absent from the AGENT_CORE capability \
           catalog; cannot degrade without dispatching through provider_default"
-         report.config_path)
+         called)
   | _ when has_routing_references ->
     Error
       (missing_reference_error
-         ~config_path:report.config_path
+         ~config_path:called
          ~configured_default_runtime_id:configured_default.id
          ~default_drop
          ~unavailable_assignments
@@ -536,11 +502,23 @@ let degrade_loaded_for_missing_catalog
    [Boot] leave a runtime's own declarations to [prepare_degraded_loaded], which
    first takes out what the catalog has no row for. A server that comes up goes
    past a step that cannot run and a job nobody answers. A save goes past the
-   ones the file on disk has already, and refuses the ones it adds. *)
+   ones the file on disk has already, and refuses the ones it adds. An account
+   that is called and that nothing can call stays in the table for both, and
+   [validate_account_change] refuses the save that adds one. *)
 type purpose =
   | Strict
-  | Save of { on_disk : unit -> order_refusal list }
+  | Save of { on_disk : unit -> Runtime_order_admission.judgement }
   | Boot
+
+(* What its turns and its jobs go past: a job that is off calls nobody. *)
+let gone_past ~jobs refusals =
+  List.filter
+    (fun (refusal : order_refusal) ->
+       match refusal with
+       | Step_refused { place; _ } -> not (Runtime_schema.is_job_turned_off jobs place)
+       | Job_unanswered _ | Service_table_unknown _ -> true)
+    refusals
+;;
 
 let warn_steps_passed_over refusals =
   List.iter
@@ -550,31 +528,78 @@ let warn_steps_passed_over refusals =
     refusals
 ;;
 
+let still_called (passed : Runtime_order_admission.passed) runtimes =
+  List.filter (fun (r : t) -> not (List.mem r.id passed.runtime_ids)) runtimes
+;;
+
 (* The runtimes the walks call, and the steps gone past. *)
 let runtimes_that_answer ~purpose cfg runtimes =
   let* passed =
     (match purpose with
      | Strict ->
        Runtime_order_admission.check cfg runtimes
-       |> Result.map (fun () -> Runtime_order_admission.nothing_passed)
+       |> Result.map (fun () -> Runtime_order_admission.nothing_passed cfg runtimes)
      | Save { on_disk } ->
        Runtime_order_admission.check_change ~on_disk cfg runtimes
        |> Result.map_error Runtime_order_admission.stop_refusals
      | Boot ->
-       let+ passed =
+       let+ (passed : Runtime_order_admission.passed) =
          Runtime_order_admission.pass_over cfg runtimes
          |> Result.map_error (List.concat_map snd)
        in
-       warn_steps_passed_over passed.Runtime_order_admission.refusals;
+       warn_steps_passed_over (gone_past ~jobs:passed.jobs passed.refusals);
        passed)
     |> Result.map_error (fun refusals -> Orders_refused refusals)
   in
-  let runs (r : t) = not (List.mem r.id passed.Runtime_order_admission.runtime_ids) in
-  Ok (List.filter runs runtimes, passed)
+  Ok (still_called passed runtimes, passed)
+;;
+
+(* An address that only the jobs cannot be sent to stops no chat, so a strict
+   load says nothing of it. Nor does an account that only Fusion calls: the
+   caller counts no seat of Fusion. *)
+let refuse_unread_accounts account_faults =
+  match
+    List.filter
+      (fun ({ provider = _; fault; called } : Runtime_account_admission.at_fault) ->
+         match fault with
+         | Unread _ -> called
+         | Address _ -> false)
+      account_faults
+  with
+  | [] -> Ok ()
+  | _ :: _ as unread ->
+    Error (Accounts_unusable (List.map Runtime_account_admission.by_provider_id unread))
+;;
+
+let runtime_ids_of_accounts account_faults runtimes =
+  List.filter_map
+    (fun (rt : t) ->
+       if
+         List.exists
+           (fun (at_fault : Runtime_account_admission.at_fault) ->
+              String.equal at_fault.provider.id rt.provider.id)
+           account_faults
+       then Some rt.id
+       else None)
+    runtimes
+;;
+
+(* What the file says of an account nothing can call is judged once something
+   can. Until then a window or a count it states wrong costs nobody. *)
+let of_read_accounts runtimes =
+  List.filter (fun (rt : t) -> Option.is_none (Runtime_instance.unread rt)) runtimes
+;;
+
+(* The schema does not carry the seats of [fusion]. *)
+let fusion_seats_of_text text () =
+  match Otoml.Parser.from_string_result text with
+  | Error (_ : string) -> []
+  | Ok toml -> Fusion_config.seats_a_run_calls toml
 ;;
 
 let materialize_config
     ~purpose
+    ~fusion_seats
     (cfg : Runtime_schema.config)
   : ( materialized_config * Runtime_schema.exact_output_lane_decl list
     , load_failure )
@@ -585,7 +610,26 @@ let materialize_config
      binding makes a runtime the operator declared not exist, and the messages
      below can only describe an id something else referenced. *)
   let* () = validate_no_dangling_bindings ~dropped_bindings in
-  let* runtimes, { Runtime_order_admission.refusals = steps_passed_over; runtime_ids } =
+  let account_faults = Runtime_account_admission.faults ~fusion_seats cfg runtimes in
+  let* () =
+    match purpose with
+    | Strict ->
+      refuse_unread_accounts
+        (Runtime_account_admission.faults ~fusion_seats:(fun () -> []) cfg runtimes)
+    | Save _ | Boot -> Ok ()
+  in
+  let runtimes, left_out =
+    List.partition_map
+      (fun (rt : t) ->
+         match Runtime_account_admission.left_out account_faults rt with
+         | None -> Either.Left rt
+         | Some reason -> Either.Right (rt, reason))
+      runtimes
+  in
+  let dropped_bindings =
+    List.map (fun ((rt : t), reason) -> rt.id, reason) left_out @ dropped_bindings
+  in
+  let* runtimes, { Runtime_order_admission.refusals = order_refusals; runtime_ids; jobs } =
     runtimes_that_answer ~purpose cfg runtimes
   in
   let dropped_bindings =
@@ -695,20 +739,21 @@ let materialize_config
   in
   let* () =
     validate_runtime_references ~dropped_bindings runtimes lanes
-      (media_override_references cfg.media)
+      (media_override_references ~dropped_bindings cfg.media)
   in
   let active_exact_output_lanes =
-    List.filter (fun (lane : Runtime_schema.exact_output_lane_decl) -> lane.enabled)
-      cfg.exact_output_lane_decls
+    List.filter (fun (lane : Runtime_schema.exact_output_lane_decl) -> lane.enabled) jobs
   in
   let* () =
     validate_runtime_references ~dropped_bindings runtimes lanes
       (exact_lane_slot_references
-         ~target_source:(exact_output_target_source ())
          ~dropped_bindings
          active_exact_output_lanes)
   in
-  let* () = validate_exact_lane_cli_slot_seats ~runtimes active_exact_output_lanes in
+  let read_accounts = of_read_accounts runtimes in
+  let* () =
+    validate_exact_lane_cli_slot_seats ~runtimes:read_accounts active_exact_output_lanes
+  in
   let* () =
     match purpose with
     | Strict ->
@@ -723,11 +768,17 @@ let materialize_config
       (List.filter_map
          (fun (runtime : t) ->
             match runtime.execution with
-            | Runtime_execution.Agent_core sealed -> Some (runtime.id, sealed)
+            | Runtime_execution.Agent_core sealed ->
+              let without_its_key =
+                if Runtime_credential_state.(key_missing (of_runtime runtime))
+                then Some runtime.provider.id
+                else None
+              in
+              Some (runtime.id, sealed, without_its_key)
             | Runtime_execution.Codex_app_server _
             | Runtime_execution.Claude_code _
             | Runtime_execution.Acp _ -> None)
-         runtimes)
+         read_accounts)
     |> Result.map_error (fun disagreements ->
       Admission_allowances_disagree disagreements)
   in
@@ -749,7 +800,7 @@ let materialize_config
                 }
             | Runtime_execution.Official_client, None
             | Runtime_execution.Masc_agent_core, (Some (_ : int) | None) -> None)
-         runtimes)
+         read_accounts)
     |> Result.map_error (fun disagreements ->
       Official_client_seats_disagree disagreements)
   in
@@ -778,10 +829,13 @@ let materialize_config
           (fun (id, (_ : drop_reason)) ->
              if walked_past ~dropped_bindings id then Some id else None)
           dropped_bindings
-    ; steps_passed_over
+        @ runtime_ids_of_accounts account_faults runtimes
+    ; order_refusals
+    ; account_faults
+    ; unread = List.map fst left_out
     }
   in
-  Ok (loaded, cfg.exact_output_lane_decls)
+  Ok (loaded, jobs)
 ;;
 
 let load_file ~(config_path : string) ~purpose =
@@ -789,7 +843,9 @@ let load_file ~(config_path : string) ~purpose =
     Runtime_toml.read_file config_path
     |> Result.map_error (fun errs -> Toml_unparsable errs)
   in
-  let* materialized = materialize_config ~purpose cfg in
+  let* materialized =
+    materialize_config ~purpose ~fusion_seats:(fusion_seats_of_text text) cfg
+  in
   Ok (config_observation ~path:config_path text, materialized)
 ;;
 
@@ -798,7 +854,12 @@ let load_observation (observation : config_observation) ~purpose =
     Runtime_toml.parse_string observation.source_text
     |> Result.map_error (fun errs -> Toml_unparsable errs)
   in
-  let* materialized = materialize_config ~purpose cfg in
+  let* materialized =
+    materialize_config
+      ~purpose
+      ~fusion_seats:(fusion_seats_of_text observation.source_text)
+      cfg
+  in
   Ok (observation, materialized)
 ;;
 
@@ -816,7 +877,7 @@ let load_list ~config_path =
 ;;
 
 let runtimes_of_config cfg =
-  materialize_config ~purpose:Strict cfg
+  materialize_config ~purpose:Strict ~fusion_seats:(fun () -> []) cfg
   |> Result.map (fun ((loaded : materialized_config), _) -> loaded.runtimes)
 ;;
 
@@ -905,8 +966,13 @@ type loaded_state =
            leaves them out and the startup report names them. *)
   ; turned_off_ids : string list
         (* [materialized_config.turned_off_ids] of the loaded text. *)
-  ; steps_passed_over : order_refusal list
-        (* [materialized_config.steps_passed_over] of the loaded text. *)
+  ; order_refusals : order_refusal list
+        (* [materialized_config.order_refusals] of the loaded text. *)
+  ; account_faults : Runtime_account_admission.at_fault list
+        (* [materialized_config.account_faults] of the loaded text. *)
+  ; unread : t list
+        (* [materialized_config.unread] of the loaded text. *)
+  ; jobs : Runtime_schema.exact_output_lane_decl list
   }
 
 let empty_loaded_state : loaded_state =
@@ -930,7 +996,10 @@ let empty_loaded_state : loaded_state =
   ; startup_degradation = None
   ; exact_slots = { gaps = []; emptied_lane_ids = [] }
   ; turned_off_ids = []
-  ; steps_passed_over = []
+  ; order_refusals = []
+  ; account_faults = []
+  ; unread = []
+  ; jobs = []
   }
 
 let loaded_state_ref : loaded_state Atomic.t = Atomic.make empty_loaded_state
@@ -1149,7 +1218,8 @@ let lookup_person_runtime_in_trusted ~base_path (state : loaded_state) (trusted 
                     ~provider_account_id:rt_rec.provider_account_id
                     ~integration_id
                     ~account_home
-                    ~binding:(Runtime_person_template.Runtime id)
+                    ~runtime_id:rt_id
+                    rt_rec.asked
                 with
                 | Error err ->
                   Log.Runtime.warn
@@ -1171,6 +1241,33 @@ let is_registered_person_runtime (authz : Authz_state.t) (id : string) =
   | Ok rt_id -> Option.is_some (Authz_runtime_state.find authz.Authz_state.runtimes rt_id)
 ;;
 
+(* Said once, by the load that finds it: a save made after it does not say it
+   again. *)
+let warn_account_faults ~before account_faults =
+  let said_before =
+    List.map
+      (fun (at_fault : Runtime_account_admission.at_fault) ->
+         Runtime_account_admission.by_provider_id at_fault, at_fault.called)
+      before
+  in
+  List.iter
+    (fun (at_fault : Runtime_account_admission.at_fault) ->
+       let found = Runtime_account_admission.by_provider_id at_fault in
+       if not (List.mem (found, at_fault.called) said_before)
+       then (
+         let { path; message } : Runtime_toml.parse_error = error_of_account_fault found in
+         Log.Server.warn
+           "%s: %s. %s"
+           path
+           message
+           (match at_fault.called, at_fault.fault with
+            | false, (Unread _ | Address _) ->
+              "No order, assignment, job or seat in use names the account"
+            | true, Unread _ -> "This server goes past the account"
+            | true, Address _ -> "They go past the account")))
+    account_faults
+;;
+
 let set_loaded
     ?startup_degradation
     ~(observation : config_observation)
@@ -1181,6 +1278,7 @@ let set_loaded
      credentials/catalog facts after a reload. Removed/rebound rows retain no
      global registry entry; in-flight snapshots alone keep their old cells. *)
   let previous = Atomic.get loaded_state_ref in
+  warn_account_faults ~before:previous.account_faults loaded.account_faults;
   let preserve = preserve_indexed previous.runtimes in
   let runtimes = List.map preserve loaded.runtimes in
   let rt = preserve loaded.default_runtime in
@@ -1213,12 +1311,14 @@ let set_loaded
     ; startup_degradation
     ; exact_slots =
         exact_slot_degradation_of
-          ~target_source:(exact_output_target_source ())
           ~turned_off_ids:loaded.turned_off_ids
           runtimes
           exact_output_lane_decls
     ; turned_off_ids = loaded.turned_off_ids
-    ; steps_passed_over = loaded.steps_passed_over
+    ; order_refusals = loaded.order_refusals
+    ; account_faults = loaded.account_faults
+    ; unread = loaded.unread
+    ; jobs = exact_output_lane_decls
     };
   Runtime_typesafeai_policy.publish loaded.typesafeai;
   Runtime_startup_state.note_runtime_loaded ()
@@ -1322,67 +1422,6 @@ let exact_output_targets runtimes =
     (Ok [])
 ;;
 
-type exact_output_catalog =
-  { catalog_input : Agent_core.Exact_output.resolver_catalog_input
-  ; catalog_origin : exact_output_target_source
-  ; catalog_description : string
-  ; catalog_exact_slots : exact_slot_degradation
-  ; catalog_turned_off_ids : string list
-  }
-
-(* The one place a registry build decides what rule 3 leaves out: boot, every
-   config commit, the save preview and the on-disk rebuild check call this
-   with the runtimes and lanes they are about to publish. Under the runtime
-   bindings, a gap slot (its provider declares no [exact-body-timeout-s]) is
-   not handed to the resolver, so the registry leaves it out and the lane
-   keeps its other slots, CLI ones included; a lane left empty (every slot a
-   gap or in [turned_off_ids]) is excused from the required lanes
-   ([catalog_exact_slots.emptied_lane_ids]), so it alone is unavailable. *)
-let exact_output_resolver_catalog ~turned_off_ids ~exact_output_lane_decls runtimes =
-  let target_source = exact_output_target_source () in
-  let exact_slots =
-    exact_slot_degradation_of ~target_source ~turned_off_ids runtimes exact_output_lane_decls
-  in
-  match target_source with
-  | Replacement_catalog_targets { path } ->
-    (* A full replacement catalog carries its own
-       providers with the credentials its operator declared, an account of the
-       host, and the registry sends with them (plan D4b). *)
-    Result.map
-      (fun (_ : Runtime_account_access.host_account) ->
-         { catalog_input = Agent_core.Exact_output.Full_replacement_file path
-         ; catalog_origin = target_source
-         ; catalog_description = " from full replacement " ^ path
-         ; catalog_exact_slots = exact_slots
-         ; catalog_turned_off_ids = turned_off_ids
-         })
-      (Runtime_account_access.authorize_host_without_request
-         Runtime_account_access.Replacement_catalog)
-  | Runtime_binding_targets ->
-    Result.map
-      (fun targets ->
-        let targets =
-          List.filter
-            (fun (target : Agent_core.Exact_output.declared_target) ->
-               not
-                 (List.exists
-                    (fun (gap : exact_slot_body_deadline_gap) ->
-                       String.equal gap.slot_id target.target_ref)
-                    exact_slots.gaps))
-            targets
-        in
-        { catalog_input = Agent_core.Exact_output.Embedded_with_targets targets
-        ; catalog_origin = target_source
-        ; catalog_description =
-            Printf.sprintf
-              " from AGENT_CORE embedded catalog with %d runtime binding(s) as targets"
-              (List.length targets)
-        ; catalog_exact_slots = exact_slots
-        ; catalog_turned_off_ids = turned_off_ids
-        })
-      (exact_output_targets runtimes)
-;;
-
 (* The configured runtimes an exact lane calls as CLI slots: the registry
    admits these ids as written and every other id as a catalog target. *)
 let exact_output_cli_runtime_ids runtimes =
@@ -1392,6 +1431,53 @@ let exact_output_cli_runtime_ids runtimes =
        | Runtime_schema.Exact_cli -> Some runtime.id
        | Runtime_schema.Exact_http -> None)
     runtimes
+;;
+
+type exact_output_catalog =
+  { catalog_input : Agent_core.Exact_output.resolver_catalog_input
+  ; catalog_cli_runtime_ids : string list
+  ; catalog_description : string
+  ; catalog_exact_slots : exact_slot_degradation
+  ; catalog_turned_off_ids : string list
+  }
+
+(* The one place a registry build decides what rule 3 leaves out: boot, every
+   config commit, the save preview and the on-disk rebuild check call this
+   with the runtimes and lanes they are about to publish. A gap slot (its
+   provider declares no [exact-body-timeout-s]) is not handed to the resolver,
+   so the registry leaves it out and the lane keeps its other slots, CLI ones
+   included; a lane left empty (every slot a gap or in [turned_off_ids]) is excused from the required lanes
+   ([catalog_exact_slots.emptied_lane_ids]), so it alone is unavailable. The
+   runtimes of an account at fault are in the table and in [turned_off_ids], and
+   the registry is given none of them: one address it refuses would cost it
+   every target. *)
+let exact_output_resolver_catalog ~turned_off_ids ~exact_output_lane_decls runtimes =
+  let exact_slots =
+    exact_slot_degradation_of ~turned_off_ids runtimes exact_output_lane_decls
+  in
+  let on = List.filter (fun (rt : t) -> not (List.mem rt.id turned_off_ids)) runtimes in
+  Result.map
+    (fun targets ->
+      let targets =
+        List.filter
+          (fun (target : Agent_core.Exact_output.declared_target) ->
+             not
+               (List.exists
+                  (fun (gap : exact_slot_body_deadline_gap) ->
+                     String.equal gap.slot_id target.target_ref)
+                  exact_slots.gaps))
+          targets
+      in
+      { catalog_input = Agent_core.Exact_output.Embedded_with_targets targets
+      ; catalog_cli_runtime_ids = exact_output_cli_runtime_ids on
+      ; catalog_description =
+          Printf.sprintf
+            " from AGENT_CORE embedded catalog with %d runtime binding(s) as targets"
+            (List.length targets)
+      ; catalog_exact_slots = exact_slots
+      ; catalog_turned_off_ids = turned_off_ids
+      })
+    (exact_output_targets on)
 ;;
 
 let load_exact_output_resolver_snapshot catalog =
@@ -1423,17 +1509,13 @@ let binding_observations ~include_http runtimes =
       in
       observe window
     | Codex_app_server _ | Claude_code _ | Acp _ ->
-      (* A CLI slot always names a materialized runtime, including when
-         an external catalog replaces the HTTP targets. *)
+      (* A CLI slot always names a materialized runtime. *)
       observe (Option.map fst (Runtime_instance.resolve_max_context_of_runtime runtime)))
     runtimes
 ;;
 
-let exact_output_runtime_observations ~origin runtimes =
-  let include_http =
-    match origin with Runtime_binding_targets -> true | Replacement_catalog_targets _ -> false
-  in
-  binding_observations ~include_http runtimes
+let exact_output_runtime_observations runtimes =
+  binding_observations ~include_http:true runtimes
 ;;
 
 let publish_exact_output_registry ?runtime_observations ?required_lane_ids ?excused_lane_ids ~cli_runtime_ids ~lanes resolver_snapshot =
@@ -1481,20 +1563,23 @@ let init_default_strict ~config_path =
   |> Result.map_error strict_init_error_to_string
 
 (* Prepare one immutable runtime publication. Boot and config edits share the
-   same catalog exclusion so a save cannot reactivate an unavailable route. *)
-let prepare_degraded_loaded ~config_path
+   same catalog exclusion so a save cannot reactivate an unavailable route.
+   [called] is what a refusal calls the file, here and in the checks of a save:
+   an answer over HTTP holds no path of this computer. *)
+let prepare_degraded_loaded ~config_path ?(called = config_path)
     ((loaded : materialized_config), exact_output_lane_decls) =
   let* loaded, startup_degradation =
     match missing_runtime_model_capabilities ~config_path loaded.runtimes with
     | None -> Ok (loaded, None)
     | Some report ->
-        let* loaded, degradation = degrade_loaded_for_missing_catalog loaded report in
+        let* loaded, degradation = degrade_loaded_for_missing_catalog ~called loaded report in
         Ok (loaded, Some degradation)
   in
   let* () =
-    (let* () = validate_runtime_max_context loaded.runtimes in
-     validate_runtime_thinking_requests loaded.runtimes)
-    |> Result.map_error (to_diagnostic_text ~config_path)
+    (let read_accounts = of_read_accounts loaded.runtimes in
+     let* () = validate_runtime_max_context read_accounts in
+     validate_runtime_thinking_requests read_accounts)
+    |> Result.map_error (to_diagnostic_text ~config_path:called)
   in
   Ok
     ( loaded
@@ -1558,8 +1643,8 @@ let exact_slot_kind_of_id id =
     in
     (match Option.bind (Option.map snd state.source) declared_kind with
      | Some kind -> kind
-     (* An id no binding carries is a replacement catalog's target: load
-        refuses one under the runtime table's own targets. *)
+     (* Load refuses a slot whose id no binding carries, so a loaded table
+        never asks for one. *)
      | None -> Runtime_schema.Exact_http)
 ;;
 
@@ -1593,7 +1678,25 @@ let startup_degradation () = (runtime_state ()).startup_degradation
 let startup_degraded () = Option.is_some (startup_degradation ())
 let exact_slot_degradation () = (runtime_state ()).exact_slots
 let exact_slot_body_deadline_gaps () = (exact_slot_degradation ()).gaps
-let steps_passed_over () = (runtime_state ()).steps_passed_over
+
+let steps_passed_over () =
+  let state = runtime_state () in
+  gone_past ~jobs:state.jobs state.order_refusals
+;;
+
+let accounts_passed_over () = (runtime_state ()).account_faults
+
+let startup_report_to_yojson () =
+  let state = runtime_state () in
+  startup_degradation_to_yojson
+    ~exact_slots:state.exact_slots
+    ~exact_registry_stale:(exact_output_registry_stale ())
+    ~passed_over:(gone_past ~jobs:state.jobs state.order_refusals)
+    ~accounts:state.account_faults
+    state.startup_degradation
+;;
+
+let jobs () = (runtime_state ()).jobs
 
 let default_runtime_id_or_fail () =
   match (runtime_state ()).default_runtime with
@@ -1627,6 +1730,11 @@ let get_default_route () =
 let runtimes_and_media () =
   let state = runtime_state () in
   Index.rows state.runtimes, state.media
+;;
+
+let declared_runtimes_and_media () =
+  let state = runtime_state () in
+  Index.rows state.runtimes @ state.unread, state.media
 ;;
 
 (* Keeper-to-runtime assignment is sourced per-keeper in Multi_account (#55931):
@@ -1689,25 +1797,9 @@ let dashboard_runtime_defaults_snapshot () =
    capabilities the dispatch path reads — no caller passes a capability
    override to either. *)
 let verifier_runtime_admission (runtime : t) =
-  match runtime.execution with
-  | Runtime_execution.Agent_core sealed
-    when not
-           (Agent_core.Provider_runtime_binding.capabilities_for_provider_config
-              (Runtime_account_access.api_declaration sealed))
-             .Llm_provider.Capabilities.supports_tools ->
-    Error (runtime.id ^ ": completion verifier requires a binding that takes inline tools")
-  | Runtime_execution.Agent_core sealed
-    when not
-           (Agent_core.Provider_runtime_binding.capabilities_for_provider_config
-              (Runtime_account_access.api_declaration sealed))
-             .Llm_provider.Capabilities.supports_system_prompt ->
-    Error (runtime.id ^ ": completion verifier requires a model that takes a system prompt")
-  | Runtime_execution.Agent_core _ -> Ok ()
-  | (Runtime_execution.Claude_code _ | Runtime_execution.Acp _) when runtime.model.tools_support -> Ok ()
-  | Runtime_execution.Claude_code _ | Runtime_execution.Acp _ ->
-    Error (runtime.id ^ ": completion verifier requires model tools-support")
-  | Runtime_execution.Codex_app_server _ ->
-    Error (runtime.id ^ ": completion verifier requires native-tool suppression, which this client does not support")
+  match Runtime_step_fitness.cannot_judge runtime with
+  | None -> Ok ()
+  | Some reason -> Error (runtime.id ^ ": " ^ reason)
 ;;
 
 (* Apply the same CLI-only constraint to a materialized setup selection
@@ -2088,7 +2180,7 @@ type dashboard_runtime_resolved_snapshot =
   ; rs_media : Runtime_schema.media_overrides
   ; rs_config_path : string option
   ; rs_source : (config_source_revision * Runtime_schema.config) option
-  ; rs_steps_passed_over : order_refusal list
+  ; rs_order_refusals : order_refusal list
   ; rs_resolve_assignment : string ->
       [ `Lane of Runtime_lane.t | `Unavailable of missing_catalog_model | `Missing ]
   }
@@ -2104,7 +2196,7 @@ let dashboard_runtime_resolved_snapshot () =
   ; rs_media = state.media
   ; rs_config_path = state.config_path
   ; rs_source = state.source
-  ; rs_steps_passed_over = state.steps_passed_over
+  ; rs_order_refusals = state.order_refusals
   ; rs_resolve_assignment = resolve_assignment_in state
   }
 ;;
@@ -2199,16 +2291,8 @@ let entry_runtime_id_of_route ?keeper_name (route : string) : string option =
   | `Unavailable _ | `Missing -> None
 ;;
 
-(* The per-model [temperature] override declared in runtime.toml
-   ([models.<id>.temperature]), or [None] when the runtime is unknown or the
-   model leaves it unset. Projects the runtime.toml [model] record (per-binding
-   config SSOT). Consumed by
-   [Runtime_inference.resolve_temperature]: a keeper turn uses this value when
-   set and its caller fallback otherwise. *)
 let temperature_of_runtime_id (id : string) : float option =
-  match get_runtime_by_id id with
-  | Some rt -> rt.model.temperature
-  | None -> None
+  Option.bind (get_runtime_by_id id) temperature_of_runtime
 ;;
 
 let top_p_of_runtime_id (id : string) : float option =
@@ -2433,44 +2517,71 @@ let runtime_parse_errors_to_string errs =
   |> String.concat "; "
 ;;
 
-let order_faults (config : Runtime_schema.config) =
+let judged_orders (config : Runtime_schema.config) =
   let runtimes, _ = partition_bindings config config.bindings in
-  match Runtime_order_admission.check config runtimes with
-  | Ok () -> []
-  | Error refusals -> refusals
+  Runtime_order_admission.judge config runtimes
 ;;
 
-(* The clients the jobs of the file would start with no number to keep to. *)
-let undeclared_seats (config : Runtime_schema.config) =
+let called_by_jobs (config : Runtime_schema.config) =
   let runtimes, _ = partition_bindings config config.bindings in
-  List.filter
-    (fun (job : Runtime_schema.exact_output_lane_decl) -> job.enabled)
-    config.exact_output_lane_decls
+  (* A job goes past an account at fault whether or not anything calls it, so
+     the seats of Fusion are not asked for. *)
+  let at_fault =
+    runtime_ids_of_accounts
+      (Runtime_account_admission.faults ~fusion_seats:(fun () -> []) config runtimes)
+      runtimes
+  in
+  let (passed : Runtime_order_admission.passed) =
+    Runtime_order_admission.pass_over config runtimes
+    |> Result.value ~default:(Runtime_order_admission.nothing_passed config runtimes)
+  in
+  let called =
+    runtime_ids (still_called passed runtimes)
+    |> List.filter (fun id -> not (List.mem id at_fault))
+  in
+  List.map
+    (fun (job : Runtime_schema.exact_output_lane_decl) ->
+       ( Runtime_schema.exact_lane_key job.owner
+       , List.filter (fun id -> List.mem id called) job.slot_ids ))
+    passed.jobs
+;;
+
+(* The clients the jobs would start with no number to keep to. *)
+let undeclared_seats ~runtimes jobs =
+  List.filter (fun (job : Runtime_schema.exact_output_lane_decl) -> job.enabled) jobs
   |> exact_lane_cli_slot_seat_gaps ~runtimes
 ;;
 
 (* A file on disk that cannot be read or parsed offers nothing to compare
-   against, so every fault of the new text counts as added. *)
-let order_faults_on_disk ~config_path () =
+   against, so every fault of the new text counts as added. A text says nothing
+   of the names its orders had; who changed them does ([order_names]). *)
+let judged_orders_on_disk ?order_names ~config_path () =
   match load_file_result config_path with
-  | Error _ -> []
+  | Error _ -> Runtime_order_admission.nothing
   | Ok text ->
     (match Runtime_toml.parse_string text with
-     | Error _ -> []
-     | Ok config -> order_faults config)
+     | Error _ -> Runtime_order_admission.nothing
+     | Ok config ->
+       let judged = judged_orders config in
+       (match order_names with
+        | None -> judged
+        | Some names -> Runtime_order_admission.under_names names judged))
 ;;
 
-let materialize_runtime_config_text ~config_path content =
+let materialize_runtime_config_text ~config_path ?(called = config_path) ?order_names content =
   let* cfg =
     Runtime_toml.parse_string content
     |> Result.map_error (fun errs ->
       Printf.sprintf
         "runtime config parse failed (%s): %s"
-        config_path
+        called
         (runtime_parse_errors_to_string errs))
   in
-  materialize_config ~purpose:(Save { on_disk = order_faults_on_disk ~config_path }) cfg
-  |> Result.map_error (to_diagnostic_text ~config_path)
+  materialize_config
+    ~purpose:(Save { on_disk = judged_orders_on_disk ?order_names ~config_path })
+    ~fusion_seats:(fusion_seats_of_text content)
+    cfg
+  |> Result.map_error (to_diagnostic_text ~config_path:called)
 ;;
 
 let runtime_config_commit_order = ref Int64.zero
@@ -2604,15 +2715,15 @@ let runtime_config_write_outcome
 (* The runtime half of the save precondition: TOML parse, config
    materialization, and dispatch-cap validation, with no write and no
    [set_loaded]. [validate_save_text] adds the [fusion] half. *)
-let parse_and_validate_config_text ~config_path content =
+let parse_and_validate_config_text ~config_path ?(called = config_path) ?order_names content =
   let* () =
     match Skill_source_config.validate_text content with
     | Ok () -> Ok ()
     | Error diagnostics ->
-      Error (Skill_source_config.rejection_message ~config_path diagnostics)
+      Error (Skill_source_config.rejection_message ~config_path:called diagnostics)
   in
-  let* parsed = materialize_runtime_config_text ~config_path content in
-  prepare_degraded_loaded ~config_path parsed
+  let* parsed = materialize_runtime_config_text ~config_path ~called ?order_names content in
+  prepare_degraded_loaded ~config_path ~called parsed
 ;;
 
 (* The [fusion] table as the grammar reads it, printed. Two files whose
@@ -2657,7 +2768,9 @@ let validate_fusion_change ~config_path content =
    [Fusion_seat.resolve]: trimmed, a declared lane before a runtime, and a
    runtime the model catalog cannot serve -- dropped from [validated] -- is
    [Route_unavailable] rather than [Unknown_route]. The payloads are the ones
-   a run records. *)
+   a run records. A runtime [validated] goes without because nothing can call
+   its account is still a name the file declares: the key is at fault and not
+   the seat, and [validate_account_change] judges the key. *)
 let fusion_seat_failure
     ((loaded : materialized_config), _, startup_degradation)
     route
@@ -2665,7 +2778,9 @@ let fusion_seat_failure
   =
   let id = String.trim route in
   if Option.is_some (find_declared_lane loaded.lanes id)
-     || List.exists (fun (runtime : t) -> String.equal runtime.id id) loaded.runtimes
+     || List.exists
+          (fun (runtime : t) -> String.equal runtime.id id)
+          (loaded.runtimes @ loaded.unread)
   then None
   else (
     match
@@ -2781,10 +2896,7 @@ let validate_fusion_seats ~config_path ~validated content =
 let exact_slot_body_deadline_gaps_of_validated
     ((loaded : materialized_config), exact_output_lane_decls, _)
   =
-  exact_slot_body_deadline_gaps_of
-    ~target_source:(exact_output_target_source ())
-    loaded.runtimes
-    exact_output_lane_decls
+  exact_slot_body_deadline_gaps_of loaded.runtimes exact_output_lane_decls
 ;;
 
 (* Rule 3 at save judges the change, as [validate_fusion_change] does: a gap
@@ -2815,6 +2927,48 @@ let validate_exact_slot_body_deadline_change ~config_path ~validated =
   | added -> Error (Exact_slot_body_deadlines_absent added)
 ;;
 
+(* A file on disk that cannot be read or parsed calls no account. *)
+let account_faults_on_disk ~config_path () =
+  match load_file_result config_path with
+  | Error _ -> []
+  | Ok text ->
+    (match Runtime_toml.parse_string text with
+     | Error _ -> []
+     | Ok (config : Runtime_schema.config) ->
+       let runtimes, _ = partition_bindings config config.bindings in
+       Runtime_account_admission.faults
+         ~fusion_seats:(fusion_seats_of_text text)
+         config
+         runtimes)
+;;
+
+(* An account at fault that the file on disk calls already is not this save's
+   fault: the server goes past it before the save as after it. One the save
+   turns on, or puts into an order for the first time, is. *)
+let validate_account_change ~config_path ~validated:((loaded : materialized_config), _, _) =
+  match
+    Runtime_account_admission.added
+      ~on_disk:(account_faults_on_disk ~config_path)
+      loaded.account_faults
+  with
+  | [] -> Ok ()
+  | _ :: _ as added ->
+    Error (Accounts_unusable (List.map Runtime_account_admission.by_provider_id added))
+;;
+
+(* Two names on disk that differ only in case stay, and the server runs on both.
+   A save adds no other. *)
+let validate_name_change ~config_path ~validated:((loaded : materialized_config), _, _) =
+  let on_disk () =
+    match load_file_result config_path with
+    | Error _ -> None
+    | Ok text -> Runtime_toml.parse_string text |> Result.to_option
+  in
+  match Runtime_name_case.added ~on_disk loaded.source_config with
+  | [] -> Ok ()
+  | _ :: _ as added -> Error (Names_differ_only_in_case added)
+;;
+
 (* A line editor opens a [\[table\]] header where it finds none. When the
    file writes that table, or one above it, as an inline table or by dotted
    keys, the header defines the table a second time: TOML 1.0 forbids it and
@@ -2827,7 +2981,7 @@ let validate_exact_slot_body_deadline_change ~config_path ~validated =
    disk already has is the operator's and does not block an unrelated save.
    A file on disk that cannot be read offers nothing to compare against, so
    every declaration in the new text counts as added. *)
-let validate_table_redefinition_change ~config_path content =
+let validate_table_redefinition_change ~config_path ~called content =
   let on_disk =
     match load_file_result config_path with
     | Error _ -> []
@@ -2841,7 +2995,7 @@ let validate_table_redefinition_change ~config_path content =
     Error
       (Printf.sprintf
          "runtime config save refused (%s): %s"
-         config_path
+         called
          (Toml_table_redefinition.unreadable_to_string unreadable))
   | Ok found ->
     (match
@@ -2855,17 +3009,19 @@ let validate_table_redefinition_change ~config_path content =
        Error
          (Printf.sprintf
             "runtime config save refused (%s): %s"
-            config_path
+            called
             (String.concat "; " (List.map Toml_table_redefinition.to_string added))))
 ;;
 
-let validate_save_text ~config_path content =
+let validate_save_text ~config_path ?(called = config_path) ?order_names content =
   let* () = Keeper_runtime_config.validate_turn_timeouts content in
-  let* validated = parse_and_validate_config_text ~config_path content in
-  let* () = validate_table_redefinition_change ~config_path content in
+  let* validated = parse_and_validate_config_text ~config_path ~called ?order_names content in
+  let* () = validate_table_redefinition_change ~config_path ~called content in
   let* () =
-    validate_exact_slot_body_deadline_change ~config_path ~validated
-    |> Result.map_error (to_diagnostic_text ~config_path)
+    (let* () = validate_name_change ~config_path ~validated in
+     let* () = validate_account_change ~config_path ~validated in
+     validate_exact_slot_body_deadline_change ~config_path ~validated)
+    |> Result.map_error (to_diagnostic_text ~config_path:called)
   in
   let* () = validate_fusion_change ~config_path content in
   let* () = validate_fusion_seats ~config_path ~validated content in
@@ -2892,7 +3048,7 @@ let warn_exact_slot_degradation (degradation : exact_slot_degradation) =
   List.iter
     (fun lane_id ->
        Log.Server.warn
-         "exact_output: lane %S is unavailable, with nobody to call: the providers of its slots declare no %s, its bindings are turned off, or its steps cannot run"
+         "exact_output: lane %S is unavailable, with nobody to call: the providers of its slots declare no %s, its bindings are turned off, its steps cannot run, its accounts are at fault, or nobody of the default order it follows does this job"
          lane_id
          Runtime_schema.exact_body_timeout_s_key)
     degradation.emptied_lane_ids
@@ -2905,8 +3061,8 @@ type rejected_exact_slot_cause =
   | Turned_off
       (** The id is one of the [turned_off_ids] the caller judged with: a
           binding its text turns off (§3.2 Q5), the operator's own choice, or
-          one of a step this server came up past, which the load has named.
-          Named but not counted as config debt. *)
+          one of a step or an account this server came up past, which the load
+          has named. Named but not counted as config debt. *)
   | Left_out_for_deadline of exact_slot_body_deadline_gap
   | Model_reads_unstated of
       { runtime : t
@@ -2934,10 +3090,7 @@ let rejected_exact_slot_causes ~runtimes ~turned_off_ids ~gaps resolver_snapshot
      provider it has a row for, is left out by the resolver ([Target_model])
      while runtime.toml leaves one of the five reads [Runtime_exact_reads]
      names unstated. The diagnosis would call it a binding that
-     resolved to no catalog row; it is named with the keys to write instead.
-     Only runtime bindings are targets; under a full replacement catalog none
-     is. *)
-  let target_source = exact_output_target_source () in
+     resolved to no catalog row; it is named with the keys to write instead. *)
   let model_row_missing =
     List.filter_map
       (fun (binding : Agent_core.Exact_output.rejected_target_binding) ->
@@ -2947,14 +3100,13 @@ let rejected_exact_slot_causes ~runtimes ~turned_off_ids ~gaps resolver_snapshot
       (Agent_core.Exact_output.resolver_rejected_target_bindings resolver_snapshot)
   in
   let unstated_reads_of (slot : Runtime_exact_output_registry.rejected_slot) =
-    match target_source with
-    | Replacement_catalog_targets { path = _ } -> None
-    | Runtime_binding_targets when List.mem slot.slot_id model_row_missing ->
+    if List.mem slot.slot_id model_row_missing
+    then
       Option.bind (runtime_of_slot slot.slot_id) (fun (rt : t) ->
         match Runtime_exact_reads.parse rt with
         | Ok (_ : Runtime_exact_reads.stated) -> None
         | Error unstated -> Some (Model_reads_unstated { runtime = rt; unstated }))
-    | Runtime_binding_targets -> None
+    else None
   in
   let configured_runtime slot_id =
     Option.map
@@ -2983,7 +3135,7 @@ let rejected_exact_slot_causes ~runtimes ~turned_off_ids ~gaps resolver_snapshot
 let rejected_exact_slot_text (slot : Runtime_exact_output_registry.rejected_slot) = function
   | Turned_off ->
     Printf.sprintf
-      "lane %S walks without slot %d (%S): its binding or provider says enabled = false, or its step cannot run"
+      "lane %S walks without slot %d (%S): its binding or provider says enabled = false, its step cannot run, or its account is at fault"
       slot.lane_id
       slot.position
       slot.slot_id
@@ -3166,7 +3318,7 @@ let warn_rejected_exact_output_bindings registry =
     (Runtime_exact_output_registry.rejected_target_bindings registry)
 ;;
 
-let warn_optional_exact_output_lane registry ~(lane : exact_lane) ~feature =
+let warn_lane_without_a_target registry ~(lane : exact_lane) ~feature =
   let lane_id = Standalone_lane.to_id lane in
   match Runtime_exact_output_registry.resolve_lane registry ~lane_id with
   | Ok { slots = _ :: _ } -> ()
@@ -3193,8 +3345,10 @@ let report_exact_output_registry ~runtimes ~turned_off_ids ~gaps registry =
   warn_rejected_exact_output_bindings registry;
   warn_rejected_exact_output_slots ~runtimes ~turned_off_ids ~gaps registry;
   report_verifier_exact_lane_admission ();
-  warn_optional_exact_output_lane registry ~lane:Librarian ~feature:"librarian";
-  warn_optional_exact_output_lane registry ~lane:Verifier ~feature:"completion authority"
+  warn_lane_without_a_target registry ~lane:Librarian ~feature:"librarian";
+  warn_lane_without_a_target registry ~lane:Verifier ~feature:"completion authority";
+  warn_lane_without_a_target registry ~lane:Board_attention ~feature:"Board attention";
+  warn_lane_without_a_target registry ~lane:Hitl_auto_judge ~feature:"HITL auto judge"
 ;;
 
 (* How a config commit meets the exact-output registry. *)
@@ -3221,14 +3375,14 @@ let prepare_exact_output_replacement ~runtimes ~turned_off_ids ~lanes =
        | Error error -> Error error)
   in
   Runtime_exact_output_registry.prepare_replacement
-    ~runtime_observations:(exact_output_runtime_observations ~origin:catalog.catalog_origin runtimes)
-    ~cli_runtime_ids:(exact_output_cli_runtime_ids runtimes)
+    ~runtime_observations:(exact_output_runtime_observations runtimes)
+    ~cli_runtime_ids:catalog.catalog_cli_runtime_ids
     ~lanes
     ~excused_lane_ids:catalog.catalog_exact_slots.emptied_lane_ids
     ~load_resolver_snapshot:(fun () ->
       load_exact_output_resolver_snapshot catalog.catalog_input)
   |> Result.map (fun prepared ->
-    prepared, catalog.catalog_origin, catalog.catalog_exact_slots.gaps)
+    prepared, catalog.catalog_exact_slots.gaps)
 ;;
 
 (* Whether the text on disk -- the one this commit replaces -- rebuilds the
@@ -3251,8 +3405,8 @@ let on_disk_text_rebuilds_exact_output_registry ~config_path =
 
    A text the registry cannot be rebuilt from is refused only when the text it
    replaces can be: then the fault is this text's. When the file on disk
-   cannot be rebuilt either -- the replacement catalog moved, a hand-edited
-   binding the resolver refuses -- the fault predates this commit, and
+   cannot be rebuilt either -- a hand-edited binding the resolver refuses --
+   the fault predates this commit, and
    refusing would stop every keeper assignment and credential save until
    someone edits the file by hand, the way [validate_fusion_change] leaves a
    broken [fusion] alone. That commit goes through and keeps the published
@@ -3262,11 +3416,12 @@ let plan_exact_output_commit ~config_path ~runtimes ~turned_off_ids ~lanes =
   match prepare_exact_output_replacement ~runtimes ~turned_off_ids ~lanes with
   | Error Runtime_exact_output_registry.Registry_not_published ->
     Ok Commit_without_registry
-  | Ok (prepared, origin, gaps) ->
+  | Ok (prepared, gaps) ->
     let application =
       match Runtime_exact_output_registry.replacement_outcome prepared with
-      | Runtime_exact_output_registry.Registry_replaced -> Exact_output_registry_replaced { origin }
-      | Runtime_exact_output_registry.Registry_unpublished -> Exact_output_registry_unpublished
+      | Runtime_exact_output_registry.Registry_replaced -> Exact_output_registry_replaced
+      | Runtime_exact_output_registry.Registry_unpublished ->
+        Exact_output_registry_unpublished { reason = None }
     in
     Ok (Commit_with_registry { prepared; application; gaps })
   | Error
@@ -3297,15 +3452,11 @@ let plan_exact_output_commit ~config_path ~runtimes ~turned_off_ids ~lanes =
 ;;
 
 let exact_output_registry_application_to_string = function
-  | Exact_output_registry_replaced { origin = Runtime_binding_targets } ->
-    "replaced; targets are the runtime bindings"
-  | Exact_output_registry_replaced { origin = Replacement_catalog_targets { path } } ->
-    Printf.sprintf
-      "replaced; targets come from the full replacement catalog %s, so binding \
-       fields such as exact-body-timeout-s do not reach them"
-      path
-  | Exact_output_registry_unpublished ->
-    "unpublished; exact lanes stay unavailable until a restart publishes one"
+  | Exact_output_registry_replaced -> "replaced; targets are the runtime bindings"
+  | Exact_output_registry_unpublished { reason = Some reason } ->
+    "unpublished; the internal jobs do not run: " ^ reason
+  | Exact_output_registry_unpublished { reason = None } ->
+    "unpublished; there is no internal job to run"
   | Exact_output_registry_kept { reason } ->
     "kept as published; neither this text nor the file it replaced rebuilds it, \
      so the file on disk publishes no registry at the next boot: "
@@ -3363,11 +3514,11 @@ let report_kept_registry ~path =
 
 let report_exact_output_commit ~path ~runtimes ~turned_off_ids application =
   match application with
-  | Exact_output_registry_replaced _ ->
+  | Exact_output_registry_replaced ->
     report_published_after_commit ~path ~runtimes ~turned_off_ids
-  | Exact_output_registry_unpublished ->
-    (* Boot already warned that no registry is published; a commit does not
-       change that, and processes that never publish one (the TUI) commit too. *)
+  | Exact_output_registry_unpublished _ ->
+    (* A server that cannot build one has warned why, and processes that never
+       publish one (the TUI) commit too. *)
     Log.Misc.info
       "exact_output: %s committed; registry %s"
       path
@@ -3433,7 +3584,7 @@ let record_exact_output_commit ~path ~runtimes ~turned_off_ids ~previous_view (r
          | None -> receipt.order
        in
        Some { stale_reason = reason; stale_since_commit }
-     | Exact_output_registry_replaced _ | Exact_output_registry_unpublished -> None);
+     | Exact_output_registry_replaced | Exact_output_registry_unpublished _ -> None);
   if exact_output_report_view () <> previous_view
   then report_exact_output_commit ~path ~runtimes ~turned_off_ids application
   else
@@ -3443,6 +3594,18 @@ let record_exact_output_commit ~path ~runtimes ~turned_off_ids ~previous_view (r
       (exact_output_registry_application_to_string application);
   receipt
 ;;
+
+type first_registry =
+  { left_out :
+      runtimes:t list
+      -> turned_off_ids:string list
+      -> lanes:Runtime_schema.exact_output_lane_decl list
+      -> (string list, string) result
+  ; publish : unit -> (unit, string) result
+  }
+
+let first_registry : first_registry option Atomic.t = Atomic.make None
+let install_first_registry registry = Atomic.set first_registry (Some registry)
 
 let config_commit_observer : (runtime_config_path:string -> unit) Atomic.t =
   Atomic.make (fun ~runtime_config_path:_ -> ())
@@ -3477,6 +3640,8 @@ let notify_config_commit_observers ~runtime_config_path =
 let commit_config_text_locked_attempt
     ?catalog
     ?(replace_file = Fs_compat.save_file_atomic_strict_staged)
+    ?called
+    ?order_names
     ~runtime_config_path:path
     content
   =
@@ -3489,13 +3654,20 @@ let commit_config_text_locked_attempt
   let* () = check_catalog () in
   let observation = config_observation ~path content in
   let* (loaded : materialized_config), exact_output_lanes, startup_degradation =
-    validate_save_text ~config_path:path content
+    validate_save_text ~config_path:path ?called ?order_names content
     |> Result.map_error (fun detail -> Config_commit_refused detail)
   in
   let previous_view = exact_output_report_view () in
-  let committed =
-    record_exact_output_commit
-      ~path ~runtimes:loaded.runtimes ~turned_off_ids:loaded.turned_off_ids ~previous_view
+  (* Every branch below that leaves the new text visible ends here, with the
+     registry settled. What waits for models reads that registry, so the wait
+     ends last. *)
+  let committed receipt =
+    let receipt =
+      record_exact_output_commit
+        ~path ~runtimes:loaded.runtimes ~turned_off_ids:loaded.turned_off_ids ~previous_view receipt
+    in
+    if Runtime_startup_state.requires_setup () then Runtime_startup_state.set Available;
+    receipt
   in
   (* Every branch below that leaves the new text visible calls this, a
      failure after the rename included. The text is on disk before the
@@ -3523,10 +3695,18 @@ let commit_config_text_locked_attempt
   let* () = check_catalog () in
   match plan with
   | Commit_without_registry ->
-    let exact_output_registry = Exact_output_registry_unpublished in
+    let publish () =
+      publish_runtimes ();
+      match Atomic.get first_registry with
+      | None -> Exact_output_registry_unpublished { reason = None }
+      | Some first ->
+        (match first.publish () with
+         | Ok () -> Exact_output_registry_replaced
+         | Error reason -> Exact_output_registry_unpublished { reason = Some reason })
+    in
     (match replace_file path content with
      | Ok () ->
-       publish_runtimes ();
+       let exact_output_registry = publish () in
        Ok
          (committed
             (committed_receipt ~observation ~durability:Durable ~exact_output_registry ~content))
@@ -3536,11 +3716,11 @@ let commit_config_text_locked_attempt
           runtime_config_atomic_failure
             ~replacement_visible:false
             ~observation
-            ~exact_output_registry
+            ~exact_output_registry:(Exact_output_registry_unpublished { reason = None })
             ~content
             failure
         | Fs_compat.After_rename ->
-          publish_runtimes ();
+          let exact_output_registry = publish () in
           runtime_config_atomic_failure
             ~replacement_visible:true
             ~observation
@@ -3589,12 +3769,26 @@ let commit_config_text_locked_attempt
 
 (* A failed commit can still have replaced the file (an atomic rename that
    lands before a later stage fails), so every attempt is reported. *)
-let commit_checked_text_locked ?catalog ?replace_file ~runtime_config_path content =
+let commit_checked_text_locked
+    ?catalog
+    ?replace_file
+    ?called
+    ?order_names
+    ~runtime_config_path
+    content
+  =
   Fun.protect
     ~finally:(fun () ->
       forget_config_observation_cache runtime_config_path;
       notify_config_commit_observers ~runtime_config_path)
-    (fun () -> commit_config_text_locked_attempt ?catalog ?replace_file ~runtime_config_path content)
+    (fun () ->
+      commit_config_text_locked_attempt
+        ?catalog
+        ?replace_file
+        ?called
+        ?order_names
+        ~runtime_config_path
+        content)
 ;;
 
 let commit_config_text_locked ?replace_file ~runtime_config_path content =
@@ -3710,10 +3904,10 @@ let edit_config_text_if_changed ?runtime_config_path edit =
   | `Committed receipt -> Ok (Config_text_committed (attach_lock_warnings locked.warnings receipt))
 ;;
 
-let prepare_config_text ?runtime_config_path content =
+let prepare_config_text ?runtime_config_path ?called ?order_names content =
   let* path = runtime_config_path_result ?runtime_config_path () in
   let* (loaded : materialized_config), exact_output_lanes, _ =
-    validate_save_text ~config_path:path content
+    validate_save_text ~config_path:path ?called ?order_names content
   in
   let* plan =
     plan_exact_output_commit
@@ -3725,18 +3919,16 @@ let prepare_config_text ?runtime_config_path content =
   Ok (loaded, exact_output_lanes, plan)
 ;;
 
-let validate_config_text ?runtime_config_path content =
-  prepare_config_text ?runtime_config_path content |> Result.map (fun _ -> ())
+let validate_config_text ?runtime_config_path ?called content =
+  prepare_config_text ?runtime_config_path ?called content |> Result.map (fun _ -> ())
 ;;
 
-(* What a save leaves out of the running registry. A file with no exact lane
-   has nothing in it to apply. *)
-let unapplied_exact_lanes ~lanes application =
-  match application, lanes with
-  | Exact_output_registry_replaced _, _ | Exact_output_registry_unpublished, [] -> []
-  | Exact_output_registry_unpublished, _ :: _ ->
-    [ "Exact-output registry is unavailable, so a save does not apply these lanes." ]
-  | Exact_output_registry_kept _, _ ->
+(* What the file says and the running registry does not follow. *)
+let unapplied_exact_lanes = function
+  | Exact_output_registry_replaced | Exact_output_registry_unpublished { reason = None } -> []
+  | Exact_output_registry_unpublished { reason = Some reason } ->
+    [ "The internal jobs do not run yet: " ^ reason ]
+  | Exact_output_registry_kept _ as application ->
     [ "Exact-output registry " ^ exact_output_registry_application_to_string application ]
 ;;
 
@@ -3748,7 +3940,7 @@ let preview_config_text ?runtime_config_path content =
   in
   let warnings =
     match plan with
-    | Commit_with_registry { prepared; application = Exact_output_registry_replaced _; gaps } ->
+    | Commit_with_registry { prepared; application = Exact_output_registry_replaced; gaps } ->
       (match Runtime_exact_output_registry.replacement_candidate prepared with
        | None -> []
        | Some registry ->
@@ -3759,10 +3951,17 @@ let preview_config_text ?runtime_config_path content =
            (Runtime_exact_output_registry.resolver_snapshot registry)
            (Runtime_exact_output_registry.rejected_slots registry))
     | Commit_with_registry
-        { application = (Exact_output_registry_kept _ | Exact_output_registry_unpublished) as application
+        { application = (Exact_output_registry_kept _ | Exact_output_registry_unpublished _) as application
         ; _
-        } -> unapplied_exact_lanes ~lanes application
-    | Commit_without_registry -> unapplied_exact_lanes ~lanes Exact_output_registry_unpublished
+        } -> unapplied_exact_lanes application
+    | Commit_without_registry ->
+      (match Atomic.get first_registry with
+       | None -> []
+       | Some first ->
+         (match first.left_out ~runtimes:loaded.runtimes ~turned_off_ids:loaded.turned_off_ids ~lanes with
+          | Ok left_out -> left_out
+          | Error reason ->
+            unapplied_exact_lanes (Exact_output_registry_unpublished { reason = Some reason })))
   in
   Ok warnings
 ;;
@@ -3876,12 +4075,6 @@ module For_testing = struct
     Atomic.set extra_config_commit_observers snapshot.extra_config_commit_observers;
     publish_loaded_state (copy_publication snapshot.loaded_state)
   ;;
-  let with_config_lock_observed_with_release_failure ~release_failure ~runtime_config_path action =
-    with_runtime_config_write_lock_using
-      (File_lock_eio.For_testing.with_durable_lock_observed_with_release_failure ~release_failure)
-      runtime_config_path action
-  ;;
-
   let with_config_lock_with_journal_sync_parent ~sync_parent ~runtime_config_path action =
     with_runtime_config_write_lock_using
       ~require_resolved:(Keeper_config_journal.For_testing.require_resolved_with_sync_parent ~sync_parent)
@@ -4338,20 +4531,18 @@ let first_run_runtime_text ?(fallback_runtime_ids = []) ~runtime_id content =
     let* next =
       match
         runtime.execution,
-        runtime.provider.Runtime_schema.exact_body_timeout_s,
-        exact_output_target_source ()
+        runtime.provider.Runtime_schema.exact_body_timeout_s
       with
-      | Runtime_execution.Agent_core _, None, Runtime_binding_targets ->
+      | Runtime_execution.Agent_core _, None ->
         Toml_line_editor.edit_table_float next
           ~path:(table_path_under providers_table runtime.provider.Runtime_schema.id)
           ~key:Runtime_schema.exact_body_timeout_s_key
           ~value:Runtime_setup_spec.setup_exact_body_timeout_s
         |> closed_edit
-      | Runtime_execution.Agent_core _, Some (_ : float), (Runtime_binding_targets | Replacement_catalog_targets _)
-      | Runtime_execution.Agent_core _, None, Replacement_catalog_targets _
+      | Runtime_execution.Agent_core _, Some (_ : float)
       | ( Runtime_execution.Codex_app_server _
         | Runtime_execution.Claude_code _
-        | Runtime_execution.Acp _ ), (Some _ | None), (Runtime_binding_targets | Replacement_catalog_targets _) -> Ok next
+        | Runtime_execution.Acp _ ), (Some _ | None) -> Ok next
     in
     let* next =
       Toml_line_editor.edit_table_multiline_array next
@@ -4366,8 +4557,8 @@ let first_run_runtime_text ?(fallback_runtime_ids = []) ~runtime_id content =
        means — otherwise whatever the file already declares that still
        can, because there is nothing to point it at, in their declared order.
        The declared slots are kept because [--setup-lanes] also runs against
-       an operator's existing config through [Runtime_setup_batch], where
-       erasing them would delete the only working judge.
+       an operator's existing config, where erasing them would delete the only
+       working judge.
 
        With nothing left the lane is not written at all: it is not a
        mandatory lane, and a declared lane with no slot is a publication
@@ -4526,6 +4717,8 @@ type models_edit =
   ; undo : Runtime_models_edit.change list option
   ; comments_lost : bool
   ; unapplied : string list
+  ; before : Runtime_schema.config
+  ; after : Runtime_schema.config
   }
 
 type models_edit_error =
@@ -4533,39 +4726,101 @@ type models_edit_error =
   | Models_source_conflict of config_observation
   | Models_edit_failed of string
 
+(* Jobs may call several models of one account, and one number of the account
+   answers for all of them. *)
+let refused_once_an_account ~account ~refusal lacking =
+  match
+    List.sort_uniq (fun left right -> String.compare (account left) (account right)) lacking
+  with
+  | [] -> Ok ()
+  | _ :: _ as lacking -> Error (Models_refused (List.map refusal lacking))
+;;
+
 (* What the catalog and the runtimes say of the new settings, where a screen can
-   point at it: a step with its fault, a place with nobody left, or a client
-   without a number of seats. The commit judges the rest. *)
-let admit_change ~on_disk (config : Runtime_schema.config) =
+   point at it: a step with its fault, an order with nobody left, or an account
+   that does not say what a job needs of it. The commit judges the rest. *)
+let admit_change ~on_disk ~order_names (config : Runtime_schema.config) =
   let runtimes, _ = partition_bindings config config.bindings in
-  let* (_ : Runtime_order_admission.passed) =
-    Runtime_order_admission.check_change ~on_disk:(fun () -> order_faults on_disk) config runtimes
+  let* (passed : Runtime_order_admission.passed) =
+    Runtime_order_admission.check_change
+      ~on_disk:(fun () -> Runtime_order_admission.under_names order_names (judged_orders on_disk))
+      config
+      runtimes
     |> Result.map_error (fun (stop : Runtime_order_admission.stop) ->
       Models_refused
         (match stop with
          | More_faults refusals ->
            List.map (fun refusal -> Runtime_models_edit.Step_at_fault refusal) refusals
-         | Emptied places ->
-           List.map
-             (fun (place, _) -> Runtime_models_edit.Nobody_answers { place; step = None })
-             places))
+         | Orders_emptied orders ->
+           List.concat_map
+             (fun (order, refusals) ->
+                Runtime_models_edit.Nobody_answers { place = Order order; step = None }
+                :: List.map (fun refusal -> Runtime_models_edit.Step_at_fault refusal) refusals)
+             orders))
   in
+  let runtimes = still_called passed runtimes in
   (* The loader refuses a client without a number whoever asks for the file, so
-     one the file on disk has already is named here like a new one. Jobs may call
-     several models of one account, and one number answers for all of them. *)
-  match
-    List.map error_of_undeclared_seats (undeclared_seats config)
-    |> List.sort_uniq (fun (left : Runtime_toml.parse_error) (right : Runtime_toml.parse_error) ->
-      String.compare left.path right.path)
-  with
-  | [] -> Ok ()
-  | _ :: _ as errors ->
-    Error
-      (Models_refused
-         (List.map
-            (fun ({ path; message } : Runtime_toml.parse_error) ->
-               Runtime_models_edit.Invalid { path; message })
-            errors))
+     one the file on disk has already is named here like a new one. Of an account
+     nothing can call it asks no number. *)
+  let* () =
+    refused_once_an_account
+      ~account:(fun (lack : exact_lane_cli_slot_seats_undeclared) -> lack.provider_id)
+      ~refusal:(fun lack -> Runtime_models_edit.Count_missing lack)
+      (undeclared_seats ~runtimes:(of_read_accounts runtimes) passed.jobs)
+  in
+  let known =
+    let runtimes, _ = partition_bindings on_disk on_disk.bindings in
+    exact_slot_body_deadline_gaps_of runtimes on_disk.exact_output_lane_decls
+  in
+  exact_slot_body_deadline_gaps_of runtimes passed.jobs
+  |> List.filter (fun gap -> not (List.exists (same_exact_slot_body_deadline_gap gap) known))
+  |> refused_once_an_account
+       ~account:(fun (gap : exact_slot_body_deadline_gap) -> gap.provider_id)
+       ~refusal:(fun gap -> Runtime_models_edit.Deadline_missing gap)
+;;
+
+type asked_step =
+  { account : string
+  ; runtime : t
+  ; in_use : t list
+  }
+
+type unasked_step =
+  | Cannot_be_asked of Runtime_models_edit.refusal list
+  | Account_unread of
+      { account : string
+      ; why : Runtime_account_fault.unread
+      }
+
+let runtimes_in_use (config : Runtime_schema.config) ~account step =
+  List.concat_map snd (Runtime_schema.steps_by_place config)
+  |> List.concat_map (fun (answered : Runtime_schema.answered_step) ->
+    if Runtime_schema.same_question step answered.step then answered.calls else [])
+  |> List.filter_map (fun (call : Runtime_schema.step_call) ->
+    if String.equal call.account account then get_runtime_by_id call.runtime_id else None)
+;;
+
+let runtime_of_step ~content config step =
+  let refused refusals = Cannot_be_asked refusals in
+  let* account, alone =
+    Runtime_models_edit.trial ~content config step |> Result.map_error refused
+  in
+  let runtimes, _ = partition_bindings alone alone.bindings in
+  let* () =
+    match List.find_map Runtime_instance.unread runtimes with
+    | None -> Ok ()
+    | Some why -> Error (Account_unread { account; why })
+  in
+  let* () =
+    Runtime_order_admission.check alone runtimes
+    |> Result.map_error (fun refusals ->
+      refused (List.map (fun refusal -> Runtime_models_edit.Step_at_fault refusal) refusals))
+  in
+  let invalid message = refused [ Runtime_models_edit.Invalid { path = ""; message } ] in
+  match runtimes_of_config alone with
+  | Ok [ runtime ] -> Ok { account; runtime; in_use = runtimes_in_use config ~account step }
+  | Ok ([] | _ :: _ :: _) -> Error (invalid "the step comes to no runtime")
+  | Error failure -> Error (invalid (to_diagnostic_text ~config_path:"the step" failure))
 ;;
 
 (* A step may wait in the file for its account or for a catalog that takes it,
@@ -4577,15 +4832,16 @@ let undo_that_saves ~path ~text config undo =
   | None | Some [] -> undo
   | Some (_ :: _ as changes) ->
     let tried =
-      let* { Runtime_models_edit.text = back; _ } =
+      let* { Runtime_models_edit.text = back; order_names; _ } =
         Runtime_models_edit.plan ~content:text config changes |> Result.map_error ignore
       in
-      validate_config_text ~runtime_config_path:path back |> Result.map_error ignore
+      prepare_config_text ~runtime_config_path:path ~order_names back |> Result.map_error ignore
     in
     if Result.is_ok tried then undo else None
 ;;
 
-let edit_models ?runtime_config_path ~expected_source_revision changes =
+(* [plan] also answers with what only it knows of the change. *)
+let commit_models_plan ?runtime_config_path ~expected_source_revision plan =
   let failed detail = Models_edit_failed detail in
   let* path = runtime_config_path_result ?runtime_config_path () |> Result.map_error failed in
   let* locked =
@@ -4607,37 +4863,52 @@ let edit_models ?runtime_config_path ~expected_source_revision changes =
         Runtime_toml.parse_string content
         |> Result.map_error (fun errors -> failed (runtime_parse_errors_to_string errors))
       in
-      let* { Runtime_models_edit.text; config = changed; undo; comments_lost } =
-        Runtime_models_edit.plan ~content config changes
-        |> Result.map_error (fun refusals -> Models_refused refusals)
+      let* { Runtime_models_edit.text; config = after; undo; comments_lost; order_names }, made =
+        plan ~content config |> Result.map_error (fun refusals -> Models_refused refusals)
       in
-      let* () = admit_change ~on_disk:config changed in
+      let* () = admit_change ~on_disk:config ~order_names after in
       let+ receipt =
-        commit_checked_text_locked ~runtime_config_path:path text
+        commit_checked_text_locked
+          ~called:(Filename.basename path)
+          ~order_names
+          ~runtime_config_path:path
+          text
         |> Result.map_error (function
           | Config_commit_refused message ->
             Models_refused [ Runtime_models_edit.Invalid { path = ""; message } ]
           | Config_commit_write_failed failure ->
             failed (Fs_compat.atomic_replace_failure_to_string failure))
       in
-      { receipt
-      ; undo = undo_that_saves ~path ~text changed undo
-      ; comments_lost
-      ; unapplied =
-          unapplied_exact_lanes
-            ~lanes:changed.exact_output_lane_decls
-            receipt.exact_output_registry
-      })
+      ( { receipt
+        ; undo = undo_that_saves ~path ~text after undo
+        ; comments_lost
+        ; unapplied = unapplied_exact_lanes receipt.exact_output_registry
+        ; before = config
+        ; after
+        }
+      , made ))
     |> Result.map_error failed
   in
   match locked.value with
-  | Ok edit -> Ok { edit with receipt = attach_lock_warnings locked.warnings edit.receipt }
+  | Ok (edit, made) ->
+    Ok ({ edit with receipt = attach_lock_warnings locked.warnings edit.receipt }, made)
   | Error error ->
     List.iter
       (function Config_lock_release_unconfirmed detail ->
         Log.Misc.warn "model settings edit lock release unconfirmed: %s" detail)
       locked.warnings;
     Error error
+;;
+
+let edit_models ?runtime_config_path ~expected_source_revision changes =
+  commit_models_plan ?runtime_config_path ~expected_source_revision (fun ~content config ->
+    Runtime_models_edit.plan ~content config changes |> Result.map (fun plan -> plan, ()))
+  |> Result.map fst
+;;
+
+let connect_accounts ?runtime_config_path ~expected_source_revision connections changes =
+  commit_models_plan ?runtime_config_path ~expected_source_revision (fun ~content config ->
+    Runtime_models_edit.connect ~content config connections changes)
 ;;
 
 let create_runtime_lane ?runtime_config_path ~lane_id ~runtime_ids () =

@@ -7,6 +7,8 @@ import { fileURLToPath } from 'node:url'
 
 export const engineVersion = JSON.parse(readFileSync(new URL('../package.json', import.meta.resolve('@coderline/alphatab')), 'utf8')).version
 const musicFont = fileURLToPath(import.meta.resolve('@coderline/alphatab/font/Bravura.otf'))
+const alphaTexProgram = 25
+const standardKit = 0
 let graphicsReady = false
 
 function enableGraphics() {
@@ -24,12 +26,22 @@ function enableGraphics() {
   graphicsReady = true
 }
 
+// alphaTex starts every track as the steel guitar, drums too, where that number
+// would pick a TR-808 kit. Once read, it looks like a kit the score asks for.
+class TexImporter extends alphaTab.importer.AlphaTexImporter {
+  applyStaffNoteKind(staff, kind) {
+    super.applyStaffNoteKind(staff, kind)
+    const { playbackInfo } = staff.track
+    if (staff.isPercussion && playbackInfo.program === alphaTexProgram) playbackInfo.program = standardKit
+  }
+}
+
 export function readScore(source) {
   const settings = new alphaTab.Settings()
   if (source instanceof Uint8Array) {
     return { score: alphaTab.importer.ScoreLoader.loadScoreFromBytes(source, settings), settings }
   }
-  const importer = new alphaTab.importer.AlphaTexImporter()
+  const importer = new TexImporter()
   importer.logErrors = false
   importer.initFromString(source, settings)
   const score = importer.readScore()

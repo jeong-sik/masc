@@ -1,6 +1,6 @@
-(** What a person may connect on the account server, and whether the models of
-    each can be called there (plan L2a). The page offers these instead of
-    asking for an integration id and a model name.
+(** What a person may connect on the account server, the models to offer for
+    each, and whether they can be called there (plan L2a). The page offers these
+    instead of asking for an integration id and a model name.
 
     Nothing here decides anything: each fact comes from the function that
     decides it for the route that acts. *)
@@ -19,30 +19,28 @@ type calls =
   | Allowed
   | Refused of Runtime_account_access.native_refusal
 
-(** Why a binding of a provider names no model a person may call. *)
-type withheld =
-  | Model_undeclared
-      (** runtime.toml declares no row for the model the binding names, so
-          the binding makes no Runtime. *)
-  | Model_refused of Runtime_verification.unavailable
-      (** {!Runtime_verification.model_refusal} refuses the row: a
-          verification of it ends there, before any client starts. *)
-  | Runtime_declaration_invalid
-      (** A Claude Code or Codex binding fails the static execution checks
-          that materialization uses, without exposing a private diagnostic. *)
+(** A model to offer, with what a check of it may ask for beside its name. *)
+type model =
+  { model : string
+  ; efforts : Llm_provider.Reasoning_effort.t list option
+      (** The efforts to offer. [Some \[\]] offers none. [None]: nobody says
+          which the model takes, and its client is handed any of them. *)
+  ; thinking_switch : bool
+      (** Whether thinking can be turned on and off
+          ({!Runtime_model_thinking.t}). *)
+  }
 
 type integration =
   { integration_id : string  (** The id the connect request names. *)
   ; display_name : string
-  ; models : string list
-      (** The models a verification may name. Their declarations allow tool
-          calling and, for a subscription, pass the static provider and
-          binding checks before any client starts. *)
-  ; withheld : (string * withheld) list
-      (** The other bindings of this provider, each with the model it names
-          and why that model is not in [models]. With [models] it holds every
-          binding of the provider once, in declared order. A provider with
-          neither has no binding. *)
+  ; models : model list
+      (** The models the service of the provider is known to have: those the
+          catalog lists and those its table in runtime.toml describes
+          ({!Runtime_model_offers.of_service}). One that calls no tool, or that
+          an account cannot be asked for ({!Runtime_person_template.question}),
+          is left out, since a verification refuses it. The steps of the
+          operator's orders add and take away nothing. The model to ask first
+          ({!Runtime_model_services.first_step}) is at the head. *)
   ; calls : calls
   ; takes_login : bool
       (** Whether a person connects it through an official-client login.
@@ -58,6 +56,12 @@ type integration =
     and HTTP API-key providers allowed by {!Runtime_account_runtime.http_provider_takes_key}. *)
 val of_config : Runtime_schema.config -> integration list
 
+(** {!of_config} of the runtime.toml of [base_path]. It runs on the I/O pool:
+    it reads files, and what each model takes is worked out for every account a
+    person may connect. *)
+val read :
+  base_path:string -> (integration list, Server_runtime_setup_actions.error) result
+
 (** What a start of the routes of people says once about the providers a
     person signs in to. *)
 type start_note =
@@ -67,25 +71,20 @@ type start_note =
           not known. *)
   | No_person_provider
       (** runtime.toml declares no provider that a person signs in to. *)
-  | No_model of
-      { integration_id : string
-      ; withheld : (string * withheld) list
-      }
-      (** A provider whose models are called here ([Allowed]) offers none.
-          [withheld] holds its bindings, and is empty when it has none. *)
+  | No_model of string
+      (** The provider with this id is called here ([Allowed]) and offers no
+          model. *)
 
 (** The notes of the providers {!of_config} gave, in their order. A provider
     whose calls are [Refused] for its tools gets no note: a model of it would
-    still not be called here, and the page of a person says that refusal. For
-    a provider with a note, the page says beside the model check which models
-    are withheld and why. [calls] is read from the access this process
-    published: asked before the publication, the answer is
-    [Access_unpublished] alone. *)
+    still not be called here, and the page of a person says that refusal.
+    [calls] is read from the access this process published: asked before the
+    publication, the answer is [Access_unpublished] alone. *)
 val start_notes : integration list -> start_note list
 
-(** The lines of {!start_notes} for the runtime.toml of [base_path], with the
-    code of {!answer} for each binding withheld: what the account server
-    ([Server_accounts.run]) writes to its log and [masc auth preview] prints.
+(** The lines of {!start_notes} for the runtime.toml of [base_path]: what the
+    account server ([Server_accounts.run]) writes to its log and
+    [masc auth preview] prints.
     The person is not the one who edits runtime.toml, so the operator reads
     them there. A file that cannot be read gives no line:
     {!Server_runtime_setup_actions.config} writes that to the log itself. A
@@ -97,15 +96,12 @@ val start_lines : base_path:string -> string list
 val path : string
 
 (** The answer of [GET path] for a signed-in person:
-    [{"integrations":[{"integration_id":...,"display_name":...,"connect":[...],"models":[...],"withheld":[...],"calls":"allowed"}]}],
-    where ["connect"] holds how a person connects it: ["login"] for official
+    [{"integrations":[{"integration_id":...,"display_name":...,"connect":[...],"models":[{"model":...,"efforts":[...],"thinking_switch":...}],"calls":"allowed"}]}],
+    where ["efforts"] is [null] when nobody says which efforts the model takes,
+    ["connect"] holds how a person connects it: ["login"] for official
     clients, and ["key"] for one that takes an API key (RFC
     a-persons-api-key-is-their-own-provider-account 3.8 and 3.9),
     and ["calls":"refused","refusal":<code>] for a refused one, where the code
-    names the {!Runtime_account_access.native_refusal}. A member of
-    ["withheld"] is [{"model":<id>,"reason":<code>}]: the code is
-    ["model_undeclared"], ["runtime_declaration_invalid"], or the
-    {!Runtime_verification.failure_code} of the
-    refusal a verification of the model ends with, such as
-    ["tools_not_declared"]. A runtime.toml that cannot be read is a 503. *)
+    names the {!Runtime_account_access.native_refusal}. A runtime.toml that
+    cannot be read is a 503. *)
 val answer : base_path:string -> Login_routes.answer

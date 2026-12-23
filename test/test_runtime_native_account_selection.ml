@@ -33,7 +33,9 @@ let environment =
   |> List.map (fun name -> name, None)
 
 let configuration ?account_home client =
-  let protocol = match client with Claude -> "claude-code" | Codex -> "codex-app-server" in
+  let protocol, service = match client with
+    | Claude -> "claude-code", "claude-code"
+    | Codex -> "codex-app-server", "codex" in
   let account = Option.fold ~none:"" ~some:(fun home ->
     Printf.sprintf "account-home = %S\n" home) account_home in
   Printf.sprintf {|
@@ -41,13 +43,13 @@ let configuration ?account_home client =
 protocol = %S
 command = "masc-native-account-fixture-client"
 %s
-[models.selected]
-api-name = "native-account-fixture-model"
-max-context = 200000
-[native.selected]
 [runtime]
-default = "native.selected"
-|} protocol account
+default = "main"
+[runtime.orders.main]
+steps = [{ service = %S, model = "native-account-fixture-model" }]
+[runtime.services.%s.models.native-account-fixture-model]
+max-context = 200000
+|} protocol account service service
 
 let materialization ?account_home client =
   let source = configuration ?account_home client in
@@ -321,7 +323,7 @@ let test_claude_key_files_own_their_quota () =
     [ declare "first" home (Some first); declare "alias" other_home (Some first);
       declare "second" home (Some second); declare "login" home None ]
   in
-  let config = { config with providers; bindings; default_runtime_id = Some "first.selected" } in
+  let config = { config with providers; bindings } in
   let runtimes = List.map (fun binding ->
     match Runtime_instance.of_binding config binding with
     | Ok runtime -> runtime
@@ -410,8 +412,8 @@ let test_retired_codex_profiles () =
   with_directory (fun home ->
     List.iter (fun body ->
       with_file (Filename.concat home "config.toml") body (fun () ->
-        check bool "unsupported profile selection fails during materialization" true
-          (Result.is_error (materialization ~account_home:home Codex))))
+        check bool "an unsupported profile selection leaves nothing to call the account with" true
+          (Option.is_some (Runtime_instance.unread (materialize ~account_home:home Codex)))))
       ["profile = \"gateway\""; "profile = 42";
        "[profiles.gateway]\nmodel_provider = \"custom\""])
 

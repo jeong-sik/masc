@@ -16,7 +16,7 @@
  *   in, the operator picks its models and /api/v1/setup/host-accounts/add
  *   declares it in runtime.toml.
  *
- * A member's own subscriptions and BYOK keys are in Account → 제공자 계정.
+ * A member's own subscriptions and BYOK keys are in Account → 모델 계정.
  */
 
 import { html } from '../../lib/html'
@@ -448,7 +448,7 @@ export function HostProvidersPanel({ onNavigate, onSaved }: HostProvidersPanelPr
         </div>
       </div>
       <p style=${{ margin: 0, fontSize: 'var(--fs-12)', color: 'var(--fg-2)' }}>
-        이 서버의 모든 공용 Keeper lane 과 판단 레인이 쓰는 키와 CLI 로그인입니다. 내 개인 구독·BYOK 는 Account → 제공자 계정에서 따로 연결합니다.
+        이 서버의 모든 공용 Keeper lane 과 판단 레인이 쓰는 키와 CLI 로그인입니다. 내 개인 구독·BYOK 는 Account → 모델 계정에서 따로 연결합니다.
       </p>
       <nav className="set-provider-links" aria-label="런타임 관련 화면">
         <button type="button" className="btn-ghost" onClick=${() => onNavigate(ROUTE.runtimeLanes)}>모델 레인 배정 →</button>

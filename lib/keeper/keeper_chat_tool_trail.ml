@@ -32,12 +32,17 @@ end
 
 module Occurrence_table = Hashtbl.Make (Occurrence)
 
+type audience = Operator | Channel
+
 type t =
-  { by_occurrence : call Occurrence_table.t
+  { audience : audience
+  ; by_occurrence : call Occurrence_table.t
   ; mutable rev_order : call list
   }
 
-let create () = { by_occurrence = Occurrence_table.create 8; rev_order = [] }
+let make audience = { audience; by_occurrence = Occurrence_table.create 8; rev_order = [] }
+let create () = make Operator
+let for_channel () = make Channel
 
 let occurrence_key (occurrence : Keeper_chat_events.tool_stream_occurrence) =
   occurrence.stream_scope, occurrence.block_index
@@ -75,6 +80,8 @@ let on_event t (event : Keeper_chat_events.keeper_chat_event) =
           && String.equal call.provider_name provider_tool_name
           && (String.equal view.name call.provider_name || String.equal view.name tool_call_name)
        then call.view <- {view with name = tool_call_name})
+  | (Tool_call_args _ | Tool_call_args_snapshot _ | Tool_call_end _)
+    when t.audience = Channel -> ()
   | Tool_call_args { occurrence; delta; _ } ->
     (match Occurrence_table.find_opt t.by_occurrence (occurrence_key occurrence) with
      | None -> ()
@@ -178,24 +185,6 @@ let rec value_text (json : Yojson.Safe.t) =
   | `Null -> None
 ;;
 
-let collapse_whitespace s =
-  let buf = Buffer.create (String.length s) in
-  let pending_space = ref false in
-  String.iter
-    (fun c ->
-      match c with
-      | ' ' | '\t' | '\n' | '\r' -> if Buffer.length buf > 0 then pending_space := true
-      | c ->
-        if !pending_space
-        then begin
-          Buffer.add_char buf ' ';
-          pending_space := false
-        end;
-        Buffer.add_char buf c)
-    s;
-  Buffer.contents buf
-;;
-
 (* A path is identified by its tail as much as its head, and '/' is always a
    UTF-8 boundary, so segments are the safe cut points. *)
 let keep_path_tail s =
@@ -212,7 +201,7 @@ let keep_path_tail s =
 ;;
 
 let shorten s =
-  let flat = collapse_whitespace s in
+  let flat = String_util.collapse_whitespace s in
   if String.length flat <= subject_max_bytes
   then flat
   else (

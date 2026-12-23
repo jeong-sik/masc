@@ -15,7 +15,6 @@ closes the issues they left open (see `close_merged_issues`).
 """
 from __future__ import annotations
 
-import importlib.util
 import json
 import os
 from pathlib import Path
@@ -24,17 +23,24 @@ import subprocess
 import sys
 import time
 
-REQUIRED_APPROVALS = 1  # the worker's own rule; a lower count here only wastes a run
-# (kept equal to approval-auto-merge.py's REQUIRED_APPROVALS by test_approval_merge_sweep)
-QUOTA_EXIT = 75  # approval-auto-merge.py: ended at a quota during admission
+_REVIEW_DIR = str(Path(__file__).resolve().parent)
+if _REVIEW_DIR not in sys.path:
+    sys.path.insert(0, _REVIEW_DIR)
+
+import review_common
+from review_common import (
+    ERROR_CHARACTERS,
+    GH_TIMEOUT_SECONDS,
+    QUOTA_EXIT,
+    REQUIRED_APPROVALS,
+    gh,
+    sibling,
+)
+
 # The schedule starts a sweep every 30 minutes. No worker starts after this
 # long, so one sweep ends before the next begins.
 SWEEP_SECONDS = 20 * 60
 WORKER_TIMEOUT_SECONDS = 300
-GH_TIMEOUT_SECONDS = 120
-# GitHub names the refusal at the start of its message and ends it with
-# boilerplate, so the record keeps the start.
-ERROR_CHARACTERS = 300
 REPO = re.compile(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+')
 OPEN_PULLS = '''
 query($owner: String!, $name: String!, $cursor: String) {
@@ -105,15 +111,6 @@ PUSH_TIMEOUT_SECONDS = 120
 MERGER = 'github-actions'  # the account the merge worker's token merges as
 
 
-def sibling(name):
-    spec = importlib.util.spec_from_file_location(name, Path(__file__).with_name(name + '.py'))
-    if spec is None or spec.loader is None:
-        raise ImportError(f'cannot load review helper {name}')
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
 ISSUES = sibling('linked-issues')
 KEEP = sibling('branch-deletion')  # the worker keeps the same branches
 PATHS = sibling('github-changed-paths')
@@ -123,19 +120,6 @@ PATHS = sibling('github-changed-paths')
 FREEZE = sibling('release-freeze')
 FREEZE_VARIABLE = FREEZE.FREEZE_VARIABLE
 FREEZE_LABEL = FREEZE.FREEZE_LABEL
-
-
-def gh(arguments):
-    """Run gh and return its JSON answer; every failure is a ValueError."""
-    try:
-        operation = subprocess.run(['gh', *arguments], capture_output=True, text=True,
-                                   check=False, timeout=GH_TIMEOUT_SECONDS)
-    except (OSError, subprocess.SubprocessError) as error:
-        raise ValueError(f'{type(error).__name__}: {error}') from error
-    if operation.returncode:
-        raise ValueError((operation.stderr or operation.stdout).strip()[:ERROR_CHARACTERS] or
-                         f'gh exited {operation.returncode}')
-    return json.loads(operation.stdout)
 
 
 def freeze_flag(repo):
@@ -202,13 +186,7 @@ def graphql(document, **variables):
 
     A call gh refuses and an answer that carries errors are a ValueError.
     """
-    arguments = ['api', 'graphql', '-f', f'query={document}']
-    for key, value in variables.items():
-        arguments += ['-f', f'{key}={value}']
-    answer = gh(arguments)
-    if answer.get('errors'):
-        raise ValueError(json.dumps(answer['errors'])[:ERROR_CHARACTERS])
-    return answer['data']
+    return review_common.graphql_with(gh, document, **variables)
 
 
 def walk(repo, document, connection):

@@ -65,3 +65,25 @@ val of_turn :
     [dashboard_sender] is judged again too: a person the zone no longer
     holds active, or a zone that cannot be read, leaves the message
     without one. *)
+
+val of_question :
+  keeper_name:string ->
+  walk_owner:Keeper_turn_driver.walk_owner ->
+  chat_writer:Keeper_chat_writer.t Lazy.t ->
+  principal:principal ->
+  read_operation:
+    (Keeper_operation_id.t -> (Keeper_chat_operation.t option, string) result) ->
+  Keeper_approval_origin.t ->
+  principal
+(** Whom an approved question was asked for, judged again now. An approval
+    wakes an autonomous turn, which on an Operator Keeper works for nobody,
+    while the question may have been asked in a person's turn. The approval
+    answers that question, so it is compared as a resume of that turn; the
+    waking turn itself keeps [principal].
+
+    A question a chat operation asked is that operation's speaker's, read from
+    its stored source as {!of_turn} read it when the operation ran: a person
+    disabled or unlinked since leaves [Nobody]. Any other question is the
+    running turn's [principal]. So is one whose operation is gone or cannot be
+    read: where that is [Nobody], a person's approval does not fit and the call
+    asks again. *)

@@ -49,11 +49,12 @@ ask = ["runs_code"]
   write ~enabled:true;
   let continuation = source installation in
   let restart ?(continuation = continuation) ?(current_task_id = meta.current_task_id)
+      ?(principal = L.Nobody) ?(asked_for = fun (_ : Keeper_approval_origin.t) -> principal)
       ?before_create () =
     let meta = { meta with current_task_id } in
     let chat_writer = lazy (Keeper_chat_writer.of_route ~keeper_name continuation) in
     Option.iter (fun f -> f (Lazy.force chat_writer)) before_create;
-    Outside.create ~config ~config_root ~meta ~continuation ~chat_writer ~principal:L.Nobody
+    Outside.create ~config ~config_root ~meta ~continuation ~chat_writer ~principal ~asked_for
   in
   run ~clock:(Eio.Stdenv.clock env) ~installation ~turn:(restart ()) ~restart ~place ~write
 ;;
@@ -949,6 +950,78 @@ let test_judge_approval_after_new_words ~colleague () =
   | true, _, _ -> fail "the judge's approval covered words it never saw"
 ;;
 
+(* A colleague's turn on an Operator Keeper asks, and the approval wakes a turn
+   that works for nobody. The approval is compared for the colleague, whose own
+   words are in the record: for nobody they would ask, and the question the
+   manager answered would not be this one. *)
+let test_an_approval_from_a_persons_turn wake () =
+  with_session ~persist:true @@ fun ~clock:_ ~(installation : F.t) ~turn:_ ~restart ~place ~write:_ ->
+  let module Queue = Keeper_approval_queue in
+  let module Result_row = Keeper_approval_queue_result in
+  let base_path = installation.base_path in
+  Fun.protect ~finally:Queue.For_testing.reset_runtime_state @@ fun () ->
+  ignore (Queue.install_persistence ~base_path
+          |> Result.map_error Result_row.install_error_to_string |> ok);
+  let asker = L.Person installation.worker_user_id in
+  ok (Record.enter place
+        [ L.Web_domain "news.example.org"; L.Masc_person installation.worker_user_id ]);
+  let origin =
+    Keeper_approval_origin.direct_operation
+      ~operation_id:(ok (Keeper_operation_id.of_string "asked-in-chat"))
+      ~turn_ref:(Ids.Turn_ref.make ~trace_id:"review-trace" ~absolute_turn:1)
+  in
+  let ids = ref [] in
+  let call ?cycle_grant ~origin turn =
+    Outside.before_call turn ~identity_tool_index
+      ~on_review:(fun review ->
+        Outside.gate review ?cycle_grant
+          ~causal_context:(Some { Keeper_gate.turn_id = Some 1; origin; snapshot = `Assoc [] })
+          ~on_deferred:(fun ~approval_id -> ids := approval_id :: !ids) ())
+      (Agent_core.Hooks.PreToolUse { invocation = invocation (); tool_name; input; usage = None })
+  in
+  let id =
+    let outcome = call ~origin (restart ~principal:asker ()) in
+    match outcome, !ids with
+    | Block _, [Some id] -> id
+    | _ -> fail "expected one question in the colleague's turn"
+  in
+  ignore (Queue.resolve_as_reviewer ~base_path ~id
+            ~decision:Keeper_approval_queue_rules_types.Decision.Approve
+            ~reviewer:(fun ~keeper:_ -> Some installation.admin_user_id) ()
+          |> Result.map_error Queue.resolve_error_to_string |> ok);
+  let cycle_grant =
+    Keeper_gate.cycle_grant_of_resolution
+      { approval_id = id; channel = ok (Keeper_continuation_channel.keeper ~keeper_name)
+      ; decision = Hitl_approved }
+    |> Option.get
+  in
+  let asked_for asked =
+    check bool "the approved question's own origin is read" true
+      (Keeper_approval_origin.same_logical_source origin asked);
+    match wake with
+    | `Asker | `New_writer -> asker
+    | `Nobody -> L.Nobody
+  in
+  if wake = `New_writer then ok (Record.enter place [L.Bot_app "B1"]);
+  let woken = restart ~asked_for () in
+  let run () = call ~cycle_grant ~origin:Keeper_approval_origin.unavailable woken in
+  let state () = Queue.approved_resolution_state ~base_path ~id
+    |> Result.map_error Result_row.grant_error_to_string |> ok in
+  let outcome = run () in
+  match wake, outcome, !ids with
+  | `Asker, Continue, [Some _] ->
+    check bool "the approval is spent" true (state () = Result_row.Resolution_consumed);
+    let again = run () in
+    (match again, !ids with
+     | Block _, [Some next; Some _] ->
+       check bool "the same call asks again" false (String.equal next id)
+     | _ -> fail "one approval released two calls")
+  | (`Nobody | `New_writer), Block _, [Some next; Some _] ->
+    check bool "the call asks again" false (String.equal next id)
+  | `Asker, _, _ -> fail "the approval was not used in the turn it woke"
+  | (`Nobody | `New_writer), _, _ -> fail "the approval covered words nobody reviewed"
+;;
+
 let test_no_chat () =
   with_session @@ fun ~clock:_ ~(installation : F.t) ~turn ~restart:_ ~place ~write:_ ->
   let base_path = installation.base_path in
@@ -1048,6 +1121,12 @@ let () =
                   (test_judge_approval_after_new_words ~colleague:false)
               ; test_case "a colleague speaks after the judge approved" `Quick
                   (test_judge_approval_after_new_words ~colleague:true)
+              ; test_case "a person's question is answered in the turn it wakes" `Quick
+                  (test_an_approval_from_a_persons_turn `Asker)
+              ; test_case "a person's approval is not nobody's" `Quick
+                  (test_an_approval_from_a_persons_turn `Nobody)
+              ; test_case "a new writer drops a person's approval" `Quick
+                  (test_an_approval_from_a_persons_turn `New_writer)
               ; test_case "no chat parks the call" `Quick test_no_chat
               ; test_case "the queue shows what runs behind a secret" `Quick
                   test_the_queue_shows_what_runs_behind_a_secret ]

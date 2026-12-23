@@ -8005,9 +8005,9 @@ let test_direct_gate_current_history_resume ?(through_cycle=false) ?(failed_prod
          base_path; sandbox_profile=None; causal_context=None; task_id=None;
          continuation_channel=None} in
       let request_review () =
-        let authorize ~answer ~approved_input =
+        let authorize ~answer ~(approved : Keeper_approval_queue_rules_types.pending_approval) =
           if answer = Masc.Keeper_approval_queue_grant.Answered_by_person "reviewer"
-             && Yojson.Safe.equal approved_input one_shot_request.input
+             && Yojson.Safe.equal approved.input one_shot_request.input
           then Masc.Keeper_gate.Eligible else Masc.Keeper_gate.Ineligible in
         Masc.Keeper_gate.decide_review ~authorize one_shot_request |> require "request human review" in
       let deferred = if one_shot then (

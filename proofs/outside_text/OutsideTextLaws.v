@@ -1441,6 +1441,23 @@ Section Model.
     apply forallb_forall. intros i Hi. apply mem_identity_In. exact Hi.
   Qed.
 
+  (** L20. An approval is compared as a resume of the turn that asked, so it
+      holds there whoever opened that turn. *)
+  Theorem a_resumed_question_takes_its_grant :
+    forall fact ids sp,
+      let asked := principal_of sp in
+      grant_applies fact (mk_grant (asking_writers fact asked ids) asked) (Recorded ids)
+        (principal_of (Resumed asked)) = true.
+  Proof. intros fact ids sp asked. exact (grant_holds_for_the_session_it_saw fact ids asked). Qed.
+
+  (** L20. Comparing it for the principal of the wake itself refuses every
+      approval a person's turn asked for: an Operator Keeper's wake works for
+      nobody. *)
+  Theorem an_autonomous_wake_takes_no_persons_grant :
+    forall fact g now p, granted_principal g = Person p ->
+      grant_applies fact g now (principal_of (Autonomous_wake None)) = false.
+  Proof. intros fact g now p H. unfold grant_applies. rewrite H. destruct now; reflexivity. Qed.
+
   (** L19. A manager who speaks after the question was put leaves the
       approval as it was. *)
   Theorem a_managers_later_words_keep_the_grant :

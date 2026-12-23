@@ -23,6 +23,7 @@ type t =
   ; meta : Keeper_meta_contract.keeper_meta
   ; continuation : Keeper_continuation_channel.t option
   ; principal : Writer.principal
+  ; asked_for : Keeper_approval_origin.t -> Writer.principal
   ; sender : sender
   ; chat_writer : Keeper_chat_writer.t Lazy.t
   }
@@ -89,11 +90,10 @@ let identify ~keeper ~continuation ~chat_writer facts =
 ;;
 
 let create ~config ~config_root ~(meta : Keeper_meta_contract.keeper_meta)
-      ~continuation ~(chat_writer : Keeper_chat_writer.t Lazy.t) ~principal =
+      ~continuation ~(chat_writer : Keeper_chat_writer.t Lazy.t) ~principal ~asked_for =
   let keeper = meta.name in
   let sender = identify ~keeper ~continuation ~chat_writer (lazy (read_facts ~keeper)) in
-  { config; config_root; meta; continuation; principal; sender; chat_writer
-  }
+  { config; config_root; meta; continuation; principal; asked_for; sender; chat_writer }
 ;;
 
 type sender_status = Current of t | Changed | Pending of Registry.verification
@@ -164,6 +164,10 @@ let answerer_of turn ~rules ~writers ~facts kind =
     turn.meta.name rules writers (account_fact facts) turn.principal kind
 ;;
 
+let asking_writers turn ~facts ids =
+  Law.asking_writers Person.equal (Writer.managers facts) (account_fact facts) turn.principal ids
+;;
+
 type decision = Run | Reject of string | Ask of review
 
 let check ?before_review ?(approval_requested = false) turn ~identity_tool_index ~tool_name ~input =
@@ -216,10 +220,7 @@ let check ?before_review ?(approval_requested = false) turn ~identity_tool_index
              | Recorded _ when Writer.uncertain facts ->
                Reject "The account records cannot be read right now. The tool did not run."
              | Recorded writers ->
-               let writers =
-                 Law.asking_writers Person.equal (Writer.managers facts) (account_fact facts)
-                   turn.principal writers
-               in
+               let writers = asking_writers turn ~facts writers in
                Ask { turn; tool_name; input; resolve; target; writers; facts; answerer })
       in
       capture before_review
@@ -342,6 +343,30 @@ let check_judge review =
 
 let accepts review reviewer = check_reviewer review reviewer = Registry.Authorized
 
+(* An approval answers the question of the turn that asked it. The turn it
+   wakes works for nobody on an Operator Keeper, so the same call would raise
+   a different question there and the answer would never fit. Read the call as
+   the asking turn did: for that principal, over the live record. *)
+let as_asked review origin =
+  let turn = review.turn in
+  let principal = turn.asked_for origin in
+  if Law.principal_eqb Person.equal principal turn.principal
+  then review
+  else
+    let turn = { turn with principal } in
+    match record turn with
+    | Law.Unrecorded ->
+      (* No approval holds without a record; [still_asked] refuses it. *)
+      { review with turn }
+    | Recorded ids as writers ->
+      let facts = review.facts in
+      { review with
+        turn
+      ; writers = asking_writers turn ~facts ids
+      ; answerer = answerer_of turn ~rules:(rules turn) ~writers ~facts review.target.kind
+      }
+;;
+
 let gate review ?cycle_grant ~causal_context ~on_deferred () =
   let turn = review.turn in
   let base_path = turn.config.base_path and keeper_name = turn.meta.name in
@@ -351,7 +376,7 @@ let gate review ?cycle_grant ~causal_context ~on_deferred () =
   let redact_text = Keeper_secret_redaction.redact_approval_text redaction in
   let fingerprint = Keeper_approval_request_fingerprint.request_fingerprint in
   let arguments = Keeper_approval_request_fingerprint.canonical_request_json review.input in
-  let input =
+  let question review =
     `Assoc
       [ "tool", `String review.tool_name
       ; "arguments", `String (Keeper_tool_approval_policy.printed_input ~redact_text arguments)
@@ -369,7 +394,8 @@ let gate review ?cycle_grant ~causal_context ~on_deferred () =
       ]
   in
   let request : Gate.request =
-    { keeper_name; base_path; input
+    { keeper_name; base_path
+    ; input = question review
     ; operation =
         Gate.scoped_review_operation
           (match review.answerer with
@@ -382,17 +408,18 @@ let gate review ?cycle_grant ~causal_context ~on_deferred () =
     ; sandbox_profile = None
     }
   in
-  let authorize ~answer ~approved_input =
+  let authorize ~answer ~(approved : Keeper_approval_queue_rules_types.pending_approval) =
+    let asked = as_asked review approved.origin in
     let status =
-      if not (String.equal (fingerprint input) (fingerprint approved_input))
+      if not (String.equal (fingerprint (question asked)) (fingerprint approved.input))
       then Registry.Obsolete
       else
         match answer with
-        | Keeper_approval_queue_grant.Answered_by_judge -> check_judge review
+        | Keeper_approval_queue_grant.Answered_by_judge -> check_judge asked
         | Keeper_approval_queue_grant.Answered_by_person reviewer ->
           (match Person.of_string reviewer with
            | Error _ -> Registry.Unauthorized
-           | Ok person -> check_reviewer review (Law.Masc_person person))
+           | Ok person -> check_reviewer asked (Law.Masc_person person))
     in
     match status with
     | Registry.Authorized -> Gate.Eligible

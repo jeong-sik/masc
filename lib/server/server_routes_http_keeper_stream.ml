@@ -114,7 +114,7 @@ type user_input_block = Keeper_multimodal_input.user_input_block =
 type admission_intent = Queue_only | Interactive of {
   control_token : string; target : Keeper_owner_registry.interactive_target option }
 
-type request_sender =
+type request_sender = Keeper_request_speaker.sender =
   | Route_speaker
   | Sender_keeper of Keeper_identity.Keeper_id.t
   | Agent_session of string
@@ -197,25 +197,7 @@ let chat_surface_of_request payload =
       { label = payload.channel; address = gate_address_of_request payload }
   else Surface_ref.Dashboard { session_id = None }
 
-(* Who sent a durable operation, read from its typed source. Only
-   [Keeper_tool_surface_ops.submit_agent_operation] writes the Agent surface,
-   and it writes a sender Keeper exactly for a Keeper's own turn, so the Agent
-   surface without one is a [Named_caller]: an MCP client or an HTTP tool
-   route. Its [submitted_by] is the name it gave. The Agent surface never
-   carries a connector speaker ([Keeper_chat_operation_payload] refuses one). *)
-let request_sender_of_source (source : Keeper_chat_operation_payload.decoded_source) =
-  match source.sender_keeper with
-  | Some keeper_id -> Sender_keeper keeper_id
-  | None ->
-    (match source.surface with
-     | Surface_ref.Agent -> Agent_session source.submitted_by
-     | Surface_ref.Dashboard _
-     | Surface_ref.Discord _
-     | Surface_ref.Slack _
-     | Surface_ref.Webhook _
-     | Surface_ref.Broadcast
-     | Surface_ref.Gate _ -> Route_speaker)
-;;
+let request_sender_of_source = Keeper_request_speaker.sender_of_source
 
 (* [Owner] is what is left once the request names neither a sender nor a
    connector speaker. It is not an authentication fact. A Keeper's
@@ -259,40 +241,10 @@ let approval_gate_for_speaker (speaker : Keeper_chat_store.speaker) ~create =
   | Keeper_chat_store.Keeper -> None
 
 (* The same four cases as [chat_speaker_of_request], as the typed speaker the
-   turn stamps on the User message it creates, and a guest beside them. The
-   Librarian reads the conversation, not the chat store, so the speaker has
-   to travel with the message. [chat_writer] is the judgment the turn's
-   owner and principal read too: a writer it names a guest speaks as one,
-   and is never the owner, whatever the route's account field holds. *)
-let input_person_of_parts ~chat_writer ~sender ~channel ~channel_user_id ~channel_user_name =
-  let account () =
-    { Keeper_input_speaker.channel =
-        (let ch = String.trim channel in
-         if ch = "" then "gate" else ch)
-    ; user_id = (if String.trim channel_user_id = "" then None else Some channel_user_id)
-    ; user_name =
-        (let name = String.trim channel_user_name in
-         if name = "" then None else Some name)
-    }
-  in
-  match sender, (chat_writer : Keeper_chat_writer.t) with
-  | Sender_keeper keeper_id, _ -> Keeper_input_speaker.Keeper keeper_id
-  | Agent_session name, _ -> Keeper_input_speaker.Agent_session name
-  | Route_speaker, Slack_turn_admission_laws.Guest -> Keeper_input_speaker.Guest (account ())
-  | ( Route_speaker
-    , ( Slack_turn_admission_laws.Allowed (_ : Authz_types.User_id.t)
-      | Slack_turn_admission_laws.Refused
-      | Slack_turn_admission_laws.Zone_unreadable
-      | Slack_turn_admission_laws.Links_off
-      | Slack_turn_admission_laws.No_environment
-      | Slack_turn_admission_laws.Not_slack ) ) ->
-    if String.trim channel_user_id <> ""
-    then Keeper_input_speaker.External (account ())
-    else Keeper_input_speaker.Owner
-
+   turn stamps on the User message it creates. *)
 let input_speaker_of_request ~chat_writer payload =
   Keeper_input_speaker.Person
-    (input_person_of_parts
+    (Keeper_request_speaker.person_of_parts
        ~chat_writer
        ~sender:payload.sender
        ~channel:payload.channel
@@ -972,15 +924,7 @@ let operation_payload_of_json ?base_path ?connector_source ?batch
       ~turn_instructions:input.turn_instructions
       ~surface_context:input.surface_context
   in
-  let sender = request_sender_of_source source in
-  let speaker =
-    input_person_of_parts
-      ~chat_writer
-      ~sender
-      ~channel:source.channel
-      ~channel_user_id:source.channel_user_id
-      ~channel_user_name:source.channel_user_name
-  in
+  let speaker = Keeper_request_speaker.person_of_source ~chat_writer source in
   let entry =
     { Keeper_input_entry.speaker = Keeper_input_speaker.Person speaker
     ; writer =
@@ -1077,7 +1021,7 @@ let operation_payload_of_json ?base_path ?connector_source ?batch
     ; channel_user_id = source.channel_user_id
     ; channel_user_name = source.channel_user_name
     ; channel_workspace_id = source.channel_workspace_id
-    ; sender
+    ; sender = request_sender_of_source source
     ; attachments = input.attachments
     ; direct_message
       (* Rebuilt from the durable operation for execution, not received from

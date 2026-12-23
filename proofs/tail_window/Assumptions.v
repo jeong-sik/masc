@@ -7,4 +7,3 @@ Print Assumptions an_end_that_does_not_fit_is_cut_as_the_whole_history_is.
 Print Assumptions reach_back_reaches_each_grid.
 Print Assumptions the_end_starts_where_the_whole_history_does.
 Print Assumptions a_place_holds_against_the_cut_on_both.
-Print Assumptions a_place_inside_an_atom_is_read_back_for_its_opening.

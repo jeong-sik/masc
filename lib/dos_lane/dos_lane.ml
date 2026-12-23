@@ -51,13 +51,6 @@ type previous_autosave_consent = Saves.consent =
   | Keep_previous_autosave
   | Discard_previous_autosave
 
-(* Both files a start would touch: [previous] is what it would discard and
-   [current] is what moves into its place. *)
-type discard = held_autosave Saves.discard =
-  { previous : held_autosave
-  ; current : held_autosave
-  }
-
 type error =
   | Activity_disabled
   | Activity_unobserved
@@ -69,7 +62,7 @@ type error =
   | Unsaveable of string
   | Checkpoint_refused of Machine_checkpoint.error
   | Other_program of { expected : string; loaded : string }
-  | Would_discard_previous_autosave of discard
+  | Would_discard_previous_autosave of held_autosave Saves.discard
   | No_room of Machine_checkpoint.no_room
 
 let error_to_string = function
@@ -90,11 +83,11 @@ let error_to_string = function
   | Checkpoint_refused e -> Machine_checkpoint.error_to_string e
   | Other_program { expected; loaded } ->
     Printf.sprintf "%s is loaded now, not %s, so nothing was pressed" loaded expected
-  | Would_discard_previous_autosave { previous = Held s; current = _ } ->
+  | Would_discard_previous_autosave { Saves.previous = Held s; current = _ } ->
     Printf.sprintf
       "the previous autosave (%s, %d steps, saved by %s) would be replaced, so nothing was done"
       s.program s.steps s.saved_by
-  | Would_discard_previous_autosave { previous = Held_unreadable reason; current = _ } ->
+  | Would_discard_previous_autosave { Saves.previous = Held_unreadable reason; current = _ } ->
     Printf.sprintf
       "the previous autosave file cannot be read (%s) and would be replaced, so nothing was done"
       reason
@@ -420,12 +413,7 @@ let autosave_prev_slot =
    filesystem maps "AUTOSAVE" onto autosave.ckpt. *)
 type named_slot = Machine_checkpoint.slot
 
-type slot = named_slot Saves.slot =
-  | Named of named_slot
-  | Current_autosave
-  | Previous_autosave
-
-let classify_slot slot =
+let classify_slot slot : named_slot Saves.slot =
   let name = String.lowercase_ascii (Machine_checkpoint.slot_to_string slot) in
   if String.equal name (Machine_checkpoint.slot_to_string autosave_slot) then Current_autosave
   else if String.equal name (Machine_checkpoint.slot_to_string autosave_prev_slot) then
@@ -437,7 +425,7 @@ let classify_slot slot =
    file however the caller spelled it: on a case-sensitive filesystem
    "AUTOSAVE.ckpt" is another file, and on a case-folding one a write counter
    keyed by that spelling would miss the lane's own writes to autosave.ckpt. *)
-let checkpoint_slot = function
+let checkpoint_slot : named_slot Saves.slot -> Machine_checkpoint.slot = function
   | Named named -> named
   | Current_autosave -> autosave_slot
   | Previous_autosave -> autosave_prev_slot
@@ -1778,7 +1766,7 @@ type restore_payload = {
   restore_ledger_path : string;
   restore_saves_dir : string;
   restore_checkpoint_dir : string;
-  restore_slot : slot;
+  restore_slot : named_slot Saves.slot;
       (* Classified once by [prepare_restore]; its file is [checkpoint_slot]. *)
   restore_consent : previous_autosave_consent;
   restore_slot_writes : int;

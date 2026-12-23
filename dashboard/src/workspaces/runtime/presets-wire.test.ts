@@ -16,11 +16,12 @@ describe('presets at the wire boundary', () => {
     expect(decoded.unreadable).toEqual([{ name: 'broken', reason: 'manifest.json: invalid JSON' }])
   })
 
-  it('reads a job with steps of its own and one that follows the default order', () => {
+  it('reads a preset with lane settings it did not record, removes or sets', () => {
     const decoded = decodePresetShow(show('default'))
-    const [own, following] = decoded.preset.lanes
-    expect(own?.steps?.map(step => [step.model, step.effort])).toEqual([['claude-opus-5-6', 'high'], ['glm-5.3-flash', undefined]])
-    expect(following?.steps).toBeNull()
+    const [recorded, removed] = decoded.preset.lanes
+    expect(recorded?.max_output_tokens).toBe(4096)
+    expect(recorded && 'thinking' in recorded).toBe(false)
+    expect(removed?.thinking).toBeNull()
     expect(decoded.saved_settings).toEqual({ status: 'differs' })
   })
 

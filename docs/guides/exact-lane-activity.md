@@ -55,7 +55,7 @@ Exact run reading records that outcome.
 
 ## Upgrade notes
 
-Prompt presets capture and restore lane activity with the steps of each lane;
+Prompt presets capture and restore lane activity with their candidate lists;
 the autosave records the activity before restoration. Saved preset lane entries
 require a Boolean `enabled`. Presets lacking that field are refused explicitly;
 recapture the desired state rather than assigning a default to an old snapshot.

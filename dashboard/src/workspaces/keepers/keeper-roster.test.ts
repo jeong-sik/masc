@@ -14,7 +14,7 @@ import type {
 
 const keeper = (name: string, more: Partial<KeeperRosterItem> = {}): KeeperRosterItem => ({
   name, ownership: { kind: 'operator' }, status: 'running', phase: 'running', health: 'healthy', paused: false, keepalive_running: true,
-  activation_mode: 'autonomous', runtime_id: 'main', sandbox_profile: 'microvm', group: 'co',
+  activation_mode: 'autonomous', runtime_id: 'rt-1', sandbox_profile: 'microvm', group: 'co',
   context_ratio: 0.4, context_tokens: 1, context_max: 2, context_unavailable_reason: null,
   attention: { state: 'clear' },
   runtime_blocker_summary: null, last_failure: null, directory_issue: null, turns_24h: 3,
@@ -92,19 +92,19 @@ describe('a roster row', () => {
     expect(seen.get('b-turn')?.lines).toEqual(twoLines)
   })
 
-  it('says only the model order of a Keeper that is in no turn', () => {
+  it('says only the settings of a Keeper that is in no turn', () => {
     const seen = rows([
       keeper('a-idle'),
       keeper('b-waiting', { waiting_summary: waiting(3) }),
       keeper('c-unread', { waiting_summary: { unavailable: true, reason: null } }),
       keeper('d-none-waiting', { waiting_summary: waiting(0) }),
     ])
-    expect(seen.get('a-idle')).toMatchObject({ line: '「main」 순서', hover: '「main」 순서', parts: null })
+    expect(seen.get('a-idle')).toMatchObject({ line: 'rt-1', hover: 'rt-1', parts: null })
     // A list that was read and holds nothing is not a count to show.
-    expect(seen.get('d-none-waiting')).toMatchObject({ line: '「main」 순서', hover: '「main」 순서', parts: null })
-    expect(seen.get('b-waiting')).toMatchObject({ line: '대기 3 · 「main」 순서', hover: '대기 3 · 「main」 순서', parts: null })
+    expect(seen.get('d-none-waiting')).toMatchObject({ line: 'rt-1', hover: 'rt-1', parts: null })
+    expect(seen.get('b-waiting')).toMatchObject({ line: '대기 3 · rt-1', hover: '대기 3 · rt-1', parts: null })
     // A waiting list that could not be read is said as that, not as nothing waiting.
-    expect(seen.get('c-unread')).toMatchObject({ line: '대기 목록 읽기 실패 · 「main」 순서', parts: null })
+    expect(seen.get('c-unread')).toMatchObject({ line: '대기 목록 읽기 실패 · rt-1', parts: null })
   })
 
   it('says what an open turn is doing, then how much waits, and keeps a waiting read failure first', () => {
@@ -118,11 +118,11 @@ describe('a roster row', () => {
         waiting_summary: { unavailable: true, reason: 'store locked' },
       }),
     ])
-    expect(seen.get('a-turn')).toMatchObject({ line: 'Execute', parts: ['Execute'], hover: 'Execute · 도구 실행 중 · 「main」 순서', waitingUnread: null })
-    expect(seen.get('d-turn-none-waiting')).toMatchObject({ line: 'Execute', parts: ['Execute'], hover: 'Execute · 도구 실행 중 · 「main」 순서', waitingUnread: null })
+    expect(seen.get('a-turn')).toMatchObject({ line: 'Execute', parts: ['Execute'], hover: 'Execute · 도구 실행 중 · rt-1', waitingUnread: null })
+    expect(seen.get('d-turn-none-waiting')).toMatchObject({ line: 'Execute', parts: ['Execute'], hover: 'Execute · 도구 실행 중 · rt-1', waitingUnread: null })
     expect(seen.get('b-turn-waiting')).toMatchObject({
       line: 'Execute · 대기 3', parts: ['Execute', ' · 대기 3'], trailingWaiting: ' · 대기 3', waitingUnread: null,
-      hover: 'Execute · 도구 실행 중 · 대기 3 · 「main」 순서',
+      hover: 'Execute · 도구 실행 중 · 대기 3 · rt-1',
     })
     // A waiting read failure stays first so a narrow row cannot drop it and look like 0 waiting.
     expect(seen.get('c-turn-unread')).toMatchObject({
@@ -131,7 +131,7 @@ describe('a roster row', () => {
       waitingUnread: 'true',
       unreadMarker: '대기 목록 읽기 실패',
       trailingWaiting: null,
-      hover: 'Execute · 도구 실행 중 · 대기 목록 읽기 실패 · 「main」 순서',
+      hover: 'Execute · 도구 실행 중 · 대기 목록 읽기 실패 · rt-1',
     })
     expect(seen.get('e-turn-words-unread')).toMatchObject({
       line: '대기 ? · 준비 중 · 작업공간 메모리',
@@ -139,7 +139,7 @@ describe('a roster row', () => {
       waitingUnread: 'true',
       unreadMarker: '대기 목록 읽기 실패: store locked',
       trailingWaiting: null,
-      hover: '준비 중 · 작업공간 메모리 · 대기 목록 읽기 실패 · 「main」 순서',
+      hover: '준비 중 · 작업공간 메모리 · 대기 목록 읽기 실패 · rt-1',
     })
   })
 
@@ -151,9 +151,9 @@ describe('a roster row', () => {
       keeper('idle-with-schedules', { waiting_summary: idleInventory }),
       keeper('manual-turn', { keepalive_running: false, active_turn: turn([tool('Execute', 'executing')]) }),
     ])
-    expect(seen.get('stopped')).toMatchObject({ line: '자동 실행 꺼짐 · 대기 57 · 예약 2 · 「main」 순서' })
-    expect(seen.get('paused')).toMatchObject({ line: '일시정지 · 대기 목록 읽기 실패 · 「main」 순서' })
-    expect(seen.get('idle-with-schedules')).toMatchObject({ line: '예약 5 · 「main」 순서' })
+    expect(seen.get('stopped')).toMatchObject({ line: '자동 실행 꺼짐 · 대기 57 · 예약 2 · rt-1' })
+    expect(seen.get('paused')).toMatchObject({ line: '일시정지 · 대기 목록 읽기 실패 · rt-1' })
+    expect(seen.get('idle-with-schedules')).toMatchObject({ line: '예약 5 · rt-1' })
     expect(seen.get('manual-turn')).toMatchObject({ line: 'Execute' })
   })
 
@@ -166,10 +166,10 @@ describe('a roster row', () => {
       keeper('b-not-started', { active_turn: turn([tool('Read', 'requested'), tool('Grep', 'requested')]) }),
     ])
     expect(seen.get('a-several')).toMatchObject({
-      line: 'Execute 외 2건 · 대기 3', parts: ['Execute', ' 외 2건', ' · 대기 3'], hover: 'Execute 외 2건 · 도구 실행 중 · 대기 3 · 「main」 순서',
+      line: 'Execute 외 2건 · 대기 3', parts: ['Execute', ' 외 2건', ' · 대기 3'], hover: 'Execute 외 2건 · 도구 실행 중 · 대기 3 · rt-1',
     })
     expect(seen.get('b-not-started')).toMatchObject({
-      line: 'Read 외 1건', parts: ['Read', ' 외 1건'], hover: 'Read 외 1건 · 도구 호출 준비 · 「main」 순서',
+      line: 'Read 외 1건', parts: ['Read', ' 외 1건'], hover: 'Read 외 1건 · 도구 호출 준비 · rt-1',
     })
   })
 
@@ -202,11 +202,11 @@ describe('a roster row', () => {
     expect(seen.get('b-thinking')).toMatchObject({ line: '추론 중', words: '추론 중' })
     expect(seen.get('c-preparing')).toMatchObject({
       line: '준비 중 · 작업공간 메모리 · 대기 2', parts: ['준비 중 · 작업공간 메모리', ' · 대기 2'],
-      hover: '준비 중 · 작업공간 메모리 · 대기 2 · 「main」 순서',
+      hover: '준비 중 · 작업공간 메모리 · 대기 2 · rt-1',
     })
     expect(seen.get('d-step-stopped')).toMatchObject({ line: '도구 준비 중 예외', words: '도구 준비 중 예외' })
     expect(seen.get('e-attempt-failed')).toMatchObject({ line: '시도 실패', words: '시도 실패', name: null })
-    expect(seen.get('f-unseen')).toMatchObject({ line: '턴 실행 중', words: '턴 실행 중', hover: '턴 실행 중 · 「main」 순서' })
+    expect(seen.get('f-unseen')).toMatchObject({ line: '턴 실행 중', words: '턴 실행 중', hover: '턴 실행 중 · rt-1' })
   })
 
   it('uses the current effect check on the attention roster', () => {
@@ -287,7 +287,7 @@ describe('a roster row', () => {
     })
     expect(rows(keepers).get('alpha')?.line).toBe('Grep')
     const seen = rows(keepers, sent)
-    expect(seen.get('alpha')).toMatchObject({ line: 'Execute 외 1건', hover: 'Execute 외 1건 · 도구 실행 중 · 「main」 순서' })
+    expect(seen.get('alpha')).toMatchObject({ line: 'Execute 외 1건', hover: 'Execute 외 1건 · 도구 실행 중 · rt-1' })
     // The same owner key on another Keeper's turn is another turn.
     expect(seen.get('beta')?.line).toBe('Read')
   })

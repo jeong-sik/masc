@@ -9,7 +9,8 @@ import {
   currentAdmin, loadOutputLabels, loadRoles, previewRoles, RoleError, roleTarget, saveRoles,
   type RolePreview, type RoleSnapshot, type RoleTarget, type Session,
 } from './addon-role-store'
-import { renderTomlKeySegment, sameSlots } from './addon-role-toml'
+import { sameSlots } from './addon-role-toml'
+import { renderTomlKeySegment } from './lane-toml-editor'
 import './addon-role-panel.css'
 
 interface Props { readonly module: RackModule; readonly epoch: number; readonly expanded: boolean }

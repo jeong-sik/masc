@@ -5,13 +5,14 @@ import { DEFAULT_GET_TIMEOUT_MS } from '../../config/constants'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests } from '../../core/auth'
 import { makeSignedInSession } from '../../test-support/auth-session'
+import { isRuntimeResolvedGqlUrl, runtimeResolvedGqlBody } from '../../test-support/runtime-resolved-graphql'
 import {
   gqlScheduledAutomationPageData,
   isScheduledAutomationPageRead,
 } from '../../test-support/gate-graphql'
 import { RoutedScreen } from '../../test-support/routed-screen'
 import { KeeperConfigTab } from './keeper-config-tab'
-import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
+import { NO_RUNTIME_ASSIGNMENT_LABEL } from '../runtime/runtime-target-select'
 import { resourceCache } from '../../core/resource-cache'
 import { resetRouterForTests } from '../../routes/router'
 
@@ -109,7 +110,7 @@ interface PatchBody {
   readonly changes?: readonly { readonly full_key?: string; readonly value?: unknown }[]
 }
 
-const CONTEXT_AND_ACTIVATION_SCHEMA = {
+const CONTEXT_AND_RUNTIME_SCHEMA = {
   target: 'keeper:alpha',
   keeper: 'alpha',
   file_exists: true,
@@ -117,7 +118,7 @@ const CONTEXT_AND_ACTIVATION_SCHEMA = {
   categories: [{
     id: 'keepers_runtime',
     title: 'Runtime',
-    field_count: 3,
+    field_count: 2,
     fields: [
       {
         table: 'keeper',
@@ -135,27 +136,12 @@ const CONTEXT_AND_ACTIVATION_SCHEMA = {
         description: '',
       },
       {
-        table: 'keeper',
-        key: 'activation_mode',
-        full_key: 'keeper.activation_mode',
-        type: 'enum',
-        enum_values: ['autonomous', 'manual'],
-        current_value: 'autonomous',
-        default_value: null,
-        provenance: 'keeper',
-        value_state: 'written_unshipped',
-        reload_scope: 'next_turn',
-        secret: false,
-        writable: true,
-        description: '',
-      },
-      {
         table: 'runtime.assignments',
         key: 'runtime',
         full_key: 'runtime.assignments.runtime',
         type: 'runtime_target',
-        enum_values: ['main', 'review'],
-        current_value: 'main',
+        enum_values: ['runtime-a', 'runtime-b'],
+        current_value: 'runtime-a',
         default_value: null,
         provenance: 'project',
         value_state: 'written_unshipped',
@@ -175,7 +161,7 @@ function stubConfigApi(options: { readonly holdPatchReply?: boolean; readonly pa
   const held: (() => void)[] = []
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
-    if (url.includes('/api/v1/config/schema')) return options.readSchema?.() ?? envelope(CONTEXT_AND_ACTIVATION_SCHEMA)
+    if (url.includes('/api/v1/config/schema')) return options.readSchema?.() ?? envelope(CONTEXT_AND_RUNTIME_SCHEMA)
     if (url.includes('/api/v1/config/patch')) {
       const body = JSON.parse(String(init?.body ?? '{}')) as PatchBody
       patchBodies.push(body)
@@ -206,8 +192,8 @@ function renderAlpha() {
     view,
     diff: () => view.container.querySelector('.kp-diff')?.textContent ?? null,
     contextInput: () => waitFor(() => view.getByLabelText('keeper.max_context_override')),
-    pickActivation: (value: string) =>
-      fireEvent.change(view.getByLabelText('keeper.activation_mode'), { target: { value } }),
+    pickRuntime: (value: string) =>
+      fireEvent.change(view.getByLabelText('runtime.assignments.runtime'), { target: { value } }),
     preview: () => fireEvent.click(view.getByRole('button', { name: '변경 미리보기' })),
     apply: () => fireEvent.click(view.getByRole('button', { name: '설정 적용' })),
   }
@@ -253,7 +239,7 @@ describe('Keeper connections', () => {
   function setup(request: (url: string) => Response | Promise<Response>) {
     vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (url.includes('/config/schema')) return envelope(CONTEXT_AND_ACTIVATION_SCHEMA)
+      if (url.includes('/config/schema')) return envelope(CONTEXT_AND_RUNTIME_SCHEMA)
       if (isScheduledAutomationPageRead(url)) return json({ data: gqlScheduledAutomationPageData([]) })
       if (url.endsWith('/webhooks')) return json({ keeper: 'alpha', complete: true, connections: [] })
       if (url.includes('/graphql')) return json({ data: { gateConnectors: [] } })
@@ -283,7 +269,7 @@ describe('Keeper connections', () => {
           },
         }), { headers: { 'content-type': 'application/json' } })
       }
-      if (source === 'schema') return envelope(CONTEXT_AND_ACTIVATION_SCHEMA)
+      if (source === 'schema') return envelope(CONTEXT_AND_RUNTIME_SCHEMA)
       if (source === 'attached-tools') return json({ providers: [github] })
       return json({ data: gqlScheduledAutomationPageData([]) })
     })
@@ -388,7 +374,7 @@ describe('Keeper connections', () => {
     const writes: Array<{ path: string, body: unknown }> = []
     vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      if (url.includes('/config/schema')) return envelope(CONTEXT_AND_ACTIVATION_SCHEMA)
+      if (url.includes('/config/schema')) return envelope(CONTEXT_AND_RUNTIME_SCHEMA)
       if (isScheduledAutomationPageRead(url)) return json({ data: gqlScheduledAutomationPageData([]) })
       if (url.endsWith('/webhooks')) return json({ keeper: 'alpha', complete: true, connections: [] })
       if (url.includes('/graphql')) return json({ data: { gateConnectors: [] } })
@@ -674,7 +660,7 @@ describe('KeeperConfigTab categories', () => {
     const voice = keeperField('voice_always_allow', 'boolean', false)
     const stats = keeperField('telemetry_feedback_enabled', 'boolean', true)
     const api = stubConfigApi({ readSchema: () => envelope({
-      ...CONTEXT_AND_ACTIVATION_SCHEMA,
+      ...CONTEXT_AND_RUNTIME_SCHEMA,
       categories: [
         category('routing_failover', []),
         category('economy_connectors', [voice]),
@@ -715,7 +701,7 @@ describe('KeeperConfigTab categories', () => {
     const size = keeperField('max_context_override', 'integer', 8192)
     const voice = keeperField('voice_always_allow', 'boolean', false)
     const api = stubConfigApi({ readSchema: () => envelope({
-      ...CONTEXT_AND_ACTIVATION_SCHEMA,
+      ...CONTEXT_AND_RUNTIME_SCHEMA,
       categories: [category('config', [size]), category('voice', [voice])],
     }) })
     const { view, contextInput, apply } = renderAlpha()
@@ -745,7 +731,7 @@ describe('KeeperConfigTab categories', () => {
   it('falls back when the selected section empties and shows new fields even in previously empty categories', async () => {
     const future = keeperField('future_option', 'string', 'original')
     let categories = [category('routing_failover', []), category('extra', [future])]
-    const api = stubConfigApi({ readSchema: () => envelope({ ...CONTEXT_AND_ACTIVATION_SCHEMA, categories }) })
+    const api = stubConfigApi({ readSchema: () => envelope({ ...CONTEXT_AND_RUNTIME_SCHEMA, categories }) })
     const { view } = renderAlpha()
     await view.findByLabelText(future.full_key)
     const reload = view.getByRole('button', { name: '스키마 새로고침' })
@@ -766,7 +752,7 @@ describe('KeeperConfigTab categories', () => {
     const network = { ...keeperField('network_mode', 'enum', 'none'), default_value: 'none', provenance: 'default', value_state: 'inherited', enum_values: ['none', 'inherit'] }
     const native = { ...keeperField('native', 'enum', null, 'keeper.tools'), provenance: 'default', value_state: 'inherited', enum_values: ['none', 'read'] }
     const api = stubConfigApi({ readSchema: () => envelope({
-      ...CONTEXT_AND_ACTIVATION_SCHEMA,
+      ...CONTEXT_AND_RUNTIME_SCHEMA,
       categories: [category('sandbox_infra', [profile, network, native])],
     }) })
     const { view, preview } = renderAlpha()
@@ -790,7 +776,7 @@ describe('KeeperConfigTab categories', () => {
     const backend = { ...keeperField('microvm_backend', 'enum', 'apple_container'), enum_values: ['apple_container'] }
     const context = keeperField('max_context_override', 'integer', 8192)
     const api = stubConfigApi({ readSchema: () => envelope({
-      ...CONTEXT_AND_ACTIVATION_SCHEMA,
+      ...CONTEXT_AND_RUNTIME_SCHEMA,
       categories: [category('config', [skills, tools, backend, context])],
     }) })
     const { view, preview } = renderAlpha()
@@ -811,7 +797,7 @@ describe('KeeperConfigTab categories', () => {
     let reads = 0
     const api = stubConfigApi({ readSchema: () => ++reads === 2
       ? json({ error: { message: 'offline' } }, 503)
-      : envelope(CONTEXT_AND_ACTIVATION_SCHEMA) })
+      : envelope(CONTEXT_AND_RUNTIME_SCHEMA) })
     const { view, contextInput } = renderAlpha()
     const input = await contextInput() as HTMLInputElement
     const refresh = view.getByRole('button', { name: '스키마 새로고침' })
@@ -848,7 +834,7 @@ describe('KeeperConfigTab categories', () => {
   it('protects names typed into a list that has since been switched off', async () => {
     const skills = { ...keeperField('names', 'string_list', [], 'keeper.skills'), provenance: 'default' }
     stubConfigApi({ readSchema: () => envelope({
-      ...CONTEXT_AND_ACTIVATION_SCHEMA, categories: [category('skills', [skills])],
+      ...CONTEXT_AND_RUNTIME_SCHEMA, categories: [category('skills', [skills])],
     }) })
     const { view } = renderAlpha()
     const limit = await view.findByRole('checkbox')
@@ -867,7 +853,7 @@ describe('KeeperConfigTab categories', () => {
     let reads = 0
     const api = stubConfigApi({
       holdPatchReply: true,
-      readSchema: () => ++reads === 2 ? held : envelope(CONTEXT_AND_ACTIVATION_SCHEMA),
+      readSchema: () => ++reads === 2 ? held : envelope(CONTEXT_AND_RUNTIME_SCHEMA),
     })
     const { view, contextInput, apply } = renderAlpha()
     const input = await contextInput()
@@ -895,7 +881,7 @@ describe('KeeperConfigTab categories', () => {
     const tools = keeperField('attached_allow', 'string_list', ['a', 'b'], 'keeper.tools')
     const skills = { ...keeperField('names', 'string_list', [], 'keeper.skills'), provenance: 'default' }
     const api = stubConfigApi({ readSchema: () => envelope({
-      ...CONTEXT_AND_ACTIVATION_SCHEMA,
+      ...CONTEXT_AND_RUNTIME_SCHEMA,
       categories: [category('tools', [tools]), category('skills', [skills])],
     }) })
     const { view, preview } = renderAlpha()
@@ -922,7 +908,7 @@ describe('KeeperConfigTab categories', () => {
     const image = keeperField('sandbox_image', 'string', 'base')
     const endpoint = keeperField('remote_endpoint', 'string', null)
     const api = stubConfigApi({ readSchema: () => envelope({
-      ...CONTEXT_AND_ACTIVATION_SCHEMA,
+      ...CONTEXT_AND_RUNTIME_SCHEMA,
       categories: [category('sandbox_infra', [profile, image, endpoint])],
     }) })
     const { view, apply } = renderAlpha()
@@ -965,12 +951,12 @@ describe('KeeperConfigTab Diff preview', () => {
     tab.preview()
     await waitFor(() => expect(tab.diff()).toContain('+keeper.max_context_override = 400000'))
 
-    tab.pickActivation('manual')
+    tab.pickRuntime('runtime-b')
     expect(tab.diff()).toBeNull()
     expect(tab.view.queryByText('변경 내용')).toBeNull()
 
     tab.preview()
-    await waitFor(() => expect(tab.diff()).toContain('+keeper.activation_mode = manual'))
+    await waitFor(() => expect(tab.diff()).toContain('+runtime.assignments.runtime = runtime-b'))
     expect(tab.diff()).toContain('+keeper.max_context_override = 400000')
     expect(api.patchBodies).toHaveLength(2)
   })
@@ -1028,7 +1014,7 @@ describe('KeeperConfigTab Diff preview', () => {
     tab.preview()
     await waitFor(() => expect(api.patchBodies).toHaveLength(1))
 
-    tab.pickActivation('manual')
+    tab.pickRuntime('runtime-b')
     api.releasePatchReplies()
     // The buttons re-enable in the same render that stores the late reply.
     await waitFor(() =>
@@ -1044,16 +1030,17 @@ describe('KeeperConfigTab Diff preview', () => {
     tab.apply()
     await waitFor(() => expect(tab.view.getByText('적용 완료')).toBeTruthy())
 
-    tab.pickActivation('manual')
+    tab.pickRuntime('runtime-b')
     expect(tab.view.getByText('적용 완료')).toBeTruthy()
     expect(tab.diff()).toContain('+keeper.max_context_override = 400000')
   })
 })
 
-describe('KeeperConfigTab model order', () => {
+describe('KeeperConfigTab runtime picker', () => {
   beforeEach(() => {
     resetAuthStateForTests()
     resourceCache.clearAll()
+    authSession.value = makeSignedInSession({ role: 'admin', csrfToken: 'csrf-keeper-admin' })
   })
 
   afterEach(() => {
@@ -1061,24 +1048,60 @@ describe('KeeperConfigTab model order', () => {
     vi.unstubAllGlobals()
     resourceCache.clearAll()
     resetAuthStateForTests()
-    resetRelayEnvironmentForTest()
   })
 
-  it('has a card of its own and is no field of the TOML', async () => {
-    authSession.value = makeSignedInSession({ role: 'admin', csrfToken: 'csrf-keeper-admin' })
-    stubConfigApi()
-    const { view, contextInput } = renderAlpha()
-    await contextInput()
-    expect(view.getByTestId('keeper-order-card')).toBeTruthy()
-    expect(view.queryByText('runtime.assignments.runtime')).toBeNull()
+  const resolvedRuntime = (id: string, state: 'verified' | 'blocked') => ({
+    id,
+    provider: 'Provider A',
+    provider_id: 'provider_a',
+    model: 'model-a',
+    effective_max_context: 128_000,
+    max_context_source: 'capability',
+    max_output_tokens: null,
+    is_local: false,
+    is_default: false,
+    quota_rest: null,
+    standing: { state, cause: state === 'blocked' ? 'connection' : null, until: null, until_by: null },
+    last_success: null,
   })
 
-  it('is left out for a session that may not change the Keeper', async () => {
-    authSession.value = makeSignedInSession({ role: 'worker' })
-    stubConfigApi()
-    const { view } = renderAlpha()
-    expect(await view.findByTestId('keeper-config-admin-locked')).toBeTruthy()
-    expect(view.queryByTestId('keeper-order-card')).toBeNull()
+  // The runtime field opens the runtime picker, not a select. A Keeper with no
+  // assignment reads as the default route with nothing picked, the list offers
+  // what can take a call now, and a pick reaches the draft the preview and
+  // apply buttons send.
+  it('opens the runtime picker with nothing picked for a Keeper that has none, and puts a pick in the draft', async () => {
+    const schema = structuredClone(CONTEXT_AND_RUNTIME_SCHEMA)
+    Object.assign(schema.categories[0]!.fields[1]!, { current_value: null })
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.includes('/api/v1/config/schema')) return envelope(schema)
+      if (isRuntimeResolvedGqlUrl(url)) {
+        return json(runtimeResolvedGqlBody({
+          config_path: '/workspace/.masc/config/runtime.toml',
+          default_route: 'runtime-a',
+          default_runtime: null,
+          runtimes: [resolvedRuntime('runtime-a', 'blocked'), resolvedRuntime('runtime-b', 'verified')],
+          lanes: [],
+          exact_lanes: { state: 'read', lanes: [] },
+          assignments: [],
+        }))
+      }
+      return json({})
+    }))
+
+    const view = render(html`<${RoutedScreen} screen=${KeeperConfigTab} keeperName="alpha" ownership=${{ kind: 'operator' }} onMutated=${vi.fn()} />`)
+    const picker = await waitFor(() => view.getByRole('group', { name: /runtime\.assignments\.runtime/ }))
+    const current = () => picker.querySelector('.kp-rtpick-current')?.textContent ?? ''
+
+    expect(current()).toContain(NO_RUNTIME_ASSIGNMENT_LABEL)
+    fireEvent.click(view.getByRole('button', { name: /바꾸기/ }))
+    expect(picker.querySelectorAll('button[aria-pressed="true"]')).toHaveLength(0)
+    // runtime-a is blocked and not offered; verified runtime-b is.
+    expect([...picker.querySelectorAll('button[data-choice]')].map((b) => b.getAttribute('data-choice')))
+      .toEqual(['runtime-b'])
+
+    fireEvent.click(picker.querySelector('button[data-choice="runtime-b"]') as HTMLButtonElement)
+    expect(current()).toContain('저장 전 · 저장된 값 ' + NO_RUNTIME_ASSIGNMENT_LABEL)
   })
 })
 
@@ -1110,7 +1133,7 @@ describe('KeeperConfigTab progressive disclosure and mode split', () => {
       const url = String(input)
       if (url.includes('/api/v1/config/schema')) {
         return envelope({
-          ...CONTEXT_AND_ACTIVATION_SCHEMA,
+          ...CONTEXT_AND_RUNTIME_SCHEMA,
           categories: [
             category('config', [customField, envField, inheritedField, asShippedField, optionalField]),
             category('voice', [untouchedCatField]),
@@ -1157,7 +1180,7 @@ describe('KeeperConfigTab progressive disclosure and mode split', () => {
     resetRouterForTests('/keepers/alpha/config?section=connections')
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (url.includes('/api/v1/config/schema')) return envelope(CONTEXT_AND_ACTIVATION_SCHEMA)
+      if (url.includes('/api/v1/config/schema')) return envelope(CONTEXT_AND_RUNTIME_SCHEMA)
       if (isScheduledAutomationPageRead(url)) return json({ data: gqlScheduledAutomationPageData([]) })
       return json({ providers: [] })
     }))

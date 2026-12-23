@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { runtimeReservedProviderIdsFixture } from '../lib/runtime-config-receipt.test-fixture'
 
 import { parseGraphqlRequest } from '../test-support/graphql-request'
 import {
@@ -26,8 +27,17 @@ import {
   fetchTelemetrySummary,
 } from './dashboard-telemetry'
 import {
+  fetchRuntimeDefaults,
+  fetchRuntimeModelMetrics,
+  fetchRuntimeProviders,
   fetchRuntimeTomlConfig,
+  patchRuntimeAssignment,
+  patchRuntimeExactSlot,
+  patchRuntimeLane,
+  patchRuntimeRouting,
+  patchRuntimeSpare,
   previewRuntimeTomlConfig,
+  probeOfficialClientLogin,
   saveRuntimeTomlConfig,
 } from './dashboard-runtime'
 
@@ -1560,6 +1570,33 @@ describe('setGateMode', () => {
 })
 
 describe('runtime.toml raw config API', () => {
+  const providerProtocols = [
+    {
+      protocol: 'openai-compatible-http',
+      transport: 'endpoint',
+      semantics: 'http_provider',
+      credential_policy: 'optional',
+      provider_fields: [],
+      required_provider_fields: [],
+    },
+    {
+      protocol: 'codex-app-server',
+      transport: 'command',
+      semantics: 'official_client',
+      credential_policy: 'forbidden',
+      provider_fields: [],
+      required_provider_fields: [],
+    },
+    {
+      protocol: 'acp',
+      transport: 'command',
+      semantics: 'official_client',
+      credential_policy: 'optional',
+      provider_fields: ['driver'],
+      required_provider_fields: ['driver'],
+    },
+  ]
+
   function isUnknownRecord(value: unknown): value is Record<string, unknown> {
     return typeof value === 'object' && value !== null && !Array.isArray(value)
   }
@@ -1639,6 +1676,61 @@ describe('runtime.toml raw config API', () => {
     expect(result.source_revision).toBe('a'.repeat(64))
   })
 
+  it.each([
+    ['missing list', undefined],
+    ['empty list', []],
+    ['non-string id', ['voice', 7]],
+    ['empty id', ['voice', '']],
+    ['duplicate id', ['voice', 'voice']],
+  ])('rejects %s of reserved provider ids on save receipt', async (_label, reserved) => {
+    const payload: Record<string, unknown> = committedPayload({
+      ok: true,
+      path: '/tmp/.masc/config/runtime.toml',
+      file_name: 'runtime.toml',
+      source_text: '[runtime]\n',
+      source_revision: 'a'.repeat(64),
+      provider_protocols: providerProtocols,
+    })
+    if (reserved === undefined) delete payload.reserved_provider_ids
+    else payload.reserved_provider_ids = reserved
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify(payload), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    })))
+
+    await expect(saveRuntimeTomlConfig('[runtime]\n', 'a'.repeat(64), { expectedSourcePath: '/tmp/.masc/config/runtime.toml' })).rejects.toThrow(/reserved provider id/)
+  })
+
+  it.each([
+    ['missing inventory', undefined],
+    ['empty inventory', []],
+    ['duplicate protocol', [providerProtocols[0], providerProtocols[0]]],
+    ['inconsistent official-client contract', [{
+      ...providerProtocols[1],
+      transport: 'endpoint',
+    }]],
+    ['unknown entry field', [{
+      ...providerProtocols[0],
+      client_owned: true,
+    }]],
+  ])('rejects %s from the backend protocol inventory on save receipt', async (_label, inventory) => {
+    const payload: Record<string, unknown> = committedPayload({
+      ok: true,
+      path: '/tmp/.masc/config/runtime.toml',
+      file_name: 'runtime.toml',
+      source_text: '[runtime]\n',
+      source_revision: 'a'.repeat(64),
+    })
+    if (inventory === undefined) delete payload.provider_protocols
+    else payload.provider_protocols = inventory
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify(payload), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    })))
+
+    await expect(saveRuntimeTomlConfig('[runtime]\n', 'a'.repeat(64), { expectedSourcePath: '/tmp/.masc/config/runtime.toml' })).rejects.toThrow(/runtime provider protocol/)
+  })
+
   it('posts the full raw TOML source through source_text', async () => {
     const sourceText = '[runtime]\ndefault = "openai.gpt"\n'
     const fetchMock = vi.fn().mockResolvedValue(
@@ -1660,6 +1752,8 @@ describe('runtime.toml raw config API', () => {
             preempted_keys: [],
           },
         },
+        provider_protocols: providerProtocols,
+        reserved_provider_ids: [...runtimeReservedProviderIdsFixture],
       })), {
         status: 200,
         headers: { 'Content-Type': 'application/json' },
@@ -1700,6 +1794,8 @@ describe('runtime.toml raw config API', () => {
       path: '/tmp/.masc/config/runtime.toml',
       source_text: '[runtime]\n',
       source_revision: 'a'.repeat(64),
+      provider_protocols: providerProtocols,
+      reserved_provider_ids: [...runtimeReservedProviderIdsFixture],
       commit: {
         source_revision: 'a'.repeat(64),
         order: '8',
@@ -1745,6 +1841,8 @@ describe('runtime.toml raw config API', () => {
         path: '/tmp/.masc/config/runtime.toml',
         file_name: 'runtime.toml',
         source_text: '[runtime]\n',
+        provider_protocols: providerProtocols,
+        reserved_provider_ids: [...runtimeReservedProviderIdsFixture],
         application: { exact_output_registry: exactOutputRegistry },
       })
       vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify(payload), {
@@ -1769,6 +1867,8 @@ describe('runtime.toml raw config API', () => {
         path: '/tmp/.masc/config/runtime.toml',
         file_name: 'runtime.toml',
         source_text: '[runtime]\n',
+        provider_protocols: providerProtocols,
+        reserved_provider_ids: [...runtimeReservedProviderIdsFixture],
       })
       const application = applicationRecord(payload)
       delete application[missingField]
@@ -1816,6 +1916,8 @@ describe('runtime.toml raw config API', () => {
       path: '/tmp/.masc/config/runtime.toml',
       file_name: 'runtime.toml',
       source_text: '[runtime]\n',
+      provider_protocols: providerProtocols,
+      reserved_provider_ids: [...runtimeReservedProviderIdsFixture],
     })
     const application = applicationRecord(payload)
     application.skills = skills
@@ -1866,5 +1968,894 @@ describe('runtime.toml raw config API', () => {
     expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/v1/runtime/config/raw/preview')
     expect(preview.can_save).toBe(false)
     expect(preview.validation.issues[0]?.kind).toBe('unknown_key')
+  })
+
+  it('posts runtime routing patches without client-side TOML text', async () => {
+    const sourceText = '[runtime]\ndefault = "deepseek-first"\n'
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify(committedPayload({
+        ok: true,
+        path: '/tmp/.masc/config/runtime.toml',
+        file_name: 'runtime.toml',
+        source_text: sourceText,
+        reloaded: true,
+        provider_protocols: providerProtocols,
+        reserved_provider_ids: [...runtimeReservedProviderIdsFixture],
+      })), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+
+    const result = await patchRuntimeRouting('default', 'deepseek-first')
+
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit]
+    expect(url).toBe('/api/v1/runtime/config/routing')
+    expect(init.method).toBe('POST')
+    expect(JSON.parse(init.body as string)).toEqual({
+      lane: 'default',
+      runtime_id: 'deepseek-first',
+    })
+    expect(result.source_text).toBe(sourceText)
+  })
+
+  it('posts the spare lane, and null to remove it, to the routing writer', async () => {
+    const sourceText = '[runtime]\ndefault = "deepseek-first"\nspare = "reserve"\n'
+    const fetchMock = vi.fn().mockImplementation(async () =>
+      new Response(JSON.stringify(committedPayload({
+        ok: true,
+        path: '/tmp/.masc/config/runtime.toml',
+        file_name: 'runtime.toml',
+        source_text: sourceText,
+        reloaded: true,
+        provider_protocols: providerProtocols,
+        reserved_provider_ids: [...runtimeReservedProviderIdsFixture],
+      })), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+
+    await patchRuntimeSpare('reserve')
+    await patchRuntimeSpare(null)
+
+    const bodies = fetchMock.mock.calls.map(([url, init]) =>
+      [url, JSON.parse((init as RequestInit).body as string)])
+    expect(bodies).toEqual([
+      ['/api/v1/runtime/config/routing', { action: 'spare', lane: 'reserve' }],
+      ['/api/v1/runtime/config/routing', { action: 'spare', lane: null }],
+    ])
+  })
+
+  it('posts runtime lane set/create/rename/remove bodies to the routing writer', async () => {
+    const sourceText = '[runtime.lanes.coding]\ncandidates = ["rt-b", "rt-a"]\n'
+    const fetchMock = vi.fn().mockImplementation(async () =>
+      new Response(JSON.stringify(committedPayload({
+        ok: true,
+        path: '/tmp/.masc/config/runtime.toml',
+        file_name: 'runtime.toml',
+        source_text: sourceText,
+        reloaded: true,
+        provider_protocols: providerProtocols,
+        reserved_provider_ids: [...runtimeReservedProviderIdsFixture],
+      })), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+
+    const result = await patchRuntimeLane('coding', { action: 'set', runtimeIds: ['rt-b', 'rt-a'], expectedSourceRevision: 'a'.repeat(64) })
+    await patchRuntimeLane('review', { action: 'create', runtimeIds: ['rt-c'] })
+    await patchRuntimeLane('coding', { action: 'rename', to: 'builder' })
+    await patchRuntimeLane('builder', { action: 'remove' })
+
+    const calls = fetchMock.mock.calls as Array<[string, RequestInit]>
+    expect(calls.map(([url]) => url)).toEqual(Array(4).fill('/api/v1/runtime/config/routing'))
+    expect(calls.every(([, init]) => init.method === 'POST')).toBe(true)
+    expect(calls.map(([, init]) => JSON.parse(init.body as string))).toEqual([
+      { lane: 'coding', action: 'set', runtime_ids: ['rt-b', 'rt-a'], expected_source_revision: 'a'.repeat(64) },
+      { lane: 'review', action: 'create', runtime_ids: ['rt-c'] },
+      { lane: 'coding', action: 'rename', to: 'builder' },
+      { lane: 'builder', action: 'remove' },
+    ])
+    expect(result.source_text).toBe(sourceText)
+  })
+
+  it('posts a single exact slot move through the audited routing endpoint', async () => {
+    const sourceText = '[runtime.exact_output_lanes.librarian_exact]\nslots = ["openai.gpt"]\n'
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify(committedPayload({
+      ok: true,
+      path: '/tmp/.masc/config/runtime.toml',
+      file_name: 'runtime.toml',
+      source_text: sourceText,
+      reloaded: true,
+      provider_protocols: providerProtocols,
+      reserved_provider_ids: [...runtimeReservedProviderIdsFixture],
+    })), { status: 200, headers: { 'Content-Type': 'application/json' } }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    const result = await patchRuntimeExactSlot('librarian_exact', 'move', 'openai.gpt', 'up')
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit]
+    expect(url).toBe('/api/v1/runtime/config/routing')
+    expect(init.method).toBe('POST')
+    expect(JSON.parse(init.body as string)).toEqual({
+      lane: 'exact/librarian_exact',
+      action: 'move',
+      runtime_id: 'openai.gpt',
+      direction: 'up',
+    })
+    expect(result.source_text).toBe(sourceText)
+  })
+
+  it('posts runtime assignment patches without client-side TOML text', async () => {
+    const sourceText = '[runtime.assignments]\nsangsu = "openai.gpt"\n'
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify(committedPayload({
+        ok: true,
+        path: '/tmp/.masc/config/runtime.toml',
+        file_name: 'runtime.toml',
+        source_text: sourceText,
+        reloaded: true,
+        provider_protocols: providerProtocols,
+        reserved_provider_ids: [...runtimeReservedProviderIdsFixture],
+      })), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+
+    const expectedAssignmentRevision = {
+      state: 'runtime_config_present' as const,
+      source_revision: 'a'.repeat(64),
+      assignment: { state: 'assigned' as const, runtime_id: 'openai.gpt' },
+    }
+    const result = await patchRuntimeAssignment(
+      'sangsu',
+      null,
+      expectedAssignmentRevision,
+    )
+
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit]
+    expect(url).toBe('/api/v1/runtime/config/assignment')
+    expect(init.method).toBe('POST')
+    expect(JSON.parse(init.body as string)).toEqual({
+      keeper_name: 'sangsu',
+      runtime_id: null,
+      expected_assignment_revision: expectedAssignmentRevision,
+    })
+    expect('source_text' in result ? result.source_text : null).toBe(sourceText)
+  })
+})
+
+describe('fetchRuntimeProviders', () => {
+  it('preserves stable provider lane IDs emitted by the API', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({
+        updated_at: '2026-05-13T13:00:00Z',
+        summary: {
+          providers: 1,
+          runtimes: 1,
+          local_models: 0,
+          cloud_models: 1,
+          cli_models: 0,
+          default_runtime_id: 'runpod_mtp.qwen',
+        },
+        providers: [
+          {
+            provider: 'runpod_mtp.qwen',
+            runtime_id: 'runpod_mtp.qwen',
+            provider_id: 'runpod_mtp',
+            model_id: 'qwen',
+            model_api_name: 'Qwen/Qwen3-32B',
+            kind: 'cloud',
+            runtime_kind: 'http',
+            status: 'configured',
+            available: true,
+            model_count: 1,
+            models: ['Qwen/Qwen3-32B'],
+            temperature: 0.65,
+            top_p: 0.91,
+            top_k: 42,
+            min_p: 0.07,
+            max_output_tokens: 65536,
+            supports_tool_choice: true,
+            supports_required_tool_choice: true,
+            supports_named_tool_choice: true,
+            supports_parallel_tool_calls: true,
+            supports_response_format_json: true,
+            supports_structured_output: true,
+            supports_system_prompt: true,
+            supports_assistant_prefill: false,
+            supports_prompt_caching: true,
+            supports_top_k: true,
+            supports_min_p: true,
+            supports_seed: true,
+            emits_usage_tokens: true,
+            supports_audio_input: true,
+            supports_video_input: false,
+            parameter_policy: {
+              reasoning_toggle_wire: 'chat_template_kwargs',
+              reasoning_replay_policy: 'preserve_always',
+              ignored_sampling_params: ['temperature', 'top_p'],
+              always_ignored_sampling_params: ['temperature'],
+            },
+            request_config: {
+              source: 'agent-core-provider-config',
+              provider_kind: 'openai_compat',
+              request_path: '/chat/completions',
+              request_path_targets_responses_api: false,
+              max_tokens: 65536,
+              max_context: 131072,
+              temperature: null,
+              top_p: null,
+              top_k: null,
+              min_p: null,
+              has_system_prompt: false,
+              enable_thinking: true,
+              preserve_thinking: null,
+              resolved_reasoning_effort: 'high',
+              tool_stream: true,
+              tool_choice: {
+                kind: 'required',
+              },
+              disable_parallel_tool_use: false,
+              response_format: {
+                kind: 'json_schema',
+                has_schema: true,
+              },
+              has_output_schema: true,
+              cache_system_prompt: true,
+              has_model_capabilities_override: true,
+              keep_alive: '30m',
+              internal_model_rotation_count: null,
+              num_ctx: 131072,
+              seed: 42,
+              has_previous_response_id: false,
+              connect_timeout_s: 120,
+            },
+            effective_capabilities: {
+              source: 'agent-core-provider-config-model',
+              max_context_tokens: 131072,
+              max_output_tokens: 65536,
+              supports_tools: true,
+              supports_tool_choice: true,
+              supports_required_tool_choice: true,
+              supports_named_tool_choice: false,
+              supports_parallel_tool_calls: true,
+              supports_runtime_mcp_tools: false,
+              supports_runtime_tool_events: false,
+              assistant_tool_content_format: 'null',
+              supports_reasoning: true,
+              accepted_reasoning_efforts: ['low', 'medium', 'high'],
+              thinking_control_format: 'chat-template-kwargs',
+              preserve_thinking_control_format: 'chat-template-kwargs-preserve-thinking',
+              reasoning_output_format: 'split-reasoning-fields',
+              reasoning_streaming_format: {
+                kind: 'delta-reasoning-field',
+                field: 'reasoning_content',
+              },
+              reasoning_replay_override: 'preserve-always',
+              supports_response_format_json: true,
+              supports_structured_output: true,
+              supports_multimodal_inputs: true,
+              supports_document_input: false,
+              supports_image_input: true,
+              supports_audio_input: false,
+              supports_video_input: false,
+              modality_priority: 'visual-first',
+              task: null,
+              supports_native_streaming: true,
+              supports_system_prompt: true,
+              supports_assistant_prefill: false,
+              supports_prompt_caching: true,
+              supports_top_k: true,
+              supports_min_p: true,
+              supports_seed: true,
+              ignored_sampling_parameters: ['temperature', 'top_p', 'presence_penalty', 'frequency_penalty'],
+              emits_usage_tokens: true,
+              supported_models: null,
+            },
+            declared_spec: {
+              source: 'runtime.toml',
+              provider: {
+                id: 'runpod_mtp',
+                max_context: 400000,
+                display_name: 'RunPod',
+                protocol: 'openai-compatible-http',
+                api_format: 'chat-completions',
+                transport: 'http',
+                auth_kind: 'env:RUNPOD_API_KEY',
+                has_capabilities: true,
+                behavior_capabilities: {
+                  supports_inline_tools: true,
+                  argv_prompt_preflight: false,
+                  uses_anthropic_caching: false,
+                },
+                custom_header_count: 2,
+                connect_timeout_s: 120,
+                exact_body_timeout_s: 0.125,
+              },
+              model: {
+                id: 'qwen',
+                api_name: 'Qwen/Qwen3-32B',
+                tools_support: true,
+                max_context: 128000,
+                thinking_support: true,
+                preserve_thinking: true,
+                streaming: true,
+                temperature: 0.65,
+                top_p: 0.91,
+                top_k: 42,
+                min_p: 0.07,
+                capabilities: {
+                  source: 'runtime.toml',
+                  max_output_tokens: 65536,
+                  supports_tool_choice: true,
+                  supports_required_tool_choice: true,
+                  supports_named_tool_choice: true,
+                  supports_parallel_tool_calls: true,
+                  thinking_control_format: 'chat-template-kwargs',
+                  supports_image_input: true,
+                  supports_document_input: true,
+                  supports_audio_input: false,
+                  supports_video_input: false,
+                  supports_multimodal_inputs: true,
+                  supports_response_format_json: true,
+                  supports_structured_output: true,
+                  supports_system_prompt: true,
+                  supports_assistant_prefill: false,
+                  supports_prompt_caching: true,
+                  supports_top_k: true,
+                  supports_min_p: true,
+                  supports_seed: true,
+                  emits_usage_tokens: true,
+                },
+              },
+              binding: {
+                provider_id: 'runpod_mtp',
+                max_context: 1000000,
+                model_id: 'qwen',
+                is_default: true,
+                max_concurrent: 4,
+                price_input: 0.1,
+                price_output: 0.2,
+                keep_alive: '30m',
+                num_ctx: 131072,
+              },
+            },
+            source: 'runtime.toml',
+          },
+          {
+            provider: 'openai.gpt',
+            runtime_id: 'openai.gpt',
+            temperature: null,
+          },
+        ],
+        assignment_status: {
+          schema: 'masc.runtime_assignment_status.v1',
+          source: 'runtime.toml',
+          status: 'degraded',
+          degraded: true,
+          operator_action_required: true,
+          blast_radius: 'single_runtime_assignment_pin',
+          assignment_count: 2,
+          assigned_runtime_count: 1,
+          default_assignment_count: 0,
+          default_runtime_id: 'runpod_mtp.qwen',
+          warnings: ['explicit_assignments_present', 'single_runtime_assignment_pin'],
+          assigned_runtimes: ['openai.gpt'],
+          assignments: [
+            { keeper: 'budgettest', runtime_id: 'openai.gpt', matches_default: false },
+            { keeper: 'routingtest', runtime_id: 'openai.gpt', matches_default: false },
+          ],
+        },
+        startup_degradation: {
+          schema: 'masc.runtime_startup_degradation.v1',
+          status: 'degraded',
+          degraded: true,
+          operator_action_required: true,
+          terminal_reason: 'missing_agent_core_catalog_models',
+          message: 'runtime catalog degraded boot',
+          config_path: '/tmp/masc-test/runtime.toml',
+          configured_default_runtime_id: 'runpod_mtp.qwen',
+          missing_catalog_model_count: 1,
+          missing_catalog_models: [
+            {
+              runtime_id: 'mimo.mimo-v2.5-pro',
+              provider_id: 'mimo',
+              provider_label: 'openai_compat',
+              model_id: 'mimo-v2.5-pro',
+            },
+          ],
+          disabled_runtime_ids: ['mimo.mimo-v2.5-pro'],
+          unavailable_assignments: [
+            { keeper_name: 'budgettest', runtime_id: 'mimo.mimo-v2.5-pro' },
+          ],
+          status_reasons: ['missing_agent_core_catalog_models', 'exact_slot_body_deadline_absent'],
+          exact_slot_body_deadline_gaps: [
+            {
+              lane_id: 'librarian_exact',
+              slot_id: 'glm-coding.glm-5',
+              provider_id: 'glm-coding',
+              missing_key: 'exact-body-timeout-s',
+              message: 'librarian_exact slot glm-coding.glm-5',
+            },
+          ],
+          exact_lanes_emptied_by_body_deadline_gaps: ['librarian_exact'],
+          exact_output_registry_stale: {
+            reason: 'required exact-output lane "hitl_summary" has no admitted target',
+            kept_since_commit: '12',
+            message: 'kept since commit 12',
+          },
+          next_action: 'Add a row for each to the AGENT_CORE embedded catalog.',
+        },
+        config_path: '/tmp/masc-test/runtime.toml',
+      }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+
+    const result = await fetchRuntimeProviders()
+
+    expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/v1/providers')
+    expect(result.config_path).toBe('/tmp/masc-test/runtime.toml')
+    expect(result.summary?.default_runtime_id).toBe('runpod_mtp.qwen')
+    expect(result.providers[0]?.provider).toBe('runpod_mtp.qwen')
+    expect(result.providers[0]?.provider_id).toBe('runpod_mtp')
+    expect(result.providers[0]?.model_api_name).toBe('Qwen/Qwen3-32B')
+    expect(result.providers[0]?.kind).toBe('cloud')
+    expect(result.providers[0]?.runtime_kind).toBe('http')
+    expect(result.providers[0]?.temperature).toBe(0.65)
+    expect(result.providers[0]?.top_p).toBe(0.91)
+    expect(result.providers[0]?.top_k).toBe(42)
+    expect(result.providers[0]?.min_p).toBe(0.07)
+    expect(result.providers[0]?.max_output_tokens).toBe(65536)
+    expect(result.providers[0]?.supports_tool_choice).toBe(true)
+    expect(result.providers[0]?.supports_required_tool_choice).toBe(true)
+    expect(result.providers[0]?.supports_named_tool_choice).toBe(true)
+    expect(result.providers[0]?.supports_parallel_tool_calls).toBe(true)
+    expect(result.providers[0]?.supports_response_format_json).toBe(true)
+    expect(result.providers[0]?.supports_structured_output).toBe(true)
+    expect(result.providers[0]?.effective_capabilities?.supports_native_streaming).toBe(true)
+    expect(result.providers[0]?.effective_capabilities?.supports_document_input).toBe(false)
+    expect(result.providers[0]?.declared_spec?.model?.capabilities?.supports_document_input).toBe(true)
+    expect(result.providers[1]?.supports_document_input).toBeUndefined()
+    expect(result.providers[0]?.supports_assistant_prefill).toBe(false)
+    expect(result.providers[0]?.effective_capabilities?.supports_assistant_prefill).toBe(false)
+    expect(result.providers[1]?.supports_assistant_prefill).toBeUndefined()
+    expect(result.providers[0]?.supports_system_prompt).toBe(true)
+    expect(result.providers[0]?.supports_prompt_caching).toBe(true)
+    expect(result.providers[0]?.supports_top_k).toBe(true)
+    expect(result.providers[0]?.supports_min_p).toBe(true)
+    expect(result.providers[0]?.supports_seed).toBe(true)
+    expect(result.providers[0]?.emits_usage_tokens).toBe(true)
+    expect(result.providers[0]?.supports_audio_input).toBe(true)
+    expect(result.providers[0]?.supports_video_input).toBe(false)
+    expect(result.providers[0]?.parameter_policy?.reasoning_toggle_wire).toBe('chat_template_kwargs')
+    expect(result.providers[0]?.parameter_policy?.reasoning_replay_policy).toBe('preserve_always')
+    expect(result.providers[0]?.parameter_policy?.ignored_sampling_params).toEqual(['temperature', 'top_p'])
+    expect(result.providers[0]?.parameter_policy?.always_ignored_sampling_params).toEqual(['temperature'])
+    expect(result.providers[0]?.request_config?.provider_kind).toBe('openai_compat')
+    expect(result.providers[0]?.request_config?.request_path).toBe('/chat/completions')
+    expect(result.providers[0]?.request_config?.max_tokens).toBe(65536)
+    expect(result.providers[0]?.request_config?.resolved_reasoning_effort).toBe('high')
+    expect(result.providers[0]?.request_config?.tool_choice?.kind).toBe('required')
+    expect(result.providers[0]?.request_config?.response_format?.kind).toBe('json_schema')
+    expect(result.providers[0]?.request_config?.num_ctx).toBe(131072)
+    expect(result.providers[0]?.effective_capabilities?.max_output_tokens).toBe(65536)
+    expect(result.providers[0]?.effective_capabilities?.supports_parallel_tool_calls).toBe(true)
+    expect(result.providers[0]?.effective_capabilities?.accepted_reasoning_efforts).toEqual(['low', 'medium', 'high'])
+    expect(result.providers[0]?.effective_capabilities?.reasoning_streaming_format?.field).toBe('reasoning_content')
+    expect(result.providers[0]?.effective_capabilities?.modality_priority).toBe('visual-first')
+    expect(result.providers[0]?.effective_capabilities?.supports_top_k).toBe(true)
+    expect(result.providers[0]?.effective_capabilities?.ignored_sampling_parameters).toEqual([
+      'temperature',
+      'top_p',
+      'presence_penalty',
+      'frequency_penalty',
+    ])
+    expect(result.providers[0]?.declared_spec?.source).toBe('runtime.toml')
+    expect(result.providers[0]?.declared_spec?.provider?.max_context).toBe(400000)
+    expect(result.providers[0]?.declared_spec?.binding?.max_context).toBe(1000000)
+    expect(result.providers[0]?.declared_spec?.provider?.api_format).toBe('chat-completions')
+    expect(result.providers[0]?.declared_spec?.provider?.connect_timeout_s).toBe(120)
+    expect(result.providers[0]?.declared_spec?.provider?.exact_body_timeout_s).toBe(0.125)
+    expect(
+      result.providers[0]?.declared_spec?.provider?.behavior_capabilities
+        ?.supports_inline_tools,
+    ).toBe(true)
+    expect(result.providers[0]?.declared_spec?.model?.capabilities?.supports_structured_output).toBe(true)
+    expect(result.providers[0]?.declared_spec?.model?.capabilities?.supports_parallel_tool_calls).toBe(true)
+    expect(result.providers[0]?.declared_spec?.model?.capabilities?.supports_assistant_prefill).toBe(false)
+    expect(result.providers[0]?.declared_spec?.model?.capabilities?.supports_system_prompt).toBe(true)
+    expect(result.providers[0]?.declared_spec?.model?.top_p).toBe(0.91)
+    expect(result.providers[0]?.declared_spec?.model?.top_k).toBe(42)
+    expect(result.providers[0]?.declared_spec?.model?.min_p).toBe(0.07)
+    expect(result.providers[0]?.declared_spec?.binding?.max_concurrent).toBe(4)
+    expect(result.providers[1]?.temperature).toBeNull()
+    expect(result.assignment_status?.status).toBe('degraded')
+    expect(result.assignment_status?.assignment_count).toBe(2)
+    expect(result.assignment_status?.assigned_runtimes).toEqual(['openai.gpt'])
+    expect(result.assignment_status?.assignments[0]?.keeper).toBe('budgettest')
+    expect(result.startup_degradation?.status).toBe('degraded')
+    expect(result.startup_degradation?.terminal_reason).toBe('missing_agent_core_catalog_models')
+    expect(result.startup_degradation?.configured_default_runtime_id).toBe('runpod_mtp.qwen')
+    expect(result.startup_degradation?.missing_catalog_models[0]?.provider_label).toBe('openai_compat')
+    expect(result.startup_degradation?.disabled_runtime_ids).toEqual(['mimo.mimo-v2.5-pro'])
+    expect(result.startup_degradation?.unavailable_assignments[0]?.keeper_name).toBe('budgettest')
+    expect(result.startup_degradation?.status_reasons).toEqual([
+      'missing_agent_core_catalog_models',
+      'exact_slot_body_deadline_absent',
+    ])
+    expect(result.startup_degradation?.exact_slot_body_deadline_gaps?.[0]).toEqual({
+      lane_id: 'librarian_exact',
+      slot_id: 'glm-coding.glm-5',
+      provider_id: 'glm-coding',
+      message: 'librarian_exact slot glm-coding.glm-5',
+    })
+    expect(result.startup_degradation?.exact_lanes_emptied_by_body_deadline_gaps).toEqual([
+      'librarian_exact',
+    ])
+    expect(result.startup_degradation?.exact_output_registry_stale?.kept_since_commit).toBe('12')
+  })
+
+  it('preserves thinking-control wires without duplicating the server enum', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({
+        providers: [
+          {
+            provider: 'ollama.deepseek',
+            runtime_id: 'ollama.deepseek',
+            models: ['deepseek'],
+            effective_capabilities: {
+              thinking_control_format: 'ollama-think',
+            },
+          },
+          {
+            provider: 'future.model',
+            runtime_id: 'future.model',
+            models: ['model'],
+            effective_capabilities: {
+              thinking_control_format: 'future-undocumented-wire',
+            },
+          },
+        ],
+      }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+
+    const result = await fetchRuntimeProviders()
+
+    expect(result.providers[0]?.effective_capabilities?.thinking_control_format).toBe('ollama-think')
+    expect(result.providers[1]?.effective_capabilities?.thinking_control_format).toBe('future-undocumented-wire')
+  })
+})
+
+describe('fetchRuntimeModelMetrics', () => {
+  it.each([
+    { inputTokens: 1000, cacheReadTokens: 900, sampleCount: 1 },
+    null,
+    { inputTokens: 0, cacheReadTokens: 0, sampleCount: 1 },
+    { inputTokens: 1000, cacheReadTokens: 1001, sampleCount: 1 },
+  ])('decodes paired cache evidence independently of totals: %j', async (paired) => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({
+      data: {
+        modelsMetrics: {
+          windowMinutes: 30,
+          bucketMinutes: 5,
+          totalEntries: 1,
+          totalErrorEntries: 0,
+          models: [{
+            modelId: 'paired',
+            entryCount: 1,
+            successCount: 1,
+            errorCount: 0,
+            avgTokPerSec: null,
+            p50LatencyMs: null,
+            p95LatencyMs: null,
+            totalInputTokens: 2000,
+            totalOutputTokens: null,
+            totalCacheReadTokens: 950,
+            totalCacheCreationTokens: null,
+            cachedInput: paired,
+            totalCostUsd: null,
+            totalToolCalls: 0,
+            buckets: [],
+          }],
+        },
+      },
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } })))
+    const result = await fetchRuntimeModelMetrics()
+    expect(result.models[0]?.total_input_tokens).toBe(2000)
+    expect(result.models[0]?.total_cache_read_tokens).toBe(950)
+    expect(result.models[0]?.cached_input).toEqual(
+      paired?.inputTokens === 1000 && paired.cacheReadTokens === 900
+        ? { input_tokens: 1000, cache_read_tokens: 900, sample_count: 1 }
+        : null,
+    )
+  })
+
+  it('preserves null telemetry fields instead of coercing them to zero via Query.modelsMetrics', async () => {
+    const gqlResponse = {
+      data: {
+        modelsMetrics: {
+          windowMinutes: 30,
+          bucketMinutes: 5,
+          totalEntries: 1,
+          totalErrorEntries: 0,
+          models: [
+            {
+              modelId: 'runtime_lane_a1b2c3d4e5f6',
+              entryCount: 1,
+              successCount: 1,
+              errorCount: 0,
+              avgTokPerSec: null,
+              p50LatencyMs: null,
+              p95LatencyMs: null,
+              totalInputTokens: null,
+              totalOutputTokens: null,
+              totalCacheReadTokens: null,
+              totalCacheCreationTokens: null,
+              cachedInput: null,
+              totalCostUsd: null,
+              totalToolCalls: 0,
+              buckets: [
+                {
+                  tsStart: 1,
+                  entryCount: 1,
+                  successCount: 1,
+                  errorCount: 0,
+                  p50LatencyMs: null,
+                  p95LatencyMs: null,
+                  errorRate: 0,
+                  totalCostUsd: null,
+                  cacheHitRatio: null,
+                  cachedInput: { inputTokens: 100, cacheReadTokens: 0, sampleCount: 2 },
+                },
+              ],
+            },
+          ],
+        },
+      },
+    }
+
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify(gqlResponse), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+
+    const result = await fetchRuntimeModelMetrics()
+    const url = new URL(String(fetchMock.mock.calls[0]?.[0]), 'http://localhost')
+    expect(url.pathname).toBe('/graphql')
+    expect(url.searchParams.get('operationName')).toBe('dashboardRuntimeModelsMetricsQuery')
+    const metric = result.models[0]!
+
+    expect(metric.model_id).toBe('runtime_lane_a1b2c3d4e5f6')
+    expect(metric.entry_count).toBe(1)
+    expect(metric.success_count).toBe(1)
+    expect(metric.total_input_tokens).toBeNull()
+    expect(metric.total_output_tokens).toBeNull()
+    expect(metric.total_cost_usd).toBeNull()
+    expect(metric.buckets?.[0]?.p50_latency_ms).toBeNull()
+    expect(metric.buckets?.[0]?.p95_latency_ms).toBeNull()
+    expect(metric.buckets?.[0]?.cache_hit_ratio).toBeNull()
+    expect(metric.buckets?.[0]?.cached_input).toEqual({
+      input_tokens: 100,
+      cache_read_tokens: 0,
+      sample_count: 2,
+    })
+  })
+})
+
+describe('fetchRuntimeDefaults', () => {
+  it('reads Query.runtimeDefaults via Relay and maps the resolved snapshot', async () => {
+    const gqlResponse = {
+      data: {
+        runtimeDefaults: {
+          generatedAt: '2026-06-21T00:00:00Z',
+          configPath: '/cfg/runtime.toml',
+          defaultRuntimeId: 'openai.gpt-4o',
+          defaultModel: 'gpt-4o',
+          defaultMaxContext: 128000,
+          runtimes: [
+            {
+              runtimeId: 'openai.gpt-4o',
+              provider: 'OpenAI',
+              model: 'gpt-4o',
+              maxContext: 128000,
+              isDefault: true,
+              supportsImageInput: true,
+              supportsImageOutput: false,
+            },
+          ],
+          media: { visionReader: null, imageGenerator: null },
+        },
+      },
+    }
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify(gqlResponse), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+
+    const result = await fetchRuntimeDefaults()
+
+    const calledUrl = String(fetchMock.mock.calls[0]?.[0] ?? '')
+    expect(calledUrl.startsWith('/graphql?')).toBe(true)
+    const params = new URL(calledUrl, 'http://localhost').searchParams
+    expect(params.get('operationName')).toBe('dashboardRuntimeDefaultsQuery')
+    expect(params.get('query')).toContain('runtimeDefaults')
+    expect(result.config_path).toBe('/cfg/runtime.toml')
+    expect(result.default_runtime_id).toBe('openai.gpt-4o')
+    expect(result.default_model).toBe('gpt-4o')
+    expect(result.default_max_context).toBe(128000)
+    expect(result.runtimes[0]?.id).toBe('openai.gpt-4o')
+    expect(result.runtimes[0]?.is_default).toBe(true)
+    expect(result.runtimes[0]?.supports_image_input).toBe(true)
+    expect(result.runtimes[0]?.supports_image_output).toBe(false)
+    expect(result.model_routing.media).toEqual({ vision_reader: null, image_generator: null })
+  })
+
+  it('rejects GraphQL error envelopes fail-closed', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ errors: [{ message: 'Permission denied' }] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+
+    await expect(fetchRuntimeDefaults()).rejects.toThrow('Permission denied')
+  })
+})
+
+describe('official-client login probe API', () => {
+  const readyPayload = {
+    schema: 'masc.dashboard.official-client-probe.v1',
+    ok: true,
+    runtime_id: 'codex.codex',
+    client_kind: 'codex',
+    configured_model: 'gpt-5.3-codex-spark',
+    measured_at: 1_786_230_100,
+    login: {
+      status: 'ready',
+      authenticated: true,
+      evidence_source: 'configured_executable_self_report',
+      auth_method: 'chatgpt',
+      subscription_type: 'pro',
+      api_provider: null,
+    },
+    client: { user_agent: 'codex_cli_rs/0.147.0' },
+    execution: {
+      status: 'not_measured',
+      reason: 'login_probe_does_not_submit_model_turn',
+    },
+  }
+
+  it('posts the exact runtime id and preserves the login/execution boundary', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify(readyPayload), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+
+    const result = await probeOfficialClientLogin('codex.codex')
+
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit]
+    expect(url).toBe('/api/v1/runtime/official-client/probe')
+    expect(JSON.parse(init.body as string)).toEqual({ runtime_id: 'codex.codex' })
+    expect(result.login).toMatchObject({
+      status: 'ready',
+      authenticated: true,
+      evidence_source: 'configured_executable_self_report',
+    })
+    expect(result.execution.status).toBe('not_measured')
+  })
+
+  it.each([
+    ['ready', true, 'api_key'],
+    ['configured', false, 'provider_managed'],
+  ])('accepts %s authentication without a subscription plan', async (status, authenticated, auth_method) => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      ...readyPayload,
+      login: { ...readyPayload.login, status, authenticated, auth_method, subscription_type: null },
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } })))
+    const result = await probeOfficialClientLogin('codex.codex')
+    expect(result.login).toMatchObject({ status, authenticated, auth_method, subscription_type: null })
+    expect(result.execution.status).toBe('not_measured')
+  })
+
+  it('rejects authentication claims on a configured-only provider', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      ...readyPayload,
+      login: { ...readyPayload.login, status: 'configured', authenticated: true, auth_method: 'provider_managed', subscription_type: null },
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } })))
+    await expect(probeOfficialClientLogin('codex.codex')).rejects.toThrow('유효하지 않은 official-client probe payload')
+  })
+
+  it('rejects a payload that claims execution was measured', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({
+        ...readyPayload,
+        execution: { status: 'ready', reason: 'login_ok' },
+      }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+
+    await expect(probeOfficialClientLogin('codex.codex')).rejects.toThrow(
+      '유효하지 않은 official-client probe payload',
+    )
+  })
+
+  it('accepts a measured login failure without inventing login metadata', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({
+        ...readyPayload,
+        login: {
+          status: 'login_required',
+          authenticated: false,
+          evidence_source: 'configured_executable_self_report',
+          detail: 'the official CLI has no active account',
+        },
+      }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+
+    const result = await probeOfficialClientLogin('codex.codex')
+
+    expect(result.login).toEqual({
+      status: 'login_required',
+      authenticated: false,
+      evidence_source: 'configured_executable_self_report',
+      auth_method: null,
+      subscription_type: null,
+      api_provider: null,
+      detail: 'the official CLI has no active account',
+    })
+    expect(result.execution.status).toBe('not_measured')
+  })
+
+  it('rejects fields outside the current probe contract', async () => {
+    for (const payload of [
+      { ...readyPayload, unexpected_status: 'ready' },
+      { ...readyPayload, login: { ...readyPayload.login, detail: 'extra field' } },
+      { ...readyPayload, login: { ...readyPayload.login, evidence_source: 'official_client' } },
+      { ...readyPayload, client: { ...readyPayload.client, version: 'extra field' } },
+    ]) {
+      const fetchMock = vi.fn().mockResolvedValue(
+        new Response(JSON.stringify(payload), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      )
+      vi.stubGlobal('fetch', fetchMock)
+
+      await expect(probeOfficialClientLogin('codex.codex')).rejects.toThrow(
+        '유효하지 않은 official-client probe payload',
+      )
+    }
   })
 })

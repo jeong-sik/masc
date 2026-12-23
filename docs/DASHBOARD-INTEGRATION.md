@@ -122,5 +122,5 @@ status: reference
   - `403 Forbidden`
   - `{"error":"<why>"}`
 
-The Models screen changes accounts and orders. Settings edits the whole `runtime.toml`:
-[drafts of the file](guides/runtime-toml-drafts.md).
+Settings Runtime configuration ownership (`Runtime > Accounts`, `Runtime > Cascade`, `Runtime > Check`) and navigation behavior are described in
+[Settings Runtime workspace changes](guides/settings-runtime-workspace.md).

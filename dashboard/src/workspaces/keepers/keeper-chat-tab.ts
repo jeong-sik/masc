@@ -32,8 +32,6 @@ import {
 import { ErrorBoundary } from '../../components/common/error-boundary'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
 import { decodeSourcePayload } from '../../components/common/source-payload'
-import { callWords } from '../runtime/call-words'
-import { callNames } from '../runtime/model-names'
 import { KeeperWaitingStrip } from './keeper-waiting-strip'
 import { isWaitingUnavailable } from './turn-context'
 import { KeeperChatQueueStrip } from './keeper-chat-queue-strip'
@@ -597,7 +595,6 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
 }
 
 function KeeperChatView(props: KeeperChatTabProps) {
-  const names = callNames.value
   const { keeper } = props
   const ownershipKey = keeperOwnershipKey(keeper.ownership)
   // A stream marks its own record (entryCreated, terminal) inside the updaters below and reads
@@ -3344,7 +3341,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
   // The failure of the attempt in view is the line itself, in the tone of a
   // turn that stopped short. One a later attempt has left behind is not what
   // happens now: its cause is the provider's, shown with the provider, and
-  // the card names the model the attempt in view calls instead.
+  // the card names the runtime the attempt in view calls instead.
   const failureLine = attemptFailed && lastFailure !== null
     ? `${liveTurnActivity.label} · ${lastFailure}`
     : null
@@ -4159,9 +4156,9 @@ function KeeperChatView(props: KeeperChatTabProps) {
                             ${surfaceLabel && html`
                               <span className="kp-pill" data-tone="info">${surfaceLabel}</span>
                             `}
-                            ${msg.runtimeAttempt && runtimeAttemptLabel(msg.runtimeAttempt, names) && html`
+                            ${msg.runtimeAttempt && runtimeAttemptLabel(msg.runtimeAttempt) && html`
                               <span className="kp-pill" data-tone="info" data-testid="chat-runtime-attempt">
-                                ${runtimeAttemptLabel(msg.runtimeAttempt, names)}
+                                ${runtimeAttemptLabel(msg.runtimeAttempt)}
                               </span>
                             `}
                             ${deliveryLabel && html`
@@ -4338,7 +4335,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
                         })()}
                         ${msg.providerRetry && html`
                           <div className="kp-stream-notice" data-kind="retry" role="status">
-                            ${providerRetryLabel(msg.providerRetry, names)}
+                            ${providerRetryLabel(msg.providerRetry)}
                           </div>
                         `}
                         ${msg.streamNotices?.map((notice, index) => html`
@@ -4368,7 +4365,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
                 <div className="kp-msg-head">
                   <div className="kp-pill-row">
                     <span className="kp-pill" data-tone="brass" title=${effectivePreview?.status_text || undefined}>${liveTurnLaneLabel}</span>
-                    ${liveTurnRuntime && html`<span className="kp-pill" data-testid="chat-turn-runtime">${callWords(names, liveTurnRuntime)}</span>`}
+                    ${liveTurnRuntime && html`<span className="kp-pill" data-testid="chat-turn-runtime">${liveTurnRuntime}</span>`}
                   </div>
                 </div>
                 <div className="kp-hierarchy-rail">

@@ -10,7 +10,6 @@
 import { html } from '../../lib/html'
 import { useMemo } from 'react'
 import { formatObserved, type Observed } from '../../core'
-import { resolveCopy } from '../../lib/copy'
 import { formatRelativeSec } from '../../lib/format-time'
 import type { LaneRunsResponse } from '../../api/dashboard-exact-lane-runs'
 import { useNowMs } from '../keepers/turn-elapsed'
@@ -38,7 +37,7 @@ function LaneRunLine(props: { readonly row: RunningLaneRunRow; readonly nowSec: 
   const { row, nowSec } = props
   return html`
     <li className="qo-now-lane-run" data-testid=${`qo-now-lane-run-${row.runId}`}>
-      <span className="qo-now-lane-run-lane">${resolveCopy(row.job)}</span>
+      <span className="qo-now-lane-run-lane mono">${row.lane}</span>
       <span className="qo-now-lane-run-requester">${row.requester ?? NO_REQUESTER}</span>
       <span className="qo-now-turn-moved tnum" title=${formatQuotaInstant(row.startedAt, nowSec)}>
         ${formatQuotaClock(row.startedAt, nowSec)} 시작
@@ -64,9 +63,9 @@ export function NowLaneRuns(props: NowLaneRunsProps) {
     : null
 
   return html`
-    <section className="qo-section qo-now-lane-runs" data-testid="qo-now-lane-runs" aria-label="지금 도는 내부 작업">
+    <section className="qo-section qo-now-lane-runs" data-testid="qo-now-lane-runs" aria-label="지금 도는 Exact lane run">
       <header className="qo-head">
-        <h2>내부 작업</h2>
+        <h2>Exact lane run</h2>
         ${view !== null && html`
           <div className="qo-aside">
             <span className="qo-now-running-head tnum" data-testid="qo-now-lane-runs-head">도는 것 ${view.total}</span>
@@ -81,7 +80,7 @@ export function NowLaneRuns(props: NowLaneRunsProps) {
       ${runs.kind === 'unreported' && readNotice({ kind: 'unread', text: formatObserved(runs) })}
       ${view !== null && html`
         ${view.older > 0 && html`
-          <p className="qo-now-note" data-testid="qo-now-lane-runs-older">더 오래된 작업 ${view.older}</p>
+          <p className="qo-now-note" data-testid="qo-now-lane-runs-older">더 오래된 run ${view.older}</p>
         `}
         ${view.rows.length > 0 && html`
           <ul className="qo-now-lane-run-rows" data-testid="qo-now-lane-runs-list" role="list">

@@ -248,17 +248,6 @@ let change json =
   | other -> Error (Printf.sprintf "%S is no change of the model settings" other)
 ;;
 
-let job_of_yojson json : (job, string) result =
-  let* fields = fields ~context:"a job" [ "job"; "steps"; "enabled"; "max_output_tokens" ] json in
-  let* owner = job_field json in
-  let* steps = stated_or_null fields json "steps" steps_field in
-  let* enabled = Fields.required_bool_field json "enabled" in
-  let+ max_output_tokens =
-    stated_or_null fields json "max_output_tokens" Fields.required_int_field
-  in
-  { owner; enabled; max_output_tokens; steps; names_runtimes = false }
-;;
-
 let changes_of_yojson json =
   let* items =
     match (json : Yojson.Safe.t) with
@@ -376,11 +365,6 @@ let change_fields : change -> string * json_fields = function
 ;;
 
 let step_to_yojson = step_json
-
-let job_to_yojson job : Yojson.Safe.t =
-  let (_ : string), fields = change_fields (stating job) in
-  `Assoc fields
-;;
 
 let change_to_yojson change : Yojson.Safe.t =
   let kind, fields = change_fields change in

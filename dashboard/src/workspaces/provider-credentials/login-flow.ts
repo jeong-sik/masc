@@ -1,10 +1,12 @@
 /**
- * One CLI OAuth login of a person's own account at a time
- * (Account → 모델 계정), over /api/v1/setup/accounts/login*.
+ * One CLI OAuth login at a time, for one credential scope.
  *
- * The stream opens the provider's page once, shows its device code, and takes
- * the text or Enter key the CLI asks for. A sign-out, an account switch or a
- * lost permission ends the stream and drops what it showed.
+ * The personal scope (Account → 모델 계정) streams
+ * /api/v1/setup/accounts/login*, the host scope (Settings → Providers & Models) streams
+ * /api/v1/setup/host-accounts/login*. The stream opens the provider's page
+ * once, shows its device code, and takes the text or Enter key the CLI asks
+ * for. A sign-out, an account switch or a lost permission ends the stream
+ * and drops what it showed.
  */
 
 import { useCallback, useEffect, useRef, useState, type SyntheticEvent } from 'react'
@@ -19,6 +21,7 @@ import {
   setupLoginBasePath,
   streamSetupAccountLogin,
   type AuthSession,
+  type SetupLoginScope,
 } from '../../core'
 import { pushShellToast } from '../../shell/shell-state'
 import {
@@ -51,7 +54,8 @@ export interface ProviderLogin {
 }
 
 export interface ProviderLoginOptions {
-  /** Whether this session may manage its own provider accounts. */
+  readonly scope: SetupLoginScope
+  /** Whether this session may manage credentials of this scope. */
   readonly allowed: (session: AuthSession) => boolean
   readonly onFailure: (text: string) => void
   readonly onClearFailure: () => void
@@ -61,6 +65,7 @@ export interface ProviderLoginOptions {
 }
 
 export function useProviderLogin(options: ProviderLoginOptions): ProviderLogin {
+  const { scope } = options
   const session = authSession.value
   const epoch = sessionEpoch.value
   const allowedNow = options.allowed(session)
@@ -146,6 +151,7 @@ export function useProviderLogin(options: ProviderLoginOptions): ProviderLogin {
     let startedLoginId = ''
     await streamSetupAccountLogin({
       integrationId,
+      scope,
       signal: stream.controller.signal,
       callbacks: {
         onStarted: (started) => {
@@ -223,7 +229,7 @@ export function useProviderLogin(options: ProviderLoginOptions): ProviderLogin {
     setBusy('login-input')
     setReceipt((cur) => (cur ? { ...cur, inputReady: false } : cur))
     optionsRef.current.onClearFailure()
-    const res = await sendSetupLoginInput(receipt.loginId, input)
+    const res = await sendSetupLoginInput(receipt.loginId, input, scope)
     if (!mountedRef.current || !isEpochCurrent(startEpoch) || streamRef.current !== owner || !owner.controlsOpen) return
     setBusy(`login:${receipt.integrationId}`)
     if (!res.ok || !res.value?.accepted) {
@@ -252,7 +258,7 @@ export function useProviderLogin(options: ProviderLoginOptions): ProviderLogin {
     if (!owner?.controlsOpen || !receipt?.loginId || cancelPending) return
     setCancelPending(true)
     optionsRef.current.onClearFailure()
-    const res = await cancelSetupLogin(receipt.loginId)
+    const res = await cancelSetupLogin(receipt.loginId, scope)
     if (!mountedRef.current || !isEpochCurrent(startEpoch) || streamRef.current !== owner || !owner.controlsOpen) return
     if (!res.ok || !res.value?.accepted) {
       setCancelPending(false)
@@ -273,7 +279,7 @@ export function useProviderLogin(options: ProviderLoginOptions): ProviderLogin {
     const read = new AbortController()
     receiptReadRef.current = read
     const res = await apiGet<Record<string, unknown>>(
-      `${setupLoginBasePath()}/${encodeURIComponent(loginId)}`,
+      `${setupLoginBasePath(scope)}/${encodeURIComponent(loginId)}`,
       { signal: read.signal },
     )
     if (!mountedRef.current || !isEpochCurrent(startEpoch) || receiptReadRef.current !== read) return

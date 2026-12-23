@@ -1496,7 +1496,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
         ? makeKeepersRosterGqlEnvelope({ observer_instance_id: instance, keepers: [makeRosterKeeper({ name: 'alpha', runtime_id: instance })] })
         : makeKeepersTurnsGqlEnvelope({ observer_instance_id: instance, keepers: [{ keeper_name: 'alpha', status: 'ok', turn: null, chat_control_token: instance }] }))
     }))
-    const presented = new Set<string | null>()
+    const presented = new Set<string>()
     const dispose = effect(() => {
       const { roster, turns } = readKeeperRosterSources()
       if (roster.kind === 'value') presented.add(roster.data.rows[0]!.runtime_id)

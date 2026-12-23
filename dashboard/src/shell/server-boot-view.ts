@@ -20,7 +20,7 @@ import {
 const STEP_COPY: Record<ServerBootStep, string> = {
   initializing: '시동을 거는 중입니다',
   restoring_records: 'Keeper 설정 기록과 실행 기록을 읽는 중입니다',
-  creating_server_state: '서버 설정, Board, 자격 증명을 준비하는 중입니다',
+  creating_server_state: '런타임 설정, Board, 자격 증명을 준비하는 중입니다',
   installing_keeper_owners: 'Keeper마다 담당을 한 명씩 앉히는 중입니다',
   restoring_shutdown_fences: '지난번 종료 때 남긴 표시를 확인하는 중입니다',
   reconciling_keeper_stores: '이 빌드가 읽지 못하는 Keeper 저장소를 가려내는 중입니다',

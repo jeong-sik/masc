@@ -2,12 +2,12 @@
  * Settings Workspace — Schema-Driven 2-Pane Tree + Property Inspector
  *
  * - Fetches GET /api/v1/config/schema?target=runtime (V2Envelope per #36).
- * - Renders the settings categories (General & UI, Keepers, Sandbox & SSH,
- *   Voice & Integrations, Board, Memory & Search), provenance pills
- *   (default|global|project|keeper|env_override, or unknown when the server
- *   names none), secret redaction, inline descriptions. Accounts, models and
- *   orders are on the Models screen.
- * - Embeds AppearancePanel under General & UI. The host's shared folder
+ * - Renders TUI's 7 Categories (General & UI, Providers & Models, Routing & Failover,
+ *   Keepers & Companies, Sandbox & SSH, Voice & Integrations, Board, Memory & Candle),
+ *   provenance pills (default|global|project|keeper|env_override, or unknown when the
+ *   server names none), secret redaction, inline descriptions.
+ * - Embeds AppearancePanel under General & UI and the host provider keys
+ *   (HostProvidersPanel) under Providers & Models. The host's shared folder
  *   inventory has its own route, independent of the runtime schema.
  * - Supports Cards & compact Table views (`SegmentedControl`), responsive mobile
  *   category picker, `/` `SlashCommandMenu` quick-jump commands, and
@@ -48,7 +48,7 @@ import {
 import { currentUiLang, tCommon } from '../../lib/copy'
 import { isUnmodifiedKeyDown } from '../../lib/keyboard'
 import { ROUTE, settingsConnectorsPath, sharedStoragePath } from '../../routes/paths'
-import { SETTINGS_CONNECTORS } from '../../routes/router'
+import { SETTINGS_CONNECTORS, type ResolvedRoute } from '../../routes/router'
 import { EmptyState, ErrorState, LoadingState } from '../../components/common/feedback-state'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
 import { UnifiedDiffView } from '../../components/common/unified-diff'
@@ -75,6 +75,7 @@ import {
 import type { WorkspaceViewProps } from '../types'
 import { AppearancePanel } from './appearance-panel'
 import { ConnectorsPanel } from './connectors-panel'
+import { HostProvidersPanel } from './host-providers-panel'
 import { SharedStoragePanel } from './shared-storage-panel'
 import { type FieldDraft, forgetSettingsDrafts, settingsDrafts, updateSettingsDrafts } from './settings-drafts'
 import { useConfigActionFocus } from './use-config-action-focus'
@@ -96,22 +97,25 @@ import { SettingsExportPanel } from './settings-export-panel'
 import { SettingsImportPanel } from './settings-import-panel'
 import { SettingsSaveBar } from './settings-save-bar'
 import { SettingsSummary } from './settings-summary'
+import { catalogKeyOf, type CatalogKey, SettingsCatalog } from './settings-catalog'
 import { scalesOf, unitWord } from './settings-number-format'
 import { invalidNumberText, NumberInScale, type TypedNumber } from './settings-number-input'
 import { NumberPicture, NumberUnitSuffix } from './settings-number-units'
 import './settings-fields.css'
 import { announceRuntimeTomlWritten } from '../../lib/runtime-toml-source-generation'
+import { NO_RUNTIME_ASSIGNMENT_LABEL, RuntimeTargetSelect } from '../runtime/runtime-target-select'
 import { RuntimeConfigTab } from '../runtime/runtime-config-tab'
 import {
   CANONICAL_SETTINGS_CATEGORIES,
+  organizeCategoriesIntoSeven,
   patchOpForField,
   reloadScopeNotice,
-  settingsCategories,
   settingsCategoryLabel,
 } from './types'
 
 export {
   CANONICAL_SETTINGS_CATEGORIES,
+  organizeCategoriesIntoSeven,
   patchOpForField,
   reloadScopeNotice,
 }
@@ -152,14 +156,16 @@ function renderUnifiedDiff(diffText: string) {
   return html`<${UnifiedDiffView} diffText=${diffText} testId="settings-unified-diff" />`
 }
 
-// The runtime file's home page: what differs from the defaults and when a
-// save applies. A Keeper file has no home page.
+// The runtime file's home page: what differs from the defaults, the lanes,
+// and when a save applies. A Keeper file has no home page.
 const SETTINGS_SUMMARY_ID = 'summary'
 
 function mapSectionToCategoryId(rawSection: string | undefined): string | null {
   const s = (rawSection ?? '').trim().toLowerCase()
   if (!s) return null
   if (s === 'general' || s === 'ui') return 'general'
+  if (s === 'provider' || s === 'providers' || s === 'model' || s === 'models') return 'providers'
+  if (s === 'routing' || s === 'route' || s === 'lane' || s === 'lanes' || s === 'failover') return 'routing'
   if (s === 'keeper' || s === 'keepers' || s === 'company' || s === 'companies') return 'keepers'
   if (s === 'sandbox' || s === 'ssh' || s === 'docker') return 'sandbox'
   if (s === 'voice' || s === 'integrations' || s === 'gate') return 'voice'
@@ -167,6 +173,12 @@ function mapSectionToCategoryId(rawSection: string | undefined): string | null {
   if (s === 'toml' || s === 'runtime.toml' || s === 'config') return ADVANCED_SECTION_ID
   if (s === 'params' || s === 'parameters') return PARAMS_SECTION_ID
   return s
+}
+
+function resolveInitialSearchKey(routeKey: string | undefined): string {
+  if (routeKey) return routeKey
+  if (typeof window === 'undefined') return ''
+  return new URLSearchParams(window.location.search).get('key') ?? ''
 }
 
 function resolveInitialCategoryId(rawRouteSection: string | undefined): string {
@@ -198,7 +210,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
     && (props.subroute === storageTab.id || routeQuery.section === storageTab.id)
 
   const [activeCategoryId, setActiveCategoryId] = useState<string>(() => resolveInitialCategoryId(routeQuery.section))
-  const [searchQuery, setSearchQuery] = useState<string>('')
+  const [searchQuery, setSearchQuery] = useState<string>(() => resolveInitialSearchKey(routeQuery.key))
   const [viewMode, setViewMode] = useState<SettingsViewMode>('cards')
   const [showKeyPaths, setShowKeyPaths] = useState<boolean>(false)
   const { copiedKey, copyConfigKey } = useCopyConfigKey()
@@ -207,6 +219,9 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
   // Keyed by target, category and group, so opening a group on one page
   // does not open it on every page.
   const [openGroups, setOpenGroups] = useState<Readonly<Record<string, boolean>>>({})
+  // The open catalog row belongs to one target and category, so another
+  // page never opens with a drawer from this one.
+  const [catalogOpen, setCatalogOpen] = useState<{ readonly scope: string; readonly key: CatalogKey } | null>(null)
   const [slashIndex, setSlashIndex] = useState<number>(0)
   const [slashDismissed, setSlashDismissed] = useState<boolean>(false)
   const slashMenuId = useId()
@@ -240,9 +255,9 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
   useEffect(() => {
     if (storageSelected || connectorsSelected) return
     const section = routeQuery.section ?? (props.subroute !== 'runtime' ? props.subroute : undefined)
-    setSearchQuery('')
+    setSearchQuery(routeQuery.key ?? (section ? '' : resolveInitialSearchKey(routeQuery.key)))
     setActiveCategoryId(mapSectionToCategoryId(section) ?? resolveInitialCategoryId(routeQuery.section))
-  }, [routeQuery.section, props.subroute, storageSelected, connectorsSelected])
+  }, [routeQuery.key, routeQuery.section, props.subroute, storageSelected, connectorsSelected])
 
   // Kept per target outside this component, so another screen and back, or
   // the workspace and a Keeper, each find their own edits.
@@ -295,7 +310,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
   const schemaData = schemaObs.kind === 'value' ? schemaObs.data : null
 
   const categories = useMemo(
-    () => settingsCategories(schemaData?.categories ?? []),
+    () => organizeCategoriesIntoSeven(schemaData?.categories ?? []),
     [schemaData],
   )
 
@@ -347,6 +362,10 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
     && target === 'runtime'
     && (activeCategoryId === ADVANCED_SECTION_ID || activeCategoryId === PARAMS_SECTION_ID)
     && !effectiveSearchQuery
+  const runtimeConfigRoute = useMemo<ResolvedRoute>(() => ({
+    ...props.route,
+    query: { ...routeQuery, section: activeCategoryId === PARAMS_SECTION_ID ? 'params' : 'toml' },
+  }), [props.route, routeQuery, activeCategoryId])
 
   const visibleFields = useMemo(() => {
     const q = effectiveSearchQuery.toLowerCase()
@@ -362,12 +381,23 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
     }
     return activeCategory?.fields ?? []
   }, [categories, activeCategory, effectiveSearchQuery])
-  // Search reaches every field flat. A category page shows what differs first.
-  const fieldGroups = useMemo(
-    () => (effectiveSearchQuery ? null : groupFields(visibleFields)),
+  // Search reaches every field flat. A category page shows what differs
+  // first; provider, model and binding fields become catalog rows instead.
+  const catalogFields = useMemo(
+    () => (effectiveSearchQuery ? [] : visibleFields.filter((field) => catalogKeyOf(field) !== null)),
     [visibleFields, effectiveSearchQuery],
   )
+  const fieldGroups = useMemo(
+    () => (effectiveSearchQuery ? null : groupFields(visibleFields.filter((field) => catalogKeyOf(field) === null))),
+    [visibleFields, effectiveSearchQuery],
+  )
+  const stagedKeys = useMemo(() => new Set(Object.keys(staged)), [staged])
   const groupKeyOf = (categoryId: string | null, id: FieldGroupId) => JSON.stringify([target, categoryId, id])
+  const catalogScopeOf = (categoryId: string | null) => JSON.stringify([target, categoryId])
+  const catalogScope = catalogScopeOf(activeCategory?.id ?? null)
+  const openCatalogKey = catalogOpen?.scope === catalogScope ? catalogOpen.key : null
+  const openCatalog = (key: CatalogKey | null) =>
+    setCatalogOpen(key === null ? null : { scope: catalogScope, key })
   const groupStateKey = (id: FieldGroupId) => groupKeyOf(activeCategory?.id ?? null, id)
   const isGroupOpen = (id: FieldGroupId) => openGroups[groupStateKey(id)] ?? fieldGroupOpensFirst(id, target)
 
@@ -385,17 +415,20 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
     const control = document.getElementById(id)
     if (control && !control.matches(':disabled')) control.focus()
     else fieldsRef.current?.focus()
-  }, [staged, visibleFields])
+  }, [staged, visibleFields, catalogOpen])
 
   const invalidFields = hasInvalidNumber
     ? categories.flatMap((cat) => cat.fields.filter((field) => staged[field.full_key]?.op === 'invalid_number'))
     : []
 
-  // The field sits in its page's "changed" group. It opens here, so the field
-  // is drawn once the page opens.
+  // The field sits in its page's "changed" group, or in its catalog row's
+  // drawer. Either opens here, so the field is drawn once the page opens.
   const openChangedField = (categoryId: string, fullKey: string) => {
     pendingField.current = fieldId(fullKey)
-    setOpenGroups((prev) => ({ ...prev, [groupKeyOf(categoryId, 'changed')]: true }))
+    const field = categories.find((cat) => cat.id === categoryId)?.fields.find((f) => f.full_key === fullKey)
+    const catalogKey = field ? catalogKeyOf(field) : null
+    if (catalogKey !== null) setCatalogOpen({ scope: catalogScopeOf(categoryId), key: catalogKey })
+    else setOpenGroups((prev) => ({ ...prev, [groupKeyOf(categoryId, 'changed')]: true }))
     selectCategory(categoryId)
   }
 
@@ -524,7 +557,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
     }
 
     // A runtime.toml commit makes every base read of it old, such as the
-    // text open in the raw editor.
+    // host key form's revision next to this list.
     if (requestTarget === 'runtime') announceRuntimeTomlWritten()
     setApplyResult(res.value)
     setPreview(null)
@@ -850,7 +883,6 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
             </label>
           `
         case 'enum':
-        case 'runtime_target':
           return html`
             <select
               className="ap-select"
@@ -861,6 +893,20 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
             >
               ${kind.values.map((opt) => html`<option key=${opt} value=${opt}>${opt}</option>`)}
             </select>
+          `
+        case 'runtime_target':
+          return html`
+            <${RuntimeTargetSelect}
+              className="ap-select"
+              label=${field.full_key}
+              control=${control}
+              values=${kind.values}
+              value=${currentDisplay}
+              emptyLabel=${NO_RUNTIME_ASSIGNMENT_LABEL}
+              emptySelectable=${false}
+              disabled=${disabled}
+              onChange=${(value: string) => stageFieldChange(field, value)}
+            />
           `
         case 'string_list':
         case 'text':
@@ -1411,11 +1457,11 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
           ? html`<${SharedStoragePanel} keeper=${routeQuery.keeper} />`
           : advancedSelected
             ? html`
-              <section className="set-card-b set-inspector set-advanced-panel" aria-label="고급 설정" data-testid="settings-advanced-panel">
+              <section className="set-card-b set-inspector set-advanced-panel" aria-label="고급 런타임 설정" data-testid="settings-advanced-panel">
                 <div className="wka-h set-inspector-head">
                   <h2>${advancedTab.label}</h2>
                 </div>
-                <${RuntimeConfigTab} section=${activeCategoryId === PARAMS_SECTION_ID ? 'params' : 'toml'} />
+                <${RuntimeConfigTab} route=${runtimeConfigRoute} />
               </section>
             `
             : html`
@@ -1453,10 +1499,13 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
           </div>
         </div>
 
-        ${!effectiveSearchQuery && visibleFields.length > 0 && activeCategory?.id === 'general' && html`
+        ${!effectiveSearchQuery && visibleFields.length > 0 && (activeCategory?.id === 'general' || activeCategory?.id === 'providers') && html`
           <button type="button" className="sr-only" onClick=${() => fieldsRef.current?.focus()}>설정 항목으로 이동</button>
         `}
         ${(activeCategory?.id === 'general' && !effectiveSearchQuery) && html`<${AppearancePanel} />`}
+        ${(target === 'runtime' && activeCategory?.id === 'providers' && !effectiveSearchQuery) && html`
+          <${HostProvidersPanel} onNavigate=${props.onNavigate} onSaved=${() => void loadSchema('manual')} />
+        `}
         ${(target === 'runtime' && activeCategory?.id === 'voice' && !effectiveSearchQuery) && html`
           <nav className="flex flex-wrap gap-2" aria-label="연동 설정">
             <a className="btn-ghost" href=${`#${ROUTE.settingsConnectors}`}>커넥터 및 바인딩</a>
@@ -1484,6 +1533,16 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
         ${visibleFields.length > 0 && html`
           <div className="set-field-groups" ref=${fieldsRef} role="group" aria-label="설정 항목" tabIndex=${-1}>
             ${fieldGroups ? renderFieldGroups(fieldGroups) : renderFields(visibleFields, '검색 결과')}
+            ${catalogFields.length > 0 && html`
+              <${SettingsCatalog}
+                fields=${catalogFields}
+                openKey=${openCatalogKey}
+                onOpen=${openCatalog}
+                stagedKeys=${stagedKeys}
+                renderFields=${renderFields}
+                controlIdOf=${fieldId}
+              />
+            `}
           </div>
         `}
 

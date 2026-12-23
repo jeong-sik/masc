@@ -60,13 +60,14 @@ import {
   type ProviderUsageHistoryResponse,
   type RuntimeResolution,
   type RuntimeResolvedPayload,
+  type SetupAccountEmail,
 } from './types'
 import './quotas-overview.css'
 
 export interface QuotasOverviewProps {
   readonly resolved: OverviewRead<RuntimeResolvedPayload>
   readonly accounts: OverviewRead<readonly EnrichedQuotaScope[]>
-  readonly accountEmails?: ReadonlyMap<string, string>
+  readonly accountEmails?: ReadonlyMap<string, SetupAccountEmail>
   readonly history?: ProviderUsageHistoryResponse | null
   readonly metrics: OverviewRead<RuntimeMetrics24hSnapshot>
   readonly keeperCosts?: KeeperCostsPayload | null
@@ -95,7 +96,7 @@ const CALIBRATION_LABEL: Record<CalibrationSource, string> = {
   uncalibrated: '표본 대기',
 }
 
-const EMPTY_EMAILS: ReadonlyMap<string, string> = new Map()
+const EMPTY_EMAILS: ReadonlyMap<string, SetupAccountEmail> = new Map()
 const EMPTY_TITLES: ReadonlyMap<string, string> = new Map()
 const METER_ERR_PCT = 15
 const METER_WARN_PCT = 50
@@ -668,6 +669,7 @@ function MultiAccountPoolRow(props: {
           ${pool.accounts.map((acc) => {
             const targetReset = acc.isUsable ? acc.bottleneckResetAt : acc.soonestRecoveryAt
             const resetPrefix = acc.isUsable ? '리셋' : '복구'
+            const { primaryLabel: primary, planSummary: planSuffix } = acc
             const acctObs = rowCurrentObservation(null, acc.windows)
             const acctObsText = acctObs !== null ? observationText(acctObs, nowUnix) : null
             const rowObservedClock = acctObsText?.text ?? null
@@ -681,7 +683,8 @@ function MultiAccountPoolRow(props: {
                     title=${acc.label}
                     onClick=${() => onOpenAccount(acc.scopeId)}
                   >
-                    <span className="qo-acct-primary">${acc.label}</span>
+                    <span className="qo-acct-primary">${primary}</span>
+                    ${planSuffix !== null && html`<span className="sr-only">${' · '}</span><span className="qo-acct-plan">${planSuffix}</span>`}
                   </button>
                 </div>
                 <span className=${`qo-pill qo-pill-sm ${pillClassForAccount(acc)}`}>${acc.statusLabel}</span>

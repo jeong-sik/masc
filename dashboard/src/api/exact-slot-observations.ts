@@ -56,7 +56,7 @@ export type SlotMatrixState =
   | { state: 'unavailable'; detail: string }
   | { state: 'available'; slots: ExactSlotState[]; unavailableRuns: number }
 
-function invalid(): never { throw new Error('작업의 호출 기록 형식을 읽지 못했습니다.') }
+function invalid(): never { throw new Error('슬롯 관측 형식을 읽지 못했습니다.') }
 function object(value: unknown): Record<string, unknown> {
   if (!isRecord(value)) invalid()
   return value
@@ -218,7 +218,7 @@ export function parseSlotObservations(value: unknown): SlotObservationState {
       case 'available': return { state: 'available', observations: array(raw.observations).map(observation) }
       default: return invalid()
     }
-  } catch { return { state: 'unavailable', detail: '작업의 호출 기록 형식을 읽지 못했습니다.' } }
+  } catch { return { state: 'unavailable', detail: '슬롯 관측 형식을 읽지 못했습니다.' } }
 }
 function slotState(value: unknown, laneKey: string): ExactSlotState {
   const raw = object(value), slotId = text(raw.slot_id)
@@ -252,5 +252,5 @@ export function parseSlotMatrix(value: unknown, unavailableRuns: unknown, owner:
     const slots = array(value).map(value => slotState(value, laneKey))
     if (new Set(slots.map(slot => `${slot.transport}/${slot.slotId}`)).size !== slots.length) invalid()
     return { state: 'available', slots, unavailableRuns: count(unavailableRuns) }
-  } catch { return { state: 'unavailable', detail: '작업의 호출 기록 형식을 읽지 못했습니다.' } }
+  } catch { return { state: 'unavailable', detail: '슬롯 관측 형식을 읽지 못했습니다.' } }
 }

@@ -38,7 +38,7 @@ describe('keeper chat stream notices', () => {
     const onProviderRetry = vi.fn()
     dispatchContractNotice('masc.KEEPER_PROVIDER_RETRY', custom('masc.KEEPER_PROVIDER_RETRY', retryValue), { onProviderRetry })
     expect(onProviderRetry).toHaveBeenCalledWith(retryValue)
-    expect(providerRetryLabel(chatProviderRetry(retryValue), null))
+    expect(providerRetryLabel(chatProviderRetry(retryValue)))
       .toBe('공급자 재시도 2/5 · HTTP 529 · 4초 뒤 · glm-coding.glm-5.3-flash')
   })
 
@@ -48,10 +48,10 @@ describe('keeper chat stream notices', () => {
       custom('masc.KEEPER_RUNTIME_ATTEMPT_STARTED', { runtime_id: 'glm-coding.glm-5.3-flash', attempt_index: 2 }),
       { onAttemptStarted })
     expect(onAttemptStarted).toHaveBeenCalledWith({ runtimeId: 'glm-coding.glm-5.3-flash', attemptIndex: 2 })
-    expect(runtimeAttemptLabel({ runtimeId: 'glm-coding.glm-5.3-flash', attemptIndex: 2 }, null))
+    expect(runtimeAttemptLabel({ runtimeId: 'glm-coding.glm-5.3-flash', attemptIndex: 2 }))
       .toBe('glm-coding.glm-5.3-flash · 다시 시도 #2')
-    expect(runtimeAttemptLabel({ runtimeId: 'claude', attemptIndex: 1 }, null)).toBe('claude')
-    expect(runtimeAttemptLabel({ runtimeId: null, attemptIndex: 1 }, null)).toBeNull()
+    expect(runtimeAttemptLabel({ runtimeId: 'claude', attemptIndex: 1 })).toBe('claude')
+    expect(runtimeAttemptLabel({ runtimeId: null, attemptIndex: 1 })).toBeNull()
   })
 
   it('names the quarantined tool occurrence of a protocol error', () => {

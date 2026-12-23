@@ -152,7 +152,7 @@ export function PatsTab(): ReactElement {
               onChange=${(e: SyntheticEvent) => setPreset((e.currentTarget as HTMLSelectElement).value as PatUsePreset)}
             >
               <option value="read_only">읽기 전용 (whoami 와 상태)</option>
-              <option value="mcp">MCP 전체 (Keeper 턴, 도구, 자기 제공자 계정)</option>
+              <option value="mcp">MCP 전체 (Keeper 턴, 도구, 자기 provider)</option>
             </select>
           </label>
 

@@ -56,8 +56,7 @@ export interface PulseKeeperRow {
   readonly health: string
   readonly paused: boolean
   readonly keepalive_running: boolean
-  /** The model order it goes by, or the runtime a person picked. */
-  readonly runtime_id: string | null
+  readonly runtime_id: string
   readonly sandbox_profile: string | null
   readonly context_ratio: number | null
   readonly context_tokens: number | null

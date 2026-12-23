@@ -9,7 +9,7 @@
  *   3. 429 / Quota Cooldown Pressure (debounced ResourceCache snapshot invalidated by Observer SSE —
  *      NEVER opens a 2nd concurrent view-scoped SSE!). The operator accounts' usage history is
  *      an Admin read (operator-accounts-read.ts); other sessions see one line in the panel.
- *   4. Tool Error Rate & Call Volume (linked 1-click to the Tools tab)
+ *   4. Tool Error Rate & Exact-Output Pass % (linked 1-click to /runtime/tools & /runtime/lanes)
  * - Virtualized DataTable of Keeper Spend & Prompt Cache Outcomes (GraphQL Query.keeperCosts
  *   joined with GraphQL Query.keeperEfficiency).
  */
@@ -1376,7 +1376,7 @@ export function EfficiencyTab(props: WorkspaceViewProps) {
           </div>
         </div>
         <div className="ov-kpi">
-          <div className="ov-kpi-k">내부 작업 통과율</div>
+          <div className="ov-kpi-k">Exact-Output 통과율</div>
           <div className=${`ov-kpi-v ${adminLocked ? '' : 'ok'}`} data-testid="efficiency-exact-pass-kpi">
             ${adminLocked ? '관리자 전용' : formatObserved(kpis.exactPassObs, (v) => formatPercent(v))}
           </div>
@@ -1457,9 +1457,14 @@ export function EfficiencyTab(props: WorkspaceViewProps) {
           id="eff-panel-4-tools-exact"
           title="4. 도구 오류율 & 호출량 (Tool Error Rate)"
           subtitle=${html`
-            <button type="button" className="btn-ghost" style=${{ padding: 'var(--sp-0) var(--sp-1)', fontSize: 'var(--fs-11)' }} onClick=${() => props.onNavigate(ROUTE.runtimeTools)}>
-              Tools →
-            </button>
+            <div style=${{ display: 'flex', gap: 'var(--sp-1)' }}>
+              <button type="button" className="btn-ghost" style=${{ padding: 'var(--sp-0) var(--sp-1)', fontSize: 'var(--fs-11)' }} onClick=${() => props.onNavigate(ROUTE.runtimeTools)}>
+                Tools →
+              </button>
+              <button type="button" className="btn-ghost" style=${{ padding: 'var(--sp-0) var(--sp-1)', fontSize: 'var(--fs-11)' }} onClick=${() => props.onNavigate(ROUTE.runtimeLanes)}>
+                Lanes →
+              </button>
+            </div>
           `}
           data=${toolChartData}
           series=${TOOL_EXACT_SERIES}

@@ -1,4 +1,5 @@
 import { parse, stringify, type TomlTable } from 'smol-toml'
+import { renderTomlKeySegment } from './lane-toml-editor'
 
 /** Only these fields are editable. The file stays in the administrator's tab. */
 export interface RoleRoute {
@@ -18,13 +19,6 @@ export interface RouteEdit {
 }
 
 export class RoleError extends Error {}
-
-const BARE_TOML_KEY = /^[A-Za-z0-9_-]+$/
-
-/** One part of a table's name, quoted when TOML asks for it. */
-export function renderTomlKeySegment(segment: string): string {
-  return BARE_TOML_KEY.test(segment) ? segment : JSON.stringify(segment)
-}
 
 const unsupported = () => new Error('이 설정은 안전하게 부분 변경할 수 없습니다. 런타임 설정에서 원문을 확인해 주세요.')
 

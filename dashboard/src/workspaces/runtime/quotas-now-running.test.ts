@@ -135,7 +135,7 @@ describe('the turns running now on the now tab (RFC quotas D2)', () => {
       ['Claude Code', ['mid']],
       ['Z.AI Coding', ['alpha', 'omega']],
       ['계정 모름', ['stray']],
-      ['모델 고르기 전', ['early']],
+      ['런타임 고르기 전', ['early']],
     ])
     expect(under('stray').model).toBe('gone.model')
   })
@@ -184,7 +184,7 @@ describe('the turns running now on the now tab (RFC quotas D2)', () => {
         ['claude-opus-5-5 · cc.opus, cc.twin', ['a-opus', 'b-twin']],
       ], ['c-haiku', 'a-opus', 'b-twin']],
       [title, '· 턴 1', [['claude-opus-5-5', ['d-stray']]], ['d-stray']],
-      ['모델 모름', '· 턴 1', [], ['e-blind']],
+      ['런타임 모름', '· 턴 1', [], ['e-blind']],
     ])
     // The counts of the groups add up to the head's.
     expect(host.querySelector('[data-testid="qo-now-running-head"]')?.textContent?.startsWith('턴 5')).toBe(true)
@@ -201,7 +201,7 @@ describe('the turns running now on the now tab (RFC quotas D2)', () => {
 
     expect(under('alpha').account).toBe('Claude Code')
     expect(cell('early', 'activity')).toBe('준비 중')
-    expect(under('early')).toEqual({ account: '모델 고르기 전', model: undefined })
+    expect(under('early')).toEqual({ account: '런타임 고르기 전', model: undefined })
   })
 
   it('says when nothing runs, which turns it could not read, and when the read failed', () => {

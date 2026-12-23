@@ -102,8 +102,8 @@ let empty_view cursor =
 
 (* A live root holds its candidate: no other root is made for it. A
    [Failed] root keeps holding it, so its candidate is never walked again. A
-   [Blocked] root holds it until a process start returns the root to
-   [Ready]. *)
+   [Blocked] root holds it until the Keeper's worker next starts and returns
+   the root to [Ready]. *)
 let is_live = function
   | Ready | Running _ | Completed _ | Failed _ | Blocked _ -> true
   | Settled _ -> false

@@ -257,7 +257,7 @@ Proof.
   intros [] [] [] [] []; reflexivity.
 Qed.
 
-(** A process start returns a Blocked root to Ready; nothing else moves it. *)
+(** Only the recovery of a starting worker moves a Blocked root, to Ready. *)
 Theorem partition_blocked_only_returns_to_ready :
   forall next next_progress progress_ok completion_ok fail_ok,
     partition_legal PK_Blocked next next_progress progress_ok completion_ok

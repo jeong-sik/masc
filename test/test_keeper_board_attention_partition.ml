@@ -1566,7 +1566,7 @@ let test_provider_neutral_blocked_reason_codec () =
          true
          (ok (label ^ " decode") (P.of_yojson (P.to_yojson blocked)) = blocked);
        Alcotest.(check int)
-         (label ^ " is released by a process start")
+         (label ^ " is released by a restart")
          1
          (ok
             (label ^ " restart")
@@ -2043,8 +2043,8 @@ let test_progress_transition_table_names_every_pair () =
 
 (* Every pair of partition states, with the path that writes each legal one.
    [Failed] leaves only for [Settled], once its failure is delivered: a
-   failed walk is never walked again. [Blocked] leaves only for [Ready], at a
-   process start. [Settled] has no exit. *)
+   failed walk is never walked again. [Blocked] leaves only for [Ready], when
+   the Keeper's worker starts. [Settled] has no exit. *)
 let test_state_transition_table_names_every_pair () =
   with_temp_base "board-attention-partition-state-table" @@ fun base_path ->
   let candidates =
@@ -2151,7 +2151,7 @@ let test_state_transition_table_names_every_pair () =
     ; "completed http a", "settled" (* settle *)
     ; "failed http a", "settled" (* settle_failed *)
     ; "failed none", "settled" (* settle_failed *)
-    ; "blocked", "ready" (* process-start recovery *)
+    ; "blocked", "ready" (* process-start recovery, which rewrites the ledger; nothing appends it *)
     ]
   in
   let base =
@@ -2328,10 +2328,10 @@ let test_a_failed_root_names_its_last_visit_and_holds_its_candidate () =
      = settled)
 ;;
 
-(* masc's own record failure stops the root until the next process start: no
-   settle and no new root for its pending candidate before that. The start
-   returns the same root to [Ready] and it can be claimed again. *)
-let test_a_blocked_root_holds_its_candidate_until_a_process_start () =
+(* masc's own record failure stops the root until the Keeper's worker next
+   starts: no settle and no new root for its pending candidate before that.
+   The start returns the same root to [Ready] and it can be claimed again. *)
+let test_a_blocked_root_holds_its_candidate_until_a_restart () =
   with_temp_base "board-attention-partition-blocked-root" @@ fun base_path ->
   let pending = candidate ~id:"candidate-blocked-root" ~recorded_at:1.0 () in
   ignore (roots ~base_path [ pending ] : P.t list);
@@ -2530,9 +2530,9 @@ let () =
             `Quick
             test_a_failed_root_names_its_last_visit_and_holds_its_candidate
         ; Alcotest.test_case
-            "a blocked root holds its candidate until a process start"
+            "a blocked root holds its candidate until a restart"
             `Quick
-            test_a_blocked_root_holds_its_candidate_until_a_process_start
+            test_a_blocked_root_holds_its_candidate_until_a_restart
         ] )
     ]
 ;;

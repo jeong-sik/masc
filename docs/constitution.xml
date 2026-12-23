@@ -167,7 +167,7 @@
         <invariant>판단 또는 판단 실패 사실이 owner lane 을 넘는 것은 owner 가 그것을
                    durable 하게 적용하고 소비했을 때뿐이다.</invariant>
         <invariant>masc 기록이 맞지 않아 멈춘 파티션은 Blocked 로 남고 후보는 Pending 이다.
-                   Keeper 에게 넘기지 않는다. 다음 서버 시작이 그 파티션을 Ready 로 돌려 다시 판단한다.
+                   Keeper 에게 넘기지 않는다. 서버나 그 Keeper 가 다시 시작하면 Ready 로 돌아가 다시 판단한다.
                    운영자는 읽기 전용 보기로 보고, 다시 넣는 명령은 없다.</invariant>
         <invariant>전달 실패는 최신 실패 증거를 남기고 후보를 소비하지 않는다.</invariant>
         <invariant>Pending 에는 wall-clock 만료가 없다.</invariant>

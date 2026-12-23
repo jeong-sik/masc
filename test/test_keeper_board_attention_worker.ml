@@ -3417,8 +3417,8 @@ let test_deferred_lane_retries_without_another_board_signal () =
      records the failure. The failure reaches the Keeper queue once, and the
      candidate is consumed and its root settled. It is never walked again.
    - masc's own record failure: the root is [Blocked] and the candidate keeps
-     its status. It is not walked again before the next process start, which
-     returns the root to [Ready].
+     its status. It is not walked again before the Keeper's worker next
+     starts, which returns the root to [Ready].
 
    Only the failure puts anything in the Keeper queue. *)
 type three_way_row =
@@ -3434,7 +3434,7 @@ type three_way_row =
   ; queued : int (* Board-attention events in the Keeper queue *)
   ; walks : int
       (* walks after two drains: the first one and any the next drain makes *)
-  ; walks_after_restart : int (* walks after a process start and a third drain *)
+  ; walks_after_restart : int (* walks after a restart and a third drain *)
   }
 
 let partition_kind (partition : P.t) =
@@ -3601,31 +3601,39 @@ let test_each_typed_walk_result_takes_one_of_three_ways () =
             (process ~base_path ~prepare:(fun candidate -> Ok candidate) ~execute)
           : W.step);
        Alcotest.(check int) (row.label ^ ": walks") row.walks !walks;
-       ignore
+       let blocked = String.equal row.partition "blocked" in
+       Alcotest.(check int)
+         (row.label ^ ": roots a restart releases")
+         (if blocked then 1 else 0)
          (ok
-            (row.label ^ ": process start")
-            (P.recover_for_process_start ~now:4.0 ~base_path ~keeper_name:"alpha")
-          : int);
+            (row.label ^ ": restart")
+            (P.recover_for_process_start ~now:4.0 ~base_path ~keeper_name:"alpha"));
        ignore
-         (ok (row.label ^ ": drain after the process start")
+         (ok (row.label ^ ": drain after the restart")
             (process ~base_path ~prepare:(fun candidate -> Ok candidate) ~execute)
           : W.step);
        Alcotest.(check int)
-         (row.label ^ ": walks after a process start")
+         (row.label ^ ": walks after a restart")
          row.walks_after_restart
          !walks;
+       if blocked
+       then
+         Alcotest.(check string)
+           (row.label ^ ": the same failure blocks the root again")
+           "blocked"
+           (partition_kind (load_one_partition ~base_path));
        Alcotest.(check int)
-         (row.label ^ ": Keeper queue after a process start")
+         (row.label ^ ": Keeper queue after a restart")
          row.queued
          (relevant_delivery_count ~base_path ~candidate_id))
     three_way_rows
 ;;
 
 (* On 2026-12-22 and 23 a ledger lock refused once left 13 roots [Blocked]
-   and their candidates [Pending], and the process starts after it kept them
-   so. The next process start gives such a candidate its judgment, and the
-   Keeper gets it once. *)
-let test_a_process_start_judges_a_blocked_root_and_delivers_it_once () =
+   and their candidates [Pending], and no restart after it moved them. A
+   restart now gives such a candidate its judgment, and the Keeper gets it
+   once. *)
+let test_a_restart_judges_a_blocked_root_and_delivers_it_once () =
   with_temp_base "board-attention-worker-blocked-restart" @@ fun base_path ->
   let persisted = record ~base_path (candidate ~id:"candidate-blocked-restart" ()) in
   let run label execute =
@@ -3639,15 +3647,15 @@ let test_a_process_start_judges_a_blocked_root_and_delivers_it_once () =
      Alcotest.(check string) "the blocked candidate" persisted.candidate_id candidate_id
    | _ -> Alcotest.fail "the record failure did not block the root");
   Alcotest.(check int)
-    "a process start releases the root"
+    "a restart releases the root"
     1
     (ok
-       "process start"
+       "restart"
        (P.recover_for_process_start ~now:4.0 ~base_path ~keeper_name:"alpha"));
   let exact = provenance "after-restart" in
   (match
-     run "drain after the process start" (fun ~before_visit ~on_advance:_ _ ->
-       walk_recorded "bind after the process start" (before_visit (P.Http_visit exact));
+     run "drain after the restart" (fun ~before_visit ~on_advance:_ _ ->
+       walk_recorded "bind after the restart" (before_visit (P.Http_visit exact));
        Ok (judgment exact J.Relevant))
    with
    | W.Judgment_completed { candidate_id; _ } ->
@@ -3659,7 +3667,7 @@ let test_a_process_start_judges_a_blocked_root_and_delivers_it_once () =
   (match settle "owner settlement" with
    | W.Partition_settled _ -> ()
    | W.No_completed_partition | W.Completed_partitions_held _ ->
-     Alcotest.fail "the judgment after the process start was not settled");
+     Alcotest.fail "the judgment after the restart was not settled");
   (match settle "second owner settlement" with
    | W.No_completed_partition -> ()
    | W.Partition_settled _ | W.Completed_partitions_held _ ->
@@ -4718,9 +4726,9 @@ let () =
             `Quick
             test_each_typed_walk_result_takes_one_of_three_ways
         ; Alcotest.test_case
-            "a process start judges a blocked root and delivers it once"
+            "a restart judges a blocked root and delivers it once"
             `Quick
-            test_a_process_start_judges_a_blocked_root_and_delivers_it_once
+            test_a_restart_judges_a_blocked_root_and_delivers_it_once
         ; Alcotest.test_case
             "a drain delivers the failure a crash left on its root"
             `Quick

@@ -525,6 +525,18 @@ let test_publish_base_uncertain_recovery_and_preflight () =
      Alcotest.(check int) "still publication rev 2" 2 publication.revision;
      Alcotest.(check int) "draft base_publication updated" 2 draft.base_publication
    | _ -> Alcotest.fail "expected idempotent recovery to publication rev 2");
+  (* The base is recorded now. The same call with its title named again
+     publishes nothing. *)
+  let _, published, _ =
+    match Artifacts.read ~base_path ~id:art.id ~revision:None with
+    | Ok found -> found
+    | Error err -> Alcotest.fail (Artifacts.error_message err)
+  in
+  (match Store.publish ~base_path ~actor:"alice" ~target:view.draft.target ~draft_revision:1
+           ~title:published.title ~summary:published.summary () with
+   | Store.Published { publication; already_current = true; _ } ->
+     Alcotest.(check int) "same metadata keeps publication rev 2" 2 publication.revision
+   | _ -> Alcotest.fail "expected already_current at publication rev 2");
   (* External publish causes Publication_moved *)
   let ext_req =
     Artifact.request_of_json

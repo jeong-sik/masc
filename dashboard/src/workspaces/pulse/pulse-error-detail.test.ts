@@ -1,3 +1,4 @@
+import { quietPulseResponse } from '../../test-support/pulse-graphql'
 import type { KeepersApiToolApprovalModesQuery$data } from '../../__generated__/KeepersApiToolApprovalModesQuery.graphql'
 import { graphqlOperation } from '../../test-support/graphql-request'
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
@@ -243,9 +244,6 @@ describe('Pulse keeper error detail — typed decode and surfaces', () => {
         const url = String(input)
         const json = (data: unknown) =>
           new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } })
-        if (url.includes('/api/v1/dashboard/shell')) {
-          return json({ counts: { keepers: 1, configured_keepers: 1 }, groups: [] })
-        }
         if (isKeepersRosterGqlUrl(url, init)) {
           return json(makeKeepersRosterGqlEnvelope({
             keepers: [
@@ -282,7 +280,7 @@ describe('Pulse keeper error detail — typed decode and surfaces', () => {
             ],
           }))
         }
-        return json({ keepers: [], pending: [], asks: [], tree: [], posts: [], data: {}, points: [] })
+        return quietPulseResponse(input, init)
       }),
     )
 

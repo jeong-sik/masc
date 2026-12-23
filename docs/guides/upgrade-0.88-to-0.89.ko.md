@@ -964,11 +964,17 @@ curl -fsS -X POST "$SERVER/api/v1/keepers/$KEEPER/memory/act" \
        echo "$R" > "$DOING.new"
        mv "$DOING.new" "$DOING"
      fi
+     if grep -Fxq canceling "$DOING"; then echo "그만두던 중입니다. [되돌리기-취소]를 다시 실행하세요" >&2; exit 1; fi
      IFS= read -r R < "$DOING"
      aside() {
-       [ -e "$1" ] || return 0
-       if [ -e "$1.masc-0.89.0" ]; then mv "$1" "$1.masc-half-$(date +%s)-$$"
-       else mv "$1" "$1.masc-0.89.0"; fi
+       if grep -Fxq "moved $1" "$DOING"; then
+         if [ -e "$1" ]; then mv "$1" "$1.masc-half-$(date +%s)-$$"; fi
+       elif [ -e "$1" ] && [ -e "$1.masc-0.89.0" ]; then
+         echo "둘 다 있습니다: $1, $1.masc-0.89.0" >&2; return 1
+       else
+         if [ -e "$1" ]; then mv "$1" "$1.masc-0.89.0"; fi
+         echo "moved $1" >> "$DOING"
+       fi
      }
      aside "$R"
      mkdir "$R"
@@ -989,8 +995,15 @@ curl -fsS -X POST "$SERVER/api/v1/keepers/$KEEPER/memory/act" \
    이름을 손으로 바꾸지 않습니다. 이 블록은 기록을 지우지 않습니다. 반쯤 푼 것은
    이름 끝에 `.masc-half-<숫자>`를 붙여 옆에 두고 백업에서 다시 풀므로, 그만큼 디스크
    여유가 더 필요합니다. 되돌리기를 마치고 서버를 확인한 뒤, 안을 보고 직접 지웁니다.
-   「이미 있습니다」가 나오면 되돌리기는 전에 끝난 것이고, 이번에는 아무것도 바꾸지
-   않았습니다.
+
+   「이미 있습니다」가 나오면 전에 남긴 `.masc-0.89.0`이 있다는 뜻이고, 이번에는 아무것도
+   바꾸지 않았습니다. 바로 앞에서 끝낸 되돌리기를 또 실행한 것이 아니라면 **아직 되돌리지
+   않은 것**입니다. 나온 경로를 겹치지 않는 다른 이름으로 옮기고 다시 실행합니다.
+
+   「둘 다 있습니다」가 나오면 폴더를 옮기다 멈춘 것이라 한쪽에 파일이 빠져 있을 수
+   있습니다. 어느 쪽도 지우지 말고 `diff -rq <경로> <경로>.masc-0.89.0`으로 비교합니다.
+   온전한 쪽을 원래 이름에 두고, 다른 쪽은 겹치지 않는 새 이름으로 옮긴 뒤 같은 블록을
+   다시 실행합니다. 아래 `[되돌리기-취소]`에서 나와도 같습니다.
 
    **되돌리기를 마치지 않고 그만두려면** 아래 블록으로 지금 기록을 제자리에 돌려놓습니다.
    `.masc`만 손으로 옮기지 않습니다. 이미 `되돌렸습니다`가 나왔다면 쓰지 않습니다.
@@ -1002,10 +1015,17 @@ curl -fsS -X POST "$SERVER/api/v1/keepers/$KEEPER/memory/act" \
      LINKED="$BASE/masc-0.88.0-backup-linked.txt"
      DOING="$BASE/masc-0.88.0-backup-restoring.txt"
      IFS= read -r R < "$DOING"
+     echo canceling >> "$DOING"
      { echo "$R"; cat "$LINKED"; echo "$BASE/masc-0.88.0-aside"; } |
        while IFS= read -r p; do
          [ -e "$p.masc-0.89.0" ] || continue
-         if [ -e "$p" ]; then mv "$p" "$p.masc-half-$(date +%s)-$$"; fi
+         if [ -e "$p" ]; then
+           if grep -Fxq "back $p" "$DOING" || ! grep -Fxq "moved $p" "$DOING"; then
+             echo "둘 다 있습니다: $p, $p.masc-0.89.0" >&2; exit 1
+           fi
+           mv "$p" "$p.masc-half-$(date +%s)-$$"
+         fi
+         echo "back $p" >> "$DOING"
          mv "$p.masc-0.89.0" "$p"
        done
      rm "$DOING"

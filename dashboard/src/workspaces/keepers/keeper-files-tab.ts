@@ -338,7 +338,7 @@ function KeeperSharedFolders(props: {
     return [{ folder, grant, warning }]
   }) : []
   return html`
-    <section className="kp-shared-folders" aria-label="할당된 공유 스토리지">
+    <section className="kp-shared-folders" aria-label="할당된 공유 폴더">
       <div className="kp-shared-head">
         <a href=${`#${sharedStoragePath(keeperName)}`}>공유 폴더 · Storage</a>
       </div>
@@ -538,17 +538,17 @@ function KeeperFilesView({ keeperName }: KeeperFilesTabProps) {
             ? html`
                 <header className="kp-files-file-head kp-shared-file-head mono" data-testid="files-open-path">
                   <span>${sharedDisplayPath(openShared.storage, openShared.directory, openShared.name)}</span>
-                  <span className="kp-pill">공유 스토리지</span>
+                  <span className="kp-pill">공유 폴더</span>
                 </header>
                 <div className="kp-files-note" role="alert" data-testid="files-shared-revoked">
-                  이 공유 스토리지의 접근 권한이 회수되었거나 확인되지 않습니다.
+                  이 공유 폴더의 접근 권한이 회수되었거나 확인되지 않습니다.
                 </div>
               `
           : openShared !== null && sharedFile !== null
             ? html`
                 <header className="kp-files-file-head kp-shared-file-head mono" data-testid="files-open-path">
                   <span>${sharedDisplayPath(openShared.storage, openShared.directory, openShared.name)}</span>
-                  <span className="kp-pill">공유 스토리지</span>
+                  <span className="kp-pill">공유 폴더</span>
                 </header>
                 ${sharedFile.kind === 'loading' && html`<p className="kp-files-note" role="status">읽는 중…</p>`}
                 ${sharedFile.kind === 'failed' && html`
@@ -665,7 +665,7 @@ function KeeperFilesView({ keeperName }: KeeperFilesTabProps) {
         ${openTarget === null || (openTarget.kind === 'shared' && !isOperator)
           ? html`<p className="kp-outline-note">파일을 열면 개요가 보입니다.</p>`
           : openShared !== null
-            ? html`<p className="kp-outline-note" data-testid="files-outline-shared">공유 스토리지 파일은 언어 서버 개요를 쓰지 않습니다.</p>`
+            ? html`<p className="kp-outline-note" data-testid="files-outline-shared">공유 폴더 파일은 언어 서버 개요를 쓰지 않습니다.</p>`
             : !isOperator
               ? html`<p className="kp-outline-note" data-testid="files-outline-operator-only">개요는 운영자 세션에서만 볼 수 있습니다.</p>`
               : !covered

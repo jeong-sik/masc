@@ -3,6 +3,7 @@ import { resolveCopy, type UiLang } from '../../lib/copy'
 import {
   EDITED_ON_CONNECTION_CARDS, PAGE_OF_SERVER_CATEGORY, SETTINGS_PAGES, type SettingsPageId, type SettingsSectionSpec,
 } from './settings-catalog'
+import { namedInKorean } from './settings-field-names'
 
 export interface SettingsSection {
   readonly id: string
@@ -81,9 +82,10 @@ interface Bucket {
 /** Puts every field these pages edit under one page and one section. A table the workspace named itself, such as
  *  one Fusion preset, gets a section of its own, so two presets never list the same names side by side. A table no
  *  section names goes last on the page of its server category, under the server's title. */
-export function placeSettings(categories: readonly ConfigCategorySpec[], lang?: UiLang): readonly SettingsPage[] {
+export function placeSettings(categories: readonly ConfigCategorySpec[], lang: UiLang): readonly SettingsPage[] {
   const buckets = new Map<string, Bucket>()
-  const put = (bucket: Omit<Bucket, 'fields'>, place: number, field: ConfigFieldSpec) => {
+  const put = (bucket: Omit<Bucket, 'fields'>, place: number, spec: ConfigFieldSpec) => {
+    const field = lang === 'ko' ? namedInKorean(spec) : spec
     const key = `${bucket.page}/${bucket.id}`
     const existing = buckets.get(key) ?? { ...bucket, fields: [] }
     existing.fields.push({ place, field })

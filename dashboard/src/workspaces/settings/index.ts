@@ -270,8 +270,9 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
         ...section,
         key: `${page.id}/${section.id}`,
         title,
+        // A key also matches with spaces between its words, as the server writes it in English.
         fields: section.fields.filter((field) =>
-          `${field.full_key} ${field.label ?? ''} ${field.description} ${title}`.toLowerCase().includes(q)),
+          `${field.full_key} ${field.key.replace(/[_-]/g, ' ')} ${field.label ?? ''} ${field.description} ${title}`.toLowerCase().includes(q)),
       }
     })).filter((section) => section.fields.length > 0)
   }, [pages, activePage, effectiveSearchQuery])

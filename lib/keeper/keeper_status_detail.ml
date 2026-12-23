@@ -706,7 +706,7 @@ let handle_keeper_status_config ?keeper_caller ~(config : Workspace.config) ~(ag
                trust = runtime_trust } =
            Keeper_runtime_trust_snapshot.observe_status ~config ~meta:m
          in
-         let { registry_entry; keepalive_running; blocker; _ } = reading in
+         let { registry_entry; blocker; _ } = reading in
          let keeper_last_error =
            match registry_entry with
            | Some entry -> entry.last_error
@@ -770,7 +770,7 @@ let handle_keeper_status_config ?keeper_caller ~(config : Workspace.config) ~(ag
            ("instructions",
             if String.trim m.instructions = "" then `Null else `String m.instructions);
            ("paused", `Bool m.paused);
-           ("keepalive_running", `Bool keepalive_running);
+           ("keepalive_running", Keeper_status_bridge.keepalive_json reading);
            ("keeper_age_s", Json_util.float_opt_to_json keeper_age_s);
            ("last_turn_ago_s", Json_util.float_opt_to_json last_turn_ago_s);
            ("live_turn", live_turn);

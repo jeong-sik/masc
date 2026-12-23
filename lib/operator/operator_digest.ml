@@ -156,13 +156,13 @@ let connector_attention_projection ~base_path ~keeper_name =
   attention, completeness
 
 let keeper_attention_projection config (meta : Keeper_meta_contract.keeper_meta) =
-  let runtime_blocker = Keeper_status_bridge.runtime_blocker_surface_opt config meta in
   let approval_queue = Keeper_status_bridge.read_approval_queue_attention config meta in
-  let completeness = match approval_queue with
-    | Keeper_status_bridge.Approval_queue_ready _ -> Dashboard_projection_read.Complete
-    | Approval_queue_unavailable error -> Partial (Keeper_approval_queue_result.storage_error_to_string error) in
-  let attention =
-    Keeper_status_bridge.attention_of_surface config meta runtime_blocker approval_queue
+  let reading = Keeper_status_bridge.observe_runtime config meta in
+  let attention, completeness =
+    Keeper_status_bridge.attention_of_reading meta reading approval_queue
+  in
+  let runtime_blocker =
+    Option.map (fun observation -> observation.Keeper_status_bridge.surface) reading.blocker
   in
   let item = match attention with
   | None -> None

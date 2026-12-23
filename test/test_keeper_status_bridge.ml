@@ -833,6 +833,10 @@ let test_turn_failures_summary_names_the_newest_failed_receipt () =
        | None -> Alcotest.fail "the registry still has its failure streak");
       let trace_id = Result.get_ok (Keeper_id.Trace_id.of_string "trace-turn-failures") in
       let meta = { meta with runtime = { meta.runtime with trace_id } } in
+      let mixed = Keeper_status_bridge.read_runtime config meta ~registry_entry:entry in
+      Alcotest.(check bool) "the registry belongs to another trace" true
+        (Keeper_status_bridge.trace_changed mixed && Option.is_none mixed.fault);
+      let entry = Option.map (fun (row : Keeper_registry.registry_entry) -> { row with meta }) entry in
       let held = Keeper_status_bridge.read_runtime config meta ~registry_entry:entry in
       let failed = summary () in
       List.iter

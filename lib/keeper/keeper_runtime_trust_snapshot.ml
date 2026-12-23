@@ -267,7 +267,7 @@ let latest_activity ~config ~keeper_name =
 let latest_turn_id ~trace_id ~reference ~(turn : Turn.t) ~latest_tool_call =
   let from_tool json =
     if Keeper_row_facts.belongs_to_turn ~trace_id ~reference
-         ~number_key:"keeper_turn_id" ~observed_at:(json_float_opt_member "ts") json
+         ~number_key:"keeper_turn_id" ~observed_at:Keeper_runtime_trust_timeline.tool_time json
     then Keeper_row_facts.turn_number "keeper_turn_id" json
     else None
   in
@@ -583,13 +583,7 @@ let collect_raw_observations ~read_pending ~read_approval_audit
   let approvals =
     approval_queue_attention_of_projection ~base_path:config.base_path pending_approval_projection
   in
-  let attention =
-    if Keeper_status_bridge.trace_changed reading then None
-    else
-      Keeper_status_bridge.attention_of_surface_reading
-        ~disposition:reading.actions.effective
-        ~keepalive_running:reading.keepalive_running ~meta reading.fault approvals
-  in
+  let attention, _ = Keeper_status_bridge.attention_of_reading meta reading approvals in
   let observed_at_unix = Time_compat.now () in
   ( { reading
     ; turn
@@ -616,7 +610,8 @@ let project_turn ~meta (raw : _ raw_observations) =
     | None -> raw.turn.terminal, raw.turn.next_action, raw.turn.disposition
   in
   let model =
-    Trust_core.decide
+    if Keeper_status_bridge.trace_changed raw.reading then Trust_core.changed_trace
+    else Trust_core.decide
       { approval_queue = approval_queue_state_of_projection raw.pending_approval_projection
       ; runtime_blocker_class =
           Option.map (fun blocker -> blocker.Keeper_status_bridge.blocker_class) runtime_blocker
@@ -1006,10 +1001,7 @@ let snapshot_json ~(config : Workspace.config) ~(meta : keeper_meta) =
   let cache_key = cache_identity ~config ~meta, approval_revision in
   let now = Time_compat.now () in
   match Snapshot_cache.get ~now cache_key with
-  | Some value when
-      Keeper_status_bridge.matches_trace
-        ~trace_id:(Keeper_id.Trace_id.to_string meta.runtime.trace_id)
-        (Keeper_registry.get ~base_path:config.base_path meta.name) -> value
+  | Some value when Keeper_status_bridge.current_trace config meta -> value
   | Some _ | None ->
     let value, complete =
       read_snapshot ~config ~meta

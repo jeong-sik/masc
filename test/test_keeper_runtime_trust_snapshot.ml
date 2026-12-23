@@ -1137,7 +1137,18 @@ let test_trust_cache ~compact () =
   let shown meta = read meta |> member "operator_disposition" |> to_string_option in
   Alcotest.(check (option string)) "the first trace has an alert"
     (Some "effect_review_required") (shown first);
-  Alcotest.(check (option string)) "the new trace cannot reuse that alert" None (shown next)
+  Alcotest.(check (option string)) "the new trace cannot reuse that alert" None (shown next);
+  let module Registry = Masc.Keeper_registry in
+  let base_path = config.base_path in
+  Registry.For_testing.unregister ~base_path name;
+  let replacement = Registry.For_testing.register ~base_path name next in
+  Fun.protect ~finally:(fun () -> ignore (Registry.unregister_exact replacement)) @@ fun () ->
+  Alcotest.(check (option string)) "stale metadata cannot reuse its cached claim" None (shown first);
+  if compact then
+    let current = Operator_control_snapshot_trust.keeper_runtime_trust_observation
+        ~read_policy:Reuse ~config ~meta:first in
+    Alcotest.(check bool) "a cache hit cannot make a retired owner current" true
+      (match current.completeness with Partial _ -> true | Complete -> false)
 ;;
 
 let test_status_after_trace_change () =
@@ -1169,6 +1180,12 @@ let test_status_after_trace_change () =
       (Option.is_none current.reading.registry_entry && Option.is_none current.reading.blocker);
     Alcotest.(check bool) "the summary must not fill a complete cache" true
       (match summary.completeness with Partial _ -> true | Complete -> false);
+    Alcotest.(check string) "a partial read is not proof of health" "Degraded"
+      (member "disposition" current.trust |> to_string);
+    Alcotest.(check bool) "the stale read cannot establish keepalive status" true
+      (List.assoc "keepalive_running" (to_assoc current.runtime) = `Null);
+    Alcotest.(check string) "the public reason distinguishes a trace change" "trace_changed"
+      (member "disposition_reason" current.trust |> to_string);
     Alcotest.(check bool) "the history survives the incomplete read" true
       (member "latest_receipt" current.trust <> `Null)
   in
@@ -1187,6 +1204,9 @@ let test_duplicate_clocks () =
   let check_none = Alcotest.(check (option (float 0.))) in
   List.iter (fun (first, second) ->
     let repeated key = [key, `Float first; key, `Float second] in
+    let call = `Assoc (("tool", `String "fixture") :: repeated "ts") in
+    Alcotest.(check bool) "tool time must be unique" true
+      (Result.is_error (Timeline.timeline_call call));
     check_none "a repeated primary clock cannot fall through to the fallback" None
       (Timeline.decision_time (`Assoc (repeated "ts_unix" @ [ "wall_clock", `Float second ])));
     check_none "a repeated fallback clock is not evidence" None

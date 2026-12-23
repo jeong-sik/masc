@@ -79,6 +79,10 @@ let matches_trace ~trace_id = function
     String.equal trace_id (trace_of entry.meta)
 ;;
 
+let current_trace config (meta : keeper_meta) =
+  matches_trace ~trace_id:(trace_of meta) (runtime_registry_entry config meta.name)
+;;
+
 let matching_entry config (meta : keeper_meta) =
   let entry = runtime_registry_entry config meta.name in
   if matches_trace ~trace_id:(trace_of meta) entry then entry else None
@@ -341,6 +345,10 @@ let trace_changed (reading : runtime_reading) =
   reading.actions.reference = Some Receipt.Other_trace
 ;;
 
+let keepalive_json reading =
+  if trace_changed reading then `Null else `Bool reading.keepalive_running
+;;
+
 let with_read_diagnostics reading json =
   if not (trace_changed reading) then json
   else
@@ -485,25 +493,20 @@ let attention_of_surface_reading
          | None -> None))
 ;;
 
-let attention_of_surface
-      (config : Workspace_utils.config)
-      (meta : keeper_meta)
-      (runtime_blocker : runtime_blocker_surface option)
-      approval_queue
-  : Keeper_attention_reason.t option
-  =
-  let receipt = Receipt.observe_latest config meta.name in
-  let registry_entry = runtime_registry_entry config meta.name in
-  let actions = operator_actions ~trace_id:(trace_of meta) ~registry_entry receipt in
-  let latest_receipt () =
-    Receipt.diagnosis_for_trace ?turn:actions.reference ~trace_id:(trace_of meta) receipt
-  in
-  if actions.reference = Some Receipt.Other_trace then None
+let attention_of_reading meta reading approval_queue =
+  if trace_changed reading then None, Dashboard_projection_read.Partial trace_changed_reason
   else
-    let registry_entry = visible_entry actions registry_entry in
-    let fault, keepalive_running = fault_and_keepalive ~registry_entry ~latest_receipt runtime_blocker in
-    attention_of_surface_reading ~disposition:actions.effective
-      ~keepalive_running ~meta fault approval_queue
+    let completeness =
+      match approval_queue with
+      | Approval_queue_ready _ -> Dashboard_projection_read.Complete
+      | Approval_queue_unavailable error ->
+        Partial (Keeper_approval_queue_result.storage_error_to_string error)
+    in
+    let attention =
+      attention_of_surface_reading ~meta ~disposition:reading.actions.effective
+        ~keepalive_running:reading.keepalive_running reading.fault approval_queue
+    in
+    attention, completeness
 ;;
 
 let attention_fields_json_of
@@ -552,9 +555,7 @@ let read_approval_queue_attention (config : Workspace_utils.config) (meta : keep
 
 let attention_fields_of_reading config meta reading =
   let approval_queue = read_approval_queue_attention config meta in
-  (if trace_changed reading then None
-   else attention_of_surface_reading ~meta ~disposition:reading.actions.effective
-          ~keepalive_running:reading.keepalive_running reading.fault approval_queue)
+  fst (attention_of_reading meta reading approval_queue)
   |> attention_fields_json_of meta approval_queue
 ;;
 
@@ -674,7 +675,7 @@ let runtime_surface_of_reading config (meta : keeper_meta) (reading : runtime_re
   in
   `Assoc
     ([ "paused", `Bool meta.paused
-     ; "keepalive_running", `Bool keepalive_running
+     ; "keepalive_running", keepalive_json reading
      ; ( "phase", Json_util.string_opt_to_json phase )
      ; ( "shutdown_operation_phase"
        , Json_util.string_opt_to_json shutdown_operation_phase )

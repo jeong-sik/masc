@@ -81,7 +81,7 @@ export function guestChangeFailure(act: Exclude<SlackGuestAct, 'read'>, error: A
   if (act === 'code' && error.kind === 'server' && error.status === 500) {
     switch (error.code) {
       case 'guest_path_patch_not_saved':
-        return { reload: false, message: '손님 요청 경로를 저장하지 못해 코드를 발급하지 않았습니다. 서버 관리자에게 패치베이 설정과 서버 로그 확인을 요청하세요.' }
+        return { reload: false, message: '손님 요청 경로를 준비하지 못해 코드를 발급하지 않았습니다. 서버 관리자에게 패치베이 설정과 서버 로그 확인을 요청하세요.' }
       case 'guest_invitation_reference_failed':
         return { reload: false, message: '초대 관리 ID를 만들지 못해 코드를 발급하지 않았습니다. 다시 시도해도 같으면 서버 관리자에게 문의하세요.' }
     }

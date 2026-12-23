@@ -179,7 +179,8 @@ type gate_roster_result =
 
 (* The observer list already produces structured data. Rendering it to text
    and parsing it again only repeats work on every read. *)
-let gate_roster_result ~project = function
+let gate_roster_result ~project (result : Keeper_tool_surface.tool_result) =
+  match result with
   | Tool_result.Completed output -> (
       try
         Gate_roster_prepared (Server_cached_read_http.prepare_json (project output.data))
@@ -189,7 +190,7 @@ let gate_roster_result ~project = function
           Gate_roster_error
             ( `Internal_server_error
             , Yojson.Safe.to_string (Channel_gate.error_json "internal error") ))
-  | (Tool_result.Failed _ | Tool_result.Deferred _) as result ->
+  | Tool_result.Failed _ | Tool_result.Deferred _ ->
       Gate_roster_error
         ( `Bad_gateway
         , Yojson.Safe.to_string (Channel_gate.error_json (Tool_result.message result)) )

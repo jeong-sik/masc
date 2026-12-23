@@ -295,41 +295,6 @@ let list_posts_after_cursor cursor =
   Board_dispatch.list_posts_after_cursor_unchecked cursor
 ;;
 
-let text (signal : Board_dispatch.board_signal) =
-  String.concat
-    "\n"
-    (List.filter
-       (fun part -> String.trim part <> "")
-       [ signal.title
-       ; signal.content
-       ; (match signal.hearth with
-          | Some hearth -> hearth
-          | None -> "")
-       ])
-;;
-
-let address_text (signal : Board_dispatch.board_signal) =
-  match signal.kind with
-  | Board_dispatch.Board_post_created
-  | Board_dispatch.Board_post_updated _ ->
-    String.concat
-      "\n"
-      (List.filter
-         (fun part -> not (String.equal (String.trim part) ""))
-         [ signal.title; signal.content ])
-  | Board_dispatch.Board_comment_added _ -> signal.content
-  | Board_dispatch.Board_reaction_changed _ | Board_dispatch.Board_vote_cast _ -> ""
-;;
-
-let mention_ids_of_text text =
-  Board.direct_targets_of_text text
-  |> List.filter_map (fun target ->
-    Board.Agent_id.to_string target |> Keeper_identity.Keeper_id.of_string)
-  |> List.sort_uniq Keeper_identity.Keeper_id.compare
-;;
-
-let mention_ids_of_signal signal = mention_ids_of_text (address_text signal)
-
 let match_targets_of_ids ~(meta : keeper_meta) ~author target_ids =
   let self_ids = Message_scope.self_ids meta in
   if Message_scope.is_self_author ~self_ids author
@@ -348,10 +313,6 @@ let match_targets_of_ids ~(meta : keeper_meta) ~author target_ids =
     else { explicit_mention = false; matched_targets = [] })
 ;;
 
-let match_authored_text ~(meta : keeper_meta) ~author ~address_text =
-  match_targets_of_ids ~meta ~author (mention_ids_of_text address_text)
-;;
-
 let match_recorded_targets ~(meta : keeper_meta) ~author recorded_targets =
   let recorded_ids =
     List.filter_map
@@ -360,14 +321,6 @@ let match_recorded_targets ~(meta : keeper_meta) ~author recorded_targets =
       recorded_targets
   in
   match_targets_of_ids ~meta ~author recorded_ids
-;;
-
-let match_signal
-      ~(meta : keeper_meta)
-      ~(signal : Board_dispatch.board_signal)
-  : match_result
-  =
-  match_authored_text ~meta ~author:signal.author ~address_text:(address_text signal)
 ;;
 
 let match_observation

@@ -466,26 +466,6 @@ let test_board_goal_keyword_overlap_is_not_wake_reason () =
   | KWOBS.Unavailable unavailable ->
     failf "Board fixture unavailable: %s" (KWOBS.unavailable_to_string unavailable)
 
-let check_exact_board_mention ~content ~expected =
-  let meta = make_board_resume_meta "foo" in
-  let signal : Board_dispatch.board_signal =
-    { kind = Board_dispatch.Board_post_created
-    ; post_id = "post-exact-mention"
-    ; author = "external-author"
-    ; title = "test"
-    ; content
-    ; hearth = None
-    ; updated_at = Some 123.0
-    }
-  in
-  let matched = KWOBS.match_signal ~meta ~signal in
-  check bool content expected matched.explicit_mention
-
-let test_board_mentions_use_exact_typed_keeper_ids () =
-  check_exact_board_mention ~content:"@foo please inspect" ~expected:true;
-  check_exact_board_mention ~content:"@foobar is a different lane" ~expected:false;
-  check_exact_board_mention ~content:"mail foo@example.com" ~expected:false
-
 let audience_signal ?(kind = Board_dispatch.Board_post_created) ~author content :
   Board_dispatch.board_signal
   =
@@ -546,6 +526,24 @@ let route ~audience ~meta (signal : Board_dispatch.board_signal) =
     fail (KWOBS.unavailable_to_string unavailable)
 ;;
 
+let check_exact_board_mention ~content ~expected =
+  let foo =
+    match Keeper_identity.Keeper_id.of_string "foo" with
+    | Some id -> id
+    | None -> fail "the fixture Keeper name is not a Keeper id"
+  in
+  check bool content expected
+    (match classified (audience_signal ~author:"external-author" content) with
+     | KBA.Targets targets -> List.exists (Keeper_identity.Keeper_id.equal foo) targets
+     | KBA.Broadcast | KBA.Thread_participants | KBA.Discoverable -> false)
+;;
+
+let test_board_mentions_use_exact_typed_keeper_ids () =
+  check_exact_board_mention ~content:"@foo please inspect" ~expected:true;
+  check_exact_board_mention ~content:"@foobar is a different lane" ~expected:false;
+  check_exact_board_mention ~content:"mail foo@example.com" ~expected:false
+;;
+
 let test_closed_board_audience_routes_only_its_authority () =
   Eio_main.run @@ fun _env ->
   with_board_workspace @@ fun _config ->
@@ -568,11 +566,7 @@ let test_closed_board_audience_routes_only_its_authority () =
      | KBA.Ignore -> true
      | KBA.Deliver _ | KBA.Judge_discoverable -> false);
   (* W1: a non-Keeper target mixed into the audience must not fail the whole
-     classification — the valid Keeper target keeps live routing, and both
-     audience consumers (routing and structural [mention_ids_of_signal])
-     project the exact same Keeper id set.
-     [Keeper_id.of_string] mints a raw-fallback id for non-Keeper names,
-     so this also pins that behavior against regressions. *)
+     classification — the valid Keeper target keeps live routing. *)
   let mixed_audience =
     audience_signal ~author:"external-author" "@alpha @human-b inspect"
   in
@@ -583,14 +577,6 @@ let test_closed_board_audience_routes_only_its_authority () =
     (match route ~audience:mixed_classified ~meta:alpha mixed_audience with
      | KBA.Deliver KWOBS.Explicit_mention -> true
      | KBA.Deliver _ | KBA.Judge_discoverable | KBA.Ignore -> false);
-  check bool "both audience consumers project the same Keeper id set" true
-    (match mixed_classified with
-     | KBA.Targets targets ->
-       List.equal
-         Keeper_identity.Keeper_id.equal
-         targets
-         (KWOBS.mention_ids_of_signal mixed_audience)
-     | KBA.Broadcast | KBA.Thread_participants | KBA.Discoverable -> false);
   let discoverable = audience_signal ~author:"external-author" "new research" in
   let discoverable_audience = classified discoverable in
   check bool "new unaddressed post is discoverable" true
@@ -611,8 +597,6 @@ let test_closed_board_audience_routes_only_its_authority () =
   let hearth_only = { discoverable with hearth = Some "@alpha" } in
   check bool "Board category cannot become recipient authority" true
     (match classified hearth_only with KBA.Discoverable -> true | _ -> false);
-  check bool "Board category is absent from mention metrics" false
-    (KWOBS.match_signal ~meta:alpha ~signal:hearth_only).explicit_mention;
   let self_authored = audience_signal ~author:"alpha" "new research" in
   check bool "author lane never judges its own post" true
     (match route ~audience:(classified self_authored) ~meta:alpha self_authored with
@@ -648,8 +632,6 @@ let test_closed_board_audience_routes_only_its_authority () =
     (match classified inherited_title with
      | KBA.Thread_participants -> true
      | _ -> false);
-  check bool "structural matcher ignores inherited title address" false
-    (KWOBS.match_signal ~meta:alpha ~signal:inherited_title).explicit_mention;
   let inherited_reaction =
     audience_signal
       ~kind:

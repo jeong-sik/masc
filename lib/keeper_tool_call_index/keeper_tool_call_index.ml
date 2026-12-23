@@ -1444,10 +1444,10 @@ let tool_in_row_start start =
    bodies of the whole selection at once. Rows that follow each other in one
    day file are read through one open of it.
 
-   The rows of a tool [wants] refuses do not reach [f], and are read no
+   The rows of a tool [wants] refuses do not reach [f], and are parsed no
    further than the tool's name. On 2026-12-23 a page of the connector feed
-   wanted 184 of 4,973 rows. Reading every one of them whole, through its own
-   open, kept each other reader of the ledger waiting for up to 4.6 s. *)
+   wanted 184 of 4,973 rows. Parsing every one of them whole, each through its
+   own open, kept the other readers of the ledger waiting for up to 4.6 s. *)
 let map_locations ?(wants = Fun.const true) ~files ~f locations =
   let refused = Option.fold ~none:false ~some:(fun tool -> not (wants tool)) in
   let rec rows_of_file channel ~path acc = function

@@ -441,8 +441,8 @@ let add_window windows (turn : finished) =
 ;;
 
 (* What the calls of [turns] were, by Keeper and then by turn, from one read of
-   the ledger. Only the rows of a Keeper's connected tools are read whole. A
-   Keeper one of whose rows then does not decode has the reason instead. *)
+   the ledger. It decodes only the rows of a Keeper's connected tools, and a
+   Keeper one of whose rows does not decode has the reason instead. *)
 let calls_of ~connected turns =
   let windows = List.fold_left add_window String_map.empty turns in
   let add ~tools ~windows by_turn (row : View.row) =

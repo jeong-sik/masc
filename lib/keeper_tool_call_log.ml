@@ -1459,7 +1459,7 @@ let log_call
         | None -> []
       in
       (* The tool's name stays before the long fields: a reader that wants the
-         rows of some tools reads the others no further than their name. *)
+         rows of some tools parses the others no further than their name. *)
       let json =
         `Assoc
           ([ "ts", `Float (Time_compat.now ())

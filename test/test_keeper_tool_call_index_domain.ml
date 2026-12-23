@@ -356,14 +356,15 @@ let test_rows_between_on_an_empty_ledger () =
   Alcotest.(check int) "no rows" 0 (List.length window.entries);
   Alcotest.(check (option (float 0.0))) "no oldest row" None window.ledger_from
 
+let row keeper ts fields =
+  Yojson.Safe.to_string (`Assoc (("ts", `Float ts) :: ("keeper", `String keeper) :: fields))
+
+let tool name = ("tool", `String name)
+
 (* The name may stand near the start of a row, past the part read first, or
    nowhere. Only the last leaves the choice to [f]. *)
 let test_fold_spans_reads_the_rows_of_wanted_tools () =
   with_temp_ledger @@ fun ~ledger_dir ~store ->
-  let row keeper ts fields =
-    Yojson.Safe.to_string (`Assoc (("ts", `Float ts) :: ("keeper", `String keeper) :: fields))
-  in
-  let tool name = ("tool", `String name) in
   let long = ("output", `String (String.make 1000 'x')) in
   let (_ : string) =
     write_day_file ~ledger_dir ~rel:"2026-11/25.jsonl"
@@ -402,6 +403,27 @@ let test_fold_spans_reads_the_rows_of_wanted_tools () =
     ]
     (List.rev seen)
 
+(* The part of a row read first ends at a fixed byte. The name starts one byte
+   later in each of these rows, so that end falls on every byte of it once. *)
+let test_a_name_the_first_read_cuts_is_not_mistaken () =
+  with_temp_ledger @@ fun ~ledger_dir ~store ->
+  let rows = 100 in
+  let (_ : string) =
+    write_day_file ~ledger_dir ~rel:"2026-11/25.jsonl"
+      (List.init rows (fun n ->
+         row "alpha" (100.0 +. Float.of_int n)
+           [ ("input", `String (String.make (150 + n) 'x')); tool "mail" ]))
+  in
+  let handed_over =
+    require_ok "fold"
+      (Keeper_tool_call_index.fold_spans ~store
+         ~spans:[ { Keeper_tool_call_index.keeper_name = "alpha"; from = 0.0; until = 1000.0 } ]
+         ~wants:(fun ~keeper_name:_ ~tool -> String.equal tool "mail")
+         ~init:0
+         ~f:(fun count ~keeper_name:_ (_ : Yojson.Safe.t) -> count + 1))
+  in
+  Alcotest.(check int) "every row is of the wanted tool" rows handed_over
+
 let () =
   Systhread_host.start ~minor_heap:Minor_heap.Runtime_default ();
   Alcotest.run "keeper_tool_call_index_domain"
@@ -433,5 +455,7 @@ let () =
             test_rows_between_on_an_empty_ledger;
           Alcotest.test_case "fold_spans hands over the rows of wanted tools" `Quick
             test_fold_spans_reads_the_rows_of_wanted_tools;
+          Alcotest.test_case "a name the first read cuts is not mistaken" `Quick
+            test_a_name_the_first_read_cuts_is_not_mistaken;
         ] );
     ]

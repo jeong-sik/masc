@@ -150,9 +150,9 @@ val fold_spans :
     are the caller's bound. Each body is dropped before the next row is read,
     so a caller that keeps a few facts of each row holds only those.
 
-    A row whose tool [wants] refuses does not reach [f], and costs a read of
-    its first bytes instead of the whole row. A row that names no tool
-    reaches [f].
+    A row whose tool [wants] refuses does not reach [f], and is parsed no
+    further than the tool's name when that stands near the start of the row. A
+    row that names no tool reaches [f].
 
     [wants] and [f] run in the blocking worker and may be run again, [f] from
     [init], when the ledger moves under the read: keep the accumulator

@@ -3,7 +3,7 @@ rfc: "a-stuck-keeper-spills-to-a-spare-lane-and-the-operator-is-told"
 title: "막힌 Keeper 는 예비 lane 으로 넘어가고, 사람만 고칠 수 있는 일은 운영자에게 알린다"
 status: Draft
 created: 2026-12-15
-updated: 2026-12-15
+updated: 2026-12-23
 author: vincent
 related: ["one-slot-fault-judgment-for-every-walk", "provider-path-rest", "quotas-says-who-works-what-is-usable-and-when-limits-free"]
 ---
@@ -14,8 +14,8 @@ related: ["one-slot-fault-judgment-for-every-walk", "provider-path-rest", "quota
 
 이 글에서 쓰는 말이다.
 
-- **배정**: Keeper 가 쓰는 lane 하나나 런타임 하나다. 런타임 하나는 후보 하나인 lane 으로 다룬다.
-- **후보**: 배정이 적은 런타임이다. 턴 하나는 후보를 차례로 부른다. 이 차례 부르기를 walk 라고 한다.
+- **배정**: Keeper 가 쓰는 모델 순서(`[runtime.orders.<이름>]`) 하나다. 이 글은 순서를 lane 이라고 부른다.
+- **후보**: 순서의 칸을 답하는 계정까지 펼친 부름 하나다. 턴 하나는 후보를 차례로 부른다. 이 차례 부르기를 walk 라고 한다.
 - **쉼**: provider 가 풀리는 시각을 말하면, walk 는 그 시각까지 그 후보를 부르지 않는다.
   시각을 말하지 않은 429 뒤에는 masc 가 60초 쉬게 한다. 이 쉼은 순서만 뒤로 민다.
 - **실패 표시**: 최근 실패한 후보에 남는 표시다. 표시를 남긴 Keeper 가 새로 시작한 walk 에서는 제자리를 지킨다.
@@ -23,7 +23,7 @@ related: ["one-slot-fault-judgment-for-every-walk", "provider-path-rest", "quota
 - **효과 울타리**: 도구 효과가 있었을 수 있는 시도 뒤에는, 같은 입력을 다른 후보에 다시 보내지 않는 규칙이다.
 - **운영자 Keeper**: 설치의 TOML 이 이름 붙인 Keeper 다. 서버가 호스트 계정으로 돌린다.
 - **사람 Keeper**: 사람이 만든 Keeper 다. 주인의 계정으로만 돈다.
-- **예비 lane**: 이 RFC 가 더하는 `[runtime] spare` 가 가리키는 lane 이다.
+- **예비 lane**: 이 RFC 가 더하는 `[runtime] spare` 가 가리키는 순서다.
 
 ## 문제
 
@@ -152,8 +152,8 @@ related: ["one-slot-fault-judgment-for-every-walk", "provider-path-rest", "quota
 
 ```toml
 [runtime]
-default = "<lane 이나 런타임 id>"
-spare = "<lane id>"
+default = "<순서 이름>"
+spare = "<순서 이름>"
 ```
 
 키가 없으면 지금과 똑같이 돈다.
@@ -180,11 +180,11 @@ spare = "<lane id>"
   사람의 런타임인지는 붙일 때 권한 기록에서 읽는다. 배정을 풀 때와 같은 읽기다(`runtime.ml:1878`).
 - 문맥 예산은 지금처럼 자기 후보의 창으로만 정한다(#28765). 예비 후보 때문에 모든 턴의 예산이 줄지 않는다.
 - 두 거르기(창, 사람의 런타임)는 배정과 설정, 권한 기록만 읽는다. 그래서 같은 배정의 Keeper 는 모두 같은 예비 후보를 받는다.
-  순서만 `spread_by_keeper` 에 따라 Keeper 마다 다를 수 있다. `lib/runtime` 의 깨우기 snapshot 도 Keeper 이름으로 같은 목록을 계산한다. 턴 밖에서 목록을 읽는 곳도 같은 거르기를 쓰므로, 쉼 계산이 고른 머리를 턴이 버리는 일이 없다.
+  서비스가 `start = "by_keeper"` 이면 계정을 부르는 차례만 Keeper 마다 다를 수 있다. `lib/runtime` 의 깨우기 snapshot 도 Keeper 이름으로 같은 목록을 계산한다. 턴 밖에서 목록을 읽는 곳도 같은 거르기를 쓰므로, 쉼 계산이 고른 머리를 턴이 버리는 일이 없다.
 - 미디어로 거르지 않는다. 이미지를 못 읽는 후보는 지금처럼 이미지를 글로 바꾼 요청을 받는다.
 - 이미지 턴 재배치는 자기 후보만 본다. walk 순서에 예비 후보를 붙여도 재배치에는 자기 후보만 넘긴다.
   예비 후보를 넘기면 막히지 않은 이미지 턴도 예비 후보로 먼저 간다. 이미지 걷기는 앞선 메시지의 이미지도 세므로 그 턴 뒤까지 이어진다.
-- 붙이는 순서는 예비 lane 의 `order` 가 정한다. `spread_by_keeper` 를 권한다. 넘어간 Keeper 들이 첫 후보 하나에 몰리지 않는다.
+- 붙이는 차례는 예비 lane 에 적힌 차례다. 계정이 여럿인 서비스에는 `start = "by_keeper"` 를 권한다. 넘어간 Keeper 들이 첫 계정 하나에 몰리지 않는다.
 
 ### 붙인 뒤에는 지금 규칙이 목록 전체에 그대로 적용된다
 
@@ -220,10 +220,10 @@ walk 주인을 인자로 받아, `Fleet_keeper_turn` 일 때만 붙인다.
 
 ### 설정
 
-- 없는 lane id 나 exact lane id 를 적으면 설정을 거절한다.
+- 없는 순서나 내부 작업의 이름을 적으면 설정을 거절한다.
 - `[runtime]` 는 모르는 키를 거절한다(`lib/runtime/runtime_toml.ml:161`). 키를 읽는 빌드를 설치한 뒤에 키를 적는다.
-- lane 이름을 바꾸거나 지울 때, 배정·기본 경로·Fusion 자리와 함께 `spare` 도 옮기거나 거절한다(`lib/runtime/runtime_lane_edit.ml:153`).
-- 대시보드 런타임 설정에서 `spare` 를 보고 고칠 수 있다. 헌법 성공 기준 「모든 설정을 직접 할 수 있고 TOML 이 올바르게 반영된다」를 따른다.
+- 순서 이름을 바꾸면 배정·기본 순서·Fusion 자리와 함께 `spare` 도 따라 바뀐다. 이 가운데 하나라도 부르는 순서는 지울 수 없다(`lib/runtime/runtime_models_edit.ml`).
+- 대시보드와 TUI 의 「모델」 화면에서 `spare` 를 보고 고칠 수 있다. 헌법 성공 기준 「모든 설정을 직접 할 수 있고 TOML 이 올바르게 반영된다」를 따른다.
 
 ### 비용
 
@@ -335,8 +335,8 @@ walk 주인을 인자로 받아, `Fleet_keeper_turn` 일 때만 붙인다.
    - 두 lane 에 같은 후보가 있으면 후보 목록에 한 번만 든다. 최소 요청 뒤 본 요청을 보내는 경우에도 같은 후보다(`keeper_scope_probe.ml:130`).
    - 재개 walk 에서 쉼과 실패 표시 조건이 같으면 직전 실패 후보는 미시도 예비 후보 뒤에 온다. 예비 후보가 모두 말한 시각까지 쉬면 그 후보를 건너뛴다.
    - 사람 Keeper 턴(손님 턴 포함), Lane Add-on sampling 의 후보에는 예비 후보가 붙지 않는다.
-   - 없는 lane id 나 exact lane id 는 설정을 읽을 때 거절한다.
-   - lane 이름을 바꾸면 `spare` 도 따라 바뀐다.
+   - 없는 순서나 내부 작업의 이름은 설정을 읽을 때 거절한다.
+   - 순서 이름을 바꾸면 `spare` 도 따라 바뀐다.
 2. 알림 계산
    - 한 범위에 `Every_request_refused` 가 생기면 켜짐 하나, 답이 와서 지워지면 꺼짐 하나가 나온다. 같은 상태가 이어지면 더 나오지 않는다.
    - 결제 거절 관찰이 끝나고 다시 생겨도 알림은 나오지 않는다.
@@ -370,7 +370,7 @@ walk 주인을 인자로 받아, `Fleet_keeper_turn` 일 때만 붙인다.
 ## 하지 않는 것
 
 - 아무 런타임이나 무작위로 고르지 않는다. 일부러 뺀 경로가 되살아난다. 돈이 드는 경로, 크레딧이 없는 경로가 그렇다.
-  예비 lane 은 운영자가 적은 목록 안에서만 걷는다. 몰림은 `spread_by_keeper` 가 Keeper 이름으로 나눈다.
+  예비 lane 은 운영자가 적은 목록 안에서만 걷는다. 몰림은 서비스의 `start = "by_keeper"` 가 Keeper 이름으로 나눈다.
 - 모든 런타임을 예비 후보로 자동으로 모으지 않는다. 같은 이유다.
 - 쉼을 파일에 저장하지 않는다(#49566).
 - 실패가 거듭될수록 쉼을 늘리지 않는다. 숫자가 흐름을 정하게 된다.

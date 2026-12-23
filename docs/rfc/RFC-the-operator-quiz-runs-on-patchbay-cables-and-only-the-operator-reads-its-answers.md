@@ -83,7 +83,7 @@ related: ["operator-quiz-lane", "a-patch-cable-connects-named-jacks-across-modul
 
 - 기록 권한은 운영자 선언의 `binding.records` 다(`lane.toml:45~66`). 운영자가 쓴 TOML 만 가질 수 있다(`lib/lane_addon/lane_addon_runtime.ml:4436~4439`).
 - `binding.sources` 는 늘 비어 있다(`lane.toml:38~40`). 워커가 다른 설치의 출력을 거절한다(`lib/operator_quiz/operator_quiz_flow.ml:43~48`).
-- `author`·`grade` 는 `runtime.toml` 의 slot 만 채운다(`docs/guides/operator-quiz.md:87~102`). Keeper·walk·Fusion 은 못 채운다.
+- `author`·`grade` 는 `runtime.toml` 의 표가 부르는 모델만 채운다([안내서](../guides/operator-quiz.md)의 「`author` 와 `grade` 를 맡을 모델 정하기」). Keeper·walk·Fusion 은 못 채운다.
 - 예약은 `masc_schedule_lane_act_create` 로 만든다. 예약 실행은 Patchbay 를 거치지 않는다(`lib/server/server_schedule_consumers.ml:759~818`). 그래서 `out.action_completed` 도 울리지 않는다. 완료 관찰자는 Patchbay 가 보낸 요청에만 움직인다(`lib/patchbay_runtime.ml:2630~2634`).
 - 문제 수는 예약 본문의 `questions` 에만 있다. 패키지에 기본값이 없다(`docs/guides/operator-quiz.md:115`).
 - 질문은 호스트 요청 `ask` 로 낸다. 본문에 정답과 출처가 없다(`lib/operator_quiz/operator_quiz_bodies.mli:62~64`).
@@ -366,7 +366,7 @@ V1 뒤 퀴즈 출력은 모두 운영자만 읽는다. 패키지 선언으로 �
 카드에 더하는 것. 읽기 전용이다.
 
 - 기록 권한: `source_id` 와 종류. Add-on 랙의 `record` 케이블과 같은 값이다(`addon-rack.ts:497~500`).
-- exact output 마다 묶인 slot: `runtime.toml` 의 `[runtime.addon_exact_lanes.<설치>.<출력>]` 의 `slots`, `cli_slots`(`docs/guides/lane-addon-toml.md:477~491`). 표가 없으면 「묶이지 않음」이다.
+- exact output 마다 묶인 slot: `runtime.toml` 의 `[runtime.addon_exact_lanes.<설치>.<출력>]` 의 `steps`([안내서](../guides/lane-addon-toml.md#패키지가-선언하는-exact-output)의 「패키지가 선언하는 exact output」). 표가 없으면 「묶이지 않음」이다.
 
 #### A2. 퀴즈 출력을 lane 하나에 하나씩 나눈다
 
@@ -633,7 +633,7 @@ wake = "now"
 
 새 설정 키를 두지 않는다. `runtime.toml` 의 표가 정한다.
 
-- 출력에 `[runtime.addon_exact_lanes.<설치>.<출력>]` 표가 있으면 지금처럼 slot 이 채운다(`docs/guides/lane-addon-toml.md:477~491`).
+- 출력에 `[runtime.addon_exact_lanes.<설치>.<출력>]` 표가 있으면 지금처럼 slot 이 채운다(안내서의 「패키지가 선언하는 exact output」).
 - 표가 없으면 lane 은 `Lane_unconfigured` 다(`lib/server/server_lane_addon_exact.ml:280`). 지금 이 요청은 끝나지 않은 시도(`Deferred`)로 남고 기다리기만 한다(`lib/lane_addon/lane_addon_exact.ml:1509~1512`). C4 뒤에는 이때 `out.exact:<출력>` 이 울린다(C4d).
 - `Lane_off`, `No_admitted_slots`, 레지스트리를 못 읽음은 울리지 않는다. 운영자가 slot 으로 채우기로 한 출력이다.
 - 선언 없이 손으로 붙인 인스턴스는 울리지 않는다. 선언 id 가 없어 Add-on 주소가 없다(`lib/lane_addon/lane_addon_runtime.ml:1612~1614`).

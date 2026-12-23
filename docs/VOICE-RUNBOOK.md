@@ -595,8 +595,8 @@ in this case. `masc voice-render` uses only HTTP endpoints.
 It stops on `clip_unavailable` when the server cannot store or read the
 clip. Check free space and permissions before trying again. It also stops on
 `Outcome_unknown` because a remote player may already have spoken the message.
-The `runtime.exact_output_lanes.*.slots` settings govern a separate selection
-process for exact-output tasks.
+The orders of models do not choose a voice: they say which model answers a
+Keeper or one of MASC's own jobs ([Accounts, orders and models](guides/models.md)).
 
 After a clip is synthesized, a disabled or failed local player ends that
 attempt without contacting another TTS endpoint. Keeper speech reports

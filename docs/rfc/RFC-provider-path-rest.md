@@ -31,7 +31,7 @@ related: ["0433", "0370", "exact-lane-waits-for-a-stated-reset", "a-restarted-se
 
 대기는 실패한 dispatch의 배정·후보 순서·binding에 속한다. heartbeat는 턴 진입 전에
 이 값을 한 Runtime snapshot에서 읽는다. 기존 sleep 경계에서 현재 snapshot과
-비교해 배정 변경, 같은 이름의 lane 편집, credential binding 교체를 발견하면
+비교해 배정 변경, 같은 이름의 순서 편집, credential binding 교체를 발견하면
 대기를 끝내고 현재 배정으로 다시 판단한다. 이전 dispatch의 deferred suffix도
 메모리와 durable 저장소에서 해제한다. 관련 없는 설정 변경은 대기를 깨지 않는다.
 

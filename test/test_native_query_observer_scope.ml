@@ -148,6 +148,8 @@ let test_the_fleet_stream_sends_a_scan_and_retires () = with_workspace (fun ~sta
    says it left. An open stream still has to stop counting it. *)
 let test_the_fleet_stream_follows_a_removed_manifest () = with_workspace (fun ~state ~clock ~router ~fx ->
   let config = Mcp_server.workspace_config state in
+  (* A removal reads the backlog for Tasks the Keeper still holds. *)
+  let (_ : string) = Workspace.init config ~agent_name:None in
   let base_path = config.Workspace.base_path in
   let keepers = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
   Fs_compat.mkdir_p keepers;

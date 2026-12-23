@@ -17,6 +17,7 @@
   masc.addon_worker
   masc.lane_action_wire
   masc.page_access_laws
+  masc.string_util
   mtime
   unix
   uri

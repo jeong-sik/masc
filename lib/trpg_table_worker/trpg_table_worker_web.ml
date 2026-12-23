@@ -13,12 +13,8 @@ let problem status why = json status (`Assoc [ "problem", `String why ])
 
 (* -- Who asks. -- *)
 
-let values headers name =
-  List.filter_map (fun (key, value) ->
-      if String.equal (String.lowercase_ascii key) name then Some value else None) headers
-
 let answered ~port ~path headers =
-  let given = values headers in
+  let given name = Http_field.values name headers in
   let names = List.map (fun host -> Printf.sprintf "%s:%d" host port) [ "127.0.0.1"; "localhost" ] in
   Access.answered names Access.Look
     { path; host = given "host"; origin = given "origin"; site = given "sec-fetch-site"; mode = given "sec-fetch-mode";
@@ -37,12 +33,11 @@ let count text =
 
 (* The query as these names, each once, and no other. *)
 let named query names =
-  let same = List.equal String.equal (List.sort String.compare names) (List.sort String.compare (List.map fst query)) in
   let one name = match List.assoc_opt name query with
     | Some [ value ] -> Some (name, value)
     | Some ([] | _ :: _ :: _) | None -> None in
   let found = List.filter_map one names in
-  if same && List.length found = List.length names then Some (fun name -> List.assoc name found) else None
+  if String_assoc.keys_are names query && List.length found = List.length names then Some (fun name -> List.assoc name found) else None
 
 type 'a asked = Asked of 'a | Not_so
 
@@ -79,7 +74,7 @@ let picture_asked query = match named query [ "edition"; "round" ] with
 
 (* The browser names the last frame that it had when it connects again. *)
 let follow_asked query headers = counts query [ "after" ] [] (fun number ->
-    match number "after", values headers "last-event-id" with
+    match number "after", Http_field.values "last-event-id" headers with
     | Some after, [] -> Asked after
     | Some after, [ last ] -> (match count last with Some last -> Asked (max after last) | None -> Not_so)
     | Some _, _ :: _ :: _ | None, ([] | _ :: _) -> Not_so)

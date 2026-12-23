@@ -37,15 +37,6 @@ let rec compile selectors =
 
 type t = { schema : Yojson.Safe.t; bindings : projection }
 
-let valid_header_name name =
-  let token_char = function
-    | 'a'..'z' | 'A'..'Z' | '0'..'9'
-    | '!' | '#' | '$' | '%' | '&' | '\'' | '*' | '+' | '-' | '.'
-    | '^' | '_' | '`' | '|' | '~' -> true
-    | _ -> false
-  in
-  String.length name > 0 && String.for_all token_char name
-
 (* Only a chain of [properties] reaches a header annotation. The other
    JSON Schema keywords below contain schemas too, but cannot create a
    statically addressable argument path. Literal data such as [default] or
@@ -66,7 +57,7 @@ let header_bindings schema =
       let* bindings =
         match List.assoc_opt "x-mcp-header" fields with
         | None -> Ok bindings
-        | Some (`String header_name) when location = Property && valid_header_name header_name ->
+        | Some (`String header_name) when location = Property && Http_field.is_token header_name ->
           let* kind =
             match List.assoc_opt "type" fields with
             | Some (`String "string") -> Ok Header_string

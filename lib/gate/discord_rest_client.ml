@@ -1012,27 +1012,10 @@ let parse_upload_filename value =
     Error "Discord upload filename must be valid UTF-8"
   else Ok value
 
-(* RFC 6838 section 4.2 restricted-name: a letter or digit, then up to 126
-   of letters, digits and "!#$&-^_.+". The same set keeps the part's
-   Content-Type header to one line. *)
-let media_type_name_max_length = 127
-
-let is_restricted_name_char = function
-  | 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' -> true
-  | '!' | '#' | '$' | '&' | '-' | '^' | '_' | '.' | '+' -> true
-  | _ -> false
-
-let is_restricted_name name =
-  let length = String.length name in
-  length > 0
-  && length <= media_type_name_max_length
-  && Char.Ascii.is_alphanum name.[0]
-  && String.for_all is_restricted_name_char name
-
 let parse_media_type value =
   match String.split_on_char '/' value with
   | [ type_name; subtype_name ]
-    when is_restricted_name type_name && is_restricted_name subtype_name ->
+    when Http_field.is_media_type_name type_name && Http_field.is_media_type_name subtype_name ->
     Ok value
   | _ -> Error "Discord upload media type must be type/subtype (RFC 6838)"
 

@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest'
+import { PROMPT_BLOCK_IDS } from '../../api/dashboard-turn-records'
 import {
   compareIndexEntries,
   decodePromptCapture,
   decodePromptCaptureIndex,
   decodePromptDiff,
-  PROMPT_BLOCK_IDS,
   PROMPT_CAPTURE_INDEX_SCHEMA,
   PROMPT_CAPTURE_SCHEMA,
   PROMPT_DIFF_SCHEMA,

@@ -42,7 +42,12 @@ import { canAccessKeeperChat, canAccessKeeperPrivateContent, isOperatorKeeper, i
 import type { KeeperOwnership } from './types'
 import type { ProviderInputPart, ProviderInputSnapshot } from '../../api/dashboard-provider-input'
 import { KeeperProviderInputParts } from './keeper-provider-input-parts'
-import type { TurnRecordRow, TurnRecordsResponse } from '../../api/dashboard-turn-records'
+import {
+  PROMPT_BLOCK_IDS,
+  type PromptBlockId,
+  type TurnRecordRow,
+  type TurnRecordsResponse,
+} from '../../api/dashboard-turn-records'
 import { computePromptCacheSegments } from './keeper-debug-companion'
 import {
   computeTurnCacheHit,
@@ -61,14 +66,12 @@ import {
 } from './keeper-prompt-api'
 import {
   compareIndexEntries,
-  PROMPT_BLOCK_IDS,
   type BlockChangeBadge,
   type BlockDestination,
   type BlockDiff,
   type CarrierDiff,
   type DiffHunk,
   type IndexDiffSummary,
-  type PromptBlockId,
   type PromptCapture,
   type PromptCaptureIndexEntry,
   type PromptCaptureIndexPage,

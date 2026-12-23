@@ -862,7 +862,7 @@ let commit_creation ?after_primary_commit config backlog created =
   | Error (`Unreadable msg) -> Error (`Link msg)
   | Error (`Publication (`Refused msg)) -> Error (`Backlog msg)
   | Error (`Publication ((`Link _ | `Backlog _) as failure)) ->
-    if links <> [] then notify_index_change config;
+    if links <> [] then Workspace_backlog.announce_committed config;
     Error failure
 ;;
 

@@ -2099,11 +2099,10 @@ let dashboard_tools_http_result ?(read_policy = Dashboard_projection_read.Reuse)
   let cache_key = dashboard_tools_cache_key ~base_path:config.base_path in
   let compute = Pool_work.cpu ~name:__FUNCTION__ @@ fun () ->
     let config_resolution =
-      run Projection_config_resolution (fun () ->
-        Config_dir_resolver.(resolve () |> to_json))
+      run Tools_compute (fun () -> Config_dir_resolver.(resolve () |> to_json))
     in
     let runtime_resolution =
-      run Projection_runtime_resolution (fun () -> tools_runtime_resolution_json config)
+      run Tools_compute (fun () -> tools_runtime_resolution_json config)
     in
     let inventory, usage =
       run Tools_compute (fun () ->

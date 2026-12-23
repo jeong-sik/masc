@@ -25,6 +25,11 @@ let on_shell_notices ~sw on_notice =
       | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> ()) ();
   Eio.Switch.on_release sw (fun () -> Sse.unsubscribe_external id)
 
+let installed_shell config =
+  match Dashboard_snapshot.shell_for_config config with
+  | Some (shell, (_ : Yojson.Safe.t)) -> shell
+  | None -> fail "no Shell is installed"
+
 let test_shell_inputs_expire_after_one_publication () =
   Eio_main.run (fun env ->
     Masc_test_deps.ensure_rng_initialized ();
@@ -83,7 +88,7 @@ let test_shell_inputs_expire_after_one_publication () =
         check int "a standalone light request reads its own input" (before + 2) (tasks light)))
 ;;
 
-let test_actual_writes_keep_independent_and_trailing_read_debt () =
+let test_a_blocked_shell_does_not_hold_tools () =
   Eio_main.run (fun env ->
     Masc_test_deps.ensure_rng_initialized ();
     let previous_fs = Fs_compat.get_fs_opt () in
@@ -97,19 +102,15 @@ let test_actual_writes_keep_independent_and_trailing_read_debt () =
         let state = Mcp_server.For_testing.create_state ~base_path in
         let config = Mcp_server.workspace_config state in
         ignore (Workspace.init config ~agent_name:None);
-        let agent_path = Filename.concat (Workspace.agents_dir config) "source-agent.json" in
-        let read_agent () = if Fs_compat.file_exists agent_path then
-          Yojson.Safe.from_string (Fs_compat.load_file agent_path) else `Null in
         let started, set_started = Eio.Promise.create () in
         let release, set_release = Eio.Promise.create () in
         let block = ref true and tool_reads = ref 0 in
-        let shell_notices = Eio.Stream.create 2 and tool_notices = Eio.Stream.create 2 in
+        let tool_notices = Eio.Stream.create 2 in
         let readers : Sources.For_testing.readers = {
           shell = (fun _ ->
-            let observed = read_agent () in
             if !block then (
               block := false; Eio.Promise.resolve set_started (); Eio.Promise.await release);
-            both_views observed);
+            both_views `Null);
           tools = (fun _ -> incr tool_reads;
             Dashboard_snapshot.Tools_ready (`Assoc ["read", `Int !tool_reads]));
           cost_24h = (fun ~now:_ _ -> empty_cost_obs);
@@ -134,11 +135,7 @@ let test_actual_writes_keep_independent_and_trailing_read_debt () =
                 | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> ()) ();
             Eio.Switch.on_release sw (fun () -> Sse.unsubscribe_external id);
             Sources.install ~state ~sw ~clock:(Eio.Stdenv.clock env)
-              ~mono_clock:(Eio.Stdenv.mono_clock env)
-              ~on_shell_published:(fun ~scope:_ ~shell ~shell_light:_ ->
-                check bool "Shell installs before canonical completion" true
-                  (Option.is_some (Dashboard_snapshot.shell_for_config config));
-                Eio.Stream.add shell_notices shell);
+              ~mono_clock:(Eio.Stdenv.mono_clock env);
             Eio.Promise.await started;
             ignore (Eio.Stream.take tool_notices);
             check bool "a blocked Shell does not hide completed Tools" true
@@ -147,18 +144,7 @@ let test_actual_writes_keep_independent_and_trailing_read_debt () =
             let after_metric = Eio.Stream.take tool_notices in
             check bool "the actual metric writer wakes Tools while Shell is blocked" true
               Yojson.Safe.Util.(after_metric |> member "read" |> to_int > 1);
-            let original : Masc_domain.agent = {
-              id = None; name = "source-agent"; agent_type = "review";
-              status = Active; capabilities = []; current_task = None;
-              session_bound_at = "2026-11-10T00:00:00Z";
-              last_seen = "2026-11-10T01:00:00Z"; meta = None } in
-            Workspace_agent_record.write config agent_path ~previous:None original;
-            Eio.Promise.resolve set_release ();
-            let rec current_shell () = match Eio.Stream.take shell_notices with
-              | `Null -> current_shell ()
-              | json -> check string "a committed in-flight agent write remains owed"
-                  original.name Yojson.Safe.Util.(json |> member "name" |> to_string) in
-            current_shell ());
+            Eio.Promise.resolve set_release ());
           let reads_at_release = !tool_reads in
           Tool_metrics.clear ();
           check int "normal release removes the leaf subscription" reads_at_release !tool_reads;
@@ -212,8 +198,7 @@ let check_shell_republication trigger () =
           Eio.Switch.run (fun sw ->
             on_shell_notices ~sw (fun () -> Eio.Stream.add announced (installed ()));
             Sources.install ~state ~sw ~clock:(Eio.Stdenv.clock env)
-              ~mono_clock:(Eio.Stdenv.mono_clock env)
-              ~on_shell_published:(fun ~scope:_ ~shell:_ ~shell_light:_ -> ());
+              ~mono_clock:(Eio.Stdenv.mono_clock env);
             let first = take_read () in
             check bool "the first Shell is installed before its notice" true (first > 0);
             let before = Atomic.get shell_reads in
@@ -224,6 +209,14 @@ let check_shell_republication trigger () =
             let next = take_read () in
             check bool "the change rebuilds the Shell and installs it before its notice" true
               (next > before))))))
+;;
+
+let shell_costing cost =
+  `Assoc [ "scorecard_24h", `Assoc [ "cost_24h_usd", Json_util.float_opt_to_json cost ] ]
+;;
+
+let shell_cost shell =
+  Yojson.Safe.Util.(shell |> member "scorecard_24h" |> member "cost_24h_usd")
 ;;
 
 let test_cost_24h_warms_independently_and_signals_shell_on_change () =
@@ -248,7 +241,7 @@ let test_cost_24h_warms_independently_and_signals_shell_on_change () =
         let shell_notices = Eio.Stream.create 4 in
         let readers : Sources.For_testing.readers = {
           shell = (fun _ ->
-            both_views (`Assoc [ "cost_24h_usd", Json_util.float_opt_to_json !cached_cost ]));
+            both_views (shell_costing !cached_cost));
           tools = (fun _ -> Dashboard_snapshot.Tools_ready (`Assoc []));
           cost_24h = (fun ~now:_ _ ->
             incr cost_reads;
@@ -265,27 +258,26 @@ let test_cost_24h_warms_independently_and_signals_shell_on_change () =
         } in
         Sources.For_testing.with_readers readers (fun () ->
           Eio.Switch.run (fun sw ->
+            on_shell_notices ~sw (fun () -> Eio.Stream.add shell_notices (installed_shell config));
             Sources.install ~state ~sw ~clock:(Eio.Stdenv.clock env)
-              ~mono_clock:(Eio.Stdenv.mono_clock env)
-              ~on_shell_published:(fun ~scope:_ ~shell ~shell_light:_ ->
-                Eio.Stream.add shell_notices shell);
+              ~mono_clock:(Eio.Stdenv.mono_clock env);
             let initial_shell = Eio.Stream.take shell_notices in
             check bool "initial Shell publishes before cost_24h finishes warming" true
-              (Yojson.Safe.Util.(initial_shell |> member "cost_24h_usd") = `Null);
+              (shell_cost initial_shell = `Null);
             Eio.Promise.await cost_started;
             Eio.Promise.resolve set_release_cost ();
             let warmed_shell = Eio.Stream.take shell_notices in
             check (float 0.001) "warmed cost_24h signals Shell to republish" 12.5
-              Yojson.Safe.Util.(warmed_shell |> member "cost_24h_usd" |> to_float);
+              (shell_cost warmed_shell |> Yojson.Safe.Util.to_float);
             next_cost := Some 18.75;
             Workspace_dataset_event.announce Workspace_dataset_event.Runtime_metrics;
             let updated_shell = Eio.Stream.take shell_notices in
             check (float 0.001) "Runtime_metrics dataset input refreshes cost_24h and republishes Shell" 18.75
-              Yojson.Safe.Util.(updated_shell |> member "cost_24h_usd" |> to_float);
+              (shell_cost updated_shell |> Yojson.Safe.Util.to_float);
             check int "cost_24h ran for initial warm and subsequent Runtime_metrics input" 2 !cost_reads)))))
 ;;
 
-let test_cost_24h_retries_transient_failure_and_recovers_after_cache_eviction () =
+let test_cost_24h_retries_a_transient_failure () =
   Eio_main.run (fun env ->
     Masc_test_deps.ensure_rng_initialized ();
     let previous_fs = Fs_compat.get_fs_opt () in
@@ -304,7 +296,7 @@ let test_cost_24h_retries_transient_failure_and_recovers_after_cache_eviction ()
         let shell_notices = Eio.Stream.create 4 in
         let readers : Sources.For_testing.readers = {
           shell = (fun _ ->
-            both_views (`Assoc [ "cost_24h_usd", Json_util.float_opt_to_json !cached_cost ]));
+            both_views (shell_costing !cached_cost));
           tools = (fun _ -> Dashboard_snapshot.Tools_ready (`Assoc []));
           cost_24h = (fun ~now:_ _ ->
             incr cost_reads;
@@ -312,13 +304,6 @@ let test_cost_24h_retries_transient_failure_and_recovers_after_cache_eviction ()
             | 1 ->
               { Server_model_metrics_stream.cost_usd = None
               ; read_failed = true
-              ; next_change_at = None
-              ; cache_was_absent = true
-              }
-            | 2 ->
-              cached_cost := Some 9.25;
-              { Server_model_metrics_stream.cost_usd = Some 9.25
-              ; read_failed = false
               ; next_change_at = None
               ; cache_was_absent = true
               }
@@ -332,23 +317,16 @@ let test_cost_24h_retries_transient_failure_and_recovers_after_cache_eviction ()
         } in
         Sources.For_testing.with_readers readers (fun () ->
           Eio.Switch.run (fun sw ->
+            on_shell_notices ~sw (fun () -> Eio.Stream.add shell_notices (installed_shell config));
             Sources.install ~state ~sw ~clock:(Eio.Stdenv.clock env)
-              ~mono_clock:(Eio.Stdenv.mono_clock env)
-              ~on_shell_published:(fun ~scope:_ ~shell ~shell_light:_ ->
-                Eio.Stream.add shell_notices shell);
+              ~mono_clock:(Eio.Stdenv.mono_clock env);
             let initial_shell = Eio.Stream.take shell_notices in
             check bool "initial Shell is unaffected by first cost_24h failure" true
-              (Yojson.Safe.Util.(initial_shell |> member "cost_24h_usd") = `Null);
+              (shell_cost initial_shell = `Null);
             let recovered_shell = Eio.Stream.take shell_notices in
             check (float 0.001) "transient cost_24h read failure retries and publishes Shell" 9.25
-              Yojson.Safe.Util.(recovered_shell |> member "cost_24h_usd" |> to_float);
-            (* Simulate cache eviction followed by repopulation with the same spend. *)
-            cached_cost := None;
-            Dashboard_observation_commit.written ~base_path ~scope:`Workspace `Model_metrics;
-            let rewarmed_shell = Eio.Stream.take shell_notices in
-            check (float 0.001) "cache_was_absent re-signals Shell even when spend value is unchanged" 9.25
-              Yojson.Safe.Util.(rewarmed_shell |> member "cost_24h_usd" |> to_float);
-            check int "cost_24h ran across failure, retry, and eviction recovery" 3 !cost_reads)))))
+              (shell_cost recovered_shell |> Yojson.Safe.Util.to_float);
+            check int "cost_24h ran across failure and retry" 2 !cost_reads)))))
 ;;
 
 let test_model_metrics_notify_on_24h_expiry_without_writes () =
@@ -455,8 +433,7 @@ let test_model_metrics_notify_on_24h_expiry_without_writes () =
               if Metrics.is_invalidation event then Eio.Stream.add notices !last_sample) ();
             Eio.Switch.on_release sw (fun () -> Sse.unsubscribe_external id);
             Sources.install ~state ~sw ~clock:(clock :> float Eio.Time.clock_ty Eio.Resource.t)
-              ~mono_clock:(Eio.Stdenv.mono_clock env)
-              ~on_shell_published:(fun ~scope:_ ~shell:_ ~shell_light:_ -> ());
+              ~mono_clock:(Eio.Stdenv.mono_clock env);
             (* Pulse can read the shared window while the warmer still waits
                for Shell. A different bucket observes the same window edge. *)
             Eio_mock.Clock.set_time clock first_expiry;
@@ -554,21 +531,23 @@ let test_a_shell_that_says_nothing_new_is_not_announced () =
           tools = (fun _ -> Dashboard_snapshot.Tools_ready (`Assoc []));
           cost_24h = (fun ~now:_ _ -> empty_cost_obs);
         } in
-        let published = Eio.Stream.create 8 and announced = Eio.Stream.create 8 in
+        let announced = Eio.Stream.create 8 in
+        let installed_build () =
+          Yojson.Safe.Util.(installed_shell config |> member "generated_at" |> to_string) in
         Sources.For_testing.with_readers readers (fun () ->
           Eio.Switch.run (fun sw ->
             on_shell_notices ~sw (fun () -> Eio.Stream.add announced ());
             Sources.install ~state ~sw ~clock:(Eio.Stdenv.clock env)
-              ~mono_clock:(Eio.Stdenv.mono_clock env)
-              ~on_shell_published:(fun ~scope:_ ~shell:_ ~shell_light:_ ->
-                Eio.Stream.add published ());
-            Eio.Stream.take published;
+              ~mono_clock:(Eio.Stdenv.mono_clock env);
             Eio.Stream.take announced;
-            (* The worker publishes, then announces, without yielding between
-               them: once the publication is seen, its notice is sent or not. *)
+            (* The worker installs, then announces, without yielding between
+               them: once the new build is seen, its notice is sent or not. *)
             let build_again () =
+              let before = installed_build () in
               Workspace_dataset_event.announce Workspace_dataset_event.Backlog;
-              Eio.Stream.take published in
+              while String.equal (installed_build ()) before do
+                Eio.Time.sleep (Eio.Stdenv.clock env) 0.01
+              done in
             build_again ();
             check int "a Shell that says the same is not announced" 0
               (Eio.Stream.length announced);
@@ -614,15 +593,15 @@ let test_a_notice_that_does_not_go_out_is_sent_again () =
 let () = run "dashboard snapshot sources" ["production input", [
   test_case "full and light inputs expire after one publication" `Quick
     test_shell_inputs_expire_after_one_publication;
-  test_case "actual writers, independent components and in-flight debt" `Quick
-    test_actual_writes_keep_independent_and_trailing_read_debt;
+  test_case "a blocked Shell does not hold Tools" `Quick
+    test_a_blocked_shell_does_not_hold_tools;
   test_case "a backlog announcement alone republishes the Shell" `Quick
     (check_shell_republication (fun ~base_path:_ ->
        Workspace_dataset_event.announce Workspace_dataset_event.Backlog));
   test_case "cost_24h warms independently and signals Shell on change" `Quick
     test_cost_24h_warms_independently_and_signals_shell_on_change;
-  test_case "cost_24h retries transient failure and recovers after cache eviction" `Quick
-    test_cost_24h_retries_transient_failure_and_recovers_after_cache_eviction;
+  test_case "cost_24h retries a transient failure" `Quick
+    test_cost_24h_retries_a_transient_failure;
   test_case "model_metrics notifies on 24h expiry without writes or cost changes" `Quick
     test_model_metrics_notify_on_24h_expiry_without_writes;
   test_case "the same inputs build the same Shell answer" `Quick

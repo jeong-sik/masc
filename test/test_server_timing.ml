@@ -134,7 +134,7 @@ let test_custom_phase_sanitized () =
 
 let test_extra_header_wrap () =
   let t = Server_timing.create () in
-  Server_timing.record_ms t Server_timing.Cache_compute 1.0;
+  Server_timing.record_ms t Server_timing.Cache_lookup 1.0;
   match Server_timing.extra_header t with
   | [ (name, value) ] ->
     Alcotest.(check string) "header name is valid for H1 and H2" "server-timing" name;

@@ -1,0 +1,25 @@
+[package]
+name = "masc-sound"
+version = "0.1.0"
+edition = "2021"
+publish = false
+license = "MIT"
+description = "Plays SoundFont instruments. Runs in a browser's audio thread as WebAssembly."
+
+[workspace]
+
+[lib]
+name = "masc_sound"
+crate-type = ["cdylib", "rlib"]
+
+[features]
+# FluidSynth's pitch has no parts of a cent and its wheel stops at 127 / 128 of
+# the way. Only the comparison with it turns this on, so that nothing else can
+# hide behind the difference.
+fluidsynth-pitch = []
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"

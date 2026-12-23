@@ -1,0 +1,129 @@
+//! Orders that make no sense stop the sound and say why. None of them may read
+//! outside the samples or end the program.
+use masc_sound::orders::{Trouble, SETTINGS};
+use masc_sound::sound::Sound;
+
+const RATE: f32 = 44100.;
+const SAMPLES: usize = 400;
+
+fn sound() -> Sound {
+    let wave = |i: usize| (8000. * (i as f32 / 20. * std::f32::consts::TAU).sin()) as i16;
+    Sound::new((0..SAMPLES).map(wave).collect(), RATE)
+}
+
+fn order(kind: i32, words: &[i32]) -> Vec<i32> {
+    [&[kind, words.len() as i32], words].concat()
+}
+
+/// Recording `which`, from 0 to `last`, of which the part from 100 to `to` goes
+/// round.
+fn learn(which: i32, last: i32, to: i32) -> Vec<i32> {
+    let mut settings = [0; SETTINGS];
+    settings[8] = 13500; // the filter lets everything through
+    settings[46] = -1; // the key that was struck is the one that sounds
+    settings[56] = 100; // a semitone for each key
+    order(
+        1,
+        &[&[which, 0, last, 1, 100, to, 44100, 60, 0], &settings[..]].concat(),
+    )
+}
+fn line(which: i32) -> Vec<i32> {
+    order(2, &[which, 0, 8192, 2, 0, 8192, 64])
+}
+fn begin(note: i32, line: i32, recording: i32) -> Vec<i32> {
+    let lengths = [0, 1, 0, 1, 0, 0, 100];
+    let note = [note, line, 60, 60, 100, recording];
+    order(3, &[&note[..], &lengths, &lengths].concat())
+}
+
+fn render(sound: &mut Sound) -> Vec<f32> {
+    let mut out = vec![0.; 2 * 1000];
+    sound.render(&mut out);
+    out
+}
+fn is_quiet(sound: &mut Sound) -> bool {
+    render(sound).iter().all(|&x| x == 0.)
+}
+
+#[test]
+fn a_note_sounds_until_it_is_ended() {
+    let mut sound = sound();
+    assert!(is_quiet(&mut sound));
+    sound
+        .follow(&[learn(0, 400, 400), line(0), begin(7, 0, 0)].concat())
+        .unwrap();
+    assert!(!is_quiet(&mut sound));
+    assert!(!is_quiet(&mut sound));
+    sound.follow(&order(6, &[7])).unwrap();
+    assert!(is_quiet(&mut sound));
+}
+
+#[test]
+fn wrong_orders_stop_the_sound_and_say_why() {
+    let wrong = [
+        (vec![4], Trouble::CutShort),
+        (vec![4, 1], Trouble::CutShort),
+        (order(9, &[]), Trouble::NotAnOrder),
+        (vec![4, -1], Trouble::NotAnOrder),
+        (order(4, &[7, 7]), Trouble::NotAnOrder),
+        (order(1, &[1, 0, 400]), Trouble::NotAnOrder),
+        (line(i32::MAX), Trouble::NotAnOrder),
+        (learn(2, 400, 400), Trouble::WrongNumber),
+        (learn(1, 401, 400), Trouble::Outside),
+        (learn(1, 0, 400), Trouble::Outside),
+        (learn(1, 400, 401), Trouble::Outside),
+        (learn(1, 400, 100), Trouble::Outside),
+        (begin(8, 0, 1), Trouble::NoRecording),
+        (begin(8, 1, 0), Trouble::NoLine),
+        (begin(7, 0, 0), Trouble::SoundsAlready),
+        (order(4, &[8]), Trouble::NoNote),
+        (order(5, &[8, 10]), Trouble::NoNote),
+        (order(6, &[8]), Trouble::NoNote),
+    ];
+    for (words, trouble) in wrong {
+        let mut sound = sound();
+        sound
+            .follow(&[learn(0, 400, 400), line(0), begin(7, 0, 0)].concat())
+            .unwrap();
+        assert!(!is_quiet(&mut sound));
+        assert_eq!(sound.follow(&words), Err(trouble), "{words:?}");
+        assert!(is_quiet(&mut sound), "{words:?}");
+        // It does not come back with an order that it could follow.
+        assert_eq!(sound.follow(&line(0)), Err(trouble), "{words:?}");
+    }
+}
+
+/// Numbers from 0 up to `n`, the same ones each time (xorshift).
+struct Chance(u32);
+impl Chance {
+    fn below(&mut self, n: u32) -> i32 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 17;
+        self.0 ^= self.0 << 5;
+        (self.0 % n) as i32
+    }
+}
+
+#[test]
+fn nothing_that_is_said_ends_the_program() {
+    let mut chance = Chance(20261224);
+    let mut followed = 0;
+    for _ in 0..3000 {
+        let mut sound = sound();
+        let mut words = [learn(0, 400, 400), line(0), begin(1, 0, 0)].concat();
+        for _ in 0..chance.below(4) {
+            let at = chance.below(words.len() as u32) as usize;
+            words[at] = match chance.below(5) {
+                0 => i32::MIN + chance.below(3),
+                1 => i32::MAX - chance.below(3),
+                2 => chance.below(40000) - 20000,
+                3 => chance.below(1000) - 100,
+                _ => chance.below(4),
+            };
+        }
+        followed += i32::from(sound.follow(&words).is_ok());
+        let _ = sound.follow(&order(4, &[1]));
+        render(&mut sound);
+    }
+    assert!((500..2900).contains(&followed), "{followed} were followed");
+}

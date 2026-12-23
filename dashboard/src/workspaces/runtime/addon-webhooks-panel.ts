@@ -13,12 +13,10 @@ import { authSession, canAccessAdmin, canManageWorkspaceContent, currentSessionE
 import { connectorTimelinePath, patchbayTriggersPath } from '../../routes/paths'
 import { pushShellToast } from '../../shell/shell-state'
 import { WebhookReceipts } from './addon-webhook-receipts'
-import type { WebhookPort } from './addon-declaration'
 import type { WebhookProtocol } from './addon-inputs'
 import {
   buildWebhookCurlExample,
   DEFAULT_STANDARD_TOLERANCE_SECONDS,
-  fallbackWebhookRows,
   fullEndpointUrl,
   generateWebhookKey,
   isLocalhostUrl,
@@ -55,9 +53,8 @@ export interface AddonWebhooksPanelProps {
   readonly fileName: string
   readonly installationId: string | null
   readonly runId: string | null
-  readonly ports: readonly WebhookPort[] | null
   readonly inventory: WebhookDeclarationInventory | null
-  readonly inventoryState: 'idle' | 'loading' | 'ready' | 'legacy' | 'error'
+  readonly inventoryState: 'idle' | 'loading' | 'ready' | 'error'
   readonly inventoryComplete?: boolean
   readonly inventoryError: string | null
   readonly lockedReason: string | null
@@ -166,7 +163,7 @@ export function AddonWebhooksPanel(props: AddonWebhooksPanelProps) {
 }
 
 function WebhookEditor(props: AddonWebhooksPanelProps) {
-  const { inventory, ports } = props
+  const { inventory } = props
   const [formMode, setFormMode] = useState<'closed' | 'add' | 'edit'>('closed')
   const [editingId, setEditingId] = useState<string | null>(null)
   const [draft, setDraft] = useState<WebhookDraft>(() => initialDraft(inventory, null))
@@ -245,14 +242,11 @@ function WebhookEditor(props: AddonWebhooksPanelProps) {
   }, [pokeOpenId, inventory])
 
   const bindings = inventory?.bindings ?? null
-  const fallbackRows = bindings === null && ports !== null
-    ? fallbackWebhookRows(props.installationId, props.runId, ports)
-    : []
 
-  const totalCount = bindings !== null ? bindings.length : fallbackRows.length
+  const totalCount = bindings?.length ?? 0
   const incomingCount = bindings !== null
     ? bindings.filter((b) => b.direction === 'inbound').length
-    : fallbackRows.filter((b) => b.direction === 'inbound').length
+    : 0
   const outgoingCount = totalCount - incomingCount
   const unreadyCount = bindings !== null
     ? bindings.filter((b) => b.credentialStatus !== 'ready').length
@@ -481,16 +475,14 @@ function WebhookEditor(props: AddonWebhooksPanelProps) {
               href=${`#${patchbayTriggersPath('logs', props.installationId)}`}
             >수발신 기록</a>
           `}
-          ${props.inventoryState !== 'legacy' && html`
-            <button
-              type="button"
-              className="btn-ghost"
-              data-testid="addon-webhook-add-btn"
-              disabled=${props.lockedReason !== null || formBusy || keyBusy || pokeBusy || (inventory === null && formMode !== 'add')}
-              title=${props.lockedReason ?? (inventory === null ? 'Webhook 상태를 먼저 불러와야 연결을 추가할 수 있습니다.' : undefined)}
-              onClick=${() => formMode === 'add' ? closeForm() : openAddForm()}
-            >${formMode === 'add' ? '추가 닫기' : '+ Webhook 연결 추가'}</button>
-          `}
+          <button
+            type="button"
+            className="btn-ghost"
+            data-testid="addon-webhook-add-btn"
+            disabled=${props.lockedReason !== null || formBusy || keyBusy || pokeBusy || (inventory === null && formMode !== 'add')}
+            title=${props.lockedReason ?? (inventory === null ? 'Webhook 상태를 먼저 불러와야 연결을 추가할 수 있습니다.' : undefined)}
+            onClick=${() => formMode === 'add' ? closeForm() : openAddForm()}
+          >${formMode === 'add' ? '추가 닫기' : '+ Webhook 연결 추가'}</button>
         </div>
       </div>
 
@@ -508,7 +500,7 @@ function WebhookEditor(props: AddonWebhooksPanelProps) {
         </div>
       `}
 
-      ${props.inventoryState !== 'legacy' && props.lockedReason === null && inventory !== null && html`
+      ${props.lockedReason === null && inventory !== null && html`
         <div className="rack-wh-presets" aria-label="빠른 Webhook 프리셋">
           <span className="rack-wh-presets-label">빠른 추가</span>
           ${WEBHOOK_QUICK_PRESETS.map((preset) => html`
@@ -543,12 +535,6 @@ function WebhookEditor(props: AddonWebhooksPanelProps) {
           <span>
             현재 로컬 주소(<code className="mono">127.0.0.1 / localhost</code>)로 열려 있습니다. GitHub·Stripe·Slack 같은 외부 서비스에서 수신하려면 Cloudflare Tunnel·ngrok·Tailscale Funnel 등 HTTPS 공개 URL을 연결하고, 로컬 동작은 각 항목의 <strong>curl 테스트</strong>로 바로 검증하세요.
           </span>
-        </div>
-      `}
-
-      ${props.inventoryState === 'legacy' && html`
-        <div className="rack-wh-banner" data-tone="info" role="status" data-testid="addon-webhook-legacy-notice">
-          실행 중인 서버가 Webhook 자격 증명 조회 API를 아직 노출하지 않아 저장된 포트 요약만 표시합니다. 서버를 재시작하면 키 상태·발급과 구조화 편집을 사용할 수 있습니다.
         </div>
       `}
 
@@ -821,29 +807,6 @@ function WebhookEditor(props: AddonWebhooksPanelProps) {
               </li>
             `
           })}
-        </ul>
-      `}
-
-      ${bindings === null && fallbackRows.length > 0 && html`
-        <ul aria-label="저장된 Webhook 연결">
-          ${fallbackRows.map((row) => html`
-            <li key=${row.id}>
-              <span>${row.direction === 'inbound' ? '수신' : '발신'}</span>
-              <bdi className="mono">${row.id}</bdi>
-              <span>${row.direction === 'inbound' ? '출력' : '동작'} <bdi className="mono">${row.port}</bdi></span>
-              ${row.endpointPath !== null && html`
-                <div className="rack-wh-fallback-sub">
-                  <code className="mono">POST ${fullEndpointUrl(row.endpointPath)}</code>
-                  <button type="button" className="btn-ghost rack-wh-mini" onClick=${() => void copyText('수신 URL', fullEndpointUrl(row.endpointPath!))}>복사</button>
-                </div>
-              `}
-              ${row.patchbayJack !== null && html`
-                <div className="rack-wh-fallback-sub">
-                  <span>Patchbay <code className="mono">${row.patchbayJack}</code></span>
-                </div>
-              `}
-            </li>
-          `)}
         </ul>
       `}
 

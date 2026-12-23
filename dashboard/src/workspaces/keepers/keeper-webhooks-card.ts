@@ -56,7 +56,7 @@ function keyTarget(keeper: string, conn: KeeperWebhookConnection) {
 export function KeeperWebhooksCard(props: KeeperWebhooksCardProps) {
   const { keeperName, canManage } = props
   const [payload, setPayload] = useState<KeeperWebhooksPayload | null>(null)
-  const [state, setState] = useState<'idle' | 'loading' | 'ready' | 'legacy' | 'forbidden' | 'error'>('idle')
+  const [state, setState] = useState<'idle' | 'loading' | 'ready' | 'forbidden' | 'error'>('idle')
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
 
   const [activeKey, setActiveKey] = useState<string | null>(null)
@@ -121,10 +121,7 @@ export function KeeperWebhooksCard(props: KeeperWebhooksCardProps) {
     }
     if (res.error.kind === 'aborted' || res.error.kind === 'epoch_stale') return
     setPayload(null)
-    if (res.error.status === 404) {
-      setState('legacy')
-      setErrorMsg(null)
-    } else if (res.error.status === 403 || res.error.status === 401) {
+    if (res.error.status === 403 || res.error.status === 401) {
       setState('forbidden')
       setErrorMsg(null)
     } else {
@@ -165,7 +162,7 @@ export function KeeperWebhooksCard(props: KeeperWebhooksCardProps) {
   if (!canManage) return null
 
   const canOpenWizard = props.canOpenWizard ?? canManageWorkspaceContent(authSession.value)
-  const showQuickConnect = canOpenWizard && state !== 'forbidden' && state !== 'legacy'
+  const showQuickConnect = canOpenWizard && state !== 'forbidden'
   const connections = payload?.connections ?? []
   const unreadyCount = connections.filter((c) => c.credentialStatus !== 'ready').length
 
@@ -241,12 +238,6 @@ export function KeeperWebhooksCard(props: KeeperWebhooksCardProps) {
 
       ${state === 'loading' && payload === null && html`
         <div className="kp-empty" role="status">웹훅 연결 확인 중…</div>
-      `}
-
-      ${state === 'legacy' && html`
-        <p className="kp-roster-sub kp-wrap-text" data-testid="keeper-webhooks-legacy">
-          실행 중인 서버가 Keeper 웹훅 조회 API를 아직 노출하지 않습니다. 서버 재시작 후 이 Keeper 전용 웹훅 승인 상태를 확인할 수 있습니다.
-        </p>
       `}
 
       ${state === 'forbidden' && html`

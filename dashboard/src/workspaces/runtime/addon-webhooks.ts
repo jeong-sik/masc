@@ -23,7 +23,7 @@ import {
   expectWireRecord,
 } from '../../lib/wire-decode'
 import { inJack, moduleAddrKey, outJack } from '../lanes/patchbay-address'
-import type { DeclarationDocument, WebhookPort } from './addon-declaration'
+import type { DeclarationDocument } from './addon-declaration'
 import {
   type RootFieldChange,
   type WebhookChange,
@@ -1873,35 +1873,4 @@ export function webhookJack(
 ): string {
   const addon = moduleAddrKey({ kind: 'addon', runId, installationId })
   return direction === 'inbound' ? outJack(addon, port) : inJack(addon, `act:${port}`)
-}
-
-export interface FallbackWebhookPortRow {
-  readonly id: string
-  readonly direction: 'inbound' | 'outbound'
-  readonly port: string
-  readonly endpointPath: string | null
-  readonly patchbayJack: string | null
-}
-
-/** Graceful read-only projection when the server only sends `webhook_ports` from `/declaration`. */
-export function fallbackWebhookRows(
-  installationId: string | null,
-  runId: string | null,
-  ports: readonly WebhookPort[],
-): readonly FallbackWebhookPortRow[] {
-  return ports.map((item) => {
-    const endpointPath = item.direction === 'inbound' && installationId !== null
-      ? `/api/v1/lane-webhooks/${encodeURIComponent(installationId)}/${encodeURIComponent(item.id)}`
-      : null
-    const patchbayJack = installationId !== null && runId !== null
-      ? webhookJack(item.direction, runId, installationId, item.port)
-      : null
-    return {
-      id: item.id,
-      direction: item.direction,
-      port: item.port,
-      endpointPath,
-      patchbayJack,
-    }
-  })
 }

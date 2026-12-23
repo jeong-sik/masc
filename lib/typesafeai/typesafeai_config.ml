@@ -34,7 +34,7 @@ let configured_destinations () = (policy ()).Runtime_schema.destinations
 
 let has_key (destination : Runtime_schema.typesafeai_destination) =
   Env_config_core.raw_value_opt destination.api_key_env
-  |> Env_config_core.trim_opt
+  |> String_util.option_trim
   |> Option.is_some
 ;;
 
@@ -45,7 +45,7 @@ let has_key (destination : Runtime_schema.typesafeai_destination) =
    naming it. *)
 let arm (_ : Runtime_account_access.host_account) (destination : Runtime_schema.typesafeai_destination) =
   Env_config_core.raw_value_opt destination.api_key_env
-  |> Env_config_core.trim_opt
+  |> String_util.option_trim
   |> Option.map (fun api_key ->
     { Typesafeai_client.endpoint = destination.endpoint; model = destination.model; api_key })
 ;;

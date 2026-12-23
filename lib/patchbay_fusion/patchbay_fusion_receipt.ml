@@ -49,10 +49,8 @@ let finished_event_id ~request_id =
     (fun hex -> finished_event_prefix ^ hex)
     (hex_digest_of_request_id request_id)
 
-let is_blank s = String.length (String.trim s) = 0
-
 let require_non_blank ~field s =
-  if is_blank s
+  if String_util.is_blank s
   then Error (Printf.sprintf "%s must not be empty or whitespace-only" field)
   else Ok ()
 

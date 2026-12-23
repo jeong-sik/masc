@@ -57,8 +57,6 @@ type line_kind =
   | Blank
   | Data  (** inside a value opened on an earlier line, or no structure at all *)
 
-let is_blank line = String.equal (String.trim line) ""
-
 let is_comment line =
   let trimmed = String.trim line in
   String.length trimmed > 0 && Char.equal trimmed.[0] '#'
@@ -75,7 +73,7 @@ let classify lines =
          match E.header_of_line line with
          | Some header -> Header header
          | None ->
-           if is_blank line
+           if String_util.is_blank line
            then Blank
            else if is_comment line
            then Comment
@@ -267,7 +265,7 @@ type reading =
 let split_between ~follows pending =
   let rec last_blank index best = function
     | [] -> best
-    | line :: rest -> last_blank (index + 1) (if is_blank line then Some index else best) rest
+    | line :: rest -> last_blank (index + 1) (if String_util.is_blank line then Some index else best) rest
   in
   match follows, last_blank 0 None pending with
   | false, _ -> pending, []
@@ -813,8 +811,8 @@ let insertion_index kinds =
 (* [block] at [at], with a blank line on each side it does not already have. *)
 let insert_block (source : source) ~at block =
   let count = Array.length source.lines in
-  let separator = if at > 0 && not (is_blank source.lines.(at - 1)) then [ "" ] else [] in
-  let trailer = if at < count && not (is_blank source.lines.(at)) then [ "" ] else [] in
+  let separator = if at > 0 && not (String_util.is_blank source.lines.(at - 1)) then [ "" ] else [] in
+  let trailer = if at < count && not (String_util.is_blank source.lines.(at)) then [ "" ] else [] in
   separator @ block @ trailer
 ;;
 

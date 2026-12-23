@@ -10,7 +10,7 @@ type t =
   }
 
 let make ~patch_id ~walk_id ~event_id =
-  if J.is_blank event_id
+  if String_util.is_blank event_id
   then Error "walk event_id must not be blank"
   else Ok { patch_id; walk_id; event_id }
 
@@ -80,7 +80,7 @@ type policy =
 let make_policy ~decl_hash ~tools ~memory_rev ~review =
   let blank_memory_rev =
     match memory_rev with
-    | Some rev -> J.is_blank rev
+    | Some rev -> String_util.is_blank rev
     | None -> false
   in
   let reviewer_is_reviewed =
@@ -88,7 +88,7 @@ let make_policy ~decl_hash ~tools ~memory_rev ~review =
     | Some reviewer -> Option.is_some reviewer.review
     | None -> false
   in
-  if J.is_blank decl_hash
+  if String_util.is_blank decl_hash
   then Error "walk policy decl_hash must not be blank"
   else if blank_memory_rev
   then Error "walk policy memory_rev must not be blank"

@@ -24,10 +24,6 @@ let create_request config =
   in
   { config; snapshot }
 
-let non_blank text =
-  let trimmed = String.trim text in
-  if String.equal trimmed "" then None else Some trimmed
-
 let candle_time_of_float now =
   match Ptime.of_float_s now with
   | Some pt -> Candle_time.of_ptime pt
@@ -870,7 +866,7 @@ let configuration_state_of_goal_obs = function
   | Candle_goal_observation.Disabled -> Ccs_disabled
 
 let read_goal_candle { config; snapshot } ~goal_id ~expected_base_path ~expected_masc_root =
-  match non_blank goal_id with
+  match String_util.trim_nonempty goal_id with
   | None -> Error (Gql_field_error.Failed "goalId must be non-empty")
   | Some goal_id ->
       Domain_pool_ref.submit_io_or_inline ~name:"Graphql_candle.goalCandle"
@@ -1774,7 +1770,7 @@ let make_fields (type ctx)
       ~resolve:(fun info () limit keeper ->
         let* auth = authorize info.ctx ~parent:"Query" ~field:"candleLedger" in
         let limit = Option.value ~default:100 limit in
-        let keeper = Option.bind keeper non_blank in
+        let keeper = Option.bind keeper String_util.trim_nonempty in
         let res =
           Domain_pool_ref.submit_io_or_inline ~name:"Graphql_candle.candleLedger"
             (fun () -> read_candle_ledger (Lazy.force auth.snapshot) ~limit ~keeper)

@@ -79,15 +79,13 @@ let require_field ~ctx fields key =
   | Some v -> Ok v
   | None -> Error (Printf.sprintf "%s: missing required field '%s'" ctx key)
 
-let is_blank s = String.equal (String.trim s) ""
-
 let require_string ~ctx fields key =
   let* v = require_field ~ctx fields key in
   expect_json_string ~ctx:(ctx ^ "." ^ key) v
 
 let require_non_blank_string ~ctx fields key =
   let* s = require_string ~ctx fields key in
-  if is_blank s then
+  if String_util.is_blank s then
     Error (Printf.sprintf "%s.%s: must not be blank" ctx key)
   else
     Ok s
@@ -98,7 +96,7 @@ let require_non_blank_string_opt ~ctx fields key =
   match opt with
   | None -> Ok None
   | Some s ->
-      if is_blank s then
+      if String_util.is_blank s then
         Error (Printf.sprintf "%s.%s: must not be blank when non-null" ctx key)
       else
         Ok (Some s)
@@ -362,7 +360,7 @@ let trigger_fact_of_yojson ~ctx j =
             match opt with
             | None -> Ok None
             | Some s ->
-                if is_blank s then
+                if String_util.is_blank s then
                   Error
                     (Printf.sprintf
                        "%s.producer: must not be blank when non-null" ctx)

@@ -226,11 +226,6 @@ let kind_app = "operator_app"
 let kind_metadata_document = "client_id_metadata_document"
 let kind_registered = "registered"
 
-let normalized_issuer = function
-  | Some value ->
-    let trimmed = String.trim value in
-    if String.equal trimmed "" then None else Some trimmed
-  | None -> None
 ;;
 
 (* A record of the default account's app has no [app_account]; any other
@@ -238,7 +233,7 @@ let normalized_issuer = function
    "default". *)
 let binding_to_json ?issuer binding =
   let issuer_member =
-    optional_member "issuer" (Option.map (fun value -> `String value) (normalized_issuer issuer))
+    optional_member "issuer" (Option.map (fun value -> `String value) (String_util.option_trim issuer))
   in
   match binding with
   | Bound_to_app { client_id; app_account } ->

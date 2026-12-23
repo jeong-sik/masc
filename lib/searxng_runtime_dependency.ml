@@ -71,10 +71,6 @@ let parse_bindings fields key =
   | Some (`List items) -> parse [] items
   | _ -> Error ()
 
-let is_container_id id =
-  String.length id = 64
-  && String.for_all (function '0'..'9' | 'a'..'f' -> true | _ -> false) id
-
 let container_of_inspection output =
   (* These are Docker API status words. A stopped container has only its
      creation-time mapping. For a running one use the actual published port,
@@ -85,7 +81,7 @@ let container_of_inspection output =
      | Some (`String "running") -> Prerequisites.Searxng_running (parse_bindings fields "published")
      | Some (`String ("created" | "exited")) ->
        (match List.assoc_opt "id" fields with
-        | Some (`String container_id) when is_container_id container_id ->
+        | Some (`String container_id) when String_util.is_lowercase_sha256_hex container_id ->
           Prerequisites.Searxng_stopped { container_id; bindings = parse_bindings fields "configured" }
         | _ -> Prerequisites.Searxng_unusable "Docker inspection returned an invalid container ID")
      | Some (`String "paused") -> Prerequisites.Searxng_paused

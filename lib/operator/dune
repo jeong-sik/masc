@@ -34,6 +34,7 @@
   masc_workspace
   masc.masc_tool_dispatch
   masc.config
-  masc.prompt_registry)
+  masc.prompt_registry
+  masc.string_util)
  (instrumentation
   (backend bisect_ppx)))

@@ -21,4 +21,5 @@
   masc_core
   masc_log
   unix
-  yojson))
+  yojson
+  masc.string_util))

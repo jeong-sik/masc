@@ -510,7 +510,6 @@ type dashboard_asset_resolution =
 
 let executable_provenance_schema = "masc.run-local-executable-identity.v2"
 let dashboard_assets_schema = "masc.run-local-dashboard-assets.v1"
-let valid_sha256 = String_util.is_lowercase_sha256_hex
 
 let parse_executable_provenance
       ~expected_binary_commit
@@ -704,7 +703,7 @@ let parse_executable_provenance
         let* sha256 = required_string file_fields "sha256" in
         if not (safe_relative_path relative_path)
         then Error "executable provenance dashboard asset path is invalid"
-        else if not (valid_sha256 sha256)
+        else if not (String_util.is_lowercase_sha256_hex sha256)
         then Error "executable provenance dashboard asset digest is invalid"
         else Ok { relative_path; size; sha256 }
       | `Assoc _ -> Error "executable provenance dashboard asset has unsupported fields"
@@ -762,19 +761,19 @@ let parse_executable_provenance
       then Error "executable provenance dashboard build environment path is invalid"
       else if Filename.is_relative source_root || Filename.is_relative snapshot_root
       then Error "executable provenance dashboard asset root is not absolute"
-      else if not (valid_sha256 tree_sha256)
+      else if not (String_util.is_lowercase_sha256_hex tree_sha256)
       then Error "executable provenance dashboard tree digest is invalid"
       else if not (String.equal canonical_tree_sha256 tree_sha256)
       then Error "executable provenance dashboard tree digest differs from manifest"
-      else if not (valid_sha256 build_input_sha256)
+      else if not (String_util.is_lowercase_sha256_hex build_input_sha256)
       then Error "executable provenance dashboard input digest is invalid"
-      else if not (valid_sha256 build_lock_sha256)
-              || not (valid_sha256 build_environment_path_identity_sha256)
-              || not (valid_sha256 build_environment_path_executable_sha256)
-              || not (valid_sha256 build_environment_profile_sha256)
-              || not (valid_sha256 build_node_executable_sha256)
-              || not (valid_sha256 build_package_manager_executable_sha256)
-              || not (valid_sha256 build_installed_graph_metadata_sha256)
+      else if not (String_util.is_lowercase_sha256_hex build_lock_sha256)
+              || not (String_util.is_lowercase_sha256_hex build_environment_path_identity_sha256)
+              || not (String_util.is_lowercase_sha256_hex build_environment_path_executable_sha256)
+              || not (String_util.is_lowercase_sha256_hex build_environment_profile_sha256)
+              || not (String_util.is_lowercase_sha256_hex build_node_executable_sha256)
+              || not (String_util.is_lowercase_sha256_hex build_package_manager_executable_sha256)
+              || not (String_util.is_lowercase_sha256_hex build_installed_graph_metadata_sha256)
       then Error "executable provenance dashboard build identity digest is invalid"
       else if Filename.is_relative build_node_executable
               || Filename.is_relative build_package_manager_executable
@@ -877,11 +876,11 @@ let parse_executable_provenance
     then Error "executable provenance schema is unsupported"
     else if not (String.equal binary_commit expected_binary_commit)
     then Error "executable provenance binary commit differs"
-    else if not (valid_sha256 build_input_fingerprint)
+    else if not (String_util.is_lowercase_sha256_hex build_input_fingerprint)
     then Error "executable provenance build-input fingerprint is invalid"
     else if Filename.is_relative source_root
     then Error "executable provenance source root is not absolute"
-    else if not (valid_sha256 executable_sha256)
+    else if not (String_util.is_lowercase_sha256_hex executable_sha256)
     then Error "executable provenance executable digest is invalid"
     else if not (String.equal executable_sha256 expected_executable_sha256)
     then Error "executable provenance executable digest differs"
@@ -1002,7 +1001,7 @@ let validate_executable_provenance_binding
   =
   if Filename.is_relative path
   then Error "executable provenance path is not absolute"
-  else if not (valid_sha256 expected_sidecar_sha256)
+  else if not (String_util.is_lowercase_sha256_hex expected_sidecar_sha256)
   then Error "executable provenance sidecar digest is invalid"
   else
     try

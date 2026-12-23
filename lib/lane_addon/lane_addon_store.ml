@@ -141,11 +141,8 @@ let retained_kind_of_uri uri =
   | Some colon ->
       let scheme = String.sub uri 0 colon in
       List.find_opt (fun kind -> String.equal (retained_scheme kind) scheme) retained_kinds
-let is_sha256_hex hash =
-  String.length hash = 64
-  && String.for_all (function '0'..'9' | 'a'..'f' -> true | _ -> false) hash
 let shard_prefix hash =
-  if not (is_sha256_hex hash) then
+  if not (String_util.is_lowercase_sha256_hex hash) then
     invalid_arg "Lane_addon_store.shard_prefix: expected 64-character lowercase hex SHA-256";
   String.sub hash 0 2
 let sharded_path dir filename hash =
@@ -289,7 +286,7 @@ let match_flat_retained_name name ~ext kind =
      && Filename.check_suffix name ext
   then
     let hash = String.sub name 0 64 in
-    if is_sha256_hex hash then Some (kind, hash) else None
+    if String_util.is_lowercase_sha256_hex hash then Some (kind, hash) else None
   else None
 let retained_kind_of_flat_evidence_name name =
   match match_flat_retained_name name ~ext:".json" (Blob Json) with
@@ -374,7 +371,7 @@ let write_sampling_blob t bytes =
       | Fs_compat.Exact_kind (Unix.S_SOCK) -> Error detail)
 let retained_address (reference : evidence) =
   match reference.sha256, retained_kind_of_uri reference.uri with
-  | Some hash, Some kind when is_sha256_hex hash
+  | Some hash, Some kind when String_util.is_lowercase_sha256_hex hash
       && reference.uri = retained_uri kind hash -> Ok (kind, hash)
   | _ -> Error "evidence is not retained in this Lane store"
 type read_budget = { mutable remaining : int }
@@ -454,7 +451,7 @@ let png_blob_reference_of_uri uri =
   match retained_kind_of_uri uri, String.index_opt uri ':' with
   | Some (Blob Png), Some colon ->
       let hash = String.sub uri (colon + 1) (String.length uri - colon - 1) in
-      if is_sha256_hex hash then Some (blob_reference_of_hash Png hash) else None
+      if String_util.is_lowercase_sha256_hex hash then Some (blob_reference_of_hash Png hash) else None
   | (Some (Blob (Json | Png | Wav) | Sequence) | None), (Some _ | None) -> None
 let read_png_blob ?max_bytes t reference =
   let* kind, _ = retained_address reference in

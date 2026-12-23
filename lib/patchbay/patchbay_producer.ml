@@ -143,12 +143,6 @@ let task_voice move =
   in
   (FC.Mod_tasks, fact)
 
-let normalize_producer = function
-  | None -> None
-  | Some raw ->
-      let trimmed = String.trim raw in
-      if String.equal trimmed "" then None else Some trimmed
-
 let verdict_voice ~producer ~flaw_progress verdict =
   (FC.Mod_verifier, S.Verification_verdict { verdict; producer; flaw_progress })
 
@@ -274,7 +268,7 @@ let envelope : t -> S.trigger_envelope = function
         producer;
         actor;
       } ->
-      let producer = normalize_producer producer in
+      let producer = String_util.option_trim producer in
       let source, fact = verdict_voice ~producer ~flaw_progress verdict in
       {
         event_id;

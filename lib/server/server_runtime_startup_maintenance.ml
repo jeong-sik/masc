@@ -381,13 +381,6 @@ let task_name = function
   | Orphan_hygiene_sweep -> "orphan_hygiene_sweep"
   | Evicted_marker_prune -> "evicted_marker_prune"
 
-let is_lowercase_sha256_hex s =
-  String.length s = 64
-  && String.for_all
-       (function
-         | '0' .. '9' | 'a' .. 'f' -> true
-         | _ -> false)
-       s
 ;;
 
 let path_is_absent path =
@@ -510,7 +503,7 @@ let prune_settled_verifier_executions ?now ~base_path ~days () =
             let removed =
               List.fold_left
                 (fun count name ->
-                   if is_lowercase_sha256_hex name
+                   if String_util.is_lowercase_sha256_hex name
                       && not (Set_util.StringSet.mem name live_digests)
                    then (
                      let path = Filename.concat exec_root name in
@@ -1236,7 +1229,7 @@ let sweep_stale_current_tasks ~base_path =
           let candidates_rev, pre_scan_failed =
             List.fold_left
               (fun (cands, fail_count) name ->
-                 if not (is_lowercase_sha256_hex name)
+                 if not (String_util.is_lowercase_sha256_hex name)
                  then cands, fail_count
                  else (
                    let path = Filename.concat current_tasks_dir name in

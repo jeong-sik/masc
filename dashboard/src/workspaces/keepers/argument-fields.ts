@@ -99,7 +99,9 @@ function readableValue(source: string, node: Node): string {
 export function formatCallArguments(masked: string) {
   const errors: ParseError[] = []
   const args = argumentFields(parseTree(masked, errors, { disallowComments: true }))
-  if (!args || errors.length > 0 || !hasPlainKeys(args)) return null
+  if (!args || errors.length > 0) return null
+  if (args.size === 0) return html`<p className="kp-call-none">함께 보내는 값이 없습니다.</p>`
+  if (!hasPlainKeys(args)) return null
   return html`<dl className="kp-call-args">${[...args].map(([key, node]) => html`<div key=${key} data-field=${key}>
     <dt>${argumentLabels.get(key)} <code>${key}</code></dt>
     <dd><bdi>${drawnText(readableValue(masked, node))}</bdi></dd>

@@ -73,6 +73,8 @@ function tool(id: string, askedAt: number, overrides: Partial<PendingApprovalIte
   }
 }
 
+const MASK_NOTICE = '민감값 말고 다른 내용도 있었을 수 있습니다'
+
 const heldInput = (text: string) => JSON.stringify({
   tool: 'keeper_surface_post', arguments: JSON.stringify({ text }), fingerprint: 'f', effect: 'posts_elsewhere',
   sources: ['slack_account'], scope: 's',
@@ -426,11 +428,48 @@ describe('approvals in the Keeper chat', () => {
     expect(card('appr-1')!.textContent).toContain('sk-ant-api03-abcDEF_ghiJKL 를 넣어요')
   })
 
-  it('hides a question of a held call that holds a secret the server left', () => {
-    pendingApprovals.value = [tool('ap-1', 100, { question: 'Run Execute on AUTH="Bearer abcdef123456" ./call.sh?', because: '코드를 실행해요' })]
+  it('says why a call is held, and does not repeat the tool and its arguments as a question', () => {
+    pendingApprovals.value = [tool('ap-1', 100, { question: 'Run Execute on ls?', because: 'this call reaches outside masc' })]
+    const { card } = open()
+    expect(card('ap-1')!.textContent).toContain('this call reaches outside masc')
+    expect(card('ap-1')!.textContent).not.toContain('Run Execute on')
+    expect(card('ap-1')!.textContent).not.toContain(MASK_NOTICE)
+  })
+
+  it.each([
+    ['the end of the arguments', '{"command":"curl -H \\"Authorization: [REDACTED]'],
+    ['one value', '{"command":"echo [REDACTED]"}'],
+  ])('says that the mask over %s can hide more, and then draws the question, which can still name it', (_, args) => {
+    pendingApprovals.value = [tool('ap-1', 100, { args, question: 'Run Execute on …//api.example.com/v1/repos?' })]
+    const { card } = open()
+    expect(card('ap-1')!.textContent).toContain(MASK_NOTICE)
+    expect(card('ap-1')!.textContent).toContain('api.example.com/v1/repos')
+  })
+
+  it.each([
+    ['held inside the review', JSON.stringify({ ...JSON.parse(heldInput('')), arguments: '{"command":"curl -H \\"Cookie: [REDACTED]' })],
+    ['held inside the review as whole JSON', heldInput('[REDACTED]')],
+  ])('says so on a Gate request too: %s', async (_, inputJson) => {
+    queue[0] = { ...queue[0], inputJson }
+    pendingGateApprovals.value = [gate('appr-1', 100), gate('appr-2', 90)]
+    const { card } = open()
+    await waitFor(() => expect(card('appr-1')!.textContent).toContain(MASK_NOTICE))
+    expect(card('appr-2')!.textContent).not.toContain(MASK_NOTICE)
+  })
+
+  it('says nothing of a mask on a Gate request that the server does not mask', async () => {
+    queue[0] = { ...queue[0], toolName: 'write_file', inputJson: '{"content":"token: [REDACTED]"}' }
+    pendingGateApprovals.value = [gate('appr-1', 100, { toolName: 'write_file' })]
+    const { card } = open()
+    await waitFor(() => expect(card('appr-1')!.textContent).toContain('token: [REDACTED]'))
+    expect(card('appr-1')!.textContent).not.toContain(MASK_NOTICE)
+  })
+
+  it('hides a reason of a held call that holds a secret the server left', () => {
+    pendingApprovals.value = [tool('ap-1', 100, { because: 'Sources: AUTH="Bearer abcdef123456"' })]
     const { card } = open()
     expect(card('ap-1')!.textContent).not.toContain('abcdef123456')
-    expect(card('ap-1')!.textContent).toContain('코드를 실행해요')
+    expect(card('ap-1')!.textContent).toContain('민감값이 있어')
   })
 
   it('writes the code of an unseen character in the original that 민감값 표시 opens', () => {

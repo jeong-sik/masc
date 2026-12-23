@@ -1877,6 +1877,15 @@
   margin-inline-start: var(--sp-2);
 }
 
+.kp-call-none,
+.kp-call-masked {
+  margin: 0;
+}
+
+.kp-call-masked {
+  color: var(--warn);
+}
+
 .kp-call-gap {
   margin-inline: var(--sp-1);
   color: var(--warn);

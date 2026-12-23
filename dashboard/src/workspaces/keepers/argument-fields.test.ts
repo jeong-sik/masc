@@ -73,10 +73,13 @@ describe('formatCallArguments', () => {
     expect([...container.querySelectorAll('dt')].map((each) => each.textContent)).toEqual(['제목 title', '제목 subject'])
   })
 
+  it.each(['{}', '{ }'])('says in words that a call sends nothing: %s', (json) => {
+    expect(render(formatCallArguments(json)!).container.textContent).toBe('함께 보내는 값이 없습니다.')
+  })
+
   it.each([
     ['a duplicate key', '{"path":"a","path":"b"}'],
     ['a key that is not a plain name', '{"a b":"c"}'],
-    ['no arguments', '{}'],
     ['a list', '["a"]'],
     ['text that is not JSON', 'ls -la'],
     ['the mask over a whole input', '[REDACTED]'],

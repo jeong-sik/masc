@@ -108,7 +108,6 @@ module Otel_tracer = Otel_tracer
 module Otel_export = Otel_export
 module Runtime = Runtime
 module Trajectory = Trajectory
-module Metrics = Metrics
 module Async_agent = Async_agent
 module Tool_input_validation = Tool_input_validation
 

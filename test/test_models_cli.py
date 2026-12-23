@@ -152,9 +152,9 @@ class Commands(unittest.TestCase):
             'calls': [dict(OPUS, accounts=['claude-code'])], 'firstAccounts': []})
         services = {row['service']: row for row in found['services']}
         self.assertEqual(
-            [services['claude-code'][key] for key in ('by', 'installed', 'client', 'suggested')],
-            ['LOGIN', True, 'claude-code', {'model': 'claude-opus-5-6', 'effort': 'high'}])
-        self.assertEqual(services['codex']['installed'], False)
+            [services['claude-code'][key] for key in ('by', 'installed', 'signedIn', 'client', 'suggested')],
+            ['LOGIN', True, True, 'claude-code', {'model': 'claude-opus-5-6', 'effort': 'high'}])
+        self.assertEqual([services['codex'][key] for key in ('installed', 'signedIn')], [False, None])
 
     def test_a_default_that_is_no_order_is_not_a_new_workspace(self):
         # An order put in its place would change what every Keeper calls.

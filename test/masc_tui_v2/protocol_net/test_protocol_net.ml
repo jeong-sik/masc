@@ -2794,6 +2794,21 @@ let test_sse_hub_and_http_client () =
     (Sse_hub.next_reconnect_attempt ~prev_attempt:8 ~reached_live:true);
   Alcotest.(check int) "non-live increments attempt" 9
     (Sse_hub.next_reconnect_attempt ~prev_attempt:8 ~reached_live:false);
+  (* Retry policy: transient 408/429/5xx reconnect; permanent 4xx stop *)
+  List.iter
+    (fun status ->
+      Alcotest.(check bool)
+        (Printf.sprintf "permanent HTTP %d is not retryable" status)
+        false
+        (Sse_hub.is_retryable_http_status status))
+    [ 400; 401; 403; 404; 405; 409; 410; 422 ];
+  List.iter
+    (fun status ->
+      Alcotest.(check bool)
+        (Printf.sprintf "transient HTTP %d is retryable" status)
+        true
+        (Sse_hub.is_retryable_http_status status))
+    [ 408; 429; 500; 502; 503; 504 ];
   (* Http_client header name & value CTL/NUL sanitization *)
   let ep =
     Http_client.make_endpoint ~host:"127.0.0.1" ~port:8935

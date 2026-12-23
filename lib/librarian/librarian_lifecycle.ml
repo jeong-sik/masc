@@ -1,55 +1,5 @@
 open Keeper_memory_os_types
 
-type lifecycle =
-  | Ephemeral
-  | Working
-  | Consolidated
-  | Canonical
-  | Superseded_by of string
-  | Molted_to_archive
-
-type invalid_transition =
-  { from : lifecycle
-  ; to_ : lifecycle
-  ; reason : string
-  }
-
-let lifecycle_to_string = function
-  | Ephemeral -> "ephemeral"
-  | Working -> "working"
-  | Consolidated -> "consolidated"
-  | Canonical -> "canonical"
-  | Superseded_by id -> "superseded_by:" ^ id
-  | Molted_to_archive -> "molted_to_archive"
-;;
-
-let invalid_transition_to_string { from; to_; reason } =
-  Printf.sprintf "invalid lifecycle transition %s -> %s: %s"
-    (lifecycle_to_string from) (lifecycle_to_string to_) reason
-;;
-
-let transition ~from ~to_ =
-  match from, to_ with
-  | (Superseded_by _ | Molted_to_archive), _ ->
-    Error { from; to_; reason = "terminal lifecycle state cannot transition" }
-  | _, Superseded_by target when String.equal (String.trim target) "" ->
-    Error { from; to_; reason = "superseding target id must be non-blank" }
-  | Ephemeral, (Working | Consolidated | Superseded_by _ | Molted_to_archive) -> Ok to_
-  | Ephemeral, Ephemeral ->
-    Error { from; to_; reason = "no-op self-transition" }
-  | Ephemeral, Canonical ->
-    Error { from; to_; reason = "ephemeral fact must consolidate or enter working before canonical" }
-  | Working, (Consolidated | Canonical | Superseded_by _ | Molted_to_archive) -> Ok to_
-  | Working, (Ephemeral | Working) ->
-    Error { from; to_; reason = "lifecycle cannot regress or self-transition" }
-  | Consolidated, (Canonical | Superseded_by _ | Molted_to_archive) -> Ok to_
-  | Consolidated, (Ephemeral | Working | Consolidated) ->
-    Error { from; to_; reason = "consolidated fact cannot regress or self-transition" }
-  | Canonical, (Superseded_by _ | Molted_to_archive) -> Ok to_
-  | Canonical, (Ephemeral | Working | Consolidated | Canonical) ->
-    Error { from; to_; reason = "canonical fact can only be superseded or molted" }
-;;
-
 type molt_trigger =
   | Compaction_epoch_advanced of { epoch_id : int }
   | Memory_growth_molt_requested of

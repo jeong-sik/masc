@@ -193,7 +193,7 @@ type blocker_source =
   | Registry_failure
   | Execution_receipt
   | Turn_decision
-  | Turn_read_failure of string
+  | Turn_evidence of Keeper_status_bridge.turn_problem
   | Runtime_fault of Keeper_status_bridge.runtime_blocker_class
 
 type pending_window = {
@@ -261,7 +261,7 @@ let observed_work ~(snapshot : Observer.snapshot) ~registered_at ~receipt =
 
 let blocking_fault ~meta (reading : Keeper_status_bridge.runtime_reading) =
   match Keeper_status_bridge.runtime_attention ~meta reading with
-  | _, Some reason -> Some (Turn_read_failure reason)
+  | _, Some problem -> Some (Turn_evidence problem)
   | (Attention_clear | Attention_retrying), None -> None
   | Attention_blocked _, None ->
     Option.map (fun fault -> Runtime_fault fault.Keeper_status_bridge.blocker_class) reading.fault
@@ -303,7 +303,7 @@ let composite_runtime_attention ~config ~(entry : Keeper_registry.registry_entry
     match response with
     | Inspect_effect | Inspect_setup | Inspect_operator_action ->
       let reason = match blocker_source, disposition with
-        | Some (Turn_read_failure reason), _ -> reason
+        | Some (Turn_evidence problem), _ -> problem.detail
         | Some (Runtime_fault fault), _ ->
           Keeper_status_bridge.runtime_blocker_class_to_string fault
         | (Some (Registry_failure | Execution_receipt | Turn_decision) | None), Some (_, reason) ->
@@ -365,7 +365,7 @@ let composite_runtime_attention_json attention ~snapshot =
            | Some Registry_failure -> "registry_failure"
            | Some Execution_receipt -> "execution_receipt"
            | Some Turn_decision -> "turn_decision"
-           | Some (Turn_read_failure _) -> "turn_read_failure"
+           | Some (Turn_evidence problem) -> Keeper_attention_reason.to_wire problem.reason
            | Some (Runtime_fault _) -> "runtime_blocker"
            | None when attention.cra_fiber_stop_requested -> "registry_fiber_stop"
            | None when attention.cra_stale_execution_receipt && attention.cra_is_live -> "live_turn"

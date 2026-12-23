@@ -6,6 +6,7 @@ type t =
   | Approval_queue_unavailable
       (** The workspace approval queue could not be read. *)
   | Turn_read_failure
+  | Invalid_turn_verdict
   | Approval_pending  (** An approval for this Keeper is waiting. *)
   | Paused_on_blocker  (** Paused while a runtime blocker is recorded. *)
   | Runtime_attempts_exhausted

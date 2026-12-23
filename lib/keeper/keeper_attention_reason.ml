@@ -1,6 +1,7 @@
 type t =
   | Approval_queue_unavailable
   | Turn_read_failure
+  | Invalid_turn_verdict
   | Approval_pending
   | Paused_on_blocker
   | Runtime_attempts_exhausted
@@ -15,6 +16,7 @@ type t =
 let to_wire = function
   | Approval_queue_unavailable -> "approval_queue_unavailable"
   | Turn_read_failure -> "turn_read_failure"
+  | Invalid_turn_verdict -> "invalid_turn_verdict"
   | Approval_pending -> "approval_pending"
   | Paused_on_blocker | Paused -> "paused"
   | Runtime_attempts_exhausted -> "runtime_attempts_exhausted"
@@ -30,7 +32,7 @@ let inspect_runtime_trust = "inspect_keeper_runtime_trust"
 
 let next_human_action = function
   | Approval_queue_unavailable -> "reset_runtime_state"
-  | Turn_read_failure -> inspect_runtime_trust
+  | Turn_read_failure | Invalid_turn_verdict -> inspect_runtime_trust
   | Approval_pending -> "resolve_approval"
   | Paused_on_blocker -> "inspect_blocker_before_resume"
   | Runtime_attempts_exhausted -> "inspect_runtime_attempts"

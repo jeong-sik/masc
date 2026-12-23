@@ -1156,7 +1156,7 @@ let test_legacy_review ~same_code ~same_turn ~duplicate () =
       Alcotest.(check string) "the unsupported decision is degraded" "Degraded"
         (member "disposition" json |> to_string);
     Alcotest.(check (option string)) "the independent receipt must belong to this exact turn"
-      (if same_turn then Some "review_effect_before_retry" else None)
+      (Some (if same_turn then "review_effect_before_retry" else "inspect_keeper_runtime_trust"))
       (member "next_human_action" json |> to_string_option))
     [ summary; full; compact.json ];
   if supported then check_effect_turn ~turn:8 ~code (summary, full)
@@ -1208,7 +1208,8 @@ let test_retired_receipt_is_local () =
     Alcotest.(check string) "the row remains degraded" "Degraded" (member "disposition" json |> to_string);
     Alcotest.(check string) "unsupported disposition stays visible" "invalid_receipt_disposition"
       (member "turn_issue" json |> to_string);
-    Alcotest.(check bool) "no obsolete action" true (member "next_human_action" json = `Null))
+    Alcotest.(check string) "only inspection is justified" "inspect_keeper_runtime_trust"
+      (member "next_human_action" json |> to_string))
     [summary; full; compact.json];
   Alcotest.(check string) "the historical wire fact is intact" "official_client_recovery_required"
     (full |> member "latest_receipt" |> member "operator_disposition_reason" |> to_string)
@@ -1227,7 +1228,9 @@ let test_current_unreadable_turn () =
       Alcotest.(check bool) "not healthy" true (member "needs_attention" json |> to_bool);
       List.iter (fun key ->
         Alcotest.(check bool) (key ^ " is unavailable") true (member key json = `Null))
-        [ "operator_disposition"; "operator_disposition_reason"; "next_human_action" ])
+        [ "operator_disposition"; "operator_disposition_reason" ];
+      Alcotest.(check string) "inspect the evidence without authorizing a retry"
+        "inspect_keeper_runtime_trust" (field "next_human_action"))
       [summary; full];
     let compact = Operator_control_snapshot_trust.keeper_runtime_trust_observation
         ~read_policy:Current ~config ~meta:(make_meta name)
@@ -1235,7 +1238,24 @@ let test_current_unreadable_turn () =
     Alcotest.(check bool) "a damaged field is local to this Keeper" true
       (compact.completeness = Complete);
     Alcotest.(check string) "the compact row retains the issue" issue
-      (member "turn_issue" compact.json |> to_string)
+      (member "turn_issue" compact.json |> to_string);
+    let module Bridge = Masc.Keeper_status_bridge in
+    let meta = make_meta name in
+    let reading = Bridge.observe_runtime config meta in
+    let roster, _ = Bridge.runtime_attention ~meta reading in
+    Alcotest.(check bool) "the roster must not claim the verdict is clear" true
+      (match roster with Attention_blocked _ -> true | _ -> false);
+    let reason, complete = Bridge.attention_of_reading meta reading (Approval_queue_ready 0) in
+    Alcotest.(check bool) "a stored invalid row remains cacheable" true (complete = Complete);
+    Alcotest.(check (option string)) "the roster reason calls for inspection" (Some "invalid_turn_verdict")
+      (Option.map Masc.Keeper_attention_reason.to_wire reason);
+    let first meta n =
+      let reason, _ = Bridge.attention_of_reading meta reading (Approval_queue_ready n) in
+      Option.map Masc.Keeper_attention_reason.to_wire reason
+    in
+    Alcotest.(check (option string)) "pending approval leads" (Some "approval_pending") (first meta 1);
+    Alcotest.(check (option string)) "a pause is still a pause" (Some "paused")
+      (first {meta with paused = true} 0)
   in
   let write turn terminal =
     Masc.Keeper_types_support.append_decision_record config name
@@ -1886,12 +1906,34 @@ let test_partial_turn_attention ~cancelled () =
   Alcotest.(check bool) "the read failure clears immediately" true (Option.is_none attention)
 ;;
 
-let test_review_attention ~unreadable () =
+let test_damaged_turn_intervention ~crashed () =
+  let name = "damaged-turn-intervention" in
+  let prepare config trace _ =
+    let cause = "effect_review_reason", `String "tool_correction_lost" in
+    Masc.Keeper_types_support.append_decision_record config name
+      (`Assoc [ "event", `String "turn"; "turn_id", `Int 2; "trace_id", `String trace
+              ; "ts_unix", `Float 1_700_000_000.
+              ; "terminal_reason", `Assoc [ "code", `String "tool_correction_lost"; cause; cause ] ])
+  in
+  with_advice ~prepare name @@ fun _ _ read ->
+  let open Keeper_state_machine in
+  let _, attention, actions = read {default_conditions with fiber_alive = not crashed} in
+  Alcotest.(check (list string)) "review the current evidence before any recovery"
+    [Masc.Operator_action_catalog.to_string Keeper_probe] actions;
+  let open Yojson.Safe.Util in
+  Alcotest.(check string) "a verdict is different from a read failure" "invalid_turn_verdict"
+    (member "source" attention |> to_string);
+  Alcotest.(check string) "the exact verdict issue stays visible" "invalid_decision_terminal"
+    (member "reason" attention |> to_string)
+;;
+
+let test_review_attention ?(streak = false) ~unreadable () =
   let name = "effect-in-projections" in
   with_turn_sources name @@ fun config trace append _ ->
   let module Bridge = Masc.Keeper_status_bridge in
   append (effect_receipt ~trace ~turn:1 ~ended_at:"2026-06-01T00:00:01Z"
     ~reason:"terminal_effect_failed" ~code:"terminal_effect_failed");
+  if streak then Masc.Keeper_registry.increment_turn_failures ~base_path:config.base_path name;
   if unreadable then mkdir_p (Masc.Keeper_types_support.keeper_decision_log_path config name);
   let meta = make_meta name in
   let status = K.observe_status ~config ~meta in
@@ -3782,6 +3824,12 @@ let () =
             (test_partial_turn_attention ~cancelled:false)
         ; Alcotest.test_case "history cannot restore a rerun on a partial read" `Quick
             (test_partial_turn_attention ~cancelled:true)
+        ; Alcotest.test_case "a damaged decision blocks recovery after a crash" `Quick
+            (test_damaged_turn_intervention ~crashed:true)
+        ; Alcotest.test_case "a damaged decision blocks an all-clear" `Quick
+            (test_damaged_turn_intervention ~crashed:false)
+        ; Alcotest.test_case "a failure count cannot override an effect" `Quick
+            (test_review_attention ~streak:true ~unreadable:false)
         ; Alcotest.test_case "effect review in the roster" `Quick
             (test_review_attention ~unreadable:false)
         ; Alcotest.test_case "effect review despite a decision read failure" `Quick

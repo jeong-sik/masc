@@ -351,27 +351,49 @@ let keepalive_json reading =
   if trace_changed reading then `Null else `Bool reading.keepalive_running
 ;;
 
-let read_completeness reading =
-  if trace_changed reading then Dashboard_projection_read.Partial trace_changed_reason
+type turn_problem =
+  { reason : Keeper_attention_reason.t
+  ; detail : string
+  ; completeness : Dashboard_projection_read.completeness
+  }
+
+(* A failed read must be retried. A damaged verdict is a complete
+   observation. Both need inspection before a new turn can be advised. *)
+let turn_problem reading =
+  let unreadable detail =
+    Some { reason = Keeper_attention_reason.Turn_read_failure; detail
+         ; completeness = Dashboard_projection_read.Partial detail }
+  in
+  if trace_changed reading then unreadable trace_changed_reason
   else
     match reading.turn.issue with
-    | Some (Store_unreadable _ as issue) -> Partial (Keeper_runtime_trust_turn.issue_to_wire issue)
-    | Some (Invalid_receipt_disposition | Invalid_decision_terminal | Conflicting_effect_review)
-    | None -> Complete
+    | Some (Store_unreadable _ as issue) -> unreadable (Keeper_runtime_trust_turn.issue_to_wire issue)
+    | Some ((Invalid_receipt_disposition | Invalid_decision_terminal | Conflicting_effect_review) as issue) ->
+      Some { reason = Keeper_attention_reason.Invalid_turn_verdict
+           ; detail = Keeper_runtime_trust_turn.issue_to_wire issue
+           ; completeness = Dashboard_projection_read.Complete }
+    | None -> None
 ;;
+
+let completeness_of_problem = function
+  | Some problem -> problem.completeness
+  | None -> Dashboard_projection_read.Complete
+;;
+
+let read_completeness reading = completeness_of_problem (turn_problem reading)
 
 let runtime_attention ~(meta : keeper_meta) reading =
   let attention = attention_of_blocker ~disposition:reading.actions.effective
       ~wakes_on_its_own:(reading.keepalive_running && not meta.paused) reading.fault in
-  match attention, read_completeness reading with
-  | Attention_blocked _, _ | _, Complete -> attention, None
-  | (Attention_clear | Attention_retrying), Partial reason ->
+  match attention, turn_problem reading with
+  | Attention_blocked _, _ | _, None -> attention, None
+  | (Attention_clear | Attention_retrying), Some problem ->
     let message = lazy (
       match Option.bind reading.actions.effective operator_blocker with
       | Some blocker -> Lazy.force blocker.summary
-      | None -> "Cannot verify the latest turn (" ^ reason ^ "). Refresh the Keeper before retrying.")
+      | None -> "Cannot verify the latest turn (" ^ problem.detail ^ "). Inspect the Keeper before retrying.")
     in
-    Attention_blocked message, Some reason
+    Attention_blocked message, Some problem
 ;;
 
 let with_read_diagnostics reading json =
@@ -382,10 +404,18 @@ let with_read_diagnostics reading json =
       { json; completeness; next_deadline_unix = None }
 ;;
 
-let fault_and_keepalive ~registry_entry ~latest_receipt surface =
-  let fault = effective_fault_of_entry ~entry:registry_entry ~latest_receipt surface in
+let fault_and_keepalive ~registry_entry ~latest_receipt ~disposition surface =
   let phase = Option.map (fun entry -> entry.Keeper_registry.phase) registry_entry in
-  fault, Keeper_status_runtime.keepalive_running_of_phase phase
+  let keepalive = Keeper_status_runtime.keepalive_running_of_phase phase in
+  (* A verified intervention precedes a failure count. It cannot
+     displace a registry or lane failure, or create a registry report. *)
+  let attention_surface =
+    match surface with
+    | Some _ -> surface
+    | None when keepalive -> Option.bind disposition operator_blocker
+    | None -> None
+  in
+  effective_fault_of_entry ~entry:registry_entry ~latest_receipt attention_surface, keepalive
 ;;
 
 let read_runtime ?decision ?receipt (config : Workspace_utils.config) (meta : keeper_meta) ~registry_entry =
@@ -420,15 +450,8 @@ let read_runtime ?decision ?receipt (config : Workspace_utils.config) (meta : ke
     else blocker_with_actions config meta ~registry_entry ~latest_receipt ~terminal:turn.terminal actions
   in
   let surface = Option.map (fun observation -> observation.surface) blocker in
-  let fault, keepalive_running = fault_and_keepalive ~registry_entry ~latest_receipt surface in
-  (* A selected intervention needs attention even before the registry
-     reports a failure. Keep its origin distinct from [blocker], and do
-     not displace a separate heartbeat, lane or runtime fault. *)
-  let fault =
-    match fault with
-    | Some _ -> fault
-    | None when keepalive_running -> Option.bind actions.effective operator_blocker
-    | None -> None
+  let fault, keepalive_running =
+    fault_and_keepalive ~registry_entry ~latest_receipt ~disposition:actions.effective surface
   in
   { registry_entry; blocker; fault; keepalive_running; receipt; actions; latest_decision; turn }
 ;;
@@ -558,13 +581,14 @@ let attention_of_reading meta reading approval_queue =
       attention_of_surface_reading ~meta ~disposition:reading.actions.effective
         ~keepalive_running:reading.keepalive_running reading.fault approval_queue
     in
-    let evidence = read_completeness reading in
+    let problem = turn_problem reading in
     let attention =
-      match attention, evidence with
-      | Some _, _ | None, Complete -> attention
-      | None, Partial _ -> Some Keeper_attention_reason.Turn_read_failure
+      match attention with
+      | Some _ -> attention
+      | None -> Option.map (fun problem -> problem.reason) problem
     in
-    attention, Dashboard_projection_read.combine_completeness evidence completeness
+    attention, Dashboard_projection_read.combine_completeness
+      (completeness_of_problem problem) completeness
 ;;
 
 let attention_fields_json_of

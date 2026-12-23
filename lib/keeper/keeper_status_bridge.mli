@@ -177,10 +177,16 @@ val read_completeness : runtime_reading -> Dashboard_projection_read.completenes
 (** Retry a changed registration or a failed store read. A diagnosed row
     with invalid content is still a complete read. *)
 
+type turn_problem = private
+  { reason : Keeper_attention_reason.t
+  ; detail : string
+  ; completeness : Dashboard_projection_read.completeness
+  }
+
 val runtime_attention :
-  meta:keeper_meta -> runtime_reading -> Keeper_status_bridge_blocker.attention * string option
-(** Roster and composite attention. A read error is returned when it supplies
-    the blocker, after checking for an independent runtime fault. *)
+  meta:keeper_meta -> runtime_reading -> Keeper_status_bridge_blocker.attention * turn_problem option
+(** The problem accompanies the blocked verdict only when it supplies
+    the cause. An independent runtime fault keeps its own cause. *)
 
 val with_read_diagnostics : runtime_reading -> Yojson.Safe.t -> Yojson.Safe.t
 

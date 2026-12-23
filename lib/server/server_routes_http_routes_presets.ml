@@ -82,8 +82,8 @@ let back_to_default_json ({ job; on_now; lacks } : Prompt_preset.back_to_default
     ]
 ;;
 
-(* A client takes a 5xx for an outcome nobody knows, and a restore that ends in
-   one of these changed nothing. *)
+(* A client takes a 5xx for an outcome it has to look up, and a 4xx for a restore
+   that left the settings as they were. *)
 let not_restored (error : Prompt_preset.restore_error) =
   let message = Prompt_preset.restore_error_to_string error in
   match error with
@@ -93,6 +93,7 @@ let not_restored (error : Prompt_preset.restore_error) =
     { (Server_model_answer.not_saved refused) with Refusal.status = `Code 422 }
   | Settings_not_saved (Models_edit_failed _) | Restore_failed _ ->
     Refusal.message_only ~status:`Bad_request message
+  | Restore_unfinished _ -> Refusal.message_only ~status:`Internal_server_error message
 ;;
 
 let write_snapshot ~save state request reqd =
@@ -217,7 +218,9 @@ let add_routes router =
                 | Error error ->
                   (match error with
                    | Settings_not_saved (Models_refused _ | Models_source_conflict _) -> ()
-                   | Settings_not_saved (Models_edit_failed detail) | Restore_failed detail ->
+                   | Settings_not_saved (Models_edit_failed detail)
+                   | Restore_failed detail
+                   | Restore_unfinished detail ->
                      Log.Pages.error "preset restore %s failed: %s" name detail);
                   let status, json = Refusal.to_status_and_json (not_restored error) in
                   respond_json_value_with_cors ~status request reqd json)))

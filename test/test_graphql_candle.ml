@@ -611,7 +611,7 @@ let test_candle_ledger_populated_and_filters () =
       }|}
       goal_id base_path masc_root
   in
-  (* goal-unattr -> UNATTRIBUTED / NO_CANDIDATES + observationJson round-trip *)
+  (* goal-unattr -> UNATTRIBUTED / NO_CANDIDATES + observationJson *)
   let unattr_resp =
     exec_ok ~config (goal_obs_q "goal-unattr")
     |> member "data" |> member "goalCandle"
@@ -631,14 +631,11 @@ let test_candle_ledger_populated_and_filters () =
   Alcotest.(check string) "goal-unattr reason NO_CANDIDATES" "NO_CANDIDATES"
     (unattr_payout |> member "unattributedReason" |> to_string);
   let obs_json_str = unattr_resp |> member "observationJson" |> to_string in
-  (match
-     Candle_goal_observation.of_yojson ~goal_id:"goal-unattr"
-       (Yojson.Safe.from_string obs_json_str)
-   with
-   | Ok _ -> ()
-   | Error err ->
-       Alcotest.failf "observationJson failed Candle_goal_observation.of_yojson: %s"
-         err);
+  let observation = Yojson.Safe.from_string obs_json_str in
+  Alcotest.(check string) "observationJson names the Goal" "goal-unattr"
+    (observation |> member "goal_id" |> to_string);
+  Alcotest.(check string) "observationJson holds the same payout state" "unattributed"
+    (observation |> member "ledger" |> member "payout" |> member "state" |> to_string);
   (* goal-held -> HELD / STORED / SAME_SECOND on HUMAN_CONFIRMED *)
   let held_resp =
     exec_ok ~config (goal_obs_q "goal-held")

@@ -36,14 +36,15 @@ Inductive thrown :=
   | Target_not_resolved (kind : resolution)
   | Another_error.
 
-Inductive scope := Page_scope | Space_scope.
+(** Whether a command stays on the page it named or may go on in one it opened. *)
+Inductive reach := Page_scope | Space_scope.
 
 (** One command that presses something. *)
 Record pending := {
   generation : string;
   command_id : string;
   page_label : string;
-  scope_of : scope }.
+  scope : reach }.
 
 Inductive origin := By_agent | Origin_unknown.
 
@@ -76,13 +77,13 @@ Inductive unreleased :=
   | Native_window_unconfirmed (reason : why)
   | Conflicting_evidence.
 
-Inductive answer :=
+Inductive step_answer :=
   | Receipt_without_dialog
   | Native_window_tail (window : completion)
   | Refused_before_press (kind : resolution)
   | Unreleased (reason : unreleased).
 
-Definition answer_of_said (what : said) : answer :=
+Definition answer_of_said (what : said) : step_answer :=
   match what with
   | A_receipt true No_dialog => Receipt_without_dialog
   | A_receipt true A_dialog => Unreleased Receipt_with_dialog
@@ -92,7 +93,7 @@ Definition answer_of_said (what : said) : answer :=
   | Another_value => Unreleased Undeclared_answer
   end.
 
-Definition answer_of_error (gesture : option refusable_gesture) (error : thrown) : answer :=
+Definition answer_of_error (gesture : option refusable_gesture) (error : thrown) : step_answer :=
   match gesture, error with
   | Some Click, Target_not_resolved kind => Refused_before_press kind
   | Some Double_click, Target_not_resolved kind => Refused_before_press kind
@@ -116,7 +117,7 @@ Inductive settled :=
   | No_hold
   | Released (by_ : proof).
 
-Record doubt := { index : nat; answer_there : unreleased }.
+Record doubt := { index : nat; answer : unreleased }.
 
 Inductive unconfirmed :=
   | Step_not_released (first : doubt)
@@ -128,7 +129,7 @@ Inductive verdict :=
 
 (** Two answers for the same step. Doubt stays, and evidence of two kinds is a
     contradiction. *)
-Definition stricter (kept later : answer) : answer :=
+Definition stricter (kept later : step_answer) : step_answer :=
   match kept, later with
   | Unreleased _, _ => kept
   | _, Unreleased _ => later
@@ -141,8 +142,8 @@ Definition stricter (kept later : answer) : answer :=
   | Native_window_tail _, _ => Unreleased Conflicting_evidence
   end.
 
-Fixpoint put_answer (step : nat) (new : answer) (steps : list (nat * answer))
-    : list (nat * answer) :=
+Fixpoint put_answer (step : nat) (new : step_answer) (steps : list (nat * step_answer))
+    : list (nat * step_answer) :=
   match steps with
   | [] => [(step, new)]
   | (at_, kept) :: rest =>
@@ -150,7 +151,7 @@ Fixpoint put_answer (step : nat) (new : answer) (steps : list (nat * answer))
       else (at_, kept) :: put_answer step new rest
   end.
 
-Definition one_each (answers : list (nat * answer)) : list (nat * answer) :=
+Definition one_each (answers : list (nat * step_answer)) : list (nat * step_answer) :=
   fold_left (fun steps one => put_answer (fst one) (snd one) steps) answers [].
 
 Definition same_text (a b : option string) : bool :=
@@ -188,7 +189,7 @@ Definition and_then (one : evidence) (rest : reading) : reading :=
   end.
 
 (** [before] is the native window read last. *)
-Fixpoint read_steps (before : option binding) (steps : list (nat * answer)) : reading :=
+Fixpoint read_steps (before : option binding) (steps : list (nat * step_answer)) : reading :=
   match steps with
   | [] => Clear []
   | (step, Receipt_without_dialog) :: rest => and_then (Receipt_step step) (read_steps before rest)
@@ -201,8 +202,8 @@ Fixpoint read_steps (before : option binding) (steps : list (nat * answer)) : re
             | Some other => same_command other whose
             end
       then and_then (Window_step window) (read_steps (Some whose) rest)
-      else Doubtful {| index := step; answer_there := Conflicting_evidence |}
-  | (step, Unreleased reason) :: _ => Doubtful {| index := step; answer_there := reason |}
+      else Doubtful {| index := step; answer := Conflicting_evidence |}
+  | (step, Unreleased reason) :: _ => Doubtful {| index := step; answer := reason |}
   end.
 
 Fixpoint receipts_only (steps : list evidence) : option (list nat) :=
@@ -216,7 +217,7 @@ Fixpoint receipts_only (steps : list evidence) : option (list nat) :=
   | Window_step _ :: _ => None
   end.
 
-Definition judge (answers : list (nat * answer)) : verdict :=
+Definition judge (answers : list (nat * step_answer)) : verdict :=
   match read_steps None (one_each answers) with
   | Doubtful first => Unconfirmed (Step_not_released first)
   | Clear [] => Settled No_hold
@@ -235,8 +236,8 @@ Inductive report :=
   | Agreed (what : verdict)
   | Contradicted (reason : unconfirmed).
 
-Definition heard (says_released : bool) (answers : list (nat * answer))
-    (failed_step : option (nat * answer)) : report :=
+Definition heard (says_released : bool) (answers : list (nat * step_answer))
+    (failed_step : option (nat * step_answer)) : report :=
   match judge (answers ++ match failed_step with Some one => [one] | None => [] end) with
   | Unconfirmed reason => if says_released then Contradicted reason else Agreed (Unconfirmed reason)
   | Settled how =>
@@ -295,7 +296,7 @@ Definition closes (here : nat) (which : pending) (window : completion) : bool :=
   && String.eqb (of_generation whose) (generation which)
   && Nat.eqb (space (source whose)) here
   && same_text (label (source whose)) (Some (page_label which))
-  && match scope_of which with
+  && match scope which with
      | Page_scope => same_page (current whose) (source whose)
      | Space_scope => true
      end.
@@ -324,7 +325,7 @@ Definition settle (here : nat) (now : state) (about : string) (how : settled) : 
 Inductive ending :=
   | Never_ran
   | No_answer
-  | Answered (answers : list (nat * answer)).
+  | Answered (answers : list (nat * step_answer)).
 
 Record command := { its : pending; how_it_ended : ending }.
 
@@ -371,7 +372,7 @@ Variable still_down : string -> nat -> Prop.
 (** What the SDK and the native window promise. A receipt without a dialog means
     the whole action ran. A refusal means it never pressed. A window means the
     step it was opened for ran to its end. *)
-Definition true_of (whose : string) (one : nat * answer) : Prop :=
+Definition true_of (whose : string) (one : nat * step_answer) : Prop :=
   match snd one with
   | Receipt_without_dialog => ~ still_down whose (fst one)
   | Refused_before_press _ => ~ still_down whose (fst one)
@@ -410,7 +411,7 @@ Proof.
   intros [|a|k|u] [|b|k'|u']; cbn; eauto. destruct (same_completion a b); eauto.
 Qed.
 
-Definition told (l : list (nat * answer)) (one : nat * answer) : Prop :=
+Definition told (l : list (nat * step_answer)) (one : nat * step_answer) : Prop :=
   In one l \/ exists u, snd one = Unreleased u.
 
 Lemma put_answer_told : forall l steps step new,
@@ -421,11 +422,11 @@ Proof.
   - inversion H as [|? ? Hkept Hrest]; subst.
     destruct (Nat.eqb at_ step) eqn:E; constructor; auto.
     apply Nat.eqb_eq in E. subst at_.
-    destruct (stricter_is_one_of_them kept new) as [->|[->|->]];
+    destruct (stricter_is_one_of_them kept new) as [-> | [-> | ->]];
       [exact Hkept | exact Hnew | right; eexists; reflexivity].
 Qed.
 
-Definition put_all (more steps : list (nat * answer)) : list (nat * answer) :=
+Definition put_all (more steps : list (nat * step_answer)) : list (nat * step_answer) :=
   fold_left (fun steps one => put_answer (fst one) (snd one) steps) more steps.
 
 Lemma one_each_told : forall answers, Forall (told answers) (one_each answers).
@@ -439,10 +440,10 @@ Proof.
   apply A; [intros x Hx; exact Hx | constructor].
 Qed.
 
-Definition there (step : nat) (steps : list (nat * answer)) : Prop :=
+Definition there (step : nat) (steps : list (nat * step_answer)) : Prop :=
   exists a, In (step, a) steps.
 
-Lemma put_answer_there : forall steps step new, there step (put_answer step new steps).
+Lemma put_answer : forall steps step new, there step (put_answer step new steps).
 Proof.
   induction steps as [|[at_ kept] rest IH]; intros step new; cbn.
   - exists new. left. reflexivity.
@@ -471,14 +472,14 @@ Proof.
     - destruct H.
     - apply IH. left. apply put_answer_leaves. exact H.
     - apply IH. destruct H as [H|H].
-      + injection H as -> ->. left. apply put_answer_there.
+      + injection H as -> ->. left. apply put_answer.
       + right. exists b. exact H. }
   apply A. right. exists a. exact Hin.
 Qed.
 
 (** ---- What a clear reading shows ---- *)
 
-Definition shown (found : list evidence) (one : nat * answer) : Prop :=
+Definition shown (found : list evidence) (one : nat * step_answer) : Prop :=
   match snd one with
   | Receipt_without_dialog => In (Receipt_step (fst one)) found
   | Refused_before_press _ => True
@@ -524,8 +525,8 @@ Lemma receipts_only_has_no_window : forall steps receipts window,
 Proof.
   induction steps as [|one rest IH]; intros receipts window H Hin; [exact Hin|].
   destruct one as [step|other]; cbn in H; [|discriminate H].
-  destruct (receipts_only rest) as [l|] eqn:E; [|discriminate H].
-  destruct Hin as [X|Hin]; [discriminate X | exact (IH l window E Hin)].
+  destruct (receipts_only rest) as [l|]; [|discriminate H].
+  destruct Hin as [X|Hin]; [discriminate X | exact (IH l window eq_refl Hin)].
 Qed.
 
 Lemma judged_settled : forall answers how,
@@ -533,15 +534,14 @@ Lemma judged_settled : forall answers how,
   exists found, read_steps None (one_each answers) = Clear found
     /\ forall window, In (Window_step window) found -> In window (windows_of how).
 Proof.
-  intros answers how. unfold judge.
-  destruct (read_steps None (one_each answers)) as [[|e found]|d]; intros H;
-    [| |discriminate H]; injection H as <-.
-  - exists []. split; [reflexivity | intros window Hin; destruct Hin].
-  - exists (e :: found). split; [reflexivity|]. intros window Hin.
-    destruct (receipts_only (e :: found)) as [receipts|] eqn:R.
-    + destruct (receipts_only_has_no_window _ _ window R Hin).
-    + unfold windows_of. apply in_flat_map. exists (Window_step window).
-      split; [exact Hin | left; reflexivity].
+  intros answers how H. unfold judge in H.
+  destruct (read_steps None (one_each answers)) as [found|d]; [|discriminate H].
+  exists found. split; [reflexivity|]. intros window Hin. revert H.
+  destruct (receipts_only found) as [receipts|] eqn:R.
+  - destruct (receipts_only_has_no_window _ _ window R Hin).
+  - destruct found as [|e found]; [discriminate R|]. intros H. injection H as <-.
+    cbn [windows_of]. apply in_flat_map. exists (Window_step window).
+    split; [exact Hin | left; reflexivity].
 Qed.
 
 Lemma closes_its_generation : forall here which window,
@@ -658,7 +658,7 @@ Lemma put_keeps_doubt : forall steps earlier step new first,
 Proof.
   induction steps as [|[at_ kept] rest IH]; intros earlier step new first H; [discriminate H|].
   cbn [put_answer]. destruct (Nat.eqb at_ step).
-  - destruct (stricter_changes_nothing_else kept new) as [->|[u ->]];
+  - destruct (stricter_changes_nothing_else kept new) as [-> | [u ->]];
       [exists first; exact H | eexists; reflexivity].
   - revert H. destruct kept as [|w|k|u]; cbn [read_steps]; cbv zeta.
     + destruct (read_steps earlier rest) as [s|d] eqn:E; intros H; [discriminate H|].
@@ -739,7 +739,7 @@ Proof.
   exists (Step_not_released d'). apply doubt_is_told. rewrite one_each_app. exact D.
 Qed.
 
-Lemma put_answer_all : forall (P : answer -> Prop) steps step new,
+Lemma put_answer_all : forall (P : step_answer -> Prop) steps step new,
   (forall a b, P a -> P b -> P (stricter a b)) ->
   Forall (fun one => P (snd one)) steps -> P new ->
   Forall (fun one => P (snd one)) (put_answer step new steps).
@@ -750,7 +750,7 @@ Proof.
     destruct (Nat.eqb at_ step); constructor; auto. cbn. apply Hs; assumption.
 Qed.
 
-Lemma one_each_all : forall (P : answer -> Prop) answers,
+Lemma one_each_all : forall (P : step_answer -> Prop) answers,
   (forall a b, P a -> P b -> P (stricter a b)) ->
   Forall (fun one => P (snd one)) answers -> Forall (fun one => P (snd one)) (one_each answers).
 Proof.

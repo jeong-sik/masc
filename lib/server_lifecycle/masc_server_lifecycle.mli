@@ -193,35 +193,3 @@ val supervise :
 val exit_code : ended -> int
 (** The server's exit status. A server ended by signal [n] gives [128 + n],
     as a shell reports it. A status collected elsewhere gives 1. *)
-
-(** {1 How a start ended, for an event loop}
-
-    A background start waiter records its outcome in {!settled_starts} and
-    invokes the caller's [on_settled] wake callback once the outcome is stored. *)
-
-type settled_start = {
-  server : owned_server;
-  host : string;
-  port : int;  (** Where this start was for. *)
-  outcome : exit_report health_outcome;
-}
-
-type settled_starts
-
-val create_settled_starts : unit -> settled_starts
-
-val await_start :
-  settled_starts ->
-  owned_server ->
-  host:string ->
-  port:int ->
-  health_ok:(unit -> bool) ->
-  attempts:int ->
-  sleep:(unit -> unit) ->
-  on_settled:(unit -> unit) ->
-  unit
-(** Poll {!wait_healthy} against this server's own exit, store the outcome in
-    [settled_starts], and call [on_settled ()]. *)
-
-val take_settled : settled_starts -> settled_start list
-(** The starts settled since the last call, oldest first, and forget them. *)

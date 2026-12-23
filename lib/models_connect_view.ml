@@ -125,16 +125,24 @@ let kept_logins ~base_path config logins =
     Log.Runtime.warn "the logins kept on this computer could not be read: %s" detail;
     []
   | Ok homes ->
-    List.filter_map
-      (fun ({ client; account_id; home; modified = _ } : Homes.entry) ->
-         let name = service_of_home client in
-         match
-           Services.find name, Client.official_client name, Email.read_home client ~account_home:home
-         with
-         | Some service, Some installer, Ok login when is_installed installer ->
-           Some (signed_in logins service (Kept_login account_id) None login)
-         | (Some _ | None), (Some _ | None), (Ok _ | Error _) -> None)
-      homes
+    let _, found =
+      List.fold_left
+        (fun (seen, found) ({ client; account_id; home; modified = _ } : Homes.entry) ->
+           let name = service_of_home client in
+           match
+             Services.find name, Client.official_client name, Email.read_home client ~account_home:home
+           with
+           | Some service, Some installer, Ok login when is_installed installer ->
+             (match login.Email.login with
+              | Some identity when List.exists (Email.same_login identity) seen -> seen, found
+              | identity ->
+                let seen = Option.fold identity ~none:seen ~some:(fun id -> id :: seen) in
+                seen, signed_in logins service (Kept_login account_id) None login :: found)
+           | (Some _ | None), (Some _ | None), (Ok _ | Error _) -> seen, found)
+        ([], [])
+        homes
+    in
+    List.rev found
 ;;
 
 (* The accounts of the clients that run on this variable already. *)

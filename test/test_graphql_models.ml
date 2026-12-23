@@ -1051,7 +1051,12 @@ command = "vibe-acp"
       (Common.masc_dir_from_base_path ~base_path:config.Workspace.base_path)
       [ Runtime_account_home_layout.clients_dir; "claude" ]
   in
-  sign_in (Filename.concat kept "bobs") ~person:"bob";
+  let older = Filename.concat kept "older-bob" in
+  let newer = Filename.concat kept "bobs" in
+  sign_in older ~person:"bob";
+  sign_in newer ~person:"bob";
+  Unix.utimes older 1. 1.;
+  Unix.utimes newer 2. 2.;
   let connections = read "modelConnections" (answer ~query:connections_query config) in
   let found source =
     connections

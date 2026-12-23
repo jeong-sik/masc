@@ -302,6 +302,138 @@ let test_exact_aliases_queue_once_on_their_shared_account () =
         Provider_admission.release_seat holder))
 ;;
 
+(* Regression for the symmetric N..N+6 dual-scheduler livelock: when a legacy
+   physical holder and a rotated-key account holder release in the same Eio
+   wakeup batch while three grouped callers contend on the same account and
+   physical endpoint, strict [endpoint < primary] acquisition order ensures all
+   three callers make progress without spinning or emitting duplicate wait
+   grants. *)
+let test_dual_scheduler_livelock_with_admission () =
+  Eio_main.run @@ fun env ->
+  let clock = Eio.Stdenv.clock env in
+  let legacy =
+    make_config ~base_url:"https://livelock-admission.test" ~max_concurrent_requests:1 ()
+  in
+  let current =
+    { legacy with admission_account = Some (account "livelock-admission-account") }
+  in
+  let rotated = { current with api_key = Secret.of_string "rotated-key" } in
+  let in_flight = Atomic.make 0 in
+  let max_seen = Atomic.make 0 in
+  let completed = Atomic.make 0 in
+  let wait_grants = ref 0 in
+  let remove_observer =
+    Provider_admission.install_wait_observer (fun (wait : Provider_admission.wait) ->
+      match wait.outcome with
+      | Wait_granted -> incr wait_grants
+      | Wait_expired -> fail "unbounded wait must not report expiration")
+  in
+  Fun.protect ~finally:remove_observer (fun () ->
+    let _, legacy_seat =
+      Provider_admission.take_first_seat ((), Provider_admission.Endpoint_seats legacy) []
+    in
+    let all_done, resolve_all_done = Eio.Promise.create () in
+    let run_caller () =
+      Provider_admission.with_admission ~config:current (fun () ->
+        record_max_seen ~in_flight ~max_seen;
+        Eio.Fiber.yield ();
+        Atomic.decr in_flight;
+        if Atomic.fetch_and_add completed 1 + 1 = 3
+        then Eio.Promise.resolve resolve_all_done ())
+    in
+    Eio.Switch.run @@ fun sw ->
+    Eio.Switch.on_release sw (fun () -> Provider_admission.release_seat legacy_seat);
+    Eio.Fiber.fork ~sw run_caller;
+    Eio.Fiber.fork ~sw run_caller;
+    await_queued ~clock ~config:legacy 2;
+    let _, rotated_seat =
+      Provider_admission.take_first_seat ((), Provider_admission.Endpoint_seats rotated) []
+    in
+    Eio.Switch.on_release sw (fun () -> Provider_admission.release_seat rotated_seat);
+    Eio.Fiber.fork ~sw run_caller;
+    await_queued ~clock ~config:legacy 3;
+    Provider_admission.release_seat legacy_seat;
+    Provider_admission.release_seat rotated_seat;
+    match Eio.Time.with_timeout clock 5.0 (fun () -> Ok (Eio.Promise.await all_done)) with
+    | Ok () -> ()
+    | Error `Timeout -> fail "dual-scheduler with_admission livelocked");
+  check int "every caller completed" 3 (Atomic.get completed);
+  check int "mutual exclusion held across callers" 1 (Atomic.get max_seen);
+  check int "each queued caller reported one wait grant" 3 !wait_grants;
+  (match Provider_admission.snapshot_for ~config:legacy with
+   | Some snap ->
+     check (pair int int) "physical scheduler drained" (0, 0) (snap.active, snap.queue_length)
+   | None -> fail "expected physical scheduler");
+  match Provider_admission.snapshot_for ~config:current with
+  | Some snap ->
+    check (pair int int) "account scheduler drained" (0, 0) (snap.active, snap.queue_length)
+  | None -> fail "expected account scheduler"
+;;
+
+(* Regression for the exact Step N..N+6 state in [wait_for_first_seat]:
+   [F1; F2] wait on physical [E] while [F3] waits on shared account [A], and
+   legacy holder [L] and rotated holder [R] release in the same wakeup batch.
+   With coordinated [E < A] completion, [F1] holds [E] while acquiring [A],
+   [F3] yields [A] directly to [F1] and queues on [E], and all three callers
+   complete in finite steps instead of alternating forever. *)
+let test_dual_scheduler_livelock_take_first_seat () =
+  Eio_main.run @@ fun env ->
+  let clock = Eio.Stdenv.clock env in
+  let legacy =
+    make_config ~base_url:"https://livelock-seat.test" ~max_concurrent_requests:1 ()
+  in
+  let current =
+    { legacy with admission_account = Some (account "livelock-seat-account") }
+  in
+  let rotated = { current with api_key = Secret.of_string "rotated-key" } in
+  let _, legacy_seat =
+    Provider_admission.take_first_seat ((), Provider_admission.Endpoint_seats legacy) []
+  in
+  let in_flight = Atomic.make 0 in
+  let max_seen = Atomic.make 0 in
+  let completed = Atomic.make 0 in
+  let all_done, resolve_all_done = Eio.Promise.create () in
+  let run_seat_caller () =
+    let (), seat =
+      Provider_admission.take_first_seat ((), Provider_admission.Endpoint_seats current) []
+    in
+    Fun.protect
+      ~finally:(fun () -> Provider_admission.release_seat seat)
+      (fun () ->
+        record_max_seen ~in_flight ~max_seen;
+        Eio.Fiber.yield ();
+        Atomic.decr in_flight;
+        if Atomic.fetch_and_add completed 1 + 1 = 3
+        then Eio.Promise.resolve resolve_all_done ())
+  in
+  (Eio.Switch.run @@ fun sw ->
+   Eio.Switch.on_release sw (fun () -> Provider_admission.release_seat legacy_seat);
+   Eio.Fiber.fork ~sw run_seat_caller;
+   Eio.Fiber.fork ~sw run_seat_caller;
+   await_queued ~clock ~config:legacy 2;
+   let _, rotated_seat =
+     Provider_admission.take_first_seat ((), Provider_admission.Endpoint_seats rotated) []
+   in
+   Eio.Switch.on_release sw (fun () -> Provider_admission.release_seat rotated_seat);
+   Eio.Fiber.fork ~sw run_seat_caller;
+   await_queued ~clock ~config:current 1;
+   Provider_admission.release_seat legacy_seat;
+   Provider_admission.release_seat rotated_seat;
+   match Eio.Time.with_timeout clock 5.0 (fun () -> Ok (Eio.Promise.await all_done)) with
+   | Ok () -> ()
+   | Error `Timeout -> fail "dual-scheduler take_first_seat livelocked");
+  check int "every seat caller completed" 3 (Atomic.get completed);
+  check int "mutual exclusion held across seat callers" 1 (Atomic.get max_seen);
+  (match Provider_admission.snapshot_for ~config:legacy with
+   | Some snap ->
+     check (pair int int) "physical scheduler drained" (0, 0) (snap.active, snap.queue_length)
+   | None -> fail "expected physical scheduler");
+  match Provider_admission.snapshot_for ~config:current with
+  | Some snap ->
+    check (pair int int) "account scheduler drained" (0, 0) (snap.active, snap.queue_length)
+  | None -> fail "expected account scheduler"
+;;
+
 let test_account_catalog_conflicts () =
   let first = make_config ~base_url:"https://account-check.test" ~api_key:"a"
       ~admission_account:(account "catalog-team") ~max_concurrent_requests:1 () in
@@ -1397,6 +1529,12 @@ let () =
             test_legacy_holder_preserves_the_physical_ceiling
         ; test_case "several Exact aliases occupy one account queue position" `Quick
             test_exact_aliases_queue_once_on_their_shared_account
+        ; test_case "dual-scheduler with_admission does not livelock across simultaneous releases"
+            `Quick
+            test_dual_scheduler_livelock_with_admission
+        ; test_case "dual-scheduler take_first_seat does not livelock across simultaneous releases"
+            `Quick
+            test_dual_scheduler_livelock_take_first_seat
         ; test_case "conflicting account declarations fail before publication" `Quick
             test_account_catalog_conflicts
         ; test_case "api keys admit independently" `Quick test_identity_separates_api_keys

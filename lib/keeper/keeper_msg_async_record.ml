@@ -22,7 +22,6 @@ let persistence_target_of_json json =
 let status_to_string = function
   | Queued -> "queued"
   | Running -> "running"
-  | Cancelling _ -> "cancelling"
   | Lost _ -> "lost"
   | Cancelled _ -> "cancelled"
   | Persistence_failed _ -> "persistence_failed"
@@ -32,7 +31,7 @@ let status_to_string = function
 
 let is_terminal_status = function
   | Done _ | Lost _ | Cancelled _ | Persistence_failed _ -> true
-  | Queued | Running | Cancelling _ -> false
+  | Queued | Running -> false
 ;;
 
 let access_rejection_to_json = function
@@ -125,78 +124,6 @@ let submit_outcome_to_json outcome =
       ]
 ;;
 
-let durability_json_fields = function
-  | Durably_committed -> [ "durability", `String "durable" ]
-  | Published_unconfirmed { reason } ->
-    [ "durability", `String "volatile"; "warning", `String reason ]
-;;
-
-let cancel_result_to_json ~request_id = function
-  | Cancellation_requested durability ->
-    `Assoc
-      ([ "request_id", `String request_id
-       ; "status", `String "cancelling"
-       ; ( "message"
-         , `String
-             "Keeper cancellation was accepted; poll the request for its actual terminal result."
-         )
-       ]
-       @ durability_json_fields durability)
-  | Cancel_not_found ->
-    `Assoc
-      [ "error", `String "request_id_not_found"
-      ; "request_id", `String request_id
-      ]
-  | Cancel_unreadable reason ->
-    `Assoc
-      [ "error", `String "request_record_unreadable"
-      ; "request_id", `String request_id
-      ; "message", `String reason
-      ]
-  | Cancel_rejected rejection ->
-    `Assoc
-      [ "error", `String "request_access_rejected"
-      ; "request_id", `String request_id
-      ; "reason", access_rejection_to_json rejection
-      ]
-  | Cancel_worker_ownership_unknown status ->
-    `Assoc
-      [ "error", `String "request_worker_ownership_unknown"
-      ; "request_id", `String request_id
-      ; "status", `String (status_to_string status)
-      ; ( "message"
-        , `String
-            "The request is non-terminal on disk but has no worker in this process; cancellation is refused because another runtime may own it."
-        )
-      ]
-  | Cancel_already_terminal status ->
-    `Assoc
-      [ "error", `String "request_already_terminal"
-      ; "request_id", `String request_id
-      ; "status", `String (status_to_string status)
-      ]
-  | Cancel_persistence_failed { reason } ->
-    `Assoc
-      [ "error", `String "cancellation_persistence_failed"
-      ; "request_id", `String request_id
-      ; "message", `String reason
-      ]
-  | Cancel_worker_signal_failed { durability; reason } ->
-    `Assoc
-      ([ "error", `String "cancellation_worker_signal_failed"
-       ; "request_id", `String request_id
-       ; "status", `String "cancelling"
-       ; "message", `String reason
-       ]
-       @ durability_json_fields durability)
-  | Cancel_state_invariant_failed { reason } ->
-    `Assoc
-      [ "error", `String "cancellation_state_invariant_failed"
-      ; "request_id", `String request_id
-      ; "message", `String reason
-      ]
-;;
-
 let entry_record_to_json (e : entry) : Yojson.Safe.t =
   let fields =
     [ "schema_version", `Int record_schema_version
@@ -224,8 +151,6 @@ let entry_record_to_json (e : entry) : Yojson.Safe.t =
       @ (match data with Some value -> [ "data", value ] | None -> [])
     | Lost { reason } -> fields @ [ "reason", `String reason ]
     | Cancelled { reason; cancelled_by } ->
-      fields @ [ "reason", `String reason; "cancelled_by", `String cancelled_by ]
-    | Cancelling { reason; cancelled_by } ->
       fields @ [ "reason", `String reason; "cancelled_by", `String cancelled_by ]
     | Persistence_failed { attempted_status; reason } ->
       fields
@@ -400,10 +325,6 @@ let decode_status ~tag json =
   match tag with
   | "queued" -> Ok (Queued, None)
   | "running" -> Ok (Running, None)
-  | "cancelling" ->
-    let* reason = required_string "reason" json in
-    let* cancelled_by = required_string "cancelled_by" json in
-    Ok (Cancelling { reason; cancelled_by }, None)
   | "lost" ->
     let* reason = required_string "reason" json in
     let* completed_at = required_completed_at json in
@@ -485,7 +406,6 @@ let entry_of_record_json ~base_path ~request_id:expected_request_id json :
   let status_fields =
     match status with
     | Queued | Running -> []
-    | Cancelling _ -> [ "reason"; "cancelled_by" ]
     | Lost _ -> [ "completed_at"; "reason" ]
     | Cancelled _ -> [ "completed_at"; "reason"; "cancelled_by" ]
     | Persistence_failed _ -> [ "completed_at"; "attempted_status"; "reason" ]

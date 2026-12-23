@@ -1699,7 +1699,7 @@ status: reference
 
 **Chat Lane (채팅 레인)**
 : Keeper에게 대화 메시지가 들어오고 결과가 배달되는 표면. dashboard·커넥터
-  화자가 보낸 메시지는 `Keeper_msg_async`가 background fiber로 turn을 열고,
+  화자가 보낸 메시지는 `Keeper_owner`가 Keeper의 채팅 큐에 넣어 turn을 열고,
   `Keeper_chat_store`가 Keeper마다 append-only JSONL
   (`.masc/keeper_chat/<sanitized-name>.jsonl`)로 남긴다. Keeper는 다음 turn에서
   최근 직접 대화 층(`Keeper_world_observation_message_scope`)으로 이 대화를 읽는다.
@@ -1710,7 +1710,7 @@ status: reference
   경로를 이룬다. 다른 축: Play Room 공용 대화는 Keeper chat store에
   남지 않는다.
   → [Keeper_chat_store](../../lib/keeper/keeper_chat_store.mli),
-  [Keeper_msg_async](../../lib/keeper/keeper_msg_async.mli)
+  [Keeper_owner](../../lib/keeper/keeper_owner.mli)
 
 **Play Room (플레이 룸)**
 : 작업공간 하나당 하나의 공용 게임 관전 대화 표면(`Masc.Play_room`). MSX·DOS

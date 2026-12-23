@@ -64,7 +64,7 @@ let listed ~base_path ~request_id () =
 ;;
 
 let rec await_done clock ~base_path request_id =
-  match Async.poll ~base_path ~caller request_id with
+  match Async.load_canonical_request ~base_path ~caller request_id with
   | Async.Found { status = Async.Done _; _ } -> ()
   | Async.Found _ | Async.Absent | Async.Unreadable _ | Async.Rejected _ ->
     Eio.Time.sleep clock 0.01;
@@ -89,7 +89,7 @@ let test_submission_and_settlement_are_announced () =
           ~base_path
           ~caller
           ~keeper_name:keeper
-          ~f:(fun _request_sw ->
+          ~f:(fun ~request_id:_ _request_sw ->
             Eio.Promise.resolve resolve_started ();
             Eio.Promise.await release;
             Masc.Keeper_types_profile.tool_result_ok "done")

@@ -179,7 +179,7 @@ let test_keeper_msg_startup_recovery_settles_disk_only_running_request () =
     in
     Alcotest.(check int) "startup recovered one request" 1 report.lost;
     match
-      Keeper_msg_async.poll
+      Keeper_msg_async.load_canonical_request
         ~base_path
         ~caller:"startup-recovery-caller"
         request_id

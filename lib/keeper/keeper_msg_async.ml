@@ -1,8 +1,7 @@
-(** Keeper_msg_async — fire-and-forget keeper message execution.
+(** Keeper_msg_async — the requests of a Keeper that run in the background.
 
-    Manages background fibers for keeper_msg turns.
-    MCP tool returns immediately with a request_id;
-    clients read [masc_keeper_delegate_status] for completion.
+    Manages the background fibers of the commands a turn does not wait for.
+    The tool returns immediately with a request_id.
 
     Process memory owns active request workers only. Terminal entries leave the
     active index after a durable namespace move into the terminal partition and
@@ -12,8 +11,8 @@
 
 (* The items live in the Keeper_msg_async_* modules, included in the order
    below. Each module reads only the ones above it: Types and Record (the
-   siblings), then State, Locks, Store, Recovery, Lifecycle, Submit, Query and
-   Cancel. Only For_testing is written here. *)
+   siblings), then State, Locks, Store, Recovery, Lifecycle, Submit and Query.
+   Only For_testing is written here. *)
 
 include Keeper_msg_async_types
 open Keeper_msg_async_record
@@ -24,7 +23,6 @@ include Keeper_msg_async_recovery
 include Keeper_msg_async_lifecycle
 include Keeper_msg_async_submit
 include Keeper_msg_async_query
-include Keeper_msg_async_cancel
 
 module For_testing = struct
   type nonrec request_ops = request_ops
@@ -32,8 +30,7 @@ module For_testing = struct
   let make_request_ops ?before_durable_write ?before_durable_remove
       ?(generate_request_id = production_request_ops.generate_request_id)
       ?(before_integrity_projection =
-        production_request_ops.before_integrity_projection)
-      ?(signal_cancel = production_request_ops.signal_cancel) () =
+        production_request_ops.before_integrity_projection) () =
     let save_json_durable =
       match before_durable_write with
       | None -> production_request_ops.save_json_durable
@@ -60,7 +57,6 @@ module For_testing = struct
     ; remove_file_durable
     ; generate_request_id
     ; before_integrity_projection
-    ; signal_cancel
     }
   ;;
 
@@ -90,7 +86,6 @@ module For_testing = struct
     with_lock (fun () ->
       Request_table.clear pending;
       Request_table.clear transition_locks;
-      Request_table.clear active_switches;
       Store_transition_table.clear store_transition_locks;
       Store_transition_table.clear reserved_request_ids;
       Keeper_lane_table.clear keeper_submission_locks;
@@ -101,21 +96,10 @@ module For_testing = struct
   let atomic_staging_dir = atomic_staging_dir
   let load_record = load_record
   let recover_lost_disk_records = recover_lost_disk_records
-  let submit ops ?request_context ?on_accepted ?on_worker_aborted
-      ~background_sw ~base_path ~caller ~f ~keeper_name () =
-    submit_with_ops ops ?request_context ?on_accepted ?on_worker_aborted
-      ~background_sw ~base_path ~caller
-      ~f:(fun ~request_id:_ request_sw -> f request_sw)
-      ~keeper_name ()
-  ;;
-  let cancel = cancel_with_ops
+  let submit = submit_with_ops
   let reserved_request_id_count () =
     Eio.Mutex.use_ro mu (fun () -> Store_transition_table.length reserved_request_ids)
   ;;
-  let active_switch_count () =
-    Eio.Mutex.use_ro mu (fun () -> Request_table.length active_switches)
-  ;;
-
   let persistence_lane_samples = persistence_lane_samples
 
 end

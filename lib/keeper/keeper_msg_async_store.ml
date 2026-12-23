@@ -408,7 +408,7 @@ let read_active_inventory_record ~base_path ~dir name =
        | { Unix.st_kind = Unix.S_REG; _ } ->
          (match load_record_file_at_path ~base_path ~request_id path with
           | Record_file_found
-              ({ status = (Queued | Running | Cancelling _); _ } as entry) ->
+              ({ status = (Queued | Running); _ } as entry) ->
             Ok entry
           | Record_file_found
               ({ status = (Lost _ | Cancelled _ | Persistence_failed _ | Done _); _ }

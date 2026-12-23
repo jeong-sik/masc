@@ -13,9 +13,9 @@
     - the command exited, timed out or was refused: [outcome] is the
       disposition of the foreground call ([completed], [deferred] or
       [failed]) and [result] is the payload that call would have returned;
-    - the run did not finish ([unfinished]): the server stopped, an operator
-      cancelled it, or the handler raised. The exit status was not recorded, so
-      the command may have run to its end, stopped partway or never started.
+    - the run did not finish ([unfinished]): the server stopped or the handler
+      raised. The exit status was not recorded, so the command may have run to
+      its end, stopped partway or never started.
 
     A receipt is written when the run ends, when {!Keeper_msg_async} cuts the
     worker off, and at startup for a run that never recorded an end. An

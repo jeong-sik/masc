@@ -148,7 +148,7 @@ let persist_failure_locked ~ops key transition_lock (attempted_entry : entry) re
         Persistence_failed
           { attempted_status = (match attempted_entry.status with
               | Persistence_failed {attempted_status;_} -> attempted_status
-              | Queued | Running | Cancelling _ | Lost _ | Cancelled _
+              | Queued | Running | Lost _ | Cancelled _
               | Done _ -> State_transition (status_to_string attempted_entry.status))
           ; reason }
     ; completed_at = Some (Time_compat.now ())
@@ -211,40 +211,18 @@ let set_status ~ops ?(preserve_terminal = false) key status =
       | None -> Status_unchanged
       | Some entry when preserve_terminal && is_terminal_status entry.status ->
         Status_unchanged
-      | Some { status = Cancelling _; _ } when status = Running -> Status_unchanged
-      | Some
-          ({ status =
-               ( Queued
-               | Running
-               | Cancelling _
-               | Lost _
-               | Cancelled _
-               | Persistence_failed _
-               | Done _ )
-           ; _
-           } as entry) ->
-        (* A closed worker scope cannot consume a pending cancellation,
-           including when signalling failed and the worker returned normally.
-           The exact durable intent wins over any ordinary terminal outcome;
-           persistence failure remains explicit. *)
-        let status = match entry.status with
-          | Cancelling {reason;cancelled_by} ->
-            (match status with
-             | Lost _ | Cancelled _ | Done _ -> Cancelled {reason;cancelled_by}
-             | Queued | Running | Cancelling _ | Persistence_failed _ -> status)
-          | Queued | Running | Lost _ | Cancelled _ | Persistence_failed _
-          | Done _ ->
-            (match status with
-             | Lost {reason} -> status_after_worker_absence ~reason entry.status
-             | Queued | Running | Cancelling _ | Cancelled _ | Persistence_failed _
-             | Done _ -> status) in
+      | Some entry ->
+        let status =
+          match status with
+          | Lost {reason} -> status_after_worker_absence ~reason entry.status
+          | Queued | Running | Cancelled _ | Persistence_failed _ | Done _ -> status in
         let completed_at =
           match status with
           | Done _ | Lost _ | Cancelled _ | Persistence_failed _ ->
             (* NDT-OK: completed_at is observational wall-clock metadata for
                terminal request records; state transitions are status-derived. *)
             Some (Time_compat.now ())
-          | Queued | Running | Cancelling _ -> None
+          | Queued | Running -> None
         in
         let updated = { entry with status; completed_at } in
         (match
@@ -277,32 +255,9 @@ let set_status_protected ~ops ?preserve_terminal key status =
   Eio.Cancel.protect (fun () -> set_status ~ops ?preserve_terminal key status)
 ;;
 
-let clear_active_switch key =
-  Eio.Cancel.protect (fun () ->
-    with_lock (fun () -> Request_table.remove active_switches key))
-;;
-
-let cancelled_status ~cancelled_by reason =
-  Cancelled { reason; cancelled_by }
-;;
-
-let operator_cancel_reason = "keeper_msg request was cancelled by operator"
-
-let operator_cancelling_status () =
-  Cancelling
-    { reason = operator_cancel_reason
-    ; cancelled_by = worker_cancel_source_to_string Operator_request
-    }
-;;
-
-let operator_cancelled_status () =
-  cancelled_status
-    ~cancelled_by:(worker_cancel_source_to_string Operator_request)
-    operator_cancel_reason
-;;
-
 let runtime_cancelled_status () =
-  cancelled_status
-    ~cancelled_by:"runtime"
-    "keeper_msg worker was cancelled by runtime before terminal result"
+  Cancelled
+    { reason = "keeper_msg worker was cancelled by runtime before terminal result"
+    ; cancelled_by = "runtime"
+    }
 ;;

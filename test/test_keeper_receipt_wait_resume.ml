@@ -343,7 +343,7 @@ let recorded_command = `Assoc [ "command", `String "sleep 30" ]
 
 let submit_background_request ?(keeper_id = keeper_id) ~sw (config : Workspace.config) ~f =
   match
-    Keeper_msg_async.submit_with_request_id
+    Keeper_msg_async.submit
       ~request_context:
         (Background.request_context
            { keeper_id
@@ -366,7 +366,10 @@ let submit_background_request ?(keeper_id = keeper_id) ~sw (config : Workspace.c
 let await_done ~clock (config : Workspace.config) request_id =
   let rec sample () =
     match
-      Keeper_msg_async.poll ~base_path:config.base_path ~caller:keeper_name request_id
+      Keeper_msg_async.load_canonical_request
+        ~base_path:config.base_path
+        ~caller:keeper_name
+        request_id
     with
     | Keeper_msg_async.Found { status = Keeper_msg_async.Done _; _ } -> ()
     | Keeper_msg_async.Found _

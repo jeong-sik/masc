@@ -7,9 +7,9 @@ open Keeper_msg_async_locks
 open Keeper_msg_async_store
 open Keeper_msg_async_lifecycle
 
-let submit_worker_with_ops ops ?request_context ?on_accepted ?on_worker_aborted
+let submit_with_ops ops ?request_context ?on_accepted ?on_worker_aborted
     ~background_sw ~base_path ~caller
-    ~(f : request_id:string -> Eio.Switch.t -> worker_outcome)
+    ~(f : request_id:string -> Eio.Switch.t -> tool_result)
     ~keeper_name () :
     (submit_outcome, submit_error) result =
   let* request_context =
@@ -208,24 +208,15 @@ let submit_worker_with_ops ops ?request_context ?on_accepted ?on_worker_aborted
          worker admission would misclassify it as runtime cancellation and
          lose the durable SSOT. *)
       `Stop_daemon
-    | Status_unresolved -> `Stop_daemon
-    | Status_now _ | Status_unchanged ->
+    | Status_unresolved | Status_unchanged -> `Stop_daemon
+    | Status_now _ ->
       (* [f] owns any terminal signal it emits on its own side channels while
-         it runs (e.g. publish_completion in server_routes_http_keeper_stream's
-         process_single_turn). Every catch arm below fires exactly when [f] was
-         cut off before reaching that code, so the caller's channel would
+         it runs. The cancellation arm below fires exactly when [f] was cut
+         off before reaching that code, so the caller's channel would
          otherwise see nothing — see masc#23924. Eio.Cancel.protect matches
-         set_status_protected above: at these catch sites the ambient switch
+         set_status_protected above: at this catch site the ambient switch
          may still be tearing down, so an unprotected call could itself be
          cancelled before the callback runs. *)
-      let rec contains_operator_cancel = function
-        | CancelledByOperator -> true
-        | Eio.Cancel.Cancelled inner -> contains_operator_cancel inner
-        | Fun.Finally_raised inner -> contains_operator_cancel inner
-        | Eio.Exn.Multiple members ->
-          List.exists (fun (inner, _bt) -> contains_operator_cancel inner) members
-        | _ -> false
-      in
       let is_runtime_cancel = function
         | Eio.Cancel.Cancelled _ -> true
         | _ -> Eio.Fiber.is_cancelled ()
@@ -233,95 +224,36 @@ let submit_worker_with_ops ops ?request_context ?on_accepted ?on_worker_aborted
       let result =
         try
           Eio.Switch.run (fun req_sw ->
-          let admission =
-            with_lock (fun () ->
-              Request_table.replace active_switches key req_sw;
-              match Request_table.find_opt pending key with
-              | Some { status = Queued | Running; _ } -> `Run
-              | Some { status = Cancelling _; _ } -> `Operator_cancelled
-              | Some
-                  ({ status =
-                       (Done _ | Lost _ | Cancelled _ | Persistence_failed _)
-                   ; _
-                   } as entry) ->
-                `Already_settled entry
-              | None -> `Preempted "keeper_msg request disappeared before worker start")
-          in
-          (match admission with
-           | `Run -> ()
-           | `Operator_cancelled -> raise CancelledByOperator
-           | `Already_settled entry -> raise (Worker_already_settled entry)
-           | `Preempted reason -> raise (Worker_preempted reason));
-          let outcome = f ~request_id req_sw in
-          let result_data result =
-            match Tool_result.data result with
-            | `String _ -> None
-            | data -> Some data
-          in
-          match outcome with
-          | Worker_interrupted {reason} -> Lost {reason}
-          | Worker_finished result ->
-              Done {ok=tool_result_success result;body=tool_result_body result;data=result_data result})
-      with
-      | exn when contains_operator_cancel exn ->
-        Fun.protect
-          ~finally:(fun () -> clear_active_switch key)
-          (fun () ->
-            persist_abort_status
-              ~attempted_status:(operator_cancelled_status ())
-              (Worker_cancelled
-                 { cancelled_by = Operator_request
-                 ; reason = operator_cancel_reason
-                 }));
-        Eio.Fiber.check ();
-        operator_cancelled_status ()
-      | Worker_preempted reason ->
-        Fun.protect
-          ~finally:(fun () -> clear_active_switch key)
-          (fun () ->
-            persist_abort_status
-              ~attempted_status:(runtime_cancelled_status ())
-              (Worker_cancelled { cancelled_by = Runtime_cancellation; reason }));
-        runtime_cancelled_status ()
-      | Worker_already_settled entry ->
-        clear_active_switch key;
-        entry.status
-      | (Out_of_memory | Stack_overflow | Sys.Break) as exn ->
-        clear_active_switch key;
-        raise exn
-      | exn when is_runtime_cancel exn ->
-        (* [notify_aborted] observes callback exceptions without letting one
-           request fail the server root switch. The switch-table release must
-           still be exception-safe because cancellation cleanup below can be
-           interrupted by unrelated bookkeeping failures.
-           [clear_active_switch] protects mutex acquisition as well as the
-           table removal from ambient cancellation; it performs no storage I/O. *)
-        let backtrace = Printexc.get_raw_backtrace () in
-        Fun.protect
-          ~finally:(fun () -> clear_active_switch key)
-          (fun () ->
-            persist_abort_status
-              ~attempted_status:(runtime_cancelled_status ())
-              (Worker_cancelled
-                 { cancelled_by = Runtime_cancellation
-                 ; reason =
-                     "keeper_msg worker was cancelled by runtime before terminal result"
-                 }));
-        Eio.Fiber.check ();
-        Printexc.raise_with_backtrace exn backtrace
-      | exn ->
-        Done
-          { ok = false
-          ; body = Printf.sprintf "keeper_msg failed: %s" (Printexc.to_string exn)
-          ; data = None
-          }
+            let result = f ~request_id req_sw in
+            let data =
+              match Tool_result.data result with
+              | `String _ -> None
+              | data -> Some data
+            in
+            Done
+              { ok = tool_result_success result; body = tool_result_body result; data })
+        with
+        | (Out_of_memory | Stack_overflow | Sys.Break) as exn -> raise exn
+        | exn when is_runtime_cancel exn ->
+          let backtrace = Printexc.get_raw_backtrace () in
+          persist_abort_status
+            ~attempted_status:(runtime_cancelled_status ())
+            (Worker_cancelled
+               { reason =
+                   "keeper_msg worker was cancelled by runtime before terminal result"
+               });
+          Eio.Fiber.check ();
+          Printexc.raise_with_backtrace exn backtrace
+        | exn ->
+          Done
+            { ok = false
+            ; body = Printf.sprintf "keeper_msg failed: %s" (Printexc.to_string exn)
+            ; data = None
+            }
       in
-      Fun.protect
-        ~finally:(fun () -> clear_active_switch key)
-        (fun () ->
-          ignore
-            (set_status_protected ~ops ~preserve_terminal:true key result
-              : status_outcome));
+      ignore
+        (set_status_protected ~ops ~preserve_terminal:true key result
+          : status_outcome);
       `Stop_daemon)
         with
         | () ->
@@ -337,8 +269,7 @@ let submit_worker_with_ops ops ?request_context ?on_accepted ?on_worker_aborted
             | Some cause -> background_start_failed (Printexc.to_string cause))
         | exception exn ->
           (* The request is already persisted and no worker scope was
-             admitted. Settle Lost or its exact pending cancellation before
-             leaving; no worker remains to consume that intent. Write on the cancelled path too, before the
+             admitted. Settle it as Lost on the cancelled path too, before the
              exception leaves -- [set_status_protected] completes while
              unwinding. *)
           let backtrace = Printexc.get_raw_backtrace () in
@@ -353,22 +284,4 @@ let submit_worker_with_ops ops ?request_context ?on_accepted ?on_worker_aborted
        Error (Submit_lane_unavailable { lane; wait_budget_sec })))
 ;;
 
-let submit_worker_with_request_id = submit_worker_with_ops production_request_ops
-
-let submit_with_ops ops ?request_context ?on_accepted ?on_worker_aborted
-    ~background_sw ~base_path ~caller ~f ~keeper_name () =
-  submit_worker_with_ops ops ?request_context ?on_accepted ?on_worker_aborted
-    ~background_sw ~base_path ~caller
-    ~f:(fun ~request_id request_sw -> worker_finished (f ~request_id request_sw))
-    ~keeper_name ()
-;;
-
-let submit_with_request_id = submit_with_ops production_request_ops
-
-let submit ?request_context ?on_accepted ?on_worker_aborted ~background_sw
-    ~base_path ~caller ~f ~keeper_name () =
-  submit_with_request_id ?request_context ?on_accepted ?on_worker_aborted
-    ~background_sw ~base_path ~caller
-    ~f:(fun ~request_id:_ request_sw -> f request_sw)
-    ~keeper_name ()
-;;
+let submit = submit_with_ops production_request_ops

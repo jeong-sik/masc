@@ -18,7 +18,7 @@
     2. a contended submit fails fast with [Submit_lane_unavailable], and the
        lane is usable again once the stuck write finishes (no starvation);
     3. a persistence-lane timeout cleans up the fresh reservation;
-    4. the settlement path (cancel) is never rejected — it waits unbounded;
+    4. a finished worker's settlement is never rejected — it waits unbounded;
     5. contended submitters are admitted FIFO. *)
 
 open Alcotest
@@ -77,7 +77,7 @@ let submit_ok ops ~background_sw ~base_path ~keeper_name =
       ~background_sw
       ~base_path
       ~caller
-      ~f:(fun _request_sw -> Keeper_types_profile.tool_result_ok "done")
+      ~f:(fun ~request_id:_ _request_sw -> Keeper_types_profile.tool_result_ok "done")
       ~keeper_name
       ()
   with
@@ -135,7 +135,7 @@ let test_contended_submit_without_clock_refuses_fast () =
               ~background_sw:sw
               ~base_path
               ~caller
-              ~f:(fun _request_sw ->
+              ~f:(fun ~request_id:_ _request_sw ->
                 Keeper_types_profile.tool_result_ok "stuck-write")
               ~keeper_name:"lane-no-clock"
               ())
@@ -148,7 +148,7 @@ let test_contended_submit_without_clock_refuses_fast () =
             ~background_sw:sw
             ~base_path
             ~caller
-            ~f:(fun _request_sw -> Keeper_types_profile.tool_result_ok "second")
+            ~f:(fun ~request_id:_ _request_sw -> Keeper_types_profile.tool_result_ok "second")
             ~keeper_name:"lane-no-clock"
             ()
           |> expect_lane_unavailable
@@ -204,7 +204,7 @@ let test_contended_submit_times_out_and_lane_recovers () =
               ~background_sw:sw
               ~base_path
               ~caller
-              ~f:(fun _request_sw ->
+              ~f:(fun ~request_id:_ _request_sw ->
                 Keeper_types_profile.tool_result_ok "stuck-write")
               ~keeper_name:"lane-timeout"
               ())
@@ -217,7 +217,7 @@ let test_contended_submit_times_out_and_lane_recovers () =
             ~background_sw:sw
             ~base_path
             ~caller
-            ~f:(fun _request_sw -> Keeper_types_profile.tool_result_ok "second")
+            ~f:(fun ~request_id:_ _request_sw -> Keeper_types_profile.tool_result_ok "second")
             ~keeper_name:"lane-timeout"
             ()
           |> expect_lane_unavailable
@@ -249,6 +249,33 @@ let test_contended_submit_times_out_and_lane_recovers () =
         Keeper_msg_async.For_testing.clear ())))
 ;;
 
+(* A request whose worker waits for the returned [finish] and then settles
+   through [ops]. *)
+let submit_waiting ops ~sw ~base_path ~keeper_name =
+  let started, resolve_started = Eio.Promise.create () in
+  let finish, resolve_finish = Eio.Promise.create () in
+  let request_id =
+    match
+      Keeper_msg_async.For_testing.submit
+        ops
+        ~background_sw:sw
+        ~base_path
+        ~caller
+        ~f:(fun ~request_id:_ _request_sw ->
+          Eio.Promise.resolve resolve_started ();
+          Eio.Promise.await finish;
+          Keeper_types_profile.tool_result_ok "done")
+        ~keeper_name
+        ()
+    with
+    | Ok { Keeper_msg_async.request_id; _ } -> request_id
+    | Error error ->
+      fail (Keeper_msg_async.submit_error_to_json error |> Yojson.Safe.to_string)
+  in
+  Eio.Promise.await started;
+  request_id, resolve_finish
+;;
+
 (** 3. A persistence-lane timeout drops the fresh reservation: the reserved
     request-id count returns to its baseline. *)
 let test_persistence_lane_timeout_cleans_reservation () =
@@ -257,29 +284,7 @@ let test_persistence_lane_timeout_cleans_reservation () =
       Eio_context.set_mono_clock (Eio.Stdenv.mono_clock env);
       Eio.Switch.run (fun sw ->
         set_budget 0.3;
-        (* A running request whose later status write will block inside the
-           persistence lane. *)
-        let never_p, _never = Eio.Promise.create () in
-        let request_id =
-          match
-            Keeper_msg_async.For_testing.submit
-              (Keeper_msg_async.For_testing.make_request_ops ())
-              ~background_sw:sw
-              ~base_path
-              ~caller
-              ~f:(fun _request_sw ->
-                Eio.Promise.await never_p;
-                Keeper_types_profile.tool_result_ok "unreachable")
-              ~keeper_name:"lane-persist"
-              ()
-          with
-          | Ok { Keeper_msg_async.request_id; _ } -> request_id
-          | Error error ->
-            fail
-              (Keeper_msg_async.submit_error_to_json error
-               |> Yojson.Safe.to_string)
-        in
-        let armed = ref true in
+        let armed = ref false in
         let write_started_p, write_started = Eio.Promise.create () in
         let release_p, release = Eio.Promise.create () in
         let blocking_ops =
@@ -291,16 +296,13 @@ let test_persistence_lane_timeout_cleans_reservation () =
                  ~release:release_p)
             ()
         in
-        (* The cancel's Cancelling-intent write blocks holding the
-           persistence lane only; the submission lane stays free. *)
-        let cancel_fiber =
-          Eio.Fiber.fork_promise ~sw (fun () ->
-            Keeper_msg_async.For_testing.cancel
-              blocking_ops
-              ~base_path
-              ~caller
-              request_id)
+        let (_ : string), finish =
+          submit_waiting blocking_ops ~sw ~base_path ~keeper_name:"lane-persist"
         in
+        (* The worker's settlement blocks holding the persistence lane only;
+           the submission lane stays free. *)
+        armed := true;
+        Eio.Promise.resolve finish ();
         Eio.Promise.await write_started_p;
         let baseline = Keeper_msg_async.For_testing.reserved_request_id_count () in
         let lane, _ =
@@ -309,7 +311,8 @@ let test_persistence_lane_timeout_cleans_reservation () =
             ~background_sw:sw
             ~base_path
             ~caller
-            ~f:(fun _request_sw -> Keeper_types_profile.tool_result_ok "second")
+            ~f:(fun ~request_id:_ _request_sw ->
+              Keeper_types_profile.tool_result_ok "second")
             ~keeper_name:"lane-persist"
             ()
           |> expect_lane_unavailable
@@ -322,13 +325,12 @@ let test_persistence_lane_timeout_cleans_reservation () =
           (Keeper_msg_async.For_testing.reserved_request_id_count ());
         armed := false;
         Eio.Promise.resolve release ();
-        ignore (Eio.Promise.await_exn cancel_fiber);
         Keeper_msg_async.For_testing.clear ())))
 ;;
 
-(** 4. The settlement path is never lane-rejected: a second cancel issued
-    while the persistence lane is stuck waits (unbounded) and completes once
-    the lane frees. *)
+(** 4. The settlement path is never lane-rejected: a second worker of the
+    Keeper that ends while the persistence lane is stuck waits (unbounded) and
+    its result is stored once the lane frees. *)
 let test_settlement_path_waits_without_rejection () =
   with_temp_base (fun base_path ->
     Eio_main.run (fun env ->
@@ -336,27 +338,7 @@ let test_settlement_path_waits_without_rejection () =
       let clock = Eio.Stdenv.clock env in
       Eio.Switch.run (fun sw ->
         set_budget 0.3;
-        let never_p, _never = Eio.Promise.create () in
-        let request_id =
-          match
-            Keeper_msg_async.For_testing.submit
-              (Keeper_msg_async.For_testing.make_request_ops ())
-              ~background_sw:sw
-              ~base_path
-              ~caller
-              ~f:(fun _request_sw ->
-                Eio.Promise.await never_p;
-                Keeper_types_profile.tool_result_ok "unreachable")
-              ~keeper_name:"lane-settle"
-              ()
-          with
-          | Ok { Keeper_msg_async.request_id; _ } -> request_id
-          | Error error ->
-            fail
-              (Keeper_msg_async.submit_error_to_json error
-               |> Yojson.Safe.to_string)
-        in
-        let armed = ref true in
+        let armed = ref false in
         let write_started_p, write_started = Eio.Promise.create () in
         let release_p, release = Eio.Promise.create () in
         let blocking_ops =
@@ -368,35 +350,41 @@ let test_settlement_path_waits_without_rejection () =
                  ~release:release_p)
             ()
         in
-        let first_cancel =
-          Eio.Fiber.fork_promise ~sw (fun () ->
-            Keeper_msg_async.For_testing.cancel
-              blocking_ops
-              ~base_path
-              ~caller
-              request_id)
+        let (_ : string), finish_first =
+          submit_waiting blocking_ops ~sw ~base_path ~keeper_name:"lane-settle"
         in
+        let second, finish_second =
+          submit_waiting
+            (Keeper_msg_async.For_testing.make_request_ops ())
+            ~sw
+            ~base_path
+            ~keeper_name:"lane-settle"
+        in
+        armed := true;
+        Eio.Promise.resolve finish_first ();
         Eio.Promise.await write_started_p;
-        (* A settlement-path caller (cancel) arrives while the persistence
-           lane is stuck. It must wait, not fail. *)
-        let second_cancel =
-          Eio.Fiber.fork_promise ~sw (fun () ->
-            Keeper_msg_async.For_testing.cancel
-              (Keeper_msg_async.For_testing.make_request_ops ())
-              ~base_path
-              ~caller
-              request_id)
-        in
+        Eio.Promise.resolve finish_second ();
         Eio.Time.sleep clock 0.5;
-        check
-          bool
-          "settlement-path cancel still waiting, not rejected"
-          false
-          (Eio.Promise.peek second_cancel |> Option.is_some);
+        let stored () =
+          match
+            Keeper_msg_async.For_testing.load_record ~base_path ~request_id:second
+          with
+          | Keeper_msg_async.Found { status; _ } ->
+            Keeper_msg_async.status_to_string status
+          | Keeper_msg_async.Absent
+          | Keeper_msg_async.Unreadable _
+          | Keeper_msg_async.Rejected _ -> fail "the second record is not readable"
+        in
+        check string "the second result still waits for the lane" "running" (stored ());
         armed := false;
         Eio.Promise.resolve release ();
-        ignore (Eio.Promise.await_exn first_cancel);
-        ignore (Eio.Promise.await_exn second_cancel);
+        let rec await_stored () =
+          if not (String.equal (stored ()) "done")
+          then (
+            Eio.Time.sleep clock 0.01;
+            await_stored ())
+        in
+        Eio.Time.with_timeout_exn clock 15. await_stored;
         Keeper_msg_async.For_testing.clear ())))
 ;;
 
@@ -428,7 +416,7 @@ let test_contended_submitters_admitted_fifo () =
               ~background_sw:sw
               ~base_path
               ~caller
-              ~f:(fun _request_sw ->
+              ~f:(fun ~request_id:_ _request_sw ->
                 Keeper_types_profile.tool_result_ok "stuck-write")
               ~keeper_name:"lane-fifo"
               ())
@@ -445,7 +433,7 @@ let test_contended_submitters_admitted_fifo () =
                 ~background_sw:sw
                 ~base_path
                 ~caller
-                ~f:(fun _request_sw ->
+                ~f:(fun ~request_id:_ _request_sw ->
                   Keeper_types_profile.tool_result_ok "first")
                 ~keeper_name:"lane-fifo"
                 ()
@@ -462,7 +450,7 @@ let test_contended_submitters_admitted_fifo () =
                 ~background_sw:sw
                 ~base_path
                 ~caller
-                ~f:(fun _request_sw ->
+                ~f:(fun ~request_id:_ _request_sw ->
                   Keeper_types_profile.tool_result_ok "second")
                 ~keeper_name:"lane-fifo"
                 ()
@@ -520,7 +508,7 @@ let test_raising_durable_write_cleans_reservation () =
              ~background_sw:sw
              ~base_path
              ~caller
-             ~f:(fun _request_sw -> Keeper_types_profile.tool_result_ok "x")
+             ~f:(fun ~request_id:_ _request_sw -> Keeper_types_profile.tool_result_ok "x")
              ~keeper_name:"lane-raise"
              ()
          with

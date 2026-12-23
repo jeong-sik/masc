@@ -21,7 +21,7 @@ let accepted_request_id = function
 
 let wait_for_done_with_clock clock ~base_path request_id =
   let rec loop remaining =
-    match Keeper_msg_async.poll ~base_path ~caller request_id with
+    match Keeper_msg_async.load_canonical_request ~base_path ~caller request_id with
     | Keeper_msg_async.Found ({ status = Done _; _ } as entry) -> entry
     | _ when remaining <= 0 ->
       failwith (Printf.sprintf "request %s did not complete" request_id)
@@ -45,28 +45,14 @@ let wait_for_persisted_done_with_clock clock ~base_path request_id =
   loop 100
 ;;
 
-let wait_for_active_switch_count clock expected =
-  let rec loop remaining =
-    let actual = Keeper_msg_async.For_testing.active_switch_count () in
-    if actual = expected
-    then ()
-    else if remaining <= 0
-    then Alcotest.failf "active_switch_count expected %d, got %d" expected actual
-    else (
-      Eio.Time.sleep clock 0.01;
-      loop (remaining - 1))
-  in
-  loop 100
-;;
-
 (* #29024: these waits used to sample the store in a loop -- originally
    spinning on [Eio.Fiber.yield], which only reschedules fibers already
    runnable in this domain and so handed no time at all to the separate OS
    thread that produces the transition ([Eio_guard.run_in_systhread] in
    keeper_fs.ml).
 
-   - worker start -- [f] is invoked after the Running status is committed and
-     after the request switch is registered, so entering [f] IS the signal.
+   - worker start -- [f] is invoked after the Running status is committed, so
+     entering [f] IS the signal.
    - cancellation -- a stored terminal status stays, so a late sample still
      sees it, and sleeping on the clock leaves the time to the OS thread.
 
@@ -87,7 +73,7 @@ let await_signal clock ~what promise =
 
 let await_cancelled clock ~base_path request_id =
   let rec sample () =
-    match Keeper_msg_async.poll ~base_path ~caller request_id with
+    match Keeper_msg_async.load_canonical_request ~base_path ~caller request_id with
     | Keeper_msg_async.Found ({ status = Cancelled _; _ } as entry) -> entry
     | Keeper_msg_async.Found _
     | Keeper_msg_async.Absent
@@ -139,10 +125,9 @@ let with_eio_env f =
   Eio_guard.enable ();
   Fun.protect
     ~finally:(fun () ->
-      (* Keeper_msg_async keeps seven process-wide tables (pending,
-         transition_locks, active_switches, store_transition_locks,
-         reserved_request_ids, keeper_submission_locks,
-         keeper_persistence_locks). Only 10 of the 39 msg_async cases used to
+      (* Keeper_msg_async keeps six process-wide tables (pending,
+         transition_locks, store_transition_locks, reserved_request_ids,
+         keeper_submission_locks, keeper_persistence_locks). Only 10 of the 39 msg_async cases used to
          clear them, so the other 29 handed their leftovers to whatever ran
          next. Clearing here covers every case, including ones added later. *)
       Keeper_msg_async.For_testing.clear ();
@@ -187,7 +172,7 @@ let test_keeper_msg_async_roundtrip () =
       ~base_path
       ~caller
       ~keeper_name:"alpha.with.dot"
-      ~f:(fun _request_sw ->
+      ~f:(fun ~request_id:_ _request_sw ->
         Eio.Fiber.yield ();
         tr_ok (Yojson.Safe.to_string (`Assoc [ "kind", `String "done" ])))
       ()
@@ -207,70 +192,11 @@ let test_keeper_msg_async_roundtrip () =
     (match entry.Keeper_msg_async.status with
      | Done { ok = true; body; _ } -> String.length body > 0
      | _ -> false);
-  Alcotest.(check int)
-    "terminal entry leaves active memory index"
-    0
-    (match
-       Keeper_msg_async.list_for_keeper
-         ~base_path ~caller ~keeper_name:"alpha" ()
-     with
-     | Ok entries -> List.length entries
-     | Error rejection ->
-       Alcotest.failf
-         "queue access rejected: %s"
-         (Keeper_msg_async.access_rejection_to_json rejection
-          |> Yojson.Safe.to_string))
-  ;
-  (match Keeper_msg_async.poll ~base_path ~caller:"different-caller" request_id with
-   | Keeper_msg_async.Rejected Keeper_msg_async.Caller_mismatch -> ()
-   | _ -> Alcotest.fail "cross-caller poll must be rejected");
-  (match
-     Keeper_msg_async.list_for_keeper
-       ~base_path ~caller:"different-caller" ~keeper_name:"alpha" ()
-   with
-   | Ok [] -> ()
-   | Ok _ -> Alcotest.fail "cross-caller queue entries must be omitted"
-   | Error _ -> Alcotest.fail "valid different caller identity should produce an empty queue")
-;;
-
-let test_keeper_msg_async_list_isolates_base_paths () =
-  with_eio_env
-  @@ fun env ->
-  Eio.Switch.run
-  @@ fun sw ->
-  let clock = Eio.Stdenv.clock env in
-  let base_a = temp_dir "keeper-msg-list-base-a-" in
-  let base_b = temp_dir "keeper-msg-list-base-b-" in
-  let release_a, resolve_release_a = Eio.Promise.create () in
-  let release_b, resolve_release_b = Eio.Promise.create () in
-  let submit base_path keeper_name release =
-    Keeper_msg_async.submit
-      ~background_sw:sw
-      ~base_path
-      ~caller
-      ~keeper_name
-      ~f:(fun _request_sw ->
-        Eio.Promise.await release;
-        tr_ok "{}")
-      ()
-    |> accepted_request_id
-  in
-  let request_a = submit base_a "alpha" release_a in
-  let request_b = submit base_b "beta" release_b in
-  let request_ids base_path =
-    match Keeper_msg_async.list_for_keeper ~base_path ~caller () with
-    | Ok entries -> List.map (fun (entry : Keeper_msg_async.entry) -> entry.request_id) entries
-    | Error rejection ->
-      Alcotest.failf
-        "queue access rejected: %s"
-        (Keeper_msg_async.access_rejection_to_json rejection |> Yojson.Safe.to_string)
-  in
-  Alcotest.(check (list string)) "base A sees only its owner lane" [ request_a ] (request_ids base_a);
-  Alcotest.(check (list string)) "base B sees only its owner lane" [ request_b ] (request_ids base_b);
-  Eio.Promise.resolve resolve_release_a ();
-  Eio.Promise.resolve resolve_release_b ();
-  ignore (wait_for_done_with_clock clock ~base_path:base_a request_a : Keeper_msg_async.entry);
-  ignore (wait_for_done_with_clock clock ~base_path:base_b request_b : Keeper_msg_async.entry)
+  match
+    Keeper_msg_async.load_canonical_request ~base_path ~caller:"different-caller" request_id
+  with
+  | Keeper_msg_async.Rejected Keeper_msg_async.Caller_mismatch -> ()
+  | _ -> Alcotest.fail "cross-caller read must be rejected"
 ;;
 
 let test_keeper_msg_async_recovers_done_from_disk () =
@@ -287,7 +213,7 @@ let test_keeper_msg_async_recovers_done_from_disk () =
       ~base_path
       ~caller
       ~keeper_name:"beta"
-      ~f:(fun _request_sw ->
+      ~f:(fun ~request_id:_ _request_sw ->
         Eio.Fiber.yield ();
         Tool_result.make_ok
           ~tool_name:"keeper-test"
@@ -308,7 +234,7 @@ let test_keeper_msg_async_recovers_done_from_disk () =
     (wait_for_persisted_done_with_clock clock ~base_path request_id
       : Keeper_msg_async.entry);
   Keeper_msg_async.For_testing.forget ~base_path ~caller ~request_id;
-  match Keeper_msg_async.poll ~base_path ~caller request_id with
+  match Keeper_msg_async.load_canonical_request ~base_path ~caller request_id with
   | Keeper_msg_async.Found
       { Keeper_msg_async.status = Done { ok = true; body; data = Some data }; _ } ->
     Alcotest.(check bool) "body persisted" true (String.length body > 0);
@@ -348,7 +274,7 @@ let test_keeper_msg_async_survives_submitter_turn_switch () =
         ~base_path
         ~caller
         ~keeper_name:"root-lifetime"
-        ~f:(fun request_sw ->
+        ~f:(fun ~request_id:_ request_sw ->
           Atomic.set request_switch_is_turn_switch (request_sw == turn_sw);
           Eio.Promise.resolve resolve_worker_started ();
           Eio.Promise.await release_worker;
@@ -408,7 +334,7 @@ let test_keeper_msg_async_does_not_accept_failed_initial_persistence () =
            ~base_path
            ~caller
            ~keeper_name:"initial-persist-failure"
-           ~f:(fun _request_sw ->
+           ~f:(fun ~request_id:_ _request_sw ->
              Atomic.set worker_ran true;
              tr_ok "{}")
            ()
@@ -493,7 +419,7 @@ let test_keeper_msg_async_request_id_collision_uses_reservation_index () =
               ~base_path
               ~caller
               ~keeper_name:"reservation-first"
-              ~f:(fun _ -> tr_ok "{}")
+              ~f:(fun ~request_id:_ _ -> tr_ok "{}")
               ()));
        Fun.protect
          ~finally:release_first_write
@@ -506,7 +432,7 @@ let test_keeper_msg_async_request_id_collision_uses_reservation_index () =
                 ~base_path
                 ~caller
                 ~keeper_name:"reservation-second"
-                ~f:(fun _ -> tr_ok "{}")
+                ~f:(fun ~request_id:_ _ -> tr_ok "{}")
                 ()
               |> accepted_request_id
             in
@@ -559,7 +485,7 @@ let test_keeper_msg_async_initial_post_publish_failure_rolls_back () =
            ~base_path
            ~caller
            ~keeper_name:"initial-rollback"
-           ~f:(fun _request_sw ->
+           ~f:(fun ~request_id:_ _request_sw ->
              Atomic.set worker_ran true;
              tr_ok "{}")
            ()
@@ -604,7 +530,7 @@ let test_keeper_msg_async_initial_rollback_failure_preserves_request_id () =
            ~base_path
            ~caller
            ~keeper_name:"initial-uncertain"
-           ~f:(fun _request_sw ->
+           ~f:(fun ~request_id:_ _request_sw ->
              Atomic.set worker_ran true;
              tr_ok "{}")
            ()
@@ -619,7 +545,7 @@ let test_keeper_msg_async_initial_rollback_failure_preserves_request_id () =
            "uncertain request id is projected"
            (Some request_id)
            (Json_field.string json "request_id" |> Json_field.to_option);
-         (match Keeper_msg_async.poll ~base_path ~caller request_id with
+         (match Keeper_msg_async.load_canonical_request ~base_path ~caller request_id with
           | Keeper_msg_async.Found { status = Queued; _ } -> ()
           | _ -> Alcotest.fail "published uncertain request cannot be reconciled");
          Alcotest.(check int)
@@ -632,7 +558,7 @@ let test_keeper_msg_async_initial_rollback_failure_preserves_request_id () =
              ~base_path
              ~caller
              ~keeper_name:"initial-uncertain"
-             ~f:(fun _request_sw -> tr_ok "{}")
+             ~f:(fun ~request_id:_ _request_sw -> tr_ok "{}")
              ()
            |> accepted_request_id
          in
@@ -650,55 +576,6 @@ let test_keeper_msg_async_initial_rollback_failure_preserves_request_id () =
          (Keeper_msg_async.submit_error_to_json error |> Yojson.Safe.to_string))
 ;;
 
-
-let test_keeper_msg_async_running_double_write_failure_is_terminal_in_memory () =
-  with_eio_env
-  @@ fun env ->
-  let base_path = temp_dir "keeper-msg-running-double-write-failure-" in
-  Fun.protect
-    ~finally:(fun () ->
-      Keeper_msg_async.For_testing.clear ();
-      rm_rf base_path)
-    (fun () ->
-       Eio.Switch.run
-       @@ fun background_sw ->
-       let payload_writes = Atomic.make 0 in
-       let worker_ran = Atomic.make false in
-       let request_ops =
-         Keeper_msg_async.For_testing.make_request_ops
-           ~before_durable_write:(fun stage ->
-             if stage = Keeper_fs.Payload_write
-             then (
-               let ordinal = Atomic.fetch_and_add payload_writes 1 + 1 in
-               if ordinal >= 2
-               then failwith "synthetic repeated request persistence failure"))
-           ()
-       in
-       let request_id =
-         Keeper_msg_async.For_testing.submit
-           request_ops
-           ~background_sw
-           ~base_path
-           ~caller
-           ~keeper_name:"running-double-write-failure"
-           ~f:(fun _request_sw ->
-             Atomic.set worker_ran true;
-             tr_ok "{}")
-           ()
-         |> accepted_request_id
-       in
-       let rec await_terminal remaining =
-         match Keeper_msg_async.poll ~base_path ~caller request_id with
-         | Keeper_msg_async.Found { status = Persistence_failed _; _ } -> ()
-         | _ when remaining > 0 ->
-           Eio.Time.sleep (Eio.Stdenv.clock env) 0.01;
-           await_terminal (remaining - 1)
-         | _ -> Alcotest.fail "double write failure remained non-terminal"
-       in
-       await_terminal 100;
-       Alcotest.(check bool) "worker body was not entered" false
-         (Atomic.get worker_ran))
-;;
 
 let test_keeper_msg_async_running_write_failure_stores_durable_marker () =
   with_eio_env
@@ -733,7 +610,7 @@ let test_keeper_msg_async_running_write_failure_stores_durable_marker () =
              ~base_path
              ~caller
              ~keeper_name:"running-write-failure"
-             ~f:(fun _request_sw ->
+             ~f:(fun ~request_id:_ _request_sw ->
                Atomic.set worker_ran true;
                tr_ok "{}")
              ()
@@ -750,9 +627,9 @@ let test_keeper_msg_async_running_write_failure_stores_durable_marker () =
          await_marker 100;
          request_id)
        in
-       (match Keeper_msg_async.poll ~base_path ~caller request_id with
+       (match Keeper_msg_async.load_canonical_request ~base_path ~caller request_id with
         | Keeper_msg_async.Found { status = Persistence_failed _; _ } -> ()
-        | _ -> Alcotest.fail "a poll does not answer the stored failure");
+        | _ -> Alcotest.fail "a read does not answer the stored failure");
        (* The closed switch has joined the worker, so a late abort shows. *)
        Alcotest.(check bool) "worker body was not entered" false
          (Atomic.get worker_ran);
@@ -775,7 +652,7 @@ let test_keeper_msg_async_marks_recovered_inflight_lost () =
       ~base_path
       ~caller
       ~keeper_name:"gamma"
-      ~f:(fun _request_sw ->
+      ~f:(fun ~request_id:_ _request_sw ->
         Eio.Promise.resolve notify_entered_worker ();
         Eio.Promise.await promise;
         tr_ok "{}")
@@ -783,27 +660,19 @@ let test_keeper_msg_async_marks_recovered_inflight_lost () =
     |> accepted_request_id
   in
   await_signal clock ~what:"worker start" entered_worker;
-  (match
-     Keeper_msg_async.cancel ~base_path ~caller:"different-caller" request_id
-   with
-   | Keeper_msg_async.Cancel_rejected Keeper_msg_async.Caller_mismatch -> ()
-   | _ -> Alcotest.fail "cross-caller cancellation must be rejected before switch failure");
-  (match Keeper_msg_async.poll ~base_path ~caller request_id with
-   | Keeper_msg_async.Found { status = Running; _ } -> ()
-   | _ -> Alcotest.fail "rejected cross-caller cancellation must leave worker running");
   Keeper_msg_async.For_testing.forget ~base_path ~caller ~request_id;
-  (match Keeper_msg_async.poll ~base_path ~caller request_id with
+  (match Keeper_msg_async.load_canonical_request ~base_path ~caller request_id with
    | Keeper_msg_async.Found { status = Running; _ } -> ()
-   | _ -> Alcotest.fail "poller incorrectly stole a disk-only worker");
+   | _ -> Alcotest.fail "a reader incorrectly stole a disk-only worker");
   Alcotest.(check int)
     "exclusive recovery marks the disk-only worker lost"
     1
     (Keeper_msg_async.For_testing.recover_lost_disk_records ~base_path ()).lost;
-  match Keeper_msg_async.poll ~base_path ~caller request_id with
+  match Keeper_msg_async.load_canonical_request ~base_path ~caller request_id with
   | Keeper_msg_async.Found { Keeper_msg_async.status = Lost { reason }; _ } ->
     Alcotest.(check bool) "lost reason retained" true (String.length reason > 0);
     Keeper_msg_async.For_testing.forget ~base_path ~caller ~request_id;
-    (match Keeper_msg_async.poll ~base_path ~caller request_id with
+    (match Keeper_msg_async.load_canonical_request ~base_path ~caller request_id with
      | Keeper_msg_async.Found { Keeper_msg_async.status = Lost _; _ } -> ()
      | Keeper_msg_async.Found entry ->
        Alcotest.failf
@@ -838,7 +707,7 @@ let test_keeper_msg_async_recovery_sweep_marks_only_disk_only_inflight_lost () =
       ~base_path
       ~caller
       ~keeper_name:"sweep"
-      ~f:(fun _request_sw ->
+      ~f:(fun ~request_id:_ _request_sw ->
         Eio.Promise.resolve notify_entered_worker ();
         Eio.Promise.await promise;
         tr_ok "{}")
@@ -910,7 +779,7 @@ let test_keeper_msg_async_marks_cancelled_worker_cancelled () =
         ~base_path
         ~caller
         ~keeper_name:"cancelled"
-        ~f:(fun _request_sw ->
+        ~f:(fun ~request_id:_ _request_sw ->
           Eio.Promise.resolve notify_entered_worker ();
           Eio.Promise.await never;
           tr_ok "{}")
@@ -933,211 +802,6 @@ let test_keeper_msg_async_marks_cancelled_worker_cancelled () =
       (Keeper_msg_async.status_to_string entry.Keeper_msg_async.status)
 ;;
 
-let test_keeper_msg_async_operator_cancel_is_terminal_cancelled () =
-  with_eio_env
-  @@ fun env ->
-  Eio.Switch.run
-  @@ fun sw ->
-  let clock = Eio.Stdenv.clock env in
-  let entered_worker, notify_entered_worker = Eio.Promise.create () in
-  let base_path = temp_dir "keeper-msg-async-operator-cancel-" in
-  let never, _resolver = Eio.Promise.create () in
-  let request_id =
-    Keeper_msg_async.submit
-      ~background_sw:sw
-      ~base_path
-      ~caller
-      ~keeper_name:"operator-cancelled"
-      ~f:(fun _request_sw ->
-        Eio.Promise.resolve notify_entered_worker ();
-        Eio.Promise.await never;
-        tr_ok "{}")
-      ()
-    |> accepted_request_id
-  in
-  await_signal clock ~what:"worker start" entered_worker;
-  Alcotest.(check bool)
-    "cancel returns true"
-    true
-    (match Keeper_msg_async.cancel ~base_path ~caller request_id with
-     | Keeper_msg_async.Cancellation_requested
-         Keeper_msg_async.Durably_committed -> true
-     | _ -> false);
-  (match await_cancelled clock ~base_path request_id with
-   | { Keeper_msg_async.status = Cancelled { reason; cancelled_by }; completed_at = Some _; _ } ->
-     Alcotest.(check string) "cancelled_by operator" "operator" cancelled_by;
-     Alcotest.(check bool) "reason mentions operator" true
-       (String_util.string_contains_substring ~needle:"operator" (String.lowercase_ascii reason))
-   | { Keeper_msg_async.status = Cancelled _; completed_at = None; _ } ->
-     Alcotest.fail "expected operator-cancelled request to have completed_at"
-   | entry ->
-     Alcotest.failf
-       "expected operator cancel to be cancelled, got %s"
-       (Keeper_msg_async.status_to_string entry.Keeper_msg_async.status));
-  Keeper_msg_async.For_testing.forget ~base_path ~caller ~request_id;
-  (match Keeper_msg_async.poll ~base_path ~caller request_id with
-   | Keeper_msg_async.Found { Keeper_msg_async.status = Cancelled { cancelled_by; _ }; _ } ->
-     Alcotest.(check string) "persisted cancelled_by operator" "operator" cancelled_by
-   | Keeper_msg_async.Found entry ->
-     Alcotest.failf
-       "expected persisted cancelled, got %s"
-       (Keeper_msg_async.status_to_string entry.Keeper_msg_async.status)
-   | Keeper_msg_async.Absent
-   | Keeper_msg_async.Unreadable _
-   | Keeper_msg_async.Rejected _ ->
-     Alcotest.fail "expected persisted cancelled request");
-  Alcotest.(check bool)
-    "second cancel returns false"
-    false
-    (match Keeper_msg_async.cancel ~base_path ~caller request_id with
-     | Keeper_msg_async.Cancel_already_terminal _ -> false
-     | _ -> true)
-;;
-
-let test_keeper_msg_async_live_cancel_signals_after_post_publish_failure () =
-  with_eio_env
-  @@ fun env ->
-  let clock = Eio.Stdenv.clock env in
-  let entered_worker, notify_entered_worker = Eio.Promise.create () in
-  let base_path = temp_dir "keeper-msg-live-cancel-volatile-" in
-  let never, _resolver = Eio.Promise.create () in
-  Fun.protect
-    ~finally:(fun () ->
-      Keeper_msg_async.For_testing.clear ();
-      rm_rf base_path)
-    (fun () ->
-       Eio.Switch.run
-       @@ fun sw ->
-       let fail_cancel_persistence = Atomic.make false in
-       let failed = Atomic.make false in
-       let request_ops =
-         Keeper_msg_async.For_testing.make_request_ops
-           ~before_durable_write:(fun stage ->
-             if
-               Atomic.get fail_cancel_persistence
-               && stage = Keeper_fs.Parent_directory_fsync_after_rename
-               && Atomic.compare_and_set failed false true
-             then failwith "synthetic durable write failure")
-           ()
-       in
-       let request_id =
-         Keeper_msg_async.For_testing.submit
-           request_ops
-           ~background_sw:sw
-           ~base_path
-           ~caller
-           ~keeper_name:"live-cancel-volatile"
-           ~f:(fun _request_sw ->
-             Eio.Promise.resolve notify_entered_worker ();
-             Eio.Promise.await never;
-             tr_ok "{}")
-           ()
-         |> accepted_request_id
-       in
-       await_signal clock ~what:"worker start" entered_worker;
-       Atomic.set fail_cancel_persistence true;
-       let result =
-         Keeper_msg_async.For_testing.cancel
-           request_ops
-           ~base_path
-           ~caller
-           request_id
-       in
-       (match result with
-        | Keeper_msg_async.Cancellation_requested
-            (Keeper_msg_async.Published_unconfirmed _) -> ()
-        | other ->
-          Alcotest.failf
-            "post-publish cancellation did not preserve volatility: %s"
-            (Keeper_msg_async.cancel_result_to_json ~request_id other
-             |> Yojson.Safe.to_string));
-       ignore (await_cancelled clock ~base_path request_id : Keeper_msg_async.entry))
-;;
-
-let test_keeper_msg_async_explicit_cancel_retries_failed_worker_signal () =
-  with_eio_env
-  @@ fun env ->
-  let clock = Eio.Stdenv.clock env in
-  let entered_worker, notify_entered_worker = Eio.Promise.create () in
-  let base_path = temp_dir "keeper-msg-cancel-signal-retry-" in
-  let never, _resolver = Eio.Promise.create () in
-  Fun.protect
-    ~finally:(fun () ->
-      Keeper_msg_async.For_testing.clear ();
-      rm_rf base_path)
-    (fun () ->
-       Eio.Switch.run
-       @@ fun sw ->
-       let aborts = ref [] in
-       let signal_attempts = Atomic.make 0 in
-       let request_ops =
-         Keeper_msg_async.For_testing.make_request_ops
-           ~signal_cancel:(fun request_sw cause ->
-             let attempt = Atomic.fetch_and_add signal_attempts 1 + 1 in
-             if attempt = 1
-             then failwith "synthetic worker signal failure"
-             else Eio.Switch.fail request_sw cause)
-           ()
-       in
-       let request_id =
-         Keeper_msg_async.For_testing.submit
-           request_ops
-           ~on_worker_aborted:(fun reason ->
-             aborts := reason :: !aborts;
-             Ok ())
-           ~background_sw:sw
-           ~base_path
-           ~caller
-           ~keeper_name:"cancel-signal-retry"
-           ~f:(fun _request_sw ->
-             Eio.Promise.resolve notify_entered_worker ();
-             Eio.Promise.await never;
-             tr_ok "{}")
-           ()
-         |> accepted_request_id
-       in
-       await_signal clock ~what:"worker start" entered_worker;
-       wait_for_active_switch_count (Eio.Stdenv.clock env) 1;
-       (match
-          Keeper_msg_async.For_testing.cancel
-            request_ops
-            ~base_path
-            ~caller
-            request_id
-        with
-        | Keeper_msg_async.Cancel_worker_signal_failed
-            { durability = Keeper_msg_async.Durably_committed; _ } ->
-          ()
-        | other ->
-          Alcotest.failf
-            "first signal failure was not explicit: %s"
-            (Keeper_msg_async.cancel_result_to_json ~request_id other
-             |> Yojson.Safe.to_string));
-       (match Keeper_msg_async.poll ~base_path ~caller request_id with
-        | Keeper_msg_async.Found { status = Cancelling _; _ } -> ()
-        | _ -> Alcotest.fail "failed signal did not preserve cancelling intent");
-       (match
-          Keeper_msg_async.For_testing.cancel
-            request_ops
-            ~base_path
-            ~caller
-            request_id
-        with
-        | Keeper_msg_async.Cancellation_requested
-            Keeper_msg_async.Durably_committed ->
-          ()
-        | other ->
-          Alcotest.failf
-            "explicit retry did not signal the owned worker: %s"
-            (Keeper_msg_async.cancel_result_to_json ~request_id other
-             |> Yojson.Safe.to_string));
-       ignore (await_cancelled clock ~base_path request_id : Keeper_msg_async.entry);
-       Alcotest.(check int) "worker signal attempted twice" 2
-         (Atomic.get signal_attempts);
-       Alcotest.(check int) "abort callback projected once" 1
-         (List.length !aborts))
-;;
-
 let test_keeper_msg_async_terminal_record_is_durable_without_age_eviction () =
   with_eio_env
   @@ fun env ->
@@ -1151,7 +815,7 @@ let test_keeper_msg_async_terminal_record_is_durable_without_age_eviction () =
       ~base_path
       ~caller
       ~keeper_name:"delta"
-      ~f:(fun _request_sw ->
+      ~f:(fun ~request_id:_ _request_sw ->
         Eio.Fiber.yield ();
         tr_ok "{}")
       ()
@@ -1172,16 +836,15 @@ let test_keeper_msg_async_terminal_record_is_durable_without_age_eviction () =
      Alcotest.(check bool) "terminal commit leaves no active record" false
        (Sys.file_exists active_path)
    | None -> Alcotest.fail "expected safe active record path");
-  Alcotest.(check int)
-    "terminal record is absent from active memory index"
-    0
-    (match Keeper_msg_async.list_for_keeper ~base_path ~caller () with
-     | Ok entries -> List.length entries
-     | Error _ -> Alcotest.fail "owner lane list was rejected");
-  match Keeper_msg_async.poll ~base_path ~caller request_id with
+  Alcotest.(check bool)
+    "no worker of this process holds the terminal record"
+    true
+    (Keeper_msg_async.worker_ownership_resolver ~base_path [ persisted ] persisted
+     = Keeper_msg_async.Disk_only_ownership_unknown);
+  match Keeper_msg_async.load_canonical_request ~base_path ~caller request_id with
   | Keeper_msg_async.Found entry ->
     Alcotest.(check string)
-      "exact poll reloads durable terminal result"
+      "an exact read reloads the durable terminal result"
       (Keeper_msg_async.status_to_string persisted.status)
       (Keeper_msg_async.status_to_string entry.status)
   | Keeper_msg_async.Absent ->
@@ -1539,7 +1202,7 @@ let test_keeper_msg_async_integrity_conflict_projects_canonical_terminal () =
            ~base_path
            ~caller
            ~keeper_name:"canonical-integrity-settlement"
-           ~f:(fun _request_sw ->
+           ~f:(fun ~request_id:_ _request_sw ->
              Eio.Promise.resolve notify_entered_worker ();
              Eio.Promise.await release;
              tr_ok {|{"worker":"result"}|})
@@ -1550,7 +1213,7 @@ let test_keeper_msg_async_integrity_conflict_projects_canonical_terminal () =
          (* The signal fires from inside [f], which runs only after the Running
             status is committed, so this is a single read rather than a retry. *)
          await_signal clock ~what:"worker start" entered_worker;
-         match Keeper_msg_async.poll ~base_path ~caller request_id with
+         match Keeper_msg_async.load_canonical_request ~base_path ~caller request_id with
          | Keeper_msg_async.Found entry -> entry
          | _ -> Alcotest.fail "worker signalled start but no record was readable"
        in
@@ -1562,7 +1225,7 @@ let test_keeper_msg_async_integrity_conflict_projects_canonical_terminal () =
            {|{"canonical":"result"}|} body
        | status ->
          Alcotest.failf
-           "poll disagrees with the stored terminal record: %s"
+           "the read disagrees with the stored terminal record: %s"
            (Keeper_msg_async.status_to_string status))
 ;;
 
@@ -1634,36 +1297,6 @@ let test_keeper_msg_async_reports_json_directory_as_record_error () =
         | _ -> Alcotest.fail "record directory was silently skipped or misattributed");
        Alcotest.(check bool) "directory evidence is preserved" true
          (Sys.file_exists path && Sys.is_directory path))
-;;
-
-let test_keeper_msg_async_disk_cancel_refuses_unknown_worker_owner () =
-  with_eio_env
-  @@ fun _env ->
-  let base_path = temp_dir "keeper-msg-disk-cancel-volatile-" in
-  Fun.protect
-    ~finally:(fun () ->
-      Keeper_msg_async.For_testing.clear ();
-      rm_rf base_path)
-    (fun () ->
-       let request_id = "kmsg_disk_cancel_volatile_0_0" in
-       write_request_record
-         ~location:Active_record
-         ~base_path
-         ~request_id
-         ~status:"running"
-         ~status_fields:[]
-         ();
-       let result = Keeper_msg_async.cancel ~base_path ~caller request_id in
-       (match result with
-        | Keeper_msg_async.Cancel_worker_ownership_unknown Running -> ()
-        | other ->
-          Alcotest.failf
-            "disk cancellation stole or misclassified an unknown worker: %s"
-            (Keeper_msg_async.cancel_result_to_json ~request_id other
-             |> Yojson.Safe.to_string));
-       match Keeper_msg_async.poll ~base_path ~caller request_id with
-       | Keeper_msg_async.Found { status = Running; _ } -> ()
-       | _ -> Alcotest.fail "refused disk cancellation changed durable state")
 ;;
 
 let test_keeper_msg_async_recovery_excludes_terminal_history () =
@@ -2046,7 +1679,7 @@ let test_keeper_msg_async_rejects_v2_record_without_compatibility () =
                 ; "status", `String "running"
                 ; "submitted_at", `Float 1.0
                 ]));
-       (match Keeper_msg_async.poll ~base_path ~caller request_id with
+       (match Keeper_msg_async.load_canonical_request ~base_path ~caller request_id with
         | Keeper_msg_async.Unreadable reason ->
           Alcotest.(check bool) "schema rejection is explicit" true
             (String.length reason > 0)
@@ -2105,12 +1738,12 @@ let test_keeper_msg_async_load_record_corrupt_json_is_unreadable () =
         | Keeper_msg_async.Found _ -> Alcotest.fail "expected unreadable, got found"
         | Keeper_msg_async.Absent -> Alcotest.fail "expected unreadable, got absent"
         | Keeper_msg_async.Rejected _ -> Alcotest.fail "expected unreadable, got rejected");
-       (* poll must surface the same distinction to callers. *)
-       match Keeper_msg_async.poll ~base_path ~caller request_id with
+       (* A read by the submitter must surface the same distinction. *)
+       match Keeper_msg_async.load_canonical_request ~base_path ~caller request_id with
        | Keeper_msg_async.Unreadable _ -> ()
-       | Keeper_msg_async.Found _ -> Alcotest.fail "expected poll unreadable, got found"
-       | Keeper_msg_async.Absent -> Alcotest.fail "expected poll unreadable, got absent"
-       | Keeper_msg_async.Rejected _ -> Alcotest.fail "expected poll unreadable, got rejected")
+       | Keeper_msg_async.Found _ -> Alcotest.fail "expected an unreadable answer, got found"
+       | Keeper_msg_async.Absent -> Alcotest.fail "expected an unreadable answer, got absent"
+       | Keeper_msg_async.Rejected _ -> Alcotest.fail "expected an unreadable answer, got rejected")
 ;;
 
 let test_keeper_msg_async_load_record_missing_status_is_unreadable () =
@@ -2273,11 +1906,7 @@ let () =
             "persistence lane direct samples are unique"
             `Quick
             test_keeper_msg_async_persistence_lane_samples_are_unique
-        ; test_case "submit/poll roundtrip" `Quick test_keeper_msg_async_roundtrip
-        ; test_case
-            "list isolates canonical BasePath owner lanes"
-            `Quick
-            test_keeper_msg_async_list_isolates_base_paths
+        ; test_case "submit/read roundtrip" `Quick test_keeper_msg_async_roundtrip
         ; test_case
             "recover completed request from disk"
             `Quick
@@ -2307,10 +1936,6 @@ let () =
             `Quick
             test_keeper_msg_async_initial_rollback_failure_preserves_request_id
         ; test_case
-            "running double write failure remains terminal in memory"
-            `Quick
-            test_keeper_msg_async_running_double_write_failure_is_terminal_in_memory
-        ; test_case
             "running write failure stores durable marker"
             `Quick
             test_keeper_msg_async_running_write_failure_stores_durable_marker
@@ -2326,18 +1951,6 @@ let () =
             "cancelled worker is terminal cancelled"
             `Quick
             test_keeper_msg_async_marks_cancelled_worker_cancelled
-        ; test_case
-            "operator cancel is terminal cancelled"
-            `Quick
-            test_keeper_msg_async_operator_cancel_is_terminal_cancelled
-        ; test_case
-            "live cancel signals after post-publish failure"
-            `Quick
-            test_keeper_msg_async_live_cancel_signals_after_post_publish_failure
-        ; test_case
-            "explicit cancel retries failed worker signal"
-            `Quick
-            test_keeper_msg_async_explicit_cancel_retries_failed_worker_signal
         ; test_case
             "terminal record stays durable without age eviction"
             `Quick
@@ -2370,10 +1983,6 @@ let () =
             "json directory is a typed record error"
             `Quick
             test_keeper_msg_async_reports_json_directory_as_record_error
-        ; test_case
-            "disk cancel refuses unknown worker owner"
-            `Quick
-            test_keeper_msg_async_disk_cancel_refuses_unknown_worker_owner
         ; test_case
             "recovery excludes terminal history"
             `Quick

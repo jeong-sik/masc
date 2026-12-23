@@ -13,12 +13,10 @@
     contradicts the entry, that record decides.
     [with_canonical_request_read] runs a read under the transition
     lock of the request, when it has one, and then under its store lock.
-    [with_lock] runs a function under the table mutex,
-    [transition_lock_for_key] finds the lock of a pending request and
-    [clear_active_switch] forgets the switch of a request.
-    [operator_cancel_reason], [operator_cancelling_status],
-    [operator_cancelled_status] and [runtime_cancelled_status] are the reason
-    and the statuses that cancellation uses.
+    [with_lock] runs a function under the table mutex and
+    [transition_lock_for_key] finds the lock of a pending request.
+    [runtime_cancelled_status] is the status of a worker that the server cut
+    off.
     [Keeper_msg_async] includes this module. *)
 open Keeper_msg_async_types
 open Keeper_msg_async_state
@@ -65,15 +63,5 @@ val set_status_protected :
   Request_key.t ->
   request_status ->
   status_outcome
-
-val clear_active_switch :
-  Request_key.t -> unit
-
-val operator_cancel_reason : string
-
-val operator_cancelling_status :
-  unit -> request_status
-
-val operator_cancelled_status : unit -> request_status
 
 val runtime_cancelled_status : unit -> request_status

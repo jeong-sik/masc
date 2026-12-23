@@ -332,20 +332,32 @@ def request_method(request: dict[str, Any]) -> str | None:
     return method if "id" in request else None
 
 
-def encode_output(value: Any) -> str:
+_OUTPUT = json.JSONEncoder(ensure_ascii=False, allow_nan=False)
+_SEPARATOR_BYTES = len(_OUTPUT.item_separator.encode("utf-8"))
+
+
+def _output(value: Any) -> tuple[str, bytes]:
     try:
-        encoded = json.dumps(value, ensure_ascii=False, allow_nan=False)
-        encoded.encode("utf-8")
-        return encoded
+        encoded = _OUTPUT.encode(value)
+        return encoded, encoded.encode("utf-8")
     except (ValueError, TypeError, RecursionError, UnicodeEncodeError) as error:
         raise InvalidInput("Observation must be serializable finite JSON with valid UTF-8") from error
+
+
+def encode_output(value: Any) -> str:
+    return _output(value)[0]
+
+
+def list_item_bytes(value: Any, *, first: bool) -> int:
+    """Extra wire bytes when appending to a JSON array in this encoder."""
+    return len(_output(value)[1]) + (0 if first else _SEPARATOR_BYTES)
 
 
 MIN_ERROR: dict[str, object] = {"content": [], "isError": True}
 
 
 def wire(message: dict[str, object]) -> bytes:
-    return (encode_output(message) + "\n").encode("utf-8")
+    return _output(message)[1] + b"\n"
 
 
 def reply(request_id: object, result: dict[str, object]) -> bytes:

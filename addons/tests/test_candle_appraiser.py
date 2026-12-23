@@ -15,7 +15,7 @@ from stdio_fixture import run_stdio
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import exact_worker
 from lane_worker_wire import WIDEST_HOST_ID
-from protocol import reply
+from protocol import encode_output, reply
 
 ADDONS = Path(__file__).resolve().parents[1]
 SERVER = ADDONS / "candle-appraiser" / "server.py"
@@ -107,7 +107,7 @@ class CandleWorker(unittest.TestCase):
         call = submit(intent)
         pending = exact_worker.tool_result({"request_id": "wire", "state": "pending"})
         rpc_id = '"한\\' * 70
-        capacity = len((exact_worker.encode_output(
+        capacity = len((encode_output(
             {"jsonrpc": "2.0", "id": rpc_id, "result": pending}) + "\n").encode("utf-8"))
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -132,7 +132,7 @@ class CandleWorker(unittest.TestCase):
     def test_error_frames_retain_the_rpc_id_and_allow_the_next_call(self):
         rpc_id = '"한' * 20
         compact = {"jsonrpc": "2.0", "id": rpc_id, "error": {"code": -32601, "message": ""}}
-        capacity = len((exact_worker.encode_output(compact) + "\n").encode("utf-8"))
+        capacity = len((encode_output(compact) + "\n").encode("utf-8"))
         with tempfile.TemporaryDirectory() as directory:
             replies = self.framed(Path(directory), capacity, [
                 {"jsonrpc": "2.0", "id": rpc_id, "method": "unknown"},
@@ -318,6 +318,64 @@ class CandleWorker(unittest.TestCase):
             self.assertEqual(reopened.host_requests({}), page(first))
             reopened.host_result({"request_id": first["request_id"], "result": {"status": "outcome_unknown"}})
             self.assertEqual(reopened.host_requests({}), page(second))
+
+    def test_listing_packs_the_actual_id_with_exact_utf8_boundaries(self):
+        spec = importlib.util.spec_from_file_location("candle", SERVER)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        items = [request("a"), request("b"), request("c")]
+        for index, item in enumerate(items):
+            item["prompt"] += '"한\\\n' * (index + 1)
+        expected = [module.host_request(item) for item in items]
+        pair = exact_worker.tool_result({"requests": expected[:2]})
+        for rpc_id in (1, '"한\\' * 17):
+            capacity = len(reply(rpc_id, pair))
+            for limit in (capacity - 1, capacity):
+                with self.subTest(rpc_id=rpc_id, limit=limit), tempfile.TemporaryDirectory() as directory:
+                    messages = [{"jsonrpc": "2.0", "id": n, **submit(item)}
+                                for n, item in enumerate(reversed(items))]
+                    messages.append({"jsonrpc": "2.0", "id": rpc_id, **listing()})
+                    rows = self.framed(Path(directory), limit, messages)
+                    count = 2 if limit == capacity else 1
+                    self.assertEqual(rows[-1]["result"],
+                                     exact_worker.tool_result({"requests": expected[:count]}))
+
+    def test_refusal_must_be_readable_on_a_future_host_id(self):
+        item = request("refusal")
+        answer = exact_worker.tool_result({"request_id": item["request_id"], "state": "finished",
+                                           "result": exact_worker.REQUEST_BODY_REFUSED})
+        capacity = len(reply(WIDEST_HOST_ID, answer))
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            [attempt] = self.framed(root, capacity - 1, [
+                {"jsonrpc": "2.0", "id": 1, **submit(item)}])
+            [readback] = self.framed(root, capacity, [
+                {"jsonrpc": "2.0", "id": WIDEST_HOST_ID, **read(item["request_id"])}])
+            self.assertEqual(readback["result"]["structuredContent"]["state"], "absent")
+            self.assertTrue(attempt["result"]["isError"])
+            [accepted] = self.framed(root, capacity, [
+                {"jsonrpc": "2.0", "id": 1, **submit(item)}])
+            self.assertEqual(accepted["result"], answer)
+
+    def test_listing_after_an_arbitrary_cursor_tracks_new_and_finished_requests(self):
+        spec = importlib.util.spec_from_file_location("candle", SERVER)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        with tempfile.TemporaryDirectory() as directory:
+            worker = exact_worker.Worker(Path(directory), 65536, module.CONTRACT)
+            def add(key):
+                worker.invoke({"kind": "submit", "request": request(key)}, {"kind": "operator"})
+            def keys(after):
+                return [row["request_id"] for row in worker.host_requests({"after": after})["requests"]]
+            for key in ("한", "a", "c"):
+                add(key)
+            self.assertEqual(keys("b"), ["c", "한"])
+            add("b")
+            self.assertEqual(keys("a"), ["b", "c", "한"])
+            worker.host_result({"request_id": "b", "result": {"status": "outcome_unknown"}})
+            self.assertEqual(keys("a"), ["c", "한"])
+            self.assertEqual(keys("한"), [])
+            self.assertEqual(keys("b"), ["c", "한"])
 
     def test_missing_store_is_an_error_instead_of_absent_or_an_empty_listing(self):
         spec = importlib.util.spec_from_file_location("candle_appraiser_missing_store", SERVER)

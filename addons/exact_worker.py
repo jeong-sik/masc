@@ -8,10 +8,13 @@ single worker writer/installation lifetime. Unknown outcomes are never relisted.
 from __future__ import annotations
 
 import argparse
+from bisect import bisect_right
+from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 import hashlib
 import json
+from operator import itemgetter
 import os
 from pathlib import Path
 import stat
@@ -21,8 +24,8 @@ from typing import Callable
 import uuid
 
 from lane_worker_wire import WIDEST_HOST_ID
-from protocol import (INPUT_SCHEMA, OUTPUT_SCHEMA, Frame, InvalidInput, encode_output,
-                      object_value, serve_tools)
+from protocol import (INPUT_SCHEMA, OUTPUT_SCHEMA, Frame, InvalidInput, list_item_bytes,
+                      object_value, reply, serve_tools)
 
 TEXT = {"type": "string", "minLength": 1}
 OBJECT = {"type": "object", "properties": {}, "additionalProperties": True}
@@ -188,6 +191,7 @@ class Store:
         # record fails only that call. Added records and changes to finished
         # records otherwise become visible at the next inventory after restart.
         self.index: dict[str, Retained] | None = None
+        self._pending: list[tuple[str, str]] | None = None
         # A first request ACK requires both its directory entry and the new
         # store entry in the installation state root to survive a crash.
         self.sync_directory(self.directory)
@@ -280,8 +284,8 @@ class Store:
         record = self.read_path(name, directory_fd)
         return Retained(record_id(record), record["result"] is None)
 
-    def inventory(self) -> list[tuple[str, Retained]]:
-        """Every record's file name, request id and state, in name order.
+    def _records(self) -> dict[str, Retained]:
+        """Checked identities and states by file name.
 
         The first call after the worker starts reads and checks each record,
         one at a time, so it holds one request body instead of the whole store.
@@ -303,16 +307,25 @@ class Store:
             self.index = index
         else:
             self.check_directory()
-        return sorted(self.index.items())
+        return self.index
 
-    def pending_after(self, after: str | None) -> list[tuple[str, str]]:
+    def inventory(self) -> list[tuple[str, Retained]]:
+        """Observation order is by file name, independent of listing order."""
+        return sorted(self._records().items())
+
+    def pending_after(self, after: str | None) -> Iterator[tuple[str, str]]:
         """The pending records as (request id, file name) in rising request id
         order: all of them, or only those whose id is above [after]. Python
         orders strings by code point, which is the byte order of their UTF-8
         form, the order the host checks. [after] is only compared, so it does
         not have to name a record."""
-        return sorted((retained.request_id, name) for name, retained in self.inventory()
-                      if retained.pending and (after is None or retained.request_id > after))
+        records = self._records()
+        if self._pending is None:
+            self._pending = sorted((record.request_id, name) for name, record in records.items()
+                                   if record.pending)
+        pending = self._pending
+        start = 0 if after is None else bisect_right(pending, after, key=itemgetter(0))
+        return (pending[i] for i in range(start, len(pending)))
 
     def pending_record(self, name: str, directory_fd: int) -> dict:
         """One pending record, read and checked again. A pending record that is
@@ -344,6 +357,7 @@ class Store:
                     os.fsync(directory_fd)
                     if self.index is not None:
                         self.index[name] = Retained(record_id(record), record["result"] is None)
+                        self._pending = None
                 finally:
                     if temporary is not None:
                         os.unlink(temporary, dir_fd=directory_fd)
@@ -379,8 +393,13 @@ class Worker:
             return {"request_id": request_id, "state": "pending"}
         return {"request_id": request_id, "state": "finished", "result": record["result"]}
 
-    def commit(self, record: dict, answer: dict, frame: Frame | None) -> dict:
-        # A retried ID could have been much shorter than this caller's.
+    def commit(self, record: dict, frame: Frame | None, *, answer: dict | None = None) -> dict:
+        # A durable result must remain readable after the caller changes.
+        status = self.status(record_id(record), record)
+        if not self.fits(status):
+            raise InvalidInput("Exact result exceeds the declared worker reply frame")
+        if answer is None:
+            answer = status
         # Confirm that this reply is deliverable before publishing a change.
         if frame is not None and not frame.fits(tool_result(answer)):
             raise InvalidInput("Exact acknowledgement exceeds the declared worker reply frame")
@@ -430,9 +449,9 @@ class Worker:
                     # body: a read after a lost reply gives this answer, not
                     # absent.
                     refused = self.terminal_record(request_id, request_digest, {**REQUEST_BODY_REFUSED}, tool_name)
-                    return self.commit(refused, self.status(request_id, refused), frame)
+                    return self.commit(refused, frame)
                 accepted = {"version": 2, "request": request, "digest": request_digest, "result": None}
-                return self.commit(accepted, self.status(request_id, accepted), frame)
+                return self.commit(accepted, frame)
             case "refuse_body":
                 exact(caller, {"kind"}, "host admission")
                 if caller["kind"] != "operator":
@@ -459,9 +478,7 @@ class Worker:
                 if request_bytes <= self.max_reply_bytes:
                     raise InvalidInput("Exact request body is not larger than the declared reply frame")
                 refused = self.terminal_record(request_id, request_digest, {**REQUEST_BODY_REFUSED}, tool_name)
-                if not self.fits(self.status(request_id, refused)):
-                    raise InvalidInput("Exact refusal identity exceeds the declared worker reply frame")
-                return self.commit(refused, self.status(request_id, refused), frame)
+                return self.commit(refused, frame)
             case "read":
                 exact(args, {"kind", "request_id"}, "read")
                 request_id = text(args["request_id"], "request_id")
@@ -476,14 +493,14 @@ class Worker:
     def host_request(self, request: dict) -> dict:
         return self.contract.host_request(request)
 
-    def host_requests(self, args) -> dict:
+    def host_requests(self, args, *, frame: Frame | None = None) -> dict:
         """One page of the pending requests, in rising request id order.
 
         Without arguments the page starts at the lowest pending id. With
         `after` it starts at the first id above that value; the host passes
         the last id of the page before. A page carries as many requests as one
-        reply holds in the declared frame and nothing beside them, so a page
-        of one request is the reply admission measured. An empty page ends the
+        reply holds with this caller's ID. Admission budgets for the widest
+        host ID to guarantee progress. An empty page ends the
         listing. A first request that no page can carry is an error, so the
         listing never passes over a pending request."""
         args = object_value(args, "host listing")
@@ -492,29 +509,25 @@ class Worker:
         after = args.get("after")
         if "after" in args and (not isinstance(after, str) or not after):
             raise InvalidInput("host listing after must be a non-empty string")
+        rpc_id = WIDEST_HOST_ID if frame is None else frame.rpc_id
+        limit = self.max_reply_bytes if frame is None or frame.limit is None else min(frame.limit, self.max_reply_bytes)
+        requests = []
+        page = {"requests": requests}
+        # The text of this tool result is constant. Only the requests array
+        # grows. Measure its envelope once and each new item exactly once.
+        room = limit - len(reply(rpc_id, tool_result(page)))
         pending = self.store.pending_after(after)
-        # A reply is longer than the request bodies it carries, so reading
-        # stops at the first record whose body no longer fits the frame beside
-        # the ones already read. One page's bodies and that record are the most
-        # this call holds.
-        requests, room = [], self.max_reply_bytes
         with self.store.open_directory() as directory_fd:
-            for _, name in pending:
+            for request_id, name in pending:
                 request = self.host_request(self.store.pending_record(name, directory_fd)["request"])
-                room -= len(encode_output(request).encode("utf-8"))
+                room -= list_item_bytes(request, first=not requests)
                 if room < 0:
+                    if not requests:
+                        raise InvalidInput(f"pending Exact request {request_id!r} (record {name!r}) does not fit "
+                                           "a listing page in the current declared reply frame")
                     break
                 requests.append(request)
-        # The longest run of those requests whose actual reply fits.
-        for count in range(len(requests), 0, -1):
-            page = {"requests": requests[:count]}
-            if self.fits(page):
-                return page
-        if pending:
-            request_id, name = pending[0]
-            raise InvalidInput(f"pending Exact request {request_id!r} (record {name!r}) does not fit "
-                               "a listing page in the current declared reply frame")
-        return {"requests": []}
+        return page
 
     def host_result(self, args, *, frame: Frame | None = None) -> dict:
         args = exact(args, {"request_id", "result"}, "host result arguments")
@@ -527,10 +540,8 @@ class Worker:
             if record["result"] != result:
                 raise InvalidInput("a different terminal result already belongs to this request")
             return {"accepted": True}
-        if not self.fits(self.status(request_id, {**record, "result": result})):
-            raise InvalidInput("Exact result exceeds the declared worker reply frame")
         terminal = self.terminal_record(request_id, record["digest"], result, self.retained_tool(record))
-        return self.commit(terminal, {"accepted": True}, frame)
+        return self.commit(terminal, frame, answer={"accepted": True})
 
     def observe(self, args) -> dict:
         exact(args, {"binding", "sources"}, "observation")
@@ -584,7 +595,7 @@ def serve(here: Path, contract: Contract) -> None:
                 case "lane_observe":
                     output = worker.observe(args)
                 case "lane_host_requests":
-                    output = worker.host_requests(args)
+                    output = worker.host_requests(args, frame=frame)
                 case "lane_host_result":
                     output = worker.host_result(args, frame=frame)
                 case "lane_call":

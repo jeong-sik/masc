@@ -3947,15 +3947,15 @@ let dashboard_bridge_rbac_and_sse_matrix () =
         | _ -> Alcotest.failf "no PAT token in %S" pat_reply.body
       in
       let pat_headers = [ "Authorization", "Bearer " ^ read_pat ] in
-      (* Workspace_read route (/api/v1/dashboard/shell):
+      (* Workspace_read route (/api/v1/status):
          Anonymous -> 401; Worker/Admin/Read-PAT -> passes Auth_gate and hits 503 engine_starting. *)
       Alcotest.(check int)
-        "anonymous GET /api/v1/dashboard/shell is 401"
+        "anonymous GET /api/v1/status is 401"
         401
-        (send (fresh_browser ()) router ~meth:"GET" ~path:"/api/v1/dashboard/shell").status;
-      let booting = send a_member router ~meth:"GET" ~path:"/api/v1/dashboard/shell" in
+        (send (fresh_browser ()) router ~meth:"GET" ~path:"/api/v1/status").status;
+      let booting = send a_member router ~meth:"GET" ~path:"/api/v1/status" in
       Alcotest.(check int)
-        "Worker GET /api/v1/dashboard/shell passes auth (503 engine_starting)"
+        "Worker GET /api/v1/status passes auth (503 engine_starting)"
         503
         booting.status;
       Alcotest.(check (option string))
@@ -3971,22 +3971,22 @@ let dashboard_bridge_rbac_and_sse_matrix () =
          | Some (`String (_ : string)) -> true
          | _ -> false);
       Alcotest.(check int)
-        "Admin GET /api/v1/dashboard/shell passes auth (503 engine_starting)"
+        "Admin GET /api/v1/status passes auth (503 engine_starting)"
         503
-        (send admin router ~meth:"GET" ~path:"/api/v1/dashboard/shell").status;
+        (send admin router ~meth:"GET" ~path:"/api/v1/status").status;
       Alcotest.(check int)
-        "Read-state PAT GET /api/v1/dashboard/shell passes auth (503 engine_starting)"
+        "Read-state PAT GET /api/v1/status passes auth (503 engine_starting)"
         503
-        (send (fresh_browser ()) router ~meth:"GET" ~path:"/api/v1/dashboard/shell" ~headers:pat_headers)
+        (send (fresh_browser ()) router ~meth:"GET" ~path:"/api/v1/status" ~headers:pat_headers)
           .status;
       Alcotest.(check int)
-        "cross-origin Admin GET /api/v1/dashboard/shell is 403"
+        "cross-origin Admin GET /api/v1/status is 403"
         403
         (send
            admin
            router
            ~meth:"GET"
-           ~path:"/api/v1/dashboard/shell"
+           ~path:"/api/v1/status"
            ~headers:(changing ~origin:(Some "https://evil.example") ()))
           .status;
       (* Admin_only read route (/api/v1/config/schema):
@@ -4130,9 +4130,9 @@ let dashboard_bridge_rbac_and_sse_matrix () =
         (send (fresh_browser ()) router ~meth:"GET" ~path:"/api/v1/config/schema" ~headers:svc_headers)
           .status;
       Alcotest.(check int)
-        "service credential on Workspace_read /api/v1/dashboard/shell passes auth (503 engine_starting)"
+        "service credential on Workspace_read /api/v1/status passes auth (503 engine_starting)"
         503
-        (send (fresh_browser ()) router ~meth:"GET" ~path:"/api/v1/dashboard/shell" ~headers:svc_headers)
+        (send (fresh_browser ()) router ~meth:"GET" ~path:"/api/v1/status" ~headers:svc_headers)
           .status;
       Alcotest.(check int)
         "cross-origin GET /api/v1/auth/events is 403"
@@ -4191,7 +4191,6 @@ let dashboard_bridge_rbac_and_sse_matrix () =
             503
             (send admin router ~meth:"GET" ~path).status)
         [ "/api/v1/dashboard/logs"
-        ; "/api/v1/operator"
         ; "/api/v1/operator/digest"
         ; "/api/v1/infra/sandboxes"
         ];
@@ -5397,22 +5396,6 @@ let dashboard_bridge_live_engine_regressions () =
         200
         (sign_in ~fields:[ "invite", admin_token ] t admin ~user_id:501).status;
       let admin_csrf = csrf_of t admin in
-      let pat_reply =
-        send
-          admin
-          router
-          ~meth:"POST"
-          ~path:"/api/v1/auth/pats"
-          ~headers:(("Content-Type", "application/json") :: changing ~csrf:admin_csrf ())
-          ~body:
-            {|{"scope":{"runtimes":"all","channels":["direct"],"allowed_effects":["read_state"]},"expires_at_ms":null}|}
-      in
-      Alcotest.(check int) ("issue PAT: " ^ pat_reply.body) 200 pat_reply.status;
-      let read_pat =
-        match member "token" pat_reply with
-        | Some (`String tok) -> tok
-        | _ -> Alcotest.failf "no PAT token in %S" pat_reply.body
-      in
       (* P1-1: Cookie-authenticated Admin calling POST /api/v1/operator/action and
          /api/v1/operator/confirm WITHOUT X-Masc-Agent or Bearer must NOT fail with
          "operator request actor is required". *)
@@ -5432,53 +5415,21 @@ let dashboard_bridge_live_engine_regressions () =
             false
             (contains ~sub:"operator request actor is required" reply.body))
         [ "/api/v1/operator/action"; "/api/v1/operator/confirm" ];
-      (* P1-3: GET /api/v1/dashboard/bootstrap with Admin cookie AND with Read_state PAT
-         must omit single-user shell.auth projection (no token_valid=false / token_invalid). *)
-      let check_bootstrap label reply =
-        Alcotest.(check int) (label ^ ": " ^ reply.body) 200 reply.status;
-        match member "shell" reply with
-        | Some (`Assoc shell_fields) ->
-          Alcotest.(check bool)
-            (label ^ " omits single-user shell.auth")
-            false
-            (List.mem_assoc "auth" shell_fields);
-          Alcotest.(check bool)
-            (label ^ " has no single-user token_invalid")
-            false
-            (contains ~sub:"token_invalid" reply.body)
-        | _ -> Alcotest.failf "%s: missing shell object in %S" label reply.body
+      (* GET /api/v1/operator/digest binds the Auth_gate Admin principal, not a
+         spoofed X-Masc-Agent or ?actor=, and never consults single-user Server_auth. *)
+      let digest =
+        send
+          admin
+          router
+          ~meth:"GET"
+          ~path:"/api/v1/operator/digest?actor=spoofed-actor"
+          ~headers:[ "X-Masc-Agent", "spoofed-header-actor" ]
       in
-      check_bootstrap
-        "cookie bootstrap"
-        (send admin router ~meth:"GET" ~path:"/api/v1/dashboard/bootstrap");
-      check_bootstrap
-        "PAT bootstrap"
-        (send
-           (fresh_browser ())
-           router
-           ~meth:"GET"
-           ~path:"/api/v1/dashboard/bootstrap"
-           ~headers:[ "Authorization", "Bearer " ^ read_pat ]);
-      (* P2: GET /api/v1/operator and /api/v1/operator/digest bind the Auth_gate Admin
-         principal explicitly (ignoring spoofed X-Masc-Agent / ?actor= query params and
-         never consulting single-user Server_auth). *)
-      let admin_uid_str = User_id.to_string (user_of t admin) in
-      List.iter
-        (fun path ->
-          let reply =
-            send
-              admin
-              router
-              ~meth:"GET"
-              ~path:(path ^ "?actor=spoofed-actor")
-              ~headers:[ "X-Masc-Agent", "spoofed-header-actor" ]
-          in
-          Alcotest.(check int) (path ^ " returns 200: " ^ reply.body) 200 reply.status;
-          Alcotest.(check string)
-            (path ^ " binds query.actor to Auth_gate Admin principal")
-            (Yojson.Safe.to_string (`String admin_uid_str))
-            (Yojson.Safe.to_string (at [ "query"; "actor" ] reply)))
-        [ "/api/v1/operator"; "/api/v1/operator/digest" ];
+      Alcotest.(check int) ("the operator digest answers: " ^ digest.body) 200 digest.status;
+      Alcotest.(check bool)
+        "the operator digest ignores a spoofed actor"
+        false
+        (contains ~sub:"spoofed" digest.body);
       (* Once engine_state is ready, GET /api/v1/auth/events passes the startup gate and reaches
          Last-Event-ID validation (malformed Last-Event-ID returns 400 rather than 503). *)
       Alcotest.(check int)
@@ -6328,7 +6279,7 @@ let unified_rbac_d1_d2_d3_d4_matrix () =
                 403
                 reply.status)
             [ "GET", "/api/v1/auth/whoami"
-            ; "GET", "/api/v1/dashboard/shell"
+            ; "GET", "/api/v1/status"
             ; "GET", "/health"
             ; "GET", "/health?full=1"
             ; "POST", "/mcp"
@@ -7855,17 +7806,21 @@ let hub_keeper_events_reach_only_their_readers () =
                  | `Other | `Admin -> false)
                 (saw stream [ "keeper_composite_changed"; owned_name ]))
             presences;
-          (* operator_snapshot goes to the observers of this workspace instance:
+          (* An event about the Operator Keepers, sent to this workspace instance:
              the Admin browser session reads it, a Member and an Admin PAT do not. *)
-          Server_dashboard_http_core_snapshot_refresh.start_operator_snapshot_refresh_loop
-            ~state ~sw ~clock ~mono_clock;
-          await admin_observer "operator_snapshot";
-          let after_snapshot = "hub-topic-after-snapshot" in
-          sentinel after_snapshot;
+          let fork_event = "keeper_forks_changed" in
+          Masc.Sse.broadcast_to
+            ~about:Masc.Sse.About.Operators
+            (Masc.Sse.Instance_observers
+               (Server_observer_scope.instance_id (Masc.Mcp_server.workspace_scope state)))
+            (`Assoc [ "type", `String fork_event; "name", `String fleet_name ]);
+          await admin_observer fork_event;
+          let after_operators = "hub-topic-after-operators" in
+          sentinel after_operators;
           List.iter
             (fun ((label, _, _, _) as stream) ->
-              await stream after_snapshot;
-              Alcotest.(check bool) (label ^ ": operator_snapshot") false (saw stream [ "operator_snapshot" ]))
+              await stream after_operators;
+              Alcotest.(check bool) (label ^ ": " ^ fork_event) false (saw stream [ fork_event ]))
             [ owner_observer; other_observer; pat_observer ];
           (* Replay: a session that comes back with its cursor reads the same. *)
           let cursor_of (label, (reply : reply), _, _) =

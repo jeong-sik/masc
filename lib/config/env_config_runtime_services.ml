@@ -195,18 +195,6 @@ module Operator = struct
 
   let cache_background_revalidate = cache_background_revalidate_live ()
 
-  let refresh_interval_env = "MASC_OPERATOR_REFRESH_INTERVAL_S"
-  let refresh_interval_toml_key = "operator.refresh_interval_sec"
-  let refresh_interval_min_sec = 10.0
-  let refresh_interval_max_sec = 600.0
-
-  let refresh_interval_sec () =
-    get_float_clamped
-      ~default:(Shipped_runtime_toml.float refresh_interval_toml_key)
-      ~min_v:refresh_interval_min_sec
-      ~max_v:refresh_interval_max_sec
-      refresh_interval_env
-
   let keeper_list_cache_ttl_env = "MASC_KEEPER_LIST_CACHE_TTL_S"
   let keeper_list_cache_ttl_toml_key = "operator.keeper_list_cache_ttl_sec"
 

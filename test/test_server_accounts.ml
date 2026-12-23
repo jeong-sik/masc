@@ -1723,7 +1723,7 @@ let test_serves_its_table_alone () =
         ; Auth_preview_keeper.keepers_path
         ; Server_account_dashboard_bridge.observer_events_path
         ; Server_account_dashboard_bridge.observer_events_path ^ "?token=query-cred-rejected"
-        ; "/api/v1/dashboard/shell"
+        ; "/api/v1/status"
         ; "/api/v1/dashboard/board"
         ; "/api/v1/config/schema"
         ];

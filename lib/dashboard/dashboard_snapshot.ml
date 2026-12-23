@@ -20,20 +20,6 @@ let make_tools_projection ~(config : Workspace.config) json =
     encoded = Http_response_payload.prepare raw }
 ;;
 
-type prepared_json = {
-  json : Yojson.Safe.t;
-  etag : string;
-  encoded : Http_response_payload.prepared;
-}
-
-let make_prepared_json json =
-  let raw = Yojson.Safe.to_string json in
-  { json
-  ; etag = Http_server_eio.Response.weak_etag_value raw
-  ; encoded = Http_response_payload.prepare raw
-  }
-;;
-
 type t = {
   generated_at : float;
   base_path : string;
@@ -42,13 +28,11 @@ type t = {
   shell : Yojson.Safe.t;
   shell_light : Yojson.Safe.t;
   tools : tools_projection;
-  telemetry_summary : Yojson.Safe.t;
 }
 
 type partial = {
   shell : (Yojson.Safe.t * Yojson.Safe.t) option;
   tools : tools_projection option;
-  telemetry : prepared_json option;
   latest : t option;
 }
 
@@ -59,12 +43,11 @@ type publisher = {
   state : partial Atomic.t;
 }
 type tools_update = { publisher : publisher; projection : tools_projection }
-type telemetry_update = { publisher : publisher; prepared : prepared_json }
 let active : publisher option Atomic.t = Atomic.make None
 
 let activate ~config ~is_current =
   let publisher = { config; masc_root = Workspace.masc_dir config; is_current;
-    state = Atomic.make { shell = None; tools = None; telemetry = None; latest = None } } in
+    state = Atomic.make { shell = None; tools = None; latest = None } } in
   Atomic.set active (Some publisher);
   publisher
 ;;
@@ -104,21 +87,17 @@ let tools_for_config config =
 let () =
   Graphql_runtime_tools_usage.install_published_tools_reader (fun config ->
     Option.map (fun (p : tools_projection) -> p.json) (tools_for_config config))
-let telemetry_prepared_for_config config =
-  Option.bind (publisher_for_config config) (fun publisher -> read_publisher publisher (fun state -> state.telemetry))
-let telemetry_for_config config =
-  Option.map (fun (p : prepared_json) -> p.json) (telemetry_prepared_for_config config)
 
 let update publisher change =
   let generated_at = Unix.gettimeofday () in
   Lockfree_atomic.update publisher.state (fun previous ->
     let next = change previous in
-    match next.shell, next.tools, next.telemetry with
-    | Some (shell, shell_light), Some tools, Some telemetry_prepared ->
+    match next.shell, next.tools with
+    | Some (shell, shell_light), Some tools ->
       {next with latest = Some { generated_at; base_path = publisher.config.base_path;
         workspace_path = publisher.config.workspace_path; masc_root = publisher.masc_root;
-        shell; shell_light; tools; telemetry_summary = telemetry_prepared.json }}
-    | (None, _, _) | (_, None, _) | (_, _, None) -> next)
+        shell; shell_light; tools }}
+    | (None, _) | (_, None) -> next)
 ;;
 
 let publish_shell publisher ~shell ~shell_light =
@@ -131,18 +110,6 @@ let prepare_tools publisher json =
 
 let publish_tools {publisher; projection = tools} =
   update publisher (fun state -> {state with tools = Some tools})
-;;
-
-let prepare_telemetry publisher json =
-  {publisher; prepared = make_prepared_json json}
-;;
-
-let publish_telemetry_prepared {publisher; prepared} =
-  update publisher (fun state -> {state with telemetry = Some prepared})
-;;
-
-let publish_telemetry publisher json =
-  publish_telemetry_prepared (prepare_telemetry publisher json)
 ;;
 
 let should_reuse_projection ~now ~ttl ~refreshed_at =
@@ -228,10 +195,10 @@ let invalidate_public_activity_events ~base_path =
     | None -> None)
 ;;
 
-let make_for_test ~config ~shell ?(shell_light = `Null) ~tools ~telemetry_summary () =
+let make_for_test ~config ~shell ?(shell_light = `Null) ~tools () =
   {generated_at = Unix.gettimeofday (); base_path = config.Workspace.base_path;
    workspace_path = config.workspace_path; masc_root = Workspace.masc_dir config;
-   shell; shell_light; tools = make_tools_projection ~config tools; telemetry_summary}
+   shell; shell_light; tools = make_tools_projection ~config tools}
 ;;
 
 let publish_for_test (snapshot : t) =
@@ -239,8 +206,7 @@ let publish_for_test (snapshot : t) =
     workspace_path = snapshot.workspace_path } in
   let publisher = activate ~config ~is_current:(fun () -> true) in
   Atomic.set publisher.state {shell = Some (snapshot.shell, snapshot.shell_light);
-    tools = Some snapshot.tools; telemetry = Some (make_prepared_json snapshot.telemetry_summary);
-    latest = Some snapshot}
+    tools = Some snapshot.tools; latest = Some snapshot}
 ;;
 
 let reset_for_test () = Atomic.set active None

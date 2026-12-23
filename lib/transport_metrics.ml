@@ -62,55 +62,6 @@ let () =
     relay_drop_stages
 ;;
 
-type source_listener = { notify : unit -> unit }
-let source_listeners : source_listener list Atomic.t = Atomic.make []
-let source_notification_failures = Atomic.make 0
-
-let rec update_source_listeners update =
-  let previous = Atomic.get source_listeners in
-  if not (Atomic.compare_and_set source_listeners previous (update previous)) then
-    update_source_listeners update
-;;
-
-let subscribe_source_changed notify =
-  let listener = { notify } in
-  update_source_listeners (fun previous -> listener :: previous);
-  fun () -> update_source_listeners (List.filter (fun current -> current != listener))
-;;
-
-let notify_source_changed () =
-  List.iter (fun listener ->
-    match listener.notify () with
-    | () -> ()
-    | exception _ ->
-      (* cancel-guard-ok: listeners cannot replace the source's committed
-         result. Reporting is an atomic counter, with no I/O at this boundary. *)
-      ignore (Atomic.fetch_and_add source_notification_failures 1))
-    (Atomic.get source_listeners)
-;;
-
-let record_sse_lifecycle_change = notify_source_changed
-let with_source_change update = Fun.protect ~finally:notify_source_changed update
-
-(* Writes a state cell and says whether its value moved. A writer that runs
-   once per connection notifies only when it moved the listener's state: the
-   counts it adds to are read by the next reader, and a notification per
-   connection would recompute and broadcast transport health at the rate
-   connections arrive. *)
-let cell_moved cell value = Atomic.exchange cell value <> value
-
-let source_gauge_mutex = Stdlib.Mutex.create ()
-let set_source_gauge metric value =
-  (* Serialize read/commit so a concurrent count writer cannot make the
-     unchanged-maintenance test suppress the last real lifecycle change.
-     Otel's short in-memory mutex does not yield; callbacks run after unlock. *)
-  let changed = Stdlib.Mutex.protect source_gauge_mutex (fun () ->
-    let previous = Otel_metric_store.get_metric_value metric () in
-    Otel_metric_store.set_gauge metric value;
-    previous <> Some value) in
-  if changed then notify_source_changed ()
-;;
-
 let set_sse_sessions ~kind count =
   let kind = sse_session_kind_to_string kind in
   Otel_metric_store.set_gauge
@@ -181,7 +132,7 @@ let set_sse_queue_snapshot ~avg_depth ~max_depth ~hot_sessions =
 ;;
 
 let set_sse_external_subscribers count =
-  set_source_gauge Otel_metric_store.metric_sse_external_subscribers (float_of_int count)
+  Otel_metric_store.set_gauge Otel_metric_store.metric_sse_external_subscribers (float_of_int count)
 ;;
 
 let inc_sse_client_evicted () =
@@ -303,30 +254,27 @@ let set_http_connection_gauge value =
 
 let record_http_listener_started ~mode =
   let mode = listener_mode_to_string mode in
-  with_source_change (fun () ->
-    Atomic.set http_listener_mode_runtime mode;
-    Atomic.set http_listener_status "listening";
-    set_http_connection_gauge (Atomic.get http_active_connections))
+  Atomic.set http_listener_mode_runtime mode;
+  Atomic.set http_listener_status "listening";
+  set_http_connection_gauge (Atomic.get http_active_connections)
 ;;
 
 let record_http_listener_stopped ~mode =
   let mode = listener_mode_to_string mode in
-  with_source_change (fun () ->
-    Atomic.set http_listener_mode_runtime mode;
-    Atomic.set http_listener_status "stopped";
-    set_http_connection_gauge (Atomic.get http_active_connections))
+  Atomic.set http_listener_mode_runtime mode;
+  Atomic.set http_listener_status "stopped";
+  set_http_connection_gauge (Atomic.get http_active_connections)
 ;;
 
 let record_http_accept ~mode =
   let mode = listener_mode_to_string mode in
-  let mode_moved = cell_moved http_listener_mode_runtime mode in
-  let status_moved = cell_moved http_listener_status "listening" in
-  let error_cleared = cell_moved http_last_accept_error None in
+  Atomic.set http_listener_mode_runtime mode;
+  Atomic.set http_listener_status "listening";
+  Atomic.set http_last_accept_error None;
   Atomic.set http_last_accept_unix (Some (Unix.gettimeofday ()));
   Otel_metric_store.inc_counter Otel_metric_store.metric_http_accepts ~labels:[ "mode", mode ] ();
   let active = Atomic.fetch_and_add http_active_connections 1 + 1 in
-  set_http_connection_gauge active;
-  if mode_moved || status_moved || error_cleared then notify_source_changed ()
+  set_http_connection_gauge active
 ;;
 
 let rec dec_http_active_connections () =
@@ -339,19 +287,16 @@ let rec dec_http_active_connections () =
 
 let record_http_connection_closed ~mode =
   let mode = listener_mode_to_string mode in
-  let mode_moved = cell_moved http_listener_mode_runtime mode in
-  let active = dec_http_active_connections () in
-  set_http_connection_gauge active;
-  if mode_moved then notify_source_changed ()
+  Atomic.set http_listener_mode_runtime mode;
+  set_http_connection_gauge (dec_http_active_connections ())
 ;;
 
 let record_http_accept_error ~mode ~error =
   let mode = listener_mode_to_string mode in
-  let mode_moved = cell_moved http_listener_mode_runtime mode in
-  let status_moved = cell_moved http_listener_status "accept_error" in
-  let error_moved = cell_moved http_last_accept_error (Some error) in
-  Otel_metric_store.inc_counter Otel_metric_store.metric_http_accept_errors ~labels:[ "mode", mode ] ();
-  if mode_moved || status_moved || error_moved then notify_source_changed ()
+  Atomic.set http_listener_mode_runtime mode;
+  Atomic.set http_listener_status "accept_error";
+  Atomic.set http_last_accept_error (Some error);
+  Otel_metric_store.inc_counter Otel_metric_store.metric_http_accept_errors ~labels:[ "mode", mode ] ()
 ;;
 
 let accept_latency_metric = "masc_http_accept_latency_seconds"
@@ -449,7 +394,7 @@ let set_agent_heartbeat_age ~agent_name age_seconds =
 ;;
 
 let inc_agent_stale () =
-  with_source_change (fun () -> Otel_metric_store.inc_counter Otel_metric_store.metric_agent_stale_total ())
+  Otel_metric_store.inc_counter Otel_metric_store.metric_agent_stale_total ()
 
 (** {1 Transport Health JSON Snapshot} *)
 
@@ -610,7 +555,6 @@ let transport_health_json () =
                 (queue_pressure_kind_to_string
                    (queue_pressure ~sse_queue_max ~relay_queue_depth)) )
           ; "external_fanout_targets", `Int sse_external_subscribers
-          ; "source_notification_failures", `Int (Atomic.get source_notification_failures)
           ] )
     ; ( "sse"
       , `Assoc

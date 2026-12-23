@@ -26,21 +26,21 @@ let test_sub_target_durations_remain_visible () =
 let test_multiple_phases_insertion_order () =
   let t = Server_timing.create () in
   Server_timing.record_ms t Server_timing.Cache_lookup 5.0;
-  Server_timing.record_ms t Server_timing.Projection_status 100.0;
+  Server_timing.record_ms t Server_timing.Tools_compute 100.0;
   Server_timing.record_ms t Server_timing.Json_serialize 2.5;
   let header = Server_timing.to_header_value t in
   Alcotest.(check string) "insertion order preserved"
-    "cache_lookup;dur=5.000, projection_status;dur=100.000, json_serialize;dur=2.500"
+    "cache_lookup;dur=5.000, tools_compute;dur=100.000, json_serialize;dur=2.500"
     header
 ;;
 
 let test_repeated_phase_accumulates () =
   let t = Server_timing.create () in
-  Server_timing.record_ms t Server_timing.Projection_agents 10.0;
-  Server_timing.record_ms t Server_timing.Projection_agents 7.5;
+  Server_timing.record_ms t Server_timing.Tools_compute 10.0;
+  Server_timing.record_ms t Server_timing.Tools_compute 7.5;
   let header = Server_timing.to_header_value t in
   Alcotest.(check string) "same phase accumulates"
-    "projection_agents;dur=17.500" header
+    "tools_compute;dur=17.500" header
 ;;
 
 let test_measure_records_elapsed () =
@@ -78,13 +78,7 @@ let test_measure_records_on_exception () =
 
 let test_phase_token_total_and_lowercase () =
   let all_phases : Server_timing.phase list = [
-    Cache_lookup; Cache_compute;
-    Projection_status; Projection_agents; Projection_tasks;
-    Projection_keepers; Projection_configured_keepers;
-    Projection_config_resolution; Projection_runtime_resolution;
-    Project_snapshot_runtime;
-    Tools_compute;
-    Telemetry_query; Telemetry_summary_aggregate;
+    Cache_lookup; Tools_compute;
     Health_build_identity; Health_paths;
     Health_dashboard_surface; Health_response;
     Json_serialize; Mcp_identity; Mcp_dispatch;

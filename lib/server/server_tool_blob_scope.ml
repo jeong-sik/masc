@@ -248,7 +248,9 @@ let workspace =
     ; no_reference "current_task"
     ; no_reference Task.Planning_eio.trash_dirname
     ; no_reference Dated_jsonl.count_cache_filename
-    ; no_reference Telemetry_unified.trajectory_summary_cache_filename
+      (* Nothing writes this cache any more; a workspace from before still
+         holds the file. *)
+    ; no_reference "trajectory-summary-cache.json"
     ; no_reference Server_mcp_transport_http_session.sessions_filename
     ; no_reference Host_fd_pressure_poller.state_filename
     ; no_reference Builtin_skill_package.skills_dirname

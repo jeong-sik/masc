@@ -1646,9 +1646,6 @@ streaming = true
              ~read_pending:(fun ~base_path:_ -> Ok []) ~config ~meta:updated in
            let reason = member "latest_terminal_reason" trust in
            check (name ^ " trust reads actual persisted decision") (reason = terminal);
-           check (name ^ " dashboard attention follows checkpoint/input distinction")
-             (Dashboard_execution.For_test.terminal_reason_requires_attention trust
-              = (expected_code = "input_required"));
            (* The fallback receipt projection must agree even if no decision
               row was retained. The full stop cause remains separately visible. *)
            let receipt = { base_receipt with keeper_name = name; outcome = `Ok;

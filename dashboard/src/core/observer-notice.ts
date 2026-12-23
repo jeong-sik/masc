@@ -72,7 +72,6 @@ export const TOPIC_READS: ReadsByName = {
   published_artifacts: [],
   artifact_checks: [],
   artifact_draft: [],
-  // Also sent when the server invalidates the Task execution snapshot.
   verification_requests: ['verification_requests', 'goals', 'tasks'],
   verification_rocq: [],
   activity: [],

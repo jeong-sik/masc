@@ -286,7 +286,7 @@ let test_live_dashboard_shell_roundtrip () =
     Dashboard_snapshot.make_for_test ~config
       ~shell:(make_published_shell_json ~config)
       ~shell_light:(make_published_shell_json ~config)
-      ~tools:(`Assoc []) ~telemetry_summary:(`Assoc []) ()
+      ~tools:(`Assoc []) ()
   in
   Dashboard_snapshot.publish_for_test snap;
   Graphql_dashboard_shell.For_testing.reset_decode_cache ();

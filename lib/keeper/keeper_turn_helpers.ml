@@ -104,7 +104,7 @@ let record_execution_receipt_gap
               (Filename.concat masc_root Common.keepers_runtime_dirname)
               meta.name)
            Keeper_types_support.execution_receipts_dirname)
-      ~dashboard_surface:"/api/v1/dashboard/execution-trust"
+      ~dashboard_surface:"/graphql"
       ~stale_reason
       ~keeper_name:meta.name
       ~trace_id:(Keeper_id.Trace_id.to_string meta.runtime.trace_id)

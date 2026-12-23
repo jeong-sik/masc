@@ -39,10 +39,24 @@ let get_ok label = function
   | Ok value -> value
   | Error error -> Alcotest.failf "%s: %s" label error
 
-let string_field key json =
-  match Safe_ops.json_string_opt key json with
-  | Some value -> value
-  | None -> Alcotest.failf "missing string field %s" key
+let count_rows ~masc_root table =
+  let db = Sqlite3.db_open ~mode:`READONLY (Tool_metrics_store.database_path ~masc_root) in
+  let count = ref (-1) in
+  let rc =
+    Sqlite3.exec
+      db
+      ~cb:(fun row _ ->
+        match row.(0) with
+        | Some value -> count := int_of_string value
+        | None -> ())
+      ("SELECT COUNT(*) FROM " ^ table)
+  in
+  let closed = Sqlite3.db_close db in
+  if not (Sqlite3.Rc.is_success rc && closed)
+  then Alcotest.failf "count %s: %s" table (Sqlite3.Rc.to_string rc);
+  !count
+
+let count_events ~masc_root = count_rows ~masc_root "tool_metric_events"
 
 let test_enqueue_writes_directly_to_sqlite () =
   with_tmp_dir (fun base_path ->
@@ -65,16 +79,11 @@ let test_enqueue_writes_directly_to_sqlite () =
     P.enqueue
       ~base_path
       (make_result ~name:"beta" ~success:true ~duration_ms:20.0);
-    let summary =
-      Tool_metrics_store.summary ~masc_root:(masc_root base_path)
-      |> get_ok "store summary"
-    in
-    Alcotest.(check bool) "database exists" true summary.exists;
-    Alcotest.(check int) "four rows committed" 4 summary.entry_count;
+    Alcotest.(check int) "four rows committed" 4 (count_events ~masc_root:(masc_root base_path));
     Alcotest.(check string)
       "runtime-state database path"
       (Filename.concat base_path ".masc/tool-metrics.sqlite3")
-      summary.path;
+      (Tool_metrics_store.database_path ~masc_root:(masc_root base_path));
     Alcotest.(check bool)
       "no bulk-data metrics copy"
       false
@@ -84,7 +93,6 @@ let test_enqueue_writes_directly_to_sqlite () =
         ~masc_root:(masc_root base_path)
         ~n:10
         ()
-      |> Result.map (List.map Tool_metrics_store.row_to_json)
       |> get_ok "read recent rows"
     in
     Alcotest.(check int) "four rows readable" 4 (List.length rows);
@@ -92,7 +100,7 @@ let test_enqueue_writes_directly_to_sqlite () =
       "all dispositions retained"
       [ "completed"; "completed"; "deferred"; "failed" ]
       (rows
-       |> List.map (string_field "disposition")
+       |> List.map (fun (row : Tool_metrics_store.row) -> row.disposition)
        |> List.sort String.compare))
 
 let test_retained_metric_time_windows () =
@@ -198,25 +206,7 @@ let test_hydrate_prunes_expired_rows () =
     Alcotest.(check int)
       "database contains current row only"
       1
-      (Tool_metrics_store.summary ~masc_root:(masc_root base_path)
-       |> get_ok "summary after prune").entry_count)
-
-let count_rows ~masc_root table =
-  let db = Sqlite3.db_open ~mode:`READONLY (Tool_metrics_store.database_path ~masc_root) in
-  let count = ref (-1) in
-  let rc =
-    Sqlite3.exec
-      db
-      ~cb:(fun row _ ->
-        match row.(0) with
-        | Some value -> count := int_of_string value
-        | None -> ())
-      ("SELECT COUNT(*) FROM " ^ table)
-  in
-  let closed = Sqlite3.db_close db in
-  if not (Sqlite3.Rc.is_success rc && closed)
-  then Alcotest.failf "count %s: %s" table (Sqlite3.Rc.to_string rc);
-  !count
+      (count_events ~masc_root:(masc_root base_path)))
 
 let first_text ~masc_root sql =
   let db = Sqlite3.db_open ~mode:`READONLY (Tool_metrics_store.database_path ~masc_root) in
@@ -347,11 +337,8 @@ let test_multidomain_writes_are_serialized () =
     in
     let domains = List.init 4 spawn in
     List.iter Domain.join domains;
-    let summary =
-      Tool_metrics_store.summary ~masc_root:(masc_root base_path)
-      |> get_ok "multidomain store summary"
-    in
-    Alcotest.(check int) "all concurrent rows committed" 1001 summary.entry_count)
+    Alcotest.(check int) "all concurrent rows committed" 1001
+      (count_events ~masc_root:(masc_root base_path)))
 
 let test_duplicate_record_id_is_idempotent () =
   with_tmp_dir (fun base_path ->
@@ -379,8 +366,7 @@ let test_duplicate_record_id_is_idempotent () =
     Alcotest.(check int)
       "duplicate record id keeps one row"
       1
-      (Tool_metrics_store.summary ~masc_root
-       |> get_ok "summary after duplicate").entry_count)
+      (count_events ~masc_root))
 
 let test_rejected_metric_writes_are_atomic () =
   with_tmp_dir (fun base_path ->
@@ -438,8 +424,7 @@ let test_incomplete_records_are_not_adopted () =
       Alcotest.(check bool) "orphan cannot describe another call" true
         (Result.is_error (insert id)))
       ["caller"; "class"; "size"];
-    let summary = Tool_metrics_store.summary ~masc_root |> get_ok "after refusal" in
-    Alcotest.(check int) "event rolled back" 1 summary.entry_count;
+    Alcotest.(check int) "event rolled back" 1 (count_events ~masc_root);
     Alcotest.(check int) "no new sizes" 2 (count_rows ~masc_root "tool_metric_result_sizes");
     insert "after" |> get_ok "next write still commits")
 
@@ -577,92 +562,6 @@ let test_v0_callers_table_migrates_and_avoids_temp_btree () =
       ; "both", " AND c.ts >= 20.0 AND c.ts <= 40.0"
       ])
 
-let test_summary_cache_tracks_inserts_prunes_and_external_writes () =
-  with_tmp_dir (fun base_path ->
-    let root = masc_root base_path in
-    let attempt ~record_id ~ts =
-      Tool_metrics_store.insert
-        ~masc_root:root
-        ~result_bytes:0
-        ~failure_class:None
-        { record_id
-        ; ts
-        ; tool_name = "alpha"
-        ; disposition = "completed"
-        ; duration_ms = 1.0
-        }
-    in
-    let insert ~record_id ~ts =
-      attempt ~record_id ~ts |> get_ok ("insert " ^ record_id)
-    in
-    let now = Unix.gettimeofday () in
-    insert ~record_id:"r1" ~ts:(now -. 10.0);
-    let s1 = Tool_metrics_store.summary ~masc_root:root |> get_ok "first summary" in
-    Alcotest.(check int) "initial count" 1 s1.entry_count;
-    Alcotest.(check (option (float 0.001))) "initial latest_ts" (Some (now -. 10.0)) s1.latest_ts;
-    (* Duplicate insert must not double-count in the cached summary. *)
-    insert ~record_id:"r1" ~ts:(now +. 50.0);
-    let s2 = Tool_metrics_store.summary ~masc_root:root |> get_ok "after duplicate" in
-    Alcotest.(check int) "duplicate does not increment count" 1 s2.entry_count;
-    Alcotest.(check (option (float 0.001))) "duplicate does not advance latest_ts" (Some (now -. 10.0)) s2.latest_ts;
-    (* Older timestamp increments count without regressing latest_ts. *)
-    insert ~record_id:"r-old" ~ts:1.0;
-    let s3 = Tool_metrics_store.summary ~masc_root:root |> get_ok "after older row" in
-    Alcotest.(check int) "older insert increments count" 2 s3.entry_count;
-    Alcotest.(check (option (float 0.001))) "older insert keeps max latest_ts" (Some (now -. 10.0)) s3.latest_ts;
-    (* Newer timestamp increments count and advances latest_ts. *)
-    insert ~record_id:"r-new" ~ts:now;
-    let s4 = Tool_metrics_store.summary ~masc_root:root |> get_ok "after newer row" in
-    Alcotest.(check int) "newer insert increments count" 3 s4.entry_count;
-    Alcotest.(check (option (float 0.001))) "newer insert advances latest_ts" (Some now) s4.latest_ts;
-    (* Prune invalidates the cached summary so removed rows are reflected. *)
-    let pruned = Tool_metrics_store.prune ~masc_root:root ~retention_days:30 |> get_ok "prune" in
-    Alcotest.(check int) "one expired row pruned" 1 pruned;
-    let s5 = Tool_metrics_store.summary ~masc_root:root |> get_ok "after prune" in
-    Alcotest.(check int) "count after prune" 2 s5.entry_count;
-    Alcotest.(check (option (float 0.001))) "latest_ts after prune" (Some now) s5.latest_ts;
-    (* External SQLite connection write bumps PRAGMA data_version and invalidates cache. *)
-    let ext_db = Sqlite3.db_open (Tool_metrics_store.database_path ~masc_root:root) in
-    Fun.protect
-      ~finally:(fun () -> ignore (Sqlite3.db_close ext_db : bool))
-      (fun () ->
-        let ext_ts = now +. 100.0 in
-        let sql =
-          Printf.sprintf
-            "INSERT INTO tool_metric_events (record_id, ts, tool_name, disposition, duration_ms) \
-             VALUES ('ext-1', %.6f, 'ext', 'completed', 1.0)"
-            ext_ts
-        in
-        let rc = Sqlite3.exec ext_db sql in
-        Alcotest.(check bool) "external insert succeeded" true (Sqlite3.Rc.is_success rc));
-    let s6 = Tool_metrics_store.summary ~masc_root:root |> get_ok "after external write" in
-    Alcotest.(check int) "external write refreshes count" 3 s6.entry_count;
-    Alcotest.(check (option (float 0.01))) "external write refreshes latest_ts" (Some (now +. 100.0)) s6.latest_ts;
-    (* External write followed by a local insert must still invalidate the cache via data_version. *)
-    let ext_db2 = Sqlite3.db_open (Tool_metrics_store.database_path ~masc_root:root) in
-    Fun.protect
-      ~finally:(fun () -> ignore (Sqlite3.db_close ext_db2 : bool))
-      (fun () ->
-        let sql =
-          Printf.sprintf
-            "INSERT INTO tool_metric_events (record_id, ts, tool_name, disposition, duration_ms) \
-             VALUES ('ext-2', %.6f, 'ext', 'completed', 1.0)"
-            (now +. 200.0)
-        in
-        let rc = Sqlite3.exec ext_db2 sql in
-        Alcotest.(check bool) "second external insert succeeded" true (Sqlite3.Rc.is_success rc));
-    insert ~record_id:"r-after-ext" ~ts:(now +. 150.0);
-    let s7 = Tool_metrics_store.summary ~masc_root:root |> get_ok "after ext + local insert" in
-    Alcotest.(check int) "ext write + local insert refreshes count" 5 s7.entry_count;
-    Alcotest.(check (option (float 0.01))) "ext write + local insert refreshes latest_ts" (Some (now +. 200.0)) s7.latest_ts;
-    List.iter (fun ts ->
-      Alcotest.(check bool) "invalid timestamp rejected" true
-        (Result.is_error (attempt ~record_id:"invalid" ~ts)))
-      [Float.nan; -1.; Float.infinity];
-    let s8 = Tool_metrics_store.summary ~masc_root:root |> get_ok "after rejected invalid ts" in
-    Alcotest.(check int) "rejected invalid inserts do not change count" 5 s8.entry_count;
-    Alcotest.(check (option (float 0.01))) "rejected invalid inserts do not poison latest_ts" (Some (now +. 200.0)) s8.latest_ts)
-
 let test_private_mode_auto_vacuum_and_periodic_maintenance () =
   with_tmp_dir (fun base_path ->
     let root = masc_root base_path in
@@ -696,16 +595,14 @@ let test_private_mode_auto_vacuum_and_periodic_maintenance () =
     Alcotest.(check int)
       "before 24h interval expires row is retained"
       1
-      (Tool_metrics_store.summary ~masc_root:root
-       |> get_ok "summary before interval").entry_count;
+      (count_events ~masc_root:root);
     P.For_testing.maybe_run_maintenance
       ~base_path
       ~now:(now +. P.For_testing.maintenance_interval_s +. 1.0);
     Alcotest.(check int)
       "after 24h interval expires row is pruned"
       0
-      (Tool_metrics_store.summary ~masc_root:root
-       |> get_ok "summary after interval").entry_count)
+      (count_events ~masc_root:root))
 
 let test_write_failure_does_not_raise () =
   with_tmp_dir (fun base_path ->
@@ -738,9 +635,8 @@ let test_writes_publish_workspace_owner () =
         P.enqueue ~base_path (make_result ~name:"observed" ~success:true ~duration_ms:2.0));
       Alcotest.(check bool) "workspace metadata retained"
         true (!seen = [base_path, `Workspace]);
-      let summary = Tool_metrics_store.summary ~masc_root:(masc_root base_path)
-        |> get_ok "committed row" in
-      Alcotest.(check int) "row committed before return" 1 summary.entry_count;
+      Alcotest.(check int) "row committed before return" 1
+        (count_events ~masc_root:(masc_root base_path));
       ignore (Tool_metrics_store.read_recent ~masc_root:(masc_root base_path) ~n:10 ());
       Alcotest.(check int) "reads send no invalidation" 1 (List.length !seen);
       ignore (P.hydrate ~base_path ~retention_days:30 |> get_ok "hydrate observed store");
@@ -849,9 +745,6 @@ let () =
           ; eio_test
               "v0 callers table migrates and avoids TEMP B-TREE"
               test_v0_callers_table_migrates_and_avoids_temp_btree
-          ; eio_test
-              "summary cache tracks inserts, prunes, and external writes"
-              test_summary_cache_tracks_inserts_prunes_and_external_writes
           ; eio_test
               "database uses mode 0600, incremental auto_vacuum, and 24h maintenance"
               test_private_mode_auto_vacuum_and_periodic_maintenance

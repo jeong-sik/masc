@@ -230,7 +230,7 @@ Dashboard의 **Portrait & Candle**에서 상점 주인의 초상화는 벽에 �
 
 | ID | 요구사항과 수용 조건 | 현재 상태 |
 |---|---|---|
-| CND-OPS-01 | 운영자가 Goal별 지급 의무·후보·settled/failed/pending·최근 거절·다음 재검토 조건을 읽을 수 있어야 한다 | 부분. `GET /api/v1/dashboard/goals/candle`과 Dashboard Goal 패널이 Goal별 의무·후보 단계·보류·종결을 보여 준다. 모델 실행 결과(최근 거절)는 관측하지 않는다 |
+| CND-OPS-01 | 운영자가 Goal별 지급 의무·후보·settled/failed/pending·최근 거절·다음 재검토 조건을 읽을 수 있어야 한다 | 부분. GraphQL `goalCandle`과 Dashboard Goal 패널이 Goal별 의무·후보 단계·보류·종결을 보여 준다. 모델 실행 결과(최근 거절)는 관측하지 않는다 |
 | CND-OPS-02 | 지급·구매·선물·grant·거절 내역을 감사할 수 있어야 한다. 전용 경제 이력 화면을 일반 도구 기록과 구별한다 | 원장 감사 구현. 거래 내역은 `GET /api/v1/candle/ledger`와 TUI Work의 Candle 화면이 보여 준다. 거절은 원장 행이 아니라 이 내역에 없다 |
 | CND-OPS-03 | 서버 시작과 확인/선언·관련 event, maintenance pulse로 worker를 깨운다. wake가 실행 중 도착해도 잃지 않는다 | 구현 |
 | CND-OPS-04 | Goal별 in-flight 하나로 느린 평가가 다른 Goal을 막지 않는다. 중복 start를 거절하고 server switch 종료와 함께 daemon이 끝난다 | 구현. 현재 부하·다중 프로세스 실행은 미검증 |

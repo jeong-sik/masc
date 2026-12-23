@@ -7,7 +7,6 @@ val fork_logged_fiber
   -> unit
 
 val log_server_fiber_crash : string -> exn -> unit
-val log_dashboard_fiber_crash : string -> exn -> unit
 
 (** [run_steps ~on_error steps] runs the named steps in order. An exception a
     step raises is that step's failure: [on_error name exn] is called and the

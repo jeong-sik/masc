@@ -20,8 +20,5 @@ val to_wire : t -> string
     renamed or removed here fails a test until the fixture and the dashboard
     list change with it. *)
 
-val of_wire : string -> t option
-(** The disposition whose {!to_wire} is the string; [None] for any other. *)
-
 val requires_attention : t -> bool
 (** [Pass] alone does not. *)

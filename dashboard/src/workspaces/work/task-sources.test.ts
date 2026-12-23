@@ -87,7 +87,6 @@ it('reads the planning list again for a Goal notice and both Task lists for a ba
   announce(datasetNotice('verification_requests'))
   await read()
   expect(reads).toEqual({ planning: 4, execution: 3, schedules: 1 })
-  // The server sends this one when it invalidates the Task execution snapshot.
   announce(topicNotice('verification_requests'))
   await read()
   expect(reads).toEqual({ planning: 5, execution: 4, schedules: 1 })

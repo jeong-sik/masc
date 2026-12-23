@@ -29,21 +29,6 @@ let declaration_only_key = "declaration_only"
 
 type row_kind = Declaration_row | Runtime_row
 
-(* A keeper list mixes the rows [to_json] builds with the runtime rows built
-   from persisted metadata. Only [to_json] writes [declaration_only], always
-   [true]; a runtime row does not carry the key. [false] says the same thing as
-   the key being absent. *)
-let row_kind_of_json json =
-  match Json_util.assoc_member_opt declaration_only_key json with
-  | None | Some (`Bool false) -> Ok Runtime_row
-  | Some (`Bool true) -> Ok Declaration_row
-  | Some other ->
-    Error
-      (Printf.sprintf
-         "keeper row %s is not a boolean: %s"
-         declaration_only_key
-         (Yojson.Safe.to_string other))
-
 (* A runtime row says [group] the same way: null for a declaration that names
    no group, and no key when the group could not be read. *)
 let group_fields = function

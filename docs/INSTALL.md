@@ -811,8 +811,13 @@ booting.
 
 Before upgrading past `v0.88.0`, remove
 `full_health_refresh_timeout_sec` and `full_health_critical_failure_threshold`
-from `[maintenance]` in `runtime.toml`. The shipped file carried both. The new
-server does not know them and does not boot while they are there.
+from `[maintenance]`, `listener_retry_interval_sec` from `[bootstrap]`,
+`refresh_interval_sec` from `[operator]`, and `keeper_action_stale_sec`,
+`execution_timeout_sec`, `execution_trust_timeout_sec`,
+`shell_light_timeout_sec`, `shell_prewarm_inner_timeout_sec` and
+`shell_prewarm_outer_timeout_sec` from `[dashboard]` in `runtime.toml`. The
+shipped file carried all of them. The new server does not know them and does
+not boot while they are there.
 
 A running server is not replaced by the install alone. Wind down the work in
 progress, restart the server, and check `masc --version`, `/health?full=1`,

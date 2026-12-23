@@ -548,7 +548,7 @@ let test_streams_and_d4_elevations () =
         (Rbac_policy.decide_post Rbac.admin_pat req))
     d4_admin_posts;
 
-  (* D4 workspace read preservation (/api/v1/workspace/*, /api/v1/dashboard/shell) *)
+  (* D4 workspace read preservation (/api/v1/workspace/*, /api/v1/status) *)
   List.iter
     (fun req ->
       check_verdict "workspace read allowed for worker_session" Rbac.Allowed

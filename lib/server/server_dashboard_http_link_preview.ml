@@ -57,9 +57,17 @@ let error_reason_of_json = function
 let assoc_upsert fields key value =
   (key, value) :: List.remove_assoc key fields
 
+type cache_state =
+  | Cache_hit
+  | Cache_miss
+
+let cache_state_to_string = function
+  | Cache_hit -> "hit"
+  | Cache_miss -> "miss"
+
 let with_cache_state preview cache_state =
   match preview with
-  | `Assoc fields -> `Assoc (assoc_upsert fields "cache_state" (`String (Server_dashboard_surface.cache_state_to_string cache_state)))
+  | `Assoc fields -> `Assoc (assoc_upsert fields "cache_state" (`String (cache_state_to_string cache_state)))
   | _ -> preview
 
 let normalize_text value =
@@ -257,7 +265,7 @@ let build_preview_json ~url ~kind ?canonical_url ?title ?description ?site_name
       ("favicon_url", Json_util.string_opt_to_json favicon_url);
       ("content_type", Json_util.string_opt_to_json content_type);
       ("fetched_at", `String (Masc_domain.now_iso ()));
-      ("cache_state", `String (Server_dashboard_surface.cache_state_to_string cache_state));
+      ("cache_state", `String (cache_state_to_string cache_state));
     ]
   in
   `Assoc fields
@@ -267,7 +275,7 @@ let error_json ~url ~reason ~cache_state () =
     [
       ("url", `String url);
       ("error", `String reason);
-      ("cache_state", `String (Server_dashboard_surface.cache_state_to_string cache_state));
+      ("cache_state", `String (cache_state_to_string cache_state));
     ]
 
 let within_preview_timeout ~clock run =
@@ -294,7 +302,7 @@ let fetch_preview ~clock ~net url =
                   (build_preview_json ~url:normalized_url ~kind:"image"
                      ~image_url:normalized_url
                      ~favicon_url:(default_favicon_url normalized_url)
-                     ~cache_state:Server_dashboard_surface.Cache_miss ()))
+                     ~cache_state:Cache_miss ()))
           else
               match
                 fetch_response_following_redirects ~clock ~net ~url:normalized_url
@@ -319,7 +327,7 @@ let fetch_preview ~clock ~net url =
                            ~image_url:final_url
                            ?content_type
                            ~favicon_url:(default_favicon_url normalized_url)
-                           ~cache_state:Server_dashboard_surface.Cache_miss ())
+                           ~cache_state:Cache_miss ())
                     else
                       let extracted =
                         Pool_work.cpu ~name:__FUNCTION__ (fun () ->
@@ -341,7 +349,7 @@ let fetch_preview ~clock ~net url =
                            ?image_alt:extracted.image_alt
                            ?favicon_url:extracted.favicon_url
                            ?content_type
-                           ~cache_state:Server_dashboard_surface.Cache_miss ()))
+                           ~cache_state:Cache_miss ()))
 
 let urls_of_request args =
   match Json_util.assoc_member_opt "urls" args with
@@ -391,15 +399,15 @@ let dashboard_link_previews_http_json ~state ~(args : Yojson.Safe.t) :
           | Some cached -> (
             match error_reason_of_json cached with
             | Some reason -> Preview_error reason
-            | None -> Preview (with_cache_state cached Server_dashboard_surface.Cache_hit))
+            | None -> Preview (with_cache_state cached Cache_hit))
           | None -> (
             match fetch_preview ~clock ~net url with
             | Ok preview ->
-              let persisted = with_cache_state preview Server_dashboard_surface.Cache_miss in
+              let persisted = with_cache_state preview Cache_miss in
               cache_store ~ttl:cache_ttl_sec key persisted;
               Preview persisted
             | Error reason ->
-              let error_preview = error_json ~url ~reason ~cache_state:Server_dashboard_surface.Cache_miss () in
+              let error_preview = error_json ~url ~reason ~cache_state:Cache_miss () in
               cache_store ~ttl:error_ttl_sec key error_preview;
               Preview_error reason)
         with

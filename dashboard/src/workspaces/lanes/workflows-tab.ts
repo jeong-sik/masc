@@ -97,7 +97,6 @@ const RELEVANT_TOPICS = new Set([
   'task',
   'tasks',
   'task_updated',
-  'execution_snapshot',
   'goal',
   'goals',
   'goal_updated',

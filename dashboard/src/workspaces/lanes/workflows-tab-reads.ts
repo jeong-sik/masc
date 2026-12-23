@@ -29,7 +29,6 @@ export const WORKFLOWS_GRAPHQL_TOPICS: readonly string[] = [
   'goal_updated',
   'goal_projection_changed',
   'planning',
-  'execution_snapshot',
 ]
 const READ_TTL_MS = 10_000
 

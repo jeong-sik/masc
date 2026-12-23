@@ -2,7 +2,7 @@
  * Pulse Workspace wire models.
  */
 
-import type { DashboardShellGroup } from '../../types/dashboard-execution'
+import type { DashboardShellGroup } from '../../types/keeper-group'
 import type { KeeperGroupName } from '../../lib/keeper-group'
 import type { Observed } from '../../core/resource-cache'
 import type uPlot from 'uplot'

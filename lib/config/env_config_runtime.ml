@@ -745,15 +745,6 @@ end
 (** {1 Dashboard thresholds + render budgets} *)
 
 module Dashboard = struct
-  let keeper_action_stale_env = "MASC_DASHBOARD_KEEPER_ACTION_STALE_SEC"
-  let keeper_action_stale_toml_key = "dashboard.keeper_action_stale_sec"
-
-  (** Keeper action-age threshold (seconds). *)
-  let keeper_action_stale_sec () =
-    get_float
-      ~default:(Shipped_runtime_toml.float keeper_action_stale_toml_key)
-      keeper_action_stale_env
-
   let access_change_ring_entries_env = "MASC_DASHBOARD_ACCESS_CHANGE_RING_ENTRIES"
   let access_change_ring_entries_toml_key = "dashboard.access_change_ring_entries"
 
@@ -774,82 +765,7 @@ module Dashboard = struct
       activity_summary_rows_env
   ;;
 
-  (** Dashboard shell-cache pre-warm timeouts.
-
-      The pre-warm fires once on server bootstrap. It is wrapped in two
-      nested timeouts: the inner
-      [Dashboard_cache.get_or_compute_with_timeout] budget covers the
-      compute step only, while the outer [Eio.Time.with_timeout] also
-      covers cache lookup, mutex contention and surrounding bookkeeping.
-      The outer budget MUST strictly exceed the inner budget so the inner
-      reports "compute timeout" rather than the fiber being killed by
-      the outer wrapper. The shipped 30/35 split preserves the 5s
-      headroom that the inline literals encoded.
-
-      Previously hardcoded as inline literals at
-      [server_dashboard_http_execution_surfaces.ml:7] (30.0) and
-      [server_runtime_bootstrap.ml:1686] (35.0). On slow-disk or
-      contended deployments the pre-warm dropped silently and the
-      dashboard rendered cold — operators had no env to raise the
-      ceiling without a rebuild ("기다려야 할 부분을 안 기다리는"
-      pattern). *)
-  let shell_prewarm_inner_timeout_env = "MASC_DASHBOARD_SHELL_PREWARM_TIMEOUT_SEC"
-  let shell_prewarm_inner_timeout_toml_key = "dashboard.shell_prewarm_inner_timeout_sec"
-
-  let shell_prewarm_inner_timeout_sec () =
-    Float.max 1.0
-      (get_float
-         ~default:(Shipped_runtime_toml.float shell_prewarm_inner_timeout_toml_key)
-         shell_prewarm_inner_timeout_env)
-
-  let shell_prewarm_outer_timeout_env = "MASC_DASHBOARD_SHELL_PREWARM_OUTER_TIMEOUT_SEC"
-  let shell_prewarm_outer_timeout_toml_key = "dashboard.shell_prewarm_outer_timeout_sec"
-
-  let shell_prewarm_outer_timeout_sec () =
-    Float.max 5.0
-      (get_float
-         ~default:(Shipped_runtime_toml.float shell_prewarm_outer_timeout_toml_key)
-         shell_prewarm_outer_timeout_env)
-
-  (** Execution surface compute timeout (light + parameterized).
-
-      Wraps two [Dashboard_cache.get_or_compute_with_timeout] sites at
-      [server_dashboard_http_execution_surfaces.ml:437,449] (execution
-      light/parameterized). The shipped 120s preserves the inline literals.
-      Floor 5s ensures the budget can complete a typical projection
-      hydration even under aggressive operator override. *)
-  let execution_timeout_env = "MASC_DASHBOARD_EXECUTION_TIMEOUT_SEC"
-  let execution_timeout_toml_key = "dashboard.execution_timeout_sec"
-
-  let execution_timeout_sec () =
-    Float.max 5.0
-      (get_float
-         ~default:(Shipped_runtime_toml.float execution_timeout_toml_key)
-         execution_timeout_env)
-
-  (** Execution-trust surface compute timeout.
-
-      Wraps [Dashboard_cache.get_or_compute_with_timeout] at
-      [server_dashboard_http_execution_surfaces.ml:463] (execution-trust
-      score). The shipped 30s preserves the inline literal. Smaller than
-      [execution_timeout_sec] because the trust projection is
-      intentionally lighter — keeping the split visible lets operators
-      diagnose when trust scoring is the bottleneck vs. the full
-      execution surface. *)
-  let execution_trust_timeout_env = "MASC_DASHBOARD_EXECUTION_TRUST_TIMEOUT_SEC"
-  let execution_trust_timeout_toml_key = "dashboard.execution_trust_timeout_sec"
-
-  let execution_trust_timeout_sec () =
-    Float.max 1.0
-      (get_float
-         ~default:(Shipped_runtime_toml.float execution_trust_timeout_toml_key)
-         execution_trust_timeout_env)
-
-  (** Shell render compute timeout (full path).
-
-      Used by [Dashboard_cache.get_or_compute_with_timeout] for the full
-      shell render. The shipped 16s preserves the pre-extraction literal at
-      [server_dashboard_http_core.ml:790]. *)
+  (** Seconds one build of the Shell snapshot may take. *)
   let shell_timeout_env = "MASC_DASHBOARD_SHELL_TIMEOUT_SEC"
   let shell_timeout_toml_key = "dashboard.shell_timeout_sec"
 
@@ -858,22 +774,6 @@ module Dashboard = struct
       (get_float
          ~default:(Shipped_runtime_toml.float shell_timeout_toml_key)
          shell_timeout_env)
-
-  (** Shell render compute timeout (light path).
-
-      Shipped as 8s. Must remain strictly less than [shell_timeout_sec] so
-      the split-budget signal (light vs full) stays meaningful: if a
-      light render takes longer than the full budget, that means light
-      has accidentally taken on full's work. Floor clamps at 0.5s to
-      keep the comparison meaningful even under operator override. *)
-  let shell_light_timeout_env = "MASC_DASHBOARD_SHELL_LIGHT_TIMEOUT_SEC"
-  let shell_light_timeout_toml_key = "dashboard.shell_light_timeout_sec"
-
-  let shell_light_timeout_sec () =
-    Float.max 0.5
-      (get_float
-         ~default:(Shipped_runtime_toml.float shell_light_timeout_toml_key)
-         shell_light_timeout_env)
 end
 
 (** {1 Internal Timers and TTLs}

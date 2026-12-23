@@ -10,7 +10,6 @@ type config = {
   backend : storage_backend;
 }
 
-val domain_local_pg_backend_diagnostics_json : unit -> Yojson.Safe.t
 val parse_gitdir_to_main_root : string -> string option
 val find_git_root : string -> string option
 val normalize_base_path : string -> string

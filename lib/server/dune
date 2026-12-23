@@ -171,7 +171,6 @@
   masc.dashboard_eval_feed
   masc.telemetry_coverage_gap
   masc.telemetry_unified_source
-  masc.telemetry_unified
   masc.keeper_contract
   masc.keeper_log_history
   masc.keeper_efficiency
@@ -220,7 +219,6 @@
   masc.masc_tool_dispatch
   masc.config
   masc.ide
-  masc.dashboard_utils
   masc.tool_schemas
   masc.masc_tool_blob_store
   masc.attachment_store

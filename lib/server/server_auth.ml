@@ -334,7 +334,7 @@ let cors_expose_headers_value =
   String.concat ", "
     [ "Mcp-Session-Id, Mcp-Protocol-Version, X-RateLimit-Limit, X-RateLimit-Remaining"
     ; fst Workspace.read_precondition_admission_header
-    ; "x-masc-runtime-instance-id, x-masc-execution-publication-epoch"
+    ; "x-masc-runtime-instance-id"
     ; Server_mcp_transport_http_headers.observer_idle_timeout_header
     ; String.concat ", " Sse_wire.observer_replay_header_names ]
 

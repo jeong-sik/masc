@@ -6,13 +6,6 @@ type row = {
   duration_ms : float;
 }
 
-type summary = {
-  path : string;
-  exists : bool;
-  entry_count : int;
-  latest_ts : float option;
-}
-
 val database_path : masc_root:string -> string
 val insert :
   masc_root:string ->
@@ -41,7 +34,7 @@ val iter_all :
   f:(row -> (unit, string) result) ->
   (int, string) result
 
-(** Summary, recent and series readers treat a missing database as empty.
+(** Recent and series readers treat a missing database as empty.
     A broken link, an invalid parent, or a file that cannot be read returns
     [Error]. A nonpositive recent limit needs no database access. *)
 
@@ -94,8 +87,6 @@ val observe_series :
     connection. A mounted streaming caller owns the deadline and timer.
     Like {!read_series}, run this off the Eio event loop. *)
 
-val summary : masc_root:string -> (summary, string) result
-val row_to_json : ?caller:string -> row -> Yojson.Safe.t
 val reset_for_testing : unit -> unit
 
 val database_filename : string

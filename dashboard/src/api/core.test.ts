@@ -382,7 +382,7 @@ describe('post', () => {
     )
     vi.stubGlobal('fetch', fetchMock)
 
-    await get('/api/v1/operator')
+    await get('/api/v1/dashboard/gate')
 
     const [, init] = fetchMock.mock.calls[0] as [string, RequestInit]
     expect(init.cache).toBe('no-store')
@@ -407,13 +407,13 @@ describe('post', () => {
   // given would leave every one of them on `no-store` while the unparameterised
   // caller revalidated -- a difference no route-level reasoning would predict.
   it('keeps a route revalidating when the caller appends a query string', () => {
-    expect(readCacheMode('/api/v1/dashboard/telemetry?window=1h')).toBe('no-cache')
+    expect(readCacheMode('/api/v1/dashboard/tool-quality?n=5')).toBe('no-cache')
   })
 
   // The mirror failure: a prefix match would sweep in this sibling, which was
   // never measured for byte-identical repeats.
   it('does not extend a listed route to its sub-routes', () => {
-    expect(readCacheMode('/api/v1/dashboard/telemetry/summary')).toBe('no-store')
+    expect(readCacheMode('/api/v1/dashboard/scheduled-automation/failures')).toBe('no-store')
   })
 
   it('leaves an unrecognised route on the conservative default', () => {
@@ -421,8 +421,6 @@ describe('post', () => {
   })
 
   it('revalidates high-frequency polling dashboard routes with ETags', () => {
-    expect(readCacheMode('/api/v1/dashboard/execution')).toBe('no-cache')
-    expect(readCacheMode('/api/v1/dashboard/execution?view=light')).toBe('no-cache')
     expect(readCacheMode('/api/v1/dashboard/config')).toBe('no-cache')
     expect(readCacheMode('/api/v1/dashboard/keeper-memory-health')).toBe('no-cache')
     expect(readCacheMode('/api/v1/dashboard/workspace')).toBe('no-cache')
@@ -711,79 +709,11 @@ describe('get bootstrap warm-up mapping', () => {
     vi.stubGlobal('fetch', fetchMock)
 
     const controller = new AbortController()
-    const request = get('/api/v1/dashboard/project-snapshot', { signal: controller.signal })
+    const request = get('/api/v1/dashboard/gate', { signal: controller.signal })
     controller.abort()
 
     await expect(request).rejects.toMatchObject({
       name: 'AbortError',
-    })
-  })
-
-  it('maps dashboard project-snapshot not-initialized errors to initializing payloads', async () => {
-    const fetchMock = vi.fn().mockResolvedValue(
-      new Response('{"error":"not initialized"}', {
-        status: 500,
-        headers: { 'Content-Type': 'application/json' },
-      }),
-    )
-    vi.stubGlobal('fetch', fetchMock)
-
-    const data = await get<{ status?: string; message?: string }>('/api/v1/dashboard/project-snapshot')
-
-    expect(data.status).toBe('initializing')
-    expect(data.message).toContain('warming up')
-  })
-
-  // The server answers /api/v1/dashboard/* warm-up reads with
-  // {"status":"initializing"}, not
-  // {"error":"not initialized"}. Until 2026-08-22 that envelope flowed into
-  // the execution store as an empty fleet.
-  it('maps the dashboard status:initializing envelope to the execution initializing payload', async () => {
-    const fetchMock = vi.fn().mockResolvedValue(
-      new Response('{"status":"initializing","message":"Server is warming up"}', {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' },
-      }),
-    )
-    vi.stubGlobal('fetch', fetchMock)
-
-    const data = await get<{ status?: { project?: string }; keepers?: unknown[] }>('/api/v1/dashboard/execution')
-
-    expect(data.status?.project).toBe('initializing')
-    expect(data.keepers).toEqual([])
-  })
-
-  it('maps dashboard shell not-initialized errors to an empty bootstrap shell payload', async () => {
-    const fetchMock = vi.fn().mockResolvedValue(
-      new Response('{"error":"not initialized"}', {
-        status: 500,
-        headers: { 'Content-Type': 'application/json' },
-      }),
-    )
-    vi.stubGlobal('fetch', fetchMock)
-
-    const data = await get<{
-      status?: { project?: string }
-      counts?: { agents?: number; tasks?: number; keepers?: number }
-    }>('/api/v1/dashboard/shell')
-
-    expect(data.status?.project).toBe('initializing')
-    expect(data.counts).toEqual({ agents: 0, tasks: 0, keepers: 0 })
-  })
-
-  it('preserves errors for non-bootstrap routes', async () => {
-    const fetchMock = vi.fn().mockResolvedValue(
-      new Response('{"error":"not initialized"}', {
-        status: 500,
-        headers: { 'Content-Type': 'application/json' },
-      }),
-    )
-    vi.stubGlobal('fetch', fetchMock)
-
-    await expect(get('/api/v1/board')).rejects.toMatchObject({
-      name: 'ApiRequestError',
-      status: 500,
-      path: '/api/v1/board',
     })
   })
 
@@ -806,79 +736,6 @@ describe('get bootstrap warm-up mapping', () => {
     })
   })
 
-  it('does not remap 4xx bootstrap responses', async () => {
-    const fetchMock = vi.fn().mockResolvedValue(
-      new Response('{"error":"not initialized"}', {
-        status: 401,
-        headers: { 'Content-Type': 'application/json' },
-      }),
-    )
-    vi.stubGlobal('fetch', fetchMock)
-
-    await expect(get('/api/v1/dashboard/project-snapshot')).rejects.toMatchObject({
-      name: 'ApiRequestError',
-      status: 401,
-      path: '/api/v1/dashboard/project-snapshot',
-    })
-  })
-
-  it('remaps 2xx not-initialized responses on bootstrap paths', async () => {
-    const fetchMock = vi.fn().mockResolvedValue(
-      new Response('{"error":"not initialized"}', {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' },
-      }),
-    )
-    vi.stubGlobal('fetch', fetchMock)
-
-    const data = await get<{ status?: string; message?: string }>('/api/v1/dashboard/project-snapshot')
-
-    expect(data.status).toBe('initializing')
-    expect(data.message).toContain('warming up')
-  })
-
-  // The namespace-truth route used to answer here too, with a handler
-  // byte-identical to project-snapshot's and no caller fetching it (masc#27664).
-  it('does not remap the retired namespace-truth route', async () => {
-    const fetchMock = vi.fn().mockImplementation(() =>
-      Promise.resolve(
-        new Response('{"error":"not initialized"}', {
-          status: 200,
-          headers: { 'Content-Type': 'application/json' },
-        }),
-      ))
-    vi.stubGlobal('fetch', fetchMock)
-
-    const canonical = await get<{ status?: string; message?: string }>('/api/v1/dashboard/project-snapshot')
-    expect(canonical.status).toBe('initializing')
-    expect(canonical.message).toContain('warming up')
-
-    const retired = await get<{ status?: string; error?: string }>('/api/v1/dashboard/namespace-truth')
-    expect(retired.status).toBeUndefined()
-  })
-
-  it('maps execution not-initialized 5xx to empty execution payload', async () => {
-    const fetchMock = vi.fn().mockResolvedValue(
-      new Response('{"error":"not initialized"}', {
-        status: 500,
-        headers: { 'Content-Type': 'application/json' },
-      }),
-    )
-    vi.stubGlobal('fetch', fetchMock)
-
-    const data = await get<{
-      generated_at?: string
-      execution_queue?: unknown[]
-      operation_briefs?: unknown[]
-      agents?: unknown[]
-    }>('/api/v1/dashboard/execution')
-
-    expect(data.generated_at).toBeDefined()
-    expect(data.execution_queue).toEqual([])
-    expect(data.operation_briefs).toEqual([])
-    expect(data.agents).toEqual([])
-  })
-
   it('passes through gate not-initialized 2xx without fabricating an empty payload', async () => {
     const fetchMock = vi.fn().mockResolvedValue(
       new Response('{"error":"not initialized"}', {
@@ -893,21 +750,6 @@ describe('get bootstrap warm-up mapping', () => {
     }>('/api/v1/dashboard/gate')
 
     expect(data).toEqual({ error: 'not initialized' })
-  })
-
-  it('passes through valid 2xx responses on bootstrap paths', async () => {
-    const fetchMock = vi.fn().mockResolvedValue(
-      new Response('{"status":"ok","agents":5}', {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' },
-      }),
-    )
-    vi.stubGlobal('fetch', fetchMock)
-
-    const data = await get<{ status?: string; agents?: number }>('/api/v1/dashboard/namespace-truth')
-
-    expect(data.status).toBe('ok')
-    expect(data.agents).toBe(5)
   })
 
   it('surfaces invalid JSON in 200 GET responses as ApiRequestError', async () => {
@@ -953,8 +795,8 @@ describe('get bootstrap warm-up mapping', () => {
 
       const ac1 = new AbortController()
       const ac2 = new AbortController()
-      const p1 = get<{ rev: number }>('/api/v1/dashboard/execution', { signal: ac1.signal })
-      const p2 = get<{ rev: number }>('/api/v1/dashboard/execution', { signal: ac2.signal })
+      const p1 = get<{ rev: number }>('/api/v1/dashboard/board', { signal: ac1.signal })
+      const p2 = get<{ rev: number }>('/api/v1/dashboard/board', { signal: ac2.signal })
       expect(getCalls).toBe(1)
 
       // Aborting caller 1 must not abort caller 2's shared transport
@@ -963,7 +805,7 @@ describe('get bootstrap warm-up mapping', () => {
 
       // Unsafe mutation invalidates coalescing so post-mutation GET starts a fresh flight
       await post('/api/v1/dashboard/gate', { title: 'fresh' })
-      const postGet = await get<{ rev: number }>('/api/v1/dashboard/execution')
+      const postGet = await get<{ rev: number }>('/api/v1/dashboard/board')
       expect(getCalls).toBe(2)
       expect(postGet).toEqual({ rev: 2 })
 
@@ -995,10 +837,10 @@ describe('get bootstrap warm-up mapping', () => {
 
 describe('extractApiError', () => {
   it('extracts status and path from an ApiRequestError with status', () => {
-    const err = new ApiRequestError({ method: 'GET', path: '/api/v1/operator', status: 404, statusText: 'Not Found' })
+    const err = new ApiRequestError({ method: 'GET', path: '/api/v1/dashboard/gate', status: 404, statusText: 'Not Found' })
     const summary = extractApiError(err, 'fallback')
     expect(summary.status).toBe(404)
-    expect(summary.path).toBe('/api/v1/operator')
+    expect(summary.path).toBe('/api/v1/dashboard/gate')
     expect(summary.message).toContain('404')
     expect(summary.timeout).toBe(false)
   })

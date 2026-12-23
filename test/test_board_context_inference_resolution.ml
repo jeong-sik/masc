@@ -344,42 +344,6 @@ let test_cadence_change_wakes_only_live_sleepers_when_shortened () =
       check string "unchanged cadence is explicit" "unchanged"
         (unchanged |> member "change" |> to_string))
 
-let test_keeper_metric_producer_tracks_turn_and_failed_sleep () =
-  let base_path = "/tmp/test_keeper_metric_producer_active" in
-  Keeper_registry.For_testing.clear ();
-  Fun.protect
-    ~finally:(fun () -> Keeper_registry.For_testing.clear ())
-    (fun () ->
-      let entry =
-        Keeper_registry.For_testing.register
-          ~base_path
-          "producer"
-          (make_meta "producer")
-      in
-      check bool "idle running lane is not an active producer" false
-        (Keeper_status_runtime.keeper_metric_producer_active ~base_path);
-      let observation_token = Masc.Keeper_turn_observation_token.fresh () in
-      Keeper_registry.mark_turn_started ~turn_id:1 ~observation_token
-        ~base_path
-        ~wake:Keeper_registry.Proactive_tick
-        entry.name;
-      check bool "live turn is an active producer" true
-        (Keeper_status_runtime.keeper_metric_producer_active ~base_path);
-      Keeper_registry.mark_turn_finished ~observation_token ~base_path entry.name;
-      Keeper_registry.increment_turn_failures ~base_path entry.name;
-      let failed =
-        Keeper_registry.get ~base_path entry.name
-        |> Option.value ~default:entry
-      in
-      check bool "the failing lane stays Running" true
-        (failed.phase = Keeper_state_machine.Running);
-      Atomic.set failed.cadence_sleeping true;
-      check bool "failed inter-cycle sleep is still producing" true
-        (Keeper_status_runtime.keeper_metric_producer_active ~base_path);
-      Atomic.set failed.cadence_sleeping false;
-      check bool "failed awake lane does not mask stale telemetry" false
-        (Keeper_status_runtime.keeper_metric_producer_active ~base_path))
-
 let test_cadence_mutation_and_wake_are_serialized () =
   Eio_main.run @@ fun _env ->
   Eio.Switch.run @@ fun sw ->
@@ -448,7 +412,5 @@ let () =
             test_cadence_change_wakes_only_live_sleepers_when_shortened
         ; test_case "cadence mutation and wake are serialized" `Quick
             test_cadence_mutation_and_wake_are_serialized
-        ; test_case "Keeper metric producer tracks live work" `Quick
-            test_keeper_metric_producer_tracks_turn_and_failed_sleep
         ] )
     ]

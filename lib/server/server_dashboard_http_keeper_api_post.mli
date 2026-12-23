@@ -35,14 +35,6 @@ val keeper_runtime_trace_json :
 val handle_keeper_checkpoints_post :
   Mcp_server.server_state -> Httpun.Request.t -> Http_reqd.t -> string -> unit
 
-val refresh_keeper_execution_surfaces :
-  config:Workspace_utils.config ->
-  name:String.t ->
-  Keeper_lifecycle_events.lifecycle_event ->
-  Server_dashboard_http_keeper_api_lifecycle_post.surface_refresh
-val invalidate_keeper_execution_surfaces :
-  config:Workspace_utils.config -> unit -> unit
-
 (** A checked [max_context_override] value: [null] clears the cap, a
     positive integer sets it. *)
 type max_context_override_change =

@@ -192,10 +192,6 @@ let execute_action (ctx : 'a context) ~sender_origin (request : action_request) 
         ]
     , result_status )
 
-let invalidate_operator_snapshot_views config =
-  invalidate_snapshot_cache ();
-  Dashboard_projection_cache.invalidate_snapshot_json ~config
-
 (* Every action is staged for confirmation and runs from [confirm_json]. *)
 let action_json ?actor (ctx : _ context) args :
     (Yojson.Safe.t, string) result =
@@ -225,7 +221,7 @@ let action_json ?actor (ctx : _ context) args :
     }
   in
   let* () = upsert_pending_confirm ctx.config entry in
-  let () = invalidate_operator_snapshot_views ctx.config in
+  let () = invalidate_snapshot_cache () in
   append_action_log ctx.config
     {
       trace_id;
@@ -314,7 +310,7 @@ let confirm_json ?actor ?keeper_caller (ctx : _ context) args :
       | Some entry when pending_confirm_expired entry ->
           let* action_type, target_type = log_entry_fields entry in
           let* () = remove_pending_confirm ctx.config confirm_token in
-          let () = invalidate_operator_snapshot_views ctx.config in
+          let () = invalidate_snapshot_cache () in
           append_action_log ctx.config
             {
               trace_id = entry.trace_id;
@@ -362,7 +358,7 @@ let confirm_json ?actor ?keeper_caller (ctx : _ context) args :
           | Deny -> (
             let* action_type, target_type = log_entry_fields entry in
             let* () = remove_pending_confirm ctx.config confirm_token in
-            let () = invalidate_operator_snapshot_views ctx.config in
+            let () = invalidate_snapshot_cache () in
             append_action_log ctx.config
               {
                 trace_id = entry.trace_id;
@@ -433,7 +429,7 @@ let confirm_json ?actor ?keeper_caller (ctx : _ context) args :
                      (Auth_gate.reason_to_string Auth_gate.Pat_scope_lacks_own_keeper))
             in
             let* () = remove_pending_confirm ctx.config confirm_token in
-            let () = invalidate_operator_snapshot_views ctx.config in
+            let () = invalidate_snapshot_cache () in
             let sender_origin =
               match entry.actor_source, actor_source with
               | Workspace_hooks.Browser_admin, Workspace_hooks.Browser_admin ->
@@ -443,7 +439,7 @@ let confirm_json ?actor ?keeper_caller (ctx : _ context) args :
                 Masc_domain.External_request
             in
             let* executed, result_status = execute_action ctx ~sender_origin request in
-            let () = invalidate_operator_snapshot_views ctx.config in
+            let () = invalidate_snapshot_cache () in
             let latency_ms = int_of_float ((Unix.gettimeofday () -. started_at) *. 1000.0) in
             append_action_log ctx.config
               {

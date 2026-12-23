@@ -40,7 +40,6 @@
   masc.runtime
   masc.json_field
   masc.telemetry_coverage_gap
-  masc.telemetry_unified
   masc.keeper_contract
   masc.keeper_approval
   time_compat
@@ -61,7 +60,6 @@
   masc_goal
   masc.goal_measure
   masc.config
-  masc.dashboard_utils
   masc.activity_graph
   masc.prompt_registry
   masc.runtime_concurrency_laws)

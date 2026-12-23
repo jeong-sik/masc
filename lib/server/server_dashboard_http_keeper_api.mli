@@ -80,15 +80,6 @@ val handle_keeper_checkpoints_post :
 val is_valid_keeper_name : String.t -> bool
 (** [true] when [name] passes the shared keeper-name character class. *)
 
-(** {1 Execution surface refresh} *)
-
-val refresh_keeper_execution_surfaces :
-  config:Workspace_utils.config ->
-  name:String.t ->
-  Keeper_lifecycle_events.lifecycle_event ->
-  Server_dashboard_http_keeper_api_lifecycle_post.surface_refresh
-(** Re-read the keeper meta for [name] and update derived caches. *)
-
 (** {1 Action handlers} *)
 
 val handle_keeper_config_post :

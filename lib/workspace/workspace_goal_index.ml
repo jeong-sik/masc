@@ -515,15 +515,6 @@ let protect_goal_link_settlement f =
   | Eio_guard.Non_eio -> f ()
 ;;
 
-let notify_task_mutation () =
-  try (Atomic.get Workspace_hooks.on_task_mutation_fn) () with
-  | Eio.Cancel.Cancelled _ as exn -> raise exn
-  | exn ->
-    Log.Misc.warn
-      "goal-task link settlement observer failed: %s"
-      (Printexc.to_string exn)
-;;
-
 let goal_task_links_lock_path = Workspace_goal_membership.goal_task_links_lock_path
 
 let prepare_link_write
@@ -581,11 +572,6 @@ let prepare_link_write
       | Error msg -> if rollback_on_recovery_failure then rollback msg else Error msg
 ;;
 
-let notify_index_change config =
-  Workspace_backlog.announce_committed config;
-  notify_task_mutation ()
-;;
-
 let write_goal_task_links_result_internal
       ?rollback_on_recovery_failure ?previous_links ~task_mutation_notification config links =
   let publish = prepare_link_write ?rollback_on_recovery_failure ?previous_links config links in
@@ -595,7 +581,8 @@ let write_goal_task_links_result_internal
     | Ok result ->
       (match task_mutation_notification, result with
        | Notify_on_failure, Ok () -> ()
-       | Notify_on_failure, Error _ | Notify_always, _ -> notify_index_change config);
+       | Notify_on_failure, Error _ | Notify_always, _ ->
+         Workspace_backlog.announce_committed config);
       result)
 ;;
 
@@ -981,11 +968,4 @@ let build_task_goal_map_for_config config =
   | Error msg ->
     Log.Misc.warn "read_goal_task_links failed: %s" msg;
     Task_id_map.empty
-;;
-
-let build_task_goal_index_for_config config =
-  let map = build_task_goal_map_for_config config in
-  let tbl = Hashtbl.create (Task_id_map.cardinal map) in
-  Task_id_map.iter (fun task_id goal_ids -> Hashtbl.replace tbl task_id goal_ids) map;
-  tbl
 ;;

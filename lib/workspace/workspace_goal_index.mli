@@ -197,9 +197,6 @@ val build_goal_task_index_for_config :
   Masc_domain.task list ->
   (string, Masc_domain.task list) Hashtbl.t
 
-val build_task_goal_index_for_config :
-  Workspace_utils_backend_setup.config -> (string, string list) Hashtbl.t
-
 val build_task_goal_map_for_config :
   Workspace_utils_backend_setup.config -> string list Task_id_map.t
 

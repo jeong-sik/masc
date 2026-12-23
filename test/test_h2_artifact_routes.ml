@@ -274,42 +274,6 @@ let test_goal_planning_workspace_read_h1_h2 () =
     pair_status "duplicate planning workspace" 400 duplicate;
     pair_code "duplicate planning workspace" "invalid_workspace_precondition" duplicate)
 
-let test_goal_candle_access_and_fresh_read () =
-  with_gateway (fun ~base_path ~worker ~player:_ ~admin ~admin_actor:_ gateway ->
-    let root = Filename.concat base_path ".masc" in
-    let path = "/api/v1/dashboard/goals/candle?goal_id=goal-1&expected_base_path="
-      ^ Uri.pct_encode base_path ^ "&expected_masc_root=" ^ Uri.pct_encode root in
-    pair_status "anonymous Candle" 401 (both gateway path);
-    pair_status "worker Candle" 403 (both gateway ~auth:worker path);
-    pair_status "unbound Candle" 400
-      (both gateway ~auth:admin "/api/v1/dashboard/goals/candle?goal_id=goal-1");
-    let wrong = "/api/v1/dashboard/goals/candle?goal_id=goal-1&expected_base_path="
-      ^ Uri.pct_encode base_path ^ "&expected_masc_root=" ^ Uri.pct_encode (root ^ "-other") in
-    pair_status "wrong workspace Candle" 409 (both gateway ~auth:admin wrong);
-    let first_h1, first_h2 = both gateway ~auth:admin path in
-    List.iter (fun reply ->
-      check_status "admin Candle" 200 reply;
-      check (option string) "workspace admission receipt" (Some "matched-v1") (header "x-masc-workspace-read" reply);
-      check (option string) "Candle is never cached" (Some "private, no-store") (header "cache-control" reply);
-      check bool "runtime instance is attached" true (Option.is_some (header "x-masc-runtime-instance-id" reply));
-      check bool "execution epoch is attached" true (Option.is_some (header "x-masc-execution-publication-epoch" reply));
-      check string "exact requested Goal" "goal-1" (field_string "goal_id" (json reply));
-      check string "execution is not inferred" "not_observed" (member "execution" (json reply) |> field_string "state"))
-      [first_h1; first_h2];
-    check_json "same Goal observation over H1 and H2" (json first_h1) (json first_h2);
-    check (option string) "same server instance over both transports"
-      (header "x-masc-runtime-instance-id" first_h1) (header "x-masc-runtime-instance-id" first_h2);
-    check (option string) "same execution epoch over both transports"
-      (header "x-masc-execution-publication-epoch" first_h1) (header "x-masc-execution-publication-epoch" first_h2);
-    let ledger = Filename.concat root "candle-ledger.jsonl" in
-    Out_channel.with_open_bin ledger (fun channel -> Out_channel.output_string channel "{\"broken\":true}\n");
-    let after_h1, after_h2 = both gateway ~auth:admin ~headers:["if-none-match", "*"] path in
-    List.iter (fun reply ->
-      check_status "fresh read after ledger corruption" 200 reply;
-      check string "corrupt ledger is unavailable" "unavailable" (member "ledger" (json reply) |> field_string "state");
-      check string "corrupt row reason" "invalid_row" (member "ledger" (json reply) |> field_string "reason"))
-      [after_h1; after_h2])
-
 let test_goal_confirmation_h1_h2 () =
   with_gateway (fun ~base_path ~worker ~player ~admin ~admin_actor gateway ->
     let config = Masc.Workspace.default_config base_path in
@@ -367,8 +331,6 @@ let test_goal_confirmation_h1_h2 () =
         (header "cache-control" reply);
       check (option string) "proof has server instance" (Some Masc.Build_identity.runtime_instance_id)
         (header "x-masc-runtime-instance-id" reply);
-      check bool "proof has execution epoch" true
-        (Option.is_some (header "x-masc-execution-publication-epoch" reply));
       check string "proof is attributed to authenticated operator" admin_actor
         (field_string "inspection_operator_id" (json reply))) [h1; h2];
     let conditional_h1, conditional_h2 = both gateway ~auth:admin ~headers:["if-none-match", "*"] path in
@@ -791,7 +753,6 @@ let () =
     ["access and workspace", ["H1/H2 parity, publication, body admission", `Quick, test_access_and_preconditions;
        "Schedule reads bind workspaces on H1 and H2", `Quick, test_schedule_workspace_read_h1_h2;
        "Goal planning binds workspace reads on H1 and H2", `Quick, test_goal_planning_workspace_read_h1_h2;
-       "Goal Candle is admin and workspace bound with fresh ledger reads", `Quick, test_goal_candle_access_and_fresh_read;
        "Goal confirmation shares H1 and H2 authority and completion", `Quick, test_goal_confirmation_h1_h2];
      "response capacity", ["a write commits before its H2 capacity refusal", `Quick,
        test_write_commits_before_response_capacity_refusal]]

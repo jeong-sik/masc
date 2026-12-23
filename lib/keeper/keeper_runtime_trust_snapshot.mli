@@ -41,18 +41,6 @@ val latest_decision_json :
     the file every time. A read that fails is reported and answers [None],
     and nothing is kept. *)
 
-(** Trust fields for a row built without reading the Keeper, such as the
-    dashboard row shown when a Keeper's row could not be built. The row needs
-    attention. No receipt was read, so [operator_disposition] and
-    [operator_disposition_reason] are [null]. The fields are the ones every
-    trust projection writes, from the same serializer. *)
-val unread_keeper_json :
-  disposition:Keeper_trust_disposition.t ->
-  disposition_reason:Keeper_runtime_trust_snapshot_core.disposition_reason ->
-  attention_reason:Keeper_runtime_trust_snapshot_core.attention_reason ->
-  next_human_action:string ->
-  Yojson.Safe.t
-
 module For_testing : sig
 
 

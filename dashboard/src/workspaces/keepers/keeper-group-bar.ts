@@ -4,7 +4,7 @@ import { authSession, canAccessMemberWorkspace, sessionEpoch } from '../../core/
 import { fetchConfiguredKeeperGroups } from '../../api/dashboard-shell-groups'
 import { compareKeeperGroupNames, keeperGroupLabel, keeperGroupName, type KeeperGroupObservation } from '../../lib/keeper-group'
 import { persistentSignal } from '../../lib/persisted-ui-signal'
-import type { DashboardShellGroup } from '../../types/dashboard-execution'
+import type { DashboardShellGroup } from '../../types/keeper-group'
 import { defaultPatchbayTransport, type PatchbayTransport } from '../lanes/patchbay-relay'
 import { canAdminOperatorKeeper } from './keeper-access'
 import { KeeperGroupSettings, type GroupSettingsTransport } from './keeper-group-settings'

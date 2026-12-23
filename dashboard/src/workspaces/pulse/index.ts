@@ -38,7 +38,6 @@ import { UPlotChart, type UPlotSeriesSpec } from '../../components/primitives/up
 import { ShellIcon, type ShellIconName } from '../../shell/icons'
 import type { WorkspaceViewProps } from '../types'
 import { OperatorBroadcast } from './operator-broadcast'
-import { PulseObservabilityPanel } from './pulse-observability-panel'
 import {
   loadPulseBundle,
   loadPulseKeepersAfterChange,
@@ -1279,7 +1278,6 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
               </details>
             `
           })()}
-          <${PulseObservabilityPanel} onInspect=${props.onInspect} />
         </div>
       </div>
 

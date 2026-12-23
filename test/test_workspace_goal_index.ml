@@ -88,12 +88,11 @@ let with_activity_counter f =
 ;;
 
 let with_mutation_counter f =
-  let previous = Atomic.get Workspace_hooks.on_task_mutation_fn in
   let count = ref 0 in
   Fun.protect
-    ~finally:(fun () -> Atomic.set Workspace_hooks.on_task_mutation_fn previous)
+    ~finally:(fun () -> Workspace_backlog.install_committed_observer (fun ~base_path:_ -> ()))
     (fun () ->
-       Atomic.set Workspace_hooks.on_task_mutation_fn (fun () -> incr count);
+       Workspace_backlog.install_committed_observer (fun ~base_path:_ -> incr count);
        f (fun () -> !count))
 ;;
 
@@ -316,14 +315,6 @@ let test_add_task_persists_goal_link () =
         "config-aware index sees linked task"
         1
         (Workspace_goal_index.tasks_for_goal index ~goal_id:"goal-a");
-      let task_goal_index =
-        Workspace_goal_index.build_task_goal_index_for_config config
-      in
-      check_bool
-        "reverse index sees linked goal"
-        true
-        (try List.mem "goal-a" (Hashtbl.find task_goal_index "task-001") with
-         | Not_found -> false);
       let task_goal_map =
         Workspace_goal_index.build_task_goal_map_for_config config
       in
@@ -339,18 +330,18 @@ let test_add_task_persists_goal_link () =
 
 let test_creation_observer_can_read_under_index_lock () =
   with_test_env (fun config ->
-    let hook = Workspace_hooks.on_task_mutation_fn in
-    let saved = Atomic.get hook in
     let observed = ref None in
-    let observe () =
+    let observe ~base_path:_ =
       let path = Workspace_goal_membership.goal_task_links_lock_path config in
       match Workspace_utils_ops.try_with_file_lock config path (fun () ->
               Workspace_goal_index.read_goal_task_links config) with
       | Lock_acquired links -> observed := Some links
       | Lock_contended | Lock_unavailable _ -> ()
     in
-    Fun.protect ~finally:(fun () -> Atomic.set hook saved) (fun () ->
-      Atomic.set hook observe;
+    Fun.protect
+      ~finally:(fun () -> Workspace_backlog.install_committed_observer (fun ~base_path:_ -> ()))
+      (fun () ->
+      Workspace_backlog.install_committed_observer observe;
       match Workspace.add_task_with_result ~goal_id:"goal-a" config
               ~title:"linked" ~priority:1 ~description:"" with
       | Error error -> Alcotest.fail (Workspace.add_task_error_to_string error)

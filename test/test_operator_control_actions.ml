@@ -168,7 +168,6 @@ let test_pending_confirmation_mutations_invalidate_snapshot_views () =
       ignore (Workspace.init config ~agent_name:(Some "operator"));
       let ctx = operator_ctx env sw config "operator" in
       Operator_control.invalidate_snapshot_cache ();
-      Dashboard_projection_cache.invalidate_snapshot_json ~config;
       let snapshot () =
         Operator_control.snapshot_json ~audience:Dashboard_projection_read.Admin_sessions ~actor:"operator" ~view:"summary"
           ~include_messages:false ~include_keepers:false ctx
@@ -202,9 +201,6 @@ let test_pending_confirmation_mutations_invalidate_snapshot_views () =
       Alcotest.(check int) "prewarmed queue is empty" 0
         (List.length (pending (snapshot ())));
 
-      let generation_before_preview =
-        Dashboard_projection_cache.snapshot_invalidation_generation ()
-      in
       let valid =
         action
           (`Assoc
@@ -212,18 +208,9 @@ let test_pending_confirmation_mutations_invalidate_snapshot_views () =
             ; "description", `String "created by operator"
             ])
       in
-      Alcotest.(check bool) "preview invalidates dashboard projection" true
-        (Dashboard_projection_cache.snapshot_invalidation_generation ()
-         > generation_before_preview);
       Alcotest.(check int) "preview appears after cached empty snapshot" 1
         (List.length (pending (snapshot ())));
-      let generation_before_deny =
-        Dashboard_projection_cache.snapshot_invalidation_generation ()
-      in
       ignore (confirm (token valid) "deny" |> Result.get_ok);
-      Alcotest.(check bool) "deny invalidates dashboard projection" true
-        (Dashboard_projection_cache.snapshot_invalidation_generation ()
-         > generation_before_deny);
       Alcotest.(check int) "denied preview disappears immediately" 0
         (List.length (pending (snapshot ())));
 

@@ -112,8 +112,6 @@ let test_actual_writes_keep_independent_and_trailing_read_debt () =
             both_views observed);
           tools = (fun _ -> incr tool_reads;
             Dashboard_snapshot.Tools_ready (`Assoc ["read", `Int !tool_reads]));
-          telemetry = (fun ~now:_ _ ->
-            {Telemetry_unified.json = `Assoc []; next_change_at_unix = None; read_failed = false});
           cost_24h = (fun ~now:_ _ -> empty_cost_obs);
         } in
         Sources.For_testing.with_readers readers (fun () ->
@@ -194,8 +192,6 @@ let check_shell_republication trigger () =
             { shell = `Assoc ["read", `Int read; counts]
             ; shell_light = `Assoc ["light_read", `Int read; counts] });
           tools = (fun _ -> Dashboard_snapshot.Tools_ready (`Assoc []));
-          telemetry = (fun ~now:_ _ ->
-            {Telemetry_unified.json = `Assoc []; next_change_at_unix = None; read_failed = false});
           cost_24h = (fun ~now:_ _ -> empty_cost_obs);
         } in
         (* The pair installed when the notice arrives, read in the notice
@@ -254,11 +250,6 @@ let test_cost_24h_warms_independently_and_signals_shell_on_change () =
           shell = (fun _ ->
             both_views (`Assoc [ "cost_24h_usd", Json_util.float_opt_to_json !cached_cost ]));
           tools = (fun _ -> Dashboard_snapshot.Tools_ready (`Assoc []));
-          telemetry = (fun ~now:_ _ ->
-            { Telemetry_unified.json = `Assoc []
-            ; next_change_at_unix = None
-            ; read_failed = false
-            });
           cost_24h = (fun ~now:_ _ ->
             incr cost_reads;
             if !cost_reads = 1 then (
@@ -315,11 +306,6 @@ let test_cost_24h_retries_transient_failure_and_recovers_after_cache_eviction ()
           shell = (fun _ ->
             both_views (`Assoc [ "cost_24h_usd", Json_util.float_opt_to_json !cached_cost ]));
           tools = (fun _ -> Dashboard_snapshot.Tools_ready (`Assoc []));
-          telemetry = (fun ~now:_ _ ->
-            { Telemetry_unified.json = `Assoc []
-            ; next_change_at_unix = None
-            ; read_failed = false
-            });
           cost_24h = (fun ~now:_ _ ->
             incr cost_reads;
             match !cost_reads with
@@ -414,8 +400,6 @@ let test_model_metrics_notify_on_24h_expiry_without_writes () =
         let readers : Sources.For_testing.readers = {
           shell = (fun _ -> Eio.Promise.await shell_release; both_views (`Assoc []));
           tools = (fun _ -> Dashboard_snapshot.Tools_ready (`Assoc []));
-          telemetry = (fun ~now:_ _ ->
-            { Telemetry_unified.json = `Assoc []; next_change_at_unix = None; read_failed = false });
           cost_24h = (fun ~now _ ->
             let obs = Metrics.observe_cost_24h_usd ~base_path ~now in
             last_sample := now;
@@ -568,8 +552,6 @@ let test_a_shell_that_says_nothing_new_is_not_announced () =
         let readers : Sources.For_testing.readers = {
           shell = (fun _ -> { shell = view (); shell_light = view () });
           tools = (fun _ -> Dashboard_snapshot.Tools_ready (`Assoc []));
-          telemetry = (fun ~now:_ _ ->
-            {Telemetry_unified.json = `Assoc []; next_change_at_unix = None; read_failed = false});
           cost_24h = (fun ~now:_ _ -> empty_cost_obs);
         } in
         let published = Eio.Stream.create 8 and announced = Eio.Stream.create 8 in

@@ -4,8 +4,6 @@
     dashboard surface through a single namespace:
     - {!Server_dashboard_http_core}
     - {!Server_dashboard_http_runtime_info}
-    - {!Server_dashboard_http_execution_surfaces}
-    - {!Server_dashboard_http_namespace_truth}
     - {!Server_dashboard_http_composite_enrich}
 
     Plus its own helpers and types — board / memory /
@@ -13,12 +11,10 @@
     keeper composite / operator
     action+confirm HTTP route entries.
 
-    Reached via [open Server_dashboard_http] in 2
-    routing modules (server_routes_http_routes_dashboard,
-    server_h2_gateway), via dotted call from
-    server_runtime_bootstrap, and via the
-    [module SDH = Masc.Server_dashboard_http] alias
-    in [test/test_hitl_approval]. *)
+    Reached via [open Server_dashboard_http] in the two route modules
+    (server_routes_http_routes_dashboard,
+    server_routes_http_routes_keeper_gate), and via dotted call from
+    server_runtime_bootstrap. *)
 
 include module type of struct
   include Server_dashboard_http_core
@@ -26,14 +22,6 @@ end
 
 include module type of struct
   include Server_dashboard_http_runtime_info
-end
-
-include module type of struct
-  include Server_dashboard_http_execution_surfaces
-end
-
-include module type of struct
-  include Server_dashboard_http_namespace_truth
 end
 
 (** {1 Approval-resolve HTTP error} *)
@@ -154,7 +142,15 @@ val dashboard_keeper_composite_json :
   Keeper_registry.registry_entry ->
   Yojson.Safe.t
 
-(** {1 Operator action / confirm} *)
+(** {1 Operator digest, action and confirm} *)
+
+val operator_digest_http_json :
+  state:Mcp_server.server_state ->
+  clock:float Eio.Time.clock_ty Eio.Resource.t ->
+  actor:string option ->
+  (Yojson.Safe.t, string) result
+(** The workspace's digest, read when it is asked on a pool worker. [actor]
+    chooses which waiting confirmations are listed as visible. *)
 
 val legacy_operator_keeper_caller : unit -> Keeper_access.caller
 
@@ -198,31 +194,3 @@ val operator_confirm_for_caller_http_json :
 (** Confirms with the caller admitted by {!Auth_gate}. *)
 
 val operator_error_json : string -> Yojson.Safe.t
-
-(** {1 Cold-start bootstrap aggregator}
-
-    Returns the snapshot of multiple dashboard slices in a single JSON
-    payload so the frontend cold start does not fan out into N
-    parallel HTTP calls.  Per-slice exceptions are captured and
-    surfaced as a JSON object under the slice key:
-    {"error":"slice_unavailable", "slice":"<name>"}.  A single
-    broken slice therefore does not 500 the whole bootstrap.
-
-    Single SSOT — both the HTTP/1.1 router and the HTTP/2 gateway
-    call this function so the payload shape and slice list cannot
-    drift between transports. *)
-val dashboard_bootstrap_http_json :
-  ?include_request_auth:bool ->
-  state:Mcp_server.server_state ->
-  sw:Eio.Switch.t ->
-  clock:float Eio.Time.clock_ty Eio.Resource.t ->
-  Httpun.Request.t ->
-  Yojson.Safe.t
-
-(** {1 Multi-Core Dashboard Pre-warming} *)
-
-val warm_dashboard_surfaces : Mcp_server.server_state -> unit
-(** Concurrently pre-warms primary dashboard surfaces (shell, board,
-    config, keeper-memory-health, task-history) across worker
-    domains using the multi-core domain pool so initial requests hit warm
-    caches instantly. *)

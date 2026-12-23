@@ -11,6 +11,7 @@ import { html } from '../../lib/html'
 import { Chip } from './prompt-chip'
 import type { DefaultPrompts, PartResult, RestoreReport, RuntimeOutcome } from './presets-wire'
 import { noteStyle } from './prompt-styles'
+import { idleJobsNotice } from './runtime-info-format'
 
 
 function Skipped({ rows }: { rows: readonly { readonly key: string; readonly reason: string }[] }) {
@@ -45,12 +46,13 @@ function RuntimeLine({ runtime }: { runtime: RuntimeOutcome }) {
       return html`<div role="alert" className="ap-error">runtime.toml 을 바꾸지 못했습니다: ${runtime.error}</div>`
     case 'committed': {
       const { commit, exact_output_registry: registry } = runtime
+      const idleJobs = idleJobsNotice(registry)
       return html`
         <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)' }}>
           <div style=${noteStyle}>runtime.toml 의 배정과 lane 을 변경했습니다.</div>
           ${commit.durability === 'unconfirmed' && html`<div style=${{ ...noteStyle, color: 'var(--warn-fg)' }}>디스크에 남았는지 확인하지 못했습니다: ${commit.durability_detail}</div>`}
           ${commit.warnings.map(w => html`<div key=${w.code} style=${{ ...noteStyle, color: 'var(--warn-fg)' }}>${w.code}: ${w.detail}</div>`)}
-          ${registry.status === 'unpublished' && html`<div style=${{ ...noteStyle, color: 'var(--warn-fg)' }}>exact-output lane 은 서버를 다시 시작해야 새 선언으로 실행됩니다.</div>`}
+          ${idleJobs !== null && html`<div style=${{ ...noteStyle, color: 'var(--warn-fg)' }}>${idleJobs}</div>`}
           ${registry.status === 'kept' && html`<div style=${{ ...noteStyle, color: 'var(--warn-fg)' }}>exact-output lane 은 이전 선언으로 실행됩니다: ${registry.reason}</div>`}
         </div>
       `
@@ -80,7 +82,8 @@ export function restoreSummary(report: RestoreReport) {
     return { tone: 'warning', border: 'var(--warn-border)', text: '일부만 복원했습니다' } as const
   }
   if (runtime.status === 'committed' && (runtime.commit.durability === 'unconfirmed'
-    || runtime.commit.warnings.length > 0 || runtime.exact_output_registry.status !== 'applied')) {
+    || runtime.commit.warnings.length > 0 || runtime.exact_output_registry.status === 'kept'
+    || idleJobsNotice(runtime.exact_output_registry) !== null)) {
     return { tone: 'warning', border: 'var(--warn-border)', text: '복원 결과를 확인해 주세요' } as const
   }
   return { tone: 'success', border: 'var(--ok-border)', text: '복원했습니다' } as const

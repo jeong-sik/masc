@@ -39,8 +39,11 @@ describe('restoreSummary', () => {
     expect(summary.text).toBe('복원 결과를 확인해 주세요')
   })
 
-  it('asks the operator to check when the exact-output lanes were not applied', () => {
-    const summary = restoreSummary(report({ ...settledCommit, exact_output_registry: { status: 'unpublished', requires_restart: true } }))
-    expect(summary.text).toBe('복원 결과를 확인해 주세요')
+  it('asks the operator to check when the internal jobs do not run, not when the file has none', () => {
+    const unpublished = (reason: string | null) => restoreSummary(report({
+      ...settledCommit, exact_output_registry: { status: 'unpublished', requires_restart: false, reason },
+    }))
+    expect(unpublished('verifier_exact has no usable slot').text).toBe('복원 결과를 확인해 주세요')
+    expect(unpublished(null).tone).toBe('success')
   })
 })

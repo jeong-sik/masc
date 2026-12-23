@@ -89,5 +89,5 @@ export const committedRuntime = {
     warnings: [{ code: 'runtime_config_lock_release_unconfirmed', detail: 'flock release returned EIO' }],
     ignored_legacy_keys: [],
   },
-  exact_output_registry: { status: 'unpublished', requires_restart: true },
+  exact_output_registry: { status: 'unpublished', requires_restart: false, reason: 'verifier_exact has no usable slot' },
 }

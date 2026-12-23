@@ -776,9 +776,10 @@ connect-timeout-s = 600.0
 # resolved runtime.toml's [providers.<id>] table. A save rebuilds the Exact
 # registry with the write, and its response says what happened under
 # application.exact_output_registry: "applied" (rebuilt now), "unpublished"
-# (no registry is running; the next boot publishes one), or "kept" (neither the
-# saved text nor the file it replaced rebuilds one; the old registry keeps
-# serving, and the next boot will not publish one until the file is fixed).
+# (none is running and the saved text builds none, at the next boot either;
+# reason says why), or "kept" (neither the saved text nor the file it replaced
+# rebuilds one; the old registry keeps serving, and the next boot will not
+# publish one until the file is fixed).
 # Each visited Exact candidate retains its own deadline. Their HTTP wait can
 # accumulate across sequential candidates; this is not a deadline for the
 # whole Librarian pass, its CLI tail, or Memory processing.

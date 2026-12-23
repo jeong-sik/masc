@@ -754,7 +754,6 @@ let summary_observation_inner ~read_runtime ~read_pending ~read_approval_audit ~
   { Dashboard_projection_read.json =
       (summary_json_of_raw ~latest_tool_call ~recent_tool_calls_unavailable ~meta raw
        |> Keeper_status_bridge.with_read_diagnostics raw.reading)
-  ; next_deadline_unix = None
   ; completeness }
 ;;
 
@@ -765,7 +764,6 @@ let read_approval_audit (config : Workspace.config) ~n keeper_name =
 type summary_source = {
   read_summary : unit -> Dashboard_projection_read.observation;
   read_runtime : unit -> Keeper_status_bridge.runtime_reading;
-  observed_identity : unit -> string;
 }
 
 let make_source ~read_pending ~read_approval_audit ~read_call ~profile_snapshot ~config ~meta =
@@ -776,12 +774,11 @@ let make_source ~read_pending ~read_approval_audit ~read_call ~profile_snapshot 
     Keeper_status_bridge.observe_runtime config (Eio.Lazy.force effective))
   in
   let read_runtime () = Eio.Lazy.force runtime in
-  let observed_identity () = identity ~config ~meta (read_runtime ()) in
   let read_summary () =
     let meta = Eio.Lazy.force effective in
     summary_observation_inner ~read_runtime ~read_pending ~read_approval_audit ~read_call ~config ~meta
   in
-  {read_summary; read_runtime; observed_identity}
+  {read_summary; read_runtime}
 ;;
 
 let summary_source ~(config : Workspace.config) ~meta =
@@ -796,28 +793,25 @@ let summary_source ~(config : Workspace.config) ~meta =
 
 let summary_observation ~config ~meta = (summary_source ~config ~meta).read_summary ()
 
-let fleet_sources ~keeper_names ~read_policy ~profile_snapshot ~(config : Workspace.config) =
+let fleet_sources ~keeper_names ~profile_snapshot ~(config : Workspace.config) =
   let calls = Eio.Lazy.from_fun ~cancel:`Restart (fun () -> latest_calls config keeper_names) in
   let read_call ~keeper_name =
     call_for_keeper (Eio.Lazy.force calls) ~keeper_name
   in
   let read_pending = fleet_pending_reader ~base_path:config.base_path in
-  let read_audit = match read_policy with
-    | Dashboard_projection_read.Current ->
-      let audit = Eio.Lazy.from_fun ~cancel:`Restart (fun () ->
-        Keeper_approval.Audit.latest_rows_by_keeper ~base_path:config.base_path) in
-      (fun name -> (Eio.Lazy.force audit) name)
-    | Reuse -> read_approval_audit config ~n:1
+  let audit = Eio.Lazy.from_fun ~cancel:`Restart (fun () ->
+    Keeper_approval.Audit.latest_rows_by_keeper ~base_path:config.base_path)
   in
   let attention ~keeper_name =
     approval_queue_attention_of_projection ~base_path:config.base_path (read_pending ~keeper_name)
   in
-  make_source ~read_pending ~read_call ~read_approval_audit:read_audit
+  make_source ~read_pending ~read_call
+    ~read_approval_audit:(fun name -> (Eio.Lazy.force audit) name)
     ~profile_snapshot:(Some profile_snapshot) ~config, attention
 ;;
 
-let fleet_readers ~keeper_names ~read_policy ~profile_snapshot ~config =
-  let sources, approvals = fleet_sources ~keeper_names ~read_policy ~profile_snapshot ~config in
+let fleet_readers ~keeper_names ~profile_snapshot ~config =
+  let sources, approvals = fleet_sources ~keeper_names ~profile_snapshot ~config in
   (fun ~meta -> (sources ~meta).read_summary ()), approvals
 ;;
 

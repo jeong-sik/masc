@@ -87,9 +87,6 @@ val of_ledgers :
 val read : base_path:string -> keeper_names:string list -> t
 (** Read both ledgers of each named Keeper, in the order given. *)
 
-val read_error_to_string : read_error -> string
-(** One line naming the Keeper, the ledger and the problem. *)
-
 val to_yojson : t -> Yojson.Safe.t
 (** [{"keepers": [...], "errors": [...]}]. Times are Unix seconds. An absent
     section is [null]. *)

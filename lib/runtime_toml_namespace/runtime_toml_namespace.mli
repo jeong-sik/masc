@@ -55,7 +55,7 @@ type t =
   | Result_filter  (** limits of the stored-result filter *)
   | Attachments  (** durable attachment store size limits *)
   | Maintenance  (** JSONL retention and maintenance settings *)
-  | Operator  (** operator snapshot cache settings *)
+  | Operator  (** Keeper list cache, executor and GC settings *)
   | Host_pressure  (** host fd pressure poller settings *)
   | Transport  (** HTTP/2 and HTTPS transport settings *)
   | Sandbox  (** keeper sandbox and microVM settings *)

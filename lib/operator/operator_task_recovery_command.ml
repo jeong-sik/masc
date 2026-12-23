@@ -220,7 +220,7 @@ let audit config ~actor command ~outcome =
 
 let audit_json = Audit_log.write_result_to_json
 
-let success_json ~audit ~post_commit_errors command = function
+let success_json ~audit command = function
   | Recovered_to_todo (result : Workspace.operator_task_recovery_result) ->
     `Assoc
       [ "schema", `String result_schema
@@ -232,10 +232,7 @@ let success_json ~audit ~post_commit_errors command = function
       ; "status", `String "todo"
       ; "backlog_version", `Int result.backlog_version
       ; ( "post_commit_errors"
-        , `List
-            (List.map
-               (fun detail -> `String detail)
-               (result.post_commit_errors @ post_commit_errors)) )
+        , `List (List.map (fun detail -> `String detail) result.post_commit_errors) )
       ; "audit", audit
       ]
   | Reconciled_verification
@@ -251,8 +248,7 @@ let success_json ~audit ~post_commit_errors command = function
       ; "reconciled_attempt", `Int result.reconciled_attempt
       ; "repair_detail", `String result.repair_detail
       ; "review_scheduled", `Bool result.review_scheduled
-      ; ( "post_commit_errors"
-        , `List (List.map (fun detail -> `String detail) post_commit_errors) )
+      ; "post_commit_errors", `List []
       ; "audit", audit
       ]
 ;;

@@ -365,7 +365,7 @@ Fact_cell.settle cell seen ~step:(fun held -> fact.step held written)
   | `tool_calls` | `Dated_jsonl.last_rows` 의 읽기. `read_recent_result` 와 같은 엄격한 읽기다 | 깨진 줄도 한 줄로 센다. 읽기 색인 파일은 곁 파일로 건너뛴다(아래) |
   | `receipt` | `find_latest_entry_result` 로 가장 새 온전한 줄(`dated_jsonl.mli:275`) | `read_latest_receipt` 가 지금 쓰는 읽기다(`keeper_execution_receipt.ml:769-779`) |
   | `turn_record` | `read_recent_result` 로 한 줄 | TurnRecord reader 는 지금도 실패를 돌려준다(`keeper_context_observation_projection.ml:73-117`) |
-  | `metrics_recent` | 같은 함수로 120줄 | 최근 활동 5줄도 이 값의 끝에서 얻는다(`Keeper_status_metrics.recent_activity_lines`). 엄격한 읽기가 거부한 저장소는 전처럼 너그럽게 5줄을 읽는다. 새 날짜 파일부터 5줄이 찰 때까지 거슬러 열고, 못 열거나 읽다가 잘린 날짜 파일에서 예외를 낸다(`Sys_error`, `End_of_file`). 그 예외는 Keeper 행을 통째로 뺀다. 이 RFC 이전과 같다. 120줄을 다 읽으러 가면 엄격한 읽기가 거부한 그 파일까지 가므로 5줄만 묻는다 |
+  | `metrics_recent` | 같은 함수로 120줄 | 최근 활동과 최근 도구 이름은 뒤에 운영 보기에서 지웠고, 이 문서에서 그 둘을 말하는 문장은 지우기 전 코드다. 최근 활동 5줄도 이 값의 끝에서 얻는다(`Keeper_status_metrics.recent_activity_lines`). 엄격한 읽기가 거부한 저장소는 전처럼 너그럽게 5줄을 읽는다. 새 날짜 파일부터 5줄이 찰 때까지 거슬러 열고, 못 열거나 읽다가 잘린 날짜 파일에서 예외를 낸다(`Sys_error`, `End_of_file`). 그 예외는 Keeper 행을 통째로 뺀다. 이 RFC 이전과 같다. 120줄을 다 읽으러 가면 엄격한 읽기가 거부한 그 파일까지 가므로 5줄만 묻는다 |
   | `turn_audit` | `find_latest_entry_result` 에 `tool_audit_of_metrics_row` 를 넘긴 엄격한 찾기 | `Dated_jsonl.newest_selected` 의 읽기다 |
 
 - 엄격한 읽기는 `YYYY-MM/DD.jsonl` 모양의 일반 파일만 받는다. symlink 와 낯선 이름은 `Error` 다(`dated_jsonl.mli:267-273`). 그런 저장소의 칸은 채워지지 않고, 행은 지금 reader 로 읽는다. 보이는 값은 그대로다.

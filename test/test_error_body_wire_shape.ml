@@ -1,10 +1,9 @@
-(** Wire-shape assertions for [error_body] — the error-envelope SSOT.
+(** Wire-shape assertions for [Mcp_error_code.error_body].
 
     The tests pin the standalone JSON-RPC error-body contract and the
     JSON-RPC 2.0 §5.1 [["id": null]] default. *)
 
 open Alcotest
-module R = Server_mcp_transport_http_respond
 module C = Masc.Mcp_error_code
 
 (* JSON equality with stable key order: compare normalised string
@@ -18,7 +17,7 @@ let pp_json fmt j = Format.pp_print_string fmt (Yojson.Safe.to_string j)
 let json_testable : Yojson.Safe.t Alcotest.testable = testable pp_json json_eq
 
 let test_error_body_includes_id_null_by_default () =
-  let body = R.error_body ~code:C.Internal_error "boom" in
+  let body = C.error_body ~code:C.Internal_error "boom" in
   let expected =
     `Assoc
       [
@@ -36,7 +35,7 @@ let test_error_body_includes_id_null_by_default () =
 
 let test_error_body_echoes_request_id () =
   let body =
-    R.error_body ~id:(`Int 42) ~code:C.Method_not_found "no such method"
+    C.error_body ~id:(`Int 42) ~code:C.Method_not_found "no such method"
   in
   let expected =
     `Assoc
@@ -56,7 +55,7 @@ let test_error_body_echoes_request_id () =
 let test_error_body_includes_data_when_supplied () =
   let data = `Assoc [ ("provider", `String "anthropic"); ("budget_ms", `Int 30000) ] in
   let body =
-    R.error_body ~data ~code:C.Provider_timeout "upstream stalled"
+    C.error_body ~data ~code:C.Provider_timeout "upstream stalled"
   in
   let expected =
     `Assoc
@@ -81,7 +80,7 @@ let test_auth_failure_code_is_nested_in_jsonrpc_error_data () =
          (Masc_domain.Auth_error.InvalidToken "stored token is no longer valid"))
   in
   let body =
-    R.error_body
+    C.error_body
       ?data:(Server_mcp_transport_http_protocol.auth_failure_data failure)
       ~code:C.Auth_error
       failure.message
@@ -117,7 +116,7 @@ let test_wire_byte_change_documented () =
             ] );
       ]
   in
-  let pr2_with_id_null = R.error_body ~code:C.Auth_error "Unauthorized" in
+  let pr2_with_id_null = C.error_body ~code:C.Auth_error "Unauthorized" in
   let differ = Yojson.Safe.to_string pr1_baseline_no_id
             <> Yojson.Safe.to_string pr2_with_id_null in
   if not differ then

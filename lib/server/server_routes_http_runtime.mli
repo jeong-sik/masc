@@ -26,7 +26,7 @@ val is_dashboard_spa_deep_link : string -> bool
 val json_rpc_error : Mcp_error_code.t -> string -> string
 (** [json_rpc_error code message] returns the canonical
     JSON-RPC 2.0 error envelope as a string:
-    [{"jsonrpc":"2.0","error":{"code":<code>,"message":"<msg>"},"id":null}].
+    [{"jsonrpc":"2.0","id":null,"error":{"code":<code>,"message":"<msg>"}}].
     Delegates to {!Mcp_error_code.jsonrpc_error_body}.
     Message is `String.escaped`-quoted; callers must not pre-
     escape. *)

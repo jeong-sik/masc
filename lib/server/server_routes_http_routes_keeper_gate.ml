@@ -98,10 +98,16 @@ type lane =
 type mode_refusal =
   | Auto_judge_unavailable of string
   | Mode_not_saved of string
+  | Another_mode_in_force
 
 let set_lane_mode = function
   | Workspace_calls -> Keeper_gate_mode.set
   | External_services -> Keeper_gate_mode.set_external
+;;
+
+let set_lane_mode_if_current = function
+  | Workspace_calls -> Keeper_gate_mode.set_if_current
+  | External_services -> Keeper_gate_mode.set_external_if_current
 ;;
 
 let lane_event = function
@@ -131,7 +137,7 @@ let recover_after ~(config : Workspace.config) ~actor (change : Keeper_gate_mode
        Recovery_failed detail)
 ;;
 
-let save_mode ~(config : Workspace.config) ~actor lane mode =
+let save_mode ?expected ~(config : Workspace.config) ~actor lane mode =
   let ( let* ) = Result.bind in
   let* () =
     match mode with
@@ -141,8 +147,15 @@ let save_mode ~(config : Workspace.config) ~actor lane mode =
     | Keeper_gate_mode.Manual | Keeper_gate_mode.Always_allow -> Ok ()
   in
   let* (change : Keeper_gate_mode.change) =
-    set_lane_mode lane config ~actor mode
-    |> Result.map_error (fun detail -> Mode_not_saved detail)
+    match expected with
+    | None ->
+      set_lane_mode lane config ~actor mode
+      |> Result.map_error (fun detail -> Mode_not_saved detail)
+    | Some expected ->
+      (match set_lane_mode_if_current lane config ~actor ~expected mode with
+       | Ok (Some change) -> Ok change
+       | Ok None -> Error Another_mode_in_force
+       | Error detail -> Error (Mode_not_saved detail))
   in
   Server_dashboard_http.invalidate_gate_snapshots ~base_path:config.base_path;
   Sse.broadcast
@@ -183,6 +196,8 @@ let handle_gate_mode_body_for_lane lane state operator_name request reqd body_st
         | Error (Auto_judge_unavailable detail) ->
           refuse `Service_unavailable ("Auto Judge unavailable: " ^ detail)
         | Error (Mode_not_saved message) -> refuse `Bad_request message
+        | Error Another_mode_in_force ->
+          refuse `Conflict "another approval mode is in force"
         | Ok (change, recovery) ->
           respond_json_value_with_cors request reqd (gate_mode_change_json change recovery)))
 ;;

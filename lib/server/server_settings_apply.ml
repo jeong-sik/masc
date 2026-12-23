@@ -289,37 +289,44 @@ let write_repository { config; agent = _; config_root = _ } { name = id; here; t
   settled (store ())
 ;;
 
-let write_approval_mode { config; agent; config_root = _ } { name; text; here = _ } =
-  let gate lane =
-    match Keeper_gate_mode.of_string text with
-    | None -> Refused "it is not an approval mode"
-    | Some mode ->
-      (match Gate.save_mode ~config ~actor:agent lane mode with
-       | Ok ((_ : Keeper_gate_mode.change), (_ : Gate.gate_mode_recovery)) -> Written
-       | Error (Gate.Auto_judge_unavailable reason | Gate.Mode_not_saved reason) ->
-         Refused reason)
+let write_approval_mode { config; agent; config_root = _ } { name; text; here } =
+  let modes of_string =
+    match of_string text, Option.bind here of_string with
+    | None, _ -> Error (Refused "it is not an approval mode")
+    | Some _, None -> Error (Refused "the approval mode in force here is not known")
+    | Some mode, Some expected -> Ok (mode, expected)
   in
-  match Capture.approval_of_name name with
-  | None -> Refused "this release has no such approval mode"
-  | Some Capture.Workspace_calls -> gate Gate.Workspace_calls
-  | Some Capture.External_services -> gate Gate.External_services
-  | Some (Capture.Keeper_tools keeper_name) ->
-    (match Keeper_tool_approval_mode.mode_of_string text with
-     | None -> Refused "it is not an approval mode"
-     | Some mode ->
-       (match
-          Keeper_tool_approval_mode.set
-            (Keeper_tool_approval_mode.shared ())
-            ~base_path:config.base_path
-            ~actor:agent
-            ~keeper_name
-            mode
-        with
-        | Error reason -> Refused reason
-        | Ok Keeper_tool_approval_mode.Applied -> Written
-        | Ok (Keeper_tool_approval_mode.Applied_audit_failed reason) ->
+  let gate lane =
+    let* mode, expected = modes Keeper_gate_mode.of_string in
+    match Gate.save_mode ~expected ~config ~actor:agent lane mode with
+    | Ok ((_ : Keeper_gate_mode.change), (_ : Gate.gate_mode_recovery)) -> Ok Written
+    | Error Gate.Another_mode_in_force -> Error Conflict
+    | Error (Gate.Auto_judge_unavailable reason | Gate.Mode_not_saved reason) ->
+      Error (Refused reason)
+  in
+  settled
+    (match Capture.approval_of_name name with
+     | None -> Error (Refused "this release has no such approval mode")
+     | Some Capture.Workspace_calls -> gate Gate.Workspace_calls
+     | Some Capture.External_services -> gate Gate.External_services
+     | Some (Capture.Keeper_tools keeper_name) ->
+       let* mode, expected = modes Keeper_tool_approval_mode.mode_of_string in
+       let* outcome =
+         Keeper_tool_approval_mode.set_if_current
+           (Keeper_tool_approval_mode.shared ())
+           ~base_path:config.base_path
+           ~actor:agent
+           ~keeper_name
+           ~expected
+           mode
+         |> refuse
+       in
+       (match outcome with
+        | None -> Error Conflict
+        | Some Keeper_tool_approval_mode.Applied -> Ok Written
+        | Some (Keeper_tool_approval_mode.Applied_audit_failed reason) ->
           Log.Server.warn "settings import: %s: no audit record: %s" name reason;
-          Written))
+          Ok Written))
 ;;
 
 (* The Skill list is read again so that a Keeper can use what arrived. *)
@@ -347,19 +354,29 @@ let write_skill { config; agent = _; config_root = _ } ~installed_revision packa
        Unconfirmed ("the Skill is saved and the Skill list did not follow: " ^ reason))
 ;;
 
-let write_preset { config; agent = _; config_root = _ } ~replaces snapshot =
+let write_preset
+      { config; agent = _; config_root = _ }
+      ~replaces
+      (snapshot : Prompt_preset.snapshot)
+  =
   let base_path = config.base_path in
-  if replaces
-  then (
-    match Prompt_preset.save ~base_path snapshot with
-    | Ok () -> Written
-    | Error reason -> Refused reason)
-  else (
-    match Prompt_preset.create ~base_path snapshot with
-    | Ok () -> Written
-    | Error (Prompt_preset.Already_exists (_ : string)) -> Conflict
-    | Error ((Prompt_preset.Invalid_name _ | Prompt_preset.Failed _) as error) ->
-      Refused (Prompt_preset.create_error_to_string error))
+  match replaces with
+  | Some judged ->
+    let still () =
+      match Capture.preset_here ~config snapshot.name with
+      | Ok (Some files) -> String.equal (Plan.preset_revision files) judged
+      | Ok None | Error (_ : Capture.error) -> false
+    in
+    (match Prompt_preset.replace ~base_path ~still snapshot with
+     | Ok true -> Written
+     | Ok false -> Conflict
+     | Error reason -> Refused reason)
+  | None ->
+    (match Prompt_preset.create ~base_path snapshot with
+     | Ok () -> Written
+     | Error (Prompt_preset.Already_exists (_ : string)) -> Conflict
+     | Error ((Prompt_preset.Invalid_name _ | Prompt_preset.Failed _) as error) ->
+       Refused (Prompt_preset.create_error_to_string error))
 ;;
 
 (* An item [Server_settings_plan] gives no text for never gets here. *)

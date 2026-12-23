@@ -676,6 +676,59 @@ let test_apply_folders_and_rows () =
            Some (Bundle.Document_name.to_string row.name))))
 ;;
 
+(* What the import's saves do when the value they judged is no longer there. *)
+let test_the_saves_compare_again () =
+  with_place (fun place ->
+    let base_path = place.base in
+    let config = Masc.Workspace.default_config base_path in
+    let module Lane = Masc.Keeper_gate_mode in
+    let (_ : Lane.change) =
+      ok "lane" (Lane.set config ~actor:"operator" Lane.Manual)
+    in
+    let lane ~expected mode =
+      ok "lane" (Lane.set_if_current config ~actor:"import" ~expected mode)
+      |> Option.is_some
+    in
+    Alcotest.(check bool)
+      "a lane in another mode"
+      false
+      (lane ~expected:Lane.Auto_judge Lane.Always_allow);
+    Alcotest.(check bool) "keeps it" true (Lane.read ~base_path = Ok Lane.Manual);
+    Alcotest.(check bool)
+      "the judged mode is replaced"
+      true
+      (lane ~expected:Lane.Manual Lane.Always_allow);
+    Alcotest.(check bool) "by the new one" true (Lane.read ~base_path = Ok Lane.Always_allow);
+    let module Tools = Masc.Keeper_tool_approval_mode in
+    let registry = Tools.create () in
+    let tools ~expected mode =
+      ok
+        "tools"
+        (Tools.set_if_current
+           registry
+           ~base_path
+           ~actor:"import"
+           ~keeper_name:"alpha"
+           ~expected
+           mode)
+      |> Option.is_some
+    in
+    Alcotest.(check bool) "a Keeper without a row is on auto" true (tools ~expected:Tools.Auto Tools.Yolo);
+    Alcotest.(check bool) "and now is not" false (tools ~expected:Tools.Auto Tools.Auto);
+    Alcotest.(check bool)
+      "its stance stays"
+      true
+      (Tools.resolve registry ~keeper_name:"alpha" = Tools.Yolo);
+    let module Preset = Masc.Prompt_preset in
+    ok "preset" (Preset.create ~base_path preset |> Result.map_error Preset.create_error_to_string);
+    let other = { preset with description = "from the file" } in
+    let replace still = ok "preset" (Preset.replace ~base_path ~still:(fun () -> still) other) in
+    Alcotest.(check bool) "a preset that changed" false (replace false);
+    Alcotest.(check bool) "stays" true (Preset.load ~base_path preset.name = Ok preset);
+    Alcotest.(check bool) "the judged preset is replaced" true (replace true);
+    Alcotest.(check bool) "whole" true (Preset.load ~base_path preset.name = Ok other))
+;;
+
 let () =
   Alcotest.run
     "Server_settings_transfer"
@@ -712,6 +765,10 @@ let () =
             "folders and the rows of a store"
             `Quick
             test_apply_folders_and_rows
+        ; Alcotest.test_case
+            "the saves compare again"
+            `Quick
+            test_the_saves_compare_again
         ] )
     ]
 ;;

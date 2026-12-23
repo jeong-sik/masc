@@ -123,6 +123,13 @@ val capture :
 val save : base_path:string -> snapshot -> (unit, string) result
 (** Writes the preset directory, replacing a preset of the same name. *)
 
+val replace :
+  base_path:string -> still:(unit -> bool) -> snapshot -> (bool, string) result
+(** Replaces the preset of the same name when [still ()] says the one on disk
+    is the one to replace. [Ok false]: it is not, and nothing was replaced.
+    [still] runs under the lock every save and delete of a preset takes, so it
+    may read the preset and must not save or delete one. *)
+
 type create_error =
   | Invalid_name of string
   | Already_exists of string

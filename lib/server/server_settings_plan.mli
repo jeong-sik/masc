@@ -47,7 +47,7 @@ type write =
       ; package : Builtin_skill_package.package
       }
   | Preset of
-      { replaces : bool
+      { replaces : string option  (** The {!preset_revision} of the one here. *)
       ; snapshot : Prompt_preset.snapshot
       }
 
@@ -63,6 +63,9 @@ val judge
   -> Settings_item.t
   -> judged list
 (** The rows of one item, against what this server holds of it now. *)
+
+val preset_revision : (string * string) list -> string
+(** The digest of a preset's files by path; {!row.seen} of a preset. *)
 
 val digest : string -> string
 (** What {!row.seen} says of a text. A Skill folder has its revision there. *)

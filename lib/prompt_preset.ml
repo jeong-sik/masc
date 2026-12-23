@@ -812,7 +812,11 @@ let add_tracked_lstat acc path =
      | exception Unix.Unix_error _ -> None)
 ;;
 
-(* Both publication paths prepare the complete tree outside the listing.
+(* Held while a preset changes places, so a save that asks what is there
+   replaces exactly that. *)
+let publication = Cross_context_mutex.create ()
+
+(* Every publication path prepares the complete tree outside the listing.
    Only the final atomic operation decides whether a name may be replaced. *)
 let with_staged_preset ~base_path (s : snapshot) publish =
   let failed reason = Failed { name = s.name; reason } in
@@ -831,7 +835,8 @@ let with_staged_preset ~base_path (s : snapshot) publish =
           let staged = Filename.concat holder s.name in
           Fun.protect ~finally:(fun () -> remove_quietly holder) (fun () ->
             let* () = write_preset_files staged s |> Result.map_error failed in
-            publish ~staged ~target)
+            Cross_context_mutex.with_durable_lock publication (fun () ->
+              publish ~staged ~target))
         in
         match write () with
         | result -> result
@@ -847,6 +852,16 @@ let save ~base_path (s : snapshot) =
     then Fs_compat.exchange_paths staged target
     else Fs_compat.rename_noreplace staged target;
     Ok ())
+  |> Result.map_error create_error_to_string
+;;
+
+let replace ~base_path ~still (s : snapshot) =
+  with_staged_preset ~base_path s (fun ~staged ~target ->
+    if still ()
+    then (
+      Fs_compat.exchange_paths staged target;
+      Ok true)
+    else Ok false)
   |> Result.map_error create_error_to_string
 ;;
 
@@ -1528,7 +1543,10 @@ let delete ~base_path name =
         | Ok holder ->
           let moved =
             match
-              Fs_compat.rename_noreplace (preset_dir ~base_path name) (Filename.concat holder name)
+              Cross_context_mutex.with_durable_lock publication (fun () ->
+                Fs_compat.rename_noreplace
+                  (preset_dir ~base_path name)
+                  (Filename.concat holder name))
             with
             | () -> Ok ()
             | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Error (Delete_not_found name)

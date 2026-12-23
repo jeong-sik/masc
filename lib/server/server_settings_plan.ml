@@ -396,7 +396,7 @@ type write =
       ; package : Builtin_skill_package.package
       }
   | Preset of
-      { replaces : bool
+      { replaces : string option
       ; snapshot : Prompt_preset.snapshot
       }
 
@@ -524,6 +524,12 @@ let skill context ~name files =
     }
 ;;
 
+let preset_revision files =
+  `Assoc (List.map (fun (path, content) -> path, `String content) (by_path files))
+  |> Yojson.Safe.to_string
+  |> digest
+;;
+
 (* A preset is rendered again when it is saved, so two folders of the same
    snapshot are the same preset. *)
 let preset context ~name files =
@@ -536,16 +542,8 @@ let preset context ~name files =
     | Some (Ok saved) when saved = snapshot -> Same
     | Some (Ok _ | Error _) | None -> folder_standing ~here ~coming:files
   in
-  let digest_of files =
-    `Assoc (List.map (fun (path, content) -> path, `String content) (by_path files))
-    |> Yojson.Safe.to_string
-    |> digest
-  in
-  Ok
-    { standing
-    ; seen = Option.map digest_of here
-    ; write = Preset { replaces = Option.is_some here; snapshot }
-    }
+  let seen = Option.map preset_revision here in
+  Ok { standing; seen; write = Preset { replaces = seen; snapshot } }
 ;;
 
 let judge_folder item judge (folder, files) =

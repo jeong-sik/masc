@@ -19,7 +19,7 @@ from urllib.parse import urlsplit
 
 import airplay
 import reserve_desk
-from inputs import NoAirtime, Refusal, SpeechUnavailable, fields
+from inputs import NoAirtime, Refusal, RetryableRefusal, SpeechUnavailable, fields
 from models import (
     AIR_TICK_SECONDS, LIVE_QUEUE, PRIVATE_NOTE_MAX, AskState, Delivery, NewsroomKind, NewsroomStatus, PanelQueue,
     PlaybackMode, QueueRemoval, ReplyDecision, RequestStatus, SegmentKind, SegmentStatus, SignalKind,
@@ -44,6 +44,7 @@ LOG = logging.getLogger("radio.scripts")
 # host recordings over 14 days (2026-12-22) ran longer for its text.
 SLOWEST_SPEECH_CHARS_PER_SECOND = 5.5
 SPEECH_PADDING_SECONDS = 2.0
+MAX_SPEECH_RETRY_SECONDS = 600
 
 # A rewrite has no segment yet. An approved song stays reserved until its
 # queue entry starts. Look up both from live work in a growing archive.
@@ -1573,7 +1574,7 @@ class ScriptDesk:
                     with self.store.transaction():
                         self._cancel_pair(row, reason, now)
         rows = self.db.execute(
-            """SELECT s.*, v.copy_json, v.submitted_at, v.reviewed_at, v.decision FROM radio_scripts s
+            """SELECT s.*, v.copy_json, v.submitted_at, v.reviewed_at, v.decision, v.feedback FROM radio_scripts s
                JOIN radio_script_versions v USING(script_id,revision)
                WHERE s.channel=? AND s.state IN (?,?) ORDER BY s.rowid""", (channel, State.REVIEW, State.CHANGES),
         ).fetchall()
@@ -1583,7 +1584,7 @@ class ScriptDesk:
             copy = json.loads(row["copy_json"])
             reason = self._stale_reason(row, copy, now)
             if not reason and self._awaiting_recording(row):
-                reason = self._cast_reason(row, copy, now)
+                reason = self._cast_reason(row, copy, now) or self._recording_reason(row, copy)
             if reason:
                 stale.append((row, reason))
             elif first is None and "newsroom" not in copy and "panel_reply" not in copy:
@@ -1917,8 +1918,30 @@ class ScriptDesk:
             )
         return started
 
+    def _needs_panel_feedback(self, copy: dict, note: str | None) -> bool:
+        return not note and (
+            "panel_reply" in copy
+            or bool(copy.get("ask_guest") and self.air.config.station.review_prepared_replies)
+        )
+
+    def _recording_reason(self, row: dict | Row, copy: dict) -> str | None:
+        """Permanent pre-recording prerequisites for an approved script without audio."""
+        station = self.air.config.station
+        if self._needs_panel_feedback(copy, row["feedback"]):
+            return "review_policy_changed"
+        guest = copy.get("ask_guest")
+        if guest and station.review_prepared_replies and not self.air._preparation_wired(guest):
+            return "prepared_reply_unwired"
+        source = copy.get("newsroom")
+        if source is None or (row["author"] and source.get("kind") == NewsroomKind.BULLETIN):
+            try:
+                self.air.speaker_voice(row["author"])
+            except ValueError:
+                return "speech_renderer_unavailable"
+        return None
+
     def _check_panel_feedback(self, copy: dict, note: str | None):
-        if not note and ("panel_reply" in copy or (copy.get("ask_guest") and self.air.config.station.review_prepared_replies)):
+        if self._needs_panel_feedback(copy, note):
             raise ValueError("Explain what the question opens, what the answer adds, or what needs rewriting.")
 
     async def review(self, actor: str | None, script_id: str, revision: int, verdict: Verdict,
@@ -2055,7 +2078,9 @@ class ScriptDesk:
     def _postpone(self, retake: _Retake) -> None:
         # An attempt can cost money or a busy computer's time even when it fails.
         retake.failed += 1
-        retake.due = float(self.air.clock()) + retake.failed * self.air.config.station.speech_retry_seconds
+        base = self.air.config.station.speech_retry_seconds
+        delay = min(retake.failed * base, max(base, MAX_SPEECH_RETRY_SECONDS))
+        retake.due = float(self.air.clock()) + delay
 
     def _unrecorded(self, channel: str) -> list[Row]:
         """Approved copies that have no audio yet, oldest first."""
@@ -2096,6 +2121,8 @@ class ScriptDesk:
             self._postpone(retake)
 
     def _refuse_retake(self, row: dict, retake: _Retake, exc: Exception) -> None:
+        if self.air._shutting_down:
+            return
         current = self._get(row["script_id"])
         if current["revision"] != row["revision"] or not self._awaiting_recording(current):
             # Sent back, revised or withdrawn while the engine was at work, or queued just before this error.
@@ -2103,14 +2130,30 @@ class ScriptDesk:
                 LOG.warning("An attempt to record script %s failed after its state had changed (%s): %s",
                             row["script_id"], type(exc).__name__, exc)
             return
-        if isinstance(exc, NoAirtime) and exc.too_long:
-            # The next recording would be as long. Do not pay for it.
-            with self.store.transaction():
-                self._withdraw(row, exc.code)
-                self._wake_next(row["programme"], float(self.air.clock()))
+        if isinstance(exc, NoAirtime):
+            if exc.too_long:
+                # The next recording would be as long. Do not pay for it.
+                with self.store.transaction():
+                    self._withdraw(row, exc.code)
+                    self._wake_next(row["programme"], float(self.air.clock()))
+                return
+            retake.refusal = str(exc)
+            LOG.warning("Approved script %s is not queued yet (%s): %s", row["script_id"], type(exc).__name__, exc)
             return
-        retake.refusal = str(exc) if isinstance(exc, ValueError) else f"The attempt failed ({type(exc).__name__})"
-        LOG.warning("Approved script %s is not queued yet (%s): %s", row["script_id"], type(exc).__name__, exc)
+        if (isinstance(exc, RetryableRefusal) or not isinstance(exc, ValueError)
+                or self.store.mode() != PlaybackMode.LIVE or self.air.config.last_error):
+            retake.refusal = str(exc) if isinstance(exc, ValueError) else f"The attempt failed ({type(exc).__name__})"
+            LOG.warning("Approved script %s is not queued yet (%s): %s", row["script_id"], type(exc).__name__, exc)
+            return
+        # Any remaining ValueError while live is a permanent refusal (policy, wiring,
+        # or input invariant) that will not self-heal on retry. Withdraw so later
+        # scripts in the same programme are not starved behind this revision.
+        reason = exc.code if isinstance(exc, Refusal) else "recording_refused"
+        LOG.warning("Withdrawing approved script %s after permanent refusal (%s): %s",
+                    row["script_id"], type(exc).__name__, exc)
+        with self.store.transaction():
+            self._withdraw(row, reason)
+            self._wake_next(row["programme"], float(self.air.clock()))
 
     def stop_recordings(self) -> asyncio.Future[list]:
         """Cancel every attempt. The caller waits for them before the store closes."""

@@ -9,7 +9,11 @@ class Refusal(InvalidInput):
         self.code = code
 
 
-class SpeechUnavailable(Refusal):
+class RetryableRefusal(Refusal):
+    """A temporary refusal whose condition can clear without withdrawing an approval."""
+
+
+class SpeechUnavailable(RetryableRefusal):
     """No engine returned audio. The words, the turn and any approval are still good."""
 
     def __init__(self, message: str):

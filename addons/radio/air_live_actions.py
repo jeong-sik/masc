@@ -14,7 +14,7 @@ from typing import assert_never
 import reserve_desk
 from air_playback import _Booth, _safe_unlink
 from chapter_break import ChapterAd, ChapterSignal
-from inputs import NoAirtime, Refusal, SpeechUnavailable
+from inputs import NoAirtime, Refusal, RetryableRefusal, SpeechUnavailable
 from models import (
     PRIVATE_NOTE_MAX,
     AskState,
@@ -263,7 +263,10 @@ class AirLiveActionsMixin:
         if result[0]:
             try:
                 if not same_plan():
-                    raise ValueError("Speaker configuration changed during speech synthesis")
+                    raise RetryableRefusal(
+                        "speech_config_changed",
+                        "Speaker configuration changed during speech synthesis",
+                    )
             except Exception:
                 _safe_unlink(self.store.audio_dir / result[0])
                 raise
@@ -470,6 +473,11 @@ class AirLiveActionsMixin:
             if panel_reply_id is not None:
                 self.check_panel_choice(current, actor, thread_id, clean_guest, panel_reply_id, at, delivery=delivery)
             if track:
+                if approval is not None and self._guest_turn_pending(current, issued, at):
+                    raise RetryableRefusal(
+                        "guest_turn_pending",
+                        "A guest has the next turn. Wait for their decision before introducing music.",
+                    )
                 self._check_music_turn(current, issued, at)
             self._check_intro(ch.id, track, previous_id, now=at)
             if req_row:
@@ -1417,7 +1425,7 @@ class AirLiveActionsMixin:
             if not verified_source or not spoken_text or words in (src["body"], src["title"]):
                 raise ValueError("Read the linked source, confirm verified_source and supply original spoken_text")
             if source["published_at"] > ts:
-                raise ValueError("Publication is in the future")
+                raise RetryableRefusal("publication_in_future", "Publication is in the future")
         if expires is not None and ts >= expires:
             raise ValueError("This bulletin has expired")
         speaker = actor or "station"
@@ -1466,7 +1474,7 @@ class AirLiveActionsMixin:
                     raise ValueError("The original feed was removed during synthesis")
                 credit, deadline = latest.get("source"), self.store.news_deadline(latest)
                 if credit and credit["published_at"] > at:
-                    raise ValueError("Publication is in the future")
+                    raise RetryableRefusal("publication_in_future", "Publication is in the future")
                 if approval is None:
                     self.scripts.check_newsroom_available(item["id"])
             reclaim = turn.fill_id if approval is not None else None

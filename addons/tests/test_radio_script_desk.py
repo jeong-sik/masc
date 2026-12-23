@@ -10615,10 +10615,127 @@ models = ["runtime", "eleven_flash_v2_5"]
         kept = await self.approve_again(await self.question_for_a_guest(), first={"feedback": "듣는 법을 묻습니다."}, second={})
         self.assertEqual(kept, (EDITOR, "듣는 법을 묻습니다.", 0))
 
-    async def test_approving_again_can_add_the_feedback_that_a_new_rule_asks_for(self):
+    async def test_approving_again_replaces_the_decision_when_given_new_feedback(self):
         new = await self.approve_again(await self.question_for_a_guest(), first={},
-                                       second={"feedback": "듣는 법을 묻습니다."}, meanwhile=self.review_answers_too)
+                                       second={"feedback": "듣는 법을 묻습니다."})
         self.assertEqual(new, ("editor-c", "듣는 법을 묻습니다.", self.cfg_live.station.speech_retry_seconds))
+
+    async def test_enabling_prepared_reply_review_withdraws_unrecorded_question_and_wakes_next(self):
+        ref = await self.question_for_a_guest()
+        self.engine, self.voice.synthesize = self.voice.synthesize, AsyncMock(return_value=(None, 0.0))
+        await self.review(EDITOR, **ref, decision="approve")
+        waiting = await self.draft(track_id=None, text="다음 이야기로 넘어가 볼게요.")
+        self.assertIsNone(self.event(waiting))
+        self.review_answers_too()
+        self.voice.synthesize = self.engine
+        await self.next_recording()
+        gone = await self.call("host-a", "radio_scripts", script_id=ref["script_id"])
+        self.assertEqual((gone["state"], gone["cancellation_reason"]), ("cancelled", "review_policy_changed"))
+        self.assertFalse(self.voice.calls)
+        self.assertIsNotNone(self.event(waiting))
+        done = await self.review(EDITOR, **waiting, decision="approve")
+        self.assertEqual(done["state"], "queued")
+
+    async def test_unwiring_prepared_panel_withdraws_unrecorded_question_and_wakes_next(self):
+        self.review_answers_too()
+        ref = await self.question_for_a_guest()
+        await self.approve_in_silence(ref)
+        waiting = await self.draft(track_id=None, text="다음 이야기로 넘어가 볼게요.")
+        self.assertIsNone(self.event(waiting))
+        self.air.prepare_panel = False
+        self.voice.synthesize = self.engine
+        await self.next_recording()
+        gone = await self.call("host-a", "radio_scripts", script_id=ref["script_id"])
+        self.assertEqual((gone["state"], gone["cancellation_reason"]), ("cancelled", "prepared_reply_unwired"))
+        self.assertFalse(self.voice.calls)
+        self.assertIsNotNone(self.event(waiting))
+
+    async def test_missing_speaker_renderer_withdraws_unrecorded_script_and_wakes_next(self):
+        ref = await self.draft()
+        await self.approve_in_silence(ref)
+        waiting = await self.draft(track_id=None, text="다음 이야기로 넘어가 볼게요.")
+        self.assertIsNone(self.event(waiting))
+        self.cfg.write_text(STATION + '\n[participants.speech.host-a]\nmodels = ["runtime"]\n')
+        self.cfg_live.reload_strict()
+        self.air.dialogue_voice = None
+        self.voice.synthesize = self.engine
+        await self.next_recording()
+        gone = await self.call("host-a", "radio_scripts", script_id=ref["script_id"])
+        self.assertEqual((gone["state"], gone["cancellation_reason"]), ("cancelled", "speech_renderer_unavailable"))
+        self.assertFalse(self.voice.calls)
+        self.assertIsNotNone(self.event(waiting))
+
+    async def test_permanent_value_error_during_retake_withdraws_and_wakes_next(self):
+        ref = await self.draft()
+        await self.approve_in_silence(ref)
+        waiting = await self.draft(track_id=None, text="다음 이야기로 넘어가 볼게요.")
+        self.assertIsNone(self.event(waiting))
+        with patch.object(self.air.scripts, "_record", side_effect=ValueError("permanent configuration refusal")):
+            await self.next_recording()
+        gone = await self.call("host-a", "radio_scripts", script_id=ref["script_id"])
+        self.assertEqual((gone["state"], gone["cancellation_reason"]), ("cancelled", "recording_refused"))
+        self.assertIsNotNone(self.event(waiting))
+
+    async def test_retake_backoff_is_bounded(self):
+        from script_desk import MAX_SPEECH_RETRY_SECONDS
+
+        ref = await self.draft()
+        await self.approve_in_silence(ref)
+        retake = self.air.scripts._retakes["main"][(ref["script_id"], ref["revision"])]
+        for _ in range(30):
+            self.air.scripts._postpone(retake)
+        self.assertEqual(retake.due - self.now, MAX_SPEECH_RETRY_SECONDS)
+
+    async def test_voice_config_hot_reload_during_retake_retries_and_queues(self):
+        from voice import DialogueVoices, VoiceSynthesizer
+
+        self.cfg.write_text(STATION + '\n[participants.speech.host-a]\nmodels = ["runtime", "eleven_flash_v2_5"]\n')
+        self.cfg_live.reload_strict()
+        self.air.dialogue_voice = DialogueVoices(self.cfg_live, None, audio_dir=self.store.audio_dir)
+        ref = await self.draft()
+        with patch.object(VoiceSynthesizer, "synthesize", AsyncMock(return_value=(None, 0.0))):
+            await self.review(EDITOR, **ref, decision="approve")
+
+        switched = False
+
+        async def hot_reload_once(synth, speaker, words, **options):
+            nonlocal switched
+            out_file, dur = await self.voice.synthesize(speaker, words)
+            if not switched:
+                switched = True
+                self.cfg.write_text(
+                    self.cfg.read_text().replace('"runtime", "eleven_flash_v2_5"', '"runtime"'),
+                )
+                self.cfg_live.reload_strict()
+            return out_file, dur
+
+        with patch.object(VoiceSynthesizer, "synthesize", hot_reload_once):
+            await self.next_recording()
+            waiting = await self.call("host-a", "radio_scripts", script_id=ref["script_id"])
+            self.assertEqual((waiting["state"], waiting["awaiting_recording"]), ("in_review", True))
+            self.assertIn("Speaker configuration changed", waiting["last_refusal"])
+            self.now += self.cfg_live.station.speech_retry_seconds
+            await self.next_recording()
+        done = await self.call("host-a", "radio_scripts", script_id=ref["script_id"])
+        self.assertEqual(done["state"], "queued")
+
+    async def test_shutdown_during_in_flight_retake_keeps_approval_intact(self):
+        ref = await self.draft()
+        answer = await self.hang_recording(ref)
+        attempt, = self.air.scripts.recordings.values()
+        # Simulate the shutdown race where _shutting_down is set and _host_turns cleared
+        # before the in-flight synthesis task observes task cancellation.
+        self.air._shutting_down = True
+        self.air._host_turns.clear()
+        answer.set()
+        await attempt
+        self.air._shutting_down = False
+        kept = await self.call("host-a", "radio_scripts", script_id=ref["script_id"])
+        self.assertEqual((kept["state"], kept["awaiting_recording"]), ("in_review", True))
+        await self.air.shutdown()
+        self.open_worker()
+        await self.next_recording()
+        self.assertEqual((await self.call("host-a", "radio_scripts", script_id=ref["script_id"]))["state"], "queued")
 
     async def test_approving_again_skips_the_pause_of_an_attempt_under_way(self):
         ref = await self.draft()

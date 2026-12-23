@@ -549,11 +549,49 @@ let test_records_when_the_clock_does_not_advance () =
     [ Float.pred ws.now; ws.now ];
   let page = read ws [ "alpha" ] in
   check_names "both turns appear" [ "alpha 2"; "alpha 1" ] page;
+  check_unread "the reader is told about the clock reversal" [ "alpha" ] page;
   List.iter check_calls page.turns;
   finished ws "alpha" ~closes:1 3 ~calls:[ own_call ];
   let page = read ws [ "alpha" ] in
   check_names "an adjacent turn adds no service call" [ "alpha 2"; "alpha 1" ] page;
   List.iter check_calls page.turns
+;;
+
+let test_calls_are_selected_before_the_limit () =
+  with_workspace
+  @@ fun ws ->
+  attach ws "alpha";
+  let clock = Eio_mock.Clock.make () in
+  Eio_mock.Clock.set_time clock ws.now;
+  let record number ~closed_at calls =
+    let opened = open_turn ws "alpha" ~at:ws.now number in
+    Time_compat.set_clock (clock :> float Eio.Time.clock_ty Eio.Resource.t);
+    Fun.protect ~finally:Time_compat.clear_clock (fun () -> log_calls "alpha" number calls);
+    close_turn_at ws "alpha" ~opened closed_at
+  in
+  record 1 ~closed_at:(Float.pred ws.now) [ own_call; ticket "T-1" ];
+  let page = read ws [ "alpha" ] in
+  check_names "the oldest retained call is at opening" [ "alpha 1" ] page;
+  check_unread "the early close is reported even at the ledger boundary" [ "alpha" ] page;
+  record 2 ~closed_at:ws.now [ own_call; own_call; own_call ];
+  let lookup number limit =
+    Turns.read_calls ~config:ws.config ~keeper_name:"alpha" ~turn_ref:(turn_ref "alpha" number) ~limit
+    |> ok "the turn's records"
+  in
+  let check limit expected truncated =
+    match lookup 1 limit with
+    | None -> Alcotest.fail "the first turn is still present"
+    | Some records ->
+      Alcotest.(check (list string)) "only this turn, oldest first" expected
+        (List.map (fun row -> Yojson.Safe.Util.(row |> member "tool" |> to_string)) records.entries);
+      Alcotest.(check bool) "only omitted matches count" truncated records.truncated;
+      Alcotest.(check bool) "the window comes from the original log" true
+        (Float.equal records.from ws.now && Float.equal records.until (Float.succ ws.now))
+  in
+  check 1 [ "tracker_get_ticket" ] true;
+  check 2 [ "Read"; "tracker_get_ticket" ] false;
+  Alcotest.(check bool) "a missing turn cannot select another one's records" true
+    (Option.is_none (lookup 3 1))
 ;;
 
 let test_a_secret_is_neither_shown_nor_a_name () =
@@ -951,6 +989,7 @@ let () =
             test_a_call_whose_arguments_were_cut_is_reported
         ; case "it comes when it ends" test_a_turn_comes_when_it_ends
         ; case "the clock stops or goes back" test_records_when_the_clock_does_not_advance
+        ; case "the turn is selected before the limit" test_calls_are_selected_before_the_limit
         ; case "a secret is neither shown nor a name" test_a_secret_is_neither_shown_nor_a_name
         ; case "a journal that does not read names no path"
             test_a_journal_that_does_not_read_names_no_path

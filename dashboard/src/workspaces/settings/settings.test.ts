@@ -19,10 +19,10 @@ import {
   SettingsWorkspace,
   type WorkspaceInspectPayload,
 } from './index'
-import { sectionOfServerCategory } from './types'
+import { sectionOfServerCategory, settingsCategories } from './types'
+import type { ConfigEntity, ConfigFieldSpec } from '../../api/config-schema'
 import { updateSettingsDrafts } from './settings-drafts'
 import { runtimeTomlSourceGeneration } from '../../lib/runtime-toml-source-generation'
-import { isRuntimeResolvedGqlUrl, runtimeResolvedGqlBody } from '../../test-support/runtime-resolved-graphql'
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -63,13 +63,13 @@ const SAMPLE_SCHEMA = {
       }],
     },
     {
-      id: 'runtime_providers',
-      title: 'Providers & Models',
+      id: 'economy_connectors',
+      title: 'Voice & Connectors',
       field_count: 1,
       fields: [{
-        table: 'providers.openai',
+        table: 'typesafeai',
         key: 'api_key',
-        full_key: 'providers.openai.api_key',
+        full_key: 'typesafeai.api_key',
         type: 'string',
         current_value: 'sk-redacted',
         default_value: null,
@@ -78,7 +78,7 @@ const SAMPLE_SCHEMA = {
         reload_scope: 'restart_required',
         secret: true,
         writable: true,
-        description: 'OpenAI API 시크릿 키',
+        description: 'TypeSafeAI API 시크릿 키',
       }],
     },
   ],
@@ -638,7 +638,7 @@ describe('workspaces/settings', () => {
     expect(container.querySelector('[data-testid="settings-cas-conflict"]')).toBeNull()
   })
 
-  it('honors hash-route ?section= and ?key= query params from Command Palette and Quotas deep links', async () => {
+  it('opens the section the address names', async () => {
     globalThis.fetch = vi.fn(async () => jsonResponse({
       schema_version: 1,
       instance_id: 'inst-1',
@@ -652,26 +652,56 @@ describe('workspaces/settings', () => {
       const activeCategory = container.querySelector('nav button[aria-current="page"]')
       expect(activeCategory?.getAttribute('title')).toBe(SETTINGS_CATEGORY_COPY.board_memory_candle.en)
     })
-
-    navigate('/settings?key=providers.openai')
-    await vi.waitFor(() => {
-      const searchInput = container.querySelector<HTMLInputElement>('input[aria-label="설정 키 검색"]')
-      expect(searchInput?.value).toBe('providers.openai')
-      expect(container.querySelector('[data-field-key="providers.openai.api_key"]')).not.toBeNull()
-    })
   })
 
   it('opens the section the server category names, and keeps any other category as its own', () => {
     const category = (id: string) => ({ id, title: id, field_count: 0, fields: [] })
     expect(sectionOfServerCategory(category('observability_ops'))).toBe('general')
-    expect(sectionOfServerCategory(category('runtime_providers'))).toBe('providers')
-    expect(sectionOfServerCategory(category('routing_failover'))).toBe('routing')
+    expect(sectionOfServerCategory(category('runtime_providers'))).toBe('voice')
+    expect(sectionOfServerCategory(category('routing_failover'))).toBe('keepers')
     expect(sectionOfServerCategory(category('keepers_autonomy'))).toBe('keepers')
     expect(sectionOfServerCategory(category('sandbox_infra'))).toBe('sandbox')
     expect(sectionOfServerCategory(category('economy_connectors'))).toBe('voice')
     expect(sectionOfServerCategory(category('memory_knowledge'))).toBe('board_memory_candle')
     // A title is never read: an id the server does not send keeps its own section.
     expect(sectionOfServerCategory({ id: 'appearance', title: 'UI Preferences', field_count: 0, fields: [] })).toBe('appearance')
+  })
+
+  it('leaves the tables the Models screen edits to that screen and keeps every other one', () => {
+    const field = (full_key: string, entity: ConfigEntity | null): ConfigFieldSpec => ({
+      table: full_key.split('.').slice(0, -1).join('.'), key: full_key.split('.').at(-1)!, full_key,
+      env: null, kind: { type: 'string' }, current_value: null, default_value: null, shipped_value: null,
+      provenance: 'default', value_state: 'inherited', reload_scope: 'hot_reload', secret: false, writable: true,
+      description: '', entity: entity && { entity, title: 'Title' },
+    })
+    const kept = settingsCategories([
+      { id: 'runtime_providers', title: 'Providers & Models', field_count: 5, fields: [
+        field('providers.example.endpoint', { kind: 'provider', id: 'example' }),
+        field('models.example-1.effort', { kind: 'model', id: 'example-1' }),
+        field('example.example-1.max_concurrent', { kind: 'binding', provider: 'example', model: 'example-1', model_table: 'example-1' }),
+        field('model_sets.example', { kind: 'section', id: 'model_sets' }),
+        field('official_clients.read_timeout_s', { kind: 'section', id: 'official_clients' }),
+      ] },
+      { id: 'routing_failover', title: 'Routing & Failover', field_count: 6, fields: [
+        field('runtime.default', { kind: 'section', id: 'runtime:default' }),
+        field('runtime.assignments.example', { kind: 'section', id: 'runtime:assignments' }),
+        field('runtime.lanes.example.candidates', { kind: 'lane', id: 'example' }),
+        field('runtime.exact_output_lanes.example.slots', { kind: 'exact_lane', id: 'example' }),
+        field('runtime.addon_exact_lanes.example.slots', { kind: 'addon_lane', id: 'example' }),
+        field('fusion.enabled', { kind: 'section', id: 'fusion' }),
+      ] },
+      { id: 'sandbox_infra', title: 'Sandbox', field_count: 1, fields: [
+        field('exec.ssh.pools.build.host', { kind: 'ssh_pool', id: 'build' }),
+      ] },
+      { id: 'keepers_autonomy', title: 'Keepers', field_count: 1, fields: [field('keeper.name', null)] },
+    ])
+    expect(kept.filter((category) => category.fields.length > 0).map((category) => [
+      category.id, category.field_count, category.fields.map((entry) => entry.full_key),
+    ])).toEqual([
+      ['keepers', 2, ['fusion.enabled', 'keeper.name']],
+      ['sandbox', 1, ['exec.ssh.pools.build.host']],
+      ['voice', 1, ['official_clients.read_timeout_s']],
+    ])
   })
 
   // The sidebar counts only values that differ from this build's defaults,
@@ -709,10 +739,10 @@ describe('workspaces/settings', () => {
                 ],
               },
               {
-                id: 'runtime_providers',
-                title: 'Providers & Models',
+                id: 'sandbox_infra',
+                title: 'Sandbox',
                 field_count: 1,
-                fields: [field('providers.mode', 'default', 'inherited')],
+                fields: [field('sandbox.mode', 'default', 'inherited')],
               },
             ],
           },
@@ -735,7 +765,7 @@ describe('workspaces/settings', () => {
       return button?.querySelector('.set-nav-count .sr-only')?.textContent ?? null
     }
     expect(navCount(SETTINGS_CATEGORY_COPY.general.en)).toBe('기본값과 다른 값 2개')
-    expect(navCount(SETTINGS_CATEGORY_COPY.providers.en)).toBeNull()
+    expect(navCount(SETTINGS_CATEGORY_COPY.sandbox.en)).toBeNull()
 
     expect(container.querySelector('[data-field-key="server.token"]')).not.toBeNull()
     for (const folded of ['server.port', 'server.host', 'server.extra']) {
@@ -751,20 +781,19 @@ describe('workspaces/settings', () => {
     expect(container.querySelector('[data-field-key="server.extra"]')).toBeNull()
 
     // A group opened on one category stays folded on another.
-    const providersNav = Array.from(container.querySelectorAll<HTMLButtonElement>('nav button'))
-      .find((b) => b.getAttribute('title') === SETTINGS_CATEGORY_COPY.providers.en)!
-    fireEvent.click(providersNav)
+    const sandboxNav = Array.from(container.querySelectorAll<HTMLButtonElement>('nav button'))
+      .find((b) => b.getAttribute('title') === SETTINGS_CATEGORY_COPY.sandbox.en)!
+    fireEvent.click(sandboxNav)
     await vi.waitFor(() => {
       expect(container.querySelector('[data-testid="settings-group-as_default"] button')!.getAttribute('aria-expanded')).toBe('false')
     })
-    expect(container.querySelector('[data-field-key="providers.mode"]')).toBeNull()
+    expect(container.querySelector('[data-field-key="sandbox.mode"]')).toBeNull()
   })
 
   // The runtime settings open on a summary: what differs from the defaults,
-  // each lane's candidates, and when a save applies. A changed value opens
-  // on its own page with focus on its control, or on the field list when
-  // the control is read-only.
-  it('opens on a summary of changed values, lanes and reload timing', async () => {
+  // and when a save applies. A changed value opens on its own page with focus
+  // on its control, or on the field list when the control is read-only.
+  it('opens on a summary of changed values and reload timing', async () => {
     resetRouterForTests('/settings')
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
@@ -802,23 +831,6 @@ describe('workspaces/settings', () => {
           },
         })
       }
-      if (isRuntimeResolvedGqlUrl(url)) {
-        return jsonResponse(runtimeResolvedGqlBody({
-          default_route: 'coding',
-          spare_lane: 'backup',
-          lanes: [
-            { id: 'coding', declared: true, runtime_ids: ['zai.glm', 'openai.gpt'] },
-            { id: 'review', declared: true, runtime_ids: ['anthropic.claude', 'zai.glm'], order: 'spread_by_keeper' },
-            { id: 'nightly', declared: true, runtime_ids: ['openai.gpt'] },
-            { id: 'backup', declared: true, runtime_ids: ['zai.glm'] },
-          ],
-          assignments: [
-            { keeper: 'a', assignment_source: 'explicit', resolved: { kind: 'lane', id: 'coding' } },
-            { keeper: 'b', assignment_source: 'default', resolved: { kind: 'lane', id: 'coding' } },
-            { keeper: 'c', assignment_source: 'explicit', resolved: { kind: 'lane', id: 'nightly' } },
-          ],
-        }))
-      }
       return jsonResponse({})
     }) as typeof fetch
 
@@ -842,28 +854,6 @@ describe('workspaces/settings', () => {
     // The summary draws no field editor.
     expect(container.querySelector('[data-field-key]')).toBeNull()
 
-    const lanes = await vi.waitFor(() => {
-      const list = container.querySelector('[data-testid="settings-summary-lanes"]')
-      expect(list).not.toBeNull()
-      return list!
-    }, { timeout: 3000 })
-    // Every lane has a line; only the default route starts open.
-    const fold = (id: string) => lanes.querySelector<HTMLDetailsElement>(`[data-lane="${id}"] details`)!
-    expect([...lanes.querySelectorAll('[data-lane]')].map((node) => node.getAttribute('data-lane')))
-      .toEqual(['coding', 'review', 'nightly', 'backup'])
-    expect(['coding', 'review', 'nightly', 'backup'].map((id) => fold(id).open)).toEqual([true, false, false, false])
-    const coding = lanes.querySelector('[data-lane="coding"]')!
-    expect(coding.textContent).toContain('기본')
-    expect(coding.textContent).toContain('Keeper 2')
-    expect([...coding.querySelectorAll('ol .set-route-runtime')].map((node) => node.textContent))
-      .toEqual(['zai.glm', 'openai.gpt'])
-    expect(fold('nightly').querySelector('summary')?.textContent).toContain('Keeper 1')
-    expect(fold('backup').querySelector('summary')?.textContent).toContain('예비')
-    expect(fold('backup').querySelector('summary')?.textContent).not.toContain('Keeper')
-    // A spread lane starts each Keeper elsewhere, so it is a set, not a chain.
-    const review = lanes.querySelector('[data-lane="review"]')!
-    expect(review.querySelector('ol')).toBeNull()
-    expect(review.textContent).toContain('Keeper 마다 다른 후보부터 시작합니다')
     expect(container.querySelectorAll('.set-reload-legend-item')).toHaveLength(3)
 
     fireEvent.click(card.querySelector('button')!)
@@ -1056,7 +1046,7 @@ describe('workspaces/settings', () => {
     const separator = container.querySelector('.set-nav-divider')
     expect(separator?.getAttribute('role')).toBe('separator')
     expect(separator?.hasAttribute('aria-hidden')).toBe(false)
-    expect(advPanel.querySelector('[role="radiogroup"][aria-label="런타임 설정"]')).not.toBeNull()
+    expect(advPanel.querySelector('[role="radiogroup"][aria-label="고급 설정"]')).not.toBeNull()
 
     // Navigating to /settings?section=params selects the params pill inside RuntimeConfigTab.
     navigate('/settings?section=params')

@@ -65,11 +65,11 @@ describe('the Exact lane runs open now on the now tab (RFC quotas D13)', () => {
   it('lists the open runs oldest first and counts the older ones the page left out', () => {
     draw(valueOf(page([librarian('lib-new', NOW - 10), candle('candle-old', NOW - 300)], { total: 5, hasMore: true })))
     expect(text('qo-now-lane-runs-head')).toBe('도는 것 5')
-    expect(text('qo-now-lane-runs-older')).toBe('더 오래된 run 3')
+    expect(text('qo-now-lane-runs-older')).toBe('더 오래된 작업 3')
     const rows = [...host.querySelectorAll('[data-testid^="qo-now-lane-run-"]')]
       .filter((row) => row.tagName === 'LI')
       .map((row) => [...row.children].slice(0, 2).map((cell) => cell.textContent))
-    expect(rows).toEqual([['candle_appraiser', '—'], ['librarian_exact', 'keeper-a']])
+    expect(rows).toEqual([['Candle 보상', '—'], ['하던 일 적어 두기', 'keeper-a']])
   })
 
   it('keeps the last rows through a failed re-read and says when it last read, once', () => {

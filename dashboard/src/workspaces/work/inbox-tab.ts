@@ -76,7 +76,7 @@ import {
   setExternalGateMode,
   setGateMode,
 } from '../../api/dashboard-gate'
-import { approvalPhaseView, decisionSourceBadge, gateDecisionLabel, judgeLaneText } from '../../lib/gate-approval-labels'
+import { approvalPhaseView, decisionSourceBadge, gateDecisionLabel, judgeModelText } from '../../lib/gate-approval-labels'
 import { orderByWait, QueueWait, waitingSinceAskedAt, waitingSinceGateRead } from './inbox-queue'
 import { formatDuration, formatRelativeTime } from '../../lib/format-time'
 import type {
@@ -1935,8 +1935,8 @@ export function InboxTab(props: WorkspaceViewProps) {
                     <span className="wk-kv-v mono">${gateDispositionText(selectedEntry.item.disposition)}</span>
                   </div>
                   <div className="wk-kv">
-                    <span className="wk-kv-k">판정 lane</span>
-                    <span className="wk-kv-v mono">${gate?.judgeLane ? judgeLaneText(gate.judgeLane) : '판정 lane 확인 불가'}</span>
+                    <span className="wk-kv-k">판정 모델</span>
+                    <span className="wk-kv-v mono">${gate?.judgeLane ? judgeModelText(gate.judgeLane) : '읽지 못했습니다'}</span>
                   </div>
                 </div>
               </div>

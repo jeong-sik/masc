@@ -426,8 +426,8 @@ let changes ~before ~after =
 let headline alert =
   match subject alert with
   | Account (_ : string) -> "An account needs a person"
-  | Assignment (_ : string) -> "No candidate can be called"
-  | Verifier_lane (_ : string) -> "Verification lane is blocked"
+  | Assignment (_ : string) -> "No account can answer"
+  | Verifier_lane (_ : string) -> "Finished work cannot be checked"
   | Mac_login -> "MASC is outside this Mac's login"
 ;;
 
@@ -453,7 +453,7 @@ let clock_text at =
 let name_list = String.concat ", "
 
 (* The subject as the operator reads it: the runtimes that use the account,
-   since its scope id is opaque, or the assignment. *)
+   since its scope id is opaque, or the order or job by its name. *)
 let subject_text = function
   | Account_needs_person { scope_id = (_ : string); runtime_ids; cause = (_ : account_cause) } ->
     name_list runtime_ids
@@ -462,13 +462,13 @@ let subject_text = function
       ; release_at = (_ : float)
       ; release_runtime_id = (_ : string)
       ; keepers = (_ : string list)
-      } -> assignment_id
+      } -> "Order " ^ assignment_id
   | Verifier_lane_blocked
       { lane_id
       ; slot_ids = (_ : string list)
       ; release_at = (_ : float option)
       ; release_runtime_id = (_ : string option)
-      } -> lane_id
+      } -> "Job " ^ lane_id
   | Outside_mac_login { runtime_ids } -> name_list runtime_ids
 ;;
 
@@ -476,17 +476,17 @@ let describe = function
   | Account_needs_person { scope_id = (_ : string); runtime_ids; cause } ->
     Printf.sprintf "%s: %s" (name_list runtime_ids) (cause_text cause)
   | No_callable_candidate { assignment_id; release_at; release_runtime_id; keepers } ->
-    Printf.sprintf "%s (%s): every candidate rests; %s is back at %s" assignment_id
+    Printf.sprintf "Order %s (%s): every account it calls rests; %s is back at %s" assignment_id
       (name_list keepers) release_runtime_id (clock_text release_at)
   | Verifier_lane_blocked { lane_id; slot_ids; release_at; release_runtime_id } ->
     (match release_at, release_runtime_id with
      | Some at, Some id ->
-       Printf.sprintf "%s (%s): every slot is blocked; %s is back at %s" lane_id
+       Printf.sprintf "Job %s (%s): every account it calls is blocked; %s is back at %s" lane_id
          (name_list slot_ids) id (clock_text at)
      | (Some _ | None), None | None, Some _ ->
        Printf.sprintf
-         "%s (%s): every slot is blocked; check credentials, quotas, whether the model takes tools, \
-          and whether an official client needs an update"
+         "Job %s (%s): every account it calls is blocked; check their logins and limits, whether \
+          the model takes tools, and whether an official client needs an update"
          lane_id
          (name_list slot_ids))
   | Outside_mac_login { runtime_ids } ->
@@ -510,13 +510,10 @@ let group alert =
   "masc-runtime-" ^ Digest.to_hex (Digest.string tag)
 ;;
 
-(* The dashboard screen that shows the subject: the one its browser notification
-   opens (dashboard/src/shell/notifications/diff.ts). *)
-let dashboard_path alert =
-  match subject alert with
-  | Account (_ : string) | Mac_login -> "/observability/quotas"
-  | Assignment (_ : string) | Verifier_lane (_ : string) -> "/observability/model-lanes"
-;;
+(* The dashboard screen that shows every subject, an account or what calls one:
+   the one its browser notification opens
+   (dashboard/src/shell/notifications/diff.ts). *)
+let dashboard_path = "/models"
 
 let tell_operator = function
   | Open_at_start alerts ->
@@ -524,16 +521,16 @@ let tell_operator = function
        place. They arrive together: the first one sounds. *)
     List.iteri
       (fun index alert ->
-         Notify.notify_operator ~group:(group alert) ~dashboard_path:(dashboard_path alert)
+         Notify.notify_operator ~group:(group alert) ~dashboard_path
            ~subtitle:("Open at server start: " ^ headline alert)
            ~message:(describe alert) ~sound:(index = 0))
       alerts
   | Raised alert ->
-    Notify.notify_operator ~group:(group alert) ~dashboard_path:(dashboard_path alert)
+    Notify.notify_operator ~group:(group alert) ~dashboard_path
       ~subtitle:(headline alert) ~message:(describe alert) ~sound:true
   | Cleared alert ->
     (* Only the subject: the read does not say what cleared it, a candidate
        that came back or Keepers that moved or stopped. *)
-    Notify.notify_operator ~group:(group alert) ~dashboard_path:(dashboard_path alert)
+    Notify.notify_operator ~group:(group alert) ~dashboard_path
       ~subtitle:("Cleared: " ^ headline alert) ~message:(subject_text alert) ~sound:false
 ;;

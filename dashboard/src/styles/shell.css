@@ -1238,9 +1238,6 @@ body:has(.ap-shell[data-mobile="true"]) :where(
   .up-tab,
   .set-nav-btn,
   .set-summary-open,
-  .set-route-lane-fold > summary,
-  .set-provider-row > summary,
-  .set-provider-available > summary,
   .ap-touch-label,
   .wk-check-label,
   .ap-inc-toggle,
@@ -1318,8 +1315,6 @@ body:has(.ap-shell[data-mobile="true"]) :where(.ct-search, .pb-wiz-search-wrap, 
 .ap-shell:not([data-mobile="true"]) :where(
   .wk-filter-row,
   .wk-toolbar,
-  .rt-routing-controls,
-  .rt-routing-filter-bar,
   [role="group"][aria-label="Keeper 비용·효율 필터"],
   [data-testid="efficiency-cache-stats"] .wka-h,
   [data-testid="runtime-prompts-tab"]

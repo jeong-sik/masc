@@ -2979,8 +2979,7 @@ details[open] > .kp-sub-summary::before {
   flex: none;
 }
 
-.kp-create-fields :is(.kp-roster-sub, .kp-kv-k),
-.kp-config-card .kp-runtime-target .kp-roster-sub {
+.kp-create-fields :is(.kp-roster-sub, .kp-kv-k) {
   font: inherit;
   font-size: var(--fs-12);
   color: var(--fg-2);

@@ -702,7 +702,7 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
                 <option value="keeper">Keeper별</option>
                 <option value="account">계정별</option>
                 <option value="service">서비스별</option>
-                ${!personal && html`<option value="runtime">실행 계정별</option>`}
+                ${!personal && html`<option value="runtime">모델 계정별</option>`}
               </select>
             </label>
             ${mode !== 'stream' && html`

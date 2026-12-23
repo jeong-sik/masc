@@ -1,7 +1,7 @@
 (** Per-keeper event-queue access.
 
     SSOT for enqueueing / draining the per-keeper stimulus queue.
-    The MASC-owned v2 envelope is authoritative.  Mutations commit that one
+    The durable state ({!Keeper_event_queue_schema.state}) is authoritative.  Mutations commit that one
     durable state first, then publish its pending projection into the
     entry-owned [event_queue : Keeper_event_queue.t Atomic.t].  No central
     registry Atomic is touched. *)

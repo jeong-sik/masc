@@ -200,9 +200,9 @@ val temperature_of_runtime : t -> float option
     caller. *)
 
 val max_output_tokens_of_runtime : t -> int option
-(** Declared max output tokens (AGENT_CORE capability catalog) for the model bound to
-    [rt]. [None] for an official-client runtime (Codex app-server, Claude Code,
-    an ACP host), which the catalog does not describe, for a
-    model with no catalog row, and for a row that leaves it unset. This is an
+(** Max output tokens of the model bound to [rt]: what its runtime.toml row
+    states, else the AGENT_CORE capability catalog's value. [None] for an
+    official-client runtime (Codex app-server, Claude Code, an ACP host), which
+    the catalog does not describe, and where neither states one. This is an
     observable capability ceiling only; AGENT_CORE owns request validation and
     clamp policy, and MASC never turns it into a request default. *)

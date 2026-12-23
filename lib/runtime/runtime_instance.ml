@@ -554,13 +554,10 @@ let temperature_of_runtime (rt : t) =
   | None -> rt.recommended_temperature
 ;;
 
-(* The model's declared max output tokens (AGENT_CORE capability catalog SSOT).
-   [None] for an official-client runtime, for a model with no catalog row, and
-   for a row that leaves it unset.
-   Mirrors [max_context_of_runtime] but projects the AGENT_CORE-typed capability
-   rather than the runtime.toml [model] record, because max output is owned by
-   the provider/model catalog, not the per-binding runtime config. This is an
-   observable capability ceiling only. AGENT_CORE owns request validation and clamp
+(* The most output tokens the model takes: what its runtime.toml row states
+   under [max-output-tokens], else the AGENT_CORE capability catalog's value.
+   [None] for an official-client runtime and where neither states one. This is
+   an observable capability ceiling only. AGENT_CORE owns request validation and clamp
    policy; MASC never turns this value into a request default. *)
 let max_output_tokens_of_runtime (rt : t) : int option =
   match capabilities_for_runtime rt with

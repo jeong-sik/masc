@@ -124,7 +124,7 @@ open the single-use link in the terminal within two minutes.
 | Read a conversation, inspect memory or change a Keeper's model | **Keepers → Chat, Memory or Config** |
 | Answer a question, review a submission or follow a Goal | **Work → Inbox, Tasks or Goals** |
 | Read the discussion or reopen a [published revision](docs/design/report-artifacts.md#user-flow) | **Knowledge → Board, Wiki or Artifacts** |
-| Connect an account and set which models are called, and in what order | **Models** |
+| Connect a model account and set which models are called, and in what order | **Models** |
 | Check quota, usage and logs | **Observability** |
 
 Use **⌘K** or **Ctrl+K** to find a screen. **Settings** holds workspace defaults.

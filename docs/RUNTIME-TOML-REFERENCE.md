@@ -508,7 +508,7 @@ operator's X subscription. Measured on grok 1.0.92 (2026-11-30):
 
 Resolution (`lib/runtime/runtime_adapter.ml` and `lib/runtime/runtime_toml.ml`):
 
-- Keyed providers (whose catalog row declares a non-empty `api_key_env`) **must** declare an explicit `[providers.<id>.credentials]` block (`type = "env", key = "..."`, `file`, or `inline`); omitting `[providers.<id>.credentials]` on a keyed provider fails at load (#42927, #42933). A catalog row with an **empty** `api_key_env` declares a provider that takes no key.
+- Keyed providers (whose catalog row declares a non-empty `api_key_env`) **must** declare an explicit `[providers.<id>.credentials]` block (`type = "env", key = "..."`, `file`, or `inline`). The file loads without one, but the account then has no key: the server sends it no call and goes on to the next account of the order, and says which account needs a key (#42927, #42933). A catalog row with an **empty** `api_key_env` declares a provider that takes no key.
   An uncatalogued provider with no credentials still loads — with an empty
   key, which is what a keyless local endpoint needs. The refusal for a
   credential-less uncatalogued provider happens at model discovery
@@ -517,9 +517,20 @@ Resolution (`lib/runtime/runtime_adapter.ml` and `lib/runtime/runtime_toml.ml`):
   falls back to `OLLAMA_API_KEY`.
 - `file`: must be absolute, owned by the current user, with no group/other
   permission bits, and contain a raw key — a JSON document is refused.
-- Official clients: `claude-code` and `codex-app-server` must **not** declare
-  credentials (the client owns subscription login); `acp` accepts no
-  credentials or a `file` credential (`env` and `inline` are refused).
+- A key file that cannot be read costs only its account, as an empty environment
+  variable does. So does a Codex home whose `config.toml` MASC cannot use. The
+  server sends the account no call and goes on to the next account of the order.
+  The log and `/health` (`accounts_passed_over`) say which account and why. The
+  server reads the key file and the home again when it starts and when
+  `runtime.toml` is saved. A save that starts calling such an account is refused,
+  and so is the deployment of a file that calls one. An account that no order,
+  assignment, default, media seat, job or Fusion seat names stops neither. It is
+  logged and listed with `called` as `false`.
+- Official clients: `codex-app-server` must **not** declare credentials (the
+  client owns subscription login). `claude-code` and `acp` accept no credentials
+  or a `file` credential (`env` and `inline` are refused); for `claude-code` the
+  file holds an API key, and the account then runs on that key and not on the
+  login of its home.
 
 ### `[providers.<id>.healthcheck]`, `.headers`, `.usage-read`, `.capabilities`
 
@@ -916,9 +927,9 @@ An uncatalogued Anthropic-dialect endpoint instead states `kind =
 | `kind` on a CLI protocol | an official client speaks no HTTP dialect |
 | provider id naming a reserved namespace | reserved top-level namespace (#39539) |
 | unknown key in provider/model/binding tables | only declared fields are accepted |
-| missing `[providers.<id>.credentials]` on a keyed catalogued provider | keyed providers must declare their credential source explicitly (#42927, #42933) |
-| credential file relative / not owner-private / JSON | file credentials must be a raw, private, owned key |
-| credentials on `claude-code`/`codex-app-server`; `env`/`inline` credentials on `acp` | the official client owns subscription login (`acp` accepts only a `file` credential or none) |
+| credential file missing / relative / not owner-private / JSON | file credentials must be a raw, private, owned key. A save that starts calling such an account is refused, and a server goes past an account whose file it cannot read (§2) |
+| `endpoint` with a query, a fragment or a user name, or a `request-path` that is not a plain path, on an HTTP provider | MASC's own jobs are sent to no such address. A save that starts calling such an account is refused. A server that finds one gives the jobs the other accounts, and chats still go to it |
+| credentials on `codex-app-server`; `env`/`inline` credentials on `claude-code`/`acp` | the official client owns subscription login (`claude-code` and `acp` accept only a `file` credential or none) |
 | missing or unknown `driver` on `acp`; ACP-exclusive keys (`driver`, `args`, `strip-env`, `skills-dirs`, `mode`) on another protocol | ACP options belong exclusively to `protocol = "acp"` |
 | `account-home` outside `claude-code`/`codex-app-server` | the key belongs only to Claude Code and Codex official clients |
 | `healthcheck.path` not starting with `/` | must be absolute |

@@ -69,3 +69,7 @@ val of_toml : Otoml.t -> (Fusion_policy.t, config_error list) result
     [Ok []]. 값의 TOML 타입이 틀리면 [Error (Toml_type_error _)]. *)
 val seat_routes_of_toml :
   Otoml.t -> ((string * Fusion_policy.seat_kind * string) list, config_error) result
+
+(** {!seat_routes_of_toml} 가운데 Fusion 이 실제로 부르는 자리다. [fusion] 이 꺼져 있거나
+    값의 TOML 타입이 틀리면 아무 preset 도 돌지 않으므로 빈 목록이다. *)
+val seats_a_run_calls : Otoml.t -> (string * Fusion_policy.seat_kind * string) list

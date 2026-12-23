@@ -412,8 +412,8 @@ let test_retired_codex_profiles () =
   with_directory (fun home ->
     List.iter (fun body ->
       with_file (Filename.concat home "config.toml") body (fun () ->
-        check bool "unsupported profile selection fails during materialization" true
-          (Result.is_error (materialization ~account_home:home Codex))))
+        check bool "an unsupported profile selection leaves nothing to call the account with" true
+          (Option.is_some (Runtime_instance.unread (materialize ~account_home:home Codex)))))
       ["profile = \"gateway\""; "profile = 42";
        "[profiles.gateway]\nmodel_provider = \"custom\""])
 

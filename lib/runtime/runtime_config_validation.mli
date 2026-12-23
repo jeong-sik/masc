@@ -19,7 +19,8 @@ val walked_past :
   dropped_bindings:(string * Runtime_config_error.drop_reason) list -> string -> bool
 (** Whether a lane walks on without this id: the operator turned its binding or
     provider off ([Binding_disabled], [Provider_disabled]), or this server came
-    up past the step that asks for it ([Passed_over]). *)
+    up past the step that asks for it ([Passed_over]) or past its account
+    ([Account_unread]). *)
 
 val validate_runtime_references :
   dropped_bindings:(string * Runtime_config_error.drop_reason) list ->
@@ -30,8 +31,8 @@ val media_override_references :
   dropped_bindings:(string * Runtime_config_error.drop_reason) list ->
   Runtime_schema.media_overrides ->
   runtime_reference list
-(** Not the runtime of a step the server came up past: the seat stays with that
-    model, which nobody can call, and the others work. *)
+(** Not the runtime of a step or an account the server came up past: the seat
+    stays with that model, which nobody can call, and the others work. *)
 val validate_lanes :
   dropped_bindings:(string * Runtime_config_error.drop_reason) list ->
   Runtime_instance.t list -> Runtime_schema.lane_decl list ->

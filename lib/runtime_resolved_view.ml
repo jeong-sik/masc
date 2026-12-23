@@ -98,7 +98,7 @@ let read_runtime ~read_standing ~admission_of (rt : Runtime_instance.t) : runtim
   let media_caps = Runtime_instance.effective_media_capabilities rt in
   let credential_state = Runtime_credential_state.of_runtime rt in
   let evidence : Runtime_standing.runtime_reading =
-    read_standing ~key_missing:(Runtime_credential_state.key_missing credential_state)
+    read_standing ~credential:(Runtime_credential_state.for_standing credential_state [ rt ])
       ~scope:(Runtime_instance.quota_scope_of_runtime rt) rt.candidate_backpressure
   in
   { runtime_id = rt.id

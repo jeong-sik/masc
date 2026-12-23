@@ -213,6 +213,37 @@ let test_passed_over_step_refused exe () = with_workspace (fun root ->
   in
   reports output "runtime.orders.missing_then_good.steps.1.model")
 
+let unread_key_runtime_toml =
+  {|[runtime]
+default = "good"
+[runtime.orders.good]
+steps = [{ service = "openai-responses", model = "gpt-5.6-luna" }]
+[providers.openai-responses]
+protocol = "openai-compatible-http"
+endpoint = "https://api.openai.com"
+[providers.openai-responses.credentials]
+type = "file"
+path = "/nowhere/no-such-key"
+|}
+
+let test_passed_over_account_refused exe () = with_workspace (fun root ->
+  write_runtime_config root unread_key_runtime_toml;
+  let output = refuses "an account boot goes past is refused" (run_helper exe root []) in
+  reports output "providers.openai-responses.credentials";
+  write_runtime_config root
+    (seed ()
+     ^ {|
+[providers.unused]
+protocol = "openai-compatible-http"
+endpoint = "https://api.openai.com"
+[providers.unused.credentials]
+type = "file"
+path = "/nowhere/no-such-key"
+[models.unused]
+[unused.unused]
+|});
+  ignore (passes "an account nobody calls is no reason to refuse" (run_helper exe root [])))
+
 (* Boot writes this build's runtime.toml where it is missing unless seeding is
    off, so absence alone refuses nothing. *)
 let test_absent_is_seeded_by_boot exe () = with_workspace (fun root ->
@@ -428,6 +459,8 @@ let () =
         (test_dev_origin_settings exe);
       test_case "a degraded boot is refused" `Quick (test_degraded_boot_refused exe);
       test_case "a step boot goes past is refused" `Quick (test_passed_over_step_refused exe);
+      test_case "an account boot goes past is refused" `Quick
+        (test_passed_over_account_refused exe);
       test_case "boot seeds a missing runtime.toml" `Quick
         (test_absent_is_seeded_by_boot exe);
       test_case "an unseeded absent runtime.toml needs an empty workspace" `Quick

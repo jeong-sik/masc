@@ -431,20 +431,15 @@ let route_of_error_family ~has_backup_candidates (err : Agent_core.Error.t) : ro
   | Agent_core.Error.Api api -> route_of_api_error api
   | Agent_core.Error.Provider p -> route_of_provider_error p
   | Agent_core.Error.Mcp _ -> exhaust Protocol_error
-  (* This host does not have the key the candidate's account declares, so no
-     request went out. The next candidate has an account of its own. With none
-     left, the operator has to set the key. *)
+  (* This host does not have the key the candidate's account declares, or the
+     account declares none, so no request went out. The next candidate has an
+     account of its own. With none left, the operator has to set the key or
+     declare it. *)
   | Agent_core.Error.Config
-      ( Agent_core.Error.MissingEnvVar _
-      | Agent_core.Error.CredentialUnavailable
-          { carrier = Agent_core.Error.InlineCredential | Agent_core.Error.FileCredential; _ }
-        ) -> if has_backup_candidates then rotate Admission else exhaust Config_mismatch
-  (* An account that needs a key and declares none is unfinished configuration,
-     whoever comes after it. *)
+      (Agent_core.Error.MissingEnvVar _ | Agent_core.Error.CredentialUnavailable _) ->
+    if has_backup_candidates then rotate Admission else exhaust Config_mismatch
   | Agent_core.Error.Config
-      ( Agent_core.Error.CredentialUnavailable
-          { carrier = Agent_core.Error.UndeclaredCredential; _ }
-      | Agent_core.Error.UnsupportedProvider _
+      ( Agent_core.Error.UnsupportedProvider _
       | Agent_core.Error.InvalidConfig _
       | Agent_core.Error.SensitiveValueInConfig _ ) -> exhaust Config_mismatch
   | Agent_core.Error.Agent _

@@ -40,48 +40,57 @@ let key_unusable_reason_of_read_error = function
     Keeper_account_refusal.Not_a_key
 ;;
 
-let account_refusal_to_typed = function
-  | Runtime_account_access.Not_published -> Keeper_account_refusal.Access_not_published
+let account_refused refusal =
+  let refused = Keeper_account_refusal.core_error in
+  match refusal with
+  | Runtime_account_access.Not_published -> refused Keeper_account_refusal.Access_not_published
   | Runtime_account_access.No_operator
   | Runtime_account_access.No_operator_keeper _
   | Runtime_account_access.Operator_cannot_use_person_home
   | Runtime_account_access.Operator_cannot_use_person_runtime _ ->
-    Keeper_account_refusal.Operator_turn_refused
+    refused Keeper_account_refusal.Operator_turn_refused
   | Runtime_account_access.Zone_uncertain _ ->
-    Keeper_account_refusal.Authorization_zone_uncertain
+    refused Keeper_account_refusal.Authorization_zone_uncertain
   | Runtime_account_access.Turn_refused turn_refusal ->
-    (match turn_refusal with
-     | Authz_keeper_turn.Not_bootstrapped ->
-       Keeper_account_refusal.Authorization_not_bootstrapped
-     | Authz_keeper_turn.Keeper_not_made _ -> Keeper_account_refusal.Unknown_keeper
-     | Authz_keeper_turn.No_authorized_runtime _ ->
-       Keeper_account_refusal.Runtime_reassigned
-     | Authz_keeper_turn.Denied reason -> account_refusal_of_authz_deny_reason reason)
+    refused
+      (match turn_refusal with
+       | Authz_keeper_turn.Not_bootstrapped ->
+         Keeper_account_refusal.Authorization_not_bootstrapped
+       | Authz_keeper_turn.Keeper_not_made _ -> Keeper_account_refusal.Unknown_keeper
+       | Authz_keeper_turn.No_authorized_runtime _ ->
+         Keeper_account_refusal.Runtime_reassigned
+       | Authz_keeper_turn.Denied reason -> account_refusal_of_authz_deny_reason reason)
   | Runtime_account_access.Not_the_assigned_runtime _ ->
-    Keeper_account_refusal.Runtime_reassigned
+    refused Keeper_account_refusal.Runtime_reassigned
   | Runtime_account_access.Runtime_lent ->
     (* The grant another person gave the owner does not cover a guest's turn. *)
-    Keeper_account_refusal.Scope_or_grant_refused
+    refused Keeper_account_refusal.Scope_or_grant_refused
   | Runtime_account_access.Not_active _ | Runtime_account_access.No_membership _ ->
-    Keeper_account_refusal.Owner_inactive
+    refused Keeper_account_refusal.Owner_inactive
   | Runtime_account_access.Home_unresolved _ ->
-    Keeper_account_refusal.Account_home_unresolved
+    refused Keeper_account_refusal.Account_home_unresolved
   | Runtime_account_access.Not_a_declared_home
   | Runtime_account_access.Not_the_account_home _
   | Runtime_account_access.Not_the_account_integration _
   | Runtime_account_access.Not_the_account_key _
   | Runtime_account_access.Home_asks_for_environment _ ->
-    Keeper_account_refusal.Account_home_invalid
+    refused Keeper_account_refusal.Account_home_invalid
   | Runtime_account_access.Account_key_unusable { reason; _ } ->
-    Keeper_account_refusal.Key_unusable (key_unusable_reason_of_read_error reason)
+    refused (Keeper_account_refusal.Key_unusable (key_unusable_reason_of_read_error reason))
   | Runtime_account_access.Account_unavailable _ ->
-    Keeper_account_refusal.Provider_account_unavailable
+    refused Keeper_account_refusal.Provider_account_unavailable
+  | Runtime_account_access.Account_unread { provider_id; why } ->
+    (* A fact about this account and not about who asks, so the walk goes to
+       the next account, as past an API account whose key this host lacks. *)
+    (match why with
+     | Runtime_account_fault.Key_file (_ : Runtime_api_key_file.read_error) ->
+       Runtime_instance.dispatch_credential_error_to_core_error
+         (Runtime_instance.Declared_credential_unavailable
+            { provider_id; carrier = Agent_core.Error.FileCredential })
+     | Runtime_account_fault.Home_config (_ : string) ->
+       refused Keeper_account_refusal.Account_home_unusable)
   | Runtime_account_access.Host_account _ ->
-    Keeper_account_refusal.Host_account_refused
-;;
-
-let account_refused refusal =
-  Keeper_account_refusal.core_error (account_refusal_to_typed refusal)
+    refused Keeper_account_refusal.Host_account_refused
 ;;
 
 let authorize request account =

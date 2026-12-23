@@ -66,8 +66,9 @@ type vision_backend =
 let vision_runtime_candidates ~now =
   (* Derive vision-reader candidates from [Runtime_agent.vision_reader_candidates]:
      optional [runtime.media].vision_reader override first, then auto-discovered
-     healthy [Native_vision_input] runtimes. A runtime whose provider stated a
-     time not to call it before is held, not walked. *)
+     healthy [Native_vision_input] runtimes, none of an account nothing can call.
+     A runtime whose provider stated a time not to call it before is held, not
+     walked. *)
   Runtime_agent.vision_reader_candidates ()
   |> List.filter_map (fun (rt : Runtime_instance.t) ->
        let caps = Runtime_agent.input_capabilities_of_runtime rt in
@@ -96,13 +97,24 @@ let held_detail until =
 (* No other model is called in place of the one chosen for the seat. *)
 let nobody_reads_images () =
   let (_ : Runtime_instance.t list), media = Runtime.runtimes_and_media () in
-  match media.Runtime_schema.vision_reader with
-  | None -> "no image-capable runtime configured"
-  | Some runtime_id ->
+  let not_callable = Runtime_agent.vision_readers_not_callable () in
+  match media.Runtime_schema.vision_reader, not_callable with
+  | None, [] ->
+    (match Runtime_agent.accounts_left_out () with
+     | [] -> "no image-capable runtime configured"
+     | _ :: _ as left_out ->
+       "no image-capable runtime configured; nothing can call these accounts: "
+       ^ Runtime_agent.not_callable_text left_out)
+  | None, _ :: _ ->
+    "no account that reads images can be called: " ^ Runtime_agent.not_callable_text not_callable
+  | Some runtime_id, _ ->
     Printf.sprintf
-      "%s is chosen to read images and cannot; choose another model for [runtime.media], or none to \
-       let MASC find one"
+      "%s is chosen to read images and cannot%s; choose another model for [runtime.media], or none \
+       to let MASC find one"
       runtime_id
+      (match List.assoc_opt runtime_id not_callable with
+       | Some why -> ": " ^ why
+       | None -> "")
 
 let vision_runtime_ids ~now : string list =
   List.map (fun (runtime_id, _, _) -> runtime_id)
@@ -1146,7 +1158,12 @@ let run_vision
                    | (_ :: _ as matching), _ -> Ok (matching, None)
                    | [], (_ :: _ as waiting) -> Ok ([], earliest_hold waiting)
                    | [], [] ->
-                     Error "requested runtime is not a configured capable image candidate")
+                     Error
+                       (match
+                          List.assoc_opt requested (Runtime_agent.vision_readers_not_callable ())
+                        with
+                        | Some why -> "requested runtime cannot be called: " ^ why
+                        | None -> "requested runtime is not a configured capable image candidate"))
               in
               match selected with
               | Error detail -> Vo_invalid_request detail

@@ -25,3 +25,13 @@ val best : t list -> t
 
 val key_missing : t -> bool
 (** No key, or no credential declared at all (RFC quotas D4, order 1). *)
+
+val for_standing : t -> Runtime_instance.t list -> Runtime_standing.declared_credential
+(** The state as the standing of the account of these runtimes takes it. An
+    account whose home cannot be used is [Client_managed] here and has
+    [No_login] there. *)
+
+val why_not_callable : Runtime_instance.t -> string option
+(** Why a request to the runtime could only be refused, in words that name no
+    path: its account gives no key, or its home cannot be used. The key of a
+    person's account is read for each call, so it is never the reason here. *)

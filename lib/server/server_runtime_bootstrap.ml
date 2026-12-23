@@ -158,7 +158,7 @@ let publish_exact_output_registry () =
       ~runtime_observations:(Runtime.exact_output_runtime_observations runtimes)
       ~required_lane_ids:Standalone_lane.required_ids
       ~excused_lane_ids:(exact_output_excused_lane_ids catalog)
-      ~cli_runtime_ids:(Runtime.exact_output_cli_runtime_ids runtimes)
+      ~cli_runtime_ids:catalog.Runtime.catalog_cli_runtime_ids
       ~lanes
       resolver_snapshot
   with
@@ -194,7 +194,7 @@ let exact_slots_left_out ~runtimes ~turned_off_ids ~lanes =
     Runtime_exact_output_registry.check_publication
       ~required_lane_ids:Standalone_lane.required_ids
       ~excused_lane_ids:(exact_output_excused_lane_ids catalog)
-      ~cli_runtime_ids:(Runtime.exact_output_cli_runtime_ids runtimes)
+      ~cli_runtime_ids:catalog.Runtime.catalog_cli_runtime_ids
       ~lanes
       resolver_snapshot
   with

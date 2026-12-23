@@ -772,16 +772,28 @@ let handle_with_outcome_for_owner
        in
        (match target_list with
         | [] ->
+          let not_callable =
+            Runtime_agent.image_generators_not_callable ?active_runtime ?requested_runtime_id ()
+          in
           let failure_class, detail =
-            match requested_runtime_id with
-            | Some id ->
+            match not_callable, requested_runtime_id with
+            | _ :: _, (Some _ | None) ->
+              ( Tool_result.Runtime_failure
+              , "No account that makes images can be called: "
+                ^ Runtime_agent.not_callable_text not_callable )
+            | [], Some id ->
               ( Tool_result.Policy_rejection
               , Printf.sprintf
                   "Requested runtime %S is not configured or does not support image generation."
                   id )
-            | None ->
+            | [], None ->
               ( Tool_result.Runtime_failure
-              , "No image-generation runtime or compatible provider credential is configured." )
+              , "No image-generation runtime or compatible provider credential is configured."
+                ^
+                match Runtime_agent.accounts_left_out () with
+                | [] -> ""
+                | _ :: _ as left_out ->
+                  " Nothing can call these accounts: " ^ Runtime_agent.not_callable_text left_out )
           in
           failed ~failure_class "no_image_generator_available" detail
         | _ ->

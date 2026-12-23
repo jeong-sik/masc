@@ -333,12 +333,27 @@ val vision_reader_candidates_of :
     cannot read images natively: [media.vision_reader] first (when capable),
     followed by auto-discovered healthy [Native_vision_input] runtimes
     (preferring HTTP [Agent_core] bindings over official clients, and healthy
-    runtimes over quota-spent/credential-refused/rate-limited ones). *)
+    runtimes over quota-spent/credential-refused/rate-limited ones). None is of
+    an account nothing can call ({!Runtime_credential_state.why_not_callable}):
+    its request would carry no key, or its client would not start. *)
 
 val vision_reader_candidates :
   ?exclude_id:string -> unit -> Runtime_instance.t list
 (** {!vision_reader_candidates_of} over the loaded runtime state
     ({!Runtime.runtimes_and_media}). *)
+
+val vision_readers_not_callable : unit -> (string * string) list
+(** The runtimes {!vision_reader_candidates} leaves out because nothing can call
+    their account, each with why. *)
+
+val not_callable_text : (string * string) list -> string
+(** Those runtimes and why, on one line. *)
+
+val accounts_left_out : unit -> (string * string) list
+(** The accounts nothing can call that no order, assignment, job or seat in use
+    names, each with why. The table has no runtime of theirs, so whether one of
+    their models reads or makes images is not known here: an answer that found
+    nobody to do it names them and says no more. *)
 
 type image_generator_target =
   | Runtime_in_turn of
@@ -379,7 +394,8 @@ val image_generator_candidates_of :
     [media.image_generator] -> other configured image-capable runtimes ->
     sibling image models of credentialed HTTP runtimes: each catalog provider
     row on the runtime's HTTPS origin whose default model is an
-    image-generation model. *)
+    image-generation model. None is sent on an account nothing can call, as
+    {!vision_reader_candidates_of} says. *)
 
 val image_generator_candidates :
   ?active_runtime:Runtime_instance.t ->
@@ -388,11 +404,20 @@ val image_generator_candidates :
   image_generator_target list
 (** {!image_generator_candidates_of} over the loaded runtime state. *)
 
+val image_generators_not_callable :
+  ?active_runtime:Runtime_instance.t ->
+  ?requested_runtime_id:string ->
+  unit ->
+  (string * string) list
+(** The targets {!image_generator_candidates} leaves out because nothing can
+    call their account, each by its label with why. *)
+
 val has_image_generator_of :
   runtimes:Runtime_instance.t list -> ?active_runtime:Runtime_instance.t -> unit -> bool
-(** Whether {!image_generator_candidates_of} without a requested id has a
-    target. It stops at the first target it finds, and looks at every runtime's
-    own image output before any catalog sibling. *)
+(** Whether this surface has a configured image target, including targets
+    whose account cannot currently be called. The handler reports the account
+    fault when it has no callable target. It looks at direct image output before
+    catalog siblings. *)
 
 val has_image_generator : ?active_runtime:Runtime_instance.t -> unit -> bool
 (** {!has_image_generator_of} over the loaded runtime state. *)

@@ -50,10 +50,9 @@ let api_error_of_error = function
    model it does not have, so the walk moves on to one that can.
    [Keeper_runtime_failure_route] already routes [NotFound] to
    [Model_unavailable]; the walk predicate must agree, or the lane stops on a
-   candidate whose model does not exist instead of trying the next one. A key
-   the account declares and this host does not have is the same kind of fact,
-   known before the request. An account that needs a key and declares none is
-   unfinished configuration, so the turn ends and says what to write.
+   candidate whose model does not exist instead of trying the next one. An
+   account there is no key for is the same kind of fact, known before the
+   request: this host does not have the key it declares, or it declares none.
 
    The predicate now reads the one closed [Candidate_fault] judgment
    (RFC-one-slot-fault-judgment-for-every-walk.md, #38472) instead of
@@ -99,15 +98,9 @@ let candidate_access_should_try_next error =
           true
         | Some (Keeper_provider_refusal.Spawn_refused _) | None -> false)
      | Agent_core.Error.Config
-         ( Agent_core.Error.MissingEnvVar _
-         | Agent_core.Error.CredentialUnavailable
-             { carrier = Agent_core.Error.InlineCredential | Agent_core.Error.FileCredential
-             ; _
-             } ) -> true
+         (Agent_core.Error.MissingEnvVar _ | Agent_core.Error.CredentialUnavailable _) -> true
      | Agent_core.Error.Config
-         ( Agent_core.Error.CredentialUnavailable
-             { carrier = Agent_core.Error.UndeclaredCredential; _ }
-         | Agent_core.Error.UnsupportedProvider _
+         ( Agent_core.Error.UnsupportedProvider _
          | Agent_core.Error.InvalidConfig _
          | Agent_core.Error.SensitiveValueInConfig _ )
      | Agent_core.Error.Agent _

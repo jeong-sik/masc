@@ -2,6 +2,7 @@ type account_cause =
   | Credential_rejected
   | Every_request_refused
   | Key_unreadable
+  | Home_unusable
 
 type alert =
   | Account_needs_person of
@@ -26,13 +27,14 @@ let account_cause (account : Runtime_accounts_view.account) =
   match account.runtime_ids with
   | [] -> None
   | _ :: _ ->
-    if Runtime_credential_state.key_missing account.credential_state
-    then Some Key_unreadable
-    else (
-      match Runtime_credential_refusal.held_for_person ~scope:account.scope with
-      | Some Runtime_credential_refusal.Rejected_credential -> Some Credential_rejected
-      | Some Runtime_credential_refusal.Refused_smallest_request -> Some Every_request_refused
-      | None -> None)
+    (match account.declared_credential with
+     | No_key -> Some Key_unreadable
+     | No_login -> Some Home_unusable
+     | Usable ->
+       (match Runtime_credential_refusal.held_for_person ~scope:account.scope with
+        | Some Runtime_credential_refusal.Rejected_credential -> Some Credential_rejected
+        | Some Runtime_credential_refusal.Refused_smallest_request -> Some Every_request_refused
+        | None -> None))
 ;;
 
 (* By scope id, and each account's runtimes by id: the accounts view starts
@@ -251,10 +253,12 @@ let equal_account_cause a b =
   match a, b with
   | Credential_rejected, Credential_rejected
   | Every_request_refused, Every_request_refused
-  | Key_unreadable, Key_unreadable -> true
-  | Credential_rejected, (Every_request_refused | Key_unreadable)
-  | Every_request_refused, (Credential_rejected | Key_unreadable)
-  | Key_unreadable, (Credential_rejected | Every_request_refused) -> false
+  | Key_unreadable, Key_unreadable
+  | Home_unusable, Home_unusable -> true
+  | Credential_rejected, (Every_request_refused | Key_unreadable | Home_unusable)
+  | Every_request_refused, (Credential_rejected | Key_unreadable | Home_unusable)
+  | Key_unreadable, (Credential_rejected | Every_request_refused | Home_unusable)
+  | Home_unusable, (Credential_rejected | Every_request_refused | Key_unreadable) -> false
 ;;
 
 let equal a b =
@@ -282,6 +286,7 @@ let account_cause_to_wire = function
   | Credential_rejected -> "credential_rejected"
   | Every_request_refused -> "every_request_refused"
   | Key_unreadable -> "key_unreadable"
+  | Home_unusable -> "home_unusable"
 ;;
 
 let alert_json = function
@@ -371,7 +376,13 @@ let headline alert =
 let cause_text = function
   | Credential_rejected -> "the provider refused its credential"
   | Every_request_refused -> "the provider refused even the smallest request"
-  | Key_unreadable -> "its key cannot be read"
+  | Key_unreadable ->
+    "there is no key for it: the settings declare none, or the one they declare cannot be read. \
+     The server reads it again when it starts, and a key file also when the model settings are \
+     saved"
+  | Home_unusable ->
+    "the config.toml of its Codex home cannot be used. The server reads it again when it starts \
+     and when the model settings are saved"
 ;;
 
 (* The server's local time: the notice is posted on the server's host. *)

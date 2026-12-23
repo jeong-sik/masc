@@ -10,6 +10,7 @@ type drop_reason =
       }
   | Execution_unbuildable of string (* adapter's own reason *)
   | Passed_over
+  | Account_unread of Runtime_account_fault.unread
 
 let string_of_drop_reason = function
   | Binding_disabled -> "binding is disabled by runtime.toml"
@@ -18,6 +19,7 @@ let string_of_drop_reason = function
   | Model_not_declared id -> Printf.sprintf "model not found: %s" id
   | Execution_unbuildable reason -> reason
   | Passed_over -> "the step that asks for it cannot run"
+  | Account_unread why -> Runtime_account_fault.unread_to_string why
   | Catalog_provider_refused { provider_id; catalog_provider; refusal } ->
     Runtime_adapter.catalog_provider_refusal_text ~provider_id ~catalog_provider refusal
 ;;
@@ -152,6 +154,7 @@ type load_failure =
   | Official_client_seats_disagree of Runtime_official_client_seats.disagreement list
   | Thinking_requests_inadmissible of thinking_request_refusal list
   | Exact_slot_body_deadlines_absent of exact_slot_body_deadline_gap list
+  | Accounts_unusable of (string * Runtime_account_fault.t) list
   | Exact_lane_cli_slot_seats_undeclared of exact_lane_cli_slot_seats_undeclared
 (* A dangling reference is an operator typo, and unlike every other drop reason
    it is not survivable by ignoring the binding: the runtime the operator
@@ -159,9 +162,9 @@ type load_failure =
    id happens to be referenced by an assignment, route, or lane. Reporting it
    here — at load, over the whole binding list — is what makes the absence
    visible without a reference to hang the message on (masc#28403).
-   [Binding_disabled], [Provider_disabled], [Execution_unbuildable] and
-   [Passed_over] stay non-fatal: a binding MASC cannot run is excluded rather
-   than fatal. *)
+   [Binding_disabled], [Provider_disabled], [Execution_unbuildable],
+   [Passed_over] and [Account_unread] stay non-fatal: a binding MASC cannot run
+   is excluded rather than fatal. *)
 let dangling_reference_reason = function
   | Provider_not_declared id ->
     Some (Printf.sprintf "names provider %S, which has no [providers.%s] row" id id)
@@ -173,7 +176,8 @@ let dangling_reference_reason = function
      beside it is the same choice made twice, and the loader refuses it rather
      than dropping the binding the operator just opted in. *)
   | Catalog_provider_refused _ as reason -> Some (string_of_drop_reason reason)
-  | Binding_disabled | Provider_disabled _ | Execution_unbuildable _ | Passed_over -> None
+  | Binding_disabled | Provider_disabled _ | Execution_unbuildable _ | Passed_over
+  | Account_unread _ -> None
 ;;
 
 let resolution_of ~(dropped_bindings : (string * drop_reason) list)
@@ -251,6 +255,28 @@ let error_of_absent_deadline (gap : exact_slot_body_deadline_gap) : Runtime_toml
         (Runtime_schema.exact_lane_table_name gap.owner)
         gap.slot_id
         Runtime_schema.exact_body_timeout_s_key
+  }
+;;
+
+let error_of_account_fault (provider_id, (fault : Runtime_account_fault.t))
+  : Runtime_toml.parse_error
+  =
+  let key =
+    match fault with
+    | Unread (Key_file _) -> "credentials"
+    | Unread (Home_config _) -> "account-home"
+    | Address
+        ( Malformed_base_url
+        | Base_url_userinfo_not_allowed
+        | Base_url_query_not_allowed
+        | Base_url_fragment_not_allowed ) -> "endpoint"
+    | Address
+        (Invalid_request_path | Unsupported_gemini_request_path | Invalid_gemini_model_path) ->
+      "request-path"
+  in
+  { path =
+      Runtime_toml_base.dotted [ Runtime_toml_namespace.(path Providers) provider_id; key ]
+  ; message = Runtime_account_fault.to_string fault
   }
 ;;
 
@@ -535,6 +561,11 @@ let to_diagnostic_text ~(config_path : string) : load_failure -> string = functi
       (gaps
        |> List.map (fun gap -> "  " ^ exact_slot_body_deadline_gap_to_string gap)
        |> String.concat "\n")
+  | Accounts_unusable faults ->
+    Printf.sprintf
+      "%s: an account cannot be used as it is written:\n%s"
+      config_path
+      (lines_of_errors (List.map error_of_account_fault faults))
   | Exact_lane_cli_slot_seats_undeclared undeclared ->
     let { Runtime_toml.path; message } = error_of_undeclared_seats undeclared in
     Printf.sprintf "%s: %s: %s" config_path path message
@@ -567,5 +598,6 @@ let to_operator_text ~(config_path : string) (failure : load_failure) : string =
   | Official_client_seats_disagree _
   | Thinking_requests_inadmissible _
   | Exact_slot_body_deadlines_absent _
+  | Accounts_unusable _
   | Exact_lane_cli_slot_seats_undeclared _ -> to_diagnostic_text ~config_path failure
 ;;

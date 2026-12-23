@@ -1740,11 +1740,6 @@ let make_roster_types ~node_typ ~turn_entry_union ~inject_turn_entry ~turns_snap
             ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]
             ~resolve:(fun _ (p : roster_page) -> p.rp_observer_instance_id)
-        ; Schema.field "keepers"
-            ~typ:(Schema.non_null (Schema.list (Schema.non_null roster_row_union)))
-            ~args:Arg.[]
-            ~resolve:(fun _ (p : roster_page) ->
-              List.map (fun (k : keeper) -> inject_roster_row k.observation) p.rp_keepers)
         ; Schema.field "members"
             ~typ:(Schema.non_null (Schema.list (Schema.non_null keeper_typ)))
             ~args:Arg.[]

@@ -276,7 +276,7 @@ let graphql_query =
       ... on KeeperCandleReady { status issuedMilli burnedMilli circulatingMilli }
     }
     candleDecay { issuedMilli burnedMilli halfLifeHours keepers { keeper since amountMilli } }
-    keepers {
+    members { observation {
       __typename
       ... on KeeperRosterReady {
         name runtimeClass group
@@ -330,7 +330,7 @@ let graphql_query =
         }
         candleBalanceMilli candleAccountRevision
       }
-    }
+    } }
   }
 }|}
 
@@ -408,6 +408,10 @@ let assoc_list key json =
   match Yojson.Safe.Util.member key json with
   | `List items -> items
   | other -> failf "%s is not a list: %s" key (Yojson.Safe.to_string other)
+
+(* What the GraphQL page observed of each listed Keeper. *)
+let observations page =
+  List.map (Yojson.Safe.Util.member "observation") (assoc_list "members" page)
 
 let row_named rows name =
   match List.filter (fun row -> Yojson.Safe.Util.(member "name" row) = `String name) rows with
@@ -495,18 +499,18 @@ let test_stored_name_differs () =
   let resp =
     Graphql_api.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
       ~authz_state ~observer_instance_id:instance ~allow_mutations:false
-      ~query:{|{ keepers(fresh: true) { count keepers { __typename
+      ~query:{|{ keepers(fresh: true) { count members { observation { __typename
         ... on KeeperRosterReady { name }
         ... on KeeperRosterDeclared { name }
         ... on KeeperRosterUnreadable {
-          name keepaliveRunning effectiveMetaError { message } persistedMeta { name } } } } }|}
+          name keepaliveRunning effectiveMetaError { message } persistedMeta { name } } } } } }|}
       ()
   in
   (match resp.status with
    | `OK -> ()
    | `Bad_request -> failf "graphql keepers answered 400: %s" resp.body);
   let page = Yojson.Safe.Util.(Yojson.Safe.from_string resp.body |> member "data" |> member "keepers") in
-  let members = assoc_list "keepers" page in
+  let members = observations page in
   check int "GraphQL count is the member count"
     (List.length members) Yojson.Safe.Util.(page |> member "count" |> to_int);
   check int "GraphQL has no member for the refused name" 0
@@ -537,8 +541,7 @@ let seeded_names = [ "alpha"; "beta"; "delta"; "gamma" ]
 let row_names rows =
   List.map (fun row -> Yojson.Safe.Util.(member "name" row |> to_string)) rows
 
-let check_listed surface page =
-  let rows = assoc_list "keepers" page in
+let check_listed surface ~rows page =
   check (list string) (surface ^ " lists the Keepers alone") seeded_names (row_names rows);
   check int (surface ^ " count") (List.length rows) Yojson.Safe.Util.(page |> member "count" |> to_int);
   check int (surface ^ " total") (List.length rows) Yojson.Safe.Util.(page |> member "total" |> to_int)
@@ -549,7 +552,8 @@ let test_not_a_keeper_file_has_no_row () =
   let admin = Masc_test_rbac_fixture.admin_headers fx in
   let reply = request ~router ~headers:admin "/api/v1/gate/keepers?detailed=true&fresh=true" in
   check int "REST status" 200 reply.status;
-  check_listed "REST" (Yojson.Safe.from_string reply.body);
+  let rest = Yojson.Safe.from_string reply.body in
+  check_listed "REST" ~rows:(assoc_list "keepers" rest) rest;
   let ctx : _ Keeper_tool_surface.context =
     { config
     ; agent_name = "roster-wire-test"
@@ -564,7 +568,8 @@ let test_not_a_keeper_file_has_no_row () =
   (match Keeper_tool_surface.dispatch ctx ~name:"masc_keeper_list"
            ~args:(`Assoc [ "detailed", `Bool true; "fresh", `Bool true ]) with
    | Some result when Tool_result.is_success result ->
-     check_listed "MCP" (Yojson.Safe.from_string (Tool_result.message result))
+     let listed = Yojson.Safe.from_string (Tool_result.message result) in
+     check_listed "MCP" ~rows:(assoc_list "keepers" listed) listed
    | Some result -> failf "masc_keeper_list failed: %s" (Tool_result.message result)
    | None -> fail "masc_keeper_list is not a Keeper tool");
   let authz_state =
@@ -575,17 +580,17 @@ let test_not_a_keeper_file_has_no_row () =
   let resp =
     Graphql_api.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
       ~authz_state ~observer_instance_id:instance ~allow_mutations:false
-      ~query:{|{ keepers(fresh: true) { count total keepers { __typename
+      ~query:{|{ keepers(fresh: true) { count total members { observation { __typename
         ... on KeeperRosterReady { name }
         ... on KeeperRosterDeclared { name }
-        ... on KeeperRosterUnreadable { name } } } }|}
+        ... on KeeperRosterUnreadable { name } } } } }|}
       ()
   in
   (match resp.status with
    | `OK -> ()
    | `Bad_request -> failf "graphql keepers answered 400: %s" resp.body);
-  check_listed "GraphQL"
-    Yojson.Safe.Util.(Yojson.Safe.from_string resp.body |> member "data" |> member "keepers")
+  let page = Yojson.Safe.Util.(Yojson.Safe.from_string resp.body |> member "data" |> member "keepers") in
+  check_listed "GraphQL" ~rows:(observations page) page
 
 (* --- Readings that are not finite numbers ------------------------------ *)
 
@@ -666,8 +671,8 @@ let test_non_finite_pulse () =
   let resp =
     Graphql_api.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
       ~authz_state ~observer_instance_id:instance ~allow_mutations:false
-      ~query:{|{ keepers(fresh: true) { keepers { __typename
-        ... on KeeperRosterReady { name recentTurns { knownSince } } } } }|}
+      ~query:{|{ keepers(fresh: true) { members { observation { __typename
+        ... on KeeperRosterReady { name recentTurns { knownSince } } } } } }|}
       ()
   in
   (match resp.status with
@@ -675,7 +680,7 @@ let test_non_finite_pulse () =
    | `Bad_request -> failf "graphql keepers answered 400: %s" resp.body);
   let members =
     Yojson.Safe.Util.(Yojson.Safe.from_string resp.body |> member "data" |> member "keepers")
-    |> assoc_list "keepers"
+    |> observations
   in
   check bool "GraphQL beta has no pulse" true
     (Yojson.Safe.Util.member "recentTurns" (row_named members "beta") = `Null)
@@ -1026,9 +1031,9 @@ let keeper_id_of name =
   Graphql_node_ref.encode
     (Graphql_node_ref.Keeper (require_ok Fun.id (Keeper_id.Keeper_name.of_string name)))
 
-(* Every row the list gives is a Keeper in [members], in the same order;
-   [node(id:)] gives each with the same values, and the three observations
-   stay three union members. *)
+(* Each Keeper in [members] has the observation of its own name; [node(id:)]
+   gives each with the same values, and the three observations stay three
+   union members. *)
 let test_keeper_node_reads_like_the_list () =
   with_workspace
     ~seed:(fun ~base_path ~config ->
@@ -1039,10 +1044,7 @@ let test_keeper_node_reads_like_the_list () =
   let page =
     data_member "keepers"
       (graphql_json ~config ~fx ~instance ~caller
-         ("{ keepers(fresh: true) { count keepers { __typename \
-           ... on KeeperRosterReady { name } ... on KeeperRosterDeclared { name } \
-           ... on KeeperRosterUnreadable { name } } \
-           members { " ^ keeper_selection ^ " } } }"))
+         ("{ keepers(fresh: true) { count members { " ^ keeper_selection ^ " } } }"))
   in
   let members = assoc_list "members" page in
   let open Yojson.Safe.Util in
@@ -1076,8 +1078,8 @@ let test_keeper_node_reads_like_the_list () =
   check (option string) "a declared Keeper has no Uid" None
     (named "gamma" |> member "keeperId" |> to_string_option);
   let names rows = List.map (fun row -> row |> member "name" |> to_string) rows in
-  check (list string) "members are the listed rows"
-    (names (assoc_list "keepers" page)) (names members);
+  check (list string) "each Keeper has the observation of its own name"
+    (names members) (names (observations page));
   check int "count is the member count" (page |> member "count" |> to_int) (List.length members);
   let missing = node_json ~config ~fx ~instance ~caller (keeper_id_of "no-such-keeper") in
   check bool "a missing Keeper is null" true (data_member "node" missing = `Null);

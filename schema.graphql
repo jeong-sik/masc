@@ -4025,7 +4025,6 @@ type KeeperRosterDeclared {
 
 type KeeperRosterPage {
   observerInstanceId: String!
-  keepers: [KeeperRosterRow!]!
   members: [Keeper!]!
   count: Int!
   total: Int!

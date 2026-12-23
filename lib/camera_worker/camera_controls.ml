@@ -2,7 +2,7 @@ module Access = Page_access_laws
 
 type response = { status : int; body : string; mime : string }
 type step = Respond of response | Read_event of int
-type meth = Get | Post | Other
+type meth = Access.meth = Get | Post | Other
 
 (* The largest event the page sends, with room to spare. *)
 let max_event_bytes = 256
@@ -45,10 +45,11 @@ let media_type value =
   String.lowercase_ascii (String.trim main)
 
 let step preview ~port ~meth ~target ~headers =
-  match meth with
-  | Get ->
-    if not (answered ~port Access.Look ~target headers) then Respond (empty 403)
-    else if String.equal target "/state" then
+  match Access.asks_to meth with
+  | None -> Respond (empty 405)
+  | Some why when not (answered ~port why ~target headers) -> Respond (empty 403)
+  | Some Access.Look ->
+    if String.equal target "/state" then
       Respond (json 200 (Camera_preview.snapshot_json (Camera_preview.snapshot preview)))
     else
       (match List.assoc_opt target pages with
@@ -57,9 +58,8 @@ let step preview ~port ~meth ~target ~headers =
          (match Camera_site.read file with
           | Some body -> Respond { status = 200; body; mime }
           | None -> Respond (empty 404)))
-  | Post ->
-    if not (answered ~port Access.Act ~target headers) then Respond (empty 403)
-    else if not (String.equal target "/event") then Respond (empty 404)
+  | Some Access.Act ->
+    if not (String.equal target "/event") then Respond (empty 404)
     else
       (match values headers "content-type", values headers "transfer-encoding",
              values headers "content-length" with
@@ -69,7 +69,6 @@ let step preview ~port ~meth ~target ~headers =
           | Some _ -> Respond (empty 413)
           | None -> Respond (empty 400))
        | _, _, _ -> Respond (empty 400))
-  | Other -> Respond (empty 405)
 
 let event preview body =
   if not (String.is_valid_utf_8 body) then empty 400

@@ -166,9 +166,12 @@ managed Page and call its boolean method directly without first reading info;
 Never repeat an uncertain answer or infer a clean key/button state from it.
 
 Every result object and failure the Ego connection answers carries
-`inputReadiness`: `command_settled`, or `release_uncertain` when the last
-input-holding command ended without the SDK declaring its release (a dialog cut
-it, or its answer was lost). The next input runs either way. After a
+`inputReadiness`: `command_settled`, or `release_uncertain` when the last command
+that pressed a key, a button or a touch ended without showing its release (a dialog
+cut it, or its answer was lost). It covers every click and double click, also at a
+point or on the opener of an `upload`, drags, `press_key`, `type_text`, `tap_at`,
+`swipe`, and workflows with a step that presses. Hovering, scrolling, `fill` and
+`select_option` leave it as it was. The next input runs either way. After a
 `release_uncertain` typing, the next press of the interrupted key on that Page
 may arrive marked as a key repeat; the text it types is unchanged. The original
 command's effect is unknown, so running it again can repeat it; reading the

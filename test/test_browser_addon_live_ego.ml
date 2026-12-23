@@ -397,14 +397,14 @@ def run(script,answer):
     elif step=='page.pointer':
         page={'answer':json.dumps({'url':'https://fixture.test/','title':'Fixture','scrollX':0,'scrollY':0})}
         (root/'clicked').write_text(json.dumps([args['x'],args['y'],args['button'],args['cursor']]))
-        answer({'guard':page,'receipt':page,'error':None})
+        answer({'guard':page,'receipt':page,'error':None,'sdkAnswer':{}})
     elif step=='page.touch':
         # A tap the ego connection serves (since #49295) reaches the space as
         # this step, carrying start and moves in viewport pixels. The test
         # reads the marker back to prove the touch left the worker.
         page={'answer':json.dumps({'url':'https://fixture.test/','title':'Fixture','scrollX':0,'scrollY':0})}
         (root/'touched').write_text(step)
-        answer({'guard':page,'receipt':page,'error':None})
+        answer({'guard':page,'receipt':page,'error':None,'sdkAnswer':{}})
     elif step=='page.downloads':
         # What the page's download wait saved: <downloads>/<id>, in folders
         # no one else may write, as ego's saveAs makes them.

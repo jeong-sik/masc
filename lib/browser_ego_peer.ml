@@ -1794,6 +1794,46 @@ let upload t id ~selector ~paths =
     | Some `Null, Some `Null -> Ok (receipt [])
     | _ -> Error (Live.Outcome_unknown "ego answered an upload outside its frame")
 
+(* An input the SDK showed released is settled. One that was never held keeps the readiness it had. *)
+let settle_input t pending settled = match pending with
+  | None -> Ok ()
+  | Some (pending:Input.pending) -> Input.settle t.input ~generation:pending.generation settled
+(* When nothing ran, the input keeps the readiness it had before the command. *)
+let input_after t pending failure = match pending with
+  | Some (pending:Input.pending) when Outcome.nothing_ran (run_end failure) ->
+    Input.not_started t.input ~generation:pending.generation |> Result.map_error (fun detail -> Live.Before_effect detail)
+  | Some _ | None -> Ok ()
+(* The way out for a command that may press a key, a button or a touch.
+   [presses] is the method of the closed list that does, or [None]. The input
+   counts as held from before the run until [settle_press] reads that it was let
+   go; a run that did nothing gives back the readiness from before.
+   Typing and a workflow hold their input themselves, because their script is
+   told the command and the generation that it belongs to. *)
+let run_pressing t ~label ~unknown ~presses run =
+  let holds = match presses with
+    | Some method_ -> Browser_lane.Native_input.(holds (contract method_))
+    | None -> false in
+  let* pending = if holds then Input.begin_holding t.input ~scope:Input.Page_scope ~page_label:label
+    |> Result.map Option.some |> Result.map_error (fun detail -> Live.Before_effect detail) else Ok None in
+  match run () with
+  | Ok value -> Ok (pending, value)
+  | Error failure ->
+    let* () = input_after t pending failure in
+    Error (effect_failure ~unknown failure)
+(* What the SDK answered to the step that pressed. An answer that shows no
+   release leaves the input held and is no failure: what the command did is read
+   from the rest of its answer. *)
+let settle_press t pending ~unknown answer = match Browser_ego_release.judge [0,answer] with
+  | Browser_ego_release.Settled settled ->
+    settle_input t pending settled |> Result.map_error (fun detail -> Live.Outcome_unknown (detail ^ "; " ^ unknown))
+  | Browser_ego_release.Unconfirmed _ -> Ok ()
+(* The gestures that the SDK may refuse before their press, and then says so. *)
+let refusable_gesture : Browser_lane.Native_input.method_ -> Browser_ego_release.refusable_gesture option = function
+  | Click -> Some Click
+  | Double_click -> Some Double_click
+  | Drag_and_drop -> Some Drag_and_drop
+  | Mouse_click | Press | Keyboard_press | Keyboard_paste | Keyboard_type | Keyboard_insert_text | Touch -> None
+
 (* A page that makes its file input only when a control is clicked gets the
    files through ego's file chooser. The run arms the SDK's default
    waitForFileChooser and clicks the native opener locator
@@ -1810,18 +1850,24 @@ let choose_files ?actor t id ~opener ~paths =
   let* label = label_of t id in
   let* chosen = chosen_files paths in
   Browser_lane.Upload_lease.claim ~owner:t.uploads ~paths;
-  match run_native_step t ~step:"page.choose_files"
+  let unknown = Printf.sprintf "the opener of tab %d may have been clicked: read tab %d before another upload" id id in
+  let click = Browser_lane.Native_input.Click in
+  let* pending, value = run_pressing t ~label ~unknown ~presses:(Some click) (fun () ->
+    run_native_step t ~step:"page.choose_files"
           ~args:(obj ["label",str label;"tabId",`Int id;"opener",str opener;"paths",`List (List.map str paths);
             "cursor",str (cursor_label ~actor ~verb:"upload")])
           (String.concat "\n" [
       "  const reason = " ^ message ^ ";";
       unblocked_managed_page;
       "    const page = managedPage;";
-      "      let failure = null, chooser = null, set = null;";
+      "      let failure = null, sdkAnswer = null, thrown = null, chooser = null, set = null;";
       "      const waiting = page.waitForFileChooser();";
       "      waiting.catch(() => {});";
-      "      try { await page.click(args.opener, {label: args.cursor}); }";
-      "      catch (error) { failure = \"ego did not click the opener: \" + reason(error); }";
+      "      try { sdkAnswer = await page.click(args.opener, {label: args.cursor}); }";
+      "      catch (error) {";
+      "        failure = \"ego did not click the opener: \" + reason(error);";
+      "        thrown = {name: typeof error?.name === \"string\" ? error.name : null, kind: typeof error?.kind === \"string\" ? error.kind : null};";
+      "      }";
       "      try { chooser = await waiting; }";
       "      catch (error) { if (failure === null) failure = \"the opener opened no file chooser: \" + reason(error); }";
       "      if (chooser !== null) {";
@@ -1838,21 +1884,21 @@ let choose_files ?actor t id ~opener ~paths =
       "      }";
       "      const dialog = set?.dialog ?? (failure === null ? " ^ open_dialog "page" ^ " : null);";
       "      const tab = " ^ row_after ^ ";";
-      "      emit({ok: true, value: {error: failure, dialog, tab: tab === undefined ? null : {url: tab.url, title: tab.title}}});";
-      "  }" ]) with
-  | Error failure ->
-    Error (effect_failure ~unknown:(Printf.sprintf "the opener of tab %d may have been clicked: read tab %d before another upload" id id) failure)
-  | Ok value ->
-    let receipt extra = obj (["tabId",`Int id;"action",str "upload";"chosen",`List chosen] @ tab_fields (field "tab" value) @ extra) in
-    match field "error" value, field "dialog" value with
-    | Some (`String detail), _ ->
-      Error (Live.Outcome_unknown (Printf.sprintf "%s; read tab %d before another upload" (head detail) id))
-    | Some `Null, Some (`Assoc _ as dialog) ->
-      (match ego_dialog dialog with
-       | Ok dialog -> Ok (receipt ["dialog",Browser_surface.dialog_json dialog])
-       | Error reason -> Error (Live.Outcome_unknown ("the upload opened a dialog this connection cannot read: " ^ reason)))
-    | Some `Null, Some `Null -> Ok (receipt [])
-    | _ -> Error (Live.Outcome_unknown "ego answered an upload outside its frame")
+      "      emit({ok: true, value: {error: failure, sdkAnswer, thrown, dialog, tab: tab === undefined ? null : {url: tab.url, title: tab.title}}});";
+      "  }" ])) in
+  let* () = settle_press t pending ~unknown (match field "thrown" value with
+    | None | Some `Null -> Browser_ego_release.answer_of_json (Option.value ~default:`Null (field "sdkAnswer" value))
+    | Some thrown -> Browser_ego_release.answer_of_error (refusable_gesture click) thrown) in
+  let receipt extra = obj (["tabId",`Int id;"action",str "upload";"chosen",`List chosen] @ tab_fields (field "tab" value) @ extra) in
+  match field "error" value, field "dialog" value with
+  | Some (`String detail), _ ->
+    Error (Live.Outcome_unknown (Printf.sprintf "%s; read tab %d before another upload" (head detail) id))
+  | Some `Null, Some (`Assoc _ as dialog) ->
+    (match ego_dialog dialog with
+     | Ok dialog -> Ok (receipt ["dialog",Browser_surface.dialog_json dialog])
+     | Error reason -> Error (Live.Outcome_unknown ("the upload opened a dialog this connection cannot read: " ^ reason)))
+  | Some `Null, Some `Null -> Ok (receipt [])
+  | _ -> Error (Live.Outcome_unknown "ego answered an upload outside its frame")
 
 (* Input acts on a native managed Page, checked in the run that acts.
    The shared page scripts find the target, check that the document, URL and
@@ -1870,17 +1916,24 @@ let choose_files ?actor t id ~opener ~paths =
 let command_deadline t verb = t.now () +. window_s verb
 let left t deadline = deadline -. t.now ()
 
+(* The lines that a guarded run sends to the page, and the method of the closed
+   list that presses in them. The line that lets go again keeps the SDK's answer
+   in [sdkAnswer]. *)
+type call = { presses : Browser_lane.Native_input.method_ option; lines : string list }
+
 (* Pointer input at one point of the observed viewport. *)
 type motion = Move | Press of { button : Browser_lane.Pointer.button; count : int } | Wheel of { x : int; y : int }
 let button_name = function
   | Browser_lane.Pointer.Primary -> "left"
   | Browser_lane.Pointer.Middle -> "middle"
   | Browser_lane.Pointer.Secondary -> "right"
-let motion_lines = function
-  | Move -> ["        await page.mouse.move(args.x, args.y, {label: args.cursor});"]
-  | Press _ -> ["        await page.mouse.click(args.x, args.y, {button: args.button, clickCount: args.count, label: args.cursor});"]
-  | Wheel _ -> ["        await page.mouse.move(args.x, args.y, {label: args.cursor});";
-                "        await page.mouse.wheel(args.dx, args.dy, {label: args.cursor});"]
+let motion_call = function
+  | Move -> { presses = None; lines = ["        await page.mouse.move(args.x, args.y, {label: args.cursor});"] }
+  | Press _ -> { presses = Some Mouse_click;
+      lines = ["        sdkAnswer = await page.mouse.click(args.x, args.y, {button: args.button, clickCount: args.count, label: args.cursor});"] }
+  | Wheel _ -> { presses = None;
+      lines = ["        await page.mouse.move(args.x, args.y, {label: args.cursor});";
+               "        await page.mouse.wheel(args.dx, args.dy, {label: args.cursor});"] }
 let motion_fields = function
   | Move -> []
   | Press {button; count} -> ["button",str (button_name button);"count",`Int count]
@@ -1891,8 +1944,10 @@ let motion_fields = function
    turning it on changed the page's maxTouchPoints and pointer media until it
    was turned off. A touch left down
    turns the next touchStart into a move of it, so a gesture that fails after
-   its press sends touchCancel; a new SDK process starts with no touch down. *)
-let touch_lines = [
+   its press sends touchCancel; a new SDK process starts with no touch down.
+   Each answer came after the page handled the event, so the one to touchEnd or
+   touchCancel is read as the touch's receipt. *)
+let touch_call = { presses = Some Touch; lines = [
   "        const touch = (type, points) => page.cdp(\"Input.dispatchTouchEvent\", {type, touchPoints: points.map(([x, y]) => ({x, y}))});";
   "        try {";
   "          await touch(\"touchStart\", [args.start]);";
@@ -1900,12 +1955,12 @@ let touch_lines = [
   "            if (waitMs > 0) await new Promise(resolve => setTimeout(resolve, waitMs));";
   "            await touch(\"touchMove\", [[x, y]]);";
   "          }";
-  "          await touch(\"touchEnd\", []);";
+  "          sdkAnswer = await touch(\"touchEnd\", []);";
   "        } catch (error) {";
   "          let cancelled = true;";
-  "          try { await touch(\"touchCancel\", []); } catch (cancelError) { cancelled = false; }";
+  "          try { sdkAnswer = await touch(\"touchCancel\", []); } catch (cancelError) { cancelled = false; }";
   "          throw new Error((cancelled ? \"the touch was cancelled after \" : \"touchCancel failed, so a touch may stay down on this Page until its SDK process ends, after \") + String(error && error.message || error));";
-  "        }" ]
+  "        }" ] }
 
 (* CDP sends only the touch points it is given, while a WebDriver pointerMove
    fills its segment in over its duration. A swipe takes the BiDi peer's
@@ -1932,6 +1987,7 @@ let touch_moves ~start ~via ~destination ~duration_ms =
    ego 0.6.0.16 refused é, ß and € as an unknown key (2026-10-23). *)
 let last_pressable_character = 0x7e
 let press_refused = "an ego connection presses named keys and printable ASCII characters; explicitly choose native workflow fill, keyboard.insertText or keyboard.paste for other text"
+let key_call = { presses = Some Keyboard_press; lines = ["        sdkAnswer = await page.keyboard.press(args.keys);"] }
 let keys_fields (chord : Browser_lane.Keyboard.t) =
   ["keys",str (String.concat "+"
     (List.map Browser_lane.Keyboard.modifier_name chord.modifiers @ [Browser_lane.Keyboard.key_text chord.key]))]
@@ -1980,9 +2036,10 @@ let dialog_receipt ~id ~verb ~unknown value =
    (2026-11-06). *)
 let viewport_restore_wait_ms = 2000
 
-let guarded_input t ~id ~label ~deadline ~verb ~step ~guard ~receipt ~input ~lines ~fields =
+let guarded_input t ~id ~label ~deadline ~verb ~step ~guard ~receipt ~input ~call ~fields =
   let unknown = Printf.sprintf "read tab %d before another step" id in
-  let response = run_step t ~window_s:(left t deadline) ~step
+  let* pending, value = run_pressing t ~label ~unknown ~presses:call.presses (fun () ->
+    run_step t ~window_s:(left t deadline) ~step
           ~args:(obj (["label",str label;"tabId",`Int id;"guard",str (page_function guard);
             "input",str (Yojson.Safe.to_string input);
             "receipt",str (page_function receipt)] @ fields))
@@ -1994,8 +2051,8 @@ let guarded_input t ~id ~label ~deadline ~verb ~step ~guard ~receipt ~input ~lin
       "    const guard = await page.evaluate(pageCall(args.guard, args.input));";
       "    if (guard.pageError !== undefined) emit({ok: false, before: true, error: guard.pageError});";
       "    else {";
-      "      let failure = null;";
-      "      try {" ] @ lines @ [
+      "      let failure = null, sdkAnswer = null;";
+      "      try {" ] @ call.lines @ [
       "      } catch (error) { failure = reason(error); }";
       (* An unread dialog state is left to the receipt script, which ego
          refuses while a dialog is open. *)
@@ -2003,18 +2060,22 @@ let guarded_input t ~id ~label ~deadline ~verb ~step ~guard ~receipt ~input ~lin
       "      try { opened = " ^ open_dialog "page" ^ "; } catch (error) { opened = null; }";
       "      if (opened !== null) {";
       "        const after = " ^ row_after ^ ";";
-      "        emit({ok: true, value: {guard, dialog: opened, tab: after === undefined ? null : {url: after.url, title: after.title}, error: failure}});";
+      "        emit({ok: true, value: {guard, dialog: opened, tab: after === undefined ? null : {url: after.url, title: after.title}, error: failure, sdkAnswer}});";
       "      } else {";
-      "        const receipt = await page.evaluate(pageCall(args.receipt, \"{}\"));";
-      "        emit({ok: true, value: {guard, receipt, error: failure}});";
+      (* The page may be unreadable after the input, as while the navigation it
+         caused has not committed. What the SDK said of the press still counts. *)
+      "        let receipt = null;";
+      "        try { receipt = await page.evaluate(pageCall(args.receipt, \"{}\")); }";
+      "        catch (error) { if (failure === null) failure = reason(error); }";
+      "        emit({ok: true, value: {guard, receipt, error: failure, sdkAnswer}});";
       "      }";
       "    }";
-      "  }" ])) in
-  match response with
-  | Error failure -> Error (effect_failure ~unknown failure)
-  | Ok value when (match field "dialog" value with Some (`Assoc _) -> true | Some _ | None -> false) ->
-    dialog_receipt ~id ~verb ~unknown value
-  | Ok value ->
+      "  }" ]))) in
+  let* () = settle_press t pending ~unknown
+    (Browser_ego_release.answer_of_json (Option.value ~default:`Null (field "sdkAnswer" value))) in
+  match field "dialog" value with
+  | Some (`Assoc _) -> dialog_receipt ~id ~verb ~unknown value
+  | Some _ | None ->
     let decoded name = page_json (Option.value ~default:`Null (field name value)) in
     match decoded "guard", field "error" value, decoded "receipt" with
     | Ok observed, Some `Null, Ok receipt ->
@@ -2130,25 +2191,16 @@ let target_input_script = {js|async function nativeTargetInput(page, args) {
   }
   return {urlBefore, receipt, error: failure, thrown};
 }|js}
-(* An input the SDK showed released is settled. One that was never held keeps the readiness it had. *)
-let settle_input t pending settled = match pending with
-  | None -> Ok ()
-  | Some (pending:Input.pending) -> Input.settle t.input ~generation:pending.generation settled
 (* A step with a native input window answers no text of the run itself: it can
    carry what was typed. Only a Space that did not open says why. *)
 let windowed_failure ~refused ~unknown failure = match Outcome.without_a_result (run_end failure), failure with
   | Not_known, _ -> unknown
   | Nothing_done, Space_unopened detail -> Live.Before_effect detail
   | Nothing_done, (Refused _ | Unanswered _ | Unreadable _ | Failed _) -> Live.Before_effect refused
-(* When nothing ran, the input keeps the readiness it had before the command. *)
-let input_after t pending failure = match pending with
-  | Some (pending:Input.pending) when Outcome.nothing_ran (run_end failure) ->
-    Input.not_started t.input ~generation:pending.generation |> Result.map_error (fun detail -> Live.Before_effect detail)
-  | Some _ | None -> Ok ()
-let refusable_gesture = function
-  | Target_click -> Some Browser_ego_release.Click
-  | Target_double_click -> Some Browser_ego_release.Double_click
-  | Target_drag _ -> Some Browser_ego_release.Drag_and_drop
+let target_press = function
+  | Target_click -> Some Browser_lane.Native_input.Click
+  | Target_double_click -> Some Browser_lane.Native_input.Double_click
+  | Target_drag _ -> Some Browser_lane.Native_input.Drag_and_drop
   | Target_fill _ | Target_hover | Target_select _ -> None
 let native_input t ~id ~label ~cursor ~expected_url ~locator ~reference ~operation =
   let verb, text = match operation with
@@ -2163,12 +2215,8 @@ let native_input t ~id ~label ~cursor ~expected_url ~locator ~reference ~operati
     | Target_select (Browser_lane.Multiple_options values) -> `List (List.map (fun value -> obj ["value",str value]) values)
     | Target_click | Target_fill _ | Target_hover | Target_double_click | Target_drag _ -> `Null in
   let unknown = Printf.sprintf "read tab %d before another step" id in
-  let holds_button = match operation with
-    | Target_click | Target_double_click | Target_drag _ -> true
-    | Target_fill _ | Target_hover | Target_select _ -> false in
-  let* pending=if holds_button then Input.begin_holding t.input ~scope:Input.Page_scope ~page_label:label
-    |> Result.map Option.some |> Result.map_error (fun detail -> Live.Before_effect detail) else Ok None in
-  let response = run_native_step t ~step:"page.target_input"
+  let presses = target_press operation in
+  let response = run_pressing t ~label ~unknown ~presses (fun () -> run_native_step t ~step:"page.target_input"
       ~args:(obj ["label",str label;"tabId",`Int id;"expectedUrl",(match expected_url with Some url -> str url | None -> `Null);"target",str locator;
         "action",str verb;"text",text;"selection",selection;"cursor",str cursor;
         "destination",(match operation with Target_drag destination -> str destination | Target_click | Target_fill _ | Target_hover | Target_double_click | Target_select _ -> `Null)])
@@ -2182,12 +2230,10 @@ let native_input t ~id ~label ~cursor ~expected_url ~locator ~reference ~operati
         "      const after = " ^ row_after ^ ";";
         "      emit({ok: true, value: {...outcome, tab: after === undefined ? null : {url: after.url, title: after.title}}});";
         "    }";
-        "  }" ]) in
+        "  }" ])) in
   match response with
-  | Error failure ->
-    let* () = input_after t pending failure in
-    Error (effect_failure ~unknown failure)
-  | Ok value ->
+  | Error failure -> Error failure
+  | Ok (pending, value) ->
     let outcome detail = Error (Live.Outcome_unknown (detail ^ "; " ^ unknown)) in
     match field "error" value, field "urlBefore" value, field "receipt" value, field "tab" value with
     | Some (`String error), _, _, _ ->
@@ -2196,7 +2242,7 @@ let native_input t ~id ~label ~cursor ~expected_url ~locator ~reference ~operati
          a refusal. The effect stays uncertain, because the SDK may have
          scrolled the target or, for a double click, finished a first click
          and its release before it gave up. *)
-      (match pending, refusable_gesture operation, field "receipt" value with
+      (match pending, Option.bind presses refusable_gesture, field "receipt" value with
        | Some _, Some gesture, Some `Null ->
          (match Browser_ego_release.answer_of_error (Some gesture)
                   (Option.value (field "thrown" value) ~default:`Null) with
@@ -2245,10 +2291,7 @@ let native_input t ~id ~label ~cursor ~expected_url ~locator ~reference ~operati
              Ok ["selectedValues",`List values]
            | Target_select _, (None | Some _) -> outcome "ego answered selection without its selected values"
            | (Target_click | Target_fill _ | Target_hover | Target_double_click | Target_drag _), (None | Some _) -> Ok [] in
-         let* ()=if holds_button then (match Browser_ego_release.judge [0,answer] with
-           | Browser_ego_release.Settled settled -> settle_input t pending settled
-               |> Result.map_error (fun detail -> Live.Outcome_unknown (detail ^ "; " ^ unknown ^ "; never replay the input"))
-           | Browser_ego_release.Unconfirmed _ -> Ok ()) else Ok () in
+         let* () = settle_press t pending ~unknown:(unknown ^ "; never replay the input") answer in
          Ok (obj (["tabId",`Int id;"action",str verb] @ reference @ ["urlBefore",str url_before]
                   @ tab_fields (Some tab)
                   @ (match popups with [] -> [] | _ :: _ -> ["popups",`List popups])
@@ -2396,11 +2439,11 @@ let interact ?actor t args =
     let x, y = Browser_lane.Pointer.viewport_pixels viewport point in
     guarded_input t ~id ~label ~deadline ~verb ~step:"page.pointer" ~guard:Browser_interaction.pointer_guard_script
       ~receipt:Browser_interaction.pointer_receipt_script
-      ~input:(input ~expected_url action) ~lines:(motion_lines motion) ~fields:(["x",`Int x;"y",`Int y;cursor] @ motion_fields motion) in
+      ~input:(input ~expected_url action) ~call:(motion_call motion) ~fields:(["x",`Int x;"y",`Int y;cursor] @ motion_fields motion) in
   let keyboard chord =
     guarded_input t ~id ~label ~deadline ~verb ~step:"page.keyboard" ~guard:Browser_interaction.keyboard_guard_script
       ~receipt:Browser_interaction.pointer_receipt_script
-      ~input:(input ~expected_url action) ~lines:["        await page.keyboard.press(args.keys);"] ~fields:(keys_fields chord) in
+      ~input:(input ~expected_url action) ~call:key_call ~fields:(keys_fields chord) in
   (* The page viewport through the Page's CDP session. The override stays
      while the SDK process that set it runs, across commands that reopen the
      task space, moves and reloads; a new process starts without it, which
@@ -2415,11 +2458,11 @@ let interact ?actor t args =
     let* receipt = guarded_input t ~id ~label ~deadline ~verb ~step:"page.viewport" ~guard:Browser_interaction.url_guard_script
       ~receipt:Browser_interaction.viewport_receipt_script
       ~input:(input ~expected_url action) ~fields:["metrics",metrics;"restoreWaitMs",`Int viewport_restore_wait_ms]
-      ~lines:["        if (args.metrics === null) {";
+      ~call:{ presses = None; lines = ["        if (args.metrics === null) {";
               "          const [width, height] = await page.evaluate(\"[innerWidth, innerHeight]\");";
               "          await page.cdp(\"Emulation.clearDeviceMetricsOverride\", {});";
               "          await page.evaluate(\"new Promise(resolve => { const start = performance.now(); const tick = () => innerWidth !== \" + JSON.stringify(width) + \" || innerHeight !== \" + JSON.stringify(height) + \" || performance.now() - start > \" + JSON.stringify(args.restoreWaitMs) + \" ? resolve(null) : setTimeout(tick, 10); tick(); })\");";
-              "        } else await page.cdp(\"Emulation.setDeviceMetricsOverride\", {width: args.metrics.width, height: args.metrics.height, deviceScaleFactor: 0, mobile: false});"] in
+              "        } else await page.cdp(\"Emulation.setDeviceMetricsOverride\", {width: args.metrics.width, height: args.metrics.height, deviceScaleFactor: 0, mobile: false});"] } in
     match receipt with
     | `Assoc fields -> Ok (`Assoc (fields @ ("refsInvalidated",`Bool true) :: lifetime))
     | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
@@ -2430,7 +2473,7 @@ let interact ?actor t args =
     let pixels ?(wait = []) point =
       let x, y = Browser_lane.Pointer.viewport_pixels viewport point in `List ([`Int x; `Int y] @ wait) in
     let* receipt = guarded_input t ~id ~label ~deadline ~verb ~step:"page.touch" ~guard:Browser_interaction.pointer_guard_script
-      ~receipt:Browser_interaction.pointer_receipt_script ~input:(input ~expected_url action) ~lines:touch_lines
+      ~receipt:Browser_interaction.pointer_receipt_script ~input:(input ~expected_url action) ~call:touch_call
       ~fields:["start",pixels start;"moves",`List (List.map (fun (point, wait_ms) -> pixels ~wait:[`Int wait_ms] point) moves)] in
     match receipt with
     | `Assoc fields -> Ok (`Assoc (fields @ ["refsInvalidated",`Bool true]))

@@ -741,7 +741,10 @@ let interact_args ?(tab_id=1) action =
 let page_summary = in_page (obj ["url",str observed_url;"title",str "Slack";"scrollX",`Int 0;"scrollY",`Int 0])
 (* What the DOM input script answers: the shared script's own answer. *)
 let dom_answer value = answered (obj ["result",in_page value])
-let input_answer ?(error=`Null) () = answered (obj ["guard",page_summary;"receipt",page_summary;"error",error])
+(* What a guarded input answers. [sdk] is what the SDK said of the press and its
+   release, [`Null] when that call gave nothing. *)
+let input_answer ?(error=`Null) ?(sdk=obj []) () =
+  answered (obj ["guard",page_summary;"receipt",page_summary;"error",error;"sdkAnswer",sdk])
 (* The pointer target script's answer: the URL, a point and the viewport it is in. *)
 let resolved = in_page (obj ["url",str observed_url;"point",Lane.Pointer.point_to_json {x=0.25;y=0.5};
   "viewport",Lane.Pointer.viewport_to_json viewport])
@@ -791,7 +794,7 @@ let test_input_acts_through_the_shared_page_scripts () =
   check string "a page that moved since it was observed" "observed_viewport_changed"
     (before_effect "a moved page" (interact (Lane.Click_node {document_id="d1";node_id="send"})));
   (* After the input was sent. *)
-  by_step ["page.target",(fun _ -> answered resolved);"page.pointer",(fun _ -> input_answer ~error:(str "Target closed") ())];
+  by_step ["page.target",(fun _ -> answered resolved);"page.pointer",(fun _ -> input_answer ~error:(str "Target closed") ~sdk:`Null ())];
   (match interact (Lane.Click_node {document_id="d1";node_id="send"}) with
    | Error (Live.Outcome_unknown detail | Live.Observed_failure {disposition=Live.Uncertain;message=detail;_}) -> check bool "says to read the tab" true (String_util.contains_substring detail "read tab 1")
    | other -> failf "a failed click was %s" (failure_kind other));
@@ -1294,6 +1297,61 @@ let test_a_gesture_refused_before_its_press_keeps_input () =
      "a refusal beside a receipt",
        ["urlBefore",str observed_url;"receipt",obj [];"error",str "native click failed";
         "thrown",obj ["name",str "ElementResolutionError";"kind",str "permanent"]]]
+
+(* The commands that press without a selector: a point, a key, a touch, and the
+   click that opens a file chooser. Each counts as held while it runs. What the
+   SDK says of its release settles it, a lost or empty answer leaves it uncertain
+   until the next release that is shown, and a command that presses nothing
+   leaves the word as it was. *)
+let test_every_press_says_how_it_ended () =
+  let module Input=Masc.Browser_ego_input in
+  let path = Filename.concat (Unix.realpath (capture_directory ())) "note.txt" in
+  Out_channel.with_open_bin path (fun channel -> Out_channel.output_string channel "hello");
+  let point = {Lane.Pointer.x=0.5;y=0.25} in
+  let enter = match Lane.Keyboard.of_wire ~key:"Enter" ~modifiers:[] with
+    | Ok key -> key | Error message -> fail message in
+  let interact action = Live.Page_interact, interact_args action in
+  List.iter (fun (name, press) ->
+    let reply = ref (fun (_ : sent) -> fail "no reply set") and bound = ref None and while_it_ran = ref None in
+    let peer = opened (fun sent -> match sent.step with
+      | "tabs.list" -> answered tabs
+      | "page.target" -> answered resolved
+      | "page.pointer" | "page.keyboard" | "page.touch" | "page.choose_files" ->
+        while_it_ran := Option.map Peer.input_status !bound;
+        !reply sent
+      | other -> failf "%s unexpectedly dispatched %s" name other) in
+    bound := Some peer;
+    ignore (dispatch peer Live.Tabs_list (obj []));
+    let says sdk (sent : sent) = match sent.step with
+      | "page.choose_files" ->
+        answered (obj ["error",`Null;"sdkAnswer",sdk;"thrown",`Null;"dialog",`Null;"tab",`Null])
+      | _ -> input_answer ~sdk () in
+    let moved _ = refused "the page moved" in
+    let ends label (verb, args) answer outcome word =
+      reply := answer;
+      let result = Peer.dispatch ~command_id:label peer ~verb args in
+      check string (name ^ ", " ^ label) outcome (failure_kind result);
+      check string (name ^ ", " ^ label ^ ", its word") word (reported_readiness peer result) in
+    ends "answered" press (says (obj [])) "served" "command_settled";
+    check bool (name ^ " is held while it runs") true
+      (match !while_it_ran with
+       | Some (Input.Uncertain pending) -> pending.command_id="answered" && pending.page_label="p1"
+       | Some (Input.Ready _) | None -> false);
+    ends "refused before its press" press moved "before effect" "command_settled";
+    ends "lost" press (fun _ -> Error Peer.Timed_out) "unknown" "release_uncertain";
+    ends "refused after a lost one" press moved "before effect" "release_uncertain";
+    ends "followed by a hover" (interact (Lane.Hover_at {point;viewport})) (says (obj [])) "served" "release_uncertain";
+    ends "answered again" press (says (obj [])) "served" "command_settled";
+    ends "cut by a dialog" press (says (obj ["dialog",ego_dialog "alert" "stop"])) "served" "release_uncertain";
+    ends "answered with nothing" press (says `Null) "served" "release_uncertain")
+    [ "click_at", interact (Lane.Click_at {point;viewport;button=Lane.Pointer.Secondary});
+      "double_click_at", interact (Lane.Double_click_at {point;viewport});
+      "a click on a scene node", interact (Lane.Click_node {document_id="d1";node_id="send"});
+      "press_key", interact (Lane.Press_key {document_id="d1";key=enter});
+      "tap_at", interact (Lane.Tap_at {point;viewport});
+      "swipe", interact (Lane.Swipe {from=point;to_={x=0.75;y=0.25};viewport;via=[];duration_ms=0});
+      "the click that opens a chooser", (Live.Page_act, act_args (Lane.Action.On_tab {tab_id=1;
+        interaction=Lane.Action.Upload {target=Lane.Action.Chooser_opener "#attach";paths=[path]}})) ]
 
 (* An ego viewport is a CDP override on its Page: the URL guard runs first,
    the receipt reads the size the page took, and the answer says the size
@@ -1863,7 +1921,7 @@ let test_chooser_upload_runs_after_uncertain_pointer_release () =
       | "tabs.list" -> answered tabs
       | "page.target_input" -> answered (obj ["error",str "input release unconfirmed"])
       | "page.upload" -> answered (obj ["error",`Null;"dialog",`Null;"tab",`Null])
-      | "page.choose_files" -> answered (obj ["error",`Null;"dialog",`Null;"tab",`Null])
+      | "page.choose_files" -> answered (obj ["error",`Null;"sdkAnswer",obj [];"thrown",`Null;"dialog",`Null;"tab",`Null])
       | other -> failf "%s unexpectedly dispatched %s" name other) in
     ignore (dispatch peer Live.Tabs_list (obj []));
     check string (name ^ " leaves release uncertain") "unknown"
@@ -1871,7 +1929,7 @@ let test_chooser_upload_runs_after_uncertain_pointer_release () =
     let upload target = dispatch peer Live.Page_act
       (act_args (Lane.Action.On_tab {tab_id=1;interaction=Lane.Action.Upload {target;paths=[path]}})) in
     (match upload (Lane.Action.Chooser_opener "#attach") with
-     | Ok receipt -> check string (name ^ " chooser upload reports release as uncertain") "release_uncertain"
+     | Ok receipt -> check string (name ^ " chooser upload answers for its own click") "command_settled"
          (text (field "inputReadiness" receipt))
      | Error _ as other -> failf "%s chooser upload after uncertain release was %s" name (failure_kind other));
     check string (name ^ " delegates chooser upload to the SDK") "page.choose_files" (List.hd !asked);
@@ -3217,11 +3275,12 @@ let test_an_input_that_opens_a_dialog_answers_with_it () =
   let row = obj ["url",str observed_url;"title",str "Slack"] in
   reply := (fun sent -> match sent.step with
     | "page.target" -> answered resolved
-    | "page.pointer" -> answered (obj ["guard",page_summary;"dialog",ego_dialog "confirm" "sure?";"tab",row;"error",`Null])
+    | "page.pointer" -> answered (obj ["guard",page_summary;"dialog",ego_dialog "confirm" "sure?";"tab",row;"error",`Null;
+        "sdkAnswer",obj ["dialog",ego_dialog "confirm" "sure?"]])
     | other -> failf "unexpected step %s" other);
   (match interact (Lane.Click_node {document_id="d1";node_id="send"}) with
    | Ok receipt -> check string "the click and the dialog it opened"
-       {|{"inputReadiness":"command_settled","tabId":1,"action":"click","urlBefore":"https://app.slack.com/","url":"https://app.slack.com/","title":"Slack","dialog":{"type":"confirm","message":"sure?"}}|}
+       {|{"inputReadiness":"release_uncertain","tabId":1,"action":"click","urlBefore":"https://app.slack.com/","url":"https://app.slack.com/","title":"Slack","dialog":{"type":"confirm","message":"sure?"}}|}
        (Yojson.Safe.to_string receipt)
    | other -> failf "a click that opened a dialog was %s" (failure_kind other));
   reply := (fun _ -> answered (obj ["dialog",ego_dialog "alert" "saved";"tab",row]));
@@ -3229,7 +3288,7 @@ let test_an_input_that_opens_a_dialog_answers_with_it () =
    | Error (Live.Partial_failure {tab_id; receipt; message}) ->
      check int "the tab" 1 tab_id;
      check string "where it is and the dialog"
-       {|{"inputReadiness":"command_settled","tabId":1,"action":"fill","url":"https://app.slack.com/","title":"Slack","dialog":{"type":"alert","message":"saved"}}|}
+       {|{"inputReadiness":"release_uncertain","tabId":1,"action":"fill","url":"https://app.slack.com/","title":"Slack","dialog":{"type":"alert","message":"saved"}}|}
        (Yojson.Safe.to_string receipt);
      check bool "says to answer it" true (String_util.contains_substring message "accept_dialog or dismiss_dialog")
    | other -> failf "a fill the dialog stopped was %s" (failure_kind other));
@@ -3330,14 +3389,14 @@ let test_dialog_scripts_in_node () =
   scenario := (`Null, ego_dialog "confirm" "sure?", "click");
   (match interact (Lane.Click_node {document_id="d1";node_id="send"}) with
    | Ok receipt -> check string "the click and its dialog"
-       {|{"inputReadiness":"command_settled","tabId":1,"action":"click","urlBefore":"https://app.slack.com/","url":"https://app.slack.com/","title":"Slack","dialog":{"type":"confirm","message":"sure?"}}|}
+       {|{"inputReadiness":"release_uncertain","tabId":1,"action":"click","urlBefore":"https://app.slack.com/","url":"https://app.slack.com/","title":"Slack","dialog":{"type":"confirm","message":"sure?"}}|}
        (Yojson.Safe.to_string receipt)
    | other -> failf "a click that opened a dialog was %s" (failure_kind other));
   check (list string) "no page script after the dialog opened, and ego's click carried its label" ["info";"evaluate";"click MASC · agent · click";"info"] (seen ());
   scenario := (`Null, alert, "evaluate");
   (match interact (Lane.Fill_node {target={document_id="d1";node_id="message"};text="hi"}) with
    | Error (Live.Partial_failure {receipt; _}) -> check string "a fill the dialog stopped"
-       {|{"inputReadiness":"command_settled","tabId":1,"action":"fill","url":"https://app.slack.com/","title":"Slack","dialog":{"type":"alert","message":"saved"}}|}
+       {|{"inputReadiness":"release_uncertain","tabId":1,"action":"fill","url":"https://app.slack.com/","title":"Slack","dialog":{"type":"alert","message":"saved"}}|}
        (Yojson.Safe.to_string receipt)
    | other -> failf "a fill the dialog stopped was %s" (failure_kind other));
   check (list string) "read the dialog after the script stopped" ["info";"evaluate";"info"] (seen ());
@@ -3351,6 +3410,65 @@ let test_dialog_scripts_in_node () =
   (match act Lane.Action.Close_tab with
    | Ok _ -> check (list string) "a blocked page still closes" ["close"] (seen ())
    | other -> failf "a close of a blocked page was %s" (failure_kind other))
+
+(* The scripts that press in node, against a page that gives no answer to what
+   [fails] names: a CDP touch event, ego's click or key, or the read after it. *)
+let press_stand_in ~fails = Printf.sprintf {js|
+const fails = %s;
+const summary = %s;
+const seen = [];
+process.on("exit", () => console.log("seen " + JSON.stringify(seen)));
+const answer = what => { seen.push(what); if (fails.includes(what)) throw new Error(what + " was not answered"); return {}; };
+let reads = 0;
+const page = {
+  info: async () => ({url: "https://app.slack.com/", title: "Slack", w: 800, h: 600, sx: 0, sy: 0, pw: 800, ph: 600}),
+  evaluate: async () => { reads += 1; if (reads > 1) answer("read"); return summary; },
+  cdp: async (method, {type}) => answer(type),
+  mouse: {click: async () => answer("click")},
+  keyboard: {press: async () => answer("key")},
+};
+const taskSpace = async () => ({
+  spaceId: 51, ownership: "agent",
+  tabs: async () => [{label: "p1", page, openedBy: "agent", url: "https://app.slack.com/", title: "Slack", targetId: "T1", active: true}],
+  page: () => page,
+});
+|js} (Yojson.Safe.to_string (`List (List.map str fails))) (Yojson.Safe.to_string page_summary)
+
+let test_the_press_scripts_answer_for_the_release_in_node () =
+  let fails = ref [] and output = ref "" in
+  let run ~window_s script =
+    let sent = sent_of ~window_s script in
+    match sent.step with
+    | "space.open" -> answered (obj ["spaceId",`Int 51;"name",str "SDK Space";"ownership",str "agent"])
+    | "tabs.list" -> answered tabs
+    | _ -> output := in_node (press_stand_in ~fails:!fails ^ script); Ok !output in
+  let peer = match Peer.open_space ~downloads:no_downloads ~run ~run_native:(run ~window_s:0.) ~now ~admission:(Browser_configuration.Agent_space 51) ~version:"0.6.0.16" ~capture_directory:(capture_directory ()) with
+    | Ok peer -> peer | Error detail -> fail detail in
+  ignore (dispatch peer Live.Tabs_list (obj []));
+  let seen () = match List.find_opt (String.starts_with ~prefix:"seen ") (String.split_on_char '\n' !output) with
+    | Some line -> Yojson.Safe.Util.(to_list (Yojson.Safe.from_string (after ~prefix:"seen " line)) |> List.map to_string)
+    | None -> fail "the stand-in did not say what it saw" in
+  let point = {Lane.Pointer.x=0.5;y=0.25} in
+  let enter = match Lane.Keyboard.of_wire ~key:"Enter" ~modifiers:[] with
+    | Ok key -> key | Error message -> fail message in
+  let tap = Lane.Tap_at {point;viewport}
+  and swipe = Lane.Swipe {from=point;to_={x=0.75;y=0.25};viewport;via=[];duration_ms=0}
+  and click = Lane.Click_at {point;viewport;button=Lane.Pointer.Primary}
+  and key = Lane.Press_key {document_id="d1";key=enter} in
+  List.iter (fun (name, action, unanswered, events, outcome, word) ->
+    fails := unanswered;
+    let result = dispatch peer Live.Page_interact (interact_args action) in
+    check string name outcome (failure_kind result);
+    check (list string) (name ^ ": what the page was asked") events (seen ());
+    check string (name ^ ": its word") word (reported_readiness peer result))
+    [ "a tap", tap, [], ["touchStart";"touchEnd";"read"], "served", "command_settled";
+      "a swipe that fails and is cancelled", swipe, ["touchMove"],
+        ["touchStart";"touchMove";"touchCancel";"read"], "unknown", "command_settled";
+      "a swipe whose cancel fails too", swipe, ["touchMove";"touchCancel"],
+        ["touchStart";"touchMove";"touchCancel";"read"], "unknown", "release_uncertain";
+      "a click before a page that cannot be read", click, ["read"], ["click";"read"], "unknown", "command_settled";
+      "a click without an answer", click, ["click"], ["click";"read"], "unknown", "release_uncertain";
+      "a key", key, [], ["key";"read"], "served", "command_settled" ]
 
 (* A listing answers ego's rows as Browser_downloads rows. A completed file in
    the connection's folder is published once and carried as its artifact; a
@@ -3655,8 +3773,10 @@ let test_an_upload_through_a_file_chooser_answers_what_it_handed () =
   let choose ?actor ?(opener="#attach") paths = dispatch ?actor peer Live.Page_act
       (act_args (Lane.Action.On_tab {tab_id=1;interaction=Lane.Action.Upload {target=Lane.Action.Chooser_opener opener;paths}})) in
   let row = obj ["url",str "https://app.slack.com/";"title",str "Slack"] in
+  let chose ?(error=`Null) ?(sdk=obj []) ?(thrown=`Null) ?(dialog=`Null) () =
+    answered (obj ["error",error;"sdkAnswer",sdk;"thrown",thrown;"dialog",dialog;"tab",row]) in
   let last () = List.hd !asked in
-  reply := (fun _ -> answered (obj ["error",`Null;"dialog",`Null;"tab",row]));
+  reply := (fun _ -> chose ());
   (match choose paths with
    | Ok receipt -> check string "the files handed to the chooser"
        {|{"inputReadiness":"command_settled","tabId":1,"action":"upload","chosen":[{"name":"note.txt","size":5}],"url":"https://app.slack.com/","title":"Slack"}|}
@@ -3670,18 +3790,25 @@ let test_an_upload_through_a_file_chooser_answers_what_it_handed () =
   check string "with the actor when there is one" "MASC · keeper/fixture-peer · upload" (text (field "cursor" (last ())));
   Lane.Upload_lease.release snapshot;
   check bool "the copies outlive the upload's own scope" true (List.for_all Sys.file_exists paths);
-  reply := (fun _ -> answered (obj ["error",`Null;"dialog",ego_dialog "alert" "uploaded";"tab",row]));
+  reply := (fun _ -> chose ~dialog:(ego_dialog "alert" "uploaded") ());
   (match choose paths with
    | Ok receipt -> check bool "a dialog the files opened is in the receipt" true
        (String_util.contains_substring (Yojson.Safe.to_string receipt) {|"dialog":{"type":"alert","message":"uploaded"}|})
    | other -> failf "an upload that opened a dialog was %s" (failure_kind other));
-  reply := (fun _ -> answered (obj ["error",str "the opener opened no file chooser: page.waitForFileChooser timed out after 5000ms";"dialog",`Null;"tab",row]));
+  reply := (fun _ -> chose ~error:(str "the opener opened no file chooser: page.waitForFileChooser timed out after 5000ms") ());
   (match choose paths with
    | Error (Live.Outcome_unknown detail | Live.Observed_failure {disposition=Live.Uncertain;message=detail;_}) ->
      check bool "a chooser that did not open is reported after the click" true (String_util.contains_substring detail "opened no file chooser")
    | other -> failf "a click that opened no chooser was %s" (failure_kind other));
-  reply := (fun _ -> answered (obj ["error",str "ego did not click the opener: native selector not found";"dialog",`Null;"tab",row]));
-  check string "a native opener failure is uncertain" "unknown" (failure_kind (choose ~opener:"#none" paths));
+  let unclicked name word =
+    reply := (fun _ -> chose ~error:(str "ego did not click the opener: native selector not found") ~sdk:`Null
+      ~thrown:(obj ["name",str name;"kind",str "permanent"]) ());
+    let result = choose ~opener:"#none" paths in
+    check string (name ^ ": a native opener failure is uncertain") "unknown" (failure_kind result);
+    check string (name ^ ": its word") word (reported_readiness peer result) in
+  (* The SDK declares that it never found the opener, so nothing was pressed. *)
+  unclicked "ElementResolutionError" "command_settled";
+  unclicked "Error" "release_uncertain";
   let runs = List.length !asked in
   check bool "a missing file is refused" true
     (String_util.contains_substring (before_effect "a missing file" (choose [Filename.concat directory "absent.txt"])) "absent.txt");
@@ -3831,7 +3958,9 @@ let test_the_chooser_script_runs_in_node () =
     | Error (Live.Outcome_unknown detail | Live.Observed_failure {disposition=Live.Uncertain;message=detail;_}) -> detail
     | other -> failf "%s was %s" label (failure_kind other) in
   (match choose [path] with
-   | Ok receipt -> check string "what the chooser was handed" {|[{"name":"note.txt","size":5}]|} (Yojson.Safe.to_string (field "chosen" receipt))
+   | Ok receipt ->
+     check string "what the chooser was handed" {|[{"name":"note.txt","size":5}]|} (Yojson.Safe.to_string (field "chosen" receipt));
+     check string "the click's own answer settles the input" "command_settled" (text (field "inputReadiness" receipt))
    | other -> failf "the upload was %s" (failure_kind other));
   check (list string) "armed with native wait, clicked with its label, then chosen"
     ["wait native";"click #attach MASC · agent · upload";"chosen note.txt/5"] (seen ());
@@ -3848,8 +3977,10 @@ let test_the_chooser_script_runs_in_node () =
     (List.mem "chosen note.txt/5" (seen ()));
   fails := false;
   click_fails := true;
+  let lost = choose [path] in
   check bool "a click whose response fails retains its original outcome uncertainty" true
-    (String_util.contains_substring (unknown "a failed click response" (choose [path])) "ego did not click the opener: click response lost");
+    (String_util.contains_substring (unknown "a failed click response" lost) "ego did not click the opener: click response lost");
+  check string "and says that its release is not known" "release_uncertain" (reported_readiness peer lost);
   check bool "the chooser opened by that click is closed" true (List.mem "closed" (seen ()));
   check bool "the next chooser upload succeeds in the same process" true (List.mem "chosen note.txt/5" (seen ()));
   click_fails := false;
@@ -5018,6 +5149,7 @@ let () =
       test_case "target gestures settle only from their declared receipt" `Quick test_a_target_gesture_settles_only_from_the_receipt_it_returns;
       test_case "target dialog keeps release uncertain until a clean receipt" `Quick test_target_dialog_keeps_release_uncertain_until_a_clean_receipt;
       test_case "a gesture refused before its press keeps input" `Quick test_a_gesture_refused_before_its_press_keeps_input;
+      test_case "every command that presses says how it ended" `Quick test_every_press_says_how_it_ended;
       test_case "every answer carries the input state" `Quick test_every_answer_carries_the_input_state;
       test_case "an ego viewport is a CDP override on its Page" `Quick test_viewport_is_a_cdp_override_on_the_page;
       test_case "ego location, locale and time zone are CDP overrides on its Page" `Quick test_emulation_is_a_cdp_override_on_the_page;
@@ -5064,6 +5196,7 @@ let () =
       test_case "dialog inventory and answers do not require info" `Quick test_dialog_inventory_and_answers_do_not_require_info;
       test_case "an input that opens a dialog answers with it" `Quick test_an_input_that_opens_a_dialog_answers_with_it;
       test_case "the dialog scripts run against a stand-in in node" `Quick test_dialog_scripts_in_node;
+      test_case "the scripts that press answer for the release in node" `Quick test_the_press_scripts_answer_for_the_release_in_node;
       test_case "a snapshot target is found by ego and checked first" `Quick test_a_snapshot_target_is_found_by_ego_and_checked_first;
       test_case "native control wait preserves ownership and uncertain input" `Quick test_native_space_control_wait;
       test_case "native Page management preserves identity and operator control" `Quick test_native_page_management;

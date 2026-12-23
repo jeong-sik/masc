@@ -329,7 +329,10 @@ let test_ctx_composition_splits_final_provider_input_bytes () =
             total + segment.KAPM.bytes)
           0
           segments))
-    (KAPM.attributed_bytes metrics.attribution)
+    (KAPM.ctx_composition_to_json metrics
+     |> Yojson.Safe.Util.member "attribution"
+     |> Yojson.Safe.Util.member "attributed_bytes"
+     |> Yojson.Safe.Util.to_int_option)
 
 let message text : Agent_core.Types.message = Agent_core.Types.user_msg text
 
@@ -345,7 +348,7 @@ let outside_carrier text =
   }
 ;;
 
-let test_provider_content_messages_removes_typed_prompt_carrier () =
+let test_provider_content_of_transmitted_removes_typed_prompt_carrier () =
   let history = [ message "history"; message "current user" ] in
   let prompt_context = prompt_carrier "[system context] dynamic and memory blocks" in
   let gate_evidence = message "typed gate replay payload" in
@@ -357,13 +360,12 @@ let test_provider_content_messages_removes_typed_prompt_carrier () =
   in
   check
     (option (list string))
-    "typed prompt carrier is removed and projection suffix is retained"
+    "typed prompt carrier is removed and what follows it is retained"
     (Some [ "history"; "current user"; "typed gate replay payload" ])
-    (KAPM.provider_content_messages
+    (KAPM.provider_content_of_transmitted
        ~outside_context_present:false
        ~prompt_context_present:true
-       ~projection_input:(history @ [ prompt_context ])
-       ~projected_messages:(history @ [ prompt_context; gate_evidence ])
+       ~messages:(history @ [ prompt_context; gate_evidence ])
      |> message_texts);
   let middle_input =
     [ message "history"; prompt_context; message "current user" ]
@@ -372,28 +374,26 @@ let test_provider_content_messages_removes_typed_prompt_carrier () =
     (option (list string))
     "typed identity works independently of carrier position"
     (Some [ "history"; "current user" ])
-    (KAPM.provider_content_messages
+    (KAPM.provider_content_of_transmitted
        ~outside_context_present:false
        ~prompt_context_present:true
-       ~projection_input:middle_input
-       ~projected_messages:middle_input
+       ~messages:middle_input
      |> message_texts);
   check
     (option (list string))
-    "no prompt carrier means every projected message remains"
+    "no prompt carrier means every message remains"
     (Some [ "history"; "current user"; "typed gate replay payload" ])
-    (KAPM.provider_content_messages
+    (KAPM.provider_content_of_transmitted
        ~outside_context_present:false
        ~prompt_context_present:false
-       ~projection_input:history
-       ~projected_messages:(history @ [ gate_evidence ])
+       ~messages:(history @ [ gate_evidence ])
      |> message_texts)
 ;;
 
 (* The Librarian working state opens a summarized range under its own tag
    (Runtime_model_input_tail_window). It is provider content, not the per-turn
    context carrier, so it stays and the carrier count is unchanged. *)
-let test_provider_content_messages_keeps_the_working_state () =
+let test_provider_content_of_transmitted_keeps_the_working_state () =
   let working_state =
     { (message "[Librarian working state] summary") with
       origin = Llm_provider.Types.Agent_instruction; metadata = Runtime_model_input_tail_window.working_state_metadata
@@ -412,26 +412,24 @@ let test_provider_content_messages_keeps_the_working_state () =
     (option (list string))
     "the working state stays and the one carrier is removed"
     (Some [ "[Librarian working state] summary"; "history"; "current user" ])
-    (KAPM.provider_content_messages
+    (KAPM.provider_content_of_transmitted
        ~outside_context_present:false
        ~prompt_context_present:true
-       ~projection_input:with_carrier
-       ~projected_messages:with_carrier
+       ~messages:with_carrier
      |> message_texts);
   let without_carrier = working_state :: history in
   check
     (option (list string))
     "a working state with no carrier is not a carrier the hook never announced"
     (Some [ "[Librarian working state] summary"; "history"; "current user" ])
-    (KAPM.provider_content_messages
+    (KAPM.provider_content_of_transmitted
        ~outside_context_present:false
        ~prompt_context_present:false
-       ~projection_input:without_carrier
-       ~projected_messages:without_carrier
+       ~messages:without_carrier
      |> message_texts)
 ;;
 
-let test_provider_content_messages_rejects_prompt_carrier_mismatch () =
+let test_provider_content_of_transmitted_rejects_prompt_carrier_mismatch () =
   let plain = message "[system context] same text without typed identity" in
   let marked = prompt_carrier "typed prompt context" in
   (* The whole summary the log line carries, not the reason alone -- the
@@ -443,11 +441,10 @@ let test_provider_content_messages_rejects_prompt_carrier_mismatch () =
      invert that diagnosis with every test still green. *)
   let failure_line ~prompt_context_present messages =
     match
-      KAPM.provider_content_messages
+      KAPM.provider_content_of_transmitted
         ~outside_context_present:false
         ~prompt_context_present
-        ~projection_input:messages
-        ~projected_messages:messages
+        ~messages:messages
     with
     | Ok retained -> Printf.sprintf "attributed(%d)" (List.length retained)
     | Error failure -> KAPM.provenance_failure_summary failure
@@ -470,32 +467,6 @@ let test_provider_content_messages_rejects_prompt_carrier_mismatch () =
   check string "a second typed carrier is repeated, not missing"
     "prompt_context_carrier_repeated"
     (failure_line ~prompt_context_present:true [ marked; marked ])
-;;
-
-let test_provider_content_messages_rejects_projection_rewrite () =
-  let first = message "first" in
-  let second = message "second" in
-  let outcome ~projection_input ~projected_messages =
-    match
-      KAPM.provider_content_messages
-        ~outside_context_present:false
-        ~prompt_context_present:false
-        ~projection_input
-        ~projected_messages
-    with
-    | Ok retained -> Printf.sprintf "attributed(%d)" (List.length retained)
-    | Error failure -> KAPM.provenance_failure_summary failure
-  in
-  (* A reorder and a cut both used to read as one "provenance unavailable".
-     They are separated here because only the second is what a history window
-     does on every large turn. *)
-  check string "a rewritten prefix names the rewrite and where it diverged"
-    "projection_rewrote_input_prefix first_divergent_index=0"
-    (outcome ~projection_input:[ first; second ]
-       ~projected_messages:[ second; first ]);
-  check string "a shortened projection names the dropped prefix with its counts"
-    "projection_dropped_input_prefix handed=2 returned=1"
-    (outcome ~projection_input:[ first; second ] ~projected_messages:[ second ])
 ;;
 
 (* ── Suite ────────────────────────────────────────────── *)
@@ -614,9 +585,7 @@ let test_not_measured_omits_the_byte_total () =
   check bool "no byte total is emitted" true
     (Yojson.Safe.Util.member "attributed_bytes" attribution = `Null);
   check bool "and no segment map is emitted" true
-    (Yojson.Safe.Util.member "segments" attribution = `Null);
-  check (option int) "the accessor refuses to invent one" None
-    (KAPM.attributed_bytes (KAPM.Not_measured KAPM.Dispatch_not_reached))
+    (Yojson.Safe.Util.member "segments" attribution = `Null)
 ;;
 
 let test_attributed_zero_differs_from_not_measured () =
@@ -639,16 +608,18 @@ let test_attributed_zero_differs_from_not_measured () =
     (Yojson.Safe.to_string measured_at_zero
      = Yojson.Safe.to_string never_measured);
   check (option int) "a measured empty turn still has a total" (Some 0)
-    (KAPM.attributed_bytes
-       (KAPM.Attributed { runtime_profile = "probe.runtime"; segments = [] }))
+    (measured_at_zero
+     |> Yojson.Safe.Util.member "attribution"
+     |> Yojson.Safe.Util.member "attributed_bytes"
+     |> Yojson.Safe.Util.to_int_option)
 ;;
 
 (* The provenance failure used to end at a warn line, so the record said the
    turn had no bytes without saying which check refused. *)
 let test_provenance_failure_reaches_the_record () =
   let failure =
-    KAPM.Input_prefix_dropped
-      { projection_input_messages = 9; projected_messages = 4 }
+    KAPM.Prompt_context_presence_mismatch
+      { carrier_observed = false; prompt_context_present = true }
   in
   let json =
     KAPM.ctx_composition_to_json
@@ -660,18 +631,17 @@ let test_provenance_failure_reaches_the_record () =
   in
   let attribution = Yojson.Safe.Util.member "attribution" json in
   check string "the reason is the provenance reason"
-    "projection_dropped_input_prefix"
+    "prompt_context_presence_mismatch"
     (attribution |> Yojson.Safe.Util.member "reason" |> Yojson.Safe.Util.to_string);
-  check string "and the measured values ride along" "handed=9 returned=4"
+  check string "and the measured values ride along"
+    "carrier_observed=false prompt_context_present=true"
     (attribution |> Yojson.Safe.Util.member "detail" |> Yojson.Safe.Util.to_string);
   check bool "the provider token count survives the gap" true
     (Yojson.Safe.Util.member "actual_input_tokens" json = `Int 12)
 ;;
 
-(* An official-client lane hands over a list its tail window already cut, so
-   there is no projection pair to compare. Running the prefix check on that
-   list refuses every turn, which would trade a fabricated zero for a
-   fabricated gap. *)
+(* An official-client lane hands over a list its tail window already cut. The
+   carrier is found by its type wherever it sits in what is left. *)
 let test_transmitted_carrier_removal_ignores_a_prefix_cut () =
   let carrier = prompt_carrier "[system context] dynamic blocks" in
   let texts result =
@@ -739,8 +709,6 @@ let test_client_session_gap_is_its_own_reason () =
     (Yojson.Safe.Util.member "attributed_bytes" held = `Null);
   check bool "and no segment map is emitted" true
     (Yojson.Safe.Util.member "segments" held = `Null);
-  check (option int) "the accessor refuses to invent one" None
-    (KAPM.attributed_bytes (KAPM.Not_measured KAPM.Client_session_holds_input));
   check bool "a resumed turn does not read as a turn that never dispatched"
     false
     (Yojson.Safe.to_string held
@@ -1414,15 +1382,11 @@ let () =
           test_case "attributes final provider input content" `Quick
             test_ctx_composition_splits_final_provider_input_bytes;
           test_case "removes typed prompt carrier" `Quick
-            test_provider_content_messages_removes_typed_prompt_carrier;
+            test_provider_content_of_transmitted_removes_typed_prompt_carrier;
           test_case "keeps the working state under its own tag" `Quick
-            test_provider_content_messages_keeps_the_working_state;
+            test_provider_content_of_transmitted_keeps_the_working_state;
           test_case "rejects prompt carrier mismatch" `Quick
-            test_provider_content_messages_rejects_prompt_carrier_mismatch;
-          test_case
-            "rejects projection rewrites"
-            `Quick
-            test_provider_content_messages_rejects_projection_rewrite;
+            test_provider_content_of_transmitted_rejects_prompt_carrier_mismatch;
         ] );
       ( "attribution_gap",
         [

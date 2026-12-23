@@ -319,7 +319,7 @@ export function MemberAccessPanel({ userId }: { readonly userId: string }): Reac
       </dl>
       <dl className="ap-kv-grid">
         <div>
-          <dt>모델 계정(runtime)</dt>
+          <dt>모델</dt>
           <dd data-testid="member-access-runtimes">
             ${access.runtimes.length === 0
               ? '없음'

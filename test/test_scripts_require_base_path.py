@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """A script works on the base path its caller names, and stops when none is named."""
 import http.server
-import importlib.util
 import json
 import os
 from pathlib import Path
@@ -98,18 +97,6 @@ class Resolve(unittest.TestCase):
             self.assertEqual(masc_base_path.resolve(value), masc_base_path.Unexpanded(value))
 
 
-class DenialStreaks(Workdir):
-    SCRIPT = "measure-keeper-denial-streaks.py"
-
-    def test_stops_when_no_base_is_named(self):
-        self.assert_stops_unnamed(self.run_python(self.SCRIPT), "--base")
-
-    def test_reads_the_base_the_flag_names(self):
-        flagged = self.root / "flagged"
-        result = self.run_python(self.SCRIPT, "--base", str(flagged))
-        self.assertIn(f"no trajectories under {flagged}/.masc/trajectories", result.stderr)
-
-
 class ToolRoundtrips(Workdir):
     SCRIPT = "measure-tool-roundtrips.py"
 
@@ -121,55 +108,6 @@ class ToolRoundtrips(Workdir):
         result = self.run_python(self.SCRIPT, "--base-path", str(flagged), "--date", "2026-09-01")
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn(f"no log files for day: {flagged}/.masc/tool_calls/2026-09/01.jsonl", result.stderr)
-
-
-class StructuredOutputProbe(Workdir):
-    SCRIPT = "probe-structured-output-enforcement.py"
-
-    def config_under(self, base):
-        config = base / ".masc" / "config" / "runtime.toml"
-        config.parent.mkdir(parents=True)
-        config.write_text("")
-        return config
-
-    def test_stops_when_no_config_is_named(self):
-        self.assert_stops_unnamed(self.run_python(self.SCRIPT), "--config or --base-path")
-
-    def test_reads_the_config_under_the_named_base(self):
-        base = self.root / "base"
-        self.config_under(base)
-        result = self.run_python(self.SCRIPT, "--base-path", str(base))
-        self.assertEqual(result.returncode, 2, result.stderr)
-        self.assertIn("no targets to probe", result.stderr)
-
-    def test_a_named_config_needs_no_base(self):
-        config = self.config_under(self.root / "elsewhere")
-        result = self.run_python(self.SCRIPT, "--config", str(config))
-        self.assertIn("no targets to probe", result.stderr)
-
-    def test_a_named_config_wins_over_the_base(self):
-        base = self.root / "base"
-        self.config_under(base)
-        named = self.root / "named.toml"
-        result = self.run_python(self.SCRIPT, "--config", str(named), "--base-path", str(base))
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn(str(named), result.stderr)
-
-    def test_a_tilde_base_is_reported(self):
-        result = self.run_python(self.SCRIPT, "--base-path", "~/base")
-        self.assertEqual(result.returncode, 2, result.stderr)
-        self.assertIn("starts with a tilde the shell did not expand", result.stderr)
-
-    def test_a_tilde_or_blank_config_flag_is_refused(self):
-        base = str(self.root / "base")
-        result = self.run_python(self.SCRIPT, "--config", "~/runtime.toml", "--base-path", base)
-        self.assertEqual(result.returncode, 2, result.stderr)
-        self.assertIn("starts with a tilde the shell did not expand", result.stderr)
-        for empty in ("", "  "):
-            self.assert_stops_unnamed(
-                self.run_python(self.SCRIPT, "--config", empty, "--base-path", base),
-                "--config",
-            )
 
 
 class JudgeEval(Workdir):
@@ -259,75 +197,6 @@ class JudgeEvalPaths(unittest.TestCase):
     def test_a_named_path_is_kept(self):
         self.assertEqual(self.path("/named/store", "/srv/masc"), "/named/store")
         self.assertEqual(self.path("/named/store", None), "/named/store")
-
-
-class WebBenchTokens(Workdir):
-    def bench(self):
-        spec = importlib.util.spec_from_file_location("bench_web_tools", SCRIPTS / "bench-web-tools.py")
-        assert spec is not None and spec.loader is not None
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-        return module
-
-    def candidates(self, base=None, token=None):
-        saved = dict(os.environ)
-        scoped = self.env()
-        if token is not None:
-            scoped["MASC_MCP_TOKEN"] = token
-        try:
-            os.environ.clear()
-            os.environ.update(scoped)
-            return self.bench().token_candidates(None if base is None else str(base))
-        finally:
-            os.environ.clear()
-            os.environ.update(saved)
-
-    def test_no_base_searches_no_token_file_and_says_so(self):
-        self.assertEqual(
-            self.candidates(),
-            ([], ["token files not searched: --base-path not given"]),
-        )
-
-    def test_the_environment_token_is_a_candidate_without_a_base(self):
-        pairs, unsearched = self.candidates(token="from-env")
-        self.assertEqual(pairs, [("env:MASC_MCP_TOKEN", "from-env")])
-        self.assertEqual(len(unsearched), 1)
-
-    def test_token_files_come_from_the_named_base(self):
-        base = self.root / "base"
-        auth = base / ".masc" / "auth"
-        auth.mkdir(parents=True)
-        (auth / "operator.token").write_text("from-file\n")
-        self.assertEqual(self.candidates(base=base), ([("operator.token", "from-file")], []))
-
-    def test_a_tilde_base_searches_no_token_file_and_says_so(self):
-        pairs, unsearched = self.candidates(base="~/base")
-        self.assertEqual(pairs, [])
-        self.assertEqual(len(unsearched), 1)
-        self.assertIn("starts with a tilde the shell did not expand", unsearched[0])
-
-    def test_a_refused_run_names_the_unsearched_token_files(self):
-        saved = dict(os.environ)
-        scoped = self.env()
-        try:
-            os.environ.clear()
-            os.environ.update(scoped)
-            bench = self.bench()
-
-            def refused(_client, _method, _params):
-                raise RuntimeError("HTTP 401")
-
-            bench.McpClient.rpc = refused
-            with self.assertRaises(RuntimeError) as raised:
-                bench.authenticated_client("http://unused.invalid/mcp", None)
-        finally:
-            os.environ.clear()
-            os.environ.update(saved)
-        self.assertEqual(
-            str(raised.exception),
-            "no token candidate accepted: no-token: HTTP 401"
-            " | token files not searched: --base-path not given",
-        )
 
 
 class SearxngLocal(Workdir):
@@ -527,11 +396,10 @@ class DashboardCapture(Workdir):
         self.assertIn(f"no keepers found below {flagged}/.masc/keepers", result.stderr)
 
 
-# The two readiness scripts ask the build for the keeper store layout as they
-# load; a manifest with one store is enough to reach their base path.
-class ReadinessScripts(Workdir):
-    AUDIT = "audit-keeper-fleet-readiness.py"
-    GATE = "keeper-production-readiness-gate.py"
+# The readiness gate asks the build for the keeper store layout as it
+# loads; a manifest with one store is enough to reach their base path.
+class ReadinessGate(Workdir):
+    SCRIPT = "keeper-production-readiness-gate.py"
 
     def setUp(self):
         super().setUp()
@@ -544,9 +412,9 @@ class ReadinessScripts(Workdir):
         manifest.chmod(0o755)
         self.manifest = str(manifest)
 
-    def run_readiness(self, script, *args):
+    def run_readiness(self, *args):
         return subprocess.run(
-            [sys.executable, str(SCRIPTS / script), *args],
+            [sys.executable, str(SCRIPTS / self.SCRIPT), *args],
             env=self.env(KEEPER_STORE_LAYOUT_MANIFEST_EXE=self.manifest),
             cwd=self.root,
             capture_output=True,
@@ -555,25 +423,18 @@ class ReadinessScripts(Workdir):
         )
 
     def test_stop_when_no_base_is_named(self):
-        for script in (self.AUDIT, self.GATE):
-            for args in ((), ("--base-path", "")):
-                self.assert_stops_unnamed(self.run_readiness(script, *args), "--base-path")
+        for args in ((), ("--base-path", "")):
+            self.assert_stops_unnamed(self.run_readiness(*args), "--base-path")
 
     def test_a_tilde_base_is_reported(self):
-        for script in (self.AUDIT, self.GATE):
-            result = self.run_readiness(script, "--base-path", "~/base")
-            self.assertEqual(result.returncode, 2, result.stderr)
-            self.assertIn("starts with a tilde the shell did not expand", result.stderr)
-            self.assertEqual(list(self.home.iterdir()), [])
-
-    def test_the_audit_reads_the_base_the_flag_names(self):
-        flagged = self.root / "flagged"
-        result = self.run_readiness(self.AUDIT, "--base-path", str(flagged))
-        self.assertIn(f"keeper config dir not found: {flagged}/.masc/config/keepers", result.stderr)
+        result = self.run_readiness("--base-path", "~/base")
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("starts with a tilde the shell did not expand", result.stderr)
+        self.assertEqual(list(self.home.iterdir()), [])
 
     def test_the_gate_reads_the_base_the_flag_names(self):
         flagged = self.root / "flagged"
-        result = self.run_readiness(self.GATE, "--base-path", str(flagged))
+        result = self.run_readiness("--base-path", str(flagged))
         self.assertIn(f"base_path: {flagged}", result.stdout)
 
 

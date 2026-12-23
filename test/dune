@@ -2673,7 +2673,6 @@
 (include stanzas/test_anti_rationalization_empty_reject.inc)
 (include stanzas/coding_eval_lib.inc)
 (include stanzas/coding_eval_report_cli.inc)
-(include stanzas/replayed_result_age_seed.inc)
 (include stanzas/test_coding_eval_cases.inc)
 (include stanzas/test_dedup_rules.inc)
 (include stanzas/test_jsonl_retention_window.inc)
@@ -2972,22 +2971,8 @@
 
 (include stanzas/test_distributed_lock_backlog_namespace.inc)
 
-(include stanzas/test_docker_playground_gc_script.inc)
 (include stanzas/test_machine_spectator.inc)
 (include stanzas/test_browser_spectator.inc)
-; nofile-status reads the process table: which finds scan the caller's home,
-; which lock waiters lost their parent, which dune runs outside a wrapper.
-(rule
- (alias runtest-test_nofile_status)
- (deps
-  test_nofile_status.py
-  ../scripts/nofile-status.sh)
- (action
-  (run python3 %{dep:test_nofile_status.py})))
-
-(alias
- (name runtest)
- (deps (alias runtest-test_nofile_status)))
 
 (include stanzas/test_env_config_dashboard_compute_timeouts.inc)
 
@@ -4912,16 +4897,12 @@
   ../scripts/lib/keeper_store_layout.py
   ../scripts/lib/recorded_tool_outcome.py
   ../scripts/lib/tool_call_log_paths.py
-  ../scripts/audit-keeper-fleet-readiness.py
-  ../scripts/bench-web-tools.py
   ../scripts/lib/mcp_http_wire.py
   ../scripts/capture-dashboard-screenshots.py
   ../scripts/keeper-production-readiness-gate.py
-  ../scripts/measure-keeper-denial-streaks.py
   ../scripts/measure-tool-roundtrips.py
   ../scripts/memory_os_judge_eval.py
   ../scripts/msx-fetch-homebrew-carts.sh
-  ../scripts/probe-structured-output-enforcement.py
   ../config/runtime.toml
   ../scripts/searxng-local.sh)
  (action

@@ -1,19 +1,14 @@
 #!/usr/bin/env bash
 # check-sandbox-ocaml-version.sh
 #
-# CI gate: verify that the OCaml compiler sandbox-images/ocaml/Dockerfile installs is
-# the one masc.opam requires.
+# Fails when the OCaml compiler sandbox-images/ocaml/Dockerfile installs is not
+# the one masc.opam requires. pr-python-bin-free.yml runs it on every PR.
 #
 # Rationale: the image starts from `ocaml/opam:ubuntu-24.04-ocaml-5.5`, whose
 # switch carries ocaml-base-compiler 5.5.0 and pins the package to it. #34143
 # moved masc.opam to `ocaml = 5.5.1` and nothing in the image followed, so
 # `opam install --deps-only` stopped solving and the image became unbuildable.
 # No workflow builds it, so the break surfaced a day later, by hand.
-#
-# This is the second drift of its kind: check-sandbox-dune-version.sh exists
-# because the same gap opened for dune. Both read the image's version out of
-# the Dockerfile and compare it with what the repo asks for, at PR time rather
-# than at keeper task-execution time.
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

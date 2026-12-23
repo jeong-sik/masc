@@ -41,6 +41,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Compare the sandbox image's OCaml with masc.opam
+        run: bash scripts/check-sandbox-ocaml-version.sh
       - name: Run the binary-free python suites
         shell: bash
         run: |
@@ -57,8 +59,15 @@ jobs:
             test/test_install_runtime_setup.py \
             test/test_onboarding_journey.py \
             test/test_setup_models.py \
+            scripts/tests/test_coding_eval_swebench.py \
+            scripts/tests/test_install_radio_gc.py \
+            scripts/tests/test_measure_patchbay_head_stalls.py \
             scripts/tests/test_package_exec_shim_notices.py \
             scripts/ci/tests/test_pr_source_changes.py \
+            scripts/ci/tests/test_pr_targeted_suites.py \
+            scripts/ci/tests/test_rocq_composition.py \
+            scripts/ci/tests/test_rocq_inventory.py \
+            scripts/ci/tests/test_rocq_report.py \
             scripts/ci/tests/test_run_tests_without_skips.py
           do
             echo "::group::${suite}"

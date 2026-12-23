@@ -509,9 +509,8 @@ val project_from_atom
 
 val preamble_message : Agent_core.Types.message
 (** The constant User message the cut prepends when the first kept atom
-    cannot open a conversation. Exported so the replayed-result-age eval
-    seeds the same opening a carried range gets (RFC
-    replayed-tool-results-carry-their-time §6.1). *)
+    cannot open a conversation. Exported so the tests name the same message
+    the cut prepends. *)
 
 val is_synthetic_preamble : Agent_core.Types.message -> bool
 (** Whether a message is the constant preamble the cut prepends when the

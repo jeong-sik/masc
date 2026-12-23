@@ -1,10 +1,9 @@
 (** Closed sum type for the [(event_family, event_kind)] label pair of
     [Otel_metric_store.metric_workspace_telemetry_drop].
 
-    Motivation: the three call sites in [Workspace] that invoke
-    [warn_telemetry_drop] (after catching [Stdlib.Effect.Unhandled] when
-    the lifecycle/task hook runs outside an Eio scheduler)
-    previously passed free strings for [event_family] / [event_kind].
+    [Workspace_metric_hooks] raises the counter after catching
+    [Stdlib.Effect.Unhandled], when a lifecycle or task hook runs outside an
+    Eio scheduler.
     [Read_drop_reason.t] closed-sums the [reason] label of
     [metric_persistence_read_drops]; this module mirrors that pattern for
     the workspace drop counter so dashboards built around the existing
@@ -18,7 +17,7 @@
     without altering the *behaviour* contract.
 
     Adding a new constructor is, by construction, a compile obligation
-    for {!Workspace.warn_telemetry_drop} and every caller.
+    for {!family_to_wire}, {!kind_to_wire} and every caller.
 
     @stability Evolving *)
 

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { authSession, resetAuthStateForTests } from '../../core/auth'
+import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
 import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { resourceCache } from '../../core/resource-cache'
 import { makeSignedInSession } from '../../test-support/auth-session'
@@ -18,6 +18,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  vi.restoreAllMocks()
   vi.unstubAllGlobals()
   modelsLine.clear()
   resourceCache.clearAll()
@@ -82,4 +83,70 @@ it('does not say that a change was not saved when the reads after it hang and fa
   await vi.waitUntil(() => out.length > 2)
   out[2]?.answer({ ...settings('r2'), defaultOrder: 'quick' })
   expect((await saved).kind).toBe('saved')
+})
+
+function trackAnswerSubscribers() {
+  let active = 0
+  const original = modelsRead.answers.subscribe.bind(modelsRead.answers)
+  vi.spyOn(modelsRead.answers, 'subscribe').mockImplementation((fn) => {
+    active += 1
+    let removed = false
+    const unsubscribe = original(fn)
+    return () => {
+      if (!removed) {
+        removed = true
+        active -= 1
+      }
+      unsubscribe()
+    }
+  })
+  return () => active
+}
+
+it('aborts nextRead and settles an unheard save when the session epoch advances', async () => {
+  const activeSubscribers = trackAnswerSubscribers()
+  let phase: 'initial' | 'away' | 'next_session' = 'initial'
+  let nextSessionReads = 0
+  vi.stubGlobal('fetch', vi.fn((url: RequestInfo | URL, init?: RequestInit) => {
+    if (init?.method === 'POST') return Promise.reject(new TypeError('Failed to fetch'))
+    if (!String(url).includes('modelsScreenQuery')) return Promise.resolve(answer({}))
+    if (phase === 'initial') return Promise.resolve(answer({ data: { modelSettings: settings('r1') } }))
+    if (phase === 'away') return Promise.reject(new TypeError('Failed to fetch'))
+    nextSessionReads += 1
+    return Promise.resolve(answer({ data: { modelSettings: { ...settings('r2'), defaultOrder: 'quick' } } }))
+  }))
+  await modelsRead.refresh('mount')
+  phase = 'away'
+
+  const saved = modelsLine.save(useAsDefault(settings('r1'), 'quick'))
+  await vi.waitUntil(() => isUnheard(modelsLine.now.peek()))
+  expect(activeSubscribers()).toBe(1)
+
+  bumpSessionEpoch()
+  expect(activeSubscribers()).toBe(0)
+  expect(await saved).toEqual({ kind: 'failed', message: '' })
+  expect(modelsLine.now.peek()).toBeNull()
+
+  // A new session reading settings matching the old save must neither resolve the old save nor trigger leaked subscribers.
+  phase = 'next_session'
+  await modelsRead.refresh('mount')
+  expect(nextSessionReads).toBe(1)
+  expect(activeSubscribers()).toBe(0)
+  expect([modelsLine.now.peek(), modelsLine.undo.peek(), modelsLine.unsaved.peek()]).toEqual([null, null, null])
+})
+
+it('unsubscribes nextRead immediately when rereading after a lost save succeeds', async () => {
+  const activeSubscribers = trackAnswerSubscribers()
+  let reads = 0
+  vi.stubGlobal('fetch', vi.fn((url: RequestInfo | URL, init?: RequestInit) => {
+    if (init?.method === 'POST') return Promise.reject(new TypeError('Failed to fetch'))
+    if (!String(url).includes('modelsScreenQuery')) return Promise.resolve(answer({}))
+    reads += 1
+    return Promise.resolve(answer({
+      data: { modelSettings: reads === 1 ? settings('r1') : { ...settings('r2'), defaultOrder: 'quick' } },
+    }))
+  }))
+  await modelsRead.refresh('mount')
+  expect((await modelsLine.save(useAsDefault(settings('r1'), 'quick'))).kind).toBe('saved')
+  expect(activeSubscribers()).toBe(0)
 })

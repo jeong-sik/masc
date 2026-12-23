@@ -8,7 +8,7 @@ type Answer = () => SaveAnswer | Promise<SaveAnswer>
 /** What the save line of the Models screen asks of the server. It answers what the test tells it, over settings the test can move on. */
 export function fakeLineServer(first: ModelSettings) {
   const answers: Answer[] = []
-  const waiting: ((settings: ModelSettings) => void)[] = []
+  const waiting = new Set<(settings: ModelSettings | null) => void>()
   const server = {
     /** The settings the screen has read. */
     held: signal(first),
@@ -17,6 +17,8 @@ export function fakeLineServer(first: ModelSettings) {
     /** Nothing can be read from it. */
     isAway: false,
     sent: [] as { readonly revision: string; readonly changes: readonly unknown[] }[],
+    /** How many callers are waiting for the next read. */
+    waitingCount: () => waiting.size,
     next(answer: Answer) { answers.push(answer) },
     /** Saves what comes next, and has these settings from then on. */
     saves(settings: ModelSettings, undo: readonly unknown[] = []) {
@@ -41,15 +43,28 @@ export function fakeLineServer(first: ModelSettings) {
       server.isAway = false
       server.sent = []
       answers.length = 0
+      for (const hear of [...waiting]) hear(null)
     },
     /** It can be read again, and its settings come in. */
     comesBack() {
       server.isAway = false
       server.held.value = server.now
-      for (const hear of waiting.splice(0)) hear(server.now)
+      for (const hear of [...waiting]) hear(server.now)
     },
     stored: () => Promise.resolve(server.held.peek()),
-    nextRead: () => new Promise<ModelSettings>((resolve) => { waiting.push(resolve) }),
+    nextRead: (signal: AbortSignal): Promise<ModelSettings | null> => {
+      if (signal.aborted) return Promise.resolve(null)
+      return new Promise<ModelSettings | null>((resolve) => {
+        const hear = (settings: ModelSettings | null) => {
+          waiting.delete(hear)
+          signal.removeEventListener('abort', onAbort)
+          resolve(settings)
+        }
+        const onAbort = () => hear(null)
+        waiting.add(hear)
+        signal.addEventListener('abort', onAbort, { once: true })
+      })
+    },
     reread: (): Promise<ModelSettings | null> => {
       if (server.isAway) return Promise.resolve(null)
       server.held.value = server.now

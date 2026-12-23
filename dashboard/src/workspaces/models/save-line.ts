@@ -170,21 +170,24 @@ export function createSaveLine(server: LineServer): SaveLine {
   const already = signal<Already | null>(null)
   const unsaved = signal<Unsaved | null>(null)
   let lastId = 0
-  /** Goes up when a session ends. What was out then is nobody's any more. */
-  let session = 0
+  /** Aborted when a session ends. What was out then is nobody's any more. */
+  let session = new AbortController()
   /** The last thing that went out, to its end. */
   let running: Promise<unknown> = Promise.resolve()
 
-  async function alone<W>(out: Out, act: (isOver: () => boolean) => Promise<W | Failed>, settle: (written: W | Failed) => void): Promise<W | Failed> {
+  async function alone<W>(
+    out: Out,
+    act: (sessionSignal: AbortSignal) => Promise<W | Failed>,
+    settle: (written: W | Failed) => void,
+  ): Promise<W | Failed> {
     if (now.peek() !== null) return failed()
-    const mine = session
-    const isOver = () => mine !== session
+    const sessionSignal = session.signal
     now.value = out
     already.value = null
-    const acting = act(isOver).catch((error: unknown) => failed(error instanceof Error ? error.message : String(error)))
+    const acting = act(sessionSignal).catch((error: unknown) => failed(error instanceof Error ? error.message : String(error)))
     running = acting
     const written = await acting
-    if (isOver()) return written
+    if (sessionSignal.aborted) return written
     settle(written)
     now.value = null
     return written
@@ -194,23 +197,33 @@ export function createSaveLine(server: LineServer): SaveLine {
    * The settings after a save that nobody answered. While they cannot be read, the change stays out: a person who is told
    * that it failed would make it again.
    */
-  async function readBack(isOver: () => boolean): Promise<{ readonly read: ModelSettings; readonly wasUnheard: boolean }> {
-    const next = server.nextRead()
-    const read = await server.reread()
-    if (read !== null) return { read, wasUnheard: false }
-    const out = now.peek()
-    if (!isOver() && out !== null && out.kind !== 'read_file') now.value = { ...out, isUnheard: true }
-    return { read: await next, wasUnheard: true }
+  async function readBack(sessionSignal: AbortSignal): Promise<{ readonly read: ModelSettings | null; readonly wasUnheard: boolean }> {
+    if (sessionSignal.aborted) return { read: null, wasUnheard: false }
+    const waiting = new AbortController()
+    const stop = () => waiting.abort()
+    sessionSignal.addEventListener('abort', stop, { once: true })
+    try {
+      const next = server.nextRead(waiting.signal)
+      const read = await server.reread()
+      if (read !== null) return { read, wasUnheard: false }
+      if (sessionSignal.aborted) return { read: null, wasUnheard: false }
+      const out = now.peek()
+      if (out !== null && out.kind !== 'read_file') now.value = { ...out, isUnheard: true }
+      return { read: await next, wasUnheard: true }
+    } finally {
+      waiting.abort()
+      sessionSignal.removeEventListener('abort', stop)
+    }
   }
 
   /** The parts have to hold one of `grounds` for this to be sent. A part that is not named there may hold anything. */
   async function write(
-    isOver: () => boolean, parts: readonly Part[], grounds: readonly Held[], draw: (settings: ModelSettings) => Writing | null,
+    sessionSignal: AbortSignal, parts: readonly Part[], grounds: readonly Held[], draw: (settings: ModelSettings) => Writing | null,
   ): Promise<Written> {
     let settings = await server.stored()
     let expected = grounds
     for (;;) {
-      if (settings === null || isOver()) return failed()
+      if (settings === null || sessionSignal.aborted) return failed()
       const writing = draw(settings)
       if (writing === null) return { kind: 'gone' }
       const { changes, drawn, wanted } = writing
@@ -242,7 +255,8 @@ export function createSaveLine(server: LineServer): SaveLine {
         }
         case 'failed': {
           // The answer was lost, not necessarily the save.
-          const { read, wasUnheard } = await readBack(isOver)
+          const { read, wasUnheard } = await readBack(sessionSignal)
+          if (sessionSignal.aborted || read === null) return failed()
           if (holdSame(wanted, heldBy(parts, read))) return { kind: 'saved', saved: { onto: settings, warnings: [], changes: [], before, after: wanted } }
           // What went wrong with the connection is over once the settings are read.
           return { ...failed(wasUnheard ? '' : answer.message), held: before }
@@ -251,9 +265,9 @@ export function createSaveLine(server: LineServer): SaveLine {
     }
   }
 
-  async function takeInFile(isOver: () => boolean): Promise<Written> {
+  async function takeInFile(sessionSignal: AbortSignal): Promise<Written> {
     const settings = await server.reread()
-    if (settings === null || isOver()) return failed()
+    if (settings === null || sessionSignal.aborted) return failed()
     if (typeof settings.changedRevision !== 'string') return { kind: 'saved', saved: null }
     const answer = await server.save(settings.changedRevision, [])
     const read = await server.reread()
@@ -271,11 +285,11 @@ export function createSaveLine(server: LineServer): SaveLine {
   }
 
   async function untilDone<T, R>(
-    isOver: () => boolean, send: (settings: ModelSettings) => Promise<UndrawnAnswer<T, R>>, seen: (settings: ModelSettings) => T | null,
+    sessionSignal: AbortSignal, send: (settings: ModelSettings) => Promise<UndrawnAnswer<T, R>>, seen: (settings: ModelSettings) => T | null,
   ): Promise<Done<T, R>> {
     let settings = await server.stored()
     for (;;) {
-      if (settings === null || isOver() || isFileChanged(settings)) return failed()
+      if (settings === null || sessionSignal.aborted || isFileChanged(settings)) return failed()
       const answer = await send(settings)
       switch (answer.kind) {
         case 'refused':
@@ -285,9 +299,10 @@ export function createSaveLine(server: LineServer): SaveLine {
           await server.reread()
           return answer
         case 'unheard': {
-          const { read, wasUnheard } = await readBack(isOver)
+          const { read, wasUnheard } = await readBack(sessionSignal)
           // The settings of a later session say nothing of what was sent in this one.
-          const value = isOver() ? null : seen(read)
+          if (sessionSignal.aborted || read === null) return failed()
+          const value = seen(read)
           return value === null ? failed(wasUnheard ? '' : answer.message) : { kind: 'done', value }
         }
         case 'moved_on':
@@ -319,12 +334,12 @@ export function createSaveLine(server: LineServer): SaveLine {
         const drawn = edit.draw(settings)
         return drawn && { changes: edit.changes(drawn, settings), drawn, wanted: heldBy(parts, drawn) }
       }
-      const send = (isOver: () => boolean) => {
+      const send = (sessionSignal: AbortSignal) => {
         const told = unsaved.peek()
         const isSame = told !== null && spotOf(told.edit.target) === spotOf(edit.target)
         if (isSame) unsaved.value = null
         const grounds = groundsOf(last ?? (isSame ? told.why : null))
-        return write(isOver, parts, grounds.length > 0 ? grounds : [{}], draw)
+        return write(sessionSignal, parts, grounds.length > 0 ? grounds : [{}], draw)
       }
       return alone({ kind: 'change', edit, on: null, isUnheard: false }, send, (written) => {
         if (written.kind !== 'saved') {
@@ -350,18 +365,18 @@ export function createSaveLine(server: LineServer): SaveLine {
       const grounds = [last.after, ...(last.outcome?.kind === 'overtaken' && !isAgreed ? [] : groundsOf(last.outcome))]
       const draw = (settings: ModelSettings): Writing | null =>
         goneSince(last, settings) === undefined ? { changes: last.changes, drawn: null, wanted: last.before } : null
-      return alone({ kind: 'take_back', isUnheard: false }, (isOver) => write(isOver, partsOf(last.edit), grounds, draw), (written) => {
+      return alone({ kind: 'take_back', isUnheard: false }, (sessionSignal) => write(sessionSignal, partsOf(last.edit), grounds, draw), (written) => {
         if (written.kind === 'saved') unsaved.value = null
         undo.value = { ...last, outcome: written, warnings: written.kind === 'saved' ? written.saved?.warnings ?? [] : [] }
       })
     },
     readFile: () => alone({ kind: 'read_file' }, takeInFile, () => {}),
     async sendUndrawn<T, R>(send: (settings: ModelSettings) => Promise<UndrawnAnswer<T, R>>, seen: (settings: ModelSettings) => T | null = () => null) {
-      const mine = session
-      while (now.peek() !== null) await running
+      const mine = session.signal
+      while (!mine.aborted && now.peek() !== null) await running
       // It was given in a session that is over by now, and is sent in no other.
-      if (mine !== session) return failed()
-      return alone<Done<T, R>>({ kind: 'account', isUnheard: false }, (isOver) => untilDone(isOver, send, seen), (done) => {
+      if (mine.aborted) return failed()
+      return alone<Done<T, R>>({ kind: 'account', isUnheard: false }, (sessionSignal) => untilDone(sessionSignal, send, seen), (done) => {
         if (done.kind !== 'done') return
         unsaved.value = null
         undo.value = null
@@ -372,11 +387,13 @@ export function createSaveLine(server: LineServer): SaveLine {
       unsaved.value = null
     },
     clear() {
-      session += 1
+      const ending = session
+      session = new AbortController()
       now.value = null
       undo.value = null
       already.value = null
       unsaved.value = null
+      ending.abort()
     },
   }
 }

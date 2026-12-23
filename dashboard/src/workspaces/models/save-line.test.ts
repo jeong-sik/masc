@@ -317,3 +317,86 @@ it('keeps the last change that was not saved until the same is changed again, or
   await line.save(useAsSpare('review'))
   expect(line.unsaved.value).toBeNull()
 })
+
+it('stops waiting for the next read once rereading itself answers', async () => {
+  const { server, line } = begin()
+  const signals: AbortSignal[] = []
+  const nextRead = server.nextRead
+  server.nextRead = (signal) => {
+    signals.push(signal)
+    return nextRead(signal)
+  }
+  server.next(() => {
+    server.now = at('r2', [sol, opus, glm, luna])
+    return lost()
+  })
+  expect((await line.save(addLuna)).kind).toBe('saved')
+  expect(signals).toHaveLength(1)
+  expect(signals[0]?.aborted).toBe(true)
+  expect(server.waitingCount()).toBe(0)
+})
+
+it('stops waiting and settles an unheard save and queued account work when the session ends', async () => {
+  const { server, line } = begin()
+  const signals: AbortSignal[] = []
+  const nextRead = server.nextRead
+  server.nextRead = (signal) => {
+    signals.push(signal)
+    return nextRead(signal)
+  }
+  server.isAway = true
+  server.next(lost)
+  const saving = line.save(addLuna)
+  await isSent()
+  expect([isUnheard(line.now.value), signals[0]?.aborted, server.waitingCount()]).toEqual([true, false, 1])
+
+  const send = vi.fn(() => Promise.resolve({ kind: 'done', value: null } as const))
+  const queued = line.sendUndrawn(send)
+  line.clear()
+
+  expect([signals[0]?.aborted, server.waitingCount()]).toEqual([true, 0])
+  expect(await saving).toEqual({ kind: 'failed', message: '' })
+  expect(await queued).toEqual({ kind: 'failed', message: '' })
+  expect(send).not.toHaveBeenCalled()
+
+  // A later session reading settings that happen to match must not revive the dead save.
+  server.now = at('r2', [sol, opus, glm, luna])
+  server.comesBack()
+  expect([line.now.value, line.undo.value, line.unsaved.value]).toEqual([null, null, null])
+})
+
+it('stops waiting and settles an unheard account change when the session ends', async () => {
+  const { server, line } = begin()
+  server.isAway = true
+  const sending = line.sendUndrawn(
+    () => Promise.resolve({ kind: 'unheard', message: 'network' } as const),
+    ({ revision }) => (revision === 'r2' ? revision : null),
+  )
+  await isSent()
+  expect([isUnheard(line.now.value), server.waitingCount()]).toEqual([true, 1])
+  line.clear()
+  expect(server.waitingCount()).toBe(0)
+  expect(await sending).toEqual({ kind: 'failed', message: '' })
+})
+
+it('does not treat a later session reread as saving a change from an ended session', async () => {
+  const { server, line } = begin()
+  let finishReread: (read: ModelSettings | null) => void = () => { throw new Error('reread not started') }
+  server.reread = () => new Promise<ModelSettings | null>((resolve) => { finishReread = resolve })
+  server.next(lost)
+  const saving = line.save(addLuna)
+  await isSent()
+  line.clear()
+  finishReread(at('r2', [sol, opus, glm, luna]))
+  expect(await saving).toEqual({ kind: 'failed', message: '' })
+  expect([server.waitingCount(), line.now.value, line.undo.value, line.unsaved.value]).toEqual([0, null, null, null])
+})
+
+it('fails cleanly when waiting for the next read ends with no settings', async () => {
+  const { server, line } = begin()
+  server.isAway = true
+  server.nextRead = () => Promise.resolve(null)
+  server.next(lost)
+  expect(await line.save(addLuna)).toEqual({ kind: 'failed', message: '' })
+  expect(line.now.value).toBeNull()
+})

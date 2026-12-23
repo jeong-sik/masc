@@ -115,12 +115,6 @@ let observation (t : t) = function
   | Compare_canonical_payload -> t.compare_canonical_payload
 ;;
 
-let rec update observation f =
-  let current = Atomic.get observation in
-  let next = f current in
-  if not (Atomic.compare_and_set observation current next) then update observation f
-;;
-
 let check_worker_cancellation t = Execution_runtime.Private.check_cancellation t.runtime
 
 let encode_events t events =
@@ -200,7 +194,7 @@ let cause_of_runtime_failure
 ;;
 
 let record_terminal observation update_stats primary =
-  match update observation update_stats with
+  match Llm_provider.Atomic_update.apply observation update_stats with
   | () -> { primary; observation_failure = None }
   | exception exn ->
     let backtrace = Printexc.get_raw_backtrace () in
@@ -222,7 +216,7 @@ let record_worker_cancellation observation primary =
 ;;
 
 let record_caller_cancelled observation =
-  update observation (fun stats ->
+  Llm_provider.Atomic_update.apply observation (fun stats ->
     { stats with caller_cancelled = stats.caller_cancelled + 1 })
 ;;
 
@@ -243,7 +237,7 @@ let submit : type value. t -> value request -> (value, failure) Stdlib.result =
   fun t request ->
   let operation = operation request in
   let observation = observation t operation in
-  update observation (fun stats ->
+  Llm_provider.Atomic_update.apply observation (fun stats ->
     { stats with
       requested = stats.requested + 1
     ; last_caller_domain = Some (Domain.self ())
@@ -251,14 +245,14 @@ let submit : type value. t -> value request -> (value, failure) Stdlib.result =
   match
     Execution_runtime.Private.run_cpu t.runtime (fun () ->
       try
-        update observation (fun stats ->
+        Llm_provider.Atomic_update.apply observation (fun stats ->
           { stats with
             started = stats.started + 1
           ; last_worker_domain = Some (Domain.self ())
           });
         let value = execute t request in
         check_worker_cancellation t;
-        update observation (fun stats -> { stats with completed = stats.completed + 1 });
+        Llm_provider.Atomic_update.apply observation (fun stats -> { stats with completed = stats.completed + 1 });
         Job_completed value
       with
       | Execution_runtime.Private.Caller_cancelled as exn ->
@@ -290,14 +284,14 @@ let submit : type value. t -> value request -> (value, failure) Stdlib.result =
   | Ok (Job_cancelled cause) ->
     reraise_fatal cause;
     check_caller_cancellation observation;
-    update observation (fun stats ->
+    Llm_provider.Atomic_update.apply observation (fun stats ->
       { stats with executor_failed = stats.executor_failed + 1 });
     Error (Executor_unavailable { operation; cause })
   | Error failure ->
     let cause = cause_of_runtime_failure failure in
     reraise_fatal cause;
     check_caller_cancellation observation;
-    update observation (fun stats ->
+    Llm_provider.Atomic_update.apply observation (fun stats ->
       { stats with executor_failed = stats.executor_failed + 1 });
     Error (Executor_unavailable { operation; cause })
   | exception (Execution_runtime.Private.Caller_cancelled as exn) ->
@@ -309,7 +303,7 @@ let submit : type value. t -> value request -> (value, failure) Stdlib.result =
   | exception exn ->
     let backtrace = Printexc.get_raw_backtrace () in
     Llm_provider.Reserved_exn.reraise_if_reserved exn;
-    update observation (fun stats ->
+    Llm_provider.Atomic_update.apply observation (fun stats ->
       { stats with executor_failed = stats.executor_failed + 1 });
     Error (Executor_unavailable { operation; cause = cause ~backtrace exn })
 ;;

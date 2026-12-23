@@ -40,12 +40,8 @@ module Dispatch_counts = struct
   let create () = Atomic.make zero
   let snapshot = Atomic.get
 
-  let rec update counter f =
-    let before = Atomic.get counter in
-    if not (Atomic.compare_and_set counter before (f before)) then update counter f
-
-  let dispatched counter = update counter (fun s -> { s with dispatched = s.dispatched + 1 })
-  let received counter = update counter (fun s ->
+  let dispatched counter = Atomic_update.apply counter (fun s -> { s with dispatched = s.dispatched + 1 })
+  let received counter = Atomic_update.apply counter (fun s ->
     { s with response_headers_received = s.response_headers_received + 1 })
 end
 

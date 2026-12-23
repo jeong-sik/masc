@@ -42,12 +42,6 @@ type 'a worker_outcome =
 
 let current_job = Eio.Fiber.create_key ()
 
-let rec update observation f =
-  let current = Atomic.get observation in
-  let next = f current in
-  if not (Atomic.compare_and_set observation current next) then update observation f
-;;
-
 let signal cancellation reason =
   ignore (Atomic.compare_and_set cancellation.stop_reason Pending reason : bool)
 ;;
@@ -144,7 +138,7 @@ module Private = struct
 
   let signal_caller_cancellation t cancellation exn backtrace =
     signal cancellation Caller_cancelled;
-    update t.observations (fun stats ->
+    Llm_provider.Atomic_update.apply t.observations (fun stats ->
       { stats with caller_cancelled = stats.caller_cancelled + 1 });
     Printexc.raise_with_backtrace exn backtrace
   ;;
@@ -152,7 +146,7 @@ module Private = struct
   let run_cpu t fn =
     match Eio.Fiber.get current_job with
     | Some current when current.runtime == t ->
-      update t.observations (fun stats ->
+      Llm_provider.Atomic_update.apply t.observations (fun stats ->
         { stats with reentrant_inline = stats.reentrant_inline + 1 });
       (match fn () with
        | value -> Ok value
@@ -162,7 +156,7 @@ module Private = struct
          reraise_caller_cancelled failure;
          Error failure)
     | None | Some _ ->
-      update t.observations (fun stats ->
+      Llm_provider.Atomic_update.apply t.observations (fun stats ->
         { stats with pool_requested = stats.pool_requested + 1 });
       let cancellation = { stop_reason = Atomic.make Pending } in
       if not (register t cancellation)

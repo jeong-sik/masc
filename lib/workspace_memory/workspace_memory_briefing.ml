@@ -277,33 +277,6 @@ let of_json json =
     Ok { published; building }
   | _ -> Error "unknown workspace briefing schema"
 
-let batch_schema = "workspace.memory.briefing-batch.v2"
-
-(* The batch selects a prefix of the pass's unconsumed entries and leaves the
-   rest, so the snapshot keeps that prefix length, not a second copy of them. *)
-let batch_to_json batch = `Assoc
-  ["schema", `String batch_schema;
-   "state", to_json batch.state;
-   "selected_count", `Int (List.length batch.selected)]
-
-let batch_of_json ~render json =
-  let* fields =
-    Json_decode_fields.object_fields
-      ~context:"briefing batch"
-      ~required:["schema"; "state"; "selected_count"]
-      json in
-  let* () = match List.assoc "schema" fields with
-    | `String schema when String.equal schema batch_schema -> Ok ()
-    | _ -> Error "unknown workspace briefing batch schema" in
-  let* state = of_json (List.assoc "state" fields) in
-  match state.building, List.assoc "selected_count" fields with
-  | None, _ -> Error "briefing batch snapshot has no active pass"
-  | Some building, `Int count when count >= 1 && count <= List.length building.remaining ->
-    let entries = List.map entry building.remaining in
-    render_batch ~render ~state ~selected:(List.take count entries)
-      ~remaining:(List.drop count entries)
-  | Some _, _ -> Error "briefing batch snapshot must select between one and all unconsumed entries"
-
 let path ~directory = Filename.concat directory "briefing.json"
 let io f =
   try f () with

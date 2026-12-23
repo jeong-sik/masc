@@ -89,9 +89,9 @@ let test_every_place_shows_the_next_line () =
     {|{"command":"echo Cookie:\nmake\nls"}|}
     (Mask.redact_arguments ~redact_text
        (Yojson.Safe.to_string (`Assoc [ "command", `String "echo Cookie:\nmake\nls" ])));
-  let args command = Yojson.Safe.to_string (`Assoc [ "command", `String command ]) in
+  let printed command = Yojson.Safe.to_string (`Assoc [ "command", `String command ]) in
   let shows what command =
-    check string what (args command) (Mask.redact_arguments ~redact_text (args command))
+    check string what (printed command) (Mask.redact_arguments ~redact_text (printed command))
   in
   shows "a long path behind a key block" (short_key ^ long_path);
   shows "a long path behind an open one" "echo -----BEGIN PRIVATE KEY-----\n/opt/release/current/tools/deploy/bin/startserver";

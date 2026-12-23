@@ -2001,7 +2001,7 @@ Definition two_sides (t : text) (s : string) : option (text * text) :=
   match up_to (parts s) t with
   | Some (before, _ :: _ :: after) =>
       match trim before, trim after with
-      | p :: left, q :: right => Some (p :: left, q :: right)
+      | p :: front, q :: back => Some (p :: front, q :: back)
       | [], _ | _ :: _, [] => None
       end
   | Some (_, []) | Some (_, [_]) | None => None
@@ -2306,10 +2306,10 @@ Section Reading.
     let owner := match topic_artist uploader with Some a => a | None => uploader end in
     match fold_right (fun s found => first_some (two_sides line s) found) None partings with
     | None => (owner, trim line)
-    | Some (left, right) =>
-        match mended false (channel_artist owner) left right with
+    | Some (front, back) =>
+        match mended false (channel_artist owner) front back with
         | Some pair => pair
-        | None => (left, right)
+        | None => (front, back)
         end
     end.
 
@@ -2942,17 +2942,17 @@ Proof.
 Qed.
 
 Lemma both_sides_are_of_the_line :
-  forall t s left right,
-    two_sides t s = Some (left, right) ->
-    left <> [] /\ right <> [] /\ forall p, In p left \/ In p right -> In p t.
+  forall t s front back,
+    two_sides t s = Some (front, back) ->
+    front <> [] /\ back <> [] /\ forall p, In p front \/ In p back -> In p t.
 Proof.
-  intros t s left right H. unfold two_sides in H.
+  intros t s front back H. unfold two_sides in H.
   destruct (up_to (parts s) t) as [[before after]|] eqn:Hup; [|discriminate H].
   destruct (up_to_parts_the_text _ _ _ _ Hup) as [q Ht].
   destruct after as [|d [|c after]]; [discriminate H | discriminate H|].
   destruct (trim before) as [|p l] eqn:Hl; [discriminate H|].
   destruct (trim after) as [|p' r] eqn:Hr; [discriminate H|].
-  injection H as Hleft Hright. subst left right.
+  injection H as Hfront Hback. subst front back.
   split; [discriminate|]. split; [discriminate|].
   intros x Hx. rewrite Ht. apply in_or_app. destruct Hx as [Hx | Hx].
   - left. apply in_trim. rewrite Hl. exact Hx.
@@ -3024,12 +3024,12 @@ Proof.
       [|apply in_trim; exact Hx].
     apply in_trim in Hx. rewrite in_backwards in Hx.
     apply in_trim. rewrite <- in_backwards, Hback. right. right. right. right. exact Hx. }
-  destruct (fold_right _ None partings) as [[left right]|] eqn:Hfound.
+  destruct (fold_right _ None partings) as [[front back]|] eqn:Hfound.
   - destruct (some_parting _ _ Hfound) as [s Hs].
     destruct (both_sides_are_of_the_line _ _ _ _ Hs) as [_ [_ Hline]].
-    destruct (mended normal false (channel_artist normal owner) left right) as [pair|] eqn:Hmend.
+    destruct (mended normal false (channel_artist normal owner) front back) as [pair|] eqn:Hmend.
     + subst pair. unfold mended in Hmend.
-      assert (Hsong : In p (unquoted left) -> In p line \/ In p uploader \/ p = space).
+      assert (Hsong : In p (unquoted front) -> In p line \/ In p uploader \/ p = space).
       { intro Hx. destruct (in_unquoted _ _ Hx) as [Hl | He].
         - left. apply Hline. left. exact Hl.
         - right. right. exact He. }
@@ -3101,13 +3101,13 @@ Theorem an_upload_has_a_song :
 Proof.
   intros normal line uploader Hline. unfold artist_and_song. cbv zeta.
   set (owner := match topic_artist (trim uploader) with Some a => a | None => trim uploader end).
-  destruct (fold_right _ None partings) as [[left right]|] eqn:Hfound;
+  destruct (fold_right _ None partings) as [[front back]|] eqn:Hfound;
     [|cbn [snd]; exact (something_said_stays _ Hline)].
   destruct (some_parting _ _ Hfound) as [s Hs]. unfold two_sides in Hs.
   destruct (up_to (parts s) line) as [[before [|d [|c after]]]|]; try discriminate Hs.
   destruct (trim before) as [|p l] eqn:Hl; [discriminate Hs|].
   destruct (trim after) as [|q r]; [discriminate Hs|].
-  injection Hs as Hleft Hright. subst left right.
+  injection Hs as Hfront Hback. subst front back.
   assert (Hsong : unquoted (p :: l) <> []).
   { apply unquoted_stays, something_said_stays. rewrite <- Hl, trim_says.
     apply trimmed_says_something. rewrite Hl. discriminate. }

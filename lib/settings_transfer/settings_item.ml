@@ -75,44 +75,4 @@ let to_string = function
 
 let of_string text = List.find_opt (fun item -> String.equal (to_string item) text) all
 
-let selected_by_default = function
-  | Identity_overrides
-  | Groups
-  | Runtime
-  | Prompt_overrides
-  | Skills
-  | Keepers
-  | Patches
-  | Lane_addons
-  | Candle_policy
-  | Live_parameters
-  | Repositories -> true
-  | Presets
-  | Approval_modes
-  | Lane_subscriptions
-  | Channel_bindings
-  | Schedules -> false
-
-type round =
-  | First
-  | After_keepers_start
-
-let round = function
-  | Identity_overrides
-  | Groups
-  | Runtime
-  | Prompt_overrides
-  | Skills
-  | Keepers
-  | Patches
-  | Lane_addons
-  | Candle_policy
-  | Live_parameters
-  | Repositories
-  | Presets
-  | Approval_modes -> First
-  | Lane_subscriptions
-  | Channel_bindings
-  | Schedules -> After_keepers_start
-
 let compare left right = Int.compare (position left) (position right)

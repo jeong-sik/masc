@@ -1,5 +1,5 @@
 (** What an import of a settings file would do here
-    (RFC a-servers-settings-move-in-one-file-and-arrive-switched-off, 4.1).
+    (RFC a-servers-settings-move-in-one-file, 4.1).
 
     Reads this server's settings and writes nothing. Nothing is remembered
     either: an apply sends the file again, with the [seen] of the rows the
@@ -18,19 +18,9 @@ type missing =
 
 type note =
   | Needs_group of string  (** The Keeper's group is in the file and not here. *)
+  | Needs_keeper of string  (** So is the Keeper that the row names. *)
   | Needs_services of string list
       (** Services the group requires, declared in the file and not here. *)
-  | Allows_every_tool  (** The Keeper runs with [always_allow = true]. *)
-  | Everyone_reads_transcripts
-      (** [keeper_readers.operator_keepers] is ["everyone"]. *)
-  | Approval_rules_off
-      (** The patch holds approval rules and arrives off, so nothing asks until
-          it is turned on. *)
-  | Runs_without_asking  (** The approval mode lets calls run unasked. *)
-  | Already_registered  (** The declaration of a Keeper that was started here changes. *)
-  | Starts_at_once
-      (** Nothing holds it back: what the document sets going is off here now
-          and runs as soon as it is written. *)
   | Accounts_not_ready of (string * missing) list
       (** By provider, what this machine does not have for it. *)
 

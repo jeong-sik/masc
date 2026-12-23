@@ -1,5 +1,5 @@
 (** One repository of the list, as the settings file holds it
-    (RFC a-servers-settings-move-in-one-file-and-arrive-switched-off, 3).
+    (RFC a-servers-settings-move-in-one-file, 3).
 
     The id is the document's name. What only means something on one server, the
     state of the last sync and the times, is not in the text. *)

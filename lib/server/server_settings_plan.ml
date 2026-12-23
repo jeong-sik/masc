@@ -17,13 +17,8 @@ type missing =
 
 type note =
   | Needs_group of string
+  | Needs_keeper of string
   | Needs_services of string list
-  | Allows_every_tool
-  | Everyone_reads_transcripts
-  | Approval_rules_off
-  | Runs_without_asking
-  | Already_registered
-  | Starts_at_once
   | Accounts_not_ready of (string * missing) list
 
 type row =
@@ -43,7 +38,7 @@ type arriving =
   ; notes : note list
   }
 
-let unchanged ?(notes = []) text = { arrival = { Arrival.text; changes = [] }; notes }
+let unchanged text = { arrival = { Arrival.text; changes = [] }; notes = [] }
 
 type context =
   { config : Workspace.config
@@ -125,9 +120,13 @@ let check_runtime context text =
     else
       Error (Option.value (first_setting_error report) ~default:"a Keeper runtime setting is invalid")
   in
-  Runtime.validate_config_text ~runtime_config_path:context.runtime_config_path text
+  Runtime.validate_config_text
+    ~runtime_config_path:context.runtime_config_path
+    ~key_files:Runtime.May_follow
+    text
 ;;
 
+(* A key that is not here yet is read from where the import of its secret puts it. *)
 let key_file context ~here_text provider =
   let here = List.assoc_opt provider (Arrival.key_files (Option.value here_text ~default:"")) in
   let moved =
@@ -135,9 +134,10 @@ let key_file context ~here_text provider =
       ~base_path:context.config.base_path
       ~provider_id:provider
   in
-  List.find_opt
-    (fun path -> Result.is_ok (Runtime_api_key_file.read_file path))
-    (List.filter_map Fun.id [ here; moved ])
+  let is_read path = Result.is_ok (Runtime_api_key_file.read_file path) in
+  match List.find_opt is_read (List.filter_map Fun.id [ here; moved ]) with
+  | Some path -> Some path
+  | None -> moved
 ;;
 
 (* What an account needs from this machine and does not find. *)
@@ -181,16 +181,11 @@ let runtime context ~here_text ~name content =
         (List.map (fun ({ path; message } : Runtime_toml.parse_error) -> path ^ ": " ^ message) errors))
   in
   let notes =
-    match parsed.operator_keeper_readers with
-    | Runtime_keeper_readers.Everyone -> [ Everyone_reads_transcripts ]
-    | Runtime_keeper_readers.Admins -> []
-  in
-  let accounts =
     match List.concat_map missing_here parsed.providers with
     | [] -> []
     | missing -> [ Accounts_not_ready missing ]
   in
-  Ok { arrival; notes = notes @ accounts }
+  Ok { arrival; notes }
 ;;
 
 let prompt_override ~name content =
@@ -215,41 +210,38 @@ let group_note context (defaults : Keeper_types_profile.keeper_profile_defaults)
     else Error (Printf.sprintf "its group %s is neither here nor in the file" group)
 ;;
 
-let keeper context ~here_text ~name content =
+let not_a_persons keeper =
+  Keeper_access.operator_edits_definition ~keeper
+  |> Result.map_error (Keeper_access.definition_refusal_to_string ~keeper)
+;;
+
+let keeper context ~name content =
   let* keeper = stem name in
   let* () =
     if Keeper_config.validate_name keeper then Ok () else Error "it is not a Keeper name"
   in
+  let* () = not_a_persons keeper in
+  let* defaults = keeper_defaults ~name content in
   let* () =
-    Keeper_access.operator_edits_definition ~keeper
-    |> Result.map_error (Keeper_access.definition_refusal_to_string ~keeper)
+    if Person_keeper_declaration.written_for_a_person content
+    then Error "it was written for a person's Keeper"
+    else Ok ()
   in
-  let registered =
-    match Runtime_account_access.engine_keeper_admission keeper with
-    | Runtime_account_access.Unregistered_keeper -> false
-    | Runtime_account_access.Registered_operator_keeper
-    | Runtime_account_access.Active_person_keeper _
-    | Runtime_account_access.Owner_disabled _
-    | Runtime_account_access.Authz_uncertain -> true
-  in
-  let* here =
-    match here_text with
-    | None -> Ok None
-    | Some text ->
-      keeper_defaults ~name text
-      |> Result.map (fun (defaults : Keeper_types_profile.keeper_profile_defaults) ->
-        Some defaults.activation_mode)
-  in
-  let* arrival = Arrival.keeper ~here ~registered ~name content in
-  let* defaults = keeper_defaults ~name arrival.text in
-  let* group_note = group_note context defaults in
-  let allows =
-    match defaults.always_allow with
-    | Some true -> [ Allows_every_tool ]
-    | Some false | None -> []
-  in
-  let registered_note = if registered && here_text <> None then [ Already_registered ] else [] in
-  Ok { arrival; notes = group_note @ allows @ registered_note }
+  let* notes = group_note context defaults in
+  Ok { (unchanged content) with notes }
+;;
+
+(* A row left for a name that no Keeper has would be taken over by whoever
+   makes one of that name later. *)
+let keeper_note context keeper =
+  let* () = not_a_persons keeper in
+  let* here = Lazy.force context.keepers_here in
+  let file = keeper ^ toml_suffix in
+  if List.mem file here
+  then Ok []
+  else if in_file context Item.Keepers file
+  then Ok [ Needs_keeper keeper ]
+  else Error (Printf.sprintf "its Keeper %s is neither here nor in the file" keeper)
 ;;
 
 let parse_patch ~id text =
@@ -266,10 +258,13 @@ let patch_submission ~id text =
     | _ :: _ -> text)
 ;;
 
-(* What the patch's own save checks: its cables, the peers that are on, and
-   the Keepers its approval rules name. *)
-let check_patch context ~here ~id text =
-  let* toml = patch_submission ~id text in
+(* The patch by itself, as if it were off. When it is on, its own save also
+   asks for the Keepers, the peers and the Fusion presets it works with. Those
+   can be in the same file and are written before it, so the save answers that. *)
+let check_patch context ~here ~id patch =
+  let* toml =
+    patch_submission ~id (Patchbay_toml.to_toml_string { patch with Patchbay_toml.enabled = false })
+  in
   let caller = Patchbay_toml.Operator (Patchbay_toml.Owner.of_string "settings import") in
   let replaces =
     match here with
@@ -297,37 +292,28 @@ let patch context ~here_text ~name content =
     | None -> Ok None
     | Some text -> parse_patch ~id text |> Result.map Option.some
   in
-  let enabled_here = Option.map (fun (here : Patchbay_toml.patch_doc) -> here.enabled) here in
-  let* arrival = Arrival.patch ~here:enabled_here ~id content in
-  let* patch = parse_patch ~id arrival.text in
+  let* patch = parse_patch ~id content in
+  let* () =
+    match patch.authority with
+    | Patchbay_toml.Owned (_ : Patchbay_toml.Owner.t) -> Error "it is a person's patch"
+    | Patchbay_toml.Operator_authority | Patchbay_toml.Shared -> Ok ()
+  in
+  let text = Patchbay_toml.to_toml_string patch in
   let same =
     Option.fold
       ~none:false
-      ~some:(fun here -> String.equal (Patchbay_toml.to_toml_string here) arrival.text)
+      ~some:(fun here -> String.equal (Patchbay_toml.to_toml_string here) text)
       here
   in
-  let* () = if same then Ok () else check_patch context ~here ~id arrival.text in
-  let notes =
-    match patch.enabled, patch.outside_text with
-    | false, _ :: _ -> [ Approval_rules_off ]
-    | false, [] | true, _ -> []
-  in
-  Ok { arrival; notes }
+  let* () = if same then Ok () else check_patch context ~here ~id patch in
+  Ok (unchanged text)
 ;;
 
-(* The file is the switch: Candle is on as soon as there is one that reads. *)
-let candle_policy ~here_text ~name content =
+let candle_policy ~name content =
   let* () = the_only_name Config_dir_resolver.candle_toml_filename name in
-  let runs text =
-    match Candle_config.of_toml_string text with
-    | Candle_config.Enabled _ -> true
-    | Candle_config.Off | Candle_config.Disabled _ -> false
-  in
   match Candle_config.of_toml_string content with
   | Candle_config.Disabled { reason } -> Error reason
-  | Candle_config.Off | Candle_config.Enabled _ ->
-    let runs_here = Option.fold ~none:false ~some:runs here_text in
-    Ok (unchanged ~notes:(if runs content && not runs_here then [ Starts_at_once ] else []) content)
+  | Candle_config.Off | Candle_config.Enabled _ -> Ok (unchanged content)
 ;;
 
 let live_parameter ~name content =
@@ -338,19 +324,13 @@ let live_parameter ~name content =
 
 (* An Add-on whose package is not installed here, or that asks for something
    this server does not have, is refused as its own save would. *)
-let lane_addon context ~here_text ~name content =
+let lane_addon context ~name content =
   let* (_ : string) = stem name in
-  let* here =
-    match here_text with
-    | None -> Ok None
-    | Some text -> Lane_addon_config.source_enabled text |> Result.map Option.some
-  in
-  let* arrival = Arrival.lane_addon ~here content in
   let base_path = context.config.base_path in
   let directory = Lane_addon_runtime.configuration_directory context.config in
   (* The loader tells a Keeper only that a path is not in its workspace. An
      import is an Admin's, who has to know which package to install. *)
-  let* manifest = Lane_addon_config.source_manifest ~directory arrival.text in
+  let* manifest = Lane_addon_config.source_manifest ~directory content in
   let* () =
     match manifest with
     | Some path when not (Sys.file_exists path) ->
@@ -362,12 +342,12 @@ let lane_addon context ~here_text ~name content =
       ~packages:(Config_dir_resolver.packages_dir ~base_path)
       ~manifest_scope:(Lane_addon_config.Declared_authority base_path)
       ~source_path:(Filename.concat directory name)
-      ~source_text:arrival.text
+      ~source_text:content
   in
-  Ok { arrival; notes = [] }
+  Ok (unchanged content)
 ;;
 
-let repository context ~here_text ~name:id content =
+let repository context ~name:id content =
   let* base_path =
     Config_dir_resolver.canonical_base_path context.config.base_path
     |> Result.map_error Config_dir_resolver.canonical_base_path_error_to_string
@@ -375,16 +355,7 @@ let repository context ~here_text ~name:id content =
   let* () =
     if String.contains id '/' then Error "a repository id holds no slash" else Ok ()
   in
-  let* here =
-    match here_text with
-    | None -> Ok None
-    | Some text ->
-      Settings_repository.of_text ~id text
-      |> Result.map (fun (repository : Repo_manager_types.repository) ->
-        Some repository.auto_sync)
-  in
-  let* arrival = Arrival.repository ~base_path ~here ~id content in
-  let* repository = Settings_repository.of_text ~id arrival.text in
+  let* repository = Settings_repository.of_text ~id content in
   let* () = Repo_git.validate_argument ~field:"url" repository.url in
   let* () = Repo_git.validate_argument ~field:"default_branch" repository.default_branch in
   let* (_ : string) =
@@ -392,43 +363,21 @@ let repository context ~here_text ~name:id content =
       ~base_path
       repository.local_path
   in
-  Ok { arrival; notes = [] }
-;;
-
-(* A mode has no switch and starts to count at once, so the Keeper it names has
-   to be one that was started here. *)
-let started_here context keeper =
-  let* declared = Lazy.force context.keepers_here in
-  let not_started = Error (keeper ^ " has not been started here: start it and send the file again") in
-  if not (List.mem (keeper ^ toml_suffix) declared)
-  then not_started
-  else (
-    match Runtime_account_access.engine_keeper_admission keeper with
-    | Runtime_account_access.Registered_operator_keeper -> Ok ()
-    | Runtime_account_access.Unregistered_keeper -> not_started
-    | Runtime_account_access.Active_person_keeper _ | Runtime_account_access.Owner_disabled _ ->
-      Error (keeper ^ " is a person's Keeper here")
-    | Runtime_account_access.Authz_uncertain ->
-      Error ("the authorization records cannot say whose Keeper " ^ keeper ^ " is"))
+  Ok (unchanged (Settings_repository.to_text ~base_path repository))
 ;;
 
 let approval_mode context ~name content =
-  let unknown = Error (Printf.sprintf "%S is not an approval mode" content) in
-  let asks = Ok (unchanged content) in
-  let does_not_ask = Ok (unchanged ~notes:[ Runs_without_asking ] content) in
+  let read notes = function
+    | Some _ -> Ok { (unchanged content) with notes }
+    | None -> Error (Printf.sprintf "%S is not an approval mode" content)
+  in
   match Capture.approval_of_name name with
   | None -> Error "this release has no such approval mode"
   | Some (Capture.Workspace_calls | Capture.External_services) ->
-    (match Keeper_gate_mode.of_string content with
-     | None -> unknown
-     | Some (Keeper_gate_mode.Manual | Keeper_gate_mode.Auto_judge) -> asks
-     | Some Keeper_gate_mode.Always_allow -> does_not_ask)
+    read [] (Keeper_gate_mode.of_string content)
   | Some (Capture.Keeper_tools keeper) ->
-    let* () = started_here context keeper in
-    (match Keeper_tool_approval_mode.mode_of_string content with
-     | None -> unknown
-     | Some Keeper_tool_approval_mode.Auto -> asks
-     | Some Keeper_tool_approval_mode.Yolo -> does_not_ask)
+    let* notes = keeper_note context keeper in
+    read notes (Keeper_tool_approval_mode.mode_of_string content)
 ;;
 
 let lane_subscription context ~name content =
@@ -443,35 +392,14 @@ let lane_subscription context ~name content =
     then Ok ()
     else Error "the row is another subscription than its name"
   in
-  let* () = started_here context subscription.keeper_name in
-  Ok (unchanged (Capture.subscription_text subscription))
+  let* notes = keeper_note context subscription.keeper_name in
+  Ok { (unchanged (Capture.subscription_text subscription)) with notes }
 ;;
 
 let channel_binding context ~name content =
   let* binding = Capture.channel_binding_of_document ~name content in
-  let* () = started_here context (Capture.channel_binding_keeper binding) in
-  Ok (unchanged (snd (Capture.channel_binding_document binding)))
-;;
-
-(* An action on an Add-on that is off, or not here, would fail every time. *)
-let addon_runs_here context installation_id =
-  let base_path = context.config.base_path in
-  let snapshot =
-    Lane_addon_config.load
-      ~packages:(Config_dir_resolver.packages_dir ~base_path)
-      ~workspace:base_path
-      ~directory:(Lane_addon_runtime.configuration_directory context.config)
-  in
-  if List.exists
-       (fun (declaration : Lane_addon_config.declaration) ->
-         declaration.enabled && String.equal declaration.id installation_id)
-       snapshot.declarations
-  then Ok ()
-  else
-    Error
-      (Printf.sprintf
-         "the Lane Add-on %s is not on here: turn it on and send the file again"
-         installation_id)
+  let* notes = keeper_note context (Capture.channel_binding_keeper binding) in
+  Ok { (unchanged (snd (Capture.channel_binding_document binding))) with notes }
 ;;
 
 let schedule context ~here_text ~name:id content =
@@ -482,17 +410,15 @@ let schedule context ~here_text ~name:id content =
     then Error "this schedule ran out or was cancelled here, and its record stays"
     else Ok ()
   in
-  let* installation = Schedule_payload_projection.lane_act_installation_id_result request in
-  let* () = Option.fold ~none:(Ok ()) ~some:(addon_runs_here context) installation in
   let* keeper = Capture.schedule_keeper ~config:context.config request in
-  let* () = Option.fold ~none:(Ok ()) ~some:(started_here context) keeper in
+  let* notes = Option.fold ~none:(Ok []) ~some:(keeper_note context) keeper in
   let* here =
     match here_text with
     | None -> Ok None
     | Some text -> Arrival.schedule_of_text ~id text |> Result.map Option.some
   in
   let* arrival = Arrival.schedule ~now:(Unix.gettimeofday ()) ~here request in
-  Ok { arrival; notes = [] }
+  Ok { arrival; notes }
 ;;
 
 (* A group and a patch are rendered when they are saved, so the text here is
@@ -603,8 +529,9 @@ let judge_document item (here : Capture.here) write (document : Bundle.document)
   in
   match judged with
   | Error reason -> { row = row (Refused reason) [] []; to_write = None }
-  | Ok (((Same | Refused _) as standing), (_ : arriving)) ->
-    { row = row standing [] []; to_write = None }
+  | Ok (((Same | Refused _) as standing), { arrival = (_ : Arrival.t); notes }) ->
+    (* A runtime.toml that is here already can still wait for a key. *)
+    { row = row standing [] notes; to_write = None }
   | Ok (((Add | Change _) as standing), { arrival; notes }) ->
     { row = row standing arrival.changes notes
     ; to_write = Some (Document { here = here_text; text = arrival.text })
@@ -764,12 +691,12 @@ let judge_section context ~bundled_skills (section : Bundle.section) =
   | Item.Runtime -> documents (runtime context)
   | Item.Prompt_overrides -> documents (alone prompt_override)
   | Item.Skills -> List.map (judge_folder item (skill context)) (folders section)
-  | Item.Keepers -> documents (keeper context)
+  | Item.Keepers -> documents (alone (keeper context))
   | Item.Patches -> documents (patch context)
-  | Item.Lane_addons -> documents (lane_addon context)
-  | Item.Candle_policy -> documents candle_policy
+  | Item.Lane_addons -> documents (alone (lane_addon context))
+  | Item.Candle_policy -> documents (alone candle_policy)
   | Item.Live_parameters -> documents (alone live_parameter)
-  | Item.Repositories -> documents (repository context)
+  | Item.Repositories -> documents (alone (repository context))
   | Item.Presets -> List.map (judge_folder item (preset context)) (folders section)
   | Item.Approval_modes -> documents (alone (approval_mode context))
   | Item.Lane_subscriptions -> documents (alone (lane_subscription context))

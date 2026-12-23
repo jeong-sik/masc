@@ -2816,7 +2816,7 @@ let () =
             test_external_public_notice_and_replay
         ; test_case "explicit fleet, Keeper and operator announcements stay ambient" `Quick
             test_explicit_fleet_and_plain_announcement
-        ; test_case "message mutation invalidates workspace and health" `Quick
+        ; test_case "message mutation invalidates the workspace" `Quick
             test_workspace_message_mutation_invalidates_the_workspace
         ] )
     ]

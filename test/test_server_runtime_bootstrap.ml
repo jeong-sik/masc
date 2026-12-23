@@ -3520,8 +3520,9 @@ let test_full_health_is_measured_when_it_is_asked () =
             first |> member "section_timings" |> to_list
             |> List.map (fun timing -> timing |> member "name" |> to_string)
           in
+          (* A section with nothing to report is there as null. *)
           Alcotest.(check (list string)) "each timed section is in the body" []
-            (List.filter (fun name -> member name first = `Null) timed);
+            (List.filter (fun name -> not (List.mem name (keys first))) timed);
           Alcotest.(check bool) "the Memory writers' section is timed" true
             (List.mem "librarian" timed);
           Log.set_level Log.Info;

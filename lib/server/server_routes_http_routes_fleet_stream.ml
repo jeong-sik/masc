@@ -39,6 +39,10 @@ let can_change_the_reading : Input.t -> bool = function
    answers all of them. *)
 let change_read_spacing_s = 2.0
 
+(* The scan opens every Keeper's metadata file. On a loaded host that has taken
+   6 to 10 seconds, which is still an answer. *)
+let scan_timeout_s = 20.0
+
 let follow ~sw ~clock ~changes ~scan ~send =
   let told = ref Fleet_stream.nothing_told in
   let revision = ref 0 in
@@ -61,7 +65,8 @@ let follow ~sw ~clock ~changes ~scan ~send =
       { (Proactive_refresh.default_config ~label:"fleet stream"
            ~interval_s:Server_observation_retry.initial_delay_s)
         with
-        change_read_spacing_s
+        timeout_s = scan_timeout_s
+      ; change_read_spacing_s
       ; on_failure = Some failed
       }
     ~compute:scan

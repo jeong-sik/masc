@@ -18,7 +18,9 @@
     replaced. *)
 
 val can_change_the_reading : Server_observation_input.t -> bool
-(** The inputs after which a scan can answer differently. *)
+(** The changes a connection scans again after. A shutdown fence raised or
+    lifted is announced as a turn change, as every turn is, so it is read with
+    the next row. *)
 
 val follow :
   sw:Eio.Switch.t ->

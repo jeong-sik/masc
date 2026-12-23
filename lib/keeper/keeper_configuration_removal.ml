@@ -323,6 +323,8 @@ let finish config receipt ~cleanup =
          ~keepers_dir:(Config_dir_resolver.keepers_dir_for_base_path
            ~base_path:config.Workspace.base_path)
          ~keeper_id:receipt.keeper_name;
+       (* No metadata is written for this Keeper, so no Owner says it left. *)
+       Keeper_row_broadcast.roster_changed ();
        advance config receipt Removed)
 
 let submit ~config ~keeper_name ~actor ~cleanup =

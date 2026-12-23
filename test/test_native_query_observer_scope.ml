@@ -144,6 +144,45 @@ let test_the_fleet_stream_sends_a_scan_and_retires () = with_workspace (fun ~sta
   Eio.Time.with_timeout_exn clock 2. (fun () -> until Fun.id))
 ;;
 
+(* Removing a Keeper that has only a manifest writes no metadata, so no Owner
+   says it left. An open stream still has to stop counting it. *)
+let test_the_fleet_stream_follows_a_removed_manifest () = with_workspace (fun ~state ~clock ~router ~fx ->
+  let config = Mcp_server.workspace_config state in
+  let base_path = config.Workspace.base_path in
+  let keepers = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+  Fs_compat.mkdir_p keepers;
+  Fs_compat.mkdir_p
+    (Filename.dirname (Config_dir_resolver.runtime_toml_path_for_base_path ~base_path));
+  Out_channel.with_open_bin (Filename.concat keepers "declared-only.toml") (fun channel ->
+    output_string channel
+      "[keeper]\nactivation_mode = \"autonomous\"\ninstructions = \"answer\"\n");
+  let output = Buffer.create 2048 in
+  let status, _, drain =
+    request ~output router Fleet_stream.stream_path (Masc_test_rbac_fixture.worker_headers fx) in
+  check int "a member reads it" 200 status;
+  let sent text =
+    let rec wait () =
+      ignore (drain () : bool);
+      if not (String_util.contains_substring (Buffer.contents output) text)
+      then (Eio.Fiber.yield (); wait ())
+    in
+    Eio.Time.with_timeout_exn clock 10. wait
+  in
+  sent {|"event":"snapshot"|};
+  sent {|"bootable_count":1|};
+  (match
+     Keeper_configuration_removal.submit ~config ~keeper_name:"declared-only" ~actor:"operator"
+       ~cleanup:(fun _ -> Ok ())
+   with
+   | Ok receipt ->
+       check bool "the manifest is removed" true
+         (receipt.Keeper_configuration_removal.state = Keeper_configuration_removal.Removed)
+   | Error error -> fail (Keeper_configuration_removal.error_to_string error));
+  sent {|"event":"changed"|};
+  sent {|"bootable_count":0|};
+  replace state)
+;;
+
 let test_scope_owner_cannot_borrow_the_current_scope () = with_workspace (fun ~state ~clock:_ ~router:_ ~fx:_ ->
   let original = Server_observer_scope.instance_id (Mcp_server.workspace_scope state) in
   let request = Httpun.Request.create
@@ -187,4 +226,5 @@ let () = run "native query original observer scope" [Server_connector_change_cas
   test_case "all three actual routes require original scope" `Quick test_all_routes_require_original_instance;
   test_case "admitted streams attest and retire" `Quick test_admitted_streams_attest_and_retire;
   test_case "the fleet stream sends a scan and retires" `Quick test_the_fleet_stream_sends_a_scan_and_retires;
+  test_case "the fleet stream follows a removed manifest" `Quick test_the_fleet_stream_follows_a_removed_manifest;
   test_case "captured owner survives no same-path replacement" `Quick test_scope_owner_cannot_borrow_the_current_scope]]

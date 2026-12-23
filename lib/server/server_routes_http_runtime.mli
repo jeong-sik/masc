@@ -260,8 +260,8 @@ val multi_account_health_handler :
 val health_handler : Httpun.Request.t -> Http_reqd.t -> unit
 (** Without a multi-account zone, serve the public probe. With a zone,
     the public response still omits source observations. Once the workspace
-    is available the authenticated probe requires [Read_auth]. A full
-    snapshot requires [CanAdmin]. The listener comes from the protocol of
+    is available the authenticated probe requires [Read_auth]. The full
+    body requires [CanAdmin]. The listener comes from the protocol of
     [reqd]. Rejected credentials do not grant access to either private
     projection. *)
 

@@ -944,7 +944,17 @@ let test_invariant_priority_chain () =
 
 (* ── Property: derive_phase x apply_event consistency ──── *)
 
-let test_all_phases_covered () = check int "7 phases" 7 (List.length SM.all_phases)
+let test_reject_unknown_phase () =
+  let reject wire =
+    check (option phase_t) "unknown phase" None (SM.phase_of_string wire)
+  in
+  reject "";
+  reject "\255";
+  List.iter (fun phase ->
+    let wire = SM.phase_to_string phase in
+    reject (wire ^ "\000");
+    reject (String.capitalize_ascii wire)) SM.all_phases
+;;
 
 (* ── Set/Clear Coverage ────────────────────────────────── *)
 
@@ -1561,7 +1571,7 @@ let () =
         ] )
     ; ( "roundtrip"
       , [ test_case "phase string roundtrip" `Quick test_phase_string_roundtrip
-        ; test_case "7 phases" `Quick test_all_phases_covered
+        ; test_case "reject unknown phase values" `Quick test_reject_unknown_phase
         ] )
     ; ( "lifecycle_chain"
       , [ test_case

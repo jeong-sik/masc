@@ -19,19 +19,7 @@ let phase_to_string = Keeper_state_machine_phase.phase_to_string
 let phase_of_string = Keeper_state_machine_phase.phase_of_string
 let all_phases = Keeper_state_machine_phase.all_phases
 
-let phase_to_laws : phase -> Laws.phase = function
-  | Offline -> Laws.Offline
-  | Running -> Laws.Running
-  | Draining -> Laws.Draining
-  | Paused -> Laws.Paused
-  | Stopped -> Laws.Stopped
-  | Crashed -> Laws.Crashed
-  | Restarting -> Laws.Restarting
-;;
-
-(* ── Conditions ────────────────────────────────────────── *)
-
-type conditions =
+type conditions = Keeper_state_machine_laws.conditions =
   { launch_pending : bool
   ; fiber_alive : bool
   ; operator_paused : bool
@@ -40,17 +28,7 @@ type conditions =
   ; drain_complete : bool
   }
 
-let conditions_of_laws (c : Laws.conditions) : conditions =
-  { launch_pending = c.Laws.launch_pending
-  ; fiber_alive = c.Laws.fiber_alive
-  ; operator_paused = c.Laws.operator_paused
-  ; stop_requested = c.Laws.stop_requested
-  ; restart_requested = c.Laws.restart_requested
-  ; drain_complete = c.Laws.drain_complete
-  }
-;;
-
-let default_conditions = conditions_of_laws Laws.default_conditions
+let default_conditions = Laws.default_conditions
 
 (* ── Events ────────────────────────────────────────────── *)
 
@@ -136,12 +114,5 @@ let transition_error_to_string = function
 
 (* ── Transition Matrix ─────────────────────────────────── *)
 
-(* Transition matrix and work-capable predicates are proved in
-   proofs/keeper_state_machine/KeeperStateMachineLaws.v and delegated directly
-   to Keeper_state_machine_laws. Adding a new variant to [phase] fails
-   exhaustiveness in [phase_to_laws] above. *)
-let can_transition ~from_phase ~to_phase =
-  Laws.can_transition (phase_to_laws from_phase) (phase_to_laws to_phase)
-;;
-
-let can_execute_turn phase = Laws.can_execute_turn (phase_to_laws phase)
+let can_transition ~from_phase ~to_phase = Laws.can_transition from_phase to_phase
+let can_execute_turn = Laws.can_execute_turn

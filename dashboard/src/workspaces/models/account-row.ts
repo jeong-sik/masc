@@ -7,6 +7,7 @@ import { resolveCopy } from '../../lib/copy'
 import { nowSecondsSignal, useNowSecondsTicker } from '../../lib/now-signal'
 import { ShellIcon } from '../../shell/icons'
 import { canOrder, setAccount, setAside } from './account-edits'
+import { AccountRemoval } from './account-removal'
 import { Answers } from './answers'
 import { costWords, useAsking, type Asking } from './asking'
 import { ProgramKey } from './connect/connect-parts'
@@ -45,7 +46,7 @@ function readName(text: string): Reading<string> {
 }
 
 /** What is open under the line of an account. */
-type Open = 'name' | 'count'
+type Open = 'name' | 'count' | 'removal'
 
 /** Asks the account whether it answers. One that is off is not called, so there is nothing to see. */
 function askItem({ account }: AccountRowProps, { stored }: ModelsView, asking: Asking): readonly PopoverMenuItem[] {
@@ -91,6 +92,7 @@ function menuItems(props: AccountRowProps, view: ModelsView, asking: Asking, onO
       separatorBefore: true,
       ...saves(setAccount(account, { kind: 'enabled', enabled: !account.enabled })),
     },
+    { id: 'disconnect', label: say('연결 끊기', 'Disconnect'), danger: true, onSelect: () => onOpen('removal') },
   ]
 }
 
@@ -190,6 +192,7 @@ export function AccountRow(props: AccountRowProps) {
           onSave=${(max: number, save: (edit: Edit) => void) => save(setAccount(account, { kind: 'max_concurrent', max }))}
         />
       `}
+      ${open === 'removal' && html`<${AccountRemoval} account=${account} onClose=${close} />`}
       <${Answers} asking=${asking} namesAccount=${false} />
       ${account.enabled && html`<${UsageLines} usage=${account.usage} />`}
       ${shared.length > 0 && html`<p className="mdl-hint">${say(

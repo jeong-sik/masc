@@ -5,7 +5,7 @@
 
 import { html } from '../../lib/html'
 import { resolveCopy } from '../../lib/copy'
-import { Chain } from './chain'
+import { Chain, StepRefusal } from './chain'
 import { JobGap, StuckLine } from './job-gap'
 import { ownSteps, type ModelJob, type ModelMediaSeat } from './model-types'
 import { useModels } from './models-view'
@@ -42,7 +42,7 @@ function SeatRow({ media: { seat, step } }: { readonly media: ModelMediaSeat }) 
       </div>
       <div className="mdl-job-body">
         ${step
-          ? html`<ol className="mdl-chain" aria-label=${name}><li><${StepChip} step=${step} number=${null} answering=${null} /></li></ol>`
+          ? html`<ol className="mdl-chain" aria-label=${name}><li><${StepChip} step=${step} number=${null} answering=${null} /></li></ol><${StepRefusal} step=${step} number=${null} />`
           : html`<p className="mdl-hint">${say('정하지 않아 MASC가 고릅니다.', 'Not set, so MASC picks one.')}</p>`}
       </div>
     </li>

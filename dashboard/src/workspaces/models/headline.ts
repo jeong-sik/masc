@@ -18,7 +18,7 @@ function countMisfits(settings: ModelSettings): number {
 }
 
 function showMisfit() {
-  const step = document.querySelector<HTMLElement>('.mdl-step[data-misfit]')
+  const step = document.querySelector<HTMLElement>('.mdl-step[data-misfit]:not([data-off] *)')
   step?.scrollIntoView({ block: 'center' })
   step?.focus({ preventScroll: true })
 }

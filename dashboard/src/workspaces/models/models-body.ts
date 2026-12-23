@@ -32,7 +32,7 @@ function FirstRun() {
 
 export function Body() {
   const { stored, onNavigate } = useModels()
-  const hasAccounts = stored.services.length > 0
+  const hasAccounts = stored.services.some(({ accounts }) => accounts.length > 0)
   return html`
     <${Head}>
       ${hasAccounts && html`<${Headline} />`}

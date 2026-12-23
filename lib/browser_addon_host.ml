@@ -526,10 +526,8 @@ let dispatch ?upload_id ~required_actions t ~preference verb ~start_time =
   invoke ?upload_id t served binding verb ~start_time
 (* The public command shape: a missing lane leaves the choice to the host. *)
 let parse_command json =
-  let* fields=match json with
-    | `Assoc fields when List.for_all (fun (key,_) -> List.mem key ["lane";"clientId";"command";"requiredActions";"uploadId"]) fields
-        && List.length fields=List.length (List.sort_uniq String.compare (List.map fst fields)) -> Ok fields
-    | _ -> Error "browser command accepts only lane, clientId, command, requiredActions and uploadId" in
+  let* fields=Json_decode_fields.object_fields ~context:"browser command" ~required:["command"]
+    ~optional:["lane";"clientId";"requiredActions";"uploadId"] json in
   let* client=match List.assoc_opt "clientId" fields with
     | None -> Ok None
     | Some (`String raw) -> Browser_lane.client_id_of_string raw |> Result.map Option.some

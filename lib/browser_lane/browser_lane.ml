@@ -654,12 +654,12 @@ let live_transports_serving capability =
 
 type ego_space = { id : int; name : string }
 let ego_space_to_json (space : ego_space) = `Assoc ["id",`Int space.id;"name",`String space.name]
-let ego_space_of_json = function
-  | `Assoc fields when List.sort String.compare (List.map fst fields)=["id";"name"] ->
-    (match List.assoc_opt "id" fields,List.assoc_opt "name" fields with
-     | Some (`Int id),Some (`String name) when id>=0 && Int64.of_int id<=9007199254740991L && String.trim name<>"" -> Ok {id;name}
-     | (None|Some _),(None|Some _) -> Error "invalid Ego Space identity")
-  | _ -> Error "invalid or duplicate Ego Space fields"
+let ego_space_of_json json =
+  let open Result.Syntax in
+  let* fields=Json_decode_fields.object_fields ~context:"Ego Space" ~required:["id";"name"] json in
+  match List.assoc_opt "id" fields,List.assoc_opt "name" fields with
+  | Some (`Int id),Some (`String name) when id>=0 && Int64.of_int id<=9007199254740991L && String.trim name<>"" -> Ok {id;name}
+  | (None|Some _),(None|Some _) -> Error "invalid Ego Space identity"
 let client_space_to_json = function None -> `Null | Some space -> ego_space_to_json space
 let client_space_of_json ~transport value = match transport,value with
   | Ego_task_space,value -> Result.map Option.some (ego_space_of_json value)
@@ -677,39 +677,39 @@ let interaction_activity_json work = `Assoc ["requestId",`String work.request_id
   "actor",(match work.actor with Some name -> `String name | None -> `Null);
   "action",`String work.action;"tabId",(match work.tab_id with Some id -> `Int id | None -> `Null);
   "phase",`String (match work.phase with Interaction_queued->"queued"|Interaction_running->"running")]
-let interaction_activity_of_json = function
-  | `Assoc fields when List.sort String.compare (List.map fst fields)
-      = ["action";"actor";"phase";"requestId";"tabId"] ->
-    let actor = match List.assoc_opt "actor" fields with
-      | Some (`String name) when String.trim name<>"" -> Some (Some name)
-      | Some `Null -> Some None | _ -> None in
-    let tab_id = match List.assoc_opt "tabId" fields with
-      | Some (`Int id) when id>=0 -> Some (Some id) | Some `Null -> Some None | _ -> None in
-    let phase = match List.assoc_opt "phase" fields with
-      | Some (`String "queued") -> Some Interaction_queued
-      | Some (`String "running") -> Some Interaction_running | _ -> None in
-    (match List.assoc_opt "requestId" fields,actor,List.assoc_opt "action" fields,
-      tab_id,phase with
-     | Some (`String request_id),Some actor,Some (`String action),Some tab_id,Some phase
-       when String.trim request_id<>"" && String.trim action<>"" ->
-       Ok {request_id;actor;action;tab_id;phase}
-     | _ -> Error "invalid browser interaction activity")
+let interaction_activity_of_json json =
+  let open Result.Syntax in
+  let* fields = Json_decode_fields.object_fields ~context:"browser interaction activity"
+    ~required:["requestId";"actor";"action";"tabId";"phase"] json in
+  let actor = match List.assoc_opt "actor" fields with
+    | Some (`String name) when String.trim name<>"" -> Some (Some name)
+    | Some `Null -> Some None | _ -> None in
+  let tab_id = match List.assoc_opt "tabId" fields with
+    | Some (`Int id) when id>=0 -> Some (Some id) | Some `Null -> Some None | _ -> None in
+  let phase = match List.assoc_opt "phase" fields with
+    | Some (`String "queued") -> Some Interaction_queued
+    | Some (`String "running") -> Some Interaction_running | _ -> None in
+  match List.assoc_opt "requestId" fields,actor,List.assoc_opt "action" fields,
+    tab_id,phase with
+  | Some (`String request_id),Some actor,Some (`String action),Some tab_id,Some phase
+    when String.trim request_id<>"" && String.trim action<>"" ->
+    Ok {request_id;actor;action;tab_id;phase}
   | _ -> Error "invalid browser interaction activity"
 let activity_outcome_to_wire = function
   | Activity_returned -> "returned" | Activity_refused -> "refused"
   | Activity_partial -> "partial" | Activity_unknown -> "unknown"
 let settled_activity_json {work;outcome} = `Assoc [
   "work",interaction_activity_json work;"outcome",`String (activity_outcome_to_wire outcome)]
-let settled_activity_of_json = function
-  | `Assoc fields when List.sort String.compare (List.map fst fields)=["outcome";"work"] ->
-    let outcome=match List.assoc_opt "outcome" fields with
-      | Some (`String "returned") -> Some Activity_returned | Some (`String "refused") -> Some Activity_refused
-      | Some (`String "partial") -> Some Activity_partial | Some (`String "unknown") -> Some Activity_unknown
-      | None|Some _ -> None in
-    (match List.assoc_opt "work" fields,outcome with
-     | Some value,Some outcome -> Result.map (fun work -> {work;outcome}) (interaction_activity_of_json value)
-     | (None|Some _),_ -> Error "invalid settled browser activity")
-  | _ -> Error "invalid settled browser activity"
+let settled_activity_of_json json =
+  let open Result.Syntax in
+  let* fields=Json_decode_fields.object_fields ~context:"settled browser activity" ~required:["work";"outcome"] json in
+  let outcome=match List.assoc_opt "outcome" fields with
+    | Some (`String "returned") -> Some Activity_returned | Some (`String "refused") -> Some Activity_refused
+    | Some (`String "partial") -> Some Activity_partial | Some (`String "unknown") -> Some Activity_unknown
+    | None|Some _ -> None in
+  match List.assoc_opt "work" fields,outcome with
+  | Some value,Some outcome -> Result.map (fun work -> {work;outcome}) (interaction_activity_of_json value)
+  | (None|Some _),_ -> Error "invalid settled browser activity"
 let activity_scope = function
   | Page_native_workflow workflow -> Some workflow.tab_id
   | Page_interact {tab_id;_} | Page_document {tab_id} | Page_downloads {tab_id} | Page_cookies {tab_id} | Page_network {tab_id}

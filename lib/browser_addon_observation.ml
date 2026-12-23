@@ -77,9 +77,9 @@ let decode_snapshot = function
            let rec decode acc = function
              | [] -> Ok (List.rev acc)
              | `Assoc row::rest ->
-                 let* ()=if List.sort String.compare (List.map fst row)
-                   =["browser";"clientId";"engineVersion";"interactions";"lastActivities";"space";"spaceObservation";"spacePresence";"transport";"version"]
-                   then Ok () else Error "invalid browser inventory client fields" in
+                 let* ()=Json_decode_fields.object_members ~context:"browser inventory client"
+                   ~required:["browser";"clientId";"engineVersion";"interactions";"lastActivities";"space";"spaceObservation";"spacePresence";"transport";"version"]
+                   row in
                  let validate name decode = match List.assoc_opt name row with
                    | Some (`List values) -> List.fold_left (fun result value ->
                        let* ()=result in Result.map (fun _ -> ()) (decode value)) (Ok ()) values

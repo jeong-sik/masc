@@ -42,8 +42,7 @@ let issues_to_json issues = `List (List.map issue_to_json issues)
 open Result.Syntax
 let issue_of_json value =
   let* fields=match value with `Assoc fields -> Ok fields | _ -> Error "inventory issue must be an object" in
-  let exact names=if List.sort String.compare (List.map fst fields)=List.sort String.compare names
-    then Ok () else Error "invalid or duplicate inventory issue fields" in
+  let exact names=Json_decode_fields.object_members ~context:"inventory issue" ~required:names fields in
   let text key=match List.assoc_opt key fields with
     | Some (`String value) when String.trim value<>"" -> Ok value
     | None|Some _ -> Error ("invalid inventory issue " ^ key) in

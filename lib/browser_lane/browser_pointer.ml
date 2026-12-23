@@ -2,21 +2,18 @@ type point = { x : float; y : float }
 type viewport = { document_id : string; width : float; height : float;
   scroll_x : float; scroll_y : float }
 open Result.Syntax
-let fields allowed = function
-  | `Assoc fields when List.length fields = List.length allowed
-      && List.sort String.compare (List.map fst fields) = List.sort String.compare allowed -> Ok fields
-  | _ -> Error "pointer geometry has missing, duplicate or unknown fields"
 let number key fields = match List.assoc_opt key fields with
   | Some (`Int value) -> Ok (float_of_int value)
   | Some (`Float value) when Float.is_finite value -> Ok value
   | _ -> Error ("pointer geometry requires finite " ^ key)
 let point_of_json json =
-  let* fields = fields ["x"; "y"] json in
+  let* fields = Json_decode_fields.object_fields ~context:"point" ~required:["x"; "y"] json in
   let* x = number "x" fields in let* y = number "y" fields in
   if x >= 0. && x < 1. && y >= 0. && y < 1. then Ok {x;y}
   else Error "pointer coordinates must be viewport fractions in [0,1)"
 let viewport_of_json json =
-  let* fields = fields ["documentId"; "width"; "height"; "scrollX"; "scrollY"] json in
+  let* fields = Json_decode_fields.object_fields ~context:"viewport"
+    ~required:["documentId"; "width"; "height"; "scrollX"; "scrollY"] json in
   let* document_id = match List.assoc_opt "documentId" fields with
     | Some (`String id) when id <> "" -> Ok id | _ -> Error "viewport requires documentId" in
   let* width = number "width" fields in let* height = number "height" fields in

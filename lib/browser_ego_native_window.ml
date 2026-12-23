@@ -171,8 +171,9 @@ let kind phase method_ params = match List.assoc_opt method_ event_policies with
   | None -> Ok Other
 let event_of_json phase value =
   let* fields = object_ phase value in
-  let* () = if List.for_all (fun (key,_) -> List.mem key ["method";"params";"sessionId"]) fields
-    then Ok () else malformed phase "unexpected event envelope fields" in
+  let* () = Json_decode_fields.object_members ~context:"event envelope" ~required:["method"]
+      ~optional:["params";"sessionId"] fields
+    |> Result.map_error (fun detail -> Malformed_native {phase;detail}) in
   let* method_ = text phase "method" fields in
   let* session_id = optional_text phase "sessionId" fields in
   let* params = match List.assoc_opt "params" fields with

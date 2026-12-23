@@ -26,10 +26,8 @@ let definition : S.tool = {name=W.command_tool_name;
     "Run one closed browser command on the browser the host chose: lane, and for live its clientId except the task Space reclaim (take_over without a clientId on a lane that published a user-owned refusal). The host chooses the browser and states it in the receipt. No JavaScript or debug-protocol escape hatch. Uploads require a host snapshot grant; completed owned downloads are finalized into host artifacts.";
   input_schema;output_schema=Some output_schema;annotations=None;icon=None;execution=None}
 let parse json =
-  let* fields=match json with
-    | `Assoc fields when List.for_all (fun (key,_) -> List.mem key ["lane";"clientId";"command";"uploadId"]) fields
-        && List.length fields=List.length (List.sort_uniq String.compare (List.map fst fields)) -> Ok fields
-    | _ -> Error "browser command accepts only lane, clientId, command and uploadId" in
+  let* fields=Json_decode_fields.object_fields ~context:"browser command" ~required:["lane";"command"]
+    ~optional:["clientId";"uploadId"] json in
   let* client=match List.assoc_opt "clientId" fields with
     | None -> Ok None
     | Some (`String raw) -> B.client_id_of_string raw |> Result.map Option.some

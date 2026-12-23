@@ -25,9 +25,6 @@ let fresh_id () = Uuidm.(to_string (v4_gen (Random.State.make_self_init ()) ()))
 let snapshot_path ~directory ~snapshot_id =
   let* id=uuid snapshot_id in
   Ok (Filename.concat (Filename.concat directory "download-snapshots") (id ^ ".bin"))
-let exact names = function
-  | `Assoc fields when List.sort String.compare (List.map fst fields)=List.sort String.compare names -> Ok fields
-  | `Assoc _|`Null|`Bool _|`Int _|`Intlit _|`Float _|`String _|`List _ -> Error "invalid download broker fields"
 let string fields name = match List.assoc_opt name fields with
   | Some (`String value) -> Ok value | None|Some _ -> Error ("missing download " ^ name)
 let integer fields name = match List.assoc_opt name fields with
@@ -36,7 +33,8 @@ let descriptor_to_json d = `Assoc ["snapshotId",`String d.snapshot_id;
   "rootDevice",`Int d.root_device;"rootInode",`Int d.root_inode;
   "device",`Int d.device;"inode",`Int d.inode;"bytes",`Int d.bytes;"sha256",`String d.sha256]
 let descriptor_of_json json =
-  let* fields=exact ["snapshotId";"rootDevice";"rootInode";"device";"inode";"bytes";"sha256"] json in
+  let* fields=Json_decode_fields.object_fields ~context:"download snapshot"
+    ~required:["snapshotId";"rootDevice";"rootInode";"device";"inode";"bytes";"sha256"] json in
   let* snapshot_id=string fields "snapshotId" in let* snapshot_id=uuid snapshot_id in
   let* root_device=integer fields "rootDevice" in let* root_inode=integer fields "rootInode" in
   let* device=integer fields "device" in let* inode=integer fields "inode" in
@@ -45,11 +43,11 @@ let descriptor_of_json json =
   Ok {snapshot_id;root_device;root_inode;device;inode;bytes;sha256}
 let publication receipt =
   let* receipt=Lane_addon_action.canonical receipt in
-  let* fields=exact ["reference";"reader";"arguments";"bytes"] receipt in
+  let* fields=Json_decode_fields.object_fields ~context:"download receipt" ~required:["reference";"reader";"arguments";"bytes"] receipt in
   let* reference=match Tool_output.normalized_artifact_ref_of_json (List.assoc "reference" fields) with
     | Tool_output.Decoded_normalized_artifact_ref reference -> Ok reference
     | Not_normalized_artifact_ref|Invalid_normalized_artifact_ref _ -> Error "download commit lacks a valid artifact reference" in
-  let* args=exact ["sha256"] (List.assoc "arguments" fields) in
+  let* args=Json_decode_fields.object_fields ~context:"download receipt arguments" ~required:["sha256"] (List.assoc "arguments" fields) in
   if List.assoc "reader" fields=`String "keeper_artifact_read"
     && List.assoc "bytes" fields=`Int reference.bytes && List.assoc "sha256" args=`String reference.sha256
   then Ok (receipt,reference) else Error "inconsistent download artifact receipt"
@@ -60,9 +58,9 @@ let claim_of_json json =
   let* fields=match json with `Assoc fields -> Ok fields
     | `Null|`Bool _|`Int _|`Intlit _|`Float _|`String _|`List _ -> Error "invalid download claim" in
   match List.assoc_opt "kind" fields with
-  | Some (`String "snapshot") -> let* fields=exact ["kind";"descriptor"] json in
+  | Some (`String "snapshot") -> let* fields=Json_decode_fields.object_fields ~context:"download claim" ~required:["kind";"descriptor"] json in
       let* descriptor=descriptor_of_json (List.assoc "descriptor" fields) in Ok (Snapshot descriptor)
-  | Some (`String "published") -> let* fields=exact ["kind";"receipt"] json in
+  | Some (`String "published") -> let* fields=Json_decode_fields.object_fields ~context:"download claim" ~required:["kind";"receipt"] json in
       let* receipt,_=publication (List.assoc "receipt" fields) in Ok (Published receipt)
   | None|Some _ -> Error "unknown download claim kind"
 let same_identity (a:Unix.stats) (b:Unix.stats) =
@@ -226,7 +224,7 @@ let bind t ~actor ~route ~verb payload =
       let* artifact=match List.assoc_opt "artifact" fields with
         | None -> Ok None
         | Some marker ->
-          let* marker=exact ["downloadSnapshot"] marker in
+          let* marker=Json_decode_fields.object_fields ~context:"download snapshot marker" ~required:["downloadSnapshot"] marker in
           let* id=string marker "downloadSnapshot" in let* id=uuid id in
           let* snapshot=match Hashtbl.find_opt t.snapshots id with Some snapshot -> Ok snapshot
             | None -> Error "download snapshot does not belong to this worker" in

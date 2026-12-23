@@ -25,14 +25,13 @@ let path config = Filename.concat (Workspace.masc_dir config) filename
 let to_json binding = `Assoc ["goalId",`String binding.goal_id;
   "installationId",`String (Lane_addon_tool_request_owner.installation_id binding.installation);
   "space",Browser_lane.ego_space_to_json binding.space;"actor",`String binding.actor]
-let fields names = function
-  | `Assoc fields when List.sort String.compare (List.map fst fields) = List.sort String.compare names -> Ok fields
-  | _ -> Error (Invalid "unknown, missing or duplicate Goal Space binding fields")
+let fields ~context required json =
+  Json_decode_fields.object_fields ~context ~required json |> Result.map_error (fun detail -> Invalid detail)
 let text name fields = match List.assoc_opt name fields with
   | Some (`String value) when String.trim value <> "" -> Ok value
   | None | Some _ -> Error (Invalid (name ^ " must be nonblank text"))
 let binding_of_json json =
-  let* fields = fields ["goalId";"installationId";"space";"actor"] json in
+  let* fields = fields ~context:"Goal Space binding" ["goalId";"installationId";"space";"actor"] json in
   let* goal_id = text "goalId" fields in
   let* installation_id = text "installationId" fields in
   let* installation = Lane_addon_tool_request_owner.installation_of_id installation_id
@@ -44,7 +43,7 @@ let binding_of_json json =
   Ok {goal_id;installation;space;actor}
 let same_space a b = a.installation = b.installation && a.space.id = b.space.id
 let decode json =
-  let* fields = fields ["bindings"] json in
+  let* fields = fields ~context:"Goal Space bindings" ["bindings"] json in
   match List.assoc_opt "bindings" fields with
   | Some (`List values) ->
     let rec collect seen = function

@@ -7,9 +7,7 @@ type projection = Raw | Inventory | Scene of Browser_scene.request | Screenshot 
   | Scoped_elements of B.elements_filter
 type prepared = {preference:Browser_selection.preference;verb:B.verb;
   required_actions:C.operation list;projection:projection}
-let fields allowed = function
-  | `Assoc fields when List.for_all (fun (key,_) -> List.mem key allowed) fields -> Ok fields
-  | _ -> Error "unknown browser tool argument"
+let fields allowed=Json_decode_fields.object_fields ~context:"browser tool arguments" ~required:[] ~optional:allowed
 let surface fields=Browser_surface.parse_request (`Assoc
   (List.filter (fun (key,_) -> List.mem key ["lane";"clientId";"tabId"]) fields))
 let tab request=Option.to_result ~none:"an observed tabId is required" request.Browser_surface.tab_id
@@ -122,10 +120,7 @@ let prepare ~upload_paths tool json =
   | Interact ->
     (match json with
      | `Assoc supplied when List.assoc_opt "action" supplied = Some (`String "workflow") ->
-      let* ()=if List.length supplied=List.length (List.sort_uniq String.compare (List.map fst supplied))
-        then Ok () else Error "duplicate native workflow argument" in
-      let* accepted=fields ["clientId";"tabId";"action";"expectedUrl";"steps";"snapshotScope";"maxChars"] json in
-      let fields=accepted in
+      let* fields=fields ["clientId";"tabId";"action";"expectedUrl";"steps";"snapshotScope";"maxChars"] json in
       let* request=surface fields in
       let* ()=bound request in
       let* cap=optional_int "maxChars" fields in

@@ -31,17 +31,13 @@ let script = {js|
 
 type t = { space : Browser_lane.ego_space; page : Browser_surface.ego_page option }
 open Result.Syntax
-let decode ~expected_id = function
-  | `Assoc fields when List.sort String.compare (List.map fst fields)=["page";"spaceId";"spaceName"] ->
-      let get key=Option.to_result ~none:("takeover receipt lacks " ^ key) (List.assoc_opt key fields) in
-      let* id=get "spaceId" in let* name=get "spaceName" in
-      let* space=Browser_lane.ego_space_of_json (`Assoc ["id",id;"name",name]) in
-      let* ()=if space.id=expected_id then Ok () else Error "takeover receipt names a different Space" in
-      let* value=get "page" in
-      let* page=match value with
-        | `Null -> Ok None
-        | `Assoc _ -> Browser_surface.ego_page_of_json value |> Result.map Option.some
-        | `Bool _|`Int _|`Intlit _|`Float _|`String _|`List _ -> Error "invalid takeover Page identity" in
-      Ok {space;page}
-  | `Null|`Bool _|`Int _|`Intlit _|`Float _|`String _|`List _|`Assoc _ ->
-      Error "invalid or duplicate native takeover fields"
+let decode ~expected_id value =
+  let* fields=Json_decode_fields.object_fields ~context:"takeover receipt" ~required:["spaceId";"spaceName";"page"] value in
+  let get key=List.assoc key fields in
+  let* space=Browser_lane.ego_space_of_json (`Assoc ["id",get "spaceId";"name",get "spaceName"]) in
+  let* ()=if space.id=expected_id then Ok () else Error "takeover receipt names a different Space" in
+  let* page=match get "page" with
+    | `Null -> Ok None
+    | `Assoc _ as value -> Browser_surface.ego_page_of_json value |> Result.map Option.some
+    | `Bool _|`Int _|`Intlit _|`Float _|`String _|`List _ -> Error "invalid takeover Page identity" in
+  Ok {space;page}

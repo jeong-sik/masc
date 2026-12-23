@@ -255,6 +255,8 @@ let test_scene_node_requires_source_context () =
 let test_capture_identity () =
   check bool "capture requires an explicit tab" true
     (Result.is_error (Surface.parse_capture_request (`Assoc [])));
+  check bool "a repeated tabId is refused" true
+    (Result.is_error (Surface.parse_request (`Assoc ["tabId",`Int 7;"tabId",`Int 8])));
   let capture ?(actual=7) ?(payload=Base64.encode_string "\137PNG\r\n\026\nfixture") () =
     Surface.capture_from ~binding:connected ~tab_id:7 ~started:0L (`Assoc ["tabId", `Int actual;
       "url", `String "https://example.org"; "title", `String "Fixture"; "mimeType", `String "image/png";

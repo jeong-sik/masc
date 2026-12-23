@@ -158,17 +158,15 @@ let parse_cookie fields =
     | Some (`Int n) when n >= 1 && n <= max_cookie_age_sec -> Ok (Some n)
     | Some _ -> Error (Printf.sprintf "cookieMaxAgeSec must be an integer from 1 to %d" max_cookie_age_sec) in
   Ok {name; value; path; secure; http_only; same_site; max_age_sec}
-let control_wait_of_json = function
-  | `Assoc fields when List.for_all (fun (key,_) -> List.mem key ["interval";"timeout"]) fields
-      && List.length fields=List.length (List.sort_uniq String.compare (List.map fst fields)) ->
-    let milliseconds key=match List.assoc_opt key fields with
-      | None -> Ok None
-      | Some (`Int value) when value>0 -> Ok (Some (float_of_int value))
-      | Some (`Float value) when Float.is_finite value && value>0. -> Ok (Some value)
-      | Some _ -> Error (key ^ " must be positive finite SDK milliseconds") in
-    let* interval_ms=milliseconds "interval" in
-    let* timeout_ms=milliseconds "timeout" in Ok {interval_ms;timeout_ms}
-  | _ -> Error "invalid or duplicate control wait options"
+let control_wait_of_json json =
+  let* fields=Json_decode_fields.object_fields ~context:"controlOptions" ~required:[] ~optional:["interval";"timeout"] json in
+  let milliseconds key=match List.assoc_opt key fields with
+    | None -> Ok None
+    | Some (`Int value) when value>0 -> Ok (Some (float_of_int value))
+    | Some (`Float value) when Float.is_finite value && value>0. -> Ok (Some value)
+    | Some _ -> Error (key ^ " must be positive finite SDK milliseconds") in
+  let* interval_ms=milliseconds "interval" in
+  let* timeout_ms=milliseconds "timeout" in Ok {interval_ms;timeout_ms}
 let control_wait_to_json {interval_ms;timeout_ms} = `Assoc (
   (match interval_ms with None -> [] | Some value -> ["interval",`Float value])
   @ (match timeout_ms with None -> [] | Some value -> ["timeout",`Float value]))
@@ -180,25 +178,22 @@ let parse = function
       if String.trim s = "" then Error (key ^ " must not be empty") else Ok s in
     let integer key = match List.assoc_opt key fields with
       | Some (`Int n) -> Ok n | _ -> Error (key ^ " must be an integer") in
-    let exact allowed =
-      let keys = List.map fst fields in
-      if List.length keys <> List.length (List.sort_uniq String.compare keys) then Error "duplicate browser argument"
-      else if List.for_all (fun key -> List.mem key ("action" :: "lane" :: "clientId" :: allowed)) keys then Ok ()
-      else Error "argument is not valid for this browser action" in
+    let only allowed = Json_decode_fields.object_members ~context:"browser action" ~required:["action"]
+      ~optional:("lane" :: "clientId" :: allowed) fields in
     let on_tab allowed interaction =
-      let* () = exact ("tabId" :: allowed) in
+      let* () = only ("tabId" :: allowed) in
       let* tab_id = integer "tabId" in
       if tab_id < 0 then Error "tabId must be nonnegative"
       else Ok (On_tab {tab_id;interaction}) in
     let* action = string "action" in
     (match action with
-     | "open_tab" -> let* () = exact ["url"] in let* url = string "url" in Ok (Open_tab url)
-     | "hand_off" -> let* () = exact [] in Ok (Control Hand_off)
-     | "take_over" -> let* () = exact [] in Ok (Control Take_over)
-     | "space_status" -> let* () = exact [] in Ok (Control Space_status)
-     | "list_spaces" -> let* () = exact [] in Ok (Control List_spaces)
+     | "open_tab" -> let* () = only ["url"] in let* url = string "url" in Ok (Open_tab url)
+     | "hand_off" -> let* () = only [] in Ok (Control Hand_off)
+     | "take_over" -> let* () = only [] in Ok (Control Take_over)
+     | "space_status" -> let* () = only [] in Ok (Control Space_status)
+     | "list_spaces" -> let* () = only [] in Ok (Control List_spaces)
      | "finish_space" ->
-       let* ()=exact ["keepPages"] in
+       let* ()=only ["keepPages"] in
        let* keep=match List.assoc_opt "keepPages" fields with
          | None -> Ok (Keep_labels [])
          | Some (`String "all") -> Ok Keep_all
@@ -208,12 +203,12 @@ let parse = function
            then Ok (Keep_labels labels) else Error "keepPages must be all or distinct Page labels" in
        Ok (Control (Finish_space keep))
      | "wait_for_control" ->
-       let* ()=exact ["controlOptions"] in
+       let* ()=only ["controlOptions"] in
        let* options=control_wait_of_json (match List.assoc_opt "controlOptions" fields with
          | None -> `Assoc [] | Some value -> value) in
        Ok (Control (Wait_for_control options))
      | "adopt_tab" | "release_tab" ->
-       let* ()=exact (if action="adopt_tab" then ["tabId";"pageLabel"] else ["tabId"]) in
+       let* ()=only (if action="adopt_tab" then ["tabId";"pageLabel"] else ["tabId"]) in
        let* tab_id=integer "tabId" in
        let* ()=if tab_id>=0 then Ok () else Error "tabId must be nonnegative" in
        if action="release_tab" then Ok (Control (Release_tab tab_id))

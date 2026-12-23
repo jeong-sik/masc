@@ -83,17 +83,18 @@ let cursor_of_string text =
 let cursor_to_string = Keeper_log_cursor.encode
 
 (* An append that is half done has new times on the old length, as an edit in
-   place has. Look again between appends before giving the cursor up. *)
+   place has. Only then look again between appends before giving the cursor up:
+   a shorter file was cut, however long it is by the second look. *)
 let cursor_reaches ~current_path stamp active =
   if Keeper_log_cursor.still_current stamp active then Ok true
   else match stamp, active with
-    | None, _ | _, None -> Ok false
-    | Some _, Some _ ->
-      match Fs_compat.lstat_between_appends current_path with
-      | settled -> Ok (Keeper_log_cursor.still_current stamp (Some settled))
-      | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok false
-      | exception Unix.Unix_error (error, _, _) ->
-        Error (Read_error (current_path ^ ": " ^ Unix.error_message error))
+    | Some prior, Some stats when prior.Keeper_log_cursor.size = stats.Unix.st_size ->
+      (match Fs_compat.lstat_between_appends current_path with
+       | settled -> Ok (Keeper_log_cursor.still_current stamp (Some settled))
+       | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok false
+       | exception Unix.Unix_error (error, _, _) ->
+         Error (Read_error (current_path ^ ": " ^ Unix.error_message error)))
+    | None, _ | _, None | Some _, Some _ -> Ok false
 
 let read_page ~current_path ~trace_id ~turn_id ~limit ~max_lines ?cursor () =
   let open Result.Syntax in

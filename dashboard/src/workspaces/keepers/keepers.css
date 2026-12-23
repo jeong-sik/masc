@@ -1865,11 +1865,11 @@
 }
 
 /* The card itself is the request, so its label is for screen readers only. */
-.kp-approval-input .kp-block-sublabel {
+.kp-approval-request .kp-block-sublabel {
   display: none;
 }
 
-.kp-approval-input pre {
+.kp-approval-request pre {
   max-height: 120px;
   margin: 0;
   overflow: auto;

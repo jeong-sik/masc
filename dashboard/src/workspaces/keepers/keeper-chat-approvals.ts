@@ -453,7 +453,7 @@ export function KeeperChatApprovals(props: {
                 <div className="kp-block-status">이 대화에서 읽은 글: ${request.sources.join(' · ')}</div>
               `}
               ${input && html`
-                <div className="kp-approval-input">
+                <div className="kp-approval-request">
                   <${ApprovalInputPreview} source=${input} label="요청 내용" testId="chat-approval-input" />
                 </div>
               `}

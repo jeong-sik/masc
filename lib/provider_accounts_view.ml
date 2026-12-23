@@ -77,10 +77,8 @@ let unread_of_error = function
 ;;
 
 (* The model of the binding of the account's template that makes the Runtime
-   id, the binding a turn of the Runtime finds: the key of its [models.<id>]
-   table, as the integrations list names it and a verification takes it. A
-   binding may remain after the operator removes its model, so the model
-   declaration is looked up as well. *)
+   id, the binding a turn of the Runtime finds, named as the integrations list
+   names it and a verification takes it. *)
 let model_of ~config ~integration id (runtime : Authz_runtime_state.runtime) =
   match config with
   | None -> Unread Unread_configuration_unavailable

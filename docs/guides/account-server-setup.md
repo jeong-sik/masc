@@ -427,9 +427,8 @@ signed in: its Invites, Allowlist and Members tabs
   picked and on the card of an account of it, and the account server writes
   the same to its log once at its start, as `masc auth preview` prints it.
   A provider whose models are refused says that refusal instead. The reasons
-  are that runtime.toml binds no model to the provider
-  (`[<provider>."<model>"]`), that the bound model has no row, and that its
-  row does not set `tools-support = true`.
+  are that no step of runtime.toml calls the provider, and that the model of
+  the step does not take tools (`tools-support = true` in the model's table).
 - The person makes Keepers on their own Runtimes, from the console or from
   an MCP client. See [The MCP endpoint of a person](account-server-mcp.md).
 - Account → 제공자 계정 (`/dashboard#/account/providers`) lists the

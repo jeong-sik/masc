@@ -39,7 +39,7 @@ type t =
     (** Bidirectional media capabilities snapshot computed at materialization
         for both HTTP [Agent_core] and official-client bindings (catalog row ->
         client/transport contract -> live ACP probe if already observed ->
-        explicit [\[models.<id>.capabilities\]] tri-state overrides). Prefer
+        tri-state overrides of the model's own capabilities table). Prefer
         {!effective_media_capabilities} at dispatch time so ACP runtimes
         reflect any live [initialize] probe observed after materialization. *)
   }
@@ -119,7 +119,7 @@ val id_of_binding : binding -> string
 
 val of_binding : config -> binding -> (t, drop_reason) result
 (** Materialize one binding while preserving failure information. [Error reason]
-    when the binding is disabled, its provider/model id is unresolved, or the
+    when its provider is disabled or unresolved, or the
     provider transport/protocol cannot be materialized into a
     {!Llm_provider.Provider_config.t} (e.g. a [messages-http]
     provider the runtime adapter has no provider_config path for). The binding is
@@ -144,7 +144,7 @@ val max_context_source_to_string : max_context_source -> string
 val resolve_max_context_of_runtime : t -> (int * max_context_source) option
 (** Effective input context window and the source that produced it: the
     declared window, and never more than the catalog says the model takes.
-    [None] when no binding, provider or model declaration and no AGENT_CORE
+    [None] when no order, account or model declaration and no AGENT_CORE
     capability catalog declares a positive context window for this binding;
     {!Runtime.load_list} rejects such a runtime at load (fail-closed), so a
     materialized [t] obtained from {!Runtime.get_runtimes}/{!Runtime.get_runtime_by_id} never

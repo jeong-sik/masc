@@ -362,7 +362,7 @@ type model_capabilities =
 [@@deriving show, eq]
 
 (** Every field [None]: nothing was stated. Used when
-    [\[models.<id>.capabilities\]] is absent.
+    the model has no capabilities table.
 
     [None] is not [Some false]. A consumer resolves it to the value its own
     layer holds — the provider wire's preset for the capability fields, and
@@ -388,8 +388,7 @@ type thinking_control =
   | As_supported  (** Ask for what [thinking_support] says; it says nothing, ask nothing. *)
   | Uncontrolled
       (** Ask for nothing and take the provider's own default:
-          [reasoning-uncontrolled = true], or a step of an order that says
-          nothing about reasoning. *)
+          a step that says nothing about reasoning. *)
   | Switched of bool  (** A step of an order turns it on or off. *)
 [@@deriving show, eq]
 
@@ -421,7 +420,7 @@ type model_spec =
   ; compaction_keep_ratio : float option
   ; agent_compaction_threshold : float option
   ; explicit_context_cache_ttl_s : int option
-    (** [models.<id>.explicit-context-cache-ttl-s] — positive TTL in seconds for
+    (** [explicit-context-cache-ttl-s] of a step — positive TTL in seconds for
         Gemini/Vertex explicit [cachedContents] resources, overriding the
         provider setting. Refused on non-Gemini protocols or models that do not
         declare [Gemini_explicit_cached_content] (such as Gemini 4). *)

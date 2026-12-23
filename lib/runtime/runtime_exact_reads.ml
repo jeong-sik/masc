@@ -42,8 +42,8 @@ let parse (rt : Runtime_instance.t) =
     | Some value -> Ok value
     | None -> Error (read, [])
   in
-  (* The window the runtime resolves, so a binding, provider or model
-     [max-context] counts where it applies. One only the capability catalog
+  (* The window the runtime resolves, so the [max-context] of an order, an
+     account or a model counts where it applies. One only the capability catalog
      answers is the preset's or the row's, and one the catalog's window
      clamped runs as the catalog's: neither is what runtime.toml states. *)
   let context_window =

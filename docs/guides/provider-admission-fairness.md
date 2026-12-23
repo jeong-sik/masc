@@ -1,41 +1,35 @@
 # Sharing provider capacity between Keeper calls and memory work
 
-In Dashboard, open **Runtime → Lanes → Routing and lane settings** and select
-an API runtime under **API runtime concurrency**. In the TUI, use
-`/lane concurrency <runtime-id> <positive-integer>`. Both controls edit an
-existing cap and update the enabled, capped API bindings that share the same
-named admission account, or their endpoint and credential when an account is omitted. The server checks the configuration revision
-before saving and republishes the allowance to the running admission scheduler.
+An account states how many of its calls may run at once with `max-concurrent` in
+its `[providers.<account>]` table, over all the models it answers with. The
+Models screen of the Dashboard changes it, and so does the raw `runtime.toml`
+editor. The server checks the configuration revision before saving and
+republishes the allowance to the running admission scheduler.
 
-Disabled bindings and bindings of disabled providers keep their configured
-values. Before enabling one on a shared account, use the raw `runtime.toml`
-editor to align its `max-concurrent` with the account's current cap. MASC
-rejects conflicting caps when both bindings are enabled.
+Accounts that share an `admission-account`, or an endpoint and a credential when
+they name none, share one allowance and have to state the same number. A file
+that leaves two of them apart is refused, so change them together in the raw
+editor. An account that is off keeps its value and is not compared.
 
 Set `admission-account` on HTTP providers whose keys or endpoints consume the
 same upstream concurrency allowance. Use a public configuration name, for
-example `studio-plan`. Both aliases in this example have bindings capped at
-one request.
+example `studio-plan`. Both accounts in this example are capped at one request.
 
 ```toml
 [providers.primary]
 admission-account = "studio-plan"
+max-concurrent = 1
 # The primary provider's protocol, endpoint and credentials are configured here.
 
 [providers.rotated]
 admission-account = "studio-plan"
+max-concurrent = 1
 # This provider uses the replacement credential.
-
-[primary.chat]
-max-concurrent = 1
-
-[rotated.chat]
-max-concurrent = 1
 ```
 
-A Keeper or Exact call holding the permit makes the other alias wait. The
+A Keeper or Exact call holding the permit makes the other account wait. The
 account also shares the configured queue policy. Each endpoint keeps its own
-physical ceiling for callers built with an older binding. All capped
+physical ceiling for callers built from an older configuration. All capped
 declarations for the same endpoint and credential must agree on their account.
 When introducing or renaming an account across previously independent pools,
 drain outstanding work on those pools before switching. Future rotations can
@@ -43,10 +37,10 @@ keep the same account name while old requests finish.
 
 The schedule belongs to one MASC process. Separate server processes have
 separate counters. An omitted account uses provider kind, endpoint, and
-credential. A binding without `max-concurrent` runs directly. A permit covers
+credential. An account without `max-concurrent` runs directly. A permit covers
 one provider request and returns before tool execution.
 
-An account whose bindings declare `max-concurrent` queues waiting requests in
+An account that declares `max-concurrent` queues waiting requests in
 three request classes (`Slot_scheduler`):
 
 | Class | MASC callers | Service without `admission-priority-run-limit` (default) | Service with `admission-priority-run-limit = N` |
@@ -131,19 +125,13 @@ foreground grants (rather than every `1` or `4`) can configure:
 # Keep the endpoint and credentials already configured here.
 # Omit this key on dedicated accounts or when Keepers should always drain ahead of Background.
 admission-priority-run-limit = 16
-
-[ollama_cloud.chat_model]
-max-concurrent = 4
-
-[ollama_cloud.memory_model]
 max-concurrent = 4
 ```
 
-The binding names are examples. Leave `admission-priority-run-limit` unset when
-strict Keeper-first ordering is desired. Every admitted binding sharing that
-endpoint and credential must agree on the account allowance. A run limit on an
-account without any `max-concurrent` binding is rejected. A binding with no
-permit declaration bypasses admission and cannot benefit from queue ordering.
+Leave `admission-priority-run-limit` unset when strict Keeper-first ordering is
+desired. A run limit on an account without `max-concurrent` is rejected. An
+account without `max-concurrent` bypasses admission and cannot benefit from
+queue ordering.
 
 Read the current source with the authenticated
 `GET /api/v1/runtime/config/raw`, preview the edited source with
@@ -234,16 +222,14 @@ protocol = "messages-http"
 endpoint = "https://api.anthropic.com"
 catalog-provider = "claude"
 exact-body-timeout-s = 1200.0
+max-concurrent = 4
 [providers.claude_a.credentials]
 type = "env"
 key = "ANTHROPIC_API_KEY_A"
-
-[models.haiku]
-api-name = "claude-haiku-5-5"
-
-[claude_a.haiku]
-max-concurrent = 4
 ```
+
+A step names the service, `claude`, and this account answers it beside the
+others of that service (`accounts` of `[runtime.services.claude]` orders them).
 
 - Remove `kind` when you add `catalog-provider`: the catalog owns it, and a
   file that states both is refused with the key to remove. `endpoint` and
@@ -251,10 +237,9 @@ max-concurrent = 4
 - Write the row id exactly as the catalog spells it (`claude`, not `Claude`
   or an alias). The exact-output resolver matches the id as written, so
   another spelling is refused with the id to write.
-- A `catalog-provider` that names no catalog row refuses the whole file, as a
-  binding that names a missing `[providers.<id>]` row does. So does a provider
-  whose own id is already a catalog row. These checks run for a provider an
-  enabled binding names.
+- A `catalog-provider` that names no catalog row refuses the whole file. So does
+  one on an account whose own id is already a catalog row. These checks run for
+  an account that is on and that a step calls.
 - The setup wizard and model discovery still look the account up by its own
   id, so their model list and context window for it come from runtime.toml,
   not from the catalog row.
@@ -263,11 +248,9 @@ max-concurrent = 4
   with the slots that remain. The deployment preflight refuses the same
   runtime.toml and names the lane, the slot's position and id, and what to
   write, so an install does not quietly shorten a lane. That covers an
-  account without `catalog-provider` and a binding that resolves to no
-  catalog row. With the default catalog, an id that names no runtime is
-  refused earlier, at load. A slot whose binding or provider is switched off
-  with `enabled = false` is left out on purpose: boot logs it as turned off
-  and the preflight passes it. A lane switched off with `enabled = false` is
+  account without `catalog-provider` that resolves to no catalog row. A slot
+  whose account is switched off with `enabled = false` is left out on purpose:
+  boot logs it as turned off and the preflight passes it. A lane switched off with `enabled = false` is
   not checked.
 - The admission wait record carries the catalog row in its provider field, so
   `masc:provider_admission:waited` no longer separates these accounts by

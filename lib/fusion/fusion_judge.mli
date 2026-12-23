@@ -29,7 +29,7 @@ val compose_prompt : question:string -> panel:Fusion_types.panel_outcome list ->
 
 (** 심판 모델을 실행해 구조화 종합을 받는다.
 
-    [judge_model]: runtime_id("provider.model"). [question]/[panel]로 프롬프트를
+    [judge_model]: 자리에 적힌 순서 이름. [question]/[panel]로 프롬프트를
     구성해 실행하고, [apply_fusion_judge_output_contract](capability 를 읽지 않고
     무조건 [response_format = Off])를 적용한 응답 텍스트를
     {!Fusion_judge_parse.of_string}으로 파싱한다.

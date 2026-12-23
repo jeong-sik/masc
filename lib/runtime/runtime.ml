@@ -314,10 +314,8 @@ let missing_reference_error
   Printf.sprintf
     "%s: cannot use degraded runtime boot because catalog-missing runtime ids \
      are referenced by routing config: %s. %s A model AGENT_CORE ships no row \
-     for is declared by the deployment that runs it: give its [models.<id>] a \
-     [models.<id>.capabilities] table, which is how a deployment vouches for a \
-     model of its own. A connection the install wizard wrote before this became \
-     the contract has no such table, and re-running the wizard writes one. \
+     for is described by the deployment that runs it, in \
+     [runtime.services.<service>.models.<model>.capabilities]. \
      Otherwise remove those routing references; MASC will not erase explicit \
      runtime intent into [runtime].default fallback."
     config_path
@@ -1229,11 +1227,10 @@ let init_default ~config_path =
   set_loaded ~observation ~exact_output_lane_decls loaded;
   Ok ()
 
-(* An exact-output slot names a runtime binding: the lane configuration and the
-   binding table use the same "<provider>.<model>" id. Restating that binding in
-   a second file is how a slot came to point at a declaration nobody had
-   written, and how a binding's declared connect timeout stopped reaching the
-   slot that runs on it (#37004). The slots are the bindings.
+(* An exact-output slot is a runtime binding a step made. Restating that binding
+   elsewhere is how a slot came to point at a declaration nobody had written,
+   and how a declared connect timeout stopped reaching the slot that runs on it
+   (#37004). The slots are the bindings.
 
    The binding itself travels, not a list of fields read off it. Handing over a
    subset left the exact request without the connect deadline (#37004), then

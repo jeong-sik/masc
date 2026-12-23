@@ -216,9 +216,9 @@ val keeper_conversation_reader
       [{"runtime_id":...,"provider_account_id":...,"model":...}]: the model
       of the binding of the account's template that makes the Runtime id
       ({!Runtime_account_runtime.binding_of}), the binding a turn of the
-      Runtime finds. The model is the key of its [models.<id>] table, as
-      the integrations list names it; a turn sends the model's [api-name],
-      which may be another name. [config] is the runtime.toml of the
+      Runtime finds. The model is named as the integrations list names it, with
+      what its step states; a turn sends the model id the service takes.
+      [config] is the runtime.toml of the
       workspace, [None] when it could not be read.
 
     A model that is not read is [null], and ["unread"] says why:

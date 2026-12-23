@@ -1472,7 +1472,7 @@ let runtime_inventory_entry_json ~default_id (rt : Runtime_instance.t) =
     | None ->
       ( false
       , Runtime_schema.model_capabilities_default
-        (* DET-OK: absent [models.<id>.capabilities] is exposed below as
+        (* DET-OK: a model without a capabilities table is exposed below as
            [capabilities_declared=false]; the all-[None] record only keeps this
            read-only dashboard projection total, it is not a policy default. *) )
   in
@@ -1496,7 +1496,7 @@ let runtime_inventory_entry_json ~default_id (rt : Runtime_instance.t) =
     ; "tools_support", `Bool (Runtime_tool_support.declares_tools rt)
     ; "thinking_support", Json_util.bool_opt_to_json rt.model.thinking_support
     ; "streaming", `Bool rt.model.streaming
-      (* Per-model sampling temperature override ([models.<id>].temperature).
+      (* The sampling temperature the step states.
          [`Null] when unset (the runtime keeps the fleet fallback). Read-only
          projection for the dashboard runtime capability card. *)
     ; ( "temperature"

@@ -45,7 +45,7 @@ The wire memo uses projected message values, so a later mixed bundle cannot
 reuse an earlier native-document conversion. Tool effects are not rerun to
 obtain the reading, and request projection does not rewrite their stored results.
 
-See [runtime configuration](RUNTIME-TOML-REFERENCE.md#modelsidcapabilities) for
+See [runtime configuration](RUNTIME-TOML-REFERENCE.md#runtimeservicesservicemodelsmodelcapabilities) for
 the declaration keys. Declaring a capability does not establish upstream support;
 verify the concrete model and request wire before enabling it.
 

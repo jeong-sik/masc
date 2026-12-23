@@ -203,7 +203,7 @@ let keeper_next_action_path_to_string = function
   | Direct_message -> "direct_message"
 
 let classify_keeper_quiet_reason ~(meta : Keeper_meta_contract.keeper_meta) ~keepalive_running ~now_ts =
-  if not (Keeper_activation_mode.spontaneous meta.activation_mode) then
+  if not (Keeper_lifecycle_gate_env.enabled Keeper_lifecycle_gate.Proactive meta) then
     Some Proactive_disabled
   else if not keepalive_running then
     Some Keepalive_not_running
@@ -286,9 +286,10 @@ let keeper_next_action_path ~(health_state : keeper_health) ~quiet_reason =
   | KH_healthy | KH_idle -> (
       match quiet_reason with
       | Some Keepalive_not_running -> Recover
-      | Some Proactive_disabled -> Recover
       | Some Starting_up -> Probe
-      | Some Never_started | None -> Direct_message)
+      (* Recovering would restart a healthy keeper, and neither its mode nor
+         the workspace switch changes with a restart. *)
+      | Some (Proactive_disabled | Never_started) | None -> Direct_message)
 
 let keeper_diagnostic_summary ~meta ~(health_state : keeper_health) ~quiet_reason =
   match health_state with

@@ -2947,6 +2947,24 @@ let fold_private_file_appended_entries_result path =
   fold_file_appended Direct path ~incomplete_tail:Include_final_line
 ;;
 
+let find_committed_entry_result t select =
+  let open Result.Syntax in
+  let incomplete = ref None in
+  let read_day path visit =
+    let* rows = fold_private_file_appended_entries_result path ~cursor:None ~init:None
+        ~f:(fun found entry -> match found with Some _ -> found | None -> visit entry) in
+    match rows with
+    | Appended ((found, _tail), [_, captured, boundary]) ->
+        if boundary <> captured.Unix.st_size then incomplete := Some path;
+        Ok found
+    | Cursor_invalidated | Appended (_, ([] | _ :: _ :: _)) -> Error (appended_read_changed path) in
+  let* found = find_latest_in_day_files_result ~read_day t select in
+  match found, !incomplete with
+  | Some (value,_), _ -> Ok (Some value)
+  | None, None -> Ok None
+  | None, Some path -> Error (Io_error {operation=Read_file;path;detail="incomplete trailing JSONL row"})
+;;
+
 (* Like [read_range] but bounded to the [n] most recent entries within
    [since, until] (inclusive day range). Reads newest day-file first and
    only the tail of each file, parsing at most ~[n] entries instead of the

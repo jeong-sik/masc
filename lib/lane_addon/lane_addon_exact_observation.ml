@@ -18,7 +18,7 @@ let identity_for_digest ~store ~declaration_id ~request_id ~attempt_ordinal ~pro
   Ok (instance_id,key,fields)
 let identity ~store ~declaration_id ~request_id ~attempt_ordinal ~proof =
   let* proof=Lane_addon_action.canonical proof in
-  let proof_digest=Lane_addon_store.digest (Yojson.Safe.to_string proof) in
+  let proof_digest=Agent_core_sha256.hex (Yojson.Safe.to_string proof) in
   identity_for_digest ~store ~declaration_id ~request_id ~attempt_ordinal ~proof_digest
 let json fields observations =
   `Assoc (fields @ ["observations",`List (List.map Observation.to_yojson observations)])

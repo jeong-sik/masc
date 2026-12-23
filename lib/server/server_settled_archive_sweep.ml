@@ -196,7 +196,7 @@ let prune_empty_directories ~root =
 
 let run ~store =
   let* live_records, names = live_names ~store in
-  let named_files = Names.map (fun id -> Store.digest id ^ ".json") names in
+  let named_files = Names.map (fun id -> Agent_core_sha256.hex id ^ ".json") names in
   let root = Store.root store in
   let* plan =
     try plan_archive ~root ~named_files with

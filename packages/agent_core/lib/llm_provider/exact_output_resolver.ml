@@ -206,7 +206,6 @@ type target_catalog_admission_error =
   | Target_not_in_catalog of string
 
 open Result.Syntax
-let sha256 value = Agent_core_sha256.(to_hex (digest_string value))
 
 let hash_parts parts =
   let material = Buffer.create 512 in
@@ -216,7 +215,7 @@ let hash_parts parts =
        Buffer.add_char material ':';
        Buffer.add_string material part)
     parts;
-  sha256 (Buffer.contents material)
+  Agent_core_sha256.hex (Buffer.contents material)
 ;;
 
 let admission_account_material (config : PC.t) =

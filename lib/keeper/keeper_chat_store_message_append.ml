@@ -399,7 +399,7 @@ let accepted_user_row ~base_dir ~keeper_name ~delivery_key =
 ;;
 
 let user_text_sha256 ~base_dir ~keeper_name text =
-  content_sha256 (Keeper_secret_redaction.redact_text (redaction_for ~base_dir ~keeper_name) text)
+  Agent_core_sha256.hex (Keeper_secret_redaction.redact_text (redaction_for ~base_dir ~keeper_name) text)
 ;;
 
 let confirm_user_row ~base_dir ~keeper_name ~delivery_key ~expected_row_id =

@@ -7480,7 +7480,7 @@ module Argument_start_fixture = struct
         check string "canonical tool reconstructs exact original JSON"
           (Yojson.Safe.to_string old_input) (Buffer.contents bytes)
   let check_resume_did_not_store base_path =
-    let sha256=Agent_core_sha256.(to_hex (digest_string (Yojson.Safe.to_string current_input))) in
+    let sha256=Agent_core_sha256.hex (Yojson.Safe.to_string current_input) in
     match Tool_blob_store.fetch (Tool_blob_store.create ~base_path) ~sha256 with
     | Ok None -> ()
     | Ok (Some _) -> fail "Resume materialized the newly eligible argument"
@@ -7735,7 +7735,7 @@ let test_retained_receipts_go_by_address_after_an_overflow () =
   Fun.protect ~finally:(fun () -> cleanup_tree base_path) (fun () ->
     R.retain base_path;
     let inline = R.inline base_path in
-    let sha256 = Agent_core_sha256.(to_hex (digest_string inline)) in
+    let sha256 = Agent_core_sha256.hex inline in
     let first_prompt_marker = Filename.concat base_path "carrier-first-input"
     and second_prompt_marker = Filename.concat base_path "carrier-second-input" in
     with_fixture_sequence ~first_prompt_marker ~second_prompt_marker
@@ -7784,7 +7784,7 @@ let test_resume_overflow_restarts_with_the_address_form () =
         turn "Resume with the retained receipts");
     check bool "the refused Resume carried every receipt inline" true
       (R.carries_each (R.read resumed_prompt));
-    let sha256 = Agent_core_sha256.(to_hex (digest_string !inline)) in
+    let sha256 = Agent_core_sha256.hex !inline in
     check (option string) "the fresh Start switched to the blob of the inline text" (Some !inline)
       (R.held base_path sha256);
     check int "the completed Start acknowledges every loaded receipt" 0
@@ -7815,7 +7815,7 @@ let test_resume_overflow_restart_is_a_fresh_start_by_address () =
         R.retain base_path;
         inline := R.inline base_path;
         turn "Resume with the retained receipts");
-    let sha256 = Agent_core_sha256.(to_hex (digest_string !inline)) in
+    let sha256 = Agent_core_sha256.hex !inline in
     let restarted = R.read restarted_prompt and argv = R.read restarted_argv in
     check bool "the refused Resume carried every receipt inline" true
       (R.carries_each (R.read resumed_prompt));
@@ -7847,7 +7847,7 @@ let superseding_start_carries_the_address_form ~failure ~detail =
           (Store.claim ~base_path ~keeper_name:R.keeper_name ~expected:None
              ~client_kind:Store.Claude_code ~owner_epoch:(Store.process_epoch ())
              ~runtime_id:"claude.claude-fixture"
-             ~tool_surface_sha256:Agent_core_sha256.(to_hex (digest_string "refused-surface"))
+             ~tool_surface_sha256:(Agent_core_sha256.hex "refused-surface")
              ~updated_at:now)
       in
       match
@@ -7858,7 +7858,7 @@ let superseding_start_carries_the_address_form ~failure ~detail =
       | Error detail -> fail detail);
     R.retain base_path;
     let inline = R.inline base_path in
-    let sha256 = Agent_core_sha256.(to_hex (digest_string inline)) in
+    let sha256 = Agent_core_sha256.hex inline in
     let prompt_marker = Filename.concat base_path "carrier-superseding-input" in
     with_fixture ~prompt_marker
       [Emit (assistant ~turn_id:"carrier-superseded" "SUPERSEDED");
@@ -8081,7 +8081,7 @@ let test_p0_4_minimal_anchor_only_latched_across_memory_retry () =
        let () =
          Eio_main.run (fun env ->
            Fs_compat.set_fs env#fs;
-           let sha256 = Agent_core_sha256.(to_hex (digest_string "seed-sha")) in
+           let sha256 = Agent_core_sha256.hex "seed-sha" in
            let claimed =
              match
                Store.claim
@@ -8294,7 +8294,7 @@ let test_p0_4_minimal_anchor_only_commits_anchor_despite_librarian_front () =
        let () =
          Eio_main.run (fun env ->
            Fs_compat.set_fs env#fs;
-           let sha256 = Agent_core_sha256.(to_hex (digest_string "seed-sha-librarian")) in
+           let sha256 = Agent_core_sha256.hex "seed-sha-librarian" in
            let claimed =
              match
                Store.claim

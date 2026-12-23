@@ -23,8 +23,6 @@ type scanned_provenance =
   ; user_line : user_line option
   }
 
-let content_sha256 content = Agent_core_sha256.(digest_string content |> to_hex)
-
 (* [None] for a row of another role, and for a row no id can address. *)
 let user_line_of_fields fields =
   match
@@ -34,7 +32,7 @@ let user_line_of_fields fields =
     when String.trim row_id <> "" ->
     (match Keeper_chat_types.Role.of_label label with
      | Some Keeper_chat_types.Role.User ->
-       Some { user_row_id = row_id; user_content_sha256 = content_sha256 content }
+       Some { user_row_id = row_id; user_content_sha256 = Agent_core_sha256.hex content }
      | Some (Assistant | System | Tool | Request_failure) | None -> None)
   | _ -> None
 ;;

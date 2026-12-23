@@ -228,7 +228,7 @@ let process_step root operation =
           "route", legacy_route; "read_authority", legacy_identity;
           "schemas", `List (List.map schema_json (A.schemas (A.task_review_tools old)))] in
         let legacy_binding = value (Lane_addon_action.canonical legacy_review)
-          |> Yojson.Safe.to_string |> Lane_addon_store.digest in
+          |> Yojson.Safe.to_string |> Agent_core_sha256.hex in
         check string "review authority binding matches the pre-change projection"
           legacy_binding (A.task_review_authority_binding old);
         let request : AR.review_request =
@@ -332,7 +332,7 @@ let process_step root operation =
                "created_at", `String "2026-01-01T00:00:00Z"]]) in
         let item = Workspace_verification_store.Evidence_collaboration
             {reference=source_ref; content=source;
-             sha256=Agent_core_sha256.(to_hex (digest_string source))} in
+             sha256=Agent_core_sha256.hex source} in
         let request_header : Workspace_verification_store.request_header =
           {id=verification_id; task_id; worker=keeper; created_at=1.} in
         let evidence_access = Workspace_verification_store.Evidence_available

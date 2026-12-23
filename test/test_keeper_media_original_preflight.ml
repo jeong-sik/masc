@@ -104,7 +104,7 @@ let corrupt_semantic_body fixture =
       (member "arguments" capture) in
   let request = canonical (replace "capture" (replace "arguments" arguments capture) request) in
   let bytes = Yojson.Safe.to_string request in
-  let digest = Store.digest bytes in
+  let digest = Agent_core_sha256.hex bytes in
   get (Store.save_tool_request_body fixture.store ~scope:Media_owner.scope
     ~request_digest:digest bytes);
   let summary = replace "original_digest" (`String digest) fixture.retained.summary in

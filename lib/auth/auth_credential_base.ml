@@ -23,9 +23,6 @@ let is_generated_token_shape raw =
        raw
 ;;
 
-(** SHA256 hash of a string, fed in slices by Agent_core_sha256 *)
-let sha256_hash input = Agent_core_sha256.(digest_string input |> to_hex)
-
 (* ============================================ *)
 (* Auth directory management                    *)
 (* ============================================ *)

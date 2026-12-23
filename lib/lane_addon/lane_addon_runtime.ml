@@ -161,8 +161,8 @@ type visibility = Shared | Operator_only | Keeper_only of string
 type skill_export_owner = Declaration of string | Instance of string
 type skill_export = { owner : skill_export_owner; instance_id : string; package : package }
 let skill_source_id = function
-  | Declaration id -> "lane-" ^ Agent_core_sha256.(to_hex (digest_string ("declaration\x00" ^ id)))
-  | Instance id -> "lane-" ^ Agent_core_sha256.(to_hex (digest_string ("instance\x00" ^ id)))
+  | Declaration id -> "lane-" ^ Agent_core_sha256.hex ("declaration\x00" ^ id)
+  | Instance id -> "lane-" ^ Agent_core_sha256.hex ("instance\x00" ^ id)
 (* A declared installation publishes its Skills under its declaration id, a
    manual attachment under its own instance id. *)
 let skill_export_owner ~installation_id ~instance_id = match installation_id with
@@ -2202,9 +2202,9 @@ let native_claim_root store = Filename.concat (Lane_addon_store.root store) nati
 (* Every directory under [native_claim_root] is one installation's claim
    slot, named by the digest of the installation id. *)
 let native_claim_directory store ~id =
-  Filename.concat (native_claim_root store) (Lane_addon_store.digest id)
+  Filename.concat (native_claim_root store) (Agent_core_sha256.hex id)
 let is_installation_slot name =
-  String.length name = String.length (Lane_addon_store.digest "")
+  String.length name = String.length (Agent_core_sha256.hex "")
   && String.for_all (function '0'..'9' | 'a'..'f' -> true | _ -> false) name
 let native_directories store installation_id =
   [native_claim_directory store ~id:installation_id]
@@ -2334,7 +2334,7 @@ let backend ~store ~artifact_store () = match !override with
   | None ->
     let clock = Eio_context.get_clock_opt () in
     let control_timeout_sec = Env_config_runtime.Lane_addon_control.command_timeout_sec () in
-    let scope = Lane_addon_store.digest (Lane_addon_store.root store) in
+    let scope = Agent_core_sha256.hex (Lane_addon_store.root store) in
     {
       start = (fun ~sw ~state_owner ~instance_id ~installation_id ~package ~binding ~on_authority ~is_live_instance ~on_created ->
         match package.execution with
@@ -3492,7 +3492,7 @@ let retained_inventory_instance ~recovering path json : (inventory_instance, ret
   let* instance_id = invalid (text fields "instance_id") in
   let* () = match path with
     | None -> Ok () (* In-process cleanup owns this already-admitted record. *)
-    | Some path when Filename.basename path = Lane_addon_store.digest instance_id ^ ".json" -> Ok ()
+    | Some path when Filename.basename path = Agent_core_sha256.hex instance_id ^ ".json" -> Ok ()
     | Some _ -> invalid (Error "binding filename does not match its instance identity") in
   let* incarnation = invalid (text fields "incarnation") in
   let* () = if incarnation=instance_id then Ok ()
@@ -5811,8 +5811,8 @@ let prepare_broadcast m ~base_path ~caller ~access ~keeper_caller ~instance_id ~
     | Keeper _ | Unauthenticated -> Error "Broadcast request is unavailable to this caller" in
   let identity = `Assoc ["caller",`String caller;"instance_id",`String instance_id;
     "row_ids",`List (List.sort String.compare row_ids |> List.map (fun id -> `String id))] in
-  let input_digest = Lane_addon_store.digest (Yojson.Safe.to_string identity) in
-  let request_digest = Lane_addon_store.digest (Yojson.Safe.to_string
+  let input_digest = Agent_core_sha256.hex (Yojson.Safe.to_string identity) in
+  let request_digest = Agent_core_sha256.hex (Yojson.Safe.to_string
     (`List [`String caller;`String request_id])) in
   (* Workspace request IDs carry 16 bytes, encoded as 32 lowercase hex digits. *)
   let broadcast_id = "wmsg-" ^ String.sub request_digest 0 32 in

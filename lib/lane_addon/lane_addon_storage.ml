@@ -155,14 +155,14 @@ let perform ~base_path ~lane ~fits request =
     | Read (loc, name) ->
         let* folder = select loc Read in
         let* bytes = Exchange.receive folder ~name ~max_bytes in
-        let sha = Agent_core_sha256.(to_hex (digest_string bytes)) in
+        let sha = Agent_core_sha256.hex bytes in
         Ok (success (("content_base64", `String (Base64.encode_string bytes))
                      :: ["bytes", `Int (String.length bytes); "sha256", `String sha]),
             Some (loc, "from_storage", name, String.length bytes, sha))
     | Add (loc, name, content) ->
         let* folder = select loc Read_write in
         if String.length content > max_bytes then Error Exchange.Too_large else
-        let sha = Agent_core_sha256.(to_hex (digest_string content)) in
+        let sha = Agent_core_sha256.hex content in
         let response = success ["bytes", `Int (String.length content); "sha256", `String sha] in
         if not (fits response) then Error Exchange.Too_large else
         let* _ = Exchange.send folder ~name ~content in

@@ -9,5 +9,5 @@ let digest_of_wire value =
   else None
 ;;
 
-let digest bytes = "sha256:" ^ Agent_core_sha256.(to_hex (digest_string bytes))
+let digest bytes = "sha256:" ^ Agent_core_sha256.hex bytes
 let digest_to_wire value = value

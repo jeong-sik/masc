@@ -304,13 +304,11 @@ let canonical_json_string value =
   |> Result.map_error canonical_json_error_to_string
 ;;
 
-let sha256 value = Agent_core_sha256.(digest_string value |> to_hex)
-
 let execution_digest input =
-  canonical_json_string input |> Result.map sha256
+  canonical_json_string input |> Result.map Agent_core_sha256.hex
 ;;
 
 let admission_digest ~source ~input =
   canonical_json_string (`Assoc [ "source", source; "input", input ])
-  |> Result.map sha256
+  |> Result.map Agent_core_sha256.hex
 ;;

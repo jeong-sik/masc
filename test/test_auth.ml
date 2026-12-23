@@ -47,18 +47,6 @@ let test_token_generation () =
       (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')
     ) token)
 
-let test_sha256_hash () =
-  let hash1 = Auth.sha256_hash "hello" in
-  let hash2 = Auth.sha256_hash "hello" in
-  let hash3 = Auth.sha256_hash "world" in
-  check string "same input same hash" hash1 hash2;
-  check bool "different input different hash" true (hash1 <> hash3);
-  check int "hash length is 64 chars" 64 (String.length hash1)
-
-(* ============================================ *)
-(* Auth config tests                            *)
-(* ============================================ *)
-
 let test_default_auth_config () =
   let cfg = Masc_domain.default_auth_config in
   check bool "no Google client by default" true (Option.is_none cfg.google);
@@ -234,7 +222,6 @@ let () =
       test_case "reject present invalid config fields" `Quick
         test_auth_config_rejects_present_invalid_fields;
       test_case "generate token" `Quick test_token_generation;
-      test_case "sha256 hash" `Quick test_sha256_hash;
     ];
     "config", [
       test_case "default config" `Quick test_default_auth_config;

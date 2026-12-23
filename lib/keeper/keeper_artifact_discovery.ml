@@ -80,7 +80,7 @@ let snapshot text entries diagnostics =
   let data = `Assoc ["query", `String text;
     "artifacts", `List (List.map (fun (_, _, json) -> json) entries);
     "diagnostics", `List diagnostics] in
-  Agent_core_sha256.(to_hex (digest_string (Yojson.Safe.to_string data)))
+  Agent_core_sha256.hex (Yojson.Safe.to_string data)
 
 let cursor_json snapshot after_id =
   `Assoc ["after_id", `String after_id; "snapshot", `String snapshot]

@@ -224,7 +224,7 @@ let test_read_observes_one_whole_file_while_returning_its_window () =
   let request options =
     Keeper_tool_descriptor.translate_input ~public:"Read" (`Assoc (fields @ options))
     |> read ~config ~meta in
-  let digest raw = "sha256:" ^ Agent_core_sha256.(to_hex (digest_string raw)) in
+  let digest raw = "sha256:" ^ Agent_core_sha256.hex raw in
   let observe bytes =
     write_file file bytes;
     let raw = request ["include_source", `Bool true] in

@@ -1211,7 +1211,7 @@ module Stdio_request = struct
 
   let strings_json values = `List (List.map (fun value -> `String value) values)
   let optional_strings_json = function None -> `Null | Some values -> strings_json values
-  let sha256 bytes = Agent_core_sha256.(to_hex (digest_string bytes))
+  let sha256 bytes = Agent_core_sha256.hex bytes
   let json_sha256 json = sha256 (Yojson.Safe.to_string json)
 
   (* These are endpoint declarations, not a second request-header schema.

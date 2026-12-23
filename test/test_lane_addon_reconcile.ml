@@ -67,7 +67,7 @@ let output : Types.output = {
     cursor = Some "1"; complete = true; detail = None }];
 }
 
-let container_name instance_id = "masc-lane-" ^ Store.digest instance_id
+let container_name instance_id = "masc-lane-" ^ Agent_core_sha256.hex instance_id
 
 (* The engine the fixture starts on. Tests point the world at another engine,
    or switch an engine off, the way an operator's Docker context changes. *)
@@ -92,7 +92,7 @@ let make_backend () =
       let ended, end_worker = Eio.Promise.create () in
       Hashtbl.replace state.ends instance_id end_worker;
       let stop_sent = ref false in
-      let container_id = Store.digest instance_id in
+      let container_id = Agent_core_sha256.hex instance_id in
       match (Fake.port state.world).read_engine () with
       | Error (Lifecycle.Unreachable detail) ->
           record (Startup_failed instance_id);
@@ -179,7 +179,7 @@ let make_backend () =
       Hashtbl.replace state.recovered_runtimes instance_id runtime;
       Hashtbl.replace state.recovered_state_owners instance_id
         (Option.map (Lane_addon_worker_state.volume_name ~runtime) state_owner);
-      if Option.exists (fun id -> id <> Store.digest instance_id) container_id
+      if Option.exists (fun id -> id <> Agent_core_sha256.hex instance_id) container_id
       then Error (Lifecycle.Cleanup_unconfirmed "persisted container does not belong to instance")
       else begin
         record (Recovery_requested (instance_id, container_id));
@@ -1767,7 +1767,7 @@ let test_detached_unreadable_record_keeps_the_document_owner () =
       (fixture_records ~transform:(fun record -> owned_by_declaration (broken_visibility record)) ()));
     let root = Filename.concat (Workspace.masc_dir config) "lane-addons" in
     unwrap (Lane_addon_document_owner.assign ~root ~source_path:path ~keeper:"owner"
-      ~source_revision:(Store.digest source));
+      ~source_revision:(Agent_core_sha256.hex source));
     let result = reconcile config directory in
     check bool "the declaration is refused for its unreadable visibility" true
       (List.exists (fun issue ->
@@ -1793,7 +1793,7 @@ let test_disabled_declaration_with_unreadable_record_keeps_the_document_owner ()
     write path source;
     let root = Filename.concat (Workspace.masc_dir config) "lane-addons" in
     unwrap (Lane_addon_document_owner.assign ~root ~source_path:path ~keeper:"owner"
-      ~source_revision:(Store.digest source));
+      ~source_revision:(Agent_core_sha256.hex source));
     let result = reconcile config directory in
     check (list string) "a disabled declaration starts no worker" [] (starts state);
     check bool "the document owner is not revoked" true
@@ -1840,13 +1840,13 @@ selection = "latest_completed"
     check bool "no owner record is written for a visibility that was never resolved" true (owner () = None);
     (* A Keeper's record of these very bytes is left as it is and says nothing. *)
     unwrap (Lane_addon_document_owner.assign ~root ~source_path:path ~keeper:"owner"
-      ~source_revision:(Store.digest off));
+      ~source_revision:(Agent_core_sha256.hex off));
     let owned = reconcile config directory in
     check (list string) "an owner record of these bytes is no issue" [] (messages owned);
     check_application config "consumer" "inactive";
     check bool "and the record still admits its Keeper to these bytes" true
       (match owner () with
-       | Some record -> Lane_addon_document_owner.permits record ~keeper:"owner" ~source_revision:(Store.digest off)
+       | Some record -> Lane_addon_document_owner.permits record ~keeper:"owner" ~source_revision:(Agent_core_sha256.hex off)
        | None -> false);
     (* The file changes under the record: the record now names other bytes. *)
     write path (source ~note:"# edited outside the save path\n" ~enabled:false ());
@@ -1937,7 +1937,7 @@ let test_record_without_sequence_is_a_fault_of_its_owner () =
     write (Filename.concat directory "observer.toml") (declaration ~id:"observer" ~manifest ());
     write (Filename.concat directory "dos-counter.toml") (declaration ~id:"dos-counter" ~manifest ());
     Fs_compat.mkdir_p (bindings_directory config);
-    write (Filename.concat (bindings_directory config) (Store.digest (text "instance_id" producer) ^ ".json"))
+    write (Filename.concat (bindings_directory config) (Agent_core_sha256.hex (text "instance_id" producer) ^ ".json"))
       (Yojson.Safe.to_string without_sequence);
     let result = reconcile config directory in
     let observer = declared_instance config "observer" |> text "instance_id" in
@@ -2079,7 +2079,7 @@ let test_another_engine_does_not_release_a_worker () =
     ignore (reconcile config directory);
     let id = declared_instance config "observer" |> text "instance_id" in
     await_ready clock config id;
-    let container = Store.digest id in
+    let container = Agent_core_sha256.hex id in
     check bool "the container is on the first engine" true (Fake.holds state.home container);
     check string "the first engine is on record" "engine-a"
       (instance config id |> member "execution_authority" |> member "engine" |> text "id");
@@ -2120,13 +2120,13 @@ let test_an_unreachable_engine_waits_and_then_releases () =
     await clock (fun () -> phase (instance config id) = "failed");
     check string "an engine that does not answer is its own cause" "engine_unreachable"
       (failed_record (instance config id) |> member "cause" |> text "kind");
-    check bool "the container is kept" true (Fake.holds state.home (Store.digest id));
+    check bool "the container is kept" true (Fake.holds state.home (Agent_core_sha256.hex id));
     for _ = 1 to 3 do ignore (reconcile config directory) done;
     check int "waiting beats stop nothing" 1 (List.length (stop_requests state));
     Fake.set_up state.home true;
     ignore (reconcile config directory);
     await_detached clock config id;
-    check bool "released once the engine answers" false (Fake.holds state.home (Store.digest id)))
+    check bool "released once the engine answers" false (Fake.holds state.home (Agent_core_sha256.hex id)))
 
 let persistent_package packages id =
   let manifest = package packages id in
@@ -2144,7 +2144,7 @@ let released_writer_slot env config directory packages state =
   ignore (reconcile config directory);
   let first = declared_instance config "observer" |> text "instance_id" in
   await_ready clock config first;
-  let slot = match Fake.find state.home (Store.digest first) with
+  let slot = match Fake.find state.home (Agent_core_sha256.hex first) with
     | Some container -> container | None -> fail "the worker's container is on its engine" in
   write path (declaration ~enabled:false ~id:"observer" ~manifest ());
   ignore (reconcile config directory);
@@ -2172,7 +2172,7 @@ let test_a_dead_predecessor_holding_the_slot_does_not_block_a_new_instance () =
     let second = declared_instance config "observer" |> text "instance_id" in
     await_ready clock config second;
     check bool "the dead predecessor was removed" false (Fake.holds state.home "dead-writer-container");
-    check bool "the new incarnation holds the slot" true (Fake.holds state.home (Store.digest second));
+    check bool "the new incarnation holds the slot" true (Fake.holds state.home (Agent_core_sha256.hex second));
     check int "two incarnations were started" 2 (List.length (starts state));
     detach clock config second)
 
@@ -2208,7 +2208,7 @@ let test_a_foreign_holder_makes_the_attempt_wait_for_the_holder_to_change () =
     ignore (reconcile config directory);
     let id = declared_instance config "observer" |> text "instance_id" in
     await_ready clock config id;
-    check bool "the new incarnation holds the freed slot" true (Fake.holds state.home (Store.digest id));
+    check bool "the new incarnation holds the freed slot" true (Fake.holds state.home (Agent_core_sha256.hex id));
     detach clock config id)
 
 (* Removing the declaration is what stops the observer from being applied
@@ -2235,7 +2235,7 @@ let test_detach_keeps_the_declaration_when_cleanup_fails () =
     state.cleanup_available := true;
     detach clock config id;
     check bool "once the container is confirmed gone the declaration is removed" false (Sys.file_exists path);
-    check bool "the container is released" false (Fake.holds state.home (Store.digest id)))
+    check bool "the container is released" false (Fake.holds state.home (Agent_core_sha256.hex id)))
 
 let test_detach_of_a_retained_record_keeps_the_declaration_when_cleanup_fails () =
   with_fixture (fun env _ config directory packages state ->
@@ -2252,7 +2252,7 @@ let test_detach_of_a_retained_record_keeps_the_declaration_when_cleanup_fails ()
     write path (declaration ~enabled:false ~id:"observer" ~manifest ());
     ignore (reconcile config directory);
     await_detached clock config id;
-    ignore (Fake.add state.home ~id:(Store.digest id) ~name:(container_name id)
+    ignore (Fake.add state.home ~id:(Agent_core_sha256.hex id) ~name:(container_name id)
       ~labels:["masc.lane.instance", id] ());
     Runtime.For_testing.reset ();
     let store = Store.create ~root:(Filename.concat (Workspace.masc_dir config) "lane-addons") in
@@ -2262,11 +2262,11 @@ let test_detach_of_a_retained_record_keeps_the_declaration_when_cleanup_fails ()
     check bool "a failed historical cleanup is reported" true
       (Result.is_error (Runtime.dispatch ~config ~operation:Runtime.Detach (`Assoc ["instance_id", `String id])));
     check bool "the declaration is still there" true (Sys.file_exists path);
-    check bool "the container is still there" true (Fake.holds state.home (Store.digest id));
+    check bool "the container is still there" true (Fake.holds state.home (Agent_core_sha256.hex id));
     state.cleanup_available := true;
     ignore (dispatch config Runtime.Detach ["instance_id", `String id]);
     check bool "after the confirmed release the declaration is removed" false (Sys.file_exists path);
-    check bool "the container is released" false (Fake.holds state.home (Store.digest id)))
+    check bool "the container is released" false (Fake.holds state.home (Agent_core_sha256.hex id)))
 
 (* After an abnormal exit nothing but the engine knows which containers the
    dead server made. The first beat that finds the engine answering removes
@@ -2305,7 +2305,7 @@ let test_a_dead_servers_containers_are_swept_once_the_engine_answers () =
     let sweeps = !(state.sweeps) in
     ignore (reconcile config directory);
     check int "the sweep runs once per runtime" sweeps !(state.sweeps);
-    check bool "the live worker's container is untouched" true (Fake.holds state.home (Store.digest id));
+    check bool "the live worker's container is untouched" true (Fake.holds state.home (Agent_core_sha256.hex id));
     detach clock config id)
 
 (* Whether a refused container is looked at again is [Lifecycle.heal]'s call

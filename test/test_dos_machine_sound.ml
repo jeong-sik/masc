@@ -74,7 +74,7 @@ let moved moves =
 let clips_of moves = fst (moved moves)
 
 let pcm clips = String.concat "" (List.map (fun (clip : Dos_lane.sound_clip) -> clip.pcm) clips)
-let sha256 bytes = Agent_core_sha256.(to_hex (digest_string bytes))
+let sha256 bytes = Agent_core_sha256.hex bytes
 let samples bytes = Array.init (String.length bytes / 2) (fun i -> String.get_int16_le bytes (2 * i))
 
 (* Check 6: each clip starts where the one before it ended. *)

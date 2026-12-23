@@ -38,8 +38,6 @@ type failure =
   }
 [@@deriving yojson, show]
 
-let body_sha256 body = Agent_core_sha256.(to_hex (digest_string body))
-
 let observation ~capture_id ~provider ~model ~http_codec ~stream ~body =
   { phase = Pre_dispatch_serialization
   ; capture_id
@@ -48,7 +46,7 @@ let observation ~capture_id ~provider ~model ~http_codec ~stream ~body =
   ; http_codec
   ; stream
   ; body_bytes = String.length body
-  ; body_sha256 = body_sha256 body
+  ; body_sha256 = Agent_core_sha256.hex body
   ; message_rows = None
   }
 ;;
@@ -100,7 +98,7 @@ let%test "observation measures the exact serialized body" =
       ~body
   in
   actual.body_bytes = String.length body
-  && String.equal actual.body_sha256 (body_sha256 body)
+  && String.equal actual.body_sha256 (Agent_core_sha256.hex body)
 ;;
 
 let%test "observer rejection remains typed" =

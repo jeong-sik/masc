@@ -56,7 +56,7 @@ let cursor_of_string encoded =
 type found = { found_in : file; found_at : int; found_anchor : string; found_row : Yojson.Safe.t }
 
 let found ~(file : file) ~offset ~line row =
-  { found_in = file; found_at = offset; found_anchor = hash line; found_row = row }
+  { found_in = file; found_at = offset; found_anchor = Agent_core_sha256.hex line; found_row = row }
 
 type range_scan_outcome =
   | Reached_stop of {
@@ -202,7 +202,7 @@ let read ~config ~task_id ~max_events ?cursor () =
       let run () =
         let* workspace=match Fs_compat.inspect_owned_directory_chain ~ownership_root:root root with
           | Ok (Fs_compat.Owned_directory stat) ->
-            Ok (hash (Yojson.Safe.to_string (`List [`String root;`Int stat.st_dev;`Int stat.st_ino])))
+            Ok (Agent_core_sha256.hex (Yojson.Safe.to_string (`List [`String root;`Int stat.st_dev;`Int stat.st_ino])))
           | Ok Owned_directory_missing | Error _ -> Error Source_changed in
         let* all=inventory ~root ~held in
         let ceilings=match cursor with Some cursor -> cursor.ceilings | None -> capture all.files in

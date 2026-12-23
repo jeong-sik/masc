@@ -202,7 +202,7 @@ let test_original_response_observations_are_bound_to_each_visit () =
     check (pair int int) "passive damage cannot replay either provider" (1,1)
       (F.post_count wrong,F.post_count right);
     let module Receipt=Keeper_exact_walk_receipt in
-    let digest body=Agent_core_sha256.(to_hex (digest_string body)) in
+    let digest body=Agent_core_sha256.hex body in
     (match Receipt.response_observations receipt with
      | [first;second] ->
        check (list string) "original candidate order" ["first";"second"]
@@ -289,7 +289,7 @@ let test_original_responses_parse_failure_keeps_wire_status () =
      | [observation] ->
        check (option int) "the wire status remains 200" (Some 200) observation.http_status;
        check (option string) "the malformed output body is still bound"
-         (Some Agent_core_sha256.(to_hex (digest_string body))) observation.body_sha256;
+         (Some (Agent_core_sha256.hex body)) observation.body_sha256;
        check bool "the same parse observed in_progress" true
          (observation.lifecycle=Some (Receipt.Observed_status Receipt.In_progress))
      | [] | _ :: _ :: _ -> fail "expected the original Responses observation");

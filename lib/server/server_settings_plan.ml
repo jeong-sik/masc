@@ -471,7 +471,7 @@ let standing item ~name ~here_text text =
     else Ok (Change { diff = text_diff ~label:name ~before:here ~after:text })
 ;;
 
-let digest text = Agent_core_sha256.(digest_string text |> to_hex)
+let digest = Agent_core_sha256.hex
 
 type write =
   | Document of

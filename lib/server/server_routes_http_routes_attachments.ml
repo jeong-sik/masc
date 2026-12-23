@@ -1114,7 +1114,7 @@ let serve_document_rendition
        match outcome with
        | Document_renderer.Rendered r ->
          let body_str = Yojson.Safe.to_string body in
-         let content_digest = Auth.sha256_hash body_str in
+         let content_digest = Agent_core_sha256.hex body_str in
          let etag =
            Document_renderer.rendition_etag ~renderer:r.renderer ~content_digest
          in
@@ -1135,7 +1135,7 @@ let serve_document_rendition
          let etag_opt =
            match resolve_cached () with
            | Ok renderer ->
-             let content_digest = Auth.sha256_hash body_str in
+             let content_digest = Agent_core_sha256.hex body_str in
              Some (Document_renderer.rendition_etag ~renderer ~content_digest)
            | Error _ -> None
          in
@@ -1305,7 +1305,7 @@ let serve_document_page
                         let digest =
                           if String.equal out_bytes png_bytes
                           then png_sha256
-                          else Auth.sha256_hash out_bytes
+                          else Agent_core_sha256.hex out_bytes
                         in
                         Ok ("image/png", out_bytes, digest)
                       | Error err -> Error err))

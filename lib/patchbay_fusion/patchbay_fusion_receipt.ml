@@ -79,7 +79,7 @@ let make_request_id
     len_prefixed
       [ patch_id; cable_id; preset_slug; subject_key; event_id ]
   in
-  Ok (request_id_prefix ^ Fusion_evidence_store.sha256_hex framed)
+  Ok (request_id_prefix ^ Agent_core_sha256.hex framed)
 
 type patchbay_fusion_invocation =
   { run_id : string

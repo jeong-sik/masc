@@ -20,8 +20,6 @@ type runnable =
   ; definition_sha256 : string
   }
 
-let sha256_hex bytes = Agent_core_sha256.(digest_string bytes |> to_hex)
-
 (* The five fields in a fixed order, as one JSON array: each field is
    delimited, so no two definitions share the text. *)
 let runnable (definition : Keeper_group_check.t) =
@@ -39,7 +37,7 @@ let runnable (definition : Keeper_group_check.t) =
         ; Json_encode.string_list definition.steps
         ]
       |> Yojson.Safe.to_string
-      |> sha256_hex
+      |> Agent_core_sha256.hex
     in
     Ok { definition; runner; harness_sha256; timeout_sec; definition_sha256 }
 ;;
@@ -331,7 +329,7 @@ let start t ~sw (request : request) =
     ; timeout_sec = runnable.timeout_sec
     ; task = request.task
     ; artifacts = List.sort_uniq String.compare request.artifacts
-    ; deliverable_sha256 = sha256_hex request.deliverable
+    ; deliverable_sha256 = Agent_core_sha256.hex request.deliverable
     ; channel = request.channel
     }
   in

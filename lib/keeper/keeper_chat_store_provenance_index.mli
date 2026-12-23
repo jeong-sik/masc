@@ -137,9 +137,6 @@ val find_indexed_settled_failure :
     failure. An assistant terminal row still needs its own settlement row.
     Uses the same quarantine and slot-owner checks as the exact lookup. *)
 
-val content_sha256 : string -> string
-(** Lowercase hex sha256, the digest a [user_row] keeps. *)
-
 val find_indexed_user_row :
   provenance_index -> row_id:string -> (user_row option, string) result
 (** The user row [row_id], whoever wrote it: [Ok None] when no user row has

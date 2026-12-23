@@ -104,8 +104,6 @@ let error_to_string = function
     Printf.sprintf "%s/%s: the content does not match its digest" (Item.to_string item) name
 ;;
 
-let digest content = Agent_core_sha256.(digest_string content |> to_hex)
-
 let map_result f items =
   let rec loop acc = function
     | [] -> Ok (List.rev acc)
@@ -122,7 +120,7 @@ let document ~item ~name ~content ~sha256 =
   | Some name ->
     if not (String.is_valid_utf_8 content)
     then Error (Not_text { item; name })
-    else if not (String.equal sha256 (digest content))
+    else if not (String.equal sha256 (Agent_core_sha256.hex content))
     then Error (Digest_mismatch { item; name })
     else Ok { name; content; sha256 }
 ;;
@@ -157,7 +155,7 @@ let make ~origin ~left_out sections =
       (fun (item, documents) ->
         let* documents =
           map_result
-            (fun (name, content) -> document ~item ~name ~content ~sha256:(digest content))
+            (fun (name, content) -> document ~item ~name ~content ~sha256:(Agent_core_sha256.hex content))
             documents
         in
         section item documents)

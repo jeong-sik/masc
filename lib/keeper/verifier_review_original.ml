@@ -513,7 +513,7 @@ let content_to_json t =
 let seal content =
   let digest =
     let* canonical = Lane_addon_action.canonical (content_to_json content) in
-    Ok (Lane_addon_store.digest (Yojson.Safe.to_string canonical))
+    Ok (Agent_core_sha256.hex (Yojson.Safe.to_string canonical))
   in
   { content; digest }
 ;;

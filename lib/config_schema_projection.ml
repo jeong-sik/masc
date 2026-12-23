@@ -916,7 +916,7 @@ let runtime_schema_with_shipped ~base_path ~shipped_values =
   match raw_res with
   | Error msg -> Error (Store_unavailable ("runtime.toml read failed: " ^ msg))
   | Ok raw_text ->
-    let file_sha256 = Auth.sha256_hash raw_text in
+    let file_sha256 = Agent_core_sha256.hex raw_text in
     let doc_res =
       if String.equal (String.trim raw_text) ""
       then Ok []
@@ -1787,7 +1787,7 @@ let keeper_schema ~base_path ~is_create ~keeper_name_opt =
   match loaded_res with
   | Error _ as err -> err
   | Ok (file_exists, raw_text, doc) ->
-    let file_sha256 = Auth.sha256_hash raw_text in
+    let file_sha256 = Agent_core_sha256.hex raw_text in
     let by_cat : (config_category, field_spec list) Hashtbl.t = Hashtbl.create 8 in
     List.iter (fun c -> Hashtbl.replace by_cat c []) all_config_categories;
     let assigned_runtime_opt, runtime_choices =
@@ -1931,7 +1931,7 @@ let group_schema ~base_path ~id =
             ; keeper = None
             ; has_keeper_field = false
             ; file_exists = true
-            ; file_sha256 = Auth.sha256_hash raw
+            ; file_sha256 = Agent_core_sha256.hex raw
             ; categories =
                 [ { category = Cat_keepers_autonomy
                   ; id = config_category_to_string Cat_keepers_autonomy

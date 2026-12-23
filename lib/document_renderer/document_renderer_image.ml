@@ -774,7 +774,7 @@ let image_digest =
        Buffer.add_char buf '\000';
        Buffer.add_string buf contents)
     image_inputs;
-  Agent_core_sha256.(to_hex (digest_string (Buffer.contents buf)))
+  Agent_core_sha256.hex (Buffer.contents buf)
 ;;
 
 type setup_outcome =

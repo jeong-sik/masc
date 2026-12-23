@@ -3153,7 +3153,7 @@ let test_source_write_checks_observed_bytes_before_commit () =
     Alcotest.(check (list string)) "change is awaiting a fresh observation" [source_path]
       (List.map (fun (i : Source.invalidation) -> i.source_path) invalidated.invalidations);
     stale ();
-    let current_digest = "sha256:" ^ Agent_core_sha256.(to_hex (digest_string new_bytes)) in
+    let current_digest = "sha256:" ^ Agent_core_sha256.hex new_bytes in
     let current = write [claim "region west"; path; sha current_digest] |> receipt in
     Alcotest.(check string) "receipt binds the new bytes" current_digest (string_field "source_sha256" current);
     match Source.read_for_keepers_dir ~keepers_dir ~keeper_id:meta.name with

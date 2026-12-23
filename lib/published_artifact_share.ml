@@ -18,8 +18,6 @@ let valid_operation_id value =
   | Ok canonical -> String.equal value canonical
   | Error _ -> false
 
-let valid_sha256 = String_util.is_lowercase_sha256_hex
-
 let initial ~id ~shared =
   if not (Published_artifact.valid_id id) then Error (Invalid Published_artifact.invalid_id_message)
   else Ok { id; snapshot = { version = 0; shared }; latest = None }
@@ -31,7 +29,7 @@ let latest state = state.latest
 let valid_request request =
   valid_operation_id request.operation_id && valid_version request.expected_version
   && valid_version request.expected_artifact_revision && request.expected_artifact_revision > 0
-  && valid_sha256 request.expected_artifact_sha256
+  && String_util.is_lowercase_sha256_hex request.expected_artifact_sha256
 
 let receipt_snapshot receipt = match receipt.outcome with
   | Applied snapshot | Conflict snapshot -> snapshot

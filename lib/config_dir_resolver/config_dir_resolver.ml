@@ -34,11 +34,10 @@ type inputs = {
   base_path : string option;
 }
 
-let trim_opt = Env_config_core.trim_opt
 let existing_dir = Env_config_core.existing_dir
 let existing_file = Env_config_core.existing_file
 
-let initial_env_home = Sys.getenv_opt "HOME" |> trim_opt
+let initial_env_home = Sys.getenv_opt "HOME" |> String_util.option_trim
 
 let fallback_cwd_from_env () =
   let host = Host_config.from_env () in
@@ -152,14 +151,14 @@ let base_path_config_root ~cwd base_path =
   Filename.concat (Common.masc_dir_from_base_path ~base_path) config_dirname
 
 let path_from_local_masc (inputs : inputs) =
-  match trim_opt inputs.base_path with
+  match String_util.option_trim inputs.base_path with
   | None -> None
   | Some base_path ->
       let candidate = base_path_config_root ~cwd:inputs.cwd base_path in
       if config_signature_exists candidate then Some candidate else None
 
 let default_missing_root (inputs : inputs) =
-  match trim_opt inputs.base_path with
+  match String_util.option_trim inputs.base_path with
   | Some base_path -> base_path_config_root ~cwd:inputs.cwd base_path
   | None ->
       let cwd = absolute_path_from ~cwd:inputs.cwd inputs.cwd in

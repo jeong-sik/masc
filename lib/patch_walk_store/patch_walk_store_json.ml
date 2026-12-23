@@ -6,8 +6,6 @@
 
 open Result.Syntax
 
-let is_blank s = String.equal (String.trim s) ""
-
 let fields ~context ~allowed (json : Yojson.Safe.t) =
   match json with
   | `Assoc fields ->
@@ -36,7 +34,7 @@ let string ~context key (value : Yojson.Safe.t) =
     Error (Printf.sprintf "%s.%s: expected a string" context key)
 
 let non_blank ~context key s =
-  if is_blank s
+  if String_util.is_blank s
   then Error (Printf.sprintf "%s.%s: must not be blank" context key)
   else Ok s
 

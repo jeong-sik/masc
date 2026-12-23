@@ -29,9 +29,6 @@ val coverage : ?missing:string list -> source -> Yojson.Safe.t
     [missing] says what the worker could not use. It joins the source's own
     detail, and a source with something missing is not complete. *)
 
-val is_sha256 : string -> bool
-(** Whether the text is a lowercase SHA-256 digest. *)
-
 val evidence : Yojson.Safe.t -> (Yojson.Safe.t list, string) result
 (** An array of [{uri, sha256}], where [sha256] is null or a digest. *)
 

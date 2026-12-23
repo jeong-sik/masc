@@ -52,15 +52,12 @@ let decode_error_to_string error =
 
 let invalid field expectation = Error { field; expectation }
 
-let nonblank value =
-  let value = String.trim value in
-  if String.equal value "" then None else Some value
 ;;
 
 let required_string fields key =
   match List.assoc_opt key fields with
   | Some (`String value) ->
-    (match nonblank value with
+    (match String_util.trim_nonempty value with
      | Some value -> Ok value
      | None -> invalid key "must be a non-empty string")
   | _ -> invalid key "must be a non-empty string"
@@ -70,7 +67,7 @@ let required_nullable_string fields key =
   match List.assoc_opt key fields with
   | Some `Null -> Ok None
   | Some (`String value) ->
-    (match nonblank value with
+    (match String_util.trim_nonempty value with
      | Some value -> Ok (Some value)
      | None -> invalid key "must be null or a non-empty string")
   | _ -> invalid key "must be null or a non-empty string"

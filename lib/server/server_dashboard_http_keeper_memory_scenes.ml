@@ -222,7 +222,7 @@ let handle_post ?(now = Time_compat.now) ?render ~reauthorize state reqd target 
       match Workspace.validate_expected_workspace ~config json with
       | Error Workspace.Invalid_workspace_precondition -> Shared.error reqd `Bad_request "invalid_workspace_precondition"
       | Error Workspace.Workspace_precondition_failed -> Shared.error reqd `Conflict "workspace_precondition_failed"
-      | Ok (`Assoc ["revision", `String revision]) when Store.is_scene_revision revision ->
+      | Ok (`Assoc ["revision", `String revision]) when String_util.is_lowercase_sha256_hex revision ->
         let binding = Keeper_memory_writers.binding ~base_path:config.base_path in
         let read () = current ~config ~binding ~reauthorize ~moment target in
         let read_source = require_current read revision in

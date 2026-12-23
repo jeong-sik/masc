@@ -23,7 +23,7 @@ let text ?(of_ = "") fields key = match member fields key with
 
 let digest fields key =
   let* value = text ~of_:"render." fields key in
-  if Worker.is_sha256 value then Ok value else Error ("render." ^ key ^ " is not a SHA-256 digest")
+  if String_util.is_lowercase_sha256_hex value then Ok value else Error ("render." ^ key ^ " is not a SHA-256 digest")
 
 (* The name of the instrument. A phrase without one plays the SoundFont. *)
 let instrument fields =

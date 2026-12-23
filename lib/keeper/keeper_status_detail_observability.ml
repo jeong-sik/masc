@@ -1,9 +1,5 @@
 (** Model observability helpers for keeper status detail. *)
 
-let nonempty_trimmed raw =
-  let trimmed = String.trim raw in
-  if trimmed = "" then None else Some trimmed
-
 type runtime_sample =
   { runtime_id : string option
   ; turn_id : int option
@@ -157,7 +153,7 @@ let model_observability_json ~current_runtime_id ~runtime_blocker_class
       runtime_blocker_class
   in
   let runtime_id =
-    Option.value ~default:"" (nonempty_trimmed current_runtime_id)
+    Option.value ~default:"" (String_util.trim_nonempty current_runtime_id)
   in
   `Assoc
     [ ( "runtime_id"

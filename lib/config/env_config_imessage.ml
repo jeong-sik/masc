@@ -56,11 +56,11 @@ let unavailable_reason () = unavailable_reason_of_state (connector_state ())
 let configure_runtime_config (cfg : runtime_config) =
   Atomic.set
     runtime_config_ref
-    { reply_mode = Env_config_core.trim_opt cfg.reply_mode
-    ; poll_interval_sec = Env_config_core.trim_opt cfg.poll_interval_sec
-    ; chat_db_path = Env_config_core.trim_opt cfg.chat_db_path
-    ; self_chat_guid = Env_config_core.trim_opt cfg.self_chat_guid
-    ; cursor_path = Env_config_core.trim_opt cfg.cursor_path
+    { reply_mode = String_util.option_trim cfg.reply_mode
+    ; poll_interval_sec = String_util.option_trim cfg.poll_interval_sec
+    ; chat_db_path = String_util.option_trim cfg.chat_db_path
+    ; self_chat_guid = String_util.option_trim cfg.self_chat_guid
+    ; cursor_path = String_util.option_trim cfg.cursor_path
     }
 ;;
 
@@ -74,7 +74,7 @@ let resolve_opt ~override (knob : Env_setting.String_opt_knob.t) =
      | Some _ as env_value -> env_value
      | None ->
        Config_boot_overrides.get_opt (Env_setting.String_opt_knob.env_name knob)
-       |> Env_config_core.trim_opt)
+       |> String_util.option_trim)
 ;;
 
 (* Apple's fixed location, relative to the account's home. *)

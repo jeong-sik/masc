@@ -119,7 +119,8 @@
   time_compat
   masc_log
   eio_main
-  eio))
+  eio
+  masc.string_util))
 
 (executable
  (name keeper_store_layout_manifest)
@@ -320,7 +321,8 @@
   masc_keeper_types_profile_sandbox
   unix
   uri
-  yojson))
+  yojson
+  masc.string_util))
 
 (executable
  (name masc_tui)

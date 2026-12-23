@@ -27,15 +27,12 @@ let cost_store () =
   |> fun base_path -> Cost_ledger.store_of_base_path ~base_path
 ;;
 
-let nonblank value =
-  let trimmed = String.trim value in
-  if String.equal trimmed "" then None else Some trimmed
 ;;
 
 let validate_log_input ~agent ~model ~input_tokens ~output_tokens ~cost_usd =
-  if nonblank agent = None
+  if String_util.trim_nonempty agent = None
   then Error "--agent is required for --log"
-  else if nonblank model = None
+  else if String_util.trim_nonempty model = None
   then Error "--model is required for --log"
   else if input_tokens < 0
   then Error "--input-tokens must be non-negative"
@@ -391,7 +388,7 @@ let run () =
      with
      | Error message -> fatal message
      | Ok () ->
-       let task_id = nonblank !task_id in
+       let task_id = String_util.trim_nonempty !task_id in
        (match
           log_cost
             ~agent:(String.trim !agent)

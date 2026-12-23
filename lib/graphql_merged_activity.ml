@@ -111,10 +111,6 @@ let opt_list key json =
   | Some (`List xs) -> xs
   | Some _ | None -> []
 
-let non_blank raw =
-  let trimmed = String.trim raw in
-  if String.equal trimmed "" then None else Some trimmed
-
 (* ------------------------------------------------------------------------- *)
 (* Authorization (fail closed, matches REST + GraphQL source boundaries)     *)
 (* ------------------------------------------------------------------------- *)
@@ -404,7 +400,7 @@ let read_keeper_forks_summary ~(config : Workspace.config) ~keeper ~view ~limit 
 
 let read_keeper_forks_fleet ~(auth : authorized) ~keeper ~view ~limit_per_keeper
     : (fleet_forks_view, Gql_field_error.t) result =
-  let keeper_filter = Option.bind keeper non_blank in
+  let keeper_filter = Option.bind keeper String_util.trim_nonempty in
   let* reads_keeper, keeper_filter =
     require_keeper_scope ~auth ~keeper_filter
   in
@@ -528,8 +524,8 @@ let read_merged_activity ~(auth : authorized) ~first ~after ~sources ~keeper
     | Some list -> list
   in
   let wants s = List.exists (fun x -> x = s) requested in
-  let keeper_filter = Option.bind keeper non_blank in
-  let search_filter = Option.bind search non_blank in
+  let keeper_filter = Option.bind keeper String_util.trim_nonempty in
+  let search_filter = Option.bind search String_util.trim_nonempty in
   let* reads_keeper, keeper_filter =
     require_keeper_scope ~auth ~keeper_filter
   in

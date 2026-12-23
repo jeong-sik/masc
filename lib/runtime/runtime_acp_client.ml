@@ -962,16 +962,11 @@ let merge_tool_kind ~(prior : tool_kind option) ~(incoming : tool_kind option)
                 (tool_kind_to_string i))))
 ;;
 
-let trim_nonempty_opt = function
-  | Some s ->
-    let trimmed = String.trim s in
-    if trimmed = "" then None else Some trimmed
-  | None -> None
 ;;
 
 let first_non_empty_json_string keys json =
   List.find_map
-    (fun key -> trim_nonempty_opt (json_string_opt key json))
+    (fun key -> String_util.option_trim (json_string_opt key json))
     keys
 ;;
 
@@ -1029,11 +1024,11 @@ let grok_unread_use_tool_kind = "use_tool:unread"
 
 let parse_tool_call_wire (json : Yojson.Safe.t) : tool_call_wire =
   let tool_call_id =
-    Option.value (trim_nonempty_opt (json_string_opt "toolCallId" json)) ~default:""
+    Option.value (String_util.option_trim (json_string_opt "toolCallId" json)) ~default:""
   in
-  let title = trim_nonempty_opt (json_string_opt "title" json) in
-  let name = trim_nonempty_opt (json_string_opt "name" json) in
-  let kind = Option.map tool_kind_of_string (trim_nonempty_opt (json_string_opt "kind" json)) in
+  let title = String_util.option_trim (json_string_opt "title" json) in
+  let name = String_util.option_trim (json_string_opt "name" json) in
+  let kind = Option.map tool_kind_of_string (String_util.option_trim (json_string_opt "kind" json)) in
   let meta = json_field "_meta" json in
   let meta_server_name =
     Option.bind
@@ -1070,7 +1065,7 @@ let parse_tool_call_wire (json : Yojson.Safe.t) : tool_call_wire =
     | None -> []
     | Some entries ->
       List.filter_map
-        (fun item -> trim_nonempty_opt (json_string_opt "path" item))
+        (fun item -> String_util.option_trim (json_string_opt "path" item))
         entries
   in
   { tool_call_id; title; name; kind; meta_server_name; meta_tool_name; raw_input; locations }
@@ -1864,7 +1859,7 @@ let should_allow_permission ~driver ~policy ~title ~kind =
   in
   let wire =
     { tool_call_id = ""
-    ; title = trim_nonempty_opt (Some title)
+    ; title = String_util.option_trim (Some title)
     ; name = None
     ; kind
     ; meta_server_name = None
@@ -2130,7 +2125,7 @@ let session_fields ~session_id json =
   ; current_mode_id
   ; available_modes
   ; current_model_id
-  ; reported_model_id = trim_nonempty_opt current_model_id
+  ; reported_model_id = String_util.option_trim current_model_id
   ; reported_effort = None
   ; available_models
   ; config_options = parse_config_options json
@@ -4507,7 +4502,7 @@ let find_model_option ~driver options =
 ;;
 
 let option_model (option : config_option) =
-  trim_nonempty_opt (Some option.current_value)
+  String_util.option_trim (Some option.current_value)
 ;;
 
 (* No model entry leaves the observation alone. A model entry with

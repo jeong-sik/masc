@@ -412,14 +412,11 @@ let decision_kind_of_string value =
   | _ -> None
 ;;
 
-let non_empty_reason reason =
-  let reason = String.trim reason in
-  if String.equal reason "" then None else Some reason
 ;;
 
 let approval_decision_kind_and_reason = function
   | Decision.Approve -> Decision_approve, None
-  | Decision.Reject reason -> Decision_reject, non_empty_reason reason
+  | Decision.Reject reason -> Decision_reject, String_util.trim_nonempty reason
 ;;
 
 let audit_location ~base_path =

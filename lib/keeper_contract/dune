@@ -22,4 +22,5 @@
   masc.masc_core
   masc.masc_types
   masc.masc_turn
-  yojson))
+  yojson
+  masc.string_util))

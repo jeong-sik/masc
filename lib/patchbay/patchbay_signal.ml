@@ -684,8 +684,6 @@ let validation_error_to_string = function
         cable_id
   | Turnless_cycle error -> FC.cycle_error_to_string error
 
-let is_blank s = String.equal (String.trim s) ""
-
 let check_unique_non_blank names =
   if names = [] then
     Error "must declare at least one entry"
@@ -693,7 +691,7 @@ let check_unique_non_blank names =
     let rec loop seen = function
       | [] -> Ok ()
       | name :: rest ->
-          if is_blank name then
+          if String_util.is_blank name then
             Error "entry name must not be blank"
           else if List.exists (String.equal name) seen then
             Error (Printf.sprintf "duplicate entry '%s'" name)
@@ -815,9 +813,9 @@ let validate_graph ~patch_id ~utilities ~walks ~cables =
   in
   let cable_ids = List.map (fun (cable : cable) -> cable.id) cables in
   let cable_id_errors =
-    (if List.exists is_blank cable_ids then [ Empty_cable_id ] else [])
+    (if List.exists String_util.is_blank cable_ids then [ Empty_cable_id ] else [])
     @ (duplicates ~equal:String.equal
-         (List.filter (fun id -> not (is_blank id)) cable_ids)
+         (List.filter (fun id -> not (String_util.is_blank id)) cable_ids)
       |> List.map (fun id -> Duplicate_cable_id id))
   in
   let fc_utilities =

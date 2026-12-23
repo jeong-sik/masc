@@ -10,11 +10,6 @@ type authorized =
   ; reads_keeper : (string -> bool) option
   }
 
-let trim_nonblank = function
-  | None -> None
-  | Some s ->
-    let t = String.trim s in
-    if String.equal t "" then None else Some t
 ;;
 
 (* ------------------------------------------------------------------------- *)
@@ -409,7 +404,7 @@ type task_inspection_deletion_view =
 let parse_memory_diff_args ~reads_keeper ~scope ~keeper ~window ~from_rev ~to_rev =
   let open Result.Syntax in
   let* parsed_scope =
-    match scope, trim_nonblank keeper with
+    match scope, String_util.option_trim keeper with
     | Mds_world, None -> Ok Mdp.Scope_world
     | Mds_world, Some _ ->
       Error (Gql_field_error.Failed "keeper parameter is not valid when scope=WORLD")

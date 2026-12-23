@@ -41,10 +41,10 @@ let transaction t path decide = match t.io with
 let existing_transaction t path decide = match t.io with
   | None -> Fs_compat.update_existing_private_file_durable_locked_result path decide
   | Some io -> Fs_compat.update_existing_private_file_durable_locked_with_io_for_testing ~io path decide
-let valid_digest = String_util.is_lowercase_sha256_hex
+
 let validate (p : payload) =
   if String.trim p.caller="" || String.trim p.content="" then Error (Invalid_input "caller and content are required")
-  else if not (valid_digest p.artifact_sha256) then Error (Invalid_input "artifact SHA-256 is required")
+  else if not (String_util.is_lowercase_sha256_hex p.artifact_sha256) then Error (Invalid_input "artifact SHA-256 is required")
   else if List.exists (fun name -> String.trim name="") p.recipients
     || List.length p.recipients <> List.length (List.sort_uniq String.compare p.recipients)
   then Error (Invalid_input "recipient snapshot must contain unique nonblank names") else Ok ()
@@ -328,7 +328,7 @@ let pending_markers t = pending_markers_after_scan t ~after_scan:(fun () -> ())
 let reconcile t name = protect (fun () ->
   if not (Filename.check_suffix name ".jsonl") then Ok Retired else
   let digest=String.sub name 0 (String.length name-6) in
-  if not (valid_digest digest) then Error (Corrupt "invalid pending journal filename") else
+  if not (String_util.is_lowercase_sha256_hex digest) then Error (Corrupt "invalid pending journal filename") else
   let filename=Filename.concat t.root name in
   let outcome=existing_transaction t filename
     (fun bytes ->

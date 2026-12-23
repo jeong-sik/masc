@@ -95,8 +95,6 @@ let gap_message = function
   | Voice_is_blank -> "speech out needs a default voice"
 ;;
 
-let blank_text value = String.equal (String.trim value) ""
-
 (* Required fields, per provider and section, in the order the steps ask.
 
    An OpenAI-compatible endpoint needs an address and may go without a
@@ -126,15 +124,15 @@ let gaps draft =
   List.filter
     (fun gap ->
       match gap with
-      | Endpoint_id_is_blank -> blank_text draft.endpoint_id
-      | Address_is_blank -> blank_text draft.address
-      | Credential_variable_is_blank -> blank_text draft.credential_variable
-      | Model_is_blank -> blank_text draft.model
-      | Voice_is_blank -> blank_text draft.voice)
+      | Endpoint_id_is_blank -> String_util.is_blank draft.endpoint_id
+      | Address_is_blank -> String_util.is_blank draft.address
+      | Credential_variable_is_blank -> String_util.is_blank draft.credential_variable
+      | Model_is_blank -> String_util.is_blank draft.model
+      | Voice_is_blank -> String_util.is_blank draft.voice)
     required
 ;;
 
-let optional value = if blank_text value then None else Some (String.trim value)
+let optional value = if String_util.is_blank value then None else Some (String.trim value)
 
 let endpoint_of_draft ?voice draft : Voice_config.endpoint =
   let kind = kind_of_provider draft.provider in

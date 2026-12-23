@@ -19,4 +19,5 @@
  (flags
   (:standard -w +4 -w +33 -w +37))
  (libraries base64 eio otoml uri yojson unix masc.auth masc.fs_compat masc.masc_core
-  masc.embedded_config masc.http_client masc.masc_random_id))
+  masc.embedded_config masc.http_client masc.masc_random_id
+  masc.string_util))

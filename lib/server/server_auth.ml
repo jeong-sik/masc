@@ -1,8 +1,6 @@
 
 open Server_utils
 
-let trim_opt = Env_config_core.trim_opt
-
 let is_loopback_host = Host_address.is_loopback_host
 
 let is_unspecified_host = Host_address.is_unspecified_host
@@ -32,14 +30,14 @@ let request_auth_credential_from_request request =
   let bearer =
     Option.bind
       (Option.bind authorization bearer_token_from_header)
-      (fun token -> trim_opt (Some token))
+      (fun token -> String_util.option_trim (Some token))
   in
   match bearer with
   | Some token -> Parsed_credential token
   | None ->
       (match internal, authorization with
        | Some token, _ ->
-           (match trim_opt (Some token) with
+           (match String_util.option_trim (Some token) with
             | Some token -> Parsed_credential token
             | None -> Malformed_credential token)
        | None, Some raw -> Malformed_credential raw
@@ -78,7 +76,7 @@ let observer_sse_query_credential_from_request request =
       (match query_param request "token" with
        | None -> Absent_credential
        | Some raw ->
-           (match trim_opt (Some raw) with
+           (match String_util.option_trim (Some raw) with
             | Some token -> Parsed_credential token
             | None -> Malformed_credential raw))
   | _ -> Absent_credential

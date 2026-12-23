@@ -7,7 +7,7 @@
 
 import { formatTimestampKo } from '../../lib/format-time'
 import { html } from '../../lib/html'
-import { Fragment, useRef, useState, type SyntheticEvent } from 'react'
+import { Fragment, useRef, useState, type RefObject, type SyntheticEvent } from 'react'
 import { actionGuide, choiceLabel, fieldGuide } from './addon-action-guide'
 import type { LaneAddonInstanceRow, LaneAddonReadingSpec } from './types'
 
@@ -28,7 +28,7 @@ function unavailable(reason: string): ReadingValue {
 }
 
 /** A JSON integer outside JavaScript's exact range would be shown rounded. */
-function hasUnsafeNumber(value: unknown): boolean {
+export function hasUnsafeNumber(value: unknown): boolean {
   const pending: unknown[] = [value]
   while (pending.length > 0) {
     const current = pending.pop()
@@ -229,7 +229,7 @@ export function buildAction(variant: Json, draft: Readonly<Record<string, string
     if (text === '') {
       // An empty string is a value only where the schema requires the member.
       if (!required.includes(name)) continue
-      if (property.type !== 'string') throw new Error(`${name}: 값을 입력해야 합니다.`)
+      if (property.type !== 'string' || (typeof property.minLength === 'number' && property.minLength > 0)) throw new Error(`${name}: 값을 입력해야 합니다.`)
     }
     if (property.type === 'string') {
       action.push([name, text])
@@ -256,12 +256,30 @@ export const inputStyle = {
   borderRadius: 'var(--radius-sm)',
 }
 
+/** One row action being filled: `schema` is its one alternative, and the `locked` members are not offered for editing. */
+export interface RowForm {
+  readonly locked: Json
+  readonly title: string
+  readonly firstField: RefObject<HTMLElement | null>
+  readonly onCancel: () => void
+}
+
+/** The alternative with its locked members taken out, so the form asks only for the rest. */
+function withoutLocked(variant: Json, locked: Json): Json {
+  return {
+    ...variant,
+    properties: Object.fromEntries(Object.entries(variant.properties as Json).filter(([name]) => !Object.hasOwn(locked, name))),
+    required: requiredNames(variant).filter((name) => !Object.hasOwn(locked, name)),
+  }
+}
+
 /** Mount with a key per worker incarnation so a draft never crosses instances. */
-export function LaneAddonActionForm({ schema, addon = '', workshop = false, unavailable, onSubmit, onInvalid }: {
+export function LaneAddonActionForm({ schema, addon = '', workshop = false, unavailable, row, onSubmit, onInvalid }: {
   readonly schema: Json
   readonly addon?: string
   readonly workshop?: boolean
   readonly unavailable?: string | null
+  readonly row?: RowForm
   readonly onSubmit: (action: Json) => void | Promise<void>
   readonly onInvalid: (message: string) => void
 }) {
@@ -277,15 +295,17 @@ export function LaneAddonActionForm({ schema, addon = '', workshop = false, unav
   const guides = variants?.map((v, index) => actionGuide(addon, v, index, workshop)) ?? []
   const guide = guides[variantIndex] ?? guides[0]
   const translated = guide?.translated ?? false
+  /** The alternative the operator fills. */
+  const open = variant && row ? withoutLocked(variant, row.locked) : variant
 
   const submit = async () => {
     if (unavailable || sending.current) return
     try {
-      const value: unknown = showRaw ? JSON.parse(rawJson) : buildAction(variant!, draft)
+      const value: unknown = showRaw ? JSON.parse(rawJson) : buildAction(open!, draft)
       if (!isRecord(value)) throw new Error('JSON 객체가 필요합니다.')
       sending.current = true
       setBusy(true)
-      await onSubmit(value)
+      await onSubmit(row ? { ...value, ...row.locked } : value)
     } catch (err) {
       onInvalid(err instanceof Error ? err.message : String(err))
     } finally {
@@ -294,7 +314,7 @@ export function LaneAddonActionForm({ schema, addon = '', workshop = false, unav
     }
   }
 
-  const field = (name: string, raw: unknown) => {
+  const field = (name: string, raw: unknown, index: number) => {
     const property = isRecord(raw) ? raw : {}
     const choices = choicesOf(property)
     const value = draft[name] ?? ''
@@ -302,22 +322,23 @@ export function LaneAddonActionForm({ schema, addon = '', workshop = false, unav
       const next = (e.target as HTMLInputElement).value
       setDraft((prev) => ({ ...prev, [name]: next }))
     }
-    const required = requiredNames(variant!).includes(name)
+    const required = requiredNames(open!).includes(name)
+    const ref = index === 0 ? row?.firstField : undefined
     const { label, hint, format } = fieldGuide(name, property, translated)
     // buildAction inserts required singletons. An optional singleton must remain a choice.
     if (translated && required && choices?.length === 1 && guide?.fixed?.key === name) return null
     const control = choices
       ? required && choices.length === 1
-        ? html`<input name=${name} className="mono" readOnly value=${String(choices[0])} style=${inputStyle} />`
+        ? html`<input ref=${ref} name=${name} className="mono" readOnly value=${String(choices[0])} style=${inputStyle} />`
         : html`
-            <select className="ap-select" name=${name} value=${value} onChange=${onInput}>
+            <select ref=${ref} className="ap-select" name=${name} value=${value} onChange=${onInput}>
               <option value="">${required ? '선택…' : '(보내지 않음)'}</option>
               ${choices.map((choice, i) => html`<option key=${i} value=${String(i)}>${choiceLabel(name, choice, translated)}</option>`)}
             </select>
           `
       : property.type === 'string' || property.type === 'integer' || property.type === 'number'
-        ? html`<input name=${name} type="text" inputMode=${property.type === 'string' ? 'text' : 'decimal'} value=${value} onInput=${onInput} style=${inputStyle} />`
-        : html`<textarea name=${name} rows=${2} className="mono" placeholder="JSON" value=${value} onInput=${onInput} style=${inputStyle} />`
+        ? html`<input ref=${ref} name=${name} type="text" inputMode=${property.type === 'string' ? 'text' : 'decimal'} value=${value} onInput=${onInput} style=${inputStyle} />`
+        : html`<textarea ref=${ref} name=${name} rows=${2} className="mono" placeholder="JSON" value=${value} onInput=${onInput} style=${inputStyle} />`
     return html`
       <label key=${`${variantIndex}-${name}`}>
         <span>${label} <small>${required ? choices?.length === 1 ? '자동' : '필수' : '선택'}${format && ` · ${format}`}</small></span>
@@ -329,7 +350,7 @@ export function LaneAddonActionForm({ schema, addon = '', workshop = false, unav
 
   return html`
     <div className="la-command" data-testid="addon-action-form" aria-busy=${busy}>
-      ${!showRaw && variants!.length > 1 && html`
+      ${!showRaw && !row && variants!.length > 1 && html`
         <label>
           <span>할 일</span>
           <select className="ap-select" data-testid="addon-action-variant" value=${String(variantIndex)}
@@ -341,7 +362,7 @@ export function LaneAddonActionForm({ schema, addon = '', workshop = false, unav
         </label>
       `}
       ${!showRaw && guide && html`
-        ${variants!.length === 1 && html`<strong>${guide.title}</strong>`}
+        ${!row && variants!.length === 1 && html`<strong>${guide.title}</strong>`}
         ${guide.hint && html`<p>${guide.hint}</p>`}
       `}
       ${showRaw
@@ -353,24 +374,25 @@ export function LaneAddonActionForm({ schema, addon = '', workshop = false, unav
                 onInput=${(e: SyntheticEvent) => setRawJson((e.target as HTMLTextAreaElement).value)} />
             </label>
           `
-        : Object.entries(variant!.properties as Json).map(([name, property]) => field(name, property))}
+        : Object.entries(open!.properties as Json).map(([name, property], index) => field(name, property, index))}
       ${unavailable && html`<p role="status">${unavailable}</p>`}
       <div className="la-toolbar">
         <button type="button" className="btn-primary" disabled=${!!unavailable || busy} onClick=${submit}>
-          ${busy ? '요청 중…' : showRaw || !translated ? '액션 실행' : guide?.title}
+          ${busy ? '요청 중…' : row ? row.title : showRaw || !translated ? '액션 실행' : guide?.title}
         </button>
+        ${row && html`<button type="button" className="btn-ghost" disabled=${busy} onClick=${row.onCancel}>취소</button>`}
         ${rawMode && variant !== null && html`
           <button type="button" className="btn-ghost" onClick=${() => setRawMode(false)}>입력 폼으로 돌아가기</button>
         `}
       </div>
-      <details>
+      ${!row && html`<details>
         <summary>고급 입력 · 명령과 입력 형식 보기</summary>
         ${variant && !showRaw && html`
           <p>직접 작성하면 위에서 입력한 값은 전송되지 않습니다.</p>
           <button type="button" className="btn-ghost" onClick=${() => setRawMode(true)}>JSON 직접 입력</button>
         `}
         <pre className="mono" style=${{ whiteSpace: 'pre-wrap', fontSize: 'var(--fs-11)' }}>${JSON.stringify(schema, null, 2)}</pre>
-      </details>
+      </details>`}
     </div>
   `
 }

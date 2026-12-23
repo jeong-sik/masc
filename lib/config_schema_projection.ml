@@ -482,6 +482,9 @@ let category_of_runtime_namespace : Runtime_toml_namespace.t -> config_category 
   | Runtime_toml_namespace.Sandbox
   | Runtime_toml_namespace.Lane_addons
   | Runtime_toml_namespace.Session
+  | Runtime_toml_namespace.Keeper_oauth
+  | Runtime_toml_namespace.Mcp_client
+  | Runtime_toml_namespace.One_password
   | Runtime_toml_namespace.Host_pressure -> Cat_sandbox_infra
   | Runtime_toml_namespace.Voice
   | Runtime_toml_namespace.Voice_bridge

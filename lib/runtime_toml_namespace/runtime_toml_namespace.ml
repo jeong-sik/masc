@@ -59,6 +59,9 @@ type t =
   | Slack_caches
   | Patch_walks
   | Graphql_hive
+  | Keeper_oauth
+  | Mcp_client
+  | One_password
 [@@deriving enumerate]
 
 let key = function
@@ -122,6 +125,9 @@ let key = function
   | Slack_caches -> "slack_caches"
   | Patch_walks -> "patch_walks"
   | Graphql_hive -> "graphql_hive"
+  | Keeper_oauth -> "keeper_oauth"
+  | Mcp_client -> "mcp_client"
+  | One_password -> "one_password"
 ;;
 
 let path table rest = key table ^ "." ^ rest

@@ -15,6 +15,7 @@ import { everyStep } from './model-types'
 import { useModels } from './models-view'
 import { Orders } from './orders'
 import { ReplaceModel } from './replace-model'
+import { WayBack } from './undo-bar'
 import { say } from './words'
 
 export function Head({ focusKept, children }: { readonly focusKept?: ReturnType<typeof useFocusKept>; readonly children?: ReactNode }) {
@@ -36,6 +37,7 @@ export function Body() {
       ${!isFirst && html`<${Headline} />`}
       ${!isFirst && mayChange && html`
         <div className="mdl-head-acts">
+          <${WayBack} />
           ${everyStep(stored).length > 0 && html`<button type="button" className="btn-ghost" onClick=${() => setReplaces(true)}>${say('모델 바꾸기', 'Replace a model')}</button>`}
           <button type="button" className="btn-ghost" data-focus-home autoFocus=${first === 'closed'} onClick=${() => openConnect()}>${say('계정 연결', 'Connect an account')}</button>
         </div>

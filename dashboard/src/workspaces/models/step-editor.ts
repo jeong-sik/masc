@@ -11,7 +11,7 @@ import { isUnmodifiedKeyDown } from '../../lib/keyboard'
 import { ShellIcon } from '../../shell/icons'
 import { AlsoChanged } from './also-changed'
 import { ContextDrops } from './context-drop'
-import type { Edit } from './edit'
+import { isHeldBy, type Edit } from './edit'
 import { ModelPicker } from './model-picker'
 import { useOf, type Caller } from './model-types'
 import { useModels } from './models-view'
@@ -94,7 +94,8 @@ export function StepEditor(props: StepEditorProps) {
   const { many, from = 0, isReady = true } = props
   const { stored } = useModels()
   const saving = useSaving()
-  const [drafts, setDrafts] = useState(props.first)
+  const [begun] = useState(props.first)
+  const [drafts, setDrafts] = useState(begun)
   const [at, setAt] = useState(0)
   const draft = drafts[at]
   /** The drafts as they would be saved. */
@@ -122,6 +123,8 @@ export function StepEditor(props: StepEditorProps) {
   const change = saving.field((next: StepDraft) => setDrafts(withDraft(drafts, at, next)))
   const canSave = isReady && drafts.length > 0 && unfinished.length === 0
   const edit = drafts.length > 0 ? props.edit(ready) : null
+  // What moves a step, or takes it out, is saved with the press. Until something is chosen there is nothing to save or to cancel.
+  const isUntouched = !many && (drafts === begun || (unfinished.length === 0 && edit !== null && isHeldBy(stored, edit)))
   const reach = readyDraft && props.reach(at, alsoChanged(stored, readyDraft, props.caller).length > 0)
   const leftBehind = many ? [] : props.first.flatMap((entry) => (draft && entry.service !== draft.service ? entry.request : []))
 
@@ -162,8 +165,8 @@ export function StepEditor(props: StepEditorProps) {
           <div className="mdl-editor-acts">
             ${props.acts?.(saving.save)}
             <span className="mdl-acts-end">
-              <button type="button" className="btn-ghost" onClick=${props.onClose}>${say('취소', 'Cancel')}</button>
-              <${SaveButton} saving=${saving} label=${props.saveLabel} canSave=${canSave} />
+              <button type="button" className="btn-ghost" onClick=${props.onClose}>${isUntouched ? say('닫기', 'Close') : say('취소', 'Cancel')}</button>
+              ${!isUntouched && html`<${SaveButton} saving=${saving} label=${props.saveLabel} canSave=${canSave} />`}
             </span>
           </div>
         </div>

@@ -182,9 +182,10 @@ function more(settings: ModelSettings, service: ModelService, listings: Listings
       .filter(({ model }) => !partly.some((one) => one.model === model))
       .map((listed) => known(service, listings, listed.model) ?? asOffer(listed))
       .filter((offer) => !serves(offer, uses))
-    // Told once, where the row of the model was before the other account was asked.
+    // Told where the row of the model was before the other account was asked, and by an account that has nothing else to tell.
     const ownPartly = partly.filter(({ model }) => own.some((listed) => listed.model === model))
-    const count = fit.length + ownPartly.length
+    const toTell = fit.length + ownPartly.length > 0 ? ownPartly : partly
+    const count = fit.length + toTell.length
     const rows = fit
       .filter(({ model }) => finds(query, service, model))
       .map((listed): ModelRow => ({
@@ -192,7 +193,7 @@ function more(settings: ModelSettings, service: ModelService, listings: Listings
         window: listed.window, listed, foundOn: saidOf(service, listings, listed.model).foundOn, isTyped: false, after: id,
       }))
     const { ko, en } = accountName(settings, name)
-    const said = partlyWords(settings, ownPartly.filter(({ model }) => finds(query, service, model)))
+    const said = partlyWords(settings, toTell.filter(({ model }) => finds(query, service, model)))
     return {
       id,
       head: say(`${ko} 계정에서 찾은 모델`, `Found on ${en}`),

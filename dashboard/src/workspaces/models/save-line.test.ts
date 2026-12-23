@@ -224,6 +224,24 @@ it('takes the last save back on the newest settings, and asks first when somebod
   expect(server.sent[1]).toEqual({ revision: 'r4', changes: ['back'] })
 })
 
+it('asks once more when the question whether to take it back all the same was closed', async () => {
+  const swapped = [opus, sol, glm]
+  const { server, line } = begin()
+  const before = stepAt([sol, opus, glm], 0)
+  if (!before) throw new Error('no step')
+  server.saves(at('r2', swapped), ['back'])
+  await line.save(moveStep(MAIN, before, sol, 1))
+  server.held.value = server.now = at('r3', [opus, sol])
+  expect((await line.takeBack()).kind).toBe('overtaken')
+  line.dismissUndo()
+  expect(line.undo.value).toMatchObject({ isShown: false, outcome: null })
+  expect([(await line.takeBack()).kind, line.undo.value?.isShown, server.sent.length]).toEqual(['overtaken', true, 1])
+  server.saves(at('r4', [sol, opus, glm]))
+  expect((await line.takeBack()).kind).toBe('saved')
+  line.dismissUndo()
+  expect(line.undo.value).toBeNull()
+})
+
 it.each([
   ['a model that was replaced everywhere', replaceModel(first, sol, { ...draftOf(first, sol), model: 'luna' }, {}), at('r2', [{ ...sol, model: 'luna' }, opus, glm])],
   ['an order that was removed', removeOrder(first, 'review', 'main'), makeExample({ revision: 'r2', orders: [makeOrder('main', [sol, opus, glm])], keepers: [] })],

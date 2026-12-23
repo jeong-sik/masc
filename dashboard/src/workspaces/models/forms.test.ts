@@ -101,7 +101,7 @@ it('takes back the order of one Keeper together with the move, and does not say 
   const saved = screen.getByTestId('models-undo').querySelector('p')?.textContent
   if (!saved) throw new Error('the save was not told')
   server.saves(withWriterOn('r3', 'main', ['main', 'quick']))
-  await press(screen.getByRole('button', { name: /^되돌리기/ }))
+  await press(within(screen.getByTestId('models-undo')).getByRole('button', { name: /^되돌리기/ }))
   expect(server.sent[1]?.changes).toEqual(undo)
   expect(screen.getByTestId('models-undo').textContent).not.toContain(saved)
 })

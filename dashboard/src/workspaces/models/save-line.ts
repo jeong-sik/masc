@@ -346,8 +346,8 @@ export function createSaveLine(server: LineServer): SaveLine {
       const last = { ...kept, isShown: true }
       undo.value = last
       already.value = null
-      if (last.outcome?.kind === 'overtaken' && !isAgreed) return Promise.resolve(last.outcome)
-      const grounds = [last.after, ...groundsOf(last.outcome)]
+      // Without the yes, what somebody else changed is no ground. It is compared anew, as they may have put it back since.
+      const grounds = [last.after, ...(last.outcome?.kind === 'overtaken' && !isAgreed ? [] : groundsOf(last.outcome))]
       const draw = (settings: ModelSettings): Writing | null =>
         goneSince(last, settings) === undefined ? { changes: last.changes, drawn: null, wanted: last.before } : null
       return alone({ kind: 'take_back', isUnheard: false }, (isOver) => write(isOver, partsOf(last.edit), grounds, draw), (written) => {

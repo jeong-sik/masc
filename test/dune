@@ -6008,6 +6008,7 @@
 (include stanzas/test_trpg_table_log.inc)
 (include stanzas/test_trpg_table_play.inc)
 (include stanzas/test_trpg_table_screen.inc)
+(include stanzas/test_trpg_table_worker.inc)
 (include stanzas/test_operator_quiz_projection.inc)
 (include stanzas/test_operator_quiz_golden.inc)
 (include stanzas/test_operator_quiz_flow.inc)

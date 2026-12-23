@@ -1,0 +1,54 @@
+(include_subdirs no)
+
+;; The TRPG table Lane Add-on worker (add-on OCaml RFC #60623, layer 4), run as
+;; `masc-addon-worker trpg-table --state-dir DIR --screen-port PORT`. It speaks
+;; MCP to the host on stdio and serves the table's screen on a loopback port;
+;; the table itself is masc.trpg_table. The manifest, the prompts and the page
+;; are written into the worker.
+
+(library
+ (name trpg_table_worker)
+ (public_name masc.trpg_table_worker)
+ (libraries
+  base64
+  cohttp-eio
+  digestif
+  eio
+  eio.unix
+  http
+  masc.addon_records
+  masc.addon_worker
+  masc.lane_action_laws
+  masc.lane_action_wire
+  masc.lane_addon_call_context
+  masc.lane_addon_tool_result
+  masc.lane_worker_reply
+  masc.lane_worker_server
+  masc.page_access_laws
+  masc.result_list
+  masc.tool_types
+  masc.trpg_answer_laws
+  masc.trpg_campaigns_laws
+  masc.trpg_screen_laws
+  masc.trpg_table
+  mcp_protocol
+  mcp_protocol.eio
+  otoml
+  unix
+  uri
+  yojson))
+
+; The sandbox holds only these files, so nothing else of the package reaches
+; the binary.
+
+(rule
+ (target trpg_table_worker_files.ml)
+ (deps
+  (sandbox always)
+  ../../addons/trpg-table/lane.toml
+  (glob_files ../../addons/trpg-table/prompts/*.md)
+  (glob_files ../../addons/trpg-table/screen/*))
+ (action
+  (with-stdout-to
+   %{target}
+   (run ocaml-crunch -m plain ../../addons/trpg-table))))

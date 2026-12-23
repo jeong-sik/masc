@@ -1044,11 +1044,3 @@ let observe_latest config keeper_name =
   in
   { row; diagnosis }
 ;;
-
-let latest_json_by_keeper (config : Workspace.config) keeper_names =
-  keeper_names
-  |> List.filter_map (fun keeper_name ->
-    match latest_json config keeper_name with
-    | Some json -> Some (keeper_name, json)
-    | None -> None)
-;;

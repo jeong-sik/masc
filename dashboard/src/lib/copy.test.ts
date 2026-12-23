@@ -69,7 +69,7 @@ describe('dashboard copy SSOT (lib/copy.ts)', () => {
     expect(tCommon('retry', 'en')).toBe('Retry')
     expect(resolveCopy(COMMON_COPY.close, 'en')).toBe('Close')
     expect(Object.keys(WORKSPACE_COPY)).toHaveLength(8)
-    expect(Object.keys(SETTINGS_CATEGORY_COPY)).toHaveLength(7)
+    expect(Object.keys(SETTINGS_CATEGORY_COPY)).toHaveLength(5)
     expect(Object.keys(DIFF_STATUS_COPY)).toHaveLength(4)
 
     // Wave 4 capability & host-scope bilingual copy (zero single-user jargon)

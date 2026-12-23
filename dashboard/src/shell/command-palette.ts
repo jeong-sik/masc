@@ -6,7 +6,7 @@
  */
 
 import { html } from '../lib/html'
-import { connectorSetupPath, connectorTimelineTarget, HOST_STORAGE_PATH, patchbayPath, patchbayTriggersPath, ROUTE } from '../routes/paths'
+import { connectorSetupPath, connectorTimelineTarget, HOST_STORAGE_PATH, patchbayPath, patchbayTriggersPath, ROUTE, RUNTIME_TOML_PATH } from '../routes/paths'
 import { NAV_ACCESS_COPY, SETTINGS_CATEGORY_COPY, currentUiLang, resolveCopy, type SettingsCategoryKey } from '../lib/copy'
 import { isDismissEscape, isImeComposing, isUnmodifiedKeyDown } from '../lib/keyboard'
 import {
@@ -30,7 +30,6 @@ import {
 } from '../core/auth'
 import { startObserverStream } from '../core/observer'
 import { apiGet, apiMutate } from '../core/transport'
-import { fetchRuntimeDefaults } from '../api/dashboard-runtime'
 import {
   createCommandSearcher,
   type CommandSearchItem,
@@ -69,7 +68,7 @@ import {
   toggleThemeMode,
 } from './shell-state'
 
-export type CommandGroup = 'Route' | 'Account' | 'Provider' | 'Setting' | 'Theme' | 'Action'
+export type CommandGroup = 'Route' | 'Account' | 'Setting' | 'Theme' | 'Action'
 
 export interface PaletteCommand extends CommandSearchItem {
   readonly group: CommandGroup
@@ -80,12 +79,7 @@ export interface PaletteCommand extends CommandSearchItem {
   readonly run: () => unknown
 }
 
-// Destinations are indexed once. Older provider and account queries remain
-// search aliases for the same screens exposed by the workspace tabs.
-const providerPaths: ReadonlySet<string> = new Set([ROUTE.runtimeQuotas, ROUTE.runtimeEfficiency, ROUTE.runtimeLanes])
-
 const settingShortcuts: readonly [SettingsCategoryKey, readonly string[]][] = [
-  ['routing', ['routing', 'failover', 'lane', '라우팅', '페일오버']],
   ['keepers', ['keeper', 'compaction', '키퍼', '자율']],
   ['sandbox', ['sandbox', 'microvm', 'docker', 'ssh', '보안']],
   ['board_memory_candle', ['board', 'memory', 'search', '보드', '기억', '검색']],
@@ -98,8 +92,7 @@ export function buildPaletteCommands(session: AuthSession, mobile = false): read
   for (const entry of ROUTE_MANIFEST) {
     const locked = isRouteLockedForSession(entry.access, session)
     const group = entry.workspace === 'account' ? 'Account'
-      : entry.workspace === 'settings' ? 'Setting'
-        : providerPaths.has(entry.path) ? 'Provider' : 'Route'
+      : entry.workspace === 'settings' ? 'Setting' : 'Route'
     const workspace = WORKSPACE_NAV_BY_ID[entry.workspace].label
     cmds.push({
       id: group === 'Account' ? `account:${entry.subroute}` : `route:${entry.id}`,
@@ -184,6 +177,16 @@ export function buildPaletteCommands(session: AuthSession, mobile = false): read
       run: () => navigate(path),
     })
   }
+  cmds.push({
+    id: 'setting:toml',
+    label: 'runtime.toml 편집',
+    category: 'Setting',
+    keywords: ['setting:', 'config', '설정 원문', '고급', '실시간 파라미터', 'parameters'],
+    group: 'Setting',
+    destination: RUNTIME_TOML_PATH,
+    locked: adminLocked,
+    run: () => navigate(RUNTIME_TOML_PATH),
+  })
 
   cmds.push({
     id: 'account:reload-session',
@@ -469,33 +472,6 @@ export function buildPaletteCommands(session: AuthSession, mobile = false): read
         pushShellToast(`Operator digest: ${status}`, 'success')
       },
     },
-    ...(canAccessMemberWorkspace(session)
-      ? [{
-          id: 'action:runtime-defaults-check',
-          label: '기본 런타임 확인',
-          category: 'Action',
-          keywords: ['runtime', 'defaults', 'model', 'routing', '런타임'],
-          group: 'Action' as const,
-          run: async () => {
-            if (!canAccessMemberWorkspace(authSession.peek())) {
-              pushShellToast('로그인된 세션에서만 런타임 기본값을 조회할 수 있습니다.', 'info')
-              return
-            }
-            try {
-              const parsed = await fetchRuntimeDefaults()
-              pushShellToast(
-                `Default runtime: ${parsed.default_runtime_id ?? '없음'} (${parsed.runtimes.length} configured)`,
-                'success',
-              )
-            } catch (cause) {
-              pushShellToast(
-                `런타임 기본값 조회 실패: ${cause instanceof Error ? cause.message : String(cause)}`,
-                'warning',
-              )
-            }
-          },
-        }]
-      : []),
   )
 
   return cmds

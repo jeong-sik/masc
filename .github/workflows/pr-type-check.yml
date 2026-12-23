@@ -1,15 +1,393 @@
 name: PR type-check (dune build @check)
+
+# Why this exists: no workflow that runs on `pull_request` executed
+# `dune build @check`. On 2026-11-03 three PRs merged with a green PR-stage
+# check (changelog format only) and each then broke main's type-check:
+# #47672 (e745acf9), #47639 (4845937b), #47661 (804372bf).
+#
+# 2026-11-10: the `paths:` filter moved from the workflow trigger into a
+# `changes` job. A workflow-level filter produced no check context at all
+# for PRs outside the filter (observed: #51107, changelog+toml only, no
+# type-check check-run), and that absence is exactly what kept this check
+# from being made required — a required check that never appears blocks
+# those PRs forever. #50746 merged two minutes after its type-check went
+# red because nothing required the result (10:45:48Z failure, 10:48:19Z
+# merge). Operator decision (ask aske1aa44782fd05693, choice c1,
+# 2026-11-10): adopt in two stages — first give every PR a check context
+# (this change), verify the skip path, then require the check in the
+# branch ruleset.
+#
+# The filter is deliberately fail-closed (review P2-1 on #51155): the file
+# list is read under `set -e`, so a failed fetch or diff fails this job red
+# instead of producing an empty list that would read as "no sources" and
+# skip the check. The list comes from git, not the REST listing, so it has
+# no 3000-file cap and spends none of the Actions token's API budget.
+#
+# Stage-2 pairing: when this workflow's checks become required, `changes`
+# must be required together with `type-check`. GitHub counts a skipped
+# conclusion as satisfying a required check, so a red `changes` (the file
+# listing failed) is what blocks the merge that a skipped `type-check`
+# alone would still allow. Requiring only `type-check` would reopen the
+# unchecked merge this PR exists to close.
+#
+# 2026-11-27: the `dashboard` job (operator request in the #55067 session).
+# `type-check` skips a pull request that changes only `dashboard/`, so such a
+# pull request had no automated check. When the pull request changes a file
+# under `dashboard/` or `schema.graphql`, this job validates Relay compiler
+# artifacts against `schema.graphql`, runs the dashboard type-check,
+# unreached-module check and lint (`oxlint src`), and runs the tests that
+# import a changed dashboard file (`vitest related`), not the whole suite: the
+# 733 test files run serially and the constitution asks per-PR checks to stay
+# short. A native stack is checked at its top, like `type-check`. The job is
+# not required yet; requiring it, and making auto-merge wait for it, is the
+# second stage the 2026-11-10 decision describes for `type-check`.
+#
+# 2026-12-18: the `rocq-proofs` job (operator request in the Rocq 9.3.1
+# migration session). It ran in rocq-proofs.yml behind a workflow-level
+# `paths:` filter, so a pull request outside the filter had no check context
+# and the check could not be required. It now runs here when the decision
+# script answers `rocq-proofs` true; `is_rocq_input` in
+# scripts/ci/pr_source_changes.py names the paths. A native stack is checked
+# at its top, like `type-check`. Requiring it in the main ruleset is the
+# second stage, done once a pull request outside the filter shows the skipped
+# context.
+#
+# 2026-12-21: the `graphql-schema-check` job (operator request in the GraphQL
+# Hive session; RFC the-registry-knows-who-reads-each-field §3.3). When the
+# decision script answers `graphql-schema` true (the schema or the pinned CLI
+# in scripts/ci/hive-cli/ changes), the job sends the merge
+# commit's `schema.graphql` to Hive's `schema:check`, which compares it with
+# the schema the running server published and lists each change. Once the
+# server reports usage (the RFC's layer 3), Hive also names the operations and
+# clients a breaking change would break. It is not
+# required: masc deletes old fields on purpose, so a breaking change turns the
+# job red for the pull request's reviewer to read, and an intended hard cut is
+# approved in Hive. A pull request from a fork cannot read the check token and
+# shows the job skipped. A native stack is checked at its top, like
+# `type-check`.
 on:
+  # workflow_dispatch lets a maintainer re-check a branch on demand, and is the
+  # only way to time this job without opening a throwaway source change.
   workflow_dispatch:
     inputs:
       dashboard_since:
+        description: Commit to diff dashboard/ from for the dashboard job; empty skips that job
         required: false
         default: ''
         type: string
+  pull_request: {}
+
 permissions:
   contents: read
+
+# No `concurrency` group: no run of this workflow cancels another.
+#
+# A cancelled run leaves `changes` and `type-check` check runs with a
+# cancelled conclusion on its head, and when one head has several check
+# suites GitHub judges the required checks by the check run in the newest
+# suite, cancelled or not. A restack force-pushes a layer's head and its base
+# within about a second, and GitHub then starts two runs for the same head
+# (both `synchronize`). The per-pull-request group this file had cancelled
+# one of the two; when the cancelled one was the newer suite, the approved
+# pull request stayed BLOCKED ("2 of 2 required status checks are
+# cancelled", task-4888). A group keyed by the head does not help: the two
+# runs share the head, so the group still cancels one, or with
+# `cancel-in-progress: false` cancels the one left pending when a third run
+# of that head arrives.
+#
+# Cost: a push of a new head no longer cancels the run of the previous head,
+# which now runs to the end. Most runs skip `type-check` and end in under a
+# minute; a run that type-checks takes up to about ten minutes of a runner.
+
 jobs:
+  changes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      src: ${{ steps.filter.outputs.src }}
+      dashboard_since: ${{ steps.filter.outputs.dashboard_since }}
+      rocq: ${{ steps.filter.outputs.rocq }}
+      radio_web: ${{ steps.filter.outputs.radio_web }}
+      graphql_schema: ${{ steps.filter.outputs.graphql_schema }}
+    steps:
+      # No checkout and no REST call. The file list is the difference between
+      # the pull request's merge commit and its first parent (the base branch,
+      # lower stack layers included), read with a blobless two-commit fetch:
+      # about one second and one megabyte. A native stack is checked once, at
+      # its top pull request: a lower layer answers false without reading a
+      # diff, and the top reads the difference from the stack's base, one more
+      # commit to fetch (scripts/ci/pr_source_changes.py; RFC
+      # stack-type-check-runs-at-the-top). The REST listing this replaced
+      # spent the Actions token's hourly budget on every push, and when that
+      # budget ran out this required check went red on pull requests whose
+      # code was fine (nine open pull requests on 2026-11-12T01:34Z).
+      - name: Match PR files against source patterns
+        id: filter
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          # GitHub adds `stack` to the pull_request payload of a native
+          # stack member, and its documentation does not list the fields. The
+          # decision script reads number, position, size and base.sha from
+          # it; a stack of any other shape is decided as if there were none.
+          # The action and base.sha are logged only.
+          EVENT_ACTION: ${{ github.event.action }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          STACK_JSON: ${{ toJSON(github.event.pull_request.stack) }}
+          DISPATCH_DASHBOARD_SINCE: ${{ inputs.dashboard_since }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          printf 'payload action: %s\n' "${EVENT_ACTION:-none}"
+          printf 'payload base.sha: %s\n' "${BASE_SHA:-none}"
+          printf 'payload stack: %s\n' "${STACK_JSON:-none}"
+          if [ -z "${PR_NUMBER:-}" ]; then
+            echo "workflow_dispatch — no PR to filter, running the check"
+            echo "src=true" >> "$GITHUB_OUTPUT"
+            echo "rocq=true" >> "$GITHUB_OUTPUT"
+            echo "radio_web=true" >> "$GITHUB_OUTPUT"
+            # The Hive check groups its result under the pull request number
+            # (--contextId), which a dispatch does not have.
+            echo "graphql_schema=false" >> "$GITHUB_OUTPUT"
+            case "${DISPATCH_DASHBOARD_SINCE:-}" in
+              "") ;;
+              *)
+                if ! printf '%s' "$DISPATCH_DASHBOARD_SINCE" | grep -Eqx '[0-9a-f]{40}'; then
+                  echo "dashboard_since must be a full commit sha: $DISPATCH_DASHBOARD_SINCE" >&2
+                  exit 1
+                fi ;;
+            esac
+            echo "dashboard_since=${DISPATCH_DASHBOARD_SINCE:-}" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # Fail closed: a fetch, a diff or the decision script that fails
+          # stops this script under set -e, so this job goes red rather than
+          # skipping the type-check.
+          work="$RUNNER_TEMP/pr-changes"
+          git init -q "$work"
+          git -C "$work" remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          # The environment carries the token to every git call below, the
+          # decision script's included, and keeps it out of argument lists.
+          auth="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          export GIT_CONFIG_COUNT=1
+          export GIT_CONFIG_KEY_0=http.extraheader
+          export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth"
+          git -C "$work" fetch -q --depth=2 --filter=blob:none origin "$GITHUB_SHA"
+          # The decision script is read from the merge commit, as this
+          # workflow file is; the filtered fetch made origin a promisor
+          # remote, so git fetches this one file's contents here.
+          decider="$RUNNER_TEMP/pr-source-changes"
+          mkdir -p "$decider"
+          decide="$decider/pr_source_changes.py"
+          git -C "$work" show "$GITHUB_SHA:scripts/ci/pr_source_changes.py" > "$decide"
+          src="$(python3 -I "$decide" --git-dir "$work" --remote origin --merge "$GITHUB_SHA")"
+          case "$src" in
+            true|false) ;;
+            *) echo "unexpected answer from the decision script: $src" >&2; exit 1 ;;
+          esac
+          echo "src=$src" >> "$GITHUB_OUTPUT"
+          rocq="$(python3 -I "$decide" --git-dir "$work" --remote origin --merge "$GITHUB_SHA" --answer rocq-proofs)"
+          case "$rocq" in
+            true|false) ;;
+            *) echo "unexpected rocq-proofs answer from the decision script: $rocq" >&2; exit 1 ;;
+          esac
+          echo "rocq=$rocq" >> "$GITHUB_OUTPUT"
+          radio_web="$(python3 -I "$decide" --git-dir "$work" --remote origin --merge "$GITHUB_SHA" --answer radio-web)"
+          case "$radio_web" in
+            true|false) ;;
+            *) echo "unexpected radio-web answer from the decision script: $radio_web" >&2; exit 1 ;;
+          esac
+          echo "radio_web=$radio_web" >> "$GITHUB_OUTPUT"
+          graphql_schema="$(python3 -I "$decide" --git-dir "$work" --remote origin --merge "$GITHUB_SHA" --answer graphql-schema)"
+          case "$graphql_schema" in
+            true|false) ;;
+            *) echo "unexpected graphql-schema answer from the decision script: $graphql_schema" >&2; exit 1 ;;
+          esac
+          echo "graphql_schema=$graphql_schema" >> "$GITHUB_OUTPUT"
+          since="$(python3 -I "$decide" --git-dir "$work" --remote origin --merge "$GITHUB_SHA" --answer dashboard-since)"
+          if [ "$since" = none ]; then
+            since=""
+          elif ! printf '%s' "$since" | grep -Eqx '[0-9a-f]{40}'; then
+            echo "unexpected dashboard answer from the decision script: $since" >&2
+            exit 1
+          fi
+          echo "dashboard_since=$since" >> "$GITHUB_OUTPUT"
+
+      # The second thing this required job answers: are the changelog
+      # fragments this pull request adds or edits well formed? It is asked
+      # here, not in a workflow of its own, because only a required check
+      # blocks a merge: #50755 merged while the separate fragment check was
+      # red, and the whole-directory check on main (the one a release runs)
+      # failed until #50768. A failure here fails `changes`; `type-check` is
+      # then skipped and runs on the push that repairs the fragment.
+      #
+      # Every pull request answers for the fragments in its own difference
+      # from its first parent, stack layers included: a lower layer can merge
+      # before the top, so the top does not stand in for it. The merge commit
+      # is already here; git fetches the contents of the changed fragments
+      # and of the checker, nothing else. Like the decision script above,
+      # this one is read from the merge commit.
+      - name: Check the changelog fragments this pull request changes
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/pr-changes"
+          auth="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          export GIT_CONFIG_COUNT=1
+          export GIT_CONFIG_KEY_0=http.extraheader
+          export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth"
+          check="$RUNNER_TEMP/pr_changelog_fragments.py"
+          git -C "$work" show "$GITHUB_SHA:scripts/ci/pr_changelog_fragments.py" > "$check"
+          python3 -I "$check" --git-dir "$work" --merge "$GITHUB_SHA"
+
+      # The third thing this required job answers: does this pull request
+      # introduce merge commits into an ordinary feature or stack branch?
+      # This repository squash-merges onto main, so pulling main or another PR
+      # into a branch via `git merge` grows commit ancestry and causes recurring
+      # conflicts (2026-10-12 sweep; 2026-11-20 squash-only policy). Same-repo
+      # release branches (`release/v*`) are exempt. Uses `--shallow-exclude`
+      # over git without spending GitHub REST API quota.
+      - name: Refuse merge commits inside ordinary pull requests
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          SAME_REPO: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/pr-changes"
+          auth="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          export GIT_CONFIG_COUNT=1
+          export GIT_CONFIG_KEY_0=http.extraheader
+          export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth"
+          check="$RUNNER_TEMP/pr_no_merge_commits.py"
+          git -C "$work" show "$GITHUB_SHA:scripts/ci/pr_no_merge_commits.py" > "$check"
+          python3 -I "$check" \
+            --git-dir="$work" \
+            --remote=origin \
+            --merge="$GITHUB_SHA" \
+            --head-ref="$HEAD_REF" \
+            --base-ref="$BASE_REF" \
+            --default-branch="${DEFAULT_BRANCH:-main}" \
+            --same-repo="${SAME_REPO:-false}" \
+            --fetch-ref="refs/pull/${PR_NUMBER}/head"
+
+      # The fourth thing this required job answers: does any regular file this
+      # pull request adds or edits carry an unpinned credential-shaped string?
+      # Previously scripts/ci/check-committed-secrets.py only ran in
+      # full-check.yml (release gate) and manual pr-check.yml, so unpinned
+      # secrets or fixtures could merge to main and break the release cut
+      # (task-3834). Running here blocks merges even for docs/config-only PRs
+      # where `type-check` is skipped, using the blobless merge commit already
+      # fetched above and the scanner + allowlist from `$GITHUB_SHA`.
+      - name: Refuse unpinned committed secrets in changed files
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/pr-changes"
+          auth="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          export GIT_CONFIG_COUNT=1
+          export GIT_CONFIG_KEY_0=http.extraheader
+          export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth"
+          checker="$RUNNER_TEMP/pr-committed-secrets"
+          mkdir -p "$checker"
+          git -C "$work" show "$GITHUB_SHA:scripts/ci/check-committed-secrets.py" \
+            > "$checker/check-committed-secrets.py"
+          git -C "$work" show "$GITHUB_SHA:scripts/ci/pr_committed_secrets.py" \
+            > "$checker/pr_committed_secrets.py"
+          python3 -I "$checker/pr_committed_secrets.py" --git-dir "$work" --merge "$GITHUB_SHA"
+
+      # The fifth thing this required job answers: do the radio add-on's
+      # receiver, installer and operator CLI tests pass? No workflow ran
+      # addons/tests/test_radio_web.py, so a change that broke them merged
+      # green (#60629). They run here, in a required job, only when the
+      # decision script says the pull request touches what they read. They
+      # need Node, which the runner image carries, and the Python packages in
+      # addons/tests/radio_ci_requirements.txt: without aiohttp the tests that
+      # serve the station and the receiver over HTTP skip, and those were the
+      # only proof of the receiver's page follow (#60904). A skip reads as a
+      # pass, so scripts/ci/run_tests_without_skips.py fails the step when a
+      # test skips, except the one named below: it needs ffmpeg, which the
+      # runner image does not carry. A failure fails `changes`, and
+      # `type-check` is then skipped until a push fixes it.
+      - name: Check out the radio add-on and its scripts
+        if: steps.filter.outputs.radio_web == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            addons
+            scripts
+
+      # Wheels only, each pinned by hash, nothing resolved on the runner.
+      - name: Install the radio add-on's Python packages
+        if: steps.filter.outputs.radio_web == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/radio-venv"
+          "$RUNNER_TEMP/radio-venv/bin/python" -m pip install --quiet --disable-pip-version-check \
+            --no-deps --only-binary=:all: --require-hashes -r addons/tests/radio_ci_requirements.txt
+
+      - name: Run the radio add-on web tests
+        if: steps.filter.outputs.radio_web == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python="$RUNNER_TEMP/radio-venv/bin/python"
+          "$python" -I scripts/ci/run_tests_without_skips.py addons/tests/test_radio_web.py \
+            --allow-skip MultiChannelWebReceiverTests.test_commercial_spot_uses_expressive_voice_jingle_and_ducked_bgm
+          "$python" -I scripts/ci/run_tests_without_skips.py addons/tests/test_radio_receiver_version.py
+
+  select-ocaml-suites:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      suites: ${{ steps.select.outputs.suites }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Select OCaml suites affected by the pull request
+        id: select
+        shell: bash
+        run: |
+          set -euo pipefail
+          # The merge commit's first parent is this PR's base, including for
+          # a stack member. Select against the same tree the test job runs.
+          suites="$(git diff --name-only --no-renames -z HEAD^1 HEAD \
+            | python3 scripts/ci/pr_targeted_suites.py)"
+          printf 'suites=%s\n' "$suites" >> "$GITHUB_OUTPUT"
+
+  targeted-ocaml:
+    needs: [select-ocaml-suites]
+    if: needs.select-ocaml-suites.outputs.suites != ''
+    uses: ./.github/workflows/test.yml
+    with:
+      suite: ${{ needs.select-ocaml-suites.outputs.suites }}
+
   type-check:
+    needs: [changes]
+    # Skipped here rather than at the workflow level so the check context
+    # always exists; a skipped conclusion satisfies a required status check —
+    # which is exactly why `changes` must be required alongside this job
+    # (see the header note): a red `changes` blocks the merge that a
+    # skipped type-check alone would not.
+    if: needs.changes.outputs.src == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     env:
@@ -28,7 +406,6 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 40
           persist-credentials: false
 
       # The path and the key prefix are the ones main-minimal-build.yml
@@ -60,38 +437,255 @@ jobs:
           restore-keys: |
             ${{ steps.dune-cache.outputs.prefix }}-
 
-      - name: Type-check every layer on its own
-        run: |
-          status=0
-          for layer in 25795548f0116a194f292247c25f7fc6d03c6d0e 4cda16c550fa16e67ac65d0bd03e1312ce07465d 2598e724b7dad9d4b3b47c7fdbf183494ddde6d1 7f2990a302aac8402879352e645dc7ed45babed7 06a6300741ff1520ef79b7cfbb662290816861ac bce73b9126153334f3e4287de66a0dc91766bae2 621a93d5ec893ab16a961cc927b00a1f00ffbe4a bd190dd623c1401807c10350d11a05d508f1bce1; do
-            git checkout -q "$layer"
-            echo "== $layer $(git log -1 --format=%s)"
-            opam exec -- dune build --root . @check || { echo "LAYER FAILED $layer"; status=1; }
-          done
-          exit $status
+      - name: Type-check the tree (dune build @check)
+        run: opam exec -- dune build --root . @check
 
-  dashboard-layers:
+      # The radio add-on asks masc-radio-recording which recording is the same
+      # song, and nothing else judges it. These tests ask the program this
+      # commit builds, so a change that only one side follows fails here. No
+      # other workflow ran them, and on a Mac they ask whichever program is
+      # installed. A skip fails the step, as it does for the radio web tests in
+      # `changes`.
+      - name: Run the radio add-on's recording tests with this commit's program
+        if: needs.changes.outputs.radio_web == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          opam exec -- dune build --root . bin/masc_radio_recording.exe
+          mkdir "$RUNNER_TEMP/radio-bin"
+          ln -s "$PWD/_build/default/bin/masc_radio_recording.exe" "$RUNNER_TEMP/radio-bin/masc-radio-recording"
+          export PATH="$RUNNER_TEMP/radio-bin:$PATH"
+          python3 -m venv "$RUNNER_TEMP/radio-venv"
+          python="$RUNNER_TEMP/radio-venv/bin/python"
+          "$python" -m pip install --quiet --disable-pip-version-check \
+            --no-deps --only-binary=:all: --require-hashes -r addons/tests/radio_ci_requirements.txt
+          for tests in test_radio_recording_decider test_radio_canonical_recordings; do
+            "$python" -I scripts/ci/run_tests_without_skips.py "addons/tests/$tests.py"
+          done
+
+  rocq-proofs:
+    needs: [changes]
+    # Skipped here, like `type-check`, so every pull request has the context
+    # and the check can be required (see the 2026-12-18 header note).
+    if: needs.changes.outputs.rocq == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    # The 8.20.1 verifier finished in about 11.5 minutes on this runner.
+    timeout-minutes: 15
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 40
           persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: '24'
-      - name: Check every dashboard layer on its own
+
+      # Verify the Rocq proof suites under proofs/ and check byte-for-byte
+      # parity with their committed OCaml extractions under lib/. The
+      # verifier uses the same pinned image for local Docker runs and CI.
+      - name: Verify Rocq proof suites and extracted OCaml modules
         shell: bash
         run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/rocq"
+          mkdir -m 700 "$out"
+          bash proofs/verify.sh --with-tests --json >"$out/run.tmp"
+          jq -esf proofs/ci-report.jq "$out/run.tmp" >/dev/null
+          mv "$out/run.tmp" "$out/verified.json"
+
+      - name: Upload the verified Rocq report
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rocq-verification-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/rocq/verified.json
+          if-no-files-found: error
+
+  graphql-schema-check:
+    needs: [changes]
+    # Skipped when neither the schema nor the pinned CLI changes, and for a
+    # pull request from a fork: it cannot read the check token (see the
+    # 2026-12-21 header note).
+    if: >-
+      needs.changes.outputs.graphql_schema == 'true'
+      && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    # One install and one request, which the CLI gives 55 seconds
+    # (dist/commands/schema/check.js:279).
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      # The pull_request checkout is the merge commit. The check needs its
+      # schema and the CLI's package files. A pull request that deletes or
+      # moves schema.graphql answers true too (the decision script lists a
+      # move under both names), and the CLI then stops before any request
+      # with SchemaFileNotFoundError, exit 3 (dist/helpers/schema.js:185,
+      # dist/helpers/errors.js:397-405).
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            schema.graphql
+            scripts/ci/hive-cli
+          sparse-checkout-cone-mode: false
+
+      # The CLI asks for node >=22.23.5 (package.json:18).
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+
+      # scripts/ci/hive-cli/package.json names the CLI version, and its
+      # package-lock.json pins every package of the tree by integrity hash, as
+      # the dashboard's lockfile and the radio tests' --require-hashes do: the
+      # CLI's own dependencies are ranges and it ships no shrinkwrap, so
+      # without the lock about 300 packages would resolve fresh on each run
+      # and then run with the check token in the environment. To move the
+      # version, edit package.json there and run
+      # `npm install --package-lock-only --ignore-scripts`. No package in the
+      # 0.70.2 tree has an install script (checked on 2026-12-21, 307
+      # packages), so none runs here. The install-script check and every
+      # source line cited in this job hold for 0.70.2 only: a version bump
+      # checks them again.
+      - name: Install the Hive CLI
+        working-directory: scripts/ci/hive-cli
+        shell: bash
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      # Flags, read in @graphql-hive/cli 0.70.2 dist/commands/schema/check.js:
+      # - the token comes from the HIVE_TOKEN environment variable when no
+      #   flag names it (:191-197; dist/base-command.js:91-100), so it is in
+      #   no argument list;
+      # - --target takes the target UUID or its slug (:165-170, :446-450);
+      # - --contextId groups the checks of one pull request, so an approval
+      #   in Hive carries to its next push (:266, :443-445);
+      # - --commit and --author are sent only together (:205, :254, :260-264,
+      #   :432-436);
+      # - --experimentalJsonFile writes the registry's answer before the CLI
+      #   judges it (:322-323, :416-419);
+      # - the endpoint is the CLI's default, https://app.graphql-hive.com/graphql
+      #   (dist/helpers/config.js:28);
+      # - an invalid check exits non-zero (SchemaCheckFailedError, :293).
+      # A target with no published schema answers `initial`, and the CLI
+      # then exits 0 with "Schema registry is empty" (:328-329): the job is
+      # green and compared nothing. That holds until the server publishes
+      # its schema (the RFC's stage 1b), and the step warns when it happens.
+      # HIVE_DISABLE_AUTOUPDATE keeps @oclif/plugin-update's init hook from
+      # spawning a detached `hive update` that inherits this environment,
+      # token included (@oclif/plugin-update dist/hooks/init.js:18, :26-30,
+      # :80; the key is the bin name plus DISABLE_AUTOUPDATE,
+      # @oclif/core lib/config/config.js:538-546).
+      # GitHub masks both secret values wherever they appear in the log.
+      - name: Compare schema.graphql with the published schema
+        env:
+          HIVE_TOKEN: ${{ secrets.HIVE_CHECK_TOKEN }}
+          HIVE_CHECK_TARGET: ${{ secrets.HIVE_CHECK_TARGET }}
+          HIVE_DISABLE_AUTOUPDATE: '1'
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -z "${HIVE_TOKEN:-}" ] || [ -z "${HIVE_CHECK_TARGET:-}" ]; then
+            echo "HIVE_CHECK_TOKEN or HIVE_CHECK_TARGET is not set; the operator adds both (RFC the-registry-knows-who-reads-each-field, stage 0)" >&2
+            exit 1
+          fi
+          answer="$RUNNER_TEMP/hive-schema-check.json"
+          scripts/ci/hive-cli/node_modules/.bin/hive schema:check schema.graphql \
+            --target "$HIVE_CHECK_TARGET" \
+            --contextId "pr-$PR_NUMBER" \
+            --commit "$HEAD_SHA" \
+            --author "$PR_AUTHOR" \
+            --experimentalJsonFile "$answer"
+          initial="$(jq -r '.schemaCheck.__typename == "SchemaCheckSuccess" and .schemaCheck.initial == true' "$answer")"
+          if [ "$initial" = true ]; then
+            echo "::warning title=Hive schema check compared nothing::The Hive target has no published schema yet, so this check passed without a comparison."
+          fi
+
+  dashboard:
+    needs: [changes]
+    if: needs.changes.outputs.dashboard_since != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      SINCE: ${{ needs.changes.outputs.dashboard_since }}
+    steps:
+      # The steps below run dependency code (esbuild's postinstall, then tsc
+      # and vitest), and none needs the job token: the fetch reads a public
+      # repository. So the token stays out of .git/config, as in type-check.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # A plain two-commit diff needs only these two commits. `vitest
+      # --changed` diffs from their merge base instead, which a shallow
+      # checkout cannot find for the top of a stack.
+      - name: Fetch the commit the dashboard changes are measured from
+        run: git fetch -q --depth=1 origin "$SINCE"
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+
+      - name: Install dashboard dependencies
+        working-directory: dashboard
+        run: |
+          set -euo pipefail
           corepack enable && corepack prepare pnpm@12.26.0 --activate
-          status=0
-          for layer in 25795548f0116a194f292247c25f7fc6d03c6d0e 4cda16c550fa16e67ac65d0bd03e1312ce07465d; do
-            git checkout -q "$layer"
-            echo "== $layer $(git log -1 --format=%s)"
-            (cd dashboard && pnpm install --frozen-lockfile >/dev/null) || { echo "INSTALL FAILED $layer"; status=1; continue; }
-            for step in relay:check typecheck check:unreached check:text-sizes check:phone-media lint; do
-              (cd dashboard && pnpm "$step") || { echo "LAYER FAILED $layer $step"; status=1; }
-            done
-          done
-          exit $status
+          pnpm install --frozen-lockfile
+
+      - name: Validate Relay compiler artifacts against schema.graphql
+        working-directory: dashboard
+        run: pnpm relay:check
+
+      - name: Type-check the dashboard
+        working-directory: dashboard
+        run: pnpm typecheck
+
+      # tsc and vitest still compile and pass a module no entry imports.
+      - name: Check that every dashboard module is reachable from an entry
+        working-directory: dashboard
+        run: pnpm check:unreached
+
+      - name: Check that dashboard text under 11px takes an --fs token
+        working-directory: dashboard
+        run: pnpm check:text-sizes
+
+      - name: Check that dashboard phone rules read the shell's data-mobile mark
+        working-directory: dashboard
+        run: pnpm check:phone-media
+
+      # 2026-12-16: lint runs here at the operator's request: not eslint, but
+      # Biome or a newer tool. oxlint has most of the rules built in; the rules
+      # of this repository are JS plugins in dashboard/lint/. The rules are in
+      # dashboard/oxlint.config.ts; the type-aware ones need oxlint-tsgolint,
+      # which the install step brings in. With GITHUB_ACTIONS set, oxlint picks
+      # its github format, which drops each rule's help line and names files
+      # from dashboard/, so the step asks for the default format.
+      - name: Lint the dashboard
+        working-directory: dashboard
+        run: pnpm lint --format default
+
+      # A changed test file runs itself. A changed package.json or vitest
+      # config runs every test (vitest's forceRerunTriggers). A deleted file
+      # names nothing to run, so only added, copied, modified and renamed
+      # files are passed.
+      - name: Run the tests a changed dashboard file reaches
+        working-directory: dashboard
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Read into a file first: a failed diff inside <(...) would leave an
+          # empty list and pass, and set -e stops on it here instead.
+          list="$RUNNER_TEMP/dashboard-changed"
+          git diff -z --name-only --relative --diff-filter=ACMR "$SINCE" HEAD -- . > "$list"
+          mapfile -d '' -t changed < "$list"
+          printf 'changed under dashboard/ since %s: %d files\n' "${SINCE:0:12}" "${#changed[@]}"
+          if [ "${#changed[@]}" -eq 0 ]; then
+            echo "no added or modified files under dashboard/; relay:check, type-check, check:unreached, and lint above cover this change"
+            exit 0
+          fi
+          pnpm exec vitest related --run --config vitest.config.ts \
+            --no-file-parallelism --maxWorkers=1 --passWithNoTests "${changed[@]}"

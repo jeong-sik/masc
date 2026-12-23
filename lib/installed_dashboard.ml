@@ -32,10 +32,9 @@ let safe_path path =
   && not (String.contains path '\\') && not (String.contains path '\000')
   && List.for_all (fun s -> s <> "" && s <> "." && s <> "..")
        (String.split_on_char '/' path)
-let fields keys = function
-  | `Assoc fields when List.sort String.compare (List.map fst fields)
-                      = List.sort String.compare keys -> Ok fields
-  | _ -> Error Invalid_receipt
+let fields ?optional required json =
+  Json_decode_fields.object_fields ~context:"installed release receipt" ~required ?optional json
+  |> Result.map_error (fun _ -> Invalid_receipt)
 let string key fields =
   match List.assoc_opt key fields with Some (`String s) -> Ok s | _ -> Error Invalid_receipt
 let parse_entry json =
@@ -54,22 +53,16 @@ let parse_entry json =
     | Some _ -> Ok () | None -> Error Invalid_receipt in
   if safe_path path && hex 64 sha256 then Ok {path; sha256; size; mtime}
   else Error Invalid_receipt
-let parse_companions = function
-  | `Assoc items ->
-    let names = List.map fst items in
-    if List.length names <> List.length (List.sort_uniq String.compare names) then
-      Error Invalid_receipt
-    else List.fold_left (fun result (name, value) ->
-      let* acc = result in
-      match value with
-      | `String digest when hex 64 digest
-          && List.mem name ["masc-tui";
-               "masc-deployment-preflight-helper"; "masc-check-runtime-deployment-preflight";
-               "masc-exec-ssh-bootstrap"; "masc-native-addon-launcher";
-               "masc-browser-addon-worker"; "masc-addon-worker"; "masc-result-filter"] ->
-        Ok ((name, digest) :: acc)
-      | _ -> Error Invalid_receipt) (Ok []) items
-  | _ -> Error Invalid_receipt
+let parse_companions json =
+  let* items = fields [] json
+    ~optional:["masc-tui"; "masc-deployment-preflight-helper"; "masc-check-runtime-deployment-preflight";
+      "masc-exec-ssh-bootstrap"; "masc-native-addon-launcher";
+      "masc-browser-addon-worker"; "masc-addon-worker"; "masc-result-filter"] in
+  List.fold_left (fun result (name, value) ->
+    let* acc = result in
+    match value with
+    | `String digest when hex 64 digest -> Ok ((name, digest) :: acc)
+    | _ -> Error Invalid_receipt) (Ok []) items
 let parse_runtime_entry json =
   let* f = fields ["path"; "sha256"; "size"; "mode"] json in
   let* path = string "path" f in

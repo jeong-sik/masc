@@ -156,19 +156,23 @@ let install_privileged ~run ~source ~sha256 ~size =
   (* Root-owned sticky system directory: inherited TMPDIR may be user-controlled. *)
   install_staged ~temp_dir:"/private/tmp" ~run ~source ~sha256 ~size
 let completion_of_output output =
-  try match Yojson.Safe.from_string output with
-    | `Assoc fields when List.length fields = 5 &&
-      List.assoc_opt "schema" fields = Some (`String "masc.docker_install_completion.v1") &&
-      List.assoc_opt "installation" fields = Some (`String "completed") &&
-      List.assoc_opt "license" fields = Some (`String "not_accepted_by_masc") &&
-      List.assoc_opt "sandbox_readiness" fields = Some (`String "not_checked") ->
-      (match List.assoc_opt "cleanup" fields with
-       | Some (`Assoc ["state", `String "cleaned"]) -> Ok {cleanup=Cleaned}
-       | Some (`Assoc [("state", `String "pending"); ("directory", `String directory)])
-         when not (Filename.is_relative directory) -> Ok {cleanup=Pending directory}
-       | _ -> Error Invalid_completion)
-    | _ -> Error Invalid_completion
-  with Yojson.Json_error _ -> Error Invalid_completion
+  match Yojson.Safe.from_string output with
+  | exception Yojson.Json_error _ -> Error Invalid_completion
+  | json ->
+    let* fields = Json_decode_fields.object_fields ~context:"Docker install completion"
+      ~required:["schema"; "installation"; "license"; "sandbox_readiness"; "cleanup"] json
+      |> Result.map_error (fun _ -> Invalid_completion) in
+    if List.assoc "schema" fields = `String "masc.docker_install_completion.v1"
+       && List.assoc "installation" fields = `String "completed"
+       && List.assoc "license" fields = `String "not_accepted_by_masc"
+       && List.assoc "sandbox_readiness" fields = `String "not_checked"
+    then
+      match List.assoc "cleanup" fields with
+      | `Assoc ["state", `String "cleaned"] -> Ok {cleanup=Cleaned}
+      | `Assoc [("state", `String "pending"); ("directory", `String directory)]
+        when not (Filename.is_relative directory) -> Ok {cleanup=Pending directory}
+      | _ -> Error Invalid_completion
+    else Error Invalid_completion
 let install ~executable_path ~run ~host ~probe_run ~require_rootless ~require_userns artifact =
   let* () = require_macos host in
   let* () = verify_digest ~path:artifact.path ~sha256:artifact.sha256 ~size:artifact.size in

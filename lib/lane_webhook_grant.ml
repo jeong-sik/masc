@@ -26,25 +26,26 @@ let root ~base_path = Filename.concat (secrets_root ~base_path) "webhook-keepers
 let path ~base_path ~subject (d:Lane_addon_config.declaration) (connection:C.t) =
   let installation = Agent_core_sha256.hex d.id in
   Filename.concat (root ~base_path) (Filename.concat subject (Filename.concat installation (connection.id ^ ".json")))
+let record_fields = Json_decode_fields.object_fields ~context:"webhook approval record"
+  ~required:["version";"principal";"approval_revision";"key"]
 let exact_key ~subject ~declaration ~connection body =
-  try match Yojson.Safe.from_string body with
-    | `Assoc fields when List.sort String.compare (List.map fst fields) = ["approval_revision";"key";"principal";"version"] ->
-        (match List.assoc "version" fields,List.assoc "principal" fields,List.assoc "approval_revision" fields,List.assoc "key" fields with
-         | `Int 1,`String owner,`String revision,`String key
-           when String.equal owner subject && String.equal revision (approval_revision declaration connection) ->
-             let+ _ = decode_key connection.C.protocol key in key
-         | _ -> Error "webhook approval does not match its current owner and connection")
-    | _ -> Error "invalid webhook approval record"
+  try
+    let* fields = record_fields (Yojson.Safe.from_string body) in
+    match List.assoc "version" fields,List.assoc "principal" fields,List.assoc "approval_revision" fields,List.assoc "key" fields with
+    | `Int 1,`String owner,`String revision,`String key
+      when String.equal owner subject && String.equal revision (approval_revision declaration connection) ->
+        let+ _ = decode_key connection.C.protocol key in key
+    | _ -> Error "webhook approval does not match its current owner and connection"
   with Yojson.Json_error _ -> Error "invalid webhook approval record"
 let inspect_record ~subject ~declaration ~connection body =
-  try match Yojson.Safe.from_string body with
-    | `Assoc fields when List.sort String.compare (List.map fst fields) = ["approval_revision";"key";"principal";"version"] ->
+  try match record_fields (Yojson.Safe.from_string body) with
+    | Error _ -> Grant_invalid_key
+    | Ok fields ->
         (match List.assoc "version" fields,List.assoc "principal" fields,List.assoc "approval_revision" fields,List.assoc "key" fields with
          | `Int 1,`String owner,`String revision,`String key when String.equal owner subject ->
              if not (String.equal revision (approval_revision declaration connection)) then Grant_needs_reapproval
              else (match decode_key connection.C.protocol key with Ok _ -> Grant_ready | Error _ -> Grant_invalid_key)
          | _ -> Grant_needs_reapproval)
-    | _ -> Grant_invalid_key
   with Yojson.Json_error _ -> Grant_invalid_key
 let inspect ~base_path ~declaration ~connection =
   match connection.C.identity with

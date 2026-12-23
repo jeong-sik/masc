@@ -31,14 +31,6 @@ type direction = Inbound of { output_id : string }
 type t = { id : string; identity : identity; direction : direction; secret_name : string; protocol : protocol; timestamp_tolerance_seconds : int option;
   deliver_when : Lane_webhook_condition.t }
 
-let fields allowed = function
-  | `Assoc pairs ->
-      let names = List.map fst pairs in
-      if List.length names <> List.length (List.sort_uniq String.compare names)
-      then Error "duplicate webhook field"
-      else if List.exists (fun name -> not (List.mem name allowed)) names
-      then Error "unknown webhook field" else Ok pairs
-  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> Error "webhook requires an object"
 let string pairs name = match List.assoc_opt name pairs with
   | Some (`String value) when String.trim value <> "" -> Ok value
   | Some (`String _ | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `List _ | `Assoc _) | None ->
@@ -48,7 +40,7 @@ let component value =
       | 'a'..'z' | 'A'..'Z' | '0'..'9' | '-' | '_' | '.' -> true | _ -> false) value)
   then Error "webhook identifier is not a safe path component" else Ok value
 let identity_of_json json =
-  let* f = fields ["kind";"keeper"] json in
+  let* f = Json_decode_fields.object_fields ~context:"webhook identity" ~required:["kind"] ~optional:["keeper"] json in
   let* kind = string f "kind" in
   match kind with
   | "keeper" -> let* name = string f "keeper" in let+ name = component name in Keeper name
@@ -65,11 +57,11 @@ let destination value =
     | _ -> Error "webhook destination must be HTTPS without userinfo or fragment"
   with Invalid_argument _ -> Error "invalid webhook destination"
 let parse_one json =
-  let* f = fields ["id";"identity";"direction";"output_id";"action_id";"destination";"secret_name";"protocol";"timestamp_tolerance_seconds";"deliver_when"] json in
+  let* f = Json_decode_fields.object_fields ~context:"webhook" ~required:["id";"identity";"direction";"secret_name";"protocol"]
+    ~optional:["output_id";"action_id";"destination";"timestamp_tolerance_seconds";"deliver_when"] json in
   let* id = string f "id" in let* id = component id in
   let* secret_name = string f "secret_name" in let* secret_name = component secret_name in
-  let* identity = match List.assoc_opt "identity" f with
-    | None -> Error "webhook identity is required" | Some raw -> identity_of_json raw in
+  let* identity = identity_of_json (List.assoc "identity" f) in
   let* raw_direction = string f "direction" in
   let* direction = match raw_direction with
     | "inbound" when not (List.mem_assoc "action_id" f || List.mem_assoc "destination" f) ->

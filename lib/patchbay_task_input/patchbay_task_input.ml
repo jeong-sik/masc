@@ -107,9 +107,9 @@ let matches_routing (input:intent) fields =
   | Submitted | Completed | Claimed | Started | Cancelled | Released -> true
 
 let check_evidence ?input (row : evidence) =
+  let open Result.Syntax in
   match Yojson.Safe.from_string row.details with
   | `Assoc fields as details ->
-      let names = List.map fst fields in
       let get name = List.assoc_opt name fields in
       let status name = match get name with Some (`String s) -> text s | _ -> false in
       let field name value = get name = Some (`String value) in
@@ -117,20 +117,31 @@ let check_evidence ?input (row : evidence) =
       let trimmed name = match get name with
         | Some (`String s) -> s <> "" && String.equal s (String.trim s)
         | _ -> false in
-      let only keys = List.for_all (fun name -> List.mem name keys) names in
+      let closed ?optional required =
+        Json_decode_fields.object_members ~context:"Task evidence" ~required ?optional fields in
+      let verdict ?(notes = []) required =
+        closed ~optional:("evaluator_runtime" :: "evidence_reads" :: notes)
+          ("task_id" :: "producer" :: "authority_kind" :: "authority_actor" :: "verification_id"
+           :: "verdict" :: required) in
       (* Creation writes nullable identities explicitly. The verdict writer
          omits optional fields and keeps the evaluator's JSON evidence opaque. *)
+      let* () = match row.work with
+        | Created ->
+            closed ["task_id"; "title"; "priority"; "created_by"; "goal_id"; "predecessor_task_id"]
+        | Approved _ -> verdict ~notes:["notes"] []
+        | Rejected _ -> verdict ["reason"]
+        | Rejected_with_flaws _ -> verdict ["reason"; flaw_progress_key]
+        | Submitted | Completed | Claimed | Started | Cancelled | Released ->
+            if unique (List.map fst fields) then Ok ()
+            else Error "Task evidence names a field more than once" in
       let creation () =
-        only ["task_id"; "title"; "priority"; "created_by"; "goal_id"; "predecessor_task_id"]
-        && field "task_id" row.task && string_field "title"
+        field "task_id" row.task && string_field "title"
         && (match get "priority" with Some (`Int _) -> true | _ -> false)
         && (get "created_by" = Some `Null || string_field "created_by")
         && List.for_all (fun key -> get key = Some `Null || trimmed key)
              ["goal_id"; "predecessor_task_id"]
         && Revision.task_created_revision_digest ~task_id:row.task = row.revision in
-      let decision ?(extra_keys = []) producer verdict extra =
-        only ([ "task_id"; "producer"; "authority_kind"; "authority_actor"; "verification_id";
-                "verdict"; "evaluator_runtime"; "evidence_reads"; extra ] @ extra_keys) &&
+      let decision producer verdict =
         text producer && field "task_id" row.task && field "producer" producer
         && field "verification_id" row.occurrence && field "verdict" verdict
         && row.revision = row.occurrence && status "authority_actor"
@@ -140,11 +151,11 @@ let check_evidence ?input (row : evidence) =
         && (get "evaluator_runtime" = None || string_field "evaluator_runtime") in
       let matches = match row.work with
         | Created -> creation ()
-        | Approved producer -> decision producer "approved" "notes" &&
+        | Approved producer -> decision producer "approved" &&
             (get "notes" = None || trimmed "notes")
-        | Rejected producer -> decision producer "rejected" "reason" && status "reason"
+        | Rejected producer -> decision producer "rejected" && status "reason"
         | Rejected_with_flaws { producer; progress } ->
-            decision ~extra_keys:[flaw_progress_key] producer "rejected" "reason" && status "reason"
+            decision producer "rejected" && status "reason"
             && field flaw_progress_key (Flaw_progress.to_string progress)
         | Submitted | Completed | Claimed | Started | Cancelled | Released ->
             status "from_status" && status "to_status"
@@ -152,18 +163,19 @@ let check_evidence ?input (row : evidence) =
             && Option.fold ~none:false ~some:(fun a ->
                 Revision.task_transition_revision_digest ~task_id:row.task
                   ~action_tag:(Action.to_string a) ~details = row.revision) (action row.work) in
-      if text row.occurrence && text row.task && unique names && matches
+      if text row.occurrence && text row.task && matches
          && Option.fold ~none:true ~some:(fun input -> matches_routing input fields) input
       then Ok row else Error "Task evidence does not match its committed source"
   | _ -> Error "Task evidence requires an object"
   | exception Yojson.Json_error detail -> Error detail
 
 let decode_evidence = evidence_of_yojson
-let evidence_of_yojson = function
-  | `Assoc fields as raw when List.sort String.compare (List.map fst fields)
-                              = ["action"; "details"; "occurrence"; "revision"; "task"] ->
-      Result.bind (decode_evidence raw) (fun row -> check_evidence row)
-  | _ -> Error "frozen Task input has unknown, repeated or missing fields"
+let evidence_of_yojson raw =
+  let open Result.Syntax in
+  let* _ = Json_decode_fields.object_fields ~context:"frozen Task input"
+    ~required:["action"; "details"; "occurrence"; "revision"; "task"] raw in
+  let* row = decode_evidence raw in
+  check_evidence row
 let capture ~occurrence ~task ~action ~revision ~details =
   let details = Yojson.Safe.to_string (Revision.canonicalize_json_for_digest details) in
   check_evidence {occurrence; task; work=move action; revision; details}

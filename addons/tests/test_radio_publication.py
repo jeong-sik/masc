@@ -17,6 +17,9 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "addons/radio"))
+import clock_model  # noqa: E402
+import recording_decider  # noqa: E402
 
 
 class PublishTests(unittest.TestCase):
@@ -291,39 +294,39 @@ class PublishTests(unittest.TestCase):
         self.git("add", "addons/radio/bad_link.py")
         self.assertIn("symlink", self.refusal("--dry-run").lower())
 
-    def test_the_decider_path_reaches_the_worker_command_only_when_it_runs(self):
-        decider = self.base / "bin/masc-radio-decide"
-        decider.parent.mkdir(parents=True, exist_ok=True)
-        decider.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
-        command = tomllib.loads(Path(self.install()["manifest_path"]).read_text())["command"]
-        self.assertNotIn("--decide", command)
-        decider.chmod(0o644)
-        self.assertIn("masc-radio-decide", self.refusal("--decide", str(decider)))
-        decider.chmod(0o755)
-        plan = self.install("--decide", str(decider), "--dry-run")
-        result = self.install("--decide", str(decider), "--publish", plan["publish_id"])
-        command = tomllib.loads(Path(result["manifest_path"]).read_text())["command"]
-        self.assertEqual(command[command.index("--decide") + 1], str(decider.resolve()))
+    def program(self, name: str, greeting: str) -> str:
+        path = self.base / "bin" / name
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(f"#!/bin/sh\ncat <<'NAMES'\n{greeting}\nNAMES\n", encoding="utf-8")
+        path.chmod(0o755)
+        return str(path)
 
-    def test_the_recording_path_reaches_the_worker_command_only_when_it_runs(self):
-        decider = self.base / "bin/masc-radio-decide"
-        recording = self.base / "bin/masc-radio-recording"
-        recording.parent.mkdir(parents=True, exist_ok=True)
-        decider.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
-        decider.chmod(0o755)
-        recording.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    def test_a_package_runs_the_programs_it_was_published_with(self):
         command = tomllib.loads(Path(self.install()["manifest_path"]).read_text())["command"]
-        self.assertNotIn("--recording", command)
-        recording.chmod(0o644)
-        self.assertIn("masc-radio-recording", self.refusal("--recording", str(recording)))
-        recording.chmod(0o755)
-        plan = self.install("--decide", str(decider), "--recording", str(recording), "--dry-run")
-        result = self.install("--decide", str(decider), "--recording", str(recording), "--publish", plan["publish_id"])
-        command = tomllib.loads(Path(result["manifest_path"]).read_text())["command"]
-        decide_idx = command.index("--decide")
-        self.assertEqual(command[decide_idx + 1], str(decider.resolve()))
-        self.assertEqual(command[decide_idx + 2], "--recording")
-        self.assertEqual(command[decide_idx + 3], str(recording.resolve()))
+        self.assertFalse({"--decide", "--recording"} & set(command))
+        flags = ("--decide", self.program("masc-radio-decide", clock_model.names_line()),
+                 "--recording", self.program("masc-radio-recording", recording_decider.names_line()))
+        plan = self.install(*flags, "--dry-run")
+        package = Path(self.install(*flags, "--publish", plan["publish_id"])["manifest_path"]).parent
+        command = tomllib.loads((package / "lane.toml").read_text())["command"]
+        self.assertEqual(command[command.index("--decide"):][:4],
+                         ["--decide", "./masc-radio-decide", "--recording", "./masc-radio-recording"])
+        for name in ("masc-radio-decide", "masc-radio-recording"):
+            self.program(name, "another build")
+        for flag, knows in (("--decide", clock_model.same_names), ("--recording", recording_decider.same_names)):
+            # MASC starts a worker inside its package.
+            said = subprocess.check_output([command[command.index(flag) + 1]], cwd=package, text=True)
+            self.assertTrue(knows(said))
+
+    def test_a_program_that_the_worker_would_refuse_is_not_published(self):
+        for flag, name in (("--decide", "masc-radio-decide"), ("--recording", "masc-radio-recording")):
+            with self.subTest(name):
+                other = self.program(name, '{"names":{"key":["left"]}}')
+                for mode in (["--dry-run"], []):
+                    self.assertIn(f"{name} names other keys", self.refusal(flag, other, *mode))
+                Path(other).chmod(0o644)
+                self.assertIn(name, self.refusal(flag, other))
+        self.assertFalse(self.declaration.exists())
 
     def test_ffmpeg_preserves_stable_homebrew_bin_path_instead_of_cellar_version(self):
         prefix = self.base / "homebrew"

@@ -27,6 +27,11 @@
  (name test_file_fixture)
  (modules test_file_fixture))
 
+(library
+ (name closed_turns_fixture)
+ (modules closed_turns_fixture)
+ (libraries masc masc.agent_core))
+
 ; Slack's ID tokens for the Slack link tests: one RSA key for the run.
 (library
  (name slack_id_token_fixture)

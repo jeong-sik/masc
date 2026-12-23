@@ -1408,54 +1408,6 @@ let write_closed_turn_log ~keepers_dir ~keeper_name ~trace_id closings =
   close_turns ~at_end:started.Masc.Keeper_turn_log_store.new_end ~before:0 ~turn:1 closings
 ;;
 
-(** [save_closed_turns ~keeper_name ~session_dir ~session_id messages closings]
-    saves the Keeper's history once for each count of [closings], in order:
-    a turn that closes after that many of [messages]. The saves take their
-    prefixes of one list, as a Keeper's memory holds the messages it saved
-    last; other values of the same messages would rewrite the last turn. *)
-let save_closed_turns ~keeper_name ~session_dir ~session_id messages closings =
-  let checkpoint ~turn_count messages : Agent_core.Checkpoint.t =
-    { provider_binding = None
-    ; version = Agent_core.Checkpoint.checkpoint_version
-    ; session_id
-    ; agent_name = keeper_name
-    ; model = "closed-turns-fixture"
-    ; system_prompt = None
-    ; messages
-    ; usage = Agent_core.Types.empty_usage
-    ; turn_count
-    ; created_at = 1000.
-    ; tools = []
-    ; tool_choice = None
-    ; disable_parallel_tool_use = false
-    ; temperature = None
-    ; top_p = None
-    ; top_k = None
-    ; min_p = None
-    ; reasoning_effort = None
-    ; enable_thinking = None
-    ; preserve_thinking = None
-    ; response_format = Agent_core.Types.Off
-    ; cache_system_prompt = false
-    ; context = Agent_core.Context.create_sync ()
-    ; pending_input = None
-    ; working_context = None
-    }
-  in
-  List.iteri
-    (fun index closed ->
-       match
-         Masc.Keeper_checkpoint_store.save_agent_core_for_keeper ~keeper_name ~session_dir
-           ~history_retained:0 ~boundary:Agent_core.Checkpoint_objects.Turn_closes
-           (checkpoint ~turn_count:(index + 1) (List.take closed messages))
-       with
-       | Ok (Masc.Keeper_checkpoint_store.Saved _) -> ()
-       | Ok (Masc.Keeper_checkpoint_store.Stale_noop _) ->
-         failwith "save_closed_turns: the save was stale"
-       | Error detail -> failwith ("save_closed_turns: " ^ detail))
-    closings
-;;
-
 (** [commit_memory_read ~config ~keeper_name ~trace_id ~working_state closing]
     commits one read to the Keeper's Memory store before its writer boots:
     the line a read the writer asked would leave, through the turn that

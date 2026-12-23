@@ -4,4 +4,4 @@
 (test
  (name test_keeper_turn_start_tail)
  (modules test_keeper_turn_start_tail)
- (libraries masc_test_deps))
+ (libraries closed_turns_fixture masc_test_deps))

@@ -64,7 +64,7 @@ let body (message : T.message) =
 let bodies = List.map body
 
 let save_turns ~session_dir messages ends =
-  Masc_test_deps.save_closed_turns ~keeper_name ~session_dir ~session_id:trace_id messages ends
+  Closed_turns_fixture.save ~keeper_name ~session_dir ~session_id:trace_id messages ends
 ;;
 
 let with_files f =

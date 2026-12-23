@@ -5164,7 +5164,7 @@ let test_a_production_turn_reads_the_end_of_its_history ~cut_off () =
       , {|{"id":"tail","model":"projection-http-fixture","choices":[{"index":0,"message":{"role":"assistant","content":"Read."},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}|} )
     in
     let with_turn run =
-      Masc_test_deps.save_closed_turns ~keeper_name ~session_dir ~session_id:trace_id history turn_ends;
+      Closed_turns_fixture.save ~keeper_name ~session_dir ~session_id:trace_id history turn_ends;
       ignore
         (Masc_test_deps.write_closed_turn_log
            ~keepers_dir:(Workspace.keepers_runtime_dir (Workspace.default_config base_path))

@@ -177,7 +177,7 @@ let test_a_tail_takes_the_stored_turns_the_whole_history_lacks () =
   @@ fun keepers_dir ->
   let session_id = "acp-start-list-trace" in
   let session_dir = Filename.concat keepers_dir session_id in
-  Masc_test_deps.save_closed_turns ~keeper_name:keeper_id ~session_dir ~session_id history
+  Closed_turns_fixture.save ~keeper_name:keeper_id ~session_dir ~session_id history
     [ 4; 8; 12; 16 ];
   match
     Keeper_checkpoint_store.load_agent_core_tail_for_save ~keeper_name:keeper_id ~session_dir

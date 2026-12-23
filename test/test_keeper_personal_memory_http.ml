@@ -1686,7 +1686,7 @@ let test_world_fact_reply_evidence () =
          ~lifecycle:World.Working)
   in
   let input = `Assoc [ "id", `String fact_id ] in
-  let execution = Keeper_workspace_memory_read.handle ~base_path ~args:input in
+  let execution = Keeper_workspace_memory_read.handle ~keeper_name ~base_path ~args:input in
   let payload = Yojson.Safe.from_string execution.raw_output in
   let tool_use_id = "world-memory-tool-call" in
   let tool_name = "keeper_workspace_memory_read" in

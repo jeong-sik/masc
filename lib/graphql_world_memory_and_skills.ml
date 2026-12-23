@@ -511,7 +511,7 @@ let make_fields (type ctx)
               ~args:Arg.[]
               ~resolve:(fun _ (f : World_memory_types.world_fact) ->
                 let scrubbed =
-                  World_memory_types.scrub_fact_for_workspace_reader f
+                  World_memory_types.scrub_fact ~reader:Workspace_reader f
                 in
                 World_memory_types.proposals_of_provenance scrubbed.provenance)
           ]

@@ -215,27 +215,20 @@ let review_model_of_runtime
       ~antigravity_rows
       (rt : Runtime_instance.t)
     : review_model =
-  let is_antigravity, provider_effort =
+  let is_antigravity =
     match rt.provider.acp with
-    | Some { Runtime_schema.driver = Runtime_acp_client.Antigravity; effort; _ } ->
-      true, effort
+    | Some { Runtime_schema.driver = Runtime_acp_client.Antigravity; _ } -> true
     | Some
         { Runtime_schema.driver =
             Runtime_acp_client.Kimi_code
             | Runtime_acp_client.Mistral_vibe
             | Runtime_acp_client.Muse_code
             | Runtime_acp_client.Grok_build
-        ; effort
         ; _
-        } -> false, effort
-    | None -> false, None
+        }
+    | None -> false
   in
-  let declared_effort =
-    Runtime_acp_client.resolve_effective_effort
-      ?model_effort:rt.model.reasoning_effort
-      ?provider_effort
-      ()
-  in
+  let declared_effort = rt.model.reasoning_effort in
   let trimmed = String.trim rt.model.api_name in
   let lower = String.lowercase_ascii trimmed in
   if is_unspecified_model rt.model.api_name

@@ -35,9 +35,8 @@ type review_model =
         (** Server-projected display label for this runtime's model and
             effective effort. *)
   ; effective_effort : string option
-        (** Effective reasoning effort resolved from any catalog effort suffix
-            on the model ID, the model binding's effort, or the ACP provider's
-            default effort ({!Runtime_acp_client.resolve_effective_effort}). *)
+        (** The effort in the catalog effort suffix of the model ID, else the
+            one that the step states. *)
   ; is_antigravity : bool
         (** Whether this runtime uses the Antigravity ACP driver. *)
   ; status : review_model_status

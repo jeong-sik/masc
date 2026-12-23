@@ -269,7 +269,13 @@ let shell_quote text =
   "'" ^ String.concat "'\"'\"'" (String.split_on_char '\'' text) ^ "'"
 ;;
 
-let agy_fixture ?(high = false) ~agy_cli ~oauth_source ~model () =
+let agy_fixture ?effort ~agy_cli ~oauth_source ~model () =
+  let step =
+    Printf.sprintf
+      "{ service = \"antigravity\", model = %S%s }"
+      model
+      (Option.fold ~none:"" ~some:(Printf.sprintf ", effort = %S") effort)
+  in
   Printf.sprintf
     {|
 [runtime]
@@ -278,11 +284,11 @@ default = "main"
 [runtime.orders.main]
 steps = [
   { service = "stub-http", model = "gpt-5.4" },
-  { service = "antigravity", model = %S },
+  %s,
 ]
 
 [runtime.orders.gemini]
-steps = [{ service = "antigravity", model = %S }]
+steps = [%s]
 
 [providers.stub-http]
 display-name = "Stub HTTP"
@@ -292,7 +298,6 @@ endpoint = "http://127.0.0.1:9/v1"
 [providers.agy]
 protocol = "acp"
 driver = "antigravity"
-%s
 command = %S
 args = ["acp"]
 credentials = { type = "file", path = %S }
@@ -304,9 +309,8 @@ tools-support = true
 [runtime.services.antigravity.models.%S]
 max-context = 128000
 |}
-    model
-    model
-    (if high then "effort = \"high\"" else "")
+    step
+    step
     agy_cli
     oauth_source
     model
@@ -1569,13 +1573,16 @@ let with_selection_host ?(scenario = "silent") ?(model = "gemini-fixture") ?veri
   let config_path = Filename.concat base_dir "runtime.toml" in
   write_file ~path:oauth_source ~perm:0o600 (Masc_test_deps.antigravity_oauth_fixture "fixture");
   write_file ~path:agy_cli ~perm:0o700 (selection_script scenario);
-  let high = String.starts_with ~prefix:"clamp-" scenario in
-  write_file ~path:config_path ~perm:0o600 (agy_fixture ~high ~agy_cli ~oauth_source ~model ());
+  let effort = if String.starts_with ~prefix:"clamp-" scenario then Some "high" else None in
+  write_file ~path:config_path ~perm:0o600 (agy_fixture ?effort ~agy_cli ~oauth_source ~model ());
   (match Runtime.init_default ~config_path with
    | Ok () -> ()
    | Error detail -> failf "bounded ACP fixture must initialize: %s" detail);
   let runtime =
-    match Runtime.get_runtime_by_id ("agy." ^ model) with
+    match
+      Runtime.get_runtime_by_id
+        (String.concat "-" (("agy." ^ model) :: Option.to_list effort))
+    with
     | Some runtime -> runtime
     | None -> fail "the bounded ACP runtime must resolve"
   in

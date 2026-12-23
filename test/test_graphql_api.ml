@@ -2716,7 +2716,6 @@ command = "/usr/bin/true"
 protocol = "acp"
 driver = "antigravity"
 command = "/usr/bin/true"
-effort = "low"
 
 [providers.http_missing]
 protocol = "messages-http"
@@ -2732,8 +2731,8 @@ steps = [
   { service = "antigravity", model = "gemini-4-carbon-xhigh", accounts = ["agy_rev"] },
   { service = "antigravity", model = "gemini-4-other", accounts = ["agy_rev"] },
   { service = "antigravity", model = "default", accounts = ["agy_rev"] },
-  { service = "antigravity", model = "gemini-4-neon", accounts = ["agy_low"] },
-  { service = "antigravity", model = "gemini-4-carbon-high", accounts = ["agy_low"] },
+  { service = "antigravity", model = "gemini-4-neon", effort = "low", accounts = ["agy_low"] },
+  { service = "antigravity", model = "gemini-4-carbon-high", effort = "low", accounts = ["agy_low"] },
   { service = "claude", model = "claude-opus-5-6", accounts = ["http_missing"] },
 ]
 
@@ -2811,9 +2810,9 @@ max-context = 1048576
     ~label:"gemini-4-other" ~effort:None ~agy:true ~status:"MODEL_UNSUPPORTED";
   check_rm "agy_rev.default" ~ready:true ~identity:"default"
     ~label:"default" ~effort:None ~agy:true ~status:"MODEL_UNSPECIFIED";
-  check_rm "agy_low.gemini-4-neon" ~ready:true ~identity:"gemini-4-neon"
+  check_rm "agy_low.gemini-4-neon-low" ~ready:true ~identity:"gemini-4-neon"
     ~label:"gemini-4-neon low" ~effort:(Some "low") ~agy:true ~status:"ELIGIBLE";
-  check_rm "agy_low.gemini-4-carbon-high" ~ready:true ~identity:"gemini-4-carbon"
+  check_rm "agy_low.gemini-4-carbon-high-low" ~ready:true ~identity:"gemini-4-carbon"
     ~label:"gemini-4-carbon high" ~effort:(Some "high") ~agy:true ~status:"EFFORT_INVALID";
   check_rm "http_missing.claude-opus-5-6" ~ready:false ~identity:"claude-opus-5-6"
     ~label:"claude-opus-5-6" ~effort:None ~agy:false ~status:"ELIGIBLE";

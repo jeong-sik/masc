@@ -1,0 +1,252 @@
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ChangeEvent } from 'react'
+import { authSession, canManageWorkspaceContent, isEpochCurrent, sessionEpoch } from '../../core/auth'
+import { html } from '../../lib/html'
+import { patchbayPath } from '../../routes/paths'
+import { unsavedPatch } from '../lanes/patchbay-drafts'
+import {
+  cableSignature, parseInJack, wakeOptionsFor, type PatchbayCable, type PatchbayPatch, type PatchbaySnapshot,
+} from '../lanes/patchbay-model'
+import { defaultPatchbayTransport } from '../lanes/patchbay-relay'
+import type { RackModule } from './addon-rack'
+import {
+  blank, deliveryRule, destinations, installedSource, isDispatch, outputsFor, related, retarget, saveTargets, targetProblem,
+  type InstalledSource, type TargetTransport,
+} from './addon-patch-target-model'
+import './addon-patch-targets.css'
+
+interface Props {
+  readonly module: RackModule
+  readonly outputLabels?: ReadonlyMap<string, string>
+  readonly onOpen?: () => void
+  readonly transport?: TargetTransport
+}
+
+export function AddonPatchTargets(props: Props) {
+  const source = installedSource(props.module)
+  const epoch = sessionEpoch.value
+  if (!source || !canManageWorkspaceContent(authSession.value)) return null
+  return html`<${ConnectionPanel} key=${JSON.stringify([epoch, source.key])}
+    ...${props} source=${source} epoch=${epoch} />`
+}
+
+interface PanelProps extends Props {
+  readonly source: InstalledSource
+  readonly epoch: number
+}
+
+function ConnectionPanel(props: PanelProps) {
+  const id = useId()
+  const [open, setOpen] = useState<boolean | null>(null)
+  const [version, setVersion] = useState(0)
+  return html`
+    <section className="apt-panel" aria-label="다음 담당자">
+      <button type="button" className="apt-open" aria-expanded=${open === true} aria-controls=${id}
+        onClick=${() => { if (!open) props.onOpen?.(); setOpen(!open) }}>
+        <span>담당자 연결</span><small>개인 · 팀</small><span aria-hidden="true">${open ? '−' : '+'}</span>
+      </button>
+      <div id=${id} hidden=${!open}>
+        ${open !== null && html`<${RoutingEditor} ...${props} key=${version} reload=${() => setVersion(n => n + 1)} />`}
+      </div>
+    </section>
+  `
+}
+
+interface Editor {
+  readonly snapshot: PatchbaySnapshot
+  readonly base: PatchbayPatch | null
+  readonly draft: PatchbayPatch
+}
+
+function RoutingEditor({
+  module, source, transport = defaultPatchbayTransport, outputLabels, epoch, reload,
+}: PanelProps & { readonly reload: () => void }) {
+  const [editor, setEditor] = useState<Editor | null>(null)
+  const [addFrom, setAddFrom] = useState('')
+  const [saving, setSaving] = useState(false)
+  const [notice, setNotice] = useState<{ kind: 'saved' | 'refused' | 'reload'; message: string } | null>(null)
+  const savingNow = useRef(false)
+  const controller = useRef<AbortController | null>(null)
+
+  function select(snapshot: PatchbaySnapshot, base: PatchbayPatch | null) {
+    setNotice(null)
+    setAddFrom('')
+    setEditor({ snapshot, base, draft: base ?? blank(snapshot, source, module.title) })
+  }
+
+  // A change of workspace or worker remounts the editor. Abort its reads
+  // before a pending validation can dispatch a mutation from the old screen.
+  useLayoutEffect(() => {
+    const request = new AbortController()
+    controller.current = request
+    return () => request.abort()
+  }, [])
+  useEffect(() => {
+    const signal = controller.current?.signal
+    if (!signal) return
+    function refused() {
+      if (!signal?.aborted && isEpochCurrent(epoch)) setNotice({ kind: 'reload', message: 'Patchbay 연결을 읽지 못했습니다.' })
+    }
+    void transport.loadSnapshot(signal).then(result => {
+      if (signal.aborted || !isEpochCurrent(epoch)) return
+      if (!result.ok) return refused()
+      const choices = related(result.value, source, outputsFor(source, result.value))
+      select(result.value, choices.find(p => p.enabled) ?? choices[0] ?? null)
+    }, refused)
+  }, [transport, epoch])
+
+  const feedback = notice && html`<p className=${notice.kind === 'saved' ? 'apt-ok' : 'apt-error'}
+    role=${notice.kind === 'saved' ? 'status' : 'alert'}>${notice.message}</p>`
+  const retry = html`<button type="button" className="btn-ghost" onClick=${reload}>다시 읽기</button>`
+  if (!editor) return html`<div className="apt-body">${notice ? html`${feedback} ${retry}`
+    : html`<p role="status">연결을 읽고 있어요…</p>`}</div>`
+
+  const { snapshot, base, draft } = editor
+  const outputs = outputsFor(source, snapshot)
+  const patches = related(snapshot, source, outputs)
+  const people = destinations(snapshot, draft)
+  const limited = !draft.operatorAuthority
+    && people.filter(p => p.kind === 'personal').length < (snapshot.configuredKeeperNames?.length ?? 0)
+  const link = html`<a href=${'#' + patchbayPath(base?.id)}>Patchbay 열기 ↗</a>`
+  if (!outputs.size) return html`<div className="apt-body"><p>현재 연결할 수 있는 신호가 없습니다.</p>${link}${retry}</div>`
+  const label = (id: string) => outputLabels?.get(id) ?? id
+  const managed = draft.cables.filter(c => outputs.has(c.fromJack) && isDispatch(c.toJack))
+  const hasOther = draft.cables.some(c => outputs.has(c.fromJack) && !isDispatch(c.toJack))
+  const edited = (c: PatchbayCable) => !base?.cables.some(b => cableSignature(c) === cableSignature(b))
+  const changed = managed.filter(edited)
+  const removed = base?.cables.filter(b => !draft.cables.some(c => c.id === b.id)).length ?? 0
+  const dirty = changed.length > 0 || removed > 0
+  const held = unsavedPatch()?.patch.id === draft.id
+  const locked = saving || notice?.kind === 'reload'
+  const repeated = new Set(managed.map(c => c.fromJack)).size < managed.length
+  const policy = deliveryRule(base, addFrom)
+
+  function update(next: PatchbayPatch) {
+    if (savingNow.current || held || locked) return
+    setNotice(null)
+    setEditor({ snapshot, base, draft: next })
+  }
+
+  async function save() {
+    const signal = controller.current?.signal
+    if (!signal || savingNow.current || !dirty || held || locked) return
+    const active = () => !signal.aborted && isEpochCurrent(epoch) && canManageWorkspaceContent(authSession.peek())
+    savingNow.current = true
+    setSaving(true)
+    const result = await saveTargets(transport, source, snapshot, base, draft, signal, active)
+    savingNow.current = false
+    if (!active()) return
+    setSaving(false)
+    if (result.kind === 'saved') {
+      select(result.snapshot, result.snapshot.patches.find(p => p.id === draft.id) ?? null)
+      setNotice({ kind: 'saved', message: draft.enabled
+        ? 'Patch 연결을 저장했습니다. 워커의 담당자 승인과 알림 권한은 별도로 확인해 주세요.'
+        : '연결을 저장했습니다. Patch는 꺼져 있어요. 워커 설정을 확인한 뒤 Patchbay에서 켜세요.' })
+    } else if (result.kind !== 'cancelled') setNotice(result)
+  }
+
+  function targetSelect(from: string, name: string, old?: PatchbayCable) {
+    const oldTarget = old && parseInJack(old.toJack)?.target
+    const missing = old && !people.some(p => p.jack === old.toJack)
+    const choose = (event: ChangeEvent<HTMLSelectElement>) => {
+      const to = event.currentTarget.value
+      if (!outputs.has(from) || !people.some(p => p.jack === to && p.members?.length !== 0)) return
+      const next = retarget(draft, base, from, to, old)
+      if (!next) return
+      const cable = old ? next.cables.find(c => c.id === old.id) : next.cables.at(-1)
+      if (!cable) return
+      const problem = targetProblem(next, cable, snapshot)
+      if (problem) {
+        setNotice({ kind: 'refused', message: problem })
+        return
+      }
+      update(next)
+      if (!old) setAddFrom('')
+    }
+    return html`
+      <select aria-label=${name} value=${old?.toJack ?? ''} disabled=${!from} onChange=${choose}>
+        ${!old && html`<option value="" disabled>받는 곳 선택</option>`}
+        ${missing && html`<option value=${old.toJack} disabled>
+          ${oldTarget?.kind === 'keeper' ? oldTarget.name : oldTarget?.kind === 'group' ? oldTarget.id : ''} · 설정 확인 필요
+        </option>`}
+        ${(['personal', 'team'] as const).map(kind => html`
+          <optgroup key=${kind} label=${kind === 'personal' ? '개인 Keeper' : '팀에서 한 명'}>
+            ${people.filter(p => p.kind === kind).map(p => {
+              const already = managed.some(c => c !== old && c.fromJack === from && c.toJack === p.jack)
+              const steer = (old?.wake ?? (policy.kind === 'copy' ? policy.rule.wake : null)) === 'STEER' && kind === 'team'
+              return html`<option key=${p.jack} value=${p.jack} disabled=${already || steer || p.members?.length === 0}>
+                ${p.members ? '팀 · ' + p.label + ' (' + p.members.length + '명)' : '개인 · ' + p.label}
+                ${already && p.jack !== old?.toJack ? ' · 연결됨' : ''}
+              </option>`
+            })}
+          </optgroup>
+        `)}
+      </select>
+    `
+  }
+
+  return html`
+    <div className="apt-body">
+      <p>신호를 개인에게 보내거나 팀에서 한 명을 배정합니다. 담당자를 바꿔도 도구 권한은 그대로입니다.</p>
+      <div className="apt-bar">
+        ${patches.length > 0 ? html`<select aria-label="편집할 Patch" value=${base?.id ?? ''} disabled=${dirty || locked}
+          onChange=${(e: ChangeEvent<HTMLSelectElement>) => {
+            const id = e.currentTarget.value
+            select(snapshot, patches.find(p => p.id === id) ?? null)
+          }}>
+          ${patches.map(p => html`<option key=${p.id} value=${p.id}>${p.name} · ${p.enabled ? '켜짐' : '꺼짐'}</option>`)}
+          <option value="">새 Patch 만들기</option>
+        </select>` : html`<strong>새 Patch · ${draft.name}</strong>`}
+        ${link}
+      </div>
+      ${held && html`<p role="alert" className="apt-error">Patchbay에 저장 전인 편집이 있습니다. 그곳에서 먼저 마무리해 주세요.</p>`}
+      <fieldset disabled=${locked || held} className="apt-routes">
+        ${managed.map(c => {
+          const id = outputs.get(c.fromJack)!
+          const name = label(id)
+          return html`<div key=${c.id} className="apt-line" data-edited=${edited(c)}>
+            <div title=${id}><b>${name}</b>
+              <small>${wakeOptionsFor(c).find(w => w.mode === c.wake)?.label}
+                ${c.gate || c.whenFilter !== 'any' ? ' · 조건 유지' : ''}</small>
+            </div>
+            ${targetSelect(c.fromJack, name + ' 담당자', c)}
+            <button type="button" className="btn-ghost" aria-label=${name + ' 연결 해제'}
+              onClick=${() => update({ ...draft, cables: draft.cables.filter(x => x.id !== c.id) })}>해제</button>
+          </div>`
+        })}
+        ${!managed.length && html`<p>아래에서 신호와 받을 곳을 고르세요.</p>`}
+        <div className="apt-line apt-add">
+          <select aria-label="추가할 신호" value=${addFrom}
+            onChange=${(e: ChangeEvent<HTMLSelectElement>) => setAddFrom(e.currentTarget.value)}>
+            <option value="" disabled>＋ 신호 선택</option>
+            ${Array.from(outputs, ([jack, id]) => html`<option key=${jack} value=${jack}>${label(id)}</option>`)}
+          </select>
+          ${policy.kind === 'complex' ? html`<small>전달 조건을 고르려면 Patchbay에서 연결하세요.</small>`
+            : targetSelect(addFrom, '추가할 담당자')}
+        </div>
+        ${policy.kind === 'copy' && html`<small>기존 전달 조건과 시점을 그대로 사용합니다.</small>`}
+        ${!base && html`<label className="apt-enable"><input type="checkbox" checked=${draft.enabled}
+          onChange=${(e: ChangeEvent<HTMLInputElement>) => update({ ...draft, enabled: e.currentTarget.checked })} />저장할 때 새 Patch 켜기</label>`}
+      </fieldset>
+      ${(managed.some(c => c.wake === 'STEER') || policy.kind === 'copy' && policy.rule.wake === 'STEER')
+        && html`<p>진행 중인 턴에 알리는 신호는 개인만 받을 수 있습니다.</p>`}
+      ${hasOther && html`<p>다른 형식의 연결은 Patchbay에서 편집합니다.</p>`}
+      ${limited
+        ? html`<p>여기서는 운영 Keeper로 확인된 사람만 고를 수 있어요. 팀의 인원도 같은 기준으로 셉니다.</p>`
+        : !people.some(p => p.members?.length !== 0) && html`<p>먼저 Keeper를 등록하거나 팀에 멤버를 추가하세요.</p>`}
+      ${repeated && html`<p>한 신호에 여러 곳을 연결했어요. 같은 사람이 개인과 팀을 겸할 수 있습니다.</p>`}
+      ${dirty && html`<p>변경 ${changed.length}건 · 해제 ${removed}건. ${draft.enabled
+        ? '다음 신호에서 모델 비용이 발생할 수 있습니다.' : 'Patch가 꺼져 있어 전달을 시작하지 않습니다.'}
+        <small>워커 설정을 확인하세요. 제작과 검수를 다른 사람이 맡아야 하거나 알림 전담자가 정해져 있을 수 있어요.</small></p>`}
+      ${feedback}
+      <div className="apt-footer">
+        ${notice?.kind === 'reload' ? retry : html`
+          ${dirty ? html`<button type="button" className="btn-ghost" disabled=${saving}
+            onClick=${() => select(snapshot, base)}>되돌리기</button>` : retry}
+          <button type="button" className="btn-primary" disabled=${!dirty || held || locked} onClick=${save}>
+            ${saving ? '확인 중…' : '연결 저장'}
+          </button>
+        `}
+      </div>
+    </div>
+  `
+}

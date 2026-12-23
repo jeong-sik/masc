@@ -131,6 +131,8 @@ let runtime_resolution_json ~purpose (view : View.runtime) : Yojson.Safe.t =
          Actual client results remain the execution evidence. Surfacing
          admitted effort belongs to the detail view. *)
     ; "model_table_id", `String view.model_table_id
+    ; ( "binding_table_key"
+      , match view.binding_table_key with Some key -> `String key | None -> `Null )
     ; ( "declared_reasoning_effort"
       , match view.declared_reasoning_effort with
         | Some effort -> `String effort

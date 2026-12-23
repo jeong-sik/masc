@@ -1,6 +1,7 @@
 /** A worker opts into the question form through a closed action variant. No
  * installation names, prompt text or event-name guesses select a workflow. */
 import { isJsonRecord } from '../../lib/wire-decode'
+import { checkPointer, type CheckPointer } from './addon-workshop-evidence'
 
 type Json = Record<string, unknown>
 type Scope = 'external_review_only' | 'external_review_and_submit'
@@ -66,15 +67,36 @@ export function isReviewScope(value: unknown): boolean {
 export const costNote = '질문과 검토 자료가 외부 모델로 전달될 수 있고 사용료가 발생할 수 있습니다. 정확한 비용은 작업량에 따라 다릅니다.'
 export function submissionNote(scope: Scope): string {
   return scope === 'external_review_and_submit'
-    ? '서비스에 질문과 결과물을 제출하며, 결과물이 공개될 수 있습니다.'
-    : '이번 요청은 외부 서비스에 결과물을 제출하거나 게시하지 않습니다.'
+    ? '서비스에 질문과 결과를 전송하고, 결과물이 공개될 수 있습니다. 검수에서 반려돼도 미리보기 파일과 수정 내역이 서버에 전송될 수 있습니다.'
+    : '서버 제출을 꺼 두었습니다. 진행 기록과 결과물이 외부 서비스에 올라가지 않으며 게시되지 않습니다.'
 }
 
 export const steps = ['intake', 'plan', 'make', 'review', 'result'] as const
 const stages = ['waiting', 'assigned', 'processing', 'checking', 'repair', 'blocked', 'closed'] as const
 const milestones = ['started', 'review', 'repair', 'filed'] as const
 const deliveryStates = ['pending', 'reserved', 'posted', 'queued'] as const
+export const previewSchema = 'masc.lane.workshop.preview.v1'
+// Bound private page and frame replies before allocating decoded bytes.
+export const MAX_PREVIEW_BASE64 = 4 * 1024 * 1024
+const checkStates = ['pending', 'passed', 'failed', 'unknown'] as const
+const uploads = ['pending', 'uploaded', 'not_submitted', 'unconfirmed', 'disabled'] as const
+const publications = ['published', 'unconfirmed', 'none'] as const
+export interface WorkshopDelivery {
+  readonly service: 'enabled' | 'disabled'
+  readonly page: boolean
+  readonly gate: typeof checkStates[number]
+  readonly review: typeof checkStates[number]
+  readonly upload: typeof uploads[number]
+  readonly publication: typeof publications[number]
+  readonly job: string | null
+  readonly previewBytes?: number
+}
 export interface Progress {
+  readonly checks?: CheckPointer
+  readonly preview?: string
+  readonly delivery?: WorkshopDelivery
+  readonly deliveryUnreadable?: boolean
+  readonly deliveryConflict?: boolean
   readonly step: typeof steps[number]
   readonly kind: typeof stages[number]
   readonly headline: string
@@ -92,18 +114,27 @@ export interface WorkshopRun {
 }
 
 function reportedScope(fields: Json): WorkshopRun['scope'] {
+  const workshop = isJsonRecord(fields.workshop) ? fields.workshop : null
+  const wire = isJsonRecord(workshop?.delivery) ? workshop.delivery : null
+  const delivery = {
+    service: (['enabled', 'disabled'] as const).find(value => value === wire?.service),
+    upload: uploads.find(value => value === wire?.upload),
+    publication: publications.find(value => value === wire?.publication),
+  }
   const sent = fields.publication === 'published' || fields.publication === 'uploaded' || fields.publication === 'unconfirmed'
-  if (fields.dry === true) return sent ? 'conflict' : 'external_review_only'
-  if (fields.dry === false || sent) return 'external_review_and_submit'
-  return null // A running question can have no filing yet.
+  const submitted = sent || delivery.upload === 'uploaded' || delivery.upload === 'unconfirmed' || delivery.publication === 'published'
+  if (fields.dry === true || delivery.service === 'disabled')
+    return submitted || fields.dry === false || delivery.service === 'enabled' ? 'conflict' : 'external_review_only'
+  if (fields.dry === false || submitted || delivery.service === 'enabled') return 'external_review_and_submit'
+  return workshop && 'delivery' in workshop ? 'conflict' : null
 }
 
-function sameTopic(a: string, b: string) {
+export function sameTopic(a: string, b: string) {
   return a.trim().normalize('NFC') === b.trim().normalize('NFC')
 }
 
 export function matchesQuestion(row: WorkshopRun, request: QuestionRequest) {
-  return sameTopic(row.topic, request.action.topic) &&
+  return !row.progress.deliveryUnreadable && sameTopic(row.topic, request.action.topic) &&
     (row.scope === request.action.confirm || (row.scope === null && row.progress.kind !== 'closed'))
 }
 
@@ -117,20 +148,71 @@ function publicLink(value: unknown): string | null {
   }
 }
 
+// Service settings describe where work can go. Only the receipt can confirm
+// that a result arrived or was published. Never turn a job URL into a page.
+function readDelivery(raw: unknown, fields: Json, published: boolean): WorkshopDelivery | undefined {
+  if (!isJsonRecord(raw) || (raw.service !== 'enabled' && raw.service !== 'disabled')
+    || typeof raw.page !== 'boolean') return
+  const gate = checkStates.find(value => value === raw.gate)
+  const review = checkStates.find(value => value === raw.review)
+  const upload = uploads.find(value => value === raw.upload)
+  const publication = publications.find(value => value === raw.publication)
+  if (!gate || !review || !upload || !publication) return
+  const sent = upload === 'uploaded' || upload === 'unconfirmed'
+  if ((raw.service === 'disabled') !== (upload === 'disabled') || (sent && fields.dry === true)) return
+  // Compare both ways. In particular, never describe a reported upload as
+  // "not submitted" just because the inner receipt is out of date.
+  if ((publication !== 'none') !== sent) return
+  // A disabled service paired with a transfer is an explicit scope
+  // conflict. Preserve that fact for reportedScope rather than guessing.
+  if (upload === 'disabled') return { service: raw.service, page: raw.page, gate, review, upload, publication, job: null }
+  if ((publication === 'published') !== published) return
+  switch (fields.publication) {
+    case 'published':
+      if (!published || upload !== 'uploaded') return
+      break
+    case 'uploaded':
+      if (upload !== 'uploaded') return
+      break
+    case 'unconfirmed':
+      if (upload !== 'unconfirmed') return
+      break
+    case 'not_submitted':
+      if (upload !== 'not_submitted') return
+      break
+    case null: case undefined:
+      if (sent) return
+      break
+    default: return
+  }
+  if (publication === 'published' && (!published || upload !== 'uploaded' || !raw.page
+    || gate === 'failed' || review === 'failed')) return
+  const job = sent ? publicLink(raw.job_url) : null
+  // A saved local document and a successful transfer can coexist with a report-only upload.
+  const bytes = raw.preview_bytes
+  const file = upload === 'uploaded' && fields.dry === false && raw.page && job &&
+    typeof bytes === 'number' && Number.isSafeInteger(bytes) && bytes > 0 ? { previewBytes: bytes } : {}
+  return { service: raw.service, page: raw.page, gate, review, upload, publication, job, ...file }
+}
+
 // A job receipt and a passing review are independent facts. Decode the
 // declared result code on both the observed row and the retained receipt.
 function failureTitle(status: unknown): string | null {
   switch (status) {
     case 'gate-fail': return '자동 검사를 통과하지 못했습니다'
-    case 'review-fail': return '검수를 통과하지 못했습니다'
+    case 'review-fail': return '완성본 검수를 통과하지 못했습니다'
     case 'agent-fail': return '담당자가 작업을 마치지 못했습니다'
+    case 'no-page': return '페이지가 만들어지지 않았습니다'
+    case 'patch-fail': return '제출 파일을 준비하지 못했습니다'
+    case 'base-fail': return '제작 전 검사에서 멈췄습니다'
+    case 'slug-lost': return '제작 권한을 확인할 수 없습니다'
     case 'runner-error': return '실행 중 오류로 작업이 멈췄습니다'
     case 'held': return '확인이 필요해 작업이 보류되었습니다'
     default: return null
   }
 }
 
-function progressOf(fields: Json): Progress | null {
+function progressOf(fields: Json): (Progress & Pick<WorkshopRun, 'scope'>) | null {
   const raw = fields.workshop
   if (!isJsonRecord(raw) || raw.schema !== 'masc.lane.workshop.v1') return null
   const step = steps.find(key => key === raw.step)
@@ -140,13 +222,26 @@ function progressOf(fields: Json): Progress | null {
   if (!step || !kind || !headline || !detail || (kind === 'closed' && step !== 'result')) return null
   const dc = isJsonRecord(raw.discord) ? raw.discord : null
   const milestone = milestones.find(key => key === dc?.milestone)
-  const delivery = deliveryStates.find(key => key === dc?.delivery)
+  const discord = deliveryStates.find(key => key === dc?.delivery)
   const failure = kind === 'closed' ? failureTitle(fields.status) : null
-  const published = fields.publication === 'published' && fields.dry === false
-  return { step, kind, headline: failure ?? headline, failed: failure !== null,
-    detail: failure ? `${detail} · ${headline}` : detail,
-    href: !failure && published && kind === 'closed' ? publicLink(raw.public_url) : null,
-    discord: milestone && delivery ? { milestone, delivery } : null }
+  const published = kind === 'closed' && (fields.status === 'ok' || !('status' in fields))
+    && fields.publication === 'published' && fields.dry === false
+  const delivery = readDelivery(raw.delivery, fields, published)
+  const preview = delivery?.page !== false && isJsonRecord(raw.preview) && raw.preview.schema === previewSchema && typeof raw.preview.revision === 'string'
+    && /^[a-f0-9]{64}$/.test(raw.preview.revision) ? raw.preview.revision : undefined
+  const checks = checkPointer(raw.checks)
+  const scope = reportedScope(fields)
+  const local = { ...(checks ? { checks } : {}), step, kind, failed: failure !== null, preview, scope,
+    deliveryUnreadable: 'delivery' in raw && !delivery,
+    discord: milestone && discord ? { milestone, delivery: discord } : null }
+  // Keep local work and the independent review visible, even in history.
+  // The server receipt and local setting disagree about what was sent.
+  if (scope === 'conflict') return { ...local, deliveryConflict: true, href: null, headline: failure ?? '제출 상태 확인 필요',
+    detail: '제출 설정과 전송 기록이 달라요. 서버 작업 기록에서 전송 여부를 확인해 주세요.' }
+  const url = published && (!('delivery' in raw) || delivery?.publication === 'published') ? publicLink(raw.public_url) : null
+  return { ...local, headline: failure ?? headline, delivery,
+    detail: failure && !delivery ? `${detail} · ${headline}` : detail,
+    href: url !== delivery?.job ? url : null }
 }
 
 export function workshopRuns(instance: string, rows: readonly Json[]): WorkshopRun[] {
@@ -166,7 +261,7 @@ export function workshopRuns(instance: string, rows: readonly Json[]): WorkshopR
       runs.delete(id)
       ambiguous.add(id)
     } else {
-      runs.set(id, { id, topic, scope: reportedScope(fields), observedAt: row.observed_at, progress })
+      runs.set(id, { id, topic, scope: progress.scope, observedAt: row.observed_at, progress })
     }
   }
   return [...runs.values()].sort((a, b) => b.observedAt - a.observedAt)
@@ -201,9 +296,14 @@ export function readReceipt(raw: unknown, request: QuestionRequest): QuestionRec
       raw.action.topic !== request.action.topic || raw.action.confirm !== request.action.confirm) return unverified
   const result = isJsonRecord(raw.result) ? raw.result : null
   const run = line(result?.run)
+  const archived = result && progressOf(result)
   if (result && (raw.state === 'confirmed' || raw.state === 'outcome_unknown')) {
-    const reported = reportedScope(result)
-    if ((reported && reported !== request.action.confirm) ||
+    // A starting question may have no receipt. A malformed progress envelope
+    // must not turn an explicit, unreadable delivery into an absent one.
+    const unreadable = archived ? archived.deliveryUnreadable
+      : isJsonRecord(result.workshop) && 'delivery' in result.workshop
+    const reported = archived ? archived.scope : reportedScope(result)
+    if (unreadable || (reported && reported !== request.action.confirm) ||
         ('topic' in result && (typeof result.topic !== 'string' || !sameTopic(result.topic, request.action.topic)))) return unverified
   }
   switch (raw.state) {
@@ -212,7 +312,7 @@ export function readReceipt(raw: unknown, request: QuestionRequest): QuestionRec
     case 'outcome_unknown': return { state: 'unknown', run }
     case 'confirmed': return run && result
       ? { state: 'confirmed', run, reused: result.reused === true, ended: result.stage === 'filed',
-          archived: progressOf(result) }
+          archived }
       : unverified
     default: return unverified
   }

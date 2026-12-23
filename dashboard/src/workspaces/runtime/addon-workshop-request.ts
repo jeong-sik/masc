@@ -169,7 +169,10 @@ export function useQuestionRequest(target: QuestionTarget) {
   }
   function clear(ended: boolean, conflict: boolean) {
     if (state === 'sending' || current().active !== attempt) return
-    const keep = !ended && attempt && (conflict || state === 'unknown' || state === 'unverified' || state === 'queued' || state === 'running')
+    // A local document can be closed while the corresponding submission
+    // remains unresolved. Keep its request ID until the records agree.
+    const pending = state === 'unknown' || state === 'unverified' || state === 'queued' || state === 'running'
+    const keep = attempt && (conflict || (!ended && pending))
     put(null, keep ? [...unresolved, attempt] : unresolved)
     setReading(false)
   }

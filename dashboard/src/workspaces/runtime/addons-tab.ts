@@ -8,9 +8,10 @@
  *           plus the rack's open asks, package catalog, preview and attach form.
  */
 
-import { html } from '../../lib/html'
+import { html, lazy } from '../../lib/html'
 import { isEditableTarget, isImeComposing } from '../../lib/keyboard'
 import {
+  Suspense,
   useEffect,
   useEffectEvent,
   useLayoutEffect,
@@ -113,6 +114,7 @@ import {
 import { actionSchemaOf, actionVariants, LaneAddonActionForm, LaneAddonReadings } from './addon-instance-detail'
 import { actionGuide } from './addon-action-guide'
 import { AddonWorkshop } from './addon-workshop'
+import { AddonHostStatus } from './addon-host-status'
 import { AddonOverview, AddonSection, purposeOf } from './addon-overview'
 import { AddonSetup } from './addon-setup'
 import { canWriteWorkspaceContent } from '../../core/auth'
@@ -134,6 +136,8 @@ import { isServingWorker, KEEPER_ADDON_SUBSCRIPTIONS_KEY, LANE_ADDONS_CACHE_KEY,
 import { EMPTY_ASK_DRAFT, withAnswer, type AskAnswerDraft, type AskAnswers, type AskDraft } from '../work/ask-question-editor'
 import { installationAddressOf, readLaneAddons } from './addon-address'
 import { ADDON_SETTINGS_VIEW, addonSettingsPath, entityPath, musicStudioPath, ROUTE } from '../../routes/paths'
+
+const AddonRolePatch = lazy(async () => ({ default: (await import('./addon-role-panel')).AddonRolePatch }))
 
 function decodePackageCatalogPayload(raw: unknown): PackageCatalogPayload {
   const ctx = 'GET /api/v1/lane-addons/package-catalog'
@@ -1957,18 +1961,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
               ${musicDiagnostic}
             </p>
           `}
-          ${(selectedInstance.host_requests?.waiting?.length ?? 0) > 0 && html`
-            <div style=${{ borderTop: '1px solid var(--line-1)', paddingTop: 'var(--sp-2)' }}>
-              <div style=${{ fontSize: 'var(--fs-12)', fontWeight: 600, color: 'var(--warn-fg)', marginBottom: 'var(--sp-1)' }}>
-                대기 중인 호스트 요청 (${selectedInstance.host_requests!.waiting!.length})
-              </div>
-              ${selectedInstance.host_requests!.waiting!.map((w) => html`
-                <div key=${w.request_id} className="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-2)' }}>
-                  ${w.request_id} · ${String(w.reason?.reason ?? 'waiting')}
-                </div>
-              `)}
-            </div>
-          `}
+          <${AddonHostStatus} instance=${selectedInstance} refresh=${() => void loadAddons('manual')} />
       `}
       ${selectionMatches && asksObs.kind === 'value' && scopedAsks.visible.length > 0 && html`
         <div className="wka-card" data-testid="lane-addon-asks-panel" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', borderColor: 'var(--warn-border)' }}>
@@ -2010,6 +2003,13 @@ export function AddonsTab(props: WorkspaceViewProps) {
           instance=${selectedInstance} epoch=${epoch} offer=${offer} rows=${rows} coverage=${payload?.coverage}
           enabled=${canUseAddons && workshopUnavailable === null} unavailable=${workshopUnavailable}
           refresh=${() => void loadAddons('manual')} showSettings=${showSettings} />
+      `}
+      ${canAdminAddons && detailVisible && selectionMatches && selectedModule?.installationId && selectedModule.live
+        && selectedModule.wiring?.ok && (selectedModule.wiring.value.exactOutputs.length > 0
+          || selectedModule.wiring.value.outputs.length > 0 || selectedModule.webhookOutputs.length > 0) && html`
+        <${Suspense} fallback=${null}>
+          <${AddonRolePatch} module=${selectedModule} epoch=${epoch} expanded=${settingsFirst} />
+        <//>
       `}
       ${settingsFirst && preferences}
       ${canAdminAddons && detailVisible && playerTarget && selectedInstance && mediaCandidate(selectedInstance) && html`

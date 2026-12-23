@@ -83,10 +83,10 @@ afterEach(() => {
   globalThis.fetch = originalFetch
 })
 
-function form(rows: readonly unknown[] = [], permission = scope, enabled = true) {
+function form(rows: readonly unknown[] = [], permission = scope, enabled = true, coverage?: readonly unknown[]) {
   return html`<${AddonWorkshop} key=${JSON.stringify([sessionEpoch.peek(), permission])}
     enabled=${enabled} unavailable=${null} showSettings=${vi.fn()} instance=${instance}
-    offer=${workshopOffer(schema(permission))} epoch=${sessionEpoch.peek()} rows=${rows} refresh=${refresh} />`
+    offer=${workshopOffer(schema(permission))} epoch=${sessionEpoch.peek()} rows=${rows} coverage=${coverage} refresh=${refresh} />`
 }
 function review(root: HTMLElement, text = topic) {
   const view = within(root)
@@ -96,6 +96,107 @@ function review(root: HTMLElement, text = topic) {
 function consent(root: HTMLElement) {
   fireEvent.click(within(root).getByRole('button', { name: /동의하고 의뢰/ }))
 }
+
+it('separates an incomplete observation from an empty history and refreshes without a new request', () => {
+  const status = { source_id: instance.instance_id, incarnation: instance.instance_id, complete: true }
+  const unrelated = { source_id: 'other', incarnation: 'other', complete: false }
+  const view = render(form([], scope, true, [unrelated, { ...status, complete: false }]))
+  fireEvent.input(view.getByRole('textbox'), { target: { value: topic } })
+  fireEvent.click(view.getByRole('button', { name: '작업 목록 다시 읽기' }))
+  expect(refresh).toHaveBeenCalledTimes(1)
+  expect(view.getByRole('textbox')).toHaveProperty('value', topic)
+  fireEvent.click(view.getByRole('button', { name: /진행 상황/ }))
+  for (const coverage of [[{ ...status, complete: false }], [], [status, status], [unrelated]]) {
+    view.rerender(form([], scope, true, coverage))
+    expect(view.getByText(/목록을 확인하지 못했습니다/)).toBeTruthy()
+    expect(view.queryByText(/표시할 작업/)).toBeNull()
+  }
+  fireEvent.click(view.getByRole('button', { name: '다시 읽기' }))
+  expect(refresh).toHaveBeenCalledTimes(2)
+  view.rerender(form([row], scope, true, [{ ...status, complete: false }]))
+  expect(view.getByText(/마지막으로 확인한 기록/)).toBeTruthy()
+  expect(view.getByText(topic)).toBeTruthy()
+  view.rerender(form([], scope, true, [unrelated, status]))
+  expect(view.queryByText(/목록을 확인하지 못했습니다/)).toBeNull()
+  expect(view.getByText(/표시할 작업 기록이 없습니다/)).toBeTruthy()
+  expect(posts).toHaveLength(0)
+})
+
+it('labels retained rows during composition, an active request and history until observation completes', async () => {
+  const recent = { ...row, fields: { run: 'one', topic,
+    workshop: { ...progress, kind: 'checking', step: 'review', headline: 'Reviewing the saved page' } } }
+  const snapshot = (complete: boolean) => form([recent], scope, true,
+    [{ source_id: instance.instance_id, incarnation: instance.instance_id, complete }])
+  submit = async request => json(envelope(request, 'confirmed', { run: 'one' }))
+  const view = render(snapshot(false))
+  expect(view.getByText(/마지막으로 확인한 기록/)).toBeTruthy()
+  expect(view.getByRole('button', { name: '진행 상황' })).toBeTruthy()
+  review(view.container)
+  consent(view.container)
+  await view.findByText('Reviewing the saved page')
+  expect(view.getByText(/마지막으로 확인한 기록/)).toBeTruthy()
+  fireEvent.click(view.getByRole('button', { name: '진행 상황' }))
+  expect(view.getByText(/마지막으로 확인한 기록/)).toBeTruthy()
+  expect(view.queryByText(/진행·확인 대기 1건/)).toBeNull()
+  view.rerender(snapshot(true))
+  expect(view.queryByText(/마지막으로 확인한 기록/)).toBeNull()
+  expect(view.getByText(/진행·확인 대기 1건/)).toBeTruthy()
+  expect(posts).toHaveLength(1)
+})
+
+it('keeps each unfinished question accessible when newer work closes and preserves the full request', async () => {
+  const intro = '손잡이가 두 개인 까닭은?'
+  const text = intro + '\n\n한쪽만 움직이면 어떻게 되나요?'
+  const work = (id: string, observed: number, kind: string, headline: string) => ({
+    ...row, subject_id: id, observed_at: observed,
+    fields: { run: id, topic: text, workshop: { ...progress, step: 'plan', kind, headline } },
+  })
+  const first = work('active', 90, 'checking', 'Checking sources')
+  const other = work('paused', 80, 'blocked', 'Waiting for a picture')
+  const screen = render(form([other, row, first]))
+  expect(screen.getAllByText(intro).length).toBe(2)
+  expect(screen.queryByText('Ready')).toBeNull()
+  const second = screen.getByText(/Waiting for a picture/, { selector: 'summary small' }).closest('summary')!
+  expect(second.closest('details')!.parentElement!.closest('details')).toBeNull()
+  fireEvent.click(second)
+  const sibling = within(second.closest('li')!)
+  expect((await sibling.findByRole('region', { name: '진행 상황' })).dataset.state).toBe('blocked')
+  const source = sibling.getByText('질문 전체', { selector: 'summary' })
+  fireEvent.click(source)
+  expect(source.closest('details')!.textContent).toContain(text)
+  screen.rerender(form([{ ...other, observed_at: 110 }, first, row]))
+  expect(screen.getByRole('status').textContent).toContain('Waiting for a picture')
+  expect(screen.getByText('질문 전체', { selector: 'summary' }).closest('details')!.open).toBe(false)
+  expect(posts).toHaveLength(0)
+})
+
+it('distinguishes otherwise identical progress rows across sorting and a shared ID ending', () => {
+  const item = (id: string, at: number, question = topic) => ({
+    ...row, subject_id: id, observed_at: at,
+    fields: { run: id, topic: question, workshop: { ...progress, step: 'plan', kind: 'checking' } },
+  })
+  const left = item('left-00000001', 90, topic + '\n계절별로 설명해 주세요.')
+  const right = item('right-00000002', 80, topic + '\n위도에 따라 비교해 주세요.')
+  const unique = item('third-00000003', 70, '달의 뒷면도 밝아질까?')
+  const screen = render(form([left, right, unique]))
+  const numbers = () => screen.getAllByText(/작업 번호 ·/).map(n => n.textContent?.trim())
+  expect(numbers()).toEqual(['작업 번호 · …00000001', '작업 번호 · …00000002'])
+  screen.rerender(form([{ ...right, observed_at: 91 }, left, unique]))
+  expect(numbers()).toEqual(['작업 번호 · …00000002', '작업 번호 · …00000001'])
+  screen.rerender(form([left, item('other-00000001', 80), unique]))
+  expect(numbers()).toEqual(['작업 번호 · left-00000001', '작업 번호 · other-00000001'])
+  screen.rerender(form([left, unique]))
+  expect(screen.queryByText(/작업 번호 ·/)).toBeNull()
+  expect(posts).toHaveLength(0)
+})
+
+it('keeps every line of a question in the cost and submission confirmation', () => {
+  const original = topic + '\n사례를 포함해 주세요.'
+  const page = render(form())
+  review(page.container, original)
+  expect(page.getByRole('region', { name: '의뢰 확인' }).textContent).toContain(original)
+  expect(posts).toHaveLength(0)
+})
 
 const library = {
   schema: 'masc.lane.library.v1', origin: 'https://wiki.example',
@@ -250,6 +351,27 @@ it('keeps unknown outcomes accessible, reconciles only matching closed work and 
   await waitFor(() => expect(posts).toHaveLength(2))
 })
 
+it('keeps the same local work inspectable without reconciling an unreadable submission', async () => {
+  const broken = { ...row, fields: { ...row.fields, workshop: { ...progress, delivery: { upload: 'invalid' } } } }
+  submit = async request => json(envelope(request, 'confirmed', { run: 'one' }))
+  const view = render(form([broken]))
+  review(view.container)
+  consent(view.container)
+  await view.findByText(/제출 범위를 확인할 수 없습니다/)
+  expect(view.getByText(/업로드·게시 상태를 읽지 못했어요/)).toBeTruthy()
+  expect(view.getByText(/서버 기록과 대조할 작업 번호/).closest('details')?.textContent).toContain('one')
+  expect(view.queryByRole('link')).toBeNull()
+  const original = posts[0]!.request_id
+  fireEvent.click(view.getByRole('button', { name: '새 질문' }))
+  review(view.container)
+  consent(view.container)
+  expect(posts).toHaveLength(1)
+  expect(view.getByText(original)).toBeTruthy()
+  fireEvent.click(view.getByRole('button', { name: '진행 상황' }))
+  expect(view.getByText(/업로드·게시 상태를 읽지 못했어요/)).toBeTruthy()
+  expect(posts).toHaveLength(1)
+})
+
 it('does not resolve an unknown receipt with another topic on the same run', async () => {
   submit = async request => json(envelope(request, 'outcome_unknown', { run: 'one' }))
   const page = render(form([{ ...row, fields: { ...row.fields, topic: 'another question' } }]))
@@ -385,6 +507,34 @@ it('presents a failed check before its upload, including after a receipt is arch
   const latest = workshopRuns('studio', [repaired])[0]!.progress
   expect(latest.failed).toBe(false)
   expect(latest.href).toBe(progress.public_url)
+})
+
+it('shows an unreadable delivery without hiding the worker headline', () => {
+  const fields = {
+    ...row.fields, status: 'review-fail', publication: 'uploaded',
+    workshop: { ...progress, headline: 'Worker delivery headline', delivery: { upload: 'rejected' } },
+  }
+  const observation = { ...row, fields }
+  const shown = workshopRuns('studio', [observation])[0]!.progress
+  expect(shown.deliveryUnreadable).toBe(true)
+  expect(shown.href).toBeNull()
+  expect(shown.detail).toContain('Worker delivery headline')
+  const active = { ...observation, fields: { ...fields,
+    workshop: { ...fields.workshop, step: 'review', kind: 'checking' },
+  } }
+  const view = render(form([active]))
+  expect(view.getByText('업로드·게시 상태를 읽지 못했어요.')).toBeDefined()
+})
+
+it.each(['confirmed', 'outcome_unknown'] as const)('checks delivery scope even if a %s receipt cannot render progress', state => {
+  const request: QuestionRequest = { instance_id: 'studio', expected_incarnation: 'studio',
+    request_id: 'unique', action: { kind: 'ask', topic, confirm: 'external_review_only' } }
+  for (const delivery of [{ service: 'enabled' }, { upload: 'unconfirmed' }, { publication: 'published' }, null, {}]) {
+    const result = { run: 'one', dry: true, workshop: { delivery } }
+    expect(readReceipt(envelope(request, state, result), request).state).toBe('unverified')
+  }
+  expect(readReceipt(envelope(request, state, { run: 'one' }), request).state)
+    .toBe(state === 'confirmed' ? 'confirmed' : 'unknown')
 })
 
 it('never adopts an unrelated or ambiguous observation or an unconfirmed job link', () => {

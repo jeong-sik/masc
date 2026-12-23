@@ -1,4 +1,4 @@
-[@@@warning "-9-26-27-32-33-34-35-37-39-60-66-67-69-70"]
+[@@@warning "-9-40-41-42-26-27-32-33-34-35-37-39-60-66-67-69-70"]
 
 (* Scratch: the old lane and the new one over the same calls, with the same luck
    on the disk. *)
@@ -4242,7 +4242,7 @@ module Old_side = struct
     install_activity_observer (Some (fun () -> Machine_configuration.Enabled))
 
   let seen (o : observation) =
-    Printf.sprintf "%d steps, %s, held by %s" o.steps o.program (Option.value o.controller ~default:"nobody")
+    Printf.sprintf "%d steps, %s, held by %s" o.steps (Option.value o.program ~default:"no program") (Option.value o.controller ~default:"nobody")
 
   let ran (r : ran) =
     Printf.sprintf "%d run, settled %b, %s" r.steps_run r.settled
@@ -4315,7 +4315,7 @@ module New_side = struct
     install_activity_observer (Some (fun () -> Machine_configuration.Enabled))
 
   let seen (o : observation) =
-    Printf.sprintf "%d steps, %s, held by %s" o.steps o.program (Option.value o.controller ~default:"nobody")
+    Printf.sprintf "%d steps, %s, held by %s" o.steps (Option.value o.program ~default:"no program") (Option.value o.controller ~default:"nobody")
 
   let ran (r : ran) =
     Printf.sprintf "%d run, settled %b, %s" r.steps_run r.settled

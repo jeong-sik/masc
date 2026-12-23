@@ -23,16 +23,4 @@ val page_envelope :
 (** The server may include the bound gallery in the first page budget.
     No binary bytes, receipt references or preview text are included. *)
 val to_json : keeper:string -> execution_id:string -> response -> Yojson.Safe.t
-val of_json :
-  keeper:string -> execution_id:string -> Yojson.Safe.t -> (response, string) result
-val bytes : Keeper_artifact_read.page -> (string, string) result
-(** Base64 is decoded as bytes, not independently converted to UTF8. *)
-val validate_continuation :
-  offset:int -> previous:(identity * Keeper_artifact_read.page) option ->
-  identity -> Keeper_artifact_read.page -> (unit, string) result
-(** Identity, size, requested byte offset, byte counts, EOF and forward progress
-    must agree; source changes reject the whole read, never join two sources. *)
 
-val verify_body : identity -> Keeper_artifact_read.page -> string -> (unit, string) result
-(** Verify final byte count, UTF8 and the projected body's SHA256 after byte
-    concatenation. Does not infer producer output-completeness guarantees. *)

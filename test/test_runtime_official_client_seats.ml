@@ -7,66 +7,31 @@ open Alcotest
 module Seats = Runtime_official_client_seats
 module Slot_scheduler = Llm_provider.Slot_scheduler
 
-let declared provider_id runtime_id max_concurrent : Seats.declaration =
-  { runtime_id; provider_id; max_concurrent }
-;;
-
-let published declarations =
-  match Seats.of_declarations declarations with
-  | Ok published -> published
-  | Error (_ : Seats.disagreement list) -> fail "agreeing declarations were refused"
-;;
-
 let max_slots ~provider_id =
   match Seats.scheduler ~provider_id with
   | Some scheduler -> Some (Slot_scheduler.snapshot scheduler).Slot_scheduler.max_slots
   | None -> None
 ;;
 
-let test_runtimes_of_one_account_that_agree_publish_one_scheduler () =
-  Seats.publish
-    (published
-       [ declared "agree_a" "agree_a.sonnet" 2
-       ; declared "agree_b" "agree_b.sonnet" 3
-       ; declared "agree_a" "agree_a.haiku" 2
-       ]);
+(* An account is named once for each runtime it answers with. *)
+let test_an_account_has_one_scheduler () =
+  Seats.publish [ "agree_a", 2; "agree_b", 3; "agree_a", 2 ];
   check (option int) "account a" (Some 2) (max_slots ~provider_id:"agree_a");
   check (option int) "account b" (Some 3) (max_slots ~provider_id:"agree_b");
   check (option int) "an account no publish named" None (max_slots ~provider_id:"agree_none")
 ;;
 
-let test_runtimes_of_one_account_that_disagree_are_named () =
-  match
-    Seats.of_declarations
-      [ declared "disagree_a" "disagree_a.sonnet" 2
-      ; declared "disagree_b" "disagree_b.sonnet" 1
-      ; declared "disagree_a" "disagree_a.haiku" 4
-      ; declared "disagree_b" "disagree_b.haiku" 1
-      ]
-  with
-  | Ok (_ : Seats.published) -> fail "one account declaring two numbers was published"
-  | Error disagreements ->
-    check
-      (list (pair string (list (pair string int))))
-      "only the disagreeing account, each runtime with its number"
-      [ "disagree_a", [ "disagree_a.sonnet", 2; "disagree_a.haiku", 4 ] ]
-      (List.map
-         (fun (disagreement : Seats.disagreement) ->
-            disagreement.account, disagreement.declarations)
-         disagreements)
-;;
-
 (* A new number reconfigures the account's scheduler instead of replacing it,
    so a seat taken before goes back to the scheduler that counts it. *)
 let test_a_new_number_reconfigures_the_same_scheduler () =
-  Seats.publish (published [ declared "renumber_a" "renumber_a.sonnet" 1 ]);
+  Seats.publish [ "renumber_a", 1 ];
   let before =
     match Seats.scheduler ~provider_id:"renumber_a" with
     | Some scheduler -> scheduler
     | None -> fail "the published account has no scheduler"
   in
   check bool "a seat is free" true (Slot_scheduler.try_acquire before);
-  Seats.publish (published [ declared "renumber_a" "renumber_a.sonnet" 3 ]);
+  Seats.publish [ "renumber_a", 3 ];
   (match Seats.scheduler ~provider_id:"renumber_a" with
    | Some after -> check bool "the same scheduler" true (after == before)
    | None -> fail "the account lost its scheduler");
@@ -80,8 +45,8 @@ let test_a_new_number_reconfigures_the_same_scheduler () =
 ;;
 
 let test_an_account_left_out_keeps_its_scheduler () =
-  Seats.publish (published [ declared "kept_a" "kept_a.sonnet" 2 ]);
-  Seats.publish (published [ declared "kept_b" "kept_b.sonnet" 1 ]);
+  Seats.publish [ "kept_a", 2 ];
+  Seats.publish [ "kept_b", 1 ];
   check (option int) "the account left out" (Some 2) (max_slots ~provider_id:"kept_a");
   check (option int) "the account published" (Some 1) (max_slots ~provider_id:"kept_b")
 ;;
@@ -90,14 +55,7 @@ let () =
   run
     "runtime_official_client_seats"
     [ ( "official client seats"
-      , [ test_case
-            "runtimes of one account that agree publish one scheduler"
-            `Quick
-            test_runtimes_of_one_account_that_agree_publish_one_scheduler
-        ; test_case
-            "runtimes of one account that disagree are named"
-            `Quick
-            test_runtimes_of_one_account_that_disagree_are_named
+      , [ test_case "an account has one scheduler" `Quick test_an_account_has_one_scheduler
         ; test_case
             "a new number reconfigures the same scheduler"
             `Quick

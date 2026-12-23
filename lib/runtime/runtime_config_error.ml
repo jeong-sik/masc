@@ -144,7 +144,6 @@ type load_failure =
       }
   | Admission_allowances_disagree of
       Llm_provider.Provider_admission.allowance_disagreement list
-  | Official_client_seats_disagree of Runtime_official_client_seats.disagreement list
   | Thinking_requests_inadmissible of thinking_request_refusal list
   | Exact_slot_body_deadlines_absent of exact_slot_body_deadline_gap list
   | Accounts_unusable of (string * Runtime_account_fault.t) list
@@ -510,22 +509,6 @@ let to_diagnostic_text ~(config_path : string) : load_failure -> string = functi
                  owners)
          |> String.concat "\n")
        |> String.concat "\n")
-  | Official_client_seats_disagree disagreements ->
-    Printf.sprintf
-      "%s: official client runtimes of one provider account declare different \
-       %s. The account's client processes run under one number, so give every \
-       runtime on it the same value:\n%s"
-      config_path
-      max_concurrent_key
-      (disagreements
-       |> List.map (fun (disagreement : Runtime_official_client_seats.disagreement) ->
-         Printf.sprintf "  provider %s:" disagreement.account
-         :: List.map
-              (fun (runtime_id, number) ->
-                 Printf.sprintf "    %s: %s = %d" runtime_id max_concurrent_key number)
-              disagreement.declarations
-         |> String.concat "\n")
-       |> String.concat "\n")
   | Exact_slot_body_deadlines_absent gaps ->
     Printf.sprintf
       "%s: this change adds %d exact-output slot(s) on a provider that declares \
@@ -572,7 +555,6 @@ let to_operator_text ~(config_path : string) (failure : load_failure) : string =
   | Max_context_absent _
   | Client_compact_window_below_floor _
   | Admission_allowances_disagree _
-  | Official_client_seats_disagree _
   | Thinking_requests_inadmissible _
   | Exact_slot_body_deadlines_absent _
   | Accounts_unusable _

@@ -170,11 +170,10 @@ let path_state ~base_path engine_name =
        | [] -> Path_not_wired
        | files -> Path_unreadable files)
     | Some (Connector_path_off { patch_id }) -> Path_off { patch_id }
-    | Some (Connector_path_not_vouched { patch_id; reason = Patchbay_passage.Writer_filtered }) ->
-      Path_writer_filtered { patch_id }
-    | Some
-        (Connector_path_not_vouched { patch_id; reason = (_ : Patchbay_passage.not_delivered) }) ->
-      Path_not_vouched { patch_id })
+    | Some (Connector_path_not_vouched { patch_id; reason }) ->
+      if reason = Patchbay_passage.Writer_filtered
+      then Path_writer_filtered { patch_id }
+      else Path_not_vouched { patch_id })
 ;;
 
 let opened ~base_path ~zone ~author engine_name =

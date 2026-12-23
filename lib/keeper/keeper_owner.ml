@@ -6,27 +6,6 @@ type cooling_retry_wake =
   ; supersede : unit Eio.Promise.u
   }
 
-let state_change_observer : (unit -> unit) Atomic.t = Atomic.make ignore
-let install_state_change_observer observer = Atomic.set state_change_observer observer
-
-let notify_state_change_observer ~keeper_name =
-  let report exn =
-    Log.Keeper.warn
-      "keeper Owner state-change observer failed keeper=%s: %s"
-      keeper_name
-      (Printexc.to_string exn)
-  in
-  match (Atomic.get state_change_observer) () with
-  | () -> ()
-  | exception (Eio.Cancel.Cancelled _ as exn) ->
-    (* The callback is non-yielding and runs on the Owner fiber. Preserve a
-       real scope cancellation, but a callback that raises its own Cancelled
-       must not turn an already committed command into Owner_closed. *)
-    Eio.Fiber.check ();
-    report exn
-  | exception exn -> report exn
-;;
-
 type store =
   { replace : Keeper_meta_contract.keeper_meta -> (unit, string) result
   ; remove : Keeper_meta_contract.keeper_meta -> (unit, string) result
@@ -678,10 +657,8 @@ let publish_operation_projection t next =
     if not (Bool.equal previous.store_unavailable next.store_unavailable)
     then
       Keeper_waiting_inventory_broadcast.changed
-        ~base_path:t.base_path
         ~keeper_name:t.keeper_name
-        ~source:Keeper_waiting_inventory_broadcast.Chat_operation;
-    notify_state_change_observer ~keeper_name:t.keeper_name)
+        ~source:Keeper_waiting_inventory_broadcast.Chat_operation)
 ;;
 
 let publish_turn_in_flight t next =
@@ -689,8 +666,7 @@ let publish_turn_in_flight t next =
   if not (turn_in_flight_equal previous next)
   then (
     Atomic.set t.turn_in_flight next;
-    Keeper_turn_broadcast.changed ~keeper_name:t.keeper_name;
-    notify_state_change_observer ~keeper_name:t.keeper_name)
+    Keeper_turn_broadcast.changed ~keeper_name:t.keeper_name)
 ;;
 
 let publish_shutdown_operation_id t next =
@@ -701,8 +677,7 @@ let publish_shutdown_operation_id t next =
     if Option.is_none next then
       Keeper_lifecycle_reservation.notify_reopened
         ~base_path:(Keeper_registry_types.Registry_base_path.to_string t.admission_root);
-    Keeper_turn_broadcast.changed ~keeper_name:t.keeper_name;
-    notify_state_change_observer ~keeper_name:t.keeper_name)
+    Keeper_turn_broadcast.changed ~keeper_name:t.keeper_name)
 ;;
 
 let turn_lane_to_string = function
@@ -949,8 +924,7 @@ let set_metadata_fault t ~moves_roster detail =
        before its durability became uncertain. Revalidate that observation. *)
     Keeper_row_broadcast.changed ~keeper_name:t.keeper_name;
     if moves_roster then Keeper_row_broadcast.roster_changed ();
-    memory_health_moved ~base_path:t.base_path ~keeper_name:t.keeper_name;
-    notify_state_change_observer ~keeper_name:t.keeper_name
+    memory_health_moved ~base_path:t.base_path ~keeper_name:t.keeper_name
 ;;
 
 let set_operation_fault t fault =
@@ -991,28 +965,15 @@ let commit ~on_uncertain store transition =
      | Error detail -> Error (Store_unavailable detail))
 ;;
 
-let health_metadata_equal before after =
-  Option.equal
-    (fun (left : Keeper_meta_contract.keeper_meta)
-         (right : Keeper_meta_contract.keeper_meta) ->
-      Bool.equal left.paused right.paused
-      && left.activation_mode = right.activation_mode
-      && left.latched_reason = right.latched_reason
-      && (not left.paused || String.equal left.updated_at right.updated_at))
-    before after
-;;
-
 (* A write that raised may have taken effect, so its readers are told as if
    it had. [unsettled] is set before anyone is told: a reader woken by the
    announcement must already find that the projection no longer stands for
-   the file. The row is announced next: the observer may re-raise a
-   cancellation of this fiber, and the row's readers must still hear. *)
+   the file. *)
 let observe_uncertain_write ~unsettled ~base_path ~keeper_name ~moves_roster () =
   Atomic.set unsettled true;
   Keeper_row_broadcast.changed ~keeper_name;
   if moves_roster then Keeper_row_broadcast.roster_changed ();
-  memory_health_moved ~base_path ~keeper_name;
-  notify_state_change_observer ~keeper_name
+  memory_health_moved ~base_path ~keeper_name
 ;;
 
 let apply_transition t store old_state transition =
@@ -1061,8 +1022,6 @@ let apply_transition t store old_state transition =
          (Option.equal Keeper_id.Trace_id.equal (trace before)
             (trace transition.projection.meta))
     then memory_health_moved ~base_path:t.base_path ~keeper_name:t.keeper_name;
-    if not (health_metadata_equal before transition.projection.meta) then
-      notify_state_change_observer ~keeper_name:t.keeper_name;
     Ok state
 ;;
 
@@ -1541,7 +1500,6 @@ let finish_operation_command t result =
      | Ok projection ->
        publish_operation_projection t projection;
        Keeper_waiting_inventory_broadcast.changed
-         ~base_path:t.base_path
          ~keeper_name:t.keeper_name
          ~source:Keeper_waiting_inventory_broadcast.Chat_operation;
        Ok (value, projection))
@@ -2837,7 +2795,7 @@ let start_impl
                              ~interrupted_here;
                            t.pending_restart_calls := [];
                            publish_operation_projection t projection;
-                           Keeper_waiting_inventory_broadcast.changed ~base_path:t.base_path
+                           Keeper_waiting_inventory_broadcast.changed
                              ~keeper_name:t.keeper_name ~source:Keeper_waiting_inventory_broadcast.Chat_operation;
                            project_interrupted_by_restart ~operation_runner:t.operation_runner
                              ~keeper_name:t.keeper_name failed;
@@ -4286,14 +4244,6 @@ module For_testing = struct
            ~moves_roster:(creates_or_removes_meta transition.Keeper_owner_reducer.persistence))
       store
       transition
-
-  let observe_state_changes ~sw observer =
-    let previous = Atomic.get state_change_observer in
-    (* Keep the installed observer and restore it with this test switch. The
-       additional callback only resolves a test promise; it must not yield. *)
-    install_state_change_observer (fun () ->
-      Fun.protect ~finally:observer previous);
-    Eio.Switch.on_release sw (fun () -> install_state_change_observer previous)
 end
 
 let direct_gate_state t ~operation_id = request t (Direct_gate_state operation_id)

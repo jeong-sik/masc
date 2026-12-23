@@ -198,15 +198,19 @@ let test_running_sweep_does_not_mutate_volumes () =
             fixture_keepers
         in
         let maintenance_admissions = ref [] in
-        Keeper_owner.For_testing.observe_state_changes ~sw:owners_sw (fun () ->
-          List.iter
-            (fun (keeper, owner) ->
-               match Keeper_owner.turn_in_flight owner with
-               | Some { lane = Keeper_owner.Maintenance; _ } ->
-                 maintenance_admissions := keeper :: !maintenance_admissions
-               | Some { lane = Keeper_owner.Autonomous | Keeper_owner.Chat_operation; _ }
-               | None -> ())
-            owners);
+        (* An Owner announces its turns as soon as a lane is admitted. *)
+        let subscriber = "volume-sweep-admissions" in
+        Sse.subscribe_external ~may_read:(fun _ -> true) ~id:subscriber
+          ~callback:(fun (_ : Sse.external_event) ->
+            List.iter
+              (fun (keeper, owner) ->
+                 match Keeper_owner.turn_in_flight owner with
+                 | Some { lane = Keeper_owner.Maintenance; _ } ->
+                   maintenance_admissions := keeper :: !maintenance_admissions
+                 | Some { lane = Keeper_owner.Autonomous | Keeper_owner.Chat_operation; _ }
+                 | None -> ())
+              owners) ();
+        Eio.Switch.on_release owners_sw (fun () -> Sse.unsubscribe_external subscriber);
         Eio.Switch.run (fun service_sw ->
           Sweep.start ~sw:service_sw ~clock:one_sweep_clock ~config);
         check (list string) "no Owner maintenance admitted during the sweep"

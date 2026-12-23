@@ -44,7 +44,7 @@ dune build --root . bin/masc_tui.exe
 ```
 
 `.masc/` must live directly below `--base-path`. Point the TUI at the same
-workspace root and port (`--port`, default `8935`) as the MASC server.
+workspace root as the MASC server; the port then follows.
 
 ## Options
 
@@ -52,7 +52,7 @@ Run `masc-tui --help` for the exact CLI flags (`lib/masc_tui/app/cli_args.ml`):
 
 | Flag | Default / Purpose |
 |---|---|
-| `--port <int>` | MASC server port (`1..65535`; default `8935`, falls back to `MASC_HTTP_PORT` / `MASC_PORT`) |
+| `--port <int>` | MASC server port (`1..65535`; without it: `MASC_HTTP_PORT`, then the port saved for the workspace, then `8935`) |
 | `--host <host>` | MASC server host (default `127.0.0.1`, falls back to `MASC_HOST`) |
 | `--url <http(s)://host[:port]>` | Full server base URL (no path or query) |
 | `--base-path <path>` (`--base`) | Workspace base path containing `.masc/` (without it: a current directory holding `.masc/config`, then the recorded default; with neither, the current directory) |

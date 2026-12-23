@@ -98,7 +98,7 @@ let test_cli_info_flags () =
 (* A configured cwd beats any recorded default inherited by this test. *)
 let test_cli_workspace_ignores_the_environment () =
   let env = function
-    | "HOME" | "MASC_HOST" | "MASC_HTTP_PORT" | "MASC_PORT" -> None
+    | "HOME" | "MASC_HOST" | "MASC_HTTP_PORT" -> None
     | _ -> Some "/decoy/from-the-environment"
   in
   let cwd = Filename.temp_dir "tui-session-" "" |> Unix.realpath in
@@ -106,12 +106,17 @@ let test_cli_workspace_ignores_the_environment () =
   let config = Filename.concat state "config" in
   Unix.mkdir state 0o700;
   Unix.mkdir config 0o700;
+  let connection = Filename.concat config "connection.toml" in
+  Out_channel.with_open_bin connection (fun oc ->
+      output_string oc "[server]\nhttp_port = 9000\n");
   Fun.protect
-    ~finally:(fun () -> Unix.rmdir config; Unix.rmdir state; Unix.rmdir cwd)
+    ~finally:(fun () ->
+      Sys.remove connection; Unix.rmdir config; Unix.rmdir state; Unix.rmdir cwd)
     (fun () ->
        match Cli_args.parse ~env ~cwd [] with
        | Cli_args.Run cfg ->
          Alcotest.(check string) "the current workspace names the session" cwd cfg.base_path;
+         Alcotest.(check int) "the port saved for the workspace" 9000 cfg.port;
          Alcotest.(check string) "workspace" (Filename.basename cwd) cfg.workspace
        | Cli_args.Info _ | Cli_args.Parse_error _ ->
          Alcotest.fail "expected valid Run config")

@@ -126,7 +126,7 @@ Path(os.environ['COMMAND_RECEIPT']).write_text(json.dumps({
             base = str(unusual / 'workspace')
             variables = {'DEST': str(binary), 'DASHBOARD_ASSETS_DIR': assets,
                          'BASE_PATH': base,
-                         'VERSION': 'v9.9.9', 'MASC_PORT': '9876'}
+                         'VERSION': 'v9.9.9', 'MASC_HTTP_PORT': '9876'}
             body = '\n' + ''.join(key + '=' + shlex.quote(value) + '\n'
                                   for key, value in variables.items())
             for mode, expected_argv in (
@@ -185,7 +185,7 @@ else:
 ''')
             binary.chmod(0o755)
             variables = {'DEST': str(binary), 'DASHBOARD_ASSETS_DIR': str(root / 'assets'),
-                         'BASE_PATH': base, 'VERSION': 'v9.9.9', 'MASC_PORT': '9876'}
+                         'BASE_PATH': base, 'VERSION': 'v9.9.9', 'MASC_HTTP_PORT': '9876'}
             body = ('\nMODEL_STEP=screens\n'
                     + ''.join(key + '=' + shlex.quote(value) + '\n' for key, value in variables.items()))
             result, _ = run_shell(body + '\nfinish_model_step\nprint_install_summary\n', timeout=60)
@@ -252,7 +252,7 @@ print('init complete')
             binary = Path(temporary) / 'masc'
             binary.write_text('#!/bin/sh\n[ -t 0 ] && [ -t 1 ] && [ -t 2 ] || exit 7\nprintf "journey=%s\\n" "$*"\n')
             binary.chmod(0o755)
-            body = ('\nDRY_RUN=0\nDEST=' + shlex.quote(str(binary)) + '\nMASC_PORT=9876\n'
+            body = ('\nDRY_RUN=0\nDEST=' + shlex.quote(str(binary)) + '\nMASC_HTTP_PORT=9876\n'
                     'plan_model_step\n'
                     '[ "$MODEL_STEP" = screens ] || exit 8\n'
                     'finish_model_step\n')

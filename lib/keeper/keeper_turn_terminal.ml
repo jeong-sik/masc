@@ -97,21 +97,11 @@ let of_code ?source ?summary ?next_action code =
   make ~source ?summary ?next_action code
 ;;
 
-let review_name : Keeper_terminal_reason.effect_review_reason -> string = function
-  | Provider_attempt_effect_fenced -> Keeper_internal_error.provider_attempt_effect_fenced_kind
-  | Tool_correction_lost -> Keeper_internal_error.tool_correction_lost_kind
-  | Terminal_effect_failed -> Keeper_internal_error.terminal_effect_failed_kind
-;;
-
-let review_of_name name =
-  List.find_opt (fun reason -> String.equal (review_name reason) name)
-    Keeper_terminal_reason.[ Provider_attempt_effect_fenced; Tool_correction_lost; Terminal_effect_failed ]
-;;
-
 let to_json reason =
   let extra =
     match reason.disposition with
-    | Effect_review_required { reason; _ } -> [ "effect_review_reason", `String (review_name reason) ]
+    | Effect_review_required { reason; _ } ->
+      [ "effect_review_reason", `String (Keeper_terminal_reason.effect_review_reason_to_wire reason) ]
     | Success | Checkpoint | External_cancel | Input_required | Runtime_attempts_exhausted
     | Provider_error _ | Unknown _ -> []
   in
@@ -145,21 +135,28 @@ let of_json json =
   in
   match values "effect_review_reason" with
   | [ `String name ] ->
-    (match review_of_name name, values "code", values "disposition" with
+    (match Keeper_terminal_reason.effect_review_reason_of_wire name,
+           values "code", values "disposition" with
      | Some reason, [ `String wire ], [ `String disposition ]
-       when String.trim wire <> "" && String.equal wire disposition ->
+       when String.equal wire disposition
+            && Keeper_terminal_reason.matches_effect_review_code reason ~code:wire ->
        let code = Keeper_turn_terminal_code.of_core_error ~wire ~timeout:None in
        Some (of_disposition ~source ?summary
                (Keeper_turn_disposition.Effect_review_required { reason; code }))
      | _ -> None)
   | _ :: _ -> None
   | [] ->
-    match string_member "disposition" json with
-    | Some wire ->
-      let disposition = Keeper_turn_disposition.of_wire wire in
-      Some (of_disposition ~source ?summary ?next_action disposition)
-    | None ->
-      (match string_member "code" json with
-       | Some code -> Some (of_code ~source ?summary ?next_action code)
-       | None -> None)
+    (* The two single-field shapes are legacy entries. Both fields are
+       emitted together now. An action label cannot grant review authority. *)
+    let ordinary wire =
+      if String.trim wire = ""
+         || next_action = Some Keeper_turn_disposition.effect_review_action
+      then None
+      else Some (of_code ~source ?summary ?next_action wire)
+    in
+    match values "code", values "disposition" with
+    | [ `String wire ], [] | [], [ `String wire ] -> ordinary wire
+    | [ `String wire ], [ `String disposition ] when String.equal wire disposition ->
+      ordinary wire
+    | _ -> None
 ;;

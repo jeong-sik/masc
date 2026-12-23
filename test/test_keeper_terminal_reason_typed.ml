@@ -146,11 +146,25 @@ let () =
          (T.of_json (`Assoc (("effect_review_reason", `String "unknown") :: fields)) = None);
        check "a conflicting diagnostic is not a typed review"
          (T.of_json (`Assoc (("code", `String "success") :: List.remove_assoc "code" fields)) = None);
+       let contradictory =
+         ("code", `String "success") :: ("disposition", `String "success")
+         :: (fields |> List.remove_assoc "code" |> List.remove_assoc "disposition")
+       in
+       check "a review cannot bless two matching success labels"
+         (T.of_json (`Assoc contradictory) = None);
+       check "an action on a success row cannot establish a review"
+         (T.of_json (`Assoc (List.remove_assoc "effect_review_reason" contradictory)) = None);
        check "a persisted code alone cannot confer typed replay authority"
          (not (D.equal terminal.disposition (D.of_wire wire))))
     [ KIE.core_error_of_masc_internal_error fenced_error
     ; KIE.core_error_of_masc_internal_error lost_error
     ; terminal_effect_tool_failure
+    ];
+  List.iter (fun fields ->
+    check "an ambiguous legacy result has no verdict" (T.of_json (`Assoc fields) = None))
+    [ [ "code", `String "success"; "disposition", `String "checkpoint" ]
+    ; [ "code", `String "success"; "code", `String "checkpoint" ]
+    ; [ "disposition", `String "success"; "disposition", `String "checkpoint" ]
     ];
   let ordinary =
     T.of_failure ~raw_error:KIE.terminal_effect_failed_kind
@@ -933,6 +947,11 @@ let () =
        check "the ledger directs a lost tool receipt to the same effect review"
          (terminal.next_action = Some "review_effect_before_retry"
           && Masc.Keeper_turn_terminal.code terminal = expected_code);
+       let module T = Masc.Keeper_turn_terminal in
+       check "durability errors use the same review codec"
+         (Option.exists (fun (read : T.t) ->
+            Masc.Keeper_turn_disposition.equal read.disposition terminal.disposition)
+            (T.of_json (T.to_json terminal)));
        List.iter
          (fun (degraded_retry_applied, runtime_fallback_applied) ->
             let receipt =

@@ -7,16 +7,6 @@ open Operator_quiz_parts
 
 let ( let* ) = Result.bind
 
-let rec last = function [] -> None | [ only ] -> Some only | _ :: rest -> last rest
-
-(* Whether a compose asks for this answered question's grade again: after a
-   final failure, or when a written answer has no grading at all. *)
-let needs_grade grading response =
-  match last grading with
-  | Some (Event.Grade_failed _) -> true
-  | Some (Event.Grade_requested _ | Event.Judged _ | Event.Disputed _) -> false
-  | None -> (match response with Response.Wrote _ -> true | Response.Chose _ | Response.Skipped -> false)
-
 let response (answer : Event.Answer_received.t) question_id =
   match Grading.response_to answer question_id with
   | Some response -> Ok response
@@ -32,7 +22,7 @@ let grades_due sessions =
     | Session.Answered answer ->
       let* grades = Masc_result_list.map (fun (posed : Event.Posed.t) ->
           let* answer = response answer posed.question_id in
-          if needs_grade (Session.grading_of session posed.question_id) answer then
+          if Grading.wants_a_grade session posed.question_id answer then
             Ok (Some { session; posed; answer })
           else Ok None) session.posed in
       Ok (List.filter_map Fun.id grades)
@@ -167,7 +157,7 @@ let dispute store ~action_request_id ~ask_id ~question_id ~note =
          | Session.Grade_waiting _ -> refused (Printf.sprintf "a grade request for %s/%s is still waiting" ask_id question_id)
          | Session.Disputable { posed; answer } ->
            let* response = response answer question_id in
-           let* prior = Grading.verdict posed response (Session.judgments_of session question_id) in
+           let* prior = Grading.verdict session posed response in
            let* records = Store.record_texts store sessions posed.sources in
            let disputed = Event.Grading (Event.Disputed { ask_id; question_id; note; action_request_id }) in
            let* requested = Store.request_grade store session posed response

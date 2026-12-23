@@ -1,6 +1,7 @@
 module Event = Operator_quiz_event
 module Grading = Operator_quiz_grading
 module Json = Addon_records.Json
+module Laws = Quiz_grade_laws
 module Row = Operator_quiz_row
 module Session = Operator_quiz_session
 module Source = Addon_records.Source
@@ -12,17 +13,13 @@ let ( let* ) = Result.bind
 
 type attempt_state = Open | Verdict of Grading.verdict
 
-let graded = function
-  | Grading.Correct | Grading.Incorrect | Grading.Skipped -> true
-  | Grading.Awaiting_judgment | Grading.Void -> false
-
 let verdicts (session : Session.t) (answer : Event.Answer_received.t) =
   Masc_result_list.map (fun (posed : Event.Posed.t) ->
     match Grading.response_to answer posed.question_id with
     | None ->
       Error (`Log_error (Printf.sprintf "the answer to ask %s has no response to %s" answer.ask_id posed.question_id))
     | Some response ->
-      let* verdict = Grading.verdict posed response (Session.judgments_of session posed.question_id) in
+      let* verdict = Grading.verdict session posed response in
       Ok (posed, response, verdict)) session.posed
 
 let attempt_states (session : Session.t) =
@@ -46,7 +43,8 @@ let session_row (session : Session.t) scope =
         | Open, Verdict _ | Verdict _, Open -> false) states) in
   let verdict_count verdict = count (Verdict verdict) in
   let correct = verdict_count Grading.Correct in
-  let graded = correct + verdict_count Grading.Incorrect + verdict_count Grading.Skipped in
+  let graded = List.length (List.filter (fun (_, state) ->
+      match state with Verdict verdict -> Grading.is_graded verdict | Open -> false) states) in
   let counts = List.map (fun verdict -> Grading.verdict_name verdict, `Int (verdict_count verdict))
       Grading.[ Correct; Incorrect; Skipped; Awaiting_judgment; Void ] @ [ "open", `Int (count Open) ] in
   let answer = Session.answer session in
@@ -83,16 +81,16 @@ let delivery_json = function
   | Body_unavailable -> `Assoc [ "state", `String "body_unavailable" ]
 
 let grading_state ?grade_delivery session question_id =
-  match List.rev (Session.grading_of session question_id) with
-  | Event.Grade_requested requested :: _ ->
+  match Session.standing_of session question_id, List.rev (Session.grading_of session question_id) with
+  | Laws.Waits_for _, Event.Grade_requested requested :: _ ->
     let detail = match Option.bind grade_delivery (fun assess -> assess requested) with
       | None -> []
       | Some issue -> [ "delivery", delivery_json issue ] in
     `Assoc (("state", `String "waiting") :: ("request_id", `String requested.request_id) :: detail)
-  | Event.Grade_failed { request_id; kind; detail; _ } :: _ ->
+  | Laws.Failed_for _, Event.Grade_failed { request_id; kind; detail; _ } :: _ ->
     `Assoc [ "state", `String "failed"; "request_id", `String request_id;
              "kind", `String (Grade_failure.to_string kind); "detail", text_or_null detail ]
-  | (Event.Judged _ | Event.Disputed _) :: _ | [] -> `Null
+  | (Laws.Waits_for _ | Laws.Failed_for _ | Laws.Nothing_asked | Laws.Settled | Laws.Only_objected), _ -> `Null
 
 let judgments_json (judgments : Event.Judged.t list) =
   `List (List.map (fun (judged : Event.Judged.t) ->
@@ -117,7 +115,7 @@ let question_rows ?grade_delivery (session : Session.t) =
       let judgments = Session.judgments_of session posed.question_id in
       let by = match judgments with
         | _ :: _ -> `String "judgment"
-        | [] -> if graded verdict then `String "key" else `Null in
+        | [] -> if Grading.is_graded verdict then `String "key" else `Null in
       let fields =
         [ "session_id", `String session.session_id; "ask_id", `String posed.ask_id;
           "question_id", `String posed.question_id; "item_id", `String posed.item_id; "topic", `String posed.topic;

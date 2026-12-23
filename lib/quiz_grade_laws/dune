@@ -1,0 +1,8 @@
+;; Pure Rocq-extracted rules for the grade of one operator quiz answer
+;; (proofs/quiz_grades/QuizGradeLaws.v).
+(include_subdirs no)
+
+(library
+ (name masc_quiz_grade_laws)
+ (public_name masc.quiz_grade_laws)
+ (wrapped false))

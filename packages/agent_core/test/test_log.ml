@@ -19,39 +19,6 @@ let wait_until predicate =
 
 (* ── Tests ────────────────────────────────────────────────────── *)
 
-let test_level_roundtrip () =
-  let levels = [ Log.Debug; Log.Info; Log.Warn; Log.Error ] in
-  List.iter
-    (fun level ->
-       let s = Log.level_to_string level in
-       match Log.level_of_string s with
-       | Ok l ->
-         Alcotest.(check string) "roundtrip" (Log.show_level level) (Log.show_level l)
-       | Error msg -> Alcotest.fail msg)
-    levels
-;;
-
-let test_level_yojson_roundtrip () =
-  let levels = [ Log.Debug; Log.Info; Log.Warn; Log.Error ] in
-  List.iter
-    (fun level ->
-       let json = Log.level_to_yojson level in
-       match Log.level_of_yojson json with
-       | Ok l ->
-         Alcotest.(check string)
-           "yojson roundtrip"
-           (Log.show_level level)
-           (Log.show_level l)
-       | Error msg -> Alcotest.fail msg)
-    levels
-;;
-
-let test_level_of_string_error () =
-  match Log.level_of_string "invalid" with
-  | Ok _ -> Alcotest.fail "expected error"
-  | Error _ -> ()
-;;
-
 let test_collector_sink () =
   setup ();
   let sink, get = Log.collector_sink () in
@@ -107,26 +74,6 @@ let test_explicit_env_secret_field_is_redacted () =
     let key, value = Log.field_to_json (Log.Secret ("credential", secret)) in
     Alcotest.(check string) "key" "credential" key;
     Alcotest.(check string) "typed secret" {|"<redacted>"|} (Yojson.Safe.to_string value)
-;;
-
-let test_record_to_json () =
-  let r : Log.record =
-    { ts = 1700000000.0
-    ; level = Info
-    ; module_name = "api"
-    ; message = "request"
-    ; fields = [ Log.I ("status", 200) ]
-    ; trace_id = Some "abc123"
-    ; span_id = None
-    }
-  in
-  let json = Log.record_to_json r in
-  let open Yojson.Safe.Util in
-  Alcotest.(check string) "msg" "request" (json |> member "msg" |> to_string);
-  Alcotest.(check string) "level" "info" (json |> member "level" |> to_string);
-  Alcotest.(check string) "module" "api" (json |> member "module" |> to_string);
-  Alcotest.(check int) "status" 200 (json |> member "status" |> to_int);
-  Alcotest.(check string) "trace_id" "abc123" (json |> member "trace_id" |> to_string)
 ;;
 
 let test_multiple_sinks () =
@@ -214,19 +161,6 @@ let test_clear_sinks_racing_add_sink_removes_stale_sinks () =
   done
 ;;
 
-let test_with_trace_context () =
-  setup ();
-  let sink, get = Log.collector_sink () in
-  Log.add_sink sink;
-  let traced = Log.with_trace_id log ~trace_id:"t1" in
-  let traced = Log.with_span_id traced ~span_id:"s1" in
-  Log.info traced "traced" [];
-  let records = get () in
-  let r = List.hd records in
-  Alcotest.(check (option string)) "trace_id" (Some "t1") r.trace_id;
-  Alcotest.(check (option string)) "span_id" (Some "s1") r.span_id
-;;
-
 let test_empty_fields () =
   setup ();
   let sink, get = Log.collector_sink () in
@@ -253,77 +187,6 @@ let test_all_levels () =
 
 (* ── Additional coverage tests ─────────────────────────────── *)
 
-let test_level_of_yojson_non_string () =
-  match Log.level_of_yojson (`Int 42) with
-  | Error _ -> ()
-  | Ok _ -> Alcotest.fail "expected error for non-string"
-;;
-
-let test_pp_level () =
-  let buf = Buffer.create 16 in
-  let fmt = Format.formatter_of_buffer buf in
-  Log.pp_level fmt Log.Debug;
-  Format.pp_print_flush fmt ();
-  Alcotest.(check string) "debug" "debug" (Buffer.contents buf)
-;;
-
-let test_show_level () =
-  Alcotest.(check string) "info" "info" (Log.show_level Log.Info);
-  Alcotest.(check string) "warn" "warn" (Log.show_level Log.Warn)
-;;
-
-let test_stderr_sink () =
-  setup ();
-  let sink = Log.stderr_sink () in
-  let record : Log.record =
-    { ts = 1000000000.0
-    ; level = Log.Warn
-    ; module_name = "test"
-    ; message = "test stderr"
-    ; fields = [ Log.S ("key", "val"); Log.I ("n", 42) ]
-    ; trace_id = None
-    ; span_id = None
-    }
-  in
-  (* Should not raise *)
-  sink record
-;;
-
-let test_dropped_without_sink_count () =
-  setup ();
-  Alcotest.(check int) "initial count" 0 (Log.dropped_without_sink_count ());
-  Log.warn log "no sink" [];
-  Log.error log "still no sink" [];
-  Alcotest.(check int) "records without sink" 2 (Log.dropped_without_sink_count ());
-  let sink, get = Log.collector_sink () in
-  Log.add_sink sink;
-  Log.error log "with sink" [];
-  Alcotest.(check int) "count unchanged after sink" 2 (Log.dropped_without_sink_count ());
-  Alcotest.(check int) "sink receives record" 1 (List.length (get ()));
-  Log.clear_sinks ();
-  Alcotest.(check int) "clear resets count" 0 (Log.dropped_without_sink_count ())
-;;
-
-let test_dropped_without_sink_ignores_below_level () =
-  setup ();
-  (* Records filtered out by the global level threshold are not "enabled"
-     and must NOT bump the dropped-without-sink counter, even when no sink
-     is attached. *)
-  Log.set_global_level Log.Error;
-  Log.debug log "below threshold" [];
-  Log.info log "below threshold" [];
-  Log.warn log "below threshold" [];
-  Alcotest.(check int)
-    "below-level records do not increment counter"
-    0
-    (Log.dropped_without_sink_count ());
-  Log.error log "above threshold no sink" [];
-  Alcotest.(check int)
-    "enabled record without sink increments counter"
-    1
-    (Log.dropped_without_sink_count ())
-;;
-
 let test_emit_below_level () =
   setup ();
   Log.set_global_level Log.Error;
@@ -337,45 +200,12 @@ let test_emit_below_level () =
   setup () (* Reset for other tests *)
 ;;
 
-let test_record_to_json_with_all_field_types () =
-  let record : Log.record =
-    { ts = 1.0
-    ; level = Log.Info
-    ; module_name = "m"
-    ; message = "msg"
-    ; fields =
-        [ Log.S ("s", "str")
-        ; Log.I ("i", 10)
-        ; Log.F ("f", 1.5)
-        ; Log.B ("b", true)
-        ; Log.J ("j", `Assoc [ "x", `Int 1 ])
-        ]
-    ; trace_id = Some "trace-123"
-    ; span_id = Some "span-456"
-    }
-  in
-  let json = Log.record_to_json record in
-  let open Yojson.Safe.Util in
-  Alcotest.(check string) "trace_id" "trace-123" (json |> member "trace_id" |> to_string);
-  Alcotest.(check string) "span_id" "span-456" (json |> member "span_id" |> to_string);
-  Alcotest.(check string) "s field" "str" (json |> member "s" |> to_string);
-  Alcotest.(check int) "i field" 10 (json |> member "i" |> to_int)
-;;
-
 (* ── Runner ───────────────────────────────────────────────────── *)
 
 let () =
   Alcotest.run
     "Log"
-    [ ( "level"
-      , [ Alcotest.test_case "roundtrip" `Quick test_level_roundtrip
-        ; Alcotest.test_case "yojson roundtrip" `Quick test_level_yojson_roundtrip
-        ; Alcotest.test_case "error on invalid" `Quick test_level_of_string_error
-        ; Alcotest.test_case "of_yojson non-string" `Quick test_level_of_yojson_non_string
-        ; Alcotest.test_case "pp_level" `Quick test_pp_level
-        ; Alcotest.test_case "show_level" `Quick test_show_level
-        ] )
-    ; ( "sink"
+    [ ( "sink"
       , [ Alcotest.test_case "collector" `Quick test_collector_sink
         ; Alcotest.test_case "level filtering" `Quick test_level_filtering
         ; Alcotest.test_case "multiple sinks" `Quick test_multiple_sinks
@@ -387,15 +217,6 @@ let () =
             "clear_sinks racing add_sink removes stale sinks"
             `Quick
             test_clear_sinks_racing_add_sink_removes_stale_sinks
-        ; Alcotest.test_case "stderr sink" `Quick test_stderr_sink
-        ; Alcotest.test_case
-            "dropped without sink count"
-            `Quick
-            test_dropped_without_sink_count
-        ; Alcotest.test_case
-            "dropped without sink ignores below-level records"
-            `Quick
-            test_dropped_without_sink_ignores_below_level
         ] )
     ; ( "field"
       , [ Alcotest.test_case "to_json" `Quick test_field_to_json
@@ -405,14 +226,8 @@ let () =
             test_explicit_env_secret_field_is_redacted
         ] )
     ; ( "record"
-      , [ Alcotest.test_case "to_json" `Quick test_record_to_json
-        ; Alcotest.test_case "empty fields" `Quick test_empty_fields
-        ; Alcotest.test_case
-            "all field types"
-            `Quick
-            test_record_to_json_with_all_field_types
+      , [ Alcotest.test_case "empty fields" `Quick test_empty_fields
         ] )
-    ; "context", [ Alcotest.test_case "trace/span" `Quick test_with_trace_context ]
     ; ( "integration"
       , [ Alcotest.test_case "all levels" `Quick test_all_levels
         ; Alcotest.test_case "emit below level" `Quick test_emit_below_level

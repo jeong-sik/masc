@@ -111,7 +111,8 @@ type change =
 val changes : before:alert list -> after:alert list -> change list
 (** [Raised] for each alert of [after] whose subject [before] lacks, in
     [after]'s order, then [Cleared] for each alert of [before] whose subject
-    [after] lacks, in [before]'s order. *)
+    [after] lacks, in [before]'s order. An account that an [Outside_mac_login]
+    of [after] names is not cleared: its refusal still holds. *)
 
 val tell_operator : change -> unit
 (** Post the change as a desktop notice through {!Notify.notify_operator}.

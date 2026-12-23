@@ -279,8 +279,12 @@ export class NotificationDiffer {
         href: runtimeAlertHref(alert),
       })
     }
+    // An account that the Mac login alert names is still refused: its own alert
+    // was replaced, not cleared.
+    const outside = new Set(feed.alerts.flatMap((alert) => alert.kind === 'outside_mac_login' ? alert.runtimeIds : []))
     for (const [subject, alert] of prev.alerts) {
       if (next.has(subject)) continue
+      if (alert.kind === 'account_needs_person' && alert.runtimeIds.some((id) => outside.has(id))) continue
       seeds.push({
         id: `runtime:cleared:${feed.instanceId}:${subject}:${observedAt}`,
         kind: 'runtime',

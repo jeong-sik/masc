@@ -401,10 +401,26 @@ let same_subject left right =
   | Mac_login, (Account _ | Assignment _ | Verifier_lane _) -> false
 ;;
 
+(* The refusal of an account that [Outside_mac_login] names still holds, so
+   the account's own alert was replaced, not cleared. *)
+let told_as_outside alerts = function
+  | Account_needs_person { runtime_ids; _ } ->
+    List.exists
+      (function
+        | Outside_mac_login { runtime_ids = outside } ->
+          List.exists (fun id -> List.exists (String.equal id) outside) runtime_ids
+        | Account_needs_person _ | No_callable_candidate _ | Verifier_lane_blocked _ -> false)
+      alerts
+  | No_callable_candidate _ | Verifier_lane_blocked _ | Outside_mac_login _ -> false
+;;
+
 let changes ~before ~after =
   let lacks alerts alert = not (List.exists (same_subject alert) alerts) in
   List.filter_map (fun alert -> if lacks before alert then Some (Raised alert) else None) after
-  @ List.filter_map (fun alert -> if lacks after alert then Some (Cleared alert) else None) before
+  @ List.filter_map
+      (fun alert ->
+         if lacks after alert && not (told_as_outside after alert) then Some (Cleared alert) else None)
+      before
 ;;
 
 let headline alert =

@@ -341,7 +341,25 @@ let test_a_server_outside_the_mac_login_says_so_in_place_of_its_accounts () =
   check (list string) "inside it, each account needs its own sign-in" each_account
     (told (fun () -> Mac_login_session.Inside));
   check (list string) "on another system too" each_account
-    (told (fun () -> Mac_login_session.Not_mac))
+    (told (fun () -> Mac_login_session.Not_mac));
+  let alerts mac_login =
+    let now = Unix.gettimeofday () in
+    Server_runtime_alerts.accounts_needing_a_person ~mac_login
+      ~accounts:(Runtime_accounts_view.load ~now).accounts ~now
+  in
+  let inside = alerts (fun () -> Mac_login_session.Inside)
+  and outside = alerts (fun () -> Mac_login_session.Outside) in
+  check (list string) "a login that ends clears no account whose refusal still holds"
+    [ "raised outside" ]
+    (Server_runtime_alerts.changes ~before:inside ~after:outside
+     |> List.map (function
+       | Server_runtime_alerts.Raised (Outside_mac_login _) -> "raised outside"
+       | Raised (Account_needs_person _ | No_callable_candidate _ | Verifier_lane_blocked _) ->
+         "raised another"
+       | Cleared _ -> "cleared"
+       | Open_at_start _ -> "open at start"));
+  check int "the accounts that are gone with the alert are cleared" 3
+    (List.length (Server_runtime_alerts.changes ~before:inside ~after:[]))
 ;;
 
 let register_keeper ~base_path name =

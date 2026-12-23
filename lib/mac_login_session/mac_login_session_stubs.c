@@ -17,9 +17,9 @@ CAMLprim value masc_mac_login_session_standing(value unit) {
 #ifdef __APPLE__
   caml_enter_blocking_section();
   CFDictionaryRef session = CGSessionCopyCurrentDictionary();
+  standing = session ? 0 : 1;
   if (session) CFRelease(session);
   caml_leave_blocking_section();
-  standing = session ? 0 : 1;
 #endif
   CAMLreturn(Val_int(standing));
 }

@@ -407,6 +407,17 @@ describe('NotificationDiffer · runtime alerts', () => {
     expect(read(differ, 'inst-1', [more], OBSERVED + 2)).toEqual([])
   })
 
+  it('does not call an account cleared when the Mac login alert takes its place', () => {
+    const differ = new NotificationDiffer()
+    const other: RuntimeAlertRow = { ...account, scopeId: 'scope-b', runtimeIds: ['own_b.model'] }
+    read(differ, 'inst-1', [account, other])
+    const outside: RuntimeAlertRow = { kind: 'outside_mac_login', runtimeIds: ['own_a.model', 'own_a.small'] }
+    expect(read(differ, 'inst-1', [outside], OBSERVED + 1).map((seed) => seed.id)).toEqual([
+      `runtime:raised:inst-1:mac_login:${OBSERVED + 1}`,
+      `runtime:cleared:inst-1:account:scope-b:${OBSERVED + 1}`,
+    ])
+  })
+
   it('tracks verifier_lane_blocked alerts with and without a stated release', () => {
     const differ = new NotificationDiffer()
     const blocked: RuntimeAlertRow = {

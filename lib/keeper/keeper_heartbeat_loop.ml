@@ -1043,21 +1043,10 @@ let refresh_failure_reason_after_turn ~registry_entry ~turn_fail_count =
   then (
     let result =
       Keeper_registry.update_entry_exact registry_entry (fun latest ->
-        { latest with
-          last_failure_reason =
-            failure_reason_after_turn_status
-              ~turn_fail_count
-              latest.last_failure_reason
-        ; last_failure_at =
-            (let reason =
-               failure_reason_after_turn_status
-                 ~turn_fail_count
-                 latest.last_failure_reason
-             in
-             if Option.equal (=) reason latest.last_failure_reason
-             then latest.last_failure_at
-             else Option.map (fun _ -> Time_compat.now ()) reason)
-        })
+        let reason = failure_reason_after_turn_status ~turn_fail_count latest.last_failure_reason in
+        if Option.equal (=) reason latest.last_failure_reason
+        then latest
+        else Keeper_registry_error_tracking.with_failure_reason latest reason)
     in
     let _committed =
       Keeper_registry.exact_update_succeeded

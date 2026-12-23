@@ -117,6 +117,7 @@ type registry_entry =
   ; last_error : string option
   ; last_failure_reason : failure_reason option
   ; last_failure_at : float option
+  ; failure_precedes_turn : (Keeper_id.Trace_id.t * int) option
   ; turn_failure_streak : turn_failure_streak option
   ; heartbeat_failure : heartbeat_failure option
   ; turn_attempt_state : turn_attempt_state option Atomic.t

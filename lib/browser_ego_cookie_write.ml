@@ -104,17 +104,13 @@ let shape what = Error ("ego answered " ^ what ^ " in another shape")
 let set_cookie_shape = "a set cookie"
 let deleted_shape = "a deleted cookie"
 let same_site_shape = "a cookie's SameSite"
-let fields_are expected fields =
-  let keys = List.map fst fields in
-  List.length keys = List.length (List.sort_uniq String.compare keys)
-  && List.sort String.compare keys = List.sort String.compare expected
 
 (* The browser's own cookie is read back for the name and path asked, on the
    page's host, so a domain cookie or one of another path is refused. *)
 let set_receipt ~tab ~(cookie : Action.cookie) = function
   | `Assoc fields ->
     let optional = List.filter (fun key -> List.mem_assoc key fields) ["sameSite";"expiry"] in
-    if not (fields_are (["name";"domain";"path";"secure";"httpOnly";"session";"replaced"] @ optional) fields)
+    if not (String_assoc.keys_are (["name";"domain";"path";"secure";"httpOnly";"session";"replaced"] @ optional) fields)
     then shape set_cookie_shape
     else
       let get key = List.assoc key fields in
@@ -145,7 +141,7 @@ let delete_receipt ~tab ~name = function
     let* deleted = List.fold_right (fun row collected ->
         let* collected = collected in
         match row with
-        | `Assoc fields when fields_are ["domain";"path"] fields ->
+        | `Assoc fields when String_assoc.keys_are ["domain";"path"] fields ->
           (match List.assoc "domain" fields, List.assoc "path" fields with
            | `String domain, `String path when domain <> "" && path <> "" && path.[0] = '/' ->
              Ok (`Assoc ["domain",`String domain;"path",`String path] :: collected)

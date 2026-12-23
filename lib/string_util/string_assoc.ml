@@ -19,3 +19,8 @@ let unique key fields =
   match find key fields with
   | One value -> Some value
   | Missing | Duplicate -> None
+
+let keys_are expected fields =
+  List.equal String.equal
+    (List.sort String.compare (List.map fst fields))
+    (List.sort String.compare expected)

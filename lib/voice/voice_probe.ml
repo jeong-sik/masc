@@ -2,9 +2,7 @@
    each one's answer, and the STT transcription chain the probes share with
    the media-reading path. Extracted from Voice_bridge (E09 Phase 2a,
    task-2526): probe_outcome/probe_attempt keep their closed result contract;
-   callers keep the old names through Voice_bridge's re-exports.
-
-   Design: reports/e09-voice-addon-boundary-design-20261023.md *)
+   callers keep the old names through Voice_bridge's re-exports. *)
 
 include Voice_bridge_core
 

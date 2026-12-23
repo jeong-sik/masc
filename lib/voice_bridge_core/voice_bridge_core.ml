@@ -13,7 +13,7 @@
 *)
 
 (** ============================================
-    Configuration (JSON SSOT)
+    Configuration
     ============================================ *)
 
 let default_timeout_seconds = 5.0

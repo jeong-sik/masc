@@ -1,9 +1,7 @@
 (* Voice_player — local playback side effects and audio-file housekeeping.
    Extracted from Voice_bridge (E09 Phase 2b, task-2526): the tone the test
    command plays and the audio-directory cleanup move behind an
-   explicit outcome so a cleanup that removes nothing is told, not guessed.
-
-   Design: reports/e09-voice-addon-boundary-design-20261023.md *)
+   explicit outcome so a cleanup that removes nothing is told, not guessed. *)
 
 include Voice_bridge_core
 

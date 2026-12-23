@@ -1,9 +1,6 @@
 (** Pure voice catalogue layer — ids, aliases, parsing and validation of
     endpoint catalogues. Extracted from Voice_bridge (E09 Phase 1, task-2526):
-    no transport, no SDK calls, no files — only catalogue logic.
-
-    Design: reports/e09-voice-addon-boundary-design-20261023.md
-    Phase report: reports/e09-phase1-catalogue-split-20261023.md *)
+    no transport, no SDK calls, no files — only catalogue logic. *)
 
 let spoke_detail ~bytes ~voice =
   Printf.sprintf

@@ -6,7 +6,7 @@ let hold input ~command_id =
   ok (Input.within_command input ~command_id (fun () ->
     Input.begin_holding input ~scope:Input.Page_scope ~page_label:"p2")) |> ok
 let no_windows = match Browser_ego_release.judge [0,Browser_ego_release.answer_of_json (`Assoc [])] with
-  | Browser_ego_release.Settled (Browser_ego_release.Released proof) -> proof
+  | Browser_ego_release.Settled (Browser_ego_release.Released _ as how) -> how
   | Browser_ego_release.Settled Browser_ego_release.No_hold | Browser_ego_release.Unconfirmed _ -> fail "a clean receipt did not release"
 
 (* An unconfirmed release is reported, and the next input still starts. *)

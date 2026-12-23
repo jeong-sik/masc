@@ -539,7 +539,7 @@ Proof.
   exists found. split; [reflexivity|]. intros window Hin. revert H.
   destruct (receipts_only found) as [receipts|] eqn:R.
   - destruct (receipts_only_has_no_window _ _ window R Hin).
-  - destruct found as [|e found]; [discriminate R|]. rewrite R. intros H. injection H as <-.
+  - destruct found as [|e found]; [discriminate R|]. intros H. injection H as <-.
     cbn [windows_of]. apply in_flat_map. exists (Window_step window).
     split; [exact Hin | left; reflexivity].
 Qed.

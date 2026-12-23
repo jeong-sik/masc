@@ -59,7 +59,7 @@ describe('a row action in the Add-ons tab', () => {
     resetAuthStateForTests()
   })
 
-  it('keeps an open form through a failed refresh and sends it to the worker it was read from', async () => {
+  it.each([false, true])('keeps the form through a failed refresh and handles a lost reply (%s)', async (loseReply) => {
     let failing = false
     let failedReads = 0
     const sent: unknown[] = []
@@ -73,6 +73,7 @@ describe('a row action in the Add-ons tab', () => {
       }
       if (url.startsWith('/api/v1/lane-addons/actions')) {
         sent.push(JSON.parse(String(init?.body)))
+        if (loseReply) throw new TypeError('connection lost after accepting the action')
         return json({ ok: true })
       }
       if (url.startsWith('/api/v1/lane-addons/asks')) return json({ asks: [] })
@@ -112,6 +113,11 @@ describe('a row action in the Add-ons tab', () => {
       instance_id: 'quiz-1', expected_incarnation: 'n1', request_id: expect.any(String),
       action: { kind: 'dispute', ask_id: 'ask-1', question_id: 'q-1', note: 'typed' },
     }])
+    if (loseReply) {
+      const notice = await screen.findByText(/요청 접수 여부를 확인하지 못했습니다/)
+      expect(notice.textContent).toContain((sent[0] as { request_id: string }).request_id)
+      expect(notice.textContent).toContain('작업 상태를 확인하세요')
+    }
     expect(onInspect).not.toHaveBeenCalled()
   })
 })

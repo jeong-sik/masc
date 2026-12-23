@@ -255,6 +255,7 @@ function filterRack(rack: Rack, query: string): Rack {
 type ActionResult =
   | { readonly kind: 'accepted'; readonly requestId: string; readonly receipt: unknown }
   | { readonly kind: 'refused'; readonly reason: string }
+  | { readonly kind: 'unconfirmed'; readonly requestId: string }
   /** The operator declined, or the screen moved to another session before the answer. */
   | { readonly kind: 'dropped' }
 
@@ -1003,7 +1004,13 @@ export function AddonsTab(props: WorkspaceViewProps) {
       action,
     })
     if (!mountedRef.current || !isEpochCurrent(startEpoch)) return { kind: 'dropped' }
-    if (!res.ok) return { kind: 'refused', reason: `요청을 보내지 못했습니다. ${res.error.message}` }
+    if (!res.ok) {
+      if (['unauthorized', 'forbidden', 'csrf_rejected', 'validation', 'not_found', 'conflict_cas'].includes(res.error.kind)) {
+        return { kind: 'refused', reason: `요청이 거절됐습니다. ${res.error.message}` }
+      }
+      setBanner({ kind: 'err', text: `요청 접수 여부를 확인하지 못했습니다. 요청 ID ${requestId}. 다시 제출하기 전에 플러그인 목록을 새로 읽어 작업 상태를 확인하세요.` })
+      return { kind: 'unconfirmed', requestId }
+    }
     setBanner(null)
     pushShellToast(`${inst.title}에서 요청을 접수했습니다.`, 'success')
     return { kind: 'accepted', requestId, receipt: res.value }

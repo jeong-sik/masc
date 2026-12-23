@@ -195,23 +195,15 @@ val keeper_toml_path_opt_for_base_path :
 
 (** {1 .masc/ root sub-directory accessors}
 
-    All non-config artifacts under [<base>/.masc/<sub>/] route through these
-    helpers instead of hand-built base_path plus .masc child string-literals
-    direct construction. The path layout itself remains the single SSOT for
-    where each subsystem keeps state, but the layout decision lives in one
-    place (this module) rather than scattered across callers.
+    Folders under [<base>/.masc/]. Not the full list: some stores name their
+    own folder.
 
     Each takes the caller's already-resolved [base_path] (the result of
     server bootstrap resolution) and returns the canonical child path.
     No filesystem access; directory creation is the caller's responsibility. *)
 
 val masc_root : base_path:string -> string
-(** [<base_path>/.masc/]. Equivalent to [Common.masc_dir_from_base_path] but
-    re-exported here so callers depend on the resolver SSOT, not on
-    [Common]. *)
-
-val auth_dir : base_path:string -> string
-(** [<base_path>/.masc/auth/]. Internal keeper token storage. *)
+(** [<base_path>/.masc/], the same path as [Common.masc_dir_from_base_path]. *)
 
 val credentials_dir : base_path:string -> string
 (** [<base_path>/.masc/credentials/]. Per-credential file storage. *)

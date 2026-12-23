@@ -1251,13 +1251,26 @@ let restore_locked_with_config_commit ~commit ~base_path name =
   (* The way back is in its place before anything changes: a file system that
      cannot swap two directories fails here, with everything as it was. The
      settings of runtime.toml pass as a whole or not at all, so they are what can
-     refuse a restore, and a refusal puts the last autosave back. *)
+     refuse a restore. A refusal puts the last autosave back, and so does an
+     exception, unless the file was replaced before it. The lock around this
+     holds a cancellation off until the autosave is where it belongs. *)
   let* runtime_result =
     with_staged_preset ~base_path current (fun ~staged ~target:place ->
       put_in_place ~staged ~target:place;
-      let restored = restore_runtime ~commit runtime target in
-      if Result.is_error restored then put_in_place ~staged:place ~target:staged;
-      Ok restored)
+      let replaced = ref false in
+      let commit = commit ~on_replaced:(fun () -> replaced := true) in
+      let put_back () =
+        if not !replaced then put_in_place ~staged:place ~target:staged
+      in
+      match restore_runtime ~commit runtime target with
+      | Ok _ as restored -> Ok restored
+      | Error _ as refused ->
+        put_back ();
+        Ok refused
+      | exception raised ->
+        let backtrace = Printexc.get_raw_backtrace () in
+        put_back ();
+        Printexc.raise_with_backtrace raised backtrace)
     |> Result.map_error create_error_to_string
     |> or_failed
     |> Result.join
@@ -1291,8 +1304,18 @@ let restore_with_config_commit ~commit ~base_path name =
     value
 ;;
 
-let commit_runtime_restore ~(observation : Runtime.config_observation) changes =
+(* [on_replaced] is called as soon as the file holds the new text. What fails
+   after that no longer takes it back. *)
+let commit_runtime_restore ~on_replaced ~(observation : Runtime.config_observation) changes =
+  let replace_file path text =
+    let outcome = Fs_compat.save_file_atomic_strict_staged path text in
+    (match outcome with
+     | Ok () | Error { stage = After_rename; _ } -> on_replaced ()
+     | Error { stage = Before_rename; _ } -> ());
+    outcome
+  in
   Runtime.edit_models
+    ~replace_file
     ~runtime_config_path:observation.path
     ~expected_source_revision:
       (Runtime.config_source_revision_to_string observation.source_revision)

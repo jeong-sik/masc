@@ -25,46 +25,34 @@ type error =
   | Value_must_be_string
   | Duplicate_value
 
-type field =
-  | Absent
-  | Present of Yojson.Safe.t
-  | Duplicate
-
-let field name fields =
-  match List.filter_map (fun (key, value) -> if String.equal key name then Some value else None) fields with
-  | [] -> Absent
-  | [ value ] -> Present value
-  | _ :: _ :: _ -> Duplicate
-;;
-
 let key_of_fields fields =
-  match field "key" fields with
-  | Absent -> Error Missing_key
+  match String_assoc.find "key" fields with
+  | String_assoc.Missing -> Error Missing_key
   | Duplicate -> Error Duplicate_key
-  | Present (`String key) ->
+  | One (`String key) ->
     let canonical = String.trim key in
     if String.equal canonical ""
     then Error Empty_key
     else if not (String.equal canonical key)
     then Error Key_has_surrounding_whitespace
     else Ok key
-  | Present _ -> Error Key_must_be_string
+  | One _ -> Error Key_must_be_string
 ;;
 
 let action_of_fields fields =
-  match field "action" fields with
-  | Absent -> Error Missing_action
+  match String_assoc.find "action" fields with
+  | String_assoc.Missing -> Error Missing_action
   | Duplicate -> Error Duplicate_action
-  | Present (`String action) -> Ok action
-  | Present _ -> Error Action_must_be_string
+  | One (`String action) -> Ok action
+  | One _ -> Error Action_must_be_string
 ;;
 
 let value_of_fields fields =
-  match field "value" fields with
-  | Absent -> Error Missing_value
+  match String_assoc.find "value" fields with
+  | String_assoc.Missing -> Error Missing_value
   | Duplicate -> Error Duplicate_value
-  | Present (`String value) -> Ok value
-  | Present _ -> Error Value_must_be_string
+  | One (`String value) -> Ok value
+  | One _ -> Error Value_must_be_string
 ;;
 
 let decode_json = function

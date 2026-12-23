@@ -177,6 +177,11 @@ val keeper_turn_summary :
 val goal_phase_badge :
   Wire_goals.goal_phase -> Glyph.t * Theme.status_token * Say.t
 
+val task_todo_word : Say.t
+val task_in_progress_word : Say.t
+(** What a Task nobody has taken and one under way are called wherever they are
+    shown. The Korean is the dashboard's ([TASK_STATUS_COPY]). *)
+
 val task_badge : Wire_tasks.task -> Glyph.t * Theme.status_token * Say.t
 (** The badge a Task's row shows: its status, or "rejected" while its latest
     verdict is a rejection nobody has answered. A rejected Task is InProgress

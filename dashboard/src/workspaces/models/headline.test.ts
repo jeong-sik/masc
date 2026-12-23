@@ -1,7 +1,7 @@
 import { cleanup, render } from '@testing-library/react'
 import { afterEach, expect, it } from 'vitest'
 import { html } from '../../lib/html'
-import { makeKeeper, makeOrder, makeSettings, makeStep, makeView } from '../../test-support/model-settings'
+import { makeAccount, makeKeeper, makeOrder, makeService, makeSettings, makeStep, makeView } from '../../test-support/model-settings'
 import { Headline } from './headline'
 import type { ModelSettings } from './model-types'
 import { ModelsContext } from './models-view'
@@ -39,4 +39,17 @@ it('neither promises nor denies an answer from outside the orders', () => {
   expect(outside).toContain('순서 밖의 모델')
   expect(outside).not.toContain(CANNOT)
   expect(outside).not.toContain('답할 수 있습니다')
+})
+
+it('names the one account that waits for a person, as another service can have one of the same name', () => {
+  const said = (cause: 'CREDENTIAL' | 'KEY_MISSING', ...waiting: readonly string[]) => headlineOf({
+    services: ['Codex', 'Muse'].map((label) => makeService(label, [
+      makeAccount(label, 0, { label: '팀 A', billing: 'API_KEY', standing: waiting.includes(label) ? { state: 'BLOCKED_ACCOUNT', cause, until: null } : null }),
+    ], { label })),
+  })
+  expect(said('CREDENTIAL', 'Muse')).toContain('Muse 「팀 A」')
+  expect(said('CREDENTIAL', 'Muse', 'Codex')).not.toContain('팀 A')
+  // What a program goes by can be a token or the switch to a cloud: refused, it is not told as a key that is not there.
+  expect(said('CREDENTIAL', 'Muse')).not.toContain('키')
+  expect(said('KEY_MISSING', 'Muse')).toContain('키')
 })

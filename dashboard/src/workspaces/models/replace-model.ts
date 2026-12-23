@@ -6,6 +6,8 @@ import { SegmentedControl } from '../../components/primitives/segmented-control'
 import { html } from '../../lib/html'
 import { resolveCopy } from '../../lib/copy'
 import { ShellIcon } from '../../shell/icons'
+import { AlsoChanged } from './also-changed'
+import { ContextDrops } from './context-drop'
 import { ModelPicker } from './model-picker'
 import {
   canServe, everyStep, followersOf, keepersOf, offerOf, orderNamed, serviceNamed, useOf, type ModelSettings, type StepUse,
@@ -18,8 +20,8 @@ import { Fields, SaveButton, useSaving } from './saving'
 import {
   ALL_EFFORTS, howItThinks, isDescribedByHand, isUnfinished, takesEffort, withKnownTools, withModel, type ModelRef, type StepDraft, type Thinks,
 } from './step-draft'
-import { AlsoChanged, DescribeField, foundWords, passedWords } from './step-fields'
-import { accountsLeftWords, chainWords, counted, effortWords, leftBehindWords, listWords, NO_EFFORT, say, seatWords } from './words'
+import { DescribeField, foundWords, passedWords } from './step-fields'
+import { accountsLeftWords, counted, effortWords, leftBehindWords, listWords, NO_EFFORT, placeWords, say, seatWords } from './words'
 
 interface UsedModel extends ModelRef {
   readonly places: readonly ModelPlace[]
@@ -34,9 +36,7 @@ function modelsInUse(settings: ModelSettings): readonly UsedModel[] {
 }
 
 const placeName = (place: ModelPlace): string =>
-  place.in.kind === 'seat'
-    ? resolveCopy(seatWords(place.in.seat).name)
-    : `${resolveCopy(chainWords(place.in))} ${say(`${place.in.step + 1}번`, `number ${place.in.step + 1}`)}`
+  resolveCopy(place.in.kind === 'seat' ? seatWords(place.in.seat).name : placeWords(place.in))
 
 /** The segment that leaves each step what it has, and the one that leaves the effort to the service. */
 const KEEP = 'keep'
@@ -94,6 +94,14 @@ function FoundOnPlaces({ places, draft }: { readonly places: readonly ModelPlace
     )}</p>`}
     ${apart.some(({ how }) => how === 'calls_others') && html`<p className="mdl-hint">${passedWords(words)}</p>`}
   `
+}
+
+/** What the button does. The model that was chosen can be out of sight in the list by then. */
+function replaceWords(count: number, to: StepDraft | null): string {
+  const [where, places] = count === 0 ? ['모두 ', 'all'] : count === 1 ? ['', '1 place'] : [`${count}곳 모두 `, `all ${count}`]
+  return to === null
+    ? say(`${where}바꾸기`, `Replace in ${places}`)
+    : say(`${to.model} 모델로 ${where}바꾸기`, `Replace with ${to.model} in ${places}`)
 }
 
 export function ReplaceModel({ onClose }: { readonly onClose: () => void }) {
@@ -223,14 +231,15 @@ export function ReplaceModel({ onClose }: { readonly onClose: () => void }) {
           ${isSame && html`<p className="ap-field-error" role="alert">${say('같은 모델입니다. 다른 모델을 고르세요.', 'That is the same model. Choose another one.')}</p>`}
         <//>
         ${draft && html`<${FoundOnPlaces} places=${places} draft=${draft} />`}
-        ${draft && html`<${AlsoChanged} draft=${draft} here=${null} />`}
+        ${draft && html`<${AlsoChanged} edit=${edit} model=${draft} here=${null} />`}
+        <${ContextDrops} edit=${edit} />
         <${FormNote} saving=${saving} />
         <div className="mdl-editor-acts">
           <span className="mdl-acts-end">
             <button type="button" className="btn-ghost" onClick=${onClose}>${say('취소', 'Cancel')}</button>
             <${SaveButton}
               saving=${saving} canSave=${canSave}
-              label=${used ? say(`${places.length}곳 모두 바꾸기`, `Replace in all ${places.length}`) : say('모두 바꾸기', 'Replace all')}
+              label=${replaceWords(places.length, draft)}
             />
           </span>
         </div>

@@ -99,7 +99,7 @@ export function StepChip({ step, place, answering, isOpen, onOpen, register }: S
   const line = (): string => {
     switch (outlook) {
       case 'answers':
-        return say('지금 답합니다', 'Answering now')
+        return `${serviceLine(serviceNamed(shown, step.service), step)} · ${say('지금 답합니다', 'Answering now')}`
       case 'retried':
         return say('지난번에 답하지 못했지만 다시 불러 봅니다', 'No answer last time, tried again')
       case 'unknown':

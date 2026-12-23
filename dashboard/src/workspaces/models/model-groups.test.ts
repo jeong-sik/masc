@@ -2,7 +2,7 @@ import { expect, it } from 'vitest'
 import { makeAccount, makeOffer, makeOrder, makeService, makeSettings, makeStep } from '../../test-support/model-settings'
 import type { ListedModel } from './connect/listed-models'
 import type { Listings } from './listings'
-import { groupsFor, type ModelRow } from './model-groups'
+import { groupsFor, unfitServices, type ModelRow } from './model-groups'
 import { placesOfModel } from './parts'
 import { foundApartAt } from './replace-edit'
 import { foundApart, withModel } from './step-draft'
@@ -14,12 +14,31 @@ const settings = makeSettings({ services: [makeService('box', accounts, { kind: 
 const heard = (...models: readonly (readonly ListedModel[])[]): Listings =>
   new Map(models.map((listed, index) => [accounts[index]?.name ?? '', { kind: 'listed', models: listed }]))
 const rows = (listings: Listings): readonly ModelRow[] =>
-  groupsFor(settings, listings, '', ['order']).flatMap((group) => group.rows).flatMap((row) => (row.kind === 'model' ? [row] : []))
+  groupsFor(settings, 0, listings, '', ['order']).flatMap((group) => group.rows).flatMap((row) => (row.kind === 'model' ? [row] : []))
 
 it('lists a model once that two accounts have, with both of them and the size either says', () => {
   const found = rows(heard([model('nova', { window: null })], [model('nova', { window: 128_000 }), model('sol')])).filter((row) => row.model === 'nova')
   expect(found).toMatchObject([{ window: 128_000, listed: { window: 128_000 }, foundOn: ['a', 'b'] }])
   expect(rows(heard([model('nova')], [])).find((row) => row.model === 'nova')?.foundOn).toEqual(['a'])
+})
+
+it('takes of a model what both accounts let a call do, as either of them can answer it', () => {
+  const says = (one: Partial<ListedModel>, other: Partial<ListedModel>) => rows(heard([model('nova', one)], [model('nova', other)])).flatMap(({ listed }) => listed ?? [])
+  const full = { window: 200_000, takesTools: true, takesImages: true, efforts: ['low', 'high'], thinkingSwitch: true }
+  expect(says(full, { ...full, window: 128_000, takesImages: false, efforts: ['high', 'max'], thinkingSwitch: false }))
+    .toMatchObject([{ window: 128_000, takesTools: true, takesImages: false, efforts: ['high'], thinkingSwitch: false }])
+  expect(says(full, { ...full, takesTools: null, efforts: null })).toMatchObject([{ takesTools: null, efforts: null }])
+})
+
+it('says which account cannot use a model that another one can, and not that nobody can', () => {
+  const listings = heard([model('nova'), model('other')], [model('nova', { takesTools: false }), model('mute', { takesTools: false })])
+  const labelled = { ...settings, services: settings.services.map((service) => ({ ...service, accounts: service.accounts.map((account) => ({ ...account, label: `label-${account.name}` })) })) }
+  const notes = (query: string) => groupsFor(labelled, 0, listings, query, ['order']).map(({ id, note }) => [id, note?.match(/label-./g) ?? null])
+  expect(rows(listings).map((row) => row.model)).not.toContain('nova')
+  expect(notes('')).toEqual(expect.arrayContaining([['+a', ['label-b']], ['+b', null]]))
+  expect(notes('other')).toEqual(expect.arrayContaining([['+a', null]]))
+  const unfit = (name: string) => unfitServices(settings.services, listings, name, ['order']).length
+  expect([unfit('nova'), unfit('mute')]).toEqual([0, 1])
 })
 
 it('takes the size of a model its service lists without one from the account that says it', () => {
@@ -28,7 +47,7 @@ it('takes the size of a model its service lists without one from the account tha
 
 it('tells an account whose models are left out of the list from one that has no other', () => {
   const plain = makeSettings({ services: [makeService('box', accounts, { kind: 'API', offers: [makeOffer('sol'), makeOffer('mute', { takesTools: false })] })] })
-  const says = (name: string) => groupsFor(plain, heard([model(name)]), '', ['order']).find((group) => group.id === '+a')?.note
+  const says = (name: string) => groupsFor(plain, 0, heard([model(name)]), '', ['order']).find((group) => group.id === '+a')?.note
   expect(says('sol')).toBeTruthy()
   expect(says('mute')).toBeTruthy()
   expect(says('mute')).not.toBe(says('sol'))

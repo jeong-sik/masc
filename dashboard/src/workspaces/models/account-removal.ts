@@ -121,6 +121,7 @@ export function AccountRemoval({ account, onClose }: { readonly account: ModelAc
       <div className="mdl-note-text">
         <p>${title}</p>
         ${lost ? html`<${LostSteps} lost=${lost} />` : html`<p className="mdl-hint">${calledBy(stored, account.name)}</p>`}
+        <p className="mdl-hint">${say('되돌릴 수 없습니다. 다시 쓰려면 새로 연결하세요.', 'This cannot be undone. To use it again, connect it again.')}</p>
       </div>
       <div className="mdl-note-acts">
         ${lost

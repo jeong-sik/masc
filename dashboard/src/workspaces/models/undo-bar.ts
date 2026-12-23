@@ -5,6 +5,7 @@ import { html } from '../../lib/html'
 import { resolveCopy } from '../../lib/copy'
 import { isNonEditableKeyCode } from '../../lib/keyboard'
 import { ShellIcon } from '../../shell/icons'
+import { dropsSaid } from './context-drop'
 import type { ModelSettings } from './model-types'
 import { modelsLine, modelsRead } from './models-read'
 import { useModels } from './models-view'
@@ -22,12 +23,19 @@ function shownFor({ outcome, warnings }: Undo): number | null {
   return outcome.kind === 'saved' ? (warnings.length > 0 ? OFFERED_MS : DONE_MS) : null
 }
 
-function sentenceOf(stored: ModelSettings, { says, outcome }: Undo): string {
+/** What was saved, and what it took: a person who saves with Enter while they write a size has not read that. */
+function savedWords({ edit, onto }: Undo): string {
+  if (onto === null) return resolveCopy(edit.held ?? edit.says)
+  return [edit.says, ...dropsSaid(onto, edit, true)].map((words) => resolveCopy(words)).join(' ')
+}
+
+function sentenceOf(stored: ModelSettings, undo: Undo): string {
+  const { edit: { deed }, outcome } = undo
   switch (outcome?.kind) {
     case undefined:
-      return resolveCopy(says)
+      return savedWords(undo)
     case 'saved':
-      return say('되돌렸습니다.', 'Taken back.')
+      return say(`되돌렸습니다: ${deed.ko}`, `Taken back: ${deed.en}`)
     case 'overtaken':
       return say('그 사이에 설정이 바뀌었습니다. 그래도 되돌릴까요?', 'The settings changed meanwhile. Take it back anyway?')
     case 'refused':

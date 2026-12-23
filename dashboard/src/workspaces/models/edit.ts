@@ -16,6 +16,8 @@ export interface Edit {
   readonly also?: readonly Part[]
   /** What the line at the foot of the screen says once it is saved. */
   readonly says: BilingualCopy
+  /** The same as something done, for the line that says it was taken back: by then the sentence above is not so any more. */
+  readonly deed: BilingualCopy
   /** What it is about, for the line that says it was not saved. */
   readonly title: BilingualCopy
   /** What is said when it cannot be drawn, unless that is because what it changes is gone. */

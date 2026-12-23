@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { html } from '../../lib/html'
 import { makeAccount, makeExample, makeJob, makeKeeper, makeOffer, makeOrder, makeService, makeStep } from '../../test-support/model-settings'
 import { setAccount } from './account-edits'
-import { addSteps } from './chain-edits'
+import { addSteps, withoutWrong } from './chain-edits'
 import type { Edit } from './edit'
 import { setJob, setSeat } from './job-edits'
 import type { ModelSettings, ModelStep } from './model-types'
@@ -126,12 +126,24 @@ it('gives each reason of a refused change once, and saves it without the model t
       { code: 'answer_form_unstated', place: { kind: 'job', name: 'librarian_memory', step: 1 } },
     ],
   }))
-  await act(() => modelsLine.save(addSteps({ kind: 'job', name: 'librarian_memory' }, [{ ...added, described: { window: 20_000, tools: true } }, draftOf(first, sol)])))
+  const both = addSteps({ kind: 'job', name: 'librarian_memory' }, [{ ...added, described: { window: 20_000, tools: true } }, draftOf(first, sol)])
+  await act(() => modelsLine.save(both))
   expect(notes()[0]?.match(/2번 luna/g)).toHaveLength(2)
   server.saves(at('r2', { jobs: [makeJob('librarian_memory', [terra, sol])] }))
   await press(screen.getByRole('button', { name: '이 모델 빼고 저장' }))
   expect(notes()).toEqual([])
   expect(server.sent[1]?.changes).toMatchObject([{ change: 'set_job', steps: [{ model: 'terra' }, { model: 'sol' }] }])
+  // Taken back, it is told as the one that was added.
+  expect(modelsLine.undo.value?.edit.deed).toEqual(addSteps({ kind: 'job', name: 'librarian_memory' }, [draftOf(first, sol)]).deed)
+})
+
+it('takes back an order that was made without the refused model as making it, not as adding to it', () => {
+  const stored = at('r1')
+  const edit = newOrder(stored, { name: 'terra', drafts: [draftOf(stored, sol), { ...added, described: { window: 20_000, tools: true } }], window: null, everybody: true })
+  const refusals = [{ code: 'cannot_judge', place: { kind: 'order', name: 'terra', step: 1 } }] as const
+  const left = withoutWrong({ edit, why: { kind: 'refused', refusals, sent: edit.draw(stored) } }, stored)
+  expect(left?.count).toBe(1)
+  expect(left?.edit.deed).toEqual(edit.deed)
 })
 
 it('asks for each number a job needs as it is refused for it, and sends all of them with the change', async () => {

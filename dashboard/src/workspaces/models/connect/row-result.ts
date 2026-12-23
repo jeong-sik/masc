@@ -20,7 +20,7 @@ import { PlanLine } from './plan-line'
 import type { Check, RowAccount, RowState } from './row-state'
 import type { LoginInput } from './sign-in'
 import { serviceOfAccount } from './step-to-ask'
-import { canTakeOut, losesWith } from './take-out'
+import { canTakeOut, losesWith, staysBehind } from './take-out'
 import { losesNothing, TakeOutAsk } from './take-out-ask'
 import { SeeOrders } from './to-orders'
 import { wayBackIn } from './way-back-in'
@@ -122,6 +122,7 @@ export function RowResult({ flow, row, state, account, label, connectable }: Row
     : null
   const plan = placeable && planFor(stored, placeable, picked)
   const loses = losesWith(stored, name, account.put)
+  const staying = connected && kept ? staysBehind(stored, name, account.put) : null
   const isAskingBack = removal === 'asks' && !losesNothing(loses)
   const takeBack = () => { void flow.takeBack(row, loses) }
   const elsewhere = plan && elsewhereWords(stored, plan, account.first !== null)
@@ -154,6 +155,10 @@ export function RowResult({ flow, row, state, account, label, connectable }: Row
             press=${say('키 바꾸기', 'Replace the key')} waits=${say('바꾸는 중', 'Replacing')} onKey=${(key: string) => { void flow.replaceKey(row, name, key) }}
           />`
         : html`<${OutcomeLines} outcome=${outcome} />`}
+      ${staying !== null && html`<p className="mdl-hint">${say(
+        `계정만 끊으려면 계정 줄의 메뉴에서 [연결 끊기]를 누르세요. 「${staying}」 순서는 남습니다.`,
+        `To disconnect only the account, press Disconnect in the menu of its row. The order “${staying}” stays.`,
+      )}</p>`}
       ${isAskingBack && html`<${TakeOutAsk} loses=${loses} isWaiting=${isWaiting} onTake=${takeBack} onKeep=${() => setRemoval('kept')} />`}
       ${phase.kind !== 'signing_in' && !isAskingBack && html`
         <div className="mdl-form-acts">

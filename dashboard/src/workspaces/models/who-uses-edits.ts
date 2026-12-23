@@ -44,6 +44,7 @@ export function useForEverybody(before: ModelSettings, name: string): Edit {
     also: [{ kind: 'set_apart' }],
     title: { ko: `모든 Keeper가 「${name}」 순서 쓰기`, en: `Use “${name}” for every Keeper` },
     says: everybodyWords(before, name),
+    deed: { ko: `모든 Keeper를 「${name}」 순서로 옮긴 것`, en: `moving every Keeper to “${name}”` },
     draw: (settings) => (orderNamed(settings, name) ? everybodyOn(settings, name) : null),
     changes: (_, before) => sendEverybody(before, name),
   }
@@ -57,6 +58,7 @@ export function useAsDefault(before: ModelSettings, name: string): Edit {
     says: users === null
       ? { ko: `따로 정하지 않은 Keeper는 이제 「${name}」 순서를 씁니다.`, en: `“${name}” is now the default order.` }
       : { ko: `${users.ko} 이제 「${name}」 순서를 씁니다.`, en: `“${name}” is now the default order, for ${users.en}.` },
+    deed: { ko: `「${name}」 순서를 기본 순서로 정한 것`, en: `making “${name}” the default order` },
     draw: (settings) => orderNamed(settings, name)
       ? {
           ...settings,
@@ -77,6 +79,9 @@ export function useAsSpare(name: string | null): Edit {
     says: name === null
       ? { ko: '예비 순서를 없앴습니다.', en: 'There is no spare order any more.' }
       : { ko: `한 순서의 모델이 모두 안 되면 「${name}」 순서로 넘어갑니다.`, en: `When every step of an order fails, “${name}” answers.` },
+    deed: name === null
+      ? { ko: '예비 순서를 없앤 것', en: 'having no spare order' }
+      : { ko: `「${name}」 순서를 예비 순서로 정한 것`, en: `making “${name}” the spare order` },
     draw: (settings) => (name === null || orderNamed(settings, name) ? { ...settings, spareOrder: name } : null),
     changes: () => [{ change: 'set_spare', order: name }],
   }
@@ -91,6 +96,7 @@ export function assignKeepers(names: readonly string[], order: string): Edit {
     target: { kind: 'keepers', keepers: names },
     title: { ko: `${who.ko} 「${order}」 순서로 옮기기`, en: `Move ${who.en} to “${order}”` },
     says: { ko: `${who.ko} 「${order}」 순서로 옮겼습니다.`, en: `Moved ${who.en} to “${order}”.` },
+    deed: { ko: `${who.ko} 「${order}」 순서로 옮긴 것`, en: `moving ${who.en} to “${order}”` },
     draw: (settings) => orderNamed(settings, order) && names.every((name) => settings.keepers.some((keeper) => keeper.name === name))
       ? {
           ...settings,

@@ -57,6 +57,7 @@ export function replaceModel(before: ModelSettings, { service, model }: ModelRef
     also: [...placesOfModel(before, service, model).map(listOf), { kind: 'offer', service: to.service, model: to.model }],
     title: { ko: `${model} 모델을 ${to.model} 모델로 모두 바꾸기`, en: `Replace ${model} with ${to.model} everywhere` },
     says: { ko: `${model} 모델을 ${to.model} 모델로 모두 바꿨습니다.`, en: `Replaced ${model} with ${to.model} everywhere.` },
+    deed: { ko: `${model} 모델을 ${to.model} 모델로 모두 바꾼 것`, en: `replacing ${model} with ${to.model} everywhere` },
     draw: (settings) => {
       if (placesOfModel(settings, service, model).length === 0) return null
       const described = drawDescribed(settings, [to])

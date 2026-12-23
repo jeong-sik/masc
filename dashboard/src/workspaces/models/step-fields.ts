@@ -5,12 +5,12 @@ import { SegmentedControl } from '../../components/primitives/segmented-control'
 import { resolveCopy, type BilingualCopy } from '../../lib/copy'
 import { html } from '../../lib/html'
 import { ShellIcon } from '../../shell/icons'
-import { offerOf, serviceNamed, type Caller, type ModelService, type ModelSettings, type StepUse } from './model-types'
+import { offerOf, serviceNamed, type ModelService, type ModelSettings, type StepUse } from './model-types'
 import { useModels } from './models-view'
 import { accountWords, toneOf } from './standing-words'
 import { useAreHeld } from './saving'
-import { ALL_EFFORTS, alsoChanged, foundApart, howItThinks, isDescribedByHand, takesEffort, usesTools, type StepDraft, type Thinks } from './step-draft'
-import { callerWords, effortWords, listWords, NO_EFFORT, readTokens, say, tokenText } from './words'
+import { ALL_EFFORTS, foundApart, howItThinks, isDescribedByHand, takesEffort, usesTools, type StepDraft, type Thinks } from './step-draft'
+import { effortWords, NO_EFFORT, readTokens, say, tokenText } from './words'
 
 /** The segment that leaves a value to the service. No effort is an empty text. */
 const UP_TO_SERVICE = ''
@@ -184,17 +184,6 @@ export function DescribeField({ draft, uses, onChange }: FieldProps & { readonly
       `}
     </div>
   `
-}
-
-/** Says where else a model changes when the person describes it. `here` is where that is done. */
-export function AlsoChanged({ draft, here }: { readonly draft: StepDraft; readonly here: Caller | null }) {
-  const { stored } = useModels()
-  const callers = alsoChanged(stored, draft, here)
-  const names = listWords(callers.map((caller) => resolveCopy(callerWords(caller))))
-  return callers.length > 0 && html`<p className="mdl-reach" data-testid="models-also-changed">${say(
-    `이 모델을 부르는 다른 ${callers.length}곳도 같이 바뀝니다: ${names}`,
-    `This changes the model for ${names} too.`,
-  )}</p>`
 }
 
 /** The accounts a model was found on, by the names a person gave them. */

@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { html } from '../../lib/html'
-import { makeAccount, makeExample, makeJob, makeOffer, makeOrder, makeService, makeStep } from '../../test-support/model-settings'
+import { makeAccount, makeExample, makeJob, makeKeeper, makeOffer, makeOrder, makeService, makeStep } from '../../test-support/model-settings'
 import type { ModelSettings } from './model-types'
 import { Body } from './models-body'
 import { modelsLine } from './models-read'
@@ -56,6 +56,75 @@ it('makes no second order when one that was left without a name is saved after a
   expect(server.sent).toHaveLength(1)
 })
 
+/** Two Keepers, and `writer` on an order that is given. */
+const withWriterOn = (revision: string, order: string, orders = ['main']) =>
+  at(revision, { orders: orders.map((name) => makeOrder(name, [name === 'terra' ? terra : sol])), keepers: [makeKeeper('planner', 'main'), makeKeeper('writer', order)] })
+
+/** Opens the form of an order for `writer` alone, with a model in it. */
+async function orderForWriter() {
+  act(() => { server.held.value = server.now = withWriterOn('r1', 'main', ['main', 'quick']) })
+  await press(screen.getByRole('button', { name: /^writer/ }))
+  await press(screen.getByRole('button', { name: '새 순서로 따로 정하기' }))
+  const form = within(screen.getByTestId('models-new-order'))
+  await press(form.getByRole('option', { name: /^terra/ }))
+  return () => press(form.getByRole('button', { name: /^만들기/ }))
+}
+
+it('makes an order for one Keeper and moves the Keeper to it in one save', async () => {
+  const make = await orderForWriter()
+  server.saves(at('r2'))
+  await make()
+  expect(server.sent.map(({ changes }) => changes)).toMatchObject([[
+    { change: 'set_order', order: 'terra', steps: [{ model: 'terra' }] },
+    { change: 'assign', keepers: ['writer'], order: 'terra' },
+  ]])
+})
+
+it('asks before it takes a Keeper off the order somebody else has moved it to meanwhile', async () => {
+  const make = await orderForWriter()
+  server.next(() => {
+    server.now = withWriterOn('r2', 'quick', ['main', 'quick'])
+    return { kind: 'moved_on' }
+  })
+  await make()
+  expect(server.sent).toHaveLength(1)
+  server.saves(withWriterOn('r3', 'terra', ['main', 'quick', 'terra']))
+  await make()
+  expect(server.sent.map(({ revision }) => revision)).toEqual(['r1', 'r2'])
+})
+
+it('takes back the order of one Keeper together with the move, and does not say then that the Keeper is on it', async () => {
+  const make = await orderForWriter()
+  const undo = [{ change: 'assign', keepers: ['writer'], order: null }, { change: 'remove_order', order: 'terra' }]
+  server.saves(withWriterOn('r2', 'terra', ['main', 'quick', 'terra']), undo)
+  await make()
+  const saved = screen.getByTestId('models-undo').querySelector('p')?.textContent
+  if (!saved) throw new Error('the save was not told')
+  server.saves(withWriterOn('r3', 'main', ['main', 'quick']))
+  await press(screen.getByRole('button', { name: /^되돌리기/ }))
+  expect(server.sent[1]?.changes).toEqual(undo)
+  expect(screen.getByTestId('models-undo').textContent).not.toContain(saved)
+})
+
+it('offers no order for one Keeper before there is a default one, which the server asks for', async () => {
+  act(() => { server.held.value = server.now = at('r1', { orders: [], defaultOrder: null, keepers: [makeKeeper('writer', null)] }) })
+  await press(screen.getByRole('button', { name: /^writer/ }))
+  expect(screen.queryByRole('button', { name: '새 순서로 따로 정하기' })).toBeNull()
+})
+
+it.each(['nothing', 'the pointer', 'the keys'])('keeps the form of the first order once there is one from elsewhere only for a person who has begun on it, here with %s', async (by) => {
+  cleanup()
+  server.begin(at('r1', { orders: [] }))
+  render(html`<${Scene} />`)
+  const form = within(screen.getByTestId('models-new-order'))
+  if (by === 'the pointer') await press(form.getByRole('option', { name: /^sol/ }))
+  if (by === 'the keys') {
+    for (const key of ['ArrowDown', 'Enter']) await act(async () => { fireEvent.keyDown(form.getByRole('combobox'), { key }) })
+  }
+  act(() => { server.held.value = server.now = at('r2') })
+  expect(screen.queryByTestId('models-new-order') !== null).toBe(by !== 'nothing')
+})
+
 /** Opens the form that replaces a model, with a model on the right that its service does not list. */
 async function replaceWithNova() {
   await press(screen.getByRole('button', { name: '모델 바꾸기' }))
@@ -70,7 +139,7 @@ async function replaceWithNova() {
     await press(form.getByRole('option', { name: /^router/ }))
     await type(form.getByLabelText(/^컨텍스트 크기/), '128k')
   }
-  return { form, from, pickNova, save: () => form.getByRole('button', { name: /모두 바꾸기/ }) }
+  return { form, from, pickNova, save: () => form.getByRole('button', { name: /바꾸기$/ }) }
 }
 
 it('does not send the Keepers of an order to a model without tools, though that was right for the job chosen before it', async () => {
@@ -93,6 +162,18 @@ it('asks whether a model uses tools once only a job is to call it', async () => 
   server.saves(at('r2'))
   await press(save())
   expect(server.sent[0]?.changes).toMatchObject([{ change: 'describe_model', max_context: 128_000, tools_support: false }, { change: 'replace_model' }])
+})
+
+it('says what a save took from an order, as one who saves while writing the size has not read it', async () => {
+  act(() => { server.held.value = server.now = at('r1', { orders: [makeOrder('main', [sol], { window: 400_000 })] }) })
+  const { from, pickNova, save } = await replaceWithNova()
+  await from('sol')
+  await pickNova()
+  server.saves(at('r2'))
+  await press(save())
+  const said = screen.getByTestId('models-undo').textContent
+  expect(said).toContain('400k')
+  expect(said).toContain('128k')
 })
 
 it('leaves thinking off where it was, for a model that has a switch and takes no effort', async () => {

@@ -33,6 +33,12 @@ export function canTakeOut(settings: ModelSettings, account: string, put: Put): 
   return settings.orders.every(({ steps }) => !steps.every((step) => step === mine || needs(account)(step)))
 }
 
+/** The order that keeps what was put in, as that is its only step and another account answers it too. The account by itself can still be disconnected. */
+export function staysBehind(settings: ModelSettings, account: string, put: Put): string | null {
+  const isRefused = settings.orders.some(({ steps }) => steps.every(needs(account)))
+  return isRefused || canTakeOut(settings, account, put) ? null : putIn(settings, account, put)?.order.name ?? null
+}
+
 /** The places that would lose a step they had before the account came. Nothing brings one back, so a person is asked first. */
 export function losesWith(settings: ModelSettings, account: string, put: Put): Callers {
   const mine = putIn(settings, account, put)?.step

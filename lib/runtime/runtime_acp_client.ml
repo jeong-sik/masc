@@ -2571,10 +2571,9 @@ let remove_host_folders_at_release paths =
 
 let create_isolated_workspace ~sw ?(prefix = "acp") () =
   let safe = sanitize_temp_prefix prefix in
-  let tag = Printf.sprintf "masc-acp-iso-%s-%d-" safe (Unix.getpid ()) in
   let* dir =
     try
-      let raw_dir = Filename.temp_dir ~perms:0o700 tag "" in
+      let raw_dir = Runtime_process_folder.create ~purpose:safe in
       try Ok (Unix.realpath raw_dir) with
       | Unix.Unix_error (err, fn, arg) ->
         (try Fs_compat.remove_tree raw_dir with Sys_error _ | Unix.Unix_error _ -> ());
@@ -2611,9 +2610,7 @@ let prepare_antigravity_gemini_dir ~oauth_source ~mcp_server ~cwd ~native_postur
      match Antigravity's own canonicalized paths in settings and locations. *)
   let* dir =
     try
-      let raw_dir =
-        Filename.temp_dir ~perms:0o700 (Printf.sprintf "masc-agy-acp-%d-" (Unix.getpid ())) ""
-      in
+      let raw_dir = Runtime_process_folder.create ~purpose:"agy-acp" in
       try Ok (Unix.realpath raw_dir) with
       | Unix.Unix_error (err, fn, arg) ->
         (try Fs_compat.remove_tree raw_dir with Sys_error _ | Unix.Unix_error _ -> ());

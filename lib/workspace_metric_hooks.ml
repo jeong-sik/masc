@@ -386,11 +386,7 @@ let install () =
                  Eio.Path.mkdirs ~exists_ok:true ~perm:0o700 Eio.Path.(fs / owner.session_root);
                  Ok owner.session_root)
             | None ->
-              let root =
-                Filename.temp_dir ~perms:0o700
-                  (Printf.sprintf "masc-completion-review-%d-" (Unix.getpid ()))
-                  ""
-              in
+              let root = Runtime_process_folder.create ~purpose:"completion-review" in
               (* The review's official client makes its private folders under
                  the user config directory, named for this root
                  ([Keeper_native_cwd.base_folder]). A cleanup that fails is

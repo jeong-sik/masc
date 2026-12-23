@@ -3480,9 +3480,9 @@ for line in sys.stdin:
         in
         let gdir = String.trim (read_file_text gemini_dir_file) in
         let parent_pid = String.trim (read_file_text parent_pid_file) in
-        let expected_prefix = Printf.sprintf "masc-agy-acp-%s-" parent_pid in
-        check bool "PID-tagged --gemini-dir prefix (#239 interlock)" true
-          (String.starts_with ~prefix:expected_prefix (Filename.basename gdir));
+        check (option int) "the startup sweep reads whose --gemini-dir it is (#239 interlock)"
+          (int_of_string_opt parent_pid)
+          (Runtime_process_folder.owner (Filename.basename gdir));
         check bool "--gemini-dir exists while client is alive" true (Sys.file_exists gdir);
         let session =
           match Runtime_acp_client.new_session client ~cwd:tmp () with

@@ -10,6 +10,9 @@
   `.codex/config.toml` in a folder above it. Codex does not load that file, and
   it exits on a server it has only the name of, so a private home under such a
   folder could not start (#PENDING).
+- The temporary folders MASC makes for ACP clients are removed at the next
+  start when a server is killed before it could remove them. The sweep did not
+  read the process id in their names (#PENDING).
 
 ### Changed
 

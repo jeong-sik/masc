@@ -55,11 +55,6 @@ val prepare :
     Keyring-only credentials are not extracted into files by verification.
     [purpose] defaults to [Verification]. *)
 
-val directory_prefix : string
-(** What the name of a temporary folder made for one private home starts with.
-    The process id of the server that made it follows, and the startup sweep
-    removes the folder once that process is gone. *)
-
 val mcp_servers_off : string list -> string
 (** The [-c] override that turns off each MCP server named. The override
     merges into the home's [mcp_servers]: a server it does not name stays

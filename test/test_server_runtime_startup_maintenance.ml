@@ -1627,15 +1627,13 @@ let test_sweep_stale_temp_orphans_pid_and_age_safety () =
   let now = 1_800_000_000.0 in
   let old_ts = now -. (48.0 *. 3600.0) in
   let fresh_ts = now -. 600.0 in
-  let dead_review = Filename.concat temp_dir "masc-completion-review-999991-dead" in
-  let live_review = Filename.concat temp_dir "masc-completion-review-888888-live" in
+  let dead_review = Filename.concat temp_dir "masc-process-999991-completion-review-dead" in
+  let live_review = Filename.concat temp_dir "masc-process-888888-completion-review-live" in
   let dead_claude = Filename.concat temp_dir "masc-claude-system-999991-dead.txt" in
   let dead_stderr = Filename.concat temp_dir "masc_process_eio_stderr_999991_dead.tmp" in
-  let untagged_old_acp = Filename.concat temp_dir "masc-agy-acp-untagged-old" in
-  let dead_pid_acp = Filename.concat temp_dir "masc-agy-acp-999991-dead" in
-  let live_pid_acp = Filename.concat temp_dir "masc-agy-acp-888888-live" in
-  let dead_codex_home = Filename.concat temp_dir "masc-codex-home-999991-dead" in
-  let live_codex_home = Filename.concat temp_dir "masc-codex-home-888888-live" in
+  let no_process = Filename.concat temp_dir "masc-process-unknown-old" in
+  let dead_home = Filename.concat temp_dir "masc-process-999991-codex-home-dead" in
+  let live_home = Filename.concat temp_dir "masc-process-888888-codex-home-live" in
   let old_usage = Filename.concat temp_dir "masc-antigravity-usage-old" in
   let fresh_usage = Filename.concat temp_dir "masc-antigravity-usage-fresh" in
   let symlink_usage = Filename.concat temp_dir "masc-antigravity-usage-link" in
@@ -1645,21 +1643,14 @@ let test_sweep_stale_temp_orphans_pid_and_age_safety () =
   Fs_compat.mkdir_p live_review;
   Fs_compat.save_file dead_claude "prompt";
   Fs_compat.save_file dead_stderr "err";
-  Fs_compat.mkdir_p untagged_old_acp;
-  let untagged_acp_child = Filename.concat untagged_old_acp "mcp_config.json" in
-  Fs_compat.save_file untagged_acp_child "{}";
-  Unix.utimes untagged_acp_child old_ts old_ts;
-  Unix.utimes untagged_old_acp old_ts old_ts;
-  Fs_compat.mkdir_p dead_pid_acp;
-  Fs_compat.save_file (Filename.concat dead_pid_acp "mcp_config.json") "{}";
-  Fs_compat.mkdir_p live_pid_acp;
-  Fs_compat.save_file (Filename.concat live_pid_acp "mcp_config.json") "{}";
-  (* A Codex home holds links to the account's login, which stays. *)
+  Fs_compat.mkdir_p no_process;
+  Unix.utimes no_process old_ts old_ts;
+  (* A home made for one client holds links to the login, which stays. *)
   List.iter
     (fun home ->
        Fs_compat.mkdir_p home;
        Unix.symlink outside_sentinel (Filename.concat home "auth.json"))
-    [ dead_codex_home; live_codex_home ];
+    [ dead_home; live_home ];
   Fs_compat.mkdir_p old_usage;
   Unix.utimes old_usage old_ts old_ts;
   Fs_compat.mkdir_p fresh_usage;
@@ -1676,19 +1667,16 @@ let test_sweep_stale_temp_orphans_pid_and_age_safety () =
       ()
   in
   Alcotest.(check int) "2 dead-pid temp files removed" 2 report.removed_files;
-  Alcotest.(check int) "4 temp dirs removed (dead review + dead-pid acp + dead Codex home + aged usage)" 4 report.removed_dirs;
-  Alcotest.(check int) "4 live/fresh entries skipped (live review + live acp + live Codex home + fresh usage)" 4 report.skipped_live;
+  Alcotest.(check int) "3 temp dirs removed (dead review + dead home + aged usage)" 3 report.removed_dirs;
+  Alcotest.(check int) "3 live/fresh entries skipped (live review + live home + fresh usage)" 3 report.skipped_live;
   Alcotest.(check int) "0 failures" 0 report.failed;
   Alcotest.(check bool) "dead review dir removed" false (Sys.file_exists dead_review);
   Alcotest.(check bool) "live review dir kept" true (Sys.file_exists live_review);
   Alcotest.(check bool) "dead claude file removed" false (Sys.file_exists dead_claude);
   Alcotest.(check bool) "dead stderr file removed" false (Sys.file_exists dead_stderr);
-  Alcotest.(check bool) "untagged old acp dir preserved (may belong to long-lived persistent ACP child)" true
-    (Sys.file_exists untagged_old_acp);
-  Alcotest.(check bool) "dead-pid acp dir removed" false (Sys.file_exists dead_pid_acp);
-  Alcotest.(check bool) "live-pid acp dir kept" true (Sys.file_exists live_pid_acp);
-  Alcotest.(check bool) "dead-pid Codex home removed" false (Sys.file_exists dead_codex_home);
-  Alcotest.(check bool) "live-pid Codex home kept" true (Sys.file_exists live_codex_home);
+  Alcotest.(check bool) "a folder that names no process kept" true (Sys.file_exists no_process);
+  Alcotest.(check bool) "dead-pid home removed" false (Sys.file_exists dead_home);
+  Alcotest.(check bool) "live-pid home kept" true (Sys.file_exists live_home);
   Alcotest.(check bool) "aged usage dir removed" false (Sys.file_exists old_usage);
   Alcotest.(check bool) "fresh usage dir kept" true (Sys.file_exists fresh_usage);
   Alcotest.(check bool) "outside symlink target untouched" true (Sys.file_exists outside_sentinel);
@@ -1883,7 +1871,7 @@ let test_startup_sweep_orphan_hygiene_runs_in_systhread_without_eio_effects () =
        let dead_temp_dir =
          Filename.concat
            isolated_temp
-           (Printf.sprintf "masc-completion-review-%d-dead" dead_pid)
+           (Printf.sprintf "masc-process-%d-completion-review-dead" dead_pid)
        in
        let aged_usage_dir = Filename.concat isolated_temp "masc-antigravity-usage-old" in
        Fs_compat.save_file dead_temp_file "prompt";

@@ -1132,9 +1132,9 @@ let observe_failed_dispatch ~observe_transport_uncertain = function
    attempt that already finished. A home that cannot be made ends the attempt
    before anything was sent.
 
-   The home is a temporary folder that names this process, so a server that is
-   killed leaves it to the next server's startup sweep. It is not under the
-   base path: the scans of [.masc] refuse a folder that holds a link. *)
+   A server that is killed leaves the home to the next server's startup sweep
+   ({!Runtime_process_folder}). The home is not under the base path: the scans
+   of [.masc] refuse a folder that holds a link. *)
 let with_client_home ~keeper_name ~required_native_posture ~on_input_never_sent
     ~(account : Runtime_codex_app_server.authorized_account) run =
   match required_native_posture with
@@ -1147,12 +1147,7 @@ let with_client_home ~keeper_name ~required_native_posture ~on_input_never_sent
     (* The switch comes first: it raises when the attempt was already
        cancelled, and a folder made before it would stay. *)
     Eio.Switch.run @@ fun home_sw ->
-    (match
-       Filename.temp_dir ~perms:0o700
-         (Printf.sprintf "%s%d-" Runtime_verification_codex_home.directory_prefix
-            (Unix.getpid ()))
-         ""
-     with
+    (match Runtime_process_folder.create ~purpose:"codex-home" with
      | exception Sys_error detail -> refuse detail
      | directory ->
        Eio.Switch.on_release home_sw (fun () ->

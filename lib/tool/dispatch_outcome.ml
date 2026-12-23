@@ -1,15 +1,5 @@
 (* Typed tool dispatch outcome.
-   See dispatch_outcome.mli for the contract.
-
-   Collapsed from a 5-arm sum to the two arms the system actually
-   produces ([Handled] / [No_handler]).  The dropped arms
-   ([Rejected_by_capability], [Rejected_by_pre_hook], [Handler_error])
-   had zero producers: capability rejection returns an error result
-   (classified [Handled]), a pre-hook [Reject] becomes [Some error]
-   (classified [Handled]), and handler exceptions are captured as
-   [Some (make_err_of_exn ...)] (classified [Handled]).  Keeping
-   unproduced arms made illegal states representable but never reached
-   (CLAUDE.md anti-pattern #4). *)
+   See dispatch_outcome.mli for the contract. *)
 
 type t =
   | Handled

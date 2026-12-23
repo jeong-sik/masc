@@ -110,7 +110,7 @@ type undo = {
 
 type said = {
   what : Say.t;
-  warnings : string list;
+  warnings : Say.t list;
 }
 
 type t = {

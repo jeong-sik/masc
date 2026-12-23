@@ -143,16 +143,16 @@ let test_an_account_was_connected () =
     let target = Of_service { service = "glm-coding"; way_in = Own_login } in
     Connect { account = { target; call = None }; along }
   in
-  let saved = {|{"ok":true,"revision":"r2","undo":[],"warnings":[]}|} in
+  let saved = {|{"ok":true,"revision":"r2","undo":[],"keys_left":[],"warnings":[]}|} in
   let account =
     {|"account":"glm-coding","orders":["main"],"jobs":["verifier_exact"],
       "seats":["reads_images"]|}
   in
   let alone =
-    Printf.sprintf {|{"ok":true,"revision":"r2","undo":[],"warnings":[],%s}|} account
+    Printf.sprintf {|{"ok":true,"revision":"r2","undo":[],"keys_left":[],"warnings":[],%s}|} account
   in
   let with_changes accounts =
-    Printf.sprintf {|{"ok":true,"revision":"r2","undo":null,"warnings":[],"accounts":[%s]}|}
+    Printf.sprintf {|{"ok":true,"revision":"r2","undo":null,"keys_left":[],"warnings":[],"accounts":[%s]}|}
       (String.concat "," accounts)
   in
   let read changes text = Wire_models_answer.decode_saved changes (json text) in

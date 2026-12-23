@@ -64,7 +64,7 @@ let saved ?(undo = Some undo_json) revision =
        {
          revision;
          undo = Option.map undo_of_answer undo;
-         warnings = [];
+         keys_left = []; warnings = [];
          connected = None;
        })
 

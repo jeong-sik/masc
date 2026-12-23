@@ -1,6 +1,7 @@
 /**
- * Shared SSOT quota window utilization predicates (mirrors server
- * `window_is_spent` in `lib/runtime/runtime_provider_usage_window.ml`).
+ * When a quota window counts as spent. The server decides whether a call is refused
+ * (`window_is_spent` and `gating_reading` in `lib/runtime/runtime_provider_usage_limits.ml`);
+ * these follow the same rule to draw it.
  *
  * Used by Runtime (`runtime/types.ts`, `quota-scope-view.ts`, `quotas-usage-view.ts`).
  */
@@ -32,8 +33,7 @@ export function isUtilizationSpent(u: QuotaUtilizationLike): boolean | null {
 
 /**
  * Whether a quota window reading is still refusing calls at `nowSec`
- * (mirrors the server's `gating_reading` in
- * `lib/runtime/runtime_provider_usage_window.ml`). A spent reading whose
+ * (the server's `gating_reading`). A spent reading whose
  * `resets_at` timestamp has already passed has reset — unless the reading
  * itself was taken at or after that reset (`observed_at >= resets_at`):
  * we saw it spent after its own reset, so it still refuses and its return

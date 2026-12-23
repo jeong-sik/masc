@@ -6,9 +6,10 @@ type at_fault =
   ; fault : Runtime_account_fault.t
   ; called : bool
       (** An order, an assignment, the default, a media seat, a job that is on or
-          a seat of Fusion names one of its runtimes. The fault of an account
-          that nobody calls costs nothing, so no load, save or deployment is
-          refused for it. *)
+          a seat of Fusion names one of its runtimes. The fault of any other
+          account refuses no load, save or deployment: at most the account could
+          have served the images MASC finds an account for by itself, and the
+          answer that finds none names it. *)
   }
 
 val by_provider_id : at_fault -> string * Runtime_account_fault.t

@@ -429,8 +429,8 @@ let causes_the_operator_is_told config =
     |> List.map (fun alert -> alert |> member "cause" |> to_string)
 ;;
 
-(* A key nobody set, a key file somebody moved, and a Codex home whose settings
-   do not parse. The server comes up on each. *)
+(* A key nobody set, a key the file says nothing of, a key file somebody moved,
+   and a Codex home whose settings do not parse. The server comes up on each. *)
 let test_an_account_nothing_can_call_is_passed_over () =
   let home = temp_dir () in
   write (Filename.concat home "config.toml") "model_providers = ";
@@ -492,6 +492,18 @@ account-home = %S
       , over_http "type = \"env\"\nkey = \"MASC_TEST_A_KEY_NOBODY_SET\""
       , "KEY_MISSING"
       , "key_unreadable" )
+    ; ( "a key the file says nothing of"
+      , "deepseek"
+      , {|protocol = "openai-compatible-http"
+endpoint = "http://127.0.0.1:9/v1"
+catalog-provider = "deepseek"
+
+[runtime.services.deepseek.models.some-model]
+max-context = 200000
+tools-support = true
+|}
+      , "KEY_MISSING"
+      , "key_unreadable" )
     ; "an API key file", "broken", over_http key_file, "KEY_MISSING", "key_unreadable"
     ; ( "a Claude Code key file"
       , "claude-code"
@@ -517,54 +529,6 @@ max-context = 200000
       , "CREDENTIAL"
       , "home_unusable" )
     ]
-;;
-
-(* This account needs a key and the file does not say where one is. The turn
-   ends there and says what to write. *)
-let test_an_account_that_names_no_key_ends_the_turn () =
-  let server = {|{ service = "own", model = "big/model:1", temperature = 0.5 },|} in
-  let unnamed = {|{ service = "deepseek", model = "deepseek-flash" },|} in
-  let assigned steps f =
-    with_settings
-      ~text:
-        (with_part
-           ~text:
-             (settings_text
-              ^ {|
-[providers.deepseek]
-protocol = "openai-compatible-http"
-endpoint = "http://127.0.0.1:9/v1"
-|})
-           server
-           (String.concat "\n  " steps))
-    @@ fun ~config ~config_path:_ ->
-    f (fun () -> settings config)
-  in
-  let release = Unix.gettimeofday () +. 3600. in
-  assigned [ unnamed; server ] (fun read ->
-    let told = read () in
-    let keeper = keeper_of told "assigned" in
-    check json "nobody behind it answers" `Null (member "next" keeper);
-    check json "nor the order" `Null (member "answersNow" (order_of told "backup"));
-    check
-      json
-      "and it is the account to look at"
-      (parsed
-         {|[{"order":"backup","step":0,"account":"deepseek","standing":{"state":"BLOCKED_ACCOUNT","cause":"KEY_MISSING"}}]|})
-      (member "skipped" keeper);
-    spend ~resets_at:release own;
-    check json "a turn that starts when another comes back ends there too" `Null
-      (member "resumesAt" (order_of (read ()) "backup")));
-  assigned [ server; unnamed ] (fun read ->
-    spend ~resets_at:release own;
-    let told = read () in
-    check json "one ahead of it is waited for" `Null (member "answersNow" (order_of told "backup"));
-    List.iter
-      (fun (whose, row) ->
-         check (float 1.) whose release (member "resumesAt" row |> to_float))
-      [ "until its provider lets it answer", order_of told "backup"
-      ; "by the Keeper as well", keeper_of told "assigned"
-      ])
 ;;
 
 (* A Keeper calls again itself what it saw fail, and the others call it last. *)
@@ -1248,10 +1212,6 @@ let () =
             "an account nothing can call is passed over"
             `Quick
             test_an_account_nothing_can_call_is_passed_over
-        ; test_case
-            "an account that names no key ends the turn"
-            `Quick
-            test_an_account_that_names_no_key_ends_the_turn
         ; test_case
             "a failure is read as the Keeper reads it"
             `Quick

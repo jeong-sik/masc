@@ -99,7 +99,12 @@ let nobody_reads_images () =
   let (_ : Runtime_instance.t list), media = Runtime.runtimes_and_media () in
   let not_callable = Runtime_agent.vision_readers_not_callable () in
   match media.Runtime_schema.vision_reader, not_callable with
-  | None, [] -> "no image-capable runtime configured"
+  | None, [] ->
+    (match Runtime_agent.accounts_left_out () with
+     | [] -> "no image-capable runtime configured"
+     | _ :: _ as left_out ->
+       "no image-capable runtime configured; nothing can call these accounts: "
+       ^ Runtime_agent.not_callable_text left_out)
   | None, _ :: _ ->
     "no account that reads images can be called: " ^ Runtime_agent.not_callable_text not_callable
   | Some runtime_id, _ ->

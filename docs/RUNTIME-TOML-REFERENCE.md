@@ -506,7 +506,7 @@ operator's X subscription. Measured on grok 1.0.92 (2026-11-30):
 
 Resolution (`lib/runtime/runtime_adapter.ml` and `lib/runtime/runtime_toml.ml`):
 
-- Keyed providers (whose catalog row declares a non-empty `api_key_env`) **must** declare an explicit `[providers.<id>.credentials]` block (`type = "env", key = "..."`, `file`, or `inline`); omitting `[providers.<id>.credentials]` on a keyed provider fails at load (#42927, #42933). A catalog row with an **empty** `api_key_env` declares a provider that takes no key.
+- Keyed providers (whose catalog row declares a non-empty `api_key_env`) **must** declare an explicit `[providers.<id>.credentials]` block (`type = "env", key = "..."`, `file`, or `inline`). The file loads without one, but the account then has no key: the server sends it no call and goes on to the next account of the order, and says which account needs a key (#42927, #42933). A catalog row with an **empty** `api_key_env` declares a provider that takes no key.
   An uncatalogued provider with no credentials still loads — with an empty
   key, which is what a keyless local endpoint needs. The refusal for a
   credential-less uncatalogued provider happens at model discovery
@@ -925,7 +925,6 @@ An uncatalogued Anthropic-dialect endpoint instead states `kind =
 | `kind` on a CLI protocol | an official client speaks no HTTP dialect |
 | provider id naming a reserved namespace | reserved top-level namespace (#39539) |
 | unknown key in provider/model/binding tables | only declared fields are accepted |
-| missing `[providers.<id>.credentials]` on a keyed catalogued provider | keyed providers must declare their credential source explicitly (#42927, #42933) |
 | credential file missing / relative / not owner-private / JSON | file credentials must be a raw, private, owned key. A save that starts calling such an account is refused, and a server goes past an account whose file it cannot read (§2) |
 | `endpoint` with a query, a fragment or a user name, or a `request-path` that is not a plain path, on an HTTP provider | MASC's own jobs are sent to no such address. A save that starts calling such an account is refused. A server that finds one gives the jobs the other accounts, and chats still go to it |
 | credentials on `codex-app-server`; `env`/`inline` credentials on `claude-code`/`acp` | the official client owns subscription login (`claude-code` and `acp` accept only a `file` credential or none) |

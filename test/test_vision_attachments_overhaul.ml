@@ -1485,6 +1485,11 @@ let test_image_siblings_come_from_the_catalog () =
           "openai-compatible-http"
           "https://generativelanguage.googleapis.com/v1beta/openai"
       ; provider "own_host" "openai-compatible-http" "https://images.example.com/v1"
+      ; "[providers.openai_keyless]\nprotocol = \"openai-compatible-http\"\n\
+         endpoint = \"https://api.openai.com/v1\"\n\
+         [providers.openai_keyless.credentials]\ntype = \"file\"\n\
+         path = \"/nowhere/no-such-key\"\n\n"
+      ; chat "openai_keyless"
       ; chat "openai_bare"
       ; chat "openai_v1"
       ; chat "openai_other_port"
@@ -1537,6 +1542,7 @@ let test_image_siblings_come_from_the_catalog () =
   let from_runtime runtime =
     List.exists (String.starts_with ~prefix:(runtime ^ ".")) labels
   in
+  check bool "an account without its key makes no image" false (from_runtime "openai_keyless");
   (* The yes or no question stops at the first target. For a runtime alone, and
      for one that only the turn runs on, it answers what the list does. *)
   List.iter

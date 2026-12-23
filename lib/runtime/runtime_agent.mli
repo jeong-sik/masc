@@ -349,6 +349,12 @@ val vision_readers_not_callable : unit -> (string * string) list
 val not_callable_text : (string * string) list -> string
 (** Those runtimes and why, on one line. *)
 
+val accounts_left_out : unit -> (string * string) list
+(** The accounts nothing can call that no order, assignment, job or seat in use
+    names, each with why. The table has no runtime of theirs, so whether one of
+    their models reads or makes images is not known here: an answer that found
+    nobody to do it names them and says no more. *)
+
 type image_generator_target =
   | Runtime_in_turn of
       { runtime : Runtime_instance.t

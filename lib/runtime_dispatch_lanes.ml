@@ -42,17 +42,21 @@ let assignment_target (snapshot : Runtime.dashboard_runtime_resolved_snapshot) =
 (* Union of explicit [\[runtime.assignments\]] keys and the keeper registry:
    an assignment can name a keeper whose directory has not materialized yet,
    and the registry can list keepers with no assignment at all (the default
-   riders bug #14 is about). *)
-let all_keeper_names ~assignments ~(config : Workspace.config) : string list =
+   riders bug #14 is about). A person's Keeper is neither: it runs on what its
+   owner gave it. *)
+let operator_keeper_names ~assignments ~(config : Workspace.config) : string list =
   let assigned = List.map fst assignments in
   let registered =
     (match Keeper_meta_store.keeper_names_result config with
      | Ok names -> names
      | Error detail ->
-       Log.Keeper.warn "all_keeper_names: keeper names unread: %s" detail;
+       Log.Keeper.warn "operator_keeper_names: keeper names unread: %s" detail;
        [])
   in
-  assigned @ registered |> List.sort_uniq String.compare
+  let reading = Runtime_account_access.read_once () in
+  assigned @ registered
+  |> List.sort_uniq String.compare
+  |> List.filter (fun name -> not (Runtime_account_access.names_persons_keeper reading name))
 ;;
 
 (* Declared lanes plus the lanes an assignment resolves to on its own. A keeper

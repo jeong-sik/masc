@@ -664,7 +664,7 @@ val declared_runtimes_and_media : unit -> t list * Runtime_schema.media_override
 
 val runtime_id_for_keeper : string -> string option
 (** [runtime_id_for_keeper keeper_name] is the route [keeper_name] is assigned.
-    In single-user mode it reads [\[runtime.assignments\]] (runtime.toml SSOT) —
+    In single-user mode it reads [\[runtime.assignments\]] in runtime.toml —
     a declared lane name or a runtime id — or [None] when no explicit assignment
     exists (caller falls back to {!get_default_route}).
     In multi-account mode it reads {!Authz_keeper_state.find_by_engine_name} for
@@ -678,8 +678,8 @@ val runtime_id_for_keeper : string -> string option
     assignment is not sourced from keeper TOML. *)
 
 val keeper_assignments : unit -> (string * string) list
-(** Snapshot of explicit [keeper_name -> runtime_id] assignments loaded from
-    [\[runtime.assignments\]]. The list is validated during {!init_default};
+(** The [keeper_name -> runtime_id] rows of [\[runtime.assignments\]] that have
+    an effect: a row naming a person's Keeper is left out. The list is validated during {!init_default};
     a catalog-unavailable assignment retains its exact configured runtime ID.
     Dashboard/operator surfaces use this to expose assignment blast radius
     without parsing TOML independently. *)

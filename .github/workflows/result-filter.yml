@@ -27,7 +27,7 @@ jobs:
             -e PATH=/home/rocq/.opam/5.3.0+flambda/bin:/usr/local/bin:/usr/bin:/bin \
             -v "$PWD:/repo:ro" -v "$PWD/out:/out" -w /tmp \
             rocq/rocq-prover:9.3.1-ocaml-5.3.0-flambda@sha256:d394424a68ae68936c5497b74db6606f7d984fb0974c1805c0f74a649ac85c38 \
-            python3 -I -B /repo/proofs/one_suite.py /out
+            python3 -I -B /repo/proofs/one_suite.py /out music_notes MascMusicNotes MusicNotesLaws.v music_notes_laws
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -36,37 +36,3 @@ jobs:
           if-no-files-found: ignore
           retention-days: 3
 
-  page:
-    name: The rules as JavaScript
-    needs: proof
-    if: ${{ !cancelled() }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: ./.github/actions/setup-ocaml-toolchain
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: proof
-          path: proof
-      - name: Compile
-        run: |
-          set -euo pipefail
-          eval "$(opam env)"
-          cmp proof/music_timeline_laws.ml lib/music_timeline_laws/music_timeline_laws.ml
-          cmp proof/music_timeline_laws.mli lib/music_timeline_laws/music_timeline_laws.mli
-          mkdir -p page
-          timeout 600 dune build --root . ./tools/music-rules/music-rules.built.mjs
-          cp _build/default/tools/music-rules/music-rules.built.mjs page/music-rules.mjs
-          cp page/music-rules.mjs tools/music-rules/music-rules.mjs
-          chmod u+w tools/music-rules/music-rules.mjs
-          timeout 300 dune build --root . @tools/music-rules/check @tools/music-rules/runtest
-          ls -l page; gzip -9 -c page/music-rules.mjs | wc -c
-          bash scripts/check-opam-file-regenerated.sh || git diff -- masc.opam
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
-        with:
-          name: page
-          path: page
-          if-no-files-found: ignore
-          retention-days: 3

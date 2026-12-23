@@ -11,10 +11,11 @@ import sys
 import time
 from pathlib import Path
 
-REPO = Path("/repo/proofs/music_timeline")
+SUITE, SPACE, FILE, MODULE = sys.argv[2:6]
+REPO = Path("/repo/proofs") / SUITE
 OUT = Path(sys.argv[1])
 STAGE = Path("/tmp/stage")
-NAME = "MusicTimelineLaws.v"
+NAME = FILE
 LIMIT = 900.0
 started = time.monotonic()
 
@@ -74,7 +75,7 @@ def compile_all() -> bool:
     failed = 0
     while True:
         began = time.monotonic()
-        done = run("rocq", "compile", "-q", "-w", "+deprecated", "-Q", ".", "MascMusicTimeline", NAME)
+        done = run("rocq", "compile", "-q", "-w", "+deprecated", "-Q", ".", SPACE, NAME)
         if done.returncode == 0:
             say(done.stdout.strip())
             say(f"== compiled in {time.monotonic() - began:.0f}s, {failed} proofs cut")
@@ -121,27 +122,27 @@ def compile_all() -> bool:
 def main() -> int:
     shutil.copytree(REPO, STAGE)
     proved = compile_all()
-    if not (STAGE / "MusicTimelineLaws.vo").exists():
+    if not (STAGE / (Path(FILE).stem + ".vo")).exists():
         return 1
-    timed = run("rocq", "compile", "-time", "-q", "-w", "+deprecated", "-Q", ".", "MascMusicTimeline", NAME)
+    timed = run("rocq", "compile", "-time", "-q", "-w", "+deprecated", "-Q", ".", SPACE, NAME)
     text = (STAGE / NAME).read_bytes()
     spent = [(float(m[3]), int(m[1]), int(m[2])) for m in re.finditer(r"Chars (\d+) - (\d+) \[.*?\] ([\d.]+) secs", timed.stdout)]
     for seconds, a, b in sorted(spent, reverse=True)[:14]:
         say(f"-- {seconds:.1f}s line {text[:a].count(10) + 1}: " + " ".join(text[a:b].decode().split())[:90])
-    listed = (STAGE / "Assumptions.v").read_text().split("From MascMusicTimeline Require Import Composition.")[0]
+    listed = (STAGE / "Assumptions.v").read_text()
     (STAGE / "Listed.v").write_text(listed)
-    done = run("rocq", "compile", "-q", "-w", "+deprecated", "-Q", ".", "MascMusicTimeline", "Listed.v")
+    done = run("rocq", "compile", "-q", "-w", "+deprecated", "-Q", ".", SPACE, "Listed.v")
     say(f"== assumptions: exit {done.returncode}, closed {done.stdout.count('Closed under the global context')}")
     if done.returncode or "Axioms:" in done.stdout:
         say((done.stdout + done.stderr)[-3000:])
-    done = run("rocq", "compile", "-q", "-w", "+deprecated", "-Q", ".", "MascMusicTimeline", "Extract.v")
+    done = run("rocq", "compile", "-q", "-w", "+deprecated", "-Q", ".", SPACE, "Extract.v")
     say(f"== extraction: exit {done.returncode}\n{done.stdout[-3000:]}\n{done.stderr[-3000:]}")
     if done.returncode:
         return 1
-    for name in ("music_timeline_laws.ml", "music_timeline_laws.mli"):
+    for name in (MODULE + ".ml", MODULE + ".mli"):
         shutil.copy(STAGE / name, OUT / name)
-    say("== Obj.magic: " + str((STAGE / "music_timeline_laws.ml").read_text().count("Obj.magic")))
-    for name in ("music_timeline_laws.mli", "music_timeline_laws.ml"):
+    say("== Obj.magic: " + str((STAGE / (MODULE + ".ml")).read_text().count("Obj.magic")))
+    for name in (MODULE + ".mli", MODULE + ".ml"):
         done = run("ocamlopt", "-w", "+4+32+69", "-w", "+33+37", "-warn-error", "+a", "-c", name)
         say(f"== ocamlopt {name}: exit {done.returncode}\n{done.stderr[-4000:]}")
     return 0 if proved else 1

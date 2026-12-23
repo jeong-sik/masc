@@ -76,4 +76,4 @@ proofs/machine_pad	MascMachinePad	MachinePadLaws.v	machine_pad_laws	lib/machine_
 proofs/machine_saves	MascMachineSaves	MachineSavesLaws.v	machine_saves_laws	lib/machine_saves_laws	8
 proofs/dos_saves	MascDosSaves	DosSaveLaws.v	dos_save_laws	lib/dos_save_laws	10
 proofs/msx_play	MascMsxPlay	MsxPlayLaws.v	msx_play_laws	lib/msx_play_laws	7
-proofs/music_timeline	MascMusicTimeline	MusicTimelineLaws.v	music_timeline_laws	lib/music_timeline_laws	13
+proofs/music_timeline	MascMusicTimeline	MusicTimelineLaws.v	music_timeline_laws	lib/music_timeline_laws	15

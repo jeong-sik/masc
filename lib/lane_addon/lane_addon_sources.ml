@@ -277,7 +277,7 @@ let workspace_root_of_store store =
   let root = Lane_addon_store.root store in
   let masc_dir = Filename.dirname root in
   if String.equal (Filename.basename root) Lane_addon_store.name_in_masc_dir
-     && String.equal (Filename.basename masc_dir) ".masc"
+     && String.equal (Filename.basename masc_dir) Common.masc_dirname
   then Some (Filename.dirname masc_dir)
   else None
 

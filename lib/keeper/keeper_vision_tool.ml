@@ -143,27 +143,12 @@ let run_artifact_job ~label f =
       Eio_guard.check_if_ready ();
       Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ f
 
-let base_path_of_vision_store_dir dir =
-  (* Walk up from [<base>/.masc/config/keepers/<keeper>.vision] or
-     [<base>/.masc/keepers/<keeper>.vision] to find the [.masc] parent.
-     When a test passes an isolated temp dir without [.masc], return [None]
-     so legacy [Vision_artifact_store] reads still work seamlessly. *)
-  let rec find_masc_parent depth cur =
-    if depth <= 0 then None
-    else
-      let parent = Filename.dirname cur in
-      if String.equal parent cur then None
-      else if String.equal (Filename.basename cur) ".masc" then Some parent
-      else find_masc_parent (depth - 1) parent
-  in
-  find_masc_parent 6 dir
-
 let attachment_store_of ?base_path () =
   let bp =
     match base_path with
     | Some bp when String.trim bp <> "" -> bp
     | Some _ | None ->
-      (match base_path_of_vision_store_dir (Config_dir_resolver.keepers_dir ()) with
+      (match Common.base_path_of_masc_subdir (Config_dir_resolver.keepers_dir ()) with
        | Some root -> root
        | None -> Env_config_core.base_path ())
   in
@@ -221,7 +206,7 @@ let load_artifact ~dir handle =
     | Error _ -> Error (Store.Malformed_handle raw)
     | Ok sha256 ->
       let from_attachment_store =
-        match base_path_of_vision_store_dir dir with
+        match Common.base_path_of_masc_subdir dir with
         | None -> Ok None
         | Some base_path ->
           let store = Attachment_store.create ~base_path in

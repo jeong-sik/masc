@@ -1,5 +1,5 @@
 /** The authenticated owner manages code-based invitations for one Keeper. */
-import { apiGet, apiMutate, type ApiError } from '../../core/transport'
+import { apiReadOnce, apiMutate, type ApiError } from '../../core/transport'
 import type { Result } from '../../lib/result'
 
 export type SlackOwner =
@@ -29,7 +29,7 @@ export interface SlackGuests {
 /** A one-time guest code and the instant it ends, in milliseconds since the epoch. */
 export interface SlackGuestCode {
   readonly code: string
-  readonly invitation?: SlackInvitation
+  readonly invitation: SlackInvitation
   readonly expiresAtMs: number
 }
 
@@ -92,8 +92,7 @@ function decodeInvitation(row: Record<string, unknown>): SlackInvitation {
 export function decodeSlackGuests(raw: unknown): SlackGuests {
   if (!isRecord(raw) || !Array.isArray(raw.grants)) throw new Error('Invalid Slack guests payload')
   const owner = decodeOwner(raw.owner)
-  // A server predating withdrawal has no invitation list.
-  const pending = raw.invitations === undefined ? [] : raw.invitations
+  const pending = raw.invitations
   if (!Array.isArray(pending)) throw new Error('Invalid pending invitations')
   if (!('teamId' in owner) && (raw.grants.length || pending.length)) throw new Error('Missing owner link')
   const references = new Set<string>()
@@ -123,10 +122,16 @@ export function decodeSlackGuests(raw: unknown): SlackGuests {
 export function decodeSlackGuestCode(raw: unknown): SlackGuestCode {
   if (!isRecord(raw)) throw new Error('Invalid Slack guest code')
   const code = nonEmptyString(raw.code)
-  const expiresAtMs = instant(raw.expires_at_ms)
   if (!code || code === raw.invitation_id) throw new Error('Expected a one-time code')
-  if (!('invitation_id' in raw) && !('issued_at_ms' in raw)) return { code, expiresAtMs }
-  return { code, expiresAtMs, invitation: decodeInvitation(raw) }
+  const invitation = decodeInvitation(raw)
+  return { code, invitation, expiresAtMs: invitation.expiresAtMs }
+}
+
+// Both removal routes confirm a completed change with 204. In particular,
+// an accepted request or an intermediary's HTML page confirms no removal.
+function removalReceipt(_raw: unknown, status: number): null {
+  if (status !== 204) throw new Error('Missing Slack removal confirmation')
+  return null
 }
 
 export function withdrawSlackInvitation(
@@ -138,7 +143,7 @@ export function withdrawSlackInvitation(
     'DELETE',
     `${SLACK_GUEST_CODES_PATH}/${encodeURIComponent(invitationId)}${keeperQuery(keeperName)}`,
     undefined,
-    { fetchImpl },
+    { fetchImpl, decode: removalReceipt },
   )
 }
 
@@ -147,7 +152,12 @@ export function listSlackGuests(
   signal?: AbortSignal,
   fetchImpl?: typeof fetch,
 ): Promise<Result<SlackGuests, ApiError>> {
-  return apiGet(`${SLACK_GUESTS_PATH}${keeperQuery(keeperName)}`, { fetchImpl, signal, decode: decodeSlackGuests })
+  // A lost write response does not retire shared GETs. A reconciliation
+  // must never join a read begun by another view before that change.
+  return apiReadOnce(
+    { method: 'GET', path: `${SLACK_GUESTS_PATH}${keeperQuery(keeperName)}`, cache: 'no-store' },
+    { fetchImpl, signal, decode: decodeSlackGuests },
+  )
 }
 
 export function revokeSlackGuest(
@@ -159,7 +169,7 @@ export function revokeSlackGuest(
     'DELETE',
     `${SLACK_GUESTS_PATH}/${encodeURIComponent(grantId)}${keeperQuery(keeperName)}`,
     undefined,
-    { fetchImpl },
+    { fetchImpl, decode: removalReceipt },
   )
 }
 

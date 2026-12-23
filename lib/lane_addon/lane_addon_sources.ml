@@ -217,7 +217,7 @@ let refresh_fingerprint interest captured =
         let* values = List.fold_left2 (fun acc source value ->
           let* acc = acc in let* value = normalize source value in
           Ok (value :: acc)) (Ok []) interest values in
-        Ok (Some (Lane_addon_store.digest (Yojson.Safe.to_string (`List (List.rev values)))))
+        Ok (Some (Agent_core_sha256.hex (Yojson.Safe.to_string (`List (List.rev values)))))
     | _ -> Error "captured sources do not match the installed binding"
 let dependencies binding =
   let* sources = parse binding in

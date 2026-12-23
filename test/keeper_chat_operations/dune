@@ -2,7 +2,7 @@
 (executable
  (name keeper_claimable_membership_bench)
  (modules keeper_claimable_membership_bench)
- (libraries masc.keeper_chat_operations masc.keeper_checkpoint_ref masc.keeper_registry mtime mtime.clock yojson))
+ (libraries masc.keeper_chat_operations masc.keeper_checkpoint_ref masc.keeper_registry mtime mtime.clock yojson masc.agent_core.digest))
 
 ; Keep the production warning policy strict; use the test-directory convention.
 (env
@@ -23,7 +23,8 @@
  (name test_keeper_receipt_wait_matrix)
  (modules test_keeper_receipt_wait_matrix)
  (libraries alcotest masc.keeper_chat_operations masc.keeper_execution_scope
-  masc.keeper_checkpoint_ref masc.keeper_registry unix))
+  masc.keeper_checkpoint_ref masc.keeper_registry unix
+  masc.agent_core.digest))
 
 (test
  (name test_keeper_semantic_execution_store)
@@ -35,7 +36,8 @@
  (name test_keeper_direct_runtime_continuation)
  (modules test_keeper_direct_runtime_continuation)
  (libraries alcotest masc.keeper_chat_operations masc.keeper_execution_scope
-  masc.keeper_checkpoint_ref masc.keeper_registry unix))
+  masc.keeper_checkpoint_ref masc.keeper_registry unix
+  masc.agent_core.digest))
 
 (test
  (name test_keeper_direct_input_restart)
@@ -69,4 +71,5 @@
  (name test_keeper_direct_input_wait)
  (modules test_keeper_direct_input_wait)
  (libraries alcotest masc.agent_core masc.keeper_chat_operations masc.keeper_execution_scope
-  masc.keeper_checkpoint_ref masc.keeper_registry unix yojson))
+  masc.keeper_checkpoint_ref masc.keeper_registry unix yojson
+  masc.agent_core.digest))

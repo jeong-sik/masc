@@ -87,7 +87,7 @@ let select_lane ~base_path ~lane ~storage ~directory ~access =
     Keeper_storage.resolve_lane ~base_path ~lane ~name:storage)
 
 let entry name content =
-  { name; bytes = String.length content; sha256 = Agent_core_sha256.(to_hex (digest_string content)) }
+  { name; bytes = String.length content; sha256 = Agent_core_sha256.hex content }
 
 let inspect_at root components f =
   let* path = Fs_compat.owned_relative_path components |> Result.map_error (fun _ -> Invalid_name) in

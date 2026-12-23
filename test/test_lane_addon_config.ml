@@ -765,7 +765,7 @@ let carried_digest_format () =
     List.iter (fun (f : C.file) ->
       Printf.bprintf raw "%s\000%d\000%s" f.path (String.length f.contents) f.contents)
       files;
-    let actual = Agent_core_sha256.(to_hex (digest_string (Buffer.contents raw))) in
+    let actual = Agent_core_sha256.hex (Buffer.contents raw) in
     check string label actual expected in
   List.iter (fun id ->
     check_files (C.name id) (C.package_files id) (C.package_digest id);

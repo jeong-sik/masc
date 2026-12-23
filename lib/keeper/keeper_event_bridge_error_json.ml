@@ -1,5 +1,4 @@
 let stop_reason_to_wire = Agent_core.Types.stop_reason_to_string
-let sha256_hex value = Agent_core_sha256.(digest_string value |> to_hex)
 
 let agent_completed_usage_fields (response : Agent_core.Types.api_response) =
   match response.usage with
@@ -223,7 +222,7 @@ let core_agent_error_fields = function
     ; "stage", `String stage
     ; "tool_name", Json_encode.string_opt tool_name
     ; "tool_use_id", Json_encode.string_opt tool_use_id
-    ; "detail_digest", `String (sha256_hex detail)
+    ; "detail_digest", `String (Agent_core_sha256.hex detail)
     ]
   | Agent_core.Error.TerminalToolEffectFailed
       { tool_use_id; effect_disposition; detail } ->
@@ -231,7 +230,7 @@ let core_agent_error_fields = function
     ; "tool_use_id", `String tool_use_id
     ; ( "effect_disposition"
       , `String (Keeper_terminal_reason.terminal_effect_disposition_to_wire effect_disposition) )
-    ; "detail_digest", `String (sha256_hex detail)
+    ; "detail_digest", `String (Agent_core_sha256.hex detail)
     ]
   | Agent_core.Error.TerminalToolDurabilityFailed
       { invocation; effect_disposition; detail } ->
@@ -247,7 +246,7 @@ let core_agent_error_fields = function
       , Agent_core.Tool_contract.execution_mode_to_yojson schedule.execution_mode )
     ; ( "effect_disposition"
       , `String (Keeper_terminal_reason.terminal_effect_disposition_to_wire effect_disposition) )
-    ; "detail_digest", `String (sha256_hex detail)
+    ; "detail_digest", `String (Agent_core_sha256.hex detail)
     ]
   | Agent_core.Error.InputRequired { request_id; participant_name; question; _ } ->
     [ "variant", `String "input_required"

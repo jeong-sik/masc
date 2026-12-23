@@ -7,11 +7,9 @@ include Keeper_memory_os_current_layout
 open Result.Syntax
 module Snapshot_codec = Keeper_memory_os_snapshot_codec
 
-let sha256 content = Agent_core_sha256.(digest_string content |> to_hex)
-
 let source_kind_to_string = Snapshot_codec.source_kind_to_string
 let to_json = Snapshot_codec.to_json
-let snapshot_sha256 snapshot = sha256 (Snapshot_codec.snapshot_bytes snapshot)
+let snapshot_sha256 snapshot = Agent_core_sha256.hex (Snapshot_codec.snapshot_bytes snapshot)
 
 module Snapshot_file = Keeper_memory_snapshot_file
 module Reader = Keeper_memory_snapshot_read
@@ -38,7 +36,7 @@ let read_classified ~keepers_dir ~keeper_id =
 ;;
 
 let read_classified_with_fingerprint ~keepers_dir ~keeper_id =
-  read_classified_with ~from_content:(fun content -> Some (String.length content, sha256 content))
+  read_classified_with ~from_content:(fun content -> Some (String.length content, Agent_core_sha256.hex content))
     ~keepers_dir ~keeper_id
 ;;
 
@@ -209,7 +207,7 @@ let inspect_for_boot ~keepers_dir ~keeper_id =
        | Ok _ -> Ok Boot_readable
        | Error rejection ->
          let+ () = quarantine_regular_path path in
-         Boot_undecodable { rejection; snapshot_sha256 = sha256 content })
+         Boot_undecodable { rejection; snapshot_sha256 = Agent_core_sha256.hex content })
   in
   match observed with
   | Ok observation -> observation
@@ -233,7 +231,7 @@ let move_aside_for_keepers_dir
       Option.to_result ~none:"snapshot disappeared before quarantine" content
     in
     let* () =
-      if String.equal (sha256 content) expected_snapshot_sha256
+      if String.equal (Agent_core_sha256.hex content) expected_snapshot_sha256
       then Ok ()
       else Error "snapshot changed before quarantine"
     in

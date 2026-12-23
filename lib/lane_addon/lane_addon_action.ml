@@ -25,7 +25,7 @@ let unique = Lane_addon_json.unique
 let exact ~context required = Json_decode_fields.object_fields ~context ~required
 let traverse = Lane_addon_json.traverse
 let canonical = Lane_addon_json.canonical
-let input_digest json = Agent_core_sha256.(to_hex (digest_string (Yojson.Safe.to_string json)))
+let input_digest json = Agent_core_sha256.hex (Yojson.Safe.to_string json)
 let context instance_id = `Assoc ["instance_id", `String instance_id; "incarnation", `String instance_id]
 let arguments ~instance_id ~request_id ~action = `Assoc ["context", context instance_id;
   "request_id", `String request_id; "action", action]

@@ -57,7 +57,7 @@ let make_backend () =
         await_exit = (fun () -> Eio.Fiber.await_cancel ());
         resolved_image = (match Lane_addon_engine.image_of_inspect Lane_addon_types.Docker ("sha256:" ^ String.make 64 'a') with
           | Ok image -> Some image | Error detail -> Alcotest.fail detail);
-                host = None; resource = Masc.Lane_addon_lifecycle.Container_resource (Store.digest instance_id);
+                host = None; resource = Masc.Lane_addon_lifecycle.Container_resource (Agent_core_sha256.hex instance_id);
         exported_tools = (fun () -> []);
         call_exported_tool = (fun ~on_result:_ ~on_dispatch:_ ~authorize:_ ~principal:_ ~name:_ ~arguments:_ -> Error (Lane_addon_call_context.Transport_error "no exported tools"));
         operator_schema=(fun () -> None);
@@ -77,7 +77,7 @@ let make_backend () =
           if package.id = "stop-retry" && count = 1 then Error (Masc.Lane_addon_lifecycle.Cleanup_unconfirmed "cleanup refused")
           else begin
             if not !stopped then (stopped := true; Eio.Promise.resolve release ());
-            Ok (Masc.Lane_addon_lifecycle.Released {engine=Masc.Lane_addon_lifecycle.Docker_engine "fixture-engine";container_id=Some (Store.digest instance_id)})
+            Ok (Masc.Lane_addon_lifecycle.Released {engine=Masc.Lane_addon_lifecycle.Docker_engine "fixture-engine";container_id=Some (Agent_core_sha256.hex instance_id)})
           end)
       } in
       (* The engine is on record before the first create, so a create that fails
@@ -94,7 +94,7 @@ let make_backend () =
     recover_stop = (fun ~state_owner:_ ~instance_id ~authority ~resource ->
       match authority,resource with
       | Masc.Lane_addon_lifecycle.Container_authority {engine;_},Some (Masc.Lane_addon_lifecycle.Container_resource id)
-          when id = Store.digest instance_id ->
+          when id = Agent_core_sha256.hex instance_id ->
           state.recovery := (instance_id, id) :: !(state.recovery);
           Ok (Masc.Lane_addon_lifecycle.Released {engine;container_id=Some id})
       | Masc.Lane_addon_lifecycle.Container_authority _,None ->
@@ -190,7 +190,7 @@ let test_attach_publishes_acquired_with_observed_identity () =
      | [ (name, payload, correlation) ] ->
        check string "acquired announced once" "masc.lane.resource.acquired" name;
        check string "correlation binds the instance lifetime" id correlation;
-       check string "container identity is the observed one" (Store.digest id)
+       check string "container identity is the observed one" (Agent_core_sha256.hex id)
          (text "container_id" payload);
        check string "run identifies the observation bundle" "world" (text "run_id" payload);
        check string "package is named" "good" (text "package_id" payload)
@@ -280,7 +280,7 @@ let test_recovery_publishes_release_confirmed_for_persisted_identity () =
       (names events);
     match List.rev events with
     | (_, payload, _) :: _ ->
-      check string "persisted identity is reused" (Store.digest id)
+      check string "persisted identity is reused" (Agent_core_sha256.hex id)
         (text "container_id" payload)
     | [] -> fail "no resource events")
 

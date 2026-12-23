@@ -131,7 +131,7 @@ let stt_configuration_identity endpoints =
       ; "endpoints", `List (List.map endpoint_json endpoints)
       ]
   in
-  Agent_core_sha256.(to_hex (digest_string (Yojson.Safe.to_string json)))
+  Agent_core_sha256.hex (Yojson.Safe.to_string json)
 ;;
 
 let prepare_transcription () =

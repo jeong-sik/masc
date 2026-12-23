@@ -331,8 +331,6 @@ type resume_delivery =
   ; partly_held_sections : Keeper_context_layers.source list
   }
 
-let sha256_hex text = Agent_core_sha256.(digest_string text |> to_hex)
-
 (* One row of a World State section with rows, and the name and digest a
    session holds it under. *)
 type world_state_row =
@@ -382,7 +380,7 @@ type carried =
   }
 
 let carried_message context message =
-  { held = { Session_store.context; sha256 = sha256_hex (encode_history_message message) }
+  { held = { Session_store.context; sha256 = Agent_core_sha256.hex (encode_history_message message) }
   ; resent_when_held = false
   ; message
   ; body = Whole_text
@@ -395,7 +393,7 @@ let held_section section sha256 =
 ;;
 
 let world_state_row section row_text =
-  let sha256 = sha256_hex row_text in
+  let sha256 = Agent_core_sha256.hex row_text in
   { row_text
   ; row_held =
       { Session_store.context = Session_store.Context_section_row { section; row_sha256 = sha256 }
@@ -410,7 +408,7 @@ let world_state_section
       { Keeper_context_layers.section_source = section; section_text; section_rows }
   =
   let one_text =
-    { section; section_text; section_held = held_section section (sha256_hex section_text)
+    { section; section_text; section_held = held_section section (Agent_core_sha256.hex section_text)
     ; division = One_text }
   in
   match section_rows with
@@ -421,13 +419,13 @@ let world_state_section
     if List.compare_lengths (List.sort_uniq String.compare digests) digests <> 0
     then one_text
     else
-      { section; section_text; section_held = held_section section (sha256_hex (head ^ tail))
+      { section; section_text; section_held = held_section section (Agent_core_sha256.hex (head ^ tail))
       ; division = Rows { head; rows; tail } }
 ;;
 
 let held_memory_row (memory_id, row_text) =
   { Session_store.context = Session_store.Context_memory_row { memory_id }
-  ; sha256 = sha256_hex row_text
+  ; sha256 = Agent_core_sha256.hex row_text
   }
 ;;
 
@@ -494,7 +492,7 @@ let carried_of_message ~composed_context (message : Agent_core.Types.message) =
         (fun (block, text) ->
            { held =
                { Session_store.context = Session_store.Context_block block
-               ; sha256 = sha256_hex text
+               ; sha256 = Agent_core_sha256.hex text
                }
            ; resent_when_held = Prompt_block_id.resent_when_held block
            ; message = extra_system_context_message text
@@ -513,7 +511,7 @@ let carried_context ~turn_observation ~composed_context messages =
     | Some issued -> List.map (fun observation ->
         let block, text = Keeper_context_assembly.observation_block observation in
         { held = { Session_store.context = Session_store.Context_block block
-                 ; sha256 = sha256_hex text }
+                 ; sha256 = Agent_core_sha256.hex text }
         ; resent_when_held = Prompt_block_id.resent_when_held block
         ; message = user_message text
         ; body = Whole_text
@@ -523,7 +521,7 @@ let carried_context ~turn_observation ~composed_context messages =
     | Some observation ->
       List.map (fun turn_block ->
           { held = { Session_store.context = Session_store.Context_block turn_block.block
-                   ; sha256 = sha256_hex turn_block.text }
+                   ; sha256 = Agent_core_sha256.hex turn_block.text }
           ; resent_when_held = Prompt_block_id.resent_when_held turn_block.block
           ; message = turn_block_message turn_block
           ; body = Whole_text
@@ -929,7 +927,7 @@ let resume_prompt ~goal ~held ~turn_observation ?composed_context
       | Issued_system_observation block ->
         not (List.exists (fun observation ->
           let current_block, text = Keeper_context_assembly.observation_block observation in
-          Prompt_block_id.equal block current_block && item.held.sha256 = sha256_hex text)
+          Prompt_block_id.equal block current_block && item.held.sha256 = Agent_core_sha256.hex text)
           system_observations_in_developer)
       | Turn_observation _ | Message_context -> true) in
   let sent = List.filter_map (fun item -> match carried_delivery ~held item with

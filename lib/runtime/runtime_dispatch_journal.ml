@@ -90,7 +90,7 @@ let pending ~dir scope =
             let col = Sqlite3.column_text stmt in
             let terminal = col 3 in
             (match Sqlite3.column stmt 4 with
-             | BLOB evidence when Agent_core_sha256.(to_hex (digest_string evidence)) = terminal ->
+             | BLOB evidence when Agent_core_sha256.hex evidence = terminal ->
                read (({id=col 0;request=col 1;key=col 2}, terminal) :: acc)
              | BLOB _ | NONE | NULL | INT _ | FLOAT _ | TEXT _ ->
                Error "Dispatch worker terminal evidence does not match its digest")

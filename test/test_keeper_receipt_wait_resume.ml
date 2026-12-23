@@ -125,7 +125,7 @@ let start_waiting_task ?hold_resume ~sw ~clock (config : Workspace.config) ~requ
       ; runtime_id = "codex.resume"
       ; session_id = "resume-session"
       ; turn_id = "resume-turn"
-      ; tool_surface_sha256 = Keeper_checkpoint_ref.sha256_of_canonical_bytes "resume tools"
+      ; tool_surface_sha256 = Agent_core_sha256.hex "resume tools"
       ; frame
       }
   in

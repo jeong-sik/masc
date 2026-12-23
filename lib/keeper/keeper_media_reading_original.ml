@@ -15,7 +15,7 @@ let error_to_string = function
 let invalid detail = Error (Invalid_binding detail)
 let checked result = Result.map_error (fun detail -> Invalid_binding detail) result
 let canonical json = checked (Lane_addon_action.canonical json)
-let hash json = Lane_addon_store.digest (Yojson.Safe.to_string json)
+let hash json = Agent_core_sha256.hex (Yojson.Safe.to_string json)
 let object_ fields = `Assoc (List.sort (fun (a, _) (b, _) -> String.compare a b) fields)
 
 let fields ~label ~keys = function

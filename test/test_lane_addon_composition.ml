@@ -73,7 +73,7 @@ let with_fixture ?(acquire=Lane_addon_sources.acquire) ?produce_package ?(produc
       await_exit = (fun () -> Eio.Fiber.await_cancel ());
       resolved_image = (match Lane_addon_engine.image_of_inspect Lane_addon_types.Docker ("sha256:" ^ String.make 64 'a') with
         | Ok image -> Some image | Error detail -> Alcotest.fail detail);
-                                      host = None; resource=Masc.Lane_addon_lifecycle.Container_resource (Store.digest instance_id);
+                                      host = None; resource=Masc.Lane_addon_lifecycle.Container_resource (Agent_core_sha256.hex instance_id);
                   exported_tools = (fun () -> []);
                   call_exported_tool = (fun ~on_result:_ ~on_dispatch:_ ~authorize:_ ~principal:_ ~name:_ ~arguments:_ -> Error (Lane_addon_call_context.Transport_error "no exported tools"));
                   operator_schema=(fun () -> None);
@@ -89,7 +89,7 @@ let with_fixture ?(acquire=Lane_addon_sources.acquire) ?produce_package ?(produc
                   stop=(fun () ->
                     stop_attempts := instance_id :: !stop_attempts;
                     if not !allow_stop then Error (Masc.Lane_addon_lifecycle.Cleanup_unconfirmed "fixture cleanup unavailable")
-                    else (stopped := instance_id :: !stopped; Ok (Masc.Lane_addon_lifecycle.Released {engine=Masc.Lane_addon_lifecycle.Docker_engine "fixture-engine";container_id=Some (Store.digest instance_id)})))} in
+                    else (stopped := instance_id :: !stopped; Ok (Masc.Lane_addon_lifecycle.Released {engine=Masc.Lane_addon_lifecycle.Docker_engine "fixture-engine";container_id=Some (Agent_core_sha256.hex instance_id)})))} in
                 ignore (on_authority (Masc.Lane_addon_lifecycle.Container_authority {runtime=Masc.Lane_addon_types.Docker;engine=Masc.Lane_addon_lifecycle.Docker_engine "fixture-engine"}));
                 on_created connection; Ok connection);
               package_ready=(fun ~package:_ -> Ok ());
@@ -259,7 +259,7 @@ let test_toml_output_connection_and_retained_provenance () = with_fixture (fun c
   let reference = list "evidence" observed |> List.hd in
   let store = Store.create ~root:(Filename.concat (Workspace.masc_dir config) "lane-addons") in
   let bytes = unwrap (Store.read_blob store {Types.uri=text "uri" reference;sha256=Some (text "sha256" reference)}) in
-  check string "frozen output evidence matches returned hash" (Store.digest bytes) (text "sha256" reference);
+  check string "frozen output evidence matches returned hash" (Agent_core_sha256.hex bytes) (text "sha256" reference);
   check string "frozen output has original row identity" (producer ^ "/1/row")
     (Yojson.Safe.from_string bytes |> member "output" |> list "rows" |> List.hd |> text "id");
   let _queued = dispatch config Runtime.Observe ["instance_id",`String producer] in
@@ -435,7 +435,7 @@ let test_refused_cleanup_invalidates_downstream_input_without_stopping_it () =
    stays small: one row per supplied observation, with the evidence the host
    gave and the fields a test reads. *)
 let observation_row source observation ~lane_id ~title ~subject_id ~clock ~fields ~evidence =
-  { Types.id = Store.digest (Yojson.Safe.to_string
+  { Types.id = Agent_core_sha256.hex (Yojson.Safe.to_string
       (`List [member "source_id" source; member "incarnation" source; member "id" observation]));
     lane_id; kind = Types.Value; title;
     observed_at = Yojson.Safe.Util.to_number (member "observed_at" observation);
@@ -771,7 +771,7 @@ let test_snapshot_file_and_post_tool_use_agree () =
     let reference = member "evidence" lane_row |> Yojson.Safe.Util.to_list |> List.hd in
     let store = Store.create ~root:(Filename.concat (Workspace.masc_dir config) "lane-addons") in
     check string "source bytes are retained by the Lane source adapter"
-      (Store.digest bytes) (text "sha256" reference);
+      (Agent_core_sha256.hex bytes) (text "sha256" reference);
     check string "frozen source contains the original snapshot bytes" bytes
       (unwrap (Store.read_blob store {Types.uri=text "uri" reference;
         sha256=Some (text "sha256" reference)}));
@@ -842,14 +842,14 @@ let test_document_owner_reads_only_the_bytes_on_record () =
     let bytes = Fs_compat.load_file path in
     let store_root = Filename.concat (Workspace.masc_dir config) "lane-addons" in
     unwrap (Lane_addon_document_owner.assign ~root:store_root ~source_path:path ~keeper:"owner"
-      ~source_revision:(Store.digest bytes));
+      ~source_revision:(Agent_core_sha256.hex bytes));
     let read () = Lane_addon_runtime.read_declaration
       ~access:(Lane_addon_sources.Keeper "owner") ~config (`Assoc ["source_path",`String path]) in
     check bool "the owner reads the bytes on record" true (Result.is_ok (read ()));
     write path (bytes ^ "\nforeign = true\n");
     check bool "ownership does not carry over to replacement bytes" true (Result.is_error (read ()));
     write path bytes;
-    let journal = Filename.concat store_root (Filename.concat "declaration-owners" (Store.digest path ^ ".jsonl")) in
+    let journal = Filename.concat store_root (Filename.concat "declaration-owners" (Agent_core_sha256.hex path ^ ".jsonl")) in
     Out_channel.with_open_gen [Open_wronly;Open_append;Open_binary] 0o600 journal (fun out -> output_string out "{");
     check bool "incomplete ownership journal fails closed" true (Result.is_error (read ())))
 

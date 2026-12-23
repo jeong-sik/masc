@@ -317,7 +317,7 @@ let handle ~config ~meta ~turn_sandbox_factory ~write ~args =
       in
       with_host ~on_error folder Read (fun room ->
       let* content = Keeper_host_exchange.receive room ~name ~max_bytes:ceiling in
-      let observed = Agent_core_sha256.(to_hex (digest_string content)) in
+      let observed = Agent_core_sha256.hex content in
       if Option.for_all (fun (digest : Keeper_peer_artifact_ref.t) -> String.equal observed (digest :> string)) digest then (
         let exec = write (`Assoc ["mode", `String "overwrite"; "path", `String path; "content", `String content]) in
         let write_status, outcome =

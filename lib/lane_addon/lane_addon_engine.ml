@@ -28,7 +28,6 @@ type held = {
 }
 
 open Result.Syntax
-let digest value = Agent_core_sha256.(to_hex (digest_string value))
 
 let sha256_hex_length = 64
 let hex length value =
@@ -42,10 +41,10 @@ let hex length value =
    container by the first 63 hex digits of a SHA-256 digest; 252 bits still
    keep two names apart. *)
 let apple_container_name_length = 63
-let apple_container_name value = String.sub (digest value) 0 apple_container_name_length
+let apple_container_name value = String.sub (Agent_core_sha256.hex value) 0 apple_container_name_length
 
 let owned_name runtime instance_id = match runtime with
-  | Docker -> "masc-lane-" ^ digest instance_id
+  | Docker -> "masc-lane-" ^ Agent_core_sha256.hex instance_id
   | Apple_container -> apple_container_name instance_id
 
 let valid_id runtime id = match runtime with

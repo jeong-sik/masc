@@ -3079,7 +3079,7 @@ let with_slack_stop_batch f =
   let defer () =
     let checkpoint = Keeper_checkpoint_ref.of_persisted
         ~trace_id:(Keeper_id.Trace_id.of_string "slack-stop" |> Result.get_ok) ~turn_count:1
-        ~sha256:(Keeper_checkpoint_ref.sha256_of_canonical_bytes "stop checkpoint") |> Result.get_ok in
+        ~sha256:(Agent_core_sha256.hex "stop checkpoint") |> Result.get_ok in
     let continuation = Keeper_semantic_execution.runtime_retry ~not_before:None
         ~checkpoint ~assignment_id:"original-lane" ~failed_runtime_id:"primary.test_model"
         ~next_runtime_id:"alternate.test_model" ~later_runtime_ids:[] |> expect_value in

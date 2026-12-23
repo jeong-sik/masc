@@ -267,12 +267,12 @@ let test_document_owner_ledger_starts_with_an_owner () =
     let path_b = Filename.concat directory "unowned-b.toml" in
     let path_c = Filename.concat directory "owned-c.toml" in
     let bytes = declaration ~id:"unowned" () in
-    let rev = Lane_addon_store.digest bytes in
+    let rev = Agent_core_sha256.hex bytes in
     write path_a bytes;
     write path_b bytes;
     write path_c bytes;
     let ledger path =
-      Filename.concat owners_dir (Lane_addon_store.digest path ^ ".jsonl") in
+      Filename.concat owners_dir (Agent_core_sha256.hex path ^ ".jsonl") in
     runtime_result (Lane_addon_document_owner.revoke ~root:store_root ~source_path:path_a);
     check bool "revoking when owners dir is absent creates no directory" false
       (Sys.file_exists owners_dir);
@@ -323,7 +323,7 @@ let test_unconfirmed_shared_save_withdraws_private_owner () =
   with_fixture (fun _clock config directory _root _started ->
     let path = Filename.concat directory "private.toml" in
     let owned_bytes = declaration ~id:"private-save" ~value:"owned" () in
-    let revision = Lane_addon_store.digest owned_bytes in
+    let revision = Agent_core_sha256.hex owned_bytes in
     write path owned_bytes;
     runtime_result (Lane_addon_document_owner.assign
       ~root:(Filename.concat (Workspace.masc_dir config) "lane-addons") ~source_path:path

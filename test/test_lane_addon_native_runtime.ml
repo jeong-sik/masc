@@ -146,7 +146,7 @@ sources = []
           && text "kind" (member "phase" item)<>"detached"
       | _ -> false) in
   let slot = Filename.concat (Filename.concat (Lane_addon_store.root store) "native-claims")
-    (Lane_addon_store.digest "configured-native") in
+    (Agent_core_sha256.hex "configured-native") in
   seed_slot slot;
   configure true; reconcile ();
   wait clock (fun () -> Option.exists (fun item -> ready (text "instance_id" item)) (configured ()));
@@ -302,7 +302,7 @@ let operator_retain () = with_fixture (fun clock root config ->
   let browser_instance ~path =
     let instance_id = Uuidm.(to_string (v4_gen (Random.State.make_self_init ()) ())) in
     let slot = Filename.concat (Filename.concat (Lane_addon_store.root store) "native-claims")
-      (Lane_addon_store.digest instance_id) in
+      (Agent_core_sha256.hex instance_id) in
     Unix.mkdir slot 0o700;
     let lease result = result |> Result.map_error Native_addon_lease.error_to_string |> require in
     let context = require (Browser_addon_socket.context ~instance_id
@@ -433,7 +433,7 @@ sources = []
   check bool "its foreground group is gone" false (Posix_spawn_detached.group_id_has_members first_pid);
   let store = Lane_addon_store.create ~root:(Filename.concat (Workspace.masc_dir config) "lane-addons") in
   remove (Filename.concat (Filename.concat (Lane_addon_store.root store) "native-claims")
-    (Lane_addon_store.digest "configured-native"));
+    (Agent_core_sha256.hex "configured-native"));
   R.For_testing.reset ();
   reconcile ();
   let second = attached () in

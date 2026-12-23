@@ -676,7 +676,7 @@ let continuity_dir ledger_dir = Filename.concat ledger_dir ".continuity"
 let ledger_dir_of_day_path path = Filename.dirname (Filename.dirname path)
 
 let continuity_filename path =
-  Agent_core_sha256.(to_hex (digest_string path)) ^ ".json"
+  Agent_core_sha256.hex path ^ ".json"
 ;;
 
 let continuity_path path =
@@ -707,7 +707,7 @@ let same_observed_file (left : Unix.stats) (right : Unix.stats) =
   left.st_dev = right.st_dev && left.st_ino = right.st_ino
   && left.st_kind = right.st_kind && left.st_size = right.st_size
   && left.st_mtime = right.st_mtime && left.st_ctime = right.st_ctime
-let empty_digest = Agent_core_sha256.(to_hex (digest_string ""))
+let empty_digest = Agent_core_sha256.hex ""
 let file_start = { at = 0; link = empty_digest }
 
 (* The witness is a chain over complete lines: a line's link is SHA-256 of the

@@ -4947,12 +4947,13 @@
  (name test_lane_addon_request_progress)
  (modules test_lane_addon_request_progress)
  (libraries alcotest yojson masc masc.masc_core masc.fs_compat
-  masc.keeper_contract masc.keeper_runtime eio eio_main unix))
+  masc.keeper_contract masc.keeper_runtime eio eio_main unix
+  masc.agent_core.digest))
 
 (test
  (name test_lane_addon_original_body_inventory)
  (modules test_lane_addon_original_body_inventory)
- (libraries alcotest yojson masc masc.fs_compat masc.string_util unix))
+ (libraries alcotest yojson masc masc.fs_compat masc.string_util unix masc.agent_core.digest))
 
 (test
  (name test_lane_addon_superseded)
@@ -4962,7 +4963,7 @@
 (test
  (name test_server_settled_archive_sweep)
  (modules test_server_settled_archive_sweep)
- (libraries alcotest masc masc.server unix))
+ (libraries alcotest masc masc.server unix masc.agent_core.digest))
 
 (test
  (name test_workspace_memory_log)
@@ -5143,7 +5144,7 @@
 (test
  (name test_lane_addon_store_query)
  (modules test_lane_addon_store_query)
- (libraries alcotest yojson unix masc masc.masc_compression masc.masc_tool_blob_store))
+ (libraries alcotest yojson unix masc masc.masc_compression masc.masc_tool_blob_store masc.agent_core.digest))
 
 (test
  (name test_lane_addon_resource_events)
@@ -5366,7 +5367,7 @@
 (test
  (name test_lane_addon_subscription)
  (modules test_lane_addon_subscription)
- (libraries masc_test_host_access alcotest yojson unix eio eio_main masc masc.config masc.masc_core masc.masc_types masc.tool_types masc.fs_compat))
+ (libraries masc_test_host_access alcotest yojson unix eio eio_main masc masc.config masc.masc_core masc.masc_types masc.tool_types masc.fs_compat masc.agent_core.digest))
 
 (test
  (name test_lane_addon_catalog)

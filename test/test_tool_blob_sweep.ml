@@ -512,7 +512,7 @@ let test_lane_addon_raw_evidence_keeps_tool_blobs_live () =
       in
       (* A directory at the canonical immutable address makes the production
          sampling writer retain the same bytes in its recovery namespace. *)
-      let recovery_hash = Lane_addon_store.digest recovery_bytes in
+      let recovery_hash = Agent_core_sha256.hex recovery_bytes in
       let blocked_path =
         Filename.concat addon_root
           ("evidence/" ^ String.sub recovery_hash 0 2 ^ "/" ^ recovery_hash ^ ".json")

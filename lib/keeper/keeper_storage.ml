@@ -130,7 +130,7 @@ let render {path; backend; grants; lane_grants; name = _} =
 ;;
 
 let revision name contents =
-  Agent_core_sha256.(to_hex (digest_string (name ^ "\000" ^ contents)))
+  Agent_core_sha256.hex (name ^ "\000" ^ contents)
 ;;
 
 let keeper_revision keeper uid = revision (Name.to_string keeper) (Uid.to_string uid)
@@ -663,7 +663,7 @@ let numbered_id base idx =
 ;;
 
 let stable_entry_id prefix entry =
-  let hex = Agent_core_sha256.(to_hex (digest_string entry)) in
+  let hex = Agent_core_sha256.hex entry in
   prefix ^ "-" ^ String.sub hex 0 12
 ;;
 

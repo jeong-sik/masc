@@ -417,13 +417,12 @@ let presented_for ~(config : Workspace.config) ~keeper_name ~(provider : Provide
 
 (* Recheck both the publication token and the credential itself. A host
    GitHub login can change outside the OAuth publication registry. *)
-let bearer_fingerprint value = Agent_core_sha256.(to_hex (digest_string value))
 let current_host_bearer ~config ~keeper_name ~provider ~attachment ~token =
-  let expected = bearer_fingerprint token in
+  let expected = Agent_core_sha256.hex token in
   fun () ->
     Keeper_oauth_pending.attachment_current attachment
     && (match presented_for ~config ~keeper_name ~provider ~account:(account_of attachment) with
-        | Ok (Bearer token) -> Eqaf.equal expected (bearer_fingerprint token)
+        | Ok (Bearer token) -> Eqaf.equal expected (Agent_core_sha256.hex token)
         | Ok (Endpoint _ | Anonymous) | Error _ -> false)
     && Keeper_oauth_pending.attachment_current attachment
 
@@ -2138,7 +2137,7 @@ let inspect_catalog_watch ~(config : Workspace.config) ~keeper_name
 let catalog_watch_selection ~config ~keeper_name ~provider ~account ~authorized ~now =
   let* attachment, catalog, token, current =
     inspect_catalog_watch ~config ~keeper_name ~provider ~account ~authorized ~now in
-  let fingerprint = bearer_fingerprint token in
+  let fingerprint = Agent_core_sha256.hex token in
   let* revision =
     Option.to_result ~none:Watch_changed (Keeper_oauth_pending.select_attachment attachment ~fingerprint) in
   if current () && Keeper_oauth_pending.matches_selection attachment ~revision ~fingerprint
@@ -2148,7 +2147,7 @@ let prepare_catalog_watch ~(post : Mcp_client.post) ~config ~keeper_name
     ~provider ~account ~discovered_at ~revision ~authorized ~now =
   let* attachment, catalog, stored_token, active =
     inspect_catalog_watch ~config ~keeper_name ~provider ~account ~authorized ~now in
-  let fingerprint = bearer_fingerprint stored_token in
+  let fingerprint = Agent_core_sha256.hex stored_token in
   let current () =
     active () && Keeper_oauth_pending.matches_selection attachment ~revision ~fingerprint in
   let* () =

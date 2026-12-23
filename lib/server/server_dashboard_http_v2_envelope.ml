@@ -56,7 +56,7 @@ let error_json ?field ?(extra = []) ~code message =
   `Assoc (("error", error_obj) :: extra)
 ;;
 
-let sha256_hex text = Auth.sha256_hash text
+let sha256_hex text = Agent_core_sha256.hex text
 
 let announce_v2_dataset ~dataset ?(extra = []) () =
   match

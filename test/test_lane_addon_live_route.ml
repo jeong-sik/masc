@@ -1179,7 +1179,7 @@ let test_sound_route () =
                     check int "the current mark's clip is sent" 200 (status_of_response answer);
                     let body = body_bytes answer in
                     check string "the bytes are the WAV the frame names"
-                      (string_member "sha256" wav) (Agent_core_sha256.(to_hex (digest_string body)));
+                      (string_member "sha256" wav) (Agent_core_sha256.hex body);
                     check (list (option string)) "as audio/wav of its length, never cached or sniffed"
                       [Some "audio/wav"; Some (string_of_int (String.length body)); Some "no-store"; Some "nosniff"]
                       (List.map (fun name -> header_value name answer)
@@ -1207,7 +1207,7 @@ let test_sound_route () =
                     check int "the current MSX mark's clip is sent" 200 (status_of_response answer);
                     let body = body_bytes answer in
                     check string "the bytes are the WAV the MSX frame names"
-                      (string_member "sha256" wav) (Agent_core_sha256.(to_hex (digest_string body)));
+                      (string_member "sha256" wav) (Agent_core_sha256.hex body);
                     check (option string) "as audio/wav" (Some "audio/wav") (header_value "content-type" answer);
                     ok "step" (Lane.step ~frames:10);
                     refresh ();

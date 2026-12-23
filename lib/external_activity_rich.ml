@@ -15,7 +15,7 @@ let context ~keeper ?message_id surface =
     let arg = function None -> `Null | Some x -> `String x in
     let input = Yojson.Safe.to_string (`List [
       `String keeper; `String service; arg tenant; `String channel; `String scope; arg root ]) in
-    let id = Agent_core_sha256.(to_hex (digest_string input)) in
+    let id = Agent_core_sha256.hex input in
     [ "context", `Assoc ["kind", `String scope; "id", `String id] ]
   in
   match surface with

@@ -88,7 +88,7 @@ let test_only_an_open_question_is_withdrawn () =
 let test_a_damaged_history_is_an_error_but_a_cut_last_line_is_not () =
   with_store (fun store ->
     ignore (require (Asks.record store (asked ())));
-    let path = Filename.concat (Filename.concat (Store.root store) "asks") (Store.digest "quiz" ^ ".jsonl") in
+    let path = Filename.concat (Filename.concat (Store.root store) "asks") (Agent_core_sha256.hex "quiz" ^ ".jsonl") in
     let append text = Out_channel.with_open_gen [ Open_append; Open_binary ] 0o600 path (fun channel -> output_string channel text) in
     append "{\"kind\":\n";
     check bool "a cut last line is tolerated" true (Result.is_ok (Asks.rows store ~declaration_id:"quiz"));

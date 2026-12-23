@@ -570,11 +570,9 @@ let load_disk = function
               (Filename.basename path) path))
 ;;
 
-let media_id bytes = Agent_core_sha256.(to_hex (digest_string bytes))
-
 let media_json media =
   `List (List.map (fun (id, bytes) -> `Assoc
-    ["id", `String id; "sha256", `String (media_id bytes);
+    ["id", `String id; "sha256", `String (Agent_core_sha256.hex bytes);
      "bytes", `String (Base64.encode_string bytes)]) media)
 ;;
 
@@ -718,7 +716,7 @@ let install ~ledger_dir ~roms ~fmpac ~cart_path ~disk_path =
               (if Option.is_some disk then None
                else Option.map (fun (path, _) -> Filename.basename path) cart)
           ; disk = Option.map (fun (path, _) -> Filename.basename path) disk
-          ; disk_id = Option.map (fun (_, bytes) -> media_id bytes) disk
+          ; disk_id = Option.map (fun (_, bytes) -> Agent_core_sha256.hex bytes) disk
           ; media = []
           ; ledger_path
           ; entries = []
@@ -1240,7 +1238,7 @@ let save ~path ~cap =
       let* () = room in
       try
         let contents = Yojson.Safe.to_string (checkpoint_json st) in
-        let checkpoint_sha256 = Agent_core_sha256.(to_hex (digest_string contents)) in
+        let checkpoint_sha256 = Agent_core_sha256.hex contents in
         let* () = atomic_write path contents in
         Ok { observation = observe st;
              mark = { count = !change_count; incarnation = st.incarnation };
@@ -1278,7 +1276,7 @@ let decode_checkpoint json =
             match Base64.decode encoded with
             | Error (`Msg message) -> raise (Type_error (message, item))
             | Ok bytes ->
-              if not (valid_id id) || media_id bytes <> hash then
+              if not (valid_id id) || Agent_core_sha256.hex bytes <> hash then
                 raise (Type_error ("invalid saved disk identity or checksum", item));
               id, bytes) in
           if List.length (List.sort_uniq String.compare (List.map fst media)) <> List.length media then
@@ -1317,7 +1315,7 @@ let restore ~path ~ledger_dir =
   let decoded =
     try
       let contents = read_file path in
-      let checkpoint_sha256 = Agent_core_sha256.(to_hex (digest_string contents)) in
+      let checkpoint_sha256 = Agent_core_sha256.hex contents in
       Result.map (fun decoded -> decoded, checkpoint_sha256)
         (decode_checkpoint (Yojson.Safe.from_string contents))
     with
@@ -1349,7 +1347,7 @@ let change_disk ~path ~backup_path =
   let* () = require_activity () in
   try
     let original = read_file path in
-    let target_id = media_id original in
+    let target_id = Agent_core_sha256.hex original in
     with_machine (fun st ->
       let in_the_drive =
         match st.disk_id, Msx.disk_image st.m with
@@ -1461,7 +1459,7 @@ let checkpoint_info ~path =
     | Error e -> Error e
     | Ok contents ->
       let byte_length = String.length contents in
-      let sha256 = Agent_core_sha256.(to_hex (digest_string contents)) in
+      let sha256 = Agent_core_sha256.hex contents in
       let json =
         try Ok (Yojson.Safe.from_string contents) with
         | Yojson.Json_error message ->
@@ -1577,7 +1575,7 @@ let export_disk ~catalog_dir ~filename =
       | None -> Error (Invalid_request "no floppy is mounted")
       | Some bytes ->
         let receipt = {filename; byte_length = String.length bytes;
-          sha256 = media_id bytes; source_disk = st.disk; frame = st.frame} in
+          sha256 = Agent_core_sha256.hex bytes; source_disk = st.disk; frame = st.frame} in
         (* Keep the cleanup outside the refusal handler. An exception after
            link has published the destination is an unknown outcome, not a
            claim that the operation left no effect. *)

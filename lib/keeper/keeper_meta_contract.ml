@@ -361,9 +361,10 @@ let effective_meta_result ~base_path (meta : keeper_meta) : (keeper_meta, string
   | Ok defaults -> effective_meta_of_profile_defaults defaults meta
 ;;
 
-(* A keeper's runtime is assigned in runtime.toml ([[runtime.assignments]],
-   the sole SSOT), keyed by keeper name. An unassigned keeper uses the default
-   runtime. The id is opaque here; only the AGENT_CORE adapter parses it. *)
+(* An operator Keeper's runtime is assigned in runtime.toml
+   ([[runtime.assignments]]), keyed by keeper name, and an unassigned one uses
+   the default runtime. A person's Keeper is assigned in the authorization
+   records and has no default. The id is opaque here; only the AGENT_CORE adapter parses it. *)
 (* The same route as [runtime_id_of_meta], or [None] while no runtime is
    loaded, for a reader that must not fail then. *)
 let is_operator_keeper_or_single_user keeper_name =

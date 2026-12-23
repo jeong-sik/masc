@@ -38,10 +38,10 @@ let extract_after_all_errors_guard ~label = function
          label)
 ;;
 
-(* [[runtime.assignments]] — keeper name → runtime id ["provider.model"]. The
-   sole SSOT for keeper-to-runtime assignment. Each
-   value must be a TOML string (an opaque runtime id resolved later against the
-   binding list at {!Runtime.load_list}). A non-string value is a parse error,
+(* [[runtime.assignments]] — an operator Keeper's name → runtime id
+   ["provider.model"]. A person's Keeper is assigned in the authorization
+   records instead. Each value must be a TOML string (an opaque runtime id
+   resolved later against the binding list at {!Runtime.load_list}). A non-string value is a parse error,
    not a silent drop — an operator typo (e.g. an inline table) must fail loud
    rather than route the keeper to the default. *)
 let parse_keeper_assignments (toml : Otoml.t)

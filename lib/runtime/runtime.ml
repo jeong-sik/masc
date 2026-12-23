@@ -1762,7 +1762,12 @@ let runtime_id_for_keeper (keeper_name : string) : string option =
     assigned (runtime_state ()).keeper_assignments keeper_name
 ;;
 
-let keeper_assignments () = Index.rows (runtime_state ()).keeper_assignments
+let keeper_assignments () =
+  let reading = Runtime_account_access.read_once () in
+  Index.rows (runtime_state ()).keeper_assignments
+  |> List.filter (fun (keeper_name, (_ : string)) ->
+    not (Runtime_account_access.names_persons_keeper reading keeper_name))
+;;
 
 type dashboard_runtime_defaults_snapshot =
   { default_runtime : t option

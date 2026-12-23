@@ -680,6 +680,12 @@ let engine_keeper_admission_of reading engine_name =
   | Records trusted -> trusted_engine_keeper_admission trusted engine_name
 ;;
 
+let names_persons_keeper reading engine_name =
+  match engine_keeper_admission_of reading engine_name with
+  | Active_person_keeper _ | Owner_disabled _ -> true
+  | Registered_operator_keeper | Unregistered_keeper | Authz_uncertain -> false
+;;
+
 let engine_keeper_admission_in publication engine_name =
   engine_keeper_admission_of (reading_of publication) engine_name
 ;;

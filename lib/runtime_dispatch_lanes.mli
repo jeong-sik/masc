@@ -32,9 +32,10 @@ val assignment_target :
 (** {!target} of the settings the server runs: the route a keeper's turn is
     given. *)
 
-val all_keeper_names :
+val operator_keeper_names :
   assignments:(string * string) list -> config:Workspace.config -> string list
-(** The union of the explicit assignment keys and the Keeper registry. *)
+(** The union of the explicit assignment keys and the Keeper registry, without
+    the Keepers of people. *)
 
 val dispatchable_lanes :
   keeper_names:string list ->

@@ -465,6 +465,11 @@ val reading_of_trusted : Authz_zone.trusted -> reading
 val engine_keeper_admission_of : reading -> string -> engine_keeper_admission
 (** {!engine_keeper_admission} of [engine_name] in [reading]. *)
 
+val names_persons_keeper : reading -> string -> bool
+(** Whether [reading] holds the Keeper as a person's. Its runtime is the one
+    its owner gave it there: no [\[runtime.assignments\]] row and no operator
+    default reaches it. [false] while the records cannot be read. *)
+
 (** Whether the person a patch names as its owner may still send rows. *)
 type patch_owner_standing =
   | Patch_owner_active  (** An active person whose revocation is not pending. *)

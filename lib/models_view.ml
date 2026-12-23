@@ -610,14 +610,6 @@ let keeper_view ~now ~base_path ~snapshot ~target_of ~spare ~readings ~positions
   }
 ;;
 
-(* A person's Keeper takes the runtimes its owner connected, which no order
-   names. *)
-let is_operators reading name =
-  match Runtime_account_access.engine_keeper_admission_of reading name with
-  | Active_person_keeper _ | Owner_disabled _ -> false
-  | Registered_operator_keeper | Unregistered_keeper | Authz_uncertain -> true
-;;
-
 (* The Fusion seats of the text last read, with the route each names. To read
    them takes a parse of the whole file, and a screen reads this view again
    whenever an account's usage moves. *)
@@ -736,7 +728,6 @@ let load ~now ~(config : Workspace.config) =
       }
     | Some _, (`Unavailable _ | `Missing) | None, (`Lane _ | `Unavailable _ | `Missing) -> order
   in
-  let access = Runtime_account_access.read_once () in
   (* A server that waits for settings gives nobody a route. These have them. *)
   let assignments, target_of =
     match snapshot.rs_source with
@@ -756,8 +747,7 @@ let load ~now ~(config : Workspace.config) =
     ; orders = List.map (fun (order, _) -> with_spare order) drawn
     ; services = Models_account_view.load ~now settings
     ; keepers =
-        Runtime_dispatch_lanes.all_keeper_names ~assignments ~config
-        |> List.filter (is_operators access)
+        Runtime_dispatch_lanes.operator_keeper_names ~assignments ~config
         |> List.map
              (keeper_view
                 ~now

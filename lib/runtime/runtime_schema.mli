@@ -909,8 +909,9 @@ type config =
         has is rejected at load. *)
   ; keeper_assignments : (string * string) list
     (** [\[runtime.assignments\]] — keeper name → runtime id ["provider.model"].
-        Sole SSOT for keeper-to-runtime assignment. A
-        keeper absent from this table routes to the default runtime; an
+        It assigns the operator's Keepers. A person's Keeper takes the runtime
+        the authorization records give it and never reads this table. An
+        operator Keeper absent from it routes to the default runtime; an
         assignment to an unknown id is rejected at load. The id is an opaque
         binding key (only the AGENT_CORE adapter parses it into provider/model/spec). *)
   ; media : media_overrides

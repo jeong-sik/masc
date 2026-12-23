@@ -281,6 +281,10 @@ let test_person_side_table () =
               "unknown keeper gets None (no TOML assignment fallback)"
               None
               (Runtime.runtime_id_for_keeper "kp-ghost");
+            Alcotest.(check (list string))
+              "a runtime.toml row naming a person's Keeper is not listed as an assignment"
+              [ "kp-ghost" ]
+              (List.map fst (Runtime.keeper_assignments ()));
             (* Entrypoint 2: get_runtime_by_id builds person runtime and creates dirs.
                #55931: the host table stays readable for Operator Keepers. *)
             Alcotest.(check bool)

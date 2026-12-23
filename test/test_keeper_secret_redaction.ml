@@ -1153,6 +1153,7 @@ let test_token_incremental_exhaustive_exact_secrets () =
 let test_token_incremental_exhaustive_structural_patterns () =
   let cases =
     [ "sk-proj token", "use " ^ "sk-" ^ "proj-secret1234 now", [ "proj-secret1234" ]
+    ; "sk- token with _", "use " ^ "sk-" ^ "ant-api03-ab_cd-secret1234 now", [ "secret1234" ]
     ; "stripe live", "key=" ^ "sk_" ^ "live_secret1234!", [ "live_secret1234" ]
     ; "stripe test", "key=" ^ "sk_" ^ "test_secret1234!", [ "test_secret1234" ]
     ; "stripe restricted", "key=" ^ "rk_" ^ "live_secret1234!", [ "live_secret1234" ]
@@ -1165,6 +1166,7 @@ let test_token_incremental_exhaustive_structural_patterns () =
     ; "masc msvc_", "tok=" ^ "msvc_" ^ "svc1.cafebabe5678 end", [ "cafebabe5678" ]
     ; "aws AKIA", "id=" ^ "AKIA" ^ "1234567890123456 ok", [ "1234567890123456" ]
     ; "aws ASIA", "id=" ^ "ASIA" ^ "1234567890123456 ok", [ "1234567890123456" ]
+    ; "aws AKIA between Korean characters", "통" ^ "AKIA" ^ "1234567890123456은 ok", [ "1234567890123456" ]
     ; "url credential", "go https://user:pass" ^ "@example.com/path", [ "user:pass" ]
     ; "url credential with @ and :", "go https://user:p@ss:word" ^ "@example.com/path", [ "p@ss:word" ]
     ; "Authorization header", "Authorization: Bearer supersecret123\nnext", [ "supersecret123" ]

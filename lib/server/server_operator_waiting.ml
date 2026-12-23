@@ -243,20 +243,17 @@ let source_of_input : Server_observation_input.t -> source option = function
       }
   | Gate (Rules | Installation_asks _)
   | Store
-      ( Schedule | Pending_confirms | Runtime_config | Skill_catalog | Lane_addon_exports | Tools )
+      ( Schedule | Runtime_config | Skill_catalog | Lane_addon_exports | Tools )
   | Dataset _
   | Every_keeper_row
   | Chat_operation _
   | Connector _
-  | Board
-  | Board_attention _
   | Agent_core _
   | Telemetry_sample
-  | Telemetry_gap _
+  | Telemetry_gap
   | Keeper_tool_call _
   | Keeper_approval_audit _
-  | Workspace_agent_signal _
-  | Workspace_messages _ -> None
+  | Workspace_agent_signal _ -> None
 ;;
 
 (* A fiber of its own for each teller: a notifier that runs to its bound

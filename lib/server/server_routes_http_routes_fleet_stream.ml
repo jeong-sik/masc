@@ -26,12 +26,12 @@ let can_change_the_reading : Input.t -> bool = function
       | Dashboard_observation _ | Play_room _ | Lane_addons _
       | Browser_observation _ | Patchbay )
   | Store
-      ( Schedule | Pending_confirms | Goals | Skill_catalog | Lane_addon_exports
+      ( Schedule | Goals | Skill_catalog | Lane_addon_exports
       | Tools )
-  | Chat_operation _ | Gate _ | Connector _ | Board | Board_attention _
-  | Agent_core _ | Telemetry_sample
-  | Telemetry_gap _ | Keeper_tool_call _ | Keeper_approval_audit _
-  | Workspace_agent_signal _ | Workspace_messages _ -> false
+  | Chat_operation _ | Gate _ | Connector _
+  | Agent_core _ | Telemetry_sample | Telemetry_gap
+  | Keeper_tool_call _ | Keeper_approval_audit _
+  | Workspace_agent_signal _ -> false
 ;;
 
 (* One turn changes several rows, and many Keepers take turns at once. A change

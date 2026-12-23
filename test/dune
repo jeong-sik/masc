@@ -843,7 +843,6 @@
   test_run_local_script
   test_keeper_state_machine
   test_keeper_state_machine_mermaid
-  test_telemetry_unified_source
   test_warn_root_causes
   test_keeper_identity_tool_search
   test_mid_turn_resume
@@ -1192,7 +1191,6 @@
   test_keeper_state_machine
   test_keeper_state_machine_mermaid
   test_keeper_state_machine_preconditions
-  test_telemetry_unified_source
   test_warn_root_causes
   test_keeper_identity_tool_search
   test_mid_turn_resume

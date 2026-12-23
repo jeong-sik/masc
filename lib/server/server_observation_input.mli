@@ -20,7 +20,6 @@ type keeper_change =
 
 type store_change =
   | Schedule
-  | Pending_confirms
   | Goals
   | Runtime_config
   | Skill_catalog
@@ -34,17 +33,6 @@ type gate_change =
   | External_mode
   | Installation_asks of string
 
-type agent_core_change =
-  | Started
-  | Completed
-  | Failed
-  | Cancelled
-  | Yielded
-  | Input_required
-  | Tool_called
-  | Tool_completed
-  | Turn_completed
-
 type t =
   | Dataset of Workspace_dataset_event.dataset
   | Keeper of { keeper : string; change : keeper_change }
@@ -53,25 +41,15 @@ type t =
   | Gate of gate_change
   | Connector of string
   | Store of store_change
-  | Board
-  | Board_attention of {
-      keeper : string;
-      source : Keeper_board_attention_change.source;
-    }
-      (** An actual Candidate/Partition ledger publication attempt in this
-          workspace, including uncertain outcomes. No candidate content or
-          quarantine decision is retained. *)
-  | Agent_core of { keeper : string option; change : agent_core_change }
+  | Agent_core of { keeper : string }
+      (** A run, tool or turn row the event bridge wrote for this Keeper. *)
   | Telemetry_sample
       (** A committed [Dashboard_agent_core_bridge] sample. The published
           entry, shared timestamp and matching provider/model identity are
           checked; metric rows and provider/model labels are not retained. *)
-  | Telemetry_gap of {
-      source : Telemetry_unified_source.source option;
-      keeper : string option;
-    }
-      (** A coverage-gap append in this exact workspace. Unknown legacy source
-          names remain [None]; gap rows, traces and error text are not retained. *)
+  | Telemetry_gap
+      (** A coverage-gap append in this exact workspace; the row is not
+          retained. *)
   | Keeper_tool_call of { keeper : string }
       (** An actual canonical tool-call ledger append, including async flush. *)
   | Keeper_approval_audit of { keeper : string; event : Keeper_approval.Audit.event }
@@ -80,19 +58,13 @@ type t =
       (** An original source-dated agent record changed; heartbeat-only writes
           move the [last_seen] the execution [agents] section carries without
           changing the Clients roster. *)
-  | Workspace_messages of {
-      request_id : string;
-      mention_delivery : Masc_domain.message_mention_delivery;
-    }
-      (** The existing committed message/delivery notification, without text. *)
 
 val of_event : Sse.external_event -> t option
 (** Validate exact wire names and input identities. Unknown or malformed
     input, whole snapshot output and [Dashboard_observation] are ignored.
-    Only exact JSON-RPC
-    2.0 [notifications/board] and [notifications/tools/list_changed]
-    notification envelopes are unwrapped; protocol replies, requests with an
-    id and unrelated notification methods are not observation inputs.
+    Only the exact JSON-RPC 2.0 [notifications/tools/list_changed]
+    notification is unwrapped; protocol replies, requests with an id and
+    other notification methods are not observation inputs.
     No rows or tool/chat
     content are retained in [t]. *)
 
@@ -101,9 +73,8 @@ val subscribe :
   (t -> unit) -> unit
 (** Subscribe before the initial read.
     Instance and visibility selection belong to {!Sse.subscribe_publication_inputs}.
-    Non-external observer publications (Schedule, Goal, pending confirms and
-    exports included) use that same exact publication boundary. Coverage gaps
-    additionally use their exact after-append hook. Board-attention ledger
-    attempts use their after-attempt hook, comparing roots resolved before
-    writing and before subscription. Callbacks are synchronous and must not
+    Non-external observer publications (Schedule, Goal and exports included)
+    use that same exact publication boundary. Coverage gaps, tool calls,
+    approval audits and agent records use their own after-write hooks.
+    Callbacks are synchronous and must not
     block or yield. Switch release unsubscribes only this listener. *)

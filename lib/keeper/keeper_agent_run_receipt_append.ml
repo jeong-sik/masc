@@ -33,9 +33,7 @@ let append_with_coverage_gap
        let masc_root = Workspace.masc_dir config in
        Telemetry_coverage_gap.record
          ~masc_root
-         ~source:
-           (Telemetry_unified_source.source_to_string
-              Telemetry_unified_source.Execution_receipt)
+         ~source:"execution_receipt"
          ~producer:"keeper_agent_run.execution_receipt"
          ~durable_store:
            (Filename.concat

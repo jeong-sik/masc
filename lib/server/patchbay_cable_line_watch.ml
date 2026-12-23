@@ -26,9 +26,8 @@ let can_wake : Input.t -> bool = function
       } ->
       false
   | Every_keeper_row | Dataset _ | Chat_operation _ | Gate _ | Connector _
-  | Store _ | Board | Board_attention _ | Agent_core _
-  | Telemetry_sample | Telemetry_gap _ | Keeper_tool_call _
-  | Keeper_approval_audit _ | Workspace_agent_signal _ | Workspace_messages _ ->
+  | Store _ | Agent_core _ | Telemetry_sample | Telemetry_gap
+  | Keeper_tool_call _ | Keeper_approval_audit _ | Workspace_agent_signal _ ->
       false
 
 type reading = {

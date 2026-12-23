@@ -1479,34 +1479,9 @@ let () =
     | _ -> None)
 ;;
 
-module Workspace_message_change = struct
-  type t = {request_id : string; mention_delivery : Masc_domain.message_mention_delivery}
-  let compare = Stdlib.compare
-end
-
-module Workspace_message_changes = Server_workspace_invalidation.Make (Workspace_message_change)
-
-let install_workspace_message_mutation_invalidation ~state ~sw ~mono_clock =
-  let enqueue = Workspace_message_changes.start ~sw ~mono_clock
-      ~publish:(fun change ->
-        (* This is a committed store hint, not an operation's response. Keep
-           the one after-write hook installed for the whole server switch;
-           replacing it between epochs could lose a commit after a new
-           worker's initial read. The worker sends to the observer instance
-           that is current when it drains. *)
-        let scope = Mcp_server.workspace_scope state in
-        let target = Sse.Instance_observers (Server_observer_scope.instance_id scope) in
-        if Mcp_server.Workspace_scope_epoch.equal scope.epoch
-             (Mcp_server.workspace_scope state).epoch then
-          Sse.broadcast_to ~about:Sse_about.Workspace target (`Assoc [
-            "type", `String "workspace_message_delivery_changed";
-            "request_id", `String change.Workspace_message_change.request_id;
-            "mention_delivery", `String (Masc_domain.message_mention_delivery_to_string
-              change.mention_delivery)])) in
-  let callback config ~request_id ~mention_delivery =
-    (* No filesystem lookup or fanout while the message write settles. *)
-    Dashboard_workspace.invalidate config;
-    enqueue {Workspace_message_change.request_id; mention_delivery}
+let install_workspace_message_mutation_invalidation ~sw =
+  let callback config ~request_id:_ ~mention_delivery:_ =
+    Dashboard_workspace.invalidate config
   in
   let previous = Atomic.exchange Workspace_hooks.on_workspace_message_mutation_fn callback in
   Eio.Switch.on_release sw (fun () ->
@@ -1518,7 +1493,6 @@ let start_keeper_loops_owned
       ~workspace_scope
       ~sw
       ~clock
-      ~mono_clock
       ~net
       ~proc_mgr
       (state : Mcp_server.server_state)
@@ -1769,7 +1743,7 @@ let start_keeper_loops_owned
   register_lane_fleet_backend ();
   Atomic.set Workspace_hooks.confirm_workspace_mention_fn confirm_workspace_mention;
   Workspace_broadcast.set_on_broadcast_mention broadcast_mention_handler;
-  install_workspace_message_mutation_invalidation ~state ~sw ~mono_clock;
+  install_workspace_message_mutation_invalidation ~sw;
   let workspace_config = Mcp_server.workspace_config state in
   fork_logged_fiber
     ~sw
@@ -2131,7 +2105,6 @@ let start_keeper_loops
       ~claimed_persistence
       ~sw
       ~clock
-      ~mono_clock
       ~net
       ~proc_mgr
       (state : Mcp_server.server_state)
@@ -2155,7 +2128,6 @@ let start_keeper_loops
           ~workspace_scope
           ~sw
           ~clock
-          ~mono_clock
           ~net
           ~proc_mgr
           state

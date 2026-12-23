@@ -172,7 +172,6 @@
   masc.host_config
   masc.dashboard_eval_feed
   masc.telemetry_coverage_gap
-  masc.telemetry_unified_source
   masc.keeper_contract
   masc.keeper_log_history
   masc.keeper_efficiency

@@ -2455,9 +2455,8 @@ let test_explicit_fleet_and_plain_announcement () =
 ;;
 
 let test_workspace_message_mutation_invalidates_the_workspace () =
-  with_workspace_env @@ fun env config ->
+  with_workspace @@ fun config ->
   Eio.Switch.run @@ fun sw ->
-  let state = Mcp_server.For_testing.create_state ~base_path:config.base_path in
   let unrelated_projection = ref 0 in
   let read key counter =
     Dashboard_cache.get_or_compute key ~ttl:120.0 (Pool_work.cpu ~name:__FUNCTION__ (fun () ->
@@ -2473,27 +2472,18 @@ let test_workspace_message_mutation_invalidates_the_workspace () =
   in
   ignore (read "unrelated:message-mutation" unrelated_projection);
   let previous = Atomic.get Workspace_hooks.on_workspace_message_mutation_fn in
-  let received = Eio.Stream.create 8 in
-  let scope = Mcp_server.workspace_scope state in
-  Server_observation_input.subscribe ~sw ~base_path:config.base_path
-    ~observer_instance_id:(Server_observer_scope.instance_id scope) (fun input ->
-      match input with
-      | Server_observation_input.Workspace_messages _ -> Eio.Stream.add received input
-      | _ -> ());
   Fun.protect
     ~finally:(fun () ->
       Atomic.set Workspace_hooks.on_workspace_message_mutation_fn previous;
       Dashboard_cache.invalidate_all ())
     (fun () ->
-      Broadcast_wakeup.install_workspace_message_mutation_invalidation
-        ~state ~sw ~mono_clock:(Eio.Stdenv.mono_clock env);
+      Broadcast_wakeup.install_workspace_message_mutation_invalidation ~sw;
       (Atomic.get Workspace_hooks.on_workspace_message_mutation_fn)
         config
         ~request_id:"wmsg-00message0000001"
         ~mention_delivery:Masc_domain.Mention_accepted;
       ignore (read "unrelated:message-mutation" unrelated_projection);
       check int "unrelated projection preserved" 1 !unrelated_projection;
-      ignore (Eio.Stream.take received);
       check (list string) "full log starts empty" [] (recent ~posted_only:false);
       check (list string) "post view starts empty" [] (recent ~posted_only:true);
       let content = "Original committed system-record observation" in
@@ -2501,9 +2491,6 @@ let test_workspace_message_mutation_invalidates_the_workspace () =
           config ~from_agent:"source-writer" ~content with
         | Ok delivery -> delivery
         | Error _ -> fail "the original workspace message did not commit" in
-      check bool "actual durable broadcast reaches its direct consumer" true
-        (Eio.Stream.take received = Server_observation_input.Workspace_messages {
-          request_id = delivery.request_id; mention_delivery = Masc_domain.Mention_passive });
       (match Workspace.find_broadcast ~request_id:delivery.request_id config
           ~from_agent:"source-writer" ~content with
        | Ok (Some stored) -> check string "hint retains the exact committed message"

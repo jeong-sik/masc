@@ -116,7 +116,6 @@
   (re_export masc.otel_spans)
   (re_export masc.otel_metric_store)
   (re_export masc.telemetry_coverage_gap)
-  (re_export masc.telemetry_unified_source)
   (re_export masc.types_boundary)
   (re_export masc.voice_bridge_core)
   (re_export masc.voice_config)

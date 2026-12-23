@@ -50,33 +50,51 @@ let confirm requested reply =
     Error (Journal_kept { requested; reply })
 ;;
 
-let set_journal db journal =
-  let sql = journal_mode_sql journal in
-  match Sqlite3.prepare db sql with
-  | exception (Sqlite3.Error detail | Sqlite3.SqliteError detail) ->
-    Error (Journal_pragma_failed (sql ^ ": " ^ detail))
-  | stmt ->
-    let reply =
-      match Sqlite3.step stmt with
-      | rc when rc = Sqlite3.Rc.ROW -> Ok (Sqlite3.column_text stmt 0)
-      | rc -> Error (failure db sql rc)
-      | exception (Sqlite3.Error detail | Sqlite3.SqliteError detail) ->
-        Error (sql ^ ": " ^ detail)
-    in
-    let finalized = Sqlite3.finalize stmt in
-    (match reply with
-     | Error detail -> Error (Journal_pragma_failed detail)
-     | Ok _ when not (Sqlite3.Rc.is_success finalized) ->
-       Error (Journal_pragma_failed (failure db sql finalized))
-     | Ok reply -> confirm journal reply)
-;;
-
 let exec db sql =
   match Sqlite3.exec db sql with
   | rc when Sqlite3.Rc.is_success rc -> Ok ()
   | rc -> Error (failure db sql rc)
   | exception (Sqlite3.Error detail | Sqlite3.SqliteError detail) ->
     Error (sql ^ ": " ^ detail)
+;;
+
+type pragma_reply =
+  | Mode_in_force of string
+  | Writer_active
+  | Refused of string
+
+let journal_pragma db sql =
+  match Sqlite3.prepare db sql with
+  | exception (Sqlite3.Error detail | Sqlite3.SqliteError detail) ->
+    Refused (sql ^ ": " ^ detail)
+  | stmt ->
+    let reply =
+      match Sqlite3.step stmt with
+      | rc when rc = Sqlite3.Rc.ROW -> Mode_in_force (Sqlite3.column_text stmt 0)
+      | rc when rc = Sqlite3.Rc.BUSY -> Writer_active
+      | rc -> Refused (failure db sql rc)
+      | exception (Sqlite3.Error detail | Sqlite3.SqliteError detail) ->
+        Refused (sql ^ ": " ^ detail)
+    in
+    let finalized = Sqlite3.finalize stmt in
+    (match reply with
+     | Mode_in_force _ when not (Sqlite3.Rc.is_success finalized) ->
+       Refused (failure db sql finalized)
+     | Mode_in_force _ | Writer_active | Refused _ -> reply)
+;;
+
+(* The pragma that changes the mode reads the file first and only then takes the
+   write lock, and SQLite does not wait for a lock it wants to raise: with
+   another writer active the pragma answers BUSY at once, whatever busy_timeout
+   says. BEGIN IMMEDIATE does wait, so that writer's end is awaited there. *)
+let rec set_journal db journal =
+  match journal_pragma db (journal_mode_sql journal) with
+  | Mode_in_force reply -> confirm journal reply
+  | Refused detail -> Error (Journal_pragma_failed detail)
+  | Writer_active ->
+    (match Result.bind (exec db "BEGIN IMMEDIATE") (fun () -> exec db "COMMIT") with
+     | Ok () -> set_journal db journal
+     | Error detail -> Error (Journal_pragma_failed detail))
 ;;
 
 let open_mode = function

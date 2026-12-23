@@ -129,6 +129,59 @@ let test_conversation_older_than_its_record () =
   | Run -> fail "a row that names unknown must ask"
 ;;
 
+(* A scheduled turn has no principal. The words of a person who may order the
+   Keeper ask nothing there; a colleague's do, until the records say the
+   colleague may order it too. *)
+let test_managers_words_in_a_turn_nobody_opened () =
+  with_session ~writers:{|"linked_person", "stranger", "bot"|}
+  @@ fun ~clock:_ ~(installation : F.t) ~turn ~restart:_ ~place ~write:_ ->
+  let asks () =
+    match Outside.check turn ~identity_tool_index ~tool_name ~input with
+    | Ask _ -> true
+    | Run -> false
+    | Reject detail -> fail detail
+  in
+  ok (Record.enter place [L.Masc_person installation.admin_user_id]);
+  check bool "the manager's own words" false (asks ());
+  ok (Record.enter place [L.Masc_person installation.worker_user_id]);
+  check bool "a colleague's words beside them" true (asks ());
+  (match F.grant_worker_admin installation with
+   | Ok (_ : Authz_zone.committed) -> ()
+   | Error why -> fail (Authz_zone.error_detail why));
+  check bool "the colleague now manages the Keeper" false (asks ());
+  ok (Record.enter place [L.Bot_app "B1"]);
+  check bool "an app's words" true (asks ())
+;;
+
+(* The manager asks the Keeper about a held call before answering it. Their
+   words leave the question as it was; a colleague's make it another one. *)
+let test_manager_speaks_after_the_question () =
+  with_session ~writers:{|"linked_person", "bot"|}
+  @@ fun ~clock:_ ~(installation : F.t) ~turn ~restart:_ ~place ~write:_ ->
+  let manager = L.Masc_person installation.admin_user_id in
+  let ask () =
+    match Outside.check turn ~identity_tool_index ~tool_name ~input with
+    | Ask review -> review
+    | Reject detail -> fail detail
+    | Run -> fail "the app's words must ask"
+  in
+  ok (Record.enter place [L.Bot_app "B1"]);
+  let review = ask () in
+  ok (Record.enter place [manager]);
+  check bool "the manager can still answer" true (Outside.accepts review manager);
+  check bool "the same question comes again" true
+    (Yojson.Safe.equal (Outside.scope review) (Outside.scope (ask ())));
+  F.with_unreadable_zone (fun () ->
+    check bool "unread accounts keep the question" true
+      (Outside.check_reviewer review manager
+       = Registry.Verification_pending Registry.Authority_snapshot);
+    match Outside.check turn ~identity_tool_index ~tool_name ~input with
+    | Reject _ -> ()
+    | Run | Ask _ -> fail "unread accounts cannot put a new question");
+  ok (Record.enter place [L.Masc_person installation.worker_user_id]);
+  check bool "a colleague's words drop the approval" false (Outside.accepts review manager)
+;;
+
 let set_mode (installation : F.t) mode =
   let config = Workspace.default_config installation.base_path in
   ignore (ok (Keeper_gate_mode.set config ~actor:"test" mode))
@@ -633,15 +686,19 @@ let test_mixed_user () =
   let team = "T0TEAM1" and user = "U0PRIOR" in
   ignore (F.register_slack_owner installation ~keeper:keeper_name
     ~owner:installation.admin_user_id ~team ~user ~app_id:"A0LUNA");
-  grant_admin installation;
-  ok (Record.enter place [L.Slack_account (Some team, user); L.Bot_app "B1"]);
+  ok (Record.enter place
+    [ L.Slack_account (Some team, user); L.Masc_person installation.admin_user_id
+    ; L.Masc_person installation.worker_user_id; L.Bot_app "B1" ]);
   match Outside.check turn ~identity_tool_index ~tool_name ~input with
   | Ask review ->
-    check bool "a linked writer is still a writer without an installed app" false
+    check bool "the manager who talked in the session can decide" true
       (Outside.accepts review (L.Masc_person installation.admin_user_id));
     check bool "a disconnected Slack account cannot decide" false
       (Outside.accepts review (L.Slack_account (Some team, user)));
-    check bool "an independent manager can decide" true
+    check bool "a colleague who wrote in the session cannot decide" false
+      (Outside.accepts review (L.Masc_person installation.worker_user_id));
+    grant_admin installation;
+    check bool "the colleague can once the records let them order the Keeper" true
       (Outside.accepts review (L.Masc_person installation.worker_user_id))
   | Run | Reject _ -> fail "the bot's text requires review"
 ;;
@@ -713,13 +770,14 @@ let test_approved_review_waits_for_accounts ~resuming () =
   install ();
   ok (Record.enter place [L.Web_domain "news.example.org"]);
   let ids = ref [] in
+  let gate ?cycle_grant review =
+    Outside.gate review ?cycle_grant ~causal_context:None
+      ~on_deferred:(fun ~approval_id -> ids := approval_id :: !ids) ()
+  in
   let run ?cycle_grant () =
-    match Outside.check turn ~identity_tool_index ~tool_name ~input with
-    | Ask review ->
-      Outside.gate review ?cycle_grant ~causal_context:None
-        ~on_deferred:(fun ~approval_id -> ids := approval_id :: !ids) ()
-    | Reject detail -> fail detail
-    | Run -> fail "a web source requires human approval"
+    Outside.before_call turn ~identity_tool_index
+      ~on_review:(fun review -> gate ?cycle_grant review)
+      (Agent_core.Hooks.PreToolUse { invocation = invocation (); tool_name; input; usage = None })
   in
   let id =
     let outcome = run () in
@@ -740,11 +798,20 @@ let test_approved_review_waits_for_accounts ~resuming () =
   let state () = Queue.approved_resolution_state ~base_path ~id
     |> Result.map_error Result_row.grant_error_to_string |> ok in
   check bool "the approved call is ready" true (state () = Result_row.Resolution_unconsumed);
+  let review = match Outside.check turn ~identity_tool_index ~tool_name ~input with
+    | Ask review -> review
+    | Reject detail -> fail detail
+    | Run -> fail "a web source requires human approval"
+  in
   F.with_unreadable_zone (fun () ->
     let cycle_grant = if resuming then Some cycle_grant else None in
-    match run ?cycle_grant () with
-    | Block _ -> ()
-    | _ -> fail "the tool must wait for the reviewer check");
+    let waits what = function
+      | Agent_core.Hooks.Block _ -> ()
+      | _ -> fail what
+    in
+    waits "the tool must wait for the account records" (run ?cycle_grant ());
+    (* The records can also go away after the question was put. *)
+    waits "the tool must wait for the reviewer check" (gate ?cycle_grant review));
   install ();
   check bool "the same durable grant remains" true (state () = Result_row.Resolution_unconsumed);
   check int "the caller received no replacement question" 1 (List.length !ids);
@@ -812,6 +879,52 @@ let test_judge_releases_a_chat_call () =
   | _ -> fail "Manual leaves the call to a person even after the judge approved it"
 ;;
 
+(* The judge's approval is read again before the call runs. A manager who spoke
+   since leaves it as it was; a colleague's words need a new answer. *)
+let test_judge_approval_after_new_words ~colleague () =
+  with_session ~persist:true ~mode:Keeper_gate_mode.Always_allow
+  @@ fun ~clock:_ ~(installation : F.t) ~turn ~restart:_ ~place ~write:_ ->
+  let module Queue = Keeper_approval_queue in
+  let module Rule_types = Keeper_approval_queue_rules_types in
+  let base_path = installation.base_path in
+  Fun.protect ~finally:Queue.For_testing.reset_runtime_state @@ fun () ->
+  ignore (Queue.install_persistence ~base_path
+          |> Result.map_error Keeper_approval_queue_result.install_error_to_string |> ok);
+  ok (Record.enter place [L.Web_domain "news.example.org"]);
+  let ids = ref [] in
+  let run ?cycle_grant () =
+    Outside.before_call turn ~identity_tool_index
+      ~on_review:(fun review ->
+        check bool "the judge answers this call" true (Outside.answerer review = L.Asks_judge);
+        Outside.gate review ?cycle_grant ~causal_context:None
+          ~on_deferred:(fun ~approval_id -> ids := approval_id :: !ids) ())
+      (Agent_core.Hooks.PreToolUse { invocation = invocation (); tool_name; input; usage = None })
+  in
+  let id =
+    let outcome = run () in
+    match outcome, !ids with
+    | Block _, [Some id] -> id
+    | _ -> fail "expected one initial question"
+  in
+  ignore (Queue.resolve_with_policy ~base_path ~id ~decision:Rule_types.Decision.Approve
+            ~source:Rule_types.Auto_judge ~created_by:"auto_judge:run" ()
+          |> Result.map_error Queue.resolve_error_to_string |> ok);
+  let speaker = if colleague then installation.worker_user_id else installation.admin_user_id in
+  ok (Record.enter place [L.Masc_person speaker]);
+  let channel = ok (Keeper_continuation_channel.keeper ~keeper_name) in
+  let cycle_grant =
+    Keeper_gate.cycle_grant_of_resolution { approval_id = id; channel; decision = Hitl_approved }
+    |> Option.get
+  in
+  let outcome = run ~cycle_grant () in
+  match colleague, outcome, !ids with
+  | false, Continue, [Some _] -> ()
+  | false, _, _ -> fail "the manager's words dropped the judge's approval"
+  | true, Block _, [Some next; Some _] ->
+    check bool "the colleague's words make another question" false (String.equal next id)
+  | true, _, _ -> fail "the judge's approval covered words it never saw"
+;;
+
 let test_no_chat () =
   with_session @@ fun ~clock:_ ~(installation : F.t) ~turn ~restart:_ ~place ~write:_ ->
   let base_path = installation.base_path in
@@ -847,6 +960,10 @@ let test_no_chat () =
 let () =
   run "Keeper approvals for outside text"
     [ "source", [ test_case "fresh record and live rules" `Quick test_policy
+                ; test_case "a manager's words in a turn nobody opened" `Quick
+                    test_managers_words_in_a_turn_nobody_opened
+                ; test_case "a manager speaks after the question" `Quick
+                    test_manager_speaks_after_the_question
                 ; test_case "the Gate mode chooses who answers" `Quick test_mode_chooses_who_answers
                 ; test_case "an account that could not be read asks" `Quick test_unread_account_asks
                 ; test_case "a conversation older than its record follows the row" `Quick
@@ -857,7 +974,7 @@ let () =
                     (test_auto_owner ~rechecking:true)
                 ; test_case "Slack grant ended or replaced" `Quick test_slack_sender
                 ; test_case "Discord uses its own admission" `Quick test_discord_sender
-                ; test_case "a past Slack writer still needs another manager" `Quick test_mixed_user ]
+                ; test_case "a manager who wrote in the session answers" `Quick test_mixed_user ]
     ; "host", [ test_case "Yolo still waits" `Quick test_chat
               ; test_case "writer joins a pending review" `Quick (test_changed_review `Pending)
               ; test_case "writer joins a remembered review" `Quick (test_changed_review `Remembered)
@@ -867,5 +984,9 @@ let () =
               ; test_case "a wake survives an account outage" `Quick
                   (test_approved_review_waits_for_accounts ~resuming:true)
               ; test_case "the judge releases a chat call" `Quick test_judge_releases_a_chat_call
+              ; test_case "a manager speaks after the judge approved" `Quick
+                  (test_judge_approval_after_new_words ~colleague:false)
+              ; test_case "a colleague speaks after the judge approved" `Quick
+                  (test_judge_approval_after_new_words ~colleague:true)
               ; test_case "no chat parks the call" `Quick test_no_chat ]
     ]

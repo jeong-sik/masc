@@ -48,6 +48,22 @@ for (const [what, times] of Object.entries(seen)) assert.ok(times > 100, `${what
 assert.ok(refusals.get('cut short') > 50 && refusals.get('compressed') > 0, 'refused fonts')
 assert.ok(refusedWhole < 20, `${refusedWhole} whole fonts refused`)
 
+// A mistake of the page is a JavaScript error, and the notes go on after it.
+const line = readFileSync(process.argv[2], 'utf8').split('\n').find((l) => l.includes('"soundAt"'))
+const read = musicRules.read(Uint8Array.from(Buffer.from(JSON.parse(line).font, 'hex')))
+const player = read.player(44100)
+const notANumber = (name) => ({ name: 'RangeError', message: `${name} is not a whole number in range` })
+assert.throws(() => player.pass(NaN), notANumber('frames'))
+assert.throws(() => player.pass(2 ** 20 + 1), notANumber('frames'))
+assert.throws(() => player.hear(0, 0x90, 128, 1), notANumber('first'))
+assert.throws(() => player.hear(0, 0x90, 60, -1), notANumber('second'))
+assert.throws(() => player.moment().hear(0, 256, 0, 0), notANumber('status'))
+assert.throws(() => player.prepare(129, 0), notANumber('bank'))
+assert.deepEqual(player.pass(64), [])
+for (const rate of [0, 0.5, NaN, 2 ** 18]) {
+  assert.equal(read.player(rate).refused, 'rate is not a whole number in range')
+}
+
 const empty = musicRules.read(new Uint8Array(0))
 assert.equal(empty.refused, 'not a SoundFont file')
 console.log(JSON.stringify(seen), JSON.stringify(Object.fromEntries(refusals)), 'the same answers')

@@ -60,29 +60,6 @@ type index_page =
   ; ip_skipped_rows : int
   }
 
-type diff_line =
-  | Diff_context of
-      { old_line : int
-      ; new_line : int
-      ; text : string
-      }
-  | Diff_removed of
-      { old_line : int
-      ; text : string
-      }
-  | Diff_added of
-      { new_line : int
-      ; text : string
-      }
-
-type diff_hunk =
-  { dh_old_start : int
-  ; dh_old_count : int
-  ; dh_new_start : int
-  ; dh_new_count : int
-  ; dh_lines : diff_line list
-  }
-
 type block_diff =
   | Block_added of
       { id : Prompt_block_id.t
@@ -90,7 +67,7 @@ type block_diff =
       ; to_sha256 : string
       ; to_destination : block_destination
       ; added_lines : int
-      ; hunks : diff_hunk list
+      ; hunks : Line_diff.hunk list
       }
   | Block_removed of
       { id : Prompt_block_id.t
@@ -98,7 +75,7 @@ type block_diff =
       ; from_sha256 : string
       ; from_destination : block_destination
       ; removed_lines : int
-      ; hunks : diff_hunk list
+      ; hunks : Line_diff.hunk list
       }
   | Block_changed of
       { id : Prompt_block_id.t
@@ -111,7 +88,7 @@ type block_diff =
       ; to_destination : block_destination
       ; added_lines : int
       ; removed_lines : int
-      ; hunks : diff_hunk list
+      ; hunks : Line_diff.hunk list
       }
   | Block_unchanged of
       { id : Prompt_block_id.t
@@ -130,13 +107,13 @@ type carrier_diff =
       { to_bytes : int
       ; to_sha256 : string
       ; added_lines : int
-      ; hunks : diff_hunk list
+      ; hunks : Line_diff.hunk list
       }
   | Carrier_removed of
       { from_bytes : int
       ; from_sha256 : string
       ; removed_lines : int
-      ; hunks : diff_hunk list
+      ; hunks : Line_diff.hunk list
       }
   | Carrier_changed of
       { from_bytes : int
@@ -146,7 +123,7 @@ type carrier_diff =
       ; to_sha256 : string
       ; added_lines : int
       ; removed_lines : int
-      ; hunks : diff_hunk list
+      ; hunks : Line_diff.hunk list
       }
 
 type prompt_diff =
@@ -910,9 +887,7 @@ let list_recent ~config ~keeper ~limit =
         })
 ;;
 
-(* --- Pure Linear-Space Line Diff (Hirschberg LCS + Unified Hunks) --- *)
-
-let unified_context_lines = 3
+(* --- Line Diff --- *)
 
 let split_lines_single text =
   if String.length text = 0
@@ -939,194 +914,9 @@ let split_lines_pair ~before ~after =
     , Array.of_list (String.split_on_char '\n' after) )
 ;;
 
-let lcs_row ~reverse a a0 a_len b b0 b_len =
-  let prev = Array.make (b_len + 1) 0 in
-  let curr = Array.make (b_len + 1) 0 in
-  for i = 0 to a_len - 1 do
-    let ai = if reverse then a.(a0 + a_len - 1 - i) else a.(a0 + i) in
-    curr.(0) <- 0;
-    for j = 0 to b_len - 1 do
-      let bj = if reverse then b.(b0 + b_len - 1 - j) else b.(b0 + j) in
-      curr.(j + 1)
-      <- (if String.equal ai bj
-          then prev.(j) + 1
-          else Int.max prev.(j + 1) curr.(j))
-    done;
-    Array.blit curr 0 prev 0 (b_len + 1)
-  done;
-  prev
-;;
-
-let rec hirschberg a a0 a_len b b0 b_len acc =
-  let p = ref 0 in
-  while !p < a_len && !p < b_len && String.equal a.(a0 + !p) b.(b0 + !p) do
-    incr p
-  done;
-  let acc = ref acc in
-  for k = 0 to !p - 1 do
-    acc :=
-      Diff_context { old_line = a0 + k + 1; new_line = b0 + k + 1; text = a.(a0 + k) }
-      :: !acc
-  done;
-  let a0' = a0 + !p in
-  let a_len' = a_len - !p in
-  let b0' = b0 + !p in
-  let b_len' = b_len - !p in
-  let s = ref 0 in
-  while
-    !s < a_len'
-    && !s < b_len'
-    && String.equal a.(a0' + a_len' - 1 - !s) b.(b0' + b_len' - 1 - !s)
-  do
-    incr s
-  done;
-  let a_mid = a_len' - !s in
-  let b_mid = b_len' - !s in
-  let mid_acc =
-    if a_mid = 0
-    then (
-      let cur = ref !acc in
-      for j = 0 to b_mid - 1 do
-        cur := Diff_added { new_line = b0' + j + 1; text = b.(b0' + j) } :: !cur
-      done;
-      !cur)
-    else if b_mid = 0
-    then (
-      let cur = ref !acc in
-      for i = 0 to a_mid - 1 do
-        cur := Diff_removed { old_line = a0' + i + 1; text = a.(a0' + i) } :: !cur
-      done;
-      !cur)
-    else if a_mid = 1
-    then (
-      let target = a.(a0') in
-      let found = ref (-1) in
-      let j = ref 0 in
-      while !j < b_mid && !found < 0 do
-        if String.equal target b.(b0' + !j) then found := !j;
-        incr j
-      done;
-      let cur = ref !acc in
-      if !found >= 0
-      then (
-        for k = 0 to !found - 1 do
-          cur := Diff_added { new_line = b0' + k + 1; text = b.(b0' + k) } :: !cur
-        done;
-        cur :=
-          Diff_context { old_line = a0' + 1; new_line = b0' + !found + 1; text = target }
-          :: !cur;
-        for k = !found + 1 to b_mid - 1 do
-          cur := Diff_added { new_line = b0' + k + 1; text = b.(b0' + k) } :: !cur
-        done;
-        !cur)
-      else (
-        cur := Diff_removed { old_line = a0' + 1; text = target } :: !cur;
-        for k = 0 to b_mid - 1 do
-          cur := Diff_added { new_line = b0' + k + 1; text = b.(b0' + k) } :: !cur
-        done;
-        !cur))
-    else (
-      let mid = a_mid / 2 in
-      let fwd = lcs_row ~reverse:false a a0' mid b b0' b_mid in
-      let bwd = lcs_row ~reverse:true a (a0' + mid) (a_mid - mid) b b0' b_mid in
-      let best_k = ref 0 in
-      let best_score = ref (-1) in
-      for k = 0 to b_mid do
-        let score = fwd.(k) + bwd.(b_mid - k) in
-        if score > !best_score
-        then (
-          best_score := score;
-          best_k := k)
-      done;
-      let left_acc = hirschberg a a0' mid b b0' !best_k !acc in
-      hirschberg
-        a
-        (a0' + mid)
-        (a_mid - mid)
-        b
-        (b0' + !best_k)
-        (b_mid - !best_k)
-        left_acc)
-  in
-  let out = ref mid_acc in
-  for k = 0 to !s - 1 do
-    out :=
-      Diff_context
-        { old_line = a0' + a_mid + k + 1
-        ; new_line = b0' + b_mid + k + 1
-        ; text = a.(a0' + a_mid + k)
-        }
-      :: !out
-  done;
-  !out
-;;
-
-let group_hunks (lines : diff_line list) =
-  let arr = Array.of_list lines in
-  let len = Array.length arr in
-  if len = 0
-  then [], 0, 0
-  else (
-    let old_before = Array.make (len + 1) 0 in
-    let new_before = Array.make (len + 1) 0 in
-    let removed_total = ref 0 in
-    let added_total = ref 0 in
-    let ranges_rev = ref [] in
-    for i = 0 to len - 1 do
-      let ob = old_before.(i) in
-      let nb = new_before.(i) in
-      match arr.(i) with
-      | Diff_context _ ->
-        old_before.(i + 1) <- ob + 1;
-        new_before.(i + 1) <- nb + 1
-      | Diff_removed _ ->
-        old_before.(i + 1) <- ob + 1;
-        new_before.(i + 1) <- nb;
-        incr removed_total;
-        let lo = Int.max 0 (i - unified_context_lines) in
-        let hi = Int.min (len - 1) (i + unified_context_lines) in
-        ranges_rev :=
-          (match !ranges_rev with
-           | (prev_lo, prev_hi) :: rest when lo <= prev_hi + 1 ->
-             (prev_lo, Int.max prev_hi hi) :: rest
-           | ([] | _ :: _) as current -> (lo, hi) :: current)
-      | Diff_added _ ->
-        old_before.(i + 1) <- ob;
-        new_before.(i + 1) <- nb + 1;
-        incr added_total;
-        let lo = Int.max 0 (i - unified_context_lines) in
-        let hi = Int.min (len - 1) (i + unified_context_lines) in
-        ranges_rev :=
-          (match !ranges_rev with
-           | (prev_lo, prev_hi) :: rest when lo <= prev_hi + 1 ->
-             (prev_lo, Int.max prev_hi hi) :: rest
-           | ([] | _ :: _) as current -> (lo, hi) :: current)
-    done;
-    let hunks =
-      List.rev !ranges_rev
-      |> List.map (fun (lo, hi) ->
-        let dh_lines =
-          List.init (hi - lo + 1) (fun offset -> arr.(lo + offset))
-        in
-        let dh_old_count = old_before.(hi + 1) - old_before.(lo) in
-        let dh_new_count = new_before.(hi + 1) - new_before.(lo) in
-        let dh_old_start =
-          old_before.(lo) + if dh_old_count = 0 then 0 else 1
-        in
-        let dh_new_start =
-          new_before.(lo) + if dh_new_count = 0 then 0 else 1
-        in
-        { dh_old_start; dh_old_count; dh_new_start; dh_new_count; dh_lines })
-    in
-    hunks, !added_total, !removed_total)
-;;
-
 let diff_texts ~before ~after =
-  let a, b = split_lines_pair ~before ~after in
-  let flat =
-    hirschberg a 0 (Array.length a) b 0 (Array.length b) [] |> List.rev
-  in
-  group_hunks flat
+  let before, after = split_lines_pair ~before ~after in
+  Line_diff.hunks ~before ~after
 ;;
 
 let all_added_hunks text =
@@ -1135,13 +925,13 @@ let all_added_hunks text =
   if count = 0
   then [], 0
   else
-    ( [ { dh_old_start = 0
-        ; dh_old_count = 0
-        ; dh_new_start = 1
-        ; dh_new_count = count
-        ; dh_lines =
+    ( [ { Line_diff.old_start = 0
+        ; old_count = 0
+        ; new_start = 1
+        ; new_count = count
+        ; lines =
             List.init count (fun idx ->
-              Diff_added { new_line = idx + 1; text = lines.(idx) })
+              Line_diff.Added { new_line = idx + 1; text = lines.(idx) })
         }
       ]
     , count )
@@ -1153,13 +943,13 @@ let all_removed_hunks text =
   if count = 0
   then [], 0
   else
-    ( [ { dh_old_start = 1
-        ; dh_old_count = count
-        ; dh_new_start = 0
-        ; dh_new_count = 0
-        ; dh_lines =
+    ( [ { Line_diff.old_start = 1
+        ; old_count = count
+        ; new_start = 0
+        ; new_count = 0
+        ; lines =
             List.init count (fun idx ->
-              Diff_removed { old_line = idx + 1; text = lines.(idx) })
+              Line_diff.Removed { old_line = idx + 1; text = lines.(idx) })
         }
       ]
     , count )
@@ -1423,20 +1213,20 @@ let index_page_to_json page =
 ;;
 
 let diff_line_to_json = function
-  | Diff_context { old_line; new_line; text } ->
+  | Line_diff.Context { old_line; new_line; text } ->
     `Assoc
       [ "kind", `String "context"
       ; "old_line", `Int old_line
       ; "new_line", `Int new_line
       ; "text", `String text
       ]
-  | Diff_removed { old_line; text } ->
+  | Line_diff.Removed { old_line; text } ->
     `Assoc
       [ "kind", `String "removed"
       ; "old_line", `Int old_line
       ; "text", `String text
       ]
-  | Diff_added { new_line; text } ->
+  | Line_diff.Added { new_line; text } ->
     `Assoc
       [ "kind", `String "added"
       ; "new_line", `Int new_line
@@ -1444,13 +1234,13 @@ let diff_line_to_json = function
       ]
 ;;
 
-let diff_hunk_to_json hunk =
+let diff_hunk_to_json (hunk : Line_diff.hunk) =
   `Assoc
-    [ "old_start", `Int hunk.dh_old_start
-    ; "old_count", `Int hunk.dh_old_count
-    ; "new_start", `Int hunk.dh_new_start
-    ; "new_count", `Int hunk.dh_new_count
-    ; "lines", `List (List.map diff_line_to_json hunk.dh_lines)
+    [ "old_start", `Int hunk.old_start
+    ; "old_count", `Int hunk.old_count
+    ; "new_start", `Int hunk.new_start
+    ; "new_count", `Int hunk.new_count
+    ; "lines", `List (List.map diff_line_to_json hunk.lines)
     ]
 ;;
 

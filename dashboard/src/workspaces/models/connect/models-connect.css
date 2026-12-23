@@ -83,6 +83,8 @@
 .mdl-shown { max-block-size: 9em; overflow: auto; padding: var(--sp-2); border-radius: var(--radius-md); background: var(--bg-0); color: var(--fg-3); font-size: var(--fs-11); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
 /* A screen comes whole, with its rows as they are. The list around it is what scrolls down. */
 .mdl-shown[data-screen="true"] { max-block-size: none; white-space: pre; overflow-wrap: normal; }
+/* A word as short as “Up” leaves too little to touch. */
+.mdl-keys > button { min-inline-size: var(--mobile-touch-target-min); }
 
 /* ── What came of it ── */
 .mdl-outcome { display: flex; flex-direction: column; gap: 2px; }

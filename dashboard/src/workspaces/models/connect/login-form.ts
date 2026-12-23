@@ -1,11 +1,12 @@
 /** A login that is shown inside its row: the page to open, the code to type there, and a field for what the program is sent. */
 
-import { useEffect, useId, useRef, type SyntheticEvent } from 'react'
+import { useEffect, useId, useRef, type KeyboardEvent, type SyntheticEvent } from 'react'
 import { html } from '../../../lib/html'
 import { say } from '../words'
 import { CopyPress, isFocusLost, OutcomeLines, PageLink, Press } from './connect-parts'
 import { shownOf, takesLine, type LoginView } from './login-view'
 import type { RowOutcome } from './row-state'
+import type { LoginInput } from './sign-in'
 
 /** Where a person signs in. A program that writes a code, or draws a terminal, does not say that it opened the page. */
 function LoginPage({ page, code, drawsScreen }: Pick<LoginView, 'page' | 'code' | 'drawsScreen'>) {
@@ -31,19 +32,28 @@ function LoginPage({ page, code, drawsScreen }: Pick<LoginView, 'page' | 'code' 
   `
 }
 
+interface LineProps {
+  readonly login: LoginView
+  readonly onSay: (input: LoginInput) => void
+}
+
 /** Sends a line to the program. The server does not say whether it waits for one, so the words say when to. */
-function LineForm({ login, onSay }: { readonly login: LoginView; readonly onSay: (line: string) => void }) {
-  const { drawsScreen, sent } = login
+function LineForm({ login: { drawsScreen, sent }, onSay }: LineProps) {
   const field = useRef<HTMLInputElement>(null)
+  /** What of the field was sent. It stays there until it has arrived, so that nobody has to look for it again. */
+  const out = useRef('')
   const id = useId()
-  const isSending = sent.kind === 'sending'
+  useEffect(() => {
+    // It can arrive after the press was called a failure. What arrives after a key was sent is that key.
+    if (sent.kind === 'delivered' && field.current?.value === out.current) field.current.value = ''
+    if (sent.kind === 'delivered' || (sent.kind === 'sending' && sent.what === 'key')) out.current = ''
+  }, [sent])
   const send = () => {
-    if (isSending || !field.current) return
+    if (sent.kind === 'sending' || !field.current) return
     const line = field.current.value.trim()
-    // Enter alone says something to a program in a terminal only.
-    if (line === '' && !drawsScreen) return field.current.focus()
-    field.current.value = ''
-    onSay(line)
+    if (line === '') return field.current.focus()
+    out.current = field.current.value
+    onSay({ kind: 'text', text: line })
   }
   return html`
     <form className="mdl-key-form" autoComplete="off" onSubmit=${(event: SyntheticEvent) => { event.preventDefault(); send() }}>
@@ -52,23 +62,51 @@ function LineForm({ login, onSay }: { readonly login: LoginView; readonly onSay:
         : say('브라우저가 코드를 보여 주면 여기에 붙여 넣으세요.', 'If the browser shows a code, paste it here.')}</label>
       <div className="mdl-key-line">
         <input id=${id} ref=${field} className="ap-input" type="text" autoComplete="off" autoCapitalize="off" spellCheck=${false} />
-        <${Press} isSubmit=${true} isWaiting=${isSending}>${say('보내기', 'Send')}<//>
-        ${drawsScreen && html`<${Press} isWaiting=${isSending} onPress=${() => onSay('')}>${say('Enter 누르기', 'Press Enter')}<//>`}
+        <${Press} isSubmit=${true} isWaiting=${sent.kind === 'sending'}>${say('보내기', 'Send')}<//>
       </div>
-      <div role="status">${sent.kind === 'delivered' && !drawsScreen && html`<p className="mdl-hint">${say('보냈습니다.', 'Sent.')}</p>`}</div>
       ${sent.kind === 'not_sent' && html`<p className="ap-field-error" role="alert">${say('보내지 못했습니다.', 'Could not send it.')} ${sent.why}</p>`}
     </form>
   `
 }
 
-export function LoginProgress({ login, onSay, onStop }: {
-  readonly login: LoginView
-  readonly onSay: (line: string) => void
-  readonly onStop: () => void
-}) {
+const KEYS = { ArrowUp: 'up', ArrowDown: 'down', Enter: 'enter' } as const
+type Key = (typeof KEYS)[keyof typeof KEYS]
+
+/** Sends the keys one after the other as they were pressed. A lost one would leave a menu on another line than the person counts on. */
+function useKeys({ login: { sent }, onSay }: LineProps): (key: Key) => void {
+  const waiting = useRef<Key[]>([])
+  useEffect(() => {
+    if (sent.kind === 'not_sent') waiting.current = []
+    const next = sent.kind === 'delivered' ? waiting.current.shift() : undefined
+    if (next) onSay({ kind: 'key', key: next })
+  }, [sent, onSay])
+  return (key) => {
+    if (sent.kind === 'sending') waiting.current.push(key)
+    else onSay({ kind: 'key', key })
+  }
+}
+
+/** The key a press on the keyboard is for the program. A button and a field keep what they need for themselves. */
+function keyFor({ key, target, repeat, altKey, ctrlKey, metaKey, shiftKey, nativeEvent }: KeyboardEvent): Key | null {
+  if (!(key === 'ArrowUp' || key === 'ArrowDown' || key === 'Enter') || altKey || ctrlKey || metaKey || shiftKey || nativeEvent.isComposing) return null
+  const isEmpty = !(target instanceof HTMLInputElement) || target.value === ''
+  // Held down since it started the login, Enter would choose the first line of a menu nobody has read.
+  const mayEnter = !repeat && !(target instanceof HTMLButtonElement || target instanceof HTMLAnchorElement)
+  return isEmpty && (key !== 'Enter' || mayEnter) ? KEYS[key] : null
+}
+
+function SentLine({ sent, drawsScreen }: Pick<LoginView, 'sent' | 'drawsScreen'>) {
+  if (sent.kind === 'sending') return say('보내는 중입니다.', 'Sending it.')
+  // A terminal shows by itself what came of it.
+  return sent.kind === 'delivered' && !drawsScreen ? say('보냈습니다.', 'Sent.') : null
+}
+
+export function LoginProgress({ login, onSay, onStop }: LineProps & { readonly onStop: () => void }) {
   const { page, code, drawsScreen } = login
   const shown = shownOf(login)
   const hasField = takesLine(login)
+  const hasKeys = hasField && drawsScreen
+  const press = useKeys({ login, onSay })
   const holder = useRef<HTMLDivElement>(null)
   // The focus stays with the login. Most people go on in the browser, so the field does not take it.
   useEffect(() => {
@@ -79,8 +117,15 @@ export function LoginProgress({ login, onSay, onStop }: {
   useEffect(() => { if (words.current && !drawsScreen) words.current.scrollTop = words.current.scrollHeight }, [shown, drawsScreen])
   // It grows as the program goes on.
   useEffect(() => { holder.current?.scrollIntoView({ block: 'nearest' }) }, [page, code, drawsScreen, hasField])
+  const onKeyDown = (event: KeyboardEvent) => {
+    const key = keyFor(event)
+    if (key === null) return
+    event.preventDefault()
+    // What a held key adds while one is on its way would go on after it is let go, and move the line an Enter is meant for.
+    if (!event.repeat || login.sent.kind !== 'sending') press(key)
+  }
   return html`
-    <div ref=${holder} className="mdl-login" tabIndex=${-1}>
+    <div ref=${holder} className="mdl-login" tabIndex=${-1} onKeyDown=${hasKeys ? onKeyDown : undefined}>
       <div className="mdl-login" role="status">
         <${LoginPage} page=${page} code=${code} drawsScreen=${drawsScreen} />
         ${code !== null && html`<p className="mdl-code-line">
@@ -92,8 +137,16 @@ export function LoginProgress({ login, onSay, onStop }: {
         ref=${words} className="mdl-shown" data-screen=${drawsScreen ? 'true' : undefined} role="group" tabIndex=${0}
         aria-label=${say('로그인 프로그램이 보여 주는 글', 'What the login program shows')}
       >${shown}</pre>`}
+      ${hasKeys && html`<div className="mdl-form-acts mdl-keys" role="group" aria-label=${say('프로그램에서 고르기', 'Choose in the program')}>
+        <${Press} onPress=${() => press('up')}>${say('위', 'Up')}<//>
+        <${Press} onPress=${() => press('down')}>${say('아래', 'Down')}<//>
+        <${Press} onPress=${() => press('enter')}>Enter<//>
+      </div>`}
       ${hasField && html`<${LineForm} login=${login} onSay=${onSay} />`}
-      <div className="mdl-form-acts"><${Press} onPress=${onStop}>${say('그만두기', 'Stop')}<//></div>
+      <div className="mdl-form-acts">
+        <${Press} onPress=${onStop}>${say('그만두기', 'Stop')}<//>
+        <span className="mdl-hint" role="status">${hasField && html`<${SentLine} sent=${login.sent} drawsScreen=${drawsScreen} />`}</span>
+      </div>
     </div>
   `
 }
@@ -111,7 +164,7 @@ export function LoginForm({ press, connects = false, login, outcome, isWaiting =
   readonly onStart: () => void
   /** Signs in once more where `onStart` goes on from a login that was done. */
   readonly onAnew?: (() => void) | null
-  readonly onSay: (line: string) => void
+  readonly onSay: (input: LoginInput) => void
   readonly onStop: () => void
 }) {
   const holder = useRef<HTMLDivElement>(null)

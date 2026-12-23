@@ -21,6 +21,7 @@ import { PerhapsMine } from './perhaps-mine'
 import { PlanLine } from './plan-line'
 import { RowResult } from './row-result'
 import { IDLE, ofForm, type RowState } from './row-state'
+import type { LoginInput } from './sign-in'
 import { AccountAgain, WaitingAccounts, waitingWords } from './waiting-accounts'
 
 function wayWords({ way, installed, takesAnother }: ConnectableService): string {
@@ -165,7 +166,7 @@ function WaysIn({ session, service, state }: ServiceBodyProps) {
       connects=${true} login=${login} outcome=${state.outcome} isWaiting=${isWaiting}
       press=${state.finishedLogin === null ? say('로그인', 'Sign in') : say('연결', 'Connect')}
       onStart=${signIn} onAnew=${state.finishedLogin === null ? null : () => { flow.forgetLogin(row); signIn() }}
-      onSay=${(line: string) => { void flow.say(row, line) }} onStop=${() => flow.stopSignIn(row)}
+      onSay=${(input: LoginInput) => { void flow.say(row, input) }} onStop=${() => flow.stopSignIn(row)}
     />`}
     ${way.kind === 'terminal' && html`<${TerminalLogin} command=${way.command} />`}
     ${(way.kind === 'terminal' || way.kind === 'open') && html`

@@ -24,7 +24,8 @@ with mode='thread'. A Slack message lists \
 its files (id, name, mimetype, size; not their contents) and its reactions \
 (name, count, users; count is complete, users may not be), and its 'writer': \
 how its writer stands to the person this turn works for ('principal' is that \
-person; otherwise 'linked_person', 'guest', 'stranger', 'bot' or 'unknown'). \
+person; 'manager' is another person who may order you; otherwise \
+'linked_person', 'guest', 'stranger', 'bot' or 'unknown'). \
 Each user row of the transcript has the same 'writer'. A transcript row \
 with a \
 'reaction' field is not a message: its speaker put that emoji on that \

@@ -584,28 +584,33 @@ let operator_definitions dir =
     (Ok [])
 ;;
 
+(* One entry per file of instructions: its Keeper, or [None] for a file that is
+   not named after one. *)
+let instructed paths =
+  List.filter_map
+    (fun path ->
+      match String.split_on_char '/' path with
+      | first :: below when String.equal first instructions_dir ->
+        (match below with
+         | [ name ] -> Some (Filename.chop_suffix_opt ~suffix:instructions_extension name)
+         | [] | _ :: _ :: _ -> Some None)
+      | _ :: _ | [] -> None)
+    paths
+;;
+
+let instructed_keepers paths = List.filter_map Fun.id (instructed paths)
+
 let holds_anothers_words paths =
   let holds = preset_holds () in
-  let instructions =
-    List.filter_map
-      (fun path ->
-        match String.split_on_char '/' path with
-        | first :: rest when String.equal first instructions_dir -> Some rest
-        | _ :: _ | [] -> None)
-      paths
-  in
   List.fold_left
-    (fun found below ->
+    (fun found keeper ->
       let* found = found in
-      match List.map (Filename.chop_suffix_opt ~suffix:instructions_extension) below with
-      | [ Some keeper ] ->
-        (match holds keeper with
-         | Ok () -> Ok found
-         | Error (Not_the_operators (_ : string)) -> Ok true
-         | Error (Owner_unread reason) -> Error reason)
-      | [ None ] | [] | _ :: _ :: _ -> Ok true)
+      match Option.map holds keeper with
+      | Some (Ok ()) -> Ok found
+      | Some (Error (Not_the_operators (_ : string))) | None -> Ok true
+      | Some (Error (Owner_unread reason)) -> Error reason)
     (Ok false)
-    instructions
+    (instructed paths)
 ;;
 
 let definition_instructions keeper (defaults : Keeper_types_profile.keeper_profile_defaults) =

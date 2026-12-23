@@ -720,6 +720,8 @@ let test_mode_change_moves_the_waiting_row () =
     set Mode.Always_allow;
     recover ();
     set Mode.Manual;
+    (* Nothing goes to the judge here, so a missing judge is no failure. *)
+    recover ();
     let id = park call in
     check_untouched "Manual leaves it to a person" (pending ~base_path id);
     Alcotest.(check string) "one call has one question" id
@@ -729,6 +731,23 @@ let test_mode_change_moves_the_waiting_row () =
     let entry = pending ~base_path id in
     Alcotest.(check bool) "Always Allow asks the judge" true (reached_the_judge entry);
     check_waits_for_person ~base_path "a judge that cannot start leaves a person" entry)
+;;
+
+let test_history_names_the_held_tool () =
+  with_workspace (fun config keeper_name ->
+    let input = `Assoc [ "tool", `String "Write"; "arguments", `String "{}" ] in
+    let call = { (judged_request config keeper_name) with input } in
+    let base_path = call.base_path in
+    let id = park call in
+    resolve_human ~base_path id;
+    match
+      Keeper_approval.Audit.list_recent_resolved ~base_path ~now_ts:(Unix.gettimeofday ()) ()
+    with
+    | Ok { Keeper_approval.Audit.resolved_rows = [ row ]; _ } ->
+      let field name = Json_util.assoc_string_opt name row in
+      Alcotest.(check (option string)) "the operation" (Some call.operation) (field "tool_name");
+      Alcotest.(check (option string)) "the tool it held" (Some "Write") (field "held_tool")
+    | Ok _ | Error _ -> Alcotest.fail "the decision history does not hold one row")
 ;;
 
 let test_judge_answer_runs_once () =
@@ -807,6 +826,8 @@ let () =
         ; Alcotest.test_case "a mode change moves the row that waits" `Quick
             test_mode_change_moves_the_waiting_row
         ; Alcotest.test_case "the judge's answer runs one call" `Quick test_judge_answer_runs_once
+        ; Alcotest.test_case "the history names the held tool" `Quick
+            test_history_names_the_held_tool
         ; Alcotest.test_case "a person answers what the judge left" `Quick
             test_a_person_answers_what_the_judge_left ] )
     ; ( "external services lane in Manual"

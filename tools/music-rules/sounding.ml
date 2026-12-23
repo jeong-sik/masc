@@ -34,13 +34,14 @@ let moment player =
   in
   Js.obj
     [|
-      ("hear", Js.callback_with_arity 4 hear);
-      ("takeUp", Js.callback_with_arity 1 take_up);
+      ("hear", method4 hear);
+      ("takeUp", method1 take_up);
     |]
 
 let player font rate =
   match whole ~most:(Sounder.Stages.most_rate - 1) "rate" rate with
   | exception Not_a_number name -> not_a_number name
+  | 0 -> not_a_number "rate"
   | rate ->
       let t = Sounder.make font rate in
       let prepare bank program =
@@ -57,11 +58,11 @@ let player font rate =
       in
       Js.obj
         [|
-          ("prepare", Js.callback_with_arity 2 prepare);
-          ("hear", Js.callback_with_arity 4 hear);
-          ("pass", Js.callback_with_arity 1 pass);
-          ("stop", Js.callback_with_arity 1 (fun () -> numbers (Sounder.stop t)));
-          ("moment", Js.callback_with_arity 1 (fun () -> moment t));
+          ("prepare", method2 prepare);
+          ("hear", method4 hear);
+          ("pass", method1 pass);
+          ("stop", method0 (fun () -> numbers (Sounder.stop t)));
+          ("moment", method0 (fun () -> moment t));
         |]
 
 let read bytes =
@@ -77,5 +78,5 @@ let read bytes =
         [|
           ("soundAt", number font.sound_at);
           ("soundSize", number font.sound_size);
-          ("player", Js.callback_with_arity 1 (player font));
+          ("player", method1 (player font));
         |]

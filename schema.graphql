@@ -1149,6 +1149,7 @@ type DashboardGateResolvedApproval {
   keeperName: String!
   keeper: Keeper
   toolName: String!
+  heldTool: String
   decision: String!
   decisionKind: DashboardGateDecisionKind!
   decisionReason: String

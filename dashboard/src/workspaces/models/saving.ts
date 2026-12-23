@@ -1,6 +1,6 @@
 /** Saving from a form. The form stays open until the change is saved, and says why it was not. */
 
-import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react'
 import { html } from '../../lib/html'
 import type { Edit } from './edit'
 import { filledIn, missingOf, withNumbers, type Given } from './missing-number'
@@ -98,7 +98,7 @@ export function SaveButton({ saving, label, canSave, isSmall = false, onPress }:
   readonly canSave: boolean
   readonly isSmall?: boolean
   /** For fields that are no form of their own, as they can stand in another one. */
-  readonly onPress?: () => void
+  readonly onPress?: (event: MouseEvent) => void
 }) {
   const { canChange, isUnheard } = useModels()
   const isSaving = saving.isOut && !isUnheard

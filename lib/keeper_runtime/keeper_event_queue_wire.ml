@@ -472,10 +472,7 @@ let payload_of_yojson json =
     let* receipt_id = string_field ~context "receipt_id" fields in
     let* channel = required_field ~context "channel" fields in
     let* tr_channel = Keeper_continuation_channel.of_yojson channel in
-    if String.length receipt_id = 64 && String.for_all
-        (function '0' .. '9' | 'a' .. 'f' -> true | _ -> false) receipt_id
-    then Ok (Tool_result_ready { tr_receipt_id = receipt_id; tr_channel })
-    else Error "tool result receipt_id must be a lowercase SHA256"
+    Ok (Tool_result_ready { tr_receipt_id = receipt_id; tr_channel })
   | "bootstrap" -> Ok Bootstrap
   | "schedule_due" ->
     let allowed_fields =
@@ -857,7 +854,7 @@ let stimulus_of_yojson json =
   let* payload_json = required_field ~context "payload" fields in
   let* payload = payload_of_yojson payload_json in
   let stimulus = { post_id; urgency; arrived_at; payload } in
-  let* () = validate_fork_completion stimulus in
+  let* () = validate_delivery_identity stimulus in
   Ok stimulus
 
 let schema = "keeper.event_queue.v3"

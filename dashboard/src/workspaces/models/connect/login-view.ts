@@ -1,11 +1,12 @@
 /** A login while it runs, as the row shows it. */
 
 import { stripAnsi } from '../../../core/setup-login-stream'
-import type { SignInEvent } from './sign-in'
+import type { LoginInput, SignInEvent } from './sign-in'
 
-/** The line that was sent last. The server takes the next one once this one has reached the program. */
-export type SentLine =
-  | { readonly kind: 'none' | 'sending' | 'delivered' }
+/** What was sent last, a line or a key. The server takes the next once this has reached the program. */
+export type Sent =
+  | { readonly kind: 'none' | 'delivered' }
+  | { readonly kind: 'sending'; readonly what: LoginInput['kind'] }
   | { readonly kind: 'not_sent'; readonly why: string }
 
 export interface LoginView {
@@ -18,16 +19,16 @@ export interface LoginView {
   readonly written: string
   /** The program draws a whole terminal. It may wait for Enter alone. */
   readonly drawsScreen: boolean
-  readonly sent: SentLine
+  readonly sent: Sent
 }
 
 export const STARTING: LoginView = { id: null, page: null, code: null, written: '', drawsScreen: false, sent: { kind: 'none' } }
 
 /**
  * Whether the program can be sent a line. The server takes one from the start, and never says that the program waits
- * for one. A login that gave a code goes on at its page, and reads none here.
+ * for one. A login that gave a code goes on at its page, and only one that draws a terminal can still ask for a key.
  */
-export const takesLine = ({ id, code }: LoginView): boolean => id !== null && code === null
+export const takesLine = ({ id, code, drawsScreen }: LoginView): boolean => id !== null && (code === null || drawsScreen)
 
 /** What fits under the row, of a program that writes line after line. */
 const LINES_SHOWN = 6

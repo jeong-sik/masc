@@ -126,6 +126,11 @@
  (libraries masc_test_deps masc.patchbay masc.patchbay_stage))
 
 (test
+ (name test_line_diff)
+ (modules test_line_diff)
+ (libraries masc_test_deps))
+
+(test
  (name test_settings_secrets)
  (modules test_settings_secrets)
  (libraries masc_test_deps))
@@ -5999,7 +6004,10 @@
 (include stanzas/test_masc_result_list.inc)
 (include stanzas/test_addon_records.inc)
 (include stanzas/test_operator_quiz_log.inc)
+(include stanzas/test_trpg_table_asks.inc)
 (include stanzas/test_trpg_table_log.inc)
+(include stanzas/test_trpg_table_play.inc)
+(include stanzas/test_trpg_table_screen.inc)
 (include stanzas/test_operator_quiz_projection.inc)
 (include stanzas/test_operator_quiz_golden.inc)
 (include stanzas/test_operator_quiz_flow.inc)

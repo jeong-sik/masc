@@ -71,8 +71,8 @@ let handle playing =
   in
   Js.obj
     [|
-      ("play", Js.callback_with_arity 1 play);
-      ("place", Js.callback_with_arity 1 place);
+      ("play", method1 play);
+      ("place", method0 place);
     |]
 
 let start asked from =
@@ -91,6 +91,6 @@ let () =
   Js.set (Js.pure_js_expr "globalThis") (Js.string "musicRules")
     (Js.obj
        [|
-         ("start", Js.callback_with_arity 2 start);
-         ("read", Js.callback_with_arity 1 Sounding.read);
+         ("start", method2 start);
+         ("read", method1 Sounding.read);
        |])

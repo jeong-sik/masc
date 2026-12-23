@@ -45,7 +45,7 @@ let settings named =
         let g = below 63 in
         if List.mem g [ 41; 43; 44; 53 ] then (48, value ()) else (g, value ()))
   @ (if one_in 3 then [ (54, below 4) ] else [])
-  @ (if one_in 3 then [ (57, below 3) ] else [])
+  @ (if one_in 2 then [ (57, 1 + below 2) ] else [])
   @ named
 
 let mover () =

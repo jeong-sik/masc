@@ -16,8 +16,8 @@ export function OldWays() {
       )}</p>
       ${mayChange && html`
         <p>${say(
-          '설정 → 고급의 runtime.toml에서 그 모델들을 [runtime.orders.<이름>]으로 옮겨 적으면 여기서 보고 바꿀 수 있습니다.',
-          'Write those models under [runtime.orders.<name>] in the runtime.toml of Settings → Advanced, and you can see and change them here.',
+          '설정 → 고급의 runtime.toml에서 그 모델들을 [runtime.orders.<이름>]으로 옮겨 적고, 기본값과 Keeper 배정에 모델이 직접 적혀 있으면 그 순서의 이름으로 바꾸면 여기서 보고 바꿀 수 있습니다.',
+          'Write those models under [runtime.orders.<name>] in the runtime.toml of Settings → Advanced, and where the default or a Keeper names a model directly, put the name of the order. Then you can see and change them here.',
         )} <a className="mdl-page" href=${`#${RUNTIME_TOML_PATH}`}>${say('runtime.toml 열기', 'Open runtime.toml')}</a></p>
       `}
     </div>

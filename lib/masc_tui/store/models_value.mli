@@ -11,6 +11,7 @@ type t =
   | Context_of_every_order
   | Label_of_account of string
   | Calls_of_account of string  (** How many it takes at once. *)
+  | Answer_of_job of string  (** How long one answer can be. *)
 
 val title : Wire_models.t -> t -> Say.t
 

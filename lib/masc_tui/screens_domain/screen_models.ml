@@ -220,14 +220,18 @@ let paint_lists grid ~(rect : Rect.t) look ~is_focused view (store : Models_stor
   let paint rect parts = paint_column grid ~rect look ~is_focused store parts in
   if rect.w < two_columns then
     let view = { view with width = rect.w - 1 } in
-    paint rect [ Screen_models_orders.lines view; Screen_models_accounts.lines view ]
+    paint rect
+      [
+        Screen_models_orders.lines view; Screen_models_accounts.lines view;
+        Screen_models_jobs.lines view;
+      ]
   else
     let half = (rect.w - column_gap) / 2 in
     let view = { view with width = half - 1 } in
     let left = Rect.make ~x:rect.x ~y:rect.y ~w:half ~h:rect.h in
     let right = Rect.make ~x:(Rect.right rect - half) ~y:rect.y ~w:half ~h:rect.h in
     paint left [ Screen_models_orders.lines view ];
-    paint right [ Screen_models_accounts.lines view ]
+    paint right [ Screen_models_accounts.lines view; Screen_models_jobs.lines view ]
 
 let draw_settings grid ~(rect : Rect.t) look (settings : Wire_models.t) (store : Models_store.t)
     =

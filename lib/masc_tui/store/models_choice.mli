@@ -59,8 +59,8 @@ val model_of : line -> string
 val is_present : t -> line -> bool
 (** Whether this is what is called now. *)
 
-val needs_tools : Wire_models.t -> t -> bool
-(** Whether an order calls the model: no Keeper can do without tools. *)
+val needs_tools : Wire_models.t -> t -> line -> bool
+(** Whether an order calls the model, or will: no Keeper can do without tools. *)
 
 val manner_of : spec -> manner
 (** What a step asks of its model now. *)

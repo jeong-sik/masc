@@ -133,18 +133,18 @@ let where_to (settings : Wire_models.t) : Models_panel.orders_for -> Say.t = fun
         ~ko:(Printf.sprintf "Keeper %d명을 어느 순서로 옮길까요?" count)
         ~en:(Printf.sprintf "Which order should these %d Keepers use?" count)
   | Users_go order -> (
-      match List.length (Models_rows.walkers settings order) with
-      | 0 ->
+      match
+        Models_reach.users
+          ~walkers:(List.length (Models_rows.walkers settings order))
+          ~followers:(List.length (Models_rows.followers settings order))
+      with
+      | None ->
           Say.make ~ko:"따로 정하지 않은 Keeper는 이제 어느 순서를 쓸까요?"
             ~en:"Which order should be the default from now on?"
-      | count ->
+      | Some who ->
           Say.make
-            ~ko:
-              (Printf.sprintf "Keeper %d명이 「%s」 순서를 씁니다. 어느 순서로 옮길까요?" count
-                 order)
-            ~en:
-              (Printf.sprintf "%s use “%s”. Which order should they use?"
-                 (Models_reach.keepers count).en order))
+            ~ko:(Printf.sprintf "%s 「%s」 순서를 씁니다. 어느 순서로 옮길까요?" who.ko order)
+            ~en:(Printf.sprintf "“%s” serves %s. Which order should they use?" order who.en))
 
 let orders view (finder : Models_panel.orders_for Models_panel.finder) =
   let orders = Models_panel.orders view.settings finder in

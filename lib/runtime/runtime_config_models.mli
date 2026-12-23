@@ -23,7 +23,5 @@ val of_config : Runtime_schema.config -> (t, string) result
     duplicate declaration identities rather than silently dropping them. *)
 
 val to_json : path:string -> source_revision:string -> (t, string) result -> Yojson.Safe.t
-val of_json : path:string -> source_revision:string -> Yojson.Safe.t -> (t, string) result
-(** The envelope must carry the exact expected path/revision before an available
-    projection is accepted. Unavailable, malformed, unknown or mismatched input
-    stays an error. This value grants no edit or read authority. *)
+(** The projection beside the path and revision of the source it was read from,
+    or why that source gave none. *)

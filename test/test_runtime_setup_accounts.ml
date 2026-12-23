@@ -70,18 +70,27 @@ let id_token claims =
   let segment text = Base64.encode_string ~pad:false ~alphabet:Base64.uri_safe_alphabet text in
   segment {|{"alg":"none"}|} ^ "." ^ segment claims ^ ".fixture-signature"
 
+let account_email read = Result.map (fun (account : Email.account) -> account.email) read
+let read_email source = account_email (Email.read_account source)
+
 (* Each client's own login file shape, written as the client writes it.
    Synthetic values only. *)
-let client_login_files () =
+let client_login_files () = fixture (fun directory _ ->
+  let in_home client file bytes =
+    let account_home = Filename.temp_dir ~temp_dir:directory "login" "" in
+    write (Filename.concat account_home file) bytes;
+    account_email (Email.read_home client ~account_home) in
+  let codex_auth = in_home Runtime_account_home_layout.Codex_home "auth.json" in
+  let claude_account = in_home Runtime_account_home_layout.Claude_home ".claude.json" in
   check string "Codex auth.json OpenID email" "codex@example.com"
-    (email_of (Email.of_codex_auth (Printf.sprintf {|{"auth_mode":"chatgpt","tokens":{"id_token":%S,"access_token":"a"}}|}
+    (email_of (codex_auth (Printf.sprintf {|{"auth_mode":"chatgpt","tokens":{"id_token":%S,"access_token":"a"}}|}
        (id_token {|{"sub":"s","email":"codex@example.com"}|}))));
   check bool "Codex API-key login reports no email" true
-    (missing (Email.of_codex_auth {|{"auth_mode":"apikey","OPENAI_API_KEY":"k","tokens":null}|}) = Email.Not_reported);
+    (missing (codex_auth {|{"auth_mode":"apikey","OPENAI_API_KEY":"k","tokens":null}|}) = Email.Not_reported);
   check string "Claude Code account file email" "claude@example.com"
-    (email_of (Email.of_claude_account {|{"userID":"u","oauthAccount":{"accountUuid":"a","emailAddress":"claude@example.com"}}|}));
+    (email_of (claude_account {|{"userID":"u","oauthAccount":{"accountUuid":"a","emailAddress":"claude@example.com"}}|}));
   check bool "Claude Code without an OAuth account reports no email" true
-    (missing (Email.of_claude_account {|{"userID":"u"}|}) = Email.Not_reported);
+    (missing (claude_account {|{"userID":"u"}|}) = Email.Not_reported);
   check string "Antigravity OAuth OpenID email" "google@example.com"
     (email_of (Email.of_google_oauth (Printf.sprintf {|{"token":{"access_token":"a"},"auth_method":"oauth","id_token":%S}|}
        (id_token {|{"iss":"https://accounts.google.com","sub":"s","email":"google@example.com"}|}))));
@@ -126,13 +135,13 @@ let client_login_files () =
     (missing (Email.of_google_oauth (Printf.sprintf {|{"id_token":%S}|} (id_token "[]")))
      = Email.Source_unrecognized);
   check bool "a key given twice is not guessed" true
-    (missing (Email.of_claude_account {|{"oauthAccount":{"emailAddress":"a@example.com","emailAddress":"b@example.com"}}|})
+    (missing (claude_account {|{"oauthAccount":{"emailAddress":"a@example.com","emailAddress":"b@example.com"}}|})
      = Email.Source_unrecognized);
   check bool "control characters are not displayable email" true
-    (missing (Email.of_claude_account "{\"oauthAccount\":{\"emailAddress\":\"a@example.com\\u001b[2J\"}}") = Email.Invalid_email);
+    (missing (claude_account "{\"oauthAccount\":{\"emailAddress\":\"a@example.com\\u001b[2J\"}}") = Email.Invalid_email);
   check bool "a token that is not three segments is unrecognized" true
     (missing (Email.of_google_oauth {|{"id_token":"not-a-token"}|}) = Email.Source_unrecognized);
-  check bool "unparseable bytes are unrecognized" true (missing (Email.of_claude_account "{") = Email.Source_unrecognized)
+  check bool "unparseable bytes are unrecognized" true (missing (claude_account "{") = Email.Source_unrecognized))
 
 (* Two homes can hold one login, and then they spend one limit. The ids of the
    login say so. An email does not: a person has it in each workspace. *)
@@ -388,7 +397,7 @@ let shared_login_observation_and_rotation () = fixture (fun directory _ ->
   let calls = ref 0 in
   let read source =
     incr calls;
-    let observed = Email.read_source source in
+    let observed = read_email source in
     write path (login "after@example.com");
     observed in
   let observations = Email.observe_providers ~read providers in
@@ -415,7 +424,7 @@ let failed_login_sharing_and_independent_sources () = fixture (fun directory _ -
   let http = {first with Runtime_schema.id="http"; api_format=Messages_api; credentials=None} in
   with_env ["ANTHROPIC_API_KEY",Some "synthetic-env-credential"] (fun () ->
     let calls = ref 0 in
-    let read source = incr calls; Email.read_source source in
+    let read source = incr calls; read_email source in
     let observations = Email.observe_providers ~read [first;second;unavailable;inherited;http] in
     let gap id = match List.find_opt (fun (row : _ Email.observation) -> row.integration_id=id) observations with
       | Some row -> missing row.email | None -> fail (id ^ " missing from observations") in
@@ -445,7 +454,7 @@ let same_path_client_interpretations_remain_separate () = fixture (fun directory
   let google = {base with Runtime_schema.id="google"; api_format=Acp_runtime;
     credentials=Some (File path); account_home=None} in
   let calls = ref 0 in
-  let observations = Email.observe_providers ~read:(fun source -> incr calls; Email.read_source source) [codex;google] in
+  let observations = Email.observe_providers ~read:(fun source -> incr calls; read_email source) [codex;google] in
   check int "equal path with different client formats has two source observations" 2 !calls;
   check (list (pair string string)) "each client interprets its own declared login format"
     ["codex","codex@example.com";"google","google@example.com"] (email_batch_addresses observations))
@@ -462,7 +471,7 @@ let inherited_login_selection_is_frozen_before_reads () = fixture (fun directory
   let second = {first with Runtime_schema.id="second"} in
   with_env ["CODEX_HOME",Some first_home] (fun () ->
     let calls = ref 0 in
-    let read source = incr calls; let result = Email.read_source source in
+    let read source = incr calls; let result = read_email source in
       Unix.putenv "CODEX_HOME" next_home; result in
     let observations = Email.observe_providers ~read [first;second] in
     check int "source selections are frozen before the first read effect" 1 !calls;

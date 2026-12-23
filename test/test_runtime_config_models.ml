@@ -37,14 +37,6 @@ endpoint = "http://localhost:9000/v1"
       (List.map (fun (e : Runtime_toml.parse_error) -> e.path ^ ": " ^ e.message) errors))
 let projection () = Models.of_config (config ()) |> success
 let wire () = Models.to_json ~path:"/server/runtime.toml" ~source_revision:"revision-a" (Ok (projection ()))
-let read = Models.of_json ~path:"/server/runtime.toml" ~source_revision:"revision-a"
-let replace key value = function
-  | `Assoc fields -> `Assoc ((key,value) :: List.remove_assoc key fields)
-  | _ -> Alcotest.fail "fixture is not an object"
-let map key f = function
-  | `Assoc fields -> `Assoc (List.map (fun (k,v) -> k,if String.equal key k then f v else v) fields)
-  | _ -> Alcotest.fail "fixture is not an object"
-let map_bindings f = map "outcome" (map "bindings" f)
 
 let test_declarations () =
   let value = projection () in
@@ -72,34 +64,20 @@ let test_declarations () =
     bindings=[{b with provider_id="a.b";model_id="c"}; {b with provider_id="a";model_id="b.c"}]} |> success in
   expect "dotted provider/model pairs remain distinct declarations" (List.length dotted.bindings = 2)
 
-let test_round_trip_and_identity () =
-  let value = wire () |> Yojson.Safe.to_string |> Yojson.Safe.from_string |> read |> success in
+let test_wire_shape () =
   Alcotest.(check (list string)) "preserve the parser's binding order"
     (List.map (fun (b : Runtime_schema.binding) -> b.provider_id) (config ()).bindings)
-    (List.map (fun (b : Models.binding) -> b.provider) value.bindings);
-  expect "JSON round trip retains typed declarations" (value = projection ());
-  expect "different path cannot borrow the projection"
-    (Result.is_error (Models.of_json ~path:"/another/runtime.toml" ~source_revision:"revision-a" (wire ())));
-  expect "different revision cannot borrow the projection"
-    (Result.is_error (Models.of_json ~path:"/server/runtime.toml" ~source_revision:"revision-b" (wire ())));
-  let duplicate = match wire () with
-    | `Assoc fields -> `Assoc (("source_revision", `String "revision-a") :: fields)
-    | _ -> Alcotest.fail "fixture is not an object" in
-  expect "duplicate identity fields rejected" (Result.is_error (read duplicate));
+    (List.map (fun (b : Models.binding) -> b.provider) (projection ()).bindings);
+  let member key json = Yojson.Safe.Util.member key json in
+  expect "the source is named beside the projection"
+    (member "path" (wire ()) = `String "/server/runtime.toml"
+     && member "source_revision" (wire ()) = `String "revision-a");
   let failure = Models.to_json ~path:"/server/runtime.toml" ~source_revision:"revision-a" (Error "source invalid") in
-  expect "unavailable projection is not an empty catalogue" (read failure = Error "source invalid")
+  expect "unavailable projection is not an empty catalogue"
+    (member "outcome" failure
+     = `Assoc ["status", `String "unavailable"; "detail", `String "source invalid"])
 
-let test_malformed_rows () =
-  let mutate row = wire () |> map_bindings (function
-    | `List (first :: rest) -> `List (row first :: rest)
-    | _ -> Alcotest.fail "fixture has no bindings") in
-  List.iter (fun json -> expect "invalid row is not silently discarded" (Result.is_error (read json)))
-    [mutate (replace "provider" (`String "foreign"));
-     mutate (replace "max_tokens" (`Int 0));
-     mutate (replace "reasoning_effort" (`String "unknown"));
-     mutate (replace "context" (`Assoc ["source",`String "catalog";"tokens",`Int 10]));
-     mutate (replace "context" (`Assoc ["source",`String "model";"tokens",`Int 10]));
-     wire () |> map_bindings (function `List (first :: rest) -> `List (first :: first :: rest) | rows -> rows)];
+let test_dangling_declarations () =
   let c = config () in
   let b = List.hd c.bindings in
   expect "dangling source declaration remains an error"
@@ -110,5 +88,5 @@ let test_malformed_rows () =
 let () = Alcotest.run "runtime_config_models"
   ["source projection", [
     Alcotest.test_case "declared bindings and precedence" `Quick test_declarations;
-    Alcotest.test_case "wire provenance and unavailable results" `Quick test_round_trip_and_identity;
-    Alcotest.test_case "malformed and dangling declarations" `Quick test_malformed_rows]]
+    Alcotest.test_case "wire provenance and unavailable results" `Quick test_wire_shape;
+    Alcotest.test_case "dangling and duplicate declarations" `Quick test_dangling_declarations]]

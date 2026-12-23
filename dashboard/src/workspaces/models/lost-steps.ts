@@ -8,7 +8,7 @@ import type { ModelPlace } from './parts'
 import { modelWords, placeWords, say } from './words'
 
 /** Another list is another question. What stands under this key is drawn anew with it, and so is not pressed for the list before. */
-export const keyOf = (places: readonly ModelPlace[]): string => JSON.stringify(places.map((place) => place.in))
+export const keyOf = (places: readonly ModelPlace[]): string => JSON.stringify(places)
 
 /** `bare` are the orders it would leave without a step, which cannot be agreed to. */
 export function LostSteps({ places, bare }: { readonly places: readonly ModelPlace[]; readonly bare: readonly string[] }) {

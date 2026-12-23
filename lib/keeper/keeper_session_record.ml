@@ -19,8 +19,8 @@ let directory { base_path; keeper_name } =
 let file_name = "session-record.jsonl"
 let path place = Filename.concat (directory place) file_name
 
-(* Held over a read and the append that follows it. The append takes
-   [<file_name>.lock] itself, so this one needs a name of its own. *)
+(* Held over a read and the append that follows it. Each locks the record file
+   itself while it runs, so this lock is a file of its own. *)
 let entry_lock_name = "session-record.lock"
 
 let line_to_json = function
@@ -243,13 +243,12 @@ let enter_checked place ~start writers =
 
 (* A tool call starts no record. The lock makes the folder it lives in, so a
    call that ends after its Keeper was deleted looks first and leaves it
-   deleted. *)
+   deleted. Any other failure to look is the locked read's to report. *)
 let enter place writers =
-  match read_optional_lines place with
-  | Ok None -> Ok ()
-  | Ok (Some (_ : (int * (line, string) result) list)) ->
+  match Unix.lstat (path place) with
+  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok ()
+  | (_ : Unix.stats) | (exception Unix.Unix_error (_, _, _)) ->
     enter_checked place ~start:None writers
-  | Error detail -> Error (not_written ~path:(path place) detail)
 ;;
 
 (* The trace checkpoint alone is insufficient. An earlier Keeper with

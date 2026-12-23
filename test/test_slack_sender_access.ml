@@ -1370,7 +1370,7 @@ let guest_rules_read_the_recorded_writers_standing () =
         | other -> failf "expected guest admission, got %s" (code other)
       in
       let place =
-        Keeper_session_record.place ~base_path:t.base_path ~keeper_name:user
+        Keeper_session_record.place ~base_path:t.base_path ~keeper_name:operator_keeper
       in
       let who = W.slack_writer ~team_id:(Some team) ~user_id:(Some user) ~bot_id:None in
       let decision rules action =

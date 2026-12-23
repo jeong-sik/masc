@@ -80,7 +80,11 @@ export function quietPulseResponse(input: RequestInfo | URL, init?: RequestInit)
           generatedAt: '2026-12-07T00:00:00Z',
           status: { project: 'masc', version: null },
           counts: { configuredKeepers: 0 },
-          scorecard24h: null,
+          scorecard24h: {
+            turns24h: null, tasksDone24h: null, tasksInProgress: null, tasksAwaitingVerification: null,
+            verificationsPassed24h: null, verificationsRejected24h: null,
+            unansweredRejections: null, oldestUnansweredRejectionAt: null,
+          },
           groups: [],
         },
       })

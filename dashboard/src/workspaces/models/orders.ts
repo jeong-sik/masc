@@ -8,7 +8,9 @@ import { useModels } from './models-view'
 import { NewOrder } from './new-order'
 import { OrderCard } from './order-card'
 import { OrderKeepers } from './order-keepers'
+import { OldWays } from './old-ways'
 import { useNoteSpot } from './save-note'
+import { keepsOldWays } from './who-uses-edits'
 import { ContextCap } from './window-choice'
 import { counted, say } from './words'
 
@@ -103,12 +105,13 @@ export function Orders() {
           </button>
         `}
       </header>
+      ${keepsOldWays(stored) && html`<div className="mdl-note"><div className="mdl-note-text"><${OldWays} /></div></div>`}
       ${isMaking && html`<${NewOrder}
         keeper=${adds.by === 'person' ? adds.keeper : null}
         onBegun=${() => { if (adds.by === 'itself') setAdds({ by: 'person', keeper: null }) }}
         onClose=${() => setAdds(null)} onMade=${(name: string) => setKept([...kept, name])}
       />`}
-      ${!isMaking && orders.length === 0 && html`<p className="mdl-hint">${say('아직 순서가 없습니다.', 'There are no orders yet.')}</p>`}
+      ${!isMaking && orders.length === 0 && !keepsOldWays(stored) && html`<p className="mdl-hint">${say('아직 순서가 없습니다.', 'There are no orders yet.')}</p>`}
       ${cards}
     </section>
   `

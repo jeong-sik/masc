@@ -5154,6 +5154,9 @@ export function PatchbayRack(input: PatchbayRackProps) {
               </span>
             `}
           </div>
+          ${draft !== null && draft.description.trim() !== '' && html`
+            <p className="pb-patch-desc" data-testid="patchbay-description">${draft.description}</p>
+          `}
         </div>
         <div className="pb-header-tools">
           <div className="pb-tool-group" role="group" aria-label="설정" data-testid="pb-group-settings">

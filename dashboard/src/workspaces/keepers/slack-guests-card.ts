@@ -18,6 +18,7 @@ import {
   type SlackGuestGrant,
   type SlackGuests,
 } from './slack-guests-wire'
+import './slack-guests-card.css'
 import { slackGuestStatus } from './slack-guests-status'
 import { SLACK_GUEST_WORDS as words, slackGuestFailureWords, guestChangeFailure, type SlackGuestAct } from './slack-guests-words'
 
@@ -47,6 +48,11 @@ function isMoot(error: ApiError): boolean {
 
 const invitationReference = (id: string) => html`
   <div className="kp-wrap-text">${words.invitationId} <span className="mono">${id}</span></div>
+`
+
+const account = ({ teamId, slackUserId }: { readonly teamId: string; readonly slackUserId: string }) => html`
+  <code className="mono" title=${words.slackUser}>${slackUserId}</code>
+  <code className="mono sg-team" title=${words.workspace}>${teamId}</code>
 `
 
 // A list never contains the secret. Only a still-pending reference from the
@@ -323,8 +329,7 @@ function OwnerPanel({ keeperName }: SlackGuestsCardProps): ReactElement {
       <div className="ap-acct-row-split">
         <div className="ap-acct-row-top">
           ${grant.displayName !== null && html`<strong className="kp-wrap-text" data-testid="slack-guest-name"><bdi>${grant.displayName}</bdi></strong>`}
-          <span>${words.workspace} <code className="mono">${grant.teamId}</code></span>
-          <span>${words.slackUser} <code className="mono">${grant.slackUserId}</code></span>
+          ${account(grant)}
           ${grant.revocationPending && html`
             <span className="rack-wh-pill" data-tone="warn" title=${words.pendingHint} data-testid="slack-guest-pending">
               ${words.pending}
@@ -340,8 +345,7 @@ function OwnerPanel({ keeperName }: SlackGuestsCardProps): ReactElement {
     <li key=${grantId} className="ap-acct-row ap-acct-row--col" data-testid="slack-former-guest">
       <div className="ap-acct-row-split">
         <div className="ap-acct-row-top">
-          <span>${words.workspace} <code className="mono">${teamId}</code></span>
-          <span>${words.slackUser} <code className="mono">${slackUserId}</code></span>
+          ${account({ teamId, slackUserId })}
           <span className="rack-wh-pill" data-tone="warn">${words.formerPill}</span>
         </div>
         ${removal({ kind: 'revoke', id: grantId }, words.formerRemove)}
@@ -364,23 +368,25 @@ function OwnerPanel({ keeperName }: SlackGuestsCardProps): ReactElement {
   `
 
   const status = guests ? slackGuestStatus(guests) : null
+  const path = guests?.guestPath?.state
+  const pathShut = path !== undefined && path !== 'open' && path !== 'not_wired'
+  const patchbayLink = html`
+    <a className="btn-ghost btn-sm" href=${`#${patchbayPath()}`} target="_blank" rel="noopener noreferrer">${words.reviewTools}</a>
+  `
 
   return html`
-    <section className="kp-card" data-testid="keeper-slack-guests-card">
+    <section className="kp-card sg-guests" data-testid="keeper-slack-guests-card">
       <div className="kp-card-head">
         <h3>${grants ? `${words.title} (${grants.length})` : words.title}</h3>
-        <button type="button" className="btn-ghost" data-action="reload" disabled=${busy !== null} onClick=${() => { void reload() }}>
+        <button type="button" className="btn-ghost btn-sm" data-action="reload" disabled=${busy !== null} onClick=${() => { void reload() }}>
           ${words.reload}
         </button>
       </div>
-      <p className="kp-roster-sub kp-wrap-text">${words.lead}</p>
       ${status && html`
-        <div className="ap-inline-panel ap-inline-panel--col"
-          role="status" data-testid="slack-guest-status" data-tone=${status.tone}>
-          <div className="kp-wrap-text"><span className="rack-wh-pill" data-tone=${status.tone}>${words.nowTitle}</span> ${status.now}</div>
-          ${status.next !== null && html`
-            <div className="kp-wrap-text"><strong>${words.nextTitle}</strong> ${status.next}</div>
-          `}
+        <div className="sg-status" role="status" data-testid="slack-guest-status" data-tone=${status.tone}>
+          <strong className="sg-now kp-wrap-text">${status.now}</strong>
+          ${status.next !== null && html`<p className="kp-wrap-text">${status.next}</p>`}
+          ${pathShut && patchbayLink}
         </div>
       `}
 
@@ -389,55 +395,64 @@ function OwnerPanel({ keeperName }: SlackGuestsCardProps): ReactElement {
       `}
 
       ${(owner?.state === 'unregistered' || owner?.state === 'suspended' || owner?.state === 'app_changed') && html`
-        <div className="ap-inline-panel ap-inline-panel--col">
-          <span>${owner.state === 'unregistered'
-            ? '처음 등록한 MASC 계정과 Slack 계정이 이 Keeper의 주인으로 고정됩니다.'
-            : owner.state === 'app_changed'
-              ? '연결한 앱이 바뀌었습니다. 처음 등록한 Slack 계정으로 새 앱에 다시 등록한 뒤 손님을 다시 초대해 주세요.'
-              : '주인 연결과 관리 권한을 확인한 뒤 처음 등록한 Slack 계정으로 다시 등록해 주세요.'}</span>
-          <span className="kp-wrap-text">${words.ownerCodeLead}</span>
-          <div className="ap-acct-actions">
-            <button type="button" className="btn-primary" data-action="take-owner-code"
-              disabled=${busy !== null} onClick=${() => { void takeOwnerCode() }}>
-              ${busy?.kind === 'taking-owner-code' ? words.takingOwnerCode : ownerCode ? words.takeAnotherCode : words.takeOwnerCode}
-            </button>
-            <button type="button" className="btn-ghost" data-action="register-owner"
-              disabled=${busy !== null} onClick=${() => { void register() }}>
-              ${busy?.kind === 'registering' ? 'Slack으로 이동 중…' : 'Slack으로 주인 인증'}
-            </button>
-          </div>
-          ${ownerCode && html`
-            <div className="kp-wrap-text" data-testid="slack-owner-code">
-              ${oneTimeCode(ownerCode, () => setOwnerCode(null), words.ownerCode, html`
-                <ol>${words.ownerCodeSteps.map(step => html`<li key=${step}>${step}</li>`)}</ol>
-                <p className="kp-roster-sub kp-wrap-text">
-                  ${words.ownerCodeUntil(new Date(ownerCode.expiresAtMs).toLocaleString())}
-                </p>
-                <p className="kp-roster-sub kp-wrap-text">${words.ownerCodeWarning}</p>
-              `)}
-            </div>
-          `}
-        </div>
-      `}
-      ${owner?.state === 'active' && html`
-      <div className="ap-inline-panel ap-inline-panel--col" data-testid="slack-guest-code-panel">
-        <span>주인 <code className="mono">${owner.teamId} / ${owner.slackUserId}</code></span>
-        <span className="kp-wrap-text">${words.codeLead}</span>
-        <span className="kp-wrap-text">${words.personalRules}</span>
         <div className="ap-acct-actions">
-          <a className="btn-ghost btn-sm" href=${`#${patchbayPath()}`} target="_blank" rel="noopener noreferrer">
-            ${words.reviewTools}
-          </a>
+          <button type="button" className="btn-primary" data-action="take-owner-code"
+            disabled=${busy !== null} onClick=${() => { void takeOwnerCode() }}>
+            ${busy?.kind === 'taking-owner-code' ? words.takingOwnerCode : ownerCode ? words.takeAnotherCode : words.takeOwnerCode}
+          </button>
+          <button type="button" className="btn-ghost" data-action="register-owner"
+            disabled=${busy !== null} onClick=${() => { void register() }}>
+            ${busy?.kind === 'registering' ? 'Slack으로 이동 중…' : 'Slack으로 주인 인증'}
+          </button>
+        </div>
+        ${owner.state === 'unregistered' && html`<p className="kp-roster-sub kp-wrap-text">${words.ownerForGood}</p>`}
+        ${ownerCode && html`
+          <div className="ap-inline-panel ap-inline-panel--col kp-wrap-text" data-testid="slack-owner-code">
+            ${oneTimeCode(ownerCode, () => setOwnerCode(null), words.ownerCode, html`
+              <ol>${words.ownerCodeSteps.map(step => html`<li key=${step}>${step}</li>`)}</ol>
+              <p className="kp-roster-sub kp-wrap-text">
+                ${words.ownerCodeUntil(new Date(ownerCode.expiresAtMs).toLocaleString())}
+              </p>
+              <p className="kp-roster-sub kp-wrap-text">${words.ownerCodeWarning}</p>
+            `)}
+          </div>
+        `}
+        <details className="ap-advanced">
+          <summary>${words.ownerMore}</summary>
+          <p className="kp-roster-sub kp-wrap-text">${words.ownerCodeLead}</p>
+        </details>
+      `}
+
+      ${read.kind === 'failed' && html`
+        <div className="ap-inline-alert ap-inline-alert--err" role="alert" data-testid="slack-guest-read-failed">${read.words}</div>
+      `}
+      ${read.kind === 'loading' && html`<div className="kp-empty" role="status">${words.loading}</div>`}
+
+      ${owner && grants && 'teamId' in owner && html`
+        <ul className="ap-acct-list">
+          <li className="ap-acct-row" data-testid="slack-owner">
+            <div className="ap-acct-row-top">
+              <span className="rack-wh-pill" data-tone="ok">${words.ownerPill}</span>
+              ${account(owner)}
+            </div>
+          </li>
+          ${grants.map(row)}
+        </ul>
+        ${grants.length === 0 && html`<p className="kp-roster-sub" data-testid="slack-guest-empty">${words.empty}</p>`}
+      `}
+
+      ${owner?.state === 'active' && html`
+        <div className="ap-acct-actions">
           <button type="button" className="btn-primary" data-action="take-code" disabled=${busy !== null}
             onClick=${() => { void takeCode() }}>
             ${busy?.kind === 'taking-code' ? words.takingCode : code ? words.takeAnotherCode : words.takeCode}
           </button>
+          <span className="kp-roster-sub kp-wrap-text">${words.sharedMemory}</span>
         </div>
         ${code && html`
-          <div className="kp-wrap-text" data-testid="slack-guest-code">
+          <div className="ap-inline-panel ap-inline-panel--col kp-wrap-text" data-testid="slack-guest-code">
             ${oneTimeCode(code, () => setCode(null), words.code, html`
               ${invitationReference(code.invitation.invitationId)}
-              <p className="kp-roster-sub kp-wrap-text">${words.invitationLead}</p>
               <p className="kp-roster-sub kp-wrap-text">${words.codeUntil(new Date(code.expiresAtMs).toLocaleString())}</p>
               <p className="kp-roster-sub kp-wrap-text">${words.codeWarning}</p>
             `, html`
@@ -446,25 +461,26 @@ function OwnerPanel({ keeperName }: SlackGuestsCardProps): ReactElement {
             `)}
           </div>
         `}
-      </div>
-      `}
-      ${guests && guests.invitations.length > 0 && html`
-        <h4>${words.invitations} (${guests.invitations.length})</h4>
-        <ul className="ap-acct-list">${guests.invitations.map(invitationRow)}</ul>
-        <h4>${owner?.state === 'active' ? words.activeGuests : '기존 손님'}</h4>
       `}
 
-      ${read.kind === 'failed' && html`
-        <div className="ap-inline-alert ap-inline-alert--err" role="alert" data-testid="slack-guest-read-failed">${read.words}</div>
-      `}
-      ${read.kind === 'loading' && html`<div className="kp-empty" role="status">${words.loading}</div>`}
-      ${grants && (grants.length === 0
-        ? html`<p className="kp-empty" data-testid="slack-guest-empty">${words.empty}</p>`
-        : html`<ul className="ap-acct-list">${grants.map(row)}</ul>`)}
       ${guests && guests.formerGuests.length > 0 && html`
         <h4>${words.formerGuests} (${guests.formerGuests.length})</h4>
-        <p className="kp-roster-sub kp-wrap-text">${words.formerHint}</p>
         <ul className="ap-acct-list">${guests.formerGuests.map(formerRow)}</ul>
+      `}
+      ${guests && guests.invitations.length > 0 && html`
+        <details className="ap-advanced">
+          <summary>${words.invitations} (${guests.invitations.length})</summary>
+          <ul className="ap-acct-list">${guests.invitations.map(invitationRow)}</ul>
+        </details>
+      `}
+      ${owner?.state === 'active' && html`
+        <details className="ap-advanced">
+          <summary>${words.guestMore}</summary>
+          <p className="kp-roster-sub kp-wrap-text">${words.codeLead}</p>
+          <p className="kp-roster-sub kp-wrap-text">${words.invitationLead}</p>
+          <p className="kp-roster-sub kp-wrap-text">${words.personalRules}</p>
+          ${!pathShut && patchbayLink}
+        </details>
       `}
     </section>
   `

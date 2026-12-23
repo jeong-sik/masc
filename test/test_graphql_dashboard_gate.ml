@@ -61,8 +61,9 @@ let narrowed_no_read_caller () : Auth_gate.authenticated =
   }
 ;;
 
-let exec_raw ~config ?(caller = worker_caller ()) query =
-  let response = Graphql_api.handle_query ~config ~caller ~query () in
+(* A case that tests who reads names its caller; the rest run as the operator. *)
+let exec_raw ~config ?(caller = Masc_test_deps.operator_caller ()) ?reads_keeper query =
+  let response = Graphql_api.handle_query ~config ~caller ?reads_keeper ~query () in
   Alcotest.(check bool) "HTTP 200" true (response.Graphql_api.status = `OK);
   Yojson.Safe.from_string response.Graphql_api.body
 ;;
@@ -74,8 +75,8 @@ let errors_of json =
   | _ -> Alcotest.fail "errors field must be a list or null"
 ;;
 
-let exec_ok ~config ?(caller = worker_caller ()) query =
-  let json = exec_raw ~config ~caller query in
+let exec_ok ~config ?caller ?reads_keeper query =
+  let json = exec_raw ~config ?caller ?reads_keeper query in
   Alcotest.(check int) "no GraphQL errors" 0 (List.length (errors_of json));
   json
 ;;
@@ -167,7 +168,9 @@ let publish_fixture_lanes lanes =
 let test_authz_allows_worker_denies_player_and_narrowed () =
   with_workspace @@ fun ~base_path:_ ~config ->
   let q = "{ dashboardGate { generatedAt note } }" in
-  let ok_json = exec_ok ~config ~caller:(worker_caller ()) q in
+  let ok_json =
+    exec_ok ~config ~caller:(worker_caller ()) ~reads_keeper:(Fun.const false) q
+  in
   let open Yojson.Safe.Util in
   let gate = ok_json |> member "data" |> member "dashboardGate" in
   Alcotest.(check bool)
@@ -186,6 +189,87 @@ let test_authz_allows_worker_denies_player_and_narrowed () =
     "narrowed Worker without CanReadState denied"
     true
     (List.length (errors_of denied_narrowed) >= 1)
+;;
+
+(* A caller that may not resolve a request gets the rows of the Keepers it may
+   read, without what a request would run. *)
+let test_a_reader_sees_its_own_keepers_rows () =
+  with_workspace @@ fun ~base_path ~config ->
+  let mine = "mine-keeper" and other = "other-keeper" in
+  let fixture keeper_name =
+    let meta =
+      `Assoc [ "name", `String keeper_name; "trace_id", `String ("trace-" ^ keeper_name) ]
+    in
+    (match Masc_test_deps.meta_of_json_fixture meta with
+     | Error detail -> Alcotest.fail detail
+     | Ok meta ->
+       (match Keeper_meta_store.replace_snapshot config meta with
+        | Ok () -> ()
+        | Error detail -> Alcotest.fail detail));
+    let input = `Assoc [ "asked_by", `String keeper_name ] in
+    (match
+       Keeper_approval_queue.submit_pending ~origin:Keeper_approval_origin.unavailable
+         ~keeper_name ~tool_name:"masc_git_push" ~call_summary:None ~input ~base_path ()
+     with
+     | Ok _ -> ()
+     | Error error -> Alcotest.fail (Keeper_approval_queue_result.storage_error_to_string error));
+    (match
+       Rules.upsert_rule ~base_path ~keeper_name ~tool_name:"masc_deploy" ~input
+         ~source_approval_id:("rule-" ^ keeper_name) ~resolution_sequence:1 ~expires_at:None ()
+     with
+     | Ok _ -> ()
+     | Error error -> Alcotest.fail (Rules_types.rule_store_error_to_string error));
+    ignore
+      (Audit.record_resolved ~base_path ~attempt:Audit.First_resolved_append
+         ~resolved_at:(Unix.gettimeofday () -. 10.0) ~id:("resolved-" ^ keeper_name)
+         ~keeper_name ~tool_name:"masc_deploy" ~turn_id:1
+         ~decision_source:Rules_types.Human_operator ~decision:Rules_types.Decision.Approve
+         ~summary_status:Rules_types.Summary_not_requested
+         ~exact_attempt:Rules_types.Exact_unbound ~extra_fields:[] ()
+       : Audit.resolved_receipt)
+  in
+  List.iter fixture [ mine; other ];
+  let query =
+    {|{ dashboardGate {
+          approvalQueue { ... on DashboardGateApprovalQueueReady {
+            items { keeperName inputJson inputPreview } } }
+          recentResolved { ... on DashboardGateRecentResolvedReady {
+            items { keeperName } page { returned matched } } }
+          approvalRules { ... on DashboardGateApprovalRulesReady { rules { keeperName } } }
+        } }|}
+  in
+  let open Yojson.Safe.Util in
+  let gate answer = answer |> member "data" |> member "dashboardGate" in
+  let rows gate =
+    let names field list =
+      gate |> member field |> member list |> to_list
+      |> List.map (fun row -> row |> member "keeperName" |> to_string)
+      |> List.sort String.compare
+    in
+    [ names "approvalQueue" "items"; names "recentResolved" "items"; names "approvalRules" "rules" ]
+  in
+  let inputs gate =
+    gate |> member "approvalQueue" |> member "items" |> to_list
+    |> List.concat_map (fun row -> [ member "inputJson" row; member "inputPreview" row ])
+  in
+  let reads_keeper = String.equal mine in
+  let read_by_worker =
+    gate (exec_ok ~config ~caller:(worker_caller ()) ~reads_keeper query)
+  in
+  Alcotest.(check (list (list string)))
+    "a reader gets the rows of its Keeper" [ [ mine ]; [ mine ]; [ mine ] ] (rows read_by_worker);
+  Alcotest.(check bool) "and not what the request would run" true
+    (List.for_all (( = ) `Null) (inputs read_by_worker));
+  Alcotest.(check int) "the history counts its Keeper's decisions alone" 1
+    (read_by_worker |> member "recentResolved" |> member "page" |> member "matched" |> to_int);
+  let read_by_operator = gate (exec_ok ~config ~reads_keeper query) in
+  Alcotest.(check (list (list string)))
+    "a caller that resolves requests gets every Keeper's" [ [ mine; other ]; [ mine; other ]; [ mine; other ] ]
+    (rows read_by_operator);
+  Alcotest.(check bool) "with what each would run" true
+    (List.for_all (function `String text -> text <> "" | _ -> false) (inputs read_by_operator));
+  Alcotest.(check int) "a reader nobody can judge is refused" 1
+    (List.length (errors_of (exec_raw ~config ~caller:(worker_caller ()) query)))
 ;;
 
 (* 2. Modes, mode file invalidation, invalid mode sanitization, and judge lane. *)
@@ -793,6 +877,8 @@ let () =
             "authz allows Worker, denies Player and narrowed without CanReadState"
             `Quick
             test_authz_allows_worker_denies_player_and_narrowed
+        ; Alcotest.test_case "a reader sees its own Keepers' rows without their input" `Quick
+            test_a_reader_sees_its_own_keepers_rows
         ; Alcotest.test_case
             "modes, invalidation, invalid mode sanitization, and judge lane"
             `Quick

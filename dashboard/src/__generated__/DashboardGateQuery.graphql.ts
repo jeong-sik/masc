@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<a35fab445e34c59c9c2c04993b334c00>>
+ * @generated SignedSource<<415679a02baa1764c150bf6956ea0393>>
  * @relayHash 6eb21ece95c79ebd4679f34ebe09d458
  * @lightSyntaxTransform
  */
@@ -82,8 +82,8 @@ export type DashboardGateQuery$data = {
         };
         readonly goalId: string | null | undefined;
         readonly inputHash: string;
-        readonly inputJson: string;
-        readonly inputPreview: string;
+        readonly inputJson: string | null | undefined;
+        readonly inputPreview: string | null | undefined;
         readonly keeperName: string;
         readonly origin: {
           readonly source: {

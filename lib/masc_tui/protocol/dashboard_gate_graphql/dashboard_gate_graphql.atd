@@ -153,7 +153,7 @@ type dashboard_gate_pending_approval = {
   pending_input_hash <json name="inputHash"> : string;
   pending_sequence <json name="sequence"> : int;
   waiting_sec <json name="waitingSec"> : float;
-  input_preview <json name="inputPreview"> : string;
+  input_preview <json name="inputPreview"> : string nullable;
   phase : dashboard_gate_approval_queue_phase;
   summary_status <json name="summaryStatus"> : dashboard_gate_summary_status;
   exact_attempt <json name="exactAttempt"> : dashboard_gate_exact_attempt;

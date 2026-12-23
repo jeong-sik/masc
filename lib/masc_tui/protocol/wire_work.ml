@@ -3900,7 +3900,7 @@ let decode_gql_gate_pending
       id;
       keeper;
       tool_name;
-      input_preview = gql_gate_nonblank_opt p.input_preview;
+      input_preview = Option.bind p.input_preview gql_gate_nonblank_opt;
       waiting_s = Some waiting_sec;
       phase = gate_phase_of_gql p.phase;
     }

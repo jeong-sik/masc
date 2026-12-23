@@ -215,12 +215,12 @@ let handle_records_get state req reqd name =
         match live_turn with
         | Some observation -> `Float observation.last_progress_at
         | None -> `Null );
-      ("latest_ts_unix", Json_util.float_opt_to_json latest_ts);
+      ("latest_ts_unix", Json_encode.float_opt latest_ts);
       ( "latest_ts_iso",
         match latest_ts with
         | Some ts -> `String (Masc_domain.iso8601_of_unix_seconds ts)
         | None -> `Null );
-      ("latest_age_s", Json_util.float_opt_to_json latest_age_s);
+      ("latest_age_s", Json_encode.float_opt latest_age_s);
       ("health", `String health);
       ( "stale_reason",
         if stale_reason = "" then `Null else `String stale_reason );

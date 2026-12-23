@@ -215,13 +215,13 @@ let signal_to_yojson (signal : Board_dispatch.board_signal) =
   `Assoc
     ([ "kind", `String (signal_kind_to_string signal.kind)
      ; "post_id", `String signal.post_id
-     ; "comment_id", Json_util.option_to_yojson (fun value -> `String value) comment_id
-     ; "parent_id", Json_util.option_to_yojson (fun value -> `String value) parent_id
+     ; "comment_id", Json_encode.option (fun value -> `String value) comment_id
+     ; "parent_id", Json_encode.option (fun value -> `String value) parent_id
      ; "author", `String signal.author
      ; "title", `String signal.title
      ; "content", `String signal.content
-     ; "hearth", Json_util.option_to_yojson (fun value -> `String value) signal.hearth
-     ; "updated_at", Json_util.option_to_yojson (fun value -> `Float value) signal.updated_at
+     ; "hearth", Json_encode.option (fun value -> `String value) signal.hearth
+     ; "updated_at", Json_encode.option (fun value -> `Float value) signal.updated_at
      ; ( "reaction"
        , match signal.kind with
          | Board_dispatch.Board_reaction_changed reaction ->
@@ -241,13 +241,11 @@ let signal_to_yojson (signal : Board_dispatch.board_signal) =
      | Board_dispatch.Board_reaction_changed _ -> [])
 ;;
 
-let json_string_list values = `List (List.map (fun value -> `String value) values)
-
 let keeper_context_to_yojson (meta : Keeper_meta_contract.keeper_meta) =
   `Assoc
     [ "lane_keeper_name", `String meta.name
     ; ( "board_interests"
-      , json_string_list
+      , Json_encode.string_list
           (Keeper_types_profile_toml.normalize_board_interests meta.board_interests) )
     ]
 ;;
@@ -411,7 +409,7 @@ let visit_to_yojson = function
 ;;
 
 let judgment_failure_fields (failure : judgment_failure) =
-  [ "last_visit", Json_util.option_to_yojson visit_to_yojson failure.last_visit
+  [ "last_visit", Json_encode.option visit_to_yojson failure.last_visit
   ; "partition_id", `String failure.partition_id
   ; "partition_generation", Partition_generation.to_yojson failure.partition_generation
   ; "failed_at", `Float failure.failed_at
@@ -436,7 +434,7 @@ let status_to_yojson = function
     `Assoc
       [ "kind", `String "pending"
       ; ( "last_delivery_failure"
-        , Json_util.option_to_yojson
+        , Json_encode.option
             delivery_failure_to_yojson
             pending.last_delivery_failure )
       ]
@@ -445,7 +443,7 @@ let status_to_yojson = function
       [ "kind", `String "judged"
       ; "judgment", judgment_to_yojson judged.judgment
       ; ( "last_delivery_failure"
-        , Json_util.option_to_yojson
+        , Json_encode.option
             delivery_failure_to_yojson
             judged.last_delivery_failure )
       ]
@@ -453,7 +451,7 @@ let status_to_yojson = function
     `Assoc
       ((("kind", `String "judgment_failed") :: judgment_failure_fields failed.failure)
        @ [ ( "last_delivery_failure"
-           , Json_util.option_to_yojson
+           , Json_encode.option
                delivery_failure_to_yojson
                failed.last_delivery_failure )
          ])
@@ -1230,7 +1228,7 @@ let keeper_role candidate =
   Ok
     (`Assoc
        [ "name", `String candidate.keeper_name
-       ; "board_interests", json_string_list interests
+       ; "board_interests", Json_encode.string_list interests
        ])
 ;;
 

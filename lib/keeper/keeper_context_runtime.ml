@@ -110,7 +110,7 @@ let budget_fields (resolution : max_context_resolution) =
   ; ("provider_context_window", `Int resolution.runtime_budget)
   ; ("budget_source", `String context_budget_source)
   ; ("runtime_budget_source", `String runtime_budget_source)
-  ; ("requested_override", Json_util.int_opt_to_json resolution.requested_override)
+  ; ("requested_override", Json_encode.int_opt resolution.requested_override)
   ; ("primary_budget", `Int resolution.runtime_budget)
   ; ("runtime_budget", `Int resolution.runtime_budget)
   ; ("requested_context_window", `Int resolution.requested_context_window)

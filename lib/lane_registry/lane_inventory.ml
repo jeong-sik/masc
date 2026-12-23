@@ -188,7 +188,6 @@ let read_snapshot_parts ~config =
 
 let str s = `String s
 let strings values = `List (List.map str values)
-let optional f = function None -> `Null | Some value -> f value
 let selection_json = function
   | Exact lane -> `Assoc ["kind",str "exact";"lane_id",str (Standalone_lane.to_id lane)]
   | Browser lane -> `Assoc ["kind",str "browser";"lane",str (Browser_lane.Lane_name.to_wire lane)]
@@ -201,7 +200,7 @@ let configuration_json = function
       "declared_slots",Exact_projection.declared_slots_json c.declared_slots]
   | Exact_projection.Configured c -> `Assoc ["kind",str "configured";
       "declared_slots",Exact_projection.declared_slots_json c.declared_slots;
-      "dropped_slots",strings c.dropped_slots;"admission_error",optional str c.admission_error]
+      "dropped_slots",strings c.dropped_slots;"admission_error",Json_encode.option str c.admission_error]
   | Exact_projection.Unconfigured detail -> `Assoc ["kind",str "unconfigured";"detail",str detail]
   | Exact_projection.Registry_unavailable detail -> `Assoc ["kind",str "unavailable";"detail",str detail]
 let exact_output_json ?observation ~declaration_id {output;source;configuration} =
@@ -233,7 +232,7 @@ let instance_json (i : Addon.inventory_instance) = `Assoc ([
   "package_id",str i.package_id;"title",str i.title;"package_revision",str i.package_revision;
   "presence",str (match i.presence with Addon.Live -> "live" | Addon.Retained -> "retained");
   "phase",Lane_addon_types.phase_to_json i.phase;
-  "applied_revision",optional (fun (o : Addon.configuration_owner) -> str o.revision) i.configuration]
+  "applied_revision",Json_encode.option (fun (o : Addon.configuration_owner) -> str o.revision) i.configuration]
   @ (match i.ui_category with None -> []
      | Some category -> ["ui_category",Lane_addon_category.to_json category]))
 let browser_reading_json fields = function
@@ -250,7 +249,7 @@ let state_json ?observation = function
       "activity",str (Machine_configuration.activity_to_wire activity);
       "publication",str (match publication with No_screen -> "no_screen" | Stable -> "stable" | Running -> "running" | Publication_unavailable -> "unavailable")]
   | Package_state {declaration;instances} -> `Assoc ["kind",str "package";
-      "declaration",optional (declaration_json ?observation) declaration;"instances",`List (List.map instance_json instances)]
+      "declaration",Json_encode.option (declaration_json ?observation) declaration;"instances",`List (List.map instance_json instances)]
 (* This is display metadata only. Selection and state retain their independent
    contracts; clients must not reconstruct a role from their technical names. *)
 let builtin_category = function

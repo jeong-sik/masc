@@ -174,9 +174,9 @@ let continuity_row_of_keeper ~(now_ts : float) keeper
            ("state", `String (keeper_execution_state_to_string state));
            ("note", `String note);
            ("focus", `String focus);
-           ("last_signal_at", Json_util.string_opt_to_json last_signal_at);
+           ("last_signal_at", Json_encode.string_opt last_signal_at);
            ("turn_count", member_assoc "turn_count" keeper);
-           ("context_ratio", Json_util.option_to_yojson (fun value -> `Float value) context_ratio);
+           ("context_ratio", Json_encode.option (fun value -> `Float value) context_ratio);
            ("context_provenance", context_provenance);
            ("estimated_context_ratio", estimated_context_ratio);
            ("context_metrics_unavailable", context_metrics_unavailable);
@@ -184,13 +184,13 @@ let continuity_row_of_keeper ~(now_ts : float) keeper
            ("continuity", `String continuity);
            ("lifecycle", `String (keeper_lifecycle_to_string lifecycle));
            ("latest_tool_call_count", member_assoc "latest_tool_call_count" keeper);
-           ("latest_action_source", Json_util.string_opt_to_json latest_action_source);
+           ("latest_action_source", Json_encode.string_opt latest_action_source);
            ("tool_audit_source", member_assoc "tool_audit_source" keeper);
            ("tool_audit_at", member_assoc "tool_audit_at" keeper);
-           ("last_heartbeat_at", Json_util.string_opt_to_json last_heartbeat_at);
+           ("last_heartbeat_at", Json_encode.string_opt last_heartbeat_at);
            ("activation_mode", member_assoc "activation_mode" keeper);
            ( "model",
-             Json_util.string_opt_to_json (String_util.trim_nonempty (string_field "active_model" (member_assoc "runtime_trust" keeper))) );
+             Json_encode.string_opt (String_util.trim_nonempty (string_field "active_model" (member_assoc "runtime_trust" keeper))) );
            ("emoji", `String agent_emoji);
            ("koreanName", `String name);
          ]);

@@ -55,7 +55,7 @@ let meta_to_json (m : keeper_meta) : Yojson.Safe.t =
         | Some reason -> Keeper_latched_reason.Stable.to_yojson reason
         | None -> `Null )
     ; ( Current_task_id
-      , Json_util.string_opt_to_json
+      , Json_encode.string_opt
           (Option.map Keeper_id.Task_id.to_string m.current_task_id) )
     ; ( Keeper_id
       , match m.keeper_id with

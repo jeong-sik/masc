@@ -196,8 +196,8 @@ let schema_shape schema =
 let schema_shape_json schema =
   let shape = schema_shape schema in
   let base =
-    [ "properties", Json_util.json_string_list shape.properties
-    ; "required", Json_util.json_string_list shape.required
+    [ "properties", Json_encode.string_list shape.properties
+    ; "required", Json_encode.string_list shape.required
     ]
   in
   let fields =
@@ -205,13 +205,13 @@ let schema_shape_json schema =
     then base
     else
       ( "one_of_required"
-      , `List (List.map Json_util.json_string_list shape.one_of_required) )
+      , `List (List.map Json_encode.string_list shape.one_of_required) )
       :: base
   in
   let fields =
     if shape.errors = []
     then fields
-    else ("schema_errors", Json_util.json_string_list shape.errors) :: fields
+    else ("schema_errors", Json_encode.string_list shape.errors) :: fields
   in
   `Assoc fields
 ;;

@@ -170,8 +170,8 @@ let project_keeper_observations ~(request_sequence : int option) ~candle ~(confi
       let fields = [
         "board_address", Keeper_board_address.to_yojson address;
         "portrait", Keeper_portrait_equipment.reading_to_json portrait;
-        "candle_balance_milli", Json_util.option_to_yojson (fun value -> `String value) balance;
-        "candle_account_revision", Json_util.option_to_yojson (fun value -> `String value) revision;
+        "candle_balance_milli", Json_encode.option (fun value -> `String value) balance;
+        "candle_account_revision", Json_encode.option (fun value -> `String value) revision;
       ] in
       Hashtbl.add keeper_observations keeper fields;
       fields

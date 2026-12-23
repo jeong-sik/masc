@@ -55,10 +55,6 @@ let board_attention_admission_of_string = function
   | "judgment_failed" -> Ok Judgment_failed
   | value -> Error (Printf.sprintf "unknown Board attention admission: %s" value)
 
-let option_json f = function
-  | Some value -> f value
-  | None -> `Null
-
 open Result.Syntax
 
 let board_reaction_change_fields (reaction : board_reaction_change) =
@@ -116,8 +112,8 @@ let board_stimulus_fields board =
   ; "author", `String board.author
   ; "title", `String board.title
   ; "content", `String board.content
-  ; "hearth", option_json (fun value -> `String value) board.hearth
-  ; "updated_at_unix", option_json (fun value -> `Float value) board.updated_at
+  ; "hearth", Json_encode.option (fun value -> `String value) board.hearth
+  ; "updated_at_unix", Json_encode.option (fun value -> `Float value) board.updated_at
   ; "audience", board_audience_to_yojson board.audience
   ]
   @
@@ -126,7 +122,7 @@ let board_stimulus_fields board =
   | Post_updated { content_updated_at } -> [ "content_updated_at", `Float content_updated_at ]
   | Comment_added { comment_id; parent_id } ->
     [ "comment_id", `String comment_id
-    ; "parent_id", option_json (fun value -> `String value) parent_id
+    ; "parent_id", Json_encode.option (fun value -> `String value) parent_id
     ]
   | Reaction_changed reaction -> board_reaction_change_fields reaction
   | Vote_cast vote -> board_vote_change_fields vote
@@ -210,7 +206,7 @@ let payload_to_yojson = function
       ; "schedule_id", `String sw.schedule_id
       ; "due_at_unix", `Float sw.due_at
       ; "payload_digest", `String sw.payload_digest
-      ; "title", option_json (fun value -> `String value) sw.title
+      ; "title", Json_encode.option (fun value -> `String value) sw.title
       ; "message", `String sw.message
       ; ( "result_delivery"
         , match sw.result_delivery with
@@ -329,10 +325,10 @@ let payload_to_yojson = function
       [ "kind", `String "patchbay_event"
       ; "event_id", `String event.pe_event_id
       ; "sentence", `String event.pe_sentence
-      ; "outcome", option_json (fun value -> `String value) event.pe_outcome
+      ; "outcome", Json_encode.option (fun value -> `String value) event.pe_outcome
       ; "operator_authority", `Bool event.pe_receiver_admitted
       ; ( "cue"
-        , option_json
+        , Json_encode.option
             (fun cue ->
                `Assoc
                  [ "installation_id", `String cue.cue_installation_id

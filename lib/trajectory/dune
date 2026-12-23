@@ -25,4 +25,5 @@
   time_compat
   dated_jsonl
   masc_core
-  masc_log))
+  masc_log
+  masc.json_encode))

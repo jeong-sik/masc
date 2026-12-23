@@ -391,7 +391,7 @@ let stimulus_json ~keeper_name (stimulus : Keeper_event_queue.stimulus) =
              ; "post_id", `String stimulus.post_id
              ; "urgency", `String (Keeper_event_queue.urgency_to_string (Keeper_stimulus_wake_policy.effective_urgency stimulus))
              ; "arrived_at_unix", `Float stimulus.arrived_at
-             ; "board_updated_at_unix", Json_util.option_to_yojson (fun value -> `Float value) board_updated_at
+             ; "board_updated_at_unix", Json_encode.option (fun value -> `Float value) board_updated_at
              ; "payload_preview", `String (stimulus_payload_preview stimulus.payload)
              ] )
        ])
@@ -1919,8 +1919,8 @@ let summarize_rows ~keeper_name ~pending_queue rows =
           (List.map
              (fun value -> `String value)
              (cap_list 8 pending_stimulus_ids)) )
-    ; "latest_recorded_at_unix", Json_util.float_opt_to_json !latest_recorded_at
-    ; "latest_stimulus_id", Json_util.string_opt_to_json !latest_stimulus_id
+    ; "latest_recorded_at_unix", Json_encode.float_opt !latest_recorded_at
+    ; "latest_stimulus_id", Json_encode.string_opt !latest_stimulus_id
     ; "read_error", `Null
     ] }
 ;;

@@ -393,13 +393,13 @@ let keepers_json
                         in
                         ( Operator_control_snapshot_tool_audit.tool_name_fields tool_audit
                           @ [ ( "last_proactive_reason"
-                              , Json_util.string_opt_to_json
+                              , Json_encode.string_opt
                                   (let value =
                                      String.trim meta.runtime.proactive_rt.last_reason
                                    in
                                    if value = "" then None else Some value) )
                             ; ( "last_proactive_preview"
-                              , Json_util.string_opt_to_json
+                              , Json_encode.string_opt
                                   (let value =
                                      String.trim meta.runtime.proactive_rt.last_preview
                                    in
@@ -438,9 +438,9 @@ let keepers_json
                            , `Float keeper_keepalive_interval_s )
                          ; ( "keeper_snapshot_interval_s"
                            , `Float keeper_snapshot_interval_s )
-                         ; "last_turn_ago_s", Json_util.float_opt_to_json last_turn_ago_s
-                         ; "last_proactive_ago_s", Json_util.float_opt_to_json last_proactive_ago_s
-                         ; "last_activity_ago_s", Json_util.float_opt_to_json last_activity_ago_s
+                         ; "last_turn_ago_s", Json_encode.float_opt last_turn_ago_s
+                         ; "last_proactive_ago_s", Json_encode.float_opt last_proactive_ago_s
+                         ; "last_activity_ago_s", Json_encode.float_opt last_activity_ago_s
                          ]
                          @ keeper_runtime_identity_fields meta
                          @ [ keeper_current_task_field meta ]

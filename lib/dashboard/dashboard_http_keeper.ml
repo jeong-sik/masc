@@ -58,7 +58,7 @@ let degraded_keeper_dashboard_row
   let runtime_id =
     Keeper_meta_contract.runtime_id_of_meta m |> String_util.trim_nonempty
   in
-  let runtime_id_json = Json_util.string_opt_to_json runtime_id in
+  let runtime_id_json = Json_encode.string_opt runtime_id in
   let diagnostic = worker_failure_diagnostic ~error in
   `Assoc
     ([ ("name", `String m.name)
@@ -68,7 +68,7 @@ let degraded_keeper_dashboard_row
          | None -> `Null )
      ; ("trace_id", `String (Keeper_id.Trace_id.to_string m.runtime.trace_id))
      ; ("current_task_id",
-        Json_util.string_opt_to_json
+        Json_encode.string_opt
           (Option.map Keeper_id.Task_id.to_string m.current_task_id))
      ; ("created_at", `String m.created_at)
      ; ("updated_at", `String m.updated_at)
@@ -241,7 +241,7 @@ let execution_trust_row_of_meta
           (Keeper_status_runtime.keeper_surface_status ~diagnostic) )
     ; ("trace_id", `String (Keeper_id.Trace_id.to_string m.runtime.trace_id))
     ; ( "current_task_id"
-      , Json_util.string_opt_to_json
+      , Json_encode.string_opt
           (Option.map Keeper_id.Task_id.to_string m.current_task_id) )
     ; ("trust", keeper_trust_json ~include_receipt:false config m)
     ]

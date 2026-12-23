@@ -256,7 +256,7 @@ let runtime_mcp_keeper_tool_call_sse_payload
     [
       ("type", `String "keeper_tool_call");
       ("name", `String keeper_name);
-      ("keeper_turn_id", Json_util.int_opt_to_json keeper_turn_id);
+      ("keeper_turn_id", Json_encode.int_opt keeper_turn_id);
       ("tool_name", `String tool_name);
       ("duration_ms", `Int duration_ms);
       ("disposition", `String (Tool_result.string_of_disposition disposition));
@@ -703,7 +703,7 @@ let handle_call_tool_eio ~execute_tool_eio ~maybe_emit_resource_notifications
     Mcp_transport_protocol.request_id_to_yojson request_id
   in
   let request_id_trace_fallback = Yojson.Safe.to_string request_id_json in
-  let mcp_session_detail = Json_util.string_opt_to_json mcp_session_id in
+  let mcp_session_detail = Json_encode.string_opt mcp_session_id in
 
   let telemetry_session_id =
     match Json_util.get_string_nonempty arguments "session_id" with

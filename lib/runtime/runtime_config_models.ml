@@ -77,16 +77,15 @@ let of_config (config : Runtime_schema.config) =
   checked (List.map (fun (p : Runtime_schema.provider) -> p.id) config.providers) bindings
 
 let context_name = function Binding -> "binding" | Provider -> "provider" | Model -> "model"
-let optional encode = function None -> `Null | Some value -> encode value
 let binding_json (row : binding) =
   `Assoc ["model", `String row.model; "provider", `String row.provider;
     "api_name", `String row.api_name;
-    "reasoning_effort", optional (fun e -> `String (Llm_provider.Reasoning_effort.to_string e)) row.reasoning_effort;
-    "temperature", optional (fun n -> `Float n) row.temperature;
-    "context", optional (fun (source, tokens) ->
+    "reasoning_effort", Json_encode.option (fun e -> `String (Llm_provider.Reasoning_effort.to_string e)) row.reasoning_effort;
+    "temperature", Json_encode.option (fun n -> `Float n) row.temperature;
+    "context", Json_encode.option (fun (source, tokens) ->
       `Assoc ["source", `String (context_name source); "tokens", `Int tokens]) row.context;
-    "model_context", optional (fun n -> `Int n) row.model_context;
-    "max_tokens", optional (fun n -> `Int n) row.max_tokens]
+    "model_context", Json_encode.option (fun n -> `Int n) row.model_context;
+    "max_tokens", Json_encode.option (fun n -> `Int n) row.max_tokens]
 
 let to_json ~path ~source_revision result =
   let outcome = match result with

@@ -28,7 +28,7 @@ let composite_config_drift_json ~config ~keeper_name =
       [ "present", `Bool true
       ; "status", `String "ok"
       ; "runtime_override", `Bool false
-      ; "override_fields", Json_util.json_string_list override_fields
+      ; "override_fields", Json_encode.string_list override_fields
       ; "default_runtime_id", `Null
       ; "live_runtime_id", `Null
       ; "active_config_root", `String (Keeper_status_bridge.active_config_root sources)
@@ -97,18 +97,18 @@ let observe_execution ~(config : Workspace.config) ~keeper_name =
       ; ( "runtime_lane_observation"
         , Lazy.force row.lane
           |> Keeper_execution_receipt.runtime_lane_observation_to_yojson )
-      ; "recorded_at", Json_util.string_opt_to_json (Keeper_row_facts.unique_string "recorded_at" receipt)
-      ; "outcome", Json_util.string_opt_to_json (Keeper_row_facts.unique_string "outcome" receipt)
+      ; "recorded_at", Json_encode.string_opt (Keeper_row_facts.unique_string "recorded_at" receipt)
+      ; "outcome", Json_encode.string_opt (Keeper_row_facts.unique_string "outcome" receipt)
       ; ( "terminal_reason_code"
-        , Json_util.string_opt_to_json (terminal_code receipt) )
+        , Json_encode.string_opt (terminal_code receipt) )
       ; "operator_disposition", kind
       ; "operator_disposition_reason", reason
       ; "model_used", `Null
-      ; "stop_reason", Json_util.string_opt_to_json (json_string "stop_reason" receipt)
+      ; "stop_reason", Json_encode.string_opt (json_string "stop_reason" receipt)
       ; ( "completion_contract_result"
-        , Json_util.string_opt_to_json (json_string "completion_contract_result" receipt) )
+        , Json_encode.string_opt (json_string "completion_contract_result" receipt) )
       ; ( "duration_ms"
-        , Json_util.float_opt_to_json (json_float "duration_ms" action_radius) )
+        , Json_encode.float_opt (json_float "duration_ms" action_radius) )
       ; "error", compact_receipt_error_json receipt
       ; "runtime", compact_receipt_runtime_json receipt
       ; "config_drift", config_drift
@@ -341,24 +341,24 @@ let composite_runtime_attention_json attention ~snapshot =
     ; "needs_attention", `Bool attention.cra_needs_attention
     ; "blocked", `Bool (Option.is_some attention.cra_blocker_source)
     ; "fiber_stop_requested", `Bool attention.cra_fiber_stop_requested
-    ; "reason", Json_util.string_opt_to_json attention.cra_reason
+    ; "reason", Json_encode.string_opt attention.cra_reason
     ; ( "next_human_action"
       , match attention.cra_response with
         | Inspect_effect -> `String Keeper_turn_disposition.effect_review_action
         | Inspect_setup | Inspect_operator_action | Inspect_stop | Inspect_idle
         | Inspect_stall | Inspect_mismatch | No_response -> `Null )
-    ; "raw_phase", Json_util.string_opt_to_json (json_string "phase" snapshot)
+    ; "raw_phase", Json_encode.string_opt (json_string "phase" snapshot)
     ; "is_live", `Bool attention.cra_is_live
     ; "execution_current", `Bool attention.cra_execution_current
     ; "stale_execution_receipt", `Bool attention.cra_stale_execution_receipt
     ; "pending_idle_since",
-      Json_util.float_opt_to_json (Option.map (fun window -> window.idle_since) attention.cra_pending_window)
+      Json_encode.float_opt (Option.map (fun window -> window.idle_since) attention.cra_pending_window)
     ; "stale_after_s",
-      Json_util.float_opt_to_json (Option.map (fun window -> window.stale_after_s) attention.cra_pending_window)
+      Json_encode.float_opt (Option.map (fun window -> window.stale_after_s) attention.cra_pending_window)
     ; "live_turn_started_at",
-      Json_util.float_opt_to_json attention.cra_live_turn_started_at
+      Json_encode.float_opt attention.cra_live_turn_started_at
     ; "live_turn_last_progress_at",
-      Json_util.float_opt_to_json attention.cra_live_turn_last_progress_at
+      Json_encode.float_opt attention.cra_live_turn_last_progress_at
     ; ( "source"
       , `String
           (match attention.cra_blocker_source with

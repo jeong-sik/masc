@@ -137,7 +137,7 @@ let runtime_request_config_json (rt : Runtime_instance.t) =
     `Assoc
       [ "source", `String "official-client-runtime"
       ; "execution", `String "codex_app_server"
-      ; "model", Json_util.string_opt_to_json config.model
+      ; "model", Json_encode.string_opt config.model
       ; "timeout_s", `Float config.timeout_s
       ; "verified", `Bool false
       ]
@@ -145,7 +145,7 @@ let runtime_request_config_json (rt : Runtime_instance.t) =
     `Assoc
       [ "source", `String "official-client-runtime"
       ; "execution", `String "claude_code"
-      ; "model", Json_util.string_opt_to_json config.model
+      ; "model", Json_encode.string_opt config.model
       ; "timeout_s", `Float config.timeout_s
       ; "execution_mode", `String "masc_mcp_only"
       ; "verified", `Bool false
@@ -157,9 +157,9 @@ let runtime_request_config_json (rt : Runtime_instance.t) =
       ; "driver", `String (Runtime_acp_client.driver_to_string config.driver)
       ; "model", `String (Runtime_acp_client.model_selection_to_string config.model)
       ; ( "effort"
-        , Json_util.string_opt_to_json
+        , Json_encode.string_opt
             (Option.map Llm_provider.Reasoning_effort.to_string config.effort) )
-      ; "mode", Json_util.string_opt_to_json config.mode
+      ; "mode", Json_encode.string_opt config.mode
       ; "verified", `Bool false
       ]
   | Runtime_execution.Agent_core sealed ->
@@ -171,17 +171,17 @@ let runtime_request_config_json (rt : Runtime_instance.t) =
     ; ( "request_path_targets_responses_api"
       , `Bool (Llm_provider.Provider_config.request_path_targets_responses_api cfg.request_path)
       )
-    ; "max_tokens", Json_util.int_opt_to_json cfg.max_tokens
-    ; "max_context", Json_util.int_opt_to_json cfg.max_context
-    ; "temperature", Json_util.float_opt_to_json cfg.temperature
-    ; "top_p", Json_util.float_opt_to_json cfg.top_p
-    ; "top_k", Json_util.int_opt_to_json cfg.top_k
-    ; "min_p", Json_util.float_opt_to_json cfg.min_p
+    ; "max_tokens", Json_encode.int_opt cfg.max_tokens
+    ; "max_context", Json_encode.int_opt cfg.max_context
+    ; "temperature", Json_encode.float_opt cfg.temperature
+    ; "top_p", Json_encode.float_opt cfg.top_p
+    ; "top_k", Json_encode.int_opt cfg.top_k
+    ; "min_p", Json_encode.float_opt cfg.min_p
     ; "has_system_prompt", `Bool (Option.is_some cfg.system_prompt)
-    ; "enable_thinking", Json_util.bool_opt_to_json cfg.enable_thinking
-    ; "preserve_thinking", Json_util.bool_opt_to_json cfg.preserve_thinking
+    ; "enable_thinking", Json_encode.bool_opt cfg.enable_thinking
+    ; "preserve_thinking", Json_encode.bool_opt cfg.preserve_thinking
     ; ( "resolved_reasoning_effort"
-      , Json_util.string_opt_to_json
+      , Json_encode.string_opt
           (Option.map Llm_provider.Reasoning_effort.to_string cfg.reasoning_effort) )
     ; "tool_stream", `Bool cfg.tool_stream
     ; "tool_choice", tool_choice_json cfg.tool_choice
@@ -191,13 +191,13 @@ let runtime_request_config_json (rt : Runtime_instance.t) =
     ; "cache_extended_ttl", `Bool cfg.cache_extended_ttl
     ; "has_model_capabilities_override", `Bool (Option.is_some cfg.model_capabilities_override)
     ; "has_model_anthropic_thinking_control_override", `Bool (Option.is_some cfg.model_anthropic_thinking_control_override)
-    ; "keep_alive", Json_util.string_opt_to_json cfg.keep_alive
-    ; "internal_model_rotation_count", Json_util.int_opt_to_json cfg.internal_model_rotation_count
-    ; "num_ctx", Json_util.int_opt_to_json cfg.num_ctx
+    ; "keep_alive", Json_encode.string_opt cfg.keep_alive
+    ; "internal_model_rotation_count", Json_encode.int_opt cfg.internal_model_rotation_count
+    ; "num_ctx", Json_encode.int_opt cfg.num_ctx
     ; "return_progress", `Bool cfg.return_progress
-    ; "seed", Json_util.int_opt_to_json cfg.seed
+    ; "seed", Json_encode.int_opt cfg.seed
     ; "has_previous_response_id", `Bool (Option.is_some cfg.previous_response_id)
-    ; "connect_timeout_s", Json_util.float_opt_to_json cfg.connect_timeout_s
+    ; "connect_timeout_s", Json_encode.float_opt cfg.connect_timeout_s
     ]
 ;;
 
@@ -231,28 +231,28 @@ let runtime_declared_model_capabilities_json
   | Some caps ->
     `Assoc
       [ "source", `String runtime_inventory_source
-      ; "max_output_tokens", Json_util.int_opt_to_json caps.max_output_tokens
-      ; "supports_tool_choice", Json_util.bool_opt_to_json caps.supports_tool_choice
-      ; "supports_required_tool_choice", Json_util.bool_opt_to_json caps.supports_required_tool_choice
-      ; "supports_named_tool_choice", Json_util.bool_opt_to_json caps.supports_named_tool_choice
-      ; "supports_parallel_tool_calls", Json_util.bool_opt_to_json caps.supports_parallel_tool_calls
+      ; "max_output_tokens", Json_encode.int_opt caps.max_output_tokens
+      ; "supports_tool_choice", Json_encode.bool_opt caps.supports_tool_choice
+      ; "supports_required_tool_choice", Json_encode.bool_opt caps.supports_required_tool_choice
+      ; "supports_named_tool_choice", Json_encode.bool_opt caps.supports_named_tool_choice
+      ; "supports_parallel_tool_calls", Json_encode.bool_opt caps.supports_parallel_tool_calls
       ; "thinking_control_format", `String (thinking_control_format_wire caps.thinking_control_format)
       ; "anthropic_thinking_control", anthropic_thinking_control_json caps.anthropic_thinking_control
-      ; "supports_image_input", Json_util.bool_opt_to_json caps.supports_image_input
-      ; "supports_image_output", Json_util.bool_opt_to_json caps.supports_image_output
-      ; "supports_document_input", Json_util.bool_opt_to_json caps.supports_document_input
-      ; "supports_audio_input", Json_util.bool_opt_to_json caps.supports_audio_input
-      ; "supports_video_input", Json_util.bool_opt_to_json caps.supports_video_input
-      ; "supports_multimodal_inputs", Json_util.bool_opt_to_json caps.supports_multimodal_inputs
-      ; "supports_response_format_json", Json_util.bool_opt_to_json caps.supports_response_format_json
-      ; "supports_structured_output", Json_util.bool_opt_to_json caps.supports_structured_output
-      ; "supports_system_prompt", Json_util.bool_opt_to_json caps.supports_system_prompt
-      ; "supports_assistant_prefill", Json_util.bool_opt_to_json caps.supports_assistant_prefill
-      ; "supports_prompt_caching", Json_util.bool_opt_to_json caps.supports_prompt_caching
-      ; "supports_top_k", Json_util.bool_opt_to_json caps.supports_top_k
-      ; "supports_min_p", Json_util.bool_opt_to_json caps.supports_min_p
-      ; "supports_seed", Json_util.bool_opt_to_json caps.supports_seed
-      ; "emits_usage_tokens", Json_util.bool_opt_to_json caps.emits_usage_tokens
+      ; "supports_image_input", Json_encode.bool_opt caps.supports_image_input
+      ; "supports_image_output", Json_encode.bool_opt caps.supports_image_output
+      ; "supports_document_input", Json_encode.bool_opt caps.supports_document_input
+      ; "supports_audio_input", Json_encode.bool_opt caps.supports_audio_input
+      ; "supports_video_input", Json_encode.bool_opt caps.supports_video_input
+      ; "supports_multimodal_inputs", Json_encode.bool_opt caps.supports_multimodal_inputs
+      ; "supports_response_format_json", Json_encode.bool_opt caps.supports_response_format_json
+      ; "supports_structured_output", Json_encode.bool_opt caps.supports_structured_output
+      ; "supports_system_prompt", Json_encode.bool_opt caps.supports_system_prompt
+      ; "supports_assistant_prefill", Json_encode.bool_opt caps.supports_assistant_prefill
+      ; "supports_prompt_caching", Json_encode.bool_opt caps.supports_prompt_caching
+      ; "supports_top_k", Json_encode.bool_opt caps.supports_top_k
+      ; "supports_min_p", Json_encode.bool_opt caps.supports_min_p
+      ; "supports_seed", Json_encode.bool_opt caps.supports_seed
+      ; "emits_usage_tokens", Json_encode.bool_opt caps.emits_usage_tokens
       ]
 ;;
 
@@ -264,7 +264,7 @@ let runtime_declared_spec_json (rt : Runtime_instance.t) =
           [ "id", `String rt.provider.id
           ; "display_name", `String rt.provider.display_name
           ; "protocol", `String rt.provider.protocol
-          ; "max_context", Json_util.int_opt_to_json rt.provider.max_context
+          ; "max_context", Json_encode.int_opt rt.provider.max_context
           ; "api_format", `String (runtime_api_format_wire rt.provider.api_format)
           ; "transport", `String (runtime_transport_string rt.provider.transport)
           ; "auth_kind", `String (runtime_auth_kind_of_credential rt.provider.credentials)
@@ -276,40 +276,40 @@ let runtime_declared_spec_json (rt : Runtime_instance.t) =
                 (match rt.provider.headers with
                  | None -> 0
                  | Some headers -> List.length headers) )
-          ; "connect_timeout_s", Json_util.float_opt_to_json rt.provider.connect_timeout_s
-          ; "exact_body_timeout_s", Json_util.float_opt_to_json rt.provider.exact_body_timeout_s
+          ; "connect_timeout_s", Json_encode.float_opt rt.provider.connect_timeout_s
+          ; "exact_body_timeout_s", Json_encode.float_opt rt.provider.exact_body_timeout_s
           ] )
     ; ( "model"
       , `Assoc
           [ "id", `String rt.model.id
           ; "api_name", `String rt.model.api_name
           ; "tools_support", `Bool rt.model.tools_support
-          ; "max_context", Json_util.int_opt_to_json rt.model.max_context
-          ; "thinking_support", Json_util.bool_opt_to_json rt.model.thinking_support
-          ; "preserve_thinking", Json_util.bool_opt_to_json rt.model.preserve_thinking
+          ; "max_context", Json_encode.int_opt rt.model.max_context
+          ; "thinking_support", Json_encode.bool_opt rt.model.thinking_support
+          ; "preserve_thinking", Json_encode.bool_opt rt.model.preserve_thinking
           ; "streaming", `Bool rt.model.streaming
-          ; "temperature", Json_util.float_opt_to_json rt.model.temperature
-          ; "top_p", Json_util.float_opt_to_json rt.model.top_p
-          ; "top_k", Json_util.int_opt_to_json rt.model.top_k
-          ; "min_p", Json_util.float_opt_to_json rt.model.min_p
+          ; "temperature", Json_encode.float_opt rt.model.temperature
+          ; "top_p", Json_encode.float_opt rt.model.top_p
+          ; "top_k", Json_encode.int_opt rt.model.top_k
+          ; "min_p", Json_encode.float_opt rt.model.min_p
           ; "capabilities", runtime_declared_model_capabilities_json rt.model.capabilities
           ] )
     ; ( "binding"
       , `Assoc
           [ "provider_id", `String rt.binding.provider_id
           ; "model_id", `String rt.binding.model_id
-          ; "max_context", Json_util.int_opt_to_json rt.binding.max_context
+          ; "max_context", Json_encode.int_opt rt.binding.max_context
           ; "is_default", `Bool rt.binding.is_default
-          ; "max_concurrent", Json_util.int_opt_to_json rt.binding.max_concurrent
+          ; "max_concurrent", Json_encode.int_opt rt.binding.max_concurrent
           ; "disable_parallel_tool_use", `Bool rt.binding.disable_parallel_tool_use
           ; ( "cache_retention"
-            , Json_util.string_opt_to_json
+            , Json_encode.string_opt
                 (Option.map Runtime_schema.cache_retention_to_string rt.binding.cache_retention) )
-          ; "price_input", Json_util.float_opt_to_json rt.binding.price_input
-          ; "price_output", Json_util.float_opt_to_json rt.binding.price_output
-          ; "keep_alive", Json_util.string_opt_to_json rt.binding.keep_alive
-          ; "num_ctx", Json_util.int_opt_to_json rt.binding.num_ctx
-          ; "return_progress", Json_util.bool_opt_to_json rt.binding.return_progress
+          ; "price_input", Json_encode.float_opt rt.binding.price_input
+          ; "price_output", Json_encode.float_opt rt.binding.price_output
+          ; "keep_alive", Json_encode.string_opt rt.binding.keep_alive
+          ; "num_ctx", Json_encode.int_opt rt.binding.num_ctx
+          ; "return_progress", Json_encode.bool_opt rt.binding.return_progress
           ] )
     ]
 ;;

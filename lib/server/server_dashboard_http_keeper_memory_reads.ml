@@ -573,7 +573,7 @@ let memory_os_internals_json ~(config : Workspace.config) ~keeper_id =
         | Some a ->
           ( `Int a.epoch_id
           , `String (Keeper_compaction_atom.coverage_to_string a.coverage)
-          , Json_util.int_opt_to_json a.archived_epochs_through
+          , Json_encode.int_opt a.archived_epochs_through
           , List.length a.observations )
       in
       `Assoc
@@ -609,19 +609,19 @@ let memory_os_internals_json ~(config : Workspace.config) ~keeper_id =
         [ "present", `Bool s.present
         ; "turn_count", `Int s.turn_count
         ; ( "latest_turn_id"
-          , Json_util.string_opt_to_json (Option.map Ids.Turn_id.to_string s.latest_turn_id) )
+          , Json_encode.string_opt (Option.map Ids.Turn_id.to_string s.latest_turn_id) )
         ; ( "latest_runtime_kind"
-          , Json_util.string_opt_to_json
+          , Json_encode.string_opt
               (Option.map Keeper_canonical_turn_store.runtime_kind_to_string s.latest_runtime_kind) )
-        ; "latest_runtime_id", Json_util.string_opt_to_json s.latest_runtime_id
-        ; "latest_created_at", Json_util.float_opt_to_json s.latest_created_at
+        ; "latest_runtime_id", Json_encode.string_opt s.latest_runtime_id
+        ; "latest_created_at", Json_encode.float_opt s.latest_created_at
         ; ( "compaction_watermark_seq"
           , match s.compaction_watermark_seq with
             | None -> `Null
             | Some seq -> `Int (Int64.to_int seq) )
-        ; "compaction_watermark_epoch", Json_util.int_opt_to_json s.compaction_watermark_epoch
+        ; "compaction_watermark_epoch", Json_encode.int_opt s.compaction_watermark_epoch
         ; "history_resets_count", `Int s.history_resets_count
-        ; "latest_reset_at", Json_util.float_opt_to_json s.latest_reset_at
+        ; "latest_reset_at", Json_encode.float_opt s.latest_reset_at
         ; "read_error", `Null
         ]
   in
@@ -630,8 +630,8 @@ let memory_os_internals_json ~(config : Workspace.config) ~keeper_id =
   let memory_digest_json =
     `Assoc
       [ "present", `Bool digest_meta.present
-      ; "revision", Json_util.int_opt_to_json digest_meta.revision
-      ; "digest_sha256", Json_util.string_opt_to_json digest_meta.digest_sha256
+      ; "revision", Json_encode.int_opt digest_meta.revision
+      ; "digest_sha256", Json_encode.string_opt digest_meta.digest_sha256
       ; "bytes", `Int digest_meta.bytes
       ; "fact_count", `Int digest_meta.fact_count
       ; "derived_count", `Int digest_meta.derived_count

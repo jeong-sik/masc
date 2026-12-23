@@ -80,10 +80,6 @@ let manifest_snapshot_of_yojson = function
   | _ -> Error "journal.manifest_before must be {state: absent|present, bytes?}"
 ;;
 
-let string_option_to_yojson = function
-  | None -> `Null
-  | Some value -> `String value
-
 let string_option_of_yojson = function
   | `Null -> Ok None
   | `String value -> Ok (Some value)
@@ -110,7 +106,7 @@ let record_to_yojson (record : record) =
     ; "manifest_before", manifest_snapshot_to_yojson record.manifest_before
     ; "runtime_before", runtime_before_image_to_yojson record.runtime_before
     ; "manifest_path", `String record.manifest_path
-    ; "runtime_path", string_option_to_yojson record.runtime_path
+    ; "runtime_path", Json_encode.string_opt record.runtime_path
     ; "started_at_unix", `Float record.started_at_unix
     ; "phase", `String (phase_to_string record.phase)
     ]

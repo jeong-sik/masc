@@ -55,4 +55,5 @@
   uri
   ipaddr
   unix
+  masc.json_encode
   masc.string_util))

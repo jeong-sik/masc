@@ -1,0 +1,10 @@
+; JSON values for the shapes every reply repeats. It depends on yojson's
+; types only by shape, so any library can use it without taking masc_core.
+
+(include_subdirs no)
+
+(library
+ (name masc_json_encode)
+ (public_name masc.json_encode)
+ (wrapped false)
+ (modules json_encode))

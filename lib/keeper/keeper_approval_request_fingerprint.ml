@@ -64,7 +64,6 @@ type exact_request =
   }
 
 let exact_schema = "keeper.approval-exact-request.v2"
-let optional_text = function None -> `Null | Some value -> `String value
 
 let identity label value =
   if String.trim value = "" || String.contains value '\000'
@@ -104,7 +103,7 @@ let exact_request ~base_path ~keeper_name ~operation ~input ~origin ~task_id ~go
      "keeper_name", `String keeper_name; "operation", `String operation;
      "input_json", Exact_input.to_json input; "input_hash", `String input_hash;
      "origin", origin_json;
-     "task_id", optional_text task_id; "goal_id", optional_text goal_id;
+     "task_id", Json_encode.string_opt task_id; "goal_id", Json_encode.string_opt goal_id;
      "continuation_channel", channel_json]) in
   Ok {base_path; keeper_name; operation; input; input_hash; origin; task_id; goal_id;
       continuation_channel; json}

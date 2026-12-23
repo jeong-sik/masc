@@ -2431,14 +2431,8 @@ let category_label = function
   | Shutdown -> "shutdown"
 ;;
 
-let json_of_int_opt = function
-  | Some value -> `Int value
-  | None -> `Null
 ;;
 
-let json_of_float_opt = function
-  | Some value -> `Float value
-  | None -> `Null
 ;;
 
 let range_to_yojson = function
@@ -2446,16 +2440,16 @@ let range_to_yojson = function
   | Integer_range { min_inclusive; max_inclusive } ->
     `Assoc
       [ "kind", `String "integer"
-      ; "min_inclusive", json_of_int_opt min_inclusive
-      ; "max_inclusive", json_of_int_opt max_inclusive
+      ; "min_inclusive", Json_encode.int_opt min_inclusive
+      ; "max_inclusive", Json_encode.int_opt max_inclusive
       ]
   | Float_range { lower; upper } ->
     `Assoc
       [ "kind", `String "float"
-      ; "min_inclusive", json_of_float_opt (Kind.inclusive lower)
-      ; "min_exclusive", json_of_float_opt (Kind.exclusive lower)
-      ; "max_inclusive", json_of_float_opt (Kind.inclusive upper)
-      ; "max_exclusive", json_of_float_opt (Kind.exclusive upper)
+      ; "min_inclusive", Json_encode.float_opt (Kind.inclusive lower)
+      ; "min_exclusive", Json_encode.float_opt (Kind.exclusive lower)
+      ; "max_inclusive", Json_encode.float_opt (Kind.inclusive upper)
+      ; "max_exclusive", Json_encode.float_opt (Kind.exclusive upper)
       ]
 ;;
 

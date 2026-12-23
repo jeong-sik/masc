@@ -96,7 +96,7 @@ let handle_telemetry state req reqd =
     in
     let query_json =
       let source_query =
-        Json_util.string_opt_to_json (Server_utils.query_param req "source")
+        Json_encode.string_opt (Server_utils.query_param req "source")
       in
       `Assoc
         [
@@ -139,7 +139,7 @@ let handle_telemetry state req reqd =
     (* The echoed query preserves absent/empty filters and raw source choices.
        Encode field boundaries rather than concatenate unescaped user values.
        Float witnesses retain sub-millisecond bounds beyond JSON formatting. *)
-    let exact_time value = Json_util.option_to_yojson
+    let exact_time value = Json_encode.option
         (fun timestamp -> `String (Printf.sprintf "%h" timestamp)) value in
     let cache_key =
       Server_dashboard_http_core_cache.dashboard_cache_key config "telemetry"

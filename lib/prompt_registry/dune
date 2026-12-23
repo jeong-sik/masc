@@ -22,4 +22,5 @@
   unix
   eio
    masc.agent_core.digest
-  re))
+  re
+  masc.json_encode))

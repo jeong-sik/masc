@@ -169,19 +169,19 @@ let runtime_lens_clock_groups_json scan =
       [ "group_type", `String group.group_type
       ; "group_id", `String group.group_id
       ; "edge_count", `Int group.edge_count
-      ; "edge_ids", Json_util.json_string_list (ordered_strings_to_list group.edge_ids)
-      ; "lanes", Json_util.json_string_list (ordered_strings_to_list group.lanes)
-      ; "events", Json_util.json_string_list (ordered_strings_to_list group.events)
-      ; "statuses", Json_util.json_string_list (ordered_strings_to_list group.statuses)
-      ; "first_observed_at", Json_util.string_opt_to_json group.first_observed_at
-      ; "last_observed_at", Json_util.string_opt_to_json group.last_observed_at
+      ; "edge_ids", Json_encode.string_list (ordered_strings_to_list group.edge_ids)
+      ; "lanes", Json_encode.string_list (ordered_strings_to_list group.lanes)
+      ; "events", Json_encode.string_list (ordered_strings_to_list group.events)
+      ; "statuses", Json_encode.string_list (ordered_strings_to_list group.statuses)
+      ; "first_observed_at", Json_encode.string_opt group.first_observed_at
+      ; "last_observed_at", Json_encode.string_opt group.last_observed_at
       ; "closed", `Bool (terminal_events <> [])
-      ; "terminal_events", Json_util.json_string_list terminal_events
-      ; "parent_event_ids", Json_util.json_string_list (ordered_strings_to_list group.parent_event_ids)
-      ; "caused_by", Json_util.json_string_list (ordered_strings_to_list group.caused_by)
+      ; "terminal_events", Json_encode.string_list terminal_events
+      ; "parent_event_ids", Json_encode.string_list (ordered_strings_to_list group.parent_event_ids)
+      ; "caused_by", Json_encode.string_list (ordered_strings_to_list group.caused_by)
       ; "event_bus_event_count", `Int group.event_bus_event_count
       ; "event_bus_payload_kinds",
-        Json_util.json_string_list (ordered_strings_to_list group.event_bus_payload_kinds)
+        Json_encode.string_list (ordered_strings_to_list group.event_bus_payload_kinds)
       ])
   |> fun edges -> `List edges
 

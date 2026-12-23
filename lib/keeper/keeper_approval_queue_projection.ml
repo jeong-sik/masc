@@ -35,9 +35,9 @@ let pending_entry_json_fields
   ; "sequence", `Int entry.sequence
   ; "requested_at", `Float entry.requested_at
   ; "waiting_s", `Float (Unix.gettimeofday () -. entry.requested_at)
-  ; "turn_id", Json_util.int_opt_to_json entry.turn_id
-  ; "task_id", Json_util.string_opt_to_json entry.task_id
-  ; "goal_id", Json_util.string_opt_to_json entry.goal_id
+  ; "turn_id", Json_encode.int_opt entry.turn_id
+  ; "task_id", Json_encode.string_opt entry.task_id
+  ; "goal_id", Json_encode.string_opt entry.goal_id
   ]
   @ origin_json_fields ~channel:Keeper_continuation_channel.public_yojson entry
   @ (if include_input

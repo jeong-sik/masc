@@ -35,6 +35,7 @@
   ptime
   yojson
   eio
-  unix)
+  unix
+  masc.json_encode)
  (preprocess
   (pps ppx_deriving_yojson)))

@@ -347,7 +347,7 @@ let to_json ?(extra_fields = []) row =
   in
   `Assoc
     ([ "agent", `String row.agent
-     ; "task_id", Json_util.string_opt_to_json row.task_id
+     ; "task_id", Json_encode.string_opt row.task_id
      ; "model", `String row.model
      ; "input_tokens", input_tokens
      ; "output_tokens", output_tokens

@@ -475,15 +475,11 @@ let optional_metadata_fields ~cwd ~sandbox_profile =
   | Some value -> [ "sandbox_profile", `String (String_util.sanitize_utf8 value) ]
   | None -> []
 
-let option_json f = function
-  | Some value -> f value
-  | None -> `Null
-
 let output_line_json line =
   `Assoc
     [ "seq", `Int line.seq
-    ; "stream_id", option_json (fun value -> `Int value) line.stream_id
-    ; "task_id", option_json (fun value -> `String value) line.task_id
+    ; "stream_id", Json_encode.option (fun value -> `Int value) line.stream_id
+    ; "task_id", Json_encode.option (fun value -> `String value) line.task_id
     ; "ts_ms", `Int line.ts_ms
     ; "stream", `String line.stream
     ; "text", `String (String_util.sanitize_utf8 line.text)
@@ -498,7 +494,7 @@ let snapshot_json (s : snapshot) =
     ; "kind", `String "snapshot"
     ; "keeper", `String s.keeper
     ; "keeper_id", `String s.keeper
-    ; "task_id", option_json (fun value -> `String value) s.task_id
+    ; "task_id", Json_encode.option (fun value -> `String value) s.task_id
     ; "task_count", `Int s.task_count
     ; "lines", `List (List.map output_line_json s.lines)
     ; "lines_omitted", `Int s.lines_omitted
@@ -506,7 +502,7 @@ let snapshot_json (s : snapshot) =
       , `List (List.map (fun (stream : active_stream) ->
           `Assoc
             ([ "stream_id", `Int stream.stream_id
-             ; "task_id", option_json (fun value -> `String value) stream.task_id
+             ; "task_id", Json_encode.option (fun value -> `String value) stream.task_id
              ; "command", `String (String_util.sanitize_utf8 stream.command)
              ; "started_at", `Float stream.started_at
              ]
@@ -518,7 +514,7 @@ let snapshot_json (s : snapshot) =
     ; "since_stdout", `Int s.since_stdout
     ; "since_stderr", `Int s.since_stderr
     ; "closed", `Bool s.closed
-    ; "status", option_json (fun value -> value) s.status
+    ; "status", Json_encode.option (fun value -> value) s.status
     ; "bytes_dropped_stdout", `Int s.bytes_dropped_stdout
     ; "bytes_dropped_stderr", `Int s.bytes_dropped_stderr
     ; "generated_at", `Float s.generated_at
@@ -550,7 +546,7 @@ let logged_event_json = function
        ; "keeper_id", `String keeper
        ; "seq", `Int seq
        ; "stream_id", `Int stream_id
-       ; "task_id", option_json (fun value -> `String value) task_id
+       ; "task_id", Json_encode.option (fun value -> `String value) task_id
        ; "command", `String (String_util.sanitize_utf8 command)
        ; "closed", `Bool false
        ; "generated_at", `Float generated_at
@@ -563,8 +559,8 @@ let logged_event_json = function
       ; "keeper", `String keeper
       ; "keeper_id", `String keeper
       ; "seq", `Int line.seq
-      ; "stream_id", option_json (fun value -> `Int value) line.stream_id
-      ; "task_id", option_json (fun value -> `String value) task_id
+      ; "stream_id", Json_encode.option (fun value -> `Int value) line.stream_id
+      ; "task_id", Json_encode.option (fun value -> `String value) task_id
       ; "line", output_line_json line
       ; "closed", `Bool false
       ; "generated_at", `Float generated_at
@@ -576,8 +572,8 @@ let logged_event_json = function
       ; "keeper", `String keeper
       ; "keeper_id", `String keeper
       ; "seq", `Int seq
-      ; "stream_id", option_json (fun value -> `Int value) stream_id
-      ; "task_id", option_json (fun value -> `String value) task_id
+      ; "stream_id", Json_encode.option (fun value -> `Int value) stream_id
+      ; "task_id", Json_encode.option (fun value -> `String value) task_id
       ; "closed", `Bool (active_count = 0)
       ; "active_count", `Int active_count
       ; "status", status

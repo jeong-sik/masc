@@ -441,7 +441,7 @@ let task_status_to_yojson status =
       [
         (row_key Assignee, `String assignee);
         (row_key Completed_at, `String completed_at);
-        (row_key Notes, Json_util.string_opt_to_json notes);
+        (row_key Notes, Json_encode.string_opt notes);
       ]
   | AwaitingVerification { assignee; started_at; submitted_at; verification_id } ->
       [
@@ -454,7 +454,7 @@ let task_status_to_yojson status =
       [
         (row_key Cancelled_by, `String cancelled_by);
         (row_key Cancelled_at, `String cancelled_at);
-        (row_key Reason, Json_util.string_opt_to_json reason);
+        (row_key Reason, Json_encode.string_opt reason);
       ]
   in
   `Assoc ((row_key Status, `String (task_status_to_string status)) :: fields)

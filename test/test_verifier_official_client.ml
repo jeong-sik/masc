@@ -261,8 +261,8 @@ steps = [{ service = "claude-code", model = "verifier-fixture", accounts = ["for
     (String.starts_with ~prefix:managed (member "system_prompt" invocation |> Yojson.Safe.Util.to_string));
   let client_root = member "cwd" invocation |> Yojson.Safe.Util.to_string in
   check bool "client does not run in workspace" false (String.equal root client_root);
-  if not owned then
-    check bool "private session root reclaimed after terminal result" false (Sys.file_exists client_root);
+  check bool "the client's folder is reclaimed after the terminal result" false
+    (Sys.file_exists client_root);
   (* #36066 refuses a keeper with no keepers/<name>.toml. The reviewer is
      program-defined: its posture reaches the host as a value and the host
      reads no declaration, so the review root holds no TOML at launch. *)
@@ -326,11 +326,10 @@ steps = [{ service = "claude-code", model = "verifier-fixture", accounts = ["for
       check bool "a review saves no session" true (List.mem "--no-session-persistence" argv);
       check bool "a review resumes no session" false
         (List.exists (String.starts_with ~prefix:"--resume") argv)) invocations;
-    (* An owner keeps its session root, so neither directory is reclaimed. *)
-    if not owned then
-      List.iter (fun row ->
-        check bool "every client directory reclaimed" false
-          (Sys.file_exists (member "cwd" row |> Yojson.Safe.Util.to_string))) invocations)
+    (* An owner keeps its session root, not the folder its client ran in. *)
+    List.iter (fun row ->
+      check bool "every client directory reclaimed" false
+        (Sys.file_exists (member "cwd" row |> Yojson.Safe.Util.to_string))) invocations)
 
 let test_unsafe_slots_refused_before_spawn () =
   Eio_main.run @@ fun env -> Eio.Switch.run @@ fun sw ->

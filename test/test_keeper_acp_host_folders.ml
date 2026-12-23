@@ -28,6 +28,8 @@ with open(cwd_marker + ".argv", "w") as started:
     json.dump(sys.argv[4:], started)
 with open(cwd_marker + ".vibe-home", "w") as given:
     given.write(os.environ.get("VIBE_HOME", ""))
+with open(cwd_marker + ".home", "w") as given:
+    given.write(os.environ.get("HOME", ""))
 
 def stamp(event):
     with open(cwd_marker + ".events", "a") as log:
@@ -398,6 +400,42 @@ let test_a_sessionless_run_saves_in_a_home_of_its_own host_switch () =
       ; "a completion review", Sessionless Completion_review
       ];
     check string "a Keeper's turn uses the operator's" operator
+      (home_of (Keeper_history { trace_id = keeper_name })))
+;;
+
+(* Muse Code finds its sessions through HOME. The Keeper's own stays for the
+   next turn to resume from; a review gets one that goes with its host. *)
+let test_only_a_keepers_turn_keeps_its_muse_home host_switch () =
+  let keeper_name = "muse-home" in
+  with_keeper keeper_name (fun ~config_dir:_ ~base_path ~script ~cwd_marker ->
+    let home_of input_source =
+      Eio_main.run (fun env ->
+        ignore
+          (run_turn
+             ~driver:Runtime_acp_client.Muse_code
+             ~input_source
+             ~env
+             ~base_path
+             ~keeper_name
+             ~script
+             ~cwd_marker
+             ~lock:false
+             ~posture:Runtime_native_tools.Native_none
+             ~check_attempt:(fun (_ : Keeper_official_client_attempt.outcome) -> ())
+             host_switch));
+      let given = cwd_marker ^ ".home" in
+      let home = read_file given in
+      Sys.remove given;
+      home
+    in
+    let open Keeper_request_source in
+    let review = home_of (Sessionless Completion_review) in
+    check bool "a review's home is made for its host" true
+      (Option.is_some (Runtime_process_folder.owner (Filename.basename review)));
+    check bool "it goes with the host" false (exists review);
+    let turn = home_of (Keeper_history { trace_id = keeper_name }) in
+    check bool "the Keeper's home stays" true (exists turn);
+    check string "the next turn has the same one" turn
       (home_of (Keeper_history { trace_id = keeper_name })))
 ;;
 
@@ -1116,6 +1154,8 @@ let () =
                 (test_an_isolated_host_folder_left_is_named host_switch)
             ; test_case "a sessionless run saves in a home of its own" `Quick
                 (test_a_sessionless_run_saves_in_a_home_of_its_own host_switch)
+            ; test_case "only a Keeper's turn keeps its Muse Code home" `Quick
+                (test_only_a_keepers_turn_keeps_its_muse_home host_switch)
             ; test_case "a sessionless run continues no session" `Quick
                 (test_a_sessionless_run_continues_no_session host_switch)
             ; test_case "the Keeper's folder stays" `Quick

@@ -2761,14 +2761,15 @@ let run_without_lifecycle
     | ( (Runtime_native_tools.Native_none | Runtime_native_tools.Native_full)
       , (Keeper_acp_pool.Keeper_folder _ | Keeper_acp_pool.Isolated_per_spawn) ) -> Ok []
   in
-  let* muse_home = muse_home_of_driver ~base_path ~keeper_name config.driver in
   (* As on Claude Code and Codex, a sessionless input starts a session of its
-     own whatever the store holds, and settles none. The host of Kimi Code
-     and Mistral Vibe keeps none either, so no later host could load it. *)
-  let claim_session, keeps_session =
+     own whatever the store holds, and settles none. Its host saves in a
+     folder that goes with it, so no later host could load the session. *)
+  let* claim_session, keeps_session, muse_home =
     match input_source with
-    | Keeper_request_source.Sessionless _ -> Claim.Unsaved, false
-    | Keeper_request_source.Keeper_history _ -> Claim.Saved, true
+    | Keeper_request_source.Sessionless _ -> Ok (Claim.Unsaved, false, None)
+    | Keeper_request_source.Keeper_history _ ->
+      let* muse_home = muse_home_of_driver ~base_path ~keeper_name config.driver in
+      Ok (Claim.Saved, true, muse_home)
   in
   let* posture_notes =
     native_posture_note ~driver:config.driver native_posture

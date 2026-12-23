@@ -379,6 +379,21 @@ let install () =
           let left detail =
             Log.Keeper.error ~keeper_name "completion review cleanup: %s" detail
           in
+          (* The review's official client makes its private folders under the
+             user config directory, named for the review's root
+             ([Keeper_native_cwd.base_folder]). They go with the run whether or
+             not the root stays. *)
+          let release_client_folders root =
+            match Unix.realpath root with
+            | exception Unix.Unix_error (error, _, _) ->
+              Error (Printf.sprintf "%s: %s" root (Unix.error_message error))
+            | canonical_base ->
+              Keeper_isolated_walk.release_review_folders
+                ~config_dir:(Env_config_core.masc_config_dir_opt ())
+                ~keeper_name
+                ~canonical_base
+              |> Result.map_error Keeper_isolated_walk.cleanup_failure_to_string
+          in
           let review_root = match execution_owner with
             | Some owner ->
               (match Fs_compat.get_fs_opt () with
@@ -390,34 +405,20 @@ let install () =
                | Some fs ->
                  Eio.Path.mkdirs ~exists_ok:true ~perm:0o700 Eio.Path.(fs / owner.session_root);
                  Eio.Switch.on_release review_sw (fun () ->
-                   Keeper_isolated_walk.release_review_host ~keeper_name
-                   |> Result.iter_error (fun failure ->
-                     left (Keeper_isolated_walk.cleanup_failure_to_string failure)));
+                   Result.iter_error left (release_client_folders owner.session_root));
                  Ok owner.session_root)
             | None ->
               let root = Runtime_process_folder.create ~purpose:"completion-review" in
-              (* The review's official client makes its private folders under
-                 the user config directory, named for this root
-                 ([Keeper_native_cwd.base_folder]). What a failed cleanup
-                 leaves stays with the root. *)
+              (* What a failed cleanup leaves stays with the root. *)
               let release () =
-                match Unix.realpath root with
-                | exception Unix.Unix_error (error, _, _) ->
-                  left (Printf.sprintf "%s: %s" root (Unix.error_message error))
-                | canonical_root ->
-                  (match
-                     Keeper_isolated_walk.release_review_folders
-                       ~config_dir:(Env_config_core.masc_config_dir_opt ())
-                       ~keeper_name
-                       ~canonical_base:canonical_root
-                   with
-                   | Error failure -> left (Keeper_isolated_walk.cleanup_failure_to_string failure)
-                   | Ok () ->
-                     (match Fs_compat.remove_tree root with
-                      | () -> ()
-                      | exception exn ->
-                        Llm_provider.Reserved_exn.reraise_if_reserved exn;
-                        left (Printexc.to_string exn)))
+                match release_client_folders root with
+                | Error detail -> left detail
+                | Ok () ->
+                  (match Fs_compat.remove_tree root with
+                   | () -> ()
+                   | exception exn ->
+                     Llm_provider.Reserved_exn.reraise_if_reserved exn;
+                     left (Printexc.to_string exn))
               in
               Eio.Switch.on_release review_sw release;
               Ok root in

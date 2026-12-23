@@ -282,7 +282,7 @@ steps = [
 ]
 
 [runtime.orders.gemini]
-steps = [{ service = "antigravity", model = "gemini-fixture" }]
+steps = [{ service = "antigravity", model = %S }]
 
 [providers.stub-http]
 display-name = "Stub HTTP"
@@ -304,6 +304,7 @@ tools-support = true
 [runtime.services.antigravity.models.%S]
 max-context = 128000
 |}
+    model
     model
     (if high then "effort = \"high\"" else "")
     agy_cli

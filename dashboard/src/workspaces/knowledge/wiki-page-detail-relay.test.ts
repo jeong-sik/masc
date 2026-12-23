@@ -3,7 +3,7 @@
 import { html } from '../../lib/html'
 import { act, render } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { authSession, resetAuthStateForTests } from '../../core/auth'
+import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
 import { resetObserverStateForTests } from '../../core/observer'
 import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { resourceCache } from '../../core/resource-cache'
@@ -121,6 +121,7 @@ describe('Wiki detail, search, Log and embed Relay reads', () => {
   beforeEach(() => {
     resetAuthStateForTests()
     authSession.value = makeSignedInSession({ role: 'admin' })
+    bumpSessionEpoch()
     resetObserverStateForTests()
     resetRelayEnvironmentForTest()
     resourceCache.clearAll()

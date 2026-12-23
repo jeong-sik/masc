@@ -3,7 +3,7 @@ import { graphqlOperation } from '../../test-support/graphql-request'
 import { afterEach, beforeEach, describe, expect, it, vi, onTestFinished } from 'vitest'
 import { html } from '../../lib/html'
 import { act, render } from '@testing-library/react'
-import { authSession, wipeTransientSecrets } from '../../core/auth'
+import { authSession, bumpSessionEpoch, wipeTransientSecrets } from '../../core/auth'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import {
   isPublishedArtifactsListGqlUrl,
@@ -230,6 +230,7 @@ describe('WikiTab authoring productivity UX', () => {
     resetRelayEnvironmentForTest()
     wipeTransientSecrets()
     authSession.value = makeSignedInSession({ role: 'admin', csrfToken: 'wiki-upload-csrf' })
+    bumpSessionEpoch()
   })
 
   afterEach(() => {

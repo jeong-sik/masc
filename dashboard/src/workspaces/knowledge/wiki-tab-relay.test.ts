@@ -4,7 +4,7 @@ import { html } from '../../lib/html'
 import { act, render } from '@testing-library/react'
 import { RelayEnvironmentProvider } from 'react-relay'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { authSession, resetAuthStateForTests } from '../../core/auth'
+import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
 import {
   resetObserverStateForTests,
   startObserverStream,
@@ -132,6 +132,7 @@ describe('WikiTab Relay index', () => {
   beforeEach(() => {
     resetAuthStateForTests()
     authSession.value = makeSignedInSession({ role: 'admin' })
+    bumpSessionEpoch()
     resetObserverStateForTests()
     resetRelayEnvironmentForTest()
     resourceCache.clearAll()

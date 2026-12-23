@@ -588,7 +588,7 @@ let fleet_messages_of_messages ~limit messages =
 type found =
   { transcript : Keeper_chat_store.transcript
   ; ack_id : string option
-  ; target_ids : string list
+  ; target_ids : Keeper_identity.Keeper_id.t list
   ; lines : (Keeper_chat_store.chat_message * pending_message) list
       (** Owed after the row [ack_id] names. Oldest first. *)
   ; fleet_limit : int
@@ -608,7 +608,7 @@ let rec behind id = function
    acknowledges the last line it was shown, so the row is the one asked after
    then, or one of the lines. *)
 let lines_after found ~ack_id ~target_ids =
-  if not (List.equal String.equal found.target_ids target_ids)
+  if not (List.equal Keeper_identity.Keeper_id.equal found.target_ids target_ids)
   then None
   else if Option.equal String.equal found.ack_id ack_id
   then Some found.lines

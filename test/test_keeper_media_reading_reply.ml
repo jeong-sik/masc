@@ -15,7 +15,7 @@ module Output = Tool_output
 module History = Agent_core.History
 module Remote = Keeper_sandbox_remote
 module Request = Remote.Stdio_request
-module Sdk = Agent_core_protocol.Mcp_schema.Sdk_types
+module Sdk = Agent_core_protocol.Mcp.Sdk_types
 
 let self = ref ""
 let shim = ref ""

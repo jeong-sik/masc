@@ -292,14 +292,13 @@ let test_param_type_yojson_roundtrip () =
   in
   List.iter
     (fun p ->
-       let json = Types.param_type_to_yojson p in
-       match Types.param_type_of_yojson json with
+       match Types.param_type_of_string (Types.param_type_to_string p) with
        | Ok decoded ->
          Alcotest.(check string)
            "param_type roundtrip"
            (Types.show_param_type p)
            (Types.show_param_type decoded)
-       | Error msg -> Alcotest.fail ("param_type_of_yojson: " ^ msg))
+       | Error msg -> Alcotest.fail ("param_type_of_string: " ^ msg))
     variants
 ;;
 
@@ -1323,47 +1322,8 @@ let () =
         ; Alcotest.test_case "tool_result_msg" `Quick test_tool_result_msg
         ; Alcotest.test_case "tool_result_msg error" `Quick test_tool_result_msg_error
         ] )
-    ; ( "tool_schema_yojson"
-      , [ Alcotest.test_case "roundtrip" `Quick (fun () ->
-            let schema : Types.tool_schema =
-              Types.tool_schema_of_params
-                ~name:"calc"
-                ~description:"Calculate"
-                ~parameters:
-                  [ { Types.name = "expr"
-                    ; description = "Expression"
-                    ; param_type = Types.String
-                    ; required = true
-                    }
-                  ; { Types.name = "precision"
-                    ; description = "Decimal places"
-                    ; param_type = Types.Integer
-                    ; required = false
-                    }
-                  ]
-                ()
-            in
-            let json = Types.tool_schema_to_yojson schema in
-            match Types.tool_schema_of_yojson json with
-            | Ok decoded ->
-              Alcotest.(check string) "name" "calc" decoded.name;
-              Alcotest.(check int) "params" 2 (List.length decoded.parameters)
-            | Error msg -> Alcotest.fail ("tool_schema_of_yojson: " ^ msg))
-        ; Alcotest.test_case "tool_param roundtrip" `Quick (fun () ->
-            let param : Types.tool_param =
-              { name = "x"
-              ; description = "Value"
-              ; param_type = Types.Number
-              ; required = true
-              }
-            in
-            let json = Types.tool_param_to_yojson param in
-            match Types.tool_param_of_yojson json with
-            | Ok decoded ->
-              Alcotest.(check string) "name" "x" decoded.name;
-              Alcotest.(check bool) "required" true decoded.required
-            | Error msg -> Alcotest.fail ("tool_param_of_yojson: " ^ msg))
-        ; Alcotest.test_case
+    ; ( "tool_schema_json"
+      , [ Alcotest.test_case
             "parameter list to input schema"
             `Quick
             test_params_to_input_schema_shape

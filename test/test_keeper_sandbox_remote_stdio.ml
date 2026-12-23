@@ -300,7 +300,7 @@ let test_actual_shim_mcp_retains_full_results () =
           match Mcp.Channel.call_tool_full channel ~name:"echo" ~arguments with
           | Error error -> fail (Agent_core.Error.to_string error)
           | Ok result ->
-            let expected_content = Agent_core_protocol.Mcp_schema.Sdk_types.
+            let expected_content = Agent_core_protocol.Mcp.Sdk_types.
               [TextContent {type_="text";text=value;annotations=None};
                ImageContent {type_="image";data="AAEC";mime_type="image/png";annotations=None}] in
             check bool "all content blocks preserved" true (result.content = expected_content);

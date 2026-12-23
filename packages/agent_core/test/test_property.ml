@@ -70,14 +70,14 @@ let test_role_roundtrip =
        | Error _ -> false)
 ;;
 
-(* param_type yojson round-trip *)
+(* param_type name round-trip *)
 let test_param_type_roundtrip =
   QCheck.Test.make
     ~count:50
-    ~name:"param_type yojson round-trip"
+    ~name:"param_type name round-trip"
     (QCheck.make param_type_gen ~print:show_param_type)
     (fun p ->
-       match param_type_of_yojson (param_type_to_yojson p) with
+       match param_type_of_string (param_type_to_string p) with
        | Ok p' -> p = p'
        | Error _ -> false)
 ;;

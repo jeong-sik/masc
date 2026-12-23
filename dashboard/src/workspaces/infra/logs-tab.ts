@@ -1,5 +1,7 @@
 /**
- * Infra L1 Tab 3: Activity & Logs
+ * Infra > 로그: the server's own log, and the activity that reached it
+ * (merged-activity-panel.ts). The address names the view. What follows is
+ * the server log.
  *
  * - Virtualized chronological LOG + EVT timeline (LOGS | EVENTS | ALL + level filters +
  *   K/V detail inspector). Log lines and events sit in two buffers of 1,000
@@ -13,6 +15,7 @@
 
 import { html } from '../../lib/html'
 import {
+  Fragment,
   useCallback,
   useEffect,
   useMemo,
@@ -46,6 +49,7 @@ import { formatTimeHms, formatTimestampKo } from '../../lib/format-time'
 import { OBSERVER_INSTANCE_HEADER, readObserverIdleTimeout } from '../../lib/observer-protocol'
 import { isSseResponse, readSse } from '../../lib/sse-reader'
 import { PopoverMenu, StructuredPayloadView, VirtualList } from '../../components/primitives'
+import { useManualTabs } from '../../components/primitives/use-manual-tabs'
 import type { VirtualListHandle } from '../../components/primitives/virtual-list'
 import {
   addToTimeline,
@@ -67,6 +71,8 @@ import {
   type WorkspaceViewProps,
 } from './types'
 import { isDismissEscape, isEditableTarget, isImeComposing } from '../../lib/keyboard'
+import { ROUTE } from '../../routes/paths'
+import { navigate } from '../../routes/router'
 import { MergedActivityPanel } from './merged-activity-panel'
 
 type LevelFilter = 'ALL' | TimelineLevel
@@ -117,6 +123,7 @@ function parseLogEntriesFromPayload(raw: unknown): { reset: boolean; entries: Ti
       source: typeof e.source === 'string' ? e.source : 'structured',
       module: typeof e.module === 'string' ? e.module : '',
       keeper: typeof e.keeper_name === 'string' && e.keeper_name ? e.keeper_name : null,
+      turnId: typeof e.turn_id === 'number' ? e.turn_id : null,
       message: typeof e.message === 'string' ? e.message : '',
       details,
     })
@@ -133,40 +140,36 @@ function levelColor(level: TimelineLevel): string {
   }
 }
 
+const LOG_VIEWS = [
+  { id: 'server', path: ROUTE.infraLogs, label: '서버 로그' },
+  { id: 'activity', path: `${ROUTE.infraLogs}?mode=activity`, label: '활동 기록' },
+] as const
+
 export function LogsTab(props: WorkspaceViewProps) {
   const epoch = sessionEpoch.value
-  const routeMode = props.route.query.mode === 'merged' ? 'merged' : 'stream'
-  const [viewMode, setViewMode] = useState<'stream' | 'merged'>(routeMode)
-  useEffect(() => {
-    setViewMode(routeMode)
-  }, [routeMode])
+  const view = props.route.query.mode === 'activity' ? LOG_VIEWS[1] : LOG_VIEWS[0]
+  const tabs = useManualTabs(view.id)
   return html`
-    <div style=${{ display: 'grid', gap: 'var(--sp-2)', minWidth: 0 }}>
-      <div role="tablist" aria-label="활동 로그 보기 방식" style=${{ display: 'flex', gap: 'var(--sp-1)' }}>
-        <button
-          type="button"
-          role="tab"
-          data-testid="logs-mode-stream"
-          aria-selected=${viewMode === 'stream' ? 'true' : 'false'}
-          className=${viewMode === 'stream' ? 'btn-primary btn-compact' : 'btn-ghost btn-compact'}
-          onClick=${() => setViewMode('stream')}
-        >
-          실시간 스트림
-        </button>
-        <button
-          type="button"
-          role="tab"
-          data-testid="logs-mode-merged"
-          aria-selected=${viewMode === 'merged' ? 'true' : 'false'}
-          className=${viewMode === 'merged' ? 'btn-primary btn-compact' : 'btn-ghost btn-compact'}
-          onClick=${() => setViewMode('merged')}
-        >
-          통합 활동 원장 (Total Connector · Merged Log)
-        </button>
+    <div className="v2-logs-surface" data-testid="infra-logs-tab">
+      <header className="ov-head"><h1>로그</h1></header>
+      <div className="ap-viewseg" ...${tabs.list} aria-label="로그 종류" style=${{ alignSelf: 'flex-start' }}>
+        ${LOG_VIEWS.map(({ id, path, label }) => html`
+          <button
+            key=${id}
+            type="button"
+            ...${tabs.tab(id)}
+            className=${`ap-viewbtn ${view.id === id ? 'on' : ''}`}
+            onClick=${() => navigate(path)}
+          >
+            ${label}
+          </button>
+        `)}
       </div>
-      ${viewMode === 'merged'
-        ? html`<${MergedActivityPanel} key=${`merged:${epoch}`} />`
-        : html`<${LogsTimeline} ...${props} key=${epoch} epoch=${epoch} />`}
+      <div ...${tabs.panel} className="ap-tab-body">
+        ${view.id === 'activity'
+          ? html`<${MergedActivityPanel} key=${`activity:${epoch}`} />`
+          : html`<${LogsTimeline} ...${props} key=${epoch} epoch=${epoch} />`}
+      </div>
     </div>
   `
 }
@@ -214,20 +217,22 @@ function InstallationRows({ epoch }: { epoch: number }) {
   }
 
   return html`
-    <section className="v2-logs-installation" aria-label="애드온 설치별 로그" style=${{ display: 'grid', gap: 'var(--sp-2)', marginBottom: 'var(--sp-3)' }}>
+    <section className="v2-logs-installation" aria-label="애드온 설치별 로그" style=${{ display: 'grid', gap: 'var(--sp-2)' }}>
+      <h2 style=${{ margin: 0, fontSize: 'var(--fs-14)' }}>애드온 하나의 오늘·어제 로그</h2>
       <form
         style=${{ display: 'flex', gap: 'var(--sp-2)', alignItems: 'center' }}
         onSubmit=${(e: SyntheticEvent) => { e.preventDefault(); read(draft) }}
       >
         <input
           type="search"
+          className="ap-input"
           aria-label="애드온 설치 로그 찾기"
-          placeholder="설치 ID (예: browser-ego) — 오늘·어제 로그 파일에서 찾기"
+          placeholder="설치 ID (예: browser-ego)"
           list="logs-installation-ids"
           onFocus=${loadInstallationIds}
           value=${draft}
           onInput=${(e: SyntheticEvent) => setDraft((e.target as HTMLInputElement).value)}
-          style=${{ flex: '1 1 220px', minWidth: 0, minHeight: 'var(--btn-h, 32px)', fontSize: 'var(--fs-12)', padding: 'var(--sp-1) var(--sp-2)' }}
+          style=${{ flex: '1 1 220px' }}
         />
         <datalist id="logs-installation-ids">
           ${installationIds.map((id) => html`<option key=${id} value=${id} />`)}
@@ -408,6 +413,7 @@ function LogsTimeline({ epoch, ...props }: WorkspaceViewProps & { epoch: number 
         source: 'observer_sse',
         module: frame.event,
         keeper: typeof dataObj.keeper === 'string' ? dataObj.keeper : null,
+        turnId: null,
         message: typeof dataObj.summary === 'string'
           ? dataObj.summary
           : typeof dataObj.type === 'string'
@@ -530,7 +536,7 @@ function LogsTimeline({ epoch, ...props }: WorkspaceViewProps & { epoch: number 
           <div className="wka-card" style=${{ fontSize: 'var(--fs-12)' }}>
             <div style=${{ fontWeight: 600, marginBottom: 'var(--sp-1)' }}>${entry.message}</div>
             <div className="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>
-              source=${entry.source} · module=${entry.module || '없음'} · keeper=${entry.keeper ?? '없음'}
+              source=${entry.source} · module=${entry.module || '없음'} · keeper=${entry.keeper ?? '없음'}${entry.turnId === null ? '' : ` · turn=${entry.turnId}`}
             </div>
           </div>
           <div className="wka-card">
@@ -607,73 +613,65 @@ function LogsTimeline({ epoch, ...props }: WorkspaceViewProps & { epoch: number 
   }, [filtered, selectedEntry])
 
   return html`
-    <div className="v2-logs-surface" data-testid="infra-logs-tab">
-      <header className="ov-head">
-        <div>
-          <h1>활동 로그</h1>
-        </div>
-        <div className="v2-logs-head-actions">
-          <span
-            className="mono"
-            data-testid="logs-stream-status"
-            role="status"
-            style=${{
-              padding: 'var(--sp-0) var(--sp-2)',
-              borderRadius: 'var(--radius-pill)',
-              fontSize: 'var(--fs-11)',
-              border: `1px solid ${(pausedByUser || pausedByVisibility) ? 'var(--warn-border)' : live ? 'var(--ok-border)' : 'var(--line-2)'}`,
-              background: (pausedByUser || pausedByVisibility) ? 'var(--warn-soft)' : live ? 'var(--ok-soft)' : 'var(--bg-2)',
-              color: (pausedByUser || pausedByVisibility) ? 'var(--warn-fg)' : live ? 'var(--ok-fg)' : 'var(--fg-2)',
-            }}
-          >
-            ${canReadLogs && !paused && (connecting || (!live && snapshot.kind === 'loading')) && html`<${InlineSpinner} /> `}
-            ${sourceLabel}
-            ${canReadLogs && !paused && !live && snapshot.kind === 'ready' && html`
-              · <time dateTime=${new Date(snapshot.observedAt).toISOString()} title="마지막 로그 확인">
-                ${formatTimestampKo(snapshot.observedAt / 1000)}
-              </time>
-            `}
-          </span>
-          ${disconnected && !pausedByVisibility && html`
-            <button
-              type="button"
-              className="btn-ghost"
-              data-testid="logs-reconnect-btn"
-              aria-label="실시간 로그 스트림 연결이 끊겼습니다. 다시 연결"
-              title="실시간 로그 스트림 연결이 끊겼습니다. 클릭하여 다시 연결합니다."
-              onClick=${() => {
-                setStreamStatus('connecting')
-                setStreamAttempt(attempt => attempt + 1)
-              }}
-            >
-              다시 연결
-            </button>
-          `}
-          <span className="mono tnum" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>
-            ${filtered.length} / ${shown.length}
-          </span>
-          ${allCut !== null && html`
-            <span
-              className="mono tnum"
-              data-testid="logs-all-floor"
-              style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}
-              title=${`한쪽 버퍼가 ${TIMELINE_KIND_LIMIT.toLocaleString('ko-KR')}개로 가득 차서, ALL 은 두 종류가 모두 남아 있는 ${formatUnixTs(allCut.floor)} 부터 표시합니다. 그 전 ${allCut.hidden}개는 LOGS·EVENTS 에서 보세요.`}
-            >
-              ${formatTimeHms(allCut.floor)} 부터
-            </span>
-          `}
-        </div>
-      </header>
-
+    <${Fragment}>
       ${snapshotError && html`<div className="ap-error" role="alert">로그 조회 실패: ${snapshotError}</div>`}
-
-      ${canReadLogs && html`<${InstallationRows} epoch=${epoch} />`}
 
       <section className="v2-logs-panel" style=${{ overflow: 'visible' }}>
         <div
           className="v2-logs-toolbar"
           style=${{ borderTopLeftRadius: 'var(--radius-md)', borderTopRightRadius: 'var(--radius-md)' }}
         >
+          <div className="v2-logs-head-actions">
+            <span
+              className="mono"
+              data-testid="logs-stream-status"
+              role="status"
+              style=${{
+                padding: 'var(--sp-0) var(--sp-2)',
+                borderRadius: 'var(--radius-pill)',
+                fontSize: 'var(--fs-11)',
+                border: `1px solid ${(pausedByUser || pausedByVisibility) ? 'var(--warn-border)' : live ? 'var(--ok-border)' : 'var(--line-2)'}`,
+                background: (pausedByUser || pausedByVisibility) ? 'var(--warn-soft)' : live ? 'var(--ok-soft)' : 'var(--bg-2)',
+                color: (pausedByUser || pausedByVisibility) ? 'var(--warn-fg)' : live ? 'var(--ok-fg)' : 'var(--fg-2)',
+              }}
+            >
+              ${canReadLogs && !paused && (connecting || (!live && snapshot.kind === 'loading')) && html`<${InlineSpinner} /> `}
+              ${sourceLabel}
+              ${canReadLogs && !paused && !live && snapshot.kind === 'ready' && html`
+                · <time dateTime=${new Date(snapshot.observedAt).toISOString()} title="마지막 로그 확인">
+                  ${formatTimestampKo(snapshot.observedAt / 1000)}
+                </time>
+              `}
+            </span>
+            ${disconnected && !pausedByVisibility && html`
+              <button
+                type="button"
+                className="btn-ghost"
+                data-testid="logs-reconnect-btn"
+                aria-label="실시간 로그 스트림 연결이 끊겼습니다. 다시 연결"
+                title="실시간 로그 스트림 연결이 끊겼습니다. 클릭하여 다시 연결합니다."
+                onClick=${() => {
+                  setStreamStatus('connecting')
+                  setStreamAttempt(attempt => attempt + 1)
+                }}
+              >
+                다시 연결
+              </button>
+            `}
+            <span className="mono tnum" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>
+              ${filtered.length} / ${shown.length}줄
+            </span>
+            ${allCut !== null && html`
+              <span
+                className="mono tnum"
+                data-testid="logs-all-floor"
+                style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}
+                title=${`한쪽 버퍼가 ${TIMELINE_KIND_LIMIT.toLocaleString('ko-KR')}개로 가득 차서, ALL 은 두 종류가 모두 남아 있는 ${formatUnixTs(allCut.floor)} 부터 표시합니다. 그 전 ${allCut.hidden}개는 LOGS·EVENTS 에서 보세요.`}
+              >
+                ${formatTimeHms(allCut.floor)} 부터
+              </span>
+            `}
+          </div>
           <${PopoverMenu}
             triggerLabel=${html`<span>종류: <strong className="mono">${kindFilter}</strong> ▾</span>`}
             triggerTestId="logs-kind-filter"
@@ -788,7 +786,7 @@ function LogsTimeline({ epoch, ...props }: WorkspaceViewProps & { epoch: number 
             empty=${snapshotError ? null : html`
               <div style=${{ padding: 'var(--sp-4)' }} className="dtable-absent" data-testid=${!canReadLogs ? 'logs-admin-locked' : undefined}>
                 ${!canReadLogs
-                  ? '관리자(Admin) 권한이 필요한 활동·로그 뷰입니다.'
+                  ? '서버 로그는 관리자(Admin)만 볼 수 있습니다.'
                   : snapshot.kind === 'loading'
                     ? '로그 불러오는 중…'
                     : EMPTY_VIEW_TEXT[kindFilter]}
@@ -845,6 +843,8 @@ function LogsTimeline({ epoch, ...props }: WorkspaceViewProps & { epoch: number 
           />
         </div>
       </section>
-    </div>
+
+      ${canReadLogs && html`<${InstallationRows} epoch=${epoch} />`}
+    <//>
   `
 }

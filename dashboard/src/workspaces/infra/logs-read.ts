@@ -29,6 +29,7 @@ const logsReadQuery = graphql`
         source
         module
         keeperName
+        turnId
         message
         detailsJson
       }
@@ -93,6 +94,7 @@ function timelineEntryOf(row: LogRow): Result<TimelineEntry, ApiError> {
     source: row.source,
     module: row.module,
     keeper: row.keeperName === '' ? null : row.keeperName,
+    turnId: row.turnId ?? null,
     message: row.message,
     details: detailsOf(row.detailsJson),
   })

@@ -1,5 +1,5 @@
 /**
- * Account → Activity Log: the access changes of the installation, for an Admin.
+ * Account → 접근 변경: the access changes of the installation, for an Admin.
  *
  * Wired to `lib/auth/login_change_routes.mli`:
  * - `GET /api/v1/auth/changes?before=<seq>`
@@ -162,7 +162,7 @@ export function ChangesTab(): ReactElement {
     <section ref=${sectionRef} className="ap-card" data-testid="account-changes-tab">
       <header className="ap-card-head">
         <div>
-          <h2 className="ap-card-title">활동 기록 (${changes.length})</h2>
+          <h2 className="ap-card-title">접근 변경 (${changes.length})</h2>
           <p className="ap-card-sub">
             관리자 전용 화면입니다. 접근 변경 기록을 최신순으로 표시합니다.
           </p>
@@ -179,19 +179,19 @@ export function ChangesTab(): ReactElement {
           onChange=${setQuery}
           shown=${filteredChanges.length}
           total=${changes.length}
-          label="활동 기록 필터"
-          placeholder="활동 기록 필터 (작성자, 변경 내용, ID)"
+          label="접근 변경 필터"
+          placeholder="접근 변경 필터 (작성자, 변경 내용, ID)"
           testId="changes-filter-bar"
         />
         <p className="ap-acct-filter-hint">J / K 이동 · / 필터</p>
       `}
 
       ${loading
-        ? html`<p className="ap-muted">활동 기록을 불러오는 중…</p>`
+        ? html`<p className="ap-muted">접근 변경을 불러오는 중…</p>`
         : changes.length === 0
           ? (error || !loadedOnce ? null : html`<p className="ap-muted">접근을 바꾼 기록이 아직 없습니다.</p>`)
           : filteredChanges.length === 0
-            ? html`<p className="ap-muted">검색 조건에 맞는 활동 기록이 없습니다.</p>`
+            ? html`<p className="ap-muted">검색 조건에 맞는 접근 변경이 없습니다.</p>`
             : html`
               <ul className="ap-acct-list">
                 ${filteredChanges.map((entry) => html`<${ChangeRow} key=${entry.seq} entry=${entry} isCursor=${cursorKey === String(entry.seq)} />`)}

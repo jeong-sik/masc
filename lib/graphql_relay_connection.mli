@@ -115,10 +115,6 @@ val prepare_keyset :
   ('k keyset, string) result
 (** Validate arguments before reading a backing store. *)
 
-val after_key : 'k keyset -> 'k option
-(** The validated lower anchor, for snapshots whose ordering is part of
-    the cursor. *)
-
 val apply_keyset :
   'k keyset -> key_of:('a -> 'k) -> 'a list -> 'a connection
 (** Apply the checked bounds to the snapshot in canonical order. *)

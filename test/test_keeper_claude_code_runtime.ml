@@ -8278,7 +8278,7 @@ let test_p0_7_claude_post_claim_exception_settles_session () =
 
 (* #245 #1: Under Superseding_bootstrap_floor_exceeded (minimal_anchor_only = true),
    windowed contains no Librarian working_state_message because start_range_projection
-   is skipped. attach_rollover_anchor_if_needed must check whether windowed actually
+   is skipped. Keeper_rollover_anchor.attach must check whether windowed actually
    contains a working state (is_working_state) rather than raw input librarian_front,
    so mature Keepers still commit and attach a compaction anchor over evicted atoms. *)
 let test_p0_4_minimal_anchor_only_commits_anchor_despite_librarian_front () =

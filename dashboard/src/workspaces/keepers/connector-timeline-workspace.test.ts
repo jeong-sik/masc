@@ -23,6 +23,7 @@ import { loadTaskSources } from '../work/task-sources'
 import { recentRange, timelinePreferenceKey } from './connector-timeline-preferences'
 import { decodeSelections } from './connector-recorded-answers'
 import { useTimelineDecisions } from './connector-decision-read'
+import { connectorTimeline } from './connector-timeline-entry'
 import { activityScope, webhookScope } from './connector-timeline-scope'
 import { KeepersWorkspace } from './index'
 import { loadKeeperRosterSource, readKeeperRosterSources } from './keepers-api'
@@ -182,6 +183,10 @@ function network(options: {
   }))
   return { calls, originals, instance, limits, periods }
 }
+
+// Load the route during test collection. A cold module transform belongs
+// outside the wait for the first row. Data reads still start on mount.
+await connectorTimeline.preload()
 
 describe('Keeper workspace connector timeline', () => {
   beforeEach(() => {

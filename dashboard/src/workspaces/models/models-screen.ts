@@ -29,7 +29,9 @@ export const modelsScreenQueryNode = graphql`
     modelSettings {
       generatedAt
       revision
+      running
       changedRevision
+      refusal
       contextCap
       defaultOrder
       spareOrder
@@ -47,6 +49,7 @@ export const modelsScreenQueryNode = graphql`
         resumesAt
         fusionSeats
         spareUnreached
+        goesOnToSpare
       }
       services {
         name
@@ -83,16 +86,6 @@ export const modelsScreenQueryNode = graphql`
           }
           maxConcurrent
         }
-        offers {
-          model
-          window
-          efforts
-          thinkingSwitch
-          takesTools
-          takesImages
-          makesImages
-          described
-        }
       }
       keepers {
         name
@@ -103,6 +96,12 @@ export const modelsScreenQueryNode = graphql`
           step
           account
         }
+        nextAfter {
+          order
+          step
+          account
+        }
+        outsideOrders
         resumesAt
         skipped {
           order
@@ -187,10 +186,11 @@ function Settings({ queryRef, isBehind, onNavigate }: NavigateProps & {
   readonly isBehind: boolean
 }) {
   const { modelSettings: stored } = usePreloadedQuery<modelsScreenQuery>(modelsScreenQueryNode, queryRef)
-  useReturns(stored)
-  const readAt = readInstantMs(stored.generatedAt)
-  if (readAt === null) throw new Error(`modelSettings.generatedAt: ${stored.generatedAt}`)
-  const view: ModelsView = { stored, now: readAt / 1000, isBehind, onNavigate }
+  const readAtMs = readInstantMs(stored.generatedAt)
+  if (readAtMs === null) throw new Error(`modelSettings.generatedAt: ${stored.generatedAt}`)
+  const now = readAtMs / 1000
+  useReturns(stored, now)
+  const view: ModelsView = { stored, now, isBehind, onNavigate }
   return html`<${ModelsContext.Provider} value=${view}><${Body} /><//>`
 }
 

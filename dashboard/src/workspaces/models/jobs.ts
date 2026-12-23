@@ -7,7 +7,7 @@ import { html } from '../../lib/html'
 import { resolveCopy } from '../../lib/copy'
 import { Chain } from './chain'
 import { JobGap, StuckLine } from './job-gap'
-import { ownSteps, seatName, type ModelJob, type ModelMediaSeat, type SeatName } from './model-types'
+import { ownSteps, type ModelJob, type ModelMediaSeat } from './model-types'
 import { useModels } from './models-view'
 import { StepChip } from './step-chip'
 import { counted, jobWords, say, seatWords } from './words'
@@ -31,15 +31,14 @@ function JobRow({ job }: { readonly job: ModelJob }) {
   `
 }
 
-function SeatRow({ media, seat }: { readonly media: ModelMediaSeat; readonly seat: SeatName }) {
+function SeatRow({ media: { seat, step } }: { readonly media: ModelMediaSeat }) {
   const words = seatWords(seat)
   const name = resolveCopy(words.name)
-  const { step } = media
   return html`
     <li className="mdl-job" data-testid="models-seat">
       <div>
         <h3>${name}</h3>
-        <p className="mdl-hint">${resolveCopy(words.about)}</p>
+        ${words.about && html`<p className="mdl-hint">${resolveCopy(words.about)}</p>`}
       </div>
       <div className="mdl-job-body">
         ${step
@@ -69,10 +68,7 @@ export function Jobs() {
       ${jobs.length + stored.media.length > 0 && html`
         <ul className="mdl-job-list">
           ${jobs.map((job) => html`<${JobRow} key=${job.name} job=${job} />`)}
-          ${stored.media.map((media) => {
-            const seat = seatName(media.seat)
-            return seat && html`<${SeatRow} key=${seat} media=${media} seat=${seat} />`
-          })}
+          ${stored.media.map((media) => html`<${SeatRow} key=${media.seat} media=${media} />`)}
         </ul>
       `}
     </section>

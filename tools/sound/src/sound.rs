@@ -1,7 +1,9 @@
 //! Follows the orders of the rules and adds up what sounds.
+use crate::chorus::Chorus;
 use crate::envelope::BLOCK;
 use crate::orders::{next, Line, Order, Recording, Trouble, Turns};
-use crate::voice::Voice;
+use crate::reverb::Reverb;
+use crate::voice::{Block, Voice};
 
 /// Full scale of a sample, and room for many notes at once. It is the gain
 /// FluidSynth starts with.
@@ -13,6 +15,8 @@ pub struct Sound {
     recordings: Vec<Recording>,
     lines: Vec<Option<Line>>,
     voices: Vec<Voice>,
+    reverb: Reverb,
+    chorus: Chorus,
     trouble: Option<Trouble>,
 }
 
@@ -24,6 +28,8 @@ impl Sound {
             recordings: vec![],
             lines: vec![],
             voices: vec![],
+            reverb: Reverb::new(rate),
+            chorus: Chorus::new(rate),
             trouble: None,
         }
     }
@@ -109,14 +115,27 @@ impl Sound {
         Ok(&mut self.voices[at])
     }
 
-    /// Fills `out`, left and right in turn.
+    /// Fills `out`, left and right in turn. After an order that made no sense
+    /// nothing sounds, not even the room.
     pub fn render(&mut self, out: &mut [f32]) {
         out.fill(0.);
-        for block in out.chunks_mut(2 * BLOCK) {
+        if self.trouble.is_some() {
+            return;
+        }
+        for out in out.chunks_mut(2 * BLOCK) {
+            let (mut to_reverb, mut to_chorus) = ([0.; BLOCK], [0.; BLOCK]);
+            let frames = out.len() / 2;
+            let mut block = Block {
+                out,
+                to_reverb: &mut to_reverb[..frames],
+                to_chorus: &mut to_chorus[..frames],
+            };
             for voice in &mut self.voices {
                 let recording = &self.recordings[voice.note.recording];
-                voice.render(recording, &self.samples, self.rate, block);
+                voice.render(recording, &self.samples, self.rate, &mut block);
             }
+            self.reverb.add(block.to_reverb, block.out);
+            self.chorus.add(block.to_chorus, block.out);
         }
         for value in out {
             *value *= GAIN;

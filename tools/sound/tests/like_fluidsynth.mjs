@@ -70,7 +70,7 @@ function fluidsynth(font, messages, blocks) {
   try {
     const [midi, wave] = [join(folder, 'song.mid'), join(folder, 'song.raw')]
     writeFileSync(midi, file(messages, blocks))
-    const how = ['-niq', '-R', '0', '-C', '0', '-g', '0.2', '-r', String(RATE)]
+    const how = ['-niq', '-g', '0.2', '-r', String(RATE)]
     const many = ['-o', 'synth.polyphony=4096']
     const as = ['-T', 'raw', '-O', 'float', '-F', wave]
     execFileSync('fluidsynth', [...how, ...many, ...as, font, midi], { stdio: 'ignore' })
@@ -182,6 +182,11 @@ const SCENES = {
   'a chord of soft and loud': [[43, 1], [55, 30], [62, 64], [67, 90], [74, 127]].flatMap(
     ([key, velocity]) => [on(0, key, velocity), off(300, key)],
   ),
+  'a room': [
+    ...[set(0, 91, 127), on(1, 60, 100), off(40, 60), set(300, 91, 0), on(301, 60, 100)],
+    off(340, 60),
+  ],
+  'a chorus': [set(0, 93, 127), on(1, 60, 100), off(400, 60), set(700, 93, 0)],
   'hats that end each other': [[0, 46], [150, 42], [200, 46], [300, 44], [400, 49]].map(
     ([at, key]) => [at, 0x99, key, 100],
   ),

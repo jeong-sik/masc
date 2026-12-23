@@ -1,8 +1,11 @@
 //! Makes the sound that the rules of `tools/music-rules` order. It begins and
 //! ends no note by itself. The functions here are what a page calls when this is
 //! WebAssembly; they import nothing.
+mod chorus;
 mod envelope;
+mod line;
 pub mod orders;
+mod reverb;
 pub mod sound;
 mod voice;
 

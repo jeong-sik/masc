@@ -13,6 +13,8 @@ mod setting {
     pub const LFO_TO_CUTOFF: usize = 10;
     pub const ENVELOPE_TO_CUTOFF: usize = 11;
     pub const LFO_TO_VOLUME: usize = 13;
+    pub const TO_CHORUS: usize = 15;
+    pub const TO_REVERB: usize = 16;
     pub const PAN: usize = 17;
     pub const LFO_DELAY: usize = 21;
     pub const LFO_FREQUENCY: usize = 22;
@@ -73,6 +75,16 @@ struct Settings {
     loudness: f32,
     left: f32,
     right: f32,
+    /// How much of the sound goes to the effects.
+    to_reverb: f32,
+    to_chorus: f32,
+}
+
+/// The sound of one block: left and right in turn, and what goes to the effects.
+pub struct Block<'a> {
+    pub out: &'a mut [f32],
+    pub to_reverb: &'a mut [f32],
+    pub to_chorus: &'a mut [f32],
 }
 
 /// The value of a controller for a modulator (8.2), from 0 to 1 or -1 to 1.
@@ -169,6 +181,8 @@ impl Voice {
             loudness: quieter(attenuation.min(1440.)),
             left: angle.cos(),
             right: angle.sin(),
+            to_reverb: ((g[TO_REVERB] + moved[TO_REVERB]) / 1000.).clamp(0., 1.),
+            to_chorus: ((g[TO_CHORUS] + moved[TO_CHORUS]) / 1000.).clamp(0., 1.),
         };
     }
 
@@ -220,9 +234,9 @@ impl Voice {
         [gain, -2. * cos * whole, (1. - alpha) * whole]
     }
 
-    /// Adds one block, or the part of it that `out` has room for.
-    pub fn render(&mut self, recording: &Recording, pcm: &[i16], rate: f32, out: &mut [f32]) {
-        let frames = out.len() / 2;
+    /// Adds one block, or the part of it that there is room for.
+    pub fn render(&mut self, recording: &Recording, pcm: &[i16], rate: f32, block: &mut Block) {
+        let frames = block.to_reverb.len();
         if frames == 0 || self.silent {
             return;
         }
@@ -256,19 +270,37 @@ impl Voice {
         let [mut left, mut right] = self.sides;
         let sides = [amplitude * self.set.left, amplitude * self.set.right];
         let (left_step, right_step) = (part(left, sides[0]), part(right, sides[1]));
-        self.at = reader.read(self.at, out, |frame, x| {
-            let fed = x - a1 * last - a2 * before;
-            let y = b * (0.5 * (fed + before) + last);
+        let mut played = [0.; BLOCK];
+        let count;
+        (self.at, count) = reader.read(self.at, &mut played[..frames]);
+        let played = &mut played[..count];
+        for (x, frame) in played.iter_mut().zip(block.out.chunks_exact_mut(2)) {
+            let fed = *x - a1 * last - a2 * before;
+            *x = b * (0.5 * (fed + before) + last);
             before = last;
             last = fed;
             b += b_step;
             a1 += a1_step;
             a2 += a2_step;
-            frame[0] += y * left;
-            frame[1] += y * right;
+            frame[0] += *x * left;
+            frame[1] += *x * right;
             left += left_step;
             right += right_step;
-        });
+        }
+        // The effects hear the note without its place between left and right.
+        for (amount, effect) in [
+            (self.set.to_reverb, &mut *block.to_reverb),
+            (self.set.to_chorus, &mut *block.to_chorus),
+        ] {
+            if amount > 0. {
+                let mut loud = amount * self.amplitude;
+                let step = part(loud, amount * amplitude);
+                for (x, value) in played.iter().zip(effect) {
+                    *value += x * loud;
+                    loud += step;
+                }
+            }
+        }
         self.coefficients = Some(next);
         self.filter = [last, before];
         self.amplitude = amplitude;
@@ -296,10 +328,11 @@ fn cubic(w: [f32; 4], t: f32) -> f32 {
 }
 
 impl Reader<'_> {
-    /// Gives `play` a value for each frame and returns the place after them.
-    /// Without a part that repeats it stops at the end.
-    fn read(&self, mut at: f64, out: &mut [f32], mut play: impl FnMut(&mut [f32], f32)) -> f64 {
-        let mut frames = out.chunks_exact_mut(2);
+    /// Reads a value for each frame of `out`. It returns the place after them and
+    /// how many there were: without a part that repeats it stops at the end.
+    fn read(&self, mut at: f64, out: &mut [f32]) -> (f64, usize) {
+        let wanted = out.len();
+        let mut frames = out.iter_mut();
         while frames.len() > 0 {
             let k = at as usize;
             if k >= self.end {
@@ -319,19 +352,13 @@ impl Reader<'_> {
                 for frame in frames.by_ref().take(run) {
                     let i = (place >> 32) as usize;
                     let w: &[i16; 4] = piece[i..i + 4].try_into().expect("four values");
-                    play(
-                        frame,
-                        cubic(w.map(f32::from), (place as u32) as f32 / ONE as f32),
-                    );
+                    *frame = cubic(w.map(f32::from), (place as u32) as f32 / ONE as f32);
                     place += step;
                 }
                 at += self.step * run as f64;
             } else if let Some(frame) = frames.next() {
                 let w = [k as isize - 1, k as isize, k as isize + 1, k as isize + 2];
-                play(
-                    frame,
-                    cubic(w.map(|i| self.value(i)), (at - k as f64) as f32),
-                );
+                *frame = cubic(w.map(|i| self.value(i)), (at - k as f64) as f32);
                 at += self.step;
             }
             if let Some((from, to)) = self.around {
@@ -340,7 +367,7 @@ impl Reader<'_> {
                 }
             }
         }
-        at
+        (at, wanted - frames.len())
     }
 
     fn value(&self, at: isize) -> f32 {

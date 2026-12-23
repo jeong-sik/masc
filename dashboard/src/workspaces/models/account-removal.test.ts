@@ -118,13 +118,13 @@ it('names the job that could call nothing any more, instead of asking for the sa
   expect(screen.getAllByRole('alert').map(({ textContent }) => textContent).join()).toContain('부를 수 있는 모델이 하나도 안 남습니다')
 })
 
-it('says that a key or a login stays only where it is known to', () => {
+it('says that a key or a login stays only where it is known to, and leaves a key in a file to the answer of the server', () => {
   const read = (credential_source: ProviderCredentialSource, credential_state: 'configured' | 'missing' = 'configured') =>
     staysWords({ name: 'work', login: null }, [{ providers: [{ id: 'work', display_name: 'work' }], credential_source, credential_state }])?.ko ?? null
-  expect(read({ kind: 'file', path: '/keys/work' })).toBe('키는 이 컴퓨터에 남아 있습니다.')
+  expect(read({ kind: 'file', path: '/keys/work' })).toBeNull()
   expect(read({ kind: 'env', name: 'WORK_KEY' })).toBe('키는 환경 변수 WORK_KEY에 남아 있습니다.')
   // One that is written in the settings goes with the account, and one that is not there cannot stay.
-  expect([read({ kind: 'provider_row', provider: 'work' }), read({ kind: 'file', path: '/keys/work' }, 'missing')]).toEqual([null, null])
+  expect([read({ kind: 'provider_row', provider: 'work' }), read({ kind: 'env', name: 'WORK_KEY' }, 'missing')]).toEqual([null, null])
   expect([staysWords({ name: 'work', login: 'a@example.test' }, [])?.ko, staysWords({ name: 'work', login: null }, [])]).toEqual(['로그인은 이 컴퓨터에 남아 있습니다.', null])
 })
 

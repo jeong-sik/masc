@@ -14,7 +14,7 @@ from pathlib import Path
 REPO = Path("/repo/proofs/trpg_answers")
 OUT = Path(sys.argv[1])
 STAGE = Path("/tmp/stage")
-NAME = "TrpgSceneLaws.v"
+NAME = "TrpgAnswerLaws.v"
 LIMIT = 900.0
 started = time.monotonic()
 
@@ -74,7 +74,7 @@ def compile_all() -> bool:
     failed = 0
     while True:
         began = time.monotonic()
-        done = run("rocq", "compile", "-q", "-w", "+deprecated", "-Q", ".", "MascTrpgScenes", NAME)
+        done = run("rocq", "compile", "-q", "-w", "+deprecated", "-Q", ".", "MascTrpgAnswers", NAME)
         if done.returncode == 0:
             say(done.stdout.strip())
             say(f"== compiled in {time.monotonic() - began:.0f}s, {failed} proofs cut")
@@ -121,27 +121,27 @@ def compile_all() -> bool:
 def main() -> int:
     shutil.copytree(REPO, STAGE)
     proved = compile_all()
-    if not (STAGE / "TrpgSceneLaws.vo").exists():
+    if not (STAGE / "TrpgAnswerLaws.vo").exists():
         return 1
-    timed = run("rocq", "compile", "-time", "-q", "-w", "+deprecated", "-Q", ".", "MascTrpgScenes", NAME)
+    timed = run("rocq", "compile", "-time", "-q", "-w", "+deprecated", "-Q", ".", "MascTrpgAnswers", NAME)
     text = (STAGE / NAME).read_bytes()
     spent = [(float(m[3]), int(m[1]), int(m[2])) for m in re.finditer(r"Chars (\d+) - (\d+) \[.*?\] ([\d.]+) secs", timed.stdout)]
     for seconds, a, b in sorted(spent, reverse=True)[:14]:
         say(f"-- {seconds:.1f}s line {text[:a].count(10) + 1}: " + " ".join(text[a:b].decode().split())[:90])
-    listed = (STAGE / "Assumptions.v").read_text().split("From MascTrpgScenes Require Import Composition.")[0]
+    listed = (STAGE / "Assumptions.v").read_text().split("From MascTrpgAnswers Require Import Composition.")[0]
     (STAGE / "Listed.v").write_text(listed)
-    done = run("rocq", "compile", "-q", "-w", "+deprecated", "-Q", ".", "MascTrpgScenes", "Listed.v")
+    done = run("rocq", "compile", "-q", "-w", "+deprecated", "-Q", ".", "MascTrpgAnswers", "Listed.v")
     say(f"== assumptions: exit {done.returncode}, closed {done.stdout.count('Closed under the global context')}")
     if done.returncode or "Axioms:" in done.stdout:
         say((done.stdout + done.stderr)[-3000:])
-    done = run("rocq", "compile", "-q", "-w", "+deprecated", "-Q", ".", "MascTrpgScenes", "Extract.v")
+    done = run("rocq", "compile", "-q", "-w", "+deprecated", "-Q", ".", "MascTrpgAnswers", "Extract.v")
     say(f"== extraction: exit {done.returncode}\n{done.stdout[-3000:]}\n{done.stderr[-3000:]}")
     if done.returncode:
         return 1
-    for name in ("trpg_scene_laws.ml", "trpg_scene_laws.mli"):
+    for name in ("trpg_answer_laws.ml", "trpg_answer_laws.mli"):
         shutil.copy(STAGE / name, OUT / name)
-    say("== Obj.magic: " + str((STAGE / "trpg_scene_laws.ml").read_text().count("Obj.magic")))
-    for name in ("trpg_scene_laws.mli", "trpg_scene_laws.ml"):
+    say("== Obj.magic: " + str((STAGE / "trpg_answer_laws.ml").read_text().count("Obj.magic")))
+    for name in ("trpg_answer_laws.mli", "trpg_answer_laws.ml"):
         done = run("ocamlopt", "-w", "+4+32+69", "-w", "+33+37", "-warn-error", "+a", "-c", name)
         say(f"== ocamlopt {name}: exit {done.returncode}\n{done.stderr[-4000:]}")
     return 0 if proved else 1

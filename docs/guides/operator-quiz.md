@@ -123,8 +123,8 @@ host 는 선언을 저장하기 전에 `[binding]` 을 아래 순서로 본다. 
 | 순서 | host 가 보는 것 | 걸리는 예 | 문구 |
 | --- | --- | --- | --- |
 | 1 | `sources` 의 모양 | `sources = []` 를 지웠다 | `binding.sources requires an array of observation sources` |
-| 2 | `records` 항목의 모양 | Board 항목에 `visibilities` 가 없다 | `binding.records: visibilities requires a non-empty array` |
-| 2 | | `wiki` 항목에 `paths` 가 있다 | `binding.records: a record grant has no key paths` |
+| 2 | `records` 항목의 모양 | Board 항목에 `visibilities` 가 없다 | `binding.records: record grant fields mismatch (missing=[visibilities])` |
+| 2 | | `wiki` 항목에 `paths` 가 있다 | `binding.records: record grant fields mismatch (unknown=[paths])` |
 | 2 | | 두 항목의 `source_id` 가 같다 | `binding.records: records names the same source_id twice` |
 | 3 | `[binding]` 이 패키지의 스키마에 맞는가 | `timezone` 이 없다 | `"value/timezone": MISSING` |
 | 3 | | 패키지가 읽지 않는 키가 있다. `since` 도 그렇다 | `"value/since": unsupported field` |

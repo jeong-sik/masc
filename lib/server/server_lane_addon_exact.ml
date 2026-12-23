@@ -125,14 +125,16 @@ let passed_failures = function
       ; detail = "not called: every seat of its account was taken" } ]
   | Exact_lane_walk.Failed { slot = _; failure } -> slot_failures failure
 
-(* A guard that refused, or masc's own record that failed, stops the walk
-   before anything more is sent. It is not a provider or input refusal, so
-   the request stays open. *)
-let stop_failures ~slot = function
+(* A turn redirected after dispatch ends the guarded request on that
+   client. Other stops keep the original flow or recording failure. *)
+let stopped_outcome ~slot ~passed stop =
+  let finish last = ending (List.concat_map passed_failures passed @ last) in
+  match stop with
+  | Slots.Cli_rerouted _ -> Addon.Call_ended (Addon.Input_refused Addon.Guarded_turn_rerouted)
   | Slots.Http_unstartable { slot_id; reason } ->
-    [ { slot = slot_id; failure = Failure.Transient; detail = reason } ]
-  | Slots.Http_stopped { slot_id; error } -> flow_failures ~slot_id error
-  | Slots.Record_failed detail -> [ { slot = Slots.id slot; failure = Failure.Transient; detail } ]
+    finish [ { slot = slot_id; failure = Failure.Transient; detail = reason } ]
+  | Slots.Http_stopped { slot_id; error } -> finish (flow_failures ~slot_id error)
+  | Slots.Record_failed detail -> finish [ { slot = Slots.id slot; failure = Failure.Transient; detail } ]
 
 (* The fingerprint a walk binds this slot's target under. *)
 let slot_target_fingerprint (slot : Registry.selected_slot) =
@@ -172,22 +174,32 @@ let skip_size_refused ~size_refused (order : Slots.t Standing.exact_order) =
         | Slots.Cli_slot _ -> None)
       order.walk
 
-(* Classify once for both admission checks. An earlier assistant turn rules
-   out CLI, but a later picture still has to rule out text-only HTTP. *)
-type input = Prompt of string | Conversation | Pictures
+(* A one-shot client has one position for its pictures. Only a single user
+   turn can retain that association. Scan the full history for HTTP image
+   requirements even when an assistant turn has already ruled out CLI. *)
+type input =
+  | Prompt of { text : string; images : Fusion_official_client.image_input list }
+  | Conversation
+  | Picture_conversation
 
 let input_of_messages messages =
   let rec read texts = function
     | [] ->
       (match texts with
-       | Some acc -> Prompt (String.concat "\n\n" (List.rev acc))
+       | Some acc -> Prompt { text = String.concat "\n\n" (List.rev acc); images = [] }
        | None -> Conversation)
     | Addon.User { text; images = [] } :: rest ->
       read (Option.map (fun acc -> text :: acc) texts) rest
     | Addon.Assistant _ :: rest -> read None rest
-    | Addon.User { images = _ :: _; text = _ } :: _ -> Pictures
+    | Addon.User { images = _ :: _; text = _ } :: _ -> Picture_conversation
   in
-  read (Some []) messages
+  match messages with
+  | [ Addon.User { text; images } ] ->
+    let image (item : Addon.image) : Fusion_official_client.image_input =
+      { media_type = item.media_type; base64_data = item.data }
+    in
+    Prompt { text; images = List.map image images }
+  | [] | [ Addon.Assistant _ ] | _ :: _ :: _ -> read (Some []) messages
 
 (* A text-only target cannot judge a picture. Leave it out before ordering
    seats or reading holds, so its local admission refusal cannot terminate
@@ -196,10 +208,13 @@ let input_of_messages messages =
 let order_at ~now ~size_refused input slots =
   let usable, excluded = List.fold_right (fun slot (kept, omitted) ->
     match input, slot with
-    | Pictures, Slots.Http_slot slot when
+    | (Prompt { images = _ :: _; _ } | Picture_conversation), Slots.Http_slot slot when
         not (Exact.projection_target slot.admitted_target).capabilities.supports_image_input ->
       kept, slot.slot_id :: omitted
-    | (Conversation | Pictures), Slots.Cli_slot _ -> kept, omitted
+    | Prompt { images = _ :: _; _ }, Slots.Cli_slot { runtime; _ }
+      when not (Option.fold ~none:false ~some:(fun runtime ->
+        Runtime_agent.runtime_accepts_image_input ~runtime) runtime) -> kept, omitted
+    | (Conversation | Picture_conversation), Slots.Cli_slot _ -> kept, omitted
     | Prompt _, Slots.Cli_slot _ | _, Slots.Http_slot _ -> slot :: kept, omitted)
     slots ([], []) in
   let order =
@@ -241,11 +256,24 @@ let call ~before_dispatch ~admission_class ~cli_runner ~base_path ~slots ~size_r
     in
     let walked = List.filter (fun slot -> not (List.mem (Slots.id slot) skipped)) slots in
     let guard dispatch = Eio.Fiber.check (); before_dispatch dispatch in
+    let cli_request, cli_images =
+      match input with
+      | Prompt {text; images} ->
+        Some { Slots.system_prompt = Option.value request.system ~default:""; prompt = text }, images
+      | Conversation | Picture_conversation -> None, []
+    in
+    let cli_model_guard = match request.route_guard with
+      | None -> None
+      | Some guard -> Some (Slots.guard_cli_model guard.model)
+    in
+    let runner = Option.map (fun run ->
+      let on_refusal id cause =
+        Option.iter (fun guard -> Slots.note_model_refusal guard id cause) cli_model_guard in
+      run ~images:cli_images ~on_refusal) cli_runner
+    in
     let result =
-      Slots.walk ?runner:cli_runner ~net ~clock ~base_dir:base_path ~admission_class ~messages ~requirement
-        ~cli_request:(match input with
-          | Prompt prompt -> Some { Slots.system_prompt = Option.value request.system ~default:""; prompt }
-          | Conversation | Pictures -> None)
+      Slots.walk ?runner ?cli_model_guard ~net ~clock ~base_dir:base_path ~admission_class ~messages ~requirement
+        ~cli_request ~cli_images
         ~before_measurement_dispatch:(fun _ -> guard Addon.Measurement)
         ~on_measurement_terminal:(fun _ -> Ok ())
         ~before_dispatch:(fun _ -> guard Addon.Generation)
@@ -273,9 +301,17 @@ let call ~before_dispatch ~admission_class ~cli_runner ~base_path ~slots ~size_r
              ; usage = Option.map usage_of_api (Exact.flow_success_output success.transport_success).usage })
       | Exact_lane_walk.Answered { slot = _; value = Slots.Cli_answered { runtime_id; accepted }; passed = _ } ->
         Addon.Call_ended (Addon.Answered { output = accepted; slot = runtime_id; usage = None })
+      | Exact_lane_walk.Exhausted _ when
+          request.unconfigured = Addon.Refuse_when_unconfigured &&
+          slots <> [] && Option.fold ~none:false
+            ~some:(fun guard ->
+              List.for_all (fun slot -> Slots.selection_unavailable guard (Slots.id slot)) slots)
+            cli_model_guard ->
+        (* A held account, a busy seat or a transient error leaves at least
+           one ID unaccounted for. Such requests retain their normal wait. *)
+        Addon.Call_ended (Addon.Input_refused Addon.Guarded_model_unavailable)
       | Exact_lane_walk.Exhausted { passed; standing = _ } -> ending (List.concat_map passed_failures passed)
-      | Exact_lane_walk.Stopped { slot; stop; passed } ->
-        ending (List.concat_map passed_failures passed @ stop_failures ~slot stop)
+      | Exact_lane_walk.Stopped { slot; stop; passed } -> stopped_outcome ~slot ~passed stop
     in
     { Addon.outcome; receipt }
 
@@ -300,10 +336,29 @@ let every_slot_held ~skipped (order : Slots.t Standing.exact_order) =
   | _ :: _, _ | [], [] -> None
   | [], (_, first) :: rest -> Some (List.fold_left (fun earliest (_, until) -> Float.min earliest until) first rest)
 
+(* Compare the same frozen targets that the walk will dispatch. A second
+   catalog lookup could instead attest a model installed after admission. *)
+let route_matches guard slots =
+  match guard with
+  | None -> true
+  | Some (guard : Addon.route_guard) ->
+    let same_model = function
+      | Slots.Http_slot slot ->
+        String.equal guard.model (Exact.admitted_target_binding slot.admitted_target).model_id
+      | Slots.Cli_slot { runtime = Some runtime; _ } ->
+        Option.equal String.equal (Some guard.model) (Runtime_execution.model_id runtime.execution)
+      | Slots.Cli_slot { runtime = None; _ } -> false
+    in
+    List.equal String.equal guard.slots (List.map Slots.id slots) && List.for_all same_model slots
+
 let runner_with ~cli_runner ~base_path : Addon.runner =
   fun ~before_dispatch ~admission_class ~lane_key ~schema ~size_refused request ->
   Result.bind (resolve ~lane_key) (fun resolved ->
     let slots = Slots.of_resolved_lane resolved in
+    let open Result.Syntax in
+    let* () =
+      if route_matches request.route_guard slots then Ok () else Error Addon.No_admitted_slots
+    in
     let input = input_of_messages request.messages in
     let call ~validate =
       call ~before_dispatch ~admission_class ~cli_runner ~base_path ~slots ~size_refused ~schema ~input request
@@ -328,5 +383,9 @@ let authorize_request ~base_path:_ ~store:_ ~declaration_id:_ ~package:_ _reques
       validate_output=(fun _ -> Ok ()); before_dispatch=(fun () -> Ok ()); with_execution=(fun run -> run ())}
 
 module For_testing = struct
-  let runner ~base_path ~cli_runner = runner_with ~cli_runner:(Some cli_runner) ~base_path
+  let runner_with_selection ~base_path ~cli_runner = runner_with ~cli_runner:(Some cli_runner) ~base_path
+  let runner_with_images ~base_path ~cli_runner =
+    runner_with_selection ~base_path ~cli_runner:(fun ~images ~on_refusal:_ -> cli_runner ~images)
+  let runner ~base_path ~cli_runner =
+    runner_with_images ~base_path ~cli_runner:(fun ~images:_ -> cli_runner)
 end

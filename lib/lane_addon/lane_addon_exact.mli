@@ -43,6 +43,14 @@ type unconfigured_policy =
     admitted model slots. Temporary slot holds and an unpublished lane registry
     always wait as [Not_final]. *)
 
+type route_guard = private
+  { model : string
+  ; slots : string list
+  }
+(** An opt-in restriction on an existing lane. All admitted slots must still
+    have this API model id and be the same ordered, nonempty list. A guard
+    cannot add a slot or authorize a new model. *)
+
 type request = private
   { request_id : string
   ; output : string  (** A [world.exact_outputs] name. *)
@@ -51,13 +59,14 @@ type request = private
   ; schema : Yojson.Safe.t option
       (** Canonical request schema. Only an explicitly granted package output
           may use it; the package baseline remains mandatory. *)
+  ; route_guard : route_guard option (** Absent for a request that follows the current lane. *)
   ; unconfigured : unconfigured_policy
       (** Defaults to [Wait_when_unconfigured] when omitted, [null], or ["wait"]. *)
   }
 
 val request_of_json : Yojson.Safe.t -> (request, string) result
 (** Exactly [kind = "exact_output"], [request_id], [output], [messages] and an
-    optional [system], [schema] and [unconfigured]. A request schema must be a canonical JSON
+    optional [system], [schema], [route_guard] and [unconfigured]. A request schema must be a canonical JSON
     object; its dialect belongs to the consumer. A message requires [role]
     and [text]. Only a user message may add [images], a nonempty list of
     [{media_type, data}] objects. [unconfigured] is ["wait"], [null] or omitted for
@@ -96,6 +105,12 @@ type input_refusal =
   | Context_overflow
   | Invalid_request
   | Request_body_refused
+  | Guarded_model_unavailable
+      (** Every declared slot definitively refused the pinned model or
+          identified a different one. Requires a guarded, refuse-on-mismatch request. *)
+  | Guarded_turn_rerouted
+      (** The provider rerouted a dispatched turn. The reply cannot count
+          as a vote and the same input must not be resubmitted. *)
 
 type usage = { input_tokens : int; output_tokens : int }
 

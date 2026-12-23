@@ -404,6 +404,11 @@ let stopped_error ~callback_error_to_string ~passed ~slot stop =
   in
   after_passed
     (match stop with
+     | Exact_lane_slots.Cli_rerouted { runtime_id; _ } ->
+       Lane_exhausted
+         { standing = Exact_lane_walk.Not_every_slot_resting
+         ; detail = runtime_id ^ ": the client rerouted the requested turn"
+         }
      | Exact_lane_slots.Record_failed cause ->
        Walk_stopped
          { stop = Record_failed cause

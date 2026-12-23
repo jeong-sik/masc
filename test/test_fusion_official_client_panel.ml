@@ -264,7 +264,7 @@ let shell_quote text =
   "'" ^ String.concat "'\"'\"'" (String.split_on_char '\'' text) ^ "'"
 ;;
 
-let agy_fixture ~agy_cli ~oauth_source =
+let agy_fixture ?(high = false) ~agy_cli ~oauth_source ~model () =
   Printf.sprintf
     {|
 [runtime]
@@ -273,7 +273,7 @@ default = "main"
 [runtime.orders.main]
 steps = [
   { service = "stub-http", model = "gpt-5.4" },
-  { service = "antigravity", model = "gemini-fixture" },
+  { service = "antigravity", model = %S },
 ]
 
 [providers.stub-http]
@@ -284,6 +284,7 @@ endpoint = "http://127.0.0.1:9/v1"
 [providers.agy]
 protocol = "acp"
 driver = "antigravity"
+%s
 command = %S
 args = ["acp"]
 credentials = { type = "file", path = %S }
@@ -292,11 +293,14 @@ credentials = { type = "file", path = %S }
 max-context = 200000
 tools-support = true
 
-[runtime.services.antigravity.models.gemini-fixture]
+[runtime.services.antigravity.models.%S]
 max-context = 128000
 |}
+    model
+    (if high then "effort = \"high\"" else "")
     agy_cli
     oauth_source
+    model
 ;;
 
 let judge_synthesis_json ~answer =
@@ -408,7 +412,8 @@ let test_antigravity_judge_receives_its_system_prompt () =
   write_file ~path:agy_cli ~perm:0o700
     (recording_agy_script ~input_path
        ~response:(Yojson.Safe.to_string (judge_synthesis_json ~answer:"ship B")));
-  write_file ~path:config_path ~perm:0o600 (agy_fixture ~agy_cli ~oauth_source);
+  write_file ~path:config_path ~perm:0o600
+    (agy_fixture ~agy_cli ~oauth_source ~model:"gemini-fixture" ());
   (match Runtime.init_default ~config_path with
    | Ok () -> ()
    | Error detail -> failf "antigravity fixture must initialize: %s" detail);
@@ -508,6 +513,43 @@ emit({"type": "result", "subtype": "success", "is_error": False, "session_id": s
 for line in sys.stdin:
     pass
 |}
+;;
+
+let review_image : Masc.Fusion_official_client.image_input =
+  { media_type = "image/png"
+  ; base64_data =
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC"
+  }
+;;
+
+let test_claude_review_session () =
+  let module F = Masc.Fusion_official_client in
+  let base_dir = Filename.temp_dir "claude-picture-review-" "" |> Unix.realpath in
+  let snapshot = Runtime.For_testing.snapshot () in
+  let eio_state = Eio_context.snapshot_state () in
+  Fun.protect ~finally:(fun () ->
+    Runtime.For_testing.restore snapshot;
+    Eio_context.restore_state eio_state;
+    remove_tree base_dir) @@ fun () ->
+  let claude_cli = Filename.concat base_dir "review" in
+  write_file ~path:claude_cli ~perm:0o700 claude_effort_panel_fixture;
+  with_initialized_runtime ~claude_cli (fun () ->
+    let runtime = match Runtime.get_runtime_by_id official_client_runtime with
+      | Some runtime -> runtime
+      | None -> fail "Claude review fixture must resolve" in
+    let unsaved ?model_guard images =
+      match in_eio_context (fun () ->
+        F.run_with_images ?model_guard ~caller:F.Operator ~images ~base_dir ~runtime
+          ~system_prompt:"" ~prompt:"Read" ()) with
+      | Error failure -> fail (F.failure_detail ~runtime_id:official_client_runtime failure)
+      | Ok _ ->
+        Yojson.Safe.from_file (claude_cli ^ ".argv.json")
+        |> Yojson.Safe.Util.to_list |> List.mem (`String "--no-session-persistence")
+    in
+    check bool "guarded picture reviews leave no resumable session" true
+      (unsaved ~model_guard:ignore [review_image]);
+    check bool "an ordinary operator image turn keeps its launch mode" false (unsaved [review_image]);
+    check bool "a text vote keeps its launch mode" false (unsaved ~model_guard:ignore []))
 ;;
 
 let test_claude_panel_effort_ignores_http_catalog requested expected_effort expected_thinking () =
@@ -756,6 +798,132 @@ command = %S
         check (list string) "panel and judge carry configured effort through live admission"
           ["high"; "high"] efforts)))
     ["claude", claude, 16; "codex", codex, 11; "codex-fill", codex, 11; "codex-effort", codex, 11]
+;;
+
+let codex_selection_fixture = {|#!/usr/bin/env python3
+from pathlib import Path
+import json, sys
+root = Path(__file__).parent
+scenario = (root / "scenario").read_text()
+def send(obj):
+    print(json.dumps(obj), flush=True)
+def reroute(thread="t", turn="a"):
+    send({"method":"model/rerouted","params":{"threadId":thread,"turnId":turn,
+          "fromModel":"review","toModel":"other","reason":"highRiskCyberActivity"}})
+for line in sys.stdin:
+    req = json.loads(line)
+    if "id" not in req: continue
+    method = req["method"]
+    if method == "initialize": result = {"userAgent":"fixture"}
+    elif method == "account/read":
+        result = {"account":{"type":"chatgpt","planType":"pro"},"requiresOpenaiAuth":True}
+    elif method == "model/list":
+        row = {"id":"review", "model":"other" if scenario=="alias" else "review",
+               "displayName":"Review", "isDefault":True,
+               "supportedReasoningEfforts":[{"reasoningEffort":"high","description":"High"}],
+               "defaultReasoningEffort":"high"}
+        result = {"data":[] if scenario=="missing" else [row],"nextCursor":None}
+    elif method == "thread/start":
+        result = {"thread":{"id":"t"},"model":"other" if scenario=="changed" else "review"}
+    elif method == "turn/start":
+        with open(root / "turns","a") as f:
+            f.write(json.dumps(req["params"]["input"])+"\n")
+        if scenario in ("early", "repeated"): reroute()
+        if scenario == "unrelated": reroute(turn="old")
+        if scenario == "no_ack":
+            reroute()
+            send({"id":req["id"],"error":{"code":-32000,"message":"no turn id"}})
+            continue
+        if scenario == "unknown_turn": reroute(turn="")
+        if scenario == "missing_params": send({"method":"model/rerouted"})
+        result = {"turn":{"id":"a"}}
+    else: raise AssertionError(method)
+    send({"id":req["id"],"result":result})
+    if method == "turn/start":
+        if scenario in ("late", "repeated"): reroute()
+        if scenario == "unrelated":
+            reroute(thread="other")
+            reroute(turn="old")
+        answer = {"type":"agentMessage","id":"m","text":"Read","phase":"final_answer"}
+        send({"method":"turn/completed","params":{"threadId":"t",
+              "turn":{"id":"a","items":[answer],"status":"completed"}}})
+|}
+;;
+
+let test_codex_guard_before_input () =
+  let module F = Masc.Fusion_official_client in
+  let base_dir = Filename.temp_dir "codex-picture-review-" "" |> Unix.realpath in
+  let snapshot = Runtime.For_testing.snapshot () in
+  let eio_state = Eio_context.snapshot_state () in
+  Fun.protect ~finally:(fun () ->
+    Runtime.For_testing.restore snapshot;
+    Eio_context.restore_state eio_state;
+    remove_tree base_dir) @@ fun () ->
+  let cli = Filename.concat base_dir "codex" in
+  let turns = Filename.concat base_dir "turns" in
+  let config_path = Filename.concat base_dir "runtime.toml" in
+  write_file ~path:cli ~perm:0o700 codex_selection_fixture;
+  write_file ~path:config_path ~perm:0o600 (Printf.sprintf {|
+[runtime]
+default = "main"
+[runtime.orders.main]
+steps = [{ service = "codex", model = "review" }]
+[runtime.services.codex.models.review]
+max-context = 200000
+[providers.pin]
+protocol = "codex-app-server"
+command = %S
+|} cli);
+  (match Runtime.init_default ~config_path with Ok () -> () | Error detail -> fail detail);
+  let runtime_id = "pin.review" in
+  let runtime = match Runtime.get_runtime_by_id runtime_id with
+    | Some runtime -> runtime
+    | None -> fail "Codex review fixture must resolve" in
+  let unavailable = ref 0 in
+  let rerouted = ref 0 in
+  let notify = function
+    | F.Selection_unavailable -> incr unavailable
+    | F.Turn_rerouted -> incr rerouted in
+  let run ?model_guard ?effort scenario =
+    write_file ~path:(Filename.concat base_dir "scenario") ~perm:0o600 scenario;
+    let selected = {runtime with Runtime_instance.model = {runtime.model with reasoning_effort=effort}} in
+    in_eio_context (fun () ->
+      F.run_with_images ?model_guard ~caller:F.Operator ~images:[review_image] ~base_dir
+        ~runtime:selected ~system_prompt:"" ~prompt:"Read" ())
+  in
+  List.iter (fun (scenario, effort) ->
+    unavailable := 0;
+    check bool "selection refused" true (Result.is_error (run ~model_guard:notify ?effort scenario));
+    check int "one unavailable slot" 1 !unavailable;
+    check bool "no turn input left MASC" false (Sys.file_exists turns))
+    ["changed", None; "changed", Some Llm_provider.Reasoning_effort.High;
+     "alias", Some High; "missing", Some High];
+  unavailable := 0;
+  let accepted expected = function
+    | Error failure -> fail (F.failure_detail ~runtime_id failure)
+    | Ok (response : F.response) -> check string "reported model" expected response.model
+  in
+  accepted "review" (run ~model_guard:notify "same");
+  accepted "other" (run "changed");
+  check int "permitted choices" 0 !unavailable;
+  let inputs = Fs_compat.load_file turns |> String.split_on_char '\n'
+    |> List.filter (fun line -> line <> "") |> List.map Yojson.Safe.from_string in
+  let image = "data:image/png;base64," ^ review_image.base64_data in
+  let urls = List.map (fun parts -> Yojson.Safe.Util.(parts |> index 0 |> member "url" |> to_string)) inputs in
+  check (list string) "only the two admitted requests carry the picture" [image; image] urls;
+  accepted "review" (run ~model_guard:notify "unrelated");
+  accepted "review" (run "late");
+  check bool "unrelated callers still reject malformed notifications" true
+    (Result.is_error (run "missing_params"));
+  check int "other turns do not change this selection" 0 !unavailable;
+  check int "no redirect for an unrelated turn" 0 !rerouted;
+  List.iter (fun scenario ->
+    rerouted := 0;
+    check bool ("discard a redirected answer: " ^ scenario) true
+      (Result.is_error (run ~model_guard:notify scenario));
+    check int "one notification per dispatched turn" 1 !rerouted;
+    check int "a dispatched turn cannot be retried as unavailable" 0 !unavailable)
+    ["late"; "early"; "repeated"; "no_ack"; "unknown_turn"; "missing_params"]
 ;;
 
 let run_single_judge ~base_dir ~route ~on_route =
@@ -1182,11 +1350,13 @@ let test_official_client_usage_preserves_vendor_cache_conventions () =
       (Usage.codex_usage Runtime_codex_app_server.Thread_count_replaced))
 ;;
 
-(* A stand-in ACP host that opens a session and never answers its prompt. It
-   exits when the client closes its input. *)
-let silent_agy_script = {|#!/usr/bin/env python3
+(* The ordinary host omits the model list and never answers its prompt.
+   Guarded scenarios report a model before or during the response. *)
+let selection_script scenario = Printf.sprintf {|#!/usr/bin/env python3
 import json
 import sys
+from pathlib import Path
+scenario = %s
 
 def send(obj):
     sys.stdout.write(json.dumps(obj) + "\n")
@@ -1204,18 +1374,111 @@ for line in sys.stdin:
     if method == "initialize":
         send({"jsonrpc": "2.0", "id": req_id, "result": {
             "protocolVersion": 1, "agentCapabilities": {}}})
+    elif method == "session/new" and scenario.startswith("burst-"):
+        opened = {"jsonrpc": "2.0", "id": req_id, "result": {
+            "sessionId": "silent-agy", "modes": {"currentModeId": "default"},
+            "models": {"currentModelId": "gemini-fixture"}}}
+        if scenario == "burst-select":
+            opened["result"]["models"] = {"currentModelId":"other",
+                "availableModels":[{"modelId":"gemini-fixture"}]}
+        if scenario == "burst-initial":
+            del opened["result"]["models"]
+        model = "gemini-fixture" if scenario in ("burst-same", "burst-initial") else "other"
+        sid = "unrelated" if scenario == "burst-unrelated" else "silent-agy"
+        changed = {"jsonrpc": "2.0", "method": "session/update", "params": {
+            "sessionId": sid, "update": {"sessionUpdate": "config_option_update",
+                "configOptions": [{"id": "model", "category": "model", "currentValue": model}]}}}
+        # A host can write the response and refresh together, before the
+        # awaiting caller has had any opportunity to install a subscriber.
+        sys.stdout.write(json.dumps(opened) + "\n" + json.dumps(changed) + "\n")
+        sys.stdout.flush()
+    elif method == "session/set_model" and scenario == "burst-select":
+        assert msg["params"]["modelId"] == "gemini-fixture"
+        send({"jsonrpc":"2.0", "method":"session/update", "params":{
+              "sessionId":"silent-agy", "update":{"sessionUpdate":"config_option_update",
+              "configOptions":[{"id":"model","category":"model","currentValue":"gemini-fixture"}]}}})
+        send({"jsonrpc":"2.0", "id":req_id, "result":{}})
+    elif method == "session/new" and scenario.startswith("clamp-"):
+        levels = ["low", "medium"] if scenario not in ("clamp-high", "clamp-refresh") else ["low", "medium", "high"]
+        send({"jsonrpc": "2.0", "id": req_id, "result": {
+            "sessionId": "silent-agy",
+            "models": {"currentModelId": "gemini-4-carbon-high",
+                       "availableModels": [{"modelId": "gemini-4-carbon-high"}]},
+            "configOptions": [{"id": "thought_level", "category": "thought_level",
+                               "currentValue": "low", "options": [{"value": l} for l in levels]}]}})
+    elif method == "session/set_config_option" and scenario.startswith("clamp-"):
+        Path(__file__).with_name("selected").write_text(msg["params"]["value"])
+        echoed = [{"id": "model", "category": "model", "currentValue": "gemini-4-carbon-high"}]
+        if scenario == "clamp-refresh":
+            def choice(value):
+                return {"id": "thought_level", "category": "thought_level", "currentValue": value}
+            ack = {"jsonrpc": "2.0", "id": req_id, "result": {"configOptions": [choice("high")]}}
+            changed = {"jsonrpc": "2.0", "method": "session/update", "params": {
+                "sessionId": "silent-agy", "update": {"sessionUpdate": "config_option_update",
+                                                     "configOptions": [choice("low")]}}}
+            sys.stdout.write(json.dumps(ack) + "\n" + json.dumps(changed) + "\n")
+            sys.stdout.flush()
+        else:
+            send({"jsonrpc": "2.0", "id": req_id, "result": {
+                "configOptions": echoed if scenario == "clamp-model-only" else []}})
+    elif method == "session/new" and scenario.startswith("effort-"):
+        send({"jsonrpc": "2.0", "id": req_id, "result": {
+            "sessionId": "silent-agy",
+            "models": {"currentModelId": "other",
+                       "availableModels": [{"modelId": "gemini-4-carbon-high"}]},
+            "configOptions": [{"id": "thought_level", "category": "thought_level",
+                               "currentValue": "low"}]}})
+    elif method == "session/set_model" and scenario.startswith("effort-"):
+        assert msg["params"]["modelId"] == "gemini-4-carbon-high"
+        model = {"id": "model", "category": "model", "currentValue": "gemini-4-carbon"}
+        def snapshot(options):
+            send({"jsonrpc": "2.0", "method": "session/update", "params": {
+                "sessionId": "silent-agy", "update": {
+                    "sessionUpdate": "config_option_update", "configOptions": options}}})
+        if scenario != "effort-new-selection":
+            snapshot([model, {"id": "thought_level", "category": "thought_level", "currentValue": "low"}])
+        if scenario == "effort-corrected":
+            snapshot([{"id": "thought_level", "category": "thought_level", "currentValue": "high"}])
+        snapshot([model])
+        send({"jsonrpc": "2.0", "id": req_id, "result": {}})
     elif method == "session/new":
         send({"jsonrpc": "2.0", "id": req_id, "result": {
-            "sessionId": "silent-agy", "configOptions": []}})
+            "sessionId": "silent-agy",
+            **({"models": {"currentModelId": "gemini-fixture"}} if scenario.startswith("conflict") else {}),
+            "configOptions": [] if scenario == "silent" else [
+                {"id": "model", "category": "model", "name": "Model",
+                 "currentValue": "other" if scenario in ("changed-choice", "conflict", "conflict-refresh") else "gemini-fixture",
+                 "options": [{"value": "gemini-fixture"}, {"value": "other"}]}]}})
+    elif method == "session/set_mode" and scenario == "conflict-refresh":
+        send({"jsonrpc": "2.0", "method": "session/update", "params": {
+            "sessionId": "silent-agy", "update": {
+                "sessionUpdate": "config_option_update", "configOptions": [
+                    {"id": "thought_level", "category": "thought_level", "currentValue": "high"}]}}})
+        send({"jsonrpc": "2.0", "id": req_id, "result": {}})
+    elif method == "session/set_config_option":
+        send({"jsonrpc": "2.0", "id": req_id, "result": {"configOptions": [
+              {"id": "model", "category": "model", "currentValue": "other"}]}})
     elif method == "session/prompt":
-        continue
+        Path(__file__).with_name("prompted").touch()
+        if scenario == "silent":
+            continue
+        def update(change):
+            send({"jsonrpc": "2.0", "method": "session/update", "params": {
+                "sessionId": "silent-agy", "update": change}})
+        if scenario in ("cleared", "switched", "same"):
+            value = {"cleared": "", "switched": "other", "same": "gemini-fixture"}[scenario]
+            update({"sessionUpdate": "config_option_update", "configOptions": [
+                {"id": "model", "category": "model", "currentValue": value}]})
+        update({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "answer"}})
+        send({"jsonrpc": "2.0", "id": req_id, "result": {"stopReason": "end_turn"}})
     else:
         send({"jsonrpc": "2.0", "id": req_id, "result": {}})
-|}
+|} (Yojson.Safe.to_string (`String scenario))
 
 (* A preset deadline bounds the whole ACP run, so a host that never answers
    ends in a timeout when it passes. *)
-let test_silent_acp_host_ends_on_the_preset_deadline () =
+let with_selection_host ?(scenario = "silent") ?(model = "gemini-fixture") ?verify
+    ?model_guard ~caller ~timeout_s check_result =
   let snapshot = Runtime.For_testing.snapshot () in
   let base_dir = Filename.temp_dir "fusion-agy-deadline" "" |> Unix.realpath in
   Fun.protect
@@ -1227,13 +1490,14 @@ let test_silent_acp_host_ends_on_the_preset_deadline () =
   let oauth_source = Filename.concat base_dir "oauth.json" in
   let config_path = Filename.concat base_dir "runtime.toml" in
   write_file ~path:oauth_source ~perm:0o600 (Masc_test_deps.antigravity_oauth_fixture "fixture");
-  write_file ~path:agy_cli ~perm:0o700 silent_agy_script;
-  write_file ~path:config_path ~perm:0o600 (agy_fixture ~agy_cli ~oauth_source);
+  write_file ~path:agy_cli ~perm:0o700 (selection_script scenario);
+  let high = String.starts_with ~prefix:"clamp-" scenario in
+  write_file ~path:config_path ~perm:0o600 (agy_fixture ~high ~agy_cli ~oauth_source ~model ());
   (match Runtime.init_default ~config_path with
    | Ok () -> ()
    | Error detail -> failf "bounded ACP fixture must initialize: %s" detail);
   let runtime =
-    match Runtime.get_runtime_by_id agy_runtime with
+    match Runtime.get_runtime_by_id ("agy." ^ model) with
     | Some runtime -> runtime
     | None -> fail "the bounded ACP runtime must resolve"
   in
@@ -1249,16 +1513,80 @@ let test_silent_acp_host_ends_on_the_preset_deadline () =
           ~sw
           (fun () ->
              Masc.Fusion_official_client.run_with_images
-               ~caller:Masc.Fusion_official_client.Unnamed
+               ?model_guard
+               ~caller
                ~images:[]
                ~base_dir
                ~runtime
                ~system_prompt:""
-               ~timeout_s:0.2
+               ~timeout_s
                ~prompt:"Answer the fixture."
                ())))
   in
-  let elapsed = Unix.gettimeofday () -. started in
+  Option.iter (fun inspect -> inspect base_dir) verify;
+  check_result result (Unix.gettimeofday () -. started)
+;;
+
+let test_exact_slot_refuses_an_unselectable_model () =
+  let unavailable = ref 0 in
+  with_selection_host ~model_guard:(fun _ -> incr unavailable)
+    ~caller:Masc.Fusion_official_client.Operator ~timeout_s:5.0
+  @@ fun result _elapsed ->
+  check int "a required model was missing" 1 !unavailable;
+  match result with
+  | Error
+      (Masc.Fusion_official_client.Acp_failure
+        (Runtime_acp_client.Protocol_error { stage = "session/set_model"; _ })) -> ()
+  | Error failure ->
+    failf "expected model selection refusal, got %s"
+      (Masc.Fusion_official_client.failure_detail ~runtime_id:agy_runtime failure)
+  | Ok _ -> fail "a default model cannot answer for the named exact slot"
+;;
+
+let check_guarded_acp_before_send scenario expected =
+  let refused = ref 0 in
+  let clamp = String.starts_with ~prefix:"clamp-" scenario in
+  let model = if clamp then "gemini-4-carbon-high" else "gemini-fixture" in
+  let verify root =
+    let path = Filename.concat root in
+    check bool (scenario ^ " prompt reached the host") expected (Sys.file_exists (path "prompted"));
+    if clamp then
+      check (option string) "never select a lower effort in a pinned session"
+        (if expected || String.equal scenario "clamp-refresh" then Some "high" else None)
+        (if Sys.file_exists (path "selected")
+         then Some (In_channel.with_open_bin (path "selected") In_channel.input_all)
+         else None)
+  in
+  with_selection_host ~scenario ~model ~verify ~model_guard:(fun _ -> incr refused)
+    ~caller:Masc.Fusion_official_client.Operator ~timeout_s:20.0
+  @@ fun result _elapsed ->
+  check int (scenario ^ " model refusals") (if expected then 0 else 1) !refused;
+  check bool (scenario ^ " answer") expected (Result.is_ok result)
+;;
+
+let test_guarded_acp_updates () =
+  List.iter (fun (scenario, expected) ->
+    let refused = ref 0 in
+    let model = if String.starts_with ~prefix:"effort-" scenario
+      then "gemini-4-carbon-high" else "gemini-fixture" in
+    with_selection_host ~scenario ~model ~model_guard:(fun _ -> incr refused)
+      ~caller:Masc.Fusion_official_client.Operator ~timeout_s:5.0
+    @@ fun result _elapsed ->
+    check int (scenario ^ " model refusals") (if expected then 0 else 1) !refused;
+    match expected, result with
+    | true, Ok { text = "answer"; model = observed; _ } when String.equal model observed -> ()
+    | false, Error (Masc.Fusion_official_client.Acp_failure (Runtime_acp_client.Protocol_error _)) -> ()
+    | _, Error failure ->
+      failf "%s: %s" scenario (Masc.Fusion_official_client.failure_detail ~runtime_id:agy_runtime failure)
+    | _, Ok _ -> failf "%s accepted the wrong model" scenario)
+    [ "same", true; "conflict", false; "conflict-refresh", false
+    ; "changed-choice", false; "switched", false; "cleared", false
+    ; "effort-new-selection", true; "effort-corrected", true; "effort-wrong", false ]
+;;
+
+let silent_acp_deadline caller () =
+  with_selection_host ~caller ~timeout_s:0.2
+  @@ fun result elapsed ->
   (match result with
    | Error failure ->
      (match
@@ -1348,6 +1676,10 @@ let () =
     ; ( "panelist routing"
       , [ test_case "vendor token usage conventions" `Quick
             test_official_client_usage_preserves_vendor_cache_conventions
+        ; test_case "Claude omits resumable sessions for guarded picture reviews" `Quick
+            test_claude_review_session
+        ; test_case "Codex guards the selected model before sending turn input" `Quick
+            test_codex_guard_before_input
         ; test_case
             "official-client runtime is routed to the spawn path"
             `Quick
@@ -1432,9 +1764,45 @@ let () =
             `Quick
             test_acp_host_by_grant_and_driver
         ; test_case
+            "an exact slot cannot vote through the wrong ACP model"
+            `Quick
+            test_exact_slot_refuses_an_unselectable_model
+        ; test_case
+            "a guarded vote follows the model reported during selection and generation"
+            `Quick
+            test_guarded_acp_updates
+        ; test_case "selection updates sent with the session reply precede input" `Quick
+            (fun () ->
+               check_guarded_acp_before_send "burst-same" true;
+               check_guarded_acp_before_send "burst-unrelated" true;
+               check_guarded_acp_before_send "burst-other" false)
+        ; test_case "a setup update can supply the first selection or precede a repair" `Quick
+            (fun () ->
+               check_guarded_acp_before_send "burst-select" true;
+               check_guarded_acp_before_send "burst-initial" true)
+        ; test_case "a lowered effort cannot disappear in an empty selection receipt" `Quick
+            (fun () ->
+               check_guarded_acp_before_send "clamp-high" true;
+               check_guarded_acp_before_send "clamp-refresh" false;
+               check_guarded_acp_before_send "clamp-empty" false;
+               check_guarded_acp_before_send "clamp-model-only" false)
+        ; test_case "ordinary sessions keep the host's nearest supported effort" `Quick
+            (fun () ->
+               let verify root =
+                 check string "unguarded selection" "medium"
+                   (In_channel.with_open_bin (Filename.concat root "selected") In_channel.input_all)
+               in
+               with_selection_host ~scenario:"clamp-empty" ~model:"gemini-4-carbon-high" ~verify
+                 ~caller:Masc.Fusion_official_client.Operator ~timeout_s:20.0
+                 (fun response _ -> check bool "ordinary answer" true (Result.is_ok response)))
+        ; test_case
             "silent ACP host ends on the preset deadline"
             `Quick
-            test_silent_acp_host_ends_on_the_preset_deadline
+            (silent_acp_deadline Masc.Fusion_official_client.Unnamed)
+        ; test_case
+            "an unguarded operator keeps the ordinary ACP selection"
+            `Quick
+            (silent_acp_deadline Masc.Fusion_official_client.Operator)
         ] )
     ]
 ;;

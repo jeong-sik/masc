@@ -2772,7 +2772,8 @@ let test_acp_session_owns_its_context () =
   let module Session = Keeper_acp_session in
   let info session_id replayed_context_used : Runtime_acp_client.session_info =
     { session_id; replayed_context_used; current_mode_id = None; available_modes = []
-    ; current_model_id = None; reported_model_id = None; available_models = []; config_options = []
+    ; current_model_id = None; reported_model_id = None; reported_effort = None
+    ; available_models = []; config_options = []
     ; antigravity_tier = None; replayed_context_size = None }
   in
   let prior session = Session.prior_context_used (Session.baseline session) in
@@ -4264,6 +4265,47 @@ let test_typed_tool_call_classification_and_schema_boundary () =
     check bool "Antigravity effort option matches its live wire id" true
       (agy_profile.effort_channel
        = Runtime_acp_client.Effort_in_session { config_id = "thought_level" }))
+;;
+
+let test_antigravity_model_identity () =
+  let module A = Runtime_acp_client in
+  let keeps ?(advertised = true) ?menu ?(level_id = "thought_level") ~driver ~selected ~short ~level () =
+    let model = A.model_selection_of_string selected in
+    let options = match menu with
+      | None -> []
+      | Some value -> [{ A.id = "model"; category = Some "model"; current_value = value;
+                         available_values = []; name = "Model" }]
+    in
+    let info : A.session_info =
+      { session_id = "guard"; current_mode_id = None; available_modes = [];
+        current_model_id = Some selected; reported_model_id = Some short; reported_effort = None;
+        available_models = (if advertised then [selected] else []); antigravity_tier = None;
+        replayed_context_size = None; replayed_context_used = None;
+        config_options = options @ [
+          { id = level_id; category = Some "thought_level";
+            current_value = level; available_values = []; name = "Thought" }] }
+    in
+    A.keeps_named_model ~driver ~model info
+  in
+  let carbon = keeps ~driver:A.Antigravity ~selected:"gemini-4-carbon-high" in
+  check bool "Carbon high is reported separately" true
+    (carbon ~short:"gemini-4-carbon" ~level:"high" ~menu:"gemini-4-carbon" ());
+  check bool "same family at a different effort" false
+    (carbon ~short:"gemini-4-carbon" ~level:"low" ());
+  check bool "same effort at a different model" false
+    (carbon ~short:"gemini-4-neon" ~level:"high" ());
+  check bool "session and option name different models" false
+    (carbon ~short:"gemini-4-carbon-high" ~menu:"gemini-4-neon" ~level:"high" ());
+  check bool "option explicitly cleared despite protocol ID" false
+    (carbon ~short:"gemini-4-carbon-high" ~menu:"" ~level:"high" ());
+  check bool "an unadvertised full ID does not authorize a short alias" false
+    (carbon ~short:"gemini-4-carbon" ~advertised:false ~level:"high" ());
+  check bool "explicit lower effort without an advertised model list" false
+    (carbon ~short:"gemini-4-carbon-high" ~advertised:false ~level:"low" ());
+  check bool "accept the category under another option ID for effort checks" false
+    (carbon ~short:"gemini-4-carbon-high" ~level_id:"reasoning_effort" ~level:"low" ());
+  check bool "no short IDs from other drivers" false
+    (keeps ~driver:A.Kimi_code ~selected:"gemini-4-carbon-high" ~short:"gemini-4-carbon" ~level:"high" ())
 ;;
 
 let test_set_model_toolcall_correlation_and_quiet_agent () =
@@ -10319,6 +10361,8 @@ let () =
     ; ( "protocol_hardening"
       , [ test_case "typed tool_call_identity, schema boundary & acp_settings_json" `Quick
             test_typed_tool_call_classification_and_schema_boundary
+        ; test_case "a named model checks Antigravity family and reported effort" `Quick
+            test_antigravity_model_identity
         ; test_case "session/set_model, toolCallId permission correlation & a quiet agent is not failed" `Quick
             test_set_model_toolcall_correlation_and_quiet_agent
         ; test_case "a process exit ends the prompt with the agent's last activity" `Quick

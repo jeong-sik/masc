@@ -789,6 +789,9 @@ let parse_wire_line line =
        Ok (Response { id; result }))
   | Some _, None -> protocol_error stage "response id must be an integer"
   | None, Some (`String method_) ->
+    (* Malformed notifications are still errors for ordinary clients.
+       A guarded turn also needs to know which method was malformed. *)
+    let stage = if String.equal method_ "model/rerouted" then method_ else stage in
     let* params = required_member stage "params" fields in
     Ok (Notification { method_; params })
   | Some _, Some _ | None, Some _ -> protocol_error stage "method must be a string"
@@ -3024,10 +3027,77 @@ let history_item (message : history_message) =
     ]
 ;;
 
+type model_refusal = Selection_unavailable | Turn_rerouted
+
+(* Notifications can precede the response that assigns the turn ID.
+   Track only IDs on this thread. A turn without an acknowledgement cannot
+   disprove that an observed reroute was its own. Never forward the reason,
+   the alternate model or the answer as a vote. *)
+let await_selected_turn io ~thread_id ~turn_request_id ~on_model_refusal =
+  let start io =
+    let* turn = await_response io ~id:turn_request_id ~method_:"turn/start" in
+    parse_turn_start turn
+  in
+  match on_model_refusal with
+  | None ->
+    let* turn_id = start io in
+    Ok (turn_id, io)
+  | Some notify ->
+    let module Ids = Set.Make (String) in
+    let pending = ref Ids.empty in
+    let refused = ref false in
+    let refuse () =
+      if not !refused then (refused := true; notify Turn_rerouted)
+    in
+    let rerouted () =
+      refuse ();
+      protocol_error "model/rerouted" "the selected turn cannot supply this review"
+    in
+    let watch observe =
+      let receive () =
+        let* message = match io.receive () with
+          | Error (Protocol_error { stage = "model/rerouted"; _ }) -> rerouted ()
+          | (Ok _ | Error
+             ( Invalid_config _ | Spawn_refused _ | Reasoning_effort_admission_failed _
+             | Pre_tool_hook_not_in_force _ | Turn_input_write_failed _ | Protocol_error _
+             | Rpc_error _ | Account_read_failed _ | Subscription_required _
+             | Unsupported_server_request _ | Context_window_exceeded _ | Turn_failed _
+             | Stopped_by_host _ | Turn_interrupted | Runtime_shutting_down
+             | Process_exited _ | Timeout _ )) as result -> result
+        in
+        match message with
+        | Notification {method_ = "model/rerouted" as stage; params} ->
+          let target =
+            let* fields = assoc_at stage params in
+            let* thread = required_string stage "threadId" fields in
+            if not (String.equal thread thread_id) then Ok None
+            else Result.map Option.some (required_string stage "turnId" fields)
+          in
+          (match target with
+           | Ok None -> Ok message
+           | Ok (Some id) -> let* () = observe id in Ok message
+           | Error _ -> rerouted ())
+        | Response _ | Response_error _ | Server_request _ | Notification _ -> Ok message
+      in
+      {io with receive}
+    in
+    Fun.protect
+      ~finally:(fun () -> if not (Ids.is_empty !pending) then refuse ())
+      (fun () ->
+        let remember id = pending := Ids.add id !pending; Ok () in
+        let* turn_id = start (watch remember) in
+        let matched = Ids.mem turn_id !pending in
+        pending := Ids.empty;
+        if matched then rerouted ()
+        else
+          let check id = if String.equal id turn_id then rerouted () else Ok () in
+          Ok (turn_id, watch check))
+;;
+
 let run_protocol io (config : config) ~on_undelivered_tool_result ~on_tool_response_confirmed ~protocol_cwd ~dynamic_tools ~reasoning_effort
     ~thread ~history ~developer_context ~prompt ~images ~on_thread_ready ~on_turn_starting ~on_turn_dispatched ~on_prompt_sent
     ~on_terminal_http_failure
-    ~on_turn_started ~on_stream_event ~on_reasoning_effort_resolved =
+    ~on_turn_started ~on_stream_event ~on_reasoning_effort_resolved ~on_model_refusal =
   send_control_request io ~id:1 ~method_:"initialize"
     ~params:
       (`Assoc
@@ -3087,6 +3157,17 @@ let run_protocol io (config : config) ~on_undelivered_tool_result ~on_tool_respo
     |> Result.map_error (function
       | (Runtime_shutting_down | Turn_interrupted | Stopped_by_host _) as stop -> stop
       | (Invalid_config _ | Spawn_refused _ | Reasoning_effort_admission_failed _ | Pre_tool_hook_not_in_force _ | Turn_input_write_failed _ | Protocol_error _ | Rpc_error _ | Account_read_failed _ | Subscription_required _ | Unsupported_server_request _ | Context_window_exceeded _ | Turn_failed _ | Process_exited _ | Timeout _) as error -> Reasoning_effort_admission_failed {model;detail=error_to_string error}) in
+  (* Guarded votes have a fixed API model. The advertised row's [id] can
+     name a different [model], and without an effort request the thread
+     reply is our first observation of what the client selected. *)
+  let require_model stage observed =
+    match on_model_refusal, config.model, observed with
+    | None, _, _ -> Ok ()
+    | Some _, Some expected, Some actual when String.equal expected actual -> Ok ()
+    | Some notify, _, _ ->
+      notify Selection_unavailable;
+      protocol_error stage "the client did not select the required model"
+  in
   (* New persistent threads are created only after explicit effort is admitted.
      Pin the advertised default when no model was configured, so thread/start
      and the admitted account metadata name the same model. Resume creates no
@@ -3100,8 +3181,13 @@ let run_protocol io (config : config) ~on_undelivered_tool_result ~on_tool_respo
             | Some model -> String.equal row.model model || String.equal row.id model
             | None -> row.is_default) rows in
           let* row = match selected with
-            | [row] -> Ok row
-            | [] | _::_ -> protocol_error "model/list" "selected model has no unique advertised reasoning metadata" in
+            | [row] ->
+              let* () = require_model "model/list" (Some row.model) in
+              Ok row
+            | [] ->
+              let* () = require_model "model/list" None in
+              protocol_error "model/list" "selected model has no unique advertised reasoning metadata"
+            | _ :: _ -> protocol_error "model/list" "selected model has no unique advertised reasoning metadata" in
           let* effective = resolve_reasoning_effort row effort in
           Ok (Some (row.model, effective, next_request_id)))
     | (Ephemeral | Persistent Start), None | Persistent (Resume _), _ -> Ok None in
@@ -3168,6 +3254,7 @@ let run_protocol io (config : config) ~on_undelivered_tool_result ~on_tool_respo
     invoke_state_callback ~stage:"thread ready callback" (fun () ->
       on_thread_ready ~thread_id)
   in
+  let* () = require_model thread_method (Some model) in
   let* reasoning_effort, next_request_id = match start_admission with
     | Some (admitted_model,effective,next_request_id) when String.equal admitted_model model ->
         Ok (Some effective,next_request_id)
@@ -3238,8 +3325,7 @@ let run_protocol io (config : config) ~on_undelivered_tool_result ~on_tool_respo
      here. No read after it waits under a window, the [turn/start] reply
      included. *)
   io.set_receive_phase Turn_dispatched;
-  let* turn = await_response io ~id:turn_request_id ~method_:"turn/start" in
-  let* turn_id = parse_turn_start turn in
+  let* turn_id, io = await_selected_turn io ~thread_id ~turn_request_id ~on_model_refusal in
   let* () =
     invoke_state_callback ~stage:"turn started callback" (fun () ->
       on_turn_started ~thread_id ~turn_id)
@@ -3943,7 +4029,7 @@ let run_spawned ~on_protocol_result ~mgr ~clock ~cwd ~account ~protocol_cwd conf
     ~reasoning_effort ~thread ~history ~developer_context ~prompt ~images ~on_thread_ready
     ~on_turn_starting ~on_turn_dispatched ~on_prompt_sent ~on_terminal_http_failure
     ~on_turn_started ~on_stream_event
-    ~on_reasoning_effort_resolved ~probe_mcp_server =
+    ~on_reasoning_effort_resolved ~on_model_refusal ~probe_mcp_server =
   with_spawned_client ~on_context_submission ?probe_mcp_server
     ~mgr
     ~clock
@@ -3963,6 +4049,7 @@ let run_spawned ~on_protocol_result ~mgr ~clock ~cwd ~account ~protocol_cwd conf
       ~dynamic_tools
       ~reasoning_effort
       ~on_reasoning_effort_resolved
+      ~on_model_refusal
       ~thread
       ~history
       ~developer_context
@@ -4167,6 +4254,7 @@ let run_turn ?(on_protocol_result = ignore) ?(dynamic_tools = []) ?(on_undeliver
     ?(on_prompt_sent = fun () -> ())
     ?(on_terminal_http_failure = fun ~status:_ ~received_at:_ -> ())
     ?(on_reasoning_effort_resolved = fun ~model:_ ~requested:_ ~effective:_ -> ())
+    ?on_model_refusal
     ?(on_thread_ready = fun ~thread_id:_ -> Ok ())
     ?(on_turn_starting = fun ~thread_id:_ -> Ok ())
     ?(on_turn_started = fun ~thread_id:_ ~turn_id:_ -> Ok ()) ?on_stream_event
@@ -4255,6 +4343,7 @@ let run_turn ?(on_protocol_result = ignore) ?(dynamic_tools = []) ?(on_undeliver
               ~on_context_submission
               ~reasoning_effort
               ~on_reasoning_effort_resolved
+              ~on_model_refusal
               ~thread
               ~history
               ~developer_context

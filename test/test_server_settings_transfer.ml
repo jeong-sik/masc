@@ -412,9 +412,10 @@ let test_apply () =
       "chosen in any order, the group goes first"
       [ "lab.toml", "written"; "alpha.toml", "written"; "line.toml", "written" ]
       (apply (List.rev empty));
+    (* A test process takes every name for one that is registered here. *)
     Alcotest.(check string)
-      "the declaration arrives whole"
-      member
+      "the declaration arrives whole, and the next boot does not start it"
+      (member ^ "activation_mode = \"manual\"\n")
       (read second.config_root "keepers/alpha.toml");
     (match Patchbay_toml.parse_stored ~id:"line" (read second.config_root "patches/line.toml") with
      | Ok patch -> Alcotest.(check bool) "the patch arrives off" false patch.enabled

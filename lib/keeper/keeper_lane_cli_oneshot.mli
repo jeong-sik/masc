@@ -116,6 +116,20 @@ type runner =
     [?output_schema] on Muse Code and relies on the prompt schema instruction
     plus strict JSON parsing. *)
 
+val default_runner : base_dir:string -> images:Fusion_official_client.image_input list -> runner
+(** Bind the ordered pictures to the same official-client dispatch as a
+    text prompt. The client owns its quota observations and authorization. *)
+
+val guarded_runner
+  :  base_dir:string
+  -> images:Fusion_official_client.image_input list
+  -> model:string
+  -> on_refusal:(string -> Fusion_official_client.model_refusal -> unit)
+  -> runner
+(** Require the configured model during selection and match its exact API
+    identity against the answer before parsing it. [on_refusal] distinguishes
+    a selection failure on this slot from a rerouted turn. *)
+
 val run
   :  ?runner:runner
   -> ?observe:(attempt_observation -> unit)

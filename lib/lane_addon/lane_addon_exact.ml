@@ -5,7 +5,7 @@ type message =
   | User of { text : string; images : image list }
   | Assistant of string
 
-let request_keys = [ "kind"; "request_id"; "output"; "system"; "messages"; "schema"; "unconfigured" ]
+let request_keys = [ "kind"; "request_id"; "output"; "system"; "messages"; "schema"; "route_guard"; "unconfigured" ]
 
 let ordered_fields fields =
   List.sort (fun (a, _) (b, _) -> String.compare a b) fields
@@ -53,6 +53,26 @@ let message_to_json = function
       | [] -> fields
       | _ :: _ -> fields @ [ "images", `List (List.map image_json images) ])
 
+type route_guard =
+  { model : string
+  ; slots : string list
+  }
+
+let route_guard_of_json = function
+  | `Assoc fields ->
+    (match ordered_fields fields with
+     | [ "model", `String model; "slots", `List (_ :: _ as slots) ] when String.trim model <> "" ->
+       let module Ids = Set.Make (String) in
+       let rec read seen acc = function
+         | [] -> Ok { model; slots = List.rev acc }
+         | `String slot :: rest when String.trim slot <> "" && not (Ids.mem slot seen) ->
+           read (Ids.add slot seen) (slot :: acc) rest
+         | _ :: _ -> Error "route_guard requires distinct nonempty slot ids"
+       in
+       read Ids.empty [] slots
+     | _ -> Error "route_guard requires a model and a nonempty list of slots")
+  | _ -> Error "route_guard must be an object"
+
 type unconfigured_policy =
   | Wait_when_unconfigured
   | Refuse_when_unconfigured
@@ -68,6 +88,7 @@ module Request : sig
     ; system : string option
     ; messages : message list
     ; schema : Yojson.Safe.t option
+    ; route_guard : route_guard option
     ; unconfigured : unconfigured_policy
     }
   val of_json : Yojson.Safe.t -> (t, string) result
@@ -78,6 +99,7 @@ end = struct
     ; system : string option
     ; messages : message list
     ; schema : Yojson.Safe.t option
+    ; route_guard : route_guard option
     ; unconfigured : unconfigured_policy
     }
 
@@ -133,7 +155,12 @@ end = struct
         | Some (`String "refuse") -> Ok Refuse_when_unconfigured
         | Some _ -> Error "unconfigured must be wait or refuse"
       in
-      Ok { request_id; output; system; messages; schema; unconfigured }
+      let* route_guard =
+        match List.assoc_opt "route_guard" fields with
+        | None -> Ok None
+        | Some value -> Result.map Option.some (route_guard_of_json value)
+      in
+      Ok { request_id; output; system; messages; schema; route_guard; unconfigured }
     | _ -> Error "an exact_output request must be an object"
 end
 
@@ -143,6 +170,7 @@ type request = Request.t = private
   ; system : string option
   ; messages : message list
   ; schema : Yojson.Safe.t option
+  ; route_guard : route_guard option
   ; unconfigured : unconfigured_policy
   }
 
@@ -157,6 +185,10 @@ let request_to_json request =
      @ (match request.system with None -> [] | Some system -> [ "system", `String system ])
      @ [ "messages", `List (List.map message_to_json request.messages) ]
      @ (match request.schema with None -> [] | Some schema -> ["schema",schema])
+     @ (match request.route_guard with
+        | None -> []
+        | Some { model; slots } ->
+          [ "route_guard", `Assoc [ "model", `String model; "slots", `List (List.map (fun s -> `String s) slots) ] ])
      @ (match request.unconfigured with
         | Wait_when_unconfigured -> []
         | Refuse_when_unconfigured -> [ "unconfigured", `String "refuse" ]))
@@ -216,6 +248,8 @@ type input_refusal =
   | Context_overflow
   | Invalid_request
   | Request_body_refused
+  | Guarded_model_unavailable
+  | Guarded_turn_rerouted
 [@@deriving enumerate]
 
 type usage = { input_tokens : int; output_tokens : int }
@@ -286,6 +320,8 @@ let input_refusal_to_string = function
   | Context_overflow -> "context_overflow"
   | Invalid_request -> "invalid_request"
   | Request_body_refused -> "request_body_refused"
+  | Guarded_model_unavailable -> "guarded_model_unavailable"
+  | Guarded_turn_rerouted -> "guarded_turn_rerouted"
 
 let input_refusal_of_string s = List.find_opt (fun v -> String.equal (input_refusal_to_string v) s) all_of_input_refusal
 
@@ -810,6 +846,15 @@ let outcome_of_json ~schema request json =
   | _ -> Error "original execution outcome must be an object"
 
 let validate_execution (execution : execution_result) =
+  let rerouted = match execution.outcome with
+    | Call_ended (Input_refused Guarded_turn_rerouted) -> true
+    | Call_ended (Input_refused (Input_capacity | Context_overflow | Invalid_request
+         | Request_body_refused | Guarded_model_unavailable)
+       | Answered _ | Invalid_output _ | Output_limit_reached _) | Call_refused _ -> false
+  in
+  if rerouted <> Keeper_exact_walk_receipt.rerouted execution.receipt then
+    Error "original model reroute differs from its execution receipt"
+  else
   match execution.outcome, Keeper_exact_walk_receipt.answered_slot execution.receipt with
   | Call_ended (Answered {slot; _}), Some observed when String.equal slot observed -> Ok ()
   | Call_ended (Answered _), (None | Some _) -> Error "original answer differs from its execution receipt"
@@ -1561,7 +1606,9 @@ let run ~store ~declaration_id ~(package : Lane_addon_types.package) ~runner ~au
              | Refuse_when_unconfigured, Lane_off ->
                deny ("exact lane " ^ lane_key ^ " is turned off in runtime.toml")
              | Refuse_when_unconfigured, No_admitted_slots ->
-               deny ("exact lane " ^ lane_key ^ " has no admitted model slots in runtime.toml")
+               (match request.route_guard with
+                | None -> deny ("exact lane " ^ lane_key ^ " has no admitted model slots in runtime.toml")
+                | Some _ -> deny ("exact lane " ^ lane_key ^ " has no admitted route matching the request"))
              | Wait_when_unconfigured, (Lane_unconfigured | Lane_off | No_admitted_slots | Every_slot_held _ | Lane_registry_unavailable _)
              | Refuse_when_unconfigured, (Every_slot_held _ | Lane_registry_unavailable _) ->
                let reason = Lane_unavailable unavailable in

@@ -371,13 +371,6 @@ let floor_refusal_to_string = function
     Keeper_turn_log_store.read_error_to_string (Row_undecodable { offset; reason })
 ;;
 
-(* RFC librarian-call-only-proposes §11.2. A reset that drops the history
-   counts; a recovering purge keeps the history it names and does not. *)
-let counts_as_restart : Keeper_turn_log.reset_cause -> bool = function
-  | Announced Cleared | Unannounced -> true
-  | Announced Recovered -> false
-;;
-
 (* What a read back from the end of the turn log has passed. *)
 type floor_walk =
   { restarted : bool (* A counted reset of this trace. *)
@@ -391,16 +384,19 @@ type floor_walk =
    the turn whose tool cleared the history among them, closes after it and is
    above the floor.
 
-   A Keeper's turn count only grows, so a turn earlier than [oldest] with no
-   reset after it ends the read: a floor further back is below every turn
-   asked about. *)
+   The Owner gives each turn a number above the last one
+   ([Keeper_turn_allocation]), so a turn earlier than [oldest] with no reset
+   after it ends the read: a floor further back is below every turn asked
+   about. *)
 let floor_step ~trace_id ~oldest walk (scanned : Keeper_turn_log_store.scanned) =
   match scanned.line with
   | Error reason ->
     Private_jsonl_scan.Stop (Error (Line_undecodable { offset = scanned.at; reason }))
   | Ok (Closed { turn; _ }) -> Private_jsonl_scan.Continue { walk with closing = Some turn }
   | Ok (Reset { cause; after; _ })
-    when (not walk.restarted) && counts_as_restart cause && String.equal after.trace trace_id ->
+    when (not walk.restarted)
+         && Keeper_turn_log.counts_as_restart cause
+         && String.equal after.trace trace_id ->
     Private_jsonl_scan.Continue { restarted = true; closing = None }
   | Ok (Reset _) -> Private_jsonl_scan.Continue walk
   | Ok (Opened { turn_ref; _ }) when String.equal (Ids.Turn_ref.trace_id turn_ref) trace_id ->
@@ -462,6 +458,9 @@ let scan_records store ~trace_id ~scope ~floor =
   (try
      ignore
        (Dated_jsonl.collect_matching store 1 ~f:(fun json ->
+          (* The scan can decode a whole trace in one pool job. A cancelled
+             turn ends it here, and the worker's other jobs run in between. *)
+          Eio_guard.yield_if_ready ();
           match Turn_record.of_json json with
           | Ok record when not (String.equal record.Turn_record.trace_id trace_id) ->
             raise_notrace Trace_boundary

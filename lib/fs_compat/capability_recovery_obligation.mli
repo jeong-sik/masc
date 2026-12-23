@@ -483,7 +483,6 @@ val record_forensic_bound
 type corrupt_record =
   { area : area
   ; operation_id : operation_id
-  ; raw : string
   ; validation_error : validation_error
   }
 

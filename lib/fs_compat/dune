@@ -24,7 +24,6 @@
   capability_recovery_reconciler_model
   capability_recovery_reconciler_observation
   capability_recovery_reconciler_text
-  capability_recovery_reconciler_json
   capability_recovery_reconciler
   publication_recovery_access_model
   publication_recovery_access_text
@@ -52,7 +51,6 @@
   capability_recovery_reconciler_model
   capability_recovery_reconciler_observation
   capability_recovery_reconciler_text
-  capability_recovery_reconciler_json
   publication_recovery_access_model
   publication_recovery_access_text
   publication_recovery_access_lease)

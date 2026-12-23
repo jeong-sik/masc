@@ -900,8 +900,9 @@ val image_input_unsupported_detail : driver -> string
     [agentCapabilities.promptCapabilities.image = false]. *)
 
 val prompt_text_bytes : prompt_block list -> int
-(** The bytes of the [Text_block]s: the size {!validate_prompt_blocks} checks
-    against the driver's {!message_limit}. *)
+(** The bytes of the [Text_block]s as they are sent, broken UTF-8 replaced:
+    the size {!validate_prompt_blocks} checks against the driver's
+    {!message_limit}. *)
 
 val validate_prompt_blocks
   :  driver:driver
@@ -1171,7 +1172,9 @@ val prompt
     [session/request_permission] requests according to [permission_policy].
     The prompt has no silence deadline: an agent that is thinking, running its
     own tool or waiting on its provider may send nothing for a long time. It
-    ends when the agent answers, when the agent's stdout closes
+    ends when the agent answers, when the agent refuses a line it could not
+    read (an error whose id is null ends every request that waits), when the
+    agent's stdout closes
     ([Process_exited] carrying the {!activity_trace} at that moment), or when
     the calling fiber is cancelled, which sends [session/cancel]. No other
     request ([initialize], [session/new], [session/load], [session/resume],

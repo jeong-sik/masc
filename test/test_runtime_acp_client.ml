@@ -4850,6 +4850,84 @@ let test_host_recorded_failure_is_a_provider_error () =
       (Agent_core.Error.to_string err)
 ;;
 
+(* This host reads a line the way Muse Code 1.5.1 does: it decodes the line as
+   UTF-8 first and refuses the whole line, with no request id, when that fails.
+   Without an id nobody could tell whose refusal it was, and the call waited
+   for good. The time limit turns such a wait into a failure of this test. *)
+let test_a_line_the_host_cannot_read_ends_the_call () =
+  let cwd = Filename.temp_dir "acp-unreadable-line-" "" in
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree cwd) (fun () ->
+    let script = Filename.concat cwd "host.py" in
+    Out_channel.with_open_text script (fun oc -> output_string oc
+      {|import json, sys
+def answer(request_id, **body):
+    print(json.dumps({"jsonrpc": "2.0", "id": request_id, **body}), flush=True)
+unreadable = {"code": -32700, "message": "Parse error: the line is not UTF-8"}
+for line in sys.stdin.buffer:
+    try:
+        request = json.loads(line.decode("utf-8"))
+    except UnicodeDecodeError:
+        answer(None, error=unreadable)
+        continue
+    if "id" not in request:
+        continue
+    mode = (request.get("params") or {}).get("modeId")
+    if mode == "never answered":
+        continue
+    if mode == "refused without an id":
+        answer(None, error=unreadable)
+    elif mode is not None and mode.startswith("hidden") and "\ufffd" not in mode:
+        answer(request["id"], error={"code": -32602, "message": "the broken bytes are gone"})
+    else:
+        answer(request["id"], result={"protocolVersion": 1, "agentCapabilities": {"loadSession": True}})
+|});
+    Eio_main.run @@ fun env ->
+    let clock = Eio.Stdenv.clock env in
+    let proc_mgr = Runtime_acp_client.foreground_process_mgr ~clock () in
+    Eio.Switch.run @@ fun sw ->
+    let config = { (Runtime_acp_client.default_config ~driver:Mistral_vibe ~cwd) with
+                   cli_path = "python3"; args = [ script ] } in
+    let mcp_server =
+      { Runtime_acp_client.name = "masc"
+      ; url = "http://127.0.0.1:9/mcp"
+      ; headers = []
+      ; tool_names = [ "masc_status" ]
+      }
+    in
+    match Runtime_acp_client.start ~sw ~proc_mgr ~clock ~fs:(Eio.Stdenv.fs env) ~config
+            ~mcp_server ~native_posture:Runtime_native_tools.Native_none () with
+    | Error err -> fail (Runtime_acp_client.error_to_string err)
+    | Ok client ->
+      let answer mode_id =
+        Eio.Time.with_timeout clock 30. (fun () ->
+          Ok (Runtime_acp_client.set_mode client ~session_id:"s-1" ~mode_id))
+      in
+      let waiting, refused =
+        Eio.Fiber.pair
+          (fun () -> answer "never answered")
+          (fun () -> answer "refused without an id")
+      in
+      let broken = answer "hidden \x80\xa6" in
+      Runtime_acp_client.close client;
+      let ended_by_the_refusal label = function
+        | Ok (Error (Runtime_acp_client.Rpc_error
+                       { method_name = "session/set_mode"; code = -32700; _ })) -> ()
+        | Ok (Error err) ->
+          failf "%s: expected the host's parse error, got %s" label
+            (Runtime_acp_client.error_to_string err)
+        | Ok (Ok ()) -> failf "%s: the host refused the line, yet the call passed" label
+        | Error `Timeout ->
+          failf "%s: it still waits for a refusal that names no request" label
+      in
+      ended_by_the_refusal "the call the host could not read" refused;
+      ended_by_the_refusal "a call that waited beside it" waiting;
+      match broken with
+      | Ok (Ok ()) -> ()
+      | Ok (Error err) ->
+        fail ("the host could not read the line: " ^ Runtime_acp_client.error_to_string err)
+      | Error `Timeout -> fail "the call still waits")
+;;
+
 (* A host relays whatever its upstream answered, here an HTML error page that
    names the caller's address. The server log keeps the page whole. The Keeper
    row copies the core error's text, which keeps the code and the page's
@@ -10129,6 +10207,8 @@ let () =
             test_acp_rpc_error_classification_pool_preservation_and_scopes
         ; test_case "a host-recorded prompt failure is a provider error" `Quick
             test_host_recorded_failure_is_a_provider_error
+        ; test_case "a line the host cannot read ends the call" `Quick
+            test_a_line_the_host_cannot_read_ends_the_call
         ; test_case "an ACP error message stays in the server log, the row keeps its length" `Quick
             test_an_acp_error_message_stays_in_the_server_log
         ; test_case "ACP v1 image negotiation & pre-RPC validation" `Quick

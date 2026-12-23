@@ -7,14 +7,6 @@ type t =
   ; declared_progress : declared_progress option
   }
 
-let fields expected = function
-  | `Assoc fields
-    when List.sort String.compare (List.map fst fields)
-         = List.sort String.compare expected -> Ok fields
-  | `Assoc _ -> Error "tool observation has missing, duplicate or unknown fields"
-  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
-    Error "tool observation must be an object"
-
 let string name fields =
   match List.assoc name fields with
   | `String value -> Ok value
@@ -59,7 +51,8 @@ let reason_json reason =
          ; "detail", (match detail with None -> `Null | Some value -> `String value) ]
 
 let reason_of_json json =
-  let* fields = fields [ "kind"; "detail" ] json in
+  let* fields = Json_decode_fields.object_fields ~context:"tool observation reason"
+    ~required:[ "kind"; "detail" ] json in
   let* kind = string "kind" fields in
   let* detail = optional_string "detail" fields in
   let open Agent_observation.Unattributed in
@@ -100,9 +93,12 @@ let attribution_of_json json =
   in
   match kind with
   | "pathless" ->
-    let* _ = fields [ "kind" ] json in Ok Agent_observation.Pathless
+    let+ _ = Json_decode_fields.object_fields ~context:"tool observation attribution"
+      ~required:[ "kind" ] json in
+    Agent_observation.Pathless
   | "addressed" ->
-    let* fields = fields [ "kind"; "codebase"; "path"; "checkout" ] json in
+    let* fields = Json_decode_fields.object_fields ~context:"tool observation attribution"
+      ~required:[ "kind"; "codebase"; "path"; "checkout" ] json in
     let* codebase = string "codebase" fields in
     let* path = string "path" fields in
     let* checkout = optional_string "checkout" fields in
@@ -110,7 +106,8 @@ let attribution_of_json json =
       |> Result.map_error Agent_observation.Code_address.invalid_to_string in
     Ok (Agent_observation.File (Addressed { address; checkout }))
   | "unaddressed" ->
-    let* fields = fields [ "kind"; "reason"; "attempted_path" ] json in
+    let* fields = Json_decode_fields.object_fields ~context:"tool observation attribution"
+      ~required:[ "kind"; "reason"; "attempted_path" ] json in
     let* reason = reason_of_json (List.assoc "reason" fields) in
     let* attempted_path = string "attempted_path" fields in
     Ok (Agent_observation.File (Unaddressed { reason; attempted_path }))
@@ -128,7 +125,8 @@ let to_yojson observation =
              | None -> `Null | Some value -> `String (declared_progress_word value)) ]
 
 let of_yojson json =
-  let* fields = fields [ "attribution"; "turn_ref"; "declared_progress" ] json in
+  let* fields = Json_decode_fields.object_fields ~context:"tool observation"
+    ~required:[ "attribution"; "turn_ref"; "declared_progress" ] json in
   let* attribution = attribution_of_json (List.assoc "attribution" fields) in
   let* turn_ref = Ids.Turn_ref.of_yojson (List.assoc "turn_ref" fields)
     |> Result.map_error (fun _ -> "tool observation turn reference is invalid") in

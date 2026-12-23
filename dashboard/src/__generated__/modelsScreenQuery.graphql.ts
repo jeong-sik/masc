@@ -1,6 +1,6 @@
 /**
- * @generated SignedSource<<fb857ac68b35a66ae1a3aa137372d223>>
- * @relayHash ad90e36c4e21d7afdb5c0cb125978582
+ * @generated SignedSource<<95e840de279b995b7ea36009f3083778>>
+ * @relayHash 727244cb906006099c12cfc47f8f7f96
  * @lightSyntaxTransform
  */
 
@@ -8,7 +8,7 @@
 /* eslint-disable */
 // @ts-nocheck
 
-// @relayRequestID 744c5bb2661e1e8fb4f04cb8f17fd6df527ce96b33bdea5affb8a5e442e5f9b0
+// @relayRequestID 343683e4a8fe13f974e7f82af85ff709d8e2e0ceccfc685bcaf56409936bb416
 
 import { ConcreteRequest } from 'relay-runtime';
 export type ModelBilling = "API_KEY" | "LOCAL" | "SUBSCRIPTION" | "%future added value";
@@ -203,8 +203,19 @@ export type modelsScreenQuery$data = {
       readonly kind: ModelServiceKind;
       readonly label: string;
       readonly name: string;
+      readonly offers: ReadonlyArray<{
+        readonly described: boolean;
+        readonly efforts: ReadonlyArray<string> | null | undefined;
+        readonly makesImages: boolean | null | undefined;
+        readonly model: string;
+        readonly takesImages: boolean | null | undefined;
+        readonly takesTools: boolean;
+        readonly thinkingSwitch: boolean;
+        readonly window: number | null | undefined;
+      }>;
       readonly start: ModelServiceStart;
       readonly undecided: boolean;
+      readonly unknownModelEfforts: ReadonlyArray<string> | null | undefined;
     }>;
     readonly spareOrder: string | null | undefined;
   };
@@ -689,6 +700,68 @@ v18 = [
               }
             ],
             "storageKey": null
+          },
+          {
+            "alias": null,
+            "args": null,
+            "concreteType": "ModelOffer",
+            "kind": "LinkedField",
+            "name": "offers",
+            "plural": true,
+            "selections": [
+              (v3/*:: as any*/),
+              (v2/*:: as any*/),
+              {
+                "alias": null,
+                "args": null,
+                "kind": "ScalarField",
+                "name": "efforts",
+                "storageKey": null
+              },
+              {
+                "alias": null,
+                "args": null,
+                "kind": "ScalarField",
+                "name": "thinkingSwitch",
+                "storageKey": null
+              },
+              {
+                "alias": null,
+                "args": null,
+                "kind": "ScalarField",
+                "name": "takesTools",
+                "storageKey": null
+              },
+              {
+                "alias": null,
+                "args": null,
+                "kind": "ScalarField",
+                "name": "takesImages",
+                "storageKey": null
+              },
+              {
+                "alias": null,
+                "args": null,
+                "kind": "ScalarField",
+                "name": "makesImages",
+                "storageKey": null
+              },
+              {
+                "alias": null,
+                "args": null,
+                "kind": "ScalarField",
+                "name": "described",
+                "storageKey": null
+              }
+            ],
+            "storageKey": null
+          },
+          {
+            "alias": null,
+            "args": null,
+            "kind": "ScalarField",
+            "name": "unknownModelEfforts",
+            "storageKey": null
           }
         ],
         "storageKey": null
@@ -859,16 +932,16 @@ return {
     "selections": (v18/*:: as any*/)
   },
   "params": {
-    "cacheID": "ad90e36c4e21d7afdb5c0cb125978582",
-    "id": "744c5bb2661e1e8fb4f04cb8f17fd6df527ce96b33bdea5affb8a5e442e5f9b0",
+    "cacheID": "727244cb906006099c12cfc47f8f7f96",
+    "id": "343683e4a8fe13f974e7f82af85ff709d8e2e0ceccfc685bcaf56409936bb416",
     "metadata": {},
     "name": "modelsScreenQuery",
     "operationKind": "query",
-    "text": "query modelsScreenQuery {\n  modelSettings {\n    generatedAt\n    revision\n    running\n    changedRevision\n    refusal\n    contextCap\n    defaultOrder\n    spareOrder\n    orders {\n      name\n      contextLimit\n      window\n      steps {\n        service\n        model\n        effort\n        thinking\n        ownAccounts\n        request {\n          key\n          valueJson\n        }\n        window\n        calls {\n          account\n          enabled\n          standing {\n            state\n            cause\n            until {\n              at\n              by\n            }\n          }\n        }\n        refusal\n      }\n      answersNow {\n        step\n        account\n      }\n      resumesAt\n      fusionSeats\n      spareUnreached\n      goesOnToSpare\n    }\n    services {\n      name\n      label\n      kind\n      start\n      undecided\n      accounts {\n        name\n        label\n        place\n        enabled\n        billing\n        login\n        sameLoginAs\n        standing {\n          state\n          cause\n          until {\n            at\n            by\n          }\n        }\n        accountFactNotedAt\n        usage {\n          window\n          minutes\n          label\n          usedFraction\n          remaining\n          currency\n          resetsAt\n          observedAt\n        }\n        maxConcurrent\n      }\n    }\n    keepers {\n      name\n      order\n      followsDefault\n      next {\n        order\n        step\n        account\n      }\n      nextAfter {\n        order\n        step\n        account\n      }\n      outsideOrders\n      resumesAt\n      skipped {\n        order\n        step\n        account\n        standing {\n          state\n          cause\n          until {\n            at\n            by\n          }\n        }\n      }\n      lastAnswered {\n        runtimeId\n        model\n        effort\n        at\n      }\n    }\n    jobs {\n      name\n      required\n      enabled\n      maxOutputTokens\n      followsDefault\n      steps {\n        service\n        model\n        effort\n        thinking\n        ownAccounts\n        request {\n          key\n          valueJson\n        }\n        window\n        calls {\n          account\n          enabled\n          standing {\n            state\n            cause\n            until {\n              at\n              by\n            }\n          }\n        }\n        refusal\n      }\n      lacks\n      answersNow {\n        step\n        account\n      }\n      resumesAt\n    }\n    media {\n      seat\n      step {\n        service\n        model\n        effort\n        thinking\n        ownAccounts\n        request {\n          key\n          valueJson\n        }\n        window\n        calls {\n          account\n          enabled\n          standing {\n            state\n            cause\n            until {\n              at\n              by\n            }\n          }\n        }\n        refusal\n      }\n    }\n  }\n}\n"
+    "text": "query modelsScreenQuery {\n  modelSettings {\n    generatedAt\n    revision\n    running\n    changedRevision\n    refusal\n    contextCap\n    defaultOrder\n    spareOrder\n    orders {\n      name\n      contextLimit\n      window\n      steps {\n        service\n        model\n        effort\n        thinking\n        ownAccounts\n        request {\n          key\n          valueJson\n        }\n        window\n        calls {\n          account\n          enabled\n          standing {\n            state\n            cause\n            until {\n              at\n              by\n            }\n          }\n        }\n        refusal\n      }\n      answersNow {\n        step\n        account\n      }\n      resumesAt\n      fusionSeats\n      spareUnreached\n      goesOnToSpare\n    }\n    services {\n      name\n      label\n      kind\n      start\n      undecided\n      accounts {\n        name\n        label\n        place\n        enabled\n        billing\n        login\n        sameLoginAs\n        standing {\n          state\n          cause\n          until {\n            at\n            by\n          }\n        }\n        accountFactNotedAt\n        usage {\n          window\n          minutes\n          label\n          usedFraction\n          remaining\n          currency\n          resetsAt\n          observedAt\n        }\n        maxConcurrent\n      }\n      offers {\n        model\n        window\n        efforts\n        thinkingSwitch\n        takesTools\n        takesImages\n        makesImages\n        described\n      }\n      unknownModelEfforts\n    }\n    keepers {\n      name\n      order\n      followsDefault\n      next {\n        order\n        step\n        account\n      }\n      nextAfter {\n        order\n        step\n        account\n      }\n      outsideOrders\n      resumesAt\n      skipped {\n        order\n        step\n        account\n        standing {\n          state\n          cause\n          until {\n            at\n            by\n          }\n        }\n      }\n      lastAnswered {\n        runtimeId\n        model\n        effort\n        at\n      }\n    }\n    jobs {\n      name\n      required\n      enabled\n      maxOutputTokens\n      followsDefault\n      steps {\n        service\n        model\n        effort\n        thinking\n        ownAccounts\n        request {\n          key\n          valueJson\n        }\n        window\n        calls {\n          account\n          enabled\n          standing {\n            state\n            cause\n            until {\n              at\n              by\n            }\n          }\n        }\n        refusal\n      }\n      lacks\n      answersNow {\n        step\n        account\n      }\n      resumesAt\n    }\n    media {\n      seat\n      step {\n        service\n        model\n        effort\n        thinking\n        ownAccounts\n        request {\n          key\n          valueJson\n        }\n        window\n        calls {\n          account\n          enabled\n          standing {\n            state\n            cause\n            until {\n              at\n              by\n            }\n          }\n        }\n        refusal\n      }\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "7bbc6ee7f5e4b487b38faf7ca9910582";
+(node as any).hash = "4adb068e40a77d21c7f490465f96b427";
 
 export default node;

@@ -1,9 +1,9 @@
 import { cleanup, render } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 import { html } from '../../lib/html'
-import { makeAccount, makeOrder, makeService, makeSettings } from '../../test-support/model-settings'
+import { makeAccount, makeOrder, makeService, makeSettings, makeView } from '../../test-support/model-settings'
 import type { ModelOrder, ModelService, ModelUsage } from './model-types'
-import { ModelsContext, type ModelsView } from './models-view'
+import { ModelsContext } from './models-view'
 import { ServiceCard } from './service-card'
 import { heardWords, windowName } from './usage-lines'
 import { jobWords } from './words'
@@ -11,10 +11,9 @@ import { jobWords } from './words'
 afterEach(cleanup)
 
 describe('the card of a service', () => {
-  const draw = (service: ModelService, orders: readonly ModelOrder[]) => {
+  const draw = (service: ModelService, orders: readonly ModelOrder[], mayChange = true) => {
     const stored = makeSettings({ services: [service], orders })
-    const view: ModelsView = { stored, now: 0, isBehind: false, onNavigate: () => {} }
-    const { container } = render(html`<${ModelsContext.Provider} value=${view}><${ServiceCard} service=${service} /><//>`)
+    const { container } = render(html`<${ModelsContext.Provider} value=${makeView(stored, { mayChange, canChange: mayChange })}><${ServiceCard} service=${service} /><//>`)
     return { numbers: container.querySelectorAll('.mdl-account-no').length, notes: container.querySelectorAll('.mdl-note').length }
   }
   const undecided = makeService('codex', [makeAccount('a', null), makeAccount('b', null)], { undecided: true })
@@ -24,8 +23,9 @@ describe('the card of a service', () => {
     expect(draw(undecided, [makeOrder('main', [])])).toEqual({ numbers: 0, notes: 1 })
   })
 
-  it('does not ask for one while there is no order that calls them', () => {
-    expect(draw(undecided, [])).toEqual({ numbers: 0, notes: 0 })
+  it('asks for one before the first order too, which would be refused, but only of somebody who can answer', () => {
+    expect(draw(undecided, [])).toEqual({ numbers: 0, notes: 1 })
+    expect(draw(undecided, [], false)).toEqual({ numbers: 0, notes: 0 })
   })
 })
 

@@ -1,0 +1,244 @@
+import { expect, it } from 'vitest'
+import { fakeLineServer } from '../../test-support/model-line'
+import { glm, makeExample, makeOrder, makeStep, opus, sol } from '../../test-support/model-settings'
+import { addSteps, moveStep, stepAt } from './chain-edits'
+import type { ModelSettings, ModelStep } from './model-types'
+import { removeOrder, renameOrder, setContextCap } from './order-edits'
+import { replaceModel } from './replace-edit'
+import type { SaveAnswer } from './save'
+import { createSaveLine, isUnheard, withOut, type SaveLine } from './save-line'
+import { draftOf } from './step-draft'
+import { useAsSpare } from './who-uses-edits'
+
+const MAIN = { kind: 'order', name: 'main' } as const
+const luna = makeStep('codex', 'luna')
+const first = makeExample()
+/** The example as another save left it. */
+const at = (revision: string, steps: readonly ModelStep[] = [sol, opus, glm], over: Partial<ModelSettings> = {}): ModelSettings =>
+  makeExample({ revision, orders: [makeOrder('main', steps), makeOrder('review', [opus])], ...over })
+const addLuna = addSteps(MAIN, [draftOf(first, luna)])
+const conflict = (): SaveAnswer => ({ kind: 'moved_on' })
+const lost = (): SaveAnswer => ({ kind: 'failed', message: 'network' })
+const refused = (): SaveAnswer => ({ kind: 'refused', refusals: [{ code: 'order_absent', order: 'main' }] })
+
+function begin(settings = first) {
+  const server = fakeLineServer(settings)
+  return { server, line: createSaveLine(server) }
+}
+const isSent = () => new Promise<void>((resolve) => { setTimeout(resolve) })
+const mainOf = (settings: ModelSettings, line: SaveLine) => withOut(settings, line.now.value).orders[0]?.steps.map(({ model }) => model)
+
+it('draws a change while it is out, but not over settings that have it already', async () => {
+  const { server, line } = begin()
+  const land = server.holds()
+  const saving = line.save(addLuna)
+  await isSent()
+  const saved = at('r2', [sol, opus, glm, luna])
+  expect(mainOf(first, line)).toEqual(['sol', 'opus', 'glm', 'luna'])
+  // A notice can bring them before the answer comes.
+  expect(mainOf(saved, line)).toEqual(['sol', 'opus', 'glm', 'luna'])
+  land({ kind: 'saved', revision: 'r2', undo: [], warnings: [] }, saved)
+  await saving
+  expect(line.now.value).toBeNull()
+})
+
+it.each<[string, ModelSettings, string, readonly string[]]>([
+  ['sends it again when only something else was changed', at('r2', undefined, { contextCap: 1 }), 'saved', ['r1', 'r2']],
+  ['leaves it to the person when the same order was changed', at('r2', [opus]), 'overtaken', ['r1']],
+  ['does not send it twice on the same revision', first, 'failed', ['r1']],
+])('is told that the settings moved on, and %s', async (_, theirs, kind, revisions) => {
+  const { server, line } = begin()
+  server.next(() => {
+    server.now = theirs
+    return conflict()
+  })
+  server.saves(at('r3', [sol, opus, glm, luna]))
+  expect((await line.save(addLuna)).kind).toBe(kind)
+  expect(server.sent.map(({ revision }) => revision)).toEqual(revisions)
+})
+
+it('asks before it removes an order whose models somebody has changed meanwhile', async () => {
+  const { server, line } = begin()
+  server.next(() => {
+    server.now = makeExample({ revision: 'r2', orders: [makeOrder('main', [sol, opus, glm]), makeOrder('review', [glm])] })
+    return conflict()
+  })
+  expect((await line.save(removeOrder(first, 'review', 'main'))).kind).toBe('overtaken')
+})
+
+it('writes over what somebody else did once the person says so', async () => {
+  const { server, line } = begin()
+  server.next(() => {
+    server.now = at('r2', [opus])
+    return conflict()
+  })
+  await line.save(addLuna)
+  server.saves(at('r3', [opus, luna]))
+  expect((await line.save(addLuna)).kind).toBe('saved')
+  expect(server.sent[1]).toMatchObject({ revision: 'r2', changes: [{ steps: [{ model: 'opus' }, { model: 'luna' }] }] })
+})
+
+it('reads the settings to learn what became of a save, or of taking it back, when no answer came', async () => {
+  const { server, line } = begin()
+  server.saves(at('r2', undefined, { contextCap: 1 }), ['back'])
+  await line.save(setContextCap(1))
+  server.next(() => {
+    server.now = first
+    return lost()
+  })
+  expect((await line.takeBack()).kind).toBe('saved')
+  server.next(() => {
+    server.now = at('r3', [sol, opus, glm, luna])
+    return lost()
+  })
+  expect((await line.save(addLuna)).kind).toBe('saved')
+})
+
+it.each<[string, ModelSettings, string]>([
+  ['has it', at('r2', [sol, opus, glm, luna]), 'saved'],
+  ['does not have it', first, 'failed'],
+])('keeps a change out while nobody can say whether it was saved, until a read %s', async (_, there, kind) => {
+  const { server, line } = begin()
+  server.isAway = true
+  server.next(lost)
+  const saving = line.save(addLuna)
+  await isSent()
+  expect(isUnheard(line.now.value)).toBe(true)
+  // Neither drawn as if it were saved, nor open to be sent a second time.
+  expect(mainOf(first, line)).toEqual(['sol', 'opus', 'glm'])
+  expect((await line.save(addLuna)).kind).toBe('failed')
+  server.now = there
+  server.comesBack()
+  expect((await saving).kind).toBe(kind)
+  expect([server.sent.length, line.now.value, line.unsaved.value === null]).toEqual([1, null, kind === 'saved'])
+})
+
+it('keeps taking a save back out in the same way', async () => {
+  const { server, line } = begin()
+  server.saves(at('r2', undefined, { contextCap: 1 }), ['back'])
+  await line.save(setContextCap(1))
+  server.isAway = true
+  server.next(lost)
+  const taking = line.takeBack()
+  await isSent()
+  expect([isUnheard(line.now.value), line.undo.value?.outcome]).toEqual([true, null])
+  server.now = first
+  server.comesBack()
+  expect((await taking).kind).toBe('saved')
+})
+
+it('asks before it adds a model a second time, when the save it lost the answer of arrives late', async () => {
+  const { server, line } = begin()
+  server.next(lost)
+  expect((await line.save(addLuna)).kind).toBe('failed')
+  server.held.value = server.now = at('r2', [sol, opus, glm, luna])
+  expect((await line.save(addLuna)).kind).toBe('overtaken')
+  expect(server.sent).toHaveLength(1)
+})
+
+it('asks once more when the same is changed again after the person was asked', async () => {
+  const { server, line } = begin()
+  server.saves(at('r2', undefined, { contextCap: 1 }), ['back'])
+  await line.save(setContextCap(1))
+  server.held.value = server.now = at('r3', undefined, { contextCap: 2 })
+  expect((await line.takeBack()).kind).toBe('overtaken')
+  server.held.value = server.now = at('r4', undefined, { contextCap: 3 })
+  expect((await line.takeBack()).kind).toBe('overtaken')
+  server.saves(at('r5'))
+  expect((await line.takeBack()).kind).toBe('saved')
+})
+
+it('sends nothing, and offers no way back, when the settings hold it already', async () => {
+  const { server, line } = begin()
+  expect((await line.save(setContextCap(first.contextCap ?? null))).kind).toBe('saved')
+  expect([server.sent, line.undo.value]).toEqual([[], null])
+})
+
+it('sends one thing at a time', async () => {
+  const { server, line } = begin()
+  server.saves(at('r2', undefined, { contextCap: 1 }), ['back'])
+  await line.save(setContextCap(1))
+  server.saves(first)
+  await Promise.all([line.takeBack(), line.takeBack(), line.save(addLuna), line.readFile()])
+  expect(server.sent.map(({ changes }) => changes)).toEqual([[{ change: 'set_context_cap', tokens: 1 }], ['back']])
+})
+
+it('takes the last save back on the newest settings, and asks first when somebody changed the same since', async () => {
+  const swapped = [opus, sol, glm]
+  const before = stepAt([sol, opus, glm], 0)
+  if (!before) throw new Error('no step')
+  const { server, line } = begin()
+  server.saves(at('r2', swapped), ['back'])
+  await line.save(moveStep(MAIN, before, sol, 1))
+
+  server.held.value = server.now = at('r3', [opus, sol])
+  expect((await line.takeBack()).kind).toBe('overtaken')
+  expect(server.sent).toHaveLength(1)
+  server.held.value = server.now = at('r4', swapped, { contextCap: 1 })
+  server.saves(at('r5'))
+  expect((await line.takeBack()).kind).toBe('saved')
+  expect(server.sent[1]).toEqual({ revision: 'r4', changes: ['back'] })
+})
+
+it.each([
+  ['a model that was replaced everywhere', replaceModel(first, sol, { ...draftOf(first, sol), model: 'luna' }, {}), at('r2', [{ ...sol, model: 'luna' }, opus, glm])],
+  ['an order that was removed', removeOrder(first, 'review', 'main'), makeExample({ revision: 'r2', orders: [makeOrder('main', [sol, opus, glm])], keepers: [] })],
+])('asks before it takes back %s, when somebody has changed that order since', async (_, edit, saved) => {
+  const { server, line } = begin()
+  server.saves(saved, ['back'])
+  await line.save(edit)
+  server.held.value = server.now = { ...saved, revision: 'r3', orders: [makeOrder('main', [glm]), makeOrder('review', [glm])] }
+  expect((await line.takeBack()).kind).toBe('overtaken')
+})
+
+it('does not take a new name for taken back when somebody else has made an order of the old one', async () => {
+  const main = makeOrder('main', [sol, opus, glm])
+  const { server, line } = begin()
+  server.saves(makeExample({ revision: 'r2', orders: [main, makeOrder('fast', [opus])] }), ['back'])
+  await line.save(renameOrder('review', 'fast'))
+  server.held.value = server.now = makeExample({ revision: 'r3', orders: [main, makeOrder('fast', [opus]), makeOrder('review', [glm])] })
+  expect((await line.takeBack()).kind).toBe('overtaken')
+})
+
+it('tells a settings file that cannot be used from a server that cannot be reached', async () => {
+  const { server, line } = begin(makeExample({ changedRevision: 'by-hand' }))
+  expect((await line.save(addLuna)).kind).toBe('failed')
+  server.next(() => ({ kind: 'turned_down', message: 'line 3' }))
+  expect(await line.readFile()).toMatchObject({ kind: 'refused', refusals: [{ code: 'unreadable', message: 'line 3' }] })
+  server.isAway = true
+  expect((await line.readFile()).kind).toBe('failed')
+  server.isAway = false
+  server.saves(at('r2'))
+  expect((await line.readFile()).kind).toBe('saved')
+  expect(server.sent).toEqual([{ revision: 'by-hand', changes: [] }, { revision: 'by-hand', changes: [] }])
+})
+
+it('says nothing to the next session about a change of the last one', async () => {
+  const { server, line } = begin()
+  const land = server.holds()
+  const saving = line.save(addLuna)
+  await isSent()
+  line.clear()
+  land({ kind: 'saved', revision: 'r2', undo: ['back'], warnings: [] })
+  await saving
+  expect([line.now.value, line.undo.value, line.unsaved.value]).toEqual([null, null, null])
+})
+
+it('keeps the last change that was not saved until the same is changed again, or something else is saved', async () => {
+  const { server, line } = begin()
+  server.next(refused)
+  await line.save(addLuna)
+  server.next(refused)
+  await line.save(useAsSpare('review'), () => true)
+  expect(line.unsaved.value?.edit).toBe(addLuna)
+  const land = server.holds()
+  const again = line.save(addLuna)
+  await isSent()
+  expect(line.unsaved.value).toBeNull()
+  land(refused())
+  await again
+  expect(line.unsaved.value?.edit).toBe(addLuna)
+  server.saves(at('r2', undefined, { spareOrder: 'review' }))
+  await line.save(useAsSpare('review'))
+  expect(line.unsaved.value).toBeNull()
+})

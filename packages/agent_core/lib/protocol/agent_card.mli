@@ -11,32 +11,14 @@ type capability =
   | Tools
   | Streaming
   | Thinking
-  | StructuredOutput
-  | Handoff
-  | Checkpoint
-  | MCP
   | Elicitation
   (** The agent has at least one caller-owned elicitation boundary: generic
       before-turn input, exact pre-tool approval, or both. This capability does
       not promise remote prompting, suspension, timeout enforcement, or
       restart-resumable pending state. *)
-  | Custom_cap of string
-[@@deriving yojson, show]
-
-val capability_to_string : capability -> string
-val capability_of_string : string -> capability
+[@@deriving show]
 
 (** {1 Agent Card} *)
-
-type credential_ref =
-  | Env of string
-  | File of string
-  | No_credential
-
-type authentication =
-  { schemes : string list
-  ; credential_ref : credential_ref
-  }
 
 type supported_interface = private
   { url : string
@@ -61,8 +43,6 @@ val supported_interfaces
   -> supported_interface list
   -> supported_interfaces
 
-val supported_interfaces_to_list : supported_interfaces -> supported_interface list
-
 type skill_meta =
   { name : string
   ; description : string option
@@ -73,19 +53,12 @@ type agent_card =
   { name : string
   ; description : string option
   ; version : string
-  ; authentication : authentication option
   ; supported_interfaces : supported_interfaces
   ; capabilities : capability list
   ; tools : Types.tool_schema list
   ; skills : skill_meta list
   ; supported_providers : string list
-  ; metadata : (string * Yojson.Safe.t) list
   }
-
-(** {1 Serialization} *)
-
-val to_json : agent_card -> Yojson.Safe.t
-val of_json : Yojson.Safe.t -> (agent_card, Error.t) result
 
 (** {1 Construction from agent info} *)
 

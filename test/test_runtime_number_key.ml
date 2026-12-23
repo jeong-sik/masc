@@ -176,7 +176,6 @@ let edges number =
   | Kind.Line
   | Kind.Text
   | Kind.Enum _
-  | Kind.Runtime_target _
   | Kind.String_list
   | Kind.Structured
   | Kind.Secret ->
@@ -227,7 +226,6 @@ let lowest_whole number =
   | Kind.Line
   | Kind.Text
   | Kind.Enum _
-  | Kind.Runtime_target _
   | Kind.String_list
   | Kind.Structured
   | Kind.Secret ->

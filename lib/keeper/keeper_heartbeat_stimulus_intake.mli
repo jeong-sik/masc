@@ -225,10 +225,16 @@ val reconcile_spent_selection_with
   :  tool_result_outbox:(unit -> (tool_result_outbox_view, string) result)
   -> config:Workspace_utils.config
   -> keeper_name:string
+  -> behind:Keeper_event_queue_state.pending_selection list
   -> Keeper_event_queue_state.pending_selection
-  -> (spent_selection_reconciliation, string) result
+  -> ( spent_selection_reconciliation * Keeper_event_queue_state.pending_selection list
+       , string )
+       result
 (** {!reconcile_spent_selection} with a [Tool_result_ready] row checked against
-    [tool_result_outbox]. *)
+    [tool_result_outbox]. [behind] are the rows listed after this one, and the
+    answer holds those of them that are still queued. [Tool_result_hint_retired]
+    takes every [Tool_result_ready] row of [behind] that is spent too, in the
+    same queue commit. Every other answer returns [behind] as it was. *)
 
 val reconcile_spent_selection
   :  config:Workspace_utils.config

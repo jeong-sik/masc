@@ -678,35 +678,31 @@ let recheck_ask_pointer ~base_path ~keeper_name ~ask_id () =
      | Some (_, (Keeper_ask.Open | Keeper_ask.Withdrawn_because _)) | None -> Ok None)
 ;;
 
-let reconcile_spent_selection_with
-      ~tool_result_outbox
+(* The receipt of a result row that opens no turn, and why it opens none. One
+   whose route cannot consume results is retired without a look at the store:
+   unreadable evidence stays untouched while unrelated work proceeds, and
+   Codex re-entry resumes authoritative receipt reads. *)
+let spent_result_row view selection =
+  match Keeper_client_tool_outbox_wake.selected_result selection with
+  | None -> None
+  | Some receipt_id ->
+    (match view with
+     | Route_cannot_consume -> Some (receipt_id, "route_not_ready")
+     | Unowned_receipts wakes ->
+       (match Keeper_client_tool_outbox_wake.eligibility wakes ~receipt_id with
+        | Can_wake -> None
+        | Held -> Some (receipt_id, "held_after_failure")
+        | No_unowned_result -> Some (receipt_id, "no_unowned_result")))
+;;
+
+let reconcile_spent_source
       ~config
       ~keeper_name
       (selection : Keeper_event_queue_state.pending_selection)
   =
   match selection.source.Keeper_event_queue.payload with
-  | Tool_result_ready { tr_receipt_id = receipt_id; tr_channel = _ } ->
-    let open Result.Syntax in
-    let base_path = config.Workspace_utils.base_path in
-    let retire_hint reason =
-      let* () = Keeper_registry_event_queue.ack_pending_result ~base_path keeper_name ~selection in
-      Log.Keeper.info ~keeper_name
-        "turn entry: retired inactive tool result hint keeper=%s receipt=%s reason=%s"
-        keeper_name receipt_id reason;
-      Ok Tool_result_hint_retired
-    in
-    let* view = tool_result_outbox () in
-    (match view with
-     | Unowned_receipts snapshot ->
-       (match Keeper_client_tool_outbox_wake.eligibility snapshot ~receipt_id with
-        | Can_wake -> Ok Selection_actionable
-        | Held -> retire_hint "held_after_failure"
-        | No_unowned_result -> retire_hint "no_unowned_result")
-     | Route_cannot_consume ->
-       (* Route retirement must not depend on a store that this client cannot
-          consume. Even unreadable evidence stays untouched while unrelated
-          work proceeds; Codex re-entry resumes authoritative receipt reads. *)
-       retire_hint "route_not_ready")
+  (* Its receipt waits to be read: a spent result row is retired before. *)
+  | Tool_result_ready _
   | Schedule_due _ -> Ok Selection_actionable
   | Hitl_resolved {approval_id; decision=Keeper_event_queue.Hitl_approved; _}
     when Keeper_approval_queue.continuation_settled_chat_projection_present
@@ -905,12 +901,49 @@ let reconcile_spent_selection_with
     Ok Selection_actionable
 ;;
 
+let reconcile_spent_selection_with ~tool_result_outbox ~config ~keeper_name ~behind selection =
+  let open Result.Syntax in
+  let* spent =
+    match Keeper_client_tool_outbox_wake.selected_result selection with
+    | None -> Ok (fun _ -> None)
+    | Some _ -> Result.map spent_result_row (tool_result_outbox ())
+  in
+  match spent selection with
+  | None ->
+    let+ reconciled = reconcile_spent_source ~config ~keeper_name selection in
+    reconciled, behind
+  | Some first ->
+    let retired, behind =
+      List.partition_map
+        (fun row ->
+           match spent row with
+           | Some why -> Either.Left (row, why)
+           | None -> Either.Right row)
+        behind
+    in
+    let+ () =
+      Keeper_registry_event_queue.ack_all_pending_result
+        ~base_path:config.Workspace_utils.base_path
+        keeper_name
+        ~selections:(selection :: List.map fst retired)
+    in
+    List.iter
+      (fun (receipt_id, reason) ->
+         Log.Keeper.info ~keeper_name
+           "turn entry: retired inactive tool result hint keeper=%s receipt=%s reason=%s"
+           keeper_name receipt_id reason)
+      (first :: List.map snd retired);
+    Tool_result_hint_retired, behind
+;;
+
 let reconcile_spent_selection ~config ~keeper_name selection =
   reconcile_spent_selection_with
     ~tool_result_outbox:(tool_result_outbox_reader ~config ~keeper_name)
     ~config
     ~keeper_name
+    ~behind:[]
     selection
+  |> Result.map fst
 ;;
 
 (* A Slack or Discord conversation gets a turn of its own, so the woken turn
@@ -1219,6 +1252,7 @@ let intake
              ~tool_result_outbox
              ~config:ctx.config
              ~keeper_name
+             ~behind:rest
              selection
          with
          | Error message ->
@@ -1226,15 +1260,15 @@ let intake
            , List.rev selections_rev
            , first_withdrawn
            , Some (selection, Pending_selection_failed message) )
-         | Ok Spent_grant_replay_acknowledged ->
+         | Ok (Spent_grant_replay_acknowledged, rest) ->
            Log.Keeper.info
              "turn entry: acknowledged spent Gate grant replay without a turn \
               keeper=%s"
              keeper_name;
            loop remaining observations_rev selections_rev first_withdrawn rest
-         | Ok Tool_result_hint_retired ->
-           loop remaining observations_rev selections_rev first_withdrawn rest
-         | Ok (Absent_grant_retired { approval_id; absence }) ->
+         | Ok (Tool_result_hint_retired, behind) ->
+           loop remaining observations_rev selections_rev first_withdrawn behind
+         | Ok (Absent_grant_retired { approval_id; absence }, rest) ->
            Log.Keeper.warn
              "turn entry: retired approved Gate resolution without a durable \
               record keeper=%s approval=%s store=%s"
@@ -1242,7 +1276,7 @@ let intake
              approval_id
              (Keeper_approval_queue_result.resolution_absence_to_string absence);
            loop remaining observations_rev selections_rev first_withdrawn rest
-         | Ok Selection_actionable ->
+         | Ok (Selection_actionable, rest) ->
            let connector_attention_items =
              match connector_attention_event_id selection.source with
              | None -> None

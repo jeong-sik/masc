@@ -3,7 +3,7 @@ rfc: "retained-tool-results-wait-and-resend"
 title: "Retained tool results: read the outbox once per turn entry, and stop resending results a resumed session already holds"
 status: Draft
 created: 2026-11-26
-updated: 2026-11-26
+updated: 2026-12-24
 author: claude-main
 related: ["tool-results-age-out-of-context", "uncollected-provider-turn-is-not-resumed"]
 ---
@@ -92,7 +92,7 @@ related: ["tool-results-age-out-of-context", "uncollected-provider-turn-is-not-r
 
 - 턴 시작은 meta 와 unowned outbox 를 한 번 읽고, 그 결과로 모든 `Tool_result_ready` 행을 본다. 지금은 행마다 둘을 다시 읽는다.
 - 순서가 이 읽기를 안전하게 만든다. 행은 receipt 를 남긴 뒤에 들어가고(`notify`), 턴 시작은 행 목록을 읽은 뒤에 outbox 를 읽는다. 그래서 각 행의 receipt 는 「남아 있음」 아니면 「이미 정리됨」이다. 읽은 뒤에 정리된 receipt 는 남은 것으로 보이고, 그 행은 턴에 들어갔다가 다음 턴 시작에 지워진다.
-- receipt 가 없는 행은 지금처럼 행마다 하나씩 queue 에 저장해 지운다. queue 는 transition 기록 칸이 하나뿐이라(`keeper_registry_event_queue.ml` 의 single-slot transition outbox), 여러 행을 한 번에 지우려면 queue 저장 형식을 바꿔야 한다. 이 RFC 는 그것을 하지 않는다.
+- 턴 시작이 receipt 가 없는 행을 처음 만나면, 그 행과 뒤에 선 receipt 없는 행을 queue 저장 한 번으로 모두 지운다. 그 앞에서 다른 대화의 행이라 건너뛴 것은 남아 있다가, 턴 시작이 그 행에 닿을 때 지워진다. 이 행을 지우는 일은 transition 기록을 남기지 않으므로 저장 형식은 그대로다. 행마다 따로 저장하던 때에는 12-21~23 사흘 동안 턴 시작 574번이 13,587행을 지웠고, 그중 102번이 10초 넘게 걸렸다(합쳐 2,783초).
 - 행 구조, receipt id, 깨우기 규칙, 저장 형식은 그대로다.
 
 확인: 같은 읽기를 쓰는 동안 receipt 를 정리하면 그 행이 지워지지 않고, 새 읽기는 그 행을 지우는지 시험한다. 이것이 「한 번 읽어 같이 쓴다」를 보여 준다.

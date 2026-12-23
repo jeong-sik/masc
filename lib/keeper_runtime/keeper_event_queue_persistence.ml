@@ -2233,6 +2233,21 @@ let ack_selection ~selection state =
     Error "acknowledging a scheduled occurrence requires a terminal receipt"
   else Ok (next, ())
 
+(* The state is loaded and written once for all of them. One row that cannot
+   leave keeps them all, so the error names it. *)
+let ack_all_pending_result ?(after_commit = fun _ -> ()) ~base_path ~keeper_name ~selections () =
+  let open Result.Syntax in
+  let* owner = resolve_owner ~base_path ~keeper_name in
+  commit_transform_for_owner owner ~after_commit (fun state ->
+    List.fold_left
+      (fun acked (selection : State.pending_selection) ->
+         let* state, () = acked in
+         ack_selection ~selection state
+         |> Result.map_error (fun detail -> selection.source.post_id ^ ": " ^ detail))
+      (Ok (state, ()))
+      selections)
+;;
+
 let ack_pending_with ~before_write
       ?(after_commit = fun _ -> ())
       ~base_path

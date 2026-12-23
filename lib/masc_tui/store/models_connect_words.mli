@@ -32,6 +32,10 @@ val no_order : Say.t
 (** The line after the last order. *)
 
 val place_about : Wire_models.t -> Models_connect.placing -> Say.t option
+
+val place_narrows :
+  Wire_models.t -> Wire_model_connections.t -> Models_connect.placing -> Say.t list
+(** That the whole order reads less with it. *)
 (** [None] while nothing is chosen. *)
 
 (** {1 A server of one's own} *)

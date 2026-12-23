@@ -5,13 +5,17 @@ open Masc_tui_protocol
 type t
 (** Where the bars of one service stand. *)
 
-val of_service : Screen_models_line.view -> Wire_models.service -> t
+val of_service : is_short:bool -> Screen_models_line.view -> Wire_models.service -> t
+(** [is_short] when the lines have more to say than usual. *)
 
 val slot : t -> int
 (** The width of one window. *)
 
 val between : int
 (** Between two windows. *)
+
+val width : t -> Wire_models.account -> int
+(** What the windows of the account take, next to each other. *)
 
 type windows =
   | Every

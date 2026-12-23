@@ -108,6 +108,14 @@ let test_undo_goes_back_as_it_came () =
   let store, _ = Models_store.answered (saved ~undo:None "r3") store in
   Alcotest.(check bool) "a save that cannot be taken back offers nothing" true
     (store.save.undo = None);
+  let deed =
+    Models_deed.of_edit Fixture.settings
+      (Move_step { at = at Fixture.settings "main" 0; by = Later })
+  in
+  Alcotest.(check bool) "what went back is named" true
+    (match store.save.said with
+     | Some { what; warnings = _ } -> String.ends_with ~suffix:(deed.en ^ ".") what.en
+     | None -> false);
   let store, _ = read ~from:store { settings with revision = "r3" } in
   let _, sent = Models_store.ask Take_back store in
   Alcotest.check requests "and sends nothing" [] sent

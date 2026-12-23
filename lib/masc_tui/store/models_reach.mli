@@ -8,6 +8,9 @@ open Wire_models_write
 val keepers : int -> Say.t
 (** [Keeper 34명]. *)
 
+val moved_keepers : string list -> Say.t
+(** The Keepers as what a sentence moves: [Keeper 2명을], or one by its name. *)
+
 val keepers_stay : Say.t
 (** Of a new order that no Keeper goes to by itself. *)
 

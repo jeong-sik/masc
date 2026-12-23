@@ -47,16 +47,14 @@ let everybody (settings : Wire_models.t) =
            is_answered_later o && Models_rows.is_awaited settings o.name)
          settings.orders)
   in
-  let wanted =
-    List.concat_map
-      (fun (s : service) ->
-        List.filter_map (Models_standing.wants s) s.accounts)
-      settings.services
+  let wanting (help : Models_standing.help) =
+    let wants (s : service) (a : account) =
+      if Models_standing.wants s a = Some help then
+        Some (Models_words.account_of settings a.name)
+      else None
+    in
+    List.concat_map (fun (s : service) -> List.filter_map (wants s) s.accounts) settings.services
   in
-  let wanting help = List.length (List.filter (fun wanted -> wanted = help) wanted) in
-  let logins = wanting Models_standing.New_login
-  and keys = wanting Models_standing.New_key
-  and turned_away = wanting Models_standing.Its_environment in
   (* Of the steps that are called: not those of an order nobody uses or of a job
      that is off. *)
   let misfits =
@@ -172,38 +170,41 @@ let everybody (settings : Wire_models.t) =
                (plural passed_on "order" "orders"));
       ]
   in
+  let of_accounts help ~one ~many =
+    match wanting help with
+    | [] -> []
+    | [ (name : Say.t) ] -> [ one name ]
+    | _ :: _ :: _ as names -> [ many (List.length names) ]
+  in
   let login =
-    if logins = 0 then []
-    else
-      [
+    of_accounts New_login
+      ~one:(fun name ->
+        urgent ~ko:(name.ko ^ " 계정에 로그인이 필요합니다.")
+          ~en:(Printf.sprintf "You need to sign in to %s." name.en))
+      ~many:(fun count ->
         urgent
-          ~ko:(Printf.sprintf "계정 %d개에 다시 로그인하세요." logins)
-          ~en:
-            (Printf.sprintf "Sign in again to %d %s." logins
-               (plural logins "account" "accounts"));
-      ]
+          ~ko:(Printf.sprintf "계정 %d개에 로그인이 필요합니다." count)
+          ~en:(Printf.sprintf "You need to sign in to %d accounts." count))
   in
   let key =
-    if keys = 0 then []
-    else
-      [
+    of_accounts New_key
+      ~one:(fun name ->
+        urgent ~ko:(name.ko ^ " 계정에 맞는 키를 넣으세요.")
+          ~en:(Printf.sprintf "Give %s a key that works." name.en))
+      ~many:(fun count ->
         urgent
-          ~ko:(Printf.sprintf "계정 %d개에 맞는 키를 넣으세요." keys)
-          ~en:
-            (plural keys "Give 1 account a key that works."
-               (Printf.sprintf "Give %d accounts keys that work." keys));
-      ]
+          ~ko:(Printf.sprintf "계정 %d개에 맞는 키를 넣으세요." count)
+          ~en:(Printf.sprintf "Give %d accounts keys that work." count))
   in
   let refused =
-    if turned_away = 0 then []
-    else
-      [
+    of_accounts Its_environment
+      ~one:(fun name ->
+        urgent ~ko:(name.ko ^ " 계정에는 맞는 키가 없습니다.")
+          ~en:(Printf.sprintf "No key that works: %s." name.en))
+      ~many:(fun count ->
         urgent
-          ~ko:(Printf.sprintf "계정 %d개가 거절됐습니다." turned_away)
-          ~en:
-            (plural turned_away "1 account was refused."
-               (Printf.sprintf "%d accounts were refused." turned_away));
-      ]
+          ~ko:(Printf.sprintf "계정 %d개에는 맞는 키가 없습니다." count)
+          ~en:(Printf.sprintf "No key that works: %d accounts." count))
   in
   let to_change =
     if misfits = 0 then []

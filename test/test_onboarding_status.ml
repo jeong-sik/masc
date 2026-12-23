@@ -154,6 +154,12 @@ let a_load_failure_says_what_failed () = with_workspace @@ fun base ->
        (message Onboarding_status.Runtime_configuration assignment)
        "[runtime.assignments]");
 
+  write runtime_path (fixture ^ "\n[providers.extra]\napi_key = \"DO_NOT_PROJECT\"\n");
+  let refused = message Onboarding_status.Runtime_configuration (inspect ~base_path:(Some base)) in
+  check bool "a key no account has is named" true
+    (String_util.contains_substring refused "providers.extra.api_key");
+  check bool "what it holds is not" false (String_util.contains_substring refused "DO_NOT_PROJECT");
+
   let no_such_default line =
     if String.equal line "default = \"main\"" then "default = \"absent\"" else line
   in

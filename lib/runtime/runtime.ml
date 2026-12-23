@@ -745,7 +745,7 @@ let materialize_config
 let load_file ~(config_path : string) ~purpose =
   let* text, cfg =
     Runtime_toml.read_file config_path
-    |> Result.map_error (fun errs -> Toml_unparsable errs)
+    |> Result.map_error (fun unread -> File_unread unread)
   in
   let* materialized = materialize_config ~purpose cfg in
   Ok (config_observation ~path:config_path text, materialized)
@@ -753,8 +753,8 @@ let load_file ~(config_path : string) ~purpose =
 
 let load_observation (observation : config_observation) ~purpose =
   let* cfg =
-    Runtime_toml.parse_string observation.source_text
-    |> Result.map_error (fun errs -> Toml_unparsable errs)
+    Runtime_toml.read_text observation.source_text
+    |> Result.map_error (fun unread -> File_unread unread)
   in
   let* materialized = materialize_config ~purpose cfg in
   Ok (observation, materialized)

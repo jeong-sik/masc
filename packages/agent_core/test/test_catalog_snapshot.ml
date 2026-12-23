@@ -655,6 +655,31 @@ capabilities_base_by_identity_kind = { openai_compat = "openai_chat_extended" }
     Alcotest.(check bool) "typed models-only state retains no hidden wire preset" true
       (policy snapshot wire = None)) [Provider_kind.Anthropic;OpenAI_compat]
 
+let test_shared_identity_is_refused () =
+  let row id aliases = Printf.sprintf {|[[providers]]
+id = %S
+aliases = [%s]
+kind = "openai_compat"
+base_url = "https://%s.example.invalid"
+request_path = "/v1/chat/completions"
+auth = "none"
+capabilities_base = "openai_chat"
+|} id (String.concat ", " (List.map (Printf.sprintf "%S") aliases)) id in
+  let admit rows =
+    D.of_catalogs ~models:(Some (models (String.concat "\n" rows))) ~providers:None in
+  List.iter (fun (label, second_aliases, identity) ->
+    match admit [row "first" ["shared"]; row "second" second_aliases] with
+    | Error (D.Conflicting_identity conflict) ->
+      Alcotest.(check string) (label ^ ": the shared identity") identity conflict.identity;
+      Alcotest.(check (list string)) (label ^ ": both providers") ["first";"second"]
+        conflict.provider_ids
+    | Ok _ -> Alcotest.failf "%s was admitted" label)
+    [ "an alias of two providers", ["shared"], "shared"
+    ; "an alias that differs only in case", ["Shared"], "shared"
+    ; "an alias that is another provider's id", ["first"], "first" ];
+  Alcotest.(check bool) "providers with their own aliases are admitted" true
+    (Result.is_ok (admit [row "first" ["shared"]; row "second" ["other"]]))
+
 let test_publication_lifetime () = with_publication (fun () ->
   D.reset ();
   let embedded = D.observe () in
@@ -681,6 +706,7 @@ let () = Alcotest.run "catalog snapshot"
     "alias versus canonical id",`Quick,(fun () -> test_cross_source_collision "snapshot-provider");
     "alias versus alias",`Quick,(fun () -> test_cross_source_collision "old-alias");
     "missing capability base",`Quick,test_missing_preset_fails_closed;
+    "an identity shared by two providers",`Quick,test_shared_identity_is_refused;
     "provider fields require explicit declarations",`Quick,test_provider_required_fields;
     "models-only forbids provider-wide wire policy",`Quick,test_models_only_refuses_provider_wide_wire_override;
     "typed view cannot retain wire policy in models-only state",`Quick,test_typed_view_cannot_retain_wire_policy_after_models_only;

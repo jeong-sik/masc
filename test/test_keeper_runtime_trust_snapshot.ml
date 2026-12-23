@@ -787,6 +787,15 @@ let test_tool_projection_index_error () =
   append name "first" 1_700_000_000.;
   let ledger_dir = Option.get (Masc.Keeper_tool_call_log.store_dir ()) in
   let index_path = Keeper_tool_call_index.database_path ~ledger_dir in
+  let meta = make_meta name in
+  let key = Operator_control_snapshot_trust.compact_runtime_trust_cache_key ~config ~meta in
+  let from = key ^ ":previous" in
+  let old = `Assoc [ "recent_tool_calls_unavailable", `Null ] in
+  ignore (Dashboard_cache.get_or_compute from ~ttl:60.
+            (Pool_work.cpu ~name:__FUNCTION__ (fun () -> old)));
+  Dashboard_cache.seed_stale_from_if_missing key ~from ~stale_for:60.;
+  Alcotest.(check bool) "a previously computed row expired" true
+    (Dashboard_cache.peek key = Some old);
   Unix.mkdir index_path 0o700;
   let _, detail = observe () in
   let summary = K.summary_observation ~config ~meta:(make_meta name) in
@@ -798,14 +807,18 @@ let test_tool_projection_index_error () =
    | Partial _ -> ()
    | Complete -> Alcotest.fail "the ledger could not be read");
   let compact () = Operator_control_snapshot_trust.keeper_runtime_trust_observation
-      ~read_policy:Reuse ~config ~meta:(make_meta name)
+      ~read_policy:Reuse ~config ~meta
   in
   let full () = K.snapshot_json ~config ~meta:(make_meta name) in
   Alcotest.(check bool) "unavailable in detailed cache" true (Option.is_some (unavailable (full ())));
-  let failed = compact () in
-  (match failed.completeness with
-   | Partial _ -> Alcotest.(check bool) "retain the other trust fields" true (failed.json <> `Null)
-   | Complete -> Alcotest.fail "a partial observation filled the compact cache");
+  for _ = 1 to 2 do
+    let failed = compact () in
+    match failed.completeness with
+    | Partial _ ->
+      Alcotest.(check bool) "the index error survives each read" true
+        (Option.is_some (unavailable failed.json))
+    | Complete -> Alcotest.fail "a stale or partial observation filled the compact cache"
+  done;
   Unix.rmdir index_path;
   let recovered = compact () in
   Alcotest.(check bool) "a healthy read can fill the cache" true (recovered.completeness = Complete);

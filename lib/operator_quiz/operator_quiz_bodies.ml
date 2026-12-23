@@ -43,9 +43,7 @@ let author_request_id (session : Session.t) =
     (List.length session.requests)
 
 let author_body ~prompt (session : Session.t) ~history ~scope records =
-  let history = match scope with
-    | History_scope.All -> history
-    | History_scope.Open_debt_only -> List.filter Grading.open_debt history in
+  let history = Quiz_course_laws.told Grading.open_debt scope history in
   let payload =
     `Assoc [ "language", `String session.language; "questions", `Int session.questions;
              "history_scope", `String (History_scope.to_string scope);

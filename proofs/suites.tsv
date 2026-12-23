@@ -56,6 +56,7 @@ proofs/keeper_fork_effects	MascKeeperForkEffects	KeeperForkEffectsLaws.v	keeper_
 proofs/shadow_comparison	MascShadowComparison	ShadowComparisonLaws.v	shadow_comparison_laws	lib/radio_clock_laws	18
 proofs/record_reading	MascRecordReading	RecordReadingLaws.v	record_reading_laws	lib/record_reading_laws	4
 proofs/radio_recording	MascRadioRecording	RadioRecordingLaws.v	radio_recording_laws	lib/radio_recording_laws	47
+proofs/quiz_course	MascQuizCourse	QuizCourseLaws.v	quiz_course_laws	lib/quiz_course_laws	16
 proofs/slack_turn_admission	MascSlackTurnAdmission	SlackTurnAdmissionLaws.v	slack_turn_admission_laws	lib/keeper	12
 proofs/runtime_context	MascRuntimeContext	RuntimeContextLaws.v	runtime_context_laws	lib/runtime	23
 proofs/browser_input	MascBrowserInput	BrowserInputLaws.v	browser_input_laws	lib/browser_input_laws	8

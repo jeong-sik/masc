@@ -4,12 +4,16 @@
 
 module Event = Operator_quiz_event
 
-type state =
+type ('answer, 'failure, 'name) state_of = ('answer, 'failure, 'name) Quiz_course_laws.state =
   | Writing
   | Asked
-  | Answered of Event.Answer_received.t
-  | Failed of Operator_quiz_parts.Failure.t
-  | Superseded of string  (** by the session opened next, while this one was writing *)
+  | Answered of 'answer
+  | Failed of 'failure
+  | Superseded of 'name  (** by the session opened next, while this one was writing *)
+
+type state = (Event.Answer_received.t, Operator_quiz_parts.Failure.t, string) state_of
+(** How a session gets from one to the next is decided by the functions
+    extracted from [proofs/quiz_course/QuizCourseLaws.v]. *)
 
 type t = private {
   session_id : string;
